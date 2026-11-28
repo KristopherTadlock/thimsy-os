@@ -94,7 +94,7 @@ Status: draft for review (2026-11-27), revised after the first review. Nothing h
       <emu>/app/<rel>                      Android app-private settings (was <emu>/app/<rel>)
       emulators/<def id>.json              this device's user emulator definitions (2.8)
       .previous/                           the card set as it was before the last replace (4.2, 4.5)
-    conflicts/<id>/<card folder>/<rel>    shared files a link merge kept apart (2.7)
+    conflicts/<id>/<emu or card folder>/<rel>  this device's file that lost a clash, kept once (2.7, 5.1)
     retroarch/system/  cheats/             shared BIOS and cheats, as today
     retroarch/saves/  states/              used only when RetroArch's own settings send files there (2.7)
     retroarch/retroarch.cfg  config/       shipped builds' live RetroArch settings: read once at migration (5.6, 6.1)
@@ -233,7 +233,7 @@ Every file an emulator keeps is one of three kinds, and its definition says whic
 
 Where a definition could use more than one, the recommended order is `config_key`, then `link`, then `bind` (owner question 23). `LIBRARY-FORMAT.md` 4.18's bind mounts for PPSSPP become links unless PPSSPP refuses them **(verify)**.
 
-**A real folder where a link belongs** (the emulator ran once before Nano made the link, an app update made the folder again, the link was lost): before the link is made, the folder is merged into the card folder, on both platforms. A file the card lacks is copied there; an identical file is skipped; when both exist and differ, the newer takes the card path and the other is kept as `emulator_config/conflicts/<id>/<card folder>/<rel>`, outside every folder an emulator reads, and Settings says so once. Only when every file is on the card (size and hash checked) is the local folder removed and the link, made under a temporary name, renamed into its place. A merge cut short leaves the local folder as it is and runs again at the next launch. With the card out nothing is merged. Nothing is dropped.
+**A real folder where a link belongs** (the emulator ran once before Nano made the link, an app update made the folder again, the link was lost): before the link is made, the folder is merged into the card folder, on both platforms. A file the card lacks is copied there; an identical file is skipped; when both exist and differ, the card's wins and the local file is kept once as `emulator_config/conflicts/<id>/<card folder>/<rel>`, outside every folder an emulator reads, and Settings says so once (Q11). Only when every file is on the card (size and hash checked) is the local folder removed and the link, made under a temporary name, renamed into its place. A merge cut short leaves the local folder as it is and runs again at the next launch. With the card out nothing is merged. Nothing is dropped.
 
 **The first cut the shipped definitions carry.** Paths are relative to the emulator's own folder; the card folder is `emulator_config/<card folder>/`. Rows marked Android have no Linux build today; when one is added, its definition gains Linux roots and a Linux method, and the table does not change.
 
@@ -385,7 +385,7 @@ The live keys stay the ones every reader uses today (both Nano processes read th
 - **Emulator sets (switch on):** three ways per file, as `emusync::decide` does today: changed only on the card, the card's copy goes to the device; changed only on the device, the device's goes to the card; changed on both, or never synced with this card set, the card's wins. What looks like a mass deletion on one side is taken as never synced (today's rule).
 - **Picks:** per entry, not per file. The base is a copy of `picks.json` as last synced, kept in the local set (`picks.synced.json`). An entry changed only on the card goes to the local pick files; one changed only locally goes to `picks.json`; one changed on both takes the card's.
 - **Theme:** always the card's while it is in (§4.7).
-- The device copy that loses a clash is kept once, as `<local set>/conflicts/<emu>/<rel>`, overwriting the previous one (owner question 11).
+- The device copy that loses a clash is kept once on the card, as `emulator_config/conflicts/<id>/<emu>/<rel>`, overwriting the previous one (OA-55 Q11). A path cannot be both a setting and shared storage, so these never meet the shared files kept there (§2.7).
 
 ### 5.2 Writes
 
@@ -442,7 +442,7 @@ At start, a run cut short (a crash, a power cut, a flat battery) is finished fir
 
 Only a system enabled on this device launches (§2.6: it has a system pick or an image default here). Per launch, first that can run here (`nanoplat::Emulators`): the game's pick in this device's set; the system's pick in this device's set; the image default (W8's seeded store); the system's own emulator (for a game pick that cannot run); a custom system's first catalog emulator (W8-EMU-20 to -22); else "Emulator not installed". A fallback is never recorded (W8, kept). `systems.json`'s launch fields are never read for a launch: a system with no pick and no image default here is disabled until the user picks one (OA-55 Q15).
 
-## 6. Migration and the compatibility floor
+## 6. Migration
 
 ### 6.1 Android, updating from a shipped build
 
@@ -464,13 +464,13 @@ A device with no settings of its own (a fresh install) meeting a card with legac
 
 No Linux build has shipped, so devices need no migration. `linux-next`'s shared-pick code is reworked before it merges (§7). Linux never imports Android's settings files or picks (different emulators). On a card from Android, Linux's set starts from the image defaults. No card has `retroarch/linux/` or `<emu>/linux/`, so Linux uses the shared folders from its first build (§2.7).
 
-### 6.3 The floor and older builds
+### 6.3 Older builds on the same card
+
+Thimsy does not design for older Thimsy releases sharing a card (OA-55 Q12). ES-DE's and the emulators' config formats rarely break between versions, so the one-time import at migration (§6.1) is all there is: no compatibility floor and no machinery for it.
 
 - **Additive only.** `devices/`, `theme.json` and the playlists are new files and folders. `format.json` stays at major 1. Shipped builds ignore them: they leave unknown folders alone, and `repoint` rewrites only absent card ids followed by `/emulator_config`, which is right for this card anyway.
-- **A card used by both a shipped build and a new build:** the shipped build keeps using and writing the shared legacy files (`<emu>/app/`) and labels; the new build does not read them after migration, so such a change does not reach the new one (owner question 12). The settings files in the card folders are the shipped build's only copy of its RetroArch and PPSSPP settings: the new build reads them once at migration (§6.1). RetroArch's then stay the shipped build's alone, since the new build reads its own on device storage; the other card-folder files hold whichever build launched that emulator last (§5.6).
-- **Saves on a card shared with a shipped build:** both save beside the ROM, so they share saves as today (§2.7).
-- **The floor** (Q12) is the first Android release with this change. From it, Android behaves as §2 to §5 say. Linux has the behaviour from its first build.
-- Legacy files are never cleaned up automatically. A later "Remove old shared settings" action can be considered once every device the owner uses is past the floor.
+- **What an older build sees:** it keeps using and writing the shared legacy files (`<emu>/app/`, the labels, `emulator_config/retroarch/retroarch.cfg`). The new build read them once and does not read them again, so such a change does not reach it. The other card-folder settings files hold whichever build launched that emulator last (§5.6). Both save beside the ROM, so they share saves as today (§2.7).
+- Legacy files are never cleaned up automatically.
 
 ## 7. What this replaces
 
