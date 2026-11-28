@@ -1,6 +1,7 @@
-// The part of GoogleTest that Nano's host tests use (TEST, EXPECT_* and ASSERT_*, a message streamed
-// after a check), so tests/unit/test_nano_units.py can build and run them with plain g++. Main is
-// defined here too: include this from one file per program.
+// The part of GoogleTest that Nano's host tests use (TEST, TEST_F with a ::testing::Test fixture,
+// EXPECT_* and ASSERT_*, GTEST_SKIP, a message streamed after a check), so tests/unit/test_nano_units.py
+// can build and run them with plain g++. Main is defined here too: include this from one file per
+// program.
 #pragma once
 
 #include <cmath>
@@ -55,7 +56,28 @@ struct AssertHelper {
     }
 };
 
+// GTEST_SKIP: the rest of the test is not run; it still counts as passed.
+struct SkipHelper {
+    void operator=(const Message& m) const { std::cout << "[  SKIPPED ] " << m.str() << "\n"; }
+};
+
 inline bool strEq(const char* a, const char* b) { return a && b ? strcmp(a, b) == 0 : a == b; }
+
+// A TEST_F fixture: SetUp, the test, then TearDown, on a fresh object for each test.
+class Test {
+public:
+    virtual ~Test() = default;
+    void Run() {
+        SetUp();
+        TestBody();
+        TearDown();
+    }
+
+protected:
+    virtual void SetUp() {}
+    virtual void TearDown() {}
+    virtual void TestBody() = 0;
+};
 
 }  // namespace testing
 
@@ -63,6 +85,17 @@ inline bool strEq(const char* a, const char* b) { return a && b ? strcmp(a, b) =
     static void suite##_##name##_body();                                                      \
     static ::testing::Registrar suite##_##name##_registrar(#suite "." #name, suite##_##name##_body); \
     static void suite##_##name##_body()
+
+#define TEST_F(fixture, name)                                                                         \
+    class fixture##_##name##_Test : public fixture {                                                  \
+    protected:                                                                                        \
+        void TestBody() override;                                                                     \
+    };                                                                                                \
+    static void fixture##_##name##_run() { fixture##_##name##_Test().Run(); }                         \
+    static ::testing::Registrar fixture##_##name##_registrar(#fixture "." #name, fixture##_##name##_run); \
+    void fixture##_##name##_Test::TestBody()
+
+#define GTEST_SKIP() return ::testing::SkipHelper() = ::testing::Message()
 
 #define GTEST_SHIM_CHECK_(cond, text, onFail) \
     if (cond) {                               \
@@ -75,11 +108,19 @@ inline bool strEq(const char* a, const char* b) { return a && b ? strcmp(a, b) =
 #define EXPECT_NE(a, b) GTEST_SHIM_CHECK_((a) != (b), #a " != " #b, )
 #define EXPECT_STREQ(a, b) GTEST_SHIM_CHECK_(::testing::strEq((a), (b)), #a " streq " #b, )
 #define EXPECT_NEAR(a, b, e) GTEST_SHIM_CHECK_(std::fabs((a) - (b)) <= (e), #a " near " #b, )
+#define EXPECT_LT(a, b) GTEST_SHIM_CHECK_((a) < (b), #a " < " #b, )
+#define EXPECT_LE(a, b) GTEST_SHIM_CHECK_((a) <= (b), #a " <= " #b, )
+#define EXPECT_GT(a, b) GTEST_SHIM_CHECK_((a) > (b), #a " > " #b, )
+#define EXPECT_GE(a, b) GTEST_SHIM_CHECK_((a) >= (b), #a " >= " #b, )
 #define ASSERT_TRUE(c) GTEST_SHIM_CHECK_(!!(c), #c, return)
 #define ASSERT_FALSE(c) GTEST_SHIM_CHECK_(!(c), "!(" #c ")", return)
 #define ASSERT_EQ(a, b) GTEST_SHIM_CHECK_((a) == (b), #a " == " #b, return)
 #define ASSERT_NE(a, b) GTEST_SHIM_CHECK_((a) != (b), #a " != " #b, return)
 #define ASSERT_STREQ(a, b) GTEST_SHIM_CHECK_(::testing::strEq((a), (b)), #a " streq " #b, return)
+#define ASSERT_LT(a, b) GTEST_SHIM_CHECK_((a) < (b), #a " < " #b, return)
+#define ASSERT_LE(a, b) GTEST_SHIM_CHECK_((a) <= (b), #a " <= " #b, return)
+#define ASSERT_GT(a, b) GTEST_SHIM_CHECK_((a) > (b), #a " > " #b, return)
+#define ASSERT_GE(a, b) GTEST_SHIM_CHECK_((a) >= (b), #a " >= " #b, return)
 
 int main() {
     int failed = 0;

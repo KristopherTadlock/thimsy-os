@@ -611,8 +611,10 @@ It also changes Nano:
   if you install it (its whole system folder), M64Plus FZ (its game data,
   which it copies in and out around each game), ARMSX2 (its data folder,
   without the BIOS, caches, resources and logs), ScummVM (its saves), Vita3K (its whole memory card and
-  system, installed games included) and Azahar (its folder, without caches,
-  logs and shader caches). They reach the card by plain folder
+  system, installed games included) and Azahar (its own folders: `config`,
+  `sdmc`, `nand`, `sysdata`, `cheats`, `states`, `load`, `dump` and the like,
+  not its caches, logs and shader caches, and not games kept in its folder).
+  They reach the card by plain folder
   paths, which GammaOS's MediaProvider allows every app. Azahar only takes a
   folder picked in Android's folder picker, so Nano gives it the card's folder
   that way, through system_server. Dolphin (`Config`, `GameSettings`,
@@ -628,6 +630,13 @@ It also changes Nano:
   saves and states in its app folder or a folder of their own, they move to
   `emulator_config/seedlessds`, given to it like Azahar's folder. An emulator
   that keeps its files on the card needs the card in to start.
+- The move never copies games: Azahar's 3DS games, PSP disc images in
+  PPSSPP's `PSP` folder, ARMSX2's disc images and DS games found among an
+  emulator's files stay where they are. An emulator whose folder is on the
+  card already (its 3DS games folder, say) keeps using it there. An emulator
+  that cannot move (no room for it on the card, a folder that cannot be read,
+  a file that does not copy) is left as it was, and the others still move; the
+  move says which one and why. The room check counts only what is copied.
 - **Keep Emulator Files on microSD** (Game Settings; turned on by a move or by
   setup) keeps the settings no folder setting reaches on the card too, in
   `emulator_config/<emulator>/app`: each emulator's Android preferences (most

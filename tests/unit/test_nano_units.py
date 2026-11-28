@@ -2,7 +2,10 @@
 emulator settings with the card (NanoEmuSync), its line breaking (NanoTextWrap) and dual screen
 mode's screen choice (NanoScreenChoice, a header only), with their AOSP unit tests
 (test/unit/*_test.cpp), built with g++ and run on the host against a small stand-in for GoogleTest
-(tests/fixtures/nano_gtest).
+(tests/fixtures/nano_gtest). So are the copy engine behind the microSD moves (NanoFileJob) with its
+end-to-end test (test/e2e), and where a move takes an emulator's files from (NanoAppFiles) with its
+unit test, built with tests/fixtures/nano_filejob's stand-ins for Android's log, ids, translations
+and NanoScraper.h.
 The sources are the files patches/thimsy/0001-thimsy.patch creates, what the release ships (an AOSP
 tree's copy only where it is exactly the patch's result).
 And nothing in the patch or the mods touches the
@@ -26,6 +29,17 @@ PROGRAMS = {
     "emusync": ("NanoEmuSync.h", "NanoEmuSync.cpp", "test/unit/NanoEmuSync_test.cpp"),
     "textwrap": ("NanoTextWrap.h", "NanoTextWrap.cpp", "test/unit/NanoTextWrap_test.cpp"),
     "screenchoice": ("NanoScreenChoice.h", None, "test/unit/NanoScreenChoice_test.cpp"),
+}
+# Programs of several sources: the helpers (as Soong builds Nano, -Wextra on top) and the test.
+# NanoBiosUtil needs the BIOS catalogue, which needs OpenSSL and zlib (the host's OpenSSL 3 calls
+# the SHA1_* functions BoringSSL keeps deprecated).
+FILEJOB_STUBS = os.path.join(util.TESTS, "fixtures", "nano_filejob", "stubs")
+ENGINE_HEADERS = ("NanoAppFiles.h", "NanoBiosUtil.h", "NanoBiosCatalog.h", "NanoFileJob.h", "test/unit/nano_test_fs.h",
+                  "test/unit/nano_test_util.h")
+ENGINE_HELPERS = ("NanoAppFiles.cpp", "NanoBiosUtil.cpp", "NanoBiosCatalog.cpp")
+MULTI = {
+    "filejob": (ENGINE_HELPERS + ("NanoFileJob.cpp",), "test/e2e/NanoFileJob_e2e_test.cpp"),
+    "appfiles": (ENGINE_HELPERS, "test/unit/NanoAppFiles_test.cpp"),
 }
 # dwc3's debugfs mode file (/sys/kernel/debug/25100000.dwc3/mode): a read while the controller is
 # runtime-suspended panics the kernel (usb_c_dock_plan.md R6), and a write races its state machine.
@@ -71,6 +85,73 @@ class HostTests(util.TestCase):
             return proc
         finally:
             util.rmtree(work)
+
+    def build_and_run_multi(self, name):
+        gxx = shutil.which("g++")
+        if not gxx:
+            self.skipTest("g++ isn't on PATH")
+        if not all(os.path.isfile(f"/usr/include/{h}") for h in ("openssl/sha.h", "openssl/md5.h", "zlib.h")):
+            self.skipTest("OpenSSL's or zlib's headers aren't installed")
+        helpers, test = MULTI[name]
+        rels = list(ENGINE_HEADERS) + list(helpers) + [test]
+        work = tempfile.mkdtemp(prefix="thimsy-nano-")
+        try:
+            for rel, text in zip(rels, nano_sources(rels, util.slurp(PATCH, text=True))):
+                self.assertIsNotNone(text, f"neither the AOSP tree nor the patch has {rel}")
+                dest = os.path.join(work, rel)
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                with open(dest, "w", encoding="utf-8") as f:
+                    f.write(text)
+            objs = []
+            for rel in helpers:
+                obj = os.path.join(work, os.path.basename(rel) + ".o")
+                extra = ["-Wno-deprecated-declarations"] if rel == "NanoBiosCatalog.cpp" else []
+                self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Wextra", "-Werror"] + extra
+                                       + ["-I", FILEJOB_STUBS, "-c", os.path.join(work, rel), "-o", obj], timeout=300))
+                objs.append(obj)
+            exe = os.path.join(work, name)
+            self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror", "-I", GTEST, "-I", FILEJOB_STUBS, "-I", work,
+                                    "-I", os.path.join(work, "test", "unit"), os.path.join(work, test)] + objs
+                                   + ["-lcrypto", "-lz", "-pthread", "-o", exe], timeout=300))
+            proc = self.assertOk(util.run([exe], timeout=300))
+            self.assertRegex(proc.stdout, r"\n\d+ tests, 0 failed\n$")
+            self.assertNotIn("FAILED", proc.stdout)
+            return proc
+        finally:
+            util.rmtree(work)
+
+    def test_filejob(self):
+        """The copy engine end to end (all of test/e2e/NanoFileJob_e2e_test.cpp). Move Emulator Files
+        (groupsApart): an emulator with no room, a folder that cannot be read, a file that does not
+        copy or a setting that cannot be changed is left as it was and the others move, each named
+        with why; games are left out and not counted; the room check counts only what is copied.
+        The owner's card of test 42: Azahar's folder is the card's 3DS games folder, so it is on the
+        card already and the move leaves it as it was; Azahar on internal storage moves only its own
+        folders. A card that fills up part way, no emulator that copies, and a folder that is missing."""
+        proc = self.build_and_run_multi("filejob")
+        for name in ("FileJob.MoveKeepsTheCardsCopyAndBacksUpTheOriginal", "FileJob.SpaceCheckStopsBeforeAnythingIsCopied",
+                     "EmuMove.NoRoomForOneEmulatorMovesTheOthers", "EmuMove.TheNextEmulatorStillGetsTheRoomOneLeft",
+                     "EmuMove.WithoutGroupsApartNoRoomStillStopsEverything", "EmuMove.NoRoomForAnyLeavesEverythingAsItWas",
+                     "EmuMove.AnUnreadableEmulatorFolderLeavesTheOthersToMove",
+                     "EmuMove.AFileThatDoesNotCopyLeavesOnlyItsEmulator",
+                     "EmuMove.AnEmulatorThatCannotBePointedAtTheCardKeepsItsFiles", "EmuMove.GamesAreLeftOutAndNotCounted",
+                     "EmuMove.AzaharsFolderOnTheCardIsLeftThere", "EmuMove.AzaharMovesOnlyItsOwnFolders",
+                     "EmuMove.TheCardFillingUpPartWayKeepsWhatDidNotCopy",
+                     "EmuMove.NoEmulatorThatCopiesLeavesEverythingAsItWas", "EmuMove.AMissingFolderIsNamedAsMissing",
+                     "EmuMove.AnEmulatorLeftOutMakesNoFoldersOnTheCard"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_appfiles(self):
+        """Where a move takes an emulator's files from (all of test/unit/NanoAppFiles_test.cpp): the
+        volume of every spelling of a folder (/storage/<id>, /mnt/media_rw/<id>, a folder picked through
+        Android), a card id in any case, whether a folder is on the card a move goes to (left there) or
+        in its emulator_config (moved before), Azahar's own folders and each emulator's game extensions."""
+        proc = self.build_and_run_multi("appfiles")
+        for name in ("SdSourceRoot.AcceptsEverySpellingOfSharedStorageAndCards", "SdVolume.EverySpellingOfACard",
+                     "SdVolume.SameVolume", "SdVolume.AFakeRootsCard", "SdCardPlace.AFolderOnTheCardIsLeftThere",
+                     "SdCardPlace.AFakeRootsCard", "AzaharMove.OnlyItsOwnFolders",
+                     "AzaharMove.GameExtensions"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_typec(self):
         proc = self.build_and_run("typec")

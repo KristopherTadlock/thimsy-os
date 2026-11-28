@@ -3375,10 +3375,10 @@ index 00000000000..669ac292159
 +}  // namespace nanoabxy
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAppFiles.cpp b/frameworks/base/cmds/gammaos-nano/NanoAppFiles.cpp
 new file mode 100644
-index 00000000000..55ffab13100
+index 00000000000..bee7c19eb86
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAppFiles.cpp
-@@ -0,0 +1,574 @@
+@@ -0,0 +1,634 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -3484,6 +3484,66 @@ index 00000000000..55ffab13100
 +    }
 +    if (!pkg.empty() && under(c, data + "/" + pkg)) return data + "/" + pkg;
 +    return std::string();
++}
++
++static std::string storageTreeDir(const std::string& uri);
++
++std::string sdVolumeOf(const std::string& path, const std::string& root) {
++    std::string p = path;
++    if (p.compare(0, strlen(appdef::kExternalStorageTree), appdef::kExternalStorageTree) == 0) p = storageTreeDir(p);
++    if (p.empty() || p[0] != '/') return std::string();
++    std::string c = sdCanon(p);
++    if (!root.empty()) {
++        const std::string r = sdCanon(root);
++        if (sdUnder(c, r)) c = c.size() == r.size() ? std::string("/") : c.substr(r.size());
++    }
++    if (sdUnder(c, "/data/media/0")) return "primary";
++    static const char kCard[] = "/mnt/media_rw/";
++    if (c.compare(0, sizeof(kCard) - 1, kCard) != 0) return std::string();
++    const std::string rest = c.substr(sizeof(kCard) - 1);
++    return rest.substr(0, rest.find('/'));
++}
++
++bool sdSameVolume(const std::string& a, const std::string& b, const std::string& root) {
++    const std::string va = sdVolumeOf(a, root), vb = sdVolumeOf(b, root);
++    return !va.empty() && strcasecmp(va.c_str(), vb.c_str()) == 0;
++}
++
++SdPlace sdCardPlace(const std::string& from, const std::string& sd, const std::string& root) {
++    if (from.empty() || !sdSameVolume(from, sd, root)) return kSdElsewhere;
++    std::string p = from;
++    if (p.compare(0, strlen(appdef::kExternalStorageTree), appdef::kExternalStorageTree) == 0) p = storageTreeDir(p);
++    std::string a = sdCanon(p), b = sdCanon(sd + "/emulator_config");
++    for (auto& ch : a) ch = (char)tolower((unsigned char)ch);   // a card is FAT
++    for (auto& ch : b) ch = (char)tolower((unsigned char)ch);
++    return sdUnder(a, b) ? kSdMovedBefore : kSdLeftOnCard;
++}
++
++std::vector<std::pair<std::string, std::string>> azaharMoveParts(const std::string& from, const std::string& to) {
++    // common_paths.h's CONFIG_DIR, SDMC_DIR, NAND_DIR, SYSDATA_DIR, CHEATS_DIR, DLL_DIR, DUMP_DIR,
++    // LOAD_DIR, STATES_DIR and ICONS_DIR; gpu_drivers is the Android app's (GpuDriverHelper).
++    static const char* const kOwn[] = {"config", "sdmc", "nand", "sysdata", "cheats", "external_dlls", "dump",
++                                       "load", "states", "icons", "gpu_drivers"};
++    std::vector<std::string> names;   // what the folder holds (a card is FAT: any case)
++    if (DIR* d = opendir(from.c_str())) {
++        while (const dirent* e = readdir(d)) names.push_back(e->d_name);
++        closedir(d);
++    }
++    std::vector<std::pair<std::string, std::string>> parts;
++    for (const char* own : kOwn) {
++        std::string name = own;
++        for (const auto& n : names) if (strcasecmp(n.c_str(), own) == 0) { name = n; break; }
++        parts.emplace_back(from + "/" + name, to + "/" + own);
++    }
++    return parts;
++}
++
++std::vector<std::string> sdGameExts(const std::string& emulator) {
++    if (emulator == "azahar") return {"3ds", "cci", "cia", "cxi", "zcci", "zcia", "zcxi"};
++    if (emulator == "ppsspp") return {"iso", "cso", "chd", "zso"};
++    if (emulator == "armsx2") return {"iso", "chd", "cso", "zso"};
++    if (emulator == "drastic") return {"nds", "dsi", "srl", "zip", "7z", "rar"};
++    return {};
 +}
 +
 +std::string sdPrefsGet(const std::string& prefs, const std::string& name) {
@@ -3955,10 +4015,10 @@ index 00000000000..55ffab13100
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAppFiles.h b/frameworks/base/cmds/gammaos-nano/NanoAppFiles.h
 new file mode 100644
-index 00000000000..8fde7ba66b0
+index 00000000000..777f91b9fc0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAppFiles.h
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,138 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -4023,6 +4083,29 @@ index 00000000000..8fde7ba66b0
 +// (/data/data/<pkg>). The root the source is confined to (the engine checks it again when it runs),
 +// or "" when it is none of them. root: as in NanoBiosUtil.h.
 +std::string sdSourceRoot(const std::string& src, const std::string& pkg, const std::string& root = std::string());
++// The volume a folder is on: "primary" (internal storage) or a card's or drive's id, "" for anything
++// else. Any spelling: /storage/<id>, /mnt/media_rw/<id>, /sdcard, links, or a folder picked through
++// Android (a content:// tree address). root: as in NanoBiosUtil.h.
++std::string sdVolumeOf(const std::string& path, const std::string& root = std::string());
++// a is on b's volume (a card's id in any case: it is a FAT serial).
++bool sdSameVolume(const std::string& a, const std::string& b, const std::string& root = std::string());
++// Move Emulator Files: where an emulator's folder is, as to the card sd it moves to. On another drive
++// it moves. In the card's emulator_config it was moved before. Elsewhere on the card it is left
++// there and never copied (it may hold more than the emulator's files: games). Any spelling, as
++// sdVolumeOf, and any case.
++enum SdPlace { kSdElsewhere = 0, kSdMovedBefore, kSdLeftOnCard };
++SdPlace sdCardPlace(const std::string& from, const std::string& sd, const std::string& root = std::string());
++
++// ---- Move Emulator Files to microSD ----
++// Azahar's own folders in its user folder (CITRA_DIRECTORY), as Azahar names them, each a pair
++// (from/<name>, to/<name>); a name is matched in any case. Its games and any other folder stay where
++// they are: the user folder may be the games' folder. Not cache, log and shaders, which Azahar makes
++// again.
++std::vector<std::pair<std::string, std::string>> azaharMoveParts(const std::string& from, const std::string& to);
++// The game files a move leaves out of an emulator's folders, by extension: "azahar", "ppsspp",
++// "armsx2" and "drastic" (both DS emulators). None for another. Not Azahar's homebrew (.3dsx): it
++// is kept in sdmc/3ds, which moves.
++std::vector<std::string> sdGameExts(const std::string& emulator);
 +
 +// ---- settings text ----
 +std::string sdPrefsGet(const std::string& prefs, const std::string& name);   // a <string>, "" = not set
@@ -21241,10 +21324,10 @@ index 812afc70f7b..c31d15827c8 100644
  };
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp b/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp
 new file mode 100644
-index 00000000000..6170b000ff3
+index 00000000000..6b3fdc2e60b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp
-@@ -0,0 +1,943 @@
+@@ -0,0 +1,1098 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -21275,6 +21358,7 @@ index 00000000000..6170b000ff3
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
++#include <strings.h>
 +#include <sys/stat.h>
 +#include <sys/syscall.h>
 +#include <unistd.h>
@@ -21315,15 +21399,6 @@ index 00000000000..6170b000ff3
 +        if ((i != dir.size() && dir[i] != '/') || nanoscraper::isVolumeRoot(dir.substr(0, i))) continue;
 +        if (::mkdir(dir.substr(0, i).c_str(), 0775) == 0 && made) made->push_back(dir.substr(0, i));
 +    }
-+}
-+
-+std::string sizeText(uint64_t bytes) {
-+    char buf[32];
-+    const double b = (double)bytes;
-+    if (b >= 1024.0 * 1024.0 * 1024.0) snprintf(buf, sizeof(buf), "%.2f GB", b / (1024.0 * 1024.0 * 1024.0));
-+    else if (b >= 1024.0 * 1024.0) snprintf(buf, sizeof(buf), "%.1f MB", b / (1024.0 * 1024.0));
-+    else snprintf(buf, sizeof(buf), "%.0f KB", b / 1024.0);
-+    return buf;
 +}
 +
 +// A regular file, opened without following a link anywhere on its path (O_NONBLOCK while opening,
@@ -21475,6 +21550,15 @@ index 00000000000..6170b000ff3
 +}
 +
 +}  // namespace
++
++std::string sizeText(uint64_t bytes) {
++    char buf[32];
++    const double b = (double)bytes;
++    if (b >= 1024.0 * 1024.0 * 1024.0) snprintf(buf, sizeof(buf), "%.2f GB", b / (1024.0 * 1024.0 * 1024.0));
++    else if (b >= 1024.0 * 1024.0) snprintf(buf, sizeof(buf), "%.1f MB", b / (1024.0 * 1024.0));
++    else snprintf(buf, sizeof(buf), "%.0f KB", b / 1024.0);
++    return buf;
++}
 +
 +int openNoFollow(const std::string& path, int flags) {
 +    if (path.empty() || path[0] != '/') { errno = EINVAL; return -1; }
@@ -21670,15 +21754,26 @@ index 00000000000..6170b000ff3
 +    std::vector<std::pair<size_t, std::string>> junk;        // a move's leftover temporary files
 +    std::vector<std::string> srcReal(pairs.size());
 +    int unreadable = 0, missingRequired = 0;
++    std::vector<int> pairBad(pairs.size());   // each pair's part of unreadable and missingRequired
++    std::vector<int> pairMissing(pairs.size());   // and of missingRequired alone
++    auto bad = [&](size_t pi) { unreadable++; pairBad[pi]++; };
++    // A file left out by its extension (an emulator's games).
++    auto skipExt = [&](size_t pi, const char* name) {
++        const char* dot = strrchr(name, '.');
++        if (!dot || dot == name) return false;
++        for (const auto& x : pairs[pi].skipExts)
++            if (strcasecmp(dot + 1, x.c_str()) == 0) return true;
++        return false;
++    };
 +    std::function<void(size_t, int, const std::string&)> walk = [&](size_t pi, int fd, const std::string& rel) {
 +        const int dfd = dup(fd);
 +        DIR* d = dfd >= 0 ? fdopendir(dfd) : nullptr;
-+        if (!d) { if (dfd >= 0) close(dfd); unreadable++; return; }
++        if (!d) { if (dfd >= 0) close(dfd); bad(pi); return; }
 +        bool any = false;
 +        for (;;) {
 +            errno = 0;
 +            dirent* e = readdir(d);
-+            if (!e) { if (errno != 0) unreadable++; break; }
++            if (!e) { if (errno != 0) bad(pi); break; }
 +            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
 +            const std::string r = rel.empty() ? std::string(e->d_name) : rel + "/" + e->d_name;
 +            struct stat st;
@@ -21690,18 +21785,18 @@ index 00000000000..6170b000ff3
 +                continue;
 +            }
 +            any = true;
-+            if (!there) { if (errno != ENOENT) unreadable++; continue; }
++            if (!there) { if (errno != ENOENT) bad(pi); continue; }
 +            const auto& skip = pairs[pi].skipDirs;
 +            if (S_ISDIR(st.st_mode)) {
 +                if (std::find(skip.begin(), skip.end(), r) != skip.end()) continue;
 +                const int child = openat(fd, e->d_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-+                if (child < 0) { if (errno != ENOENT) unreadable++; continue; }
++                if (child < 0) { if (errno != ENOENT) bad(pi); continue; }
 +                walk(pi, child, r);
 +                close(child);
 +            } else if (S_ISREG(st.st_mode)) {
-+                items.push_back({pi, r});
++                if (!skipExt(pi, e->d_name)) items.push_back({pi, r});
 +            } else if (S_ISLNK(st.st_mode) && pairs[pi].move) {
-+                unreadable++;   // would be lost: nothing moves
++                bad(pi);   // would be lost: nothing moves
 +            }
 +        }
 +        closedir(d);
@@ -21712,41 +21807,43 @@ index 00000000000..6170b000ff3
 +        emptyDirs.clear();
 +        junk.clear();
 +        unreadable = 0; missingRequired = 0;
++        std::fill(pairBad.begin(), pairBad.end(), 0);
++        std::fill(pairMissing.begin(), pairMissing.end(), 0);
 +        for (size_t i = 0; i < pairs.size(); i++) {
 +            const Pair& pr = pairs[i];
 +            srcReal[i].clear();
 +            if (pr.src == pr.dst) continue;
 +            struct stat st;
 +            if (lstat(pr.src.c_str(), &st) != 0) {
-+                if (errno != ENOENT) unreadable++;
-+                else if (pr.required) missingRequired++;
++                if (errno != ENOENT) bad(i);
++                else if (pr.required) { missingRequired++; pairBad[i]++; pairMissing[i]++; }
 +                continue;
 +            }
 +            std::string real = realParent(pr.src);
-+            if (lstat(real.c_str(), &st) != 0) { unreadable++; continue; }
++            if (lstat(real.c_str(), &st) != 0) { bad(i); continue; }
 +            if (S_ISLNK(st.st_mode)) {
 +                char buf[PATH_MAX];
 +                // A move's source that is a link: what it points at is not the program's to give away.
 +                if (pr.move || !realpath(real.c_str(), buf) || stat(buf, &st) != 0) {
 +                    ALOGW("ps3menu: copy: %s is a link; not %s", pr.src.c_str(), pr.move ? "moved" : "copied");
-+                    unreadable++;
++                    bad(i);
 +                    continue;
 +                }
 +                real = buf;
 +            }
 +            if (!pr.srcRoot.empty() && !under(sdCanon(real), pr.srcRoot)) {
 +                ALOGW("ps3menu: move: %s is not inside %s", real.c_str(), pr.srcRoot.c_str());
-+                unreadable++;
++                bad(i);
 +                continue;
 +            }
 +            srcReal[i] = real;
 +            if (S_ISDIR(st.st_mode)) {
 +                const int fd = openNoFollow(real, O_RDONLY | O_DIRECTORY);
-+                if (fd < 0) { unreadable++; continue; }
++                if (fd < 0) { bad(i); continue; }
 +                walk(i, fd, std::string());
 +                close(fd);
 +            } else if (S_ISREG(st.st_mode)) {
-+                items.push_back({i, std::string()});   // a single file
++                if (!skipExt(i, nameOf(real).c_str())) items.push_back({i, std::string()});   // a single file
 +            }
 +        }
 +    };
@@ -21754,101 +21851,204 @@ index 00000000000..6170b000ff3
 +    std::vector<std::string> canonDst(pairs.size());
 +    for (size_t i = 0; i < pairs.size(); i++) canonDst[i] = sdCanon(pairs[i].dst);
 +
++    // groupsApart: the groups left as they were, before anything is copied. Their pairs leave the
++    // job (whatever they would have copied is not counted or copied).
++    std::vector<int> failedGroups;
++    auto dropGroups = [&](const std::vector<GroupProblem>& gone) {
++        if (gone.empty()) return;
++        auto isGone = [&](int g) {
++            return std::any_of(gone.begin(), gone.end(), [&](const GroupProblem& p) { return p.group == g; });
++        };
++        std::vector<Pair> keep;
++        for (auto& p : pairs) if (!isGone(p.group)) keep.push_back(std::move(p));
++        pairs = std::move(keep);
++        for (const auto& p : gone) {
++            ALOGW("ps3menu: move: group %d left as it is (%d)", p.group, p.why);
++            failedGroups.push_back(p.group);
++            res.problems.push_back(p);
++        }
++        srcReal.assign(pairs.size(), std::string());
++        pairBad.assign(pairs.size(), 0);
++        pairMissing.assign(pairs.size(), 0);
++        collect();
++        canonDst.assign(pairs.size(), std::string());
++        for (size_t i = 0; i < pairs.size(); i++) canonDst[i] = sdCanon(pairs[i].dst);
++    };
++    // The groups with a source that cannot be read, or a required one that is missing (only that:
++    // kGroupMissing).
++    auto unreadableGroups = [&]() {
++        std::vector<GroupProblem> gone;
++        for (size_t i = 0; i < pairs.size(); i++) {
++            if (!pairBad[i]) continue;
++            const int g = pairs[i].group;
++            const int why = pairMissing[i] == pairBad[i] ? kGroupMissing : kGroupUnreadable;
++            auto it = std::find_if(gone.begin(), gone.end(), [&](const GroupProblem& p) { return p.group == g; });
++            if (it == gone.end()) gone.push_back({g, why});
++            else if (why == kGroupUnreadable) it->why = why;
++        }
++        return gone;
++    };
++    if (h.groupsApart) dropGroups(unreadableGroups());
++
 +    // Room for what will be copied, on each destination drive, before anything is closed or copied:
-+    // every file the job writes (not the ones it leaves because one is there), rounded up to the
-+    // drive's cluster, a cluster per new folder, and 8 MB to spare.
++    // every file the job writes (not the ones it leaves because one is there or it is left out),
++    // rounded up to the drive's cluster, a cluster per new folder, and 8 MB to spare. groupsApart:
++    // each group in the job's order, while there is room for it; one there is no room for is left
++    // as it is (dropGroups), and the next one may still fit.
 +    {
++        struct Drive { std::string path; uint64_t avail = 0, cluster = 4096; bool known = false; };
 +        // An overwrite needs only what it adds, but its copy sits beside the old file until the rename.
-+        struct Need { std::string path; uint64_t want = 0, avail = 0, cluster = 4096, peak = 0; bool known = false; };
-+        std::map<dev_t, Need> need;
++        struct Need { uint64_t want = 0, peak = 0; };
++        std::map<dev_t, Drive> drives;
++        std::map<dev_t, Need> total;   // what the groups kept need
 +        std::set<std::string> newDirs, counted;
-+        std::map<std::string, std::pair<dev_t, std::string>> parentOf;   // a folder: its drive and nearest existing folder
-+        auto drive = [&](dev_t dev, const std::string& path) -> Need& {
-+            Need& n = need[dev];
-+            if (n.path.empty()) {
-+                n.path = path;
++        // A folder: its drive, nearest existing folder, and the missing folders up to it.
++        struct Place { dev_t dev = 0; std::string parent; std::vector<std::string> made; };
++        std::map<std::string, Place> parentOf;
++        auto drive = [&](dev_t dev, const std::string& path) -> Drive& {
++            Drive& d = drives[dev];
++            if (d.path.empty()) {
++                d.path = path;
 +                struct statvfs vfs;
 +                if ((h.statvfs ? h.statvfs(path.c_str(), &vfs) : ::statvfs(path.c_str(), &vfs)) == 0) {
-+                    n.known = true;
-+                    if (vfs.f_bsize) n.cluster = (uint64_t)vfs.f_bsize;
-+                    n.avail = (uint64_t)vfs.f_bavail * (uint64_t)vfs.f_frsize;
-+                    n.want = 8ull * 1024 * 1024;
++                    d.known = true;
++                    if (vfs.f_bsize) d.cluster = (uint64_t)vfs.f_bsize;
++                    d.avail = (uint64_t)vfs.f_bavail * (uint64_t)vfs.f_frsize;
 +                }
 +            }
-+            return n;
++            return d;
 +        };
-+        // The drive a new folder lands on, its missing parents counted a cluster each.
-+        auto place = [&](const std::string& dirPath) -> std::map<std::string, std::pair<dev_t, std::string>>::iterator {
++        auto placeOf = [&](const std::string& dirPath) -> const Place& {
 +            auto pit = parentOf.find(dirPath);
-+            if (pit != parentOf.end()) return pit;
++            if (pit != parentOf.end()) return pit->second;
++            Place pl;
 +            std::string dir = dirPath;
-+            std::vector<std::string> made;
 +            struct stat dirSt{};
 +            while (dir.size() > 1 && stat(dir.c_str(), &dirSt) != 0) {
-+                made.push_back(dir);
++                pl.made.push_back(dir);
 +                dir = dirOf(dir);
 +            }
-+            pit = parentOf.emplace(dirPath, std::make_pair(dirSt.st_dev, dir)).first;
-+            if (dir.size() > 1) {
-+                Need& n = drive(dirSt.st_dev, dir);
-+                for (const auto& m : made) if (newDirs.insert(m).second) n.want += n.cluster;
-+            }
-+            return pit;
++            pl.dev = dirSt.st_dev;
++            pl.parent = dir;
++            return parentOf.emplace(dirPath, std::move(pl)).first->second;
 +        };
-+        size_t seen = 0;
-+        for (const auto& it : items) {
-+            if ((++seen & 255) == 0 && cancelled()) break;
-+            const Pair& pr = pairs[it.pair];
-+            if (!pr.merged.empty() && std::find(pr.merged.begin(), pr.merged.end(), it.rel) != pr.merged.end()) continue;
-+            const std::string src = join(srcReal[it.pair], it.rel);
-+            const std::string dst = join(canonDst[it.pair], it.rel);
-+            if (!counted.insert(dst).second) continue;   // another pair of the job writes it already
-+            struct stat sst, dstSt;
-+            if (lstat(src.c_str(), &sst) != 0) continue;
-+            const bool exists = lstat(dst.c_str(), &dstSt) == 0;
-+            if (exists && !pr.overwrite && (pr.move || !pr.replaceOlder || sst.st_mtime <= dstSt.st_mtime)) continue;
-+            auto pit = place(dirOf(dst));
-+            if (pit->second.second.size() <= 1) continue;
-+            Need& n = drive(pit->second.first, pit->second.second);
-+            if (!n.known) continue;
-+            const uint64_t size = ((uint64_t)sst.st_size + n.cluster - 1) / n.cluster * n.cluster;
-+            if (exists && S_ISREG(dstSt.st_mode)) {
-+                const uint64_t old = ((uint64_t)dstSt.st_size + n.cluster - 1) / n.cluster * n.cluster;
-+                if (size > old) n.want += size - old;
-+                n.peak = std::max(n.peak, size);
-+            } else {
-+                n.want += size;
-+            }
-+        }
-+        for (const auto& ed : emptyDirs) place(join(canonDst[ed.first], ed.second));
-+        for (auto& kv : need) kv.second.want += kv.second.peak;
++        // Each part of the job: the whole job, or each group in order (groupsApart).
++        std::vector<int> parts;
++        std::map<int, std::vector<size_t>> partItems, partDirs;
++        auto partOf = [&](size_t pi) { return h.groupsApart ? pairs[pi].group : 0; };
++        for (size_t i = 0; i < pairs.size(); i++)
++            if (std::find(parts.begin(), parts.end(), partOf(i)) == parts.end()) parts.push_back(partOf(i));
++        for (size_t i = 0; i < items.size(); i++) partItems[partOf(items[i].pair)].push_back(i);
++        for (size_t i = 0; i < emptyDirs.size(); i++) partDirs[partOf(emptyDirs[i].first)].push_back(i);
 +        std::string problem;
-+        for (const auto& kv : need) {
-+            const Need& n = kv.second;
-+            if (!n.known) continue;
-+            ALOGI("ps3menu: copy: %s needs %llu bytes, %llu free", n.path.c_str(),
-+                  (unsigned long long)n.want, (unsigned long long)n.avail);
-+            if (n.want > n.avail) {
++        std::vector<GroupProblem> noRoom;
++        size_t seen = 0;
++        for (int part : parts) {
++            std::map<dev_t, Need> need;
++            std::set<std::string> dirs, files;   // this part's new folders, and the files it writes
++            // The drive a new folder lands on, its missing parents counted a cluster each.
++            auto place = [&](const std::string& dirPath) -> const Place& {
++                const Place& pl = placeOf(dirPath);
++                if (pl.parent.size() > 1) {
++                    const Drive& d = drive(pl.dev, pl.parent);
++                    Need& n = need[pl.dev];
++                    for (const auto& m : pl.made)
++                        if (!newDirs.count(m) && dirs.insert(m).second) n.want += d.cluster;
++                }
++                return pl;
++            };
++            for (size_t ii : partItems[part]) {
++                if ((++seen & 255) == 0 && cancelled()) break;
++                const Item& it = items[ii];
++                const Pair& pr = pairs[it.pair];
++                if (!pr.merged.empty() && std::find(pr.merged.begin(), pr.merged.end(), it.rel) != pr.merged.end()) continue;
++                const std::string src = join(srcReal[it.pair], it.rel);
++                const std::string dst = join(canonDst[it.pair], it.rel);
++                if (counted.count(dst) || !files.insert(dst).second) continue;   // another pair of the job writes it already
++                struct stat sst, dstSt;
++                if (lstat(src.c_str(), &sst) != 0) continue;
++                const bool exists = lstat(dst.c_str(), &dstSt) == 0;
++                if (exists && !pr.overwrite && (pr.move || !pr.replaceOlder || sst.st_mtime <= dstSt.st_mtime)) continue;
++                const Place& pl = place(dirOf(dst));
++                if (pl.parent.size() <= 1) continue;
++                const Drive& d = drive(pl.dev, pl.parent);
++                if (!d.known) continue;
++                Need& n = need[pl.dev];
++                const uint64_t size = ((uint64_t)sst.st_size + d.cluster - 1) / d.cluster * d.cluster;
++                if (exists && S_ISREG(dstSt.st_mode)) {
++                    const uint64_t old = ((uint64_t)dstSt.st_size + d.cluster - 1) / d.cluster * d.cluster;
++                    if (size > old) n.want += size - old;
++                    n.peak = std::max(n.peak, size);
++                } else {
++                    n.want += size;
++                }
++            }
++            for (size_t di : partDirs[part]) place(join(canonDst[emptyDirs[di].first], emptyDirs[di].second));
++            // With what the parts kept so far need on each drive.
++            GroupProblem lack;
++            for (const auto& kv : need) {
++                const Drive& d = drives[kv.first];
++                if (!d.known) continue;
++                const Need& t = total[kv.first];
++                const uint64_t want = 8ull * 1024 * 1024 + t.want + kv.second.want + std::max(t.peak, kv.second.peak);
++                if (want > d.avail) {
++                    // What it needs, and what the parts kept so far leave of the drive.
++                    const uint64_t kept = 8ull * 1024 * 1024 + t.want + t.peak;
++                    lack = {part, kGroupNoRoom, h.groupsApart ? kv.second.want + kv.second.peak : want,
++                            h.groupsApart ? d.avail - std::min(d.avail, kept) : d.avail};
++                    if (h.groupsApart)
++                        ALOGI("ps3menu: copy: group %d: %s needs %llu bytes, %llu free", part, d.path.c_str(),
++                              (unsigned long long)want, (unsigned long long)d.avail);
++                    break;
++                }
++            }
++            if (lack.why && h.groupsApart) {
++                noRoom.push_back(lack);
++                continue;
++            }
++            if (lack.why) {
 +                char buf[256];
 +                snprintf(buf, sizeof(buf), trDyn("Not enough space: %s needed, %s free. Nothing was copied."),
-+                         sizeText(n.want).c_str(), sizeText(n.avail).c_str());
++                         sizeText(lack.need).c_str(), sizeText(lack.avail).c_str());
 +                problem = buf;
-+                break;
 +            }
++            for (const auto& kv : need) {
++                total[kv.first].want += kv.second.want;
++                total[kv.first].peak = std::max(total[kv.first].peak, kv.second.peak);
++            }
++            newDirs.insert(dirs.begin(), dirs.end());
++            counted.insert(files.begin(), files.end());
 +        }
-+        if (!problem.empty() || cancelled()) {   // nothing stopped or copied yet
++        for (const auto& kv : total) {
++            const Drive& d = drives[kv.first];
++            if (!d.known) continue;
++            ALOGI("ps3menu: copy: %s needs %llu bytes, %llu free", d.path.c_str(),
++                  (unsigned long long)(8ull * 1024 * 1024 + kv.second.want + kv.second.peak), (unsigned long long)d.avail);
++        }
++        if (!cancelled()) dropGroups(noRoom);
++        const bool noneLeft = h.groupsApart && pairs.empty() && !failedGroups.empty();
++        if (!problem.empty() || cancelled() || noneLeft) {   // nothing stopped or copied yet
 +            c.total = (int)items.size();
 +            if (!problem.empty()) {
 +                c.fail++;
 +                c.error = problem;
 +            }
++            if (noneLeft) {
++                c.fail += (int)failedGroups.size();
++                c.error = trDyn("Some files could not be copied.");
++                res.allGroupsOut = true;
++            }
++            res.failedGroups = failedGroups;
 +            report();
 +            return res;
 +        }
 +    }
 +
 +    // The programs whose files move are closed first (they write their settings when they close).
-+    if (h.stopPrograms && h.stopPrograms()) collect();
++    if (h.stopPrograms && h.stopPrograms()) {
++        collect();
++        if (h.groupsApart) dropGroups(unreadableGroups());
++    }
 +    c.total = (int)items.size();
 +    if (missingRequired > 0) {
 +        c.fail += missingRequired;
@@ -21858,6 +22058,7 @@ index 00000000000..6170b000ff3
 +        c.error = trDyn("Some folders could not be read.");
 +    }
 +    report();
++    const std::string errorBefore = c.error;   // groupsApart: a group's failed copies are its problem below
 +    std::vector<std::string> madeDirs;   // folders this job made, for a move given back
 +    bool stopped = false;
 +    auto isMerged = [&](const Item& it) {
@@ -22001,19 +22202,41 @@ index 00000000000..6170b000ff3
 +        for (const auto& w : ios)
 +            if (w.noReplaceUnsupported) io->noReplaceUnsupported = true;
 +    }
++    // groupsApart: a group with a file that did not copy (or was not copied: the destination filled
++    // up) is left as it is; the others go on.
++    std::set<int> copyFailed;
++    auto groupOut = [&](int g) {
++        return copyFailed.count(g) > 0 || std::find(failedGroups.begin(), failedGroups.end(), g) != failedGroups.end();
++    };
++    if (h.groupsApart && !cancelled())
++        for (const auto& it : items)
++            if (it.result != 0 && it.result != 1 && it.result != 3 && it.result != 4) copyFailed.insert(pairs[it.pair].group);
 +    // Empty folders too: a program may count on one being there.
 +    for (const auto& ed : emptyDirs) {
-+        if (stopped || cancelled()) break;
++        if (h.groupsApart ? cancelled() || groupOut(pairs[ed.first].group) : stopped || cancelled()) {
++            if (h.groupsApart) continue;
++            break;
++        }
 +        const std::string dst = join(pairs[ed.first].dst, ed.second);
 +        struct stat st;
 +        makeDirs(dst, &madeDirs);
 +        if (stat(dst.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) {
 +            c.fail++;
 +            if (c.error.empty()) c.error = trDyn("Some files could not be copied.");
++            if (h.groupsApart) copyFailed.insert(pairs[ed.first].group);
 +            report();
 +        }
 +    }
-+    bool clean = !cancelled() && c.fail == 0;
++    for (int g : copyFailed) {
++        ALOGW("ps3menu: move: group %d did not copy; left as it is", g);
++        failedGroups.push_back(g);
++        res.problems.push_back({g, kGroupCopyFailed});
++    }
++    if (!copyFailed.empty()) c.error = errorBefore;
++    // groupsApart: clean while any group copied (the others are left as they were below).
++    const bool anyGroupLeft = std::any_of(pairs.begin(), pairs.end(), [&](const Pair& p) { return !groupOut(p.group); });
++    bool clean = !cancelled() && (h.groupsApart ? anyGroupLeft : c.fail == 0);
++    if (h.groupsApart && !cancelled() && !anyGroupLeft) res.allGroupsOut = true;
 +    const bool anyMove = std::any_of(pairs.begin(), pairs.end(), [](const Pair& p) { return p.move; });
 +    if (clean && anyMove) {
 +        // Everything copied on its drive before any original goes: one flush per destination drive,
@@ -22037,7 +22260,6 @@ index 00000000000..6170b000ff3
 +    // group whose program could not be pointed at it stay where they were). Once that starts the
 +    // job can no longer be cancelled.
 +    std::vector<Conflict> conflicts;
-+    std::vector<int> failedGroups;
 +    bool backupFailed = false, dstMissing = false;
 +    if (anyMove && !clean) {
 +        // Cancelled or failed: the card gets back what it had (the files and folders this job made there).
@@ -22056,9 +22278,14 @@ index 00000000000..6170b000ff3
 +            srcReal[i] = realParent(pairs[i].src);
 +        };
 +        for (int g : groups) {
++            if (groupOut(g)) continue;   // groupsApart: left as it is
 +            c.status = trDyn("Updating settings...");
 +            report();
-+            if (h.relocate && !h.relocate(g)) { failedGroups.push_back(g); continue; }
++            if (h.relocate && !h.relocate(g)) {
++                failedGroups.push_back(g);
++                res.problems.push_back({g, kGroupNotSet});
++                continue;
++            }
 +            // A folder its program has no setting for: set aside (emptied below like any original) and
 +            // replaced by a link to its copy. Any of the group's links failing puts them all back.
 +            std::vector<std::pair<size_t, std::string>> linked;   // pair, its original's own path
@@ -22077,6 +22304,7 @@ index 00000000000..6170b000ff3
 +                    relink(l.first);
 +                }
 +                failedGroups.push_back(g);
++                res.problems.push_back({g, kGroupNotSet});
 +            }
 +        }
 +        auto failed = [&](int group) { return std::find(failedGroups.begin(), failedGroups.end(), group) != failedGroups.end(); };
@@ -22084,6 +22312,15 @@ index 00000000000..6170b000ff3
 +        // would keep it over newer originals.
 +        for (const auto& it : items)
 +            if (it.created && failed(pairs[it.pair].group)) unlink(join(pairs[it.pair].dst, it.rel).c_str());
++        if (h.groupsApart) {   // and the folders it made for it, once empty (never a folder a group kept uses)
++            auto inGroups = [&](const std::string& d, bool out) {
++                return std::any_of(pairs.begin(), pairs.end(), [&](const Pair& p) {
++                    return failed(p.group) == out && (d == p.dst || under(d, p.dst) || under(p.dst, d));
++                });
++            };
++            for (auto d = madeDirs.rbegin(); d != madeDirs.rend(); ++d)
++                if (inGroups(*d, true) && !inGroups(*d, false)) rmdir(d->c_str());
++        }
 +        c.status = trDyn("Removing moved files...");
 +        report();
 +        sync();   // the settings and links just changed (the copies were flushed above)
@@ -22171,7 +22408,8 @@ index 00000000000..6170b000ff3
 +    }
 +    if (!failedGroups.empty()) {
 +        c.fail += (int)failedGroups.size();
-+        if (c.error.empty()) c.error = trDyn("Some programs could not be set to use the microSD card.");
++        // groupsApart: problems says which, and why.
++        if (c.error.empty() && !h.groupsApart) c.error = trDyn("Some programs could not be set to use the microSD card.");
 +    }
 +    if (backupFailed || dstMissing) {
 +        c.fail++;
@@ -22190,10 +22428,10 @@ index 00000000000..6170b000ff3
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFileJob.h b/frameworks/base/cmds/gammaos-nano/NanoFileJob.h
 new file mode 100644
-index 00000000000..48472601842
+index 00000000000..e438987dafc
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFileJob.h
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,144 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -22243,6 +22481,7 @@ index 00000000000..48472601842
 +    std::vector<std::string> merged;
 +    std::vector<std::string> mergedInto; // where merged's data waits (same relative paths): an original goes once that has
 +    std::vector<std::string> skipDirs;   // folders under src left out (another pair moves them)
++    std::vector<std::string> skipExts;   // files under src left out by extension, any case, no dot (games)
 +    int group = -1;
 +    std::string linkTo;                  // a move: a link to here replaces src (its program has no setting for it)
 +    std::string srcRoot;                 // set: src must really be inside this folder (sdSourceRoot) when the job runs
@@ -22281,17 +22520,30 @@ index 00000000000..48472601842
 +    std::function<std::string(const std::string&)> rawPath;              // a path by its backing mount
 +    CopyIo io;
 +    int copyThreads = 0;                                                 // 0: kCopyThreads
++    // A move of several programs' files (Move Emulator Files): a group that cannot move (no room for
++    // it, a folder that cannot be read, a file that does not copy) is left as it is, and the others
++    // move. Else one such problem stops the whole job.
++    bool groupsApart = false;
 +};
++
++// Why a group was left as it was. need and avail: the room it needed on its drive, and what was free.
++// kGroupMissing: a required source (Pair::required) is not there.
++enum GroupWhy { kGroupNoRoom = 1, kGroupUnreadable, kGroupCopyFailed, kGroupNotSet, kGroupMissing };
++struct GroupProblem { int group = -1; int why = 0; uint64_t need = 0, avail = 0; };
 +
 +struct Result {
 +    Counters counters;
 +    std::vector<Conflict> conflicts;
-+    std::vector<int> failedGroups;   // groups whose relocation failed (kept as they were)
++    std::vector<int> failedGroups;   // groups kept as they were: their relocation failed, or (groupsApart) problems
++    std::vector<GroupProblem> problems;   // each of failedGroups once, in the order they failed
 +    bool committed = false;          // a move past its copy
++    bool allGroupsOut = false;       // groupsApart: every group was left as it was (problems says why)
 +    bool incomplete = false;         // a move whose backup or deletion stopped part way
 +};
 +
 +Result run(std::vector<Pair> pairs, const Hooks& hooks);
++
++std::string sizeText(uint64_t bytes);   // "133.69 GB", "5.0 MB", "12 KB"
 +
 +// ---- files ----
 +enum CopyMode {
@@ -26174,7 +26426,7 @@ index dcd7bbaf475..cc801bdf09a 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..d534ce7d810 100644
+index 88e7cae6699..f271f6f21f0 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -38,6 +38,8 @@
@@ -27663,7 +27915,7 @@ index 88e7cae6699..d534ce7d810 100644
      void gsRemoveSystem(int sysIdx);           // remove a custom system + its caches
      void gsOpenRemoveConfirm(int sysIdx);      // Cancel / Remove confirm chooser
  
-@@ -3073,6 +3721,90 @@ private:
+@@ -3073,6 +3721,93 @@ private:
      std::vector<std::string> mountedShareNames() const;
      void gsFolderSelect(const std::string& path); // add a folder as a rawpath scan source
      void drasticDataFolderSelect(const std::string& path); // #90: set persist.gammaos.drastic.data_dir (folder-picker target 5)
@@ -27690,7 +27942,9 @@ index 88e7cae6699..d534ce7d810 100644
 +    using FileConflict = nanofilejob::Conflict;
 +    std::vector<FileConflict> mFileJobConflicts;           // the last move's (render thread once it ended)
 +    std::string mFileJobBackupRoot;                        // where they are
-+    std::vector<int> mFileJobFailedGroups;                 // groups whose relocation failed (kept as they were)
++    std::vector<int> mFileJobFailedGroups;                 // groups kept as they were (relocation failed, or a problem)
++    std::vector<nanofilejob::GroupProblem> mFileJobProblems;   // why, for a move of emulator files (groupsApart)
++    bool mFileJobAllOut = false;                           // and every one of them was left as it was
 +    std::vector<std::string> mFileJobStopPkgs;             // closed before the job's files are copied
 +    bool mFileJobCommitted = false;                        // a move past its copy: no cancelling it now (under mScrapeMutex)
 +    bool mFileJobIncomplete = false;   // a move whose backup or deletion stopped part way (under mScrapeMutex)
@@ -27710,6 +27964,7 @@ index 88e7cae6699..d534ce7d810 100644
 +    std::string mSdMoveRoot, mSdMoveCard, mSdMoveOldScrapeDir;
 +    std::vector<std::string> mSdMoveUnmapped;              // data of games in no system folder
 +    std::map<std::string, std::string> mSdMoveEmuDirs;     // emulator -> its new folder
++    std::vector<int> mSdMoveLeftOnCard;                    // emulators whose folder is on the card already (left there)
 +    int mSdMoveConflictKind = 0;
 +    bool mSdMoveOverwriteEsde = false, mSdMoveOverwriteRa = false, mSdMoveRaIncluded = false;
 +    int  mFileJobKind = 0;
@@ -27754,7 +28009,7 @@ index 88e7cae6699..d534ce7d810 100644
      void drasticCheatsFolderSelect(const std::string& path); // persist.gammaos.drastic.cheats_dir (folder-picker target 8)
      void drasticPerfRestoreCheck();            // put back the global performance mode a per-game one parked
      void mouseModeHomeGuard();                 // gammapad mouse mode off whenever the home is the foreground
-@@ -3081,8 +3813,17 @@ private:
+@@ -3081,8 +3816,17 @@ private:
      void gsRemoveScanSource(int srcIdx);       // drop a scan source from the edited system
      void gsDisableDefaultFolder(const std::string& alias);  // remove a default scan folder (alias) from the edited system
      void gsEnableDefaultFolder(const std::string& alias);   // restore a previously-removed default scan folder
@@ -27772,7 +28027,7 @@ index 88e7cae6699..d534ce7d810 100644
  
      // ======================= File Explorer (Settings > File Explorer) =======================
      // A controller-first file manager that reuses the folder-picker navigation (opendir/readdir,
-@@ -3106,8 +3847,32 @@ private:
+@@ -3106,8 +3850,32 @@ private:
      // Async copy/move/delete: the worker holds its OWN shared_ptr to this result block and touches
      // ONLY the block + value-captured paths (never `this`), so a teardown mid-op cannot use-after-free.
      // feTick polls done and reaps. One op at a time (mFeOp non-null = busy).
@@ -27806,7 +28061,7 @@ index 88e7cae6699..d534ce7d810 100644
      void feOpen();                              // open the explorer at storage roots (from the Settings leaf)
      void buildFileBrowser(const std::string& path, Ps3Level& out);  // list dirs + files at path
      void feRefresh();                           // rebuild the current top level in place after an op
-@@ -3251,7 +4016,7 @@ private:
+@@ -3251,7 +4019,7 @@ private:
          std::string m3uPath;              // non-empty: derived from this .m3u (regenerated on scan);
                                            // empty: user-created (preserved across scans)
      };
@@ -27815,7 +28070,7 @@ index 88e7cae6699..d534ce7d810 100644
      std::vector<std::string> mMusicFolders;
      std::vector<MusicTrack>  mMusicTracks;
      std::vector<MusicPlaylist> mMusicPlaylists;
-@@ -3303,6 +4068,15 @@ private:
+@@ -3303,6 +4071,15 @@ private:
          // altemulator string enables the altemulator badge when non-empty.
          bool favorite = false, completed = false, kidgame = false, broken = false;
          std::string controller, altemulator;
@@ -27831,7 +28086,7 @@ index 88e7cae6699..d534ce7d810 100644
      };
      std::unordered_map<std::string, ScrapeEntry> mScrapeIndex;
      bool mScrapeIndexLoaded = false;
-@@ -3310,6 +4084,7 @@ private:
+@@ -3310,6 +4087,7 @@ private:
      void scraperEnsureLoaded();            // lazy-load index.json
      void scraperPollReload();              // per-frame: live-reload index/names on an external token bump
      void loadScrapeIndex();
@@ -27839,7 +28094,7 @@ index 88e7cae6699..d534ce7d810 100644
      void saveScrapeIndex();
      const ScrapeEntry* scrapeEntryFor(const std::string& romPath);
      const ScrapeEntry* scrapeIndexLookup(const std::string& romPath);   // the manifest entry alone (no cart art)
-@@ -3332,9 +4107,189 @@ private:
+@@ -3332,9 +4110,189 @@ private:
      // scrape store which can differ (e.g. a timezone-shifted release date). Loaded lazily per system
      // and merged with the scrape store's cover paths; absent gamelist.xml -> falls back to the store.
      std::unordered_map<std::string, ScrapeEntry> mEsdeGamelistMeta;  // full romPath -> gamelist metadata
@@ -28031,7 +28286,7 @@ index 88e7cae6699..d534ce7d810 100644
      // Per-game title override (Rename / Edit Title). A user-typed name that overrides
      // the basename-minus-extension display name everywhere (columns / recents / search /
      // Info) AND becomes the scraper search query so a corrected title can match. Stored
-@@ -3392,38 +4347,49 @@ private:
+@@ -3392,38 +4350,49 @@ private:
      void openHelpPage();                    // Settings > User Guide: scrollable, themed help page
      void scrapeOneSystem(int sysIdx);      // Game Systems editor action
      // One ROM of work, fully snapshotted so the worker never touches mXmbSystems.
@@ -28108,7 +28363,7 @@ index 88e7cae6699..d534ce7d810 100644
      // scrape worker state
      std::mutex mScrapeMutex;
      bool mScrapeRunning = false;           // worker alive
-@@ -3432,9 +4398,26 @@ private:
+@@ -3432,9 +4401,26 @@ private:
      bool mScrapeDoneFlag = false;          // worker finished -> show summary
      int  mScrapeDone = 0, mScrapeTotal = 0, mScrapeHits = 0, mScrapeFail = 0;
      std::string mScrapeStatus;             // "System / Game" current line (under mutex)
@@ -28136,7 +28391,7 @@ index 88e7cae6699..d534ce7d810 100644
      // Where scraped covers/fanart + index.json live. Default is internal storage; the Boxart
      // Folder setting (persist.gammaos.scraper.dir) moves it to any browsable folder, typically the
      // SD card. names.json (title overrides) always stays in the default internal dir.
-@@ -3444,11 +4427,16 @@ private:
+@@ -3444,11 +4430,16 @@ private:
      bool mScrapeDirAvail = true;           // the configured folder is reachable (external storage mounted)
      int64_t mScrapeDirPollMs = 0;          // availability probe throttle (once a second, uptime)
      std::string mScrapeMoveSrc, mScrapeMoveDst;   // relocation in flight: old/new folder ("" = none)
@@ -28153,7 +28408,7 @@ index 88e7cae6699..d534ce7d810 100644
      void scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEntry>> entries,
                                std::string src, std::string dst);
      void gsOpenClearArtConfirm();          // Game Systems editor: Clear Boxart confirm (theme key 49)
-@@ -3457,8 +4445,11 @@ private:
+@@ -3457,8 +4448,11 @@ private:
      // cartridge icon, freed when leaving the Game category and on sleep/occlusion.
      // ar = width/height. pixel = a PICO-8 cart label: 128x128 pixel art uploaded NEAREST, drawn at an
      // integer multiple of its size (cartPixelSize) so every cart pixel stays square.
@@ -28166,7 +28421,7 @@ index 88e7cae6699..d534ce7d810 100644
      bool mScrapeBoxartOn = false;        // per-frame cache of scraperBoxartEnabled()
      bool mNdsTileIcon = false;           // per-frame cache of persist.gammaos.nano.nds.tileicon (DS Icons On Tiles)
      // Data-loss guards: a loader sets its flag true when the on-disk file EXISTS but could not be
-@@ -3543,36 +4534,19 @@ private:
+@@ -3543,36 +4537,19 @@ private:
      // entry; open()/play() on first track play.
      NanoAudioPlayer mMusicPlayer;
  
@@ -28209,7 +28464,7 @@ index 88e7cae6699..d534ce7d810 100644
      NanoAudioPlayer mAmbiancePlayer;
      std::atomic<bool> mAmbiancePlaying{false};
      void ndsAmbianceTick(bool wantOnHome);   // per-frame: start/loop/stop the carousel ambiance
-@@ -3669,6 +4643,7 @@ private:
+@@ -3669,6 +4646,7 @@ private:
      // machine driving a dedicated headless decoder (never mVideoTest) one video at a time across
      // frames. Gated hard on "no live decoder" - the SoC has ONE HW video decoder (see wpVideoTick).
      void videoThumbTick();                                     // render thread, GL current: advance the auto-thumb machine one step
@@ -28217,7 +28472,7 @@ index 88e7cae6699..d534ce7d810 100644
      void videoThumbEnqueueMissing();                           // after a drain: queue every fresh video with no 'v' poster on disk
      void videoThumbAbandon();                                  // cancel + async-free the headless decoder + reset to IDLE (decoder contended)
      enum VidThumbState { VT_IDLE = 0, VT_OPENING, VT_WAIT_FRAME, VT_CLOSE };
-@@ -3908,6 +4883,8 @@ private:
+@@ -3908,6 +4886,8 @@ private:
      void drawAssCue(const VidCue& c, float W, float H, int prX, int prY,
                      float sx, float sy, bool scaledBorder, float et);   // positioned/coloured ASS cue
      std::vector<std::string> wrapTextToWidth(const std::string& s, float fs, float maxW);   // greedy word-wrap (keeps \n)
@@ -28226,7 +28481,7 @@ index 88e7cae6699..d534ce7d810 100644
      // ASS header + per-event parse (static: pure logic, no member state; access the private nested
      // VidCue/VidSubTrk/AssStyle types). parseAssHeader runs at track build (render thread);
      // parseAssEvent runs on the lazy-cue worker thread from a value-copied style snapshot.
-@@ -3981,7 +4958,6 @@ private:
+@@ -3981,7 +4961,6 @@ private:
      std::vector<std::string> mVidSubOpts;
      int   mVidSubSel = 0;
      bool  mVidPanelTouch = false;           // panel opened by a screen tap -> enlarge icons
@@ -28234,7 +28489,7 @@ index 88e7cae6699..d534ce7d810 100644
      // Debounced touch scrub: NanoAudioPlayer::seek() joins+restarts the decode thread
      // (heavy, blocking on the render thread), so a live drag that seeks every move
      // freezes the render heartbeat and trips the 8s watchdog. Instead the drag only
-@@ -4002,11 +4978,13 @@ private:
+@@ -4002,11 +4981,13 @@ private:
      void drawVideoPanel(float closeT);      // render the panel (closeT>=0 drives close anim)
      // Shared XMB-style media option dialog (video + photo option lists): a solid dark
      // rounded panel centred on screen with a title + touch-capable rows. One look/behaviour
@@ -28251,7 +28506,7 @@ index 88e7cae6699..d534ce7d810 100644
      GLuint vidIcon(int n);                  // load+cache a videoplayer icon (NanoMenuPS3Icons.cpp)
      float  vidIconAR(int n);                // cached aspect ratio (w/h)
      std::map<int, GLuint> mVidIconCache;
-@@ -4053,6 +5031,7 @@ private:
+@@ -4053,6 +5034,7 @@ private:
      bool  mVidSceneClosing = false;
      int   mVidSceneSel = 0;
      int   mVidSceneSelPrev = 0;
@@ -28259,7 +28514,7 @@ index 88e7cae6699..d534ce7d810 100644
      float mVidSceneAnimStart = -1.0f;       // open fade start
      float mVidSceneCloseStart = -1.0f;
      float mVidSceneFocusStart = -1.0f;      // selection-change ease start
-@@ -4111,6 +5090,7 @@ private:
+@@ -4111,6 +5093,7 @@ private:
      void mpNext();
      void mpPrev();
      void musicTick();                  // per-frame: auto-advance on EOS + fades
@@ -28267,7 +28522,7 @@ index 88e7cae6699..d534ce7d810 100644
      bool mpIsOpening() const;          // a track/station is loading (for the open spinner)
      float mMpOpenStartT = 0.0f;        // when the current open began (spinner delay + spin)
      bool mMpOpening = false;           // an OpenPlay was issued and audio has not started/failed yet.
-@@ -4159,10 +5139,6 @@ private:
+@@ -4159,10 +5142,6 @@ private:
      bool   mMpSeekPending = false;
      double mMpSeekTarget = 0.0;        // desired position (seconds) while scrubbing
      float  mMpSeekInputT = 0.0f;       // mEffectTime of the last scrub press
@@ -28278,7 +28533,7 @@ index 88e7cae6699..d534ce7d810 100644
      // Async audio-control worker: NanoAudio control ops (play/pause/stop/seek/open)
      // can block on the audio server / codec; running them on the render thread risks
      // a watchdog abort or a hang. The render thread enqueues a command (cheap) and a
-@@ -4441,6 +5417,7 @@ private:
+@@ -4441,6 +5420,7 @@ private:
      int  gsearchResultAtVisRow(int visRow) const;  // result index at a visual row, -1 for a header/oob
      void renderGlobalSearch();    // draw the overlay (returns nothing; caller gates on mGSearchActive)
      void gsearchTouch();          // DSi theme: tap a result row to select+activate, tap Back to cancel
@@ -28286,7 +28541,7 @@ index 88e7cae6699..d534ce7d810 100644
  
      // VIDEO (R4) - the HW decoder instance for the player. Lazily created in
      // openVideoPlayer, fully torn down in closeVideoPlayer/videoTick so an idle launcher
-@@ -4507,7 +5484,6 @@ private:
+@@ -4507,7 +5487,6 @@ private:
      int  mPhotoGridCursor = 0;
      int  mPhotoGridTop = 0;               // top visible row (scroll, kept in sync with the pixel scroll)
      float mPhotoGridScrollY = 0.0f;       // smooth pixel scroll (finger-driven; source of truth for the render)
@@ -28294,7 +28549,7 @@ index 88e7cae6699..d534ce7d810 100644
      std::string mPhotoGridTitle;
      float mPhotoGridAnim = 0.0f;          // open fade-in
      float mPhotoGridFocusStart = -1.0f;   // focus grow tween start
-@@ -4747,6 +5723,7 @@ private:
+@@ -4747,6 +5726,7 @@ private:
      void   ccPollBottomAppExit();          // watch the launched bottom app; clear + return to CC on exit
      void   ccEndBottomApp(bool stopApp);   // tear down bottom-app state (force-stop optional), restore drop_input
      bool   ccDrainBottomTouch();           // drain the BOTTOM digitizer; true if a touch-DOWN occurred this poll
@@ -28302,7 +28557,7 @@ index 88e7cae6699..d534ce7d810 100644
      bool   ccPollTopTapDown();             // drain the TOP digitizer (gt9xx-1); true if a touch-DOWN occurred
      // Controller-focus pin: point sys.gammaos.nano.focus.display at the panel that should own the gamepad.
      // The Control Center itself never takes focus (it is touch-only); the pin is the top panel whenever the
-@@ -4790,8 +5767,9 @@ private:
+@@ -4790,8 +5770,9 @@ private:
          int   w = -1, h = -1;         // panel size -> layout scale (resize forces a rebuild)
          uint8_t tile[8] = {0};        // per-tile ccActState() 0/1/2 (bg + icon colour + shape + perf label)
          int   wday = -1, mday = -1;   // clock date "MON 20"
@@ -28313,7 +28568,7 @@ index 88e7cae6699..d534ce7d810 100644
              for (int i = 0; i < 8; i++) if (tile[i] != o.tile[i]) return false;
              return true;
          }
-@@ -4804,7 +5782,8 @@ private:
+@@ -4804,7 +5785,8 @@ private:
      void   ccEnsureStaticCache();          // (re)bake the static layers when the signature changes
      void   ccFreeStaticCache();            // delete the FBO + texture (teardown / GPU failure)
      void  pspClockPollInput();
@@ -28323,7 +28578,7 @@ index 88e7cae6699..d534ce7d810 100644
      void  pspClockPollTilt(bool active);       // accel -> smoothed mPspTilt* parallax (gyro peek)
      float pspClockTextFade() const;            // smoothed XMB-text alpha multiplier (5.4)
      float pspClockChromeFade() const;          // whole-canvas backstop opacity (5.5, window 0.58..0.72)
-@@ -4915,6 +5894,9 @@ private:
+@@ -4915,6 +5897,9 @@ private:
      // it red) and beveled into a normal map for the XMB glass relight. Lazily built + cached.
      GLuint mHeartIconTex = 0, mHeartNmapTex = 0;
      void   ensureHeartIcon();               // build mHeartIconTex + mHeartNmapTex once
@@ -28333,7 +28588,7 @@ index 88e7cae6699..d534ce7d810 100644
      GLuint gpGlassNmap(bool round, float wpx, float hpx);    // cached bevel nmap for a gamepad-tester button shape
      // Resolve a system iconRef (builtin:/retroarch:/core:/file:) to a (colour
      // tex, glass bevel nmap) pair, cached by ref string. See NanoMenuPS3Icons.cpp.
-@@ -4935,11 +5917,14 @@ private:
+@@ -4935,11 +5920,14 @@ private:
          std::vector<std::string> activePaths;
          std::string activePath;
          bool valid;              // true if scan found at least one path
@@ -28348,7 +28603,7 @@ index 88e7cae6699..d534ce7d810 100644
      void bgScanThreadFunc();                  // the thread entry point
  
      // Settings column. Pinned as the leftmost XMB column at sentinel index -2.
-@@ -4998,7 +5983,6 @@ private:
+@@ -4998,7 +5986,6 @@ private:
      bool   mPs3WizActive = false;
      int    mPs3WizExit = 0;               // on close: +1 completed/forward, -1 cancelled/back (for the setup step)
      bool   mSetupNetWizSeen = false;      // setup-wizard tracking of the network step's wizard
@@ -28356,7 +28611,7 @@ index 88e7cae6699..d534ce7d810 100644
      int    mPs3WizId = 0;                 // current screen (WizScreen enum, file-local)
      std::vector<int> mPs3WizStack;        // back stack of screen ids
      int    mPs3WizSel = 0;                // chooser/list selection
-@@ -5008,6 +5992,8 @@ private:
+@@ -5008,6 +5995,8 @@ private:
      int    mPs3WizSlideDir = 1;           // +1 forward (enter from right), -1 back
      float  mPs3WizSlideStart = 0.0f;      // mEffectTime at the start of the slide
      float  mPs3WizScreenStart = 0.0f;     // mEffectTime when the current screen opened
@@ -28365,7 +28620,7 @@ index 88e7cae6699..d534ce7d810 100644
      int    mPs3WizTextField = 0;          // which value the open OSK is editing (WizField)
      std::string mPs3WizFieldError;        // inline validation message under the current text field (red)
      // Collected values (mirror web wizState.values):
-@@ -5029,8 +6015,7 @@ private:
+@@ -5029,8 +6018,7 @@ private:
                                          // a new OSK from inside the old OSK's callback)
      // Wizard lifecycle + render (NanoMenuPS3Menu.cpp).
      void startNetWizard();
@@ -28375,7 +28630,7 @@ index 88e7cae6699..d534ce7d810 100644
      void openInternetBrowser();
      void openInternetSearch();
      void openGoToUrl();                  // OSK prefilled https:// -> launch the typed URL
-@@ -5053,7 +6038,6 @@ private:
+@@ -5053,7 +6041,6 @@ private:
      void renderNdsNetWizardBody(float rx, float ry, float rw, float rh);
      void ndsWizTouch();                   // DSi wizard bottom-panel touch: tap rows / Yes-No / Back-OK-Search bar
      void renderMinimaNetWizardBody(float rx, float ry, float rw, float rh);   // Minima-styled Wi-Fi/BT wizard
@@ -28383,7 +28638,7 @@ index 88e7cae6699..d534ce7d810 100644
  
      // Bluetooth sub-screen state
      std::vector<BtDevEntry> mBtEntries;
-@@ -5086,6 +6070,7 @@ private:
+@@ -5086,6 +6073,7 @@ private:
      std::string mBtWizInPasskey;              // inbound passkey to display for confirmation
      std::atomic<bool> mBtWizRadioOn{true};    // cached real radio state (dumpsys enabled:)
      std::atomic<bool> mBtWizToggling{false};  // a radio enable/disable is settling
@@ -28391,7 +28646,7 @@ index 88e7cae6699..d534ce7d810 100644
      float mBtWizManageRefreshT = -999.0f;     // last live-refresh time while sitting on Manage
      void btWizToggleRadioAsync(bool on);      // enable/disable the radio + settle + refresh
  
-@@ -5168,6 +6153,7 @@ private:
+@@ -5168,6 +6156,7 @@ private:
      int   mTouchMinX = 0, mTouchMaxX = 0;   // digitizer X range (max<=min = unread)
      int   mTouchMinY = 0, mTouchMaxY = 0;   // digitizer Y range
      int   mTouchRawX = -1, mTouchRawY = -1; // last raw ABS_MT position (slot 0)
@@ -28399,7 +28654,7 @@ index 88e7cae6699..d534ce7d810 100644
      bool  mTouchDown = false, mTouchWasDown = false;
      // Mouse/keyboard support for the nano UI. The cursor is accumulated from EV_REL in
      // logical-pixel space and drawn on top each frame; a left click is routed through the
-@@ -5176,35 +6162,89 @@ private:
+@@ -5176,35 +6165,89 @@ private:
      bool    mCursorVisible = false;             // shown while recently moved/clicked
      int64_t mLastPointerMs = 0;                 // last pointer activity (auto-hide timer)
      bool    mTouchFromPointer = false;          // current touch frame is a mouse click, not a finger
@@ -28505,7 +28760,7 @@ index 88e7cae6699..d534ce7d810 100644
      std::vector<SearchResult> mSearchResults;
      int mSearchSelectedIndex;
      bool mSearchActive;        // Search results being displayed
-@@ -5229,7 +6269,11 @@ private:
+@@ -5229,7 +6272,11 @@ private:
      // font off EROFS every frame (a sustained decompress storm -> kernel OOM).
      // render() clears this at the top of each frame.
      bool mGlyphAtlasReset = false;
@@ -28517,7 +28772,7 @@ index 88e7cae6699..d534ce7d810 100644
      // Currently-set atlas MIN_FILTER (texture-object state). setGlyphAtlasAA()
      // flips this to GL_LINEAR_MIPMAP_NEAREST only around the home-XMB menu
      // content and back to GL_LINEAR everywhere else, skipping redundant GL sets.
-@@ -5400,6 +6444,33 @@ private:
+@@ -5400,6 +6447,33 @@ private:
                                    // globe on black until ready so the one-time texture
                                    // load spike isn't charged against the 360ms fade
      int mTzSelOnOpen = 0;         // mTzSelected when the globe opened (restore on cancel)
@@ -28551,7 +28806,7 @@ index 88e7cae6699..d534ce7d810 100644
      GLuint mPs3TzHeaderTex = 0;   // cached xmb_icon_022 colour texture (header glyph)
      // System Language picker (Settings -> System Settings -> System Language).
      bool mPs3LangActive = false;  // gates the XMB fullscreen language picker
-@@ -5425,6 +6496,127 @@ private:
+@@ -5425,6 +6499,127 @@ private:
      std::thread mSetupLogThread;
      std::mutex mSetupLogMutex;
      bool mSetupLogExitRequested;
@@ -41506,7 +41761,7 @@ index d1b72700c49..e4210134101 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
-index b3221c1d5d6..2cafee88636 100644
+index b3221c1d5d6..99528939c3f 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
 @@ -14,22 +14,43 @@
@@ -41857,7 +42112,7 @@ index b3221c1d5d6..2cafee88636 100644
      saveSystemsConfig();
      // Pop the browser, refresh the scan-folders screen + the Game category.
      if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDERBROWSE) mPs3Stack.pop_back();
-@@ -626,10 +745,479 @@ void NanoMenu::drasticCheatsFolderSelect(const std::string& path) {
+@@ -626,10 +745,482 @@ void NanoMenu::drasticCheatsFolderSelect(const std::string& path) {
      drasticFolderSelect("persist.gammaos.drastic.cheats_dir", "DraStic cheats folder", path);
  }
  
@@ -42008,6 +42263,7 @@ index b3221c1d5d6..2cafee88636 100644
 +        system(("restorecon " + nanolaunch::shellQuote(path) + " >/dev/null 2>&1").c_str());
 +    };
 +    h.rawPath = [](const std::string& p) { return rawStoragePath(p); };
++    h.groupsApart = mFileJobKind == 4;   // Move Emulator Files: one emulator that cannot move stops no other
 +    nanofilejob::Result r = nanofilejob::run(std::move(pairs), h);
 +    std::lock_guard<std::mutex> lk(mScrapeMutex);
 +    const nanofilejob::Counters& c = r.counters;
@@ -42015,6 +42271,8 @@ index b3221c1d5d6..2cafee88636 100644
 +    mScrapeError = c.error;
 +    mFileJobConflicts = std::move(r.conflicts);
 +    mFileJobFailedGroups = std::move(r.failedGroups);
++    mFileJobProblems = std::move(r.problems);
++    mFileJobAllOut = r.allGroupsOut;
 +    mFileJobIncomplete = r.incomplete;
 +    mScrapeRunning = false;
 +    mScrapeDoneFlag = true;
@@ -42338,7 +42596,7 @@ index b3221c1d5d6..2cafee88636 100644
          ALOGI("ps3menu: %s reset to default", what);
      } else {
          std::string p = path;
-@@ -637,11 +1225,11 @@ void NanoMenu::drasticFolderSelect(const char* prop, const char* what, const std
+@@ -637,11 +1228,11 @@ void NanoMenu::drasticFolderSelect(const char* prop, const char* what, const std
          struct stat st = {};
          if (stat(p.c_str(), &st) != 0) ::mkdir(p.c_str(), 0775);
          if (stat(p.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || access(p.c_str(), W_OK) != 0) {
@@ -53203,7 +53461,7 @@ index b0e278f3bc0..13296f415ef 100644
      // Perf probe (throttled ~1/s): while the SetupWizard runs, report render() CPU cost so we can
      // see nano's per-frame contribution during setup.sh provisioning and confirm the dual-screen
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
-index bc837715d76..53402e0609c 100644
+index bc837715d76..494fcd33d15 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
 @@ -18,20 +18,26 @@
@@ -53234,7 +53492,7 @@ index bc837715d76..53402e0609c 100644
  #include <time.h>
  #include <string.h>
  #include <thread>
-@@ -42,9 +48,17 @@
+@@ -42,9 +48,32 @@
  
  namespace android {
  
@@ -53247,13 +53505,28 @@ index bc837715d76..53402e0609c 100644
 +    return std::string(trDyn(kSs)) + e.substr(sizeof(kSs) - 1);
 +}
 +
++// Up to size bytes of an open file into *content: what was read. The card through /storage (FUSE)
++// may give a big file in parts, and one read() would cut it short.
++static size_t scrapeReadAll(int fd, std::string* content, size_t size) {
++    content->resize(size);
++    size_t got = 0;
++    while (got < size) {
++        const ssize_t rd = read(fd, &(*content)[got], size - got);
++        if (rd < 0 && errno == EINTR) continue;
++        if (rd <= 0) break;
++        got += (size_t)rd;
++    }
++    content->resize(got);
++    return got;
++}
++
  // Title overrides stay on internal storage whatever the boxart folder is: they are tiny, they
  // must survive the SD card being pulled, and the PC Boxart Tool writes them here.
 -static const char* kRomNamesPath    = "/data/system/nano_scrape/names.json";
  
  // ---------------------------------------------------------------------------
  // Cache folder: default internal, or the user's Boxart Folder (persist.gammaos.scraper.dir).
-@@ -82,7 +96,15 @@ void NanoMenu::scraperEnsureLoaded() {
+@@ -82,7 +111,15 @@ void NanoMenu::scraperEnsureLoaded() {
  
  void NanoMenu::loadScrapeIndex() {
      mScrapeIndex.clear();
@@ -53269,7 +53542,7 @@ index bc837715d76..53402e0609c 100644
      if (!scraperDirAvailable()) {
          // The folder is not mounted: nothing to show, and nothing may be written (a save would
          // create a bare index next to nothing, then be shadowed once the card comes back).
-@@ -91,7 +113,7 @@ void NanoMenu::loadScrapeIndex() {
+@@ -91,7 +128,7 @@ void NanoMenu::loadScrapeIndex() {
          return;
      }
      int fd = open(scrapeIndexPath().c_str(), O_RDONLY);
@@ -53278,8 +53551,24 @@ index bc837715d76..53402e0609c 100644
      std::string content;
      struct stat st;
      if (fstat(fd, &st) == 0 && st.st_size > 0) {
-@@ -118,8 +140,25 @@ void NanoMenu::loadScrapeIndex() {
-         ALOGW("scraper: index.json parse failed; refusing to overwrite (no data loss)");
+@@ -99,9 +136,7 @@ void NanoMenu::loadScrapeIndex() {
+         // no extra memory; it only lets a genuinely huge scraped library (thousands of games with
+         // synopses) load instead of being discarded.
+         if (st.st_size < 128 * 1024 * 1024) {
+-            content.resize(st.st_size);
+-            ssize_t rd = read(fd, &content[0], st.st_size);
+-            if (rd > 0) content.resize(rd); else { content.clear(); mScrapeIndexLoadErr = true; }
++            if (scrapeReadAll(fd, &content, st.st_size) == 0) mScrapeIndexLoadErr = true;
+         } else {
+             mScrapeIndexLoadErr = true;          // present but over the ceiling: never let a save clobber it
+         }
+@@ -115,11 +150,29 @@ void NanoMenu::loadScrapeIndex() {
+     njson::Value root;
+     if (!njson::parse(content, &root) || !root.isObject()) {
+         mScrapeIndexLoadErr = true;              // corrupt/partial: keep the file, do not clobber
+-        ALOGW("scraper: index.json parse failed; refusing to overwrite (no data loss)");
++        ALOGW("scraper: index.json parse failed (%zu of %lld bytes read); refusing to overwrite (no data loss)",
++              content.size(), (long long)st.st_size);
          return;
      }
 +    // How much of the scrape service's results this manifest already holds.
@@ -53304,7 +53593,7 @@ index bc837715d76..53402e0609c 100644
      for (const auto& it : items->arr) {
          if (!it.isObject()) continue;
          std::string rom = it.getString("rom");
-@@ -127,6 +166,8 @@ void NanoMenu::loadScrapeIndex() {
+@@ -127,6 +180,8 @@ void NanoMenu::loadScrapeIndex() {
          ScrapeEntry e;
          e.box     = it.getString("box");
          e.fan     = it.getString("fan");
@@ -53313,7 +53602,7 @@ index bc837715d76..53402e0609c 100644
          e.title   = it.getString("title");
          e.scraper = it.getString("scraper");
          e.when    = (long long)it.getInt("when", 0);
-@@ -137,6 +178,9 @@ void NanoMenu::loadScrapeIndex() {
+@@ -137,6 +192,9 @@ void NanoMenu::loadScrapeIndex() {
          e.releaseDate = it.getString("date");
          e.developer   = it.getString("dev");
          e.publisher   = it.getString("pub");
@@ -53323,7 +53612,7 @@ index bc837715d76..53402e0609c 100644
          mScrapeIndex[rom] = std::move(e);
      }
      ALOGD("scraper: loaded %zu manifest entries", mScrapeIndex.size());
-@@ -150,10 +194,22 @@ void NanoMenu::saveScrapeIndex() {
+@@ -150,10 +208,22 @@ void NanoMenu::saveScrapeIndex() {
          ALOGW("scraper: NOT saving index.json - prior load failed (avoiding data loss)");
          return;
      }
@@ -53347,7 +53636,7 @@ index bc837715d76..53402e0609c 100644
          njson::Value o = njson::Value::makeObject();
          o.set("rom")     = njson::Value::makeString(kv.first);
          if (!kv.second.box.empty())     o.set("box")     = njson::Value::makeString(kv.second.box);
-@@ -168,18 +224,21 @@ void NanoMenu::saveScrapeIndex() {
+@@ -168,18 +238,21 @@ void NanoMenu::saveScrapeIndex() {
          if (!kv.second.developer.empty())   o.set("dev")     = njson::Value::makeString(kv.second.developer);
          if (!kv.second.publisher.empty())   o.set("pub")     = njson::Value::makeString(kv.second.publisher);
          o.set("when")    = njson::Value::makeNumber((double)kv.second.when);
@@ -53378,7 +53667,7 @@ index bc837715d76..53402e0609c 100644
  }
  
  static bool endsWithNoCase(const std::string& s, const char* suf) {
-@@ -302,8 +361,19 @@ const NanoMenu::ScrapeEntry* NanoMenu::scrapeIndexLookup(const std::string& romP
+@@ -302,17 +375,26 @@ const NanoMenu::ScrapeEntry* NanoMenu::scrapeIndexLookup(const std::string& romP
  // ---------------------------------------------------------------------------
  void NanoMenu::loadRomNameOverrides() {
      mRomNameOverride.clear();
@@ -53399,7 +53688,17 @@ index bc837715d76..53402e0609c 100644
      if (fd < 0) return;                          // absent: clean start, safe to save
      std::string content;
      struct stat st;
-@@ -337,6 +407,11 @@ void NanoMenu::loadRomNameOverrides() {
+     bool tooBig = false;
+     if (fstat(fd, &st) == 0 && st.st_size > 0) {
+         if (st.st_size < 64 * 1024 * 1024) {     // 64MB, not 8MB: a large scraped library (thousands of games with synopses) exceeds 8MB and the whole manifest would silently fail to load
+-            content.resize(st.st_size);
+-            ssize_t rd = read(fd, &content[0], st.st_size);
+-            if (rd > 0) content.resize(rd); else { content.clear(); mRomNamesLoadErr = true; }
++            if (scrapeReadAll(fd, &content, st.st_size) == 0) mRomNamesLoadErr = true;
+         } else {
+             tooBig = true;                       // present but over the ceiling: never let a save clobber it
+         }
+@@ -337,6 +419,11 @@ void NanoMenu::loadRomNameOverrides() {
          std::string rom = it.getString("rom");
          std::string name = it.getString("name");
          if (rom.empty() || name.empty()) continue;
@@ -53411,7 +53710,7 @@ index bc837715d76..53402e0609c 100644
          mRomNameOverride[rom] = std::move(name);
      }
      ALOGD("scraper: loaded %zu name overrides", mRomNameOverride.size());
-@@ -368,13 +443,17 @@ void NanoMenu::saveRomNameOverrides() {
+@@ -368,13 +455,17 @@ void NanoMenu::saveRomNameOverrides() {
      }
      root.set("items") = std::move(items);
      std::string text = njson::serialize(root, true);
@@ -53431,7 +53730,7 @@ index bc837715d76..53402e0609c 100644
  }
  
  const std::string* NanoMenu::romNameOverrideFor(const std::string& romPath) {
-@@ -453,7 +532,14 @@ void NanoMenu::boxartApplyPick(const std::string& srcFile) {
+@@ -453,7 +544,14 @@ void NanoMenu::boxartApplyPick(const std::string& srcFile) {
      // content-sniffs, so a .png holding jpg bytes is fine). Copy src -> dest.tmp with a
      // plain read/write loop (no stb_image_write; feCopyFile is file-static/O_EXCL), then
      // fsync + atomic rename over any existing cover.
@@ -53447,7 +53746,7 @@ index bc837715d76..53402e0609c 100644
      const std::string tmp  = dest + ".tmp";
      int in = open(srcFile.c_str(), O_RDONLY);
      if (in < 0) { ALOGW("boxart: cannot open source %s", srcFile.c_str());
-@@ -487,20 +573,37 @@ void NanoMenu::boxartApplyPick(const std::string& srcFile) {
+@@ -487,20 +585,37 @@ void NanoMenu::boxartApplyPick(const std::string& srcFile) {
  
      // Merge the manifest: set/overwrite only the cover fields, leaving any scraped
      // fanart + metadata untouched. A box-only entry is valid (saveScrapeIndex serializes
@@ -53479,19 +53778,19 @@ index bc837715d76..53402e0609c 100644
          if (it->second.tex) glDeleteTextures(1, &it->second.tex);
 -        mRomBoxartCache.erase(it);
 +        it = mRomBoxartCache.erase(it);
-+    }
+     }
 +    auto t = mEsdeTexCache.find(dest);
 +    if (t != mEsdeTexCache.end()) {
 +        if (t->second) glDeleteTextures(1, &t->second);
 +        mEsdeTexCache.erase(t);
-     }
++    }
 +    mEsdePngDims.erase(dest);
 +    mEsdeMediaUse.erase(dest);
 +    esdeArtForget(dest);
      mDisplayDirty = true;
      mBoxartPickRom.clear();
      mBoxartPickName.clear();
-@@ -512,10 +615,21 @@ void NanoMenu::boxartApplyPick(const std::string& srcFile) {
+@@ -512,10 +627,21 @@ void NanoMenu::boxartApplyPick(const std::string& srcFile) {
  void NanoMenu::resetBoxart(const std::string& romPath) {
      if (romPath.empty()) return;
      scraperEnsureLoaded();
@@ -53515,7 +53814,7 @@ index bc837715d76..53402e0609c 100644
          e.box.clear();
          // Nothing else worth keeping (no fanart, no metadata) -> drop the entry entirely.
          if (e.fan.empty() && e.synopsis.empty() && e.genre.empty() && e.players.empty()
-@@ -524,11 +638,7 @@ void NanoMenu::resetBoxart(const std::string& romPath) {
+@@ -524,11 +650,7 @@ void NanoMenu::resetBoxart(const std::string& romPath) {
              mScrapeIndex.erase(mi);
          saveScrapeIndex();
      }
@@ -53528,7 +53827,7 @@ index bc837715d76..53402e0609c 100644
      mDisplayDirty = true;
  }
  
-@@ -643,6 +753,7 @@ void NanoMenu::saArtThreadFunc() {
+@@ -643,6 +765,7 @@ void NanoMenu::saArtThreadFunc() {
          std::lock_guard<std::mutex> lk(mSaDecMutex);
          mSaDecInFlight.erase(saTagKey(req.target, req.path));
          if (ok && req.gen == mSaDecGen.load()) mSaDecDone.push_back(std::move(res));
@@ -53536,7 +53835,7 @@ index bc837715d76..53402e0609c 100644
      }
  }
  
-@@ -667,6 +778,8 @@ void NanoMenu::saDrainArt() {
+@@ -667,6 +790,8 @@ void NanoMenu::saDrainArt() {
      uint64_t gen = mSaDecGen.load();
      for (auto& r : done) {
          if (r.gen != gen) continue;
@@ -53545,7 +53844,7 @@ index bc837715d76..53402e0609c 100644
          // Fan art (the full-frame hover / dialog background) uses NEAREST so the
          // upscale to fill the frame stays crisp instead of a soft bilinear blur; the
          // small boxart column covers keep LINEAR (NEAREST would alias thumbnails).
-@@ -680,7 +793,7 @@ void NanoMenu::saDrainArt() {
+@@ -680,7 +805,7 @@ void NanoMenu::saDrainArt() {
              case SA_CART_BOX: {
                  BoxTex& bt = mRomBoxartCache[r.key];
                  if (bt.tex) glDeleteTextures(1, &bt.tex);
@@ -53554,7 +53853,7 @@ index bc837715d76..53402e0609c 100644
                  bt.pixel = (r.target == SA_CART_BOX && r.w == kCartLabelPx && r.h == kCartLabelPx);
                  break;
              }
-@@ -721,18 +834,64 @@ void NanoMenu::saDrainArt() {
+@@ -721,18 +846,64 @@ void NanoMenu::saDrainArt() {
  // scraperFreeBoxart().
  GLuint NanoMenu::romBoxartTex(const std::string& romPath, float* outAR) {
      auto it = mRomBoxartCache.find(romPath);
@@ -53623,7 +53922,7 @@ index bc837715d76..53402e0609c 100644
      if (outAR) *outAR = 1.0f;
      return 0;
  }
-@@ -756,12 +915,18 @@ void NanoMenu::scraperPollReload() {
+@@ -756,12 +927,18 @@ void NanoMenu::scraperPollReload() {
      if (property_get("sys.gammaos.nano.scrape_reload", tok, "") <= 0 || !tok[0]) return;
      if (mScrapeReloadToken == tok) return;         // already handled this token
      mScrapeReloadToken = tok;
@@ -53642,7 +53941,7 @@ index bc837715d76..53402e0609c 100644
  
      // Drop all live scraper textures so covers/fanart re-decode from the new files.
      scraperFreeBoxart();
-@@ -773,18 +938,19 @@ void NanoMenu::scraperPollReload() {
+@@ -773,18 +950,19 @@ void NanoMenu::scraperPollReload() {
      applyRomNameOverridesToRecents();
      mPs3CatsStale = true;
      mDisplayDirty = true;
@@ -53666,7 +53965,7 @@ index bc837715d76..53402e0609c 100644
                    (mPs3CatIdx >= 0 && mPs3CatIdx < (int)mPs3Cats.size()
                     && mPs3Cats[mPs3CatIdx].name == "Game");
      if (!inGame && (!mRomBoxartCache.empty() || mFanartTex || mNdsFanTex || mSaDecStarted.load()))
-@@ -889,6 +1055,10 @@ static bool scraperMoveFile(const std::string& src, const std::string& dst) {
+@@ -889,6 +1067,10 @@ static bool scraperMoveFile(const std::string& src, const std::string& dst) {
  void NanoMenu::boxartFolderSelect(const std::string& path) {
      if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDERBROWSE) mPs3Stack.pop_back();
      mDisplayDirty = true;
@@ -53677,7 +53976,7 @@ index bc837715d76..53402e0609c 100644
      scraperEnsureLoaded();
      std::string dst = (path.empty() || path == "@default") ? std::string(kScrapeDefaultDir) : path;
      while (dst.size() > 1 && dst.back() == '/') dst.pop_back();
-@@ -927,7 +1097,7 @@ void NanoMenu::boxartFolderSelect(const std::string& path) {
+@@ -927,7 +1109,7 @@ void NanoMenu::boxartFolderSelect(const std::string& path) {
      for (const auto& e : entries) files += (int)!e.second.box.empty() + (int)!e.second.fan.empty();
      mScrapeMoveSrc = mScrapeCacheDir;
      mScrapeMoveDst = dst;
@@ -53686,7 +53985,7 @@ index bc837715d76..53402e0609c 100644
      mScrapeProgActive = true;
      mScrapeDoneFlag = false;
      mScrapeCancel = false;
-@@ -943,6 +1113,43 @@ void NanoMenu::boxartFolderSelect(const std::string& path) {
+@@ -943,6 +1125,43 @@ void NanoMenu::boxartFolderSelect(const std::string& path) {
  void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEntry>> entries,
                                      std::string src, std::string dst) {
      const std::string prefix = src + "/";
@@ -53730,7 +54029,7 @@ index bc837715d76..53402e0609c 100644
      auto moveOne = [&](std::string& p) {
          if (p.empty() || p.compare(0, prefix.size(), prefix) != 0) return;
          const std::string np = dst + p.substr(src.size());
-@@ -951,7 +1158,7 @@ void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEnt
+@@ -951,7 +1170,7 @@ void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEnt
          if (stat(p.c_str(), &st) != 0) ok = (stat(np.c_str(), &st) == 0);   // already there (retry)
          else ok = scraperMoveFile(p, np);
          std::lock_guard<std::mutex> lk(mScrapeMutex);
@@ -53739,7 +54038,7 @@ index bc837715d76..53402e0609c 100644
          if (ok) { mScrapeHits++; p = np; }
          else { mScrapeFail++; if (mScrapeError.empty()) mScrapeError = trDyn("Some files could not be moved."); }
      };
-@@ -968,7 +1175,7 @@ void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEnt
+@@ -968,7 +1187,7 @@ void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEnt
      }
      std::lock_guard<std::mutex> lk(mScrapeMutex);
      mScrapeRunning = false;
@@ -53748,7 +54047,7 @@ index bc837715d76..53402e0609c 100644
  }
  
  // Game Systems editor > Clear Boxart: delete the covers, fanart and manifest entries of every
-@@ -976,7 +1183,7 @@ void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEnt
+@@ -976,7 +1195,7 @@ void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEnt
  // live textures so the generic icons come back at once. Title overrides are not touched.
  void NanoMenu::gsClearSystemArt(int sysIdx) {
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
@@ -53757,7 +54056,7 @@ index bc837715d76..53402e0609c 100644
      if (!scraperDirAvailable() || mScrapeIndexLoadErr) {
          photoShowBanner(trDyn("Boxart folder is not available"));
          return;
-@@ -987,8 +1194,9 @@ void NanoMenu::gsClearSystemArt(int sysIdx) {
+@@ -987,8 +1206,9 @@ void NanoMenu::gsClearSystemArt(int sysIdx) {
      auto dropEntry = [&](const std::string& key) {
          auto it = mScrapeIndex.find(key);
          if (it == mScrapeIndex.end()) return;
@@ -53769,7 +54068,7 @@ index bc837715d76..53402e0609c 100644
          mScrapeIndex.erase(it);
          cleared++;
      };
-@@ -1024,35 +1232,8 @@ void NanoMenu::gsClearSystemArt(int sysIdx) {
+@@ -1024,35 +1244,8 @@ void NanoMenu::gsClearSystemArt(int sysIdx) {
  // Per-system credential / engine resolution (global Settings + per-system
  // override). Empty per-system fields inherit the global value.
  // ---------------------------------------------------------------------------
@@ -53806,7 +54105,7 @@ index bc837715d76..53402e0609c 100644
      if (sysIdx >= 0 && sysIdx < (int)mXmbSystems.size()) {
          const XmbSystem& s = mXmbSystems[sysIdx];
          if (!s.scrapeUser.empty()) c.ssUser = s.scrapeUser;   // account override
-@@ -1062,6 +1243,17 @@ nanoscraper::Credentials NanoMenu::scraperCredsFor(int sysIdx) {
+@@ -1062,6 +1255,17 @@ nanoscraper::Credentials NanoMenu::scraperCredsFor(int sysIdx) {
      return c;
  }
  
@@ -53824,7 +54123,7 @@ index bc837715d76..53402e0609c 100644
  nanoscraper::Engine NanoMenu::scraperEngineFor(int sysIdx, const nanoscraper::Credentials& cred) {
      (void)cred;
      std::string eng;
-@@ -1084,16 +1276,19 @@ nanoscraper::Engine NanoMenu::scraperEngineFor(int sysIdx, const nanoscraper::Cr
+@@ -1084,16 +1288,19 @@ nanoscraper::Engine NanoMenu::scraperEngineFor(int sysIdx, const nanoscraper::Cr
  // launches the worker.
  // ---------------------------------------------------------------------------
  void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
@@ -53845,7 +54144,7 @@ index bc837715d76..53402e0609c 100644
      for (int sysIdx : sysIdxs) {
          if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) continue;
          const XmbSystem& s = mXmbSystems[sysIdx];
-@@ -1105,41 +1300,43 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
+@@ -1105,41 +1312,43 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
          bool haveCreds = (eng == nanoscraper::ENGINE_SCREENSCRAPER)
                               ? (!cred.ssDevId.empty() && !cred.ssDevPw.empty())
                               : !cred.tgdbKey.empty();
@@ -53904,7 +54203,7 @@ index bc837715d76..53402e0609c 100644
  
      if (!scraperDirAvailable() || mScrapeIndexLoadErr) {
          // The boxart folder (SD card) is not mounted, or its index could not be read: downloading
-@@ -1147,22 +1344,49 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
+@@ -1147,22 +1356,49 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
          mScrapeError = scraperDirAvailable() ? trDyn("The boxart index could not be read.")
                                               : trDyn("Boxart folder is not available. Insert the SD card or pick another folder.");
          mScrapeTotal = 0;
@@ -53962,7 +54261,7 @@ index bc837715d76..53402e0609c 100644
  }
  
  void NanoMenu::scrapeAllSystems() {
-@@ -1184,7 +1408,7 @@ void NanoMenu::scrapeOneSystem(int sysIdx) {
+@@ -1184,7 +1420,7 @@ void NanoMenu::scrapeOneSystem(int sysIdx) {
  // existing worker + progress modal.
  // ---------------------------------------------------------------------------
  void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOverride) {
@@ -53971,7 +54270,7 @@ index bc837715d76..53402e0609c 100644
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
      scraperEnsureLoaded();
      mkdir(mScrapeCacheDir.c_str(), 0700);
-@@ -1197,6 +1421,7 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1197,6 +1433,7 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
  
      std::vector<ScrapeJob> jobs;
      bool anyConfigured = false;
@@ -53979,7 +54278,7 @@ index bc837715d76..53402e0609c 100644
      if (s.enabled) {
          nanoscraper::Credentials cred = scraperCredsFor(sysIdx);
          nanoscraper::Engine eng = scraperEngineFor(sysIdx, cred);
-@@ -1204,6 +1429,8 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1204,6 +1441,8 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
              bool haveCreds = (eng == nanoscraper::ENGINE_SCREENSCRAPER)
                                   ? (!cred.ssDevId.empty() && !cred.ssDevPw.empty())
                                   : !cred.tgdbKey.empty();
@@ -53988,7 +54287,7 @@ index bc837715d76..53402e0609c 100644
              if (haveCreds) {
                  anyConfigured = true;
                  nanoscraper::PlatformIds plat =
-@@ -1211,6 +1438,10 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1211,6 +1450,10 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
                  const std::string& rom = s.roms[romIdx];
                  ScrapeJob j;
                  j.romPath = rom;
@@ -53999,7 +54298,7 @@ index bc837715d76..53402e0609c 100644
                  j.displayName = (romIdx < (int)s.displayNames.size()) ? s.displayNames[romIdx] : rom;
                  j.sysName = s.name;
                  // A one-off custom search name (user typed it for this scrape only) wins over the
-@@ -1218,86 +1449,34 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1218,86 +1461,34 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
                  if (!queryOverride.empty()) j.queryName = queryOverride;
                  else if (const std::string* ov = romNameOverrideFor(rom)) j.queryName = *ov;
                  j.engine = (int)eng;
@@ -54096,7 +54395,7 @@ index bc837715d76..53402e0609c 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -1305,14 +1484,24 @@ void NanoMenu::scrapeThreadFunc(std::vector<ScrapeJob> jobs) {
+@@ -1305,14 +1496,24 @@ void NanoMenu::scrapeThreadFunc(std::vector<ScrapeJob> jobs) {
  // frame from the main loop; cheap when idle.
  // ---------------------------------------------------------------------------
  void NanoMenu::scraperDrainResults() {
@@ -54123,7 +54422,7 @@ index bc837715d76..53402e0609c 100644
          // Relocation worker finished (or was cancelled part-way; every moved file already has its
          // new path in `pending`, unmoved ones keep the old absolute path, so the manifest stays
          // correct either way). Switch the live folder, persist it, write the manifest there and
-@@ -1337,16 +1526,64 @@ void NanoMenu::scraperDrainResults() {
+@@ -1337,16 +1538,64 @@ void NanoMenu::scraperDrainResults() {
          mDisplayDirty = true;
      }
      if (!pending.empty()) {
@@ -54191,7 +54490,7 @@ index bc837715d76..53402e0609c 100644
      if (done) {
          // Worker finished: keep the summary on screen, the modal closes on B/enter.
          mDisplayDirty = true;
-@@ -1354,10 +1591,430 @@ void NanoMenu::scraperDrainResults() {
+@@ -1354,10 +1603,430 @@ void NanoMenu::scraperDrainResults() {
  }
  
  void NanoMenu::scraperCancel() {
@@ -54622,7 +54921,7 @@ index bc837715d76..53402e0609c 100644
  // ---------------------------------------------------------------------------
  // Progress / result modal. Centered panel over a dim backdrop. While running it
  // shows the live count + current game; when done a summary. Dismissed by the
-@@ -1368,11 +2025,12 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1368,11 +2037,12 @@ void NanoMenu::renderScrapeProgress() {
      const float W = (float)mWidth, H = (float)mHeight;
      float sf = fminf(W / 1080.0f, H / 720.0f); if (sf < 0.5f) sf = 0.5f;
  
@@ -54637,7 +54936,7 @@ index bc837715d76..53402e0609c 100644
      }
  
      // Theme the modal chrome to match the active home instead of always showing the XMB-style
-@@ -1420,19 +2078,36 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1420,19 +2090,36 @@ void NanoMenu::renderScrapeProgress() {
          float w = measureText(s, scale);
          drawText(s, cx - w * 0.5f, y, scale, r, g, b, a);
      };
@@ -54676,7 +54975,7 @@ index bc837715d76..53402e0609c 100644
          } else {
              snprintf(line, sizeof(line),
                       hits == 1 ? trDyn("Done. %d game with art, %d not found.")
-@@ -1440,9 +2115,14 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1440,9 +2127,14 @@ void NanoMenu::renderScrapeProgress() {
                       hits, fail);
              centered(line, py + ph * 0.50f, 1.15f * sf, t1R, t1G, t1B, 1.0f);
          }
@@ -54692,7 +54991,7 @@ index bc837715d76..53402e0609c 100644
          centered(line, py + ph * 0.42f, 1.3f * sf, t1R, t1G, t1B, 1.0f);
          // progress bar (accent fill on a dim track), in the theme accent
          const float barW = pw * 0.72f, barH = 6.0f * sf;
-@@ -1450,14 +2130,29 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1450,14 +2142,29 @@ void NanoMenu::renderScrapeProgress() {
          drawRoundedRect(barX, barY, barW, barH, barH * 0.5f, t2R, t2G, t2B, 0.28f);
          float frac = (total > 0) ? (float)done / (float)total : 0.0f;
          if (frac > 0.0f) drawRoundedRect(barX, barY, barW * frac, barH, barH * 0.5f, accR, accG, accB, 1.0f);
@@ -65991,10 +66290,10 @@ index 00000000000..ec40b141ee0
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
 new file mode 100644
-index 00000000000..bac88994a95
+index 00000000000..7e115dc0f4c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
-@@ -0,0 +1,2776 @@
+@@ -0,0 +1,2924 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -66146,6 +66445,16 @@ index 00000000000..bac88994a95
 +static const char* groupPkg(int group) {   // "" = built in (the DS emulator)
 +    for (const auto& gp : kGroupPkg) if (gp.first == group) return gp.second;
 +    return "";
++}
++
++static const char* groupName(int group) {   // the emulator, as the user knows it
++    static const std::pair<int, const char*> kNames[] = {
++        {kGroupRetroArch, "RetroArch"}, {kGroupDrasticNano, "DraStic"}, {kGroupPpsspp, "PPSSPP"}, {kGroupFlycast, "Flycast"},
++        {kGroupEsde, "ES-DE"}, {kGroupDrastic, "DraStic"}, {kGroupMupen, "M64Plus FZ"}, {kGroupArmsx2, "ARMSX2"},
++        {kGroupScummvm, "ScummVM"}, {kGroupVita3k, "Vita3K"}, {kGroupDolphin, "Dolphin"}, {kGroupAzahar, "Azahar"},
++        {kGroupHakux, "hakuX"}, {kGroupSeedless, "SeedlessDS"}};
++    for (const auto& gn : kNames) if (gn.first == group) return gn.second;
++    return "?";
 +}
 +
 +bool nanoNetBridgeCmd(const char* verb, const std::string& arg);   // NanoMenuSettings.cpp
@@ -66884,10 +67193,21 @@ index 00000000000..bac88994a95
 +        std::string cardText;
 +        if (!onCard(rel)) return stage(rel, text);
 +        njson::Value cardRoot, mine;
-+        if (!sdReadFile(card + "/" + rel, &cardText) || !njson::parse(cardText, &cardRoot) || !cardRoot.isObject()
-+            || !njson::parse(text, &mine)) {
++        if (!sdReadFile(card + "/" + rel, &cardText) || !njson::parse(text, &mine)) {
 +            ALOGW("sdmove: %s on the card cannot be read; nothing moved", rel.c_str());
 +            return false;
++        }
++        if (!njson::parse(cardText, &cardRoot) || !cardRoot.isObject()) {
++            // Damaged: empty or cut short (a write the card lost when the device went off, say), it
++            // holds nothing Nano can read, and Nano never saves over it. Nano's copy replaces it; the
++            // damaged one is kept in Nano Backup. Put back if the move does not go through.
++            if (!sdWriteFile(backup + "/" + rel + ".damaged", cardText)) {
++                ALOGW("sdmove: %s on the card is damaged and could not be kept; nothing moved", rel.c_str());
++                return false;
++            }
++            ALOGW("sdmove: %s on the card is damaged (%zu bytes); kept in %s, replaced by Nano's", rel.c_str(),
++                  cardText.size(), (backup + "/" + rel + ".damaged").c_str());
++            return stage(rel, text);
 +        }
 +        njson::Value items = njson::Value::makeArray();
 +        std::set<std::string> have;
@@ -67155,10 +67475,27 @@ index 00000000000..bac88994a95
 +    mFileJobFrom.clear();
 +    mFileJobTo.clear();
 +    mSdMoveRaIncluded = false;
++    mSdMoveLeftOnCard.clear();
++    // A folder already on this card (any spelling, or picked through Android) is never copied: its
++    // emulator keeps using it there. Copied into emulator_config it would take whatever else the
++    // folder holds (Azahar's user folder may be the card's 3DS games folder). One in emulator_config
++    // was moved before.
++    auto onThisCard = [&](int group, const std::string& from) {
++        const SdPlace place = sdCardPlace(from, sd);
++        if (place == kSdLeftOnCard) {
++            ALOGI("sdmove: %s is on the microSD card already; left there", from.c_str());
++            if (std::find(mSdMoveLeftOnCard.begin(), mSdMoveLeftOnCard.end(), group) == mSdMoveLeftOnCard.end())
++                mSdMoveLeftOnCard.push_back(group);
++        }
++        return place != kSdElsewhere;
++    };
 +
 +    char cur[PROPERTY_VALUE_MAX] = {};
 +    property_get("persist.gammaos.retroarch.dir", cur, "");
-+    if (packageInstalled("com.retroarch.aarch64") && std::string(cur) != card + "/retroarch") {
++    if (packageInstalled("com.retroarch.aarch64") && cur[0] == '/' && std::string(cur) != card + "/retroarch"
++        && onThisCard(kGroupRetroArch, cur)) {
++        // Elsewhere on the card: RetroArch keeps it there.
++    } else if (packageInstalled("com.retroarch.aarch64") && std::string(cur) != card + "/retroarch") {
 +        retroarchMovePairs(card + "/retroarch", backup + "/retroarch", kGroupRetroArch, &pairs);
 +        mFileJobStopPkgs.push_back("com.retroarch.aarch64");
 +        mSdMoveRaIncluded = true;
@@ -67183,9 +67520,10 @@ index 00000000000..bac88994a95
 +        property_get("persist.gammaos.drastic.data_dir", cur, "");
 +        const std::string from = cur[0] == '/' ? std::string(cur) : std::string(kDrasticNanoDefDir);
 +        const std::string to = card + "/drastic-nano";
-+        if (from != to && (cur[0] != '/' || sdExists(from))) {
++        if (from != to && (cur[0] != '/' || sdExists(from)) && !onThisCard(kGroupDrasticNano, from)) {
 +            FileCopyPair p{from, to};
 +            p.move = true; p.backup = backup + "/drastic-nano"; p.group = kGroupDrasticNano;
++            p.skipExts = sdGameExts("drastic");
 +            pairs.push_back(p);
 +            property_get("persist.gammaos.drastic.cheats_dir", cur, "");
 +            const std::string cheats = cur;
@@ -67193,6 +67531,7 @@ index 00000000000..bac88994a95
 +                && cheats.compare(0, sd.size() + 1, sd + "/") != 0 && sdExists(cheats)) {   // else (a drive that is out) left as it is
 +                FileCopyPair c{cheats, to + "/cheats"};
 +                c.move = true; c.backup = backup + "/drastic-nano/cheats"; c.group = kGroupDrasticNano;
++                c.skipExts = p.skipExts;
 +                pairs.push_back(c);
 +                mSdMoveEmuDirs["drastic-cheats"] = "";
 +            } else if (cheats.compare(0, from.size() + 1, from + "/") == 0) {   // moves with the folder
@@ -67207,7 +67546,8 @@ index 00000000000..bac88994a95
 +        const std::string memstick = ppssppMemstick();
 +        const std::string to = card + "/ppsspp";
 +        if (!memstick.empty() && memstick != to
-+            && (sdExists(memstick) || memstick == "/storage/emulated/0/Android/data/org.ppsspp.ppsspp/files")) {
++            && (sdExists(memstick) || memstick == "/storage/emulated/0/Android/data/org.ppsspp.ppsspp/files")
++            && !onThisCard(kGroupPpsspp, memstick)) {
 +            // The memory stick holds PSP/ (and PPSSPP's PAUTH/, EXDATA/), or is itself a folder named PSP.
 +            // Named PSP, PPSSPP keeps PAUTH/ and EXDATA/ inside it; they go beside PSP/ on the card.
 +            const size_t sl = memstick.find_last_of('/');
@@ -67218,6 +67558,7 @@ index 00000000000..bac88994a95
 +                FileCopyPair p{rawStoragePath(psp ? pspDir : (isPsp ? pspDir : memstick) + "/" + part), to + "/" + part};
 +                p.move = true; p.backup = backup + "/ppsspp/" + part; p.group = kGroupPpsspp;
 +                if (psp && isPsp) p.skipDirs = {"PAUTH", "EXDATA"};
++                if (psp) p.skipExts = sdGameExts("ppsspp");   // PSP/GAME may hold games too
 +                pairs.push_back(p);
 +            }
 +            mSdMoveEmuDirs["ppsspp"] = to;
@@ -67229,7 +67570,7 @@ index 00000000000..bac88994a95
 +        std::string prefs;
 +        const std::string home = flycastHome(&prefs);
 +        const std::string to = card + "/flycast";
-+        if (!home.empty() && home != to && (home == kFlycastDefHome || sdExists(home))) {
++        if (!home.empty() && home != to && (home == kFlycastDefHome || sdExists(home)) && !onThisCard(kGroupFlycast, home)) {
 +            const bool own = home == kFlycastDefHome;
 +            for (const char* part : own ? std::vector<const char*>{""}
 +                                        : std::vector<const char*>{"emu.cfg", "data", "mappings", "textures"}) {
@@ -67247,9 +67588,10 @@ index 00000000000..bac88994a95
 +    if (packageInstalled(kDrasticPkg)) {   // DraStic's whole system folder: BIOS, config, saves, states, cheats
 +        const std::string from = drasticSystemDir();
 +        const std::string to = card + "/drastic";
-+        if (!from.empty() && from != to && (from == kDrasticDefDir || sdExists(from))) {
++        if (!from.empty() && from != to && (from == kDrasticDefDir || sdExists(from)) && !onThisCard(kGroupDrastic, from)) {
 +            FileCopyPair p{rawStoragePath(from), to};
 +            p.move = true; p.backup = backup + "/drastic"; p.group = kGroupDrastic;
++            p.skipExts = sdGameExts("drastic");
 +            pairs.push_back(p);
 +            mSdMoveEmuDirs["drastic"] = to;
 +            mFileJobStopPkgs.push_back(kDrasticPkg);
@@ -67260,7 +67602,8 @@ index 00000000000..bac88994a95
 +        bool internal = false;
 +        const std::string dir = mupenDataDir(&internal);
 +        const std::string to = card + "/m64plus";
-+        if ((internal || (!dir.empty() && (dir == "/storage/emulated/0/M64Plus" || sdExists(dir)))) && dir != to) {
++        if ((internal || (!dir.empty() && (dir == "/storage/emulated/0/M64Plus" || sdExists(dir)))) && dir != to
++            && (internal || !onThisCard(kGroupMupen, dir))) {
 +            FileCopyPair p{internal ? std::string(kMupenInternalData) : rawStoragePath(dir + "/GameData"), to + "/GameData"};
 +            p.move = true; p.backup = backup + "/m64plus/GameData"; p.group = kGroupMupen;
 +            pairs.push_back(p);
@@ -67275,10 +67618,11 @@ index 00000000000..bac88994a95
 +            bool chosen = false;
 +            const std::string from = armsx2SystemDirFrom(prefs, &chosen);
 +            const std::string to = card + "/armsx2";
-+            if (from[0] == '/' && from != to && (!chosen || sdExists(from))) {
++            if (from[0] == '/' && from != to && (!chosen || sdExists(from)) && !onThisCard(kGroupArmsx2, from)) {
 +                FileCopyPair p{rawStoragePath(from), to};
 +                p.move = true; p.backup = backup + "/armsx2"; p.group = kGroupArmsx2;
 +                p.skipDirs = {"bios", "cache", "resources", "logs"};
++                p.skipExts = sdGameExts("armsx2");
 +                pairs.push_back(p);
 +                mSdMoveEmuDirs["armsx2"] = to;
 +                mSdMoveEmuDirs["armsx2-from"] = from;
@@ -67292,7 +67636,7 @@ index 00000000000..bac88994a95
 +        if (nanobios::appFileRead(kScummvmIni, &ini)) {
 +            const std::string from = scummvmSavePath(ini);
 +            const std::string to = card + "/scummvm/saves";
-+            if (!from.empty() && from != to && (from == kScummvmDefSaves || sdExists(from))) {
++            if (!from.empty() && from != to && (from == kScummvmDefSaves || sdExists(from)) && !onThisCard(kGroupScummvm, from)) {
 +                FileCopyPair p{rawStoragePath(from), to};
 +                p.move = true; p.backup = backup + "/scummvm/saves"; p.group = kGroupScummvm;
 +                pairs.push_back(p);
@@ -67310,7 +67654,7 @@ index 00000000000..bac88994a95
 +            const bool chosen = !from.empty() && from != kVita3kDefPref;
 +            if (from.empty()) from = kVita3kDefPref;
 +            const std::string to = card + "/vita3k";
-+            if (from[0] == '/' && from != to && (!chosen || sdExists(from))) {
++            if (from[0] == '/' && from != to && (!chosen || sdExists(from)) && !onThisCard(kGroupVita3k, from)) {
 +                FileCopyPair p{rawStoragePath(from), to};
 +                p.move = true; p.backup = backup + "/vita3k"; p.group = kGroupVita3k;
 +                pairs.push_back(p);
@@ -67320,16 +67664,25 @@ index 00000000000..bac88994a95
 +        }
 +    }
 +
-+    if (packageInstalled(kAzaharPkg)) {   // its whole folder but caches and logs
++    if (packageInstalled(kAzaharPkg)) {   // its own folders (azaharMoveParts): not its games, caches and logs
 +        std::string prefs, uri;
 +        sdReadPrefs(kAzaharPrefs, &prefs);
 +        const std::string from = azaharDir(prefs, &uri);
 +        const std::string volume = sd.substr(sd.find_last_of('/') + 1);
-+        if (!from.empty() && sdExists(from) && uri != azaharTreeUri(volume, "emulator_config/azahar")) {
-+            FileCopyPair p{rawStoragePath(from), card + "/azahar"};
-+            p.move = true; p.backup = backup + "/azahar"; p.group = kGroupAzahar;
-+            p.skipDirs = {"cache", "log", "shaders"};
-+            pairs.push_back(p);
++        if (!from.empty() && sdExists(from) && uri != azaharTreeUri(volume, "emulator_config/azahar")
++            && !onThisCard(kGroupAzahar, from)) {
++            if (sdTooBroad(from, false)) {   // refused below as a whole: its parts' names could be anyone's
++                FileCopyPair p{rawStoragePath(from), card + "/azahar"};
++                p.move = true; p.group = kGroupAzahar;
++                pairs.push_back(p);
++            }
++            for (const auto& part : azaharMoveParts(rawStoragePath(from), card + "/azahar")) {
++                FileCopyPair p{part.first, part.second};
++                p.move = true; p.backup = backup + "/azahar" + part.second.substr(part.second.find_last_of('/'));
++                p.group = kGroupAzahar;
++                p.skipExts = sdGameExts("azahar");
++                pairs.push_back(p);
++            }
 +            mSdMoveEmuDirs["azahar"] = card + "/azahar";
 +            mFileJobStopPkgs.push_back(kAzaharPkg);
 +        }
@@ -67351,7 +67704,7 @@ index 00000000000..bac88994a95
 +            }
 +            any = true;
 +        } else if (location == kSeedlessSaveFolder && !from.empty() && sdExists(from)
-+                   && uri != azaharTreeUri(volume, "emulator_config/seedlessds")) {
++                   && uri != azaharTreeUri(volume, "emulator_config/seedlessds") && !onThisCard(kGroupSeedless, from)) {
 +            FileCopyPair p{rawStoragePath(from), to};
 +            p.move = true; p.backup = backup + "/seedlessds"; p.group = kGroupSeedless;
 +            pairs.push_back(p);
@@ -68499,6 +68852,69 @@ index 00000000000..bac88994a95
 +// After a move: switch over, then the clashes.
 +// ---------------------------------------------------------------------------
 +
++// Move Emulator Files: the emulators left as they were, a line for each reason naming every one it
++// applies to (so a 640x480 dialog holds them all), then those that keep their folder on the card
++// where it is (withLeft).
++static std::vector<std::string> emuMoveSummary(const std::vector<nanofilejob::GroupProblem>& problems,
++                                               const std::vector<int>& leftOnCard, bool withLeft) {
++    const int kLeftOnCard = 0;   // not a GroupWhy
++    struct Reason { int why; std::vector<std::string> names; uint64_t need, avail; };
++    std::vector<Reason> reasons;   // in the order first met
++    auto add = [&](int why, const std::string& name, uint64_t need, uint64_t avail) {
++        auto it = std::find_if(reasons.begin(), reasons.end(), [&](const Reason& r) { return r.why == why; });
++        if (it == reasons.end()) it = reasons.insert(reasons.end(), Reason{why, {}, need, avail});
++        else it->avail = std::min(it->avail, avail);   // room is given in the job's order: the last left the least
++        if (std::find(it->names.begin(), it->names.end(), name) == it->names.end())
++            it->names.push_back(name);   // once: both DS emulators are DraStic
++    };
++    for (const auto& p : problems) add(p.why, groupName(p.group), p.need, p.avail);
++    if (withLeft)
++        for (int g : leftOnCard) add(kLeftOnCard, groupName(g), 0, 0);
++    std::vector<std::string> lines;
++    for (const auto& r : reasons) {
++        const bool one = r.names.size() == 1;
++        std::string names;
++        for (const auto& n : r.names) names += (names.empty() ? "" : ", ") + n;
++        const std::string need = nanofilejob::sizeText(r.need), avail = nanofilejob::sizeText(r.avail);
++        char msg[600];
++        if (r.why == nanofilejob::kGroupNoRoom && one)
++            snprintf(msg, sizeof(msg), trDyn("%s was not moved: it needs %s and only %s is left on the microSD card."),
++                     names.c_str(), need.c_str(), avail.c_str());
++        else if (r.why == nanofilejob::kGroupNoRoom)
++            snprintf(msg, sizeof(msg),
++                     trDyn("%s were not moved: there is not enough room for them on the microSD card. Only %s is left."),
++                     names.c_str(), avail.c_str());
++        else if (r.why == nanofilejob::kGroupUnreadable)
++            snprintf(msg, sizeof(msg), one ? trDyn("%s was not moved: some of its files could not be read.")
++                                           : trDyn("%s were not moved: some of their files could not be read."),
++                     names.c_str());
++        else if (r.why == nanofilejob::kGroupCopyFailed)
++            snprintf(msg, sizeof(msg), one ? trDyn("%s was not moved: some of its files could not be copied.")
++                                           : trDyn("%s were not moved: some of their files could not be copied."),
++                     names.c_str());
++        else if (r.why == nanofilejob::kGroupMissing)
++            snprintf(msg, sizeof(msg), one ? trDyn("%s was not moved: its folder was not found.")
++                                           : trDyn("%s were not moved: their folders were not found."),
++                     names.c_str());
++        else if (r.why == kLeftOnCard)
++            snprintf(msg, sizeof(msg), one ? trDyn("%s already uses a folder on the microSD card. It stays there.")
++                                           : trDyn("%s already use folders on the microSD card. They stay there."),
++                     names.c_str());
++        else
++            snprintf(msg, sizeof(msg), one ? trDyn("%s was not moved: it could not be set to use the microSD card.")
++                                           : trDyn("%s were not moved: they could not be set to use the microSD card."),
++                     names.c_str());
++        lines.push_back(msg);
++    }
++    return lines;
++}
++
++static std::string sdJoinLines(const std::vector<std::string>& lines, const char* sep) {
++    std::string text;
++    for (const auto& l : lines) text += (text.empty() ? "" : sep) + l;
++    return text;
++}
++
 +// The card's copy of a clash is still there as it was kept: only then may its internal copy go.
 +static bool sdCardCopyThere(const nanofilejob::Conflict& c) {
 +    struct stat st;
@@ -68566,12 +68982,37 @@ index 00000000000..bac88994a95
 +            sdRemoveTree(kEsdeCardOrig);
 +        }
 +    }
++    // Move Emulator Files: which emulators were left as they were, and why (each one that could move did).
++    const std::vector<std::string> summary =
++        kind == 4 && !cancelled ? emuMoveSummary(mFileJobProblems, mSdMoveLeftOnCard, true) : std::vector<std::string>();
++    if (!mSdMoveQuiet && !mSdMoveQuietJob)   // (the look after a game logs them as its notices)
++        for (const auto& l : summary) ALOGI("sdmove: %s", l.c_str());
++    // Setup: a line each on its page; the look after a game: the log; the menu: a dialog. A card
++    // adopted: a banner, one short line (the menu's move names them again).
++    auto showSummary = [&](const std::string& head) {
++        if ((mSdMoveAuto && !mSdMoveAdopt) || mSdMoveQuiet || mSdMoveQuietJob) {
++            sdMoveNotice(head);
++            for (const auto& l : summary) sdMoveNotice(l);
++        } else if (mSdMoveAdopt) {
++            photoShowBanner(committed && !mFileJobProblems.empty() ? trDyn("Not all emulators were moved to the microSD card.")
++                                                                   : head);
++        } else {
++            feInfoDialog("Move Emulator Files to microSD", (head.empty() ? std::string() : head + "\n") + sdJoinLines(summary, "\n"));
++        }
++    };
 +    if (cancelled || !committed) {   // the card got back what it had; nothing else changed
++        // Why first (setup: e.g. no room on the card), then which emulators were left and why.
 +        std::string why;
-+        if (mSdMoveAuto) { std::lock_guard<std::mutex> lk(mScrapeMutex); why = mScrapeError; }   // e.g. no room on the card
-+        sdMoveNotice(!why.empty() ? why
-+                     : cancelled ? trDyn("Moving was cancelled. Nothing was changed.")
-+                                 : trDyn("Some files could not be copied. Nothing was changed."));
++        if (mSdMoveAuto) { std::lock_guard<std::mutex> lk(mScrapeMutex); why = mScrapeError; }
++        if (!cancelled && mFileJobAllOut && !mFileJobProblems.empty()) why = trDyn("None of the emulators could be moved.");
++        if (why.empty())
++            why = cancelled ? trDyn("Moving was cancelled. Nothing was changed.")
++                            : trDyn("Some files could not be copied. Nothing was changed.");
++        if (!summary.empty()) {
++            showSummary(why);
++            return;
++        }
++        sdMoveNotice(why);
 +        return;
 +    }
 +    if (kind == 3 && incomplete) {
@@ -68647,10 +69088,16 @@ index 00000000000..bac88994a95
 +        }).detach();
 +    }
 +    if (!mFileJobConflicts.empty()) {
-+        sdMoveConflictDialog(kind, problem);
++        // Only the emulators left as they were: the dialog has much to say already.
++        const std::vector<std::string> left =
++            kind == 4 ? emuMoveSummary(mFileJobProblems, mSdMoveLeftOnCard, false) : std::vector<std::string>();
++        sdMoveConflictDialog(kind, left.empty() ? problem : sdJoinLines(left, " ") + (problem.empty() ? "" : " " + problem));
 +        return;
 +    }
-+    if (mSdMoveAuto) {
++    if (!summary.empty()) {
++        showSummary(trDyn("Emulator settings moved to the microSD card"));
++        sdMoveNotice(problem);
++    } else if (mSdMoveAuto) {
 +        sdMoveNotice(kind == 3 ? trDyn("ES-DE moved to the microSD card") : trDyn("Emulator settings moved to the microSD card"));
 +        sdMoveNotice(problem);
 +    } else if (!problem.empty()) {
@@ -91679,7 +92126,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..094e4b1d5cd 100644
+index 41460c4134e..c7f05e04b09 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -41,7 +41,7 @@
@@ -91896,7 +92343,7 @@ index 41460c4134e..094e4b1d5cd 100644
   "1 day": "يوم واحد",
   "1 hour": "ساعة واحدة",
   "Accept folders this device offers without asking.": "قبول المجلدات التي يعرضها هذا الجهاز دون سؤال.",
-@@ -1899,5 +1894,1802 @@
+@@ -1899,5 +1894,1816 @@
   "save states": "حالات حفظ",
   "file": "ملف",
   "files": "ملفات",
@@ -93698,14 +94145,28 @@ index 41460c4134e..094e4b1d5cd 100644
 + "Keep": "احتفاظ",
 + "Revert": "تراجع",
 + "The monitor now shows %s. It goes back to %s in %d s.": "تعرض الشاشة الخارجية الآن %s. ستعود إلى %s خلال %d ث.",
-+ "Commit %s": "Commit %s"
++ "Commit %s": "Commit %s",
++ "%s was not moved: it needs %s and only %s is left on the microSD card.": "لم يُنقل %s: يحتاج إلى %s ولم يتبقَّ سوى %s على بطاقة microSD.",
++ "%s was not moved: some of its files could not be read.": "لم يُنقل %s: تعذّرت قراءة بعض ملفاته.",
++ "%s was not moved: some of its files could not be copied.": "لم يُنقل %s: تعذّر نسخ بعض ملفاته.",
++ "%s was not moved: it could not be set to use the microSD card.": "لم يُنقل %s: تعذّر ضبطه لاستخدام بطاقة microSD.",
++ "%s already uses a folder on the microSD card. It stays there.": "يستخدم %s مجلدًا على بطاقة microSD بالفعل. سيبقى هناك.",
++ "%s was not moved: its folder was not found.": "لم يُنقل %s: لم يُعثر على مجلده.",
++ "%s were not moved: there is not enough room for them on the microSD card. Only %s is left.": "لم تُنقل %s: لا توجد مساحة كافية لها على بطاقة microSD. لم يتبقَّ سوى %s.",
++ "%s were not moved: some of their files could not be read.": "لم تُنقل %s: تعذّرت قراءة بعض ملفاتها.",
++ "%s were not moved: some of their files could not be copied.": "لم تُنقل %s: تعذّر نسخ بعض ملفاتها.",
++ "%s were not moved: they could not be set to use the microSD card.": "لم تُنقل %s: تعذّر ضبطها لاستخدام بطاقة microSD.",
++ "%s already use folders on the microSD card. They stay there.": "تستخدم %s مجلدات على بطاقة microSD بالفعل. ستبقى هناك.",
++ "%s were not moved: their folders were not found.": "لم تُنقل %s: لم يُعثر على مجلداتها.",
++ "Not all emulators were moved to the microSD card.": "لم تُنقل كل المحاكيات إلى بطاقة microSD.",
++ "None of the emulators could be moved.": "تعذّر نقل أيٍّ من المحاكيات."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..dcf55b51f25
+index 00000000000..ea0adaa0768
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,3695 @@
+@@ -0,0 +1,3709 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (På pause)",
@@ -97399,10 +97860,24 @@ index 00000000000..dcf55b51f25
 + "Keep": "Behold",
 + "Revert": "Fortryd",
 + "The monitor now shows %s. It goes back to %s in %d s.": "Skærmen viser nu %s. Går tilbage til %s om %d s.",
-+ "Commit %s": "Commit %s"
++ "Commit %s": "Commit %s",
++ "%s was not moved: it needs %s and only %s is left on the microSD card.": "%s blev ikke flyttet: den kræver %s, og der er kun %s tilbage på microSD-kortet.",
++ "%s was not moved: some of its files could not be read.": "%s blev ikke flyttet: nogle af dens filer kunne ikke læses.",
++ "%s was not moved: some of its files could not be copied.": "%s blev ikke flyttet: nogle af dens filer kunne ikke kopieres.",
++ "%s was not moved: it could not be set to use the microSD card.": "%s blev ikke flyttet: den kunne ikke indstilles til at bruge microSD-kortet.",
++ "%s already uses a folder on the microSD card. It stays there.": "%s bruger allerede en mappe på microSD-kortet. Den bliver der.",
++ "%s was not moved: its folder was not found.": "%s blev ikke flyttet: dens mappe blev ikke fundet.",
++ "%s were not moved: there is not enough room for them on the microSD card. Only %s is left.": "%s blev ikke flyttet: der er ikke plads nok til dem på microSD-kortet. Der er kun %s tilbage.",
++ "%s were not moved: some of their files could not be read.": "%s blev ikke flyttet: nogle af deres filer kunne ikke læses.",
++ "%s were not moved: some of their files could not be copied.": "%s blev ikke flyttet: nogle af deres filer kunne ikke kopieres.",
++ "%s were not moved: they could not be set to use the microSD card.": "%s blev ikke flyttet: de kunne ikke indstilles til at bruge microSD-kortet.",
++ "%s already use folders on the microSD card. They stay there.": "%s bruger allerede mapper på microSD-kortet. De bliver der.",
++ "%s were not moved: their folders were not found.": "%s blev ikke flyttet: deres mapper blev ikke fundet.",
++ "Not all emulators were moved to the microSD card.": "Ikke alle emulatorer blev flyttet til microSD-kortet.",
++ "None of the emulators could be moved.": "Ingen af emulatorerne kunne flyttes."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..a3d2c2a809d 100644
+index 807f860d69d..055ba0bf952 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -41,7 +41,7 @@
@@ -97619,7 +98094,7 @@ index 807f860d69d..a3d2c2a809d 100644
   "1 day": "1 Tag",
   "1 hour": "1 Stunde",
   "Accept folders this device offers without asking.": "Von diesem Gerät angebotene Ordner ohne Nachfrage annehmen.",
-@@ -1897,5 +1892,1804 @@
+@@ -1897,5 +1892,1818 @@
   "save states": "Spielstände",
   "file": "Datei",
   "files": "Dateien",
@@ -99423,14 +99898,28 @@ index 807f860d69d..a3d2c2a809d 100644
 + "Keep": "Behalten",
 + "Revert": "Zurücksetzen",
 + "The monitor now shows %s. It goes back to %s in %d s.": "Der Monitor zeigt jetzt %s. Zurück zu %s in %d s.",
-+ "Commit %s": "Commit %s"
++ "Commit %s": "Commit %s",
++ "%s was not moved: it needs %s and only %s is left on the microSD card.": "%s wurde nicht verschoben: Es braucht %s, und auf der microSD-Karte sind nur noch %s frei.",
++ "%s was not moved: some of its files could not be read.": "%s wurde nicht verschoben: Einige seiner Dateien konnten nicht gelesen werden.",
++ "%s was not moved: some of its files could not be copied.": "%s wurde nicht verschoben: Einige seiner Dateien konnten nicht kopiert werden.",
++ "%s was not moved: it could not be set to use the microSD card.": "%s wurde nicht verschoben: Es konnte nicht so eingestellt werden, dass es die microSD-Karte verwendet.",
++ "%s already uses a folder on the microSD card. It stays there.": "%s verwendet bereits einen Ordner auf der microSD-Karte. Er bleibt dort.",
++ "%s was not moved: its folder was not found.": "%s wurde nicht verschoben: Sein Ordner wurde nicht gefunden.",
++ "%s were not moved: there is not enough room for them on the microSD card. Only %s is left.": "%s wurden nicht verschoben: Auf der microSD-Karte ist nicht genug Platz für sie. Es sind nur noch %s frei.",
++ "%s were not moved: some of their files could not be read.": "%s wurden nicht verschoben: Einige ihrer Dateien konnten nicht gelesen werden.",
++ "%s were not moved: some of their files could not be copied.": "%s wurden nicht verschoben: Einige ihrer Dateien konnten nicht kopiert werden.",
++ "%s were not moved: they could not be set to use the microSD card.": "%s wurden nicht verschoben: Sie konnten nicht so eingestellt werden, dass sie die microSD-Karte verwenden.",
++ "%s already use folders on the microSD card. They stay there.": "%s verwenden bereits Ordner auf der microSD-Karte. Sie bleiben dort.",
++ "%s were not moved: their folders were not found.": "%s wurden nicht verschoben: Ihre Ordner wurden nicht gefunden.",
++ "Not all emulators were moved to the microSD card.": "Nicht alle Emulatoren wurden auf die microSD-Karte verschoben.",
++ "None of the emulators could be moved.": "Keiner der Emulatoren konnte verschoben werden."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..648785f3006
+index 00000000000..62e48c4fc53
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,3695 @@
+@@ -0,0 +1,3709 @@
 +{
 + "   (Live)": "   (Ζωντανά)",
 + "   (Paused)": "   (Σε παύση)",
@@ -103124,10 +103613,24 @@ index 00000000000..648785f3006
 + "Keep": "Διατήρηση",
 + "Revert": "Επαναφορά",
 + "The monitor now shows %s. It goes back to %s in %d s.": "Η οθόνη δείχνει τώρα %s. Επιστρέφει σε %s σε %d δ.",
-+ "Commit %s": "Commit %s"
++ "Commit %s": "Commit %s",
++ "%s was not moved: it needs %s and only %s is left on the microSD card.": "Το %s δεν μετακινήθηκε: χρειάζεται %s και απομένουν μόνο %s στην κάρτα microSD.",
++ "%s was not moved: some of its files could not be read.": "Το %s δεν μετακινήθηκε: ορισμένα αρχεία του δεν ήταν δυνατό να διαβαστούν.",
++ "%s was not moved: some of its files could not be copied.": "Το %s δεν μετακινήθηκε: ορισμένα αρχεία του δεν ήταν δυνατό να αντιγραφούν.",
++ "%s was not moved: it could not be set to use the microSD card.": "Το %s δεν μετακινήθηκε: δεν ήταν δυνατό να ρυθμιστεί ώστε να χρησιμοποιεί την κάρτα microSD.",
++ "%s already uses a folder on the microSD card. It stays there.": "Το %s χρησιμοποιεί ήδη έναν φάκελο στην κάρτα microSD. Παραμένει εκεί.",
++ "%s was not moved: its folder was not found.": "Το %s δεν μετακινήθηκε: ο φάκελός του δεν βρέθηκε.",
++ "%s were not moved: there is not enough room for them on the microSD card. Only %s is left.": "Τα %s δεν μετακινήθηκαν: δεν υπάρχει αρκετός χώρος για αυτά στην κάρτα microSD. Απομένουν μόνο %s.",
++ "%s were not moved: some of their files could not be read.": "Τα %s δεν μετακινήθηκαν: ορισμένα αρχεία τους δεν ήταν δυνατό να διαβαστούν.",
++ "%s were not moved: some of their files could not be copied.": "Τα %s δεν μετακινήθηκαν: ορισμένα αρχεία τους δεν ήταν δυνατό να αντιγραφούν.",
++ "%s were not moved: they could not be set to use the microSD card.": "Τα %s δεν μετακινήθηκαν: δεν ήταν δυνατό να ρυθμιστούν ώστε να χρησιμοποιούν την κάρτα microSD.",
++ "%s already use folders on the microSD card. They stay there.": "Τα %s χρησιμοποιούν ήδη φακέλους στην κάρτα microSD. Παραμένουν εκεί.",
++ "%s were not moved: their folders were not found.": "Τα %s δεν μετακινήθηκαν: οι φάκελοί τους δεν βρέθηκαν.",
++ "Not all emulators were moved to the microSD card.": "Δεν μετακινήθηκαν όλοι οι εξομοιωτές στην κάρτα microSD.",
++ "None of the emulators could be moved.": "Δεν ήταν δυνατό να μετακινηθεί κανένας εξομοιωτής."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..0bc5f271c8e 100644
+index 8735fdbe40f..ea2e6f548d0 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -41,7 +41,7 @@
@@ -103344,7 +103847,7 @@ index 8735fdbe40f..0bc5f271c8e 100644
   "1 day": "1 día",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceptar sin preguntar las carpetas que ofrezca este dispositivo.",
-@@ -1911,5 +1906,1790 @@
+@@ -1911,5 +1906,1804 @@
   "save states": "estados",
   "file": "archivo",
   "files": "archivos",
@@ -105134,14 +105637,28 @@ index 8735fdbe40f..0bc5f271c8e 100644
 + "Keep": "Conservar",
 + "Revert": "Revertir",
 + "The monitor now shows %s. It goes back to %s in %d s.": "El monitor muestra ahora %s. Vuelve a %s en %d s.",
-+ "Commit %s": "Commit %s"
++ "Commit %s": "Commit %s",
++ "%s was not moved: it needs %s and only %s is left on the microSD card.": "%s no se movió: necesita %s y solo quedan %s libres en la tarjeta microSD.",
++ "%s was not moved: some of its files could not be read.": "%s no se movió: no se pudieron leer algunos de sus archivos.",
++ "%s was not moved: some of its files could not be copied.": "%s no se movió: no se pudieron copiar algunos de sus archivos.",
++ "%s was not moved: it could not be set to use the microSD card.": "%s no se movió: no se pudo configurar para usar la tarjeta microSD.",
++ "%s already uses a folder on the microSD card. It stays there.": "%s ya usa una carpeta de la tarjeta microSD. Se queda allí.",
++ "%s was not moved: its folder was not found.": "%s no se movió: no se encontró su carpeta.",
++ "%s were not moved: there is not enough room for them on the microSD card. Only %s is left.": "%s no se movieron: no hay espacio suficiente para ellos en la tarjeta microSD. Solo quedan %s libres.",
++ "%s were not moved: some of their files could not be read.": "%s no se movieron: no se pudieron leer algunos de sus archivos.",
++ "%s were not moved: some of their files could not be copied.": "%s no se movieron: no se pudieron copiar algunos de sus archivos.",
++ "%s were not moved: they could not be set to use the microSD card.": "%s no se movieron: no se pudieron configurar para usar la tarjeta microSD.",
++ "%s already use folders on the microSD card. They stay there.": "%s ya usan carpetas de la tarjeta microSD. Se quedan allí.",
++ "%s were not moved: their folders were not found.": "%s no se movieron: no se encontraron sus carpetas.",
++ "Not all emulators were moved to the microSD card.": "No todos los emuladores se movieron a la tarjeta microSD.",
++ "None of the emulators could be moved.": "No se pudo mover ninguno de los emuladores."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..07aa6b7ce54
+index 00000000000..81475ff07ee
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,3695 @@
+@@ -0,0 +1,3709 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Tauolla)",
@@ -108835,10 +109352,24 @@ index 00000000000..07aa6b7ce54
 + "Keep": "Säilytä",
 + "Revert": "Palauta",
 + "The monitor now shows %s. It goes back to %s in %d s.": "Näytössä on nyt %s. Palautuu tilaan %s %d s:n kuluttua.",
-+ "Commit %s": "Commit %s"
++ "Commit %s": "Commit %s",
++ "%s was not moved: it needs %s and only %s is left on the microSD card.": "Kohdetta %s ei siirretty: se tarvitsee %s, ja microSD-kortilla on jäljellä vain %s.",
++ "%s was not moved: some of its files could not be read.": "Kohdetta %s ei siirretty: joitakin sen tiedostoja ei voitu lukea.",
++ "%s was not moved: some of its files could not be copied.": "Kohdetta %s ei siirretty: joitakin sen tiedostoja ei voitu kopioida.",
++ "%s was not moved: it could not be set to use the microSD card.": "Kohdetta %s ei siirretty: sitä ei voitu asettaa käyttämään microSD-korttia.",
++ "%s already uses a folder on the microSD card. It stays there.": "%s käyttää jo kansiota microSD-kortilla. Se jää sinne.",
++ "%s was not moved: its folder was not found.": "Kohdetta %s ei siirretty: sen kansiota ei löytynyt.",
++ "%s were not moved: there is not enough room for them on the microSD card. Only %s is left.": "Kohteita %s ei siirretty: microSD-kortilla ei ole niille tarpeeksi tilaa. Jäljellä on vain %s.",
++ "%s were not moved: some of their files could not be read.": "Kohteita %s ei siirretty: joitakin niiden tiedostoja ei voitu lukea.",
++ "%s were not moved: some of their files could not be copied.": "Kohteita %s ei siirretty: joitakin niiden tiedostoja ei voitu kopioida.",
++ "%s were not moved: they could not be set to use the microSD card.": "Kohteita %s ei siirretty: niitä ei voitu asettaa käyttämään microSD-korttia.",
++ "%s already use folders on the microSD card. They stay there.": "%s käyttävät jo kansioita microSD-kortilla. Ne jäävät sinne.",
++ "%s were not moved: their folders were not found.": "Kohteita %s ei siirretty: niiden kansioita ei löytynyt.",
++ "Not all emulators were moved to the microSD card.": "Kaikkia emulaattoreita ei siirretty microSD-kortille.",
++ "None of the emulators could be moved.": "Yhtään emulaattoria ei voitu siirtää."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..d0eb7aa0ff8 100644
+index 0ced4d0cba7..46eaae4116e 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -41,7 +41,7 @@
@@ -109057,7 +109588,7 @@ index 0ced4d0cba7..d0eb7aa0ff8 100644
   "1 day": "1 jour",
   "1 hour": "1 heure",
   "Accept folders this device offers without asking.": "Accepter sans demander les dossiers proposés par cet appareil.",
-@@ -1897,5 +1892,1804 @@
+@@ -1897,5 +1892,1818 @@
   "save states": "états",
   "file": "fichier",
   "files": "fichiers",
@@ -110861,14 +111392,28 @@ index 0ced4d0cba7..d0eb7aa0ff8 100644
 + "Keep": "Conserver",
 + "Revert": "Rétablir",
 + "The monitor now shows %s. It goes back to %s in %d s.": "Le moniteur affiche maintenant %s. Retour à %s dans %d s.",
-+ "Commit %s": "Commit %s"
++ "Commit %s": "Commit %s",
++ "%s was not moved: it needs %s and only %s is left on the microSD card.": "%s n'a pas été déplacé : il lui faut %s et il ne reste que %s sur la carte microSD.",
++ "%s was not moved: some of its files could not be read.": "%s n'a pas été déplacé : certains de ses fichiers n'ont pas pu être lus.",
++ "%s was not moved: some of its files could not be copied.": "%s n'a pas été déplacé : certains de ses fichiers n'ont pas pu être copiés.",
++ "%s was not moved: it could not be set to use the microSD card.": "%s n'a pas été déplacé : il n'a pas pu être configuré pour utiliser la carte microSD.",
++ "%s already uses a folder on the microSD card. It stays there.": "%s utilise déjà un dossier de la carte microSD. Il y reste.",
++ "%s was not moved: its folder was not found.": "%s n'a pas été déplacé : son dossier est introuvable.",
++ "%s were not moved: there is not enough room for them on the microSD card. Only %s is left.": "%s n'ont pas été déplacés : il n'y a pas assez de place pour eux sur la carte microSD. Il ne reste que %s.",
++ "%s were not moved: some of their files could not be read.": "%s n'ont pas été déplacés : certains de leurs fichiers n'ont pas pu être lus.",
++ "%s were not moved: some of their files could not be copied.": "%s n'ont pas été déplacés : certains de leurs fichiers n'ont pas pu être copiés.",
++ "%s were not moved: they could not be set to use the microSD card.": "%s n'ont pas été déplacés : ils n'ont pas pu être configurés pour utiliser la carte microSD.",
++ "%s already use folders on the microSD card. They stay there.": "%s utilisent déjà des dossiers de la carte microSD. Ils y restent.",
++ "%s were not moved: their folders were not found.": "%s n'ont pas été déplacés : leurs dossiers sont introuvables.",
++ "Not all emulators were moved to the microSD card.": "Les émulateurs n'ont pas tous été déplacés sur la carte microSD.",
++ "None of the emulators could be moved.": "Aucun des émulateurs n'a pu être déplacé."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..b7baf67c41a
+index 00000000000..c534706a10c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,3695 @@
+@@ -0,0 +1,3709 @@
 +{
 + "   (Live)": "   (חי)",
 + "   (Paused)": "   (מושהה)",
@@ -114562,10 +115107,24 @@ index 00000000000..b7baf67c41a
 + "Keep": "שמור",
 + "Revert": "החזר",
 + "The monitor now shows %s. It goes back to %s in %d s.": "הצג מציג כעת %s. יחזור ל-%s בעוד %d שנ׳.",
-+ "Commit %s": "Commit %s"
++ "Commit %s": "Commit %s",
++ "%s was not moved: it needs %s and only %s is left on the microSD card.": "%s לא הועבר: הוא צריך %s ונותרו רק %s בכרטיס microSD.",
++ "%s was not moved: some of its files could not be read.": "%s לא הועבר: לא ניתן היה לקרוא חלק מהקבצים שלו.",
++ "%s was not moved: some of its files could not be copied.": "%s לא הועבר: לא ניתן היה להעתיק חלק מהקבצים שלו.",
++ "%s was not moved: it could not be set to use the microSD card.": "%s לא הועבר: לא ניתן היה להגדיר אותו להשתמש בכרטיס microSD.",
++ "%s already uses a folder on the microSD card. It stays there.": "%s כבר משתמש בתיקייה בכרטיס microSD. היא נשארת שם.",
++ "%s was not moved: its folder was not found.": "%s לא הועבר: התיקייה שלו לא נמצאה.",
++ "%s were not moved: there is not enough room for them on the microSD card. Only %s is left.": "%s לא הועברו: אין מספיק מקום עבורם בכרטיס microSD. נותרו רק %s.",
++ "%s were not moved: some of their files could not be read.": "%s לא הועברו: לא ניתן היה לקרוא חלק מהקבצים שלהם.",
++ "%s were not moved: some of their files could not be copied.": "%s לא הועברו: לא ניתן היה להעתיק חלק מהקבצים שלהם.",
++ "%s were not moved: they could not be set to use the microSD card.": "%s לא הועברו: לא ניתן היה להגדיר אותם להשתמש בכרטיס microSD.",
++ "%s already use folders on the microSD card. They stay there.": "%s כבר משתמשים בתיקיות בכרטיס microSD. הן נשארות שם.",
++ "%s were not moved: their folders were not found.": "%s לא הועברו: התיקיות שלהם לא נמצאו.",
++ "Not all emulators were moved to the microSD card.": "לא כל האמולטורים הועברו לכרטיס microSD.",
++ "None of the emulators could be moved.": "לא ניתן היה להעביר אף אחד מהאמולטורים."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..e9fa9e3af65 100644
+index fabc43cd0d8..92f97f85aed 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -41,7 +41,7 @@
@@ -114782,7 +115341,7 @@ index fabc43cd0d8..e9fa9e3af65 100644
   "1 day": "1 giorno",
   "1 hour": "1 ora",
   "Accept folders this device offers without asking.": "Accetta senza chiedere le cartelle offerte da questo dispositivo.",
-@@ -1904,5 +1899,1797 @@
+@@ -1904,5 +1899,1811 @@
   "save states": "stati",
   "file": "file",
   "files": "file",
@@ -116579,10 +117138,24 @@ index fabc43cd0d8..e9fa9e3af65 100644
 + "Keep": "Mantieni",
 + "Revert": "Ripristina",
 + "The monitor now shows %s. It goes back to %s in %d s.": "Il monitor ora mostra %s. Torna a %s tra %d s.",
-+ "Commit %s": "Commit %s"
++ "Commit %s": "Commit %s",
++ "%s was not moved: it needs %s and only %s is left on the microSD card.": "%s non è stato spostato: richiede %s e sulla scheda microSD restano solo %s.",
++ "%s was not moved: some of its files could not be read.": "%s non è stato spostato: impossibile leggere alcuni dei suoi file.",
++ "%s was not moved: some of its files could not be copied.": "%s non è stato spostato: impossibile copiare alcuni dei suoi file.",
++ "%s was not moved: it could not be set to use the microSD card.": "%s non è stato spostato: impossibile impostarlo per usare la scheda microSD.",
++ "%s already uses a folder on the microSD card. It stays there.": "%s usa già una cartella sulla scheda microSD. Resta lì.",
++ "%s was not moved: its folder was not found.": "%s non è stato spostato: la sua cartella non è stata trovata.",
++ "%s were not moved: there is not enough room for them on the microSD card. Only %s is left.": "%s non sono stati spostati: sulla scheda microSD non c'è abbastanza spazio per loro. Restano solo %s.",
++ "%s were not moved: some of their files could not be read.": "%s non sono stati spostati: impossibile leggere alcuni dei loro file.",
++ "%s were not moved: some of their files could not be copied.": "%s non sono stati spostati: impossibile copiare alcuni dei loro file.",
++ "%s were not moved: they could not be set to use the microSD card.": "%s non sono stati spostati: impossibile impostarli per usare la scheda microSD.",
++ "%s already use folders on the microSD card. They stay there.": "%s usano già cartelle sulla scheda microSD. Restano lì.",
++ "%s were not moved: their folders were not found.": "%s non sono stati spostati: le loro cartelle non sono state trovate.",
++ "Not all emulators were moved to the microSD card.": "Non tutti gli emulatori sono stati spostati sulla scheda microSD.",
++ "None of the emulators could be moved.": "Non è stato possibile spostare nessuno degli emulatori."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..a0cc53c7b90 100644
+index 727476b8ab2..6bac26eb765 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -41,7 +41,7 @@
@@ -116799,7 +117372,7 @@ index 727476b8ab2..a0cc53c7b90 100644
   "1 day": "1日",
   "1 hour": "1時間",
   "Accept folders this device offers without asking.": "このデバイスが提供するフォルダーを確認なしで受け入れます。",
-@@ -1897,5 +1892,1804 @@
+@@ -1897,5 +1892,1818 @@
   "save states": "ステート",
   "file": "ファイル",
   "files": "ファイル",
@@ -118603,10 +119176,24 @@ index 727476b8ab2..a0cc53c7b90 100644
 + "Keep": "保持",
 + "Revert": "元に戻す",
 + "The monitor now shows %s. It goes back to %s in %d s.": "モニターは現在 %s です。%s に戻るまで %d 秒。",
-+ "Commit %s": "コミット %s"
++ "Commit %s": "コミット %s",
++ "%s was not moved: it needs %s and only %s is left on the microSD card.": "%s は移動しませんでした: %s 必要ですが、microSD カードの空きは %s だけです。",
++ "%s was not moved: some of its files could not be read.": "%s は移動しませんでした: 一部のファイルを読み取れませんでした。",
++ "%s was not moved: some of its files could not be copied.": "%s は移動しませんでした: 一部のファイルをコピーできませんでした。",
++ "%s was not moved: it could not be set to use the microSD card.": "%s は移動しませんでした: microSD カードを使用するように設定できませんでした。",
++ "%s already uses a folder on the microSD card. It stays there.": "%s はすでに microSD カードのフォルダーを使っています。そのまま残します。",
++ "%s was not moved: its folder was not found.": "%s は移動しませんでした: フォルダーが見つかりませんでした。",
++ "%s were not moved: there is not enough room for them on the microSD card. Only %s is left.": "%s は移動しませんでした: microSD カードに十分な空きがありません。空きは %s だけです。",
++ "%s were not moved: some of their files could not be read.": "%s は移動しませんでした: 一部のファイルを読み取れませんでした。",
++ "%s were not moved: some of their files could not be copied.": "%s は移動しませんでした: 一部のファイルをコピーできませんでした。",
++ "%s were not moved: they could not be set to use the microSD card.": "%s は移動しませんでした: microSD カードを使用するように設定できませんでした。",
++ "%s already use folders on the microSD card. They stay there.": "%s はすでに microSD カードのフォルダーを使っています。そのまま残します。",
++ "%s were not moved: their folders were not found.": "%s は移動しませんでした: フォルダーが見つかりませんでした。",
++ "Not all emulators were moved to the microSD card.": "一部のエミュレーターは microSD カードに移動しませんでした。",
++ "None of the emulators could be moved.": "どのエミュレーターも移動できませんでした。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..f182c9f72be 100644
+index 88e9a1716f1..c4a1c86be70 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -41,7 +41,7 @@
@@ -118823,7 +119410,7 @@ index 88e9a1716f1..f182c9f72be 100644
   "1 day": "1일",
   "1 hour": "1시간",
   "Accept folders this device offers without asking.": "이 기기가 제공하는 폴더를 묻지 않고 수락합니다.",
-@@ -1897,5 +1892,1804 @@
+@@ -1897,5 +1892,1818 @@
   "save states": "상태 저장",
   "file": "파일",
   "files": "파일",
@@ -120627,14 +121214,28 @@ index 88e9a1716f1..f182c9f72be 100644
 + "Keep": "유지",
 + "Revert": "되돌리기",
 + "The monitor now shows %s. It goes back to %s in %d s.": "모니터가 지금 %s(으)로 표시됩니다. %s(으)로 돌아가기까지 %d초.",
-+ "Commit %s": "커밋 %s"
++ "Commit %s": "커밋 %s",
++ "%s was not moved: it needs %s and only %s is left on the microSD card.": "%s을(를) 이동하지 않았습니다: %s이(가) 필요하지만 microSD 카드에 %s만 남아 있습니다.",
++ "%s was not moved: some of its files could not be read.": "%s을(를) 이동하지 않았습니다: 일부 파일을 읽을 수 없습니다.",
++ "%s was not moved: some of its files could not be copied.": "%s을(를) 이동하지 않았습니다: 일부 파일을 복사할 수 없습니다.",
++ "%s was not moved: it could not be set to use the microSD card.": "%s을(를) 이동하지 않았습니다: microSD 카드를 사용하도록 설정할 수 없었습니다.",
++ "%s already uses a folder on the microSD card. It stays there.": "%s은(는) 이미 microSD 카드의 폴더를 사용합니다. 그대로 둡니다.",
++ "%s was not moved: its folder was not found.": "%s을(를) 이동하지 않았습니다: 폴더를 찾을 수 없습니다.",
++ "%s were not moved: there is not enough room for them on the microSD card. Only %s is left.": "%s을(를) 이동하지 않았습니다: microSD 카드에 공간이 부족합니다. %s만 남아 있습니다.",
++ "%s were not moved: some of their files could not be read.": "%s을(를) 이동하지 않았습니다: 일부 파일을 읽을 수 없습니다.",
++ "%s were not moved: some of their files could not be copied.": "%s을(를) 이동하지 않았습니다: 일부 파일을 복사할 수 없습니다.",
++ "%s were not moved: they could not be set to use the microSD card.": "%s을(를) 이동하지 않았습니다: microSD 카드를 사용하도록 설정할 수 없었습니다.",
++ "%s already use folders on the microSD card. They stay there.": "%s은(는) 이미 microSD 카드의 폴더를 사용합니다. 그대로 둡니다.",
++ "%s were not moved: their folders were not found.": "%s을(를) 이동하지 않았습니다: 폴더를 찾을 수 없습니다.",
++ "Not all emulators were moved to the microSD card.": "일부 에뮬레이터를 microSD 카드로 이동하지 못했습니다.",
++ "None of the emulators could be moved.": "에뮬레이터를 하나도 이동할 수 없었습니다."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..d84641f2dab
+index 00000000000..19373776364
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,3695 @@
+@@ -0,0 +1,3709 @@
 +{
 + "   (Live)": "   (live)",
 + "   (Paused)": "   (pauset)",
@@ -124328,10 +124929,24 @@ index 00000000000..d84641f2dab
 + "Keep": "Behold",
 + "Revert": "Tilbakestill",
 + "The monitor now shows %s. It goes back to %s in %d s.": "Skjermen viser nå %s. Går tilbake til %s om %d s.",
-+ "Commit %s": "Commit %s"
++ "Commit %s": "Commit %s",
++ "%s was not moved: it needs %s and only %s is left on the microSD card.": "%s ble ikke flyttet: den trenger %s, og det er bare %s igjen på microSD-kortet.",
++ "%s was not moved: some of its files could not be read.": "%s ble ikke flyttet: noen av filene kunne ikke leses.",
++ "%s was not moved: some of its files could not be copied.": "%s ble ikke flyttet: noen av filene kunne ikke kopieres.",
++ "%s was not moved: it could not be set to use the microSD card.": "%s ble ikke flyttet: den kunne ikke settes til å bruke microSD-kortet.",
++ "%s already uses a folder on the microSD card. It stays there.": "%s bruker allerede en mappe på microSD-kortet. Den blir der.",
++ "%s was not moved: its folder was not found.": "%s ble ikke flyttet: mappen ble ikke funnet.",
++ "%s were not moved: there is not enough room for them on the microSD card. Only %s is left.": "%s ble ikke flyttet: det er ikke nok plass til dem på microSD-kortet. Det er bare %s igjen.",
++ "%s were not moved: some of their files could not be read.": "%s ble ikke flyttet: noen av filene deres kunne ikke leses.",
++ "%s were not moved: some of their files could not be copied.": "%s ble ikke flyttet: noen av filene deres kunne ikke kopieres.",
++ "%s were not moved: they could not be set to use the microSD card.": "%s ble ikke flyttet: de kunne ikke settes til å bruke microSD-kortet.",
++ "%s already use folders on the microSD card. They stay there.": "%s bruker allerede mapper på microSD-kortet. De blir der.",
++ "%s were not moved: their folders were not found.": "%s ble ikke flyttet: mappene deres ble ikke funnet.",
++ "Not all emulators were moved to the microSD card.": "Ikke alle emulatorene ble flyttet til microSD-kortet.",
++ "None of the emulators could be moved.": "Ingen av emulatorene kunne flyttes."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..b977fd73bd8 100644
+index 4b29a41811b..33c5d6326c3 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -41,7 +41,7 @@
@@ -124548,7 +125163,7 @@ index 4b29a41811b..b977fd73bd8 100644
   "1 day": "1 dag",
   "1 hour": "1 uur",
   "Accept folders this device offers without asking.": "Mappen die dit apparaat aanbiedt zonder te vragen accepteren.",
-@@ -1897,5 +1892,1804 @@
+@@ -1897,5 +1892,1818 @@
   "save states": "savestates",
   "file": "bestand",
   "files": "bestanden",
@@ -126352,10 +126967,24 @@ index 4b29a41811b..b977fd73bd8 100644
 + "Keep": "Behouden",
 + "Revert": "Terugzetten",
 + "The monitor now shows %s. It goes back to %s in %d s.": "De monitor toont nu %s. Terug naar %s over %d s.",
-+ "Commit %s": "Commit %s"
++ "Commit %s": "Commit %s",
++ "%s was not moved: it needs %s and only %s is left on the microSD card.": "%s is niet verplaatst: het heeft %s nodig en er is nog maar %s vrij op de microSD-kaart.",
++ "%s was not moved: some of its files could not be read.": "%s is niet verplaatst: sommige bestanden ervan konden niet worden gelezen.",
++ "%s was not moved: some of its files could not be copied.": "%s is niet verplaatst: sommige bestanden ervan konden niet worden gekopieerd.",
++ "%s was not moved: it could not be set to use the microSD card.": "%s is niet verplaatst: het kon niet worden ingesteld om de microSD-kaart te gebruiken.",
++ "%s already uses a folder on the microSD card. It stays there.": "%s gebruikt al een map op de microSD-kaart. Die blijft daar.",
++ "%s was not moved: its folder was not found.": "%s is niet verplaatst: de map ervan is niet gevonden.",
++ "%s were not moved: there is not enough room for them on the microSD card. Only %s is left.": "%s zijn niet verplaatst: er is niet genoeg ruimte voor ze op de microSD-kaart. Er is nog maar %s vrij.",
++ "%s were not moved: some of their files could not be read.": "%s zijn niet verplaatst: sommige bestanden ervan konden niet worden gelezen.",
++ "%s were not moved: some of their files could not be copied.": "%s zijn niet verplaatst: sommige bestanden ervan konden niet worden gekopieerd.",
++ "%s were not moved: they could not be set to use the microSD card.": "%s zijn niet verplaatst: ze konden niet worden ingesteld om de microSD-kaart te gebruiken.",
++ "%s already use folders on the microSD card. They stay there.": "%s gebruiken al mappen op de microSD-kaart. Die blijven daar.",
++ "%s were not moved: their folders were not found.": "%s zijn niet verplaatst: hun mappen zijn niet gevonden.",
++ "Not all emulators were moved to the microSD card.": "Niet alle emulators zijn naar de microSD-kaart verplaatst.",
++ "None of the emulators could be moved.": "Geen van de emulators kon worden verplaatst."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..65652f768f8 100644
+index 15afaff1086..3f168844f4c 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -41,7 +41,7 @@
@@ -126576,7 +127205,7 @@ index 15afaff1086..65652f768f8 100644
   "1 day": "1 dzień",
   "1 hour": "1 godzina",
   "Accept folders this device offers without asking.": "Akceptuj foldery oferowane przez to urządzenie bez pytania.",
-@@ -1897,5 +1892,1804 @@
+@@ -1897,5 +1892,1818 @@
   "save states": "stanów gry",
   "file": "plik",
   "files": "plików",
@@ -128380,10 +129009,24 @@ index 15afaff1086..65652f768f8 100644
 + "Keep": "Zachowaj",
 + "Revert": "Przywróć",
 + "The monitor now shows %s. It goes back to %s in %d s.": "Monitor wyświetla teraz %s. Powrót do %s za %d s.",
-+ "Commit %s": "Commit %s"
++ "Commit %s": "Commit %s",
++ "%s was not moved: it needs %s and only %s is left on the microSD card.": "Nie przeniesiono %s: potrzebuje %s, a na karcie microSD zostało tylko %s.",
++ "%s was not moved: some of its files could not be read.": "Nie przeniesiono %s: nie można odczytać niektórych jego plików.",
++ "%s was not moved: some of its files could not be copied.": "Nie przeniesiono %s: nie można skopiować niektórych jego plików.",
++ "%s was not moved: it could not be set to use the microSD card.": "Nie przeniesiono %s: nie można ustawić go do używania karty microSD.",
++ "%s already uses a folder on the microSD card. It stays there.": "%s używa już folderu na karcie microSD. Zostaje tam.",
++ "%s was not moved: its folder was not found.": "Nie przeniesiono %s: nie znaleziono jego folderu.",
++ "%s were not moved: there is not enough room for them on the microSD card. Only %s is left.": "Nie przeniesiono %s: na karcie microSD nie ma na nie dość miejsca. Zostało tylko %s.",
++ "%s were not moved: some of their files could not be read.": "Nie przeniesiono %s: nie można odczytać niektórych ich plików.",
++ "%s were not moved: some of their files could not be copied.": "Nie przeniesiono %s: nie można skopiować niektórych ich plików.",
++ "%s were not moved: they could not be set to use the microSD card.": "Nie przeniesiono %s: nie można ich ustawić do używania karty microSD.",
++ "%s already use folders on the microSD card. They stay there.": "%s używają już folderów na karcie microSD. Zostają tam.",
++ "%s were not moved: their folders were not found.": "Nie przeniesiono %s: nie znaleziono ich folderów.",
++ "Not all emulators were moved to the microSD card.": "Nie wszystkie emulatory zostały przeniesione na kartę microSD.",
++ "None of the emulators could be moved.": "Nie można było przenieść żadnego z emulatorów."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..82a4392f0eb 100644
+index 319c4a507b1..5e0f59ce8c8 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -41,7 +41,7 @@
@@ -128600,7 +129243,7 @@ index 319c4a507b1..82a4392f0eb 100644
   "1 day": "1 dia",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceitar sem perguntar as pastas que este dispositivo oferecer.",
-@@ -1897,5 +1892,1804 @@
+@@ -1897,5 +1892,1818 @@
   "save states": "estados",
   "file": "arquivo",
   "files": "arquivos",
@@ -130404,10 +131047,24 @@ index 319c4a507b1..82a4392f0eb 100644
 + "Keep": "Manter",
 + "Revert": "Reverter",
 + "The monitor now shows %s. It goes back to %s in %d s.": "O monitor agora mostra %s. Volta para %s em %d s.",
-+ "Commit %s": "Commit %s"
++ "Commit %s": "Commit %s",
++ "%s was not moved: it needs %s and only %s is left on the microSD card.": "%s não foi movido: precisa de %s e só restam %s no cartão microSD.",
++ "%s was not moved: some of its files could not be read.": "%s não foi movido: alguns dos seus arquivos não puderam ser lidos.",
++ "%s was not moved: some of its files could not be copied.": "%s não foi movido: alguns dos seus arquivos não puderam ser copiados.",
++ "%s was not moved: it could not be set to use the microSD card.": "%s não foi movido: não pôde ser configurado para usar o cartão microSD.",
++ "%s already uses a folder on the microSD card. It stays there.": "%s já usa uma pasta no cartão microSD. Ela fica lá.",
++ "%s was not moved: its folder was not found.": "%s não foi movido: a pasta dele não foi encontrada.",
++ "%s were not moved: there is not enough room for them on the microSD card. Only %s is left.": "%s não foram movidos: não há espaço suficiente para eles no cartão microSD. Só restam %s.",
++ "%s were not moved: some of their files could not be read.": "%s não foram movidos: alguns dos seus arquivos não puderam ser lidos.",
++ "%s were not moved: some of their files could not be copied.": "%s não foram movidos: alguns dos seus arquivos não puderam ser copiados.",
++ "%s were not moved: they could not be set to use the microSD card.": "%s não foram movidos: não puderam ser configurados para usar o cartão microSD.",
++ "%s already use folders on the microSD card. They stay there.": "%s já usam pastas no cartão microSD. Elas ficam lá.",
++ "%s were not moved: their folders were not found.": "%s não foram movidos: as pastas deles não foram encontradas.",
++ "Not all emulators were moved to the microSD card.": "Nem todos os emuladores foram movidos para o cartão microSD.",
++ "None of the emulators could be moved.": "Nenhum dos emuladores pôde ser movido."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..5160bf4ba6c 100644
+index 82805fed7da..1de2ba1dc28 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -41,7 +41,7 @@
@@ -130624,7 +131281,7 @@ index 82805fed7da..5160bf4ba6c 100644
   "1 day": "1 день",
   "1 hour": "1 час",
   "Accept folders this device offers without asking.": "Принимать папки, предлагаемые этим устройством, без подтверждения.",
-@@ -1897,5 +1892,1804 @@
+@@ -1897,5 +1892,1818 @@
   "save states": "состояний",
   "file": "файл",
   "files": "файлов",
@@ -132428,14 +133085,28 @@ index 82805fed7da..5160bf4ba6c 100644
 + "Keep": "Оставить",
 + "Revert": "Вернуть",
 + "The monitor now shows %s. It goes back to %s in %d s.": "Монитор сейчас показывает %s. Возврат к %s через %d с.",
-+ "Commit %s": "Коммит %s"
++ "Commit %s": "Коммит %s",
++ "%s was not moved: it needs %s and only %s is left on the microSD card.": "%s не перемещён: нужно %s, а на карте microSD осталось только %s.",
++ "%s was not moved: some of its files could not be read.": "%s не перемещён: не удалось прочитать некоторые его файлы.",
++ "%s was not moved: some of its files could not be copied.": "%s не перемещён: не удалось скопировать некоторые его файлы.",
++ "%s was not moved: it could not be set to use the microSD card.": "%s не перемещён: не удалось настроить его на использование карты microSD.",
++ "%s already uses a folder on the microSD card. It stays there.": "%s уже использует папку на карте microSD. Она остаётся там.",
++ "%s was not moved: its folder was not found.": "%s не перемещён: его папка не найдена.",
++ "%s were not moved: there is not enough room for them on the microSD card. Only %s is left.": "%s не перемещены: на карте microSD для них недостаточно места. Осталось только %s.",
++ "%s were not moved: some of their files could not be read.": "%s не перемещены: не удалось прочитать некоторые их файлы.",
++ "%s were not moved: some of their files could not be copied.": "%s не перемещены: не удалось скопировать некоторые их файлы.",
++ "%s were not moved: they could not be set to use the microSD card.": "%s не перемещены: не удалось настроить их на использование карты microSD.",
++ "%s already use folders on the microSD card. They stay there.": "%s уже используют папки на карте microSD. Они остаются там.",
++ "%s were not moved: their folders were not found.": "%s не перемещены: их папки не найдены.",
++ "Not all emulators were moved to the microSD card.": "Не все эмуляторы перемещены на карту microSD.",
++ "None of the emulators could be moved.": "Не удалось переместить ни один эмулятор."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..e026ec38557
+index 00000000000..6eae1eb4855
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,3695 @@
+@@ -0,0 +1,3709 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Pausad)",
@@ -136129,14 +136800,28 @@ index 00000000000..e026ec38557
 + "Keep": "Behåll",
 + "Revert": "Återställ",
 + "The monitor now shows %s. It goes back to %s in %d s.": "Bildskärmen visar nu %s. Går tillbaka till %s om %d s.",
-+ "Commit %s": "Commit %s"
++ "Commit %s": "Commit %s",
++ "%s was not moved: it needs %s and only %s is left on the microSD card.": "%s flyttades inte: den behöver %s och det finns bara %s kvar på microSD-kortet.",
++ "%s was not moved: some of its files could not be read.": "%s flyttades inte: vissa av dess filer kunde inte läsas.",
++ "%s was not moved: some of its files could not be copied.": "%s flyttades inte: vissa av dess filer kunde inte kopieras.",
++ "%s was not moved: it could not be set to use the microSD card.": "%s flyttades inte: den kunde inte ställas in för att använda microSD-kortet.",
++ "%s already uses a folder on the microSD card. It stays there.": "%s använder redan en mapp på microSD-kortet. Den stannar där.",
++ "%s was not moved: its folder was not found.": "%s flyttades inte: dess mapp hittades inte.",
++ "%s were not moved: there is not enough room for them on the microSD card. Only %s is left.": "%s flyttades inte: det finns inte tillräckligt med plats för dem på microSD-kortet. Det finns bara %s kvar.",
++ "%s were not moved: some of their files could not be read.": "%s flyttades inte: vissa av deras filer kunde inte läsas.",
++ "%s were not moved: some of their files could not be copied.": "%s flyttades inte: vissa av deras filer kunde inte kopieras.",
++ "%s were not moved: they could not be set to use the microSD card.": "%s flyttades inte: de kunde inte ställas in för att använda microSD-kortet.",
++ "%s already use folders on the microSD card. They stay there.": "%s använder redan mappar på microSD-kortet. De stannar där.",
++ "%s were not moved: their folders were not found.": "%s flyttades inte: deras mappar hittades inte.",
++ "Not all emulators were moved to the microSD card.": "Inte alla emulatorer flyttades till microSD-kortet.",
++ "None of the emulators could be moved.": "Ingen av emulatorerna kunde flyttas."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..ab98c23099e
+index 00000000000..2f2a70b9c39
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,3695 @@
+@@ -0,0 +1,3709 @@
 +{
 + "   (Live)": "   (สด)",
 + "   (Paused)": "   (หยุดชั่วคราว)",
@@ -139830,10 +140515,24 @@ index 00000000000..ab98c23099e
 + "Keep": "เก็บไว้",
 + "Revert": "ย้อนกลับ",
 + "The monitor now shows %s. It goes back to %s in %d s.": "ตอนนี้จอภาพแสดง %s จะกลับไปเป็น %s ใน %d วินาที",
-+ "Commit %s": "Commit %s"
++ "Commit %s": "Commit %s",
++ "%s was not moved: it needs %s and only %s is left on the microSD card.": "ไม่ได้ย้าย %s: ต้องใช้ %s แต่การ์ด microSD เหลือเพียง %s",
++ "%s was not moved: some of its files could not be read.": "ไม่ได้ย้าย %s: อ่านไฟล์บางส่วนของโปรแกรมไม่ได้",
++ "%s was not moved: some of its files could not be copied.": "ไม่ได้ย้าย %s: คัดลอกไฟล์บางส่วนของโปรแกรมไม่ได้",
++ "%s was not moved: it could not be set to use the microSD card.": "ไม่ได้ย้าย %s: ตั้งให้ใช้การ์ด microSD ไม่ได้",
++ "%s already uses a folder on the microSD card. It stays there.": "%s ใช้โฟลเดอร์บนการ์ด microSD อยู่แล้ว จึงคงไว้ที่เดิม",
++ "%s was not moved: its folder was not found.": "ไม่ได้ย้าย %s: ไม่พบโฟลเดอร์ของโปรแกรม",
++ "%s were not moved: there is not enough room for them on the microSD card. Only %s is left.": "ไม่ได้ย้าย %s: การ์ด microSD มีพื้นที่ไม่พอ เหลือเพียง %s",
++ "%s were not moved: some of their files could not be read.": "ไม่ได้ย้าย %s: อ่านไฟล์บางส่วนของโปรแกรมเหล่านี้ไม่ได้",
++ "%s were not moved: some of their files could not be copied.": "ไม่ได้ย้าย %s: คัดลอกไฟล์บางส่วนของโปรแกรมเหล่านี้ไม่ได้",
++ "%s were not moved: they could not be set to use the microSD card.": "ไม่ได้ย้าย %s: ตั้งให้ใช้การ์ด microSD ไม่ได้",
++ "%s already use folders on the microSD card. They stay there.": "%s ใช้โฟลเดอร์บนการ์ด microSD อยู่แล้ว จึงคงไว้ที่เดิม",
++ "%s were not moved: their folders were not found.": "ไม่ได้ย้าย %s: ไม่พบโฟลเดอร์ของโปรแกรมเหล่านี้",
++ "Not all emulators were moved to the microSD card.": "ย้ายอีมูเลเตอร์ไปยังการ์ด microSD ได้ไม่ครบทุกตัว",
++ "None of the emulators could be moved.": "ย้ายอีมูเลเตอร์ไม่ได้เลยสักตัว"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..19fad4ec92b 100644
+index 858e735ad3e..fbb799c7c23 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -41,7 +41,7 @@
@@ -140050,7 +140749,7 @@ index 858e735ad3e..19fad4ec92b 100644
   "1 day": "1 gün",
   "1 hour": "1 saat",
   "Accept folders this device offers without asking.": "Bu cihazın sunduğu klasörleri sormadan kabul et.",
-@@ -1897,5 +1892,1804 @@
+@@ -1897,5 +1892,1818 @@
   "save states": "durum kaydı",
   "file": "dosya",
   "files": "dosya",
@@ -141854,10 +142553,24 @@ index 858e735ad3e..19fad4ec92b 100644
 + "Keep": "Koru",
 + "Revert": "Geri Al",
 + "The monitor now shows %s. It goes back to %s in %d s.": "Monitör şu anda %s gösteriyor. %s değerine dönüş: %d sn.",
-+ "Commit %s": "Commit %s"
++ "Commit %s": "Commit %s",
++ "%s was not moved: it needs %s and only %s is left on the microSD card.": "%s taşınmadı: %s gerekiyor ve microSD kartta yalnızca %s kaldı.",
++ "%s was not moved: some of its files could not be read.": "%s taşınmadı: bazı dosyaları okunamadı.",
++ "%s was not moved: some of its files could not be copied.": "%s taşınmadı: bazı dosyaları kopyalanamadı.",
++ "%s was not moved: it could not be set to use the microSD card.": "%s taşınmadı: microSD kartı kullanacak şekilde ayarlanamadı.",
++ "%s already uses a folder on the microSD card. It stays there.": "%s zaten microSD karttaki bir klasörü kullanıyor. Orada kalıyor.",
++ "%s was not moved: its folder was not found.": "%s taşınmadı: klasörü bulunamadı.",
++ "%s were not moved: there is not enough room for them on the microSD card. Only %s is left.": "%s taşınmadı: microSD kartta onlar için yeterli yer yok. Yalnızca %s kaldı.",
++ "%s were not moved: some of their files could not be read.": "%s taşınmadı: bazı dosyaları okunamadı.",
++ "%s were not moved: some of their files could not be copied.": "%s taşınmadı: bazı dosyaları kopyalanamadı.",
++ "%s were not moved: they could not be set to use the microSD card.": "%s taşınmadı: microSD kartı kullanacak şekilde ayarlanamadılar.",
++ "%s already use folders on the microSD card. They stay there.": "%s zaten microSD karttaki klasörleri kullanıyor. Orada kalıyorlar.",
++ "%s were not moved: their folders were not found.": "%s taşınmadı: klasörleri bulunamadı.",
++ "Not all emulators were moved to the microSD card.": "Emülatörlerin hepsi microSD karta taşınmadı.",
++ "None of the emulators could be moved.": "Emülatörlerin hiçbiri taşınamadı."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..b005c05a2e7 100644
+index cfdda019e0b..e21db50349b 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -41,7 +41,7 @@
@@ -142075,7 +142788,7 @@ index cfdda019e0b..b005c05a2e7 100644
   "1 day": "1 天",
   "1 hour": "1 小时",
   "Accept folders this device offers without asking.": "不经询问直接接受此设备提供的文件夹。",
-@@ -1913,5 +1908,1788 @@
+@@ -1913,5 +1908,1802 @@
   "save states": "个即时存档",
   "file": "个文件",
   "files": "个文件",
@@ -143863,10 +144576,24 @@ index cfdda019e0b..b005c05a2e7 100644
 + "Keep": "保留",
 + "Revert": "还原",
 + "The monitor now shows %s. It goes back to %s in %d s.": "显示器现在显示 %s。将恢复为 %s，剩余 %d 秒。",
-+ "Commit %s": "提交 %s"
++ "Commit %s": "提交 %s",
++ "%s was not moved: it needs %s and only %s is left on the microSD card.": "%s 未移动：需要 %s，而microSD卡只剩 %s。",
++ "%s was not moved: some of its files could not be read.": "%s 未移动：部分文件无法读取。",
++ "%s was not moved: some of its files could not be copied.": "%s 未移动：部分文件无法复制。",
++ "%s was not moved: it could not be set to use the microSD card.": "%s 未移动：无法设置为使用microSD卡。",
++ "%s already uses a folder on the microSD card. It stays there.": "%s 已在使用microSD卡上的文件夹，将保留在原处。",
++ "%s was not moved: its folder was not found.": "%s 未移动：找不到它的文件夹。",
++ "%s were not moved: there is not enough room for them on the microSD card. Only %s is left.": "%s 未移动：microSD卡空间不足，只剩 %s。",
++ "%s were not moved: some of their files could not be read.": "%s 未移动：部分文件无法读取。",
++ "%s were not moved: some of their files could not be copied.": "%s 未移动：部分文件无法复制。",
++ "%s were not moved: they could not be set to use the microSD card.": "%s 未移动：无法设置为使用microSD卡。",
++ "%s already use folders on the microSD card. They stay there.": "%s 已在使用microSD卡上的文件夹，将保留在原处。",
++ "%s were not moved: their folders were not found.": "%s 未移动：找不到它们的文件夹。",
++ "Not all emulators were moved to the microSD card.": "并非所有模拟器都已移至microSD卡。",
++ "None of the emulators could be moved.": "无法移动任何模拟器。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..68edbac8094 100644
+index dfca5685285..ab3dce24109 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -41,7 +41,7 @@
@@ -144084,7 +144811,7 @@ index dfca5685285..68edbac8094 100644
   "1 day": "1 天",
   "1 hour": "1 小時",
   "Accept folders this device offers without asking.": "不經詢問直接接受此裝置提供的資料夾。",
-@@ -1913,5 +1908,1788 @@
+@@ -1913,5 +1908,1802 @@
   "save states": "個即時存檔",
   "file": "個檔案",
   "files": "個檔案",
@@ -145872,7 +146599,21 @@ index dfca5685285..68edbac8094 100644
 + "Keep": "保留",
 + "Revert": "還原",
 + "The monitor now shows %s. It goes back to %s in %d s.": "顯示器目前顯示 %s。將還原為 %s，剩餘 %d 秒。",
-+ "Commit %s": "提交 %s"
++ "Commit %s": "提交 %s",
++ "%s was not moved: it needs %s and only %s is left on the microSD card.": "%s 未移動：需要 %s，但 microSD 卡只剩 %s。",
++ "%s was not moved: some of its files could not be read.": "%s 未移動：部分檔案無法讀取。",
++ "%s was not moved: some of its files could not be copied.": "%s 未移動：部分檔案無法複製。",
++ "%s was not moved: it could not be set to use the microSD card.": "%s 未移動：無法設定為使用 microSD 卡。",
++ "%s already uses a folder on the microSD card. It stays there.": "%s 已在使用 microSD 卡上的資料夾，將保留在原處。",
++ "%s was not moved: its folder was not found.": "%s 未移動：找不到它的資料夾。",
++ "%s were not moved: there is not enough room for them on the microSD card. Only %s is left.": "%s 未移動：microSD 卡空間不足，只剩 %s。",
++ "%s were not moved: some of their files could not be read.": "%s 未移動：部分檔案無法讀取。",
++ "%s were not moved: some of their files could not be copied.": "%s 未移動：部分檔案無法複製。",
++ "%s were not moved: they could not be set to use the microSD card.": "%s 未移動：無法設定為使用 microSD 卡。",
++ "%s already use folders on the microSD card. They stay there.": "%s 已在使用 microSD 卡上的資料夾，將保留在原處。",
++ "%s were not moved: their folders were not found.": "%s 未移動：找不到它們的資料夾。",
++ "Not all emulators were moved to the microSD card.": "並非所有模擬器都已移至 microSD 卡。",
++ "None of the emulators could be moved.": "無法移動任何模擬器。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/seedrng/nano_seedrng.cpp b/frameworks/base/cmds/gammaos-nano/seedrng/nano_seedrng.cpp
 new file mode 100644
@@ -149389,10 +150130,10 @@ index 00000000000..bec7e9c56ba
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
 new file mode 100644
-index 00000000000..19455de976d
+index 00000000000..81f48662bb4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
-@@ -0,0 +1,876 @@
+@@ -0,0 +1,1252 @@
 +// The copy engine end to end on a scratch tree: folder copies and microSD moves (nanofilejob::run)
 +// and the File Explorer's copy / move / delete. `m gammaos_nano_filejob_tests`.
 +
@@ -149412,10 +150153,13 @@ index 00000000000..19455de976d
 +#include <unistd.h>
 +
 +#include <atomic>
++#include <functional>
 +#include <map>
 +#include <set>
 +#include <string>
++#include <vector>
 +
++#include "NanoAppFiles.h"
 +#include "NanoFileJob.h"
 +#include "nano_test_fs.h"
 +
@@ -150268,6 +151012,379 @@ index 00000000000..19455de976d
 +    EXPECT_FALSE(exists(a)) << threads;
 +    EXPECT_FALSE(exists(b)) << threads;
 +  }
++}
++
++// ---- Move Emulator Files: one emulator that cannot move leaves the others to move (groupsApart) ----
++
++namespace {
++
++// A file of `size` bytes that takes no room (a hole): a game too big to copy, were it copied.
++void putSparse(const std::string& p, off_t size) {
++  mkdirs(p.substr(0, p.find_last_of('/')));
++  const int fd = open(p.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
++  ASSERT_GE(fd, 0) << p;
++  ASSERT_EQ(0, ftruncate(fd, size));
++  close(fd);
++}
++
++// A drive with `freeBytes` free, in 4 KB clusters.
++std::function<int(const char*, struct statvfs*)> freeSpace(uint64_t freeBytes) {
++  return [freeBytes](const char*, struct statvfs* v) {
++    memset(v, 0, sizeof(*v));
++    v->f_bsize = v->f_frsize = 4096;
++    v->f_bavail = freeBytes / 4096;
++    return 0;
++  };
++}
++
++// Every file under dir: its size and time.
++std::map<std::string, std::pair<off_t, time_t>> treeOf(const std::string& dir) {
++  std::map<std::string, std::pair<off_t, time_t>> out;
++  if (DIR* d = opendir(dir.c_str())) {
++    while (dirent* e = readdir(d)) {
++      if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
++      const std::string p = dir + "/" + e->d_name;
++      struct stat st;
++      if (lstat(p.c_str(), &st) != 0) continue;
++      if (S_ISDIR(st.st_mode)) {
++        for (const auto& kv : treeOf(p)) out[kv.first] = kv.second;
++      } else {
++        out[p] = {st.st_size, st.st_mtime};
++      }
++    }
++    closedir(d);
++  }
++  return out;
++}
++
++class EmuMove : public FileJob {
++protected:
++  void SetUp() override {
++    FileJob::SetUp();
++    big = root + "/internal/big";
++    small = root + "/internal/small";
++    put(big + "/state.sav", std::string(4 << 20, 's'));   // 4 MB
++    put(small + "/a.sav", "AAAA");
++    put(small + "/sub/b.cfg", "b=1\n");
++  }
++  Pair emuPair(const std::string& from, const std::string& name, int group) const {
++    Pair p{from, root + "/card/emulator_config/" + name};
++    p.move = true;
++    p.backup = root + "/internal/Nano Backup/emulator_config/" + name;
++    p.group = group;
++    return p;
++  }
++  std::string big, small;
++};
++
++}  // namespace
++
++TEST_F(EmuMove, NoRoomForOneEmulatorMovesTheOthers) {
++  // 8 MB kept free and 1 MB more: the 4 MB emulator does not fit, the small one does.
++  Hooks h;
++  h.groupsApart = true;
++  h.statvfs = freeSpace(9ull << 20);
++  std::vector<int> relocated;
++  h.relocate = [&](int g) { relocated.push_back(g); return true; };
++  const Result r = run({emuPair(big, "big", 1), emuPair(small, "small", 2)}, h);
++  EXPECT_TRUE(r.committed);
++  EXPECT_EQ(std::vector<int>{2}, relocated);   // only the one that moved is pointed at the card
++  EXPECT_EQ("AAAA", get(root + "/card/emulator_config/small/a.sav"));
++  EXPECT_EQ("b=1\n", get(root + "/card/emulator_config/small/sub/b.cfg"));
++  EXPECT_FALSE(exists(small));
++  EXPECT_EQ(std::string(4 << 20, 's'), get(big + "/state.sav"));   // left as it was
++  EXPECT_FALSE(exists(root + "/card/emulator_config/big"));
++  EXPECT_EQ(std::vector<int>{1}, r.failedGroups);
++  ASSERT_EQ(1u, r.problems.size());
++  EXPECT_EQ(1, r.problems[0].group);
++  EXPECT_EQ(kGroupNoRoom, r.problems[0].why);
++  EXPECT_GE(r.problems[0].need, 4ull << 20);   // what it needs, and what is left of the 9 MB
++  EXPECT_LT(r.problems[0].need, 5ull << 20);
++  EXPECT_EQ(1ull << 20, r.problems[0].avail);
++  EXPECT_TRUE(r.conflicts.empty());
++  EXPECT_FALSE(r.allGroupsOut);
++}
++
++TEST_F(EmuMove, TheNextEmulatorStillGetsTheRoomOneLeft) {
++  // In the job's order: the first fits, the second does not, the third fits in what is left.
++  put(big + "2/state.sav", std::string(4 << 20, 't'));
++  put(root + "/internal/third/x.sav", std::string(512 << 10, 'x'));
++  Hooks h;
++  h.groupsApart = true;
++  h.statvfs = freeSpace(13ull << 20);   // 8 MB kept, 5 MB for the files
++  const Result r = run({emuPair(big, "big", 1), emuPair(big + "2", "big2", 2), emuPair(small, "small", 3),
++                        emuPair(root + "/internal/third", "third", 4)},
++                       h);
++  EXPECT_TRUE(r.committed);
++  EXPECT_EQ(std::vector<int>{2}, r.failedGroups);
++  EXPECT_EQ(std::string(4 << 20, 's'), get(root + "/card/emulator_config/big/state.sav"));
++  EXPECT_EQ(std::string(4 << 20, 't'), get(big + "2/state.sav"));
++  EXPECT_EQ("AAAA", get(root + "/card/emulator_config/small/a.sav"));
++  EXPECT_EQ(std::string(512 << 10, 'x'), get(root + "/card/emulator_config/third/x.sav"));
++}
++
++TEST_F(EmuMove, WithoutGroupsApartNoRoomStillStopsEverything) {
++  Hooks h;
++  h.statvfs = freeSpace(9ull << 20);
++  const Result r = run({emuPair(big, "big", 1), emuPair(small, "small", 2)}, h);
++  EXPECT_FALSE(r.committed);
++  EXPECT_NE(std::string::npos, r.counters.error.find("Not enough space")) << r.counters.error;
++  EXPECT_TRUE(r.problems.empty());
++  EXPECT_EQ("AAAA", get(small + "/a.sav"));
++  EXPECT_EQ(0, countFiles(root + "/card"));
++}
++
++TEST_F(EmuMove, NoRoomForAnyLeavesEverythingAsItWas) {
++  Hooks h;
++  h.groupsApart = true;
++  h.statvfs = freeSpace(100 * 4096);   // less than the 8 MB kept free
++  bool stopped = false;
++  h.stopPrograms = [&]() { stopped = true; return true; };
++  const Result r = run({emuPair(big, "big", 1), emuPair(small, "small", 2)}, h);
++  EXPECT_FALSE(r.committed);
++  EXPECT_FALSE(stopped);
++  EXPECT_EQ(2u, r.problems.size());
++  EXPECT_EQ((std::vector<int>{1, 2}), r.failedGroups);
++  EXPECT_TRUE(r.allGroupsOut);   // the summary says none could move
++  EXPECT_GE(r.counters.fail, 2);
++  EXPECT_EQ(0, countFiles(root + "/card"));
++  EXPECT_EQ(3, countFiles(root + "/internal/small") + countFiles(big));
++}
++
++TEST_F(EmuMove, AnUnreadableEmulatorFolderLeavesTheOthersToMove) {
++  ASSERT_EQ(0, symlink((outside + "/secret.conf").c_str(), (big + "/link").c_str()));   // a move takes nothing through one
++  Hooks h;
++  h.groupsApart = true;
++  const Result r = run({emuPair(big, "big", 1), emuPair(small, "small", 2)}, h);
++  EXPECT_TRUE(r.committed);
++  ASSERT_EQ(1u, r.problems.size());
++  EXPECT_EQ(kGroupUnreadable, r.problems[0].why);
++  EXPECT_EQ(1, r.problems[0].group);
++  EXPECT_TRUE(exists(big + "/state.sav"));
++  EXPECT_TRUE(exists(big + "/link"));
++  EXPECT_FALSE(exists(root + "/card/emulator_config/big"));
++  EXPECT_EQ("AAAA", get(root + "/card/emulator_config/small/a.sav"));
++  EXPECT_FALSE(exists(small));
++}
++
++TEST_F(EmuMove, AFileThatDoesNotCopyLeavesOnlyItsEmulator) {
++  // The card has a file where the emulator's folder would go: nothing of it can be copied there.
++  put(root + "/card/emulator_config/big", "not a folder");
++  Hooks h;
++  h.groupsApart = true;
++  std::vector<int> relocated;
++  h.relocate = [&](int g) { relocated.push_back(g); return true; };
++  const Result r = run({emuPair(big, "big", 1), emuPair(small, "small", 2)}, h);
++  EXPECT_TRUE(r.committed);
++  EXPECT_EQ(std::vector<int>{2}, relocated);
++  ASSERT_EQ(1u, r.problems.size());
++  EXPECT_EQ(kGroupCopyFailed, r.problems[0].why);
++  EXPECT_EQ(std::string(4 << 20, 's'), get(big + "/state.sav"));
++  EXPECT_EQ("not a folder", get(root + "/card/emulator_config/big"));
++  EXPECT_EQ("AAAA", get(root + "/card/emulator_config/small/a.sav"));
++  EXPECT_FALSE(exists(small));
++  EXPECT_EQ("", r.counters.error);   // the problem names it; no other error
++}
++
++TEST_F(EmuMove, AnEmulatorThatCannotBePointedAtTheCardKeepsItsFiles) {
++  Hooks h;
++  h.groupsApart = true;
++  h.relocate = [&](int g) { return g != 1; };
++  const Result r = run({emuPair(big, "big", 1), emuPair(small, "small", 2)}, h);
++  EXPECT_TRUE(r.committed);
++  ASSERT_EQ(1u, r.problems.size());
++  EXPECT_EQ(kGroupNotSet, r.problems[0].why);
++  EXPECT_TRUE(exists(big + "/state.sav"));
++  EXPECT_FALSE(exists(root + "/card/emulator_config/big/state.sav"));   // its copy goes
++  EXPECT_FALSE(exists(root + "/card/emulator_config/big"));
++  EXPECT_FALSE(exists(small));
++}
++
++TEST_F(EmuMove, GamesAreLeftOutAndNotCounted) {
++  // Games beside an emulator's files: left where they are, and the room check counts only the rest.
++  putSparse(small + "/Game (USA).cci", 2ll << 30);
++  putSparse(small + "/sub/Other.3DS", 1ll << 30);
++  Hooks h;
++  h.groupsApart = true;
++  h.statvfs = freeSpace(9ull << 20);
++  Pair p = emuPair(small, "small", 2);
++  p.skipExts = {"cci", "3ds"};
++  const Result r = run({p}, h);
++  EXPECT_TRUE(r.committed);
++  EXPECT_TRUE(r.problems.empty());
++  EXPECT_EQ(2, r.counters.total);
++  EXPECT_EQ("AAAA", get(root + "/card/emulator_config/small/a.sav"));
++  EXPECT_FALSE(exists(root + "/card/emulator_config/small/Game (USA).cci"));
++  EXPECT_TRUE(exists(small + "/Game (USA).cci"));   // the games stay, so do their folders
++  EXPECT_TRUE(exists(small + "/sub/Other.3DS"));
++  EXPECT_FALSE(exists(small + "/a.sav"));
++}
++
++// The owner's card (test 42): Azahar's user folder is the card's 3DS games folder, 134 GB of games,
++// on a card with 68 GB free. Nothing of it is copied: it is on the card already. Azahar on internal
++// storage with its games in its folder: only its own folders move, and only they are counted.
++TEST_F(EmuMove, AzaharsFolderOnTheCardIsLeftThere) {
++  const std::string cube = "00000000-0000-0000-0000-000000000001";
++  std::string uri;
++  const std::string prefs = "<map><string name=\"CITRA_DIRECTORY\">content://com.android.externalstorage.documents/tree/" +
++                            cube + "%3ARoms%2FNintendo%203DS</string></map>";
++  const std::string from = android::azaharDir(prefs, &uri);
++  EXPECT_EQ("/storage/" + cube + "/Roms/Nintendo 3DS", from);
++  EXPECT_EQ(android::kSdLeftOnCard, android::sdCardPlace(from, "/storage/" + cube));
++  EXPECT_EQ(android::kSdLeftOnCard, android::sdCardPlace(uri, "/mnt/media_rw/" + cube));
++  // The same card in a fake root: 5 GB of games beside Azahar's own folders, 68 GB free.
++  const std::string sd = root + "/mnt/media_rw/" + cube, games = sd + "/Roms/Nintendo 3DS";
++  putSparse(games + "/Pokemon X.cci", 3ll << 30);
++  putSparse(games + "/Zelda.3ds", 2ll << 30);
++  put(games + "/config/config.ini", "[Core]\n");
++  put(games + "/sdmc/Nintendo 3DS/save.bin", "SAVE");
++  const auto before = treeOf(games);
++  ASSERT_EQ(4u, before.size());
++  // What emuMoveStart makes of it: Azahar has no pair (sdCardPlace), the other emulators move.
++  std::vector<Pair> pairs;
++  if (android::sdCardPlace(games, sd, root) == android::kSdElsewhere)
++    for (const auto& part : android::azaharMoveParts(games, sd + "/emulator_config/azahar")) {
++      Pair p{part.first, part.second};
++      p.move = true;
++      p.group = 11;
++      pairs.push_back(p);
++    }
++  EXPECT_TRUE(pairs.empty());
++  Pair other{small, sd + "/emulator_config/small"};
++  other.move = true;
++  other.group = 2;
++  pairs.push_back(other);
++  Hooks h;
++  h.groupsApart = true;
++  h.statvfs = freeSpace(73037512704ull);
++  std::vector<int> relocated;
++  h.relocate = [&](int g) { relocated.push_back(g); return true; };
++  const Result r = run(pairs, h);
++  EXPECT_TRUE(r.committed);
++  EXPECT_TRUE(r.problems.empty());
++  EXPECT_EQ(2, r.counters.total);   // only the other emulator's files
++  EXPECT_EQ(std::vector<int>{2}, relocated);
++  EXPECT_EQ("AAAA", get(sd + "/emulator_config/small/a.sav"));
++  EXPECT_FALSE(exists(sd + "/emulator_config/azahar"));
++  EXPECT_EQ(before, treeOf(games));   // the games and Azahar's files, as they were
++}
++
++TEST_F(EmuMove, AzaharMovesOnlyItsOwnFolders) {
++  const std::string from = root + "/internal/3DS";
++  putSparse(from + "/Zelda.3ds", 2ll << 30);            // games at the top
++  putSparse(from + "/Games/Mario.cia", 1ll << 30);      // and in a folder of their own
++  put(from + "/Config/config.ini", "[Core]\n");         // any case: a card is FAT
++  put(from + "/sdmc/Nintendo 3DS/save.bin", "SAVE");
++  put(from + "/sdmc/3ds/Homebrew.3dsx", "3DSX");       // homebrew: moves with sdmc
++  put(from + "/nand/data/sys.bin", "NAND");
++  put(from + "/states/Zelda.cst", "STATE");
++  put(from + "/cache/shader.bin", "CACHE");              // made again: stays
++  put(from + "/log/azahar_log.txt", "LOG");
++  const std::string to = root + "/card/emulator_config/azahar";
++  std::vector<Pair> pairs;
++  for (const auto& part : android::azaharMoveParts(from, to)) {
++    Pair p{part.first, part.second};
++    p.move = true;
++    p.backup = root + "/internal/Nano Backup/emulator_config/azahar" + part.second.substr(part.second.find_last_of('/'));
++    p.group = 11;
++    p.skipExts = android::sdGameExts("azahar");
++    pairs.push_back(p);
++  }
++  Hooks h;
++  h.groupsApart = true;
++  h.statvfs = freeSpace(9ull << 20);   // far less than the games
++  int relocated = 0;
++  h.relocate = [&](int) { relocated++; return true; };
++  const Result r = run(pairs, h);
++  EXPECT_TRUE(r.committed);
++  EXPECT_TRUE(r.problems.empty());
++  EXPECT_EQ(1, relocated);
++  EXPECT_EQ(5, r.counters.total);
++  EXPECT_EQ("[Core]\n", get(to + "/config/config.ini"));
++  EXPECT_EQ("SAVE", get(to + "/sdmc/Nintendo 3DS/save.bin"));
++  EXPECT_EQ("3DSX", get(to + "/sdmc/3ds/Homebrew.3dsx"));
++  EXPECT_EQ("NAND", get(to + "/nand/data/sys.bin"));
++  EXPECT_EQ("STATE", get(to + "/states/Zelda.cst"));
++  EXPECT_FALSE(exists(to + "/Zelda.3ds"));
++  EXPECT_FALSE(exists(to + "/Games"));
++  EXPECT_FALSE(exists(to + "/cache"));
++  EXPECT_TRUE(exists(from + "/Zelda.3ds"));
++  EXPECT_TRUE(exists(from + "/Games/Mario.cia"));
++  EXPECT_TRUE(exists(from + "/cache/shader.bin"));
++  EXPECT_FALSE(exists(from + "/Config"));
++  EXPECT_FALSE(exists(from + "/sdmc"));
++}
++
++TEST_F(EmuMove, TheCardFillingUpPartWayKeepsWhatDidNotCopy) {
++  // One file at a time: the first emulator copies, the second's write finds the card full, the third
++  // never starts. The first moves; the other two keep every file where it was.
++  put(root + "/internal/third/t.sav", "TTTT");
++  Hooks h;
++  h.groupsApart = true;
++  h.copyThreads = 1;
++  h.io.write = [](int fd, const void* b, size_t n) -> ssize_t {
++    char link[64], path[PATH_MAX] = {};
++    snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
++    if (readlink(link, path, sizeof(path) - 1) > 0 && strstr(path, "/emulator_config/big/")) {
++      errno = ENOSPC;
++      return -1;
++    }
++    return ::write(fd, b, n);
++  };
++  std::vector<int> relocated;
++  h.relocate = [&](int g) { relocated.push_back(g); return true; };
++  const Result r = run({emuPair(small, "small", 1), emuPair(big, "big", 2), emuPair(root + "/internal/third", "third", 3)},
++                       h);
++  EXPECT_TRUE(r.committed);
++  EXPECT_FALSE(r.allGroupsOut);
++  EXPECT_EQ(std::vector<int>{1}, relocated);
++  EXPECT_EQ((std::vector<int>{2, 3}), r.failedGroups);
++  for (const auto& p : r.problems) EXPECT_EQ(kGroupCopyFailed, p.why) << p.group;
++  EXPECT_EQ("AAAA", get(root + "/card/emulator_config/small/a.sav"));
++  EXPECT_FALSE(exists(small));
++  EXPECT_EQ(std::string(4 << 20, 's'), get(big + "/state.sav"));
++  EXPECT_EQ("TTTT", get(root + "/internal/third/t.sav"));
++  EXPECT_FALSE(exists(root + "/card/emulator_config/big/state.sav"));
++  EXPECT_FALSE(exists(root + "/card/emulator_config/third"));
++}
++
++TEST_F(EmuMove, NoEmulatorThatCopiesLeavesEverythingAsItWas) {
++  put(root + "/card/emulator_config/big", "not a folder");
++  put(root + "/card/emulator_config/small", "not a folder");
++  Hooks h;
++  h.groupsApart = true;
++  const Result r = run({emuPair(big, "big", 1), emuPair(small, "small", 2)}, h);
++  EXPECT_FALSE(r.committed);
++  EXPECT_TRUE(r.allGroupsOut);
++  EXPECT_EQ(2u, r.problems.size());
++  EXPECT_EQ(std::string(4 << 20, 's'), get(big + "/state.sav"));
++  EXPECT_EQ("AAAA", get(small + "/a.sav"));
++}
++
++TEST_F(EmuMove, AMissingFolderIsNamedAsMissing) {
++  // A chosen folder that is not there (its drive is out): that emulator is left, the others move.
++  Hooks h;
++  h.groupsApart = true;
++  Pair gone = emuPair(root + "/usb/RetroArch", "retroarch", 0);
++  gone.required = true;
++  const Result r = run({gone, emuPair(small, "small", 2)}, h);
++  EXPECT_TRUE(r.committed);
++  ASSERT_EQ(1u, r.problems.size());
++  EXPECT_EQ(0, r.problems[0].group);
++  EXPECT_EQ(kGroupMissing, r.problems[0].why);
++  EXPECT_EQ("AAAA", get(root + "/card/emulator_config/small/a.sav"));
++  EXPECT_FALSE(exists(root + "/card/emulator_config/retroarch"));
++}
++
++TEST_F(EmuMove, AnEmulatorLeftOutMakesNoFoldersOnTheCard) {
++  mkdirs(big + "/empty");
++  Hooks h;
++  h.groupsApart = true;
++  h.statvfs = freeSpace(9ull << 20);   // no room for the 4 MB one
++  const Result r = run({emuPair(big, "big", 1), emuPair(small, "small", 2)}, h);
++  EXPECT_TRUE(r.committed);
++  EXPECT_FALSE(exists(root + "/card/emulator_config/big"));
++  EXPECT_TRUE(isDir(big + "/empty"));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/archive/aes.7z b/frameworks/base/cmds/gammaos-nano/test/fixtures/archive/aes.7z
 new file mode 100644
@@ -154194,10 +155311,10 @@ index 00000000000..951c97497b6
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppFiles_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppFiles_test.cpp
 new file mode 100644
-index 00000000000..97e25c7966b
+index 00000000000..f1aab60aa26
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppFiles_test.cpp
-@@ -0,0 +1,445 @@
+@@ -0,0 +1,557 @@
 +// The microSD move's source allowlist (audit H4) and the emulator settings parsers it reads.
 +
 +#include <gtest/gtest.h>
@@ -154207,7 +155324,9 @@ index 00000000000..97e25c7966b
 +#include <sys/stat.h>
 +#include <unistd.h>
 +
++#include <algorithm>
 +#include <string>
++#include <vector>
 +
 +#include "NanoAppFiles.h"
 +#include "nano_test_fs.h"
@@ -154642,6 +155761,116 @@ index 00000000000..97e25c7966b
 +  // A BIOS folder of the user's own stays theirs.
 +  EXPECT_EQ("[Folders]\nBios = /storage/emulated/0/BIOS\n",
 +            armsx2RewriteIni("[Folders]\nBios = /storage/emulated/0/BIOS\n", from, to, bios));
++}
++
++// ---- Move Emulator Files: a folder on the card already, Azahar's own folders, games ----
++
++TEST(SdVolume, EverySpellingOfACard) {
++  const std::string cube = "00000000-0000-0000-0000-000000000001";
++  for (const std::string& p : {"/storage/" + cube, "/storage/" + cube + "/Roms/Nintendo 3DS", "/mnt/media_rw/" + cube + "/x",
++                               "content://com.android.externalstorage.documents/tree/" + cube + "%3ARoms%2FNintendo%203DS",
++                               "content://com.android.externalstorage.documents/tree/" + cube + "%3A"})
++    EXPECT_EQ(cube, sdVolumeOf(p)) << p;
++  for (const char* p : {"/storage/emulated/0/3DS", "/sdcard/RetroArch", "/data/media/0", "/storage/self/primary/PSP",
++                        "content://com.android.externalstorage.documents/tree/primary%3A3DS"})
++    EXPECT_EQ("primary", sdVolumeOf(p)) << p;
++  for (const char* p : {"", "relative", "/data/data/org.azahar_emu.azahar/files", "/mnt/media_rw",
++                        "content://com.android.providers.downloads.documents/tree/raw%3A%2Fx", "smb://nas/roms"})
++    EXPECT_EQ("", sdVolumeOf(p)) << p;
++}
++
++TEST(SdVolume, SameVolume) {
++  EXPECT_TRUE(sdSameVolume("/storage/1A2B-3C4D/Roms/Nintendo 3DS", "/storage/1A2B-3C4D"));
++  EXPECT_TRUE(sdSameVolume("/mnt/media_rw/1a2b-3c4d/ROMs", "/storage/1A2B-3C4D"));   // a FAT serial: any case
++  EXPECT_TRUE(sdSameVolume("content://com.android.externalstorage.documents/tree/1A2B-3C4D%3ARoms%2F3DS",
++                           "/mnt/media_rw/1A2B-3C4D/emulator_config"));
++  EXPECT_FALSE(sdSameVolume("/storage/1A2B-3C4D/Roms", "/storage/5E6F-7A8B"));
++  EXPECT_FALSE(sdSameVolume("/storage/emulated/0/3DS", "/storage/1A2B-3C4D"));
++  EXPECT_FALSE(sdSameVolume("/data/data/org.azahar_emu.azahar/files", "/data/data/org.azahar_emu.azahar"));   // no volume
++}
++
++TEST(SdVolume, AFakeRootsCard) {
++  TempDir t("sdvolume");
++  const std::string root = realDir(t);
++  mkdirs(root + "/mnt/media_rw/1A2B-3C4D/Roms");
++  mkdirs(root + "/data/media/0/3DS");
++  EXPECT_EQ("1A2B-3C4D", sdVolumeOf(root + "/mnt/media_rw/1A2B-3C4D/Roms", root));
++  EXPECT_EQ("primary", sdVolumeOf(root + "/data/media/0/3DS", root));
++  EXPECT_TRUE(sdSameVolume(root + "/mnt/media_rw/1A2B-3C4D/Roms", "/storage/1A2B-3C4D", root));
++  EXPECT_EQ("", sdVolumeOf(root + "/mnt/media_rw/1A2B-3C4D/Roms"));   // without the root: not a volume
++}
++
++// The owner's card (test 42): Azahar's folder picked through Android is the card's 3DS games folder.
++TEST(SdCardPlace, AFolderOnTheCardIsLeftThere) {
++  const std::string cube = "00000000-0000-0000-0000-000000000001", sd = "/storage/" + cube;
++  const std::string tree = "content://com.android.externalstorage.documents/tree/";
++  for (const std::string& p : {tree + cube + "%3ARoms%2FNintendo%203DS", sd + "/Roms/Nintendo 3DS",
++                               "/mnt/media_rw/" + cube + "/Roms/Nintendo 3DS", sd, sd + "/emulator_configs/azahar",
++                               sd + "/RetroArch"})
++    EXPECT_EQ(kSdLeftOnCard, sdCardPlace(p, sd)) << p;
++  // In emulator_config: moved before (any spelling and any case: the card is FAT).
++  for (const std::string& p : {sd + "/emulator_config/azahar", "/mnt/media_rw/" + cube + "/emulator_config",
++                               tree + cube + "%3Aemulator_config%2Fazahar", sd + "/Emulator_Config/retroarch"})
++    EXPECT_EQ(kSdMovedBefore, sdCardPlace(p, sd)) << p;
++  EXPECT_EQ(kSdLeftOnCard, sdCardPlace("/storage/1a2b-3c4d/ROMs", "/mnt/media_rw/1A2B-3C4D"));   // a FAT serial
++  EXPECT_EQ(kSdMovedBefore, sdCardPlace("/storage/1a2b-3c4d/emulator_config/ppsspp", "/storage/1A2B-3C4D"));
++  // Elsewhere: it moves.
++  for (const std::string& p : {std::string("/storage/emulated/0/3DS"), std::string("/sdcard/PSP"),
++                               tree + "primary%3A3DS", std::string("/storage/5E6F-7A8B/3DS"),
++                               std::string("/data/data/org.azahar_emu.azahar/files"), std::string()})
++    EXPECT_EQ(kSdElsewhere, sdCardPlace(p, sd)) << p;
++}
++
++TEST(SdCardPlace, AFakeRootsCard) {
++  TempDir t("sdcardplace");
++  const std::string root = realDir(t), card = root + "/mnt/media_rw/1A2B-3C4D";
++  mkdirs(card + "/Roms/Nintendo 3DS");
++  mkdirs(card + "/emulator_config/azahar");
++  mkdirs(root + "/data/media/0/3DS");
++  EXPECT_EQ(kSdLeftOnCard, sdCardPlace(card + "/Roms/Nintendo 3DS", card, root));
++  EXPECT_EQ(kSdMovedBefore, sdCardPlace(card + "/emulator_config/azahar", card, root));
++  EXPECT_EQ(kSdElsewhere, sdCardPlace(root + "/data/media/0/3DS", card, root));
++}
++
++TEST(AzaharMove, OnlyItsOwnFolders) {
++  TempDir t("azaharmove");
++  const std::string from = realDir(t) + "/3DS";
++  mkdirs(from + "/Config");
++  mkdirs(from + "/SDMC");
++  mkdirs(from + "/Games");
++  const auto parts = azaharMoveParts(from, "/card/azahar");
++  std::vector<std::string> names;
++  for (const auto& p : parts) {
++    EXPECT_EQ("/card/azahar/", p.second.substr(0, 13));
++    names.push_back(p.second.substr(13));
++    if (names.back() == "config") {
++      EXPECT_EQ(from + "/Config", p.first);   // its own spelling
++    } else if (names.back() == "sdmc") {
++      EXPECT_EQ(from + "/SDMC", p.first);
++    } else if (names.back() == "nand") {
++      EXPECT_EQ(from + "/nand", p.first);
++    }
++  }
++  EXPECT_EQ((std::vector<std::string>{"config", "sdmc", "nand", "sysdata", "cheats", "external_dlls", "dump", "load",
++                                      "states", "icons", "gpu_drivers"}),
++            names);
++  for (const char* left : {"Games", "cache", "log", "shaders"})
++    for (const auto& p : parts) EXPECT_NE(from + "/" + left, p.first) << left;
++}
++
++TEST(AzaharMove, GameExtensions) {
++  const auto has = [](const std::string& emu, const char* ext) {
++    const auto v = sdGameExts(emu);
++    return std::find(v.begin(), v.end(), ext) != v.end();
++  };
++  for (const char* x : {"3ds", "cci", "cia", "cxi"}) EXPECT_TRUE(has("azahar", x)) << x;
++  EXPECT_FALSE(has("azahar", "3dsx"));   // homebrew in sdmc/3ds moves with it
++  for (const char* x : {"iso", "cso", "chd"}) EXPECT_TRUE(has("ppsspp", x) && has("armsx2", x)) << x;
++  for (const char* x : {"nds", "zip"}) EXPECT_TRUE(has("drastic", x)) << x;
++  EXPECT_FALSE(has("azahar", "zip"));    // Azahar's gpu_drivers holds drivers as .zip
++  EXPECT_FALSE(has("ppsspp", "pbp"));    // PSP/GAME's homebrew moves
++  EXPECT_FALSE(has("drastic", "bin"));   // the BIOS files
++  EXPECT_TRUE(sdGameExts("vita3k").empty());
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoBidi_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBidi_test.cpp
 new file mode 100644
