@@ -85,6 +85,11 @@ class OfflineMods(ModCase):
             self.assertEqual(util.slurp(kl), util.slurp(f"{util.MODS}/keylayout/Vendor_484b_Product_1101.kl"))
             self.assertEqual(os.stat(kl).st_mode & 0o777, 0o644)
             self.assertIn(f"setfattr -n security.selinux -v u:object_r:system_file:s0 {kl}", self.shim_calls("setfattr"))
+            # The keys carry no display: in dual screen mode they reach the main screen's game.
+            idc = f"{self.system}/product/usr/idc/Vendor_484b_Product_1101.idc"
+            self.assertEqual(util.slurp(idc), util.slurp(f"{util.MODS}/idc/Vendor_484b_Product_1101.idc"))
+            self.assertEqual(os.stat(idc).st_mode & 0o777, 0o644)
+            self.assertIn(f"setfattr -n security.selinux -v u:object_r:system_file:s0 {idc}", self.shim_calls("setfattr"))
             pack = f"{self.system}/etc/" + ("ppsspp.tar.zst" if nano else "ppsspp.tar.xz")
             files = systree.read_payload(pack)
             controls = files["sdcard/PSP/SYSTEM/controls.ini"].decode()
@@ -104,7 +109,8 @@ class OfflineMods(ModCase):
         self.assertFails(self.run_mod("27"), "controls.ini: unexpected face-button binds")
         after = util.manifest(self.system)
         self.assertEqual(after.pop("product/usr/keylayout/Vendor_484b_Product_1101.kl")[0], "file")
-        for rel in ("product/usr", "product/usr/keylayout"):
+        self.assertEqual(after.pop("product/usr/idc/Vendor_484b_Product_1101.idc")[0], "file")
+        for rel in ("product/usr", "product/usr/keylayout", "product/usr/idc"):
             after.pop(rel)
         self.assertEqual(after, before)
 

@@ -100,3 +100,55 @@ Where a plan left a decision open, build 43 uses the plan's recommended option. 
 - Plan: ds_layouts_plan.md, D6 (which buttons; the plan's only example is L3 and R3) and §2.2 (a free key code and new universal hotkeys).
 - Chosen: none shipped, because L3 and R3 are not free. L3 + R3 is a Hotkey Combo choice in build 43 (hotkey_combo_plan.md D1): with it, every combo press would also cycle or swap the layout. New universal hotkeys would also need new Settings rows and a key code.
 - To change: pick the buttons (D6). Then add SeedlessDS `s_5` (Swap layouts) and `s_8` (Cycle layouts) to its keymap rule, and WatermelonDS `CYCLE_LAYOUT` to its `melonds_mapper` binds, with the actions and keys in both profiles and HOTKEYS.md. Update `test_no_layout_hotkeys_yet` in tests/unit/test_ds_layouts.py.
+
+## dualscreen: controller always on the main screen, phase 1 (dual_screen_43_plan.md)
+
+### dualscreen-D6: Controller Screen is removed
+- Plan: dual_screen_43_plan.md §9, D6 (recommended: remove the setting entirely).
+- Chosen: removed. The row (External Display), the hand-over to the Cube's app on launch, on a touch and on the Switch Screen chord, Nano's focus pin in Dual Screen and the "Use Built-in Screen App" row are gone. Nano clears `persist.gammaos.nano.ctrl_screen` when its home starts (at boot and after every game; once it is empty this is one property read). In Dual Screen, WindowManager keeps display 0 as the top focused display, also when a pin is set. The two-panel devices' Control Center keeps its pin (not Dual Screen).
+- To change: a hand-over would need the pin back in RootWindowContainer (`forceDefaultFocus || dualScreen`) and in Nano (`screenSwap`, `panelLaunch`, NanoScreenChoice.h).
+
+### dualscreen-D7: Back on the second screen
+- Plan: §9, D7 (recommended for build 43: Quick Menu > Second Screen App > Back, with the nav-key exemption).
+- Chosen: that. Back runs `input -d <second screen> keyevent 4` after the menu closes. The display is the one in `sys.gammaos.display.second`, so it is always the one InputDispatcher lets through (the panel's layer stack only until the property is written). InputDispatcher lets an injected key that names a display keep it in Dual Screen (the nav-key rule still sends the controller's Back to the main screen), and lets it pass while Nano has the controller (`drop_input`). No touch gesture.
+- To change: `panelAppBack` (NanoMenuOverlay.cpp) and `nanoscreen::backCommand`; the exemption is `injectedForDisplay` in `getTargetDisplayId` and `forSecondScreen` in `dispatchOnceInnerLocked` (InputDispatcher.cpp).
+
+### dualscreen-D8: BrowserMode only for a browser on the main screen
+- Plan: §9, D8 (recommended).
+- Chosen: yes. In Dual Screen the gamepad bridge takes only display 0's tasks as the foreground app (`sys.gammaos.gamepad.fg_pkg`), and so do PhoneWindowManager's lookups (hotkey profiles, hold to quit). A browser on the Cube's screen never turns on BrowserMode.
+- To change: `onTaskMovedToFront` and `updateForegroundPackage` in GammapadVibrationBridge.java, `getForegroundAppPackageName` in PhoneWindowManager.java.
+
+### dualscreen-D9: a physical keyboard types on the main screen
+- Plan: §9, D9 (recommended).
+- Chosen: yes. In Dual Screen every key that is not injected loses its display at `notifyKey`, a USB or Bluetooth keyboard too. Text on the Cube's screen comes from its on-screen keyboard.
+- To change: the first block of `InputDispatcher::notifyKey` (InputDispatcher.cpp), for example to keep the display of keys from a keyboard (`AINPUT_KEYBOARD_TYPE_ALPHABETIC`).
+
+### dualscreen-P1: the Switch Screen chord's notice
+- Plan: §4.3 ("a short notice: Swap Screens comes with the Main Screen setting").
+- Chosen: "Swap Screens comes later", shown in Nano's menus, and the monitor glows at its edges. Over a game only the glow shows: Nano shows banners only in its own menus. The plan's text is too wide for the banner at 640x480 in English. Three translations were shortened to fit at 1280x720 (es, el, tr). The Switch Screen Button's description says "In Dual Screen, %s + this button is kept for Swap Screens. For now it only makes the main screen glow." (the glow is what shows everywhere). The setting keeps its name until Swap Screens ships.
+- To change: `screenSwap` (NanoMenuOverlay.cpp), the Switch Screen Button's `desc` in `buildGpHotkeys` (NanoMenuPS3Menu.cpp), and the keys in the 21 i18n files. tests/unit/test_text_fit.py checks that they fit.
+
+### dualscreen-P2: the Second Screen App submenu
+- Plan: §4.3, §6.3 (Move to Main Screen, Back, Close).
+- Chosen: one Quick Menu row "Second Screen App", shown while an app is on the Cube's screen. It opens Move to Main Screen (only while no app runs on the monitor, today's restart path until Move App), Back and Close. Close goes back to the Quick Menu. It replaces "Use Built-in Screen App", "Move Built-in Screen App to Monitor" and "Close Built-in Screen App". "Move Current App to Built-in Screen" stays as it was.
+- To change: `buildSecondScreenSubmenu` and the `QA_PANEL_APP_*` cases (NanoMenuPS3Menu.cpp).
+
+### dualscreen-P3: where the dual screen gate is read
+- Plan: §4.2.2 ("Phase 1 adds `sys.gammaos.display.second`").
+- Chosen: LogicalDisplayMapper writes the second screen's logical display id after each pass over the logical displays: the enabled panel it arranged beside the monitor in Dual Screen, else -1. InputDispatcher reads it per event (a property lookup), the bridge and PhoneWindowManager at each lookup. Docked, Mirror, no monitor and the two-panel devices give -1, so they keep today's input rules. A key waits for unfinished events only of windows and global monitors on its own display; a connection whose display is unknown still counts.
+- To change: `gammaosPublishSecondLocked` (LogicalDisplayMapper.java) and `gammaosSecondDisplay` (InputDispatcher.cpp).
+
+### dualscreen-P4: gammapad's virtual touchscreen on display 0
+- Plan: §4.2.3 (`addUniqueIdAssociation` at runtime, "to be tried").
+- Chosen: the gamepad bridge ties the input port `gammapad-touch` (VirtualTouchscreen's phys) to display 0's unique id in Dual Screen, checked each second, so a plug or an unplug re-ties it; outside Dual Screen it is untied. Not tried on the Cube.
+- To change: `updateTouchscreenDisplay` in GammapadVibrationBridge.java.
+
+### dualscreen-P5: taps on the second screen
+- Plan: §4.2.4 (recommended: compare with the touched display's focused window; a guard in WindowManagerService).
+- Chosen: both. In Dual Screen, InputDispatcher compares a tapped window with the focused window of its own display, so a tap on the Cube's focused app posts nothing. A tap on another window of the Cube's focused activity (a popup) only updates focus, with no task move. A tap on another activity there (one side of a split) or on another task still takes the usual path, which focuses it or brings it to the front of the Cube's screen.
+- To change: `dispatchPointerDownOutsideFocus` (InputDispatcher.cpp) and `onPointerDownOutsideFocusLocked` (WindowManagerService.java).
+
+### dualscreen-P6: the built-in pad's idc goes where its key layout goes
+- Plan: §4.2.2, step 6 (an idc for the Cube's pad).
+- Chosen: `mods/27-controller-layout.sh` installs `Vendor_484b_Product_1101.idc` beside the `.kl`, on every build, as the `.kl` is. Today's builds are for the RG Cube. Several other Anbernic devices have the same pad id (484b:1101). On a one-screen device the idc changes nothing: the pad's D-pad is a hat, so key rotation never applied. On a two-screen device without gammapad, the pad's keys would follow the focused display rather than the built-in screen. The RG DS's pad id is not in device-keys.json: check it before an RG DS build. device_profiles_plan.md moves the idc to the RG Cube's device layer with the `.kl`.
+- To change: drop the `install_system_file` line for the idc in `mods/27-controller-layout.sh` (InputDispatcher's `notifyKey` clears the keys' display in Dual Screen without it).

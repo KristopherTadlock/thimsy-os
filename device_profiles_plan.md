@@ -88,7 +88,7 @@ here.
 
 | Today | Where | Target layer |
 |---|---|---|
-| RG Cube positional ABXY keylayout (`Vendor_484b_Product_1101.kl`) | `mods/27-controller-layout.sh`, `mods/keylayout/` | device `anbernic-rg-cube` |
+| RG Cube positional ABXY keylayout (`Vendor_484b_Product_1101.kl`) and its idc (keys with no display, build 43) | `mods/27-controller-layout.sh`, `mods/keylayout/`, `mods/idc/` | device `anbernic-rg-cube` |
 | PPSSPP and RetroArch binds moved to positions | `27-controller-layout.sh`, `10-update-emulators.sh` | device (the face-button layout is a device fact) |
 | `rg_cube_4_3_cropped` / `rg_cube_8_7_cropped` RetroArch shaders | `mods/retroarch-shaders/`, `10-update-emulators.sh:217` | display `720x720` (rename them `720x720_*`; `multi_device_plan.md` §5 names them differently: open question 9) |
 | `ro.gammaos.nano.no_slide=1` | `50-nano.sh:255` | device (the RG Slide must not get it) |

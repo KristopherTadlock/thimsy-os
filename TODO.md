@@ -238,7 +238,7 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
   - unfiltered frames while switching.
 - **Dual Screen known gaps to re-check on a device** (dual_screen_plan.md):
   - touch while the UI is on the monitor;
-  - a panel app's keyboard only while it has the controller;
+  - a panel app's keyboard only while it has the controller (build 43 can't give it the controller: re-test as dual_screen_43_plan.md Phase 1 step 5, below);
   - a stale monitor frame under a panel menu;
   - a menu staying on the monitor right after a game or plug-in.
 - **(decide)** Confirm that brightness drives the Cube's screen in Dual Screen (marked "assumed").
@@ -246,11 +246,19 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
 - external_display_modes_plan.md §8 host tests: check which still exist or are obsolete.
 - external_display_routing_plan.md is superseded: archive it.
 
-### Dual screen for build 43 (dual_screen_43_plan.md): not started (user request, 2026-11-27)
+### Dual screen for build 43 (dual_screen_43_plan.md): phase 1 done, not tried on the Cube (user request, 2026-11-27)
 - **Goal:** in Dual Screen, swap which screen is the main screen (the monitor by default, or the Cube's screen); move an app to the other screen; the controller always on the main screen, the second screen for touch. Fixes the installed build's bug: controller input lost or late in a game while a browser on the other screen is used by touch (ranked causes and read-only checks in plan §3).
 - Supersedes dual_screen_plan.md's "the controller follows the open UI", Controller Screen, the focus pin and the Switch Screen chord (note at the top of dual_screen_plan.md).
 - [ ] Phase 0: owner's read-only checks on the installed build (plan §3.3): Controller Screen, the focus pin, gammapad's `fg_pkg` and BrowserMode, the key-wait and queue-prune log lines, key display ids in `dumpsys input`, game frame times and thermal state. Respect the hazards listed there (boot without the monitor, unplug at the monitor end).
 - [ ] Phase 1 (medium-large): controller always on main: `sys.gammaos.display.second` as the gate, display 0 always the top focused display in Dual (RootWindowContainer); InputDispatcher clears the display of controller keys at `notifyKey`, lets injected Back keep its display, makes keys wait only for their own display, prunes only for the display being waited on, and skips the task-focus path for taps on the second screen's focused window; an idc for the built-in pad; VirtualTouchscreen on display 0; gammapad's foreground app and PhoneWindowManager's lookups from display 0 only; Nano drops Controller Screen and the pin, Quick Menu "Second Screen App" (Back, Close, Move to Main Screen by today's restart path), the old chord shows a notice; IME re-test; `inputflinger_tests` cases. Can ship alone.
+  - Done in the patch (build 43): all of the above but the IME re-test. Host checks: tests/unit/test_dual_screen.py, the NanoScreenChoice unit test (test_nano_units.py), the new texts' fit (test_text_fit.py). The Java and the native code were compiled against the AOSP tree's last build (javac; clang syntax only), not built or run. Owner decisions: OWNER_DECISIONS_43.md, "dualscreen".
+  - [ ] Build: run `inputflinger_tests --gtest_filter='InputDispatcherThimsyDualScreenTest.*'` on the Cube or the host variant (18 cases; the fake policy's `pokeUserActivity` now matches LineageOS's, so the module builds again). No case covers what reads `drop_input` (touches on the Cube's screen while Nano has the controller, the injected Back passing it) or the FOCUS gate's display 0: the device steps below cover them.
+  - [ ] On the Cube: the plan's "On-device test steps", Phase 1, steps 1 to 11. **Step 5, the keyboard on the Cube's screen, before release:** build 43 can't give the Cube's app the controller, so if the keyboard still fails there, a browser on the Cube's screen can't type. Also:
+    - `getprop sys.gammaos.display.second` names the Cube's screen in Dual Screen and is -1 in Docked, in Mirror and with no monitor;
+    - Second Screen App > Back (over a game and from Nano's home), Close and Move to Main Screen;
+    - Anbernic + the top button over a game only makes the monitor glow;
+    - a touch on the Cube's app while Nano's Quick Menu is open reaches the app;
+    - with two activities side by side on the Cube's screen (a split view, if an app has one), a tap on the other side moves the keyboard focus there.
 - [ ] Phase 2: Move App: a system_server task move (`moveRootTaskToDisplay` with pre-checks, exceptions caught, home tasks refused, result property), Quick Menu "Move to Other Screen", Anbernic + left button hotkey; a game is refused until Phases 3 and 4 make it Swap Screens.
 - [ ] Phase 3: main-screen swap, framework: `persist.gammaos.display.main`, arrangement with main = panel, a role id for the second screen, flags by role and no `TYPE_INTERNAL` tests, old-mode cleanup only without a monitor, rotation lock for any monitor, ExternalDisplayPolicy, power controllers on SWAPPED, SurfaceFlinger pacesetter = the main screen (one rule with refresh_matching_plan.md), trial guard, one swap at a time, no swap while a Presentation is shown, `cmd display gammaos-main`; `GammaosScreenArrangementCheck` and a secondary-id host check.
 - [ ] Phase 4: main-screen swap, Nano: `choose()` with the monitor as second (`NanoDisplayTarget_test`), the second surface at its own size, the trial prompt on the monitor, Main Screen setting, Swap Screens in the Quick Menu, Quick Settings and Anbernic + top button, home themes (ES-DE, DSi) and drastic-nano when main = panel, swap back before leaving Dual, rows hidden outside Dual.

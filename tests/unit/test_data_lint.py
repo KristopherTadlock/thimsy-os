@@ -265,7 +265,7 @@ class Assets(util.TestCase):
                 self.assertRegex(p[4], r"^#[0-9a-fA-F]{6}$")
 
     def test_files_the_mods_install(self):
-        for rel in ("keylayout/Vendor_484b_Product_1101.kl",
+        for rel in ("keylayout/Vendor_484b_Product_1101.kl", "idc/Vendor_484b_Product_1101.idc",
                     "retroarch-shaders/rg_cube_4_3_cropped.slang", "retroarch-shaders/rg_cube_4_3_cropped.slangp",
                     "retroarch-shaders/rg_cube_8_7_cropped.slang", "retroarch-shaders/rg_cube_8_7_cropped.slangp"):
             self.assertTrue(os.path.isfile(f"{M}/{rel}"), rel)

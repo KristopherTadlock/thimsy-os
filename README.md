@@ -1800,15 +1800,17 @@ Nano's menus show on the Cube's screen.
   that app (Search opens it there too). The Quick Menu moves a running app to
   the other screen when nothing is open there, without restarting it (from
   the home Nano starts at boot, an app moving to the monitor starts again).
-- **Who gets the controller:** the Cube's screen has its own focus, so its app
-  works by touch, and its keyboard shows there, while the controller stays with
-  the monitor. **Controller Screen** (External Display) chooses where the
-  controller goes: Monitor (the default), Built-in Screen (to an app opened or
-  touched there) or Last Touched (to the Cube's app when it is touched). Anbernic + the **Switch Screen Button** (Hotkeys, the
-  top button by default) moves it at any time. The screen that takes it glows
-  at its edges for a moment.
+- **Who gets the controller:** always the monitor, the main screen. The Cube's
+  screen is for touch: its app has its own focus and its keyboard shows there,
+  so you can use a browser there while the game keeps every button press. To
+  use that app with the controller, move it to the monitor (Quick Menu >
+  Second Screen App > Move to Main Screen). Anbernic + the **Switch Screen
+  Button** (Hotkeys, the top button by default) is kept for Swap Screens: for
+  now the monitor only glows at its edges, and Nano's menus say "Swap Screens
+  comes later".
 - **Keys:** the Anbernic button always opens the menu over the game, and Back
-  goes to the screen with the controller.
+  goes to the game. Quick Menu > Second Screen App > Back goes back in the
+  Cube's app; Close closes it.
 - **Unplugging:** the monitor's game or app comes back to the Cube's screen
   with the controller. An app on the Cube's screen closes, so it doesn't land
   over the game.

@@ -1,7 +1,8 @@
 """Nano's USB-C role helper (NanoTypec), its monitor mode helper (NanoMonitorMode), its sync of
-emulator settings with the card (NanoEmuSync) and its line breaking (NanoTextWrap), with their AOSP
-unit tests (test/unit/*_test.cpp), built with g++ and run on the host against a small stand-in for
-GoogleTest (tests/fixtures/nano_gtest).
+emulator settings with the card (NanoEmuSync), its line breaking (NanoTextWrap) and dual screen
+mode's screen choice (NanoScreenChoice, a header only), with their AOSP unit tests
+(test/unit/*_test.cpp), built with g++ and run on the host against a small stand-in for GoogleTest
+(tests/fixtures/nano_gtest).
 The sources are the files patches/thimsy/0001-thimsy.patch creates, what the release ships (an AOSP
 tree's copy only where it is exactly the patch's result).
 And nothing in the patch or the mods touches the
@@ -24,6 +25,7 @@ PROGRAMS = {
     "monitor_mode": ("NanoMonitorMode.h", "NanoMonitorMode.cpp", "test/unit/NanoMonitorMode_test.cpp"),
     "emusync": ("NanoEmuSync.h", "NanoEmuSync.cpp", "test/unit/NanoEmuSync_test.cpp"),
     "textwrap": ("NanoTextWrap.h", "NanoTextWrap.cpp", "test/unit/NanoTextWrap_test.cpp"),
+    "screenchoice": ("NanoScreenChoice.h", None, "test/unit/NanoScreenChoice_test.cpp"),
 }
 # dwc3's debugfs mode file (/sys/kernel/debug/25100000.dwc3/mode): a read while the controller is
 # runtime-suspended panics the kernel (usb_c_dock_plan.md R6), and a write races its state machine.
@@ -45,7 +47,8 @@ class HostTests(util.TestCase):
         work = tempfile.mkdtemp(prefix="thimsy-nano-")
         try:
             files = []
-            for rel, text in zip(PROGRAMS[name], nano_sources(PROGRAMS[name], patch)):
+            rels = [rel for rel in PROGRAMS[name] if rel]
+            for rel, text in zip(rels, nano_sources(rels, patch)):
                 self.assertIsNotNone(text, f"neither the AOSP tree nor the patch has {rel}")
                 dest = os.path.join(work, rel)
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -53,12 +56,15 @@ class HostTests(util.TestCase):
                     f.write(text)
                 files.append(dest)
             exe = os.path.join(work, name)
-            # The helper as Soong builds Nano (-Wall -Werror), with -Wextra on top; the test as the
-            # unit test module builds it.
-            self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-c", files[1],
-                                    "-o", exe + ".o"], timeout=300))
+            objs = []
+            if len(files) == 3:
+                # The helper as Soong builds Nano (-Wall -Werror), with -Wextra on top; the test as the
+                # unit test module builds it. A header-only helper comes with its test.
+                self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-c", files[1],
+                                        "-o", exe + ".o"], timeout=300))
+                objs.append(exe + ".o")
             self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror", "-I", GTEST, "-I", work,
-                                    files[2], exe + ".o", "-o", exe], timeout=300))
+                                    files[-1]] + objs + ["-o", exe], timeout=300))
             proc = self.assertOk(util.run([exe]))
             self.assertRegex(proc.stdout, r"\n\d+ tests, 0 failed\n$")
             self.assertNotIn("FAILED", proc.stdout)
@@ -103,6 +109,15 @@ class HostTests(util.TestCase):
         for name in ("TextWrap.ChineseAndJapaneseBreakBetweenCharacters", "TextWrap.KinsokuRules",
                      "TextWrap.ThaiWiderThanALineBreaksOutsideClusters", "TextWrap.ClipCutsTheLastLineWithAnEllipsis",
                      "TextWrap.DescriptionLinesOnPortraitScreens"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_screen_choice(self):
+        """Dual screen mode: Controller Screen is gone (only its old setting's name is left, cleared
+        at boot), where an app opens, and Second Screen App > Back injects Back for the second
+        screen's display (dual_screen_43_plan.md 4.3, 4.4)."""
+        proc = self.build_and_run("screenchoice")
+        for name in ("ScreenChoice.ControllerScreenIsGone", "ScreenChoice.WhereAnAppOpens",
+                     "ScreenChoice.NoticeChangesEachTime", "ScreenChoice.BackNamesTheSecondScreen"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_gtest_stand_in_reports_failures(self):

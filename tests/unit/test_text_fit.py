@@ -2,7 +2,8 @@
 description and Start + Select Hotkeys' (which points to Controller Bindings) wrap into 4 lines at
 640x480, 720x720 and 1280x720, and into the line cap at 480x640, in every language with the widest
 function button name, no line wider than the box. The toast "Games get Start + Select" fits the XMB
-clock bar without scrolling.
+clock bar without scrolling. So do dual screen mode's Switch Screen Button description and its notice
+"Swap Screens comes later" (dual_screen_43_plan.md 4.3).
 
 Uses Nano's own wrap (NanoTextWrap.cpp as patches/thimsy/0001-thimsy.patch creates it, built with
 g++ beside tests/fixtures/nano_textwrap/fit.cpp) and the device's fonts from the AOSP tree, measured
@@ -41,6 +42,12 @@ DESC = ("Off until restart: games get Start + Select. Shortcuts, hold to quit, b
 HOTKEYS = ("On: Start + Select works like %s for hotkeys; hold it to quit. If a game needs it, turn off "
            "Controller Bindings (Quick Menu).")
 TOAST = "Games get Start + Select"
+# Dual screen mode: the Switch Screen Button is kept for Swap Screens; until then the main screen glows
+# and Nano's menus show a notice (NanoMenuOverlay.cpp's screenSwap).
+SWAP_DESC = ("In Dual Screen, %s + this button is kept for Swap Screens. For now it only makes the main "
+             "screen glow.")
+SWAP_TOAST = "Swap Screens comes later"
+REL_OVERLAY = NANO + "/NanoMenuOverlay.cpp"
 OLD = ("Off: the controller reaches apps as a plain gamepad, with no browser controls or Start + Select "
        "hotkeys. The %s button still works. On again after a restart.",
        "On: in a game, Start + Select works like the %s button for hotkeys (Start + Select + R1 saves), and "
@@ -219,6 +226,8 @@ class Strings(util.TestCase):
             self.assertIn(key, added)
         for key in OLD:
             self.assertNotIn(key, added)
+        self.assertIn(SWAP_DESC, added)
+        self.assertIn(SWAP_TOAST, literals(monaudio.added(self.sections[REL_OVERLAY])))
 
     def test_the_toast_is_for_turning_bindings_off(self):
         """The toast shows when Controller Bindings is committed as Off ("0"), not for other rows."""
@@ -239,7 +248,7 @@ class Strings(util.TestCase):
     def test_every_language_translates_them(self):
         langs = [p for p in self.sections if p.startswith(REL_I18N) and p.endswith(".json")]
         self.assertEqual(len(langs), 21)
-        for key in (DESC, HOTKEYS, TOAST):
+        for key in (DESC, HOTKEYS, TOAST, SWAP_DESC, SWAP_TOAST):
             for lang, text in translations(self.sections, key).items():
                 self.assertTrue(text and text.strip(), f"{lang}: {key!r} is not translated")
                 self.assertEqual(re.findall(r"%(?:1\$)?s", text) != [], "%s" in key, (lang, key))
@@ -273,10 +282,10 @@ class Fit(util.TestCase):
         bad = []
         for w, h in SCREENS + (PORTRAIT,):
             g = toast_geometry(w, h)
-            for lang, text in self.texts(TOAST):
+            for lang, text in self.texts(TOAST) + self.texts(SWAP_TOAST):
                 px = width(self.chain, text, g["em"])
                 if px > g["visible"]:
-                    bad.append(f"{lang} {w}x{h}: {px} px of {g['visible']:.0f}")
+                    bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {g['visible']:.0f}")
         self.assertEqual(bad, [])
 
     def test_descriptions_fit(self):
@@ -306,7 +315,7 @@ class Fit(util.TestCase):
     def check_screen(self, exe, work, w, h):
         g = desc_geometry(w, h)
         cases = []
-        for key in (DESC, HOTKEYS):
+        for key in (DESC, HOTKEYS, SWAP_DESC):
             for lang, text in self.texts(key):
                 cases.append((lang, key[:12], self.widest(text, g["em"])))
         px = raster(g["em"])
