@@ -79,13 +79,20 @@ class HostTests(util.TestCase):
     def test_emusync(self):
         """Emulator settings kept on the card: the Cube's 36-character card id is a volume id and is
         repointed, and a card win on scummvm.ini keeps the games only ScummVM's copy has (with their
-        comments), but not those of a copy another card's sync wrote."""
+        comments), but not those of a copy another card's sync wrote. WatermelonDS's layouts are
+        kept too (not its backgrounds), and a card copy older than WatermelonDS's keeps the layouts
+        only WatermelonDS has (merged by id); one that is not a JSON list never empties
+        WatermelonDS's."""
         proc = self.build_and_run("emusync")
         for name in ("EmuSync.VolumeIds", "EmuSync.TheCubesCardIdIsRepointed", "EmuSync.OnlyScummvmIniMergesGames",
                      "EmuSync.ACardWinKeepsTheGamesOnlyScummvmHas", "EmuSync.MergedGamesKeepTheCardsLineEnds",
                      "EmuSync.CommentsGoWithTheSectionBelowThem", "EmuSync.OnlyThisDevicesScummvmCopyKeepsItsGames",
                      "EmuSync.MergedGamesTheCardMissedGoThereNextTime",
-                     "EmuSync.SettingsNamingACardThatIsOutNameThisOne"):
+                     "EmuSync.SettingsNamingACardThatIsOutNameThisOne",
+                     "EmuSync.WatermelonDsLayoutsAreKept",
+                     "EmuSync.ACardOlderThanTheAppKeepsTheAppsLayouts",
+                     "EmuSync.MergeByIdReadsTheListAsJson", "EmuSync.OnlyThisDevicesLayoutsAreKept",
+                     "EmuSync.ABrokenCardCopyNeverEmptiesTheAppsLayouts"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_textwrap(self):

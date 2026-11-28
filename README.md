@@ -210,6 +210,19 @@ fast forward, and Install Your Own BIOS Files gives it the DS BIOS and a
 drastic-nano, its built-in DS player that runs DraStic's library, are not
 included.
 
+Both DS emulators get display settings that suit Thimsy (with Universal
+Hotkeys on, as for the hotkey binds). WatermelonDS gets the Dual screen
+preset "Internal: Top, External: Bottom", unless you chose a preset: in Dual
+Screen the top screen is on the monitor and the touch screen on the Cube.
+SeedlessDS gets Screen layout Landscape x:1 (a big top screen, which never
+asks for a portrait window; a monitor would letterbox one), Second layout
+Vertical (stacked, for the Cube's screen), Keep DS ratio on, Same screen size
+off and no internal screen delay. SeedlessDS saves all its settings at once,
+so these only reach a SeedlessDS whose settings were never saved. They come
+after its first game start, so that first game uses SeedlessDS's own layout
+(Landscape 1:1). `ds_layouts_plan.md` says how to make layouts for the Cube's
+screen and for each monitor resolution.
+
 ### ES-DE
 
 Building with `ESDE_APK=/path/to/ES-DE.apk` adds
@@ -619,14 +632,24 @@ It also changes Nano:
   setup) keeps the settings no folder setting reaches on the card too, in
   `emulator_config/<emulator>/app`: each emulator's Android preferences (most
   keep their button maps there), M64Plus FZ's profiles, ScummVM's
-  `scummvm.ini`, Vita3K's `config.yml`, WatermelonDS's and hakuX's controller
-  files, SeedlessDS's `user` folder, and the RetroArch controller profiles you
+  `scummvm.ini`, Vita3K's `config.yml`, WatermelonDS's controller file and
+  layouts, hakuX's controller file, SeedlessDS's
+  `user` folder, and the RetroArch controller profiles you
   made (not the hundreds it unpacks itself). Nano keeps both copies in step
   when a card is adopted, every 10 seconds at the home screen, and for an
   emulator just before it starts, never writing into one that is running.
   What changed on one side goes to the other, deletions included; changed on
   both, the card's copy wins, so editing a file on the card changes the
-  emulator. A reinstalled emulator or Thimsy gets the card's settings back,
+  emulator. When the card's WatermelonDS layouts win over ones changed in
+  WatermelonDS too (or a card it never synced with), the layouts only
+  WatermelonDS has are kept. Where the card's version of a layout goes over
+  WatermelonDS's, WatermelonDS's copy as it was is saved beside the card's,
+  as `layouts.json.bak`. A card copy WatermelonDS can't read (empty, cut
+  short) never goes over its layouts: WatermelonDS's copy goes to the card,
+  and the card's is kept as the `.bak`. Layout backgrounds are not kept: an
+  image you picked can only be opened by the WatermelonDS that picked it. After
+  a reinstall, or on another device, add each background again and pick it in
+  its layout. A reinstalled emulator or Thimsy gets the card's settings back,
   and an emptied folder on either side is filled again from the other rather
   than emptied on both.
 - A card new to this device that comes in at the home screen is adopted: its

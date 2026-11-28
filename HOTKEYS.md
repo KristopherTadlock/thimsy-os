@@ -171,7 +171,7 @@ Nano applies every profile's `provision` rules on a background thread when it st
 |---|---|
 | `add` (default) | Sets a missing or empty setting |
 | `append` | Like `add`, and also adds the value to a setting bound to something else, joined with `"separator"`. Use it where the emulator takes several bindings for one action |
-| `ifUnset` | Only sets a missing setting |
+| `ifUnset` | Only sets a missing setting. The DS emulators' display defaults use it, so an owner's choice stays |
 | `set` | Always sets it |
 
 **Formats:**
@@ -221,8 +221,8 @@ Bindings come from each emulator's source code at the shipped version.
 | Flycast | F2 | F4 | F6 (toggle) | — | `exit` | `mappings/Android_Virtual.cfg`: the injected keys come from the "Virtual" device, which Flycast maps like a pad |
 | ARMSX2 | F2 | F4 | F6 (toggle) | — | F8 (save and exit), then `exit` | `shared_prefs/ARMSX2.xml` `pad.*.keycode`. Not if "Emulate USB Keyboard" is on |
 | Azahar | F2 (quick slot) | F4 | F6 (turbo toggle) | — | F8 (close game), then `exit` | `shared_prefs` `InputMapping_HostAxis_<keycode>` sets. Azahar's own hotkey Enable button must be unset |
-| WatermelonDS | F2 | F4 | F6 (toggle) | F7 opens its rewind screen | F8 (exit game), then `exit` | `files/controller_config.json`. Rewind needs Rewind on in its settings |
-| SeedlessDS 1.0.1 | F2 (quick slot) | F4 | F6 (toggle) | — | `exit` | `shared_prefs/keymap.xml` `s_1` (Fast Forward), `s_2` (Quick Save), `s_3` (Quick Load): its emulator shortcuts, which have no keys by default. The file exists once its first game has started. Only its first key map profile is bound. It has no rewind and no exit shortcut (Back opens its menu) |
+| WatermelonDS | F2 | F4 | F6 (toggle) | F7 opens its rewind screen | F8 (exit game), then `exit` | `files/controller_config.json`. Rewind needs Rewind on in its settings. Its profile also sets the Dual screen preset Internal: Top, External: Bottom in its preferences, if unset |
+| SeedlessDS 1.0.1 | F2 (quick slot) | F4 | F6 (toggle) | — | `exit` | `shared_prefs/keymap.xml` `s_1` (Fast Forward), `s_2` (Quick Save), `s_3` (Quick Load): its emulator shortcuts, which have no keys by default. The file exists once its first game has started. Only its first key map profile is bound. It has no rewind and no exit shortcut (Back opens its menu). Its profile also sets display defaults in `seedless_config.xml`, if unset (README, SeedlessDS) |
 | ScummVM | — | — | Ctrl+F (SCUMM games) | — | Ctrl+Q, then `exit` | Built-in ScummVM keys |
 | DraStic (app, if installed) | — | — | — | — | `exit` (Esc) | Not shipped; its keymap is left alone |
 | Dolphin 2609-197 | F2 (selected slot) | F4 | F6 (toggle) | — | `exit` | `Config/Hotkeys.ini` `[Hotkeys]`, bound to `` `Android/0/Virtual:F2` `` and so on. Dolphin only maps keys a device reports in `hasKeys`, so the virtual keyboard reports F1–F12 (`EventHub.cpp`) |
