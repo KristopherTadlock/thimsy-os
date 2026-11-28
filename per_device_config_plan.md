@@ -23,8 +23,8 @@ Status: draft for review (2026-11-27), revised after the first review. Nothing h
 - **Live file:** the file an emulator actually reads (an Android app's private folder, a folder on the card the emulator was pointed at, or Linux's `/storage/.config/<emu>`).
 - **Shared storage:** an emulator's files that are the same for every device: emulated system drives (OA-52), in-game saves, save states and BIOS (OA-53). On the card only, never in a set, never mirrored (§2.7).
 - **Definition:** an emulator definition file (`user_emulators_plan.md` §1 and §1a). It says which of an emulator's files are settings, which are shared storage and which are left out, and how the emulator is launched and pointed at its files (§2.8).
-- **Library card:** the card whose `ES-DE` folder Nano uses as the store (OA-25 chooses between two). The emulator sets use the card `usb_storage_plan.md` calls the Emulator Settings Drive where that setting exists, else the slot card (`emuSdSlotCard`, never a USB drive). On today's devices the two are the same card.
-- **Theme card:** the card that holds `Thimsy/theme.json` (OA-51): the library card when the store is on a card, else the slot card (`emuSdSlotCard`). Store mode is opt-in on Android: it is off while `persist.gammaos.nano.esde.dir` is empty (`esdeStoreMode`, `NanoEsdeStore.cpp` 128-132), and the default store is internal (`/storage/emulated/0/ES-DE`, line 59). So a device with a card in and no store on it still has a theme card. On Linux it is the library card, which is always a card.
+- **Library card:** the card whose `ES-DE` folder Nano uses as the store (OA-25 chooses between two). The emulator sets use the card `usb_storage_plan.md` calls the Emulator Settings Drive where that setting exists, else the slot card (`emuSdSlotCard`, never a USB drive). On today's devices the two are the same card. On Linux both are the boot card's exFAT game partition unless the user moves one to the card in slot 2 (§4.8).
+- **Theme card:** the card that holds `Thimsy/theme.json` (OA-51): the library card when the store is on a card, else the slot card (`emuSdSlotCard`). Store mode is opt-in on Android: it is off while `persist.gammaos.nano.esde.dir` is empty (`esdeStoreMode`, `NanoEsdeStore.cpp` 128-132), and the default store is internal (`/storage/emulated/0/ES-DE`, line 59). So a device with a card in and no store on it still has a theme card. On Linux it is the library card (§4.8).
 - **Parked set:** a local set that belongs to another id, kept beside the live one (§5.4).
 - **AS** / **LO** / **AOSP**: a step that changes Android-compiled code (an `android-surface:` commit, cherry-picked after the AOSP build), one that touches only Linux, tools or docs, or one that changes the framework patch (`patches/thimsy/0001-thimsy.patch`), built at an AOSP build.
 
@@ -353,7 +353,7 @@ Settings > Game Settings > **Copy settings from another device** lists the card'
 
 ### 4.6 First-boot defaults
 
-- **Linux:** on.
+- **Linux:** on. The card is the boot card's exFAT game partition: Linux writes its set there, `emulator_config/devices/<id>/` in the layout Android uses, and keeps the mirror (the local set) in ext4 `/storage` (§3), because Android can read only the exFAT partition (§4.8).
 - **Android, new install:** on when setup's "Keep emulator files on the microSD card" is chosen (today it sets `emu_sd`), else off.
 - **Android, update from a shipped build:** on when `emu_sd` is `1`, else off (§6).
 
@@ -371,6 +371,12 @@ How the local value and the card's relate (recommended, owner question 1): **the
 - **One writer.** The home and the overlay are two Nano processes, so both take `DeviceStore::themeLock()` (a file lock, like `nano_emu_sd.lock`) around apply, restore and every `theme.json` write; only the home process applies and restores, and the overlay writes edits under the lock. The local theme file is written atomically and `fsync`ed (§5.5) before the first live key is overwritten, and removed only after every key is put back.
 
 The live keys stay the ones every reader uses today (both Nano processes read them), so no reader changes. When the `Prefs` facade (OA-4 step 8) lands, this becomes a card layer in it instead.
+
+### 4.8 Linux's cards (OA-55 Q10)
+
+- **The boot card is the card.** Its exFAT game partition holds the library, art and media, the theme, the playlists, this device's set and the shared storage, as an Android device's card does. Ext4 `/storage` holds the local copies only.
+- **A Linux boot card in an Android device** works as a game card: Android uses its library, art and media like any card's, and §4.5's copy action offers the Linux device's set. Android never writes a Linux set and never reads the ext4 partitions.
+- **A second slot works like Android's card slot.** Linux's emulator settings can be moved to the card in slot 2 (Move Emulator Files, as on Android), and slot 2's art and media can be made the primary library (OA-25's choice). The boot card stays the default for both. With either on slot 2 and that card out, Linux falls back as Android does: the library to the boot card's, the emulator files to the internal fallback (§2.7).
 
 ## 5. Sync rules
 
@@ -402,7 +408,7 @@ A file edited on the card from a PC changes its hash, so it counts as a card cha
 
   So unit A's settings come back on A however long the card spent in unit B; B's never reach A's card set, and they stay parked (and in B's card set) for B's next visit. With the switch off, the units are still parked and swapped; nothing reaches the card. The same check runs on Android, where it fires only when the id changes (a random id after a wipe, a collision id, §1).
 - **Card removal:** the local set is complete, so nothing is lost; launches use it. Edits made with the card out are local; at the next insertion the three-way rule sends them to the card unless the card's copy changed too (then the card wins and the device's goes to `conflicts/`).
-- **Two cards (OA-25):** only the chosen card's sets and theme are used. The other card is not read or written.
+- **Two cards (OA-25):** only the chosen card's sets and theme are used. The other card is not read or written. On Linux the boot card is chosen unless the user chose slot 2 (§4.8).
 
 ### 5.5 Partial and damaged files, atomic writes
 
