@@ -267,3 +267,76 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 - The plain "Auto" key stays "Automatisch", "Automático", "Automatycznie" and so on, while "Auto (%s)" is shorter in those languages (autores-6). The chooser shows the plain key only for a monitor with no modes, and the same key is used by other rows (Fan Speed, the DSi Dual Screen row), so shortening it would change them too.
 - "Auto (2560 x 1440 at 50 Hz)" (autores-1) is drawn smaller in the chooser at 640x480, above the renderer's 0.6 floor, so it is not cut off (`test_output_resolution_rate_rows_fit`). At 480x640 it runs past the edge, as test 42's "Auto (1920 x 1080 at 50 Hz)" already did.
 - To change: the "Auto" key in the 21 `ps3xmb/i18n/*.json` files; for 480x640, the side-panel chooser's floor in `renderPs3Dialog`.
+
+## popups: Nano pop-ups for SystemUI dialogs (nano_systemui_plan.md phases 1a, 1b, 1c and S)
+
+### popups-D4: Seedvault in Nano mode
+- Plan: nano_systemui_plan.md D4 (recommended: never start it in Nano mode).
+- Chosen: the recommended option. `com.stevesoltys.seedvault` is in `NanoProcessGuard.EXTRA`, so no Seedvault process starts in Nano mode (no crash on USB attach). Backup works in Android mode only.
+- To change: `NanoProcessGuard.EXTRA` (frameworks/base/services/core/java/com/android/server/gammaos/NanoProcessGuard.java).
+
+### popups-D5: System > Backup in Nano mode
+- Plan: D5 (recommended: a null-safe fallback; hiding it left open).
+- Chosen: the null-safe fallback only. Without the backup service the page opens Android's default backup screen, grayed out. It is not hidden.
+- To change: `BackupSettingsHelper.java` and `PrivacySettingsUtils.java` (Settings). To hide it, a Nano mode check in its preference controller.
+
+### popups-D9: the pop-up texts in other languages
+- Plan: D9 (recommended: SystemUI's AOSP translations, in Phase 1c).
+- Chosen: translations in all 21 i18n files, written for Nano and modelled on SystemUI's wording, not copied string by string (Nano's texts differ: "Network name (SSID)" on its own line, "Deny" and "Allow", a countdown). Checked to fit at 640x480, 720x720, 1280x720, 1920x1080 and 480x640 (tests/unit/test_thimsy_prompt.py).
+- To change: the 11 keys in the 21 `ps3xmb/i18n/*.json` files and `renderPrompt` (NanoMenuPrompt.cpp).
+
+### popups-D10: when no Nano can show a pop-up
+- Plan: D10 (recommended: Wi-Fi denied at once; USB waits and is shown when a Nano is ready, denied at the timeout; no Settings fallback).
+- Chosen: the recommended option. A Nano that does not answer within 3 s counts as gone; a home handing over to the overlay counts as busy for 10 s.
+- To change: `ThimsyPromptPolicy.waitsForNano`, `REPLY_DEADLINE_MS`, `HANDOFF_WAIT_MS`.
+
+### popups-D11: pop-ups over a game and over Nano's own screens
+- Plan: D11 (recommended: over a game without pausing it, if the spike shows it works; over the Quick Menu or Applications on top; while the keyboard is up or an app is launching it waits).
+- Chosen: the recommended option, without the spike (a device step). Over a parked overlay the layer is raised for the pop-up alone (no XMB, `drop_input` set), and lowered again after the answer. It also waits during the boot screen, first setup, a system update, a drastic-nano session, a closing app and with the screen off. If the raise does not work over some game, the pop-up times out as a deny.
+- To change: `promptBusyReason` and `promptOpen` (NanoMenuPrompt.cpp).
+
+### popups-D12: timeouts
+- Plan: D12 (recommended: 60 s for both debugging pop-ups, with a visible countdown).
+- Chosen: the recommended option. Nano closes a pop-up itself, as a deny, 2 s after its own 60 s.
+- To change: `ThimsyPromptPolicy.answerTimeoutMs`; Nano takes the request's `timeout_ms`.
+
+### popups-D17: which presses count for Allow
+- Plan: D17 (recommended: physical controls only, if gammapad lets Nano tell its virtual pad and macros apart).
+- Chosen: any key Nano reads from an input device, but not Nano's own replayed keys, scripted nav (`sys.gammaos.nano.nav`, dropped while a pop-up is up) or touch-help presses. Physical only is not possible: the built-in pad reaches Nano through gammapad's virtual pad.
+- To change: `promptKey` (NanoMenuPrompt.cpp).
+
+### popups-1: the reply carries the nonce only in an answer
+- Plan: 5.2.4 (the nonce in every reply; "not treated as a secret").
+- Chosen: `shown`, `busy`, `unsupported`, `error` and a deny carry "-" in place of the nonce; only an allow carries it. The Cube runs SELinux permissive, so in practice any process can read and set the reply property; the request file is readable by system and root only. With this, a process that sees a reply still can't send an allow: the nonce shows only after the user pressed Allow.
+- Still open on a permissive Cube: system_server reads the reply every 150 ms, so a process could rewrite a real allow from "always=0" to "always=1" before it is read. With SELinux enforcing only Nano (bootanim) can set the reply.
+- To change: `replyState` and `replyAnswer` (NanoPrompt.cpp) and `ThimsyPromptCodec.parseReply`.
+
+### popups-2: the neverallows
+- Plan: 5.2.4 (`neverallow { domain -init -system_server }` and `{ domain -init -bootanim }`).
+- Chosen: `vendor_init` is excluded too. GammaOS's `vendor_init.te` lets it set any property, so the plan's rule would contradict it. The build ignores neverallows (`SELINUX_IGNORE_NEVERALLOWS`), so they document the rule.
+- To change: `system/sepolicy/private/property.te`.
+
+### popups-3: the file_contexts line is not mirrored into prebuilts/api
+- Plan: 5.2.4 (mirror into `prebuilts/api/{34.0,202404}/private`).
+- Chosen: not mirrored. Those policies don't declare `gammaos_prompt_data_file`, so a mirrored line would name an unknown type there. The freeze test compares public policy only.
+- To change: add the line to both `prebuilts/api/*/private/file_contexts`, with the type in their `file.te`.
+
+### popups-4: how system_server knows Nano is there
+- Plan: 5.2.6 (`init.svc.<service>` plus the ready pid).
+- Chosen: the ready pid only, checked against `/proc/<pid>/cmdline` (`/system/bin/gammaos-nano`). It needs no extra property rule. A Nano takes over the ready line when it is empty, handed off, or names no live gammaos-nano (Nano checks the command line the same way, so a reused pid doesn't keep the line).
+- To change: `ThimsyPromptService.readNano`, `promptPoll` and `nanoCmdline` (NanoMenuPrompt.cpp, NanoPrompt.cpp).
+
+### popups-5: the layer going down under a pop-up
+- Plan: 5.2.5 (re-assert `show_overlay=1` while a pop-up is up; deny if the emergency exit hides it).
+- Chosen: whatever lowers the layer (the emergency hold, a power hold, the drastic-nano relaunch gate) ends the pop-up as a deny. It is not raised again, so the user's way out always works.
+- To change: `promptOnOverlayHidden` (NanoMenuPrompt.cpp).
+
+### popups-6: the pop-up's text size
+- Plan: 5.2.5 (no rule for Font Size).
+- Chosen: the pop-up keeps its size whatever Font Size is set; it shrinks only to fit the screen (down to 60 %).
+- To change: `unit` in `renderPrompt` (NanoMenuPrompt.cpp), `kMinScale` (NanoPrompt.h).
+
+### popups-7: touch on a device with two panels
+- Plan: 5.2.5 (touch answers the pop-up; the other panel shows "Answer on the other screen").
+- Chosen: on a device with two built-in panels, or while the card is drawn, touch does not answer the pop-up; the buttons do. Nano puts touch from either panel in one space, so a tap on the card's panel could hit an Allow it does not show. Single-panel devices keep touch.
+- To change: `promptTouchFrame` (NanoMenuPrompt.cpp). Touch there needs Nano to know which panel a touch came from.

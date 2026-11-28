@@ -6,7 +6,7 @@ mode's screen choice (NanoScreenChoice, a header only), with their AOSP unit tes
 end-to-end test (test/e2e), and where a move takes an emulator's files from (NanoAppFiles) with its
 unit test, built with tests/fixtures/nano_filejob's stand-ins for Android's log, ids, translations
 and NanoScraper.h. And a card's ES-DE folder used whatever the moves do (NanoSdAdopt), with its unit
-test and NanoJson.
+test and NanoJson, and Nano mode's pop-ups (NanoPrompt) with theirs.
 The sources are the files patches/thimsy/0001-thimsy.patch creates, what the release ships (an AOSP
 tree's copy only where it is exactly the patch's result).
 And nothing in the patch or the mods touches the
@@ -46,6 +46,8 @@ MULTI = {
 PLAIN = {
     "sdadopt": (("NanoJson.h", "NanoSdAdopt.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
                 ("NanoJson.cpp", "NanoSdAdopt.cpp"), "test/unit/NanoSdAdopt_test.cpp"),
+    "prompt": (("NanoJson.h", "NanoTextWrap.h", "NanoPrompt.h"), ("NanoJson.cpp", "NanoTextWrap.cpp", "NanoPrompt.cpp"),
+               "test/unit/NanoPrompt_test.cpp"),
 }
 # dwc3's debugfs mode file (/sys/kernel/debug/25100000.dwc3/mode): a read while the controller is
 # runtime-suspended panics the kernel (usb_c_dock_plan.md R6), and a write races its state machine.
@@ -184,6 +186,18 @@ class HostTests(util.TestCase):
                      "SdAdopt.ADeviceSetUpBeforeTakesOnlyACardOfNanosStore",
                      "SdAdopt.AHomeMoveThatDoesNotGoThroughUsesTheCardsFolder", "SdAdopt.OwnersCardOfTest42",
                      "SdAdopt.AMoveThatFailsIsTriedAgainWhenTheCardComesBack"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_prompt(self):
+        """Nano mode's pop-ups (all of test/unit/NanoPrompt_test.cpp): the request and its checks, the
+        replies, Allow only by a fresh press after arming with focus starting on Deny, B and timeouts
+        deny, and the layout at 640x480 with the longest values (nano_systemui_plan.md 5.2.5)."""
+        proc = self.build_and_run_plain("prompt")
+        for name in ("Prompt.RefusesABadRequest", "Prompt.UntrustedTextIsCleanedAndCut",
+                     "Prompt.AllowNeedsAPressAndReleaseAfterArming", "Prompt.BAndDenyAnswerAtOnce",
+                     "Prompt.TouchNeedsPressAndLiftAfterArming", "Prompt.ArmingAndExpiry",
+                     "Prompt.LayoutFits640x480WithLongestValues", "Prompt.LongValuesAreCutFirst",
+                     "Prompt.RepliesFitTheProperty", "Prompt.OnlyANanoProcessOwnsThePopUps"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_typec(self):

@@ -94,6 +94,19 @@ File Transfer (MTP) is the default USB mode (Developer options → Default USB
 configuration), so a computer sees the device's storage as soon as it's
 plugged in (`mods/25-usb-mtp.sh`).
 
+In Nano mode, Android's "Allow wireless debugging on this network?" and
+"Allow USB debugging?" questions are shown by Nano, over its home, its menus
+or an app. Focus starts on Deny and the "Always" box is unticked. Allow works
+only once the pop-up has been up for a moment, with a new press and release.
+B, Back, or 60 seconds without an answer deny. "Always allow on this network"
+trusts one access point: another router or Wi-Fi band asks again. SystemUI
+and Seedvault are never started in Nano mode, so there Display > Brightness
+level, "Play media to", lock screen shortcuts and SystemUI's other dialogs do
+nothing, an app asking for a USB device is told no, and Android backup runs in
+Android mode only. Android mode is unchanged. `setprop
+persist.gammaos.prompt.enable 0` turns the pop-ups off; every request is then
+denied.
+
 The built-in controller reports its face buttons by position, like an Xbox
 controller (`mods/27-controller-layout.sh`): the bottom button (printed B)
 is A, the right one (printed A) is B, the left one (printed Y) is X and the
