@@ -41,7 +41,7 @@ Status: draft for review (2026-11-27), revised for OA-52 to OA-54 and after five
 
 ### Linux
 
-- **Live config is on the system card's ext4** (`/storage/.config/retroarch/retroarch.cfg`, `Launcher.h` 81). RetroArch gets the card's shared folders through a per-launch append config (OA-21, `LIBRARY-FORMAT.md` 4.17). The PPSSPP and ScummVM merge layers (W7-INTEROP-11, -12) are designed, not built.
+- **Live config is on the system card's ext4** (`/storage/.config/retroarch/retroarch.cfg`, `Launcher.h` 81). RetroArch gets the card's shared folders through a per-launch append config (`LIBRARY-FORMAT.md` 4.17, drafted under OA-21; §2.7 keeps only its fixed folder keys). The PPSSPP and ScummVM merge layers (W7-INTEROP-11, -12) are designed, not built.
 - **Wave 8 (`step/w8-emu`, merged into `linux-next`, uncompiled)** built OA-38: `nanoplat::Emulators` (`coreInstalled`, `appInstalled`, `imageDefaults`, 4c800fc); the image's defaults seeded once into `nano_emu_defaults.json` (ebc12c7); a launch whose pick cannot run starts with the image default, then the system's own emulator, then a custom system's first catalog emulator, for that launch only and never recorded (7712435, 9db53ae, 4aad6c0); a label for an emulator that cannot run kept as the pick (`esdeStoreLoadGameEmus`); the systems heal skipped in store mode (W8-EMU-20); `systems.linux.json` retired; `LIBRARY-FORMAT.md` rewritten for shared picks (f933326, 350fcb8, f303d13).
 - **Single-card devices:** `/storage` is on the same physical card as the games partition, so the local set and Thimsy's local settings move with the card when it moves to another unit. §1 and §5.4 deal with that.
 
@@ -202,7 +202,7 @@ OA-47 makes Thimsy's settings local. Two existing paths take Thimsy data from th
   - **Custom systems:** the entry (folder, name, extensions, icon) is shared; its launch fields are per device. The device that adds one writes its own launch fields into the entry only because the format needs them. Every other device has no emulator set for it, so it is disabled there until the user chooses one (next point).
   - **A system with no emulator set on this device is disabled on this device by default** (OA-55 Q15): one with no system pick in this device's set and no image default, such as GameCube on a device too weak to ship Dolphin, or a custom system another device added. The user enables it by choosing an emulator as this device's default for that system, which writes the system pick. `enabled` on the card is not written for this: it stays the library's choice, and a system shows on a device only when both allow it.
 
-### 2.7 Shared storage and settings, per emulator (OA-52, OA-53)
+### 2.7 Shared storage and settings, per emulator (OA-52, OA-53, OA-55)
 
 Every file an emulator keeps is one of three kinds, and its definition says which (§2.8):
 
@@ -268,7 +268,7 @@ Where a definition could use more than one, the order is `config_key`, then `lin
 **Sizes.** Shared storage is the bulk of `emulator_config/`, and these rules keep one copy of it, on the card:
 
 - An emulated drive can be large *(guesses)*: Vita3K's `ux0` holds installed Vita games of 1 to 4 GB each; Eden's NAND and SD hold firmware (a few hundred MB) plus installed updates and DLC (GBs); Azahar's `sdmc` holds installed titles (hundreds of MB to GBs); hakuX's disk image is GBs; Dolphin's Wii NAND is up to 512 MB. PPSSPP's `SAVEDATA` and PS2 memory cards (8 MB each) are small.
-- No mirror means no second copy: Android's internal storage and Linux's 256 MiB `/storage` (`linux/board/rk3566/genimage.cfg`) never hold a drive. The sets stay small: settings only, each file capped at 16 MiB.
+- No mirror means no second copy: Android's internal storage and Linux's 256 MiB `/storage` (`linux/board/rk3566/genimage.cfg`) never hold a copy of a drive; the fallback holds only what is written while the card is out. The sets stay small: settings only, each file capped at 16 MiB.
 - More devices cost nothing: one copy serves them all.
 - The card needs the room. An install inside an emulator that fills the card fails in that emulator. Move Emulator Files and the migration check free space before they copy, as today.
 - A FAT32 card cannot hold a file over 4 GiB (a disk image, a large installed title). `LIBRARY-FORMAT.md` 3 already recommends exFAT; Nano warns when a definition's `drive` entry is on a FAT32 card *(proposed)*.
