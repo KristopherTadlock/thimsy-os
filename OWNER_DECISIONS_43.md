@@ -179,3 +179,40 @@ Where a plan left a decision open, build 43 uses the plan's recommended option. 
 - Plan: the task ("find out what 'nano/index.json on the card cannot be read; nothing moved' means").
 - Chosen: it was Move ES-DE to microSD stopping on a card `ES-DE/nano/index.json` that is there but not JSON (test 42's logs show it failing to parse at every boot). Such a file (empty, cut short or not an object) is copied to `Nano Backup/ES-DE/nano/<file>.damaged` and Nano's own copy replaces it; the same for `names.json` and `emulators.json`. A cancelled or failed move puts the card's file back, as for any file the move merges. A file that cannot be read at all still stops the ES-DE move. A missing file was never an error. Why the file did not parse is not proven: the boot log's parse failure came 3 to 40 ms after the open, so the file was small (not a big index read in parts). Nano's JSON reader reads everything its writer writes. The scraper now reads the whole file even when the card through `/storage` gives it in parts, and its log line gives the bytes read; the on-device test checks the `.damaged` file.
 - To change: `stageItems` in `esdeMoveStart` (NanoSdMove.cpp).
+
+## adopt: the card's ES-DE folder used whatever the moves do (TODO.md, "Card adoption without the moves")
+
+### adopt-1: a damaged card file is set aside by the ES-DE move
+- Plan: the task ("set aside (renamed, e.g. index.json.damaged-<date>), never blocks anything").
+- Chosen: a card file the move reads in full but cannot use is renamed `<name>.damaged-<YYYYMMDD-HHMMSS>` (local time) beside itself, with `-2`, `-3` ... when that name is taken, and the move goes on. This covers `ES-DE/nano/index.json`, `names.json` and `emulators.json` (not a JSON object) and a gamelist (not XML, or no `<gameList>`). Nano's copy (or the internal one) takes its place. It replaces sdmove-5: no copy in Nano Backup, and the file stays set aside when the move fails. When a Nano item file cannot even be renamed, the card's stays as it is and Nano's copy goes to `Nano Backup/ES-DE/nano/<file>.internal`.
+- A card file that cannot be opened or read in full (read twice) is not shown to be damaged, so it is kept as it is and the move stops, as before. This also covers a collection and `settings/es_settings.xml`. The card's folder is then still used as it is (adopt-3, adopt-4).
+- To change: `stageItems`, the gamelist, collection and `es_settings.xml` parts of `esdeMoveStart`, `sdReadFileTwice` and `sdLoadXmlTwice` (NanoSdMove.cpp), and `setAside` (NanoSdAdopt.cpp).
+
+### adopt-2: a damaged scrape index found at a load
+- Plan: the task ("the index is rebuilt").
+- Chosen: an index read whole that is not a JSON object, or one read short twice while its folder is there, is set aside the same way, and a new empty index is saved at once. It fills again as games are scraped; nothing is scraped again by itself (the card's covers in `downloaded_media` show without it). An index only unread because its folder is gone is kept and not saved over, as before. An index that is there but cannot be opened (an error other than "no such file") is also kept and not saved over; before, Nano saved a new one over it. When the other Nano process set the index aside first, the new one is read once more. Any scrape folder, the internal one too.
+- Trade-off: two short reads while the folder is there count as damage. A card with a bad block gets a working index this way, but a one-off read error also sets a good index aside (its bytes are kept beside it).
+- To change: `loadScrapeIndex` (NanoMenuScraper.cpp) and `indexVerdict` (NanoSdAdopt.cpp).
+
+### adopt-3: setup uses the card's ES-DE folder when its move fails
+- Plan: the task ("adopting the card's Nano/ES-DE data does not depend on the emulator-file move succeeding").
+- Chosen: with Keep ES-DE on the microSD card On, when the ES-DE move does not start or does not go through, a card with an `ES-DE` folder is used as it is. What setup put in the internal ES-DE folder stays there and is not merged (it is the build's own data at setup).
+- To change: `esdeSetupAfterMove` (NanoSdMove.cpp) and its two calls in `setupSdMoveTick` (NanoBiosUi.cpp).
+
+### adopt-4: setup's choice is done later at the home screen
+- Plan: the task ("an adoption that failed earlier is retried or completed at the next boot/card mount").
+- Chosen: setup keeps its choice in `persist.gammaos.nano.esde_sd` (the card's id, `-` for none or done). Every 10 s at the home screen, when Nano does not use that card's ES-DE folder yet: the folder as it is when the internal ES-DE folder is empty, else Move ES-DE to microSD without questions. The card's copies win; internal copies that clash stay in Nano Backup (not deleted, no dialog); notices go to the log and a banner says "Thimsy now uses the ES-DE folder on the microSD card." A move is tried once each time the card comes in (`sys.gammaos.nano.esde_sd_tried`), so a move that fails does not run in a loop. Only the card setup chose. Not over a dialog, a scrape or another copy; one Nano process does it (`/data/system/nano_esde_sd.lock`). It runs before the emulator adoption and does not wait for it to succeed.
+- When that move does not start or fails, a card with an `ES-DE` folder is used as it is, as in adopt-3, and the banner shows. With no `ES-DE` folder on the card, it is tried again when the card comes back.
+- When the user cancels it (Back on its progress), nothing changes, the banner says "Moving was cancelled. Nothing was changed.", and it is never tried again (`esde_sd` becomes `-`). Move ES-DE to microSD in the menu still does it.
+- When it goes through and the ES-DE app is installed, the "ES-DE Moved" dialog says ES-DE asks for its folder. Otherwise the banner shows.
+- To change: `esdeSdTick` and `esdeHomeMoveEnd` (NanoSdMove.cpp), `esdeDecide` and `afterHomeMove` (NanoSdAdopt.cpp). To stop it on a device: `setprop persist.gammaos.nano.esde_sd -` (adb shell can set it on Thimsy's userdebug builds).
+
+### adopt-5: a device set up before build 43
+- Plan: the task ("the owner's current state recovers by itself after installing build 43").
+- Chosen: with `persist.gammaos.nano.esde_sd` never set (setup ran on an older build), Nano takes the microSD slot card's ES-DE folder when emulator files are kept on the card (`persist.gammaos.nano.emu_sd=1`) and the folder has `ES-DE/nano/systems.json` (Nano kept its data there). The folder is used as it is: nothing is moved or copied, and nothing is asked. What is in the internal ES-DE folder and in Nano's own files in /data/system stays there. Such a device that turned Keep ES-DE Off in its setup is taken too: an older setup did not keep that choice. Its systems then come from the card. This is safer than the move the first version did (a large copy no one asked for, the card's systems winning anyway).
+- To change: the `want.empty()` line in `esdeDecide` (NanoSdAdopt.cpp). To stop it on a device: `setprop persist.gammaos.nano.esde_sd -`. There is no menu item to undo it.
+
+### adopt-6: a failed emulator adoption is tried again when the card comes back
+- Plan: the task (retried "at the next boot/card mount").
+- Chosen: `sys.gammaos.nano.emu_sd_adopt_failed` is cleared when no card is in, so taking the card out and putting it back tries the adoption again. Before, only the next start did.
+- To change: the `card.empty()` branch in `emuSdTick` (NanoSdMove.cpp).

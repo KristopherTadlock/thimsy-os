@@ -744,7 +744,23 @@ It also changes Nano:
   the card, with its settings from the card first when it has them (a
   reinstall gets them back); ES-DE moves only when it has files. With nothing in the internal
   ES-DE folder and an `ES-DE` folder already on the card, Thimsy uses that
-  one. Without a card, setup skips these steps and the BIOS step.
+  one. It uses the card's `ES-DE` folder also when the ES-DE move does not go
+  through (no room, say), whatever the emulator move does; what setup put in
+  the internal ES-DE folder stays there. With no `ES-DE` folder on the card,
+  the move is tried again at the home screen each time the card comes in.
+  If that move fails once the card has an `ES-DE` folder, Thimsy uses the
+  folder as it is. If you cancel it, nothing changes and it is not tried
+  again; Move ES-DE to microSD in the menu still does it.
+  A device set up with an older build, with emulator files kept on the card,
+  uses the card's `ES-DE` folder as it is when Nano kept its data there
+  (`ES-DE/nano/systems.json`); nothing is moved. Without a card, setup skips
+  these steps and the BIOS step.
+- **A damaged file on the card is set aside, never written over.** A file the
+  ES-DE move reads but cannot use (a gamelist, a file in `ES-DE/nano`) is
+  renamed `<name>.damaged-<date>` beside itself, and the move goes on. A file
+  it cannot read at all is kept as it is, and the move stops. A scrape index
+  that is damaged is set aside the same way when Nano loads it, and a new one
+  is started; it fills again as games are scraped.
 - **BIOS dialog** (the last setup step with a card in, and **Install Your Own
   BIOS Files** in Game Settings at any time): Thimsy includes no BIOS files,
   and the dialog says so first; it copies files you have dumped from your own

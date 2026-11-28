@@ -2466,7 +2466,7 @@ index 2ff1dad7970..89bb33a9256 100644
                      } else { close(fd); unlink(tmp.c_str()); }
                  }
 diff --git a/frameworks/base/cmds/gammaos-nano/Android.bp b/frameworks/base/cmds/gammaos-nano/Android.bp
-index 0f747c9a45c..2085e521527 100644
+index 0f747c9a45c..d068c973d56 100644
 --- a/frameworks/base/cmds/gammaos-nano/Android.bp
 +++ b/frameworks/base/cmds/gammaos-nano/Android.bp
 @@ -69,23 +69,31 @@ cc_binary {
@@ -2502,7 +2502,7 @@ index 0f747c9a45c..2085e521527 100644
          "NanoMenuSetupWizard.cpp",
          "NanoMenuStrings.cpp",
          "NanoBtStable.cpp",
-@@ -111,13 +119,41 @@ cc_binary {
+@@ -111,13 +119,42 @@ cc_binary {
          "NanoAacDec.cpp",
          "NanoCea608.cpp",
          "NanoScraper.cpp",
@@ -2510,6 +2510,7 @@ index 0f747c9a45c..2085e521527 100644
          "NanoMenuScraper.cpp",
 +        "NanoEsdeStore.cpp",
 +        "NanoSdMove.cpp",
++        "NanoSdAdopt.cpp",       // a card's ES-DE folder used whatever the moves do (host-tested)
 +        "NanoAppFiles.cpp",      // emulator settings parsers + microSD move source allowlist
 +        "NanoHakuxSetup.cpp",    // hakuX's games folder, set up for it (host-tested)
 +        "NanoScummvmList.cpp",   // ScummVM's games, as its own game list has them (host-tested)
@@ -2544,7 +2545,7 @@ index 0f747c9a45c..2085e521527 100644
          "LibretroRunner.cpp",
          "FakeJNI.cpp",
          "DrasticRunner.cpp",
-@@ -133,6 +169,7 @@ cc_binary {
+@@ -133,6 +170,7 @@ cc_binary {
          "liba52_nano",   // AC-3 decoder (no AC-3 codec on the device)
          "libtinyxml2",   // XML DOM parser for the ES-DE theme engine (NanoEsdeTheme)
          "libnanosvg_nano",   // SVG rasterizer for ES-DE theme logos (NanoThemeEngine)
@@ -2552,7 +2553,7 @@ index 0f747c9a45c..2085e521527 100644
          // Share storage + credential encoding, shared with the gammaos-sharefs daemon so a share
          // added in the menu is written exactly as the daemon expects to read it.
          "libgammaos_sharecfg",
-@@ -143,14 +180,13 @@ cc_binary {
+@@ -143,14 +181,13 @@ cc_binary {
          "jni_headers",
          "native_headers",   // <android/imagedecoder.h> + <android/bitmap.h> (photo viewer decode)
          "libgammargb_process_headers",   // shared GammaRGB colour pipeline (parity with SF sampler)
@@ -2568,7 +2569,7 @@ index 0f747c9a45c..2085e521527 100644
          "libbinder_ndk",
          "libcutils",
          "liblog",
-@@ -172,21 +208,28 @@ cc_binary {
+@@ -172,21 +209,28 @@ cc_binary {
          "libandroid",   // APerformanceHint (ADPF render-thread hint session)
          "libaaudio",    // GammaEQ audio preview + music player output (AAudio)
          "libmediandk",  // music player decode: AMediaExtractor + AMediaCodec -> PCM
@@ -2601,7 +2602,7 @@ index 0f747c9a45c..2085e521527 100644
          "nano_xmb_icons",
          "nano_xmb_normalmaps",
          "nano_xmb_glass",
-@@ -204,13 +247,64 @@ cc_binary {
+@@ -204,13 +248,64 @@ cc_binary {
          "nano_xmb_photoviewer",
          "nano_xmb_backgrounds",
          "nano_xmb_systemstatus",
@@ -2667,7 +2668,7 @@ index 0f747c9a45c..2085e521527 100644
  // Vendored liba52 (a52dec 0.7.4, GPL-2) - AC-3 decoder. The device has no hardware
  // or software AC-3 codec, so NanoAc3 uses this to decode AC-3 audio in .ts / MKV / VOB.
  // Pure-C generic path (no SIMD / djbfft / memalign); -w because the 2002-era source
-@@ -249,6 +343,7 @@ cc_library_static {
+@@ -249,6 +344,7 @@ cc_library_static {
  // source is not clean under Soong's warning set (same treatment as liba52_nano).
  cc_library_static {
      name: "libnanosvg_nano",
@@ -2675,7 +2676,7 @@ index 0f747c9a45c..2085e521527 100644
      srcs: ["nanosvg/nanosvg_impl.c"],
      local_include_dirs: ["nanosvg"],
      export_include_dirs: ["nanosvg"],
-@@ -323,14 +418,40 @@ sh_binary {
+@@ -323,14 +419,40 @@ sh_binary {
      src: "nano-pmdown.sh",
  }
  
@@ -2717,7 +2718,7 @@ index 0f747c9a45c..2085e521527 100644
  // /system/etc/nano_xmb/<sub_dir>/; the renderer also checks
  // /data/system/nano_xmb/ first so assets can be pushed during development
  // without rebuilding the system image.
-@@ -340,18 +461,6 @@ prebuilt_etc {
+@@ -340,18 +462,6 @@ prebuilt_etc {
      sub_dir: "nano_xmb/fonts",
  }
  
@@ -2736,7 +2737,7 @@ index 0f747c9a45c..2085e521527 100644
  // ES-DE built-in asset SVGs the theme engine falls back to when a theme does not
  // ship its own: the helpsystem button glyphs (the legend icons at the bottom of
  // every view), the per-controller badge icons, and the metadata badge icons.
-@@ -388,12 +497,6 @@ prebuilt_etc {
+@@ -388,12 +498,6 @@ prebuilt_etc {
      sub_dir: "nano_xmb/gradients",
  }
  
@@ -2749,7 +2750,7 @@ index 0f747c9a45c..2085e521527 100644
  prebuilt_etc {
      name: "nano_xmb_icons",
      srcs: ["ps3xmb/icons/*.png"],
-@@ -423,7 +526,27 @@ prebuilt_etc {
+@@ -423,7 +527,27 @@ prebuilt_etc {
  // /data/system/nano_xmb/audio/ first (dev override), else this install path.
  prebuilt_etc {
      name: "nano_xmb_audio",
@@ -2778,7 +2779,7 @@ index 0f747c9a45c..2085e521527 100644
      sub_dir: "nano_xmb/audio",
  }
  
-@@ -510,6 +633,13 @@ prebuilt_etc {
+@@ -510,6 +634,13 @@ prebuilt_etc {
          "ps3xmb/i18n/ar.json",
          "ps3xmb/i18n/tr.json",
          "ps3xmb/i18n/pl.json",
@@ -2792,7 +2793,7 @@ index 0f747c9a45c..2085e521527 100644
      ],
      sub_dir: "gammaos-nano/i18n",
  }
-@@ -543,7 +673,12 @@ prebuilt_etc {
+@@ -543,7 +674,12 @@ prebuilt_etc {
  // first, this is the bundled fallback).
  prebuilt_etc {
      name: "nano_xmb_nds",
@@ -2806,7 +2807,7 @@ index 0f747c9a45c..2085e521527 100644
      sub_dir: "nano_xmb/nds",
  }
  
-@@ -558,6 +693,32 @@ prebuilt_etc {
+@@ -558,6 +694,32 @@ prebuilt_etc {
      sub_dir: "nano_xmb/daijishou",
  }
  
@@ -2839,7 +2840,7 @@ index 0f747c9a45c..2085e521527 100644
  // Source files shared with the drastic-nano binary. drastic-nano
  // reuses the DRM rendering stack, DrasticRunner lifecycle, and
  // FakeJNI shim from gammaos-nano; wrapping them in a filegroup lets
-@@ -573,5 +734,380 @@ filegroup {
+@@ -573,5 +735,381 @@ filegroup {
          "FakeJNI.cpp",
          "NanoJson.cpp",
          "NanoI18n.cpp",
@@ -2911,6 +2912,7 @@ index 0f747c9a45c..2085e521527 100644
 +        "NanoMonitorMode.cpp",
 +        "NanoEmuSync.cpp",
 +        "NanoTextWrap.cpp",
++        "NanoSdAdopt.cpp",
 +        ":drastic_nano_layout_srcs",
 +    ],
 +    include_dirs: ["frameworks/base/cmds/drastic-nano"],   // DsScreenLayout.h
@@ -7267,10 +7269,10 @@ index 00000000000..5a4d8248e8c
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosUi.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosUi.cpp
 new file mode 100644
-index 00000000000..9116e02aadf
+index 00000000000..149180af2c6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosUi.cpp
-@@ -0,0 +1,1250 @@
+@@ -0,0 +1,1255 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -8419,8 +8421,13 @@ index 00000000000..9116e02aadf
 +    case 0:
 +        mSdMoveAuto = true;
 +        mSetupMovePhase = (mSetupSdEsde && esdeMoveAuto()) ? 1 : 2;
++        if (mSetupMovePhase == 2) esdeSetupAfterMove();   // the card's ES-DE folder even if it did not move
 +        break;
-+    case 1: if (idle) mSetupMovePhase = 2; break;
++    case 1:
++        if (!idle) break;
++        esdeSetupAfterMove();
++        mSetupMovePhase = 2;
++        break;
 +    case 2:   // the card's emulator settings first (a reinstall gets its own back), then the move
 +        if (!idle) break;
 +        if (!mSetupSdEmu) { property_set("persist.gammaos.nano.emu_sd", "0"); mSetupMovePhase = 4; break; }
@@ -26426,7 +26433,7 @@ index dcd7bbaf475..cc801bdf09a 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..f271f6f21f0 100644
+index 88e7cae6699..4d32aff6072 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -38,6 +38,8 @@
@@ -28070,7 +28077,7 @@ index 88e7cae6699..f271f6f21f0 100644
      std::vector<std::string> mMusicFolders;
      std::vector<MusicTrack>  mMusicTracks;
      std::vector<MusicPlaylist> mMusicPlaylists;
-@@ -3303,6 +4071,15 @@ private:
+@@ -3303,13 +4071,23 @@ private:
          // altemulator string enables the altemulator badge when non-empty.
          bool favorite = false, completed = false, kidgame = false, broken = false;
          std::string controller, altemulator;
@@ -28086,10 +28093,11 @@ index 88e7cae6699..f271f6f21f0 100644
      };
      std::unordered_map<std::string, ScrapeEntry> mScrapeIndex;
      bool mScrapeIndexLoaded = false;
-@@ -3310,6 +4087,7 @@ private:
+     std::string mScrapeReloadToken;        // last sys.gammaos.nano.scrape_reload token handled
      void scraperEnsureLoaded();            // lazy-load index.json
      void scraperPollReload();              // per-frame: live-reload index/names on an external token bump
-     void loadScrapeIndex();
+-    void loadScrapeIndex();
++    void loadScrapeIndex(bool again = false);   // again: once more, the other process set it aside
 +    std::string scrapeIndexText(const std::unordered_map<std::string, ScrapeEntry>& index);
      void saveScrapeIndex();
      const ScrapeEntry* scrapeEntryFor(const std::string& romPath);
@@ -28806,7 +28814,7 @@ index 88e7cae6699..f271f6f21f0 100644
      GLuint mPs3TzHeaderTex = 0;   // cached xmb_icon_022 colour texture (header glyph)
      // System Language picker (Settings -> System Settings -> System Language).
      bool mPs3LangActive = false;  // gates the XMB fullscreen language picker
-@@ -5425,6 +6499,127 @@ private:
+@@ -5425,6 +6499,136 @@ private:
      std::thread mSetupLogThread;
      std::mutex mSetupLogMutex;
      bool mSetupLogExitRequested;
@@ -28892,6 +28900,15 @@ index 88e7cae6699..f271f6f21f0 100644
 +    std::string mSdMoveAutoNote;            // what the moves said, for the setup page
 +    void sdMoveNotice(const std::string& msg);   // a banner, or (setup) a line for its page
 +    bool esdeMoveAuto();                    // true when a move job started
++    // Keep ES-DE on the microSD card whatever happens to the moves (NanoSdMove.cpp, NanoSdAdopt.h).
++    void esdeUseCard(const std::string& esdeDir);   // the card's ES-DE folder as the store, as it is
++    void esdeSdWant(const std::string& card);       // setup's choice: that card ("" none)
++    void esdeSetupAfterMove();                      // setup: the card's folder when its move failed
++    bool esdeSdTick();                              // the home: the choice done once it can be
++    void esdeHomeMoveEnd(bool cancelled);           // the home: its move did not go through
++    bool mEsdeSdRetry = false;      // the ES-DE move esdeSdTick started
++    int mEsdeSdLockFd = -1;         // held while esdeSdTick adopts (one Nano process does)
++    int64_t mEsdeSdCheckMs = 0;
 +    bool emuMoveAuto();
 +    // Emulator files kept on the card (NanoSdMove.cpp, NanoEmuSync.cpp).
 +    bool emuSdMode();
@@ -53461,10 +53478,10 @@ index b0e278f3bc0..13296f415ef 100644
      // Perf probe (throttled ~1/s): while the SetupWizard runs, report render() CPU cost so we can
      // see nano's per-frame contribution during setup.sh provisioning and confirm the dual-screen
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
-index bc837715d76..494fcd33d15 100644
+index bc837715d76..3b7f289e111 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
-@@ -18,20 +18,26 @@
+@@ -18,20 +18,27 @@
  // credential/engine resolution, and the progress modal. The network + image
  // fetching lives in NanoScraper.cpp; this file owns the NanoMenu state.
  
@@ -53475,6 +53492,7 @@ index bc837715d76..494fcd33d15 100644
  #include "NanoScraper.h"
 -#include "NanoScraperDevCreds.h"   // compiled-in (obfuscated) ScreenScraper dev creds
  #include "NanoJson.h"
++#include "NanoSdAdopt.h"   // a damaged index set aside
  #include "NanoI18n.h"    // trDyn() runtime translation of hardcoded UI strings
  #include "stb_image.h"   // stbi_load (impl in NanoMenuPS3Icons.cpp); AImageDecoder fails on the scrape art
  
@@ -53492,7 +53510,7 @@ index bc837715d76..494fcd33d15 100644
  #include <time.h>
  #include <string.h>
  #include <thread>
-@@ -42,9 +48,32 @@
+@@ -42,9 +49,32 @@
  
  namespace android {
  
@@ -53526,9 +53544,12 @@ index bc837715d76..494fcd33d15 100644
  
  // ---------------------------------------------------------------------------
  // Cache folder: default internal, or the user's Boxart Folder (persist.gammaos.scraper.dir).
-@@ -82,7 +111,15 @@ void NanoMenu::scraperEnsureLoaded() {
+@@ -80,9 +110,17 @@ void NanoMenu::scraperEnsureLoaded() {
+     loadScrapeIndex();
+ }
  
- void NanoMenu::loadScrapeIndex() {
+-void NanoMenu::loadScrapeIndex() {
++void NanoMenu::loadScrapeIndex(bool again) {
      mScrapeIndex.clear();
 +    // Whether an Android game's icon shows depends on its cover here: resolve those again.
 +    for (auto it = mEsdeMediaPath.begin(); it != mEsdeMediaPath.end();) {
@@ -53542,29 +53563,73 @@ index bc837715d76..494fcd33d15 100644
      if (!scraperDirAvailable()) {
          // The folder is not mounted: nothing to show, and nothing may be written (a save would
          // create a bare index next to nothing, then be shadowed once the card comes back).
-@@ -91,7 +128,7 @@ void NanoMenu::loadScrapeIndex() {
+@@ -90,36 +128,84 @@ void NanoMenu::loadScrapeIndex() {
+         ALOGI("scraper: boxart folder %s not available yet; waiting for the volume", mScrapeCacheDir.c_str());
          return;
      }
-     int fd = open(scrapeIndexPath().c_str(), O_RDONLY);
+-    int fd = open(scrapeIndexPath().c_str(), O_RDONLY);
 -    if (fd < 0) return;                          // absent: clean start, safe to save
++    const std::string indexPath = scrapeIndexPath();
++    int fd = open(indexPath.c_str(), O_RDONLY | O_CLOEXEC);
++    if (fd < 0 && errno != ENOENT) {
++        // There but not opened (the card failing, no access): kept, and nothing saved over it.
++        const int err = errno;
++        mScrapeIndexLoadErr = true;
++        ALOGW("scraper: index.json cannot be opened (%s); refusing to overwrite (no data loss)", strerror(err));
++        return;
++    }
 +    if (fd < 0) { scraperJournalAtEnd(); return; }   // absent: clean start, safe to save
      std::string content;
-     struct stat st;
+-    struct stat st;
++    struct stat st = {};
++    bool whole = true;
      if (fstat(fd, &st) == 0 && st.st_size > 0) {
-@@ -99,9 +136,7 @@ void NanoMenu::loadScrapeIndex() {
+         // 128MB ceiling. The read allocates the ACTUAL file size (lazy), not 128MB, so this reserves
          // no extra memory; it only lets a genuinely huge scraped library (thousands of games with
          // synopses) load instead of being discarded.
          if (st.st_size < 128 * 1024 * 1024) {
 -            content.resize(st.st_size);
 -            ssize_t rd = read(fd, &content[0], st.st_size);
 -            if (rd > 0) content.resize(rd); else { content.clear(); mScrapeIndexLoadErr = true; }
-+            if (scrapeReadAll(fd, &content, st.st_size) == 0) mScrapeIndexLoadErr = true;
++            whole = scrapeReadAll(fd, &content, st.st_size) == (size_t)st.st_size;
++            if (!whole)   // read short (the card through FUSE): once more from the start
++                whole = lseek(fd, 0, SEEK_SET) == 0 && scrapeReadAll(fd, &content, st.st_size) == (size_t)st.st_size;
          } else {
              mScrapeIndexLoadErr = true;          // present but over the ceiling: never let a save clobber it
          }
-@@ -115,11 +150,29 @@ void NanoMenu::loadScrapeIndex() {
+     }
+     close(fd);
+     if (mScrapeIndexLoadErr) {
+-        ALOGW("scraper: index.json present but unreadable; refusing to overwrite (no data loss)");
++        ALOGW("scraper: index.json present but too big; refusing to overwrite (no data loss)");
+         return;
+     }
+-    if (content.empty()) return;
++    if (whole && content.empty()) return;
      njson::Value root;
-     if (!njson::parse(content, &root) || !root.isObject()) {
+-    if (!njson::parse(content, &root) || !root.isObject()) {
++    const bool parsed = whole && njson::parse(content, &root) && root.isObject();
++    if (!parsed) {
++        // Damaged (a write the card lost, a bad block): set aside beside it, never written over, and
++        // a new index started that fills again as games are scraped. Only unread (the card going
++        // out): kept, and nothing saved over it.
++        std::string aside;
++        if (sdadopt::indexVerdict(whole, parsed, scraperDirAvailable()) == sdadopt::Index::Damaged) {
++            if (sdadopt::setAsideIfSame(indexPath, st, time(nullptr), &aside)) {
++                ALOGW("scraper: index.json cannot be read (%zu of %lld bytes); set aside as %s, a new one started",
++                      content.size(), (long long)st.st_size, aside.c_str());
++                scraperJournalAtEnd();
++                saveScrapeIndex();
++                return;
++            }
++            // Not the file read any more: the other Nano process set it aside first. Its new one is read.
++            struct stat now;
++            if (!again && (lstat(indexPath.c_str(), &now) != 0 || !sdadopt::sameFile(now, st))) {
++                ALOGI("scraper: index.json was set aside meanwhile; read again");
++                loadScrapeIndex(true);
++                return;
++            }
++        }
          mScrapeIndexLoadErr = true;              // corrupt/partial: keep the file, do not clobber
 -        ALOGW("scraper: index.json parse failed; refusing to overwrite (no data loss)");
 +        ALOGW("scraper: index.json parse failed (%zu of %lld bytes read); refusing to overwrite (no data loss)",
@@ -53593,7 +53658,7 @@ index bc837715d76..494fcd33d15 100644
      for (const auto& it : items->arr) {
          if (!it.isObject()) continue;
          std::string rom = it.getString("rom");
-@@ -127,6 +180,8 @@ void NanoMenu::loadScrapeIndex() {
+@@ -127,6 +213,8 @@ void NanoMenu::loadScrapeIndex() {
          ScrapeEntry e;
          e.box     = it.getString("box");
          e.fan     = it.getString("fan");
@@ -53602,7 +53667,7 @@ index bc837715d76..494fcd33d15 100644
          e.title   = it.getString("title");
          e.scraper = it.getString("scraper");
          e.when    = (long long)it.getInt("when", 0);
-@@ -137,6 +192,9 @@ void NanoMenu::loadScrapeIndex() {
+@@ -137,6 +225,9 @@ void NanoMenu::loadScrapeIndex() {
          e.releaseDate = it.getString("date");
          e.developer   = it.getString("dev");
          e.publisher   = it.getString("pub");
@@ -53612,7 +53677,7 @@ index bc837715d76..494fcd33d15 100644
          mScrapeIndex[rom] = std::move(e);
      }
      ALOGD("scraper: loaded %zu manifest entries", mScrapeIndex.size());
-@@ -150,10 +208,22 @@ void NanoMenu::saveScrapeIndex() {
+@@ -150,10 +241,22 @@ void NanoMenu::saveScrapeIndex() {
          ALOGW("scraper: NOT saving index.json - prior load failed (avoiding data loss)");
          return;
      }
@@ -53636,7 +53701,7 @@ index bc837715d76..494fcd33d15 100644
          njson::Value o = njson::Value::makeObject();
          o.set("rom")     = njson::Value::makeString(kv.first);
          if (!kv.second.box.empty())     o.set("box")     = njson::Value::makeString(kv.second.box);
-@@ -168,18 +238,21 @@ void NanoMenu::saveScrapeIndex() {
+@@ -168,18 +271,21 @@ void NanoMenu::saveScrapeIndex() {
          if (!kv.second.developer.empty())   o.set("dev")     = njson::Value::makeString(kv.second.developer);
          if (!kv.second.publisher.empty())   o.set("pub")     = njson::Value::makeString(kv.second.publisher);
          o.set("when")    = njson::Value::makeNumber((double)kv.second.when);
@@ -53667,7 +53732,7 @@ index bc837715d76..494fcd33d15 100644
  }
  
  static bool endsWithNoCase(const std::string& s, const char* suf) {
-@@ -302,17 +375,26 @@ const NanoMenu::ScrapeEntry* NanoMenu::scrapeIndexLookup(const std::string& romP
+@@ -302,17 +408,26 @@ const NanoMenu::ScrapeEntry* NanoMenu::scrapeIndexLookup(const std::string& romP
  // ---------------------------------------------------------------------------
  void NanoMenu::loadRomNameOverrides() {
      mRomNameOverride.clear();
@@ -53698,7 +53763,7 @@ index bc837715d76..494fcd33d15 100644
          } else {
              tooBig = true;                       // present but over the ceiling: never let a save clobber it
          }
-@@ -337,6 +419,11 @@ void NanoMenu::loadRomNameOverrides() {
+@@ -337,6 +452,11 @@ void NanoMenu::loadRomNameOverrides() {
          std::string rom = it.getString("rom");
          std::string name = it.getString("name");
          if (rom.empty() || name.empty()) continue;
@@ -53710,7 +53775,7 @@ index bc837715d76..494fcd33d15 100644
          mRomNameOverride[rom] = std::move(name);
      }
      ALOGD("scraper: loaded %zu name overrides", mRomNameOverride.size());
-@@ -368,13 +455,17 @@ void NanoMenu::saveRomNameOverrides() {
+@@ -368,13 +488,17 @@ void NanoMenu::saveRomNameOverrides() {
      }
      root.set("items") = std::move(items);
      std::string text = njson::serialize(root, true);
@@ -53730,7 +53795,7 @@ index bc837715d76..494fcd33d15 100644
  }
  
  const std::string* NanoMenu::romNameOverrideFor(const std::string& romPath) {
-@@ -453,7 +544,14 @@ void NanoMenu::boxartApplyPick(const std::string& srcFile) {
+@@ -453,7 +577,14 @@ void NanoMenu::boxartApplyPick(const std::string& srcFile) {
      // content-sniffs, so a .png holding jpg bytes is fine). Copy src -> dest.tmp with a
      // plain read/write loop (no stb_image_write; feCopyFile is file-static/O_EXCL), then
      // fsync + atomic rename over any existing cover.
@@ -53746,7 +53811,7 @@ index bc837715d76..494fcd33d15 100644
      const std::string tmp  = dest + ".tmp";
      int in = open(srcFile.c_str(), O_RDONLY);
      if (in < 0) { ALOGW("boxart: cannot open source %s", srcFile.c_str());
-@@ -487,20 +585,37 @@ void NanoMenu::boxartApplyPick(const std::string& srcFile) {
+@@ -487,20 +618,37 @@ void NanoMenu::boxartApplyPick(const std::string& srcFile) {
  
      // Merge the manifest: set/overwrite only the cover fields, leaving any scraped
      // fanart + metadata untouched. A box-only entry is valid (saveScrapeIndex serializes
@@ -53790,7 +53855,7 @@ index bc837715d76..494fcd33d15 100644
      mDisplayDirty = true;
      mBoxartPickRom.clear();
      mBoxartPickName.clear();
-@@ -512,10 +627,21 @@ void NanoMenu::boxartApplyPick(const std::string& srcFile) {
+@@ -512,10 +660,21 @@ void NanoMenu::boxartApplyPick(const std::string& srcFile) {
  void NanoMenu::resetBoxart(const std::string& romPath) {
      if (romPath.empty()) return;
      scraperEnsureLoaded();
@@ -53814,7 +53879,7 @@ index bc837715d76..494fcd33d15 100644
          e.box.clear();
          // Nothing else worth keeping (no fanart, no metadata) -> drop the entry entirely.
          if (e.fan.empty() && e.synopsis.empty() && e.genre.empty() && e.players.empty()
-@@ -524,11 +650,7 @@ void NanoMenu::resetBoxart(const std::string& romPath) {
+@@ -524,11 +683,7 @@ void NanoMenu::resetBoxart(const std::string& romPath) {
              mScrapeIndex.erase(mi);
          saveScrapeIndex();
      }
@@ -53827,7 +53892,7 @@ index bc837715d76..494fcd33d15 100644
      mDisplayDirty = true;
  }
  
-@@ -643,6 +765,7 @@ void NanoMenu::saArtThreadFunc() {
+@@ -643,6 +798,7 @@ void NanoMenu::saArtThreadFunc() {
          std::lock_guard<std::mutex> lk(mSaDecMutex);
          mSaDecInFlight.erase(saTagKey(req.target, req.path));
          if (ok && req.gen == mSaDecGen.load()) mSaDecDone.push_back(std::move(res));
@@ -53835,7 +53900,7 @@ index bc837715d76..494fcd33d15 100644
      }
  }
  
-@@ -667,6 +790,8 @@ void NanoMenu::saDrainArt() {
+@@ -667,6 +823,8 @@ void NanoMenu::saDrainArt() {
      uint64_t gen = mSaDecGen.load();
      for (auto& r : done) {
          if (r.gen != gen) continue;
@@ -53844,7 +53909,7 @@ index bc837715d76..494fcd33d15 100644
          // Fan art (the full-frame hover / dialog background) uses NEAREST so the
          // upscale to fill the frame stays crisp instead of a soft bilinear blur; the
          // small boxart column covers keep LINEAR (NEAREST would alias thumbnails).
-@@ -680,7 +805,7 @@ void NanoMenu::saDrainArt() {
+@@ -680,7 +838,7 @@ void NanoMenu::saDrainArt() {
              case SA_CART_BOX: {
                  BoxTex& bt = mRomBoxartCache[r.key];
                  if (bt.tex) glDeleteTextures(1, &bt.tex);
@@ -53853,7 +53918,7 @@ index bc837715d76..494fcd33d15 100644
                  bt.pixel = (r.target == SA_CART_BOX && r.w == kCartLabelPx && r.h == kCartLabelPx);
                  break;
              }
-@@ -721,18 +846,64 @@ void NanoMenu::saDrainArt() {
+@@ -721,18 +879,64 @@ void NanoMenu::saDrainArt() {
  // scraperFreeBoxart().
  GLuint NanoMenu::romBoxartTex(const std::string& romPath, float* outAR) {
      auto it = mRomBoxartCache.find(romPath);
@@ -53922,7 +53987,7 @@ index bc837715d76..494fcd33d15 100644
      if (outAR) *outAR = 1.0f;
      return 0;
  }
-@@ -756,12 +927,18 @@ void NanoMenu::scraperPollReload() {
+@@ -756,12 +960,18 @@ void NanoMenu::scraperPollReload() {
      if (property_get("sys.gammaos.nano.scrape_reload", tok, "") <= 0 || !tok[0]) return;
      if (mScrapeReloadToken == tok) return;         // already handled this token
      mScrapeReloadToken = tok;
@@ -53941,7 +54006,7 @@ index bc837715d76..494fcd33d15 100644
  
      // Drop all live scraper textures so covers/fanart re-decode from the new files.
      scraperFreeBoxart();
-@@ -773,18 +950,19 @@ void NanoMenu::scraperPollReload() {
+@@ -773,18 +983,19 @@ void NanoMenu::scraperPollReload() {
      applyRomNameOverridesToRecents();
      mPs3CatsStale = true;
      mDisplayDirty = true;
@@ -53965,7 +54030,7 @@ index bc837715d76..494fcd33d15 100644
                    (mPs3CatIdx >= 0 && mPs3CatIdx < (int)mPs3Cats.size()
                     && mPs3Cats[mPs3CatIdx].name == "Game");
      if (!inGame && (!mRomBoxartCache.empty() || mFanartTex || mNdsFanTex || mSaDecStarted.load()))
-@@ -889,6 +1067,10 @@ static bool scraperMoveFile(const std::string& src, const std::string& dst) {
+@@ -889,6 +1100,10 @@ static bool scraperMoveFile(const std::string& src, const std::string& dst) {
  void NanoMenu::boxartFolderSelect(const std::string& path) {
      if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDERBROWSE) mPs3Stack.pop_back();
      mDisplayDirty = true;
@@ -53976,7 +54041,7 @@ index bc837715d76..494fcd33d15 100644
      scraperEnsureLoaded();
      std::string dst = (path.empty() || path == "@default") ? std::string(kScrapeDefaultDir) : path;
      while (dst.size() > 1 && dst.back() == '/') dst.pop_back();
-@@ -927,7 +1109,7 @@ void NanoMenu::boxartFolderSelect(const std::string& path) {
+@@ -927,7 +1142,7 @@ void NanoMenu::boxartFolderSelect(const std::string& path) {
      for (const auto& e : entries) files += (int)!e.second.box.empty() + (int)!e.second.fan.empty();
      mScrapeMoveSrc = mScrapeCacheDir;
      mScrapeMoveDst = dst;
@@ -53985,7 +54050,7 @@ index bc837715d76..494fcd33d15 100644
      mScrapeProgActive = true;
      mScrapeDoneFlag = false;
      mScrapeCancel = false;
-@@ -943,6 +1125,43 @@ void NanoMenu::boxartFolderSelect(const std::string& path) {
+@@ -943,6 +1158,43 @@ void NanoMenu::boxartFolderSelect(const std::string& path) {
  void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEntry>> entries,
                                      std::string src, std::string dst) {
      const std::string prefix = src + "/";
@@ -54029,7 +54094,7 @@ index bc837715d76..494fcd33d15 100644
      auto moveOne = [&](std::string& p) {
          if (p.empty() || p.compare(0, prefix.size(), prefix) != 0) return;
          const std::string np = dst + p.substr(src.size());
-@@ -951,7 +1170,7 @@ void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEnt
+@@ -951,7 +1203,7 @@ void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEnt
          if (stat(p.c_str(), &st) != 0) ok = (stat(np.c_str(), &st) == 0);   // already there (retry)
          else ok = scraperMoveFile(p, np);
          std::lock_guard<std::mutex> lk(mScrapeMutex);
@@ -54038,7 +54103,7 @@ index bc837715d76..494fcd33d15 100644
          if (ok) { mScrapeHits++; p = np; }
          else { mScrapeFail++; if (mScrapeError.empty()) mScrapeError = trDyn("Some files could not be moved."); }
      };
-@@ -968,7 +1187,7 @@ void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEnt
+@@ -968,7 +1220,7 @@ void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEnt
      }
      std::lock_guard<std::mutex> lk(mScrapeMutex);
      mScrapeRunning = false;
@@ -54047,7 +54112,7 @@ index bc837715d76..494fcd33d15 100644
  }
  
  // Game Systems editor > Clear Boxart: delete the covers, fanart and manifest entries of every
-@@ -976,7 +1195,7 @@ void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEnt
+@@ -976,7 +1228,7 @@ void NanoMenu::scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEnt
  // live textures so the generic icons come back at once. Title overrides are not touched.
  void NanoMenu::gsClearSystemArt(int sysIdx) {
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
@@ -54056,7 +54121,7 @@ index bc837715d76..494fcd33d15 100644
      if (!scraperDirAvailable() || mScrapeIndexLoadErr) {
          photoShowBanner(trDyn("Boxart folder is not available"));
          return;
-@@ -987,8 +1206,9 @@ void NanoMenu::gsClearSystemArt(int sysIdx) {
+@@ -987,8 +1239,9 @@ void NanoMenu::gsClearSystemArt(int sysIdx) {
      auto dropEntry = [&](const std::string& key) {
          auto it = mScrapeIndex.find(key);
          if (it == mScrapeIndex.end()) return;
@@ -54068,7 +54133,7 @@ index bc837715d76..494fcd33d15 100644
          mScrapeIndex.erase(it);
          cleared++;
      };
-@@ -1024,35 +1244,8 @@ void NanoMenu::gsClearSystemArt(int sysIdx) {
+@@ -1024,35 +1277,8 @@ void NanoMenu::gsClearSystemArt(int sysIdx) {
  // Per-system credential / engine resolution (global Settings + per-system
  // override). Empty per-system fields inherit the global value.
  // ---------------------------------------------------------------------------
@@ -54105,7 +54170,7 @@ index bc837715d76..494fcd33d15 100644
      if (sysIdx >= 0 && sysIdx < (int)mXmbSystems.size()) {
          const XmbSystem& s = mXmbSystems[sysIdx];
          if (!s.scrapeUser.empty()) c.ssUser = s.scrapeUser;   // account override
-@@ -1062,6 +1255,17 @@ nanoscraper::Credentials NanoMenu::scraperCredsFor(int sysIdx) {
+@@ -1062,6 +1288,17 @@ nanoscraper::Credentials NanoMenu::scraperCredsFor(int sysIdx) {
      return c;
  }
  
@@ -54123,7 +54188,7 @@ index bc837715d76..494fcd33d15 100644
  nanoscraper::Engine NanoMenu::scraperEngineFor(int sysIdx, const nanoscraper::Credentials& cred) {
      (void)cred;
      std::string eng;
-@@ -1084,16 +1288,19 @@ nanoscraper::Engine NanoMenu::scraperEngineFor(int sysIdx, const nanoscraper::Cr
+@@ -1084,16 +1321,19 @@ nanoscraper::Engine NanoMenu::scraperEngineFor(int sysIdx, const nanoscraper::Cr
  // launches the worker.
  // ---------------------------------------------------------------------------
  void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
@@ -54144,7 +54209,7 @@ index bc837715d76..494fcd33d15 100644
      for (int sysIdx : sysIdxs) {
          if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) continue;
          const XmbSystem& s = mXmbSystems[sysIdx];
-@@ -1105,41 +1312,43 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
+@@ -1105,41 +1345,43 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
          bool haveCreds = (eng == nanoscraper::ENGINE_SCREENSCRAPER)
                               ? (!cred.ssDevId.empty() && !cred.ssDevPw.empty())
                               : !cred.tgdbKey.empty();
@@ -54203,7 +54268,7 @@ index bc837715d76..494fcd33d15 100644
  
      if (!scraperDirAvailable() || mScrapeIndexLoadErr) {
          // The boxart folder (SD card) is not mounted, or its index could not be read: downloading
-@@ -1147,22 +1356,49 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
+@@ -1147,22 +1389,49 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
          mScrapeError = scraperDirAvailable() ? trDyn("The boxart index could not be read.")
                                               : trDyn("Boxart folder is not available. Insert the SD card or pick another folder.");
          mScrapeTotal = 0;
@@ -54261,7 +54326,7 @@ index bc837715d76..494fcd33d15 100644
  }
  
  void NanoMenu::scrapeAllSystems() {
-@@ -1184,7 +1420,7 @@ void NanoMenu::scrapeOneSystem(int sysIdx) {
+@@ -1184,7 +1453,7 @@ void NanoMenu::scrapeOneSystem(int sysIdx) {
  // existing worker + progress modal.
  // ---------------------------------------------------------------------------
  void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOverride) {
@@ -54270,7 +54335,7 @@ index bc837715d76..494fcd33d15 100644
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
      scraperEnsureLoaded();
      mkdir(mScrapeCacheDir.c_str(), 0700);
-@@ -1197,6 +1433,7 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1197,6 +1466,7 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
  
      std::vector<ScrapeJob> jobs;
      bool anyConfigured = false;
@@ -54278,7 +54343,7 @@ index bc837715d76..494fcd33d15 100644
      if (s.enabled) {
          nanoscraper::Credentials cred = scraperCredsFor(sysIdx);
          nanoscraper::Engine eng = scraperEngineFor(sysIdx, cred);
-@@ -1204,6 +1441,8 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1204,6 +1474,8 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
              bool haveCreds = (eng == nanoscraper::ENGINE_SCREENSCRAPER)
                                   ? (!cred.ssDevId.empty() && !cred.ssDevPw.empty())
                                   : !cred.tgdbKey.empty();
@@ -54287,7 +54352,7 @@ index bc837715d76..494fcd33d15 100644
              if (haveCreds) {
                  anyConfigured = true;
                  nanoscraper::PlatformIds plat =
-@@ -1211,6 +1450,10 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1211,6 +1483,10 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
                  const std::string& rom = s.roms[romIdx];
                  ScrapeJob j;
                  j.romPath = rom;
@@ -54298,7 +54363,7 @@ index bc837715d76..494fcd33d15 100644
                  j.displayName = (romIdx < (int)s.displayNames.size()) ? s.displayNames[romIdx] : rom;
                  j.sysName = s.name;
                  // A one-off custom search name (user typed it for this scrape only) wins over the
-@@ -1218,86 +1461,34 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1218,86 +1494,34 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
                  if (!queryOverride.empty()) j.queryName = queryOverride;
                  else if (const std::string* ov = romNameOverrideFor(rom)) j.queryName = *ov;
                  j.engine = (int)eng;
@@ -54395,7 +54460,7 @@ index bc837715d76..494fcd33d15 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -1305,14 +1496,24 @@ void NanoMenu::scrapeThreadFunc(std::vector<ScrapeJob> jobs) {
+@@ -1305,14 +1529,24 @@ void NanoMenu::scrapeThreadFunc(std::vector<ScrapeJob> jobs) {
  // frame from the main loop; cheap when idle.
  // ---------------------------------------------------------------------------
  void NanoMenu::scraperDrainResults() {
@@ -54422,7 +54487,7 @@ index bc837715d76..494fcd33d15 100644
          // Relocation worker finished (or was cancelled part-way; every moved file already has its
          // new path in `pending`, unmoved ones keep the old absolute path, so the manifest stays
          // correct either way). Switch the live folder, persist it, write the manifest there and
-@@ -1337,16 +1538,64 @@ void NanoMenu::scraperDrainResults() {
+@@ -1337,16 +1571,64 @@ void NanoMenu::scraperDrainResults() {
          mDisplayDirty = true;
      }
      if (!pending.empty()) {
@@ -54490,7 +54555,7 @@ index bc837715d76..494fcd33d15 100644
      if (done) {
          // Worker finished: keep the summary on screen, the modal closes on B/enter.
          mDisplayDirty = true;
-@@ -1354,10 +1603,430 @@ void NanoMenu::scraperDrainResults() {
+@@ -1354,10 +1636,430 @@ void NanoMenu::scraperDrainResults() {
  }
  
  void NanoMenu::scraperCancel() {
@@ -54921,7 +54986,7 @@ index bc837715d76..494fcd33d15 100644
  // ---------------------------------------------------------------------------
  // Progress / result modal. Centered panel over a dim backdrop. While running it
  // shows the live count + current game; when done a summary. Dismissed by the
-@@ -1368,11 +2037,12 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1368,11 +2070,12 @@ void NanoMenu::renderScrapeProgress() {
      const float W = (float)mWidth, H = (float)mHeight;
      float sf = fminf(W / 1080.0f, H / 720.0f); if (sf < 0.5f) sf = 0.5f;
  
@@ -54936,7 +55001,7 @@ index bc837715d76..494fcd33d15 100644
      }
  
      // Theme the modal chrome to match the active home instead of always showing the XMB-style
-@@ -1420,19 +2090,36 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1420,19 +2123,36 @@ void NanoMenu::renderScrapeProgress() {
          float w = measureText(s, scale);
          drawText(s, cx - w * 0.5f, y, scale, r, g, b, a);
      };
@@ -54975,7 +55040,7 @@ index bc837715d76..494fcd33d15 100644
          } else {
              snprintf(line, sizeof(line),
                       hits == 1 ? trDyn("Done. %d game with art, %d not found.")
-@@ -1440,9 +2127,14 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1440,9 +2160,14 @@ void NanoMenu::renderScrapeProgress() {
                       hits, fail);
              centered(line, py + ph * 0.50f, 1.15f * sf, t1R, t1G, t1B, 1.0f);
          }
@@ -54991,7 +55056,7 @@ index bc837715d76..494fcd33d15 100644
          centered(line, py + ph * 0.42f, 1.3f * sf, t1R, t1G, t1B, 1.0f);
          // progress bar (accent fill on a dim track), in the theme accent
          const float barW = pw * 0.72f, barH = 6.0f * sf;
-@@ -1450,14 +2142,29 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1450,14 +2175,29 @@ void NanoMenu::renderScrapeProgress() {
          drawRoundedRect(barX, barY, barW, barH, barH * 0.5f, t2R, t2G, t2B, 0.28f);
          float frac = (total > 0) ? (float)done / (float)total : 0.0f;
          if (frac > 0.0f) drawRoundedRect(barX, barY, barW * frac, barH, barH * 0.5f, accR, accG, accB, 1.0f);
@@ -55944,7 +56009,7 @@ index 6ea6d3295dd..f8b63b092c6 100644
          break;
      case SettingNodeType::kInfo:
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
-index b44ae98de35..b0ab65c6faf 100644
+index b44ae98de35..1517bbee29a 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
 @@ -18,6 +18,8 @@
@@ -56209,7 +56274,7 @@ index b44ae98de35..b0ab65c6faf 100644
  // ---------------------------------------------------------------------------
  // Setup script
  // ---------------------------------------------------------------------------
-@@ -428,46 +611,97 @@ void NanoMenu::setupLogTailThreadFunc() {
+@@ -428,46 +611,100 @@ void NanoMenu::setupLogTailThreadFunc() {
  // Transitions
  // ---------------------------------------------------------------------------
  
@@ -56246,6 +56311,9 @@ index b44ae98de35..b0ab65c6faf 100644
 -    mSetupTransitionTarget = (SetupWizardStep)next;
 -    mSetupTransitionAlpha = 1.0f;
 -    mSetupSlideOffset = 0.0f;
++    // Keep ES-DE on the microSD card: this setup's choice, done later for a card it could not use.
++    if (mSetupStep == SETUP_INSTALLING) esdeSdWant(std::string());
++    else if (mSetupStep == SETUP_SDCARD) esdeSdWant(mSetupSdEsde ? sdCardRoot() : std::string());
 +    if (next != SETUP_TIMEZONE) mSetupTzFromDt = false;
 +    setupGoTo((SetupWizardStep)next);
  }
@@ -56327,7 +56395,7 @@ index b44ae98de35..b0ab65c6faf 100644
      float speed = 0.08f;
  
      mSetupTransitionAlpha -= speed;
-@@ -477,6 +711,7 @@ void NanoMenu::updateSetupTransition() {
+@@ -477,6 +714,7 @@ void NanoMenu::updateSetupTransition() {
      if (mSetupTransitionAlpha <= 0.0f) {
          // Switch step at midpoint, then fade in
          mSetupStep = mSetupTransitionTarget;
@@ -56335,7 +56403,7 @@ index b44ae98de35..b0ab65c6faf 100644
  
          // Trigger step-specific actions
          if (mSetupStep == SETUP_WIFI) {
-@@ -499,6 +734,37 @@ void NanoMenu::updateSetupTransition() {
+@@ -499,6 +737,37 @@ void NanoMenu::updateSetupTransition() {
              mMenuState = MENU_SETUP_WIZARD;
              buildTimezoneList();
              beginTzGlobeFade();
@@ -56373,7 +56441,7 @@ index b44ae98de35..b0ab65c6faf 100644
          } else {
              mMenuState = MENU_SETUP_WIZARD;
          }
-@@ -530,20 +796,26 @@ void NanoMenu::handleSetupSelect() {
+@@ -530,20 +799,26 @@ void NanoMenu::handleSetupSelect() {
          // A in WiFi mode is handled by the WiFi screen
          handleWifiScreenSelect();
          break;
@@ -56407,7 +56475,7 @@ index b44ae98de35..b0ab65c6faf 100644
      case SETUP_FINISH:
          finishSetupWizard();
          break;
-@@ -573,12 +845,16 @@ void NanoMenu::handleSetupBack() {
+@@ -573,12 +848,16 @@ void NanoMenu::handleSetupBack() {
          }
          goBackSetupStep();
          break;
@@ -56424,7 +56492,7 @@ index b44ae98de35..b0ab65c6faf 100644
      case SETUP_FINISH:
          // No going back from finish
          break;
-@@ -595,6 +871,9 @@ void NanoMenu::handleSetupUp() {
+@@ -595,6 +874,9 @@ void NanoMenu::handleSetupUp() {
      case SETUP_WIFI:
          handleWifiScreenUp();
          break;
@@ -56434,7 +56502,7 @@ index b44ae98de35..b0ab65c6faf 100644
      case SETUP_TIMEZONE:
          tzGlobeNav(-1);   // move selection (wraps) + ease the globe to the new city
          break;
-@@ -603,6 +882,12 @@ void NanoMenu::handleSetupUp() {
+@@ -603,6 +885,12 @@ void NanoMenu::handleSetupUp() {
          if (mSetupLogScrollTop > 0) mSetupLogScrollTop--;
          break;
      }
@@ -56447,7 +56515,7 @@ index b44ae98de35..b0ab65c6faf 100644
      default:
          break;
      }
-@@ -616,6 +901,9 @@ void NanoMenu::handleSetupDown() {
+@@ -616,6 +904,9 @@ void NanoMenu::handleSetupDown() {
      case SETUP_WIFI:
          handleWifiScreenDown();
          break;
@@ -56457,7 +56525,7 @@ index b44ae98de35..b0ab65c6faf 100644
      case SETUP_TIMEZONE:
          tzGlobeNav(+1);   // move selection (wraps) + ease the globe to the new city
          break;
-@@ -626,6 +914,12 @@ void NanoMenu::handleSetupDown() {
+@@ -626,6 +917,12 @@ void NanoMenu::handleSetupDown() {
          if (mSetupLogScrollTop < maxScroll) mSetupLogScrollTop++;
          break;
      }
@@ -56470,7 +56538,7 @@ index b44ae98de35..b0ab65c6faf 100644
      default:
          break;
      }
-@@ -658,19 +952,28 @@ void NanoMenu::handleSetupStart() {
+@@ -658,19 +955,28 @@ void NanoMenu::handleSetupStart() {
              advanceSetupStep();
          }
          break;
@@ -56505,7 +56573,7 @@ index b44ae98de35..b0ab65c6faf 100644
      case SETUP_FINISH:
          finishSetupWizard();
          break;
-@@ -756,23 +1059,7 @@ void NanoMenu::renderSetupWizard() {
+@@ -756,23 +1062,7 @@ void NanoMenu::renderSetupWizard() {
      // steps early-return through renderNetWizard() below, so this must run before them.
      if (mNdsTheme) renderSetupNdsBackdrop();
  
@@ -56530,7 +56598,7 @@ index b44ae98de35..b0ab65c6faf 100644
  
      // Anti-alias the wizard text on every step AFTER the Hello/Welcome screen
      // (language, timezone, the Wi-Fi/Bluetooth net wizard, installing, finish).
-@@ -836,7 +1123,7 @@ void NanoMenu::renderSetupWizard() {
+@@ -836,7 +1126,7 @@ void NanoMenu::renderSetupWizard() {
          const int64_t now = elapsedRealtime();
          if (mSetupScriptDoneMs == 0) mSetupScriptDoneMs = now;
          else if (now - mSetupScriptDoneMs >= 10000) {
@@ -56539,7 +56607,7 @@ index b44ae98de35..b0ab65c6faf 100644
              mSetupScriptDoneMs = 0;
              advanceSetupStep();
          }
-@@ -863,8 +1150,12 @@ void NanoMenu::renderSetupWizard() {
+@@ -863,8 +1153,12 @@ void NanoMenu::renderSetupWizard() {
      case SETUP_LANGUAGE:   renderSetupLanguage();      break;
      case SETUP_WELCOME:    renderSetupWelcome();       break;
      case SETUP_WIFI:       renderSetupWifiStep();      break;
@@ -56552,7 +56620,7 @@ index b44ae98de35..b0ab65c6faf 100644
      case SETUP_FINISH:     renderSetupFinish();        break;
      default: break;
      }
-@@ -933,6 +1224,20 @@ void NanoMenu::renderSetupWelcome() {
+@@ -933,6 +1227,20 @@ void NanoMenu::renderSetupWelcome() {
           "T\xC3\xBCrk\xC3\xA7""e"},
          {"Cze\xC5\x9B\xC4\x87",
           "Polski"},
@@ -56573,7 +56641,7 @@ index b44ae98de35..b0ab65c6faf 100644
      };
      static const int kNumGreetings = sizeof(kGreetings) / sizeof(kGreetings[0]);
  
-@@ -1040,7 +1345,8 @@ void NanoMenu::renderSetupWelcome() {
+@@ -1040,7 +1348,8 @@ void NanoMenu::renderSetupWelcome() {
      // Pulsing "Press A to begin" at the bottom
      float promptScale = 1.8f * sf;
      float pulse = 0.5f + 0.5f * sinf((float)elapsedRealtime() * 0.003f);
@@ -56583,7 +56651,7 @@ index b44ae98de35..b0ab65c6faf 100644
      float promptW = measureText(prompt, promptScale);
      float promptX = ((float)mWidth - promptW) / 2.0f;
      float promptY = (float)mHeight - 80.0f * sf;
-@@ -1103,6 +1409,107 @@ void NanoMenu::renderSetupTimezone() {
+@@ -1103,6 +1412,107 @@ void NanoMenu::renderSetupTimezone() {
      renderTimezoneGlobe();
  }
  
@@ -66288,12 +66356,223 @@ index 00000000000..ec40b141ee0
 +
 +}  // namespace nanoscummvm
 +}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdAdopt.cpp b/frameworks/base/cmds/gammaos-nano/NanoSdAdopt.cpp
+new file mode 100644
+index 00000000000..58becfaa1ff
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoSdAdopt.cpp
+@@ -0,0 +1,117 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include "NanoSdAdopt.h"
++
++#include "NanoJson.h"
++
++#include <stdio.h>
++
++#include <set>
++#include <utility>
++
++namespace android {
++namespace sdadopt {
++
++std::string setAsideName(const std::string& path, time_t when) {
++    struct tm lt = {};
++    localtime_r(&when, &lt);
++    char stamp[32];
++    strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &lt);
++    return path + ".damaged-" + stamp;
++}
++
++bool setAside(const std::string& path, time_t when, std::string* to) {
++    struct stat st;
++    if (lstat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return false;
++    const std::string base = setAsideName(path, when);
++    for (int n = 1; n <= 99; n++) {
++        const std::string name = n == 1 ? base : base + "-" + std::to_string(n);
++        struct stat there;
++        if (lstat(name.c_str(), &there) == 0) continue;   // taken: rename() would replace it
++        if (rename(path.c_str(), name.c_str()) != 0) return false;
++        if (to) *to = name;
++        return true;
++    }
++    return false;
++}
++
++bool sameFile(const struct stat& a, const struct stat& b) {
++    return a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_size == b.st_size
++           && a.st_mtim.tv_sec == b.st_mtim.tv_sec && a.st_mtim.tv_nsec == b.st_mtim.tv_nsec;
++}
++
++bool setAsideIfSame(const std::string& path, const struct stat& seen, time_t when, std::string* to) {
++    struct stat now;
++    if (lstat(path.c_str(), &now) != 0 || !sameFile(now, seen)) return false;
++    return setAside(path, when, to);
++}
++
++bool itemsReadable(const std::string& text) {
++    njson::Value root;
++    return njson::parse(text, &root) && root.isObject();
++}
++
++Merge mergeItems(const std::string& cardText, const std::string& mineText, const char* key, std::string* out) {
++    njson::Value cardRoot, mine;
++    if (!njson::parse(cardText, &cardRoot) || !cardRoot.isObject()) return Merge::CardDamaged;
++    if (!njson::parse(mineText, &mine)) return Merge::MineBad;
++    njson::Value items = njson::Value::makeArray();
++    std::set<std::string> have;
++    if (const njson::Value* ci = cardRoot.find("items"))
++        if (ci->isArray())
++            for (const auto& it : ci->arr) {
++                if (it.isObject()) have.insert(it.getString(key));
++                items.arr.push_back(it);
++            }
++    if (const njson::Value* mi = mine.find("items"))
++        if (mi->isArray())
++            for (const auto& it : mi->arr)
++                if (it.isObject() && !have.count(it.getString(key))) items.arr.push_back(it);
++    cardRoot.set("items") = std::move(items);
++    *out = njson::serialize(cardRoot, true);
++    return Merge::Merged;
++}
++
++Index indexVerdict(bool whole, bool parsed, bool folderThere) {
++    if (whole && parsed) return Index::Ok;
++    if (!folderThere) return Index::Unread;
++    return Index::Damaged;
++}
++
++Act esdeDecide(const EsdeCard& s) {
++    if (s.want == "-") return Act::None;
++    if (s.storeMode) return s.want.empty() ? Act::None : Act::Forget;   // done
++    if (s.cardId.empty()) return Act::None;                              // waits for the card
++    if (s.want.empty())   // set up before build 43: a card of Nano's store, with emulator files kept on it,
++        // used as it is (nothing moved or asked: what is on internal storage stays there)
++        return s.emuSd && s.slotCard && s.cardHasNanoSystems ? Act::UseAsIs : Act::None;
++    if (s.cardId != s.want) return Act::None;   // another card: the one chosen is waited for
++    if (!s.internalHasFiles) return s.cardHasEsde ? Act::UseAsIs : Act::None;
++    return s.triedThisMount ? Act::None : Act::Move;
++}
++
++Act afterSetupMove(bool storeMode, bool cardHasEsde) {
++    return !storeMode && cardHasEsde ? Act::UseAsIs : Act::None;
++}
++
++Act afterHomeMove(bool cancelled, bool cardIn, bool cardHasEsde) {
++    if (cancelled) return Act::Forget;
++    return cardIn && cardHasEsde ? Act::UseAsIs : Act::None;
++}
++
++}  // namespace sdadopt
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdAdopt.h b/frameworks/base/cmds/gammaos-nano/NanoSdAdopt.h
+new file mode 100644
+index 00000000000..6d9a76513e6
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoSdAdopt.h
+@@ -0,0 +1,82 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// A microSD card's ES-DE folder (Nano's systems, titles, scrape index, ES-DE's settings and
++// gamelists) used whatever happens to the moves to the card (NanoSdMove.cpp). Pure helpers,
++// host-tested (test/unit/NanoSdAdopt_test.cpp).
++#pragma once
++
++#include <sys/stat.h>
++#include <time.h>
++
++#include <string>
++
++namespace android {
++namespace sdadopt {
++
++// A file that cannot be read is set aside beside itself, never deleted or written over:
++// "<path>.damaged-<YYYYMMDD-HHMMSS>" (local time), "-2", "-3", ... after it when that is taken.
++std::string setAsideName(const std::string& path, time_t when);
++// Renames path to the first free set-aside name: true, with *to that name (when given).
++bool setAside(const std::string& path, time_t when, std::string* to = nullptr);
++// Whether two looks at a path saw the same file (same device, inode, size and time).
++bool sameFile(const struct stat& a, const struct stat& b);
++// The same, only while path is still the file seen (sameFile): the other Nano process may have set
++// it aside and written a new one since.
++bool setAsideIfSame(const std::string& path, const struct stat& seen, time_t when, std::string* to = nullptr);
++
++// One of Nano's item files (nano/index.json, names.json, emulators.json): a JSON object with "items".
++bool itemsReadable(const std::string& text);
++// The card's copy with the entries of Nano's copy it lacks (by key; the card's entries win).
++enum class Merge { Merged, CardDamaged, MineBad };
++Merge mergeItems(const std::string& cardText, const std::string& mineText, const char* key, std::string* out);
++
++// A scrape index read from disk that does not parse: whole, it is damaged; read short twice while
++// its folder is still there (a bad block on the card), it is damaged too. Else (the card going out)
++// it is only unread, and kept for a later load.
++enum class Index { Ok, Damaged, Unread };
++Index indexVerdict(bool whole, bool parsed, bool folderThere);
++
++// Keep ES-DE on the microSD card, at the home screen (NanoMenu::esdeSdTick).
++struct EsdeCard {
++    bool storeMode = false;           // Nano uses an ES-DE folder on a card (persist.gammaos.nano.esde.dir)
++    std::string want;                 // persist.gammaos.nano.esde_sd: a card's id, "-" none, "" set up before it
++    bool emuSd = false;               // emulator files kept on the card (persist.gammaos.nano.emu_sd)
++    std::string cardId;               // the card in (NanoMenu::sdCardRoot), "" none
++    bool slotCard = false;            // ... the microSD slot's
++    bool cardHasEsde = false;         // <card>/ES-DE is a folder
++    bool cardHasNanoSystems = false;  // <card>/ES-DE/nano/systems.json: a folder Nano kept its store in
++    bool internalHasFiles = false;    // the internal ES-DE folder has files
++    bool triedThisMount = false;      // a move to this card was tried since it came in
++};
++enum class Act {
++    None,      // nothing now
++    Forget,    // nothing wanted any more: want "-"
++    UseAsIs,   // the card's ES-DE folder becomes the store as it is (nothing moved); also a device set
++               // up before build 43 with emulator files on this card, whose ES-DE folder is Nano's
++    Move,      // Move ES-DE to microSD, the card's copies winning
++};
++Act esdeDecide(const EsdeCard& s);
++// Setup, after its ES-DE move (or none): the card's ES-DE folder as it is when Nano is not using it.
++Act afterSetupMove(bool storeMode, bool cardHasEsde);
++// The home, after its move (Act::Move) did not start, failed or was cancelled. A cancel is the user
++// saying no: nothing changed, never tried again (Forget; Move ES-DE to microSD in the menu still
++// does it). Else the card's ES-DE folder as it is while that card is in (UseAsIs), or tried again
++// when the card comes back (None).
++Act afterHomeMove(bool cancelled, bool cardIn, bool cardHasEsde);
++
++}  // namespace sdadopt
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
 new file mode 100644
-index 00000000000..7e115dc0f4c
+index 00000000000..1813a134f6b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
-@@ -0,0 +1,2924 @@
+@@ -0,0 +1,3118 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -66336,6 +66615,7 @@ index 00000000000..7e115dc0f4c
 +#include "NanoJson.h"
 +#include "NanoScraper.h"
 +#include "NanoScrapeQueue.h"
++#include "NanoSdAdopt.h"
 +#include "NanoSdMove.h"
 +#include "NanoMenuUtils.h"
 +#include "NanoRaConfig.h"
@@ -66394,7 +66674,7 @@ index 00000000000..7e115dc0f4c
 +static const char* const kEmuSdProp = "persist.gammaos.nano.emu_sd";   // emulator files kept on the card: "1"
 +static const char* const kEmuSdCardProp = "persist.gammaos.nano.emu_sd_card";   // the card adopted last (its id)
 +static const char* const kEmuSdSkipProp = "sys.gammaos.nano.emu_sd_skip";   // a card left alone this boot (Not Now)
-+// A card whose adoption move failed this boot: not adopted again until the next.
++// A card whose adoption move failed: not adopted again until it comes in again or the next start.
 +static const char* const kEmuSdAdoptFailedProp = "sys.gammaos.nano.emu_sd_adopt_failed";
 +// The emulator groups the look after a game failed to move this boot ("1,4"), "all" when its move failed.
 +static const char* const kEmuSdFailedProp = "sys.gammaos.nano.emu_sd_failed";
@@ -66402,6 +66682,11 @@ index 00000000000..7e115dc0f4c
 +static const char* const kEmuSdAppWinsProp = "persist.gammaos.nano.emu_sd_appwins";
 +// Held (exclusive) by a move of emulator files, shared by a settings sync: never both at once.
 +static const char* const kEmuMoveLock = "/data/system/nano_emu_move.lock";
++// Keep ES-DE on the microSD card, chosen in setup: the card's id until Nano uses its ES-DE folder,
++// "-" for none (or done), "" on a device set up before this was kept (esdeSdTick).
++static const char* const kEsdeSdProp = "persist.gammaos.nano.esde_sd";
++// The card whose ES-DE move esdeSdTick tried since it came in (tried again when it comes back).
++static const char* const kEsdeSdTriedProp = "sys.gammaos.nano.esde_sd_tried";
 +static const char* const kEsdePkg = "org.es_de.frontend";
 +static const char* const kPpssppPkg = "org.ppsspp.ppsspp";
 +static const char* const kPpssppMemstickFile = appdef::kPpssppMemstickFile;
@@ -66515,6 +66800,25 @@ index 00000000000..7e115dc0f4c
 +    }
 +    close(fd);
 +    return ok;
++}
++
++// A card's file read again once when a read fails (FUSE, a slow card): a file that cannot be read
++// is not shown to be damaged, so the move stops; only one read whole that holds nothing usable is
++// set aside.
++static bool sdReadFileTwice(const std::string& path, std::string* out) {
++    return sdReadFile(path, out) || sdReadFile(path, out);
++}
++
++// The same for an ES-DE gamelist: true when it was read (parsed or not), false when it could not be.
++static bool sdLoadXmlTwice(tinyxml2::XMLDocument& doc, const std::string& path) {
++    for (int i = 0; i < 2; i++) {
++        doc.Clear();
++        const tinyxml2::XMLError e = doc.LoadFile(path.c_str());
++        if (e != tinyxml2::XML_ERROR_FILE_NOT_FOUND && e != tinyxml2::XML_ERROR_FILE_COULD_NOT_BE_OPENED
++            && e != tinyxml2::XML_ERROR_FILE_READ_ERROR)
++            return true;
++    }
++    return false;
 +}
 +
 +static bool sdWriteFile(const std::string& path, const std::string& text) {
@@ -66653,6 +66957,11 @@ index 00000000000..7e115dc0f4c
 +        return trDyn("microSD card") + (rest == std::string::npos ? std::string() : path.substr(rest));
 +    }
 +    return path;
++}
++
++static bool sdIsDir(const std::string& path) {
++    struct stat st;
++    return stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
 +}
 +
 +// A file anywhere under path (or path is one), but in its top-level skipDirs. Links are not followed
@@ -66907,12 +67216,30 @@ index 00000000000..7e115dc0f4c
 +    };
 +    for (const auto& file : games) {
 +        const std::string from = internal + "/" + file.first, there = card + "/" + file.first;
-+        const bool exists = access(from.c_str(), F_OK) == 0, cardHas = access(there.c_str(), F_OK) == 0;
++        const bool exists = access(from.c_str(), F_OK) == 0;
++        bool cardHas = access(there.c_str(), F_OK) == 0;
 +        tinyxml2::XMLDocument doc, other;
-+        if ((cardHas && doc.LoadFile(there.c_str()) != tinyxml2::XML_SUCCESS)
-+            || (exists && (cardHas ? other : doc).LoadFile(from.c_str()) != tinyxml2::XML_SUCCESS)) {
++        if (cardHas && !sdLoadXmlTwice(doc, there)) {   // not read, so not shown to be damaged: kept
 +            fail("An ES-DE gamelist could not be read. Nothing was moved.");
-+            ALOGW("sdmove: %s cannot be read", cardHas ? there.c_str() : from.c_str());
++            ALOGW("sdmove: %s cannot be opened or read", there.c_str());
++            return;
++        }
++        if (cardHas && (doc.ErrorID() != tinyxml2::XML_SUCCESS || !doc.FirstChildElement("gameList"))) {
++            // Damaged (read, but not a gamelist: a write the card lost): set aside beside it, never
++            // deleted or written over; the internal one, or a new one, takes its place.
++            std::string aside;
++            if (!sdadopt::setAside(there, time(nullptr), &aside)) {
++                fail("An ES-DE gamelist could not be read. Nothing was moved.");
++                ALOGW("sdmove: %s cannot be read", there.c_str());
++                return;
++            }
++            ALOGW("sdmove: %s is damaged; set aside as %s", there.c_str(), aside.c_str());
++            doc.Clear();
++            cardHas = false;
++        }
++        if (exists && (cardHas ? other : doc).LoadFile(from.c_str()) != tinyxml2::XML_SUCCESS) {
++            fail("An ES-DE gamelist could not be read. Nothing was moved.");
++            ALOGW("sdmove: %s cannot be read", from.c_str());
 +            return;
 +        }
 +        tinyxml2::XMLElement* root = doc.FirstChildElement("gameList");
@@ -67052,8 +67379,13 @@ index 00000000000..7e115dc0f4c
 +            }
 +        };
 +        std::string old;
-+        if (sdReadFile(card + "/" + rel, &old)) addLines(old);
-+        else if (onCard(rel)) { fail("Nano's game data could not be prepared. Nothing was moved."); return; }
++        if (sdReadFileTwice(card + "/" + rel, &old)) {
++            addLines(old);
++        } else if (onCard(rel)) {   // not read (any lines are a list): kept as it is, nothing moved
++            ALOGW("sdmove: %s on the card cannot be opened or read", rel.c_str());
++            fail("Nano's game data could not be prepared. Nothing was moved.");
++            return;
++        }
 +        if (sdReadFile(internal + "/" + rel, &old)) {
 +            merged.push_back(rel);
 +            addLines(old);
@@ -67079,10 +67411,15 @@ index 00000000000..7e115dc0f4c
 +    {
 +        const std::string rel = "settings/es_settings.xml";
 +        const bool cardHas = onCard(rel);
-+        const std::string staged = std::string(cardHas ? kEsdeStageMerged : kEsdeStage) + "/" + rel;
 +        std::string text;
-+        const bool have = sdReadFile((cardHas ? card : internal) + "/" + rel, &text);
-+        if ((cardHas && !have) || (have && !sdWriteFile(staged, text))) {
++        if (cardHas && !sdReadFileTwice(card + "/" + rel, &text)) {   // not read: kept as it is, nothing moved
++            ALOGW("sdmove: %s on the card cannot be opened or read", rel.c_str());
++            fail("Nano's game data could not be prepared. Nothing was moved.");
++            return;
++        }
++        const std::string staged = std::string(cardHas ? kEsdeStageMerged : kEsdeStage) + "/" + rel;
++        const bool have = cardHas || sdReadFile(internal + "/" + rel, &text);
++        if (have && !sdWriteFile(staged, text)) {
 +            fail("Nano's game data could not be prepared. Nothing was moved.");
 +            return;
 +        }
@@ -67130,7 +67467,7 @@ index 00000000000..7e115dc0f4c
 +                                                 "Choose a folder of its own for the media first."), sdShown(m).c_str());
 +                sdRemoveTree(kEsdeStage);
 +                sdRemoveTree(kEsdeStageMerged);
-+                if (mSdMoveAuto) { sdMoveNotice(msg); return; }
++                if (mSdMoveAuto || mSdMoveQuietJob) { sdMoveNotice(msg); return; }   // setup, or esdeSdTick
 +                feInfoDialog("Move ES-DE to microSD", msg);
 +                mPs3DlgKeepOpen = true;   // opened from the confirm dialog's accept
 +                return;
@@ -67189,40 +67526,34 @@ index 00000000000..7e115dc0f4c
 +        move(kv.second.fan, "fanart", ".jpg", 2);
 +    }
 +    // Nano's own files: one the card has already gets the entries it lacks (by game).
++    // A damaged card copy does not stop the move: it is set aside, never written over. One that
++    // cannot be read at all (not shown to be damaged) stops it, and is kept as it is.
 +    auto stageItems = [&](const std::string& rel, const std::string& text, const char* key) {
-+        std::string cardText;
 +        if (!onCard(rel)) return stage(rel, text);
-+        njson::Value cardRoot, mine;
-+        if (!sdReadFile(card + "/" + rel, &cardText) || !njson::parse(text, &mine)) {
-+            ALOGW("sdmove: %s on the card cannot be read; nothing moved", rel.c_str());
++        std::string cardText, merged;
++        if (!sdReadFileTwice(card + "/" + rel, &cardText)) {
++            ALOGW("sdmove: %s on the card cannot be opened or read; it is kept, nothing moved", rel.c_str());
 +            return false;
 +        }
-+        if (!njson::parse(cardText, &cardRoot) || !cardRoot.isObject()) {
-+            // Damaged: empty or cut short (a write the card lost when the device went off, say), it
-+            // holds nothing Nano can read, and Nano never saves over it. Nano's copy replaces it; the
-+            // damaged one is kept in Nano Backup. Put back if the move does not go through.
-+            if (!sdWriteFile(backup + "/" + rel + ".damaged", cardText)) {
-+                ALOGW("sdmove: %s on the card is damaged and could not be kept; nothing moved", rel.c_str());
-+                return false;
++        const sdadopt::Merge m = sdadopt::mergeItems(cardText, text, key, &merged);
++        if (m == sdadopt::Merge::Merged) return stage(rel, merged);
++        if (m == sdadopt::Merge::CardDamaged) {
++            // Damaged: read whole, but empty, cut short or not JSON (a write the card lost when the
++            // device went off). It holds nothing Nano can use: set aside beside it, Nano's copy in
++            // its place (a scrape index fills again as games are scraped).
++            std::string aside;
++            if (sdadopt::setAside(card + "/" + rel, time(nullptr), &aside)) {
++                ALOGW("sdmove: %s on the card is damaged (%zu bytes); set aside as %s, Nano's in its place",
++                      rel.c_str(), cardText.size(), aside.c_str());
++                if (sdadopt::itemsReadable(text)) return stage(rel, text);
++            } else {
++                ALOGW("sdmove: %s on the card is damaged and cannot be set aside; left as it is", rel.c_str());
 +            }
-+            ALOGW("sdmove: %s on the card is damaged (%zu bytes); kept in %s, replaced by Nano's", rel.c_str(),
-+                  cardText.size(), (backup + "/" + rel + ".damaged").c_str());
-+            return stage(rel, text);
++        } else {
++            ALOGW("sdmove: Nano's %s cannot be read back; the card's is kept as it is", rel.c_str());
 +        }
-+        njson::Value items = njson::Value::makeArray();
-+        std::set<std::string> have;
-+        if (const njson::Value* ci = cardRoot.find("items"))
-+            if (ci->isArray())
-+                for (const auto& it : ci->arr) {
-+                    if (it.isObject()) have.insert(it.getString(key));
-+                    items.arr.push_back(it);
-+                }
-+        if (const njson::Value* mi = mine.find("items"))
-+            if (mi->isArray())
-+                for (const auto& it : mi->arr)
-+                    if (it.isObject() && !have.count(it.getString(key))) items.arr.push_back(it);
-+        cardRoot.set("items") = std::move(items);
-+        return stage(rel, njson::serialize(cardRoot, true));
++        // Nano's copy, kept in Nano Backup (the internal one goes with the move).
++        return sdWriteFile(backup + "/" + rel + ".internal", text);
 +    };
 +    bool staged = stageItems("nano/index.json", scrapeIndexText(index), "rom");
 +    {
@@ -67314,22 +67645,141 @@ index 00000000000..7e115dc0f4c
 +    const std::string sd = sdCardRoot();
 +    if (sd.empty()) return false;
 +    if (!sdHasFiles(kEsdeInternal, {})) {
-+        const std::string card = sd + "/ES-DE";
-+        struct stat st;
-+        if (stat(card.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {   // as the move's relocation does
-+            property_set("persist.gammaos.nano.esde.mediadir", "");
-+            property_set("persist.gammaos.scraper.dir", (card + "/nano").c_str());
-+            property_set("persist.gammaos.nano.esde.dir", card.c_str());
-+            esdeStoreReload(false);
-+            esdeAddCardSystems();
-+            sdMoveNotice(trDyn("Thimsy now uses the ES-DE folder on the microSD card."));
-+            ALOGI("sdmove: setup: nothing to move, ES-DE folder now %s", card.c_str());
-+        }
++        if (sdIsDir(sd + "/ES-DE")) esdeUseCard(sd + "/ES-DE");
 +        return false;
 +    }
 +    mSdMoveRoot = sd;
 +    esdeMoveStart();
 +    return mFileJobKind == 3;
++}
++
++// The card's ES-DE folder as Nano's store, as it is, nothing moved (as the move's relocation does).
++// Nothing on the card is written over: the card's systems, titles and settings are read from it.
++void NanoMenu::esdeUseCard(const std::string& esdeDir) {
++    property_set("persist.gammaos.nano.esde.mediadir", "");
++    property_set("persist.gammaos.scraper.dir", (esdeDir + "/nano").c_str());
++    property_set("persist.gammaos.nano.esde.dir", esdeDir.c_str());
++    property_set(kEsdeSdProp, "-");
++    esdeStoreReload(false);
++    esdeAddCardSystems();
++    sdMoveNotice(trDyn("Thimsy now uses the ES-DE folder on the microSD card."));
++    ALOGI("sdmove: ES-DE folder now %s, used as it is", esdeDir.c_str());
++}
++
++// Setup's choice of Keep ES-DE on the microSD card (kEsdeSdProp): the card's id, or none ("").
++void NanoMenu::esdeSdWant(const std::string& card) {
++    property_set(kEsdeSdProp, card.empty() ? "-" : card.substr(card.find_last_of('/') + 1).c_str());
++}
++
++// Setup, Keep ES-DE on the microSD card, once its move is done or did not start: a card with an
++// ES-DE folder is used even when the move did not go through (a file it could not read, no room),
++// with what setup put on internal storage left there. Else esdeSdTick tries again at the home.
++void NanoMenu::esdeSetupAfterMove() {
++    if (!mSetupSdEsde) return;
++    const std::string sd = sdCardRoot();
++    if (sd.empty()) return;
++    if (sdadopt::afterSetupMove(esdeStoreMode(), sdIsDir(sd + "/ES-DE")) == sdadopt::Act::UseAsIs) {
++        ALOGW("sdmove: setup: ES-DE was not moved; the card's ES-DE folder is used as it is");
++        esdeUseCard(sd + "/ES-DE");
++    }
++}
++
++// At the home screen (emuSdTick, every few seconds): Keep ES-DE on the microSD card, chosen in setup
++// for a card whose ES-DE folder Nano does not use yet (its move failed, or the card was out), is done
++// once it can be, whatever happened to the emulator files: the card's folder as it is when there is
++// nothing to move, else Move ES-DE to microSD once each time the card comes in (the card's copies
++// win, the internal ones that clash stay in Nano Backup; nothing asked). A move that fails still
++// leaves Nano on the card's ES-DE folder, as it is, when it has one; one the user cancels is not
++// tried again (esdeHomeMoveEnd).
++// A device set up before this, with emulator files kept on the card, takes the card's ES-DE folder
++// as it is when it is Nano's (it has nano/systems.json): nothing is moved. True when a move started.
++bool NanoMenu::esdeSdTick() {
++    if (mEsdeSdLockFd >= 0 && mFileJobKind != 3) { close(mEsdeSdLockFd); mEsdeSdLockFd = -1; }
++    const int64_t now = elapsedRealtime();
++    if (mEsdeSdCheckMs != 0 && now - mEsdeSdCheckMs < 10000) return false;
++    mEsdeSdCheckMs = now;
++    char want[PROPERTY_VALUE_MAX] = {}, tried[PROPERTY_VALUE_MAX] = {};
++    property_get(kEsdeSdProp, want, "");
++    if (!strcmp(want, "-")) return false;
++    sdadopt::EsdeCard s;
++    s.storeMode = esdeStoreMode();
++    s.want = want;
++    const std::string sd = s.storeMode ? std::string() : sdCardRoot();
++    property_get(kEsdeSdTriedProp, tried, "");
++    if (!sd.empty()) {
++        s.cardId = sd.substr(sd.find_last_of('/') + 1);
++        s.slotCard = sd == emuSdSlotCard();
++        s.cardHasEsde = sdIsDir(sd + "/ES-DE");
++        s.cardHasNanoSystems = access((sd + "/ES-DE/nano/systems.json").c_str(), F_OK) == 0;
++        s.emuSd = emuSdMode();
++        s.triedThisMount = s.cardId == tried;
++        if (!s.want.empty() && s.cardId == s.want) s.internalHasFiles = sdHasFiles(kEsdeInternal, {});
++    }
++    if (tried[0] && !s.storeMode && s.cardId != tried) property_set(kEsdeSdTriedProp, "");   // that card went
++    const sdadopt::Act act = sdadopt::esdeDecide(s);
++    switch (act) {
++    case sdadopt::Act::None:
++        return false;
++    case sdadopt::Act::Forget:
++        property_set(kEsdeSdProp, "-");
++        return false;
++    case sdadopt::Act::UseAsIs:
++    case sdadopt::Act::Move:
++        break;
++    }
++    // One Nano process does it (both look); not over a dialog, a scrape or another copy.
++    bool scraping;
++    { std::lock_guard<std::mutex> lk(mScrapeMutex); scraping = mScrapeRunning; }
++    if (mPs3DlgActive || scraping || !mScrapeMoveDst.empty() || mFileJobKind != 0 || !mBgScrapeRun.empty()
++        || !nanoscraper::newestWaitingRun().empty()) {
++        mEsdeSdCheckMs = 0;
++        return false;
++    }
++    if (mEsdeSdLockFd < 0) {
++        const int fd = open("/data/system/nano_esde_sd.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0600);
++        if (fd < 0) return false;
++        if (flock(fd, LOCK_EX | LOCK_NB) != 0) { close(fd); return false; }
++        mEsdeSdLockFd = fd;
++    }
++    if (esdeStoreMode()) return false;   // the other process did it meanwhile
++    if (act == sdadopt::Act::UseAsIs || !sdHasFiles(kEsdeInternal, {})) {
++        if (s.want.empty()) ALOGI("sdmove: set up before; the ES-DE folder on %s is Nano's: it is used as it is", sd.c_str());
++        if (sdIsDir(sd + "/ES-DE")) esdeUseCard(sd + "/ES-DE");
++        return false;
++    }
++    property_set(kEsdeSdTriedProp, s.cardId.c_str());
++    ALOGI("sdmove: Keep ES-DE on the microSD card: moving it to %s", sd.c_str());
++    mSdMoveRoot = sd;
++    mSdMoveQuietJob = true;   // its notices to the log, its clashes kept in Nano Backup
++    mEsdeSdRetry = true;
++    esdeMoveStart();
++    if (mFileJobKind == 3) return true;
++    mSdMoveQuietJob = false;
++    mEsdeSdRetry = false;
++    esdeHomeMoveEnd(false);
++    return false;
++}
++
++// The home's move (esdeSdTick) did not start or failed: the card's ES-DE folder as it is while that
++// card is in, with what is on internal storage left there (as setup does), else tried again when the
++// card comes back. Cancelled: nothing changes, and it is never tried again (Move ES-DE to microSD in
++// the menu still does it).
++void NanoMenu::esdeHomeMoveEnd(bool cancelled) {
++    const std::string sd = mSdMoveRoot;
++    const bool in = !sd.empty() && sdCardRoot() == sd;
++    switch (sdadopt::afterHomeMove(cancelled, in, in && sdIsDir(sd + "/ES-DE"))) {
++    case sdadopt::Act::UseAsIs:
++        ALOGW("sdmove: ES-DE was not moved to %s; the card's ES-DE folder is used as it is", sd.c_str());
++        esdeUseCard(sd + "/ES-DE");
++        break;
++    case sdadopt::Act::Forget:
++        ALOGW("sdmove: moving ES-DE to %s was cancelled; not tried again", sd.c_str());
++        property_set(kEsdeSdProp, "-");
++        break;
++    default:
++        ALOGW("sdmove: ES-DE was not moved to %s; tried again when the card comes back or at the next start", sd.c_str());
++        break;
++    }
 +}
 +
 +// ---------------------------------------------------------------------------
@@ -68573,6 +69023,7 @@ index 00000000000..7e115dc0f4c
 +                         || !property_get_bool("sys.boot_completed", false);
 +    { std::lock_guard<std::mutex> lk(mScrapeMutex); mEmuSdAdoptStalled = mEmuSdAdoptStalled || mScrapeRunning; }
 +    if (mEmuSdAdoptStalled) return;
++    if (esdeSdTick()) return;   // Keep ES-DE on the microSD card first: its move runs alone
 +    if (!emuSdMode()) {   // turned off: a card is adopted again once it is turned on
 +        if (!mEmuSdCard.empty()) {
 +            property_set(kEmuSdCardProp, "");
@@ -68585,7 +69036,12 @@ index 00000000000..7e115dc0f4c
 +    }
 +    const std::string card = emuSdSlotCard();   // a USB drive is never adopted
 +    if (card != mEmuSdCard) mEmuSdAdoptPending = false;   // the card being adopted went
-+    if (card.empty()) { mEmuSdCard.clear(); return; }
++    if (card.empty()) {
++        // An adoption that failed is tried again when a card comes in (or at the next start).
++        if (!mEmuSdCard.empty()) property_set(kEmuSdAdoptFailedProp, "");
++        mEmuSdCard.clear();
++        return;
++    }
 +    const std::string cardId = card.substr(card.find_last_of('/') + 1);
 +    char adopted[PROPERTY_VALUE_MAX] = {}, skipped[PROPERTY_VALUE_MAX] = {}, failed[PROPERTY_VALUE_MAX] = {};
 +    property_get(kEmuSdCardProp, adopted, "");
@@ -68931,6 +69387,8 @@ index 00000000000..7e115dc0f4c
 +        }
 +    } adoptEnd{this};
 +    if (kind == 4 && mEmuMoveLockFd >= 0) { close(mEmuMoveLockFd); mEmuMoveLockFd = -1; }   // syncs may run again
++    const bool esdeRetry = kind == 3 && mEsdeSdRetry;   // started by esdeSdTick
++    if (kind == 3) mEsdeSdRetry = false;
 +    const bool committed = mFileJobCommitted;   // past its copy: the programs use the card now
 +    // A move from the menu to the slot's card adopts it too (else that card would be asked about),
 +    // keeping this device's settings: the move promised nothing is overwritten.
@@ -69008,6 +69466,13 @@ index 00000000000..7e115dc0f4c
 +        if (why.empty())
 +            why = cancelled ? trDyn("Moving was cancelled. Nothing was changed.")
 +                            : trDyn("Some files could not be copied. Nothing was changed.");
++        if (esdeRetry) {   // setup's choice, at the home: a failure's why in the log, a cancel's in a banner
++            if (!cancelled) sdMoveNotice(why);
++            mSdMoveQuietJob = false;   // (esdeHomeMoveEnd's banners show)
++            if (cancelled) sdMoveNotice(why);
++            esdeHomeMoveEnd(cancelled);
++            return;
++        }
 +        if (!summary.empty()) {
 +            showSummary(why);
 +            return;
@@ -69092,6 +69557,14 @@ index 00000000000..7e115dc0f4c
 +        const std::vector<std::string> left =
 +            kind == 4 ? emuMoveSummary(mFileJobProblems, mSdMoveLeftOnCard, false) : std::vector<std::string>();
 +        sdMoveConflictDialog(kind, left.empty() ? problem : sdJoinLines(left, " ") + (problem.empty() ? "" : " " + problem));
++        return;
++    }
++    if (esdeRetry) {   // setup's choice, done at the home: one short line, the rest in the log
++        if (!problem.empty()) ALOGW("sdmove: %s", problem.c_str());
++        if (packageInstalled(kEsdePkg))   // its internal folder is gone: ES-DE asks where it is
++            feInfoDialog("ES-DE Moved", trDyn("ES-DE asks for its folder the next time it starts: choose ES-DE on the microSD card."));
++        else
++            photoShowBanner(trDyn("Thimsy now uses the ES-DE folder on the microSD card."));
 +        return;
 +    }
 +    if (!summary.empty()) {
@@ -164503,6 +164976,384 @@ index 00000000000..d83cb492e23
 +    const std::string file = t / "file";
 +    { const int fd = open(file.c_str(), O_WRONLY | O_CREAT, 0644); ASSERT_GE(fd, 0); close(fd); }
 +    EXPECT_FALSE(syncDir(file + "/scummvm", {game("sky", "sky", "x")}));
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSdAdopt_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSdAdopt_test.cpp
+new file mode 100644
+index 00000000000..01ba937b46a
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSdAdopt_test.cpp
+@@ -0,0 +1,372 @@
++#include <gtest/gtest.h>
++
++#include <dirent.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <sys/stat.h>
++#include <time.h>
++#include <unistd.h>
++
++#include <string>
++#include <vector>
++
++#include "NanoJson.h"
++#include "NanoSdAdopt.h"
++#include "nano_test_fs.h"
++
++using namespace android;
++using sdadopt::Act;
++
++namespace {
++
++bool writeFile(const std::string& path, const std::string& text) {
++    FILE* f = fopen(path.c_str(), "wb");
++    if (!f) return false;
++    const bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
++    return fclose(f) == 0 && ok;
++}
++
++std::string readFile(const std::string& path) {
++    std::string out;
++    FILE* f = fopen(path.c_str(), "rb");
++    if (!f) return out;
++    char buf[4096];
++    size_t n;
++    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, n);
++    fclose(f);
++    return out;
++}
++
++bool exists(const std::string& path) {
++    struct stat st;
++    return lstat(path.c_str(), &st) == 0;
++}
++
++std::vector<std::string> names(const std::string& dir) {
++    std::vector<std::string> out;
++    if (DIR* d = opendir(dir.c_str())) {
++        while (dirent* e = readdir(d))
++            if (e->d_name[0] != '.') out.push_back(e->d_name);
++        closedir(d);
++    }
++    return out;
++}
++
++// 2026-11-28 10:15:00 UTC.
++const time_t kWhen = 1795860900;
++
++// Set-aside names in UTC for the test; the zone before is put back.
++struct Utc {
++    Utc() {
++        const char* tz = getenv("TZ");
++        had = tz != nullptr;
++        if (had) old = tz;
++        setenv("TZ", "UTC", 1);
++        tzset();
++    }
++    ~Utc() {
++        if (had) setenv("TZ", old.c_str(), 1);
++        else unsetenv("TZ");
++        tzset();
++    }
++    bool had = false;
++    std::string old;
++};
++
++// The owner's damaged scrape index of test 42: binary from its first byte.
++std::string damagedIndex() {
++    std::string s("\xe0\x46\xbc\xe6\x01\x00\x9f\x7f", 8);
++    for (int i = 0; i < 4096; i++) s.push_back((char)((i * 131 + 7) & 0xff));
++    return s;
++}
++
++// The owner's card: its own folders under Roms, in the systems Nano saved there.
++std::string ownersSystems() {
++    return "{\n  \"version\": 1,\n  \"systems\": [\n"
++           "    {\"id\": \"nes\", \"scanSources\": [{\"type\": \"path\", \"value\": "
++           "\"/storage/%CARDID%/Roms/Nintendo Entertainment System\"}]},\n"
++           "    {\"id\": \"psx\", \"scanSources\": [{\"type\": \"path\", \"value\": "
++           "\"/storage/%CARDID%/Roms/Sony Playstation\"}]},\n"
++           "    {\"id\": \"n3ds\", \"scanSources\": [{\"type\": \"path\", \"value\": "
++           "\"/storage/%CARDID%/Roms/Nintendo 3DS\"}]}\n  ]\n}\n";
++}
++
++}  // namespace
++
++TEST(SdAdopt, SetAsideNameIsBesideTheFile) {
++    Utc utc;
++    EXPECT_EQ(sdadopt::setAsideName("/storage/1234-ABCD/ES-DE/nano/index.json", kWhen),
++              "/storage/1234-ABCD/ES-DE/nano/index.json.damaged-20261128-101500");
++}
++
++TEST(SdAdopt, SetAsideKeepsTheBytesAndNeverWritesOverAFile) {
++    Utc utc;
++    nanotest::TempDir dir("sdadopt");
++    ASSERT_FALSE(dir.path().empty());
++    const std::string index = dir / "index.json";
++    ASSERT_TRUE(writeFile(index, damagedIndex()));
++    const std::string first = sdadopt::setAsideName(index, kWhen);
++    ASSERT_TRUE(writeFile(first, "set aside before"));   // taken: the next free name is used
++    std::string to;
++    ASSERT_TRUE(sdadopt::setAside(index, kWhen, &to));
++    EXPECT_EQ(to, first + "-2");
++    EXPECT_FALSE(exists(index));
++    EXPECT_EQ(readFile(to), damagedIndex());
++    EXPECT_EQ(readFile(first), "set aside before");
++}
++
++TEST(SdAdopt, SetAsideLeavesWhatIsNotAFile) {
++    nanotest::TempDir dir("sdadopt");
++    ASSERT_FALSE(dir.path().empty());
++    EXPECT_FALSE(sdadopt::setAside(dir / "missing.json", kWhen));
++    ASSERT_EQ(mkdir((dir / "folder.json").c_str(), 0700), 0);
++    EXPECT_FALSE(sdadopt::setAside(dir / "folder.json", kWhen));
++    EXPECT_TRUE(exists(dir / "folder.json"));
++    EXPECT_EQ(names(dir.path()).size(), 1u);
++}
++
++TEST(SdAdopt, SetAsideIfSameLeavesAFileWrittenSince) {
++    nanotest::TempDir dir("sdadopt");
++    ASSERT_FALSE(dir.path().empty());
++    const std::string index = dir / "index.json";
++    ASSERT_TRUE(writeFile(index, damagedIndex()));
++    struct stat seen;
++    ASSERT_EQ(lstat(index.c_str(), &seen), 0);
++    // The other Nano process set it aside and saved a new one meanwhile.
++    ASSERT_TRUE(writeFile(dir / "index.json.tmp", "{\"version\": 2, \"items\": []}"));
++    ASSERT_EQ(rename((dir / "index.json.tmp").c_str(), index.c_str()), 0);
++    EXPECT_FALSE(sdadopt::setAsideIfSame(index, seen, kWhen));
++    EXPECT_EQ(readFile(index), "{\"version\": 2, \"items\": []}");
++    struct stat now;
++    ASSERT_EQ(lstat(index.c_str(), &now), 0);
++    EXPECT_FALSE(sdadopt::sameFile(now, seen));   // so the load reads the new one
++    EXPECT_TRUE(sdadopt::sameFile(now, now));
++    std::string to;
++    EXPECT_TRUE(sdadopt::setAsideIfSame(index, now, kWhen, &to));
++    EXPECT_FALSE(exists(index));
++    EXPECT_TRUE(exists(to));
++}
++
++TEST(SdAdopt, MergeKeepsTheCardsEntries) {
++    const std::string card = "{\"version\": 1, \"items\": [{\"rom\": \"/a.nes\", \"name\": \"Card A\"}]}";
++    const std::string mine =
++        "{\"version\": 1, \"items\": [{\"rom\": \"/a.nes\", \"name\": \"Mine A\"}, {\"rom\": \"/b.nes\", \"name\": \"Mine B\"}]}";
++    std::string out;
++    ASSERT_EQ(sdadopt::mergeItems(card, mine, "rom", &out), sdadopt::Merge::Merged);
++    njson::Value root;
++    ASSERT_TRUE(njson::parse(out, &root));
++    const njson::Value* items = root.find("items");
++    ASSERT_TRUE(items && items->isArray());
++    ASSERT_EQ(items->arr.size(), 2u);
++    EXPECT_EQ(items->arr[0].getString("name"), "Card A");   // the card's wins
++    EXPECT_EQ(items->arr[1].getString("name"), "Mine B");   // what it lacked is added
++    EXPECT_EQ(root.getInt("version"), 1);
++}
++
++TEST(SdAdopt, ADamagedCardCopyIsNotMerged) {
++    const std::string mine = "{\"version\": 2, \"items\": []}";
++    std::string out = "untouched";
++    EXPECT_EQ(sdadopt::mergeItems(damagedIndex(), mine, "rom", &out), sdadopt::Merge::CardDamaged);
++    EXPECT_EQ(sdadopt::mergeItems("", mine, "rom", &out), sdadopt::Merge::CardDamaged);
++    EXPECT_EQ(sdadopt::mergeItems("{\"items\": [", mine, "rom", &out), sdadopt::Merge::CardDamaged);   // cut short
++    EXPECT_EQ(sdadopt::mergeItems("[]", mine, "rom", &out), sdadopt::Merge::CardDamaged);
++    EXPECT_EQ(sdadopt::mergeItems("{\"items\": []}", "{", "rom", &out), sdadopt::Merge::MineBad);
++    EXPECT_EQ(out, "untouched");
++    EXPECT_FALSE(sdadopt::itemsReadable(damagedIndex()));
++    EXPECT_FALSE(sdadopt::itemsReadable("[]"));
++    EXPECT_TRUE(sdadopt::itemsReadable(mine));
++}
++
++TEST(SdAdopt, IndexVerdict) {
++    EXPECT_EQ(sdadopt::indexVerdict(true, true, true), sdadopt::Index::Ok);
++    EXPECT_EQ(sdadopt::indexVerdict(true, false, true), sdadopt::Index::Damaged);    // read whole, not JSON
++    EXPECT_EQ(sdadopt::indexVerdict(false, false, true), sdadopt::Index::Damaged);   // short twice, card in
++    EXPECT_EQ(sdadopt::indexVerdict(false, false, false), sdadopt::Index::Unread);   // the card going out
++    EXPECT_EQ(sdadopt::indexVerdict(true, false, false), sdadopt::Index::Unread);
++}
++
++TEST(SdAdopt, SetupUsesTheCardsFolderWhenItsMoveFails) {
++    EXPECT_EQ(sdadopt::afterSetupMove(false, true), Act::UseAsIs);
++    EXPECT_EQ(sdadopt::afterSetupMove(true, true), Act::None);    // moved (or used) already
++    EXPECT_EQ(sdadopt::afterSetupMove(false, false), Act::None);  // nothing on the card: tried at the home
++}
++
++TEST(SdAdopt, TheChoiceWaitsForItsCard) {
++    sdadopt::EsdeCard s;
++    s.want = "1234-ABCD";
++    s.internalHasFiles = true;
++    EXPECT_EQ(sdadopt::esdeDecide(s), Act::None);   // no card in
++    s.cardId = "9999-0000";
++    s.slotCard = true;
++    s.cardHasEsde = true;
++    EXPECT_EQ(sdadopt::esdeDecide(s), Act::None);   // another card
++    s.cardId = "1234-ABCD";
++    EXPECT_EQ(sdadopt::esdeDecide(s), Act::Move);
++    s.triedThisMount = true;
++    EXPECT_EQ(sdadopt::esdeDecide(s), Act::None);   // once each time it comes in
++    s.triedThisMount = false;
++    s.internalHasFiles = false;
++    EXPECT_EQ(sdadopt::esdeDecide(s), Act::UseAsIs);   // nothing to move: the card's folder as it is
++    s.cardHasEsde = false;
++    EXPECT_EQ(sdadopt::esdeDecide(s), Act::None);      // nothing to move or use: nothing is made
++    s.storeMode = true;
++    EXPECT_EQ(sdadopt::esdeDecide(s), Act::Forget);    // done
++    s.want = "-";
++    EXPECT_EQ(sdadopt::esdeDecide(s), Act::None);
++    s.storeMode = false;
++    s.cardHasEsde = true;
++    s.internalHasFiles = true;
++    EXPECT_EQ(sdadopt::esdeDecide(s), Act::None);      // declined in setup: never
++}
++
++TEST(SdAdopt, ADeviceSetUpBeforeTakesOnlyACardOfNanosStore) {
++    sdadopt::EsdeCard s;   // want "": set up before build 43
++    s.cardId = "1234-ABCD";
++    s.slotCard = true;
++    s.cardHasEsde = true;
++    s.internalHasFiles = true;
++    EXPECT_EQ(sdadopt::esdeDecide(s), Act::None);   // emulator files not kept on the card
++    s.emuSd = true;
++    EXPECT_EQ(sdadopt::esdeDecide(s), Act::None);   // an ES-DE folder Nano never kept its store in
++    s.cardHasNanoSystems = true;
++    s.slotCard = false;
++    EXPECT_EQ(sdadopt::esdeDecide(s), Act::None);   // a USB drive
++    s.slotCard = true;
++    EXPECT_EQ(sdadopt::esdeDecide(s), Act::UseAsIs);   // as it is: nothing moved, whatever is internal
++    s.internalHasFiles = false;
++    EXPECT_EQ(sdadopt::esdeDecide(s), Act::UseAsIs);
++    s.storeMode = true;
++    EXPECT_EQ(sdadopt::esdeDecide(s), Act::None);   // already the store
++}
++
++TEST(SdAdopt, AHomeMoveThatDoesNotGoThroughUsesTheCardsFolder) {
++    // Did not start or failed (a gamelist it could not read, no room, a card file not readable).
++    EXPECT_EQ(sdadopt::afterHomeMove(false, true, true), Act::UseAsIs);
++    EXPECT_EQ(sdadopt::afterHomeMove(false, true, false), Act::None);   // no folder there: tried again
++    EXPECT_EQ(sdadopt::afterHomeMove(false, false, true), Act::None);   // the card went: tried again
++    // Cancelled: the user said no. Nothing changes, and it is never tried again.
++    EXPECT_EQ(sdadopt::afterHomeMove(true, true, true), Act::Forget);
++    EXPECT_EQ(sdadopt::afterHomeMove(true, true, false), Act::Forget);
++    EXPECT_EQ(sdadopt::afterHomeMove(true, false, false), Act::Forget);
++    // Setup chose this card, which had no ES-DE folder then: the move fails (the folders it made
++    // are removed again), so the next insertion tries again.
++    sdadopt::EsdeCard s;
++    s.want = "1234-ABCD";
++    s.cardId = "1234-ABCD";
++    s.slotCard = true;
++    s.internalHasFiles = true;
++    ASSERT_EQ(sdadopt::esdeDecide(s), Act::Move);
++    EXPECT_EQ(sdadopt::afterHomeMove(false, true, false), Act::None);
++    s.triedThisMount = true;
++    EXPECT_EQ(sdadopt::esdeDecide(s), Act::None);
++}
++
++// The owner's test 42: Full install, then Move Emulator Files to microSD in setup. The card has
++// ES-DE/nano/systems.json (the owner's Roms folders), names.json with no items, a damaged index.json
++// and the gamelists; the ES-DE move stopped at the index ("cannot be read; nothing moved"), the
++// emulator move failed (emu_sd_adopt_failed), and Nano showed only the pack-in games. After build 43
++// is installed the device recovers by itself: the card's folder is used as it is (nothing moved),
++// its damaged index is set aside at the first load, and nothing on the card is written over.
++TEST(SdAdopt, OwnersCardOfTest42) {
++    Utc utc;
++    nanotest::TempDir card("sdadopt");
++    ASSERT_FALSE(card.path().empty());
++    const std::string nano = card / "ES-DE/nano";
++    ASSERT_EQ(mkdir((card / "ES-DE").c_str(), 0700), 0);
++    ASSERT_EQ(mkdir(nano.c_str(), 0700), 0);
++    ASSERT_TRUE(writeFile(nano + "/systems.json", ownersSystems()));
++    ASSERT_TRUE(writeFile(nano + "/names.json", "{\"version\": 1, \"items\": []}"));
++    ASSERT_TRUE(writeFile(nano + "/index.json", damagedIndex()));
++
++    // The first look at the home: set up before, emulator files kept on this card, its ES-DE folder
++    // Nano's. The Full install's internal ES-DE folder has files; whatever the emulator move did.
++    sdadopt::EsdeCard s;
++    s.emuSd = true;
++    s.cardId = "1234-ABCD";
++    s.slotCard = true;
++    s.cardHasEsde = true;
++    s.cardHasNanoSystems = true;
++    s.internalHasFiles = true;
++    ASSERT_EQ(sdadopt::esdeDecide(s), Act::UseAsIs);
++    // Used as it is: Nano's store is the card's folder (esdeUseCard), and the choice is done ("-").
++    s.storeMode = true;
++    EXPECT_EQ(sdadopt::esdeDecide(s), Act::None);
++    s.want = "-";
++    s.storeMode = false;
++    EXPECT_EQ(sdadopt::esdeDecide(s), Act::None);   // never again, even with the store changed back
++
++    // The first load of the card's index: read whole, not JSON. Set aside, a new one started.
++    {
++        struct stat st;
++        ASSERT_EQ(lstat((nano + "/index.json").c_str(), &st), 0);
++        njson::Value parsed;
++        const bool ok = njson::parse(readFile(nano + "/index.json"), &parsed) && parsed.isObject();
++        ASSERT_EQ(sdadopt::indexVerdict(true, ok, true), sdadopt::Index::Damaged);
++        std::string aside;
++        ASSERT_TRUE(sdadopt::setAsideIfSame(nano + "/index.json", st, kWhen, &aside));
++        EXPECT_EQ(aside, nano + "/index.json.damaged-20261128-101500");
++        EXPECT_EQ(readFile(aside), damagedIndex());
++        ASSERT_TRUE(writeFile(nano + "/index.json", "{\n  \"version\": 2,\n  \"items\": []\n}"));
++        EXPECT_TRUE(sdadopt::itemsReadable(readFile(nano + "/index.json")));
++    }
++    EXPECT_EQ(readFile(nano + "/systems.json"), ownersSystems());   // the card's systems, untouched
++    EXPECT_EQ(readFile(nano + "/names.json"), "{\"version\": 1, \"items\": []}");
++
++    // Move ES-DE to microSD on such a card (as on a device whose setup chose it) merges with the
++    // card, never over it. Its index damaged again: set aside, and Nano's takes its place.
++    s.want = s.cardId;
++    ASSERT_EQ(sdadopt::esdeDecide(s), Act::Move);
++    ASSERT_TRUE(writeFile(nano + "/index.json", damagedIndex()));
++    const std::string mineIndex = "{\n  \"version\": 2,\n  \"items\": []\n}";
++    std::string merged;
++    ASSERT_EQ(sdadopt::mergeItems(readFile(nano + "/index.json"), mineIndex, "rom", &merged),
++              sdadopt::Merge::CardDamaged);
++    std::string aside;
++    ASSERT_TRUE(sdadopt::setAside(nano + "/index.json", kWhen, &aside));
++    EXPECT_EQ(aside, nano + "/index.json.damaged-20261128-101500-2");   // the first one kept
++    EXPECT_EQ(readFile(aside), damagedIndex());
++    EXPECT_FALSE(exists(nano + "/index.json"));
++    EXPECT_TRUE(sdadopt::itemsReadable(mineIndex));
++    // Its titles: the card's file, merged (it keeps all it had).
++    const std::string mineNames = "{\"version\": 1, \"items\": [{\"rom\": \"/x.nes\", \"name\": \"X\"}]}";
++    ASSERT_EQ(sdadopt::mergeItems(readFile(nano + "/names.json"), mineNames, "rom", &merged), sdadopt::Merge::Merged);
++    njson::Value root;
++    ASSERT_TRUE(njson::parse(merged, &root));
++    EXPECT_EQ(root.find("items")->arr.size(), 1u);
++    // Its systems are never part of the move: read from the card once it is the store.
++    EXPECT_EQ(readFile(nano + "/systems.json"), ownersSystems());
++
++    // The move went through: done, and never again.
++    s.storeMode = true;
++    EXPECT_EQ(sdadopt::esdeDecide(s), Act::Forget);
++    s.want = "-";
++    EXPECT_EQ(sdadopt::esdeDecide(s), Act::None);
++
++    // An index found damaged at a load (a card with Nano's store already) is set aside the same way.
++    ASSERT_TRUE(writeFile(nano + "/index.json", damagedIndex()));
++    struct stat st;
++    ASSERT_EQ(lstat((nano + "/index.json").c_str(), &st), 0);
++    njson::Value parsed;
++    const bool ok = njson::parse(readFile(nano + "/index.json"), &parsed) && parsed.isObject();
++    ASSERT_EQ(sdadopt::indexVerdict(true, ok, true), sdadopt::Index::Damaged);
++    ASSERT_TRUE(sdadopt::setAsideIfSame(nano + "/index.json", st, kWhen, &aside));
++    EXPECT_EQ(aside, nano + "/index.json.damaged-20261128-101500-3");   // the others kept
++    EXPECT_EQ(names(nano).size(), 5u);   // systems, names and the three set aside: nothing deleted
++}
++
++TEST(SdAdopt, AMoveThatFailsIsTriedAgainWhenTheCardComesBack) {
++    sdadopt::EsdeCard s;
++    s.want = "1234-ABCD";
++    s.cardId = "1234-ABCD";
++    s.slotCard = true;
++    s.cardHasEsde = true;
++    s.internalHasFiles = true;
++    s.triedThisMount = true;   // tried and failed since the card came in
++    EXPECT_EQ(sdadopt::esdeDecide(s), Act::None);
++    s.cardId.clear();          // taken out: the tick clears what was tried
++    s.triedThisMount = false;
++    EXPECT_EQ(sdadopt::esdeDecide(s), Act::None);
++    s.cardId = "1234-ABCD";    // back in, or the next start
++    EXPECT_EQ(sdadopt::esdeDecide(s), Act::Move);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp
 new file mode 100644

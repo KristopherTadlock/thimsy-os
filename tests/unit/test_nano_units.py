@@ -5,7 +5,8 @@ mode's screen choice (NanoScreenChoice, a header only), with their AOSP unit tes
 (tests/fixtures/nano_gtest). So are the copy engine behind the microSD moves (NanoFileJob) with its
 end-to-end test (test/e2e), and where a move takes an emulator's files from (NanoAppFiles) with its
 unit test, built with tests/fixtures/nano_filejob's stand-ins for Android's log, ids, translations
-and NanoScraper.h.
+and NanoScraper.h. And a card's ES-DE folder used whatever the moves do (NanoSdAdopt), with its unit
+test and NanoJson.
 The sources are the files patches/thimsy/0001-thimsy.patch creates, what the release ships (an AOSP
 tree's copy only where it is exactly the patch's result).
 And nothing in the patch or the mods touches the
@@ -40,6 +41,11 @@ ENGINE_HELPERS = ("NanoAppFiles.cpp", "NanoBiosUtil.cpp", "NanoBiosCatalog.cpp")
 MULTI = {
     "filejob": (ENGINE_HELPERS + ("NanoFileJob.cpp",), "test/e2e/NanoFileJob_e2e_test.cpp"),
     "appfiles": (ENGINE_HELPERS, "test/unit/NanoAppFiles_test.cpp"),
+}
+# Programs of several sources that need only the C++ library: their headers, helpers and test.
+PLAIN = {
+    "sdadopt": (("NanoJson.h", "NanoSdAdopt.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
+                ("NanoJson.cpp", "NanoSdAdopt.cpp"), "test/unit/NanoSdAdopt_test.cpp"),
 }
 # dwc3's debugfs mode file (/sys/kernel/debug/25100000.dwc3/mode): a read while the controller is
 # runtime-suspended panics the kernel (usb_c_dock_plan.md R6), and a write races its state machine.
@@ -87,13 +93,20 @@ class HostTests(util.TestCase):
             util.rmtree(work)
 
     def build_and_run_multi(self, name):
-        gxx = shutil.which("g++")
-        if not gxx:
-            self.skipTest("g++ isn't on PATH")
         if not all(os.path.isfile(f"/usr/include/{h}") for h in ("openssl/sha.h", "openssl/md5.h", "zlib.h")):
             self.skipTest("OpenSSL's or zlib's headers aren't installed")
         helpers, test = MULTI[name]
-        rels = list(ENGINE_HEADERS) + list(helpers) + [test]
+        return self.build_and_run_sources(name, ENGINE_HEADERS, helpers, test, ["-lcrypto", "-lz"])
+
+    def build_and_run_plain(self, name):
+        headers, helpers, test = PLAIN[name]
+        return self.build_and_run_sources(name, headers, helpers, test, [])
+
+    def build_and_run_sources(self, name, headers, helpers, test, libs):
+        gxx = shutil.which("g++")
+        if not gxx:
+            self.skipTest("g++ isn't on PATH")
+        rels = list(headers) + list(helpers) + [test]
         work = tempfile.mkdtemp(prefix="thimsy-nano-")
         try:
             for rel, text in zip(rels, nano_sources(rels, util.slurp(PATCH, text=True))):
@@ -112,7 +125,7 @@ class HostTests(util.TestCase):
             exe = os.path.join(work, name)
             self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror", "-I", GTEST, "-I", FILEJOB_STUBS, "-I", work,
                                     "-I", os.path.join(work, "test", "unit"), os.path.join(work, test)] + objs
-                                   + ["-lcrypto", "-lz", "-pthread", "-o", exe], timeout=300))
+                                   + libs + ["-pthread", "-o", exe], timeout=300))
             proc = self.assertOk(util.run([exe], timeout=300))
             self.assertRegex(proc.stdout, r"\n\d+ tests, 0 failed\n$")
             self.assertNotIn("FAILED", proc.stdout)
@@ -151,6 +164,26 @@ class HostTests(util.TestCase):
                      "SdVolume.SameVolume", "SdVolume.AFakeRootsCard", "SdCardPlace.AFolderOnTheCardIsLeftThere",
                      "SdCardPlace.AFakeRootsCard", "AzaharMove.OnlyItsOwnFolders",
                      "AzaharMove.GameExtensions"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_sdadopt(self):
+        """A card's ES-DE folder used whatever the moves do (all of test/unit/NanoSdAdopt_test.cpp): a
+        damaged file is set aside beside itself (index.json.damaged-<date>), never over another; Nano's
+        item files merge with the card's, the card's entries winning; a damaged index is set aside and
+        started again, one only unread (the card going out) is kept. Keep ES-DE on the microSD card
+        waits for its card, is done once (or each time the card comes back after a failed move), and
+        setup and the home use the card's folder as it is when their move does not go through; a
+        cancel is never tried again. A device set up before build 43 takes its card's folder as it is.
+        The owner's card of test 42 (damaged index, empty names, the Roms systems): build 43 takes it
+        by itself, nothing moved, and nothing on it is written over."""
+        proc = self.build_and_run_plain("sdadopt")
+        for name in ("SdAdopt.SetAsideNameIsBesideTheFile", "SdAdopt.SetAsideKeepsTheBytesAndNeverWritesOverAFile",
+                     "SdAdopt.SetAsideLeavesWhatIsNotAFile", "SdAdopt.SetAsideIfSameLeavesAFileWrittenSince",
+                     "SdAdopt.MergeKeepsTheCardsEntries", "SdAdopt.ADamagedCardCopyIsNotMerged", "SdAdopt.IndexVerdict",
+                     "SdAdopt.SetupUsesTheCardsFolderWhenItsMoveFails", "SdAdopt.TheChoiceWaitsForItsCard",
+                     "SdAdopt.ADeviceSetUpBeforeTakesOnlyACardOfNanosStore",
+                     "SdAdopt.AHomeMoveThatDoesNotGoThroughUsesTheCardsFolder", "SdAdopt.OwnersCardOfTest42",
+                     "SdAdopt.AMoveThatFailsIsTriedAgainWhenTheCardComesBack"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_typec(self):
@@ -243,6 +276,66 @@ class Dwc3Debugfs(util.TestCase):
             self.assertRegex(text, DWC3_DEBUGFS)
         for text in ("/sys/kernel/debug/sprd_tcpm", "dwc3-sprd.ko", "/sys/class/typec/port0/data_role"):
             self.assertNotRegex(text, DWC3_DEBUGFS)
+
+
+class SdAdoptWiring(util.TestCase):
+    @staticmethod
+    def body(text, signature):
+        start = text.index(signature)
+        return text[start:text.index("\n}\n", start)]
+
+    def test_the_cards_esde_folder_is_used_whatever_the_moves_do(self):
+        """The ES-DE move sets aside a damaged card copy (Nano's item files, a gamelist) instead of
+        stopping, and stops on one it cannot read at all (read twice first), keeping it; setup and the
+        home use the card's folder as it is when their move does not go through; the home does Keep
+        ES-DE on the microSD card before the emulator adoption, whatever that did; setup records its
+        choice; a damaged scrape index is set aside at a load and a new one saved, one the other
+        process set aside first is read again, and one that cannot be opened is never saved over;
+        and NanoSdAdopt is built into Nano and its unit tests."""
+        patch = util.slurp(PATCH, text=True)
+        move, bios = nano_sources(["NanoSdMove.cpp", "NanoBiosUi.cpp"], patch)
+        # The files the patch changes rather than creates: what it adds to them.
+        scraper, wizard, bp = (self.added(patch, rel) for rel in ("NanoMenuScraper.cpp", "NanoMenuSetupWizard.cpp",
+                                                                   "Android.bp"))
+        self.assertNotIn("on the card cannot be read; nothing moved", move)
+        esde = self.body(move, "void NanoMenu::esdeMoveStart()")
+        self.assertIn("sdadopt::mergeItems(", esde)
+        self.assertEqual(esde.count("sdadopt::setAside("), 2)   # a gamelist, an item file: read whole, damaged
+        self.assertEqual(esde.count("sdReadFileTwice(card + \"/\" + rel"), 3)
+        self.assertIn("if (cardHas && !sdLoadXmlTwice(doc, there)) {", esde)
+        self.assertNotIn("Act::Want", move)
+        sdtick = self.body(move, "bool NanoMenu::esdeSdTick()")
+        self.assertIn("if (act == sdadopt::Act::UseAsIs || !sdHasFiles(kEsdeInternal, {})) {", sdtick)
+        self.assertIn("    esdeHomeMoveEnd(false);\n", sdtick)
+        tick = self.body(move, "void NanoMenu::emuSdTick()")
+        self.assertLess(tick.index("if (esdeSdTick()) return;"), tick.index("if (!emuSdMode())"))
+        self.assertLess(tick.index("if (mEmuSdAdoptStalled) return;"), tick.index("if (esdeSdTick()) return;"))
+        self.assertIn('property_set(kEmuSdAdoptFailedProp, "")', tick)   # tried again when the card comes back
+        finish = self.body(move, "void NanoMenu::sdMoveFinish(")
+        self.assertLess(finish.index("if (esdeRetry)"), finish.index("feInfoDialog(\"ES-DE Moved\""))
+        # A home move that does not go through: the card's folder as it is, before any other line.
+        failed = finish[finish.index("if (cancelled || !committed) {   // the card got back"):]
+        self.assertLess(failed.index("esdeHomeMoveEnd(cancelled);"), failed.index("if (!summary.empty())"))
+        self.assertIn("esdeUseCard(sd + \"/ES-DE\");", self.body(move, "void NanoMenu::esdeHomeMoveEnd(bool cancelled)"))
+        self.assertEqual(self.body(bios, "void NanoMenu::setupSdMoveTick()").count("esdeSetupAfterMove();"), 2)
+        self.assertIn("if (mSetupStep == SETUP_INSTALLING) esdeSdWant(std::string());", wizard)
+        self.assertIn("else if (mSetupStep == SETUP_SDCARD) esdeSdWant(mSetupSdEsde ? sdCardRoot() : std::string());",
+                      wizard)
+        self.assertIn("if (sdadopt::setAsideIfSame(indexPath, st, time(nullptr), &aside)) {", scraper)
+        self.assertIn("                saveScrapeIndex();\n", scraper)
+        self.assertIn("                loadScrapeIndex(true);\n", scraper)
+        self.assertIn("    if (fd < 0 && errno != ENOENT) {\n", scraper)
+        self.assertEqual(bp.count('"NanoSdAdopt.cpp"'), 2)
+
+    @staticmethod
+    def added(patch, rel):
+        """The lines PATCH adds to Nano's file REL, joined."""
+        head = f"diff --git a/{NANO}/{rel} b/{NANO}/{rel}\n"
+        start = patch.index(head)
+        end = patch.find("\ndiff --git ", start + len(head))
+        section = patch[start:end if end >= 0 else len(patch)]
+        return "".join(line[1:] + "\n" for line in section.split("\n")
+                       if line.startswith("+") and not line.startswith("+++"))
 
 
 class MonitorModeDialogs(util.TestCase):
