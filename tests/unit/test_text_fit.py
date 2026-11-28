@@ -1,8 +1,8 @@
 """Controller Bindings' texts fit Nano's screens (TODO.md, Controller Bindings explanation). Its
-description and Start + Select Hotkeys' (which points to Controller Bindings) wrap into 4 lines at
-640x480, 720x720 and 1280x720, and into the line cap at 480x640, in every language with the widest
-function button name, no line wider than the box. The toast "Games get Start + Select" fits the XMB
-clock bar without scrolling. So do dual screen mode's Switch Screen Button description and its notice
+description (naming the hotkey combo chosen, or the one for Hotkey Combo Off) and Hotkey Combo's
+(hotkey_combo_plan.md 2.1) wrap into 4 lines at 640x480, 720x720 and 1280x720, and into the line cap
+at 480x640, in every language with the widest function button name and combo, no line wider than the
+box. The toast "Games get <the combo>" fits the XMB clock bar without scrolling. So do dual screen mode's Switch Screen Button description and its notice
 "Swap Screens comes later" (dual_screen_43_plan.md 4.3), and Output Resolution's description, its
 "(native)" entry and its Auto row (auto_native_resolution_plan.md; the choices in the PS3 side panel).
 
@@ -38,11 +38,17 @@ FONTS = (NANO + "/ps3xmb/fonts/ps3-rodin-regular.ttf",
          "external/noto-fonts/notosansthai/NotoSansThai-Regular.ttf",
          "external/noto-fonts/notosanshebrew/NotoSansHebrew-Regular.ttf")
 
-DESC = ("Off until restart: games get Start + Select. Shortcuts, hold to quit, browser controls, mouse "
-        "mode stop. %s opens this menu.")
-HOTKEYS = ("On: Start + Select works like %s for hotkeys; hold it to quit. If a game needs it, turn off "
-           "Controller Bindings (Quick Menu).")
-TOAST = "Games get Start + Select"
+# comboText: %1$s the function button, %2$s the hotkey combo; the Off variant names the button only.
+DESC = ("Off until restart: games get %2$s. Shortcuts, hold to quit, browser controls, mouse mode stop. "
+        "%1$s opens this menu.")
+DESC_OFF = "Off until restart: browser controls and mouse mode stop. %s opens this menu."
+HOTKEYS = ("In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs "
+           "them, choose another or Off.")
+TOAST = "Games get %s"   # comboName
+QUIT = ("%1$s + this button closes the game and returns to the menu, as holding the %1$s button for 3 "
+        "seconds does. The emulator saves first where it can. Off by default.")
+# The combos Hotkey Combo offers, by their names in texts (NanoHotkeyCombo.h label).
+COMBOS = ("Start + Select", "L3 + R3")
 # Dual screen mode: the Switch Screen Button is kept for Swap Screens; until then the main screen glows
 # and Nano's menus show a notice (NanoMenuOverlay.cpp's screenSwap).
 SWAP_DESC = ("In Dual Screen, %s + this button is kept for Swap Screens. For now it only makes the main "
@@ -73,7 +79,16 @@ OLD = ("Off: the controller reaches apps as a plain gamepad, with no browser con
        "hotkeys. The %s button still works. On again after a restart.",
        "On: in a game, Start + Select works like the %s button for hotkeys (Start + Select + R1 saves), and "
        "holding Start + Select for 3 seconds closes the game. The game still sees Start and Select. In the "
-       "menus, Start + Select always opens the Quick Menu.")
+       "menus, Start + Select always opens the Quick Menu.",
+       # retired with Start + Select Hotkeys (hotkey_combo_plan.md 6.10)
+       "Start + Select Hotkeys",
+       "On: Start + Select works like %s for hotkeys; hold it to quit. If a game needs it, turn off "
+       "Controller Bindings (Quick Menu).",
+       "Off until restart: games get Start + Select. Shortcuts, hold to quit, browser controls, mouse mode "
+       "stop. %s opens this menu.",
+       "%1$s + this button closes the game and returns to the menu, as holding the %1$s button or Start + "
+       "Select for 3 seconds does. The emulator saves first where it can. Off by default.",
+       "Games get Start + Select")
 # Screens the descriptions must fit in 4 lines, and the portrait one where the cap is larger.
 SCREENS = ((640, 480), (720, 720), (1280, 720))
 PORTRAIT = (480, 640)
@@ -204,8 +219,11 @@ def side_panel_geometry(w, h):
     return dict(em=g["s"] * 26.0 * boost, room=w - g["s"] * 12.0 - tx)
 
 
-def fill(fmt, name):
-    """fnText: the function button's name in place of %s or %1$s."""
+def fill(fmt, name, combo=None):
+    """fnText: the function button's name in place of %s or %1$s; comboText also the combo's in place
+    of %2$s."""
+    if combo is not None:
+        fmt = fmt.replace("%2$s", combo)
     return re.sub(r"%(?:1\$)?s", lambda _m: name, fmt)
 
 
@@ -255,7 +273,7 @@ class Strings(util.TestCase):
 
     def test_the_menu_uses_them(self):
         added = literals(monaudio.added(self.sections[REL_MENU]))
-        for key in (DESC, HOTKEYS, TOAST):
+        for key in (DESC, DESC_OFF, HOTKEYS, TOAST, QUIT, "Hotkey Combo"):
             self.assertIn(key, added)
         for key in OLD:
             self.assertNotIn(key, added)
@@ -267,12 +285,14 @@ class Strings(util.TestCase):
         self.assertNotIn(MON_DESC_OLD, monitor)
 
     def test_the_toast_is_for_turning_bindings_off(self):
-        """The toast shows when Controller Bindings is committed as Off ("0"), not for other rows."""
+        """The toast shows when Controller Bindings is committed as Off ("0"), not for other rows, and
+        names the hotkey combo; with Hotkey Combo Off games gain nothing, and the toast is the usual one."""
         added = monaudio.added(self.sections[REL_MENU])
         self.assertRegex(added, r'bindingsOff = !strcmp\(b->key, "sys\.gammaos\.bindings\.enabled"\) '
                                 r'&& v == "0";')
-        self.assertRegex(added, r'photoShowBanner\(trDyn\(bindingsOff \? "%s" : "Setting changed"\)\)'
-                                % re.escape(TOAST))
+        self.assertIn("const bool gamesGetCombo = bindingsOff && devkeys::hotkeyCombo().enabled;", added)
+        self.assertRegex(added, r'photoShowBanner\(gamesGetCombo \? comboName\("%s"\) : '
+                                r'std::string\(trDyn\("Setting changed"\)\)\)' % re.escape(TOAST))
 
     def test_the_line_cap_uses_the_settled_label(self):
         """drawDesc's line cap comes from the active label's settled place, so it holds while the
@@ -285,11 +305,13 @@ class Strings(util.TestCase):
     def test_every_language_translates_them(self):
         langs = [p for p in self.sections if p.startswith(REL_I18N) and p.endswith(".json")]
         self.assertEqual(len(langs), 21)
-        for key in (DESC, HOTKEYS, TOAST, SWAP_DESC, SWAP_TOAST, MON_DESC, NATIVE):
+        conv = re.compile(r"%(?:[0-9]+\$)?s")
+        for key in (DESC, DESC_OFF, HOTKEYS, TOAST, QUIT, SWAP_DESC, SWAP_TOAST, MON_DESC, NATIVE):
             for lang, text in translations(self.sections, key).items():
                 self.assertTrue(text and text.strip(), f"{lang}: {key!r} is not translated")
-                self.assertEqual(re.findall(r"%(?:1\$)?s", text) != [], "%s" in key, (lang, key))
+                self.assertEqual(sorted(conv.findall(text)), sorted(conv.findall(key)), (lang, key))
                 self.assertEqual(len(re.findall(r"%", text)), key.count("%"), (lang, key))
+                self.assertNotIn("Start + Select", text, (lang, key))
         for key in OLD + (MON_DESC_OLD,):
             for lang, text in translations(self.sections, key).items():
                 self.assertIsNone(text, f"{lang} still has the old {key[:30]!r}")
@@ -313,13 +335,15 @@ class Fit(util.TestCase):
         return [("en", key)] + sorted((lang, text) for lang, text in found.items() if text)
 
     def widest(self, fmt, em):
-        return max((fill(fmt, n) for n in button_names()), key=lambda t: width(self.chain, t, em))
+        combos = COMBOS if "%2$s" in fmt else (None,)
+        return max((fill(fmt, n, c) for n in button_names() for c in combos), key=lambda t: width(self.chain, t, em))
 
     def test_toast_fits_without_scrolling(self):
         bad = []
         for w, h in SCREENS + (PORTRAIT,):
             g = toast_geometry(w, h)
-            for lang, text in self.texts(TOAST) + self.texts(SWAP_TOAST):
+            texts = [(lang, fill(t, c)) for lang, t in self.texts(TOAST) for c in COMBOS] + self.texts(SWAP_TOAST)
+            for lang, text in texts:
                 px = width(self.chain, text, g["em"])
                 if px > g["visible"]:
                     bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {g['visible']:.0f}")
@@ -388,7 +412,7 @@ class Fit(util.TestCase):
     def check_screen(self, exe, work, w, h):
         g = desc_geometry(w, h)
         cases = []
-        for key in (DESC, HOTKEYS, SWAP_DESC, MON_DESC):
+        for key in (DESC, DESC_OFF, HOTKEYS, SWAP_DESC, MON_DESC):
             for lang, text in self.texts(key):
                 cases.append((lang, key[:12], self.widest(text, g["em"])))
         px = raster(g["em"])

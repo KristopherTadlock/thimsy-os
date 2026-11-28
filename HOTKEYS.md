@@ -6,29 +6,34 @@ Status: implemented. The per-emulator bindings come from each emulator's source 
 
 ## What it does
 
-Hold the **Anbernic button**, or **Start + Select**, in a game and press another button:
+Hold the **Anbernic button**, or the **hotkey combo** (Start + Select by default), in a game and press another button:
 
 | Action | Default chord | Kind |
 |---|---|---|
-| Save state | Anbernic + R1, or Start + Select + R1 | one shot |
-| Load state | Anbernic + L1, or Start + Select + L1 | one shot |
-| Fast forward | Anbernic + R2, or Start + Select + R2 | toggle |
-| Rewind | Anbernic + L2, or Start + Select + L2 | toggle |
-| Quit game | Anbernic, or Start + Select, held on its own for 3 s | one shot |
+| Save state | Anbernic + R1, or the combo + R1 | one shot |
+| Load state | Anbernic + L1, or the combo + L1 | one shot |
+| Fast forward | Anbernic + R2, or the combo + R2 | toggle |
+| Rewind | Anbernic + L2, or the combo + L2 | toggle |
+| Quit game | Anbernic, or the combo, held on its own for 3 s | one shot |
 
 - R is "forward" (save, fast forward) and L is "back" (load, rewind).
 - **A chord acts the moment the button that completes it goes down**, everywhere: over a game and in Nano's own menus. Anbernic + R1 saves on R1's press, and Anbernic + the Button Map Button shows the map on its press. That button never reaches the game, and its release is swallowed.
-- **A button that starts chords acts on its own only when it is let go**, since until then it may still become a chord: the Anbernic button (the Quick Menu), Back, and Start + Select (the Quick Menu, in Nano's menus). Holds stay holds: 3 s to quit (or go Home), the 1 s *Quit Game Button* hold, and the 10 s recovery.
+- **A button that starts chords acts on its own only when it is let go**, since until then it may still become a chord: the Anbernic button (the Quick Menu), Back, and Start + Select or the hotkey combo (the Quick Menu, in Nano's menus). Holds stay holds: 3 s to quit (or go Home), the 1 s *Quit Game Button* hold, and the 10 s recovery.
 - Quit needs a 3 s hold with nothing else pressed, so it can't happen by accident. Any other key during the hold cancels it until every button is let go and the hold starts again.
-- Where the function button is Android's `HOME` key, its 3 s hold goes Home instead of quitting, with Universal Hotkeys on or off ([The function button is `HOME`](#the-function-button-is-home)). Start + Select's hold still quits.
+- Where the function button is Android's `HOME` key, its 3 s hold goes Home instead of quitting, with Universal Hotkeys on or off ([The function button is `HOME`](#the-function-button-is-home)). The hotkey combo's hold still quits; with Hotkey Combo Off no hold to quit is left there.
 - The buttons can be changed under **Settings → Gamepad Settings → Hotkeys**. *Quit Game Button* adds a button chord for quit; it is off by default.
-- The Anbernic button on its own opens the Quick Menu when it is **released**, over a game and in Nano's own menus alike. Start + Select opens the Quick Menu only in Nano's own menus, never in a game.
+- The Anbernic button on its own opens the Quick Menu when it is **released**, over a game and in Nano's own menus alike. Start + Select opens the Quick Menu only in Nano's own menus, never in a game. It always does there, whatever Hotkey Combo says, and the chosen combo does too.
 - Anbernic + Volume Up / Down changes the screen brightness everywhere. It is not a hotkey, and the Quick Menu does not open on that release.
 - Anbernic + Select turns the display shader on or off everywhere: Nano's menus, apps and games. The selected shader is kept (CRT Simple if none was ever chosen), so a shader that makes the screen unreadable can be turned off without seeing it. It replaces Power + Select, which is plain Power again.
 - Anbernic + Start opens the Applications view, and closes it again. Over a game the overlay rises on it, and closing it (Anbernic + Start, Start or B) returns to the game.
-- Anbernic + the **Button Map Button** (Hotkeys settings; by default the bottom face button, printed B on the RG Cube) shows the **button map**: how the controller in hand maps onto the console being emulated, with the hotkeys ([README, Button map](README.md#button-map)). It works over a game or app and in Nano's own menus, in every theme. Over a game the overlay rises on the map alone; the game keeps running under it with its input held back, as under the Quick Menu, and B, Back, Start, the chord again or a tap outside it closes it. In Nano's menus Start + Select + that button opens it too (never over a game, where Start + Select + B is a common combination). That raise doesn't reload Nano's lists or rebuild the XMB's graphics, which took most of a second on the RG Cube (a raise on the Quick Menu or Applications still does), so the map shows while the button is still down. The XMB is prepared only if something other than the map comes to be shown. Over Android Games (the system and its games) and most apps it does nothing; over a browser, or on a browser's entry in Applications, it shows the browser controls.
+- Anbernic + the **Button Map Button** (Hotkeys settings; by default the bottom face button, printed B on the RG Cube) shows the **button map**: how the controller in hand maps onto the console being emulated, with the hotkeys ([README, Button map](README.md#button-map)). It works over a game or app and in Nano's own menus, in every theme. Over a game the overlay rises on the map alone; the game keeps running under it with its input held back, as under the Quick Menu, and B, Back, Start, the chord again or a tap outside it closes it. In Nano's menus Start + Select + that button, or the hotkey combo + that button, opens it too (never over a game, where Start + Select + B is a common combination). A Button Map Button that is one of the combo's own buttons makes no such chord. That raise doesn't reload Nano's lists or rebuild the XMB's graphics, which took most of a second on the RG Cube (a raise on the Quick Menu or Applications still does), so the map shows while the button is still down. The XMB is prepared only if something other than the map comes to be shown. Over Android Games (the system and its games) and most apps it does nothing; over a browser, or on a browser's entry in Applications, it shows the browser controls.
 - None of these is a hotkey: they work with Universal Hotkeys off, the Quick Menu does not open on that release, and the game never sees that Start, Select or Button Map Button. Start and Select can't be hotkey buttons.
-- With Start + Select, the game still sees Start and Select: they can't be held back without delaying them. Start + Select is not a chord when another pad button is already held (A + B + Start + Select resets many games).
+- The game still sees the combo's two buttons: they can't be held back without delaying them (an L3 held to sprint, for one). The combo is not a chord when another pad button is already held (A + B + Start + Select resets many games; Start and Select count as other buttons when the combo is L3 + R3), or when its two buttons come from two controllers. The built-in controls count as one controller.
+- **Hotkey Combo** (Settings → Gamepad Settings → Hotkeys, `persist.gammaos.hotkeys.combo`): Start + Select (default), L3 + R3, or Off. Off leaves the Anbernic button's hotkeys only. L3 + R3 is offered only where the built-in controller has stick clicks (`"stick_clicks": false` in `device_keys.json` says it has none), and is a chord only when both go down within 200 ms, so an L3 held to sprint and a later R3 are not one. Start + Select has no such window.
+- With L3 + R3, put the hotkeys on shoulder buttons: a face button is hard to reach with both thumbs on the sticks. A hotkey or the Button Map Button can still be L3 or R3: Anbernic + L3 runs it, but the combo never makes a chord with its own buttons.
+- With L3 + R3 and Universal Hotkeys on, RetroArch's own menu moves off L3 + R3, where RetroArch ships it, to holding Start (`input_menu_toggle_gamepad_combo` 2 → 7, in its default config and in the one Nano's launches pass). Nano puts 2 back when the combo changes or Universal Hotkeys goes off. It changes only the shipped 2 (and its own 7, marked in `persist.gammaos.hotkeys.ra_combo_moved`); any other value is the user's and stays. It runs when the home starts, and when one of the two settings is changed while RetroArch isn't running. The button map shows "Hold Start" for that menu.
+- Select stays RetroArch's own hotkey button (Select + L2 / R2 / R1 / A) whatever the combo is.
+- What L3 + R3 also does in some emulators: M64Plus FZ's default profile has L3 = Z and R3 = Start, so the combo presses Z and Start (the game pauses); drastic-nano's R3 turns the touch cursor on or off by default, so the combo does that too in a DS game; PS2 and PS1 DualShock games get both stick clicks at once.
 - On the touchscreen, a two-finger tap opens or closes the Quick Menu, and a three-finger tap opens or closes the Applications view, in Nano's own menus (not over a game or app).
 
 Each emulator has its own hotkeys, or none. A per-emulator **profile** turns the five actions into whatever that emulator understands. Adding an emulator means adding a profile file, with no code change.
@@ -74,17 +79,18 @@ It runs while a game is in front (`app_launched`, overlay down, screen on):
    - after a chord: nothing more;
    - alone, within 3 s: the overlay rises on the Quick Menu.
 4. **Hold to quit:** the Anbernic button held on its own for 3 s runs quit, and its release opens nothing. Any other key pressed during the hold cancels it. With Universal Hotkeys off there is no hold to quit, and a release within 10 s opens the Quick Menu as before. Where the button is Android's `HOME` key the hold goes Home instead, with hotkeys on or off, and a release opens the Quick Menu only within 3 s ([The function button is `HOME`](#the-function-button-is-home)). The 10 s emergency recovery hold (BACK, `BUTTON_MODE`, or the function button on a device with no Back) is unchanged, and checks the key is still down when it fires. It also works while Nano's overlay holds input back (`sys.gammaos.nano.drop_input`, which a crash can leave set): `BUTTON_MODE`, F10 and `HOME` get through to it then, as Back does, so it works where the recovery key is the function button. They get through only for the hold: while Nano holds input they don't reach the app, raise the Quick Menu or go Home. Injected keys (a hotkey's own, `input keyevent`) neither start nor cancel it. The D-pad reaches Android as a hat axis, so over an Android app it doesn't cancel a hold.
-5. **Start + Select:** the second of the two pressed while the other is held, with no other pad button down, arms the chord. Both keys still reach the app. Their down state is tracked from the key events, and a chord whose key-ups went missing (the overlay holds them back) is dropped at the next key.
-   - A hotkey button pressed while both are held runs its hotkey and is swallowed like an Anbernic chord. Any other key reaches the app. A game's own combination that starts with Start + Select and then adds a hotkey button (L + R + Start + Select resets DS games) runs the hotkeys instead; *Start + Select Hotkeys* off avoids that.
-   - Held for 3 s with nothing else pressed, it runs quit. Any other key, or Start or Select pressed again, cancels the hold until both are let go.
+5. **The hotkey combo** (Start + Select by default): the second of the two pressed while the other is held, from the same controller, with no other pad button down, arms the chord. With a stick click in the pair (L3 + R3) the second must come within 200 ms of the first. Both keys still reach the app. Their down state is tracked from the key events, and a chord whose key-ups went missing (the overlay holds them back) is dropped at the next key. The decision is `ThimsyDeviceKeys.comboStep`, held to the same cases as Nano's and drastic-nano's (`NanoHotkeyCombo.h`).
+   - A hotkey button pressed while both are held runs its hotkey and is swallowed like an Anbernic chord. Any other key reaches the app. A game's own combination that starts with the combo and then adds a hotkey button (L + R + Start + Select resets DS games) runs the hotkeys instead; another combo, or Off, avoids that.
+   - Held for 3 s with nothing else pressed, it runs quit. Any other key, or one of its buttons pressed again, cancels the hold until both are let go.
    - It never opens the Quick Menu over a game.
-   - *Start + Select Hotkeys* (`persist.gammaos.hotkeys.startselect`) turns it off.
+   - The setting is read at each of its keys. A chord made with a combo that has since changed is dropped.
+   - *Hotkey Combo* Off (`persist.gammaos.hotkeys.combo` = `NONE`) turns it off. Before build 43 this was *Start + Select Hotkeys* (`persist.gammaos.hotkeys.startselect`): while the new property is unset its Off still counts, and at start Nano turns it into `NONE`.
 6. **Quit button:** if *Quit Game Button* is set, that button must stay down for 1 s (*Hold to Quit*). Releasing it earlier cancels.
 7. **Order of presses:** only Anbernic first, then the button, is a chord. A button already held when Anbernic goes down passes through untouched.
-8. **A lost key-up:** if the Anbernic button's key-up goes missing, a later chord checks that it is physically down before acting. Start + Select reads both buttons' physical state.
+8. **A lost key-up:** if the Anbernic button's key-up goes missing, a later chord checks that it is physically down before acting. The hotkey combo reads both buttons' physical state.
 9. **A key-up left over:** when the app stops while the Anbernic button or Back is held (a hold to quit, the 10 s recovery), the chords are forgotten, and that button's key-up, if it still comes, is dropped.
 
-Nano's own menus follow the same rule. The Quick Menu toggles on release, and a button pressed while the Anbernic button is held cancels it and is ignored. Back pressed while the Anbernic button is held is a chord too: neither the Quick Menu nor Back acts. Start and Select act when they are released, so pressing both together toggles the Quick Menu once both are up. A key pressed while either is held cancels its action. Anbernic + Volume is brightness, and cancels the Quick Menu like any other chord. Anbernic + Select (shader) and Anbernic + Start (Applications) act on the press and are not a Start + Select chord; Select's search and Start's own action don't run. Applications closes back to where it was opened from, and Start on its own closes it too. Anbernic + the Button Map Button opens the button map on the press (or closes it); so does Start + Select + that button, which marks the Start + Select chord used so its release opens nothing. While the map is up it takes every key but Power, Volume and the mouse's left and middle buttons (a click acts as a tap; the wheel scrolls the map), and a key that closed it has its release dropped. Where the Anbernic button is Android's `HOME` key, holding it on its own for 3 s goes Home there too, and only a shorter press toggles the Quick Menu.
+Nano's own menus follow the same rule. The Quick Menu toggles on release, and a button pressed while the Anbernic button is held cancels it and is ignored. Back pressed while the Anbernic button is held is a chord too: neither the Quick Menu nor Back acts. Start and Select act when they are released, so pressing both together toggles the Quick Menu once both are up. The hotkey combo's buttons do the same when the combo is another pair (with L3 + R3, ES-DE's random game on L3 or R3 comes on the release). A key pressed while one of them is held cancels its action. Anbernic + Volume is brightness, and cancels the Quick Menu like any other chord. Anbernic + Select (shader) and Anbernic + Start (Applications) act on the press and are not a Start + Select chord; Select's search and Start's own action don't run. Applications closes back to where it was opened from, and Start on its own closes it too. Anbernic + the Button Map Button opens the button map on the press (or closes it); so does Start + Select (or the hotkey combo) + that button, which marks that chord used so its release opens nothing. While the map is up it takes every key but Power, Volume and the mouse's left and middle buttons (a click acts as a tap; the wheel scrolls the map), and a key that closed it has its release dropped. Where the Anbernic button is Android's `HOME` key, holding it on its own for 3 s goes Home there too, and only a shorter press toggles the Quick Menu.
 
 ### ThimsyHotkeyController (system_server)
 
@@ -197,7 +203,7 @@ The user's own bindings are never replaced in `add` mode: a hotkey whose setting
 | Load State Button | `persist.gammaos.hotkeys.load` | L1 |
 | Fast Forward Button | `persist.gammaos.hotkeys.fastforward` | R2 |
 | Rewind Button | `persist.gammaos.hotkeys.rewind` | L2 |
-| Start + Select Hotkeys | `persist.gammaos.hotkeys.startselect` | On |
+| Hotkey Combo | `persist.gammaos.hotkeys.combo` | Start + Select (`BUTTON_START+BUTTON_SELECT`); also L3 + R3 (`BUTTON_THUMBL+BUTTON_THUMBR`, with stick clicks only) and Off (`NONE`) |
 | Quit Game Button | `persist.gammaos.hotkeys.quit` | Off |
 | Hold to Quit | `persist.gammaos.hotkeys.quithold` | On |
 | Button Map Button | `persist.gammaos.hotkeys.buttonmap` | Bottom (B) (`FACE_SOUTH`) |
@@ -206,7 +212,8 @@ The user's own bindings are never replaced in `add` mode: a hotkey whose setting
 - A button can be A, B, X, Y, L1, R1, L2, R2, L3, R3, or Off. Start and Select are reserved for Anbernic + Start and Anbernic + Select, and a D-pad direction does nothing over apps (the D-pad reaches Android as a hat axis, which `PhoneWindowManager` never sees); a hotkey set to one of these earlier is turned Off.
 - Two hotkeys can't share a button: choosing a button another hotkey has swaps the two. Button Map Button joins the rule. Its options are by position, labelled with the RG Cube's print (Bottom (B), Right (A), Top (X), Left (Y)), plus L1, R1, L2, R2, L3, R3 and Off; the hotkeys' A/B/X/Y are Android keycodes, so the rows are compared as the buttons they press: with gammapad off the hotkeys' A is the bottom button. When one row takes another's button, that row gets the first one's old button in its own words, and Button Map, which can't hold a D-pad direction, takes the first face button nothing holds.
 - At start Nano moves Button Map Button off a button a universal hotkey already has (an earlier Save State on A): the hotkey keeps it, and the map takes the first free face button (bottom, right, top, left), or Off when all four are hotkeys. The log says which.
-- **Controller Bindings** in the Quick Menu (`sys.gammaos.bindings.enabled`, On at every boot) set to Off gives games Start + Select until a restart: Start + Select's hotkeys and its hold to quit stop, in apps, along with the other controller bindings (the browser controls, mouse mode and its combo). The Anbernic button still opens the Quick Menu, and its hotkeys stay. Turning it off shows "Games get Start + Select", and the *Start + Select Hotkeys* description points to it for a game that needs Start + Select.
+- **Controller Bindings** in the Quick Menu (`sys.gammaos.bindings.enabled`, On at every boot) set to Off gives games the hotkey combo's buttons until a restart: the combo's hotkeys and its hold to quit stop, in apps and DS games, along with the other controller bindings (the browser controls, mouse mode and its combo). The Anbernic button still opens the Quick Menu, and its hotkeys stay. Its description and the toast name the combo chosen ("Games get L3 + R3"); with Hotkey Combo Off they name none, and the toast is the usual "Setting changed". The button map hides the combo's row while it is off. The *Hotkey Combo* description says to choose another combo, or Off, for a game that needs the buttons.
+- At start Nano turns a stick-click combo into Start + Select where the built-in controller has no stick clicks, and stores a pair in the order the menu lists it.
 
 Nano's libretro player only runs during the Quick Resume preview, so it has no hotkeys.
 
@@ -273,6 +280,7 @@ The two resolvers are held to the same test cases (`gammaos-nano/test/fixtures/d
 - **A function key without `gamepad_only`** counts over apps only from a built-in device or a gamepad, so a plugged-in keyboard's Home stays Home.
 - **An entry without `function` or `back`:** takes the default's. `"function": []` means the device has no function button.
 - **`"fallback": "back"`:** Back doubles as the function button (below).
+- **`"stick_clicks": false`:** the built-in controller has no L3 and R3, so Hotkey Combo doesn't offer L3 + R3 there. Unset is true. No device sets it yet: each needs a `getevent -lp` check first (below).
 
 The default function buttons are F10 (gamepad only), `BUTTON_MODE` and `HOME`, and the default Back is `BACK`. The Cube's own entry leaves out `HOME`, so nothing on the Cube changes.
 
@@ -351,6 +359,7 @@ Not supported, so not in the table: AYN Thor, the GammaOS Core (Android TV) devi
 - **RG405V:** that the side button sends 68, and its model string.
 - **Air Mini:** the printed label.
 - **TrimUI and MagicX:** when Menu also sends 256.
+- **Every device, for the hotkey combo:** whether the built-in controller sends L3 and R3 (317, 318; set `"stick_clicks": false` where it doesn't: likely the TrimUI Brick and the MagicX Mini Zero 28), whether a driver declares them without wiring them, and whether Start, Select, L3 and R3 all come from one input node (`dumpsys input` also shows whether the built-in pad counts as external). The combo's two buttons must come from one controller, and every built-in node counts as one.
 - **Any GammaPad device on a Thimsy build:** `dumpsys input`, to see which virtual product ID (`0b13` or `02fd`) and key layout are in use.
 
 ### Back acts when it is let go
@@ -361,7 +370,7 @@ On every device, the RG Cube included, the Back button acts on its release, neve
   - The press is held back.
   - Let go on its own, the app gets a normal Back press and release (injected), without the virtual-key vibration.
   - Held to the long press, it runs the long-press-Back exit as before (where a long-press action is set), and the release sends nothing. A release that comes as the long press fires does exactly one of the two, never both.
-  - Pressed during the Anbernic or Start + Select 3 s hold to quit, it cancels the hold, like any other key.
+  - Pressed during the Anbernic or hotkey combo 3 s hold to quit, it cancels the hold, like any other key.
   - Pressed while the Anbernic button is held, it makes a chord: the Anbernic button's release opens no Quick Menu, and with Universal Hotkeys on the release sends nothing. With them off the app gets Back as usual.
   - If the app stops while Back is held, Back's key-up, when it comes, is dropped.
   - Any other key pressed while it is held (Volume, a RetroArch Back + button combination) means nothing is sent. A key-up cancelled by the system (a device reset mid-press) sends nothing either.
@@ -396,7 +405,7 @@ The decision on release is `devkeys::backRelease` (C++) and `ThimsyDeviceKeys.ba
   - Being `BACK`, it is the 10 s recovery key too.
   - B is not Back on these devices.
 - **A device with a function button but no Back button** (none known): the function button becomes the 10 s recovery key. PhoneWindowManager adds it when a device's entry has no Back.
-- **On every device:** Start + Select still does every hotkey and the 3 s quit, and Power held raises the Quick Menu over a game.
+- **On every device:** the hotkey combo (Start + Select unless changed) still does every hotkey and the 3 s quit, Start + Select opens the Quick Menu in Nano's menus, and Power held raises the Quick Menu over a game.
 
 ### The Quick Menu stays reachable
 
@@ -406,7 +415,7 @@ Kiosk Mode (Quick Menu, `persist.gammaos.nano.kiosk`) changes only the ES-DE hom
 - Turning Kiosk Mode on also turns *Anbernic Button Opens Quick Menu* back on, rather than refusing: Kiosk Mode is turned on from the Quick Menu, and its design relies on the button to get back there.
 - Nano treats Kiosk Mode as off while the button doesn't open the Quick Menu (`devkeys::kioskInEffect`), whatever the properties say, so an `adb setprop` or an old saved state can't lock the menus away either. Where the function button is `HOME`, the button always opens the Quick Menu, so Kiosk Mode is unaffected there.
 
-Other routes to the Quick Menu in Nano's menus, which no setting turns off: Start + Select (Universal Hotkeys, *Start + Select Hotkeys* and Controller Bindings only affect games), and the two-finger tap on the touchscreen (unless *Touch Input* is off). Over a game, Power held raises it and a long press of Back closes the game. Universal Hotkeys off only removes the chords and the hold to quit; the Anbernic button still opens the Quick Menu.
+Other routes to the Quick Menu in Nano's menus, which no setting turns off: Start + Select (Universal Hotkeys, *Hotkey Combo* and Controller Bindings only affect games), and the two-finger tap on the touchscreen (unless *Touch Input* is off). Over a game, Power held raises it and a long press of Back closes the game. Universal Hotkeys off only removes the chords and the hold to quit; the Anbernic button still opens the Quick Menu.
 
 ### Adding a device
 
@@ -439,16 +448,17 @@ On the device, for each emulator:
 3. **Watch the log:** `adb logcat -s GammaHotkeys` shows each action, the profile and the driver, and Nano logs `hotkeys: bound keys in <file>`.
 4. **Check the edge cases:**
    - Anbernic alone opens the Quick Menu on release;
-   - Anbernic, or Start + Select, held 3 s quits; a key pressed during the hold cancels it;
+   - Anbernic, or the hotkey combo, held 3 s quits; a key pressed during the hold cancels it;
    - on a device whose function button is `HOME` (KT-R1, ZPG A1, Pocket Micro): a tap opens the Quick Menu, a 3 s hold goes Home over a game (RetroArch saves first) and in Nano's menus, with Universal Hotkeys on and off, and with Toolbox's switch showing a fixed On;
    - Toolbox's switch off turns Kiosk Mode off, and Kiosk Mode on turns the switch back on;
-   - Start + Select + R1 saves, and Start + Select released opens nothing in a game;
+   - the combo + R1 saves, and the combo released opens nothing in a game;
+   - with Hotkey Combo set to L3 + R3 (the device checks in hotkey_combo_plan.md section 9): L3 + R3 + R1 saves; L3 held, R3 a second later, then R1 does not; Start + Select + R1 does not; RetroArch's menu opens on holding Start, not on L3 + R3, and `retroarch.cfg` has `input_menu_toggle_gamepad_combo = "7"` until the combo goes back;
    - Anbernic + an unmapped button does nothing;
    - the 10 s emergency hold still recovers, with Nano's overlay up too;
    - Anbernic + Back over an app opens nothing and, with Universal Hotkeys on, doesn't go back;
    - Anbernic + Select turns the shader off and on again, in Nano and in a game, and Power on its own sleeps;
    - Anbernic + Start opens Applications over a game, and Start, B or Anbernic + Start returns to the game;
-   - Anbernic + the bottom button opens the button map over a game (the game keeps running, gets no input, and never sees the button) and in Nano's menus; Start + Select + the bottom button opens it in Nano's menus only; B, Start, the chord again or a tap outside closes it; with Universal Hotkeys off it still works; on Android Games (the system and a game) and Settings it does nothing (`logcat | grep buttonmap:` shows what Nano resolved);
+   - Anbernic + the bottom button opens the button map over a game (the game keeps running, gets no input, and never sees the button) and in Nano's menus; Start + Select (or the hotkey combo) + the bottom button opens it in Nano's menus only; B, Start, the chord again or a tap outside closes it; with Universal Hotkeys off it still works; on Android Games (the system and a game) and Settings it does nothing (`logcat | grep buttonmap:` shows what Nano resolved);
    - rewind released when the Quick Menu opens.
-   - chords act on the press: hold Anbernic, press R1 and keep it down; the save happens (and RetroArch shows its message) before R1 is let go. The same for Anbernic + the bottom button (the map shows while it is held) and Start + Select + R1. To time it: `adb shell getevent -lt` beside `adb logcat -v monotonic -s GammaHotkeys WindowManager GammaOSNano` (both in seconds since boot); the R1 `DOWN` and the `save_state -> ...` line should be a few ms apart, and Nano's `overlay: button map ready N ms after the raise began` within about 200 ms of the button map button's `DOWN` (`GammaOS Nano: Anbernic+South -> overlay button map`).
+   - chords act on the press: hold Anbernic, press R1 and keep it down; the save happens (and RetroArch shows its message) before R1 is let go. The same for Anbernic + the bottom button (the map shows while it is held) and the combo + R1. To time it: `adb shell getevent -lt` beside `adb logcat -v monotonic -s GammaHotkeys WindowManager GammaOSNano` (both in seconds since boot); the R1 `DOWN` and the `save_state -> ...` line should be a few ms apart, and Nano's `overlay: button map ready N ms after the raise began` within about 200 ms of the button map button's `DOWN` (`GammaOS Nano: Anbernic+South -> overlay button map`).
    - Back acts on release: in an app (Settings, a browser) a tap goes back once when let go, a long press runs the exit, and Back held while Volume is pressed never goes back. In Nano's menus Back goes back on release and never repeats while held.

@@ -509,15 +509,20 @@ It also changes Nano:
   RetroArch's copy is `rg_cube_8_7_cropped.slangp`, also used with Aspect
   Ratio set to Full; it stretches every frame to 800 × 720 (as tall as the
   output's shorter side and 10/9 as wide).
-- **Start + Select:** in Nano's menus Start and Select act when released, and
-  both pressed together open or close the Quick Menu. In a game, Start +
-  Select works like the Anbernic button for hotkeys (Start + Select + R1
-  saves), but never opens the Quick Menu, and the game still sees both
-  buttons. **Start + Select Hotkeys** (Gamepad Settings → Hotkeys) turns it
-  off. A game that needs Start + Select gets it with Controller Bindings off
-  (Quick Menu). See [HOTKEYS.md](HOTKEYS.md).
-- **Hold to quit:** holding the Anbernic button, or Start + Select, on its own
-  for 3 seconds closes the game; any other button pressed during the hold
+- **Hotkey Combo** (Gamepad Settings → Hotkeys): Start + Select (default),
+  L3 + R3, or Off. In a game the combo works like the Anbernic button for
+  hotkeys (Start + Select + R1 saves), but never opens the Quick Menu, and the
+  game still sees both buttons. Both must come from one controller. L3 + R3 is
+  offered only where the built-in controller has stick clicks, and makes a
+  chord only when both go down within 200 ms. With L3 + R3, RetroArch's own
+  menu moves from L3 + R3 to holding Start, and Start + Select is the game's
+  again. A game that needs the combo's buttons gets them with another combo,
+  Off, or Controller Bindings off (Quick Menu). In Nano's menus Start and
+  Select act when released, and both pressed together open or close the
+  Quick Menu, whatever the setting; the chosen combo does too. See
+  [HOTKEYS.md](HOTKEYS.md).
+- **Hold to quit:** holding the Anbernic button, or the hotkey combo, on its
+  own for 3 seconds closes the game; any other button pressed during the hold
   cancels it. The optional Quit Game Button is off by default, and Start and
   Select cannot be it (Anbernic + Start opens Applications).
 - **Brightness:** hold the Anbernic button and press Volume Up / Down, in
@@ -562,7 +567,7 @@ It also changes Nano:
   | Left stick | Scroll |
   | Right stick | Mouse cursor |
   | D-pad | Arrow keys |
-  | L3 / R3 | Close tab / new tab |
+  | L3 / R3 | Close tab / new tab (on the release while L3 + R3 is the hotkey combo) |
   | Start | Address bar |
   | Select | Bookmarks |
 
@@ -570,7 +575,7 @@ It also changes Nano:
   open tabs, Select + D-pad scrolls, and Select + A turns cursor mode on or
   off. In cursor mode the D-pad moves the cursor (faster the longer it is
   held), A clicks (hold to drag) and X right-clicks. The Anbernic button (with
-  its hotkeys), the Back key and Start + Select (held together) still work as
+  its hotkeys), the Back key and the hotkey combo (held together) still work as
   everywhere else, and the
   controls step aside while Nano's overlay or keyboard is up, and mouse mode
   turns off while they run.
@@ -809,12 +814,13 @@ It also changes Nano:
   everything queued. The service runs at low CPU and disk priority, gives way to
   a game when memory runs short, and uses one connection on devices with about
   1 GB of RAM.
-- **Controller Bindings** (Quick Menu) set to Off gives games Start + Select
-  until a restart: Start + Select's hotkeys and hold to quit (DS games
-  included), the browser controls and mouse mode with its combo stop. The
-  Anbernic button still opens the Quick Menu, and its hotkeys, its hold to
-  quit and Back still work. Turning it off shows "Games get Start + Select". It is On again after
-  a restart (`sys.gammaos.bindings.enabled`).
+- **Controller Bindings** (Quick Menu) set to Off gives games the hotkey
+  combo's buttons until a restart: the combo's hotkeys and hold to quit (DS
+  games included), the browser controls and mouse mode with its combo stop.
+  The Anbernic button still opens the Quick Menu, and its hotkeys, its hold to
+  quit and Back still work. Turning it off shows "Games get" and the combo
+  ("Games get Start + Select"); with Hotkey Combo Off its text names no combo.
+  It is On again after a restart (`sys.gammaos.bindings.enabled`).
 - **Setup:** Wi-Fi comes before the time zone. With an internet connection,
   setup sets the clock from the internet, finds the time zone from the
   connection and picks the date and time formats that go with it, then shows
@@ -930,7 +936,8 @@ then the hotkeys (the universal chords and the emulator's own).
   ES-DE and Minima). In the menus it is the focused system's emulator, a
   game's own emulator (Game Options → Emulator) or a Recently Played entry's
   (nothing at the DSi or Minima category list, or with a dialog or a settings
-  screen up); Start + Select + the Button Map Button opens it there too. With
+  screen up); Start + Select, or the hotkey combo, + the Button Map Button
+  opens it there too. With
   the Quick Menu up over a game it shows that game's map, and closing it goes
   back to the Quick Menu. Over a game it is the emulator in front: the
   RetroArch core Nano launched, or the one RetroArch's own history names when

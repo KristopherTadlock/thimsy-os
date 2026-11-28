@@ -57,7 +57,7 @@ Phases (§9):
 
 Decided on 2026-11-13 (the open questions in §10):
 
-- **Two chords.** Anbernic + the bottom button opens the map everywhere: over a game or app, and in Nano's own menus. Start + Select + the bottom button also opens it, but **only in Nano's own menus** (any theme, and the overlay raised as the launcher), never over a game, where it is a common in-game combination. `bmap::Trigger {kFunctionSouth, kStartSelectSouth}`, `bmap::Where {kNanoMenus, kOverGame}` and `bmap::triggerOpens(t, w)` hold the rule; unit-tested (`ButtonMapTrigger.*`).
+- **Two chords.** Anbernic + the bottom button opens the map everywhere: over a game or app, and in Nano's own menus. Start + Select + the bottom button also opens it, but **only in Nano's own menus** (any theme, and the overlay raised as the launcher), never over a game, where it is a common in-game combination. `bmap::Trigger {kFunctionSouth, kComboSouth}`, `bmap::Where {kNanoMenus, kOverGame}` and `bmap::triggerOpens(t, w)` hold the rule; unit-tested (`ButtonMapTrigger.*`). Since build 43 the hotkey combo (hotkey_combo_plan.md; Start + Select by default) + the bottom button opens it in the menus too, and Start + Select always does.
 - **No pause.** Over a game the map is the Quick Menu's kind of overlay: it takes the game's input while it is up, and the game keeps running (`bmap::kPausesGame = false`, `kBlocksGameInput = true`). That includes drastic-nano.
 - **Gammapad is never turned on** by the map (`bmap::kTurnsOnGammapad = false`). In a browser with gammapad off the controls list is still shown, greyed, with one hint line saying what to turn on (§8).
 
@@ -143,7 +143,7 @@ Insert into `interceptKeyBeforeQueueing`, in the Anbernic + Select / Start block
 
 ### 1.5 Nano: menus, overlay up, and the raise
 
-- **Start + Select + bottom, menus only.** Nano's input code opens the map when Start and Select are held and the bottom button (by position, through the pad model) goes down, only while a menu is Nano's own (`triggerOpens(kStartSelectSouth, kNanoMenus)`). Not while a game is in front, and not in drastic-nano.
+- **Start + Select + bottom, menus only.** Nano's input code opens the map when Start and Select are held and the bottom button (by position, through the pad model) goes down, only while a menu is Nano's own (`triggerOpens(kComboSouth, kNanoMenus)`). Not while a game is in front, and not in drastic-nano. The hotkey combo + bottom does the same, except where the Button Map Button is one of the combo's own buttons.
 - **Menus and overlay up.** Add a branch next to Anbernic + Select / Start (`nano/NanoMenuInput.cpp:2990-3008`): `mAnbernicHeld && keyHeld(F10|BTN_MODE) && ev.value==1 && bmap::isButtonMapEvdev(fd, ev.code)`. It clears `mAnbernicArmed`, toggles the button map (open, or close if open) and `continue`s. The fd gives the device (`mInputFdNames`, `EVIOCGID`) for §4.
 - **Raise over a game.** `overlayShow` already consumes `qs_summon` (`nano/NanoMenuOverlay.cpp:412-414`) and opens Applications for 2 (`:626-629`). Add `summon == 3 && !mOverlayWallpaper → buttonMapOpen(ctxFromForeground())`. The "layer still up" path also needs it (`nano/NanoMenuOverlay.cpp:1686-1711`).
 - **Dismiss.** The same chord, B (the button that is Back in Nano: evdev `BTN_EAST`, §1.1), Start, or a tap outside the panel. The game kept running under the map, and its input was blocked while the map was up. Closing returns input to the game the way Back on a summoned Applications view does (`quickMenuBackResumes`, `nano/NanoMenuPS3Menu.cpp:1990-1996`; `overlayResume`, `nano/NanoMenuOverlay.cpp:955`). From the menus it just closes. Moving around the panel (D-pad, left stick, L1 / R1, touch) is in §6.5.
@@ -792,7 +792,7 @@ Measured in phase 2 (`nano-buttonmap --dump` on the golden scenes). The design t
 ### 7.3 Hotkeys section
 
 Built from the emulator's hotkey profile (`nanohotkeys::loadProfiles`, `nano/NanoHotkeys.h:20-22`; profile format in `HOTKEYS.md` "Profiles") and the current chord buttons (`persist.gammaos.hotkeys.*`, `nano/NanoMenuPS3Menu.cpp:9661-9668`):
-- Universal: "Anbernic + R1 — Save state", "Anbernic + L1 — Load state", "Anbernic + R2 — Fast forward", "Anbernic + L2 — Rewind", "Hold Anbernic 3 s — Quit". This is only the actions whose driver isn't `none` for that profile, the same rule as Emulator Support (`nano/NanoMenuPS3Menu.cpp:2713-2735`). "Start + Select + …" is added when `persist.gammaos.hotkeys.startselect` is on.
+- Universal: "Anbernic + R1 — Save state", "Anbernic + L1 — Load state", "Anbernic + R2 — Fast forward", "Anbernic + L2 — Rewind", "Hold Anbernic 3 s — Quit". This is only the actions whose driver isn't `none` for that profile, the same rule as Emulator Support (`nano/NanoMenuPS3Menu.cpp:2713-2735`). The hotkey combo's row ("Start + Select", or "L3 + R3", from the pad's own labels) follows `persist.gammaos.hotkeys.combo`: none when it is Off, when the pad lacks one of its buttons, or while Controller Bindings is off (build 43; it was `persist.gammaos.hotkeys.startselect`). RetroArch's menu combo 7 shows as "Hold Start".
 - The fixed chords: "Anbernic — Quick Menu", "Anbernic + Start — Applications", "Anbernic + Select — Shader on/off", "Anbernic + Volume — Brightness", and the button map chord itself.
 - The emulator's own in-game hotkeys, when the reader found them in the emulator's config:
   - RetroArch `input_menu_toggle_btn` / `input_enable_hotkey_btn` plus the hotkey binds;
@@ -840,7 +840,7 @@ The buttons are gammapad's **transformed** codes: after the by-print vendor layo
 | Select + D-pad | Scroll | `:512-517` |
 | Select + A | Cursor mode on/off (toast) | `:327-333` |
 | Cursor mode: D-pad | Move the cursor, faster the longer it's held | `:519-522` |
-| Start + Select held | Passes through to the system (hotkeys, hold to quit) | `startChord`, `:255-265` |
+| Start + Select held (since build 43 the hotkey combo, `HOTKEY_COMBO` in browser.json) | Passes through to the system (hotkeys, hold to quit) | `startChord`, `:255-265` |
 | Anbernic + … | The Anbernic chords as everywhere | `:191-214` |
 
 **Overlay behaviour**
@@ -1040,7 +1040,7 @@ Total: about 20-27 working days. Phases 1-2 can start before any device time and
 **Open questions: answered by the user on 2026-11-13** (recorded in §1, §6.5, §7.1, §8)
 1. Pause? **No.** The map blocks the game's input and the game keeps running, also in drastic-nano.
 2. Browser with gammapad off? **The greyed list with the hint line.** Thimsy never turns gammapad on by itself.
-3. Start + Select + bottom? **Yes in Nano's own menus, not in a game.**
+3. Start + Select + bottom? **Yes in Nano's own menus, not in a game.** (Build 43: the hotkey combo + bottom too.)
 
 **Findings outside this feature** (found during the research; each is a separate fix)
 1. **Browser controls need Controller Enable**, which is off by default (§8). `README.md:450-482` doesn't say so.

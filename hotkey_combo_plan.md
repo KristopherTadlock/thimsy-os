@@ -1,6 +1,6 @@
 # Hotkey Combo Plan
 
-Status: design plan with a read-only audit, revised after two technical reviews. Nothing is implemented.
+Status: phases 1-6 implemented for build 43 (item `combo`), with D1 the short list and D8 the same controller (owner) and the plan's recommendations for the rest (OWNER_DECISIONS_43.md, combo-*). Not done: the §9 device checks and Phase 0's device facts (`stick_clicks` per device, the emulators' own L3/R3 binds, RetroArch's Hold Start delay); a run of the RetroArch sync right before a launch (§6.8 point 3); the profile notes (§6.9, no room on screen; HOTKEYS.md has them); a new L3 + R3 scene golden (§8); §5.1's log-only `stick_clicks` cross-check at Nano's start. Sections below are the design as planned; where the code differs, OWNER_DECISIONS_43.md says how.
 
 Date: 2026-11-27
 
@@ -435,13 +435,14 @@ With `adb logcat -s GammaHotkeys WindowManager GammaOSNano DrasticNano` running:
    - Start + Select + R1 now does not save, and Start + Select held 3 s does not quit.
    - RetroArch's menu does not open on L3 + R3, and opens on holding Start (D6); `retroarch.cfg` shows `input_menu_toggle_gamepad_combo = "7"`. Back to Start + Select in Settings, or Universal Hotkeys Off, puts back `"2"`.
    - The first RetroArch launch right after choosing L3 + R3 already has `"7"`.
+   - With L3 + R3 on, Move Emulator Files to microSD (RetroArch's folder to the card), then back to Start + Select: the card's `retroarch.cfg` and the default one both show `"2"`.
 4. PPSSPP, Dolphin, ARMSX2, Flycast, Azahar, Vita3K and M64Plus FZ: L3 + R3 + R1 saves. In ARMSX2 a lone L3 still reaches the game with no delay (getevent beside the game). Note what each emulator does with L3 + R3 itself.
 5. A DS game (drastic-nano): L3 + R3 + R1 saves, held 3 s exits, a D-pad hotkey works; D-pad held, then L3 + R3: no chord.
 6. Holding A, then L3 + R3 + R1: no hotkey (another button held). Holding Start, then L3 + R3 + R1: no hotkey.
 7. Nano's menus: L3 + R3 released opens the Quick Menu; Start + Select still does; L3 alone in ES-DE picks a random game on the release; L3 + R3 + the bottom button opens the button map.
 8. Button map over a game: the combo row reads "L3 + R3"; with Controller Bindings Off the row is gone; with Hotkey Combo Off it is gone; RetroArch's row reads "Hold Start".
 9. Controller Bindings text in the Quick Menu names "L3 + R3", and with Hotkey Combo Off it has no combo clause. Turning it Off shows "Games get L3 + R3". Check both fit at 640x480.
-10. Brave with Controller Enable on: L3 alone closes a tab on release; L3 + R3 closes nothing and opens nothing; L3 + R3 held 3 s quits; Start + Select keeps the address bar and bookmarks.
+10. Brave with Controller Enable on: L3 alone closes a tab on release; L3 + R3 closes nothing and opens nothing; L3 held, then R3 a second later, closes and opens nothing either; L3 + R3 held 3 s quits; Start + Select keeps the address bar and bookmarks.
 11. Universal Hotkeys Off: L3 + R3 does nothing over a game.
 12. A hotkey set to L3 with the L3 + R3 combo: Anbernic + L3 runs it; L3 + R3 doesn't run it.
 13. Reboot with L3 + R3 chosen: the setting stays, and the first chord after boot works before Nano's first menu.

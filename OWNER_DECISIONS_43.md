@@ -340,3 +340,75 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 - Plan: 5.2.5 (touch answers the pop-up; the other panel shows "Answer on the other screen").
 - Chosen: on a device with two built-in panels, or while the card is drawn, touch does not answer the pop-up; the buttons do. Nano puts touch from either panel in one space, so a tap on the card's panel could hit an Allow it does not show. Single-panel devices keep touch.
 - To change: `promptTouchFrame` (NanoMenuPrompt.cpp). Touch there needs Nano to know which panel a touch came from.
+
+## combo: the rebindable hotkey combo (hotkey_combo_plan.md phases 1-6)
+
+### combo-D1: which combos Hotkey Combo offers
+- Plan: hotkey_combo_plan.md, D1 (for build 43 the owner chose the short list).
+- Chosen: Start + Select (default), L3 + R3 (only where the built-in controller has stick clicks), Off. The stored value is two keycode names (`BUTTON_THUMBL+BUTTON_THUMBR`) or `NONE`. The readers accept any two of Start, Select, L3 and R3, and Nano's menus hold back each button on its own, so a mixed pair would work, but none is offered.
+- To change: `kHotkeyCombos` and `kHotkeyCombosNoSticks` in NanoMenuPS3Menu.cpp (a mixed pair also needs the plan's §9 checks).
+
+### combo-D2: the default
+- Plan: D2 (recommended: Start + Select, as before).
+- Chosen: Start + Select. An update from a build with Start + Select Hotkeys Off gets Hotkey Combo Off.
+- To change: `kDefault` in NanoHotkeyCombo.h, `hotkeyCombo` in ThimsyDeviceKeys.java, `hotkeyCombo` in gammapad's BrowserMode.cpp and the row's default in NanoMenuPS3Menu.cpp.
+
+### combo-D3: the combo's buttons still reach the game
+- Plan: D3 (recommended: delivered).
+- Chosen: delivered, over apps and in DS games, as Start + Select always was. Known side effects with L3 + R3: M64Plus FZ's default profile gets Z and Start; drastic-nano's R3 toggles its touch cursor by default; PS2 and PS1 DualShock games get both stick clicks. HOTKEYS.md says so.
+- To change: PhoneWindowManager's detector and drastic-nano's combo branch would have to swallow the buttons (adds lag, breaks hold-to-sprint).
+
+### combo-D4: the hold to quit follows the combo
+- Plan: D4 (recommended).
+- Chosen: only the chosen combo held 3 s quits. With L3 + R3, Start + Select held does nothing special in a game.
+- To change: a second chord state for Start + Select in PhoneWindowManager and drastic-nano.
+
+### combo-D5: Start + Select in Nano's menus
+- Plan: D5 (recommended: always opens the Quick Menu, and the chosen combo does too).
+- Chosen: as recommended. With Off, Start + Select still opens the Quick Menu in Nano's menus.
+- To change: `pairsRefresh` in NanoMenuInput.cpp (`mPairs[0]` is Start + Select).
+
+### combo-D6: RetroArch's own menu combo
+- Plan: D6 (recommended: Hold Start, value 7, while the combo is L3 + R3 and Universal Hotkeys is on).
+- Chosen: as recommended. Only RetroArch's shipped 2 is moved, and only a 7 that Nano moved is put back, in RetroArch's default config and the one Nano's launches pass. `persist.gammaos.hotkeys.ra_combo_moved` is one marker for both files, not one per file: moving RetroArch's folder to the card (or back) copies the config with Nano's 7, and that copy is put back too. The cost: a 7 the user set in one file while Nano moved the other counts as Nano's. It runs in provisioning (each home start, before the Universal Hotkeys check) and when Hotkey Combo or Universal Hotkeys is changed, never while RetroArch runs. Left out: a third run right before a RetroArch launch; the run on the setting change does the same job.
+- To change: `raComboPass` and `raComboActive` in NanoHotkeyCombo.h, `raComboSyncLocked` in NanoHotkeys.cpp.
+
+### combo-D7: a hotkey or the Button Map Button on L3 or R3
+- Plan: D7 (recommended: allowed).
+- Chosen: allowed. Anbernic + L3 runs it; the combo never makes a chord with its own buttons (no "combo + L3"), and a Button Map Button that is one of the combo's buttons makes no combo chord in Nano's menus.
+- To change: `hotkeyTakeButton` in NanoMenuPS3Menu.cpp could refuse or swap such a button.
+
+### combo-D8: both buttons from one controller
+- Plan: D8 (decided by the owner on 2026-11-27).
+- Chosen: the same controller. PhoneWindowManager takes every input device that is not external as the built-in controller (one id), and an external one (USB, Bluetooth, gammapad's virtual pad) as itself. drastic-nano does the same by the node's bus (USB or Bluetooth is its own controller, any other bus is built-in). Nano's menus and gammapad's browser controls don't check it (gammapad merges the pads it reads into one).
+- To change: `nanoComboController` in PhoneWindowManager.java, `comboController` in drastic-nano's InputMap.cpp; the rule itself is in `step` and `comboStep`. Device check: a handheld whose built-in buttons come from two nodes that report USB or Bluetooth would lose its chord (HOTKEYS.md lists the `getevent -lp` check).
+
+### combo-D9: the button map's combo row with Controller Bindings off
+- Plan: D9 (recommended: hidden).
+- Chosen: hidden, also for the default Start + Select. It is hidden too with the combo Off and on a pad that lacks one of its buttons.
+- To change: `chordRows` in NanoButtonMap.cpp.
+
+### combo-D10: the time window for a pair with a stick click
+- Plan: D10 (recommended: 200 ms; Start + Select has none).
+- Chosen: 200 ms between the two presses for L3 + R3, in PhoneWindowManager, drastic-nano and gammapad's browser controls.
+- To change: `kWindowMs` in NanoHotkeyCombo.h, `COMBO_WINDOW_MS` in ThimsyDeviceKeys.java and BrowserMode.cpp (tune on the Cube, plan §11 Q5).
+
+### combo-1: which devices have stick clicks
+- Plan: §5.1 (`"stick_clicks": false` per device after Phase 0's `getevent -lp`).
+- Chosen: the field is read (default true) but no device sets it yet. The likely ones (TrimUI Brick, MagicX Mini Zero 28) share a table entry with devices that may have sticks, and none was checked. Until then L3 + R3 is offered everywhere. On a device without stick clicks, choosing it leaves no combo to press; the Anbernic or Menu button and Start + Select in Nano's menus still work.
+- To change: add `"stick_clicks": false` to the device's entry in mods/device-keys.json (split the entry where a group differs).
+
+### combo-2: what the old switch's Off becomes
+- Plan: §4 rule 2 and §6.7.
+- Chosen: while `persist.gammaos.hotkeys.combo` is unset or not valid, the old `persist.gammaos.hotkeys.startselect` Off means Off (every reader). At start Nano writes `NONE` for it, turns a stick-click pair into Start + Select where the device has no stick clicks, and stores a pair written in the other order as the menu lists it. The old property is left in place, unused.
+- To change: the migration block next to the hotkey clean-up in NanoMenu.cpp.
+
+### combo-3: the texts
+- Plan: §2.1, §2.4, §6.10.
+- Chosen: Hotkey Combo's description "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off." Controller Bindings: "Off until restart: games get %2$s. Shortcuts, hold to quit, browser controls, mouse mode stop. %1$s opens this menu.", or with the combo Off "Off until restart: browser controls and mouse mode stop. %s opens this menu." Toast "Games get %s" (the usual "Setting changed" with the combo Off). Quit Game Button no longer names Start + Select. The button map's RetroArch row reads "Hold Start" (new key "Hold %s"). The option names are the buttons' printed names and are not translated. The 21 languages have new translations; in Finnish and Korean the combo's name is not inflected ("%s goes to the games", "games get the %s buttons"). Nano now loads a translation whose numbered placeholders come in another order. Five retired keys were removed from every file.
+- To change: `buildGpHotkeys` and `buildQuickControllerSubmenu` (NanoMenuPS3Menu.cpp) and the 21 ps3xmb/i18n files; tests/unit/test_text_fit.py checks that they fit.
+
+### combo-4: the emulator profile notes
+- Plan: §6.8 and §6.9 (a line in the RetroArch and M64Plus FZ profiles' `note`).
+- Chosen: not added. The notes are added in English to the Emulator Support rows' descriptions, which have no room left at 640x480. HOTKEYS.md has both facts.
+- To change: the `note` in mods/hotkeys/retroarch.json and mupen64plus-fz.json.

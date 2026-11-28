@@ -133,7 +133,7 @@ class Engine(util.TestCase):
         if not gxx:
             self.skipTest("g++ isn't on PATH")
         patch = util.slurp(units.PATCH, text=True)
-        rels = ("NanoHotkeys.h", "NanoHotkeys.cpp", "NanoJson.h", "NanoJson.cpp")
+        rels = ("NanoHotkeys.h", "NanoHotkeys.cpp", "NanoHotkeyCombo.h", "NanoJson.h", "NanoJson.cpp")
         work = self.path("src")
         os.makedirs(work)
         for rel, text in zip(rels, units.nano_sources(rels, patch)):

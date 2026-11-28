@@ -6,7 +6,8 @@ mode's screen choice (NanoScreenChoice, a header only), with their AOSP unit tes
 end-to-end test (test/e2e), and where a move takes an emulator's files from (NanoAppFiles) with its
 unit test, built with tests/fixtures/nano_filejob's stand-ins for Android's log, ids, translations
 and NanoScraper.h. And a card's ES-DE folder used whatever the moves do (NanoSdAdopt), with its unit
-test and NanoJson, and Nano mode's pop-ups (NanoPrompt) with theirs.
+test and NanoJson, and Nano mode's pop-ups (NanoPrompt) with theirs, and the hotkey combo
+(NanoHotkeyCombo.h) with its test and the devkeys cases.
 The sources are the files patches/thimsy/0001-thimsy.patch creates, what the release ships (an AOSP
 tree's copy only where it is exactly the patch's result).
 And nothing in the patch or the mods touches the
@@ -48,6 +49,10 @@ PLAIN = {
                 ("NanoJson.cpp", "NanoSdAdopt.cpp"), "test/unit/NanoSdAdopt_test.cpp"),
     "prompt": (("NanoJson.h", "NanoTextWrap.h", "NanoPrompt.h"), ("NanoJson.cpp", "NanoTextWrap.cpp", "NanoPrompt.cpp"),
                "test/unit/NanoPrompt_test.cpp"),
+    # The hotkey combo (NanoHotkeyCombo.h, a header only), on the cases PhoneWindowManager's resolver
+    # is held to (test/fixtures/devkeys/cases.json, written where nano_test_util.h finds it).
+    "hotkeycombo": (("NanoJson.h", "NanoHotkeyCombo.h", "test/unit/nano_test_util.h",
+                     "test/fixtures/devkeys/cases.json"), ("NanoJson.cpp",), "test/unit/NanoHotkeyCombo_test.cpp"),
 }
 # dwc3's debugfs mode file (/sys/kernel/debug/25100000.dwc3/mode): a read while the controller is
 # runtime-suspended panics the kernel (usb_c_dock_plan.md R6), and a write races its state machine.
@@ -198,6 +203,17 @@ class HostTests(util.TestCase):
                      "Prompt.TouchNeedsPressAndLiftAfterArming", "Prompt.ArmingAndExpiry",
                      "Prompt.LayoutFits640x480WithLongestValues", "Prompt.LongValuesAreCutFirst",
                      "Prompt.RepliesFitTheProperty", "Prompt.OnlyANanoProcessOwnsThePopUps"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_hotkey_combo(self):
+        """The hotkey combo (all of test/unit/NanoHotkeyCombo_test.cpp, hotkey_combo_plan.md): what the
+        setting and the old Start + Select Hotkeys switch resolve to, L3 + R3 only with stick clicks;
+        the chord over a game (both buttons from one controller, L3 + R3 within 200 ms, hotkeys, the
+        hold, a lost key-up, a combo that changed); and RetroArch's menu combo, moved off L3 + R3 and
+        put back only where Nano moved it."""
+        proc = self.build_and_run_plain("hotkeycombo")
+        for name in ("HotkeyCombo.ResolveSharedCases", "HotkeyCombo.ButtonsAndSlots", "HotkeyCombo.ChordSharedCases",
+                     "HotkeyCombo.ResetKeepsThePair", "HotkeyCombo.RetroArchMenuComboSharedCases"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_typec(self):
