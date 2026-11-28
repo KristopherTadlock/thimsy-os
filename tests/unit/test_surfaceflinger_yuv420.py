@@ -1,7 +1,8 @@
 """4K60 as YCbCr 4:2:0: SurfaceFlinger's NV12 client target (ThimsyYuv420 in CompositionEngine).
 The SurfaceFlinger files patches/thimsy/0001-thimsy.patch makes must be, byte for byte, the ones
-test 42's T3 ran (surfaceflinger 65438efb..., 4K60 with correct colours on the RG Cube). The code
-keeps it off unless ro.gammaos.display.y420 is set, which mods/52-monitor-4k.sh does, with
+test 42's T3 ran (surfaceflinger 65438efb..., 4K60 with correct colours on the RG Cube), but for
+build 43's monitor vsync watchdog grace (BUILD43_BLOBS, tests/unit/test_surfaceflinger_vsync.py).
+The code keeps it off unless ro.gammaos.display.y420 is set, which mods/52-monitor-4k.sh does, with
 ro.gammaos.display.uhd, the property system_server lists 3840-wide modes by.
 """
 import hashlib
@@ -46,9 +47,17 @@ T3_BLOBS = {
     SF + "SurfaceFlinger.cpp": "2aa65f66fb3a79e969f884256017af4041fd27b6",
     SF + "SurfaceFlinger.h": "5f33d9e5ba23846f6fce9199fcded5a5472fc932",
 }
+# Build 43 changes two of them and adds one for the monitor vsync watchdog's grace after a mode
+# switch (refresh_matching_plan.md 5.5): their blobs after it. Those have not run on a Cube yet.
+BUILD43_BLOBS = {
+    SF + "GammaVsyncWatch.h": "dca7110e8eaf4f1f2c0cb2667ad287565cf1046d",
+    SF + "SurfaceFlinger.cpp": "5413c940db9b1a48ec3d682943146ad86a042e64",
+    SF + "SurfaceFlinger.h": "610235b4c76f8409320a102297b5749c3f7d969e",
+}
+BLOBS = {**T3_BLOBS, **BUILD43_BLOBS}
 NEW_FILES = (CE + "include/compositionengine/ThimsyYuv420.h",
              CE + "include/compositionengine/impl/ThimsyYuv420Converter.h",
-             CE + "src/ThimsyYuv420Converter.cpp")
+             CE + "src/ThimsyYuv420Converter.cpp", SF + "GammaVsyncWatch.h")
 REL_ARRANGEMENT = "frameworks/base/services/core/java/com/android/server/display/GammaosScreenArrangement.java"
 
 
@@ -63,9 +72,10 @@ class SurfaceFlingerYuv420(util.TestCase):
         cls.sections = audio.sections(cls.patch)
 
     def test_files_are_t3s(self):
-        """The patch's SurfaceFlinger files are T3's: no more, no fewer, each at T3's blob."""
-        self.assertEqual(sorted(p for p in self.sections if p.startswith(SF)), sorted(T3_BLOBS))
-        for path, blob in T3_BLOBS.items():
+        """The patch's SurfaceFlinger files are T3's and build 43's: no more, no fewer, each at T3's
+        blob, or build 43's for the files it changed."""
+        self.assertEqual(sorted(p for p in self.sections if p.startswith(SF)), sorted(BLOBS))
+        for path, blob in BLOBS.items():
             with self.subTest(path=path):
                 index = next(l for l in self.sections[path] if l.startswith("index "))
                 post = re.match(r"index [0-9a-f]+\.\.([0-9a-f]+)( 100644)?$", index).group(1)
@@ -74,7 +84,7 @@ class SurfaceFlingerYuv420(util.TestCase):
             with self.subTest(path=path):
                 text = arrangement.new_file(self.patch, path)
                 self.assertIsNotNone(text, f"the patch doesn't create {path}")
-                self.assertEqual(blob_sha(text.encode("utf-8")), T3_BLOBS[path])
+                self.assertEqual(blob_sha(text.encode("utf-8")), BLOBS[path])
 
     def test_built_with_the_new_source(self):
         bp = audio.added(self.sections[CE + "Android.bp"])

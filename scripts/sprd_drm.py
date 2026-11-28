@@ -126,6 +126,9 @@ never gets it (patch_vendor_boot.py). With all_modes the defaults (WIDE, WIDE_MP
 UHD, Y420 and IRQ_MASK on, Y420_GUARDED off) give test 42's MOD-Y1-E (sha256
 6eefac58...): 3840x2160 at 30 Hz (UHD) and at 60 Hz as YCbCr 4:2:0 (Y420) when
 the monitor lists them, with fix E. Every other variant takes explicit arguments.
+REFRESH (off by default; THIMSY_DP_REFRESH=1, build.sh REFRESH_MODES=1) adds CEA
+1080p50 and 1080p100 for a monitor whose EDID lists them: a test module
+(REFRESH_SHA256) that has not run on a Cube (refresh_matching_plan.md phase 2).
 """
 import hashlib
 import os
@@ -142,6 +145,9 @@ RELEASE_SHA256 = {
     True: "6eefac5870ad4b48062fb150a76ff479ee78bbdfb05a48455bfbd386713caada",
     False: "c7e8c8295939b6a91904239186778af2e5ed266d385807bb1be1d9c633162ea2",
 }
+# The test module build.sh REFRESH_MODES=1 writes instead of MOD-Y1-E: MOD-Y1-E with REFRESH (1080p50
+# and 1080p100, refresh_matching_plan.md phase 2). It has not run on a Cube.
+REFRESH_SHA256 = "8d85f3fc94d5ad2d343ccd8c871893d3209cd2f7f32f59805bcacfd61b201247"
 TEXT_OFFSET = 0x30000   # .text in the module file
 NOP = 0xd503201f
 
@@ -482,11 +488,12 @@ MODE_CHANGE_PATCHES = [
 # user-defined, 0x68 preferred too); the gate: the EDID mode that must be on the
 # connector's list for get_modes to add the record (hdisplay | vdisplay << 16, 0
 # for none: always), and its rate (bits 0-7 the least refresh rate in Hz, rounded
-# as DRM's vrefresh; bit 31 the size must be exact, else at least it). Every clock
+# as DRM's vrefresh; bits 8-15 the highest, 0 for no limit, which only REFRESH's
+# code reads; bit 31 the size must be exact, else at least it). Every clock
 # is 297 MHz divided by a whole number, so the pixel PLL runs at 2673 MHz.
 #
 # (name, clock in kHz, horizontal active/sync start/sync end/total, vertical likewise,
-#  flags, vrefresh, type, gate (width, height, least Hz, exact size) or None)
+#  flags, vrefresh, type, gate (width, height, least Hz, exact size[, highest Hz]) or None)
 MODES = [
     ("1280x720", 74250, (1280, 1390, 1430, 1650), (720, 725, 730, 750), 0x5, 60, 0x60,
      None),                                                       # CEA 4
@@ -504,8 +511,9 @@ MODES = [
 def _record(name, clock, h, v, flags, vrefresh, type_, gate):
     size, rate = 0, 0
     if gate:
-        width, height, hz, exact = gate
-        size, rate = width | height << 16, hz | (0x80000000 if exact else 0)
+        width, height, hz, exact = gate[:4]
+        most = gate[4] if len(gate) > 4 else 0
+        size, rate = width | height << 16, hz | most << 8 | (0x80000000 if exact else 0)
     return (list(struct.unpack("<4I", name.encode().ljust(16, b"\0")))
             + [clock, h[0], h[1], h[2], h[3], 0, v[0], v[1], v[2], v[3], 0, flags]
             + [vrefresh, type_, size, rate])
@@ -992,16 +1000,90 @@ Y420_WORDS = [
     (0x2497c, 23, 0x54000361, 0x54fd46a1),  # b.ne 0x24a44 -> b.ne 0x1f2ac
 ]
 
+# REFRESH: CEA 1080p50 (VIC 31, 148.5 MHz) and 1080p100 (VIC 64, 297 MHz), +h+v, for games at the
+# PAL rate on a monitor (refresh_matching_plan.md phase 2, section 4.4). Off by default: build.sh
+# REFRESH_MODES=1 (SYSTEM_IMG only) builds the test module REFRESH_SHA256 pins; the release keeps
+# MOD-Y1-E. It has not run on a Cube. Each is gated LISTED: the EDID must list exactly 1920x1080 at
+# 50 Hz (or at 100 Hz), from 50 to 50 Hz, so the gate needs a highest rate (bits 8-15 of the gate's
+# rate word): "at least 50 Hz" would open on any monitor with 1080p60. The 1920x1080 modes kernel
+# 5.4 infers from a range descriptor are all 60 Hz, and the table's own 1080p60 and 1080p120 are on
+# the list too, so only a mode the EDID lists opens them. Both use the clocks and the normal (not
+# bypass) mode of 1080p60 and 1080p120; the link check drops 1080p100 on a link that trains below
+# HBR2 x 2, as it does 1080p120. Never preferred. The gate's rate is the frame rate, as for every
+# gate: an interlaced mode counts at half its field rate, so an EDID that lists 1080i100 (VIC 40)
+# opens 1080p50 too. Such a TV takes 1080p50 as well, so this is left as it is.
+#
+# Needs Y420 (the full default chain). The two records are 6th and 7th of 8, before 4K60's: Y420's
+# step ends GET_MODES's loop when the sink has no 4:2:0, so a record after it would not be reached.
+# Records and code go in two more caves, in display controller functions the Cube never runs:
+# - REFRESH_RECORDS, in dpu_flip.1626 (dpu_r2p0_core_ops, sharkl3's, the ops of MODE_TABLE's
+#   dpu_init.1618), 0x23010-0x230af: no relocation or alternative there, and nothing outside the
+#   function branches in;
+# - REFRESH_CODE, in dpu_init.1724 after UHD's steps, 0x24a58-0x24a93 (its first relocation is at
+#   0x24a9c): each loop's step to the new records, and the highest-rate check.
+# Y420's steps now look for the end of the 1080p100 record (0x230b0) instead of 4K30's, and go on to
+# REFRESH's steps instead of UHD's; REFRESH's step goes from the end of 4K30's record (0x24a30) to
+# the 1080p50 record, else on to UHD's. GET_MODES's "fast enough: add it" (0x20358) goes through the
+# highest-rate check (w11 is the gate's rate word, w14 the EDID mode's rate; w17 is free).
+REFRESH = False   # 1080p50 and 1080p100, with Y420: the test module only
+REFRESH_MODES = [
+    ("1920x1080", 148500, (1920, 2448, 2492, 2640), (1080, 1084, 1089, 1125), 0x5, 50, 0x60,
+     (1920, 1080, 50, True, 50)),                                 # CEA 31
+    ("1920x1080", 297000, (1920, 2448, 2492, 2640), (1080, 1084, 1089, 1125), 0x5, 100, 0x60,
+     (1920, 1080, 100, True, 100)),                               # CEA 64
+]
+REFRESH_RECORDS = (0x23010,
+                   [0x92401e96, 0x528ac9a9, 0x528ac9ca, 0x528ac9cb, 0x528aab2c, 0x528ac9cd, 0x528ac9ce,
+                    0x528acb2f, 0x5280ab08, 0x72a64629, 0x72a6264a, 0x72a626cb, 0x72a6462c, 0x72a6462d,
+                    0x72a6c62e, 0x72a6462f, 0xaa1603f0, 0xf1000610, 0x540005ab, 0x92407e11, 0x9b085631,
+                    0xf9426e31, 0xb940ce20, 0x6b09001f, 0x5400010c, 0x6b0a001f, 0x54000180, 0x6b0b001f,
+                    0x54000140, 0x6b0c001f, 0x54fffe61, 0x14000007, 0x6b0d001f, 0x540000a0, 0x6b0e001f,
+                    0x54000060, 0x6b0f001f, 0x54fffd81, 0xb940ee37, 0xb945da68],
+                   [w for mode in REFRESH_MODES for w in _record(*mode)])
+REFRESH_CODE = (0x24a58,
+                [0xf9400269, 0x91040129, 0xb9000128, 0xf9400269, 0x9104c129, 0xb9000128, 0xf9400269,
+                 0x91058129, 0xb9000128, 0xf9400269, 0x91064129, 0xb9000128, 0xf9400268, 0xaa1303e0,
+                 0x529fffe9],
+                [0x10fffec9,            # adr  x9, 0x24a30         (past the 3840x2160@30 record)
+                 0xeb0902bf,            # cmp  x21, x9
+                 0x54fffe81,            # b.ne 0x24a30             (GET_MODES: UHD's step)
+                 0x10ff2d75,            # adr  x21, 0x23010        (the 1080p50 record)
+                 0x17ffee1f,            # b    0x202e4
+                 0x10fffe2d,            # 0x24a6c: adr x13, 0x24a30
+                 0xeb0d017f,            # cmp  x11, x13
+                 0x54fffe81,            # b.ne 0x24a44             (MODE_FILTER: UHD's step)
+                 0x10ff2ccb,            # adr  x11, 0x23010
+                 0x17ffffc2,            # b    0x24984
+                 0x53083d71,            # 0x24a80: ubfx w17, w11, #8, #8 (the gate's highest rate)
+                 0x34fdc711,            # cbz  w17, 0x20364        (none: add it)
+                 0x6b1101df,            # cmp  w14, w17
+                 0x54fdc6c9,            # b.ls 0x20364             (not above it: add it)
+                 0x17ffee33])           # b    0x2035c             (too fast: the next mode)
+REFRESH_PATCHES = [REFRESH_RECORDS, REFRESH_CODE]
+# (address of the patch, index of the word, the word with Y420 and with REFRESH); applied after
+# Y420_WORDS, so each "without" word is Y420's "with" word.
+REFRESH_WORDS = [
+    (0x1f228, 20, 0x1002bdc9, 0x1001f1c9),  # adr x9, 0x24a30 -> 0x230b0 (past the 1080p100 record)
+    (0x1f228, 22, 0x5402bd81, 0x5402bec1),  # b.ne 0x24a30 -> b.ne 0x24a58 (REFRESH's step)
+    (0x1f228, 33, 0x1002bc2d, 0x1001f02d),  # adr x13, 0x24a30 -> 0x230b0
+    (0x1f228, 35, 0x5402bc81, 0x5402bdc1),  # b.ne 0x24a44 -> b.ne 0x24a6c
+    (0x202b4, 7, 0x528000d8, 0x52800118),   # mov w24, #6 -> #8 (GET_MODES)
+    (0x202b4, 41, 0x54000062, 0x54023942),  # b.hs 0x20364 -> b.hs 0x24a80 (the highest rate)
+    (0x2497c, 1, 0x528000cc, 0x5280010c),   # mov w12, #6 -> #8 (MODE_FILTER)
+]
+
 
 def patches(all_modes, wide=None, wide_mp=None, uhd=None, y420=None, y420_guard=None,
-            irq_mask=None):
+            irq_mask=None, refresh=None):
     """Every (address, original words, patched words), in address order.
 
     wide, wide_mp, uhd and y420 default to WIDE, WIDE_MP, UHD and Y420; wide needs all_modes,
     wide_mp needs wide, uhd needs wide_mp and y420 needs uhd. y420_guard defaults to
     Y420_GUARDED (False: no Y420_GUARD, the module test 42 tested and ships); True adds it, an
     untested variant. irq_mask defaults to IRQ_MASK (fix E, in every variant); False gives test
-    42's modules up to MOD-Y1. So patches(True) is MOD-Y1-E, patches(False) recovery's."""
+    42's modules up to MOD-Y1. refresh defaults to REFRESH (False); True adds 1080p50 and
+    1080p100 (an untested test module) and needs y420. So patches(True) is MOD-Y1-E,
+    patches(False) recovery's."""
     y420_guard = Y420_GUARDED if y420_guard is None else y420_guard
     wide = WIDE if wide is None else wide
     wide_mp = WIDE_MP if wide_mp is None else wide_mp
@@ -1010,6 +1092,8 @@ def patches(all_modes, wide=None, wide_mp=None, uhd=None, y420=None, y420_guard=
     y420 = Y420 if y420 is None else y420
     y420 = bool(y420 and uhd)
     irq_mask = IRQ_MASK if irq_mask is None else irq_mask
+    refresh = REFRESH if refresh is None else refresh
+    refresh = bool(refresh and y420)
     table = PATCHES + HPD_PATCHES + IRQ_GUARD_PATCHES
     if irq_mask:
         table = [t for t in table if t[0] != IRQ_MASK_OFF[0]] + IRQ_MASK_PATCHES
@@ -1023,11 +1107,13 @@ def patches(all_modes, wide=None, wide_mp=None, uhd=None, y420=None, y420_guard=
                     table = table + [UHD_PATCH]
                     if y420:
                         table = ([t for t in table if t[0] != 0x90f0] + Y420_PATCHES
-                                 + (Y420_GUARD_PATCHES if y420_guard else []))
+                                 + (Y420_GUARD_PATCHES if y420_guard else [])
+                                 + (REFRESH_PATCHES if refresh else []))
     swaps = []
     if all_modes:
         swaps = (ALL_MODES_WORDS + ([] if wide else NREC_WORDS) + (UHD_WORDS if uhd else [])
-                 + (Y420_WORDS if y420 else []) + (Y420_GUARD_WORDS if y420 and y420_guard else []))
+                 + (Y420_WORDS if y420 else []) + (Y420_GUARD_WORDS if y420 and y420_guard else [])
+                 + (REFRESH_WORDS if refresh else []))
     out = []
     for addr, old, new in sorted(table):
         for site, index, without, with_ in swaps:
@@ -1041,13 +1127,14 @@ def patches(all_modes, wide=None, wide_mp=None, uhd=None, y420=None, y420_guard=
 
 
 def patch_module(ko, all_modes=None, wide=None, wide_mp=None, uhd=None, y420=None,
-                 y420_guard=None, irq_mask=None):
+                 y420_guard=None, irq_mask=None, refresh=None):
     if all_modes is None:
         all_modes = os.environ.get("THIMSY_DP_ALL_MODES") == "1"
     if hashlib.sha256(ko).hexdigest() != MODULE_SHA256:
         sys.exit("sprd-drm.ko is not the 1.2 module this patch is for")
     ko = bytearray(ko)
-    for addr, old, new in patches(all_modes, wide, wide_mp, uhd, y420, y420_guard, irq_mask):
+    for addr, old, new in patches(all_modes, wide, wide_mp, uhd, y420, y420_guard, irq_mask,
+                                  refresh):
         off = TEXT_OFFSET + addr
         n = len(old)
         if list(struct.unpack_from("<%dI" % n, ko, off)) != old:
@@ -1056,15 +1143,23 @@ def patch_module(ko, all_modes=None, wide=None, wide_mp=None, uhd=None, y420=Non
     return bytes(ko)
 
 
-def patch_release(ko, all_modes=None):
+def patch_release(ko, all_modes=None, refresh=None):
     """The release build's patch: patch_module with the defaults (all_modes from
     THIMSY_DP_ALL_MODES when None), the stock module in (MODULE_SHA256), and out exactly the
     module RELEASE_SHA256 pins for all_modes; else exit. A change to the tables, the defaults or
-    the environment can't ship an unreviewed module."""
+    the environment can't ship an unreviewed module. refresh (when None: THIMSY_DP_REFRESH, 1 or
+    0 from build.sh REFRESH_MODES, else REFRESH) adds REFRESH with all_modes, and the result must
+    then be the module REFRESH_SHA256 pins; without all_modes (recovery) it changes nothing."""
     if all_modes is None:
         all_modes = os.environ.get("THIMSY_DP_ALL_MODES") == "1"
-    out = patch_module(ko, bool(all_modes))
-    if hashlib.sha256(out).hexdigest() != RELEASE_SHA256[bool(all_modes)]:
-        sys.exit("sprd-drm.ko: the patch (all_modes=%s) no longer gives the release's module %s..."
-                 % (bool(all_modes), RELEASE_SHA256[bool(all_modes)][:8]))
+    if refresh is None:
+        env = os.environ.get("THIMSY_DP_REFRESH", "")
+        refresh = REFRESH if env == "" else env == "1"
+    refresh = bool(refresh and all_modes)
+    out = patch_module(ko, bool(all_modes), refresh=refresh)
+    want = REFRESH_SHA256 if refresh else RELEASE_SHA256[bool(all_modes)]
+    if hashlib.sha256(out).hexdigest() != want:
+        what = "the REFRESH test module" if refresh else "the release's module"
+        sys.exit("sprd-drm.ko: the patch (all_modes=%s) no longer gives %s %s..."
+                 % (bool(all_modes), what, want[:8]))
     return out

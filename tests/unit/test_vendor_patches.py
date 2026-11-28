@@ -1784,6 +1784,14 @@ UHD_Y420_ADRS = {0x24a30: 0x228e0, 0x24a3c: 0x249e0, 0x24a44: 0x228e0, 0x24a50: 
 class SprdDrmUhdY420(util.TestCase):
     """The 4K30 (UHD) and 4K60 YCbCr 4:2:0 (Y420) switches."""
 
+    def setUp(self):
+        super().setUp()
+        # The release's module whatever the caller's THIMSY_DP_REFRESH (build.sh REFRESH_MODES) is.
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("THIMSY_DP_REFRESH", None)
+
     def stock(self):
         path = os.path.join(util.ROOT, "out", ".dock", "work", "dpmodes-kernel", "sprd-drm.orig.ko")
         if not os.path.isfile(path):

@@ -973,6 +973,14 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
   one must be, byte for byte, a composer that ran on the RG Cube in test 42
   (`SLEEP_CT4K_SHA256` or `CT4K_SHA256` in `scripts/patch_vendor.py`), or the
   build stops.
+- `REFRESH_MODES=1` (with `SYSTEM_IMG` only) puts a test copy of the
+  DisplayPort driver in `vendor_dlkm`: the release's module plus 1080p50 and
+  1080p100, each offered only to a monitor whose EDID lists it
+  (`REFRESH` and `REFRESH_SHA256` in `scripts/sprd_drm.py`). It has not run on
+  an RG Cube yet: it is for the device test in refresh_matching_plan.md
+  (phase 2). `REFRESH_MODES=0` keeps the release's module. Unset, the
+  default, follows `REFRESH` (off). Nothing switches to these modes by itself yet; `cmd display
+  gammaos-monitor-mode try 1920 1080 50` tries one.
 - `sudo` asks for its password once, at the start, and the build keeps it
   valid until it ends (it refreshes it every minute in the background). A
   build left unattended past a password prompt it can't answer, for example
@@ -1167,8 +1175,8 @@ THIMSY_RELEASE="test 41" scripts/build_144.sh
    any Docker build does, and writes `out/RG_Cube_Thimsy_OS_v1.0a.pac`. It
    refuses an `out/aosp/` built from another version of the patch.
    `THIMSY_RELEASE`, `THIMSY_COMMIT`, `DOCK_FIX`, `CHARGE_FIX`,
-   `COMPOSER_FIX`, `SKIP_TESTS`, `NEW_KEYSTORE`, `REFRESH_CORES` and
-   `ALLOW_BUNDLED_CORES` pass through
+   `COMPOSER_FIX`, `REFRESH_MODES`, `SKIP_TESTS`, `NEW_KEYSTORE`,
+   `REFRESH_CORES` and `ALLOW_BUNDLED_CORES` pass through
    (`ESDE_APK` is for the 1.2 base only).
 
 `--system-only` stops after step 2 and `--pac-only` starts at step 3. The

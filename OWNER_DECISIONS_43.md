@@ -51,3 +51,25 @@ Where a plan left a decision open, build 43 uses the plan's recommended option. 
 - Plan: TODO.md, "drawDesc breaks only at spaces"; the task asked for per-character breaks for CJK and a Thai fallback, without ICU.
 - Chosen: a line may break between Chinese and Japanese characters (ideographs, kana, CJK punctuation, full-width forms), except before closing punctuation, a small kana or the long vowel mark, and after an opening bracket (full-width and half-width forms). Korean breaks at spaces only, as Korean text has them. Thai keeps a phrase whole when it fits a line, and breaks a longer one between characters, never inside a character cluster or next to a leading or following vowel. With no dictionary it can still split a consonant cluster; no shipped string has a Thai phrase that long. A long word in any script breaks the same way.
 - To change: `cjk`, `noLineStart` and `noLineEnd` in NanoTextWrap.cpp.
+
+## refresh: refresh matching phases 1 and 2 (refresh_matching_plan.md)
+
+### refresh-D1: which new modes the driver gets now
+- Plan: refresh_matching_plan.md §10 decision 1 (recommended: 50 and 100, plus the game rates 55, 57, 59, 70 and 75; 56 and 72 on demand).
+- Chosen: the recommended set, in the plan's phase order. Build 43 adds only 1080p50 and 1080p100 (phase 2). The game rates wait for phase 5 (RANGE gate, more code space). 56 and 72 are not added.
+- To change: `REFRESH_MODES` in scripts/sprd_drm.py (a new record needs code space and a new pin).
+
+### refresh-D3: the new modes are off by default
+- Plan: §10 decision 3 (recommended: matching off until phase 4's soak passes and crash4 is settled).
+- Chosen: off. The 1080p50 and 1080p100 records are only in a test module: build.sh `REFRESH_MODES=1` (SYSTEM_IMG builds only) writes it, pinned as `REFRESH_SHA256` (`8d85f3fc...`). `REFRESH_MODES=0`, or no `REFRESH_MODES` (the default, which follows `REFRESH`, off), keeps the release's MOD-Y1-E. A build switch rather than a separate tool, so the device test uses a normal build with the module's sha256 checked.
+- To change: after the device test, set `REFRESH = True` in scripts/sprd_drm.py. The build then writes the module `REFRESH_SHA256` pins, and `REFRESH_MODES=0` still gives MOD-Y1-E. Update the test in tests/unit/test_sprd_drm_refresh.py that checks `REFRESH` is off.
+
+### refresh-D13: monitors that don't list 50 or 100 Hz get nothing new
+- Plan: §10 decision 13 (recommended: EDID policy, no manual "try 50 Hz anyway").
+- Chosen: the LISTED gate only. 1080p50 is offered only when the EDID lists exactly 1920x1080 at 50 Hz, 1080p100 only at 100 Hz. The owner's Hisense TV gets neither; the H27S17 gets both. The gate uses the frame rate, so an EDID that lists 1080i100 opens 1080p50 too (left as it is).
+- To change: the gate in `REFRESH_MODES` (sprd_drm.py: least and highest Hz, exact size). An override for any monitor would need a new gate form in the driver.
+
+### refresh-P1: the vsync grace also follows a power-on
+- Plan: §5.5 names a mode switch and a connect.
+- Chosen: those, and a monitor's power-on too (a wake, and the power-on that follows a connect). Test 42 B4's trip came 3.03 s after the display was powered on again. A power-on only waits longer: it does not try again a monitor whose vsync was given up on. A mode switch or an unplug does, as the plan says. A switch to a new size counts as a switch, though SurfaceFlinger recreates the display for it.
+- To change: the `gammaStartVsyncGrace(displayId, /*switched=*/false)` call in `setPowerModeInternal` (SurfaceFlinger.cpp, in the patch). The grace and the 3 s are `kGrace` and `kStale` in GammaVsyncWatch.h.

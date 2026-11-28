@@ -130,6 +130,19 @@ if [[ -n "${SYSTEM_IMG:-}" ]]; then
 else
   export THIMSY_DP_ALL_MODES=0
 fi
+# REFRESH_MODES=1 (SYSTEM_IMG only) writes the DisplayPort driver's test module with 1080p50 and
+# 1080p100 (scripts/sprd_drm.py's REFRESH, refresh_matching_plan.md phase 2), not run on a Cube yet;
+# 0 keeps the release's module. Unset, the default, leaves it to sprd_drm.py's REFRESH (off).
+REFRESH_MODES="${REFRESH_MODES:-}"
+case "$REFRESH_MODES" in
+  "") unset THIMSY_DP_REFRESH ;;
+  0) export THIMSY_DP_REFRESH=0 ;;
+  1)
+    [[ -n "${SYSTEM_IMG:-}" ]] || { echo "REFRESH_MODES=1 needs SYSTEM_IMG" >&2; exit 1; }
+    export THIMSY_DP_REFRESH=1
+    ;;
+  *) echo "REFRESH_MODES must be 0 or 1" >&2; exit 1 ;;
+esac
 DOCK_FIX="${DOCK_FIX:-1}"
 case "$DOCK_FIX" in
   0) ;;
