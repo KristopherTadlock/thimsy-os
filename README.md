@@ -488,7 +488,8 @@ It also changes Nano:
   Select works like the Anbernic button for hotkeys (Start + Select + R1
   saves), but never opens the Quick Menu, and the game still sees both
   buttons. **Start + Select Hotkeys** (Gamepad Settings → Hotkeys) turns it
-  off. See [HOTKEYS.md](HOTKEYS.md).
+  off. A game that needs Start + Select gets it with Controller Bindings off
+  (Quick Menu). See [HOTKEYS.md](HOTKEYS.md).
 - **Hold to quit:** holding the Anbernic button, or Start + Select, on its own
   for 3 seconds closes the game; any other button pressed during the hold
   cancels it. The optional Quit Game Button is off by default, and Start and
@@ -747,11 +748,12 @@ It also changes Nano:
   everything queued. The service runs at low CPU and disk priority, gives way to
   a game when memory runs short, and uses one connection on devices with about
   1 GB of RAM.
-- **Controller Bindings** (Quick Menu) set to Off sends the controller to apps
-  as a plain gamepad, for browser games: no browser controls, no Start + Select
-  hotkeys or hold to quit (DS games included), and mouse mode turns off with
-  its combo. The Anbernic button, its hotkeys and Back still work. It is On
-  again after a restart (`sys.gammaos.bindings.enabled`).
+- **Controller Bindings** (Quick Menu) set to Off gives games Start + Select
+  until a restart: Start + Select's hotkeys and hold to quit (DS games
+  included), the browser controls and mouse mode with its combo stop. The
+  Anbernic button still opens the Quick Menu, and its hotkeys, its hold to
+  quit and Back still work. Turning it off shows "Games get Start + Select". It is On again after
+  a restart (`sys.gammaos.bindings.enabled`).
 - **Setup:** Wi-Fi comes before the time zone. With an internet connection,
   setup sets the clock from the internet, finds the time zone from the
   connection and picks the date and time formats that go with it, then shows

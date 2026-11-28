@@ -1,6 +1,7 @@
-"""Nano's USB-C role helper (NanoTypec), its monitor mode helper (NanoMonitorMode) and its sync of
-emulator settings with the card (NanoEmuSync), with their AOSP unit tests (test/unit/*_test.cpp),
-built with g++ and run on the host against a small stand-in for GoogleTest (tests/fixtures/nano_gtest).
+"""Nano's USB-C role helper (NanoTypec), its monitor mode helper (NanoMonitorMode), its sync of
+emulator settings with the card (NanoEmuSync) and its line breaking (NanoTextWrap), with their AOSP
+unit tests (test/unit/*_test.cpp), built with g++ and run on the host against a small stand-in for
+GoogleTest (tests/fixtures/nano_gtest).
 The sources are the files patches/thimsy/0001-thimsy.patch creates, what the release ships (an AOSP
 tree's copy only where it is exactly the patch's result).
 And nothing in the patch or the mods touches the
@@ -22,6 +23,7 @@ PROGRAMS = {
     "typec": ("NanoTypec.h", "NanoTypec.cpp", "test/unit/NanoTypec_test.cpp"),
     "monitor_mode": ("NanoMonitorMode.h", "NanoMonitorMode.cpp", "test/unit/NanoMonitorMode_test.cpp"),
     "emusync": ("NanoEmuSync.h", "NanoEmuSync.cpp", "test/unit/NanoEmuSync_test.cpp"),
+    "textwrap": ("NanoTextWrap.h", "NanoTextWrap.cpp", "test/unit/NanoTextWrap_test.cpp"),
 }
 # dwc3's debugfs mode file (/sys/kernel/debug/25100000.dwc3/mode): a read while the controller is
 # runtime-suspended panics the kernel (usb_c_dock_plan.md R6), and a write races its state machine.
@@ -84,6 +86,16 @@ class HostTests(util.TestCase):
                      "EmuSync.CommentsGoWithTheSectionBelowThem", "EmuSync.OnlyThisDevicesScummvmCopyKeepsItsGames",
                      "EmuSync.MergedGamesTheCardMissedGoThereNextTime",
                      "EmuSync.SettingsNamingACardThatIsOutNameThisOne"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_textwrap(self):
+        """Descriptions in Chinese, Japanese and Thai break without spaces (kinsoku rules, never inside
+        a Thai cluster or next to a leading or following vowel), the "..." cut, and up to 6 lines on a
+        portrait screen with room for them."""
+        proc = self.build_and_run("textwrap")
+        for name in ("TextWrap.ChineseAndJapaneseBreakBetweenCharacters", "TextWrap.KinsokuRules",
+                     "TextWrap.ThaiWiderThanALineBreaksOutsideClusters", "TextWrap.ClipCutsTheLastLineWithAnEllipsis",
+                     "TextWrap.DescriptionLinesOnPortraitScreens"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_gtest_stand_in_reports_failures(self):

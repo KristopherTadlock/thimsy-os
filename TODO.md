@@ -189,16 +189,27 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
   - Toast: at most 32 Latin characters, or 16 full-width characters.
   - Cross-reference: at most 100 Latin characters.
   - Values: keep the existing On/Off translations.
-- [ ] Owner OK on the shortened wording, plain On/Off, the toast, keeping the Button Map hint, and (optionally) the shortened Start + Select Hotkeys description.
-- [ ] Update the strings in the patch: the description, the new toast path for `bindings` = 0, and the cross-reference.
-- [ ] README.md:750 and HOTKEYS.md:209: match the new wording (games get Start + Select; shortcuts, hold to quit, browser controls and mouse mode stop until restart; the function button still opens the Quick Menu).
-- [ ] All 21 i18n files: the new description, toast and cross-reference keys translated within the budget above. Remove the old description key.
-- [ ] Host test: run the wrap at 640x480, 720x720 and 1280x720 for these strings in every language, with the widest button name. Use the model, or better the real `drawDesc` and `wrapTextToWidth` with the device fonts. Fail when the description needs more than 4 lines or a line is wider than the box. The toast must fit its visible width without scrolling.
+- [ ] Owner OK on the shortened wording, plain On/Off, the toast, keeping the Button Map hint, and the shortened Start + Select Hotkeys description. Build 43 uses them (OWNER_DECISIONS_43.md, ctrlbind-1 and ctrlbind-2).
+- [x] Update the strings in the patch: the description, the new toast path for `bindings` = 0, and the shortened Start + Select Hotkeys description with the cross-reference (one string, so it shows at 640x480 too). Turning it back On keeps "Setting changed".
+- [x] README.md and HOTKEYS.md: match the new wording.
+- [x] All 21 i18n files: the new description, toast and Start + Select Hotkeys keys translated within the budget above. The old description keys are removed.
+- [x] Host test `tests/unit/test_text_fit.py`: Nano's own wrap (NanoTextWrap.cpp, built with g++) with the device fonts from the AOSP tree, every language, the widest button name. The descriptions take at most 4 lines at 640x480, 720x720 and 1280x720 and fit the line cap (6) at 480x640; the toast fits the XMB clock bar without scrolling at all four sizes.
 - [ ] Existing bugs found while measuring:
-  - `drawDesc` breaks only at spaces, so Japanese, Chinese and Thai run off the screen. `wrapTextToWidth` already has the right break rules.
+  - [x] `drawDesc` breaks only at spaces, so Japanese, Chinese and Thai run off the screen. Fixed: NanoTextWrap breaks between Chinese and Japanese characters (basic kinsoku rules), and a Thai phrase or long word wider than a line between its characters, never inside a character cluster or next to a leading or following vowel (no dictionary, so it can still split a consonant cluster). Korean keeps its spaces. Unit tests in `test/unit/NanoTextWrap_test.cpp` (run by tests/unit/test_nano_units.py).
+  - [x] The 4-line cap: a portrait screen gets up to 6 lines while the last ends in the top 65% of the screen (480x640: 6). Landscape and square screens keep 4. The cap comes from the label's settled place, so it holds while the list scrolls.
   - The `drawDesc` line pitch ignores Font Size.
+  - The fit test covers Font Size Default (1.0) only. Russian and Greek have about 7-10% to spare at 720x720, so at Large (1.15) or Largest (1.30) the Controller Bindings description may need a 5th line and end in "...".
+  - The DSi top-screen description still breaks only at spaces (it doesn't use NanoTextWrap yet).
+  - The Start + Select Hotkeys description points to Controller Bindings (Quick Menu), which `persist.gammaos.qs.blacklist` can hide. No device hides it today.
   - The toast marquee moves by bytes, which splits UTF-8 characters, and the XMB toast runs past the right edge of the screen.
   - The DSi/Minima toast text renders at about 10 px at 640x480.
+- [ ] On-device checks (build 43):
+  - Cube (720x720), English: Quick Menu > Controller > Controller Bindings shows the whole description (3 lines, no "..."). Set it Off: the toast reads "Games get Start + Select" in full, without scrolling. Start + Select then reaches a game, and the Anbernic button still opens the Quick Menu. A restart turns it On again.
+  - Gamepad Settings > Hotkeys > Start + Select Hotkeys shows its whole description, with "turn off Controller Bindings (Quick Menu)".
+  - System Language Japanese, Chinese (both) and Thai: both descriptions wrap inside the screen, no line runs off the right edge, no line starts with 。 or 、. Russian and Greek (the widest): no "...". Russian and Greek at Font Size Large: note whether the Controller Bindings description ends in "...".
+  - A 640x480 screen (RG DS, or a monitor at 640x480): the same descriptions in 4 lines or fewer.
+  - A portrait screen (480x640 or a monitor turned to portrait, if one is at hand): a long description uses up to 6 lines, and the items below move down to make room. Scrolling between two long descriptions: no "..." flashes and the items below don't bounce.
+  - A video with subtitles still wraps them as before (wrapTextToWidth now uses the shared break rule).
 
 ### Arcade and MAME layouts (arcade_controls_plan.md): not started (user request, 2026-11-27)
 - **Goal:** the button map shows each arcade game's own controls (names, Neo Geo row, twin stick, spinner, gun...) instead of the generic "Btn 1 / Fire 1" row, from per-game data generated at build time for the shipped fbneo, mamearcade and mame2003_plus cores; unknown games keep today's row.

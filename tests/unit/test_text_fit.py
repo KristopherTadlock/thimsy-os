@@ -1,0 +1,338 @@
+"""Controller Bindings' texts fit Nano's screens (TODO.md, Controller Bindings explanation). Its
+description and Start + Select Hotkeys' (which points to Controller Bindings) wrap into 4 lines at
+640x480, 720x720 and 1280x720, and into the line cap at 480x640, in every language with the widest
+function button name, no line wider than the box. The toast "Games get Start + Select" fits the XMB
+clock bar without scrolling.
+
+Uses Nano's own wrap (NanoTextWrap.cpp as patches/thimsy/0001-thimsy.patch creates it, built with
+g++ beside tests/fixtures/nano_textwrap/fit.cpp) and the device's fonts from the AOSP tree, measured
+as measureText does: each advance rounded to whole pixels at the raster size. The geometry is
+layoutCompute's (NanoMenuPS3Layout.cpp), drawDesc's and drawPhotoBanner's at the default menu zoom
+1.12 and Font Size 1.0. Arabic is measured by its base letters, unshaped: a close stand-in.
+"""
+import json
+import math
+import os
+import re
+import shutil
+import struct
+import tempfile
+
+from tests import util
+from tests.unit import test_monitor_audio as monaudio
+from tests.unit import test_screen_arrangement as arrangement
+
+PATCH = arrangement.PATCH
+NANO = "frameworks/base/cmds/gammaos-nano"
+REL_MENU = NANO + "/NanoMenuPS3Menu.cpp"
+REL_I18N = NANO + "/ps3xmb/i18n/"
+DRIVER = os.path.join(util.TESTS, "fixtures", "nano_textwrap", "fit.cpp")
+DEVICE_KEYS = os.path.join(util.MODS, "device-keys.json")
+# Nano's face chain (openFontFaces), in the AOSP tree.
+FONTS = (NANO + "/ps3xmb/fonts/ps3-rodin-regular.ttf",
+         "external/roboto-fonts/Roboto-Regular.ttf",
+         "external/noto-fonts/notosanscjk/NotoSansCJK-Regular.ttc",
+         "external/noto-fonts/notonaskharabic/NotoNaskhArabic-Regular.ttf",
+         "external/noto-fonts/notosansthai/NotoSansThai-Regular.ttf",
+         "external/noto-fonts/notosanshebrew/NotoSansHebrew-Regular.ttf")
+
+DESC = ("Off until restart: games get Start + Select. Shortcuts, hold to quit, browser controls, mouse "
+        "mode stop. %s opens this menu.")
+HOTKEYS = ("On: Start + Select works like %s for hotkeys; hold it to quit. If a game needs it, turn off "
+           "Controller Bindings (Quick Menu).")
+TOAST = "Games get Start + Select"
+OLD = ("Off: the controller reaches apps as a plain gamepad, with no browser controls or Start + Select "
+       "hotkeys. The %s button still works. On again after a restart.",
+       "On: in a game, Start + Select works like the %s button for hotkeys (Start + Select + R1 saves), and "
+       "holding Start + Select for 3 seconds closes the game. The game still sees Start and Select. In the "
+       "menus, Start + Select always opens the Quick Menu.")
+# Screens the descriptions must fit in 4 lines, and the portrait one where the cap is larger.
+SCREENS = ((640, 480), (720, 720), (1280, 720))
+PORTRAIT = (480, 640)
+VW, VH = 1920.0, 1080.0
+UI_ZOOM = 1.12   # persist.gammaos.nano.ps3xmb.uiscale's default
+
+
+class Font:
+    """The advances and character map of a TrueType font (the first face of a collection)."""
+
+    def __init__(self, path):
+        d = util.slurp(path)
+        off = struct.unpack(">I", d[12:16])[0] if d[:4] == b"ttcf" else 0
+        u16 = lambda o: struct.unpack(">H", d[o:o + 2])[0]
+        s16 = lambda o: struct.unpack(">h", d[o:o + 2])[0]
+        u32 = lambda o: struct.unpack(">I", d[o:o + 4])[0]
+        tables = {d[off + 12 + 16 * i:off + 16 + 16 * i].decode("latin1"): u32(off + 20 + 16 * i)
+                  for i in range(u16(off + 4))}
+        self.upem = u16(tables["head"] + 18)
+        hmtx = tables["hmtx"]
+        self.adv = [u16(hmtx + 4 * i) for i in range(u16(tables["hhea"] + 34))]
+        self.cmap = {}
+        cm = tables["cmap"]
+        subs = {(u16(cm + 4 + 8 * i), u16(cm + 6 + 8 * i)): cm + u32(cm + 8 + 8 * i) for i in range(u16(cm + 2))}
+        for key in ((3, 10), (0, 6), (0, 4), (3, 1), (0, 3)):
+            if key not in subs:
+                continue
+            o = subs[key]
+            if u16(o) == 12:
+                for g in range(u32(o + 12)):
+                    start, end, glyph = u32(o + 16 + 12 * g), u32(o + 20 + 12 * g), u32(o + 24 + 12 * g)
+                    for c in range(start, end + 1):
+                        self.cmap[c] = glyph + c - start
+                break
+            if u16(o) == 4:
+                n = u16(o + 6) // 2
+                ends, starts = o + 14, o + 16 + 2 * n
+                deltas, ranges = starts + 2 * n, starts + 4 * n
+                for i in range(n):
+                    e, s, delta, ro = u16(ends + 2 * i), u16(starts + 2 * i), s16(deltas + 2 * i), u16(ranges + 2 * i)
+                    for c in range(s, min(e, 0xFFFE) + 1):
+                        g = (c + delta) & 0xFFFF if not ro else u16(ranges + 2 * i + ro + 2 * (c - s))
+                        if ro and g:
+                            g = (g + delta) & 0xFFFF
+                        if g:
+                            self.cmap[c] = g
+                break
+
+    def advance(self, cp):
+        g = self.cmap[cp]
+        return self.adv[min(g, len(self.adv) - 1)]
+
+
+def advance_px(chain, cp, px):
+    """measureText's advance of CP at raster size PX: the first face that has it, else '?'."""
+    face = next((f for f in chain if cp in f.cmap), None)
+    if face is None:
+        face, cp = chain[0], ord("?")
+    return math.floor(face.advance(cp) * px / face.upem + 0.5)
+
+
+def raster(em):
+    return max(6, min(64, int(math.floor(em + 0.5))))
+
+
+def width(chain, text, em):
+    px = raster(em)
+    return sum(advance_px(chain, ord(c), px) for c in text)
+
+
+def layout(w, h):
+    """layoutCompute at the default menu zoom: scale, offsets and the frame fit."""
+    portrait = h > w and abs(w / h - 1) >= 0.001
+    if portrait:
+        pz = max(1.3, min(2.2, 1050.0 / w))
+        base = (w / VW) * pz
+        fit = (w / base) / VW
+        xc = 1 - (1 - fit) * 0.56
+        voffw = h * 0.44 - 515.0 * base
+    else:
+        base = h / VH
+        fit = (w / base) / VW
+        xc = fit if fit >= 1 else 1 - (1 - fit) * 0.56
+        voffw = (h - VH * base) * 0.5
+    vfit = (h / base) / VH
+    voff = voffw / base
+    boost = min(1.5, 1 + max(0.0, 540.0 - min(w, h)) / 300.0)
+    xshift = (0.75 - fit) * VW * 0.34 if fit < 0.74 else 0.0
+    gs, ox, oy = base, 0.0, voffw
+    gs_ui = gs * UI_ZOOM
+    ox += gs * VW * fit * 0.5 * (1 - UI_ZOOM)
+    oy += gs * (voff + VH * vfit * 0.5) * (1 - UI_ZOOM)
+    return dict(s=gs_ui, ox=ox, oy=oy, fit=fit, xc=xc, xshift=xshift, voff=voff, desc=22.0 * boost)
+
+
+def desc_geometry(w, h):
+    """drawDesc's box for a submenu item's description: maxW, em, first baseline, line height."""
+    g = layout(w, h)
+    dev_x = lambda v: g["s"] * v + g["ox"]
+    tx = dev_x((683.0 + 60.0) * g["xc"] - g["xshift"])
+    right = min(dev_x((VW - 80.0) * g["fit"]), w - g["s"] * 80.0)
+    em = g["s"] * g["desc"]
+    y0 = g["s"] * (515.0 + 38.0) + g["oy"]
+    return dict(maxW=max(40.0, right - tx), em=em, y0=y0, lineH=g["s"] * g["desc"] * 1.12, descent=0.2 * em)
+
+
+def toast_geometry(w, h):
+    """drawPhotoBanner on the XMB: the text size and the width of the clock bar shown on screen."""
+    g = layout(w, h)
+    shift = VW * (g["fit"] - 1)
+    dx = 0.0
+    if -g["voff"] < 0:
+        dx = (w - g["s"] * 8 - g["ox"]) / g["s"] - (VW + 4 + shift)
+    left, right = g["s"] * (1329 + shift + dx) + g["ox"], g["s"] * (VW + 4 + shift + dx) + g["ox"]
+    pad = g["s"] * 57 * 0.42
+    return dict(em=g["s"] * 26, visible=min(right - left - 2 * pad, w - (left + pad)))
+
+
+def fill(fmt, name):
+    """fnText: the function button's name in place of %s or %1$s."""
+    return re.sub(r"%(?:1\$)?s", lambda _m: name, fmt)
+
+
+def button_names():
+    """Every function button name devkeys::functionPrompt can give, from mods/device-keys.json."""
+    table = json.loads(util.slurp(DEVICE_KEYS, text=True))
+    names = {"Anbernic", "Back"}
+    for entry in [table["default"]] + table["devices"]:
+        keys = entry.get("back" if entry.get("fallback") == "back" else "function") or []
+        if keys:
+            names.add(keys[0].get("prompt") or keys[0]["label"])
+    return sorted(names)
+
+
+def literals(text):
+    """The C string literals of TEXT, adjacent ones joined."""
+    out, cur, pos = [], None, 0
+    for m in re.finditer(r'"((?:[^"\\\n]|\\.)*)"', text):
+        if cur is not None and text[pos:m.start()].strip() == "":
+            cur += m.group(1)
+        else:
+            if cur is not None:
+                out.append(cur)
+            cur = m.group(1)
+        pos = m.end()
+    if cur is not None:
+        out.append(cur)
+    return out
+
+
+def translations(sections, key):
+    """{language: the translation of KEY the patch adds} for each i18n file the patch changes."""
+    out = {}
+    pattern = re.compile(r'^\+ %s: ("(?:[^"\\]|\\.)*"),?$' % re.escape(json.dumps(key, ensure_ascii=False)),
+                         re.M)
+    for rel, lines in sections.items():
+        if rel.startswith(REL_I18N) and rel.endswith(".json"):
+            m = pattern.search("\n".join(lines))
+            out[rel[len(REL_I18N):-5]] = json.loads(m.group(1)) if m else None
+    return out
+
+
+class Strings(util.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.sections = monaudio.sections(util.slurp(PATCH, text=True))
+
+    def test_the_menu_uses_them(self):
+        added = literals(monaudio.added(self.sections[REL_MENU]))
+        for key in (DESC, HOTKEYS, TOAST):
+            self.assertIn(key, added)
+        for key in OLD:
+            self.assertNotIn(key, added)
+
+    def test_the_toast_is_for_turning_bindings_off(self):
+        """The toast shows when Controller Bindings is committed as Off ("0"), not for other rows."""
+        added = monaudio.added(self.sections[REL_MENU])
+        self.assertRegex(added, r'bindingsOff = !strcmp\(b->key, "sys\.gammaos\.bindings\.enabled"\) '
+                                r'&& v == "0";')
+        self.assertRegex(added, r'photoShowBanner\(trDyn\(bindingsOff \? "%s" : "Setting changed"\)\)'
+                                % re.escape(TOAST))
+
+    def test_the_line_cap_uses_the_settled_label(self):
+        """drawDesc's line cap comes from the active label's settled place, so it holds while the
+        list scrolls (the drawn lines follow the label)."""
+        added = monaudio.added(self.sections[REL_MENU])
+        self.assertIn("const float capY0 = ps3::devY(ps3::ITEM_FOCUS_Y) + ps3::devS(ps3::ITEM_DESC_OFFSET);",
+                      added)
+        self.assertRegex(added, r"textwrap::descLineCap\(\(float\)mWidth, \(float\)mHeight, capY0,")
+
+    def test_every_language_translates_them(self):
+        langs = [p for p in self.sections if p.startswith(REL_I18N) and p.endswith(".json")]
+        self.assertEqual(len(langs), 21)
+        for key in (DESC, HOTKEYS, TOAST):
+            for lang, text in translations(self.sections, key).items():
+                self.assertTrue(text and text.strip(), f"{lang}: {key!r} is not translated")
+                self.assertEqual(re.findall(r"%(?:1\$)?s", text) != [], "%s" in key, (lang, key))
+                self.assertEqual(len(re.findall(r"%", text)), key.count("%"), (lang, key))
+        for key in OLD:
+            for lang, text in translations(self.sections, key).items():
+                self.assertIsNone(text, f"{lang} still has the old {key[:30]!r}")
+
+
+class Fit(util.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.sections = monaudio.sections(util.slurp(PATCH, text=True))
+        paths = [os.path.join(util.AOSP, rel) for rel in FONTS]
+        cls.chain = [Font(p) for p in paths] if all(map(os.path.isfile, paths)) else None
+
+    def setUp(self):
+        super().setUp()
+        if self.chain is None:
+            self.skipTest("the device fonts aren't in the AOSP tree ($AOSP)")
+
+    def texts(self, key):
+        """(language, text) for English and each translation of KEY."""
+        found = translations(self.sections, key)
+        return [("en", key)] + sorted((lang, text) for lang, text in found.items() if text)
+
+    def widest(self, fmt, em):
+        return max((fill(fmt, n) for n in button_names()), key=lambda t: width(self.chain, t, em))
+
+    def test_toast_fits_without_scrolling(self):
+        bad = []
+        for w, h in SCREENS + (PORTRAIT,):
+            g = toast_geometry(w, h)
+            for lang, text in self.texts(TOAST):
+                px = width(self.chain, text, g["em"])
+                if px > g["visible"]:
+                    bad.append(f"{lang} {w}x{h}: {px} px of {g['visible']:.0f}")
+        self.assertEqual(bad, [])
+
+    def test_descriptions_fit(self):
+        gxx = shutil.which("g++")
+        if not gxx:
+            self.skipTest("g++ isn't on PATH")
+        patch = util.slurp(PATCH, text=True)
+        work = tempfile.mkdtemp(prefix="thimsy-textfit-")
+        try:
+            srcs = []
+            for name in ("NanoTextWrap.h", "NanoTextWrap.cpp"):
+                text = arrangement.new_file(patch, f"{NANO}/{name}")
+                self.assertIsNotNone(text, f"the patch doesn't create {name}")
+                srcs.append(os.path.join(work, name))
+                with open(srcs[-1], "w", encoding="utf-8") as f:
+                    f.write(text)
+            exe = os.path.join(work, "fit")
+            self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", work, DRIVER,
+                                    srcs[1], "-o", exe], timeout=300))
+            bad = []
+            for w, h in SCREENS + (PORTRAIT,):
+                bad += self.check_screen(exe, work, w, h)
+            self.assertEqual(bad, [])
+        finally:
+            util.rmtree(work)
+
+    def check_screen(self, exe, work, w, h):
+        g = desc_geometry(w, h)
+        cases = []
+        for key in (DESC, HOTKEYS):
+            for lang, text in self.texts(key):
+                cases.append((lang, key[:12], self.widest(text, g["em"])))
+        px = raster(g["em"])
+        cps = sorted({ord(c) for _l, _k, t in cases for c in t} | {ord("."), ord(" ")})
+        lines = [str(len(cps))] + [f"{cp} {advance_px(self.chain, cp, px)}" for cp in cps]
+        geo = f"{g['maxW']:.3f} {w} {h} {g['y0']:.3f} {g['lineH']:.3f} {g['descent']:.3f}"
+        lines += [f"{geo}\t{text}" for _l, _k, text in cases]
+        path = os.path.join(work, f"cases-{w}x{h}.txt")
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join(lines) + "\n")
+        out = self.assertOk(util.run([exe, path])).stdout.split("\n")
+        bad = []
+        for (lang, key, text), row in zip(cases, out):
+            needed, cap, _shown, widest = row.split()
+            limit = 4 if (w, h) in SCREENS else int(cap)
+            if int(needed) > limit or float(widest) > g["maxW"]:
+                bad.append(f"{lang} {w}x{h} {key!r}: {needed} lines of {limit}, widest {widest} of "
+                           f"{g['maxW']:.0f} px")
+        self.assertEqual(len(out), len(cases) + 1)
+        return bad
+
+    def test_geometry_matches_the_measured_screens(self):
+        """The model's numbers TODO.md gives: the 4th line ends at about y 294 at 640x480, and the
+        description box is 321 px wide there, 376 px at 720x720 and 260 px at 480x640."""
+        g = desc_geometry(640, 480)
+        self.assertAlmostEqual(g["y0"] + 3 * g["lineH"] + 0.25 * g["em"], 294, delta=1.5)
+        for (w, h), box in (((640, 480), 321), ((720, 720), 376), ((480, 640), 260)):
+            self.assertAlmostEqual(desc_geometry(w, h)["maxW"], box, delta=1.5)
+        self.assertAlmostEqual(toast_geometry(640, 480)["visible"], 244, delta=1.5)
