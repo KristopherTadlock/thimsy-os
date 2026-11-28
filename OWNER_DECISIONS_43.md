@@ -216,3 +216,54 @@ Where a plan left a decision open, build 43 uses the plan's recommended option. 
 - Plan: the task (retried "at the next boot/card mount").
 - Chosen: `sys.gammaos.nano.emu_sd_adopt_failed` is cleared when no card is in, so taking the card out and putting it back tries the adoption again. Before, only the next start did.
 - To change: the `card.empty()` branch in `emuSdTick` (NanoSdMove.cpp).
+
+## autores: Auto picks the monitor's native resolution (auto_native_resolution_plan.md)
+
+The owner's rules are used as written (native mode at the rate nearest 60 Hz, native 4K to 1080p60, wider than 16:9 cropped to 16:9 at its height, 1080p60 then test 42's order as the fallback, a saved choice wins, Dual Screen's under-50 Hz rule). The entries below are what the plan left open.
+
+### autores-1: no rate under 50 Hz at the native size
+- Plan: "the rate nearest 60 Hz that the Cube offers" (no lower limit given).
+- Chosen: at the native size Auto takes only rates of about 50 Hz or more (49 Hz and up, as test 42's Auto counts them). A monitor whose native size the Cube offers only at 30 Hz (a dock with fewer lanes) gets 1080p60 instead, so games keep their speed. 1440p at 50 Hz is still picked over 1080p60 when it is the nearest rate the Cube has at 1440p.
+- To change: the `rates[i] < 50f - NOMINAL_HZ` line in the native `autoMode` (GammaosScreenArrangement.java).
+
+### autores-2: where the EDID comes from, and when it counts
+- Plan: read `/sys/class/drm/card0-DP-1/edid` in system_server.
+- Chosen: read when SurfaceFlinger reports the monitor (a connect, a hotplug change), not at every mode decision. Used only when the EDID's PnP id and product code are the ones in the display's `DeviceProductInfo` (so a stale or other display's EDID is never used), with a valid header and base-block checksum. Otherwise Auto is test 42's. Only `card0-DP-1` is read: an HDMI connector on another device is not.
+- To change: `gammaosReadNativeSize` (LocalDisplayAdapter.java) and `GammaosEdid.DP_EDID`.
+
+### autores-3: which timing is the native mode
+- Plan: "the first detailed timing descriptor's active size".
+- Chosen: the first of the base block's four descriptors that is a timing (it is the first one in any EDID that follows the standard). An interlaced timing counts both fields' lines (1080i is 1920 x 1080).
+- To change: `GammaosEdid.parse`.
+
+### autores-4: the crop's rounding
+- Plan: "(height x 16 / 9) x height".
+- Chosen: whole-number division, rounded down. The plan's sizes come out exact (2560, 1920, 3840). 1366 x 768 is a hair wider than 16:9 and crops to 1365 x 768, which no monitor lists, so it falls back to 1080p60 as the plan says.
+- To change: `GammaosScreenArrangement.nativeSize`.
+
+### autores-5: one "(native)" mark, at the cropped size
+- Plan: "Mark the native mode in Output Resolution, for example 2560 x 1440 (native)".
+- Chosen: one entry only: the entry at the native size (cropped to 16:9, as Auto uses it) with the rate nearest 60 Hz. A 4K TV marks "4K60 (4:2:0) (native)", not 4K30 too; a 3440 x 1440 ultrawide marks "2560 x 1440 (native)". system_server gives Nano the size as a new `native WxH` line of `gammaos-monitor-mode list`. Auto's row already named what Auto picks ("Auto (2560 x 1440)"); it is unchanged.
+- To change: `monmode::nativeIndex` (NanoMonitorMode.cpp), `monitorModeChooser` (NanoMenuMonitorMode.cpp), the `native` line in `gammaosListMonitorModes` (DisplayManagerService.java).
+
+### autores-6: the shorter texts that fit 640x480
+- Plan: "Both labels must fit 640x480 in every language."
+- Chosen: Output Resolution's description is now "Auto uses the monitor's own resolution at 60 Hz, or 1920 x 1080 on a 4K screen. A new mode shows for 15 s; choose Keep to keep it." (the old one said 1080p60 first; it no longer says what the row is for). The "(native)" word is "(egen)" in Danish, Norwegian and Swedish, "(własna)" in Polish, "(固有)" in Japanese, "(고유)" in Korean, "(родн.)" in Russian and "(أصلية)" in Arabic, so "4K60 (4:2:0) (native)" fits the chooser. "Auto (%s)" was already too wide in seven languages; it is now "Auto (%s)" in German, Spanish, Dutch, Polish and Portuguese, "Αυτόμ. (%s)" in Greek and "Oto (%s)" in Turkish. Checked at 640x480, 720x720 and 1280x720 (tests/unit/test_text_fit.py); at 480x640 the chooser draws these rows smaller, as before.
+- To change: the strings in `monitorModeRows` and `nativeWords` (NanoMenuMonitorMode.cpp) and the same keys in the 21 `ps3xmb/i18n/*.json` files.
+
+### autores-7: the SELinux rule
+- Plan: "check SELinux access ... add the rule if needed".
+- Chosen: `allow system_server sysfs:file r_file_perms;` in `system/sepolicy/private/system_server.te`. system_server could search sysfs directories but not read a plain `sysfs` file, and the DRM connector files carry no label of their own in the platform policy. Not mirrored into `prebuilts/api`: the patch mirrors only `file_contexts` there, and the freeze test checks public types only. Whether the Cube's vendor policy labels the file otherwise is not known (the Cube boots permissive, so the read works either way).
+- Known: the rule goes against AOSP's full-Treble neverallow on `sysfs:file` for core domains (`private/coredomain.te`), which does not except system_server. The build accepts it because `device/phh/treble/base.mk` sets `SELINUX_IGNORE_NEVERALLOWS := true` (the patch's `gammaosota.te` and `syncthing.te` already rely on that), and init compiles the policy on the device with neverallow checks off. The rule is broad: system_server can read any `sysfs` file without a label of its own. If the vendor policy gives the connector's files a vendor type, the rule does nothing (a GSI's platform policy can't name that type). On-device step 1 (`ls -Z`) shows which.
+- To change: that rule. If the device shows another label, allow that label instead.
+
+### autores-8: a guard for Auto's native pick (review)
+- Plan: none. Test 42's Auto was 1080p60, the mode the driver sets at connect, so it was the safe place to land when a stored mode crashed the Cube (the applying marker). Native Auto switches a 1440p monitor to 2560 x 1440 at every connect, a docked boot too.
+- Chosen: an Auto mode the native step picked (one test 42's Auto wouldn't have given) gets the same applying marker as a stored mode: written before the mode is set, cleared after 20 s at it, or when the monitor is unplugged. Choosing Auto in Output Resolution marks it too. A marker still there at the next connect drops the stored mode, as before, and adds a `nonative KEY` line to `/data/system/gammaos_monitor_modes.txt`: from then on that monitor's Auto skips the native step (1080p60 first, test 42's order). Forget Monitor Resolutions keeps those lines. Choosing the native mode by hand (Keep) still works and is stored. `gammaos-monitor-mode list` prints `nativeauto on` or `off`; Nano ignores that line.
+- Not covered: a monitor that shows no picture at its native mode without crashing anything. The marker clears, and Forget Monitor Resolutions puts it back at the same native Auto. Recovery is to choose another resolution by hand.
+- To change: `gammaosMarkApplyingLocked` and `gammaosMonitorConnectedLocked` (DisplayManagerService.java), `MonitorModes` (GammaosScreenArrangement.java). To give a monitor its native Auto back: delete its `nonative` line (root) and reconnect it.
+
+### autores-9: review points not changed
+- The plain "Auto" key stays "Automatisch", "Automático", "Automatycznie" and so on, while "Auto (%s)" is shorter in those languages (autores-6). The chooser shows the plain key only for a monitor with no modes, and the same key is used by other rows (Fan Speed, the DSi Dual Screen row), so shortening it would change them too.
+- "Auto (2560 x 1440 at 50 Hz)" (autores-1) is drawn smaller in the chooser at 640x480, above the renderer's 0.6 floor, so it is not cut off (`test_output_resolution_rate_rows_fit`). At 480x640 it runs past the edge, as test 42's "Auto (1920 x 1080 at 50 Hz)" already did.
+- To change: the "Auto" key in the 21 `ps3xmb/i18n/*.json` files; for 480x640, the side-panel chooser's floor in `renderPs3Dialog`.

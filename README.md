@@ -1701,6 +1701,19 @@ of **4K60 (4:2:0)**, **4K30**, **2560 x 1440**, **1080p 120Hz**,
 **1920 x 1080** and **1280 x 720** that the monitor and the driver offer, in
 that order (2560 x 1440, 1920 x 1080 and 1280 x 720 at 60 Hz; a rate within
 1 Hz counts, so 59.94 Hz is 60). In Dual Screen 4K30 isn't listed (below). Auto, the default, runs the
+monitor at its own resolution: the size of the first detailed timing in its
+EDID (read from `/sys/class/drm/card0-DP-1/edid` when it connects, and used
+only when the EDID's maker and product code are the monitor's), at the rate
+nearest 60 Hz that the Cube offers at that size, 50 Hz or more. Auto's row
+names what Auto picks, and the entry at that size says "(native)". A native
+4K monitor or TV (3840 or 4096 x 2160) gets 1920 x 1080 at 60 Hz instead: it
+scales evenly into 4K and games keep their speed; 4K60 (4:2:0) and 4K30 stay
+in the list. A panel wider than 16:9 counts as 16:9 at its own height:
+3440 x 1440 and 5120 x 1440 run at 2560 x 1440, 2560 x 1080 at 1920 x 1080,
+and 5120 x 2160 (4K once cropped) at 1920 x 1080. Most ultrawides then show
+black bars at the sides, or stretch the picture, as their own aspect setting
+says. When the Cube has no mode at that size (a 1366 x 768 or 1920 x 1200
+panel) or the EDID can't be read, Auto runs the
 monitor at the mode nearest 1080p at 60 Hz, in this order: 1080p at 60 Hz
 (the rate nearest 60 within 5 Hz), else 1080p at 50 Hz, else 1080p at
 120 Hz, else 1080p at another rate of 50 Hz or more (75 Hz, say), else the
@@ -1717,7 +1730,7 @@ say) still runs, shows as "1920 x 1080 at 50 Hz" and is listed in its place
 is chosen. Keep This Resolution? names modes the same way. On the 1.4.4 base the patched driver offers 720p at 60 Hz always,
 1080p at 60 Hz whenever the monitor lists 1080p or more at any rate, and
 1080p at 120 Hz, 1440p and the 4K modes only when the monitor lists them
-(`scripts/sprd_drm.py`), so on an RG Cube Auto is 1080p at 60 Hz for any
+(`scripts/sprd_drm.py`), so on an RG Cube Auto's fallback is 1080p at 60 Hz for any
 monitor or TV that lists 1080p or more, and 720p for one that doesn't.
 A new choice shows at once and
 **Keep This Resolution?** counts down from about 15 s (what is left of the
@@ -1738,6 +1751,10 @@ another one.
   kept mode set at connect has been on for 20 s, the next connect uses Auto
   and forgets that mode, so a mode that crashes the Cube doesn't come back at
   every docked boot. Unplugging the monitor in that time keeps the mode.
+  The same holds for Auto at a monitor's own resolution: if the system
+  restarts before that mode has been on for 20 s, that monitor's Auto uses
+  the mode nearest 1080p at 60 Hz from then on (Forget Monitor Resolutions
+  keeps this; choose its own resolution by hand to have it again).
 - **Forget Monitor Resolutions** puts every monitor back at Auto. For a
   monitor that shows no picture at its kept mode: unplug it, choose this on
   the Cube's screen, and plug it in again.

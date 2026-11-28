@@ -1,7 +1,7 @@
 # Auto picks the monitor's native resolution (build 43)
 
-Status: owner decision (2026-11-27, revised the same day: native 4K gets 1080p60), not implemented yet. It changes the test 42 rule "Auto is 1080p60 unless the
-monitor can't show it".
+Status: owner decision (2026-11-27, revised the same day: native 4K gets 1080p60). Implemented in build 43, host-tested, not tried on
+the Cube yet (see "Build 43" at the end). It changes the test 42 rule "Auto is 1080p60 unless the monitor can't show it".
 
 ## The decision
 
@@ -47,3 +47,56 @@ monitor can't show it".
   apps and emulators draw a 3840 x 2160 window, so games can run slower).
 - Tests: GammaosScreenArrangementCheck cases for each example above (including the three ultrawides and a 5120 x 2160
   panel), a fallback case, and the saved-choice case.
+
+## Build 43
+
+- **Done in the patch:**
+  - `GammaosEdid.java` (new, pure): the base block's header and checksum, the maker's PnP id, the product code and the first
+    detailed timing (size, rate; an interlaced one counts both fields). Refresh matching can use it later.
+  - `LocalDisplayAdapter`: reads `/sys/class/drm/card0-DP-1/edid` when SurfaceFlinger reports a monitor (a connect, a hotplug
+    change), and keeps the size only when the EDID's PnP id and product code are the display's `DeviceProductInfo`. A new size
+    counts as a display change.
+  - `GammaosScreenArrangement`: `nativeSize` (the crop), `autoSize` (native 4K to 1080p) and `autoMode` with the native size;
+    `monitorMode` passes it on. A trial and a stored mode still win.
+  - `cmd display gammaos-monitor-mode list` prints `native WxH` (the cropped size) or `native none`.
+  - Nano: Output Resolution marks the entry at that size "(native)" (`monmode::nativeIndex`: one entry, the one nearest 60 Hz),
+    and its description says the new rule. Auto's row already named what Auto picks.
+  - SELinux: `allow system_server sysfs:file r_file_perms;` in `private/system_server.te`. It goes against AOSP's
+    `sysfs:file` neverallow for core domains; the build ignores neverallows (OWNER_DECISIONS_43.md, autores-7).
+  - A guard (review): an Auto mode the native step picked gets the applying marker a stored mode gets. A marker left at the
+    next connect (the Cube crashed or the framework restarted within 20 s) makes that monitor's Auto skip the native step
+    from then on (`nonative` in `/data/system/gammaos_monitor_modes.txt`; `list` prints `nativeauto off`). autores-8.
+  - A change of the native size alone (the EDID read worked only at a later hotplug change) now schedules a traversal, so
+    the monitor goes to the new Auto mode at once.
+  - Tests: `GammaosScreenArrangementCheck` (every example above, the fallbacks, Dual Screen, saved choice and trial, the crop,
+    the owner's two EDIDs and made-up ones, the store's `nonative` lines), `NanoMonitorMode_test.cpp`, and the fit of the
+    description, the "(native)" entry and the Auto row (and, above the renderer's floor, an Auto row at 50 Hz) in
+    `tests/unit/test_text_fit.py`.
+  - Choices the plan left open: OWNER_DECISIONS_43.md, "autores".
+- **Left out:** other connectors than `card0-DP-1` (HDMI on other devices) are not read; such a device keeps test 42's Auto.
+  The "(native)" fit is checked for the PS3 side panel at 640x480, 720x720 and 1280x720; at 480x640 it is drawn smaller, as
+  every Auto row there already is. The Minima and DSi choosers were not measured (Minima's panel is wider).
+  A monitor that shows no picture at its native mode, without a crash, is not guarded: Forget Monitor Resolutions brings
+  back the same Auto (autores-8). A native size first read at a later hotplug change gets no applying marker.
+- **On-device test steps (RG Cube):** keep the hazards in mind: plug the monitor in after boot, unplug it at the monitor end
+  first.
+  1. With a monitor in: `adb shell ls -Z /sys/class/drm/card0-DP-1/edid` and `adb shell xxd /sys/class/drm/card0-DP-1/edid | head`
+     (128 or 256 bytes, starting `00ff ffff ffff ff00`). `adb logcat -d | grep -i 'avc.*system_server.*edid'` shows no denial
+     (on a permissive boot a denial would still be logged, with `permissive=1`).
+  2. KTC H27S17, after Forget Monitor Resolutions: logcat has `GammaOS: the monitor's EDID preferred mode is 2560x1440@59.95...`;
+     `cmd display gammaos-monitor-mode list` shows `native 2560x1440` and `held 2560x1440@60 auto`; the picture is 1440p60.
+     Output Resolution shows "Auto (2560 x 1440)" and "2560 x 1440 (native)".
+  3. Hisense 6Series65: `native 3840x2160`, `held 1920x1080@60 auto`; "4K60 (4:2:0) (native)" is listed. Choose 4K60 (4:2:0),
+     Keep, unplug and plug in again: it stays at 4K60. Forget Monitor Resolutions: back to 1920 x 1080.
+  4. A 1080p monitor: Auto 1920 x 1080 at 60 Hz, "1920 x 1080 (native)". A 1080p monitor faster than 60 Hz: still 60 Hz.
+  5. On the H27S17 choose 1920 x 1080 and Keep; unplug and plug in again: `held 1920x1080@60 user`.
+  6. Dual Screen with each monitor: the same Auto picks; nothing under 50 Hz is listed.
+  7. An ultrawide, if one is at hand: Auto 2560 x 1440 (3440 x 1440) or 1920 x 1080 (2560 x 1080), at 60 Hz, with bars or stretched.
+  8. Nano at 640x480 (Display Settings > External Display > Output Resolution): the "(native)" entry and the Auto row are drawn
+     at full size in English and one long language (German, Polish).
+  9. The guard, on the H27S17 at native Auto: `/data/system/gammaos_monitor_modes.txt` (read as root) shows `applying KEY`
+     for 20 s after a connect, then not; logcat shows `runs at Auto's native pick` and `got through its mode`. Unplug and plug
+     in within 20 s: nothing changes, `nativeauto on`.
+  10. Boot docked with the H27S17 (only after the boot-with-monitor crash loop is known fixed): it comes up at 2560 x 1440
+     and the marker clears. If the Cube restarts within 20 s, the next connect shows `nativeauto off` and `held 1920x1080@60
+     auto`; choosing "2560 x 1440 (native)" by hand and Keep still works.

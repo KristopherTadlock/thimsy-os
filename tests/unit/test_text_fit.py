@@ -3,7 +3,8 @@ description and Start + Select Hotkeys' (which points to Controller Bindings) wr
 640x480, 720x720 and 1280x720, and into the line cap at 480x640, in every language with the widest
 function button name, no line wider than the box. The toast "Games get Start + Select" fits the XMB
 clock bar without scrolling. So do dual screen mode's Switch Screen Button description and its notice
-"Swap Screens comes later" (dual_screen_43_plan.md 4.3).
+"Swap Screens comes later" (dual_screen_43_plan.md 4.3), and Output Resolution's description, its
+"(native)" entry and its Auto row (auto_native_resolution_plan.md; the choices in the PS3 side panel).
 
 Uses Nano's own wrap (NanoTextWrap.cpp as patches/thimsy/0001-thimsy.patch creates it, built with
 g++ beside tests/fixtures/nano_textwrap/fit.cpp) and the device's fonts from the AOSP tree, measured
@@ -48,6 +49,26 @@ SWAP_DESC = ("In Dual Screen, %s + this button is kept for Swap Screens. For now
              "screen glow.")
 SWAP_TOAST = "Swap Screens comes later"
 REL_OVERLAY = NANO + "/NanoMenuOverlay.cpp"
+# Output Resolution (auto_native_resolution_plan.md): its description, the mark on the entry at the
+# monitor's own resolution, and the Auto row naming what Auto picks, in the side-panel chooser.
+REL_MONMODE = NANO + "/NanoMenuMonitorMode.cpp"
+MON_DESC = ("Auto uses the monitor's own resolution at 60 Hz, or 1920 x 1080 on a 4K screen. A new mode shows for "
+            "15 s; choose Keep to keep it.")
+MON_DESC_OLD = ("Sets the resolution and refresh rate the monitor runs at. Auto runs it at 1920 x 1080 at 60 Hz when "
+                "it has that, else at its mode nearest to that. A new mode shows for 15 seconds and is kept only if "
+                "you choose Keep.")
+NATIVE = "%s (native)"
+AUTO = "Auto (%s)"
+# The entries that can carry the mark (kEntries; monmode::nativeIndex marks the one nearest 60 Hz at the
+# native size, and the driver offers 1080p60 whenever a monitor lists 1080p, so never 1080p 120Hz).
+NATIVE_LABELS = ("4K60 (4:2:0)", "4K30", "2560 x 1440", "1920 x 1080", "1280 x 720")
+AUTO_PICKS = ("2560 x 1440", "1920 x 1080")   # what Auto runs a monitor at under the plan's rules
+# Auto at a rate other than 60 Hz (autores-1: 1440p50 before 1080p60; test 42's 1080p50), as
+# NanoMenuMonitorMode.cpp's modeLabel words it ("%s at %s", "%s Hz"), and the renderer's floor:
+# a choice wider than its room is drawn smaller, but never under 0.6 of full size.
+AT, HZ = "%s at %s", "%s Hz"
+AUTO_RATE_PICKS = (("2560 x 1440", "50"), ("1920 x 1080", "50"))
+CHOICE_FLOOR = 0.6
 OLD = ("Off: the controller reaches apps as a plain gamepad, with no browser controls or Start + Select "
        "hotkeys. The %s button still works. On again after a restart.",
        "On: in a game, Start + Select works like the %s button for hotkeys (Start + Select + R1 saves), and "
@@ -171,6 +192,18 @@ def toast_geometry(w, h):
     return dict(em=g["s"] * 26, visible=min(right - left - 2 * pad, w - (left + pad)))
 
 
+def side_panel_geometry(w, h):
+    """renderPs3Dialog's side-panel chooser, opened: the selected row's em (26 virtual px times
+    ps3DlgFontBoost) and the room from its text x to the screen's right edge, past which a choice
+    is drawn smaller."""
+    g = layout(w, h)
+    d = min(w, h)
+    boost = 1.0 if d >= 700 else 1.3 if d <= 480 else 1 + (700.0 - d) / 220.0 * 0.3
+    text_x = (1100.0 if g["xc"] < 0.999 else 1340.0) * g["xc"] - g["xshift"]
+    tx = g["s"] * text_x + g["ox"]
+    return dict(em=g["s"] * 26.0 * boost, room=w - g["s"] * 12.0 - tx)
+
+
 def fill(fmt, name):
     """fnText: the function button's name in place of %s or %1$s."""
     return re.sub(r"%(?:1\$)?s", lambda _m: name, fmt)
@@ -228,6 +261,10 @@ class Strings(util.TestCase):
             self.assertNotIn(key, added)
         self.assertIn(SWAP_DESC, added)
         self.assertIn(SWAP_TOAST, literals(monaudio.added(self.sections[REL_OVERLAY])))
+        monitor = literals(monaudio.added(self.sections[REL_MONMODE]))
+        for key in (MON_DESC, NATIVE, AUTO):
+            self.assertIn(key, monitor)
+        self.assertNotIn(MON_DESC_OLD, monitor)
 
     def test_the_toast_is_for_turning_bindings_off(self):
         """The toast shows when Controller Bindings is committed as Off ("0"), not for other rows."""
@@ -248,12 +285,12 @@ class Strings(util.TestCase):
     def test_every_language_translates_them(self):
         langs = [p for p in self.sections if p.startswith(REL_I18N) and p.endswith(".json")]
         self.assertEqual(len(langs), 21)
-        for key in (DESC, HOTKEYS, TOAST, SWAP_DESC, SWAP_TOAST):
+        for key in (DESC, HOTKEYS, TOAST, SWAP_DESC, SWAP_TOAST, MON_DESC, NATIVE):
             for lang, text in translations(self.sections, key).items():
                 self.assertTrue(text and text.strip(), f"{lang}: {key!r} is not translated")
                 self.assertEqual(re.findall(r"%(?:1\$)?s", text) != [], "%s" in key, (lang, key))
                 self.assertEqual(len(re.findall(r"%", text)), key.count("%"), (lang, key))
-        for key in OLD:
+        for key in OLD + (MON_DESC_OLD,):
             for lang, text in translations(self.sections, key).items():
                 self.assertIsNone(text, f"{lang} still has the old {key[:30]!r}")
 
@@ -288,6 +325,42 @@ class Fit(util.TestCase):
                     bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {g['visible']:.0f}")
         self.assertEqual(bad, [])
 
+    def test_output_resolution_choices_fit(self):
+        """Output Resolution's "(native)" entry, with any label that can carry it, and its Auto row,
+        with what Auto picks, are drawn at full size in the side-panel chooser (not made smaller to
+        fit) at 640x480, 720x720 and 1280x720. Not at 480x640: its 150 px leave no room even for
+        "Auto (1920 x 1080)" in English, so there the chooser draws every such row smaller."""
+        bad = []
+        for w, h in SCREENS:
+            g = side_panel_geometry(w, h)
+            texts = [(lang, fill(fmt, label)) for lang, fmt in self.texts(NATIVE) for label in NATIVE_LABELS]
+            texts += [(lang, fill(fmt, label)) for lang, fmt in self.texts(AUTO) for label in AUTO_PICKS]
+            for lang, text in texts:
+                px = width(self.chain, text, g["em"])
+                if px > g["room"]:
+                    bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {g['room']:.0f}")
+        self.assertEqual(bad, [])
+
+    def test_output_resolution_rate_rows_fit(self):
+        """The Auto row with a pick at another rate ("Auto (2560 x 1440 at 50 Hz)") may be drawn
+        smaller in the side-panel chooser, but stays above the renderer's floor, so it is never cut
+        off, at 640x480, 720x720 and 1280x720. Not at 480x640, as test 42's "Auto (1920 x 1080 at
+        50 Hz)" already wasn't."""
+        at = dict(self.texts(AT))
+        hz = dict(self.texts(HZ))
+        bad = []
+        for w, h in SCREENS:
+            g = side_panel_geometry(w, h)
+            for lang, fmt in self.texts(AUTO):
+                for size, rate in AUTO_RATE_PICKS:
+                    rate_words = hz.get(lang, HZ) % rate
+                    label = at.get(lang, AT).replace("%s", size, 1).replace("%s", rate_words, 1)
+                    text = fill(fmt, label)
+                    px = width(self.chain, text, g["em"])
+                    if px * CHOICE_FLOOR > g["room"]:
+                        bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {g['room']:.0f}")
+        self.assertEqual(bad, [])
+
     def test_descriptions_fit(self):
         gxx = shutil.which("g++")
         if not gxx:
@@ -315,7 +388,7 @@ class Fit(util.TestCase):
     def check_screen(self, exe, work, w, h):
         g = desc_geometry(w, h)
         cases = []
-        for key in (DESC, HOTKEYS, SWAP_DESC):
+        for key in (DESC, HOTKEYS, SWAP_DESC, MON_DESC):
             for lang, text in self.texts(key):
                 cases.append((lang, key[:12], self.widest(text, g["em"])))
         px = raster(g["em"])

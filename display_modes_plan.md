@@ -200,6 +200,7 @@ Taken for test 40: `usb_c_dock_plan.md` section 12.
 1. Expose modes in the kernel (Step 1B, one word in `sprd_drm.py`) rather than patching the vendor composer in vendor_a? Recommended: kernel.
 2. Add the link-bandwidth check (Step 1A)? With 1000 or 970 (audio headroom)?
 3. Auto: stay at 1080p60 in the first build (stage 1) and move to "native at about 60 Hz" only after device tests, or change the default now?
+   Answered: stage 1 in test 42; build 43 moves Auto to the native resolution (auto_native_resolution_plan.md).
 4. 4K30: show it in the first build (relying on confirm-and-revert), or hide 3840x2160 until RGB bypass has been seen working? Hide DCI 4096x2160 always, or allow it when it is the monitor's native mode?
 5. 1440p60 at a non-2673 MHz pixelpll rate: ship if it works on one monitor, or wait for more?
 6. Remember the mode per monitor only, or per monitor and per display mode (Docked / Dual Screen / Mirror)?

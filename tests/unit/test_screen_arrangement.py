@@ -16,7 +16,7 @@ from tests import util
 REL_DISPLAY = "frameworks/base/services/core/java/com/android/server/display"
 REL_CHECK = "frameworks/base/cmds/gammaos-nano/test/java/GammaosScreenArrangementCheck.java"
 PATCH = os.path.join(util.ROOT, "patches", "thimsy", "0001-thimsy.patch")
-SOURCES = (REL_DISPLAY + "/GammaosScreenArrangement.java", REL_CHECK)
+SOURCES = (REL_DISPLAY + "/GammaosScreenArrangement.java", REL_DISPLAY + "/GammaosEdid.java", REL_CHECK)
 
 
 def new_file(patch, rel):
