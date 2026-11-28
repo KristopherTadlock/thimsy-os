@@ -277,7 +277,7 @@ Every per-emulator rule in this plan is a field of the emulator's definition: `u
 | What this plan needs | Definition field (`user_emulators_plan.md` §1a) | Used in |
 |---|---|---|
 | where its config files are, per platform | `files.roots` | §3, `EmulatorFiles` |
-| which files are per-device settings | `files.settings` | the set (§2.2), the sync (§5) |
+| which files are per-device settings, and which of them another platform's build reads | `files.settings` (`cross_platform`) | the set (§2.2), the sync (§5), the copy (§4.5) |
 | which files are shared storage, and its card folder | `files.shared` (`class`: `drive`, `saves`, `states`, `bios`, `content`), `storage.card_folder`, `bios` | §2.7, Move Emulator Files, the BIOS installer |
 | which files are left out of the set | `files.exclude` | §2.2, the move |
 | how config reaches the emulator at launch and comes back | `files.live` (`local` or `folder`, per platform), `files.shared[].point`, `files.after` | §5.6 |
@@ -349,7 +349,7 @@ A card new to this device (from another device, a fresh card, a card from before
 
 ### 4.5 Copying another device's set
 
-Settings > Game Settings > **Copy settings from another device** lists the card's sets of the same platform by their label (model, last used). Choosing one replaces this device's local set (and card set, if the switch is on) after a confirm. Before the replace, the local set is kept in `<local set>/previous/` and the card set in `devices/<id>/.previous/`, so the copy can be undone. Never automatic. It covers a new unit of the same model, and a device whose id changed (a random id after a wipe). Owner question 7.
+Settings > Game Settings > **Copy emulator settings from another device** (OA-55 Q7) lists every device's set on the card, of any model and either platform, by its label (model name, id, last used). Choosing one copies it into this device's local set (and card set, if the switch is on) after a confirm. From a set of the same platform, every emulator's files and the picks are copied, replacing this device's. Across platforms (decided by the coordinator, for owner audit), only the emulators whose definitions mark their settings files as compatible (`files.settings[].cross_platform`, `user_emulators_plan.md` §1a) are copied, matched by definition id; the rest are skipped and listed after the copy, and the picks are not copied, since the two platforms' launch entries differ. Before the copy, the local set is kept in `<local set>/previous/` and the card set in `devices/<id>/.previous/`, so it can be undone. Never automatic. It covers a new unit, a device whose id changed (a random id after a wipe) and a Linux boot card's set on an Android device (§4.8).
 
 ### 4.6 First-boot defaults
 
