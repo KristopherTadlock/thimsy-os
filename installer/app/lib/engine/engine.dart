@@ -22,8 +22,8 @@ class EngineException implements Exception {
 
 /// A running streaming command (`build`, `flash`, `unlock`, `detect --watch`).
 abstract class EngineRun {
-  /// Events in order. Always ends with a [ResultEvent] (except `detect
-  /// --watch`, which runs until [cancel]).
+  /// Events in order. Always ends with a [ResultEvent] (except the
+  /// `--watch` commands, `detect` and `drives`, which run until [cancel]).
   Stream<EngineEvent> get events;
 
   /// Stops the command (kills the engine process).
@@ -115,4 +115,40 @@ abstract class Engine {
   /// Returns the `result` event; throws [EngineException] when the engine
   /// reports a failure (a declined or failed install).
   Future<ResultEvent> drivers({required String device, bool install = false});
+
+  // ---------------------------------------------------- Linux microSD cards
+
+  /// `linux-catalog`: the products and exact devices Thimsy Linux cards are
+  /// made for (installable or not, with the reason).
+  Future<LinuxCatalog> linuxCatalog();
+
+  /// `drives --watch`: emits [DrivesEvent]s until cancelled. With [device],
+  /// drives too small for it are marked and a Thimsy games drive at its
+  /// games start is reported; [all] adds external drives on other buses.
+  EngineRun drives({String? device, bool all = false});
+
+  /// `card-plan`: the parts, firmware and packs a card for [device] needs,
+  /// their sizes and the Done step's guides. With [keepIn], the space
+  /// check for keeping a copy in that folder.
+  Future<CardPlan> cardPlan({
+    required String device,
+    List<String> packs = const [],
+    String? keepIn,
+  });
+
+  /// `card-write`: assembles a card for [device] on [drive], which must
+  /// still have [fingerprint]. [keepLibrary] is null when the drive has no
+  /// Thimsy games drive; otherwise true keeps it (`--keep-library`) and
+  /// false erases it (`--erase-library`). [keepIn] keeps a copy of the
+  /// downloads there.
+  EngineRun cardWrite({
+    required String device,
+    required String drive,
+    required String fingerprint,
+    required bool? keepLibrary,
+    List<String> packs = const [],
+    String? keepIn,
+    bool verify = true,
+    bool dryRun = false,
+  });
 }

@@ -2,6 +2,26 @@ import 'dart:async';
 
 import 'engine.dart';
 
+/// An error the next fake `card-write` fails with, right after [after]
+/// (a stage id such as `check`, `write` or `verify`). With [driveAfter],
+/// the error carries the drive's wiped fingerprint
+/// ([FakeEngine.wipedFingerprint]), as the real engine does for errors
+/// after it zeroed the old tables.
+class FakeCardError {
+  final String after;
+  final String code;
+  final String message;
+  final String? hint;
+  final bool driveAfter;
+  const FakeCardError(
+    this.after,
+    this.code, {
+    this.message = '',
+    this.hint,
+    this.driveAfter = false,
+  });
+}
+
 /// Canned engine for widget tests and `--dart-define=FAKE_ENGINE=true`.
 /// Answers in the same shapes as the real engine, after [step] per event.
 class FakeEngine extends Engine {
@@ -786,6 +806,657 @@ class FakeEngine extends Engine {
     );
   }
 
+  // ------------------------------------------------- Linux microSD cards
+
+  static const linuxRelease = '0.1.0-alpha1';
+  static const cardMinBytes = 7000000000;
+  static const cardRecommendedBytes = 32000000000;
+
+  static Map<String, dynamic> _linuxDevice(
+    String id, {
+    String level = 'built',
+    bool installable = true,
+    String status = 'imported',
+    String? reason,
+    Map<String, String> answers = const {},
+  }) => {
+    'id': id,
+    'answers': answers,
+    'status': status,
+    'level': level,
+    'installable': installable,
+    'reason': reason,
+    'min_bytes': cardMinBytes,
+    'download_bytes': installable ? 655827200 : 0,
+  };
+
+  /// The fake cards file: the ARC-D (untested), the ARC-S (tested, starts
+  /// with a key held), a product with memory and screen variants, a
+  /// catalogued RG353V and a deferred Retroid Pocket 5.
+  static final Map<String, dynamic> linuxCatalogJson = {
+    'type': 'linux_catalog',
+    'release': linuxRelease,
+    'manifest_version': 1,
+    'source': 'bundled',
+    'products': [
+      {
+        'id': 'anbernic-rg-arc-d',
+        'name': 'Anbernic RG ARC-D',
+        'maker': 'Anbernic',
+        'family': 'rk3566',
+        'soc': 'Rockchip RK3566',
+        'questions': <Object>[],
+        'devices': [_linuxDevice('anbernic-rg-arc-d')],
+      },
+      {
+        'id': 'anbernic-rg-arc-s',
+        'name': 'Anbernic RG ARC-S',
+        'maker': 'Anbernic',
+        'family': 'rk3566',
+        'soc': 'Rockchip RK3566',
+        'questions': <Object>[],
+        'devices': [_linuxDevice('anbernic-rg-arc-s', level: 'works')],
+      },
+      {
+        'id': 'anbernic-rg35xx-plus',
+        'name': 'Anbernic RG35XX Plus',
+        'maker': 'Anbernic',
+        'family': 'h700',
+        'soc': 'Allwinner H700',
+        'questions': [
+          {
+            'id': 'memory',
+            'text': 'Which memory does your RG35XX Plus have?',
+            'answers': [
+              {
+                'value': 'ddr4',
+                'text': 'DDR4',
+                'how_to_tell': 'The label under the battery says DDR4.',
+                'picture': {'url': 'https://example.invalid/ddr4.png'},
+              },
+              {
+                'value': 'ddr3',
+                'text': 'DDR3',
+                'how_to_tell': 'The label under the battery says DDR3.',
+                'picture': {'url': 'https://example.invalid/ddr3.png'},
+              },
+            ],
+          },
+          {
+            'id': 'screen',
+            'text': 'Which screen does it have?',
+            'answers': [
+              {
+                'value': 'v1',
+                'text': 'First screen',
+                'how_to_tell': 'Bought before 2025.',
+              },
+              {
+                'value': 'v2',
+                'text': 'Revised screen',
+                'how_to_tell': 'Bought in 2025 or later.',
+              },
+            ],
+          },
+        ],
+        'devices': [
+          _linuxDevice(
+            'anbernic-rg35xx-plus-ddr4-v1',
+            level: 'works',
+            answers: const {'memory': 'ddr4', 'screen': 'v1'},
+          ),
+          _linuxDevice(
+            'anbernic-rg35xx-plus-ddr4-v2',
+            level: 'works',
+            answers: const {'memory': 'ddr4', 'screen': 'v2'},
+          ),
+          _linuxDevice(
+            'anbernic-rg35xx-plus-ddr3-v1',
+            answers: const {'memory': 'ddr3', 'screen': 'v1'},
+          ),
+          _linuxDevice(
+            'anbernic-rg35xx-plus-ddr3-v2',
+            installable: false,
+            status: 'catalogued',
+            reason: 'Not ready yet: wave 2',
+            answers: const {'memory': 'ddr3', 'screen': 'v2'},
+          ),
+        ],
+      },
+      {
+        'id': 'anbernic-rg353v',
+        'name': 'Anbernic RG353V',
+        'maker': 'Anbernic',
+        'family': 'rk3566',
+        'soc': 'Rockchip RK3566',
+        'questions': <Object>[],
+        'devices': [
+          _linuxDevice(
+            'anbernic-rg353v',
+            installable: false,
+            status: 'catalogued',
+            reason: 'Not ready yet: wave 1',
+          ),
+        ],
+      },
+      {
+        'id': 'retroid-pocket-5',
+        'name': 'Retroid Pocket 5',
+        'maker': 'Retroid',
+        'family': 'sm8250',
+        'soc': 'Qualcomm Snapdragon 865',
+        'questions': <Object>[],
+        'devices': [
+          _linuxDevice(
+            'retroid-pocket-5',
+            installable: false,
+            status: 'deferred',
+            reason: 'Not offered: needs OpenABL written to internal storage',
+          ),
+        ],
+      },
+    ],
+  };
+
+  /// The fake drives, by id: a 32 GB card, a 32 GB card with a Thimsy
+  /// games drive, a 4 GB USB stick, a write-protected card, a 1 TB USB
+  /// disk and a Thunderbolt drive (listed only with `--all`).
+  static final Map<String, Map<String, dynamic>> fakeDrives = {
+    'card-32': {
+      'id': 'card-32',
+      'path': '/dev/sdb',
+      'kind': 'card',
+      'bus': 'usb',
+      'vendor': 'Generic',
+      'model': 'STORAGE DEVICE',
+      'serial': '000000000001',
+      'bytes': 31914983424,
+      'sector_bytes': 512,
+      'read_only': false,
+      'labels': ['NO NAME'],
+      'filesystems': ['fat32'],
+      'mounted': ['/media/you/NO NAME'],
+      'confirm': 'plain',
+      'confirm_reason': null,
+      'fingerprint': 'fp-card-32',
+    },
+    'card-lib': {
+      'id': 'card-lib',
+      'path': '/dev/mmcblk0',
+      'kind': 'card',
+      'bus': 'sd',
+      'vendor': 'SanDisk',
+      'model': 'SC32G',
+      'serial': '000000000002',
+      'bytes': 31914983424,
+      'sector_bytes': 512,
+      'read_only': false,
+      'labels': ['THIMSY-INFO', 'THIMSY'],
+      'filesystems': ['fat16', 'exfat'],
+      'mounted': ['/media/you/THIMSY'],
+      'library': {
+        'offset': 2799697920,
+        'bytes': 29400000000,
+        'label': 'THIMSY',
+      },
+      'confirm': 'plain',
+      'confirm_reason': null,
+      'fingerprint': 'fp-card-lib',
+    },
+    'usb-4': {
+      'id': 'usb-4',
+      'path': '/dev/sdc',
+      'kind': 'usb_flash',
+      'bus': 'usb',
+      'vendor': 'Kingston',
+      'model': 'DataTraveler',
+      'serial': '000000000003',
+      'bytes': 4000000000,
+      'sector_bytes': 512,
+      'read_only': false,
+      'labels': ['STICK'],
+      'filesystems': ['fat32'],
+      'mounted': <String>[],
+      'confirm': 'plain',
+      'confirm_reason': null,
+      'fingerprint': 'fp-usb-4',
+    },
+    'card-ro': {
+      'id': 'card-ro',
+      'path': '/dev/sdd',
+      'kind': 'card',
+      'bus': 'usb',
+      'vendor': 'Generic',
+      'model': 'SD/MMC',
+      'serial': '000000000004',
+      'bytes': 15931539456,
+      'sector_bytes': 512,
+      'read_only': true,
+      'labels': ['CAMERA'],
+      'filesystems': ['fat32'],
+      'mounted': <String>[],
+      'confirm': 'plain',
+      'confirm_reason': null,
+      'fingerprint': 'fp-card-ro',
+    },
+    'usb-1tb': {
+      'id': 'usb-1tb',
+      'path': '/dev/sde',
+      'kind': 'usb_disk',
+      'bus': 'usb',
+      'vendor': 'WD',
+      'model': 'Elements',
+      'serial': '000000000005',
+      'bytes': 1000204886016,
+      'sector_bytes': 512,
+      'read_only': false,
+      'labels': ['Backup'],
+      'filesystems': ['ntfs'],
+      'mounted': ['/media/you/Backup'],
+      'confirm': 'typed',
+      'confirm_reason': 'usb_disk',
+      'fingerprint': 'fp-usb-1tb',
+    },
+    'other-500': {
+      'id': 'other-500',
+      'path': '/dev/sdf',
+      'kind': 'other',
+      'bus': 'thunderbolt',
+      'vendor': 'Samsung',
+      'model': 'T7',
+      'serial': '000000000006',
+      'bytes': 500107862016,
+      'sector_bytes': 512,
+      'read_only': false,
+      'labels': <String>[],
+      'filesystems': <String>[],
+      'mounted': <String>[],
+      'confirm': 'typed',
+      'confirm_reason': 'other_bus',
+      'fingerprint': 'fp-other-500',
+    },
+  };
+
+  /// A copy of [fakeDrives]' [id], to change before [pushDrives].
+  static Map<String, dynamic> fakeDrive(String id) =>
+      Map<String, dynamic>.of(fakeDrives[id]!);
+
+  /// The fingerprint [FakeCardError.driveAfter] reports for [id]: the one
+  /// its drive has once the engine wiped its old partition table.
+  static String wipedFingerprint(String id) =>
+      '${fakeDrives[id]!['fingerprint']}-wiped';
+
+  /// What the fake `drives` lists now (before `--all` and `--device` are
+  /// applied). Change it with [pushDrives].
+  List<Map<String, dynamic>> driveList = [
+    for (final id in const [
+      'card-32',
+      'card-lib',
+      'usb-4',
+      'card-ro',
+      'usb-1tb',
+      'other-500',
+    ])
+      fakeDrives[id]!,
+  ];
+  final List<_FakeWatch> _driveWatches = [];
+
+  /// Replaces the drives and sends the new list to every running watch,
+  /// like a card being unplugged, swapped or wiped.
+  void pushDrives(List<Map<String, dynamic>> drives) {
+    driveList = drives;
+    for (final w in _driveWatches.toList()) {
+      w.add(_drivesEvent(w.device, w.all));
+    }
+  }
+
+  /// How many `drives --watch` are running now.
+  int get driveWatches => _driveWatches.length;
+
+  /// Errors the next card writes fail with, in order.
+  final List<FakeCardError> cardErrors = [];
+
+  /// When set, a card write waits at the start of its `write` stage until
+  /// it completes (or the run is stopped).
+  Completer<void>? cardWriteGate;
+
+  /// When true, the eject at the end of a card write fails
+  /// (`ejected: false`).
+  bool notEjected = false;
+
+  DrivesEvent _drivesEvent(String? device, bool all) => DrivesEvent([
+    for (final raw in driveList)
+      if (all || raw['kind'] != 'other')
+        DriveInfo.fromJson({
+          ...raw,
+          'library': device == null ? null : raw['library'],
+          'refused': raw['read_only'] == true
+              ? 'read_only'
+              : device != null && (raw['bytes'] as int) < cardMinBytes
+              ? 'too_small'
+              : null,
+        }),
+  ]);
+
+  @override
+  Future<LinuxCatalog> linuxCatalog() async {
+    calls.add('linux-catalog');
+    await _tick();
+    return LinuxCatalog.fromJson(linuxCatalogJson);
+  }
+
+  @override
+  EngineRun drives({String? device, bool all = false}) {
+    calls.add('drives${all ? ' all' : ''}${device == null ? '' : ' $device'}');
+    final watch = _FakeWatch(device, all, _driveWatches.remove);
+    _driveWatches.add(watch);
+    _tick().then((_) => watch.add(_drivesEvent(device, all)));
+    return watch;
+  }
+
+  /// The product and name of the exact Linux device [id].
+  (Map<String, dynamic>, String) _linuxProductOf(String id) {
+    for (final raw in linuxCatalogJson['products'] as List) {
+      final p = raw as Map<String, dynamic>;
+      for (final d in p['devices'] as List) {
+        final dev = d as Map<String, dynamic>;
+        if (dev['id'] != id) continue;
+        final answers = (dev['answers'] as Map).values.join(', ');
+        final name = p['name'] as String;
+        return (p, answers.isEmpty ? name : '$name ($answers)');
+      }
+    }
+    return (
+      (linuxCatalogJson['products'] as List).first as Map<String, dynamic>,
+      'Anbernic RG ARC-D',
+    );
+  }
+
+  static const _cardParts = [
+    ('idbloader', 'Boot loader', 1048576, 180224),
+    ('uboot', 'Boot loader (second stage)', 4194304, 1048576),
+    ('boot', 'Linux kernel and device tree', 67108864, 29360128),
+    ('root', 'System', 812646400, 581009920),
+    ('data', 'Settings partition', 16777216, 401152),
+  ];
+  static const _firmwareBytes = 43827200;
+
+  /// The Done step's guides, as the engine builds them from the boot facts
+  /// (the ARC-S starts with Vol- held) and the write's result.
+  Map<String, dynamic> _cardGuides(
+    String device,
+    String name, {
+    bool ejected = true,
+    bool keep = false,
+  }) {
+    Map<String, dynamic> step(String text) => {
+      'title': text,
+      'body': '',
+      'link': null,
+    };
+    return {
+      'insert': [
+        step(
+          ejected
+              ? 'Take the card out of this computer.'
+              : "Eject the card in your computer's file manager, then take "
+                    'it out.',
+        ),
+        step('Put it in slot 1 (TF1) of your $name.'),
+      ],
+      'boot': [
+        step(
+          device == 'anbernic-rg-arc-s'
+              ? 'Hold Vol- and turn the $name on. Let go when the screen '
+                    'lights up.'
+              : 'Turn the $name on. It starts Thimsy from the card.',
+        ),
+      ],
+      'first_boot': [
+        step(
+          keep
+              ? 'The first start finds your games drive and keeps it.'
+              : 'The first start takes longer, up to 3 minutes, while Thimsy '
+                    "sets up the games drive on the card. Don't turn it off.",
+        ),
+      ],
+      'notes': [
+        step(
+          'To start Android again, turn the device off and take the card '
+          'out. Android and the internal storage are not changed.',
+        ),
+        step('This card only starts on an $name.'),
+        step(
+          'If Android or a computer offers to format or set up the card, '
+          'choose No or Cancel.',
+        ),
+        step(
+          'After the first start the card shows one drive, THIMSY, for your '
+          'games.',
+        ),
+      ],
+    };
+  }
+
+  @override
+  Future<CardPlan> cardPlan({
+    required String device,
+    List<String> packs = const [],
+    String? keepIn,
+  }) async {
+    calls.add(
+      'card-plan $device'
+      '${packs.isEmpty ? '' : ' packs ${packs.join(',')}'}'
+      '${keepIn == null ? '' : ' keep-in'}',
+    );
+    await _tick();
+    final (product, name) = _linuxProductOf(device);
+    final dev = (product['devices'] as List)
+        .cast<Map<String, dynamic>>()
+        .firstWhere((d) => d['id'] == device);
+    final download =
+        _cardParts.fold<int>(0, (n, p) => n + p.$4) + _firmwareBytes;
+    return CardPlan.fromJson({
+      'type': 'card_plan',
+      'device': device,
+      'device_name': name,
+      'release': linuxRelease,
+      'installable': dev['installable'],
+      'reason': dev['reason'],
+      'level': dev['level'],
+      'parts': [
+        for (final (n, title, bytes, dl) in _cardParts)
+          {'name': n, 'title': title, 'bytes': bytes, 'download_bytes': dl},
+      ],
+      'image_bytes': 2660237312,
+      'firmware': {
+        'files': 3,
+        'bytes': _firmwareBytes,
+        'sources': ['linux-firmware 20260309', 'ROCKNIX 20261101'],
+        'list': [
+          {
+            'path': 'rtw88/rtw8821c_fw.bin',
+            'purpose': 'wifi',
+            'source': 'linux-firmware 20260309',
+            'licence': 'Redistributable, Realtek',
+            'bytes': 139472,
+          },
+          {
+            'path': 'rtl_bt/rtl8821c_fw.bin',
+            'purpose': 'bluetooth',
+            'source': 'linux-firmware 20260309',
+            'licence': 'Redistributable, Realtek',
+            'bytes': 37216,
+          },
+          {
+            'path': 'regulatory.db',
+            'purpose': 'wifi',
+            'source': 'ROCKNIX 20261101',
+            'licence': 'ISC',
+            'bytes': 4896,
+          },
+        ],
+      },
+      'packs': <Object>[],
+      'download_bytes': download,
+      'min_bytes': cardMinBytes,
+      'recommended_bytes': cardRecommendedBytes,
+      'space': keepIn == null
+          ? null
+          : {
+              'need': download,
+              'free': freeBytes,
+              'ok': freeBytes >= download,
+              'reason': freeBytes >= download ? null : 'not_enough_space',
+            },
+      'guides': _cardGuides(device, name),
+    });
+  }
+
+  @override
+  EngineRun cardWrite({
+    required String device,
+    required String drive,
+    required String fingerprint,
+    required bool? keepLibrary,
+    List<String> packs = const [],
+    String? keepIn,
+    bool verify = true,
+    bool dryRun = false,
+  }) {
+    final mode = switch (keepLibrary) {
+      true => 'keep',
+      false => 'erase',
+      null => 'none',
+    };
+    calls.add(
+      'card-write $device $drive $mode'
+      '${dryRun ? ' dry' : ''}${verify ? '' : ' no-verify'}'
+      '${keepIn == null ? '' : ' keep-in'}'
+      '${packs.isEmpty ? '' : ' packs ${packs.join(',')}'}',
+    );
+    final failure = cardErrors.isEmpty ? null : cardErrors.removeAt(0);
+    final raw = driveList.where((d) => d['path'] == drive).firstOrNull;
+    final (_, name) = _linuxProductOf(device);
+    Map<String, dynamic> driveAfter() => {
+      'path': drive,
+      'serial': raw?['serial'] ?? '',
+      'bytes': raw?['bytes'] ?? 0,
+      'fingerprint': raw == null
+          ? '$fingerprint-wiped'
+          : wipedFingerprint(raw['id'] as String),
+    };
+    final planLines = [
+      for (final (n, title, bytes, _) in _cardParts)
+        '$n: $title, $bytes bytes',
+      'info: firmware, $_firmwareBytes bytes',
+      keepLibrary == true
+          ? 'games drive: kept'
+          : 'games drive: made on first start',
+    ];
+    final library = switch (keepLibrary) {
+      true => 'kept',
+      false => 'erased',
+      null => 'none',
+    };
+    final log = _logPath('card-write', device, workspace: keepIn);
+    final gate = cardWriteGate;
+    final ejected = !notEjected;
+    return _ScriptRun((run) async {
+      run.add(LogFileEvent(log));
+      const stages = [
+        ('check', 'Checking'),
+        ('fetch_firmware', 'Downloading the firmware'),
+        ('unmount', 'Getting the card ready'),
+        ('elevate', 'Asking for permission'),
+        ('probe', "Checking the card's real size"),
+        ('write', 'Downloading and writing'),
+        ('verify', 'Checking the card'),
+        ('firmware', 'Adding the firmware'),
+        ('finish', 'Finishing the card'),
+        ('eject', 'Ejecting the card'),
+      ];
+      for (final (stage, title) in stages) {
+        if (dryRun && stage != 'check' && stage != 'fetch_firmware') continue;
+        if (!verify && stage == 'verify') continue;
+        if (!await run.tick(_tick())) return;
+        if (stage == 'write') {
+          if (gate != null && !await run.tick(gate.future)) return;
+          for (final (_, partTitle, _, dl) in _cardParts) {
+            run.add(StageEvent('write', '$title: $partTitle'));
+            if (!await run.tick(_tick())) return;
+            run.add(
+              ProgressEvent(
+                stage: 'write',
+                label: partTitle,
+                done: dl,
+                total: dl,
+              ),
+            );
+          }
+        } else {
+          run.add(StageEvent(stage, title));
+        }
+        if (stage == 'elevate') {
+          run.add(
+            const PromptEvent(
+              id: 'allow_disk_access',
+              title:
+                  'Enter your password to let Thimsy Installer write the '
+                  'card.',
+              body: '',
+            ),
+          );
+        }
+        if (stage == 'eject' && !ejected) {
+          run.add(const LogEvent('warn', 'eject failed: device busy'));
+        }
+        if (failure != null && failure.after == stage) {
+          if (!await run.tick(_tick())) return;
+          run.add(
+            ErrorEvent(
+              code: failure.code,
+              message: failure.message,
+              hint: failure.hint,
+              driveAfter: failure.driveAfter
+                  ? DriveAfter.tryParse(driveAfter())
+                  : null,
+            ),
+          );
+          run.add(ResultEvent(false, {'type': 'result', 'ok': false}));
+          return;
+        }
+      }
+      if (!await run.tick(_tick())) return;
+      run.add(
+        ResultEvent(true, {
+          'type': 'result',
+          'ok': true,
+          'device': device,
+          'drive': drive,
+          'release': linuxRelease,
+          'parts': _cardParts.length,
+          'firmware_files': 3,
+          'firmware_bytes': _firmwareBytes,
+          'disk_guid': dryRun ? null : '6f1c0b5e-2d1a-4c5b-9e7f-0a1b2c3d4e5f',
+          'library': dryRun ? null : library,
+          'verified': !dryRun && verify,
+          'ejected': !dryRun && ejected,
+          'drive_after': dryRun ? null : driveAfter(),
+          'kept': keepIn == null ? null : '$keepIn/cache/linux',
+          'plan': planLines,
+          if (!dryRun)
+            'guides': _cardGuides(
+              device,
+              name,
+              ejected: ejected,
+              keep: keepLibrary == true,
+            ),
+        }),
+      );
+    });
+  }
+
   @override
   Future<ResultEvent> drivers({
     required String device,
@@ -817,6 +1488,75 @@ class FakeEngine extends Engine {
           ? "Unisoc's USB driver will be installed for 1782:4d00 the first time you flash"
           : 'No udev rule gives access to 1782:4d00',
     });
+  }
+}
+
+/// A `--watch` run the fake pushes listings to until it's cancelled.
+class _FakeWatch implements EngineRun {
+  final String? device;
+  final bool all;
+  final bool Function(_FakeWatch) _onCancel;
+  final StreamController<EngineEvent> _out = StreamController();
+
+  _FakeWatch(this.device, this.all, this._onCancel);
+
+  void add(EngineEvent e) {
+    if (!_out.isClosed) _out.add(e);
+  }
+
+  @override
+  Stream<EngineEvent> get events => _out.stream;
+
+  @override
+  Future<void> cancel() async {
+    _onCancel(this);
+    if (!_out.isClosed) await _out.close();
+  }
+}
+
+/// A scripted run that can be stopped while it waits (on [tick]): like
+/// the real engine being killed, it then ends with a local `cancelled`
+/// error and a failed result.
+class _ScriptRun implements EngineRun {
+  final StreamController<EngineEvent> _out = StreamController();
+  final Completer<void> _cancel = Completer<void>();
+  final Completer<void> _ended = Completer<void>();
+
+  _ScriptRun(Future<void> Function(_ScriptRun run) body) {
+    _run(body);
+  }
+
+  Future<void> _run(Future<void> Function(_ScriptRun run) body) async {
+    try {
+      await body(this);
+      if (_cancel.isCompleted) {
+        add(const ErrorEvent(code: 'cancelled', message: '', local: true));
+        add(ResultEvent(false, {'type': 'result', 'ok': false}));
+      }
+    } finally {
+      await _out.close();
+      _ended.complete();
+    }
+  }
+
+  void add(EngineEvent e) {
+    if (!_out.isClosed) _out.add(e);
+  }
+
+  /// Waits for [f]; false when the run was stopped meanwhile (or before).
+  Future<bool> tick(Future<void> f) async {
+    if (_cancel.isCompleted) return false;
+    await Future.any([f, _cancel.future]);
+    return !_cancel.isCompleted;
+  }
+
+  @override
+  Stream<EngineEvent> get events => _out.stream;
+
+  @override
+  Future<void> cancel() async {
+    if (!_cancel.isCompleted) _cancel.complete();
+    await _ended.future;
   }
 }
 

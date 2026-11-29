@@ -192,6 +192,59 @@ class ProcessEngine extends Engine {
         device,
         if (install) '--install',
       ]);
+
+  @override
+  Future<LinuxCatalog> linuxCatalog() async =>
+      (await _one<LinuxCatalogEvent>(['linux-catalog'])).catalog;
+
+  @override
+  EngineRun drives({String? device, bool all = false}) => _start([
+    'drives',
+    '--watch',
+    if (all) '--all',
+    if (device != null) ...['--device', device],
+  ]);
+
+  @override
+  Future<CardPlan> cardPlan({
+    required String device,
+    List<String> packs = const [],
+    String? keepIn,
+  }) async => (await _one<CardPlanEvent>([
+    'card-plan',
+    '--device',
+    device,
+    for (final pack in packs) ...['--pack', pack],
+    if (keepIn != null && keepIn.isNotEmpty) ...['--keep-in', keepIn],
+  ])).plan;
+
+  /// `--keep-library` or `--erase-library` only when the drive has a games
+  /// drive ([keepLibrary] not null): the engine refuses either otherwise.
+  @override
+  EngineRun cardWrite({
+    required String device,
+    required String drive,
+    required String fingerprint,
+    required bool? keepLibrary,
+    List<String> packs = const [],
+    String? keepIn,
+    bool verify = true,
+    bool dryRun = false,
+  }) => _start([
+    'card-write',
+    '--device',
+    device,
+    '--drive',
+    drive,
+    '--fingerprint',
+    fingerprint,
+    if (keepLibrary == true) '--keep-library',
+    if (keepLibrary == false) '--erase-library',
+    for (final pack in packs) ...['--pack', pack],
+    if (keepIn != null && keepIn.isNotEmpty) ...['--keep-in', keepIn],
+    if (!verify) '--no-verify',
+    if (dryRun) '--dry-run',
+  ]);
 }
 
 class _ProcessRun implements EngineRun {

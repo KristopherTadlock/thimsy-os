@@ -136,4 +136,298 @@ void main() {
       expect(plan.guides.firstBoot, isEmpty);
     });
   });
+
+  group('Linux card lines', () {
+    test('linux_catalog: products, variants and the device they pick', () {
+      final e = EngineEvent.fromJson({
+        'type': 'linux_catalog',
+        'release': '0.1.0-alpha1',
+        'manifest_version': 1,
+        'source': 'bundled',
+        'products': [
+          {
+            'id': 'anbernic-rg-arc-d',
+            'name': 'Anbernic RG ARC-D',
+            'maker': 'Anbernic',
+            'family': 'rk3566',
+            'soc': 'Rockchip RK3566',
+            'questions': [],
+            'devices': [
+              {
+                'id': 'anbernic-rg-arc-d',
+                'answers': {},
+                'status': 'imported',
+                'level': 'built',
+                'installable': true,
+                'reason': null,
+                'min_bytes': 7000000000,
+                'download_bytes': 655827200,
+              },
+            ],
+          },
+          {
+            'id': 'p',
+            'name': 'P',
+            'questions': [
+              {
+                'id': 'memory',
+                'text': 'Which memory?',
+                'answers': [
+                  {
+                    'value': 'ddr4',
+                    'text': 'DDR4',
+                    'how_to_tell': 'The label says DDR4.',
+                    'picture': {'url': 'https://x/ddr4.png', 'sha256': 'ab'},
+                  },
+                  {'value': 'ddr3', 'text': 'DDR3'},
+                ],
+              },
+            ],
+            'devices': [
+              {
+                'id': 'p-ddr4',
+                'answers': {'memory': 'ddr4'},
+                'level': 'works',
+                'installable': true,
+              },
+              {
+                'id': 'p-ddr3',
+                'answers': {'memory': 'ddr3'},
+                'installable': false,
+                'reason': 'Not ready yet',
+              },
+            ],
+          },
+        ],
+      });
+      final cat = (e as LinuxCatalogEvent).catalog;
+      expect(cat.release, '0.1.0-alpha1');
+      expect(cat.manifestVersion, 1);
+      expect(cat.source, 'bundled');
+      final arc = cat.products.first;
+      expect(arc.installable, isTrue);
+      expect(arc.deviceFor(const {})?.id, 'anbernic-rg-arc-d');
+      expect(arc.deviceFor(const {})?.untested, isTrue);
+      expect(arc.deviceFor(const {})?.minBytes, 7000000000);
+      final p = cat.products.last;
+      final ddr4 = p.questions.single.answers.first;
+      expect(ddr4.howToTell, 'The label says DDR4.');
+      expect(ddr4.pictureUrl, 'https://x/ddr4.png');
+      expect(ddr4.picturePath, isNull);
+      expect(p.questions.single.answers.last.howToTell, isNull);
+      expect(p.answeredAll(const {}), isFalse);
+      expect(p.deviceFor(const {}), isNull);
+      expect(p.deviceFor(const {'memory': 'ddr4'})?.id, 'p-ddr4');
+      expect(p.deviceFor(const {'memory': 'ddr4'})?.untested, isFalse);
+      final ddr3 = p.deviceFor(const {'memory': 'ddr3'});
+      expect(ddr3?.installable, isFalse);
+      expect(ddr3?.reason, 'Not ready yet');
+      expect(p.deviceFor(const {'memory': 'ddr5'}), isNull);
+    });
+
+    test('drives: kind, library, confirm, refused and the fingerprint', () {
+      final e = EngineEvent.fromJson({
+        'type': 'drives',
+        'drives': [
+          {
+            'id': 'd1',
+            'path': r'\\.\PhysicalDrive3',
+            'kind': 'card',
+            'bus': 'usb',
+            'vendor': 'Generic',
+            'model': 'STORAGE DEVICE',
+            'serial': 's1',
+            'bytes': 31914983424,
+            'sector_bytes': 512,
+            'read_only': false,
+            'labels': ['NO NAME'],
+            'filesystems': ['fat32'],
+            'mounted': ['E:'],
+            'partitions': [
+              {'offset': 4194304, 'bytes': 31910789120},
+            ],
+            'library': {
+              'offset': 2799697920,
+              'bytes': 29400000000,
+              'label': 'THIMSY',
+            },
+            'confirm': 'plain',
+            'confirm_reason': null,
+            'refused': null,
+            'fingerprint': 'fp1',
+          },
+          {
+            'id': 'd2',
+            'path': '/dev/sde',
+            'kind': 'usb_disk',
+            'bytes': 1000204886016,
+            'read_only': true,
+            'library': null,
+            'confirm': 'typed',
+            'confirm_reason': 'usb_disk',
+            'refused': 'read_only',
+            'fingerprint': 'fp2',
+          },
+        ],
+      });
+      final drives = (e as DrivesEvent).drives;
+      final card = drives.first;
+      expect(card.path, r'\\.\PhysicalDrive3');
+      expect(card.kind, 'card');
+      expect(card.product, 'Generic STORAGE DEVICE');
+      expect(card.labels, ['NO NAME']);
+      expect(card.mounted, ['E:']);
+      expect(card.library?.label, 'THIMSY');
+      expect(card.library?.bytes, 29400000000);
+      expect(card.typed, isFalse);
+      expect(card.refused, isNull);
+      expect(card.wholeGb, '32');
+      final disk = drives.last;
+      expect(disk.typed, isTrue);
+      expect(disk.confirmReason, 'usb_disk');
+      expect(disk.refused, 'read_only');
+      expect(disk.readOnly, isTrue);
+      expect(disk.library, isNull);
+      expect(disk.wholeGb, '1000');
+      expect(disk.product, isEmpty);
+    });
+
+    test('card_plan: parts, firmware, space and guides', () {
+      final e = EngineEvent.fromJson({
+        'type': 'card_plan',
+        'device': 'anbernic-rg-arc-d',
+        'device_name': 'Anbernic RG ARC-D',
+        'release': '0.1.0-alpha1',
+        'installable': true,
+        'level': 'built',
+        'parts': [
+          {
+            'name': 'idbloader',
+            'title': 'Boot loader',
+            'bytes': 1048576,
+            'download_bytes': 180224,
+          },
+        ],
+        'image_bytes': 2660237312,
+        'firmware': {
+          'files': 284,
+          'bytes': 43827200,
+          'sources': ['linux-firmware 20260309', 'ROCKNIX 20261101'],
+          'list': [
+            {
+              'path': 'rtw88/rtw8821c_fw.bin',
+              'purpose': 'wifi',
+              'source': 'linux-firmware 20260309',
+              'licence': 'Redistributable',
+              'bytes': 139472,
+            },
+          ],
+        },
+        'packs': [
+          {'id': 'p', 'name': 'Pack', 'download_bytes': 5, 'default': true},
+        ],
+        'download_bytes': 655827200,
+        'min_bytes': 7000000000,
+        'recommended_bytes': 32000000000,
+        'space': {
+          'need': 10,
+          'free': 5,
+          'ok': false,
+          'reason': 'not_enough_space',
+        },
+        'guides': {
+          'insert': [
+            {'title': 'Take the card out.', 'body': '', 'link': null},
+          ],
+          'boot': [
+            {'title': 'Turn it on.', 'body': ''},
+          ],
+          'first_boot': ['The first start takes longer.'],
+          'notes': [
+            {'title': 'This card only starts on an ARC-D.', 'body': ''},
+          ],
+        },
+      });
+      final plan = (e as CardPlanEvent).plan;
+      expect(plan.deviceName, 'Anbernic RG ARC-D');
+      expect(plan.untested, isTrue);
+      expect(plan.parts.single.title, 'Boot loader');
+      expect(plan.parts.single.downloadBytes, 180224);
+      expect(plan.firmware.files, 284);
+      expect(plan.firmware.list.single.licence, 'Redistributable');
+      expect(plan.packs.single.defaultOn, isTrue);
+      expect(plan.space?.ok, isFalse);
+      expect(plan.space?.need, 10);
+      expect(plan.recommendedBytes, 32000000000);
+      expect(plan.guides.steps.map((g) => g.title), [
+        'Take the card out.',
+        'Turn it on.',
+        'The first start takes longer.',
+      ]);
+      expect(plan.guides.notes.single.title, startsWith('This card'));
+    });
+
+    test('a card plan without space or guides', () {
+      final plan = CardPlan.fromJson({'device': 'd', 'installable': false});
+      expect(plan.installable, isFalse);
+      expect(plan.space, isNull);
+      expect(plan.guides.isEmpty, isTrue);
+      expect(plan.firmware.files, 0);
+    });
+
+    test('drive_after on an error and on a result', () {
+      final err =
+          EngineEvent.fromJson({
+                'type': 'error',
+                'code': 'verify_failed',
+                'message': 'mismatch',
+                'drive_after': {
+                  'path': '/dev/sdb',
+                  'serial': 's',
+                  'bytes': 100,
+                  'fingerprint': 'fp-after',
+                },
+              })
+              as ErrorEvent;
+      final after = err.driveAfter!;
+      expect(after.fingerprint, 'fp-after');
+      DriveInfo drive({
+        String path = '/dev/sdb',
+        int bytes = 100,
+        String fingerprint = 'fp-after',
+      }) => DriveInfo(
+        id: 'x',
+        path: path,
+        kind: 'card',
+        serial: 's',
+        bytes: bytes,
+        fingerprint: fingerprint,
+      );
+      expect(after.matches(drive()), isTrue);
+      expect(after.matches(drive(path: '/dev/sdc')), isFalse);
+      expect(after.matches(drive(bytes: 101)), isFalse);
+      expect(after.matches(drive(fingerprint: 'fp-other')), isFalse);
+
+      final plain =
+          EngineEvent.fromJson({
+                'type': 'error',
+                'code': 'drive_busy',
+                'message': 'busy',
+              })
+              as ErrorEvent;
+      expect(plain.driveAfter, isNull);
+      final result =
+          EngineEvent.fromJson({
+                'type': 'result',
+                'ok': true,
+                'ejected': false,
+                'drive_after': {'path': '/dev/sdb', 'fingerprint': 'f'},
+              })
+              as ResultEvent;
+      expect(result.driveAfter?.fingerprint, 'f');
+      final bare =
+          EngineEvent.fromJson({'type': 'result', 'ok': true}) as ResultEvent;
+      expect(bare.driveAfter, isNull);
+    });
+  });
 }

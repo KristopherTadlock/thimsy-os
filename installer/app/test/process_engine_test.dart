@@ -78,6 +78,32 @@ case "$1" in
     [ "$3" = garbage ] && printf '\377\376\n' && exit 0
     exit 3
     ;;
+  linux-catalog)
+    printf '{"type":"linux_catalog","release":"r1","manifest_version":1,'
+    printf '"source":"bundled","products":[{"id":"p","name":"P",'
+    printf '"questions":[],"devices":[{"id":"p","answers":{},'
+    printf '"level":"built","installable":true,"min_bytes":7000000000}]}]}\n'
+    ;;
+  drives)
+    printf '{"type":"drives","drives":[{"id":"d","path":"/dev/sdb",'
+    printf '"kind":"card","bytes":32000000000,"fingerprint":"fp"}]}\n'
+    exec sleep 30
+    ;;
+  card-plan)
+    printf '{"type":"card_plan","device":"p","parts":[{"name":"root",'
+    printf '"title":"System"}],"download_bytes":5}\n'
+    ;;
+  card-write)
+    # A write that fails after the wipe: its error says what the card
+    # looks like now.
+    echo '{"type":"log_file","path":"/home/u/.local/state/thimsy-installer/logs/20261129-101500Z-card-write-p.log"}'
+    echo '{"type":"stage","stage":"verify","title":"Checking the card"}'
+    printf '{"type":"error","code":"verify_failed","message":"mismatch",'
+    printf '"drive_after":{"path":"/dev/sdb","serial":"s","bytes":32000000000,'
+    printf '"fingerprint":"fp2"}}\n'
+    echo '{"type":"result","ok":false}'
+    exit 1
+    ;;
   *)
     exit 3
     ;;
@@ -346,5 +372,122 @@ void main() {
     );
     expect(info.ok, isFalse);
     expect(info.reason, 'fat32');
+  });
+
+  group('Linux microSD cards', () {
+    test('linux-catalog parses the one-line answer', () async {
+      final cat = await engine.linuxCatalog();
+      expect(cat.release, 'r1');
+      expect(cat.products.single.deviceFor(const {})?.untested, isTrue);
+      expect(engine.stderrLog.last, 'args: linux-catalog --lang en --json');
+    });
+
+    test('drives watches, for a device, with --all', () async {
+      final run = engine.drives(device: 'p', all: true);
+      final events = <EngineEvent>[];
+      final first = Completer<void>();
+      run.events.listen((e) {
+        events.add(e);
+        if (e is DrivesEvent && !first.isCompleted) first.complete();
+      });
+      await first.future.timeout(const Duration(seconds: 10));
+      expect(
+        engine.stderrLog.last,
+        'args: drives --watch --all --device p --lang en --json',
+      );
+      final drive = (events.first as DrivesEvent).drives.single;
+      expect(drive.fingerprint, 'fp');
+      await run.cancel();
+    });
+
+    test('drives without a device or --all', () async {
+      final run = engine.drives();
+      final first = Completer<void>();
+      run.events.listen((e) {
+        if (!first.isCompleted) first.complete();
+      });
+      await first.future.timeout(const Duration(seconds: 10));
+      expect(engine.stderrLog.last, 'args: drives --watch --lang en --json');
+      await run.cancel();
+    });
+
+    test('card-plan passes the packs and the kept copy\'s folder', () async {
+      final plan = await engine.cardPlan(
+        device: 'p',
+        packs: const ['a', 'b'],
+        keepIn: '/w',
+      );
+      expect(plan.parts.single.title, 'System');
+      expect(
+        engine.stderrLog.last,
+        'args: card-plan --device p --pack a --pack b --keep-in /w '
+        '--lang en --json',
+      );
+      await engine.cardPlan(device: 'p');
+      expect(
+        engine.stderrLog.last,
+        'args: card-plan --device p --lang en --json',
+      );
+    });
+
+    test('card-write without a games drive passes neither library flag, '
+        'and its error carries drive_after', () async {
+      final events = await engine
+          .cardWrite(
+            device: 'p',
+            drive: '/dev/sdb',
+            fingerprint: 'fp',
+            keepLibrary: null,
+          )
+          .events
+          .toList();
+      expect(
+        engine.stderrLog.last,
+        'args: card-write --device p --drive /dev/sdb --fingerprint fp '
+        '--lang en --json',
+      );
+      expect(events.first, isA<LogFileEvent>());
+      final err = events.whereType<ErrorEvent>().single;
+      expect(err.code, 'verify_failed');
+      expect(err.driveAfter?.fingerprint, 'fp2');
+      expect(err.driveAfter?.bytes, 32000000000);
+      expect((events.last as ResultEvent).ok, isFalse);
+    });
+
+    test('card-write: keep, erase, packs, copy, no verify, dry run', () async {
+      await engine
+          .cardWrite(
+            device: 'p',
+            drive: '/dev/sdb',
+            fingerprint: 'fp',
+            keepLibrary: true,
+            packs: const ['x'],
+            keepIn: '/w',
+            verify: false,
+            dryRun: true,
+          )
+          .events
+          .toList();
+      expect(
+        engine.stderrLog.last,
+        'args: card-write --device p --drive /dev/sdb --fingerprint fp '
+        '--keep-library --pack x --keep-in /w --no-verify --dry-run '
+        '--lang en --json',
+      );
+      await engine
+          .cardWrite(
+            device: 'p',
+            drive: '/dev/sdb',
+            fingerprint: 'fp',
+            keepLibrary: false,
+          )
+          .events
+          .toList();
+      expect(
+        engine.stderrLog.last,
+        'args: card-write --device p --drive /dev/sdb --fingerprint fp '
+        '--erase-library --lang en --json',
+      );
+    });
   });
 }

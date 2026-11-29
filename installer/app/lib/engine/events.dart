@@ -33,6 +33,7 @@ sealed class EngineEvent {
           code: _s(j['code'], 'internal'),
           message: _s(j['message']),
           hint: j['hint'] as String?,
+          driveAfter: DriveAfter.tryParse(j['drive_after']),
         );
       case 'result':
         return ResultEvent(j['ok'] == true, j);
@@ -48,6 +49,14 @@ sealed class EngineEvent {
         return DevicesEvent([
           for (final d in _l(j['devices'])) DetectedDevice.fromJson(_m(d)),
         ]);
+      case 'linux_catalog':
+        return LinuxCatalogEvent(LinuxCatalog.fromJson(j));
+      case 'drives':
+        return DrivesEvent([
+          for (final d in _l(j['drives'])) DriveInfo.fromJson(_m(d)),
+        ]);
+      case 'card_plan':
+        return CardPlanEvent(CardPlan.fromJson(j));
       default:
         return LogEvent('debug', 'unknown engine event: ${jsonEncode(j)}');
     }
@@ -114,12 +123,18 @@ class ErrorEvent extends EngineEvent {
   /// [args].
   final bool local;
   final Map<String, String> args;
+
+  /// `card-write` errors after the card's old partition table was wiped:
+  /// the drive as the engine sees it now, so the app can keep the pick
+  /// (see [DriveAfter]).
+  final DriveAfter? driveAfter;
   const ErrorEvent({
     required this.code,
     required this.message,
     this.hint,
     this.local = false,
     this.args = const {},
+    this.driveAfter,
   });
 }
 
@@ -128,6 +143,9 @@ class ResultEvent extends EngineEvent {
   final Map<String, dynamic> data;
   const ResultEvent(this.ok, this.data);
   String? str(String key) => data[key] as String?;
+
+  /// `card-write`: the drive after the engine's own wipe, when it sent it.
+  DriveAfter? get driveAfter => DriveAfter.tryParse(data['drive_after']);
 }
 
 class CatalogEvent extends EngineEvent {
@@ -148,6 +166,25 @@ class SpaceEvent extends EngineEvent {
 class DevicesEvent extends EngineEvent {
   final List<DetectedDevice> devices;
   const DevicesEvent(this.devices);
+}
+
+/// `linux-catalog`: the devices Thimsy Linux cards are made for.
+class LinuxCatalogEvent extends EngineEvent {
+  final LinuxCatalog catalog;
+  const LinuxCatalogEvent(this.catalog);
+}
+
+/// `drives`: the cards and USB drives this computer has now (again on
+/// every change with `--watch`).
+class DrivesEvent extends EngineEvent {
+  final List<DriveInfo> drives;
+  const DrivesEvent(this.drives);
+}
+
+/// `card-plan`: what a card for one device needs and downloads.
+class CardPlanEvent extends EngineEvent {
+  final CardPlan plan;
+  const CardPlanEvent(this.plan);
 }
 
 // ---------------------------------------------------------------- models
@@ -596,6 +633,516 @@ class DetectedDevice {
     device: j['device'] as String?,
     label: _s(j['label'], _s(j['vidpid'])),
   );
+}
+
+// ------------------------------------------------------ Linux card models
+
+/// The release's cards file as `linux-catalog` reports it.
+class LinuxCatalog {
+  final String release;
+  final int manifestVersion;
+
+  /// `bundled`, `fetched` or `cached`.
+  final String source;
+  final List<LinuxProduct> products;
+  const LinuxCatalog({
+    required this.release,
+    this.manifestVersion = 0,
+    this.source = 'bundled',
+    required this.products,
+  });
+
+  factory LinuxCatalog.fromJson(Map<String, dynamic> j) => LinuxCatalog(
+    release: _s(j['release']),
+    manifestVersion: _i(j['manifest_version']),
+    source: _s(j['source'], 'bundled'),
+    products: [
+      for (final p in _l(j['products'])) LinuxProduct.fromJson(_m(p)),
+    ],
+  );
+}
+
+/// One product in the Linux catalog. A product whose models can't be told
+/// apart by name has [questions]; each set of answers picks one of its
+/// [devices].
+class LinuxProduct {
+  final String id;
+  final String name;
+  final String maker;
+  final String family;
+  final String soc;
+  final List<VariantQuestion> questions;
+  final List<LinuxDevice> devices;
+  const LinuxProduct({
+    required this.id,
+    required this.name,
+    this.maker = '',
+    this.family = '',
+    this.soc = '',
+    this.questions = const [],
+    required this.devices,
+  });
+
+  factory LinuxProduct.fromJson(Map<String, dynamic> j) => LinuxProduct(
+    id: _s(j['id']),
+    name: _s(j['name'], _s(j['id'])),
+    maker: _s(j['maker']),
+    family: _s(j['family']),
+    soc: _s(j['soc']),
+    questions: [
+      for (final q in _l(j['questions'])) VariantQuestion.fromJson(_m(q)),
+    ],
+    devices: [for (final d in _l(j['devices'])) LinuxDevice.fromJson(_m(d))],
+  );
+
+  /// True when at least one of its devices can get a card now.
+  bool get installable => devices.any((d) => d.installable);
+
+  /// Why none of its devices can get a card (the first reason the engine
+  /// gave), or null.
+  String? get reason => installable
+      ? null
+      : devices.map((d) => d.reason).whereType<String>().firstOrNull;
+
+  /// Every question has an answer in [answers].
+  bool answeredAll(Map<String, String> answers) =>
+      questions.every((q) => answers.containsKey(q.id));
+
+  /// The one device [answers] pick, or null while a question is still
+  /// unanswered (or no device has exactly those answers).
+  LinuxDevice? deviceFor(Map<String, String> answers) {
+    if (!answeredAll(answers)) return null;
+    final hits = [
+      for (final d in devices)
+        if (questions.every((q) => d.answers[q.id] == answers[q.id])) d,
+    ];
+    return hits.length == 1 ? hits.single : null;
+  }
+}
+
+class VariantQuestion {
+  final String id;
+  final String text;
+  final List<VariantAnswer> answers;
+  const VariantQuestion({
+    required this.id,
+    required this.text,
+    required this.answers,
+  });
+
+  factory VariantQuestion.fromJson(Map<String, dynamic> j) => VariantQuestion(
+    id: _s(j['id']),
+    text: _s(j['text']),
+    answers: [
+      for (final a in _l(j['answers'])) VariantAnswer.fromJson(_m(a)),
+    ],
+  );
+}
+
+class VariantAnswer {
+  final String value;
+  final String text;
+  final String? howToTell;
+
+  /// The picture's URL and, once the engine has fetched and checked it, a
+  /// local copy ([picturePath]).
+  final String? pictureUrl;
+  final String? picturePath;
+  const VariantAnswer({
+    required this.value,
+    required this.text,
+    this.howToTell,
+    this.pictureUrl,
+    this.picturePath,
+  });
+
+  factory VariantAnswer.fromJson(Map<String, dynamic> j) {
+    final pic = _m(j['picture']);
+    final urls = _l(pic['urls']);
+    return VariantAnswer(
+      value: _s(j['value']),
+      text: _s(j['text'], _s(j['value'])),
+      howToTell: _label(j['how_to_tell']),
+      pictureUrl: _label(pic['url'] ?? urls.firstOrNull),
+      picturePath: _label(pic['path']),
+    );
+  }
+}
+
+/// One exact device a card is made for.
+class LinuxDevice {
+  final String id;
+  final Map<String, String> answers;
+  final String status;
+
+  /// How far it has got: `built` means it has never been reported working.
+  final String level;
+  final bool installable;
+
+  /// Why it isn't installable (translated by the engine).
+  final String? reason;
+  final int minBytes;
+  final int downloadBytes;
+  const LinuxDevice({
+    required this.id,
+    this.answers = const {},
+    this.status = '',
+    this.level = '',
+    required this.installable,
+    this.reason,
+    this.minBytes = 0,
+    this.downloadBytes = 0,
+  });
+
+  factory LinuxDevice.fromJson(Map<String, dynamic> j) => LinuxDevice(
+    id: _s(j['id']),
+    answers: {
+      for (final e in _m(j['answers']).entries) e.key: _s(e.value),
+    },
+    status: _s(j['status']),
+    level: _s(j['level']),
+    installable: j['installable'] == true,
+    reason: _label(j['reason']),
+    minBytes: _i(j['min_bytes']),
+    downloadBytes: _i(j['download_bytes']),
+  );
+
+  /// Never reported working: the app asks once before going on.
+  bool get untested => level == 'built';
+}
+
+/// A Thimsy games drive already on a card (exFAT at the device's games
+/// start).
+class CardLibrary {
+  final int offset;
+  final int bytes;
+  final String label;
+  const CardLibrary({
+    required this.offset,
+    required this.bytes,
+    required this.label,
+  });
+
+  static CardLibrary? tryParse(Object? v) {
+    if (v is! Map) return null;
+    final j = _m(v);
+    return CardLibrary(
+      offset: _i(j['offset']),
+      bytes: _i(j['bytes']),
+      label: _s(j['label']),
+    );
+  }
+}
+
+/// One card or USB drive from `drives`. The engine never lists the
+/// computer's own disks.
+class DriveInfo {
+  final String id;
+  final String path;
+
+  /// `card`, `usb_flash`, `usb_disk` or `other`.
+  final String kind;
+  final String bus;
+  final String vendor;
+  final String model;
+  final String serial;
+  final int bytes;
+  final int sectorBytes;
+  final bool readOnly;
+  final List<String> labels;
+  final List<String> filesystems;
+  final List<String> mounted;
+  final CardLibrary? library;
+
+  /// `plain`, or `typed` (the user types the size to confirm), and why.
+  final String confirm;
+  final String? confirmReason;
+
+  /// `read_only`, `too_small`, or null when it can be picked.
+  final String? refused;
+  final String fingerprint;
+  const DriveInfo({
+    required this.id,
+    required this.path,
+    required this.kind,
+    this.bus = '',
+    this.vendor = '',
+    this.model = '',
+    this.serial = '',
+    required this.bytes,
+    this.sectorBytes = 512,
+    this.readOnly = false,
+    this.labels = const [],
+    this.filesystems = const [],
+    this.mounted = const [],
+    this.library,
+    this.confirm = 'plain',
+    this.confirmReason,
+    this.refused,
+    required this.fingerprint,
+  });
+
+  factory DriveInfo.fromJson(Map<String, dynamic> j) => DriveInfo(
+    id: _s(j['id']),
+    path: _s(j['path']),
+    kind: _s(j['kind'], 'other'),
+    bus: _s(j['bus']),
+    vendor: _s(j['vendor']),
+    model: _s(j['model']),
+    serial: _s(j['serial']),
+    bytes: _i(j['bytes']),
+    sectorBytes: _i(j['sector_bytes']),
+    readOnly: j['read_only'] == true,
+    labels: [for (final x in _l(j['labels'])) x.toString()],
+    filesystems: [for (final x in _l(j['filesystems'])) x.toString()],
+    mounted: [for (final x in _l(j['mounted'])) x.toString()],
+    library: CardLibrary.tryParse(j['library']),
+    confirm: _s(j['confirm'], 'plain'),
+    confirmReason: _label(j['confirm_reason']),
+    refused: _label(j['refused']),
+    fingerprint: _s(j['fingerprint']),
+  );
+
+  /// The user must type the size to confirm the write.
+  bool get typed => confirm == 'typed';
+
+  /// The size in whole GB, as typed to confirm ("1000").
+  String get wholeGb => (bytes / 1000000000).round().toString();
+
+  /// Vendor and model, for display.
+  String get product =>
+      [vendor, model].where((x) => x.trim().isNotEmpty).join(' ');
+}
+
+/// The drive as the engine computed it after wiping the card's old
+/// partition table (the fingerprint changes then). While a failed write's
+/// error carries it, a listed drive with the same path, serial and size and
+/// exactly this fingerprint is still the one the user picked.
+class DriveAfter {
+  final String path;
+  final String serial;
+  final int bytes;
+  final String fingerprint;
+  const DriveAfter({
+    required this.path,
+    required this.serial,
+    required this.bytes,
+    required this.fingerprint,
+  });
+
+  static DriveAfter? tryParse(Object? v) {
+    if (v is! Map) return null;
+    final j = _m(v);
+    final fp = _s(j['fingerprint']);
+    if (fp.isEmpty) return null;
+    return DriveAfter(
+      path: _s(j['path']),
+      serial: _s(j['serial']),
+      bytes: _i(j['bytes']),
+      fingerprint: fp,
+    );
+  }
+
+  bool matches(DriveInfo d) =>
+      d.path == path &&
+      d.serial == serial &&
+      d.bytes == bytes &&
+      d.fingerprint == fingerprint;
+}
+
+/// One part the card is assembled from.
+class CardPart {
+  final String name;
+  final String title;
+  final int bytes;
+  final int downloadBytes;
+  const CardPart({
+    required this.name,
+    required this.title,
+    this.bytes = 0,
+    this.downloadBytes = 0,
+  });
+
+  factory CardPart.fromJson(Map<String, dynamic> j) => CardPart(
+    name: _s(j['name']),
+    title: _s(j['title'], _s(j['name'])),
+    bytes: _i(j['bytes']),
+    downloadBytes: _i(j['download_bytes']),
+  );
+}
+
+/// One firmware file the card gets, with where it comes from and its
+/// licence as the catalog records it.
+class FirmwareFile {
+  final String path;
+  final String purpose;
+  final String source;
+  final String licence;
+  final int bytes;
+  const FirmwareFile({
+    required this.path,
+    this.purpose = '',
+    this.source = '',
+    this.licence = '',
+    this.bytes = 0,
+  });
+
+  factory FirmwareFile.fromJson(Map<String, dynamic> j) => FirmwareFile(
+    path: _s(j['path']),
+    purpose: _s(j['purpose']),
+    source: _s(j['source']),
+    licence: _s(j['licence']),
+    bytes: _i(j['bytes']),
+  );
+}
+
+class CardFirmware {
+  final int files;
+  final int bytes;
+  final List<String> sources;
+  final List<FirmwareFile> list;
+  const CardFirmware({
+    this.files = 0,
+    this.bytes = 0,
+    this.sources = const [],
+    this.list = const [],
+  });
+
+  factory CardFirmware.fromJson(Map<String, dynamic> j) {
+    final list = [for (final f in _l(j['list'])) FirmwareFile.fromJson(_m(f))];
+    return CardFirmware(
+      files: j.containsKey('files') ? _i(j['files']) : list.length,
+      bytes: _i(j['bytes']),
+      sources: [for (final x in _l(j['sources'])) x.toString()],
+      list: list,
+    );
+  }
+}
+
+/// A firmware pack for the card (none in the first catalog). A default
+/// pack is always on the card; the others only when asked for (`--pack`).
+class CardPack {
+  final String id;
+  final String name;
+  final String summary;
+  final int downloadBytes;
+
+  /// Always on the card: the engine adds it whatever `--pack` says.
+  final bool defaultOn;
+
+  /// On the card this plan is for.
+  final bool on;
+  const CardPack({
+    required this.id,
+    required this.name,
+    this.summary = '',
+    this.downloadBytes = 0,
+    this.defaultOn = false,
+    this.on = false,
+  });
+
+  factory CardPack.fromJson(Map<String, dynamic> j) {
+    final defaultOn = j['default'] == true;
+    return CardPack(
+      id: _s(j['id']),
+      name: _s(j['name'], _s(j['id'])),
+      summary: _s(j['summary']),
+      downloadBytes: _i(j['download_bytes'] ?? j['bytes']),
+      defaultOn: defaultOn,
+      on: j.containsKey('on') ? j['on'] == true : defaultOn,
+    );
+  }
+}
+
+/// The Done step's texts for a card, built by the engine from the
+/// catalog's boot facts and translated there.
+class CardGuides {
+  final List<GuideStep> insert;
+  final List<GuideStep> boot;
+  final List<GuideStep> firstBoot;
+  final List<GuideStep> notes;
+  const CardGuides({
+    this.insert = const [],
+    this.boot = const [],
+    this.firstBoot = const [],
+    this.notes = const [],
+  });
+
+  static List<GuideStep> _steps(Object? v) => [
+    for (final s in _l(v))
+      s is String ? GuideStep(s, '') : GuideStep.fromJson(_m(s)),
+  ];
+
+  factory CardGuides.fromJson(Map<String, dynamic> j) => CardGuides(
+    insert: _steps(j['insert']),
+    boot: _steps(j['boot']),
+    firstBoot: _steps(j['first_boot']),
+    notes: _steps(j['notes']),
+  );
+
+  /// The numbered steps, in order: take the card out and put it in, start
+  /// the device, the first start.
+  List<GuideStep> get steps => [...insert, ...boot, ...firstBoot];
+
+  bool get isEmpty => steps.isEmpty && notes.isEmpty;
+}
+
+/// `card-plan`: what writing a card for one device takes.
+class CardPlan {
+  final String device;
+  final String deviceName;
+  final String release;
+  final bool installable;
+  final String? reason;
+  final String level;
+  final List<CardPart> parts;
+  final int imageBytes;
+  final CardFirmware firmware;
+  final List<CardPack> packs;
+  final int downloadBytes;
+  final int minBytes;
+  final int recommendedBytes;
+
+  /// The space check for a kept copy (`--keep-in`), else null.
+  final SpaceInfo? space;
+  final CardGuides guides;
+  const CardPlan({
+    required this.device,
+    this.deviceName = '',
+    this.release = '',
+    this.installable = true,
+    this.reason,
+    this.level = '',
+    this.parts = const [],
+    this.imageBytes = 0,
+    this.firmware = const CardFirmware(),
+    this.packs = const [],
+    this.downloadBytes = 0,
+    this.minBytes = 0,
+    this.recommendedBytes = 0,
+    this.space,
+    this.guides = const CardGuides(),
+  });
+
+  factory CardPlan.fromJson(Map<String, dynamic> j) => CardPlan(
+    device: _s(j['device']),
+    deviceName: _s(j['device_name'], _s(j['device'])),
+    release: _s(j['release']),
+    installable: j['installable'] != false,
+    reason: _label(j['reason']),
+    level: _s(j['level']),
+    parts: [for (final p in _l(j['parts'])) CardPart.fromJson(_m(p))],
+    imageBytes: _i(j['image_bytes']),
+    firmware: CardFirmware.fromJson(_m(j['firmware'])),
+    packs: [for (final p in _l(j['packs'])) CardPack.fromJson(_m(p))],
+    downloadBytes: _i(j['download_bytes']),
+    minBytes: _i(j['min_bytes']),
+    recommendedBytes: _i(j['recommended_bytes']),
+    space: j['space'] is Map ? SpaceInfo.fromJson(_m(j['space'])) : null,
+    guides: CardGuides.fromJson(_m(j['guides'])),
+  );
+
+  bool get untested => level == 'built';
 }
 
 // ---------------------------------------------------------- JSON Lines
