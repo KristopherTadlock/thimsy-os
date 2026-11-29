@@ -56,6 +56,8 @@ class LinuxEmulators : public nanoplat::Emulators {
 
     std::vector<nanoplat::SystemEmulator> imageDefaults() override { return defaultEmulators(); }
 
+    bool shippedLabelPicks() override { return false; }   // no Linux build has shipped (OA-55 Q5)
+
  private:
     const EmulatorsOptions options_;
 };

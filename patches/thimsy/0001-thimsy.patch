@@ -66858,10 +66858,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..508042ec6f8
+index 00000000000..242e737d202
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,613 @@
+@@ -0,0 +1,617 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -67434,6 +67434,10 @@ index 00000000000..508042ec6f8
 +    // systems shared code already reads: the firmware's are the build's nano_systems.json, else
 +    // Nano's built-in table.
 +    virtual std::vector<SystemEmulator> imageDefaults() = 0;
++    // This platform's shipped builds kept the emulator picks in ES-DE's labels in store mode, so the
++    // first start of a build with per-device picks imports them once (OA-55 Q5). False where no
++    // build has shipped (Linux, the host).
++    virtual bool shippedLabelPicks() = 0;
 +};
 +// --- end Emulators -------------------------------------------------------------------------------
 +
@@ -85650,10 +85654,10 @@ index 00000000000..4b2f2dbe02c
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Emulators.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Emulators.cpp
 new file mode 100644
-index 00000000000..fc8bb814ac8
+index 00000000000..84cb81155cc
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Emulators.cpp
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,99 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -85699,6 +85703,7 @@ index 00000000000..fc8bb814ac8
 +    bool coreInstalled(const std::string& coreSo) override;
 +    bool appInstalled(const std::string& pkg) override;
 +    std::vector<SystemEmulator> imageDefaults() override { return {}; }
++    bool shippedLabelPicks() override { return true; }   // shipped builds did, in store mode
 +};
 +
 +// True when the RetroArch libretro core .so for a system is present on disk. RetroArch keeps its

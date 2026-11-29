@@ -570,6 +570,10 @@ class Emulators {
     // systems shared code already reads: the firmware's are the build's nano_systems.json, else
     // Nano's built-in table.
     virtual std::vector<SystemEmulator> imageDefaults() = 0;
+    // This platform's shipped builds kept the emulator picks in ES-DE's labels in store mode, so the
+    // first start of a build with per-device picks imports them once (OA-55 Q5). False where no
+    // build has shipped (Linux, the host).
+    virtual bool shippedLabelPicks() = 0;
 };
 // --- end Emulators -------------------------------------------------------------------------------
 
