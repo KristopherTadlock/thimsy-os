@@ -1,19 +1,35 @@
-"""Firmware lists, filtered by the firmware policy (decision 24).
+"""Firmware per family, in ROCKNIX's order; every file kept, its licence recorded.
 
-ROCKNIX names firmware in three places, all read here:
+Owner, 2026-11-29 (docs/linux/DEVICE-CATALOG.md 4.2 and 5.1): a device's card holds what
+ROCKNIX installs for its family, after ROCKNIX's own fixes. Licences are recorded, never
+used to leave a file out; this replaces decision 24's licence gate for the Linux build.
 
-1. devices/<FAMILY>/config/kernel-firmware.dat: linux-firmware paths or globs, one per line,
-   grouped under "# DRIVER" comments; installed into the root filesystem.
-2. The family's CONFIG_EXTRA_FIRMWARE block in packages/linux/package.mk's pre_make_target:
-   `cp -Lv $(get_build_dir <package>)/<dir>/<path> ${PKG_BUILD}/external-firmware/<dest>`
-   lines that build files into the kernel. Plus regulatory.db when CONFIG_CFG80211=y.
-3. The FIRMWARE="..." option: whole packages (`extra-firmware` is ROCKNIX's own proprietary
-   collection, with no licence file).
+ROCKNIX names firmware in these places, all read here and never run:
 
-Policy (D24): ship a file only when its licence is known. linux-firmware's licences come from
-its WHENCE file (--whence); without it every linux-firmware entry is unknown. Everything else
-is left out, marked as a candidate to fetch from the user's own device at install time, and
-reported. The importer never decides that a blob is redistributable on its own.
+1. The kernel-firmware package (projects/ROCKNIX/packages/linux-firmware/kernel-firmware):
+   its makeinstall_target reads one list of .dat files, in this order:
+     * config/kernel-firmware.dat, by find_file_path's search (seven places, first wins);
+       else the package's firmwares/any.dat and firmwares/${TARGET_ARCH}.dat;
+     * then projects/ROCKNIX/config/kernel-firmware-{any,${TARGET_ARCH}}.dat;
+     * then projects/ROCKNIX/devices/<FAMILY>/config/kernel-firmware-{any,${TARGET_ARCH}}.dat.
+   A list that does not exist is skipped. Each line is a pattern (read -r strips the
+   blanks around it, so ROCKNIX's "starts with a space" test never fires; empty lines and
+   "#" lines are skipped): the shell globs it inside the copied tree and find walks every
+   match, so "rt*/*" takes every file under every top-level folder starting with "rt". A
+   pattern that matches nothing stops ROCKNIX's build, and stops this import too.
+   The copied tree is what linux-firmware's copy-firmware.sh installs (WHENCE's File,
+   RawFile and Link entries), with the package's extra-firmware/ folder copied over it and
+   the files its patches add. After the copy come ROCKNIX's fixes (remove, link, move,
+   copy), read from makeinstall_target's lines as data; a line this module does not know
+   stops the import, and a scripts/cleanup.sh found by find_file_path stops it too (exit 3).
+2. The family's CONFIG_EXTRA_FIRMWARE block in packages/linux/package.mk (built into the
+   kernel), plus regulatory.db when CONFIG_CFG80211=y.
+3. The FIRMWARE="..." option: whole packages. extra-firmware copies <FAMILY>/* from the
+   ROCKNIX/extra-firmware repository at its PKG_VERSION commit; others are recorded with
+   their source, their files not listed (said so in the entry).
+
+Without linux-firmware's WHENCE (--linux-firmware DIR or --whence FILE) patterns stay
+patterns, marked "unexpanded"; tools/catalog.py refuses to make a card from one.
 """
 
 from __future__ import annotations
@@ -22,31 +38,47 @@ import fnmatch
 import re
 from collections import OrderedDict
 
-from .rocknix import ImportError_
+from .linuxmk import LinuxMk
+from .rocknix import GuardStop, ImportError_
 
-# Packages ROCKNIX's build copies firmware from, with what Thimsy knows about each.
-PACKAGES = {
-    "kernel-firmware": "linux-firmware",       # licences per file, from WHENCE
-    "wireless-regdb": "ISC",                   # wireless-regdb's LICENSE (ISC), whole package
-    "extra-firmware": None,                    # ROCKNIX's proprietary blobs: no licence
-}
+FORMAT = 2
+KF_NAME = "kernel-firmware"
+EF_NAME = "extra-firmware"
+LICENCE_DIR = "LICENCES"
 
 _UNKNOWN_LICENCE = re.compile(r"unknown|not redistributable|no licen[cs]e", re.I)
+_LICENCE_FILE = re.compile(r"\b(LICEN[CS]E[A-Za-z0-9_.\-]*)")
+_GLOB = re.compile(r"[*?\[]")
 
 
-def parse_whence(text: str) -> "dict[str, str]":
-    """linux-firmware WHENCE: File:/RawFile:/Link: entries take the block's Licence: line;
-    an entry whose block has no usable licence maps to ""."""
-    out: "dict[str, str]" = {}
+# --- linux-firmware's WHENCE ------------------------------------------------------------
+
+class Whence:
+    """WHENCE's entries: files (File/RawFile/Link) with each one's licence text, and the
+    links' targets."""
+
+    def __init__(self):
+        self.files: "OrderedDict[str, str]" = OrderedDict()   # path -> licence ("" unknown)
+        self.links: "OrderedDict[str, str]" = OrderedDict()   # link path -> target path
+
+    def licence(self, path: str) -> str:
+        return self.files.get(path, "")
+
+
+def parse_whence(text: str) -> Whence:
+    """Blocks between dashed lines; each File/RawFile/Link takes the block's first
+    Licence line. A Link's target is relative to the link's directory, as copy-firmware.sh
+    makes it."""
+    w = Whence()
     pending: list = []
     licence = None
 
     def flush():
-        for f in pending:
-            if licence and not _UNKNOWN_LICENCE.search(licence):
-                out[f] = licence
-            else:
-                out.setdefault(f, "")   # listed, with no usable licence
+        lic = licence if licence and not _UNKNOWN_LICENCE.search(licence) else ""
+        for kind, name, target in pending:
+            w.files.setdefault(name, lic)
+            if kind == "link":
+                w.links[name] = target
     for line in text.splitlines():
         if line.startswith("----------"):
             flush()
@@ -54,28 +86,56 @@ def parse_whence(text: str) -> "dict[str, str]":
             continue
         m = re.match(r"^(File|RawFile):\s*(.+?)\s*$", line)
         if m:
-            name = m.group(2)
-            if len(name) >= 2 and name[0] == name[-1] == '"':
-                name = name[1:-1]
-            pending.append(name)
+            pending.append(("file", _unquote(m.group(2)), None))
             continue
         m = re.match(r"^Link:\s*(.+?)\s*->\s*(.+?)\s*$", line)
         if m:
-            pending.append(m.group(1))
+            link = _unquote(m.group(1))
+            base = link.rsplit("/", 1)[0] if "/" in link else ""
+            target = _unquote(m.group(2))
+            pending.append(("link", link, norm_path(base + "/" + target if base else target)))
             continue
         m = re.match(r"^Licen[cs]e:\s*(.*?)\s*$", line)
         if m and licence is None:
             licence = m.group(1)
     flush()
-    return out
+    return w
 
+
+def _unquote(s: str) -> str:
+    if len(s) >= 2 and s[0] == s[-1] == '"':
+        return s[1:-1]
+    return s
+
+
+def norm_path(path: str) -> str:
+    out: list = []
+    for part in path.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if out:
+                out.pop()
+            continue
+        out.append(part)
+    return "/".join(out)
+
+
+def licence_files(text) -> list:
+    """The licence texts a WHENCE licence line names (LICENCE.x, LICENSE.x)."""
+    if not text:
+        return []
+    return sorted(set(m.rstrip(".") for m in _LICENCE_FILE.findall(text)))
+
+
+# --- the .dat lists ------------------------------------------------------------------------
 
 def parse_dat(text: str) -> list:
-    """[(driver_comment, path_or_glob)] from kernel-firmware.dat."""
+    """[(driver_comment, pattern)] from a kernel-firmware .dat file, as ROCKNIX reads it."""
     out = []
     driver = ""
     for line in text.splitlines():
-        s = line.strip()
+        s = line.strip()           # read -r with the default IFS strips the blanks
         if not s:
             continue
         if s.startswith("#"):
@@ -83,6 +143,751 @@ def parse_dat(text: str) -> list:
             continue
         out.append((driver, s))
     return out
+
+
+def find_file_path(tree, family: str, rel: str, pkg_name: str, pkg_dir):
+    """ROCKNIX's find_file_path (config/functions, find_path): the first existing file."""
+    for base in (tree.project / "devices" / family / "packages" / pkg_name,
+                 tree.project / "devices" / family,
+                 tree.project / "packages" / pkg_name,
+                 tree.project,
+                 tree.root / "distributions" / "ROCKNIX" / "packages" / pkg_name,
+                 tree.root / "distributions" / "ROCKNIX",
+                 pkg_dir):
+        p = base / rel
+        if tree.resolve(p) is not None:
+            return p
+    return None
+
+
+def find_package(tree, name: str):
+    """get_pkg_directory: the project's package of that name, else the distribution's."""
+    for base in (tree.project / "packages", tree.root / "packages"):
+        if not base.is_dir():
+            continue
+        hits = sorted(p.parent for p in base.rglob("package.mk") if p.parent.name == name)
+        if len(hits) > 1:
+            raise ImportError_("two packages named %s: %s" % (name, ", ".join(tree.rel(h) for h in hits)))
+        if hits:
+            return hits[0]
+    return None
+
+
+def dat_lists(tree, family: str, arch: str, pkg_dir) -> list:
+    """[(path, exists)] in makeinstall_target's order."""
+    dat = find_file_path(tree, family, "config/kernel-firmware.dat", KF_NAME, pkg_dir)
+    if dat is not None:
+        lists = [dat]
+    else:
+        lists = [pkg_dir / "firmwares" / "any.dat", pkg_dir / "firmwares" / ("%s.dat" % arch)]
+    for base in (tree.project / "config", tree.project / "devices" / family / "config"):
+        lists += [base / "kernel-firmware-any.dat", base / ("kernel-firmware-%s.dat" % arch)]
+    return [(p, tree.resolve(p) is not None) for p in lists]
+
+
+def package_var(text: str, key: str):
+    m = re.search(r'^%s="([^"]*)"\s*$' % re.escape(key), text, re.M)
+    return m.group(1) if m else None
+
+
+# --- the copied tree -----------------------------------------------------------------------
+
+class Node:
+    """One file of the copied tree, or of the installed set: where its bytes come from."""
+
+    def __init__(self, path: str, source: dict, licence, link_to=None):
+        self.path = path
+        self.source = source
+        self.licence = licence
+        self.link_to = link_to
+        self.replaces = None
+        self.made_from = None
+        self.note = None
+        self.origin: list = []
+        self.driver = None
+
+    def installed(self) -> "Node":
+        """A copy for the installed set, so fixes and origins never touch the tree."""
+        n = Node(self.path, self.source, self.licence, self.link_to)
+        n.replaces, n.made_from, n.note = self.replaces, self.made_from, self.note
+        return n
+
+
+class CopiedTree:
+    """PKG_FW_SOURCE after post_patch: files by path; directories derived from them."""
+
+    def __init__(self):
+        self.nodes: "OrderedDict[str, Node]" = OrderedDict()
+        self._dirs = None
+
+    def add(self, node: Node) -> None:
+        self.nodes[node.path] = node
+        self._dirs = None
+
+    def dirs(self) -> set:
+        if self._dirs is None:
+            out = set()
+            for p in self.nodes:
+                parts = p.split("/")
+                for i in range(1, len(parts)):
+                    out.add("/".join(parts[:i]))
+            self._dirs = out
+        return self._dirs
+
+    def children(self, d: str) -> list:
+        prefix = d + "/" if d else ""
+        names = set()
+        for p in list(self.nodes) + sorted(self.dirs()):
+            if p.startswith(prefix) and p != d:
+                names.add(p[len(prefix):].split("/", 1)[0])
+        return sorted(names)
+
+    def glob(self, pattern: str) -> list:
+        """The shell's expansion of an unquoted word inside the tree: each component
+        matched against the names below the previous matches; "*" and "?" never match a
+        leading "." or a "/"."""
+        segs = [s for s in pattern.split("/") if s not in ("", ".")]
+        cur = [""]
+        dirs = self.dirs()
+        for i, seg in enumerate(segs):
+            nxt = []
+            last = i == len(segs) - 1
+            for d in cur:
+                if d and d not in dirs:
+                    continue
+                if not _GLOB.search(seg):
+                    cand = (d + "/" + seg) if d else seg
+                    if cand in self.nodes or cand in dirs:
+                        nxt.append(cand)
+                    continue
+                for name in self.children(d):
+                    if name.startswith(".") and not seg.startswith("."):
+                        continue
+                    if fnmatch.fnmatchcase(name, seg):
+                        cand = (d + "/" + name) if d else name
+                        if last or cand in dirs:
+                            nxt.append(cand)
+            cur = nxt
+        return sorted(set(c for c in cur if c))
+
+    def walk(self, p: str) -> list:
+        """find P: P itself when it is a file, else every file under it."""
+        if p in self.nodes:
+            return [p]
+        prefix = p + "/"
+        return sorted(q for q in self.nodes if q.startswith(prefix))
+
+
+def build_tree(whence: Whence, lf_tag: str, overlay: list, patched: list) -> CopiedTree:
+    """The copied tree: WHENCE's files and links, then the overlay over them, then the
+    files ROCKNIX's patches add or change. overlay: [(path, rocknix_rel)]; patched:
+    [(path, patch_rel, "added"|"changed")]."""
+    t = CopiedTree()
+    for path, lic in whence.files.items():
+        target = whence.links.get(path)
+        src_path = path
+        if target is not None:
+            seen = set()
+            while target in whence.links and target not in seen:
+                seen.add(target)
+                target = whence.links[target]
+            src_path = target
+        t.add(Node(path, OrderedDict([("kind", "linux-firmware"), ("tag", lf_tag), ("path", src_path)]),
+                   lic or None, link_to=target))
+    for path, rel in overlay:
+        old = t.nodes.get(path)
+        n = Node(path, OrderedDict([("kind", "rocknix"), ("path", rel)]), None)
+        if old is not None:
+            n.replaces = "linux-firmware %s" % path
+        t.add(n)
+    for path, patch_rel, made in patched:
+        old = t.nodes.get(path)
+        n = Node(path, OrderedDict([("kind", "thimsy-release"), ("path", path)]),
+                 old.licence if old is not None else None)
+        n.made_from = OrderedDict([("patch", patch_rel), ("change", made)])
+        if made == "added":
+            n.note = ("added by ROCKNIX's patch; it is not in WHENCE, and copy-firmware.sh installs "
+                      "what WHENCE lists, so ROCKNIX's own image may not carry it (to check); "
+                      "Thimsy keeps it as ROCKNIX's fix")
+        t.add(n)
+    return t
+
+
+_DIFF = re.compile(r"^diff --git a/(\S+) b/(\S+)$")
+
+
+def patch_files(text: str, rel: str) -> list:
+    """[(path, "added"|"changed")] a kernel-firmware patch touches. A binary patch, a
+    deletion, a rename or a change to WHENCE stops the import (a hand port)."""
+    out = []
+    cur = None
+    new = False
+    for line in text.splitlines():
+        m = _DIFF.match(line)
+        if m:
+            if cur is not None:
+                out.append((cur, "added" if new else "changed"))
+            if m.group(1) != m.group(2):
+                raise ImportError_("%s renames %s: port it by hand" % (rel, m.group(1)))
+            cur, new = m.group(2), False
+            if cur == "WHENCE":
+                raise ImportError_("%s changes WHENCE: port it by hand" % rel)
+            continue
+        if line.startswith("new file mode"):
+            new = True
+        elif line.startswith("deleted file mode"):
+            raise ImportError_("%s deletes %s: port it by hand" % (rel, cur))
+        elif line.startswith("GIT binary patch") or line.startswith("Binary files "):
+            raise ImportError_("%s changes the binary %s: port it by hand" % (rel, cur))
+    if cur is not None:
+        out.append((cur, "added" if new else "changed"))
+    return out
+
+
+def patch_added_text(text: str, path: str):
+    """The text a patch's new-file hunk gives PATH (for the release's fixes tar), or None."""
+    lines = text.splitlines()
+    out = None
+    inside = False
+    for line in lines:
+        m = _DIFF.match(line)
+        if m:
+            inside = m.group(2) == path
+            continue
+        if not inside:
+            continue
+        if line.startswith("@@"):
+            out = [] if out is None else out
+            continue
+        if out is None:
+            continue
+        if line.startswith("+"):
+            out.append(line[1:])
+        elif line.startswith("\\ No newline"):
+            if out:
+                return "\n".join(out)
+    return None if out is None else "\n".join(out) + "\n"
+
+
+# --- makeinstall_target: the copy loop and the fixes ---------------------------------------
+
+_KNOWN_LINES = [re.compile(p) for p in (
+    r"^makeinstall_target\(\)\s*\{$", r"^\}$",
+    r"^(then|else|fi|do|done|esac|;;)$",
+    r"^FW_TARGET_DIR=\S+$", r"^PKG_KERNEL_CFG_FILE=.*$",
+    r"^FW_LISTS\+?=.*$",
+    r"^if find_file_path config/kernel-firmware\.dat; then$",
+    r"^for fwlist in \$\{FW_LISTS\}; do$",
+    r'^\[ -f "\$\{fwlist\}" \] \|\| continue$',
+    r"^while read -r fwline; do$", r"^while read -r fwfile; do$",
+    r'^\[ -z "\$\{fwline\}" \] && continue$',
+    r"^\[\[ \$\{fwline\} =~ .*\]\] && continue$",
+    r'^eval .*find "\$\{fwline\}".*die "ERROR: Firmware pattern does not exist: \$\{fwline\}"$',
+    r'^mkdir -p "?\$\{FW_TARGET_DIR\}"?$',
+    r'^mkdir -p "\$\(dirname "\$\{FW_TARGET_DIR\}/\$\{fwfile\}"\)"$',
+    r'^cp -Lv "\$\{PKG_FW_SOURCE\}/\$\{fwfile\}" "\$\{FW_TARGET_DIR\}/\$\{fwfile\}"$',
+    r'^done <<<"\$\(cd \$\{PKG_FW_SOURCE\} && eval "find "\$\{fwline\}""\)"$',
+    r'^done < "\$\{fwlist\}"$',
+    r"^find_file_path scripts/cleanup\.sh && \$\{FOUND_PATH\} \$\{FW_TARGET_DIR\} \|\| true$",
+)]
+_REMOVE = re.compile(r'^\[ "\$\{TARGET_ARCH\}" (!=|=) "([^"]+)" \] && rm -fr \$\{FW_TARGET_DIR\}/(\S+)$')
+_IF_DEVICE = re.compile(r'^if \[ "?\$\{DEVICE\}"? = "([A-Za-z0-9_]+)" \]; then$')
+_FOR_LINK = re.compile(r"^for i in \$\{FW_TARGET_DIR\}/(\S+); do$")
+_LN = re.compile(r'^ln -s "([^"$]+)/\$\(basename \$\{i\}\)" "\$\{FW_TARGET_DIR\}/\$\(basename \$\{i%\.\*\}\)"$')
+_MOVE = re.compile(r"^mv \$\{FW_TARGET_DIR\}/(\S+)/\* \$\{FW_TARGET_DIR\}/(\S+?)/?$")
+_COPY = re.compile(r"^cp -Lv \$\{FW_TARGET_DIR\}/(\S+) \$\{FW_TARGET_DIR\}/(\S+?)/?$")
+
+
+def read_fixes(lines: list, where: str) -> list:
+    """ROCKNIX's fixes after the copy, as data, in order. Each fix's "when" lists
+    conditions that must all hold. A line this function does not know stops the import."""
+    fixes = []
+    cond: list = []        # the open if-blocks' conditions (None for a structural if)
+    loop = None
+    for raw in lines:
+        s = raw.strip()
+        if not s or s.startswith("#"):
+            continue
+        m = _IF_DEVICE.match(s)
+        if m:
+            cond.append(OrderedDict([("family", m.group(1))]))
+            continue
+        if re.match(r"^if\s", s) and any(rx.match(s) for rx in _KNOWN_LINES):
+            cond.append(None)
+            continue
+        if s == "fi":
+            if cond:
+                cond.pop()
+            continue
+        m = _REMOVE.match(s)
+        if m:
+            when = [c for c in cond if c] + [OrderedDict([("target_arch", m.group(2)),
+                                                          ("not", m.group(1) == "!=")])]
+            fixes.append(OrderedDict([("kind", "remove"), ("pattern", m.group(3)), ("when", when)]))
+            continue
+        m = _FOR_LINK.match(s)
+        if m:
+            loop = m.group(1)
+            continue
+        m = _LN.match(s)
+        if m:
+            if loop is None:
+                raise ImportError_("%s: ln outside its loop: %s" % (where, s))
+            fixes.append(OrderedDict([("kind", "link_to"), ("glob", loop), ("dir", m.group(1)),
+                                      ("link", "{stem}"), ("when", [c for c in cond if c])]))
+            continue
+        if s == "done" and loop is not None:
+            loop = None
+            continue
+        m = _MOVE.match(s)
+        if m:
+            fixes.append(OrderedDict([("kind", "move"), ("from", m.group(1)), ("to", m.group(2)),
+                                      ("when", [c for c in cond if c])]))
+            continue
+        m = _COPY.match(s)
+        if m:
+            fixes.append(OrderedDict([("kind", "copy"), ("from", m.group(1)), ("to", m.group(2)),
+                                      ("when", [c for c in cond if c])]))
+            continue
+        if any(rx.match(s) for rx in _KNOWN_LINES):
+            continue
+        raise ImportError_("%s: install line not understood, port it by hand: %s" % (where, s))
+    return fixes
+
+
+def condition_holds(c: dict, facts: dict) -> bool:
+    """One condition of a fix. facts: family, target_arch, kernel_config (dict),
+    firmware_packages (list)."""
+    if "family" in c:
+        return facts["family"] == c["family"]
+    if "target_arch" in c:
+        same = facts["target_arch"] == c["target_arch"]
+        return not same if c.get("not") else same
+    if "kernel_config" in c:
+        val = facts.get("kernel_config", {}).get(c["kernel_config"], "n")
+        if "is_not" in c:
+            return val != c["is_not"]
+        return val == c.get("is", "y")
+    if "firmware_package" in c:
+        return c["firmware_package"] in facts.get("firmware_packages", [])
+    raise ImportError_("fix condition not known: %r" % (c,))
+
+
+def seg_match(path: str, pattern: str) -> bool:
+    """The shell's match of PATH against PATTERN, one component at a time."""
+    ps, gs = path.split("/"), pattern.split("/")
+    if len(ps) != len(gs):
+        return False
+    for p, g in zip(ps, gs):
+        if p.startswith(".") and not g.startswith("."):
+            return False
+        if not fnmatch.fnmatchcase(p, g):
+            return False
+    return True
+
+
+def apply_fixes(files: "OrderedDict[str, Node]", fixes: list, facts: dict) -> list:
+    """Apply, in order, the fixes whose conditions hold to the installed files (path ->
+    Node). Returns the fixes applied."""
+    applied = []
+    for fx in fixes:
+        if not all(condition_holds(c, facts) for c in fx.get("when", [])):
+            continue
+        kind = fx["kind"]
+        if kind == "remove":
+            # rm -fr PATTERN: the matching files, and everything under a matching folder
+            for p in list(files):
+                parts = p.split("/")
+                if any(seg_match("/".join(parts[:i]), fx["pattern"]) for i in range(1, len(parts) + 1)):
+                    del files[p]
+        elif kind == "link_to":
+            for p in sorted(p for p in files if seg_match(p, fx["glob"])):
+                name = p.rsplit("/", 1)[-1]
+                stem = name.rsplit(".", 1)[0] if "." in name else name
+                src = files[p]
+                n = Node(stem, src.source, src.licence, link_to=fx["dir"] + "/" + name)
+                n.made_from = OrderedDict([("fix", "link_to")])
+                n.origin = ["fix link_to %s" % fx["glob"]] + src.origin
+                n.driver = src.driver
+                files[stem] = n
+        elif kind == "move":
+            pre = fx["from"].rstrip("/") + "/"
+            for p in [p for p in files if p.startswith(pre)]:
+                node = files.pop(p)
+                np_ = fx["to"].rstrip("/") + "/" + p[len(pre):]
+                node.path = np_
+                node.origin = node.origin + ["fix move %s/*" % fx["from"]]
+                files[np_] = node
+        elif kind == "copy":
+            if fx["from"] not in files:
+                raise ImportError_("fix copy: %s is not installed" % fx["from"])
+            src = files[fx["from"]]
+            np_ = fx["to"].rstrip("/") + "/" + fx["from"].rsplit("/", 1)[-1]
+            n = Node(np_, src.source, src.licence, link_to=src.link_to)
+            n.made_from = OrderedDict([("fix", "copy"), ("from", fx["from"])])
+            n.origin = ["fix copy %s" % fx["from"]] + src.origin
+            n.driver = src.driver
+            files[np_] = n
+        else:
+            raise ImportError_("fix kind not known: %s" % kind)
+        applied.append(fx)
+    return applied
+
+
+# --- extra-firmware --------------------------------------------------------------------------
+
+def extra_firmware_dirs(lines: list, where: str) -> "OrderedDict[str, str]":
+    """FAMILY -> the folder its case branch copies (cp -a <dir>/* into the firmware dir)."""
+    out: "OrderedDict[str, str]" = OrderedDict()
+    labels: list = []
+    for raw in lines:
+        s = raw.strip()
+        if not s or s.startswith("#"):
+            continue
+        m = re.match(r"^([A-Za-z0-9_|*]+)\)$", s)
+        if m:
+            labels = m.group(1).split("|")
+            continue
+        m = re.match(r'^cp -a "?([A-Za-z0-9_.-]+)"?/\* \$\{INSTALL\}/\$\(get_full_firmware_dir\)/?$', s)
+        if m:
+            for lab in labels:
+                out[lab] = m.group(1)
+            continue
+        if s == ";;":
+            labels = []
+            continue
+        if (s in ("makeinstall_target() {", "}", "esac")
+                or re.match(r'^case "?\$\{DEVICE\}"? in$', s)
+                or re.match(r"^mkdir -p \$\{INSTALL\}/\$\(get_full_firmware_dir\)$", s)):
+            continue
+        raise ImportError_("%s: install line not understood, port it by hand: %s" % (where, s))
+    return out
+
+
+# --- purposes ----------------------------------------------------------------------------------
+
+_TOP_PURPOSE = {
+    "rtw88": "wifi", "rtw89": "wifi", "rtlwifi": "wifi", "brcm": "wifi", "cypress": "wifi",
+    "ath6k": "wifi", "ath9k_htc": "wifi", "ath10k": "wifi", "ath11k": "wifi", "ath12k": "wifi",
+    "mediatek": "wifi", "iwlwifi": "wifi", "ti-connectivity": "wifi", "mrvl": "wifi",
+    "rtl_bt": "bluetooth", "qca": "bluetooth", "intel": "bluetooth",
+    "arm": "gpu", "amdgpu": "gpu", "i915": "gpu", "radeon": "gpu",
+    "meson": "video", "panels": "panel", "cirrus": "audio", "rtl_nic": "other",
+    LICENCE_DIR: "licence",
+}
+_ROOT_PURPOSE = [("ath3k-*", "bluetooth"), ("regulatory.db*", "regdb"), ("aw88*", "audio"),
+                 ("htc_*.fw", "wifi"), ("ar5523.bin", "wifi"), ("carl9170-*", "wifi"),
+                 ("rt2870.bin", "wifi"), ("rt73.bin", "wifi"), ("vntwusb.fw", "wifi"),
+                 ("mt76*.bin", "wifi"), ("rtl8*", "bluetooth")]
+
+
+def purpose(path: str) -> str:
+    """wifi, bluetooth, gpu, video, audio, dsp, modem, panel, regdb, licence or other: from
+    the path's top folder (or the name, at the root); overridable in the catalog."""
+    parts = path.split("/")
+    if len(parts) == 1:
+        for pat, what in _ROOT_PURPOSE:
+            if fnmatch.fnmatchcase(path, pat):
+                return what
+        return "other"
+    top = parts[0]
+    if top == "qcom":
+        name = parts[-1]
+        if re.search(r"(adsp|cdsp|slpi)", name):
+            return "dsp"
+        if "modem" in name or "wlanmdsp" in name:
+            return "modem"
+        if re.search(r"(zap|sqe|gmu|a\d{3}_)", name):
+            return "gpu"
+        if "vpu" in path or "venus" in path:
+            return "video"
+        if "tplg" in name:
+            return "audio"
+        return "other"
+    return _TOP_PURPOSE.get(top, "other")
+
+
+# --- entries -------------------------------------------------------------------------------------
+
+class Entry:
+    def __init__(self, path: str, load: str, source: dict, origin: list):
+        self.path = path
+        self.load = load            # "file" or "builtin"
+        self.source = source
+        self.origin = list(origin)
+        self.driver = None
+        self.licence = None
+        self.licence_note = None
+        self.licence_files: list = []
+        self.link_to = None
+        self.replaces = None
+        self.made_from = None
+        self.note = None
+        self.unexpanded = False
+        self.purpose = purpose(path)
+
+    def to_json(self) -> dict:
+        d = OrderedDict()
+        d["path"] = self.path
+        d["purpose"] = self.purpose
+        d["driver"] = self.driver or None
+        d["load"] = self.load
+        d["scope"] = "device"
+        d["source"] = self.source
+        d["licence"] = self.licence
+        if self.licence_note:
+            d["licence_note"] = self.licence_note
+        d["licence_files"] = self.licence_files
+        d["origin"] = self.origin
+        if self.link_to:
+            d["link_to"] = self.link_to
+        if self.replaces:
+            d["replaces"] = self.replaces
+        if self.made_from:
+            d["made_from"] = self.made_from
+        if self.note:
+            d["note"] = self.note
+        if self.unexpanded:
+            d["unexpanded"] = True
+        return d
+
+
+def _entry_from_node(node: Node, load: str, origin: list) -> Entry:
+    e = Entry(node.path, load, node.source, origin)
+    e.link_to = node.link_to if node.link_to and node.link_to != node.path else None
+    e.replaces = node.replaces
+    e.made_from = node.made_from
+    e.note = node.note
+    kind = node.source["kind"]
+    if kind == "linux-firmware":
+        e.licence = node.licence
+        e.licence_files = licence_files(node.licence)
+        if not node.licence:
+            e.licence_note = "linux-firmware's WHENCE gives no usable licence for it"
+    elif kind == "rocknix":
+        e.licence_note = ("ROCKNIX's kernel-firmware overlay; no licence stated (the package's "
+                          "PKG_LICENSE is \"other\")")
+    elif kind == "thimsy-release":
+        e.licence = node.licence
+        e.licence_files = licence_files(node.licence)
+        if not node.licence:
+            e.licence_note = "made from ROCKNIX's patch; no licence stated"
+    return e
+
+
+class Collected:
+    def __init__(self):
+        self.entries: list = []
+        self.lists: list = []
+        self.fixes: list = []
+        self.packages: list = []
+        self.report: list = []
+        self.lf_tag = None
+        self.expanded = False
+
+
+def _source(kind: str, **kw) -> "OrderedDict":
+    d = OrderedDict([("kind", kind)])
+    for k in ("tag", "package", "repo", "commit", "path"):
+        if k in kw:
+            d[k] = kw[k]
+    return d
+
+
+def collect(tree, family: str, arch: str, builtin: list, cfg80211, option_firmware: list,
+            whence, extra_firmware_dir=None, kernel_config=None) -> Collected:
+    """Every firmware entry of a family, in a stable order (built-in first, then files by
+    path). builtin: [(package, source, dest, origin)]; option_firmware: [(package, origin)];
+    whence: a Whence or None; extra_firmware_dir: a Path of ROCKNIX/extra-firmware or None."""
+    out = Collected()
+    facts = {"family": family, "target_arch": arch, "kernel_config": kernel_config or {},
+             "firmware_packages": [p for p, _o in option_firmware]}
+    kf = find_package(tree, KF_NAME)
+    ctree = None
+    installed: "OrderedDict[str, Node]" = OrderedDict()
+    pattern_entries: list = []
+    if kf is None:
+        out.report.append("firmware: no kernel-firmware package in the tree: no firmware lists read")
+    else:
+        mk_rel = tree.rel(kf / "package.mk")
+        mk_text = tree.read_text(kf / "package.mk")
+        out.lf_tag = package_var(mk_text, "PKG_VERSION")
+        if whence is not None:
+            overlay = []
+            od = kf / "extra-firmware"
+            if od.is_dir():
+                for p in sorted(od.rglob("*"), key=lambda q: q.as_posix()):
+                    if p.is_file():
+                        overlay.append((p.relative_to(od).as_posix(), tree.rel(p)))
+            patched = []
+            pd = kf / "patches"
+            if pd.is_dir():
+                for p in sorted(pd.glob("*.patch")):
+                    for path, made in patch_files(tree.read_text(p), tree.rel(p)):
+                        patched.append((path, tree.rel(p), made))
+            ctree = build_tree(whence, out.lf_tag or "", overlay, patched)
+            out.expanded = True
+        for path, exists in dat_lists(tree, family, arch, kf):
+            rel = tree.rel(path)
+            out.lists.append(OrderedDict([("path", rel), ("read", exists)]))
+            if not exists:
+                continue
+            for driver, pat in parse_dat(tree.read_text(path)):
+                origin = "%s: %s" % (rel, pat)
+                if ctree is None:
+                    e = Entry(pat, "file", _source("linux-firmware", tag=out.lf_tag, path=pat), [origin])
+                    e.driver = driver or None
+                    e.unexpanded = bool(_GLOB.search(pat))
+                    e.licence_note = "not known: WHENCE was not given to the import"
+                    pattern_entries.append(e)
+                    continue
+                matches = ctree.glob(pat)
+                if not matches:
+                    raise ImportError_("%s: Firmware pattern does not exist: %s" % (rel, pat))
+                for m in matches:
+                    for f in ctree.walk(m):
+                        node = installed.get(f)
+                        if node is None:
+                            node = installed[f] = ctree.nodes[f].installed()
+                        if origin not in node.origin:
+                            node.origin.append(origin)
+                        if driver and not node.driver:
+                            node.driver = driver
+        # ROCKNIX's fixes, as data
+        lm = LinuxMk(mk_text, mk_rel, require_case=False)
+        blk = lm.function_block("makeinstall_target")
+        if blk is None:
+            raise ImportError_("%s: no makeinstall_target" % mk_rel)
+        fixes = read_fixes(blk.lines, blk.name)
+        cleanup = find_file_path(tree, family, "scripts/cleanup.sh", KF_NAME, kf)
+        if cleanup is not None:
+            raise GuardStop("%s: ROCKNIX runs this script on the firmware; a script cannot be "
+                            "modelled: port it to fixes by hand" % tree.rel(cleanup))
+        if ctree is not None:
+            out.fixes = apply_fixes(installed, fixes, facts)
+        else:
+            out.fixes = [f for f in fixes if all(condition_holds(c, facts) for c in f.get("when", []))]
+            if out.fixes:
+                out.report.append("firmware: %d fix(es) recorded, not applied (WHENCE not given)"
+                                  % len(out.fixes))
+    files: list = []
+    for node in installed.values():
+        e = _entry_from_node(node, "file", node.origin)
+        e.driver = node.driver
+        files.append(e)
+    files += pattern_entries
+    # the licence texts the files name, each under LICENCES/
+    for name in sorted(set(n for e in files for n in e.licence_files)):
+        e = Entry("%s/%s" % (LICENCE_DIR, name), "file", _source("linux-firmware", tag=out.lf_tag, path=name),
+                  ["licence text named by WHENCE"])
+        e.purpose = "licence"
+        e.licence_note = "the licence text itself"
+        files.append(e)
+    # extra-firmware and the other FIRMWARE= packages
+    for pkg, origin in option_firmware:
+        pdir = find_package(tree, pkg)
+        if pdir is None:
+            raise ImportError_("FIRMWARE names %s, which is not a package in the tree" % pkg)
+        prel = tree.rel(pdir / "package.mk")
+        ptext = tree.read_text(pdir / "package.mk")
+        ver = package_var(ptext, "PKG_VERSION") or ""
+        lic = package_var(ptext, "PKG_LICENSE")
+        site = package_var(ptext, "PKG_SITE")
+        rec = OrderedDict([("name", pkg), ("version", ver), ("licence", lic), ("site", site),
+                           ("origin", origin)])
+        if pkg == EF_NAME:
+            blk = LinuxMk(ptext, prel, require_case=False).function_block("makeinstall_target")
+            if blk is None:
+                raise ImportError_("%s: no makeinstall_target" % prel)
+            sub = extra_firmware_dirs(blk.lines, blk.name).get(family)
+            if sub is None:
+                rec["files"] = 0
+                rec["note"] = "its install copies nothing for %s" % family
+                out.packages.append(rec)
+                continue
+            listed = []
+            if extra_firmware_dir is not None:
+                base = extra_firmware_dir / sub
+                if base.is_dir():
+                    for p in sorted(base.rglob("*"), key=lambda q: q.as_posix()):
+                        if p.is_file() or p.is_symlink():
+                            listed.append(p.relative_to(base).as_posix())
+            how = "%s: cp -a %s/*" % (blk.name, sub)
+            for path in listed:
+                e = Entry(path, "file", _source("rocknix-extra-firmware", commit=ver,
+                                                path="%s/%s" % (sub, path)), [how])
+                e.licence = lic
+                e.licence_note = "ROCKNIX extra-firmware, no licence file"
+                files.append(e)
+            if listed:
+                rec["files"] = len(listed)
+            else:
+                e = Entry("*", "file", _source("rocknix-extra-firmware", commit=ver, path="%s/*" % sub), [how])
+                e.unexpanded = True
+                e.licence = lic
+                e.licence_note = "ROCKNIX extra-firmware, no licence file"
+                e.note = "files not listed: pass --extra-firmware DIR (a checkout at the commit)"
+                files.append(e)
+                rec["files"] = "unexpanded"
+        else:
+            e = Entry("*", "file", _source("upstream", package=pkg, repo=site, commit=ver, path="*"), [origin])
+            e.unexpanded = True
+            e.licence = lic
+            e.licence_note = "the package's PKG_LICENSE"
+            e.note = ("files not listed: the package's install is not modelled; list them by hand "
+                      "after reading %s" % prel)
+            files.append(e)
+            rec["files"] = "unexpanded"
+        out.packages.append(rec)
+    # built into the kernel
+    built = []
+    for pkg, src, dest, origin in builtin:
+        if pkg == KF_NAME:
+            node = ctree.nodes.get(src) if ctree is not None else None
+            if node is not None:
+                e = _entry_from_node(node, "builtin", [origin])
+                e.path = dest
+                e.purpose = purpose(dest)
+            else:
+                e = Entry(dest, "builtin", _source("linux-firmware", tag=out.lf_tag, path=src), [origin])
+                e.licence_note = ("not known: WHENCE was not given to the import" if ctree is None
+                                  else "not in WHENCE or ROCKNIX's overlay")
+        else:
+            e = Entry(dest, "builtin", _source("upstream", package=pkg, repo=None, commit=None, path=src),
+                      [origin])
+            e.licence_note = "package %s: licence not read by the import" % pkg
+        built.append(e)
+    if cfg80211:
+        for f in ("regulatory.db", "regulatory.db.p7s"):
+            e = Entry(f, "builtin", _source("upstream", package="wireless-regdb", repo=None, commit=None,
+                                            path=f), [cfg80211])
+            e.licence = "ISC"
+            e.licence_note = "wireless-regdb's LICENSE (ISC), the whole package"
+            built.append(e)
+    seen: "OrderedDict[tuple, Entry]" = OrderedDict()
+    for e in built + files:
+        key = (e.path, e.load, e.source.get("kind"), e.source.get("package"))
+        if key in seen:
+            for o in e.origin:
+                if o not in seen[key].origin:
+                    seen[key].origin.append(o)
+            continue
+        seen[key] = e
+    out.entries = sorted(seen.values(), key=lambda e: (e.load != "builtin", e.path,
+                                                       e.source.get("kind", "")))
+    for e in out.entries:
+        if e.unexpanded:
+            out.report.append("firmware: unexpanded %s %s" % (e.source["kind"], e.source.get("path")))
+    return out
+
+
+def extra_firmware_value(entries: list) -> str:
+    """CONFIG_EXTRA_FIRMWARE as ROCKNIX builds it: the family's built-in files sorted, then
+    the regulatory database appended. Every built-in file, whatever its licence."""
+    ship = [e for e in entries if e.load == "builtin"]
+    main = sorted(e.path for e in ship if e.source.get("package") != "wireless-regdb")
+    regdb = [e.path for e in ship if e.source.get("package") == "wireless-regdb"]
+    return " ".join(main + sorted(regdb))
 
 
 _CP = re.compile(
@@ -110,7 +915,7 @@ def parse_builtin_block(lines: list, block_name: str) -> list:
         pkg, src, dest = m.group(1), m.group(2), (m.group(3) or "/").lstrip("/")
         if "*" in src:
             raise ImportError_("%s: glob copy not supported: %s" % (block_name, s))
-        if pkg == "kernel-firmware":
+        if pkg == KF_NAME:
             if not src.startswith(".copied-firmware/"):
                 raise ImportError_("%s: unexpected kernel-firmware path: %s" % (block_name, s))
             src = src[len(".copied-firmware/"):]
@@ -120,96 +925,40 @@ def parse_builtin_block(lines: list, block_name: str) -> list:
     return out
 
 
-class Entry:
-    def __init__(self, path, source, package, builtin, origin):
-        self.path = path            # path under /lib/firmware (or the kernel's firmware dir)
-        self.source = source        # path inside the package
-        self.package = package
-        self.builtin = builtin
-        self.origin = origin        # ROCKNIX path (and block) that names it
-        self.licence = None
-        self.decision = None
-        self.reason = None
-        self.driver = ""
-
-    def to_json(self) -> dict:
-        d = OrderedDict()
-        d["path"] = self.path
-        d["package"] = self.package
-        if self.source != self.path:
-            d["source"] = self.source
-        d["builtin"] = self.builtin
-        if self.driver:
-            d["driver"] = self.driver
-        d["origin"] = self.origin
-        d["licence"] = self.licence
-        d["decision"] = self.decision
-        d["reason"] = self.reason
-        if self.decision == "exclude":
-            d["fetch_candidate"] = True
-        return d
+def guard_blocks(tree) -> list:
+    """The package blocks whose behaviour this module reproduces, for guards.py:
+    kernel-firmware's post_patch and makeinstall_target, extra-firmware's
+    makeinstall_target. A missing one is recorded as absent."""
+    from .linuxmk import Block
+    out = []
+    for name, funcs in ((KF_NAME, ("post_patch", "makeinstall_target")),
+                        (EF_NAME, ("makeinstall_target",))):
+        pdir = find_package(tree, name)
+        for fn in funcs:
+            blk = None
+            rel = "packages/%s/package.mk" % name
+            if pdir is not None:
+                rel = tree.rel(pdir / "package.mk")
+                blk = LinuxMk(tree.read_text(pdir / "package.mk"), rel,
+                              require_case=False).function_block(fn)
+            if blk is None:
+                blk = Block("%s:%s()" % (rel, fn), rel, None, 0, "function")
+            out.append(blk)
+    return out
 
 
-def _licence_for(path: str, whence: "dict[str, str] | None"):
-    if whence is None:
-        return None
-    if any(c in path for c in "*?["):
-        hits = sorted(f for f in whence if fnmatch.fnmatchcase(f, path))
-        lic = sorted(set(whence[f] for f in hits))
-        return lic[0] if len(lic) == 1 and hits and lic[0] else None
-    return whence.get(path) or None
-
-
-def apply_policy(entries: list, whence: "dict[str, str] | None") -> None:
-    for e in entries:
-        kind = PACKAGES.get(e.package, None) if e.package in PACKAGES else "unknown-package"
-        if kind == "linux-firmware":
-            lic = _licence_for(e.source, whence)
-            if lic:
-                e.licence, e.decision = lic, "ship"
-                e.reason = "linux-firmware WHENCE names a licence"
-            else:
-                e.decision = "exclude"
-                e.reason = ("no WHENCE given: licence unknown" if whence is None
-                            else "linux-firmware WHENCE has no licence for it")
-        elif kind is None:
-            e.decision = "exclude"
-            e.reason = "package %s is proprietary, with no licence file" % e.package
-        elif kind == "unknown-package":
-            e.decision = "exclude"
-            e.reason = "package %s: licence not known to the importer" % e.package
-        else:
-            e.licence, e.decision = kind, "ship"
-            e.reason = "package %s has a known licence" % e.package
-
-
-def collect(dat_text, dat_path, builtin, cfg80211, option_firmware, whence) -> list:
-    """All firmware entries for a family, policy applied, in a stable order."""
-    entries = []
-    if dat_text is not None:
-        for driver, path in parse_dat(dat_text):
-            e = Entry(path, path, "kernel-firmware", False, dat_path)
-            e.driver = driver
-            entries.append(e)
-    for pkg, src, dest, origin in builtin:
-        entries.append(Entry(dest, src, pkg, True, origin))
-    if cfg80211:
-        for f in ("regulatory.db", "regulatory.db.p7s"):
-            entries.append(Entry(f, f, "wireless-regdb", True, cfg80211))
-    for pkg, origin in option_firmware:
-        entries.append(Entry("*", "*", pkg, False, origin))
-    apply_policy(entries, whence)
-    # de-duplicate (a file both installed and built in keeps both roles)
-    seen: "OrderedDict[tuple, Entry]" = OrderedDict()
-    for e in entries:
-        seen.setdefault((e.path, e.package, e.builtin), e)
-    return sorted(seen.values(), key=lambda e: (not e.builtin, e.package, e.path))
-
-
-def extra_firmware_value(entries: list) -> str:
-    """CONFIG_EXTRA_FIRMWARE as ROCKNIX builds it (the family's files sorted, then the
-    regulatory database appended), shipped files only."""
-    ship = [e for e in entries if e.builtin and e.decision == "ship"]
-    main = sorted(e.path for e in ship if e.package != "wireless-regdb")
-    regdb = [e.path for e in ship if e.package == "wireless-regdb"]
-    return " ".join(main + sorted(regdb))
+def document(family: str, tag: str, commit: str, arch: str, whence_given: bool, col: Collected) -> dict:
+    d = OrderedDict()
+    d["format"] = FORMAT
+    d["family"] = family
+    d["rocknix_tag"] = tag
+    d["rocknix_commit"] = commit
+    d["target_arch"] = arch
+    d["licences"] = "recorded, never used to leave a file out (owner, 2026-11-29)"
+    d["linux_firmware"] = OrderedDict([("tag", col.lf_tag), ("whence", "given" if whence_given else "not given"),
+                                       ("expanded", col.expanded)])
+    d["lists"] = col.lists
+    d["fixes"] = col.fixes
+    d["packages"] = col.packages
+    d["entries"] = [e.to_json() for e in col.entries]
+    return d

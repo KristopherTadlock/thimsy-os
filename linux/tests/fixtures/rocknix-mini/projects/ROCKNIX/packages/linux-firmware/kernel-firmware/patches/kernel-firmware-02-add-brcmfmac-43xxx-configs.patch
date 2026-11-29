@@ -1,0 +1,12 @@
+Thimsy fixture: written after ROCKNIX's kernel-firmware-02-add-brcmfmac-43xxx-configs.patch
+(tag 20261101): one new text file under brcm/, cut to three lines.
+
+diff --git a/brcm/brcmfmac43430-sdio.txt b/brcm/brcmfmac43430-sdio.txt
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/brcm/brcmfmac43430-sdio.txt
+@@ -0,0 +1,3 @@
++# fixture NVRAM
++boardtype=0x0726
++boardrev=0x1202

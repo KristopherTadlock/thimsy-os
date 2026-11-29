@@ -62,6 +62,24 @@
       "kind": "if",
       "line": 25,
       "hash": "sha256:3db8833592ff7e17562b8579852cf3e56b19e6f957729bc7b4c84a6976612204"
+    },
+    "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/package.mk:post_patch()": {
+      "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/package.mk",
+      "kind": "function",
+      "line": 18,
+      "hash": "sha256:ff20d2bf7f270e8c37cffe2fe29c1c8c1fc45e9b787797128e29221b6667abeb"
+    },
+    "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/package.mk:makeinstall_target()": {
+      "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/package.mk",
+      "kind": "function",
+      "line": 29,
+      "hash": "sha256:485006cda23d500baa8c9711071cd862e18c5de9e48a4869817e68e7171a607f"
+    },
+    "projects/ROCKNIX/packages/linux-firmware/extra-firmware/package.mk:makeinstall_target()": {
+      "path": "projects/ROCKNIX/packages/linux-firmware/extra-firmware/package.mk",
+      "kind": "function",
+      "line": 13,
+      "hash": "sha256:8d2ba0fa1db6d670f032e1b880c085ffed8f69225b0b5cdb97bc5b40458955c7"
     }
   }
 }

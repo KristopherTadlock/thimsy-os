@@ -41,3 +41,14 @@ projects/ROCKNIX/packages/hardware/quirks/devices/Anbernic RG ARC-S/001-device_c
 projects/ROCKNIX/packages/hardware/quirks/devices/Anbernic RG ARC-S/020-gpios           copy (a symbolic link as a Windows checkout stores it: its target as text)
 projects/ROCKNIX/packages/hardware/quirks/devices/Anbernic RG40XX H/010-analog_sticks_led_control  copy
 linux-firmware/WHENCE                                                  written (linux-firmware's WHENCE format; not part of ROCKNIX)
+
+These imitate ROCKNIX at tag 20261101 (read on GitHub on 2026-11-29), the shapes the firmware
+reader (docs/linux/DEVICE-CATALOG.md 5.1) was built against:
+
+projects/ROCKNIX/packages/linux-firmware/kernel-firmware/package.mk    written (the tag's lines' shapes: post_patch, makeinstall_target's lists, copy loop and fixes)
+projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat     cut (5 of its 17 patterns, with its comment lines)
+projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/x86_64.dat  written (a blank line; no aarch64.dat, as at the tag)
+projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/       written (the overlay's paths: 10 panels, 2 rtl_bt files; made-up bytes)
+projects/ROCKNIX/packages/linux-firmware/kernel-firmware/patches/kernel-firmware-02-add-brcmfmac-43xxx-configs.patch  written (one new file, three lines)
+projects/ROCKNIX/packages/linux-firmware/extra-firmware/package.mk     written (two of its seven case branches)
+../extra-firmware/RK3566/aw88166_acf.bin                               written (stands for ROCKNIX/extra-firmware at 925dfb5; made-up bytes)
