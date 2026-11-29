@@ -470,6 +470,11 @@ class Refresh(util.TestCase):
                       '  *) echo "REFRESH_MODES must be 0 or 1" >&2; exit 1 ;;\n', text)
         self.assertLess(text.index("export THIMSY_DP_ALL_MODES=0"), text.index('REFRESH_MODES="${REFRESH_MODES:-}"'))
         self.assertLess(text.index('REFRESH_MODES="${REFRESH_MODES:-}"'), text.index("\nsudo -v\n"))
+        # The test module's build has a name and version of its own (never the release's .pac).
+        named = text.index('  VARIANT+="_REFRESH"\n  export THIMSY_BUILD_VERSION="Thimsy_OS_v$VERSION$VARIANT"\n')
+        self.assertLess(text.index('  *) echo "REFRESH_MODES must be 0 or 1"'), named)
+        self.assertLess(named, text.index('pac="$OUT/RG_Cube_Thimsy_OS_v$VERSION$VARIANT.pac"'))
+        self.assertIn('r = sys.argv[2]; sys.exit(0 if r == "1" or (r == "" and sprd_drm.REFRESH) else 1)', text)
         b144 = util.slurp(util.SCRIPTS + "/build_144.sh", text=True)
         self.assertRegex(b144, r"\n  for v in [A-Z_ ]*\bREFRESH_MODES\b[A-Z_ ]*; do\n")
         ko, sha = fake_module()

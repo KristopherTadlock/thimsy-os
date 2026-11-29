@@ -39,6 +39,10 @@ FILEJOB_STUBS = os.path.join(util.TESTS, "fixtures", "nano_filejob", "stubs")
 ENGINE_HEADERS = ("NanoAppFiles.h", "NanoBiosUtil.h", "NanoBiosCatalog.h", "NanoFileJob.h", "test/unit/nano_test_fs.h",
                   "test/unit/nano_test_util.h")
 ENGINE_HELPERS = ("NanoAppFiles.cpp", "NanoBiosUtil.cpp", "NanoBiosCatalog.cpp")
+# Linked into those programs: a sync() that flushes nothing. A global sync() on a build host (a WSL
+# VM's 9P and FUSE mounts) can wait for good on a drive that never answers, and a test stuck in it
+# can't be killed (the copy engine's own flush goes through Hooks::syncAll, which its test sets).
+NO_SYNC = os.path.join(util.TESTS, "fixtures", "nano_filejob", "nosync.cpp")
 MULTI = {
     "filejob": (ENGINE_HELPERS + ("NanoFileJob.cpp",), "test/e2e/NanoFileJob_e2e_test.cpp"),
     "appfiles": (ENGINE_HELPERS, "test/unit/NanoAppFiles_test.cpp"),
@@ -65,6 +69,20 @@ def nano_sources(rels, patch_text):
     return [arrangement.shipped_text(patch_text, f"{NANO}/{rel}") for rel in rels]
 
 
+def sources_or_skip(case, rels, patch_text):
+    """nano_sources, for a test that builds them. A file the patch does not create, with no AOSP tree
+    that has it (a GammaOS file the patch only changes, such as NanoJson.cpp, in a checkout without
+    the tree: the PAC build's test gate in Docker), skips the test; a tree whose copy is not what the
+    patch leaves there (synced to another patch, or edited) fails it."""
+    texts = nano_sources(rels, patch_text)
+    for rel, text in zip(rels, texts):
+        if text is None:
+            if not os.path.isfile(os.path.join(util.AOSP, NANO, rel)):
+                case.skipTest(f"the patch only changes {rel}, and there is no AOSP tree with it at {util.AOSP}")
+            case.fail(f"the AOSP tree's {rel} is not what the patch leaves there (a tree synced to another patch?)")
+    return texts
+
+
 class HostTests(util.TestCase):
     def build_and_run(self, name):
         gxx = shutil.which("g++")
@@ -75,8 +93,7 @@ class HostTests(util.TestCase):
         try:
             files = []
             rels = [rel for rel in PROGRAMS[name] if rel]
-            for rel, text in zip(rels, nano_sources(rels, patch)):
-                self.assertIsNotNone(text, f"neither the AOSP tree nor the patch has {rel}")
+            for rel, text in zip(rels, sources_or_skip(self, rels, patch)):
                 dest = os.path.join(work, rel)
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
                 with open(dest, "w", encoding="utf-8") as f:
@@ -116,8 +133,7 @@ class HostTests(util.TestCase):
         rels = list(headers) + list(helpers) + [test]
         work = tempfile.mkdtemp(prefix="thimsy-nano-")
         try:
-            for rel, text in zip(rels, nano_sources(rels, util.slurp(PATCH, text=True))):
-                self.assertIsNotNone(text, f"neither the AOSP tree nor the patch has {rel}")
+            for rel, text in zip(rels, sources_or_skip(self, rels, util.slurp(PATCH, text=True))):
                 dest = os.path.join(work, rel)
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
                 with open(dest, "w", encoding="utf-8") as f:
@@ -131,7 +147,7 @@ class HostTests(util.TestCase):
                 objs.append(obj)
             exe = os.path.join(work, name)
             self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror", "-I", GTEST, "-I", FILEJOB_STUBS, "-I", work,
-                                    "-I", os.path.join(work, "test", "unit"), os.path.join(work, test)] + objs
+                                    "-I", os.path.join(work, "test", "unit"), os.path.join(work, test), NO_SYNC] + objs
                                    + libs + ["-pthread", "-o", exe], timeout=300))
             proc = self.assertOk(util.run([exe], timeout=300))
             self.assertRegex(proc.stdout, r"\n\d+ tests, 0 failed\n$")
@@ -182,7 +198,8 @@ class HostTests(util.TestCase):
         setup and the home use the card's folder as it is when their move does not go through; a
         cancel is never tried again. A device set up before build 43 takes its card's folder as it is.
         The owner's card of test 42 (damaged index, empty names, the Roms systems): build 43 takes it
-        by itself, nothing moved, and nothing on it is written over."""
+        by itself, nothing moved, and nothing on it is written over. A safety copy (WatermelonDS's
+        layouts.json.bak) never goes over an earlier one that holds something else."""
         proc = self.build_and_run_plain("sdadopt")
         for name in ("SdAdopt.SetAsideNameIsBesideTheFile", "SdAdopt.SetAsideKeepsTheBytesAndNeverWritesOverAFile",
                      "SdAdopt.SetAsideLeavesWhatIsNotAFile", "SdAdopt.SetAsideIfSameLeavesAFileWrittenSince",
@@ -190,7 +207,8 @@ class HostTests(util.TestCase):
                      "SdAdopt.SetupUsesTheCardsFolderWhenItsMoveFails", "SdAdopt.TheChoiceWaitsForItsCard",
                      "SdAdopt.ADeviceSetUpBeforeTakesOnlyACardOfNanosStore",
                      "SdAdopt.AHomeMoveThatDoesNotGoThroughUsesTheCardsFolder", "SdAdopt.OwnersCardOfTest42",
-                     "SdAdopt.AMoveThatFailsIsTriedAgainWhenTheCardComesBack"):
+                     "SdAdopt.AMoveThatFailsIsTriedAgainWhenTheCardComesBack",
+                     "SdAdopt.KeepNameNeverWritesOverAnEarlierCopy"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_prompt(self):

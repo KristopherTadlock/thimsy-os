@@ -107,7 +107,9 @@ class Sync(util.TestCase):
         WatermelonDS, and nothing goes in when the .bak can't be written. A card copy that is not a
         JSON list is checked before anything goes into the app, and becomes the .bak before
         WatermelonDS's copy goes over it on the card. Merged entries the card's copy missed keep
-        the app's copy counted as changed, so they go to the card next time."""
+        the app's copy counted as changed, so they go to the card next time. Each copy goes through
+        sdKeepCopy, whose name (sdadopt::keepName, NanoSdAdopt's unit test) never writes over an
+        earlier .bak that holds something else."""
         text, = units.nano_sources(["NanoSdMove.cpp"], util.slurp(units.PATCH, text=True))
         if text is None:
             self.skipTest("neither the AOSP tree nor the patch has NanoSdMove.cpp")
@@ -115,12 +117,17 @@ class Sync(util.TestCase):
         to_app = body[body.index("case emusync::Act::ToApp: {"):body.index("case emusync::Act::ToCard:")]
         to_card = body[body.index("case emusync::Act::ToCard:"):body.index("case emusync::Act::DeleteApp:")]
         self.assertLess(body.index("emusync::cardListBroken(it, cardText, ta)"), body.index("const bool intoApp ="))
-        bak = to_app.index('if (!sdWriteFileSync(f.c + ".bak", appText)) { ok = false; break; }')
+        bak = to_app.index('if (!sdKeepCopy(f.c, appText)) { ok = false; break; }')
         self.assertLess(to_app.index("if (replaced) {"), bak)
         self.assertLess(bak, to_app.index("nanobios::appFileWrite(f.a, t, run)"))
-        bak = to_card.index('if (cardBroken && !sdWriteFileSync(f.c + ".bak", cardText)) { ok = false; break; }')
+        bak = to_card.index('if (cardBroken && !sdKeepCopy(f.c, cardText)) { ok = false; break; }')
         self.assertLess(bak, to_card.index("nanobios::appFileRead(f.a, &cardText)"))
         self.assertIn("(merged && !cardWritten) ? f.sa : sdSyncStamp(f.a);", body)
+        keep = text[text.index("static bool sdKeepCopy("):]
+        keep = keep[:keep.index("\n}\n")]
+        self.assertIn("sdadopt::keepName(path, text, time(nullptr))", keep)
+        self.assertIn("if (name.empty() || !sdWriteFileSync(name, text)) return false;", keep)
+        self.assertNotIn('f.c + ".bak"', body)   # never a fixed name on the card
 
 
 class Engine(util.TestCase):

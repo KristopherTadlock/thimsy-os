@@ -14,6 +14,7 @@
 
 #include <cutils/properties.h>
 
+#include "NanoDeviceKeys.h"
 #include "NanoHotkeys.h"
 #include "NanoRaConfig.h"
 
@@ -52,6 +53,7 @@ std::string marker() {
 // the path of a card copy (in card, not there yet, nor what the launches pass).
 void setUp(std::string* def, std::string* card) {
     testProperties().clear();
+    devkeys::testMap().stickClicks = true;
     const char* work = getenv("THIMSY_WORK");
     std::string tmpl = std::string(work && *work ? work : "/tmp") + "/ra-XXXXXX";
     const char* d = mkdtemp(&tmpl[0]);
@@ -168,5 +170,20 @@ TEST(RaMenuCombo, NotWhileRetroArchRuns) {
     EXPECT_EQ(slurp(def), config("2"));
     EXPECT_EQ(marker(), "");
     nanohotkeys::provision("");
+    EXPECT_EQ(slurp(def), config("7"));
+}
+
+// A device without stick clicks ("stick_clicks": false): a stored L3 + R3 is Start + Select there, as
+// devkeys::hotkeyCombo() and PhoneWindowManager resolve it, so RetroArch's menu stays on L3 + R3.
+TEST(RaMenuCombo, NoStickClicksKeepsItWhereRetroArchShipsIt) {
+    std::string def, card;
+    setUp(&def, &card);
+    devkeys::testMap().stickClicks = false;
+    testProperties()[kCombo] = kL3R3;
+    nanohotkeys::raComboSync();
+    EXPECT_EQ(slurp(def), config("2"));
+    EXPECT_EQ(marker(), "");
+    devkeys::testMap().stickClicks = true;
+    nanohotkeys::raComboSync();
     EXPECT_EQ(slurp(def), config("7"));
 }

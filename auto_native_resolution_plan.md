@@ -63,9 +63,11 @@ the Cube yet (see "Build 43" at the end). It changes the test 42 rule "Auto is 1
     and its description says the new rule. Auto's row already named what Auto picks.
   - SELinux: `allow system_server sysfs:file r_file_perms;` in `private/system_server.te`. It goes against AOSP's
     `sysfs:file` neverallow for core domains; the build ignores neverallows (OWNER_DECISIONS_43.md, autores-7).
-  - A guard (review): an Auto mode the native step picked gets the applying marker a stored mode gets. A marker left at the
-    next connect (the Cube crashed or the framework restarted within 20 s) makes that monitor's Auto skip the native step
-    from then on (`nonative` in `/data/system/gammaos_monitor_modes.txt`; `list` prints `nativeauto off`). autores-8.
+  - A guard (review): an Auto mode the native step picked gets the applying marker a stored mode gets. The markers left
+    are settled when system_server starts (review round 1): after a clean end (init's `on shutdown` wrote
+    `/data/system/gammaos_clean_shutdown`: a reboot or power off from Android, Nano or adb) they only go; after any other
+    end (the Cube crashed or hung, or the framework restarted, within 20 s) that monitor's Auto skips the native step from
+    then on (`nonative` in `/data/system/gammaos_monitor_modes.txt`; `list` prints `nativeauto off`). autores-8.
   - A change of the native size alone (the EDID read worked only at a later hotplug change) now schedules a traversal, so
     the monitor goes to the new Auto mode at once.
   - Tests: `GammaosScreenArrangementCheck` (every example above, the fallbacks, Dual Screen, saved choice and trial, the crop,
@@ -77,7 +79,8 @@ the Cube yet (see "Build 43" at the end). It changes the test 42 rule "Auto is 1
   The "(native)" fit is checked for the PS3 side panel at 640x480, 720x720 and 1280x720; at 480x640 it is drawn smaller, as
   every Auto row there already is. The Minima and DSi choosers were not measured (Minima's panel is wider).
   A monitor that shows no picture at its native mode, without a crash, is not guarded: Forget Monitor Resolutions brings
-  back the same Auto (autores-8). A native size first read at a later hotplug change gets no applying marker.
+  back the same Auto (autores-8), whose native pick Forget now marks as applying. A native size first read at a later
+  hotplug change is marked too (round 1: `gammaosHeldChangedLocked`).
 - **On-device test steps (RG Cube):** keep the hazards in mind: plug the monitor in after boot, unplug it at the monitor end
   first.
   1. With a monitor in: `adb shell ls -Z /sys/class/drm/card0-DP-1/edid` and `adb shell xxd /sys/class/drm/card0-DP-1/edid | head`
@@ -98,5 +101,7 @@ the Cube yet (see "Build 43" at the end). It changes the test 42 rule "Auto is 1
      for 20 s after a connect, then not; logcat shows `runs at Auto's native pick` and `got through its mode`. Unplug and plug
      in within 20 s: nothing changes, `nativeauto on`.
   10. Boot docked with the H27S17 (only after the boot-with-monitor crash loop is known fixed): it comes up at 2560 x 1440
-     and the marker clears. If the Cube restarts within 20 s, the next connect shows `nativeauto off` and `held 1920x1080@60
-     auto`; choosing "2560 x 1440 (native)" by hand and Keep still works.
+     and the marker clears. A normal restart (Nano's Restart, `adb reboot`) within 20 s keeps `nativeauto on`; logcat at
+     the next start says "the last boot ended cleanly". If the Cube crashes within 20 s, the next start shows
+     `nativeauto off` and `held 1920x1080@60 auto`; choosing "2560 x 1440 (native)" by hand and Keep still works. Never
+     test this with `adb shell stop`/`start`: that has hung the Cube.

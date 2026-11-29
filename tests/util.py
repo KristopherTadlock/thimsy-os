@@ -89,14 +89,36 @@ def load_script(name):
     return module
 
 
+# How long run() waits for a program it killed at its timeout to go.
+KILL_WAIT = 30
+
+
 def run(cmd, env=None, cwd=None, input=None, timeout=120, path_prepend=()):
-    """Runs CMD; returns the CompletedProcess with text stdout and stderr."""
+    """Runs CMD; returns the CompletedProcess with text stdout and stderr. Past TIMEOUT it is killed
+    and subprocess.TimeoutExpired raised, as subprocess.run does; but the wait for it to go is
+    bounded (KILL_WAIT), so a program the kill can't end (stuck in the kernel, D state, as in a
+    global sync() on a drive that never answers) fails its test instead of blocking the run."""
     full_env = dict(os.environ)
     full_env.update(env or {})
     if path_prepend:
         full_env["PATH"] = os.pathsep.join(list(path_prepend) + [full_env.get("PATH", "")])
-    return subprocess.run(cmd, env=full_env, cwd=cwd, input=input, timeout=timeout,
-                          capture_output=True, text=True, errors="replace")
+    proc = subprocess.Popen(cmd, env=full_env, cwd=cwd, stdin=subprocess.PIPE if input is not None else None,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+    try:
+        out, err = proc.communicate(input, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        try:
+            out, err = proc.communicate(timeout=KILL_WAIT)
+        except subprocess.TimeoutExpired:
+            raise subprocess.TimeoutExpired(cmd, timeout, output=(
+                f"still running {KILL_WAIT} s after it was killed (pid {proc.pid}): possibly in D state "
+                f"(stuck in the kernel); look before running more tests")) from None
+        raise subprocess.TimeoutExpired(cmd, timeout, output=out, stderr=err) from None
+    except BaseException:   # interrupted: the program goes too, as with subprocess.run
+        proc.kill()
+        raise
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 
 def run_script(name, *args, **kw):

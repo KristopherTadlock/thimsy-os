@@ -1,6 +1,6 @@
 # ScummVM Auto-Add Plan
 
-Status: plan only (2026-11-27; revised the same day after two reviews). Nothing is implemented. No code was changed, nothing was built, and the Cube was not touched.
+Status: plan (2026-11-27; revised the same day after two reviews). B1, B2, B5 and B6 are done in build 43 (the "Done in build 43" notes below): compiled in the build 43 AOSP build (system image, patch `b4e620c0`), not run on a device. The rest is not implemented.
 
 Owner's report: "I am not seeing the playlist for scummvm persist in the way it should when stored on sd card."
 

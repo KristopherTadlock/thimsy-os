@@ -671,7 +671,8 @@ It also changes Nano:
   WatermelonDS too (or a card it never synced with), the layouts only
   WatermelonDS has are kept. Where the card's version of a layout goes over
   WatermelonDS's, WatermelonDS's copy as it was is saved beside the card's,
-  as `layouts.json.bak`. A card copy WatermelonDS can't read (empty, cut
+  as `layouts.json.bak` (an older `.bak` is never written over: a later copy
+  gets a dated name beside it, `layouts.json.bak-<date>`). A card copy WatermelonDS can't read (empty, cut
   short) never goes over its layouts: WatermelonDS's copy goes to the card,
   and the card's is kept as the `.bak`. Layout backgrounds are not kept: an
   image you picked can only be opened by the WatermelonDS that picked it. After
@@ -1767,12 +1768,13 @@ another one.
   and name it reports; two monitors of the same model share one), and come
   back at the next connect unless the link no longer carries them (another
   hub, say), when that connection uses Auto. A monitor that reports none of
-  that keeps its mode until it is unplugged. If the system restarts before a
-  kept mode set at connect has been on for 20 s, the next connect uses Auto
-  and forgets that mode, so a mode that crashes the Cube doesn't come back at
-  every docked boot. Unplugging the monitor in that time keeps the mode.
+  that keeps its mode until it is unplugged. If the system crashes or hangs
+  before a kept mode set at connect has been on for 20 s, the next start uses
+  Auto and forgets that mode, so a mode that crashes the Cube doesn't come
+  back at every docked boot. Unplugging the monitor in that time keeps the
+  mode, and so does a normal restart or power off (from Android, Nano or adb).
   The same holds for Auto at a monitor's own resolution: if the system
-  restarts before that mode has been on for 20 s, that monitor's Auto uses
+  crashes before that mode has been on for 20 s, that monitor's Auto uses
   the mode nearest 1080p at 60 Hz from then on (Forget Monitor Resolutions
   keeps this; choose its own resolution by hand to have it again).
 - **Forget Monitor Resolutions** puts every monitor back at Auto. For a

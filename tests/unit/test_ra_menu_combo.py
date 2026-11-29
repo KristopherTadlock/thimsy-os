@@ -13,7 +13,7 @@ from tests.unit import test_nano_units as units
 FIXTURE = os.path.join(util.TESTS, "fixtures", "nano_hotkeys")
 TESTS = ("RaMenuCombo.MovesToHoldStartAndBack", "RaMenuCombo.UniversalHotkeysOffPutsItBack",
          "RaMenuCombo.ACopyOfAMovedConfigIsPutBack", "RaMenuCombo.TheUsersValuesStay",
-         "RaMenuCombo.NotWhileRetroArchRuns")
+         "RaMenuCombo.NotWhileRetroArchRuns", "RaMenuCombo.NoStickClicksKeepsItWhereRetroArchShipsIt")
 
 
 class Sync(util.TestCase):
@@ -21,7 +21,8 @@ class Sync(util.TestCase):
         """2 becomes 7 while the combo is L3 + R3 and Universal Hotkeys is on, and comes back when
         either changes, in RetroArch's default config and the one its launches pass. A copy of a
         moved config (RetroArch's folder moved to the card, or back) is put back too: the marker is
-        one for all the files. The user's own values stay, and nothing is done while RetroArch runs."""
+        one for all the files. The user's own values stay, and nothing is done while RetroArch runs. On a
+        device without stick clicks a stored L3 + R3 is Start + Select, so nothing moves."""
         gxx = shutil.which("g++")
         if not gxx:
             self.skipTest("g++ isn't on PATH")

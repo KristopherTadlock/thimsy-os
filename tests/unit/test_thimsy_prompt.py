@@ -18,6 +18,7 @@ import tempfile
 
 from tests import util
 from tests.unit import test_monitor_audio as monaudio
+from tests.unit import test_nano_units as units
 from tests.unit import test_screen_arrangement as arrangement
 from tests.unit import test_text_fit as textfit
 
@@ -125,12 +126,11 @@ def build_driver(case, gxx):
     """tests/fixtures/nano_prompt/fit.cpp with NanoPrompt.cpp, NanoJson.cpp and NanoTextWrap.cpp as the
     patch ships them."""
     patch = util.slurp(PATCH, text=True)
-    work = tempfile.mkdtemp(prefix="thimsy-promptfit-")
     rels = ("NanoPrompt.h", "NanoPrompt.cpp", "NanoJson.h", "NanoJson.cpp", "NanoTextWrap.h", "NanoTextWrap.cpp")
+    texts = units.sources_or_skip(case, rels, patch)
+    work = tempfile.mkdtemp(prefix="thimsy-promptfit-")
     srcs = []
-    for rel in rels:
-        text = arrangement.shipped_text(patch, f"{NANO}/{rel}")
-        case.assertIsNotNone(text, f"neither the AOSP tree nor the patch has {rel}")
+    for rel, text in zip(rels, texts):
         with open(os.path.join(work, rel), "w", encoding="utf-8") as f:
             f.write(text)
         if rel.endswith(".cpp"):
@@ -349,7 +349,9 @@ class Patch(util.TestCase):
     def test_nano_side(self):
         """Nano polls in both of its processes, takes every key but power and volume while a pop-up is
         up (before the pickers that swallow keys), drops scripted nav, denies when the layer goes down,
-        and the home hands the pop-ups to the overlay when it exits for an app."""
+        and the home hands the pop-ups to the overlay when it exits for an app, or while it is parked
+        behind one (it reads no requests then), taking them back once in front if nobody took them. The
+        keys a closed pop-up took the press of are forgotten wherever held keys are."""
         inp = self.added(f"{NANO}/NanoMenuInput.cpp")
         self.assertIn("if (!mOverlayMode) promptPoll();", inp)
         self.assertIn("if (mGpCaptureActive && !mPromptUp && !touchEv &&", inp)
@@ -359,7 +361,15 @@ class Patch(util.TestCase):
         ov = self.added(f"{NANO}/NanoMenuOverlay.cpp")
         self.assertIn("promptPoll();", ov)
         self.assertIn("promptOnOverlayHidden();", ov)
-        self.assertIn("if (mExitRequested && !mOverlayMode) promptHandoff();", self.added(f"{NANO}/NanoMenu.cpp"))
+        menu = self.added(f"{NANO}/NanoMenu.cpp")
+        self.assertIn("if (mExitRequested && !mOverlayMode) promptHandoff();", menu)
+        # The parked branch hands them off before it skips pollInput (and so promptPoll).
+        post = self.post(f"{NANO}/NanoMenu.cpp")
+        parked = post[post.index("propEdge(mScreenSwapEdge);"):]
+        self.assertLess(parked.index("promptPark();"), parked.index("continue;"))
+        self.assertIn("if (pid == me && handoff && !mPromptHandedOff && !mOverlayMode) {", self.added(f"{NANO}/NanoMenuPrompt.cpp"))
+        self.assertEqual(ov.count("mPromptSwallowUp.clear();"), 2)   # overlayShow and overlayHide
+        self.assertIn("mPromptSwallowUp.clear();", inp)                 # inputEventsLost
         prompt = self.added(f"{NANO}/NanoMenuPrompt.cpp")
         self.assertIn("if (type == EV_KEY && (code == KEY_POWER || code == KEY_VOLUMEUP || code == KEY_VOLUMEDOWN)) return false;",
                       prompt)

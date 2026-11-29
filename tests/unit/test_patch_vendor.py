@@ -43,10 +43,12 @@ class Composer(util.TestCase):
 
     def test_t3_composer(self):
         """CT4K_SHA256 is the composer T3 bind-mounted (t3_prepare.sh's want_hwc)."""
-        if not os.path.isfile(T3_LIB):
-            self.skipTest("no %s" % T3_LIB)
+        script = os.path.join(os.path.dirname(T3_LIB), "t3_prepare.sh")
+        for need in (T3_LIB, script):   # both, as test 42's t3 folder has them
+            if not os.path.isfile(need):
+                self.skipTest("no %s" % need)
         self.assertEqual(sha(util.slurp(T3_LIB)), pv.CT4K_SHA256)
-        prepare = util.slurp(os.path.join(os.path.dirname(T3_LIB), "t3_prepare.sh"), text=True)
+        prepare = util.slurp(script, text=True)
         self.assertIn("want_hwc=%s\n" % pv.CT4K_SHA256, prepare)
 
     def test_refuses(self):
