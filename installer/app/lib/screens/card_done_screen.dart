@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../engine/engine.dart';
 import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
@@ -18,6 +19,13 @@ class CardDoneScreen extends StatelessWidget {
     final s = context.watch<AppState>();
     final scheme = Theme.of(context).colorScheme;
     final guides = s.cardGuides;
+    // The write's own steps say how to eject a card it couldn't; the
+    // plan's don't, so the eject comes first.
+    final ejectFirst = !s.cardEjected && !s.cardGuidesFromWrite;
+    final steps = [
+      if (ejectFirst) GuideStep(l.notEjectedBody, ''),
+      ...guides.steps,
+    ];
     return StepPage(
       title: l.cardReadyTitle,
       children: [
@@ -26,12 +34,12 @@ class CardDoneScreen extends StatelessWidget {
             key: const ValueKey('not-ejected'),
             icon: Icons.eject,
             title: l.notEjected,
-            body: l.notEjectedBody,
+            body: ejectFirst ? null : l.notEjectedBody,
             color: scheme.tertiary,
           ),
           const SizedBox(height: 12),
         ],
-        GuideList(guides.steps, key: const ValueKey('card-steps')),
+        GuideList(steps, key: const ValueKey('card-steps')),
         if (guides.notes.isNotEmpty) ...[
           const SizedBox(height: 16),
           Text(l.cardNotes, style: Theme.of(context).textTheme.titleMedium),

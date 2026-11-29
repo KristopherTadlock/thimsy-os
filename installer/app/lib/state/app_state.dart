@@ -126,6 +126,21 @@ class RunState {
   }
 }
 
+/// A games drive that a card write in keep mode left out of the card's
+/// partition table: the write failed or was stopped after it wiped the
+/// table. Remembered by the card's path, serial and size, which stay the
+/// same when the fingerprint changes (see [AppState.wipedLibrary]).
+class _WipedLibrary {
+  final String path;
+  final String serial;
+  final int bytes;
+  final CardLibrary library;
+  const _WipedLibrary(this.path, this.serial, this.bytes, this.library);
+
+  bool matches(DriveInfo d) =>
+      d.path == path && d.serial == serial && d.bytes == bytes;
+}
+
 /// Where a not-enough-space problem came from: the build check, a flash, or
 /// a Linux card's kept copy (its plan's check or the write).
 enum SpaceProblemKind { build, flash, card }
@@ -566,9 +581,10 @@ class AppState extends ChangeNotifier {
   /// The picked card went away or changed: the card step says so.
   bool driveLost = false;
 
-  /// The games drive of a card whose partition table a failed write in
-  /// keep mode wiped: it is still there, so a retry offers to keep it.
-  CardLibrary? _keptLibrary;
+  /// The games drive a failed or stopped write in keep mode wiped from the
+  /// table (see [wipedLibrary]). Kept across a Stop, a new pick of the same
+  /// card and a change of device; forgotten once that card is written.
+  _WipedLibrary? _wipedLibrary;
 
   /// The picked drive as listed now (same id and fingerprint); null when
   /// it's gone or changed.
@@ -580,9 +596,22 @@ class AppState extends ChangeNotifier {
         .firstOrNull;
   }
 
-  /// The Thimsy games drive on the picked card, if it has one.
-  CardLibrary? get cardLibrary =>
-      (drive ?? pickedDrive)?.library ?? _keptLibrary;
+  /// The Thimsy games drive on the picked card, as the current listing
+  /// shows it (the engine checks it for the chosen device's layout).
+  CardLibrary? get cardLibrary => drive?.library;
+
+  /// The games drive the picked card had before a write in keep mode
+  /// failed or was stopped after wiping the card's partition table. Its
+  /// files are still on the card, but the engine keeps only a games drive
+  /// it finds in the table, so the next write erases it: Review says so.
+  /// Null when the listing shows a games drive again, or for another card.
+  CardLibrary? get wipedLibrary {
+    final w = _wipedLibrary, d = drive;
+    if (w == null || d == null || d.library != null || !w.matches(d)) {
+      return null;
+    }
+    return w.library;
+  }
 
   /// Keep the card's games drive (the default) or erase it too.
   bool keepLibrary = true;
@@ -615,6 +644,10 @@ class AppState extends ChangeNotifier {
   bool? cardRunKeep;
   String? cardRunKeepIn;
 
+  /// The drive the current or last card write was started on, as listed
+  /// then.
+  DriveInfo? _cardRunDrive;
+
   /// The drive as the engine saw it after its own wipe, from the last
   /// card write's error or result.
   DriveAfter? get driveAfter =>
@@ -623,12 +656,19 @@ class AppState extends ChangeNotifier {
   /// The Done step's texts: the write's own (they know whether the card
   /// was ejected and the games drive kept), else the plan's.
   CardGuides get cardGuides {
-    final r = cardRun.result;
-    final g = r?.data['guides'];
-    if (r != null && r.ok && g is Map) {
+    final g = cardRun.result?.data['guides'];
+    if (cardGuidesFromWrite && g is Map) {
       return CardGuides.fromJson(g.map((k, v) => MapEntry('$k', v)));
     }
     return cardPlan?.guides ?? const CardGuides();
+  }
+
+  /// The finished write sent its own Done texts. When it didn't, the
+  /// plan's know nothing about how the write ended (Done adds the eject
+  /// step itself when the card wasn't ejected).
+  bool get cardGuidesFromWrite {
+    final r = cardRun.result;
+    return r != null && r.ok && r.data['guides'] is Map;
   }
 
   /// False when the write finished but couldn't eject the card.
@@ -1422,7 +1462,6 @@ class AppState extends ChangeNotifier {
       pickedDrive = null;
       driveLost = false;
     }
-    _keptLibrary = null;
     keepLibrary = true;
     final h = _cardHandle;
     _cardHandle = null;
@@ -1491,7 +1530,6 @@ class AppState extends ChangeNotifier {
     // Hiding the other drives drops a pick among them; it wasn't removed.
     if (!v && pickedDrive?.kind == 'other') {
       pickedDrive = null;
-      _keptLibrary = null;
       _backTo(WizardStep.card);
     }
     notifyListeners();
@@ -1517,16 +1555,13 @@ class AppState extends ChangeNotifier {
           ? null
           : list.where(after.matches).firstOrNull;
       if (rebound != null) {
-        // Kept mode left the games drive as it was; erase mode didn't.
-        _keptLibrary = cardRunKeep == true
-            ? (picked.library ?? _keptLibrary)
-            : null;
+        // The wiped card lists no games drive: a kept one is in
+        // [wipedLibrary].
         pickedDrive = rebound;
       } else if (!cardRun.running) {
         // While the engine writes the card the listing sees it unmounted
         // or wiped; the run itself says how that went.
         pickedDrive = null;
-        _keptLibrary = null;
         keepLibrary = true;
         // A finished card was simply ejected: nothing to choose again.
         if (!cardRun.ok) {
@@ -1538,7 +1573,8 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Picks a listed drive the engine doesn't refuse.
+  /// Picks a listed drive the engine doesn't refuse. A games drive wiped
+  /// from this card's table is still remembered ([wipedLibrary]).
   void selectDrive(String id) {
     if (busy) return;
     final d = drives.where((x) => x.id == id).firstOrNull;
@@ -1551,7 +1587,6 @@ class AppState extends ChangeNotifier {
     }
     pickedDrive = d;
     driveLost = false;
-    _keptLibrary = null;
     keepLibrary = true;
     final h = _cardHandle;
     _cardHandle = null;
@@ -1646,6 +1681,7 @@ class AppState extends ChangeNotifier {
     cardRunDry = cardDryRun;
     cardRunKeep = keep;
     cardRunKeepIn = keepIn;
+    _cardRunDrive = d;
     _advanceTo(WizardStep.write);
     final run = engine.cardWrite(
       device: dev.id,
@@ -1662,9 +1698,45 @@ class AppState extends ChangeNotifier {
       run,
       cardRun,
       onDone: () {
-        if (identical(_cardHandle, run)) _cardHandle = null;
+        if (!identical(_cardHandle, run)) return;
+        _cardHandle = null;
+        _cardRunEnded();
       },
     );
+  }
+
+  /// A card write ended: it worked, failed or was stopped.
+  void _cardRunEnded() {
+    final written = _cardRunDrive;
+    final library = written?.library;
+    if (written != null && !cardRunDry) {
+      if (cardRun.ok) {
+        // The card is written again: no wiped games drive to warn about.
+        if (_wipedLibrary?.matches(written) ?? false) _wipedLibrary = null;
+      } else if (cardRunKeep == true &&
+          library != null &&
+          cardRun.stages.any((st) => _cardWritingStages.contains(st.stage))) {
+        // From the `probe` stage the card has no partition table: the
+        // games drive is still on it, but the next write can't keep it.
+        _wipedLibrary = _WipedLibrary(
+          written.path,
+          written.serial,
+          written.bytes,
+          library,
+        );
+      }
+    }
+    // `drives --watch` prints a listing only when it changes: the one with
+    // the wiped card came while the write ran, when the pick couldn't be
+    // rebound yet. Check the pick against it now. A watch that ended
+    // meanwhile starts again, and its first listing does the check.
+    if (_drivesHandle != null) {
+      _onDrives(drives);
+    } else if (drivesError != null &&
+        cardRun.failed &&
+        _driveSteps.contains(step)) {
+      restartDrives();
+    }
   }
 
   /// Stop on the write step.
@@ -1678,7 +1750,6 @@ class AppState extends ChangeNotifier {
     if (busy) return;
     pickedDrive = null;
     driveLost = false;
-    _keptLibrary = null;
     keepLibrary = true;
     _cardHandle = null;
     cardRun.reset();

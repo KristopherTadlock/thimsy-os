@@ -526,6 +526,27 @@
   "rowCard": "Card",
   "rowDownloads": "Downloads",
   "eraseCard": "Everything on this card is erased.",
+  "eraseCardLibrary": "Everything on this card is erased, the games drive too.",
+  "libraryWiped": "This card had a Thimsy games drive ({size}, {label}). The last write stopped partway, so it can't be kept now. Writing the card erases it.",
+  "@libraryWiped": {
+    "description": "Review: a write that kept the card's games drive failed or was stopped after it wiped the card's partition table; the games drive can't be kept, and this write erases it.",
+    "placeholders": {
+      "size": {
+        "type": "String"
+      },
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "confirmWriteLibraryBody": "Everything on {drive} is erased, the games drive too.",
+  "@confirmWriteLibraryBody": {
+    "placeholders": {
+      "drive": {
+        "type": "String"
+      }
+    }
+  },
   "libraryFound": "This card has a Thimsy games drive ({size}, {label}).",
   "@libraryFound": {
     "placeholders": {
@@ -539,7 +560,7 @@
   },
   "keepLibrary": "Keep the games drive. Only the Thimsy system is replaced.",
   "eraseLibrary": "Erase everything, the games too.",
-  "deviceUntouched": "Your {device} is not changed: Android and its internal storage stay as they are.",
+  "deviceUntouched": "Your {device} is not changed: its internal storage stays as it is.",
   "@deviceUntouched": {
     "placeholders": {
       "device": {
@@ -593,7 +614,7 @@
   },
   "stopWriteTitle": "Stop writing?",
   "stopWriteBody": "The card will be left empty, and you can write it again.",
-  "stopWriteKeepBody": "The card won't start, but its games drive is kept. You can write it again.",
+  "stopWriteKeepBody": "The card won't start, and writing it again erases its games drive.",
   "keepWriting": "Keep writing",
   "chooseCardAgain": "Choose the card again",
   "chooseAnotherCard": "Choose another card",

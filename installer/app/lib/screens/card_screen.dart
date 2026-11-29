@@ -34,17 +34,7 @@ class CardScreen extends StatelessWidget {
           const SizedBox(height: 12),
         ],
         if (error != null) ...[
-          ErrorNotice(
-            key: const ValueKey('drives-error'),
-            icon: Icons.sd_card_alert,
-            title: l.drivesStopped,
-            error: error,
-            action: TextButton(
-              key: const ValueKey('drives-retry'),
-              onPressed: s.restartDrives,
-              child: Text(l.tryAgain),
-            ),
-          ),
+          DrivesErrorNotice(s),
           const SizedBox(height: 12),
         ],
         if (s.drives.isEmpty && error == null)

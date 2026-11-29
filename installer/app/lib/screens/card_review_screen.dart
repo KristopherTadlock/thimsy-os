@@ -20,10 +20,13 @@ class CardReviewScreen extends StatelessWidget {
       s.writeCard();
       return;
     }
+    final library = s.cardLibrary;
     final ok = await showConfirmWriteDialog(
       context,
       drive: d,
-      keep: s.cardLibrary != null && s.keepLibrary,
+      keep: library != null && s.keepLibrary,
+      erasesLibrary:
+          (library != null && !s.keepLibrary) || s.wipedLibrary != null,
     );
     if (ok && context.mounted) s.writeCard();
   }
@@ -36,6 +39,7 @@ class CardReviewScreen extends StatelessWidget {
     final plan = s.cardPlan;
     final d = s.drive;
     final library = s.cardLibrary;
+    final wiped = s.wipedLibrary;
     final deviceName = plan?.deviceName ?? s.linuxProduct?.name ?? '—';
     Widget row(String k, String v, {Key? key}) => Padding(
       key: key,
@@ -107,11 +111,23 @@ class CardReviewScreen extends StatelessWidget {
             ),
           ),
         ],
-        if (library == null || !s.keepLibrary)
+        // A games drive the last write wiped from the table can't be kept:
+        // this write erases it.
+        if (wiped != null)
+          Notice(
+            key: const ValueKey('library-wiped'),
+            icon: Icons.warning_amber,
+            title: l.libraryWiped(
+              formatBytes(wiped.bytes),
+              wiped.label.isEmpty ? '—' : wiped.label,
+            ),
+            color: scheme.error,
+          )
+        else if (library == null || !s.keepLibrary)
           Notice(
             key: const ValueKey('erase-card'),
             icon: Icons.warning_amber,
-            title: l.eraseCard,
+            title: library == null ? l.eraseCard : l.eraseCardLibrary,
             color: scheme.error,
           ),
         Notice(
@@ -160,17 +176,23 @@ class CardReviewScreen extends StatelessWidget {
 }
 
 /// "Erase this card and write Thimsy Linux?" (or, keeping its games drive,
-/// "Write Thimsy Linux to this card?"), naming the card. For a drive the
-/// engine marks `typed`, Write stays off until its size in GB is typed.
-/// True when the user chose Write.
+/// "Write Thimsy Linux to this card?"), naming the card; [erasesLibrary]
+/// when a games drive on it (or one the last write wiped from its table)
+/// is erased too. For a drive the engine marks `typed`, Write stays off
+/// until its size in GB is typed. True when the user chose Write.
 Future<bool> showConfirmWriteDialog(
   BuildContext context, {
   required DriveInfo drive,
   required bool keep,
+  bool erasesLibrary = false,
 }) async {
   final ok = await showDialog<bool>(
     context: context,
-    builder: (ctx) => _ConfirmWriteDialog(drive: drive, keep: keep),
+    builder: (ctx) => _ConfirmWriteDialog(
+      drive: drive,
+      keep: keep,
+      erasesLibrary: erasesLibrary,
+    ),
   );
   return ok ?? false;
 }
@@ -178,7 +200,12 @@ Future<bool> showConfirmWriteDialog(
 class _ConfirmWriteDialog extends StatefulWidget {
   final DriveInfo drive;
   final bool keep;
-  const _ConfirmWriteDialog({required this.drive, required this.keep});
+  final bool erasesLibrary;
+  const _ConfirmWriteDialog({
+    required this.drive,
+    required this.keep,
+    required this.erasesLibrary,
+  });
 
   @override
   State<_ConfirmWriteDialog> createState() => _ConfirmWriteDialogState();
@@ -213,6 +240,8 @@ class _ConfirmWriteDialogState extends State<_ConfirmWriteDialog> {
             Text(
               widget.keep
                   ? l.confirmWriteKeepBody(name)
+                  : widget.erasesLibrary
+                  ? l.confirmWriteLibraryBody(name)
                   : l.confirmWriteBody(name),
             ),
             if (d.typed) ...[

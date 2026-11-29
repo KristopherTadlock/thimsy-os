@@ -126,6 +126,12 @@ class CardWriteScreen extends StatelessWidget {
             run: run,
             action: _errorActions(l, s, e),
           ),
+          // Without the drive watch the wiped card isn't found again, and
+          // Try again would ask for the card.
+          if (!run.running && s.drivesError != null) ...[
+            const SizedBox(height: 12),
+            DrivesErrorNotice(s),
+          ],
         ],
         if (run.ok) ...[
           const SizedBox(height: 12),

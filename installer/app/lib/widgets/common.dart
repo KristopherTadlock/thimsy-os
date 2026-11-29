@@ -828,6 +828,32 @@ class DetectErrorNotice extends StatelessWidget {
   }
 }
 
+/// The drive watch ended by itself, with Try again. Shown on the card
+/// step, and on the write step after a write (the card is found again
+/// after the engine's wipe only while the watch runs).
+class DrivesErrorNotice extends StatelessWidget {
+  final AppState state;
+  const DrivesErrorNotice(this.state, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final e = state.drivesError;
+    if (e == null) return const SizedBox.shrink();
+    final l = AppLocalizations.of(context);
+    return ErrorNotice(
+      key: const ValueKey('drives-error'),
+      icon: Icons.sd_card_alert,
+      title: l.drivesStopped,
+      error: e,
+      action: TextButton(
+        key: const ValueKey('drives-retry'),
+        onPressed: state.restartDrives,
+        child: Text(l.tryAgain),
+      ),
+    );
+  }
+}
+
 /// The missing USB driver (Windows) or device rule (Linux), with its
 /// install button; a failed install keeps it up with the hint. Shown on
 /// Connect, and on Review for Linux devices that skip Connect.
