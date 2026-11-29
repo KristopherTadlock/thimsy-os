@@ -997,3 +997,23 @@ the session hands `umtprd` (mtp_plan), `TEST(MtpStorages, InfoIsNeverOffered)`
   grouped with typed questions (D14).
 - Signing: a fetched cards file is used only when signed; an unversioned copy
   on a fixed release tag replaces `latest/download`.
+
+## 11. What is implemented (2026-11-29)
+
+IMPLEMENTATION.md E.7.1 has the details. Written and tested: the importer's
+format 2 firmware lists (5.1), `--list-only`, `tools/catalog.py` `build`,
+`check`, `lock` and `export` (4.5, 5.2; `lock` is tested with a fake fetcher
+and nothing has been fetched), `schema/catalog.schema.json` and
+`schema/cards.schema.json`, the catalog data for every product at tag
+20261101 (4.1; lists not read are said so per entry), `S00base`'s firmware
+pack, `S04board` from a per-device `board-id` file, `D62fwcheck`, and the
+kernel options (6.2). Not yet: the info layout change and its FAT spec
+(6.1, 6.1.1, 6.5), `fwpack` and complete images (6.4), the root without
+loadable firmware (6.4), `thimsy-firmware-builtin` (6.3), U-Boot's board
+check (7), and the C++ parts (6.2, 7, 8).
+
+Three readings differ from this file and are noted in E.7.1: the patch's
+`.txt` files are not in WHENCE, so `copy-firmware.sh` may not copy them in
+ROCKNIX's own build; SM8750's `FIRMWARE` is empty though `extra-firmware`
+has an SM8750 folder; and a 128 MiB FAT16 takes 2 KiB clusters by Microsoft's
+table (6.1 says 4 KiB). The FAT spec decides the last one.
