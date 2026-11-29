@@ -29,6 +29,7 @@
 
 #include <gtest/gtest.h>
 
+#include "NanoJson.h"
 #include "nano_test_fs.h"
 
 using namespace android::nanosys;
@@ -648,4 +649,36 @@ TEST(NanoSystemsSplitHeal, DrivesServed) {
     mkdirs(rw / "5678-EF01");
     EXPECT_FALSE(drivesServed(rw.path(), internal + "/dev/fuse /storage/1234-ABCD fuse rw 0 0\n"));
     EXPECT_TRUE(drivesServed(rw.path(), "/dev/fuse /storage/5678-EF01 fuse rw 0 0\n/dev/fuse /storage/1234-ABCD fuse rw 0 0\n"));
+}
+
+// OA-46: a system the card has keeps the card's launch fields as read; the rest is this device's.
+TEST(NanoSystemsCard, KeepsTheCardsLaunchFields) {
+    android::njson::Value mine, card;
+    ASSERT_TRUE(android::njson::parse(R"({"id": "psx", "enabled": true, "launchType": "libretro-core",
+        "coreSo": "pcsx_rearmed_libretro_android.so", "package": "", "launchArgs": "", "intentTemplate": "",
+        "order": 3})", &mine));
+    ASSERT_TRUE(android::njson::parse(R"({"id": "psx", "enabled": false, "launchType": "custom-package",
+        "package": "com.github.stenzek.duckstation", "intentTemplate": "-n a/b", "order": 9})", &card));
+    keepCardLaunchFields(&mine, card);
+    EXPECT_EQ(mine.getString("launchType"), "custom-package");
+    EXPECT_EQ(mine.getString("package"), "com.github.stenzek.duckstation");
+    EXPECT_EQ(mine.getString("intentTemplate"), "-n a/b");
+    EXPECT_EQ(mine.find("coreSo"), nullptr);       // the card's entry has none: none written
+    EXPECT_EQ(mine.find("launchArgs"), nullptr);
+    EXPECT_TRUE(mine.getBool("enabled"));           // the other fields stay this device's
+    EXPECT_EQ(mine.getInt("order"), 3);
+    ASSERT_GE(mine.obj.size(), 3u);
+    EXPECT_EQ(mine.obj[0].first, "id");             // in their places
+    EXPECT_EQ(mine.obj[2].first, "launchType");
+}
+
+TEST(NanoSystemsCard, NothingWithoutObjects) {
+    android::njson::Value mine, card;
+    ASSERT_TRUE(android::njson::parse(R"({"id": "nes", "coreSo": "fceumm_libretro_android.so"})", &mine));
+    keepCardLaunchFields(&mine, card);   // card is null
+    EXPECT_EQ(mine.getString("coreSo"), "fceumm_libretro_android.so");
+    keepCardLaunchFields(nullptr, mine);
+    android::njson::Value list = android::njson::Value::makeArray();
+    keepCardLaunchFields(&list, mine);   // *mine is no object
+    EXPECT_TRUE(list.isArray());
 }

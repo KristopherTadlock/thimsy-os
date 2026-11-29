@@ -34,7 +34,7 @@ NanoOverlayRaise_test	-	-
 NanoRaConfig_test	NanoJson.cpp NanoBiosCatalog.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoRaConfig.cpp NanoHotkeys.cpp	openssl/md5.h openssl/sha.h zlib.h
 NanoScreenChoice_test	-	-
 NanoScummvmList_test	NanoScummvmList.cpp	-
-NanoSystemsHeal_test	NanoEsdeSystemName.cpp NanoSystemsHeal.cpp	-
+NanoSystemsHeal_test	NanoJson.cpp NanoEsdeSystemName.cpp NanoSystemsHeal.cpp	-
 NanoTouch_test	NanoTouch.cpp	-
 NanoTypec_test	NanoTypec.cpp	-
 NanoUtf8Case_test	NanoUtf8Case.cpp	-

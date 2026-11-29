@@ -1114,11 +1114,10 @@ void NanoMenu::esdeKeptSystemsSave() {
     mEsdeKeptLoaded = true;
 }
 
-// The launch fields nano/systems.json holds for each system: per device (OA-46). The card's are kept as
-// they were read for a system the card has; this device writes its own only for a system the card
-// lacks, because the format requires them and shipped builds launch from them.
-static const char* const kLaunchKeys[] = {"launchType", "coreSo", "package", "launchArgs", "intentTemplate"};
-
+// The launch fields nano/systems.json holds for each system are per device (OA-46): the card's are kept
+// as they were read for a system the card has (nanosys::keepCardLaunchFields); this device writes its
+// own only for a system the card lacks, because the format requires them and shipped builds launch
+// from them.
 std::string NanoMenu::esdeSystemsJson(const std::string& card) {
     if (!mEsdeKeptLoaded) {   // the card's systems Nano left out (esdeStoreAdoptSystems), from before a restart
         mEsdeKeptLoaded = true;
@@ -1162,16 +1161,7 @@ std::string NanoMenu::esdeSystemsJson(const std::string& card) {
                 }),
                 m.end());
         const auto c = onCard.find(sys.id);
-        if (c != onCard.end())
-            for (const char* k : kLaunchKeys) {
-                if (const njson::Value* v = c->second->find(k)) {
-                    o.set(k) = *v;
-                } else {
-                    m.erase(std::remove_if(m.begin(), m.end(),
-                                           [k](const std::pair<std::string, njson::Value>& kv) { return kv.first == k; }),
-                            m.end());
-                }
-            }
+        if (c != onCard.end()) nanosys::keepCardLaunchFields(&o, *c->second);
         systems.arr.push_back(std::move(o));
     }
     if (mEsdeKeptFor == esdeDataDir()) for (const auto& o : mEsdeKeptSystems.arr) systems.arr.push_back(o);
