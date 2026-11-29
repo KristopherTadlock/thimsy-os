@@ -62,7 +62,9 @@ The label comes from `/dev/block/vold/public:M,m` (FAT/exFAT volume label), read
 - **The prompt:** while the setting names a drive, attaching any drive asks "Use the files on this storage device?", once per attachment and again after a reboot (device start) when it is already in. A Nano restart without a reboot keeps the answer. Yes: the drive is in use; its ES-DE files, emulator set, theme, playlists and shared storage are used, shown together with the device's own (game lists merged, the drive winning a setting that conflicts), and changes go to the drive only. No: its files are ignored for this attachment. The answer is never remembered.
 - **One at a time:** while one drive is in use, another attached is not offered; it is asked about when the one in use leaves. At start with two in, the drive the setting names is asked about first (`per_device_config_plan.md` §4.4, *proposed*).
 - **Choosing a drive at any time:** the setting changes, and Nano asks the prompt for that drive. No files are copied, except that "Yes" on a drive with no emulator set for this device copies the device's own set there first (`per_device_config_plan.md` §4.2). Moving the library or the emulator files onto a drive stays Move ... to Drive (section 5). Re-pointing goes through `fileJobRelocate` with nothing to copy, which rewrites the emulators' paths, the SAF grants and the symlinks.
-- **The drive in use is removed:** within the existing 10-s grace, the device's own files are used again.
+- **The drive in use is removed:** after the existing 10-s grace, the device's own files are used again.
+  - A drive that comes back inside the grace with the same volume id (a hub or dock power-cycling the port) is the same attachment: it keeps its answer, nothing is switched and the prompt does not come again. One that comes back after the grace is a new attachment and is asked about again (`per_device_config_plan.md` §4.3).
+  - A write to the drive that fails during the grace follows `per_device_config_plan.md` §5.5's "In use, set unusable": the device's own settings are used, and the drive's set is tried again at each sweep.
   - ES-DE reads the device's own store (`/sdcard/ES-DE`), never a copy of the drive's.
   - The emulators get the device's own settings and shared storage back (`per_device_config_plan.md` §2.7, §4.3); nothing written on the drive is copied to the device, and nothing written on the device later is merged into the drive.
   - A banner says "<drive> was removed: using this device's files".
@@ -104,7 +106,7 @@ The device's own files: its own ES-DE store, its own emulator set and its own sh
 
 ## Risks
 - **Duplicate volume ids:** two FAT drives cloned from one image share a serial and so an id. vold's behaviour with both inserted is unknown. Detect two mounted volumes with one id and refuse to choose between them, with a message: neither drive is used. This is the card contract on both platforms: `linux_handheld_plan.md` §7.3 adopts the same rule (decision 17), and it goes into `LIBRARY-FORMAT.md` (`android_launcher_plan.md` §3).
-- **Drives that come and go** (USB hubs, docks that power-cycle the port) must not trigger the drive-out banner flapping. Keep the existing 10-s grace before treating a drive as gone.
+- **Drives that come and go** (USB hubs, docks that power-cycle the port) must not trigger the drive-out banner flapping. Keep the existing 10-s grace before treating a drive as gone. A return inside the grace is the same attachment and keeps the prompt's answer; a return after it asks again (section 2; `per_device_config_plan.md` §4.3).
 - **Hard-coded ids in about 12 emulator configs, the SAF grants and the Dolphin/hakuX symlinks:** every change of drive goes through `fileJobRelocate`, never a property flip.
 
 ## Questions for the user
