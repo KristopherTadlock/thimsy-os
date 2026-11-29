@@ -689,6 +689,10 @@ std::string NanoMenu::gameEmusLockPath() { return std::string(kGameEmusPath) + "
 
 void NanoMenu::loadGameEmulators() {
     const nanosys::FileLock lock(gameEmusLockPath());   // gameEmusImportDecide may save what it read
+    if (!lock.held()) {
+        static bool logged = false;
+        if (!logged) { logged = true; ALOGW("emucatalog: %s's lock not taken; read without it", kGameEmusPath); }
+    }
     readGameEmulators();
 }
 
@@ -769,7 +773,15 @@ const NanoMenu::GameEmulator* NanoMenu::gameEmulatorFor(const std::string& romPa
 }
 
 void NanoMenu::setGameEmulator(const std::string& romPath, const GameEmulator* emu) {
-    const std::string key = gameEmuKey(romPath);
+    setGameEmulators({romPath}, emu);
+}
+
+// Every one of romPaths (a deleted game's files) in one read, change and save of the file, so a bulk
+// change holds the lock and syncs the file once.
+void NanoMenu::setGameEmulators(const std::vector<std::string>& romPaths, const GameEmulator* emu) {
+    std::set<std::string> keys;
+    for (const auto& p : romPaths) keys.insert(gameEmuKey(p));
+    if (keys.empty()) return;
     const GameEmulator chosen = emu ? *emu : GameEmulator{};   // emu may be one of mGameEmus, read again below
     {
         // Under the file's lock, read again first: the other Nano process may have chosen games or
@@ -777,16 +789,18 @@ void NanoMenu::setGameEmulator(const std::string& romPath, const GameEmulator* e
         const nanosys::FileLock lock(gameEmusLockPath());
         if (!lock.held()) ALOGW("emucatalog: %s's lock not taken; saved without it", kGameEmusPath);
         readGameEmulators();
-        if (emu) mGameEmus[key] = chosen;
-        else     mGameEmus.erase(key);
-        if (mGameEmusImportPending) mGameEmusChosenHere.insert(key);   // the import leaves it as chosen
+        for (const auto& key : keys) {
+            if (emu) mGameEmus[key] = chosen;
+            else     mGameEmus.erase(key);
+            if (mGameEmusImportPending) mGameEmusChosenHere.insert(key);   // the import leaves it as chosen
+        }
         saveGameEmulators();
     }
     // Recently Played records the emulator a game was started with, and the overlay launches from
     // that record: give the game's entry its system's current emulator, then its own, if it has one.
     bool changed = false;
     for (auto& re : mXmbRecent) {
-        if (gameEmuKey(re.romPath) != key) continue;
+        if (!keys.count(gameEmuKey(re.romPath))) continue;
         const int si = recentSystemIndex(re);
         if (si < 0) continue;
         const XmbSystem& sys = mXmbSystems[si];

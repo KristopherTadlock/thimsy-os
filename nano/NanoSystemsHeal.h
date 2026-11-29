@@ -202,7 +202,10 @@ LabelImport labelImportAfter(const LabelImport& state, const std::vector<std::st
 // around a load-change-save of a file they both write, so neither loses the other's change (OA-46's
 // game picks, nano_game_emulators.json). Not reentrant: a second FileLock on the same path waits for
 // the first, in this process too. held() is false when the lock file cannot be opened or locked; the
-// caller goes on without it.
+// caller goes on without it (and says so in its log). The lock file belongs to the uid that made it
+// (root today) and only that uid can open it (0600, so no app can hold the lock); when Nano moves to
+// Android's system uid (OA-31), that move has to chown or remove the old lock file, and Nano's
+// SELinux domain needs the lock permission on it.
 class FileLock {
 public:
     explicit FileLock(const std::string& path);

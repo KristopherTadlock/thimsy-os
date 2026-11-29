@@ -3228,6 +3228,7 @@ void NanoMenu::gameDelete(bool withMedia) {
 
     // Its records, for each of its files (a playlist's discs may have their own).
     bool favs = false, recents = false, names = false, index = false;
+    std::vector<std::string> picked;   // the files with an emulator picked: cleared in one save below
     for (const auto& f : files) {
         const std::string key = hiddenKey(f);
         if (isFavorite(f)) { toggleFavorite(f); favs = true; }
@@ -3244,12 +3245,13 @@ void NanoMenu::gameDelete(bool withMedia) {
                          mXmbRecent.end());
         recents = recents || mXmbRecent.size() != before;
         if (romNameOverrideFor(f)) { clearRomNameOverride(f); names = true; }
-        if (gameEmulatorFor(f)) setGameEmulator(f, nullptr);
+        if (gameEmulatorFor(f)) picked.push_back(f);
         if (mScrapeIndex.erase(f)) index = true;
         esdeGamelistRemove(f);
         mEsdeGamelistMeta.erase(f);
         esdeForgetGameMedia(f);
     }
+    if (!picked.empty()) setGameEmulators(picked, nullptr);
     if (favs) saveFavorites();
     if (recents) saveXmbRecent();
     if (names) saveRomNameOverrides();
