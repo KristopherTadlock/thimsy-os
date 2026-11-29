@@ -101,7 +101,7 @@ Each enabled share is registered with vold, so Android, every app and Nano treat
 8. **MediaProvider never scans a network volume.** Patch `MediaService.onScanVolume` and the mounted broadcast to skip stub volumes with fsType `smb`/`nfs`. A first full scan of a big share over Wi-Fi would take a long time and fill the media database.
 9. **GammaShares** stays for picker-only apps until the ExternalStorageProvider root is proven, then becomes optional.
 
-**In Nano** (the drive model in `usb_storage_plan.md`): a share is a drive of kind *network*, labelled "Network: <label>". It appears in the folder picker, the ES-DE Drive and Emulator Settings Drive rows, the ROM scan and Move to Drive. Launch links for shares use ExternalStorageProvider's `<uuid>:` form, which the stub root makes valid, so fix 1.2.8 falls out of the stub registration.
+**In Nano** (the drive model in `usb_storage_plan.md`): a share is a drive of kind *network*, labelled "Network: <label>". It appears in the folder picker, the Storage Drive row (OA-56 replaced the ES-DE Drive and Emulator Settings Drive pair, `usb_storage_plan.md` §2), the ROM scan and Move to Drive. Like any drive, a share gets the prompt "Use the files on this storage device?" each time it connects, and is the one storage device in use after "Yes". Launch links for shares use ExternalStorageProvider's `<uuid>:` form, which the stub root makes valid, so fix 1.2.8 falls out of the stub registration.
 
 ### 2.2 What can live on a share
 | Kind | On a share? | Why |
@@ -116,6 +116,8 @@ Each enabled share is registered with vold, so Android, every app and Nano treat
 Saves to the share are offered as a backup action instead (2.8), not as live storage.
 
 *(Superseded in part, OA-49, OA-52, OA-53: there is no internal mirror of gamelists or collections, `usb_storage_plan.md` §2's note; on a card, saves, states, NAND and BIOS are shared storage with no mirror, `per_device_config_plan.md` §2.7. Whether a share may hold them is for this plan's next revision.)*
+
+*(Superseded in part, OA-56, 2026-11-29: there is no internal mirror of anything on a drive, settings included, so the "internal mirror" in the ES-DE settings row above and in sections 5 and 6 no longer exists. While a share is offline, or after "No", the device's own files are used: its own ES-DE store, emulator set and shared storage, which a share never changes. Changes made while the share is in use go to the share only, so an edit made just before the share drops can be lost; nothing is synced back when it returns. `per_device_config_plan.md` §4 and §5, `usb_storage_plan.md` §2.)*
 
 ### 2.3 The SMB client: native, hardened
 Phase 0 work, worth doing even before the rest:
@@ -274,7 +276,7 @@ A new action, **Move Installed Content to Network...**, separate from the settin
 - **Security:** the vendored libsmb2 parses server replies as root. Phase 0 fixes the known bugs, but a hostile server on the network remains an attack surface.
   - A seccomp filter and a non-root uid for sharefs after mounting are worth evaluating.
   - SELinux is permissive on this build, so its rules don't contain a compromise.
-- **Data loss:** anything written to a share during play. The policy in 2.2 keeps saves local, and the mirror protects settings.
+- **Data loss:** anything written to a share during play. The policy in 2.2 keeps saves local. *(OA-56: there is no mirror; with the share offline the device's own settings are used, and settings changes made on the share stay there.)*
 - **Wi-Fi realities:** a share over Wi-Fi is slower and less reliable than a card. The cache and the offline UI make it tolerable, not equal.
 - **Space:** the cache uses internal space the feature is meant to free. The cap and the free-space floor are essential.
 - **vold changes:** stub volumes are lightly used in AOSP. Lifecycle bugs could leave a dead `/storage/<uuid>`.
@@ -282,6 +284,6 @@ A new action, **Move Installed Content to Network...**, separate from the settin
 
 ## 6. Questions for the user
 1. **Protocols:** SMB first, as asked. Keep NFS, WebDAV and FTP, which already exist, as they are with fixes, or hide them?
-2. **Should ES-DE settings and emulator settings be allowed on a share at all**, given the offline risk (with the internal mirror), or should a share be offered only for ROMs, artwork and installed content?
+2. **Should ES-DE settings and emulator settings be allowed on a share at all**, given the offline risk, or should a share be offered only for ROMs, artwork and installed content? *(OA-56 removes the internal mirror this question assumed: offline, the device's own settings are used, not a copy of the share's.)*
 3. **Cache location:** internal storage only, or let the user put the cache on the microSD card?
 4. **Phase 0 (the libsmb2 security update and the password fix) is worth doing in the next build regardless of the rest.** OK to do it then?
