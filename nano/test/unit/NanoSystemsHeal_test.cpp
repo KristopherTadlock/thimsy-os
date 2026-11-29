@@ -16,8 +16,13 @@
 
 #include "NanoSystemsHeal.h"
 
+#include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -681,4 +686,231 @@ TEST(NanoSystemsCard, NothingWithoutObjects) {
     android::njson::Value list = android::njson::Value::makeArray();
     keepCardLaunchFields(&list, mine);   // *mine is no object
     EXPECT_TRUE(list.isArray());
+}
+
+// ---- cardSystems and deviceOnlyViewIds: OA-56's view of this device's own systems and the card's ----
+
+using Shown = std::vector<std::pair<size_t, std::string>>;
+
+static LocalSystem local(const char* id, bool deviceOnly, bool cards = false) {
+    LocalSystem l;
+    l.id = id;
+    l.deviceOnly = deviceOnly;
+    l.cards = cards;
+    return l;
+}
+
+TEST(NanoSystemsMergedView, OnlyTheCardsSystemsGoIntoItsLists) {
+    // esdeSystemsJson (nano/systems.json) and esdeStoreWriteCustomSystems (es_systems.xml) write these.
+    EXPECT_EQ(cardSystems({false, true, false, true}), (std::vector<size_t>{0, 2}));
+    EXPECT_TRUE(cardSystems({true, true}).empty());
+    EXPECT_TRUE(cardSystems({}).empty());
+}
+
+TEST(NanoSystemsMergedView, ThisDevicesOwnSystemsStayBesideTheCards) {
+    // nano_systems.json as stored: gb and snes are the card's; pico8 and the PSP were made here while
+    // no card was in use. The view shows each of this device's own as it is.
+    const std::vector<LocalSystem> stored = {local("gb", false), local("pico8", true), local("snes", false),
+                                             local("psp", true)};
+    EXPECT_EQ(deviceOnlyViewIds(stored, {"gb", "snes"}), (Shown{{1, "pico8"}, {3, "psp"}}));
+    EXPECT_TRUE(deviceOnlyViewIds({}, {"psp"}).empty());
+}
+
+TEST(NanoSystemsMergedView, ALaterCardNeverDropsThisDevicesOwn) {
+    // The review's case: psx auto-added here, card A with its own psx (the same system: card A's entry
+    // shows it, and nano_systems.json keeps it as it was), then card B with no psx. Adoption keeps every
+    // device-only system as stored, so after card B the view shows this device's psx as itself.
+    const std::vector<LocalSystem> withA = {local("psx", false), local("nes", false), local("psx", true, true)};
+    EXPECT_TRUE(deviceOnlyViewIds(withA, {"psx", "nes"}).empty());   // shown by card A's entry
+    const std::vector<LocalSystem> withB = {local("gb", false), local("psx", true)};
+    EXPECT_EQ(deviceOnlyViewIds(withB, {"gb"}), (Shown{{1, "psx"}}));
+    // No card's systems at all: the same.
+    EXPECT_EQ(deviceOnlyViewIds({local("psx", true)}, {}), (Shown{{0, "psx"}}));
+}
+
+TEST(NanoSystemsMergedView, SameFoldersOneSystem) {
+    // A psx auto-added here from /sdcard/ROMs/psx, then a card whose psx scans its default folders,
+    // /sdcard/ROMs/psx among them: one system, the card's entry.
+    const std::vector<std::string> cards = {"/data/media/0/ROMs/psx", "/sdcard/ROMs/psx/",
+                                            "/storage/emulated/0/ROMs/psx"};
+    const std::vector<std::string> unscanned = foldersNotScanned({"/sdcard/ROMs/psx"}, cards);
+    EXPECT_TRUE(unscanned.empty());
+    EXPECT_TRUE(deviceOnlyIsCards(true, true, unscanned));
+    // A custom system with the card's ROM folder name and no folder the card's has not.
+    EXPECT_TRUE(deviceOnlyIsCards(false, true, {}));
+    // The card's entry shows it: the view gives it no id of its own.
+    const std::vector<LocalSystem> stored = {local("psx", false), local("pico8", true), local("psx", true, true)};
+    EXPECT_EQ(deviceOnlyViewIds(stored, {"psx"}), (Shown{{1, "pico8"}}));
+}
+
+TEST(NanoSystemsMergedView, OnePlatformWithFoldersOfItsOwnIsStillOneSystem) {
+    // An auto-added psx from a folder the card's psx has not: one system; the card's entry scans that
+    // folder too (deviceSources), so its games stay in the view.
+    const std::vector<std::string> unscanned =
+        foldersNotScanned({"/sdcard/ROMs/psx", "/sdcard/Games/PlayStation", "/sdcard/Games/PlayStation/"},
+                          {"/sdcard/ROMs/psx"});
+    EXPECT_EQ(unscanned, (std::vector<std::string>{"/sdcard/Games/PlayStation"}));
+    EXPECT_TRUE(deviceOnlyIsCards(true, false, unscanned));   // psx and ps1: one catalog platform
+}
+
+TEST(NanoSystemsMergedView, ADifferentCustomSystemIsShownUnderAViewId) {
+    // Two devices' "New System", each with folders of its own: two systems.
+    EXPECT_FALSE(deviceOnlyIsCards(false, true, {"/sdcard/Pico"}));
+    EXPECT_FALSE(deviceOnlyIsCards(false, false, {}));   // no platform, another ROM folder name
+    const std::vector<LocalSystem> two = {local("new_system", true), local("new_system_2", false)};
+    EXPECT_EQ(deviceOnlyViewIds(two, {"new_system", "new_system_3"}), (Shown{{0, "new_system_4"}}));
+    // None of them on the card: each is shown under its own id.
+    const std::vector<LocalSystem> here = {local("pico8", true), local("new_system", true)};
+    EXPECT_EQ(deviceOnlyViewIds(here, {}), (Shown{{0, "pico8"}, {1, "new_system"}}));
+    EXPECT_EQ(deviceOnlyViewIds(here, {"new_system"}), (Shown{{0, "pico8"}, {1, "new_system_2"}}));
+    // Two of them clash: each gets its own.
+    const std::vector<LocalSystem> both = {local("new_system", true), local("new_system_2", true)};
+    EXPECT_EQ(deviceOnlyViewIds(both, {"new_system", "new_system_2"}),
+              (Shown{{0, "new_system_3"}, {1, "new_system_2_2"}}));
+    EXPECT_EQ(deviceOnlyViewIds(both, {"new_system"}), (Shown{{0, "new_system_3"}, {1, "new_system_2"}}));
+    // Two of this device's own with one id (none on the card): the second is shown apart.
+    EXPECT_EQ(deviceOnlyViewIds({local("x", true), local("x", true)}, {}), (Shown{{0, "x"}, {1, "x_2"}}));
+}
+
+TEST(NanoSystemsMergedView, AViewIdComesWithANameOfItsOwn) {
+    EXPECT_EQ(distinctName("New System", {"New System"}), "New System 2");
+    EXPECT_EQ(distinctName("New System", {"new system", "New System 2"}), "New System 3");
+    EXPECT_EQ(distinctName("Pico-8", {"New System"}), "Pico-8");   // the view tells them apart already
+    EXPECT_EQ(distinctName("Pico-8", {}), "Pico-8");
+}
+
+TEST(NanoSystemsMergedView, AnIconFileAnotherSystemUsesIsNeverTaken) {
+    const std::string dir = "/data/system/nano_user_icons";
+    // This device's own new_system (held behind the card's entry, or shown as new_system_2) has
+    // new_system.png: the card's new_system imports to another file, and its removal leaves that one.
+    const std::vector<std::string> refs = {"builtin:3", "file:/data/system/nano_user_icons/new_system.png"};
+    EXPECT_TRUE(iconFileUsed(dir + "/new_system.png", refs));
+    EXPECT_FALSE(iconFileUsed(dir + "/psx.png", refs));
+    EXPECT_EQ(iconFileFor(dir, "new_system", refs), dir + "/new_system_2.png");
+    EXPECT_EQ(iconFileFor(dir, "new_system", {"file:/data/system/nano_user_icons/new_system.png",
+                                              "file:/data/system/nano_user_icons/new_system_2.png"}),
+              dir + "/new_system_3.png");
+    // No other system has it: <id>.png, as before.
+    EXPECT_EQ(iconFileFor(dir, "psx", refs), dir + "/psx.png");
+    EXPECT_EQ(iconFileFor(dir, "psx", {}), dir + "/psx.png");
+}
+
+TEST(NanoSystemsMergedView, AGameIsInAFolderByWholeNames) {
+    // recentSystemIndex: two systems with one romDir told apart by the game's folders.
+    EXPECT_TRUE(inFolder("/sdcard/ROMs/new_system/a.p8", "/sdcard/ROMs/new_system"));
+    EXPECT_TRUE(inFolder("/sdcard/ROMs/new_system/sub/a.p8", "/sdcard/ROMs/new_system/"));
+    EXPECT_TRUE(inFolder("/sdcard/ROMs/new_system", "/sdcard/ROMs/new_system"));
+    EXPECT_FALSE(inFolder("/sdcard/ROMs/new_system_2/a.p8", "/sdcard/ROMs/new_system"));
+    EXPECT_FALSE(inFolder("/sdcard/ROMs/a.p8", ""));
+    EXPECT_TRUE(inFolder("/sdcard/a.p8", "/"));
+}
+
+// ---- LabelImport: the one-time label import, gamelist by gamelist (OA-55 Q5) ----
+
+TEST(NanoLabelImport, AnUnreadableGamelistHoldsUpOnlyItself) {
+    const LabelImport first;   // the first pass reads every gamelist
+    EXPECT_TRUE(labelImportReads(first, "snes"));
+    EXPECT_TRUE(labelImportReads(first, "psx"));
+    bool done = true;
+    const LabelImport second = labelImportAfter(first, {"psx", "n64", "psx"}, &done);
+    EXPECT_FALSE(done);   // the others are imported; these two are read again, and only they
+    EXPECT_TRUE(second.retryOnly);
+    EXPECT_EQ(second.retry, (std::vector<std::string>{"n64", "psx"}));
+    EXPECT_FALSE(labelImportReads(second, "snes"));
+    EXPECT_TRUE(labelImportReads(second, "psx"));
+    EXPECT_TRUE(labelImportReads(second, "n64"));
+    const LabelImport third = labelImportAfter(second, {"psx"}, &done);   // n64 read now
+    EXPECT_FALSE(done);
+    EXPECT_EQ(third.retry, (std::vector<std::string>{"psx"}));
+    EXPECT_FALSE(labelImportReads(third, "n64"));
+    const LabelImport last = labelImportAfter(third, {}, &done);   // psx read at last
+    EXPECT_TRUE(done);
+    EXPECT_TRUE(last.retry.empty());
+}
+
+TEST(NanoLabelImport, AFolderThePassDidNotReadIsNotKept) {
+    LabelImport s;
+    s.retryOnly = true;
+    s.retry = {"psx"};
+    bool done = false;
+    // snes was imported at an earlier pass (the other Nano process may name it): not read again.
+    EXPECT_TRUE(labelImportAfter(s, {"snes"}, &done).retry.empty());
+    EXPECT_TRUE(done);
+    EXPECT_EQ(labelImportAfter(s, {"psx"}, nullptr).retry, (std::vector<std::string>{"psx"}));
+}
+
+// ---- FileLock: the two Nano processes around nano_game_emulators.json (OA-46) ----
+
+namespace {
+
+int readCount(const std::string& path) {
+    char buf[32] = {};
+    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    const ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    return n > 0 ? atoi(buf) : 0;
+}
+
+// A load-change-save as setGameEmulator makes it: read, add one, write a temp file, rename it over.
+void addOne(const std::string& path) {
+    const std::string text = std::to_string(readCount(path) + 1);
+    const std::string tmp = path + ".tmp";
+    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd < 0) return;
+    const bool ok = write(fd, text.data(), text.size()) == (ssize_t)text.size();
+    close(fd);
+    if (ok) rename(tmp.c_str(), path.c_str());
+}
+
+}  // namespace
+
+TEST(NanoFileLock, HeldUntilItGoes) {
+    nanotest::TempDir t("filelock");
+    ASSERT_FALSE(t.path().empty());
+    const std::string path = t / "picks.json.lock";
+    {
+        const FileLock lock(path);
+        ASSERT_TRUE(lock.held());
+        const int other = open(path.c_str(), O_RDWR | O_CLOEXEC);   // as the other Nano process opens it
+        ASSERT_GE(other, 0);
+        EXPECT_NE(flock(other, LOCK_EX | LOCK_NB), 0);
+        EXPECT_EQ(errno, EWOULDBLOCK);
+        close(other);
+    }
+    const int other = open(path.c_str(), O_RDWR | O_CLOEXEC);
+    ASSERT_GE(other, 0);
+    EXPECT_EQ(flock(other, LOCK_EX | LOCK_NB), 0);   // released with it
+    close(other);
+    struct stat st;
+    ASSERT_EQ(stat(path.c_str(), &st), 0);
+    EXPECT_EQ(st.st_mode & 0777, 0600u);
+}
+
+TEST(NanoFileLock, NotHeldWhereNoFileCanBeMade) {
+    nanotest::TempDir t("filelockno");
+    ASSERT_FALSE(t.path().empty());
+    const FileLock lock(t / "missing/picks.json.lock");
+    EXPECT_FALSE(lock.held());
+}
+
+// Two processes each make 200 load-change-saves of one file under the lock: none is lost.
+TEST(NanoFileLock, TwoProcessesLoseNoChange) {
+    nanotest::TempDir t("filelockrace");
+    ASSERT_FALSE(t.path().empty());
+    const std::string file = t / "picks.json", lockPath = file + ".lock";
+    constexpr int kEach = 200;
+    const pid_t child = fork();
+    ASSERT_GE(child, 0);
+    for (int i = 0; i < kEach; i++) {
+        const FileLock lock(lockPath);
+        if (!lock.held() && child == 0) _exit(1);
+        addOne(file);
+    }
+    if (child == 0) _exit(0);
+    int status = 0;
+    ASSERT_EQ(waitpid(child, &status, 0), child);
+    ASSERT_TRUE(WIFEXITED(status));
+    EXPECT_EQ(WEXITSTATUS(status), 0);
+    EXPECT_EQ(readCount(file), 2 * kEach);
 }

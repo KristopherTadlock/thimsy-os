@@ -17,9 +17,13 @@
 #include "NanoSystemsHeal.h"
 
 #include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/file.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <set>
@@ -426,6 +430,118 @@ void keepCardLaunchFields(njson::Value* mine, const njson::Value& card) {
                                [k](const std::pair<std::string, njson::Value>& kv) { return kv.first == k; }),
                 m.end());
     }
+}
+
+std::vector<size_t> cardSystems(const std::vector<bool>& deviceOnly) {
+    std::vector<size_t> out;
+    for (size_t i = 0; i < deviceOnly.size(); i++)
+        if (!deviceOnly[i]) out.push_back(i);
+    return out;
+}
+
+bool deviceOnlyIsCards(bool samePlatform, bool sameRomDir, const std::vector<std::string>& unscanned) {
+    return samePlatform || (sameRomDir && unscanned.empty());
+}
+
+static std::string folderKey(const std::string& f) {
+    std::string k = f;
+    while (k.size() > 1 && k.back() == '/') k.pop_back();
+    return k;
+}
+
+std::vector<std::string> foldersNotScanned(const std::vector<std::string>& folders,
+                                           const std::vector<std::string>& scanned) {
+    std::set<std::string> have, seen;
+    for (const auto& s : scanned) have.insert(folderKey(s));
+    std::vector<std::string> out;
+    for (const auto& f : folders) {
+        const std::string k = folderKey(f);
+        if (k.empty() || have.count(k) || !seen.insert(k).second) continue;
+        out.push_back(f);
+    }
+    return out;
+}
+
+bool inFolder(const std::string& path, const std::string& folder) {
+    const std::string f = folderKey(folder), p = folderKey(path);
+    if (f.empty()) return false;
+    if (p == f) return true;
+    const std::string dir = f == "/" ? f : f + "/";
+    return p.compare(0, dir.size(), dir) == 0;
+}
+
+std::vector<std::pair<size_t, std::string>> deviceOnlyViewIds(const std::vector<LocalSystem>& local,
+                                                              const std::vector<std::string>& cardIds) {
+    std::set<std::string> shown(cardIds.begin(), cardIds.end());   // the ids the view has so far
+    std::set<std::string> taken = shown;   // what a view id must not be: every id stored, and those given
+    for (const auto& l : local) taken.insert(l.id);
+    std::vector<std::pair<size_t, std::string>> out;
+    for (size_t i = 0; i < local.size(); i++) {
+        if (!local[i].deviceOnly || local[i].cards) continue;   // the card's entry shows one that is its own
+        std::string id = local[i].id;
+        if (shown.count(id)) {
+            const std::string base = id;
+            for (int k = 2; taken.count(id); k++) id = base + "_" + std::to_string(k);
+            taken.insert(id);
+        }
+        shown.insert(id);
+        out.emplace_back(i, id);
+    }
+    return out;
+}
+
+static std::string asciiLower(const std::string& s) {
+    std::string o = s;
+    for (auto& c : o) if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+    return o;
+}
+
+std::string distinctName(const std::string& name, const std::vector<std::string>& taken) {
+    std::set<std::string> have;
+    for (const auto& t : taken) have.insert(asciiLower(t));
+    if (!have.count(asciiLower(name))) return name;
+    for (int k = 2;; k++) {
+        const std::string n = name + " " + std::to_string(k);
+        if (!have.count(asciiLower(n))) return n;
+    }
+}
+
+bool iconFileUsed(const std::string& path, const std::vector<std::string>& refs) {
+    const std::string ref = "file:" + path;
+    return std::find(refs.begin(), refs.end(), ref) != refs.end();
+}
+
+std::string iconFileFor(const std::string& dir, const std::string& id, const std::vector<std::string>& refs) {
+    std::string path = dir + "/" + id + ".png";
+    for (int k = 2; iconFileUsed(path, refs); k++) path = dir + "/" + id + "_" + std::to_string(k) + ".png";
+    return path;
+}
+
+bool labelImportReads(const LabelImport& state, const std::string& folder) {
+    return !state.retryOnly || std::find(state.retry.begin(), state.retry.end(), folder) != state.retry.end();
+}
+
+LabelImport labelImportAfter(const LabelImport& state, const std::vector<std::string>& unreadable, bool* done) {
+    LabelImport next;
+    next.retryOnly = true;
+    for (const auto& f : unreadable)
+        if (labelImportReads(state, f)) next.retry.push_back(f);
+    std::sort(next.retry.begin(), next.retry.end());
+    next.retry.erase(std::unique(next.retry.begin(), next.retry.end()), next.retry.end());
+    if (done) *done = next.retry.empty();
+    return next;
+}
+
+FileLock::FileLock(const std::string& path) {
+    mFd = open(path.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (mFd < 0) return;
+    int r;
+    while ((r = flock(mFd, LOCK_EX)) != 0 && errno == EINTR) {}
+    mHeld = r == 0;
+}
+
+FileLock::~FileLock() {
+    if (mFd >= 0) close(mFd);   // releases the lock
 }
 
 }  // namespace nanosys

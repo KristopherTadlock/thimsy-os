@@ -611,6 +611,7 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
     int idx;
     if (adding) {
         idx = nano_makeUniqueSystem(mXmbSystems, e.platform, e.platformId);
+        systemMadeHere(mXmbSystems[idx]);
         // Platform icon from the curated uniqueId map (the Daijishou display names do not match the
         // LibretroDB icon names); unmapped platforms fall back to a sanitized-name guess, then to the
         // generic cartridge inside resolveSystemIcon. Shared with the bulk auto-add path.
@@ -671,6 +672,9 @@ static const char* kGameEmusImported = "labelsImported";
 // While the import waits: the keys picked on this device meanwhile, which it leaves as they are. In the
 // file, so the other Nano process, which may do the import, keeps them too.
 static const char* kGameEmusChosen = "chosenDuringImport";
+// While the import waits for gamelists an earlier pass could not read: their ES-DE system folders,
+// the only ones it reads again (nanosys::LabelImport).
+static const char* kGameEmusRetry = "labelsRetry";
 
 // Games are keyed by the path apps open them with, the form Recently Played stores, so a recent
 // entry and the system list find the same choice. This file is the device's own game picks in store
@@ -681,12 +685,24 @@ std::string NanoMenu::gameEmuKey(const std::string& romPath) {
     return romPath;
 }
 
+std::string NanoMenu::gameEmusLockPath() { return std::string(kGameEmusPath) + ".lock"; }
+
 void NanoMenu::loadGameEmulators() {
+    const nanosys::FileLock lock(gameEmusLockPath());   // gameEmusImportDecide may save what it read
+    if (!lock.held()) {
+        static bool logged = false;
+        if (!logged) { logged = true; ALOGW("emucatalog: %s's lock not taken; read without it", kGameEmusPath); }
+    }
+    readGameEmulators();
+}
+
+void NanoMenu::readGameEmulators() {
     mGameEmusLoaded = true;
     mGameEmus.clear();
     mGameEmusLoadErr = false;
     mGameEmusImportPending = false;
     mGameEmusChosenHere.clear();
+    mGameEmusImportPass = nanosys::LabelImport();
     if (access(kGameEmusPath, F_OK) != 0) { gameEmusImportDecide(false); return; }   // absent: nothing chosen yet
     std::string text = readWholeFile(kGameEmusPath, 4 * 1024 * 1024);
     njson::Value root;
@@ -708,6 +724,12 @@ void NanoMenu::loadGameEmulators() {
     if (chosen && chosen->isArray())
         for (const auto& c : chosen->arr)
             if (!c.asString().empty()) mGameEmusChosenHere.insert(c.asString());
+    const njson::Value* retry = mGameEmusImportPending ? root.find(kGameEmusRetry) : nullptr;
+    if (retry && retry->isArray()) {
+        mGameEmusImportPass.retryOnly = true;
+        for (const auto& f : retry->arr)
+            if (!f.asString().empty()) mGameEmusImportPass.retry.push_back(f.asString());
+    }
 }
 
 void NanoMenu::saveGameEmulators() {
@@ -726,6 +748,11 @@ void NanoMenu::saveGameEmulators() {
         njson::Value chosen = njson::Value::makeArray();
         for (const auto& k : mGameEmusChosenHere) chosen.arr.push_back(njson::Value::makeString(k));
         root.set(kGameEmusChosen) = std::move(chosen);
+        if (mGameEmusImportPass.retryOnly) {
+            njson::Value retry = njson::Value::makeArray();
+            for (const auto& f : mGameEmusImportPass.retry) retry.arr.push_back(njson::Value::makeString(f));
+            root.set(kGameEmusRetry) = std::move(retry);
+        }
     } else {
         root.set(kGameEmusImported) = njson::Value::makeBool(true);
     }
@@ -746,18 +773,34 @@ const NanoMenu::GameEmulator* NanoMenu::gameEmulatorFor(const std::string& romPa
 }
 
 void NanoMenu::setGameEmulator(const std::string& romPath, const GameEmulator* emu) {
-    // While the import waits, read again: the other Nano process may have chosen games, or done it.
-    if (!mGameEmusLoaded || mGameEmusImportPending) loadGameEmulators();
-    const std::string key = gameEmuKey(romPath);
-    if (emu) mGameEmus[key] = *emu;
-    else     mGameEmus.erase(key);
-    if (mGameEmusImportPending) mGameEmusChosenHere.insert(key);   // the import leaves it as chosen
-    saveGameEmulators();
+    setGameEmulators({romPath}, emu);
+}
+
+// Every one of romPaths (a deleted game's files) in one read, change and save of the file, so a bulk
+// change holds the lock and syncs the file once.
+void NanoMenu::setGameEmulators(const std::vector<std::string>& romPaths, const GameEmulator* emu) {
+    std::set<std::string> keys;
+    for (const auto& p : romPaths) keys.insert(gameEmuKey(p));
+    if (keys.empty()) return;
+    const GameEmulator chosen = emu ? *emu : GameEmulator{};   // emu may be one of mGameEmus, read again below
+    {
+        // Under the file's lock, read again first: the other Nano process may have chosen games or
+        // done the import since this one read it, and its own load-change-save waits for this one.
+        const nanosys::FileLock lock(gameEmusLockPath());
+        if (!lock.held()) ALOGW("emucatalog: %s's lock not taken; saved without it", kGameEmusPath);
+        readGameEmulators();
+        for (const auto& key : keys) {
+            if (emu) mGameEmus[key] = chosen;
+            else     mGameEmus.erase(key);
+            if (mGameEmusImportPending) mGameEmusChosenHere.insert(key);   // the import leaves it as chosen
+        }
+        saveGameEmulators();
+    }
     // Recently Played records the emulator a game was started with, and the overlay launches from
     // that record: give the game's entry its system's current emulator, then its own, if it has one.
     bool changed = false;
     for (auto& re : mXmbRecent) {
-        if (gameEmuKey(re.romPath) != key) continue;
+        if (!keys.count(gameEmuKey(re.romPath))) continue;
         const int si = recentSystemIndex(re);
         if (si < 0) continue;
         const XmbSystem& sys = mXmbSystems[si];
@@ -773,11 +816,33 @@ void NanoMenu::setGameEmulator(const std::string& romPath, const GameEmulator* e
 }
 
 // A platform added twice shares its shortname across both systems, so the folder decides; the
-// shortname is only for an entry without a folder, or one whose folder is no longer a system.
+// shortname is only for an entry without a folder, or one whose folder is no longer a system. When
+// more than one system has the folder (one of this device's own and a different card system with its
+// romDir, which the view shows apart, OA-56), the one that lists the game, or has it in one of its
+// folders, is it; else the first. A folder only one of this device's own systems the view holds has
+// (mXmbHeld) is the card's entry that shows it. Nothing moves an entry's folder: a system keeps its
+// romDir, whatever the view shows.
 int NanoMenu::recentSystemIndex(const XmbRecentEntry& re) const {
-    if (!re.romDir.empty())
+    if (!re.romDir.empty()) {
+        int first = -1, matches = 0;
         for (size_t i = 0; i < mXmbSystems.size(); i++)
-            if (mXmbSystems[i].romDir == re.romDir) return (int)i;
+            if (mXmbSystems[i].romDir == re.romDir) { if (first < 0) first = (int)i; matches++; }
+        if (matches > 1)
+            for (size_t i = 0; i < mXmbSystems.size(); i++) {
+                const XmbSystem& s = mXmbSystems[i];
+                if (s.romDir != re.romDir) continue;
+                if (std::find(s.roms.begin(), s.roms.end(), re.romPath) != s.roms.end()) return (int)i;
+                for (const auto& p : s.activePaths) if (nanosys::inFolder(re.romPath, p)) return (int)i;
+                for (const auto* list : {&s.scanSources, &s.deviceSources})
+                    for (const auto& src : *list)
+                        if (nanosys::inFolder(re.romPath, src.type == 0 ? src.value : src.rawHint)) return (int)i;
+            }
+        if (first >= 0) return first;
+        for (const auto& h : mXmbHeld)
+            if (h.romDir == re.romDir)
+                for (size_t i = 0; i < mXmbSystems.size(); i++)
+                    if (mXmbSystems[i].id == h.id && !mXmbSystems[i].deviceOnly) return (int)i;
+    }
     if (!re.systemName.empty())
         for (size_t i = 0; i < mXmbSystems.size(); i++)
             if (mXmbSystems[i].shortname == re.systemName) return (int)i;

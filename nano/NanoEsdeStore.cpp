@@ -42,6 +42,7 @@
 #include "NanoI18n.h"
 #include "NanoJson.h"
 #include "NanoPlatform.h"
+#include "NanoSystemsHeal.h"
 
 #include <cutils/properties.h>
 #include <dirent.h>
@@ -64,7 +65,6 @@ static const char* const kGamelistInc = "\x01+1";   // esdeGamelistSet: add one 
 static const char kGamelistIfEmpty = '\x02';         // esdeGamelistSet: a value set only where there is none
 static const char kGamelistIfLater = '\x03';         // esdeGamelistSet: a time set only over an earlier one
 static const char* const kGamelistRemove = "\x01remove";   // esdeGamelistSet field: the whole entry goes
-static const char* const kGamelistSystem = "\x01system";   // mEsdeGlPending game: the gamelist's own fields
 
 static void esdeMkdirs(const std::string& dir) {
     for (size_t i = 1; i <= dir.size(); i++)
@@ -398,24 +398,9 @@ bool NanoMenu::esdeGamelistFlush() {
             while (p.compare(0, 2, "./") == 0) p.erase(0, 2);
             if (!p.empty()) games.emplace(esdeLower(p), g);
         }
+        // Games only: Nano writes no emulator label, the game's <altemulator> or the gamelist's
+        // <alternativeEmulator> (OA-55 Q5); those are the ES-DE app's own.
         for (auto& edit : file.second) {
-            if (edit.first == kGamelistSystem) {   // <alternativeEmulator><label>: ES-DE writes it before <gameList>
-                for (const auto& kv : edit.second) {
-                    tinyxml2::XMLElement* c = doc.FirstChildElement(kv.first.c_str());
-                    if (!c) c = root->FirstChildElement(kv.first.c_str());
-                    if (kv.second.empty()) { if (c) c->Parent()->DeleteChild(c); continue; }
-                    if (!c) {
-                        c = doc.NewElement(kv.first.c_str());
-                        tinyxml2::XMLNode* decl = doc.FirstChild() && doc.FirstChild()->ToDeclaration() ? doc.FirstChild() : nullptr;
-                        if (decl) doc.InsertAfterChild(decl, c);
-                        else doc.InsertFirstChild(c);
-                    }
-                    tinyxml2::XMLElement* l = c->FirstChildElement("label");
-                    if (!l) { l = doc.NewElement("label"); c->InsertEndChild(l); }
-                    l->SetText(kv.second.c_str());
-                }
-                continue;
-            }
             tinyxml2::XMLElement* g = nullptr;
             auto gi = games.find(esdeLower(edit.first));
             if (edit.second.count(kGamelistRemove)) {
@@ -1469,7 +1454,9 @@ void NanoMenu::gameEmusImportDecide(bool done) {
 // waited. System picks need none: that build adopted each <alternativeEmulator> into nano_systems.json's
 // launch fields already. After it no label is read or written; the ES-DE app keeps its own picks
 // (OA-55 Q5). It runs once, so it waits until nothing can be missed: not while the card's systems are
-// loaded or their games scanned, and not while a gamelist is there but cannot be read.
+// loaded or their games scanned. A gamelist that is there but cannot be read does not hold up the
+// others: they are imported, and only it is read again, at the next gamelist change or start, until
+// it can be (nanosys::LabelImport).
 void NanoMenu::gameEmusImportLabels() {
     // While it waits, the file as it is now: the other Nano process may have chosen games, or done it.
     if (!mGameEmusLoaded || mGameEmusImportPending) loadGameEmulators();
@@ -1480,17 +1467,33 @@ void NanoMenu::gameEmusImportLabels() {
         return;
     }
     std::map<std::string, GameEmulator> found;
-    if (!esdeStoreReadGameEmus(&found)) return;   // again when the gamelists change, or at the next start
+    std::vector<std::string> unreadable;
+    esdeStoreReadGameEmus(&found, mGameEmusImportPass, &unreadable);
+    // Under the file's lock, read again: the picks the other Nano process made while the gamelists
+    // were read are kept, and it may have made a pass, or done the import, itself meanwhile.
+    const nanosys::FileLock lock(gameEmusLockPath());
+    if (!lock.held()) ALOGW("esde: the game emulators' lock not taken; imported without it");
+    readGameEmulators();
+    if (!mGameEmusImportPending) return;
+    bool done = false;
+    mGameEmusImportPass = nanosys::labelImportAfter(mGameEmusImportPass, unreadable, &done);
     size_t n = 0;
     for (auto& kv : found) {
         if (mGameEmusChosenHere.count(kv.first)) continue;
         mGameEmus[kv.first] = std::move(kv.second);
         n++;
     }
-    mGameEmusImportPending = false;
-    mGameEmusChosenHere.clear();
+    if (done) {
+        mGameEmusImportPending = false;
+        mGameEmusChosenHere.clear();
+        mGameEmusImportPass = nanosys::LabelImport();
+    }
     saveGameEmulators();
-    ALOGI("esde: %zu game emulators taken from the ES-DE folder, once; its labels are ES-DE's from now on", n);
+    if (done)
+        ALOGI("esde: %zu game emulators taken from the ES-DE folder, once; its labels are ES-DE's from now on", n);
+    else
+        ALOGW("esde: %zu game emulators taken from the ES-DE folder; %zu gamelists cannot be read and are read "
+              "again when they change or at the next start", n, mGameEmusImportPass.retry.size());
 }
 
 // The store's systems or games are being read: the card's systems wait to be loaded, a scan runs or
@@ -1504,8 +1507,11 @@ bool NanoMenu::gameEmusImportBusy() const {
 // <altemulator>, else its nano/emulators.json item, when it names an emulator of Nano's catalog that
 // can run here (an emulator that cannot is not imported). Every system's folders are looked in, those
 // of a disabled system or one not scanned yet too, and each game is found on the card, so a hidden
-// game's pick is kept as well. False when a gamelist is there but cannot be read.
-bool NanoMenu::esdeStoreReadGameEmus(std::map<std::string, GameEmulator>* out) {
+// game's pick is kept as well. Only the gamelists pass reads are looked in, and the emulators.json
+// items of their folders; a gamelist that is there but cannot be read goes in *unreadable, and its
+// folder's items wait for it.
+void NanoMenu::esdeStoreReadGameEmus(std::map<std::string, GameEmulator>* out, const nanosys::LabelImport& pass,
+                                     std::vector<std::string>* unreadable) {
     const std::set<std::string> installed = emuInstalledPackages();
     esdeRomCaseRefresh();
     // Each ES-DE folder with the system folders that are it, each with its system.
@@ -1537,8 +1543,8 @@ bool NanoMenu::esdeStoreReadGameEmus(std::map<std::string, GameEmulator>* out) {
         }
         return std::string();
     };
-    bool allRead = true;
     for (const auto& bf : byFolder) {
+        if (!nanosys::labelImportReads(pass, bf.first)) continue;   // imported at an earlier pass
         const std::string path = esdeDataDir() + "/gamelists/" + bf.first + "/gamelist.xml";
         struct stat st;
         if (stat(path.c_str(), &st) != 0 || st.st_size == 0) continue;   // none: no label there
@@ -1546,9 +1552,9 @@ bool NanoMenu::esdeStoreReadGameEmus(std::map<std::string, GameEmulator>* out) {
         tinyxml2::XMLElement* gl = doc.LoadFile(path.c_str()) == tinyxml2::XML_SUCCESS
                                        ? doc.FirstChildElement("gameList") : nullptr;
         if (!gl) {
-            ALOGW("esde: %s cannot be read; the game emulators are taken from the ES-DE folder once it can",
+            ALOGW("esde: %s cannot be read; its game emulators are taken from the ES-DE folder once it can",
                   path.c_str());
-            allRead = false;
+            unreadable->push_back(bf.first);
             continue;
         }
         for (tinyxml2::XMLElement* g = gl->FirstChildElement("game"); g; g = g->NextSiblingElement("game")) {
@@ -1566,19 +1572,22 @@ bool NanoMenu::esdeStoreReadGameEmus(std::map<std::string, GameEmulator>* out) {
             if (cat >= 0) (*out)[gameEmuKey(rom)] = GameEmulator{emuEntryLabel(cat), mEmuCatalog[cat].amArgs};
         }
     }
-    if (!allRead) return false;
     std::string text;
     njson::Value root;
     const njson::Value* items = nullptr;
     if (esdeReadFile(esdeDataDir() + kEsdeGameEmusFile, &text) && njson::parse(text, &root) && root.isObject())
         items = root.find("items");
-    if (!items || !items->isArray()) return true;
+    if (!items || !items->isArray()) return;
     loadEmuCatalog();
     for (const auto& it : items->arr) {
         if (!it.isObject()) continue;
         const std::string game = it.getString("game"), am = it.getString("am");
         const size_t sl = game.find('/');
         if (sl == std::string::npos || am.empty()) continue;
+        const std::string folder = game.substr(0, sl);
+        if (!nanosys::labelImportReads(pass, folder)
+            || std::find(unreadable->begin(), unreadable->end(), folder) != unreadable->end())
+            continue;   // with its gamelist: imported before, or once that can be read
         // Only an emulator of Nano's catalog: anything can write to the card, and games start as root.
         int cat = -1;
         for (int i = 0; i < (int)mEmuCatalog.size() && cat < 0; i++) if (mEmuCatalog[i].amArgs == am) cat = i;
@@ -1591,7 +1600,6 @@ bool NanoMenu::esdeStoreReadGameEmus(std::map<std::string, GameEmulator>* out) {
         const std::string rom = findGame(fr->second, game.substr(sl + 1), nullptr);
         if (!rom.empty() && !out->count(gameEmuKey(rom))) (*out)[gameEmuKey(rom)] = GameEmulator{emuEntryLabel(cat), am};
     }
-    return true;
 }
 
 // Recently Played as the gamelists have it: the games with the latest <lastplayed> (a game started
@@ -1651,7 +1659,10 @@ void NanoMenu::esdeStoreWriteCustomSystems() {
     const std::string romDir = esdeRomDirectory();
     if (romDir.empty()) return;
     std::vector<std::pair<std::string, int>> want;   // folder, system
-    for (int s = 0; s < (int)mXmbSystems.size(); s++) {
+    std::vector<bool> deviceOnly;
+    for (const auto& x : mXmbSystems) deviceOnly.push_back(x.deviceOnly);
+    for (size_t si : nanosys::cardSystems(deviceOnly)) {   // this device's own: kept out of the card's lists (OA-56)
+        const int s = (int)si;
         for (const auto& r : esdeSystemRoots(s)) {
             const size_t sl = r.find_last_of('/');
             if (sl == std::string::npos || !sameFile(esdeAppPath(r.substr(0, sl)), esdeAppPath(romDir))) continue;

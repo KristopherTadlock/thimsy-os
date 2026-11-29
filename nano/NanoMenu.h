@@ -221,6 +221,10 @@ public:
         std::string rawHint;     // resolved raw mount for a safuri (optional)
         // 0 this folder only; 1, or -1 (added before the choice existed), with its subfolders.
         int subfolders = -1;
+        // OA-56, the view's only (never stored): one of the default folders of this device's own system
+        // in a card's system's deviceSources, scanned as deep as default folders are (Scan ROM
+        // Subfolders), not as an added folder.
+        bool deviceDefault = false;
     };
 
     // Launch routing discriminator (persisted as launchType in the config).
@@ -239,6 +243,17 @@ public:
         // (gsEmulatorChosen). libraryEnabled keeps the library's own choice, which the card keeps.
         bool noEmuHere = false;
         bool libraryEnabled = true;
+        // OA-56: made while no card was in use (systemMadeHere), so this device's own: shown beside the
+        // card's systems, never written into the card's list (esdeSystemsJson), and never changed by a
+        // card (NanoMenu::systemsView computes the view; nothing a card brings is stored into it).
+        bool deviceOnly = false;
+        // OA-56, the view's only (systemsView): a system of this device's own shown under another id and
+        // name than nano_systems.json keeps, because a different card system has its id. storedId and
+        // storedName are its own, which every save writes (systemToJson); viewName is the name the view
+        // gave it, so a name the user gives it is saved as theirs. All empty for any other system.
+        std::string storedId;
+        std::string storedName;
+        std::string viewName;
         int order = 0;             // explicit sort key within the Game category
         std::string name;
         std::string shortname;
@@ -251,6 +266,11 @@ public:
         std::string launchArgs;    // extra am tokens appended to the intent (custom-package)
         std::string iconRef;       // builtin:N | retroarch:name | core:name | file:/abs | ""
         std::vector<ScanSource> scanSources; // user-chosen scan locations (empty = legacy default)
+        // OA-56, the view's only (systemsView; never stored, never written to the card): on a card's
+        // system that shows this device's own system with its id (the same system), that system's
+        // folders the card's has not. Scanned beside its folders (they never replace its default
+        // folders), so none of this device's games leaves the view.
+        std::vector<ScanSource> deviceSources;
         // Default folder-name aliases the user has removed from this system's scan (lowercased,
         // e.g. "sfc"). Only consulted when scanSources is empty (default-scan mode); a removed alias
         // is skipped in buildScanCandidates so its ROMs/<alias> folders are no longer scanned.
@@ -525,7 +545,9 @@ private:
     // Consolidated ROM scan candidate-path builder (replaces the duplicated
     // logic in scanRomPaths / scanOneSystemAsync / bgScanThreadFunc). Honors
     // scanSources when present, else reproduces the legacy default candidates.
-    std::vector<std::string> buildScanCandidates(const XmbSystem& sys);
+    // withExternal false: only the folders it was given and its default folders on internal storage,
+    // none found on the volumes mounted now (systemsView: an answer that does not hang on a mount).
+    std::vector<std::string> buildScanCandidates(const XmbSystem& sys, bool withExternal = true);
     // DE cache path for a system's ROM list, keyed on the stable id.
     std::string xmbCachePath(const XmbSystem& sys) const {
         return "/data/system/nano_xmb_cache/" + sys.id + ".list";
@@ -1573,6 +1595,20 @@ private:
     bool dropHiddenRecents();                          // true when Recently Played lost an entry
     void refreshListsAfterHide();                      // re-filter systems + rebuild open levels
     std::vector<XmbSystem> mXmbSystems;
+    // OA-56: this device's own systems that a card's entry with their id shows (the same system,
+    // systemsView), held as nano_systems.json has them and written back unchanged with every save.
+    std::vector<XmbSystem> mXmbHeld;
+    // OA-56's one view, from nano_systems.json's systems as stored (loadSystemsConfig): it holds this
+    // device's own systems the card's entries show (mXmbHeld) and gives the others it shows under
+    // another id their view id and name. Nothing in it is stored.
+    void systemsView(std::vector<XmbSystem>* list);
+    // Whether own, one of this device's own systems, is card, the card's system with its id
+    // (nanosys::deviceOnlyIsCards); *ownFolders, when given, gets own's folders card has not.
+    bool sameSystemAsCards(const XmbSystem& own, const XmbSystem& card, std::vector<ScanSource>* ownFolders);
+    std::vector<std::string> mCatalogPlatformIds;   // the emulator catalog's platform ids, lowercased
+    bool samePlatform(const std::string& romDirA, const std::string& romDirB);
+    // The iconRefs of every system but mXmbSystems[exceptIdx], those mXmbHeld holds among them.
+    std::vector<std::string> otherIconRefs(int exceptIdx) const;
     int mXmbSystemIndex;       // Currently selected system
     int mXmbGameIndex;         // Currently selected game in current system
     float mXmbAnimX;           // Animated horizontal position (lerps to mXmbSystemIndex)
@@ -3689,18 +3725,25 @@ private:
     static std::string gameEmuKey(const std::string& romPath);   // a game's key in mGameEmus
     std::map<std::string, GameEmulator> mGameEmus;
     bool mGameEmusLoaded = false, mGameEmusLoadErr = false;
-    void loadGameEmulators();
-    void saveGameEmulators();
+    // Both Nano processes write the file: each load-change-save holds its lock (nanosys::FileLock on
+    // gameEmusLockPath()), and reads the file again under it (readGameEmulators) before the change.
+    static std::string gameEmusLockPath();
+    void loadGameEmulators();   // readGameEmulators under the lock
+    void readGameEmulators();   // the caller holds the lock
+    void saveGameEmulators();   // the caller holds the lock
     // OA-55 Q5: a shipped build's store-mode game picks (ES-DE's labels) imported once, then never read.
     bool mGameEmusImportPending = false;          // the import waits for the store's card
     // Keys picked on this device while it waits, kept in the file too, so both Nano processes keep them.
     std::set<std::string> mGameEmusChosenHere;
+    // Its passes: after the first, the gamelists left to read (one could not be), kept in the file too.
+    nanosys::LabelImport mGameEmusImportPass;
     bool mGameEmusImportWaits = false;            // put off while the store's systems or games are read
     void gameEmusImportDecide(bool done);
     void gameEmusImportLabels();
     bool gameEmusImportBusy() const;              // the store's systems or games are being read
     const GameEmulator* gameEmulatorFor(const std::string& romPath);
     void setGameEmulator(const std::string& romPath, const GameEmulator* emu);   // nullptr = the system's
+    void setGameEmulators(const std::vector<std::string>& romPaths, const GameEmulator* emu);   // one save for all
     bool applyGameEmulator(const std::string& romPath, XmbSystem& s);   // give s the game's emulator, if set
     // OA-38: a launch whose emulator cannot run here starts with this platform's image default for
     // its system instead, for that launch only; the pick is kept. The defaults are the device's store
@@ -3742,6 +3785,7 @@ private:
     // ---- Add / remove custom systems ----
     void gsAddSystem();                        // "Add New System" -> emulator picker in add mode
     void gsAddBlankSystem();                   // create a blank custom system + open its editor
+    void systemMadeHere(XmbSystem& s);         // OA-56: a new system; this device's own unless a card is in use
     // ES-DE-style bulk import: scan the chosen ROMs root's immediate subfolders, match each name to
     // an emulator-catalog platform (via the folder-alias table), and add every match that actually
     // holds a ROM as a system + scan source in one pass. Shows an "Added N systems" summary.
@@ -4282,7 +4326,9 @@ private:
                             const std::set<std::string>& installed);   // mEmuCatalog index, -1 = none that runs here
     std::set<std::string> emuInstalledPackages();
     std::string esdeCommandSystem(const std::string& folder, int sysIdx);   // whose ES-DE commands they are
-    bool esdeStoreReadGameEmus(std::map<std::string, GameEmulator>* out);   // false: a gamelist cannot be read
+    // The gamelists pass reads (nanosys::labelImportReads); the folders of those it cannot read, in *unreadable.
+    void esdeStoreReadGameEmus(std::map<std::string, GameEmulator>* out, const nanosys::LabelImport& pass,
+                               std::vector<std::string>* unreadable);
     void esdeStoreRebuildRecents();
     XmbRecentEntry recentEntryFor(int sysIdx, int gameIdx);
     // Nano's systems (nano/systems.json, custom_systems/es_systems.xml) and settings (es_settings.xml).
@@ -4293,7 +4339,8 @@ private:
     void esdeStoreSettingChanged(const std::string& prop);
     static std::vector<std::pair<std::string, std::pair<std::string, const char*>>> esdeSettingsFromProps();
     std::string esdeSystemsJson(const std::string& card);   // card: its nano/systems.json as read, "" = none
-    bool writeSystemsConfig(const std::vector<XmbSystem>& list);   // nano_systems.json, nothing else
+    // nano_systems.json, nothing else: list (each as stored: systemToJson), then held as they are.
+    bool writeSystemsConfig(const std::vector<XmbSystem>& list, const std::vector<XmbSystem>& held);
     bool mEsdeSystemsAdopted = false;   // nano_systems.json holds the card's systems, not loaded yet
     njson::Value mEsdeKeptSystems;      // the card's systems Nano does not use, written back as they were
     std::string mEsdeKeptFor;           // ... for that ES-DE folder

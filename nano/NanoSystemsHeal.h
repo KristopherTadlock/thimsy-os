@@ -15,8 +15,9 @@
  */
 
 // The game systems Nano falls back to, and the repair of a systems config that holds them where the
-// build ships other cores (NanoMenuXmb.cpp). No Android or NanoMenu dependencies, so host tests can
-// use it.
+// build ships other cores (NanoMenuXmb.cpp); the systems and picks the card's files keep, and the lock
+// both Nano processes take around the picks file they both write. No Android or NanoMenu
+// dependencies, so host tests can use it.
 #pragma once
 
 #include <cstddef>
@@ -162,6 +163,109 @@ int firstPlayerThatRuns(const std::vector<Player>& players,
 // the card's entry for the same system: each one card has, copied as it is; each one it lacks, left
 // out of *mine. Every other field stays this device's, in its place. Nothing when either is no object.
 void keepCardLaunchFields(njson::Value* mine, const njson::Value& card);
+
+// OA-56's one view of this device's systems and the card's. A system made while no card was in use is
+// this device's own (deviceOnly) and is never written into a card's systems list; the view shows it
+// beside the card's. The systems that go into the card's lists (nano/systems.json and
+// custom_systems/es_systems.xml): all but this device's own, as indexes into deviceOnly (each
+// system's flag, in order), in order.
+std::vector<size_t> cardSystems(const std::vector<bool>& deviceOnly);
+
+// The view is computed whenever nano_systems.json is loaded (NanoMenu::systemsView), never stored: the
+// file keeps the card's systems and this device's own as they are, and a card never changes this
+// device's own (OA-56: not at adoption, not at any later card). A card's systems list never has them.
+
+// Whether this device's own system is the same system as the card's with its id, so that the view
+// shows one system, not two. Proposed (owner question in TODO.md): it is when both ROM folders name
+// one catalog platform (samePlatform: an auto-added system, or one made from the emulator catalog,
+// always names one), or when both have one ROM folder (sameRomDir) and this device's has no folder the
+// card's does not (unscanned, from foldersNotScanned of their configured folders: the folders each was
+// given, else its default folders on internal storage, so the answer does not hang on what is mounted).
+// Then the view shows the card's entry, with this device's launch fields (OA-46), and scans this
+// device's folders the card's does not as well (XmbSystem::deviceSources), so none of its games leaves
+// the view. Anything else (two devices' "New System", each with folders of its own) is a different
+// system, shown apart (deviceOnlyViewIds).
+bool deviceOnlyIsCards(bool samePlatform, bool sameRomDir, const std::vector<std::string>& unscanned);
+
+// Those of folders (in order, each once) that scanned, a system's scan folders, does not have. Folders
+// are compared as written, with a trailing '/' left out.
+std::vector<std::string> foldersNotScanned(const std::vector<std::string>& folders,
+                                           const std::vector<std::string>& scanned);
+
+// Whether path is folder or inside it (a trailing '/' on either does not count). False for an empty
+// folder.
+bool inFolder(const std::string& path, const std::string& folder);
+
+// One system of nano_systems.json, as NanoMenu::systemsView hands it to deviceOnlyViewIds.
+struct LocalSystem {
+    std::string id;
+    bool deviceOnly = false;
+    bool cards = false;   // device-only and the same system as the card's with its id (deviceOnlyIsCards)
+};
+
+// The ids the view shows this device's own systems under. local is nano_systems.json's systems as
+// stored (the card's and this device's own), cardIds the card's systems' ids. Each device-only system
+// is shown, as (its index into local, the id the view shows it under), except one that is the card's
+// system with its id (cards): the card's entry shows it. One whose id a card system, or a device-only
+// system shown before it, also has gets a view id by nano_makeUniqueSystem's suffix scheme (id_2,
+// id_3, ...: the first no system in local and no card system has), so both show and neither takes the
+// other's fields. Only the view's: nano_systems.json keeps its own id (XmbSystem::storedId), and its
+// romDir, folders and imported icon are its own and stay so. In local's order.
+std::vector<std::pair<size_t, std::string>> deviceOnlyViewIds(const std::vector<LocalSystem>& local,
+                                                              const std::vector<std::string>& cardIds);
+
+// The display name of a system the view shows under another id: name as it is when no other system has
+// it (taken, compared without regard to ASCII case); else name followed by " 2", " 3", ...: the first
+// none has. Only the view's, like the id (XmbSystem::storedName).
+std::string distinctName(const std::string& name, const std::vector<std::string>& taken);
+
+// Whether one of refs (systems' iconRefs) names the file path ("file:<path>", gsIconFileSelect's form).
+bool iconFileUsed(const std::string& path, const std::vector<std::string>& refs);
+
+// The file an icon imported for the system with id goes to in dir: <dir>/<id>.png, else <id>_2.png,
+// <id>_3.png, ...: the first none of refs (the other systems' iconRefs, this device's own systems the
+// view does not show among them) names. So a card's system never overwrites the imported icon of this
+// device's own system with its id (OA-56), whatever the view shows.
+std::string iconFileFor(const std::string& dir, const std::string& id, const std::vector<std::string>& refs);
+
+// OA-55 Q5's one-time import of ES-DE's labels, made gamelist by gamelist so that one which cannot be
+// read does not keep it waiting for ever. The first pass reads every gamelist (retryOnly false); what
+// a pass reads is imported, and the gamelists it could not read are kept (retry: their ES-DE system
+// folders) and are the only ones the next passes read. The import is over once a pass leaves none.
+struct LabelImport {
+    bool retryOnly = false;
+    std::vector<std::string> retry;   // the folders left to read (labelImportAfter's: sorted, each once)
+};
+
+// Whether a pass made in state reads the gamelist of the ES-DE system folder folder.
+bool labelImportReads(const LabelImport& state, const std::string& folder);
+
+// The state after a pass made in state that could not read the gamelists of the folders unreadable.
+// A folder the pass did not read is not kept (it was imported before). *done (when given) is set when
+// none is left: the import is over.
+LabelImport labelImportAfter(const LabelImport& state, const std::vector<std::string>& unreadable, bool* done);
+
+// An exclusive lock on the file at path (flock; the file is made, mode 0600, when missing), waited
+// for and held while the object lives. The two Nano processes (the home and the overlay) take it
+// around a load-change-save of a file they both write, so neither loses the other's change (OA-46's
+// game picks, nano_game_emulators.json). Not reentrant: a second FileLock on the same path waits for
+// the first, in this process too. held() is false when the lock file cannot be opened or locked; the
+// caller goes on without it (and says so in its log). The lock file belongs to the uid that made it
+// (root today) and only that uid can open it (0600, so no app can hold the lock); when Nano moves to
+// Android's system uid (OA-31), that move has to chown or remove the old lock file, and Nano's
+// SELinux domain needs the lock permission on it.
+class FileLock {
+public:
+    explicit FileLock(const std::string& path);
+    ~FileLock();
+    FileLock(const FileLock&) = delete;
+    FileLock& operator=(const FileLock&) = delete;
+    bool held() const { return mHeld; }
+
+private:
+    int mFd = -1;
+    bool mHeld = false;
+};
 
 }  // namespace nanosys
 }  // namespace android

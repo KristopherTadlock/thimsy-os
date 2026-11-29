@@ -16,6 +16,7 @@
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuPS3.h"
 #include "NanoMenuPS3Bg.h"
+#include "NanoSystemsHeal.h"   // iconFileFor (OA-56)
 
 #include <dirent.h>
 #include <linux/input.h>   // BTN_* codes for the touch button hints
@@ -203,8 +204,10 @@ void NanoMenu::gsOpenIconFilePicker() {
 
 // Commit a user-chosen image as this system's icon. The source can live on an SD card or a share
 // that may be unmounted later, so the file is copied into nano's own storage
-// (/data/system/nano_user_icons/<id>.png) and referenced by a stable "file:" path. gsRemoveSystem
-// already unlinks that same path, so a deleted custom system cleans up its imported icon too.
+// (/data/system/nano_user_icons/<id>.png, or <id>_2.png and so on when another system's icon is that
+// file: nanosys::iconFileFor) and referenced by a stable "file:" path. gsRemoveSystem unlinks it
+// unless another system's icon is that file, so a deleted custom system cleans up its imported icon
+// too, and this device's own system with its id keeps its own (OA-56).
 void NanoMenu::gsIconFileSelect(const std::string& path) {
     if (mGsEditIdx < 0 || mGsEditIdx >= (int)mXmbSystems.size() || path.empty()) return;
     XmbSystem& s = mXmbSystems[mGsEditIdx];
@@ -229,7 +232,9 @@ void NanoMenu::gsIconFileSelect(const std::string& path) {
     }
 
     mkdir("/data/system/nano_user_icons", 0771);
-    std::string dst = "/data/system/nano_user_icons/" + s.id + ".png";
+    // <id>.png, unless another system's icon is that file (OA-56: this device's own system with this
+    // id, held behind the card's entry or shown under a view id, keeps its own): then a free name.
+    std::string dst = nanosys::iconFileFor("/data/system/nano_user_icons", s.id, otherIconRefs(mGsEditIdx));
     // Copy the raw bytes verbatim (preserve the user's exact file; the decode above was only a check).
     bool ok = false;
     FILE* in = fopen(path.c_str(), "rb");
