@@ -76,11 +76,29 @@ pub struct AssembleOptions {
     pub firmware: bool,
 }
 
-/// A firmware file's name in a download cache: the start of its sha256 and
-/// its own name, so files with one name and different contents differ.
+/// A file's name in a download cache: the start of its sha256 and its own
+/// name, so files with one name and different contents differ, and a file
+/// two devices share is kept once.
+pub fn cached_as(sha256: &str, file: &str) -> String {
+    format!("{}-{file}", sha256.get(..16).unwrap_or(sha256))
+}
+
+/// A firmware file's name in a download cache.
 pub fn cache_name(f: &Firmware) -> String {
     let base = f.path.rsplit('/').next().unwrap_or(&f.path);
-    format!("{}-{base}", &f.sha256[..16])
+    cached_as(&f.sha256, base)
+}
+
+/// A part's compressed file, as the download cache keeps it.
+fn part_artifact(part: &Part) -> Artifact {
+    let name = cached_as(&part.sha256, &part.file);
+    artifact(&part.name, &name, part.bytes, &part.sha256, &part.urls)
+}
+
+/// A part's bmap, as the download cache keeps it.
+fn bmap_artifact(part: &Part) -> Artifact {
+    let b = &part.bmap;
+    artifact(&b.file, &cached_as(&b.sha256, &b.file), b.bytes, &b.sha256, &b.urls)
 }
 
 fn artifact(id: &str, file: &str, bytes: u64, sha256: &str, urls: &[String]) -> Artifact {
@@ -198,7 +216,8 @@ fn fetch_firmware(
                     .fixes
                     .as_ref()
                     .context("the cards file lists no fixes tar")?;
-                let a = artifact(&t.file, &t.file, t.bytes, &t.sha256, &t.urls);
+                let name = cached_as(&t.sha256, &t.file);
+                let a = artifact(&t.file, &name, t.bytes, &t.sha256, &t.urls);
                 let path = dl.cache.get(&a, rep)?;
                 let span = crate::archive::Span::whole(&path)?;
                 fixes = Some(crate::bundle::Bundle::index(&[span])?);
@@ -505,8 +524,7 @@ fn fetch_and_write(
     rep: &Reporter,
 ) -> Result<()> {
     if dl.kept {
-        let a = artifact(&part.name, &part.file, part.bytes, &part.sha256, &part.urls);
-        let path = dl.cache.get(&a, rep)?;
+        let path = dl.cache.get(&part_artifact(part), rep)?;
         let f = std::fs::File::open(&path).with_context(|| format!("opening {}", path.display()))?;
         return write_part(card, offset, part, map, Box::new(f), rep);
     }
@@ -584,8 +602,7 @@ fn verify_part(
 /// Downloads and parses a part's bmap.
 fn bmap_of(part: &Part, dl: &Downloads, rep: &Reporter) -> Result<Bmap> {
     let b = &part.bmap;
-    let a = artifact(&b.file, &b.file, b.bytes, &b.sha256, &b.urls);
-    let path = dl.cache.get(&a, rep)?;
+    let path = dl.cache.get(&bmap_artifact(part), rep)?;
     let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", b.file))?;
     let map = bmap::parse(&text).map_err(|e| bad_release(format!("{}: {e:#}", b.file)))?;
     if map.image_bytes != part.image_bytes {

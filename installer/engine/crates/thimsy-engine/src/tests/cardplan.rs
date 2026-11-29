@@ -80,11 +80,23 @@ fn space_with_keep_in() {
     let cache = dir.path().join("cache").join("linux");
     std::fs::create_dir_all(&cache).unwrap();
     let root = c.parts.iter().find(|x| x.name == "root").unwrap();
-    std::fs::write(cache.join(&root.file), vec![0u8; root.bytes as usize]).unwrap();
+    let kept = crate::cardwrite::cached_as(&root.sha256, &root.file);
+    std::fs::write(cache.join(kept), vec![0u8; root.bytes as usize]).unwrap();
     let p = cardplan::plan_line(&c, DEVICE, &[], Some(dir.path())).unwrap();
     assert_eq!(
         p["space"]["need"].as_u64().unwrap(),
         p["download_bytes"].as_u64().unwrap() - root.bytes
+    );
+    // Its bmap too; a file under its bare name is someone else's.
+    let b = &root.bmap;
+    let kept = crate::cardwrite::cached_as(&b.sha256, &b.file);
+    std::fs::write(cache.join(kept), vec![0u8; b.bytes as usize]).unwrap();
+    let boot = c.parts.iter().find(|x| x.name == "boot").unwrap();
+    std::fs::write(cache.join(&boot.file), vec![0u8; boot.bytes as usize]).unwrap();
+    let p = cardplan::plan_line(&c, DEVICE, &[], Some(dir.path())).unwrap();
+    assert_eq!(
+        p["space"]["need"].as_u64().unwrap(),
+        p["download_bytes"].as_u64().unwrap() - root.bytes - b.bytes
     );
 }
 

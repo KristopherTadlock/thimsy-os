@@ -305,23 +305,44 @@ fn space(cards: &Cards, d: &Device, packs: &[String], dir: &Path, download: u64)
     }
 }
 
-/// Bytes of a card's downloads already in the cache folder `cache`.
+/// Bytes of a card's downloads already in the cache folder `cache`, each
+/// file counted once, as [`download_bytes`] counts them (the cache names
+/// files by sha256 and name: `cardwrite::cached_as`).
 fn cached_bytes(cards: &Cards, d: &Device, packs: &[String], cache: &Path) -> u64 {
-    let have = |file: &str, bytes: u64| {
-        std::fs::metadata(cache.join(file)).is_ok_and(|m| m.is_file() && m.len() == bytes)
+    let have = |name: String, bytes: u64| {
+        std::fs::metadata(cache.join(name)).is_ok_and(|m| m.is_file() && m.len() == bytes)
     };
+    let cached_as = crate::cardwrite::cached_as;
+    let mut seen = BTreeSet::new();
     let mut n = 0;
     if let Ok(parts) = cards.parts_of(d) {
         for (_, _, _, p) in parts {
-            if have(&p.file, p.bytes) {
+            if seen.insert(p.sha256.clone()) && have(cached_as(&p.sha256, &p.file), p.bytes) {
                 n += p.bytes;
+            }
+            let b = &p.bmap;
+            if seen.insert(b.sha256.clone()) && have(cached_as(&b.sha256, &b.file), b.bytes) {
+                n += b.bytes;
             }
         }
     }
     if let Ok(chosen) = cards.packs_of(d, packs) {
+        let mut fixes = false;
         for f in cards.card_files(d, &chosen) {
-            if f.link_to.is_none() && have(&crate::cardwrite::cache_name(f), f.bytes) {
+            if f.link_to.is_some() {
+                continue;
+            }
+            if f.source.kind == "thimsy-release" {
+                fixes = true;
+            } else if seen.insert(f.sha256.clone())
+                && have(crate::cardwrite::cache_name(f), f.bytes)
+            {
                 n += f.bytes;
+            }
+        }
+        if let Some(t) = cards.fixes.as_ref().filter(|_| fixes) {
+            if have(cached_as(&t.sha256, &t.file), t.bytes) {
+                n += t.bytes;
             }
         }
     }
