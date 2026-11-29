@@ -174,6 +174,12 @@ release), which adds custom Vulkan drivers on Mali GPUs, with four fixes
 - contiguous allocations no longer leak pages (SvC Chaos's gray screen)
   ([faux123/hakuX `7464936`](https://github.com/faux123/hakuX/commit/7464936119370dfa79f8b220d2b937ece811e7d1)).
 
+`tools/hakux/patches` also has a fix of Thimsy's own, for the next hakuX
+build (`thimsy2`, not built or mirrored yet): a game is no longer closed when
+the display changes under it. A monitor has its own density (284 dpi at
+1440p), and a new density made hakuX's game screen again, which ended the
+game (a game moved to a monitor, or a monitor's new mode).
+
 It is the release variant, built by `tools/hakux` (see "hakuX from source"),
 signed with this project's key and mirrored in this repo's `app-mirror-1`
 release as `hakuX-1.3.0-a7cdb5a-thimsy1.apk`, with its corresponding source
@@ -1764,6 +1770,13 @@ monitor isn't at the new mode within 3 s), so a monitor that shows nothing
 comes back without the Cube's screen, even if Nano stops. Android holds the
 mode, so neither an app nor a game's frame rate can switch the monitor to
 another one.
+- **Modes wider than 1920** (2560 x 1440, 4K30 and 4K60 (4:2:0)) run the
+  Cube's second display controller in bypass, where it shows one layer only.
+  So on such a monitor the GPU draws every window into one picture, in
+  Mirror, Docked and Dual Screen, for every app, from the frame the mode
+  starts. In test 42 a game with a second layer (hakuX's game over its own
+  window) hung the Cube at 1440p until it rebooted. 1920 x 1080 and lower
+  keep the display controller's own composition.
 - **Kept modes** are remembered per monitor model (the maker, product, year
   and name it reports; two monitors of the same model share one), and come
   back at the next connect unless the link no longer carries them (another

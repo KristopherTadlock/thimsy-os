@@ -186819,7 +186819,7 @@ index 11759b855f2..fb7dd4d3b62 100644
  
      // Debugging
 diff --git a/frameworks/native/services/surfaceflinger/CompositionEngine/include/compositionengine/Output.h b/frameworks/native/services/surfaceflinger/CompositionEngine/include/compositionengine/Output.h
-index 46a3764469d..f25ac78e84f 100644
+index 46a3764469d..f92cbfb4c3a 100644
 --- a/frameworks/native/services/surfaceflinger/CompositionEngine/include/compositionengine/Output.h
 +++ b/frameworks/native/services/surfaceflinger/CompositionEngine/include/compositionengine/Output.h
 @@ -26,6 +26,7 @@
@@ -186830,7 +186830,7 @@ index 46a3764469d..f25ac78e84f 100644
  #include <ftl/future.h>
  #include <renderengine/LayerSettings.h>
  #include <ui/Fence.h>
-@@ -200,6 +201,12 @@ public:
+@@ -200,6 +201,15 @@ public:
      // Sets the filter for this output. See Output::includesLayer.
      virtual void setLayerFilter(ui::LayerFilter) = 0;
  
@@ -186839,6 +186839,9 @@ index 46a3764469d..f25ac78e84f 100644
 +
 +    // Thimsy: how the frame reaches the composer in the monitor's 4:2:0 modes (ThimsyYuv420.h).
 +    virtual void setThimsyYuv420(ThimsyYuv420) = 0;
++
++    // Thimsy: whether this output is a monitor whose mode shows one layer only (OutputCompositionState).
++    virtual void setThimsySingleLayer(bool) = 0;
 +
      // Sets the output color mode
      virtual void setColorProfile(const ColorProfile&) = 0;
@@ -186933,7 +186936,7 @@ index 2dc9a1a49ae..64f45266cbc 100644
      bool mIsDisconnected = false;
      Hwc2::PowerAdvisor* mPowerAdvisor = nullptr;
 diff --git a/frameworks/native/services/surfaceflinger/CompositionEngine/include/compositionengine/impl/Output.h b/frameworks/native/services/surfaceflinger/CompositionEngine/include/compositionengine/impl/Output.h
-index 911d67b5edc..a966f05ba2b 100644
+index 911d67b5edc..5a6b719d91a 100644
 --- a/frameworks/native/services/surfaceflinger/CompositionEngine/include/compositionengine/impl/Output.h
 +++ b/frameworks/native/services/surfaceflinger/CompositionEngine/include/compositionengine/impl/Output.h
 @@ -24,9 +24,12 @@
@@ -186949,16 +186952,17 @@ index 911d67b5edc..a966f05ba2b 100644
  
  #include <memory>
  #include <utility>
-@@ -52,6 +55,8 @@ public:
+@@ -52,6 +55,9 @@ public:
      void setNextBrightness(float brightness) override;
      void setDisplaySize(const ui::Size&) override;
      void setLayerFilter(ui::LayerFilter) override;
 +    void setThimsyMirror(bool) override;
 +    void setThimsyYuv420(ThimsyYuv420) override;
++    void setThimsySingleLayer(bool) override;
      ui::Transform::RotationFlags getTransformHint() const override;
  
      void setColorTransform(const compositionengine::CompositionRefreshArgs&) override;
-@@ -160,7 +165,23 @@ protected:
+@@ -160,7 +166,23 @@ protected:
  
      const std::string& getNamePlusId() const { return mNamePlusId; }
  
@@ -186982,7 +186986,7 @@ index 911d67b5edc..a966f05ba2b 100644
      void dirtyEntireOutput();
      void updateCompositionStateForBorder(const compositionengine::CompositionRefreshArgs&);
      compositionengine::OutputLayer* findLayerRequestingBackgroundComposition() const;
-@@ -170,6 +191,11 @@ private:
+@@ -170,6 +192,11 @@ private:
              const compositionengine::CompositionRefreshArgs&) const;
      void updateHwcAsyncWorker();
      float getHdrSdrRatio(const std::shared_ptr<renderengine::ExternalTexture>& buffer) const;
@@ -186994,7 +186998,7 @@ index 911d67b5edc..a966f05ba2b 100644
  
      std::string mName;
      std::string mNamePlusId;
-@@ -182,6 +208,15 @@ private:
+@@ -182,6 +209,15 @@ private:
      std::unique_ptr<ClientCompositionRequestCache> mClientCompositionRequestCache;
      std::unique_ptr<planner::Planner> mPlanner;
      std::unique_ptr<HwcAsyncWorker> mHwComposerAsyncWorker;
@@ -187011,7 +187015,7 @@ index 911d67b5edc..a966f05ba2b 100644
      bool mPredictCompositionStrategy = false;
      bool mOffloadPresent = false;
 diff --git a/frameworks/native/services/surfaceflinger/CompositionEngine/include/compositionengine/impl/OutputCompositionState.h b/frameworks/native/services/surfaceflinger/CompositionEngine/include/compositionengine/impl/OutputCompositionState.h
-index fa4df8edf55..2eefc7bdade 100644
+index fa4df8edf55..76de7947686 100644
 --- a/frameworks/native/services/surfaceflinger/CompositionEngine/include/compositionengine/impl/OutputCompositionState.h
 +++ b/frameworks/native/services/surfaceflinger/CompositionEngine/include/compositionengine/impl/OutputCompositionState.h
 @@ -34,6 +34,7 @@
@@ -187022,7 +187026,7 @@ index fa4df8edf55..2eefc7bdade 100644
  #include <renderengine/BorderRenderInfo.h>
  #include <ui/LayerStack.h>
  #include <ui/Rect.h>
-@@ -68,6 +69,15 @@ struct OutputCompositionState {
+@@ -68,6 +69,20 @@ struct OutputCompositionState {
      // If true, the current frame reused the buffer from a previous client composition
      bool reusedClientComposition{false};
  
@@ -187034,6 +187038,11 @@ index fa4df8edf55..2eefc7bdade 100644
 +    // converted to NV12 on the GPU and handed to the composer as the client target
 +    // (Output::setThimsyYuv420). Off on every other display and mode.
 +    ThimsyYuv420 thimsyYuv420{ThimsyYuv420::Off};
++
++    // Thimsy: a monitor whose mode is wider than 1920, where the second display controller runs in
++    // bypass and shows one layer only (a second one hangs it): every layer is composed on the GPU
++    // into the client target (SurfaceFlinger::gammaNeedsSingleLayer, GammaDpuBypass.h).
++    bool thimsySingleLayer{false};
 +
      // The conditions for including a layer on this output
      ui::LayerFilter layerFilter;
@@ -187194,15 +187203,16 @@ index 00000000000..d6fe55d1f01
 +
 +} // namespace android::compositionengine::impl
 diff --git a/frameworks/native/services/surfaceflinger/CompositionEngine/include/compositionengine/mock/Output.h b/frameworks/native/services/surfaceflinger/CompositionEngine/include/compositionengine/mock/Output.h
-index 95ea3a4ed77..e4ef350ccc0 100644
+index 95ea3a4ed77..9382ced959d 100644
 --- a/frameworks/native/services/surfaceflinger/CompositionEngine/include/compositionengine/mock/Output.h
 +++ b/frameworks/native/services/surfaceflinger/CompositionEngine/include/compositionengine/mock/Output.h
-@@ -45,6 +45,8 @@ public:
+@@ -45,6 +45,9 @@ public:
      MOCK_CONST_METHOD0(getTransformHint, ui::Transform::RotationFlags());
  
      MOCK_METHOD(void, setLayerFilter, (ui::LayerFilter));
 +    MOCK_METHOD(void, setThimsyMirror, (bool));
 +    MOCK_METHOD(void, setThimsyYuv420, (ThimsyYuv420));
++    MOCK_METHOD(void, setThimsySingleLayer, (bool));
      MOCK_METHOD(bool, includesLayer, (ui::LayerFilter), (const));
      MOCK_METHOD(bool, includesLayer, (const sp<compositionengine::LayerFE>&), (const));
  
@@ -187410,7 +187420,7 @@ index 2d10866db37..b14e655533b 100644
      out.append("\n");
  }
 diff --git a/frameworks/native/services/surfaceflinger/CompositionEngine/src/Output.cpp b/frameworks/native/services/surfaceflinger/CompositionEngine/src/Output.cpp
-index 868e4595e64..9bec0b39d2b 100644
+index 868e4595e64..d8fbdb86087 100644
 --- a/frameworks/native/services/surfaceflinger/CompositionEngine/src/Output.cpp
 +++ b/frameworks/native/services/surfaceflinger/CompositionEngine/src/Output.cpp
 @@ -28,6 +28,7 @@
@@ -187447,7 +187457,7 @@ index 868e4595e64..9bec0b39d2b 100644
  
  bool Output::isValid() const {
      return mDisplayColorProfile && mDisplayColorProfile->isValid() && mRenderSurface &&
-@@ -431,6 +442,66 @@ void Output::setLayerFilter(ui::LayerFilter filter) {
+@@ -431,6 +442,74 @@ void Output::setLayerFilter(ui::LayerFilter filter) {
      dirtyEntireOutput();
  }
  
@@ -187455,6 +187465,14 @@ index 868e4595e64..9bec0b39d2b 100644
 +    if (getState().thimsyMirror == mirror) return;
 +    editState().thimsyMirror = mirror;
 +    if (!mirror) mThimsyMirrorFrame.reset();
++    dirtyEntireOutput();
++}
++
++// Thimsy: SurfaceFlinger::gammaNeedsSingleLayer, every frame: on from the frame a mode wider than
++// 1920 starts, off from the frame a narrower one does.
++void Output::setThimsySingleLayer(bool singleLayer) {
++    if (getState().thimsySingleLayer == singleLayer) return;
++    editState().thimsySingleLayer = singleLayer;
 +    dirtyEntireOutput();
 +}
 +
@@ -187514,7 +187532,7 @@ index 868e4595e64..9bec0b39d2b 100644
  void Output::setColorTransform(const compositionengine::CompositionRefreshArgs& args) {
      auto& colorTransformMatrix = editState().colorTransformMatrix;
      if (!args.colorTransformMatrix || colorTransformMatrix == args.colorTransformMatrix) {
-@@ -567,6 +638,11 @@ Region Output::getDirtyRegion() const {
+@@ -567,6 +646,11 @@ Region Output::getDirtyRegion() const {
  }
  
  bool Output::includesLayer(ui::LayerFilter filter) const {
@@ -187526,7 +187544,7 @@ index 868e4595e64..9bec0b39d2b 100644
      return getState().layerFilter.includes(filter);
  }
  
-@@ -643,7 +719,9 @@ ftl::Future<std::monostate> Output::present(
+@@ -643,7 +727,9 @@ ftl::Future<std::monostate> Output::present(
      beginFrame();
  
      GpuCompositionResult result;
@@ -187537,7 +187555,7 @@ index 868e4595e64..9bec0b39d2b 100644
      if (predictCompositionStrategy) {
          result = prepareFrameAsync();
      } else {
-@@ -681,6 +759,14 @@ void Output::uncacheBuffers(std::vector<uint64_t> const& bufferIdsToUncache) {
+@@ -681,6 +767,14 @@ void Output::uncacheBuffers(std::vector<uint64_t> const& bufferIdsToUncache) {
      for (auto outputLayer : getOutputLayersOrderedByZ()) {
          outputLayer->uncacheBuffers(bufferIdsToUncache);
      }
@@ -187552,29 +187570,31 @@ index 868e4595e64..9bec0b39d2b 100644
  }
  
  void Output::rebuildLayerStacks(const compositionengine::CompositionRefreshArgs& refreshArgs,
-@@ -1041,7 +1127,10 @@ void Output::updateCompositionState(const compositionengine::CompositionRefreshA
+@@ -1041,7 +1135,12 @@ void Output::updateCompositionState(const compositionengine::CompositionRefreshA
      }
  
      mLayerRequestingBackgroundBlur = findLayerRequestingBackgroundComposition();
 -    bool forceClientComposition = mLayerRequestingBackgroundBlur != nullptr;
 +    // Thimsy: in the 4:2:0 mode every layer is CLIENT on every frame: at 4K60 the composer shows
-+    // only the NV12 client target (a DEVICE layer would reach the DPU as RGBA and show black).
++    // only the NV12 client target (a DEVICE layer would reach the DPU as RGBA and show black). On a
++    // monitor in bypass too (thimsySingleLayer): a second DEVICE layer there hangs the DPU.
 +    bool forceClientComposition = mLayerRequestingBackgroundBlur != nullptr ||
-+            getState().thimsyMirror || getState().thimsyYuv420 == ThimsyYuv420::ClientTarget;
++            getState().thimsyMirror || getState().thimsyYuv420 == ThimsyYuv420::ClientTarget ||
++            getState().thimsySingleLayer;
  
      for (auto* layer : getOutputLayersOrderedByZ()) {
          layer->updateCompositionState(refreshArgs.updatingGeometryThisFrame,
-@@ -1049,7 +1138,8 @@ void Output::updateCompositionState(const compositionengine::CompositionRefreshA
+@@ -1049,7 +1148,8 @@ void Output::updateCompositionState(const compositionengine::CompositionRefreshA
                                                forceClientComposition,
                                        refreshArgs.internalDisplayRotationFlags);
  
 -        if (mLayerRequestingBackgroundBlur == layer) {
 +        if (mLayerRequestingBackgroundBlur == layer && !getState().thimsyMirror &&
-+            getState().thimsyYuv420 == ThimsyYuv420::Off) {
++            getState().thimsyYuv420 == ThimsyYuv420::Off && !getState().thimsySingleLayer) {
              forceClientComposition = false;
          }
      }
-@@ -1267,6 +1357,12 @@ ui::Dataspace Output::getBestDataspace(ui::Dataspace* outHdrDataSpace,
+@@ -1267,6 +1367,12 @@ ui::Dataspace Output::getBestDataspace(ui::Dataspace* outHdrDataSpace,
  
  compositionengine::Output::ColorProfile Output::pickColorProfile(
          const compositionengine::CompositionRefreshArgs& refreshArgs) const {
@@ -187587,7 +187607,7 @@ index 868e4595e64..9bec0b39d2b 100644
      if (refreshArgs.outputColorSetting == OutputColorSetting::kUnmanaged) {
          return ColorProfile{ui::ColorMode::NATIVE, ui::Dataspace::UNKNOWN,
                              ui::RenderIntent::COLORIMETRIC};
-@@ -1439,6 +1535,10 @@ void Output::devOptRepaintFlash(const compositionengine::CompositionRefreshArgs&
+@@ -1439,6 +1545,10 @@ void Output::devOptRepaintFlash(const compositionengine::CompositionRefreshArgs&
      if (CC_LIKELY(!refreshArgs.devOptFlashDirtyRegionsDelay)) {
          return;
      }
@@ -187598,7 +187618,7 @@ index 868e4595e64..9bec0b39d2b 100644
  
      if (getState().isEnabled) {
          if (const auto dirtyRegion = getDirtyRegion(); !dirtyRegion.isEmpty()) {
-@@ -1465,6 +1565,12 @@ void Output::finishFrame(GpuCompositionResult&& result) {
+@@ -1465,6 +1575,12 @@ void Output::finishFrame(GpuCompositionResult&& result) {
      if (!outputState.isEnabled) {
          return;
      }
@@ -187611,7 +187631,7 @@ index 868e4595e64..9bec0b39d2b 100644
  
      std::optional<base::unique_fd> optReadyFence;
      std::shared_ptr<renderengine::ExternalTexture> buffer;
-@@ -1572,10 +1678,15 @@ std::optional<base::unique_fd> Output::composeSurfaces(
+@@ -1572,10 +1688,15 @@ std::optional<base::unique_fd> Output::composeSurfaces(
  
      renderengine::DisplaySettings clientCompositionDisplay =
              generateClientCompositionDisplaySettings(tex);
@@ -187628,7 +187648,7 @@ index 868e4595e64..9bec0b39d2b 100644
      std::vector<LayerFE*> clientCompositionLayersFE;
      std::vector<LayerFE::LayerSettings> clientCompositionLayers =
              generateClientCompositionRequests(supportsProtectedContent,
-@@ -1624,10 +1735,13 @@ std::optional<base::unique_fd> Output::composeSurfaces(
+@@ -1624,10 +1745,13 @@ std::optional<base::unique_fd> Output::composeSurfaces(
                     });
  
      const nsecs_t renderEngineStart = systemTime();
@@ -187646,7 +187666,7 @@ index 868e4595e64..9bec0b39d2b 100644
  
      if (mClientCompositionRequestCache && fenceStatus(fenceResult) != NO_ERROR) {
          // If rendering was not successful, remove the request from the cache.
-@@ -1652,6 +1766,248 @@ std::optional<base::unique_fd> Output::composeSurfaces(
+@@ -1652,6 +1776,248 @@ std::optional<base::unique_fd> Output::composeSurfaces(
      return base::unique_fd(fence->dup());
  }
  
@@ -187895,7 +187915,7 @@ index 868e4595e64..9bec0b39d2b 100644
  renderengine::DisplaySettings Output::generateClientCompositionDisplaySettings(
          const std::shared_ptr<renderengine::ExternalTexture>& buffer) const {
      const auto& outputState = getState();
-@@ -1693,6 +2049,11 @@ renderengine::DisplaySettings Output::generateClientCompositionDisplaySettings(
+@@ -1693,6 +2059,11 @@ renderengine::DisplaySettings Output::generateClientCompositionDisplaySettings(
      }
      clientCompositionDisplay.deviceHandlesColorTransform =
              outputState.usesDeviceComposition || getSkipColorTransform();
@@ -187907,7 +187927,7 @@ index 868e4595e64..9bec0b39d2b 100644
      return clientCompositionDisplay;
  }
  
-@@ -1858,7 +2219,9 @@ void Output::presentFrameAndReleaseLayers() {
+@@ -1858,7 +2229,9 @@ void Output::presentFrameAndReleaseLayers() {
          // client target acquire fence when it is available, even though
          // this is suboptimal.
          // TODO(b/121291683): Track previous frame client target acquire fence.
@@ -187918,7 +187938,7 @@ index 868e4595e64..9bec0b39d2b 100644
              releaseFence =
                      Fence::merge("LayerRelease", releaseFence, frame.clientTargetAcquireFence);
          }
-@@ -1883,7 +2246,8 @@ void Output::presentFrameAndReleaseLayers() {
+@@ -1883,7 +2256,8 @@ void Output::presentFrameAndReleaseLayers() {
  
  void Output::renderCachedSets(const CompositionRefreshArgs& refreshArgs) {
      const auto& outputState = getState();
@@ -187928,7 +187948,7 @@ index 868e4595e64..9bec0b39d2b 100644
          mPlanner->renderCachedSets(outputState, refreshArgs.scheduledFrameTime,
                                     outputState.usesDeviceComposition || getSkipColorTransform());
      }
-@@ -1908,6 +2272,11 @@ bool Output::getSkipColorTransform() const {
+@@ -1908,6 +2282,11 @@ bool Output::getSkipColorTransform() const {
  
  compositionengine::Output::FrameFences Output::presentFrame() {
      compositionengine::Output::FrameFences result;
@@ -187941,15 +187961,16 @@ index 868e4595e64..9bec0b39d2b 100644
          result.clientTargetAcquireFence = mRenderSurface->getClientTargetAcquireFence();
      }
 diff --git a/frameworks/native/services/surfaceflinger/CompositionEngine/src/OutputCompositionState.cpp b/frameworks/native/services/surfaceflinger/CompositionEngine/src/OutputCompositionState.cpp
-index 39cf67165a6..899ad5d3824 100644
+index 39cf67165a6..58169259463 100644
 --- a/frameworks/native/services/surfaceflinger/CompositionEngine/src/OutputCompositionState.cpp
 +++ b/frameworks/native/services/surfaceflinger/CompositionEngine/src/OutputCompositionState.cpp
-@@ -31,6 +31,8 @@ void OutputCompositionState::dump(std::string& out) const {
+@@ -31,6 +31,9 @@ void OutputCompositionState::dump(std::string& out) const {
      dumpVal(out, "usesClientComposition", usesClientComposition);
      dumpVal(out, "flipClientTarget", flipClientTarget);
      dumpVal(out, "reusedClientComposition", reusedClientComposition);
 +    dumpVal(out, "thimsyMirror", thimsyMirror);
 +    dumpVal(out, "thimsyYuv420", ftl::enum_string(thimsyYuv420));
++    dumpVal(out, "thimsySingleLayer", thimsySingleLayer);
  
      out.append("\n   ");
      dumpVal(out, "layerFilter", layerFilter);
@@ -188657,6 +188678,39 @@ index 0966fe04969..6bd426547de 100644
      snapshot.contentOpaque = snapshot.isContentOpaque();
      snapshot.isOpaque = snapshot.contentOpaque && !snapshot.roundedCorner.hasRoundedCorners() &&
              snapshot.color.a == 1.f;
+diff --git a/frameworks/native/services/surfaceflinger/GammaDpuBypass.h b/frameworks/native/services/surfaceflinger/GammaDpuBypass.h
+new file mode 100644
+index 00000000000..758fb6c86b1
+--- /dev/null
++++ b/frameworks/native/services/surfaceflinger/GammaDpuBypass.h
+@@ -0,0 +1,27 @@
++/*
++ * GammaOS: which monitor modes run the second display controller (DPU1) in bypass, kept apart from
++ * SurfaceFlinger so a host test can run it (thimsy-os tests/unit/test_surfaceflinger_bypass.py).
++ *
++ * A mode wider than 1920 (2560x1440, 3840x2160, 4096x2160) puts DPU1 in bypass (the DisplayPort
++ * driver's P2 / WIDE patches, thimsy-os scripts/sprd_drm.py). Bypass sends two pixels per clock from
++ * one hardware layer. When the composer gives it a second device layer (a game's SurfaceView over
++ * its window), the display controller hangs and the watchdog resets the device (build 43, a game
++ * at 2560x1440). So SurfaceFlinger composes every layer of such a monitor on the GPU into the one
++ * client target (Output::setThimsySingleLayer). 1920 wide or less is DPU1's normal mode, which
++ * takes several layers.
++ */
++#pragma once
++
++#include <cstdint>
++
++namespace android::gammadpu {
++
++// The widest mode DPU1 shows in its normal mode.
++constexpr int32_t kNormalMaxWidth = 1920;
++
++// Whether a mode WIDTH pixels wide runs DPU1 in bypass.
++constexpr bool bypass(int32_t width) {
++    return width > kNormalMaxWidth;
++}
++
++}  // namespace android::gammadpu
 diff --git a/frameworks/native/services/surfaceflinger/GammaVsyncWatch.h b/frameworks/native/services/surfaceflinger/GammaVsyncWatch.h
 new file mode 100644
 index 00000000000..dca7110e8ea
@@ -188784,7 +188838,7 @@ index 50ba9bff3fd..3ff8f36e717 100644
  
      bool supportsCompositionStrategyPrediction() const override { return false; }
 diff --git a/frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp b/frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp
-index ec930abfc68..5413c940db9 100644
+index ec930abfc68..c026924f061 100644
 --- a/frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp
 +++ b/frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp
 @@ -76,6 +76,7 @@
@@ -188923,7 +188977,7 @@ index ec930abfc68..5413c940db9 100644
          const bool bfiEnabled =
                  android::base::GetBoolProperty("persist.gammaos.bfi.enable", false);
          const bool preFxOK =
-@@ -3155,6 +3202,19 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
+@@ -3155,6 +3202,25 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
          if (!skipOutput) {
              ftl::FakeGuard guard(mStateLock);
              if (const auto display = getCompositionDisplayLocked(id)) {
@@ -188940,10 +188994,16 @@ index ec930abfc68..5413c940db9 100644
 +                if (display->getState().thimsyYuv420 != yuvBefore) {
 +                    mVisibleRegionsDirty = true;   // every layer's composition changes
 +                }
++                // GammaOS: a monitor in DPU1's bypass gets one layer, the client target.
++                const bool singleLayer = device && gammaNeedsSingleLayer(*device);
++                if (display->getState().thimsySingleLayer != singleLayer) {
++                    mVisibleRegionsDirty = true;   // every layer's composition changes
++                }
++                display->setThimsySingleLayer(singleLayer);
                  refreshArgs.outputs.push_back(display);
              }
          }
-@@ -3500,7 +3560,7 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
+@@ -3500,7 +3566,7 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
      }
  
      // GammaOS: if post-processing shader is enabled, force GPU composition
@@ -188952,7 +189012,7 @@ index ec930abfc68..5413c940db9 100644
          refreshArgs.devOptForceClientComposition = true;
      }
      
-@@ -3835,7 +3895,7 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
+@@ -3835,7 +3901,7 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
      sPrevCtmActive = ctmActiveNow;
  
      // GammaOS: if post-processing shader is enabled, force GPU composition
@@ -188961,7 +189021,7 @@ index ec930abfc68..5413c940db9 100644
          refreshArgs.devOptForceClientComposition = true;
      }
  
-@@ -4953,6 +5013,7 @@ void SurfaceFlinger::processDisplayAdded(const wp<IBinder>& displayToken,
+@@ -4953,6 +5019,7 @@ void SurfaceFlinger::processDisplayAdded(const wp<IBinder>& displayToken,
      // so we must not lock it again here.
      if (const auto& physical = state.physical) {
          updateDisplayDelayLocked(physical->id);
@@ -188969,7 +189029,7 @@ index ec930abfc68..5413c940db9 100644
      }
  
      // For an external display, loadDisplayModes already attempted to select the same mode
-@@ -4986,11 +5047,31 @@ void SurfaceFlinger::processDisplayRemoved(const wp<IBinder>& displayToken) {
+@@ -4986,11 +5053,31 @@ void SurfaceFlinger::processDisplayRemoved(const wp<IBinder>& displayToken) {
              releaseVirtualDisplay(display->getVirtualId());
          } else {
              mScheduler->unregisterDisplay(display->getPhysicalId());
@@ -189002,7 +189062,7 @@ index ec930abfc68..5413c940db9 100644
      // GammaOS: drop any delay tracking for this physical display.
      // processDisplayRemoved is called with mStateLock held (REQUIRES(mStateLock)),
      // so do not acquire the lock again here.
-@@ -5065,7 +5146,7 @@ void SurfaceFlinger::processDisplayChanged(const wp<IBinder>& displayToken,
+@@ -5065,7 +5152,7 @@ void SurfaceFlinger::processDisplayChanged(const wp<IBinder>& displayToken,
              // GammaOS: when display orientation changes, skip HWC presentDisplay for
              // a few frames to prevent vendor hwcomposer blitter crashes
              // (MTK BliterNode::invalidate) during the transition.
@@ -189011,7 +189071,7 @@ index ec930abfc68..5413c940db9 100644
                  const int kSkipFrames = 5;
                  display->getCompositionDisplay()->editState().skipHwcPresentFrames = kSkipFrames;
                  ALOGI("Display orientation changed (%d -> %d), skipping %d HWC present frames",
-@@ -5132,6 +5213,35 @@ void SurfaceFlinger::processDisplayChangesLocked() {
+@@ -5132,6 +5219,35 @@ void SurfaceFlinger::processDisplayChangesLocked() {
      }
  
      mDrawingState.displays = mCurrentState.displays;
@@ -189047,7 +189107,7 @@ index ec930abfc68..5413c940db9 100644
  }
  
  void SurfaceFlinger::commitTransactionsLocked(uint32_t transactionFlags) {
-@@ -5378,9 +5488,193 @@ void SurfaceFlinger::updateCursorAsync() {
+@@ -5378,9 +5494,193 @@ void SurfaceFlinger::updateCursorAsync() {
  }
  
  void SurfaceFlinger::requestHardwareVsync(PhysicalDisplayId displayId, bool enable) {
@@ -189241,7 +189301,7 @@ index ec930abfc68..5413c940db9 100644
  void SurfaceFlinger::requestDisplayModes(std::vector<display::DisplayModeRequest> modeRequests) {
      if (mBootStage != BootStage::FINISHED) {
          ALOGV("Currently in the boot stage, skipping display mode changes");
-@@ -6587,10 +6881,12 @@ uint32_t SurfaceFlinger::setDisplayStateLocked(const DisplayState& s) {
+@@ -6587,10 +6887,12 @@ uint32_t SurfaceFlinger::setDisplayStateLocked(const DisplayState& s) {
              // to prevent vendor hwcomposer blitter crashes (MTK BliterNode::invalidate)
              // during the transition. Must happen here (transaction receive) rather than
              // in processDisplayChanged (transaction commit) to win the race.
@@ -189258,7 +189318,7 @@ index ec930abfc68..5413c940db9 100644
              state.orientation = s.orientation;
              flags |= eDisplayTransactionNeeded;
          }
-@@ -7398,6 +7694,12 @@ void SurfaceFlinger::setPowerModeInternal(const sp<DisplayDevice>& display, hal:
+@@ -7398,6 +7700,12 @@ void SurfaceFlinger::setPowerModeInternal(const sp<DisplayDevice>& display, hal:
               "Trying to change power mode on inactive display without powering off active display");
  
      display->setPowerMode(mode);
@@ -189271,7 +189331,7 @@ index ec930abfc68..5413c940db9 100644
  
      const auto activeMode = display->refreshRateSelector().getActiveMode().modePtr;
      if (currentMode == hal::PowerMode::OFF) {
-@@ -7410,8 +7712,26 @@ void SurfaceFlinger::setPowerModeInternal(const sp<DisplayDevice>& display, hal:
+@@ -7410,8 +7718,26 @@ void SurfaceFlinger::setPowerModeInternal(const sp<DisplayDevice>& display, hal:
          // activated every time it is powered on.
          //
          // TODO(b/255635821): Remove the concept of active display.
@@ -189300,7 +189360,7 @@ index ec930abfc68..5413c940db9 100644
          }
  
          if (displayId == mActiveDisplayId) {
-@@ -7428,6 +7748,14 @@ void SurfaceFlinger::setPowerModeInternal(const sp<DisplayDevice>& display, hal:
+@@ -7428,6 +7754,14 @@ void SurfaceFlinger::setPowerModeInternal(const sp<DisplayDevice>& display, hal:
          }
  
          getHwComposer().setPowerMode(displayId, mode);
@@ -189315,7 +189375,7 @@ index ec930abfc68..5413c940db9 100644
          // GammaOS: Enable vsync + composition for ALL powered-on displays, not just
          // the active one. On dual-DSI devices (RG DS RK3568) the follower display
          // stays on synthetic vsync without this, blocking HWC present for 20+ seconds.
-@@ -10376,22 +10704,115 @@ sp<DisplayDevice> SurfaceFlinger::getActivatableDisplay() const {
+@@ -10376,22 +10710,143 @@ sp<DisplayDevice> SurfaceFlinger::getActivatableDisplay() const {
  
      // TODO(b/255635821): Choose the pacesetter display, considering both internal and external
      // displays. For now, pick the other internal display, assuming a dual-display foldable.
@@ -189419,6 +189479,34 @@ index ec930abfc68..5413c940db9 100644
 +    return base::GetProperty("persist.gammaos.y420.present"s, "client"s) == "off"
 +            ? ThimsyYuv420::Off
 +            : ThimsyYuv420::ClientTarget;
++}
++
++// GammaOS: a monitor whose mode is wider than 1920 runs the second display controller in bypass,
++// which shows one layer only: a second DEVICE layer (a game's SurfaceView over its window) hung it
++// at 2560x1440 until the watchdog reset the device (GammaDpuBypass.h). Such a monitor gets every
++// layer composed on the GPU into the client target, as SurfaceFlinger 1008 (HW overlays off) does,
++// in every display mode and for every app. Any external display counts, whatever gammaIsMonitor
++// says on a two-panel device. Its desired and pending modes count as well as the active one, and
++// so does the display's own size (a new resolution recreates it a commit later): the composer runs
++// a new mode from the frame that initiates it, and a frame composed on the GPU too many is safe.
++bool SurfaceFlinger::gammaNeedsSingleLayer(const DisplayDevice& display) const {
++    const auto idOpt = PhysicalDisplayId::tryCast(display.getId());
++    if (!idOpt ||
++        mPhysicalDisplays.get(*idOpt).transform(&PhysicalDisplay::isInternal).value_or(true)) {
++        return false;
++    }
++    if (gammadpu::bypass(display.getWidth()) ||
++        gammadpu::bypass(display.getActiveMode().modePtr->getWidth())) {
++        return true;
++    }
++    if (display.isModeSetPending()) {
++        if (const auto pendingOpt = display.getPendingMode();
++            pendingOpt && gammadpu::bypass(pendingOpt->mode.modePtr->getWidth())) {
++            return true;
++        }
++    }
++    const auto desiredOpt = display.getDesiredMode();
++    return desiredOpt && gammadpu::bypass(desiredOpt->mode.modePtr->getWidth());
  }
  
  void SurfaceFlinger::onActiveDisplayChangedLocked(const DisplayDevice* inactiveDisplayPtr,
@@ -189434,7 +189522,7 @@ index ec930abfc68..5413c940db9 100644
  
      if (inactiveDisplayPtr) {
          inactiveDisplayPtr->getCompositionDisplay()->setLayerCachingTexturePoolEnabled(false);
-@@ -10426,10 +10847,16 @@ void SurfaceFlinger::onActiveDisplayChangedLocked(const DisplayDevice* inactiveD
+@@ -10426,10 +10881,16 @@ void SurfaceFlinger::onActiveDisplayChangedLocked(const DisplayDevice* inactiveD
      // those devices both panels run at the same refresh rate, so swapping
      // pacesetter/follower roles is harmless even if the user is currently in
      // normal Android rather than nano.
@@ -189452,7 +189540,7 @@ index ec930abfc68..5413c940db9 100644
              pacesetterId.getPort() != static_cast<uint8_t>(nanoPort)) {
          for (const auto& [id, physical] : mPhysicalDisplays) {
              (void)physical;
-@@ -10728,10 +11155,135 @@ void SurfaceFlinger::moveSnapshotsFromCompositionArgs(
+@@ -10728,10 +11189,135 @@ void SurfaceFlinger::moveSnapshotsFromCompositionArgs(
      }
  }
  
@@ -189588,7 +189676,7 @@ index ec930abfc68..5413c940db9 100644
          nsecs_t currentTime = systemTime();
          mLayerSnapshotBuilder.forEachVisibleSnapshot(
                  [&](std::unique_ptr<frontend::LayerSnapshot>& snapshot) {
-@@ -10756,6 +11308,9 @@ std::vector<std::pair<Layer*, LayerFE*>> SurfaceFlinger::moveSnapshotsToComposit
+@@ -10756,6 +11342,9 @@ std::vector<std::pair<Layer*, LayerFE*>> SurfaceFlinger::moveSnapshotsToComposit
                      refreshArgs.layers.push_back(layerFE);
                      layers.emplace_back(legacyLayer.get(), layerFE.get());
                  });
@@ -189599,7 +189687,7 @@ index ec930abfc68..5413c940db9 100644
      if (mLegacyFrontEndEnabled && !mLayerLifecycleManagerEnabled) {
          auto moveSnapshots = [&layers, &refreshArgs, cursorOnly](Layer* layer) {
 diff --git a/frameworks/native/services/surfaceflinger/SurfaceFlinger.h b/frameworks/native/services/surfaceflinger/SurfaceFlinger.h
-index 57e9ca12be2..610235b4c76 100644
+index 57e9ca12be2..611f2a3b7d3 100644
 --- a/frameworks/native/services/surfaceflinger/SurfaceFlinger.h
 +++ b/frameworks/native/services/surfaceflinger/SurfaceFlinger.h
 @@ -57,6 +57,7 @@
@@ -189610,15 +189698,17 @@ index 57e9ca12be2..610235b4c76 100644
  #include <scheduler/Fps.h>
  #include <scheduler/PresentLatencyTracker.h>
  #include <scheduler/Time.h>
-@@ -114,6 +115,7 @@
+@@ -113,7 +114,9 @@
+ #include <aidl/android/hardware/graphics/common/DisplayHotplugEvent.h>
  #include <aidl/android/hardware/graphics/composer3/RefreshRateChangedDebugData.h>
  #include "Client.h"
++#include "GammaDpuBypass.h"
  #include "GammaRgbSampler.h"
 +#include "GammaVsyncWatch.h"
  #include <utils/Timers.h>
  
  using namespace android::surfaceflinger;
-@@ -700,7 +702,7 @@ private:
+@@ -700,7 +703,7 @@ private:
      void sample() override;
  
      // ISchedulerCallback overrides:
@@ -189627,7 +189717,7 @@ index 57e9ca12be2..610235b4c76 100644
      void requestDisplayModes(std::vector<display::DisplayModeRequest>) override;
      void kernelTimerChanged(bool expired) override;
      void triggerOnFrameRateOverridesChanged() override;
-@@ -746,7 +748,7 @@ private:
+@@ -746,7 +749,7 @@ private:
  
      // TODO(b/241285191): Replace DisplayDevice with DisplayModeRequest, and move to Scheduler.
      void dropModeRequest(const sp<DisplayDevice>&) REQUIRES(mStateLock);
@@ -189636,7 +189726,7 @@ index 57e9ca12be2..610235b4c76 100644
  
      // Called on the main thread in response to setPowerMode()
      void setPowerModeInternal(const sp<DisplayDevice>& display, hal::PowerMode mode)
-@@ -1118,9 +1120,38 @@ private:
+@@ -1118,9 +1121,39 @@ private:
  
      // Returns a display other than `mActiveDisplayId` that can be activated, if any.
      sp<DisplayDevice> getActivatableDisplay() const REQUIRES(mStateLock, kMainThreadContext);
@@ -189645,6 +189735,7 @@ index 57e9ca12be2..610235b4c76 100644
 +    bool gammaIsMirror(const DisplayDevice&) const REQUIRES(mStateLock);
 +    compositionengine::ThimsyYuv420 gammaYuv420Mode(const DisplayDevice&) const
 +            REQUIRES(mStateLock, kMainThreadContext);
++    bool gammaNeedsSingleLayer(const DisplayDevice&) const REQUIRES(mStateLock, kMainThreadContext);
 +    void gammaUpdateActiveDisplayLocked() REQUIRES(mStateLock, kMainThreadContext);
 +    // GammaOS: the active display was removed; the next one powered on is activated.
 +    bool mGammaActiveDisplayRemoved GUARDED_BY(mStateLock) = false;

@@ -462,3 +462,20 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 - Chosen: no try while the screen is off (`sys.gammaos.nano.screenoff` is 1, or `sys.screen.state` is off). The try waits and runs once the screen is on, so a monitor plugged in while asleep still gets its picture after a wake. With the battery at 95 % or more, a source that did not negotiate is left alone for the plug-in when the charger manager typed it a wall charger (`power_supply/ac/online` 1), or when it gives only the default USB current (a USB-A charger). A source that offers Type-C current and is not typed a wall charger is still tried at full charge, because the KTC and LG monitors need the try for a picture. Below 95 % nothing changed. The low-battery guard (below 10 %) is as it was.
 - Not done: remembering a charger for a minute after its try, as the bug report suggested. Nano cannot tell a charger from a monitor plugged in after it, so a monitor swapped in within that minute would get no picture. The framework fix already stops the wakes.
 - To change: `kFullPercent` in NanoTypec.h, and the full-battery branch in `typec::step` (NanoTypec.cpp). If a monitor reads `ac/online` 1 (on-device step 5), drop `v.acOnline ||` from that branch.
+
+## wide1440: hakuX rebooting the Cube on a 2560 x 1440 monitor (owner bug 3, 2026-11-29)
+
+### fix-wide1440-1: which modes get one layer
+- Bug report: new_bugs_2026-11-29.md device evidence 5 (HW overlays off fixed it).
+- Chosen: every external display whose mode is wider than 1920, the driver's own bypass rule (P2 in scripts/sprd_drm.py). It holds in Mirror, Docked and Dual Screen, for every app, and nothing turns it off. 1920 x 1080 and narrower keep the composer's own composition, so 1080p costs no GPU time. The GPU now draws every frame at 1440p and 4K30 (4K60 4:2:0 already did).
+- To change: `kNormalMaxWidth` in GammaDpuBypass.h (SurfaceFlinger's folder), and `SurfaceFlinger::gammaNeedsSingleLayer` for which displays count. If the driver's bypass rule changes, the test test_the_width_is_the_drivers fails until both agree.
+
+### fix-wide1440-2: the earlier hakuX 1440p patches
+- Bug report: 3 (fix options 1 and 2).
+- Chosen: kept 0005 (density and the other display changes in configChanges), because a density change must not end a running game. Dropped 0006 (hold the window) and 0007 (cap the swapchain at 1920 x 1080). Both were guesses at the 1440p reboot before the device showed its cause, the two layers. Neither ran on a Cube. THIMSY_BUILD in tools/hakux/build.sh is now 2. mods/added-apps.txt still installs the mirrored thimsy1 until thimsy2 is built and mirrored. The README says so, and test_hakux accepts the build before while it does.
+- To change: build hakuX (`docker compose run --rm hakux`), mirror `hakuX-1.3.0-a7cdb5a-thimsy2.apk` with its source and manifest, update its line in mods/added-apps.txt, and drop "not built or mirrored yet" from the README. To bring back 0006 or 0007, restore them from the build 43 work notes and add them to tools/hakux/patches/series.
+
+### fix-wide1440-3: no kernel guard yet
+- Bug report: device evidence 5 ("Optionally also make the kernel module refuse more than one plane in bypass").
+- Chosen: not done for build 43. It needs a new code cave in sprd-drm.ko and a device run. The SurfaceFlinger rule already keeps every layer but the client target off DPU1. A composer that sends two layers on its own (outside SurfaceFlinger) could still hang it.
+- To change: add a patch to scripts/sprd_drm.py that drops planes past the first in bypass in the atomic check, checked with llvm-objdump (dp_dock_findings.md B43-4).
