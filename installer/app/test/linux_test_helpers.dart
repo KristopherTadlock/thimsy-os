@@ -105,14 +105,8 @@ Future<void> confirmWriteHeld(WidgetTester tester) async {
 /// A drive as the fake lists it after the engine wiped its partition
 /// table: no volumes, and the fingerprint [FakeCardError.driveAfter]
 /// reports.
-Map<String, dynamic> wiped(String id) => {
-  ...FakeEngine.fakeDrive(id),
-  'labels': <String>[],
-  'filesystems': <String>[],
-  'mounted': <String>[],
-  'library': null,
-  'fingerprint': FakeEngine.wipedFingerprint(id),
-};
+Map<String, dynamic> wiped(String id) =>
+    FakeEngine.wipedDrive(FakeEngine.fakeDrive(id));
 
 /// The fake's default drives with [id] replaced by [drive] (or left out).
 List<Map<String, dynamic>> drivesWith(

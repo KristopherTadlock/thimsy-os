@@ -31,8 +31,12 @@ card). The engine does every check; the app shows them.
 that starts with a key held, an RG35XX Plus with memory and screen
 variants, devices that aren't offered yet, and six drives (a 32 GB card,
 one with a Thimsy games drive, a 4 GB stick, a write-protected card, a
-1 TB USB disk and a Thunderbolt drive). Tests change them with
-`FakeEngine.pushDrives`, `cardErrors`, `cardWriteGate` and `notEjected`.
+1 TB USB disk and a Thunderbolt drive). Its `card-write` acts like the
+engine's: the `check` stage refuses a changed card and a games drive flag
+that doesn't fit the card as listed, and after the `probe` stage the drive
+watches list the card wiped (and send nothing more when the write ends).
+Tests change them with `FakeEngine.pushDrives`, `endDriveWatches`,
+`cardErrors`, `cardWriteGate`, `notEjected` and `resultGuides`.
 
 ## How the engine is found
 

@@ -54,6 +54,35 @@ void main() {
     expect(find.text('Good to know'), findsOneWidget);
   });
 
+  testWidgets('without the write\'s own steps, the eject comes first', (
+    tester,
+  ) async {
+    final engine = FakeEngine(step: Duration.zero)
+      ..notEjected = true
+      ..resultGuides = false;
+    final s = await startApp(tester, engine);
+    await toReview(tester);
+    await confirmWrite(tester);
+    expect(s.cardEjected, isFalse);
+    expect(s.cardGuidesFromWrite, isFalse);
+    await next(tester);
+    expect(key('not-ejected'), findsOneWidget);
+    // The plan's steps don't know the card is still in: step 1 says to
+    // eject it, once (not also in the notice).
+    expect(
+      find.text("Eject it in your computer's file manager, then take it out."),
+      findsOneWidget,
+    );
+    expect(find.text('Take the card out of this computer.'), findsOneWidget);
+    final first = tester.getTopLeft(
+      find.text("Eject it in your computer's file manager, then take it out."),
+    );
+    final second = tester.getTopLeft(
+      find.text('Take the card out of this computer.'),
+    );
+    expect(first.dy, lessThan(second.dy));
+  });
+
   testWidgets('without the write\'s own steps, the plan\'s are shown', (
     tester,
   ) async {

@@ -1,5 +1,9 @@
 // Trying again after a write that wiped the card's partition table: the
 // card's fingerprint changed, and the error's drive_after says to what.
+// Like the real `drives --watch`, the fake lists the wiped card while the
+// write runs (after its `probe` stage) and sends nothing after the error.
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:thimsy_installer/engine/fake_engine.dart';
@@ -30,11 +34,11 @@ void main() {
     );
     expect(find.textContaining('The card may be failing.'), findsOneWidget);
 
-    // The wiped card shows up with the fingerprint the engine reported.
-    engine.pushDrives(drivesWith('card-32', wiped('card-32')));
-    await tester.pumpAndSettle();
+    // No listing came after the error: the wiped card the watch listed
+    // during the write is rebound when the write ends.
     expect(s.pickedDrive?.id, 'card-32');
     expect(s.pickedDrive?.fingerprint, 'fp-card-32-wiped');
+    expect(s.drive, isNotNull);
     expect(s.driveLost, isFalse);
 
     // Try again asks for the confirmation again.
@@ -63,8 +67,6 @@ void main() {
     );
     await toReview(tester, drive: 'usb-1tb');
     await confirmWrite(tester, typed: '1000');
-    engine.pushDrives(drivesWith('usb-1tb', wiped('usb-1tb')));
-    await tester.pumpAndSettle();
     expect(
       s.pickedDrive?.fingerprint,
       FakeEngine.wipedFingerprint('usb-1tb'),
@@ -95,6 +97,7 @@ void main() {
     );
     await toReview(tester);
     await confirmWrite(tester);
+    expect(s.pickedDrive?.fingerprint, 'fp-card-32-wiped');
     engine.pushDrives(
       drivesWith('card-32', {
         ...wiped('card-32'),
@@ -111,7 +114,7 @@ void main() {
     expect(tester.widget<ListTile>(key('rail-review')).enabled, isFalse);
   });
 
-  testWidgets('without drive_after a wiped-looking card is not rebound', (
+  testWidgets('without drive_after a wiped card is not rebound', (
     tester,
   ) async {
     final engine = FakeEngine(step: Duration.zero);
@@ -120,10 +123,43 @@ void main() {
     await toReview(tester);
     await confirmWrite(tester);
     expect(s.cardRun.error?.driveAfter, isNull);
-    engine.pushDrives(drivesWith('card-32', wiped('card-32')));
-    await tester.pumpAndSettle();
+    // The watch listed the wiped card during the write; nothing more comes.
     expect(s.pickedDrive, isNull);
     expect(s.driveLost, isTrue);
+    await tap(tester, key('card-try-again'));
+    expect(find.text('Choose the microSD card'), findsOneWidget);
+    expect(key('drive-lost'), findsOneWidget);
+  });
+
+  testWidgets('a drive watch that ended during the write starts again', (
+    tester,
+  ) async {
+    final engine = FakeEngine(step: Duration.zero)
+      ..cardWriteGate = Completer<void>();
+    final s = await startApp(tester, engine);
+    engine.cardErrors.add(
+      const FakeCardError('verify', 'verify_failed', driveAfter: true),
+    );
+    await toReview(tester);
+    await confirmWriteHeld(tester);
+    // Past the wipe, the watch ends by itself.
+    expect(s.cardRun.stage, 'probe');
+    await engine.endDriveWatches();
+    await pumpFor(tester);
+    expect(s.drivesError?.code, 'drives_stopped');
+    expect(engine.driveWatches, 0);
+    engine.cardWriteGate!.complete();
+    await tester.pumpAndSettle();
+
+    // The failed write started the watch again, and its first listing
+    // rebound the wiped card.
+    expect(s.cardRun.error?.code, 'verify_failed');
+    expect(engine.driveWatches, 1);
+    expect(s.drivesError, isNull);
+    expect(key('drives-error'), findsNothing);
+    expect(s.pickedDrive?.fingerprint, 'fp-card-32-wiped');
+    await tap(tester, key('card-try-again'));
+    expect(key('write-button'), findsOneWidget);
   });
 
   testWidgets('a finished card that is ejected is just gone', (tester) async {
@@ -132,6 +168,10 @@ void main() {
     await toReview(tester);
     await confirmWrite(tester);
     expect(s.cardRun.ok, isTrue);
+    // The wiped card listed during the write is not the picked one, and
+    // nothing has to be chosen again.
+    expect(s.pickedDrive, isNull);
+    expect(s.driveLost, isFalse);
     engine.pushDrives(drivesWith('card-32'));
     await tester.pumpAndSettle();
     expect(s.pickedDrive, isNull);

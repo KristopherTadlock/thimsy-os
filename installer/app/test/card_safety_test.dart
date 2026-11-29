@@ -218,7 +218,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('a stopped write ends cancelled, and Try again goes to Review', (
+  testWidgets('a write stopped after the wipe asks for the card again', (
     tester,
   ) async {
     final engine = FakeEngine(step: Duration.zero)
@@ -235,8 +235,13 @@ void main() {
     expect(s.busy, isFalse);
     expect(s.cardRun.error?.code, 'cancelled');
     expect(find.text('Cancelled.'), findsWidgets);
+    // A stop has no drive_after, and the card was wiped: it is no longer
+    // the card that was picked, so it is chosen again.
     await tap(tester, key('card-try-again'));
-    expect(s.step, WizardStep.review);
+    expect(s.step, WizardStep.card);
+    expect(key('drive-lost'), findsOneWidget);
+    await tap(tester, key('drive-card-32'));
+    expect(s.pickedDrive?.fingerprint, FakeEngine.wipedFingerprint('card-32'));
   });
 
   testWidgets('the rail and the device choice are locked while writing', (

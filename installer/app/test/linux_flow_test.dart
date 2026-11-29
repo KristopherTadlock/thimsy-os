@@ -108,8 +108,8 @@ void main() {
     expect(key('device-untouched'), findsOneWidget);
     expect(
       find.text(
-        'Your Anbernic RG ARC-D is not changed: Android and its internal '
-        'storage stay as they are.',
+        'Your Anbernic RG ARC-D is not changed: its internal storage stays '
+        'as it is.',
       ),
       findsOneWidget,
     );

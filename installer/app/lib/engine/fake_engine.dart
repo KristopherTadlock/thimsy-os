@@ -1086,6 +1086,18 @@ class FakeEngine extends Engine {
   static String wipedFingerprint(String id) =>
       '${fakeDrives[id]!['fingerprint']}-wiped';
 
+  /// [raw] as `drives` lists it once the engine zeroed its old partition
+  /// tables (step 4 of a write): no volumes, no games drive, and the
+  /// fingerprint [wipedFingerprint].
+  static Map<String, dynamic> wipedDrive(Map<String, dynamic> raw) => {
+    ...raw,
+    'labels': <String>[],
+    'filesystems': <String>[],
+    'mounted': <String>[],
+    'library': null,
+    'fingerprint': wipedFingerprint(raw['id'] as String),
+  };
+
   /// What the fake `drives` lists now (before `--all` and `--device` are
   /// applied). Change it with [pushDrives].
   List<Map<String, dynamic>> driveList = [
@@ -1113,6 +1125,57 @@ class FakeEngine extends Engine {
   /// How many `drives --watch` are running now.
   int get driveWatches => _driveWatches.length;
 
+  /// Ends every running watch by itself, like an engine that exited.
+  Future<void> endDriveWatches() async {
+    for (final w in _driveWatches.toList()) {
+      await w.cancel();
+    }
+  }
+
+  /// The write's wipe, as the running watches see it: the drive at [path]
+  /// is listed wiped ([wipedDrive]). Like `drives --watch`, nothing is
+  /// sent when the listing doesn't change.
+  void _wipe(String path) {
+    final i = driveList.indexWhere((d) => d['path'] == path);
+    if (i < 0) return;
+    final raw = driveList[i];
+    final wiped = wipedDrive(raw);
+    if (raw['fingerprint'] == wiped['fingerprint']) return;
+    pushDrives([
+      for (final (j, d) in driveList.indexed) j == i ? wiped : d,
+    ]);
+  }
+
+  /// What the engine's `check` stage refuses (`confirmed_drive` in
+  /// cardwrite.rs), from the drive as listed now: one that isn't the
+  /// chosen card any more, and a games drive flag that doesn't fit it.
+  ErrorEvent? _refusal(String path, String fingerprint, bool? keepLibrary) {
+    final now = driveList.where((d) => d['path'] == path).firstOrNull;
+    if (now == null || now['fingerprint'] != fingerprint) {
+      return ErrorEvent(
+        code: 'drive_changed',
+        message: "$path isn't the card that was chosen",
+        hint: 'The card was removed or changed. Choose it again.',
+      );
+    }
+    final hasLibrary = now['library'] != null;
+    if (hasLibrary && keepLibrary == null) {
+      return const ErrorEvent(
+        code: 'bad_input',
+        message:
+            'the card has a games drive: choose --keep-library or '
+            '--erase-library',
+      );
+    }
+    if (!hasLibrary && keepLibrary == true) {
+      return const ErrorEvent(
+        code: 'bad_input',
+        message: 'the card has no games drive to keep (--keep-library)',
+      );
+    }
+    return null;
+  }
+
   /// Errors the next card writes fail with, in order.
   final List<FakeCardError> cardErrors = [];
 
@@ -1123,6 +1186,10 @@ class FakeEngine extends Engine {
   /// When true, the eject at the end of a card write fails
   /// (`ejected: false`).
   bool notEjected = false;
+
+  /// When false, a card write's result has no `guides`, like an engine
+  /// that doesn't send them: Done falls back to the plan's.
+  bool resultGuides = true;
 
   DrivesEvent _drivesEvent(String? device, bool all) => DrivesEvent([
     for (final raw in driveList)
@@ -1362,6 +1429,7 @@ class FakeEngine extends Engine {
     final log = _logPath('card-write', device, workspace: keepIn);
     final gate = cardWriteGate;
     final ejected = !notEjected;
+    final withGuides = resultGuides;
     return _ScriptRun((run) async {
       run.add(LogFileEvent(log));
       const stages = [
@@ -1397,6 +1465,18 @@ class FakeEngine extends Engine {
         } else {
           run.add(StageEvent(stage, title));
         }
+        if (stage == 'check') {
+          final refused = _refusal(drive, fingerprint, keepLibrary);
+          if (refused != null) {
+            if (!await run.tick(_tick())) return;
+            run.add(refused);
+            run.add(ResultEvent(false, {'type': 'result', 'ok': false}));
+            return;
+          }
+        }
+        // The old tables are zeroed here; the watches see the wiped card
+        // while the write goes on.
+        if (stage == 'probe') _wipe(drive);
         if (stage == 'elevate') {
           run.add(
             const PromptEvent(
@@ -1445,7 +1525,7 @@ class FakeEngine extends Engine {
           'drive_after': dryRun ? null : driveAfter(),
           'kept': keepIn == null ? null : '$keepIn/cache/linux',
           'plan': planLines,
-          if (!dryRun)
+          if (!dryRun && withGuides)
             'guides': _cardGuides(
               device,
               name,
