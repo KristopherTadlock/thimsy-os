@@ -1632,6 +1632,7 @@
  "Apply Limits on LAN": "LAN でも制限を適用",
  "Auto Accept Folders": "フォルダーを自動的に受け入れる",
  "Choose a path for the folder first.": "先にフォルダーのパスを選んでください。",
+ "Choose an emulator for this system first.": "先にこのシステムのエミュレーターを選んでください。",
  "Cleaning": "クリーンアップ中",
  "Completion": "完了率",
  "Compression": "圧縮",

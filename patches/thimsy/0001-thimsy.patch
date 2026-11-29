@@ -104714,7 +104714,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..fbf5af9502e 100644
+index 41460c4134e..218b8f07dde 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -41,7 +41,7 @@
@@ -104931,7 +104931,15 @@ index 41460c4134e..fbf5af9502e 100644
   "1 day": "يوم واحد",
   "1 hour": "ساعة واحدة",
   "Accept folders this device offers without asking.": "قبول المجلدات التي يعرضها هذا الجهاز دون سؤال.",
-@@ -1899,5 +1894,1803 @@
+@@ -1639,6 +1634,7 @@
+  "Apply Limits on LAN": "تطبيق الحدود على الشبكة المحلية",
+  "Auto Accept Folders": "قبول المجلدات تلقائياً",
+  "Choose a path for the folder first.": "اختر مساراً للمجلد أولاً.",
++ "Choose an emulator for this system first.": "اختر محاكياً لهذا النظام أولاً.",
+  "Cleaning": "جارٍ التنظيف",
+  "Completion": "الإكمال",
+  "Compression": "الضغط",
+@@ -1899,5 +1895,1803 @@
   "save states": "حالات حفظ",
   "file": "ملف",
   "files": "ملفات",
@@ -106738,10 +106746,10 @@ index 41460c4134e..fbf5af9502e 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..a9d493a1a7e
+index 00000000000..242d980777e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,3696 @@
+@@ -0,0 +1,3697 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (På pause)",
@@ -107265,6 +107273,7 @@ index 00000000000..a9d493a1a7e
 + "Choose Target Button": "Vælg målknap",
 + "Choose a folder on internal storage or on an SD card.": "Vælg en mappe på det interne lager eller på et SD-kort.",
 + "Choose a path for the folder first.": "Vælg først en sti til mappen.",
++ "Choose an emulator for this system first.": "Vælg først en emulator til dette system.",
 + "Choose a photo from your device to use as the home background. Browse and pick from your images.": "Vælg et foto fra din enhed til brug som baggrund på startskærmen. Gennemse og vælg blandt dine billeder.",
 + "Choose a separate wallpaper for the bottom screen. Dual-screen devices only (e.g. the RG DS); no effect on a single-screen device.": "Vælg en separat baggrund til den nederste skærm. Kun enheder med to skærme (f.eks. RG DS); ingen effekt på enheder med én skærm.",
 + "Choose a share type": "Vælg en delingstype",
@@ -110439,7 +110448,7 @@ index 00000000000..a9d493a1a7e
 + "Commit %s": "Commit %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..8d2249f8b99 100644
+index 807f860d69d..5b9425a9840 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -41,7 +41,7 @@
@@ -110656,7 +110665,15 @@ index 807f860d69d..8d2249f8b99 100644
   "1 day": "1 Tag",
   "1 hour": "1 Stunde",
   "Accept folders this device offers without asking.": "Von diesem Gerät angebotene Ordner ohne Nachfrage annehmen.",
-@@ -1897,5 +1892,1805 @@
+@@ -1637,6 +1632,7 @@
+  "Apply Limits on LAN": "Limits auch im LAN anwenden",
+  "Auto Accept Folders": "Ordner automatisch annehmen",
+  "Choose a path for the folder first.": "Wähle zuerst einen Pfad für den Ordner.",
++ "Choose an emulator for this system first.": "Wähle zuerst einen Emulator für dieses System.",
+  "Cleaning": "Aufräumen",
+  "Completion": "Fortschritt",
+  "Compression": "Komprimierung",
+@@ -1897,5 +1893,1805 @@
   "save states": "Spielstände",
   "file": "Datei",
   "files": "Dateien",
@@ -112465,10 +112482,10 @@ index 807f860d69d..8d2249f8b99 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..8a4d4b847ce
+index 00000000000..333ecb65d97
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,3696 @@
+@@ -0,0 +1,3697 @@
 +{
 + "   (Live)": "   (Ζωντανά)",
 + "   (Paused)": "   (Σε παύση)",
@@ -112992,6 +113009,7 @@ index 00000000000..8a4d4b847ce
 + "Choose Target Button": "Επιλογή κουμπιού προορισμού",
 + "Choose a folder on internal storage or on an SD card.": "Επιλέξτε έναν φάκελο στον εσωτερικό χώρο ή σε κάρτα SD.",
 + "Choose a path for the folder first.": "Επιλέξτε πρώτα διαδρομή για τον φάκελο.",
++ "Choose an emulator for this system first.": "Επιλέξτε πρώτα εξομοιωτή για αυτό το σύστημα.",
 + "Choose a photo from your device to use as the home background. Browse and pick from your images.": "Επιλέξτε μια φωτογραφία από τη συσκευή σας για φόντο της αρχικής οθόνης. Περιηγηθείτε και διαλέξτε από τις εικόνες σας.",
 + "Choose a separate wallpaper for the bottom screen. Dual-screen devices only (e.g. the RG DS); no effect on a single-screen device.": "Επιλέξτε ξεχωριστή ταπετσαρία για την κάτω οθόνη. Μόνο για συσκευές με δύο οθόνες (π.χ. RG DS). Δεν έχει αποτέλεσμα σε συσκευή με μία οθόνη.",
 + "Choose a share type": "Επιλέξτε τύπο κοινόχρηστου δίσκου",
@@ -116166,7 +116184,7 @@ index 00000000000..8a4d4b847ce
 + "Commit %s": "Commit %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..0267306caff 100644
+index 8735fdbe40f..414381f0a07 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -41,7 +41,7 @@
@@ -116383,7 +116401,15 @@ index 8735fdbe40f..0267306caff 100644
   "1 day": "1 día",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceptar sin preguntar las carpetas que ofrezca este dispositivo.",
-@@ -1911,5 +1906,1791 @@
+@@ -1651,6 +1646,7 @@
+  "Apply Limits on LAN": "Aplicar límites en la LAN",
+  "Auto Accept Folders": "Aceptar carpetas automáticamente",
+  "Choose a path for the folder first.": "Elige primero una ruta para la carpeta.",
++ "Choose an emulator for this system first.": "Elige primero un emulador para este sistema.",
+  "Cleaning": "Limpiando",
+  "Completion": "Progreso",
+  "Compression": "Compresión",
+@@ -1911,5 +1907,1791 @@
   "save states": "estados",
   "file": "archivo",
   "files": "archivos",
@@ -118178,10 +118204,10 @@ index 8735fdbe40f..0267306caff 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..e1b17506d9a
+index 00000000000..13b49dd0e68
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,3696 @@
+@@ -0,0 +1,3697 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Tauolla)",
@@ -118705,6 +118731,7 @@ index 00000000000..e1b17506d9a
 + "Choose Target Button": "Valitse kohdepainike",
 + "Choose a folder on internal storage or on an SD card.": "Valitse kansio sisäisestä tallennustilasta tai SD-kortilta.",
 + "Choose a path for the folder first.": "Valitse ensin kansion polku.",
++ "Choose an emulator for this system first.": "Valitse ensin emulaattori tälle järjestelmälle.",
 + "Choose a photo from your device to use as the home background. Browse and pick from your images.": "Valitse laitteesi valokuva aloitusnäytön taustaksi. Selaa kuviasi ja valitse.",
 + "Choose a separate wallpaper for the bottom screen. Dual-screen devices only (e.g. the RG DS); no effect on a single-screen device.": "Valitse alanäytölle oma taustakuva. Vain kaksinäyttöisille laitteille (esim. RG DS); ei vaikutusta yksinäyttöiseen laitteeseen.",
 + "Choose a share type": "Valitse jakotyyppi",
@@ -121879,7 +121906,7 @@ index 00000000000..e1b17506d9a
 + "Commit %s": "Commit %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..3043d9f620e 100644
+index 0ced4d0cba7..2b16790a352 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -41,7 +41,7 @@
@@ -122098,7 +122125,15 @@ index 0ced4d0cba7..3043d9f620e 100644
   "1 day": "1 jour",
   "1 hour": "1 heure",
   "Accept folders this device offers without asking.": "Accepter sans demander les dossiers proposés par cet appareil.",
-@@ -1897,5 +1892,1805 @@
+@@ -1637,6 +1632,7 @@
+  "Apply Limits on LAN": "Appliquer les limites sur le LAN",
+  "Auto Accept Folders": "Accepter les dossiers automatiquement",
+  "Choose a path for the folder first.": "Choisissez d'abord un chemin pour le dossier.",
++ "Choose an emulator for this system first.": "Choisissez d'abord un émulateur pour ce système.",
+  "Cleaning": "Nettoyage",
+  "Completion": "Progression",
+  "Compression": "Compression",
+@@ -1897,5 +1893,1805 @@
   "save states": "états",
   "file": "fichier",
   "files": "fichiers",
@@ -123907,10 +123942,10 @@ index 0ced4d0cba7..3043d9f620e 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..a80ca731a12
+index 00000000000..67c5f5d80dd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,3696 @@
+@@ -0,0 +1,3697 @@
 +{
 + "   (Live)": "   (חי)",
 + "   (Paused)": "   (מושהה)",
@@ -124434,6 +124469,7 @@ index 00000000000..a80ca731a12
 + "Choose Target Button": "בחר לחצן יעד",
 + "Choose a folder on internal storage or on an SD card.": "בחר תיקייה באחסון הפנימי או בכרטיס SD.",
 + "Choose a path for the folder first.": "בחר תחילה נתיב לתיקייה.",
++ "Choose an emulator for this system first.": "בחר תחילה אמולטור למערכת זו.",
 + "Choose a photo from your device to use as the home background. Browse and pick from your images.": "בחר תמונה מהמכשיר שלך לשימוש כרקע מסך הבית. עיין בתמונות שלך ובחר.",
 + "Choose a separate wallpaper for the bottom screen. Dual-screen devices only (e.g. the RG DS); no effect on a single-screen device.": "בחר רקע נפרד למסך התחתון. למכשירים עם שני מסכים בלבד (למשל RG DS); אין השפעה במכשיר עם מסך אחד.",
 + "Choose a share type": "בחר סוג שיתוף",
@@ -127608,7 +127644,7 @@ index 00000000000..a80ca731a12
 + "Commit %s": "Commit %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..2e66949ba53 100644
+index fabc43cd0d8..a2f14740d7a 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -41,7 +41,7 @@
@@ -127825,7 +127861,15 @@ index fabc43cd0d8..2e66949ba53 100644
   "1 day": "1 giorno",
   "1 hour": "1 ora",
   "Accept folders this device offers without asking.": "Accetta senza chiedere le cartelle offerte da questo dispositivo.",
-@@ -1904,5 +1899,1798 @@
+@@ -1644,6 +1639,7 @@
+  "Apply Limits on LAN": "Applica i limiti sulla LAN",
+  "Auto Accept Folders": "Accetta cartelle automaticamente",
+  "Choose a path for the folder first.": "Scegli prima un percorso per la cartella.",
++ "Choose an emulator for this system first.": "Scegli prima un emulatore per questo sistema.",
+  "Cleaning": "Pulizia",
+  "Completion": "Avanzamento",
+  "Compression": "Compressione",
+@@ -1904,5 +1900,1798 @@
   "save states": "stati",
   "file": "file",
   "files": "file",
@@ -129626,7 +129670,7 @@ index fabc43cd0d8..2e66949ba53 100644
 + "Commit %s": "Commit %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..15dace5d3ae 100644
+index 727476b8ab2..1a255913291 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -41,7 +41,7 @@
@@ -129843,7 +129887,15 @@ index 727476b8ab2..15dace5d3ae 100644
   "1 day": "1日",
   "1 hour": "1時間",
   "Accept folders this device offers without asking.": "このデバイスが提供するフォルダーを確認なしで受け入れます。",
-@@ -1897,5 +1892,1805 @@
+@@ -1637,6 +1632,7 @@
+  "Apply Limits on LAN": "LAN でも制限を適用",
+  "Auto Accept Folders": "フォルダーを自動的に受け入れる",
+  "Choose a path for the folder first.": "先にフォルダーのパスを選んでください。",
++ "Choose an emulator for this system first.": "先にこのシステムのエミュレーターを選んでください。",
+  "Cleaning": "クリーンアップ中",
+  "Completion": "完了率",
+  "Compression": "圧縮",
+@@ -1897,5 +1893,1805 @@
   "save states": "ステート",
   "file": "ファイル",
   "files": "ファイル",
@@ -131651,7 +131703,7 @@ index 727476b8ab2..15dace5d3ae 100644
 + "Commit %s": "コミット %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..c1c85c6cecd 100644
+index 88e9a1716f1..d6c931c62cb 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -41,7 +41,7 @@
@@ -131868,7 +131920,15 @@ index 88e9a1716f1..c1c85c6cecd 100644
   "1 day": "1일",
   "1 hour": "1시간",
   "Accept folders this device offers without asking.": "이 기기가 제공하는 폴더를 묻지 않고 수락합니다.",
-@@ -1897,5 +1892,1805 @@
+@@ -1637,6 +1632,7 @@
+  "Apply Limits on LAN": "LAN에서도 제한 적용",
+  "Auto Accept Folders": "폴더 자동 수락",
+  "Choose a path for the folder first.": "먼저 폴더 경로를 선택하세요.",
++ "Choose an emulator for this system first.": "먼저 이 시스템의 에뮬레이터를 선택하세요.",
+  "Cleaning": "정리 중",
+  "Completion": "완료율",
+  "Compression": "압축",
+@@ -1897,5 +1893,1805 @@
   "save states": "상태 저장",
   "file": "파일",
   "files": "파일",
@@ -133677,10 +133737,10 @@ index 88e9a1716f1..c1c85c6cecd 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..024eb972d76
+index 00000000000..b970b0781c6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,3696 @@
+@@ -0,0 +1,3697 @@
 +{
 + "   (Live)": "   (live)",
 + "   (Paused)": "   (pauset)",
@@ -134204,6 +134264,7 @@ index 00000000000..024eb972d76
 + "Choose Target Button": "Velg målknapp",
 + "Choose a folder on internal storage or on an SD card.": "Velg en mappe på intern lagring eller på et SD-kort.",
 + "Choose a path for the folder first.": "Velg en sti til mappen først.",
++ "Choose an emulator for this system first.": "Velg en emulator for dette systemet først.",
 + "Choose a photo from your device to use as the home background. Browse and pick from your images.": "Velg et bilde fra enheten din som startskjermbakgrunn. Bla gjennom og velg blant bildene dine.",
 + "Choose a separate wallpaper for the bottom screen. Dual-screen devices only (e.g. the RG DS); no effect on a single-screen device.": "Velg et eget bakgrunnsbilde for nedre skjerm. Bare for enheter med to skjermer (f.eks. RG DS); ingen effekt på enheter med én skjerm.",
 + "Choose a share type": "Velg en ressurstype",
@@ -137378,7 +137439,7 @@ index 00000000000..024eb972d76
 + "Commit %s": "Commit %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..35c3e52b044 100644
+index 4b29a41811b..90e6a85440c 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -41,7 +41,7 @@
@@ -137595,7 +137656,15 @@ index 4b29a41811b..35c3e52b044 100644
   "1 day": "1 dag",
   "1 hour": "1 uur",
   "Accept folders this device offers without asking.": "Mappen die dit apparaat aanbiedt zonder te vragen accepteren.",
-@@ -1897,5 +1892,1805 @@
+@@ -1637,6 +1632,7 @@
+  "Apply Limits on LAN": "Limieten ook op LAN toepassen",
+  "Auto Accept Folders": "Mappen automatisch accepteren",
+  "Choose a path for the folder first.": "Kies eerst een pad voor de map.",
++ "Choose an emulator for this system first.": "Kies eerst een emulator voor dit systeem.",
+  "Cleaning": "Opruimen",
+  "Completion": "Voortgang",
+  "Compression": "Compressie",
+@@ -1897,5 +1893,1805 @@
   "save states": "savestates",
   "file": "bestand",
   "files": "bestanden",
@@ -139403,7 +139472,7 @@ index 4b29a41811b..35c3e52b044 100644
 + "Commit %s": "Commit %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..6972d46dad9 100644
+index 15afaff1086..112f72ec8dd 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -41,7 +41,7 @@
@@ -139624,7 +139693,15 @@ index 15afaff1086..6972d46dad9 100644
   "1 day": "1 dzień",
   "1 hour": "1 godzina",
   "Accept folders this device offers without asking.": "Akceptuj foldery oferowane przez to urządzenie bez pytania.",
-@@ -1897,5 +1892,1805 @@
+@@ -1637,6 +1632,7 @@
+  "Apply Limits on LAN": "Stosuj limity w sieci LAN",
+  "Auto Accept Folders": "Automatycznie akceptuj foldery",
+  "Choose a path for the folder first.": "Najpierw wybierz ścieżkę folderu.",
++ "Choose an emulator for this system first.": "Najpierw wybierz emulator dla tego systemu.",
+  "Cleaning": "Czyszczenie",
+  "Completion": "Postęp",
+  "Compression": "Kompresja",
+@@ -1897,5 +1893,1805 @@
   "save states": "stanów gry",
   "file": "plik",
   "files": "plików",
@@ -141432,7 +141509,7 @@ index 15afaff1086..6972d46dad9 100644
 + "Commit %s": "Commit %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..936fffde29f 100644
+index 319c4a507b1..2191367e7d7 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -41,7 +41,7 @@
@@ -141649,7 +141726,15 @@ index 319c4a507b1..936fffde29f 100644
   "1 day": "1 dia",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceitar sem perguntar as pastas que este dispositivo oferecer.",
-@@ -1897,5 +1892,1805 @@
+@@ -1637,6 +1632,7 @@
+  "Apply Limits on LAN": "Aplicar limites na LAN",
+  "Auto Accept Folders": "Aceitar pastas automaticamente",
+  "Choose a path for the folder first.": "Escolha primeiro um caminho para a pasta.",
++ "Choose an emulator for this system first.": "Escolha primeiro um emulador para este sistema.",
+  "Cleaning": "A limpar",
+  "Completion": "Progresso",
+  "Compression": "Compressão",
+@@ -1897,5 +1893,1805 @@
   "save states": "estados",
   "file": "arquivo",
   "files": "arquivos",
@@ -143457,7 +143542,7 @@ index 319c4a507b1..936fffde29f 100644
 + "Commit %s": "Commit %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..116815ab633 100644
+index 82805fed7da..79847e9fb7e 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -41,7 +41,7 @@
@@ -143674,7 +143759,15 @@ index 82805fed7da..116815ab633 100644
   "1 day": "1 день",
   "1 hour": "1 час",
   "Accept folders this device offers without asking.": "Принимать папки, предлагаемые этим устройством, без подтверждения.",
-@@ -1897,5 +1892,1805 @@
+@@ -1637,6 +1632,7 @@
+  "Apply Limits on LAN": "Применять лимиты в локальной сети",
+  "Auto Accept Folders": "Автоматически принимать папки",
+  "Choose a path for the folder first.": "Сначала выберите путь к папке.",
++ "Choose an emulator for this system first.": "Сначала выберите эмулятор для этой системы.",
+  "Cleaning": "Очистка",
+  "Completion": "Готовность",
+  "Compression": "Сжатие",
+@@ -1897,5 +1893,1805 @@
   "save states": "состояний",
   "file": "файл",
   "files": "файлов",
@@ -145483,10 +145576,10 @@ index 82805fed7da..116815ab633 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..b00c3edc2d0
+index 00000000000..ef0fa678b41
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,3696 @@
+@@ -0,0 +1,3697 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Pausad)",
@@ -146010,6 +146103,7 @@ index 00000000000..b00c3edc2d0
 + "Choose Target Button": "Välj målknapp",
 + "Choose a folder on internal storage or on an SD card.": "Välj en mapp i det interna minnet eller på ett SD-kort.",
 + "Choose a path for the folder first.": "Välj först en sökväg för mappen.",
++ "Choose an emulator for this system first.": "Välj först en emulator för det här systemet.",
 + "Choose a photo from your device to use as the home background. Browse and pick from your images.": "Välj ett foto från din enhet som startskärmens bakgrund. Bläddra och välj bland dina bilder.",
 + "Choose a separate wallpaper for the bottom screen. Dual-screen devices only (e.g. the RG DS); no effect on a single-screen device.": "Välj en separat bakgrund för undre skärmen. Endast för enheter med två skärmar (t.ex. RG DS); ingen effekt på enheter med en skärm.",
 + "Choose a share type": "Välj en resurstyp",
@@ -149185,10 +149279,10 @@ index 00000000000..b00c3edc2d0
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..22b6d56a9f2
+index 00000000000..272cf21ce17
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,3696 @@
+@@ -0,0 +1,3697 @@
 +{
 + "   (Live)": "   (สด)",
 + "   (Paused)": "   (หยุดชั่วคราว)",
@@ -149712,6 +149806,7 @@ index 00000000000..22b6d56a9f2
 + "Choose Target Button": "เลือกปุ่มเป้าหมาย",
 + "Choose a folder on internal storage or on an SD card.": "เลือกโฟลเดอร์ในที่เก็บข้อมูลภายในหรือการ์ด SD",
 + "Choose a path for the folder first.": "เลือกพาธของโฟลเดอร์ก่อน",
++ "Choose an emulator for this system first.": "เลือกอีมูเลเตอร์สำหรับระบบนี้ก่อน",
 + "Choose a photo from your device to use as the home background. Browse and pick from your images.": "เลือกรูปภาพจากอุปกรณ์เพื่อใช้เป็นพื้นหลังหน้าโฮม เรียกดูและเลือกจากรูปภาพของคุณ",
 + "Choose a separate wallpaper for the bottom screen. Dual-screen devices only (e.g. the RG DS); no effect on a single-screen device.": "เลือกวอลเปเปอร์แยกสำหรับหน้าจอล่าง ใช้ได้เฉพาะอุปกรณ์สองหน้าจอ (เช่น RG DS) ไม่มีผลกับอุปกรณ์หน้าจอเดียว",
 + "Choose a share type": "เลือกประเภทแชร์",
@@ -152886,7 +152981,7 @@ index 00000000000..22b6d56a9f2
 + "Commit %s": "Commit %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..fc36d4b2082 100644
+index 858e735ad3e..382dd1de9c8 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -41,7 +41,7 @@
@@ -153103,7 +153198,15 @@ index 858e735ad3e..fc36d4b2082 100644
   "1 day": "1 gün",
   "1 hour": "1 saat",
   "Accept folders this device offers without asking.": "Bu cihazın sunduğu klasörleri sormadan kabul et.",
-@@ -1897,5 +1892,1805 @@
+@@ -1637,6 +1632,7 @@
+  "Apply Limits on LAN": "Sınırları Yerel Ağda da Uygula",
+  "Auto Accept Folders": "Klasörleri Otomatik Kabul Et",
+  "Choose a path for the folder first.": "Önce klasör için bir yol seçin.",
++ "Choose an emulator for this system first.": "Önce bu sistem için bir emülatör seçin.",
+  "Cleaning": "Temizleniyor",
+  "Completion": "Tamamlanma",
+  "Compression": "Sıkıştırma",
+@@ -1897,5 +1893,1805 @@
   "save states": "durum kaydı",
   "file": "dosya",
   "files": "dosya",
@@ -154911,7 +155014,7 @@ index 858e735ad3e..fc36d4b2082 100644
 + "Commit %s": "Commit %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..57f807ff334 100644
+index cfdda019e0b..e4e59927e60 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -41,7 +41,7 @@
@@ -155129,7 +155232,15 @@ index cfdda019e0b..57f807ff334 100644
   "1 day": "1 天",
   "1 hour": "1 小时",
   "Accept folders this device offers without asking.": "不经询问直接接受此设备提供的文件夹。",
-@@ -1913,5 +1908,1789 @@
+@@ -1653,6 +1648,7 @@
+  "Apply Limits on LAN": "局域网内也应用限速",
+  "Auto Accept Folders": "自动接受文件夹",
+  "Choose a path for the folder first.": "请先为文件夹选择路径。",
++ "Choose an emulator for this system first.": "请先为此系统选择模拟器。",
+  "Cleaning": "清理中",
+  "Completion": "完成度",
+  "Compression": "压缩",
+@@ -1913,5 +1909,1789 @@
   "save states": "个即时存档",
   "file": "个文件",
   "files": "个文件",
@@ -156921,7 +157032,7 @@ index cfdda019e0b..57f807ff334 100644
 + "Commit %s": "提交 %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..a779c3558ab 100644
+index dfca5685285..ebde7eac3d1 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -41,7 +41,7 @@
@@ -157139,7 +157250,15 @@ index dfca5685285..a779c3558ab 100644
   "1 day": "1 天",
   "1 hour": "1 小時",
   "Accept folders this device offers without asking.": "不經詢問直接接受此裝置提供的資料夾。",
-@@ -1913,5 +1908,1789 @@
+@@ -1653,6 +1648,7 @@
+  "Apply Limits on LAN": "區域網路內也套用限速",
+  "Auto Accept Folders": "自動接受資料夾",
+  "Choose a path for the folder first.": "請先為資料夾選擇路徑。",
++ "Choose an emulator for this system first.": "請先為此系統選擇模擬器。",
+  "Cleaning": "清理中",
+  "Completion": "完成度",
+  "Compression": "壓縮",
+@@ -1913,5 +1909,1789 @@
   "save states": "個即時存檔",
   "file": "個檔案",
   "files": "個檔案",
