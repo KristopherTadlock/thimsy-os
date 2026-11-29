@@ -520,6 +520,22 @@ class Vectors(unittest.TestCase):
         for gone in ("slot-kept/", "thimsy-older/", ".thimsy-run.json", "<family>", "states/<core>"):
             self.assertNotIn(gone, tree, "dropped by OA-55")
 
+    def test_held_changes_stay_on_the_device(self):
+        """4.24 (plan 5.6): a run cut short with its card away is held on the device, never on a card
+        and never in the local set, so no build writes a held folder to the card."""
+        for rel in ("emulator_config/held/1A2B-3C4D/retroarch/retroarch.cfg",
+                    "emulator_config/devices/held/1A2B-3C4D/retroarch/retroarch.cfg"):
+            with self.subTest(file=rel):
+                self.assertNotRegex(rel, LINUX_MAY_ADD)
+        for card in (ANDROID, LINUXW):
+            self.assertFalse((card / "emulator_config" / "held").exists(), card.name)
+        text = DOC.read_text(encoding="utf-8")
+        tree = text.split("## 3. Layout and owners", 1)[1].split("## 4.", 1)[0]
+        self.assertNotIn("held/", tree, "held changes are device data")
+        sets = text.split("### 4.24 ", 1)[1].split("### 4.25 ", 1)[0]
+        self.assertIn("emu-set/held/<card id>/", sets)
+        self.assertIn("tried again at each sweep", sets)
+
     def test_launch_fields_are_kept_as_read(self):
         a = {s["id"]: s for s in card_json(ANDROID, "ES-DE/nano/systems.json")["systems"]}
         l = {s["id"]: s for s in card_json(LINUXW, "ES-DE/nano/systems.json")["systems"]}
