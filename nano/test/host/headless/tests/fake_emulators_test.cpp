@@ -85,6 +85,7 @@ TEST(FakeEmulators, NothingListedNothingRuns) {
     EXPECT_FALSE(e->coreInstalled("snes9x_libretro_android.so"));
     EXPECT_FALSE(e->appInstalled("org.ppsspp.ppsspp"));
     EXPECT_TRUE(e->imageDefaults().empty());
+    EXPECT_FALSE(e->shippedLabelPicks());
 }
 
 }  // namespace

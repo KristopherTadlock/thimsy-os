@@ -18,6 +18,7 @@
 // "emulators" (HostConfig.h), a scripted answer to which cores and apps can run and what the image's
 // default emulators are. A core is named as Nano names it, by its Android file name; a launch field's
 // full path counts by its last component. Nothing listed: nothing runs (Linux's fail-closed rule).
+// No host build has shipped, so shippedLabelPicks() is false.
 #pragma once
 
 #include <memory>

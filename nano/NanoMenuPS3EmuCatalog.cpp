@@ -622,6 +622,7 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
     }
     XmbSystem& s = mXmbSystems[idx];
     applyEmuEntryToSystem(s, e);
+    gsEmulatorChosen(s);
     ALOGI("emucatalog: %s '%s - %s' to %s (type=%d pkg=%s core=%s)",
           adding ? "added" : "applied", e.platform.c_str(), e.player.c_str(),
           s.id.c_str(), s.launchType, s.packageName.c_str(), s.coreSo.c_str());
@@ -643,12 +644,37 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
     buildPs3Cats();
 }
 
+// OA-55 Q15: a system with no emulator set on this device (disabled here) is enabled here by choosing
+// one: the choice is this device's pick. It shows when the library has it On too (a system shows only
+// when both allow it), so enabled is the library's again; the card's is not changed for this. Its
+// games are scanned again.
+void NanoMenu::gsEmulatorChosen(XmbSystem& s) {
+    if (!s.noEmuHere) return;
+    s.noEmuHere = false;
+    s.enabled = s.libraryEnabled;
+    if (!s.enabled) {
+        ALOGI("emucatalog: %s has an emulator on this device now; the library has it Off", s.id.c_str());
+        return;
+    }
+    s.scanned = false;
+    s.scanInputsGen++;
+    forceRescanAllSystems();
+    ALOGI("emucatalog: %s has an emulator on this device now; enabled here", s.id.c_str());
+}
+
 // ---- Per-game emulator (Game Options > Emulator) ----
 
 static const char* kGameEmusPath = "/data/system/nano_game_emulators.json";
+// Set in it once the picks are this file's alone: the one-time import of ES-DE's labels is done or
+// had nothing to import (OA-55 Q5).
+static const char* kGameEmusImported = "labelsImported";
+// While the import waits: the keys picked on this device meanwhile, which it leaves as they are. In the
+// file, so the other Nano process, which may do the import, keeps them too.
+static const char* kGameEmusChosen = "chosenDuringImport";
 
 // Games are keyed by the path apps open them with, the form Recently Played stores, so a recent
-// entry and the system list find the same choice.
+// entry and the system list find the same choice. This file is the device's own game picks in store
+// mode too (OA-46): ES-DE's labels are not read for them (OA-55 Q5, gameEmusImportLabels).
 std::string NanoMenu::gameEmuKey(const std::string& romPath) {
     if (romPath.rfind("/data/media/0/", 0) == 0) return "/sdcard/" + romPath.substr(14);
     if (romPath.rfind("/mnt/media_rw/", 0) == 0) return "/storage/" + romPath.substr(14);
@@ -656,11 +682,12 @@ std::string NanoMenu::gameEmuKey(const std::string& romPath) {
 }
 
 void NanoMenu::loadGameEmulators() {
-    if (esdeStoreMode()) { esdeStoreLoadGameEmus(); return; }   // the gamelists' <altemulator>
     mGameEmusLoaded = true;
     mGameEmus.clear();
     mGameEmusLoadErr = false;
-    if (access(kGameEmusPath, F_OK) != 0) return;   // absent: nothing chosen yet
+    mGameEmusImportPending = false;
+    mGameEmusChosenHere.clear();
+    if (access(kGameEmusPath, F_OK) != 0) { gameEmusImportDecide(false); return; }   // absent: nothing chosen yet
     std::string text = readWholeFile(kGameEmusPath, 4 * 1024 * 1024);
     njson::Value root;
     const njson::Value* items = nullptr;
@@ -676,10 +703,15 @@ void NanoMenu::loadGameEmulators() {
         if (rom.empty() || am.empty()) continue;
         mGameEmus[rom] = GameEmulator{it.getString("label"), am};
     }
+    gameEmusImportDecide(root.getBool(kGameEmusImported));
+    const njson::Value* chosen = mGameEmusImportPending ? root.find(kGameEmusChosen) : nullptr;
+    if (chosen && chosen->isArray())
+        for (const auto& c : chosen->arr)
+            if (!c.asString().empty()) mGameEmusChosenHere.insert(c.asString());
 }
 
 void NanoMenu::saveGameEmulators() {
-    if (mGameEmusLoadErr || esdeStoreMode()) return;
+    if (mGameEmusLoadErr) return;
     njson::Value root = njson::Value::makeObject();
     njson::Value items = njson::Value::makeArray();
     for (const auto& kv : mGameEmus) {
@@ -690,6 +722,13 @@ void NanoMenu::saveGameEmulators() {
         items.arr.push_back(std::move(o));
     }
     root.set("items") = std::move(items);
+    if (mGameEmusImportPending) {
+        njson::Value chosen = njson::Value::makeArray();
+        for (const auto& k : mGameEmusChosenHere) chosen.arr.push_back(njson::Value::makeString(k));
+        root.set(kGameEmusChosen) = std::move(chosen);
+    } else {
+        root.set(kGameEmusImported) = njson::Value::makeBool(true);
+    }
     std::string text = njson::serialize(root, true);
     std::string tmp = std::string(kGameEmusPath) + ".tmp";
     int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
@@ -707,12 +746,13 @@ const NanoMenu::GameEmulator* NanoMenu::gameEmulatorFor(const std::string& romPa
 }
 
 void NanoMenu::setGameEmulator(const std::string& romPath, const GameEmulator* emu) {
-    if (!mGameEmusLoaded) loadGameEmulators();
+    // While the import waits, read again: the other Nano process may have chosen games, or done it.
+    if (!mGameEmusLoaded || mGameEmusImportPending) loadGameEmulators();
     const std::string key = gameEmuKey(romPath);
     if (emu) mGameEmus[key] = *emu;
     else     mGameEmus.erase(key);
-    if (esdeStoreMode()) esdeStoreSaveGameEmu(romPath, emu);
-    else saveGameEmulators();
+    if (mGameEmusImportPending) mGameEmusChosenHere.insert(key);   // the import leaves it as chosen
+    saveGameEmulators();
     // Recently Played records the emulator a game was started with, and the overlay launches from
     // that record: give the game's entry its system's current emulator, then its own, if it has one.
     bool changed = false;
@@ -812,22 +852,29 @@ bool NanoMenu::emuCanRun(const XmbSystem& s) {
     return s.isStandalone() ? packageInstalled(s.launchPkg) : coreSoExists(s.coreSo);
 }
 
-bool NanoMenu::emuApplyDefault(XmbSystem& s) {
+// The default's launch fields, as applyEmuEntryToSystem sets them; also this device's launch fields
+// for a system it adopts from the card (OA-46, esdeStoreAdoptSystems).
+std::string NanoMenu::emuDefaultFields(const XmbSystem& s, XmbSystem* d) {
     if (!mEmuDefaultsLoaded) loadEmuDefaults();
     auto it = mEmuDefaults.find(s.romDir);
     if (it == mEmuDefaults.end()) it = mEmuDefaults.find(s.id);
-    if (it == mEmuDefaults.end()) return false;
-    XmbSystem d;   // the default's launch fields, as applyEmuEntryToSystem sets them
+    if (it == mEmuDefaults.end()) return std::string();
     if (!it->second.coreSo.empty()) {
-        d.launchType = XLT_LIBRETRO_CORE;
-        d.coreSo = it->second.coreSo;
+        d->launchType = XLT_LIBRETRO_CORE;
+        d->coreSo = it->second.coreSo;
     } else {
-        d.launchType = XLT_CUSTOM_PACKAGE;
-        d.packageName = d.launchPkg = it->second.package;
-        d.launchIntent = it->second.intent;
+        d->launchType = XLT_CUSTOM_PACKAGE;
+        d->packageName = d->launchPkg = it->second.package;
+        d->launchIntent = it->second.intent;
     }
-    if (!emuCanRun(d)) return false;
-    ALOGI("emucatalog: %s's emulator (%s) cannot run here; this launch uses the default %s", it->first.c_str(),
+    return it->first;
+}
+
+bool NanoMenu::emuApplyDefault(XmbSystem& s) {
+    XmbSystem d;
+    const std::string key = emuDefaultFields(s, &d);
+    if (key.empty() || !emuCanRun(d)) return false;
+    ALOGI("emucatalog: %s's emulator (%s) cannot run here; this launch uses the default %s", key.c_str(),
           s.isStandalone() ? s.launchPkg.c_str() : s.coreSo.c_str(),
           d.isStandalone() ? d.launchPkg.c_str() : d.coreSo.c_str());
     s.launchType = d.launchType;
@@ -894,18 +941,10 @@ NanoMenu::EmuFallback NanoMenu::emuLaunchFallback(XmbSystem& s, const XmbSystem*
 
 // ---- Emulators as ES-DE names them (the ES-DE folder as Nano's store) ----
 
-// The label of ES-DE's command for esdeSys that starts launch's emulator; "" when ES-DE has none.
-std::string NanoMenu::esdeEmulatorLabel(const std::string& esdeSys, const XmbSystem& launch) {
-    const std::string pkg = launch.packageName.empty() ? launch.launchPkg : launch.packageName;
-    return esdesys::esdeLabelForKey(esdeSys, esdesys::esdeEmulatorKey(launch.launchType != XLT_CUSTOM_PACKAGE,
-                                                                      launch.coreSo, pkg));
-}
-
 // The emulator of the system's platform that ES-DE's command `label` (for esdeSys) starts, when it
-// can run here (or, with runnableOnly false, the first such emulator Nano's catalog has); -1 when
-// there is none.
+// can run here; -1 when there is none.
 int NanoMenu::esdeCatalogForLabel(int sysIdx, const std::string& esdeSys, const std::string& label,
-                                  const std::set<std::string>& installed, bool runnableOnly) {
+                                  const std::set<std::string>& installed) {
     if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return -1;
     const std::vector<std::string> keys = esdesys::esdeKeysForLabel(esdeSys, label);
     if (keys.empty()) return -1;
@@ -916,19 +955,9 @@ int NanoMenu::esdeCatalogForLabel(int sysIdx, const std::string& esdeSys, const 
         for (size_t i = 0; i < players.size(); i++) {
             const nanosys::Player& p = players[i];
             if (esdesys::esdeEmulatorKey(p.libretro, p.coreSo, p.package) != k) continue;
-            if (!runnableOnly || (p.libretro ? coreSoExists(p.coreSo) : installed.count(p.package) > 0))
-                return idx[i];
+            if (p.libretro ? coreSoExists(p.coreSo) : installed.count(p.package) > 0) return idx[i];
         }
     return -1;
-}
-
-std::vector<std::string> NanoMenu::esdeSystemFolders(int sysIdx) {
-    std::vector<std::string> out;
-    for (const auto& r : esdeSystemRoots(sysIdx)) {
-        const std::string f = esdeRootFolder(r, sysIdx);
-        if (!f.empty() && std::find(out.begin(), out.end(), f) == out.end()) out.push_back(f);
-    }
-    return out;
 }
 
 // The ES-DE system whose commands an ES-DE folder's emulators are: the folder's, or for a folder ES-DE
@@ -936,131 +965,6 @@ std::vector<std::string> NanoMenu::esdeSystemFolders(int sysIdx) {
 std::string NanoMenu::esdeCommandSystem(const std::string& folder, int sysIdx) {
     if (esdesys::esdeKnownSystem(folder) || sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return folder;
     return esdesys::esdePlatformSystemName(mXmbSystems[sysIdx].romDir, mXmbSystems[sysIdx].shortname);
-}
-
-// What each ES-DE folder's system emulator was when Nano and its gamelist last agreed (kept across
-// restarts, so a change made on either side while the card was out is told from the other's).
-static const char* const kEsdeSysEmuSync = "/data/system/nano_esde_sysemu.sync";
-
-void NanoMenu::esdeSysEmuSyncedLoad() {
-    if (mEsdeSysEmuSyncedLoaded) return;
-    mEsdeSysEmuSyncedLoaded = true;
-    std::string text = readWholeFile(kEsdeSysEmuSync, 1024 * 1024);
-    for (size_t p = 0; p < text.size();) {
-        size_t nl = text.find('\n', p);
-        if (nl == std::string::npos) nl = text.size();
-        const std::string l = text.substr(p, nl - p);
-        p = nl + 1;
-        const size_t tab = l.find('\t');
-        if (tab != std::string::npos && tab > 0) mEsdeSysEmuSynced[l.substr(0, tab)] = l.substr(tab + 1);
-    }
-}
-
-void NanoMenu::esdeSysEmuSyncedSave() {
-    std::string text;
-    for (const auto& kv : mEsdeSysEmuSynced) text += kv.first + "\t" + kv.second + "\n";
-    const std::string tmp = std::string(kEsdeSysEmuSync) + ".tmp." + std::to_string(getpid());
-    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd < 0) return;
-    const bool ok = write(fd, text.data(), text.size()) == (ssize_t)text.size();
-    close(fd);
-    if (!ok || rename(tmp.c_str(), kEsdeSysEmuSync) != 0) unlink(tmp.c_str());
-}
-
-// Each system's <alternativeEmulator> (chosen in ES-DE, or by Nano before): the system's emulator, when
-// Nano's catalog has it and it can run here, unless the gamelist still says what was agreed and Nano's
-// changed since (then the gamelist gets Nano's). A gamelist without one gets the system's when it is not
-// ES-DE's default. A folder two systems share goes by the first.
-void NanoMenu::esdeStoreApplySystemEmus() {
-    if (!esdeStoreReady() || mEsdeSystemsAdopted) return;
-    if (mBgScanThreadRunning) { mEsdeApplyAfterLoad = true; return; }   // the scan reads the systems: after it
-    esdeSysEmuSyncedLoad();
-    const std::map<std::string, std::string> syncedBefore = mEsdeSysEmuSynced;
-    std::set<std::string> installed, seen;
-    bool haveInstalled = false, changed = false;
-    for (int s = 0; s < (int)mXmbSystems.size(); s++) {
-        std::vector<std::string> folders;
-        for (const auto& f : esdeSystemFolders(s)) if (seen.insert(f).second) folders.push_back(f);
-        std::string folder, label;
-        for (const auto& f : folders) {
-            auto it = mEsdeGlSysEmu.find(f);
-            if (it != mEsdeGlSysEmu.end()) { folder = f; label = it->second; break; }
-        }
-        auto agreed = mEsdeSysEmuSynced.find(folder);
-        const bool nanoChanged = agreed != mEsdeSysEmuSynced.end() && agreed->second == label
-                                 && esdeEmulatorLabel(esdeCommandSystem(folder, s), mXmbSystems[s]) != label;
-        if (!label.empty() && !nanoChanged) {
-            const std::string cmds = esdeCommandSystem(folder, s);
-            const std::vector<std::string> keys = esdesys::esdeKeysForLabel(cmds, label);
-            const XmbSystem& sys = mXmbSystems[s];
-            const std::string pkg = sys.packageName.empty() ? sys.launchPkg : sys.packageName;
-            const std::string cur = esdesys::esdeEmulatorKey(sys.launchType != XLT_CUSTOM_PACKAGE, sys.coreSo, pkg);
-            if (!keys.empty() && std::find(keys.begin(), keys.end(), cur) == keys.end()) {
-                if (!haveInstalled) { installed = emuInstalledPackages(); haveInstalled = true; }
-                const int cat = esdeCatalogForLabel(s, cmds, label, installed);
-                if (cat >= 0) {
-                    applyEmuEntryToSystem(mXmbSystems[s], mEmuCatalog[cat]);
-                    mXmbSystems[s].launchArgs.clear();   // the old emulator's
-                    invalidateSystemScan(mXmbSystems[s]);   // its extensions can differ
-                    changed = true;
-                    ALOGI("esde: %s plays with %s (its gamelist's emulator)", mXmbSystems[s].id.c_str(), label.c_str());
-                }
-            }
-        }
-        for (const auto& f : folders) {
-            if (mEsdeGlUnreadable.count(f)) continue;   // what it says is not known: nothing to agree on
-            const std::string mine = esdeEmulatorLabel(esdeCommandSystem(f, s), mXmbSystems[s]);
-            auto ag = syncedBefore.find(f);
-            auto gl = mEsdeGlSysEmu.find(f);
-            if (ag != syncedBefore.end() && gl != mEsdeGlSysEmu.end() && gl->second == ag->second && mine != ag->second) {
-                esdeGamelistSetSystem(f, "alternativeEmulator", mine);   // Nano's choice made while the card was out
-                if (mine.empty()) mEsdeGlSysEmu.erase(gl); else gl->second = mine;
-            } else if (!mine.empty() && gl == mEsdeGlSysEmu.end() && !mXmbSystems[s].roms.empty()
-                       && mine != esdesys::esdeDefaultLabel(esdeCommandSystem(f, s))) {
-                esdeGamelistSetSystem(f, "alternativeEmulator", mine);   // ES-DE told, where nobody chose one
-                mEsdeGlSysEmu[f] = mine;
-            }
-            mEsdeSysEmuSynced[f] = mine;
-        }
-    }
-    if (mEsdeSysEmuSynced != syncedBefore) esdeSysEmuSyncedSave();
-    if (changed) {
-        saveSystemsConfig();
-        forceRescanAllSystems();
-        gsRefreshStackLevels();
-        mPs3CatsStale = true;
-    }
-}
-
-// A system's emulator changed in Nano: its gamelists' <alternativeEmulator>, or none when ES-DE has no
-// command for it (ES-DE then uses its default; Nano keeps its own). A folder not read yet
-// (esdeStoreApplySystemEmus) is left alone: what the card says is not known.
-void NanoMenu::esdeStoreSaveSystemEmus() {
-    if (!esdeStoreReady() || mEsdeSystemsAdopted) return;
-    esdeSysEmuSyncedLoad();
-    const std::map<std::string, std::string> syncedBefore = mEsdeSysEmuSynced;
-    std::set<std::string> seen;
-    for (int s = 0; s < (int)mXmbSystems.size(); s++) {
-        for (const auto& f : esdeSystemFolders(s)) {
-            if (!seen.insert(f).second || mEsdeGlUnreadable.count(f)) continue;
-            auto it = mEsdeSysEmuSynced.find(f);
-            if (it == mEsdeSysEmuSynced.end()) continue;
-            const std::string label = esdeEmulatorLabel(esdeCommandSystem(f, s), mXmbSystems[s]);
-            if (it->second == label) continue;
-            it->second = label;
-            auto have = mEsdeGlSysEmu.find(f);
-            if (label.empty()) {
-                if (have == mEsdeGlSysEmu.end()) continue;
-                esdeGamelistSetSystem(f, "alternativeEmulator", std::string());
-                mEsdeGlSysEmu.erase(have);
-                continue;
-            }
-            if (have != mEsdeGlSysEmu.end() && have->second == label) continue;
-            esdeGamelistSetSystem(f, "alternativeEmulator", label);
-            mEsdeGlSysEmu[f] = label;
-        }
-    }
-    if (mEsdeSysEmuSynced != syncedBefore) esdeSysEmuSyncedSave();
 }
 
 } // namespace android

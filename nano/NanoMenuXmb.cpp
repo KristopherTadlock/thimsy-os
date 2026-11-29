@@ -337,10 +337,14 @@ void NanoMenu::initXmbSystems() {
     // (/data/system/nano_systems.json), readable at early boot before user
     // unlock. On first run / missing file / parse error, seed it from the
     // built-in defaults so behavior is byte-for-byte unchanged.
-    if (!loadSystemsConfig()) {
+    const bool seeded = !loadSystemsConfig();
+    if (seeded) {
         seedSystemsConfig();
+        mSystemsSeeded = true;
     }
     seedEmuDefaults();   // OA-38: once, on the first run
+    if (seeded) systemsWithoutEmuOff();   // OA-55 Q15
+    if (!mGameEmusLoaded) loadGameEmulators();   // decides the one-time label import (OA-55 Q5)
 
     for (auto& sys : mXmbSystems) {
         // Legacy per-system prop overrides keyed on the original built-in
@@ -696,7 +700,8 @@ static njson::Value systemToJson(const NanoMenu::XmbSystem& sys) {
     njson::Value o = njson::Value::makeObject();
     o.set("id") = njson::Value::makeString(sys.id);
     o.set("builtin") = njson::Value::makeBool(sys.builtin);
-    o.set("enabled") = njson::Value::makeBool(sys.enabled);
+    o.set("enabled") = njson::Value::makeBool(sys.noEmuHere ? sys.libraryEnabled : sys.enabled);
+    if (sys.noEmuHere) o.set("noEmulator") = njson::Value::makeBool(true);   // this device's only (OA-55 Q15)
     o.set("order") = njson::Value::makeNumber(sys.order);
     o.set("displayName") = njson::Value::makeString(sys.name);
     o.set("shortname") = njson::Value::makeString(sys.shortname);
@@ -750,6 +755,11 @@ static NanoMenu::XmbSystem jsonToSystem(const njson::Value& o) {
     sys.id = o.getString("id");
     sys.builtin = o.getBool("builtin", false);
     sys.enabled = o.getBool("enabled", true);
+    sys.noEmuHere = o.getBool("noEmulator");   // OA-55 Q15: hidden on this device; the library's choice kept
+    if (sys.noEmuHere) {
+        sys.libraryEnabled = sys.enabled;
+        sys.enabled = false;
+    }
     sys.order = o.getInt("order", 0);
     sys.name = o.getString("displayName");
     sys.shortname = o.getString("shortname");
@@ -961,6 +971,36 @@ void NanoMenu::seedEmuDefaults() {
         ALOGI("NanoMenu: the image's default emulators stored (%zu systems, from %s)", defaults.size(), from);
 }
 
+// OA-55 Q15: s has no emulator set on this device. It is hidden here, the library's choice kept for the
+// card, and it has no launch fields: another device's are never launched here.
+static void systemNoEmulatorHere(NanoMenu::XmbSystem& s) {
+    if (!s.noEmuHere) s.libraryEnabled = s.enabled;
+    s.noEmuHere = true;
+    s.enabled = false;
+    s.launchType = NanoMenu::XLT_LIBRETRO_CORE;
+    s.coreSo.clear();
+    s.packageName.clear();
+    s.launchPkg.clear();
+    s.launchIntent.clear();
+    s.launchArgs.clear();
+}
+
+// On a first run, a system the image seeds that has no image default on this platform has no emulator
+// here (OA-55 Q15): Linux's built-in PSP, whose PPSSPP is an Android app. Only for a platform with a
+// table of its own: the firmware's defaults are these systems, so none lacks one.
+void NanoMenu::systemsWithoutEmuOff() {
+    if (nanoplat::get().emulators->imageDefaults().empty()) return;
+    bool changed = false;
+    for (auto& s : mXmbSystems) {
+        XmbSystem d;
+        if (s.noEmuHere || !emuDefaultFields(s, &d).empty()) continue;
+        ALOGI("NanoMenu: %s has no emulator on this device; disabled here until one is chosen", s.id.c_str());
+        systemNoEmulatorHere(s);
+        changed = true;
+    }
+    if (changed) saveSystemsConfig(true);
+}
+
 void NanoMenu::saveSystemsConfig(bool quiet) {
     if (mEsdeSystemsAdopted) {   // the card's systems wait to be loaded: these would replace them
         ALOGW("NanoMenu: systems not saved; the ES-DE folder's are being loaded");
@@ -1048,15 +1088,6 @@ static void esdeSetSyncedHash(uint64_t h) {
     if (fclose(f) != 0 || rename(tmp.c_str(), kEsdeSystemsSync) != 0) unlink(tmp.c_str());
 }
 
-// A RetroArch core's file name, nothing else (it is joined to the cores folder).
-static bool esdeCoreNameOk(const std::string& so) {
-    static const std::string kSuffix = "_libretro_android.so";
-    if (so.size() <= kSuffix.size() || so.compare(so.size() - kSuffix.size(), kSuffix.size(), kSuffix) != 0) return false;
-    for (char c : so)
-        if (!isalnum((unsigned char)c) && !strchr("_.+-", c)) return false;
-    return so.find("..") == std::string::npos;
-}
-
 static std::string esdeCardId(const std::string& esdeDir) {
     if (esdeDir.compare(0, 9, "/storage/") != 0) return std::string();
     const std::string id = esdeDir.substr(9, esdeDir.find('/', 9) == std::string::npos ? std::string::npos
@@ -1083,7 +1114,14 @@ void NanoMenu::esdeKeptSystemsSave() {
     mEsdeKeptLoaded = true;
 }
 
-std::string NanoMenu::esdeSystemsJson() {
+// The launch fields nano/systems.json holds for each system are per device (OA-46): the card's are kept
+// as they were read for a system the card has (nanosys::keepCardLaunchFields); this device writes its
+// own only for a system the card lacks, because the format requires them and shipped builds launch
+// from them. A system with no emulator here (OA-55 Q15) has none: it goes as a libretro-core with an
+// empty coreSo, which the format allows (systems.schema.json: coreSo "or empty"). A new build that
+// has the system keeps its own fields, and one new to it takes its image default; a shipped build's
+// adoption takes no empty core: it keeps its own fields, or leaves a system it lacks out.
+std::string NanoMenu::esdeSystemsJson(const std::string& card) {
     if (!mEsdeKeptLoaded) {   // the card's systems Nano left out (esdeStoreAdoptSystems), from before a restart
         mEsdeKeptLoaded = true;
         mEsdeKeptSystems = njson::Value::makeArray();
@@ -1101,6 +1139,13 @@ std::string NanoMenu::esdeSystemsJson() {
         }
     }
     const std::string id = esdeCardId(esdeDataDir());
+    njson::Value cardRoot;   // the card's entries by id, the first of each (the one adoption uses)
+    std::map<std::string, const njson::Value*> onCard;
+    if (!card.empty() && njson::parse(card, &cardRoot) && cardRoot.isObject())
+        if (const njson::Value* arr = cardRoot.find("systems"))
+            if (arr->isArray())
+                for (const auto& c : arr->arr)
+                    if (c.isObject() && !c.getString("id").empty()) onCard.emplace(c.getString("id"), &c);
     njson::Value root = njson::Value::makeObject();
     root.set("version") = njson::Value::makeNumber(1);
     njson::Value systems = njson::Value::makeArray();
@@ -1112,7 +1157,15 @@ std::string NanoMenu::esdeSystemsJson() {
             esdeReplaceAll(src.value, id, "%CARDID%");
             esdeReplaceAll(src.rawHint, id, "%CARDID%");
         }
-        systems.arr.push_back(systemToJson(sys));
+        njson::Value o = systemToJson(sys);
+        auto& m = o.obj;
+        m.erase(std::remove_if(m.begin(), m.end(), [](const std::pair<std::string, njson::Value>& kv) {
+                    return kv.first == "noEmulator";   // this device's own (OA-55 Q15)
+                }),
+                m.end());
+        const auto c = onCard.find(sys.id);
+        if (c != onCard.end()) nanosys::keepCardLaunchFields(&o, *c->second);
+        systems.arr.push_back(std::move(o));
     }
     if (mEsdeKeptFor == esdeDataDir()) for (const auto& o : mEsdeKeptSystems.arr) systems.arr.push_back(o);
     root.set("systems") = std::move(systems);
@@ -1125,8 +1178,7 @@ void NanoMenu::esdeStoreSaveSystems() {
     // Not while the card's systems wait to be loaded, or the other Nano process saved newer ones.
     if (!esdeStoreReady() || mEsdeSystemsAdopted || systemsConfigStamp() != mSystemsCfgStamp) return;
     const std::string path = esdeDataDir() + "/nano/systems.json";
-    const std::string mine = esdeSystemsJson();
-    std::string card;
+    std::string card, mine;
     bool push = true;
     const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd >= 0) {
@@ -1135,10 +1187,12 @@ void NanoMenu::esdeStoreSaveSystems() {
         while ((n = read(fd, buf, sizeof(buf))) > 0) card.append(buf, (size_t)n);
         const bool readOk = n == 0;
         close(fd);
+        mine = esdeSystemsJson(card);   // with the card's launch fields as they are (OA-46)
         // Changed elsewhere since: the card's are read instead (esdeStoreAdoptSystems, next tick).
         if (!readOk || (card != mine && esdeTextHash(card) != esdeSyncedHash())) { push = false; mEsdeAdoptLater = true; }
-    } else if (errno != ENOENT) {
-        push = false;
+    } else {
+        if (errno != ENOENT) push = false;   // before esdeSystemsJson, whose reads can set errno
+        mine = esdeSystemsJson(std::string());
     }
     if (push && card != mine) {
         const std::string tmp = path + ".nanotmp";
@@ -1151,7 +1205,6 @@ void NanoMenu::esdeStoreSaveSystems() {
     }
     if (push) esdeSetSyncedHash(esdeTextHash(mine));
     esdeStoreWriteCustomSystems();
-    esdeStoreSaveSystemEmus();
 }
 
 // The card's systems, when they are not Nano's: nano_systems.json is written from them (with this
@@ -1170,7 +1223,7 @@ bool NanoMenu::esdeStoreAdoptSystems() {
     ssize_t n;
     while ((n = read(fd, buf, sizeof(buf))) > 0) card.append(buf, (size_t)n);
     close(fd);
-    const std::string mine = esdeSystemsJson();
+    const std::string mine = esdeSystemsJson(card);
     const uint64_t synced = esdeSyncedHash();
     if (card == mine) {
         if (synced != esdeTextHash(mine)) esdeSetSyncedHash(esdeTextHash(mine));
@@ -1186,30 +1239,6 @@ bool NanoMenu::esdeStoreAdoptSystems() {
         ALOGW("esde: %s unreadable; Nano's systems kept", path.c_str());
         return false;
     }
-    // How a system starts its games is never taken from the card as it is: anything can write there,
-    // and Nano starts them as root. Only what this device or Nano's catalog has is taken.
-    std::vector<XmbSystem> bundled;
-    loadBundledSystems(&bundled);
-    loadEmuCatalog();
-    auto sameLaunch = [](const XmbSystem& a, const XmbSystem& b) {
-        return a.launchType == b.launchType && a.coreSo == b.coreSo && a.packageName == b.packageName
-               && a.launchIntent == b.launchIntent && a.launchArgs == b.launchArgs;
-    };
-    auto known = [&](const XmbSystem& sys, const XmbSystem* cur) {
-        if (cur && sameLaunch(sys, *cur)) return true;
-        for (const auto& b : bundled) if (b.id == sys.id && sameLaunch(sys, b)) return true;
-        if (sys.launchType == XLT_LIBRETRO_CORE && sys.packageName.empty() && sys.launchIntent.empty()
-            && sys.launchArgs.empty() && esdeCoreNameOk(sys.coreSo))
-            return true;
-        for (const auto& e : mEmuCatalog) {
-            XmbSystem g;
-            applyEmuEntryToSystem(g, e);
-            if (sys.launchArgs.empty() && g.launchType == sys.launchType && g.coreSo == sys.coreSo
-                && g.packageName == sys.packageName && g.launchIntent == sys.launchIntent)
-                return true;
-        }
-        return false;
-    };
     // Names that become paths are single names (no folder of their own); folders are on storage;
     // icons are Nano's own.
     auto plainName = [](const std::string& n) {
@@ -1238,15 +1267,22 @@ bool NanoMenu::esdeStoreAdoptSystems() {
         for (const auto& c : mXmbSystems) if (c.id == sys.id) cur = &c;
         if (cur) { sys.scrapeUser = cur->scrapeUser; sys.scrapePass = cur->scrapePass; sys.scrapeKey = cur->scrapeKey; }
         if (!iconOk) sys.iconRef = cur ? cur->iconRef : std::string();
-        if (!known(sys, cur)) {
-            if (!cur) {
-                ALOGW("esde: %s's emulator from the card is not one Nano knows; left out", sys.id.c_str());
-                keep[sys.id]++;
-                continue;
-            }
-            ALOGW("esde: %s's emulator from the card is not one Nano knows; this device's kept", sys.id.c_str());
-            sys.launchType = cur->launchType; sys.coreSo = cur->coreSo; sys.packageName = cur->packageName;
-            sys.launchPkg = cur->launchPkg; sys.launchIntent = cur->launchIntent; sys.launchArgs = cur->launchArgs;
+        // How a system starts its games is this device's own (OA-46), never the card's: another device
+        // wrote those, anything can write there, and Nano starts games as root. A system this device
+        // has keeps its launch fields; one new here takes this device's image default; with none it has
+        // no emulator here and is disabled here (OA-55 Q15). The library's enabled is the card's.
+        if (sys.noEmuHere) {   // not a card field: a stray one is not taken
+            sys.enabled = sys.libraryEnabled;
+            sys.noEmuHere = false;
+        }
+        XmbSystem d;
+        if (cur ? !cur->noEmuHere : !emuDefaultFields(sys, &d).empty()) {
+            const XmbSystem& own = cur ? *cur : d;
+            sys.launchType = own.launchType; sys.coreSo = own.coreSo; sys.packageName = own.packageName;
+            sys.launchPkg = own.launchPkg; sys.launchIntent = own.launchIntent; sys.launchArgs = own.launchArgs;
+        } else {
+            if (!cur) ALOGI("esde: %s from the card has no emulator on this device; disabled here", sys.id.c_str());
+            systemNoEmulatorHere(sys);
         }
         safe.push_back(std::move(sys));
     }
@@ -1308,13 +1344,6 @@ void NanoMenu::systemsHealTick() {
     mSystemsHealNextMs = now + 2000;
     // The other process saved since this one loaded: heal what it saved, once reloaded.
     if (systemsConfigStamp() != mSystemsCfgStamp) return;
-    // OA-38 (W8-EMU-20): in store mode the systems are the card's, shared with the other platform,
-    // and an emulator this one cannot run is still a pick there: none is rewritten, and a launch falls
-    // back for itself (emuLaunchFallback). Not marked healed, so it runs once out of store mode.
-    if (esdeStoreMode()) {
-        mSystemsHealChecked = true;
-        return;
-    }
     struct stat st;
     if (stat("/data/data/com.retroarch.aarch64/cores", &st) != 0 || !S_ISDIR(st.st_mode)) return;
     mSystemsHealChecked = true;
@@ -1344,6 +1373,7 @@ void NanoMenu::systemsHealTick() {
         const auto repairs = nanosys::staleCoreRepairs(cur, bun, nanoCores, coreInstalled);
         for (const auto& r : repairs) {
             XmbSystem& s = mXmbSystems[r.index];
+            if (s.noEmuHere) continue;   // no emulator here: one is chosen by the user (OA-55 Q15)
             ALOGW("NanoMenu: system %s named Nano's own core %s, which is not installed; now the build's %s",
                   s.id.c_str(), s.coreSo.c_str(), r.coreSo.c_str());
             for (auto& re : freshRecents()) {
@@ -1379,7 +1409,7 @@ void NanoMenu::systemsHealTick() {
         if (mEmuCatalog.empty()) loadEmuCatalog();
         const auto pkgInstalled = [this](const std::string& pkg) { return packageInstalled(pkg); };
         for (auto& s : mXmbSystems) {
-            if (s.builtin) continue;
+            if (s.builtin || s.noEmuHere) continue;   // no emulator here: one is chosen by the user (OA-55 Q15)
             const std::string uid = emuPlatformFor(s);
             if (uid.empty()) continue;
             std::vector<int> catIdx;

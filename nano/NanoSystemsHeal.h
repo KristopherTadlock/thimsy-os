@@ -26,6 +26,9 @@
 #include <vector>
 
 namespace android {
+namespace njson {
+class Value;
+}  // namespace njson
 namespace nanosys {
 
 // The build's game systems, which first-boot setup copies to /data/system/nano_systems.json. Only
@@ -152,6 +155,13 @@ int playerRepair(const SysCore& system, const std::vector<Player>& players,
 int firstPlayerThatRuns(const std::vector<Player>& players,
                         const std::function<bool(const std::string&)>& coreInstalled,
                         const std::function<bool(const std::string&)>& packageInstalled);
+
+// OA-46 (per_device_config_plan.md 2.3): the launch fields of a system in the card's nano/systems.json
+// (launchType, coreSo, package, launchArgs, intentTemplate) are per device, so a writer keeps the
+// card's as it read them. *mine, one system's entry as this device writes it, takes them from card,
+// the card's entry for the same system: each one card has, copied as it is; each one it lacks, left
+// out of *mine. Every other field stays this device's, in its place. Nothing when either is no object.
+void keepCardLaunchFields(njson::Value* mine, const njson::Value& card);
 
 }  // namespace nanosys
 }  // namespace android

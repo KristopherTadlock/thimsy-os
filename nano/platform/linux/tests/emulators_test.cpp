@@ -85,6 +85,10 @@ TEST_F(EmulatorsTest, NoAppIsInstalled) {
     EXPECT_TRUE(emus->appInstalled(""));
 }
 
+TEST_F(EmulatorsTest, NoShippedLabelPicks) {
+    EXPECT_FALSE(emus->shippedLabelPicks());   // OA-55 Q5: nothing to import on Linux
+}
+
 TEST_F(EmulatorsTest, ImageDefaultsAreLinuxsTable) {
     // Whole, shipped or not: a launch asks coreInstalled before it uses one.
     const std::vector<nanoplat::SystemEmulator> d = emus->imageDefaults();

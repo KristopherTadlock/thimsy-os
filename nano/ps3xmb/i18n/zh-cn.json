@@ -1648,6 +1648,7 @@
  "Apply Limits on LAN": "局域网内也应用限速",
  "Auto Accept Folders": "自动接受文件夹",
  "Choose a path for the folder first.": "请先为文件夹选择路径。",
+ "Choose an emulator for this system first.": "请先为此系统选择模拟器。",
  "Cleaning": "清理中",
  "Completion": "完成度",
  "Compression": "压缩",

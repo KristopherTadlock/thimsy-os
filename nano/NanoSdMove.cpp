@@ -464,7 +464,6 @@ void NanoMenu::esdeMoveStart() {
     sdMkdirs(kEsdeStage);
     std::vector<std::string> merged;   // under the internal ES-DE folder: their data is in the staged files
     mSdMoveUnmapped.clear();
-    if (!mGameEmusLoaded) loadGameEmulators();
     // ES-DE's ROM folder once the card is the store: games are filed under its folders' names as they
     // will be then (esdeRootFolder), a folder ES-DE has no system for (md) under its own.
     std::string romDir = esdeSettingsGetIn(card + "/settings/es_settings.xml", "ROMDirectory");
@@ -492,15 +491,15 @@ void NanoMenu::esdeMoveStart() {
     };
 
     // Gamelists: the card's (if any), the internal one's entries it lacks, then Nano's favourites,
-    // hidden games, titles, emulators, play times and metadata. Favourites and hidden games are
-    // added; a value the card or ES-DE has stays.
+    // hidden games, titles, play times and metadata. Favourites and hidden games are added; a value
+    // the card or ES-DE has stays. Nano's emulator picks stay this device's (nano_game_emulators.json,
+    // nano_systems.json): no label is written (OA-46, OA-55 Q5).
     struct Game {
         bool fav = false, unfav = false, hidden = false;
-        std::string name, emu, played;
+        std::string name, played;
         const ScrapeEntry* se = nullptr;
     };
     std::map<std::string, std::map<std::string, Game>> games;   // gamelist (relative to ES-DE/) -> rel -> data
-    std::map<std::string, std::string> sysEmus;                  // gamelist -> its system's emulator
     auto at = [&](const std::string& rom) -> Game* {
         std::string gl, rel;
         if (!esdeRomRef(rom, &gl, &rel, nullptr)) return nullptr;
@@ -517,25 +516,6 @@ void NanoMenu::esdeMoveStart() {
         if (Game* g = at(kv.first)) g->name = kv.second; else mSdMoveUnmapped.push_back("title\t" + kv.first + "\t" + kv.second);
     }
     for (const auto& kv : mScrapeIndex) if (Game* g = at(kv.first)) g->se = &kv.second;
-    // A game's emulator ES-DE has a command for is its <altemulator>; another goes to nano/emulators.json.
-    njson::Value emuItems = njson::Value::makeArray();
-    for (const auto& kv : mGameEmus) {
-        std::string rel, folder;
-        if (!esdeRomRef(kv.first, nullptr, &rel, &folder)) { mSdMoveUnmapped.push_back("emulator\t" + kv.first + "\t" + kv.second.label); continue; }
-        XmbSystem launch;
-        EmuCatEntry e;
-        e.amArgs = kv.second.amArgs;
-        applyEmuEntryToSystem(launch, e);
-        int s = -1;
-        collectionResolveRom(kv.first, &s, nullptr);
-        const std::string label = esdeEmulatorLabel(esdeCommandSystem(folder, s), launch);
-        if (!label.empty()) { if (Game* g = at(kv.first)) g->emu = label; continue; }
-        njson::Value o = njson::Value::makeObject();
-        o.set("game") = njson::Value::makeString(folder + "/" + rel);
-        o.set("label") = njson::Value::makeString(kv.second.label);
-        o.set("am") = njson::Value::makeString(kv.second.amArgs);
-        emuItems.arr.push_back(std::move(o));
-    }
     // Recently Played, in its order, as play times (the gamelists' <lastplayed> is what it is read from).
     {
         const time_t now = time(nullptr);
@@ -550,12 +530,6 @@ void NanoMenu::esdeMoveStart() {
             g->played = b;
         }
     }
-    for (int s = 0; s < (int)mXmbSystems.size(); s++)
-        for (const auto& f : esdeSystemFolders(s)) {
-            const std::string cmds = esdeCommandSystem(f, s);
-            const std::string label = esdeEmulatorLabel(cmds, mXmbSystems[s]);
-            if (!label.empty() && label != esdesys::esdeDefaultLabel(cmds)) sysEmus.emplace("gamelists/" + f + "/gamelist.xml", label);
-        }
     // The internal gamelists the card has too: merged with it, never one replacing the other.
     if (DIR* d = opendir((internal + "/gamelists").c_str())) {
         while (dirent* e = readdir(d)) {
@@ -565,7 +539,6 @@ void NanoMenu::esdeMoveStart() {
         }
         closedir(d);
     }
-    for (const auto& kv : sysEmus) games[kv.first];
     if (!mSdMoveUnmapped.empty()) {   // games in no system folder: kept for the user, not lost
         std::string text;
         for (const auto& l : mSdMoveUnmapped) text += l + "\n";
@@ -638,25 +611,17 @@ void NanoMenu::esdeMoveStart() {
                 return;
             }
         }
-        auto se = sysEmus.find(file.first);
-        if (se != sysEmus.end() && !sdGamelistAltEmu(doc)) {
-            tinyxml2::XMLElement* ae = doc.NewElement("alternativeEmulator");
-            tinyxml2::XMLElement* l = doc.NewElement("label");
-            l->SetText(se->second.c_str());
-            ae->InsertEndChild(l);
-            sdGamelistPutAltEmu(doc, ae);
-        }
         for (const auto& kv : file.second) {
             const Game& d = kv.second;
             const ScrapeEntry* se = d.se;
-            const bool anything = d.fav || d.unfav || d.hidden || !d.name.empty() || !d.emu.empty() || !d.played.empty() || se;
+            const bool anything = d.fav || d.unfav || d.hidden || !d.name.empty() || !d.played.empty() || se;
             if (!anything) continue;
             tinyxml2::XMLElement* g;
             auto it = byPath.find(kv.first);
             if (it != byPath.end()) {
                 g = it->second;
             } else {
-                if (!d.fav && !d.hidden && d.name.empty() && d.emu.empty() && d.played.empty() && !se) continue;
+                if (!d.fav && !d.hidden && d.name.empty() && d.played.empty() && !se) continue;
                 g = doc.NewElement("game");
                 tinyxml2::XMLElement* pe = doc.NewElement("path");
                 pe->SetText(("./" + kv.first).c_str());
@@ -675,7 +640,6 @@ void NanoMenu::esdeMoveStart() {
                 if (tinyxml2::XMLElement* c = g->FirstChildElement("favorite")) g->DeleteChild(c);
             if (d.hidden) set("hidden", "true", true);
             set("name", d.name, !cardHas);
-            set("altemulator", d.emu, false);
             set("lastplayed", d.played, false);
             if (se) {
                 set("name", se->title, false);
@@ -901,12 +865,6 @@ void NanoMenu::esdeMoveStart() {
         }
         root.set("items") = std::move(items);
         staged = stageItems("nano/names.json", njson::serialize(root, true), "rom") && staged;
-    }
-    if (!emuItems.arr.empty()) {
-        njson::Value root = njson::Value::makeObject();
-        root.set("version") = njson::Value::makeNumber(1);
-        root.set("items") = std::move(emuItems);
-        staged = stageItems("nano/emulators.json", njson::serialize(root, true), "game") && staged;
     }
     if (!staged) {
         fail("Nano's game data could not be prepared. Nothing was moved.");
@@ -2469,10 +2427,10 @@ void NanoMenu::sdMoveFinish(int kind, bool cancelled, int failed) {
         esdeStoreReload(false);
         esdeAddCardSystems();
     } else if (kind == 3) {
-        // Nano's own copies of what is now in the ES-DE folder.
+        // Nano's own copies of what is now in the ES-DE folder (the game emulators stay: OA-46).
         for (const char* f : {"/data/system/nano_favorites.txt", "/data/system/nano_esde_unfavorites.txt",
                               "/data/system/nano_hidden_games.txt", "/data/system/nano_collections.txt",
-                              "/data/system/nano_scrape/names.json", "/data/system/nano_game_emulators.json"})
+                              "/data/system/nano_scrape/names.json"})
             unlink(f);
         if (mSdMoveOldScrapeDir != mSdMoveCard + "/nano") unlink((mSdMoveOldScrapeDir + "/index.json").c_str());
         esdeStoreReload(false);

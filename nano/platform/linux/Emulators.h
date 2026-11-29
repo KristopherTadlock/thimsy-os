@@ -27,6 +27,8 @@
 //   whole: Nano writes it into the device's store of defaults on its first run (OA-38), and a launch
 //   uses a default only when coreInstalled says the image ships its core (an image built without
 //   some of the cores, apps-alpha's, keeps every system's entry for a later image's cores).
+// - shippedLabelPicks: false. No Linux build has shipped, so there are no picks in ES-DE's labels to
+//   import (OA-55 Q5; per_device_config_plan.md 6.2).
 #pragma once
 
 #include <memory>

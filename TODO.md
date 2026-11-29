@@ -265,6 +265,14 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
 - Phase 4: declarative button map readers. Phase 5: data-driven storage groups and a definition BIOS slot. Phase 6: pad provisioning and players (with controller_layout_plan.md phase 5). Phase 7: a signed community definition index.
 - **(decide)** D1-D10 in the plan's "Decisions for the user": profile vs separate definitions directory, community index, the All files access prop, fallback on uninstall, generic card storage, DuckStation's load and quit keys, 1.4.4 only or a 1.2 port, signer lineage, grants for imported definitions.
 
+### Per-device emulator picks (per_device_config_plan.md phase 2, step/w11-picks): done except what needs the device id
+To merge into the per-device entry when step/w10-oa55's TODO.md lands.
+- Done, not compiled (OA-36): picks are local (`nano_systems.json`'s launch fields, `nano_game_emulators.json`); no ES-DE label or `nano/emulators.json` is written; the labels are imported once (OA-55 Q5); systems adoption keeps this device's launch fields; a system with no emulator here is disabled here (OA-55 Q15).
+- [ ] Deferred to phase 3, because they need the device id (phase 1): `devices/<id>/picks.json` on the card (plan 2.2, 8.6's phase 2 row), and its games' key form (c) of `LIBRARY-FORMAT.md` 2.2. The seam is in step/w11-picks' summary.
+- [ ] Deferred to phase 3: plan 8.2's `loadSystemsConfig` applying `picks.json`. Q15's disabling runs now only when the card's systems are adopted and on a first run; with `picks.json` it also runs when the card's set is applied.
+- [ ] Phase 3: a second one-time rewrite of `nano_game_emulators.json`'s keys to the card form, tracked by the local `device.json`'s `migration` state (plan 6.1).
+- [ ] Host scenarios for the import (hidden games, disabled and unscanned systems, an unreadable gamelist, both Nano processes) and Q15, at the next build window.
+
 ## Android launcher
 
 ### Thimsy Home: Nano as an installable Android home app (android_launcher_plan.md): not started (user request, 2026-11-24)

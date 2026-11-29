@@ -23,8 +23,10 @@
 
 #include <algorithm>
 #include <set>
+#include <utility>
 
 #include "NanoEsdeSystemName.h"
+#include "NanoJson.h"
 
 namespace android {
 namespace nanosys {
@@ -409,6 +411,21 @@ int firstPlayerThatRuns(const std::vector<Player>& players,
     bool noneReady = true;
     const std::vector<size_t> order = playerChoices(players, runs, &noneReady);
     return noneReady || order.empty() ? -1 : (int)order[0];
+}
+
+void keepCardLaunchFields(njson::Value* mine, const njson::Value& card) {
+    if (!mine || !mine->isObject() || !card.isObject()) return;
+    static const char* const kLaunchFields[] = {"launchType", "coreSo", "package", "launchArgs", "intentTemplate"};
+    for (const char* k : kLaunchFields) {
+        if (const njson::Value* v = card.find(k)) {
+            mine->set(k) = *v;
+            continue;
+        }
+        auto& m = mine->obj;
+        m.erase(std::remove_if(m.begin(), m.end(),
+                               [k](const std::pair<std::string, njson::Value>& kv) { return kv.first == k; }),
+                m.end());
+    }
 }
 
 }  // namespace nanosys

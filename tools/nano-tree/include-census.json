@@ -1503,6 +1503,7 @@
   "NanoSystemsHeal.cpp": {
    "includes": [
     "nano:NanoEsdeSystemName.h",
+    "nano:NanoJson.h",
     "nano:NanoSystemsHeal.h"
    ]
   },
@@ -3325,6 +3326,7 @@
   "test/unit/NanoSystemsHeal_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
+    "nano:NanoJson.h",
     "nano:NanoSystemsHeal.h",
     "nano:test/unit/nano_test_fs.h"
    ]
