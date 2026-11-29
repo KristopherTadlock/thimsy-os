@@ -124,13 +124,14 @@ int nano_makeUniqueSystem(std::vector<NanoMenu::XmbSystem>& systems, const std::
     return (int)systems.size() - 1;
 }
 
-// Create a blank custom system and open its editor (the "Custom..." path of the
-// add flow). The emulator picker was already popped by the dispatch.
-// OA-56: a system made while no card is in use is this device's own: it is never written into a
-// card's systems list (esdeSystemsJson), and the view shows it beside the card's. One made while the
-// card is in use is the card's, like every other change then.
+// OA-56: a system the user's actions make while no card is in use is this device's own: it is never
+// written into a card's systems list (esdeSystemsJson), and the view shows it beside the card's. One
+// made while the card is in use is the card's, like every other change then. The build's systems a
+// heal puts back are neither (systemsHealTick).
 void NanoMenu::systemMadeHere(XmbSystem& s) { s.deviceOnly = !esdeStoreReady(); }
 
+// Create a blank custom system and open its editor (the "Custom..." path of the
+// add flow). The emulator picker was already popped by the dispatch.
 void NanoMenu::gsAddBlankSystem() {
     int idx = nano_makeUniqueSystem(mXmbSystems, "New System", "");
     systemMadeHere(mXmbSystems[idx]);

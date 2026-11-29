@@ -1418,9 +1418,10 @@ void NanoMenu::systemsHealTick() {
             int maxOrder = -1;
             for (const auto& s : mXmbSystems) maxOrder = std::max(maxOrder, s.order);
             for (size_t i : nanosys::missingBundledSystems(cur, bun)) {
+                // Not this device's own (no systemMadeHere): a built-in put back, not one made here, so
+                // it reaches the card's list once a card is in use, whenever the heal ran (OA-56).
                 XmbSystem s = bundled[i];
                 s.order = ++maxOrder;
-                systemMadeHere(s);
                 invalidateSystemScan(s);
                 ALOGI("NanoMenu: the build's system %s restored", s.id.c_str());
                 mXmbSystems.push_back(std::move(s));
