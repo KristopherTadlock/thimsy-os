@@ -94,6 +94,13 @@ fn artifact(id: &str, file: &str, bytes: u64, sha256: &str, urls: &[String]) -> 
     }
 }
 
+/// A release whose files don't check out.
+fn bad_release(message: impl Into<String>) -> anyhow::Error {
+    EngineError::new(Code::BadPackage, message)
+        .hint("This Thimsy Linux release can't be used. Report it, then try again with the next release.")
+        .into()
+}
+
 fn changed(message: impl Into<String>) -> anyhow::Error {
     EngineError::new(Code::DriveChanged, message)
         .hint("The card was removed or changed. Choose it again.")
@@ -199,12 +206,7 @@ fn fetch_firmware(
             let index = fixes.as_ref().expect("set above");
             let member = f.source.member.as_deref().unwrap_or(&f.sha256);
             let m = index.get(member).ok_or_else(|| {
-                EngineError::new(
-                    Code::BadPackage,
-                    format!("the fixes tar has no {member} for {}", f.path),
-                )
-                .hint("This Thimsy Linux release can't be used. Report it, then try again with the next release.")
-                .into()
+                bad_release(format!("the fixes tar has no {member} for {}", f.path))
             })?;
             let mut buf = Vec::new();
             crate::archive::MultiVolume::open_spans(&m.spans)?.read_to_end(&mut buf)?;
@@ -585,18 +587,12 @@ fn bmap_of(part: &Part, dl: &Downloads, rep: &Reporter) -> Result<Bmap> {
     let a = artifact(&b.file, &b.file, b.bytes, &b.sha256, &b.urls);
     let path = dl.cache.get(&a, rep)?;
     let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", b.file))?;
-    let map = bmap::parse(&text).map_err(|e| {
-        EngineError::new(Code::BadPackage, format!("{}: {e:#}", b.file))
-            .hint("This Thimsy Linux release can't be used. Report it, then try again with the next release.")
-            .into()
-    })?;
+    let map = bmap::parse(&text).map_err(|e| bad_release(format!("{}: {e:#}", b.file)))?;
     if map.image_bytes != part.image_bytes {
-        return Err(EngineError::new(
-            Code::BadPackage,
-            format!("{}'s bmap is for an image of another size", part.file),
-        )
-        .hint("This Thimsy Linux release can't be used. Report it, then try again with the next release.")
-        .into());
+        return Err(bad_release(format!(
+            "{}'s bmap is for an image of another size",
+            part.file
+        )));
     }
     Ok(map)
 }
@@ -701,11 +697,7 @@ fn plan_lines(p: &Prepared, keep: bool) -> Vec<String> {
 fn table_for(d: &Device, layout: &Layout, pinned: bool, ss: u64) -> Result<gpt::Table> {
     let card = d.card.as_ref().context("the device has no card")?;
     let pins = &card.pinned_guids;
-    let bad = |e: anyhow::Error| {
-        EngineError::new(Code::BadPackage, format!("{}'s partition table: {e:#}", d.id))
-            .hint("This Thimsy Linux release can't be used. Report it, then try again with the next release.")
-            .into()
-    };
+    let bad = |e: anyhow::Error| bad_release(format!("{}'s partition table: {e:#}", d.id));
     let (disk, guids) = if pinned {
         let disk = Guid::parse(&pins.disk).map_err(bad)?;
         let mut v = Vec::new();
@@ -797,11 +789,8 @@ fn assemble_onto(
         sector: ss,
         raw_end,
     };
-    let built = gpt::build(&table, &spec).map_err(|e| {
-        EngineError::new(Code::BadPackage, format!("{}'s partition table: {e:#}", p.d.id))
-            .hint("This Thimsy Linux release can't be used. Report it, then try again with the next release.")
-            .into()
-    })?;
+    let built = gpt::build(&table, &spec)
+        .map_err(|e| bad_release(format!("{}'s partition table: {e:#}", p.d.id)))?;
     card.write_checked(built.backup_offset, &built.backup, "the backup partition table")?;
     card.finish_first_mib(&built.primary)?;
     Ok(table.disk_guid)
