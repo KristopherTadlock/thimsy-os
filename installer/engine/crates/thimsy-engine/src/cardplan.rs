@@ -288,6 +288,14 @@ pub fn plan_line(cards: &Cards, device: &str, packs: &[String], keep_in: Option<
         "guides": guides(d, true, false)}))
 }
 
+/// What keeping a copy of a card's downloads in `dir` needs: the bytes not
+/// in its cache yet.
+pub fn keep_in_need(cards: &Cards, d: &Device, packs: &[String], dir: &Path) -> Result<u64> {
+    let (parts, firmware) = download_bytes(cards, d, packs)?;
+    let cached = cached_bytes(cards, d, packs, &dir.join("cache").join("linux"));
+    Ok((parts + firmware).saturating_sub(cached))
+}
+
 /// The space check for keeping a copy in `dir`: what isn't in its cache yet
 /// against the free space of its drive (the `space` command's fields).
 fn space(cards: &Cards, d: &Device, packs: &[String], dir: &Path, download: u64) -> Value {

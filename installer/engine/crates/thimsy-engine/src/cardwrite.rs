@@ -674,6 +674,39 @@ fn prepare<'a>(
     })
 }
 
+/// Downloads every part's bmap and, with a kept copy, every part too (stage
+/// `download`), before the card is touched: a slow or failed download then
+/// never leaves a wiped card waiting. The bmaps, in the slots' order.
+fn fetch_parts(p: &Prepared, dl: &Downloads, rep: &Reporter) -> Result<Vec<Bmap>> {
+    let mut maps = Vec::new();
+    for &(_, _, _, part) in &p.slots {
+        maps.push(bmap_of(part, dl, rep)?);
+    }
+    if dl.kept {
+        rep.stage("download", "Downloading");
+        for &(_, _, _, part) in &p.slots {
+            dl.cache.get(&part_artifact(part), rep)?;
+        }
+    }
+    Ok(maps)
+}
+
+/// Keeping a copy in `dir` needs room for what isn't in its cache yet
+/// (`not_enough_space` otherwise), as `card-plan`'s `space` says.
+fn check_space(cards: &Cards, d: &Device, packs: &[String], dir: &Path) -> Result<()> {
+    let need = crate::cardplan::keep_in_need(cards, d, packs, dir)?;
+    match crate::disk::probe(dir) {
+        Ok(p) if p.free >= need => Ok(()),
+        Ok(p) => Err(crate::job::not_enough_space(dir, need, p.free)),
+        Err(e) => Err(EngineError::new(
+            Code::BadInput,
+            format!("the free space in {} couldn't be checked: {e}", dir.display()),
+        )
+        .hint("The free space on this drive couldn't be checked. Choose another folder for the workspace.")
+        .into()),
+    }
+}
+
 /// The write plan, as text lines: every region in order.
 fn plan_lines(p: &Prepared, keep: bool) -> Vec<String> {
     let mut v = Vec::new();
@@ -753,11 +786,13 @@ fn table_for(d: &Device, layout: &Layout, pinned: bool, ss: u64) -> Result<gpt::
     Ok(table)
 }
 
-/// Writes every part, verifies them, writes the info volume and the
-/// partition table, the first MiB last. Returns the disk GUID.
+/// Writes every part (with its bmap in `maps`), verifies them, writes the
+/// info volume and the partition table, the first MiB last. Returns the
+/// disk GUID.
 fn assemble_onto(
     card: &mut Card,
     p: &Prepared,
+    maps: &[Bmap],
     dl: &Downloads,
     pinned: bool,
     verify: bool,
@@ -775,16 +810,13 @@ fn assemble_onto(
         }
     }
     rep.stage("write", "Writing the card");
-    let mut maps = Vec::new();
-    for &(_, offset, _, part) in &p.slots {
-        let map = bmap_of(part, dl, rep)?;
-        fetch_and_write(card, offset, part, &map, dl, rep)?;
-        maps.push(map);
+    for (&(_, offset, _, part), map) in p.slots.iter().zip(maps) {
+        fetch_and_write(card, offset, part, map, dl, rep)?;
     }
     card.flush()?;
     if verify {
         rep.stage("verify", "Checking the card");
-        for (&(_, offset, _, part), map) in p.slots.iter().zip(&maps) {
+        for (&(_, offset, _, part), map) in p.slots.iter().zip(maps) {
             verify_part(card, offset, part, map, rep)?;
         }
     }
@@ -1093,6 +1125,9 @@ pub fn write(
         Some((workspace, lock_drive(&opts.drive)?))
     };
     let dl = Downloads::new(opts.keep_in.as_deref())?;
+    if let Some(dir) = &opts.keep_in {
+        check_space(cards, d, &opts.packs, dir)?;
+    }
     let p = prepare(cards, &opts.device, &opts.packs, true, &dl, rep)?;
     let plan = plan_lines(&p, keep);
     let packs: Vec<&str> = p.packs.iter().map(|x| x.id.as_str()).collect();
@@ -1111,6 +1146,7 @@ pub fn write(
         v["guides"] = crate::cardplan::guides(d, true, keep);
         return Ok(v);
     }
+    let maps = fetch_parts(&p, &dl, rep)?;
 
     rep.stage("unmount", "Getting the card ready");
     rep.stage("elevate", "Asking for permission");
@@ -1194,7 +1230,8 @@ pub fn write(
     let hi = if keep { p.layout.image_bytes } else { size };
     probe(t, HOLD, hi).map_err(with_after)?;
     let mut card = Card::new(t);
-    let disk = assemble_onto(&mut card, &p, &dl, false, opts.verify, rep).map_err(with_after)?;
+    let disk =
+        assemble_onto(&mut card, &p, &maps, &dl, false, opts.verify, rep).map_err(with_after)?;
     drop(card);
 
     rep.stage("eject", "Ejecting the card");
@@ -1226,9 +1263,10 @@ pub fn assemble(cards: &Cards, opts: &AssembleOptions, rep: &Reporter) -> Result
     }
     let dl = Downloads::new(None)?;
     let p = prepare(cards, &opts.device, &[], opts.firmware, &dl, rep)?;
+    let maps = fetch_parts(&p, &dl, rep)?;
     let mut target = drives::FileTarget::create(&opts.out, p.layout.image_bytes)?;
     let mut card = Card::new(&mut target);
-    let disk = assemble_onto(&mut card, &p, &dl, opts.pinned_guids, true, rep)?;
+    let disk = assemble_onto(&mut card, &p, &maps, &dl, opts.pinned_guids, true, rep)?;
     drop(card);
     drop(target);
     let sha = util::sha256_file(&opts.out, |done, total| {

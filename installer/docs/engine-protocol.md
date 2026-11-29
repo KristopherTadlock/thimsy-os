@@ -728,7 +728,8 @@ Streaming, logged. Stages, in order (titles translated):
 | `stage` | Title | What |
 |---|---|---|
 | `check` | Checking | the device is installable; a fresh listing has the drive, with the same fingerprint, not read-only, large enough; the games-drive choice fits the card |
-| `fetch_firmware` | Downloading the firmware | each firmware file from its addresses, checked by size and sha256 (into `DIR/cache/linux` with `--keep-in`, else a temporary folder); the info partition made in memory |
+| `fetch_firmware` | Downloading the firmware | each firmware file from its addresses, checked by size and sha256 (into `DIR/cache/linux` with `--keep-in`, else a temporary folder), then read into memory; the info partition made in memory; each part's bmap downloaded |
+| `download` | Downloading | (only with `--keep-in`) every part downloaded into `DIR/cache/linux` and checked, before the card is touched |
 | `unmount` | Getting the card ready | the card's volumes unmounted (the host's drive layer) |
 | `elevate` | Asking for permission | `prompt` `allow_disk_access`, then the card opened for raw access; the fingerprint is computed again from the open handle |
 | `probe` | Checking the card's real size | the old partition tables wiped (from here the card has no table), then random blocks written near the card's end and across it, read back and zeroed |
@@ -762,6 +763,10 @@ Streaming, logged. Stages, in order (titles translated):
   checked), the plan and the guides; the card isn't opened, nothing is
   written, no permission is asked, no lock is taken. `dry_run: true`,
   `disk_guid`/`drive_after` null.
+- `--keep-in DIR`: the space check of `card-plan` runs first (dry run too):
+  what isn't in `DIR/cache/linux` yet against the free space
+  (`not_enough_space`). Every file is kept there under the start of its
+  sha256 and its name, so a part two devices share is kept once.
 - `drive_after`: the card as the engine left it, with the fingerprint it
   now has. After the wipe the card's fingerprint changes (it has no
   partition table), so every error from the `probe` stage on carries

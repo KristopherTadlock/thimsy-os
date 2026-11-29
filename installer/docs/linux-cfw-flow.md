@@ -190,10 +190,12 @@ Done.
   for (Wi-Fi, Bluetooth, GPU…), where it comes from, and its licence as the
   catalog records it.
 - "Keep a copy on this computer" (advanced, off): the parts and firmware are
-  downloaded into the workspace's cache first (by sha256, so a part two
-  devices share is kept once), then written; a second card writes from the
-  copy, and an interrupted download resumes. When on, the space check runs
-  and the existing space dialog handles a full drive.
+  downloaded into the workspace's cache first (named by the start of their
+  sha256 and their name, so a part two devices share is kept once), then
+  written; a second card writes from the copy, and an interrupted download
+  resumes. When on, the space check runs (in `card-plan`, and again at the
+  start of `card-write`) and the existing space dialog handles a full
+  drive.
 - Untested device: the notice from 3.1 stays visible here.
 
 ### 3.4 Review
@@ -616,6 +618,10 @@ card", `firmware` "Adding the firmware", `finish` "Finishing the card",
    length and sha256 must match the cards file (`hash_mismatch`). Progress:
    "Downloading and writing: {part}", bytes of the compressed file. A part
    whose hash is already in the cache (`--keep-in`) is written from there.
+   With `--keep-in`, every part and every bmap is downloaded into the cache
+   after step 2 and before step 3 (stage `download` "Downloading"), so the
+   card is never left wiped while a part downloads; without it, only the
+   bmaps are fetched then, and each part streams in this step.
 7. **verify** (unless `--no-verify`). Flush, then read back every mapped
    range of every part uncached and check it against the part's bmap sha256,
    taking the held-back bytes from memory. `verify_failed`.

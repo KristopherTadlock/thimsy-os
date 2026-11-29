@@ -406,6 +406,61 @@ fn keep_in_caches_and_a_second_card_downloads_nothing() {
 }
 
 #[test]
+fn keep_in_downloads_every_part_before_the_card_is_opened() {
+    let b = build();
+    let ws = tempfile::tempdir().unwrap();
+    let card = blank_card(b.dir.path(), "card.img", CARD_BYTES);
+    // The permission prompt is declined: the run stops as the card would be
+    // opened, and by then every part and bmap is in the cache.
+    let mut host = Host::new(vec![disk(&card, CARD_BYTES)]);
+    host.decline = true;
+    let drive = listed(&host, &host.disks[0], &b.cards);
+    let mut opts = write_opts(&drive, LibraryChoice::Unset);
+    opts.keep_in = Some(ws.path().to_path_buf());
+    let (rep, sink) = reporter();
+    let err = cardwrite::write(&b.cards, &opts, &host, &rep).unwrap_err();
+    assert_eq!(code_of(&err).0, Code::ElevationDeclined);
+    let cache = ws.path().join("cache").join("linux");
+    for p in &b.cards.parts {
+        let part = cache.join(cardwrite::cached_as(&p.sha256, &p.file));
+        assert_eq!(std::fs::metadata(&part).unwrap().len(), p.bytes, "{}", p.file);
+        assert!(cache.join(cardwrite::cached_as(&p.bmap.sha256, &p.bmap.file)).is_file());
+    }
+    let stages: Vec<String> = sink
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match e {
+            Event::Stage { stage, .. } => Some(stage.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(stages, ["check", "fetch_firmware", "download", "unmount", "elevate"]);
+}
+
+#[test]
+fn keep_in_without_room_is_not_enough_space() {
+    let b = build();
+    let ws = tempfile::tempdir().unwrap();
+    let card = blank_card(b.dir.path(), "card.img", CARD_BYTES);
+    let host = Host::new(vec![disk(&card, CARD_BYTES)]);
+    let drive = listed(&host, &host.disks[0], &b.cards);
+    let mut opts = write_opts(&drive, LibraryChoice::Unset);
+    opts.keep_in = Some(ws.path().to_path_buf());
+    let (rep, _) = reporter();
+    let full = crate::disk::Probe {
+        free: 10,
+        fat32: false,
+    };
+    crate::disk::test::PROBE.with(|p| *p.borrow_mut() = Some(Ok(full)));
+    let err = cardwrite::write(&b.cards, &opts, &host, &rep);
+    crate::disk::test::PROBE.with(|p| *p.borrow_mut() = None);
+    assert_eq!(code_of(&err.unwrap_err()).0, Code::NotEnoughSpace);
+    assert_eq!(*host.opened.borrow(), 0);
+}
+
+#[test]
 fn two_runs_on_one_drive_are_busy() {
     let b = build();
     let card = blank_card(b.dir.path(), "card.img", CARD_BYTES);
