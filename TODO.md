@@ -559,3 +559,15 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
 - **Mixed-up translations noticed in review:**
   - ru "Remove" and ja "Remove" read as "delete";
   - de "Open" is "Offen" where "Öffnen" is meant in places.
+
+## Build 43 owner bug fixes (2026-11-29)
+
+### MTP writes that failed partway (bug 1): done, not tried on the Cube
+Nano now treats a file transfer as activity: no screen timeout, no powersave and a `nano_mtp` wakelock while a computer moves files. A blip of the cable flag no longer resets the gadget, and the USB-C monitor fix leaves computers alone. Decisions fix-mtp-1 to fix-mtp-6 in OWNER_DECISIONS_43.md. Device steps (use Wi-Fi adb, `adb tcpip 5555` then `adb connect <cube-ip>:5555`, so the USB port is free for MTP; `adb root` first):
+- [ ] 1. A long copy: `adb logcat -v time -s GammaOSNano | grep -E "usb:|typec:|sleeping"`. Copy a folder of several GB from the PC to the Cube and touch nothing for longer than the screen timeout. Expect "usb: mtp transfer: staying awake" within a few seconds, no "-> sleeping" and no "usb: applying" or "usb: cable" line during the copy, and the copy to finish. About 20 s after it ends: "usb: mtp idle: sleep allowed again", then the screen timeout.
+- [ ] 2. While it copies: `adb shell getprop sys.gammaos.nano.mtp_active` gives 1 and `adb shell cat /sys/power/wake_lock` lists `nano_mtp`. Afterwards 0, and `nano_mtp` is gone. If it stays 0 during the copy, Nano could not read the media module's `/proc/<pid>/io`: `adb shell dmesg | grep avc | grep -w io`.
+- [ ] 3. Screen off mid-copy (power button): the copy finishes. `adb shell cat /sys/devices/system/cpu/cpufreq/policy0/scaling_governor` is not powersave while it copies, and is powersave again about 20 s after it ends.
+- [ ] 4. Charging during a long copy (charge steps): the copy finishes, and the log has no "usb: cable out" line.
+- [ ] 5. A computer on a USB-A to C cable: `adb shell cat /sys/class/typec/port*/power_operation_mode /sys/class/power_supply/usb/online`. Expect "default" on the PD port and 1. The log has no "typec: taking power" line, and may have "typec: a computer's USB port powers the Cube; it is left alone".
+- [ ] 6. The monitor fix still works: plug in the KTC and LG monitors (powering the Cube). Expect "typec: taking power" about 4 s after the plug-in, then "a monitor takes power from the Cube", and a picture. Note `power_operation_mode` and `usb/online` for each (fix-mtp-6).
+- [ ] 7. Unchanged: a copy from the Cube to the PC, a copy with USB debugging on, and a copy in Android mode.

@@ -1,4 +1,5 @@
-"""Nano's USB-C role helper (NanoTypec), its monitor mode helper (NanoMonitorMode), its sync of
+"""Nano's USB-C role helper (NanoTypec), what keeps its USB link to a computer steady under a file
+transfer (NanoUsbGuard), its monitor mode helper (NanoMonitorMode), its sync of
 emulator settings with the card (NanoEmuSync), its line breaking (NanoTextWrap) and dual screen
 mode's screen choice (NanoScreenChoice, a header only), with their AOSP unit tests
 (test/unit/*_test.cpp), built with g++ and run on the host against a small stand-in for GoogleTest
@@ -27,6 +28,7 @@ GTEST = os.path.join(util.TESTS, "fixtures", "nano_gtest")
 # Each program: the helper's sources and its test.
 PROGRAMS = {
     "typec": ("NanoTypec.h", "NanoTypec.cpp", "test/unit/NanoTypec_test.cpp"),
+    "usbguard": ("NanoUsbGuard.h", "NanoUsbGuard.cpp", "test/unit/NanoUsbGuard_test.cpp"),
     "monitor_mode": ("NanoMonitorMode.h", "NanoMonitorMode.cpp", "test/unit/NanoMonitorMode_test.cpp"),
     "emusync": ("NanoEmuSync.h", "NanoEmuSync.cpp", "test/unit/NanoEmuSync_test.cpp"),
     "textwrap": ("NanoTextWrap.h", "NanoTextWrap.cpp", "test/unit/NanoTextWrap_test.cpp"),
@@ -237,7 +239,19 @@ class HostTests(util.TestCase):
     def test_typec(self):
         proc = self.build_and_run("typec")
         for name in ("Typec.LeavesDocksAlone", "Typec.ADockBackDuringTheTryEndsIt",
-                     "Typec.FindsThePdPortByWhatItCanDo", "Typec.PicksThePortThatNegotiates"):
+                     "Typec.FindsThePdPortByWhatItCanDo", "Typec.PicksThePortThatNegotiates",
+                     "Typec.ANewPartnerGetsTimeToEnumerateFirst", "Typec.AComputersUsbAPortIsLeftAlone"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_usbguard(self):
+        """MTP writes that failed partway (owner bug 1, build 43): a blip of the cable flag is no
+        unplug, the watchdog wants two checks and leaves a moving transfer alone, a transfer counts
+        as activity until 20 s after it, and the clocks stay up with the screen off meanwhile."""
+        proc = self.build_and_run("usbguard")
+        for name in ("UsbGuard.ABlipOfTheCableFlagIsNoUnplug", "UsbGuard.AComputerStillOnTheLinkIsNoUnplug",
+                     "UsbGuard.TheWatchdogWantsTwoChecks", "UsbGuard.TheWatchdogLeavesAMovingTransferAlone",
+                     "UsbGuard.ATransferIsActivity", "UsbGuard.ActivityEndsAtOnceWhenTheLinkGoes",
+                     "UsbGuard.TheClocksStayUpWhileMtpIsInUse"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_monitor_mode(self):

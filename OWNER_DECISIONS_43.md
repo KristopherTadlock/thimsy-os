@@ -412,3 +412,35 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 - Plan: §6.8 and §6.9 (a line in the RetroArch and M64Plus FZ profiles' `note`).
 - Chosen: not added. The notes are added in English to the Emulator Support rows' descriptions, which have no room left at 640x480. HOTKEYS.md has both facts.
 - To change: the `note` in mods/hotkeys/retroarch.json and mupen64plus-fz.json.
+
+## mtp: MTP writes that failed partway (owner bug 1, 2026-11-29)
+
+### fix-mtp-1: where the wakelock is held
+- Bug report: new_bugs_2026-11-29.md 1a (Nano or the framework's MtpServer).
+- Chosen: Nano. The USB-C thread of the Nano process that holds the USB-C lock looks once a second (`mtpActivityTick`, NanoMenuMtp.cpp). While files move it holds the `nano_mtp` kernel wakelock, re-armed with a 60 s timeout, so it lapses on its own if Nano dies. It publishes `sys.gammaos.nano.mtp_active`. Nano already sets MTP up, so no framework change is needed, and the render loop parking in sleep does not stop the thread.
+- To change: `mtpActivityTick` in NanoMenuMtp.cpp. A framework version would take a wakelock in MtpServer's SendObject and GetObject paths instead.
+
+### fix-mtp-2: what counts as a transfer, and for how long
+- Bug report: 1a ("only while the media module's /proc/<pid>/io changed in the last ~30 s").
+- Chosen: the MediaProvider module's rchar + wchar growing by 256 KiB/s or more, held until 20 s after the last such second. A cable left in with nothing moving still sleeps. The screen timeout counts again from the end of the transfer. If Nano cannot read `/proc/<pid>/io`, nothing counts as a transfer (as before the fix).
+- To change: `kActiveBytesPerSec` and `kActiveHoldMs` in NanoUsbGuard.h. To keep the Cube awake all the time a computer is connected, pass `up` as the activity in `mtpActivityTick`.
+
+### fix-mtp-3: the clocks with the screen off during a transfer
+- Bug report: 1a ("skip the powersave governor while it is held").
+- Chosen: the user's performance mode (Stock by default), not Max. When a transfer starts or ends with the screen off, the clocks switch at once. The BT stability monitor follows the same rule.
+- To change: `usbguard::screenOffClock` in NanoUsbGuard.h.
+
+### fix-mtp-4: the cable debounce and the watchdog
+- Bug report: 1b fixes 1 to 3.
+- Chosen: a plug-in counts after 1 s. An unplug counts after 2 s with no computer on the link (the gadget not configured or suspended), or after 10 s in any case. Nothing is applied while an edge may be coming. The watchdog sets MTP up again only after two checks in a row (3 s apart) miss the host or the function link, and never for the link while files move.
+- To change: the constants at the top of NanoUsbGuard.h, and `Watchdog::check` in NanoUsbGuard.cpp.
+
+### fix-mtp-5: MTP is still applied with a charger typed as a computer's port
+- Bug report: 1b fix 4 ("never apply when only a charger is present").
+- Chosen: not done. Nano's own apply is what brings MTP up when Android's start of MtpService fails, and the gadget may not reach "configured" before it. A charger has no transfer to interrupt.
+- To change: in `usbModeTick`, skip `usbApplyAsync` until the gadget state has left "not attached".
+
+### fix-mtp-6: the USB-C monitor fix and computers
+- Bug report: 1c.
+- Chosen: a new partner is never tried in its first 4 s (`kHostWaitMs`), so a computer can enumerate the Cube first (then it is left alone all plug-in long, as before). A source with only the default USB current (`power_operation_mode` "default", as a USB-A port gives) that the charger manager typed a computer's port (`usb/online` 1) is left alone too, even when it never enumerates. The gadget states "attached" and "powered" do not count as a computer: a monitor's power could give them.
+- To change: `kHostWaitMs` in NanoTypec.h, and the USB-A branch in `typec::step` (NanoTypec.cpp). If a monitor reads "default" and usb online 1 (device step 6), remove that branch.
