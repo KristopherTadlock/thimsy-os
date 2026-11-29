@@ -272,6 +272,9 @@ To merge into the per-device entry when step/w10-oa55's TODO.md lands.
 - [ ] Deferred to phase 3: plan 8.2's `loadSystemsConfig` applying `picks.json`. Q15's disabling runs now only when the card's systems are adopted and on a first run; with `picks.json` it also runs when the card's set is applied.
 - [ ] Phase 3: a second one-time rewrite of `nano_game_emulators.json`'s keys to the card form, tracked by the local `device.json`'s `migration` state (plan 6.1).
 - [ ] Host scenarios for the import (hidden games, disabled and unscanned systems, an unreadable gamelist, both Nano processes) and Q15, at the next build window.
+- Done in step/w12-picks, not compiled (OA-36): a system made while no card is in use is this device's own (`deviceOnly`), shown beside the card's systems and never written into the card's `nano/systems.json` or `es_systems.xml` (OA-56); the dead `<alternativeEmulator><label>` writer is gone, and `test_nano_ratchets.py` fails if any code writes an ES-DE label; the label import imports every readable gamelist and retries only the unreadable ones (`labelsRetry`); `nano_game_emulators.json`'s load-change-save holds a file lock (`nanosys::FileLock`) in both Nano processes.
+- [ ] Host scenarios for W12: a system made with the card out stays local after the card returns, and one made with the card in reaches the card; one gamelist unreadable while the others import; two Nano processes picking at once.
+- [ ] Phase 3 (OA-56's prompt and `picks.json`): systems adoption should build the merged view without replacing `nano_systems.json` with the card's list, so local is never touched; `deviceOnly` is then the local list's own systems.
 
 ## Android launcher
 
