@@ -645,11 +645,17 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
 }
 
 // OA-55 Q15: a system with no emulator set on this device (disabled here) is enabled here by choosing
-// one: the choice is this device's pick. Its games are scanned again.
+// one: the choice is this device's pick. It shows when the library has it On too (a system shows only
+// when both allow it), so enabled is the library's again; the card's is not changed for this. Its
+// games are scanned again.
 void NanoMenu::gsEmulatorChosen(XmbSystem& s) {
     if (!s.noEmuHere) return;
     s.noEmuHere = false;
-    s.enabled = true;
+    s.enabled = s.libraryEnabled;
+    if (!s.enabled) {
+        ALOGI("emucatalog: %s has an emulator on this device now; the library has it Off", s.id.c_str());
+        return;
+    }
     s.scanned = false;
     s.scanInputsGen++;
     forceRescanAllSystems();

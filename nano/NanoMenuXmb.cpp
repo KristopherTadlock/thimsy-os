@@ -1117,7 +1117,10 @@ void NanoMenu::esdeKeptSystemsSave() {
 // The launch fields nano/systems.json holds for each system are per device (OA-46): the card's are kept
 // as they were read for a system the card has (nanosys::keepCardLaunchFields); this device writes its
 // own only for a system the card lacks, because the format requires them and shipped builds launch
-// from them.
+// from them. A system with no emulator here (OA-55 Q15) has none: it goes as a libretro-core with an
+// empty coreSo, which the format allows (systems.schema.json: coreSo "or empty"). A new build that
+// has the system keeps its own fields, and one new to it takes its image default; a shipped build's
+// adoption takes no empty core: it keeps its own fields, or leaves a system it lacks out.
 std::string NanoMenu::esdeSystemsJson(const std::string& card) {
     if (!mEsdeKeptLoaded) {   // the card's systems Nano left out (esdeStoreAdoptSystems), from before a restart
         mEsdeKeptLoaded = true;
@@ -1370,6 +1373,7 @@ void NanoMenu::systemsHealTick() {
         const auto repairs = nanosys::staleCoreRepairs(cur, bun, nanoCores, coreInstalled);
         for (const auto& r : repairs) {
             XmbSystem& s = mXmbSystems[r.index];
+            if (s.noEmuHere) continue;   // no emulator here: one is chosen by the user (OA-55 Q15)
             ALOGW("NanoMenu: system %s named Nano's own core %s, which is not installed; now the build's %s",
                   s.id.c_str(), s.coreSo.c_str(), r.coreSo.c_str());
             for (auto& re : freshRecents()) {
@@ -1405,7 +1409,7 @@ void NanoMenu::systemsHealTick() {
         if (mEmuCatalog.empty()) loadEmuCatalog();
         const auto pkgInstalled = [this](const std::string& pkg) { return packageInstalled(pkg); };
         for (auto& s : mXmbSystems) {
-            if (s.builtin) continue;
+            if (s.builtin || s.noEmuHere) continue;   // no emulator here: one is chosen by the user (OA-55 Q15)
             const std::string uid = emuPlatformFor(s);
             if (uid.empty()) continue;
             std::vector<int> catIdx;
