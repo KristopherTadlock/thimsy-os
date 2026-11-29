@@ -1129,10 +1129,11 @@ The tools it uses:
   when the monitor lists it, with 1080p60 the only preferred mode) and sets
   the display clock again on a mode change (External monitors, below);
   recovery's copy never does. Both copies get the rest: the interrupt guard,
-  the hot-plug fix and fix E. Each copy must be, byte for byte, the module
-  `RELEASE_SHA256` in `scripts/sprd_drm.py` pins (MOD-Y1-E, `6eefac58...`,
-  for `vendor_dlkm` with `SYSTEM_IMG`; the plain module, `c7e8c829...`, for
-  recovery and for `vendor_dlkm` without it), or the build stops.
+  the hot-plug fix, fix E and fix F. Each copy must be, byte for byte, the
+  module `RELEASE_SHA256` in `scripts/sprd_drm.py` pins (MOD-Y1-E with fix F,
+  `47ad1bd2...`, for `vendor_dlkm` with `SYSTEM_IMG`; the plain module,
+  `ffa6102f...`, for recovery and for `vendor_dlkm` without it), or the build
+  stops.
 - `scripts/sprd_cm.py` is the patch to the vendor charger manager
   (`sprd-charger-manager.ko`, Charging, below). `scripts/patch_vendor_dlkm.py`
   applies it (CM12: PDHUB and PD10W) to the `vendor_dlkm` copy, which boot
@@ -1673,20 +1674,27 @@ The patched driver (`scripts/sprd_drm.py`):
   wake, once the picture is back (fix E); an unplug or plug meanwhile is
   taken then. Before, such a sleep made the interrupt fire endlessly (`irq
   76: nobody cared`), and hot-plug was dead until a reboot;
+- waits for DisplayPort's interrupt thread before it turns DisplayPort off
+  at an unplug (fix F, build 43). A dock pulled about a second after it was
+  plugged in, while the thread was still setting up the link, switched the
+  controller off under it, and the kernel panicked;
 - powers DisplayPort up when a dock's first hot-plug signal also carries an
   interrupt (IRQ_HPD). It took only a plain hot-plug signal before, so a
   dongle or dock that sent the two together never showed a picture;
 - treats a missing buffer as RGB instead of crashing.
 
-The build ships test 42's driver, MOD-Y1-E (`6eefac58...`). On an RG Cube
-the same driver without fix E (MOD-Y1) showed 4K at 60 Hz 4:2:0 with correct
-colours (T3, below), and with fix E a sleep and wake with a monitor attached
-at 1080p60 (eleven times), an unplug and a replug while asleep all came back
-right, with no interrupt storm. 4K at 30 Hz, 4K at 60 Hz, 1080p at 120 Hz
-and 1440p haven't been run again with fix E yet. Recovery gets its own copy
-without the extra modes (`c7e8c829...`: the interrupt guard, the hot-plug fix
-and fix E). It replaces test 41's recovery copy (`4c2b7eb7...`, before the
-guard and fix E) and hasn't run on an RG Cube yet.
+The build ships test 42's driver, MOD-Y1-E (`6eefac58...`), with fix F
+(`47ad1bd2...`). On an RG Cube the same driver without fix E (MOD-Y1) showed
+4K at 60 Hz 4:2:0 with correct colours (T3, below), and with fix E a sleep
+and wake with a monitor attached at 1080p60 (eleven times), an unplug and a
+replug while asleep all came back right, with no interrupt storm. 4K at 30
+Hz, 4K at 60 Hz, 1080p at 120 Hz and 1440p haven't been run again with fix
+E yet. Fix F hasn't run on an RG Cube yet (TODO.md, Build 43 owner bug
+fixes); `IRQ_LOCK = False` in `scripts/sprd_drm.py` builds MOD-Y1-E again.
+Recovery gets its own copy without the extra modes (`ffa6102f...`: the
+interrupt guard, the hot-plug fix, fix E and fix F). It replaces test 41's
+recovery copy (`4c2b7eb7...`, before the guard and fix E) and hasn't run on
+an RG Cube yet.
 
 **The vendor composer.** The composer fix (`scripts/sprd_hwc.py`,
 `COMPOSER_FIX=1`, Building above) patches the vendor's composer,
@@ -1888,8 +1896,8 @@ On the 1.2 base (a build without `SYSTEM_IMG`) a monitor comes up at 1080p
 at 60 Hz as before, and there is no Output Resolution or Audio Output: Android's own
 framework has only the up to three modes the composer lists. Of all this,
 only the driver's changes above apply there (the link check, the width limit,
-the interrupt guard, the hot-plug fix and fix E, the plain module
-`c7e8c829...`, which hasn't run on an RG Cube with the 1.2 system). The
+the interrupt guard, the hot-plug fix, fix E and fix F, the plain module
+`ffa6102f...`, which hasn't run on an RG Cube with the 1.2 system). The
 composer fix (SLEEP; CT4K has no effect there) and the charging fix are left
 out by default; `COMPOSER_FIX=1` or `CHARGE_FIX=1` puts them in, a
 combination never run on an RG Cube.

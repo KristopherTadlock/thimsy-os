@@ -46,7 +46,8 @@ Descriptors:
 def all_sites():
     """Every patch, the all_modes and wide ones included (MP's original words take in the 0x90f4 patch's)."""
     return (sprd_drm.PATCHES + sprd_drm.HPD_PATCHES + sprd_drm.IRQ_GUARD_PATCHES + sprd_drm.IRQ_MASK_PATCHES
-            + sprd_drm.ALL_MODES_PATCHES + sprd_drm.WIDE_PATCHES + sprd_drm.WIDE_MP_PATCHES)
+            + sprd_drm.IRQ_LOCK_PATCHES + sprd_drm.ALL_MODES_PATCHES + sprd_drm.WIDE_PATCHES
+            + sprd_drm.WIDE_MP_PATCHES)
 
 
 def words(table):
@@ -442,11 +443,13 @@ TEST41_SHA256 = "489154a1964a890dc682ed8bd5c87cf618e55d005188d1b32390277e2df3a92
 
 class SprdDrm(util.TestCase):
     """The patch without the 4K switches: UHD and Y420 are pinned off here, so "the default" in
-    these tests is MOD-M's family. The shipped default (UHD and Y420 on) is SprdDrmUhdY420's."""
+    these tests is MOD-M's family. The shipped default (UHD and Y420 on) is SprdDrmUhdY420's.
+    Fix F (IRQ_LOCK) is pinned off too, so these are the modules test 42 built; SprdDrmIrqLock
+    tests fix F on top of them."""
 
     def setUp(self):
         super().setUp()
-        pin = mock.patch.multiple(sprd_drm, UHD=False, Y420=False)
+        pin = mock.patch.multiple(sprd_drm, UHD=False, Y420=False, IRQ_LOCK=False)
         pin.start()
         self.addCleanup(pin.stop)
 
@@ -1782,10 +1785,14 @@ UHD_Y420_ADRS = {0x24a30: 0x228e0, 0x24a3c: 0x249e0, 0x24a44: 0x228e0, 0x24a50: 
 
 
 class SprdDrmUhdY420(util.TestCase):
-    """The 4K30 (UHD) and 4K60 YCbCr 4:2:0 (Y420) switches."""
+    """The 4K30 (UHD) and 4K60 YCbCr 4:2:0 (Y420) switches. Fix F (IRQ_LOCK) is pinned off here, so
+    the default is test 42's MOD-Y1-E; the release's pins (with fix F) are SprdDrmIrqLock's."""
 
     def setUp(self):
         super().setUp()
+        pin = mock.patch.object(sprd_drm, "IRQ_LOCK", False)
+        pin.start()
+        self.addCleanup(pin.stop)
         # The release's module whatever the caller's THIMSY_DP_REFRESH (build.sh REFRESH_MODES) is.
         env = mock.patch.dict(os.environ)
         env.start()
@@ -1813,50 +1820,6 @@ class SprdDrmUhdY420(util.TestCase):
         # build.sh's THIMSY_MONITOR_4K check: the default all_modes patch has Y420's mode.
         self.assertIn(sprd_drm.Y420_PATCH, sprd_drm.patches(True))
         self.assertNotIn(sprd_drm.Y420_GUARD, sprd_drm.patches(True))
-
-    def test_release_pins(self):
-        """The build pins its output (sprd_drm.patch_release, used by patch_vendor_dlkm.py and
-        patch_vendor_boot.py): MOD-Y1-E with all_modes, the plain module without. The wiring is
-        checked on a stand-in module, so a fresh clone without the stock one checks it too (the fake
-        module can't hold UHD and Y420's overlapping sites, so they are off here)."""
-        self.assertEqual(sprd_drm.RELEASE_SHA256, {True: Y420_NOGUARD_SHA256, False: PLAIN_SHA256})
-        self.assertIn("out = {MODULE: patch_release, ",
-                      util.slurp(os.path.join(util.ROOT, "scripts", "patch_vendor_dlkm.py"), text=True))
-        self.assertIn("patch_release(cpio[off:off + size], all_modes=False)",
-                      util.slurp(os.path.join(util.ROOT, "scripts", "patch_vendor_boot.py"), text=True))
-        ko, sha = fake_module()
-        with mock.patch.multiple(sprd_drm, MODULE_SHA256=sha, UHD=False, Y420=False):
-            for all_modes in (True, False):
-                out = sprd_drm.patch_module(ko, all_modes)
-                pins = {all_modes: hashlib.sha256(out).hexdigest(), not all_modes: "0" * 64}
-                with mock.patch.object(sprd_drm, "RELEASE_SHA256", pins):
-                    self.assertEqual(sprd_drm.patch_release(ko, all_modes), out)
-                    env = {"THIMSY_DP_ALL_MODES": "1" if all_modes else "0"}
-                    with mock.patch.dict(os.environ, env):
-                        self.assertEqual(sprd_drm.patch_release(ko), out)
-                    with self.assertRaises(SystemExit) as e:
-                        sprd_drm.patch_release(ko, not all_modes)
-                    self.assertIn("no longer gives the release's module", str(e.exception.code))
-                    # A table change (here fix E dropped) is refused.
-                    with mock.patch.object(sprd_drm, "IRQ_MASK", False), self.assertRaises(SystemExit):
-                        sprd_drm.patch_release(ko, all_modes)
-
-    def test_shipped_module(self):
-        """The build's copies: vendor_dlkm (patch_vendor_dlkm.py, patch_release with no arguments,
-        THIMSY_DP_ALL_MODES=1 as build.sh sets it with SYSTEM_IMG) gets MOD-Y1-E, the module test
-        42 passed on the RG Cube (out/dp-evidence/test42/irqfix/NOTES.md); recovery
-        (patch_vendor_boot.py, all_modes=False) gets the plain module (no all_modes; HPD, the IRQ
-        guard and fix E), which replaces test 41's recovery module and has not run on a Cube; without
-        SYSTEM_IMG (THIMSY_DP_ALL_MODES=0) vendor_dlkm gets the plain one too."""
-        ko = self.stock()
-        with mock.patch.dict(os.environ, {"THIMSY_DP_ALL_MODES": "1"}):
-            self.assertEqual(hashlib.sha256(sprd_drm.patch_module(ko)).hexdigest(), Y420_NOGUARD_SHA256)
-            self.assertEqual(hashlib.sha256(sprd_drm.patch_module(ko, all_modes=False)).hexdigest(), PLAIN_SHA256)
-            self.assertEqual(hashlib.sha256(sprd_drm.patch_release(ko)).hexdigest(), Y420_NOGUARD_SHA256)
-            self.assertEqual(hashlib.sha256(sprd_drm.patch_release(ko, all_modes=False)).hexdigest(), PLAIN_SHA256)
-        with mock.patch.dict(os.environ, {"THIMSY_DP_ALL_MODES": "0"}):
-            self.assertEqual(hashlib.sha256(sprd_drm.patch_module(ko)).hexdigest(), PLAIN_SHA256)
-            self.assertEqual(hashlib.sha256(sprd_drm.patch_release(ko)).hexdigest(), PLAIN_SHA256)
 
     def test_switches_need_their_base(self):
         """uhd needs all_modes, wide and wide_mp; y420 needs uhd."""
@@ -1972,6 +1935,349 @@ class SprdDrmUhdY420(util.TestCase):
             for addr, old, _ in sprd_drm.patches(True, **kw):
                 for i in range(len(old)):
                     self.assertNotIn(addr + 4 * i, hit, (hex(addr + 4 * i), kw))
+
+
+# Fix F (sprd_drm.py IRQ_LOCK_PATCHES, build 43's dock-pull panic): what each new word is (objdump's
+# text, as DISASSEMBLY), every word it sets, and the release's modules with it.
+IRQ_LOCK_DISASSEMBLY = {
+    0x8adc: "b 0x32a10",                          # pd_event off, after pm_runtime_idle: to the unlock
+    0x328d4: "ldr w10, [x9]",                     # the call helper: the bl word at x9,
+    0x328d8: "sbfx x10, x10, #0, #26",
+    0x328dc: "add x9, x9, x10, lsl #2",
+    0x328e0: "br x9",                             # to its target, which returns to x30
+    0x328e4: "ldr x0, [x20, #2984]",              # the lock: dptx (its mutex is at +0)
+    0x328e8: "adr x9, 0x37528",                   # dptx_threaded_irq's bl mutex_lock
+    0x328ec: "bl 0x328d4",
+    0x328f0: "b 0x32968",                         # fix E's IEN, then glb->disable
+    0x32a10: "strb wzr, [x20, #3001]",            # the vendor's flag clear (was at 0x8adc)
+    0x32a14: "ldr x0, [x20, #2984]",
+    0x32a18: "adr x9, 0x37924",                   # its bl mutex_unlock
+    0x32a1c: "bl 0x328d4",
+    0x32a20: "b 0x8b1c",                          # pd_event's printk and return
+}
+IRQ_LOCK_SITES = set(IRQ_LOCK_DISASSEMBLY) | {0x8a94}
+IRQ_LOCK_CAVES = [(0x328d4, 0x328f4), (0x32a10, 0x32a24)]
+# The release's modules with fix F: all_modes (MOD-Y1-E with fix F) and recovery's plain one.
+RELEASE_F_SHA256 = "47ad1bd2a3b43483278be1da1edb7075824f5470976b734b797eb51494efc20e"
+PLAIN_F_SHA256 = "ffa6102f671fc91bd6391e6752ab687a8ce2fc0b964ac7f214b348295f34730c"
+# What a fake module's bl words at 0x37528 and 0x37924 call in the model (+4 MB and -32 KB away).
+MUTEX_LOCK, MUTEX_UNLOCK = 0x37528 + 0x400000, 0x37924 - 0x8000
+
+
+class SprdDrmIrqLock(util.TestCase):
+    """Fix F: pd_event off holds the threaded handler's mutex while it powers DisplayPort down
+    (build 43, the panic when a dock was pulled during link training)."""
+
+    def setUp(self):
+        super().setUp()
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("THIMSY_DP_REFRESH", None)
+
+    def stock(self):
+        path = os.path.join(util.ROOT, "out", ".dock", "work", "dpmodes-kernel", "sprd-drm.orig.ko")
+        if not os.path.isfile(path):
+            self.skipTest("no %s" % path)
+        ko = util.slurp(path)
+        self.assertEqual(hashlib.sha256(ko).hexdigest(), sprd_drm.MODULE_SHA256)
+        return ko
+
+    def test_table(self):
+        """Fix F is on by default, in every variant (recovery's too); it adds its three patches and
+        turns pd_event off's branch to fix E's (or fix B's) cave into one to the lock, and changes
+        nothing else. IRQ_LOCK = False and irq_lock=False give the tables before it."""
+        self.assertTrue(sprd_drm.IRQ_LOCK)
+        self.assertEqual([a for a, _, _ in sprd_drm.IRQ_LOCK_PATCHES], [0x8adc, 0x328d4, 0x32a10])
+        self.assertEqual(sprd_drm.IRQ_LOCK_WORDS, [(0x8a94, 0, 0x1400a7b5, 0x1400a794)])
+        self.assertEqual(dict((a, n) for a, _, n in sprd_drm.IRQ_GUARD_PATCHES)[0x8a94], [0x1400a7b5])
+        for v, kw in (((False,), {}), ((True, False, False), {}), ((True, True, False), {}), ((True,), {}),
+                      ((True, True, True, True, True), {}), ((True, True, True, True, True, True), {}),
+                      ((True, True, True, True, True, False), {"refresh": True})):
+            for irq_mask in (None, False):
+                kw = dict(kw, irq_mask=irq_mask)
+                without = sprd_drm.patches(*v, irq_lock=False, **kw)
+                swapped = [(a, o, [0x1400a794] if a == 0x8a94 else n) for a, o, n in without]
+                want = sorted(swapped + sprd_drm.IRQ_LOCK_PATCHES)
+                self.assertEqual(sprd_drm.patches(*v, **kw), want, v)
+                self.assertEqual(sprd_drm.patches(*v, irq_lock=True, **kw), want, v)
+                with mock.patch.object(sprd_drm, "IRQ_LOCK", False):
+                    self.assertEqual(sprd_drm.patches(*v, **kw), without, v)
+                    self.assertEqual(sprd_drm.patches(*v, irq_lock=True, **kw), want, v)
+            # No overlap with any other patch.
+            sites = [(a, a + 4 * len(o)) for a, o, _ in sprd_drm.patches(*v, **kw)]
+            for (_, end), (start, _) in zip(sites, sites[1:]):
+                self.assertLessEqual(end, start, v)
+        # The vendor's flag clear is the cave's first word, as it was at 0x8adc.
+        hook, _, unlock = sprd_drm.IRQ_LOCK_PATCHES
+        self.assertEqual((hook[1], unlock[2][0]), ([0x392ee69f], 0x392ee69f))
+
+    def test_disassembly(self):
+        """Each new word is what its comment says (tests/a64.py's decoding, AOSP llvm-objdump gives
+        the same); only x0, x9, x10 and x30 (the bl's) are written, never sp, x18 or x19-x29."""
+        got = {a: a64.disassemble(a, w) for a, w in words(sprd_drm.IRQ_LOCK_PATCHES).items()}
+        self.assertEqual(got, IRQ_LOCK_DISASSEMBLY)
+        self.assertEqual(a64.disassemble(0x8a94, sprd_drm.IRQ_LOCK_WORDS[0][3]), "b 0x328e4")
+        self.assertEqual(a64.disassemble(0x8a94, sprd_drm.IRQ_LOCK_WORDS[0][2]), "b 0x32968")
+        written = set()
+        for text in got.values():
+            op, _, args = text.partition(" ")
+            if op in ("ldr", "sbfx", "add", "adr"):
+                written.add(args.split(", ")[0])
+            elif op == "bl":
+                written.add("x30")
+            else:
+                self.assertIn(op, ("b", "br", "strb"), text)
+        self.assertEqual(written, {"w10", "x10", "x9", "x0", "x30"})
+        # The two calls' adr's point at the threaded handler's own bl words; the lock comes before
+        # fix E's cave (0x32968), the unlock after the flag clear.
+        self.assertEqual({a: int(t.split(", ")[1], 16) for a, t in got.items() if t.startswith("adr ")},
+                         {0x328e8: 0x37528, 0x32a18: 0x37924})
+        targets = {a: branch_target(a, w) for a, w in words(sprd_drm.IRQ_LOCK_PATCHES).items()
+                   if branch_target(a, w) is not None}
+        targets.update({a: int(t.split(" ")[1], 16) for a, t in got.items() if t.startswith("bl ")})
+        self.assertEqual(targets, {0x8adc: 0x32a10, 0x328ec: 0x328d4, 0x328f0: 0x32968,
+                                   0x32a1c: 0x328d4, 0x32a20: 0x8b1c})
+
+    def run_model(self, out, pc, ends, regs, mem):
+        """Runs OUT's words from PC (tests/a64.py's text) to one of ENDS on a model of the memory MEM
+        {address: value}; a call to MUTEX_LOCK or MUTEX_UNLOCK is logged and returns to x30.
+        Returns the pc and every call, load and store [(op, address, value)]."""
+        trace = []
+        mask = {"w": 0xffffffff, "x": (1 << 64) - 1}
+
+        def get(r):
+            return 0 if r in ("wzr", "xzr") else regs[r[1:]] & mask[r[0]]
+
+        def put(r, v):
+            regs[r[1:]] = v & mask[r[0]]
+        for _ in range(64):
+            if pc in ends:
+                return pc, trace
+            if pc in (MUTEX_LOCK, MUTEX_UNLOCK):
+                trace.append(("lock" if pc == MUTEX_LOCK else "unlock", regs["0"], None))
+                pc = regs["30"]
+                continue
+            op, _, rest = a64.disassemble(pc, word(out, pc)).partition(" ")
+            args = rest.split(", ")
+            pc += 4
+            if op == "b":
+                pc = int(args[0], 16)
+            elif op == "bl":
+                regs["30"], pc = pc, int(args[0], 16)
+            elif op == "br":
+                pc = get(args[0])
+            elif op == "cbz":
+                pc = int(args[1], 16) if get(args[0]) == 0 else pc
+            elif op == "adr":
+                put(args[0], int(args[1], 16))
+            elif op == "mov":
+                put(args[0], int(args[1][1:], 16) if args[1][0] == "#" else get(args[1]))
+            elif op == "mul":
+                put(args[0], get(args[1]) * get(args[2]))
+            elif op == "and":
+                put(args[0], get(args[1]) & int(args[2][1:], 16))
+            elif op == "sbfx":
+                self.assertEqual(args[2:], ["#0", "#26"])
+                v = get(args[1]) & 0x3ffffff
+                put(args[0], v - (1 << 26) if v >> 25 else v)
+            elif op == "add":
+                self.assertEqual(args[3], "lsl #2")
+                put(args[0], get(args[1]) + (get(args[2]) << 2))
+            elif op == "dmb":
+                pass
+            elif op in ("ldr", "ldrb", "str", "strb"):
+                mem_op = rest.split("[")[1].rstrip("]").split(", #")
+                addr = get(mem_op[0]) + (int(mem_op[1]) if len(mem_op) > 1 else 0)
+                if op.startswith("ldr"):
+                    self.assertIn(addr, mem, hex(addr))
+                    put(args[0], mem[addr] & (0xff if op == "ldrb" else (1 << 64) - 1))
+                    trace.append(("ldr", addr, mem[addr]))
+                else:
+                    mem[addr] = get(args[0]) & (0xff if op == "strb" else (1 << 64) - 1)
+                    trace.append(("str", addr, mem[addr]))
+            else:
+                self.fail("0x%x: %s" % (pc - 4, op))
+        self.fail("no end")
+
+    def test_lock_order(self):
+        """On a model of struct sprd_dp: pd_event off, from after detect(0) (0x8a94), locks the dptx
+        mutex before fix E's IEN store (or fix B's Type-C mask) and before it reaches glb->disable
+        (0x8aa4, or 0x8ac4 without one); from 0x8adc it clears its flag, then unlocks the same mutex,
+        then goes on to its printk (0x8b1c). The threaded handler's guard is still the first thing
+        after its own mutex_lock."""
+        dp, dptx, base, glb, disable = 0x10000, 0x20000, 0x30000, 0x40000, 0xf00d0
+        ien, enc, pd = base + 0xd04, dp + 2960, dp + 3001
+        ko, sha = fake_module()
+        for irq_mask in (True, False):
+            with mock.patch.object(sprd_drm, "MODULE_SHA256", sha):
+                out = sprd_drm.patch_module(ko, False, irq_mask=irq_mask)
+            self.assertEqual(word(out, 0x3752c), 0x17ffecc9)    # b 0x32850 (fix B's guard)
+            for enc_on in (0, 1):
+                for glb_disable in (disable, 0):
+                    mem = {dp + 2984: dptx, dptx + 3432: base, dp + 2840: glb, glb + 16: glb_disable,
+                           enc: enc_on, pd: 1, ien: 0xffffffff,
+                           0x37528: 0x94100000, 0x37924: 0x97ffe000}   # bl MUTEX_LOCK, bl MUTEX_UNLOCK
+                    pc, trace = self.run_model(out, 0x8a94, {0x8aa4, 0x8ac4}, {"20": dp}, mem)
+                    self.assertEqual(pc, 0x8aa4 if glb_disable else 0x8ac4)
+                    self.assertEqual(trace[:3], [("ldr", dp + 2984, dptx), ("ldr", 0x37528, 0x94100000),
+                                                 ("lock", dptx, None)])
+                    stores = [t for t in trace if t[0] == "str"]
+                    self.assertEqual(stores, [("str", ien, (0x15 if enc_on else 0) if irq_mask else 0xffffff7f)])
+                    self.assertEqual(mem[pd], 1)                # still set through glb->disable
+                    pc, trace = self.run_model(out, 0x8adc, {0x8b1c}, {"20": dp}, mem)
+                    self.assertEqual(trace, [("str", pd, 0), ("ldr", dp + 2984, dptx), ("ldr", 0x37924, 0x97ffe000),
+                                             ("unlock", dptx, None)])
+                    self.assertEqual(pc, 0x8b1c)
+
+    def test_release_pins(self):
+        """The build pins its output (sprd_drm.patch_release, used by patch_vendor_dlkm.py and
+        patch_vendor_boot.py): with fix F, MOD-Y1-E with fix F with all_modes, the plain module with
+        fix F without; with IRQ_LOCK = False, the modules up to build 42 (RELEASE_NOLOCK_SHA256:
+        MOD-Y1-E and the plain one). The wiring is checked on a stand-in module, so a fresh clone
+        without the stock one checks it too (the fake module can't hold UHD and Y420's overlapping
+        sites, so they are off here)."""
+        self.assertEqual(sprd_drm.RELEASE_SHA256, {True: RELEASE_F_SHA256, False: PLAIN_F_SHA256})
+        self.assertEqual(sprd_drm.RELEASE_NOLOCK_SHA256, {True: Y420_NOGUARD_SHA256, False: PLAIN_SHA256})
+        self.assertIn("out = {MODULE: patch_release, ",
+                      util.slurp(os.path.join(util.ROOT, "scripts", "patch_vendor_dlkm.py"), text=True))
+        self.assertIn("patch_release(cpio[off:off + size], all_modes=False)",
+                      util.slurp(os.path.join(util.ROOT, "scripts", "patch_vendor_boot.py"), text=True))
+        ko, sha = fake_module()
+        never = {True: "1" * 64, False: "1" * 64}
+        with mock.patch.multiple(sprd_drm, MODULE_SHA256=sha, UHD=False, Y420=False):
+            for lock in (True, False):
+                name, other = ("RELEASE_SHA256", "RELEASE_NOLOCK_SHA256")[::1 if lock else -1]
+                for all_modes in (True, False):
+                    out = sprd_drm.patch_module(ko, all_modes, irq_lock=lock)
+                    pins = {all_modes: hashlib.sha256(out).hexdigest(), not all_modes: "0" * 64}
+                    with mock.patch.multiple(sprd_drm, IRQ_LOCK=lock, **{name: pins, other: never}):
+                        self.assertEqual(sprd_drm.patch_release(ko, all_modes), out)
+                        env = {"THIMSY_DP_ALL_MODES": "1" if all_modes else "0"}
+                        with mock.patch.dict(os.environ, env):
+                            self.assertEqual(sprd_drm.patch_release(ko), out)
+                        with self.assertRaises(SystemExit) as e:
+                            sprd_drm.patch_release(ko, not all_modes)
+                        self.assertIn("no longer gives the release's module", str(e.exception.code))
+                        # A table change (here fix E dropped) is refused.
+                        with mock.patch.object(sprd_drm, "IRQ_MASK", False), self.assertRaises(SystemExit):
+                            sprd_drm.patch_release(ko, all_modes)
+
+    def test_shipped_module(self):
+        """The build's copies: vendor_dlkm (patch_vendor_dlkm.py, patch_release with no arguments,
+        THIMSY_DP_ALL_MODES=1 as build.sh sets it with SYSTEM_IMG) gets MOD-Y1-E with fix F; recovery
+        (patch_vendor_boot.py, all_modes=False) and vendor_dlkm without SYSTEM_IMG get the plain
+        module with fix F. Neither has run on a Cube. With IRQ_LOCK = False they are MOD-Y1-E (the
+        module test 42 passed on the RG Cube, out/dp-evidence/test42/irqfix/NOTES.md) and the plain
+        module before fix F; REFRESH has a pin only with fix F."""
+        ko = self.stock()
+        with mock.patch.dict(os.environ, {"THIMSY_DP_ALL_MODES": "1"}):
+            self.assertEqual(hashlib.sha256(sprd_drm.patch_module(ko)).hexdigest(), RELEASE_F_SHA256)
+            self.assertEqual(hashlib.sha256(sprd_drm.patch_release(ko)).hexdigest(), RELEASE_F_SHA256)
+            self.assertEqual(hashlib.sha256(sprd_drm.patch_release(ko, all_modes=False)).hexdigest(), PLAIN_F_SHA256)
+            with mock.patch.object(sprd_drm, "IRQ_LOCK", False):
+                self.assertEqual(hashlib.sha256(sprd_drm.patch_release(ko)).hexdigest(), Y420_NOGUARD_SHA256)
+                self.assertEqual(hashlib.sha256(sprd_drm.patch_release(ko, all_modes=False)).hexdigest(),
+                                 PLAIN_SHA256)
+                with self.assertRaises(SystemExit):
+                    sprd_drm.patch_release(ko, refresh=True)
+            self.assertEqual(hashlib.sha256(sprd_drm.patch_release(ko, refresh=True)).hexdigest(),
+                             sprd_drm.REFRESH_SHA256)
+        with mock.patch.dict(os.environ, {"THIMSY_DP_ALL_MODES": "0"}):
+            self.assertEqual(hashlib.sha256(sprd_drm.patch_module(ko)).hexdigest(), PLAIN_F_SHA256)
+            self.assertEqual(hashlib.sha256(sprd_drm.patch_release(ko)).hexdigest(), PLAIN_F_SHA256)
+
+    def test_real_module(self):
+        """In the real module: fix F changes exactly its 15 words against the modules before it
+        (MOD-Y1-E among them), with fix E or without; the stock words it builds on are what its
+        comments say; no relocation, alternative or static-key site is a fix F word and nothing
+        refers into its caves; no branch, bl or adr of the stock module goes into them, and in the
+        patched one only fix F's own do; and of the DisplayPort functions (dptx_*, dp_*, sprd_dp_*)
+        only dptx_threaded_irq calls mutex_lock (the module's other callers are the panel's, the
+        DSI's and the display controllers')."""
+        ko = self.stock()
+        for kw in ({}, {"irq_mask": False}, {"uhd": False}, {"wide": False}, {"refresh": True}):
+            for all_modes in (True, False):
+                a = sprd_drm.patch_module(ko, all_modes, irq_lock=False, **kw)
+                b = sprd_drm.patch_module(ko, all_modes, **kw)
+                self.assertEqual({i - sprd_drm.TEXT_OFFSET for i in range(0, len(a), 4) if a[i:i + 4] != b[i:i + 4]},
+                                 IRQ_LOCK_SITES, (kw, all_modes))
+        built = os.path.join(util.ROOT, "out", "dp-evidence", "test42", "irqfix", "sprd-drm-MOD-Y1-E.ko")
+        if os.path.isfile(built):
+            self.assertEqual(util.slurp(built), sprd_drm.patch_module(ko, True, irq_lock=False))
+        # The stock code: the handler calls mutex_lock(x19) and mutex_unlock(x19), x19 its dptx
+        # (dev_id, x1); dptx_init initialises that mutex at +0; pd_event's flag clear and its branch
+        # to the printk, whose first word loads its argument from the stack.
+        text_of = {a: a64.disassemble(a, word(ko, a)) for a in (
+            0x37504, 0x37524, 0x37528, 0x37920, 0x37924, 0x3816c, 0x8ad0, 0x8adc, 0x8ae0, 0x8a94, 0x8a98)}
+        self.assertEqual(text_of, {
+            0x37504: "mov x19, x1", 0x37524: "mov x0, x19", 0x37528: "bl 0x37528",
+            0x37920: "mov x0, x19", 0x37924: "bl 0x37924", 0x3816c: "mov x0, x19",
+            0x8ad0: "ldr x0, [x20, #96]", 0x8adc: "strb wzr, [x20, #3001]", 0x8ae0: "b 0x8b1c",
+            0x8a94: "ldr x8, [x20, #2840]", 0x8a98: "cbz x8, 0x8ac4"})
+        self.assertEqual(word(ko, 0x8b1c), 0xb94013e2)      # ldr w2, [sp, #16]
+        shoff, = struct.unpack_from("<Q", ko, 0x28)
+        shnum, shstrndx = struct.unpack_from("<HH", ko, 0x3c)
+        raw = [struct.unpack_from("<IIQQQQIIQQ", ko, shoff + 64 * i) for i in range(shnum)]
+
+        def cstr(off):
+            return ko[off:ko.index(b"\0", off)].decode()
+        name = [cstr(raw[shstrndx][4] + s[0]) for s in raw]
+        text, symtab = name.index(".text"), name.index(".symtab")
+        names = raw[raw[symtab][6]][4]
+        relocs = {}         # section it applies to -> {offset: (type, symbol name, symbol's section, value)}
+        for s in raw:
+            if s[1] == 4:
+                for j in range(s[5] // 24):
+                    off, info, addend = struct.unpack_from("<QQq", ko, s[4] + 24 * j)
+                    sym = raw[symtab][4] + 24 * (info >> 32)
+                    st_name, _, _, shndx, value, _ = struct.unpack_from("<IBBHQQ", ko, sym)
+                    relocs.setdefault(name[s[7]], {})[off] = (info & 0xffffffff, cstr(names + st_name), shndx,
+                                                             value + addend)
+        in_text = relocs[".text"]
+        self.assertEqual((in_text[0x37528][:2], in_text[0x37924][:2], in_text[0x38170][:2]),
+                         ((283, "mutex_lock"), (283, "mutex_unlock"), (283, "__mutex_init")))
+        funcs = {}
+        for i in range(raw[symtab][5] // 24):
+            st_name, info, _, shndx, value, size = struct.unpack_from("<IBBHQQ", ko, raw[symtab][4] + 24 * i)
+            if shndx == text and info & 0xf == 2:
+                funcs[cstr(names + st_name)] = (value, size)
+
+        def func_at(addr):
+            return [f for f, (v, n) in funcs.items() if v <= addr < v + n][0]
+        lockers = [func_at(off) for off, (_, sym, _, _) in in_text.items() if sym == "mutex_lock"]
+        self.assertEqual([f for f in lockers if f.startswith(("dptx_", "dp_", "sprd_dp_"))], ["dptx_threaded_irq"])
+        self.assertEqual(func_at(0x37528), "dptx_threaded_irq")
+        # Each cave is the tail of a dead function (fix B's note: nothing references them).
+        for (a, b), f in zip(IRQ_LOCK_CAVES, ("dptx_global_intr_dis", "dptx_soft_reset_all")):
+            self.assertEqual((func_at(a), sum(funcs[f])), (f, b))
+        # No relocation of any section lands on a fix F word, and none refers into the caves (CFI
+        # jump tables, ksymtab, .altinstructions, __jump_table: every reference to .text has one).
+        self.assertFalse(sorted(hex(a) for a in IRQ_LOCK_SITES & set(in_text)))
+        for section, table in relocs.items():
+            for off, (_, _, shndx, value) in table.items():
+                if shndx == text:
+                    self.assertFalse(value & ~3 in IRQ_LOCK_SITES, (section, hex(off)))
+                    self.assertFalse(any(a <= value < b for a, b in IRQ_LOCK_CAVES), (section, hex(off)))
+
+        def into_caves(module):
+            hits = set()
+            for i in range(raw[text][5] // 4):
+                addr = 4 * i
+                if addr in in_text:
+                    continue
+                w = word(module, addr)
+                target = branch_target(addr, w)
+                if w & 0x9f000000 == 0x10000000:            # adr
+                    target = int(a64.disassemble(addr, w).split(", ")[1], 16)
+                elif w & 0xfc000000 == 0x94000000:          # bl
+                    target = int(a64.disassemble(addr, w).split(" ")[1], 16)
+                if target is not None and any(a <= target < b for a, b in IRQ_LOCK_CAVES):
+                    hits.add(addr)
+            return hits
+        self.assertEqual(into_caves(ko), set())
+        for all_modes in (True, False):
+            self.assertEqual(into_caves(sprd_drm.patch_module(ko, all_modes)), {0x8a94, 0x8adc, 0x328ec, 0x32a1c})
 
 
 MODULES = ["sprd-drm.ko", "wcn_bsp.ko", "mali_kbase.ko", "sprd_wlan_combo.ko", "focaltech_ts.ko",

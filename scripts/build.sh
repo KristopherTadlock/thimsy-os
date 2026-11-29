@@ -27,17 +27,19 @@
 # mkbootimg.py) and AVB_KEY naming AOSP's testkey_rsa4096.pem.
 # With SYSTEM_IMG (all_modes) the copy in vendor_dlkm is test 42's
 # MOD-Y1-E (sprd_drm.py's defaults: 4K at 30 Hz and 4K at 60 Hz 4:2:0 when the
-# monitor lists them, and fix E); recovery's copy (and vendor_dlkm's without
-# SYSTEM_IMG) is the plain module, which never has the extra modes. Each result
+# monitor lists them, and fix E) with fix F, the unplug lock (47ad1bd2;
+# IRQ_LOCK = False in sprd_drm.py gives MOD-Y1-E, 6eefac58, again). Recovery's
+# copy (and vendor_dlkm's without SYSTEM_IMG) is the plain module, which never
+# has the extra modes. Each result
 # must be byte for byte the module sprd_drm.py pins (RELEASE_SHA256; with
 # REFRESH_MODES=1, vendor_dlkm's is held to REFRESH_SHA256), or the build stops.
 #
 # REFRESH_MODES=1 (with SYSTEM_IMG only) puts the DisplayPort driver's test
-# module in vendor_dlkm instead of MOD-Y1-E (6eefac58): MOD-Y1-E with CEA
-# 1080p50 and 1080p100 (sprd_drm.py's REFRESH_SHA256, 8d85f3fc;
+# module in vendor_dlkm instead of the release's (47ad1bd2): that one with CEA
+# 1080p50 and 1080p100 (sprd_drm.py's REFRESH_SHA256, f9a237f2;
 # refresh_matching_plan.md phase 2), not run on a Cube yet. That build is named
 # ..._v1.0a_REFRESH.pac, with that version in Settings and the Quick Menu, so it
-# never replaces the release's. REFRESH_MODES=0 keeps MOD-Y1-E; unset, the
+# never replaces the release's. REFRESH_MODES=0 keeps the release's; unset, the
 # default, follows sprd_drm.py's REFRESH, which is off.
 #
 # DOCK_FIX=1, the default, patches the board overlay in dtbo (DTBO and DTBO_B)
@@ -160,7 +162,7 @@ r = sys.argv[2]; sys.exit(0 if r == "1" or (r == "" and sprd_drm.REFRESH) else 1
   export THIMSY_BUILD_VERSION="Thimsy_OS_v$VERSION$VARIANT"
   refresh_sha="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import sprd_drm
 print(sprd_drm.REFRESH_SHA256[:8])' "$ROOT/scripts")"
-  echo "REFRESH_MODES=1: the DisplayPort test module ($refresh_sha), not MOD-Y1-E: $THIMSY_BUILD_VERSION" >&2
+  echo "REFRESH_MODES=1: the DisplayPort test module ($refresh_sha), not the release's: $THIMSY_BUILD_VERSION" >&2
 fi
 DOCK_FIX="${DOCK_FIX:-1}"
 case "$DOCK_FIX" in

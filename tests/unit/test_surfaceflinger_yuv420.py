@@ -137,7 +137,7 @@ class SurfaceFlingerYuv420(util.TestCase):
         code = re.search(r"THIMSY_MONITOR_4K=\"\$\(python3 -I -c '(.*?)' \"\$ROOT/scripts\"\)\"", text, re.S).group(1)
         drm = util.load_script("sprd_drm")
         want = int(bool(drm.UHD and drm.Y420 and drm.WIDE and drm.WIDE_MP))
-        self.assertEqual(want, 1)   # test 42 ships 4K60 4:2:0: the default driver is MOD-Y1-E
+        self.assertEqual(want, 1)   # test 42 ships 4K60 4:2:0: the default driver is MOD-Y1-E (with fix F)
         self.assertEqual(util.run([sys.executable, "-I", "-c", code, util.SCRIPTS]).stdout, "%d\n" % want)
         # The same check on a driver with UHD and Y420 on, and with them off.
         source = util.slurp(util.SCRIPTS + "/sprd_drm.py", text=True)
