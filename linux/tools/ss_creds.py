@@ -21,10 +21,11 @@ generator's own paths are pointed at the credentials file and at a private
 temporary directory, so it neither writes into nano/ nor touches a file there.
 thimsy-nano.mk copies FILE into the extracted Nano source before CMake runs; the
 raw file is only read, never copied, and FILE never goes into the repository,
-the source tarballs, legal-info or the image. A FILE newer than both the
-credentials file and the generator is kept, so its random key, and with it Nano,
-stays the same from one build to the next. The software name is the file's
-softname=, or "thimsy-os" (OA-59) when it has none.
+the source tarballs, legal-info or the image. FILE is kept while FILE.inputs
+(a hash of the credentials file, the generator and this tool) still matches, so
+its random key, and with it Nano, stays the same from one build to the next.
+The software name is the file's softname=, or "thimsy-os" (OA-59) when it
+has none.
 
 Without the file FILE is removed, so Nano builds without built-in credentials,
 as before OA-59; a file named by --creds or $THIMSY_SS_CREDS that does not exist
@@ -38,6 +39,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import importlib.util
 import io
 import os
@@ -107,7 +109,13 @@ def load_generator(path):
     if spec is None or spec.loader is None:
         raise CredsError(1, "cannot load %s" % path)
     mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    # No __pycache__ in nano/: nothing of this tool is written there.
+    old = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        sys.dont_write_bytecode = old
     for name in ("SRC", "OUT", "HERE", "read_creds", "main"):
         if not hasattr(mod, name):
             raise CredsError(1, "%s has no %s: its interface changed, update linux/tools/ss_creds.py"
@@ -174,8 +182,9 @@ def prepare(repo, out, creds=None, not_under=(), environ=None):
     if not os.path.isfile(path):
         if named:
             raise CredsError(2, "the credentials file %s does not exist" % path)
-        if os.path.lexists(out):
-            os.remove(out)
+        for p in (out, out + ".inputs"):
+            if os.path.lexists(p):
+                os.remove(p)
         return "absent"
     generator = os.path.join(repo, GENERATOR)
     if not os.path.isfile(generator):
@@ -183,12 +192,31 @@ def prepare(repo, out, creds=None, not_under=(), environ=None):
     out_dir = os.path.dirname(out)
     os.makedirs(out_dir, exist_ok=True)
     os.chmod(out_dir, 0o700)
-    if os.path.isfile(out):
-        made = os.path.getmtime(out)
-        if made >= os.path.getmtime(path) and made >= os.path.getmtime(generator):
-            return "present"
+    stamp = inputs_stamp(path, generator)
+    side = out + ".inputs"
+    if os.path.isfile(out) and os.path.isfile(side):
+        with open(side, encoding="ascii") as f:
+            if f.read().strip() == stamp:
+                return "present"
     generate(generator, path, out)
+    with open(side, "w", encoding="ascii") as f:
+        f.write(stamp + "\n")
+    os.chmod(side, 0o600)
     return "present"
+
+
+def inputs_stamp(creds, generator):
+    """A hash of what the header is made from: the credentials file's path and
+    contents, the generator and this tool. The header is kept while it matches,
+    so its random key (and Nano) stays the same; any other file, or a changed
+    one, makes it again. Only the hash is stored, never a value."""
+    h = hashlib.sha256()
+    h.update(os.path.abspath(creds).encode("utf-8") + b"\0")
+    for p in (creds, generator, os.path.abspath(__file__)):
+        with open(p, "rb") as f:
+            h.update(f.read())
+        h.update(b"\0")
+    return h.hexdigest()
 
 
 def main(argv=None):

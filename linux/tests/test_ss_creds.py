@@ -137,6 +137,7 @@ class Prepare(unittest.TestCase):
             self.assertNotEqual(p.name, self.creds.name, "%s is a copy of the raw file" % p)
         made = sorted(p.relative_to(self.dir).as_posix() for p in files_under(self.dir))
         self.assertEqual(made, ["build/thimsy-secrets/" + ss_creds.HEADER,
+                                "build/thimsy-secrets/" + ss_creds.HEADER + ".inputs",
                                 "outside/screenscraper_dev.local.txt",
                                 "repo/nano/NanoMenuScraper.cpp",
                                 "repo/nano/gen_ss_creds.py"])
@@ -147,6 +148,17 @@ class Prepare(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in (self.repo / "nano").iterdir()),
                          ["NanoMenuScraper.cpp", "gen_ss_creds.py"])
         self.assertEqual(self.consumer.stat().st_mtime, self.consumer_mtime)
+
+    def test_no_bytecode_in_nano_without_dash_b(self):
+        # build.sh runs the tool without -B: loading the generator must still write no __pycache__ there.
+        self.write_creds()
+        env = dict(os.environ)
+        env.pop("PYTHONDONTWRITEBYTECODE", None)
+        r = subprocess.run([sys.executable, str(LINUX / "tools" / "ss_creds.py"), "prepare",
+                            "--repo", str(self.repo), "--out", str(self.out), "--creds", str(self.creds)],
+                           capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse((self.repo / "nano" / "__pycache__").exists())
 
     def test_environment_names_the_file(self):
         self.write_creds()
@@ -166,7 +178,19 @@ class Prepare(unittest.TestCase):
         later = time.time() + 10
         os.utime(str(self.creds), (later, later))
         self.prepare(creds=str(self.creds))
-        self.assertNotEqual(self.out.read_bytes(), first, "a newer credentials file makes a new header")
+        self.assertEqual(self.out.read_bytes(), first, "a touched but unchanged file keeps the header")
+        self.write_creds(CREDS_TEXT.replace(FAKE_PW, FAKE_PW + "x"))
+        self.prepare(creds=str(self.creds))
+        self.assertNotEqual(self.out.read_bytes(), first, "a changed credentials file makes a new header")
+        second = self.out.read_bytes()
+        other = self.write_creds(path=self.dir / "elsewhere" / "creds.txt")
+        old = time.time() - 3600
+        os.utime(str(other), (old, old))
+        self.prepare(creds=str(other))
+        self.assertNotEqual(self.out.read_bytes(), second, "another credentials file, even an older one, makes a new header")
+        side = (self.out.parent / (self.out.name + ".inputs")).read_text(encoding="ascii")
+        for v in (FAKE_ID, FAKE_PW):
+            self.assertNotIn(v, side, "the stamp holds only a hash")
 
     def test_incomplete_file_fails_without_a_header(self):
         self.write_creds("devid=%s\n" % FAKE_ID)
