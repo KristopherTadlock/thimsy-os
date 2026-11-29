@@ -129,6 +129,8 @@ def build_driver(case, gxx):
     rels = ("NanoPrompt.h", "NanoPrompt.cpp", "NanoJson.h", "NanoJson.cpp", "NanoTextWrap.h", "NanoTextWrap.cpp")
     texts = units.sources_or_skip(case, rels, patch)
     work = tempfile.mkdtemp(prefix="thimsy-promptfit-")
+    # Goes even when the compile below fails (before the callers' own clean-up gets the folder).
+    case.addCleanup(util.rmtree, work)
     srcs = []
     for rel, text in zip(rels, texts):
         with open(os.path.join(work, rel), "w", encoding="utf-8") as f:

@@ -32558,7 +32558,7 @@ index 00000000000..db5a023c14a
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuInput.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuInput.cpp
-index 4af4ff27eea..d260886810b 100644
+index 4af4ff27eea..6fc55ac2a8d 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuInput.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuInput.cpp
 @@ -53,6 +53,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
@@ -33973,7 +33973,7 @@ index 4af4ff27eea..d260886810b 100644
          }
      }
      mTouchWasDown = mTouchDown;
-@@ -1912,24 +2619,78 @@ int NanoMenu::kbdCodeToCp(int code, bool shift) {
+@@ -1912,24 +2619,81 @@ int NanoMenu::kbdCodeToCp(int code, bool shift) {
      }
  }
  
@@ -34013,6 +34013,9 @@ index 4af4ff27eea..d260886810b 100644
 +    }
 +    if (!down) return;   // its release was read elsewhere
 +    ALOGI("NanoMenu: power held 7 s -> shut down");
++    // Not a clean end for the display service's crash guard (init.rc, CLEAN_END_FILE): a hold is
++    // how a stuck console or a monitor with no picture is left.
++    property_set("sys.gammaos.power_hold", "1");
 +    prepareShutdown("shutdown");
 +}
 +
@@ -34055,7 +34058,7 @@ index 4af4ff27eea..d260886810b 100644
          return;
      }
      // Home (non-overlay) launch fade-out: once the launching select has been
-@@ -1939,11 +2700,13 @@ void NanoMenu::pollInput() {
+@@ -1939,11 +2703,13 @@ void NanoMenu::pollInput() {
      // The DSi theme plays a longer launch effect (tile lift + sparkle ring + a 44f white
      // wash) before handing off, so it holds the exit until the wash has fully covered the
      // screen (~47 frames); every other theme keeps the quick 260ms fade.
@@ -34071,7 +34074,7 @@ index 4af4ff27eea..d260886810b 100644
          // SF-composited home: the app start was deferred so its window could not cover the
          // effect (armAppLaunchTrigger); fire it now that the effect has completed.
          if (mLaunchTriggerDeferred) {
-@@ -1961,7 +2724,9 @@ void NanoMenu::pollInput() {
+@@ -1961,7 +2727,9 @@ void NanoMenu::pollInput() {
          mWifiRepromptPending.store(false, std::memory_order_relaxed);
          mWifiPendingSsid     = mWifiRepromptSsid;
          mWifiPendingSecurity = mWifiRepromptSecurity;
@@ -34082,7 +34085,7 @@ index 4af4ff27eea..d260886810b 100644
          openOskForPassword(prompt, [this](const std::string& pw) {
              if (pw.empty()) return;
              addAndConnectWifi(mWifiPendingSsid, mWifiPendingSecurity, pw, true);
-@@ -1985,6 +2750,8 @@ void NanoMenu::pollInput() {
+@@ -1985,6 +2753,8 @@ void NanoMenu::pollInput() {
          if (!sNavPi) sNavPi = __system_property_find("sys.gammaos.nano.nav");
          if (sNavPi && __system_property_serial(sNavPi) != sNavSerial) {
          char navbuf[PROPERTY_VALUE_MAX];
@@ -34091,7 +34094,7 @@ index 4af4ff27eea..d260886810b 100644
          if (property_get("sys.gammaos.nano.nav", navbuf, "") > 0 && navbuf[0]) {
              mLastInputMs = android::uptimeMillis();   // scripted nav = activity
              if      (!strcmp(navbuf, "left"))  handleLeft();
-@@ -2004,12 +2771,12 @@ void NanoMenu::pollInput() {
+@@ -2004,12 +2774,12 @@ void NanoMenu::pollInput() {
                      mLaunchFadeStart = uptimeMillis();
              }
              else if (!strcmp(navbuf, "back"))  handleBack();
@@ -34108,7 +34111,7 @@ index 4af4ff27eea..d260886810b 100644
              else if (!strcmp(navbuf, "ota_internet")) { if (!mOtaFlowActive) startOtaFlow(true); }
              // OSK scripting for 1:1 verification: `type:<text>` inserts each ASCII
              // character at the caret, `submit` commits the on-screen keyboard.
-@@ -2098,10 +2865,6 @@ void NanoMenu::pollInput() {
+@@ -2098,10 +2868,6 @@ void NanoMenu::pollInput() {
                      else if (!strcmp(navbuf, "r1")) ps3XmbBumperSkip(+1);
                  }
              }
@@ -34119,7 +34122,7 @@ index 4af4ff27eea..d260886810b 100644
              // Setup-wizard scripting for 1:1 verification: jump straight into the WiFi Internet
              // Connection wizard / the Manage Bluetooth wizard (bypasses deep menu navigation so the
              // DSi wizard reskin can be captured + tuned headlessly).
-@@ -2215,13 +2978,42 @@ void NanoMenu::pollInput() {
+@@ -2215,13 +2981,42 @@ void NanoMenu::pollInput() {
  
      struct input_event ev;
      for (int fd : mInputFds) {
@@ -34163,7 +34166,7 @@ index 4af4ff27eea..d260886810b 100644
              // GammaOS hardware rotation key: while the overlay/home owns input (over a running app
              // the framework drops it via drop_input, so PhoneWindowManager never sees the swivel
              // switch), handle the rotate key here too. Setting sys.gammaos.rotate.state drives BOTH
-@@ -2282,6 +3074,7 @@ void NanoMenu::pollInput() {
+@@ -2282,6 +3077,7 @@ void NanoMenu::pollInput() {
                  // so the burst/icon stream differs per swivel, like the web's per-run
                  // hashIconRnd. Only on the down transition, not key-repeat/close.
                  if (slideVal == 1 && !mPspClockOn) mPspIconSeed += 17;
@@ -34171,7 +34174,7 @@ index 4af4ff27eea..d260886810b 100644
                  mPspClockOn = (slideVal == 1);
                  // DSi/Minima have no XMB category rail or wave that legitimately sits behind the
                  // clock, so the slide clock is ALWAYS a standalone overlay there. This evdev
-@@ -2324,26 +3117,44 @@ void NanoMenu::pollInput() {
+@@ -2324,26 +3120,44 @@ void NanoMenu::pollInput() {
                  // screenoff/wake/launch/none are framework-side; nano only drives rotation here.
                  continue;   // swallow so the switch never navigates the menu
              }
@@ -34225,7 +34228,7 @@ index 4af4ff27eea..d260886810b 100644
                  gpCaptureEvent(fd, ev.type, ev.code, ev.value);
                  if (ev.type == EV_KEY) gpScreenHandleKey(ev.code, ev.value);
                  continue;
-@@ -2351,36 +3162,144 @@ void NanoMenu::pollInput() {
+@@ -2351,36 +3165,144 @@ void NanoMenu::pollInput() {
              // Colour picker: mirror raw button/axis into the live-state maps (colorPickerTick
              // reads them for smooth hue/brightness movement) and consume the event so it does
              // not navigate the menu behind. Press edges (confirm/cancel/sat) go to handleKey.
@@ -34379,7 +34382,7 @@ index 4af4ff27eea..d260886810b 100644
                  mTouchFromPointer = false;                    // a real finger now owns the touch
                  if (mTouchMaxX <= mTouchMinX) {
                      struct input_absinfo a{};
-@@ -2391,8 +3310,8 @@ void NanoMenu::pollInput() {
+@@ -2391,8 +3313,8 @@ void NanoMenu::pollInput() {
                  continue;
              }
              if (ev.type == EV_ABS && ev.code == ABS_MT_POSITION_Y) {
@@ -34390,7 +34393,7 @@ index 4af4ff27eea..d260886810b 100644
                  if (mTouchMaxY <= mTouchMinY) {
                      struct input_absinfo a{};
                      if (ioctl(fd, EVIOCGABS(ABS_MT_POSITION_Y), &a) == 0 && a.maximum > a.minimum) {
-@@ -2419,7 +3338,8 @@ void NanoMenu::pollInput() {
+@@ -2419,7 +3341,8 @@ void NanoMenu::pollInput() {
                  if (ev.code == REL_WHEEL && ev.value != 0) {
                      // One list step per detent, driven directly so a concurrently held d-pad
                      // direction's auto-repeat is not disturbed. Respect the PSP-clock input block.
@@ -34400,7 +34403,7 @@ index 4af4ff27eea..d260886810b 100644
                          if (ev.value > 0) handleUp(); else handleDown();
                      }
                      mCursorVisible = true;
-@@ -2437,16 +3357,19 @@ void NanoMenu::pollInput() {
+@@ -2437,16 +3360,19 @@ void NanoMenu::pollInput() {
                  mCursorVisible = true;
                  mLastPointerMs = android::uptimeMillis();
                  if (ev.code == BTN_LEFT) {
@@ -34421,7 +34424,7 @@ index 4af4ff27eea..d260886810b 100644
                          openXmbOpt();   // middle = options
                      }
                  }
-@@ -2468,63 +3391,96 @@ void NanoMenu::pollInput() {
+@@ -2468,63 +3394,96 @@ void NanoMenu::pollInput() {
                  // pickers - renders on the PRIMARY panel and is button/D-pad driven. Swallow all touch here
                  // so a blind tap on the blank bottom panel cannot fire a phantom key/row press into that
                  // now-hidden UI. Single-screen setup is unaffected (hasSecondaryDisplay()==false, its
@@ -34558,7 +34561,7 @@ index 4af4ff27eea..d260886810b 100644
                  // GammaOS touch-launch handoff safety net. A launch triggered by a touch tap sets
                  // mWaitForRelease, but a touch has no physical select-key release, so the key-release
                  // handler below never stamps the launch fade - and the non-overlay home instance
-@@ -2556,10 +3512,31 @@ void NanoMenu::pollInput() {
+@@ -2556,10 +3515,31 @@ void NanoMenu::pollInput() {
                  }
                  continue; // discard all other events while waiting
              }
@@ -34591,7 +34594,7 @@ index 4af4ff27eea..d260886810b 100644
                      // Photo viewer: SELECT toggles the EXIF/Information overlay (the
                      // "Display" control), matching the real PS3 photo viewer - which is
                      // why the viewer panel shows the SELECT pill only on that control.
-@@ -2576,34 +3553,32 @@ void NanoMenu::pollInput() {
+@@ -2576,34 +3556,32 @@ void NanoMenu::pollInput() {
                          }
                      }
                      // PS3 XMB: SELECT invokes the global search on RELEASE (tap), not on
@@ -34643,7 +34646,7 @@ index 4af4ff27eea..d260886810b 100644
                  }
              }
              if (ev.type == EV_KEY && ev.code == BTN_START) {
-@@ -2619,19 +3594,7 @@ void NanoMenu::pollInput() {
+@@ -2619,19 +3597,7 @@ void NanoMenu::pollInput() {
              }
              // Power button handling
              if (ev.type == EV_KEY && ev.code == KEY_POWER) {
@@ -34664,7 +34667,7 @@ index 4af4ff27eea..d260886810b 100644
                  // PhoneWindowManager owns the power button unless nano grabs input.
                  //
                  // Overlay XMB: PWM detects nano mode and TOGGLES the overlay (show/hide)
-@@ -2671,13 +3634,16 @@ void NanoMenu::pollInput() {
+@@ -2671,13 +3637,16 @@ void NanoMenu::pollInput() {
                          struct input_event pe;
                          bool released = false;
                          for (int pfd : mInputFds) {
@@ -34681,7 +34684,7 @@ index 4af4ff27eea..d260886810b 100644
                          if (released) break;
                          if (android::uptimeMillis() - mPowerPressTime > 1500) {
                              // 1.5s hold while the menu is visible -> open the Quick Menu Power
-@@ -2689,6 +3655,7 @@ void NanoMenu::pollInput() {
+@@ -2689,6 +3658,7 @@ void NanoMenu::pollInput() {
                          }
                      }
                      if (powerHold) {
@@ -34689,7 +34692,7 @@ index 4af4ff27eea..d260886810b 100644
                          mPowerPressTime = 0;
                          openQuickPowerMenu();
                          continue;
-@@ -2702,6 +3669,7 @@ void NanoMenu::pollInput() {
+@@ -2702,6 +3672,7 @@ void NanoMenu::pollInput() {
                          ALOGI("NanoMenu: power short press ignored, system update in progress");
                          continue;
                      }
@@ -34697,7 +34700,7 @@ index 4af4ff27eea..d260886810b 100644
                      ALOGI("NanoMenu: power short press, sleeping");
                      if (!enterDrmSleep()) return;
                  }
-@@ -2721,6 +3689,7 @@ void NanoMenu::pollInput() {
+@@ -2721,6 +3692,7 @@ void NanoMenu::pollInput() {
                      // SoC up); it will be on screen when the lid opens.
                      ALOGI("NanoMenu: lid closed, not sleeping: system update in progress");
                  } else if (ev.value != 0) {   // lid closed
@@ -34705,7 +34708,7 @@ index 4af4ff27eea..d260886810b 100644
                      ALOGI("NanoMenu: lid closed, sleeping");
                      if (!enterDrmSleep()) return;
                  }
-@@ -2737,16 +3706,29 @@ void NanoMenu::pollInput() {
+@@ -2737,16 +3709,29 @@ void NanoMenu::pollInput() {
                  case KEY_RIGHT: navRelease(NavDir::Right); break;
                  case BTN_SOUTH: if (mOskActive) oskARelease(); break;
                  case KEY_LEFTSHIFT: case KEY_RIGHTSHIFT: mKbdShiftHeld = false; break;
@@ -34740,7 +34743,7 @@ index 4af4ff27eea..d260886810b 100644
                          adjustBrightness(ev.code == KEY_VOLUMEUP ? 1 : -1);
                      } else if (ev.value == 1) {
                          adjustVolume(ev.code == KEY_VOLUMEUP ? 1 : -1);
-@@ -2779,6 +3761,9 @@ void NanoMenu::pollInput() {
+@@ -2779,6 +3764,9 @@ void NanoMenu::pollInput() {
                          // buttons to the wiz* handlers (Select/Back already chain
                          // through ps3XmbSelect/Back -> wizConfirm/wizBack; Up/Down/
                          // Left/Right via navPress; X = re-scan the AP list).
@@ -34750,7 +34753,7 @@ index 4af4ff27eea..d260886810b 100644
                          if (mPs3WizActive) {
                              switch (ev.code) {
                              case BTN_SOUTH: case KEY_ENTER: handleSelect(); break;
-@@ -2809,17 +3794,13 @@ void NanoMenu::pollInput() {
+@@ -2809,17 +3797,13 @@ void NanoMenu::pollInput() {
                          }
                          continue;
                      }
@@ -34770,7 +34773,7 @@ index 4af4ff27eea..d260886810b 100644
                      switch (ev.code) {
                      case KEY_UP:
                          navPress(NavDir::Up); break;
-@@ -2840,11 +3821,28 @@ void NanoMenu::pollInput() {
+@@ -2840,11 +3824,28 @@ void NanoMenu::pollInput() {
                          // button to KEY_ENTER.
                          if (mOskActive) oskConfirm();
                          else if (mSetupWizardActive) handleSetupStart();
@@ -34801,7 +34804,7 @@ index 4af4ff27eea..d260886810b 100644
                          if (mSetupWizardActive) handleSetupBack();
                          else handleBack();
                          break;
-@@ -2853,12 +3851,20 @@ void NanoMenu::pollInput() {
+@@ -2853,12 +3854,20 @@ void NanoMenu::pollInput() {
                      case KEY_RIGHT:
                          navPress(NavDir::Right); break;
                      case BTN_WEST: // Y button (Nintendo layout: BTN_WEST = Y); PS3 Square in music
@@ -34822,7 +34825,7 @@ index 4af4ff27eea..d260886810b 100644
                          // Photo album grid: Y cycles the Sort By order (+ banner). Group
                          // Content lives in the Triangle option menu (a submenu).
                          if (mPs3Xmb && !mOskActive && !mPs3OptActive && !mPs3DlgActive
-@@ -2894,21 +3900,10 @@ void NanoMenu::pollInput() {
+@@ -2894,21 +3903,10 @@ void NanoMenu::pollInput() {
                              mOskQuery = mIconGridFilter; mOsk.caret = (int)mOskQuery.size();
                              break;
                          }
@@ -34847,7 +34850,7 @@ index 4af4ff27eea..d260886810b 100644
                              auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;
                              if (sel >= 0 && sel < (int)its.size() && its[sel].kind == PS3_GS_SYSTEM_ROW) {
                                  int si = its[sel].a;
-@@ -2919,7 +3914,7 @@ void NanoMenu::pollInput() {
+@@ -2919,7 +3917,7 @@ void NanoMenu::pollInput() {
                          }
                          // Scan-folders screen: Y removes the selected folder. A user scan source asks
                          // to confirm (destructive); a built-in default folder toggles off/on inline.
@@ -34856,7 +34859,7 @@ index 4af4ff27eea..d260886810b 100644
                              auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;
                              if (sel >= 0 && sel < (int)its.size()) {
                                  if (its[sel].kind == PS3_GS_SCANSRC)
-@@ -2932,21 +3927,21 @@ void NanoMenu::pollInput() {
+@@ -2932,21 +3930,21 @@ void NanoMenu::pollInput() {
                              break;
                          }
                          // Music folders screen: Y removes the selected music folder.
@@ -34881,7 +34884,7 @@ index 4af4ff27eea..d260886810b 100644
                              auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;
                              if (sel >= 0 && sel < (int)its.size() && its[sel].kind == PS3_VIDEO_FOLDER_ROW)
                                  videoRemoveFolder(its[sel].a);
-@@ -3007,6 +4002,14 @@ void NanoMenu::pollInput() {
+@@ -3007,6 +4005,14 @@ void NanoMenu::pollInput() {
                                  itemHideToggle(its[sel].payloadStr);
                              break;
                          }
@@ -34896,7 +34899,7 @@ index 4af4ff27eea..d260886810b 100644
                          // Triangle on the focused Internet Search item picks the engine
                          // (before the generic option menu).
                          if (tryOpenSearchEngineChooser()) break;
-@@ -3025,6 +4028,9 @@ void NanoMenu::pollInput() {
+@@ -3025,6 +4031,9 @@ void NanoMenu::pollInput() {
                          }
                          if (mMpActive) { mpPrev(); break; }   // L1: previous track in Now Playing
                          if (mPvActive) { pvStep(-1); break; }   // L1: previous photo in the viewer
@@ -34906,7 +34909,7 @@ index 4af4ff27eea..d260886810b 100644
                          // Game Systems list: L1 moves the selected system up.
                          if (mPs3Xmb && ps3TopScreenKind() == GS_LIST) {
                              auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;
-@@ -3070,6 +4076,9 @@ void NanoMenu::pollInput() {
+@@ -3070,6 +4079,9 @@ void NanoMenu::pollInput() {
                          }
                          if (mMpActive) { mpNext(); break; }   // R1: next track in Now Playing
                          if (mPvActive) { pvStep(+1); break; }   // R1: next photo in the viewer
@@ -34916,7 +34919,7 @@ index 4af4ff27eea..d260886810b 100644
                          // Game Systems list: R1 moves the selected system down.
                          if (mPs3Xmb && ps3TopScreenKind() == GS_LIST) {
                              auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;
-@@ -3099,13 +4108,30 @@ void NanoMenu::pollInput() {
+@@ -3099,13 +4111,30 @@ void NanoMenu::pollInput() {
                          ALOGD("Quick Resume: %s", mQuickResumeEnabled ? "ON" : "OFF");
                          break;
                      case BTN_TL2:
@@ -34947,7 +34950,7 @@ index 4af4ff27eea..d260886810b 100644
                      default: break;
                      }
                  }
-@@ -3153,7 +4179,20 @@ void NanoMenu::pollInput() {
+@@ -3153,7 +4182,20 @@ void NanoMenu::pollInput() {
                  }
              }
          }
@@ -51556,10 +51559,10 @@ index 0fe8f2e31e5..0aaddaf06f3 100644
  
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPrompt.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPrompt.cpp
 new file mode 100644
-index 00000000000..5a6d4440c2b
+index 00000000000..762f1b2cdaf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPrompt.cpp
-@@ -0,0 +1,549 @@
+@@ -0,0 +1,553 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -51786,6 +51789,10 @@ index 00000000000..5a6d4440c2b
 +    }
 +    navRelease(NavDir::None);
 +    pairHeldReset();
++    // The Anbernic button's release goes to the pop-up (or the drain above): held now, it would
++    // otherwise stay armed and swallow the first key after the pop-up as an Anbernic chord.
++    mAnbernicArmed = mAnbernicHeld = false;
++    mAnbernicHomeDownMs = 0;
 +    mBackHeld = false;
 +    mKeyReplay.clear();
 +    mPromptSwallowUp.clear();
@@ -77714,10 +77721,10 @@ index 00000000000..517afa3ed3e
 +done
 diff --git a/frameworks/base/cmds/gammaos-nano/powerwatch/nano_powerwatch.cpp b/frameworks/base/cmds/gammaos-nano/powerwatch/nano_powerwatch.cpp
 new file mode 100644
-index 00000000000..84dab5ba8dd
+index 00000000000..ebe54c26db2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/powerwatch/nano_powerwatch.cpp
-@@ -0,0 +1,228 @@
+@@ -0,0 +1,232 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -77746,7 +77753,9 @@ index 00000000000..84dab5ba8dd
 +//
 +// A shutdown is under way once PhoneWindowManager or Nano starts one (sys.gammaos.shutdown_started,
 +// set before the game is saved and closed, which can take a while), or init has been asked for one.
-+// The 60 s count from then, so a slow but working shutdown is left to finish.
++// The 60 s count from then, so a slow but working shutdown is left to finish. Every hold's shutdown
++// (theirs and this one's) sets sys.gammaos.power_hold=1 first, so the display service's crash guard
++// does not take it for a clean end (init.rc, GammaosScreenArrangement.CLEAN_END_FILE).
 +//
 +// It reads the key's state from the kernel (EVIOCGKEY) rather than its events, so it still sees the
 +// key while Nano grabs the device. It keeps running through the shutdown (init's "shutdown
@@ -77937,6 +77946,8 @@ index 00000000000..84dab5ba8dd
 +                continue;
 +            }
 +            ALOGE("power held 12 s and no shutdown under way: asking init");
++            // Not a clean end for the display service's crash guard (init.rc, CLEAN_END_FILE).
++            android::base::SetProperty("sys.gammaos.power_hold", "1");
 +            android::base::SetProperty("sys.powerctl", "shutdown,powerkey");
 +            underwaySince = now;
 +        }
@@ -158036,10 +158047,10 @@ index 00000000000..eae815fec06
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/java/GammaosScreenArrangementCheck.java b/frameworks/base/cmds/gammaos-nano/test/java/GammaosScreenArrangementCheck.java
 new file mode 100644
-index 00000000000..56b6b89831d
+index 00000000000..ece13ed9ebd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/java/GammaosScreenArrangementCheck.java
-@@ -0,0 +1,795 @@
+@@ -0,0 +1,811 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -158667,6 +158678,22 @@ index 00000000000..56b6b89831d
 +        check("other end, settled once", "[]", crashBoot.settle(false).toString());
 +        check("no markers", "[]", GammaosScreenArrangement.MonitorModes.parse(
 +                "mode 00ff 2560x1440@60\n").settle(false).toString());
++
++        // How the boot before ended (CLEAN_END_FILE, init's shutdown trigger): clean only when no
++        // power-button hold started the shutdown. The hold out of a stuck console or a monitor
++        // with no picture ("power_hold=1") drops the marked modes like a crash.
++        check("end: clean", true, GammaosScreenArrangement.isCleanEnd("power_hold=0"));
++        check("end: clean, newline", true, GammaosScreenArrangement.isCleanEnd("power_hold=0\n"));
++        check("end: power held", false, GammaosScreenArrangement.isCleanEnd("power_hold=1"));
++        check("end: no file", false, GammaosScreenArrangement.isCleanEnd(null));
++        check("end: empty file", false, GammaosScreenArrangement.isCleanEnd(""));
++        check("end: round 1's mark", false, GammaosScreenArrangement.isCleanEnd("1"));
++        final GammaosScreenArrangement.MonitorModes heldBoot =
++                GammaosScreenArrangement.MonitorModes.parse("mode 00ff 2560x1440@60\n"
++                        + "applying 00ff\n");
++        check("power held, dropped", "[00ff]", heldBoot.settle(
++                GammaosScreenArrangement.isCleanEnd("power_hold=1")).toString());
++        check("power held, mode and native step dropped", "nonative 00ff\n", heldBoot.format());
 +
 +        // The marker goes APPLYING_MS after the stored mode is first active with no trial.
 +        final long ms = GammaosScreenArrangement.APPLYING_MS;
@@ -174076,10 +174103,10 @@ index 00000000000..1b6c62ea458
 +    }
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java b/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java
-index d5eb63c8fb6..008135612f2 100644
+index d5eb63c8fb6..66411fa2b23 100644
 --- a/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java
 +++ b/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java
-@@ -353,331 +353,657 @@ public final class DisplayManagerService extends SystemService {
+@@ -353,331 +353,672 @@ public final class DisplayManagerService extends SystemService {
      private final SparseArray<DisplayPowerControllerInterface> mDisplayPowerControllers =
              new SparseArray<>();
  
@@ -174425,10 +174452,11 @@ index d5eb63c8fb6..008135612f2 100644
 +     * GammaOS: when system_server starts, before the display adapters (so before any monitor
 +     * connects): the applying markers the boot before left (gammaosMarkApplyingLocked) are
 +     * settled (GammaosScreenArrangement.MonitorModes.settle). A boot that ended cleanly (init's
-+     * shutdown trigger wrote CLEAN_END_FILE: a reboot or power off from Android, Nano's
-+     * sys.powerctl or adb) only clears them. After any other end (a panic, a hang the watchdog
-+     * reset, a system_server restart) each marked monitor's stored mode is dropped and its Auto
-+     * skips the native step from then on, so it runs at the Auto of the builds before.
++     * shutdown trigger wrote CLEAN_END_TEXT in CLEAN_END_FILE: a reboot or power off from
++     * Android, Nano's sys.powerctl or adb that no power-button hold started) only clears them.
++     * After any other end (a panic, a hang the watchdog reset, the power button held to shut down,
++     * a system_server restart) each marked monitor's stored mode is dropped and its Auto skips
++     * the native step from then on, so it runs at the Auto of the builds before.
 +     */
      @GuardedBy("mSyncRoot")
 -    private float mGammaosSavedInternalBrightnessDefault = android.os.PowerManager.BRIGHTNESS_INVALID_FLOAT;
@@ -174436,9 +174464,23 @@ index d5eb63c8fb6..008135612f2 100644
 +        final java.io.File clean = new java.io.File(
 +                android.os.Environment.getDataSystemDirectory(),
 +                GammaosScreenArrangement.CLEAN_END_FILE);
-+        final boolean cleanEnd = clean.exists();
-+        // Gone for this boot: a panic or hang from now on finds no file at the next start.
-+        if (cleanEnd && !clean.delete()) Slog.w(TAG, "GammaOS: can't delete " + clean);
++        String text = null;
++        if (clean.exists()) {
++            try {
++                text = new String(java.nio.file.Files.readAllBytes(clean.toPath()),
++                        java.nio.charset.StandardCharsets.UTF_8);
++            } catch (java.io.IOException | RuntimeException e) {
++                Slog.w(TAG, "GammaOS: can't read " + clean + ": " + e);
++                text = "";
++            }
++            // Gone for this boot: a panic or hang from now on finds no file at the next start.
++            if (!clean.delete()) Slog.w(TAG, "GammaOS: can't delete " + clean);
++        }
++        final boolean cleanEnd = GammaosScreenArrangement.isCleanEnd(text);
++        if (text != null && !cleanEnd) {
++            Slog.i(TAG, "GammaOS: the last boot ended with " + text.trim()
++                    + ": not a clean end");
++        }
 +        final GammaosScreenArrangement.MonitorModes store = gammaosMonitorModesLocked();
 +        if (store.applying.isEmpty()) return;
 +        if (cleanEnd) {
@@ -174642,7 +174684,7 @@ index d5eb63c8fb6..008135612f2 100644
 +            gammaosApplyMonitorChoiceLocked(device);
 +        } else {
 +            gammaosPublishMonitorModeLocked();
-+        }
+         }
 +    }
 +
 +    /** GammaOS: VERIFY_MS into a trial: ends it at once unless its mode is active. */
@@ -174655,7 +174697,7 @@ index d5eb63c8fb6..008135612f2 100644
 +            mGammaosTrialFailure = "the monitor didn't switch to " + mGammaosTrial + " within "
 +                    + GammaosScreenArrangement.VERIFY_MS / 1000 + " s";
 +            gammaosEndTrialLocked(mGammaosTrialFailure);
-         }
++        }
 +    }
  
 -        final LogicalDisplay ld = mLogicalDisplayMapper.getDisplayLocked(
@@ -174715,11 +174757,11 @@ index d5eb63c8fb6..008135612f2 100644
 +                final long left = Math.max(0, mGammaosTrialEnds - SystemClock.uptimeMillis());
 +                out.append("trial ").append(trial).append(' ').append((left + 999) / 1000)
 +                        .append('\n');
-+            }
+             }
 +            for (Display.Mode mode : LocalDisplayAdapter.gammaosListed(modes)) {
 +                out.append("mode ").append(LocalDisplayAdapter.gammaosAsMonitorMode(mode))
 +                        .append('\n');
-             }
++            }
 +            return out.toString();
          }
 -        mGammaosInternalBrightnessSuppressed = true;
@@ -174994,7 +175036,7 @@ index d5eb63c8fb6..008135612f2 100644
      }
  
      /**
-@@ -801,6 +1127,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -801,6 +1142,9 @@ public final class DisplayManagerService extends SystemService {
      // A map from LogicalDisplay ID to display power state.
      @GuardedBy("mSyncRoot")
      private final SparseIntArray mDisplayStates = new SparseIntArray();
@@ -175004,7 +175046,7 @@ index d5eb63c8fb6..008135612f2 100644
  
      // A map from LogicalDisplay ID to display brightness.
      @GuardedBy("mSyncRoot")
-@@ -964,6 +1293,8 @@ public final class DisplayManagerService extends SystemService {
+@@ -964,6 +1308,8 @@ public final class DisplayManagerService extends SystemService {
          mHandler = new DisplayManagerHandler(DisplayThread.get().getLooper());
          mUiHandler = UiThread.getHandler();
          mDisplayDeviceRepo = new DisplayDeviceRepository(mSyncRoot, mPersistentDataStore);
@@ -175013,7 +175055,7 @@ index d5eb63c8fb6..008135612f2 100644
          mLogicalDisplayMapper = new LogicalDisplayMapper(mContext,
                  foldSettingProvider,
                  mDisplayDeviceRepo, new LogicalDisplayListener(), mSyncRoot, mHandler, mFlags);
-@@ -1040,6 +1371,7 @@ public final class DisplayManagerService extends SystemService {
+@@ -1040,6 +1386,7 @@ public final class DisplayManagerService extends SystemService {
          synchronized (mSyncRoot) {
              mPersistentDataStore.loadIfNeeded();
              loadStableDisplayValuesLocked();
@@ -175021,7 +175063,7 @@ index d5eb63c8fb6..008135612f2 100644
          }
          mHandler.sendEmptyMessage(MSG_REGISTER_DEFAULT_DISPLAY_ADAPTERS);
  
-@@ -1087,6 +1419,7 @@ public final class DisplayManagerService extends SystemService {
+@@ -1087,6 +1434,7 @@ public final class DisplayManagerService extends SystemService {
              mLogicalDisplayMapper.onBootCompleted();
              mDisplayNotificationManager.onBootCompleted();
              mExternalDisplayPolicy.onBootCompleted();
@@ -175029,7 +175071,7 @@ index d5eb63c8fb6..008135612f2 100644
          }
      }
  
-@@ -1364,7 +1697,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -1364,7 +1712,9 @@ public final class DisplayManagerService extends SystemService {
                  // If the display is disabled, any request other than turning it off should fail.
                  return;
              }
@@ -175040,7 +175082,7 @@ index d5eb63c8fb6..008135612f2 100644
              if (Trace.isTagEnabled(Trace.TRACE_TAG_POWER)) {
                  Trace.asyncTraceForTrackEnd(Trace.TRACE_TAG_POWER,
                          "requestDisplayStateInternal:" + displayId, displayId);
-@@ -1493,7 +1828,7 @@ public final class DisplayManagerService extends SystemService {
+@@ -1493,7 +1843,7 @@ public final class DisplayManagerService extends SystemService {
          mUserPreferredMode = isResolutionAndRefreshRateValid(mode) ? mode : null;
          if (mUserPreferredMode != null) {
              mDisplayDeviceRepo.forEachLocked((DisplayDevice device) -> {
@@ -175049,7 +175091,7 @@ index d5eb63c8fb6..008135612f2 100644
              });
          } else {
              mLogicalDisplayMapper.forEachLocked((LogicalDisplay display) -> {
-@@ -2389,47 +2724,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -2389,47 +2739,9 @@ public final class DisplayManagerService extends SystemService {
  
      @GuardedBy("mSyncRoot")
      private void handleLogicalDisplayDisconnectedLocked(LogicalDisplay display) {
@@ -175099,7 +175141,7 @@ index d5eb63c8fb6..008135612f2 100644
          }
          releaseDisplayAndEmitEvent(display, DisplayManagerGlobal.EVENT_DISPLAY_DISCONNECTED);
          mExternalDisplayPolicy.handleLogicalDisplayDisconnectedLocked(display);
-@@ -2450,7 +2747,7 @@ public final class DisplayManagerService extends SystemService {
+@@ -2450,7 +2762,7 @@ public final class DisplayManagerService extends SystemService {
              recordTopInsetLocked(display);
          }
          if (mUserPreferredMode != null) {
@@ -175108,7 +175150,7 @@ index d5eb63c8fb6..008135612f2 100644
          } else {
              configurePreferredDisplayModeLocked(display);
          }
-@@ -2523,81 +2820,14 @@ public final class DisplayManagerService extends SystemService {
+@@ -2523,81 +2835,14 @@ public final class DisplayManagerService extends SystemService {
  
          sendDisplayEventIfEnabledLocked(display, DisplayManagerGlobal.EVENT_DISPLAY_ADDED);
  
@@ -175197,7 +175239,7 @@ index d5eb63c8fb6..008135612f2 100644
          updateLogicalDisplayState(display);
  
          mExternalDisplayPolicy.handleLogicalDisplayAddedLocked(display);
-@@ -2676,95 +2906,37 @@ public final class DisplayManagerService extends SystemService {
+@@ -2676,95 +2921,37 @@ public final class DisplayManagerService extends SystemService {
      private void handleLogicalDisplayRemovedLocked(@NonNull LogicalDisplay display) {
          // With display management, the display is removed when disabled, and it might still exist.
          // Resources must only be released when the disconnected signal is received.
@@ -175309,7 +175351,7 @@ index d5eb63c8fb6..008135612f2 100644
      }
  
      private void releaseDisplayAndEmitEvent(LogicalDisplay display, int event) {
-@@ -2803,6 +2975,12 @@ public final class DisplayManagerService extends SystemService {
+@@ -2803,6 +2990,12 @@ public final class DisplayManagerService extends SystemService {
          final int displayId = display.getDisplayIdLocked();
          if (displayId == Display.DEFAULT_DISPLAY) {
              notifyDefaultDisplayDeviceUpdated(display);
@@ -175322,7 +175364,7 @@ index d5eb63c8fb6..008135612f2 100644
          }
          mHandler.sendEmptyMessage(MSG_LOAD_BRIGHTNESS_CONFIGURATIONS);
      }
-@@ -2841,7 +3019,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -2841,7 +3034,9 @@ public final class DisplayManagerService extends SystemService {
              if (display == null) {
                  return null;
              }
@@ -175333,7 +175375,7 @@ index d5eb63c8fb6..008135612f2 100644
              final int state = mDisplayStates.get(displayId);
  
              // Only send a request for display state if display state has already been initialized.
-@@ -2857,6 +3037,22 @@ public final class DisplayManagerService extends SystemService {
+@@ -2857,6 +3052,22 @@ public final class DisplayManagerService extends SystemService {
          return null;
      }
  
@@ -175356,7 +175398,7 @@ index d5eb63c8fb6..008135612f2 100644
      private void configureColorModeLocked(LogicalDisplay display, DisplayDevice device) {
          if (display.getPrimaryDisplayDeviceLocked() == device) {
              int colorMode = mPersistentDataStore.getColorMode(device);
-@@ -2873,6 +3069,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -2873,6 +3084,9 @@ public final class DisplayManagerService extends SystemService {
  
      private void configurePreferredDisplayModeLocked(LogicalDisplay display) {
          final DisplayDevice device = display.getPrimaryDisplayDeviceLocked();
@@ -175366,7 +175408,7 @@ index d5eb63c8fb6..008135612f2 100644
          final Point userPreferredResolution =
                  mPersistentDataStore.getUserPreferredResolution(device);
          final float refreshRate = mPersistentDataStore.getUserPreferredRefreshRate(device);
-@@ -3610,6 +3809,10 @@ public final class DisplayManagerService extends SystemService {
+@@ -3610,6 +3824,10 @@ public final class DisplayManagerService extends SystemService {
                      + device.getDisplayDeviceInfoLocked());
              return;
          }
@@ -175377,7 +175419,7 @@ index d5eb63c8fb6..008135612f2 100644
          display.configureDisplayLocked(t, device, info.state == Display.STATE_OFF);
          final Optional<Integer> viewportType = getViewportType(info);
          if (viewportType.isPresent()) {
-@@ -3617,6 +3820,44 @@ public final class DisplayManagerService extends SystemService {
+@@ -3617,6 +3835,44 @@ public final class DisplayManagerService extends SystemService {
          }
      }
  
@@ -175422,7 +175464,7 @@ index d5eb63c8fb6..008135612f2 100644
      /**
       * Get internal or external viewport. Create it if does not currently exist.
       * @param viewportType - either INTERNAL or EXTERNAL
-@@ -5609,7 +5850,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -5609,7 +5865,9 @@ public final class DisplayManagerService extends SystemService {
                  // WindowManager, return an invalid display id. This is to ensure we don't
                  // accidentally select the display id to mirror based on DM logic and instead allow
                  // the caller to specify what area to mirror.
@@ -175662,10 +175704,10 @@ index 00000000000..b0bc71a583b
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/display/GammaosScreenArrangement.java b/frameworks/base/services/core/java/com/android/server/display/GammaosScreenArrangement.java
 new file mode 100644
-index 00000000000..59a8c3fedd7
+index 00000000000..32bcf60ccfd
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/display/GammaosScreenArrangement.java
-@@ -0,0 +1,734 @@
+@@ -0,0 +1,757 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -175827,10 +175869,32 @@ index 00000000000..59a8c3fedd7
 +    static final String MODES_FILE = "gammaos_monitor_modes.txt";
 +
 +    /**
-+     * In /data/system: written by init's shutdown trigger (system/core/rootdir/init.rc), so there
-+     * when the boot before ended cleanly; system_server deletes it when it starts (MonitorModes).
++     * In /data/system: written by init's shutdown trigger (system/core/rootdir/init.rc) at every
++     * reboot or power off through sys.powerctl, holding "power_hold=" and sys.gammaos.power_hold
++     * (CLEAN_END_TEXT when no power-button hold started the shutdown); system_server deletes it
++     * when it starts (MonitorModes, isCleanEnd).
 +     */
 +    static final String CLEAN_END_FILE = "gammaos_clean_shutdown";
++
++    /**
++     * CLEAN_END_FILE's text after a clean end. The power button held to shut down (the 7 s holds
++     * of PhoneWindowManager and Nano, nano-powerwatch's 12 s one) sets POWER_HOLD_PROP to 1
++     * first, so the file says "power_hold=1": the way out of a console that is stuck or shows no
++     * picture is not a clean end.
++     */
++    static final String CLEAN_END_TEXT = "power_hold=0";
++
++    /** Set to 1 by a power-button hold before its shutdown (CLEAN_END_TEXT). */
++    static final String POWER_HOLD_PROP = "sys.gammaos.power_hold";
++
++    /**
++     * Whether CLEAN_END_FILE's text (null: no file) says the boot before ended cleanly: only
++     * CLEAN_END_TEXT does. No file (a panic, a watchdog reset, the power chip's cut-off, a
++     * framework restart), a power-button hold or anything else is not.
++     */
++    static boolean isCleanEnd(String text) {
++        return text != null && text.trim().equals(CLEAN_END_TEXT);
++    }
 +
 +    /** How long a trial runs before it is reverted, unless kept. */
 +    static final long TRIAL_MS = 15000;
@@ -176209,11 +176273,12 @@ index 00000000000..59a8c3fedd7
 +     * has been active for APPLYING_MS (Applying), or when the monitor is unplugged before then
 +     * (system_server saw it go, so nothing panicked or hung). The markers left when system_server
 +     * starts are settled then (settle), before any monitor connects: after a boot that ended
-+     * cleanly (init's shutdown trigger wrote CLEAN_END_FILE: a reboot or power off from Android,
-+     * Nano or adb) they are only cleared, as the mode had just not been active for APPLYING_MS yet.
-+     * After any other end the mode panicked or hung the system, or the framework restarted, before
-+     * then: the monitor's stored mode is dropped and its Auto skips the native step from then on
-+     * (noNative), so it comes up at the Auto of the builds before.
++     * cleanly (init's shutdown trigger wrote CLEAN_END_TEXT in CLEAN_END_FILE: a reboot or power
++     * off from Android, Nano or adb that no power-button hold started) they are only cleared, as
++     * the mode had just not been active for APPLYING_MS yet. After any other end (a panic, a hang,
++     * the power button held to get out of one, a framework restart) before then: the monitor's
++     * stored mode is dropped and its Auto skips the native step from then on (noNative), so it
++     * comes up at the Auto of the builds before.
 +     */
 +    static final class MonitorModes {
 +        final TreeMap<String, MonitorMode> modes = new TreeMap<>();
@@ -178322,10 +178387,10 @@ index 00000000000..d90710ce4b6
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/gammaos/ThimsyPromptService.java b/frameworks/base/services/core/java/com/android/server/gammaos/ThimsyPromptService.java
 new file mode 100644
-index 00000000000..c9c0bc43ed3
+index 00000000000..051dd967aac
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/gammaos/ThimsyPromptService.java
-@@ -0,0 +1,354 @@
+@@ -0,0 +1,371 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -178379,9 +178444,17 @@ index 00000000000..c9c0bc43ed3
 + * pressed. Started by SystemServer in Nano mode only, before AdbService.
 + *
 + * <p>The channel: the request in /data/system/nano_prompt/current.json (system only), its id and
-+ * seq in sys.gammaos.prompt.req (only system_server may set it), Nano's reply in
-+ * sys.gammaos.prompt.reply and which Nano shows pop-ups in sys.gammaos.prompt.ready (only Nano, in
-+ * the bootanim domain, may set those). ThimsyPromptPolicy decides; the callbacks grant.
++ * seq in sys.gammaos.prompt.req (the sepolicy lets only system_server set it), Nano's reply in
++ * sys.gammaos.prompt.reply and which Nano shows pop-ups in sys.gammaos.prompt.ready (the sepolicy
++ * lets only Nano, in the bootanim domain, set those). ThimsyPromptPolicy decides; the callbacks
++ * grant.
++ *
++ * <p>The RG Cube boots SELinux permissive, so there those labels are not enforced and any process
++ * can set the three properties. What still holds: an allow needs the request's nonce, which is
++ * only in the request file (a 0700 directory and a 0600 file of system's, plain file modes that
++ * permissive SELinux does not lift; only platform apps running as system could read it), and the
++ * ready line must name a gammaos-nano process running as root (isNano). An app can still end a
++ * pop-up as a deny (a forged deny, cancel or ready line), but never allow one.
 + */
 +public final class ThimsyPromptService implements ThimsyPromptInternal {
 +    private static final String TAG = "ThimsyPrompt";
@@ -178593,7 +178666,16 @@ index 00000000000..c9c0bc43ed3
 +            final byte[] b = Files.readAllBytes(new File("/proc/" + pid + "/cmdline").toPath());
 +            final String cmd = new String(b, StandardCharsets.UTF_8);
 +            final int end = cmd.indexOf('\0');
-+            return (end < 0 ? cmd : cmd.substring(0, end)).endsWith("/gammaos-nano");
++            if (!(end < 0 ? cmd : cmd.substring(0, end)).endsWith("/gammaos-nano")) return false;
++            // Nano runs as root (gammaos-nano.rc). Any app can give its own process that name, and
++            // on the Cube's permissive SELinux set the ready line too.
++            for (String line : Files.readAllLines(new File("/proc/" + pid + "/status").toPath(),
++                    StandardCharsets.UTF_8)) {
++                if (!line.startsWith("Uid:")) continue;
++                final String[] uids = line.substring(4).trim().split("\\s+");
++                return uids.length > 0 && "0".equals(uids[0]);
++            }
++            return false;
 +        } catch (IOException | RuntimeException e) {
 +            return false;
 +        }
@@ -178681,7 +178763,7 @@ index 00000000000..c9c0bc43ed3
 +    };
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java b/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java
-index 0d7e69d0a6b..b8722e7f11a 100644
+index 0d7e69d0a6b..1b4ee3f3b8f 100644
 --- a/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java
 +++ b/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java
 @@ -533,8 +533,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
@@ -178893,7 +178975,7 @@ index 0d7e69d0a6b..b8722e7f11a 100644
          // Cancel any pending emergency exit timer
          mHandler.removeCallbacks(mNanoBackEmergencyRunnable);
          mNanoBackEmergencyPending = false;
-@@ -2608,6 +2615,536 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2608,6 +2615,539 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                          "init.svc.gammaos-nano-overlay", ""));
      }
  
@@ -178901,6 +178983,9 @@ index 0d7e69d0a6b..b8722e7f11a 100644
 +    // closes the game first where it can (ShutdownThread: drastic-nano saves, Quick Resume).
 +    private final Runnable mNanoPowerOff = () -> {
 +        Slog.i(TAG, "GammaOS Nano: power held 7 s -> shut down");
++        // Not a clean end for the display service's crash guard (init.rc, CLEAN_END_FILE): a
++        // hold is how a stuck console or a monitor with no picture is left.
++        SystemProperties.set("sys.gammaos.power_hold", "1");
 +        SystemProperties.set("sys.gammaos.shutdown_started", "1");   // nano-powerwatch: under way
 +        mPowerKeyHandled = true;
 +        sendCloseSystemWindows(SYSTEM_DIALOG_REASON_GLOBAL_ACTIONS);
@@ -179430,7 +179515,7 @@ index 0d7e69d0a6b..b8722e7f11a 100644
      // GammaOS Nano: schedule (on key-down) or cancel (on key-up) the 10s emergency-recovery
      // hold. Shared by BACK and BTN_MODE so either can trigger it - the retro gamepad emits
      // BTN_MODE (Generic.kl -> BUTTON_MODE), not a BACK keycode, so MODE is the reachable key
-@@ -2758,22 +3295,20 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2758,22 +3298,20 @@ public class PhoneWindowManager implements WindowManagerPolicy {
       * When entering RetroArch, clear any synthetic state unless BACK is physically down.
       * When leaving RetroArch or disabling override, force a BTN_SELECT up if we previously sent one.
       */
@@ -179464,7 +179549,7 @@ index 0d7e69d0a6b..b8722e7f11a 100644
      }
  
      // GammaOS Nano: nano (the home, its overlay, or a drastic-nano DS session presenting as the
-@@ -2782,7 +3317,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2782,7 +3320,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          if (!SystemProperties.getBoolean("sys.gammaos.minimal_boot", false)) return false;
          final boolean overlayUp = "1".equals(SystemProperties.get("sys.gammaos.nano.show_overlay", "0"));
          final boolean appUp = "1".equals(SystemProperties.get("sys.gammaos.nano.app_launched", "0"));
@@ -179474,7 +179559,7 @@ index 0d7e69d0a6b..b8722e7f11a 100644
      }
  
      private void gammaClearStaleCombosIfNanoForeground() {
-@@ -2818,6 +3354,21 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2818,6 +3357,21 @@ public class PhoneWindowManager implements WindowManagerPolicy {
       * (Uses getRunningTasks, which is allowed for system components.)
       */
      private String getForegroundAppPackageName() {
@@ -179496,7 +179581,7 @@ index 0d7e69d0a6b..b8722e7f11a 100644
          ActivityManager am = (ActivityManager) mContext.getSystemService(Context.ACTIVITY_SERVICE);
          java.util.List<ActivityManager.RunningTaskInfo> tasks = am.getRunningTasks(1);
          if (tasks != null && !tasks.isEmpty() && tasks.get(0).topActivity != null) {
-@@ -4646,21 +5197,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -4646,21 +5200,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                      mBackLongPressActivated = true;
                  }
              } else {
@@ -179519,7 +179604,7 @@ index 0d7e69d0a6b..b8722e7f11a 100644
              }
          }
  
-@@ -5720,6 +6257,91 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -5720,6 +6260,91 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          mTopFocusedDisplayId = displayId;
      }
  
@@ -179611,7 +179696,7 @@ index 0d7e69d0a6b..b8722e7f11a 100644
      @Override
      public void registerDisplayFoldListener(IDisplayFoldListener listener) {
          if (mDisplayFoldController != null) {
-@@ -6413,15 +7035,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6413,15 +7038,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      // Release any held-modifier combo state that may have been left stuck by a lost key-up.
      // Called on rotate-key events (see interceptGammaRotateKey) and safe to call any time.
      private void gammaResetStuckModifiers() {
@@ -179627,7 +179712,7 @@ index 0d7e69d0a6b..b8722e7f11a 100644
          // Release any BTN_SELECT that the RetroArch back-override synthesized, at the evdev level,
          // so the app does not see SELECT stuck down either (mirrors the BACK-up release path).
          if (mRetroarchSelectDown) {
-@@ -6753,9 +7366,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6753,9 +7369,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              return 0; // consumed
          }
  
@@ -179639,7 +179724,7 @@ index 0d7e69d0a6b..b8722e7f11a 100644
          gammaClearStaleCombosIfNanoForeground();
  
          // GammaOS Nano: the overlay / SurfaceFlinger home reads input directly and may
-@@ -6774,36 +7386,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6774,36 +7389,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              mPowerManager.userActivity(SystemClock.uptimeMillis(), false);
          }
  
@@ -179676,7 +179761,7 @@ index 0d7e69d0a6b..b8722e7f11a 100644
          // GammaOS Nano: swallow the power key only while the DRM cold-boot home
          // actually owns it, i.e. when nano grabs input exclusively
          // (persist.gammaos.nano.grab_input). There the home nano grabs the power
-@@ -6825,6 +7407,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6825,6 +7410,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                          "sys.gammaos.nano.app_launched", "0"))
                  && !"1".equals(android.os.SystemProperties.get(
                          "sys.gammaos.nano.show_overlay", "0"))) {
@@ -179684,7 +179769,7 @@ index 0d7e69d0a6b..b8722e7f11a 100644
              return 0; // consume: don't queue, don't wake, don't sleep
          }
          // Keep an accurate "physical BACK" signal for combo logic
-@@ -6868,10 +7451,301 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6868,10 +7454,301 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // process (nanoHomeDead). MODE is included because the retro gamepad emits BTN_MODE
          // (Generic.kl -> BUTTON_MODE), not a BACK keycode, so MODE is the reachable key there
          // while BACK still works for keyboards / devices that map it.
@@ -179988,7 +180073,7 @@ index 0d7e69d0a6b..b8722e7f11a 100644
          boolean isWakeKey = (policyFlags & WindowManagerPolicy.FLAG_WAKE) != 0
                  || event.isWakeKey();
  
-@@ -7056,14 +7930,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7056,14 +7933,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                  break;
              }
  
@@ -180003,7 +180088,7 @@ index 0d7e69d0a6b..b8722e7f11a 100644
              case KeyEvent.KEYCODE_VOLUME_DOWN:
              case KeyEvent.KEYCODE_VOLUME_UP:
              case KeyEvent.KEYCODE_VOLUME_MUTE: {
-@@ -7085,18 +7951,16 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7085,18 +7954,16 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                      final boolean drmOwnsPanel = android.os.SystemProperties
                              .getBoolean("sys.gammaos.nano.drm_active", false);
                      if (down && keyCode != KeyEvent.KEYCODE_VOLUME_MUTE) {
@@ -180029,7 +180114,7 @@ index 0d7e69d0a6b..b8722e7f11a 100644
                              int direction = (keyCode == KeyEvent.KEYCODE_VOLUME_UP) ? 1 : -1;
                              adjustScreenBrightness(direction);
                              if (!drmOwnsPanel) {
-@@ -7301,6 +8165,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7301,6 +8168,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              }
  
              case KeyEvent.KEYCODE_POWER: {
@@ -180037,7 +180122,7 @@ index 0d7e69d0a6b..b8722e7f11a 100644
                  // GammaOS Nano: in the DRM-home XMB the home nano owns the power
                  // button over evdev (short press = sleep, hold = shutdown), but only
                  // when it grabs input exclusively (persist.gammaos.nano.grab_input),
-@@ -8797,6 +9662,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8797,6 +9665,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // In normal flow, systemReady is called before other system services are ready.
          // So it is better not to bind keyguard here.
          mKeyguardDelegate.onSystemReady();
@@ -195493,7 +195578,7 @@ index 551a114f628..f5275c87442 100644
  }  // namespace android
  
 diff --git a/system/core/rootdir/init.rc b/system/core/rootdir/init.rc
-index 445a058d839..87ae5ff8a00 100644
+index 445a058d839..1920fdd6a41 100644
 --- a/system/core/rootdir/init.rc
 +++ b/system/core/rootdir/init.rc
 @@ -536,6 +536,59 @@ on early-fs
@@ -195556,17 +195641,21 @@ index 445a058d839..87ae5ff8a00 100644
  on post-fs
      # vdc checkpoint bookkeeping should not block the rest of the boot sequence.
      exec_background - system system -- /system/bin/vdc checkpoint markBootAttempt
-@@ -1416,6 +1469,14 @@ on property:service.bootanim.nano_action=safemode
+@@ -1416,6 +1469,18 @@ on property:service.bootanim.nano_action=safemode
      write /data/misc/bootanim/nano_skip 1
      setprop sys.powerctl reboot
  
-+# A boot that ends cleanly: a reboot or power off through sys.powerctl, where Android's shutdown,
-+# Nano's nano_action and adb all end. The display service reads (and deletes) this file when
-+# system_server next starts, so a monitor mode it was still applying is not taken for one that
-+# crashed the system (GammaosScreenArrangement.CLEAN_END_FILE). A panic, a watchdog reset or a held
-+# power button never writes it.
++# How a boot ended, for the display service: every reboot or power off through sys.powerctl
++# (Android's shutdown, Nano's nano_action, adb, nano-powerwatch) runs this trigger. The display
++# service reads (and deletes) the file when system_server next starts
++# (GammaosScreenArrangement.CLEAN_END_FILE). "power_hold=0" is a clean end, so a monitor mode it was
++# still applying is not taken for one that crashed the system. The power button held to shut down
++# (PhoneWindowManager's and Nano's 7 s holds, nano-powerwatch's 12 s one: what a user does when the
++# console is stuck or shows no picture) sets sys.gammaos.power_hold=1 first, so it writes
++# "power_hold=1" and counts as a crash. A panic, a watchdog reset or the power chip's own cut-off
++# never writes the file.
 +on shutdown
-+    write /data/system/gammaos_clean_shutdown 1
++    write /data/system/gammaos_clean_shutdown power_hold=${sys.gammaos.power_hold:-0}
 +
  # Keep the DE-storage cache in sync if persist.bootanim.skip_nano is
  # changed through any other path (Android settings, OTA, factory reset
@@ -195650,16 +195739,18 @@ index 53cbaaa50f2..8734737b4ed 100644
  # GammaOS Nano: read RetroArch playlist from /data/media/0/
  # Traverse /data/media/ directory (media_userdir_file)
 diff --git a/system/sepolicy/private/file.te b/system/sepolicy/private/file.te
-index c4341af9e6d..f3608ea952f 100644
+index c4341af9e6d..13cb00fd99f 100644
 --- a/system/sepolicy/private/file.te
 +++ b/system/sepolicy/private/file.te
-@@ -157,3 +157,7 @@ type system_aconfig_storage_file, system_file_type, file_type;
+@@ -157,3 +157,9 @@ type system_aconfig_storage_file, system_file_type, file_type;
  
  # Type for /vendor/etc/aconfig
  type vendor_aconfig_storage_file, vendor_file_type, file_type;
 +
 +# Thimsy: a Nano pop-up's request (/data/system/nano_prompt): system_server writes it, Nano
-+# (bootanim) reads it. Not system_data_file, which uid 1000 apps can reach too.
++# (bootanim) reads it. Not system_data_file, which uid 1000 apps can reach too. The RG Cube boots
++# SELinux permissive, so there only the directory's and file's modes (0700 and 0600, system's)
++# keep its nonce from apps (ThimsyPromptService).
 +type gammaos_prompt_data_file, file_type, data_file_type, core_data_file_type;
 diff --git a/system/sepolicy/private/file_contexts b/system/sepolicy/private/file_contexts
 index cbcd8f6d249..a56d2dac2df 100644
@@ -195694,10 +195785,10 @@ index 620f639c0c4..9bce10cdd9c 100644
  # Why a share that is switched on is not mounted (sys.gammaos.share.<n>.error), so the editors can
  # say what is wrong rather than showing "Connecting..." while init retries. Its own type so that
 diff --git a/system/sepolicy/private/property.te b/system/sepolicy/private/property.te
-index ce86f930056..5f44e3f45b0 100644
+index ce86f930056..9068d77148a 100644
 --- a/system/sepolicy/private/property.te
 +++ b/system/sepolicy/private/property.te
-@@ -769,3 +769,13 @@ type gammaos_gpaction_prop, property_type;
+@@ -769,3 +769,16 @@ type gammaos_gpaction_prop, property_type;
  type ctl_gammaosota_prop, property_type;
  # gammaos-sharefs connection state (sys.gammaos.share.<n>.error): written only by the daemon.
  type gammaos_share_state_prop, property_type;
@@ -195706,7 +195797,10 @@ index ce86f930056..5f44e3f45b0 100644
 +type gammaos_private_prop, property_type;
 +# Nano mode's pop-ups (ThimsyPromptService): the request (sys.gammaos.prompt.req) is set by
 +# system_server only, the reply and Nano's ready line (sys.gammaos.prompt.reply, .ready) by Nano
-+# (bootanim) only, so no app can answer a pop-up. init and vendor_init may set any property.
++# (bootanim) only. init and vendor_init may set any property. Only where SELinux is enforcing: the
++# RG Cube boots permissive (and the build drops neverallows), so there any process can set them
++# and end a pop-up as a deny. An allow needs the request's nonce, which only the request file
++# holds (gammaos_prompt_data_file), so no app can allow one.
 +type gammaos_prompt_req_prop, property_type;
 +type gammaos_prompt_reply_prop, property_type;
 +neverallow { domain -init -vendor_init -system_server } gammaos_prompt_req_prop:property_service set;

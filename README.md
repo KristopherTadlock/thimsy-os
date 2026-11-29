@@ -1047,8 +1047,9 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
   1080p100, each offered only to a monitor whose EDID lists it
   (`REFRESH` and `REFRESH_SHA256` in `scripts/sprd_drm.py`). It has not run on
   an RG Cube yet: it is for the device test in refresh_matching_plan.md
-  (phase 2). `REFRESH_MODES=0` keeps the release's module. Unset, the
-  default, follows `REFRESH` (off). Nothing switches to these modes by itself yet; `cmd display
+  (phase 2). Such a build is named `..._v1.0a_REFRESH.pac`, and Nano's Quick
+  Menu > Device shows "REFRESH" after the release. `REFRESH_MODES=0` keeps the
+  release's module. Unset, the default, follows `REFRESH` (off). Nothing switches to these modes by itself yet; `cmd display
   gammaos-monitor-mode try 1920 1080 50` tries one.
 - `sudo` asks for its password once, at the start, and the build keeps it
   valid until it ends (it refreshes it every minute in the background). A

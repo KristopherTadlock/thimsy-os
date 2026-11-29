@@ -65,9 +65,12 @@ the Cube yet (see "Build 43" at the end). It changes the test 42 rule "Auto is 1
     `sysfs:file` neverallow for core domains; the build ignores neverallows (OWNER_DECISIONS_43.md, autores-7).
   - A guard (review): an Auto mode the native step picked gets the applying marker a stored mode gets. The markers left
     are settled when system_server starts (review round 1): after a clean end (init's `on shutdown` wrote
-    `/data/system/gammaos_clean_shutdown`: a reboot or power off from Android, Nano or adb) they only go; after any other
-    end (the Cube crashed or hung, or the framework restarted, within 20 s) that monitor's Auto skips the native step from
-    then on (`nonative` in `/data/system/gammaos_monitor_modes.txt`; `list` prints `nativeauto off`). autores-8.
+    `power_hold=0` in `/data/system/gammaos_clean_shutdown`: a reboot or power off from Android, Nano or adb) they only go;
+    after any other end (the Cube crashed or hung, the power button was held to shut it down, or the framework restarted,
+    within 20 s) that monitor's stored mode is dropped and its Auto skips the native step from then on (`nonative` in
+    `/data/system/gammaos_monitor_modes.txt`; `list` prints `nativeauto off`). Review round 2: the power-button holds
+    (PhoneWindowManager's and Nano's 7 s, nano-powerwatch's 12 s) set `sys.gammaos.power_hold=1` before their shutdown, so
+    init writes `power_hold=1`: the way out of a stuck console or a black monitor is not a clean end. autores-8.
   - A change of the native size alone (the EDID read worked only at a later hotplug change) now schedules a traversal, so
     the monitor goes to the new Auto mode at once.
   - Tests: `GammaosScreenArrangementCheck` (every example above, the fallbacks, Dual Screen, saved choice and trial, the crop,
@@ -103,5 +106,7 @@ the Cube yet (see "Build 43" at the end). It changes the test 42 rule "Auto is 1
   10. Boot docked with the H27S17 (only after the boot-with-monitor crash loop is known fixed): it comes up at 2560 x 1440
      and the marker clears. A normal restart (Nano's Restart, `adb reboot`) within 20 s keeps `nativeauto on`; logcat at
      the next start says "the last boot ended cleanly". If the Cube crashes within 20 s, the next start shows
-     `nativeauto off` and `held 1920x1080@60 auto`; choosing "2560 x 1440 (native)" by hand and Keep still works. Never
-     test this with `adb shell stop`/`start`: that has hung the Cube.
+     `nativeauto off` and `held 1920x1080@60 auto`; choosing "2560 x 1440 (native)" by hand and Keep still works. Holding
+     the power button to shut down within 20 s counts as a crash too (review round 2: init writes `power_hold=1`, logcat at
+     the next start says "the last boot ended with power_hold=1: not a clean end"). Never test this with
+     `adb shell stop`/`start`: that has hung the Cube.
