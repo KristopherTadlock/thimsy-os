@@ -1,9 +1,17 @@
 //! Cross-module unit tests on synthetic firmware.
+mod bmap;
 mod build;
+mod cardplan;
+mod cardwrite;
 mod catalog;
+mod drives;
 mod events;
+mod fatpack;
 mod fetch_http;
 mod flash;
+mod gpt;
+mod linux;
+mod linuxcat;
 mod lp;
 mod pac;
 mod package;

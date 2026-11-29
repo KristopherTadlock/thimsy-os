@@ -1,4 +1,5 @@
-// Embeds installer/catalog/**/*.yaml into the engine so the app works offline.
+// Embeds installer/catalog/**/*.yaml, and the Thimsy Linux cards file
+// (installer/catalog/linux/*.json), into the engine so the app works offline.
 use std::fmt::Write;
 use std::path::Path;
 
@@ -9,7 +10,7 @@ fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, String)>) {
         let p = e.path();
         if p.is_dir() {
             walk(&p, root, out);
-        } else if p.extension().is_some_and(|x| x == "yaml") {
+        } else if bundled(&p, root) {
             let rel = p
                 .strip_prefix(root)
                 .unwrap()
@@ -17,6 +18,19 @@ fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, String)>) {
                 .replace('\\', "/");
             out.push((rel, p.to_string_lossy().into_owned()));
         }
+    }
+}
+
+/// A catalog file: `*.yaml` anywhere, `*.json` in `linux/` (the same rule
+/// as `catalog::is_catalog_file`).
+fn bundled(p: &Path, root: &Path) -> bool {
+    match p.extension().and_then(|x| x.to_str()) {
+        Some("yaml") => true,
+        Some("json") => p
+            .parent()
+            .and_then(|d| d.strip_prefix(root).ok())
+            .is_some_and(|d| d == Path::new("linux")),
+        _ => false,
     }
 }
 

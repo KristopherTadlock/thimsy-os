@@ -1,0 +1,1189 @@
+//! The card assembler and the card write job (D13, linux-cfw-flow 5.4): a
+//! Thimsy Linux card made from its release parts, each streamed from the
+//! release straight onto the card (or from the kept copy) and checked, the
+//! info partition made with the device's firmware, a fresh partition table
+//! with the card's own random GUIDs written last (OA-9), then ejected.
+//!
+//! The order keeps a card that fails half-way blank to every computer and
+//! handheld, never half-bootable: the old partition tables are wiped first,
+//! the first MiB (protective MBR, primary GPT and the start of the boot
+//! loader) is held back in memory, and only its write, the very last one,
+//! makes the card a card.
+//!
+//! `card-assemble` runs the same assembler into a regular file, for the
+//! release build's complete images and its parity check against genimage.
+
+use crate::bmap::{self, Bmap};
+use crate::catalog::Artifact;
+use crate::drives::{self, DriveHost, Needs, RawDisk, Target};
+use crate::error::{code_of, Code, EngineError};
+use crate::events::Reporter;
+use crate::fatpack;
+use crate::fetch::{self, Cache};
+use crate::gpt::{self, Guid};
+use crate::linuxcat::{Cards, Device, Firmware, Layout, Pack, Part, INFO, MIB};
+use crate::util;
+use anyhow::{Context, Result};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// The first MiB is held back until the very end.
+pub const HOLD: u64 = MIB;
+/// Bytes written or read at a time.
+const BLOCK: usize = 4 << 20;
+/// Size of each capacity-probe block.
+const PROBE_BLOCK: usize = 64 << 10;
+/// Probe positions spread over the probed range (besides its last MiB).
+const PROBE_SPREAD: u64 = 8;
+/// Attempts per address for a part that fails to download.
+const ATTEMPTS: u32 = 3;
+/// Longest wait for a server's answer or the next piece of a part.
+const READ_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// What to do with a games drive found on the card (OA-7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LibraryChoice {
+    Keep,
+    Erase,
+    /// Neither was asked for: fine only when the card has none.
+    Unset,
+}
+
+#[derive(Debug, Clone)]
+pub struct WriteOptions {
+    pub device: String,
+    pub drive: String,
+    pub fingerprint: String,
+    pub library: LibraryChoice,
+    pub packs: Vec<String>,
+    pub keep_in: Option<PathBuf>,
+    pub verify: bool,
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct AssembleOptions {
+    pub device: String,
+    pub out: PathBuf,
+    /// The release's pinned GUIDs instead of random ones (the parity check).
+    pub pinned_guids: bool,
+    /// The device's firmware in the info partition (off: README only, as
+    /// genimage's image has it).
+    pub firmware: bool,
+}
+
+/// A firmware file's name in a download cache: the start of its sha256 and
+/// its own name, so files with one name and different contents differ.
+pub fn cache_name(f: &Firmware) -> String {
+    let base = f.path.rsplit('/').next().unwrap_or(&f.path);
+    format!("{}-{base}", &f.sha256[..16])
+}
+
+fn artifact(id: &str, file: &str, bytes: u64, sha256: &str, urls: &[String]) -> Artifact {
+    Artifact {
+        id: id.to_string(),
+        file: file.to_string(),
+        size: bytes,
+        sha256: sha256.to_string(),
+        urls: urls.to_vec(),
+        note: None,
+    }
+}
+
+fn changed(message: impl Into<String>) -> anyhow::Error {
+    EngineError::new(Code::DriveChanged, message)
+        .hint("The card was removed or changed. Choose it again.")
+        .into()
+}
+
+fn verify_failed(message: impl Into<String>) -> anyhow::Error {
+    EngineError::new(Code::VerifyFailed, message)
+        .hint("The card doesn't read back what was written. It may be failing: try again, or choose another card.")
+        .into()
+}
+
+/// A target's error as a card write error, unless it already has a code.
+fn write_failed(e: anyhow::Error) -> anyhow::Error {
+    if code_of(&e).0 != Code::Internal {
+        return e;
+    }
+    EngineError::new(Code::WriteFailed, format!("the card couldn't be written: {e:#}"))
+        .hint("The card couldn't be written. Try again, or choose another card.")
+        .into()
+}
+
+/// A target's read error while checking the card.
+fn read_failed(e: anyhow::Error) -> anyhow::Error {
+    if code_of(&e).0 != Code::Internal {
+        return e;
+    }
+    verify_failed(format!("the card couldn't be read back: {e:#}"))
+}
+
+/// A folder removed when dropped (the downloads of a run that keeps no
+/// copy).
+struct TempDir(PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Where a run's downloads go: `<keep_in>/cache/linux`, or a temporary
+/// folder removed at the end.
+struct Downloads {
+    cache: Cache,
+    kept: bool,
+    _temp: Option<TempDir>,
+}
+
+impl Downloads {
+    fn new(keep_in: Option<&Path>) -> Result<Downloads> {
+        match keep_in {
+            Some(dir) => Ok(Downloads {
+                cache: Cache::new(dir.join("cache").join("linux"), Vec::new())?,
+                kept: true,
+                _temp: None,
+            }),
+            None => {
+                let dir = std::env::temp_dir().join(format!(
+                    "thimsy-card-{}-{}",
+                    std::process::id(),
+                    util::now_secs()
+                ));
+                let cache = Cache::new(dir.clone(), Vec::new())?;
+                Ok(Downloads {
+                    cache,
+                    kept: false,
+                    _temp: Some(TempDir(dir)),
+                })
+            }
+        }
+    }
+}
+
+/// A card's firmware, by sha256, downloaded and checked.
+type FirmwareData = BTreeMap<String, Vec<u8>>;
+
+/// Downloads every firmware file of `files` (each from its addresses in
+/// order, checked by size and sha256), `thimsy-release` files out of the
+/// release's fixes tar.
+fn fetch_firmware(
+    cards: &Cards,
+    files: &[&Firmware],
+    dl: &Downloads,
+    rep: &Reporter,
+) -> Result<FirmwareData> {
+    let mut data = FirmwareData::new();
+    let mut fixes: Option<crate::bundle::Bundle> = None;
+    for f in files {
+        if f.link_to.is_some() || data.contains_key(&f.sha256) {
+            continue;
+        }
+        let bytes = if f.source.kind == "thimsy-release" {
+            if fixes.is_none() {
+                let t = cards
+                    .fixes
+                    .as_ref()
+                    .context("the cards file lists no fixes tar")?;
+                let a = artifact(&t.file, &t.file, t.bytes, &t.sha256, &t.urls);
+                let path = dl.cache.get(&a, rep)?;
+                let span = crate::archive::Span::whole(&path)?;
+                fixes = Some(crate::bundle::Bundle::index(&[span])?);
+            }
+            let index = fixes.as_ref().expect("set above");
+            let member = f.source.member.as_deref().unwrap_or(&f.sha256);
+            let m = index.get(member).ok_or_else(|| {
+                EngineError::new(
+                    Code::BadPackage,
+                    format!("the fixes tar has no {member} for {}", f.path),
+                )
+                .hint("This Thimsy Linux release can't be used. Report it, then try again with the next release.")
+                .into()
+            })?;
+            let mut buf = Vec::new();
+            crate::archive::MultiVolume::open_spans(&m.spans)?.read_to_end(&mut buf)?;
+            buf
+        } else {
+            let a = artifact(&f.path, &cache_name(f), f.bytes, &f.sha256, &f.urls);
+            let path = dl.cache.get(&a, rep)?;
+            std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?
+        };
+        if bytes.len() as u64 != f.bytes || util::sha256_hex(&bytes) != f.sha256 {
+            return Err(EngineError::new(
+                Code::HashMismatch,
+                format!("{} isn't the file the release lists", f.path),
+            )
+            .hint("The download was damaged. Try again: it will be downloaded again from the start.")
+            .into());
+        }
+        data.insert(f.sha256.clone(), bytes);
+    }
+    for f in files {
+        if !data.contains_key(&f.sha256) {
+            anyhow::bail!("{} links to a file this card doesn't have", f.path);
+        }
+    }
+    Ok(data)
+}
+
+/// The info partition's volume for a card.
+fn make_info(
+    cards: &Cards,
+    d: &Device,
+    layout: &Layout,
+    packs: &[&Pack],
+    files: &[&Firmware],
+    data: Option<&FirmwareData>,
+) -> Result<Vec<u8>> {
+    let spec = cards.info_spec(d, layout)?;
+    let readme = cards.readme(d, layout)?;
+    let json = cards.firmware_json(d, packs, files);
+    let mut fs = vec![fatpack::File {
+        path: "README.TXT".into(),
+        len: readme.len() as u64,
+        data: &readme,
+        attr: 0,
+    }];
+    if let Some(data) = data {
+        for f in files {
+            fs.push(fatpack::File {
+                path: format!("firmware/{}", f.path),
+                len: f.bytes,
+                data: &data[&f.sha256],
+                attr: 0,
+            });
+        }
+        fs.push(fatpack::File {
+            path: "firmware.json".into(),
+            len: json.len() as u64,
+            data: &json,
+            attr: fatpack::ATTR_HIDDEN | fatpack::ATTR_SYSTEM,
+        });
+    }
+    let dirs = [fatpack::Dir {
+        path: "firmware".into(),
+        attr: fatpack::ATTR_HIDDEN | fatpack::ATTR_SYSTEM,
+    }];
+    fatpack::make(&spec, &fs, &dirs)
+}
+
+/// A card being assembled: writes below [`HOLD`] are kept in memory until
+/// [`Card::finish_first_mib`]; everything else goes to the target.
+struct Card<'t> {
+    t: &'t mut dyn Target,
+    held: Vec<u8>,
+    ss: u64,
+}
+
+impl<'t> Card<'t> {
+    fn new(t: &'t mut dyn Target) -> Card<'t> {
+        let ss = t.sector_bytes();
+        Card {
+            t,
+            held: vec![0u8; HOLD as usize],
+            ss,
+        }
+    }
+
+    /// Writes `data` (a whole number of sectors) at `offset`.
+    fn write(&mut self, offset: u64, data: &[u8]) -> Result<()> {
+        let end = util::add(offset, data.len() as u64)?;
+        let mut from = 0usize;
+        if offset < HOLD {
+            let n = (HOLD.min(end) - offset) as usize;
+            self.held[offset as usize..offset as usize + n].copy_from_slice(&data[..n]);
+            from = n;
+        }
+        if from < data.len() {
+            let at = offset + from as u64;
+            self.t.write_at(at, &data[from..]).map_err(write_failed)?;
+        }
+        Ok(())
+    }
+
+    /// Reads `len` bytes (a whole number of sectors) at `offset`, the held
+    /// back ones from memory.
+    fn read(&mut self, offset: u64, len: usize) -> Result<Vec<u8>> {
+        let end = util::add(offset, len as u64)?;
+        let mut out = vec![0u8; len];
+        let mut from = 0usize;
+        if offset < HOLD {
+            let n = (HOLD.min(end) - offset) as usize;
+            out[..n].copy_from_slice(&self.held[offset as usize..offset as usize + n]);
+            from = n;
+        }
+        if from < len {
+            let at = offset + from as u64;
+            self.t.read_at(at, &mut out[from..]).map_err(read_failed)?;
+        }
+        Ok(out)
+    }
+
+    fn flush(&mut self) -> Result<()> {
+        self.t.flush().map_err(write_failed)
+    }
+
+    /// Writes `data` straight to the card, flushes, reads it back and
+    /// compares.
+    fn write_checked(&mut self, offset: u64, data: &[u8], what: &str) -> Result<()> {
+        self.t.write_at(offset, data).map_err(write_failed)?;
+        self.flush()?;
+        let mut back = vec![0u8; data.len()];
+        self.t.read_at(offset, &mut back).map_err(read_failed)?;
+        if back != data {
+            return Err(verify_failed(format!("{what} doesn't read back as written")));
+        }
+        Ok(())
+    }
+
+    /// The last write: the held-back first MiB, with the primary GPT in it.
+    fn finish_first_mib(&mut self, primary: &[u8]) -> Result<()> {
+        self.held[..primary.len()].copy_from_slice(primary);
+        let held = std::mem::take(&mut self.held);
+        let r = self.write_checked(0, &held, "the card's first MiB");
+        self.held = held;
+        r
+    }
+}
+
+fn round_up(n: u64, to: u64) -> u64 {
+    n.div_ceil(to) * to
+}
+
+/// Reads until `buf` is full or the input ends.
+fn read_full(r: &mut dyn Read, buf: &mut [u8]) -> std::io::Result<usize> {
+    let mut n = 0;
+    while n < buf.len() {
+        match r.read(&mut buf[n..]) {
+            Ok(0) => break,
+            Ok(k) => n += k,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(n)
+}
+
+/// The compressed stream of a part: counted, hashed, with progress.
+struct Counting<'a> {
+    inner: Box<dyn Read + 'a>,
+    hasher: Sha256,
+    done: u64,
+    total: u64,
+    rep: Reporter,
+    title: String,
+}
+
+impl Read for Counting<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.hasher.update(&buf[..n]);
+        self.done += n as u64;
+        self.rep.progress_for(
+            "Downloading and writing: {partition}",
+            &self.title,
+            self.done,
+            self.total,
+        );
+        Ok(n)
+    }
+}
+
+fn mismatch(message: String) -> anyhow::Error {
+    EngineError::new(Code::HashMismatch, message)
+        .hint("The download was damaged. Try again: it will be downloaded again from the start.")
+        .into()
+}
+
+/// Writes one part from its compressed stream: decompresses it and writes
+/// the ranges its bmap maps at `offset`, checking every range's sha256, the
+/// whole image's and the compressed file's.
+fn write_part(
+    card: &mut Card,
+    offset: u64,
+    part: &Part,
+    map: &Bmap,
+    stream: Box<dyn Read + '_>,
+    rep: &Reporter,
+) -> Result<()> {
+    let mut counted = Counting {
+        inner: stream,
+        hasher: Sha256::new(),
+        done: 0,
+        total: part.bytes,
+        rep: rep.clone(),
+        title: crate::cardplan::part_title(&part.name),
+    };
+    let mut whole = Sha256::new();
+    let mut ranges: Vec<Sha256> = map.ranges.iter().map(|_| Sha256::new()).collect();
+    let mut pos = 0u64;
+    {
+        let mut dec = zstd::stream::read::Decoder::new(&mut counted)
+            .context("starting to decompress a part")?;
+        let mut buf = vec![0u8; BLOCK];
+        let mut first = 0usize;
+        loop {
+            let n = read_full(&mut dec, &mut buf)
+                .with_context(|| format!("downloading {}", part.file))?;
+            if n == 0 {
+                break;
+            }
+            let end = pos + n as u64;
+            if end > part.image_bytes {
+                return Err(mismatch(format!("{} is larger than the release lists", part.file)));
+            }
+            let chunk = &buf[..n];
+            whole.update(chunk);
+            while first < map.ranges.len() && map.ranges[first].end <= pos {
+                first += 1;
+            }
+            let mut i = first;
+            while i < map.ranges.len() && map.ranges[i].start < end {
+                let r = &map.ranges[i];
+                let (a, b) = (r.start.max(pos), r.end.min(end));
+                if a < b {
+                    let piece = &chunk[(a - pos) as usize..(b - pos) as usize];
+                    ranges[i].update(piece);
+                    let padded = round_up(piece.len() as u64, card.ss) as usize;
+                    if padded == piece.len() {
+                        card.write(offset + a, piece)?;
+                    } else {
+                        let mut p = piece.to_vec();
+                        p.resize(padded, 0);
+                        card.write(offset + a, &p)?;
+                    }
+                }
+                i += 1;
+            }
+            pos = end;
+        }
+    }
+    // The rest of the compressed file, so its hash covers all of it.
+    std::io::copy(&mut counted, &mut std::io::sink())
+        .with_context(|| format!("downloading {}", part.file))?;
+    let got = hex::encode(counted.hasher.finalize());
+    if counted.done != part.bytes || got != part.sha256 {
+        return Err(mismatch(format!(
+            "{} has {} bytes and sha256 {got}; the release lists {} bytes and {}",
+            part.file, counted.done, part.bytes, part.sha256
+        )));
+    }
+    let image = hex::encode(whole.finalize());
+    if pos != part.image_bytes || image != part.image_sha256 {
+        return Err(mismatch(format!(
+            "{} decompresses to {pos} bytes with sha256 {image}, not what the release lists",
+            part.file
+        )));
+    }
+    for (r, h) in map.ranges.iter().zip(ranges) {
+        if hex::encode(h.finalize()) != r.sha256 {
+            return Err(mismatch(format!(
+                "{}: the block range at {} doesn't match its bmap",
+                part.file, r.start
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Downloads `part` and writes it: from the kept copy when there is one,
+/// else streamed from each of its addresses in turn.
+fn fetch_and_write(
+    card: &mut Card,
+    offset: u64,
+    part: &Part,
+    map: &Bmap,
+    dl: &Downloads,
+    rep: &Reporter,
+) -> Result<()> {
+    if dl.kept {
+        let a = artifact(&part.name, &part.file, part.bytes, &part.sha256, &part.urls);
+        let path = dl.cache.get(&a, rep)?;
+        let f = std::fs::File::open(&path).with_context(|| format!("opening {}", path.display()))?;
+        return write_part(card, offset, part, map, Box::new(f), rep);
+    }
+    let mut last: Option<anyhow::Error> = None;
+    for url in &part.urls {
+        for attempt in 1..=ATTEMPTS {
+            let tried = fetch::open_stream(url, READ_TIMEOUT)
+                .and_then(|s| write_part(card, offset, part, map, s, rep));
+            let e = match tried {
+                Ok(()) => return Ok(()),
+                Err(e) => e,
+            };
+            let code = code_of(&e).0;
+            // The card itself failed: no download fixes that.
+            if !matches!(code, Code::Internal | Code::HashMismatch) {
+                return Err(e);
+            }
+            rep.warn(format!("{url}: {e:#} (attempt {attempt} of {ATTEMPTS})"));
+            let next_url = code == Code::HashMismatch || fetch::not_published(&e);
+            last = Some(e);
+            if next_url {
+                break;
+            }
+        }
+    }
+    match last {
+        Some(e) if code_of(&e).0 == Code::HashMismatch => Err(e),
+        Some(e) => Err(EngineError::new(
+            Code::DownloadFailed,
+            format!("couldn't download {}: {e:#}", part.file),
+        )
+        .hint("Check the internet connection, then try again.")
+        .into()),
+        None => Err(EngineError::new(
+            Code::DownloadFailed,
+            format!("{} has no download address", part.file),
+        )
+        .hint("This Thimsy Linux release can't be used. Report it, then try again with the next release.")
+        .into()),
+    }
+}
+
+/// Reads back every range `map` maps at `offset` and checks its sha256.
+fn verify_part(
+    card: &mut Card,
+    offset: u64,
+    part: &Part,
+    map: &Bmap,
+    rep: &Reporter,
+) -> Result<()> {
+    let title = crate::cardplan::part_title(&part.name);
+    let total = map.mapped_bytes();
+    let mut done = 0u64;
+    for r in &map.ranges {
+        let mut h = Sha256::new();
+        let mut at = r.start;
+        while at < r.end {
+            let len = (r.end - at).min(BLOCK as u64);
+            let buf = card.read(offset + at, round_up(len, card.ss) as usize)?;
+            h.update(&buf[..len as usize]);
+            at += len;
+            done += len;
+            rep.progress_for("Checking {file}", &title, done, total);
+        }
+        if hex::encode(h.finalize()) != r.sha256 {
+            return Err(verify_failed(format!(
+                "{}: the block range at {} reads back wrong",
+                part.file, r.start
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Downloads and parses a part's bmap.
+fn bmap_of(part: &Part, dl: &Downloads, rep: &Reporter) -> Result<Bmap> {
+    let b = &part.bmap;
+    let a = artifact(&b.file, &b.file, b.bytes, &b.sha256, &b.urls);
+    let path = dl.cache.get(&a, rep)?;
+    let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", b.file))?;
+    let map = bmap::parse(&text).map_err(|e| {
+        EngineError::new(Code::BadPackage, format!("{}: {e:#}", b.file))
+            .hint("This Thimsy Linux release can't be used. Report it, then try again with the next release.")
+            .into()
+    })?;
+    if map.image_bytes != part.image_bytes {
+        return Err(EngineError::new(
+            Code::BadPackage,
+            format!("{}'s bmap is for an image of another size", part.file),
+        )
+        .hint("This Thimsy Linux release can't be used. Report it, then try again with the next release.")
+        .into());
+    }
+    Ok(map)
+}
+
+/// Everything about a device's card that doesn't need the card.
+struct Prepared<'a> {
+    d: &'a Device,
+    layout: &'a Layout,
+    slots: Vec<(&'a str, u64, u64, &'a Part)>,
+    packs: Vec<&'a Pack>,
+    files: Vec<&'a Firmware>,
+    info: Vec<u8>,
+    info_offset: u64,
+}
+
+fn not_installable(d: &Device) -> anyhow::Error {
+    EngineError::new(
+        Code::BadInput,
+        format!(
+            "{} can't be installed yet: {}",
+            d.name,
+            d.reason_text().unwrap_or_default()
+        ),
+    )
+    .into()
+}
+
+/// Checks the device (stage `check`) and fetches its firmware (stage
+/// `fetch_firmware`), making the info partition's volume.
+fn prepare<'a>(
+    cards: &'a Cards,
+    device: &str,
+    packs: &[String],
+    firmware: bool,
+    dl: &Downloads,
+    rep: &Reporter,
+) -> Result<Prepared<'a>> {
+    let d = cards.device(device)?;
+    if !d.installable() {
+        return Err(not_installable(d));
+    }
+    let layout = cards.layout_of(d).context("the device has no layout")?;
+    let slots = cards.parts_of(d)?;
+    let packs = cards.packs_of(d, packs)?;
+    let files = cards.card_files(d, &packs);
+    let (_, info) = layout.info_entry().context("the layout has no info entry")?;
+    rep.stage("fetch_firmware", "Downloading the firmware");
+    let data = if firmware {
+        Some(fetch_firmware(cards, &files, dl, rep)?)
+    } else {
+        None
+    };
+    let volume = make_info(cards, d, layout, &packs, &files, data.as_ref())?;
+    Ok(Prepared {
+        d,
+        layout,
+        slots,
+        packs,
+        files,
+        info: volume,
+        info_offset: info.offset,
+    })
+}
+
+/// The write plan, as text lines: every region in order.
+fn plan_lines(p: &Prepared, keep: bool) -> Vec<String> {
+    let mut v = Vec::new();
+    v.push(format!(
+        "{:>12} {:>12}  protective MBR and primary GPT (written last)",
+        0,
+        gpt::primary_end(512)
+    ));
+    for (slot, offset, bytes, part) in &p.slots {
+        v.push(format!(
+            "{offset:>12} {bytes:>12}  {slot}: {} ({} bytes)",
+            part.file, part.image_bytes
+        ));
+    }
+    v.push(format!(
+        "{:>12} {:>12}  {INFO}: {} firmware files ({} bytes)",
+        p.info_offset,
+        p.info.len(),
+        p.files.len(),
+        p.files.iter().map(|f| f.bytes).sum::<u64>()
+    ));
+    v.push(format!(
+        "{:>12} {:>12}  backup GPT",
+        p.layout.image_bytes - 33 * 512,
+        33 * 512
+    ));
+    v.push(format!(
+        "{:>12} {:>12}  games drive ({})",
+        p.layout.games_start,
+        "-",
+        if keep { "kept" } else { "made at first start" }
+    ));
+    v
+}
+
+/// Builds the card's partition table (random GUIDs unless `pinned`) and
+/// checks the one-volume rule.
+fn table_for(d: &Device, layout: &Layout, pinned: bool, ss: u64) -> Result<gpt::Table> {
+    let card = d.card.as_ref().context("the device has no card")?;
+    let pins = &card.pinned_guids;
+    let bad = |e: anyhow::Error| {
+        EngineError::new(Code::BadPackage, format!("{}'s partition table: {e:#}", d.id))
+            .hint("This Thimsy Linux release can't be used. Report it, then try again with the next release.")
+            .into()
+    };
+    let (disk, guids) = if pinned {
+        let disk = Guid::parse(&pins.disk).map_err(bad)?;
+        let mut v = Vec::new();
+        for e in &layout.entries {
+            let g = pins
+                .entries
+                .get(&e.name)
+                .with_context(|| format!("no pinned GUID for {}", e.name))
+                .and_then(|g| Guid::parse(g))
+                .map_err(bad)?;
+            v.push(g);
+        }
+        (disk, v)
+    } else {
+        let mut avoid = Vec::new();
+        for g in std::iter::once(&pins.disk).chain(pins.entries.values()) {
+            avoid.push(Guid::parse(g).map_err(bad)?);
+        }
+        gpt::random_guids(layout.entries.len(), &avoid)?
+    };
+    let mut entries = Vec::new();
+    for (e, g) in layout.entries.iter().zip(guids) {
+        entries.push(gpt::Entry {
+            name: e.name.clone(),
+            type_guid: Guid::parse(&e.type_guid).map_err(bad)?,
+            guid: g,
+            first_lba: e.offset / ss,
+            last_lba: (e.offset + e.bytes) / ss - 1,
+        });
+    }
+    let table = gpt::Table {
+        disk_guid: disk,
+        entries,
+    };
+    gpt::check_vold(&table, INFO).map_err(bad)?;
+    Ok(table)
+}
+
+/// Writes every part, verifies them, writes the info volume and the
+/// partition table, the first MiB last. Returns the disk GUID.
+fn assemble_onto(
+    card: &mut Card,
+    p: &Prepared,
+    dl: &Downloads,
+    pinned: bool,
+    verify: bool,
+    rep: &Reporter,
+) -> Result<Guid> {
+    let ss = card.ss;
+    for &(slot, offset, _, _) in &p.slots {
+        if offset < gpt::primary_end(ss) || offset % ss != 0 {
+            return Err(EngineError::new(
+                Code::UnsupportedHost,
+                format!("{slot} at {offset} doesn't fit a card with {ss}-byte sectors"),
+            )
+            .hint("This card can't be used for this device. Choose another card.")
+            .into());
+        }
+    }
+    rep.stage("write", "Writing the card");
+    let mut maps = Vec::new();
+    for &(_, offset, _, part) in &p.slots {
+        let map = bmap_of(part, dl, rep)?;
+        fetch_and_write(card, offset, part, &map, dl, rep)?;
+        maps.push(map);
+    }
+    card.flush()?;
+    if verify {
+        rep.stage("verify", "Checking the card");
+        for (&(_, offset, _, part), map) in p.slots.iter().zip(&maps) {
+            verify_part(card, offset, part, map, rep)?;
+        }
+    }
+    rep.stage("firmware", "Adding the firmware");
+    card.write_checked(p.info_offset, &p.info, "the info partition")?;
+    rep.stage("finish", "Finishing the card");
+    let table = table_for(p.d, p.layout, pinned, ss)?;
+    let first_entry = p.layout.entries.first().map_or(0, |e| e.offset);
+    let raw_end = p
+        .layout
+        .regions
+        .iter()
+        .map(|r| r.offset + r.bytes)
+        .filter(|&end| end <= first_entry)
+        .max()
+        .unwrap_or(0);
+    let spec = gpt::Spec {
+        disk_bytes: p.layout.image_bytes,
+        sector: ss,
+        raw_end,
+    };
+    let built = gpt::build(&table, &spec).map_err(|e| {
+        EngineError::new(Code::BadPackage, format!("{}'s partition table: {e:#}", p.d.id))
+            .hint("This Thimsy Linux release can't be used. Report it, then try again with the next release.")
+            .into()
+    })?;
+    card.write_checked(built.backup_offset, &built.backup, "the backup partition table")?;
+    card.finish_first_mib(&built.primary)?;
+    Ok(table.disk_guid)
+}
+
+/// Writes zeros over `[offset, offset + len)` straight to the target.
+fn zero(t: &mut dyn Target, offset: u64, len: u64) -> Result<()> {
+    let zeros = vec![0u8; BLOCK];
+    let mut at = offset;
+    let end = util::add(offset, len)?;
+    while at < end {
+        let n = (end - at).min(BLOCK as u64) as usize;
+        t.write_at(at, &zeros[..n]).map_err(write_failed)?;
+        at += n as u64;
+    }
+    Ok(())
+}
+
+/// The capacity probe (plan 8.5 step 2): random blocks at the last MiB of
+/// `[lo, hi)` and spread over it, flushed, read back and compared, then
+/// zeroed. A card that holds less than it says loses or wraps some.
+pub fn probe(t: &mut dyn Target, lo: u64, hi: u64) -> Result<()> {
+    let mut at: Vec<u64> = Vec::new();
+    let block = PROBE_BLOCK as u64;
+    if hi >= lo + MIB {
+        at.push((hi - MIB) / MIB * MIB);
+    }
+    for i in 1..PROBE_SPREAD {
+        let o = (lo + (hi - lo) / PROBE_SPREAD * i) / MIB * MIB;
+        if o >= lo && o + block <= hi && !at.contains(&o) {
+            at.push(o);
+        }
+    }
+    at.sort();
+    let mut blocks = Vec::new();
+    for &o in &at {
+        let mut b = vec![0u8; PROBE_BLOCK];
+        gpt::fill_random(&mut b)?;
+        t.write_at(o, &b).map_err(write_failed)?;
+        blocks.push(b);
+    }
+    t.flush().map_err(write_failed)?;
+    let fake = || {
+        EngineError::new(
+            Code::DriveFakeCapacity,
+            "the card doesn't keep what is written near its end: it holds less than it reports",
+        )
+        .hint("This card is smaller than it says, so it is likely counterfeit. Choose another card.")
+        .into()
+    };
+    for (&o, b) in at.iter().zip(&blocks) {
+        let mut back = vec![0u8; PROBE_BLOCK];
+        t.read_at(o, &mut back).map_err(|_| fake())?;
+        if &back != b {
+            return Err(fake());
+        }
+    }
+    for &o in &at {
+        zero(t, o, block)?;
+    }
+    t.flush().map_err(write_failed)
+}
+
+/// Whether a complete exFAT starts at `at`: its boot sector, and the
+/// allocation bitmap and up-case table in the first cluster of its root
+/// folder (what D60firstboot checks before it adopts a games drive).
+pub fn exfat_complete(t: &mut dyn Target, at: u64) -> Result<bool> {
+    let ss = t.sector_bytes();
+    let mut bs = vec![0u8; ss as usize];
+    t.read_at(at, &mut bs).map_err(read_failed)?;
+    if &bs[3..11] != b"EXFAT   " || bs[510] != 0x55 || bs[511] != 0xAA {
+        return Ok(false);
+    }
+    let (bps, spc) = (bs[108] as u32, bs[109] as u32);
+    if !(9..=12).contains(&bps) || bps + spc > 25 {
+        return Ok(false);
+    }
+    let heap = util::u32_at(&bs, 88) as u64;
+    let root = util::u32_at(&bs, 96) as u64;
+    if root < 2 {
+        return Ok(false);
+    }
+    let cluster = 1u64 << (bps + spc);
+    let Some(off) = (heap << bps)
+        .checked_add((root - 2).saturating_mul(cluster))
+        .and_then(|o| o.checked_add(at))
+    else {
+        return Ok(false);
+    };
+    let len = round_up(cluster.min(64 << 10), ss);
+    if off % ss != 0 || off.saturating_add(len) > t.size() {
+        return Ok(false);
+    }
+    let mut dir = vec![0u8; len as usize];
+    t.read_at(off, &mut dir).map_err(read_failed)?;
+    let (mut bitmap, mut upcase) = (false, false);
+    for e in dir.chunks_exact(32) {
+        match e[0] {
+            0x00 => break,
+            0x81 => bitmap = true,
+            0x82 => upcase = true,
+            _ => {}
+        }
+    }
+    Ok(bitmap && upcase)
+}
+
+/// Held while a card is written without a workspace: a lock named by the
+/// drive's path, so two runs can't write one card.
+pub(crate) struct DriveLock {
+    _file: std::fs::File,
+}
+
+pub(crate) fn lock_drive(path: &str) -> Result<DriveLock> {
+    let dir = std::env::temp_dir().join("thimsy-installer-locks");
+    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    let name = format!("card-{}.lock", &util::sha256_hex(path.as_bytes())[..16]);
+    let lock = dir.join(name);
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&lock)
+        .with_context(|| format!("opening {}", lock.display()))?;
+    match fs4::FileExt::try_lock(&file) {
+        Ok(()) => Ok(DriveLock { _file: file }),
+        Err(fs4::TryLockError::WouldBlock) => Err(EngineError::new(
+            Code::Busy,
+            format!("another Thimsy Installer task is writing {path}"),
+        )
+        .hint("Another Thimsy Installer task is writing this card. Wait for it to finish.")
+        .into()),
+        Err(fs4::TryLockError::Error(e)) => {
+            Err(e).with_context(|| format!("locking {}", lock.display()))
+        }
+    }
+}
+
+/// The drive the user confirmed, from a fresh listing, checked against the
+/// confirmation and the card's needs (stage `check`).
+fn confirmed_drive(
+    host: &dyn DriveHost,
+    opts: &WriteOptions,
+    needs: Needs,
+) -> Result<(RawDisk, drives::Drive)> {
+    let disks = host.disks()?;
+    let Some(raw) = disks.into_iter().find(|r| r.path == opts.drive) else {
+        return Err(changed(format!("{} isn't connected", opts.drive)));
+    };
+    let Some(drive) = drives::classify(&raw, true, Some(needs)) else {
+        return Err(changed(format!(
+            "{} isn't a drive Thimsy Installer writes cards to",
+            opts.drive
+        )));
+    };
+    if drive.fingerprint != opts.fingerprint {
+        return Err(changed(format!(
+            "{} isn't the card that was chosen (it was changed or swapped)",
+            opts.drive
+        )));
+    }
+    match drive.refused {
+        Some("read_only") => {
+            return Err(EngineError::new(
+                Code::DriveProtected,
+                format!("{} is write-protected", opts.drive),
+            )
+            .hint("The card is write-protected. Slide the card's lock switch up, then try again.")
+            .into())
+        }
+        Some(_) => {
+            return Err(EngineError::new(
+                Code::DriveTooSmall,
+                format!(
+                    "{} holds {} bytes; this device's card needs {}",
+                    opts.drive, raw.bytes, needs.min_bytes
+                ),
+            )
+            .hint("This card is too small for this device. Choose a larger card.")
+            .into())
+        }
+        None => {}
+    }
+    match (drive.library.is_some(), opts.library) {
+        (true, LibraryChoice::Unset) => {
+            return Err(EngineError::new(
+                Code::BadInput,
+                "the card has a games drive: choose --keep-library or --erase-library",
+            )
+            .into())
+        }
+        (false, LibraryChoice::Keep) => {
+            return Err(EngineError::new(
+                Code::BadInput,
+                "the card has no games drive to keep (--keep-library)",
+            )
+            .into())
+        }
+        _ => {}
+    }
+    Ok((raw, drive))
+}
+
+fn needs_of(cards: &Cards, d: &Device) -> Result<Needs> {
+    let card = d.card.as_ref().context("the device has no card")?;
+    let layout = cards.layout_of(d).context("the device has no layout")?;
+    Ok(Needs {
+        min_bytes: card.min_bytes,
+        games_start: layout.games_start,
+    })
+}
+
+/// The card write job (`card-write`): returns its `result` line.
+pub fn write(
+    cards: &Cards,
+    opts: &WriteOptions,
+    host: &dyn DriveHost,
+    rep: &Reporter,
+) -> Result<Value> {
+    rep.stage("check", "Checking");
+    let d = cards.device(&opts.device)?;
+    if !d.installable() {
+        return Err(not_installable(d));
+    }
+    let needs = needs_of(cards, d)?;
+    let (raw, drive) = confirmed_drive(host, opts, needs)?;
+    let keep = opts.library == LibraryChoice::Keep;
+    let library = match (drive.library.is_some(), keep) {
+        (true, true) => "kept",
+        (true, false) => "erased",
+        (false, _) => "none",
+    };
+    let (_workspace, _drive_lock) = match (&opts.keep_in, opts.dry_run) {
+        (_, true) => (None, None),
+        (Some(dir), false) => (Some(crate::job::lock_workspace(dir)?), None),
+        (None, false) => (None, Some(lock_drive(&opts.drive)?)),
+    };
+    let dl = Downloads::new(opts.keep_in.as_deref())?;
+    let p = prepare(cards, &opts.device, &opts.packs, true, &dl, rep)?;
+    let plan = plan_lines(&p, keep);
+    let packs: Vec<&str> = p.packs.iter().map(|x| x.id.as_str()).collect();
+    let firmware_bytes: u64 = p.files.iter().map(|f| f.bytes).sum();
+    let base = json!({"type": "result", "ok": true, "device": d.id, "drive": opts.drive,
+        "release": cards.release, "parts": p.slots.len(), "firmware_files": p.files.len(),
+        "firmware_bytes": firmware_bytes, "library": library, "kept": opts.keep_in,
+        "plan": plan, "packs": packs});
+    if opts.dry_run {
+        let mut v = base;
+        v["dry_run"] = json!(true);
+        v["disk_guid"] = Value::Null;
+        v["verified"] = json!(false);
+        v["ejected"] = json!(false);
+        v["drive_after"] = Value::Null;
+        v["guides"] = crate::cardplan::guides(d, true, keep);
+        return Ok(v);
+    }
+
+    rep.stage("unmount", "Getting the card ready");
+    rep.stage("elevate", "Asking for permission");
+    let mut target = host.open(&raw, rep)?;
+    let t: &mut dyn Target = target.as_mut();
+    let ss = t.sector_bytes();
+    let size = t.size();
+    // The fingerprint again, from the open handle.
+    let now = RawDisk {
+        bytes: size,
+        sector_bytes: ss as u32,
+        ..raw.clone()
+    };
+    let table = gpt::summary(&mut |o, b| t.read_at(o, b), ss).map_err(read_failed)?;
+    if drives::fingerprint(&now, &table) != opts.fingerprint {
+        return Err(changed(format!("{} changed after it was chosen", opts.drive)));
+    }
+    let old = gpt::read(&mut |o, b| t.read_at(o, b), ss).map_err(read_failed)?;
+    if keep {
+        let at_games = old.as_ref().is_some_and(|f| {
+            f.table
+                .entries
+                .iter()
+                .any(|e| !e.type_guid.is_nil() && e.first_lba * ss == needs.games_start)
+        });
+        if !at_games || !exfat_complete(t, needs.games_start)? {
+            return Err(EngineError::new(
+                Code::DriveChanged,
+                "the games drive on this card is not complete",
+            )
+            .hint("The games drive on this card is not complete. Choose Erase everything, or use another card.")
+            .into());
+        }
+    }
+
+    rep.stage("probe", "Checking the card's real size");
+    // Wipe the old tables first: from here the card has none.
+    zero(t, 0, HOLD)?;
+    if let Some(f) = &old {
+        if let Some((a, b)) = f.backup_range(ss, size) {
+            let clear = f
+                .table
+                .entries
+                .iter()
+                .filter(|e| !e.type_guid.is_nil())
+                .all(|e| (e.last_lba + 1) * ss <= a);
+            if clear {
+                zero(t, a, b - a)?;
+            } else {
+                rep.warn("the old backup partition table overlaps a partition: left as it is");
+            }
+        }
+    }
+    if !keep {
+        if size >= 2 * HOLD {
+            zero(t, size - HOLD, HOLD)?;
+        }
+        if needs.games_start + HOLD <= size {
+            zero(t, needs.games_start, HOLD)?;
+        }
+    }
+    t.flush().map_err(write_failed)?;
+    let wiped = gpt::summary(&mut |o, b| t.read_at(o, b), ss).map_err(read_failed)?;
+    let after = json!({"path": raw.path, "serial": raw.serial, "bytes": size,
+        "fingerprint": drives::fingerprint(&now, &wiped)});
+    let with_after = |e: anyhow::Error| -> anyhow::Error {
+        let (code, hint) = code_of(&e);
+        let message = e
+            .chain()
+            .map(|c| c.to_string())
+            .collect::<Vec<_>>()
+            .join(": ");
+        EngineError {
+            code,
+            message,
+            hint,
+            drive_after: Some(after.clone()),
+        }
+        .into()
+    };
+    let hi = if keep { p.layout.image_bytes } else { size };
+    probe(t, HOLD, hi).map_err(with_after)?;
+    let mut card = Card::new(t);
+    let disk = assemble_onto(&mut card, &p, &dl, false, opts.verify, rep).map_err(with_after)?;
+    drop(card);
+
+    rep.stage("eject", "Ejecting the card");
+    let ejected = match target.eject() {
+        Ok(()) => true,
+        Err(e) => {
+            rep.warn(format!("the card couldn't be ejected: {e:#}"));
+            false
+        }
+    };
+    drop(target);
+    let mut v = base;
+    v["dry_run"] = json!(false);
+    v["disk_guid"] = json!(disk.to_string());
+    v["verified"] = json!(opts.verify);
+    v["ejected"] = json!(ejected);
+    v["drive_after"] = after;
+    v["guides"] = crate::cardplan::guides(d, ejected, keep);
+    Ok(v)
+}
+
+/// `card-assemble`: the same assembler into a regular file. Returns its
+/// `result` line, with the file's size and sha256.
+pub fn assemble(cards: &Cards, opts: &AssembleOptions, rep: &Reporter) -> Result<Value> {
+    rep.stage("check", "Checking");
+    let d = cards.device(&opts.device)?;
+    if !d.installable() {
+        return Err(not_installable(d));
+    }
+    let dl = Downloads::new(None)?;
+    let p = prepare(cards, &opts.device, &[], opts.firmware, &dl, rep)?;
+    let mut target = drives::FileTarget::create(&opts.out, p.layout.image_bytes)?;
+    let mut card = Card::new(&mut target);
+    let disk = assemble_onto(&mut card, &p, &dl, opts.pinned_guids, true, rep)?;
+    drop(card);
+    drop(target);
+    let sha = util::sha256_file(&opts.out, |done, total| {
+        rep.progress_for("Checking {file}", "image", done, total)
+    })?;
+    let firmware_files = if opts.firmware { p.files.len() } else { 0 };
+    Ok(json!({"type": "result", "ok": true, "device": d.id, "out": opts.out,
+        "bytes": p.layout.image_bytes, "sha256": sha, "disk_guid": disk.to_string(),
+        "pinned_guids": opts.pinned_guids, "firmware_files": firmware_files}))
+}

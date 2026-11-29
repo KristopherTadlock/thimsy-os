@@ -105,6 +105,9 @@ pub fn source_strings(
             set.insert(s.body.clone());
         }
     }
+    // Single words the Thimsy Linux card plan translates (key names, part
+    // titles), which the literal scan below leaves out.
+    set.extend(crate::cardplan::WORDS.iter().map(|w| w.to_string()));
     let mut files = Vec::new();
     fn walk(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) -> std::io::Result<()> {
         for e in std::fs::read_dir(d)? {

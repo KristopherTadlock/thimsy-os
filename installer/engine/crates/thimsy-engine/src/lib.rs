@@ -3,23 +3,31 @@
 //! Everything the app does besides drawing windows lives here: the device and
 //! profile catalog, plan resolution, downloads, Thimsy packages, firmware
 //! container editing (Unisoc PAC, Android `super`), deltas, the job journal, USB
-//! detection and running the bundled flashing tools.
+//! detection and running the bundled flashing tools; and, for Thimsy Linux,
+//! the cards file, the card plan and the card writer (docs/linux-cfw-flow.md).
 
 pub mod archive;
+pub mod bmap;
 pub mod bundle;
+pub mod cardplan;
+pub mod cardwrite;
 pub mod catalog;
 pub mod cli;
 pub mod delta;
 pub mod detect;
 pub mod disk;
 pub mod drivers;
+pub mod drives;
 pub mod error;
 pub mod events;
+pub mod fatpack;
 pub mod fetch;
 pub mod flash;
+pub mod gpt;
 pub mod host;
 pub mod i18n;
 pub mod job;
+pub mod linuxcat;
 pub mod lp;
 pub mod manifest;
 pub mod pac;

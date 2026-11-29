@@ -657,14 +657,7 @@ impl Cache {
         if info.size > 0 && have == info.size {
             return Ok(true);
         }
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_connect(Some(Duration::from_secs(30)))
-            .timeout_recv_response(Some(self.read_timeout))
-            .timeout_per_read(Some(self.read_timeout))
-            .http_status_as_error(false)
-            .user_agent(format!("thimsy-installer/{}", crate::VERSION))
-            .build()
-            .into();
+        let agent = agent(self.read_timeout);
         // The bytes as stored: a compressed transfer can't be resumed by
         // byte offset.
         let mut req = agent.get(url).header("Accept-Encoding", "identity");
@@ -754,6 +747,46 @@ impl Cache {
         }
         Ok(resumed)
     }
+}
+
+/// The HTTP agent downloads use: `read_timeout` for the server's answer and
+/// for each read, HTTP errors as answers.
+fn agent(read_timeout: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(30)))
+        .timeout_recv_response(Some(read_timeout))
+        .timeout_per_read(Some(read_timeout))
+        .http_status_as_error(false)
+        .user_agent(format!("thimsy-installer/{}", crate::VERSION))
+        .build()
+        .into()
+}
+
+/// Opens `url` to read it from the start, without keeping a copy: what a
+/// card write streams straight onto the card (linux-cfw-flow 5.4). The
+/// caller checks size and sha256 as it reads. `file://` opens a local
+/// file. Not found (HTTP 404 or 410) is an error that isn't worth retrying
+/// (see [`not_published`]).
+pub fn open_stream(url: &str, read_timeout: Duration) -> Result<Box<dyn Read>> {
+    if let Some(local) = url.strip_prefix("file://") {
+        let f = File::open(local).with_context(|| format!("opening {local}"))?;
+        return Ok(Box::new(f));
+    }
+    let resp = agent(read_timeout)
+        .get(url)
+        .header("Accept-Encoding", "identity")
+        .call()
+        .with_context(|| format!("connecting to {url}"))?;
+    match resp.status().as_u16() {
+        200 => Ok(Box::new(resp.into_body().into_reader())),
+        404 | 410 => Err(NotPublished.into()),
+        status => anyhow::bail!("server answered HTTP {status}"),
+    }
+}
+
+/// Whether `err` says the file isn't at that address (HTTP 404 or 410).
+pub fn not_published(err: &anyhow::Error) -> bool {
+    err.chain().any(|c| c.downcast_ref::<NotPublished>().is_some())
 }
 
 /// `<file>.partial.json` next to `<file>.partial`.

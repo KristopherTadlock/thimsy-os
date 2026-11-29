@@ -1,0 +1,190 @@
+{
+  "kind": "thimsy-linux-cards",
+  "format": 1,
+  "release": "0.1.0-test",
+  "manifest_version": 1,
+  "min_installer": "0.1.0-test1",
+  "source_date_epoch": 1764374400,
+  "sources": {
+    "rocknix_tag": "20261101",
+    "rocknix_commit": "0123456789abcdef0123456789abcdef01234567",
+    "linux_firmware_tag": "20260309"
+  },
+  "layouts": {
+    "testcard": {
+      "image_bytes": 8388608,
+      "games_start": 9437184,
+      "regions": [
+        {"name": "idbloader", "offset": 32768, "bytes": 1015808, "part": "idbloader"}
+      ],
+      "entries": [
+        {"name": "uboot", "type_guid": "8DA63339-0007-60C0-C436-083AC8230908", "offset": 1048576, "bytes": 1048576, "part": "uboot"},
+        {"name": "boot", "type_guid": "8DA63339-0007-60C0-C436-083AC8230908", "offset": 2097152, "bytes": 1048576, "part": "boot"},
+        {"name": "root", "type_guid": "B921B045-1DF0-41C3-AF44-4C6F280D3FAE", "offset": 3145728, "bytes": 2097152, "part": "root"},
+        {"name": "data", "type_guid": "933AC7E1-2EB4-4F13-B844-0E14E2AEF915", "offset": 5242880, "bytes": 1048576, "part": "data"},
+        {"name": "info", "type_guid": "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7", "offset": 6291456, "bytes": 1048576}
+      ],
+      "info": {
+        "label": "THIMSY-INFO",
+        "readme": "Thimsy Linux @VERSION@ for the @MODEL@ (@DEVICE@).\nThis card starts Thimsy on that device only.\nThe firmware folder holds files that make Wi-Fi, Bluetooth and other parts of the device work. Do not change or delete it.\n"
+      }
+    }
+  },
+  "parts": [
+    {"name": "idbloader", "file": "thimsy-linux-0.1.0-test-idbloader-1111.zst", "bytes": 1000, "sha256": "1111111111111111111111111111111111111111111111111111111111111111", "image_bytes": 204800, "image_sha256": "1111111111111111111111111111111111111111111111111111111111111112", "urls": ["https://github.com/KristopherTadlock/thimsy-os/releases/download/linux-0.1.0-test/thimsy-linux-0.1.0-test-idbloader-1111.zst"], "bmap": {"file": "thimsy-linux-0.1.0-test-idbloader-1111.bmap", "bytes": 500, "sha256": "1111111111111111111111111111111111111111111111111111111111111113", "urls": ["https://github.com/KristopherTadlock/thimsy-os/releases/download/linux-0.1.0-test/thimsy-linux-0.1.0-test-idbloader-1111.bmap"]}},
+    {"name": "uboot", "file": "thimsy-linux-0.1.0-test-uboot-2222.zst", "bytes": 2000, "sha256": "2222222222222222222222222222222222222222222222222222222222222222", "image_bytes": 307300, "image_sha256": "2222222222222222222222222222222222222222222222222222222222222223", "urls": ["https://github.com/KristopherTadlock/thimsy-os/releases/download/linux-0.1.0-test/thimsy-linux-0.1.0-test-uboot-2222.zst"], "bmap": {"file": "thimsy-linux-0.1.0-test-uboot-2222.bmap", "bytes": 500, "sha256": "2222222222222222222222222222222222222222222222222222222222222224", "urls": ["https://github.com/KristopherTadlock/thimsy-os/releases/download/linux-0.1.0-test/thimsy-linux-0.1.0-test-uboot-2222.bmap"]}},
+    {"name": "boot", "file": "thimsy-linux-0.1.0-test-boot-3333.zst", "bytes": 3000, "sha256": "3333333333333333333333333333333333333333333333333333333333333333", "image_bytes": 524288, "image_sha256": "3333333333333333333333333333333333333333333333333333333333333334", "urls": ["https://github.com/KristopherTadlock/thimsy-os/releases/download/linux-0.1.0-test/thimsy-linux-0.1.0-test-boot-3333.zst"], "bmap": {"file": "thimsy-linux-0.1.0-test-boot-3333.bmap", "bytes": 500, "sha256": "3333333333333333333333333333333333333333333333333333333333333335", "urls": ["https://github.com/KristopherTadlock/thimsy-os/releases/download/linux-0.1.0-test/thimsy-linux-0.1.0-test-boot-3333.bmap"]}},
+    {"name": "root", "file": "thimsy-linux-0.1.0-test-root-4444.zst", "bytes": 4000, "sha256": "4444444444444444444444444444444444444444444444444444444444444444", "image_bytes": 1572864, "image_sha256": "4444444444444444444444444444444444444444444444444444444444444445", "urls": ["https://github.com/KristopherTadlock/thimsy-os/releases/download/linux-0.1.0-test/thimsy-linux-0.1.0-test-root-4444.zst"], "bmap": {"file": "thimsy-linux-0.1.0-test-root-4444.bmap", "bytes": 500, "sha256": "4444444444444444444444444444444444444444444444444444444444444446", "urls": ["https://github.com/KristopherTadlock/thimsy-os/releases/download/linux-0.1.0-test/thimsy-linux-0.1.0-test-root-4444.bmap"]}},
+    {"name": "data", "file": "thimsy-linux-0.1.0-test-data-5555.zst", "bytes": 5000, "sha256": "5555555555555555555555555555555555555555555555555555555555555555", "image_bytes": 262144, "image_sha256": "5555555555555555555555555555555555555555555555555555555555555556", "urls": ["https://github.com/KristopherTadlock/thimsy-os/releases/download/linux-0.1.0-test/thimsy-linux-0.1.0-test-data-5555.zst"], "bmap": {"file": "thimsy-linux-0.1.0-test-data-5555.bmap", "bytes": 500, "sha256": "5555555555555555555555555555555555555555555555555555555555555557", "urls": ["https://github.com/KristopherTadlock/thimsy-os/releases/download/linux-0.1.0-test/thimsy-linux-0.1.0-test-data-5555.bmap"]}}
+  ],
+  "questions": {
+    "h700": [
+      {"id": "ddr", "answers": [
+        {"value": "ddr4", "text": "DDR4", "how_to_tell": "The label under the battery says DDR4."},
+        {"value": "ddr3", "text": "DDR3", "how_to_tell": "The label under the battery says DDR3."}
+      ]}
+    ]
+  },
+  "devices": [
+    {
+      "id": "test-arc-d",
+      "family": "rk3566",
+      "image": "a",
+      "dtb": "rk3566-anbernic-rg-arc-d",
+      "model": "Test RG ARC-D",
+      "name": "Test RG ARC-D",
+      "maker": "Anbernic",
+      "soc": "Rockchip RK3566",
+      "status": "imported",
+      "level": "built",
+      "wave": 1,
+      "card": {
+        "layout": "testcard",
+        "min_bytes": 16777216,
+        "recommended_bytes": 33554432,
+        "parts": {
+          "idbloader": "1111111111111111111111111111111111111111111111111111111111111111",
+          "uboot": "2222222222222222222222222222222222222222222222222222222222222222",
+          "boot": "3333333333333333333333333333333333333333333333333333333333333333",
+          "root": "4444444444444444444444444444444444444444444444444444444444444444",
+          "data": "5555555555555555555555555555555555555555555555555555555555555555"
+        },
+        "pinned_guids": {
+          "disk": "7B0D2F6C-1A3E-5C4B-9D8E-0F1A2B3C4D5E",
+          "entries": {
+            "uboot": "11111111-2222-5333-8444-555555555551",
+            "boot": "11111111-2222-5333-8444-555555555552",
+            "root": "11111111-2222-5333-8444-555555555553",
+            "data": "11111111-2222-5333-8444-555555555554",
+            "info": "11111111-2222-5333-8444-555555555555"
+          }
+        },
+        "info_serial": 305419896
+      },
+      "boot": {
+        "slots": 2,
+        "slot": 1,
+        "slot_label": "TF1",
+        "internal": "android",
+        "start": {"kind": "none"},
+        "back_to_internal": {"kind": "remove_card"},
+        "first_boot_minutes": 3,
+        "board_id": {"adc": {"channel": 1, "value": 183, "tolerance": 15}, "emmc": true,
+                     "uboot_fdtfile": "rockchip/rk3566-anbernic-rg-arc-d.dtb", "source": "test"}
+      },
+      "firmware": [
+        {"path": "rtw88/rtw8821c_fw.bin", "purpose": "wifi", "load": "file", "scope": "device",
+         "declared_by": ["rtw88_8821c"],
+         "source": {"kind": "linux-firmware", "tag": "20260309", "path": "rtw88/rtw8821c_fw.bin"},
+         "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
+         "licence_files": ["LICENCE.rtlwifi_firmware.txt"],
+         "origin": ["projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"],
+         "bytes": 1000, "sha256": "aaaa000000000000000000000000000000000000000000000000000000000001",
+         "urls": ["https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/rtw88/rtw8821c_fw.bin?h=20260309"]},
+        {"path": "rtl_bt/rtl8821cs_fw.bin", "purpose": "bluetooth", "load": "file", "scope": "device",
+         "source": {"kind": "rocknix", "tag": "20261101", "commit": "0123456789abcdef0123456789abcdef01234567", "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/rtl_bt/rtl8821cs_fw.bin", "replaces": "rtl_bt/rtl8821cs_fw.bin"},
+         "licence": "proprietary (ROCKNIX extra-firmware, no licence file)",
+         "bytes": 2000, "sha256": "aaaa000000000000000000000000000000000000000000000000000000000002",
+         "urls": ["https://raw.githubusercontent.com/ROCKNIX/distribution/0123456789abcdef0123456789abcdef01234567/projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/rtl_bt/rtl8821cs_fw.bin"]},
+        {"path": "rtl_bt/rtl8821cs_config.bin", "purpose": "bluetooth", "load": "file", "scope": "device",
+         "source": {"kind": "linux-firmware", "tag": "20260309", "path": "rtl_bt/rtl8821cs_fw.bin"},
+         "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
+         "link_to": "rtl_bt/rtl8821cs_fw.bin",
+         "bytes": 2000, "sha256": "aaaa000000000000000000000000000000000000000000000000000000000002"},
+        {"path": "LICENCES/LICENCE.rtlwifi_firmware.txt", "purpose": "licence", "load": "file", "scope": "device",
+         "source": {"kind": "linux-firmware", "tag": "20260309", "path": "LICENCE.rtlwifi_firmware.txt"},
+         "licence": null, "licence_note": "the licence text itself",
+         "bytes": 300, "sha256": "aaaa000000000000000000000000000000000000000000000000000000000003",
+         "urls": ["https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/LICENCE.rtlwifi_firmware.txt?h=20260309"]},
+        {"path": "rockchip/dptx.bin", "purpose": "video", "load": "builtin", "scope": "device",
+         "source": {"kind": "linux-firmware", "tag": "20260309", "path": "rockchip/dptx.bin"},
+         "licence": "Redistributable.",
+         "bytes": 400, "sha256": "aaaa000000000000000000000000000000000000000000000000000000000004"}
+      ],
+      "packs": [
+        {"id": "usb-wifi", "name": "USB Wi-Fi and Bluetooth adapter firmware", "default": false, "firmware": [
+          {"path": "mediatek/mt7601u.bin", "purpose": "wifi", "load": "file", "scope": "pack",
+           "source": {"kind": "linux-firmware", "tag": "20260309", "path": "mediatek/mt7601u.bin"},
+           "licence": "Redistributable.",
+           "bytes": 500, "sha256": "aaaa000000000000000000000000000000000000000000000000000000000005",
+           "urls": ["https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/mediatek/mt7601u.bin?h=20260309"]}
+        ]}
+      ],
+      "builtin_firmware": [{"path": "rockchip/dptx.bin"}]
+    },
+    {
+      "id": "test-arc-s",
+      "family": "rk3566",
+      "name": "Test RG ARC-S",
+      "maker": "Anbernic",
+      "status": "imported",
+      "level": "built",
+      "card": {
+        "layout": "testcard",
+        "min_bytes": 16777216,
+        "recommended_bytes": 33554432,
+        "parts": {},
+        "pinned_guids": {"disk": "7B0D2F6C-1A3E-5C4B-9D8E-0F1A2B3C4D5F", "entries": {}},
+        "info_serial": 1
+      },
+      "boot": {
+        "slots": 1,
+        "slot": 1,
+        "internal": "none",
+        "start": {"kind": "hold", "keys": ["volume_down", "power"]},
+        "back_to_internal": {"kind": "none"},
+        "first_boot_minutes": 2,
+        "board_id": null
+      }
+    },
+    {
+      "id": "test-rp5",
+      "family": "sm8250",
+      "name": "Test Retroid Pocket 5",
+      "maker": "Retroid",
+      "status": "deferred",
+      "reason": "Needs OpenABL written to internal storage (wave 3, SD-only principle)",
+      "wave": 3
+    },
+    {
+      "id": "test-h700-ddr4",
+      "family": "h700",
+      "name": "Test RG35XX Plus",
+      "maker": "Anbernic",
+      "status": "catalogued",
+      "reason": "wave 1",
+      "variant_of": "test-h700",
+      "variant": {"ddr": "ddr4"}
+    },
+    {
+      "id": "test-h700-ddr3",
+      "family": "h700",
+      "name": "Test RG35XX Plus",
+      "maker": "Anbernic",
+      "status": "catalogued",
+      "reason": "wave 1",
+      "variant_of": "test-h700",
+      "variant": {"ddr": "ddr3"}
+    }
+  ]
+}

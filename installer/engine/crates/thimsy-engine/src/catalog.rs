@@ -345,7 +345,8 @@ impl Catalog {
         )
     }
 
-    /// A catalog directory (same layout as installer/catalog).
+    /// A catalog directory (same layout as installer/catalog): its `*.yaml`
+    /// files, and the Thimsy Linux cards file in `linux/*.json`.
     pub fn from_dir(dir: &Path) -> Result<Catalog> {
         let mut files = Vec::new();
         fn walk(d: &Path, root: &Path, out: &mut Vec<(String, String)>) -> Result<()> {
@@ -353,7 +354,7 @@ impl Catalog {
                 let p = e?.path();
                 if p.is_dir() {
                     walk(&p, root, out)?;
-                } else if p.extension().is_some_and(|x| x == "yaml") {
+                } else if is_catalog_file(&p, root) {
                     let rel = p.strip_prefix(root)?.to_string_lossy().replace('\\', "/");
                     out.push((rel, std::fs::read_to_string(&p)?));
                 }
@@ -486,6 +487,20 @@ impl Catalog {
             }
         }
         Ok(())
+    }
+}
+
+/// Whether `p` (under the catalog directory `root`) is a catalog file:
+/// `*.yaml` anywhere, `*.json` in `linux/` (the cards file, see
+/// [`crate::linuxcat`]). The same rule as `build.rs`'s.
+pub fn is_catalog_file(p: &Path, root: &Path) -> bool {
+    match p.extension().and_then(|x| x.to_str()) {
+        Some("yaml") => true,
+        Some("json") => p
+            .parent()
+            .and_then(|d| d.strip_prefix(root).ok())
+            .is_some_and(|d| d == Path::new("linux")),
+        _ => false,
     }
 }
 

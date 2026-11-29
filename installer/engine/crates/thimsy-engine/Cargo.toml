@@ -13,6 +13,8 @@ test-hooks = []
 [dependencies]
 anyhow = "1.0.104"
 fs4 = "1.1.0"
+# Random GUIDs for every card (OA-9) and the capacity probe's blocks.
+getrandom = "0.4.3"
 hex = "0.4.3"
 minisign-verify = "0.3.0"
 nusb = "0.2.9"
