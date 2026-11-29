@@ -1198,8 +1198,8 @@ void NanoMenu::esdeStoreSaveSystems() {
         // Changed elsewhere since: the card's are read instead (esdeStoreAdoptSystems, next tick).
         if (!readOk || (card != mine && esdeTextHash(card) != esdeSyncedHash())) { push = false; mEsdeAdoptLater = true; }
     } else {
+        if (errno != ENOENT) push = false;   // before esdeSystemsJson, whose reads can set errno
         mine = esdeSystemsJson(std::string());
-        if (errno != ENOENT) push = false;
     }
     if (push && card != mine) {
         const std::string tmp = path + ".nanotmp";

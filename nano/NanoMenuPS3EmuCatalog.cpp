@@ -696,6 +696,13 @@ void NanoMenu::loadGameEmulators() {
     gameEmusImportDecide(root.getBool(kGameEmusImported));
 }
 
+// The file says the import is over: the other Nano process may have done it since this one read it.
+bool NanoMenu::gameEmusFileImported() {
+    njson::Value root;
+    const std::string text = readWholeFile(kGameEmusPath, 4 * 1024 * 1024);
+    return !text.empty() && njson::parse(text, &root) && root.isObject() && root.getBool(kGameEmusImported);
+}
+
 void NanoMenu::saveGameEmulators() {
     if (mGameEmusLoadErr) return;
     njson::Value root = njson::Value::makeObject();
@@ -726,7 +733,8 @@ const NanoMenu::GameEmulator* NanoMenu::gameEmulatorFor(const std::string& romPa
 }
 
 void NanoMenu::setGameEmulator(const std::string& romPath, const GameEmulator* emu) {
-    if (!mGameEmusLoaded) loadGameEmulators();
+    // Read again when the other Nano process did the import meanwhile, so its picks are kept.
+    if (!mGameEmusLoaded || (mGameEmusImportPending && gameEmusFileImported())) loadGameEmulators();
     const std::string key = gameEmuKey(romPath);
     if (emu) mGameEmus[key] = *emu;
     else     mGameEmus.erase(key);

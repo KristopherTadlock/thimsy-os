@@ -1486,7 +1486,8 @@ void NanoMenu::gameEmusImportDecide(bool done) {
 // adopted each <alternativeEmulator> into nano_systems.json's launch fields already. After it no label
 // is read or written; the ES-DE app keeps its own picks (OA-55 Q5).
 void NanoMenu::gameEmusImportLabels() {
-    if (!mGameEmusLoaded) loadGameEmulators();
+    // Read again when the other Nano process did it meanwhile: done then.
+    if (!mGameEmusLoaded || (mGameEmusImportPending && gameEmusFileImported())) loadGameEmulators();
     if (!mGameEmusImportPending || !esdeStoreReady()) return;   // the store's card is out: when it is back
     std::map<std::string, GameEmulator> found;
     esdeStoreReadGameEmus(&found);

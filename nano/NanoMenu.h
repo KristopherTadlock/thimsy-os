@@ -3696,6 +3696,7 @@ private:
     std::set<std::string> mGameEmusChosenHere;    // keys picked on this device while it waits
     void gameEmusImportDecide(bool done);
     void gameEmusImportLabels();
+    static bool gameEmusFileImported();         // nano_game_emulators.json says the import is over
     const GameEmulator* gameEmulatorFor(const std::string& romPath);
     void setGameEmulator(const std::string& romPath, const GameEmulator* emu);   // nullptr = the system's
     bool applyGameEmulator(const std::string& romPath, XmbSystem& s);   // give s the game's emulator, if set
