@@ -622,6 +622,7 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
     }
     XmbSystem& s = mXmbSystems[idx];
     applyEmuEntryToSystem(s, e);
+    gsEmulatorChosen(s);
     ALOGI("emucatalog: %s '%s - %s' to %s (type=%d pkg=%s core=%s)",
           adding ? "added" : "applied", e.platform.c_str(), e.player.c_str(),
           s.id.c_str(), s.launchType, s.packageName.c_str(), s.coreSo.c_str());
@@ -641,6 +642,18 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
         gsRefreshStackLevels();
     }
     buildPs3Cats();
+}
+
+// OA-55 Q15: a system with no emulator set on this device (disabled here) is enabled here by choosing
+// one: the choice is this device's pick. Its games are scanned again.
+void NanoMenu::gsEmulatorChosen(XmbSystem& s) {
+    if (!s.noEmuHere) return;
+    s.noEmuHere = false;
+    s.enabled = true;
+    s.scanned = false;
+    s.scanInputsGen++;
+    forceRescanAllSystems();
+    ALOGI("emucatalog: %s has an emulator on this device now; enabled here", s.id.c_str());
 }
 
 // ---- Per-game emulator (Game Options > Emulator) ----
@@ -818,22 +831,29 @@ bool NanoMenu::emuCanRun(const XmbSystem& s) {
     return s.isStandalone() ? packageInstalled(s.launchPkg) : coreSoExists(s.coreSo);
 }
 
-bool NanoMenu::emuApplyDefault(XmbSystem& s) {
+// The default's launch fields, as applyEmuEntryToSystem sets them; also this device's launch fields
+// for a system it adopts from the card (OA-46, esdeStoreAdoptSystems).
+std::string NanoMenu::emuDefaultFields(const XmbSystem& s, XmbSystem* d) {
     if (!mEmuDefaultsLoaded) loadEmuDefaults();
     auto it = mEmuDefaults.find(s.romDir);
     if (it == mEmuDefaults.end()) it = mEmuDefaults.find(s.id);
-    if (it == mEmuDefaults.end()) return false;
-    XmbSystem d;   // the default's launch fields, as applyEmuEntryToSystem sets them
+    if (it == mEmuDefaults.end()) return std::string();
     if (!it->second.coreSo.empty()) {
-        d.launchType = XLT_LIBRETRO_CORE;
-        d.coreSo = it->second.coreSo;
+        d->launchType = XLT_LIBRETRO_CORE;
+        d->coreSo = it->second.coreSo;
     } else {
-        d.launchType = XLT_CUSTOM_PACKAGE;
-        d.packageName = d.launchPkg = it->second.package;
-        d.launchIntent = it->second.intent;
+        d->launchType = XLT_CUSTOM_PACKAGE;
+        d->packageName = d->launchPkg = it->second.package;
+        d->launchIntent = it->second.intent;
     }
-    if (!emuCanRun(d)) return false;
-    ALOGI("emucatalog: %s's emulator (%s) cannot run here; this launch uses the default %s", it->first.c_str(),
+    return it->first;
+}
+
+bool NanoMenu::emuApplyDefault(XmbSystem& s) {
+    XmbSystem d;
+    const std::string key = emuDefaultFields(s, &d);
+    if (key.empty() || !emuCanRun(d)) return false;
+    ALOGI("emucatalog: %s's emulator (%s) cannot run here; this launch uses the default %s", key.c_str(),
           s.isStandalone() ? s.launchPkg.c_str() : s.coreSo.c_str(),
           d.isStandalone() ? d.launchPkg.c_str() : d.coreSo.c_str());
     s.launchType = d.launchType;

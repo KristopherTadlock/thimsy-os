@@ -234,6 +234,11 @@ public:
         std::string id;            // stable unique key; for built-ins == original romDir
         bool builtin = true;       // seeded from kXmbSystemDefs (enables "reset to default")
         bool enabled = true;       // disabled systems are hidden from Game and never scanned
+        // OA-55 Q15: no emulator is set for it on this device (no pick here and no image default), so it
+        // is disabled here (enabled false) with no launch fields, until one is chosen
+        // (gsEmulatorChosen). libraryEnabled keeps the library's own choice, which the card keeps.
+        bool noEmuHere = false;
+        bool libraryEnabled = true;
         int order = 0;             // explicit sort key within the Game category
         std::string name;
         std::string shortname;
@@ -458,6 +463,7 @@ private:
     void seedSystemsConfig();
     bool mSystemsSeeded = false;   // seeded at this start: a first run, with no shipped build's picks (OA-55 Q5)
     void seedEmuDefaults();   // OA-38: the image's default emulators into the device's store, once
+    void systemsWithoutEmuOff();   // OA-55 Q15: seeded systems with no image default here, disabled here
     void saveSystemsConfig(bool quiet = false);   // quiet: no banner when it cannot be saved now
     // Cross-process config coherence: nanosecond mtime stamp of
     // nano_systems.json (-1 when absent) and the stamp of this process's last
@@ -472,7 +478,6 @@ private:
     // systems whose player cannot run one that can, once RetroArch's cores can be read
     // (nanosys::staleCoreRepairs, nanosys::playerRepair). Once per config: a healed one says so
     // ("healed" in nano_systems.json, mSystemsHealDone), so a player the user picks later is kept.
-    // Not in ES-DE store mode (OA-38): the systems are the card's, shared, and a launch falls back.
     void systemsHealTick();
     bool mSystemsHealChecked = false;
     bool mSystemsHealDone = false;
@@ -3674,6 +3679,7 @@ private:
     void emuPickerSearch();                    // the picker's search OSK
     void emuPickerOpenPlatform(const std::string& uid);   // add-system picker: a platform's emulators
     void applyEmulatorChoice(int catIdx);      // apply a catalog entry (edit, or add a new system)
+    void gsEmulatorChosen(XmbSystem& s);       // OA-55 Q15: an emulator chosen enables s on this device
     void applyEmuEntryToSystem(XmbSystem& s, const EmuCatEntry& e);  // set launch fields from a catalog entry
     std::string gsIconRefForPlatform(const std::string& platformId, const std::string& platformDisplay);
     bool mGsAddMode = false;                    // emulator picker opened to create a NEW system
@@ -3701,6 +3707,8 @@ private:
     bool mEmuDefaultsLoaded = false;
     void loadEmuDefaults();
     bool emuCanRun(const XmbSystem& s);       // the launch guard's test: its core, or its app
+    // The stored image default's launch fields for s's system into *d; the key it is stored by, "" = none.
+    std::string emuDefaultFields(const XmbSystem& s, XmbSystem* d);
     bool emuApplyDefault(XmbSystem& s);       // s's launch fields become its default, when that can run
     // ... or, for sys made by the emulator catalog, its platform's first catalog emulator that can run.
     bool emuApplyCatalogFirst(XmbSystem& s, const XmbSystem& sys);
@@ -4290,7 +4298,7 @@ private:
     void esdeStoreApplySettings();
     void esdeStoreSettingChanged(const std::string& prop);
     static std::vector<std::pair<std::string, std::pair<std::string, const char*>>> esdeSettingsFromProps();
-    std::string esdeSystemsJson();
+    std::string esdeSystemsJson(const std::string& card);   // card: its nano/systems.json as read, "" = none
     bool writeSystemsConfig(const std::vector<XmbSystem>& list);   // nano_systems.json, nothing else
     bool mEsdeSystemsAdopted = false;   // nano_systems.json holds the card's systems, not loaded yet
     njson::Value mEsdeKeptSystems;      // the card's systems Nano does not use, written back as they were

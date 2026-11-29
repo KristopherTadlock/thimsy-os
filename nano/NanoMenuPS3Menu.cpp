@@ -5145,6 +5145,10 @@ void NanoMenu::buildGameSystemsList(Ps3Level& out) {
 void NanoMenu::gsToggleSystem(int sysIdx) {
     if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
     XmbSystem& sys = mXmbSystems[sysIdx];
+    if (sys.noEmuHere) {   // OA-55 Q15: enabled on this device by choosing its emulator (gsEmulatorChosen)
+        photoShowBanner(trDyn("Choose an emulator for this system first."));
+        return;
+    }
     sys.enabled = !sys.enabled;
     if (!sys.enabled) {
         sys.roms.clear(); sys.displayNames.clear(); sys.activePaths.clear();
@@ -5554,6 +5558,7 @@ void NanoMenu::gsEditField(int field) {
             default: break;
         }
         if (s.launchType == XLT_CUSTOM_PACKAGE) s.launchPkg = s.packageName;
+        if ((field == GSF_CORE || field == GSF_PACKAGE) && !val.empty()) gsEmulatorChosen(s);
         saveSystemsConfig();
         gsRefreshStackLevels();
         buildPs3Cats();
