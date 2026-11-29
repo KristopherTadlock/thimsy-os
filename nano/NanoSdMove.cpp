@@ -2422,6 +2422,8 @@ void NanoMenu::sdMoveFinish(int kind, bool cancelled, int failed) {
                                  : trDyn("Some files could not be copied. Nothing was changed."));
         return;
     }
+    // OA-60: the systems in this device's store reach the card as the move always carried them.
+    if (kind == 3) systemsToMovedCard(mSdMoveCard + "/nano/systems.json");
     if (kind == 3 && incomplete) {
         ALOGW("sdmove: ES-DE moved in part; Nano's own files and %s kept", kEsdeStage);
         esdeStoreReload(false);

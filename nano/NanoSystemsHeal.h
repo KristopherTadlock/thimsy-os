@@ -175,17 +175,20 @@ std::vector<size_t> cardSystems(const std::vector<bool>& deviceOnly);
 // file keeps the card's systems and this device's own as they are, and a card never changes this
 // device's own (OA-56: not at adoption, not at any later card). A card's systems list never has them.
 
-// Whether this device's own system is the same system as the card's with its id, so that the view
-// shows one system, not two. Proposed (owner question in TODO.md): it is when both ROM folders name
-// one catalog platform (samePlatform: an auto-added system, or one made from the emulator catalog,
-// always names one), or when both have one ROM folder (sameRomDir) and this device's has no folder the
-// card's does not (unscanned, from foldersNotScanned of their configured folders: the folders each was
-// given, else its default folders on internal storage, so the answer does not hang on what is mounted).
-// Then the view shows the card's entry, with this device's launch fields (OA-46), and scans this
-// device's folders the card's does not as well (XmbSystem::deviceSources), so none of its games leaves
-// the view. Anything else (two devices' "New System", each with folders of its own) is a different
-// system, shown apart (deviceOnlyViewIds).
-bool deviceOnlyIsCards(bool samePlatform, bool sameRomDir, const std::vector<std::string>& unscanned);
+// Whether this device's own system and a card's system are one system, so that the view shows one
+// entry, not two. OA-60 (owner): they are when they are the same platform: both ROM folders map to one
+// catalog platform (samePlatform: an auto-added system, or one made from the emulator catalog, always
+// names one), or they share a ROM folder name (sameRomDir, without regard to ASCII case), whatever
+// their ids. Then the view shows one entry: the card's, with its name and icon and this device's
+// emulator (its launch fields, OA-46), which scans this device's folders the card's does not as well
+// (XmbSystem::deviceSources, from foldersNotScanned), so the games from both are listed once. Anything
+// else is a different system, shown apart (deviceOnlyViewIds, deviceOnlyViewNames).
+bool deviceOnlyIsCards(bool samePlatform, bool sameRomDir);
+
+// The card's system whose entry shows this device's own system ownId (OA-60), as an index into
+// cardIds (the card's systems' ids, in the view's order): of those same marks as one system with it
+// (deviceOnlyIsCards; same is cardIds' size), the one with ownId, else the first. -1 when none is.
+int shownByCard(const std::string& ownId, const std::vector<std::string>& cardIds, const std::vector<bool>& same);
 
 // Those of folders (in order, each once) that scanned, a system's scan folders, does not have. Folders
 // are compared as written, with a trailing '/' left out.
@@ -200,13 +203,13 @@ bool inFolder(const std::string& path, const std::string& folder);
 struct LocalSystem {
     std::string id;
     bool deviceOnly = false;
-    bool cards = false;   // device-only and the same system as the card's with its id (deviceOnlyIsCards)
+    bool cards = false;   // device-only and one system with a card's, whose entry shows it (shownByCard)
 };
 
 // The ids the view shows this device's own systems under. local is nano_systems.json's systems as
 // stored (the card's and this device's own), cardIds the card's systems' ids. Each device-only system
-// is shown, as (its index into local, the id the view shows it under), except one that is the card's
-// system with its id (cards): the card's entry shows it. One whose id a card system, or a device-only
+// is shown, as (its index into local, the id the view shows it under), except one a card's system is
+// (cards): the card's entry shows it. One whose id a card system, or a device-only
 // system shown before it, also has gets a view id by nano_makeUniqueSystem's suffix scheme (id_2,
 // id_3, ...: the first no system in local and no card system has), so both show and neither takes the
 // other's fields. Only the view's: nano_systems.json keeps its own id (XmbSystem::storedId), and its
@@ -218,6 +221,13 @@ std::vector<std::pair<size_t, std::string>> deviceOnlyViewIds(const std::vector<
 // it (taken, compared without regard to ASCII case); else name followed by " 2", " 3", ...: the first
 // none has. Only the view's, like the id (XmbSystem::storedName).
 std::string distinctName(const std::string& name, const std::vector<std::string>& taken);
+
+// OA-60: the names the view shows this device's own systems under, those deviceOnlyViewIds shows, in
+// that order (ownNames, their stored names). A different system with the name of one the view shows
+// before it (cardNames, the card's systems', then the ones given here so far) gets a number after it
+// (distinctName: "New System 2"), only in the view: the stored name is unchanged.
+std::vector<std::string> deviceOnlyViewNames(const std::vector<std::string>& cardNames,
+                                             const std::vector<std::string>& ownNames);
 
 // Whether one of refs (systems' iconRefs) names the file path ("file:<path>", gsIconFileSelect's form).
 bool iconFileUsed(const std::string& path, const std::vector<std::string>& refs);

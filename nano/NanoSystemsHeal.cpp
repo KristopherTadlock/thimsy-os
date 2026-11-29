@@ -439,8 +439,16 @@ std::vector<size_t> cardSystems(const std::vector<bool>& deviceOnly) {
     return out;
 }
 
-bool deviceOnlyIsCards(bool samePlatform, bool sameRomDir, const std::vector<std::string>& unscanned) {
-    return samePlatform || (sameRomDir && unscanned.empty());
+bool deviceOnlyIsCards(bool samePlatform, bool sameRomDir) { return samePlatform || sameRomDir; }
+
+int shownByCard(const std::string& ownId, const std::vector<std::string>& cardIds, const std::vector<bool>& same) {
+    int first = -1;
+    for (size_t i = 0; i < cardIds.size() && i < same.size(); i++) {
+        if (!same[i]) continue;
+        if (cardIds[i] == ownId) return (int)i;
+        if (first < 0) first = (int)i;
+    }
+    return first;
 }
 
 static std::string folderKey(const std::string& f) {
@@ -504,6 +512,16 @@ std::string distinctName(const std::string& name, const std::vector<std::string>
         const std::string n = name + " " + std::to_string(k);
         if (!have.count(asciiLower(n))) return n;
     }
+}
+
+std::vector<std::string> deviceOnlyViewNames(const std::vector<std::string>& cardNames,
+                                             const std::vector<std::string>& ownNames) {
+    std::vector<std::string> shown = cardNames, out;
+    for (const auto& n : ownNames) {
+        out.push_back(distinctName(n, shown));
+        shown.push_back(out.back());
+    }
+    return out;
 }
 
 bool iconFileUsed(const std::string& path, const std::vector<std::string>& refs) {

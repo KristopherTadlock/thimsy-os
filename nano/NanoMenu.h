@@ -246,11 +246,13 @@ public:
         // OA-56: made while no card was in use (systemMadeHere), so this device's own: shown beside the
         // card's systems, never written into the card's list (esdeSystemsJson), and never changed by a
         // card (NanoMenu::systemsView computes the view; nothing a card brings is stored into it).
+        // Move ES-DE to microSD clears it when the card has no list yet (systemsToMovedCard, OA-60).
         bool deviceOnly = false;
-        // OA-56, the view's only (systemsView): a system of this device's own shown under another id and
-        // name than nano_systems.json keeps, because a different card system has its id. storedId and
-        // storedName are its own, which every save writes (systemToJson); viewName is the name the view
-        // gave it, so a name the user gives it is saved as theirs. All empty for any other system.
+        // OA-56, the view's only (systemsView): a system of this device's own shown under another id or
+        // name than nano_systems.json keeps, because a different card system has its id, or a system the
+        // view shows before it has its name (OA-60: "New System 2"). storedId and storedName are its own,
+        // which every save writes (systemToJson); viewName is the name the view gave it, so a name the
+        // user gives it is saved as theirs. All empty for any other system.
         std::string storedId;
         std::string storedName;
         std::string viewName;
@@ -267,10 +269,12 @@ public:
         std::string iconRef;       // builtin:N | retroarch:name | core:name | file:/abs | ""
         std::vector<ScanSource> scanSources; // user-chosen scan locations (empty = legacy default)
         // OA-56, the view's only (systemsView; never stored, never written to the card): on a card's
-        // system that shows this device's own system with its id (the same system), that system's
-        // folders the card's has not. Scanned beside its folders (they never replace its default
-        // folders), so none of this device's games leaves the view.
+        // system that shows this device's own system (one system: the same platform, OA-60), that
+        // system's folders the card's has not. Scanned beside its folders (they never replace its
+        // default folders), so none of this device's games leaves the view.
         std::vector<ScanSource> deviceSources;
+        // OA-60, the view's only: on a system in mXmbHeld, the id of the card's system whose entry shows it.
+        std::string shownBy;
         // Default folder-name aliases the user has removed from this system's scan (lowercased,
         // e.g. "sfc"). Only consulted when scanSources is empty (default-scan mode); a removed alias
         // is skipped in buildScanCandidates so its ROMs/<alias> folders are no longer scanned.
@@ -1595,15 +1599,16 @@ private:
     bool dropHiddenRecents();                          // true when Recently Played lost an entry
     void refreshListsAfterHide();                      // re-filter systems + rebuild open levels
     std::vector<XmbSystem> mXmbSystems;
-    // OA-56: this device's own systems that a card's entry with their id shows (the same system,
-    // systemsView), held as nano_systems.json has them and written back unchanged with every save.
+    // OA-56: this device's own systems that a card's entry shows (one system: the same platform,
+    // OA-60; systemsView; shownBy names that entry), held as nano_systems.json has them and written
+    // back unchanged with every save.
     std::vector<XmbSystem> mXmbHeld;
     // OA-56's one view, from nano_systems.json's systems as stored (loadSystemsConfig): it holds this
     // device's own systems the card's entries show (mXmbHeld) and gives the others it shows under
     // another id their view id and name. Nothing in it is stored.
     void systemsView(std::vector<XmbSystem>* list);
-    // Whether own, one of this device's own systems, is card, the card's system with its id
-    // (nanosys::deviceOnlyIsCards); *ownFolders, when given, gets own's folders card has not.
+    // Whether own, one of this device's own systems, and card, a card's system, are one system (the
+    // same platform, nanosys::deviceOnlyIsCards); *ownFolders, when given, gets own's folders card has not.
     bool sameSystemAsCards(const XmbSystem& own, const XmbSystem& card, std::vector<ScanSource>* ownFolders);
     std::vector<std::string> mCatalogPlatformIds;   // the emulator catalog's platform ids, lowercased
     bool samePlatform(const std::string& romDirA, const std::string& romDirB);
@@ -4334,6 +4339,9 @@ private:
     // Nano's systems (nano/systems.json, custom_systems/es_systems.xml) and settings (es_settings.xml).
     void esdeStoreSaveSystems();
     bool esdeStoreAdoptSystems();
+    // OA-60: after Move ES-DE to microSD, with cardList (the card's nano/systems.json) not there, the
+    // systems the view shows of this device's own become the card's, as the move always carried them.
+    void systemsToMovedCard(const std::string& cardList);
     void esdeStoreWriteCustomSystems();
     void esdeStoreApplySettings();
     void esdeStoreSettingChanged(const std::string& prop);
