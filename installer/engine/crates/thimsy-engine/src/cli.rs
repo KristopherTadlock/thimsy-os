@@ -391,15 +391,11 @@ fn dispatch(
                 Some(id) => {
                     let l = linux_cards(&cat, cards.as_deref())?;
                     let d = l.cards.device(id)?;
-                    let card = d.card.as_ref();
                     let layout = l.cards.layout_of(d);
-                    match (card, layout) {
-                        (Some(c), Some(layout)) => Some(drives::Needs {
-                            min_bytes: c.min_bytes,
-                            games_start: layout.games_start,
-                        }),
-                        _ => None,
-                    }
+                    d.card.as_ref().zip(layout).map(|(c, layout)| drives::Needs {
+                        min_bytes: c.min_bytes,
+                        games_start: layout.games_start,
+                    })
                 }
                 None => None,
             };
