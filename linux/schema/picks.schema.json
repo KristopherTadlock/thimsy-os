@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://thimsy.invalid/linux/schema/picks.schema.json",
   "title": "Thimsy emulator_config/devices/<id>/picks.json",
-  "description": "One device's emulator picks, per system and per game (OA-46; LIBRARY-FORMAT.md 4.25; per_device_config_plan.md 2.2). Written only by the device whose set it is; merged per entry with the device's local picks, the card's entry winning a clash. A system is listed only where its pick differs from the device's image default. Thimsy-new file: strict at the top, open per entry, so a newer writer's fields survive. Only the draft-07 keywords devicejson.py validates are used.",
+  "description": "One device's emulator picks, per system and per game (OA-46; LIBRARY-FORMAT.md 4.25; per_device_config_plan.md 2.2). Written only by the device whose set it is. While its card is in use it is read over the device's local picks per entry, the card's entry winning a clash; the two never update each other (OA-56). A system is listed only where its pick differs from the device's image default. Thimsy-new file: strict at the top, open per entry, so a newer writer's fields survive. Only the draft-07 keywords devicejson.py validates are used.",
   "type": "object",
   "required": ["version"],
   "additionalProperties": false,

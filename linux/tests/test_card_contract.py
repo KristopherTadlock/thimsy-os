@@ -109,8 +109,6 @@ LINUX_MAY_ADD = re.compile(
     r"^(?:ES-DE/nano/format\.json$"
     r"|emulator_config/card\.json$"
     r"|emulator_config/devices/linux-" + SET_ID + "/"
-    r"|emulator_config/conflicts/linux-" + SET_ID + "/"
-    r"|emulator_config/fallback/[A-Za-z0-9-]+/[a-z0-9_-]+/"
     r"|emulator_config/retroarch/(?:saves|states)/(?:[^/]+/)*[^/]+$"
     r"|emulator_config/ppsspp/PSP/(?:SAVEDATA|PPSSPP_STATE)/"
     r"|emulator_config/scummvm/saves/"
@@ -280,7 +278,8 @@ class Rejections(unittest.TestCase):
                 ("a space", lambda d: d.update(id="linux-9c1d 0e7a42")),
                 ("a serial ending in '.', which FAT and exFAT drop",
                  lambda d: d.update(id="linux-9c1d0e7a42.")),
-                ("the local-only 'changed' field", lambda d: d.update(changed=True)),
+                ("the local-only 'live' field", lambda d: d.update(live="local")),
+                ("the dropped 'changed' field (OA-56)", lambda d: d.update(changed=True)),
                 ("the local-only 'migration' field", lambda d: d.update(migration="slots-pending")),
                 ("the user's device name", lambda d: d.update(deviceName="My ARC")),
                 ("an unknown id source", lambda d: d.update(source="mac")),
@@ -503,20 +502,21 @@ class Vectors(unittest.TestCase):
         for name in ("Thimsy/PortMaster.img", "/storage/ports"):
             self.assertIn(name, text)
 
-    def test_link_merge_conflicts_are_kept_under_linux_own_id(self):
-        """4.15: Linux writes conflicts/ only under its own id; section 3 lists it, the fallback and PortMaster."""
-        self.assertRegex("emulator_config/conflicts/linux-9c1d0e7a42b35f86/ppsspp/PSP/SAVEDATA/x/DATA.BIN",
-                         LINUX_MAY_ADD)
-        self.assertNotRegex("emulator_config/conflicts/android-0123456789abcdef/ppsspp/PSP/SAVEDATA/x/DATA.BIN",
-                            LINUX_MAY_ADD)
-        # A shared file that lost a clash keeps its own name (4.15); the fallback is under its card's id.
-        self.assertRegex("emulator_config/conflicts/linux-9c1d0e7a42b35f86/ppsspp/PSP/SAVEDATA/x/DATA.BIN.20261128-2",
-                         LINUX_MAY_ADD)
-        self.assertRegex("emulator_config/fallback/1A2B-3C4D/ppsspp/PSP/SAVEDATA/x/DATA.BIN", LINUX_MAY_ADD)
-        self.assertNotRegex("emulator_config/fallback/ppsspp/DATA.BIN", LINUX_MAY_ADD)
+    def test_no_clash_copies_or_fallback_on_the_card(self):
+        """4.15 (OA-56): nothing local is overwritten and nothing is merged back, so no build writes
+        emulator_config/conflicts/ or emulator_config/fallback/; section 3 lists PortMaster but neither."""
+        for rel in ("emulator_config/conflicts/linux-9c1d0e7a42b35f86/ppsspp/PSP/SAVEDATA/x/DATA.BIN",
+                    "emulator_config/conflicts/linux-9c1d0e7a42b35f86/ppsspp/PSP/SAVEDATA/x/DATA.BIN.20261128-2",
+                    "emulator_config/fallback/1A2B-3C4D/ppsspp/PSP/SAVEDATA/x/DATA.BIN"):
+            with self.subTest(file=rel):
+                self.assertNotRegex(rel, LINUX_MAY_ADD)
+        for card in (ANDROID, LINUXW):
+            for folder in ("conflicts", "fallback"):
+                self.assertFalse((card / "emulator_config" / folder).exists(), (card.name, folder))
         tree = DOC.read_text(encoding="utf-8").split("## 3. Layout and owners", 1)[1].split("## 4.", 1)[0]
-        for folder in ("conflicts/<id>/", "fallback/<card id>/<card folder>/", "PortMaster.img"):
-            self.assertIn(folder, tree)
+        self.assertIn("PortMaster.img", tree)
+        for folder in ("conflicts/<id>/", "fallback/<card id>/"):
+            self.assertNotIn(folder, tree, "withdrawn by OA-56")
         for gone in ("slot-kept/", "thimsy-older/", ".thimsy-run.json", "<family>", "states/<core>"):
             self.assertNotIn(gone, tree, "dropped by OA-55")
 
