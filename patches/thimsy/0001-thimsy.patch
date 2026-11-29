@@ -184856,7 +184856,7 @@ index 00000000000..74a9944febe
 +} // namespace renderengine
 +} // namespace android
 diff --git a/frameworks/native/services/gammapad/Android.bp b/frameworks/native/services/gammapad/Android.bp
-index a164106f4c2..601e8e0b2bd 100644
+index a164106f4c2..35752a52515 100644
 --- a/frameworks/native/services/gammapad/Android.bp
 +++ b/frameworks/native/services/gammapad/Android.bp
 @@ -11,6 +11,7 @@ cc_binary {
@@ -184867,6 +184867,33 @@ index a164106f4c2..601e8e0b2bd 100644
          "ScreenMapMode.cpp",
      ],
      shared_libs: [
+@@ -35,3 +36,26 @@ cc_binary {
+         "-Werror",
+     ],
+ }
++
++// Host unit tests (test/*_test.cpp): `atest --host gammapad_unit_tests`. The rumble route, the
++// single-instance guard and the face buttons through InputTransformer.
++cc_test_host {
++    name: "gammapad_unit_tests",
++    srcs: [
++        "test/*_test.cpp",
++        "InputTransformer.cpp",
++    ],
++    shared_libs: [
++        "libbase",
++        "liblog",
++    ],
++    cflags: [
++        "-Wall",
++        "-Werror",
++        "-Wno-unused-parameter",
++    ],
++    test_suites: ["general-tests"],
++    test_options: {
++        unit_test: true,
++    },
++}
 diff --git a/frameworks/native/services/gammapad/BrowserMode.cpp b/frameworks/native/services/gammapad/BrowserMode.cpp
 new file mode 100644
 index 00000000000..d84a26fcaf0
@@ -185635,8 +185662,512 @@ index 00000000000..a91ce7e4ca5
 +};
 +
 +} // namespace gammapad
+diff --git a/frameworks/native/services/gammapad/ForceFeedback.cpp b/frameworks/native/services/gammapad/ForceFeedback.cpp
+index ee13a103273..3b4ac512f3c 100644
+--- a/frameworks/native/services/gammapad/ForceFeedback.cpp
++++ b/frameworks/native/services/gammapad/ForceFeedback.cpp
+@@ -26,6 +26,8 @@ static constexpr int MAX_EFFECTS = 16;
+ // Resolve a device name (e.g. "sc27xx:vibrator") to its /dev/input/eventN path
+ // by opening each event device and querying EVIOCGNAME.
+ // If the input already starts with '/', return it as-is (literal path).
++// gammapad's own virtual pad is never chosen: it shares its name with a real Xbox pad
++// ("Xbox Wireless Controller"), and rumble written to it would come straight back here.
+ static std::string resolveFFDevicePath(const std::string& nameOrPath) {
+     if (nameOrPath.empty()) return "";
+     if (nameOrPath[0] == '/') return nameOrPath;
+@@ -36,6 +38,12 @@ static std::string resolveFFDevicePath(const std::string& nameOrPath) {
+         int fd = open(devPath.c_str(), O_RDONLY);
+         if (fd < 0) continue;
+ 
++        char phys[256] = {};
++        if (ioctl(fd, EVIOCGPHYS(sizeof(phys) - 1), phys) >= 0
++                && strncmp(phys, "gammapad-", 9) == 0) {
++            close(fd);
++            continue;
++        }
+         char name[256] = {};
+         if (ioctl(fd, EVIOCGNAME(sizeof(name)), name) >= 0) {
+             // Trim trailing whitespace
+@@ -75,6 +83,7 @@ void ForceFeedback::loadConfig() {
+     if (mPwmIntensity > 255) mPwmIntensity = 255;
+ 
+     std::string ffDevice = GetProperty("persist.gammaos.gamepad.ff_vibrate_device", "");
++    mVibrationDevice = ffDevice;
+     std::string newPath = resolveFFDevicePath(ffDevice);
+     if (!ffDevice.empty() && newPath.empty()) {
+         LOG(WARNING) << "Could not resolve FF device: " << ffDevice;
+@@ -141,33 +150,27 @@ void ForceFeedback::handleUpload(int uinputFd,
+ 
+     upload.retval = 0;
+ 
+-    // Try native FF path first: find a physical device with FF support
+-    int physFd = findPhysicalWithFF(devices);
+-    if (physFd >= 0) {
++    // A game changes a rumble's strength by uploading it again under the same id: a pad that has
++    // it already gets the new version in the same slot (a new slot each time would fill the pad's
++    // few). A pad that doesn't have it yet gets it when it is played there.
++    for (auto& [fd, dev] : devices) {
++        auto it = dev.ffEffects.find(upload.effect.id);
++        if (it == dev.ffEffects.end()) continue;
+         struct ff_effect physEffect = upload.effect;
+-        physEffect.id = -1;  // Let kernel assign ID
+-
+-        if (ioctl(physFd, EVIOCSFF, &physEffect) >= 0) {
+-            // Track mapping: virtual effect ID -> physical
+-            auto& dev = devices[physFd];
+-            dev.ffEffects[upload.effect.id] = physEffect.id;
+-            LOG(VERBOSE) << "FF upload: virtual " << upload.effect.id
+-                         << " -> physical " << physEffect.id;
+-        } else {
+-            LOG(WARNING) << "Physical FF upload failed: " << strerror(errno);
++        physEffect.id = static_cast<int16_t>(it->second);
++        if (ioctl(fd, EVIOCSFF, &physEffect) < 0) {
++            LOG(WARNING) << "FF update on " << dev.name << " failed: " << strerror(errno);
+         }
+     }
+ 
+-    // Also store locally for PWM fallback path
+-    VirtualEffect ve;
++    // Kept for the pad it plays on next and for the built-in motor.
++    VirtualEffect& ve = mEffects[upload.effect.id];
+     ve.effect = upload.effect;
+-    ve.playing = false;
+-    mEffects[upload.effect.id] = ve;
+-    LOG(INFO) << "FF upload stored: id=" << upload.effect.id
+-              << " type=" << upload.effect.type
+-              << " strong=" << upload.effect.u.rumble.strong_magnitude
+-              << " weak=" << upload.effect.u.rumble.weak_magnitude
+-              << " total_effects=" << mEffects.size();
++    LOG(VERBOSE) << "FF upload stored: id=" << upload.effect.id
++                 << " type=" << upload.effect.type
++                 << " strong=" << upload.effect.u.rumble.strong_magnitude
++                 << " weak=" << upload.effect.u.rumble.weak_magnitude
++                 << " total_effects=" << mEffects.size();
+ 
+     if (ioctl(uinputFd, UI_END_FF_UPLOAD, &upload) < 0) {
+         LOG(ERROR) << "UI_END_FF_UPLOAD failed: " << strerror(errno);
+@@ -196,94 +199,208 @@ void ForceFeedback::handleErase(int uinputFd,
+         }
+     }
+ 
+-    // Erase from local tracking
+-    mEffects.erase(erase.effect_id);
++    // Erase from local tracking (the built-in motor stops if it plays it)
++    auto it = mEffects.find(erase.effect_id);
++    if (it != mEffects.end()) {
++        if (it->second.onBuiltIn) stopBuiltIn(it->second);
++        mEffects.erase(it);
++    }
+ 
+     if (ioctl(uinputFd, UI_END_FF_ERASE, &erase) < 0) {
+         LOG(ERROR) << "UI_END_FF_ERASE failed: " << strerror(errno);
+     }
+ }
+ 
++RumbleRoute ForceFeedback::route(const std::unordered_map<int, PhysicalDevice>& devices) const {
++    std::vector<RumblePad> pads;
++    pads.reserve(devices.size());
++    for (const auto& [fd, dev] : devices) {
++        RumblePad p;
++        p.fd = fd;
++        p.name = dev.name;
++        p.builtIn = dev.builtIn;
++        p.motor = dev.motor;
++        p.hasFF = dev.hasFF;
++        pads.push_back(std::move(p));
++    }
++    return chooseRumbleRoute(pads, mLastPadFd, mVibrationDevice, !mDirectFFPath.empty());
++}
++
++void ForceFeedback::setLastPad(int physicalFd, const PhysicalDevice& dev) {
++    if (physicalFd == mLastPadFd) return;
++    mLastPadFd = physicalFd;
++    LOG(INFO) << "Rumble: pad in use " << dev.name
++              << (dev.builtIn ? " (the built-in motor)"
++                              : dev.hasFF ? " (its own motors)" : " (no rumble: silent)");
++}
++
+ void ForceFeedback::handlePlayStop(const struct input_event& ev,
+                                    std::unordered_map<int, PhysicalDevice>& devices) {
+     int effectId = ev.code;
+     bool play = (ev.value != 0);
+ 
+-    LOG(INFO) << "FF handlePlayStop: effect=" << effectId << " play=" << play
+-              << " tracked_effects=" << mEffects.size();
+-
+-    // Forward to physical devices with native FF
+-    for (auto& [fd, dev] : devices) {
+-        if (!dev.hasFF) continue;
+-        auto it = dev.ffEffects.find(effectId);
+-        if (it != dev.ffEffects.end()) {
+-            struct input_event playEv = {};
+-            playEv.type = EV_FF;
+-            playEv.code = it->second;
+-            playEv.value = ev.value;
+-            write(fd, &playEv, sizeof(playEv));
+-            LOG(INFO) << "FF forwarded to physical device fd=" << fd;
+-            return;  // Native FF handled it
+-        }
+-    }
++    LOG(VERBOSE) << "FF handlePlayStop: effect=" << effectId << " play=" << play
++                 << " tracked_effects=" << mEffects.size();
+ 
+-    // PWM fallback path
+     auto it = mEffects.find(effectId);
+     if (it == mEffects.end()) {
+         LOG(WARNING) << "FF effect " << effectId << " not found in tracked effects";
+         return;
+     }
+-
+     VirtualEffect& ve = it->second;
+-    ve.playing = play;
+ 
+-    if (play && ve.effect.type == FF_RUMBLE) {
+-        uint16_t strong = ve.effect.u.rumble.strong_magnitude;
+-        uint16_t weak = ve.effect.u.rumble.weak_magnitude;
+-        uint32_t duration = ve.effect.replay.length;
++    if (!play) {
++        stopOnPads(effectId, ve, devices, -1);
++        if (ve.onBuiltIn) stopBuiltIn(ve);
++        ve.playing = false;
++        return;
++    }
++
++    RumbleRoute r = route(devices);
++    if (r.kind != mLastRouteKind || r.fd != mLastRouteFd) {
++        auto devIt = devices.find(r.fd);
++        LOG(INFO) << "Rumble now goes to " << rumbleRouteName(r.kind)
++                  << (devIt != devices.end() ? " " + devIt->second.name
++                      : r.kind == RumbleRoute::kDirect ? " " + mDirectFFPath : std::string());
++        mLastRouteKind = r.kind;
++        mLastRouteFd = r.fd;
++    }
+ 
+-        LOG(INFO) << "FF PWM rumble: strong=" << strong << " weak=" << weak
+-                  << " duration=" << duration;
++    // Where it played before stops (the pad in use changed).
++    stopOnPads(effectId, ve, devices, r.kind == RumbleRoute::kPad ? r.fd : -1);
++    const bool builtIn = r.kind == RumbleRoute::kDirect || r.kind == RumbleRoute::kBuiltIn;
++    if (ve.onBuiltIn && (!builtIn || ve.builtInDirect != (r.kind == RumbleRoute::kDirect))) {
++        stopBuiltIn(ve);
++    }
+ 
+-        // Clamp duration for safety; allow longer effects for stronger feedback
+-        if (duration == 0 || duration > 1000) {
+-            duration = 1000;
++    switch (r.kind) {
++        case RumbleRoute::kPad: {
++            auto devIt = devices.find(r.fd);
++            if (devIt != devices.end()) playOnPad(r.fd, devIt->second, effectId, ve, ev.value);
++            break;
+         }
++        case RumbleRoute::kDirect:
++        case RumbleRoute::kBuiltIn:
++            playBuiltIn(ve, r.kind == RumbleRoute::kDirect);
++            break;
++        case RumbleRoute::kNone:
++            // An external pad without rumble is in use: the handheld's motor stays off.
++            break;
++    }
++    ve.playing = true;
++}
+ 
+-        if (!mDirectFFPath.empty()) {
+-            sendDirectFFVibration(strong, weak, duration);
+-        } else {
+-            sendPwmVibration(strong, weak, duration);
++void ForceFeedback::playOnPad(int fd, PhysicalDevice& dev, int effectId, VirtualEffect& ve,
++                              int value) {
++    auto m = dev.ffEffects.find(effectId);
++    if (m == dev.ffEffects.end()) {
++        struct ff_effect physEffect = ve.effect;
++        physEffect.id = -1;  // Let kernel assign ID
++        if (ioctl(fd, EVIOCSFF, &physEffect) < 0) {
++            LOG(WARNING) << "FF upload to " << dev.name << " failed: " << strerror(errno);
++            return;
+         }
+-    } else if (!play) {
+-        // Stop vibration
+-        LOG(INFO) << "FF PWM stop";
+-        if (!mDirectFFPath.empty()) {
+-            sendDirectFFVibration(0, 0, 0);
+-        } else {
+-            sendPwmVibration(0, 0, 0);
++        m = dev.ffEffects.emplace(effectId, physEffect.id).first;
++        LOG(VERBOSE) << "FF upload: virtual " << effectId << " -> physical " << physEffect.id;
++    }
++    struct input_event playEv = {};
++    playEv.type = EV_FF;
++    playEv.code = static_cast<uint16_t>(m->second);
++    playEv.value = value;
++    if (write(fd, &playEv, sizeof(playEv)) != static_cast<ssize_t>(sizeof(playEv))) {
++        LOG(WARNING) << "FF play on " << dev.name << " failed: " << strerror(errno);
++        return;
++    }
++    ve.onPads.insert(fd);
++    LOG(VERBOSE) << "FF forwarded to physical device fd=" << fd;
++}
++
++void ForceFeedback::stopOnPads(int effectId, VirtualEffect& ve,
++                               std::unordered_map<int, PhysicalDevice>& devices, int exceptFd) {
++    for (auto padIt = ve.onPads.begin(); padIt != ve.onPads.end(); ) {
++        int fd = *padIt;
++        if (fd == exceptFd) {
++            ++padIt;
++            continue;
+         }
++        auto devIt = devices.find(fd);
++        if (devIt != devices.end()) {
++            auto m = devIt->second.ffEffects.find(effectId);
++            if (m != devIt->second.ffEffects.end()) {
++                struct input_event stopEv = {};
++                stopEv.type = EV_FF;
++                stopEv.code = static_cast<uint16_t>(m->second);
++                stopEv.value = 0;
++                write(fd, &stopEv, sizeof(stopEv));
++            }
++        }
++        padIt = ve.onPads.erase(padIt);
+     }
+ }
+ 
+-void ForceFeedback::cancelDevice(int physicalFd) {
+-    auto devIt = mEffects.begin();
+-    while (devIt != mEffects.end()) {
+-        devIt->second.playing = false;
+-        ++devIt;
++void ForceFeedback::playBuiltIn(VirtualEffect& ve, bool direct) {
++    if (ve.effect.type != FF_RUMBLE) return;
++    uint16_t strong = ve.effect.u.rumble.strong_magnitude;
++    uint16_t weak = ve.effect.u.rumble.weak_magnitude;
++    uint32_t duration = ve.effect.replay.length;
++
++    LOG(VERBOSE) << "FF PWM rumble: strong=" << strong << " weak=" << weak
++                 << " duration=" << duration;
++
++    // Clamp duration for safety; allow longer effects for stronger feedback
++    if (duration == 0 || duration > 1000) {
++        duration = 1000;
++    }
++
++    if (direct) {
++        sendDirectFFVibration(strong, weak, duration);
++    } else {
++        sendPwmVibration(strong, weak, duration);
+     }
+-    // Send stop
+-    if (!mDirectFFPath.empty()) {
++    ve.onBuiltIn = true;
++    ve.builtInDirect = direct;
++}
++
++void ForceFeedback::stopBuiltIn(VirtualEffect& ve) {
++    LOG(VERBOSE) << "FF PWM stop";
++    if (ve.builtInDirect) {
+         sendDirectFFVibration(0, 0, 0);
+     } else {
+         sendPwmVibration(0, 0, 0);
+     }
++    ve.onBuiltIn = false;
++}
++
++void ForceFeedback::cancelDevice(int physicalFd, PhysicalDevice& dev) {
++    // That device's effects stop and are erased (it is closed next).
++    for (const auto& [virtualId, physicalId] : dev.ffEffects) {
++        struct input_event stopEv = {};
++        stopEv.type = EV_FF;
++        stopEv.code = static_cast<uint16_t>(physicalId);
++        stopEv.value = 0;
++        write(physicalFd, &stopEv, sizeof(stopEv));
++        ioctl(physicalFd, EVIOCRMFF, physicalId);
++    }
++    dev.ffEffects.clear();
++
++    // The built-in motor stops too, as before.
++    for (auto& [id, ve] : mEffects) {
++        ve.onPads.erase(physicalFd);
++        if (ve.onBuiltIn) stopBuiltIn(ve);
++        ve.playing = !ve.onPads.empty();
++    }
++
++    if (physicalFd == mLastPadFd) {
++        LOG(INFO) << "Rumble: " << dev.name << " is gone; back to the built-in pad";
++        mLastPadFd = -1;
++    }
++    if (physicalFd == mLastRouteFd) mLastRouteFd = -1;
+ }
+ 
+ void ForceFeedback::sendPwmVibration(uint16_t strong, uint16_t weak,
+                                      uint32_t durationMs) {
+     if (!mPwmEnabled) {
+-        LOG(INFO) << "PWM disabled, skipping vibration";
++        LOG(VERBOSE) << "PWM disabled, skipping vibration";
+         return;
+     }
+ 
+@@ -307,16 +424,16 @@ void ForceFeedback::sendPwmVibration(uint16_t strong, uint16_t weak,
+     msg.weak = weak;
+     msg.duration = durationMs;
+ 
+-    LOG(INFO) << "Sending PWM vibration: strong=" << msg.strong
+-              << " weak=" << msg.weak << " duration=" << msg.duration
+-              << " bridge_fd=" << mBridgeFd;
++    LOG(VERBOSE) << "Sending PWM vibration: strong=" << msg.strong
++                 << " weak=" << msg.weak << " duration=" << msg.duration
++                 << " bridge_fd=" << mBridgeFd;
+ 
+     ssize_t n = send(mBridgeFd, &msg, sizeof(msg), MSG_NOSIGNAL);
+     if (n < 0) {
+         LOG(WARNING) << "Bridge send failed: " << strerror(errno);
+         disconnectBridge();
+     } else {
+-        LOG(INFO) << "Bridge send OK: " << n << " bytes";
++        LOG(VERBOSE) << "Bridge send OK: " << n << " bytes";
+     }
+ }
+ 
+@@ -462,7 +579,7 @@ void ForceFeedback::sendDirectFFVibration(uint16_t strong, uint16_t weak,
+         ev.code = static_cast<uint16_t>(mDirectFFEffectId);
+         ev.value = 0;
+         write(mDirectFFfd, &ev, sizeof(ev));
+-        LOG(INFO) << "Direct FF stop";
++        LOG(VERBOSE) << "Direct FF stop";
+         return;
+     }
+ 
+@@ -497,8 +614,8 @@ void ForceFeedback::sendDirectFFVibration(uint16_t strong, uint16_t weak,
+         ev.value = 1;
+         write(mDirectFFfd, &ev, sizeof(ev));
+ 
+-        LOG(INFO) << "Direct FF steady: strong=" << strong << " weak=" << weak
+-                  << " duration=" << durationMs;
++        LOG(VERBOSE) << "Direct FF steady: strong=" << strong << " weak=" << weak
++                     << " duration=" << durationMs;
+         return;
+     }
+ 
+@@ -535,9 +652,9 @@ void ForceFeedback::sendDirectFFVibration(uint16_t strong, uint16_t weak,
+                                    this, onUs, offUs,
+                                    static_cast<int>(durationMs));
+ 
+-    LOG(INFO) << "Direct FF PWM: magnitude=" << magnitude
+-              << " onUs=" << onUs << " offUs=" << offUs
+-              << " duration=" << durationMs;
++    LOG(VERBOSE) << "Direct FF PWM: magnitude=" << magnitude
++                 << " onUs=" << onUs << " offUs=" << offUs
++                 << " duration=" << durationMs;
+ }
+ 
+ void ForceFeedback::sendToast(const std::string& text) {
+@@ -567,12 +684,4 @@ void ForceFeedback::sendToast(const std::string& text) {
+     }
+ }
+ 
+-int ForceFeedback::findPhysicalWithFF(
+-        std::unordered_map<int, PhysicalDevice>& devices) {
+-    for (auto& [fd, dev] : devices) {
+-        if (dev.hasFF) return fd;
+-    }
+-    return -1;
+-}
+-
+ } // namespace gammapad
+diff --git a/frameworks/native/services/gammapad/ForceFeedback.h b/frameworks/native/services/gammapad/ForceFeedback.h
+index 22c715c2d83..26cfbb4320e 100644
+--- a/frameworks/native/services/gammapad/ForceFeedback.h
++++ b/frameworks/native/services/gammapad/ForceFeedback.h
+@@ -3,11 +3,14 @@
+ #include <linux/input.h>
+ #include <linux/uinput.h>
+ #include <atomic>
++#include <set>
+ #include <string>
+ #include <thread>
+ #include <unordered_map>
+ #include <vector>
+ 
++#include "RumbleRoute.h"
++
+ namespace gammapad {
+ 
+ struct PhysicalDevice;
+@@ -43,25 +46,39 @@ public:
+                      std::unordered_map<int, PhysicalDevice>& devices,
+                      int requestId);
+ 
+-    // Handle EV_FF play/stop event from uinput.
++    // Handle EV_FF play/stop event from uinput. Plays it where RumbleRoute.h says.
+     void handlePlayStop(const struct input_event& ev,
+                         std::unordered_map<int, PhysicalDevice>& devices);
+ 
++    // A button on this pad was pressed: Auto's rumble follows it (RumbleRoute.h).
++    void setLastPad(int physicalFd, const PhysicalDevice& dev);
++
+     // Connect to the PWM vibration bridge socket.
+     bool connectBridge();
+ 
+     // Disconnect from the bridge.
+     void disconnectBridge();
+ 
+-    // Cancel all active effects on a physical device (e.g., on disconnect).
+-    void cancelDevice(int physicalFd);
++    // Stop and forget a physical device's effects before it is released (unplugged, or a full
++    // reload). If it was the pad in use, Auto's rumble goes back to the built-in pad.
++    void cancelDevice(int physicalFd, PhysicalDevice& dev);
+ 
+     // Send a toast message to the bridge for on-screen display.
+     void sendToast(const std::string& text);
+ 
+ private:
++    struct VirtualEffect;
++
+     void sendPwmVibration(uint16_t strong, uint16_t weak, uint32_t durationMs);
+-    int findPhysicalWithFF(std::unordered_map<int, PhysicalDevice>& devices);
++    RumbleRoute route(const std::unordered_map<int, PhysicalDevice>& devices) const;
++    // Plays the effect on a captured pad, uploading it there first if it isn't yet.
++    void playOnPad(int fd, PhysicalDevice& dev, int effectId, VirtualEffect& ve, int value);
++    // Stops the effect on the pads it plays on, but exceptFd.
++    void stopOnPads(int effectId, VirtualEffect& ve,
++                    std::unordered_map<int, PhysicalDevice>& devices, int exceptFd);
++    // The built-in motor: the direct path (Vibration Device) or the PWM bridge.
++    void playBuiltIn(VirtualEffect& ve, bool direct);
++    void stopBuiltIn(VirtualEffect& ve);
+ 
+     // Direct FF output (bypasses HAL for low-latency PWM)
+     bool openDirectFF();
+@@ -72,6 +89,13 @@ private:
+     int mPwmIntensity;  // 0-255
+     int mBridgeFd;
+ 
++    // The Vibration Device as set ("" = Auto), and the pad whose button was pressed last (-1: none).
++    std::string mVibrationDevice;
++    int mLastPadFd = -1;
++    // Where the last effect played, so a change is logged once.
++    RumbleRoute::Kind mLastRouteKind = RumbleRoute::kBuiltIn;
++    int mLastRouteFd = -1;
++
+     // Direct FF state
+     std::string mDirectFFPath;
+     int mDirectFFfd;
+@@ -83,10 +107,13 @@ private:
+     void stopDirectPwm();
+     void directPwmLoop(int onUs, int offUs, int totalMs);
+ 
+-    // Virtual effect ID -> effect details for PWM path
++    // Virtual effect ID -> the effect as the game uploaded it, and where it plays now.
+     struct VirtualEffect {
+-        struct ff_effect effect;
+-        bool playing;
++        struct ff_effect effect = {};
++        bool playing = false;
++        bool onBuiltIn = false;      // on the built-in motor
++        bool builtInDirect = false;  // ...through the direct path, not the PWM bridge
++        std::set<int> onPads;        // physical fds it plays on
+     };
+     std::unordered_map<int, VirtualEffect> mEffects;
+ };
 diff --git a/frameworks/native/services/gammapad/GamepadManager.cpp b/frameworks/native/services/gammapad/GamepadManager.cpp
-index 77d0b8b9aa0..3daefa36ced 100644
+index 77d0b8b9aa0..270712fd178 100644
 --- a/frameworks/native/services/gammapad/GamepadManager.cpp
 +++ b/frameworks/native/services/gammapad/GamepadManager.cpp
 @@ -44,6 +44,7 @@ enum EpollTag : uint32_t {
@@ -185694,7 +186225,29 @@ index 77d0b8b9aa0..3daefa36ced 100644
              // Check for external mouse mode toggle (QS tile) and combo timeout
              if (mMouseMode) {
                  if (mMouseMode->checkExternalToggle()) {
-@@ -997,6 +1017,11 @@ void GamepadManager::releaseDevice(int fd) {
+@@ -544,9 +564,12 @@ bool GamepadManager::grabDevice(const std::string& path) {
+     dev.vendor = vendor;
+     dev.product = product;
+     dev.hasFF = hasFF;
++    dev.builtIn = isBuiltInPad(vendor, product);
++    dev.motor = isVibratorMotor(nameStr);
+ 
+     // Discover this device's capabilities (keys, axes, absinfo)
+     discoverDeviceCapabilities(fd, dev);
++    dev.pad = !dev.motor && hasPadButtons(dev.discoveredKeys);
+ 
+     mDevices[fd] = std::move(dev);
+ 
+@@ -985,7 +1008,7 @@ void GamepadManager::releaseDevice(int fd) {
+     auto it = mDevices.find(fd);
+     if (it == mDevices.end()) return;
+ 
+-    mForceFeedback->cancelDevice(fd);
++    mForceFeedback->cancelDevice(fd, it->second);
+ 
+     // Restore hidden device node before closing
+     restoreDeviceNode(it->second);
+@@ -997,6 +1020,11 @@ void GamepadManager::releaseDevice(int fd) {
      LOG(INFO) << "Released device: " << it->second.path
                << " (" << it->second.name << ")";
      mDevices.erase(it);
@@ -185706,7 +186259,7 @@ index 77d0b8b9aa0..3daefa36ced 100644
  }
  
  void GamepadManager::releaseAllDevices() {
-@@ -1024,7 +1049,17 @@ void GamepadManager::handleInputEvent(int fd) {
+@@ -1024,7 +1052,17 @@ void GamepadManager::handleInputEvent(int fd) {
      if (!devIt->second.absMap.empty() || !devIt->second.keyMap.empty()) {
          mTransformer->setDeviceMaps(devIt->second.absMap, devIt->second.keyMap);
      }
@@ -185714,7 +186267,7 @@ index 77d0b8b9aa0..3daefa36ced 100644
 +    // The handheld's own pad (retrogame_joypad, 484b:1101 on every supported handheld) has the
 +    // Nintendo layout and reports its face buttons by their print; the transformer gives them to apps
 +    // by position, as other pads already report them.
-+    const bool nintendo = devIt->second.vendor == 0x484b && devIt->second.product == 0x1101;
++    const bool nintendo = isBuiltInPad(devIt->second.vendor, devIt->second.product);
 +    mTransformer->setSourceNintendo(nintendo);
 +    if (mVirtualGamepad)
 +        mVirtualGamepad->setSource(nintendo ? VirtualGamepad::kSourceNintendo : VirtualGamepad::kSourceXbox);
@@ -185725,8 +186278,13 @@ index 77d0b8b9aa0..3daefa36ced 100644
      bool mouseActive = mMouseMode && mMouseMode->isActive();
      bool screenMapActive = mScreenMapMode && mScreenMapMode->isActive();
  
-@@ -1049,7 +1084,9 @@ void GamepadManager::handleInputEvent(int fd) {
+@@ -1047,9 +1085,14 @@ void GamepadManager::handleInputEvent(int fd) {
+         }
+         if (n != sizeof(ev)) break;
  
++        // Auto's rumble follows the pad whose button was pressed last (RumbleRoute.h).
++        if (devIt->second.pad && isPadPress(ev)) mForceFeedback->setLastPad(fd, devIt->second);
++
          // SYN events: forward to virtual gamepad only when mouse mode is off
          if (ev.type == EV_SYN) {
 -            if (mMouseMode && mMouseMode->processEvent(ev)) {
@@ -185736,7 +186294,7 @@ index 77d0b8b9aa0..3daefa36ced 100644
                  // Consumed by mouse mode (combo or active)
              } else {
                  mVirtualGamepad->writeSyn();
-@@ -1062,11 +1099,14 @@ void GamepadManager::handleInputEvent(int fd) {
+@@ -1062,11 +1105,14 @@ void GamepadManager::handleInputEvent(int fd) {
          // Apply input transformation pipeline with per-device absinfo.
          // In mouse/screenmap mode, skip analog/DPAD conversions so the
          // mode gets clean stick and DPAD values separately.
@@ -185753,7 +186311,7 @@ index 77d0b8b9aa0..3daefa36ced 100644
                  // Event consumed by screen map mode
              } else if (mMouseMode && mMouseMode->processEvent(ev)) {
                  // Event consumed by mouse mode
-@@ -1074,7 +1114,7 @@ void GamepadManager::handleInputEvent(int fd) {
+@@ -1074,7 +1120,7 @@ void GamepadManager::handleInputEvent(int fd) {
                  // Update mouseActive flag in case mode just toggled
                  mouseActive = mMouseMode->isActive();
                  screenMapActive = mScreenMapMode && mScreenMapMode->isActive();
@@ -185762,7 +186320,7 @@ index 77d0b8b9aa0..3daefa36ced 100644
              } else {
                  mVirtualGamepad->writeEvent(ev);
              }
-@@ -1083,7 +1123,10 @@ void GamepadManager::handleInputEvent(int fd) {
+@@ -1083,7 +1129,10 @@ void GamepadManager::handleInputEvent(int fd) {
          // Write any extra events generated by axis-to-button
          const auto& extras = mTransformer->getExtraEvents();
          for (const auto& extra : extras) {
@@ -185774,7 +186332,7 @@ index 77d0b8b9aa0..3daefa36ced 100644
                  // consumed by screen map
              } else if (mMouseMode && mMouseMode->isActive()) {
                  mMouseMode->processEvent(extra);
-@@ -1104,6 +1147,20 @@ void GamepadManager::drainMouseFlushEvents() {
+@@ -1104,6 +1153,20 @@ void GamepadManager::drainMouseFlushEvents() {
      mMouseMode->clearFlushEvents();
  }
  
@@ -185795,8 +186353,25 @@ index 77d0b8b9aa0..3daefa36ced 100644
  void GamepadManager::handleInotifyEvent() {
      char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
      ssize_t len = read(mInotifyFd, buf, sizeof(buf));
+@@ -1199,14 +1262,14 @@ void GamepadManager::handleUinputEvent() {
+         if (n != sizeof(ev)) break;
+ 
+         if (ev.type == EV_UINPUT) {
+-            LOG(INFO) << "FF upload/erase: code=" << ev.code << " request_id=" << ev.value;
++            LOG(VERBOSE) << "FF upload/erase: code=" << ev.code << " request_id=" << ev.value;
+             if (ev.code == UI_FF_UPLOAD) {
+                 mForceFeedback->handleUpload(mVirtualGamepad->fd(), mDevices, ev.value);
+             } else if (ev.code == UI_FF_ERASE) {
+                 mForceFeedback->handleErase(mVirtualGamepad->fd(), mDevices, ev.value);
+             }
+         } else if (ev.type == EV_FF) {
+-            LOG(INFO) << "FF play/stop: effect=" << ev.code << " value=" << ev.value;
++            LOG(VERBOSE) << "FF play/stop: effect=" << ev.code << " value=" << ev.value;
+             mForceFeedback->handlePlayStop(ev, mDevices);
+         }
+     }
 diff --git a/frameworks/native/services/gammapad/GamepadManager.h b/frameworks/native/services/gammapad/GamepadManager.h
-index 2e09a0836ee..f9066fd502f 100644
+index 2e09a0836ee..2613fac0781 100644
 --- a/frameworks/native/services/gammapad/GamepadManager.h
 +++ b/frameworks/native/services/gammapad/GamepadManager.h
 @@ -1,10 +1,13 @@
@@ -185813,7 +186388,19 @@ index 2e09a0836ee..f9066fd502f 100644
  #include "MouseMode.h"
  #include "ScreenMapMode.h"
  
-@@ -74,6 +77,10 @@ private:
+@@ -25,6 +28,11 @@ struct PhysicalDevice {
+     uint16_t vendor = 0;
+     uint16_t product = 0;
+     bool hasFF;
++    // The handheld's own pad, a vibrator motor (never a pad), a pad with gamepad buttons
++    // (RumbleRoute.h): which pad's presses steer Auto's rumble.
++    bool builtIn = false;
++    bool motor = false;
++    bool pad = false;
+     // Map virtual FF effect IDs -> physical effect IDs
+     std::unordered_map<int, int> ffEffects;
+     // Per-device axis info (scancode -> absinfo) for correct normalization
+@@ -74,6 +82,10 @@ private:
      void checkConfigChange();
      void checkForegroundApp();
      void drainMouseFlushEvents();
@@ -185824,7 +186411,7 @@ index 2e09a0836ee..f9066fd502f 100644
  
      // Load per-app profiles (btn/combo remaps + action rules) from properties.
      void loadPerAppProfiles();
-@@ -159,6 +166,8 @@ private:
+@@ -159,6 +171,8 @@ private:
      std::unique_ptr<InputTransformer> mTransformer;
      std::unique_ptr<ForceFeedback> mForceFeedback;
      std::unique_ptr<MouseMode> mMouseMode;
@@ -185882,6 +186469,58 @@ index 06d4733bde6..c589aa58c59 100644
      bool mInvertLeft;
      bool mInvertRight;
      int mGlobalSensitivity;   // -3..+3
+diff --git a/frameworks/native/services/gammapad/InstanceLock.h b/frameworks/native/services/gammapad/InstanceLock.h
+new file mode 100644
+index 00000000000..6d3d7b7851f
+--- /dev/null
++++ b/frameworks/native/services/gammapad/InstanceLock.h
+@@ -0,0 +1,46 @@
++#pragma once
++
++// One gammapad at a time. A second copy beside the init service (one was seen started by hand on
++// test 42) would restore the first one's hidden source nodes, fight it for the pads and share its
++// vibration bridge. The first copy binds an abstract socket name and holds it while it runs (the
++// kernel frees it when the process ends, even on a crash). A copy that finds the name taken exits.
++
++#include <errno.h>
++#include <stddef.h>
++#include <string.h>
++#include <sys/socket.h>
++#include <sys/un.h>
++#include <unistd.h>
++
++#include <algorithm>
++#include <string>
++
++namespace gammapad {
++
++static constexpr const char* kInstanceName = "gammapad_instance";
++
++enum class InstanceLock { kHeld, kTaken, kUnknown };
++
++// Binds the abstract name; on kHeld *fd holds it (keep it open). kTaken: another process holds it.
++// kUnknown: the check itself failed (no socket, or a refused bind), so the caller runs anyway.
++inline InstanceLock holdInstanceLock(const std::string& name, int* fd) {
++    *fd = -1;
++    int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
++    if (s < 0) return InstanceLock::kUnknown;
++    struct sockaddr_un addr = {};
++    addr.sun_family = AF_UNIX;
++    // Abstract namespace: a leading \0, then the name (no file, nothing to clean up).
++    size_t len = std::min(name.size(), sizeof(addr.sun_path) - 1);
++    memcpy(addr.sun_path + 1, name.data(), len);
++    socklen_t addrLen = static_cast<socklen_t>(offsetof(struct sockaddr_un, sun_path) + 1 + len);
++    if (bind(s, reinterpret_cast<struct sockaddr*>(&addr), addrLen) == 0) {
++        *fd = s;
++        return InstanceLock::kHeld;
++    }
++    int err = errno;
++    close(s);
++    errno = err;   // for the caller's log
++    return err == EADDRINUSE ? InstanceLock::kTaken : InstanceLock::kUnknown;
++}
++
++} // namespace gammapad
 diff --git a/frameworks/native/services/gammapad/MouseMode.cpp b/frameworks/native/services/gammapad/MouseMode.cpp
 index 601a4783998..36a71583dbd 100644
 --- a/frameworks/native/services/gammapad/MouseMode.cpp
@@ -185928,6 +186567,189 @@ index 05dd74f923f..637d977f278 100644
      int mComboBtn1Code;
      int mComboBtn2Code;
      int mComboHoldMs;
+diff --git a/frameworks/native/services/gammapad/README.md b/frameworks/native/services/gammapad/README.md
+index fff4b1f0569..7730207dd40 100644
+--- a/frameworks/native/services/gammapad/README.md
++++ b/frameworks/native/services/gammapad/README.md
+@@ -58,14 +58,16 @@ Physical HID Controllers
+ 
+ | File | Description |
+ |------|-------------|
+-| `main.cpp` | Daemon entry point, signal handling |
++| `main.cpp` | Daemon entry point, signal handling, one instance only (`InstanceLock.h`) |
+ | `gammapad.rc` | init.rc service definition |
+ | `GamepadManager.h/cpp` | Core: device grab/release, epoll loop, hotplug, config reload, virtual device lifecycle |
+ | `InputTransformer.h/cpp` | Event transformation pipeline: .kl mapping, normalization, calibration, remapping, axis-to-button, DPAD conversion, blacklists |
+ | `KeyLayoutParser.h/cpp` | Parses Android `.kl` files for axis/key mapping, heuristic remapping, collision resolution |
+ | `VirtualGamepad.h/cpp` | uinput virtual device creation with custom identity, axes, and buttons |
+-| `ForceFeedback.h/cpp` | Force feedback: native forwarding to physical devices + PWM vibration bridge fallback |
+-| `Android.bp` | Build rule (`cc_binary`, links `libbase`, `liblog`) |
++| `ForceFeedback.h/cpp` | Force feedback: each effect to the pad in use, the built-in motor (PWM vibration bridge) or the Vibration Device |
++| `RumbleRoute.h` | Where an effect goes (pure; unit tested) |
++| `test/*_test.cpp` | Host unit tests (`gammapad_unit_tests`): the rumble route, the instance lock, the face buttons |
++| `Android.bp` | Build rules (`cc_binary`, links `libbase`, `liblog`; `cc_test_host`) |
+ 
+ ### Settings UI (LineageParts)
+ 
+@@ -208,8 +210,9 @@ Example: `2:312:80:60:h` — when ABS_Z reaches 80%, emit BTN_TL2 press; release
+ 
+ | Property | Type | Default | Description |
+ |----------|------|---------|-------------|
+-| `pwm_enable` | int | `1` | Enable PWM vibration bridge fallback (uses device vibrator when controller lacks native FF). |
++| `pwm_enable` | int | `1` | Enable the built-in motor (the PWM vibration bridge and the direct path). |
+ | `pwm_intensity` | int | `255` | PWM vibration intensity (0–255). |
++| `ff_vibrate_device` | string | _(empty)_ | Vibration Device: a device name (or `/dev/input` path) that gets every rumble. Empty is Auto (see Force Feedback). |
+ 
+ ## Event Processing Pipeline
+ 
+@@ -256,9 +259,17 @@ An `inotify` watch on `/dev/input/` detects device addition/removal. New devices
+ 
+ ## Force Feedback
+ 
+-GammaPad supports two FF paths:
++GammaPad plays each effect in one place (`RumbleRoute.h`):
+ 
+-1. **Native forwarding**: If a physical device supports `FF_RUMBLE`, effect uploads and play/stop events are forwarded directly via ioctl.
+-2. **PWM vibration bridge**: For controllers without native FF, rumble events are sent over a Unix domain socket (`gammapad_vibrate`) to `GammapadVibrationBridge` (a SystemServer service), which triggers the device's built-in vibrator motor.
++1. **Vibration Device** (`ff_vibrate_device` set): a captured pad of that name that has `FF_RUMBLE`, else that device opened by name (the direct path). gammapad's own virtual pad is never chosen, though it shares the name "Xbox Wireless Controller".
++2. **Auto** (the default): the pad whose button (or d-pad) was pressed last.
++   - The built-in pad (`484b:1101`): the handheld's own motor, through the PWM vibration bridge. Rumble events go over a Unix domain socket (`gammapad_vibrate`) to `GammapadVibrationBridge` (a SystemServer service), which drives the default vibrator.
++   - An external pad with `FF_RUMBLE`: that pad. The effect is uploaded to it when it first plays there, and updated in the same slot after that.
++   - An external pad without `FF_RUMBLE`: nothing. The handheld's motor stays off.
++   - Before any press, and after the pad in use is unplugged: the built-in pad.
++
++A vibrator that is an input device (`sc27xx:vibrator`) is never a pad. A device without gamepad buttons (a pad's System Control node, volume keys) never changes the pad in use. Unplugging a pad stops its effects.
+ 
+ The virtual device always advertises `FF_RUMBLE` capability so apps can request vibration regardless of the physical controller's capabilities.
++
++Only one gammapad runs: the daemon holds the abstract socket name `gammapad_instance` (`InstanceLock.h`), and a second copy exits at once.
+diff --git a/frameworks/native/services/gammapad/RumbleRoute.h b/frameworks/native/services/gammapad/RumbleRoute.h
+new file mode 100644
+index 00000000000..33f26b3efef
+--- /dev/null
++++ b/frameworks/native/services/gammapad/RumbleRoute.h
+@@ -0,0 +1,121 @@
++#pragma once
++
++// Where a game's rumble goes (ForceFeedback). Pure, so its unit test runs on the host.
++//
++// Games rumble gammapad's virtual pad. gammapad passes each effect on to one place:
++//  - An explicit Vibration Device (persist.gammaos.gamepad.ff_vibrate_device) wins: a captured pad
++//    of that name that can rumble, else that device opened by name (the direct path).
++//  - Auto (no Vibration Device, the default): the pad whose button was pressed last. The built-in
++//    pad's rumble is the handheld's own motor (the PWM bridge). An external pad that can rumble
++//    (FF_RUMBLE) gets it. An external pad that can't gets none: the handheld's motor stays off.
++//    Before any press, and after the last pad pressed is unplugged, the built-in pad counts.
++// A vibrator motor that is an input device (the RG Cube's sc27xx:vibrator) is never a pad.
++
++#include <linux/input.h>
++
++#include <cctype>
++#include <cstdint>
++#include <set>
++#include <string>
++#include <vector>
++
++namespace gammapad {
++
++// The handheld's own pad (retrogame_joypad, 484b:1101 on every supported handheld).
++inline bool isBuiltInPad(uint16_t vendor, uint16_t product) {
++    return vendor == 0x484b && product == 0x1101;
++}
++
++// A vibrator motor that the kernel shows as an input device (sc27xx:vibrator): it is not a pad.
++inline bool isVibratorMotor(const std::string& name) {
++    std::string lower;
++    for (char c : name) lower += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
++    return lower.find("vibrator") != std::string::npos;
++}
++
++// A device whose presses pick the rumble pad: one with gamepad buttons (BTN_SOUTH to BTN_THUMBR).
++// A captured key-only device (a pad's System or Consumer Control node, volume keys) never does.
++inline bool hasPadButtons(const std::set<int>& keys) {
++    auto it = keys.lower_bound(BTN_GAMEPAD);
++    return it != keys.end() && *it <= BTN_THUMBR;
++}
++
++// An event that shows the player picked up this pad: a button press or a d-pad hat pushed. Sticks
++// and triggers don't count, so a resting pad's drift never takes the rumble from the one in use.
++inline bool isPadPress(const struct input_event& ev) {
++    if (ev.type == EV_KEY) return ev.value == 1;
++    if (ev.type == EV_ABS) {
++        return (ev.code == ABS_HAT0X || ev.code == ABS_HAT0Y) && ev.value != 0;
++    }
++    return false;
++}
++
++struct RumblePad {
++    int fd = -1;
++    std::string name;
++    bool builtIn = false;   // isBuiltInPad
++    bool motor = false;     // isVibratorMotor
++    bool hasFF = false;     // FF_RUMBLE
++};
++
++struct RumbleRoute {
++    enum Kind {
++        kPad,      // the captured pad fd
++        kDirect,   // the Vibration Device, opened by name (ForceFeedback's direct path)
++        kBuiltIn,  // the handheld's own motor (the PWM bridge)
++        kNone,     // nowhere: an external pad without rumble is in use
++    };
++    Kind kind = kBuiltIn;
++    int fd = -1;
++};
++
++// pads: the captured devices. lastFd: the pad pressed last (-1: none yet, or unplugged).
++// vibrationDevice: the Vibration Device's name ("" = Auto). directResolved: that name was found
++// among /dev/input's other devices.
++inline RumbleRoute chooseRumbleRoute(const std::vector<RumblePad>& pads, int lastFd,
++                                     const std::string& vibrationDevice, bool directResolved) {
++    RumbleRoute r;
++    if (!vibrationDevice.empty()) {
++        // A captured pad of that name, the one in use first (two pads can share a name).
++        const RumblePad* named = nullptr;
++        for (const auto& p : pads) {
++            if (p.motor || !p.hasFF || p.name != vibrationDevice) continue;
++            if (!named || p.fd == lastFd) named = &p;
++        }
++        if (named) {
++            r.kind = RumbleRoute::kPad;
++            r.fd = named->fd;
++            return r;
++        }
++        if (directResolved) {
++            r.kind = RumbleRoute::kDirect;
++            return r;
++        }
++        // Not found (unplugged): as Auto.
++    }
++    const RumblePad* last = nullptr;
++    for (const auto& p : pads) {
++        if (p.fd == lastFd) last = &p;
++    }
++    if (!last || last->builtIn || last->motor) {
++        r.kind = RumbleRoute::kBuiltIn;
++    } else if (last->hasFF) {
++        r.kind = RumbleRoute::kPad;
++        r.fd = last->fd;
++    } else {
++        r.kind = RumbleRoute::kNone;
++    }
++    return r;
++}
++
++inline const char* rumbleRouteName(RumbleRoute::Kind kind) {
++    switch (kind) {
++        case RumbleRoute::kPad: return "the pad";
++        case RumbleRoute::kDirect: return "the Vibration Device";
++        case RumbleRoute::kBuiltIn: return "the built-in motor";
++        case RumbleRoute::kNone: return "nowhere (the pad in use has no rumble)";
++    }
++    return "?";
++}
++
++} // namespace gammapad
 diff --git a/frameworks/native/services/gammapad/VirtualGamepad.cpp b/frameworks/native/services/gammapad/VirtualGamepad.cpp
 index 1334dc89453..44ab35d8de4 100644
 --- a/frameworks/native/services/gammapad/VirtualGamepad.cpp
@@ -186085,6 +186907,316 @@ index 0104706698e..3f125abf61f 100644
          setup.id.bustype = BUS_VIRTUAL;
          setup.id.vendor = 0x045e;
          setup.id.product = 0x0F02;
+diff --git a/frameworks/native/services/gammapad/main.cpp b/frameworks/native/services/gammapad/main.cpp
+index 2ff5b76127a..4a577430b36 100644
+--- a/frameworks/native/services/gammapad/main.cpp
++++ b/frameworks/native/services/gammapad/main.cpp
+@@ -2,9 +2,12 @@
+ 
+ #include <android-base/logging.h>
+ #include <android-base/properties.h>
++#include <errno.h>
+ #include <signal.h>
++#include <string.h>
+ 
+ #include "GamepadManager.h"
++#include "InstanceLock.h"
+ 
+ static gammapad::GamepadManager* gManager = nullptr;
+ 
+@@ -17,6 +20,17 @@ static void signalHandler(int sig) {
+ 
+ int main(int argc, char** argv) {
+     android::base::InitLogging(argv, android::base::LogdLogger());
++
++    // One gammapad at a time (InstanceLock.h): a second copy exits before it touches anything.
++    int instanceFd = -1;
++    gammapad::InstanceLock lock = gammapad::holdInstanceLock(gammapad::kInstanceName, &instanceFd);
++    if (lock == gammapad::InstanceLock::kTaken) {
++        LOG(ERROR) << "Another gammapad is running; this copy exits";
++        return 1;
++    }
++    if (lock == gammapad::InstanceLock::kUnknown) {
++        LOG(WARNING) << "Could not check for another gammapad: " << strerror(errno);
++    }
+     LOG(INFO) << "GammaPad daemon starting";
+ 
+     // Ensure mouse mode is off on daemon startup
+diff --git a/frameworks/native/services/gammapad/test/InputTransformer_test.cpp b/frameworks/native/services/gammapad/test/InputTransformer_test.cpp
+new file mode 100644
+index 00000000000..028cebdc745
+--- /dev/null
++++ b/frameworks/native/services/gammapad/test/InputTransformer_test.cpp
+@@ -0,0 +1,78 @@
++// The face buttons through gammapad's virtual pad: every pad by position (the bottom button is A, as
++// on an Xbox pad), and ABXY Swap swapping every pad's A/B and X/Y (the test 37 rule).
++#include <gtest/gtest.h>
++
++#include <android-base/properties.h>
++
++#include "../InputTransformer.h"
++
++namespace gammapad {
++namespace {
++
++// The code a face button press reaches apps as. keyMap: the pad's key layout (gammapad's .kl
++// mapping). An EasySMX X05 on USB (2345:e035) has no .kl of its own, so Generic.kl's identity:
++// 304 BUTTON_A, 305 BUTTON_B, 307 BUTTON_X, 308 BUTTON_Y.
++int faceButton(bool nintendo, bool swap, int code, const std::string& remap = "") {
++    android::base::SetProperty("persist.gammaos.gamepad.abxy_swap", swap ? "1" : "0");
++    android::base::SetProperty("persist.gammaos.gamepad.remap_btn", remap);
++    InputTransformer t;
++    t.loadConfig();
++    t.setDeviceMaps(std::unordered_map<int, int>{},
++                    std::unordered_map<int, int>{{BTN_A, BTN_A}, {BTN_B, BTN_B},
++                                                 {BTN_X, BTN_X}, {BTN_Y, BTN_Y}});
++    t.setSourceNintendo(nintendo);
++    struct input_event ev = {};
++    ev.type = EV_KEY;
++    ev.code = static_cast<uint16_t>(code);
++    ev.value = 1;
++    std::unordered_map<int, AxisInfo> absInfo;
++    EXPECT_TRUE(t.transform(ev, absInfo));
++    EXPECT_EQ(EV_KEY, ev.type);
++    android::base::SetProperty("persist.gammaos.gamepad.abxy_swap", "");
++    android::base::SetProperty("persist.gammaos.gamepad.remap_btn", "");
++    return ev.code;
++}
++
++TEST(InputTransformerFaceButtons, AnXboxLayoutPadPassesByPositionWithSwapOff) {
++    // The EasySMX on USB, or any pad but the built-in one: as it reports them.
++    EXPECT_EQ(BTN_A, faceButton(false, false, BTN_A));
++    EXPECT_EQ(BTN_B, faceButton(false, false, BTN_B));
++    EXPECT_EQ(BTN_X, faceButton(false, false, BTN_X));
++    EXPECT_EQ(BTN_Y, faceButton(false, false, BTN_Y));
++}
++
++TEST(InputTransformerFaceButtons, TheBuiltInPadIsSwappedToPosition) {
++    // It reports its print: its printed A (on the right) reaches apps as B, and so on.
++    EXPECT_EQ(BTN_B, faceButton(true, false, BTN_A));
++    EXPECT_EQ(BTN_A, faceButton(true, false, BTN_B));
++    EXPECT_EQ(BTN_Y, faceButton(true, false, BTN_X));
++    EXPECT_EQ(BTN_X, faceButton(true, false, BTN_Y));
++}
++
++TEST(InputTransformerFaceButtons, AbxySwapSwapsEveryPad) {
++    EXPECT_EQ(BTN_B, faceButton(false, true, BTN_A));
++    EXPECT_EQ(BTN_A, faceButton(false, true, BTN_B));
++    EXPECT_EQ(BTN_Y, faceButton(false, true, BTN_X));
++    EXPECT_EQ(BTN_X, faceButton(false, true, BTN_Y));
++    // The built-in pad, swapped twice: by its print.
++    EXPECT_EQ(BTN_A, faceButton(true, true, BTN_A));
++    EXPECT_EQ(BTN_Y, faceButton(true, true, BTN_Y));
++}
++
++TEST(InputTransformerFaceButtons, OtherButtonsAreNeverSwapped) {
++    for (bool nintendo : {false, true}) {
++        for (bool swap : {false, true}) {
++            EXPECT_EQ(BTN_TL, faceButton(nintendo, swap, BTN_TL));
++            EXPECT_EQ(BTN_START, faceButton(nintendo, swap, BTN_START));
++            EXPECT_EQ(BTN_MODE, faceButton(nintendo, swap, BTN_MODE));
++        }
++    }
++}
++
++TEST(InputTransformerFaceButtons, ARemapComesAfterTheSwap) {
++    // remap_btn 304:305,305:304 undoes ABXY Swap for A and B.
++    EXPECT_EQ(BTN_A, faceButton(false, true, BTN_A, "304:305,305:304"));
++}
++
++}  // namespace
++}  // namespace gammapad
+diff --git a/frameworks/native/services/gammapad/test/InstanceLock_test.cpp b/frameworks/native/services/gammapad/test/InstanceLock_test.cpp
+new file mode 100644
+index 00000000000..aec9492b305
+--- /dev/null
++++ b/frameworks/native/services/gammapad/test/InstanceLock_test.cpp
+@@ -0,0 +1,48 @@
++// One gammapad at a time (InstanceLock.h).
++#include <gtest/gtest.h>
++
++#include <unistd.h>
++
++#include "../InstanceLock.h"
++
++namespace gammapad {
++namespace {
++
++// A name of this test's own, so a gammapad running on the same machine is never in the way.
++std::string testName() {
++    return std::string("gammapad_instance_test_") + std::to_string(getpid());
++}
++
++TEST(InstanceLock, TheFirstHoldsItAndASecondFindsItTaken) {
++    int first = -1;
++    ASSERT_EQ(InstanceLock::kHeld, holdInstanceLock(testName(), &first));
++    EXPECT_GE(first, 0);
++    int second = -1;
++    EXPECT_EQ(InstanceLock::kTaken, holdInstanceLock(testName(), &second));
++    EXPECT_EQ(-1, second);
++    close(first);
++}
++
++TEST(InstanceLock, FreeAgainOnceTheFirstIsGone) {
++    int first = -1;
++    ASSERT_EQ(InstanceLock::kHeld, holdInstanceLock(testName(), &first));
++    close(first);   // as when that gammapad ends, even on a crash
++    int next = -1;
++    EXPECT_EQ(InstanceLock::kHeld, holdInstanceLock(testName(), &next));
++    close(next);
++}
++
++TEST(InstanceLock, OtherNamesAreFree) {
++    int a = -1, b = -1;
++    ASSERT_EQ(InstanceLock::kHeld, holdInstanceLock(testName() + "_a", &a));
++    EXPECT_EQ(InstanceLock::kHeld, holdInstanceLock(testName() + "_b", &b));
++    close(a);
++    close(b);
++}
++
++TEST(InstanceLock, TheDaemonsName) {
++    EXPECT_STREQ("gammapad_instance", kInstanceName);
++}
++
++}  // namespace
++}  // namespace gammapad
+diff --git a/frameworks/native/services/gammapad/test/RumbleRoute_test.cpp b/frameworks/native/services/gammapad/test/RumbleRoute_test.cpp
+new file mode 100644
+index 00000000000..9f5a0e6b566
+--- /dev/null
++++ b/frameworks/native/services/gammapad/test/RumbleRoute_test.cpp
+@@ -0,0 +1,131 @@
++// Where a game's rumble goes (RumbleRoute.h).
++#include <gtest/gtest.h>
++
++#include "../RumbleRoute.h"
++
++namespace gammapad {
++namespace {
++
++// The RG Cube's pads as gammapad captures them, by fd.
++constexpr int kBuiltIn = 10;   // retrogame_joypad 484b:1101, no FF
++constexpr int kEasySmx = 11;   // EasySMX X05 on USB (2345:e035, hid-generic): no FF on this kernel
++constexpr int kXboxBt = 12;    // the same pad in its Bluetooth mode, 045e:02e0: FF_RUMBLE
++constexpr int kMotor = 13;     // sc27xx:vibrator, only if a user captured it
++
++RumblePad pad(int fd, const std::string& name, bool builtIn, bool hasFF) {
++    RumblePad p;
++    p.fd = fd;
++    p.name = name;
++    p.builtIn = builtIn;
++    p.motor = isVibratorMotor(name);
++    p.hasFF = hasFF;
++    return p;
++}
++
++std::vector<RumblePad> cube() {
++    return {pad(kBuiltIn, "retrogame_joypad", true, false),
++            pad(kEasySmx, "EasySMX EasySMX X05", false, false),
++            pad(kXboxBt, "Xbox Wireless Controller", false, true)};
++}
++
++RumbleRoute::Kind kind(const std::vector<RumblePad>& pads, int last, const std::string& device = "",
++                       bool resolved = false) {
++    return chooseRumbleRoute(pads, last, device, resolved).kind;
++}
++
++TEST(RumbleRoute, AutoFollowsThePadPressedLast) {
++    EXPECT_EQ(RumbleRoute::kBuiltIn, kind(cube(), kBuiltIn));
++    RumbleRoute r = chooseRumbleRoute(cube(), kXboxBt, "", false);
++    EXPECT_EQ(RumbleRoute::kPad, r.kind);
++    EXPECT_EQ(kXboxBt, r.fd);
++}
++
++TEST(RumbleRoute, AnExternalPadWithoutRumbleGetsSilence) {
++    // The owner's EasySMX on USB: the Cube's motor stays off.
++    EXPECT_EQ(RumbleRoute::kNone, kind(cube(), kEasySmx));
++}
++
++TEST(RumbleRoute, NoPressYetOrThePadGoneIsTheBuiltInPad) {
++    EXPECT_EQ(RumbleRoute::kBuiltIn, kind(cube(), -1));
++    // The pad pressed last was unplugged: its fd is no longer captured.
++    EXPECT_EQ(RumbleRoute::kBuiltIn, kind({pad(kBuiltIn, "retrogame_joypad", true, false)}, kXboxBt));
++    EXPECT_EQ(RumbleRoute::kBuiltIn, kind({}, -1));
++}
++
++TEST(RumbleRoute, TheBuiltInPadIsTheMotorEvenIfItHadRumble) {
++    EXPECT_EQ(RumbleRoute::kBuiltIn, kind({pad(kBuiltIn, "retrogame_joypad", true, true)}, kBuiltIn));
++}
++
++TEST(RumbleRoute, AVibratorIsNeverAnExternalPad) {
++    EXPECT_TRUE(isVibratorMotor("sc27xx:vibrator"));
++    EXPECT_FALSE(isVibratorMotor("Xbox Wireless Controller"));
++    std::vector<RumblePad> pads = cube();
++    pads.push_back(pad(kMotor, "sc27xx:vibrator", false, true));
++    EXPECT_EQ(RumbleRoute::kBuiltIn, kind(pads, kMotor));
++    // Named as the Vibration Device it is opened directly, never played as a captured pad.
++    EXPECT_EQ(RumbleRoute::kDirect, kind(pads, kXboxBt, "sc27xx:vibrator", true));
++}
++
++TEST(RumbleRoute, AVibrationDeviceWins) {
++    // A captured pad of that name, whatever was pressed last.
++    RumbleRoute r = chooseRumbleRoute(cube(), kBuiltIn, "Xbox Wireless Controller", false);
++    EXPECT_EQ(RumbleRoute::kPad, r.kind);
++    EXPECT_EQ(kXboxBt, r.fd);
++    EXPECT_EQ(RumbleRoute::kPad, kind(cube(), kEasySmx, "Xbox Wireless Controller", false));
++    // Another device found by name: the direct path.
++    EXPECT_EQ(RumbleRoute::kDirect, kind(cube(), kEasySmx, "sc27xx:vibrator", true));
++    // A captured pad of that name without rumble: the direct path, which falls back to the motor.
++    EXPECT_EQ(RumbleRoute::kDirect, kind(cube(), kEasySmx, "EasySMX EasySMX X05", true));
++}
++
++TEST(RumbleRoute, AVibrationDeviceThatIsGoneIsAuto) {
++    EXPECT_EQ(RumbleRoute::kNone, kind(cube(), kEasySmx, "Some Pad", false));
++    EXPECT_EQ(RumbleRoute::kBuiltIn, kind(cube(), kBuiltIn, "Some Pad", false));
++}
++
++TEST(RumbleRoute, TwoPadsOfOneNameTheOneInUseFirst) {
++    std::vector<RumblePad> pads = cube();
++    pads.push_back(pad(20, "Xbox Wireless Controller", false, true));
++    EXPECT_EQ(20, chooseRumbleRoute(pads, 20, "Xbox Wireless Controller", false).fd);
++    EXPECT_EQ(kXboxBt, chooseRumbleRoute(pads, kXboxBt, "Xbox Wireless Controller", false).fd);
++}
++
++TEST(RumbleRoute, PadButtons) {
++    EXPECT_TRUE(hasPadButtons({BTN_A, BTN_B}));
++    EXPECT_TRUE(hasPadButtons({KEY_POWER, BTN_THUMBR}));
++    // A pad's System Control or Consumer Control node, the volume keys.
++    EXPECT_FALSE(hasPadButtons({KEY_POWER, KEY_SLEEP, KEY_WAKEUP}));
++    EXPECT_FALSE(hasPadButtons({KEY_VOLUMEUP, KEY_VOLUMEDOWN, KEY_HOMEPAGE, BTN_TRIGGER_HAPPY1}));
++    EXPECT_FALSE(hasPadButtons({}));
++}
++
++struct input_event event(int type, int code, int value) {
++    struct input_event ev = {};
++    ev.type = static_cast<uint16_t>(type);
++    ev.code = static_cast<uint16_t>(code);
++    ev.value = value;
++    return ev;
++}
++
++TEST(RumbleRoute, WhatCountsAsAPress) {
++    EXPECT_TRUE(isPadPress(event(EV_KEY, BTN_A, 1)));
++    EXPECT_FALSE(isPadPress(event(EV_KEY, BTN_A, 0)));   // release
++    EXPECT_FALSE(isPadPress(event(EV_KEY, BTN_A, 2)));   // autorepeat
++    EXPECT_TRUE(isPadPress(event(EV_ABS, ABS_HAT0X, -1)));
++    EXPECT_TRUE(isPadPress(event(EV_ABS, ABS_HAT0Y, 1)));
++    EXPECT_FALSE(isPadPress(event(EV_ABS, ABS_HAT0Y, 0)));
++    // A stick or a trigger never does: a resting pad drifts.
++    EXPECT_FALSE(isPadPress(event(EV_ABS, ABS_X, 32000)));
++    EXPECT_FALSE(isPadPress(event(EV_ABS, ABS_RZ, 255)));
++    EXPECT_FALSE(isPadPress(event(EV_SYN, SYN_REPORT, 0)));
++    EXPECT_FALSE(isPadPress(event(EV_MSC, MSC_SCAN, 589825)));
++}
++
++TEST(RumbleRoute, TheBuiltInPadIsTheHandheldsOwn) {
++    EXPECT_TRUE(isBuiltInPad(0x484b, 0x1101));
++    EXPECT_FALSE(isBuiltInPad(0x2345, 0xe035));
++    EXPECT_FALSE(isBuiltInPad(0x045e, 0x0b13));
++}
++
++}  // namespace
++}  // namespace gammapad
 diff --git a/frameworks/native/services/inputflinger/dispatcher/InputDispatcher.cpp b/frameworks/native/services/inputflinger/dispatcher/InputDispatcher.cpp
 index c74822bf94d..04fa43fae83 100644
 --- a/frameworks/native/services/inputflinger/dispatcher/InputDispatcher.cpp

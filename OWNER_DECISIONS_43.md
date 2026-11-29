@@ -479,3 +479,40 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 - Bug report: device evidence 5 ("Optionally also make the kernel module refuse more than one plane in bypass").
 - Chosen: not done for build 43. It needs a new code cave in sprd-drm.ko and a device run. The SurfaceFlinger rule already keeps every layer but the client target off DPU1. A composer that sends two layers on its own (outside SurfaceFlinger) could still hang it.
 - To change: add a patch to scripts/sprd_drm.py that drops planes past the first in bypass in the atomic check, checked with llvm-objdump (dp_dock_findings.md B43-4).
+
+## gamepad: hakuX controls, rumble on the pad in use, one gammapad (owner bugs 4 and 5, 2026-11-29)
+
+### fix-gamepad-1: no change to the controls
+- Bug report: new_bugs_2026-11-29.md 4, device evidence 3 and 4 (the 11:25 capture), and the owner's final rule of 2026-11-29.
+- Chosen: no code change. The code gives an external pad to hakuX by position with ABXY Swap off. The EasySMX X05 (2345:e035) is not the built-in pad, so nothing is swapped (`mSourceNintendo` is false). It has no key layout of its own, so gammapad's key map is Generic.kl's identity. Android reads the virtual pad (045e:0b13) with the same codes, and hakuX's default profile binds Xbox A to `BUTTON_A`. ABXY Swap on swaps every pad, in hakuX too. A host test (gammapad's InputTransformer_test.cpp) now holds this rule. The README and HOTKEYS.md say it in plain words.
+- To change: the swap is step 1b of `InputTransformer::transform`. A per-emulator rule would read `sys.gammaos.gamepad.fg_pkg` in `GamepadManager::checkForegroundApp`.
+
+### fix-gamepad-2: what "the pad in use" is
+- Bug report: 5 (fix 1, "the source pad that last sent input").
+- Chosen: the pad whose button was pressed last, or whose d-pad hat was pushed. Sticks and triggers do not count, so a resting pad's drift never takes the rumble. Only a device with gamepad buttons (BTN_SOUTH to BTN_THUMBR) counts, so a captured System Control or Consumer Control node, or the volume keys, never does. Before any press, and after that pad is unplugged, the built-in pad counts.
+- To change: `isPadPress`, `hasPadButtons` and `chooseRumbleRoute` in gammapad's RumbleRoute.h (with RumbleRoute_test.cpp).
+
+### fix-gamepad-3: Auto is the existing Auto-detect, no new setting
+- Bug report: 5; the owner's "default Auto".
+- Chosen: no new menu row and no new strings. Vibration Device's existing Auto-detect row (`persist.gammaos.gamepad.ff_vibrate_device` empty, the default) is Auto. A device chosen there still wins. A captured pad of that name that can rumble gets every rumble. Else the device is opened by name, as before (the direct path). A name that is not found works as Auto. PWM Enable and PWM Intensity still apply to the Cube's motor only.
+- To change: add a row to `buildGpRumble` in NanoMenuPS3Menu.cpp and a property that `ForceFeedback::loadConfig` reads.
+
+### fix-gamepad-4: the Vibration Device is never gammapad's own pad
+- Bug report: device evidence 4 ("tell them apart by phys/VID:PID, never by name").
+- Chosen: the name lookup skips every device whose phys starts with `gammapad-`. gammapad's virtual pad is also called "Xbox Wireless Controller", and rumble written to it would come back to gammapad. A real Xbox pad that gammapad captures (and hides) is found among the captured pads instead.
+- To change: `resolveFFDevicePath` in ForceFeedback.cpp.
+
+### fix-gamepad-5: an update goes in the same slot
+- Bug report: none (found while reading the code). Games upload a rumble again every 50 ms or so to change its strength (the test 42 log).
+- Chosen: an update of an effect a pad already has goes into that pad's slot. Before, each update took a new slot until the pad had none left. An effect reaches a pad when it first plays there, not at upload, so a pad plugged in later gets it too.
+- To change: `ForceFeedback::handleUpload` and `playOnPad`.
+
+### fix-gamepad-6: one gammapad at a time
+- Bug report: device evidence 1 (a second gammapad, pid 7897, beside the init service for 2 minutes).
+- Chosen: at start, before it touches a property or a device node, gammapad binds the abstract socket name `gammapad_instance` and keeps it. A copy that finds the name taken logs "Another gammapad is running; this copy exits" and exits with 1. If the check itself fails (no socket, or a refused bind), gammapad runs as before and logs a warning. If a stray copy started first, init's service exits, and init starts it again after its usual delay, once the stray copy is gone.
+- To change: InstanceLock.h and `main` in gammapad's main.cpp.
+
+### fix-gamepad-7: quieter rumble logs
+- Bug report: device evidence 1 and 2 (logd at 15 % CPU from gammapad's per-batch line; build 43 already logs "Device maps set" only when the maps change).
+- Chosen: the lines gammapad logged for every rumble event (FF play/stop, FF upload, Sending PWM vibration, Bridge send OK, Direct FF) are VERBOSE now, which logd drops by default. A change of the pad in use, and of where rumble goes, is logged once, at INFO.
+- To change: the `LOG(VERBOSE)` lines in ForceFeedback.cpp and `GamepadManager::handleUinputEvent`.

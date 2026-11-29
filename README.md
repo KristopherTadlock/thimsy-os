@@ -125,6 +125,31 @@ controller's printed A confirms in its menus (as in the DS player for
 DraStic, if DraStic is installed). gammapad tells Nano which layout each face
 button came from with an `EV_MSC`/`MSC_SERIAL` event before it.
 
+In short: with ABXY Swap off, every controller reaches apps and emulators by
+position. The bottom button is A, as on an Xbox controller, whatever letter is
+printed on it. So the same spot gives the same action on every pad, and on the
+Cube's own pad the printed letters differ from an Xbox pad's. With ABXY Swap
+on, A and B, and X and Y, trade places on every controller, in every app and
+emulator (hakuX too). There is no per-emulator exception.
+
+gammapad merges the controllers into one virtual controller that calls itself
+"Xbox Wireless Controller", vendor and product ID `045e:0b13` (Gamepad
+Settings > Controllers > Virtual Device Name). Apps see that name and ID, not
+the real pad's. An app that keeps a
+profile per controller model (RetroArch's autoconfig, hakuX's controller
+profiles, Android's key layout for `045e:0b13`) uses the same profile for it
+and for a real Xbox Wireless Controller.
+
+Rumble goes to the controller in use: the one whose button was pressed last
+(Gamepad Settings > Vibration > Vibration Device on Auto-detect, the default).
+The Cube's own pad rumbles the Cube's motor. An external controller that can
+rumble gets the rumble itself. An external controller that cannot rumble gets
+none, and the Cube's motor stays off too. A Vibration Device chosen in that
+menu gets every rumble instead. Some controllers can't rumble on this kernel:
+a pad on USB that the kernel drives as a plain HID device (the EasySMX X05 in
+USB mode is one) has no rumble. The same EasySMX paired over Bluetooth in its
+Xbox mode can.
+
 ### Added emulators
 
 These standalone emulators are added and installed on first boot. Each is
