@@ -735,9 +735,9 @@ TEST(NanoSystemsMergedView, SameFoldersOneSystem) {
                                             "/storage/emulated/0/ROMs/psx"};
     const std::vector<std::string> unscanned = foldersNotScanned({"/sdcard/ROMs/psx"}, cards);
     EXPECT_TRUE(unscanned.empty());
-    EXPECT_TRUE(deviceOnlyIsCards(true, true, unscanned));
-    // A custom system with the card's ROM folder name and no folder the card's has not.
-    EXPECT_TRUE(deviceOnlyIsCards(false, true, {}));
+    EXPECT_TRUE(deviceOnlyIsCards(true, true));
+    // A custom system with the card's ROM folder name (OA-60: they share a ROM folder name).
+    EXPECT_TRUE(deviceOnlyIsCards(false, true));
     // The card's entry shows it: the view gives it no id of its own.
     const std::vector<LocalSystem> stored = {local("psx", false), local("pico8", true), local("psx", true, true)};
     EXPECT_EQ(deviceOnlyViewIds(stored, {"psx"}), (Shown{{1, "pico8"}}));
@@ -750,13 +750,12 @@ TEST(NanoSystemsMergedView, OnePlatformWithFoldersOfItsOwnIsStillOneSystem) {
         foldersNotScanned({"/sdcard/ROMs/psx", "/sdcard/Games/PlayStation", "/sdcard/Games/PlayStation/"},
                           {"/sdcard/ROMs/psx"});
     EXPECT_EQ(unscanned, (std::vector<std::string>{"/sdcard/Games/PlayStation"}));
-    EXPECT_TRUE(deviceOnlyIsCards(true, false, unscanned));   // psx and ps1: one catalog platform
+    EXPECT_TRUE(deviceOnlyIsCards(true, false));   // psx and ps1: one catalog platform
 }
 
 TEST(NanoSystemsMergedView, ADifferentCustomSystemIsShownUnderAViewId) {
-    // Two devices' "New System", each with folders of its own: two systems.
-    EXPECT_FALSE(deviceOnlyIsCards(false, true, {"/sdcard/Pico"}));
-    EXPECT_FALSE(deviceOnlyIsCards(false, false, {}));   // no platform, another ROM folder name
+    // OA-60: no platform and another ROM folder name: a different system (folders do not decide).
+    EXPECT_FALSE(deviceOnlyIsCards(false, false));
     const std::vector<LocalSystem> two = {local("new_system", true), local("new_system_2", false)};
     EXPECT_EQ(deviceOnlyViewIds(two, {"new_system", "new_system_3"}), (Shown{{0, "new_system_4"}}));
     // None of them on the card: each is shown under its own id.
@@ -770,6 +769,32 @@ TEST(NanoSystemsMergedView, ADifferentCustomSystemIsShownUnderAViewId) {
     EXPECT_EQ(deviceOnlyViewIds(both, {"new_system"}), (Shown{{0, "new_system_3"}, {1, "new_system_2"}}));
     // Two of this device's own with one id (none on the card): the second is shown apart.
     EXPECT_EQ(deviceOnlyViewIds({local("x", true), local("x", true)}, {}), (Shown{{0, "x"}, {1, "x_2"}}));
+}
+
+TEST(NanoSystemsMergedView, OnePlatformWhateverTheIds) {
+    // OA-60: two devices' "New System" share a ROM folder name, folders of its own or not: one system.
+    EXPECT_TRUE(deviceOnlyIsCards(false, true));
+    // This device's ps1 and the card's psx (one catalog platform): the card's psx entry shows it.
+    EXPECT_EQ(shownByCard("ps1", {"gb", "psx"}, {false, true}), 1);
+    // Two of the card's are the platform: the one with its id, else the first.
+    EXPECT_EQ(shownByCard("psx", {"playstation", "psx"}, {true, true}), 1);
+    EXPECT_EQ(shownByCard("ps1", {"playstation", "psx"}, {true, true}), 0);
+    // None is: shown apart.
+    EXPECT_EQ(shownByCard("pico8", {"gb", "psx"}, {false, false}), -1);
+    EXPECT_EQ(shownByCard("psx", {}, {}), -1);
+    EXPECT_EQ(shownByCard("psx", {"psx"}, {}), -1);   // same shorter than cardIds: not one system
+}
+
+TEST(NanoSystemsMergedView, ADifferentSystemWithTheSameNameGetsANumber) {
+    // OA-60: "New System 2" in the view only, whatever the ids; the stored names are unchanged.
+    EXPECT_EQ(deviceOnlyViewNames({"Game Boy", "New System"}, {"New System", "Pico-8"}),
+              (std::vector<std::string>{"New System 2", "Pico-8"}));
+    // Two of this device's own with one name: the second is numbered.
+    EXPECT_EQ(deviceOnlyViewNames({}, {"New System", "New System"}),
+              (std::vector<std::string>{"New System", "New System 2"}));
+    EXPECT_EQ(deviceOnlyViewNames({"new system", "New System 2"}, {"New System"}),
+              (std::vector<std::string>{"New System 3"}));
+    EXPECT_TRUE(deviceOnlyViewNames({"Game Boy"}, {}).empty());
 }
 
 TEST(NanoSystemsMergedView, AViewIdComesWithANameOfItsOwn) {

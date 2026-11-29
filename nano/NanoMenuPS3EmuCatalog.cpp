@@ -841,7 +841,7 @@ int NanoMenu::recentSystemIndex(const XmbRecentEntry& re) const {
         for (const auto& h : mXmbHeld)
             if (h.romDir == re.romDir)
                 for (size_t i = 0; i < mXmbSystems.size(); i++)
-                    if (mXmbSystems[i].id == h.id && !mXmbSystems[i].deviceOnly) return (int)i;
+                    if (mXmbSystems[i].id == h.shownBy && !mXmbSystems[i].deviceOnly) return (int)i;
     }
     if (!re.systemName.empty())
         for (size_t i = 0; i < mXmbSystems.size(); i++)

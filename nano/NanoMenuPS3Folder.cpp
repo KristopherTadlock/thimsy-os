@@ -168,22 +168,24 @@ void NanoMenu::gsRemoveSystem(int sysIdx) {
     const std::vector<std::string> others = otherIconRefs(sysIdx);
     for (const auto& f : userIcons)
         if (!nanosys::iconFileUsed(f, others)) unlink(f.c_str());
-    // OA-56: a card's system that showed this device's own system with its id: the view shows that one
-    // again, in its place, as it is stored.
-    XmbSystem back;
-    bool heldBack = false;
+    // OA-56, OA-60: a card's system that showed this device's own systems (the same platform): the
+    // view shows them again, in its place, as they are stored.
+    std::vector<XmbSystem> back;
     if (!s.deviceOnly)
-        for (auto h = mXmbHeld.begin(); h != mXmbHeld.end(); ++h)
-            if (h->id == s.id) {
-                back = std::move(*h);
-                mXmbHeld.erase(h);
-                heldBack = true;
-                break;
+        for (auto h = mXmbHeld.begin(); h != mXmbHeld.end();)
+            if (h->shownBy == s.id) {
+                back.push_back(std::move(*h));
+                back.back().shownBy.clear();
+                h = mXmbHeld.erase(h);
+            } else {
+                ++h;
             }
-    if (heldBack) {
-        ALOGI("ps3menu: this device's own %s is shown again", back.id.c_str());
-        mXmbSystems[sysIdx] = std::move(back);
-        forceRescanAllSystems();   // its games (its list, cached by the same id, went above)
+    if (!back.empty()) {
+        for (const auto& b : back) ALOGI("ps3menu: this device's own %s is shown again", b.id.c_str());
+        mXmbSystems[sysIdx] = std::move(back[0]);
+        mXmbSystems.insert(mXmbSystems.begin() + sysIdx + 1, std::make_move_iterator(back.begin() + 1),
+                           std::make_move_iterator(back.end()));
+        forceRescanAllSystems();   // their games (the removed one's list, cached by its id, went above)
     } else {
         mXmbSystems.erase(mXmbSystems.begin() + sysIdx);
     }
