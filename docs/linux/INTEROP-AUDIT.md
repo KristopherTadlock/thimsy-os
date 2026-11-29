@@ -55,11 +55,11 @@ Shipped Android builds never check a `version` field, so any format change must 
 
 ## Proposed direction (to become the card contract)
 
-The contract is now written: [LIBRARY-FORMAT.md](../../LIBRARY-FORMAT.md), with schemas in `linux/schema/` and test vectors in `linux/tests/fixtures/card/`. Its section 9 maps each gap above to where its fix lands. The owner's rethink of config portability (`docs/linux/DECISIONS.md` OA-46 to OA-54, designed in [per_device_config_plan.md](../../per_device_config_plan.md)) replaced parts of this direction; those are marked below.
+The contract is now written: [LIBRARY-FORMAT.md](../../LIBRARY-FORMAT.md), with schemas in `linux/schema/` and test vectors in `linux/tests/fixtures/card/`. Its section 9 maps each gap above to where its fix lands. The owner's rethink of config portability (`docs/linux/DECISIONS.md` OA-46 to OA-55, designed in [per_device_config_plan.md](../../per_device_config_plan.md)) replaced parts of this direction; those are marked below.
 
 - **Nothing new is written as an absolute path for the store's own volume.** Paths are relative, `%ROMPATH%`, folder-relative game keys or `%CARDID%`. Readers accept every legacy form. `emulator_config/card.json` lists every id each platform has seen for this card.
-- **Each platform keeps its own choices.** *(Superseded by OA-46 and OA-53. Now: each device keeps its own emulator settings and picks in `emulator_config/devices/<id>/`, and saves, save states and BIOS are shared on the card by every device, kept apart per core.)* Linux uses `nano/systems.linux.json` and its own folders under `emulator_config/<emu>/linux/`. Shared emulator data (RetroArch BIOS and cheats, PPSSPP saves, ScummVM saves) lives in one place. Save states never cross platforms.
-- **Emulator choice uses a portable family key** (`core:pcsx_rearmed`, `emu:ppsspp`, `family:melonds`) from a shared table generated from ES-DE's `android` and `linuxarm` tables. Resolution order: this platform's choice, then the shared key, then the device default, then "unavailable on this device". *(Superseded by OA-46. Now: this device's pick for the game, then for the system, then the image default, then a fallback that is never recorded; the family key only names saves' families and fills informative `key` fields, `LIBRARY-FORMAT.md` section 5.)* A missing emulator never ends in a launch error.
+- **Each platform keeps its own choices.** *(Superseded by OA-46, OA-53 and OA-55. Now: each device keeps its own emulator settings and picks in `emulator_config/devices/<id>/`, and saves, save states and BIOS are shared on the card by every device. RetroArch's saves stay beside the ROM, one for every core, and states where RetroArch keeps them; there are no save-family or per-core folders. PortMaster is on the card in `Thimsy/PortMaster.img`, for Linux only.)* Linux uses `nano/systems.linux.json` and its own folders under `emulator_config/<emu>/linux/`. Shared emulator data (RetroArch BIOS and cheats, PPSSPP saves, ScummVM saves) lives in one place. Save states never cross platforms.
+- **Emulator choice uses a portable family key** (`core:pcsx_rearmed`, `emu:ppsspp`, `family:melonds`) from a shared table generated from ES-DE's `android` and `linuxarm` tables. Resolution order: this platform's choice, then the shared key, then the device default, then "unavailable on this device". *(Superseded by OA-46. Now: this device's pick for the game, then for the system, then the image default, then a fallback that is never recorded; the family key only fills informative `key` fields, since OA-55 drops save families, `LIBRARY-FORMAT.md` section 5.)* A missing emulator never ends in a launch error.
 - **OA-4 fit:** `packageInstalled`/`coreSoExists`, the BIOS path whitelist, the Android path normalisation and the store default move behind the platform layer, in a new `Emulators` interface and an extended `Volumes`.
 
 ## Open questions for the owner
@@ -70,11 +70,11 @@ These are in [interop-2026-11-26/contract.md](interop-2026-11-26/contract.md), s
 - Q2: The ROMDirectory form, and whether the card must stay usable by the real ES-DE app.
 - Q3: Does the theme travel?
 - Q4: Who owns systems.json?
-- Q5: Save states and different-core saves.
+- Q5: Save states and different-core saves. *(Answered by OA-55: saves beside the ROM for every core, states where RetroArch keeps them.)*
 - Q6: A play journal on the card.
 - Q7: Which card wins on a two-slot device.
 - Q8: Standalone settings: shared or per platform?
-- Q9: Systems with no Linux emulator.
+- Q9: Systems with no Linux emulator. *(Answered by OA-55 Q15: disabled on a device with no emulator set for them.)*
 - Q10: What "playlists" means.
 - Q11: Are videos and manuals required on Linux?
 - Q12: The Android compatibility floor.
