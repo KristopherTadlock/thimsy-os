@@ -20,6 +20,7 @@
 #include "NanoRaConfig.h"
 #include "NanoScummvmList.h"
 #include "NanoSdMove.h"       // sdStopIfRunning
+#include "NanoSystemsHeal.h"   // iconFileUsed (OA-56)
 
 #include <dirent.h>
 #include <linux/input.h>   // BTN_WEST
@@ -111,8 +112,8 @@ int nano_makeUniqueSystem(std::vector<NanoMenu::XmbSystem>& systems, const std::
     s.shortname = shortFromName(s.name);
     std::string id = preferredId.empty() ? slugify(s.name) : slugify(preferredId);
     std::string uid = id; int k = 2;
-    auto exists = [&](const std::string& q) {
-        for (auto& x : systems) if (x.id == q) return true; return false;
+    auto exists = [&](const std::string& q) {   // the id a system is stored under too (OA-56's view)
+        for (auto& x : systems) if (x.id == q || x.storedId == q) return true; return false;
     };
     while (exists(uid)) { uid = id + "_" + std::to_string(k++); }
     s.id = uid; s.romDir = uid;
@@ -129,6 +130,14 @@ int nano_makeUniqueSystem(std::vector<NanoMenu::XmbSystem>& systems, const std::
 // made while the card is in use is the card's, like every other change then. The build's systems a
 // heal puts back are neither (systemsHealTick).
 void NanoMenu::systemMadeHere(XmbSystem& s) { s.deviceOnly = !esdeStoreReady(); }
+
+std::vector<std::string> NanoMenu::otherIconRefs(int exceptIdx) const {
+    std::vector<std::string> out;
+    for (int i = 0; i < (int)mXmbSystems.size(); i++)
+        if (i != exceptIdx) out.push_back(mXmbSystems[i].iconRef);
+    for (const auto& h : mXmbHeld) out.push_back(h.iconRef);
+    return out;
+}
 
 // Create a blank custom system and open its editor (the "Custom..." path of the
 // add flow). The emulator picker was already popped by the dispatch.
@@ -149,10 +158,38 @@ void NanoMenu::gsRemoveSystem(int sysIdx) {
     if (s.builtin) return;   // built-ins can only be disabled, never removed
     ALOGI("ps3menu: removing custom system %s", s.id.c_str());
     unlink(xmbCachePath(s).c_str());
-    std::string userIcon = "/data/system/nano_user_icons/" + s.id + ".png";
-    unlink(userIcon.c_str());
-    mXmbSystems.erase(mXmbSystems.begin() + sysIdx);
-    for (size_t k = 0; k < mXmbSystems.size(); k++) mXmbSystems[k].order = (int)k;
+    // Its imported icon (<id>.png, or the one its iconRef names there), unless another system's icon
+    // is that file: this device's own system with its id, held behind this card's entry or shown under
+    // a view id, keeps its own (OA-56).
+    const std::string userDir = "/data/system/nano_user_icons/";
+    std::vector<std::string> userIcons = {userDir + s.id + ".png"};
+    if (s.iconRef.compare(0, 5 + userDir.size(), "file:" + userDir) == 0) userIcons.push_back(s.iconRef.substr(5));
+    const std::vector<std::string> others = otherIconRefs(sysIdx);
+    for (const auto& f : userIcons)
+        if (!nanosys::iconFileUsed(f, others)) unlink(f.c_str());
+    // OA-56: a card's system that showed this device's own system with its id: the view shows that one
+    // again, in its place, as it is stored.
+    XmbSystem back;
+    bool heldBack = false;
+    if (!s.deviceOnly)
+        for (auto h = mXmbHeld.begin(); h != mXmbHeld.end(); ++h)
+            if (h->id == s.id) {
+                back = std::move(*h);
+                mXmbHeld.erase(h);
+                heldBack = true;
+                break;
+            }
+    if (heldBack) {
+        ALOGI("ps3menu: this device's own %s is shown again", back.id.c_str());
+        mXmbSystems[sysIdx] = std::move(back);
+        forceRescanAllSystems();   // its games (its list, cached by the same id, went above)
+    } else {
+        mXmbSystems.erase(mXmbSystems.begin() + sysIdx);
+    }
+    // The orders the view shows; this device's own keep theirs while a card is in use (OA-56).
+    const bool cardInUse = esdeStoreReady();
+    for (size_t k = 0; k < mXmbSystems.size(); k++)
+        if (!cardInUse || !mXmbSystems[k].deviceOnly) mXmbSystems[k].order = (int)k;
     mGsEditIdx = -1;
     // If we were removing from this system's editor, pop back to the list.
     if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_EDITOR) mPs3Stack.pop_back();

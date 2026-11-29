@@ -817,9 +817,11 @@ void NanoMenu::setGameEmulators(const std::vector<std::string>& romPaths, const 
 
 // A platform added twice shares its shortname across both systems, so the folder decides; the
 // shortname is only for an entry without a folder, or one whose folder is no longer a system. When
-// more than one system has the folder (one of this device's own and a card's, OA-56, from before
-// esdeStoreAdoptSystems gave a renamed one its own), the one that lists the game, or has it in one of
-// its folders, is it; else the first.
+// more than one system has the folder (one of this device's own and a different card system with its
+// romDir, which the view shows apart, OA-56), the one that lists the game, or has it in one of its
+// folders, is it; else the first. A folder only one of this device's own systems the view holds has
+// (mXmbHeld) is the card's entry that shows it. Nothing moves an entry's folder: a system keeps its
+// romDir, whatever the view shows.
 int NanoMenu::recentSystemIndex(const XmbRecentEntry& re) const {
     if (!re.romDir.empty()) {
         int first = -1, matches = 0;
@@ -836,6 +838,10 @@ int NanoMenu::recentSystemIndex(const XmbRecentEntry& re) const {
                         if (nanosys::inFolder(re.romPath, src.type == 0 ? src.value : src.rawHint)) return (int)i;
             }
         if (first >= 0) return first;
+        for (const auto& h : mXmbHeld)
+            if (h.romDir == re.romDir)
+                for (size_t i = 0; i < mXmbSystems.size(); i++)
+                    if (mXmbSystems[i].id == h.id && !mXmbSystems[i].deviceOnly) return (int)i;
     }
     if (!re.systemName.empty())
         for (size_t i = 0; i < mXmbSystems.size(); i++)

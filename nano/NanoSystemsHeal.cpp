@@ -470,20 +470,21 @@ bool inFolder(const std::string& path, const std::string& folder) {
     return p.compare(0, dir.size(), dir) == 0;
 }
 
-std::vector<std::pair<size_t, std::string>> deviceOnlyKept(const std::vector<LocalSystem>& local,
-                                                           const std::vector<std::string>& cardIds) {
-    const std::set<std::string> onCard(cardIds.begin(), cardIds.end());
-    std::set<std::string> taken = onCard;   // what a fresh id must not be: the card's ids and this device's
+std::vector<std::pair<size_t, std::string>> deviceOnlyViewIds(const std::vector<LocalSystem>& local,
+                                                              const std::vector<std::string>& cardIds) {
+    std::set<std::string> shown(cardIds.begin(), cardIds.end());   // the ids the view has so far
+    std::set<std::string> taken = shown;   // what a view id must not be: every id stored, and those given
     for (const auto& l : local) taken.insert(l.id);
     std::vector<std::pair<size_t, std::string>> out;
     for (size_t i = 0; i < local.size(); i++) {
         if (!local[i].deviceOnly || local[i].cards) continue;   // the card's entry shows one that is its own
         std::string id = local[i].id;
-        if (onCard.count(id)) {
+        if (shown.count(id)) {
             const std::string base = id;
             for (int k = 2; taken.count(id); k++) id = base + "_" + std::to_string(k);
             taken.insert(id);
         }
+        shown.insert(id);
         out.emplace_back(i, id);
     }
     return out;
@@ -505,14 +506,15 @@ std::string distinctName(const std::string& name, const std::vector<std::string>
     }
 }
 
-std::string renamedIconPath(const std::string& iconRef, const std::string& oldId, const std::string& newId) {
-    static const std::string kFile = "file:";
-    const std::string tail = "/" + oldId + ".png";
-    if (oldId.empty() || newId.empty() || iconRef.compare(0, kFile.size(), kFile) != 0
-        || iconRef.size() <= kFile.size() + tail.size()
-        || iconRef.compare(iconRef.size() - tail.size(), tail.size(), tail) != 0)
-        return std::string();
-    return iconRef.substr(kFile.size(), iconRef.size() - kFile.size() - tail.size()) + "/" + newId + ".png";
+bool iconFileUsed(const std::string& path, const std::vector<std::string>& refs) {
+    const std::string ref = "file:" + path;
+    return std::find(refs.begin(), refs.end(), ref) != refs.end();
+}
+
+std::string iconFileFor(const std::string& dir, const std::string& id, const std::vector<std::string>& refs) {
+    std::string path = dir + "/" + id + ".png";
+    for (int k = 2; iconFileUsed(path, refs); k++) path = dir + "/" + id + "_" + std::to_string(k) + ".png";
+    return path;
 }
 
 bool labelImportReads(const LabelImport& state, const std::string& folder) {

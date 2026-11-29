@@ -295,6 +295,7 @@ void NanoMenu::initXmbSystems() {
     if (mEsdeSystemsAdopted) mEsdeApplyAfterLoad = true;   // the card's systems: then their emulators
     mEsdeSystemsAdopted = false;
     mXmbSystems.clear();
+    mXmbHeld.clear();   // OA-56: loaded again with them (systemsView)
     mSystemsHealChecked = false;
     mSystemsHealNextMs = 0;
     loadHiddenGames();   // before the cached lists below are loaded, so hidden games never show
@@ -722,16 +723,27 @@ static void sourcesFromJson(const njson::Value* srcs, std::vector<NanoMenu::Scan
     }
 }
 
-// Serialize one runtime system to its JSON object form.
+// OA-56: the id and name a system is stored under. The view shows one of this device's own systems
+// whose id a different card system has under another (NanoMenu::systemsView); a name the user gave
+// it since is theirs.
+static std::string storedIdOf(const NanoMenu::XmbSystem& s) { return s.storedId.empty() ? s.id : s.storedId; }
+static std::string storedNameOf(const NanoMenu::XmbSystem& s) {
+    return !s.storedId.empty() && s.name == s.viewName ? s.storedName : s.name;
+}
+
+// The folder a scan source names on storage (a safuri one's raw mount).
+static std::string scanSourcePath(const NanoMenu::ScanSource& src) { return src.type == 0 ? src.value : src.rawHint; }
+
+// Serialize one runtime system to its JSON object form: as stored, whatever the view shows (OA-56).
 static njson::Value systemToJson(const NanoMenu::XmbSystem& sys) {
     njson::Value o = njson::Value::makeObject();
-    o.set("id") = njson::Value::makeString(sys.id);
+    o.set("id") = njson::Value::makeString(storedIdOf(sys));
     o.set("builtin") = njson::Value::makeBool(sys.builtin);
     o.set("enabled") = njson::Value::makeBool(sys.noEmuHere ? sys.libraryEnabled : sys.enabled);
     if (sys.noEmuHere) o.set("noEmulator") = njson::Value::makeBool(true);   // this device's only (OA-55 Q15)
     if (sys.deviceOnly) o.set("deviceOnly") = njson::Value::makeBool(true);  // never on a card (OA-56)
     o.set("order") = njson::Value::makeNumber(sys.order);
-    o.set("displayName") = njson::Value::makeString(sys.name);
+    o.set("displayName") = njson::Value::makeString(storedNameOf(sys));
     o.set("shortname") = njson::Value::makeString(sys.shortname);
     o.set("romDir") = njson::Value::makeString(sys.romDir);
     o.set("launchType") = njson::Value::makeString(launchTypeToStr(sys.launchType));
@@ -739,9 +751,7 @@ static njson::Value systemToJson(const NanoMenu::XmbSystem& sys) {
     o.set("package") = njson::Value::makeString(sys.packageName);
     o.set("launchArgs") = njson::Value::makeString(sys.launchArgs);
     o.set("intentTemplate") = njson::Value::makeString(sys.launchIntent);
-    o.set("scanSources") = sourcesToJson(sys.scanSources);
-    // This device's own folders for a card's system (OA-56): esdeSystemsJson leaves them out.
-    if (!sys.deviceSources.empty()) o.set("deviceSources") = sourcesToJson(sys.deviceSources);
+    o.set("scanSources") = sourcesToJson(sys.scanSources);   // deviceSources are the view's only (OA-56)
     if (!sys.disabledDefaultFolders.empty()) {
         njson::Value dd = njson::Value::makeArray();
         for (const auto& d : sys.disabledDefaultFolders) dd.arr.push_back(njson::Value::makeString(d));
@@ -792,7 +802,6 @@ static NanoMenu::XmbSystem jsonToSystem(const njson::Value& o) {
     sys.launchArgs = o.getString("launchArgs");
     sys.launchIntent = o.getString("intentTemplate");
     sourcesFromJson(o.find("scanSources"), &sys.scanSources);
-    sourcesFromJson(o.find("deviceSources"), &sys.deviceSources);   // OA-56: this device's own folders
     sys.disabledDefaultFolders.clear();
     if (const njson::Value* dd = o.find("disabledDefaultFolders")) {
         if (dd->isArray())
@@ -896,6 +905,7 @@ bool NanoMenu::loadSystemsConfig() {
         return false;
     }
     if (!systemsFromJson(root, &mXmbSystems)) return false;
+    systemsView(&mXmbSystems);   // OA-56: what the view shows; the file keeps them as they are
     // Kept once this process has healed: a save from the other process may predate its heal.
     if (root.getBool("healed")) mSystemsHealDone = true;
     if (root.getInt("healVersion") >= 2) mSplitHealDone = true;
@@ -1018,7 +1028,7 @@ void NanoMenu::saveSystemsConfig(bool quiet) {
         if (!quiet) photoShowBanner(trDyn("The microSD card's systems are loading. Try again in a moment."));
         return;
     }
-    if (!writeSystemsConfig(mXmbSystems)) return;
+    if (!writeSystemsConfig(mXmbSystems, mXmbHeld)) return;
     // Track our own write so the cross-process change poll does not see this
     // process's saves as an external edit.
     mSystemsCfgStamp = systemsConfigStamp();
@@ -1026,11 +1036,13 @@ void NanoMenu::saveSystemsConfig(bool quiet) {
     esdeStoreSaveSystems();
 }
 
-bool NanoMenu::writeSystemsConfig(const std::vector<XmbSystem>& list) {
+bool NanoMenu::writeSystemsConfig(const std::vector<XmbSystem>& list, const std::vector<XmbSystem>& held) {
     njson::Value root = njson::Value::makeObject();
     root.set("version") = njson::Value::makeNumber(1);
     njson::Value systems = njson::Value::makeArray();
     for (const auto& sys : list)
+        systems.arr.push_back(systemToJson(sys));
+    for (const auto& sys : held)   // OA-56: this device's own the card's entries show, as they are
         systems.arr.push_back(systemToJson(sys));
     root.set("systems") = std::move(systems);
     if (mSystemsHealDone) root.set("healed") = njson::Value::makeBool(true);
@@ -1065,7 +1077,7 @@ bool NanoMenu::writeSystemsConfig(const std::vector<XmbSystem>& list) {
     }
     (void)chown(path, 0, 0);
     (void)chmod(path, 0644);
-    ALOGD("NanoMenu: wrote %s (%zu systems, %zu bytes)", path, list.size(), text.size());
+    ALOGD("NanoMenu: wrote %s (%zu systems, %zu bytes)", path, list.size() + held.size(), text.size());
     return true;
 }
 
@@ -1126,8 +1138,9 @@ void NanoMenu::esdeKeptSystemsSave() {
 }
 
 // OA-56: a system that is this device's own (deviceOnly, made while no card was in use) is never
-// written here; the merged view shows it beside the card's (esdeStoreAdoptSystems keeps it), and
-// neither are this device's own folders of a card's system (deviceSources). The launch
+// written here, whether the view shows it or a card's entry shows it (mXmbHeld, never in this list),
+// and neither are this device's own folders the view gives a card's system (deviceSources, which
+// systemToJson never writes). The launch
 // fields nano/systems.json holds for each system are per device (OA-46): the card's are kept as they
 // were read for a system the card has (nanosys::keepCardLaunchFields). This device writes its own only
 // for a library system the card lacks (one made while the card is in use, or the built-ins a card
@@ -1176,8 +1189,7 @@ std::string NanoMenu::esdeSystemsJson(const std::string& card) {
         njson::Value o = systemToJson(sys);
         auto& m = o.obj;
         m.erase(std::remove_if(m.begin(), m.end(), [](const std::pair<std::string, njson::Value>& kv) {
-                    // this device's own (OA-55 Q15; OA-56)
-                    return kv.first == "noEmulator" || kv.first == "deviceSources";
+                    return kv.first == "noEmulator";   // this device's own (OA-55 Q15)
                 }),
                 m.end());
         const auto c = onCard.find(sys.id);
@@ -1225,11 +1237,12 @@ void NanoMenu::esdeStoreSaveSystems() {
 }
 
 static std::string autoAddLower(const std::string& in);
-static int romScanMaxDepth();
 
 // The card's systems, when they are not Nano's: nano_systems.json is written from them (with this
-// device's scraper accounts) and the home reloads it as for one written by the other Nano process.
-// True when it did.
+// device's scraper accounts and launch fields, OA-46) and this device's own systems as they are, and
+// the home reloads it as for one written by the other Nano process, which computes the view
+// (systemsView). True when it did. OA-56: this device's own systems are never changed, merged into or
+// left out here, whichever card it is: the view decides how they show beside the card's.
 bool NanoMenu::esdeStoreAdoptSystems() {
     if (!esdeStoreReady() || mEsdeSystemsAdopted || systemsConfigStamp() != mSystemsCfgStamp) return false;
     const std::string path = esdeDataDir() + "/nano/systems.json";
@@ -1269,42 +1282,24 @@ bool NanoMenu::esdeStoreAdoptSystems() {
     std::vector<XmbSystem> safe;
     std::set<std::string> ids;
     std::map<std::string, int> keep;   // id -> card entries of it Nano does not use (kept on the card)
-    // Whether two ROM folders name one catalog platform (the catalog's ids, made when first needed).
-    std::vector<std::string> platformIds;
-    auto samePlatform = [&](const std::string& a, const std::string& b) {
-        if (platformIds.empty()) {
-            if (mEmuCatalog.empty()) loadEmuCatalog();
-            for (const auto& e : mEmuCatalog) {
-                const std::string pid = autoAddLower(e.platformId);
-                if (!pid.empty() && std::find(platformIds.begin(), platformIds.end(), pid) == platformIds.end())
-                    platformIds.push_back(pid);
-            }
-        }
-        const int pa = nanosys::platformForFolder(a, platformIds);
-        return pa >= 0 && pa == nanosys::platformForFolder(b, platformIds);
-    };
-    // A system's folders as this device scans them: those it was given, always; its default folders,
-    // where they are.
-    auto foldersOf = [this](const XmbSystem& s) {
-        std::vector<ScanSource> out;
-        for (const auto& src : s.scanSources) out.push_back(src);
-        for (const auto& src : s.deviceSources) out.push_back(src);
-        if (s.scanSources.empty()) {
-            const int defSub = romScanMaxDepth() > 0 ? 1 : 0;
-            for (const auto& p : buildScanCandidates(s)) {
-                struct stat st;
-                if (stat(p.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) continue;
-                bool have = false;
-                for (const auto& src : out) have = have || src.value == p || src.rawHint == p;
-                if (have) continue;
-                ScanSource d; d.type = 0; d.value = p; d.subfolders = defSub;
-                out.push_back(d);
-            }
-        }
-        return out;
-    };
-    auto srcPath = [](const ScanSource& src) { return src.type == 0 ? src.value : src.rawHint; };
-    std::set<size_t> mergedHere;   // this device's own systems the card's entries show (by index)
+    // This device's own systems as nano_systems.json keeps them: those the view shows, under their own
+    // ids and names, and those it holds behind the card's entries (mXmbHeld). Copies to store: the
+    // view's ROM lists stay with the view.
+    std::vector<XmbSystem> own;
+    for (const auto& v : mXmbSystems) {
+        if (!v.deviceOnly) continue;
+        XmbSystem s = v;
+        s.id = storedIdOf(v);
+        s.name = storedNameOf(v);
+        s.storedId.clear();
+        s.storedName.clear();
+        s.viewName.clear();
+        s.deviceSources.clear();
+        s.roms.clear();
+        s.displayNames.clear();
+        own.push_back(std::move(s));
+    }
+    for (const auto& h : mXmbHeld) own.push_back(h);
     for (auto& sys : list) {
         if (!plainName(sys.id) || !plainName(sys.romDir) || !ids.insert(sys.id).second) {
             ALOGW("esde: a system from the card with the name %s is left out", sys.id.c_str());
@@ -1319,45 +1314,15 @@ bool NanoMenu::esdeStoreAdoptSystems() {
         const bool iconOk = (sys.iconRef.compare(0, 8, "builtin:") == 0 && sys.iconRef.size() > 8
                              && std::all_of(sys.iconRef.begin() + 8, sys.iconRef.end(), ::isdigit))
                             || (sys.iconRef.compare(0, 10, "retroarch:") == 0 && plainName(sys.iconRef.substr(10)));
-        sys.deviceSources.clear();   // this device's own: a stray one from the card is not taken
         const XmbSystem* cur = nullptr;
         for (const auto& c : mXmbSystems) if (c.id == sys.id && !c.deviceOnly) cur = &c;
-        // OA-56: this device's own system with the card's id. The same system (an auto-added psx and
-        // the card's psx: nanosys::deviceOnlyIsCards) is shown once, as the card's entry: it takes this
-        // device's launch fields as any system this device has does (OA-46), and the folders of this
-        // device's it does not scan, as this device's own (deviceSources), so their games stay in the
-        // view. A different system is kept apart below and lends this one none of its fields.
-        std::vector<ScanSource> ownFolders;
-        bool merged = false;
+        // OA-56: none of the card's yet, and this device's own system with its id is the same system
+        // (sameSystemAsCards, as the view will find): the card's entry takes this device's launch
+        // fields, scraper accounts and fallback icon from it, as from any system this device has
+        // (OA-46). That system stays as it is, below; the view shows it through the card's entry.
         if (!cur)
-            for (size_t li = 0; li < mXmbSystems.size(); li++) {
-                const XmbSystem& c = mXmbSystems[li];
-                if (c.id != sys.id || !c.deviceOnly) continue;
-                const std::vector<ScanSource> mine = foldersOf(c);
-                std::vector<std::string> paths;
-                for (const auto& src : mine) paths.push_back(srcPath(src));
-                const std::vector<std::string> unscanned = nanosys::foldersNotScanned(paths, buildScanCandidates(sys));
-                if (!nanosys::deviceOnlyIsCards(samePlatform(c.romDir, sys.romDir),
-                                                autoAddLower(c.romDir) == autoAddLower(sys.romDir), unscanned))
-                    break;
-                for (const auto& src : mine)
-                    if (std::find(unscanned.begin(), unscanned.end(), srcPath(src)) != unscanned.end()) ownFolders.push_back(src);
-                cur = &c;
-                merged = true;
-                mergedHere.insert(li);
-                ALOGI("esde: this device's own %s is the card's %s; shown once, with %zu folders of its own",
-                      c.id.c_str(), sys.id.c_str(), ownFolders.size());
-                break;
-            }
-        if (cur) {
-            sys.deviceSources = cur->deviceSources;
-            for (const auto& src : ownFolders) {
-                bool have = false;
-                for (const auto& d : sys.deviceSources) have = have || srcPath(d) == srcPath(src);
-                if (!have) sys.deviceSources.push_back(src);
-            }
-        }
-        if (merged) invalidateSystemScan(sys);   // its ROM list is kept by id: this device's system's until now
+            for (const auto& o : own)
+                if (o.id == sys.id && sameSystemAsCards(o, sys, nullptr)) { cur = &o; break; }
         if (cur) { sys.scrapeUser = cur->scrapeUser; sys.scrapePass = cur->scrapePass; sys.scrapeKey = cur->scrapeKey; }
         if (!iconOk) sys.iconRef = cur ? cur->iconRef : std::string();
         // How a system starts its games is this device's own (OA-46), never the card's: another device
@@ -1371,9 +1336,9 @@ bool NanoMenu::esdeStoreAdoptSystems() {
         sys.deviceOnly = false;   // the card's (a stray deviceOnly is not taken either)
         XmbSystem d;
         if (cur ? !cur->noEmuHere : !emuDefaultFields(sys, &d).empty()) {
-            const XmbSystem& own = cur ? *cur : d;
-            sys.launchType = own.launchType; sys.coreSo = own.coreSo; sys.packageName = own.packageName;
-            sys.launchPkg = own.launchPkg; sys.launchIntent = own.launchIntent; sys.launchArgs = own.launchArgs;
+            const XmbSystem& from = cur ? *cur : d;
+            sys.launchType = from.launchType; sys.coreSo = from.coreSo; sys.packageName = from.packageName;
+            sys.launchPkg = from.launchPkg; sys.launchIntent = from.launchIntent; sys.launchArgs = from.launchArgs;
         } else {
             if (!cur) ALOGI("esde: %s from the card has no emulator on this device; disabled here", sys.id.c_str());
             systemNoEmulatorHere(sys);
@@ -1401,89 +1366,129 @@ bool NanoMenu::esdeStoreAdoptSystems() {
             }
     esdeKeptSystemsSave();
     if (safe.empty()) return false;
-    // OA-56: this device's own systems stay in the view, after the card's, but for those the card's
-    // entries show (mergedHere). A different one whose id the card also has (two devices' "New
-    // System", each with its own folders) keeps its folders under a fresh id, with its own ROM folder
-    // name, display name and icon, so both show, apart, and nano_systems.json keeps it.
-    std::vector<nanosys::LocalSystem> local;
-    std::vector<std::string> cardIds;
-    for (size_t i = 0; i < mXmbSystems.size(); i++) {
-        nanosys::LocalSystem l;
-        l.id = mXmbSystems[i].id;
-        l.deviceOnly = mXmbSystems[i].deviceOnly;
-        l.cards = mergedHere.count(i) > 0;
-        local.push_back(std::move(l));
-    }
-    int maxOrder = -1;
-    for (const auto& s : safe) {
-        cardIds.push_back(s.id);
-        maxOrder = std::max(maxOrder, s.order);
-    }
-    std::vector<std::pair<std::string, XmbSystem>> movedRecents;   // (its romDir before, the system)
-    for (const auto& k : nanosys::deviceOnlyKept(local, cardIds)) {
-        XmbSystem own = mXmbSystems[k.first];
-        if (own.id != k.second) {
-            const std::string oldId = own.id, oldRomDir = own.romDir;
-            ALOGI("esde: the card has a different system %s too; this device's own is now %s", own.id.c_str(), k.second.c_str());
-            invalidateSystemScan(own);   // its ROM list is kept by id, and the card's system has that id now
-            // Its own ROM folder name too when a card system has this one's, as nano_makeUniqueSystem
-            // gives a new system (romDir = id): Recently Played finds a game's system by it
-            // (recentSystemIndex). Default folders it scanned by the old name stay its folders.
-            bool romDirTaken = false;
-            for (const auto& s : safe) romDirTaken = romDirTaken || autoAddLower(s.romDir) == autoAddLower(own.romDir);
-            if (romDirTaken) {
-                if (own.scanSources.empty()) {
-                    for (const auto& src : foldersOf(own)) own.scanSources.push_back(src);
-                    own.deviceSources.clear();
-                }
-                own.romDir = k.second;
-            }
-            own.id = k.second;
-            // A name the view can tell from the card's system's.
-            std::vector<std::string> names;
-            for (const auto& s : safe) names.push_back(s.name);
-            for (size_t i = 0; i < mXmbSystems.size(); i++) if (i != k.first) names.push_back(mXmbSystems[i].name);
-            own.name = nanosys::distinctName(own.name, names);
-            // Its imported icon goes with the id: the card's system with the old id removes or
-            // overwrites nano_user_icons/<old id>.png (gsRemoveSystem, gsIconFileSelect).
-            const std::string icon = nanosys::renamedIconPath(own.iconRef, oldId, own.id);
-            if (!icon.empty()) {
-                const std::string from = own.iconRef.substr(5);   // after "file:"
-                if (rename(from.c_str(), icon.c_str()) == 0 || errno == ENOENT) {
-                    own.iconRef = "file:" + icon;
-                    mPs3IconRefCache.erase(own.iconRef);   // a texture cached from an earlier file there
-                } else {
-                    ALOGW("esde: %s's icon not moved to %s (errno %d)", own.id.c_str(), icon.c_str(), errno);
-                }
-            }
-            if (own.romDir != oldRomDir) movedRecents.emplace_back(oldRomDir, own);
-        }
-        own.order = ++maxOrder;
-        safe.push_back(std::move(own));
-    }
+    // The ROM lists are cached by id (xmbCachePath), and the view may show another system under an id
+    // now: one of this device's own the card's entry shows, or shown under a view id, and the card's
+    // systems that had an id this list has not. Their lists go before the write, so a stop between
+    // the two leaves no list under another system; a scan makes them again.
+    std::set<std::string> newIds;
+    for (const auto& s : safe) newIds.insert(s.id);
+    for (const auto& v : mXmbSystems)
+        if (v.deviceOnly ? (!v.storedId.empty() || newIds.count(v.id)) : !newIds.count(v.id))
+            unlink(xmbCachePath(v).c_str());
+    for (const auto& h : mXmbHeld) unlink(xmbCachePath(h).c_str());
+    // The card's systems, then this device's own, as they are (their order too: the view sorts).
     list.swap(safe);
-    if (!writeSystemsConfig(list)) return false;
-    // Recently Played keeps a game's romDir: the renamed systems' games follow them, found by their
-    // folders. Read again first: the other Nano process may have launched since.
-    if (!movedRecents.empty()) {
-        loadXmbRecent();
-        bool recentsChanged = false;
-        for (auto& re : mXmbRecent)
-            for (const auto& m : movedRecents) {
-                if (re.romDir != m.first) continue;
-                bool its = std::find(m.second.roms.begin(), m.second.roms.end(), re.romPath) != m.second.roms.end();
-                for (const auto& src : m.second.scanSources) its = its || nanosys::inFolder(re.romPath, srcPath(src));
-                if (!its) continue;
-                re.romDir = m.second.romDir;
-                recentsChanged = true;
-                break;
-            }
-        if (recentsChanged) saveXmbRecent();
-    }
+    for (auto& o : own) list.push_back(std::move(o));
+    if (!writeSystemsConfig(list, {})) return false;
     mEsdeSystemsAdopted = true;
     esdeSetSyncedHash(esdeTextHash(card));
     ALOGI("esde: the systems from %s (%zu)", path.c_str(), list.size());
     return true;
+}
+
+// Whether two ROM folders name one catalog platform (the catalog's ids, made when first needed).
+bool NanoMenu::samePlatform(const std::string& romDirA, const std::string& romDirB) {
+    if (mCatalogPlatformIds.empty()) {
+        if (mEmuCatalog.empty()) loadEmuCatalog();
+        for (const auto& e : mEmuCatalog) {
+            const std::string pid = autoAddLower(e.platformId);
+            if (!pid.empty() && std::find(mCatalogPlatformIds.begin(), mCatalogPlatformIds.end(), pid) == mCatalogPlatformIds.end())
+                mCatalogPlatformIds.push_back(pid);
+        }
+    }
+    const int pa = nanosys::platformForFolder(romDirA, mCatalogPlatformIds);
+    return pa >= 0 && pa == nanosys::platformForFolder(romDirB, mCatalogPlatformIds);
+}
+
+// OA-56 (nanosys::deviceOnlyIsCards). Both are compared by the folders they are configured with: those
+// each was given, else its default folders on internal storage (buildScanCandidates without the
+// volumes mounted now), so every load of nano_systems.json, at boot before a card mounts too, gives
+// the same answer.
+bool NanoMenu::sameSystemAsCards(const XmbSystem& own, const XmbSystem& card, std::vector<ScanSource>* ownFolders) {
+    const std::vector<std::string> cards = buildScanCandidates(card, false);
+    std::vector<ScanSource> mine = own.scanSources;
+    if (own.scanSources.empty())
+        for (const auto& p : buildScanCandidates(own, false)) {
+            ScanSource d;
+            d.type = 0;
+            d.value = p;
+            d.deviceDefault = true;   // scanned as a default folder (folderScanDepths)
+            mine.push_back(std::move(d));
+        }
+    std::vector<std::string> paths;
+    for (const auto& src : mine) paths.push_back(scanSourcePath(src));
+    const std::vector<std::string> unscanned = nanosys::foldersNotScanned(paths, cards);
+    if (ownFolders) {
+        ownFolders->clear();
+        for (const auto& src : mine)
+            if (std::find(unscanned.begin(), unscanned.end(), scanSourcePath(src)) != unscanned.end())
+                ownFolders->push_back(src);
+    }
+    return nanosys::deviceOnlyIsCards(samePlatform(own.romDir, card.romDir),
+                                      autoAddLower(own.romDir) == autoAddLower(card.romDir), unscanned);
+}
+
+// OA-56's one view (NanoMenu.h), from nano_systems.json's systems as stored, each time they are
+// loaded; nothing here is stored. A system of this device's own whose id a card system has is
+//  - the same system (sameSystemAsCards): the card's entry shows it, with this device's launch fields
+//    (esdeStoreAdoptSystems gave it them) and its folders the card's has not (deviceSources), and it
+//    is held in mXmbHeld as it was read, written back so with every save;
+//  - or a different one: shown beside the card's under a view id and a name the view tells apart
+//    (nanosys::deviceOnlyViewIds, distinctName), saved under its own (storedId, storedName).
+// Either way its id, name, romDir, folders, icon and launch fields stay its own, whichever card is in.
+void NanoMenu::systemsView(std::vector<XmbSystem>* list) {
+    std::vector<XmbSystem>& all = *list;
+    mXmbHeld.clear();
+    std::map<std::string, size_t> cardAt;   // a card system's id -> its index (the first with it)
+    std::vector<std::string> cardIds;
+    for (size_t i = 0; i < all.size(); i++)
+        if (!all[i].deviceOnly && cardAt.emplace(all[i].id, i).second) cardIds.push_back(all[i].id);
+    std::vector<nanosys::LocalSystem> local;
+    std::vector<std::vector<ScanSource>> ownFolders(all.size());
+    for (size_t i = 0; i < all.size(); i++) {
+        nanosys::LocalSystem l;
+        l.id = all[i].id;
+        l.deviceOnly = all[i].deviceOnly;
+        const auto c = all[i].deviceOnly ? cardAt.find(all[i].id) : cardAt.end();
+        if (c != cardAt.end()) l.cards = sameSystemAsCards(all[i], all[c->second], &ownFolders[i]);
+        local.push_back(std::move(l));
+    }
+    // The same system: the card's entry scans this device's folders it has not, too.
+    for (size_t i = 0; i < all.size(); i++) {
+        if (!local[i].cards) continue;
+        XmbSystem& shownBy = all[cardAt.find(all[i].id)->second];
+        for (const auto& src : ownFolders[i]) {
+            bool have = false;
+            for (const auto& d : shownBy.deviceSources) have = have || scanSourcePath(d) == scanSourcePath(src);
+            if (!have) shownBy.deviceSources.push_back(src);
+        }
+        ALOGI("NanoMenu: this device's own %s is the card's %s; shown once, with %zu folders of its own",
+              all[i].id.c_str(), shownBy.id.c_str(), ownFolders[i].size());
+    }
+    // A different one: its view id, and a name the view tells from the others'.
+    for (const auto& k : nanosys::deviceOnlyViewIds(local, cardIds)) {
+        XmbSystem& s = all[k.first];
+        if (s.id == k.second) continue;
+        std::vector<std::string> taken;
+        for (size_t j = 0; j < all.size(); j++)
+            if (j != k.first && !local[j].cards) taken.push_back(all[j].name);
+        s.storedId = s.id;
+        s.storedName = s.name;
+        s.id = k.second;
+        s.name = nanosys::distinctName(s.name, taken);
+        s.viewName = s.name;
+        // Its ROM list is cached by its view id, which another system may have had: scanned again.
+        unlink(xmbCachePath(s).c_str());
+        ALOGI("NanoMenu: this device's own %s is shown as %s, beside the card's", s.storedId.c_str(), s.id.c_str());
+    }
+    // The held ones leave the view as they are.
+    std::vector<XmbSystem> view;
+    view.reserve(all.size());
+    for (size_t i = 0; i < all.size(); i++) {
+        if (local[i].cards) mXmbHeld.push_back(std::move(all[i]));
+        else view.push_back(std::move(all[i]));
+    }
+    all.swap(view);
 }
 
 // Through test 27 Nano seeded its own table on its first start, before setup copied the build's
@@ -2027,7 +2032,7 @@ void NanoMenu::gsAutoAddTick() {
 // empty scanSources behave as before), expanded across the system's ES-DE /
 // libretro folder-name aliases minus any the user removed (disabledDefaultFolders).
 // A persist.gammaos.nano.xmb.<id>.path override is always prepended at the front.
-std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys) {
+std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys, bool withExternal) {
     // The ScummVM app's games are its own game list, kept as files in a folder of Nano's.
     if (nanoscummvm::listsGames(sys.romDir, sys.launchPkg)) return {nanoscummvm::mirrorDir(sys.launchPkg)};
     std::vector<std::string> scanPaths;
@@ -2040,8 +2045,8 @@ std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys) {
         else if (src.type == 1 && !src.rawHint.empty())
             scanPaths.push_back(src.rawHint);
     }
-    // 0b. OA-56: this device's own folders for a card's system (esdeStoreAdoptSystems), scanned beside
-    //     its folders; they never make scanSources' mode (below) or replace its default folders.
+    // 0b. OA-56: this device's own folders the view gives a card's system (systemsView), scanned
+    //     beside its folders; they never make scanSources' mode (below) or replace its default folders.
     for (const auto& src : sys.deviceSources) {
         if (src.type == 0 && !src.value.empty())
             scanPaths.push_back(src.value);
@@ -2090,7 +2095,7 @@ std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys) {
             if (!directDir.empty()) scanPaths.push_back(directDir);
         }
     };
-    {
+    if (withExternal) {
         // A share is bind-mounted into /storage as well as /mnt/shares, so without this it gets
         // scanned twice for the same ROMs. Over a network that is slow rather than merely
         // redundant, and it produces duplicate entries; the share pass covers it once.
@@ -2390,6 +2395,7 @@ static std::map<std::string, int> folderScanDepths(const NanoMenu::XmbSystem& sy
     std::map<std::string, int> out;
     for (const auto* list : {&sys.scanSources, &sys.deviceSources})   // deviceSources: OA-56
         for (const auto& src : *list) {
+            if (src.deviceDefault) continue;   // a default folder: as deep as Scan ROM Subfolders says
             const int depth = src.subfolders == 0 ? 0 : kRomScanMaxDepth;
             out[src.value] = depth;
             if (!src.rawHint.empty()) out[src.rawHint] = depth;
