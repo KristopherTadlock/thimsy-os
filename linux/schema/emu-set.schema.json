@@ -19,7 +19,7 @@
     "last": {"$ref": "#/definitions/date"}
   },
   "definitions": {
-    "set_id": {"type": "string", "pattern": "^(android|linux)-(random-[0-9a-f]{16}|[a-z0-9._-]{6,64}(-[0-9a-f]{8})?)$", "description": "<platform>-<serial> (OA-55 Q8): the unit's raw chip serial, lower-cased, each character outside [a-z0-9._-] written as '_', 6 to 64 characters, so it is a valid folder name on exFAT and FAT32. <platform>-random-<16 hex digits> with no usable serial; <platform>-<serial>-<8 hex digits of the fingerprint> for the second of two units with one serial (per_device_config_plan.md 1)."},
+    "set_id": {"type": "string", "pattern": "^(android|linux)-(random-[0-9a-f]{16}|[a-z0-9._-]{5,63}[a-z0-9_-](-[0-9a-f]{8})?)$", "description": "<platform>-<serial> (OA-55 Q8): the unit's raw chip serial, lower-cased, each character outside [a-z0-9._-] written as '_' and a trailing '.' written as '_' (FAT and exFAT drop trailing dots), 6 to 64 characters, so it is a valid folder name on exFAT and FAT32. <platform>-random-<16 hex digits> with no usable serial; <platform>-<serial>-<8 hex digits of the fingerprint> for the second of two units with one serial (per_device_config_plan.md 1)."},
     "hash": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
     "platform": {"enum": ["android", "linux"]},
     "slug": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},

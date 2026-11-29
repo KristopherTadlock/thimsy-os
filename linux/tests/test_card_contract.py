@@ -110,7 +110,7 @@ LINUX_MAY_ADD = re.compile(
     r"|emulator_config/card\.json$"
     r"|emulator_config/devices/linux-" + SET_ID + "/"
     r"|emulator_config/conflicts/linux-" + SET_ID + "/"
-    r"|emulator_config/fallback/[a-z0-9_-]+/"
+    r"|emulator_config/fallback/[A-Za-z0-9-]+/[a-z0-9_-]+/"
     r"|emulator_config/retroarch/(?:saves|states)/(?:[^/]+/)*[^/]+$"
     r"|emulator_config/ppsspp/PSP/(?:SAVEDATA|PPSSPP_STATE)/"
     r"|emulator_config/scummvm/saves/"
@@ -278,6 +278,8 @@ class Rejections(unittest.TestCase):
                 ("a character FAT forbids", lambda d: d.update(id="linux-9c1d:0e7a42")),
                 ("a slash", lambda d: d.update(id="linux-9c1d/0e7a42")),
                 ("a space", lambda d: d.update(id="linux-9c1d 0e7a42")),
+                ("a serial ending in '.', which FAT and exFAT drop",
+                 lambda d: d.update(id="linux-9c1d0e7a42.")),
                 ("the local-only 'changed' field", lambda d: d.update(changed=True)),
                 ("the local-only 'migration' field", lambda d: d.update(migration="slots-pending")),
                 ("the user's device name", lambda d: d.update(deviceName="My ARC")),
@@ -289,6 +291,7 @@ class Rejections(unittest.TestCase):
                   "the minimum")
         for sid, why in (("android-0a1b2c3d4e5f", "a short serial"),
                          ("android-r58m_3a1b.c2", "a serial with '_' and '.'"),
+                         ("android-r58m3a1b_", "a trailing '.' written as '_'"),
                          ("linux-random-0123456789abcdef", "a random id"),
                          ("linux-9c1d0e7a42b35f86-5e0a9c41", "a collision id")):
             self.good("emu-set.schema.json", {"version": 1, "id": sid, "platform": sid.split("-")[0]}, why)
@@ -506,8 +509,13 @@ class Vectors(unittest.TestCase):
                          LINUX_MAY_ADD)
         self.assertNotRegex("emulator_config/conflicts/android-0123456789abcdef/ppsspp/PSP/SAVEDATA/x/DATA.BIN",
                             LINUX_MAY_ADD)
+        # A shared file that lost a clash keeps its own name (4.15); the fallback is under its card's id.
+        self.assertRegex("emulator_config/conflicts/linux-9c1d0e7a42b35f86/ppsspp/PSP/SAVEDATA/x/DATA.BIN.20261128-2",
+                         LINUX_MAY_ADD)
+        self.assertRegex("emulator_config/fallback/1A2B-3C4D/ppsspp/PSP/SAVEDATA/x/DATA.BIN", LINUX_MAY_ADD)
+        self.assertNotRegex("emulator_config/fallback/ppsspp/DATA.BIN", LINUX_MAY_ADD)
         tree = DOC.read_text(encoding="utf-8").split("## 3. Layout and owners", 1)[1].split("## 4.", 1)[0]
-        for folder in ("conflicts/<id>/", "fallback/<card folder>/", "PortMaster.img"):
+        for folder in ("conflicts/<id>/", "fallback/<card id>/<card folder>/", "PortMaster.img"):
             self.assertIn(folder, tree)
         for gone in ("slot-kept/", "thimsy-older/", ".thimsy-run.json", "<family>", "states/<core>"):
             self.assertNotIn(gone, tree, "dropped by OA-55")
