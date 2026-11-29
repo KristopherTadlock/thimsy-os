@@ -3693,10 +3693,12 @@ private:
     void saveGameEmulators();
     // OA-55 Q5: a shipped build's store-mode game picks (ES-DE's labels) imported once, then never read.
     bool mGameEmusImportPending = false;          // the import waits for the store's card
-    std::set<std::string> mGameEmusChosenHere;    // keys picked on this device while it waits
+    // Keys picked on this device while it waits, kept in the file too, so both Nano processes keep them.
+    std::set<std::string> mGameEmusChosenHere;
+    bool mGameEmusImportWaits = false;            // put off while the store's systems or games are read
     void gameEmusImportDecide(bool done);
     void gameEmusImportLabels();
-    static bool gameEmusFileImported();         // nano_game_emulators.json says the import is over
+    bool gameEmusImportBusy() const;              // the store's systems or games are being read
     const GameEmulator* gameEmulatorFor(const std::string& romPath);
     void setGameEmulator(const std::string& romPath, const GameEmulator* emu);   // nullptr = the system's
     bool applyGameEmulator(const std::string& romPath, XmbSystem& s);   // give s the game's emulator, if set
@@ -4232,24 +4234,15 @@ private:
         bool parsed = false; long long mtime = -1, size = -1;
         std::vector<std::string> favs, hidden;                        // resolved to the system folder holding them
         std::vector<std::pair<std::string, std::string>> names;      // rel, <name>
-        std::vector<std::pair<std::string, std::string>> altEmu;     // rel, <altemulator>
         std::vector<std::pair<std::string, std::string>> played;     // rel, <lastplayed>
-        std::string sysEmu;                                           // <alternativeEmulator><label>
-        bool unreadable = false;                                      // there, but not a gamelist tinyxml2 reads
         bool resolved = false; size_t resolvedSig = 0;                // favs and hidden found, for that scan
         std::vector<std::string> favPaths, hiddenPaths;
     };
     std::unordered_map<std::string, EsdeFlags> mEsdeFlagsCache;   // per gamelist (and system folders)
-    // Every gamelist's names, emulators and play times, gathered by esdeStoreLoadFlags.
+    // Every gamelist's names and play times, gathered by esdeStoreLoadFlags.
     std::unordered_map<std::string, std::string> mEsdeGlNames;    // esdeKey(game) -> <name>
-    struct EsdeAltEmu { std::string label, folder; int sys = -1; };
-    std::unordered_map<std::string, EsdeAltEmu> mEsdeGlAltEmu;    // esdeKey(game) -> its <altemulator>
-    std::map<std::string, std::vector<std::string>> mEsdeFolderRoots;   // ES-DE folder -> the system folders that are it
-    std::map<std::string, std::string> mEsdeGlSysEmu;             // ES-DE folder -> <alternativeEmulator> label
-    std::set<std::string> mEsdeGlUnreadable;                      // ES-DE folders whose gamelist cannot be read
     struct EsdePlayed { std::string when; std::vector<std::string> paths; };   // a game in each folder it can be in
     std::vector<EsdePlayed> mEsdeGlPlayed;
-    std::unordered_map<std::string, int> mEsdeFolderSys;          // hiddenKey(system folder) -> system index
     static std::string esdeKey(const std::string& path);          // hiddenKey, lowercase
     std::string esdeCanonRom(const std::string& path);            // the scanned spelling of a game (the card ignores case)
     void esdeRomCaseRefresh();
@@ -4289,7 +4282,7 @@ private:
                             const std::set<std::string>& installed);   // mEmuCatalog index, -1 = none that runs here
     std::set<std::string> emuInstalledPackages();
     std::string esdeCommandSystem(const std::string& folder, int sysIdx);   // whose ES-DE commands they are
-    void esdeStoreReadGameEmus(std::map<std::string, GameEmulator>* out);
+    bool esdeStoreReadGameEmus(std::map<std::string, GameEmulator>* out);   // false: a gamelist cannot be read
     void esdeStoreRebuildRecents();
     XmbRecentEntry recentEntryFor(int sysIdx, int gameIdx);
     // Nano's systems (nano/systems.json, custom_systems/es_systems.xml) and settings (es_settings.xml).
