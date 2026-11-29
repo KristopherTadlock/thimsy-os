@@ -128,7 +128,8 @@ int nano_makeUniqueSystem(std::vector<NanoMenu::XmbSystem>& systems, const std::
 // OA-56: a system the user's actions make while no card is in use is this device's own: it is never
 // written into a card's systems list (esdeSystemsJson), and the view shows it beside the card's. One
 // made while the card is in use is the card's, like every other change then. The build's systems a
-// heal puts back are neither (systemsHealTick).
+// heal puts back are neither (systemsHealTick). Move ES-DE to microSD carries the ones made before it
+// to a card with no systems list, as it always did (systemsToMovedCard, OA-60).
 void NanoMenu::systemMadeHere(XmbSystem& s) { s.deviceOnly = !esdeStoreReady(); }
 
 std::vector<std::string> NanoMenu::otherIconRefs(int exceptIdx) const {

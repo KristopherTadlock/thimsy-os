@@ -246,6 +246,7 @@ public:
         // OA-56: made while no card was in use (systemMadeHere), so this device's own: shown beside the
         // card's systems, never written into the card's list (esdeSystemsJson), and never changed by a
         // card (NanoMenu::systemsView computes the view; nothing a card brings is stored into it).
+        // Move ES-DE to microSD clears it when the card has no list yet (systemsToMovedCard, OA-60).
         bool deviceOnly = false;
         // OA-56, the view's only (systemsView): a system of this device's own shown under another id and
         // name than nano_systems.json keeps, because a different card system has its id. storedId and
@@ -4334,6 +4335,9 @@ private:
     // Nano's systems (nano/systems.json, custom_systems/es_systems.xml) and settings (es_settings.xml).
     void esdeStoreSaveSystems();
     bool esdeStoreAdoptSystems();
+    // OA-60: after Move ES-DE to microSD, with cardList (the card's nano/systems.json) not there, the
+    // systems the view shows of this device's own become the card's, as the move always carried them.
+    void systemsToMovedCard(const std::string& cardList);
     void esdeStoreWriteCustomSystems();
     void esdeStoreApplySettings();
     void esdeStoreSettingChanged(const std::string& prop);

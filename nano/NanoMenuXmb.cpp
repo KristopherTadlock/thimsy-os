@@ -1138,7 +1138,8 @@ void NanoMenu::esdeKeptSystemsSave() {
 }
 
 // OA-56: a system that is this device's own (deviceOnly, made while no card was in use) is never
-// written here, whether the view shows it or a card's entry shows it (mXmbHeld, never in this list),
+// written here (Move ES-DE to microSD makes it the card's first, systemsToMovedCard, OA-60), whether
+// the view shows it or a card's entry shows it (mXmbHeld, never in this list),
 // and neither are this device's own folders the view gives a card's system (deviceSources, which
 // systemToJson never writes). The launch
 // fields nano/systems.json holds for each system are per device (OA-46): the card's are kept as they
@@ -1234,6 +1235,39 @@ void NanoMenu::esdeStoreSaveSystems() {
     }
     if (push) esdeSetSyncedHash(esdeTextHash(mine));
     esdeStoreWriteCustomSystems();
+}
+
+// OA-60: "Move ES-DE to microSD" is as it was before step/w11-picks and step/w12-picks: it copies the
+// internal files to the card, overwriting nothing, then asks Keep Files, Backup or Delete Internal
+// Copies, and the systems in this device's store reach the card the way the move always carried them
+// (step/w12-picks's change that kept this device's own systems out of the move is reverted). Called
+// once the move went through (sdMoveFinish), before the store is read: when the card has no systems
+// list yet (cardList, its nano/systems.json, is not there), each system the view shows of this
+// device's own becomes the card's (deviceOnly cleared), under its stored id, or the view id it is
+// shown under when another system has that one (ids are unique, as nano_makeUniqueSystem made them
+// before step/w12-picks), and its stored name. The save then writes them into the card's lists
+// (esdeSystemsJson, esdeStoreWriteCustomSystems), as the move's first save always did. A card that
+// has a list keeps it (nothing is overwritten); this device's own systems then stay its own, shown
+// beside the card's by the run-time view (systemsView). The ones a card's entry shows (mXmbHeld, the
+// same platform) stay held: that entry carries their platform to the card.
+void NanoMenu::systemsToMovedCard(const std::string& cardList) {
+    struct stat st;
+    if (stat(cardList.c_str(), &st) == 0 || errno != ENOENT) return;   // the card's list, or unreadable
+    size_t n = 0;
+    for (auto& s : mXmbSystems) {
+        if (!s.deviceOnly) continue;
+        s.name = storedNameOf(s);
+        // s.id is the id the view shows (its ROM list is cached by it): its stored id, or the view id
+        // when another system has that one. Either way it is stored under s.id from now on.
+        s.storedId.clear();
+        s.storedName.clear();
+        s.viewName.clear();
+        s.deviceOnly = false;
+        n++;
+    }
+    if (n == 0) return;
+    ALOGI("sdmove: %zu of this device's own systems go to the card, which has no systems list (OA-60)", n);
+    saveSystemsConfig(true);
 }
 
 static std::string autoAddLower(const std::string& in);
