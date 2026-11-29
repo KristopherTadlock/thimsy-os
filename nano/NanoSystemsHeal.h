@@ -171,14 +171,56 @@ void keepCardLaunchFields(njson::Value* mine, const njson::Value& card);
 // system's flag, in order), in order.
 std::vector<size_t> cardSystems(const std::vector<bool>& deviceOnly);
 
-// When Nano takes the card's list (esdeStoreAdoptSystems), local is this device's systems (id,
-// deviceOnly) and cardIds the ids it takes from the card. Every device-only system is kept, to be
-// shown after the card's, as (its index into local, the id it keeps). One whose id the card also has
-// gets a fresh id the way nano_makeUniqueSystem makes one (id_2, id_3, ...: the first that neither
-// the card nor this device has), so both show and neither takes the other's fields. Any other system
-// the card lacks was the card's, and is left out as the card's list no longer has it. In local's order.
-std::vector<std::pair<size_t, std::string>> deviceOnlyKept(const std::vector<std::pair<std::string, bool>>& local,
+// Whether this device's own system is the same system as the card's with its id (OA-56), so that the
+// view shows one system, not two. It is when both ROM folders name one catalog platform (samePlatform:
+// an auto-added system, or one made from the emulator catalog, always names one), or when both have
+// one ROM folder (sameRomDir) and this device's scans no folder the card's does not (unscanned, from
+// foldersNotScanned). Then the card's entry is used for display and this device keeps only its own
+// launch fields (OA-46), and its folders the card's does not scan stay this device's
+// (XmbSystem::deviceSources), so none of its games leaves the view. Anything else (two devices' "New
+// System", each with folders of its own) is a different system, kept apart (deviceOnlyKept).
+bool deviceOnlyIsCards(bool samePlatform, bool sameRomDir, const std::vector<std::string>& unscanned);
+
+// Those of folders (in order, each once) that scanned, a system's scan folders, does not have. Folders
+// are compared as written, with a trailing '/' left out.
+std::vector<std::string> foldersNotScanned(const std::vector<std::string>& folders,
+                                           const std::vector<std::string>& scanned);
+
+// Whether path is folder or inside it (a trailing '/' on either does not count). False for an empty
+// folder.
+bool inFolder(const std::string& path, const std::string& folder);
+
+// One of this device's systems, as esdeStoreAdoptSystems hands it to deviceOnlyKept.
+struct LocalSystem {
+    std::string id;
+    bool deviceOnly = false;
+    bool cards = false;   // device-only and the same system as the card's with its id (deviceOnlyIsCards)
+};
+
+// When Nano takes the card's list (esdeStoreAdoptSystems), local is this device's systems and cardIds
+// the ids it takes from the card. Every device-only system is kept, to be shown after the card's, as
+// (its index into local, the id it keeps), except one that is the card's system with its id (cards):
+// the card's entry shows it. One whose id the card also has and that is a different system gets a
+// fresh id by nano_makeUniqueSystem's suffix scheme (id_2, id_3, ...: the first that neither the card
+// nor this device has), so both show and neither takes the other's fields. Only the id is chosen
+// here: esdeStoreAdoptSystems also gives it its own romDir (the new id, as nano_makeUniqueSystem
+// sets romDir = id) when a card system has its romDir, because Recently Played finds a game's system
+// by romDir first (recentSystemIndex); a distinct name (distinctName); and its imported icon under
+// the new id (renamedIconPath). Any other system the card lacks was the card's, and is left out as
+// the card's list no longer has it. In local's order.
+std::vector<std::pair<size_t, std::string>> deviceOnlyKept(const std::vector<LocalSystem>& local,
                                                            const std::vector<std::string>& cardIds);
+
+// The display name of a system kept apart under a fresh id: name as it is when no other system has it
+// (taken, compared without regard to ASCII case); else name followed by " 2", " 3", ...: the first
+// none has.
+std::string distinctName(const std::string& name, const std::vector<std::string>& taken);
+
+// Where the imported icon of a system renamed from oldId to newId moves: iconRef
+// "file:<dir>/<oldId>.png" (gsIconFileSelect's) gives "<dir>/<newId>.png"; any other iconRef gives ""
+// (nothing to move). gsRemoveSystem and gsIconFileSelect use <id>.png, so the card's system with the
+// old id never removes or overwrites a moved icon.
+std::string renamedIconPath(const std::string& iconRef, const std::string& oldId, const std::string& newId);
 
 // OA-55 Q5's one-time import of ES-DE's labels, made gamelist by gamelist so that one which cannot be
 // read does not keep it waiting for ever. The first pass reads every gamelist (retryOnly false); what

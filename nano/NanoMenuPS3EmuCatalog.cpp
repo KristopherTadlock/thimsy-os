@@ -816,11 +816,27 @@ void NanoMenu::setGameEmulators(const std::vector<std::string>& romPaths, const 
 }
 
 // A platform added twice shares its shortname across both systems, so the folder decides; the
-// shortname is only for an entry without a folder, or one whose folder is no longer a system.
+// shortname is only for an entry without a folder, or one whose folder is no longer a system. When
+// more than one system has the folder (one of this device's own and a card's, OA-56, from before
+// esdeStoreAdoptSystems gave a renamed one its own), the one that lists the game, or has it in one of
+// its folders, is it; else the first.
 int NanoMenu::recentSystemIndex(const XmbRecentEntry& re) const {
-    if (!re.romDir.empty())
+    if (!re.romDir.empty()) {
+        int first = -1, matches = 0;
         for (size_t i = 0; i < mXmbSystems.size(); i++)
-            if (mXmbSystems[i].romDir == re.romDir) return (int)i;
+            if (mXmbSystems[i].romDir == re.romDir) { if (first < 0) first = (int)i; matches++; }
+        if (matches > 1)
+            for (size_t i = 0; i < mXmbSystems.size(); i++) {
+                const XmbSystem& s = mXmbSystems[i];
+                if (s.romDir != re.romDir) continue;
+                if (std::find(s.roms.begin(), s.roms.end(), re.romPath) != s.roms.end()) return (int)i;
+                for (const auto& p : s.activePaths) if (nanosys::inFolder(re.romPath, p)) return (int)i;
+                for (const auto* list : {&s.scanSources, &s.deviceSources})
+                    for (const auto& src : *list)
+                        if (nanosys::inFolder(re.romPath, src.type == 0 ? src.value : src.rawHint)) return (int)i;
+            }
+        if (first >= 0) return first;
+    }
     if (!re.systemName.empty())
         for (size_t i = 0; i < mXmbSystems.size(); i++)
             if (mXmbSystems[i].shortname == re.systemName) return (int)i;

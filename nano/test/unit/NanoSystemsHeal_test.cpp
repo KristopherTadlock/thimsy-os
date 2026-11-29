@@ -692,6 +692,14 @@ TEST(NanoSystemsCard, NothingWithoutObjects) {
 
 using Kept = std::vector<std::pair<size_t, std::string>>;
 
+static LocalSystem local(const char* id, bool deviceOnly, bool cards = false) {
+    LocalSystem l;
+    l.id = id;
+    l.deviceOnly = deviceOnly;
+    l.cards = cards;
+    return l;
+}
+
 TEST(NanoSystemsMergedView, OnlyTheCardsSystemsGoIntoItsLists) {
     // esdeSystemsJson (nano/systems.json) and esdeStoreWriteCustomSystems (es_systems.xml) write these.
     EXPECT_EQ(cardSystems({false, true, false, true}), (std::vector<size_t>{0, 2}));
@@ -702,24 +710,80 @@ TEST(NanoSystemsMergedView, OnlyTheCardsSystemsGoIntoItsLists) {
 TEST(NanoSystemsMergedView, ThisDevicesOwnSystemsStayBesideTheCards) {
     // pico8 and the PSP were made here while no card was in use; gb is the card's; snes was the card's,
     // and the card's list no longer has it.
-    const std::vector<std::pair<std::string, bool>> local = {
-        {"gb", false}, {"pico8", true}, {"snes", false}, {"psp", true}};
-    EXPECT_EQ(deviceOnlyKept(local, {"gb", "nes"}), (Kept{{1, "pico8"}, {3, "psp"}}));
+    const std::vector<LocalSystem> here = {local("gb", false), local("pico8", true), local("snes", false),
+                                           local("psp", true)};
+    EXPECT_EQ(deviceOnlyKept(here, {"gb", "nes"}), (Kept{{1, "pico8"}, {3, "psp"}}));
     EXPECT_TRUE(deviceOnlyKept({}, {"psp"}).empty());
 }
 
-TEST(NanoSystemsMergedView, OneWhoseIdTheCardHasIsKeptUnderAFreshId) {
-    // psx was auto-added here from internal ROMs with no card in; then a card with its own psx.
-    const std::vector<std::pair<std::string, bool>> local = {{"pico8", true}, {"psx", true}};
-    EXPECT_EQ(deviceOnlyKept(local, {"psx"}), (Kept{{0, "pico8"}, {1, "psx_2"}}));
-    EXPECT_EQ(deviceOnlyKept(local, {}), (Kept{{0, "pico8"}, {1, "psx"}}));   // none of them on the card
-    // Two devices' "New System": the fresh id is one neither the card nor this device has.
-    const std::vector<std::pair<std::string, bool>> two = {{"new_system", true}, {"new_system_2", false}};
+TEST(NanoSystemsMergedView, SameFoldersOneSystem) {
+    // A psx auto-added here from /sdcard/ROMs/psx, then a card whose psx scans its default folders,
+    // /sdcard/ROMs/psx among them: one system, the card's entry (the review's case).
+    const std::vector<std::string> cards = {"/data/media/0/ROMs/psx", "/sdcard/ROMs/psx/",
+                                            "/storage/1234-ABCD/ROMs/psx"};
+    const std::vector<std::string> unscanned = foldersNotScanned({"/sdcard/ROMs/psx"}, cards);
+    EXPECT_TRUE(unscanned.empty());
+    EXPECT_TRUE(deviceOnlyIsCards(true, true, unscanned));
+    // A custom system with the card's ROM folder name and no folder the card's does not scan.
+    EXPECT_TRUE(deviceOnlyIsCards(false, true, {}));
+    // The card's entry shows it: it is not kept apart, and takes no fresh id.
+    const std::vector<LocalSystem> here = {local("pico8", true), local("psx", true, true)};
+    EXPECT_EQ(deviceOnlyKept(here, {"psx"}), (Kept{{0, "pico8"}}));
+}
+
+TEST(NanoSystemsMergedView, OnePlatformWithFoldersOfItsOwnIsStillOneSystem) {
+    // An auto-added psx from a folder the card's psx does not scan: one system; that folder stays this
+    // device's (deviceSources), so its games stay in the view.
+    const std::vector<std::string> unscanned =
+        foldersNotScanned({"/sdcard/ROMs/psx", "/sdcard/Games/PlayStation", "/sdcard/Games/PlayStation/"},
+                          {"/sdcard/ROMs/psx"});
+    EXPECT_EQ(unscanned, (std::vector<std::string>{"/sdcard/Games/PlayStation"}));
+    EXPECT_TRUE(deviceOnlyIsCards(true, false, unscanned));   // psx and ps1: one catalog platform
+}
+
+TEST(NanoSystemsMergedView, ADifferentCustomSystemIsKeptUnderAFreshId) {
+    // Two devices' "New System", each with folders of its own: two systems.
+    EXPECT_FALSE(deviceOnlyIsCards(false, true, {"/sdcard/Pico"}));
+    EXPECT_FALSE(deviceOnlyIsCards(false, false, {}));   // no platform, another ROM folder name
+    const std::vector<LocalSystem> two = {local("new_system", true), local("new_system_2", false)};
     EXPECT_EQ(deviceOnlyKept(two, {"new_system", "new_system_3"}), (Kept{{0, "new_system_4"}}));
+    // None of them on the card: each keeps its id.
+    const std::vector<LocalSystem> here = {local("pico8", true), local("new_system", true)};
+    EXPECT_EQ(deviceOnlyKept(here, {}), (Kept{{0, "pico8"}, {1, "new_system"}}));
+    EXPECT_EQ(deviceOnlyKept(here, {"new_system"}), (Kept{{0, "pico8"}, {1, "new_system_2"}}));
     // Two of them clash: each gets its own.
-    const std::vector<std::pair<std::string, bool>> both = {{"psx", true}, {"psx_2", true}};
-    EXPECT_EQ(deviceOnlyKept(both, {"psx", "psx_2"}), (Kept{{0, "psx_3"}, {1, "psx_2_2"}}));
-    EXPECT_EQ(deviceOnlyKept(both, {"psx"}), (Kept{{0, "psx_3"}, {1, "psx_2"}}));
+    const std::vector<LocalSystem> both = {local("new_system", true), local("new_system_2", true)};
+    EXPECT_EQ(deviceOnlyKept(both, {"new_system", "new_system_2"}), (Kept{{0, "new_system_3"}, {1, "new_system_2_2"}}));
+    EXPECT_EQ(deviceOnlyKept(both, {"new_system"}), (Kept{{0, "new_system_3"}, {1, "new_system_2"}}));
+}
+
+TEST(NanoSystemsMergedView, AKeptCopyHasANameOfItsOwn) {
+    EXPECT_EQ(distinctName("New System", {"New System"}), "New System 2");
+    EXPECT_EQ(distinctName("New System", {"new system", "New System 2"}), "New System 3");
+    EXPECT_EQ(distinctName("Pico-8", {"New System"}), "Pico-8");   // the view tells them apart already
+    EXPECT_EQ(distinctName("Pico-8", {}), "Pico-8");
+}
+
+TEST(NanoSystemsMergedView, AKeptCopysIconMovesWithItsId) {
+    EXPECT_EQ(renamedIconPath("file:/data/system/nano_user_icons/new_system.png", "new_system", "new_system_2"),
+              "/data/system/nano_user_icons/new_system_2.png");
+    EXPECT_EQ(renamedIconPath("builtin:12", "new_system", "new_system_2"), "");
+    EXPECT_EQ(renamedIconPath("retroarch:psx", "psx", "psx_2"), "");
+    // An icon file of another name was not imported for this id: nothing to move.
+    EXPECT_EQ(renamedIconPath("file:/data/system/nano_user_icons/other.png", "new_system", "new_system_2"), "");
+    EXPECT_EQ(renamedIconPath("file:/x/my_new_system.png", "new_system", "new_system_2"), "");
+    EXPECT_EQ(renamedIconPath("file:/new_system.png", "new_system", "new_system_2"), "");
+    EXPECT_EQ(renamedIconPath("file:/x/new_system.png", "", "new_system_2"), "");
+}
+
+TEST(NanoSystemsMergedView, AGameIsInAFolderByWholeNames) {
+    // recentSystemIndex and the Recently Played move after a rename.
+    EXPECT_TRUE(inFolder("/sdcard/ROMs/new_system/a.p8", "/sdcard/ROMs/new_system"));
+    EXPECT_TRUE(inFolder("/sdcard/ROMs/new_system/sub/a.p8", "/sdcard/ROMs/new_system/"));
+    EXPECT_TRUE(inFolder("/sdcard/ROMs/new_system", "/sdcard/ROMs/new_system"));
+    EXPECT_FALSE(inFolder("/sdcard/ROMs/new_system_2/a.p8", "/sdcard/ROMs/new_system"));
+    EXPECT_FALSE(inFolder("/sdcard/ROMs/a.p8", ""));
+    EXPECT_TRUE(inFolder("/sdcard/a.p8", "/"));
 }
 
 // ---- LabelImport: the one-time label import, gamelist by gamelist (OA-55 Q5) ----

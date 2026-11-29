@@ -60,6 +60,8 @@ std::string systemKey(const NanoMenu::XmbSystem& s) {
     std::string k = s.id + "|" + s.romDir + "|";
     for (const auto& src : s.scanSources) k += std::to_string(src.type) + ":" + src.value + ":" + src.rawHint + ";";
     k += "|";
+    for (const auto& src : s.deviceSources) k += std::to_string(src.type) + ":" + src.value + ":" + src.rawHint + ";";
+    k += "|";
     for (const auto& d : s.disabledDefaultFolders) k += d + ";";
     return k + "\n";
 }

@@ -254,6 +254,11 @@ public:
         std::string launchArgs;    // extra am tokens appended to the intent (custom-package)
         std::string iconRef;       // builtin:N | retroarch:name | core:name | file:/abs | ""
         std::vector<ScanSource> scanSources; // user-chosen scan locations (empty = legacy default)
+        // OA-56: this device's own folders for one of the card's systems: those of this device's own
+        // system with its id that it did not scan, kept when the two were found to be one system
+        // (esdeStoreAdoptSystems). Scanned beside its folders (they never replace its default folders),
+        // kept in nano_systems.json, never written into the card's list (esdeSystemsJson).
+        std::vector<ScanSource> deviceSources;
         // Default folder-name aliases the user has removed from this system's scan (lowercased,
         // e.g. "sfc"). Only consulted when scanSources is empty (default-scan mode); a removed alias
         // is skipped in buildScanCandidates so its ROMs/<alias> folders are no longer scanned.
