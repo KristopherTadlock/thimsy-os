@@ -891,7 +891,8 @@ class DriveInfo {
     model: _s(j['model']),
     serial: _s(j['serial']),
     bytes: _i(j['bytes']),
-    sectorBytes: _i(j['sector_bytes']),
+    // 512 when the engine leaves it out (or sends 0).
+    sectorBytes: _i(j['sector_bytes']) > 0 ? _i(j['sector_bytes']) : 512,
     readOnly: j['read_only'] == true,
     labels: [for (final x in _l(j['labels'])) x.toString()],
     filesystems: [for (final x in _l(j['filesystems'])) x.toString()],

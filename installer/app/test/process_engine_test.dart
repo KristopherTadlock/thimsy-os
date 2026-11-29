@@ -397,6 +397,8 @@ void main() {
       );
       final drive = (events.first as DrivesEvent).drives.single;
       expect(drive.fingerprint, 'fp');
+      // Left out by the engine: 512, not 0.
+      expect(drive.sectorBytes, 512);
       await run.cancel();
     });
 
