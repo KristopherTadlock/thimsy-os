@@ -516,3 +516,35 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 - Bug report: device evidence 1 and 2 (logd at 15 % CPU from gammapad's per-batch line; build 43 already logs "Device maps set" only when the maps change).
 - Chosen: the lines gammapad logged for every rumble event (FF play/stop, FF upload, Sending PWM vibration, Bridge send OK, Direct FF) are VERBOSE now, which logd drops by default. A change of the pad in use, and of where rumble goes, is logged once, at INFO.
 - To change: the `LOG(VERBOSE)` lines in ForceFeedback.cpp and `GamepadManager::handleUinputEvent`.
+
+## nanousb: Nano's USB, dock and MTP robustness (owner bug fixes, 2026-11-29)
+
+### fix-nanousb-1: when a copy to the Cube counts as stuck
+- Bug report: device evidence 2 (the copy stopped halfway with the link up; `svc usb setFunctions` none, then mtp, brought the Cube back without a replug).
+- Chosen: 25 s with no progress (`kStallMs`). Stuck means all of these: files moved (256 KiB/s or more), then the MTP host moved less than 64 KiB a second (the computer quiet); a storage file that the host has open for writing, written in the 15 s before the flow stopped, is still open at the same size; no thread of the host is in state D (waiting on the card or on its own FUSE daemon); and the kernel has less than 4 MiB to write back (Dirty + Writeback in /proc/meminfo). Any byte added to the file, or a thread in D, starts the 25 s again, so a slow card that still takes data is never reset. A closed file means the copy ended. Then one reset, and none until files move again, at most one per 2 minutes. Everything is read from /proc (`/proc/<pid>/io`, `task/*/stat`, `fd`, `fdinfo`, a stat of the open file). Only files below FUSE are looked at (`/mnt/media_rw`, `/data/media`, `/mnt/pass_through`): a stat through FUSE could wait on the stuck host itself. One false reset is possible: a copy ends just as another app (an emulator under the overlay) writes a file it keeps open through FUSE, and that file then stays the same size for 25 s. The computer then sees the Cube once more, with no copy running, so nothing is lost.
+- To change: `kStallMs`, `kStallQuietBytes`, `kStallFreshMs`, `kStallRetryMs` and `kPendingKb` in NanoUsbGuard.h, and `Stall::update` in NanoUsbGuard.cpp.
+
+### fix-nanousb-2: what the reset does, and copies from the Cube
+- Bug report: device evidence 2, fix (1).
+- Chosen: Nano's own File Transfer set-up (`usbApplyAsync`): `gammaos-net usb none`, 1.5 s, then `gammaos-net usb mtp`, the same `setFunctions` path that worked on the Cube, with the media module pinned again. It logs "usb: mtp transfer stuck". Only copies to the Cube are watched. A copy from the Cube to a computer has no file that grows, so there is no safe sign of progress to watch.
+- To change: the reset is the `usbApplyAsync(usbModeProp())` call in `mtpActivityTick` (NanoMenuMtp.cpp). Watching reads too would need a progress measure for a read-only file (its fdinfo `pos`, if MtpServer does not use `pread`).
+
+### fix-nanousb-3: which card scans wait for a computer's writes
+- Bug report: device evidence 2, fix (2) (the background scan thread every 32 s during the copy).
+- Chosen: the 30 s ROM rescan (and a rescan queued behind a running one), and the music, photo and video scans that wait for storage. A computer writing counts when the MTP host's `write_bytes` grows by 256 KiB/s or more, and until 30 s after the last such second (`kWriteHoldMs`), or while a stopped copy is being watched. A copy from the Cube does not pause them. The Rescan Games action, the first scan after boot and a scan already running are not held: the user asked for them, or they are already reading. `sys.gammaos.nano.mtp_writing` says it, for both Nano processes.
+- To change: `kWriteHoldMs` in NanoUsbGuard.h, and the `!mtpWritingNow()` checks in NanoMenu.cpp's render loop.
+
+### fix-nanousb-4: when Nano may set the USB functions
+- Bug report: device evidence 4 ("usb: applying mtp" at the dock attach, during the DR swap; "write UDC: No such device", adbd looping on FUNCTIONFS_BIND, `GammaosNet usb none` at 100 % CPU).
+- Chosen: only once the port has been a USB device for 3 s after a plug-in (`kDeviceSteadyMs`), with the gadget controller registered (`/sys/class/udc` has an entry) and no PD port with a partner in the host data role. Nothing is applied while docked, and a set-up already running stops when the port turns host. When the port becomes a device again without an unplug, File Transfer is set up again. The PMIC's port (no PD) is not asked, so a wrong role there cannot block a computer. MTP now comes up about 3 s later after a plug-in than before (4 s after the cable flag).
+- To change: `kDeviceSteadyMs` and `DeviceRole` in NanoUsbGuard.h/.cpp, and `udcPresent` and `typecHostPartner` in NanoMenuMtp.cpp.
+
+### fix-nanousb-5: what wakes the Cube when a dock or monitor connects
+- Bug report: device evidence 4 (Nano slept the Cube, and a monitor plugged in 20 s later stayed dark until a wake).
+- Chosen: docked means a DisplayPort connector is up, a partner shows a DisplayPort alternate mode that can show a picture, or a PD partner made the Cube the USB host. A change to docked while Nano has the screen off wakes it. Nano's own sleep (the home) listens to the kernel's Type-C and DRM uevents (with EPOLLWAKEUP, like the input) and also looks every 5 s, and wakes fully, as the power button does. Under an app (the overlay), the USB-C thread asks Android to wake (`sys.gammaos.nano.dowake`). Android mode's own sleep is left to Android's Wake on plug (fix-plugwake-1). Not covered: a monitor that needs Nano's power try for a picture (no PD, the KTC and LG). The try waits for the screen on (fix-plugwake-3), so that monitor needs a button press, then the try runs.
+- To change: `usbguard::docked` and `DockWake` in NanoUsbGuard.h, `NanoMenu::dockedNow` and `dockTick` in NanoMenuMtp.cpp, and the dock lines in `enterDrmSleep` (NanoMenuInput.cpp).
+
+### fix-nanousb-6: a controller wakes a docked Cube
+- Bug report: the owner ("when docked, any controller input or the power button wakes it").
+- Chosen: asleep on a dock with outside power (the battery charging, full or held, or ac/usb online), Nano holds the `nano_dock` wakelock (60 s, re-armed every second), so the SoC does not suspend and the controllers stay live. In Nano's sleep, any key or button press (not a release or repeat, not touch or pen codes) and any d-pad hat push wakes it. Sticks never do, because they drift. Under an app, Android wakes on an external pad's button by itself once the SoC is up. On battery alone, or undocked, nothing changed. Not covered: a pad plugged into the dock while asleep is not watched by Nano's sleep loop (the dock connection itself wakes it).
+- To change: `holdDockAwake` and `dockWakeInput` in NanoUsbGuard.h/.cpp, and `dockTick` in NanoMenuMtp.cpp.

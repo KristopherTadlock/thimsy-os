@@ -25643,7 +25643,7 @@ index 00000000000..c5771f81017
 +
 +}  // namespace nanolaunch
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
-index dcd7bbaf475..b535aeee092 100644
+index dcd7bbaf475..8a1f487a825 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
 @@ -19,6 +19,7 @@
@@ -26769,18 +26769,22 @@ index dcd7bbaf475..b535aeee092 100644
  
                  // IPTV: rebuild the open channel-groups screen when the background fetch/
                  // parse finishes. Must run every frame (not only at the settled XMB root)
-@@ -5855,8 +6049,8 @@ if (sRingPrimedCount >= 2) {
+@@ -5854,9 +6048,12 @@ if (sRingPrimedCount >= 2) {
+                     // !mSetupWizardActive: never walk the ROM tree during setup (competes with
                      // setup.sh extraction I/O). Already unreachable in setup because the initial
                      // scan is deferred (mXmbSystems empty), but gate explicitly to survive refactors.
++                    // Nor while a computer writes to the card over MTP (and for 30 s after): the scan
++                    // reads the same card, and a slow card's copy stalled under it (owner bug, build
++                    // 43). The timer stays due and the scan runs once the copy ends.
                      int64_t now = elapsedRealtime();
 -                    if (mXmbSystems[0].lastScanTime > 0 &&
 -                        (now - mXmbSystems[0].lastScanTime) > 30000) {
-+                    if (mBgScanAgain || (mXmbSystems[0].lastScanTime > 0 &&
-+                        (now - mXmbSystems[0].lastScanTime) > 30000)) {
++                    if ((mBgScanAgain || (mXmbSystems[0].lastScanTime > 0 &&
++                        (now - mXmbSystems[0].lastScanTime) > 30000)) && !mtpWritingNow()) {
                          forceRescanAllSystems();
                      }
                  }
-@@ -5890,7 +6084,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5890,7 +6087,7 @@ if (sRingPrimedCount >= 2) {
                  if (mPs3Xmb && mPs3Stack.empty()
                      && !mVidActive && !mMpActive && !mPvActive
                      && !mPs3DlgActive && !mOskActive && !mPs3WizActive
@@ -26789,7 +26793,37 @@ index dcd7bbaf475..b535aeee092 100644
                      && animSettledOrNonXmbTheme) {
                      // During the SetupWizard (esp. INSTALLING, while setup.sh extracts ~1.3GB of ROMs on a
                      // ~1GB device) do NOT drain scan results / rebuild the XMB columns / kick library scans:
-@@ -5967,6 +6161,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5934,8 +6131,9 @@ if (sRingPrimedCount >= 2) {
+                     // Mouse mode must not survive an app's exit or crash into the home.
+                     mouseModeHomeGuard();
+                     // A scan deferred because external storage was not mounted yet
+-                    // retries here once the volume becomes reachable.
+-                    if (mMusicScanPending && !mMusicScanRunning && musicStorageReady())
++                    // retries here once the volume becomes reachable (not while a computer
++                    // writes to it over MTP: it waits for the copy, as the ROM rescan does).
++                    if (mMusicScanPending && !mMusicScanRunning && musicStorageReady() && !mtpWritingNow())
+                         musicScanAsync();
+                     if (mMusicLoaded && !mMusicScanRunning
+                         && musicConfigStamp() != mMusicCfgStamp) {
+@@ -5944,7 +6142,7 @@ if (sRingPrimedCount >= 2) {
+                     }
+                     // Photo library: same drain / pending-retry / external-reload as music.
+                     photoDrainScanResults();
+-                    if (mPhotoScanPending && !mPhotoScanRunning && photoStorageReady())
++                    if (mPhotoScanPending && !mPhotoScanRunning && photoStorageReady() && !mtpWritingNow())
+                         photoScanAsync();
+                     if (mPhotoLoaded && !mPhotoScanRunning
+                         && photoConfigStamp() != mPhotoCfgStamp) {
+@@ -5953,7 +6151,7 @@ if (sRingPrimedCount >= 2) {
+                     }
+                     // Video library: same drain / pending-retry / external-reload as music.
+                     videoDrainScanResults();
+-                    if (mVideoScanPending && !mVideoScanRunning && videoStorageReady())
++                    if (mVideoScanPending && !mVideoScanRunning && videoStorageReady() && !mtpWritingNow())
+                         videoScanAsync();
+                     if (mVideoLoaded && !mVideoScanRunning
+                         && videoConfigStamp() != mVideoCfgStamp) {
+@@ -5967,6 +6165,7 @@ if (sRingPrimedCount >= 2) {
                          mMusicCatsStale = false;
                          mPhotoCatsStale = false;
                          mVideoCatsStale = false;
@@ -26797,7 +26831,7 @@ index dcd7bbaf475..b535aeee092 100644
                      }
                  }
              }
-@@ -5991,11 +6186,13 @@ if (sRingPrimedCount >= 2) {
+@@ -5991,11 +6190,13 @@ if (sRingPrimedCount >= 2) {
      // We only do this when mExitRequested is set -- that way the
      // bootanim.exit "die quietly" path at the start of threadLoop also
      // exits cleanly without disturbing DRM state.
@@ -26811,7 +26845,7 @@ index dcd7bbaf475..b535aeee092 100644
          drmStop();
          if (!mDrmBootPath) {
              setupSecondaryEglSurfaces();
-@@ -6004,13 +6201,10 @@ if (sRingPrimedCount >= 2) {
+@@ -6004,13 +6205,10 @@ if (sRingPrimedCount >= 2) {
  
      // Only re-apply performance clocks when launching an app (not on bootanim.exit)
      // Run in background — setclock_max.sh has a 20s retry loop that must not block exit.
@@ -26828,7 +26862,7 @@ index dcd7bbaf475..b535aeee092 100644
      }
  
      // Transition: grab input devices. drop_input was already set in handleSelect()
-@@ -6067,7 +6261,9 @@ if (sRingPrimedCount >= 2) {
+@@ -6067,7 +6265,9 @@ if (sRingPrimedCount >= 2) {
              for (int wait = 0; wait < 600; wait++) {
                  for (int fd : mInputFds) {
                      while (read(fd, &drain_ev, sizeof(drain_ev)) == sizeof(drain_ev)) {}
@@ -26838,7 +26872,7 @@ index dcd7bbaf475..b535aeee092 100644
                  drmFrameBegin();
                  if (sDrmGlRotation && sDrmZeroCopy) {
                      glViewport(0, 0, sAhbTarget.w, sAhbTarget.h);
-@@ -6157,7 +6353,139 @@ if (sRingPrimedCount >= 2) {
+@@ -6157,7 +6357,139 @@ if (sRingPrimedCount >= 2) {
      // stopProcess() is the residual hazard). Bounded wait (listener wait is bounded);
      // worst case covers one callback+fence timeout. No-op if the worker never ran.
      pspClockStopCaptureWorker(1300);
@@ -26979,7 +27013,7 @@ index dcd7bbaf475..b535aeee092 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..6a1e74d50b1 100644
+index 88e7cae6699..3fe514e0cc3 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -38,6 +38,8 @@
@@ -28896,7 +28930,7 @@ index 88e7cae6699..6a1e74d50b1 100644
      // Per-game title override (Rename / Edit Title). A user-typed name that overrides
      // the basename-minus-extension display name everywhere (columns / recents / search /
      // Info) AND becomes the scraper search query so a corrected title can match. Stored
-@@ -3392,38 +4399,55 @@ private:
+@@ -3392,38 +4399,70 @@ private:
      void openHelpPage();                    // Settings > User Guide: scrollable, themed help page
      void scrapeOneSystem(int sysIdx);      // Game Systems editor action
      // One ROM of work, fully snapshotted so the worker never touches mXmbSystems.
@@ -28977,10 +29011,25 @@ index 88e7cae6699..6a1e74d50b1 100644
 +    int64_t mMtpLookMs = 0, mMtpLookFindMs = 0;   // pacing of mtpActivityTick and its /proc scan
 +    int mMtpLookPid = 0;                   // the MTP host it measures (0 none)
 +    int mMtpActiveShown = -1;              // what sys.gammaos.nano.mtp_active says (-1 not set by this process)
++    usbguard::Stall mMtpStall;             // a transfer to the Cube that stopped for good: the functions set up again
++    usbguard::Writing mMtpWriting;         // a computer writing to storage: card scans wait
++    int mMtpWritingShown = -1;             // what sys.gammaos.nano.mtp_writing says (-1 not set by this process)
++    bool mtpWritingNow() const;            // sys.gammaos.nano.mtp_writing: any Nano process's card scans wait
++    usbguard::DeviceRole mUsbRole;         // the gadget only on a steady USB device port (never docked)
++    std::atomic<bool> mUsbRoleOk{false};   // what it said last (the apply worker stops when it turns false)
++    bool mUsbNoGadget = false;             // the port is the USB host or has no gadget (logged once)
++    // Docks (NanoMenuMtp.cpp): a monitor or dock plugged in while asleep wakes the Cube, and asleep on
++    // a dock the nano_dock wakelock lets a controller wake it.
++    bool dockedNow() const;
++    bool externalPowerNow() const;         // a charger or a dock powers the Cube
++    void dockTick();                       // on the USB-C thread
++    usbguard::DockWake mDockWake;
++    int64_t mDockLookMs = 0;
++    bool mDockHeld = false, mDockSeen = false;
      // scrape worker state
      std::mutex mScrapeMutex;
      bool mScrapeRunning = false;           // worker alive
-@@ -3432,9 +4456,26 @@ private:
+@@ -3432,9 +4471,26 @@ private:
      bool mScrapeDoneFlag = false;          // worker finished -> show summary
      int  mScrapeDone = 0, mScrapeTotal = 0, mScrapeHits = 0, mScrapeFail = 0;
      std::string mScrapeStatus;             // "System / Game" current line (under mutex)
@@ -29008,7 +29057,7 @@ index 88e7cae6699..6a1e74d50b1 100644
      // Where scraped covers/fanart + index.json live. Default is internal storage; the Boxart
      // Folder setting (persist.gammaos.scraper.dir) moves it to any browsable folder, typically the
      // SD card. names.json (title overrides) always stays in the default internal dir.
-@@ -3444,11 +4485,16 @@ private:
+@@ -3444,11 +4500,16 @@ private:
      bool mScrapeDirAvail = true;           // the configured folder is reachable (external storage mounted)
      int64_t mScrapeDirPollMs = 0;          // availability probe throttle (once a second, uptime)
      std::string mScrapeMoveSrc, mScrapeMoveDst;   // relocation in flight: old/new folder ("" = none)
@@ -29025,7 +29074,7 @@ index 88e7cae6699..6a1e74d50b1 100644
      void scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEntry>> entries,
                                std::string src, std::string dst);
      void gsOpenClearArtConfirm();          // Game Systems editor: Clear Boxart confirm (theme key 49)
-@@ -3457,8 +4503,11 @@ private:
+@@ -3457,8 +4518,11 @@ private:
      // cartridge icon, freed when leaving the Game category and on sleep/occlusion.
      // ar = width/height. pixel = a PICO-8 cart label: 128x128 pixel art uploaded NEAREST, drawn at an
      // integer multiple of its size (cartPixelSize) so every cart pixel stays square.
@@ -29038,7 +29087,7 @@ index 88e7cae6699..6a1e74d50b1 100644
      bool mScrapeBoxartOn = false;        // per-frame cache of scraperBoxartEnabled()
      bool mNdsTileIcon = false;           // per-frame cache of persist.gammaos.nano.nds.tileicon (DS Icons On Tiles)
      // Data-loss guards: a loader sets its flag true when the on-disk file EXISTS but could not be
-@@ -3543,36 +4592,19 @@ private:
+@@ -3543,36 +4607,19 @@ private:
      // entry; open()/play() on first track play.
      NanoAudioPlayer mMusicPlayer;
  
@@ -29081,7 +29130,7 @@ index 88e7cae6699..6a1e74d50b1 100644
      NanoAudioPlayer mAmbiancePlayer;
      std::atomic<bool> mAmbiancePlaying{false};
      void ndsAmbianceTick(bool wantOnHome);   // per-frame: start/loop/stop the carousel ambiance
-@@ -3669,6 +4701,7 @@ private:
+@@ -3669,6 +4716,7 @@ private:
      // machine driving a dedicated headless decoder (never mVideoTest) one video at a time across
      // frames. Gated hard on "no live decoder" - the SoC has ONE HW video decoder (see wpVideoTick).
      void videoThumbTick();                                     // render thread, GL current: advance the auto-thumb machine one step
@@ -29089,7 +29138,7 @@ index 88e7cae6699..6a1e74d50b1 100644
      void videoThumbEnqueueMissing();                           // after a drain: queue every fresh video with no 'v' poster on disk
      void videoThumbAbandon();                                  // cancel + async-free the headless decoder + reset to IDLE (decoder contended)
      enum VidThumbState { VT_IDLE = 0, VT_OPENING, VT_WAIT_FRAME, VT_CLOSE };
-@@ -3908,6 +4941,8 @@ private:
+@@ -3908,6 +4956,8 @@ private:
      void drawAssCue(const VidCue& c, float W, float H, int prX, int prY,
                      float sx, float sy, bool scaledBorder, float et);   // positioned/coloured ASS cue
      std::vector<std::string> wrapTextToWidth(const std::string& s, float fs, float maxW);   // greedy word-wrap (keeps \n)
@@ -29098,7 +29147,7 @@ index 88e7cae6699..6a1e74d50b1 100644
      // ASS header + per-event parse (static: pure logic, no member state; access the private nested
      // VidCue/VidSubTrk/AssStyle types). parseAssHeader runs at track build (render thread);
      // parseAssEvent runs on the lazy-cue worker thread from a value-copied style snapshot.
-@@ -3981,7 +5016,6 @@ private:
+@@ -3981,7 +5031,6 @@ private:
      std::vector<std::string> mVidSubOpts;
      int   mVidSubSel = 0;
      bool  mVidPanelTouch = false;           // panel opened by a screen tap -> enlarge icons
@@ -29106,7 +29155,7 @@ index 88e7cae6699..6a1e74d50b1 100644
      // Debounced touch scrub: NanoAudioPlayer::seek() joins+restarts the decode thread
      // (heavy, blocking on the render thread), so a live drag that seeks every move
      // freezes the render heartbeat and trips the 8s watchdog. Instead the drag only
-@@ -4002,11 +5036,13 @@ private:
+@@ -4002,11 +5051,13 @@ private:
      void drawVideoPanel(float closeT);      // render the panel (closeT>=0 drives close anim)
      // Shared XMB-style media option dialog (video + photo option lists): a solid dark
      // rounded panel centred on screen with a title + touch-capable rows. One look/behaviour
@@ -29123,7 +29172,7 @@ index 88e7cae6699..6a1e74d50b1 100644
      GLuint vidIcon(int n);                  // load+cache a videoplayer icon (NanoMenuPS3Icons.cpp)
      float  vidIconAR(int n);                // cached aspect ratio (w/h)
      std::map<int, GLuint> mVidIconCache;
-@@ -4053,6 +5089,7 @@ private:
+@@ -4053,6 +5104,7 @@ private:
      bool  mVidSceneClosing = false;
      int   mVidSceneSel = 0;
      int   mVidSceneSelPrev = 0;
@@ -29131,7 +29180,7 @@ index 88e7cae6699..6a1e74d50b1 100644
      float mVidSceneAnimStart = -1.0f;       // open fade start
      float mVidSceneCloseStart = -1.0f;
      float mVidSceneFocusStart = -1.0f;      // selection-change ease start
-@@ -4111,6 +5148,7 @@ private:
+@@ -4111,6 +5163,7 @@ private:
      void mpNext();
      void mpPrev();
      void musicTick();                  // per-frame: auto-advance on EOS + fades
@@ -29139,7 +29188,7 @@ index 88e7cae6699..6a1e74d50b1 100644
      bool mpIsOpening() const;          // a track/station is loading (for the open spinner)
      float mMpOpenStartT = 0.0f;        // when the current open began (spinner delay + spin)
      bool mMpOpening = false;           // an OpenPlay was issued and audio has not started/failed yet.
-@@ -4159,10 +5197,6 @@ private:
+@@ -4159,10 +5212,6 @@ private:
      bool   mMpSeekPending = false;
      double mMpSeekTarget = 0.0;        // desired position (seconds) while scrubbing
      float  mMpSeekInputT = 0.0f;       // mEffectTime of the last scrub press
@@ -29150,7 +29199,7 @@ index 88e7cae6699..6a1e74d50b1 100644
      // Async audio-control worker: NanoAudio control ops (play/pause/stop/seek/open)
      // can block on the audio server / codec; running them on the render thread risks
      // a watchdog abort or a hang. The render thread enqueues a command (cheap) and a
-@@ -4441,6 +5475,7 @@ private:
+@@ -4441,6 +5490,7 @@ private:
      int  gsearchResultAtVisRow(int visRow) const;  // result index at a visual row, -1 for a header/oob
      void renderGlobalSearch();    // draw the overlay (returns nothing; caller gates on mGSearchActive)
      void gsearchTouch();          // DSi theme: tap a result row to select+activate, tap Back to cancel
@@ -29158,7 +29207,7 @@ index 88e7cae6699..6a1e74d50b1 100644
  
      // VIDEO (R4) - the HW decoder instance for the player. Lazily created in
      // openVideoPlayer, fully torn down in closeVideoPlayer/videoTick so an idle launcher
-@@ -4507,7 +5542,6 @@ private:
+@@ -4507,7 +5557,6 @@ private:
      int  mPhotoGridCursor = 0;
      int  mPhotoGridTop = 0;               // top visible row (scroll, kept in sync with the pixel scroll)
      float mPhotoGridScrollY = 0.0f;       // smooth pixel scroll (finger-driven; source of truth for the render)
@@ -29166,7 +29215,7 @@ index 88e7cae6699..6a1e74d50b1 100644
      std::string mPhotoGridTitle;
      float mPhotoGridAnim = 0.0f;          // open fade-in
      float mPhotoGridFocusStart = -1.0f;   // focus grow tween start
-@@ -4747,6 +5781,7 @@ private:
+@@ -4747,6 +5796,7 @@ private:
      void   ccPollBottomAppExit();          // watch the launched bottom app; clear + return to CC on exit
      void   ccEndBottomApp(bool stopApp);   // tear down bottom-app state (force-stop optional), restore drop_input
      bool   ccDrainBottomTouch();           // drain the BOTTOM digitizer; true if a touch-DOWN occurred this poll
@@ -29174,7 +29223,7 @@ index 88e7cae6699..6a1e74d50b1 100644
      bool   ccPollTopTapDown();             // drain the TOP digitizer (gt9xx-1); true if a touch-DOWN occurred
      // Controller-focus pin: point sys.gammaos.nano.focus.display at the panel that should own the gamepad.
      // The Control Center itself never takes focus (it is touch-only); the pin is the top panel whenever the
-@@ -4790,8 +5825,9 @@ private:
+@@ -4790,8 +5840,9 @@ private:
          int   w = -1, h = -1;         // panel size -> layout scale (resize forces a rebuild)
          uint8_t tile[8] = {0};        // per-tile ccActState() 0/1/2 (bg + icon colour + shape + perf label)
          int   wday = -1, mday = -1;   // clock date "MON 20"
@@ -29185,7 +29234,7 @@ index 88e7cae6699..6a1e74d50b1 100644
              for (int i = 0; i < 8; i++) if (tile[i] != o.tile[i]) return false;
              return true;
          }
-@@ -4804,7 +5840,8 @@ private:
+@@ -4804,7 +5855,8 @@ private:
      void   ccEnsureStaticCache();          // (re)bake the static layers when the signature changes
      void   ccFreeStaticCache();            // delete the FBO + texture (teardown / GPU failure)
      void  pspClockPollInput();
@@ -29195,7 +29244,7 @@ index 88e7cae6699..6a1e74d50b1 100644
      void  pspClockPollTilt(bool active);       // accel -> smoothed mPspTilt* parallax (gyro peek)
      float pspClockTextFade() const;            // smoothed XMB-text alpha multiplier (5.4)
      float pspClockChromeFade() const;          // whole-canvas backstop opacity (5.5, window 0.58..0.72)
-@@ -4915,6 +5952,9 @@ private:
+@@ -4915,6 +5967,9 @@ private:
      // it red) and beveled into a normal map for the XMB glass relight. Lazily built + cached.
      GLuint mHeartIconTex = 0, mHeartNmapTex = 0;
      void   ensureHeartIcon();               // build mHeartIconTex + mHeartNmapTex once
@@ -29205,7 +29254,7 @@ index 88e7cae6699..6a1e74d50b1 100644
      GLuint gpGlassNmap(bool round, float wpx, float hpx);    // cached bevel nmap for a gamepad-tester button shape
      // Resolve a system iconRef (builtin:/retroarch:/core:/file:) to a (colour
      // tex, glass bevel nmap) pair, cached by ref string. See NanoMenuPS3Icons.cpp.
-@@ -4935,11 +5975,14 @@ private:
+@@ -4935,11 +5990,14 @@ private:
          std::vector<std::string> activePaths;
          std::string activePath;
          bool valid;              // true if scan found at least one path
@@ -29220,7 +29269,7 @@ index 88e7cae6699..6a1e74d50b1 100644
      void bgScanThreadFunc();                  // the thread entry point
  
      // Settings column. Pinned as the leftmost XMB column at sentinel index -2.
-@@ -4998,7 +6041,6 @@ private:
+@@ -4998,7 +6056,6 @@ private:
      bool   mPs3WizActive = false;
      int    mPs3WizExit = 0;               // on close: +1 completed/forward, -1 cancelled/back (for the setup step)
      bool   mSetupNetWizSeen = false;      // setup-wizard tracking of the network step's wizard
@@ -29228,7 +29277,7 @@ index 88e7cae6699..6a1e74d50b1 100644
      int    mPs3WizId = 0;                 // current screen (WizScreen enum, file-local)
      std::vector<int> mPs3WizStack;        // back stack of screen ids
      int    mPs3WizSel = 0;                // chooser/list selection
-@@ -5008,6 +6050,8 @@ private:
+@@ -5008,6 +6065,8 @@ private:
      int    mPs3WizSlideDir = 1;           // +1 forward (enter from right), -1 back
      float  mPs3WizSlideStart = 0.0f;      // mEffectTime at the start of the slide
      float  mPs3WizScreenStart = 0.0f;     // mEffectTime when the current screen opened
@@ -29237,7 +29286,7 @@ index 88e7cae6699..6a1e74d50b1 100644
      int    mPs3WizTextField = 0;          // which value the open OSK is editing (WizField)
      std::string mPs3WizFieldError;        // inline validation message under the current text field (red)
      // Collected values (mirror web wizState.values):
-@@ -5029,8 +6073,7 @@ private:
+@@ -5029,8 +6088,7 @@ private:
                                          // a new OSK from inside the old OSK's callback)
      // Wizard lifecycle + render (NanoMenuPS3Menu.cpp).
      void startNetWizard();
@@ -29247,7 +29296,7 @@ index 88e7cae6699..6a1e74d50b1 100644
      void openInternetBrowser();
      void openInternetSearch();
      void openGoToUrl();                  // OSK prefilled https:// -> launch the typed URL
-@@ -5053,7 +6096,6 @@ private:
+@@ -5053,7 +6111,6 @@ private:
      void renderNdsNetWizardBody(float rx, float ry, float rw, float rh);
      void ndsWizTouch();                   // DSi wizard bottom-panel touch: tap rows / Yes-No / Back-OK-Search bar
      void renderMinimaNetWizardBody(float rx, float ry, float rw, float rh);   // Minima-styled Wi-Fi/BT wizard
@@ -29255,7 +29304,7 @@ index 88e7cae6699..6a1e74d50b1 100644
  
      // Bluetooth sub-screen state
      std::vector<BtDevEntry> mBtEntries;
-@@ -5086,6 +6128,7 @@ private:
+@@ -5086,6 +6143,7 @@ private:
      std::string mBtWizInPasskey;              // inbound passkey to display for confirmation
      std::atomic<bool> mBtWizRadioOn{true};    // cached real radio state (dumpsys enabled:)
      std::atomic<bool> mBtWizToggling{false};  // a radio enable/disable is settling
@@ -29263,7 +29312,7 @@ index 88e7cae6699..6a1e74d50b1 100644
      float mBtWizManageRefreshT = -999.0f;     // last live-refresh time while sitting on Manage
      void btWizToggleRadioAsync(bool on);      // enable/disable the radio + settle + refresh
  
-@@ -5168,6 +6211,7 @@ private:
+@@ -5168,6 +6226,7 @@ private:
      int   mTouchMinX = 0, mTouchMaxX = 0;   // digitizer X range (max<=min = unread)
      int   mTouchMinY = 0, mTouchMaxY = 0;   // digitizer Y range
      int   mTouchRawX = -1, mTouchRawY = -1; // last raw ABS_MT position (slot 0)
@@ -29271,7 +29320,7 @@ index 88e7cae6699..6a1e74d50b1 100644
      bool  mTouchDown = false, mTouchWasDown = false;
      // Mouse/keyboard support for the nano UI. The cursor is accumulated from EV_REL in
      // logical-pixel space and drawn on top each frame; a left click is routed through the
-@@ -5176,35 +6220,89 @@ private:
+@@ -5176,35 +6235,89 @@ private:
      bool    mCursorVisible = false;             // shown while recently moved/clicked
      int64_t mLastPointerMs = 0;                 // last pointer activity (auto-hide timer)
      bool    mTouchFromPointer = false;          // current touch frame is a mouse click, not a finger
@@ -29377,7 +29426,7 @@ index 88e7cae6699..6a1e74d50b1 100644
      std::vector<SearchResult> mSearchResults;
      int mSearchSelectedIndex;
      bool mSearchActive;        // Search results being displayed
-@@ -5229,7 +6327,11 @@ private:
+@@ -5229,7 +6342,11 @@ private:
      // font off EROFS every frame (a sustained decompress storm -> kernel OOM).
      // render() clears this at the top of each frame.
      bool mGlyphAtlasReset = false;
@@ -29389,7 +29438,7 @@ index 88e7cae6699..6a1e74d50b1 100644
      // Currently-set atlas MIN_FILTER (texture-object state). setGlyphAtlasAA()
      // flips this to GL_LINEAR_MIPMAP_NEAREST only around the home-XMB menu
      // content and back to GL_LINEAR everywhere else, skipping redundant GL sets.
-@@ -5400,6 +6502,33 @@ private:
+@@ -5400,6 +6517,33 @@ private:
                                    // globe on black until ready so the one-time texture
                                    // load spike isn't charged against the 360ms fade
      int mTzSelOnOpen = 0;         // mTzSelected when the globe opened (restore on cancel)
@@ -29423,7 +29472,7 @@ index 88e7cae6699..6a1e74d50b1 100644
      GLuint mPs3TzHeaderTex = 0;   // cached xmb_icon_022 colour texture (header glyph)
      // System Language picker (Settings -> System Settings -> System Language).
      bool mPs3LangActive = false;  // gates the XMB fullscreen language picker
-@@ -5425,6 +6554,136 @@ private:
+@@ -5425,6 +6569,136 @@ private:
      std::thread mSetupLogThread;
      std::mutex mSetupLogMutex;
      bool mSetupLogExitRequested;
@@ -32620,10 +32669,22 @@ index 00000000000..db5a023c14a
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuInput.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuInput.cpp
-index 4af4ff27eea..2baed88df35 100644
+index 4af4ff27eea..9c8fefe0a1d 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuInput.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuInput.cpp
-@@ -53,6 +53,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
+@@ -33,9 +33,11 @@
+ #include <errno.h>
+ 
+ #include <linux/input.h>
++#include <linux/netlink.h>
+ #include <sys/epoll.h>
+ #include <sys/inotify.h>
+ #include <sys/ioctl.h>
++#include <sys/socket.h>
+ #include <sys/stat.h>
+ #include <time.h>
+ 
+@@ -53,6 +55,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
  #include <utils/SystemClock.h>
  
  #include "NanoBacklight.h"
@@ -32631,7 +32692,7 @@ index 4af4ff27eea..2baed88df35 100644
  #include "NanoMenu.h"
  #include "NanoScreenCal.h"
  #include "NanoMenuSettingsTree.h"
-@@ -60,6 +61,8 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
+@@ -60,6 +63,8 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
  #include "NanoMenuShaders.h"
  #include "NanoMenuUtils.h"
  #include "NanoMenuStrings.h"   // LOCALE_COUNT (DSi language picker touch)
@@ -32640,7 +32701,7 @@ index 4af4ff27eea..2baed88df35 100644
  
  namespace android {
  
-@@ -77,6 +80,7 @@ void NanoMenu::openInputDevices() {
+@@ -77,6 +82,7 @@ void NanoMenu::openInputDevices() {
          snprintf(path, sizeof(path), "/dev/input/%s", entry->d_name);
          if (mOpenedDevices.count(entry->d_name)) continue;
          int fd = open(path, O_RDONLY | O_NONBLOCK);
@@ -32648,7 +32709,7 @@ index 4af4ff27eea..2baed88df35 100644
          if (fd >= 0) {
              // Exclusive grab: prevent Android InputReader from stealing events.
              // Gated by property — disable when preload is off to avoid input
-@@ -150,10 +154,13 @@ void NanoMenu::checkInputHotplug() {
+@@ -150,10 +156,13 @@ void NanoMenu::checkInputHotplug() {
                                  if (strncmp(fdPath, wantPath, wantLen) == 0 &&
                                          (fdPath[wantLen] == '\0' ||
                                           fdPath[wantLen] == ' ')) {
@@ -32662,7 +32723,7 @@ index 4af4ff27eea..2baed88df35 100644
                                      close(*it);
                                      mInputFds.erase(it);
                                      break;
-@@ -169,6 +176,7 @@ void NanoMenu::checkInputHotplug() {
+@@ -169,6 +178,7 @@ void NanoMenu::checkInputHotplug() {
                      char path[PATH_MAX];
                      snprintf(path, sizeof(path), "/dev/input/%s", ev->name);
                      int fd = open(path, O_RDONLY | O_NONBLOCK);
@@ -32670,7 +32731,7 @@ index 4af4ff27eea..2baed88df35 100644
                      if (fd >= 0) {
                          // Home-mode grab only (persist.gammaos.nano.grab_input).
                          // The overlay does NOT grab: it isolates the app's input
-@@ -182,6 +190,7 @@ void NanoMenu::checkInputHotplug() {
+@@ -182,6 +192,7 @@ void NanoMenu::checkInputHotplug() {
                          mOpenedDevices.insert(ev->name);
                          char nm[128] = {0};   // re-cache the device name so CC pollers keep routing by name
                          if (ioctl(fd, EVIOCGNAME(sizeof(nm) - 1), nm) >= 0) mInputFdNames[fd] = nm;
@@ -32678,7 +32739,7 @@ index 4af4ff27eea..2baed88df35 100644
                          ALOGI("Hotplugged + grabbed input device: %s", path);
                      }
                  }
-@@ -227,8 +236,11 @@ void NanoMenu::checkInputHotplug() {
+@@ -227,8 +238,11 @@ void NanoMenu::checkInputHotplug() {
                      mOpenedDevices.erase(nameOnly);
                      ALOGI("Sweep: dropped stale fd %s", fdPath);
                  }
@@ -32690,7 +32751,7 @@ index 4af4ff27eea..2baed88df35 100644
                  close(*it);
                  it = mInputFds.erase(it);
                  continue;
-@@ -247,6 +259,7 @@ void NanoMenu::checkInputHotplug() {
+@@ -247,6 +261,7 @@ void NanoMenu::checkInputHotplug() {
          char path[PATH_MAX];
          snprintf(path, sizeof(path), "/dev/input/%s", entry->d_name);
          int fd = open(path, O_RDONLY | O_NONBLOCK);
@@ -32698,7 +32759,7 @@ index 4af4ff27eea..2baed88df35 100644
          if (fd >= 0) {
              // Home-mode grab only; the overlay isolates via drop_input, not grab.
              if (android::base::GetBoolProperty("persist.gammaos.nano.grab_input", false)) {
-@@ -258,6 +271,7 @@ void NanoMenu::checkInputHotplug() {
+@@ -258,6 +273,7 @@ void NanoMenu::checkInputHotplug() {
              mOpenedDevices.insert(entry->d_name);
              char nm[128] = {0};   // re-cache the device name so CC pollers keep routing by name
              if (ioctl(fd, EVIOCGNAME(sizeof(nm) - 1), nm) >= 0) mInputFdNames[fd] = nm;
@@ -32706,7 +32767,7 @@ index 4af4ff27eea..2baed88df35 100644
              ALOGI("Sweep: opened previously-missed input device %s", path);
          }
      }
-@@ -270,6 +284,8 @@ void NanoMenu::checkInputHotplug() {
+@@ -270,6 +286,8 @@ void NanoMenu::checkInputHotplug() {
  // ---------------------------------------------------------------------------
  
  void NanoMenu::handleBack() {
@@ -32715,7 +32776,7 @@ index 4af4ff27eea..2baed88df35 100644
      // Live controller Test / Calibration screen: back closes it and returns to
      // the Calibrate & Test list (does not pop the menu behind).
      if (mGpTestActive || mGpCalibActive || mCpActive) {
-@@ -282,12 +298,11 @@ void NanoMenu::handleBack() {
+@@ -282,12 +300,11 @@ void NanoMenu::handleBack() {
      // before the system was ready. Without this, mLaunchPending
      // would still re-fire handleSelect() once isLaunchReady() flips.
      cancelPendingLaunch();
@@ -32732,7 +32793,7 @@ index 4af4ff27eea..2baed88df35 100644
          return;
      }
      if (mOskActive) {
-@@ -309,6 +324,8 @@ void NanoMenu::handleBack() {
+@@ -309,6 +326,8 @@ void NanoMenu::handleBack() {
      // Mirror handleSelect: route the setup-wizard WiFi/BT step's Back to
      // ps3XmbBack -> wizBack (mPs3Xmb is false during the setup wizard).
      if (mPs3Xmb || mPs3WizActive) {
@@ -32741,7 +32802,7 @@ index 4af4ff27eea..2baed88df35 100644
          // DSi carousel / Minima list: B walks up one level (pop submenu / leave the category).
          if ((mNdsTheme || mMinimaTheme) && mPs3Xmb && !ndsInModal()) ndsNavBack();
          else if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) esdeMenuBack();
-@@ -321,6 +338,7 @@ void NanoMenu::handleBack() {
+@@ -321,6 +340,7 @@ void NanoMenu::handleBack() {
              if (!esdeBack() && mOverlayMode) overlayResume();
          }
          else ps3XmbBack();   // native XMB submenu drilled in (mPs3Stack): pop it, e.g. the power-hold Quick Menu
@@ -32749,7 +32810,7 @@ index 4af4ff27eea..2baed88df35 100644
          return;
      }
      if (mXmbMode) {
-@@ -351,16 +369,20 @@ void NanoMenu::handleBack() {
+@@ -351,16 +371,20 @@ void NanoMenu::handleBack() {
  }
  
  void NanoMenu::handleSelect() {
@@ -32773,7 +32834,7 @@ index 4af4ff27eea..2baed88df35 100644
          return;
      }
      if (mWifiManageActive)           { wifiManageActivate();       return; }
-@@ -409,6 +431,7 @@ void NanoMenu::handleSelect() {
+@@ -409,6 +433,7 @@ void NanoMenu::handleSelect() {
          ALOGI("NanoMenu: launching game: %s core: %s",
                entry.romPath.c_str(), entry.corePath.c_str());
          setLaunchRomPath(entry.romPath);
@@ -32781,7 +32842,7 @@ index 4af4ff27eea..2baed88df35 100644
          android::base::SetProperty("sys.gammaos.nano.launch_core", entry.corePath);
          // Track launched package so NanoMenu can force-stop it on next restart
          {
-@@ -497,7 +520,7 @@ void NanoMenu::handleSelect() {
+@@ -497,7 +522,7 @@ void NanoMenu::handleSelect() {
              showLaunchBusyToast();
              return;
          }
@@ -32790,7 +32851,7 @@ index 4af4ff27eea..2baed88df35 100644
          property_set("sys.gammaos.nano.drop_input", "1");
          mWaitForRelease = true;
      } else if (mSelectedIndex == 1) { // Recently Played
-@@ -539,14 +562,16 @@ void NanoMenu::handleSelect() {
+@@ -539,14 +564,16 @@ void NanoMenu::handleSelect() {
  }
  
  void NanoMenu::handleUp() {
@@ -32809,7 +32870,7 @@ index 4af4ff27eea..2baed88df35 100644
          return;
      }
      if (mWifiManageActive)           { wifiManageMove(-1);       return; }
-@@ -603,14 +628,16 @@ void NanoMenu::handleUp() {
+@@ -603,14 +630,16 @@ void NanoMenu::handleUp() {
  }
  
  void NanoMenu::handleDown() {
@@ -32828,7 +32889,7 @@ index 4af4ff27eea..2baed88df35 100644
          return;
      }
      if (mWifiManageActive)           { wifiManageMove(+1);         return; }
-@@ -725,10 +752,12 @@ void NanoMenu::navPress(NavDir dir) {
+@@ -725,10 +754,12 @@ void NanoMenu::navPress(NavDir dir) {
      if (mPspClockOn || mPspClockReveal > 0.0f) return;
      mPs3AutoScrollTarget = -1;   // any manual nav cancels an in-flight auto-scroll
      mLastInputMs = android::uptimeMillis();   // dpad/HAT/stick = user activity
@@ -32841,7 +32902,7 @@ index 4af4ff27eea..2baed88df35 100644
      // Fire the step immediately; a brief tap should always move one slot.
      switch (dir) {
      case NavDir::Up:    handleUp();    break;
-@@ -738,6 +767,7 @@ void NanoMenu::navPress(NavDir dir) {
+@@ -738,6 +769,7 @@ void NanoMenu::navPress(NavDir dir) {
      case NavDir::None:  break;
      }
      mNavHeldDir      = dir;
@@ -32849,7 +32910,7 @@ index 4af4ff27eea..2baed88df35 100644
      mNavHeldStartMs  = android::uptimeMillis();
      mNavLastRepeatMs = mNavHeldStartMs;
      mNavRepeatCount  = 0;
-@@ -748,6 +778,7 @@ void NanoMenu::navRelease(NavDir dir) {
+@@ -748,6 +780,7 @@ void NanoMenu::navRelease(NavDir dir) {
      // by axis handlers that can't tell press-up from press-down on the
      // same axis without extra state.
      if (dir == NavDir::None || dir == mNavHeldDir) {
@@ -32857,7 +32918,7 @@ index 4af4ff27eea..2baed88df35 100644
          mNavHeldDir      = NavDir::None;
          mNavHeldStartMs  = 0;
          mNavLastRepeatMs = 0;
-@@ -762,7 +793,7 @@ void NanoMenu::tickNavRepeat() {
+@@ -762,7 +795,7 @@ void NanoMenu::tickNavRepeat() {
      // synthetic scroll steps). OSK and WiFi/BT screens all dispatch
      // through the handle* functions, so they benefit from auto-repeat
      // just like the XMB list.
@@ -32866,7 +32927,7 @@ index 4af4ff27eea..2baed88df35 100644
  
      const int64_t now = android::uptimeMillis();
  
-@@ -813,6 +844,7 @@ void NanoMenu::ndsBumperSkip(int dir) {
+@@ -813,6 +846,7 @@ void NanoMenu::ndsBumperSkip(int dir) {
      // sorted) game list. Reproduce that on an alpha-sorted list level here; on a list that is not
      // alpha-sorted (settings screens, the recency-ordered Recently Played) fall back to the fixed
      // page skip so the bumper still advances a screenful.
@@ -32874,7 +32935,7 @@ index 4af4ff27eea..2baed88df35 100644
      std::vector<Ps3Item>* items = nullptr; int* selPtr = nullptr;
      if (!mPs3Stack.empty())                                          { items = &mPs3Stack.back().items; selPtr = &mPs3Stack.back().sel; }
      else if (mPs3CatIdx >= 0 && mPs3CatIdx < (int)mPs3Cats.size())   { items = &mPs3Cats[mPs3CatIdx].items; selPtr = &mPs3ItemIdx; }
-@@ -962,9 +994,8 @@ static bool slideActionHas(const char* list, const char* act);
+@@ -962,9 +996,8 @@ static bool slideActionHas(const char* list, const char* act);
  // Sleep the device after the Android Screen Timeout with no input on the menu.
  // PowerManagerService.isNanoDisplayForcedOn keeps the panel lit while the menu
  // is visible (the framework never sees the pad on a DRM-direct home), so its
@@ -32886,7 +32947,7 @@ index 4af4ff27eea..2baed88df35 100644
  // pollInput(), which stamps mLastInputMs / mLastPointerMs for every kind of input.
  void NanoMenu::idleSleepTick() {
      otaSleepGuardTick();   // the OTA wakelock follows the flow, whatever the early returns below
-@@ -1003,12 +1034,15 @@ void NanoMenu::idleSleepTick() {
+@@ -1003,12 +1036,15 @@ void NanoMenu::idleSleepTick() {
      const bool unfocused =
              mSetupWizardActive || mDrasticParked.load(std::memory_order_relaxed)
              || property_get_bool("sys.gammaos.nano.app_launched", false)
@@ -32904,7 +32965,7 @@ index 4af4ff27eea..2baed88df35 100644
      if (unfocused) { sIdleSleepUnfocused = true; return; }
      if (sIdleSleepUnfocused) {
          sIdleSleepUnfocused = false;
-@@ -1019,9 +1053,8 @@ void NanoMenu::idleSleepTick() {
+@@ -1019,9 +1055,8 @@ void NanoMenu::idleSleepTick() {
      const int64_t lastMs = mLastInputMs > mLastPointerMs ? mLastInputMs : mLastPointerMs;
      if (nowMs - lastMs < timeoutMs) return;
  
@@ -32916,7 +32977,7 @@ index 4af4ff27eea..2baed88df35 100644
      if (sDrmActive) {
          // DRM-direct home: the same path as the power button and the lid. It
          // blanks our panels, drives PowerManager standby, and on wake stamps
-@@ -1047,14 +1080,12 @@ bool NanoMenu::enterDrmSleep() {
+@@ -1047,14 +1082,12 @@ bool NanoMenu::enterDrmSleep() {
      // codec/worker through standby just wastes power); tear it fully down before parking.
      videoHardFree();
      // The DSi home BGM (menu_ambiance) must NOT keep playing behind the blanked panel
@@ -32934,7 +32995,7 @@ index 4af4ff27eea..2baed88df35 100644
      // If music is actively playing, keep it playing with the screen off: blank the
      // panel but do NOT drive a full system suspend (which would freeze the decoder
      // and AAudio threads), and hold a kernel wakelock so the SoC stays up. The
-@@ -1094,9 +1125,10 @@ bool NanoMenu::enterDrmSleep() {
+@@ -1094,9 +1127,10 @@ bool NanoMenu::enterDrmSleep() {
      // Drop to the powersave governor (lowest clocks) while the screen is off - audio
      // decode + the 1Hz poll run comfortably there. Restored on wake. Publish the
      // screen-off state so the BT stability monitor reverts to powersave (not the
@@ -32947,7 +33008,57 @@ index 4af4ff27eea..2baed88df35 100644
  
      // Drive the WHOLE device into a real PowerManager suspend (not just a
      // blanked busy-poll): the nano-dosleep init service injects KEYCODE_SLEEP
-@@ -1219,6 +1251,7 @@ bool NanoMenu::enterDrmSleep() {
+@@ -1183,6 +1217,34 @@ bool NanoMenu::enterDrmSleep() {
+     } else {
+         ALOGE("NanoMenu: epoll_create1 failed (errno %d) - wake may need extra presses", errno);
+     }
++    // Docks (usbguard::DockWake): a monitor or dock plugged in during the sleep wakes the Cube, so the
++    // monitor shows a picture, and while docked a controller's button does (usbguard::dockWakeInput).
++    // The kernel's Type-C and DRM uevents (with EPOLLWAKEUP, as the input) say when to look again,
++    // and a look every few seconds catches one missed. Docked on outside power, the nano_dock
++    // wakelock keeps the SoC up for the controllers (dockTick re-arms it too).
++    bool sleepDocked = dockedNow();
++    usbguard::DockWake dockWake;
++    dockWake.sleep(sleepDocked);
++    int64_t dockLookMs = android::uptimeMillis();
++    auto armDockAwake = [&]() {
++        if (!usbguard::holdDockAwake(sleepDocked, true, externalPowerNow())) return;
++        int wl = open("/sys/power/wake_lock", O_WRONLY | O_CLOEXEC);
++        if (wl >= 0) { ssize_t n = write(wl, "nano_dock 60000000000", 21); (void)n; close(wl); }
++    };
++    armDockAwake();
++    int ueventFd = socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, NETLINK_KOBJECT_UEVENT);
++    if (ueventFd >= 0) {
++        struct sockaddr_nl nl = {};
++        nl.nl_family = AF_NETLINK;
++        nl.nl_groups = 1;   // the kernel's own uevents
++        if (bind(ueventFd, reinterpret_cast<struct sockaddr*>(&nl), sizeof nl) != 0) { close(ueventFd); ueventFd = -1; }
++    }
++    if (ueventFd >= 0 && wakeEpoll >= 0) {
++        struct epoll_event ev = {};
++        ev.events = EPOLLIN | EPOLLWAKEUP;
++        ev.data.fd = ueventFd;
++        epoll_ctl(wakeEpoll, EPOLL_CTL_ADD, ueventFd, &ev);
++    }
+     while (asleep) {
+         // Block on the input fds so the CPU can idle / suspend (a busy poll
+         // would keep it awake and defeat the suspend). With PowerManager
+@@ -1197,12 +1259,14 @@ bool NanoMenu::enterDrmSleep() {
+             if (left <= 0) {
+                 ALOGI("NanoMenu: sleep timeout, shutting down");
+                 if (wakeEpoll >= 0) close(wakeEpoll);
++                if (ueventFd >= 0) close(ueventFd);
+                 prepareShutdown("shutdown");
+                 mInDrmSleep.store(false, std::memory_order_relaxed);
+                 return false;
+             }
+             timeoutMs = (int)left;
+         }
++        if (timeoutMs < 0 || timeoutMs > 5000) timeoutMs = 5000;   // the dock look, at least this often
+         if (wakeEpoll >= 0) {
+             struct epoll_event evs[16];
+             epoll_wait(wakeEpoll, evs, 16, timeoutMs);
+@@ -1219,6 +1283,7 @@ bool NanoMenu::enterDrmSleep() {
          struct input_event wake;
          for (int wfd : mInputFds) {
              while (read(wfd, &wake, sizeof(wake)) == sizeof(wake)) {
@@ -32955,7 +33066,51 @@ index 4af4ff27eea..2baed88df35 100644
                  // Wake on a power-button press OR the lid opening (SW_LID -> 0).
                  if (wake.type == EV_KEY && wake.code == KEY_POWER
                      && wake.value == 1) {
-@@ -1295,7 +1328,8 @@ bool NanoMenu::enterDrmSleep() {
+@@ -1237,9 +1302,35 @@ bool NanoMenu::enterDrmSleep() {
+                            && wake.value != slideKeyActive) {     // trigger left its engaged value = opened
+                     asleep = false;
+                     mLastInputMs = android::uptimeMillis();
++                } else if (usbguard::dockWakeInput(wake.type, wake.code, wake.value, sleepDocked)) {
++                    // Docked: a controller's button or d-pad wakes it, as the power button does.
++                    asleep = false;
++                    mLastInputMs = android::uptimeMillis();
++                    ALOGI("NanoMenu: a button on a docked Cube -> waking");
+                 }
+             }
+         }
++        // Docks: looked at on a Type-C or DRM uevent, and every few seconds.
++        bool dockEvent = false;
++        if (ueventFd >= 0) {
++            char ub[2048];
++            ssize_t un;
++            while ((un = recv(ueventFd, ub, sizeof(ub) - 1, MSG_DONTWAIT)) > 0) {
++                ub[un] = 0;   // "action@devpath" comes first
++                if (strstr(ub, "typec") || strstr(ub, "drm")) dockEvent = true;
++            }
++        }
++        if (asleep && (dockEvent || android::uptimeMillis() - dockLookMs >= 5000)) {
++            dockLookMs = android::uptimeMillis();
++            sleepDocked = dockedNow();
++            if (dockWake.update(sleepDocked)) {
++                ALOGI("NanoMenu: a monitor or dock connected -> waking");
++                asleep = false;
++                mLastInputMs = android::uptimeMillis();
++            } else {
++                armDockAwake();
++            }
++        }
+         // Woke: pin the SoC up immediately so it cannot re-suspend before the
+         // wake handling below relights the panel and the framework takes over.
+         if (!asleep) holdWakeWakelock();
+@@ -1274,6 +1365,7 @@ bool NanoMenu::enterDrmSleep() {
+     // Drop the EPOLLWAKEUP source now that we own the wake (holdWakeWakelock took
+     // an explicit nano_wake wakelock above to bridge the relight below).
+     if (wakeEpoll >= 0) { close(wakeEpoll); wakeEpoll = -1; }
++    if (ueventFd >= 0) { close(ueventFd); ueventFd = -1; }
+     // Woke. We always drove framework standby (dosleep) when boot_completed, so wake
+     // PowerManager via an injected KEYCODE_WAKEUP (it never saw the wake source, so it
+     // will not auto-wake). Release the music wakelock LAST - after dowake - so the SoC
+@@ -1295,7 +1387,8 @@ bool NanoMenu::enterDrmSleep() {
      }
      usleep(200000);
      { struct input_event d; for (int dfd : mInputFds) {
@@ -32965,8 +33120,14 @@ index 4af4ff27eea..2baed88df35 100644
      // Kernel resume re-enables the CRTCs with NO planes attached (rockchip
      // vop2 confirmed; every legacy page flip then EBUSYs forever and both
      // panels stay black behind a lit backlight). Re-commit the full modeset
-@@ -1364,22 +1398,619 @@ bool NanoMenu::enterDrmSleep() {
+@@ -1362,24 +1455,625 @@ bool NanoMenu::enterDrmSleep() {
+         if (wl >= 0) { ssize_t n = write(wl, "nano_wake", 9); (void)n; close(wl); }
+         wokeWakelock = false;
      }
++    {   // awake: the dock no longer keeps the SoC up (a write of a lock not held changes nothing)
++        int wl = open("/sys/power/wake_unlock", O_WRONLY | O_CLOEXEC);
++        if (wl >= 0) { ssize_t n = write(wl, "nano_dock", 9); (void)n; close(wl); }
++    }
      ALOGI("NanoMenu: woke up");
      mInDrmSleep.store(false, std::memory_order_relaxed);
 +    mDisplayDirty = true;   // the recommit above left the panels with no frame
@@ -33052,15 +33213,9 @@ index 4af4ff27eea..2baed88df35 100644
 +    ev.code = mKeyReplay.front().code;
 +    ev.value = mKeyReplay.front().value;
 +    mKeyReplay.pop_front();
-     return true;
- }
- 
--// Live physical state of the SELECT button across all grabbed input devices.
--// mSelectHeld (tracked from BTN_SELECT events) can get stuck true if a release
--// event is ever missed, which then makes a plain volume press adjust brightness.
--// Querying the kernel's actual key bitmap makes SELECT+volume=brightness fire only
--// while SELECT is genuinely held down.
--bool NanoMenu::selectKeyHeld() const {
++    return true;
++}
++
 +// The pairs that open the Quick Menu now: Start + Select always, and the hotkey combo when it is
 +// another pair (read on each of their buttons' keys). A pair that changed starts over.
 +void NanoMenu::pairsRefresh() {
@@ -33423,9 +33578,15 @@ index 4af4ff27eea..2baed88df35 100644
 +        if (mTouchMultiMax == 2) quickMenuButtonReleased();
 +        else if (mTouchMultiMax == 3) threeFingerTap();
 +    }
-+    return true;
-+}
-+
+     return true;
+ }
+ 
+-// Live physical state of the SELECT button across all grabbed input devices.
+-// mSelectHeld (tracked from BTN_SELECT events) can get stuck true if a release
+-// event is ever missed, which then makes a plain volume press adjust brightness.
+-// Querying the kernel's actual key bitmap makes SELECT+volume=brightness fire only
+-// while SELECT is genuinely held down.
+-bool NanoMenu::selectKeyHeld() const {
 +// A second finger landed: what the first finger pressed, grabbed or dragged is let go without acting.
 +void NanoMenu::touchGestureAbort() {
 +    mTouch.cancel();
@@ -33592,7 +33753,7 @@ index 4af4ff27eea..2baed88df35 100644
              return true;
      }
      return false;
-@@ -1416,7 +2047,6 @@ bool NanoMenu::ndsMapTouchDs(float& dsX, float& dsY) {
+@@ -1416,7 +2110,6 @@ bool NanoMenu::ndsMapTouchDs(float& dsX, float& dsY) {
  }
  
  void NanoMenu::ndsTouchFrame() {
@@ -33600,7 +33761,7 @@ index 4af4ff27eea..2baed88df35 100644
      if (!mOverlayMode && mLaunchFadeStart > 0) { mTouchWasDown = mTouchDown; return; }  // frozen during launch
      float dsX, dsY; const bool mapped = ndsMapTouchDs(dsX, dsY);   // maps into the DSi carousel rect (bottom band when stacked)
  
-@@ -1427,9 +2057,9 @@ void NanoMenu::ndsTouchFrame() {
+@@ -1427,9 +2120,9 @@ void NanoMenu::ndsTouchFrame() {
          if (cam < 0.0f) cam = 0.0f; if (cam > camMax) cam = camMax;
          mNdsCamera = cam; mNdsScrubbing = true; mNdsFastScroll = false; mDisplayDirty = true;
      };
@@ -33613,7 +33774,7 @@ index 4af4ff27eea..2baed88df35 100644
          if (ni != cur) { ndsCommitSelect(ni); mDisplayDirty = true; }
      };
      auto pixelToSlot = [&](float x)->int{               // launcher.pixelToSlot (tap -> slot)
-@@ -1444,18 +2074,30 @@ void NanoMenu::ndsTouchFrame() {
+@@ -1444,18 +2137,30 @@ void NanoMenu::ndsTouchFrame() {
      bool upEdge   = !down && mTouchWasDown;
  
      if (downEdge && mapped) {
@@ -33652,7 +33813,7 @@ index 4af4ff27eea..2baed88df35 100644
                  const float pillStep = ndsPillStep(nItems);
                  float thumbLeft = 19.0f + pillStep * mNdsCamera;
                  if (thumbLeft < 19.0f) thumbLeft = 19.0f; if (thumbLeft > 208.0f) thumbLeft = 208.0f;
-@@ -1463,13 +2105,6 @@ void NanoMenu::ndsTouchFrame() {
+@@ -1463,13 +2168,6 @@ void NanoMenu::ndsTouchFrame() {
                      mNdsDragMode = 2; mNdsThumbHeld = true; scrub((dsX - 33.0f) / pillStep);
                  } else {                                                 // blank track -> fast glide to slot
                      mNdsDragMode = 5;
@@ -33666,7 +33827,7 @@ index 4af4ff27eea..2baed88df35 100644
                  }
              }
          } else if (dsY >= 78.0f && dsY <= 165.0f) {         // ---- carousel drag band ----
-@@ -1486,11 +2121,12 @@ void NanoMenu::ndsTouchFrame() {
+@@ -1486,11 +2184,12 @@ void NanoMenu::ndsTouchFrame() {
              if (!mNdsTouchMoved && fabsf(dy) > 14.0f && fabsf(dy) > fabsf(dx) * 1.3f) {
                  mNdsDragMode = 6;                           // vertical hierarchy swipe
              } else {                                        // horizontal carousel finger-follow (65px/slot)
@@ -33680,7 +33841,7 @@ index 4af4ff27eea..2baed88df35 100644
              }
          } else if (mNdsDragMode == 6) {                     // vertical hierarchy swipe (fires once per gesture)
              float dy = mNdsTouchDownY - dsY;                // + = swiped UP
-@@ -1500,12 +2136,17 @@ void NanoMenu::ndsTouchFrame() {
+@@ -1500,12 +2199,17 @@ void NanoMenu::ndsTouchFrame() {
              }
          } else if (mNdsDragMode == 2) {                     // thumb absolute follow
              scrub((dsX - 33.0f) / ndsPillStep(nItems));
@@ -33699,7 +33860,7 @@ index 4af4ff27eea..2baed88df35 100644
                  if (fabsf(vel) > 0.03f) mNdsFlingVel = vel;
                  else { int s = (int)lroundf(mNdsCamera); mNdsCamera = (float)s; mNdsFlingVel = 0.0f; ndsCommitSelect(s); }
              } else {                                         // a TAP
-@@ -1526,8 +2167,15 @@ void NanoMenu::ndsTouchFrame() {
+@@ -1526,8 +2230,15 @@ void NanoMenu::ndsTouchFrame() {
          } else if (mode == 2) {                              // thumb release -> snap
              mNdsThumbHeld = false; mNdsScrubbing = false; mNdsFlingVel = 0.0f;
              int s = (int)lroundf(mNdsCamera); mNdsCamera = (float)s; ndsCommitSelect(s);
@@ -33716,7 +33877,7 @@ index 4af4ff27eea..2baed88df35 100644
      }
      mTouchWasDown = mTouchDown;
  }
-@@ -1537,7 +2185,6 @@ void NanoMenu::ndsTouchFrame() {
+@@ -1537,7 +2248,6 @@ void NanoMenu::ndsTouchFrame() {
  // list scrolling is by the D-pad (the list already follows the selection); this keeps the
  // touch surface honest to the visible rows.
  void NanoMenu::ndsSubmenuTouch() {
@@ -33724,7 +33885,7 @@ index 4af4ff27eea..2baed88df35 100644
      if (!mOverlayMode && mLaunchFadeStart > 0) { mTouchWasDown = mTouchDown; return; }  // frozen during launch
      // Resolve the current list level generically (a submenu OR the drilled category, e.g. the Quick
      // Menu) exactly as renderNdsSubmenu + ndsCurLevelIsList; the selection index lives in stack.sel
-@@ -1570,29 +2217,61 @@ void NanoMenu::ndsSubmenuTouch() {
+@@ -1570,29 +2280,61 @@ void NanoMenu::ndsSubmenuTouch() {
      auto syncSel = [&]() { int c = (int)lroundf(mNdsSubScroll + (float)(fitRows / 2)); if (c < 0) c = 0; if (c > n - 1) c = n - 1; if (selPtr) *selPtr = c; };
  
      if (downEdge && mapped) {
@@ -33799,7 +33960,7 @@ index 4af4ff27eea..2baed88df35 100644
          if (mNdsListThumb && scrolling && n > 0) {
              // Scrollbar thumb drag: the thumb centre tracks the finger 1:1 (no fling on release).
              float thumbH = thumbHof();
-@@ -1607,11 +2286,21 @@ void NanoMenu::ndsSubmenuTouch() {
+@@ -1607,11 +2349,21 @@ void NanoMenu::ndsSubmenuTouch() {
              if (mNdsSubScroll < 0.0f) mNdsSubScroll = 0.0f;
              if (mNdsSubScroll > maxScroll) mNdsSubScroll = maxScroll;
              mNdsListFlingVel = mNdsSubScroll - prevScroll;   // rows/frame
@@ -33822,7 +33983,7 @@ index 4af4ff27eea..2baed88df35 100644
          mNdsListThumb = false; mNdsListScrub = false;
      } else if (upEdge && !mNdsTouchMoved) {                 // a TAP
          if (mNdsTouchDownY >= listTop && mNdsTouchDownY <= listBot &&
-@@ -1624,12 +2313,6 @@ void NanoMenu::ndsSubmenuTouch() {
+@@ -1624,12 +2376,6 @@ void NanoMenu::ndsSubmenuTouch() {
                  if (mWaitForRelease && !mOverlayMode && mLaunchFadeStart == 0)
                      mLaunchFadeStart = uptimeMillis();      // touch launch: drive the fade (see ndsTouchFrame)
              }
@@ -33835,7 +33996,7 @@ index 4af4ff27eea..2baed88df35 100644
          }
      }
      mTouchWasDown = mTouchDown;
-@@ -1641,7 +2324,6 @@ void NanoMenu::ndsSubmenuTouch() {
+@@ -1641,7 +2387,6 @@ void NanoMenu::ndsSubmenuTouch() {
  // the current selection. The picker index (mTzSelected / mLangSelected) is what the renderer and
  // the XMB apply path (closeTimezoneGlobe / closeLanguagePicker) both read.
  void NanoMenu::ndsPickerTouch() {
@@ -33843,7 +34004,7 @@ index 4af4ff27eea..2baed88df35 100644
      if (!mOverlayMode && mLaunchFadeStart > 0) { mTouchWasDown = mTouchDown; return; }  // frozen during launch
      const bool isLang = mPs3LangActive;
      int* selPtr = nullptr; int n = 0;
-@@ -1660,8 +2342,15 @@ void NanoMenu::ndsPickerTouch() {
+@@ -1660,8 +2405,15 @@ void NanoMenu::ndsPickerTouch() {
  
      if (downEdge && mapped) {
          mNdsTouchMoved = false; mNdsTouchDownX = dsX; mNdsTouchDownY = dsY; mNdsSubDownSel = *selPtr;
@@ -33860,7 +34021,7 @@ index 4af4ff27eea..2baed88df35 100644
          if (mNdsTouchMoved && scrolling) {
              int d = (int)lroundf((mNdsTouchDownY - dsY) / pitch);
              int ns = mNdsSubDownSel + d; if (ns < 0) ns = 0; if (ns > n - 1) ns = n - 1;
-@@ -1676,10 +2365,6 @@ void NanoMenu::ndsPickerTouch() {
+@@ -1676,10 +2428,6 @@ void NanoMenu::ndsPickerTouch() {
                  *selPtr = i;
                  if (isLang) closeLanguagePicker(true); else closeTimezoneGlobe(true);   // pick + apply + close
              }
@@ -33871,7 +34032,7 @@ index 4af4ff27eea..2baed88df35 100644
          }
      }
      mTouchWasDown = mTouchDown;
-@@ -1690,7 +2375,6 @@ void NanoMenu::ndsPickerTouch() {
+@@ -1690,7 +2438,6 @@ void NanoMenu::ndsPickerTouch() {
  // the slider track. Rebuilds the same visible-row -> real-index map the renderer uses so the
  // tapped row drives the correct mPs3OptSel / mPs3OptSubSel / mPs3DlgSel.
  void NanoMenu::ndsSidePanelTouch() {
@@ -33879,7 +34040,7 @@ index 4af4ff27eea..2baed88df35 100644
      if (!mOverlayMode && mLaunchFadeStart > 0) { mTouchWasDown = mTouchDown; return; }  // frozen during launch
      float dsX, dsY; const bool mapped = ndsMapTouchDs(dsX, dsY);   // maps into the DSi carousel rect (bottom band when stacked)
  
-@@ -1726,14 +2410,17 @@ void NanoMenu::ndsSidePanelTouch() {
+@@ -1726,14 +2473,17 @@ void NanoMenu::ndsSidePanelTouch() {
      if (slider) {                                          // drag the value track (DS x 40..216, y ~108..136)
          // A touch that starts on the track drags it (and keeps dragging if the finger drifts off
          // it vertically); a tap on the bottom bar is Back (left) or OK (right), as in the lists.
@@ -33904,7 +34065,7 @@ index 4af4ff27eea..2baed88df35 100644
          if (down && mapped && onTrack) {
              float t = (dsX - 40.0f) / (216.0f - 40.0f); if (t < 0.0f) t = 0.0f; if (t > 1.0f) t = 1.0f;
              float v = mPs3DlgSldMin + t * (mPs3DlgSldMax - mPs3DlgSldMin);
-@@ -1761,8 +2448,19 @@ void NanoMenu::ndsSidePanelTouch() {
+@@ -1761,8 +2511,19 @@ void NanoMenu::ndsSidePanelTouch() {
  
      if (downEdge && mapped) {
          mNdsTouchMoved = false; mNdsTouchDownX = dsX; mNdsTouchDownY = dsY; mNdsSubDownSel = curSel;
@@ -33925,7 +34086,7 @@ index 4af4ff27eea..2baed88df35 100644
          if (mNdsTouchMoved && scrolling && n > 0) {         // vertical drag steps the selection (drives the scroll)
              int d = (int)lroundf((mNdsTouchDownY - dsY) / pitch);
              int ns = mNdsSubDownSel + d; if (ns < 0) ns = 0; if (ns > n - 1) ns = n - 1;
-@@ -1772,14 +2470,7 @@ void NanoMenu::ndsSidePanelTouch() {
+@@ -1772,14 +2533,7 @@ void NanoMenu::ndsSidePanelTouch() {
              mDisplayDirty = true;
          }
      } else if (upEdge) {
@@ -33941,7 +34102,7 @@ index 4af4ff27eea..2baed88df35 100644
                     mNdsTouchDownX >= bx && mNdsTouchDownX <= bx + bw && n > 0) {
              int i = (int)floorf((mNdsTouchDownY - top0) / pitch + scroll);
              float rowY = top0 + ((float)i - scroll) * pitch;
-@@ -1800,18 +2491,51 @@ void NanoMenu::ndsSidePanelTouch() {
+@@ -1800,18 +2554,51 @@ void NanoMenu::ndsSidePanelTouch() {
  // right = option 1, or the single OK), or tap the scrim outside the panel to cancel. Mirrors
  // the XMB dialog tap model (set mPs3DlgSel, then ps3XmbSelect applies it).
  void NanoMenu::ndsDialogTouch() {
@@ -34000,7 +34161,7 @@ index 4af4ff27eea..2baed88df35 100644
          if (gi || paged) {
              if (mNdsTouchMoved) {                            // horizontal swipe turns the page
                  float dxTot = dsX - mNdsTouchDownX;
-@@ -1819,36 +2543,21 @@ void NanoMenu::ndsDialogTouch() {
+@@ -1819,36 +2606,21 @@ void NanoMenu::ndsDialogTouch() {
                      ndsInfoPage(dxTot < 0 ? +1 : -1);        // swipe left = next
                  mTouchWasDown = mTouchDown; return;
              }
@@ -34049,7 +34210,7 @@ index 4af4ff27eea..2baed88df35 100644
          }
      }
      mTouchWasDown = mTouchDown;
-@@ -1912,24 +2621,78 @@ int NanoMenu::kbdCodeToCp(int code, bool shift) {
+@@ -1912,24 +2684,78 @@ int NanoMenu::kbdCodeToCp(int code, bool shift) {
      }
  }
  
@@ -34131,7 +34292,7 @@ index 4af4ff27eea..2baed88df35 100644
          return;
      }
      // Home (non-overlay) launch fade-out: once the launching select has been
-@@ -1939,11 +2702,13 @@ void NanoMenu::pollInput() {
+@@ -1939,11 +2765,13 @@ void NanoMenu::pollInput() {
      // The DSi theme plays a longer launch effect (tile lift + sparkle ring + a 44f white
      // wash) before handing off, so it holds the exit until the wash has fully covered the
      // screen (~47 frames); every other theme keeps the quick 260ms fade.
@@ -34147,7 +34308,7 @@ index 4af4ff27eea..2baed88df35 100644
          // SF-composited home: the app start was deferred so its window could not cover the
          // effect (armAppLaunchTrigger); fire it now that the effect has completed.
          if (mLaunchTriggerDeferred) {
-@@ -1961,7 +2726,9 @@ void NanoMenu::pollInput() {
+@@ -1961,7 +2789,9 @@ void NanoMenu::pollInput() {
          mWifiRepromptPending.store(false, std::memory_order_relaxed);
          mWifiPendingSsid     = mWifiRepromptSsid;
          mWifiPendingSecurity = mWifiRepromptSecurity;
@@ -34158,7 +34319,7 @@ index 4af4ff27eea..2baed88df35 100644
          openOskForPassword(prompt, [this](const std::string& pw) {
              if (pw.empty()) return;
              addAndConnectWifi(mWifiPendingSsid, mWifiPendingSecurity, pw, true);
-@@ -1985,6 +2752,8 @@ void NanoMenu::pollInput() {
+@@ -1985,6 +2815,8 @@ void NanoMenu::pollInput() {
          if (!sNavPi) sNavPi = __system_property_find("sys.gammaos.nano.nav");
          if (sNavPi && __system_property_serial(sNavPi) != sNavSerial) {
          char navbuf[PROPERTY_VALUE_MAX];
@@ -34167,7 +34328,7 @@ index 4af4ff27eea..2baed88df35 100644
          if (property_get("sys.gammaos.nano.nav", navbuf, "") > 0 && navbuf[0]) {
              mLastInputMs = android::uptimeMillis();   // scripted nav = activity
              if      (!strcmp(navbuf, "left"))  handleLeft();
-@@ -2004,12 +2773,12 @@ void NanoMenu::pollInput() {
+@@ -2004,12 +2836,12 @@ void NanoMenu::pollInput() {
                      mLaunchFadeStart = uptimeMillis();
              }
              else if (!strcmp(navbuf, "back"))  handleBack();
@@ -34184,7 +34345,7 @@ index 4af4ff27eea..2baed88df35 100644
              else if (!strcmp(navbuf, "ota_internet")) { if (!mOtaFlowActive) startOtaFlow(true); }
              // OSK scripting for 1:1 verification: `type:<text>` inserts each ASCII
              // character at the caret, `submit` commits the on-screen keyboard.
-@@ -2098,10 +2867,6 @@ void NanoMenu::pollInput() {
+@@ -2098,10 +2930,6 @@ void NanoMenu::pollInput() {
                      else if (!strcmp(navbuf, "r1")) ps3XmbBumperSkip(+1);
                  }
              }
@@ -34195,7 +34356,7 @@ index 4af4ff27eea..2baed88df35 100644
              // Setup-wizard scripting for 1:1 verification: jump straight into the WiFi Internet
              // Connection wizard / the Manage Bluetooth wizard (bypasses deep menu navigation so the
              // DSi wizard reskin can be captured + tuned headlessly).
-@@ -2215,13 +2980,42 @@ void NanoMenu::pollInput() {
+@@ -2215,13 +3043,42 @@ void NanoMenu::pollInput() {
  
      struct input_event ev;
      for (int fd : mInputFds) {
@@ -34239,7 +34400,7 @@ index 4af4ff27eea..2baed88df35 100644
              // GammaOS hardware rotation key: while the overlay/home owns input (over a running app
              // the framework drops it via drop_input, so PhoneWindowManager never sees the swivel
              // switch), handle the rotate key here too. Setting sys.gammaos.rotate.state drives BOTH
-@@ -2282,6 +3076,7 @@ void NanoMenu::pollInput() {
+@@ -2282,6 +3139,7 @@ void NanoMenu::pollInput() {
                  // so the burst/icon stream differs per swivel, like the web's per-run
                  // hashIconRnd. Only on the down transition, not key-repeat/close.
                  if (slideVal == 1 && !mPspClockOn) mPspIconSeed += 17;
@@ -34247,7 +34408,7 @@ index 4af4ff27eea..2baed88df35 100644
                  mPspClockOn = (slideVal == 1);
                  // DSi/Minima have no XMB category rail or wave that legitimately sits behind the
                  // clock, so the slide clock is ALWAYS a standalone overlay there. This evdev
-@@ -2324,26 +3119,44 @@ void NanoMenu::pollInput() {
+@@ -2324,26 +3182,44 @@ void NanoMenu::pollInput() {
                  // screenoff/wake/launch/none are framework-side; nano only drives rotation here.
                  continue;   // swallow so the switch never navigates the menu
              }
@@ -34301,7 +34462,7 @@ index 4af4ff27eea..2baed88df35 100644
                  gpCaptureEvent(fd, ev.type, ev.code, ev.value);
                  if (ev.type == EV_KEY) gpScreenHandleKey(ev.code, ev.value);
                  continue;
-@@ -2351,36 +3164,144 @@ void NanoMenu::pollInput() {
+@@ -2351,36 +3227,144 @@ void NanoMenu::pollInput() {
              // Colour picker: mirror raw button/axis into the live-state maps (colorPickerTick
              // reads them for smooth hue/brightness movement) and consume the event so it does
              // not navigate the menu behind. Press edges (confirm/cancel/sat) go to handleKey.
@@ -34455,7 +34616,7 @@ index 4af4ff27eea..2baed88df35 100644
                  mTouchFromPointer = false;                    // a real finger now owns the touch
                  if (mTouchMaxX <= mTouchMinX) {
                      struct input_absinfo a{};
-@@ -2391,8 +3312,8 @@ void NanoMenu::pollInput() {
+@@ -2391,8 +3375,8 @@ void NanoMenu::pollInput() {
                  continue;
              }
              if (ev.type == EV_ABS && ev.code == ABS_MT_POSITION_Y) {
@@ -34466,7 +34627,7 @@ index 4af4ff27eea..2baed88df35 100644
                  if (mTouchMaxY <= mTouchMinY) {
                      struct input_absinfo a{};
                      if (ioctl(fd, EVIOCGABS(ABS_MT_POSITION_Y), &a) == 0 && a.maximum > a.minimum) {
-@@ -2419,7 +3340,8 @@ void NanoMenu::pollInput() {
+@@ -2419,7 +3403,8 @@ void NanoMenu::pollInput() {
                  if (ev.code == REL_WHEEL && ev.value != 0) {
                      // One list step per detent, driven directly so a concurrently held d-pad
                      // direction's auto-repeat is not disturbed. Respect the PSP-clock input block.
@@ -34476,7 +34637,7 @@ index 4af4ff27eea..2baed88df35 100644
                          if (ev.value > 0) handleUp(); else handleDown();
                      }
                      mCursorVisible = true;
-@@ -2437,16 +3359,19 @@ void NanoMenu::pollInput() {
+@@ -2437,16 +3422,19 @@ void NanoMenu::pollInput() {
                  mCursorVisible = true;
                  mLastPointerMs = android::uptimeMillis();
                  if (ev.code == BTN_LEFT) {
@@ -34497,7 +34658,7 @@ index 4af4ff27eea..2baed88df35 100644
                          openXmbOpt();   // middle = options
                      }
                  }
-@@ -2468,63 +3393,96 @@ void NanoMenu::pollInput() {
+@@ -2468,63 +3456,96 @@ void NanoMenu::pollInput() {
                  // pickers - renders on the PRIMARY panel and is button/D-pad driven. Swallow all touch here
                  // so a blind tap on the blank bottom panel cannot fire a phantom key/row press into that
                  // now-hidden UI. Single-screen setup is unaffected (hasSecondaryDisplay()==false, its
@@ -34634,7 +34795,7 @@ index 4af4ff27eea..2baed88df35 100644
                  // GammaOS touch-launch handoff safety net. A launch triggered by a touch tap sets
                  // mWaitForRelease, but a touch has no physical select-key release, so the key-release
                  // handler below never stamps the launch fade - and the non-overlay home instance
-@@ -2556,10 +3514,31 @@ void NanoMenu::pollInput() {
+@@ -2556,10 +3577,31 @@ void NanoMenu::pollInput() {
                  }
                  continue; // discard all other events while waiting
              }
@@ -34667,7 +34828,7 @@ index 4af4ff27eea..2baed88df35 100644
                      // Photo viewer: SELECT toggles the EXIF/Information overlay (the
                      // "Display" control), matching the real PS3 photo viewer - which is
                      // why the viewer panel shows the SELECT pill only on that control.
-@@ -2576,34 +3555,32 @@ void NanoMenu::pollInput() {
+@@ -2576,34 +3618,32 @@ void NanoMenu::pollInput() {
                          }
                      }
                      // PS3 XMB: SELECT invokes the global search on RELEASE (tap), not on
@@ -34719,7 +34880,7 @@ index 4af4ff27eea..2baed88df35 100644
                  }
              }
              if (ev.type == EV_KEY && ev.code == BTN_START) {
-@@ -2619,19 +3596,7 @@ void NanoMenu::pollInput() {
+@@ -2619,19 +3659,7 @@ void NanoMenu::pollInput() {
              }
              // Power button handling
              if (ev.type == EV_KEY && ev.code == KEY_POWER) {
@@ -34740,7 +34901,7 @@ index 4af4ff27eea..2baed88df35 100644
                  // PhoneWindowManager owns the power button unless nano grabs input.
                  //
                  // Overlay XMB: PWM detects nano mode and TOGGLES the overlay (show/hide)
-@@ -2671,13 +3636,16 @@ void NanoMenu::pollInput() {
+@@ -2671,13 +3699,16 @@ void NanoMenu::pollInput() {
                          struct input_event pe;
                          bool released = false;
                          for (int pfd : mInputFds) {
@@ -34757,7 +34918,7 @@ index 4af4ff27eea..2baed88df35 100644
                          if (released) break;
                          if (android::uptimeMillis() - mPowerPressTime > 1500) {
                              // 1.5s hold while the menu is visible -> open the Quick Menu Power
-@@ -2689,6 +3657,7 @@ void NanoMenu::pollInput() {
+@@ -2689,6 +3720,7 @@ void NanoMenu::pollInput() {
                          }
                      }
                      if (powerHold) {
@@ -34765,7 +34926,7 @@ index 4af4ff27eea..2baed88df35 100644
                          mPowerPressTime = 0;
                          openQuickPowerMenu();
                          continue;
-@@ -2702,6 +3671,7 @@ void NanoMenu::pollInput() {
+@@ -2702,6 +3734,7 @@ void NanoMenu::pollInput() {
                          ALOGI("NanoMenu: power short press ignored, system update in progress");
                          continue;
                      }
@@ -34773,7 +34934,7 @@ index 4af4ff27eea..2baed88df35 100644
                      ALOGI("NanoMenu: power short press, sleeping");
                      if (!enterDrmSleep()) return;
                  }
-@@ -2721,6 +3691,7 @@ void NanoMenu::pollInput() {
+@@ -2721,6 +3754,7 @@ void NanoMenu::pollInput() {
                      // SoC up); it will be on screen when the lid opens.
                      ALOGI("NanoMenu: lid closed, not sleeping: system update in progress");
                  } else if (ev.value != 0) {   // lid closed
@@ -34781,7 +34942,7 @@ index 4af4ff27eea..2baed88df35 100644
                      ALOGI("NanoMenu: lid closed, sleeping");
                      if (!enterDrmSleep()) return;
                  }
-@@ -2737,16 +3708,29 @@ void NanoMenu::pollInput() {
+@@ -2737,16 +3771,29 @@ void NanoMenu::pollInput() {
                  case KEY_RIGHT: navRelease(NavDir::Right); break;
                  case BTN_SOUTH: if (mOskActive) oskARelease(); break;
                  case KEY_LEFTSHIFT: case KEY_RIGHTSHIFT: mKbdShiftHeld = false; break;
@@ -34816,7 +34977,7 @@ index 4af4ff27eea..2baed88df35 100644
                          adjustBrightness(ev.code == KEY_VOLUMEUP ? 1 : -1);
                      } else if (ev.value == 1) {
                          adjustVolume(ev.code == KEY_VOLUMEUP ? 1 : -1);
-@@ -2779,6 +3763,9 @@ void NanoMenu::pollInput() {
+@@ -2779,6 +3826,9 @@ void NanoMenu::pollInput() {
                          // buttons to the wiz* handlers (Select/Back already chain
                          // through ps3XmbSelect/Back -> wizConfirm/wizBack; Up/Down/
                          // Left/Right via navPress; X = re-scan the AP list).
@@ -34826,7 +34987,7 @@ index 4af4ff27eea..2baed88df35 100644
                          if (mPs3WizActive) {
                              switch (ev.code) {
                              case BTN_SOUTH: case KEY_ENTER: handleSelect(); break;
-@@ -2809,17 +3796,13 @@ void NanoMenu::pollInput() {
+@@ -2809,17 +3859,13 @@ void NanoMenu::pollInput() {
                          }
                          continue;
                      }
@@ -34846,7 +35007,7 @@ index 4af4ff27eea..2baed88df35 100644
                      switch (ev.code) {
                      case KEY_UP:
                          navPress(NavDir::Up); break;
-@@ -2840,11 +3823,28 @@ void NanoMenu::pollInput() {
+@@ -2840,11 +3886,28 @@ void NanoMenu::pollInput() {
                          // button to KEY_ENTER.
                          if (mOskActive) oskConfirm();
                          else if (mSetupWizardActive) handleSetupStart();
@@ -34877,7 +35038,7 @@ index 4af4ff27eea..2baed88df35 100644
                          if (mSetupWizardActive) handleSetupBack();
                          else handleBack();
                          break;
-@@ -2853,12 +3853,20 @@ void NanoMenu::pollInput() {
+@@ -2853,12 +3916,20 @@ void NanoMenu::pollInput() {
                      case KEY_RIGHT:
                          navPress(NavDir::Right); break;
                      case BTN_WEST: // Y button (Nintendo layout: BTN_WEST = Y); PS3 Square in music
@@ -34898,7 +35059,7 @@ index 4af4ff27eea..2baed88df35 100644
                          // Photo album grid: Y cycles the Sort By order (+ banner). Group
                          // Content lives in the Triangle option menu (a submenu).
                          if (mPs3Xmb && !mOskActive && !mPs3OptActive && !mPs3DlgActive
-@@ -2894,21 +3902,10 @@ void NanoMenu::pollInput() {
+@@ -2894,21 +3965,10 @@ void NanoMenu::pollInput() {
                              mOskQuery = mIconGridFilter; mOsk.caret = (int)mOskQuery.size();
                              break;
                          }
@@ -34923,7 +35084,7 @@ index 4af4ff27eea..2baed88df35 100644
                              auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;
                              if (sel >= 0 && sel < (int)its.size() && its[sel].kind == PS3_GS_SYSTEM_ROW) {
                                  int si = its[sel].a;
-@@ -2919,7 +3916,7 @@ void NanoMenu::pollInput() {
+@@ -2919,7 +3979,7 @@ void NanoMenu::pollInput() {
                          }
                          // Scan-folders screen: Y removes the selected folder. A user scan source asks
                          // to confirm (destructive); a built-in default folder toggles off/on inline.
@@ -34932,7 +35093,7 @@ index 4af4ff27eea..2baed88df35 100644
                              auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;
                              if (sel >= 0 && sel < (int)its.size()) {
                                  if (its[sel].kind == PS3_GS_SCANSRC)
-@@ -2932,21 +3929,21 @@ void NanoMenu::pollInput() {
+@@ -2932,21 +3992,21 @@ void NanoMenu::pollInput() {
                              break;
                          }
                          // Music folders screen: Y removes the selected music folder.
@@ -34957,7 +35118,7 @@ index 4af4ff27eea..2baed88df35 100644
                              auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;
                              if (sel >= 0 && sel < (int)its.size() && its[sel].kind == PS3_VIDEO_FOLDER_ROW)
                                  videoRemoveFolder(its[sel].a);
-@@ -3007,6 +4004,14 @@ void NanoMenu::pollInput() {
+@@ -3007,6 +4067,14 @@ void NanoMenu::pollInput() {
                                  itemHideToggle(its[sel].payloadStr);
                              break;
                          }
@@ -34972,7 +35133,7 @@ index 4af4ff27eea..2baed88df35 100644
                          // Triangle on the focused Internet Search item picks the engine
                          // (before the generic option menu).
                          if (tryOpenSearchEngineChooser()) break;
-@@ -3025,6 +4030,9 @@ void NanoMenu::pollInput() {
+@@ -3025,6 +4093,9 @@ void NanoMenu::pollInput() {
                          }
                          if (mMpActive) { mpPrev(); break; }   // L1: previous track in Now Playing
                          if (mPvActive) { pvStep(-1); break; }   // L1: previous photo in the viewer
@@ -34982,7 +35143,7 @@ index 4af4ff27eea..2baed88df35 100644
                          // Game Systems list: L1 moves the selected system up.
                          if (mPs3Xmb && ps3TopScreenKind() == GS_LIST) {
                              auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;
-@@ -3070,6 +4078,9 @@ void NanoMenu::pollInput() {
+@@ -3070,6 +4141,9 @@ void NanoMenu::pollInput() {
                          }
                          if (mMpActive) { mpNext(); break; }   // R1: next track in Now Playing
                          if (mPvActive) { pvStep(+1); break; }   // R1: next photo in the viewer
@@ -34992,7 +35153,7 @@ index 4af4ff27eea..2baed88df35 100644
                          // Game Systems list: R1 moves the selected system down.
                          if (mPs3Xmb && ps3TopScreenKind() == GS_LIST) {
                              auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;
-@@ -3099,13 +4110,30 @@ void NanoMenu::pollInput() {
+@@ -3099,13 +4173,30 @@ void NanoMenu::pollInput() {
                          ALOGD("Quick Resume: %s", mQuickResumeEnabled ? "ON" : "OFF");
                          break;
                      case BTN_TL2:
@@ -35023,7 +35184,7 @@ index 4af4ff27eea..2baed88df35 100644
                      default: break;
                      }
                  }
-@@ -3153,7 +4181,20 @@ void NanoMenu::pollInput() {
+@@ -3153,7 +4244,20 @@ void NanoMenu::pollInput() {
                  }
              }
          }
@@ -37125,10 +37286,10 @@ index 00000000000..5bb860cc316
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
-index 8c9eff8851b..1a88df80e4b 100644
+index 8c9eff8851b..bb4ce58d1c9 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
-@@ -1,30 +1,53 @@
+@@ -1,30 +1,61 @@
 -// GammaOS Nano: the "MTP active" screen.
 +// GammaOS Nano: the USB mode, kept up in the background. Thimsy always uses File Transfer (MTP); the
 +// mode setters stay for the other modes the code supports (usbModeProp picks the mode).
@@ -37166,6 +37327,12 @@ index 8c9eff8851b..1a88df80e4b 100644
 +//
 +// A copy keeps the Cube up: while a computer moves files over MTP, the screen timeout waits, the
 +// clocks stay up with the screen off and the nano_mtp wakelock holds off suspend (mtpActivityTick).
++// A copy to the Cube that stops for good is ended by setting the functions up again, and Nano's card
++// scans wait while a computer writes (NanoUsbGuard.h: Stall, Writing).
++//
++// Docked, the Cube is the USB host and has no gadget: nothing is applied then, nor in a data role
++// swap (usbguard::DeviceRole). A dock or monitor plugged in while asleep wakes the Cube, and asleep
++// on a dock a controller does (dockTick, enterDrmSleep).
 +
 +#define LOG_TAG "GammaOSNano"
 +
@@ -37187,7 +37354,9 @@ index 8c9eff8851b..1a88df80e4b 100644
  #include <sys/stat.h>
  #include <atomic>
  #include <chrono>
++#include <cstdlib>
  #include <cstring>
++#include <ctime>
  #include <string>
  #include <thread>
 +#include <vector>
@@ -37195,7 +37364,7 @@ index 8c9eff8851b..1a88df80e4b 100644
  
  namespace android {
  
-@@ -52,29 +75,38 @@ bool writeSmallFile(const char* path, const char* val) {
+@@ -52,29 +83,38 @@ bool writeSmallFile(const char* path, const char* val) {
      return n == (ssize_t)strlen(val);
  }
  
@@ -37244,7 +37413,7 @@ index 8c9eff8851b..1a88df80e4b 100644
          std::string p = std::string("/config/usb_gadget/g1/configs/b.1/") + e->d_name;
          char tgt[256]; ssize_t n = readlink(p.c_str(), tgt, sizeof(tgt) - 1);
          if (n > 0) { tgt[n] = 0; if (strstr(tgt, "ffs.mtp")) { linked = true; break; } }
-@@ -98,6 +130,31 @@ int mtpMediaModulePid() {
+@@ -98,6 +138,113 @@ int mtpMediaModulePid() {
      return found;
  }
  
@@ -37257,12 +37426,17 @@ index 8c9eff8851b..1a88df80e4b 100644
 +    return n > 0 && strcmp(buf, "com.android.providers.media.module") == 0;
 +}
 +
-+// What a process has read and written (rchar + wchar of /proc/<pid>/io), -1 when unreadable.
-+int64_t mtpProcIoBytes(int pid) {
++// What a process has moved, from /proc/<pid>/io: rw is rchar + wchar (all its reads and writes, the
++// USB link's included), written its write_bytes (what it wrote to storage). -1 when unreadable.
++struct MtpIo {
++    int64_t rw = -1, written = -1;
++};
++MtpIo mtpProcIo(int pid) {
++    MtpIo io;
 +    char p[64]; snprintf(p, sizeof p, "/proc/%d/io", pid);
-+    int fd = open(p, O_RDONLY | O_CLOEXEC); if (fd < 0) return -1;
++    int fd = open(p, O_RDONLY | O_CLOEXEC); if (fd < 0) return io;
 +    char buf[512]; ssize_t n = read(fd, buf, sizeof(buf) - 1); close(fd);
-+    if (n <= 0) return -1;
++    if (n <= 0) return io;
 +    buf[n] = 0;
 +    int64_t total = 0; int found = 0;
 +    for (const char* key : {"rchar: ", "wchar: "}) {
@@ -37270,13 +37444,90 @@ index 8c9eff8851b..1a88df80e4b 100644
 +        if (!at) continue;
 +        total += strtoll(at + strlen(key), nullptr, 10); found++;
 +    }
-+    return found == 2 ? total : -1;
++    if (found == 2) io.rw = total;
++    // At a line start: cancelled_write_bytes follows it.
++    if (const char* at = strstr(buf, "\nwrite_bytes: ")) io.written = strtoll(at + 14, nullptr, 10);
++    return io;
++}
++
++// A whole small /proc file (a stat line, meminfo) into buf; false when unreadable.
++bool readProcFile(const char* path, char* buf, size_t size) {
++    int fd = open(path, O_RDONLY | O_CLOEXEC);
++    if (fd < 0) return false;
++    size_t got = 0;
++    while (got + 1 < size) {
++        const ssize_t n = read(fd, buf + got, size - 1 - got);
++        if (n <= 0) break;
++        got += (size_t)n;
++    }
++    close(fd);
++    buf[got] = 0;
++    return got > 0;
++}
++
++// The MTP host still taking data to storage: one of its threads waits on it (state D: a write the
++// card has not taken yet, a FUSE request to its own daemon), or the kernel still has a lot to write
++// back. A slow card looks like that, a stuck transfer does not.
++bool mtpHostIoPending(int pid) {
++    char p[96];
++    snprintf(p, sizeof p, "/proc/%d/task", pid);
++    bool pending = false;
++    char buf[1024];
++    if (DIR* d = opendir(p)) {
++        while (dirent* e = pending ? nullptr : readdir(d)) {
++            if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
++            snprintf(p, sizeof p, "/proc/%d/task/%s/stat", pid, e->d_name);
++            if (readProcFile(p, buf, sizeof buf) && usbguard::statState(buf) == 'D') pending = true;
++        }
++        closedir(d);
++    }
++    if (pending) return true;
++    char mem[4096];
++    return readProcFile("/proc/meminfo", mem, sizeof mem) && usbguard::meminfoPendingKb(mem) >= usbguard::kPendingKb;
++}
++
++// The storage files the MTP host has open for writing (the file a computer sends goes there), below
++// FUSE only (usbguard::isStoragePath): a stat of a FUSE file could wait on the stuck host itself.
++// Read-only, from /proc: the fd links, their flags and the files' sizes and times.
++std::vector<usbguard::OpenFile> mtpHostWriteFiles(int pid) {
++    std::vector<usbguard::OpenFile> out;
++    char dir[64];
++    snprintf(dir, sizeof dir, "/proc/%d/fd", pid);
++    DIR* d = opendir(dir);
++    if (!d) return out;
++    struct timespec wall = {};
++    clock_gettime(CLOCK_REALTIME, &wall);
++    const int64_t nowMs = (int64_t)wall.tv_sec * 1000 + wall.tv_nsec / 1000000;
++    char p[96], tgt[512], info[512];
++    while (dirent* e = readdir(d)) {
++        if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
++        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
++        const ssize_t n = readlink(p, tgt, sizeof(tgt) - 1);
++        if (n <= 0) continue;
++        tgt[n] = 0;
++        if (!usbguard::isStoragePath(tgt)) continue;
++        char ip[96];
++        snprintf(ip, sizeof ip, "/proc/%d/fdinfo/%s", pid, e->d_name);
++        if (!readProcFile(ip, info, sizeof info)) continue;
++        const char* fl = strstr(info, "flags:");
++        if (!fl || (strtol(fl + 6, nullptr, 8) & O_ACCMODE) == O_RDONLY) continue;
++        struct stat st;
++        if (stat(p, &st) != 0 || !S_ISREG(st.st_mode)) continue;
++        usbguard::OpenFile f;
++        f.key = ((uint64_t)st.st_dev << 40) ^ (uint64_t)st.st_ino;
++        f.size = st.st_size;
++        const int64_t mtimeMs = (int64_t)st.st_mtim.tv_sec * 1000 + st.st_mtim.tv_nsec / 1000000;
++        f.ageMs = nowMs > mtimeMs ? nowMs - mtimeMs : 0;
++        out.push_back(f);
++    }
++    closedir(d);
++    return out;
 +}
 +
  // Pin (or restore) the media module's OOM priority. -1000 is OOM_SCORE_ADJ_MIN: neither the kernel
  // OOM killer nor lmkd will reap it. -700 is what the framework gives it (a persistent process).
  void mtpSetMediaModuleAdj(int pid, int adj) {
-@@ -108,183 +165,356 @@ void mtpSetMediaModuleAdj(int pid, int adj) {
+@@ -108,183 +255,507 @@ void mtpSetMediaModuleAdj(int pid, int adj) {
      writeSmallFile(p, v);
  }
  
@@ -37290,6 +37541,38 @@ index 8c9eff8851b..1a88df80e4b 100644
 +    char v[PROPERTY_VALUE_MAX] = {};
 +    property_get("sys.gammaos.nano.usb_applied", v, "");
 +    return v;
++}
++
++// The gadget controller is registered. dwc3 takes it away while the port is the USB host (docked),
++// and writing its name to the gadget then fails ("No such device"). No udc class at all (another
++// kind of controller): taken as there.
++bool udcPresent() {
++    DIR* d = opendir("/sys/class/udc");
++    if (!d) return true;
++    bool any = false;
++    while (dirent* e = any ? nullptr : readdir(d))
++        if (e->d_name[0] != '.') any = true;
++    closedir(d);
++    return any;
++}
++
++// A USB-C port that negotiates (USB PD) has a partner and is the USB host: docked, a hub, or a dock
++// swapping the data role. The PMIC's port (no PD) is not asked: only the PD one swaps roles.
++bool typecHostPartner() {
++    bool host = false;
++    std::string s;
++    if (DIR* d = opendir(typec::kClass)) {
++        while (dirent* e = host ? nullptr : readdir(d)) {
++            const std::string n = e->d_name;
++            if (n.compare(0, 4, "port") != 0 || n.find('-') != std::string::npos) continue;
++            const std::string base = std::string(typec::kClass) + "/" + n;
++            if (!readSmallFile((base + "/usb_power_delivery_revision").c_str(), s) || atof(s.c_str()) <= 0.0) continue;
++            if (access((base + "-partner").c_str(), F_OK) != 0) continue;
++            if (readSmallFile((base + "/data_role").c_str(), s) && typec::current(s) == "host") host = true;
++        }
++        closedir(d);
++    }
++    return host;
 +}
 +
  }  // namespace
@@ -37345,7 +37628,8 @@ index 8c9eff8851b..1a88df80e4b 100644
 +        bool ok = true;
 +        if (mode == "mtp") {
 +            ok = false;
-+            for (int attempt = 0; attempt < 3 && !ok && mUsbOnline && usbModeProp() == mode; attempt++) {
++            // Not once the port turns USB host (a dock swapping roles): there is no gadget to set up.
++            for (int attempt = 0; attempt < 3 && !ok && mUsbOnline && mUsbRoleOk && usbModeProp() == mode; attempt++) {
 +                // Drop the transfer function first so the switch back to mtp is a real state change
 +                // (a switch that only adds mtp on top of the same state does not start MtpService).
 +                (void)system("gammaos-net usb none 2>/dev/null");
@@ -37353,7 +37637,7 @@ index 8c9eff8851b..1a88df80e4b 100644
 +                (void)system("gammaos-net usb mtp 2>/dev/null");
 +                // The gadget re-enumerates and MediaProvider's receiver launches MtpService; give it
 +                // up to ~10 s, polling for both the linked function and a live host process.
-+                for (int i = 0; i < 40 && mUsbOnline; i++) {
++                for (int i = 0; i < 40 && mUsbOnline && mUsbRoleOk; i++) {
 +                    usleep(250 * 1000);
 +                    const int pid = mtpMediaModulePid();
 +                    if (pid > 0 && mtpFunctionLinked()) {
@@ -37364,8 +37648,10 @@ index 8c9eff8851b..1a88df80e4b 100644
 +                if (!ok) ALOGW("usb: mtp attempt %d did not bring MTP up", attempt + 1);
              }
 -            if (!ok) ALOGW("mtp: rejig attempt %d did not bring MTP up", attempt + 1);
-+        } else {
++        } else if (mUsbRoleOk) {
 +            ok = system(("gammaos-net usb " + mode + " 2>/dev/null").c_str()) == 0;
++        } else {
++            ok = false;
          }
 -        {
 -            std::lock_guard<std::mutex> lk(mMtpMutex);
@@ -37485,6 +37771,7 @@ index 8c9eff8851b..1a88df80e4b 100644
 +        for (;;) {
 +            typecTick();
 +            mtpActivityTick();
++            dockTick();
 +            usleep(500 * 1000);
          }
      }).detach();
@@ -37498,41 +37785,13 @@ index 8c9eff8851b..1a88df80e4b 100644
 -void NanoMenu::mtpTick() {
 -    if (!mMtpActive) return;
 +void NanoMenu::typecTick() {
-     const int64_t now = mtpNowMs();
--    if (now - mMtpLastPollMs < 250) return;
--    mMtpLastPollMs = now;
--    mMtpPollFrames++;   // 4 Hz counter, drives the spinner dots
--    const bool on = mtpUsbOnline();
--    if (on != mMtpUsbConnected) {
--        mMtpUsbConnected = on;
--        mDisplayDirty = true;
--        if (on) mtpRejigAsync("cable connected");
--        else { std::lock_guard<std::mutex> lk(mMtpMutex); mMtpStatus.clear(); }
--        return;
++    const int64_t now = mtpNowMs();
 +    if (!mTypecBootDone) {   // not while the boot is still bringing USB up
 +        char bc[PROPERTY_VALUE_MAX] = {};
 +        property_get("sys.boot_completed", bc, "0");
 +        if (bc[0] != '1') return;
 +        mTypecBootDone = true;
-     }
--    // Watchdog: connected, idle, and the host process or the function has gone (reaped under
--    // memory pressure, or the gadget reset) -> force it back. Rate limited so a host that keeps
--    // failing does not thrash the gadget.
--    if (on && !mMtpRejigging && now - mMtpLastWatchMs >= 3000 && now - mMtpLastRejigMs > 6000) {
--        mMtpLastWatchMs = now;
--        const int pid = mtpMediaModulePid();
--        if (pid <= 0) {
--            // Android restarts the persistent host on its own within about a second; only force
--            // the gadget when it is still missing on the next check, so a reap the system is
--            // already fixing does not also re-enumerate USB.
--            if (++mMtpMissCount >= 2) { mMtpMissCount = 0; mtpRejigAsync("host process gone"); }
--        } else if (!mtpFunctionLinked()) { mMtpMissCount = 0; mtpRejigAsync("function unlinked"); }
--        else if (pid != mMtpMediaPid) {
--            mMtpMissCount = 0;
--            // The system restarted the host on its own (persistent process): pin the new one.
--            mtpSetMediaModuleAdj(pid, -1000); mMtpMediaPid = pid;
--            ALOGI("mtp: host restarted as pid %d, pinned", pid);
--        } else mMtpMissCount = 0;
++    }
 +    if (mTypecLockFd < 0) {
 +        if (mTypecLockTryMs != 0 && now - mTypecLockTryMs < 5000) return;
 +        mTypecLockTryMs = now;
@@ -37540,7 +37799,7 @@ index 8c9eff8851b..1a88df80e4b 100644
 +        if (fd < 0) return;
 +        if (flock(fd, LOCK_EX | LOCK_NB) != 0) { close(fd); return; }
 +        mTypecLockFd = fd;   // held until the process exits
-     }
++    }
 +    if (mTypecPort.empty() || now - mTypecPortMs > 60000) {   // looked for again now and then (a late driver)
 +        const std::vector<typec::PortInfo> ports = typecPorts();
 +        mTypecPort = typec::pdPort(ports);
@@ -37611,6 +37870,123 @@ index 8c9eff8851b..1a88df80e4b 100644
 +    }
 +    if (r.log) ALOGI("typec: %s (%s)", r.log, mTypecPort.c_str());
 +    if (r.state != st) property_set("sys.gammaos.nano.typec", r.state.c_str());
++}
++
++// Called from the main loop every iteration (wall-clock paced, as the home idles at 10 fps and the
++// resident overlay parks behind apps): cable edges at 4 Hz, a failed apply retried every 5 s, and
++// for MTP the host watchdog every 3 s.
++void NanoMenu::usbModeTick() {
+     const int64_t now = mtpNowMs();
+-    if (now - mMtpLastPollMs < 250) return;
+-    mMtpLastPollMs = now;
+-    mMtpPollFrames++;   // 4 Hz counter, drives the spinner dots
+-    const bool on = mtpUsbOnline();
+-    if (on != mMtpUsbConnected) {
+-        mMtpUsbConnected = on;
+-        mDisplayDirty = true;
+-        if (on) mtpRejigAsync("cable connected");
+-        else { std::lock_guard<std::mutex> lk(mMtpMutex); mMtpStatus.clear(); }
++    if (now - mUsbLastPollMs < 250) return;
++    mUsbLastPollMs = now;
++    // During boot the mode is applied (in the background, usbApplyAsync) once system_server's USB
++    // service is up: before that the helper, a Java process, only failed and retried, taking CPU
++    // from the boot. Looked for only with a cable in.
++    if (!mUsbBootDone) {
++        char bc[PROPERTY_VALUE_MAX] = {};
++        property_get("sys.boot_completed", bc, "0");
++        if (bc[0] != '1'
++            && !(mtpUsbOnline() && defaultServiceManager()->checkService(String16("usb")) != nullptr))
++            return;
++        mUsbBootDone = true;
++    }
++    const bool raw = mtpUsbOnline();
++    // The gadget is set up only on a port that has been a USB device for a while (usbguard::
++    // DeviceRole): never docked, where the Cube is the host and has no gadget, nor in a role swap.
++    // Sampled even while a mode is applied, so the worker stops when the port turns host.
++    const bool udc = udcPresent(), host = typecHostPartner();
++    const bool roleOk = mUsbRole.update(udc, host, now);
++    mUsbRoleOk = roleOk;
++    if ((host || !udc) != mUsbNoGadget) {
++        mUsbNoGadget = host || !udc;
++        if (mUsbNoGadget) ALOGI("usb: the USB-C port is %s; File Transfer waits", host ? "a USB host (docked)" : "without a gadget");
++    }
++    // Applying a mode switches the gadget off and on, which can briefly read as an unplug: cable
++    // edges wait until it is done (a real unplug is still there to see then).
++    if (mUsbApplying && mUsbSeen) return;
++    if (!mUsbSeen) {
++        mUsbSeen = true;   // this process's first look: the cable was already there, or not
++        mUsbCable.reset(raw, now);
++        mUsbOnline = raw;
++    } else {
++        // A plug change counts once it holds, and an unplug only with no computer left on the link:
++        // a blip of the flag must not reset the gadget under a transfer.
++        const bool on = mUsbCable.update(raw, !raw && udcStateIs({"configured", "suspended"}), now);
++        if (on != mUsbOnline) {
++            ALOGI("usb: cable %s", on ? "in" : "out");
++            mUsbOnline = on;
++            mUsbPlugGen++;
++            mUsbLastApplyMs = 0;
++            mUsbWatch.reset();
++            mUsbRole.plugged();   // a dock attaches as a device and swaps a moment later
++            property_set("sys.gammaos.nano.usb_applied", "");   // the gadget is reset on every plug change
++        }
++    }
++    // Nothing is applied while an edge may be coming: it would reset the gadget for a cable that
++    // is going, or under a transfer that a blip did not end.
++    if (!mUsbOnline || mUsbApplying || mUsbCable.settling()) return;
++    if (!roleOk) return;
++    if (mUsbRole.takeBackFromHost()) {
++        // The port was the host (or had no gadget) and is a device again: its functions went with it.
++        ALOGI("usb: the USB-C port is a USB device again");
++        property_set("sys.gammaos.nano.usb_applied", "");
++        mUsbLastApplyMs = 0;
++        mUsbWatch.reset();
++    }
++    const std::string mode = usbModeProp();
++    if (mode != usbAppliedProp()) {
++        if (mUsbLastApplyMs == 0 || now - mUsbLastApplyMs > 5000) { mUsbWatch.reset(); usbApplyAsync(mode); }
+         return;
+     }
+-    // Watchdog: connected, idle, and the host process or the function has gone (reaped under
+-    // memory pressure, or the gadget reset) -> force it back. Rate limited so a host that keeps
+-    // failing does not thrash the gadget.
+-    if (on && !mMtpRejigging && now - mMtpLastWatchMs >= 3000 && now - mMtpLastRejigMs > 6000) {
+-        mMtpLastWatchMs = now;
+-        const int pid = mtpMediaModulePid();
+-        if (pid <= 0) {
+-            // Android restarts the persistent host on its own within about a second; only force
+-            // the gadget when it is still missing on the next check, so a reap the system is
+-            // already fixing does not also re-enumerate USB.
+-            if (++mMtpMissCount >= 2) { mMtpMissCount = 0; mtpRejigAsync("host process gone"); }
+-        } else if (!mtpFunctionLinked()) { mMtpMissCount = 0; mtpRejigAsync("function unlinked"); }
+-        else if (pid != mMtpMediaPid) {
+-            mMtpMissCount = 0;
++    // Watchdog: the host process or the function has gone (reaped under memory pressure, or the
++    // gadget reset) -> force it back. Rate limited so a host that keeps failing does not thrash the
++    // gadget. Android restarts the persistent host on its own within about a second, and the link is
++    // briefly missing while Android sets its own functions again: the gadget is forced only when the
++    // next check sees the same, and never for the link while files are moving (usbguard::Watchdog).
++    if (mode != "mtp" || now - mUsbLastWatchMs < 3000 || now - mUsbLastApplyMs <= 6000) return;
++    mUsbLastWatchMs = now;
++    const int pid = mtpMediaModulePid();
++    const bool moving = property_get_bool("sys.gammaos.nano.mtp_active", false);
++    switch (mUsbWatch.check(pid > 0, pid > 0 && mtpFunctionLinked(), moving)) {
++    case usbguard::Watch::Apply:
++        ALOGI("usb: mtp %s on two checks; setting it up again", pid > 0 ? "function unlinked" : "host missing");
++        usbApplyAsync(mode);
++        break;
++    case usbguard::Watch::Wait:
++        break;
++    case usbguard::Watch::Ok:
++        if (pid != mMtpMediaPid) {
+             // The system restarted the host on its own (persistent process): pin the new one.
+             mtpSetMediaModuleAdj(pid, -1000); mMtpMediaPid = pid;
+-            ALOGI("mtp: host restarted as pid %d, pinned", pid);
+-        } else mMtpMissCount = 0;
++            ALOGI("usb: mtp host restarted as pid %d, pinned", pid);
++        }
++        break;
+     }
  }
  
 -void NanoMenu::renderMtpScreen() {
@@ -37637,23 +38013,26 @@ index 8c9eff8851b..1a88df80e4b 100644
 -        accR = 0.47f; accG = 0.78f; accB = 1.0f;
 -        t1R = 1.0f; t1G = 1.0f; t1B = 1.0f; t2R = 0.75f; t2G = 0.78f; t2B = 0.82f;
 -        dimA = 0.55f; rad = 0.0f;
-+// Called from the main loop every iteration (wall-clock paced, as the home idles at 10 fps and the
-+// resident overlay parks behind apps): cable edges at 4 Hz, a failed apply retried every 5 s, and
-+// for MTP the host watchdog every 3 s.
-+void NanoMenu::usbModeTick() {
++// MTP in use (usbguard::Activity): a computer moving files counts as activity. The screen timeout
++// waits (idleSleepTick reads sys.gammaos.nano.mtp_active), the clocks stay up with the screen off
++// (nanoScreenOffClock) and the nano_mtp wakelock holds off suspend, re-armed every look so it lapses
++// on its own 60 s after a crash. Looked at once a second on the USB-C thread by the process that holds
++// its lock, so one process owns the wakelock and the render loop parking does not stop it. The same
++// looks find a transfer that stopped for good (usbguard::Stall) and say when a computer writes to
++// storage (sys.gammaos.nano.mtp_writing, usbguard::Writing).
++void NanoMenu::mtpActivityTick() {
++    if (mTypecLockFd < 0) return;
 +    const int64_t now = mtpNowMs();
-+    if (now - mUsbLastPollMs < 250) return;
-+    mUsbLastPollMs = now;
-+    // During boot the mode is applied (in the background, usbApplyAsync) once system_server's USB
-+    // service is up: before that the helper, a Java process, only failed and retried, taking CPU
-+    // from the boot. Looked for only with a cable in.
-+    if (!mUsbBootDone) {
-+        char bc[PROPERTY_VALUE_MAX] = {};
-+        property_get("sys.boot_completed", bc, "0");
-+        if (bc[0] != '1'
-+            && !(mtpUsbOnline() && defaultServiceManager()->checkService(String16("usb")) != nullptr))
-+            return;
-+        mUsbBootDone = true;
++    if (now - mMtpLookMs < 1000) return;
++    mMtpLookMs = now;
++    const bool up = udcStateIs({"configured"}) && mtpFunctionLinked();
++    // The host is kept while the link is down, so a link back at the next look is measured at once.
++    if (up && !mtpIsMediaModule(mMtpLookPid)) {
++        mMtpLookPid = 0;
++        if (mMtpLookFindMs == 0 || now - mMtpLookFindMs >= 5000) {
++            mMtpLookFindMs = now;   // a scan of /proc, at most every 5 s
++            mMtpLookPid = mtpMediaModulePid();
++        }
      }
 -    // Disconnected: warn in amber instead of the theme accent.
 -    if (!mMtpUsbConnected) { accR = 0.98f; accG = 0.72f; accB = 0.20f; }
@@ -37665,36 +38044,23 @@ index 8c9eff8851b..1a88df80e4b 100644
 -        drawRoundedRect(px, py + 3.0f * sf, pw, ph, rad, 0.0f, 0.0f, 0.0f, 0.35f);
 -        drawRoundedRect(px, py, pw, ph, rad, panR, panG, panB, panA);
 -        drawRoundedRect(px, py, pw, 3.0f * sf, rad, accR, accG, accB, 0.95f);
-+    const bool raw = mtpUsbOnline();
-+    // Applying a mode switches the gadget off and on, which can briefly read as an unplug: cable
-+    // edges wait until it is done (a real unplug is still there to see then).
-+    if (mUsbApplying && mUsbSeen) return;
-+    if (!mUsbSeen) {
-+        mUsbSeen = true;   // this process's first look: the cable was already there, or not
-+        mUsbCable.reset(raw, now);
-+        mUsbOnline = raw;
-     } else {
+-    } else {
 -        drawQuad(px, py, pw, ph, panR, panG, panB, panA);
 -        drawQuad(px, py, pw, 3.0f * sf, accR, accG, accB, 0.9f);
-+        // A plug change counts once it holds, and an unplug only with no computer left on the link:
-+        // a blip of the flag must not reset the gadget under a transfer.
-+        const bool on = mUsbCable.update(raw, !raw && udcStateIs({"configured", "suspended"}), now);
-+        if (on != mUsbOnline) {
-+            ALOGI("usb: cable %s", on ? "in" : "out");
-+            mUsbOnline = on;
-+            mUsbPlugGen++;
-+            mUsbLastApplyMs = 0;
-+            mUsbWatch.reset();
-+            property_set("sys.gammaos.nano.usb_applied", "");   // the gadget is reset on every plug change
-+        }
-+    }
-+    // Nothing is applied while an edge may be coming: it would reset the gadget for a cable that
-+    // is going, or under a transfer that a blip did not end.
-+    if (!mUsbOnline || mUsbApplying || mUsbCable.settling()) return;
-+    const std::string mode = usbModeProp();
-+    if (mode != usbAppliedProp()) {
-+        if (mUsbLastApplyMs == 0 || now - mUsbLastApplyMs > 5000) { mUsbWatch.reset(); usbApplyAsync(mode); }
-+        return;
++    const int pid = mMtpLookPid;
++    const MtpIo io = pid > 0 ? mtpProcIo(pid) : MtpIo();
++    const bool active = mMtpActivity.update(up, pid, io.rw, now);
++    if (active) writeSmallFile("/sys/power/wake_lock", "nano_mtp 60000000000");
++    // A transfer to the Cube that stopped and never ends (usbguard::Stall): the functions set up
++    // again, as a replug would, so the computer sees the Cube again. Only /proc is read, and the
++    // host's threads and files only while a transfer has stopped.
++    usbguard::StallLook look;
++    look.up = up && pid > 0;
++    look.bytes = io.rw;
++    if (look.up && mMtpStall.needsDetail(io.rw)) {
++        look.detail = true;
++        look.pendingIo = mtpHostIoPending(pid);
++        look.files = mtpHostWriteFiles(pid);
      }
 -    const float cx = W * 0.5f;
 -    auto centered = [&](const char* s, float y, float scale, float r, float g, float b, float a) {
@@ -37712,49 +38078,14 @@ index 8c9eff8851b..1a88df80e4b 100644
 -        if (busy) {   // animate the trailing dots (the status text carries its own "...": replace them)
 -            while (!line.empty() && line.back() == '.') line.pop_back();
 -            line += std::string(1 + (mMtpPollFrames / 2) % 3, '.');
-+    // Watchdog: the host process or the function has gone (reaped under memory pressure, or the
-+    // gadget reset) -> force it back. Rate limited so a host that keeps failing does not thrash the
-+    // gadget. Android restarts the persistent host on its own within about a second, and the link is
-+    // briefly missing while Android sets its own functions again: the gadget is forced only when the
-+    // next check sees the same, and never for the link while files are moving (usbguard::Watchdog).
-+    if (mode != "mtp" || now - mUsbLastWatchMs < 3000 || now - mUsbLastApplyMs <= 6000) return;
-+    mUsbLastWatchMs = now;
-+    const int pid = mtpMediaModulePid();
-+    const bool moving = property_get_bool("sys.gammaos.nano.mtp_active", false);
-+    switch (mUsbWatch.check(pid > 0, pid > 0 && mtpFunctionLinked(), moving)) {
-+    case usbguard::Watch::Apply:
-+        ALOGI("usb: mtp %s on two checks; setting it up again", pid > 0 ? "function unlinked" : "host missing");
-+        usbApplyAsync(mode);
-+        break;
-+    case usbguard::Watch::Wait:
-+        break;
-+    case usbguard::Watch::Ok:
-+        if (pid != mMtpMediaPid) {
-+            // The system restarted the host on its own (persistent process): pin the new one.
-+            mtpSetMediaModuleAdj(pid, -1000); mMtpMediaPid = pid;
-+            ALOGI("usb: mtp host restarted as pid %d, pinned", pid);
-+        }
-+        break;
-+    }
-+}
-+
-+// MTP in use (usbguard::Activity): a computer moving files counts as activity. The screen timeout
-+// waits (idleSleepTick reads sys.gammaos.nano.mtp_active), the clocks stay up with the screen off
-+// (nanoScreenOffClock) and the nano_mtp wakelock holds off suspend, re-armed every look so it lapses
-+// on its own 60 s after a crash. Looked at once a second on the USB-C thread by the process that holds
-+// its lock, so one process owns the wakelock and the render loop parking does not stop it.
-+void NanoMenu::mtpActivityTick() {
-+    if (mTypecLockFd < 0) return;
-+    const int64_t now = mtpNowMs();
-+    if (now - mMtpLookMs < 1000) return;
-+    mMtpLookMs = now;
-+    const bool up = udcStateIs({"configured"}) && mtpFunctionLinked();
-+    // The host is kept while the link is down, so a link back at the next look is measured at once.
-+    if (up && !mtpIsMediaModule(mMtpLookPid)) {
-+        mMtpLookPid = 0;
-+        if (mMtpLookFindMs == 0 || now - mMtpLookFindMs >= 5000) {
-+            mMtpLookFindMs = now;   // a scan of /proc, at most every 5 s
-+            mMtpLookPid = mtpMediaModulePid();
++    const bool wasWatching = mMtpStall.watching();
++    if (mMtpStall.update(look, now)) {
++        if (mUsbOnline && mUsbRoleOk) {
++            ALOGW("usb: mtp transfer stuck (no progress for %lld s, the computer quiet); setting File Transfer up again",
++                  (long long)(usbguard::kStallMs / 1000));
++            usbApplyAsync(usbModeProp());
++        } else {
++            ALOGW("usb: mtp transfer stuck, but no computer is seen here; not set up again");
          }
 -        centered(line.c_str(), py + ph * 0.46f, 1.2f * sf, t1R, t1G, t1B, 1.0f);
 -        centered(failed ? trDyn("Reconnect the cable to try again")
@@ -37764,11 +38095,17 @@ index 8c9eff8851b..1a88df80e4b 100644
 -        centered(trDyn("USB Disconnected"), py + ph * 0.18f, 1.7f * sf, accR, accG, accB, 1.0f);
 -        centered(trDyn("Connect a USB cable to a computer"), py + ph * 0.46f, 1.2f * sf, t1R, t1G, t1B, 1.0f);
 -        centered(trDyn("MTP starts again as soon as it is plugged in"), py + ph * 0.62f, 0.95f * sf, t2R, t2G, t2B, 1.0f);
-     }
--    centered(themeButtonText(trDyn("Press Circle to stop MTP")).c_str(), py + ph * 0.86f, 0.9f * sf, t2R, t2G, t2B, 0.9f);
-+    const int pid = mMtpLookPid;
-+    const bool active = mMtpActivity.update(up, pid, pid > 0 ? mtpProcIoBytes(pid) : -1, now);
-+    if (active) writeSmallFile("/sys/power/wake_lock", "nano_mtp 60000000000");
++    } else if (mMtpStall.watching() && !wasWatching) {
++        ALOGI("usb: mtp transfer stopped with a file half received; watching it");
++    }
++    // A computer writing to storage: Nano's card scans wait (mtpWritingNow).
++    const bool writing = mMtpWriting.update(up, pid, io.written, mMtpStall.watching(), now);
++    if (mMtpWritingShown < 0 || writing != (mMtpWritingShown == 1)) {
++        if (mMtpWritingShown >= 0 || writing)
++            ALOGI("usb: mtp %s", writing ? "writing to storage: card scans wait" : "writes done: card scans may run");
++        mMtpWritingShown = writing ? 1 : 0;
++        property_set("sys.gammaos.nano.mtp_writing", writing ? "1" : "0");
++    }
 +    // The first look always says it: a process that died holding it may have left "1".
 +    if (mMtpActiveShown >= 0 && active == (mMtpActiveShown == 1)) return;
 +    const bool first = mMtpActiveShown < 0;
@@ -37781,6 +38118,69 @@ index 8c9eff8851b..1a88df80e4b 100644
 +    char off[PROPERTY_VALUE_MAX] = {};
 +    property_get("sys.gammaos.nano.screenoff", off, "0");
 +    if (off[0] == '1') nanoScreenOffClock();
++}
++
++// A computer writes to storage over MTP (or did in the last 30 s): Nano's card scans wait.
++bool NanoMenu::mtpWritingNow() const {
++    return property_get_bool("sys.gammaos.nano.mtp_writing", false);
++}
++
++// A monitor or dock on the USB-C port (usbguard::docked): a DisplayPort connector up, a partner with
++// a DisplayPort alternate mode that shows a picture, or a PD partner that made the Cube the USB host.
++bool NanoMenu::dockedNow() const {
++    bool altMode = false;
++    for (const auto& n : dirEntries(typec::kClass, "port")) {
++        if (n.find('-') != std::string::npos) continue;
++        const std::string partner = std::string(typec::kClass) + "/" + n + "-partner";
++        if (access(partner.c_str(), F_OK) == 0 && hasDpAltMode(partner, n + "-partner.", true)) altMode = true;
++    }
++    return usbguard::docked(dpConnected(), altMode, typecHostPartner());
++}
++
++// Outside power: a charger or a dock's (the battery charging, full, or held at a charge limit).
++bool NanoMenu::externalPowerNow() const {
++    std::string s;
++    return (readSmallFile("/sys/class/power_supply/battery/status", s) &&
++            (s == "Charging" || s == "Full" || s == "Not charging")) ||
++           (readSmallFile("/sys/class/power_supply/ac/online", s) && s == "1") ||
++           (readSmallFile("/sys/class/power_supply/usb/online", s) && s == "1");
++}
++
++// Docked and asleep (usbguard::holdDockAwake): the nano_dock wakelock keeps the SoC up on the dock's
++// power, so a controller on the dock or the built-in pad wakes the Cube (Nano's sleep loop and
++// Android both wake on a button then). Re-armed every look, so it lapses 60 s after a crash. A monitor
++// or dock connected while Nano has the screen off wakes it (usbguard::DockWake): the home's own sleep
++// loop sees it itself (enterDrmSleep); otherwise Android is woken, as the power button would.
++// Once a second on the USB-C thread, by the process that holds its lock.
++void NanoMenu::dockTick() {
++    if (mTypecLockFd < 0) return;
++    const int64_t now = mtpNowMs();
++    if (now - mDockLookMs < 1000) return;
++    mDockLookMs = now;
++    const bool isDocked = dockedNow();
++    char off[PROPERTY_VALUE_MAX] = {}, screen[PROPERTY_VALUE_MAX] = {};
++    property_get("sys.gammaos.nano.screenoff", off, "0");
++    property_get("sys.screen.state", screen, "on");
++    const bool nanoAsleep = off[0] == '1';
++    const bool asleep = nanoAsleep || strcmp(screen, "off") == 0;
++    if (usbguard::holdDockAwake(isDocked, asleep, externalPowerNow())) {
++        writeSmallFile("/sys/power/wake_lock", "nano_dock 60000000000");
++        if (!mDockHeld) ALOGI("dock: asleep on a dock; staying up so a controller can wake the Cube");
++        mDockHeld = true;
++    } else if (mDockHeld) {
++        writeSmallFile("/sys/power/wake_unlock", "nano_dock");
++        mDockHeld = false;
++    }
++    if (!mDockSeen) {   // the first look: what is there now was there before
++        mDockSeen = true;
++        mDockWake.sleep(isDocked);
++        return;
++    }
++    if (mDockWake.update(isDocked) && nanoAsleep && !mInDrmSleep.load(std::memory_order_relaxed)) {
++        ALOGI("dock: a monitor or dock connected while asleep; waking");
++        property_set("sys.gammaos.nano.dowake", "1");
+     }
+-    centered(themeButtonText(trDyn("Press Circle to stop MTP")).c_str(), py + ph * 0.86f, 0.9f * sf, t2R, t2G, t2B, 0.9f);
  }
  
  } // namespace android
@@ -76834,10 +77234,10 @@ index 00000000000..e1012f5120e
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.cpp b/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.cpp
 new file mode 100644
-index 00000000000..addd15b239b
+index 00000000000..391ac5627d6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.cpp
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,290 @@
 +// GammaOS Nano: the USB link to a computer, kept steady under a file transfer.
 +//
 +// Copies to the Cube over File Transfer (MTP) failed partway through. Three things in Nano could
@@ -76856,8 +77256,24 @@ index 00000000000..addd15b239b
 +// - The USB-C monitor fix (NanoTypec.cpp) is guarded on its own side.
 +//
 +// Reads, ADB, PTP and Android mode do not use these.
++//
++// Build 43 found more on the Cube (new_bugs_2026-11-29.md, device evidence 2 and 4):
++//
++// - A copy to the card stopped halfway, with the link still up, and never went on. The MTP host's
++//   MtpServer thread waited for the computer, the file stayed open at the same size, and the Cube
++//   was gone from the computer until a replug. Setting the functions again ("none", then "mtp")
++//   brought it back. Stall finds that state from /proc only, and Nano then sets them again once.
++// - Nano's ROM scan read the card every 30 s during the copy. Writing says when a computer writes,
++//   and the scans wait.
++// - Docked, the Cube is the USB host and has no gadget. Nano set MTP up anyway, which failed and
++//   kept adbd and the USB helper busy. DeviceRole lets it set functions only on a steady device port.
++// - Asleep, the Cube stayed dark when a monitor or dock was plugged in. docked, DockWake and
++//   dockWakeInput wake it for a connection, and for a controller while docked.
 +
 +#include "NanoUsbGuard.h"
++
++#include <cstdlib>
++#include <cstring>
 +
 +namespace android {
 +namespace usbguard {
@@ -76937,18 +77353,192 @@ index 00000000000..addd15b239b
 +    return active_;
 +}
 +
++bool Stall::needsDetail(int64_t bytes) const {
++    return armed_ && bytes_ >= 0 && bytes >= bytes_ && bytes - bytes_ < kStallQuietBytes;
++}
++
++void Stall::disarm() {
++    armed_ = false;
++    quietMs_ = 0;
++    watch_.clear();
++}
++
++bool Stall::update(const StallLook& look, int64_t nowMs) {
++    const int64_t dt = nowMs - lastMs_;
++    const bool gap = lastMs_ == 0 || dt <= 0 || dt > kActiveMaxGapMs;
++    const int64_t moved = bytes_ >= 0 && look.bytes >= 0 ? look.bytes - bytes_ : -1;
++    bytes_ = look.bytes;
++    lastMs_ = nowMs;
++    if (!look.up || look.bytes < 0 || (moved < 0 && !gap)) {
++        // No computer on the link, no host to measure, or a new host (the old one's transfer died
++        // with it): nothing to reset.
++        disarm();
++        return false;
++    }
++    if (gap || moved < 0) {
++        // Looks far apart (a suspended SoC, a stalled thread): nothing is known about the time between.
++        quietMs_ = 0;
++        watch_.clear();
++        return false;
++    }
++    if (moved * 1000 >= kActiveBytesPerSec * dt) {   // files are moving
++        armed_ = true;
++        quietMs_ = 0;
++        watch_.clear();
++        return false;
++    }
++    if (!armed_) return false;
++    if (moved >= kStallQuietBytes || !look.detail) {   // slow, but still moving
++        quietMs_ = 0;
++        watch_.clear();
++        return false;
++    }
++    if (quietMs_ == 0) {
++        // The flow just stopped. What was being received was written in the last few seconds.
++        for (const OpenFile& f : look.files)
++            if (f.ageMs <= kStallFreshMs) watch_.push_back(f);
++        if (watch_.empty()) {   // nothing half received: the transfer ended, or it was a read
++            disarm();
++            return false;
++        }
++        quietMs_ = nowMs;
++        return false;
++    }
++    // A thread still waiting on the card, or the kernel still writing back: the card is slow, not stuck.
++    bool progress = look.pendingIo;
++    for (OpenFile& w : watch_) {
++        const OpenFile* now = nullptr;
++        for (const OpenFile& f : look.files)
++            if (f.key == w.key) now = &f;
++        if (!now) {   // closed: the transfer ended (or the computer cancelled it)
++            disarm();
++            return false;
++        }
++        if (now->size != w.size) {   // any byte is progress
++            w.size = now->size;
++            progress = true;
++        }
++    }
++    if (progress) {
++        quietMs_ = nowMs;
++        return false;
++    }
++    if (nowMs - quietMs_ < kStallMs) return false;
++    const bool again = resetMs_ != 0 && nowMs >= resetMs_ && nowMs - resetMs_ < kStallRetryMs;
++    disarm();
++    if (again) return false;   // reset not long ago: not again so soon
++    resetMs_ = nowMs;
++    return true;
++}
++
++bool Writing::update(bool up, int pid, int64_t writeBytes, bool receiving, int64_t nowMs) {
++    if (pid <= 0 || writeBytes < 0 || pid != pid_) {
++        pid_ = pid > 0 && writeBytes >= 0 ? pid : 0;
++        bytes_ = writeBytes;
++        lastMs_ = nowMs;
++        writing_ = false;
++        return writing_;
++    }
++    const int64_t dt = nowMs - lastMs_;
++    const int64_t moved = writeBytes - bytes_;
++    bytes_ = writeBytes;
++    lastMs_ = nowMs;
++    if (!up) {   // unplugged, or the link is down: the scans may run
++        writing_ = false;
++        return writing_;
++    }
++    if (dt > 0 && dt <= kActiveMaxGapMs && moved * 1000 >= kActiveBytesPerSec * dt) {
++        wroteMs_ = nowMs;
++        writing_ = true;
++    } else if (writing_ && receiving) {
++        wroteMs_ = nowMs;   // a file half received, waiting for the rest
++    } else if (writing_ && (nowMs - wroteMs_ >= kWriteHoldMs || nowMs < wroteMs_)) {
++        writing_ = false;
++    }
++    return writing_;
++}
++
++char statState(const char* stat) {
++    // "tid (comm) S ...": the name may hold spaces and brackets, so the state follows the last ')'.
++    const char* p = stat ? strrchr(stat, ')') : nullptr;
++    if (!p) return 0;
++    for (p++; *p == ' '; p++) {}
++    return *p >= 'A' && *p <= 'Z' ? *p : 0;
++}
++
++int64_t meminfoPendingKb(const char* meminfo) {
++    int64_t total = 0;
++    int found = 0;
++    for (const char* key : {"Dirty:", "Writeback:"}) {
++        const size_t n = strlen(key);
++        for (const char* at = meminfo; at && *at; at = strchr(at, '\n')) {
++            if (*at == '\n') at++;
++            if (strncmp(at, key, n) == 0) {
++                total += strtoll(at + n, nullptr, 10);
++                found++;
++                break;
++            }
++        }
++    }
++    return found ? total : -1;
++}
++
++bool isStoragePath(const char* path) {
++    for (const char* prefix : {"/mnt/media_rw/", "/data/media/", "/mnt/pass_through/"})
++        if (strncmp(path, prefix, strlen(prefix)) == 0) return true;
++    return false;
++}
++
++bool DeviceRole::update(bool udc, bool host, int64_t nowMs) {
++    const bool gap = seen_ && (nowMs - lastMs_ > kGapMs || nowMs < lastMs_);
++    seen_ = true;
++    lastMs_ = nowMs;
++    if (host || !udc) {
++        wasHost_ = true;
++        ready_ = false;
++        counting_ = false;
++        return ready_;
++    }
++    if (!ready_) {
++        // Samples far apart (the tick was not run) say nothing about the time between.
++        if (!counting_ || gap) {
++            counting_ = true;
++            deviceMs_ = nowMs;
++        }
++        ready_ = nowMs - deviceMs_ >= kDeviceSteadyMs;
++    }
++    return ready_;
++}
++
++bool DeviceRole::takeBackFromHost() {
++    if (!ready_ || !wasHost_) return false;
++    wasHost_ = false;
++    return true;
++}
++
++bool dockWakeInput(int type, int code, int value, bool isDocked) {
++    constexpr int kEvKey = 0x01, kEvAbs = 0x03;               // linux/input-event-codes.h
++    constexpr int kBtnDigi = 0x140, kBtnDigiLast = 0x14f;     // BTN_DIGI .. BTN_TOOL_QUADTAP: touch and pens
++    constexpr int kAbsHat0X = 0x10, kAbsHat3Y = 0x17;
++    if (!isDocked) return false;
++    if (type == kEvKey) return value == 1 && (code < kBtnDigi || code > kBtnDigiLast);   // a press, not a repeat
++    if (type == kEvAbs) return code >= kAbsHat0X && code <= kAbsHat3Y && value != 0;
++    return false;
++}
++
 +}  // namespace usbguard
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.h b/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.h
 new file mode 100644
-index 00000000000..8cabb78021d
+index 00000000000..dae3c8037f5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.h
-@@ -0,0 +1,76 @@
-+// The USB link to a computer kept steady under a file transfer (NanoUsbGuard.cpp has why).
+@@ -0,0 +1,204 @@
++// The USB link to a computer kept steady under a file transfer, and a dock (NanoUsbGuard.cpp has why).
 +#pragma once
 +
 +#include <cstdint>
++#include <vector>
 +
 +namespace android {
 +namespace usbguard {
@@ -77018,6 +77608,133 @@ index 00000000000..8cabb78021d
 +inline const char* screenOffClock(bool mtpActive, const char* userMode) {
 +    return mtpActive ? userMode : "powersave";
 +}
++
++constexpr int64_t kStallMs = 25000;                // a file received with no progress this long, the computer quiet: stuck
++constexpr int64_t kStallQuietBytes = 64 * 1024;    // the host moving less than this in a look is quiet (a computer's polls)
++constexpr int64_t kStallFreshMs = 15000;           // a file being received was written this recently when the flow stopped
++constexpr int64_t kStallRetryMs = 120000;          // at most one reset in this long
++constexpr int64_t kPendingKb = 4096;               // the kernel still writing back this much: the card is busy
++
++// A regular file on storage that the MTP host has open for writing. key: its device and inode.
++struct OpenFile {
++    uint64_t key = 0;
++    int64_t size = 0;
++    int64_t ageMs = 0;   // since it was last written
++};
++
++// One look (about once a second) for the stuck-transfer watchdog.
++struct StallLook {
++    bool up = false;               // File Transfer up with a computer, the host found
++    int64_t bytes = -1;            // the host's rchar + wchar (-1 unreadable)
++    bool detail = false;           // pendingIo and files were read (Stall::needsDetail asked for them)
++    bool pendingIo = false;        // a host thread waits on storage (state D), or the kernel still writes back
++    std::vector<OpenFile> files;   // the storage files the host has open for writing
++};
++
++// A transfer to the Cube that stopped and never ends. On the RG Cube the MTP host sometimes stops
++// halfway through a file: its MtpServer thread waits for the computer, the computer waits for the
++// Cube, and the file stays open at the same size. The computer then shows the copy failed and the
++// Cube gone until a replug. Setting the USB functions again (none, then MTP) starts a new MtpServer.
++//
++// Stuck means all of these, for kStallMs: a transfer moved files, then the host went quiet; a file
++// that was being written when it stopped is still open and keeps its size; no host thread waits on
++// storage and the kernel has little left to write (a slow card that is still taking the data is
++// progress). Any byte of progress starts the count again. Then one reset, and none until files move
++// again (and at most one per kStallRetryMs).
++class Stall {
++public:
++    // This look needs pendingIo and files: a transfer moved and the host is quiet now.
++    bool needsDetail(int64_t bytes) const;
++    // Returns true when the USB functions should be set up again now.
++    bool update(const StallLook& look, int64_t nowMs);
++    bool armed() const { return armed_; }
++    bool watching() const { return !watch_.empty(); }   // a file is being received, and stopped
++
++private:
++    void disarm();
++    bool armed_ = false;
++    int64_t bytes_ = -1, lastMs_ = 0, quietMs_ = 0, resetMs_ = 0;
++    std::vector<OpenFile> watch_;   // the files being received when the flow stopped
++};
++
++constexpr int64_t kWriteHoldMs = 30000;   // card scans wait this long after MTP's last write
++
++// MTP writing to storage: a computer copies files to the Cube. Nano's card scans wait meanwhile (they
++// read the same card) and for kWriteHoldMs after. Measured on the host's write_bytes, so a copy from
++// the Cube to the computer does not count. A stalled receive (Stall::watching) still counts.
++class Writing {
++public:
++    bool update(bool up, int pid, int64_t writeBytes, bool receiving, int64_t nowMs);
++    bool writing() const { return writing_; }
++
++private:
++    int pid_ = 0;
++    int64_t bytes_ = -1, lastMs_ = 0, wroteMs_ = 0;
++    bool writing_ = false;
++};
++
++// Parsers for the watchdog's /proc reads. The state letter of a /proc/<pid>/task/<tid>/stat line
++// (0 when garbled); what /proc/meminfo says is still to be written to storage (Dirty + Writeback,
++// in kB, -1 when not there); and whether a path is on storage that MTP writes (the card, or the
++// internal shared storage, below FUSE). FUSE paths (/storage, /mnt/user) are never read: a stat
++// there could wait on the stuck host itself.
++char statState(const char* stat);
++int64_t meminfoPendingKb(const char* meminfo);
++bool isStoragePath(const char* path);
++
++constexpr int64_t kDeviceSteadyMs = 3000;   // the port a USB device this long: File Transfer may be set up
++
++// Whether Nano may set the USB gadget's functions. Not while the Cube is the USB host (docked, a
++// USB-C hub or dongle): there is no gadget then, and setting functions fails ("write UDC: No such
++// device"), makes adbd retry every second and spins the USB helper. Not during a data role swap
++// either: a dock attaches as a device, then swaps. Only once the port has been a device, with the
++// gadget controller there, for kDeviceSteadyMs.
++class DeviceRole {
++public:
++    // udc: the gadget controller is registered; host: a USB-C port with a partner is the USB host.
++    bool update(bool udc, bool host, int64_t nowMs);
++    bool ready() const { return ready_; }
++    // A plug-in: the count starts again (a dock swaps roles a moment after it attaches as a device).
++    void plugged() { ready_ = counting_ = false; }
++    // True once after the port was a host (or had no gadget) and is a device again: the functions
++    // are set up again.
++    bool takeBackFromHost();
++
++private:
++    bool ready_ = false, wasHost_ = false, counting_ = false, seen_ = false;
++    int64_t deviceMs_ = 0, lastMs_ = 0;
++};
++
++// A monitor or dock on the USB-C port (a DisplayPort connector up, a partner with a DisplayPort
++// alternate mode, or a partner that made the Cube the USB host).
++inline bool docked(bool dpConnected, bool dpAltMode, bool hostPartner) {
++    return dpConnected || dpAltMode || hostPartner;
++}
++
++// Nano asleep (the screen off) while docked: the SoC stays up on outside power, so a controller on
++// the dock can wake it. On battery alone it sleeps as before.
++inline bool holdDockAwake(bool isDocked, bool asleep, bool powered) {
++    return isDocked && asleep && powered;
++}
++
++// A monitor or dock connected while asleep wakes the Cube. sleep() at the start of the sleep, then
++// update() at each look; true once for each connection.
++class DockWake {
++public:
++    void sleep(bool isDocked) { docked_ = isDocked; }
++    bool update(bool isDocked) {
++        const bool wake = isDocked && !docked_;
++        docked_ = isDocked;
++        return wake;
++    }
++
++private:
++    bool docked_ = false;
++};
++
++// An input event that wakes a docked Cube: a key or button press (not a touch or a pen), or a d-pad
++// hat pushed. Sticks never do (they drift). Undocked, only the power button and the lid wake it.
++bool dockWakeInput(int type, int code, int value, bool isDocked);
 +
 +}  // namespace usbguard
 +}  // namespace android
@@ -171129,13 +171846,16 @@ index 00000000000..fd6c81b148f
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoUsbGuard_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoUsbGuard_test.cpp
 new file mode 100644
-index 00000000000..c0a6afcb118
+index 00000000000..03422baaf4d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoUsbGuard_test.cpp
-@@ -0,0 +1,170 @@
+@@ -0,0 +1,435 @@
 +#include <gtest/gtest.h>
 +
 +#include "NanoUsbGuard.h"
++
++#include <utility>
++#include <vector>
 +
 +using namespace android;
 +
@@ -171302,6 +172022,268 @@ index 00000000000..c0a6afcb118
 +    EXPECT_STREQ(usbguard::screenOffClock(false, "max"), "powersave");
 +    EXPECT_STREQ(usbguard::screenOffClock(true, "max"), "max");
 +    EXPECT_STREQ(usbguard::screenOffClock(true, "stock"), "stock");
++}
++
++namespace {
++
++// One look for the stuck-transfer watchdog, its detail read when the watchdog asks for it (as
++// mtpActivityTick does).
++bool look(usbguard::Stall& s, int64_t nowMs, int64_t bytes, std::vector<usbguard::OpenFile> files,
++          bool pendingIo = false, bool up = true) {
++    usbguard::StallLook l;
++    l.up = up;
++    l.bytes = bytes;
++    if (up && s.needsDetail(bytes)) {
++        l.detail = true;
++        l.pendingIo = pendingIo;
++        l.files = std::move(files);
++    }
++    return s.update(l, nowMs);
++}
++
++usbguard::OpenFile file(uint64_t key, int64_t size, int64_t ageMs) {
++    usbguard::OpenFile f;
++    f.key = key;
++    f.size = size;
++    f.ageMs = ageMs;
++    return f;
++}
++
++// A copy to the Cube at 8 MiB a second from 0 to 5 s, then the flow stops at 6 s with the file
++// (key 7) half written. Returns the host's byte count then.
++int64_t copyThenStop(usbguard::Stall& s) {
++    int64_t bytes = 0;
++    EXPECT_FALSE(look(s, 0, bytes, {}));
++    for (int64_t t = 1000; t <= 5000; t += 1000) {
++        bytes += 8 * kMiB;
++        EXPECT_FALSE(look(s, t, bytes, {}));
++    }
++    EXPECT_TRUE(s.armed());
++    bytes += 100;   // the computer's last packet
++    EXPECT_FALSE(look(s, 6000, bytes, {file(7, 40 * kMiB, 900), file(9, 4096, 600000)}));
++    EXPECT_TRUE(s.watching());
++    return bytes;
++}
++
++}  // namespace
++
++TEST(UsbGuard, AStuckReceiveIsResetOnce) {
++    usbguard::Stall s;
++    const int64_t bytes = copyThenStop(s);
++    // The file stays open at the same size, nothing waits on the card, the computer is quiet.
++    int64_t t = 7000;
++    for (; t < 6000 + usbguard::kStallMs; t += 1000)
++        EXPECT_FALSE(look(s, t, bytes + 12, {file(7, 40 * kMiB, t - 5000), file(9, 4096, 600000)})) << t;
++    EXPECT_TRUE(look(s, t, bytes + 12, {file(7, 40 * kMiB, t - 5000), file(9, 4096, 600000)}));
++    // Once: then nothing until files move again.
++    EXPECT_FALSE(s.armed());
++    for (t += 1000; t < 6000 + 3 * usbguard::kStallMs; t += 1000)
++        EXPECT_FALSE(look(s, t, bytes + 12, {file(7, 40 * kMiB, t - 5000)})) << t;
++}
++
++TEST(UsbGuard, ASlowCardIsNoStall) {
++    usbguard::Stall s;
++    int64_t bytes = copyThenStop(s);
++    // The card still taking what was sent (a thread in D, or the kernel writing back): a minute of it.
++    int64_t t = 7000;
++    for (; t <= 67000; t += 1000) EXPECT_FALSE(look(s, t, bytes, {file(7, 40 * kMiB, t - 5000)}, true)) << t;
++    // Then a byte of the file every 20 s: still progress.
++    int64_t size = 40 * kMiB;
++    for (int i = 0; i < 6; i++) {
++        for (int64_t end = t + 20000; t < end; t += 1000) EXPECT_FALSE(look(s, t, bytes, {file(7, size, 1000)})) << t;
++        size++;
++    }
++    EXPECT_TRUE(s.watching());
++    // Slow traffic from the computer (100 KiB a second) is no stall either, and needs no detail.
++    usbguard::Stall slow;
++    bytes = copyThenStop(slow);
++    for (t = 7000; t <= 7000 + 3 * usbguard::kStallMs; t += 1000) {
++        bytes += 100 * 1024;
++        EXPECT_FALSE(slow.needsDetail(bytes));
++        EXPECT_FALSE(look(slow, t, bytes, {file(7, 40 * kMiB, 60000)})) << t;
++    }
++}
++
++TEST(UsbGuard, AFinishedCopyIsNoStall) {
++    // The file closed when the copy ended: nothing is reset, however long the cable stays in.
++    usbguard::Stall s;
++    const int64_t bytes = copyThenStop(s);
++    EXPECT_FALSE(look(s, 7000, bytes, {file(9, 4096, 600000)}));
++    EXPECT_FALSE(s.armed());
++    for (int64_t t = 8000; t < 120000; t += 1000) EXPECT_FALSE(look(s, t, bytes, {file(9, 4096, 600000)})) << t;
++    // A copy from the Cube to the computer: no file written lately when it stopped. Another app's
++    // file open for writing all along (an emulator's save) is not the transfer.
++    usbguard::Stall r;
++    int64_t b = 0;
++    look(r, 0, b, {});
++    for (int64_t t = 1000; t <= 5000; t += 1000) look(r, t, b += 8 * kMiB, {});
++    EXPECT_FALSE(look(r, 6000, b, {file(9, 4096, 600000)}));
++    EXPECT_FALSE(r.armed());
++    for (int64_t t = 7000; t < 120000; t += 1000) EXPECT_FALSE(look(r, t, b, {file(9, 4096, 600000)})) << t;
++    // Nothing moved since the plug-in: never armed.
++    usbguard::Stall n;
++    for (int64_t t = 0; t < 120000; t += 1000) EXPECT_FALSE(look(n, t, 1000, {file(7, 10, 0)})) << t;
++}
++
++TEST(UsbGuard, AStallNeedsTheLinkAndOneHost) {
++    // Unplugged (or the link down) mid-stall: nothing to reset.
++    usbguard::Stall s;
++    const int64_t bytes = copyThenStop(s);
++    EXPECT_FALSE(look(s, 7000, bytes, {file(7, 40 * kMiB, 2000)}, false, false));
++    EXPECT_FALSE(s.armed());
++    for (int64_t t = 8000; t < 60000; t += 1000) EXPECT_FALSE(look(s, t, bytes, {file(7, 40 * kMiB, 2000)})) << t;
++    // The host restarted (its count starts again): its transfer died with it.
++    usbguard::Stall h;
++    copyThenStop(h);
++    EXPECT_FALSE(look(h, 7000, 5 * kMiB, {file(7, 40 * kMiB, 2000)}));
++    EXPECT_FALSE(h.armed());
++    // Looks far apart (the SoC suspended): the count starts again from the next look.
++    usbguard::Stall g;
++    const int64_t gb = copyThenStop(g);
++    EXPECT_FALSE(look(g, 7000 + usbguard::kActiveMaxGapMs + 1, gb, {file(7, 40 * kMiB, 2000)}));
++    EXPECT_FALSE(g.watching());
++}
++
++TEST(UsbGuard, AResetIsNotRepeatedSoon) {
++    usbguard::Stall s;
++    int64_t bytes = copyThenStop(s);
++    int64_t t = 7000;
++    while (!look(s, t, bytes, {file(7, 40 * kMiB, 1000)}) && t < 60000) t += 1000;
++    const int64_t resetAt = t;
++    EXPECT_LT(resetAt, 60000);
++    // The copy goes on, and stops again: within kStallRetryMs it is not reset again, after it is.
++    auto again = [&](bool expectReset) {
++        for (int i = 0; i < 3; i++) look(s, t += 1000, bytes += 8 * kMiB, {});
++        look(s, t += 1000, bytes, {file(8, 1 * kMiB, 500)});
++        bool reset = false;
++        for (int i = 0; i < 40 && !reset; i++) reset = look(s, t += 1000, bytes, {file(8, 1 * kMiB, 500)});
++        EXPECT_EQ(reset, expectReset) << t;
++    };
++    again(false);
++    while (t < resetAt + usbguard::kStallRetryMs) t += 1000;
++    again(true);
++}
++
++TEST(UsbGuard, CardScansWaitWhileAComputerWrites) {
++    usbguard::Writing w;
++    EXPECT_FALSE(w.update(true, 100, 0, false, 0));
++    EXPECT_TRUE(w.update(true, 100, 8 * kMiB, false, 1000));      // 8 MiB written in a second
++    // Held for kWriteHoldMs after the last write.
++    EXPECT_TRUE(w.update(true, 100, 8 * kMiB, false, 1000 + usbguard::kWriteHoldMs - 1));
++    EXPECT_FALSE(w.update(true, 100, 8 * kMiB, false, 1000 + usbguard::kWriteHoldMs));
++    // A file half received keeps it, however long (until the watchdog resets it, or it closes).
++    usbguard::Writing r;
++    r.update(true, 100, 0, false, 0);
++    EXPECT_TRUE(r.update(true, 100, 4 * kMiB, false, 1000));
++    for (int64_t t = 2000; t <= 120000; t += 1000) EXPECT_TRUE(r.update(true, 100, 4 * kMiB, true, t)) << t;
++    // Receiving alone, with nothing written, never starts it; nor does an unplug keep it.
++    usbguard::Writing n;
++    n.update(true, 100, 0, false, 0);
++    EXPECT_FALSE(n.update(true, 100, 16 * 1024, true, 1000));
++    EXPECT_TRUE(n.update(true, 100, 4 * kMiB, false, 2000));
++    EXPECT_FALSE(n.update(false, 100, 4 * kMiB, true, 3000));
++    // A new host or no count: not writing.
++    EXPECT_FALSE(n.update(true, 200, 9 * kMiB, false, 4000));
++    EXPECT_FALSE(n.update(true, 200, -1, false, 5000));
++}
++
++TEST(UsbGuard, ReadsTheProcFiles) {
++    EXPECT_EQ(usbguard::statState("1234 (MtpServer) S 1 1234 0 0"), 'S');
++    EXPECT_EQ(usbguard::statState("1235 (fuse) daemon) D 1 1235"), 'D');   // a bracket in the name
++    EXPECT_EQ(usbguard::statState("garbled"), 0);
++    EXPECT_EQ(usbguard::statState(nullptr), 0);
++    const char* meminfo = "MemTotal:        3870000 kB\nDirty:              20 kB\nWriteback:           4 kB\n"
++                          "WritebackTmp:      999 kB\n";
++    EXPECT_EQ(usbguard::meminfoPendingKb(meminfo), 24);
++    EXPECT_EQ(usbguard::meminfoPendingKb("Dirty: 70000 kB\n"), 70000);
++    EXPECT_EQ(usbguard::meminfoPendingKb("MemTotal: 1 kB\n"), -1);
++    EXPECT_TRUE(usbguard::isStoragePath("/mnt/media_rw/1234-ABCD/Android Games/Bully.apk"));
++    EXPECT_TRUE(usbguard::isStoragePath("/data/media/0/Download/a.zip"));
++    EXPECT_TRUE(usbguard::isStoragePath("/mnt/pass_through/0/emulated/0/a.zip"));
++    // FUSE (a stat could wait on the stuck host), the host's own databases, and the rest: never.
++    EXPECT_FALSE(usbguard::isStoragePath("/storage/1234-ABCD/a.apk"));
++    EXPECT_FALSE(usbguard::isStoragePath("/mnt/user/0/emulated/0/a.zip"));
++    EXPECT_FALSE(usbguard::isStoragePath("/data/user/0/com.android.providers.media.module/databases/external.db"));
++    EXPECT_FALSE(usbguard::isStoragePath("socket:[1234]"));
++}
++
++TEST(UsbGuard, FunctionsWaitForASteadyDevicePort) {
++    usbguard::DeviceRole r;
++    // A computer: the port a device, the gadget there, for kDeviceSteadyMs.
++    EXPECT_FALSE(r.update(true, false, 0));
++    EXPECT_FALSE(r.update(true, false, 250));
++    for (int64_t t = 500; t < usbguard::kDeviceSteadyMs; t += 250) EXPECT_FALSE(r.update(true, false, t)) << t;
++    EXPECT_TRUE(r.update(true, false, usbguard::kDeviceSteadyMs));
++    EXPECT_FALSE(r.takeBackFromHost());
++    // A plug-in starts the count again: a port that was a device with nothing in it says nothing
++    // about a dock that swaps roles a moment after it attaches.
++    r.plugged();
++    for (int64_t t = 10000; t < 10000 + usbguard::kDeviceSteadyMs; t += 250) EXPECT_FALSE(r.update(true, false, t)) << t;
++    EXPECT_TRUE(r.update(true, false, 10000 + usbguard::kDeviceSteadyMs));
++    // A dock: attached as a device, then a data role swap within the wait. Nothing is applied.
++    usbguard::DeviceRole d;
++    EXPECT_FALSE(d.update(true, false, 0));
++    EXPECT_FALSE(d.update(true, false, 1000));
++    EXPECT_FALSE(d.update(false, true, 1250));   // the swap: the gadget goes, the port is the host
++    for (int64_t t = 1500; t <= 60000; t += 250) EXPECT_FALSE(d.update(false, true, t)) << t;
++    // Undocked and a computer plugged in: the port a device again; the functions are set up again once.
++    for (int64_t t = 60250; t < 60250 + usbguard::kDeviceSteadyMs; t += 250) EXPECT_FALSE(d.update(true, false, t)) << t;
++    EXPECT_FALSE(d.takeBackFromHost());
++    EXPECT_TRUE(d.update(true, false, 60250 + usbguard::kDeviceSteadyMs));
++    EXPECT_TRUE(d.takeBackFromHost());
++    EXPECT_FALSE(d.takeBackFromHost());
++    // The gadget gone without a host role is no device either.
++    EXPECT_FALSE(d.update(false, false, 63500));
++    // Samples far apart start the count again; a ready port stays ready over one (a mode applied).
++    usbguard::DeviceRole g;
++    g.update(true, false, 0);
++    const int64_t from = usbguard::kGapMs + 1;
++    EXPECT_FALSE(g.update(true, false, from));
++    for (int64_t t = from + 250; t < from + usbguard::kDeviceSteadyMs; t += 250) EXPECT_FALSE(g.update(true, false, t)) << t;
++    EXPECT_TRUE(g.update(true, false, from + usbguard::kDeviceSteadyMs));
++    EXPECT_TRUE(g.update(true, false, 60000));
++}
++
++TEST(UsbGuard, ADockWakesTheCube) {
++    EXPECT_FALSE(usbguard::docked(false, false, false));
++    EXPECT_TRUE(usbguard::docked(true, false, false));
++    EXPECT_TRUE(usbguard::docked(false, true, false));
++    EXPECT_TRUE(usbguard::docked(false, false, true));
++    // Kept awake asleep on a dock with outside power only.
++    EXPECT_TRUE(usbguard::holdDockAwake(true, true, true));
++    EXPECT_FALSE(usbguard::holdDockAwake(true, true, false));
++    EXPECT_FALSE(usbguard::holdDockAwake(true, false, true));
++    EXPECT_FALSE(usbguard::holdDockAwake(false, true, true));
++    // A connection while asleep wakes it once; one that was there at the start of the sleep does not.
++    usbguard::DockWake w;
++    w.sleep(false);
++    EXPECT_FALSE(w.update(false));
++    EXPECT_TRUE(w.update(true));
++    EXPECT_FALSE(w.update(true));
++    EXPECT_FALSE(w.update(false));
++    EXPECT_TRUE(w.update(true));
++    usbguard::DockWake d;
++    d.sleep(true);
++    EXPECT_FALSE(d.update(true));
++}
++
++TEST(UsbGuard, AControllerWakesADockedCube) {
++    constexpr int kEvKey = 1, kEvAbs = 3, kEvRel = 2;
++    EXPECT_TRUE(usbguard::dockWakeInput(kEvKey, 0x130, 1, true));    // BTN_SOUTH pressed
++    EXPECT_TRUE(usbguard::dockWakeInput(kEvKey, 0x13b, 1, true));    // BTN_START
++    EXPECT_TRUE(usbguard::dockWakeInput(kEvKey, 115, 1, true));      // KEY_VOLUMEUP
++    EXPECT_FALSE(usbguard::dockWakeInput(kEvKey, 0x130, 0, true));   // a release
++    EXPECT_FALSE(usbguard::dockWakeInput(kEvKey, 0x130, 2, true));   // a repeat
++    EXPECT_FALSE(usbguard::dockWakeInput(kEvKey, 0x14a, 1, true));   // BTN_TOUCH
++    EXPECT_FALSE(usbguard::dockWakeInput(kEvKey, 0x140, 1, true));   // BTN_TOOL_PEN
++    EXPECT_TRUE(usbguard::dockWakeInput(kEvAbs, 0x10, -1, true));    // ABS_HAT0X left
++    EXPECT_TRUE(usbguard::dockWakeInput(kEvAbs, 0x11, 1, true));     // ABS_HAT0Y down
++    EXPECT_FALSE(usbguard::dockWakeInput(kEvAbs, 0x10, 0, true));    // the hat back
++    EXPECT_FALSE(usbguard::dockWakeInput(kEvAbs, 0x00, 32767, true));   // a stick
++    EXPECT_FALSE(usbguard::dockWakeInput(kEvRel, 0x00, 5, true));    // a mouse moved
++    // Undocked: only the power button and the lid wake it (enterDrmSleep).
++    EXPECT_FALSE(usbguard::dockWakeInput(kEvKey, 0x130, 1, false));
++    EXPECT_FALSE(usbguard::dockWakeInput(kEvAbs, 0x10, -1, false));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoUtf8Case_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoUtf8Case_test.cpp
 new file mode 100644

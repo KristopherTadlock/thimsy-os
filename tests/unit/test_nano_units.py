@@ -246,12 +246,21 @@ class HostTests(util.TestCase):
     def test_usbguard(self):
         """MTP writes that failed partway (owner bug 1, build 43): a blip of the cable flag is no
         unplug, the watchdog wants two checks and leaves a moving transfer alone, a transfer counts
-        as activity until 20 s after it, and the clocks stay up with the screen off meanwhile."""
+        as activity until 20 s after it, and the clocks stay up with the screen off meanwhile. And
+        (item nanousb): a copy to the Cube that stopped for good is reset once, never a slow card or
+        a finished copy; card scans wait while a computer writes; File Transfer is set up only on a
+        steady device port, never docked; a dock plugged in while asleep wakes the Cube, and a
+        controller's button wakes a docked one."""
         proc = self.build_and_run("usbguard")
         for name in ("UsbGuard.ABlipOfTheCableFlagIsNoUnplug", "UsbGuard.AComputerStillOnTheLinkIsNoUnplug",
                      "UsbGuard.TheWatchdogWantsTwoChecks", "UsbGuard.TheWatchdogLeavesAMovingTransferAlone",
                      "UsbGuard.ATransferIsActivity", "UsbGuard.ActivityEndsAtOnceWhenTheLinkGoes",
-                     "UsbGuard.TheClocksStayUpWhileMtpIsInUse"):
+                     "UsbGuard.TheClocksStayUpWhileMtpIsInUse", "UsbGuard.AStuckReceiveIsResetOnce",
+                     "UsbGuard.ASlowCardIsNoStall", "UsbGuard.AFinishedCopyIsNoStall",
+                     "UsbGuard.AStallNeedsTheLinkAndOneHost", "UsbGuard.AResetIsNotRepeatedSoon",
+                     "UsbGuard.CardScansWaitWhileAComputerWrites", "UsbGuard.ReadsTheProcFiles",
+                     "UsbGuard.FunctionsWaitForASteadyDevicePort", "UsbGuard.ADockWakesTheCube",
+                     "UsbGuard.AControllerWakesADockedCube"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_monitor_mode(self):
@@ -433,6 +442,36 @@ class MonitorModeDialogs(util.TestCase):
         # The prompt sets that title (openDualScreenPrompt), where the text shows it.
         if "void NanoMenu::openDualScreenPrompt(" in text or whole:
             self.assertIn(f"mPs3DlgTitle = {title};", text)
+
+
+class UsbDockWiring(util.TestCase):
+    def test_nano_uses_the_usbguard_helpers(self):
+        """Item nanousb (build 43): Nano's USB and sleep code calls the helpers test_usbguard runs.
+        The stuck-transfer watchdog sets the functions up again; the card scans wait for a computer's
+        writes; File Transfer waits for a steady device port, its worker stops when the port turns
+        host; and a docked or newly docked Cube wakes, from the USB-C thread and from Nano's own sleep."""
+        patch = util.slurp(PATCH, text=True)
+        mtp, menu, inp = (SdAdoptWiring.added(patch, rel) for rel in ("NanoMenuMtp.cpp", "NanoMenu.cpp",
+                                                                       "NanoMenuInput.cpp"))
+        self.assertIn("    if (mMtpStall.update(look, now)) {\n", mtp)
+        self.assertIn("            usbApplyAsync(usbModeProp());\n", mtp)
+        self.assertIn("        look.files = mtpHostWriteFiles(pid);\n", mtp)
+        self.assertIn('property_set("sys.gammaos.nano.mtp_writing", writing ? "1" : "0");', mtp)
+        self.assertIn("    const bool roleOk = mUsbRole.update(udc, host, now);\n", mtp)
+        self.assertIn("    if (!roleOk) return;\n", mtp)
+        self.assertIn("mUsbOnline && mUsbRoleOk && usbModeProp() == mode; attempt++) {", mtp)
+        self.assertIn("            mUsbRole.plugged();", mtp)
+        self.assertIn("            dockTick();\n", mtp)
+        self.assertIn('        property_set("sys.gammaos.nano.dowake", "1");\n', mtp)
+        self.assertIn('writeSmallFile("/sys/power/wake_lock", "nano_dock 60000000000");', mtp)
+        # The periodic ROM rescan and the library scans that wait for storage.
+        self.assertIn("(now - mXmbSystems[0].lastScanTime) > 30000)) && !mtpWritingNow()) {", menu)
+        for kind in ("music", "photo", "video"):
+            self.assertIn(f"{kind}StorageReady() && !mtpWritingNow())\n", menu)
+        # Nano's own sleep: uevents with EPOLLWAKEUP, a dock connected, a button while docked.
+        self.assertIn("socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, NETLINK_KOBJECT_UEVENT)", inp)
+        self.assertIn("usbguard::dockWakeInput(wake.type, wake.code, wake.value, sleepDocked)", inp)
+        self.assertIn("            if (dockWake.update(sleepDocked)) {\n", inp)
 
 
 def section_new_side(patch, rel):
