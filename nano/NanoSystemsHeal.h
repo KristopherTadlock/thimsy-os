@@ -164,6 +164,23 @@ int firstPlayerThatRuns(const std::vector<Player>& players,
 // out of *mine. Every other field stays this device's, in its place. Nothing when either is no object.
 void keepCardLaunchFields(njson::Value* mine, const njson::Value& card);
 
+// OA-55 Q5's one-time import of ES-DE's labels, made gamelist by gamelist so that one which cannot be
+// read does not keep it waiting for ever. The first pass reads every gamelist (retryOnly false); what
+// a pass reads is imported, and the gamelists it could not read are kept (retry: their ES-DE system
+// folders) and are the only ones the next passes read. The import is over once a pass leaves none.
+struct LabelImport {
+    bool retryOnly = false;
+    std::vector<std::string> retry;   // the folders left to read (labelImportAfter's: sorted, each once)
+};
+
+// Whether a pass made in state reads the gamelist of the ES-DE system folder folder.
+bool labelImportReads(const LabelImport& state, const std::string& folder);
+
+// The state after a pass made in state that could not read the gamelists of the folders unreadable.
+// A folder the pass did not read is not kept (it was imported before). *done (when given) is set when
+// none is left: the import is over.
+LabelImport labelImportAfter(const LabelImport& state, const std::vector<std::string>& unreadable, bool* done);
+
 // An exclusive lock on the file at path (flock; the file is made, mode 0600, when missing), waited
 // for and held while the object lives. The two Nano processes (the home and the overlay) take it
 // around a load-change-save of a file they both write, so neither loses the other's change (OA-46's

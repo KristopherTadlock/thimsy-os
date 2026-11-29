@@ -671,6 +671,9 @@ static const char* kGameEmusImported = "labelsImported";
 // While the import waits: the keys picked on this device meanwhile, which it leaves as they are. In the
 // file, so the other Nano process, which may do the import, keeps them too.
 static const char* kGameEmusChosen = "chosenDuringImport";
+// While the import waits for gamelists an earlier pass could not read: their ES-DE system folders,
+// the only ones it reads again (nanosys::LabelImport).
+static const char* kGameEmusRetry = "labelsRetry";
 
 // Games are keyed by the path apps open them with, the form Recently Played stores, so a recent
 // entry and the system list find the same choice. This file is the device's own game picks in store
@@ -694,6 +697,7 @@ void NanoMenu::readGameEmulators() {
     mGameEmusLoadErr = false;
     mGameEmusImportPending = false;
     mGameEmusChosenHere.clear();
+    mGameEmusImportPass = nanosys::LabelImport();
     if (access(kGameEmusPath, F_OK) != 0) { gameEmusImportDecide(false); return; }   // absent: nothing chosen yet
     std::string text = readWholeFile(kGameEmusPath, 4 * 1024 * 1024);
     njson::Value root;
@@ -715,6 +719,12 @@ void NanoMenu::readGameEmulators() {
     if (chosen && chosen->isArray())
         for (const auto& c : chosen->arr)
             if (!c.asString().empty()) mGameEmusChosenHere.insert(c.asString());
+    const njson::Value* retry = mGameEmusImportPending ? root.find(kGameEmusRetry) : nullptr;
+    if (retry && retry->isArray()) {
+        mGameEmusImportPass.retryOnly = true;
+        for (const auto& f : retry->arr)
+            if (!f.asString().empty()) mGameEmusImportPass.retry.push_back(f.asString());
+    }
 }
 
 void NanoMenu::saveGameEmulators() {
@@ -733,6 +743,11 @@ void NanoMenu::saveGameEmulators() {
         njson::Value chosen = njson::Value::makeArray();
         for (const auto& k : mGameEmusChosenHere) chosen.arr.push_back(njson::Value::makeString(k));
         root.set(kGameEmusChosen) = std::move(chosen);
+        if (mGameEmusImportPass.retryOnly) {
+            njson::Value retry = njson::Value::makeArray();
+            for (const auto& f : mGameEmusImportPass.retry) retry.arr.push_back(njson::Value::makeString(f));
+            root.set(kGameEmusRetry) = std::move(retry);
+        }
     } else {
         root.set(kGameEmusImported) = njson::Value::makeBool(true);
     }

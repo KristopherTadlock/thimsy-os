@@ -3699,6 +3699,8 @@ private:
     bool mGameEmusImportPending = false;          // the import waits for the store's card
     // Keys picked on this device while it waits, kept in the file too, so both Nano processes keep them.
     std::set<std::string> mGameEmusChosenHere;
+    // Its passes: after the first, the gamelists left to read (one could not be), kept in the file too.
+    nanosys::LabelImport mGameEmusImportPass;
     bool mGameEmusImportWaits = false;            // put off while the store's systems or games are read
     void gameEmusImportDecide(bool done);
     void gameEmusImportLabels();
@@ -4286,7 +4288,9 @@ private:
                             const std::set<std::string>& installed);   // mEmuCatalog index, -1 = none that runs here
     std::set<std::string> emuInstalledPackages();
     std::string esdeCommandSystem(const std::string& folder, int sysIdx);   // whose ES-DE commands they are
-    bool esdeStoreReadGameEmus(std::map<std::string, GameEmulator>* out);   // false: a gamelist cannot be read
+    // The gamelists pass reads (nanosys::labelImportReads); the folders of those it cannot read, in *unreadable.
+    void esdeStoreReadGameEmus(std::map<std::string, GameEmulator>* out, const nanosys::LabelImport& pass,
+                               std::vector<std::string>* unreadable);
     void esdeStoreRebuildRecents();
     XmbRecentEntry recentEntryFor(int sysIdx, int gameIdx);
     // Nano's systems (nano/systems.json, custom_systems/es_systems.xml) and settings (es_settings.xml).

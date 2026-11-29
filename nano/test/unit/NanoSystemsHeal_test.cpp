@@ -688,6 +688,40 @@ TEST(NanoSystemsCard, NothingWithoutObjects) {
     EXPECT_TRUE(list.isArray());
 }
 
+// ---- LabelImport: the one-time label import, gamelist by gamelist (OA-55 Q5) ----
+
+TEST(NanoLabelImport, AnUnreadableGamelistHoldsUpOnlyItself) {
+    const LabelImport first;   // the first pass reads every gamelist
+    EXPECT_TRUE(labelImportReads(first, "snes"));
+    EXPECT_TRUE(labelImportReads(first, "psx"));
+    bool done = true;
+    const LabelImport second = labelImportAfter(first, {"psx", "n64", "psx"}, &done);
+    EXPECT_FALSE(done);   // the others are imported; these two are read again, and only they
+    EXPECT_TRUE(second.retryOnly);
+    EXPECT_EQ(second.retry, (std::vector<std::string>{"n64", "psx"}));
+    EXPECT_FALSE(labelImportReads(second, "snes"));
+    EXPECT_TRUE(labelImportReads(second, "psx"));
+    EXPECT_TRUE(labelImportReads(second, "n64"));
+    const LabelImport third = labelImportAfter(second, {"psx"}, &done);   // n64 read now
+    EXPECT_FALSE(done);
+    EXPECT_EQ(third.retry, (std::vector<std::string>{"psx"}));
+    EXPECT_FALSE(labelImportReads(third, "n64"));
+    const LabelImport last = labelImportAfter(third, {}, &done);   // psx read at last
+    EXPECT_TRUE(done);
+    EXPECT_TRUE(last.retry.empty());
+}
+
+TEST(NanoLabelImport, AFolderThePassDidNotReadIsNotKept) {
+    LabelImport s;
+    s.retryOnly = true;
+    s.retry = {"psx"};
+    bool done = false;
+    // snes was imported at an earlier pass (the other Nano process may name it): not read again.
+    EXPECT_TRUE(labelImportAfter(s, {"snes"}, &done).retry.empty());
+    EXPECT_TRUE(done);
+    EXPECT_EQ(labelImportAfter(s, {"psx"}, nullptr).retry, (std::vector<std::string>{"psx"}));
+}
+
 // ---- FileLock: the two Nano processes around nano_game_emulators.json (OA-46) ----
 
 namespace {

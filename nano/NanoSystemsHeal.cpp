@@ -432,6 +432,21 @@ void keepCardLaunchFields(njson::Value* mine, const njson::Value& card) {
     }
 }
 
+bool labelImportReads(const LabelImport& state, const std::string& folder) {
+    return !state.retryOnly || std::find(state.retry.begin(), state.retry.end(), folder) != state.retry.end();
+}
+
+LabelImport labelImportAfter(const LabelImport& state, const std::vector<std::string>& unreadable, bool* done) {
+    LabelImport next;
+    next.retryOnly = true;
+    for (const auto& f : unreadable)
+        if (labelImportReads(state, f)) next.retry.push_back(f);
+    std::sort(next.retry.begin(), next.retry.end());
+    next.retry.erase(std::unique(next.retry.begin(), next.retry.end()), next.retry.end());
+    if (done) *done = next.retry.empty();
+    return next;
+}
+
 FileLock::FileLock(const std::string& path) {
     mFd = open(path.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (mFd < 0) return;
