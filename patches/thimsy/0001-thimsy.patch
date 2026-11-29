@@ -37125,7 +37125,7 @@ index 00000000000..5bb860cc316
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
-index 8c9eff8851b..73fb3574c5a 100644
+index 8c9eff8851b..1a88df80e4b 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
 @@ -1,30 +1,53 @@
@@ -37276,7 +37276,7 @@ index 8c9eff8851b..73fb3574c5a 100644
  // Pin (or restore) the media module's OOM priority. -1000 is OOM_SCORE_ADJ_MIN: neither the kernel
  // OOM killer nor lmkd will reap it. -700 is what the framework gives it (a persistent process).
  void mtpSetMediaModuleAdj(int pid, int adj) {
-@@ -108,183 +165,346 @@ void mtpSetMediaModuleAdj(int pid, int adj) {
+@@ -108,183 +165,356 @@ void mtpSetMediaModuleAdj(int pid, int adj) {
      writeSmallFile(p, v);
  }
  
@@ -37578,7 +37578,17 @@ index 8c9eff8851b..73fb3574c5a 100644
 +    // but not past 15 s from the plug-in (it is set up with a charger or a monitor too).
 +    v.hold = (mUsbApplying || (mUsbLastApplyMs != 0 && now - mUsbLastApplyMs < 3000)) &&
 +             (mTypecPartnerMs == 0 || now - mTypecPartnerMs < 15000);
-+    if (readSmallFile("/sys/class/power_supply/battery/capacity", s)) v.batteryLow = atoi(s.c_str()) < 10;
++    if (readSmallFile("/sys/class/power_supply/battery/capacity", s)) {
++        v.batteryLow = atoi(s.c_str()) < 10;
++        v.batteryFull = atoi(s.c_str()) >= typec::kFullPercent;
++    }
++    v.acOnline = readSmallFile("/sys/class/power_supply/ac/online", s) && s == "1";
++    // Asleep: Nano blanked the screen (its own sleep, or Android's under the overlay), or Android did.
++    // Android lighting the panel for a plug-in does not wake Nano, so Nano's flag counts first.
++    char off[PROPERTY_VALUE_MAX] = {}, screen[PROPERTY_VALUE_MAX] = {};
++    property_get("sys.gammaos.nano.screenoff", off, "0");
++    property_get("sys.screen.state", screen, "on");
++    v.asleep = off[0] == '1' || strcmp(screen, "off") == 0;
 +    if (v.plugged) mTypecUnpluggedMs = 0;
 +    else if (mTypecUnpluggedMs == 0) mTypecUnpluggedMs = now;
 +    char st[PROPERTY_VALUE_MAX] = {};
@@ -76583,10 +76593,10 @@ index 00000000000..7553602dd8e
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoTypec.cpp b/frameworks/base/cmds/gammaos-nano/NanoTypec.cpp
 new file mode 100644
-index 00000000000..a06c793e911
+index 00000000000..7c60af0f329
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoTypec.cpp
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,156 @@
 +// GammaOS Nano: the USB-C port's power role, put right for an external monitor.
 +//
 +// The RG Cube's port is dual role, and so is a monitor's. Which of the two supplies power decides
@@ -76608,6 +76618,11 @@ index 00000000000..a06c793e911
 +// long. A new partner gets kHostWaitMs to do that first (the charger type is detected before the
 +// link comes up). And a USB-A port (only the default USB current, no PD, typed a computer's port
 +// by the charger manager) is left alone even when it never enumerates.
++//
++// Nothing is tried while the screen is off: no picture is wanted then, and the try waits until the
++// screen is on. With the battery full, a wall charger is left alone: cutting it gains nothing, and a
++// charger or power bank that stops at a full battery's small current drops out and comes back, each
++// time a new plug-in.
 +//
 +// A dock is left alone: what powers the Cube and negotiated, or made the Cube the USB host, has
 +// settled the roles its hub and DisplayPort need. Only the port's port_type is ever written, never
@@ -76719,7 +76734,15 @@ index 00000000000..a06c793e911
 +        s.log = "a computer's USB port powers the Cube; it is left alone";
 +        return s;
 +    }
-+    if (v.dpCapable && !v.hold && !v.batteryLow && v.partner && v.partnerForMs >= kHostWaitMs &&
++    if (v.partner && v.powerRole == "sink" && v.pd == "no" && v.batteryFull &&
++        (v.acOnline || v.opMode == "default")) {
++        // The battery full and a wall charger (typed one, or with only the default USB current, as a
++        // USB-A charger gives): not cut for the rest of the plug-in.
++        s.state = tried;
++        s.log = "the battery is full and a charger powers the Cube; it is left alone";
++        return s;
++    }
++    if (v.dpCapable && !v.hold && !v.batteryLow && !v.asleep && v.partner && v.partnerForMs >= kHostWaitMs &&
 +        v.powerRole == "sink" && v.pd == "no" && v.portType == "dual") {
 +        s.state = "flip:" + std::to_string(nowMs);
 +        s.write = "source";
@@ -76732,10 +76755,10 @@ index 00000000000..a06c793e911
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoTypec.h b/frameworks/base/cmds/gammaos-nano/NanoTypec.h
 new file mode 100644
-index 00000000000..6956bc7abbb
+index 00000000000..e1012f5120e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoTypec.h
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,73 @@
 +// The USB-C port's power role, put right for an external monitor (NanoTypec.cpp has why).
 +#pragma once
 +
@@ -76754,6 +76777,7 @@ index 00000000000..6956bc7abbb
 +constexpr int64_t kSettleMs = 2000;      // after a try, the plug re-attaching is not an unplug for this long
 +constexpr int64_t kUnplugMs = 1500;      // then nothing on the plug this long is an unplug: the next plug-in is tried
 +constexpr int64_t kHostWaitMs = 4000;    // a new partner is not tried before this: a computer enumerates the Cube first
++constexpr int kFullPercent = 95;          // the battery this full or more: a wall charger is not cut for a try
 +
 +// A port under kClass: its name (port0), whether its port_type can be written, and its
 +// usb_power_delivery_revision ("0.0", or "0" on older kernels, for a port that cannot negotiate).
@@ -76780,6 +76804,9 @@ index 00000000000..6956bc7abbb
 +    bool usbOnline = false;        // the charger manager typed the source a computer's port (power_supply usb online)
 +    bool hold = false;             // the USB mode is being applied (the gadget is down meanwhile): wait
 +    bool batteryLow = false;       // a charger's power is not cut for a try
++    bool batteryFull = false;      // at kFullPercent or more: a wall charger's power is not cut either
++    bool acOnline = false;         // the charger manager typed the source a wall charger (power_supply ac online)
++    bool asleep = false;           // the screen is off (Nano's or Android's): nothing is tried until it is on
 +    std::string powerRole;         // the PD port's: "source", "sink", "" when unreadable
 +    std::string dataRole;          // the PD port's: "host", "device", "" when unreadable
 +    std::string pd;                // its partner's supports_usb_power_delivery: "yes", "no", "" unknown
@@ -150398,10 +150425,10 @@ index 00000000000..cb4a854fe28
 +    return 2;
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/README.md b/frameworks/base/cmds/gammaos-nano/test/README.md
-index b7a812e4485..24366b0fc87 100644
+index b7a812e4485..a415d72504c 100644
 --- a/frameworks/base/cmds/gammaos-nano/test/README.md
 +++ b/frameworks/base/cmds/gammaos-nano/test/README.md
-@@ -1,13 +1,125 @@
+@@ -1,13 +1,138 @@
 -# nano ES-DE parser host test
 +# Nano host tests
  
@@ -150494,6 +150521,19 @@ index b7a812e4485..24366b0fc87 100644
 +
 +Thimsy's `tests/unit/test_monitor_audio.py` runs it too.
 +
++Wake on plug (`services/core/java/com/android/server/power/GammaosPlugWake.java`: which plug-ins,
++unplugs and plug type changes wake the screen, so a power source that keeps dropping out wakes it
++once) runs the same way, from `frameworks/base`:
++
++```sh
++mkdir -p /tmp/plugwake && javac -d /tmp/plugwake \
++  services/core/java/com/android/server/power/GammaosPlugWake.java \
++  cmds/gammaos-nano/test/java/GammaosPlugWakeCheck.java && java -cp /tmp/plugwake \
++  com.android.server.power.GammaosPlugWakeCheck
++```
++
++Thimsy's `tests/unit/test_plug_wake.py` runs it too.
++
 +A fuzzer: `m gammaos_nano_json_fuzzer`, then run
 +`out/host/linux-x86/fuzz/x86_64/gammaos_nano_json_fuzzer/gammaos_nano_json_fuzzer -max_total_time=60`.
 +
@@ -150533,7 +150573,7 @@ index b7a812e4485..24366b0fc87 100644
  
  ```sh
  c++ -std=c++17 -DESDE_HOST_TEST \
-@@ -22,27 +134,11 @@ c++ -std=c++17 -DESDE_HOST_TEST \
+@@ -22,27 +147,11 @@ c++ -std=c++17 -DESDE_HOST_TEST \
  /tmp/esde_parser_check <themeDir> [system] [variant] [colorScheme] [aspect] [screenAspect]
  ```
  
@@ -158407,6 +158447,201 @@ index 00000000000..eae815fec06
 +            System.exit(1);
 +        }
 +        System.out.println("GammaosMonitorAudioCheck: all passed");
++    }
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/java/GammaosPlugWakeCheck.java b/frameworks/base/cmds/gammaos-nano/test/java/GammaosPlugWakeCheck.java
+new file mode 100644
+index 00000000000..2ad6d9ec802
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/java/GammaosPlugWakeCheck.java
+@@ -0,0 +1,189 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.server.power;
++
++/**
++ * Wake on plug (GammaosPlugWake.java): a real plug-in or unplug wakes the screen as before, a
++ * power source that keeps dropping out and coming back does not, and neither do flips with the
++ * battery full (test/README.md has the command). Exits 1 on a failure.
++ */
++public final class GammaosPlugWakeCheck {
++    private static final int IGNORE = GammaosPlugWake.IGNORE;
++    private static final int ACTIVITY = GammaosPlugWake.ACTIVITY;
++    private static final int WAKE = GammaosPlugWake.WAKE;
++    private static final int LATER = GammaosPlugWake.WAKE_LATER;
++    private static final long W = GammaosPlugWake.WINDOW_MS;
++    private static final long U = GammaosPlugWake.UNPLUG_WAIT_MS;
++    private static final int FULL = GammaosPlugWake.FULL_LEVEL;
++
++    private static int sFailures;
++
++    private static void check(String what, Object expected, Object actual) {
++        if (!String.valueOf(expected).equals(String.valueOf(actual))) {
++            System.out.println("FAIL " + what + ": expected " + expected + ", got " + actual);
++            sFailures++;
++        }
++    }
++
++    private static int plug(GammaosPlugWake p, long t, int level, boolean screenOn) {
++        return p.onChange(t, false, true, level, screenOn);
++    }
++
++    private static int unplug(GammaosPlugWake p, long t, int level, boolean screenOn) {
++        return p.onChange(t, true, false, level, screenOn);
++    }
++
++    private static int type(GammaosPlugWake p, long t, int level, boolean screenOn) {
++        return p.onChange(t, true, true, level, screenOn);
++    }
++
++    public static void main(String[] args) {
++        check("window", 20_000L, W);
++        check("unplug wait", 10_000L, U);
++        check("full level", 95, FULL);
++        check("the wait ends before the window", true, U < W);
++
++        // As before: the first plug-in since boot wakes, at any level, the screen on or off.
++        check("first plug-in", WAKE, plug(new GammaosPlugWake(), 5_000, 50, false));
++        check("first plug-in, full", WAKE, plug(new GammaosPlugWake(), 5_000, 100, false));
++        check("first plug-in, at time 0", WAKE, plug(new GammaosPlugWake(), 0, 50, true));
++
++        // A real unplug and plug-in: each wakes, as before.
++        GammaosPlugWake p = new GammaosPlugWake();
++        check("plug-in", WAKE, plug(p, 1_000, 50, false));
++        check("unplug after an hour, screen on", WAKE, unplug(p, 3_600_000, 50, true));
++        check("plug-in after a minute out", WAKE, plug(p, 3_660_000, 50, false));
++        check("plug-in after exactly the window out", WAKE,
++                plug(plugOut(3_000_000, 60), 3_000_000 + W, 60, false));
++
++        // A power bank cutting out at full charge: one wake for the plug-in, none after.
++        p = new GammaosPlugWake();
++        long t = 10_000;
++        check("power bank plugged in", WAKE, plug(p, t, 100, false));
++        for (int i = 0; i < 20; i++) {
++            t += 45_000;   // on long enough to be steady
++            check("power bank cuts out " + i, ACTIVITY, unplug(p, t, 100, false));
++            check("nothing waits after it " + i, false, p.waiting());
++            t += 3_000;    // and back a few seconds later
++            check("power bank back " + i, IGNORE, plug(p, t, 100, false));
++        }
++
++        // A source that drops out every few seconds: nothing after the first plug-in, at any level.
++        for (int level : new int[] {5, 50, 94, 100}) {
++            p = new GammaosPlugWake();
++            t = 100_000;
++            check("flapping plugged in, " + level + " %", WAKE, plug(p, t, level, true));
++            for (int i = 0; i < 10; i++) {
++                t += 4_000;
++                check("flapping out " + i + ", " + level + " %", IGNORE, unplug(p, t, level, false));
++                t += 2_000;
++                check("flapping in " + i + ", " + level + " %", IGNORE, plug(p, t, level, false));
++            }
++        }
++
++        // Nano's monitor try with a charger that does not negotiate: out 5 to 12 s, 4 s in.
++        for (long cut : new long[] {5_000, 12_000}) {
++            p = new GammaosPlugWake();
++            check("charger plugged in", WAKE, plug(p, 0, 50, false));
++            check("the try cuts it", IGNORE, unplug(p, 4_000, 50, false));
++            check("back after " + cut + " ms", IGNORE, plug(p, 4_000 + cut, 50, false));
++        }
++
++        // AC and USB: a type change soon after the plug-in (detection) or with the battery full
++        // does not wake; a steady one with the battery not full does, as before.
++        p = new GammaosPlugWake();
++        check("plug-in as USB", WAKE, plug(p, 0, 50, false));
++        check("detected again as AC at once", IGNORE, type(p, 1_500, 50, false));
++        check("AC to USB, steady, not full", WAKE, type(p, 600_000, 50, false));
++        check("USB to AC, steady, full", ACTIVITY, type(p, 1_200_000, 100, false));
++        check("and back at once, full", IGNORE, type(p, 1_202_000, 100, false));
++        check("type flips at full, screen on", ACTIVITY, type(p, 1_300_000, FULL, true));
++        check("just below full", WAKE, type(p, 1_400_000, FULL - 1, false));
++
++        // An unplug with the screen off waits, and wakes only if the power is still out.
++        p = new GammaosPlugWake();
++        plug(p, 0, 50, false);
++        check("unplug, screen off", LATER, unplug(p, 600_000, 50, false));
++        check("waiting", true, p.waiting());
++        check("still out after the wait: wake", true, p.takeLater(600_000 + U, false));
++        check("only once", false, p.takeLater(600_000 + U, false));
++        check("nothing waits after it", false, p.waiting());
++
++        p = new GammaosPlugWake();
++        plug(p, 0, 50, false);
++        check("a blip out, screen off", LATER, unplug(p, 600_000, 50, false));
++        check("back within the wait", IGNORE, plug(p, 603_000, 50, false));
++        check("the blip does not wake", false, p.takeLater(600_000 + U, true));
++        check("nor would a late check", false, p.takeLater(600_000 + U, false));
++
++        p = new GammaosPlugWake();
++        plug(p, 0, 50, false);
++        unplug(p, 600_000, 50, false);
++        check("power back on at the check", false, p.takeLater(600_000 + U, true));
++
++        p = new GammaosPlugWake();
++        plug(p, 0, 50, false);
++        unplug(p, 600_000, 50, false);
++        check("a check much too late (asleep between)", false,
++                p.takeLater(600_000 + U + W + 1, false));
++        p = new GammaosPlugWake();
++        check("a check with no wait", false, p.takeLater(5_000, false));
++
++        // With the screen on the unplug wakes at once (it is on: user activity), as before.
++        p = new GammaosPlugWake();
++        plug(p, 0, 50, true);
++        check("unplug, screen on", WAKE, unplug(p, 600_000, 50, true));
++        check("nothing waits", false, p.waiting());
++
++        // An unplug soon after the plug-in is a flip: nothing, the screen on or off.
++        p = new GammaosPlugWake();
++        plug(p, 0, 50, true);
++        check("unplug soon after, screen on", IGNORE, unplug(p, W - 1, 50, true));
++        p = new GammaosPlugWake();
++        plug(p, 0, 50, true);
++        check("unplug just after the window", WAKE, unplug(p, W, 50, true));
++
++        // A plug-in after a short time out, whatever happened before, is a flip.
++        p = plugOut(0, 50);
++        check("plug-in just inside the window", IGNORE, plug(p, W - 1, 50, false));
++
++        // Times since boot count deep sleep: a long sleep unplugged is a real unplug.
++        p = new GammaosPlugWake();
++        plug(p, 1_000, 50, false);
++        unplug(p, 100_000, 50, false);
++        p.takeLater(100_000 + U, false);
++        check("plug-in after an hour asleep", WAKE, plug(p, 3_700_000, 50, false));
++
++        check("dump", true, p.toString().startsWith("GammaosPlugWake{lastChange=3700000"));
++        check("dump before any change", true,
++                new GammaosPlugWake().toString().contains("lastChange=never unplugged=never"));
++
++        if (sFailures > 0) {
++            System.out.println("GammaosPlugWakeCheck: " + sFailures + " failed");
++            System.exit(1);
++        }
++        System.out.println("GammaosPlugWakeCheck: all passed");
++    }
++
++    /** A helper that saw a plug-in long before T and an unplug at T, at LEVEL %. */
++    private static GammaosPlugWake plugOut(long t, int level) {
++        GammaosPlugWake p = new GammaosPlugWake();
++        plug(p, t - 3_600_000, level, true);
++        unplug(p, t, level, true);
++        return p;
 +    }
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/java/GammaosScreenArrangementCheck.java b/frameworks/base/cmds/gammaos-nano/test/java/GammaosScreenArrangementCheck.java
@@ -170526,10 +170761,10 @@ index 00000000000..3991f788ba1
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoTypec_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTypec_test.cpp
 new file mode 100644
-index 00000000000..8c76b009808
+index 00000000000..fd6c81b148f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTypec_test.cpp
-@@ -0,0 +1,301 @@
+@@ -0,0 +1,362 @@
 +#include <gtest/gtest.h>
 +
 +#include "NanoTypec.h"
@@ -170830,6 +171065,67 @@ index 00000000000..8c76b009808
 +    typec::View plain = view(true, "sink", "no");
 +    plain.opMode = "default";
 +    EXPECT_STREQ(typec::step(plain, "", 9000, 0).write, "source");
++}
++
++TEST(Typec, NothingIsTriedWhileAsleep) {
++    // The screen off (Nano's sleep, or Android's): a charger that did not negotiate is not cut, and
++    // nothing is decided, so the plug-in is tried once the screen is on.
++    typec::View off = view(true, "sink", "no");
++    off.asleep = true;
++    typec::Step s = typec::step(off, "", 9000, 0);
++    EXPECT_EQ(s.write, nullptr);
++    EXPECT_EQ(s.state, "");
++    off.partnerForMs = 600000;
++    EXPECT_EQ(typec::step(off, "", 600000, 0).write, nullptr);
++    off.asleep = false;   // the screen on again
++    s = typec::step(off, "", 601000, 0);
++    ASSERT_NE(s.write, nullptr);
++    EXPECT_STREQ(s.write, "source");
++    // A try already running ends as before with the screen off.
++    typec::View gone = view(false, "source", "", "dual", false);
++    gone.asleep = true;
++    EXPECT_STREQ(typec::step(gone, "flip:1000", 1000 + typec::kFlipWaitMs, 1100).write, "dual");
++}
++
++TEST(Typec, AFullBatteryLeavesAChargerAlone) {
++    // A wall charger (typed one by the charger manager) with the battery full: never cut.
++    typec::View charger = view(true, "sink", "no");
++    charger.opMode = "3.0A";
++    charger.acOnline = true;
++    charger.batteryFull = true;
++    typec::Step s = typec::step(charger, "", 9000, 0);
++    EXPECT_EQ(s.write, nullptr);
++    EXPECT_EQ(s.state, "tried:9000");
++    ASSERT_NE(s.log, nullptr);
++    EXPECT_NE(std::string(s.log).find("the battery is full"), std::string::npos);
++    // Left alone for the rest of the plug-in, and the same while asleep.
++    EXPECT_EQ(typec::step(charger, s.state, 30000, 0).write, nullptr);
++    charger.asleep = true;
++    EXPECT_EQ(typec::step(charger, "", 9000, 0).state, "tried:9000");
++    // A USB-A charger (only the default USB current), typed or not yet.
++    typec::View brick = view(true, "sink", "no");
++    brick.opMode = "default";
++    brick.batteryFull = true;
++    EXPECT_EQ(typec::step(brick, "", 9000, 0).write, nullptr);
++    EXPECT_EQ(typec::step(brick, "", 9000, 0).state, "tried:9000");
++    // Below full: tried as before (normal charging is unchanged).
++    typec::View charging = view(true, "sink", "no");
++    charging.opMode = "3.0A";
++    charging.acOnline = true;
++    EXPECT_STREQ(typec::step(charging, "", 9000, 0).write, "source");
++    // Full, but what powers the Cube offers Type-C current and is no wall charger (a monitor): tried,
++    // so its picture still comes up.
++    typec::View monitor = view(true, "sink", "no");
++    monitor.opMode = "1.5A";
++    monitor.batteryFull = true;
++    EXPECT_STREQ(typec::step(monitor, "", 9000, 0).write, "source");
++    monitor.usbOnline = true;
++    EXPECT_STREQ(typec::step(monitor, "", 9000, 0).write, "source");
++    // Full and negotiated (a PD charger): left alone as always.
++    typec::View pd = view(true, "sink", "yes");
++    pd.acOnline = true;
++    pd.batteryFull = true;
++    EXPECT_EQ(typec::step(pd, "", 9000, 0).write, nullptr);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoUsbGuard_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoUsbGuard_test.cpp
 new file mode 100644
@@ -181601,6 +181897,284 @@ index 8f4da32a70c..d7c9fa9251c 100644
      /**
       * Called when the state of allow-lockscreen-when-on of the display is changed. See
       * {@link WindowManager.LayoutParams#FLAG_ALLOW_LOCK_WHILE_SCREEN_ON}
+diff --git a/frameworks/base/services/core/java/com/android/server/power/GammaosPlugWake.java b/frameworks/base/services/core/java/com/android/server/power/GammaosPlugWake.java
+new file mode 100644
+index 00000000000..cd2395cf6f8
+--- /dev/null
++++ b/frameworks/base/services/core/java/com/android/server/power/GammaosPlugWake.java
+@@ -0,0 +1,126 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.server.power;
++
++/**
++ * Thimsy: whether plugging power in or out wakes the screen (Lineage's Wake on plug, in
++ * PowerManagerService.updateIsPoweredLocked). AOSP wakes it on every change of powered or of the
++ * plug type. A power source that keeps dropping out and coming back (a power bank or a dock that
++ * cuts out at the small current of a full battery, a charger detected again as another type, Nano's
++ * USB-C monitor try) then lights the panel over and over, and Nano blanks it again each time. Here:
++ * <ul>
++ * <li>a plug-in wakes it only when the power was out for {@link #WINDOW_MS} or longer (a real
++ *     unplug), or when it is the first since boot, as before;
++ * <li>an unplug, or a change of the plug type (AC and USB), wakes it only when the power was steady
++ *     for {@link #WINDOW_MS} or longer, and never with the battery at {@link #FULL_LEVEL} % or more;
++ * <li>an unplug with the screen off wakes it {@link #UNPLUG_WAIT_MS} later, and only if the power is
++ *     still out then, so a short blip never wakes it;
++ * <li>a change within {@link #WINDOW_MS} of the last one is no user activity either, so a source
++ *     that keeps flipping does not hold the screen on.
++ * </ul>
++ * Times are milliseconds since boot, counting deep sleep (elapsedRealtime), so a Cube that slept
++ * unplugged for an hour wakes when it is plugged in.
++ *
++ * <p>Pure, so it runs on the host: cmds/gammaos-nano/test/java/GammaosPlugWakeCheck.java.
++ */
++final class GammaosPlugWake {
++    /** A change this soon after the last one is a flip of the same plug-in, in milliseconds. */
++    static final long WINDOW_MS = 20_000;
++    /** An unplug with the screen off wakes it this much later, if the power is still out. */
++    static final long UNPLUG_WAIT_MS = 10_000;
++    /** The battery at this level or more is full: an unplug or a type change does not wake it. */
++    static final int FULL_LEVEL = 95;
++
++    /** A flip within {@link #WINDOW_MS}: no wake and no user activity. */
++    static final int IGNORE = 0;
++    /** No wake, but user activity, as AOSP has for every change. */
++    static final int ACTIVITY = 1;
++    /** Wake the screen now (and user activity). */
++    static final int WAKE = 2;
++    /** Ask {@link #takeLater} after {@link #UNPLUG_WAIT_MS} (and user activity). */
++    static final int WAKE_LATER = 3;
++
++    private static final long NEVER = Long.MIN_VALUE;
++
++    private long mLastChangeMs = NEVER;
++    private long mUnpluggedMs = NEVER;
++    private long mLaterSinceMs = NEVER;
++    private int mLast = -1;
++
++    /** How long ago T was, at NOW; very long when T is NEVER. */
++    private static long since(long t, long now) {
++        return t == NEVER ? Long.MAX_VALUE : now - t;
++    }
++
++    /**
++     * What a change of the power state does, at NOW: from WAS_POWERED to POWERED (both the same
++     * for a change of the plug type alone), with the battery at LEVEL % and the screen on or off.
++     * One of {@link #IGNORE}, {@link #ACTIVITY}, {@link #WAKE} and {@link #WAKE_LATER}.
++     */
++    int onChange(long now, boolean wasPowered, boolean powered, int level, boolean screenOn) {
++        final long steady = since(mLastChangeMs, now);
++        final long out = since(mUnpluggedMs, now);
++        mLastChangeMs = now;
++        mLaterSinceMs = NEVER;   // any change ends a wait for an unplug
++        final boolean full = level >= FULL_LEVEL;
++        if (!wasPowered && powered) {
++            mLast = out >= WINDOW_MS ? WAKE : IGNORE;
++        } else if (wasPowered && !powered) {
++            mUnpluggedMs = now;
++            if (steady < WINDOW_MS) {
++                mLast = IGNORE;
++            } else if (full) {
++                mLast = ACTIVITY;
++            } else if (screenOn) {
++                mLast = WAKE;
++            } else {
++                mLaterSinceMs = now;
++                mLast = WAKE_LATER;
++            }
++        } else {
++            mLast = steady < WINDOW_MS ? IGNORE : full ? ACTIVITY : WAKE;
++        }
++        return mLast;
++    }
++
++    /**
++     * After a {@link #WAKE_LATER}: whether to wake the screen now, at NOW, with the power POWERED.
++     * Only once, only with no change since and the power still out, and not when the check comes
++     * much too late (the Cube slept in between, so the unplug is old news).
++     */
++    boolean takeLater(long now, boolean powered) {
++        final long t = since(mLaterSinceMs, now);
++        mLaterSinceMs = NEVER;
++        return !powered && t >= 0 && t <= UNPLUG_WAIT_MS + WINDOW_MS;
++    }
++
++    /** Whether a {@link #WAKE_LATER} is waiting for {@link #takeLater}. */
++    boolean waiting() {
++        return mLaterSinceMs != NEVER;
++    }
++
++    private static String time(long t) {
++        return t == NEVER ? "never" : Long.toString(t);
++    }
++
++    /** For dumpsys power: the times of the last change and unplug, and the last answer. */
++    @Override
++    public String toString() {
++        return "GammaosPlugWake{lastChange=" + time(mLastChangeMs) + " unplugged="
++                + time(mUnpluggedMs) + " waiting=" + waiting() + " last=" + mLast + "}";
++    }
++}
+diff --git a/frameworks/base/services/core/java/com/android/server/power/PowerManagerService.java b/frameworks/base/services/core/java/com/android/server/power/PowerManagerService.java
+index 1fed910a73b..96337771cb4 100644
+--- a/frameworks/base/services/core/java/com/android/server/power/PowerManagerService.java
++++ b/frameworks/base/services/core/java/com/android/server/power/PowerManagerService.java
+@@ -198,6 +198,8 @@ public final class PowerManagerService extends SystemService
+     private static final int MSG_ATTENTIVE_TIMEOUT = 5;
+     // Message: Sent when waking up with proximity check.
+     private static final int MSG_WAKE_UP = 6;
++    // Message: Thimsy: an unplug with the screen off waited; wake if the power is still out.
++    private static final int MSG_GAMMAOS_PLUG_WAKE = 7;
+ 
+     // Dirty bit: mWakeLocks changed
+     private static final int DIRTY_WAKE_LOCKS = 1 << 0;
+@@ -463,6 +465,19 @@ public final class PowerManagerService extends SystemService
+     // True if the display suspend blocker has been acquired.
+     private boolean mHoldingDisplaySuspendBlocker;
+ 
++    // Thimsy: which power changes wake the screen, so a source that keeps dropping out and coming
++    // back wakes it once (GammaosPlugWake).
++    @GuardedBy("mLock")
++    private final GammaosPlugWake mGammaosPlugWake = new GammaosPlugWake();
++
++    // Thimsy: keeps the CPU up while an unplug with the screen off waits to wake it, so the check
++    // runs on time and not at the next wake.
++    private final SuspendBlocker mGammaosPlugSuspendBlocker;
++
++    // True if the Thimsy plug suspend blocker has been acquired.
++    @GuardedBy("mLock")
++    private boolean mHoldingGammaosPlugSuspendBlocker;
++
+     // True if systemReady() has been called.
+     private boolean mSystemReady;
+ 
+@@ -1308,6 +1323,8 @@ public final class PowerManagerService extends SystemService
+                     mInjector.createSuspendBlocker(this, "PowerManagerService.WakeLocks");
+             mDisplaySuspendBlocker =
+                     mInjector.createSuspendBlocker(this, "PowerManagerService.Display");
++            mGammaosPlugSuspendBlocker =
++                    mInjector.createSuspendBlocker(this, "PowerManagerService.GammaosPlug");
+             if (mBootingSuspendBlocker != null) {
+                 mBootingSuspendBlocker.acquire();
+                 mHoldingBootingSuspendBlocker = true;
+@@ -3015,17 +3032,39 @@ public final class PowerManagerService extends SystemService
+                 // and it shuts off right away.
+                 // Some devices also wake the device when plugged or unplugged because
+                 // they don't have a charging LED.
++                // Thimsy: only a real plug-in or unplug does (GammaosPlugWake): a source that
++                // keeps dropping out, or a flip with the battery full, does not light the panel
++                // again and again.
+                 final long now = mClock.uptimeMillis();
+-                if (shouldWakeUpWhenPluggedOrUnpluggedLocked(wasPowered, oldPlugType,
+-                        dockedOnWirelessCharger)) {
++                final int plugWake = mGammaosPlugWake.onChange(mClock.elapsedRealtime(),
++                        wasPowered, mIsPowered, mBatteryLevel,
++                        getGlobalWakefulnessLocked() == WAKEFULNESS_AWAKE);
++                final boolean wakeOnPlug = shouldWakeUpWhenPluggedOrUnpluggedLocked(wasPowered,
++                        oldPlugType, dockedOnWirelessCharger);
++                mHandler.removeMessages(MSG_GAMMAOS_PLUG_WAKE);
++                if (plugWake == GammaosPlugWake.WAKE_LATER && wakeOnPlug) {
++                    setGammaosPlugSuspendBlockerLocked(true);
++                    final Message msg = mHandler.obtainMessage(MSG_GAMMAOS_PLUG_WAKE,
++                            oldPlugType, 0);
++                    mHandler.sendMessageAtTime(msg, now + GammaosPlugWake.UNPLUG_WAIT_MS);
++                } else {
++                    setGammaosPlugSuspendBlockerLocked(false);
++                }
++                if (plugWake == GammaosPlugWake.WAKE && wakeOnPlug) {
+                     wakePowerGroupLocked(mPowerGroups.get(Display.DEFAULT_DISPLAY_GROUP),
+                             now, PowerManager.WAKE_REASON_PLUGGED_IN,
+                             "android.server.power:PLUGGED:" + mIsPowered, Process.SYSTEM_UID,
+                             mContext.getOpPackageName(), Process.SYSTEM_UID);
++                } else if (plugWake != GammaosPlugWake.WAKE) {
++                    Slog.i(TAG, "Plug change not waking: powered " + wasPowered + " -> "
++                            + mIsPowered + ", type " + oldPlugType + " -> " + mPlugType
++                            + ", battery " + mBatteryLevel + "%, " + mGammaosPlugWake);
+                 }
+ 
+-                userActivityNoUpdateLocked(mPowerGroups.get(Display.DEFAULT_DISPLAY_GROUP), now,
+-                        PowerManager.USER_ACTIVITY_EVENT_OTHER, 0, Process.SYSTEM_UID);
++                if (plugWake != GammaosPlugWake.IGNORE) {
++                    userActivityNoUpdateLocked(mPowerGroups.get(Display.DEFAULT_DISPLAY_GROUP),
++                            now, PowerManager.USER_ACTIVITY_EVENT_OTHER, 0, Process.SYSTEM_UID);
++                }
+ 
+                 // only play charging sounds if boot is completed so charging sounds don't play
+                 // with potential notification sounds
+@@ -3100,6 +3139,41 @@ public final class PowerManagerService extends SystemService
+         return true;
+     }
+ 
++    /** Thimsy: holds or lets go of the CPU while an unplug waits to wake the screen. */
++    @GuardedBy("mLock")
++    private void setGammaosPlugSuspendBlockerLocked(boolean hold) {
++        if (mGammaosPlugSuspendBlocker == null || hold == mHoldingGammaosPlugSuspendBlocker) {
++            return;
++        }
++        if (hold) {
++            mGammaosPlugSuspendBlocker.acquire();
++        } else {
++            mGammaosPlugSuspendBlocker.release();
++        }
++        mHoldingGammaosPlugSuspendBlocker = hold;
++    }
++
++    /**
++     * Thimsy: an unplug with the screen off has waited GammaosPlugWake.UNPLUG_WAIT_MS. It wakes
++     * the screen now if the power is still out (a blip does not), as AOSP's wake on unplug would.
++     */
++    private void handleGammaosPlugWake(int oldPlugType) { // runs on handler thread
++        synchronized (mLock) {
++            setGammaosPlugSuspendBlockerLocked(false);
++            if (mGammaosPlugWake.takeLater(mClock.elapsedRealtime(), mIsPowered)
++                    && shouldWakeUpWhenPluggedOrUnpluggedLocked(true, oldPlugType, false)) {
++                final long now = mClock.uptimeMillis();
++                wakePowerGroupLocked(mPowerGroups.get(Display.DEFAULT_DISPLAY_GROUP),
++                        now, PowerManager.WAKE_REASON_PLUGGED_IN,
++                        "android.server.power:PLUGGED:false", Process.SYSTEM_UID,
++                        mContext.getOpPackageName(), Process.SYSTEM_UID);
++                userActivityNoUpdateLocked(mPowerGroups.get(Display.DEFAULT_DISPLAY_GROUP), now,
++                        PowerManager.USER_ACTIVITY_EVENT_OTHER, 0, Process.SYSTEM_UID);
++                updatePowerStateLocked();
++            }
++        }
++    }
++
+     /**
+      * Updates the value of mStayOn.
+      * Sets DIRTY_STAY_ON if a change occurred.
+@@ -5180,6 +5254,7 @@ public final class PowerManagerService extends SystemService
+             pw.println("  mWakefulnessChanging=" + mWakefulnessChanging);
+             pw.println("  mIsPowered=" + mIsPowered);
+             pw.println("  mPlugType=" + mPlugType);
++            pw.println("  mGammaosPlugWake=" + mGammaosPlugWake);
+             pw.println("  mBatteryLevel=" + mBatteryLevel);
+             pw.println("  mDreamsBatteryLevelDrain=" + mDreamsBatteryLevelDrain);
+             pw.println("  mDockState=" + mDockState);
+@@ -5891,6 +5966,9 @@ public final class PowerManagerService extends SystemService
+                     cleanupProximity();
+                     ((Runnable) msg.obj).run();
+                     break;
++                case MSG_GAMMAOS_PLUG_WAKE:
++                    handleGammaosPlugWake(msg.arg1);
++                    break;
+             }
+ 
+             return true;
 diff --git a/frameworks/base/services/core/java/com/android/server/uri/UriGrantsManagerInternal.java b/frameworks/base/services/core/java/com/android/server/uri/UriGrantsManagerInternal.java
 index 195e91cf571..2f96454aa6c 100644
 --- a/frameworks/base/services/core/java/com/android/server/uri/UriGrantsManagerInternal.java

@@ -444,3 +444,21 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 - Bug report: 1c.
 - Chosen: a new partner is never tried in its first 4 s (`kHostWaitMs`), so a computer can enumerate the Cube first (then it is left alone all plug-in long, as before). A source with only the default USB current (`power_operation_mode` "default", as a USB-A port gives) that the charger manager typed a computer's port (`usb/online` 1) is left alone too, even when it never enumerates. The gadget states "attached" and "powered" do not count as a computer: a monitor's power could give them.
 - To change: `kHostWaitMs` in NanoTypec.h, and the USB-A branch in `typec::step` (NanoTypec.cpp). If a monitor reads "default" and usb online 1 (device step 6), remove that branch.
+
+## plugwake: the screen going on and off with power plugged in at 100 % (owner bug 2, 2026-11-29)
+
+### fix-plugwake-1: what counts as a real plug-in or unplug
+- Bug report: new_bugs_2026-11-29.md 2 ("keep it on but debounce it").
+- Chosen: Wake on plug stays on. A window of 20 s. A plug-in wakes the screen only after the power was out for 20 s or more (or the first plug-in since boot). An unplug or an AC/USB type change wakes it only after the power was steady for 20 s or more. Any change inside the window is no user activity either, so a source that keeps flipping does not hold the screen on. The times count deep sleep, so a Cube that slept unplugged wakes when it is plugged in. `dumpsys power` shows `mGammaosPlugWake`, and logcat has "Plug change not waking" for each change that does not wake.
+- To change: `WINDOW_MS` in GammaosPlugWake.java (PowerManagerService's folder). To turn the screen wake off for every plug change, turn off Lineage's Wake on plug setting (`wake_when_plugged_or_unplugged` in LineageSettings.Global), or set `config_unplugTurnsOnScreen` to false in an overlay.
+
+### fix-plugwake-2: a full battery, and an unplug with the screen off
+- Bug report: 2, causes 1 and 3.
+- Chosen: with the battery at 95 % or more, an unplug or a type change never wakes the screen. It still counts as user activity. The first plug-in after a real unplug still wakes it at any charge. An unplug with the screen off waits 10 s and wakes the screen only if the power is still out then. A blip (the power back within 10 s) never wakes it. A suspend blocker (`PowerManagerService.GammaosPlug`) keeps the CPU up for those 10 s, so the check runs on time. This holds for any screen off, not only Nano's.
+- To change: `FULL_LEVEL` and `UNPLUG_WAIT_MS` in GammaosPlugWake.java. `UNPLUG_WAIT_MS` must stay below `WINDOW_MS`, and GammaosPlugWakeCheck checks that.
+
+### fix-plugwake-3: Nano's USB-C monitor try and a charger
+- Bug report: 2 cause 2 (the try cuts a non-PD charger for 5 to 12 s).
+- Chosen: no try while the screen is off (`sys.gammaos.nano.screenoff` is 1, or `sys.screen.state` is off). The try waits and runs once the screen is on, so a monitor plugged in while asleep still gets its picture after a wake. With the battery at 95 % or more, a source that did not negotiate is left alone for the plug-in when the charger manager typed it a wall charger (`power_supply/ac/online` 1), or when it gives only the default USB current (a USB-A charger). A source that offers Type-C current and is not typed a wall charger is still tried at full charge, because the KTC and LG monitors need the try for a picture. Below 95 % nothing changed. The low-battery guard (below 10 %) is as it was.
+- Not done: remembering a charger for a minute after its try, as the bug report suggested. Nano cannot tell a charger from a monitor plugged in after it, so a monitor swapped in within that minute would get no picture. The framework fix already stops the wakes.
+- To change: `kFullPercent` in NanoTypec.h, and the full-battery branch in `typec::step` (NanoTypec.cpp). If a monitor reads `ac/online` 1 (on-device step 5), drop `v.acOnline ||` from that branch.
