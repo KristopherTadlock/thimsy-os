@@ -520,9 +520,10 @@ class Vectors(unittest.TestCase):
         for gone in ("slot-kept/", "thimsy-older/", ".thimsy-run.json", "<family>", "states/<core>"):
             self.assertNotIn(gone, tree, "dropped by OA-55")
 
-    def test_held_changes_stay_on_the_device(self):
-        """4.24 (plan 5.6): a run cut short with its card away is held on the device, never on a card
-        and never in the local set, so no build writes a held folder to the card."""
+    def test_changes_waiting_for_a_card_stay_on_the_device(self):
+        """4.24 (plan 5.1, OA-56): a change bound for a card that cannot be written (the card away,
+        read-only, inside the grace, a run cut short) waits on the device, never on a card and never
+        in the local set, and is never dropped, so no build writes a held folder to the card."""
         for rel in ("emulator_config/held/1A2B-3C4D/retroarch/retroarch.cfg",
                     "emulator_config/devices/held/1A2B-3C4D/retroarch/retroarch.cfg"):
             with self.subTest(file=rel):
@@ -535,6 +536,25 @@ class Vectors(unittest.TestCase):
         sets = text.split("### 4.24 ", 1)[1].split("### 4.25 ", 1)[0]
         self.assertIn("emu-set/held/<card id>/", sets)
         self.assertIn("tried again at each sweep", sets)
+        self.assertIn("never dropped", sets)
+        self.assertIn("In use, changes waiting", sets)
+        self.assertNotIn("set unusable", text, "a failed write waits; nothing is put back over it")
+        gamelists = text.split("### 4.2 ", 1)[1].split("### 4.3 ", 1)[0]
+        self.assertNotIn("30 days", gamelists, "a play line keyed to a card does not expire")
+        self.assertIn("Discard waiting changes", gamelists)
+
+    def test_no_card_writes_the_devices_own_files_at_migration(self):
+        """4.17, 4.22, 4.24 (plan 6.1, OA-56): a shipped build's card files become this device's
+        card set on that card; nothing from a card goes into the local set or the internal root."""
+        text = DOC.read_text(encoding="utf-8")
+        retroarch = text.split("### 4.17 ", 1)[1].split("### 4.18 ", 1)[0]
+        self.assertNotIn("into the device's local set", retroarch)
+        self.assertIn("never into the local set or the internal root", retroarch)
+        playlists = text.split("### 4.22 ", 1)[1].split("### 4.23 ", 1)[0]
+        self.assertIn("not to a card", playlists)
+        sets = text.split("### 4.24 ", 1)[1].split("### 4.25 ", 1)[0]
+        self.assertIn("makes the local set from the device's own files only", sets)
+        self.assertNotIn("copies slot 2's set over", sets, "the move back copies no set (OA-56)")
 
     def test_launch_fields_are_kept_as_read(self):
         a = {s["id"]: s for s in card_json(ANDROID, "ES-DE/nano/systems.json")["systems"]}
