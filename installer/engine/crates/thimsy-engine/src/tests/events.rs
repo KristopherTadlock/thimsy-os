@@ -47,6 +47,7 @@ fn events_serialize_to_the_protocol_shape() {
         code: "hash_mismatch".into(),
         message: "m".into(),
         hint: None,
+        drive_after: None,
     };
     assert_eq!(
         serde_json::to_string(&e).unwrap(),
@@ -78,6 +79,7 @@ fn errors_carry_code_hint_and_full_chain() {
             code,
             message,
             hint,
+            ..
         } => {
             assert_eq!(code, "device_not_found");
             assert_eq!(message, "flashing: no device");
@@ -90,4 +92,38 @@ fn errors_carry_code_hint_and_full_chain() {
         crate::error::code_of(&anyhow::anyhow!("x")).0,
         crate::Code::Internal
     );
+}
+
+#[test]
+fn card_write_codes_serialize_as_their_protocol_names() {
+    use crate::Code;
+    for (code, name) in [
+        (Code::DriveChanged, "drive_changed"),
+        (Code::DriveProtected, "drive_protected"),
+        (Code::DriveTooSmall, "drive_too_small"),
+        (Code::DriveBusy, "drive_busy"),
+        (Code::DriveFakeCapacity, "drive_fake_capacity"),
+        (Code::ElevationDeclined, "elevation_declined"),
+        (Code::WriteFailed, "write_failed"),
+        (Code::VerifyFailed, "verify_failed"),
+    ] {
+        assert_eq!(code.as_str(), name);
+        assert_eq!(serde_json::to_value(code).unwrap(), name);
+    }
+}
+
+#[test]
+fn errors_carry_drive_after_only_when_set() {
+    let sink = Arc::new(MemorySink::default());
+    let rep = Reporter::new(sink.clone());
+    let mut e = crate::EngineError::new(crate::Code::VerifyFailed, "bad read");
+    e.drive_after = Some(serde_json::json!({"path": "/dev/sdb", "fingerprint": "f"}));
+    let err: anyhow::Error = e.into();
+    rep.error(&err.context("writing the card"));
+    rep.error(&anyhow::anyhow!("plain"));
+    let ev = sink.0.lock().unwrap();
+    let with = serde_json::to_value(&ev[0]).unwrap();
+    assert_eq!(with["drive_after"]["fingerprint"], "f");
+    let without = serde_json::to_string(&ev[1]).unwrap();
+    assert!(!without.contains("drive_after"), "{without}");
 }

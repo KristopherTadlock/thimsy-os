@@ -25,6 +25,23 @@ pub enum Code {
     /// Update mode refused: the device doesn't run the base the update
     /// relies on.
     FullInstallNeeded,
+    /// The chosen card is gone or isn't the one the user confirmed (its
+    /// fingerprint differs), or its games drive isn't complete.
+    DriveChanged,
+    /// The card is write-protected.
+    DriveProtected,
+    /// The card is smaller than the device's card needs.
+    DriveTooSmall,
+    /// Another program holds the card (a volume won't unmount).
+    DriveBusy,
+    /// The card holds less than it reports (the capacity probe failed).
+    DriveFakeCapacity,
+    /// The user declined the permission prompt for writing the card.
+    ElevationDeclined,
+    /// Writing to the card failed.
+    WriteFailed,
+    /// The card doesn't read back what was written.
+    VerifyFailed,
     Internal,
 }
 
@@ -46,6 +63,14 @@ impl Code {
             Code::BadPackage => "bad_package",
             Code::Busy => "busy",
             Code::FullInstallNeeded => "full_install_needed",
+            Code::DriveChanged => "drive_changed",
+            Code::DriveProtected => "drive_protected",
+            Code::DriveTooSmall => "drive_too_small",
+            Code::DriveBusy => "drive_busy",
+            Code::DriveFakeCapacity => "drive_fake_capacity",
+            Code::ElevationDeclined => "elevation_declined",
+            Code::WriteFailed => "write_failed",
+            Code::VerifyFailed => "verify_failed",
             Code::Internal => "internal",
         }
     }
@@ -57,6 +82,9 @@ pub struct EngineError {
     pub code: Code,
     pub message: String,
     pub hint: Option<String>,
+    /// The card as the engine left it, for errors of a card write after the
+    /// card's old partition table was wiped (`drive_after` in the protocol).
+    pub drive_after: Option<serde_json::Value>,
 }
 
 impl EngineError {
@@ -65,6 +93,7 @@ impl EngineError {
             code,
             message: message.into(),
             hint: None,
+            drive_after: None,
         }
     }
     pub fn hint(mut self, hint: impl Into<String>) -> Self {
@@ -87,6 +116,14 @@ macro_rules! bail_code {
     ($code:expr, $($arg:tt)*) => {
         return Err($crate::error::EngineError::new($code, format!($($arg)*)).into())
     };
+}
+
+/// The `drive_after` of the first [`EngineError`] in `err`'s chain that has
+/// one.
+pub fn drive_after_of(err: &anyhow::Error) -> Option<serde_json::Value> {
+    err.chain()
+        .filter_map(|c| c.downcast_ref::<EngineError>())
+        .find_map(|e| e.drive_after.clone())
 }
 
 /// Finds the code of an `anyhow::Error`, or `Internal`.

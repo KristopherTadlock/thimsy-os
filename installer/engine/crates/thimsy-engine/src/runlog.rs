@@ -421,6 +421,7 @@ impl RunLog {
                 code,
                 message,
                 hint,
+                ..
             } => match hint {
                 Some(h) => format!("error ({code}): {message}\nhint: {h}"),
                 None => format!("error ({code}): {message}"),

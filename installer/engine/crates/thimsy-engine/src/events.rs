@@ -48,6 +48,10 @@ pub enum Event {
         code: String,
         message: String,
         hint: Option<String>,
+        /// Card writes only, after the card was wiped: the drive as the
+        /// engine left it (see docs/engine-protocol.md). Left out otherwise.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        drive_after: Option<serde_json::Value>,
     },
     /// Where this run's log is (the first event of a logged run).
     LogFile {
@@ -97,6 +101,7 @@ impl Sink for TextSink {
                 code,
                 message,
                 hint,
+                ..
             } => match hint {
                 Some(h) => writeln!(err, "error ({code}): {message}\n   hint: {h}"),
                 None => writeln!(err, "error ({code}): {message}"),
@@ -250,6 +255,7 @@ impl Reporter {
             code: code.as_str().into(),
             message,
             hint: hint.map(|h| crate::i18n::tr(&h)),
+            drive_after: crate::error::drive_after_of(err),
         });
     }
 }
