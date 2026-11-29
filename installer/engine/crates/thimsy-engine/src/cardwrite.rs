@@ -898,14 +898,53 @@ pub fn exfat_complete(t: &mut dyn Target, at: u64) -> Result<bool> {
     Ok(bitmap && upcase)
 }
 
-/// Held while a card is written without a workspace: a lock named by the
-/// drive's path, so two runs can't write one card.
+/// Held while a card is written: a lock named by the drive's path (not its
+/// fingerprint, which the wipe changes), so two runs can't write one card,
+/// whatever workspace each uses.
 pub(crate) struct DriveLock {
     _file: std::fs::File,
 }
 
+/// This user's state folder on `os` (`std::env::consts::OS`), from the
+/// environment `env` reads: `%LOCALAPPDATA%\Thimsy Installer`,
+/// `~/Library/Application Support/Thimsy Installer`, or
+/// `$XDG_STATE_HOME/thimsy-installer` (`~/.local/state/thimsy-installer`).
+pub fn state_dir(
+    os: &str,
+    env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    let var = |k: &str| env(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    match os {
+        "windows" => var("LOCALAPPDATA").map(|d| d.join("Thimsy Installer")),
+        "macos" => var("HOME").map(|h| {
+            h.join("Library")
+                .join("Application Support")
+                .join("Thimsy Installer")
+        }),
+        _ => var("XDG_STATE_HOME")
+            .filter(|d| d.is_absolute())
+            .map(|d| d.join("thimsy-installer"))
+            .or_else(|| {
+                var("HOME").map(|h| h.join(".local").join("state").join("thimsy-installer"))
+            }),
+    }
+}
+
+/// Where drive locks are kept: `locks` in this user's state folder (the
+/// temporary folder when there is none), so one user's lock file never
+/// stands in another user's way. Unit tests use a folder of their own
+/// process.
+fn lock_dir() -> PathBuf {
+    if cfg!(test) {
+        return std::env::temp_dir().join(format!("thimsy-test-locks-{}", std::process::id()));
+    }
+    state_dir(std::env::consts::OS, &|k| std::env::var_os(k))
+        .map(|d| d.join("locks"))
+        .unwrap_or_else(|| std::env::temp_dir().join("thimsy-installer-locks"))
+}
+
 pub(crate) fn lock_drive(path: &str) -> Result<DriveLock> {
-    let dir = std::env::temp_dir().join("thimsy-installer-locks");
+    let dir = lock_dir();
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     let name = format!("card-{}.lock", &util::sha256_hex(path.as_bytes())[..16]);
     let lock = dir.join(name);
@@ -1024,10 +1063,17 @@ pub fn write(
         (true, false) => "erased",
         (false, _) => "none",
     };
-    let (_workspace, _drive_lock) = match (&opts.keep_in, opts.dry_run) {
-        (_, true) => (None, None),
-        (Some(dir), false) => (Some(crate::job::lock_workspace(dir)?), None),
-        (None, false) => (None, Some(lock_drive(&opts.drive)?)),
+    // A dry run takes no lock. A real one locks the drive, and with a kept
+    // copy its workspace too.
+    let _locks = if opts.dry_run {
+        None
+    } else {
+        let workspace = opts
+            .keep_in
+            .as_deref()
+            .map(crate::job::lock_workspace)
+            .transpose()?;
+        Some((workspace, lock_drive(&opts.drive)?))
     };
     let dl = Downloads::new(opts.keep_in.as_deref())?;
     let p = prepare(cards, &opts.device, &opts.packs, true, &dl, rep)?;

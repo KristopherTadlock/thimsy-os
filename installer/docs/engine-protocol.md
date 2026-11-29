@@ -762,9 +762,13 @@ Streaming, logged. Stages, in order (titles translated):
   that error shows, the app keeps the user's pick when the listing has a
   drive with the same path, serial and size and exactly that fingerprint,
   and a retry passes it as `--fingerprint`.
-- Locks: with `--keep-in DIR` the workspace lock (`busy`); without it, a
-  lock named by the drive's path in the temporary folder, so two runs
-  can't write one card (`busy`).
+- Locks: a lock named by the drive's path, in `locks` in the user's state
+  folder (`%LOCALAPPDATA%\Thimsy Installer`, `~/Library/Application
+  Support/Thimsy Installer`, `$XDG_STATE_HOME/thimsy-installer` or
+  `~/.local/state/thimsy-installer`), so two runs can't write one card
+  (`busy`). With `--keep-in DIR` the workspace lock is held too. It is
+  named by the path and not the fingerprint, because the wipe changes the
+  fingerprint.
 - Failing or being stopped at any point before the last write leaves a card
   with no partition table: blank to every computer and handheld, never
   half-bootable. In keep mode the games drive is untouched.

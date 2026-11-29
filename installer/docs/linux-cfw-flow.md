@@ -494,9 +494,10 @@ line.
   else in the user's log folder (as `unlock`).
 - With `--keep-in DIR` it holds the workspace lock (`busy` otherwise); the
   cache is `DIR/cache/linux/` (parts and firmware by sha256).
-- Without it, an engine-wide lock on the drive (a lock file in the user's
-  state folder named by the fingerprint) stops two runs writing one card
-  (`busy`).
+- Always (with `--keep-in` too), an engine-wide lock on the drive (a lock
+  file in `locks` in the user's state folder, named by the drive's path,
+  not the fingerprint, which the wipe changes) stops two runs writing one
+  card (`busy`).
 
 `card-assemble --device ID --out FILE [--pinned-guids] [--no-firmware]
 [--cards FILE] --json` (streaming, logged): the same assembler into a regular

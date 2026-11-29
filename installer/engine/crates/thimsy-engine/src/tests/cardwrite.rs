@@ -419,6 +419,71 @@ fn two_runs_on_one_drive_are_busy() {
 }
 
 #[test]
+fn a_kept_copy_locks_the_drive_too() {
+    let b = build();
+    let card = blank_card(b.dir.path(), "card.img", CARD_BYTES);
+    let host = Host::new(vec![disk(&card, CARD_BYTES)]);
+    let drive = listed(&host, &host.disks[0], &b.cards);
+    let _held = cardwrite::lock_drive(&drive.path).unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let mut opts = write_opts(&drive, LibraryChoice::Unset);
+    opts.keep_in = Some(ws.path().to_path_buf());
+    let (rep, _) = reporter();
+    let err = cardwrite::write(&b.cards, &opts, &host, &rep).unwrap_err();
+    assert_eq!(code_of(&err).0, Code::Busy);
+    assert_eq!(*host.opened.borrow(), 0);
+}
+
+#[test]
+fn fake_drives_of_different_files_have_different_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let one = blank_card(dir.path(), "card.img", MIB);
+    let two = blank_card(other.path(), "card.img", MIB);
+    assert_ne!(disk(&one, MIB).path, disk(&two, MIB).path);
+    assert_eq!(disk(&one, MIB).path, disk(&one, MIB).path);
+}
+
+#[test]
+fn drive_locks_live_in_the_user_state_folder() {
+    use std::ffi::OsString;
+    use std::path::Path;
+    fn env<'a>(vars: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
+        move |k| {
+            vars.iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| OsString::from(v))
+        }
+    }
+    let dir = |os: &str, vars: &[(&str, &str)]| cardwrite::state_dir(os, &env(vars));
+    assert_eq!(
+        dir("windows", &[("LOCALAPPDATA", "/la"), ("HOME", "/h")]),
+        Some(Path::new("/la").join("Thimsy Installer"))
+    );
+    assert_eq!(
+        dir("macos", &[("HOME", "/h")]),
+        Some(
+            Path::new("/h")
+                .join("Library")
+                .join("Application Support")
+                .join("Thimsy Installer")
+        )
+    );
+    let state = std::env::temp_dir().join("state");
+    let state_s = state.to_str().unwrap();
+    assert_eq!(
+        dir("linux", &[("HOME", "/h"), ("XDG_STATE_HOME", state_s)]),
+        Some(state.join("thimsy-installer"))
+    );
+    // A relative XDG_STATE_HOME is ignored, as the spec says.
+    assert_eq!(
+        dir("linux", &[("HOME", "/h"), ("XDG_STATE_HOME", "rel")]),
+        Some(Path::new("/h").join(".local").join("state").join("thimsy-installer"))
+    );
+    assert_eq!(dir("linux", &[]), None);
+}
+
+#[test]
 fn assembled_image_is_the_same_bytes_every_time() {
     let b = build();
     let (rep, _) = reporter();

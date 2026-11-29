@@ -187,10 +187,16 @@ pub fn blank_card(dir: &Path, name: &str, bytes: u64) -> PathBuf {
     p
 }
 
-/// A card in an SD card reader, backed by `file`.
+/// A card in an SD card reader, backed by `file`. Its path is the same for
+/// one file and differs between files (every test has its own folder), so
+/// tests running at once never share a drive lock.
 pub fn disk(file: &Path, bytes: u64) -> RawDisk {
+    let id = &sha256_hex(file.to_string_lossy().as_bytes())[..12];
     RawDisk {
-        path: format!("/dev/fake-{}", file.file_name().unwrap().to_string_lossy()),
+        path: format!(
+            "/dev/fake-{id}-{}",
+            file.file_name().unwrap().to_string_lossy()
+        ),
         bus: Bus::Sd,
         vendor: "Generic".into(),
         model: "SD card".into(),
