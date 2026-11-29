@@ -1659,8 +1659,10 @@ void NanoMenu::esdeStoreWriteCustomSystems() {
     const std::string romDir = esdeRomDirectory();
     if (romDir.empty()) return;
     std::vector<std::pair<std::string, int>> want;   // folder, system
-    for (int s = 0; s < (int)mXmbSystems.size(); s++) {
-        if (mXmbSystems[s].deviceOnly) continue;   // this device's own: kept out of the card's lists (OA-56)
+    std::vector<bool> deviceOnly;
+    for (const auto& x : mXmbSystems) deviceOnly.push_back(x.deviceOnly);
+    for (size_t si : nanosys::cardSystems(deviceOnly)) {   // this device's own: kept out of the card's lists (OA-56)
+        const int s = (int)si;
         for (const auto& r : esdeSystemRoots(s)) {
             const size_t sl = r.find_last_of('/');
             if (sl == std::string::npos || !sameFile(esdeAppPath(r.substr(0, sl)), esdeAppPath(romDir))) continue;

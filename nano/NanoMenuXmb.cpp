@@ -1152,8 +1152,10 @@ std::string NanoMenu::esdeSystemsJson(const std::string& card) {
     njson::Value root = njson::Value::makeObject();
     root.set("version") = njson::Value::makeNumber(1);
     njson::Value systems = njson::Value::makeArray();
-    for (XmbSystem sys : mXmbSystems) {
-        if (sys.deviceOnly) continue;   // this device's own (OA-56)
+    std::vector<bool> deviceOnly;
+    for (const auto& s : mXmbSystems) deviceOnly.push_back(s.deviceOnly);
+    for (size_t i : nanosys::cardSystems(deviceOnly)) {   // this device's own are left out (OA-56)
+        XmbSystem sys = mXmbSystems[i];
         sys.scrapeUser.clear();
         sys.scrapePass.clear();
         sys.scrapeKey.clear();
@@ -1267,8 +1269,10 @@ bool NanoMenu::esdeStoreAdoptSystems() {
         const bool iconOk = (sys.iconRef.compare(0, 8, "builtin:") == 0 && sys.iconRef.size() > 8
                              && std::all_of(sys.iconRef.begin() + 8, sys.iconRef.end(), ::isdigit))
                             || (sys.iconRef.compare(0, 10, "retroarch:") == 0 && plainName(sys.iconRef.substr(10)));
+        // This device's own system with the card's id is not this one (OA-56): it is kept apart below,
+        // and lends this one none of its fields.
         const XmbSystem* cur = nullptr;
-        for (const auto& c : mXmbSystems) if (c.id == sys.id) cur = &c;
+        for (const auto& c : mXmbSystems) if (c.id == sys.id && !c.deviceOnly) cur = &c;
         if (cur) { sys.scrapeUser = cur->scrapeUser; sys.scrapePass = cur->scrapePass; sys.scrapeKey = cur->scrapeKey; }
         if (!iconOk) sys.iconRef = cur ? cur->iconRef : std::string();
         // How a system starts its games is this device's own (OA-46), never the card's: another device
@@ -1312,7 +1316,9 @@ bool NanoMenu::esdeStoreAdoptSystems() {
             }
     esdeKeptSystemsSave();
     if (safe.empty()) return false;
-    // OA-56: this device's own systems the card lacks stay in the view, after the card's.
+    // OA-56: this device's own systems stay in the view, after the card's. One whose id the card also
+    // has (a psx auto-added here from internal ROMs, then a card with its own psx) keeps its folders
+    // under a fresh id, so both show and nano_systems.json keeps it.
     std::vector<std::pair<std::string, bool>> local;
     std::vector<std::string> cardIds;
     for (const auto& c : mXmbSystems) local.emplace_back(c.id, c.deviceOnly);
@@ -1321,8 +1327,13 @@ bool NanoMenu::esdeStoreAdoptSystems() {
         cardIds.push_back(s.id);
         maxOrder = std::max(maxOrder, s.order);
     }
-    for (size_t i : nanosys::deviceOnlyKept(local, cardIds)) {
-        XmbSystem own = mXmbSystems[i];
+    for (const auto& k : nanosys::deviceOnlyKept(local, cardIds)) {
+        XmbSystem own = mXmbSystems[k.first];
+        if (own.id != k.second) {
+            ALOGI("esde: the card has a system %s too; this device's own is now %s", own.id.c_str(), k.second.c_str());
+            invalidateSystemScan(own);   // its ROM list is kept by id, and the card's system has that id now
+            own.id = k.second;
+        }
         own.order = ++maxOrder;
         safe.push_back(std::move(own));
     }

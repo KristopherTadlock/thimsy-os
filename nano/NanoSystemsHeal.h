@@ -166,13 +166,19 @@ void keepCardLaunchFields(njson::Value* mine, const njson::Value& card);
 
 // OA-56's one view of this device's systems and the card's. A system made while no card was in use is
 // this device's own (deviceOnly) and is never written into a card's systems list; the view shows it
-// beside the card's. When Nano takes the card's list (esdeStoreAdoptSystems), local is this device's
-// systems (id, deviceOnly) and cardIds the ids it takes from the card. A device-only system the card
-// lacks is kept, to be shown after the card's; one the card has is the card's (the card wins); any
-// other system the card lacks was the card's, and is left out as the card's list no longer has it.
-// The kept ones, as indexes into local, in order.
-std::vector<size_t> deviceOnlyKept(const std::vector<std::pair<std::string, bool>>& local,
-                                   const std::vector<std::string>& cardIds);
+// beside the card's. The systems that go into the card's lists (nano/systems.json and
+// custom_systems/es_systems.xml): all but this device's own, as indexes into deviceOnly (each
+// system's flag, in order), in order.
+std::vector<size_t> cardSystems(const std::vector<bool>& deviceOnly);
+
+// When Nano takes the card's list (esdeStoreAdoptSystems), local is this device's systems (id,
+// deviceOnly) and cardIds the ids it takes from the card. Every device-only system is kept, to be
+// shown after the card's, as (its index into local, the id it keeps). One whose id the card also has
+// gets a fresh id the way nano_makeUniqueSystem makes one (id_2, id_3, ...: the first that neither
+// the card nor this device has), so both show and neither takes the other's fields. Any other system
+// the card lacks was the card's, and is left out as the card's list no longer has it. In local's order.
+std::vector<std::pair<size_t, std::string>> deviceOnlyKept(const std::vector<std::pair<std::string, bool>>& local,
+                                                           const std::vector<std::string>& cardIds);
 
 // OA-55 Q5's one-time import of ES-DE's labels, made gamelist by gamelist so that one which cannot be
 // read does not keep it waiting for ever. The first pass reads every gamelist (retryOnly false); what

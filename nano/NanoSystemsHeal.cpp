@@ -432,12 +432,29 @@ void keepCardLaunchFields(njson::Value* mine, const njson::Value& card) {
     }
 }
 
-std::vector<size_t> deviceOnlyKept(const std::vector<std::pair<std::string, bool>>& local,
-                                   const std::vector<std::string>& cardIds) {
-    const std::set<std::string> onCard(cardIds.begin(), cardIds.end());
+std::vector<size_t> cardSystems(const std::vector<bool>& deviceOnly) {
     std::vector<size_t> out;
-    for (size_t i = 0; i < local.size(); i++)
-        if (local[i].second && !onCard.count(local[i].first)) out.push_back(i);
+    for (size_t i = 0; i < deviceOnly.size(); i++)
+        if (!deviceOnly[i]) out.push_back(i);
+    return out;
+}
+
+std::vector<std::pair<size_t, std::string>> deviceOnlyKept(const std::vector<std::pair<std::string, bool>>& local,
+                                                           const std::vector<std::string>& cardIds) {
+    const std::set<std::string> onCard(cardIds.begin(), cardIds.end());
+    std::set<std::string> taken = onCard;   // what a fresh id must not be: the card's ids and this device's
+    for (const auto& l : local) taken.insert(l.first);
+    std::vector<std::pair<size_t, std::string>> out;
+    for (size_t i = 0; i < local.size(); i++) {
+        if (!local[i].second) continue;
+        std::string id = local[i].first;
+        if (onCard.count(id)) {
+            const std::string base = id;
+            for (int k = 2; taken.count(id); k++) id = base + "_" + std::to_string(k);
+            taken.insert(id);
+        }
+        out.emplace_back(i, id);
+    }
     return out;
 }
 

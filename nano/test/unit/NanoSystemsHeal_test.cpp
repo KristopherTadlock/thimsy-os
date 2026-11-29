@@ -688,21 +688,38 @@ TEST(NanoSystemsCard, NothingWithoutObjects) {
     EXPECT_TRUE(list.isArray());
 }
 
-// ---- deviceOnlyKept: this device's own systems beside the card's (OA-56) ----
+// ---- cardSystems and deviceOnlyKept: this device's own systems beside the card's (OA-56) ----
+
+using Kept = std::vector<std::pair<size_t, std::string>>;
+
+TEST(NanoSystemsMergedView, OnlyTheCardsSystemsGoIntoItsLists) {
+    // esdeSystemsJson (nano/systems.json) and esdeStoreWriteCustomSystems (es_systems.xml) write these.
+    EXPECT_EQ(cardSystems({false, true, false, true}), (std::vector<size_t>{0, 2}));
+    EXPECT_TRUE(cardSystems({true, true}).empty());
+    EXPECT_TRUE(cardSystems({}).empty());
+}
 
 TEST(NanoSystemsMergedView, ThisDevicesOwnSystemsStayBesideTheCards) {
     // pico8 and the PSP were made here while no card was in use; gb is the card's; snes was the card's,
     // and the card's list no longer has it.
     const std::vector<std::pair<std::string, bool>> local = {
         {"gb", false}, {"pico8", true}, {"snes", false}, {"psp", true}};
-    EXPECT_EQ(deviceOnlyKept(local, {"gb", "nes"}), (std::vector<size_t>{1, 3}));
+    EXPECT_EQ(deviceOnlyKept(local, {"gb", "nes"}), (Kept{{1, "pico8"}, {3, "psp"}}));
+    EXPECT_TRUE(deviceOnlyKept({}, {"psp"}).empty());
 }
 
-TEST(NanoSystemsMergedView, TheCardsSystemWinsOverThisDevicesOwn) {
-    const std::vector<std::pair<std::string, bool>> local = {{"pico8", true}, {"psp", true}};
-    EXPECT_EQ(deviceOnlyKept(local, {"psp"}), (std::vector<size_t>{0}));   // the card has a psp
-    EXPECT_TRUE(deviceOnlyKept({}, {"psp"}).empty());
-    EXPECT_EQ(deviceOnlyKept(local, {}), (std::vector<size_t>{0, 1}));   // none of them on the card
+TEST(NanoSystemsMergedView, OneWhoseIdTheCardHasIsKeptUnderAFreshId) {
+    // psx was auto-added here from internal ROMs with no card in; then a card with its own psx.
+    const std::vector<std::pair<std::string, bool>> local = {{"pico8", true}, {"psx", true}};
+    EXPECT_EQ(deviceOnlyKept(local, {"psx"}), (Kept{{0, "pico8"}, {1, "psx_2"}}));
+    EXPECT_EQ(deviceOnlyKept(local, {}), (Kept{{0, "pico8"}, {1, "psx"}}));   // none of them on the card
+    // Two devices' "New System": the fresh id is one neither the card nor this device has.
+    const std::vector<std::pair<std::string, bool>> two = {{"new_system", true}, {"new_system_2", false}};
+    EXPECT_EQ(deviceOnlyKept(two, {"new_system", "new_system_3"}), (Kept{{0, "new_system_4"}}));
+    // Two of them clash: each gets its own.
+    const std::vector<std::pair<std::string, bool>> both = {{"psx", true}, {"psx_2", true}};
+    EXPECT_EQ(deviceOnlyKept(both, {"psx", "psx_2"}), (Kept{{0, "psx_3"}, {1, "psx_2_2"}}));
+    EXPECT_EQ(deviceOnlyKept(both, {"psx"}), (Kept{{0, "psx_3"}, {1, "psx_2"}}));
 }
 
 // ---- LabelImport: the one-time label import, gamelist by gamelist (OA-55 Q5) ----
