@@ -1,0 +1,141 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://thimsy.invalid/schema/cards.schema.json",
+  "title": "Thimsy Linux cards file (thimsy-linux-<release>-cards.json), format 1",
+  "description": "The one file the Thimsy installer reads to make a Linux card (docs/linux/DEVICE-CATALOG.md 4.5; installer docs/linux-cfw-flow.md 4). Written by tools/catalog.py export from linux/catalog/catalog.json and the release's lock. Every byte it names is pinned by sha256. Checked with the draft-07 subset devicejson.py implements; the installer's linuxcat.rs adds the cross-field checks.",
+  "type": "object",
+  "required": ["kind", "format", "release", "manifest_version", "min_installer", "rocknix", "fixes_tar",
+               "layouts", "parts", "questions", "devices"],
+  "additionalProperties": false,
+  "properties": {
+    "kind": {"const": "thimsy-linux-cards"},
+    "format": {"const": 1},
+    "release": {"type": "string", "pattern": "^[0-9A-Za-z][0-9A-Za-z.+-]*$"},
+    "manifest_version": {"type": "integer", "minimum": 1},
+    "min_installer": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+"},
+    "rocknix": {
+      "type": "object", "required": ["tag", "commit"], "additionalProperties": false,
+      "properties": {"tag": {"type": "string"}, "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"}}
+    },
+    "fixes_tar": {
+      "anyOf": [
+        {"type": "null"},
+        {"type": "object", "required": ["url", "bytes", "sha256"], "additionalProperties": false,
+         "properties": {"url": {"$ref": "#/definitions/url"}, "bytes": {"type": "integer", "minimum": 0},
+                        "sha256": {"$ref": "#/definitions/sha256"}}}
+      ]
+    },
+    "layouts": {"type": "object", "additionalProperties": {"$ref": "#/definitions/layout"}},
+    "parts": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/definitions/sha256"},
+      "additionalProperties": {"$ref": "#/definitions/part"}
+    },
+    "questions": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "object"}}},
+    "devices": {"type": "array", "items": {"$ref": "#/definitions/device"}}
+  },
+  "definitions": {
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "url": {"type": "string", "pattern": "^(https://|file://)\\S+$"},
+    "guid": {"type": "string", "pattern": "^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$"},
+    "part": {
+      "type": "object",
+      "required": ["name", "file", "url", "bytes", "sha256", "zst_bytes", "zst_sha256", "bmap", "bmap_url",
+                   "bmap_sha256"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "enum": ["idbloader", "uboot", "boot", "root", "data"]},
+        "file": {"type": "string", "pattern": "^[A-Za-z0-9._+-]+\\.zst$"},
+        "url": {"$ref": "#/definitions/url"},
+        "bytes": {"type": "integer", "minimum": 1},
+        "sha256": {"$ref": "#/definitions/sha256"},
+        "zst_bytes": {"type": "integer", "minimum": 1},
+        "zst_sha256": {"$ref": "#/definitions/sha256"},
+        "bmap": {"type": "string", "pattern": "^[A-Za-z0-9._+-]+\\.bmap$"},
+        "bmap_url": {"$ref": "#/definitions/url"},
+        "bmap_sha256": {"$ref": "#/definitions/sha256"}
+      }
+    },
+    "layout": {
+      "type": "object",
+      "required": ["image_bytes", "sector_bytes", "regions", "info", "games", "pinned_guids"],
+      "additionalProperties": false,
+      "properties": {
+        "image_bytes": {"type": "integer", "minimum": 1},
+        "sector_bytes": {"const": 512},
+        "regions": {"type": "array", "minItems": 1, "items": {
+          "type": "object", "required": ["name", "offset", "size", "index", "type", "part"],
+          "additionalProperties": false,
+          "properties": {
+            "name": {"type": "string"},
+            "offset": {"type": "integer", "minimum": 0},
+            "size": {"type": "integer", "minimum": 1},
+            "index": {"type": ["integer", "null"], "minimum": 1, "maximum": 128},
+            "type": {"anyOf": [{"type": "null"}, {"$ref": "#/definitions/guid"}]},
+            "part": {"anyOf": [{"type": "null"}, {"type": "string", "enum": ["idbloader", "uboot", "boot", "root", "data"]}]}
+          }}},
+        "info": {
+          "type": "object", "required": ["index", "offset", "size", "fat", "label"], "additionalProperties": false,
+          "properties": {"index": {"type": "integer", "minimum": 1}, "offset": {"type": "integer"},
+                         "size": {"type": "integer", "minimum": 1}, "fat": {"type": "string", "enum": ["fat12", "fat16"]},
+                         "label": {"const": "THIMSY-INFO"}}
+        },
+        "games": {
+          "type": "object", "required": ["index", "start", "label"], "additionalProperties": false,
+          "properties": {"index": {"type": "integer", "minimum": 1, "maximum": 7}, "start": {"type": "integer"},
+                         "label": {"const": "THIMSY"}}
+        },
+        "pinned_guids": {"type": "object", "additionalProperties": {
+          "type": "object", "additionalProperties": {"$ref": "#/definitions/guid"}}}
+      }
+    },
+    "firmware": {
+      "type": "object",
+      "required": ["path", "purpose", "bytes", "sha256", "urls", "source", "licence", "licence_files"],
+      "additionalProperties": false,
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "purpose": {"type": "string"},
+        "bytes": {"type": "integer", "minimum": 0},
+        "sha256": {"$ref": "#/definitions/sha256"},
+        "urls": {"type": "array", "items": {"$ref": "#/definitions/url"}},
+        "fixes_tar_member": {"type": "string"},
+        "source": {"type": "string"},
+        "licence": {"type": ["string", "null"]},
+        "licence_files": {"type": "array", "items": {"type": "string"}},
+        "link_to": {"type": "string"}
+      }
+    },
+    "device": {
+      "type": "object",
+      "required": ["id", "family", "image", "dtb", "name", "maker", "status", "reason", "level", "wave",
+                   "variant_of", "variant", "card", "boot", "installable", "blockers", "parts", "firmware", "packs"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+        "family": {"type": "string"},
+        "image": {"type": "string"},
+        "dtb": {"type": "string"},
+        "name": {"type": "string"},
+        "maker": {"type": "string"},
+        "status": {"type": "string", "enum": ["imported", "catalogued", "deferred"]},
+        "reason": {"type": ["string", "null"]},
+        "level": {"type": "string"},
+        "wave": {"type": "integer"},
+        "variant_of": {"type": ["string", "null"]},
+        "variant": {"type": "object", "additionalProperties": {"type": "string"}},
+        "card": {"type": "object"},
+        "boot": {"type": "object"},
+        "installable": {"type": "boolean"},
+        "blockers": {"type": "array", "items": {"type": "string"}},
+        "parts": {"anyOf": [{"type": "null"},
+                            {"type": "object", "additionalProperties": {"$ref": "#/definitions/sha256"}}]},
+        "firmware": {"anyOf": [{"type": "null"}, {"type": "array", "items": {"$ref": "#/definitions/firmware"}}]},
+        "packs": {"type": "array", "items": {
+          "type": "object", "required": ["id", "name", "default", "firmware"], "additionalProperties": false,
+          "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "default": {"type": "boolean"},
+                         "firmware": {"type": "array", "items": {"$ref": "#/definitions/firmware"}}}}}
+      }
+    }
+  }
+}

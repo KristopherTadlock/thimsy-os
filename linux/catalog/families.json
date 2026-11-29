@@ -1,0 +1,335 @@
+{
+  "format": 1,
+  "about": "Hand-written per-family facts for tools/catalog.py build (docs/linux/DEVICE-CATALOG.md 4.4). ROCKNIX facts were read on GitHub at tag 20261101 (cefc14339a4ae18c02bb69888f27835e50664b60) on 2026-11-29; the import of each family is the authority, and replaces 'firmware_reading' when generated/<family>/firmware.json exists.",
+  "makers": {
+    "anbernic": "Anbernic",
+    "ayaneo": "AYANEO",
+    "ayn": "AYN",
+    "batlexp": "Batlexp",
+    "gameconsole": "GameConsole",
+    "gameforce": "GameForce",
+    "gkd": "GKD",
+    "konkr": "Konkr",
+    "magicx": "MagicX",
+    "mangmi": "Mangmi",
+    "odroid": "Hardkernel",
+    "powkiddy": "Powkiddy",
+    "retro": "Retro Lite",
+    "retroid": "Retroid",
+    "retroidpocket": "Retroid",
+    "retroled": "RetroLED"
+  },
+  "names": {
+    "odroid-go2": "ODROID-GO Advance",
+    "odroid-go2-v11": "ODROID-GO Advance (rev 1.1)",
+    "odroid-go3": "ODROID-GO Super",
+    "odroid-go-ultra": "ODROID-GO Ultra",
+    "retro-lite-cm5": "Retro Lite CM5",
+    "powkiddy-rgb10max3": "Powkiddy RGB10 Max 3",
+    "powkiddy-rgb10-max-3-pro": "Powkiddy RGB10 Max 3 Pro",
+    "powkiddy-rgb20-pro": "Powkiddy RGB20 Pro",
+    "anbernic-rg-ds": "Anbernic RG DS",
+    "anbernic-rg-ds-plus": "Anbernic RG DS Plus",
+    "anbernic-rg-vita-pro": "Anbernic RG Vita Pro",
+    "anbernic-rg-sp": "Anbernic RG SP",
+    "anbernic-rgcubexx": "Anbernic RG CubeXX"
+  },
+  "questions": {
+    "ddr": {
+      "text": "Which memory does your device have?",
+      "answers": {
+        "ddr4": {"text": "DDR4", "how_to_tell": "Not known yet: to be written after testing. Thimsy cannot tell from outside the device.", "picture": null},
+        "ddr3": {"text": "DDR3", "how_to_tell": "Not known yet: to be written after testing. Thimsy cannot tell from outside the device.", "picture": null}
+      }
+    },
+    "panel": {
+      "text": "Which screen does your device have?",
+      "answers": {
+        "original": {"text": "The first screen", "how_to_tell": "Not known yet: to be written after testing.", "picture": null},
+        "rev6": {"text": "The revision 6 screen", "how_to_tell": "Not known yet: to be written after testing.", "picture": null},
+        "v2": {"text": "The second screen (v2)", "how_to_tell": "Not known yet: to be written after testing.", "picture": null}
+      }
+    }
+  },
+  "boot_default": {
+    "slots": null,
+    "slot": null,
+    "slot_label": null,
+    "internal": null,
+    "start": null,
+    "back_to_internal": null,
+    "first_boot_minutes": 3,
+    "board_id": null
+  },
+  "families": {
+    "H700": {
+      "soc": "Allwinner H700",
+      "target_arch": "aarch64",
+      "wave": 1,
+      "status": "catalogued",
+      "reason": "In ROCKNIX, not imported into Thimsy yet (wave 1).",
+      "layout": null,
+      "info_mib": null,
+      "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
+      "variants": {
+        "images": {"DDR4": {"ddr": "ddr4"}, "DDR3": {"ddr": "ddr3"}},
+        "suffixes": [
+          {"suffix": "-rev6-panel", "question": "panel", "answer": "rev6"},
+          {"suffix": "-v2-panel", "question": "panel", "answer": "v2"}
+        ],
+        "default_answers": {"panel": "original"}
+      },
+      "firmware_reading": {
+        "lists": ["projects/ROCKNIX/devices/H700/config/kernel-firmware.dat"],
+        "patterns": null,
+        "packages": [],
+        "note": "Its own kernel-firmware.dat replaces the package lists; that file was not read for this pass. The import lists the files."
+      }
+    },
+    "RK3326": {
+      "soc": "Rockchip RK3326",
+      "target_arch": "aarch64",
+      "wave": 2,
+      "status": "catalogued",
+      "reason": "In ROCKNIX, not imported into Thimsy yet (wave 2).",
+      "images": {
+        "a": {"wave": 4, "reason": "Image a needs Hardkernel's vendor U-Boot (wave 4)."}
+      },
+      "layout": null,
+      "info_mib": null,
+      "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
+      "firmware_reading": {
+        "lists": ["projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat"],
+        "patterns": "any.dat",
+        "packages": ["esp8089-firmware"],
+        "note": "No RK3326 kernel-firmware.dat at the tag, so ROCKNIX reads the package's any.dat."
+      }
+    },
+    "RK3399": {
+      "soc": "Rockchip RK3399",
+      "target_arch": "aarch64",
+      "wave": 2,
+      "status": "catalogued",
+      "reason": "In ROCKNIX, not imported into Thimsy yet (wave 2).",
+      "layout": null,
+      "info_mib": null,
+      "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
+      "firmware_reading": {
+        "lists": ["projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat"],
+        "patterns": "any.dat",
+        "packages": ["RTL8188FU-firmware"],
+        "note": "No RK3399 kernel-firmware.dat at the tag, so ROCKNIX reads the package's any.dat."
+      }
+    },
+    "RK3566": {
+      "soc": "Rockchip RK3566",
+      "target_arch": "aarch64",
+      "wave": 1,
+      "status": "catalogued",
+      "reason": "In ROCKNIX, not imported into Thimsy yet (wave 1).",
+      "layout": "board/rk3566/genimage.cfg",
+      "info_mib": 128,
+      "info_note": "The firmware pack needs the info FAT grown to 128 MiB (DEVICE-CATALOG.md 6.1); board/rk3566/genimage.cfg still has the 1 MiB FAT12, so no RK3566 device is installable until the layout moves.",
+      "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
+      "firmware_reading": {
+        "lists": ["projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat"],
+        "patterns": "any.dat",
+        "packages": ["extra-firmware"],
+        "extra_firmware": [{"path": "aw88166_acf.bin", "bytes": 144920}],
+        "measured": {"files": 284, "bytes": 43457739, "linux_firmware_tag": "20260309",
+                     "note": "any.dat expanded against linux-firmware 20260309 after the *-pcie.* removal (DEVICE-CATALOG.md 3); ROCKNIX's overlay and patch add about 0.3 MiB"},
+        "note": "No RK3566 kernel-firmware.dat, no aarch64.dat and no project or device lists at the tag: ROCKNIX reads the package's any.dat and nothing else. Its brcm/* and rt*/* lines carry the ARC-D's own Wi-Fi and Bluetooth firmware."
+      }
+    },
+    "RK3576": {
+      "soc": "Rockchip RK3576",
+      "target_arch": "aarch64",
+      "wave": 2,
+      "status": "catalogued",
+      "reason": "In ROCKNIX, not imported into Thimsy yet (wave 2).",
+      "layout": null,
+      "info_mib": null,
+      "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
+      "firmware_reading": {
+        "lists": ["projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat"],
+        "patterns": "any.dat",
+        "packages": [],
+        "note": "No RK3576 kernel-firmware.dat at the tag, so ROCKNIX reads the package's any.dat."
+      }
+    },
+    "RK3588": {
+      "soc": "Rockchip RK3588",
+      "target_arch": "aarch64",
+      "wave": 4,
+      "status": "catalogued",
+      "reason": "In ROCKNIX, not imported: needs a vendor U-Boot fork and a BSP kernel (wave 4).",
+      "layout": null,
+      "info_mib": null,
+      "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
+      "firmware_reading": {
+        "lists": ["projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat"],
+        "patterns": "any.dat",
+        "packages": ["ap6256-firmware", "ap6611s-firmware", "g610-mali-csffw", "iwlwifi-firmware", "ibt-firmware"],
+        "note": "No RK3588 kernel-firmware.dat at the tag, so ROCKNIX reads the package's any.dat; its install also links each rtl_bt/*.bin at the firmware root (a link_to fix)."
+      }
+    },
+    "S922X": {
+      "soc": "Amlogic S922X",
+      "target_arch": "aarch64",
+      "wave": 2,
+      "status": "catalogued",
+      "reason": "In ROCKNIX, not imported into Thimsy yet (wave 2).",
+      "layout": null,
+      "info_mib": null,
+      "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
+      "firmware_reading": {
+        "lists": ["projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat"],
+        "patterns": "any.dat",
+        "packages": [],
+        "note": "No S922X kernel-firmware.dat at the tag, so ROCKNIX reads the package's any.dat."
+      }
+    },
+    "SM4450": {
+      "soc": "Snapdragon G1 Gen 2",
+      "target_arch": "aarch64",
+      "wave": 3,
+      "status": "deferred",
+      "reason": "Needs OpenABL written to internal storage (wave 3, SD-only principle).",
+      "layout": null,
+      "info_mib": null,
+      "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
+      "firmware_reading": {
+        "lists": ["projects/ROCKNIX/devices/SM4450/config/kernel-firmware.dat"],
+        "patterns": null,
+        "packages": ["extra-firmware"],
+        "note": "Its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM4450 folder (14 files, 44,332,827 bytes at 925dfb5)."
+      }
+    },
+    "SM6115": {
+      "soc": "Snapdragon 662",
+      "target_arch": "aarch64",
+      "wave": 3,
+      "status": "deferred",
+      "reason": "Needs OpenABL written to internal storage (wave 3, SD-only principle).",
+      "layout": null,
+      "info_mib": null,
+      "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
+      "firmware_reading": {
+        "lists": ["projects/ROCKNIX/devices/SM6115/config/kernel-firmware.dat"],
+        "patterns": null,
+        "packages": ["extra-firmware"],
+        "note": "Its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM6115 folder (32 files, 35,606,073 bytes at 925dfb5, three of them links)."
+      }
+    },
+    "SM8250": {
+      "soc": "Snapdragon 865",
+      "target_arch": "aarch64",
+      "wave": 3,
+      "status": "deferred",
+      "reason": "Needs OpenABL written to internal storage (wave 3, SD-only principle).",
+      "layout": null,
+      "info_mib": null,
+      "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
+      "firmware_reading": {
+        "lists": ["projects/ROCKNIX/devices/SM8250/config/kernel-firmware.dat"],
+        "patterns": null,
+        "packages": ["extra-firmware"],
+        "note": "Its own kernel-firmware.dat (not read for this pass), extra-firmware's SM8250 folder (3 files, 15,619,224 bytes at 925dfb5) and the move of qcom/sm8250/Thundercomm/RB5/* (a move fix)."
+      }
+    },
+    "SM8550": {
+      "soc": "Snapdragon 8 Gen 2",
+      "target_arch": "aarch64",
+      "wave": 3,
+      "status": "deferred",
+      "reason": "Needs OpenABL written to internal storage (wave 3, SD-only principle).",
+      "layout": null,
+      "info_mib": null,
+      "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
+      "firmware_reading": {
+        "lists": ["projects/ROCKNIX/devices/SM8550/config/kernel-firmware.dat"],
+        "patterns": null,
+        "packages": ["extra-firmware"],
+        "note": "Its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): more than a 128 MiB info FAT holds, so this family needs a larger one or packs."
+      }
+    },
+    "SM8650": {
+      "soc": "Snapdragon 8 Gen 3",
+      "target_arch": "aarch64",
+      "wave": 3,
+      "status": "deferred",
+      "reason": "Needs OpenABL written to internal storage (wave 3, SD-only principle).",
+      "layout": null,
+      "info_mib": null,
+      "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
+      "firmware_reading": {
+        "lists": ["projects/ROCKNIX/devices/SM8650/config/kernel-firmware.dat"],
+        "patterns": null,
+        "packages": ["extra-firmware"],
+        "note": "Its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8650 folder (21 files, 40,260,395 bytes at 925dfb5)."
+      }
+    },
+    "SM8750": {
+      "soc": "Snapdragon 8 Elite",
+      "target_arch": "aarch64",
+      "wave": 3,
+      "status": "deferred",
+      "reason": "Needs OpenABL written to internal storage (wave 3, SD-only principle).",
+      "layout": null,
+      "info_mib": null,
+      "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
+      "firmware_reading": {
+        "lists": ["projects/ROCKNIX/devices/SM8750/config/kernel-firmware.dat"],
+        "patterns": null,
+        "packages": [],
+        "note": "Its own kernel-firmware.dat (not read for this pass). FIRMWARE is empty at the tag, so extra-firmware's SM8750 folder (35 files, 62,073,654 bytes) is not installed by that option; to check at import."
+      }
+    },
+    "SDM845": {
+      "soc": "Snapdragon 845",
+      "target_arch": "aarch64",
+      "wave": 3,
+      "status": "deferred",
+      "reason": "Needs OpenABL written to internal storage (wave 3, SD-only principle).",
+      "layout": null,
+      "info_mib": null,
+      "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
+      "firmware_reading": {
+        "lists": ["projects/ROCKNIX/devices/SDM845/config/kernel-firmware.dat"],
+        "patterns": null,
+        "packages": [],
+        "note": "Its own kernel-firmware.dat (not read for this pass) and the copy of ath10k/WCN3990/hw1.0/wlanmdsp.mbn to qcom/sdm845/ (a copy fix)."
+      }
+    }
+  },
+  "any_dat": {
+    "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat",
+    "read": "on GitHub at tag 20261101, 2026-11-29",
+    "lines": [
+      ["aarch64", "htc_7010.fw"],
+      ["aarch64", "htc_9271.fw"],
+      ["aarch64", "ath3k-1.fw"],
+      ["aarch64", "ar5523.bin"],
+      ["aarch64", "carl9170-1.fw"],
+      ["aarch64", "rt2870.bin"],
+      ["aarch64", "rt73.bin"],
+      ["aarch64", "vntwusb.fw"],
+      ["mediatek", "mt7601u.bin"],
+      ["mediatek", "mt7662*.bin"],
+      ["mediatek", "mediatek/mt7662u*.bin"],
+      ["mediatek", "mediatek/mt7610u.bin"],
+      ["mediatek", "ath6k/AR6004/hw1.?/bdata.bin"],
+      ["mediatek", "ath9k_htc/*"],
+      ["mediatek", "brcm/*"],
+      ["mediatek", "rt*/*"],
+      ["Panthor GPU firmware", "arm/mali*"],
+      ["Amlogic hwdec firmware", "meson/vdec/g12a*.bin"]
+    ]
+  },
+  "rocknix_fixes": [
+    {"kind": "remove", "pattern": "brcm/*-pcie.*", "when": [{"target_arch": "x86_64", "not": true}]},
+    {"kind": "link_to", "glob": "rtl_bt/*.bin", "dir": "rtl_bt", "link": "{stem}", "when": [{"family": "RK3588"}]},
+    {"kind": "move", "from": "qcom/sm8250/Thundercomm/RB5", "to": "qcom/sm8250", "when": [{"family": "SM8250"}]},
+    {"kind": "copy", "from": "ath10k/WCN3990/hw1.0/wlanmdsp.mbn", "to": "qcom/sdm845", "when": [{"family": "SDM845"}]}
+  ]
+}
