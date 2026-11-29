@@ -443,6 +443,74 @@ class NativeSettingsParser(unittest.TestCase):
             self.assertEqual(linux_string_table(path, "ReadOnly"), [])
 
 
+# --- No ES-DE emulator label is written (OA-55 Q5) --------------------------------------------------
+# ES-DE's emulator labels, a game's <altemulator> and a gamelist's <alternativeEmulator><label>, are
+# the ES-DE app's own picks: Nano imports them once (gameEmusImportLabels) and never writes them. No
+# Nano C or C++ file may make such an element (tinyxml2's NewElement with that name, or a <label>
+# anywhere) or queue one as a gamelist field (esdeGamelistSet). Copying a gamelist's elements as they
+# are (the microSD move's merge, DeepClone) writes no label of Nano's and is not counted.
+ESDE_LABEL_ELEMENTS = ("altemulator", "alternativeEmulator", "label")
+ESDE_LABEL_FIELDS = ("altemulator", "alternativeEmulator")
+_NEW_ELEMENT_BEFORE = re.compile(r"\bNewElement\s*\(\s*$")
+_GAMELIST_FIELD_BEFORE = re.compile(r"\besdeGamelistSet\s*\([^;(){}]*,\s*$")
+
+
+def esdelabel_writers(nano_dir, files):
+    """[(file, line, what)] for each place in FILES that makes an ES-DE emulator label element or
+    queues one as a gamelist field. Comments are skipped (nanotree.ratchets.lex)."""
+    from nanotree.ratchets import lex
+    hits = []
+    for rel in files:
+        path = os.path.join(nano_dir, *rel.split("/"))
+        if not os.path.isfile(path):
+            continue
+        with open(path, "rb") as fh:
+            code, strings = lex(fh.read().decode("utf-8", "replace"))
+        # lex leaves each string literal as "" in the code, in order: the k-th is strings[k].
+        for m, (line, text) in zip(re.finditer(r'""', code), strings):
+            before = code[max(0, m.start() - 200):m.start()]
+            if text in ESDE_LABEL_ELEMENTS and _NEW_ELEMENT_BEFORE.search(before):
+                hits.append((rel, line, "NewElement(\"%s\")" % text))
+            elif text in ESDE_LABEL_FIELDS and _GAMELIST_FIELD_BEFORE.search(before):
+                hits.append((rel, line, "esdeGamelistSet(..., \"%s\")" % text))
+    return hits
+
+
+def _c_sources(nano_dir):
+    from nanotree.ratchets import SOURCE_EXT
+    return [f for f in _nano_files(nano_dir) if f.endswith(SOURCE_EXT)]
+
+
+@unittest.skipUnless(os.path.isdir(NANO), "no nano/ in this checkout")
+class NoEsdeLabelWrites(unittest.TestCase):
+    def test_no_code_writes_an_esde_label(self):
+        hits = esdelabel_writers(NANO, _c_sources(NANO))
+        self.assertEqual(hits, [], "OA-55 Q5: Nano never writes ES-DE's emulator labels; they are the ES-DE "
+                         "app's own picks, imported once:\n  " + "\n  ".join("%s:%d %s" % h for h in hits))
+
+    def test_the_gamelist_writer_has_no_label_branch(self):
+        with open(os.path.join(NANO, "NanoEsdeStore.cpp"), "rb") as fh:
+            text = fh.read().decode("utf-8", "replace")
+        self.assertNotIn("kGamelistSystem", text, "esdeGamelistFlush wrote <alternativeEmulator><label> for it")
+
+    def test_checker(self):
+        import shutil
+        import tempfile
+        tmp = tempfile.mkdtemp(prefix="nano-esdelabel-")
+        self.addCleanup(shutil.rmtree, tmp)
+        with open(os.path.join(tmp, "A.cpp"), "w", encoding="utf-8", newline="\n") as f:
+            f.write('// doc.NewElement("altemulator") in a comment is fine\n'
+                    'void a() { auto* e = doc.NewElement("alternativeEmulator");\n'
+                    '  auto* l = doc.NewElement( "label" ); auto* g = doc.NewElement("game");\n'
+                    '  esdeGamelistSet(rom, "altemulator", v); esdeGamelistSet(rom, "name", v);\n'
+                    '  const tinyxml2::XMLElement* ee = g->FirstChildElement("altemulator"); }\n')
+        self.assertEqual(esdelabel_writers(tmp, ["A.cpp", "Missing.cpp"]), [
+            ("A.cpp", 2, 'NewElement("alternativeEmulator")'),
+            ("A.cpp", 3, 'NewElement("label")'),
+            ("A.cpp", 4, 'esdeGamelistSet(..., "altemulator")'),
+        ])
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--update-props"]:
         sys.exit(update_props())

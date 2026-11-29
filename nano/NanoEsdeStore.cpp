@@ -64,7 +64,6 @@ static const char* const kGamelistInc = "\x01+1";   // esdeGamelistSet: add one 
 static const char kGamelistIfEmpty = '\x02';         // esdeGamelistSet: a value set only where there is none
 static const char kGamelistIfLater = '\x03';         // esdeGamelistSet: a time set only over an earlier one
 static const char* const kGamelistRemove = "\x01remove";   // esdeGamelistSet field: the whole entry goes
-static const char* const kGamelistSystem = "\x01system";   // mEsdeGlPending game: the gamelist's own fields
 
 static void esdeMkdirs(const std::string& dir) {
     for (size_t i = 1; i <= dir.size(); i++)
@@ -398,24 +397,9 @@ bool NanoMenu::esdeGamelistFlush() {
             while (p.compare(0, 2, "./") == 0) p.erase(0, 2);
             if (!p.empty()) games.emplace(esdeLower(p), g);
         }
+        // Games only: Nano writes no emulator label, the game's <altemulator> or the gamelist's
+        // <alternativeEmulator> (OA-55 Q5); those are the ES-DE app's own.
         for (auto& edit : file.second) {
-            if (edit.first == kGamelistSystem) {   // <alternativeEmulator><label>: ES-DE writes it before <gameList>
-                for (const auto& kv : edit.second) {
-                    tinyxml2::XMLElement* c = doc.FirstChildElement(kv.first.c_str());
-                    if (!c) c = root->FirstChildElement(kv.first.c_str());
-                    if (kv.second.empty()) { if (c) c->Parent()->DeleteChild(c); continue; }
-                    if (!c) {
-                        c = doc.NewElement(kv.first.c_str());
-                        tinyxml2::XMLNode* decl = doc.FirstChild() && doc.FirstChild()->ToDeclaration() ? doc.FirstChild() : nullptr;
-                        if (decl) doc.InsertAfterChild(decl, c);
-                        else doc.InsertFirstChild(c);
-                    }
-                    tinyxml2::XMLElement* l = c->FirstChildElement("label");
-                    if (!l) { l = doc.NewElement("label"); c->InsertEndChild(l); }
-                    l->SetText(kv.second.c_str());
-                }
-                continue;
-            }
             tinyxml2::XMLElement* g = nullptr;
             auto gi = games.find(esdeLower(edit.first));
             if (edit.second.count(kGamelistRemove)) {

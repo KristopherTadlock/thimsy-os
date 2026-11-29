@@ -19122,10 +19122,10 @@ index 00000000000..1039fcc3b63
 +    "%EMULATOR_RETROARCH% %EXTRA_CONFIGFILE%=%EXTERNALDATA%/Android/data/%ANDROIDPACKAGE%/files/retroarch.cfg %EXTRA_LIBRETRO%=%INTERNALDATA%/%ANDROIDPACKAGE%/cores/{core}_libretro_android.so %EXTRA_ROM%=%ROM%";
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEsdeStore.cpp b/frameworks/base/cmds/gammaos-nano/NanoEsdeStore.cpp
 new file mode 100644
-index 00000000000..0332b8d64ac
+index 00000000000..f16f8af3ac8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEsdeStore.cpp
-@@ -0,0 +1,1804 @@
+@@ -0,0 +1,1788 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -19192,7 +19192,6 @@ index 00000000000..0332b8d64ac
 +static const char kGamelistIfEmpty = '\x02';         // esdeGamelistSet: a value set only where there is none
 +static const char kGamelistIfLater = '\x03';         // esdeGamelistSet: a time set only over an earlier one
 +static const char* const kGamelistRemove = "\x01remove";   // esdeGamelistSet field: the whole entry goes
-+static const char* const kGamelistSystem = "\x01system";   // mEsdeGlPending game: the gamelist's own fields
 +
 +static void esdeMkdirs(const std::string& dir) {
 +    for (size_t i = 1; i <= dir.size(); i++)
@@ -19526,24 +19525,9 @@ index 00000000000..0332b8d64ac
 +            while (p.compare(0, 2, "./") == 0) p.erase(0, 2);
 +            if (!p.empty()) games.emplace(esdeLower(p), g);
 +        }
++        // Games only: Nano writes no emulator label, the game's <altemulator> or the gamelist's
++        // <alternativeEmulator> (OA-55 Q5); those are the ES-DE app's own.
 +        for (auto& edit : file.second) {
-+            if (edit.first == kGamelistSystem) {   // <alternativeEmulator><label>: ES-DE writes it before <gameList>
-+                for (const auto& kv : edit.second) {
-+                    tinyxml2::XMLElement* c = doc.FirstChildElement(kv.first.c_str());
-+                    if (!c) c = root->FirstChildElement(kv.first.c_str());
-+                    if (kv.second.empty()) { if (c) c->Parent()->DeleteChild(c); continue; }
-+                    if (!c) {
-+                        c = doc.NewElement(kv.first.c_str());
-+                        tinyxml2::XMLNode* decl = doc.FirstChild() && doc.FirstChild()->ToDeclaration() ? doc.FirstChild() : nullptr;
-+                        if (decl) doc.InsertAfterChild(decl, c);
-+                        else doc.InsertFirstChild(c);
-+                    }
-+                    tinyxml2::XMLElement* l = c->FirstChildElement("label");
-+                    if (!l) { l = doc.NewElement("label"); c->InsertEndChild(l); }
-+                    l->SetText(kv.second.c_str());
-+                }
-+                continue;
-+            }
 +            tinyxml2::XMLElement* g = nullptr;
 +            auto gi = games.find(esdeLower(edit.first));
 +            if (edit.second.count(kGamelistRemove)) {
