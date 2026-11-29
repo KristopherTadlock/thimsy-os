@@ -447,12 +447,23 @@ class NativeSettingsParser(unittest.TestCase):
 # ES-DE's emulator labels, a game's <altemulator> and a gamelist's <alternativeEmulator><label>, are
 # the ES-DE app's own picks: Nano imports them once (gameEmusImportLabels) and never writes them. No
 # Nano C or C++ file may make such an element (tinyxml2's NewElement with that name, or a <label>
-# anywhere) or queue one as a gamelist field (esdeGamelistSet). Copying a gamelist's elements as they
-# are (the microSD move's merge, DeepClone) writes no label of Nano's and is not counted.
+# anywhere), write into one it found (FirstChildElement with that name, then SetText, SetValue or an
+# Insert call on the result: chained, or on the variable it was put in, within the next 800
+# characters), or queue one as a gamelist field: esdeGamelistSet's field, esdeStoreSaveFlag's field
+# (which it passes on to esdeGamelistSet), or the field of a plain set( call, the form of
+# esdeGamelistPushScrape's local lambda. Reading one (esdeStoreReadGameEmus) and copying a gamelist's
+# elements as they are (the microSD move's merge, DeepClone) write no label of Nano's and are not
+# counted. Not covered: a field name passed through a constant or a variable, and an element pointer
+# written to after it leaves the function that found it (sdGamelistAltEmu's result is only cloned).
 ESDE_LABEL_ELEMENTS = ("altemulator", "alternativeEmulator", "label")
 ESDE_LABEL_FIELDS = ("altemulator", "alternativeEmulator")
 _NEW_ELEMENT_BEFORE = re.compile(r"\bNewElement\s*\(\s*$")
 _GAMELIST_FIELD_BEFORE = re.compile(r"\besdeGamelistSet\s*\([^;(){}]*,\s*$")
+_SAVE_FLAG_BEFORE = re.compile(r"\besdeStoreSaveFlag\s*\(\s*$")
+_PLAIN_SET_BEFORE = re.compile(r"(?<![\w.>:])set\s*\(\s*$")
+_FIND_ELEMENT_BEFORE = re.compile(r"(?:\b(\w+)\s*=\s*)?[\w.>\-]*\bFirstChildElement\s*\(\s*$")
+_ELEMENT_WRITES = r"(?:SetText|SetValue|InsertEndChild|InsertFirstChild|InsertAfterChild|InsertNewChildElement)"
+_CHAINED_WRITE_AFTER = re.compile(r"\s*\)\s*->\s*" + _ELEMENT_WRITES + r"\s*\(")
 
 
 def esdelabel_writers(nano_dir, files):
@@ -471,8 +482,18 @@ def esdelabel_writers(nano_dir, files):
             before = code[max(0, m.start() - 200):m.start()]
             if text in ESDE_LABEL_ELEMENTS and _NEW_ELEMENT_BEFORE.search(before):
                 hits.append((rel, line, "NewElement(\"%s\")" % text))
+            elif text in ESDE_LABEL_ELEMENTS and _FIND_ELEMENT_BEFORE.search(before):
+                after = code[m.end():m.end() + 800]
+                var = _FIND_ELEMENT_BEFORE.search(before).group(1)
+                if _CHAINED_WRITE_AFTER.match(after) or (
+                        var and re.search(r"\b%s\s*->\s*%s\s*\(" % (re.escape(var), _ELEMENT_WRITES), after)):
+                    hits.append((rel, line, "FirstChildElement(\"%s\") written" % text))
             elif text in ESDE_LABEL_FIELDS and _GAMELIST_FIELD_BEFORE.search(before):
                 hits.append((rel, line, "esdeGamelistSet(..., \"%s\")" % text))
+            elif text in ESDE_LABEL_FIELDS and _SAVE_FLAG_BEFORE.search(before):
+                hits.append((rel, line, "esdeStoreSaveFlag(\"%s\", ...)" % text))
+            elif text in ESDE_LABEL_FIELDS and _PLAIN_SET_BEFORE.search(before):
+                hits.append((rel, line, "set(\"%s\", ...)" % text))
     return hits
 
 
@@ -503,11 +524,22 @@ class NoEsdeLabelWrites(unittest.TestCase):
                     'void a() { auto* e = doc.NewElement("alternativeEmulator");\n'
                     '  auto* l = doc.NewElement( "label" ); auto* g = doc.NewElement("game");\n'
                     '  esdeGamelistSet(rom, "altemulator", v); esdeGamelistSet(rom, "name", v);\n'
-                    '  const tinyxml2::XMLElement* ee = g->FirstChildElement("altemulator"); }\n')
+                    '  const tinyxml2::XMLElement* ee = g->FirstChildElement("altemulator"); }\n'
+                    'void b() { esdeStoreSaveFlag("altemulator", now, was); esdeStoreSaveFlag("favorite", now, was);\n'
+                    '  set("alternativeEmulator", e.emu); set("name", e.title); o.set("altemulator") = v;\n'
+                    '  g->FirstChildElement("altemulator")->SetText("x");\n'
+                    '  tinyxml2::XMLElement* ae = doc.FirstChildElement("alternativeEmulator");\n'
+                    '  if (ae) ae->InsertEndChild(doc.NewElement("x"));\n'
+                    '  for (XMLElement* l = node->FirstChildElement("label"); l; l = l->NextSiblingElement("label")) {}\n'
+                    '  if (XMLElement* e = doc.FirstChildElement("alternativeEmulator")) return e; }\n')
         self.assertEqual(esdelabel_writers(tmp, ["A.cpp", "Missing.cpp"]), [
             ("A.cpp", 2, 'NewElement("alternativeEmulator")'),
             ("A.cpp", 3, 'NewElement("label")'),
             ("A.cpp", 4, 'esdeGamelistSet(..., "altemulator")'),
+            ("A.cpp", 6, 'esdeStoreSaveFlag("altemulator", ...)'),
+            ("A.cpp", 7, 'set("alternativeEmulator", ...)'),
+            ("A.cpp", 8, 'FirstChildElement("altemulator") written'),
+            ("A.cpp", 9, 'FirstChildElement("alternativeEmulator") written'),
         ])
 
 
