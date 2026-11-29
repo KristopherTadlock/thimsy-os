@@ -400,5 +400,216 @@
         "type": "String"
       }
     }
-  }
+  },
+  "targetAndroid": "Android firmware",
+  "targetLinux": "Linux on a microSD card",
+  "stepCard": "microSD card",
+  "stepContents": "Downloads",
+  "stepWrite": "Write",
+  "linuxListError": "The Linux device list could not be loaded",
+  "linuxShowAll": "Also show devices that aren't ready yet",
+  "linuxNoneTitle": "No device can get Thimsy Linux yet",
+  "linuxUntested": "Untested",
+  "linuxNotOffered": "Not offered yet",
+  "variantAnswerAll": "Answer every question to continue.",
+  "untestedTitle": "This device hasn't been tested with Thimsy Linux yet",
+  "untestedBody": "The card may not start, or parts may not work. Nothing on the device itself is changed.",
+  "continueButton": "Continue",
+  "cardTitle": "Choose the microSD card",
+  "cardSubtitle": "Put the card in this computer's card reader or a USB reader.",
+  "cardNone": "No card found yet",
+  "driveKindCard": "SD card",
+  "driveKindUsbFlash": "USB flash drive",
+  "driveKindUsbDisk": "USB disk",
+  "driveKindOther": "Other drive",
+  "driveLabels": "Names: {labels}",
+  "@driveLabels": {
+    "placeholders": {
+      "labels": {
+        "type": "String"
+      }
+    }
+  },
+  "driveMounted": "Shows up as {mounts}",
+  "@driveMounted": {
+    "placeholders": {
+      "mounts": {
+        "type": "String"
+      }
+    }
+  },
+  "driveReadOnly": "Write-protected: slide the card's lock switch up",
+  "driveTooSmall": "Too small: needs {size}",
+  "@driveTooSmall": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "driveTyped": "You'll type its size to confirm",
+  "driveChanged": "The card was removed or changed. Choose it again.",
+  "driveHasLibrary": "Has a Thimsy games drive",
+  "drivesShowAll": "Show other external drives",
+  "drivesShowAllHelp": "Your computer's own disks are never listed.",
+  "drivesStopped": "Stopped looking for cards.",
+  "@drivesStopped": {
+    "description": "Card step: the drive watch (drives --watch) ended by itself; a Try again button follows."
+  },
+  "contentsTitle": "What will be downloaded",
+  "contentsRelease": "Thimsy Linux {release} for the {device}",
+  "@contentsRelease": {
+    "placeholders": {
+      "release": {
+        "type": "String"
+      },
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "contentsParts": "Card parts: {names}",
+  "@contentsParts": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "contentsFirmware": "Device firmware from {sources}",
+  "@contentsFirmware": {
+    "placeholders": {
+      "sources": {
+        "type": "String"
+      }
+    }
+  },
+  "contentsFiles": "Files and licences ({count})",
+  "@contentsFiles": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "contentsTotal": "Total: {size}, written straight to the card.",
+  "@contentsTotal": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "contentsTotalKeep": "Total: {size}, saved on this computer, then written to the card.",
+  "@contentsTotalKeep": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "contentsCardSize": "The card needs at least {min}. {recommended} or more leaves room for games.",
+  "@contentsCardSize": {
+    "placeholders": {
+      "min": {
+        "type": "String"
+      },
+      "recommended": {
+        "type": "String"
+      }
+    }
+  },
+  "contentsError": "The download list could not be loaded",
+  "packsTitle": "Extras",
+  "keepCopy": "Keep a copy on this computer",
+  "keepCopyHelp": "Saves the downloads in the workspace folder first. Another card is then written without downloading again.",
+  "rowCard": "Card",
+  "rowDownloads": "Downloads",
+  "eraseCard": "Everything on this card is erased.",
+  "libraryFound": "This card has a Thimsy games drive ({size}, {label}).",
+  "@libraryFound": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      },
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "keepLibrary": "Keep the games drive. Only the Thimsy system is replaced.",
+  "eraseLibrary": "Erase everything, the games too.",
+  "deviceUntouched": "Your {device} is not changed: Android and its internal storage stay as they are.",
+  "@deviceUntouched": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "verifyCard": "Check the card after writing",
+  "cardDryRunHelp": "Checks everything and shows the plan. Nothing is written to the card.",
+  "writeButton": "Write the card",
+  "confirmWriteTitle": "Erase this card and write Thimsy Linux?",
+  "confirmWriteKeepTitle": "Write Thimsy Linux to this card?",
+  "confirmWriteBody": "Everything on {drive} is erased.",
+  "@confirmWriteBody": {
+    "placeholders": {
+      "drive": {
+        "type": "String"
+      }
+    }
+  },
+  "confirmWriteKeepBody": "The games drive on {drive} is kept. Everything else on the card is replaced.",
+  "@confirmWriteKeepBody": {
+    "placeholders": {
+      "drive": {
+        "type": "String"
+      }
+    }
+  },
+  "typeSizeToConfirm": "To confirm, type the card's size in GB: {size}",
+  "@typeSizeToConfirm": {
+    "description": "{size} is a whole number of GB the user types, e.g. 1000.",
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "writeTitle": "Writing the card",
+  "writeKeepCard": "Don't remove the card.",
+  "cardProgress": "{done} of {total}",
+  "@cardProgress": {
+    "description": "Bytes written of the part, e.g. '412 MB of 580 MB'.",
+    "placeholders": {
+      "done": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "stopWriteTitle": "Stop writing?",
+  "stopWriteBody": "The card will be left empty, and you can write it again.",
+  "stopWriteKeepBody": "The card won't start, but its games drive is kept. You can write it again.",
+  "keepWriting": "Keep writing",
+  "chooseCardAgain": "Choose the card again",
+  "chooseAnotherCard": "Choose another card",
+  "cardWritten": "The card is written",
+  "cardDryRunDone": "Dry run finished: nothing was written",
+  "errTitleDriveChanged": "The card was removed or changed",
+  "errTitleDriveProtected": "The card is write-protected",
+  "errTitleDriveTooSmall": "This card is too small",
+  "errTitleDriveBusy": "Another program is using the card",
+  "errTitleDriveFakeCapacity": "This card is smaller than it says",
+  "errTitleElevationDeclined": "Thimsy Installer needs your permission to write the card",
+  "errTitleWriteFailed": "The card couldn't be written",
+  "errTitleVerifyFailed": "The card doesn't read back what was written",
+  "cardReadyTitle": "Your card is ready",
+  "notEjected": "Thimsy Installer couldn't eject the card. The card is complete.",
+  "notEjectedBody": "Eject it in your computer's file manager, then take it out.",
+  "writeAnother": "Write another card",
+  "cardNotes": "Good to know"
 }
