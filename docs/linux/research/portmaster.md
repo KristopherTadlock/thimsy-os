@@ -2,7 +2,9 @@
 
 OA-22 replaces Android's "Android Games" system with PortMaster on Linux. This note covers how PortMaster installs and runs ports, what Thimsy Base has to provide for it, and a staged plan. It is research only. Nothing was built, run or downloaded, and no code was changed.
 
-**Updated 2026-11-27** for two owner decisions in `docs/linux/DECISIONS.md`: OA-50 (PortMaster, its runtimes, the ports, their saves and their launch scripts are installed on the system card's ext4 data partition, `/storage`, never on the game library) and OA-45 (a `uinput` group used only for ports). Sections 1, 3.2, 3.4, 3.6, 4, 5, 7, 8 and 9 follow them; section 5 replaces the earlier "card" layout.
+**Updated 2026-11-27** for two owner decisions in `docs/linux/DECISIONS.md`: OA-50 (PortMaster on the system card's ext4 data partition, `/storage`) and OA-45 (a `uinput` group used only for ports).
+
+**Updated 2026-11-28** for OA-55 Q22, which replaces OA-50: PortMaster is on the card with the ROMs, portable between Linux devices, in an ext4 image file, `Thimsy/PortMaster.img`, that thimsy-session loop-mounts at `/storage/ports`. The paths ports and Nano use (sections 3 and 4) do not change; only where `/storage/ports` really is does. Sections 1, 3.2, 3.6, 4, 5, 7, 8 and 9 follow it; section 5 replaces the OA-50 layout.
 
 Every claim about PortMaster, ROCKNIX or ES-DE cites a source from the list at the end ([S1] and so on). The sources were read on 2026-11-26 from `main` (PortMaster) and `next` (ROCKNIX). Anything without a source is marked *(guess)* or is a Thimsy proposal. Facts about Thimsy come from this repository, with the file named.
 
@@ -15,14 +17,14 @@ Every claim about PortMaster, ROCKNIX or ES-DE cites a source from the list at t
   - a ports folder at `/$directory/ports/`;
   - bash, Python 3 with SDL2, root (or a sudo stand-in) for `mount` of squashfs runtimes and for `/dev/uinput`, and a gamelist hook for the frontend.
 - **What blocks Thimsy today.** Five gaps:
-  - Space: the system card's data partition, where OA-50 puts PortMaster, is 256 MiB (`linux/board/rk3566/genimage.cfg`, entry 4), too small for most runtimes (section 5). The earlier blocker, game drives mounted `noexec` with no symlinks on exFAT, no longer applies: `/storage` is ext4 and not `noexec` (`linux/board/common/rootfs-overlay/etc/thimsy/init.conf`).
+  - Space: OA-50 put PortMaster on the system card's 256 MiB data partition (`linux/board/rk3566/genimage.cfg`, entry 4), too small for most runtimes. OA-55 Q22 moves it to the card, in an ext4 image file on the ROMs' partition (section 5), so its space is the card's, and ports inside the image keep their symlinks and exec bits although the partition is exFAT and mounted `noexec`.
   - The image has no bash and no Python (`linux/configs/fragments/`).
   - Nano and games will run as `nano` with `NO_NEW_PRIVS`, and `/dev/uinput` stays root-only (OA-27, OA-28, `nonroot_nano_plan.md` 4.2). Ports, though, call `$ESUDO mount` [S10] and gptokeyb needs uinput [S5]. OA-45 settles uinput (section 3.4).
   - The ARC-D's panel is portrait, 480x640, rotated 90 degrees (`linux/board/rk3566/devices/anbernic-rg-arc-d.json`), and Thimsy has no compositor.
   - Nothing in Nano knows a Linux `ports` system yet.
-- **Recommended shape.** Proposals, except where OA-45 and OA-50 decided (section 9):
-  - PortMaster, its runtimes, the ports with their saves, and the launch scripts live on the system card's ext4 data partition, in `/storage/ports/`, never on the game library (OA-50). The read-only root has `/roms/ports` as a link to it.
-  - Nano lists the launch scripts there as a local `ports` system. Nothing goes in the library's `ROMs/ports/`.
+- **Recommended shape.** Proposals, except where OA-45 and OA-55 decided (section 9):
+  - PortMaster, its runtimes, the ports with their saves, the launch scripts and the ports' game list live in `Thimsy/PortMaster.img` on the partition that holds the ROMs, loop-mounted at `/storage/ports/` (OA-55 Q22). The read-only root has `/roms/ports` as a link to it.
+  - Nano lists the launch scripts there as its `ports` system. Nothing goes in the library's `ROMs/ports/`.
   - Ports get `/dev/uinput` through a `uinput` group that thimsy-session adds only when it starts a port (OA-45).
   - A small root broker in thimsy-session stands in for `$ESUDO`. It only mounts squashfs runtimes.
   - `CFW_NAME=Thimsy` comes from `/etc/os-release`.
@@ -157,14 +159,14 @@ None of this may enter `kernel-critical.conf` or a fragment until the owner agre
 
 | Path | Holds | Where it really is |
 |---|---|---|
-| `/storage/ports/` | `PortMaster/` (tools, `libs/` runtimes), the port folders with their saves (`conf/`), and the launch scripts `*.sh` | the system card's ext4 data partition (OA-50), mounted `noatime,nosuid,nodev` with exec allowed (`etc/thimsy/init.conf`); a name thimsy-session must allow under `/storage` (G12), owned by `nano` |
+| `/storage/ports/` | `PortMaster/` (tools, `libs/` runtimes), the port folders with their saves (`conf/`), the launch scripts `*.sh` and the ports' `gamelist.xml` | the ext4 image `Thimsy/PortMaster.img` on the card's ROM partition, loop-mounted here by thimsy-session with exec allowed and `nosuid,nodev` *(proposal for the options)* (OA-55 Q22, section 5); a name thimsy-session must allow under `/storage` (G12), owned by `nano` |
 | `/roms/ports` | the path ports expect (`/$directory/ports`) | a symbolic link in the read-only root to `/storage/ports` |
 | `$HOME` of `nano` | runtime mount points (`$HOME/godot` and others), symlinks that `bind_directories` makes, `.config` | ext4 `/storage` *(the home path is to be fixed by the non-root work)* |
 | `/usr/share/thimsy/portmaster/` | Thimsy's `control.txt`, `mod_Thimsy.txt`, the launcher, a gamecontrollerdb line for the Thimsy pad, a pinned `PortMaster.zip` hash | image |
 
 - **Why `/roms/ports`.** It is the fallback that `PortMaster.sh`, every port script and harbourmaster share [S6][S10][S22]. The controlfolder becomes `/roms/ports/PortMaster` with no extra hook, as on ROCKNIX and AmberELEC [S3][S9].
 - **`$XDG_DATA_HOME/PortMaster` must not exist**, or it would win the search [S22].
-- **No exec bind mount.** The earlier proposal bind-mounted a folder of the exFAT game drive with exec, because the drive is mounted `noexec`. `/storage` is not `noexec`, so nothing is mounted for PortMaster, and symlinks inside ports work (OA-50).
+- **No exec bind mount for the image.** The game partition is exFAT and mounted `noexec`, but the image is its own ext4 filesystem, mounted with exec allowed, so symlinks inside ports work (OA-55 Q22). Only the plain-folder fallback of section 5 needs the earlier proposal's exec bind mount [S30].
 - **Environment set by the launcher:**
   - `HM_TOOLS_DIR=/roms/ports`, `HM_PORTS_DIR=/roms/ports` and `HM_SCRIPTS_DIR=/roms/ports` [S6], ROCKNIX's one-folder layout;
   - `PM_CAN_MOUNT=N`, so `bind_directories` makes symlinks in `$HOME` instead of bind mounts [S5], which keeps the `pm-bind` verb out (section 3.5) *(guess that a value set before `funcs.txt` is kept: read the line before relying on it)*;
@@ -209,21 +211,21 @@ None of this may enter `kernel-critical.conf` or a fragment until the owner agre
   - runs `PortMaster.sh`, which sources `pm_launch.txt` and runs `pugwash` [S18].
 - **Where the GUI entry lives.** Nano's Linux build shows it as an "app" entry rather than a game in the list. ROCKNIX hides the PortMaster folder in the ports gamelist and puts PortMaster under Tools [S3][S15].
 - **Keyboard for the GUI.** gptokeyb is not needed: the GUI reads the pad through SDL [S28].
-- **Boot time.** Nothing starts at boot and nothing is mounted for PortMaster: `/roms/ports` is a link in the image. OA-22's boot budget item is unaffected.
+- **Boot time.** Nothing starts at boot for PortMaster. thimsy-session mounts the image when it adopts the card *(proposal; or at the first listing of the `ports` system)*; a loop mount of a clean ext4 image should cost milliseconds *(guess: measure it against OA-22's boot budget item)*. `/roms/ports` is a link in the read-only root.
 
 ## 4. How ports appear in Nano and on the card
 
 - **ES-DE's system.** ES-DE's Linux `ports` system reads `%ROMPATH%/ports` with `.sh` (and `.AppImage`, `.desktop` and others), using the command `%ENABLESHORTCUTS% %EMULATOR_OS-SHELL% %ROM%` [S31].
-- **Android ES-DE.** Its `ports` system lists `.app`, `.port`, `.game` and others, but not `.sh` [S32]. Under OA-50 no `.sh` script is on the game card, so the card's `ROMs/ports/` stays Android ES-DE's, and Linux does not read it.
+- **Android ES-DE.** Its `ports` system lists `.app`, `.port`, `.game` and others, but not `.sh` [S32]. No `.sh` script is in the card's `ROMs/ports/`: they are inside the image, which Android never reads (OA-55 Q22). So `ROMs/ports/` stays Android ES-DE's, and Linux does not read it.
 - **Android Games stays separate.** Android's own "Android Games" system is `ROMs/androidgames` with `.app` [S32] (and `mods/nano-systems.txt`). It is untouched, and on Linux it is hidden by OA-22's visibility rule.
-- **Nano's Linux system.** Nano gets a local `ports` system: its folder is `/roms/ports` on the system card, not the library's `ROMs/ports`; extensions `.sh`; launch type "port" with the template of section 3.6. It appears when the image ships the port launcher and the folder has scripts, whichever library is in use. `NanoSystemsHeal.cpp:89` already knows the folder name; the local folder is new, and goes through OA-4's Emulators and capability interfaces in `platform/linux`.
-- **Gamelists (proposal).** The ports' gamelist and covers stay local too, because they describe local files: a gamelist on the card would list ports the next device does not have. After the GUI exits, Thimsy's launcher (or Nano) merges each installed port's `gameinfo.xml` into `/storage/ports/gamelist.xml`, ROCKNIX's `ports_dir/gamelist.xml` place [S24]:
+- **Nano's Linux system.** Nano gets a `ports` system: its folder is `/roms/ports`, the mounted image, not the library's `ROMs/ports`; extensions `.sh`; launch type "port" with the template of section 3.6. It appears when the system image ships the port launcher and the mounted PortMaster image has scripts. With the card out there is no image, so the system is not shown. `NanoSystemsHeal.cpp:89` already knows the folder name; the folder is new, and goes through OA-4's Emulators and capability interfaces in `platform/linux`.
+- **Gamelists (OA-55 Q22).** The ports' game list and covers are with the ports, inside the image, so they follow the card between Linux devices. After the GUI exits, Thimsy's launcher (or Nano) merges each installed port's `gameinfo.xml` into `/storage/ports/gamelist.xml`, ROCKNIX's `ports_dir/gamelist.xml` place [S24]:
   - with relative `./<Name>.sh` paths;
   - with image paths relative to the ports folder, so no cover is copied;
   - with unknown tags and the user's own edits kept.
 
-  Nano reads that file for the `ports` system instead of `ES-DE/gamelists/ports/gamelist.xml`, so favourites and play counts of ports are local as well. With `PlatformBase` harbourmaster writes no gamelist [S21], so nothing fights the merge. pugwash's "refresh" markers [S18] can trigger Nano's rescan *(guess at the trigger: Nano rescans after a game exits anyway)*. Where this gamelist lives is Q8.
-- **Nothing on the card.** No folder under `ROMs/ports`, no `ES-DE/gamelists/ports` entries and no media are written for ports. No `noload.txt` is needed either [S33].
+  Nano reads that file for the `ports` system instead of `ES-DE/gamelists/ports/gamelist.xml`, so favourites and play counts of ports are in the image as well. With `PlatformBase` harbourmaster writes no gamelist [S21], so nothing fights the merge. pugwash's "refresh" markers [S18] can trigger Nano's rescan *(guess at the trigger: Nano rescans after a game exits anyway)*. This answers Q8.
+- **Nothing outside the image.** No folder under `ROMs/ports`, no `ES-DE/gamelists/ports` entries and no media are written for ports. No `noload.txt` is needed either [S33].
 
 ## 5. Card or image
 
@@ -231,23 +233,27 @@ None of this may enter `kernel-critical.conf` or a fragment until the owner agre
 |---|---|---|
 | bash, Python 3, SDL2 add-on libraries, kernel options | image | system software; small *(guess: 20 to 40 MB on the root, measured at the first build)* |
 | Thimsy glue: `control.txt`, `mod_Thimsy.txt`, launcher, pad db line, pinned zip hash, `pm-esudo` | image | Thimsy's code (MIT), versioned with the release |
-OA-50 decides this section: PortMaster is local. Everything it installs is on the system card's ext4 data partition, `/storage`, and nothing of it is on the game library.
+
+OA-55 Q22 decides the rest, replacing OA-50: PortMaster is on the card with the ROMs, portable between Linux devices. Everything it installs is in one ext4 image file on the partition that holds the ROMs, `Thimsy/PortMaster.img`, which thimsy-session loop-mounts at `/storage/ports` (the image is decided by the coordinator, for owner audit; `per_device_config_plan.md` §2.5, `LIBRARY-FORMAT.md` 4.20).
 
 | Item | Where | Why |
 |---|---|---|
-| `PortMaster/` (GUI, gptokeyb, tools) | system card, `/storage/ports/PortMaster/` | it updates itself and must be writable [S25]; GPL binaries are not redistributed by Thimsy (section 6) |
-| runtimes (`libs/*.squashfs`) | system card, `/storage/ports/PortMaster/libs/` | hundreds of MB to about 2 GB [S9]; see the space note below |
-| ports and their saves (`conf/`) | system card, `/storage/ports/<port>/` | OA-50: they do not follow the library between devices; symlinks inside ports work on ext4 |
-| launch scripts | system card, `/storage/ports/*.sh` | Nano lists them as its local `ports` system (section 4) |
-| gamelist, covers | system card, `/storage/ports/` (proposal, Q8) | they describe local files (section 4) |
-| runtime mount points, symlinks, `.config` | `/storage` (ext4) | `nano`'s home |
-| anything | game library | never (OA-50) |
+| `PortMaster/` (GUI, gptokeyb, tools) | the image, `/storage/ports/PortMaster/` | it updates itself and must be writable [S25]; GPL binaries are not redistributed by Thimsy (section 6) |
+| runtimes (`libs/*.squashfs`) | the image, `/storage/ports/PortMaster/libs/` | hundreds of MB to about 2 GB [S9]: they fit on the card, not in the 256 MiB `/storage` |
+| ports and their saves (`conf/`) | the image, `/storage/ports/<port>/` | they follow the card between Linux devices; symlinks inside ports work, because the image is ext4 |
+| launch scripts | the image, `/storage/ports/*.sh` | Nano lists them as its `ports` system (section 4) |
+| the ports' game list, covers | the image, `/storage/ports/gamelist.xml` | with the ports they describe (section 4) |
+| runtime mount points, symlinks, `.config` | ext4 `/storage` | `nano`'s home |
+| anything | `ROMs/ports/`, `ES-DE/` | never: they stay Android ES-DE's and the library's |
 
-- **Effect on Android.** Nothing of PortMaster is on the game card, so Android and the ES-DE app never see it, and a card round trip cannot touch it.
-- **Two cards.** With two libraries (OA-25), PortMaster stays on the boot card's `/storage`, whichever library is chosen.
-- **Single-card devices.** The system card is also the game card, but `/storage` is its own ext4 partition, so moving the card to another unit takes the ports along with the rest of `/storage` (as with the local emulator sets, `per_device_config_plan.md` §5.4).
-- **Space.** The data partition is 256 MiB on RK3566 (`linux/board/rk3566/genimage.cfg`, entry 4), a fixed size, with the image ending at 2410 MiB and the games partition made at 2411 MiB (W7-CARD-1). PortMaster itself and a few small ports fit *(guess at PortMaster's installed size)*; the "popular" runtime bundle (614.5 MB [S9]) does not. Growing the data partition moves the games partition's start, a layout change for the owner (Q7). No Linux card has shipped, so it needs no migration (OA-33's reasoning).
-- **The earlier rule stands.** `linux_handheld_plan.md` 7.4 keeps content that needs POSIX features off FAT and exFAT drives. The earlier proposal relaxed it for one card folder; OA-50 makes that unnecessary.
+- **The image.** Made at PortMaster's first install, 4 GiB *(guess)*, and grown with `resize2fs` while it is unmounted when it is nearly full. It needs an exFAT card: FAT32 holds no file over 4 GiB. thimsy-session checks it (`e2fsck -p` when it is dirty, as OA-13 does for the data partition *(proposal)*), mounts it before Nano lists the ports, and unmounts it before the card goes (sleep, eject, shutdown). It needs `BLK_DEV_LOOP` and ext4 in the kernel (section 3.1) **(verify that a loop-mounted image on the exFAT partition survives suspend and resume)**.
+- **The fallback.** When the image cannot be made or mounted (a FAT32 card, no room), a plain folder, `Thimsy/PortMaster/` *(name proposed)*, is bind-mounted at `/storage/ports` with exec allowed [S30]. Ports that use symlinks fail there (about 25 of 1009 per Knulli [S20]), and names are case-insensitive.
+- **Two cards.** With two cards that both have PortMaster, the card set for emulator files is used: the boot card, unless Linux's emulator files were moved to the card in slot 2 (OA-55 Q22, `per_device_config_plan.md` §4.8). The other card's image is not mounted. With PortMaster on one card only, that card's is used *(proposal: OA-55 does not say)*.
+- **Card out.** Removing the card removes the ports and their list: the `ports` system is not shown until the card is back. Nothing of PortMaster stays on device storage.
+- **Single-card devices.** The boot card holds the image on its game partition, so the ports move with the card as the library does. A bootable card boots only on its own model for now (`TODO.md`'s board check).
+- **Effect on Android.** Android leaves `Thimsy/PortMaster.img` and `Thimsy/PortMaster/` alone: it never reads, writes or deletes them, and its Ports system stays disabled (OA-55 Q22). The ES-DE app sees one large file under `Thimsy/`. A card round trip leaves the image byte-identical.
+- **Space.** The image's room comes from the card, not from the data partition (256 MiB on RK3566, `linux/board/rk3566/genimage.cfg`, entry 4), so the card layout does not change and Q7 is moot.
+- **The POSIX rule stands.** `linux_handheld_plan.md` 7.4 keeps content that needs POSIX features off FAT and exFAT drives as files. The image keeps it inside an ext4 filesystem, the "ext4 image file on the drive" that section foresaw.
 
 ## 6. Licences
 
@@ -261,7 +267,7 @@ OA-50 decides this section: PortMaster is local. Everything it installs is on th
 
 ## 7. Risks
 
-1. **Space on `/storage`.** 256 MiB holds PortMaster and a few ports, not the runtimes most ports need (section 5, Q7). The exFAT risk this item used to name (ports that use symlinks, about 25 of 1009 per Knulli [S20], and case-insensitive names) no longer applies: OA-50 puts ports on ext4.
+1. **Space.** Settled by OA-55 Q22: the image is on the card, so its room is the card's (section 5). The exFAT risks (ports that use symlinks, about 25 of 1009 per Knulli [S20], and case-insensitive names) reach ports only on the plain-folder fallback.
 2. **Panel rotation on the ARC-D.** The panel is 480x640 portrait, rotated 90 degrees (`anbernic-rg-arc-d.json`). device_info reports a portrait panel as 270 [S4]. ROCKNIX runs ports under sway and calls `portmaster_sway_fullscreen.sh` [S29]. Thimsy has no compositor. Thimsy's SDL rotation patch (`gpl/patches/`, SDL3 through sdl2-compat after I43) cannot reach ports that bundle their own SDL. Westonpack exists for such cases [S9]. Ports may draw sideways until this is solved: the main device risk *(guess at how many)*.
 3. **Libraries.** Thimsy differs from ROCKNIX in four ways:
    - libudev-zero, not systemd's udev;
@@ -273,14 +279,14 @@ OA-50 decides this section: PortMaster is local. Everything it installs is on th
 4. **The privilege broker** is new root code that takes input from scripts downloaded off the internet. It must stay as narrow as section 3.5 says, and be tested like the session's other verbs. Its pass-through path runs the PortMaster GUI itself, so a mistake there either breaks the GUI (a lost variable) or runs it with more rights than `nano` has.
 5. **uinput access** (OA-45): a port can make a virtual keyboard and mouse, which can type into whatever reads input while it runs. Only processes the session starts as ports hold the group; Nano, emulators and other games do not, and OA-27's group list is unchanged. The session must drop the group from everything else it starts, and a test checks it.
 6. **Self-updates.** PortMaster updates itself and its ports from the network [S25][S6]. A new release can change the glue's contract, for example `funcs.txt`'s version or the device_info cache format [S4][S5]. Thimsy pins the version it installs and tests, and the launcher re-copies Thimsy's glue on every start. Whether to block self-update is open (Q3).
-7. **Arbitrary code as `nano`.** Ports are third-party code, run as `nano` from `/storage/ports`. `nano` cannot reach the eMMC or root files (OA-27), and that is the fence. Ports now share the ext4 partition with Nano's own data under `/storage/.config`, which `nano` can write, so a port could change Nano's settings *(guess at the ownership: check against `nonroot_nano_plan.md`'s group-owned config store)*.
+7. **Arbitrary code as `nano`.** Ports are third-party code, run as `nano` from `/storage/ports`. `nano` cannot reach the eMMC or root files (OA-27), and that is the fence. Ports run from the image, a filesystem of their own, but as `nano` they can still write Nano's own data under `/storage/.config`, so a port could change Nano's settings *(guess at the ownership: check against `nonroot_nano_plan.md`'s group-owned config store)*.
 8. **RAM.** The ARC-D has 2 GB (`ram_mb: 2048`), so it is not `ultra` [S4]. Ports marked `reqs: Ultra` [S23] may not be offered or may run badly. Thimsy's own `profile_default` names (`small` to `ultra`, `device.schema.json`) are a different scale and must not be mixed with PortMaster's.
-9. **A power cut** during an install leaves a half-written port. PortMaster's own install is not atomic *(guess)*. ext4's journal and `e2fsck -p` on a dirty data partition (OA-13) only repair the filesystem, not the port.
-10. **Android ES-DE and `.sh` entries.** No longer applies while the ports' gamelist stays local (section 4): Android never sees a ports entry. It comes back if Q8 puts the gamelist on the card.
+9. **A power cut** during an install leaves a half-written port. PortMaster's own install is not atomic *(guess)*. A power cut while the image is mounted leaves it dirty; `e2fsck -p` before the next mount (section 5) repairs the filesystem, not the port. The image sits on exFAT, whose own repair (OA-13) runs first.
+10. **Android ES-DE and `.sh` entries.** Does not apply: the ports and their game list are inside the image (section 4), which Android never reads, so Android never sees a ports entry.
 
 ## 8. Staged plan
 
-1. **Decide** (owner): Q3 to Q8 below; Q1 and Q2 are answered (OA-50, OA-45). Nothing in the image changes before Q3 and Q7 are answered.
+1. **Decide** (owner): Q3 to Q6 below; Q1, Q2 and Q8 are answered (OA-55 Q22, OA-45) and Q7 is moot. Nothing in the image changes before Q3 is answered.
 2. **Glue, host-tested.** A `thimsy-portmaster` package in `linux/package/` (MIT) with:
    - `control.txt`, `mod_Thimsy.txt` and the start script;
    - `pm-esudo`, with host tests: `mount` and `umount` only for the allowed paths; `$ESUDO ./pugwash --debug`, run as `pm_launch.txt` runs it against a fake `pugwash` that prints its uid, working directory and environment, runs as `nano` with every variable kept; anything else runs unprivileged;
@@ -289,13 +295,13 @@ OA-50 decides this section: PortMaster is local. Everything it installs is on th
    - a test that runs `device_info.txt` against a fake root with Thimsy's `os-release` and the ARC-D's DRM and input files, and expects `CFW_NAME=Thimsy`, 480x640, two sticks and aarch64. It is read from a pinned PortMaster release and is not committed if its licence does not allow it (MIT, [S1]).
 3. **Image.** Add bash, Python 3 (ctypes, ssl, zlib, lzma), SDL2_ttf, SDL2_image and SDL2_mixer. Add `SQUASHFS` with its compressors, `BLK_DEV_LOOP` and `INPUT_UINPUT` to `kernel-critical.conf`. Measure root size and boot time, which should not change.
 4. **Session (C++, deferred: nothing can be compiled now):**
-   - `/storage/ports` allowed under `/storage` (G12), created at first use and owned by `nano`; the `/roms/ports` link in the image;
+   - `/storage/ports` allowed under `/storage` (G12), owned by `nano`; the `/roms/ports` link in the read-only root; making, checking, loop-mounting, growing and unmounting `Thimsy/PortMaster.img` on the emulator-files card, with the plain-folder fallback (section 5);
    - `Requests`: the `pm-mount` and `pm-umount` verbs, with records per process group and cleanup at game exit; the port launch request that adds the `uinput` group (OA-45, OA-30's request path);
    - the node policy: `/dev/uinput` as `root:uinput` 0660 (OA-45).
 5. **Nano (C++, deferred):**
-   - the Linux platform's local `ports` system and launch type (folder `/roms/ports`, `.sh`, `bash` template, environment, the launch through the session) through OA-4's Emulators and capability interfaces;
+   - the Linux platform's `ports` system and launch type (folder `/roms/ports`, `.sh`, `bash` template, environment, the launch through the session) through OA-4's Emulators and capability interfaces;
    - the PortMaster app entry;
-   - the gamelist merge trigger after the GUI exits, and reading the local ports gamelist (section 4);
+   - the gamelist merge trigger after the GUI exits, and reading the ports' gamelist in the image (section 4);
    - Android Games hidden on Linux.
 
    No Android-surface change.
@@ -303,19 +309,19 @@ OA-50 decides this section: PortMaster is local. Everything it installs is on th
    - install PortMaster offline and online, with the GUI started through `pm_launch.txt` and `pm-esudo`;
    - one native SDL2 port, one Godot/FRT runtime port, one LÖVE port, one gl4es port, one Mono port, and one port that uses symlinks;
    - rotation, audio, the quit hotkey, sleep during a port, a power cut during an install, runtime cleanup, the `uinput` group present in a port and absent in an emulator;
-   - a card round trip with Android: nothing of PortMaster on the game card.
+   - a card round trip with Android: the image left byte-identical; two cards with PortMaster, the emulator-files card's used; the card pulled while no port runs, and the image clean afterwards.
 7. **Upstream (optional).** Offer PortMaster a `PlatformThimsy` that writes ES-DE's gamelist location, plus a Thimsy marker in device_info. This needs the owner's yes before any contact.
 
 ## 9. Open questions for the owner
 
-- **Q1, where ports live:** answered by OA-50: on the system card's ext4 `/storage`, never the game library (option (c) of the earlier list; the exFAT folder and the ext4 image file on the drive were not chosen). The size it raises is Q7.
+- **Q1, where ports live:** answered by OA-55 Q22, replacing OA-50 (which had put them on the system card's ext4 `/storage`): on the card with the ROMs, in an ext4 image file, `Thimsy/PortMaster.img`, loop-mounted at `/storage/ports`, with a plain folder as the fallback (the image decided by the coordinator, for owner audit).
 - **Q2, `/dev/uinput` for gptokeyb:** answered by OA-45: a `uinput` group only for ports the session launches (option (b)).
 - **Q3, shipping PortMaster:** download at first use, pinned (recommended), or ship the zip in the image with a source offer for its GPL parts. Separately: allow PortMaster's self-update, or hold it at Thimsy's tested pin.
 - **Q4, the GUI entry:** a Nano app entry (recommended), or a hidden item in the ports list as on ROCKNIX.
 - **Q5, upstream:** whether to offer `PlatformThimsy` and Thimsy detection to PortMaster.
 - **Q6, filtering by device:** whether Nano hides or marks ports whose `reqs` exceed the device (for example `Ultra` on a 2 GB unit), or leaves that to PortMaster.
-- **Q7, space for PortMaster (new, from OA-50):** the data partition is 256 MiB. (a) Grow it in the card layout, for example to 4 GiB *(guess at the size)*, which moves the games partition's start (no Linux card has shipped, so no migration); (b) keep 256 MiB and offer only ports without large runtimes.
-- **Q8, the ports' gamelist (new):** local, in `/storage/ports/gamelist.xml` (recommended: the ports are local, section 4), or on the card in `ES-DE/gamelists/ports/`, where another device would list ports it does not have.
+- **Q7, space for PortMaster (from OA-50):** moot under OA-55 Q22: the image's room is the card's, so the data partition stays 256 MiB.
+- **Q8, the ports' gamelist:** answered by OA-55 Q22: with the ports on the card, in the image (`/storage/ports/gamelist.xml`), not in `ES-DE/gamelists/ports/`.
 
 ## Sources
 
