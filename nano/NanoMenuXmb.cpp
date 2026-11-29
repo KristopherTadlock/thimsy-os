@@ -1956,7 +1956,14 @@ void NanoMenu::gsAutoAddTick() {
                 };
                 const std::string fullNorm = norm(full);
                 const int defSub = romScanMaxDepth() > 0 ? 1 : 0;
-                for (const auto& p : defs) {
+                // OA-56: the folders kept as sources are the system's own, never this device's folders
+                // the view gives a card's system (deviceSources): those would reach the card's
+                // systems.json through saveSystemsConfig. The skip check above still sees them.
+                std::vector<ScanSource> viewOnly;
+                viewOnly.swap(s.deviceSources);
+                const std::vector<std::string> stored = buildScanCandidates(s);
+                s.deviceSources.swap(viewOnly);
+                for (const auto& p : stored) {
                     struct stat st;
                     if (stat(p.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) continue;
                     const std::string q = norm(p);
