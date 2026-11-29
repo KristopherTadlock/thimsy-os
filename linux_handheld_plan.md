@@ -568,7 +568,7 @@ So the device descriptor gains, per device: the number of face buttons (4 or 6),
 | Built-in DS player (drastic-nano) | **Dropped**; melonDS core instead |
 | Video, music, photos, radio, IPTV | **Later**, on FFmpeg; photos first |
 | Syncthing, network shares, file sharing server | **Later**. Samba and Syncthing are base packages started on demand; Nano's menus need wiring |
-| USB file transfer (MTP) | **Later** (USB gadget; depends on the device's OTG support) |
+| USB file transfer (MTP) | **Replaced by OA-57** (2026-11-29): supported as on Android, on by default, with the handheld as the MTP device (a USB gadget and uMTP-Responder owned by `thimsy-session`); `mtp_plan.md` has the design and recommends v1. Was: ~~Later (USB gadget; depends on the device's OTG support)~~ |
 | External display, monitor modes, dock, Dual Screen | **v1** for the ARC's HDMI in Docked mode (Nano and games on the TV, panel off; open question 14). Mirroring **later** (a per-game compositor or the display patches); other modes and Dual Screen **later**, per device |
 | RGB LEDs | **Later**, where the device has them (RG40XX, CubeXX) |
 | Global shaders (SurfaceFlinger) | **n/a** as built; RetroArch shaders cover cores |
