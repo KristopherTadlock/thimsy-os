@@ -681,7 +681,14 @@ std::string NanoMenu::gameEmuKey(const std::string& romPath) {
     return romPath;
 }
 
+std::string NanoMenu::gameEmusLockPath() { return std::string(kGameEmusPath) + ".lock"; }
+
 void NanoMenu::loadGameEmulators() {
+    const nanosys::FileLock lock(gameEmusLockPath());   // gameEmusImportDecide may save what it read
+    readGameEmulators();
+}
+
+void NanoMenu::readGameEmulators() {
     mGameEmusLoaded = true;
     mGameEmus.clear();
     mGameEmusLoadErr = false;
@@ -746,13 +753,19 @@ const NanoMenu::GameEmulator* NanoMenu::gameEmulatorFor(const std::string& romPa
 }
 
 void NanoMenu::setGameEmulator(const std::string& romPath, const GameEmulator* emu) {
-    // While the import waits, read again: the other Nano process may have chosen games, or done it.
-    if (!mGameEmusLoaded || mGameEmusImportPending) loadGameEmulators();
     const std::string key = gameEmuKey(romPath);
-    if (emu) mGameEmus[key] = *emu;
-    else     mGameEmus.erase(key);
-    if (mGameEmusImportPending) mGameEmusChosenHere.insert(key);   // the import leaves it as chosen
-    saveGameEmulators();
+    const GameEmulator chosen = emu ? *emu : GameEmulator{};   // emu may be one of mGameEmus, read again below
+    {
+        // Under the file's lock, read again first: the other Nano process may have chosen games or
+        // done the import since this one read it, and its own load-change-save waits for this one.
+        const nanosys::FileLock lock(gameEmusLockPath());
+        if (!lock.held()) ALOGW("emucatalog: %s's lock not taken; saved without it", kGameEmusPath);
+        readGameEmulators();
+        if (emu) mGameEmus[key] = chosen;
+        else     mGameEmus.erase(key);
+        if (mGameEmusImportPending) mGameEmusChosenHere.insert(key);   // the import leaves it as chosen
+        saveGameEmulators();
+    }
     // Recently Played records the emulator a game was started with, and the overlay launches from
     // that record: give the game's entry its system's current emulator, then its own, if it has one.
     bool changed = false;

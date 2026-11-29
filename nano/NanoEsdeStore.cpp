@@ -42,6 +42,7 @@
 #include "NanoI18n.h"
 #include "NanoJson.h"
 #include "NanoPlatform.h"
+#include "NanoSystemsHeal.h"
 
 #include <cutils/properties.h>
 #include <dirent.h>
@@ -1465,6 +1466,12 @@ void NanoMenu::gameEmusImportLabels() {
     }
     std::map<std::string, GameEmulator> found;
     if (!esdeStoreReadGameEmus(&found)) return;   // again when the gamelists change, or at the next start
+    // Under the file's lock, read again: the picks the other Nano process made while the gamelists
+    // were read are kept, and it may have done the import itself meanwhile.
+    const nanosys::FileLock lock(gameEmusLockPath());
+    if (!lock.held()) ALOGW("esde: the game emulators' lock not taken; imported without it");
+    readGameEmulators();
+    if (!mGameEmusImportPending) return;
     size_t n = 0;
     for (auto& kv : found) {
         if (mGameEmusChosenHere.count(kv.first)) continue;

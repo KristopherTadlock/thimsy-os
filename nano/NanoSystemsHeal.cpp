@@ -17,9 +17,13 @@
 #include "NanoSystemsHeal.h"
 
 #include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/file.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <set>
@@ -426,6 +430,18 @@ void keepCardLaunchFields(njson::Value* mine, const njson::Value& card) {
                                [k](const std::pair<std::string, njson::Value>& kv) { return kv.first == k; }),
                 m.end());
     }
+}
+
+FileLock::FileLock(const std::string& path) {
+    mFd = open(path.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (mFd < 0) return;
+    int r;
+    while ((r = flock(mFd, LOCK_EX)) != 0 && errno == EINTR) {}
+    mHeld = r == 0;
+}
+
+FileLock::~FileLock() {
+    if (mFd >= 0) close(mFd);   // releases the lock
 }
 
 }  // namespace nanosys

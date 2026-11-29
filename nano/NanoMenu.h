@@ -3689,8 +3689,12 @@ private:
     static std::string gameEmuKey(const std::string& romPath);   // a game's key in mGameEmus
     std::map<std::string, GameEmulator> mGameEmus;
     bool mGameEmusLoaded = false, mGameEmusLoadErr = false;
-    void loadGameEmulators();
-    void saveGameEmulators();
+    // Both Nano processes write the file: each load-change-save holds its lock (nanosys::FileLock on
+    // gameEmusLockPath()), and reads the file again under it (readGameEmulators) before the change.
+    static std::string gameEmusLockPath();
+    void loadGameEmulators();   // readGameEmulators under the lock
+    void readGameEmulators();   // the caller holds the lock
+    void saveGameEmulators();   // the caller holds the lock
     // OA-55 Q5: a shipped build's store-mode game picks (ES-DE's labels) imported once, then never read.
     bool mGameEmusImportPending = false;          // the import waits for the store's card
     // Keys picked on this device while it waits, kept in the file too, so both Nano processes keep them.

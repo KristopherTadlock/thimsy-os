@@ -16,8 +16,13 @@
 
 #include "NanoSystemsHeal.h"
 
+#include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -681,4 +686,80 @@ TEST(NanoSystemsCard, NothingWithoutObjects) {
     android::njson::Value list = android::njson::Value::makeArray();
     keepCardLaunchFields(&list, mine);   // *mine is no object
     EXPECT_TRUE(list.isArray());
+}
+
+// ---- FileLock: the two Nano processes around nano_game_emulators.json (OA-46) ----
+
+namespace {
+
+int readCount(const std::string& path) {
+    char buf[32] = {};
+    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    const ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    return n > 0 ? atoi(buf) : 0;
+}
+
+// A load-change-save as setGameEmulator makes it: read, add one, write a temp file, rename it over.
+void addOne(const std::string& path) {
+    const std::string text = std::to_string(readCount(path) + 1);
+    const std::string tmp = path + ".tmp";
+    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd < 0) return;
+    const bool ok = write(fd, text.data(), text.size()) == (ssize_t)text.size();
+    close(fd);
+    if (ok) rename(tmp.c_str(), path.c_str());
+}
+
+}  // namespace
+
+TEST(NanoFileLock, HeldUntilItGoes) {
+    nanotest::TempDir t("filelock");
+    ASSERT_FALSE(t.path().empty());
+    const std::string path = t / "picks.json.lock";
+    {
+        const FileLock lock(path);
+        ASSERT_TRUE(lock.held());
+        const int other = open(path.c_str(), O_RDWR | O_CLOEXEC);   // as the other Nano process opens it
+        ASSERT_GE(other, 0);
+        EXPECT_NE(flock(other, LOCK_EX | LOCK_NB), 0);
+        EXPECT_EQ(errno, EWOULDBLOCK);
+        close(other);
+    }
+    const int other = open(path.c_str(), O_RDWR | O_CLOEXEC);
+    ASSERT_GE(other, 0);
+    EXPECT_EQ(flock(other, LOCK_EX | LOCK_NB), 0);   // released with it
+    close(other);
+    struct stat st;
+    ASSERT_EQ(stat(path.c_str(), &st), 0);
+    EXPECT_EQ(st.st_mode & 0777, 0600u);
+}
+
+TEST(NanoFileLock, NotHeldWhereNoFileCanBeMade) {
+    nanotest::TempDir t("filelockno");
+    ASSERT_FALSE(t.path().empty());
+    const FileLock lock(t / "missing/picks.json.lock");
+    EXPECT_FALSE(lock.held());
+}
+
+// Two processes each make 200 load-change-saves of one file under the lock: none is lost.
+TEST(NanoFileLock, TwoProcessesLoseNoChange) {
+    nanotest::TempDir t("filelockrace");
+    ASSERT_FALSE(t.path().empty());
+    const std::string file = t / "picks.json", lockPath = file + ".lock";
+    constexpr int kEach = 200;
+    const pid_t child = fork();
+    ASSERT_GE(child, 0);
+    for (int i = 0; i < kEach; i++) {
+        const FileLock lock(lockPath);
+        if (!lock.held() && child == 0) _exit(1);
+        addOne(file);
+    }
+    if (child == 0) _exit(0);
+    int status = 0;
+    ASSERT_EQ(waitpid(child, &status, 0), child);
+    ASSERT_TRUE(WIFEXITED(status));
+    EXPECT_EQ(WEXITSTATUS(status), 0);
+    EXPECT_EQ(readCount(file), 2 * kEach);
 }

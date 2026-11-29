@@ -367,6 +367,7 @@
     "nano:NanoJson.h",
     "nano:NanoMenu.h",
     "nano:NanoPlatform.h",
+    "nano:NanoSystemsHeal.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/utils/SystemClock.h"

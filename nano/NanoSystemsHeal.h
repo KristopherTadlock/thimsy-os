@@ -15,8 +15,9 @@
  */
 
 // The game systems Nano falls back to, and the repair of a systems config that holds them where the
-// build ships other cores (NanoMenuXmb.cpp). No Android or NanoMenu dependencies, so host tests can
-// use it.
+// build ships other cores (NanoMenuXmb.cpp); the systems and picks the card's files keep, and the lock
+// both Nano processes take around the picks file they both write. No Android or NanoMenu
+// dependencies, so host tests can use it.
 #pragma once
 
 #include <cstddef>
@@ -162,6 +163,25 @@ int firstPlayerThatRuns(const std::vector<Player>& players,
 // the card's entry for the same system: each one card has, copied as it is; each one it lacks, left
 // out of *mine. Every other field stays this device's, in its place. Nothing when either is no object.
 void keepCardLaunchFields(njson::Value* mine, const njson::Value& card);
+
+// An exclusive lock on the file at path (flock; the file is made, mode 0600, when missing), waited
+// for and held while the object lives. The two Nano processes (the home and the overlay) take it
+// around a load-change-save of a file they both write, so neither loses the other's change (OA-46's
+// game picks, nano_game_emulators.json). Not reentrant: a second FileLock on the same path waits for
+// the first, in this process too. held() is false when the lock file cannot be opened or locked; the
+// caller goes on without it.
+class FileLock {
+public:
+    explicit FileLock(const std::string& path);
+    ~FileLock();
+    FileLock(const FileLock&) = delete;
+    FileLock& operator=(const FileLock&) = delete;
+    bool held() const { return mHeld; }
+
+private:
+    int mFd = -1;
+    bool mHeld = false;
+};
 
 }  // namespace nanosys
 }  // namespace android
