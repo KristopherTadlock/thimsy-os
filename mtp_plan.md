@@ -298,6 +298,8 @@ The owner accepted the recommendations except Q2 and Q4, which changed (`docs/li
 6. **The responder's user.** Answered: `nano`, inside Nano's namespace (section 4.2). Lands: with OA-27.
 7. **Idle sleep while connected.** Answered: held off while connected, power-key sleep allowed (section 4.6). Lands: v1.
 
+*Open after the OA-60 review:* `applyNow()` (`usb:mtp`) has no caller in the UI now that the off/on switch re-applies; name its caller (the Type-C or dock code, a debug action) or drop it.
+
 ## 7. Staged plan
 
 Sizes are guesses. LO is Linux-only code; AS an `android-surface:` commit, cherry-picked after the AOSP build. Nothing is compiled until the next build window (OA-36).

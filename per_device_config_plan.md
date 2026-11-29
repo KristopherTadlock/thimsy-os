@@ -700,3 +700,5 @@ Three review rounds applied OA-56's rule (a card never changes the device's own 
 5. Picks from a store on a card other than the one a shipped build adopted (section 6.1 step 3) are not covered by step 4's card-to-card copy.
 6. The first "Yes" after migration, while folder emulators are still pointed at the card by the shipped Move Emulator Files: section 5.1's save of the live files into the local set would read the card.
 7. `usb_storage_plan.md` line 67 names sections of this plan without saying so. *Fixed* in the OA-60 pass: `usb_storage_plan.md` §2 names them as `per_device_config_plan.md` §n.
+8. *(2026-11-29, after OA-60)* A switch held while an emulator runs (section 4.4) has no notice yet (proposed: "Switching after the game closes", with an offer to close it), and a held "Yes" whose new card is removed before the switch should be dropped; both to mark for owner audit.
+9. *(2026-11-29, after OA-60)* At a switch the old card is still attached, but its pending play-journal lines (section 2.5) are not flushed into its gamelists first; they should be, like its settings changes.
