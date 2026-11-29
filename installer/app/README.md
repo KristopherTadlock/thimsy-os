@@ -18,6 +18,22 @@ flutter run -d linux                                  # real engine (see below)
 the real engine (RG Cube, a needs-Windows MediaTek device, journeys, space
 checks, cleaning) so every screen can be tried.
 
+## Linux on a microSD card
+
+The Device step has two choices: Android firmware (the flow above) and
+Linux on a microSD card (`../docs/linux-cfw-flow.md`). The Linux flow has
+its own steps on the same rail: Device (an exact device, with its variant
+questions), microSD card (a live `drives --watch` list), Downloads
+(`card-plan`), Review, Write (`card-write`) and Done (what to do with the
+card). The engine does every check; the app shows them.
+
+`FAKE_ENGINE=true` answers these too: an untested RG ARC-D, an RG ARC-S
+that starts with a key held, an RG35XX Plus with memory and screen
+variants, devices that aren't offered yet, and six drives (a 32 GB card,
+one with a Thimsy games drive, a 4 GB stick, a write-protected card, a
+1 TB USB disk and a Thunderbolt drive). Tests change them with
+`FakeEngine.pushDrives`, `cardErrors`, `cardWriteGate` and `notEjected`.
+
 ## How the engine is found
 
 1. `THIMSY_ENGINE` environment variable, if set (handy during development:
@@ -68,4 +84,7 @@ both journeys (first time with unlock / returning with update), the
 needs-Windows dialog and export, not-enough-space (the build is never
 started), flash retries, freeing space, dry runs, languages and RTL.
 `test/process_engine_test.dart` runs a shell-script stand-in engine to
-check arguments and JSON Lines handling.
+check arguments and JSON Lines handling. The Linux card flow has its own:
+`linux_flow_test.dart` (the whole walkthrough), `linux_variants_test.dart`,
+`card_safety_test.dart`, `card_library_test.dart`, `card_retry_test.dart`
+and `card_done_test.dart`.
