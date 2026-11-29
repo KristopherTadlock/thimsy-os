@@ -548,3 +548,29 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 - Bug report: the owner ("when docked, any controller input or the power button wakes it").
 - Chosen: asleep on a dock with outside power (the battery charging, full or held, or ac/usb online), Nano holds the `nano_dock` wakelock (60 s, re-armed every second), so the SoC does not suspend and the controllers stay live. In Nano's sleep, any key or button press (not a release or repeat, not touch or pen codes) and any d-pad hat push wakes it. Sticks never do, because they drift. Under an app, Android wakes on an external pad's button by itself once the SoC is up. On battery alone, or undocked, nothing changed. Not covered: a pad plugged into the dock while asleep is not watched by Nano's sleep loop (the dock connection itself wakes it).
 - To change: `holdDockAwake` and `dockWakeInput` in NanoUsbGuard.h/.cpp, and `dockTick` in NanoMenuMtp.cpp.
+
+## nanomode: Nano mode stability (owner bug fixes, 2026-11-29)
+
+### fix-nanomode-1: what happens to an app that never runs in Nano mode
+- Bug report: device evidence 3 and 4 (a stale `WifiDebuggingActivity` task came forward under hakuX in Nano mode, SystemUI crashed at once, and the screen stayed gray with no focus).
+- Found: build 43 already stops new SystemUI activities in Nano mode (ActivityStarter aborts the start, ProcessList refuses the process, and Wi-Fi and USB debugging ask through Nano's pop-ups). Nano mode is chosen at boot, so no live task of Android mode can be there. A record that still comes forward (from a path that skips the start check) would get no process and freeze the screen as on 2026-11-29.
+- Chosen: when such a record comes forward (ActivityTaskSupervisor.startSpecificActivity), it is finished, and the next task or Nano's home comes forward. This covers SystemUI, Seedvault and Android's launcher. It is logged once a minute per activity ("GammaOS Nano: refused activity ...; finishing it"). Tasks in the recents list are not removed at boot: Nano has no recents screen, and any of them that is opened is finished this way.
+- The Back key with device id -1 that uncovered the task was right: it was PhoneWindowManager's own Back, sent on the release of a short press of the Back key over an app (`nanoInjectBack`). hakuX finished its library screen on it, as it should.
+- To change: the `NanoProcessGuard.refusesNow` branch at the top of `startSpecificActivity` in ActivityTaskSupervisor.java.
+
+### fix-nanomode-2: HOME in Nano mode
+- Bug report: device evidence 4 (`am start` HOME in Nano mode started Trebuchet, which crash-looped about 3 times a second).
+- Chosen: Trebuchet (`com.android.launcher3`) joins SystemUI and Seedvault in NanoProcessGuard, so no activity, service or process of it starts in Nano mode. A HOME intent that resolves to it is refused, and the app in front stays. Nano's own home path, when it cannot start the app it was asked for, now shows Nano (raises the overlay, or restarts Nano when the overlay is off, as its crash-loop path does) instead of falling back to Android's home. Other apps with a HOME screen (ES-DE) still run in Nano mode as apps.
+- Not done: a HOME intent from an app over a game does not bring up Nano's menu. Nano's quit paths (long Back, the Quick Menu) do that.
+- To change: `LAUNCHER3` and `EXTRA` in NanoProcessGuard.java, and the `if (minimalBoot)` block before the standard home in RootWindowContainer.startHomeOnTaskDisplayArea.
+
+### fix-nanomode-3: a mouse event for a display without a mouse controller
+- Bug report: device evidence 3 (tombstone_01, 2026-11-28 20:32:24: system_server aborted in InputReader, "There is no mouse controller created for display 0").
+- Found: InputReader sends a device's new info after the motion events of the same read. So a mouse that was just added, or whose display just changed, can move before PointerChoreographer has a controller for its display. The log has gammapad's "Thimsy Virtual Mouse" (browser mouse mode) added at 20:32:04 and two orientation changes (20:32:12 and 20:32:21) before the abort, with no display added or removed. The exact trigger is not proven.
+- Chosen: the controller is created when the event comes, as Android 15 does, with one warning line, instead of aborting system_server. The next device change keeps or removes it as usual.
+- To change: `ensureMouseControllerLocked` in frameworks/native/services/inputflinger/PointerChoreographer.cpp.
+
+### fix-nanomode-4: SurfaceFlinger's fence wait in the 4:2:0 converter
+- Bug report: device evidence 3 (tombstone_00, 2026-11-27 21:45:37: SurfaceFlinger fdsan abort, fd 38 closed inside eglCreateSyncKHR while a unique_fd owned it, from ThimsyYuvConverter::State::wait).
+- Chosen: wait() lets go of the fd before eglCreateSyncKHR, as SkiaGLRenderEngine does, and waits on its own dup if the GPU wait fails. If the driver ever fails to make the sync, the fd is not touched again (at most one is lost), and every later wait is a CPU wait, so no more can be lost.
+- To change: `wait` and `cpuWaitsOnly` in ThimsyYuv420Converter.cpp.

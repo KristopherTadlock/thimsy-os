@@ -1,8 +1,9 @@
 """4K60 as YCbCr 4:2:0: SurfaceFlinger's NV12 client target (ThimsyYuv420 in CompositionEngine).
 The SurfaceFlinger files patches/thimsy/0001-thimsy.patch makes must be, byte for byte, the ones
 test 42's T3 ran (surfaceflinger 65438efb..., 4K60 with correct colours on the RG Cube), but for
-build 43's monitor vsync watchdog grace and one-layer rule for a monitor in bypass (BUILD43_BLOBS,
-tests/unit/test_surfaceflinger_vsync.py and test_surfaceflinger_bypass.py).
+build 43's monitor vsync watchdog grace, one-layer rule for a monitor in bypass and fence fd fix in
+the converter (BUILD43_BLOBS, tests/unit/test_surfaceflinger_vsync.py, test_surfaceflinger_bypass.py
+and test_nano_mode_stability.py).
 The code keeps it off unless ro.gammaos.display.y420 is set, which mods/52-monitor-4k.sh does, with
 ro.gammaos.display.uhd, the property system_server lists 3840-wide modes by.
 """
@@ -50,8 +51,9 @@ T3_BLOBS = {
 }
 # Build 43 changes some of them and adds two: one for the monitor vsync watchdog's grace after a
 # mode switch (refresh_matching_plan.md 5.5), one for a monitor in DPU1's bypass, which gets one
-# layer (tests/unit/test_surfaceflinger_bypass.py). Their blobs after it. Those have not run on a
-# Cube yet.
+# layer (tests/unit/test_surfaceflinger_bypass.py). The converter lets go of a fence fd before
+# eglCreateSyncKHR takes it (tests/unit/test_nano_mode_stability.py). Their blobs after it. Those
+# have not run on a Cube yet.
 BUILD43_BLOBS = {
     CE + "include/compositionengine/Output.h": "f92cbfb4c3a4422b4d9651b73857013b84e8afba",
     CE + "include/compositionengine/impl/Output.h": "5a6b719d91a824d0c712e71e20368f4e00839475",
@@ -59,6 +61,7 @@ BUILD43_BLOBS = {
     CE + "include/compositionengine/mock/Output.h": "9382ced959d25f0919eeff075db526945a70b7e7",
     CE + "src/Output.cpp": "d8fbdb860877ec504bfba5c0c4f5f5b590c26be3",
     CE + "src/OutputCompositionState.cpp": "581692594637e6d7e6c75f2967b69fdd962395fc",
+    CE + "src/ThimsyYuv420Converter.cpp": "67e84acee5d5d189609c1da6d468f361b2d4471f",
     SF + "GammaDpuBypass.h": "758fb6c86b1d8942979d11817588f119182faec8",
     SF + "GammaVsyncWatch.h": "dca7110e8eaf4f1f2c0cb2667ad287565cf1046d",
     SF + "SurfaceFlinger.cpp": "c026924f06133199157f6ed99daaa179547178d4",

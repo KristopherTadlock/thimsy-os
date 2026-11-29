@@ -179226,10 +179226,10 @@ index 1b40fe50ca4..99da89c622d 100644
          if (!base.isEmpty()) {
 diff --git a/frameworks/base/services/core/java/com/android/server/gammaos/NanoProcessGuard.java b/frameworks/base/services/core/java/com/android/server/gammaos/NanoProcessGuard.java
 new file mode 100644
-index 00000000000..bc3392528ba
+index 00000000000..c9c8e9951b1
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/gammaos/NanoProcessGuard.java
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,94 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -179256,7 +179256,9 @@ index 00000000000..bc3392528ba
 + * The apps that never run in Nano mode (nano_systemui_plan.md 5.3, 5.5). SystemUI crashes on start
 + * there (its status bar, dream and screen capture services are off), so a start would only leave a
 + * dead activity record on top, or a caller waiting for a provider. Seedvault crashes the same way,
-+ * on every USB attach. A refused start is a clean "no" instead. Android mode never refuses.
++ * on every USB attach, and Android's launcher on any HOME start. A refused start is a clean "no"
++ * instead, and a record of a refused app that comes forward is finished. Android mode never
++ * refuses.
 + *
 + * <p>No Android types, so the build repo's host tests can run it. SystemServer sets the mode once,
 + * from sys.gammaos.minimal_boot, before ActivityManagerService starts; until then nothing is
@@ -179268,8 +179270,13 @@ index 00000000000..bc3392528ba
 +    public static final String SYSTEMUI = "com.android.systemui";
 +    /** Android's backup app. Backup runs in Android mode only (D4). */
 +    public static final String SEEDVAULT = "com.stevesoltys.seedvault";
++    /**
++     * Android mode's home (Trebuchet). Nano is the home in Nano mode; Trebuchet crash-loops there
++     * (no wallpaper service), about three times a second, if a HOME start reaches it.
++     */
++    public static final String LAUNCHER3 = "com.android.launcher3";
 +    /** The packages refused in Nano mode besides SystemUI. */
-+    public static final Set<String> EXTRA = Set.of(SEEDVAULT);
++    public static final Set<String> EXTRA = Set.of(SEEDVAULT, LAUNCHER3);
 +    /** A component's refusal is logged at most once in this time. */
 +    static final long LOG_INTERVAL_MS = 60_000;
 +
@@ -184016,6 +184023,39 @@ index c1847d1d65e..122880afa99 100644
  
      // GammaOS: does this package expose an activity that handles MAIN+SECONDARY_HOME?
      private boolean resolvesSecondaryHome(String pkg) {
+diff --git a/frameworks/base/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java b/frameworks/base/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java
+index 2cda1f55b03..eec22ef7194 100644
+--- a/frameworks/base/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java
++++ b/frameworks/base/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java
+@@ -1071,6 +1071,28 @@ public class ActivityTaskSupervisor implements RecentTasks.Callbacks {
+     }
+ 
+     void startSpecificActivity(ActivityRecord r, boolean andResume, boolean checkConfig) {
++        // Thimsy: an app that never runs in Nano mode (SystemUI, Seedvault, Android's launcher)
++        // gets no process there (ProcessList), so a record of it that comes forward would sit on
++        // top undrawn: a gray, frozen screen with no focus. It is finished instead, and the next
++        // task or Nano's home comes forward (nano_systemui_plan.md 5.3). Posted, so the finish
++        // and the resume after it run outside the resume pass that got here.
++        if (com.android.server.gammaos.NanoProcessGuard.refusesNow(r.packageName)) {
++            final String component = r.packageName + "/" + r.info.name;
++            if (com.android.server.gammaos.NanoProcessGuard.shouldLog("finish " + component,
++                    android.os.SystemClock.uptimeMillis())) {
++                Slog.i(TAG, com.android.server.gammaos.NanoProcessGuard.refusedLine("activity",
++                        component, r.packageName) + "; finishing it");
++            }
++            mService.mH.post(() -> {
++                synchronized (mService.mGlobalLock) {
++                    if (r.finishing || r.attachedToProcess()) return;
++                    r.finishIfPossible("GammaOS Nano: doesn't run in Nano mode",
++                            false /* oomAdj */);
++                    mRootWindowContainer.resumeFocusedTasksTopActivities();
++                }
++            });
++            return;
++        }
+         // Is this activity's application already running?
+         final WindowProcessController wpc =
+                 mService.getProcessController(r.processName, r.info.applicationInfo.uid);
 diff --git a/frameworks/base/services/core/java/com/android/server/wm/DisplayAreaPolicy.java b/frameworks/base/services/core/java/com/android/server/wm/DisplayAreaPolicy.java
 index 4c1a8ba5c96..27569dc920a 100644
 --- a/frameworks/base/services/core/java/com/android/server/wm/DisplayAreaPolicy.java
@@ -184345,7 +184385,7 @@ index 00000000000..b50b92cce0f
 +    }
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java b/frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java
-index 2d1141f2ad2..38a65e4f3ee 100644
+index 2d1141f2ad2..d97b5263720 100644
 --- a/frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java
 +++ b/frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java
 @@ -613,21 +613,42 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
@@ -184488,7 +184528,26 @@ index 2d1141f2ad2..38a65e4f3ee 100644
                      homeIntent.putExtra(
                              com.android.server.policy.WindowManagerPolicy.EXTRA_START_REASON,
                              reason);
-@@ -3015,13 +3036,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -2633,6 +2654,18 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+             return false;
+         }
+ 
++        // Thimsy: Nano is the home in Nano mode. Android's launcher never starts there: it
++        // crash-loops without SystemUI and the wallpaper service (NanoProcessGuard refuses it).
++        // Show Nano instead, as the crash-loop path above does.
++        if (minimalBoot) {
++            Slog.i(TAG, "GammaOS Nano: no Android home in Nano mode, showing Nano");
++            if (!nanoRaiseOverlay()) {
++                showNanoBlankOverlay();
++                android.os.SystemProperties.set("sys.gammaos.nano.restart", "1");
++            }
++            return true;
++        }
++
+         if (taskDisplayArea == getDefaultTaskDisplayArea()
+                 || mWmService.shouldPlacePrimaryHomeOnDisplay(
+                         taskDisplayArea.getDisplayId(), userId)) {
+@@ -3015,13 +3048,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
          }
          return INVALID_DISPLAY;
      }
@@ -184502,7 +184561,7 @@ index 2d1141f2ad2..38a65e4f3ee 100644
  
      /**
       * Check if the display area is valid for secondary home activity.
-@@ -3038,16 +3052,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -3038,16 +3064,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
          }
  
          final int displayId = taskDisplayArea.getDisplayId();
@@ -188199,6 +188258,31 @@ index 00000000000..9f5a0e6b566
 +
 +}  // namespace
 +}  // namespace gammapad
+diff --git a/frameworks/native/services/inputflinger/PointerChoreographer.cpp b/frameworks/native/services/inputflinger/PointerChoreographer.cpp
+index 398be5f3fcd..8ab48e3e5f7 100644
+--- a/frameworks/native/services/inputflinger/PointerChoreographer.cpp
++++ b/frameworks/native/services/inputflinger/PointerChoreographer.cpp
+@@ -409,8 +409,18 @@ std::pair<int32_t, PointerControllerInterface&> PointerChoreographer::ensureMous
+     const int32_t displayId = getTargetMouseDisplayLocked(associatedDisplayId);
+ 
+     auto it = mMousePointersByDisplay.find(displayId);
+-    LOG_ALWAYS_FATAL_IF(it == mMousePointersByDisplay.end(),
+-                        "There is no mouse controller created for display %d", displayId);
++    if (it == mMousePointersByDisplay.end()) {
++        // GammaOS: create it now, as Android 15 does, instead of aborting system_server. InputReader
++        // sends a device's new info after the motion events of the same read, so a mouse that was
++        // just added or whose display just changed (gammapad's virtual mouse, a monitor plugged
++        // in or out, Docked or Dual) can move before a controller exists for its display. The
++        // next device change keeps it or removes it as usual.
++        LOG(WARNING) << "There is no mouse controller created for display " << displayId
++                     << ": creating one";
++        it = mMousePointersByDisplay
++                     .try_emplace(displayId, getMouseControllerConstructor(displayId))
++                     .first;
++    }
+ 
+     return {displayId, *it->second};
+ }
 diff --git a/frameworks/native/services/inputflinger/dispatcher/InputDispatcher.cpp b/frameworks/native/services/inputflinger/dispatcher/InputDispatcher.cpp
 index c74822bf94d..04fa43fae83 100644
 --- a/frameworks/native/services/inputflinger/dispatcher/InputDispatcher.cpp
@@ -188866,6 +188950,94 @@ index f0f4d93ecd3..38e5face5cb 100644
 +}
 +
  } // namespace android::inputdispatcher
+diff --git a/frameworks/native/services/inputflinger/tests/PointerChoreographer_test.cpp b/frameworks/native/services/inputflinger/tests/PointerChoreographer_test.cpp
+index b9c685e1ce8..38403b59f27 100644
+--- a/frameworks/native/services/inputflinger/tests/PointerChoreographer_test.cpp
++++ b/frameworks/native/services/inputflinger/tests/PointerChoreographer_test.cpp
+@@ -397,6 +397,83 @@ TEST_F(PointerChoreographerTest,
+                   WithDisplayId(ANOTHER_DISPLAY_ID), WithCursorPosition(310, 420)));
+ }
+ 
++// GammaOS: a mouse event for a display without a mouse controller (its device's new info comes
++// after the motion of the same read) gets a controller instead of aborting system_server.
++TEST_F(PointerChoreographerTest, MouseEventBeforeTheDeviceIsKnownCreatesPointerController) {
++    mChoreographer.setDisplayViewports(createViewports({DISPLAY_ID}));
++    mChoreographer.setDefaultMouseDisplayId(DISPLAY_ID);
++    assertPointerControllerNotCreated();
++
++    mChoreographer.notifyMotion(
++            MotionArgsBuilder(AMOTION_EVENT_ACTION_HOVER_MOVE, AINPUT_SOURCE_MOUSE)
++                    .pointer(MOUSE_POINTER)
++                    .deviceId(DEVICE_ID)
++                    .displayId(ADISPLAY_ID_NONE)
++                    .build());
++
++    auto pc = assertPointerControllerCreated(ControllerType::MOUSE);
++    ASSERT_EQ(DISPLAY_ID, pc->getDisplayId());
++    pc->assertPosition(10, 20);
++    ASSERT_TRUE(pc->isPointerShown());
++    mTestListener.assertNotifyMotionWasCalled(
++            AllOf(WithCoords(10, 20), WithDisplayId(DISPLAY_ID), WithCursorPosition(10, 20)));
++
++    // The device's info arrives: the same controller is kept.
++    mChoreographer.notifyInputDevicesChanged(
++            {/*id=*/0, {generateTestDeviceInfo(DEVICE_ID, AINPUT_SOURCE_MOUSE, ADISPLAY_ID_NONE)}});
++    assertPointerControllerNotCreated();
++    assertPointerControllerNotRemoved(pc);
++}
++
++TEST_F(PointerChoreographerTest, MouseEventForAnotherDisplayCreatesPointerControllerThere) {
++    mChoreographer.setDisplayViewports(createViewports({DISPLAY_ID, ANOTHER_DISPLAY_ID}));
++    mChoreographer.setDefaultMouseDisplayId(DISPLAY_ID);
++    mChoreographer.notifyInputDevicesChanged(
++            {/*id=*/0, {generateTestDeviceInfo(DEVICE_ID, AINPUT_SOURCE_MOUSE, ADISPLAY_ID_NONE)}});
++    auto defaultPc = assertPointerControllerCreated(ControllerType::MOUSE);
++    defaultPc->setPosition(100, 200);
++
++    // The mouse's display changed before its new info came.
++    mChoreographer.notifyMotion(
++            MotionArgsBuilder(AMOTION_EVENT_ACTION_HOVER_MOVE, AINPUT_SOURCE_MOUSE)
++                    .pointer(MOUSE_POINTER)
++                    .deviceId(DEVICE_ID)
++                    .displayId(ANOTHER_DISPLAY_ID)
++                    .build());
++
++    auto otherPc = assertPointerControllerCreated(ControllerType::MOUSE);
++    ASSERT_EQ(ANOTHER_DISPLAY_ID, otherPc->getDisplayId());
++    otherPc->assertPosition(10, 20);
++    defaultPc->assertPosition(100, 200);
++    mTestListener.assertNotifyMotionWasCalled(
++            AllOf(WithCoords(10, 20), WithDisplayId(ANOTHER_DISPLAY_ID)));
++
++    // Its new info keeps the controller it moved on; the default display's is let go.
++    mChoreographer.notifyInputDevicesChanged(
++            {/*id=*/1, {generateTestDeviceInfo(DEVICE_ID, AINPUT_SOURCE_MOUSE, ANOTHER_DISPLAY_ID)}});
++    assertPointerControllerNotRemoved(otherPc);
++    assertPointerControllerRemoved(defaultPc);
++}
++
++TEST_F(PointerChoreographerTest, TouchpadEventBeforeTheDeviceIsKnownCreatesPointerController) {
++    mChoreographer.setDisplayViewports(createViewports({DISPLAY_ID}));
++    mChoreographer.setDefaultMouseDisplayId(DISPLAY_ID);
++
++    mChoreographer.notifyMotion(
++            MotionArgsBuilder(AMOTION_EVENT_ACTION_HOVER_MOVE,
++                              AINPUT_SOURCE_MOUSE | AINPUT_SOURCE_TOUCHPAD)
++                    .pointer(TOUCHPAD_POINTER)
++                    .deviceId(DEVICE_ID)
++                    .displayId(ADISPLAY_ID_NONE)
++                    .build());
++
++    auto pc = assertPointerControllerCreated(ControllerType::MOUSE);
++    ASSERT_EQ(DISPLAY_ID, pc->getDisplayId());
++    pc->assertPosition(10, 20);
++    mTestListener.assertNotifyMotionWasCalled(
++            AllOf(WithCoords(10, 20), WithDisplayId(DISPLAY_ID), WithCursorPosition(10, 20)));
++}
++
+ TEST_F(PointerChoreographerTest, DoesNotMovePointerForMouseRelativeSource) {
+     mChoreographer.setDisplayViewports(createViewports({DISPLAY_ID}));
+     mChoreographer.setDefaultMouseDisplayId(DISPLAY_ID);
 diff --git a/frameworks/native/services/surfaceflinger/CompositionEngine/Android.bp b/frameworks/native/services/surfaceflinger/CompositionEngine/Android.bp
 index 4c9220bb288..87420dd7c65 100644
 --- a/frameworks/native/services/surfaceflinger/CompositionEngine/Android.bp
@@ -190129,10 +190301,10 @@ index c0b23d97d48..4aec5911ba1 100644
  }
 diff --git a/frameworks/native/services/surfaceflinger/CompositionEngine/src/ThimsyYuv420Converter.cpp b/frameworks/native/services/surfaceflinger/CompositionEngine/src/ThimsyYuv420Converter.cpp
 new file mode 100644
-index 00000000000..e0ee5bbe10c
+index 00000000000..67e84acee5d
 --- /dev/null
 +++ b/frameworks/native/services/surfaceflinger/CompositionEngine/src/ThimsyYuv420Converter.cpp
-@@ -0,0 +1,646 @@
+@@ -0,0 +1,657 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -190497,6 +190669,7 @@ index 00000000000..e0ee5bbe10c
 +    std::unordered_map<uint64_t, Image> images;
 +    uint64_t use = 0;
 +    bool broken = false;
++    bool cpuWaitsOnly = false;   // a fence sync failed once: wait() waits on the CPU from then on
 +
 +    bool initEgl() {
 +        if (ctx != EGL_NO_CONTEXT || broken) return !broken;
@@ -190637,21 +190810,31 @@ index 00000000000..e0ee5bbe10c
 +
 +    // As SkiaGLRenderEngine::waitGpuFence: a GPU-side wait, no CPU block. Takes the fd. The sync
 +    // owns the fd it is made from, so a dup is kept for the CPU wait if the GPU-side one fails.
++    // The fd is released before eglCreateSyncKHR, as SkiaGLRenderEngine does: Mali's driver can
++    // close it inside the call, and a unique_fd still owning it then is an fdsan abort that
++    // restarts SurfaceFlinger (tombstone of 2026-11-27, fd closed in eglCreateSyncKHR).
 +    void wait(base::unique_fd fd) {
 +        if (!fd.ok()) return;
++        if (cpuWaitsOnly) {
++            sync_wait(fd.get(), -1);
++            return;
++        }
 +        base::unique_fd cpuFd(dup(fd.get()));
 +        if (!cpuFd.ok()) {   // no fd to spare: wait on the CPU now
 +            sync_wait(fd.get(), -1);
 +            return;
 +        }
-+        const EGLint attribs[] = {EGL_SYNC_NATIVE_FENCE_FD_ANDROID, fd.get(), EGL_NONE};
++        const EGLint attribs[] = {EGL_SYNC_NATIVE_FENCE_FD_ANDROID, fd.release(), EGL_NONE};
 +        EGLSyncKHR sync = eglCreateSyncKHR(dpy, EGL_SYNC_NATIVE_FENCE_ANDROID, attribs);
-+        if (sync == EGL_NO_SYNC_KHR) {   // the fd is still ours: wait on the CPU
++        if (sync == EGL_NO_SYNC_KHR) {
++            // The driver may have closed the fd or kept it: it is never touched again here (at
++            // worst one fd is lost, once, as in SkiaGLRenderEngine). Wait on the dup, and on the
++            // CPU from now on, so a driver that always fails loses no more.
 +            ALOGW("eglCreateSyncKHR(native fence) failed: %#x; waiting on the CPU", eglGetError());
-+            sync_wait(fd.get(), -1);
++            cpuWaitsOnly = true;
++            sync_wait(cpuFd.get(), -1);
 +            return;
 +        }
-+        (void)fd.release();   // the sync owns it now
 +        const EGLint waited = eglWaitSyncKHR(dpy, sync, 0);
 +        eglDestroySyncKHR(dpy, sync);
 +        if (waited != EGL_TRUE) {
