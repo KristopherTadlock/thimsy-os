@@ -611,6 +611,7 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
     int idx;
     if (adding) {
         idx = nano_makeUniqueSystem(mXmbSystems, e.platform, e.platformId);
+        systemMadeHere(mXmbSystems[idx]);
         // Platform icon from the curated uniqueId map (the Daijishou display names do not match the
         // LibretroDB icon names); unmapped platforms fall back to a sanitized-name guess, then to the
         // generic cartridge inside resolveSystemIcon. Shared with the bulk auto-add path.

@@ -688,6 +688,23 @@ TEST(NanoSystemsCard, NothingWithoutObjects) {
     EXPECT_TRUE(list.isArray());
 }
 
+// ---- deviceOnlyKept: this device's own systems beside the card's (OA-56) ----
+
+TEST(NanoSystemsMergedView, ThisDevicesOwnSystemsStayBesideTheCards) {
+    // pico8 and the PSP were made here while no card was in use; gb is the card's; snes was the card's,
+    // and the card's list no longer has it.
+    const std::vector<std::pair<std::string, bool>> local = {
+        {"gb", false}, {"pico8", true}, {"snes", false}, {"psp", true}};
+    EXPECT_EQ(deviceOnlyKept(local, {"gb", "nes"}), (std::vector<size_t>{1, 3}));
+}
+
+TEST(NanoSystemsMergedView, TheCardsSystemWinsOverThisDevicesOwn) {
+    const std::vector<std::pair<std::string, bool>> local = {{"pico8", true}, {"psp", true}};
+    EXPECT_EQ(deviceOnlyKept(local, {"psp"}), (std::vector<size_t>{0}));   // the card has a psp
+    EXPECT_TRUE(deviceOnlyKept({}, {"psp"}).empty());
+    EXPECT_EQ(deviceOnlyKept(local, {}), (std::vector<size_t>{0, 1}));   // none of them on the card
+}
+
 // ---- LabelImport: the one-time label import, gamelist by gamelist (OA-55 Q5) ----
 
 TEST(NanoLabelImport, AnUnreadableGamelistHoldsUpOnlyItself) {

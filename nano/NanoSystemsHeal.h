@@ -164,6 +164,16 @@ int firstPlayerThatRuns(const std::vector<Player>& players,
 // out of *mine. Every other field stays this device's, in its place. Nothing when either is no object.
 void keepCardLaunchFields(njson::Value* mine, const njson::Value& card);
 
+// OA-56's one view of this device's systems and the card's. A system made while no card was in use is
+// this device's own (deviceOnly) and is never written into a card's systems list; the view shows it
+// beside the card's. When Nano takes the card's list (esdeStoreAdoptSystems), local is this device's
+// systems (id, deviceOnly) and cardIds the ids it takes from the card. A device-only system the card
+// lacks is kept, to be shown after the card's; one the card has is the card's (the card wins); any
+// other system the card lacks was the card's, and is left out as the card's list no longer has it.
+// The kept ones, as indexes into local, in order.
+std::vector<size_t> deviceOnlyKept(const std::vector<std::pair<std::string, bool>>& local,
+                                   const std::vector<std::string>& cardIds);
+
 // OA-55 Q5's one-time import of ES-DE's labels, made gamelist by gamelist so that one which cannot be
 // read does not keep it waiting for ever. The first pass reads every gamelist (retryOnly false); what
 // a pass reads is imported, and the gamelists it could not read are kept (retry: their ES-DE system

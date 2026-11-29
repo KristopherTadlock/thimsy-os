@@ -702,6 +702,7 @@ static njson::Value systemToJson(const NanoMenu::XmbSystem& sys) {
     o.set("builtin") = njson::Value::makeBool(sys.builtin);
     o.set("enabled") = njson::Value::makeBool(sys.noEmuHere ? sys.libraryEnabled : sys.enabled);
     if (sys.noEmuHere) o.set("noEmulator") = njson::Value::makeBool(true);   // this device's only (OA-55 Q15)
+    if (sys.deviceOnly) o.set("deviceOnly") = njson::Value::makeBool(true);  // never on a card (OA-56)
     o.set("order") = njson::Value::makeNumber(sys.order);
     o.set("displayName") = njson::Value::makeString(sys.name);
     o.set("shortname") = njson::Value::makeString(sys.shortname);
@@ -756,6 +757,7 @@ static NanoMenu::XmbSystem jsonToSystem(const njson::Value& o) {
     sys.builtin = o.getBool("builtin", false);
     sys.enabled = o.getBool("enabled", true);
     sys.noEmuHere = o.getBool("noEmulator");   // OA-55 Q15: hidden on this device; the library's choice kept
+    sys.deviceOnly = o.getBool("deviceOnly");  // OA-56: this device's own system
     if (sys.noEmuHere) {
         sys.libraryEnabled = sys.enabled;
         sys.enabled = false;
@@ -1114,13 +1116,14 @@ void NanoMenu::esdeKeptSystemsSave() {
     mEsdeKeptLoaded = true;
 }
 
-// The launch fields nano/systems.json holds for each system are per device (OA-46): the card's are kept
-// as they were read for a system the card has (nanosys::keepCardLaunchFields); this device writes its
-// own only for a system the card lacks, because the format requires them and shipped builds launch
-// from them. A system with no emulator here (OA-55 Q15) has none: it goes as a libretro-core with an
-// empty coreSo, which the format allows (systems.schema.json: coreSo "or empty"). A new build that
-// has the system keeps its own fields, and one new to it takes its image default; a shipped build's
-// adoption takes no empty core: it keeps its own fields, or leaves a system it lacks out.
+// OA-56: a system that is this device's own (deviceOnly, made while no card was in use) is never
+// written here; the merged view shows it beside the card's (esdeStoreAdoptSystems keeps it). The launch
+// fields nano/systems.json holds for each system are per device (OA-46): the card's are kept as they
+// were read for a system the card has (nanosys::keepCardLaunchFields). This device writes its own only
+// for a library system the card lacks (one made while the card is in use, or the built-ins a card
+// with no list yet gets), because the format requires them and shipped builds launch from them. Such
+// a system with no emulator here (OA-55 Q15) has none: it goes as a libretro-core with an empty
+// coreSo (systems.schema.json: coreSo "or empty"); a shipped build's adoption takes no empty core.
 std::string NanoMenu::esdeSystemsJson(const std::string& card) {
     if (!mEsdeKeptLoaded) {   // the card's systems Nano left out (esdeStoreAdoptSystems), from before a restart
         mEsdeKeptLoaded = true;
@@ -1150,6 +1153,7 @@ std::string NanoMenu::esdeSystemsJson(const std::string& card) {
     root.set("version") = njson::Value::makeNumber(1);
     njson::Value systems = njson::Value::makeArray();
     for (XmbSystem sys : mXmbSystems) {
+        if (sys.deviceOnly) continue;   // this device's own (OA-56)
         sys.scrapeUser.clear();
         sys.scrapePass.clear();
         sys.scrapeKey.clear();
@@ -1275,6 +1279,7 @@ bool NanoMenu::esdeStoreAdoptSystems() {
             sys.enabled = sys.libraryEnabled;
             sys.noEmuHere = false;
         }
+        sys.deviceOnly = false;   // the card's (a stray deviceOnly is not taken either)
         XmbSystem d;
         if (cur ? !cur->noEmuHere : !emuDefaultFields(sys, &d).empty()) {
             const XmbSystem& own = cur ? *cur : d;
@@ -1307,6 +1312,20 @@ bool NanoMenu::esdeStoreAdoptSystems() {
             }
     esdeKeptSystemsSave();
     if (safe.empty()) return false;
+    // OA-56: this device's own systems the card lacks stay in the view, after the card's.
+    std::vector<std::pair<std::string, bool>> local;
+    std::vector<std::string> cardIds;
+    for (const auto& c : mXmbSystems) local.emplace_back(c.id, c.deviceOnly);
+    int maxOrder = -1;
+    for (const auto& s : safe) {
+        cardIds.push_back(s.id);
+        maxOrder = std::max(maxOrder, s.order);
+    }
+    for (size_t i : nanosys::deviceOnlyKept(local, cardIds)) {
+        XmbSystem own = mXmbSystems[i];
+        own.order = ++maxOrder;
+        safe.push_back(std::move(own));
+    }
     list.swap(safe);
     if (!writeSystemsConfig(list)) return false;
     mEsdeSystemsAdopted = true;
@@ -1390,6 +1409,7 @@ void NanoMenu::systemsHealTick() {
             for (size_t i : nanosys::missingBundledSystems(cur, bun)) {
                 XmbSystem s = bundled[i];
                 s.order = ++maxOrder;
+                systemMadeHere(s);
                 invalidateSystemScan(s);
                 ALOGI("NanoMenu: the build's system %s restored", s.id.c_str());
                 mXmbSystems.push_back(std::move(s));
@@ -1540,6 +1560,7 @@ void NanoMenu::splitFoldersHealTick() {
         const int pick = !noneReady && !ready.empty() ? ready[0] : ci;
         const int idx = nano_makeUniqueSystem(mXmbSystems, mEmuCatalog[ci].platform, platformId);
         XmbSystem& s = mXmbSystems[idx];
+        systemMadeHere(s);
         applyEmuEntryToSystem(s, mEmuCatalog[pick]);
         s.iconRef = gsIconRefForPlatform(platformId, mEmuCatalog[ci].platform);
         for (const auto& f : a.folders) {
@@ -1801,6 +1822,7 @@ void NanoMenu::gsAutoAddTick() {
             const std::vector<int> ready = emuPlatformChoices(platformId, noneReady);
             const int ci = !noneReady && !ready.empty() ? ready[0] : c.catIdx;
             int idx = nano_makeUniqueSystem(mXmbSystems, mEmuCatalog[c.catIdx].platform, platformId);
+            systemMadeHere(mXmbSystems[idx]);
             applyEmuEntryToSystem(mXmbSystems[idx], mEmuCatalog[ci]);
             mXmbSystems[idx].iconRef = gsIconRefForPlatform(platformId, mEmuCatalog[c.catIdx].platform);
             ScanSource src; src.type = 0; src.value = full; src.subfolders = 1; mXmbSystems[idx].scanSources.push_back(src);

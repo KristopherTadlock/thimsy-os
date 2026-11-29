@@ -432,6 +432,15 @@ void keepCardLaunchFields(njson::Value* mine, const njson::Value& card) {
     }
 }
 
+std::vector<size_t> deviceOnlyKept(const std::vector<std::pair<std::string, bool>>& local,
+                                   const std::vector<std::string>& cardIds) {
+    const std::set<std::string> onCard(cardIds.begin(), cardIds.end());
+    std::vector<size_t> out;
+    for (size_t i = 0; i < local.size(); i++)
+        if (local[i].second && !onCard.count(local[i].first)) out.push_back(i);
+    return out;
+}
+
 bool labelImportReads(const LabelImport& state, const std::string& folder) {
     return !state.retryOnly || std::find(state.retry.begin(), state.retry.end(), folder) != state.retry.end();
 }

@@ -239,6 +239,9 @@ public:
         // (gsEmulatorChosen). libraryEnabled keeps the library's own choice, which the card keeps.
         bool noEmuHere = false;
         bool libraryEnabled = true;
+        // OA-56: made while no card was in use (systemMadeHere), so this device's own: shown beside the
+        // card's systems, never written into the card's list (esdeSystemsJson).
+        bool deviceOnly = false;
         int order = 0;             // explicit sort key within the Game category
         std::string name;
         std::string shortname;
@@ -3748,6 +3751,7 @@ private:
     // ---- Add / remove custom systems ----
     void gsAddSystem();                        // "Add New System" -> emulator picker in add mode
     void gsAddBlankSystem();                   // create a blank custom system + open its editor
+    void systemMadeHere(XmbSystem& s);         // OA-56: a new system; this device's own unless a card is in use
     // ES-DE-style bulk import: scan the chosen ROMs root's immediate subfolders, match each name to
     // an emulator-catalog platform (via the folder-alias table), and add every match that actually
     // holds a ROM as a system + scan source in one pass. Shows an "Added N systems" summary.
