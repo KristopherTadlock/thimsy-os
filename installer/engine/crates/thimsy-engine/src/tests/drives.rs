@@ -117,15 +117,34 @@ fn internal_disks_never_listed_even_with_all() {
 }
 
 #[test]
+fn internal_buses_never_listed_whatever_their_flags() {
+    // Windows calls a desktop's second SATA disk hot-pluggable when its port
+    // has hot-plug on: it must never be offered.
+    for bus in [Bus::Nvme, Bus::Sata, Bus::Sas, Bus::Scsi, Bus::Ata, Bus::Raid, Bus::Pcie] {
+        for (removable, hotplug) in [(false, true), (true, false), (true, true)] {
+            for all in [false, true] {
+                let r = raw(bus, removable, hotplug, 64 * GB);
+                assert!(
+                    classify(&r, all, None).is_none(),
+                    "{bus:?} removable={removable} hotplug={hotplug} all={all}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn other_buses_only_with_all_and_typed() {
-    let r = raw(Bus::Thunderbolt, false, true, 64 * GB);
-    assert!(classify(&r, false, None).is_none());
-    let d = classify(&r, true, None).unwrap();
-    assert_eq!(d.kind, "other");
-    assert_eq!(d.confirm_reason, Some("other_bus"));
-    // A hot-plug SATA disk is external too, and typed.
-    let d = classify(&raw(Bus::Sata, false, true, 64 * GB), true, None).unwrap();
-    assert_eq!(d.confirm, "typed");
+    for bus in [Bus::Thunderbolt, Bus::Firewire, Bus::Other] {
+        let r = raw(bus, false, true, 64 * GB);
+        assert!(classify(&r, false, None).is_none(), "{bus:?}");
+        let d = classify(&r, true, None).unwrap();
+        assert_eq!(d.kind, "other");
+        assert_eq!(d.confirm, "typed");
+        assert_eq!(d.confirm_reason, Some("other_bus"));
+        // Not hot-plug and not removable: internal, never listed.
+        assert!(classify(&raw(bus, false, false, 64 * GB), true, None).is_none());
+    }
 }
 
 #[test]

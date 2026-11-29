@@ -659,8 +659,15 @@ second):
   `usb_flash`, `usb_disk`, `other` (other external buses, only with
   `--all`).
 - Never listed, with or without `--all`: system disks, virtual disks, and
-  internal disks (a disk on any bus but SD or MMC with neither removable
-  media nor a hot-plug device; a computer's own SD slot is a card reader).
+  internal disks: every disk on SATA, ATA, NVMe, SAS, SCSI, RAID or PCIe,
+  whatever its removable and hot-plug flags say (Windows reports the
+  internal disks on SATA ports with hot-plug on as hot-pluggable), and a
+  disk on any other bus but SD or MMC with neither removable media nor a
+  hot-plug device. A computer's own SD slot is a card reader. So `other`
+  drives are external drives on Thunderbolt, FireWire and other buses;
+  eSATA disks and Thunderbolt NVMe enclosures, which report SATA or NVMe,
+  are never listed. `bus` is the disk's own bus: a USB reader or disk is
+  `usb` even where the host's driver stack calls it SCSI.
 - `confirm`: `plain`, or `typed` with `confirm_reason` `usb_disk`,
   `other_bus`, `large` (over 512 GB) or `filesystems` (NTFS, APFS, HFS+,
   ext4 or BitLocker on it). A typed drive's Write needs its size typed.

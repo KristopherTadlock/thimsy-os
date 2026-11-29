@@ -4,7 +4,8 @@
 //! linux-cfw-flow 5.2).
 //!
 //! The rules are applied here, never in the app: system, virtual and
-//! internal disks are never listed (not even with "Show all"); read-only and
+//! internal disks (every SATA, ATA, NVMe, SAS, SCSI, RAID or PCIe disk among
+//! them) are never listed (not even with "Show all"); read-only and
 //! too-small drives are listed but refused; USB disks, drives on other buses,
 //! drives over 512 GB and drives with NTFS, APFS, HFS+, ext4 or BitLocker
 //! volumes need a typed confirmation.
@@ -90,6 +91,8 @@ pub struct RawPartition {
 pub struct RawDisk {
     /// `\\.\PhysicalDrive3`, `/dev/disk4`, `/dev/sdb`.
     pub path: String,
+    /// The bus the disk itself is on: a USB card reader or disk is `usb`
+    /// even where the host's driver stack calls it SCSI.
     pub bus: Bus,
     #[serde(default)]
     pub vendor: String,
@@ -205,11 +208,19 @@ pub fn reported_table(raw: &RawDisk) -> crate::gpt::Summary {
     }
 }
 
-/// Whether the disk is the computer's own: on a bus that isn't SD or MMC,
-/// with neither removable media nor a hot-plug device (an internal SD or
-/// MMC slot is a card reader, not an internal disk).
+/// Whether the disk is the computer's own: any disk on SATA, ATA, NVMe, SAS,
+/// SCSI, RAID or PCIe, whatever its flags say (Windows reports the internal
+/// disks on SATA ports with hot-plug turned on as hot-pluggable), and a disk
+/// on any other bus but SD or MMC with neither removable media nor a
+/// hot-plug device. An internal SD or MMC slot is a card reader, not an
+/// internal disk. This leaves eSATA and Thunderbolt NVMe enclosures out too:
+/// they report the same buses as internal disks.
 pub fn internal(raw: &RawDisk) -> bool {
-    !matches!(raw.bus, Bus::Sd | Bus::Mmc) && !raw.removable_media && !raw.hotplug
+    match raw.bus {
+        Bus::Sata | Bus::Ata | Bus::Nvme | Bus::Sas | Bus::Scsi | Bus::Raid | Bus::Pcie => true,
+        Bus::Sd | Bus::Mmc => false,
+        _ => !raw.removable_media && !raw.hotplug,
+    }
 }
 
 /// The drive as listed, or None when it is never listed: a system,

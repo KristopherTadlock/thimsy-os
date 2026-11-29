@@ -148,13 +148,17 @@ Done.
   size, the volume labels on it now, what is mounted from it, and "Has a
   Thimsy games drive" when the engine finds one at this device's games start.
 - **Never listed, with or without "Show all"**: the computer's internal
-  disks (non-removable disks on SATA, NVMe, SAS, SCSI, RAID or PCIe buses;
-  an internal SD or MMC slot is a card reader, not an internal disk), system
-  disks and virtual disks (plan 8.5's rules, applied in the engine). Shown but
-  disabled: read-only ("Write-protected: slide the card's lock switch up"),
-  too small for this device ("Too small: needs 8 GB").
+  disks (every disk on SATA, ATA, NVMe, SAS, SCSI, RAID or PCIe, whatever
+  its hot-plug flags say, and non-removable, non-hot-plug disks on other
+  buses; an internal SD or MMC slot is a card reader, not an internal
+  disk), system disks and virtual disks (plan 8.5's rules, applied in the
+  engine). Shown but disabled: read-only ("Write-protected: slide the
+  card's lock switch up"), too small for this device ("Too small: needs
+  8 GB").
 - "Show all" (advanced) adds external drives on other buses (Thunderbolt,
-  FireWire, hot-plug eSATA). Every one of them needs the typed confirmation.
+  FireWire). Every one of them needs the typed confirmation. eSATA disks and
+  Thunderbolt NVMe enclosures report SATA or NVMe, as internal disks do, so
+  they are never listed (section 8, question 9).
 - The pick is bound to the drive's fingerprint. If the drive goes away or its
   fingerprint changes (another card in the same reader), the pick is cleared
   and a notice says "The card was removed or changed. Choose it again." The
@@ -430,14 +434,18 @@ again on every change with `--watch` (polled about once a second, as `detect
 
 - `kind`: `card`, `usb_flash`, `usb_disk`, `other` (only with `--all`).
 - **Never listed, with or without `--all`:** system disks and virtual disks
-  (plan 8.5), and **internal disks**: Windows, a disk whose bus is SATA,
-  NVMe, SAS, SCSI, ATA, RAID or a PCIe-attached type, or a disk on any bus
-  that is not SD or MMC, when `STORAGE_HOTPLUG_INFO` reports neither
-  removable media nor a hot-plug device; macOS, `Internal` and not
+  (plan 8.5), and **internal disks**. On every host, a disk whose bus is
+  SATA, NVMe, SAS, SCSI, ATA, RAID or a PCIe-attached type is internal,
+  whatever its removable and hot-plug flags say (Windows reports internal
+  SATA disks on ports with hot-plug on as hot-pluggable). On other buses:
+  Windows, a disk that is not SD or MMC when `STORAGE_HOTPLUG_INFO` reports
+  neither removable media nor a hot-plug device; macOS, `Internal` and not
   `RemovableMedia` (unless `BusProtocol` is Secure Digital, plan 8.5);
   Linux, `removable` 0 and not hot-plug (UDisks2 `Drive.Removable`,
   `Drive.Ejectable` and `ConnectionBus` all say internal) and not on
-  `usb`, `sdio` or `mmc`. An `other` drive is therefore always external.
+  `usb`, `sdio` or `mmc`. An `other` drive is therefore always external
+  (Thunderbolt, FireWire). The drive layers report the disk's own bus: a
+  USB reader is `usb` even where the driver stack calls it SCSI.
 - `confirm`: `plain`, or `typed` with `confirm_reason` `usb_disk`,
   `other_bus` (every `kind: other` drive), `large` (over 512 GB) or
   `filesystems`.
@@ -947,6 +955,14 @@ swapping a card, the wipe's new fingerprint).
 7. **Minimum card.** Recommend `min_bytes` 7,000,000,000 (so every card sold
    as 8 GB passes) and a recommendation of 32 GB shown on the Downloads step.
 8. **Android hosts.** Not offered: the engine doesn't run on Android yet.
+9. **eSATA and Thunderbolt NVMe (owner).** A disk on SATA, NVMe or another
+   internal bus is never listed, whatever its hot-plug flags say, because
+   Windows calls a desktop's internal SATA disks hot-pluggable when their
+   port allows it. The cost: eSATA disks and Thunderbolt NVMe enclosures,
+   which report the same buses, can't be written either. Recommend keeping
+   it so: a card reader or USB reader works for every card, and the rule is
+   the only safety layer below the app. The engine and its tests follow
+   this reading until the owner says otherwise.
 
 ## 9. Changes after the review (2026-11-29)
 
