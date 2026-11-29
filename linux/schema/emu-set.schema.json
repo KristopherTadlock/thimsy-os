@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://thimsy.invalid/linux/schema/emu-set.schema.json",
   "title": "Thimsy emulator_config/devices/<id>/device.json",
-  "description": "The label of one device's emulator set on a card (OA-46, OA-55 Q8; LIBRARY-FORMAT.md 4.24; per_device_config_plan.md 1, 2.2). Written last, so a set folder without it is partial and never used as the truth. The id equals the folder's name. Only the device whose id it is writes it. The device's local copy also carries 'changed' and 'migration', which never go to the card, so this schema refuses them. Not the hardware device.json (device.schema.json). Thimsy-new file: this schema is what a writer of contract major 1 emits; readers keep unknown fields. Only the draft-07 keywords linux/tools/thimsy-import/thimsy_import/devicejson.py validates are used.",
+  "description": "The label of one device's emulator set on a card (OA-46, OA-55 Q8; LIBRARY-FORMAT.md 4.24; per_device_config_plan.md 1, 2.2). Written last, so a set folder without it is partial and never used as the truth. The id equals the folder's name. Only the device whose id it is writes it. The device's local copy also carries 'live' (which set the live files hold, OA-56) and 'migration', which never go to the card, so this schema refuses them. Not the hardware device.json (device.schema.json). Thimsy-new file: this schema is what a writer of contract major 1 emits; readers keep unknown fields. Only the draft-07 keywords linux/tools/thimsy-import/thimsy_import/devicejson.py validates are used.",
   "type": "object",
   "required": ["version", "id", "platform"],
   "additionalProperties": false,

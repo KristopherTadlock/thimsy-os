@@ -109,8 +109,6 @@ LINUX_MAY_ADD = re.compile(
     r"^(?:ES-DE/nano/format\.json$"
     r"|emulator_config/card\.json$"
     r"|emulator_config/devices/linux-" + SET_ID + "/"
-    r"|emulator_config/conflicts/linux-" + SET_ID + "/"
-    r"|emulator_config/fallback/[A-Za-z0-9-]+/[a-z0-9_-]+/"
     r"|emulator_config/retroarch/(?:saves|states)/(?:[^/]+/)*[^/]+$"
     r"|emulator_config/ppsspp/PSP/(?:SAVEDATA|PPSSPP_STATE)/"
     r"|emulator_config/scummvm/saves/"
@@ -280,7 +278,8 @@ class Rejections(unittest.TestCase):
                 ("a space", lambda d: d.update(id="linux-9c1d 0e7a42")),
                 ("a serial ending in '.', which FAT and exFAT drop",
                  lambda d: d.update(id="linux-9c1d0e7a42.")),
-                ("the local-only 'changed' field", lambda d: d.update(changed=True)),
+                ("the local-only 'live' field", lambda d: d.update(live="local")),
+                ("the dropped 'changed' field (OA-56)", lambda d: d.update(changed=True)),
                 ("the local-only 'migration' field", lambda d: d.update(migration="slots-pending")),
                 ("the user's device name", lambda d: d.update(deviceName="My ARC")),
                 ("an unknown id source", lambda d: d.update(source="mac")),
@@ -503,22 +502,59 @@ class Vectors(unittest.TestCase):
         for name in ("Thimsy/PortMaster.img", "/storage/ports"):
             self.assertIn(name, text)
 
-    def test_link_merge_conflicts_are_kept_under_linux_own_id(self):
-        """4.15: Linux writes conflicts/ only under its own id; section 3 lists it, the fallback and PortMaster."""
-        self.assertRegex("emulator_config/conflicts/linux-9c1d0e7a42b35f86/ppsspp/PSP/SAVEDATA/x/DATA.BIN",
-                         LINUX_MAY_ADD)
-        self.assertNotRegex("emulator_config/conflicts/android-0123456789abcdef/ppsspp/PSP/SAVEDATA/x/DATA.BIN",
-                            LINUX_MAY_ADD)
-        # A shared file that lost a clash keeps its own name (4.15); the fallback is under its card's id.
-        self.assertRegex("emulator_config/conflicts/linux-9c1d0e7a42b35f86/ppsspp/PSP/SAVEDATA/x/DATA.BIN.20261128-2",
-                         LINUX_MAY_ADD)
-        self.assertRegex("emulator_config/fallback/1A2B-3C4D/ppsspp/PSP/SAVEDATA/x/DATA.BIN", LINUX_MAY_ADD)
-        self.assertNotRegex("emulator_config/fallback/ppsspp/DATA.BIN", LINUX_MAY_ADD)
+    def test_no_clash_copies_or_fallback_on_the_card(self):
+        """4.15 (OA-56): nothing local is overwritten and nothing is merged back, so no build writes
+        emulator_config/conflicts/ or emulator_config/fallback/; section 3 lists PortMaster but neither."""
+        for rel in ("emulator_config/conflicts/linux-9c1d0e7a42b35f86/ppsspp/PSP/SAVEDATA/x/DATA.BIN",
+                    "emulator_config/conflicts/linux-9c1d0e7a42b35f86/ppsspp/PSP/SAVEDATA/x/DATA.BIN.20261128-2",
+                    "emulator_config/fallback/1A2B-3C4D/ppsspp/PSP/SAVEDATA/x/DATA.BIN"):
+            with self.subTest(file=rel):
+                self.assertNotRegex(rel, LINUX_MAY_ADD)
+        for card in (ANDROID, LINUXW):
+            for folder in ("conflicts", "fallback"):
+                self.assertFalse((card / "emulator_config" / folder).exists(), (card.name, folder))
         tree = DOC.read_text(encoding="utf-8").split("## 3. Layout and owners", 1)[1].split("## 4.", 1)[0]
-        for folder in ("conflicts/<id>/", "fallback/<card id>/<card folder>/", "PortMaster.img"):
-            self.assertIn(folder, tree)
+        self.assertIn("PortMaster.img", tree)
+        for folder in ("conflicts/<id>/", "fallback/<card id>/"):
+            self.assertNotIn(folder, tree, "withdrawn by OA-56")
         for gone in ("slot-kept/", "thimsy-older/", ".thimsy-run.json", "<family>", "states/<core>"):
             self.assertNotIn(gone, tree, "dropped by OA-55")
+
+    def test_changes_waiting_for_a_card_stay_on_the_device(self):
+        """4.24 (plan 5.1, OA-56): a change bound for a card that cannot be written (the card away,
+        read-only, inside the grace, a run cut short) waits on the device, never on a card and never
+        in the local set, and is never dropped, so no build writes a held folder to the card."""
+        for rel in ("emulator_config/held/1A2B-3C4D/retroarch/retroarch.cfg",
+                    "emulator_config/devices/held/1A2B-3C4D/retroarch/retroarch.cfg"):
+            with self.subTest(file=rel):
+                self.assertNotRegex(rel, LINUX_MAY_ADD)
+        for card in (ANDROID, LINUXW):
+            self.assertFalse((card / "emulator_config" / "held").exists(), card.name)
+        text = DOC.read_text(encoding="utf-8")
+        tree = text.split("## 3. Layout and owners", 1)[1].split("## 4.", 1)[0]
+        self.assertNotIn("held/", tree, "held changes are device data")
+        sets = text.split("### 4.24 ", 1)[1].split("### 4.25 ", 1)[0]
+        self.assertIn("emu-set/held/<card id>/", sets)
+        self.assertIn("tried again at each sweep", sets)
+        self.assertIn("never dropped", sets)
+        self.assertIn("In use, changes waiting", sets)
+        self.assertNotIn("set unusable", text, "a failed write waits; nothing is put back over it")
+        gamelists = text.split("### 4.2 ", 1)[1].split("### 4.3 ", 1)[0]
+        self.assertNotIn("30 days", gamelists, "a play line keyed to a card does not expire")
+        self.assertIn("Discard waiting changes", gamelists)
+
+    def test_no_card_writes_the_devices_own_files_at_migration(self):
+        """4.17, 4.22, 4.24 (plan 6.1, OA-56): a shipped build's card files become this device's
+        card set on that card; nothing from a card goes into the local set or the internal root."""
+        text = DOC.read_text(encoding="utf-8")
+        retroarch = text.split("### 4.17 ", 1)[1].split("### 4.18 ", 1)[0]
+        self.assertNotIn("into the device's local set", retroarch)
+        self.assertIn("never into the local set or the internal root", retroarch)
+        playlists = text.split("### 4.22 ", 1)[1].split("### 4.23 ", 1)[0]
+        self.assertIn("not to a card", playlists)
+        sets = text.split("### 4.24 ", 1)[1].split("### 4.25 ", 1)[0]
+        self.assertIn("makes the local set from the device's own files only", sets)
+        self.assertNotIn("copies slot 2's set over", sets, "the move back copies no set (OA-56)")
 
     def test_launch_fields_are_kept_as_read(self):
         a = {s["id"]: s for s in card_json(ANDROID, "ES-DE/nano/systems.json")["systems"]}

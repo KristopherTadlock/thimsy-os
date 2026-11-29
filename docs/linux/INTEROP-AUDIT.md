@@ -55,7 +55,7 @@ Shipped Android builds never check a `version` field, so any format change must 
 
 ## Proposed direction (to become the card contract)
 
-The contract is now written: [LIBRARY-FORMAT.md](../../LIBRARY-FORMAT.md), with schemas in `linux/schema/` and test vectors in `linux/tests/fixtures/card/`. Its section 9 maps each gap above to where its fix lands. The owner's rethink of config portability (`docs/linux/DECISIONS.md` OA-46 to OA-55, designed in [per_device_config_plan.md](../../per_device_config_plan.md)) replaced parts of this direction; those are marked below.
+The contract is now written: [LIBRARY-FORMAT.md](../../LIBRARY-FORMAT.md), with schemas in `linux/schema/` and test vectors in `linux/tests/fixtures/card/`. Its section 9 maps each gap above to where its fix lands. The owner's rethink of config portability (`docs/linux/DECISIONS.md` OA-46 to OA-56, designed in [per_device_config_plan.md](../../per_device_config_plan.md)) replaced parts of this direction; those are marked below.
 
 - **Nothing new is written as an absolute path for the store's own volume.** Paths are relative, `%ROMPATH%`, folder-relative game keys or `%CARDID%`. Readers accept every legacy form. `emulator_config/card.json` lists every id each platform has seen for this card.
 - **Each platform keeps its own choices.** *(Superseded by OA-46, OA-53 and OA-55. Now: each device keeps its own emulator settings and picks in `emulator_config/devices/<id>/`, and saves, save states and BIOS are shared on the card by every device. RetroArch's saves stay beside the ROM, one for every core, and states where RetroArch keeps them; there are no save-family or per-core folders. PortMaster is on the card in `Thimsy/PortMaster.img`, for Linux only.)* Linux uses `nano/systems.linux.json` and its own folders under `emulator_config/<emu>/linux/`. Shared emulator data (RetroArch BIOS and cheats, PPSSPP saves, ScummVM saves) lives in one place. Save states never cross platforms.
@@ -72,7 +72,7 @@ These are in [interop-2026-11-26/contract.md](interop-2026-11-26/contract.md), s
 - Q4: Who owns systems.json?
 - Q5: Save states and different-core saves. *(Answered by OA-55: saves beside the ROM for every core, states where RetroArch keeps them.)*
 - Q6: A play journal on the card.
-- Q7: Which card wins on a two-slot device.
+- Q7: Which card wins on a two-slot device. *(Answered by OA-56: one storage device is in use at a time, chosen by the prompt "Use the files on this storage device?" at each attachment; the device's own files are never changed by a card, and no card wins over another.)*
 - Q8: Standalone settings: shared or per platform?
 - Q9: Systems with no Linux emulator. *(Answered by OA-22; OA-55 Q15 refines it: a system is disabled on a device with no emulator set for it.)*
 - Q10: What "playlists" means.
