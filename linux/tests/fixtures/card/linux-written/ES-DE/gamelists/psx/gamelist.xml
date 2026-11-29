@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <alternativeEmulator>
-	<label>PCSX ReARMed</label>
+	<label>Beetle PSX HW</label>
 </alternativeEmulator>
 <gameList>
 	<game>
@@ -17,6 +17,5 @@
 		<name>Spyro the Dragon</name>
 		<hidden>true</hidden>
 		<favorite>true</favorite>
-		<altemulator>PCSX ReARMed</altemulator>
 	</game>
 </gameList>
