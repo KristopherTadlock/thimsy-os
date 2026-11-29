@@ -52,7 +52,7 @@ The label comes from `/dev/block/vold/public:M,m` (FAT/exFAT volume label), read
 
 ### 2. Two drive settings, with internal storage as the fallback
 
-> **Superseded in part (2026-11-27, `docs/linux/DECISIONS.md` OA-49, OA-52, OA-53).** Gamelists, collections and media live on the drive only, with no device mirror (OA-49), so option A's internal copy of `gamelist.xml`, collections and ES-DE settings is dropped: with the drive out, ES-DE uses the internal store's own files, never a copy of the drive's. Saves, save states, BIOS and emulated system storage are shared storage with no mirror either (OA-52, OA-53), so the fallback covers emulator settings files only, and an emulator whose shared storage is on the removed drive does not start until the drive is back (`per_device_config_plan.md` §2.7 and its question 20). Lines below that this changes are marked *(superseded)*.
+> **Superseded in part (2026-11-27, `docs/linux/DECISIONS.md` OA-49, OA-52, OA-53).** Gamelists, collections and media live on the drive only, with no device mirror (OA-49), so option A's internal copy of `gamelist.xml`, collections and ES-DE settings is dropped: with the drive out, ES-DE uses the internal store's own files, never a copy of the drive's. Saves, save states, BIOS and emulated system storage are shared storage with no mirror either (OA-52, OA-53), so the fallback covers emulator settings files only. *(Superseded in turn, OA-55 Q20:)* with the drive out, an emulator whose shared storage is on it starts from an internal fallback that holds only what is written meanwhile; it is merged back when that drive returns (`per_device_config_plan.md` §2.7). `storage.needs_card_to_start` keeps the blocking rule for an emulator that cannot run without its drive. Lines below that this changes are marked *(superseded)*.
 Two settings under **Settings > Storage**:
 - **ES-DE Drive** (`persist.gammaos.nano.storage.esde_drive`)
 - **Emulator Settings Drive** (`persist.gammaos.nano.storage.emu_drive`)
@@ -65,7 +65,7 @@ Each holds a volume id, or `internal`. Each row lists Internal Storage and every
   - Re-pointing goes through `fileJobRelocate` with nothing to copy, which rewrites the emulators' paths, the SAF grants and the symlinks.
 - **The drive is removed:** that setting falls back to internal storage within the existing 10-s grace.
   - ES-DE reads `/sdcard/ES-DE` again *(superseded, OA-49: the internal store's own files, not a mirror of the drive's)*.
-  - The emulators are re-pointed to their internal settings (see section 3) *(superseded, OA-52, OA-53: settings only; an emulator with shared storage on the drive waits for it)*.
+  - The emulators are re-pointed to their internal settings (see section 3) *(superseded, OA-52, OA-53: settings only; superseded again by OA-55 Q20: an emulator with shared storage on the drive starts from the internal fallback, merged back when the drive returns, `per_device_config_plan.md` §2.7)*.
   - A banner says "<drive> was removed: ES-DE / emulator settings are on internal storage now".
   - The saved choice stays: when the same drive (same volume id) comes back, both settings return to it, with a banner.
   - A different drive inserted meanwhile is never adopted automatically. It shows up in the two rows for the user to choose.
@@ -83,7 +83,7 @@ While a drive holds the settings, internal storage has either nothing (the move 
 ### 3. Emulator settings on any drive
 - **Adoption and sync** use the Emulator Settings Drive, whatever its kind. `emuSdSlotCard()` becomes `emuSettingsDrive()`, with the same callers.
 - **The sync base** (`/data/system/nano_emu_sync.txt`) is already keyed by volume id, so each drive keeps its own history.
-- **`repoint()`** only ever retargets to the chosen drive or to internal storage, never to "any present drive". On removal it re-points the emulators that named the drive's `emulator_config` to their internal locations *(superseded, OA-52, OA-53: their settings only; shared storage is never re-pointed to an internal copy)*.
+- **`repoint()`** only ever retargets to the chosen drive or to internal storage, never to "any present drive". On removal it re-points the emulators that named the drive's `emulator_config` to their internal locations *(superseded, OA-52, OA-53: their settings only; shared storage is never re-pointed to an internal copy of the drive. OA-55 Q20: it is re-pointed to the internal fallback, which starts empty and is merged back when the drive returns, `per_device_config_plan.md` §2.7)*.
 - **The leftover mixed state** (emulators pointed at USB, `emu_sd=1`, nothing adopted) becomes Emulator Settings Drive = that USB drive the first time this build runs.
 - **`persist.gammaos.nano.emu_sd` and `emu_sd_card`** migrate into `emu_drive`.
 
