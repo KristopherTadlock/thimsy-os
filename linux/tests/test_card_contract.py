@@ -520,10 +520,10 @@ class Vectors(unittest.TestCase):
         for gone in ("slot-kept/", "thimsy-older/", ".thimsy-run.json", "<family>", "states/<core>"):
             self.assertNotIn(gone, tree, "dropped by OA-55")
 
-    def test_changes_waiting_for_a_card_stay_on_the_device(self):
-        """4.24 (plan 5.1, OA-56): a change bound for a card that cannot be written (the card away,
-        read-only, inside the grace, a run cut short) waits on the device, never on a card and never
-        in the local set, and is never dropped, so no build writes a held folder to the card."""
+    def test_a_change_a_card_cannot_take_is_lost(self):
+        """4.24 (plan 5.1, OA-60 Q34): a change bound for a card that cannot be written (the card
+        pulled, read-only, gone when the grace ends) is lost. Nothing waits on the device for a card,
+        so no build writes a held folder anywhere, and there is no Discard action."""
         for rel in ("emulator_config/held/1A2B-3C4D/retroarch/retroarch.cfg",
                     "emulator_config/devices/held/1A2B-3C4D/retroarch/retroarch.cfg"):
             with self.subTest(file=rel):
@@ -532,16 +532,43 @@ class Vectors(unittest.TestCase):
             self.assertFalse((card / "emulator_config" / "held").exists(), card.name)
         text = DOC.read_text(encoding="utf-8")
         tree = text.split("## 3. Layout and owners", 1)[1].split("## 4.", 1)[0]
-        self.assertNotIn("held/", tree, "held changes are device data")
+        self.assertNotIn("held/", tree, "no held folder (OA-60 Q34)")
         sets = text.split("### 4.24 ", 1)[1].split("### 4.25 ", 1)[0]
-        self.assertIn("emu-set/held/<card id>/", sets)
-        self.assertIn("tried again at each sweep", sets)
-        self.assertIn("never dropped", sets)
-        self.assertIn("In use, changes waiting", sets)
-        self.assertNotIn("set unusable", text, "a failed write waits; nothing is put back over it")
+        self.assertIn("A change a card cannot take is lost", sets)
+        self.assertIn("no `held/` folder", sets)
+        self.assertIn("no Discard action", sets)
+        for gone in ("emu-set/held/<card id>/", "In use, changes waiting", "never dropped"):
+            self.assertNotIn(gone, sets, "withdrawn by OA-60 Q34")
+        self.assertIn("one recorded exception", sets, "the power-cut take-back stays")
+        self.assertNotIn("set unusable", text, "nothing is put back over a change while the card is in use")
         gamelists = text.split("### 4.2 ", 1)[1].split("### 4.3 ", 1)[0]
-        self.assertNotIn("30 days", gamelists, "a play line keyed to a card does not expire")
-        self.assertIn("Discard waiting changes", gamelists)
+        self.assertNotIn("30 days", gamelists)
+        self.assertIn("30-day expiry", gamelists, "a play line keeps today's expiry (OA-60 Q34)")
+        self.assertNotIn("Discard waiting changes clears", gamelists)
+
+    def test_a_switch_takes_the_old_cards_changes_first(self):
+        """1.1 and 4.24 (plan 4.4, 5.1; OA-56, OA-60 Q33 and Q34): at a switch the card in use is
+        still attached, so the live files' changes go into its set before the put-back, and a switch
+        asked for during a game waits until the emulator exits; only a change it cannot take is lost."""
+        text = DOC.read_text(encoding="utf-8")
+        card = text.split("### 1.1 ", 1)[1].split("### 1.2 ", 1)[0]
+        sets = text.split("### 4.24 ", 1)[1].split("### 4.25 ", 1)[0]
+        for section in (card, sets):
+            self.assertIn("switches to it", section)
+            self.assertIn("go into", section)
+            self.assertIn("waits until", section)
+        self.assertIn("only a change it cannot take is lost", card)
+        self.assertNotIn("***proposed***):", sets.split("**In use, card can't be written**", 1)[1][:40],
+                         "the live-file keeping is for owner audit, not proposed")
+
+    def test_systems_are_merged_at_run_time_only(self):
+        """4.8 (plan 2.3, OA-60): one entry per platform, a number for a clashing name, the merge
+        writes neither list, and the moves copy what they always copied."""
+        systems = DOC.read_text(encoding="utf-8").split("### 4.8 ", 1)[1].split("### 4.9 ", 1)[0]
+        for phrase in ("merged at run time only", "The same platform", "New System 2",
+                       "the stored name is unchanged", "Move ES-DE to microSD"):
+            self.assertIn(phrase, systems)
+        self.assertNotIn("is never written into this list (OA-56", systems, "replaced by OA-60")
 
     def test_no_card_writes_the_devices_own_files_at_migration(self):
         """4.17, 4.22, 4.24 (plan 6.1, OA-56): a shipped build's card files become this device's

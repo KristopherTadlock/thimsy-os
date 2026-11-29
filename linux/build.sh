@@ -43,6 +43,10 @@
 # THIMSY_BUILD_DIR (default <work>/build): Buildroot, the output trees, ccache
 #   and the unpacked SDK. ext4 only: never under /mnt/<drive> (plan section 10).
 # THIMSY_PYTHON (default python3) runs tools/defconfig.py.
+# THIMSY_SS_CREDS names the ScreenScraper developer credentials file (default
+#   <repo>/keys/screenscraper_dev.local.txt, gitignored; an ext4 clone has no
+#   keys/, so name the Windows checkout's file): when it exists, Nano gets the
+#   obfuscated credentials (OA-59, tools/ss_creds.py); without it, none.
 # The container exports THIMSY_BUILD_TARGET=<target>, THIMSY_GIT_SHA,
 # THIMSY_VERSION (the tag with --publish, else git describe) and, for card,
 # THIMSY_DEVICES to the post-build and post-image scripts.
@@ -62,6 +66,11 @@ PY="${THIMSY_PYTHON:-python3}"
 WORK="${THIMSY_WORK:-$REPO/work/linux}"
 BUILD_DIR="${THIMSY_BUILD_DIR:-$WORK/build}"
 SDK_NAME="aarch64-buildroot-linux-gnu_sdk-buildroot"
+# The obfuscated ScreenScraper header (OA-59), under THIMSY_BUILD_DIR (/build in
+# the container); SS_CREDS_H is its container path when there is one.
+SS_DIR="thimsy-secrets"
+SS_HEADER="NanoScraperDevCreds.gen.h"
+SS_CREDS_H=""
 
 say() { printf 'build.sh: %s\n' "$*" >&2; }
 die() { code="$1"; shift; say "$*"; exit "$code"; }
@@ -307,6 +316,20 @@ if [ "$publish" = 1 ]; then
   run git -C "$REPO" archive --format=tar.gz --prefix="thimsy-os-$TAG/" \
     -o "$IMAGES/thimsy-os-$TAG-source.tar.gz" HEAD
 fi
+# The ScreenScraper developer credentials (OA-59): when $THIMSY_SS_CREDS or the
+# gitignored keys/screenscraper_dev.local.txt exists, Android's generator
+# (nano/gen_ss_creds.py) writes the obfuscated header into the build directory,
+# off the repository, dl/ and images/, and thimsy-nano.mk copies it into Nano's
+# extracted source before CMake runs. The raw file is only read; the tarballs
+# above, the source archive and legal-info never hold it or the header. Without
+# the file Nano builds without built-in credentials.
+step creds "tools/ss_creds.py prepare: \$THIMSY_SS_CREDS or keys/screenscraper_dev.local.txt -> $SS_DIR/$SS_HEADER, obfuscated (no file: Nano without built-in credentials)"
+if [ "$dry" = 0 ]; then
+  "$PY" "$HERE/tools/ss_creds.py" prepare --repo "$REPO" --out "$BUILD_DIR/$SS_DIR/$SS_HEADER" \
+    --not-under "$DL" --not-under "$WORK/images" >/dev/null ||
+    die 1 "the ScreenScraper developer credentials could not be prepared (tools/ss_creds.py)"
+  [ ! -f "$BUILD_DIR/$SS_DIR/$SS_HEADER" ] || SS_CREDS_H="/build/$SS_DIR/$SS_HEADER"
+fi
 fi
 
 # -- Buildroot in Docker. -----------------------------------------------------
@@ -320,6 +343,7 @@ docker run --rm --platform "$PLATFORM" \
   -e SDK_NAME="$SDK_NAME" -e MAKE_TARGETS="$MAKE_TARGETS" -e CLEAN="$clean" \
   -e THIMSY_GIT_SHA="$SHA" -e THIMSY_BUILD_TARGET="$TARGET" -e THIMSY_DEVICES="$DEVICES" \
   -e THIMSY_VERSION="$VERSION" -e THIMSY_DIRTY="$DIRTY" -e PUBLISH="$publish" -e STAMP_NAME="$STAMP_NAME" \
+  -e SS_CREDS_H="$SS_CREDS_H" -e SS_HEADER="$SS_HEADER" \
   "$DOCKER_IMAGE" sh -euc '
   export DEBIAN_FRONTEND=noninteractive FORCE_UNSAFE_CONFIGURE=1
   apt-get -qq update >/dev/null
@@ -352,8 +376,23 @@ docker run --rm --platform "$PLATFORM" \
   # The stamp says which commit the images are from; it goes first, so a failed
   # build leaves none (build.sh reads a tier stamp before a hardware pack).
   [ -n "${THIMSY_DEVICES:-}" ] || rm -f "$O/images/$STAMP_NAME"
+  # Nano configured with other credentials than this run has (OA-59): its
+  # configure hook runs only once per build tree, so its stamps go, as
+  # thimsy-nano-reconfigure would remove them, and it is configured and built
+  # again with the header of this run (or none).
+  nb="$O/build/thimsy-nano-$THIMSY_GIT_SHA"
+  if [ -z "${THIMSY_DEVICES:-}" ] && [ -f "$nb/.stamp_configured" ]; then
+    stale=0
+    if [ -n "$SS_CREDS_H" ]; then
+      cmp -s "$SS_CREDS_H" "$nb/$SS_HEADER" || stale=1
+    elif [ -e "$nb/$SS_HEADER" ]; then
+      stale=1
+    fi
+    [ "$stale" = 0 ] || rm -f "$nb/.stamp_configured" "$nb/.stamp_built" "$nb"/.stamp_*installed
+  fi
   # shellcheck disable=SC2086
   make -C "$B" O="$O" THIMSY_GIT_SHA="$THIMSY_GIT_SHA" THIMSY_SRC_DIR=/dl/thimsy-src \
+    ${SS_CREDS_H:+THIMSY_NANO_SS_CREDS_H="$SS_CREDS_H"} \
     $MAKE_TARGETS >/images/build.log 2>&1 || { tail -40 /images/build.log >&2; exit 1; }
   if [ -z "${THIMSY_DEVICES:-}" ]; then
     mkdir -p "$O/images"

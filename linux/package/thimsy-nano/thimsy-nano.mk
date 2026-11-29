@@ -69,4 +69,20 @@ define THIMSY_NANO_CHECK_SOURCE
 endef
 THIMSY_NANO_PRE_DOWNLOAD_HOOKS += THIMSY_NANO_CHECK_SOURCE
 
+# The ScreenScraper developer credentials (decision OA-59): linux/build.sh
+# passes THIMSY_NANO_SS_CREDS_H, the obfuscated NanoScraperDevCreds.gen.h that
+# linux/tools/ss_creds.py made with nano/gen_ss_creds.py, when the build has the
+# credentials file. It goes into the extracted source only, next to
+# NanoScraperDevCreds.h, whose __has_include picks it up; the source tarball
+# (and so legal-info) never holds it, and nothing installs it. Without it any
+# earlier copy is removed and Nano builds without built-in credentials. The
+# consumers are touched, as gen_ss_creds.py does, because a header found by
+# __has_include is not in their recorded dependencies until it exists.
+define THIMSY_NANO_SS_CREDS
+	rm -f $(@D)/NanoScraperDevCreds.gen.h
+	$(if $(THIMSY_NANO_SS_CREDS_H),install -m 0600 $(THIMSY_NANO_SS_CREDS_H) $(@D)/NanoScraperDevCreds.gen.h)
+	grep -l 'NanoScraperDevCreds\.h' $(@D)/*.cpp | xargs -r touch
+endef
+THIMSY_NANO_PRE_CONFIGURE_HOOKS += THIMSY_NANO_SS_CREDS
+
 $(eval $(cmake-package))
