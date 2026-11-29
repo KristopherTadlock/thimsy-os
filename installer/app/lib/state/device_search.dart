@@ -12,14 +12,18 @@ String normalizeForSearch(String s) =>
 /// Case, spaces and punctuation are ignored. The whole query may match one
 /// field ("rg cube" → "Anbernic RG Cube"), or each word may match some
 /// field ("anbernic t820" → Anbernic devices with a Unisoc T820).
-bool deviceMatches(DeviceInfo d, String query) {
+bool deviceMatches(DeviceInfo d, String query) =>
+    textMatches([d.name, d.maker, d.soc], query);
+
+/// [deviceMatches] for a Linux catalog product.
+bool productMatches(LinuxProduct p, String query) =>
+    textMatches([p.name, p.maker, p.soc], query);
+
+/// True when [query] finds one of [texts] as [deviceMatches] describes.
+bool textMatches(Iterable<String> texts, String query) {
   final whole = normalizeForSearch(query);
   if (whole.isEmpty) return true;
-  final fields = [
-    normalizeForSearch(d.name),
-    normalizeForSearch(d.maker),
-    normalizeForSearch(d.soc),
-  ];
+  final fields = [for (final t in texts) normalizeForSearch(t)];
   if (fields.any((f) => f.contains(whole))) return true;
   final words = query
       .split(RegExp(r'\s+'))

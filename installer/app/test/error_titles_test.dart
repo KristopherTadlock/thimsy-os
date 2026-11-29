@@ -47,8 +47,21 @@ void main() {
   final source = file.existsSync() ? file.readAsStringSync() : '';
   final codes = engineCodes(source);
   // Sent by the engine (docs/engine-protocol.md) even before error.rs has
-  // them here: checked either way.
-  const alsoSent = {'busy', 'full_install_needed', 'device_not_found'};
+  // them here: checked either way. The card writer's codes are from
+  // docs/linux-cfw-flow.md 5.5.
+  const alsoSent = {
+    'busy',
+    'full_install_needed',
+    'device_not_found',
+    'drive_changed',
+    'drive_protected',
+    'drive_too_small',
+    'drive_busy',
+    'drive_fake_capacity',
+    'elevation_declined',
+    'write_failed',
+    'verify_failed',
+  };
   final all = {...codes.variants, ...codes.strings, ...alsoSent};
 
   test('the parser finds the codes, and the enum and as_str agree', () {

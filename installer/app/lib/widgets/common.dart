@@ -29,8 +29,11 @@ String stepLabel(AppLocalizations l, WizardStep s) => switch (s) {
   WizardStep.backup => l.stepBackup,
   WizardStep.unlock => l.stepUnlock,
   WizardStep.connect => l.stepConnect,
+  WizardStep.card => l.stepCard,
+  WizardStep.contents => l.stepContents,
   WizardStep.review => l.stepReview,
   WizardStep.install => l.stepInstall,
+  WizardStep.write => l.stepWrite,
   WizardStep.firstBoot => l.stepFirstBoot,
   WizardStep.done => l.stepDone,
 };
@@ -38,6 +41,57 @@ String stepLabel(AppLocalizations l, WizardStep s) => switch (s) {
 /// The needs-Windows text for [d]: the catalog's own message, else ours.
 String needsWindowsText(AppLocalizations l, DeviceInfo? d) =>
     d?.hostMessage ?? l.needsWindowsDefault;
+
+/// What kind of drive [kind] (`drives`' `kind`) is, in the UI language.
+String driveKindLabel(AppLocalizations l, String kind) => switch (kind) {
+  'card' => l.driveKindCard,
+  'usb_flash' => l.driveKindUsbFlash,
+  'usb_disk' => l.driveKindUsbDisk,
+  _ => l.driveKindOther,
+};
+
+/// One line naming a drive: what it is, its size, its maker and model and
+/// the names of its volumes ("SD card · 31.9 GB · Generic STORAGE DEVICE ·
+/// NO NAME").
+String describeDrive(AppLocalizations l, DriveInfo d) => [
+  driveKindLabel(l, d.kind),
+  formatBytes(d.bytes),
+  d.product,
+  d.labels.join(', '),
+].where((x) => x.trim().isNotEmpty).join(' · ');
+
+/// The Device step's choice: Android firmware, or Linux on a microSD card.
+/// Locked while anything runs.
+class TargetChoice extends StatelessWidget {
+  const TargetChoice({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final s = context.watch<AppState>();
+    return SegmentedButton<InstallTarget>(
+      key: const ValueKey('target-choice'),
+      segments: [
+        ButtonSegment(
+          value: InstallTarget.android,
+          icon: const Icon(Icons.android),
+          label: Text(l.targetAndroid, key: const ValueKey('target-android')),
+        ),
+        ButtonSegment(
+          value: InstallTarget.linux,
+          icon: const Icon(Icons.sd_card),
+          label: Text(l.targetLinux, key: const ValueKey('target-linux')),
+        ),
+      ],
+      selected: {s.target},
+      onSelectionChanged: s.busy
+          ? null
+          : (picked) {
+              if (picked.isNotEmpty) s.selectTarget(picked.first);
+            },
+    );
+  }
+}
 
 /// Title, optional subtitle and a scrolling body for one step.
 class StepPage extends StatelessWidget {
@@ -143,7 +197,7 @@ class GuideList extends StatelessWidget {
             child: ListTile(
               leading: CircleAvatar(child: Text('${i + 1}')),
               title: Text(steps[i].title),
-              subtitle: Text(steps[i].body),
+              subtitle: steps[i].body.isEmpty ? null : Text(steps[i].body),
               trailing: steps[i].link == null
                   ? null
                   : IconButton(
@@ -331,6 +385,44 @@ Future<bool> confirmStopInstall(BuildContext context) async {
   return stop ?? false;
 }
 
+/// Asks before stopping a card write once the card is being written. [keep]
+/// when its games drive is being kept.
+Future<bool> confirmStopWrite(
+  BuildContext context, {
+  required bool keep,
+}) async {
+  final l = AppLocalizations.of(context);
+  final stop = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => AlertDialog(
+      key: const ValueKey('confirm-stop'),
+      icon: const Icon(Icons.warning_amber),
+      title: Text(l.stopWriteTitle),
+      content: Text(keep ? l.stopWriteKeepBody : l.stopWriteBody),
+      actions: [
+        TextButton(
+          key: const ValueKey('confirm-stop-yes'),
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: Text(l.stop),
+        ),
+        FilledButton(
+          key: const ValueKey('confirm-stop-keep'),
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: Text(l.keepWriting),
+        ),
+      ],
+    ),
+  );
+  return stop ?? false;
+}
+
+/// The Stop question for what [s] is running: a card write, or an install.
+Future<bool> confirmStop(BuildContext context, AppState s) =>
+    s.cardRun.running
+    ? confirmStopWrite(context, keep: s.cardRunKeep == true)
+    : confirmStopInstall(context);
+
 /// What the user chose in the not-enough-space dialog.
 enum SpaceChoice { chooseFolder, freeUp, checkAgain, cancel }
 
@@ -455,6 +547,14 @@ String? errorTitleFor(AppLocalizations l, String code) => switch (code) {
   'internal' => l.errTitleInternal,
   'busy' => l.errTitleBusy,
   'full_install_needed' => l.errTitleFullInstallNeeded,
+  'drive_changed' => l.errTitleDriveChanged,
+  'drive_protected' => l.errTitleDriveProtected,
+  'drive_too_small' => l.errTitleDriveTooSmall,
+  'drive_busy' => l.errTitleDriveBusy,
+  'drive_fake_capacity' => l.errTitleDriveFakeCapacity,
+  'elevation_declined' => l.errTitleElevationDeclined,
+  'write_failed' => l.errTitleWriteFailed,
+  'verify_failed' => l.errTitleVerifyFailed,
   _ => null,
 };
 
@@ -476,6 +576,7 @@ String errorMessage(AppLocalizations l, ErrorEvent e) {
     'cancelled' => l.errCancelled,
     'no_answer' => l.errNoAnswer,
     'detect_stopped' => l.detectStopped,
+    'drives_stopped' => l.drivesStopped,
     _ => e.message,
   };
 }

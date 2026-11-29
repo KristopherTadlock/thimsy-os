@@ -299,6 +299,7 @@ void main() {
           name.startsWith('build') ||
           name.startsWith('prepare') ||
           name.startsWith('flash') ||
+          name.startsWith('card-write') ||
           name.startsWith('error-') ||
           name == 'drivers-failed.jsonl';
       test('$name: ${logged ? 'first' : 'no'} log_file', () {
@@ -319,6 +320,122 @@ void main() {
         expect(run.logPath, logs.single.path);
       });
     }
+  });
+
+  // The Linux card writer's lines, once the engine has written them.
+  group('Linux card samples', () {
+    bool has(String name) => samples.containsKey(name);
+    String? skip(String name) =>
+        has(name) ? null : '$name is not written yet (engine side)';
+
+    test('linux-catalog: products with exact devices', () {
+      final s = sample('linux-catalog.jsonl');
+      final cat = s.of<LinuxCatalogEvent>().single.catalog;
+      expect(cat.release, isNotEmpty);
+      expect(['bundled', 'fetched', 'cached'], contains(cat.source));
+      expect(cat.products, isNotEmpty);
+      for (final p in cat.products) {
+        expect(p.name, isNotEmpty, reason: p.id);
+        expect(p.devices, isNotEmpty, reason: p.id);
+        for (final d in p.devices) {
+          if (!d.installable) continue;
+          expect(d.minBytes, greaterThan(0), reason: d.id);
+        }
+        // Every answer set picks exactly one device.
+        for (final d in p.devices) {
+          expect(p.deviceFor(d.answers)?.id, d.id, reason: d.id);
+        }
+      }
+    }, skip: skip('linux-catalog.jsonl'));
+
+    test('drives: each drive with a fingerprint and a known kind', () {
+      final s = sample('drives.jsonl');
+      for (final list in s.of<DrivesEvent>()) {
+        for (final d in list.drives) {
+          expect(d.fingerprint, isNotEmpty, reason: d.id);
+          expect(d.path, isNotEmpty, reason: d.id);
+          const kinds = ['card', 'usb_flash', 'usb_disk', 'other'];
+          expect(kinds, contains(d.kind), reason: d.id);
+          expect(['plain', 'typed'], contains(d.confirm));
+          if (d.kind == 'other') expect(d.typed, isTrue, reason: d.id);
+          if (d.refused != null) {
+            expect(['read_only', 'too_small'], contains(d.refused));
+          }
+        }
+      }
+    }, skip: skip('drives.jsonl'));
+
+    test('card-plan: parts, firmware, sizes and the Done guides', () {
+      final s = sample('card-plan-rg-arc-d.jsonl');
+      final plan = s.of<CardPlanEvent>().single.plan;
+      expect(plan.parts, isNotEmpty);
+      for (final part in plan.parts) {
+        expect(part.title, isNotEmpty, reason: part.name);
+      }
+      expect(plan.firmware.files, plan.firmware.list.length);
+      expect(plan.downloadBytes, greaterThan(0));
+      expect(plan.minBytes, greaterThan(0));
+      expect(plan.guides.steps, isNotEmpty);
+    }, skip: skip('card-plan-rg-arc-d.jsonl'));
+
+    test('card-write --dry-run: the plan lines, nothing written', () {
+      final s = sample('card-write-dry-run.jsonl');
+      final r = s.events.last as ResultEvent;
+      expect(r.ok, isTrue);
+      expect(r.data['plan'], isA<List>());
+      final stages = s.of<StageEvent>().map((e) => e.stage);
+      expect(stages, isNot(contains('write')));
+      expect(s.of<PromptEvent>(), isEmpty);
+    }, skip: skip('card-write-dry-run.jsonl'));
+
+    for (final name in ['card-write.jsonl', 'card-write-keep-library.jsonl']) {
+      test('$name: stages in order, then ejected and drive_after', () {
+        final s = sample(name);
+        final stages = s.of<StageEvent>().map((e) => e.stage).toList();
+        for (final st in ['check', 'write', 'finish']) {
+          expect(stages, contains(st), reason: st);
+        }
+        expect(stages.indexOf('write'), lessThan(stages.indexOf('finish')));
+        final r = s.events.last as ResultEvent;
+        expect(r.ok, isTrue);
+        expect(r.data['ejected'], isA<bool>());
+        expect(['kept', 'erased', 'none'], contains(r.data['library']));
+        if (name.contains('keep')) expect(r.data['library'], 'kept');
+        expect(r.driveAfter, isNotNull);
+      }, skip: skip(name));
+    }
+
+    test('error-verify-failed: drive_after, so a retry finds the card', () {
+      final s = sample('error-verify-failed.jsonl');
+      final e = s.of<ErrorEvent>().single;
+      expect(e.code, 'verify_failed');
+      expect(e.driveAfter, isNotNull);
+      expect(e.driveAfter!.fingerprint, isNotEmpty);
+    }, skip: skip('error-verify-failed.jsonl'));
+
+    for (final (name, code) in [
+      ('error-drive-changed.jsonl', 'drive_changed'),
+      ('error-drive-fake-capacity.jsonl', 'drive_fake_capacity'),
+      ('error-elevation-declined.jsonl', 'elevation_declined'),
+    ]) {
+      test('$name: $code with a title', () {
+        final s = sample(name);
+        expect(s.of<ErrorEvent>().single.code, code);
+        expect(errorTitleFor(l, code), isNotNull);
+        expect((s.events.last as ResultEvent).ok, isFalse);
+      }, skip: skip(name));
+    }
+
+    test('through RunState: the stages a card write shows', () {
+      final s = sample('card-write.jsonl');
+      final run = RunState();
+      for (final e in s.events) {
+        run.apply(e);
+      }
+      expect(run.ok, isTrue);
+      final ids = run.stages.map((e) => e.stage).toList();
+      expect(ids.toSet(), hasLength(ids.length), reason: 'one line a stage');
+    }, skip: skip('card-write.jsonl'));
   });
 
   // The samples through ProcessEngine itself (a stand-in engine that prints

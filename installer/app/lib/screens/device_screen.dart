@@ -6,6 +6,7 @@ import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
 import '../state/device_search.dart';
 import '../widgets/common.dart';
+import 'linux_device_list.dart';
 
 /// Host operating system names are product names: not translated.
 const hostNames = {
@@ -97,11 +98,15 @@ class _DeviceScreenState extends State<DeviceScreen> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final s = context.watch<AppState>();
+    // Linux on a microSD card has its own catalog and list.
+    if (s.linux) return const LinuxDeviceList();
     final hostName = hostNames[s.host] ?? s.host;
     if (s.catalogError != null) {
       return StepPage(
         title: l.deviceTitle,
         children: [
+          const TargetChoice(),
+          const SizedBox(height: 16),
           ErrorNotice(
             title: l.deviceListError,
             error: errorEventOf(s.catalogError!),
@@ -129,7 +134,9 @@ class _DeviceScreenState extends State<DeviceScreen> {
         final width = box.maxWidth - pad.horizontal;
         final header = [
           Text(l.deviceTitle, style: t.headlineSmall),
-          const SizedBox(height: 6),
+          const SizedBox(height: 12),
+          const TargetChoice(),
+          const SizedBox(height: 12),
           Text(l.runningOn(hostName), style: t.bodyMedium),
           const SizedBox(height: 20),
           _controls(l, s, width),

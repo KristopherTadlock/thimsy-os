@@ -13,7 +13,10 @@ abstract class LanguageStore {
   Future<void> save(String? code);
 }
 
-/// The walkthrough steps, in order.
+/// The walkthrough steps, in order. Each flow skips the steps of the
+/// other: Android firmware uses device to connect, review, install, first
+/// boot and done; a Linux microSD card uses device, card, contents, review,
+/// write and done.
 enum WizardStep {
   device,
   profile,
@@ -22,10 +25,22 @@ enum WizardStep {
   backup,
   unlock,
   connect,
+  card,
+  contents,
   review,
   install,
+  write,
   firstBoot,
   done,
+}
+
+/// What the Device step installs.
+enum InstallTarget {
+  /// Thimsy's Android firmware, flashed over USB.
+  android,
+
+  /// Thimsy Linux, written to a microSD card the device starts from.
+  linux,
 }
 
 /// Progress of one streaming engine command (build, unlock, flash).
@@ -35,6 +50,9 @@ class RunState {
   String? stageTitle;
   double? fraction;
   String? label;
+
+  /// The last progress line's counts (bytes, files…), 0 when unknown.
+  int progressDone = 0, progressTotal = 0;
   PromptEvent? prompt;
   ErrorEvent? error;
   ResultEvent? result;
@@ -47,6 +65,10 @@ class RunState {
   /// that was replaced or abandoned) are ignored.
   int generation = 0;
 
+  /// The stages this run has been through, in order (one entry per stage
+  /// id; a repeated stage updates its title).
+  final List<StageEvent> stages = [];
+
   bool get ok => result?.ok == true;
   bool get failed => result != null && !result!.ok;
 
@@ -55,11 +77,13 @@ class RunState {
     running = false;
     stage = stageTitle = label = null;
     fraction = null;
+    progressDone = progressTotal = 0;
     prompt = null;
     error = null;
     result = null;
     logPath = null;
     log.clear();
+    stages.clear();
   }
 
   /// Folds one event into the state.
@@ -70,11 +94,19 @@ class RunState {
         stageTitle = e.title;
         fraction = null;
         label = null;
+        progressDone = progressTotal = 0;
         prompt = null;
         log.add('— ${e.title}');
+        if (stages.isNotEmpty && stages.last.stage == e.stage) {
+          stages[stages.length - 1] = e;
+        } else {
+          stages.add(e);
+        }
       case ProgressEvent():
         fraction = e.fraction;
         label = e.label;
+        progressDone = e.done;
+        progressTotal = e.total;
       case LogEvent():
         log.add(e.message);
       case PromptEvent():
@@ -94,8 +126,9 @@ class RunState {
   }
 }
 
-/// Where a not-enough-space problem came from.
-enum SpaceProblemKind { build, flash }
+/// Where a not-enough-space problem came from: the build check, a flash, or
+/// a Linux card's kept copy (its plan's check or the write).
+enum SpaceProblemKind { build, flash, card }
 
 class SpaceProblem {
   final SpaceProblemKind kind;
@@ -193,7 +226,9 @@ class AppState extends ChangeNotifier {
     final code = languageForLocale(l).code;
     if (engine.language == code) return;
     engine.language = code;
-    if (catalog != null) scheduleMicrotask(_reloadTranslated);
+    if (catalog != null || linuxCatalog != null) {
+      scheduleMicrotask(_reloadTranslated);
+    }
   }
 
   /// A translated reload is running; another language change meanwhile
@@ -214,6 +249,8 @@ class AppState extends ChangeNotifier {
         _reloadQueued = false;
         await loadCatalog();
         if (plans.isNotEmpty || plansLoading) await loadPlans();
+        if (linuxCatalog != null) await loadLinuxCatalog();
+        if (cardPlan != null || cardPlanLoading) await loadCardPlan();
       } while (_reloadQueued && !_shutDown);
     } finally {
       _reloading = false;
@@ -393,9 +430,13 @@ class AppState extends ChangeNotifier {
   /// preparation still needed itself, and reports any problem).
   bool get imagePreparing => preparingCurrent && prepareRun.running;
 
-  /// A build, unlock or install is running (or waiting to start): the
-  /// selection and the step rail are locked until it ends.
-  bool get busy => buildRun.running || flashRun.running || unlockRun.running;
+  /// A build, unlock, install or card write is running (or waiting to
+  /// start): the selection and the step rail are locked until it ends.
+  bool get busy =>
+      buildRun.running ||
+      flashRun.running ||
+      unlockRun.running ||
+      cardRun.running;
 
   /// Set by [shutdown]: the app is closing, nothing new starts.
   bool _shutDown = false;
@@ -403,9 +444,12 @@ class AppState extends ChangeNotifier {
   /// A real install is past its checks and writing (or about to write) the
   /// device: stopping now needs a confirmation.
   bool get stopNeedsConfirmation =>
-      flashRun.running &&
-      !flashRunDry &&
-      _writingStages.contains(flashRun.stage);
+      (flashRun.running &&
+          !flashRunDry &&
+          _writingStages.contains(flashRun.stage)) ||
+      (cardRun.running &&
+          !cardRunDry &&
+          _cardWritingStages.contains(cardRun.stage));
 
   /// Stages where the device is connected and being installed. Before them
   /// (checks, preparing, waiting for the device) nothing has been written,
@@ -459,6 +503,159 @@ class AppState extends ChangeNotifier {
   // ------------------------------------------------------------ first boot
   final Set<int> firstBootChecks = {};
 
+  // ------------------------------------------------------ Linux microSD card
+  /// What the Device step installs: Android firmware over USB, or Thimsy
+  /// Linux on a microSD card.
+  InstallTarget target = InstallTarget.android;
+  bool get linux => target == InstallTarget.linux;
+
+  LinuxCatalog? linuxCatalog;
+
+  /// Why the Linux catalog failed to load.
+  Object? linuxCatalogError;
+
+  /// Bumped by each [loadLinuxCatalog]: only the latest load writes.
+  int _linuxCatalogGen = 0;
+
+  /// Also lists the products that can't get a card yet (disabled, with
+  /// the reason).
+  bool linuxShowAll = false;
+  String? linuxProductId;
+
+  /// The chosen product's variant questions answered so far.
+  final Map<String, String> variantAnswers = {};
+
+  LinuxProduct? get linuxProduct => linuxCatalog?.products
+      .where((p) => p.id == linuxProductId)
+      .firstOrNull;
+
+  /// The exact device the product and answers pick; null while a question
+  /// is unanswered.
+  LinuxDevice? get linuxDevice => linuxProduct?.deviceFor(variantAnswers);
+
+  /// Untested devices the user chose to go on with (asked once each).
+  final Set<String> _untestedAccepted = {};
+
+  /// Next on the Device step asks first: this device was never reported
+  /// working with Thimsy Linux.
+  bool get needsUntestedConfirmation {
+    final d = linuxDevice;
+    return d != null &&
+        d.installable &&
+        d.untested &&
+        !_untestedAccepted.contains(d.id);
+  }
+
+  /// The cards and USB drives listed now (`drives --watch`, on the card,
+  /// contents, review and write steps).
+  List<DriveInfo> drives = const [];
+
+  /// Also lists external drives on other buses (each needs the typed
+  /// confirmation).
+  bool drivesShowAll = false;
+  EngineRun? _drivesHandle;
+  StreamSubscription<EngineEvent>? _drivesSub;
+
+  /// Why the drive watch ended by itself. Cleared by [restartDrives].
+  ErrorEvent? drivesError;
+
+  /// The drive the user picked, as it was listed then (or as rebound after
+  /// the engine's own wipe).
+  DriveInfo? pickedDrive;
+
+  /// The picked card went away or changed: the card step says so.
+  bool driveLost = false;
+
+  /// The games drive of a card whose partition table a failed write in
+  /// keep mode wiped: it is still there, so a retry offers to keep it.
+  CardLibrary? _keptLibrary;
+
+  /// The picked drive as listed now (same id and fingerprint); null when
+  /// it's gone or changed.
+  DriveInfo? get drive {
+    final picked = pickedDrive;
+    if (picked == null) return null;
+    return drives
+        .where((d) => d.id == picked.id && d.fingerprint == picked.fingerprint)
+        .firstOrNull;
+  }
+
+  /// The Thimsy games drive on the picked card, if it has one.
+  CardLibrary? get cardLibrary =>
+      (drive ?? pickedDrive)?.library ?? _keptLibrary;
+
+  /// Keep the card's games drive (the default) or erase it too.
+  bool keepLibrary = true;
+
+  CardPlan? cardPlan;
+  Object? cardPlanError;
+  bool cardPlanLoading = false;
+
+  /// Bumped by each [loadCardPlan] and device change: only the latest load
+  /// writes [cardPlan].
+  int _cardPlanGen = 0;
+
+  /// The packs asked for besides the defaults (`--pack`; the engine adds
+  /// the default packs itself).
+  final Set<String> _packs = {};
+  Set<String> get packs => Set.unmodifiable(_packs);
+
+  /// Keep a copy of the downloads in the workspace (`--keep-in`).
+  bool keepCopy = false;
+
+  /// Read the card back after writing (`--no-verify` when off).
+  bool verifyCard = true;
+  bool cardDryRun = false;
+
+  final RunState cardRun = RunState();
+  EngineRun? _cardHandle;
+
+  /// What the current or last card write was started with.
+  bool cardRunDry = false;
+  bool? cardRunKeep;
+  String? cardRunKeepIn;
+
+  /// The drive as the engine saw it after its own wipe, from the last
+  /// card write's error or result.
+  DriveAfter? get driveAfter =>
+      cardRun.error?.driveAfter ?? cardRun.result?.driveAfter;
+
+  /// The Done step's texts: the write's own (they know whether the card
+  /// was ejected and the games drive kept), else the plan's.
+  CardGuides get cardGuides {
+    final r = cardRun.result;
+    final g = r?.data['guides'];
+    if (r != null && r.ok && g is Map) {
+      return CardGuides.fromJson(g.map((k, v) => MapEntry('$k', v)));
+    }
+    return cardPlan?.guides ?? const CardGuides();
+  }
+
+  /// False when the write finished but couldn't eject the card.
+  bool get cardEjected => cardRun.result?.data['ejected'] != false;
+
+  /// The last write kept a copy of the downloads on this computer.
+  bool get cardCopyKept => cardRun.ok && cardRunKeepIn != null;
+
+  /// Steps that watch the drives: the write step too, so a failed write's
+  /// card can be found again after the engine's wipe.
+  static const _driveSteps = {
+    WizardStep.card,
+    WizardStep.contents,
+    WizardStep.review,
+    WizardStep.write,
+  };
+
+  /// Stages where the card is being written. Before them nothing on the
+  /// card has changed, so stopping needs no confirmation.
+  static const _cardWritingStages = {
+    'probe',
+    'write',
+    'verify',
+    'firmware',
+    'finish',
+  };
+
   /// Set when the engine says this computer can't install the device; the
   /// shell shows the needs-Windows dialog and clears it.
   ErrorEvent? hostError;
@@ -504,6 +701,13 @@ class AppState extends ChangeNotifier {
   /// Next on the device step. Returns [DeviceNext.needsWindows] when this
   /// computer can't install the device; the UI then offers export.
   DeviceNext deviceNext() {
+    if (linux) {
+      if (!(linuxDevice?.installable ?? false)) {
+        return DeviceNext.nothingSelected;
+      }
+      _advanceTo(WizardStep.card);
+      return DeviceNext.proceeded;
+    }
     final d = device;
     if (d == null) return DeviceNext.nothingSelected;
     if (!d.installableOn(host)) return DeviceNext.needsWindows;
@@ -593,13 +797,19 @@ class AppState extends ChangeNotifier {
   void setWorkspace(String v) {
     workspace = v;
     space = null;
+    // A kept copy's space is checked again before going on.
+    if (linux && keepCopy) _backTo(WizardStep.contents);
     notifyListeners();
     _spaceDebounce?.cancel();
     if (v.trim().isEmpty) return;
-    _spaceDebounce = Timer(
-      const Duration(milliseconds: 400),
-      () => checkSpace(),
-    );
+    // A Linux card checks the space for its kept copy with its plan.
+    _spaceDebounce = Timer(const Duration(milliseconds: 400), () {
+      if (!linux) {
+        checkSpace();
+      } else if (keepCopy) {
+        loadCardPlan();
+      }
+    });
   }
 
   void setDeleteDownloads(bool v) {
@@ -651,6 +861,11 @@ class AppState extends ChangeNotifier {
     final problem = spaceProblem;
     spaceProblem = null;
     notifyListeners();
+    if (problem?.kind == SpaceProblemKind.card) {
+      await loadCardPlan();
+      if (step == WizardStep.contents) next();
+      return;
+    }
     if (problem?.kind == SpaceProblemKind.flash) {
       // Only the install the user confirmed, in its mode (dry or real).
       if (canRunAgain) {
@@ -1004,11 +1219,12 @@ class AppState extends ChangeNotifier {
   Future<void> shutdown() async {
     _shutDown = true;
     _spaceDebounce?.cancel();
-    final handles = [_flashHandle, _buildHandle, _unlockHandle];
+    final handles = [_flashHandle, _buildHandle, _unlockHandle, _cardHandle];
     await Future.wait([
       for (final h in handles)
         if (h != null) h.cancel(),
       stopDetect(),
+      stopDrives(),
       _cancelPrepare(),
     ]);
   }
@@ -1090,7 +1306,12 @@ class AppState extends ChangeNotifier {
   String diagnostics([RunState? run]) {
     final b = StringBuffer()
       ..writeln('Thimsy Installer diagnostics')
-      ..writeln('device: ${deviceId ?? '-'}  profile: ${profileId ?? '-'}')
+      ..writeln(
+        linux
+            ? 'linux card: ${linuxDevice?.id ?? '-'}  '
+                  'release: ${linuxCatalog?.release ?? '-'}'
+            : 'device: ${deviceId ?? '-'}  profile: ${profileId ?? '-'}',
+      )
       ..writeln('host: $host  language: ${engine.language}');
     if (run != null) {
       final logPath = run.logPath;
@@ -1119,6 +1340,352 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  // =================================================== Linux microSD card
+
+  /// The Device step's choice between Android firmware and a Linux card.
+  /// Changing it forgets everything after the Device step.
+  Future<void> selectTarget(InstallTarget t) async {
+    if (busy || target == t) return;
+    target = t;
+    final done = _resetFrom(WizardStep.profile);
+    _resetCard(drive: false);
+    if (t == InstallTarget.linux && linuxCatalog == null) loadLinuxCatalog();
+    notifyListeners();
+    await done;
+  }
+
+  Future<void> loadLinuxCatalog() async {
+    final gen = ++_linuxCatalogGen;
+    linuxCatalogError = null;
+    notifyListeners();
+    try {
+      final c = await engine.linuxCatalog();
+      if (gen != _linuxCatalogGen) return;
+      linuxCatalog = c;
+    } catch (e) {
+      if (gen != _linuxCatalogGen) return;
+      linuxCatalogError = e;
+    }
+    notifyListeners();
+  }
+
+  void setLinuxShowAll(bool v) {
+    linuxShowAll = v;
+    notifyListeners();
+  }
+
+  /// Picks a product that can get a card; its variant questions start
+  /// unanswered.
+  Future<void> selectLinuxProduct(String id) async {
+    if (busy || linuxProductId == id) return;
+    final product = linuxCatalog?.products.where((p) => p.id == id).firstOrNull;
+    if (product == null || !product.installable) return;
+    linuxProductId = id;
+    variantAnswers.clear();
+    await _linuxDeviceChanged();
+  }
+
+  /// Answers one of the product's variant questions.
+  Future<void> setVariantAnswer(String question, String value) async {
+    final product = linuxProduct;
+    if (busy || product == null || variantAnswers[question] == value) return;
+    final known = product.questions.any(
+      (q) => q.id == question && q.answers.any((a) => a.value == value),
+    );
+    if (!known) return;
+    variantAnswers[question] = value;
+    await _linuxDeviceChanged();
+  }
+
+  /// "Continue" in the untested-device question.
+  void acceptUntested() {
+    final d = linuxDevice;
+    if (d != null) _untestedAccepted.add(d.id);
+  }
+
+  Future<void> _linuxDeviceChanged() async {
+    final done = _resetFrom(WizardStep.profile);
+    _resetCard(drive: false);
+    notifyListeners();
+    await done;
+  }
+
+  /// A new device or target: the plan, the library choice and the card
+  /// run no longer apply (and, with [drive], the picked drive).
+  void _resetCard({required bool drive}) {
+    cardPlan = null;
+    cardPlanError = null;
+    cardPlanLoading = false;
+    _cardPlanGen++;
+    _packs.clear();
+    if (drive) {
+      pickedDrive = null;
+      driveLost = false;
+    }
+    _keptLibrary = null;
+    keepLibrary = true;
+    final h = _cardHandle;
+    _cardHandle = null;
+    cardRun.reset();
+    h?.cancel();
+  }
+
+  /// Steps after [s] must be passed again.
+  void _backTo(WizardStep s) {
+    if (furthest.index > s.index) furthest = s;
+  }
+
+  void startDrives() {
+    if (_drivesHandle != null || _shutDown || !linux) return;
+    drivesError = null;
+    final run = engine.drives(device: linuxDevice?.id, all: drivesShowAll);
+    _drivesHandle = run;
+    // The watch ended by itself: what it saw is no longer known.
+    void ended(ErrorEvent error) {
+      if (!identical(_drivesHandle, run)) return;
+      final sub = _drivesSub;
+      _drivesHandle = null;
+      _drivesSub = null;
+      drives = const [];
+      drivesError = error;
+      notifyListeners();
+      run.cancel();
+      sub?.cancel();
+    }
+
+    _drivesSub = run.events.listen(
+      (e) {
+        if (!identical(_drivesHandle, run)) return;
+        if (e is DrivesEvent) {
+          _onDrives(e.drives);
+        } else if (e is ErrorEvent) {
+          ended(e);
+        }
+      },
+      onDone: () => ended(
+        const ErrorEvent(code: 'drives_stopped', message: '', local: true),
+      ),
+    );
+  }
+
+  /// "Try again" after the drive watch ended by itself.
+  void restartDrives() {
+    if (_drivesHandle != null) return;
+    startDrives();
+    notifyListeners();
+  }
+
+  Future<void> stopDrives() async {
+    final h = _drivesHandle, sub = _drivesSub;
+    _drivesHandle = null;
+    _drivesSub = null;
+    drives = const [];
+    drivesError = null;
+    await h?.cancel();
+    await sub?.cancel();
+  }
+
+  Future<void> setDrivesShowAll(bool v) async {
+    if (busy || drivesShowAll == v) return;
+    drivesShowAll = v;
+    // Hiding the other drives drops a pick among them; it wasn't removed.
+    if (!v && pickedDrive?.kind == 'other') {
+      pickedDrive = null;
+      _keptLibrary = null;
+      _backTo(WizardStep.card);
+    }
+    notifyListeners();
+    if (_drivesHandle != null || drivesError != null) {
+      await stopDrives();
+      startDrives();
+      notifyListeners();
+    }
+  }
+
+  /// A new listing. The pick stays only while the same drive is listed
+  /// with the same fingerprint; after a failed write that wiped the card,
+  /// the drive the engine described ([driveAfter]) is the same card.
+  void _onDrives(List<DriveInfo> list) {
+    drives = list;
+    final picked = pickedDrive;
+    if (picked != null &&
+        !list.any(
+          (d) => d.id == picked.id && d.fingerprint == picked.fingerprint,
+        )) {
+      final after = cardRun.failed ? driveAfter : null;
+      final rebound = after == null
+          ? null
+          : list.where(after.matches).firstOrNull;
+      if (rebound != null) {
+        // Kept mode left the games drive as it was; erase mode didn't.
+        _keptLibrary = cardRunKeep == true
+            ? (picked.library ?? _keptLibrary)
+            : null;
+        pickedDrive = rebound;
+      } else if (!cardRun.running) {
+        // While the engine writes the card the listing sees it unmounted
+        // or wiped; the run itself says how that went.
+        pickedDrive = null;
+        _keptLibrary = null;
+        keepLibrary = true;
+        // A finished card was simply ejected: nothing to choose again.
+        if (!cardRun.ok) {
+          driveLost = true;
+          _backTo(WizardStep.card);
+        }
+      }
+    }
+    notifyListeners();
+  }
+
+  /// Picks a listed drive the engine doesn't refuse.
+  void selectDrive(String id) {
+    if (busy) return;
+    final d = drives.where((x) => x.id == id).firstOrNull;
+    if (d == null || d.refused != null) return;
+    final picked = pickedDrive;
+    if (picked != null &&
+        picked.id == d.id &&
+        picked.fingerprint == d.fingerprint) {
+      return;
+    }
+    pickedDrive = d;
+    driveLost = false;
+    _keptLibrary = null;
+    keepLibrary = true;
+    final h = _cardHandle;
+    _cardHandle = null;
+    cardRun.reset();
+    h?.cancel();
+    _backTo(WizardStep.card);
+    notifyListeners();
+  }
+
+  /// The kept copy's folder (`--keep-in`), when one is kept.
+  String? get _keepIn =>
+      keepCopy && workspace.trim().isNotEmpty ? workspace.trim() : null;
+
+  /// `card-plan` for the chosen device, packs and kept copy.
+  Future<void> loadCardPlan() async {
+    final dev = linuxDevice;
+    if (dev == null) return;
+    final gen = ++_cardPlanGen;
+    cardPlanLoading = true;
+    cardPlanError = null;
+    notifyListeners();
+    try {
+      final p = await engine.cardPlan(
+        device: dev.id,
+        packs: _packs.toList()..sort(),
+        keepIn: _keepIn,
+      );
+      if (gen != _cardPlanGen || linuxDevice?.id != dev.id) return;
+      cardPlan = p;
+    } catch (e) {
+      if (gen != _cardPlanGen) return;
+      cardPlanError = e;
+    }
+    cardPlanLoading = false;
+    notifyListeners();
+  }
+
+  /// Asks for a pack, or not. A default pack is always on the card.
+  void setPack(String id, bool on) {
+    final pack = cardPlan?.packs.where((p) => p.id == id).firstOrNull;
+    if (busy || pack == null || pack.defaultOn) return;
+    if (on ? !_packs.add(id) : !_packs.remove(id)) return;
+    _backTo(WizardStep.contents);
+    loadCardPlan();
+  }
+
+  void setKeepCopy(bool v) {
+    if (busy || keepCopy == v) return;
+    keepCopy = v;
+    _backTo(WizardStep.contents);
+    loadCardPlan();
+  }
+
+  void setKeepLibrary(bool v) {
+    if (busy || keepLibrary == v) return;
+    keepLibrary = v;
+    notifyListeners();
+  }
+
+  void setVerifyCard(bool v) {
+    if (busy || verifyCard == v) return;
+    verifyCard = v;
+    notifyListeners();
+  }
+
+  void setCardDryRun(bool v) {
+    if (busy || cardDryRun == v) return;
+    cardDryRun = v;
+    notifyListeners();
+  }
+
+  /// Whether Review's Write may start: the picked card is still listed as
+  /// it was, and the plan is for a device that can get a card.
+  bool get canWriteCard {
+    final d = drive;
+    return !busy &&
+        d != null &&
+        d.refused == null &&
+        linuxDevice != null &&
+        (cardPlan?.installable ?? false);
+  }
+
+  /// Review's Write (after its confirmation): writes the card, or with
+  /// [cardDryRun] only checks and shows the plan.
+  void writeCard() {
+    final dev = linuxDevice, d = drive;
+    if (_shutDown || !canWriteCard || dev == null || d == null) return;
+    final keep = cardLibrary == null ? null : keepLibrary;
+    final keepIn = _keepIn;
+    cardRun.reset();
+    cardRun.running = true;
+    cardRunDry = cardDryRun;
+    cardRunKeep = keep;
+    cardRunKeepIn = keepIn;
+    _advanceTo(WizardStep.write);
+    final run = engine.cardWrite(
+      device: dev.id,
+      drive: d.path,
+      fingerprint: d.fingerprint,
+      keepLibrary: keep,
+      packs: packs.toList()..sort(),
+      keepIn: keepIn,
+      verify: verifyCard,
+      dryRun: cardRunDry,
+    );
+    _cardHandle = run;
+    _follow(
+      run,
+      cardRun,
+      onDone: () {
+        if (identical(_cardHandle, run)) _cardHandle = null;
+      },
+    );
+  }
+
+  /// Stop on the write step.
+  Future<void> cancelCardWrite() async {
+    await _cardHandle?.cancel();
+  }
+
+  /// Done's "Write another card": the card step again, with the same
+  /// device and options.
+  void writeAnother() {
+    if (busy) return;
+    pickedDrive = null;
+    driveLost = false;
+    _keptLibrary = null;
+    keepLibrary = true;
+    _cardHandle = null;
+    cardRun.reset();
+    furthest = WizardStep.card;
+    _enter(WizardStep.card);
+  }
+
   /// Folds [run]'s events into [state] until [state] is reset (the run was
   /// replaced or abandoned); later events are dropped.
   void _follow(EngineRun run, RunState state, {VoidCallback? onDone}) {
@@ -1134,11 +1701,19 @@ class AppState extends ChangeNotifier {
           notifyListeners();
           return;
         }
-        if (e is ErrorEvent && e.code == 'unsupported_host') hostError = e;
+        // A card write's unsupported_host (a Linux computer without
+        // UDisks2) is no Windows question: its error notice says why.
+        if (e is ErrorEvent &&
+            e.code == 'unsupported_host' &&
+            !identical(state, cardRun)) {
+          hostError = e;
+        }
         if (e is ErrorEvent && e.code == 'not_enough_space') {
           spaceProblem = SpaceProblem(
             identical(state, flashRun)
                 ? SpaceProblemKind.flash
+                : identical(state, cardRun)
+                ? SpaceProblemKind.card
                 : SpaceProblemKind.build,
             message: e.hint ?? e.message,
             details: e.message,
@@ -1172,17 +1747,38 @@ class AppState extends ChangeNotifier {
   /// they're connected after Install starts, where the Install page says
   /// how. The flash installs the Windows driver itself; Review offers the
   /// Linux device rule.
-  bool isSkipped(WizardStep s) =>
-      (exportOnly && (_flashSteps.contains(s) || s == WizardStep.journey)) ||
-      (s == WizardStep.unlock &&
-          ((unlockRoute == 'none' && plan != null) ||
-              journey?.unlock == false)) ||
-      (s == WizardStep.connect && plan?.connectFirst == false);
+  bool isSkipped(WizardStep s) {
+    if (linux) return !_linuxSteps.contains(s);
+    if (_cardSteps.contains(s)) return true;
+    return (exportOnly &&
+            (_flashSteps.contains(s) || s == WizardStep.journey)) ||
+        (s == WizardStep.unlock &&
+            ((unlockRoute == 'none' && plan != null) ||
+                journey?.unlock == false)) ||
+        (s == WizardStep.connect && plan?.connectFirst == false);
+  }
+
+  /// The steps of the Linux card flow.
+  static const _linuxSteps = {
+    WizardStep.device,
+    WizardStep.card,
+    WizardStep.contents,
+    WizardStep.review,
+    WizardStep.write,
+    WizardStep.done,
+  };
+
+  /// The steps only the Linux card flow has.
+  static const _cardSteps = {
+    WizardStep.card,
+    WizardStep.contents,
+    WizardStep.write,
+  };
 
   bool canProceed(WizardStep s) {
     switch (s) {
       case WizardStep.device:
-        return device != null;
+        return linux ? (linuxDevice?.installable ?? false) : device != null;
       case WizardStep.profile:
         return plan?.available ?? false;
       case WizardStep.journey:
@@ -1199,11 +1795,23 @@ class AppState extends ChangeNotifier {
         };
       case WizardStep.connect:
         return matchedDevice != null || dryRun;
+      case WizardStep.card:
+        final d = drive;
+        return d != null && d.refused == null;
+      case WizardStep.contents:
+        final p = cardPlan;
+        return p != null &&
+            p.installable &&
+            !cardPlanLoading &&
+            (!keepCopy || p.space != null);
       case WizardStep.review:
         return false; // Install button instead
       case WizardStep.install:
         // A dry run wrote nothing: there's no installed Thimsy to go on to.
         return flashRun.ok && !flashRunDry;
+      case WizardStep.write:
+        // A dry run wrote nothing: there's no card to go on with.
+        return cardRun.ok && !cardRunDry;
       case WizardStep.firstBoot:
         return true;
       case WizardStep.done:
@@ -1214,6 +1822,21 @@ class AppState extends ChangeNotifier {
   /// Generic Next (the device step uses [deviceNext]).
   void next() {
     if (busy || !canProceed(step)) return;
+    // A kept copy needs room on this computer: the space dialog, as for a
+    // build, before going on.
+    if (step == WizardStep.contents && keepCopy) {
+      final sp = cardPlan?.space;
+      if (sp != null && !sp.ok) {
+        spaceProblem = SpaceProblem(
+          SpaceProblemKind.card,
+          need: sp.need,
+          free: sp.free,
+          reason: sp.reason,
+        );
+        notifyListeners();
+        return;
+      }
+    }
     var i = step.index + 1;
     while (i < WizardStep.values.length && isSkipped(WizardStep.values[i])) {
       i++;
@@ -1253,12 +1876,20 @@ class AppState extends ChangeNotifier {
     if (_detectSteps.contains(leaving) && !_detectSteps.contains(s)) {
       stopDetect();
     }
-    if (_detectSteps.contains(s)) startDetect();
+    if (_detectSteps.contains(s) && !linux) startDetect();
+    if (_driveSteps.contains(leaving) && !_driveSteps.contains(s)) {
+      stopDrives();
+    }
+    if (_driveSteps.contains(s) && linux) startDrives();
     if (s == WizardStep.profile && plans.isEmpty) loadPlans();
     if (s == WizardStep.build && space == null && workspace.isNotEmpty) {
       checkSpace();
     }
-    if (s == WizardStep.done) loadCleanItems();
+    if (s == WizardStep.contents && cardPlan == null && !cardPlanLoading) {
+      loadCardPlan();
+    }
+    // A Linux card leaves files on this computer only when a copy was kept.
+    if (s == WizardStep.done && (!linux || cardCopyKept)) loadCleanItems();
     notifyListeners();
   }
 
@@ -1286,6 +1917,7 @@ class AppState extends ChangeNotifier {
       for (final h in handles)
         if (h != null) h.cancel(),
       stopDetect(),
+      stopDrives(),
       _cancelPrepare(),
     ]);
   }

@@ -12,7 +12,12 @@ import '../widgets/common.dart';
 import '../widgets/free_up_space.dart';
 import 'backup_screen.dart';
 import 'build_screen.dart';
+import 'card_done_screen.dart';
+import 'card_review_screen.dart';
+import 'card_screen.dart';
+import 'card_write_screen.dart';
 import 'connect_screen.dart';
+import 'contents_screen.dart';
 import 'device_screen.dart';
 import 'done_screen.dart';
 import 'first_boot_screen.dart';
@@ -75,21 +80,22 @@ class _HomeShellState extends State<HomeShell> {
   bool get _guardClose =>
       widget.guardWindowClose ?? HomeShell.defaultGuardWindowClose;
 
-  /// Closing the window: mid-install, the same question as Stop. Whatever
-  /// is still running (install, build, unlock, device watch) is stopped
-  /// before the app exits.
+  /// Closing the window: mid-install or mid-write, the same question as
+  /// Stop. Whatever is still running (install, build, unlock, card write,
+  /// device or drive watch) is stopped before the app exits.
   Future<AppExitResponse> _onExitRequested() async {
     final s = context.read<AppState>();
     if (_guardClose &&
         s.stopNeedsConfirmation &&
-        !await confirmStopInstall(context)) {
+        !await confirmStop(context, s)) {
       return AppExitResponse.cancel;
     }
     await s.shutdown();
     return AppExitResponse.exit;
   }
 
-  Widget _screen(WizardStep step) => switch (step) {
+  /// Review and Done are shared by both flows, with a screen each.
+  Widget _screen(AppState s) => switch (s.step) {
     WizardStep.device => const DeviceScreen(),
     WizardStep.profile => const ProfileScreen(),
     WizardStep.journey => const JourneyScreen(),
@@ -97,10 +103,14 @@ class _HomeShellState extends State<HomeShell> {
     WizardStep.backup => const BackupScreen(),
     WizardStep.unlock => const UnlockScreen(),
     WizardStep.connect => const ConnectScreen(),
-    WizardStep.review => const ReviewScreen(),
+    WizardStep.card => const CardScreen(),
+    WizardStep.contents => const ContentsScreen(),
+    WizardStep.review =>
+      s.linux ? const CardReviewScreen() : const ReviewScreen(),
     WizardStep.install => const InstallScreen(),
+    WizardStep.write => const CardWriteScreen(),
     WizardStep.firstBoot => const FirstBootScreen(),
-    WizardStep.done => const DoneScreen(),
+    WizardStep.done => s.linux ? const CardDoneScreen() : const DoneScreen(),
   };
 
   Future<void> _needsWindows(AppState s, String message) async {
@@ -123,8 +133,10 @@ class _HomeShellState extends State<HomeShell> {
     final l = AppLocalizations.of(context);
     // FAT32 or an unreadable drive: freeing space doesn't help there.
     final driveProblem = p.reason == 'fat32' || p.reason == 'probe_failed';
+    // The build's check and a card's kept copy know the sizes; a failed
+    // flash or write has the engine's message.
     final message =
-        p.kind == SpaceProblemKind.build && (p.need > 0 || driveProblem)
+        p.kind != SpaceProblemKind.flash && (p.need > 0 || driveProblem)
         ? spaceProblemText(
             l,
             reason: p.reason,
@@ -138,7 +150,7 @@ class _HomeShellState extends State<HomeShell> {
       message: message,
       details: p.details,
       logPath: p.logPath,
-      offerFolder: p.kind == SpaceProblemKind.build,
+      offerFolder: p.kind != SpaceProblemKind.flash,
       offerFreeUp: !driveProblem,
     );
     if (choice == SpaceChoice.freeUp && mounted) {
@@ -162,7 +174,47 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
-  void _next(AppState s) {
+  /// "This device hasn't been tested with Thimsy Linux yet", asked once
+  /// per device on Next. True to go on.
+  Future<bool> _confirmUntested() async {
+    final l = AppLocalizations.of(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        key: const ValueKey('untested-dialog'),
+        icon: const Icon(Icons.science_outlined),
+        title: Text(l.untestedTitle),
+        content: Text(l.untestedBody),
+        actions: [
+          TextButton(
+            key: const ValueKey('untested-cancel'),
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(l.cancel),
+          ),
+          FilledButton(
+            key: const ValueKey('untested-continue'),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(l.continueButton),
+          ),
+        ],
+      ),
+    );
+    return ok ?? false;
+  }
+
+  Future<void> _next(AppState s) async {
+    if (s.step == WizardStep.device && s.linux) {
+      if (s.needsUntestedConfirmation) {
+        if (_dialogOpen) return;
+        _dialogOpen = true;
+        final ok = await _confirmUntested();
+        _dialogOpen = false;
+        if (!ok || !mounted) return;
+        s.acceptUntested();
+      }
+      s.deviceNext();
+      return;
+    }
     if (s.step == WizardStep.device) {
       if (s.deviceNext() == DeviceNext.needsWindows) {
         _needsWindows(
@@ -306,7 +358,7 @@ class _HomeShellState extends State<HomeShell> {
           Expanded(
             child: Column(
               children: [
-                Expanded(child: _screen(s.step)),
+                Expanded(child: _screen(s)),
                 const Divider(height: 1),
                 Padding(
                   padding: const EdgeInsets.symmetric(
@@ -316,7 +368,8 @@ class _HomeShellState extends State<HomeShell> {
                   child: Row(
                     children: [
                       if (s.step != WizardStep.device &&
-                          s.step != WizardStep.install)
+                          s.step != WizardStep.install &&
+                          s.step != WizardStep.write)
                         TextButton(
                           key: const ValueKey('back'),
                           onPressed: s.busy ? null : s.back,
