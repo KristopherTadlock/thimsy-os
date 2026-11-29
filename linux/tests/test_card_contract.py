@@ -546,6 +546,21 @@ class Vectors(unittest.TestCase):
         self.assertIn("30-day expiry", gamelists, "a play line keeps today's expiry (OA-60 Q34)")
         self.assertNotIn("Discard waiting changes clears", gamelists)
 
+    def test_a_switch_takes_the_old_cards_changes_first(self):
+        """1.1 and 4.24 (plan 4.4, 5.1; OA-56, OA-60 Q33 and Q34): at a switch the card in use is
+        still attached, so the live files' changes go into its set before the put-back, and a switch
+        asked for during a game waits until the emulator exits; only a change it cannot take is lost."""
+        text = DOC.read_text(encoding="utf-8")
+        card = text.split("### 1.1 ", 1)[1].split("### 1.2 ", 1)[0]
+        sets = text.split("### 4.24 ", 1)[1].split("### 4.25 ", 1)[0]
+        for section in (card, sets):
+            self.assertIn("switches to it", section)
+            self.assertIn("go into", section)
+            self.assertIn("waits until", section)
+        self.assertIn("only a change it cannot take is lost", card)
+        self.assertNotIn("***proposed***):", sets.split("**In use, card can't be written**", 1)[1][:40],
+                         "the live-file keeping is for owner audit, not proposed")
+
     def test_systems_are_merged_at_run_time_only(self):
         """4.8 (plan 2.3, OA-60): one entry per platform, a number for a clashing name, the merge
         writes neither list, and the moves copy what they always copied."""
