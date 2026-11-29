@@ -339,8 +339,10 @@ void NanoMenu::initXmbSystems() {
     // built-in defaults so behavior is byte-for-byte unchanged.
     if (!loadSystemsConfig()) {
         seedSystemsConfig();
+        mSystemsSeeded = true;
     }
     seedEmuDefaults();   // OA-38: once, on the first run
+    if (!mGameEmusLoaded) loadGameEmulators();   // decides the one-time label import (OA-55 Q5)
 
     for (auto& sys : mXmbSystems) {
         // Legacy per-system prop overrides keyed on the original built-in
@@ -1151,7 +1153,6 @@ void NanoMenu::esdeStoreSaveSystems() {
     }
     if (push) esdeSetSyncedHash(esdeTextHash(mine));
     esdeStoreWriteCustomSystems();
-    esdeStoreSaveSystemEmus();
 }
 
 // The card's systems, when they are not Nano's: nano_systems.json is written from them (with this

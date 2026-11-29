@@ -456,6 +456,7 @@ private:
     // writes it; saveSystemsConfig serializes mXmbSystems back atomically.
     bool loadSystemsConfig();
     void seedSystemsConfig();
+    bool mSystemsSeeded = false;   // seeded at this start: a first run, with no shipped build's picks (OA-55 Q5)
     void seedEmuDefaults();   // OA-38: the image's default emulators into the device's store, once
     void saveSystemsConfig(bool quiet = false);   // quiet: no banner when it cannot be saved now
     // Cross-process config coherence: nanosecond mtime stamp of
@@ -3684,6 +3685,11 @@ private:
     bool mGameEmusLoaded = false, mGameEmusLoadErr = false;
     void loadGameEmulators();
     void saveGameEmulators();
+    // OA-55 Q5: a shipped build's store-mode game picks (ES-DE's labels) imported once, then never read.
+    bool mGameEmusImportPending = false;          // the import waits for the store's card
+    std::set<std::string> mGameEmusChosenHere;    // keys picked on this device while it waits
+    void gameEmusImportDecide(bool done);
+    void gameEmusImportLabels();
     const GameEmulator* gameEmulatorFor(const std::string& romPath);
     void setGameEmulator(const std::string& romPath, const GameEmulator* emu);   // nullptr = the system's
     bool applyGameEmulator(const std::string& romPath, XmbSystem& s);   // give s the game's emulator, if set
@@ -4232,10 +4238,6 @@ private:
     std::map<std::string, std::vector<std::string>> mEsdeFolderRoots;   // ES-DE folder -> the system folders that are it
     std::map<std::string, std::string> mEsdeGlSysEmu;             // ES-DE folder -> <alternativeEmulator> label
     std::set<std::string> mEsdeGlUnreadable;                      // ES-DE folders whose gamelist cannot be read
-    std::map<std::string, std::string> mEsdeSysEmuSynced;         // ES-DE folder -> label Nano and the gamelist agreed on
-    bool mEsdeSysEmuSyncedLoaded = false;
-    void esdeSysEmuSyncedLoad();
-    void esdeSysEmuSyncedSave();
     struct EsdePlayed { std::string when; std::vector<std::string> paths; };   // a game in each folder it can be in
     std::vector<EsdePlayed> mEsdeGlPlayed;
     std::unordered_map<std::string, int> mEsdeFolderSys;          // hiddenKey(system folder) -> system index
@@ -4248,7 +4250,7 @@ private:
     bool mEsdePlayedRetry = true;      // the games that were in no system folder: tried again
     int64_t mEsdeCardGoneMs = 0;       // when esdeStoreFollowCard first saw the card out
     bool mEsdeFollowPending = false;   // esdeStoreFollowCard switched cards: reload before anything is saved
-    bool mEsdeApplyAfterLoad = false;  // the card's systems were loaded: apply their gamelists' emulators
+    bool mEsdeApplyAfterLoad = false;  // the card's systems were loaded: read their gamelists again
     size_t mEsdeRomCaseSig = 0;
     // The ES-DE folder's files, looked at every few seconds (esdeStoreSweep): a change made to them
     // elsewhere (ES-DE, a computer, another card) is read again.
@@ -4271,20 +4273,14 @@ private:
     std::string esdePlaceKey(const Ps3Item& it) const;
     EsdePlaces esdePlacesTake();
     void esdePlacesRestore(const EsdePlaces& p);
-    // Emulators: a game's <altemulator>, a system's <alternativeEmulator>, both ES-DE command labels;
-    // a game's choice ES-DE has no label for is kept in nano/emulators.json.
-    void esdeGamelistSetSystem(const std::string& folder, const char* field, const std::string& value);
-    std::string esdeEmulatorLabel(const std::string& esdeSys, const XmbSystem& launch);
+    // Emulators as ES-DE labels them (a game's <altemulator>, a system's <alternativeEmulator>), read
+    // only by the one-time import (OA-55 Q5); a shipped build kept a game's choice ES-DE has no label
+    // for in nano/emulators.json.
     int esdeCatalogForLabel(int sysIdx, const std::string& esdeSys, const std::string& label,
-                            const std::set<std::string>& installed,
-                            bool runnableOnly = true);   // mEmuCatalog index, -1 = none (that runs here)
+                            const std::set<std::string>& installed);   // mEmuCatalog index, -1 = none that runs here
     std::set<std::string> emuInstalledPackages();
-    std::vector<std::string> esdeSystemFolders(int sysIdx);      // its ES-DE folders, in its folders' order
     std::string esdeCommandSystem(const std::string& folder, int sysIdx);   // whose ES-DE commands they are
-    void esdeStoreLoadGameEmus();
-    void esdeStoreSaveGameEmu(const std::string& rom, const GameEmulator* emu);
-    void esdeStoreApplySystemEmus();
-    void esdeStoreSaveSystemEmus();
+    void esdeStoreReadGameEmus(std::map<std::string, GameEmulator>* out);
     void esdeStoreRebuildRecents();
     XmbRecentEntry recentEntryFor(int sysIdx, int gameIdx);
     // Nano's systems (nano/systems.json, custom_systems/es_systems.xml) and settings (es_settings.xml).
