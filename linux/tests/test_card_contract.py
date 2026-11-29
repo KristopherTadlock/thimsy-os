@@ -6,17 +6,22 @@ Android and Linux Thimsy share. They are checked with the draft-07 subset
 validator thimsy-import already has (thimsy_import/devicejson.py), so a
 keyword it does not know fails here instead of being skipped.
 
-linux/tests/fixtures/card/ holds two copies of one card:
+linux/tests/fixtures/card/ holds three cards:
   android-cube/    as the Thimsy Android build on the RG Cube leaves it
                    (Cube mount-order paths, Android-only labels);
   linux-written/   the same card after a Linux visit that follows the
-                   contract (favourite, play, collection add, emulator
-                   picks, a PPSSPP setting, settings.ini, a playlist).
-The vector tests check the contract's rules between the two: Android's
-files Linux must not rewrite stay byte-identical, emulator picks follow
-OA-38 (the last pick wins, in the shared files, with ES-DE's labels; what
-Linux did not pick is kept), unknown tags survive, and nothing Linux owns
-holds an absolute card path.
+                   contract (favourite, play, collection add, Linux's own
+                   emulator set and picks, the theme, a playlist, and
+                   RetroArch's save, save state and a folder a core keeps
+                   itself, all beside the ROMs, OA-55);
+  multi-device/    several devices' emulator sets side by side (OA-46):
+                   two Android Cubes (one with a random id), both sides of
+                   a dual-boot ARC-D, a partial set, and a theme.json with
+                   a newer writer's key.
+The vector tests check the contract's rules between the first two: Android's
+files Linux must not rewrite stay byte-identical, labels and unknown tags
+survive, Linux adds only files the contract lets it write, and nothing
+Thimsy owns holds an absolute card path.
 
 Standard library only. Nothing here builds or runs a program.
 
@@ -39,32 +44,85 @@ SCHEMA = LINUX / "schema"
 CARDS = HERE / "fixtures" / "card"
 ANDROID = CARDS / "android-cube"
 LINUXW = CARDS / "linux-written"
+MULTI = CARDS / "multi-device"
+ALL_CARDS = (ANDROID, LINUXW, MULTI)
 DOC = REPO / "LIBRARY-FORMAT.md"
-# ES-DE's commands per system (its android table), as Nano has them: the labels both platforms write.
-ESDE_COMMANDS = REPO / "nano" / "NanoEsdeEmulators.inc"
 
 sys.path.insert(0, str(LINUX / "tools" / "thimsy-import"))
 from thimsy_import import devicejson  # noqa: E402
 
-# Where each schema's file lives on the card.
-SCHEMA_FOR = {
-    "ES-DE/nano/systems.json": "systems.schema.json",
-    "ES-DE/nano/emulators.json": "emulators.schema.json",
-    "ES-DE/nano/names.json": "names.schema.json",
-    "ES-DE/nano/index.json": "index.schema.json",
-    "ES-DE/nano/format.json": "format.schema.json",
-    "emulator_config/card.json": "card.schema.json",
-}
-CARD_SCHEMAS = sorted(set(SCHEMA_FOR.values()))
+# Where each schema's file lives on the card: (pattern, name the doc uses, schema).
+SCHEMA_FOR = (
+    (r"ES-DE/nano/systems\.json", "systems.json", "systems.schema.json"),
+    (r"ES-DE/nano/emulators\.json", "emulators.json", "emulators.schema.json"),
+    (r"ES-DE/nano/names\.json", "names.json", "names.schema.json"),
+    (r"ES-DE/nano/index\.json", "index.json", "index.schema.json"),
+    (r"ES-DE/nano/format\.json", "format.json", "format.schema.json"),
+    (r"emulator_config/card\.json", "card.json", "card.schema.json"),
+    (r"emulator_config/devices/[^/]+/device\.json", "devices/<id>/device.json", "emu-set.schema.json"),
+    (r"emulator_config/devices/[^/]+/picks\.json", "devices/<id>/picks.json", "picks.schema.json"),
+    (r"Thimsy/theme\.json", "Thimsy/theme.json", "theme.schema.json"),
+)
+CARD_SCHEMAS = sorted({s for _p, _n, s in SCHEMA_FOR})
 
 LAUNCH_FIELDS = ("launchType", "coreSo", "package", "launchArgs", "intentTemplate")
 ABSOLUTE_CARD = re.compile(r"/storage/|/mnt/media_rw/|/sdcard/|/data/media/0/")
 CUBE_PREFIX = re.compile(r"/storage/(00000000-0000-0000-0000-[0-9A-Fa-f]{12})/")
+SET_DIR = re.compile(r"emulator_config/devices/([^/]+)/")
 
-# What the Linux visit in linux-written/ picked (OA-38): Spyro and Mario Kart 64 per game, PlayStation
-# per system. Everything else on the card is what Android picked, and stays.
-LINUX_GAME_PICKS = {("psx", "./Spyro the Dragon (USA).chd"), ("n64", "./Mario Kart 64 (USA).z64")}
-LINUX_SYSTEM_PICKS = {"psx"}
+# LIBRARY-FORMAT.md 4.26 (per_device_config_plan.md 2.4): the theme keys, by prefs.json's ini names.
+THEME_KEYS = frozenset("""
+    home.theme home.xmb home.carousel home.minima
+    home.font home.wallpaper_effect home.wallpaper_dim
+    xmb.theme xmb.color xmb.color_custom xmb.background xmb.font xmb.day_night xmb.wave xmb.wave_explicit
+    dsi.dark dsi.effect dsi.tile_icon dsi.rom_title
+    minima.background minima.long_names
+    esde_theme.set esde_theme.variant esde_theme.color_scheme esde_theme.font_size
+    esde.settings_theme esde.menu_color_scheme esde.menu_blur esde.transition esde.clock esde.variant_triggers
+""".split())
+
+# The four wallpaper keys: in theme.json only for an image on the library card, as a path relative to
+# the card's root (OA-55 Q3, LIBRARY-FORMAT.md 4.26).
+WALLPAPER_KEYS = frozenset("""
+    home.wallpaper_xmb_top home.wallpaper_xmb_bottom home.wallpaper_dsi_top home.wallpaper_dsi_bottom
+""".split())
+
+# Shared saves and states (OA-53, OA-55; LIBRARY-FORMAT.md 4.13, 4.17 to 4.19). RetroArch's in-game saves
+# and states sit beside the ROM, one for every core and device, in any folder below the system folder;
+# the files and folders a core keeps itself sit there too. retroarch/saves/ and retroarch/states/ hold
+# only what RetroArch's own settings send there, in its own layout. The standalone emulators keep theirs
+# in their own shared folders.
+SAVE_EXT = r"\.(?:srm|rtc|sav|state\d*|state\.auto)"
+BESIDE_ROM = re.compile(r"^ROMs/(?P<system>[^/]+)/(?P<folders>(?:[^/]+/)*)(?P<game>[^/]+)" + SAVE_EXT + "$")
+CORE_KEPT = re.compile(r"^ROMs/[^/]+/(?:[^/]+/)*(?:(?:opera|yabasanshiro|mame|fbneo|cdata)/(?:[^/]+/)*[^/]+"
+                       r"|scd_[A-Za-z]+\.brm)$")
+SHARED_SAVES = re.compile(
+    r"^(?:emulator_config/retroarch/(?:saves|states)/(?:[^/]+/)*[^/]+$"
+    r"|emulator_config/ppsspp/PSP/(?:SAVEDATA|PPSSPP_STATE)/"
+    r"|emulator_config/scummvm/saves/)")
+
+# A set id (OA-55 Q8): <platform>-<serial>, <platform>-random-<hex>, or a collision id.
+SET_ID = r"[a-z0-9._-]+"
+
+# What a Linux visit may add to a card (LIBRARY-FORMAT.md 3, 4.13 to 4.26).
+LINUX_MAY_ADD = re.compile(
+    r"^(?:ES-DE/nano/format\.json$"
+    r"|emulator_config/card\.json$"
+    r"|emulator_config/devices/linux-" + SET_ID + "/"
+    r"|emulator_config/conflicts/linux-" + SET_ID + "/"
+    r"|emulator_config/fallback/[A-Za-z0-9-]+/[a-z0-9_-]+/"
+    r"|emulator_config/retroarch/(?:saves|states)/(?:[^/]+/)*[^/]+$"
+    r"|emulator_config/ppsspp/PSP/(?:SAVEDATA|PPSSPP_STATE)/"
+    r"|emulator_config/scummvm/saves/"
+    r"|ROMs/[^/]+/(?:[^/]+/)*[^/]+" + SAVE_EXT + "$"
+    r"|ROMs/[^/]+/(?:[^/]+/)*(?:(?:opera|yabasanshiro|mame|fbneo|cdata)/(?:[^/]+/)*[^/]+|scd_[A-Za-z]+\.brm)$"
+    r"|Thimsy/theme\.json$"
+    r"|Thimsy/playlists/[^/]+\.m3u8$"
+    r"|Thimsy/PortMaster\.img$"
+    r"|Thimsy/PortMaster/"
+    r"|ES-DE/gamelists/[^/]+/gamelist\.xml$"
+    r"|ES-DE/collections/custom-[^/]+\.cfg$"
+    r"|ES-DE/downloaded_media/)")
 
 
 def load(name):
@@ -73,6 +131,13 @@ def load(name):
 
 def card_json(card, rel):
     return json.loads((card / rel).read_text(encoding="utf-8"))
+
+
+def schema_for(rel):
+    for pattern, _name, schema in SCHEMA_FOR:
+        if re.fullmatch(pattern, rel):
+            return schema
+    return None
 
 
 def schema_nodes(node, where="#"):
@@ -95,54 +160,16 @@ def esde_xml(path):
     return ET.fromstring("<root>%s</root>" % text)
 
 
-def ini(path):
-    """{(section, key): value} for an INI file with 'key = value' lines (';' and '#' comments)."""
-    out, section = {}, ""
-    for line in path.read_text(encoding="utf-8").splitlines():
-        s = line.strip()
-        if not s or s[0] in "#;":
-            continue
-        if s.startswith("[") and s.endswith("]"):
-            section = s[1:-1]
-            continue
-        k, _, v = s.partition("=")
-        out[(section, k.strip())] = v.strip()
-    return out
-
-
-def esde_commands():
-    """{system: {label: [keys]}} from kEsdeCommands in NanoEsdeEmulators.inc (generated from ES-DE)."""
-    text = ESDE_COMMANDS.read_text(encoding="utf-8")
-    body = text[text.index("kEsdeCommands[] = {"):]
-    body = body[:body.index("\n};")]
-    cstr = r'"((?:[^"\\]|\\.)*)"'
-    row = re.compile(r"^\s*\{%s, %s, %s, %s\},\s*$" % (cstr, cstr, cstr, cstr), re.M)
-    out = {}
-    for m in row.finditer(body):
-        out.setdefault(m.group(1), {})[m.group(2)] = m.group(4).split()
-    return out
-
-
-def launch_key(system):
-    """The emulator a systems.json entry's launch fields start, as ES-DE's table keys it."""
-    if system.get("launchType") == "libretro-core":
-        so = system.get("coreSo", "")
-        suffix = "_libretro_android.so"
-        return "core:" + so[:-len(suffix)] if so.endswith(suffix) else ""
-    return "pkg:" + system["package"] if system.get("package") else ""
-
-
-def gamelists(card):
-    """{folder: parsed gamelist} for every gamelist on the card."""
-    root = card / "ES-DE" / "gamelists"
-    return {p.parent.name: esde_xml(p) for p in sorted(root.glob("*/gamelist.xml"))}
-
-
 def files_under(root):
     for dirpath, _dirs, names in os.walk(root):
         for n in names:
             p = Path(dirpath) / n
             yield p.relative_to(root).as_posix(), p
+
+
+def set_dirs(card):
+    base = card / "emulator_config" / "devices"
+    return sorted(p for p in base.iterdir() if p.is_dir()) if base.is_dir() else []
 
 
 class Schemas(unittest.TestCase):
@@ -174,25 +201,30 @@ class Schemas(unittest.TestCase):
         text = DOC.read_text(encoding="utf-8")
         for name in CARD_SCHEMAS:
             self.assertIn("linux/schema/" + name, text)
-        for rel in SCHEMA_FOR:
-            self.assertIn(rel.split("/")[-1], text)
+        for _pattern, name, _schema in SCHEMA_FOR:
+            self.assertIn(name, text)
+
+    def test_retired_schemas_are_gone(self):
+        """systems.linux.json is retired (LIBRARY-FORMAT.md 4.9)."""
+        self.assertFalse((SCHEMA / "systems.linux.schema.json").exists())
 
 
 class Fixtures(unittest.TestCase):
     def test_every_json_file_on_a_fixture_card_has_a_schema_and_passes(self):
-        for card in (ANDROID, LINUXW):
+        for card in ALL_CARDS:
             for rel, path in files_under(card):
                 if not rel.endswith(".json"):
                     continue
                 with self.subTest(card=card.name, file=rel):
-                    self.assertIn(rel, SCHEMA_FOR, "a JSON file the contract does not define")
+                    schema = schema_for(rel)
+                    self.assertIsNotNone(schema, "a JSON file the contract does not define")
                     doc = json.loads(path.read_text(encoding="utf-8"))
-                    self.assertEqual(devicejson.validate(doc, load(SCHEMA_FOR[rel])), [])
+                    self.assertEqual(devicejson.validate(doc, load(schema)), [])
 
     def test_esde_xml_files_parse(self):
-        for card in (ANDROID, LINUXW):
+        for card in ALL_CARDS:
             for rel, path in files_under(card):
-                if rel.endswith(".xml"):
+                if rel.endswith(".xml") and rel.startswith("ES-DE/"):
                     with self.subTest(card=card.name, file=rel):
                         esde_xml(path)
 
@@ -201,6 +233,7 @@ class Fixtures(unittest.TestCase):
         names = (ANDROID / "ES-DE/nano/names.json").read_text(encoding="utf-8")
         self.assertRegex(names, CUBE_PREFIX)
         self.assertFalse((ANDROID / "emulator_config/card.json").exists(), "no shipped Android build writes card.json")
+        self.assertEqual(set_dirs(ANDROID), [], "no shipped Android build writes a per-device set")
 
 
 class Rejections(unittest.TestCase):
@@ -214,6 +247,11 @@ class Rejections(unittest.TestCase):
         with self.subTest(schema=schema, why=why):
             self.assertEqual(devicejson.validate(doc, load(schema)), [], why)
 
+    def changed(self, base, change):
+        doc = json.loads(json.dumps(base))
+        change(doc)
+        return doc
+
     def test_card_json(self):
         base = card_json(LINUXW, "emulator_config/card.json")
         for why, change in (
@@ -226,28 +264,69 @@ class Rejections(unittest.TestCase):
                 ("version 2", lambda d: d.update(version=2)),
                 ("no aliases", lambda d: d.pop("aliases")),
                 ("a field this major does not define", lambda d: d.update(extra=1))):
-            doc = json.loads(json.dumps(base))
-            change(doc)
-            self.bad("card.schema.json", doc, why)
+            self.bad("card.schema.json", self.changed(base, change), why)
 
-    def test_emulators_json_keys_and_games(self):
-        base = card_json(ANDROID, "ES-DE/nano/emulators.json")
+    def test_set_device_json(self):
+        base = card_json(LINUXW, "emulator_config/devices/linux-9c1d0e7a42b35f86/device.json")
         for why, change in (
-                ("a core path as a key", lambda d: d["items"][0].update(key="/usr/lib/libretro/pcsx_rearmed_libretro.so")),
-                ("an Android package as a key", lambda d: d["items"][0].update(key="pkg:org.ppsspp.ppsspp")),
-                ("upper case", lambda d: d["items"][0].update(key="core:PCSX_ReARMed")),
-                ("a './' game key", lambda d: d["items"][0].update(game="./n64/x.z64")),
-                ("a game key with './' inside", lambda d: d["items"][0].update(game="n64/./x.z64")),
-                ("a game key with no folder", lambda d: d["items"][0].update(game="x.z64")),
-                ("an empty am", lambda d: d["items"][0].update(am="")),
-                ("no items", lambda d: d.pop("items"))):
-            doc = json.loads(json.dumps(base))
-            change(doc)
-            self.bad("emulators.schema.json", doc, why)
+                ("an upper-case serial", lambda d: d.update(id="linux-ABC123XYZ")),
+                ("no platform in the id", lambda d: d.update(id="9c1d0e7a42b35f86")),
+                ("an unknown platform", lambda d: d.update(platform="windows")),
+                ("an id with an unknown platform", lambda d: d.update(id="windows-9c1d0e7a42b35f86")),
+                ("a serial shorter than 6 characters", lambda d: d.update(id="linux-ab12")),
+                ("a serial over 64 characters", lambda d: d.update(id="linux-" + "a" * 65)),
+                ("a character FAT forbids", lambda d: d.update(id="linux-9c1d:0e7a42")),
+                ("a slash", lambda d: d.update(id="linux-9c1d/0e7a42")),
+                ("a space", lambda d: d.update(id="linux-9c1d 0e7a42")),
+                ("a serial ending in '.', which FAT and exFAT drop",
+                 lambda d: d.update(id="linux-9c1d0e7a42.")),
+                ("the local-only 'changed' field", lambda d: d.update(changed=True)),
+                ("the local-only 'migration' field", lambda d: d.update(migration="slots-pending")),
+                ("the user's device name", lambda d: d.update(deviceName="My ARC")),
+                ("an unknown id source", lambda d: d.update(source="mac")),
+                ("version 2", lambda d: d.update(version=2)),
+                ("no id", lambda d: d.pop("id"))):
+            self.bad("emu-set.schema.json", self.changed(base, change), why)
+        self.good("emu-set.schema.json", {"version": 1, "id": "android-0123456789abcdef", "platform": "android"},
+                  "the minimum")
+        for sid, why in (("android-0a1b2c3d4e5f", "a short serial"),
+                         ("android-r58m_3a1b.c2", "a serial with '_' and '.'"),
+                         ("android-r58m3a1b_", "a trailing '.' written as '_'"),
+                         ("linux-random-0123456789abcdef", "a random id"),
+                         ("linux-9c1d0e7a42b35f86-5e0a9c41", "a collision id")):
+            self.good("emu-set.schema.json", {"version": 1, "id": sid, "platform": sid.split("-")[0]}, why)
+
+    def test_picks_json(self):
+        base = card_json(LINUXW, "emulator_config/devices/linux-9c1d0e7a42b35f86/picks.json")
+        for why, change in (
+                ("a core path as a key", lambda d: d["systems"]["psx"].update(key="/usr/lib/libretro/pcsx_rearmed_libretro.so")),
+                ("an Android package as a key", lambda d: d["systems"]["psx"].update(key="pkg:org.ppsspp.ppsspp")),
+                ("an upper-case key", lambda d: d["systems"]["psx"].update(key="core:PCSX_ReARMed")),
+                ("an unknown launch type", lambda d: d["systems"]["psx"].update(launchType="shell")),
+                ("a './' game key", lambda d: d["games"].update({"./n64/x.z64": {"key": "core:x"}})),
+                ("a game key with './' inside", lambda d: d["games"].update({"n64/./x.z64": {"key": "core:x"}})),
+                ("a game key with no folder", lambda d: d["games"].update({"x.z64": {"key": "core:x"}})),
+                ("an absolute game key", lambda d: d["games"].update({"/storage/9602-C755/ROMs/n64/x.z64": {}})),
+                ("a top-level field this major does not define", lambda d: d.update(settings={})),
+                ("version 2", lambda d: d.update(version=2))):
+            self.bad("picks.schema.json", self.changed(base, change), why)
         for key in ("core:mupen64plus_next", "emu:ppsspp", "emu:m64plus-fz", "family:melonds", "family:psp.ppsspp"):
-            doc = json.loads(json.dumps(base))
-            doc["items"][0]["key"] = key
-            self.good("emulators.schema.json", doc, key)
+            self.good("picks.schema.json", {"version": 1, "systems": {"x": {"key": key}}}, key)
+        self.good("picks.schema.json", self.changed(base, lambda d: d["systems"]["psx"].update(fromANewerWriter=1)),
+                  "an unknown field in an entry is kept")
+
+    def test_theme_json(self):
+        base = card_json(LINUXW, "Thimsy/theme.json")
+        for why, change in (
+                ("a number as a value", lambda d: d["theme"].update(**{"home.theme": 3})),
+                ("a boolean as a value", lambda d: d["theme"].update(**{"esde.clock": True})),
+                ("an upper-case key", lambda d: d["theme"].update(**{"Home.theme": "3"})),
+                ("a key with no dot", lambda d: d["theme"].update(theme="3")),
+                ("a top-level field this major does not define", lambda d: d.update(settings={})),
+                ("no theme", lambda d: d.pop("theme")),
+                ("version 2", lambda d: d.update(version=2))):
+            self.bad("theme.schema.json", self.changed(base, change), why)
+        self.good("theme.schema.json", card_json(MULTI, "Thimsy/theme.json"), "a newer writer's key is kept")
 
     def test_format_json(self):
         self.good("format.schema.json", {"version": 1}, "major 1")
@@ -283,18 +362,44 @@ class Rejections(unittest.TestCase):
         self.good("systems.schema.json", systems, "an unknown system field")
 
 
-class Retired(unittest.TestCase):
-    """OA-38 retired systems.linux.json: Linux's picks go in the shared files."""
+class Sets(unittest.TestCase):
+    """Per-device emulator sets (OA-46, LIBRARY-FORMAT.md 4.24)."""
 
-    def test_no_card_and_no_schema_has_it(self):
-        self.assertFalse((SCHEMA / "systems.linux.schema.json").exists())
-        for card in (ANDROID, LINUXW):
-            self.assertFalse((card / "ES-DE/nano/systems.linux.json").exists(), card.name)
+    def test_a_complete_set_is_named_by_its_id(self):
+        for card in ALL_CARDS:
+            for d in set_dirs(card):
+                label = d / "device.json"
+                if not label.exists():
+                    continue
+                doc = json.loads(label.read_text(encoding="utf-8"))
+                with self.subTest(card=card.name, set=d.name):
+                    self.assertEqual(doc["id"], d.name, "the folder is the set's id")
+                    self.assertTrue(doc["id"].startswith(doc["platform"] + "-"))
+                    random = doc["id"].startswith(doc["platform"] + "-random-")
+                    self.assertEqual(doc.get("source") == "random", random, "a random id is <platform>-random-<hex>")
+                    if random:
+                        self.assertNotIn("fp", doc, "a random id has no serial to check")
 
-    def test_the_doc_says_so(self):
-        text = DOC.read_text(encoding="utf-8")
-        self.assertIn("OA-38", text)
-        self.assertRegex(text, r"`systems\.linux\.json`[^\n]*retired")
+    def test_the_multi_device_vector_covers_the_cases(self):
+        complete = [d for d in set_dirs(MULTI) if (d / "device.json").exists()]
+        partial = [d for d in set_dirs(MULTI) if not (d / "device.json").exists()]
+        platforms = {d.name.split("-")[0] for d in complete}
+        self.assertEqual(platforms, {"android", "linux"})
+        self.assertGreaterEqual(sum(d.name.startswith("android-") for d in complete), 2)
+        self.assertTrue(partial, "a set whose copy did not finish has no device.json")
+        self.assertTrue(any("-random-" in d.name for d in complete), "a device with no usable serial")
+        models = [card_json(MULTI, "emulator_config/devices/%s/device.json" % d.name)["model"] for d in complete]
+        self.assertTrue(any(models.count(m) > 1 for m in models), "two units, or two platforms, of one model")
+
+    def test_a_set_holds_no_shared_data(self):
+        """Saves, states, BIOS and caches stay out of every set (4.24)."""
+        forbidden = re.compile(r"/(saves|states|system|cheats|Cheats|SAVEDATA|PPSSPP_STATE|TEXTURES|shaders|cache)/"
+                               r"|\.(srm|state\d*)$")
+        for card in ALL_CARDS:
+            for rel, _p in files_under(card):
+                if SET_DIR.match(rel):
+                    with self.subTest(card=card.name, file=rel):
+                        self.assertIsNone(forbidden.search(rel))
 
 
 class Vectors(unittest.TestCase):
@@ -302,91 +407,141 @@ class Vectors(unittest.TestCase):
 
     def test_files_linux_only_reads_stay_byte_identical(self):
         # names.json and index.json: compatibility mode until the floor (interop Q12).
-        # es_settings.xml: ROMDirectory is written only when empty.
-        for rel in ("ES-DE/nano/names.json", "ES-DE/nano/index.json", "ES-DE/settings/es_settings.xml"):
+        # emulators.json: legacy; no build with this contract writes it (4.10).
+        # es_settings.xml: ROMDirectory is written only when empty, and the theme mirror
+        #   only when the chosen set is in the store's themes (4.1); this card has none.
+        # ppsspp.ini: Android's live settings file in PPSSPP's card folder; Linux never reads or writes it (4.18).
+        for rel in ("ES-DE/nano/names.json", "ES-DE/nano/index.json", "ES-DE/nano/emulators.json",
+                    "ES-DE/settings/es_settings.xml", "emulator_config/ppsspp/PSP/SYSTEM/ppsspp.ini"):
             with self.subTest(file=rel):
                 self.assertEqual((ANDROID / rel).read_bytes(), (LINUXW / rel).read_bytes())
 
-    def test_launch_fields_change_only_where_linux_picked(self):
-        """OA-38: a system's launch fields are its last pick. One Linux could not run (n64's app) is kept."""
+    def test_linux_adds_only_what_the_contract_lets_it_write(self):
+        before = {rel for rel, _p in files_under(ANDROID)}
+        added = sorted(rel for rel, _p in files_under(LINUXW) if rel not in before)
+        self.assertTrue(added)
+        for rel in added:
+            with self.subTest(file=rel):
+                self.assertRegex(rel, LINUX_MAY_ADD)
+        self.assertTrue(any(SET_DIR.match(r) for r in added), "the visit made Linux's own set")
+
+    def test_no_retired_file_is_written(self):
+        """OA-46, OA-47, OA-53, OA-55: no shared settings, no settings.ini, no systems.linux.json, no linux/
+        folder, no save-family or per-core folder."""
+        for rel in ("Thimsy/settings.ini", "ES-DE/nano/systems.linux.json", "emulator_config/scummvm/scummvm.ini"):
+            with self.subTest(file=rel):
+                self.assertFalse((LINUXW / rel).exists())
+        for card in ALL_CARDS:
+            for rel, _p in files_under(card):
+                with self.subTest(card=card.name, file=rel):
+                    self.assertNotRegex(rel, r"^emulator_config/(?:[^/]+/)?linux/",
+                                        "no per-platform folder (W7-INTEROP-11, -12, -15 withdrawn)")
+                    self.assertNotRegex(rel, r"/(?:thimsy-older/|\.thimsy-run\.json$|\.thimsy-legacy\.json$|\.thimsy-slot$)"
+                                             r"|^emulator_config/slot-kept/",
+                                        "the dropped save sweep and card slot (OA-55)")
+
+    def test_saves_and_states_sit_beside_their_rom(self):
+        """OA-55: RetroArch's saves and states stay beside the ROM, one for every core and device; Linux's
+        image ships the same content-dir values as Android's, so the visit wrote them there."""
+        systems = {s["romDir"] for s in card_json(LINUXW, "ES-DE/nano/systems.json")["systems"]}
+        before = {rel for rel, _p in files_under(ANDROID)}
+        added = [rel for rel, _p in files_under(LINUXW) if rel not in before]
+        saves = [rel for rel in added if re.search(SAVE_EXT + "$", rel)]
+        self.assertTrue(any(re.search(r"\.srm$", r) for r in saves), "the visit left a save")
+        self.assertTrue(any(re.search(r"\.state\d*$", r) for r in saves), "the visit left a state")
+        for rel in saves:
+            with self.subTest(file=rel):
+                m = BESIDE_ROM.match(rel)
+                self.assertIsNotNone(m, "beside the ROM, not in a save-family or per-core folder")
+                self.assertIn(m.group("system"), systems)
+                folder = LINUXW / "ROMs" / m.group("system") / m.group("folders")
+                roms = [p for p in folder.iterdir() if p.is_file() and p.stem == m.group("game")
+                        and not re.search(SAVE_EXT + "$", p.name)]
+                self.assertTrue(roms, "a ROM of the same name in the same folder")
+        self.assertFalse([r for r in added if r.startswith("emulator_config/retroarch/")],
+                         "with the shipped values nothing goes to retroarch/saves/ or retroarch/states/")
+
+    def test_core_kept_folders_sit_with_the_saves(self):
+        """4.17: files and folders a core keeps itself land in its save folder, beside the ROMs as shipped."""
+        for rel in ("ROMs/3do/opera/per_game/x",
+                    "ROMs/arcade/mame/cfg/default.cfg",
+                    "ROMs/segacd/scd_U.brm"):
+            with self.subTest(file=rel):
+                self.assertRegex(rel, CORE_KEPT)
+                self.assertRegex(rel, LINUX_MAY_ADD)
+        for rel in ("ROMs/psx/Crash Bandicoot (USA).png",
+                    "ROMs/psx/notes.txt",
+                    "emulator_config/retroarch/thimsy-older/saves/mesen/nes/Other Game.srm",
+                    "emulator_config/retroarch/.thimsy-run.json"):
+            with self.subTest(file=rel):
+                self.assertNotRegex(rel, LINUX_MAY_ADD, "no screenshot beside a ROM; the sweep is dropped")
+        self.assertTrue((LINUXW / "ROMs/3do/opera/per_game/x").is_file(), "the Linux-written card has a core-kept folder")
+
+    def test_retroarch_own_folders_take_what_its_settings_send(self):
+        """4.17: a user who turns the content-dir keys off saves into retroarch/saves/ and states/, in
+        RetroArch's own layout; same-name games in two subfolders keep two saves beside their ROMs."""
+        for rel in ("emulator_config/retroarch/saves/Zelda (USA).srm",
+                    "emulator_config/retroarch/saves/Mesen/Zelda (USA).srm",
+                    "emulator_config/retroarch/states/Zelda (USA).state1",
+                    "ROMs/snes/USA/Game.srm",
+                    "ROMs/snes/Europe/Game.srm",
+                    "ROMs/snes/Game.state.auto"):
+            with self.subTest(file=rel):
+                self.assertRegex(rel, LINUX_MAY_ADD)
+        self.assertNotEqual(BESIDE_ROM.match("ROMs/snes/USA/Game.srm").group("folders"),
+                            BESIDE_ROM.match("ROMs/snes/Europe/Game.srm").group("folders"))
+
+    def test_portmaster_image_is_linux_only_card_data(self):
+        """4.20 (OA-55 Q22): PortMaster is on the card in an ext4 image file, with a plain folder as the
+        fallback; nothing of it is in ROMs/ports/ or on the Android-written card."""
+        for rel in ("Thimsy/PortMaster.img", "Thimsy/PortMaster/ports/Game.sh"):
+            with self.subTest(file=rel):
+                self.assertRegex(rel, LINUX_MAY_ADD)
+        self.assertNotRegex("ROMs/ports/Game.sh", LINUX_MAY_ADD)
+        self.assertFalse((ANDROID / "Thimsy/PortMaster.img").exists())
+        text = DOC.read_text(encoding="utf-8")
+        for name in ("Thimsy/PortMaster.img", "/storage/ports"):
+            self.assertIn(name, text)
+
+    def test_link_merge_conflicts_are_kept_under_linux_own_id(self):
+        """4.15: Linux writes conflicts/ only under its own id; section 3 lists it, the fallback and PortMaster."""
+        self.assertRegex("emulator_config/conflicts/linux-9c1d0e7a42b35f86/ppsspp/PSP/SAVEDATA/x/DATA.BIN",
+                         LINUX_MAY_ADD)
+        self.assertNotRegex("emulator_config/conflicts/android-0123456789abcdef/ppsspp/PSP/SAVEDATA/x/DATA.BIN",
+                            LINUX_MAY_ADD)
+        # A shared file that lost a clash keeps its own name (4.15); the fallback is under its card's id.
+        self.assertRegex("emulator_config/conflicts/linux-9c1d0e7a42b35f86/ppsspp/PSP/SAVEDATA/x/DATA.BIN.20261128-2",
+                         LINUX_MAY_ADD)
+        self.assertRegex("emulator_config/fallback/1A2B-3C4D/ppsspp/PSP/SAVEDATA/x/DATA.BIN", LINUX_MAY_ADD)
+        self.assertNotRegex("emulator_config/fallback/ppsspp/DATA.BIN", LINUX_MAY_ADD)
+        tree = DOC.read_text(encoding="utf-8").split("## 3. Layout and owners", 1)[1].split("## 4.", 1)[0]
+        for folder in ("conflicts/<id>/", "fallback/<card id>/<card folder>/", "PortMaster.img"):
+            self.assertIn(folder, tree)
+        for gone in ("slot-kept/", "thimsy-older/", ".thimsy-run.json", "<family>", "states/<core>"):
+            self.assertNotIn(gone, tree, "dropped by OA-55")
+
+    def test_launch_fields_are_kept_as_read(self):
         a = {s["id"]: s for s in card_json(ANDROID, "ES-DE/nano/systems.json")["systems"]}
         l = {s["id"]: s for s in card_json(LINUXW, "ES-DE/nano/systems.json")["systems"]}
         self.assertEqual(set(a), set(l), "Linux keeps every system, used or not")
-        self.assertEqual(a["n64"]["launchType"], "custom-package", "fixture: a pick Linux cannot run")
         for sid in a:
-            changed = [f for f in LAUNCH_FIELDS if a[sid].get(f) != l[sid].get(f)]
-            with self.subTest(system=sid):
-                if sid in LINUX_SYSTEM_PICKS:
-                    self.assertTrue(changed, "fixture: Linux picked this system's emulator")
-                else:
-                    self.assertEqual(changed, [], "kept as the last pick left it (a fallback is never written)")
+            for f in LAUNCH_FIELDS:
+                with self.subTest(system=sid, field=f):
+                    self.assertEqual(a[sid].get(f), l[sid].get(f))
 
-    def test_a_system_pick_carries_its_es_de_label(self):
-        cmds = esde_commands()
-        l = {s["id"]: s for s in card_json(LINUXW, "ES-DE/nano/systems.json")["systems"]}
-        lists = gamelists(LINUXW)
-        for sid in LINUX_SYSTEM_PICKS:
-            folder = l[sid]["romDir"]
-            labels = [e.findtext("label") for e in lists[folder].iter("alternativeEmulator")]
-            with self.subTest(system=sid):
-                self.assertEqual(len(labels), 1)
-                self.assertIn(launch_key(l[sid]), cmds[folder][labels[0]],
-                              "the gamelist's label names the emulator systems.json now starts")
-
-    def test_every_label_is_one_es_de_knows(self):
-        """Both platforms write ES-DE's own labels, so the ES-DE app reads either side's picks."""
-        cmds = esde_commands()
-        self.assertIn("PCSX ReARMed", cmds["psx"])
-        for card in (ANDROID, LINUXW):
-            for folder, gl in gamelists(card).items():
-                labels = [e.findtext("label") for e in gl.iter("alternativeEmulator")]
-                labels += [g.findtext("altemulator") for g in gl.iter("game") if g.findtext("altemulator")]
-                for label in labels:
-                    with self.subTest(card=card.name, folder=folder, label=label):
-                        self.assertIn(label, cmds.get(folder, {}))
-
-    def test_labels_linux_did_not_pick_and_unknown_tags_survive(self):
-        al, ll = gamelists(ANDROID), gamelists(LINUXW)
-        self.assertLessEqual(set(al), set(ll), "no gamelist is lost")
-        for folder, a in al.items():
-            l = ll[folder]
-            if folder not in LINUX_SYSTEM_PICKS:  # system ids are their folders here
-                self.assertEqual([e.findtext("label") for e in a.iter("alternativeEmulator")],
-                                 [e.findtext("label") for e in l.iter("alternativeEmulator")])
-            lgames = {g.findtext("path"): g for g in l.iter("game")}
-            for g in a.iter("game"):
-                path = g.findtext("path")
-                with self.subTest(folder=folder, game=path):
-                    self.assertIn(path, lgames)
-                    self.assertTrue(path.startswith("./"), "gamelist paths are relative")
-                    for child in g:
-                        if child.tag == "altemulator" and (folder, path) in LINUX_GAME_PICKS:
-                            continue
-                        if child.tag in ("altemulator", "mainlineOnlyTag", "hidden", "favorite", "name"):
-                            self.assertEqual(lgames[path].findtext(child.tag), child.text, child.tag)
-
-    def test_linux_game_picks_are_in_the_shared_files(self):
-        """A Linux pick ES-DE has a label for is the game's <altemulator>, and its emulators.json item goes."""
-        cmds = esde_commands()
-        ll = gamelists(LINUXW)
-        items = {i["game"] for i in card_json(LINUXW, "ES-DE/nano/emulators.json")["items"]}
-        for folder, path in sorted(LINUX_GAME_PICKS):
-            with self.subTest(folder=folder, game=path):
-                game = {g.findtext("path"): g for g in ll[folder].iter("game")}[path]
-                self.assertIn(game.findtext("altemulator"), cmds[folder])
-                self.assertNotIn(folder + "/" + path[2:], items, "last pick wins: the older pick's item goes")
-
-    def test_emulators_json_keeps_what_linux_did_not_pick(self):
-        a = card_json(ANDROID, "ES-DE/nano/emulators.json")
-        l = card_json(LINUXW, "ES-DE/nano/emulators.json")
-        picked = {f + "/" + p[2:] for f, p in LINUX_GAME_PICKS}
-        kept = [i for i in a["items"] if i["game"] not in picked]
-        self.assertTrue(kept, "fixture: an Android pick Linux leaves alone")
-        self.assertEqual([i for i in l["items"] if i["game"] not in picked], kept,
-                         "other games' items survive whole, in order")
-        for k in a:
-            if k != "items":
-                self.assertEqual(l.get(k), a[k], "top-level keys survive: " + k)
+    def test_labels_and_unknown_tags_survive(self):
+        a, l = (esde_xml(c / "ES-DE/gamelists/psx/gamelist.xml") for c in (ANDROID, LINUXW))
+        self.assertEqual([e.findtext("label") for e in a.iter("alternativeEmulator")],
+                         [e.findtext("label") for e in l.iter("alternativeEmulator")])
+        lgames = {g.findtext("path"): g for g in l.iter("game")}
+        for g in a.iter("game"):
+            path = g.findtext("path")
+            with self.subTest(game=path):
+                self.assertIn(path, lgames)
+                self.assertTrue(path.startswith("./"), "gamelist paths are relative")
+                for child in g:
+                    if child.tag in ("altemulator", "mainlineOnlyTag", "hidden", "favorite", "name"):
+                        self.assertEqual(lgames[path].findtext(child.tag), child.text, child.tag)
 
     def test_play_stats_only_move_forward(self):
         a, l = (esde_xml(c / "ES-DE/gamelists/psx/gamelist.xml") for c in (ANDROID, LINUXW))
@@ -406,15 +561,18 @@ class Vectors(unittest.TestCase):
         for line in l[len(a):]:
             self.assertTrue(line.startswith("%ROMPATH%/"), "a new line under ROMDirectory uses %ROMPATH%: " + line)
 
-    def test_nothing_linux_owns_holds_an_absolute_card_path(self):
-        owned = ["ES-DE/nano/format.json", "emulator_config/card.json"]
-        for rel, _p in files_under(LINUXW):
-            if rel.startswith("Thimsy/") or re.match(r"emulator_config/[^/]+/linux/", rel):
-                owned.append(rel)
-        self.assertTrue(any("/linux/" in r for r in owned))
-        for rel in owned:
-            with self.subTest(file=rel):
-                self.assertIsNone(ABSOLUTE_CARD.search((LINUXW / rel).read_text(encoding="utf-8")))
+    def test_nothing_thimsy_owns_holds_an_absolute_card_path(self):
+        # Emulator settings files in a set are the emulator's own bytes and may (4.24).
+        for card in (LINUXW, MULTI):
+            owned = []
+            for rel, _p in files_under(card):
+                if rel in ("ES-DE/nano/format.json", "emulator_config/card.json") or rel.startswith("Thimsy/") \
+                        or re.fullmatch(r"emulator_config/devices/[^/]+/(device|picks)\.json", rel):
+                    owned.append(rel)
+            self.assertTrue(any(r.endswith("/picks.json") for r in owned))
+            for rel in owned:
+                with self.subTest(card=card.name, file=rel):
+                    self.assertIsNone(ABSOLUTE_CARD.search((card / rel).read_text(encoding="utf-8")))
 
     def test_card_json_rules(self):
         doc = card_json(LINUXW, "emulator_config/card.json")
@@ -429,47 +587,26 @@ class Vectors(unittest.TestCase):
         self.assertTrue(found)
         self.assertLessEqual(found, set(ids))
 
-    # Example key classes for the PPSSPP fixture only; the full list is later work (OA-26).
-    PPSSPP_PLATFORM_KEYS = {("General", "CurrentDirectory"), ("Graphics", "GraphicsBackend")}
+    def test_linux_picks_sit_beside_the_legacy_ones(self):
+        """Linux's pick for a game Android picked too is in Linux's set; Android's item is untouched."""
+        picks = card_json(LINUXW, "emulator_config/devices/linux-9c1d0e7a42b35f86/picks.json")
+        emus = {i["game"] for i in card_json(LINUXW, "ES-DE/nano/emulators.json")["items"]}
+        self.assertTrue(set(picks.get("games", {})) & emus)
 
-    def test_ppsspp_layers(self):
-        rel = "emulator_config/ppsspp/PSP/SYSTEM/ppsspp.ini"
-        a, l = ini(ANDROID / rel), ini(LINUXW / rel)
-        self.assertEqual(set(a), set(l), "the shared file keeps every key, known or not")
-        for k in self.PPSSPP_PLATFORM_KEYS:
-            self.assertEqual(a[k], l[k], "Android's per-platform value stays in the shared file: %s" % (k,))
-        override = ini(LINUXW / "emulator_config/ppsspp/linux/PSP/SYSTEM/ppsspp.ini")
-        self.assertTrue(override)
-        self.assertLessEqual(set(override), self.PPSSPP_PLATFORM_KEYS, "the override holds per-platform keys only")
-
-    # OA-32 Q5 and Q6 and its autonomous answers: never on the card.
-    DEVICE_ONLY = re.compile(r"(^|\.)(ssh|password|passwd|api_key|kiosk|timezone|auto_time|system_name|rgb|led|slide)"
-                             r"(\.|_|$)|^scraper\.(user|pass|key)$|^hotkeys\..*button")
-
-    def test_settings_ini_dialect(self):
-        path = LINUXW / "Thimsy/settings.ini"
-        raw = path.read_bytes()
-        raw.decode("utf-8")
-        self.assertLessEqual(len(raw), 1 << 20)
-        section, keys = None, {}
-        for n, line in enumerate(raw.decode("utf-8").splitlines(), 1):
-            self.assertLessEqual(len(line.encode("utf-8")), 4096)
-            s = line.strip()
-            if not s or s[0] in "#;":
-                continue
-            m = re.fullmatch(r"\[([a-z0-9_.-]+)\]", s)
-            if m:
-                section = m.group(1)
-                continue
-            m = re.fullmatch(r"([a-z0-9_.]+)\s*=\s*(.*)", s)
-            self.assertIsNotNone(m, "line %d is not 'key = value': %r" % (n, line))
-            self.assertIsNotNone(section, "line %d is outside a section" % n)
-            keys[(section, m.group(1))] = m.group(2)
-            full = m.group(1) if section in ("meta", "android", "linux") or section.startswith("device.") \
-                else section + "." + m.group(1)
-            self.assertIsNone(self.DEVICE_ONLY.search(full), "a device-only key on the card: " + full)
-        self.assertEqual(keys[("meta", "format")], "1")
-        self.assertTrue(raw.decode("utf-8").rstrip().splitlines()[-1].startswith("#"), "Nano's trailer comment")
+    def test_theme_json_holds_only_theme_keys(self):
+        """What this build writes to theme.json is the 31 theme keys and, for an image on the library card,
+        the four wallpaper keys as card-relative paths; never aspect ratio (4.26)."""
+        theme = card_json(LINUXW, "Thimsy/theme.json")["theme"]
+        self.assertTrue(theme)
+        self.assertLessEqual(set(theme), THEME_KEYS | WALLPAPER_KEYS)
+        self.assertEqual(len(THEME_KEYS), 31)
+        for key in sorted(WALLPAPER_KEYS & set(theme)):
+            with self.subTest(key=key):
+                self.assertNotRegex(theme[key], r"^(/|[A-Za-z]:|\\|%)|(^|/)\.\.(/|$)", "relative to the card")
+        text = DOC.read_text(encoding="utf-8")
+        for key in sorted(THEME_KEYS | WALLPAPER_KEYS):
+            with self.subTest(key=key):
+                self.assertIn("`%s`" % key, text, "LIBRARY-FORMAT.md 4.26 lists it")
 
     def test_playlists_are_relative_m3u8(self):
         pl = LINUXW / "Thimsy/playlists"

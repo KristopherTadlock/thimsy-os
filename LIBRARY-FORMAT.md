@@ -1,20 +1,47 @@
 # Thimsy library format: the card contract
 
-Version 1 of the contract, written 2026-11-26. This is the document `android_launcher_plan.md` §3 and `linux_handheld_plan.md` §7 call `LIBRARY-FORMAT.md`. It says what every file and folder on a Thimsy game card means, who may write it, and how each side treats what it does not know. Android Thimsy and Linux Thimsy both implement it. Tests are written against this document, not against either build.
+Version 1 of the contract, written 2026-11-26, revised 2026-11-27 for the owner's rethink of config portability (OA-46 to OA-54) and 2026-11-28 for the owner's answers to its design questions (OA-55). This is the document `android_launcher_plan.md` §3 and `linux_handheld_plan.md` §7 call `LIBRARY-FORMAT.md`. It says what every file and folder on a Thimsy game card means, who may write it, and how each side treats what it does not know. Android Thimsy and Linux Thimsy both implement it. Tests are written against this document, not against either build.
 
 Where this comes from:
 
-- The owner's answers OA-8, OA-19 to OA-26, OA-32 and OA-38 (emulator picks across platforms), and the interop questions decided autonomously (Q4, Q6, Q12), in `docs/linux/DECISIONS.md`.
-- The interop audit, `docs/linux/INTEROP-AUDIT.md`, and its raw reports in `docs/linux/interop-2026-11-26/`.
-- `linux_handheld_plan.md` §6.2 to §7.10 and `portable_settings_plan.md`.
+- The owner's answers OA-8, OA-19, OA-21, OA-22, OA-25, OA-35, OA-37 and OA-46 to OA-55, and the interop questions decided autonomously (Q4, Q6, Q12), in `docs/linux/DECISIONS.md`. OA-46 to OA-55 replace OA-20's card file, OA-23, OA-26, OA-32, OA-38, OA-39 and OA-40 where they differ. OA-55 replaces OA-21's same-core rule, OA-50, and OA-53's per-core folders.
+- `per_device_config_plan.md`, the design for OA-46 to OA-55. Section numbers written "plan §n" below are that plan's, unless another plan is named.
+- The interop audit, `docs/linux/INTEROP-AUDIT.md`, and its raw reports in `docs/linux/interop-2026-11-26/` (a 2026-11-26 snapshot; where they differ from OA-46 to OA-55, this document wins).
+- `user_emulators_plan.md` §1 and §1a, the emulator definition (OA-54, 4.27).
+- `linux_handheld_plan.md` §6.2 to §7.10, superseded in part by OA-46 to OA-55.
 
-**Status.** Most of this describes what the Android build already writes. The new parts (`card.json`, `format.json`, the Linux folders, `Thimsy/settings.ini`, the playlists) are not implemented by either build yet. Section 9 lists every known gap and where its fix lands. Anything marked ***proposed*** is a choice made while writing this contract that the owner has not decided; section 10 lists them.
+**What changed on 2026-11-27.**
+
+- Emulator settings and the launch configuration (which emulator, core or app launches each system and each game, `systems.json`'s launch fields included) are per device (OA-46). Each device's set lives in `emulator_config/devices/<id>/` (4.24, 4.25). No settings are shared between devices, and no pick made on one device changes another's.
+- Emulated system storage (Vita3K's `ux0`, Eden's NAND and SD, Dolphin's Wii NAND, Azahar's NAND and SD, PPSSPP's memory stick, PS2 memory cards) is shared on the card, the same for every device, with no device mirror; the emulator's settings stay per device (OA-52, 4.15).
+- In-game saves, save states and BIOS are shared on the card by every device and both platforms, with no device mirror (OA-53, 4.17). Where they sit is OA-55's (below). The per-platform folders `retroarch/linux/` and `<emu>/linux/` are withdrawn; no card has them.
+- Every per-emulator rule here (which files are settings, which are shared storage, how an emulator is pointed at them, its launch entries) comes from emulator definition files, the shipped emulators included (OA-54, 4.27). Not implemented yet.
+- Thimsy's own settings stay on the device (OA-47). `Thimsy/settings.ini` is gone (4.21).
+- The theme is the one exception: the theme switches and each theme's settings are on the card in `Thimsy/theme.json`, shared by every device (OA-51, 4.26).
+- Playlists, box art, media, gamelists and collections are on the card only, with no device mirror (OA-48, OA-49).
+- PortMaster was kept off the card (OA-50). OA-55 replaces that (below).
+- `systems.linux.json` is retired (4.9).
+
+**What changed on 2026-11-28 (OA-55).**
+
+- RetroArch's in-game saves stay beside the ROM, as shipped builds put them: one save for every core and every device. Save states stay where RetroArch stores them. Thimsy redirects neither, and there are no save-family or per-core folders (4.13, 4.17).
+- RetroArch's live config on Android moves to device storage, synced with the device's set; the card slot (markers, kept copies, put-back) is dropped (4.17, 4.24).
+- With the card out, an emulator whose shared storage is on the card starts from an internal fallback, merged back when the card returns (4.15).
+- A system with no emulator set on a device is disabled on that device until the user picks one (4.20).
+- PortMaster is on the card with the ROMs, for Linux only, in an ext4 image file, `Thimsy/PortMaster.img` (4.20).
+- On Linux the card is the boot card's exFAT game partition; a second slot works like Android's card slot (1.1, 4.24).
+- A set's id is the platform and the raw chip serial (4.24).
+
+**Status.** Most of this describes what the Android build already writes. The new parts (`card.json`, `format.json`, the per-device sets, `picks.json`, `theme.json`, the playlists, the internal fallback, `Thimsy/PortMaster.img`, the emulator definitions) are not implemented by either build yet. Section 9 lists every known gap and where its fix lands. Anything marked ***proposed*** is a choice made while writing this contract or `per_device_config_plan.md` that the owner has not decided; section 10 lists them. Choices the coordinator made under OA-55 are marked "decided by the coordinator, for owner audit".
 
 **Machine-checkable parts.** The JSON files have JSON Schemas (draft-07, the subset `linux/tools/thimsy-import/thimsy_import/devicejson.py` validates):
 
 | File on the card | Schema |
 |---|---|
 | `emulator_config/card.json` | `linux/schema/card.schema.json` |
+| `emulator_config/devices/<id>/device.json` | `linux/schema/emu-set.schema.json` |
+| `emulator_config/devices/<id>/picks.json` | `linux/schema/picks.schema.json` |
+| `Thimsy/theme.json` | `linux/schema/theme.schema.json` |
 | `ES-DE/nano/format.json` | `linux/schema/format.schema.json` |
 | `ES-DE/nano/systems.json` | `linux/schema/systems.schema.json` |
 | `ES-DE/nano/emulators.json` | `linux/schema/emulators.schema.json` |
@@ -23,52 +50,53 @@ Where this comes from:
 
 `linux/tests/test_card_contract.py` validates the test vectors in `linux/tests/fixtures/card/` against them and checks the rules between an Android-written card and the same card after a Linux visit (section 8).
 
-Schemas of Thimsy's new files (`card.json`, `format.json`) are strict: they describe exactly what a writer of this major version emits. Schemas of files already in users' hands (`systems.json`, `emulators.json`, `names.json`, `index.json`) allow unknown fields, because real cards carry them. In code, no reader ever refuses a file for an unknown field (rule 1.3).
+Schemas of Thimsy's new files (`card.json`, a set's `device.json`, `picks.json`, `theme.json`, `format.json`) are strict at the top: they describe exactly what a writer of this major version emits. `picks.json` entries and `theme.json`'s keys stay open, so a newer writer's fields survive. Schemas of files already in users' hands (`systems.json`, `emulators.json`, `names.json`, `index.json`) allow unknown fields, because real cards carry them. In code, no reader ever refuses a file for an unknown field (rule 1.3).
 
 ## 1. Rules for every file
 
 ### 1.1 The card
 
-- **One `games` volume, exFAT recommended, FAT32 accepted.** NTFS, ext4, f2fs and btrfs are not supported for interop (D8, plan §7.8).
-- **Regular files and folders only.** No symbolic links, device nodes or permission bits. A link an emulator needs lives on the device's internal storage and points at the card (plan §7.4).
+- **One `games` volume, exFAT recommended, FAT32 accepted.** NTFS, ext4, f2fs and btrfs are not supported for interop (D8, `linux_handheld_plan.md` §7.8).
+- **Regular files and folders only.** No symbolic links, device nodes or permission bits. A link an emulator needs lives on the device's internal storage and points at the card (`linux_handheld_plan.md` §7.4). Linux's PortMaster image (4.20) is one regular file to every reader; only Linux mounts it.
 - **Names** are UTF-8 and avoid `: * ? " < > |` and trailing dots. No two names differ only by case.
 - **The volume id must be usable.** Linux refuses an all-zero serial (`0000-0000`), as stock Android does. Two mounted cards with the same serial (a cloned card): neither is used, and the user is asked to remove one (decision 17).
-- **Two cards that both hold a library** (OA-25): the first time, Nano asks which one to use and remembers the answer for that pair of card ids, on the device. It can be changed in Settings. With one library present it is used without asking.
+- **Two cards that both hold a library** (OA-25): the first time, Nano asks which one to use and remembers the answer for that pair of card ids, on the device. It can be changed in Settings. With one library present it is used without asking. Only the chosen card's sets and theme are used; the other card is not read or written (plan §5.4).
+- **On Linux the card is the boot card's exFAT game partition** (OA-55 Q10). It holds the library, art and media, the theme, the playlists, the device's set and the shared storage, as an Android device's card does; the ext4 `/storage` partition holds only the local copies. A second slot works like Android's card slot: Linux's emulator files can be moved to the card in slot 2, and slot 2's library can be made the primary one. The boot card is the default for both (4.24).
 
 ### 1.2 Writes
 
-- **Every structured file** (XML, JSON, INI, playlists) is written to a temporary name in the same folder, `fsync`ed, renamed over the old file, and then the folder is `fsync`ed (plan §7.8). The temporary names in use are `<name>.nanotmp`, `<name>.tmp` and `<name>.tmp.<pid>`.
+- **Every structured file** (XML, JSON, INI, playlists) and every file a set sync writes is written to a temporary name in the same folder, `fsync`ed, renamed over the old file, and then the folder is `fsync`ed (`linux_handheld_plan.md` §7.8). The temporary names in use are `<name>.nanotmp`, `<name>.tmp` and `<name>.tmp.<pid>`.
 - **Readers ignore temporary files.** A reader may remove a stale one only after the final file has parsed (`portable_settings_plan.md` §4.5).
-- **An unreadable file is never overwritten.** A writer that cannot parse the current file leaves it as it is and logs why. Nano's writers already do this for gamelists, `emulators.json`, `names.json`, `index.json` and the music library.
+- **An unreadable file is never overwritten.** A writer that cannot parse the current file leaves it as it is and logs why. Nano's writers already do this for gamelists, `emulators.json`, `names.json`, `index.json` and the music library; `picks.json` and `theme.json` follow the same rule (plan §5.3).
 - **One device at a time.** Nothing writes the card from two devices at once. Unclean removal is the failure the format is designed for.
 
 ### 1.3 Unknown data is kept
 
-- **Unknown files and folders** are left alone, on both sides.
+- **Unknown files and folders** are left alone, on both sides. Another device's set (4.24) is unknown data to every other device.
 - **Unknown XML tags** in gamelists, and unknown keys in `es_settings.xml`, are kept when the file is rewritten.
 - **Unknown JSON fields** are kept by every writer that edits a file in place. Android rebuilds `systems.json`, `names.json` and `index.json` from its own structs, so a field only Linux knows does not survive an Android save there. That is why Linux puts nothing of its own in those files (sections 4.8 and 4.11).
-- **Unknown INI keys, sections and comments** are kept byte for byte (`settings.ini`, the emulator override layers).
-- **Values a side cannot use** (an emulator label with no emulator on this device, a system with no emulator here, a path to a volume that is not in) are kept and shown as unavailable, never deleted.
+- **Emulator settings files are copied as bytes.** A set sync never parses them (4.24). Where Nano edits one line of an emulator's config (RetroArch's hotkey provisioning, BIOS paths), every other line is kept byte for byte.
+- **Values a side cannot use** (an emulator label or pick with no emulator on this device, a system with no emulator here, a path to a volume that is not in, a theme set that is not installed) are kept and shown as unavailable, never deleted.
 
 ### 1.4 Compatibility with builds already in users' hands
 
 Shipped Android builds never check a `version` field (INTEROP-AUDIT.md). So:
 
-- **Changes are additive only.** A new file, a new field or a new folder. Never a new meaning for an existing field.
-- **Labels are kept.** A writer keeps writing an ES-DE emulator label wherever one exists. Older builds and the real ES-DE app read only `<altemulator>` and `<alternativeEmulator>`.
+- **Changes are additive only.** A new file, a new field or a new folder. Never a new meaning for an existing field. `devices/`, `conflicts/`, `fallback/`, `theme.json`, the playlists and `Thimsy/PortMaster.img` are new; shipped builds leave them alone (plan §6.3).
+- **Labels are kept.** No writer removes or rewrites an existing `<altemulator>` or `<alternativeEmulator>`. From the per-device change on, neither build writes them at all; Android reads them once, at migration (OA-55 Q5, plan §2.3). Older builds and the real ES-DE app read only these labels, and they stay valid.
 - **`names.json` and `index.json` stay in their absolute form** until the Android compatibility floor (Q12). Relative keys would be pruned or cleared by every shipped build (check.md B1, B2).
 - **The ROMDirectory re-root rule stays "only when the stored folder is missing"**, widened only to "or the stored id is a known alias of this card" (check.md B6).
-- **Theme keys in `es_settings.xml`** are written only for a theme that exists in `<store>/themes` (OA-32 Q4).
+- **Theme keys in `es_settings.xml`** are written only for a theme that exists in `<store>/themes` (4.1).
 
-**The compatibility floor** is the first Thimsy Android release built after the AOSP job that carries this contract's Android changes (Q12). Until a card has been written by that release, Linux runs in compatibility mode: it never rewrites `names.json` or `index.json`, and it changes a label only where the user picks an emulator on Linux (OA-38, section 5). A card has been written by the floor when its `card.json` has an Android writer with `contract` 1 or more (***proposed***, W7-INTEROP-6).
+**The compatibility floor** is the first Thimsy Android release built after the AOSP job that carries this contract's Android changes (interop Q12). It is interop Q12's floor, kept because OA-55 Q12 answered plan §9's question about the per-device files; OA-55's wording ("no compatibility-floor machinery") is broader, so keeping it here is the coordinator's reading, for owner audit (section 10). It covers only what shipped builds would break: `names.json`, `index.json` and the labels. Until a card has been written by that release, Linux runs in compatibility mode: it never rewrites `names.json` or `index.json` and keeps every Android label. A card has been written by the floor when its `card.json` has an Android writer with `contract` 1 or more (***proposed***, W7-INTEROP-6). The per-device files need no floor: they are additive, and Thimsy does not design for older Thimsy releases sharing a card beyond a one-time import at migration (OA-55 Q12, plan §6.3).
 
 ### 1.5 JSON values
 
-Android's JSON writer (`NanoJson`) prints numbers with `%.6g` and turns infinity into `null` and a lone surrogate escape into U+FFFD. So JSON files on the card hold only strings, booleans and whole numbers below 10^15 (plan §7.6). Dates are strings, `YYYY-MM-DD`, and are informational only: handheld clocks are often wrong, so nothing is ordered by them.
+Android's JSON writer (`NanoJson`) prints numbers with `%.6g` and turns infinity into `null` and a lone surrogate escape into U+FFFD. So JSON files on the card hold only strings, booleans and whole numbers below 10^15 (`linux_handheld_plan.md` §7.6). `theme.json` holds strings only. Dates are strings, `YYYY-MM-DD`, and are informational only: handheld clocks are often wrong, so nothing is ordered by them.
 
 ### 1.6 What readers skip
 
-`Android/`, `LOST.DIR`, `System Volume Information`, `.Trashes`, `.Spotlight-V100`, names starting with `.` (macOS `._*` files included), and the temporary names in 1.2. Syncthing markers, if Android Syncthing shares a card folder, are left alone.
+`Android/`, `LOST.DIR`, `System Volume Information`, `.Trashes`, `.Spotlight-V100`, names starting with `.` (macOS `._*` files included) except Thimsy's own `.previous/` (4.24), and the temporary names in 1.2. Syncthing markers, if Android Syncthing shares a card folder, are left alone.
 
 ## 2. Identity and paths
 
@@ -78,9 +106,11 @@ Android's JSON writer (`NanoJson`) prints numbers with `%.6g` and turns infinity
 |---|---|---|
 | Linux Thimsy | the FAT or exFAT serial, `XXXX-XXXX`, upper case | thimsy-session mounts it there (`Blkid.cpp`, `VolumePolicy.cpp`) |
 | Stock LineageOS 21 | the same serial | paths match Linux's |
-| Thimsy Android (GammaOS Next's vold) | a mount-order index, `00000000-0000-0000-0000-NNNNNNNNNNNN` | not a property of the card: a USB drive mounted first, or another volume on the card (OA-2's FAT README entry), can shift it (plan §7.3) |
+| Thimsy Android (GammaOS Next's vold) | a mount-order index, `00000000-0000-0000-0000-NNNNNNNNNNNN` | not a property of the card: a USB drive mounted first, or another volume on the card (OA-2's FAT README entry), can shift it (`linux_handheld_plan.md` §7.3) |
 
 OA-19 decides both fixes: Linux keeps an alias list (section 4.16) and resolves Cube paths through it, which works with every card already in use; and a later Thimsy Android build names public volumes by serial (D20(c)), so new paths match everywhere.
+
+A device's own id (the unit, not the card) is a different thing: 4.24.
 
 ### 2.2 Path forms
 
@@ -90,22 +120,22 @@ Best first. A writer uses the first form the file allows.
 |---|---|---|
 | (a) relative to the owning folder | `./Crash Bandicoot (USA).chd` | gamelist `<path>`; playlist entries |
 | (b) `%ROMPATH%/<system>/<rel>` | `%ROMPATH%/psx/Crash Bandicoot (USA).chd` | collections; `custom_systems` paths |
-| (c) a game key, `<ES-DE folder>/<rel>` | `n64/Mario Kart 64 (USA).z64` | `emulators.json` |
-| (d) `%CARDID%` for the store's own volume | `/storage/%CARDID%/ROMs/psx` | `systems.json` scan sources; `settings.ini` paths; `<emu>/linux/` files |
+| (c) a game key, `<ES-DE folder>/<rel>` | `n64/Mario Kart 64 (USA).z64` | `picks.json` `games`; `emulators.json` (legacy) |
+| (d) `%CARDID%` for the store's own volume | `/storage/%CARDID%/ROMs/psx` | `systems.json` scan sources |
 | (e) absolute, `/storage/<id>/...` | `/storage/9602-C755/Homebrew/demo.nes` | only where the file's format needs an absolute path (ES-DE's ROMDirectory and collection lines outside ROMDirectory), and `names.json` and `index.json` until the floor |
 | by name, no path | `downloaded_media/psx/covers/<name>.png` | media |
 
 **Rules:**
 
 - **Form (d) is spelled `/storage/%CARDID%/<rel>`**, as `systems.json` already writes it. Readers also accept `%CARDID%/<rel>`, the spelling `portable_settings_plan.md` and contract.md C1 use (***proposed***, W7-INTEROP-14).
-- **Nothing new is written as an absolute path when another form fits.** Files Linux owns (section 3) never hold one.
+- **Nothing new is written as an absolute path when another form fits.** Thimsy's own files (`card.json`, `format.json`, a set's `device.json` and `picks.json`, `theme.json`, the playlists) never hold one. Emulator settings files in a set are the emulator's own bytes and may (4.24).
 - **Every reader accepts every form**, and these legacy spellings of (e), read-only: `/storage/<serial>`, `/storage/00000000-0000-0000-0000-NNNNNNNNNNNN`, `/mnt/media_rw/<id>`, `/sdcard`, `/data/media/0`, `/storage/emulated/0`.
 - **An id the card's alias list names is this card.** A path `/storage/<alias>/...` found in the card's own files resolves to the card. When `card.json` is missing, Linux builds the list from the `/storage/00000000-0000-0000-0000-NNNNNNNNNNNN/` prefixes it finds in the card's own files (D20(b)): `es_settings.xml`, the collections, `nano/*.json` and the text configs in `emulator_config` (three levels deep, skipping `app/`).
 - Limit: the Cube's `...0001` is the same string for every card first mounted on a Cube, so it identifies "this card" only for paths found in this card's own files. It is never used to find a card.
 
 ### 2.3 Foreign ids
 
-A path to an id that is neither mounted nor an alias is a missing volume. Nothing creates folders under it. On Linux, `/storage/<id>` is a directory on the ext4 data partition, so a `mkdir -p` there would quietly write to internal storage (G12): shared code refuses, and adopted mount points are immutable (plan §7.3).
+A path to an id that is neither mounted nor an alias is a missing volume. Nothing creates folders under it. On Linux, `/storage/<id>` is a directory on the ext4 data partition, so a `mkdir -p` there would quietly write to internal storage (G12): shared code refuses, and adopted mount points are immutable (`linux_handheld_plan.md` §7.3).
 
 ## 3. Layout and owners
 
@@ -119,29 +149,46 @@ A path to an id that is neither mounted nor an alias is a missing volume. Nothin
     themes/<set>/                       (4.5)                                     both
     custom_systems/es_systems.xml       append-only (4.6)                         both
     nano/format.json                    contract major (4.7)                      both
-    nano/systems.json                   Nano's systems (4.8)                      both (last pick, OA-38)
-    nano/emulators.json                 per-game picks with no label (4.10)       both
+    nano/systems.json                   the shared system list (4.8)              both; launch fields kept as read
+    nano/systems.linux.json             retired, never written (4.9)              none
+    nano/emulators.json                 legacy per-game picks (4.10)              shipped Android builds
     nano/names.json, nano/index.json    titles, scrape index (4.11)               Android until the floor
     nano/not-in-a-system-folder.txt     the move's report (4.12)                  the move
-  ROMs/<es-de system name>/             games; same-core in-game saves (4.13)     user; emulators
+  ROMs/<es-de system name>/             games, with RetroArch's in-game saves     user; RetroArch
+                                        and states beside them (4.13, 4.17)
   bios/                                 BIOS drop folder (4.14)                   user
   emulator_config/                      (4.15)
     card.json                           identity hints, aliases (4.16)            both
+    devices/<id>/                       one device's emulator set (4.24, 4.25)    that device
+    conflicts/<id>/<emu or card folder>/  a device's files that lost a clash:     that device
+                                        settings kept once (4.24), shared files
+                                        each under its own name (4.15)
+    fallback/<card id>/<card folder>/   Linux boot card only: shared storage      Linux
+                                        written while that slot 2 card is out (4.15)
     retroarch/system/, cheats/          BIOS, cheats (4.17)                       shared
-    retroarch/retroarch.cfg, config/, playlists/, ...                             Android
-    retroarch/linux/saves/<system>/     Linux saves, cores differ (4.17)          Linux
-    retroarch/linux/states/<system>/    Linux save states (4.17)                  Linux
-    ppsspp/...                          (4.18)                                    shared and per platform
-    scummvm/...                         (4.19)                                    shared and per platform
-    <emu>/app/                          Android app-preference mirror             Android
-    <emu>/linux/                        Linux-only data and override layers       Linux
+    retroarch/saves/, states/           only where RetroArch's own settings       shared
+                                        send saves or states (4.17)
+    retroarch/retroarch.cfg, config/    shipped builds' live RetroArch settings,  shipped Android builds
+                                        read once at migration (4.17)
+    retroarch/playlists/, ...           Android's own data (4.17)                 Android
+    ppsspp/...                          shared storage; Android's live settings   shared and Android
+                                        files (4.18)
+    scummvm/saves/                      shared saves (4.19)                       shared
+    <emu>/<shared folders>              drives, saves, states, BIOS (4.15)        shared
+    <emu>/<settings files>              Android's live settings files (4.15,      Android
+                                        4.24)
+    <emu>/app/                          legacy shared app-preference mirror       shipped Android builds
   Thimsy/
-    settings.ini                        portable settings (4.21)                  both
-    playlists/<name>.m3u8               music playlists (4.22, proposed place)    both
+    theme.json                          the theme, shared (4.26)                  both
+    playlists/<name>.m3u8               music playlists (4.22)                    both
     emulators/*.json                    user emulator definitions (4.23)          user
+    PortMaster.img                      PortMaster, its runtimes, the ports and   Linux
+                                        their list, an ext4 image (4.20)
 ```
 
-"Both" means both platforms read and write it under the rules of its section. "Android" or "Linux" means only that platform writes it; the other reads it where its section says so and never deletes it.
+"Both" means both platforms read and write it under the rules of its section. "Shared" means one copy for every device on both platforms, which only the emulators write inside, with no device mirror (OA-52, OA-53). "Android" or "Linux" means only that platform writes it; the other reads it where its section says so and never deletes it. "That device" means only the device whose id the folder carries writes it; every other device leaves it alone (4.24). "Shipped Android builds" means only builds from before the floor write it; builds with this contract read it once, at migration, and never write it again.
+
+Nothing in the layout is device specific except `devices/<id>/` and `conflicts/<id>/`: every device that uses the card sees the same library, gamelists, collections, media, playlists and theme (OA-48, OA-49, OA-51), and the same saves, save states, BIOS and emulated system storage (OA-52, OA-53, OA-55). No folder is per platform; `Thimsy/PortMaster.img` is used only by Linux devices (4.20).
 
 ## 4. File by file
 
@@ -152,8 +199,8 @@ A path to an id that is neither mounted nor an alias is a missing volume. Nothin
   - `ROMDirectory`: absolute (OA-20), written only when empty, as `/storage/<id>/ROMs` for this card. Readers expand a leading `~` to the ES-DE folder (Android ES-DE's meaning), and re-root a stored folder that is missing (or whose id is an alias of this card) to the same relative path on the store's volume.
   - `CollectionSystemsCustom`: comma list of enabled custom collections.
   - `MediaDirectory`: cleared in store mode (the media is `<store>/downloaded_media`).
-  - The 12 scraper keys: `Scraper`, `ScraperRegion`, `ScraperOverwriteData`, `ScrapeScreenshots`, `ScrapeTitleScreens`, `ScrapeBackCovers`, `Scrape3DBoxes`, `ScrapePhysicalMedia`, `ScrapeMarquees`, `MiximageGenerate`, `ScrapeManuals`, `ScrapeVideos` (`kEsdeSettingProps`). They are ES-DE's own keys, so they live here and not in `settings.ini`.
-  - From OA-32 Q4: `ThemeSet`, `ThemeVariant`, `ThemeColorScheme` and `ThemeFontSize`, only when the chosen theme exists in `<store>/themes`. Nano never writes `ThemeAspectRatio`: aspect ratio stays per device model (***proposed reading*** of OA-32 Q4, W7-INTEROP-9).
+  - **The theme mirror** (OA-51, OA-55 Q4, plan §2.4): the theme set, `ThemeVariant`, `ThemeColorScheme` and `ThemeFontSize`, copied from `Thimsy/theme.json` (4.26) so the standalone ES-DE app shows the same theme. Written only when the chosen set exists in `<store>/themes`. ES-DE 3.x names the set key `Theme`, older versions `ThemeSet`; Nano updates whichever the file has, and with neither, writes the name the bundled ES-DE version uses **(verify which name 3.5.0 writes)**. This is a display copy: `theme.json` is the truth. A theme change made in the ES-DE app is taken back into `theme.json` only under plan §2.4's checks against ES-DE's stale rewrites (OA-55 Q4). Nano never writes `ThemeAspectRatio`: aspect ratio stays local to each device (OA-51, W7-INTEROP-9).
+- **The 12 scraper keys** (`Scraper`, `ScraperRegion`, `ScraperOverwriteData`, `ScrapeScreenshots`, `ScrapeTitleScreens`, `ScrapeBackCovers`, `Scrape3DBoxes`, `ScrapePhysicalMedia`, `ScrapeMarquees`, `MiximageGenerate`, `ScrapeManuals`, `ScrapeVideos`, `kEsdeSettingProps`): shipped Android builds copy them from this file into local properties in store mode and write them back on a change. They are Thimsy settings, so under OA-47 they become local only: from the per-device change on, Nano neither adopts them from this file nor writes them, and the card keeps what the ES-DE app wrote last (OA-55 Q14, plan §2.6). Linux never writes them.
 - **No other Thimsy key is ever written here** (OA-20).
 - **Version:** none; ES-DE's format.
 
@@ -162,21 +209,21 @@ A path to an id that is neither mounted nor an alias is a missing volume. Nothin
 - **Owner:** ES-DE's format. `<folder>` is the ES-DE system name of the ROM folder, or the folder's own name when ES-DE has no system for it.
 - **Paths:** `<path>` is form (a), `./<rel>`, matched case-insensitively.
 - **Fields both platforms write:** `favorite`, `hidden`, `name` (title overrides), `desc`, `rating` (0 to 1), `releasedate` (`YYYYMMDDT000000`), `developer`, `publisher`, `genre`, `players`, `playcount` (only ever incremented) and `lastplayed` (`%Y%m%dT%H%M%S`, local time, ES-DE's own format; a later time always wins).
-- **Favourites, hidden games and Recently Played travel here** (OA-23). Recently Played is rebuilt from `<lastplayed>` on each side. The device keeps a cache (`nano_xmb_recent.list`) and a journal of starts made with the card out (`nano_esde_played.txt`), flushed when the card is in. No play journal on the card (Q6).
-- **Emulator labels:** `<altemulator>` per game and `<alternativeEmulator><label>` per gamelist hold ES-DE labels: the user's last emulator pick, made on either platform (OA-38, section 5). Both platforms write them with the same code: the label of ES-DE's command that starts the picked emulator. A writer changes a tag only for the game or system the user just picked for, and only removes one when the new pick has no ES-DE label (the pick then goes to `emulators.json` or `systems.json`). A label a platform cannot run is kept, never rewritten by a fallback.
+- **Favourites, hidden games and Recently Played live here, on the card only** (OA-23, OA-49): every device using the card sees the same ones, and the card always takes priority. Recently Played is rebuilt from `<lastplayed>` on each side. The device keeps only a cache (`nano_xmb_recent.list`) and a journal of starts made with the card out (`nano_esde_played.txt`), flushed when the card is in. No play journal on the card (Q6).
+- **Emulator labels:** `<altemulator>` per game and `<alternativeEmulator><label>` per gamelist hold ES-DE `android`-table labels, as ES-DE and shipped Android builds wrote them. They are not Thimsy's picks: Thimsy's picks are per device (4.25). From the per-device change on, neither build writes, changes or deletes either tag; Android reads them once, at migration (plan §6.1 step 3), and Linux never reads them (OA-55 Q5, plan §2.3). The ES-DE app's picks therefore stay its own.
 - **`<folder>` entries** (PSP folders seeded with `<folderlink>`) are handled like `<game>` entries, so an edit never adds a second entry for the same title (G20).
 - **Unknown tags are kept.** An unreadable gamelist is never replaced.
 
 ### 4.3 `ES-DE/collections/custom-<name>.cfg`
 
-- **Owner:** ES-DE's format. Both platforms read and write.
+- **Owner:** ES-DE's format. Both platforms read and write. On the card only, shared by every device (OA-49).
 - **Lines:** form (b) for a game under ROMDirectory; else form (e), the absolute path with this card's current id (ES-DE's format has no other form, OA-20). Readers resolve (e) through the alias list.
 - **A line that does not resolve is kept verbatim.** File names are cleaned of the characters FAT forbids.
 - A collection loads only when `CollectionSystemsCustom` lists it.
 
 ### 4.4 `ES-DE/downloaded_media/<folder>/<type>/<name>.<ext>`
 
-- **Owner:** ES-DE's layout. Both write (the scraper, the move).
+- **Owner:** ES-DE's layout. Both write (the scraper, the move). On the card only, with no device mirror (OA-49).
 - **Found by name:** `<name>` is the game's path below its folder without the extension. No index is needed to find art, so covers show on both sides even when `index.json` cannot be used.
 - **Types:** `covers`, `backcovers`, `3dboxes`, `physicalmedia`, `marquees`, `miximages`, `screenshots`, `titlescreens`, `fanart`, `manuals`, `videos`.
 - **Extensions read:** images `png`, `jpg`, `jpeg`, `webp`; manuals `pdf`, `cbz`, `cbr`, `cb7`; videos `mp4`, `mkv`, `webm`, `avi`. Writers use only these. Known quirk: Nano names its own covers `.png` whatever the bytes (check.md row 11).
@@ -184,7 +231,7 @@ A path to an id that is neither mounted nor an alias is a missing volume. Nothin
 
 ### 4.5 `ES-DE/themes/<set>/`
 
-Read by both as a theme root. Downloaded themes go here, not to the device (contract A6, OA-32 Q4), so they travel. Today they still go to `/data/system/nano_esde_themes` (G14).
+Read by both as a theme root. Downloaded themes go to the theme card's `ES-DE/themes` (4.26), not to the device, so a theme choice in `theme.json` finds its set on every device (contract A6, OA-37, plan §2.5). Today they still go to `/data/system/nano_esde_themes` (G14); Android's migration copies the sets there to the card (plan §6.1 step 8). The theme list also reads `<theme card>/ES-DE/themes` when the store is elsewhere.
 
 ### 4.6 `ES-DE/custom_systems/es_systems.xml`
 
@@ -196,27 +243,28 @@ Read by both as a theme root. Downloaded themes go here, not to the device (cont
 
 - `{"version": 1}`. Schema: `linux/schema/format.schema.json`.
 - The contract major the library needs a reader to understand. A missing file means 1. A reader that meets a higher major uses the library read-only and says so.
-- It guards only new builds against newer ones: no shipped build reads it. Major 1 is today's layout plus this contract's additive files. The launcher plan's `{"version": 2}` (relative `names.json` and `index.json`) needs the floor first (***proposed***, W7-INTEROP-5).
+- It guards only new builds against newer ones: no shipped build reads it. Major 1 is today's layout plus this contract's additive files, the per-device sets and `theme.json` included (plan §6.3). The launcher plan's `{"version": 2}` (relative `names.json` and `index.json`) needs the floor first (***proposed***, W7-INTEROP-5).
 
 ### 4.8 `ES-DE/nano/systems.json`
 
-- **Launch fields:** `launchType` (`libretro-core`, `custom-package`, `retroarch-intent`), `coreSo` (`<core>_libretro_android.so`), `package`, `launchArgs` and `intentTemplate` are each system's emulator pick, in Nano's own terms on both platforms: `coreSo` is the Android core file name everywhere, and Linux maps it to its own core. The last pick wins, made on either platform (OA-38, replacing Q4's "Android owns them"). A writer changes a system's launch fields only for a pick: the user picking its emulator in Nano on either platform, or Nano adopting the `<alternativeEmulator>` the ES-DE app wrote (`esdeStoreApplySystemEmus`), which is a pick made in the ES-DE app. A platform that cannot run a pick starts the system with a fallback and leaves the fields as they are (section 5). Android's once-per-config systems heal (`systemsHealTick`: `nanosys::playerRepair` for a custom system's emulator that cannot run there, `nanosys::staleCoreRepairs` for a built-in system's stale Nano core) does not run in ES-DE store mode, so it never rewrites this file (W8-EMU-20, OA-38); outside store mode, where there is no card file, it still repairs the device's own systems.
-- **Shared fields** (both may write): `id`, `builtin`, `enabled`, `order`, `displayName`, `shortname`, `romDir`, `scanSources` (the card's id written `%CARDID%`), `disabledDefaultFolders`, `extensions`, `icon`, and `scraper` with `override` and `platform` only. The scraper accounts (`user`, `pass`, `key`) are never on the card (OA-32 Q6); the schema refuses them.
+- **What it is now:** the shared system list of this card's library: which folders hold which system, how the systems are named and sorted, the custom systems the card adds. On the card only, the card wins, adopted as today (`esdeStoreAdoptSystems`) (OA-49, OA-55 Q15, plan §2.6). `enabled` is the library's choice; a system with no emulator set on a device is also disabled on that device, without writing `enabled` (4.20).
+- **Shared fields** (both may write): `id`, `builtin`, `enabled`, `order`, `displayName`, `shortname`, `romDir`, `scanSources` (the card's id written `%CARDID%`), `disabledDefaultFolders`, `extensions`, `icon`, and `scraper` with `override` and `platform` only. The scraper accounts (`user`, `pass`, `key`) are never on the card (OA-32 Q6, kept); the schema refuses them.
+- **Launch fields are no longer picks** (`launchType`: `libretro-core`, `custom-package`, `retroarch-intent`; `coreSo`, `package`, `launchArgs`, `intentTemplate`). A device's system picks are in its set (4.25). A writer keeps each existing system's launch fields exactly as it read them, and writes this device's own launch fields only for a system it adds, because the format requires them and shipped builds launch from them. Reading, Nano takes the shared fields and keeps this device's launch fields (***proposed***, plan §2.3). This replaces Q4's "Android owns the launch fields": no build changes an existing system's launch fields.
 - **Format:** `{"version": 1, "systems": [...]}`. Schema: `linux/schema/systems.schema.json`. Android rebuilds the file from structs; a field only Linux knows is lost on the next Android save.
-- **Linux writing it:** every system kept, used or not, and every system's launch fields byte-identical to what it read except the systems the user picked an emulator for on Linux (W7-INTEROP-4 as OA-38 amends it). Linux writes it with the shared writer Android uses (`esdeSystemsJson`), whose systems are the card's as adopted, so a fallback, which is never stored, cannot reach the file.
+- **Linux writing it:** only with every system's launch fields byte-identical to what it read, and every system kept, used or not. Until Linux's code does that, Linux does not write this file at all (***proposed***, W7-INTEROP-4, still holds).
 - **Android, from the floor:** never replaces a launch tuple it does not know with its own (android_launcher_plan.md §3 item 4).
 
 ### 4.9 `ES-DE/nano/systems.linux.json` (retired)
 
-`systems.linux.json` is retired by OA-38: Linux's picks, per system and per game, go in the shared files (4.2, 4.8, 4.10), so a pick made on one platform is the other's too. No build writes it and the contract has no schema for it. No Linux card exists yet, so no card holds one; a reader that finds one ignores it and leaves it alone (rule 1.3).
+- **Never written.** It was to hold Linux's own emulator choices (W7-INTEROP-2). OA-38 first moved those into the shared files, and OA-46 then made picks per device, so Linux's picks are in its set's `picks.json` (4.25). No Linux build shipped with it, so no card carries one.
+- A reader that finds one ignores it and never deletes it. Its schema is gone.
 
-### 4.10 `ES-DE/nano/emulators.json`
+### 4.10 `ES-DE/nano/emulators.json` (legacy)
 
-- **Owner:** both (OA-38). Per-game picks that ES-DE has no label for: `{"version": 1, "items": [{"game", "label", "am"}]}`. Schema: `linux/schema/emulators.schema.json`.
-- Each platform edits it in place with the same code (`esdeStoreSaveGameEmu`): unknown top-level keys and other games' items survive; the item of the game the user re-picks is rebuilt, or removed when the new pick has an ES-DE label (which then goes in `<altemulator>`). The last pick wins (plan §7.6's rule, made shared).
-- `am` names the pick in Nano's emulator catalog (Daijishou's am start arguments), the same catalog on both platforms, so each finds the same entry. A reader loads an item only when its `am` matches its catalog. A platform that cannot run the item's emulator keeps the item and starts the game with its own default (section 5).
-- **New field `key`:** the portable key of the same choice `am` describes, written by Android from the floor on (contract A3).
-- Linux adds no field of its own to an item: a re-pick on Android rebuilds the item (contract.md C5's `linux` field would be lost).
+- **Owner:** shipped Android builds. Per-game choices that ES-DE has no label for: `{"version": 1, "items": [{"game", "label", "am"}]}`. Schema: `linux/schema/emulators.schema.json`.
+- Shipped builds edit it in place: unknown top-level keys and other games' items survive; the item of the game the user re-picks is rebuilt or removed (`linux_handheld_plan.md` §7.6). Android loads an item only when its `am` matches its catalogue.
+- **From the per-device change on, no build writes it.** Android reads it once, at migration, and folds the picks it actually launched into its local pick files (plan §6.1 step 3). Linux never reads it: Linux does not import Android's picks (plan §6.2).
+- The `key` field this contract once added (contract A3) is dropped: the file is no longer written.
 
 ### 4.11 `ES-DE/nano/names.json` and `ES-DE/nano/index.json`
 
@@ -235,38 +283,46 @@ Read by both as a theme root. Downloaded themes go here, not to the device (cont
 ### 4.13 `ROMs/<es-de system name>/`
 
 - Folder names are ES-DE system names. Aliases are read (`esdeCanonSystemName`), never written.
-- **In-game saves beside the ROM** only for a game whose Linux emulator and Android emulator are the same core or a save-compatible family (OA-21; 4.17). Android's save states and screenshots also sit here (its shipped `retroarch.cfg` has `savestates_in_content_dir`, `savefiles_in_content_dir` and `screenshots_in_content_dir` true).
-- **After a Linux launch, nothing but same-core in-game saves appears under `ROMs/`** (plan §6.2, interop row 14).
-- `ROMs/androidgames/<name>.app` holds one package name per file (Android only). `ROMs/scummvm/*.scummvm` holds a ScummVM game id on its first line.
-- Linux scans by extension, so `.srm`, `.state*` and screenshot files are never listed as games.
+- **RetroArch's in-game saves and save states sit beside the ROM** (OA-55, 4.17): shipped Android builds put them here (their `retroarch.cfg` has `savefiles_in_content_dir` and `savestates_in_content_dir` true), and builds with this contract keep them here on both platforms. Every core and every device uses the one save beside the ROM. The files and folders a core keeps itself in its save folder (`opera/per_game/`, `yabasanshiro/backup.bin`, `mame/`, Sega CD's `scd_U.brm`) are here too.
+- **No screenshot is written here by a Linux launch:** Linux screenshots go to internal storage (W7-INTEROP-10). Shipped Android builds write screenshots here (`screenshots_in_content_dir` true).
+- `ROMs/androidgames/<name>.app` holds one package name per file (Android only). `ROMs/scummvm/*.scummvm` holds a ScummVM game id on its first line. `ROMs/ports/` is Android ES-DE's `ports` system; Linux's PortMaster ports are not here but in `Thimsy/PortMaster.img` (4.20).
+- Both scan by extension, so `.srm`, `.state*` and screenshot files are never listed as games.
 
 ### 4.14 `bios/`
 
 The drop folder the BIOS installer offers first, matched case-insensitively at the card root. Both read it; only the user writes it. Installed-file records stay on each device (`nano_bios/installed.json`).
 
+BIOS files are shared storage (OA-53): one copy on the card for every device, with no device mirror, in `bios/`, `retroarch/system/` and each emulator's BIOS folder, which its definition's `bios` block names (4.27). Key files (Eden's `keys/`, Azahar's `sysdata/`) count as BIOS. The BIOS installer installs into those folders.
+
 ### 4.15 `emulator_config/`, in general
 
-Each emulator's folder holds three classes of data (plan §7.5):
+Every file an emulator keeps is one of the kinds below, and the emulator's definition says which (OA-54, 4.27). `per_device_config_plan.md` §2.7 has the first cut per emulator that the shipped definitions carry.
 
-| Class | Where | Rule |
-|---|---|---|
-| Shared data | `<emu>/<shared subfolders>` | one copy, read and written by both: BIOS, cheats, same-core saves, PPSSPP `SAVEDATA`, ScummVM saves |
-| Per platform, on the card | Android: `<emu>/app/` and Android's files directly under `<emu>/`; Linux: `<emu>/linux/` only | each platform reads and writes only its own; the other never deletes it |
-| Per device, internal | `/storage/.config/<emu>`, `/storage/.local/share/<emu>` on Linux; app data on Android | never on the card from Linux: RetroArch's main config, core options, remaps, overrides, shader caches, autoconfig, hotkey bindings |
+| Kind | Examples | Where | Rule |
+|---|---|---|---|
+| Shared storage | emulated system drives (installed games, updates, DLC, firmware, system save areas: Vita3K's `ux0`, Eden's NAND and SD, Dolphin's Wii NAND, Azahar's NAND and SD, PPSSPP's memory stick folders, PS2 memory cards); in-game saves; save states; BIOS and keys; cheats | the emulator's card folder `emulator_config/<emu>/<shared folders>`, `bios/`, `retroarch/system/`; RetroArch's saves and states beside the ROM (4.17) | one copy on the card for every device and both platforms; never in a set; no device mirror (OA-52, OA-53) |
+| Per-device settings | graphics, controls, performance, folders, per-game settings: RetroArch's main config, core options, overrides and remaps; PPSSPP's and ScummVM's ini files; Android app preferences | `devices/<id>/<emu>/` on the card (4.24), the device's local set, the live file | each device uses only its own (OA-46) |
+| Android's live settings files | the settings files an Android emulator reads only in its own card folder (`ppsspp/PSP/SYSTEM/`, Flycast's `emu.cfg`, Azahar's `config/` and the like: a definition with `files.live: folder`) | the emulator's card folder | written from the launching Android device's set before each launch and taken back into it after (4.24). Linux never reads or writes them. RetroArch has none: its live config is on device storage (4.17) |
+| Left out | caches, shader caches, logs, crash dumps, temporary files | the emulator's local folders (Linux: `/storage/.config/<emu>`, `/storage/.local/share/<emu>`; Android: app data) | never synced, never on the card |
 
-**Settings that travel** (OA-26): for an emulator both platforms run, a settings file on the card is shared, and each platform keeps an override layer for keys that cannot mean the same on the other side. Section 4.18 gives the shape. Key classes:
+**Settings no longer travel between devices** (OA-46 replaces OA-26 and OA-39). There are no per-platform override layers and no shared settings files, so OA-26's per-emulator key lists are not needed.
 
-- **shared:** means the same on both (resolution scale, frame skip, language, per-game options);
-- **per platform:** absolute paths, the graphics backend and driver, Android-only input bindings, the memory-stick path;
-- **per device:** values tuned to one model's screen or pad. Never on the card.
+**Shared storage has no mirror; an internal fallback** (OA-52, OA-53, OA-55 Q20). The local set holds settings only. With the card out, an emulator whose shared storage is on the card starts from an internal fallback, an empty folder per card folder, under the card's id: on Android `/storage/emulated/0/Thimsy/fallback/<card id>/<card folder>/`, on Linux with the emulator files on slot 2 the boot card's `emulator_config/fallback/<card id>/<card folder>/` *(proposed paths)*. Decided by the coordinator, for owner audit: the fallback holds only what is written while the card is out. When that card returns, those files are merged into its card folder (a file the card lacks is copied, an identical one skipped, a clash kept as below), the fallback is emptied only when each file is on the card or kept, and Settings says so once. A fallback is merged only into the card whose id it has; while another card is adopted it is left as it is. An emulator whose definition sets `storage.needs_card_to_start` does not start with the card out. On single-card Linux the card is always in (plan §2.7).
 
-The class of each key is data, one list per emulator, checked against the emulator's config format. That list is later work.
+**Saves are shared across cores** (OA-55, replacing OA-21's same-core rule and OA-53's note on keeping cores apart). Saves are taken to work across cores, which is true most of the time: RetroArch's save beside the ROM is every core's (4.17). Standalone emulators keep saves and states in their own shared folders, which no other emulator writes, so they stay apart by folder. No converters are written.
 
-**Rules for `<emu>/linux/`:**
+**The shared root.** A definition's shared paths are under the emulator's shared root: on Linux, and on Android with the emulator files on the card (`emu_sd` on), `emulator_config/<card folder>/`. On Android with `emu_sd` off it is the emulator's internal folder that Move Emulator Files would move (RetroArch's `/storage/emulated/0/RetroArch`, ScummVM's `/data/data/org.scummvm.scummvm/files`): keys and links point there, no card is needed, and shared storage reaches the card only through Move Emulator Files, which moves the whole root so the paths under it stay the same. A key the user pointed at another folder is left as it is while `emu_sd` is off (OA-55 Q19, plan §2.7).
 
-- It never holds an absolute card path. Android's id-repair pass (`emusync::repoint`) edits text configs three levels deep, including `linux/`, and must find nothing to rewrite there (plan §7.4 rule 6).
-- Linux never reads or edits `<emu>/app/`, `Android/`, or Android's RetroArch config files.
-- An emulator folder that exists only for Android (Dolphin, Azahar, ARMSX2, hakuX, Vita3K, DraStic, drastic-nano, M64Plus FZ, SeedlessDS, Flycast's `emu.cfg`) is left untouched by Linux (OA-22).
+**Where settings and storage share a folder**, the settings stay per device and the emulator is pointed at the shared storage on the card (OA-52), by a method its definition names (4.27): its folder is on the card and its settings files there are written from this device's set before each launch (Android); a link on internal storage to the card folder; a key in the emulator's settings, written before each launch from where the shared root is now and kept between launches; RetroArch's per-launch append config (Linux); or a bind mount for an emulator that refuses a link (Linux). The order is a key, then a link, then a bind mount (OA-55 Q23, plan §2.7). A real local folder where a link belongs is merged into the card folder before the link replaces it: missing files copied, identical ones skipped, and of two that differ the card's wins while the local one is kept in `conflicts/` (below); the local folder goes only when every file is on the card. With `emu_sd` on, a folder the user chose inside an emulator is merged into the shared root the same way before Nano points the emulator there, and the user's folder is left as it is (decided by the coordinator, for owner audit; plan §2.7).
+
+**A shared file that loses a clash is never overwritten** (decided by the coordinator, for owner audit; plan §2.7). In each merge above, the losing file is kept as `emulator_config/conflicts/<id>/<card folder>/<rel>.<YYYYMMDD>-<n>`, `<n>` the lowest number that gives a free name. So two card-out sessions on one save path keep two copies, and neither is lost. No build overwrites or deletes one; Settings lists them for the user to use or delete. OA-55 Q11's "kept once" is for settings files only (4.24).
+
+**Rules for Linux in `emulator_config/`:**
+
+- There is no `<emu>/linux/` folder: the per-platform folders are withdrawn (OA-53), and no card has one. Linux's saves and states go where Android's do: RetroArch's beside the ROM (4.17), the standalone emulators' in their shared folders.
+- Linux points its emulators at shared storage with keys, the append config or links on `/storage` (ext4), never with a link on the card (1.1).
+- Linux never reads or edits `<emu>/app/`, Android's live settings files, `Android/`, or another device's set, except through Copy emulator settings from another device (4.24). It writes `conflicts/<its id>/` (a merge or a lost clash) and, on the boot card, `fallback/` (above).
+- An emulator folder that exists only for Android (Dolphin, Azahar, ARMSX2, hakuX, Vita3K, DraStic, drastic-nano, M64Plus FZ, SeedlessDS, Flycast's `emu.cfg`) is left untouched by Linux (OA-22). When Linux gets one of these emulators, its definition gains Linux entries and Linux shares the same storage.
 
 ### 4.16 `emulator_config/card.json` (new)
 
@@ -284,93 +340,184 @@ The class of each key is data, one list per emulator, checked against the emulat
 ```
 
 - **`aliases`:** every id the card has been seen under, one entry per id. Each platform adds the id it sees now (`source: self`); Linux also adds the Cube prefixes it finds in the card's files (`source: found`). Entries are objects, not bare strings, so a reader knows each id's kind (***proposed***, W7-INTEROP-6).
-- **`writers`:** one entry per device model and platform, for "last used in" in the foreign-card dialog. `device` is multi_device_plan.md's descriptor id, the same on both builds. `contract` is the major of this document the writer implements; it is how a reader learns the floor has written the card.
-- **`emulators`:** the version of each shared emulator that last wrote its shared data, per platform, for a warning when the other side's was newer.
+- **`writers`:** one entry per device model and platform, for "last used in" wording. `device` is multi_device_plan.md's descriptor id, the same on both builds. `contract` is the major of this document the writer implements; it is how a reader learns the floor has written the card. Which units have sets is told by `devices/` (4.24), not here.
+- **`emulators`:** the version of each emulator that last wrote its shared storage, per platform, for a warning when the other side's was newer (the same PPSSPP on both platforms shares one `SAVEDATA` and one `PPSSPP_STATE`, 4.18).
 - **`copies`:** files one platform copied into another emulator's folder for its own use (Flycast BIOS into `retroarch/system/dc/`, DraStic BIOS under the melonDS DS names). Paths are relative to `emulator_config/`.
-- **It is a hint, never a safety gate** (plan §7.7): any build without this contract leaves it stale.
+- **It is a hint, never a safety gate** (`linux_handheld_plan.md` §7.7): any build without this contract leaves it stale.
 - **Safe for shipped builds:** they ignore it, and `repoint` rewrites an id only when `/emulator_config` follows it, so bare ids are never edited.
 - **Where:** `emulator_config/card.json` (OA-19). Linux writes it only where `emulator_config/` already exists or Linux is creating it for its own data, so a card that holds only `ES-DE/` does not gain an `emulator_config/` folder that Android's foreign-card check might react to. On such a card the aliases come from the prefix scan alone (***proposed***, W7-INTEROP-8).
 
-### 4.17 RetroArch and in-game saves (OA-21)
+### 4.17 RetroArch, saves and save states (OA-53, OA-55)
 
-| Path | Class | Linux |
+| Path | Class | How RetroArch is pointed at it |
 |---|---|---|
-| `retroarch/system/` | shared BIOS | `system_directory` in the per-launch append config |
-| `retroarch/cheats/` | shared | `cheat_database_path` in the append config |
-| `retroarch/retroarch.cfg`, `config/`, `playlists/*.lpl`, `saves/`, `states/`, `screenshots/`, ... | Android | never read or written. RetroArch `.lpl` playlists stay per platform (OA-23) |
-| `ROMs/<system>/<game>.srm` | shared, same core only | `savefiles_in_content_dir = "true"` for that launch |
-| `retroarch/linux/saves/<system>/` | Linux | `savefile_directory`, with `savefiles_in_content_dir = "false"`, when the cores differ |
-| `retroarch/linux/states/<system>/` | Linux | `savestate_directory`, with `savestates_in_content_dir = "false"`, always |
+| `retroarch/system/` | shared BIOS | `system_directory`, naming the shared root's folder: on Android in RetroArch's live `retroarch.cfg` on device storage, on Linux in the per-launch append config |
+| `retroarch/cheats/` | shared | `cheat_database_path`, the same way |
+| `ROMs/<system>/[<folders>/]<game>.srm`, `.rtc`, `.state*`, a core's other per-game save files, and the files and folders a core keeps itself in its save folder | shared: RetroArch's in-game saves and states | RetroArch's own `savefiles_in_content_dir` and `savestates_in_content_dir`, `true` as shipped; no Nano launch sets a save or state key |
+| `retroarch/saves/`, `retroarch/states/` | shared | used only when RetroArch's own settings in a device's set send saves or states there (`savefile_directory`, `savestate_directory` naming the shared root's folders, the content-dir keys `false`), in whatever layout RetroArch's own sort keys give |
+| `devices/<id>/retroarch/retroarch.cfg`, `config/` | that device's set (4.24) | synced with RetroArch's live files: on Android `retroarch.cfg` and `config/` on device storage, in RetroArch's internal root (`/storage/emulated/0/RetroArch`); on Linux `/storage/.config/retroarch/retroarch.cfg` and its `config/`; before and after each run |
+| `retroarch/retroarch.cfg`, `config/` | shipped builds' live RetroArch settings | read once at Android's migration into the device's local set (plan §6.1 step 4), then never read or written; Linux never reads or writes them |
+| `retroarch/playlists/*.lpl`, `screenshots/`, ... | Android | Linux never reads or writes them. RetroArch `.lpl` playlists stay per platform (OA-23) |
 
-- **No save converters** (OA-21). The share-or-sort choice is made per launch: Linux compares the core it will run with the one Android would run for that game (its per-game choice, else its system default), through the family table's `saveCompatible` column. Same core, or a listed save-compatible family: the save is shared beside the ROM. Otherwise, or when either is unknown: Linux's save goes to `retroarch/linux/saves/<system>/`.
-- This replaces `linux_handheld_plan.md` §6.2's `sort_savefiles_enable` (a per-core folder beside the ROM): OA-21 puts the separate saves under `linux/`, which also keeps `ROMs/` clean.
-- Files and folders a core keeps itself (`yabasanshiro/backup.bin`, `opera/per_game/`, Sega CD `scd_*.brm`, `mame/` without `cfg/`, `fbneo/`, `cdata/`) follow the same choice, because RetroArch hands the core the save directory before it starts.
-- **Save states never cross platforms** in v1 (OA-21).
+- **One copy for every device and both platforms** (OA-53), on the card, with no device mirror (the internal fallback while the card is out, 4.15).
+- **In-game saves stay beside the ROM** (OA-55 Q17), where shipped builds put them. Every core and every device, on both platforms, uses that one save: saves are taken to work across cores, which is true most of the time. Two games of one name in two subfolders keep two saves, each beside its own ROM (Q28). The keys are settings like any other: a user who turns `savefiles_in_content_dir` off in this device's set saves into `retroarch/saves/` under the shared root, through RetroArch's own `savefile_directory`. Linux's image `retroarch.cfg` ships the same values as Android's **(verify when that file is written)**.
+- **Save states stay where RetroArch stores them** (OA-55 Q13, Q18): beside the ROM as shipped, else in `retroarch/states/` through `savestate_directory`. A state is offered to whatever core RetroArch runs. A state another core or another platform's build cannot read just fails to load (Q27). An auto state older than the save rolls the save back when it loads (the SRAM inside it is written at exit); that is RetroArch's own behaviour, and OA-55 accepts it.
+- **Files a core keeps itself** (`opera/per_game/`, `yabasanshiro/backup.bin`, `mame/`, `fbneo/`, `cdata/`, Sega CD's `scd_U.brm`) land in the same folder as the saves, beside the ROM as shipped, shared by every device. MAME's `cfg/` (its own per-game input, DIP switch and counter settings) stays shared with the rest of `mame/`; pad controls stay per device in RetroArch's remaps, which are in the set (OA-55 Q24).
+- **Nothing is redirected and nothing is taken in.** No save family, no per-family or per-core folder, no `{subdir}` level, no copy of older saves, no Older saves list, no sweep after a run and no hidden loading menus (OA-55 Q25, Q26, Q28). A core or game loaded from RetroArch's own menus during a Nano launch saves where RetroArch puts it.
+- **Which fields name the keys:** RetroArch's definition's `files.shared` entries (4.27), with `point` `config_key` on Android and `append` on Linux, each naming the shared root's own folder, never a folder per game or core. Nano's code names no core and no key.
+- **RetroArch's live config on Android is on device storage** (OA-55 Q9): its `retroarch.cfg` and `config/` stay in RetroArch's internal root whatever `emu_sd` says, as this device's local copies, synced with its set on the card (4.24). Move Emulator Files moves only RetroArch's shared storage to the card. Every Nano launch, and the framework's home-screen launch (`NanoRetroArchConfig.java`, changed at the next AOSP build), passes that file. Its folder keys keep the shared root's path between launches, so RetroArch opened outside Nano uses the same one copy of the BIOS and cheats. No file on the card is a live RetroArch config: no slot, no marker, no kept copy, no put-back, no per-launch copy.
+- **Linux's append config** is written by Nano to `/run/thimsy/` at each launch. Each of its keys in the `--config` file is recorded before the run and put back after it (the value restored, or the key removed only when it was absent), in case RetroArch's `config_save_on_exit` wrote them there **(verify)**, so no set holds a launch value.
+- This replaces `linux_handheld_plan.md` §6.2's sorted saves, OA-21's same-core rule, W7-INTEROP-15's `retroarch/linux/saves/<system>/` and `retroarch/linux/states/<system>/`, and the save-family and per-core folders this document drafted on 2026-11-27 (`retroarch/saves/<family>/<system>/`, `retroarch/states/<core>/<system>/`, `thimsy-older/`, `.thimsy-run.json`, `.thimsy-legacy.json`). No card has those folders.
 - Linux screenshots go to internal storage (***proposed***, W7-INTEROP-10).
-- The append config is written by Nano to `/run/thimsy/` at each launch; nothing on the card is rewritten per launch.
 
-### 4.18 PPSSPP (OA-26)
+### 4.18 PPSSPP
 
 | Path under `emulator_config/ppsspp/` | Class |
 |---|---|
-| `PSP/SAVEDATA/`, `PSP/Cheats/`, `PSP/TEXTURES/` | shared data |
-| `PSP/SYSTEM/ppsspp.ini`, `controls.ini`, `<GAMEID>_ppsspp.ini` | the shared settings files. Android writes them in full, its per-platform values included |
-| `PSP/PPSSPP_STATE/` | Android's save states |
-| `PSP/flash0/font/` | shared BIOS font slot |
+| `PSP/SAVEDATA/`, `PSP/PPSSPP_STATE/`, `PSP/GAME/`, `PSP/Cheats/`, `PSP/TEXTURES/`, `PSP/flash0/font/` | shared storage: one copy for every device on both platforms (OA-52, OA-53) |
+| `PSP/SYSTEM/ppsspp.ini`, `controls.ini`, `<GAMEID>_ppsspp.ini` | Android's live settings files (4.15): written from the launching Android device's set before each launch and taken back after (4.24). Linux never reads or writes them |
+| `PSP/SYSTEM/CACHE/`, shader caches | left out: never in a set **(verify the names)** |
 | `PAUTH/`, `EXDATA/` | Android |
-| `linux/PSP/SYSTEM/<same names>` | Linux's override layer: per-platform keys only (***proposed*** path, W7-INTEROP-11) |
-| `linux/PSP/PPSSPP_STATE/` | Linux's save states |
 
-**At a Linux launch** (***proposed*** mechanism, W7-INTEROP-11):
+Each device's PPSSPP settings are in its set, `devices/<id>/ppsspp/PSP/SYSTEM/<same names>` (Android's also `devices/<id>/ppsspp/app/shared_prefs/`).
 
-1. The effective `ppsspp.ini` is built on internal storage: the shared file, then Linux's override layer, then the device's own keys.
-2. PPSSPP runs with an internal memory stick whose `SAVEDATA`, `Cheats` and `TEXTURES` are the card's folders (bind mounts, since the card holds no links).
-3. After the game, changed shared keys are written back to the shared file by editing only their lines. Changed per-platform keys go to the override layer. Android's per-platform values in the shared file are never touched.
+**At a Linux launch:**
 
-Unknown keys stay where they are.
+1. With the card set switch on, Linux's set is synced card to local (4.24). Linux's live settings are its local memory stick's `PSP/SYSTEM` files, under `/storage/.config/ppsspp/` **(verify the path PPSSPP uses on Linux)**.
+2. PPSSPP runs with that internal memory stick, whose shared folders are symbolic links on `/storage` to the card's folders. The settings sit inside the memory stick, so the stick cannot be pointed at the card whole. Bind mounts only if PPSSPP refuses the links (OA-55 Q23) **(verify)**.
+3. After the game, changed settings files go to the local set, then to the card set.
 
-### 4.19 ScummVM (OA-26)
+The same emulator on both platforms shares one `SAVEDATA` and one `PPSSPP_STATE`; `card.json`'s `emulators` versions warn when the other side's build was newer (4.16). W7-INTEROP-11's override layer (`ppsspp/linux/PSP/SYSTEM/`) and Linux's `ppsspp/linux/PSP/PPSSPP_STATE/` are withdrawn (OA-46, OA-53; never built).
 
-- `emulator_config/scummvm/saves/` is shared (Android's `savepath`), if both sides derive the same game target ids (to test).
-- **Settings:** today the card's only copy of Android's `scummvm.ini` is the app mirror `scummvm/app/files/scummvm.ini`, which Linux never reads. So OA-26's shared ScummVM settings need a new shared file, `emulator_config/scummvm/scummvm.ini`, holding shared keys only, written by Linux and by Android from the floor. Linux's per-platform keys (paths, graphics) go in `scummvm/linux/scummvm.ini` (***proposed***, W7-INTEROP-12; owner question 3).
+### 4.19 ScummVM
+
+- `emulator_config/scummvm/saves/` is shared storage (OA-53), if both sides derive the same game target ids (to test). Each device points ScummVM at it through `savepath` in its own `scummvm.ini`, written before each launch from where the card is now (plan §2.7).
+- **Settings are per device** (OA-46): Linux's `/storage/.config/scummvm/scummvm.ini` is in its set as `devices/<id>/scummvm/scummvm.ini`; Android's app file is in its set as `devices/<id>/scummvm/app/files/scummvm.ini`. The legacy shared mirror `scummvm/app/files/scummvm.ini` is read once, at Android's migration. There is no shared `scummvm/scummvm.ini` and no `scummvm/linux/scummvm.ini`: W7-INTEROP-12 and OA-39 are withdrawn.
 - Game targets whose `path` is a `/saf/` or `content://` path are Android-only. Linux resolves a target's game files from `ROMs/scummvm/`.
 
-### 4.20 Systems with no emulator on a device (OA-22)
+### 4.20 Systems with no emulator on a device (OA-22, OA-55 Q15), and PortMaster (OA-55 Q22)
 
-- On Linux, Android's "Android Games" system is replaced by PortMaster's Ports. Ports live on internal storage, not the card: they need POSIX files (plan §7.4).
-- GameCube, Wii, 3DS, PS2, Switch and Vita are hidden on devices that cannot run them. Their games, saves and settings on the card are left untouched for Android.
-- A system appears when the image ships an emulator for it and the device profile says the device can run it, so no card format changes when stronger devices arrive.
+- On Linux, Android's "Android Games" system is replaced by PortMaster's Ports.
+- **A system with no emulator set on a device is disabled on that device by default** (OA-55 Q15): one with no system pick in this device's set and no image default, such as GameCube on a device too weak to ship Dolphin, or a custom system another device added. The user enables it by choosing an emulator as this device's default for that system, which writes the system pick (4.25). `enabled` in `systems.json` is not written for this: it stays the library's choice, and a system shows on a device only when both allow it (plan §2.6).
+- Such a system's games, saves and settings on the card are left untouched for the devices that run it.
+- A system can be enabled when an emulator definition on the device gives it a launch entry for this platform (4.27) and the device profile says the device can run it, so no card format changes when stronger devices arrive.
+- **PortMaster is on the card, for Linux** (OA-55 Q22, replacing OA-50). PortMaster, its runtimes, the ports, their saves, their launch scripts and the ports' game list are on the partition that holds the ROMs, in `Thimsy/PortMaster.img`: an ext4 image file that thimsy-session loop-mounts at `/storage/ports`, so ports that use symbolic links work (decided by the coordinator, for owner audit). When the image cannot be made or mounted, a plain folder, `Thimsy/PortMaster/` *(name proposed)*, is the fallback. The image is made at PortMaster's first install (4 GiB *(guess)*), grown while unmounted when it is nearly full, and needs an exFAT card: FAT32 holds no file over 4 GiB.
+- **Portable between Linux devices, card only.** Removing the card removes the ports and their list. With two cards that both have PortMaster, the card set for emulator files is used (4.24). No PortMaster file is kept on device storage.
+- **Android leaves it alone.** It never reads, writes or deletes `Thimsy/PortMaster.img` or `Thimsy/PortMaster/`, and its Ports system stays disabled. `ROMs/ports/` stays Android ES-DE's `ports` system; Linux's Ports system lists the launch scripts in the image, not `ROMs/ports/` (`docs/linux/research/portmaster.md` §4, §5).
 
-### 4.21 `Thimsy/settings.ini` (OA-20, OA-32)
+### 4.21 `Thimsy/settings.ini` (removed)
 
-- **Where:** `<card>/Thimsy/settings.ini`, beside `ES-DE/` and `ROMs/`, on the store's volume (OA-32 Q1). With no card, `/storage/emulated/0/Thimsy/settings.ini`.
-- **Owner:** both. The full design is `portable_settings_plan.md` §3 and §4. Its dialect is the contract:
-  - UTF-8 (BOM allowed), LF or CRLF kept as found.
-  - Whole-line `#` or `;` comments only; `[section]` headers; keys match `[a-z0-9_.]+`, written `key = value`.
-  - Booleans `on`/`off` when Nano writes, any of `on off true false yes no 1 0` read.
-  - Paths in form (d).
-  - At most 1 MiB, and 4 KiB per line.
-  - `[meta] format = 1` is the file's major; adding keys never bumps it.
-  - Nano rewrites only the lines whose values change. Unknown keys, sections, comments and order are kept byte for byte. A file Nano creates lists unset keys as commented templates and ends with a trailer comment.
-- **Sections:** shared sections; `[device.<model>]` for screen-dependent keys, with multi_device_plan.md's descriptor ids; `[android]` and `[linux]`, which travel between devices of that platform and are kept unread by the other.
-- **Never in the file** (OA-32 Q5, Q6 and its autonomous answers): hotkey buttons, RGB light settings, slide actions, scraper accounts and API keys, SSH and any password, Kiosk Mode, the device's system name, time zone and automatic time. A key whose class is device or secret is never written.
-- **Precedence:** a card whose settings differ from the device's: Nano asks first ("Use this card's settings?") (Q2). The same key changed on the device and in the card file: **the card's value wins** (Q3). A device edit made while the card was out is written to the card only for keys the card file did not change since this device last saw it.
-- **The theme** travels here (OA-32 Q4), and is mirrored into `es_settings.xml` under 4.1's rule.
-- **Rollout:** off by default in the first Android build that carries it, on by default on Linux.
-- Shipped Android builds never read it.
-- Key names come from `tools/nano-tree/prefs.json`, later work.
+- **Not part of the contract** (OA-47 replaces OA-32 and OA-20's card file). Thimsy's own settings live only in the device's settings store: Android's `persist.*` properties, Linux's ConfigStore (`/storage/.config/thimsy/persist.props`). No build writes `settings.ini`, and a file found there is neither read nor deleted. No build ever wrote one.
+- `tools/nano-tree/prefs.json` stays as the settings inventory (OA-47). Its classes P, M, A and L no longer put anything on a card; its `card` field (`"theme"`, plan §2.4) marks the keys that go to `Thimsy/theme.json`.
+- **The one exception is the theme** (OA-51): 4.26.
+- The rules OA-32 set for the file (hotkey buttons, RGB settings, slide actions, scraper accounts and API keys never on the card) still hold for the card as a whole: none of them is ever written to it.
 
-### 4.22 Music playlists (OA-23)
+### 4.22 Music playlists (OA-48)
 
-- Music files and any `.m3u` or `.m3u8` already in the user's music folders travel as they are; Nano rebuilds those playlists from each scan.
-- **User-created playlists move to the card** as `.m3u8` files: UTF-8, first line `#EXTM3U`, optional `#EXTINF` lines, one entry per line, each entry a path relative to the playlist file's own folder with forward slashes. No absolute paths, no tokens, no URLs. A PC can edit them.
-- **Where:** `<card>/Thimsy/playlists/<name>.m3u8`, beside `settings.ini` (***proposed***, W7-INTEROP-13). The playlist's name is its file name, cleaned of the characters FAT forbids.
-- The device's `nano_music.json` stays as a cache of the scan (track metadata), not the playlists' home.
-- Linux hides the music player until it has a media decoder (OA-23, OA-24); the files stay portable meanwhile.
+- Music files and any `.m3u` or `.m3u8` already in the user's music folders are on the card as they are; Nano rebuilds those playlists from each scan.
+- **User-created playlists are on the card** as `.m3u8` files: UTF-8, first line `#EXTM3U`, optional `#EXTINF` lines, one entry per line, each entry a path relative to the playlist file's own folder with forward slashes. No absolute paths, no tokens, no URLs. A PC can edit them.
+- **Where:** `Thimsy/playlists/<name>.m3u8` on the library's volume: the library card, else internal storage (Android `/storage/emulated/0`) when the library is there or no card is in; Linux always has a library card (OA-40, W7-INTEROP-13, plan §2.5). The playlist's name is its file name, cleaned of the characters FAT forbids.
+- **No device mirror; the card always wins** (OA-48). Playlists are not device specific: every device using the card shows the same ones. The device's `nano_music.json` is only a cache of the scan (track metadata), never the playlists' home.
+- **Migration** (Android): user playlists in `nano_music.json` are written to `Thimsy/playlists/`; a name already taken there is written as `<name> (<model name>).m3u8` (plan §6.1 step 7).
+- Linux hides the music player until it has a media decoder (OA-23, OA-24); the files stay on the card meanwhile.
 
 ### 4.23 `Thimsy/emulators/*.json`
 
-User emulator definitions to import (`user_emulators_plan.md`; plan §6.4's schema 2 with Linux blocks). Neither platform acts on them straight from the card. Each imports through a confirm screen into internal storage and records the origin. Their format is that plan's, not this document's.
+User emulator definitions to import (`user_emulators_plan.md` §1 and §1a: `schema` 1, with `launch.linux` and `files` for Linux; `linux_handheld_plan.md` §6.4's draft schema 2 is superseded). Neither platform acts on them straight from the card. Each imports through a confirm screen into internal storage and records the origin. Their format is that plan's, not this document's; 4.27 says what a definition decides on the card.
+
+### 4.24 `emulator_config/devices/<id>/`: one device's emulator set (OA-46)
+
+- **What:** one device's emulator settings files and its emulator picks. One card holds several devices' sets side by side, so different devices keep different settings on the same card. Design: plan §1 to §5. Neither build implements it yet (section 9).
+- **The id** (OA-55 Q8, plan §1): `<platform>-<serial>`: `android` or `linux`, then the unit's raw chip serial as read, lower-cased, with each character outside `[a-z0-9._-]` written as `_` and a trailing `.` written as `_` (FAT and exFAT drop it, 1.1), at most 64 characters *(proposed)*, so the id is a valid folder name on exFAT and FAT32. A set is keyed by the unit and the platform (OA-46, decided by the coordinator for owner audit), so a dual-boot ARC-D keeps two sets on one card, and two units of one model keep one each. The raw serial is on the card, readable by anyone the card is lent to; OA-55 Q8 accepts that. With no usable serial, the id is `<platform>-random-` and 16 random hex digits (`"source": "random"`); two units with one serial give the second a collision id, `<platform>-<serial>-` and the first 8 hex digits of its fingerprint (`"source": "serial+fp"`).
+- **`device.json`:** the set's label, written last, so a set folder without it is partial (a copy that did not finish) and is never used as the truth. Schema `linux/schema/emu-set.schema.json`:
+
+```json
+{ "version": 1, "id": "linux-9c1d0e7a42b35f86", "platform": "linux",
+  "model": "anbernic-rg-arc-d", "name": "Anbernic RG ARC-D", "source": "serial",
+  "fp": "5e0a9c41d2b7f318", "thimsy": "0.2", "first": "2026-12-01", "last": "2026-12-03" }
+```
+
+  `model` is multi_device_plan.md's descriptor id and `name` its display name; menus show both the model name and the id. The user's own device name is never written. `fp` is a hash of a second hardware value, used only to catch two units with one serial (plan §1). The id must equal the folder's name. The device's local copy also has `changed` and `migration`, which never go to the card.
+- **`picks.json`:** this device's system and game picks (4.25).
+- **Settings files:** `<emu>/<rel>`, each at the path it has in the emulator's folder, and `<emu>/app/<rel>` for Android app-private settings. Which files they are comes from the emulator's definition (`files.settings`, 4.27); Nano holds no list of its own. A first cut the shipped definitions carry (plan §2.7, ***proposed***; that table also covers Vita3K, Eden, Dolphin, Azahar, ARMSX2, DraStic and hakuX):
+
+  | Emulator | In the set | Shared storage (4.15) or left out, never in the set |
+  |---|---|---|
+  | RetroArch | `retroarch.cfg`; `config/` (core options, overrides, remaps); user-made `autoconfig/` profiles (Android only) | shared: `system/`, `cheats/`, the saves and states beside the ROM or where RetroArch's settings send them (4.17); left out: `.lpl` playlists, thumbnails, shaders, caches |
+  | PPSSPP | `PSP/SYSTEM/ppsspp.ini`, `controls.ini`, `<GAMEID>_ppsspp.ini`; Android `app/shared_prefs` | shared: `PSP/SAVEDATA`, `PSP/PPSSPP_STATE`, `PSP/GAME`, `Cheats`, `TEXTURES`, `flash0/font` (4.18) |
+  | ScummVM | `scummvm.ini` (Android `app/files/scummvm.ini`) | shared: `saves/` |
+  | Flycast (Android) | `emu.cfg`, `mappings/` | shared: `data/` (BIOS, VMUs, states) |
+  | Other Android emulators | their `app/` items and config files **(list to check per emulator)** | shared: emulated drives, saves, memory cards, states, BIOS; left out: caches |
+
+  Caches, logs, shader caches and anything over 16 MiB are never in a set. Settings files are copied as bytes, never parsed, so they may hold absolute paths; Nano sets folder keys from where the card is now before each launch (plan §5.6 step 3).
+- **`emulators/<def id>.json`:** with the switch on, a copy of this device's user emulator definitions, so a reinstalled device gets them back with its set. A copy changed on the card is used only after the user accepts it on the device through the import screen; shipped definitions are never copied (OA-55 Q21, plan §2.8).
+- **`.previous/`:** the set as it was before the last replace (turning the switch on with an old set, or Copy settings from another device), kept once.
+- **Who writes it:** only the device whose id it is. Every other device leaves it alone and never deletes it. The one reader from outside is Settings > Game Settings > Copy emulator settings from another device (OA-55 Q7, plan §4.5): it lists every device's set on the card, of any model and either platform, by its label, and copies one after a confirm. From a set of the same platform every emulator's files and the picks are copied; across platforms only the emulators whose definitions mark their settings files compatible (`files.settings[].cross_platform`), and no picks (decided by the coordinator, for owner audit).
+- **The "SD card settings" switch** (OA-46): a per-device setting, `persist.gammaos.nano.emu_card_sets`, kept on the device (class D). Turning it on copies the device's local set to the card. While it is on and the card has no set for this id, the local set is copied there. While it is off, the card set is neither read nor written (OA-55 Q16). Turning it on when the card already has this id's set asks which to use, with "Use the card's" first when the local set is unchanged since install, else "Use this device's"; the replaced copy is kept once in `.previous` (OA-55 Q6). Defaults: on for Linux; on Android, from `emu_sd` (OA-55 Q10, plan §4.6).
+- **Lookup and the mirror** (OA-46): the device always keeps a local set, its mirror, so removing the card loses nothing. With the switch on, the card set takes priority and refreshes the mirror; changes made on the device go to both. Per file, three ways, as `emusync::decide` does today: a change on one side goes to the other; a change on both, or a set never synced, takes the card's. Picks merge per entry (4.25). The device copy of a settings file that loses a clash is kept once on the card, as `emulator_config/conflicts/<id>/<emu>/<rel>`, overwriting the copy kept before (OA-55 Q11, plan §5.1); a shared file is never overwritten there (4.15). Sync state stays on the device.
+- **Android's live settings files.** An Android emulator that reads its settings only from its own folder on the card (a definition with `files.live: folder`: PPSSPP's `PSP/SYSTEM`, Flycast's `emu.cfg`, Azahar's `config/` and the like) keeps reading `emulator_config/<emu>/`. Before each Nano launch the device writes its own set's copies there (a missing or empty local copy is not written), and after the run takes the changed files back into its set, only while the launch's card is in and the file matches no other set's copy of it. Nothing is marked or kept: the files there are the last launching device's, and that device's set already has them (OA-55 Q9; plan §5.6). RetroArch has none (4.17). Linux never reads or writes these files.
+- **PC edits:** a file edited on the card from a PC counts as a card change and wins at the next sync. To change one device's settings from a PC, edit `devices/<id>/...`. A PC edit to an Android live settings file in a card folder is replaced at that emulator's next Nano launch, and `emulator_config/retroarch/retroarch.cfg` is not read after migration (plan §5.3).
+- **Single-card Linux:** `/storage` moves with the card, so the local set can belong to another unit. The local set is then parked on the device and this unit's own set put back (plan §5.4). Nothing on the card changes for it. A bootable card boots only on its own model for now (a board check at boot shows "This card is for <model>" and powers off; `TODO.md`), so it moves only between units of one model.
+- **Linux's cards** (OA-55 Q10, plan §4.8). The card is the boot card's exFAT game partition: Linux writes its set there in this layout, with the mirror in ext4 `/storage`, because Android can read only the exFAT partition. A Linux boot card in an Android device works as a game card: Android uses its library, art and media, and Copy emulator settings offers the Linux set; Android never writes a Linux set and never reads the ext4 partitions. A second slot works like Android's card slot: Linux's emulator files can be moved to the card in slot 2, and slot 2's art and media can be made the primary library (OA-25). The boot card stays the default for both. With either on slot 2 and that card out, the library falls back to the boot card's and the emulator files to the fallback on the boot card (4.15).
+- **A set never holds shared storage** (4.15): no emulated drive, save, state, BIOS or cheat file, and no file the definition leaves out.
+- **Shipped builds** ignore `devices/`, `conflicts/` and `fallback/`. `repoint` rewrites only an absent card id followed by `/emulator_config`, which is right for this card anyway.
+
+### 4.25 `emulator_config/devices/<id>/picks.json`
+
+- **Owner:** the device whose set it is (4.24). Schema `linux/schema/picks.schema.json`: strict at the top, open per entry.
+
+```json
+{ "version": 1,
+  "systems": { "psx": { "launchType": "libretro-core", "coreSo": "pcsx_rearmed_libretro_android.so",
+                        "key": "core:pcsx_rearmed" } },
+  "games":   { "n64/Mario Kart 64 (USA).z64": { "label": "Mupen64Plus-Next", "am": "",
+                                                  "key": "core:mupen64plus_next" } } }
+```
+
+- **`systems`** is keyed by `systems.json`'s `id`, with the launch fields' own names (`launchType`, `coreSo`, `package`, `launchArgs`, `intentTemplate`), which both builds use. Only systems whose pick differs from the device's image default (`nano_emu_defaults.json`, W8) are written; a system with no entry uses the image default. Choosing an emulator for a system that is disabled on this device (4.20) writes its entry here and enables it on this device.
+- **`games`** is keyed by the game key, form (c), with `emulators.json`'s fields (`label`, `am`). On the device, local game picks are keyed `<card id>/<system>/<rel>`; only entries whose card id is this card go to and from `picks.json`, with the card id stripped or added, so a new volume id or a second card neither duplicates nor drops an entry (plan §2.2). Games outside a card's `ROMs/` stay local.
+- **`key`** is the portable key of the same pick (section 5), informative only.
+- **A pick this device cannot run** is kept and falls back at launch (section 5); a fallback is never written here.
+- **Merge:** per entry, against a copy of `picks.json` as last synced, kept on the device: changed only on the card, the card's goes to the device; changed only on the device, the device's goes to the card; changed on both, the card's wins (plan §5.1).
+- An unreadable `picks.json` is not used and not overwritten (1.2): the local picks are used, and Settings says so.
+
+### 4.26 `Thimsy/theme.json` (OA-51)
+
+- **What:** the theme switches (which interface Nano shows: XMB, ES-DE, Minima and the like, with their style switches) and each theme's settings (theme set, variant, colour scheme, font size). Not device specific: every device using the card shows the same theme. The card takes priority over the device's local value; with no card, the device's local value is used (OA-51).
+- **Where:** `Thimsy/theme.json` on the theme card: the library card when the store is on a card, else the slot card (plan Conventions). So a device with a card in and no store on it still uses the card's theme.
+- **Format:** schema `linux/schema/theme.schema.json`. Keys are `prefs.json`'s portable `ini` names; values are strings in the device store's own encoding, so nothing is converted. Unknown keys are kept, and a key missing from the file uses the device's own value until the theme next changes (plan §2.4).
+
+```json
+{ "version": 1,
+  "theme": { "home.theme": "3", "esde_theme.set": "colorful-simplified-es-de",
+             "esde_theme.color_scheme": "colorful-dark", "esde.settings_theme": "minima" } }
+```
+
+- **The theme keys (31)** (plan §2.4, OA-55 Q3; the rule: a key that chooses which interface Nano shows, or how it looks, and does not depend on the screen or the buttons):
+  - interface: `home.theme`, `home.xmb`, `home.carousel`, `home.minima`;
+  - look: `home.font`, `home.wallpaper_effect`, `home.wallpaper_dim`;
+  - XMB style: `xmb.theme`, `xmb.color`, `xmb.color_custom`, `xmb.background`, `xmb.font`, `xmb.day_night`, `xmb.wave`, `xmb.wave_explicit`;
+  - DSi style: `dsi.dark`, `dsi.effect`, `dsi.tile_icon`, `dsi.rom_title`;
+  - Minima style: `minima.background`, `minima.long_names`;
+  - ES-DE theme: `esde_theme.set`, `esde_theme.variant`, `esde_theme.color_scheme`, `esde_theme.font_size`;
+  - ES-DE home: `esde.settings_theme`, `esde.menu_color_scheme`, `esde.menu_blur`, `esde.transition`, `esde.clock`, `esde.variant_triggers`.
+- **Never in it, kept local:** the aspect ratio (OA-51, decided by the coordinator for owner audit) and the other screen-dependent keys; the two-screen keys; sounds, `nav_sounds` included (OA-55 Q3); the battery percentage, boot target and theme download URL; wallpaper images that are not on the library card.
+- **Wallpaper images** (OA-55 Q3): a custom wallpaper image stored on the library card travels with the card's theme. Its key (`home.wallpaper_xmb_top`, `home.wallpaper_xmb_bottom`, `home.wallpaper_dsi_top`, `home.wallpaper_dsi_bottom`) goes into `theme.json` as a path relative to the card's root, and each device reads it against its own mount of the card. An image anywhere else stays local: its key is not written, and the device's own value is used.
+- **The device's own theme** (OA-55 Q1, plan §4.7): the card's theme and the device's are separate values. Before a card's theme is shown, the device's own values are saved on the device; when the card leaves, they are put back. Theme edits made while a card is in go to `theme.json` and the live keys, not to the device's own values. There is no switch for it (OA-55 Q2).
+- **Seeding:** a theme card with no `theme.json` gets one written from the device's current values. On a new device those are the image's seeded defaults (OA-35).
+- **A missing theme set** (OA-37): when `theme.json` names a set this device cannot find, Nano shows the default theme without changing the stored choice, and shows the chosen one again when it appears.
+- **The ES-DE app:** four keys are mirrored into `es_settings.xml`, and a theme change made in the app is taken back under plan §2.4's checks (4.1, OA-55 Q4).
+- **Two cards** (OA-25): only the chosen card's `theme.json` is used.
+- Shipped builds ignore it.
+
+### 4.27 Emulator definitions (OA-54)
+
+- **What:** every per-emulator rule in this contract comes from the emulator's definition file, `user_emulators_plan.md` §1's definition, extended in its §1a: which files are per-device settings (`files.settings`, 4.24), which are shared storage and where on the card (`files.shared`, `storage.card_folder`, `bios`; 4.15), which are left out (`files.exclude`), how the emulator is pointed at its files and how its config reaches it at launch (`files.live`, `files.shared[].point`, `files.after`; 4.15, 4.17), its launch entries per platform (`launch.android`, `launch.linux`, with each libretro entry's `core_file`, the core's file name per platform, through which `systems.json`'s `coreSo` is read and written; 4.8, section 5), its hotkeys and controller map, and what needs the card (`files.shared[].place`, `storage.needs_card_to_start`).
+- **The shipped emulators use the same files**, so a definition written by hand gets the same integration. The first-cut tables in 4.15 to 4.19 and 4.24 are what the shipped definitions carry; they are data, not code.
+- **What stays in code:** the file formats, the pointing methods (4.15), the base folders a definition may name on each platform, and the safety rules no definition can loosen (the 16 MiB cap, caches never synced, the path limits and origin rules of `user_emulators_plan.md`). No list of emulators, packages, files or folders, except, for now, Android's framework launch of a `libretro-core` system from the home screen, compiled into system_server (plan §2.8 says why); Nano's own libretro launch reads the `frontend: libretro` definition.
+- **Where:** shipped definitions are in the image (Android `/system/etc/gammaos/hotkeys/`, Linux `/usr/share/thimsy/emulators/` *(proposed)*); user definitions are local (Android `/data/system/gammaos/hotkeys/`, Linux `/storage/.config/thimsy/emulators/` *(proposed)*). On the card there are only `Thimsy/emulators/*.json` to import (4.23) and a set's copy of its device's user definitions (4.24).
+- **Format:** plain, documented JSON a user can read and write. Its schema, `linux/schema/emulator-def.schema.json`, is shared with `user_emulators_plan.md` and not written yet.
+- **Not implemented now** (OA-54): `per_device_config_plan.md` §2.8 and `user_emulators_plan.md` carry the design, and nothing built now may hard-code what a definition should say.
 
 ## 5. Emulator choice
 
@@ -378,116 +525,125 @@ User emulator definitions to import (`user_emulators_plan.md`; plan §6.4's sche
 
 - `core:<libretro name without suffix>`, normalised through an alias map (`mupen64plus_next_gles3` is `mupen64plus_next`).
 - `emu:<id>` for a standalone emulator, a platform-neutral id: `emu:ppsspp`, `emu:scummvm`, `emu:flycast`, `emu:dolphin`, `emu:azahar`, `emu:melonds`, `emu:drastic`, `emu:m64plus-fz`, `emu:armsx2`, `emu:hakux`, `emu:vita3k`, `emu:seedlessds`.
-- `family:<name>` for a group of save-compatible members (`family:melonds`: WatermelonDS and the melonDS DS core).
+- `family:<name>` for one engine under several names (`family:melonds`: WatermelonDS and the melonDS DS core).
 
-**The family table** is shared data: generated from ES-DE's `android` and `linuxarm` tables at one pinned ES-DE commit, plus a hand-kept alias and `saveCompatible` list. It maps labels, `coreSo` names and Android packages to keys. A pair of cores is listed as save-compatible only after its round trip passes (plan §6.2).
+**The family table** is shared data: generated from ES-DE's `android` and `linuxarm` tables at one pinned ES-DE commit, plus a hand-kept alias list. It maps labels, `coreSo` names and Android packages to keys, and fills the informative `key` fields. It no longer decides saves: the save beside the ROM is every core's (OA-55, 4.17), so there is no `saveCompatible` column and no `save_family` in the definitions.
 
-**Where the picks are** (OA-38): the same place on both platforms, so the last pick wins, whichever platform made it.
+**Picks are per device** (OA-46, replacing OA-38's shared picks and W7-INTEROP-2's `systems.linux.json`). The launch configuration, which emulator, core or app launches each system and each game, is the device's own, `systems.json`'s launch fields included (4.8). A pick made on one device never changes another device's, on either platform.
 
-| | Per system | Per game |
+| Where | Per system | Per game |
 |---|---|---|
-| Both | `systems.json` launch fields, with `<alternativeEmulator>` | `<altemulator>`, else `emulators.json` (`am`, and `key` from the floor) |
+| The device (the local picks, OA-46's mirror) | `nano_systems.json`'s launch fields (Android `/data/system/`, Linux the same file under `/storage/.config/thimsy/data/system/`) | `nano_game_emulators.json`, keyed `<card id>/<system>/<rel>` |
+| The card, this device's set (switch on) | `picks.json` `systems` (4.25) | `picks.json` `games` |
+| Legacy, read once at Android's migration as picks, then never | `<alternativeEmulator>`; `systems.json`'s launch fields | `<altemulator>`, else the `emulators.json` item |
 
-- **A pick is written with ES-DE's label** for the emulator: the label of the ES-DE command that starts it, from ES-DE's table (`NanoEsdeEmulators.inc`, ES-DE's `android` table at a pinned commit). Core labels are the same in ES-DE's `android` and `linuxarm` tables, so a Linux pick of a core carries the label the ES-DE app on either platform reads.
-- **What is written is the pick, never a fallback.** No writer changes a tag, an item or a system's launch fields except for the game or system the user just picked for (or the ES-DE app picked for, 4.8), and other games' labels and items are left as they are. Android's systems heal does not run in store mode (4.8).
-- **Nano's catalog is the same on both platforms** (`nano_xmb/daijishou`), so a pick is stored in Nano's own terms (`coreSo` as the Android core file name, `am` as the catalog's) and read back the same way on the other platform.
+**Resolution, per launch, both platforms** (plan §5.7): the first that can run here (`nanoplat::Emulators`, which answers from the definitions' launch entries, 4.27) of: the game's pick in this device's set; the system's pick in this device's set; the image default (seeded once into the device's store, W8); the system's own emulator (for a game pick that cannot run); a custom system's first catalog emulator; else "Emulator not installed", shown, with every stored value kept. A fallback is never recorded. Only a system enabled on this device launches; `systems.json`'s launch fields are never read for a launch, so a system with no pick and no image default here is disabled until the user picks one (OA-55 Q15, 4.20).
 
-**Resolution, per launch, on each platform:**
+**The ES-DE app** keeps its own picks in its labels; Thimsy's picks do not reach it, and its picks do not change Thimsy's (OA-55 Q5, plan §2.3).
 
-1. The game's pick (`<altemulator>`, else its `emulators.json` item), else the system's (`systems.json`'s launch fields, kept in step with `<alternativeEmulator>`).
-2. If this platform cannot run that emulator (the core is not in the image, the app is not installed, or this platform cannot start apps of that kind), this platform's image default for the system, for this launch only. The shared pick stays, so the platform that made it still uses it.
-3. If the default cannot run either (or there is none) and the emulator was the game's own pick, the system's emulator, when this platform can run it, for this launch only, as such a game started before OA-38 kept its pick.
-4. If the system is one Nano's emulator catalog made (a custom system, which has no image default), the first of its platform's catalog emulators this platform can run, in the emulator picker's order (RetroArch cores first, then by name; an app only when the package list names it), for this launch only (W8-EMU-20).
-5. Otherwise: "Emulator not installed", shown, with every stored value kept.
-
-Nothing a fallback chooses is stored: not on the card, not in the game's or system's pick, and not in Recently Played, which keeps the emulator the game was recorded with.
-
-**Each platform's image defaults are stored on the device** (OA-38, like OA-35's theme defaults): on first run Nano writes the image's default emulator for each system into the device's store (`nano_emu_defaults.json` in Nano's device state, beside `nano_systems.json`), and a later release that changes a default reaches new installs only. Android's come from the image's own table (the build's `nano_systems.json`, else Nano's built-in systems); Linux's from Linux's table (`nanoplat::Emulators::imageDefaults`, `platform/linux/Emulators.cpp`), cores Linux builds; a launch uses a default only when the image ships its core. Fallbacks read only this store, never the card.
-
-**Whether this platform can run an emulator** is the platform's answer (`nanoplat::Emulators`): Android's firmware looks for the core in RetroArch's cores and the app in the package list; Linux looks for the core in the image's core folder and fails closed for every app (it starts none yet).
-
-**The ES-DE app and a label from the other platform.** A label only one of ES-DE's tables has (an Android app's "(Standalone)" label read by ES-DE on a PC, say) is not one the ES-DE app can run there: it shows its usual notice that the game's or system's alternative emulator is invalid, and uses its default. That is ES-DE's own handling, documented here and not worked around: the label is kept, so the platform that made the pick still uses it.
-
-**Later:** the family table and portable keys (`key`, `family:`) map one platform's core to the other's save-compatible member (`mupen64plus_next_gles3` on Android, `mupen64plus_next` on Linux) instead of falling back to the default.
+**Wave 8.** `step/w8-emu`, merged into `linux-next`, built OA-38's shared picks. Its platform interface, the seeded image defaults and the fallback chain stay; Linux writing labels and `emulators.json`, keeping an unrunnable label as a pick, and the store-mode heal skip are reverted. This is done on `linux-next` before `linux-next` merges into `linux` (OA-46, plan §7).
 
 ## 6. Direction of travel
 
-| From | To | Arrives | Does not arrive (v1) |
+Between any two devices that use one card, whatever their platform:
+
+| Data | Rule |
+|---|---|
+| The library, gamelists (favourites, hidden games, play counts, Recently Played), collections, media, downloaded themes, `systems.json`'s shared fields, ES-DE settings | shared by every device; on the card only, the card wins (OA-49) |
+| The theme (`Thimsy/theme.json`) | shared by every device; the card wins; the device's own value with no card (OA-51) |
+| Music playlists | shared by every device; on the card only (OA-48) |
+| BIOS, emulated system storage, in-game saves and save states | shared by every device and both platforms; on the card only, no mirror (an internal fallback while the card is out); RetroArch's saves and states beside the ROM, one for every core (OA-52, OA-53, OA-55) |
+| Emulator settings and the launch configuration (picks, `systems.json`'s launch fields) | per device: each device's set rides on the card in `devices/<id>/` and is used only by that device (OA-46) |
+| RetroArch `.lpl` playlists | per platform (OA-23) |
+| Thimsy's own settings, scraper accounts | never on the card (OA-47) |
+| PortMaster and its ports | Linux only: on the card in `Thimsy/PortMaster.img`, shared by every Linux device using the card; Android leaves it alone (OA-55 Q22) |
+| Systems with no emulator on a device | kept on the card; disabled on that device until the user picks an emulator (OA-22, OA-55 Q15) |
+
+| From | To | Arrives | Does not arrive |
 |---|---|---|---|
-| Android card | Linux | the library, favourites, hidden games, play counts, Recently Played, collections, media, titles, ES-DE settings, the theme (where it exists on the card), `settings.ini`, music playlists, BIOS, same-core saves, PPSSPP saves and shared settings, ScummVM saves | save states, different-core saves, RetroArch settings and `.lpl` playlists, Android app preferences, systems with no Linux emulator (kept, hidden) |
-| Linux card | Android | the same | the same, mirrored; Android does not use `linux/` or Linux's override layers; emulator picks are shared (section 5) |
-| Either | Thimsy Home, mainline ES-DE | ES-DE's own files (OA-20) | Nano's own files |
+| Either Thimsy build | Thimsy Home, mainline ES-DE | ES-DE's own files (OA-20) | Nano's own files; Thimsy's picks |
 
 ## 7. What each side must tolerate
 
 - **Both:**
   - unknown files, folders, tags, keys and fields (kept);
-  - labels, picks and keys they cannot run (kept; the game starts with this platform's default, section 5);
+  - labels, picks and keys they cannot run (kept, shown as unavailable);
   - every legacy path form;
-  - a missing `format.json`, `card.json` or `settings.ini`;
+  - a missing `format.json`, `card.json`, `picks.json` or `theme.json`, and a partial set (no `device.json`);
+  - other devices' sets in `devices/` (left alone, never deleted);
+  - save and state files of cores it does not have, beside the ROM or in RetroArch's own folders (left alone);
+  - a `Thimsy/PortMaster.img` (Android leaves it alone; Linux mounts it, 4.20);
+  - a `systems.linux.json` or `Thimsy/settings.ini` (ignored, never written);
   - gamelists and media from mainline ES-DE;
   - temporary files left by a pull.
-- **Linux additionally:** never reads or edits Android's `app/` mirrors, `Android/`, or Android's RetroArch config files; ignores the `<command>` lines in `custom_systems`; treats Android packages as not installed (fail closed).
+- **Linux additionally:** never reads or edits Android's `app/` mirrors, Android's live settings files, `Android/`, Android's RetroArch config files or `emulators.json`; reads another device's set only through Copy emulator settings from another device; ignores the `<command>` lines in `custom_systems`; treats Android packages as not installed (fail closed).
 - **Android additionally (from the floor):**
-  - never deletes `linux/` folders or the `key` fields;
+  - never deletes another device's set or another core's saves and states;
   - keeps a launch tuple it does not know;
   - resolves forms (c) and (d);
   - treats an id in `card.json`'s aliases as this card;
-  - skips `linux/` in its emulator_config move;
-  - shows Linux-aware wording in the foreign-card dialog.
+  - skips `devices/`, `conflicts/` and `fallback/` in its emulator_config move;
+  - never reads, writes or deletes `Thimsy/PortMaster.img`.
 
 ## 8. Tests
 
-**Now:** `linux/tests/test_card_contract.py` validates every JSON file in `linux/tests/fixtures/card/` against its schema and checks that each schema refuses what this contract forbids: path aliases, absolute or `..` copy paths, scraper accounts in `systems.json`, relative keys in `names.json` and `index.json`, emulator keys that are paths or packages. It also checks the rules between `android-cube/` (a card as the Cube leaves it) and `linux-written/` (the same card after a Linux visit):
+**Now:** `linux/tests/test_card_contract.py` validates every JSON file in `linux/tests/fixtures/card/` against its schema and checks that each schema refuses what this contract forbids: path aliases, absolute or `..` copy paths, scraper accounts in `systems.json`, relative keys in `names.json` and `index.json`, emulator keys that are paths or packages, set ids that are not `<platform>-<serial>` (lower case, folder-safe, 6 to 64 characters), a random id or a collision id, local-only fields in a card set's `device.json`, and theme values that are not strings. It also checks the rules between `android-cube/` (a card as the Cube leaves it) and `linux-written/` (the same card after a Linux visit):
 
-- `names.json`, `index.json` and `es_settings.xml` are byte-identical;
-- `systems.json`'s launch fields change only for the systems Linux picked, and each such pick carries its ES-DE label (OA-38);
-- every label on either card is one ES-DE's table has for that system;
-- labels and `emulators.json` items Linux did not pick survive, and a Linux game pick replaces the game's older pick (its label, or its item);
-- `systems.linux.json` is on neither card and has no schema;
-- unknown tags survive;
+- `names.json`, `index.json`, `emulators.json`, `es_settings.xml` and Android's PPSSPP live settings file are byte-identical;
+- `systems.json`'s launch fields are as they were;
+- labels and unknown tags survive;
 - play counts only grow;
 - collection lines are kept verbatim;
-- nothing Linux owns holds an absolute card path;
+- every file Linux added is one this contract lets Linux write: its own set, `card.json`, `format.json`, `theme.json`, playlists, `Thimsy/PortMaster.img`, saves and states beside the ROM and the files a core keeps itself there, and shared storage in the per-emulator folders (4.17 to 4.20);
+- each RetroArch save and state Linux added sits beside its own ROM (4.17), and none is in a save-family or per-core folder;
+- nothing Thimsy owns holds an absolute card path;
 - every Cube prefix in the card's files is in `card.json`'s aliases;
-- PPSSPP's shared file keeps Android's per-platform values;
-- `settings.ini` follows the dialect and holds no device-only key;
+- no `settings.ini`, `systems.linux.json`, `linux/` folder, PPSSPP override layer or shared `scummvm.ini` is written;
+- `theme.json` holds only the 31 theme keys and the four wallpaper keys, the latter as paths relative to the card;
 - playlists are relative `.m3u8`.
+
+`multi-device/` holds a card with two Android sets (one with a random id), one Linux set, one partial set and a `theme.json` with a key from a newer writer; the test checks each set's folder name against its id and platform.
 
 The vectors are hand-written: no build produced them.
 
-**Later** (interop-2026-11-26/contract.md §4, plan Phase 3):
+**Later** (interop-2026-11-26/contract.md §4, plan §8.5, `linux_handheld_plan.md` Phase 3):
 
 - T1: the shared parsers load and save each vector unchanged; Linux-only fields survive the Android writers compiled for the host.
 - T2: the host Nano in the e2e jail mounts the Cube vector at its serial and replays the user actions above.
 - T3: the same on loop-mounted exFAT and FAT32 images.
-- T4: the device round trips on the ARC-D with the one spare card (OA-18).
+- T4: the device round trips on the ARC-D with the one spare card (OA-18): Android and Linux each keep their own set on the one card, and the theme follows both ways.
+- Plan §8.5's host scenarios: two fake devices sharing one card image, single-card Linux moved between units, two units with one serial, a card from a shipped build, two devices running different cores for one game (both use the one save beside the ROM), PPSSPP on Android and Linux sharing `SAVEDATA` and states, a Linux boot card in an Android device, Linux with the emulator files on slot 2 and the card pulled (the fallback merged back), two card-out sessions on one save path (both kept, nothing lost), PortMaster's image used from the emulator-files card when both cards have one, a hand-written definition getting the same handling as a shipped one.
 
 ## 9. Known gaps and where each fix lands
 
-From INTEROP-AUDIT.md and its reports. "Android-surface" means the change alters what the Android build does or writes: an H.3 verified move, the AOSP build and the owner's smoke test before nano-144. Every fix in this table is later work; none is made by this document. Line numbers are approximate.
+From INTEROP-AUDIT.md and its reports, and from `per_device_config_plan.md` §8. "Android-surface" means the change alters what the Android build does or writes: an H.3 verified move, the AOSP build and the owner's smoke test before nano-144. Every fix in this table is later work; none is made by this document. Line numbers are approximate.
 
 | Gap | Severity | Fix lands in | File and function |
 |---|---|---|---|
 | G1: Linux never enters store mode by itself | CRIT | Linux | `nano/platform/linux/Volumes.cpp` (a default-store hook), setting `persist.gammaos.nano.esde.dir=<cardRoot()>/ES-DE` at first run; shared `NanoEsdeStore.cpp` `esdeDataDir`/`esdeStoreMode` (120-132) read it. Not the internal path: `esdeStoreFollowCard` skips `emulated` (check.md C-1) |
-| N1: every libretro launch from the XMB refused on Linux | CRIT | Linux, via OA-4 | `NanoMenuXmb.cpp` `NanoMenu::coreSoExists` (3345) to `nanoplat::Emulators::coreInstalled` (W8-EMU); Linux answers from the image's core folder |
+| N1: every libretro launch from the XMB refused on Linux | CRIT | Linux, via OA-4 | `NanoMenuXmb.cpp` `NanoMenu::coreSoExists` (3345) to a new `nanoplat::Emulators::installed`; Linux answers from the shipped definitions' `launch.linux` entries, which are the image's emulator manifest (4.27) |
 | G2, C-2, C-3: Cube paths do not resolve; names.json pruned, index.json art cleared | CRIT | Linux, then Android | alias resolution in an extended `nanoplat::Volumes` (`canonicalStorePath`, `cardAliases`); `NanoMenuScraper.cpp` `saveRomNameOverrides` (prune) and `loadScrapeIndex` (`artOk`) resolve aliases; Linux in compatibility mode (4.11) |
-| G2: id repair ignores the Cube form | HIGH | shared, Android-surface | `NanoEmuSync.cpp` `emusync::isVolumeId` and `repoint` learn the 36-character form (check.md B9) |
-| G5, C-4: Linux deletes `<alternativeEmulator>`, rebuilds `<altemulator>` with Android `am`; Android per-game `am` choices applied on Linux then fail | HIGH | shared, Android-surface | OA-38 makes the shared writes the rule: `esdeStoreSaveSystemEmus` and `esdeStoreSaveGameEmu` write the last pick on both platforms, with ES-DE's label, and touch only the picked game or system; a pick this platform cannot run starts with its image default (the launch sites in `NanoMenuXmb.cpp` and `NanoMenuOverlay.cpp`; W8-EMU) |
-| C-5, G10: `systems.json` launch tuples ping-pong | HIGH | shared | OA-38: a tuple is the last pick, from either platform; a platform that cannot run it falls back per launch and never rewrites it (4.8), so a tuple changes only for a pick (in Nano on either platform, or the ES-DE app's label adopted); Android's once-per-config systems heal does not run in store mode (4.8). `esdeStoreAdoptSystems` already takes a tuple from Nano's catalog, which both platforms share |
-| G4, N2: no Linux fallback; Linux defaults are Android cores; PPSSPP and ScummVM refused | HIGH | Linux, and shared | the fallback to the device's stored image defaults (section 5); Linux's defaults from `Emulators::imageDefaults` (`platform/linux/Emulators.cpp`) instead of `kXmbSystemDefs`; PPSSPP and ScummVM in `Launcher.cpp` `argvFor` are later work |
-| G3, C-6: Linux RetroArch saves to ext4, states unset | HIGH | Linux | `Launcher.cpp` writes `/run/thimsy/ra-append.cfg` (4.17) and passes `--appendconfig` |
+| OA-46: one emulator set and one set of picks shared by every device on a card | HIGH | shared, Android-surface, and Linux | plan §8: `NanoDeviceId`, `NanoEmuSets` (new), `NanoEmuSync` (set paths, keys with the set id), `NanoSdMove.cpp` (`emuSettingsSync`, the card-folder settings files, the switch, `emuSdForeignDialog` replaced), the `DeviceIdentity`, `DeviceStore` and `EmulatorFiles` interfaces, thimsy-session's `/run/thimsy/unit-serial` |
+| G2: id repair ignores the Cube form | HIGH | shared, Android-surface | `NanoEmuSync.cpp` `emusync::isVolumeId` and `repoint` learn the 36-character form (check.md B9); `repoint` also walks `devices/` |
+| G5, C-4: Linux deletes `<alternativeEmulator>`, rebuilds `<altemulator>` with Android `am`; Android per-game `am` choices applied on Linux then fail | HIGH | shared, Android-surface | `NanoMenuPS3EmuCatalog.cpp` `setGameEmulator` writes local and card picks (4.25), never `esdeStoreSaveGameEmu`; `esdeStoreSaveSystemEmus` and `esdeStoreApplySystemEmus` (833-913) stop writing and adopting labels; `NanoEsdeStore.cpp` `esdeStoreLoadGameEmus` and `esdeStoreSaveGameEmu` used only by Android's migration (plan §8.2) |
+| C-5, G10: `systems.json` launch tuples ping-pong | HIGH | shared, then Android | `NanoMenuXmb.cpp` `esdeStoreAdoptSystems` (1123-1215) adopts the shared fields only; `esdeSystemsJson`, `esdeStoreSaveSystems` keep every existing system's launch fields as read (4.8); `loadSystemsConfig` applies this device's picks |
+| G4, N2: no Linux fallback; Linux defaults are Android cores; PPSSPP and ScummVM refused | HIGH | Linux | `nano/platform/linux/Launcher.cpp` `argvFor` (398-415) and the missing-core path (196-197); the built-in table in `NanoMenuXmb.cpp` (`kXmbSystemDefs`, 233-248) to `Emulators::defaultFor` |
+| G3, C-6: Linux RetroArch saves to ext4, states unset | HIGH | Linux | the image's `retroarch.cfg` ships `savefiles_in_content_dir` and `savestates_in_content_dir` true, as Android's does (4.17); `Launcher.cpp` writes `/run/thimsy/ra-append.cfg` and passes `--appendconfig`, its folder keys from RetroArch's definition |
+| OA-52, OA-53, OA-55: shared storage; RetroArch's live config on Android on device storage | HIGH | shared, Android-surface, AOSP and Linux | plan §8: `NanoSdMove.cpp` `emuMoveStart` moves the definitions' shared storage, RetroArch's settings staying on device storage; `EmulatorFiles::point` (links on `/storage`, keys, binds through thimsy-session), the merges and the internal fallback; `raLaunchConfig`, `retroarchConfigFile()` and the framework's `NanoRetroArchConfig.java` name RetroArch's live config on device storage (OA-55 Q9) |
+| OA-55 Q15: systems with no emulator on this device are shown | MED | shared, Android-surface | `NanoMenuXmb.cpp` `loadSystemsConfig` disables them on this device; `NanoMenuPS3EmuCatalog.cpp`: choosing a system's emulator enables it (4.20) |
+| OA-55 Q22: PortMaster has no home on Linux | MED | Linux | `linux/src/thimsy-session` loop-mounts `Thimsy/PortMaster.img` from the chosen card at `/storage/ports`, makes and grows it, and unmounts it before the card goes; Linux's Ports system lists its scripts (4.20, plan §8.3) |
+| OA-54: per-emulator tables in code | MED | shared, Android-surface | `nano/NanoEmuDefs.cpp` (new, `user_emulators_plan.md` phase 1) loads the definitions; `NanoEmuSync`'s `items()`, `raDirKeys` and the Dolphin and hakuX link lists become the shipped definitions' data, with no change of behaviour (plan §2.8) |
 | G7: BIOS on the card unusable on Linux | HIGH | Linux, via OA-4 | `NanoBiosWorker.cpp` slot-base check (557-575) and `NanoBiosUtil.cpp` `canonical` behind the platform; `NanoRaConfig.cpp` `retroarchConfigFile` gains Linux's system folder; copy rules for Flycast and DraStic BIOS (4.16 `copies`) |
-| G6, N5: `packageInstalled` fails open | HIGH | Linux, via OA-4 | `NanoMenuXmb.cpp` `NanoMenu::packageInstalled` (3357) to `Emulators::appInstalled` (W8-EMU), failing closed on Linux, so the emulator_config move and app-mirror sync find no Android app there |
+| G6, N5: `packageInstalled` fails open | HIGH | Linux, via OA-4 | `NanoMenuXmb.cpp` `NanoMenu::packageInstalled` (3357) to `Emulators::installed`, failing closed on Linux; emulator_config move and app-mirror sync report unsupported on Linux |
 | G8, G9: paths Linux writes do not resolve on the Cube; the Cube id moves | HIGH | Android | Android reads `card.json` aliases (A4, A5); vold names volumes by serial (D20(c), OA-19) |
 | G12: foreign-id writes land on ext4 | MED | shared and Linux | shared `makeDirs`/`sdMkdirs` refuse a foreign id (`Volumes::isForeignId`); thimsy-session keeps `/storage` from gaining unknown names |
-| G14: theme and downloaded themes do not travel | MED | shared, Android-surface | `NanoMenuEsdeMenu.cpp` theme choice into `settings.ini` (OA-32) and `es_settings.xml` (4.1); theme downloads to `<store>/themes` |
+| G14, OA-51: the theme is local properties only; downloaded themes stay on the device | MED | shared, Android-surface | `NanoThemeCard` (new): `theme.json`, the device's own values, the lock, the ES-DE mirror (4.1, 4.26); `NanoMenuEsdeMenu.cpp` `esdeMenuApplyOption` and `NanoMenuPS3Menu.cpp`'s bound rows through it; theme downloads to `<theme card>/ES-DE/themes` (plan §8.2) |
 | G13: videos static on Linux | MED | Linux | the OA-24 media interface replacing `nano/compat/stubs/src/ndk_media.cpp` |
-| G15: PPSSPP and ScummVM data not wired on Linux | MED | Linux | `Launcher.cpp` package launches plus the OA-26 launch-time merge (4.18, 4.19) |
+| G15: PPSSPP and ScummVM data not wired on Linux | MED | Linux | `Launcher.cpp` package launches: the card's PPSSPP shared folders linked into the local memory stick (4.18), ScummVM's shared saves (4.19), and the set's before and after syncs (4.24) |
 | G16: kernel does not pin the FAT and NLS options | MED | Linux | `linux/tools/thimsy-import/kernel-critical.conf`: `CONFIG_EXFAT_DEFAULT_IOCHARSET="utf8"`, `CONFIG_VFAT_FS`, `CONFIG_NLS_UTF8`, `CONFIG_NLS_CODEPAGE_437` |
-| G17: two-slot Linux prefers the boot card | MED | Linux | `nano/platform/linux/Volumes.cpp` `cardRoot` (103-116): OA-25's ask-and-remember |
-| OA-23: user playlists only on the device | MED | shared, Android-surface | `NanoMenuMusic.cpp` `loadMusicConfig`/`saveMusicConfig` (103-241): playlists read from and written to `Thimsy/playlists/*.m3u8` (4.22) |
-| OA-20, OA-32: settings are device properties | MED | shared, Android-surface | the Prefs facade and `settings.ini` engine (`portable_settings_plan.md` §7) |
+| G17: two-slot Linux prefers the boot card | MED | Linux | `nano/platform/linux/Volumes.cpp` `cardRoot` (103-116): OA-25's ask-and-remember, with the boot card as the default and slot 2's choices for the library and the emulator files (OA-55 Q10, 4.24) |
+| OA-48: user playlists only on the device | MED | shared, Android-surface | `NanoMenuMusic.cpp` `loadMusicConfig`/`saveMusicConfig` (103-241): playlists read from and written to `Thimsy/playlists/*.m3u8` on the library's volume (4.22), `nano_music.json` as the scan cache |
+| OA-47: the scraper preferences are adopted from and written to `es_settings.xml` | LOW | shared, Android-surface | `NanoEsdeStore.cpp` `esdeStoreApplySettings` (1733-1757) and `esdeStoreSettingChanged` (1771) drop the 12 scraper keys (4.1; OA-55 Q14) |
 | G24: names.json and index.json renamed without fsync | LOW | shared, Android-surface | `NanoMenuScraper.cpp` `saveRomNameOverrides`, `saveScrapeIndex`: the shared write helper (1.2) |
 | N3: temp files left after a pull | LOW | shared | readers skip them (1.2); a stale one is removed after the final file parses |
 | N4: Linux refuses a `0000-0000` serial | LOW | none | kept as the rule (1.1); the installer gives every card it formats a non-zero serial |
@@ -496,30 +652,49 @@ From INTEROP-AUDIT.md and its reports. "Android-surface" means the change alters
 | G19: starts with the card out stay on the device | LOW | none | Q6: no journal on the card |
 | G20: duplicate PSP folder entries | LOW | shared | `NanoEsdeStore.cpp` gamelist edit (399-404) matches `<folder>` entries |
 | G21: `custom_systems` holds Android commands | LOW | none | harmless; readers ignore commands (4.6) |
-| G22: Android-only files | LOW | rule | 4.15 and section 7 |
+| G22: Android-only files | LOW | rule | 4.15 and section 7; a Linux build of such an emulator shares its storage through its definition (4.27) |
 | G23: fsck before mounting | LOW | done in design | OA-13: only when the filesystem is dirty |
+
+The order of the work is plan §8.6's phases. Phase 2 (per-device picks, reworking W8) lands on `linux-next` before it merges into `linux`.
 
 ## 10. Choices this document made (proposed) and questions for the owner
 
-Proposed here, not decided by the owner:
+Proposed in wave 7 (W7-INTEROP), and where each stands now:
 
-- **W7-INTEROP-1:** this file lives at the repository root, as the plans list it.
-- ~~**W7-INTEROP-2**~~ and ~~**W7-INTEROP-3**~~: replaced by the owner's OA-38 (emulator picks are shared; the last pick wins).
-- **W7-INTEROP-4:** Linux writes `systems.json` only with every system's launch fields as it read them, except the systems the user picked on Linux (as OA-38 amends it).
-- **W7-INTEROP-5:** `format.json` stays at major 1 until the floor.
-- **W7-INTEROP-6:** `card.json` aliases are objects, and a writer's `contract` field marks the floor.
-- **W7-INTEROP-7:** in compatibility mode, Linux's scrape index stays internal.
-- **W7-INTEROP-8:** `card.json` is not written to a card that holds only `ES-DE/`.
-- **W7-INTEROP-9:** `ThemeAspectRatio` is never written.
-- **W7-INTEROP-10:** Linux screenshots stay internal.
-- **W7-INTEROP-11:** PPSSPP's Linux override layer at `ppsspp/linux/PSP/SYSTEM/`, with the merge-and-split launch.
-- **W7-INTEROP-12:** a new shared `scummvm/scummvm.ini`.
-- **W7-INTEROP-13:** playlists in `Thimsy/playlists/`.
-- **W7-INTEROP-14:** form (d) is written `/storage/%CARDID%/<rel>`; `%CARDID%/<rel>` is also read.
+- **W7-INTEROP-1:** this file lives at the repository root, as the plans list it. Holds.
+- **W7-INTEROP-2:** Linux's per-game choices in `systems.linux.json` `games`. **Replaced**, first by OA-38, then by OA-46: picks are per device, in `devices/<id>/picks.json` (4.25); `systems.linux.json` is retired (4.9).
+- **W7-INTEROP-3:** Linux never writes, changes or deletes `<altemulator>` or `<alternativeEmulator>`. **Replaced** by OA-38, then by OA-46. Its effect returns for both builds, for a new reason: labels are no longer picks, so no build writes them after migration (OA-55 Q5).
+- **W7-INTEROP-4:** Linux does not write `systems.json` until its writer keeps the launch fields verbatim. Holds, and the same rule now binds Android (4.8).
+- **W7-INTEROP-5:** `format.json` stays at major 1 until the floor. Holds; the per-device files are additive.
+- **W7-INTEROP-6:** `card.json` aliases are objects, and a writer's `contract` field marks the floor. Holds.
+- **W7-INTEROP-7:** in compatibility mode, Linux's scrape index stays internal. Holds.
+- **W7-INTEROP-8:** `card.json` is not written to a card that holds only `ES-DE/`. Holds.
+- **W7-INTEROP-9:** `ThemeAspectRatio` is never written. Holds: OA-51 keeps aspect ratio local (coordinator, for owner audit).
+- **W7-INTEROP-10:** Linux screenshots stay internal. Holds.
+- **W7-INTEROP-11:** PPSSPP's Linux override layer at `ppsspp/linux/PSP/SYSTEM/`. **Withdrawn** (OA-46; never built).
+- **W7-INTEROP-12:** a new shared `scummvm/scummvm.ini`. **Withdrawn**: OA-39 confirmed it, and OA-46 replaces OA-39 (never built).
+- **W7-INTEROP-13:** playlists in `Thimsy/playlists/`. **Confirmed** by OA-40 and OA-48.
+- **W7-INTEROP-14:** form (d) is written `/storage/%CARDID%/<rel>`; `%CARDID%/<rel>` is also read. Holds.
+- **W7-INTEROP-15:** OA-21's `linux/saves/<system>/` replaces `sort_savefiles_enable`. **Replaced**, first by OA-53's save-family and per-core folders, then by OA-55: saves stay beside the ROM and states where RetroArch stores them, on both platforms; there is no `linux/` folder and no per-family or per-core folder (4.17).
+- **W7-INTEROP-16:** schemas of Thimsy-new files are strict; schemas of Android files in the field allow unknown fields. Holds, with `picks.json` entries and `theme.json`'s keys kept open.
 
-Questions only the owner can answer:
+Wave 7's owner questions, all answered:
 
-1. ~~Should a choice made on Linux ever change Android's choice?~~ Answered by OA-38: yes, the last pick wins on both platforms.
-2. ~~Where should Linux's per-game choices live?~~ Answered by OA-38: in the shared files (`<altemulator>` and `emulators.json`); `systems.linux.json` is retired.
-3. ScummVM's shared settings: a new shared `scummvm/scummvm.ini` (W7-INTEROP-12), or may Linux import read-only from the Android mirror `scummvm/app/files/scummvm.ini`?
-4. Where should user music playlists live: `Thimsy/playlists/` (W7-INTEROP-13) or inside a music folder the user chose?
+1. Should a choice made on Linux change Android's? OA-38 said yes; OA-46 replaces it: picks are per device, so no device's pick changes another's.
+2. Linux's per-game choices in `systems.linux.json` or in `emulators.json`? Neither: in the device's set (OA-46).
+3. ScummVM's shared settings? None: settings are per device (OA-46).
+4. Where user music playlists live? `Thimsy/playlists/` (OA-40, OA-48).
+
+Owner questions since, all answered:
+
+- `per_device_config_plan.md` §9, questions 1 to 29: answered by OA-55 (2026-11-28); this document follows them.
+
+Open now:
+
+- How a custom emulator's settings are handled between devices when one of them does not have that emulator installed (OA-55 Q21's to-do, `TODO.md`).
+- The choices the coordinator made under OA-55, for owner audit: the cross-platform rule of the copy action (Q7, 4.24), the fallback holding only what is written while the card is out, named by its card id and merged back only into that card (Q20, 4.15), a shared file that loses a clash kept under its own name and never overwritten (4.15), PortMaster in an ext4 image file with a plain folder as the fallback (Q22, 4.20), the merge of a folder the user chose inside an emulator (4.15), a trailing `.` in a serial written as `_` (4.24), and interop Q12's compatibility floor kept for `names.json`, `index.json` and the labels (1.4).
+
+Settled since the last revision:
+
+- **Which core decides a shared save** (4.17): none. The save beside the ROM is every core's (OA-55, plan §2.7).
+- **The schema name for a set's `device.json`**: `linux/schema/emu-set.schema.json`, which the plan now uses too.
