@@ -131,6 +131,82 @@ enum Cmd {
         #[arg(long)]
         install: bool,
     },
+    /// List the Thimsy Linux devices (a card for a microSD slot).
+    LinuxCatalog {
+        /// A Thimsy Linux cards file instead of the built-in one.
+        #[arg(long)]
+        cards: Option<PathBuf>,
+    },
+    /// List the drives a Thimsy Linux card can be written to.
+    Drives {
+        #[arg(long)]
+        watch: bool,
+        /// Also list external drives on other buses.
+        #[arg(long)]
+        all: bool,
+        /// Check each drive against this Thimsy Linux device's card.
+        #[arg(long)]
+        device: Option<String>,
+        #[arg(long)]
+        cards: Option<PathBuf>,
+    },
+    /// Show what a Thimsy Linux device's card holds and downloads.
+    CardPlan {
+        #[arg(long)]
+        device: String,
+        /// Turn on an optional firmware pack.
+        #[arg(long = "pack")]
+        pack: Vec<String>,
+        /// Keep a copy of the downloads in this folder.
+        #[arg(long)]
+        keep_in: Option<PathBuf>,
+        #[arg(long)]
+        cards: Option<PathBuf>,
+    },
+    /// Write a Thimsy Linux card (erases the drive).
+    CardWrite {
+        #[arg(long)]
+        device: String,
+        /// The drive's path, as `drives` lists it.
+        #[arg(long)]
+        drive: String,
+        /// The drive's fingerprint, as `drives` listed it when the user
+        /// confirmed it.
+        #[arg(long)]
+        fingerprint: String,
+        /// Keep the games drive on the card (required choice when it has one).
+        #[arg(long, conflicts_with = "erase_library")]
+        keep_library: bool,
+        /// Erase the games drive on the card too.
+        #[arg(long)]
+        erase_library: bool,
+        #[arg(long = "pack")]
+        pack: Vec<String>,
+        #[arg(long)]
+        keep_in: Option<PathBuf>,
+        /// Don't read the card back after writing it.
+        #[arg(long)]
+        no_verify: bool,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        cards: Option<PathBuf>,
+    },
+    /// Assemble a Thimsy Linux device's card into an image file.
+    CardAssemble {
+        #[arg(long)]
+        device: String,
+        #[arg(long)]
+        out: PathBuf,
+        /// Use the release's pinned GUIDs (the parity check), not random ones.
+        #[arg(long)]
+        pinned_guids: bool,
+        /// Leave the firmware out of the info partition.
+        #[arg(long)]
+        no_firmware: bool,
+        #[arg(long)]
+        cards: Option<PathBuf>,
+    },
     /// Maintainer tools.
     #[command(subcommand)]
     Dev(Dev),
@@ -326,6 +402,65 @@ fn main() {
         Cmd::Flash { job, mode, dry_run } => cli::Command::Flash { job, mode, dry_run },
         Cmd::Unlock { device } => cli::Command::Unlock { device },
         Cmd::Drivers { device, install } => cli::Command::Drivers { device, install },
+        Cmd::LinuxCatalog { cards } => cli::Command::LinuxCatalog { cards },
+        Cmd::Drives {
+            watch,
+            all,
+            device,
+            cards,
+        } => cli::Command::Drives {
+            watch,
+            all,
+            device,
+            cards,
+        },
+        Cmd::CardPlan {
+            device,
+            pack,
+            keep_in,
+            cards,
+        } => cli::Command::CardPlan {
+            device,
+            packs: pack,
+            keep_in,
+            cards,
+        },
+        Cmd::CardWrite {
+            device,
+            drive,
+            fingerprint,
+            keep_library,
+            erase_library,
+            pack,
+            keep_in,
+            no_verify,
+            dry_run,
+            cards,
+        } => cli::Command::CardWrite {
+            device,
+            drive,
+            fingerprint,
+            keep_library,
+            erase_library,
+            packs: pack,
+            keep_in,
+            verify: !no_verify,
+            dry_run,
+            cards,
+        },
+        Cmd::CardAssemble {
+            device,
+            out,
+            pinned_guids,
+            no_firmware,
+            cards,
+        } => cli::Command::CardAssemble {
+            device,
+            out,
+            pinned_guids,
+            firmware: !no_firmware,
+            cards,
+        },
     };
     let code = cli::run(&g, cmd, &rep, &mut print);
     std::process::exit(code);

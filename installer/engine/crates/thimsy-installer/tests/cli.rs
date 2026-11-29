@@ -283,3 +283,77 @@ fn a_picked_file_that_isnt_a_package_is_refused_without_downloading() {
     let cache = ws.path().join("cache");
     assert!(std::fs::read_dir(&cache).map_or(true, |mut d| d.next().is_none()));
 }
+
+#[test]
+fn linux_catalog_without_a_cards_file() {
+    let (ok, l) = run(&["--json", "linux-catalog"]);
+    assert!(ok);
+    assert_eq!(l.len(), 1, "one line");
+    assert_eq!(l[0]["type"], "linux_catalog");
+    assert_eq!(l[0]["source"], "none");
+    assert!(l[0]["products"].as_array().unwrap().is_empty());
+}
+
+/// The engine's small Thimsy Linux cards file.
+fn fixture_cards() -> String {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../thimsy-engine/src/tests/data/linux-cards.json")
+        .display()
+        .to_string()
+}
+
+#[test]
+fn linux_catalog_and_card_plan_from_a_cards_file() {
+    let cards = fixture_cards();
+    let (ok, l) = run(&["--json", "linux-catalog", "--cards", &cards]);
+    assert!(ok);
+    assert_eq!(l[0]["source"], "file");
+    assert_eq!(l[0]["release"], "0.1.0-test");
+    let (ok, l) = run(&[
+        "--json",
+        "card-plan",
+        "--device",
+        "test-arc-d",
+        "--cards",
+        &cards,
+    ]);
+    assert!(ok);
+    assert_eq!(l.len(), 1);
+    assert_eq!(l[0]["type"], "card_plan");
+    assert_eq!(l[0]["installable"], true);
+    assert_eq!(l[0]["parts"].as_array().unwrap().len(), 5);
+}
+
+#[test]
+fn card_write_without_a_fingerprint_is_a_usage_error() {
+    let out = Command::new(env!("CARGO_BIN_EXE_thimsy-installer"))
+        .args(["--json", "card-write", "--device", "x", "--drive", "/dev/x"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    let out = Command::new(env!("CARGO_BIN_EXE_thimsy-installer"))
+        .args([
+            "--json",
+            "card-write",
+            "--device",
+            "x",
+            "--drive",
+            "/dev/x",
+            "--fingerprint",
+            "f",
+            "--keep-library",
+            "--erase-library",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "the two library flags conflict");
+}
+
+#[test]
+fn drives_without_a_drive_layer_is_unsupported_host() {
+    let (ok, l) = run(&["--json", "drives"]);
+    assert!(!ok);
+    assert_eq!(l[0]["type"], "error");
+    assert_eq!(l[0]["code"], "unsupported_host");
+}

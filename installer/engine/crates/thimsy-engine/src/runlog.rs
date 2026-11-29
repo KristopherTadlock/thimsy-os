@@ -1,8 +1,8 @@
 //! A log file for every run that builds or changes something (`build`,
-//! `clean`, `prepare`, `flash`, `unlock`, `drivers --install`): the events the
-//! app was sent, every line of the tools' output and the result, written line
-//! by line, so a run that failed or was killed can still be looked into after
-//! the app window is closed.
+//! `clean`, `prepare`, `flash`, `unlock`, `drivers --install`, `card-write`,
+//! `card-assemble`): the events the app was sent, every line of the tools'
+//! output and the result, written line by line, so a run that failed or was
+//! killed can still be looked into after the app window is closed.
 
 use crate::cli::{Command, Global};
 use crate::events::{Event, Reporter, Sink};
@@ -69,6 +69,20 @@ pub fn target(cmd: &Command, user_dir: &dyn Fn() -> Option<PathBuf>) -> Option<T
             device,
             install: true,
         } => (user_dir(), "drivers", Some(device.clone())),
+        // A card write keeps its log with the kept copy, if there is one.
+        Command::CardWrite {
+            device,
+            keep_in: Some(dir),
+            ..
+        } => (
+            Some(absolute(dir).join("logs")),
+            "card-write",
+            Some(device.clone()),
+        ),
+        Command::CardWrite { device, .. } => (user_dir(), "card-write", Some(device.clone())),
+        Command::CardAssemble { device, .. } => {
+            (user_dir(), "card-assemble", Some(device.clone()))
+        }
         _ => return None,
     };
     Some(Target {

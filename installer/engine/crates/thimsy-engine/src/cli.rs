@@ -6,7 +6,9 @@
 use crate::catalog::{Catalog, InstallSupport};
 use crate::host::Host;
 use crate::i18n::tr;
-use crate::{detect, drivers, flash, job, resolve, runlog, Reporter};
+use crate::{
+    cardplan, cardwrite, detect, drivers, drives, flash, job, linuxcat, resolve, runlog, Reporter,
+};
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -75,6 +77,48 @@ pub enum Command {
         device: String,
         install: bool,
     },
+    /// The Thimsy Linux devices (linux-cfw-flow 5.2).
+    LinuxCatalog {
+        /// A cards file instead of the bundled one.
+        cards: Option<PathBuf>,
+    },
+    /// The drives a card can be written to.
+    Drives {
+        watch: bool,
+        all: bool,
+        /// Refuse drives too small for this device's card, and find its
+        /// games drive.
+        device: Option<String>,
+        cards: Option<PathBuf>,
+    },
+    /// What a device's card holds and downloads.
+    CardPlan {
+        device: String,
+        packs: Vec<String>,
+        keep_in: Option<PathBuf>,
+        cards: Option<PathBuf>,
+    },
+    /// Write a Thimsy Linux card.
+    CardWrite {
+        device: String,
+        drive: String,
+        fingerprint: String,
+        keep_library: bool,
+        erase_library: bool,
+        packs: Vec<String>,
+        keep_in: Option<PathBuf>,
+        verify: bool,
+        dry_run: bool,
+        cards: Option<PathBuf>,
+    },
+    /// Assemble a device's card into a file (the release build).
+    CardAssemble {
+        device: String,
+        out: PathBuf,
+        pinned_guids: bool,
+        firmware: bool,
+        cards: Option<PathBuf>,
+    },
 }
 
 impl Command {
@@ -89,6 +133,8 @@ impl Command {
                 | Command::Unlock { .. }
                 | Command::Drivers { .. }
                 | Command::Clean { .. }
+                | Command::CardWrite { .. }
+                | Command::CardAssemble { .. }
         )
     }
 }
@@ -155,6 +201,11 @@ pub fn run(g: &Global, cmd: Command, rep: &Reporter, out: &mut dyn FnMut(Value))
             rep.error(&e);
             if g.json && streaming {
                 let mut result = json!({"type": "result", "ok": false});
+                // A card write that failed after wiping the card says how it
+                // left it, so the app can find the card again.
+                if let Some(after) = crate::error::drive_after_of(&e) {
+                    result["drive_after"] = after;
+                }
                 // A failed driver install still says where things stand.
                 if let Some(device) = drivers_for {
                     if let Ok((cat, host)) = setup(g) {
@@ -326,6 +377,122 @@ fn dispatch(
             let st = drivers::status(d, host);
             out(json!({"type": "result", "ok": true, "status": st.status, "detail": st.detail}));
         }
+        Command::LinuxCatalog { cards } => {
+            let loaded = linuxcat::load(&cat.files, cards.as_deref())?;
+            out(cardplan::catalog_line(loaded.as_ref()));
+        }
+        Command::Drives {
+            watch,
+            all,
+            device,
+            cards,
+        } => {
+            let needs = match &device {
+                Some(id) => {
+                    let l = linux_cards(&cat, cards.as_deref())?;
+                    let d = l.cards.device(id)?;
+                    let card = d.card.as_ref();
+                    let layout = l.cards.layout_of(d);
+                    match (card, layout) {
+                        (Some(c), Some(layout)) => Some(drives::Needs {
+                            min_bytes: c.min_bytes,
+                            games_start: layout.games_start,
+                        }),
+                        _ => None,
+                    }
+                }
+                None => None,
+            };
+            let mut last = None;
+            loop {
+                let seen = drives::list(&drives::System, all, needs)?;
+                if last.as_ref() != Some(&seen) {
+                    out(json!({"type": "drives", "drives": seen}));
+                    last = Some(seen);
+                }
+                if !watch {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1000));
+            }
+        }
+        Command::CardPlan {
+            device,
+            packs,
+            keep_in,
+            cards,
+        } => {
+            let l = linux_cards(&cat, cards.as_deref())?;
+            out(cardplan::plan_line(&l.cards, &device, &packs, keep_in.as_deref())?);
+        }
+        Command::CardWrite {
+            device,
+            drive,
+            fingerprint,
+            keep_library,
+            erase_library,
+            packs,
+            keep_in,
+            verify,
+            dry_run,
+            cards,
+        } => {
+            let l = linux_cards(&cat, cards.as_deref())?;
+            if l.source == "bundled" {
+                rep.info(linuxcat::NO_FETCH);
+            }
+            let library = match (keep_library, erase_library) {
+                (true, true) => {
+                    return Err(crate::EngineError::new(
+                        crate::Code::BadInput,
+                        "choose --keep-library or --erase-library, not both",
+                    )
+                    .into())
+                }
+                (true, false) => cardwrite::LibraryChoice::Keep,
+                (false, true) => cardwrite::LibraryChoice::Erase,
+                (false, false) => cardwrite::LibraryChoice::Unset,
+            };
+            let opts = cardwrite::WriteOptions {
+                device,
+                drive,
+                fingerprint,
+                library,
+                packs,
+                keep_in,
+                verify,
+                dry_run,
+            };
+            out(cardwrite::write(&l.cards, &opts, &drives::System, rep)?);
+        }
+        Command::CardAssemble {
+            device,
+            out: file,
+            pinned_guids,
+            firmware,
+            cards,
+        } => {
+            let l = linux_cards(&cat, cards.as_deref())?;
+            let opts = cardwrite::AssembleOptions {
+                device,
+                out: file,
+                pinned_guids,
+                firmware,
+            };
+            out(cardwrite::assemble(&l.cards, &opts, rep)?);
+        }
     }
     Ok(())
+}
+
+/// The Thimsy Linux cards file: `file`, or the bundled one.
+fn linux_cards(cat: &Catalog, file: Option<&std::path::Path>) -> Result<linuxcat::Loaded> {
+    linuxcat::load(&cat.files, file)?.ok_or_else(|| {
+        crate::EngineError::new(
+            crate::Code::BadPackage,
+            "this installer has no Thimsy Linux cards file",
+        )
+        .hint("This Thimsy Installer can't make Thimsy Linux cards. Download the latest installer, then try again.")
+        .into()
+    })
 }
