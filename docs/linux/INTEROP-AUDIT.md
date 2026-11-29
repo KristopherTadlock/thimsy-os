@@ -74,7 +74,7 @@ These are in [interop-2026-11-26/contract.md](interop-2026-11-26/contract.md), s
 - Q6: A play journal on the card.
 - Q7: Which card wins on a two-slot device.
 - Q8: Standalone settings: shared or per platform?
-- Q9: Systems with no Linux emulator. *(Answered by OA-55 Q15: disabled on a device with no emulator set for them.)*
+- Q9: Systems with no Linux emulator. *(Answered by OA-22; OA-55 Q15 refines it: a system is disabled on a device with no emulator set for it.)*
 - Q10: What "playlists" means.
 - Q11: Are videos and manuals required on Linux?
 - Q12: The Android compatibility floor.
