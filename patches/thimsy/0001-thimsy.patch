@@ -21418,10 +21418,10 @@ index 812afc70f7b..c31d15827c8 100644
  };
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp b/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp
 new file mode 100644
-index 00000000000..c5ff586d7f9
+index 00000000000..beb40745692
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp
-@@ -0,0 +1,1098 @@
+@@ -0,0 +1,1110 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -22302,9 +22302,17 @@ index 00000000000..c5ff586d7f9
 +    auto groupOut = [&](int g) {
 +        return copyFailed.count(g) > 0 || std::find(failedGroups.begin(), failedGroups.end(), g) != failedGroups.end();
 +    };
++    // Of those, the ones that failed only because the destination filled up (a file that hit ENOSPC,
++    // or one never started after the copy halted on it): kGroupCardFull, so the summary says the card is full.
++    std::set<int> otherFailure;
++    const bool filledUp = std::any_of(items.begin(), items.end(), [](const Item& it) { return it.result == 2 && it.err == ENOSPC; });
 +    if (h.groupsApart && !cancelled())
 +        for (const auto& it : items)
-+            if (it.result != 0 && it.result != 1 && it.result != 3 && it.result != 4) copyFailed.insert(pairs[it.pair].group);
++            if (it.result != 0 && it.result != 1 && it.result != 3 && it.result != 4) {
++                copyFailed.insert(pairs[it.pair].group);
++                const bool fullOnly = filledUp && (it.result == -1 || (it.result == 2 && it.err == ENOSPC));
++                if (!fullOnly) otherFailure.insert(pairs[it.pair].group);
++            }
 +    // Empty folders too: a program may count on one being there.
 +    for (const auto& ed : emptyDirs) {
 +        if (h.groupsApart ? cancelled() || groupOut(pairs[ed.first].group) : stopped || cancelled()) {
@@ -22317,14 +22325,18 @@ index 00000000000..c5ff586d7f9
 +        if (stat(dst.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) {
 +            c.fail++;
 +            if (c.error.empty()) c.error = trDyn("Some files could not be copied.");
-+            if (h.groupsApart) copyFailed.insert(pairs[ed.first].group);
++            if (h.groupsApart) {
++                copyFailed.insert(pairs[ed.first].group);
++                otherFailure.insert(pairs[ed.first].group);
++            }
 +            report();
 +        }
 +    }
 +    for (int g : copyFailed) {
-+        ALOGW("ps3menu: move: group %d did not copy; left as it is", g);
++        const bool full = !otherFailure.count(g);
++        ALOGW("ps3menu: move: group %d did not copy%s; left as it is", g, full ? " (the destination filled up)" : "");
 +        failedGroups.push_back(g);
-+        res.problems.push_back({g, kGroupCopyFailed});
++        res.problems.push_back({g, full ? kGroupCardFull : kGroupCopyFailed});
 +    }
 +    if (!copyFailed.empty()) c.error = errorBefore;
 +    // groupsApart: clean while any group copied (the others are left as they were below).
@@ -22522,10 +22534,10 @@ index 00000000000..c5ff586d7f9
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFileJob.h b/frameworks/base/cmds/gammaos-nano/NanoFileJob.h
 new file mode 100644
-index 00000000000..16895aaee3d
+index 00000000000..327891b58eb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFileJob.h
-@@ -0,0 +1,148 @@
+@@ -0,0 +1,150 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -22625,8 +22637,10 @@ index 00000000000..16895aaee3d
 +};
 +
 +// Why a group was left as it was. need and avail: the room it needed on its drive, and what was free.
-+// kGroupMissing: a required source (Pair::required) is not there.
-+enum GroupWhy { kGroupNoRoom = 1, kGroupUnreadable, kGroupCopyFailed, kGroupNotSet, kGroupMissing };
++// kGroupMissing: a required source (Pair::required) is not there. kGroupCardFull: the room check
++// passed, but the destination filled up during the copy before all of the group's files were copied
++// (a file that failed with ENOSPC, or one never started after that).
++enum GroupWhy { kGroupNoRoom = 1, kGroupUnreadable, kGroupCopyFailed, kGroupNotSet, kGroupMissing, kGroupCardFull };
 +struct GroupProblem { int group = -1; int why = 0; uint64_t need = 0, avail = 0; };
 +
 +struct Result {
@@ -68510,10 +68524,10 @@ index 00000000000..a57e0a10a3d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
 new file mode 100644
-index 00000000000..d9a117c0b35
+index 00000000000..7820a1b7d79
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
-@@ -0,0 +1,3127 @@
+@@ -0,0 +1,3134 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -71273,10 +71287,17 @@ index 00000000000..d9a117c0b35
 +        if (std::find(it->names.begin(), it->names.end(), name) == it->names.end())
 +            it->names.push_back(name);   // once: both DS emulators are DraStic
 +    };
-+    for (const auto& p : problems) add(p.why, groupName(p.group), p.need, p.avail);
++    // The card filled up during the copy (kGroupCardFull): said once, first, and those emulators are
++    // named with the ones whose files could not be copied.
++    bool cardFull = false;
++    for (const auto& p : problems) {
++        cardFull = cardFull || p.why == nanofilejob::kGroupCardFull;
++        add(p.why == nanofilejob::kGroupCardFull ? (int)nanofilejob::kGroupCopyFailed : p.why, groupName(p.group), p.need, p.avail);
++    }
 +    if (withLeft)
 +        for (int g : leftOnCard) add(kLeftOnCard, groupName(g), 0, 0);
 +    std::vector<std::string> lines;
++    if (cardFull) lines.push_back(trDyn("The destination is full. The copy stopped."));
 +    for (const auto& r : reasons) {
 +        const bool one = r.names.size() == 1;
 +        std::string names;
@@ -153376,10 +153397,10 @@ index 00000000000..bec7e9c56ba
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
 new file mode 100644
-index 00000000000..573f7a391db
+index 00000000000..d73472a602c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
-@@ -0,0 +1,1266 @@
+@@ -0,0 +1,1300 @@
 +// The copy engine end to end on a scratch tree: folder copies and microSD moves (nanofilejob::run)
 +// and the File Explorer's copy / move / delete. `m gammaos_nano_filejob_tests`.
 +
@@ -154599,13 +154620,47 @@ index 00000000000..573f7a391db
 +  EXPECT_FALSE(r.allGroupsOut);
 +  EXPECT_EQ(std::vector<int>{1}, relocated);
 +  EXPECT_EQ((std::vector<int>{2, 3}), r.failedGroups);
-+  for (const auto& p : r.problems) EXPECT_EQ(kGroupCopyFailed, p.why) << p.group;
++  // Both were left because the card filled up (one hit ENOSPC, one never started), not for a bad file.
++  ASSERT_EQ(2u, r.problems.size());
++  for (const auto& p : r.problems) EXPECT_EQ(kGroupCardFull, p.why) << p.group;
 +  EXPECT_EQ("AAAA", get(root + "/card/emulator_config/small/a.sav"));
 +  EXPECT_FALSE(exists(small));
 +  EXPECT_EQ(std::string(4 << 20, 's'), get(big + "/state.sav"));
 +  EXPECT_EQ("TTTT", get(root + "/internal/third/t.sav"));
 +  EXPECT_FALSE(exists(root + "/card/emulator_config/big/state.sav"));
 +  EXPECT_FALSE(exists(root + "/card/emulator_config/third"));
++}
++
++TEST_F(EmuMove, AFileThatFailsIsNotTakenForAFullCard) {
++  // One file at a time: the first emulator's file fails with an I/O error (the copy goes on), the
++  // second's finds the card full and the third never starts. Only the second and third were left
++  // because the card filled up.
++  put(root + "/internal/third/t.sav", "TTTT");
++  Hooks h = testHooks();
++  h.groupsApart = true;
++  h.copyThreads = 1;
++  h.io.write = [](int fd, const void* b, size_t n) -> ssize_t {
++    char link[64], path[PATH_MAX] = {};
++    snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
++    if (readlink(link, path, sizeof(path) - 1) > 0) {
++      if (strstr(path, "/emulator_config/small/")) { errno = EIO; return -1; }
++      if (strstr(path, "/emulator_config/big/")) { errno = ENOSPC; return -1; }
++    }
++    return ::write(fd, b, n);
++  };
++  const Result r = run({emuPair(small, "small", 1), emuPair(big, "big", 2), emuPair(root + "/internal/third", "third", 3)},
++                       h);
++  EXPECT_FALSE(r.committed);
++  EXPECT_TRUE(r.allGroupsOut);
++  ASSERT_EQ(3u, r.problems.size());
++  std::map<int, int> why;
++  for (const auto& p : r.problems) why[p.group] = p.why;
++  EXPECT_EQ(kGroupCopyFailed, why[1]);
++  EXPECT_EQ(kGroupCardFull, why[2]);
++  EXPECT_EQ(kGroupCardFull, why[3]);
++  EXPECT_EQ("AAAA", get(small + "/a.sav"));
++  EXPECT_EQ(std::string(4 << 20, 's'), get(big + "/state.sav"));
++  EXPECT_EQ("TTTT", get(root + "/internal/third/t.sav"));
 +}
 +
 +TEST_F(EmuMove, NoEmulatorThatCopiesLeavesEverythingAsItWas) {
@@ -174103,10 +174158,10 @@ index 00000000000..1b6c62ea458
 +    }
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java b/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java
-index d5eb63c8fb6..66411fa2b23 100644
+index d5eb63c8fb6..53a87a31610 100644
 --- a/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java
 +++ b/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java
-@@ -353,331 +353,672 @@ public final class DisplayManagerService extends SystemService {
+@@ -353,331 +353,677 @@ public final class DisplayManagerService extends SystemService {
      private final SparseArray<DisplayPowerControllerInterface> mDisplayPowerControllers =
              new SparseArray<>();
  
@@ -174469,6 +174524,11 @@ index d5eb63c8fb6..66411fa2b23 100644
 +            try {
 +                text = new String(java.nio.file.Files.readAllBytes(clean.toPath()),
 +                        java.nio.charset.StandardCharsets.UTF_8);
++            } catch (java.nio.file.AccessDeniedException e) {
++                // init.rc's shutdown trigger chowns it to system; a root-owned file means it didn't.
++                Slog.e(TAG, "GammaOS: can't read " + clean + ": access denied (not owned by"
++                        + " system?), so the last end counts as a crash: " + e);
++                text = "";
 +            } catch (java.io.IOException | RuntimeException e) {
 +                Slog.w(TAG, "GammaOS: can't read " + clean + ": " + e);
 +                text = "";
@@ -174686,7 +174746,13 @@ index d5eb63c8fb6..66411fa2b23 100644
 +            gammaosPublishMonitorModeLocked();
          }
 +    }
-+
+ 
+-        final LogicalDisplay ld = mLogicalDisplayMapper.getDisplayLocked(
+-                android.view.Display.DEFAULT_DISPLAY, /*includeDisabled*/ true);
+-        if (ld != null) {
+-            final android.view.DisplayInfo di = ld.getDisplayInfoLocked();
+-            if (di != null) {
+-                mGammaosSavedInternalBrightnessDefault = di.brightnessDefault;
 +    /** GammaOS: VERIFY_MS into a trial: ends it at once unless its mode is active. */
 +    private void gammaosVerifyTrial(int generation) {
 +        synchronized (mSyncRoot) {
@@ -174699,13 +174765,7 @@ index d5eb63c8fb6..66411fa2b23 100644
 +            gammaosEndTrialLocked(mGammaosTrialFailure);
 +        }
 +    }
- 
--        final LogicalDisplay ld = mLogicalDisplayMapper.getDisplayLocked(
--                android.view.Display.DEFAULT_DISPLAY, /*includeDisabled*/ true);
--        if (ld != null) {
--            final android.view.DisplayInfo di = ld.getDisplayInfoLocked();
--            if (di != null) {
--                mGammaosSavedInternalBrightnessDefault = di.brightnessDefault;
++
 +    /** GammaOS: TRIAL_MS into a trial: ends it, unless it was kept or ended before. */
 +    private void gammaosTrialTimedOut(int generation) {
 +        synchronized (mSyncRoot) {
@@ -175036,7 +175096,7 @@ index d5eb63c8fb6..66411fa2b23 100644
      }
  
      /**
-@@ -801,6 +1142,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -801,6 +1147,9 @@ public final class DisplayManagerService extends SystemService {
      // A map from LogicalDisplay ID to display power state.
      @GuardedBy("mSyncRoot")
      private final SparseIntArray mDisplayStates = new SparseIntArray();
@@ -175046,7 +175106,7 @@ index d5eb63c8fb6..66411fa2b23 100644
  
      // A map from LogicalDisplay ID to display brightness.
      @GuardedBy("mSyncRoot")
-@@ -964,6 +1308,8 @@ public final class DisplayManagerService extends SystemService {
+@@ -964,6 +1313,8 @@ public final class DisplayManagerService extends SystemService {
          mHandler = new DisplayManagerHandler(DisplayThread.get().getLooper());
          mUiHandler = UiThread.getHandler();
          mDisplayDeviceRepo = new DisplayDeviceRepository(mSyncRoot, mPersistentDataStore);
@@ -175055,7 +175115,7 @@ index d5eb63c8fb6..66411fa2b23 100644
          mLogicalDisplayMapper = new LogicalDisplayMapper(mContext,
                  foldSettingProvider,
                  mDisplayDeviceRepo, new LogicalDisplayListener(), mSyncRoot, mHandler, mFlags);
-@@ -1040,6 +1386,7 @@ public final class DisplayManagerService extends SystemService {
+@@ -1040,6 +1391,7 @@ public final class DisplayManagerService extends SystemService {
          synchronized (mSyncRoot) {
              mPersistentDataStore.loadIfNeeded();
              loadStableDisplayValuesLocked();
@@ -175063,7 +175123,7 @@ index d5eb63c8fb6..66411fa2b23 100644
          }
          mHandler.sendEmptyMessage(MSG_REGISTER_DEFAULT_DISPLAY_ADAPTERS);
  
-@@ -1087,6 +1434,7 @@ public final class DisplayManagerService extends SystemService {
+@@ -1087,6 +1439,7 @@ public final class DisplayManagerService extends SystemService {
              mLogicalDisplayMapper.onBootCompleted();
              mDisplayNotificationManager.onBootCompleted();
              mExternalDisplayPolicy.onBootCompleted();
@@ -175071,7 +175131,7 @@ index d5eb63c8fb6..66411fa2b23 100644
          }
      }
  
-@@ -1364,7 +1712,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -1364,7 +1717,9 @@ public final class DisplayManagerService extends SystemService {
                  // If the display is disabled, any request other than turning it off should fail.
                  return;
              }
@@ -175082,7 +175142,7 @@ index d5eb63c8fb6..66411fa2b23 100644
              if (Trace.isTagEnabled(Trace.TRACE_TAG_POWER)) {
                  Trace.asyncTraceForTrackEnd(Trace.TRACE_TAG_POWER,
                          "requestDisplayStateInternal:" + displayId, displayId);
-@@ -1493,7 +1843,7 @@ public final class DisplayManagerService extends SystemService {
+@@ -1493,7 +1848,7 @@ public final class DisplayManagerService extends SystemService {
          mUserPreferredMode = isResolutionAndRefreshRateValid(mode) ? mode : null;
          if (mUserPreferredMode != null) {
              mDisplayDeviceRepo.forEachLocked((DisplayDevice device) -> {
@@ -175091,7 +175151,7 @@ index d5eb63c8fb6..66411fa2b23 100644
              });
          } else {
              mLogicalDisplayMapper.forEachLocked((LogicalDisplay display) -> {
-@@ -2389,47 +2739,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -2389,47 +2744,9 @@ public final class DisplayManagerService extends SystemService {
  
      @GuardedBy("mSyncRoot")
      private void handleLogicalDisplayDisconnectedLocked(LogicalDisplay display) {
@@ -175141,7 +175201,7 @@ index d5eb63c8fb6..66411fa2b23 100644
          }
          releaseDisplayAndEmitEvent(display, DisplayManagerGlobal.EVENT_DISPLAY_DISCONNECTED);
          mExternalDisplayPolicy.handleLogicalDisplayDisconnectedLocked(display);
-@@ -2450,7 +2762,7 @@ public final class DisplayManagerService extends SystemService {
+@@ -2450,7 +2767,7 @@ public final class DisplayManagerService extends SystemService {
              recordTopInsetLocked(display);
          }
          if (mUserPreferredMode != null) {
@@ -175150,7 +175210,7 @@ index d5eb63c8fb6..66411fa2b23 100644
          } else {
              configurePreferredDisplayModeLocked(display);
          }
-@@ -2523,81 +2835,14 @@ public final class DisplayManagerService extends SystemService {
+@@ -2523,81 +2840,14 @@ public final class DisplayManagerService extends SystemService {
  
          sendDisplayEventIfEnabledLocked(display, DisplayManagerGlobal.EVENT_DISPLAY_ADDED);
  
@@ -175239,7 +175299,7 @@ index d5eb63c8fb6..66411fa2b23 100644
          updateLogicalDisplayState(display);
  
          mExternalDisplayPolicy.handleLogicalDisplayAddedLocked(display);
-@@ -2676,95 +2921,37 @@ public final class DisplayManagerService extends SystemService {
+@@ -2676,95 +2926,37 @@ public final class DisplayManagerService extends SystemService {
      private void handleLogicalDisplayRemovedLocked(@NonNull LogicalDisplay display) {
          // With display management, the display is removed when disabled, and it might still exist.
          // Resources must only be released when the disconnected signal is received.
@@ -175351,7 +175411,7 @@ index d5eb63c8fb6..66411fa2b23 100644
      }
  
      private void releaseDisplayAndEmitEvent(LogicalDisplay display, int event) {
-@@ -2803,6 +2990,12 @@ public final class DisplayManagerService extends SystemService {
+@@ -2803,6 +2995,12 @@ public final class DisplayManagerService extends SystemService {
          final int displayId = display.getDisplayIdLocked();
          if (displayId == Display.DEFAULT_DISPLAY) {
              notifyDefaultDisplayDeviceUpdated(display);
@@ -175364,7 +175424,7 @@ index d5eb63c8fb6..66411fa2b23 100644
          }
          mHandler.sendEmptyMessage(MSG_LOAD_BRIGHTNESS_CONFIGURATIONS);
      }
-@@ -2841,7 +3034,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -2841,7 +3039,9 @@ public final class DisplayManagerService extends SystemService {
              if (display == null) {
                  return null;
              }
@@ -175375,7 +175435,7 @@ index d5eb63c8fb6..66411fa2b23 100644
              final int state = mDisplayStates.get(displayId);
  
              // Only send a request for display state if display state has already been initialized.
-@@ -2857,6 +3052,22 @@ public final class DisplayManagerService extends SystemService {
+@@ -2857,6 +3057,22 @@ public final class DisplayManagerService extends SystemService {
          return null;
      }
  
@@ -175398,7 +175458,7 @@ index d5eb63c8fb6..66411fa2b23 100644
      private void configureColorModeLocked(LogicalDisplay display, DisplayDevice device) {
          if (display.getPrimaryDisplayDeviceLocked() == device) {
              int colorMode = mPersistentDataStore.getColorMode(device);
-@@ -2873,6 +3084,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -2873,6 +3089,9 @@ public final class DisplayManagerService extends SystemService {
  
      private void configurePreferredDisplayModeLocked(LogicalDisplay display) {
          final DisplayDevice device = display.getPrimaryDisplayDeviceLocked();
@@ -175408,7 +175468,7 @@ index d5eb63c8fb6..66411fa2b23 100644
          final Point userPreferredResolution =
                  mPersistentDataStore.getUserPreferredResolution(device);
          final float refreshRate = mPersistentDataStore.getUserPreferredRefreshRate(device);
-@@ -3610,6 +3824,10 @@ public final class DisplayManagerService extends SystemService {
+@@ -3610,6 +3829,10 @@ public final class DisplayManagerService extends SystemService {
                      + device.getDisplayDeviceInfoLocked());
              return;
          }
@@ -175419,7 +175479,7 @@ index d5eb63c8fb6..66411fa2b23 100644
          display.configureDisplayLocked(t, device, info.state == Display.STATE_OFF);
          final Optional<Integer> viewportType = getViewportType(info);
          if (viewportType.isPresent()) {
-@@ -3617,6 +3835,44 @@ public final class DisplayManagerService extends SystemService {
+@@ -3617,6 +3840,44 @@ public final class DisplayManagerService extends SystemService {
          }
      }
  
@@ -175464,7 +175524,7 @@ index d5eb63c8fb6..66411fa2b23 100644
      /**
       * Get internal or external viewport. Create it if does not currently exist.
       * @param viewportType - either INTERNAL or EXTERNAL
-@@ -5609,7 +5865,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -5609,7 +5870,9 @@ public final class DisplayManagerService extends SystemService {
                  // WindowManager, return an invalid display id. This is to ensure we don't
                  // accidentally select the display id to mirror based on DM logic and instead allow
                  // the caller to specify what area to mirror.
@@ -195578,7 +195638,7 @@ index 551a114f628..f5275c87442 100644
  }  // namespace android
  
 diff --git a/system/core/rootdir/init.rc b/system/core/rootdir/init.rc
-index 445a058d839..1920fdd6a41 100644
+index 445a058d839..e204103750e 100644
 --- a/system/core/rootdir/init.rc
 +++ b/system/core/rootdir/init.rc
 @@ -536,6 +536,59 @@ on early-fs
@@ -195641,7 +195701,7 @@ index 445a058d839..1920fdd6a41 100644
  on post-fs
      # vdc checkpoint bookkeeping should not block the rest of the boot sequence.
      exec_background - system system -- /system/bin/vdc checkpoint markBootAttempt
-@@ -1416,6 +1469,18 @@ on property:service.bootanim.nano_action=safemode
+@@ -1416,6 +1469,21 @@ on property:service.bootanim.nano_action=safemode
      write /data/misc/bootanim/nano_skip 1
      setprop sys.powerctl reboot
  
@@ -195653,9 +195713,12 @@ index 445a058d839..1920fdd6a41 100644
 +# (PhoneWindowManager's and Nano's 7 s holds, nano-powerwatch's 12 s one: what a user does when the
 +# console is stuck or shows no picture) sets sys.gammaos.power_hold=1 first, so it writes
 +# "power_hold=1" and counts as a crash. A panic, a watchdog reset or the power chip's own cut-off
-+# never writes the file.
++# never writes the file. init's write creates it as root:root 0600 (WriteFile's fixed mode), and
++# system_server (uid system, no DAC capabilities) could not read it, so it is handed to system.
 +on shutdown
 +    write /data/system/gammaos_clean_shutdown power_hold=${sys.gammaos.power_hold:-0}
++    chown system system /data/system/gammaos_clean_shutdown
++    chmod 0600 /data/system/gammaos_clean_shutdown
 +
  # Keep the DE-storage cache in sync if persist.bootanim.skip_nano is
  # changed through any other path (Android settings, OTA, factory reset

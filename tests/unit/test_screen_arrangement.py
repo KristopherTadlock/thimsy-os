@@ -200,6 +200,26 @@ class CrashGuardWiring(util.TestCase):
         self.assertIn("GammaosScreenArrangement.isCleanEnd(text)", settle)
         self.assertIn("store.settle(cleanEnd)", settle)
 
+    def test_the_display_service_can_read_what_init_writes(self):
+        # init's write builtin creates the file root:root 0600 (WriteFile's fixed mode), and
+        # system_server runs as uid system with no DAC capability: right after the write, the same
+        # trigger hands the file to system, or every clean end reads as a crash.
+        name = self.constant("CLEAN_END_FILE")
+        init = self.post("system/core/rootdir/init.rc")
+        path = f"/data/system/{name}"
+        trigger = block(init, "\non shutdown\n", "\n\n")
+        lines = [l.strip() for l in trigger.splitlines() if l.strip()]
+        write = next(i for i, l in enumerate(lines) if l.startswith(f"write {path} "))
+        self.assertEqual(lines[write + 1], f"chown system system {path}")
+        self.assertEqual(lines[write + 2], f"chmod 0600 {path}")
+        # Nothing else in the patch's init.rc touches it (a later chown or chmod to root would undo it).
+        self.assertEqual(init.count(path), 3)
+        # A file it cannot read is named as such (an AccessDeniedException), and still counts as a crash.
+        dms = self.post(REL_DISPLAY + "/DisplayManagerService.java")
+        settle = block(dms, "    private void gammaosSettleApplyingLocked() {", "\n    }\n")
+        self.assertLess(settle.index("catch (java.nio.file.AccessDeniedException e)"),
+                        settle.index("catch (java.io.IOException | RuntimeException e)"))
+
     def test_every_power_hold_marks_its_shutdown(self):
         pwm = block(self.post("frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java"),
                     "private final Runnable mNanoPowerOff = () -> {", "\n    };\n")

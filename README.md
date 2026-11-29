@@ -1774,6 +1774,8 @@ another one.
   Auto and forgets that mode, so a mode that crashes the Cube doesn't come
   back at every docked boot. Unplugging the monitor in that time keeps the
   mode, and so does a normal restart or power off (from Android, Nano or adb).
+  Holding the power button to switch it off in that time counts as a crash
+  too.
   The same holds for Auto at a monitor's own resolution: if the system
   crashes before that mode has been on for 20 s, that monitor's Auto uses
   the mode nearest 1080p at 60 Hz from then on (Forget Monitor Resolutions

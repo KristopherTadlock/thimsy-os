@@ -105,7 +105,9 @@ the Cube yet (see "Build 43" at the end). It changes the test 42 rule "Auto is 1
      in within 20 s: nothing changes, `nativeauto on`.
   10. Boot docked with the H27S17 (only after the boot-with-monitor crash loop is known fixed): it comes up at 2560 x 1440
      and the marker clears. A normal restart (Nano's Restart, `adb reboot`) within 20 s keeps `nativeauto on`; logcat at
-     the next start says "the last boot ended cleanly". If the Cube crashes within 20 s, the next start shows
+     the next start says "the last boot ended cleanly", and has no "can't read /data/system/gammaos_clean_shutdown" line
+     (review round 3: init now chowns the file to system so system_server can read it; before that, every end read as a
+     crash). If the Cube crashes within 20 s, the next start shows
      `nativeauto off` and `held 1920x1080@60 auto`; choosing "2560 x 1440 (native)" by hand and Keep still works. Holding
      the power button to shut down within 20 s counts as a crash too (review round 2: init writes `power_hold=1`, logcat at
      the next start says "the last boot ended with power_hold=1: not a clean end"). Never test this with
