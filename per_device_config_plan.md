@@ -677,3 +677,15 @@ The sixth review round's findings, as OA-55 settles them. Nothing here is implem
 6. **Case-insensitive cards.** Moot: there are no per-core save folders and no scan for older saves (§2.7).
 7. **Wording to align.** Fixed in this pass for this plan and `user_emulators_plan.md` §1a: `files.launch_copy`, the save placeholders and the per-launch rule for `config_key` are gone, and every `config_key` keeps its shared-root path. `linux_handheld_plan.md` (786 to 797, 891) and `LIBRARY-FORMAT.md` 4.17 were rewritten on step/w10-oa55; the few `linux_handheld_plan.md` lines that still gave OA-53's save-family and per-core rule (principle 3, the sharing table, questions 10 and 11, the review notes) now carry an OA-55 note.
 8. **Coordinator choices added in the OA-55 repair round, for owner audit:** a shared-storage clash is kept under its own name and never overwritten, and a fallback is named by its card id and merged only into that card (both moot under OA-56, §2.7); migration copies RetroArch's `autoconfig/` to the internal root (under OA-56 it goes into this device's card set on that card instead, and nothing from a card is written into the internal root; its left-out folders stay where they are, §6.1 step 4); a trailing `.` in a serial is written as `_` (§1); `LIBRARY-FORMAT.md` 1.4 keeps interop Q12's compatibility floor for `names.json`, `index.json` and the labels, since OA-55 Q12 covered the per-device files (plan §9's subject), not those.
+
+### Open review findings under OA-56 (2026-11-29)
+
+Three review rounds applied OA-56's rule (a card never changes the device's own data; a change that cannot reach a card waits). The last round's majors are fixed (the theme mirror, above). These minors are open and wait for the owner's answers in section 9 and the next design pass:
+
+1. A waiting file that lost to a PC edit: section 5.1 says a waiting file is read in place of the card's copy while that card is in use, and also that a card copy changed since wins. One rule has to give way (proposed: the card's changed copy wins, the waiting file stays listed).
+2. What a launch inside the reconnect grace, or in "In use, changes waiting", puts into the live files (sections 5.5 and 5.6 steps 1 and 2) is not stated exactly.
+3. The Linux move back from slot 2 (section 4.8) has no stated order of steps.
+4. Section 5.1's "a live file holding an unsaved change is never written over" conflicts with section 5.6 step 2 and 5.3, where a folder emulator's change made outside a Nano launch is replaced at the next Nano launch.
+5. Picks from a store on a card other than the one a shipped build adopted (section 6.1 step 3) are not covered by step 4's card-to-card copy.
+6. The first "Yes" after migration, while folder emulators are still pointed at the card by the shipped Move Emulator Files: section 5.1's save of the live files into the local set would read the card.
+7. `usb_storage_plan.md` line 67 names sections of this plan without saying so.
