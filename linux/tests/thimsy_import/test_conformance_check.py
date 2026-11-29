@@ -13,6 +13,9 @@ import _common as c  # noqa: E402
 
 # The idmapped-mount options (decision OA-29), which the fixture's ROCKNIX configs leave unset.
 USER_NS = "CONFIG_NAMESPACES=y\nCONFIG_USER_NS=y\n"
+# The info FAT and the firmware loader (DEVICE-CATALOG.md 6.2).
+VFAT = ("CONFIG_FAT_FS=y\nCONFIG_VFAT_FS=y\nCONFIG_NLS=y\nCONFIG_NLS_CODEPAGE_437=y\n"
+        "CONFIG_NLS_ISO8859_1=y\nCONFIG_NLS_UTF8=y\nCONFIG_FW_LOADER=y\n")
 
 
 class ConformanceTest(unittest.TestCase):
@@ -64,12 +67,46 @@ class ConformanceTest(unittest.TestCase):
         """RK3566 needs Panfrost built in; ROCKNIX has it as a module."""
         with c.TempDir() as tmp:
             frag = tmp / "f.fragment"
-            frag.write_text('CONFIG_INITRAMFS_SOURCE=""\nCONFIG_EROFS_FS=y\n' + USER_NS, encoding="utf-8")
+            frag.write_text('CONFIG_INITRAMFS_SOURCE=""\nCONFIG_EROFS_FS=y\n' + USER_NS + VFAT,
+                            encoding="utf-8")
             code, out, _e = c.run(tmp / "o", "RK3566", None, "--fragment", str(frag))
             self.assertEqual(code, 4)
             self.assertIn("CONFIG_DRM_PANFROST want y, base m (not-covered)", out)
             code, _o, err = c.run(tmp / "o", "H700", None, "--fragment", str(frag))
             self.assertEqual(code, 0, err)
+
+
+    def test_vfat_and_firmware_loader_are_critical(self):
+        crit = c.cli.kconfig.read_critical(c.cli.CRITICAL, "H700")
+        for opt in ("CONFIG_FAT_FS", "CONFIG_VFAT_FS", "CONFIG_NLS", "CONFIG_NLS_CODEPAGE_437",
+                    "CONFIG_NLS_ISO8859_1", "CONFIG_NLS_UTF8", "CONFIG_FW_LOADER"):
+            self.assertEqual(crit[opt][0], "y", opt)
+
+    def test_fat_default_iocharset_needs_its_nls(self):
+        """vfat loads CONFIG_FAT_DEFAULT_IOCHARSET's NLS even with utf8: a family config that
+        sets another charset needs that charset's NLS built in."""
+        kc = c.cli.kconfig
+        crit = kc.read_critical(c.cli.CRITICAL, "H700")
+        good = kc.parse((c.DATA / "good.fragment").read_text(encoding="utf-8"))
+        h700 = kc.parse((c.FIXTURE / "projects/ROCKNIX/devices/H700/linux/linux.aarch64.conf")
+                        .read_text(encoding="utf-8"))
+        self.assertEqual(kc.conformance(h700, good, crit)["violations"], [])
+        base = dict(h700)
+        base["CONFIG_FAT_DEFAULT_IOCHARSET"] = '"iso8859-15"'
+        v = kc.conformance(base, good, crit)["violations"]
+        self.assertEqual([r["option"] for r in v], ["CONFIG_NLS_ISO8859_15"])
+        self.assertIn("iso8859-15", v[0]["problem"])
+        frag = dict(good)
+        frag["CONFIG_NLS_ISO8859_15"] = "y"
+        self.assertEqual(kc.conformance(base, frag, crit)["violations"], [])
+        self.assertEqual(kc.nls_option('"cp437"'), "CONFIG_NLS_CODEPAGE_437")
+        self.assertEqual(kc.nls_option("utf8"), "CONFIG_NLS_UTF8")
+        self.assertEqual(kc.nls_option("koi8-r"), "CONFIG_NLS_KOI8_R")
+        # the default charset is iso8859-1, a critical option itself: reported once
+        frag = dict(good)
+        del frag["CONFIG_NLS_ISO8859_1"]
+        v = kc.conformance(h700, frag, crit)["violations"]
+        self.assertEqual([r["option"] for r in v], ["CONFIG_NLS_ISO8859_1"])
 
 
 class CheckModeTest(unittest.TestCase):

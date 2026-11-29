@@ -162,6 +162,23 @@ class CommittedTree(unittest.TestCase):
             with self.subTest(option=k):
                 self.assertEqual(have.get(k), v)
 
+    def test_kernel_critical_has_vfat_nls_options(self):
+        # DEVICE-CATALOG.md 6.2: the info FAT's firmware pack is mounted (vfat, utf8) before
+        # any module loads; vfat also loads its default I/O charset's NLS (iso8859-1).
+        crit = LINUX / "tools" / "thimsy-import" / "kernel-critical.conf"
+        section, want = None, {}
+        for line in crit.read_text(encoding="utf-8").splitlines():
+            s = line.strip()
+            if s.startswith("["):
+                section = s
+            elif s and not s.startswith("#") and section == "[all]":
+                k, v = s.split("=", 1)
+                want[k] = v
+        for opt in ("CONFIG_FAT_FS", "CONFIG_VFAT_FS", "CONFIG_NLS", "CONFIG_NLS_CODEPAGE_437",
+                    "CONFIG_NLS_ISO8859_1", "CONFIG_NLS_UTF8", "CONFIG_FW_LOADER"):
+            with self.subTest(option=opt):
+                self.assertEqual(want.get(opt), "y")
+
     def test_release_targets_are_their_dev_twins_with_release(self):
         for tier in ("v8_0", "v8_2"):
             dev, rel = self.tree.targets["thimsy_" + tier], self.tree.targets["thimsy_%s_release" % tier]

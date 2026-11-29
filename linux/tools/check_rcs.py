@@ -46,10 +46,11 @@ INITTAB = OVERLAY + "/etc/inittab"
 # Programs the scripts run, in the overlay (D50ssh's).
 HELPERS = [OVERLAY + "/usr/libexec/thimsy/ssh-gate", OVERLAY + "/usr/sbin/thimsy-ssh-passwd"]
 
-# E.5's order, refined in docs/init.md (D05family added).
-S_ORDER = ["S00base", "S01props", "S02padd", "S03modules"]
+# E.5's order, refined in docs/init.md (D05family added; S04board and D62fwcheck,
+# docs/linux/DEVICE-CATALOG.md 6.2 and 7).
+S_ORDER = ["S00base", "S01props", "S02padd", "S03modules", "S04board"]
 D_ORDER = ["D05family", "D10cards", "D20sound", "D30net", "D35bluetooth",
-           "D40time", "D50ssh", "D60firstboot"]
+           "D40time", "D50ssh", "D60firstboot", "D62fwcheck"]
 RC_SCRIPTS = ["rcS", "rcD", "rcK"]
 
 # Programs the synchronous rcS path must not run (plan 9.3: nothing between
@@ -60,13 +61,13 @@ FORBIDDEN_SYNC = [
     "bluetoothd", "bluetoothctl",
     "alsactl", "sleep", "usleep", "mdev", "udevadm", "udevd", "fsck",
     "e2fsck", "mkfs", "sfdisk", "sgdisk", "gdisk", "parted", "partx",
-    "resize2fs", "find", "ldconfig", "depmod", "sync", "wait",
+    "resize2fs", "find", "ldconfig", "depmod", "sync", "wait", "sha256sum",
 ]
 # The init library's tool variables for those programs.
 FORBIDDEN_SYNC_VARS = [
     "WPA", "UDHCPC", "NTPD", "DROPBEAR", "DROPBEARKEY", "TCPSVD", "ALSACTL",
     "FSCK_EXT4", "SFDISK", "MKFS_EXFAT", "SYNC", "DBUS_DAEMON", "DBUS_UUIDGEN",
-    "BLUETOOTHD",
+    "BLUETOOTHD", "SHA256SUM",
 ]
 
 BASHISMS: List[Tuple[str, str]] = [

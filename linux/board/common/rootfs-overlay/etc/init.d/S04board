@@ -1,0 +1,147 @@
+#!/bin/sh
+# S04board: the board check. A Linux card starts only on the device it was
+# made for (owner, 2026-11-29; docs/linux/DEVICE-CATALOG.md 7).
+# SPDX-License-Identifier: MIT
+#
+# /usr/share/thimsy/board-id (written by tools/catalog.py build from the
+# catalog's boot.board_id) names what identifies the device: the raw value of
+# one SARADC channel, within a tolerance, read from the IIO device found by
+# its name (never by its number), and whether the device has an eMMC. The
+# card's own device tree is never used: the kernel always has the card's DTB,
+# so its model always matches. After S03modules, because the SARADC driver can
+# be a module. Synchronous and cheap: a few sysfs reads with shell builtins.
+#
+# /run/thimsy/board-check is "ok", "wrong: <reason>" or "unchecked: <reason>".
+# On a mismatch /run/thimsy/wrong-board holds the reason; Nano shows "This
+# card is for <model>" and powers off (C++, later). The ADC scale is assumed
+# to be U-Boot's, a raw 10-bit reading (guess, checked in Phase 0).
+. "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
+
+TAG=S04board
+
+load_board_id() {
+	BOARD_ID_DEVICE= BOARD_ID_MODEL= BOARD_ID_KNOWN=0 BOARD_ID_ADC_IIO=
+	BOARD_ID_ADC_CHANNEL= BOARD_ID_ADC_VALUE= BOARD_ID_ADC_TOLERANCE= BOARD_ID_EMMC=
+	[ -r "$R/usr/share/thimsy/board-id" ] || return 1
+	while IFS='=' read -r _k _v; do
+		case $_k in
+		BOARD_ID_DEVICE) BOARD_ID_DEVICE=$_v ;;
+		BOARD_ID_MODEL) BOARD_ID_MODEL=$_v ;;
+		BOARD_ID_KNOWN) BOARD_ID_KNOWN=$_v ;;
+		BOARD_ID_ADC_IIO) BOARD_ID_ADC_IIO=$_v ;;
+		BOARD_ID_ADC_CHANNEL) BOARD_ID_ADC_CHANNEL=$_v ;;
+		BOARD_ID_ADC_VALUE) BOARD_ID_ADC_VALUE=$_v ;;
+		BOARD_ID_ADC_TOLERANCE) BOARD_ID_ADC_TOLERANCE=$_v ;;
+		BOARD_ID_EMMC) BOARD_ID_EMMC=$_v ;;
+		esac
+	done < "$R/usr/share/thimsy/board-id"
+	return 0
+}
+
+is_uint() {
+	case $1 in
+	'' | *[!0-9]*) return 1 ;;
+	esac
+	return 0
+}
+
+# find_iio NAME: IIO_DIR is the IIO device whose name is NAME (sysfs calls
+# them iio:deviceN and triggerN; only the name file counts).
+find_iio() {
+	IIO_DIR=
+	for _d in "$R"/sys/bus/iio/devices/*; do
+		[ -r "$_d/name" ] || continue
+		_n=
+		read -r _n < "$_d/name" || :
+		if [ "$_n" = "$1" ]; then
+			IIO_DIR=$_d
+			return 0
+		fi
+	done
+	return 1
+}
+
+# has_emmc: true when a block device's card says it is an eMMC.
+has_emmc() {
+	for _t in "$R"/sys/class/block/mmcblk*/device/type; do
+		[ -r "$_t" ] || continue
+		_x=
+		read -r _x < "$_t" || :
+		[ "$_x" = MMC ] && return 0
+	done
+	return 1
+}
+
+result() {
+	printf '%s\n' "$1" > "$R/run/thimsy/board-check"
+}
+
+check_board() {
+	# /run is a fresh tmpfs at boot: rm runs only on a second start
+	if [ -e "$R/run/thimsy/wrong-board" ]; then
+		rm -f "$R/run/thimsy/wrong-board"
+	fi
+	if ! load_board_id; then
+		result "unchecked: no board identity on this card"
+		thimsy_warn $TAG "no /usr/share/thimsy/board-id: the board is not checked"
+		return 0
+	fi
+	if [ "$BOARD_ID_KNOWN" != 1 ]; then
+		result "unchecked: the identity of ${BOARD_ID_DEVICE:-this device} is not known yet"
+		thimsy_log $TAG "the board identity of ${BOARD_ID_DEVICE:-this device} is not known yet: not checked"
+		return 0
+	fi
+	wrong=
+	unchecked=
+	if ! is_uint "$BOARD_ID_ADC_CHANNEL" || ! is_uint "$BOARD_ID_ADC_VALUE" ||
+		! is_uint "$BOARD_ID_ADC_TOLERANCE"; then
+		unchecked="the board-id file's ADC values are not numbers"
+	elif ! find_iio "$BOARD_ID_ADC_IIO"; then
+		unchecked="no IIO device named $BOARD_ID_ADC_IIO"
+	else
+		raw=
+		if [ -r "$IIO_DIR/in_voltage${BOARD_ID_ADC_CHANNEL}_raw" ]; then
+			read -r raw < "$IIO_DIR/in_voltage${BOARD_ID_ADC_CHANNEL}_raw" || :
+		fi
+		if ! is_uint "$raw"; then
+			unchecked="ADC channel $BOARD_ID_ADC_CHANNEL gave no reading"
+		else
+			diff=$((raw - BOARD_ID_ADC_VALUE))
+			[ "$diff" -lt 0 ] && diff=$((0 - diff))
+			if [ "$diff" -gt "$BOARD_ID_ADC_TOLERANCE" ]; then
+				wrong="the board reads $raw on ADC channel $BOARD_ID_ADC_CHANNEL, not $BOARD_ID_ADC_VALUE"
+			fi
+		fi
+	fi
+	if [ -z "$wrong" ]; then
+		if [ "$BOARD_ID_EMMC" = 0 ] && has_emmc; then
+			wrong="this device has an eMMC, the card's device has none"
+		elif [ "$BOARD_ID_EMMC" = 1 ] && ! has_emmc; then
+			wrong="no eMMC found, the card's device has one"
+		fi
+	fi
+	if [ -n "$wrong" ]; then
+		printf 'This card is for %s: %s\n' "${BOARD_ID_MODEL:-$BOARD_ID_DEVICE}" "$wrong" \
+			> "$R/run/thimsy/wrong-board"
+		result "wrong: $wrong"
+		thimsy_warn $TAG "wrong board: this card is for ${BOARD_ID_MODEL:-$BOARD_ID_DEVICE}: $wrong"
+	elif [ -n "$unchecked" ]; then
+		result "unchecked: $unchecked"
+		thimsy_warn $TAG "board not checked: $unchecked"
+	else
+		result ok
+		thimsy_log $TAG "board ok: ${BOARD_ID_MODEL:-$BOARD_ID_DEVICE}"
+	fi
+}
+
+case ${1:-start} in
+start)
+	check_board
+	thimsy_mark s04-done
+	;;
+stop) ;;
+*)
+	echo "usage: $0 start" >&2
+	exit 2
+	;;
+esac

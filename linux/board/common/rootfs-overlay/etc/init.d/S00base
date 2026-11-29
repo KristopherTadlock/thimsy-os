@@ -1,11 +1,15 @@
 #!/bin/sh
-# S00base: the base mounts, the boot disk, /storage and the first-boot tree.
+# S00base: the base mounts, the boot disk, /storage, the firmware pack and the
+# first-boot tree.
 # SPDX-License-Identifier: MIT
 #
 # Synchronous (rcS). The boot disk is the disk the root came from; the data
 # partition is the partition named "data" on that disk only, and never on an
 # eMMC (device/type MMC): a second card or the internal storage may carry a
-# partition of the same name (decision I40). docs/init.md has the details.
+# partition of the same name (decision I40). The firmware pack is the info
+# partition of the same disk, mounted read-only, and the kernel's firmware
+# loader looks there first, before S03modules loads any module
+# (docs/linux/DEVICE-CATALOG.md 6.2). docs/init.md has the details.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 TAG=S00base
@@ -85,6 +89,58 @@ mount_storage() {
 	"$MOUNT" -t tmpfs -o nosuid,nodev,mode=0755 tmpfs "$R/storage"
 }
 
+# The firmware pack: the info FAT's firmware/ folder (DEVICE-CATALOG.md 6.1,
+# 6.2). Only the boot disk's info, never an eMMC's or another card's; mounted
+# read-only with no check, so a failure is a warning and the device boots
+# without the pack. A pack whose firmware.json names another device is not
+# used. Shell builtins only: the files' hashes are D62fwcheck's, later.
+mount_info() {
+	INFO_PART=
+	[ -n "$BOOT_DISK" ] && [ "$BOOT_EMMC" = 0 ] || return 0
+	if ! thimsy_find_part "$BOOT_DISK" "$THIMSY_INFO_NAME"; then
+		thimsy_warn $TAG "no partition named $THIMSY_INFO_NAME on $BOOT_DISK: no firmware pack"
+		return 0
+	fi
+	INFO_PART=$FOUND_PART
+	if ! is_mounted "$THIMSY_INFO_MOUNT"; then
+		mkdir -p "$R$THIMSY_INFO_MOUNT"
+		if ! "$MOUNT" -t vfat -o ro,nosuid,nodev,noexec,utf8,shortname=mixed \
+			"$R/dev/$INFO_PART" "$R$THIMSY_INFO_MOUNT"; then
+			thimsy_warn $TAG "mounting $INFO_PART failed: no firmware pack"
+			return 0
+		fi
+	fi
+	if [ ! -d "$R$THIMSY_INFO_MOUNT/firmware" ]; then
+		thimsy_log $TAG "$INFO_PART has no firmware folder: no firmware pack"
+		return 0
+	fi
+	pack_dev= pack_rel= pack_mv=
+	if [ -r "$R$THIMSY_INFO_MOUNT/firmware.json" ]; then
+		_j=
+		IFS= read -r _j < "$R$THIMSY_INFO_MOUNT/firmware.json" || :
+		thimsy_json_str "$_j" device && pack_dev=$JSON_OUT
+		thimsy_json_str "$_j" release && pack_rel=$JSON_OUT
+		thimsy_json_num "$_j" manifest_version && pack_mv=$JSON_OUT
+	else
+		thimsy_warn $TAG "$INFO_PART has a firmware folder but no firmware.json"
+	fi
+	thimsy_device_id || :
+	if [ -n "$pack_dev" ] && [ "$pack_dev" != "$DEVICE_ID" ]; then
+		thimsy_warn $TAG "the firmware pack is for $pack_dev, not ${DEVICE_ID:-this device}: not used"
+		return 0
+	fi
+	if [ ! -w "$R$THIMSY_FW_PATH_PARAM" ]; then
+		thimsy_warn $TAG "the kernel has no firmware_class.path: the firmware pack is not used"
+		return 0
+	fi
+	# No newline: older kernels keep it as part of the path.
+	if ! printf '%s' "$THIMSY_INFO_MOUNT/firmware" > "$R$THIMSY_FW_PATH_PARAM"; then
+		thimsy_warn $TAG "setting firmware_class.path failed: the firmware pack is not used"
+		return 0
+	fi
+	thimsy_log $TAG "firmware pack: ${pack_dev:-unknown} ${pack_rel:-unknown} (manifest ${pack_mv:-unknown}) on $INFO_PART"
+}
+
 # The tree /data and the Android paths point into (IMPLEMENTATION B.5).
 # Made once; the stamp is written last, so a power cut repeats it all, and
 # every step may be repeated.
@@ -153,6 +209,7 @@ start)
 	mount_base
 	thimsy_mark s00-mounts
 	mount_storage
+	mount_info
 	first_boot_tree || thimsy_warn $TAG "the /storage tree is incomplete"
 	bind_home || thimsy_warn $TAG "/root is not bound to /storage: root's home is read-only"
 	thimsy_mark s00-done

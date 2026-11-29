@@ -255,6 +255,8 @@ class Rk3566CardTest(unittest.TestCase):
             self.assertIn("usr/lib/firmware/rtw88/fw.bin", files)
             self.assertNotIn("usr/bin/busybox", files)               # only modules and firmware
             self.assertIn("usr/share/thimsy/family/rk3566/hook", files)
+            # S04board's identity, from tools/catalog.py build (DEVICE-CATALOG.md 7)
+            self.assertIn("BOARD_ID_DEVICE=%s\n" % dev, files["usr/share/thimsy/board-id"])
 
     def test_bluetooth_only_where_the_device_has_it(self) -> None:
         """OA-15: the ARC-D (bluetooth: true) gets the tier's Bluetooth pack, the ARC-S none."""
