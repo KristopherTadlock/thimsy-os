@@ -598,10 +598,13 @@ card", `firmware` "Adding the firmware", `finish` "Finishing the card",
    usable sector, so zeroing it touches no partition, and the engine checks
    that against the old table first. Flush. From here until the last write
    of step 9, the card has no partition table. The engine computes
-   `drive_after` from its handle now.
+   `drive_after` from its handle before the first zero is written (the
+   handle's size and no table), so errors of the wipe itself carry it too,
+   and checks after the flush that the card reads back with no table.
 5. **probe.** The capacity probe (plan 8.5 step 2): random blocks at the
    last MiB and spread over the reported size, read back uncached, then
-   zeroed. A mismatch, wrap-around or timeout: `drive_fake_capacity`. In keep
+   zeroed. A mismatch, wrap-around or timeout: `drive_fake_capacity`; a read
+   that fails (the card pulled out, a failing card): `verify_failed`. In keep
    mode the probe stays inside the image region (from 1 MiB to the image's
    end): a card that already held a working library at its full size is less
    likely to be counterfeit, but this is a weaker check, and question 1 of
@@ -615,7 +618,9 @@ card", `firmware` "Adding the firmware", `finish` "Finishing the card",
    **held back** in memory (the protective MBR and primary GPT the engine
    builds in step 9, and the first part of the `idbloader`, which starts at
    32 KiB). At each part's end: its compressed sha256 and its decompressed
-   length and sha256 must match the cards file (`hash_mismatch`). Progress:
+   length and sha256 must match the cards file (`hash_mismatch`; so is a
+   stream the decoder refuses once all of it has arrived, while a download
+   that breaks off is tried again). Progress:
    "Downloading and writing: {part}", bytes of the compressed file. A part
    whose hash is already in the cache (`--keep-in`) is written from there.
    With `--keep-in`, every part and every bmap is downloaded into the cache

@@ -259,7 +259,16 @@ pub struct Faults {
     pub wraps_at: Option<u64>,
     /// Reads covering this offset come back with that byte flipped.
     pub flip_at: Option<u64>,
+    /// Writes covering this offset fail (the card stops answering).
+    pub fail_write_at: Option<u64>,
+    /// Reads covering this offset fail.
+    pub fail_read_at: Option<u64>,
     pub eject_fails: bool,
+}
+
+/// Whether `[offset, offset + len)` covers `at`.
+fn covers(at: Option<u64>, offset: u64, len: usize) -> bool {
+    at.is_some_and(|f| (offset..offset + len as u64).contains(&f))
 }
 
 pub struct Faulty {
@@ -287,6 +296,9 @@ impl Target for Faulty {
     }
     fn write_at(&mut self, offset: u64, data: &[u8]) -> Result<()> {
         self.log.0.borrow_mut().push(Op::Write(offset, data.len() as u64));
+        if covers(self.faults.fail_write_at, offset, data.len()) {
+            anyhow::bail!("the card stopped answering a write (test)");
+        }
         let mut done = 0usize;
         while done < data.len() {
             let at = self.map(offset + done as u64);
@@ -302,6 +314,9 @@ impl Target for Faulty {
     }
     fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<()> {
         self.log.0.borrow_mut().push(Op::Read(offset, buf.len() as u64));
+        if covers(self.faults.fail_read_at, offset, buf.len()) {
+            anyhow::bail!("the card stopped answering a read (test)");
+        }
         let mut done = 0usize;
         let len = buf.len();
         while done < len {

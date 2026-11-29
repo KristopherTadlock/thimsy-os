@@ -399,11 +399,21 @@ struct Counting<'a> {
     total: u64,
     rep: Reporter,
     title: String,
+    /// A read of the download itself failed (not the decoder).
+    failed: bool,
 }
 
 impl Read for Counting<'_> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let n = self.inner.read(buf)?;
+        let n = match self.inner.read(buf) {
+            Ok(n) => n,
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::Interrupted {
+                    self.failed = true;
+                }
+                return Err(e);
+            }
+        };
         self.hasher.update(&buf[..n]);
         self.done += n as u64;
         self.rep.progress_for(
@@ -440,21 +450,22 @@ fn write_part(
         total: part.bytes,
         rep: rep.clone(),
         title: crate::cardplan::part_title(&part.name),
+        failed: false,
     };
     let mut whole = Sha256::new();
     let mut ranges: Vec<Sha256> = map.ranges.iter().map(|_| Sha256::new()).collect();
     let mut pos = 0u64;
-    {
+    let stopped: Option<std::io::Error> = {
         let mut dec = zstd::stream::read::Decoder::new(&mut counted)
             .context("starting to decompress a part")?;
         let mut buf = vec![0u8; BLOCK];
         let mut first = 0usize;
         loop {
-            let n = read_full(&mut dec, &mut buf)
-                .with_context(|| format!("downloading {}", part.file))?;
-            if n == 0 {
-                break;
-            }
+            let n = match read_full(&mut dec, &mut buf) {
+                Ok(0) => break None,
+                Ok(n) => n,
+                Err(e) => break Some(e),
+            };
             let end = pos + n as u64;
             if end > part.image_bytes {
                 return Err(mismatch(format!("{} is larger than the release lists", part.file)));
@@ -484,6 +495,20 @@ fn write_part(
             }
             pos = end;
         }
+    };
+    if let Some(e) = stopped {
+        // The download broke off: another attempt may get it whole.
+        if counted.failed {
+            return Err(e).with_context(|| format!("downloading {}", part.file));
+        }
+        // The decoder refused the data. When the whole file came, it is
+        // damaged (a retry from the same address won't help); when less
+        // came, the download ended early.
+        let rest = std::io::copy(&mut counted, &mut std::io::sink());
+        if rest.is_ok() && counted.done >= part.bytes {
+            return Err(mismatch(format!("{} isn't a valid zstd file: {e}", part.file)));
+        }
+        return Err(e).with_context(|| format!("downloading {}", part.file));
     }
     // The rest of the compressed file, so its hash covers all of it.
     std::io::copy(&mut counted, &mut std::io::sink())
@@ -882,19 +907,18 @@ pub fn probe(t: &mut dyn Target, lo: u64, hi: u64) -> Result<()> {
         blocks.push(b);
     }
     t.flush().map_err(write_failed)?;
-    let fake = || {
-        EngineError::new(
-            Code::DriveFakeCapacity,
-            "the card doesn't keep what is written near its end: it holds less than it reports",
-        )
-        .hint("This card is smaller than it says, so it is likely counterfeit. Choose another card.")
-        .into()
-    };
     for (&o, b) in at.iter().zip(&blocks) {
         let mut back = vec![0u8; PROBE_BLOCK];
-        t.read_at(o, &mut back).map_err(|_| fake())?;
+        // A read that fails is the card failing (verify_failed); only data
+        // that doesn't come back says it holds less than it reports.
+        t.read_at(o, &mut back).map_err(read_failed)?;
         if &back != b {
-            return Err(fake());
+            return Err(EngineError::new(
+                Code::DriveFakeCapacity,
+                "the card doesn't keep what is written near its end: it holds less than it reports",
+            )
+            .hint("This card is smaller than it says, so it is likely counterfeit. Choose another card.")
+            .into());
         }
     }
     for &o in &at {
@@ -1016,6 +1040,64 @@ pub(crate) fn lock_drive(path: &str) -> Result<DriveLock> {
             Err(e).with_context(|| format!("locking {}", lock.display()))
         }
     }
+}
+
+/// `e` with `drive_after`, the card as the engine left it; its code and hint
+/// are kept.
+fn attach_after(e: anyhow::Error, after: &Value) -> anyhow::Error {
+    let (code, hint) = code_of(&e);
+    let message = e
+        .chain()
+        .map(|c| c.to_string())
+        .collect::<Vec<_>>()
+        .join(": ");
+    EngineError {
+        code,
+        message,
+        hint,
+        drive_after: Some(after.clone()),
+    }
+    .into()
+}
+
+/// Step 4: zeroes the old partition tables (the first MiB, and the old
+/// backup GPT when it lies past every partition) and, unless the games drive
+/// is kept, the card's last MiB and the first MiB at `games_start`; then
+/// flushes. From its first write the card has no partition table.
+fn wipe(
+    t: &mut dyn Target,
+    old: Option<&gpt::Found>,
+    keep: bool,
+    games_start: u64,
+    rep: &Reporter,
+) -> Result<()> {
+    let ss = t.sector_bytes();
+    let size = t.size();
+    zero(t, 0, HOLD)?;
+    if let Some(f) = old {
+        if let Some((a, b)) = f.backup_range(ss, size) {
+            let clear = f
+                .table
+                .entries
+                .iter()
+                .filter(|e| !e.type_guid.is_nil())
+                .all(|e| (e.last_lba + 1) * ss <= a);
+            if clear {
+                zero(t, a, b - a)?;
+            } else {
+                rep.warn("the old backup partition table overlaps a partition: left as it is");
+            }
+        }
+    }
+    if !keep {
+        if size >= 2 * HOLD {
+            zero(t, size - HOLD, HOLD)?;
+        }
+        if games_start + HOLD <= size {
+            zero(t, games_start, HOLD)?;
+        }
+    }
+    t.flush().map_err(write_failed)
 }
 
 /// The drive the user confirmed, from a fresh listing, checked against the
@@ -1183,50 +1265,26 @@ pub fn write(
     }
 
     rep.stage("probe", "Checking the card's real size");
-    // Wipe the old tables first: from here the card has none.
-    zero(t, 0, HOLD)?;
-    if let Some(f) = &old {
-        if let Some((a, b)) = f.backup_range(ss, size) {
-            let clear = f
-                .table
-                .entries
-                .iter()
-                .filter(|e| !e.type_guid.is_nil())
-                .all(|e| (e.last_lba + 1) * ss <= a);
-            if clear {
-                zero(t, a, b - a)?;
-            } else {
-                rep.warn("the old backup partition table overlaps a partition: left as it is");
-            }
-        }
-    }
-    if !keep {
-        if size >= 2 * HOLD {
-            zero(t, size - HOLD, HOLD)?;
-        }
-        if needs.games_start + HOLD <= size {
-            zero(t, needs.games_start, HOLD)?;
-        }
-    }
-    t.flush().map_err(write_failed)?;
-    let wiped = gpt::summary(&mut |o, b| t.read_at(o, b), ss).map_err(read_failed)?;
-    let after = json!({"path": raw.path, "serial": raw.serial, "bytes": size,
-        "fingerprint": drives::fingerprint(&now, &wiped)});
-    let with_after = |e: anyhow::Error| -> anyhow::Error {
-        let (code, hint) = code_of(&e);
-        let message = e
-            .chain()
-            .map(|c| c.to_string())
-            .collect::<Vec<_>>()
-            .join(": ");
-        EngineError {
-            code,
-            message,
-            hint,
-            drive_after: Some(after.clone()),
-        }
-        .into()
+    // How the card is left from its first write on: no partition table. Every
+    // error from here carries it, the wipe's own included, since the first
+    // MiB may already be zero.
+    let drive_after = |table: &gpt::Summary| {
+        json!({"path": raw.path, "serial": raw.serial, "bytes": size,
+            "fingerprint": drives::fingerprint(&now, table)})
     };
+    let after = drive_after(&gpt::Summary::default());
+    let with_after = |e: anyhow::Error| attach_after(e, &after);
+    wipe(t, old.as_ref(), keep, needs.games_start, rep).map_err(with_after)?;
+    let wiped = gpt::summary(&mut |o, b| t.read_at(o, b), ss)
+        .map_err(read_failed)
+        .map_err(with_after)?;
+    if wiped != gpt::Summary::default() {
+        let e = verify_failed(format!(
+            "{} still has a partition table after it was wiped",
+            opts.drive
+        ));
+        return Err(attach_after(e, &drive_after(&wiped)));
+    }
     let hi = if keep { p.layout.image_bytes } else { size };
     probe(t, HOLD, hi).map_err(with_after)?;
     let mut card = Card::new(t);

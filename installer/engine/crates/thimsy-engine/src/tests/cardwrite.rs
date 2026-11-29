@@ -220,6 +220,63 @@ fn fake_capacity_stops_after_the_probe() {
 }
 
 #[test]
+fn a_failure_during_the_wipe_says_how_the_card_was_left() {
+    let b = build();
+    let card = blank_card(b.dir.path(), "card.img", CARD_BYTES);
+    let mut host = Host::new(vec![disk(&card, CARD_BYTES)]);
+    // The first MiB is zeroed; zeroing the last one fails.
+    host.faults.fail_write_at = Some(CARD_BYTES - 10);
+    let drive = listed(&host, &host.disks[0], &b.cards);
+    let (rep, _) = reporter();
+    let err = cardwrite::write(&b.cards, &write_opts(&drive, LibraryChoice::Unset), &host, &rep)
+        .unwrap_err();
+    assert_eq!(code_of(&err).0, Code::WriteFailed);
+    assert_eq!(host.log.writes().first(), Some(&(0, HOLD)));
+    let after = drive_after_of(&err).expect("drive_after on a wipe error");
+    let fresh = listed(&host, &host.disks[0], &b.cards);
+    assert_eq!(after["fingerprint"], fresh.fingerprint.as_str());
+}
+
+#[test]
+fn a_read_error_in_the_probe_is_the_card_failing_not_a_fake() {
+    let b = build();
+    let card = blank_card(b.dir.path(), "card.img", CARD_BYTES);
+    let mut host = Host::new(vec![disk(&card, CARD_BYTES)]);
+    // The probe's block in the card's last MiB can't be read back.
+    host.faults.fail_read_at = Some(CARD_BYTES - MIB + 100);
+    let drive = listed(&host, &host.disks[0], &b.cards);
+    let (rep, _) = reporter();
+    let err = cardwrite::write(&b.cards, &write_opts(&drive, LibraryChoice::Unset), &host, &rep)
+        .unwrap_err();
+    assert_eq!(code_of(&err).0, Code::VerifyFailed);
+    assert!(drive_after_of(&err).is_some());
+    assert!(table_of(&card).is_none());
+}
+
+#[test]
+fn a_part_that_isnt_valid_zstd_is_a_damaged_download() {
+    let b = build();
+    // The root part's file, with bytes in its middle changed: the release's
+    // size, a stream the decoder refuses (or decodes to other bytes).
+    let file = b.part_file("root");
+    let mut zst = std::fs::read(&file).unwrap();
+    let mid = zst.len() / 2;
+    for x in &mut zst[mid..mid + 16] {
+        *x ^= 0xA5;
+    }
+    std::fs::write(&file, &zst).unwrap();
+    let card = blank_card(b.dir.path(), "card.img", CARD_BYTES);
+    let host = Host::new(vec![disk(&card, CARD_BYTES)]);
+    let drive = listed(&host, &host.disks[0], &b.cards);
+    let (rep, _) = reporter();
+    let err = cardwrite::write(&b.cards, &write_opts(&drive, LibraryChoice::Unset), &host, &rep)
+        .unwrap_err();
+    assert_eq!(code_of(&err).0, Code::HashMismatch, "{err:#}");
+    assert!(drive_after_of(&err).is_some());
+    assert!(table_of(&card).is_none());
+}
+
+#[test]
 fn verify_failure_writes_no_table_and_a_retry_finds_the_card() {
     let b = build();
     let card = blank_card(b.dir.path(), "card.img", CARD_BYTES);

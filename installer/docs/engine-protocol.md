@@ -732,8 +732,8 @@ Streaming, logged. Stages, in order (titles translated):
 | `download` | Downloading | (only with `--keep-in`) every part downloaded into `DIR/cache/linux` and checked, before the card is touched |
 | `unmount` | Getting the card ready | the card's volumes unmounted (the host's drive layer) |
 | `elevate` | Asking for permission | `prompt` `allow_disk_access`, then the card opened for raw access; the fingerprint is computed again from the open handle |
-| `probe` | Checking the card's real size | the old partition tables wiped (from here the card has no table), then random blocks written near the card's end and across it, read back and zeroed |
-| `write` | Writing the card | each part downloaded (or read from the kept copy), decompressed and its bmap's ranges written; progress label "Downloading and writing: {part title}" over the compressed bytes |
+| `probe` | Checking the card's real size | the old partition tables wiped (from here the card has no table), then random blocks written near the card's end and across it, read back and zeroed. Data that doesn't come back is `drive_fake_capacity`; a read that fails is `verify_failed` |
+| `write` | Writing the card | each part downloaded (or read from the kept copy), decompressed and its bmap's ranges written; progress label "Downloading and writing: {part title}" over the compressed bytes. A part the decoder refuses once all of it has arrived is `hash_mismatch`; a download that breaks off is tried again |
 | `verify` | Checking the card | (not with `--no-verify`) every mapped range read back and checked against its bmap sha256 |
 | `firmware` | Adding the firmware | the info partition written and read back |
 | `finish` | Finishing the card | a partition table with fresh random GUIDs (OA-9): the backup at the image's end, then the first MiB (protective MBR, primary GPT and the boot loader's start, held back until now) last, each read back |
@@ -769,8 +769,9 @@ Streaming, logged. Stages, in order (titles translated):
   sha256 and its name, so a part two devices share is kept once.
 - `drive_after`: the card as the engine left it, with the fingerprint it
   now has. After the wipe the card's fingerprint changes (it has no
-  partition table), so every error from the `probe` stage on carries
-  `drive_after` (on the `error` line and on the final `result`): while
+  partition table), so every error from the `probe` stage on, the wipe's
+  own included, carries `drive_after` (on the `error` line and on the
+  final `result`): while
   that error shows, the app keeps the user's pick when the listing has a
   drive with the same path, serial and size and exactly that fingerprint,
   and a retry passes it as `--fingerprint`.
