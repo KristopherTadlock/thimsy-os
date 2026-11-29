@@ -69,6 +69,9 @@ the real catalog.
   engine keeps going on its own once it sees the device; the app just shows the
   prompt until the next `stage`/`result`.
 - `error.hint` is translated (or null); `error.message` is English detail.
+  A `card-write` error after the card's old partition table was wiped also
+  has `drive_after` (see `card-write` below); every other error leaves it
+  out.
 - `log_file` is the first line of a run that keeps a log (see "Run logs"
   below): the absolute path of this run's log file. Show it, and a way to
   open its folder, with an error from that run.
@@ -76,14 +79,18 @@ the real catalog.
 ### Run logs
 
 `build`, `clean` (not `--dry-run`), `prepare`, `flash` (`--dry-run` too),
-`unlock` and `drivers --install` write a log file of the run; `catalog`,
-`resolve`, `space`, `detect`, `drivers` without `--install` and `dev` don't.
+`unlock`, `drivers --install`, `card-write` (`--dry-run` too) and
+`card-assemble` write a log file of the run; `catalog`, `resolve`, `space`,
+`detect`, `drivers` without `--install`, `linux-catalog`, `drives`,
+`card-plan` and `dev` don't.
 The first event of a logged run is `log_file` with its path (without
 `--json`, a `Log: <path>` line on stderr).
 
 - Folder: `--workspace DIR` → `DIR/logs`. `--job J` → the workspace's
   `logs` folder when J's parent folder is `jobs` (`J/../../logs`), otherwise
-  `J/logs`. `unlock` and `drivers --install` → the user's log folder:
+  `J/logs`. `card-write --keep-in DIR` → `DIR/logs`. `unlock`, `drivers
+  --install`, `card-write` without `--keep-in` and `card-assemble` → the
+  user's log folder:
   `%LOCALAPPDATA%\Thimsy Installer\logs` (Windows), `~/Library/Logs/Thimsy
   Installer` (macOS), `$XDG_STATE_HOME/thimsy-installer/logs` or
   `~/.local/state/thimsy-installer/logs` (Linux). Made if missing. `clean`,
@@ -92,7 +99,8 @@ The first event of a logged run is `log_file` with its path (without
   wouldn't.
 - Name: `<UTC YYYYMMDD-HHMMSS>Z-<command>[-<detail>].log`, the detail being
   `<device>-<profile>` (`build`), the job folder's name (`prepare`,
-  `flash`) or the device id (`unlock`, `drivers`); `-2`, `-3`... when the
+  `flash`) or the device id (`unlock`, `drivers`, `card-write`,
+  `card-assemble`); `-2`, `-3`... when the
   name is taken. Each folder keeps its newest 30 logs; files not named
   like this are left alone.
 - Content (UTF-8 text): a header (start time, engine, installer and catalog
@@ -113,14 +121,18 @@ The first event of a logged run is `log_file` with its path (without
 
 ### When the last line is a `result`
 
-- `build`, `flash`, `unlock`, `drivers` and `clean` (the streaming commands)
-  always end with a `result` line in JSON mode: `{"type":"result","ok":false}`
-  right after an `error` (plus `status`/`detail` for `drivers`, below).
-- `catalog`, `resolve`, `space` and `detect` print one line of their own type
-  (`catalog`, `plan`, `space`, `devices`) on success; on failure only an
-  `error` line, and exit 1. No `result`.
+- `build`, `flash`, `unlock`, `drivers`, `clean`, `card-write` and
+  `card-assemble` (the streaming commands) always end with a `result` line in
+  JSON mode: `{"type":"result","ok":false}` right after an `error` (plus
+  `status`/`detail` for `drivers`, below, and `drive_after` for a
+  `card-write` that had wiped the card).
+- `catalog`, `resolve`, `space`, `detect`, `linux-catalog`, `drives` and
+  `card-plan` print one line of their own type (`catalog`, `plan`, `space`,
+  `devices`, `linux_catalog`, `drives`, `card_plan`) on success; on failure
+  only an `error` line, and exit 1. No `result`.
 - `detect --watch` prints a `devices` line whenever the list changes and
-  runs until killed; an `error` line ends the watch (exit 1).
+  runs until killed; an `error` line ends the watch (exit 1). `drives
+  --watch` does the same with `drives` lines.
 - A usage error (unknown flag, missing `--mode`) prints no JSON (exit 2).
 
 ## Commands
@@ -584,11 +596,276 @@ A failed `drivers` ends with the current state:
 ```
 (`status`/`detail` are left out only when the device itself is unknown.)
 
+## Thimsy Linux cards
+
+The Linux custom-firmware flow (`docs/linux-cfw-flow.md`) writes a Thimsy
+Linux microSD card for one exact device. Nothing is written to the handheld:
+the engine only lists the computer's card readers and USB drives, and writes
+the card the user confirmed. The engine applies every drive rule; the app
+only shows what it is told.
+
+**State of this version.** The catalog reading, the card plan, the drive
+rules and fingerprint, the GPT, the info FAT and the whole write job are in
+the engine, and run against regular files standing in for cards. The
+hosts' own drive layers (listing disks and opening one for raw writing:
+Windows' elevated `disk-broker`, macOS `authopen` with its mount veto, Linux
+UDisks2; linux-cfw-flow 5.4 and 5.6) aren't written yet, so on a real
+computer `drives` and `card-write` fail with `unsupported_host` (`card-write
+--dry-run` too, since it lists the drive). Builds with the `test-hooks`
+feature read fake drives from `THIMSY_TEST_DRIVES` (below). The cards file
+isn't bundled yet either (no release has one), so `linux-catalog` reports
+`source: "none"` unless `--cards FILE` names one.
+
+### `linux-catalog [--cards FILE] --json`
+One line: the products of the cards file, each with its exact devices.
+```json
+{"type":"linux_catalog","release":"0.1.0-alpha1","manifest_version":1,"source":"bundled",
+ "products":[{"id":"anbernic-rg-arc-d","name":"Anbernic RG ARC-D","maker":"Anbernic",
+   "family":"rk3566","soc":"Rockchip RK3566","questions":[],
+   "devices":[{"id":"anbernic-rg-arc-d","answers":{},"status":"imported","level":"built",
+     "installable":true,"reason":null,"min_bytes":7000000000,"download_bytes":655827200}]}]}
+```
+- `source`: `bundled` (the copy built into the installer,
+  `installer/catalog/linux/cards.json`), `file` (`--cards`), or `none` (no
+  cards file: `release` and `manifest_version` null, no products). A
+  downloaded cards file is not used yet: it would be a catalog, and the
+  installer has no release key to check its signature with
+  (`manifest.rs`), so it isn't fetched at all.
+- `status`: `imported`, `catalogued` or `deferred`; `level`: `none`,
+  `built`, `boots`, `works`, `certified`. Only `installable` devices can be
+  picked; `reason` (translated) says why the others can't ("Not ready
+  yet", "Not offered: …").
+- A product with variants (`questions`) lists one device per answer set:
+  `questions` is `[{"id":"ddr","text":"Which memory does your … have?",
+  "answers":[{"value":"ddr4","text":"DDR4","how_to_tell":"…","picture":null}]}]`
+  and each device's `answers` is `{"ddr":"ddr4"}`. Every question must be
+  answered: the answers pick exactly one device.
+- `download_bytes`: the card's parts, their bmaps and its default firmware,
+  each file counted once (null when it isn't installable).
+
+### `drives [--watch] [--all] [--device ID] [--cards FILE] --json`
+A `drives` line (again on every change with `--watch`, polled once a
+second):
+```json
+{"type":"drives","drives":[{"id":"…","path":"\\.\PhysicalDrive3",
+  "kind":"card","bus":"usb","vendor":"Generic","model":"STORAGE DEVICE","serial":"…",
+  "bytes":31914983424,"sector_bytes":512,"read_only":false,
+  "labels":["NO NAME"],"filesystems":["fat32"],"mounted":["E:\\"],
+  "partitions":[{"offset":4194304,"bytes":31910789120,"filesystem":"fat32","label":"NO NAME"}],
+  "library":null,"confirm":"plain","confirm_reason":null,"refused":null,
+  "fingerprint":"…"}]}
+```
+- `kind`: `card` (SD or MMC bus, or a USB card reader with its card in),
+  `usb_flash`, `usb_disk`, `other` (other external buses, only with
+  `--all`).
+- Never listed, with or without `--all`: system disks, virtual disks, and
+  internal disks (a disk on any bus but SD or MMC with neither removable
+  media nor a hot-plug device; a computer's own SD slot is a card reader).
+- `confirm`: `plain`, or `typed` with `confirm_reason` `usb_disk`,
+  `other_bus`, `large` (over 512 GB) or `filesystems` (NTFS, APFS, HFS+,
+  ext4 or BitLocker on it). A typed drive's Write needs its size typed.
+- `refused`: `read_only`, `too_small` (with `--device`: below its card's
+  `min_bytes`), or null. Refused drives are shown, not picked.
+- `library` (with `--device`): `{"offset","bytes","label"}` when an exFAT
+  partition starts at the device's games start (a Thimsy games drive),
+  else null.
+- `fingerprint`: sha256 over `path=`, `bus=`, `vendor=`, `model=`,
+  `serial=`, `bytes=`, `sector=`, `table=` (the partition table's id:
+  `gpt:<disk GUID>`, `mbr:<signature in hex>`, or empty) and `offsets=`
+  (the partitions' start offsets, comma-separated), one `key=value` line
+  each. The user's confirmation is bound to it; `card-write` refuses a
+  drive whose fingerprint differs.
+
+### `card-plan --device ID [--pack ID]... [--keep-in DIR] [--cards FILE] --json`
+One line:
+```json
+{"type":"card_plan","device":"anbernic-rg-arc-d","device_name":"Anbernic RG ARC-D",
+ "release":"0.1.0-alpha1","installable":true,"reason":null,"level":"built",
+ "parts":[{"name":"idbloader","title":"Boot loader","bytes":1048576,"download_bytes":180224}],
+ "image_bytes":2660237312,
+ "firmware":{"files":284,"bytes":43827200,"sources":["ROCKNIX 20261101","linux-firmware 20260309"],
+   "list":[{"path":"rtw88/rtw8821c_fw.bin","purpose":"wifi","source":"linux-firmware 20260309",
+     "licence":"…","licence_note":null,"bytes":139472}]},
+ "packs":[{"id":"usb-wifi","name":"…","default":false,"on":false,"bytes":1234}],
+ "download_bytes":655827200,"min_bytes":7000000000,"recommended_bytes":32000000000,
+ "space":null,
+ "guides":{"insert":[{"title":"…","body":"","link":null}],"boot":[…],"first_boot":[…],"notes":[…]}}
+```
+- `parts`: in the order they are written; `title` translated ("Boot
+  loader", "Boot loader (second stage)", "Linux kernel and device tree",
+  "System", "Settings partition"); `bytes` is the decompressed image,
+  `download_bytes` the compressed file and its bmap.
+- `firmware`: the files the card's info partition will hold (the device's
+  `file` entries and the packs that are on), with where each comes from and
+  its licence as the catalog records it (recorded, never used to leave a
+  file out).
+- `packs`: the device's optional firmware packs; `on` is the default packs
+  and the ones `--pack` turned on. An unknown pack is `bad_input`.
+- `space` (with `--keep-in DIR`): `{"need","free","ok","reason","hint"}` as
+  the `space` command has them, `need` being what isn't in
+  `DIR/cache/linux` yet.
+- `guides`: the Done step's steps, translated, each `{"title":<the
+  sentence>,"body":"","link":null}`. `insert`: take the card out, put it in
+  slot N (label) of the device; `boot`: how to start it (turn it on, or hold
+  keys, or a boot menu); `first_boot`: how long the first start takes;
+  `notes`: how to get back to the device's own system, that the card only
+  starts on this model, to refuse a format offer, and the one THIMSY drive.
+  `card-write`'s result has the same, for how the write went (not ejected,
+  games drive kept).
+- A device that isn't installable gives `installable: false`, its `reason`
+  and empty parts.
+
+### `card-write --device ID --drive PATH --fingerprint FP [--keep-library | --erase-library] [--pack ID]... [--keep-in DIR] [--no-verify] [--dry-run] [--cards FILE] --json`
+Streaming, logged. Stages, in order (titles translated):
+
+| `stage` | Title | What |
+|---|---|---|
+| `check` | Checking | the device is installable; a fresh listing has the drive, with the same fingerprint, not read-only, large enough; the games-drive choice fits the card |
+| `fetch_firmware` | Downloading the firmware | each firmware file from its addresses, checked by size and sha256 (into `DIR/cache/linux` with `--keep-in`, else a temporary folder); the info partition made in memory |
+| `unmount` | Getting the card ready | the card's volumes unmounted (the host's drive layer) |
+| `elevate` | Asking for permission | `prompt` `allow_disk_access`, then the card opened for raw access; the fingerprint is computed again from the open handle |
+| `probe` | Checking the card's real size | the old partition tables wiped (from here the card has no table), then random blocks written near the card's end and across it, read back and zeroed |
+| `write` | Writing the card | each part downloaded (or read from the kept copy), decompressed and its bmap's ranges written; progress label "Downloading and writing: {part title}" over the compressed bytes |
+| `verify` | Checking the card | (not with `--no-verify`) every mapped range read back and checked against its bmap sha256 |
+| `firmware` | Adding the firmware | the info partition written and read back |
+| `finish` | Finishing the card | a partition table with fresh random GUIDs (OA-9): the backup at the image's end, then the first MiB (protective MBR, primary GPT and the boot loader's start, held back until now) last, each read back |
+| `eject` | Ejecting the card | ejected before the handle is released; a failed eject is a `warn` log and `ejected: false`, not an error |
+
+```json
+{"type":"result","ok":true,"device":"anbernic-rg-arc-d","drive":"\\.\PhysicalDrive3",
+ "release":"0.1.0-alpha1","parts":5,"firmware_files":284,"firmware_bytes":43827200,
+ "packs":[],"library":"erased","dry_run":false,"disk_guid":"…","verified":true,"ejected":true,
+ "drive_after":{"path":"\\.\PhysicalDrive3","serial":"…","bytes":31914983424,"fingerprint":"…"},
+ "kept":null,"plan":["…"],"guides":{…}}
+```
+- The games drive (OA-7): when the drive has a `library`, one of
+  `--keep-library` or `--erase-library` is required (`bad_input`
+  otherwise); `--keep-library` without one is `bad_input`. Keep: the
+  engine first checks the exFAT at the games start is complete (boot
+  sector, allocation bitmap and up-case table; else `drive_changed`), then
+  writes nothing at or past the games start except the old backup
+  partition table at the card's very end (which lies past every
+  partition), and probes only the image's own region. Erase: it also zeroes
+  the card's last MiB and the games start's first MiB, so the first start
+  makes a fresh games drive. `library` in the result: `kept`, `erased` or
+  `none`.
+- `plan`: the write plan as text lines (offset, size, what), always; on a
+  dry run it is the main output.
+- `--dry-run`: `check` and `fetch_firmware` (the firmware is downloaded and
+  checked), the plan and the guides; the card isn't opened, nothing is
+  written, no permission is asked, no lock is taken. `dry_run: true`,
+  `disk_guid`/`drive_after` null.
+- `drive_after`: the card as the engine left it, with the fingerprint it
+  now has. After the wipe the card's fingerprint changes (it has no
+  partition table), so every error from the `probe` stage on carries
+  `drive_after` (on the `error` line and on the final `result`): while
+  that error shows, the app keeps the user's pick when the listing has a
+  drive with the same path, serial and size and exactly that fingerprint,
+  and a retry passes it as `--fingerprint`.
+- Locks: with `--keep-in DIR` the workspace lock (`busy`); without it, a
+  lock named by the drive's path in the temporary folder, so two runs
+  can't write one card (`busy`).
+- Failing or being stopped at any point before the last write leaves a card
+  with no partition table: blank to every computer and handheld, never
+  half-bootable. In keep mode the games drive is untouched.
+
+### `card-assemble --device ID --out FILE [--pinned-guids] [--no-firmware] [--cards FILE] --json`
+Streaming, logged. The same assembler into a regular file of the image's
+size: no drive, no probe, no eject, no permission. For the release build:
+`--pinned-guids` uses the GUIDs the release pinned for the device instead of
+random ones, and `--no-firmware` leaves the info partition with only
+`README.TXT` and an empty `firmware/` folder, so the file can be compared
+with genimage's image (D13's parity check). Stages `check`,
+`fetch_firmware`, `write`, `verify`, `firmware`, `finish`.
+```json
+{"type":"result","ok":true,"device":"…","out":"…","bytes":2660237312,"sha256":"…",
+ "disk_guid":"…","pinned_guids":true,"firmware_files":0}
+```
+
+### The cards file (format 1)
+What the release's `tools/catalog.py lock` writes
+(`thimsy-linux-<release>-cards.json`, DEVICE-CATALOG 4.5) and the engine
+reads (`linuxcat.rs`). JSON; every object refuses unknown fields; `kind`,
+`format` and `min_installer` are read first, so a newer format is refused
+by its number (`bad_package`, "needs a newer Thimsy Installer"). Every
+sha256 is 64 lower-case hex digits, every file name a plain name, every
+address `https://` (test builds also take `file://`). The engine's test
+fixture, `engine/crates/thimsy-engine/src/tests/data/linux-cards.json`, is a
+small complete example.
+
+| Field | What |
+|---|---|
+| `kind`, `format` | `"thimsy-linux-cards"`, `1` |
+| `release`, `manifest_version`, `min_installer` | the release; raised on every lock of it; the oldest installer that reads it |
+| `source_date_epoch` | the release's `SOURCE_DATE_EPOCH`: the info FAT's time stamps |
+| `sources` | recorded: ROCKNIX tag and commit, linux-firmware tag |
+| `fixes` | `{file, bytes, sha256, urls}` of the firmware-fixes tar, when a file comes from it |
+| `layouts` | by name: `image_bytes`, `games_start`, `regions` (raw: `name`, `offset`, `bytes`, `part`), `entries` (in table order: `name`, `type_guid`, `offset`, `bytes`, `part`, none for `info`), `info` (`label`, `readme` with `@MODEL@`, `@VERSION@`, `@DEVICE@`) |
+| `parts` | each part once: `name` (`idbloader`, `uboot`, `boot`, `root`, `data`), `file`, `bytes`, `sha256` (the compressed file), `image_bytes`, `image_sha256` (decompressed), `urls`, `bmap` (`{file, bytes, sha256, urls}`, bmap 2.0 with sha256 ranges) |
+| `questions` | by family: `[{id, answers:[{value, text, how_to_tell, picture}]}]`; ids `ddr` and `panel` |
+| `devices` | `id`, `family`, `image`, `dtb`, `model`, `name`, `maker`, `soc`, `status`, `reason`, `level`, `wave`, `variant_of`, `variant`, `card` (`layout`, `min_bytes`, `recommended_bytes`, `parts`: part name to the part's sha256, `pinned_guids`: `{disk, entries}`, `info_serial`), `boot` (`slots`, `slot`, `slot_label`, `internal`: `android`/`stock-linux`/`none`, `start` and `back_to_internal`: `{kind, keys}`, `first_boot_minutes`, `board_id`), `firmware` (DEVICE-CATALOG 4.2's entries with `bytes`, `sha256`, `urls`; a `link_to` entry is a copy of that path's file; a `thimsy-release` one is the fixes tar's member `source.member`, by default its sha256), `packs` (`{id, name, default, firmware}`), `builtin_firmware`, `notes` |
+
+A device is installable when it is `imported`, its `level` isn't `none`,
+and it has a `card` and `boot` facts with a `board_id`. Checked on every
+load: layouts (entries in order, aligned to 1 MiB, raw regions after the
+primary GPT, info the last entry right behind `data`, the image ending
+1 MiB after info and the games start 2 MiB after it, exactly one entry of a
+type Android mounts, info, at entry 7 or lower); for installable devices,
+every part present and fitting its place, known keys, `min_bytes` past the
+games start, firmware paths (relative, no `..`, no backslash or character
+FAT refuses, no two differing only by case, no file where a folder is),
+links to the same file, and the default firmware fitting the info
+partition by the FAT writer's own count; variant answers picking exactly
+one device.
+
+The info partition (`fatpack.rs`): FAT16 from 16 MiB, FAT12 below, made
+whole in memory: `README.TXT`, the hidden and system `firmware/` folder
+with every file at its path, the licence texts under
+`firmware/LICENCES/`, and the hidden and system `firmware.json` (sorted
+keys, no spaces: `format`, `device`, `release`, `manifest_version`,
+`written_by`, `packs`, `files` with `path`, `bytes`, `sha256`,
+`source`). Its byte rules are at the top of `fatpack.rs`, the engine's
+reading of DEVICE-CATALOG 6.1.1 until the fork's `docs/linux/info-fat.md`
+and its golden fixture land.
+
+### Test hooks
+Only in builds with the `test-hooks` cargo feature (never in release
+artifacts):
+- `THIMSY_TEST_DRIVES=FILE`: a JSON list of fake drives, each a raw disk
+  as a host reports it (`path`, `bus`, `vendor`, `model`, `serial`,
+  `bytes`, `sector_bytes`, `read_only`, `removable_media`, `hotplug`,
+  `card_reader`, `system`, `virtual_disk`, `partitions`, `mounted`) and
+  `file`, a regular file that stands in for the disk (at least `bytes`
+  long). Its partition table and offsets are read from the file.
+- `THIMSY_TEST_ELEVATION=decline`: the permission prompt is declined
+  (`elevation_declined`).
+
 ## Error codes
 `device_not_found`, `wrong_device`, `full_install_needed`, `download_failed`,
 `hash_mismatch`, `not_enough_space`, `busy`, `tool_missing`, `tool_failed`,
 `unsupported_host`, `profile_unavailable`, `unlock_guided`, `cancelled`,
-`bad_input`, `bad_package`, `internal`.
+`bad_input`, `bad_package`, `drive_changed`, `drive_protected`,
+`drive_too_small`, `drive_busy`, `drive_fake_capacity`,
+`elevation_declined`, `write_failed`, `verify_failed`, `internal`.
+
+- `drive_changed`: the chosen card is gone, isn't the one confirmed (its
+  fingerprint differs, from the listing or from the open handle), isn't a
+  drive the installer writes, or (keep mode) its games drive isn't
+  complete. Choose the card again.
+- `drive_protected`: the card is write-protected (its lock switch).
+- `drive_too_small`: the card is below the device's `min_bytes`.
+- `drive_busy`: a volume of the card won't unmount (another program has it
+  open). Reserved for the hosts' drive layers.
+- `drive_fake_capacity`: the capacity probe found the card holds less than
+  it reports (likely counterfeit). Nothing else was written.
+- `elevation_declined`: the permission prompt for writing the card was
+  declined.
+- `write_failed`, `verify_failed`: writing the card failed, or it doesn't
+  read back what was written (the card may be failing).
+- For a card write, `download_failed` and `hash_mismatch` mean a part or a
+  firmware file couldn't be downloaded or was damaged; `bad_package` a
+  cards file or part the installer can't use; `unsupported_host` a
+  computer whose drive layer isn't there yet.
 
 - `device_not_found`: the device never answered in its flashing mode (or, on
   Linux, couldn't be opened); nothing was written.
