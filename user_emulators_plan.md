@@ -1,6 +1,6 @@
 # User emulators plan: an emulator the user installs works like a pack-in
 
-Status: draft for review (2026-11-23). Not started. Builds on usb_storage_plan.md (drives), controller_layout_plan.md (phase 5, pad provisioning and Merge Controllers) and button_map_overlay_plan.md (readers). Worked example throughout: DuckStation for Android (PS1), which Thimsy may not ship. Revised 2026-11-27 for `docs/linux/DECISIONS.md` OA-54: the definition also drives per-device settings, shared storage, launch entries per platform and card or local storage, on Android and Linux, and the shipped emulators use the same files (§1a). Still a plan: nothing here is implemented.
+Status: draft for review (2026-11-23). Not started. Builds on usb_storage_plan.md (drives), controller_layout_plan.md (phase 5, pad provisioning and Merge Controllers) and button_map_overlay_plan.md (readers). Worked example throughout: DuckStation for Android (PS1), which Thimsy may not ship. Revised 2026-11-27 for `docs/linux/DECISIONS.md` OA-54: the definition also drives per-device settings, shared storage, launch entries per platform and card or local storage, on Android and Linux, and the shipped emulators use the same files (§1a). Revised 2026-11-28 for OA-55: saves and states are not redirected, user definitions travel in the device's set on the card (D12), and with the card out an emulator starts from an internal fallback (section 6). Still a plan: nothing here is implemented.
 
 ## Requirement (user, 2026-11-23)
 
@@ -195,12 +195,12 @@ OA-54 (`docs/linux/DECISIONS.md`) makes the definition the only source of an emu
 
 | Field | Meaning | per_device_config_plan.md |
 |---|---|---|
-| `files.roots` | Per platform, the base folders the emulator reads. Android: `media` (`/data/media/0/Android/data/<pkg>/files`), `data` (`/data/data/<pkg>`), `card` (the shared root: `emulator_config/<card_folder>` on the drive, or `internal` while the emulator files are on internal storage, `emu_sd` off), `internal` (the folder Move Emulator Files moves into the card folder, for example RetroArch's `/storage/emulated/0/RetroArch`, ScummVM's `/data/data/org.scummvm.scummvm/files`). Linux: `config` (`/storage/.config/<dir>`), `share` (`/storage/.local/share/<dir>`), `card`. `<dir>` matches `^[A-Za-z0-9._-]{1,32}$` | §3 |
+| `files.roots` | Per platform, the base folders the emulator reads. Android: `media` (`/data/media/0/Android/data/<pkg>/files`), `data` (`/data/data/<pkg>`), `card` (the shared root: `emulator_config/<card_folder>` on the drive, `internal` while the emulator files are on internal storage, `emu_sd` off, or the internal fallback while the card is out, per_device_config_plan.md §2.7), `internal` (the folder Move Emulator Files moves into the card folder, for example RetroArch's `/storage/emulated/0/RetroArch`, ScummVM's `/data/data/org.scummvm.scummvm/files`). Linux: `config` (`/storage/.config/<dir>`), `share` (`/storage/.local/share/<dir>`), `card`. `<dir>` matches `^[A-Za-z0-9._-]{1,32}$` | §3 |
 | `files.settings[]` | Per-device settings: `{base, rel, dir, many, skip, platforms, cross_platform}`. Each goes into the device's set, `devices/<id>/<card_folder>/[app/]<rel>`. `cross_platform` (default `false`) says the file reads the same in this emulator's Android and Linux builds, so a copy from another platform's set takes it (OA-55 Q7) | §2.2, §4.5 |
 | `files.shared[]` | Shared storage: `{base, rel, class, card, point, place, platforms}`. `class` is `drive`, `saves`, `states`, `bios` or `content`; `card` is its folder under the `card` root, a fixed path with no placeholders: Thimsy redirects no save or state per game or core (OA-55); `place` is `card` (the default) or `local` | §2.7 |
 | `files.shared[].point` | How the emulator reaches it: `folder`, `link`, `bind`, `append` (`{key}`: RetroArch's append config on Linux) or `config_key` (`{file, format, section, key}`, where `file` is one of this definition's `files.settings`). A `config_key` is written from where the shared root is now and keeps that path between launches, so the emulator opened outside Nano uses the same copy. With `append`, each key's value in the live settings file, or its absence, is recorded before the run and put back after it (the value restored, the key removed only when it was absent), in case the emulator saved the launch's values there | §2.7, §5.6 |
 | `files.exclude[]` | `{base, glob}`: never synced, never moved (caches, shader caches, logs) | §2.2, §2.7 |
-| `files.live` | Per platform, where the emulator reads its settings: `local` (its own folder, which is the local copy) or `folder` (its folder on the card, the only place it reads them: written from the set before each launch and taken back after it, with no marker or kept copy) | §5.6 |
+| `files.live` | Per platform, where the emulator reads its settings: `local` (its own folder, which is the local copy) or `folder` (its folder on the card, or the fallback while the card is out, the only place it reads them: written from the set before each launch and taken back after it, with no marker or kept copy) | §5.6 |
 | `files.after` | When the after-run copy runs: `exit` (the emulator's process has ended: on Linux the game's process group, on Android every process of its packages) or `foreground` (Android: Nano is in front again). A definition with any `append` point uses `exit`, so no key is put back while the emulator is alive; the validator refuses `foreground` there | §5.6 |
 | `launch.android[]` | Today's `players` entries (section 3). A definition may still write `players`; it is read as this list. An entry that runs a libretro core also carries `core` and `core_file` (RetroArch's: `{core}_libretro_android.so`), as on Linux. The entry marked `frontend: libretro` (origin `system` only) names the `package`, `activity`, `extras` and `cores` folder of Nano's own `libretro-core` launches (the overlay's, the home's and Quick Resume's), with `{file.path}`, `{core.path}` and the `files.roots` names as placeholders, and `config_prop`, the system property through which Nano tells the framework's home-screen launch where RetroArch's live config on device storage is (RetroArch's: `sys.gammaos.retroarch.cfg_dir`); that framework launch stays code for now (per_device_config_plan.md §2.8) | §5.7, §2.7 |
 | `launch.linux[]` | `{id, name, systems, exts, argv, core, core_file, frontend}`: `argv` is a list of tokens with `{file.path}`, `{core.path}`, `{append}` and the `files.roots` names as placeholders, never run through a shell; `core` names a libretro core for a RetroArch entry; `core_file` is the core's file name as a template with `{core}` (RetroArch's: `{core}_libretro.so`), which fills `{core.path}` and through which `systems.json`'s `coreSo` is read (the `launch.android` entry's template) and written; `frontend: libretro` (origin `system` only) marks the entry that takes `systems.json`'s `libretro-core` launches | §5.7, §8.3 |
@@ -220,7 +220,7 @@ OA-54 (`docs/linux/DECISIONS.md`) makes the definition the only source of an emu
   - `imported`: `card_folder` is forced to `user-<id>`, as today. `files.settings` entries with `base: data` stay in the device's local set and never go to the card set (section 6's rule that an imported definition cannot sync private data to the card). `point: bind` is refused, since it needs a root mount. `point: config_key` may name only the definition's own settings files, like `provision[].file`. `launch.android` passes the player validation (section 3). `launch.linux`'s `argv[0]` must be an executable in the image or under the definition's own `share` root, and runs as `nano`.
   - Overriding a built-in id keeps today's rule (`packages` a subset of the built-in's). An override's `files.shared` may move or narrow the built-in's shared storage within the same card folder, never add a folder outside it.
 - **Signing (sections 2 and 8).** The new fields grant no access. They name only files inside the definition's own folders and its card folder, which Nano already writes as root for `provision`. All files access and SAF grants still need a `system` or `index` origin, a signer pin match and consent. So a `folder` that the emulator reads through a SAF grant (Azahar's folder, for example) works for a user emulator only with those. Linux has no APK signer: a Linux definition's trust is its origin alone.
-- **User-editable.** Definitions and the per-device sets are plain, documented files (OA-54), with the schema `linux/schema/emulator-def.schema.json` (new). A user edits a copy and imports it (section 8); Nano never acts on a file it has not validated and recorded. Whether the device's set on the card keeps a copy of its user definitions is D12.
+- **User-editable.** Definitions and the per-device sets are plain, documented files (OA-54), with the schema `linux/schema/emulator-def.schema.json` (new). A user edits a copy and imports it (section 8); Nano never acts on a file it has not validated and recorded. This device's user definitions also go into its set on the card, with the local copy as their mirror (D12, OA-55 Q21).
 
 ### 2. Registry: detection, signer check, grants
 
@@ -344,7 +344,7 @@ The 14 C++ readers stay. `defaultSystemFor` (P:11309-11317) consults the definit
   "setting": [{"file": "${appmedia}/files/settings.ini", "format": "ini", "section": "MemoryCards", "key": "Directory", "subdir": "memcards"}],
   "saf":   {"pref_file": "", "key": ""},
   "all_files": false,
-  "needs_card_to_start": true
+  "needs_card_to_start": false
 }
 ```
 - `card_folder`: must match `^[a-z0-9_-]{1,32}$`. Built-in group folder names (`NanoSdMove.cpp` `kGroupPkg[]`, P:64857-64897: `dolphin`, `retroarch`, ...) and a name another definition already uses are refused, and the import fails on a clash. For `imported` definitions Nano forces the prefix `user-` (`user-<id>`), so a user file can't write into a shipped definition's folder.
@@ -354,7 +354,7 @@ The 14 C++ readers stay. `defaultSystemFor` (P:11309-11317) consults the definit
   - `base: "media"` is allowed for every origin (`Android/data` is already outside the app's private data);
   - `base: "data"` only for `system` and `index` origins, only for `shared_prefs` or named files, with a size cap per item (1 MB). An `imported` definition can't sync private data;
   - the confirm screen says "copies <app>'s private settings to the card, where other apps can read and change them" when a `data` item is present.
-- `setting`: point one key in an `ini` or `xml_prefs` file at the card path (strategy A, generic formats only). From OA-54 on it is a `files.shared` entry with `point.config_key` (§1a): the path is written before each launch and the `rest` value (by default the shared-root path itself, so the emulator opened outside Nano uses the same copy) put back after it.
+- `setting`: point one key in an `ini` or `xml_prefs` file at the card path (strategy A, generic formats only). From OA-54 on it is a `files.shared` entry with `point.config_key` (§1a): the shared root's path is written before each launch and stays between launches, so the emulator opened outside Nano uses the same copy.
 - `saf`: give the app `emulator_config/<card_folder>` as a picked folder and write the tree URI into a prefs key (strategy B). Needs registry consent.
 - `all_files`: request All files access through the registry (verified + consent, origin `system` or `index`).
 
@@ -365,10 +365,10 @@ The 14 C++ readers stay. `defaultSystemFor` (P:11309-11317) consults the definit
 - `emusync::items()` comes from the definitions only, shipped ones included (`kItems` becomes their data, §1a), rebuilt when the definition stamp changes.
 - Every rule passes through `sdSourceRoot`, `sdTooBroad`, `sdAppPathSafe` and the "link only into this drive's `emulator_config/<card_folder>`" check. These cover the app's own files; the card copy is covered by the `sync` and `card_folder` rules above.
 
-**Card out.** Which rule applies depends on usb_storage_plan.md:
+**Card out.** Which rule applies depends on per_device_config_plan.md's phase 3:
 - **Before it lands:** today's rule. `needs_card_to_start` makes a definition group block the launch with the usual message while its drive is out (`README.md:586-587`).
-- **After it lands:** under OA-52 and OA-53 shared storage has no device mirror, so per_device_config_plan.md §2.7 recommends that an emulator with shared storage on the card waits for the card, and the fallback below covers settings only (its owner question 20). If the owner chooses the fallback for shared storage too: `needs_card_to_start` maps to its fallback. Sync items fall back to internal copies like pack-ins (its option A or B). For `link` groups, the links point at the missing drive, so on removal each link is swapped for an internal folder (empty, or the mirror if option A keeps one); when the drive returns, the internal contents are copied back without overwriting (the drive wins) and the links are restored. The same swap is needed for Dolphin and hakuX, so it belongs in usb_storage_plan.md and definitions reuse it.
-- Order: Phase 5 ships either before usb_storage_plan.md with the blocking rule, or after it with the swap. It doesn't define a third behaviour.
+- **After it lands (OA-55 Q20, per_device_config_plan.md §2.7):** shared storage has no device mirror (OA-52, OA-53), so an emulator whose shared storage is on the card starts from an internal fallback: an empty internal folder per card folder becomes the shared root, so `link` groups' links, `config_key` keys and a `folder` emulator's folder point at it. Settings come from the device's local set, which is complete. When the card returns, what was written to the fallback is merged back (a file the card lacks is copied; in a clash the card wins and the fallback's file is kept once in `emulator_config/conflicts/<id>/`), the links and keys point at the card again, and Settings says so once. `needs_card_to_start: true` keeps the blocking rule for an emulator that cannot run without its drive. Dolphin and hakuX use the same fallback, and usb_storage_plan.md's drive removal reuses it.
+- Order: Phase 5 ships either before that phase with the blocking rule, or after it with the fallback. It doesn't define a third behaviour.
 - `emuSdSlotCard()` becomes `emuSettingsDrive()` there, and definition groups get it with no extra work.
 
 **Unknown emulator:** nothing moves automatically. **(decide)** D5: offer an experimental "Keep this app's files on the card" that links every top-level folder of `Android/data/<pkg>/files` except `cache`/`shaders`, or nothing (recommended for the first version).
@@ -458,7 +458,7 @@ Each phase says what is code and what is data.
 - `readDeclarative`, the gammapad virtual-descriptor rule, `defaults_convention` through `PadModel`, DuckStation fixtures captured in Phase 0.
 
 **Phase 5: storage and BIOS (code: Nano; data: `storage`, `bios`).**
-- Dynamic groups, definition sync items (§1a's `files` entries) with the origin rules, `card_folder` checks, card-out behaviour per usb_storage_plan.md's state (section 6), the D5 choice.
+- Dynamic groups, definition sync items (§1a's `files` entries) with the origin rules, `card_folder` checks, card-out behaviour (section 6: the blocking rule or the internal fallback), the D5 choice.
 - `SLOT_DEFINITION` in the BIOS installer.
 - DuckStation `storage` and `bios` blocks per Phase 0 (link for the Play line; SAF if the beta's data-location setting can take a granted folder, UNVERIFIED).
 
@@ -482,7 +482,7 @@ Each phase says what is code and what is data.
 - **(decide) D9:** signer check: accept any certificate in the app's rotation lineage (`hasSigningCertificate`, simpler), or only the current signer, with a rotation treated as "signer changed: ask again" (stricter, recommended)?
 - **(decide) D10:** an imported definition gets no All files access or SAF grants (recommended), or gets them after a second confirm screen that says the source is unverified?
 - **(decide) D11:** where the import folder `Thimsy/emulators/` lives: internal shared storage only (as section 8 is drafted), the ES-DE Drive only (`usb_storage_plan.md`), or both? Recommended: both, always through **Import Definition...** and its confirm screen, never read live from a drive; this is what `linux_handheld_plan.md` decision 17 recommends for Linux. That decision and this one settle it together, and `android_launcher_plan.md` §3 item 8 follows.
-- **(decide) D12:** OA-54 keeps definitions locally or on the card. Recommended: with the SD card settings switch on, the device's set on the card carries a copy of its user definitions (`devices/<id>/emulators/<def id>.json`), and a copy changed on the card is used only after this device's Import Definition... screen accepts it. Or local only, imported again by hand after a reinstall. Settled with per_device_config_plan.md owner question 21.
+- **D12, settled by OA-55 Q21:** user definitions are part of this device's set. With the SD card settings switch on, the set on the card carries them (`devices/<id>/emulators/<def id>.json`) with the local copy as their mirror, and a copy changed on the card is used only after this device's Import Definition... screen accepts it (per_device_config_plan.md §2.8). Still open (`TODO.md`): how a custom emulator's settings are handled between devices when one of them does not have that emulator installed.
 
 ## Risks
 
@@ -495,7 +495,7 @@ Each phase says what is code and what is data.
 - **Private data on the card.** `base: "data"` sync puts an app's private settings where other apps can read and change them. Mitigation: origin rule, `shared_prefs` or named files only, size cap, a line on the confirm screen.
 - **Duplicated lists drift.** `PACK_IN_EMULATORS` exists twice already. The registry must feed `NanoPermGrantBridge`, `ThimsyStorageDenylist` and `NanoUriGrant` from one place.
 - **HashMap order** in profile loading picks a random winner today; fixed in phase 1.
-- **Card or drive out with linked folders:** the app may crash or recreate empty folders. Mitigation: launch gating as for Dolphin, or the link swap once usb_storage_plan.md lands.
+- **Card or drive out with linked folders:** the app may crash or recreate empty folders. Mitigation: the links point at the internal fallback while the card is out and its files are merged back (section 6), or `needs_card_to_start` for an emulator that cannot run without its drive.
 - **gammapad changes what "positional" means** and which device a device-keyed app binds. Mitigation: the three-state table in section 5, Phase 0 step 5.
 - **SELinux** for root-created files inside `/data/data/<pkg>`: wrong MLS level can block the app from rewriting them (inference). Mitigation: `restorecon` via `appFileWrite`; check `ls -Z` on a device.
 
@@ -540,7 +540,7 @@ On a Cube with the 1.4.4 build:
 8. Button map over DuckStation shows the dualshock drawing with its binds (or "assumed defaults"), and the Quit row, with gammapad off, on with swap off, and on with swap on. An app with no definition shows the Quit row.
 9. Import Definition... from `/sdcard/Thimsy/emulators` shows the confirm screen with the origin "imported"; a definition that writes outside its package's folders, lists a system app, uses `fallback` as its id, or has a player with `--user` is refused with a reason.
 10. Consent screen for DuckStation names the app, the access and the origin; with a non-matching signer (a re-signed APK, installed after an uninstall), no grants at any point and a "signature doesn't match" note. An imported definition gets no grants (D10).
-11. Move Emulator Files to microSD moves DuckStation's memcards and states; DuckStation still finds them; card out blocks its launch with the usual message, also after usb_storage_plan.md, since memcards and states are shared storage with no internal copy (per_device_config_plan.md §2.7), unless the owner picks that plan's fallback for shared storage (its owner question 20); card back, games start.
+11. Move Emulator Files to microSD moves DuckStation's memcards and states; DuckStation still finds them; card out: DuckStation starts from the internal fallback, and a memory card save made then is on the card once the card is back (per_device_config_plan.md §2.7, OA-55 Q20); card back, games start.
 12. With usb_storage_plan.md in: Emulator Settings Drive on a USB drive; pull it during the home screen and during a DuckStation game; DuckStation's links are swapped to internal and restored when the drive returns, with nothing lost.
 13. Install Your Own BIOS Files with a PS1 BIOS puts it where DuckStation looks; DuckStation boots with it.
 14. Update DuckStation (Play to beta): binds come back after its settings reset; "not tested" note if the version isn't listed; grants kept (same key).
@@ -619,8 +619,7 @@ Draft file `mods/hotkeys/duckstation.json`. Everything marked `UNVERIFIED` in th
   },
   "storage": {
     "card_folder": "duckstation",
-    "all_files": false,
-    "needs_card_to_start": true
+    "all_files": false
   },
   "bios": [{"system": "psx", "dir": "${appmedia}/files/bios"}]
 }
