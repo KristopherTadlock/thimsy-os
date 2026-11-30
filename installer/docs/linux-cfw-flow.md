@@ -573,8 +573,13 @@ card", `firmware` "Adding the firmware", `finish` "Finishing the card",
    `drive_protected`, `drive_too_small`.
 2. **fetch_firmware.** Every firmware file of the device and the chosen
    packs, each from its URLs in order, checked by size and sha256
-   (`hash_mismatch` after one retry from the next URL), into memory (up to
-   64 MiB, else a temporary folder), or the cache with `--keep-in`.
+   (`hash_mismatch` after one retry from the next URL), into a temporary
+   folder (removed at the end), or the cache with `--keep-in`; then each is
+   read into memory for `fatpack`. Peak memory is the firmware plus the
+   whole info volume (up to 128 MiB on RK3566), which a computer that
+   writes cards has to spare. Reading the files from disk while `fatpack`
+   makes the volume would lower it, if a device's firmware ever grows that
+   large.
    `thimsy-release` files come out of the release's fixes tar, which is
    checked first. Then `fatpack` makes the whole info FAT in memory (the
    README, `firmware/`, the licence texts, `firmware.json`; catalog 6.1.1;
@@ -1009,3 +1014,18 @@ swapping a card, the wipe's new fingerprint).
   with pictures (plan 8.4).
 - Boot facts: `start` and `back_to_internal` drive the Done steps.
 - Tests added for each of these, the broker and the mount veto.
+
+The engine's review (2026-11-29) then changed:
+
+- Drives: every SATA, ATA, NVMe, SAS, SCSI, RAID or PCIe disk is internal,
+  whatever its hot-plug flags (question 9); the table rules the drive
+  layers must follow are written down, and a superfloppy counts as no table.
+- `card-write`: `--confirm-size` for `typed` drives; the handle's read-only
+  flag checked; the drive lock in the user's state folder, taken with
+  `--keep-in` too; with `--keep-in`, the space check and every part
+  downloaded before the card is touched; `drive_after` on wipe errors too.
+- Error codes: a refused zstd stream that arrived whole is `hash_mismatch`;
+  a probe read that fails is `verify_failed`.
+- The cache names every file by the start of its sha256 and its name.
+- The cards file: one path as two files is refused; `card-assemble` takes
+  `file://` addresses in every build.
