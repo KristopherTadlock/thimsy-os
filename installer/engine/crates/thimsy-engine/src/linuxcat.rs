@@ -832,6 +832,61 @@ impl Cards {
         fatpack::plan(&spec, &fs, &dirs).map(|_| ())
     }
 
+    /// Whether the info volume holds the device's own firmware with
+    /// `packs` (and `firmware.json`), as [`Cards::check_fits`] counts it.
+    pub fn packs_fit(&self, d: &Device, packs: &[&Pack]) -> bool {
+        let Some(layout) = self.layout_of(d) else {
+            return false;
+        };
+        let files = self.card_files(d, packs);
+        let json = self.firmware_json(d, packs, &files);
+        self.check_fits(d, layout, Some((files.as_slice(), json.len())))
+            .is_ok()
+    }
+
+    /// Refuses packs that don't fit the info volume with the device's own
+    /// firmware and its default packs (`bad_input`), before anything is
+    /// downloaded. A pack goes on the card whole or not at all; nothing is
+    /// left out to make room (DEVICE-CATALOG 4.3, OA-62). The default card
+    /// fitting is checked when the cards file is loaded.
+    pub fn check_packs_fit(&self, d: &Device, chosen: &[&Pack]) -> Result<()> {
+        if self.packs_fit(d, chosen) {
+            return Ok(());
+        }
+        let defaults: Vec<&Pack> = chosen.iter().copied().filter(|p| p.default).collect();
+        let asked: Vec<&Pack> = chosen.iter().copied().filter(|p| !p.default).collect();
+        if asked.is_empty() {
+            let layout = self
+                .layout_of(d)
+                .ok_or_else(|| bad(format!("{} has no layout", d.id)))?;
+            let files = self.card_files(d, chosen);
+            let json = self.firmware_json(d, chosen, &files);
+            return self
+                .check_fits(d, layout, Some((files.as_slice(), json.len())))
+                .with_context(|| format!("{}'s firmware", d.id));
+        }
+        // Name the pack that doesn't fit by itself, else all that were
+        // asked for: together they don't.
+        let alone = asked.iter().copied().find(|p| {
+            let mut v = defaults.clone();
+            v.push(*p);
+            !self.packs_fit(d, &v)
+        });
+        let ids = match alone {
+            Some(p) => p.id.clone(),
+            None => asked.iter().map(|p| p.id.as_str()).collect::<Vec<_>>().join(", "),
+        };
+        Err(EngineError::new(
+            Code::BadInput,
+            format!(
+                "the firmware pack {ids} doesn't fit in the info partition of the {} card with the device's own firmware",
+                d.name
+            ),
+        )
+        .hint("This extra doesn't fit on this device's card. Turn it off, then try again.")
+        .into())
+    }
+
     /// Every check of the format (linux-cfw-flow 4): names, hashes, URLs,
     /// paths, layouts, parts, and each installable device in full.
     pub fn check(&self) -> Result<()> {

@@ -1,10 +1,10 @@
 //! The `linux_catalog` and `card_plan` lines and the Done step's guides
 //! (linux-cfw-flow 5.2, 5.3).
 
-use super::linux::{fixture, DEVICE};
+use super::linux::{fixture, fixture_json, parse_value, DEVICE};
 use crate::cardplan::{self, guides};
 use crate::error::{code_of, Code};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 fn titles(v: &Value, key: &str) -> Vec<String> {
     v[key]
@@ -46,18 +46,105 @@ fn plan_sizes_add_up() {
     assert_eq!(p["min_bytes"], 16 << 20);
     assert!(p["space"].is_null());
     let packs = p["packs"].as_array().unwrap();
-    assert_eq!(packs[0]["id"], "usb-wifi");
+    assert_eq!(packs[0]["id"], "usb-adapters");
     assert_eq!(packs[0]["on"], false);
 }
 
 #[test]
 fn a_pack_adds_its_files() {
     let c = fixture();
-    let p = cardplan::plan_line(&c, DEVICE, &["usb-wifi".into()], None).unwrap();
+    let p = cardplan::plan_line(&c, DEVICE, &["usb-adapters".into()], None).unwrap();
     assert_eq!(p["firmware"]["files"], 5);
     assert_eq!(p["packs"][0]["on"], true);
     let err = cardplan::plan_line(&c, DEVICE, &["nope".into()], None).unwrap_err();
     assert_eq!(code_of(&err).0, Code::BadInput);
+}
+
+/// The fixture with its device's pack changed by `f`.
+fn with_pack(f: impl FnOnce(&mut Value)) -> serde_json::Value {
+    let mut v = fixture_json();
+    let d = v["devices"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|d| d["id"] == DEVICE)
+        .unwrap();
+    f(&mut d["packs"][0]);
+    v
+}
+
+#[test]
+fn the_pack_is_explained_in_plain_words() {
+    let p = cardplan::plan_line(&fixture(), DEVICE, &[], None).unwrap();
+    let pack = &p["packs"][0];
+    assert_eq!(pack["id"], "usb-adapters");
+    assert_eq!(pack["name"], "USB Wi-Fi and Bluetooth adapters");
+    assert_eq!(pack["summary"], "Firmware for USB Wi-Fi and Bluetooth adapters");
+    assert_eq!(pack["default"], false);
+    assert_eq!(pack["fits"], true);
+    assert!(pack["note"].is_null());
+    assert_eq!(pack["bytes"], 500);
+}
+
+#[test]
+fn a_default_pack_is_on_without_asking() {
+    let c = parse_value(&with_pack(|p| p["default"] = json!(true))).unwrap();
+    let p = cardplan::plan_line(&c, DEVICE, &[], None).unwrap();
+    let pack = &p["packs"][0];
+    assert_eq!(pack["default"], true);
+    assert_eq!(pack["on"], true);
+    assert_eq!(pack["fits"], true);
+    assert_eq!(
+        pack["note"],
+        "Always on for this device: its Wi-Fi comes from a USB adapter."
+    );
+    assert_eq!(p["firmware"]["files"], 5);
+    assert_eq!(p["firmware"]["bytes"], 1000 + 2000 + 2000 + 300 + 500);
+    // Its file is downloaded too; asking for it as well changes nothing.
+    let off = cardplan::plan_line(&fixture(), DEVICE, &[], None).unwrap();
+    assert_eq!(
+        p["download_bytes"].as_u64().unwrap(),
+        off["download_bytes"].as_u64().unwrap() + 500
+    );
+    let asked = cardplan::plan_line(&c, DEVICE, &["usb-adapters".into()], None).unwrap();
+    assert_eq!(asked["download_bytes"], p["download_bytes"]);
+    assert_eq!(asked["firmware"]["files"], 5);
+}
+
+#[test]
+fn a_pack_that_doesnt_fit_is_refused_not_squeezed_in() {
+    // 2 MB of adapter firmware: more than the 1 MiB info partition holds.
+    let v = with_pack(|p| p["firmware"][0]["bytes"] = json!(2_000_000));
+    let c = parse_value(&v).unwrap();
+    let p = cardplan::plan_line(&c, DEVICE, &[], None).unwrap();
+    let pack = &p["packs"][0];
+    assert_eq!(pack["fits"], false);
+    assert_eq!(pack["on"], false);
+    assert_eq!(
+        pack["note"],
+        "It doesn't fit on this device's card, so it can't be added."
+    );
+    assert_eq!(p["firmware"]["files"], 4);
+    // Asked for anyway: refused, with what to do.
+    let err = cardplan::plan_line(&c, DEVICE, &["usb-adapters".into()], None).unwrap_err();
+    let (code, hint) = code_of(&err);
+    assert_eq!(code, Code::BadInput);
+    assert_eq!(
+        hint.as_deref(),
+        Some("This extra doesn't fit on this device's card. Turn it off, then try again.")
+    );
+    assert!(format!("{err:#}").contains("usb-adapters"), "{err:#}");
+}
+
+#[test]
+fn a_default_pack_that_doesnt_fit_refuses_the_cards_file() {
+    let v = with_pack(|p| {
+        p["default"] = json!(true);
+        p["firmware"][0]["bytes"] = json!(2_000_000);
+    });
+    let err = parse_value(&v).unwrap_err();
+    assert_eq!(code_of(&err).0, Code::BadPackage);
+    assert!(format!("{err:#}").contains("test-arc-d's firmware"), "{err:#}");
 }
 
 #[test]

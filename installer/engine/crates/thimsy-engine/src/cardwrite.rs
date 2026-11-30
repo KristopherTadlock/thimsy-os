@@ -772,6 +772,10 @@ fn prepare<'a>(
     let layout = cards.layout_of(d).context("the device has no layout")?;
     let slots = cards.parts_of(d)?;
     let packs = cards.packs_of(d, packs)?;
+    // A pack that doesn't fit is refused before anything is downloaded.
+    if firmware {
+        cards.check_packs_fit(d, &packs)?;
+    }
     let files = cards.card_files(d, &packs);
     let (_, info) = layout.info_entry().context("the layout has no info entry")?;
     rep.stage("fetch_firmware", "Downloading the firmware");
@@ -1372,6 +1376,8 @@ pub fn write(
         return Err(not_installable(d));
     }
     let needs = needs_of(cards, d)?;
+    // An unknown pack, or one that doesn't fit, before the drive is looked at.
+    cards.check_packs_fit(d, &cards.packs_of(d, &opts.packs)?)?;
     let (raw, drive) = confirmed_drive(host, opts, needs)?;
     let keep = opts.library == LibraryChoice::Keep;
     let library = match (drive.library.is_some(), keep) {

@@ -122,7 +122,7 @@
          "bytes": 400, "sha256": "aaaa000000000000000000000000000000000000000000000000000000000004"}
       ],
       "packs": [
-        {"id": "usb-wifi", "name": "USB Wi-Fi and Bluetooth adapter firmware", "default": false, "firmware": [
+        {"id": "usb-adapters", "name": "USB Wi-Fi and Bluetooth adapter firmware", "default": false, "firmware": [
           {"path": "mediatek/mt7601u.bin", "purpose": "wifi", "load": "file", "scope": "pack",
            "source": {"kind": "linux-firmware", "tag": "20260309", "path": "mediatek/mt7601u.bin"},
            "licence": "Redistributable.",

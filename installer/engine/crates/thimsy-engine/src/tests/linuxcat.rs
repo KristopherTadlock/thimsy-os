@@ -77,7 +77,7 @@ fn card_files_are_the_file_entries_and_chosen_packs() {
             "rtw88/rtw8821c_fw.bin"
         ]
     );
-    let packs = c.packs_of(d, &["usb-wifi".to_string()]).unwrap();
+    let packs = c.packs_of(d, &["usb-adapters".to_string()]).unwrap();
     assert_eq!(c.card_files(d, &packs).len(), 5);
     let err = c.packs_of(d, &["nope".to_string()]).unwrap_err();
     assert_eq!(code_of(&err).0, Code::BadInput);
@@ -397,4 +397,30 @@ fn source_names() {
     let d = c.device(DEVICE).unwrap();
     assert_eq!(d.firmware[0].source.display(), "linux-firmware 20260309");
     assert_eq!(d.firmware[1].source.display(), "ROCKNIX 20261101");
+}
+
+#[test]
+fn a_default_pack_is_on_and_a_pack_that_doesnt_fit_is_refused() {
+    let mut v = fixture_json();
+    device_mut(&mut v, DEVICE)["packs"][0]["default"] = json!(true);
+    let c = parse_value(&v).unwrap();
+    let d = c.device(DEVICE).unwrap();
+    assert_eq!(d.default_packs(), ["usb-adapters"]);
+    let packs = c.packs_of(d, &[]).unwrap();
+    assert_eq!(packs.len(), 1);
+    assert!(c.packs_fit(d, &packs));
+    c.check_packs_fit(d, &packs).unwrap();
+    assert_eq!(c.card_files(d, &packs).len(), 5);
+
+    let mut v = fixture_json();
+    device_mut(&mut v, DEVICE)["packs"][0]["firmware"][0]["bytes"] = json!(2_000_000);
+    let c = parse_value(&v).unwrap();
+    let d = c.device(DEVICE).unwrap();
+    let packs = c.packs_of(d, &["usb-adapters".to_string()]).unwrap();
+    assert!(!c.packs_fit(d, &packs));
+    let err = c.check_packs_fit(d, &packs).unwrap_err();
+    assert_eq!(code_of(&err).0, Code::BadInput, "{err:#}");
+    // Without it the card is as before.
+    assert!(c.packs_fit(d, &[]));
+    c.check_packs_fit(d, &[]).unwrap();
 }

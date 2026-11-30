@@ -9,7 +9,7 @@ use crate::error::{code_of, Code};
 use crate::events::{Event, Reporter, Sink};
 use crate::fetch::Cache;
 use crate::i18n::tr;
-use crate::linuxcat::{BackKind, Cards, Device, Internal, Loaded, StartKind};
+use crate::linuxcat::{BackKind, Cards, Device, Internal, Load, Loaded, Pack, Scope, StartKind};
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -121,6 +121,56 @@ pub fn part_title(name: &str) -> String {
         "data" => tr("Settings partition"),
         other => other.to_string(),
     }
+}
+
+/// The id of the USB adapter pack (DEVICE-CATALOG 4.3, OA-62): the
+/// firmware of common USB Wi-Fi and Bluetooth adapter chips.
+pub const USB_ADAPTERS: &str = "usb-adapters";
+
+/// A pack's name, for the Downloads step. Pack ids are a small fixed set
+/// the installer knows (DEVICE-CATALOG 4.3); another one shows the
+/// catalog's name.
+pub fn pack_title(p: &Pack) -> String {
+    match p.id.as_str() {
+        USB_ADAPTERS => tr("USB Wi-Fi and Bluetooth adapters"),
+        _ => tr(&p.name),
+    }
+}
+
+/// What a pack is, in plain words.
+pub fn pack_summary(p: &Pack) -> String {
+    match p.id.as_str() {
+        USB_ADAPTERS => tr("Firmware for USB Wi-Fi and Bluetooth adapters"),
+        _ => String::new(),
+    }
+}
+
+/// Why a pack is always on, or why it can't be added (`fits` false), or
+/// None.
+pub fn pack_note(p: &Pack, fits: bool) -> Option<String> {
+    if p.default && p.id == USB_ADAPTERS {
+        Some(tr("Always on for this device: its Wi-Fi comes from a USB adapter."))
+    } else if !fits {
+        Some(tr("It doesn't fit on this device's card, so it can't be added."))
+    } else {
+        None
+    }
+}
+
+/// The bytes a pack adds to the card: its files the device's own list
+/// doesn't already hold (the fork leaves those out of the pack already).
+pub fn pack_bytes(d: &Device, p: &Pack) -> u64 {
+    let own: BTreeSet<&str> = d
+        .firmware
+        .iter()
+        .filter(|f| f.scope == Scope::Device && f.load == Load::File)
+        .map(|f| f.path.as_str())
+        .collect();
+    p.firmware
+        .iter()
+        .filter(|f| f.load == Load::File && !own.contains(f.path.as_str()))
+        .map(|f| f.bytes)
+        .sum()
 }
 
 /// `keys` joined with the language's "and".
@@ -340,6 +390,7 @@ pub fn plan_line(cards: &Cards, device: &str, packs: &[String], keep_in: Option<
         })
         .collect();
     let chosen = cards.packs_of(d, packs)?;
+    cards.check_packs_fit(d, &chosen)?;
     let files = cards.card_files(d, &chosen);
     let sources: BTreeSet<String> = files.iter().map(|f| f.source.display()).collect();
     let list: Vec<Value> = files
@@ -350,13 +401,22 @@ pub fn plan_line(cards: &Cards, device: &str, packs: &[String], keep_in: Option<
         })
         .collect();
     let firmware_bytes: u64 = files.iter().map(|f| f.bytes).sum();
+    let defaults: Vec<&Pack> = d.packs.iter().filter(|p| p.default).collect();
     let pack_list: Vec<Value> = d
         .packs
         .iter()
         .map(|p| {
-            json!({"id": p.id, "name": tr(&p.name), "default": p.default,
+            // A default pack fits (checked when the cards file is loaded);
+            // another one fits when the card holds it with the defaults.
+            let fits = p.default || {
+                let mut v = defaults.clone();
+                v.push(p);
+                cards.packs_fit(d, &v)
+            };
+            json!({"id": p.id, "name": pack_title(p), "summary": pack_summary(p),
+                "note": pack_note(p, fits), "default": p.default, "fits": fits,
                 "on": chosen.iter().any(|c| c.id == p.id),
-                "bytes": p.firmware.iter().map(|f| f.bytes).sum::<u64>()})
+                "bytes": pack_bytes(d, p)})
         })
         .collect();
     let (part_bytes, fw_download) = download_bytes(cards, d, packs)?;

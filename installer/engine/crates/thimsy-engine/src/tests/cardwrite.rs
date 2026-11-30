@@ -136,6 +136,68 @@ fn first_mib_is_written_last_and_eject_comes_before_release() {
     assert_eq!(host.log.ops().last(), Some(&Op::Eject));
 }
 
+fn stages_of(sink: &crate::events::MemorySink) -> Vec<String> {
+    sink.0
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match e {
+            Event::Stage { stage, .. } => Some(stage.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_default_pack_goes_on_the_card_without_asking() {
+    let mut b = build();
+    let d = b.cards.devices.iter_mut().find(|d| d.id == DEVICE).unwrap();
+    d.packs[0].default = true;
+    b.cards.check().unwrap();
+    let card = blank_card(b.dir.path(), "card.img", CARD_BYTES);
+    let host = Host::new(vec![disk(&card, CARD_BYTES)]);
+    let drive = listed(&host, &host.disks[0], &b.cards);
+    let (rep, _) = reporter();
+    let r = cardwrite::write(&b.cards, &write_opts(&drive, LibraryChoice::Unset), &host, &rep)
+        .unwrap();
+    assert_eq!(r["firmware_files"], 5);
+    assert_eq!(r["packs"], serde_json::json!(["usb-adapters"]));
+    let info = read_file(&card, 6 * MIB, MIB as usize);
+    let fw = &b.firmware["mediatek/mt7601u.bin"];
+    assert!(info.windows(fw.len()).any(|w| w == &fw[..]));
+}
+
+#[test]
+fn a_pack_that_doesnt_fit_is_refused_before_anything_is_downloaded() {
+    let mut b = build();
+    let d = b.cards.devices.iter_mut().find(|d| d.id == DEVICE).unwrap();
+    // More than the 1 MiB info partition holds.
+    d.packs[0].firmware[0].bytes = 2_000_000;
+    let card = blank_card(b.dir.path(), "card.img", CARD_BYTES);
+    let host = Host::new(vec![disk(&card, CARD_BYTES)]);
+    let drive = listed(&host, &host.disks[0], &b.cards);
+    let mut opts = write_opts(&drive, LibraryChoice::Unset);
+    opts.packs = vec!["usb-adapters".into()];
+    let (rep, sink) = reporter();
+    let err = cardwrite::write(&b.cards, &opts, &host, &rep).unwrap_err();
+    assert_eq!(code_of(&err).0, Code::BadInput, "{err:#}");
+    assert!(format!("{err:#}").contains("usb-adapters"), "{err:#}");
+    assert_eq!(stages_of(&sink), ["check"]);
+    assert_eq!(*host.opened.borrow(), 0);
+    assert!(host.log.ops().is_empty());
+    assert!(read_file(&card, 0, MIB as usize).iter().all(|&x| x == 0));
+    assert!(drive_after_of(&err).is_none());
+    // A dry run says the same.
+    opts.dry_run = true;
+    let err = cardwrite::write(&b.cards, &opts, &host, &rep).unwrap_err();
+    assert_eq!(code_of(&err).0, Code::BadInput);
+    // Without the pack the card is written.
+    opts.dry_run = false;
+    opts.packs.clear();
+    let r = cardwrite::write(&b.cards, &opts, &host, &rep).unwrap();
+    assert_eq!(r["firmware_files"], 4);
+}
+
 #[test]
 fn dry_run_touches_no_drive() {
     let b = build();
