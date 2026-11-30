@@ -228,8 +228,11 @@ static void* thread_main(void* arg) {
                 }
             }
             if (tp_shade_should_free(&tp_g.shade, now)) tp_shade_free_locked();
+            /* Only what the re-shade above could act on: an atomic game (no SetCrtc kept) waits for
+             * O2's solo commit, and ticking for it would wake the thread for nothing. */
             pending_reshade = tp_g.shade.path == TP_PATH_S1 && tp_g.shade.last_flip_ns != 0 &&
-                              tp_g.shade.settings_shown != gen && (on || tp_g.shade.ring_on_screen);
+                              tp_g.shade.settings_shown != gen && (on || tp_g.shade.ring_on_screen) &&
+                              tp_g.last_game_fb != 0 && tp_g.have_setcrtc;
         }
         pthread_mutex_unlock(&tp_g.lock);
     }
