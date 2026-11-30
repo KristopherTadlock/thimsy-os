@@ -410,13 +410,13 @@
         },
         "per_device": {
           "device": "odroid-go-ultra",
-          "files": 67,
-          "bytes": 4925508,
+          "files": 68,
+          "bytes": 4941892,
           "linux_firmware_tag": "20261124",
           "default_packs": [
             "usb-adapters"
           ],
-          "note": "Its own list (4 files, 60,713 bytes) and the USB adapter pack (63 files, 4,864,795 bytes), on by default; powkiddy-rgb10-max-3-pro is the same size."
+          "note": "Its own list (5 files, 77,097 bytes, with the Thimsy addition meson/vdec/gxl_mpeg12.bin, 16,384 bytes) and the USB adapter pack (63 files, 4,864,795 bytes), on by default; powkiddy-rgb10-max-3-pro is the same size."
         },
         "packs": {
           "usb-adapters": {
@@ -439,7 +439,15 @@
           ]
         }
       ],
-      "note": "64 MiB (OA-63): the largest device's list (odroid-go-ultra, with the USB adapter pack, on by default, 4.70 MiB at linux-firmware 20261124) fits 32 MiB, plus 32 MiB of padding, with 58.6 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md)."
+      "thimsy_additions": [
+        {
+          "path": "meson/vdec/gxl_mpeg12.bin",
+          "purpose": "video",
+          "why": "the G12A/G12B video decoder loads it for MPEG-1 and MPEG-2; ROCKNIX's any.dat installs only meson/vdec/g12a*.bin (OA-65 item 5). 16,384 bytes at linux-firmware 20261124.",
+          "citation": "drivers/staging/media/meson/vdec/vdec_platform.c: vdec_formats_g12a's MPEG-1 and MPEG-2 firmware_path, and MODULE_FIRMWARE(\"meson/vdec/gxl_mpeg12.bin\") (Linux master, read on GitHub 2026-11-30)"
+        }
+      ],
+      "note": "64 MiB (OA-63): the largest device's list (odroid-go-ultra, with the USB adapter pack, on by default, 4.71 MiB at linux-firmware 20261124) fits 32 MiB, plus 32 MiB of padding, with 58.6 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md)."
     },
     {
       "family": "sm4450",
@@ -706,10 +714,11 @@
         },
         "per_device": {
           "device": "ayn-odin3",
-          "files": 19,
-          "bytes": 36527122,
+          "files": 20,
+          "bytes": 36552166,
           "linux_firmware_tag": "20261124",
-          "default_packs": []
+          "default_packs": [],
+          "note": "With the Thimsy addition qcom/gen80000_aqe.fw (25,044 bytes)."
         },
         "note": "ROCKNIX's full list for the family: its kernel-firmware.dat, regulatory.db and extra-firmware's SM8750 folder, which ROCKNIX's own image leaves out (FIRMWARE=\"\") (docs/linux/firmware-sizes.md)."
       },
@@ -725,7 +734,15 @@
           ]
         }
       ],
-      "note": "96 MiB (OA-63): the largest device's list (ayn-odin3, 34.83 MiB at linux-firmware 20261124) fits 64 MiB, plus 32 MiB of padding, with 60.3 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md)."
+      "thimsy_additions": [
+        {
+          "path": "qcom/gen80000_aqe.fw",
+          "purpose": "gpu",
+          "why": "the Adreno 830 driver asks for it; ROCKNIX's SM8750 kernel-firmware.dat names it on its last line, which has no newline, so ROCKNIX's install drops it (OA-65 item 6). 25,044 bytes at linux-firmware 20261124.",
+          "citation": "drivers/gpu/drm/msm/adreno/a8xx_catalog.c: the gen80000 entry's .fw[ADRENO_FW_AQE] = \"gen80000_aqe.fw\"; no MODULE_FIRMWARE (Linux master, read on GitHub 2026-11-30)"
+        }
+      ],
+      "note": "96 MiB (OA-63): the largest device's list (ayn-odin3, 34.86 MiB at linux-firmware 20261124) fits 64 MiB, plus 32 MiB of padding, with 60.3 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md)."
     },
     {
       "family": "sdm845",
@@ -54446,7 +54463,7 @@
         "files": [],
         "wifi": "built-in",
         "source": "inferred",
-        "note": "An M.2 Wi-Fi card on PCIe that the device tree does not name; taken to be an Intel AX210 (ROCKNIX ships iwlwifi and ibt only for RK3588). Any other Intel card needs other iwlwifi and ibt files (all ten and eight ROCKNIX ships: 17.4 MiB). Mali-G610 with the BSP kbase driver.",
+        "note": "An M.2 Wi-Fi card on PCIe that the device tree does not name; taken to be an Intel AX210 (ROCKNIX ships iwlwifi and ibt only for RK3588). The card carries the AX210's files only (OA-65 item 7), not every Intel card's (all ten iwlwifi and eight ibt files ROCKNIX ships, 17.4 MiB); another card needs its own component. Mali-G610 with the BSP kbase driver.",
         "modules": [
           "btintel",
           "btusb",
@@ -55971,7 +55988,7 @@
         "files": [],
         "wifi": "built-in",
         "source": "inferred",
-        "note": "An M.2 Wi-Fi card on PCIe that the device tree does not name; taken to be an Intel AX210 (ROCKNIX ships iwlwifi and ibt only for RK3588). Any other Intel card needs other iwlwifi and ibt files (all ten and eight ROCKNIX ships: 17.4 MiB). Mali-G610 with the BSP kbase driver.",
+        "note": "An M.2 Wi-Fi card on PCIe that the device tree does not name; taken to be an Intel AX210 (ROCKNIX ships iwlwifi and ibt only for RK3588). The card carries the AX210's files only (OA-65 item 7), not every Intel card's (all ten iwlwifi and eight ibt files ROCKNIX ships, 17.4 MiB); another card needs its own component. Mali-G610 with the BSP kbase driver.",
         "modules": [
           "btintel",
           "btusb",
@@ -57494,7 +57511,7 @@
         "files": [],
         "wifi": "usb-adapter",
         "source": "confirmed",
-        "note": "No Wi-Fi or Bluetooth on board; USB-C OTG in host mode takes a USB adapter. The video decoder's files. Mali-G52 and the audio need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet.",
+        "note": "No Wi-Fi or Bluetooth on board; USB-C OTG in host mode takes a USB adapter. The video decoder's files, meson/vdec/gxl_mpeg12.bin a Thimsy addition (OA-65 item 5). Mali-G52 and the audio need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet.",
         "modules": [
           "cfg80211",
           "meson_vdec"
@@ -57541,6 +57558,27 @@
             "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: meson/vdec/g12a*.bin (read on GitHub)",
             "named from the pool's meson/vdec/g12a*.bin by catalog/components.json"
           ],
+          "declared_by": []
+        },
+        {
+          "path": "meson/vdec/gxl_mpeg12.bin",
+          "purpose": "video",
+          "driver": "meson_vdec",
+          "comment": null,
+          "load": "file",
+          "scope": "device",
+          "source": {
+            "kind": "linux-firmware",
+            "tag": null,
+            "path": "meson/vdec/gxl_mpeg12.bin"
+          },
+          "licence": null,
+          "licence_note": "not known until the import reads linux-firmware's WHENCE",
+          "licence_files": [],
+          "origin": [
+            "Thimsy addition beyond ROCKNIX's pool (OA-65): drivers/staging/media/meson/vdec/vdec_platform.c: vdec_formats_g12a's MPEG-1 and MPEG-2 firmware_path, and MODULE_FIRMWARE(\"meson/vdec/gxl_mpeg12.bin\") (Linux master, read on GitHub 2026-11-30)"
+          ],
+          "note": "Thimsy addition: the G12A/G12B video decoder loads it for MPEG-1 and MPEG-2; ROCKNIX's any.dat installs only meson/vdec/g12a*.bin (OA-65 item 5). 16,384 bytes at linux-firmware 20261124.",
           "declared_by": []
         },
         {
@@ -58963,7 +59001,7 @@
         "files": [],
         "wifi": "usb-adapter",
         "source": "confirmed",
-        "note": "No Wi-Fi or Bluetooth on board; USB-C OTG in host mode takes a USB adapter. The video decoder's files. Mali-G52 and the audio need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet.",
+        "note": "No Wi-Fi or Bluetooth on board; USB-C OTG in host mode takes a USB adapter. The video decoder's files, meson/vdec/gxl_mpeg12.bin a Thimsy addition (OA-65 item 5). Mali-G52 and the audio need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet.",
         "modules": [
           "cfg80211",
           "meson_vdec"
@@ -59010,6 +59048,27 @@
             "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: meson/vdec/g12a*.bin (read on GitHub)",
             "named from the pool's meson/vdec/g12a*.bin by catalog/components.json"
           ],
+          "declared_by": []
+        },
+        {
+          "path": "meson/vdec/gxl_mpeg12.bin",
+          "purpose": "video",
+          "driver": "meson_vdec",
+          "comment": null,
+          "load": "file",
+          "scope": "device",
+          "source": {
+            "kind": "linux-firmware",
+            "tag": null,
+            "path": "meson/vdec/gxl_mpeg12.bin"
+          },
+          "licence": null,
+          "licence_note": "not known until the import reads linux-firmware's WHENCE",
+          "licence_files": [],
+          "origin": [
+            "Thimsy addition beyond ROCKNIX's pool (OA-65): drivers/staging/media/meson/vdec/vdec_platform.c: vdec_formats_g12a's MPEG-1 and MPEG-2 firmware_path, and MODULE_FIRMWARE(\"meson/vdec/gxl_mpeg12.bin\") (Linux master, read on GitHub 2026-11-30)"
+          ],
+          "note": "Thimsy addition: the G12A/G12B video decoder loads it for MPEG-1 and MPEG-2; ROCKNIX's any.dat installs only meson/vdec/g12a*.bin (OA-65 item 5). 16,384 bytes at linux-firmware 20261124.",
           "declared_by": []
         },
         {

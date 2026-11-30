@@ -180,8 +180,19 @@
                                                               "bytes": {"type": "integer", "minimum": 0},
                                                               "linux_firmware_tag": {"type": "string"}}}}}},
         "fixes": {"type": "array", "items": {"type": "object"}},
+        "thimsy_additions": {"type": "array", "items": {"$ref": "#/definitions/thimsy_addition"}},
         "note": {"type": ["string", "null"]}
       }
+    },
+    "thimsy_addition": {
+      "description": "OA-65: a linux-firmware file beyond ROCKNIX's pool that a driver of the family's hardware asks for, added to the pool by tools/catalog.py build, with why and the driver source that names it.",
+      "type": "object",
+      "required": ["path", "why", "citation"],
+      "additionalProperties": false,
+      "properties": {"path": {"type": "string", "minLength": 1},
+                     "purpose": {"type": "string", "enum": ["wifi", "bluetooth", "gpu", "video", "audio", "dsp", "modem",
+                                                            "panel", "regdb", "other"]},
+                     "why": {"type": "string", "minLength": 1}, "citation": {"type": "string", "minLength": 1}}
     },
     "measured_device": {
       "description": "OA-62, OA-63: the family's largest single device's list, with the packs that are on by default for it (default_packs), measured at the newest linux-firmware tag known. info_mib is the smallest 32 MiB step whose FAT holds it, plus 32 MiB of padding.",
