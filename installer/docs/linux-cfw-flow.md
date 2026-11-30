@@ -232,8 +232,8 @@ Done.
   and device tree", "System", "Settings partition", and its download size),
   the firmware (count, size, where from), each pack with a switch, and the
   total. The firmware is the device's own list (OA-62), not the family's:
-  204 KB in 5 files on the RG ARC-D, under 4 MB on every Rockchip, Allwinner
-  and Amlogic device, and up to about 45 MB on the Qualcomm ones (the AYN
+  204 KB in 5 files on the RG ARC-D, about 4 MB at most on the Rockchip, Allwinner
+  and Amlogic devices (about 5 MB with the USB adapter pack), and up to about 45 MB on the Qualcomm ones (the AYN
   Thor; the fork's firmware-sizes.md, section 11).
 - The pack: "USB Wi-Fi and Bluetooth adapters", with "Firmware for USB
   Wi-Fi and Bluetooth adapters" and its size under it. Off unless the
