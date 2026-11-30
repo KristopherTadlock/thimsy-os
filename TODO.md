@@ -125,6 +125,7 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
 - **Pending from the user:** RetroArch buttons with Controller Enable off reported wrong; waiting on the adb output (keylayout in use, `retroarch.cfg` binds, remaps).
 
 ### Button map overlay (button_map_overlay_plan.md): phases 1-5 done
+- [ ] **Android change: the button map pauses the game (owner, OA-71, 2026-11-30).** `NanoMenuButtonMap` never pauses today (`nano/NanoMenuButtonMap.cpp`:17-20: the overlay is up with `drop_input` only). Over a running app it must pause the foreground game while the map is shown, the same way the Quick Menu will (OA-69 Q4), and resume it when the map closes; opened from the Quick Menu, the game stays under the one pause. Linux does the same through the hook's gate (`docs/linux/overlay.md` 2A.5, 9.2).
 - Phase 6:
   - pad drawings (`rg_cube`, `xbox`, `playstation`, `switch_pro`, `generic`);
   - an optional mouse-mode list;
