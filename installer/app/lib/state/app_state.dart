@@ -1568,10 +1568,12 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Asks for a pack, or not. A default pack is always on the card.
+  /// Asks for a pack, or not. A default pack is always on the card, and
+  /// one that doesn't fit can't be asked for.
   void setPack(String id, bool on) {
     final pack = cardPlan?.packs.where((p) => p.id == id).firstOrNull;
     if (busy || pack == null || pack.defaultOn) return;
+    if (on && !pack.fits) return;
     if (on ? !_packs.add(id) : !_packs.remove(id)) return;
     _backTo(WizardStep.contents);
     loadCardPlan();

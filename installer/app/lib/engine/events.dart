@@ -1061,11 +1061,14 @@ class CardFirmware {
   }
 }
 
-/// A firmware pack for the card (none in the first catalog). A default
-/// pack is always on the card; the others only when asked for (`--pack`).
+/// A firmware pack for the card (the USB adapter pack, `usb-adapters`). A
+/// default pack is always on the card; the others only when asked for
+/// (`--pack`), and only when they fit.
 class CardPack {
   final String id;
   final String name;
+
+  /// What the pack is, in plain words (translated by the engine).
   final String summary;
   final int downloadBytes;
 
@@ -1074,6 +1077,13 @@ class CardPack {
 
   /// On the card this plan is for.
   final bool on;
+
+  /// Whether the card's info partition holds it with the device's own
+  /// firmware. One that doesn't is refused, never squeezed in.
+  final bool fits;
+
+  /// Why it is always on, or why it can't be added (translated), or null.
+  final String? note;
   const CardPack({
     required this.id,
     required this.name,
@@ -1081,6 +1091,8 @@ class CardPack {
     this.downloadBytes = 0,
     this.defaultOn = false,
     this.on = false,
+    this.fits = true,
+    this.note,
   });
 
   factory CardPack.fromJson(Map<String, dynamic> j) {
@@ -1092,8 +1104,14 @@ class CardPack {
       downloadBytes: _i(j['download_bytes'] ?? j['bytes']),
       defaultOn: defaultOn,
       on: j.containsKey('on') ? j['on'] == true : defaultOn,
+      fits: j['fits'] != false,
+      note: _label(j['note']),
     );
   }
+
+  /// Whether the user can turn it on or off: not a default pack, and one
+  /// that is off only when it fits.
+  bool get switchable => !defaultOn && (on || fits);
 }
 
 /// The Done step's texts for a card, built by the engine from the

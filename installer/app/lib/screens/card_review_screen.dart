@@ -65,6 +65,13 @@ class CardReviewScreen extends StatelessWidget {
           l.rowDownloads,
           plan == null ? '—' : formatBytes(plan.downloadBytes),
         ),
+        // The extras on the card, a default one too.
+        if (plan != null && plan.packs.any((p) => p.on))
+          row(
+            l.packsTitle,
+            plan.packs.where((p) => p.on).map((p) => p.name).join(', '),
+            key: const ValueKey('row-packs'),
+          ),
         if (d == null) ...[
           const SizedBox(height: 12),
           Notice(

@@ -40,6 +40,11 @@ class FakeEngine extends Engine {
   /// Free bytes the fake `space` reports (tests change it to "free up").
   int freeBytes;
 
+  /// The firmware packs `card-plan` lists, as the engine has them (`id`,
+  /// `name`, `summary`, `note`, `default`, `fits`, `bytes`); `on` is added
+  /// from `--pack`. None by default.
+  List<Map<String, dynamic>> cardPacks = [];
+
   /// How many times `flash` fails with `not_enough_space` before working.
   int flashSpaceFailures;
 
@@ -1433,8 +1438,15 @@ class FakeEngine extends Engine {
     final dev = (product['devices'] as List)
         .cast<Map<String, dynamic>>()
         .firstWhere((d) => d['id'] == device);
+    bool isOn(Map<String, dynamic> p) =>
+        p['default'] == true || packs.contains(p['id']);
+    final packBytes = cardPacks
+        .where(isOn)
+        .fold<int>(0, (n, p) => n + ((p['bytes'] as int?) ?? 0));
     final download =
-        _cardParts.fold<int>(0, (n, p) => n + p.$4) + _firmwareBytes;
+        _cardParts.fold<int>(0, (n, p) => n + p.$4) +
+        _firmwareBytes +
+        packBytes;
     return CardPlan.fromJson({
       'type': 'card_plan',
       'device': device,
@@ -1476,7 +1488,9 @@ class FakeEngine extends Engine {
           },
         ],
       },
-      'packs': <Object>[],
+      'packs': [
+        for (final p in cardPacks) {...p, 'on': isOn(p)},
+      ],
       'download_bytes': download,
       'min_bytes': cardMinBytes,
       'recommended_bytes': cardRecommendedBytes,

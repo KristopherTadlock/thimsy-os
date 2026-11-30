@@ -119,15 +119,31 @@ class ContentsScreen extends StatelessWidget {
               key: ValueKey('pack-${pack.id}'),
               contentPadding: EdgeInsets.zero,
               title: Text(pack.name),
-              subtitle: Text(
-                [
-                  pack.summary,
-                  if (pack.downloadBytes > 0) formatBytes(pack.downloadBytes),
-                ].where((x) => x.isNotEmpty).join(' · '),
+              subtitle: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    [
+                      pack.summary,
+                      if (pack.downloadBytes > 0)
+                        formatBytes(pack.downloadBytes),
+                    ].where((x) => x.isNotEmpty).join(' · '),
+                  ),
+                  // Why it is always on, or why it can't be added.
+                  if (pack.note != null)
+                    Text(
+                      pack.note!,
+                      key: ValueKey('pack-note-${pack.id}'),
+                      style: TextStyle(
+                        color: pack.fits ? null : scheme.error,
+                      ),
+                    ),
+                ],
               ),
-              // A default pack is always on the card.
+              // A default pack is always on the card; one that doesn't fit
+              // can't be turned on.
               value: pack.defaultOn || s.packs.contains(pack.id),
-              onChanged: s.busy || pack.defaultOn
+              onChanged: s.busy || !pack.switchable
                   ? null
                   : (v) => s.setPack(pack.id, v),
             ),

@@ -422,6 +422,46 @@ void main() {
       expect(plan.guides.notes.single.title, startsWith('This card'));
     });
 
+    test('card packs: default, optional, and one that does not fit', () {
+      final always = CardPack.fromJson({
+        'id': 'usb-adapters',
+        'name': 'USB Wi-Fi and Bluetooth adapters',
+        'summary': 'Firmware for USB Wi-Fi and Bluetooth adapters',
+        'note': 'Always on for this device: its Wi-Fi comes from a USB adapter.',
+        'default': true,
+        'fits': true,
+        'on': true,
+        'bytes': 4864795,
+      });
+      expect(always.on, isTrue);
+      expect(always.defaultOn, isTrue);
+      expect(always.switchable, isFalse);
+      expect(always.downloadBytes, 4864795);
+      expect(always.note, startsWith('Always on'));
+      final optional = CardPack.fromJson({
+        'id': 'usb-adapters',
+        'name': 'USB Wi-Fi and Bluetooth adapters',
+        'note': null,
+        'default': false,
+        'fits': true,
+        'on': false,
+      });
+      expect(optional.switchable, isTrue);
+      expect(optional.note, isNull);
+      final tooBig = CardPack.fromJson({
+        'id': 'usb-adapters',
+        'name': 'USB Wi-Fi and Bluetooth adapters',
+        'note': "It doesn't fit on this device's card, so it can't be added.",
+        'default': false,
+        'fits': false,
+        'on': false,
+      });
+      expect(tooBig.fits, isFalse);
+      expect(tooBig.switchable, isFalse);
+      // An engine without `fits` meant every pack fits.
+      expect(CardPack.fromJson({'id': 'p', 'name': 'P'}).fits, isTrue);
+    });
+
     test('a card plan without space or guides', () {
       final plan = CardPlan.fromJson({'device': 'd', 'installable': false});
       expect(plan.installable, isFalse);
