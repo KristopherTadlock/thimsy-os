@@ -58,6 +58,13 @@
       "files": "unexpanded"
     }
   ],
+  "patch_files_not_installed": [
+    {
+      "path": "brcm/brcmfmac43430-sdio.txt",
+      "patch": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/patches/kernel-firmware-02-add-brcmfmac-43xxx-configs.patch",
+      "change": "added"
+    }
+  ],
   "entries": [
     {
       "path": "regulatory.db",
@@ -297,29 +304,6 @@
       "origin": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
       ]
-    },
-    {
-      "path": "brcm/brcmfmac43430-sdio.txt",
-      "purpose": "wifi",
-      "driver": null,
-      "comment": "mediatek",
-      "load": "file",
-      "scope": "device",
-      "source": {
-        "kind": "thimsy-release",
-        "path": "brcm/brcmfmac43430-sdio.txt"
-      },
-      "licence": null,
-      "licence_note": "made from ROCKNIX's patch; no licence stated",
-      "licence_files": [],
-      "origin": [
-        "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
-      ],
-      "made_from": {
-        "patch": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/patches/kernel-firmware-02-add-brcmfmac-43xxx-configs.patch",
-        "change": "added"
-      },
-      "note": "added by ROCKNIX's patch; it is not in WHENCE, and copy-firmware.sh installs what WHENCE lists, so ROCKNIX's own image may not carry it (to check); Thimsy keeps it as ROCKNIX's fix"
     },
     {
       "path": "mt7662.bin",
