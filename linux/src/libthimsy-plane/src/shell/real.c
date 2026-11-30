@@ -1,0 +1,114 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Thimsy OS contributors
+ *
+ * The real functions behind the interposers (docs/linux/overlay.md 2A.2), and dlsym itself, so a
+ * library SDL opens with SDL_LoadObject (dlopen, then dlsym) reaches the hook too, as MangoHud does.
+ */
+#define _GNU_SOURCE
+
+#include <dlfcn.h>
+#include <pthread.h>
+#include <string.h>
+
+#include "shell/hook.h"
+
+tp_real_fns tp_real;
+
+/* glibc's oldest dlsym version per architecture; dlvsym finds it even where the default dlsym is
+ * the newer GLIBC_2.34 one, because the old version stays exported for compatibility. */
+#if defined(__aarch64__)
+#define TP_DLSYM_VERSION "GLIBC_2.17"
+#elif defined(__arm__)
+#define TP_DLSYM_VERSION "GLIBC_2.4"
+#elif defined(__x86_64__)
+#define TP_DLSYM_VERSION "GLIBC_2.2.5"
+#elif defined(__i386__)
+#define TP_DLSYM_VERSION "GLIBC_2.0"
+#else
+#error "libthimsy-plane: add this architecture's glibc dlsym version"
+#endif
+
+static pthread_once_t s_once = PTHREAD_ONCE_INIT;
+
+static void* next(const char* name) { return tp_real.dlsym(RTLD_NEXT, name); }
+
+/* A function pointer from dlsym's void*, as POSIX allows (a plain cast, not a type pun). */
+#define LOAD(name) (tp_real.name = (__typeof__(tp_real.name))next(#name))
+
+static void resolve(void) {
+    tp_real.dlsym = (void* (*)(void*, const char*))dlvsym(RTLD_NEXT, "dlsym", TP_DLSYM_VERSION);
+    if (tp_real.dlsym == NULL) return; /* every interposer then fails soft (ENOSYS) */
+    LOAD(drmModePageFlip);
+    LOAD(drmModeSetCrtc);
+    LOAD(drmModeAtomicCommit);
+    LOAD(drmModeAtomicAddProperty);
+    LOAD(drmModeAtomicFree);
+    LOAD(drmModeAddFB);
+    LOAD(drmModeAddFB2);
+    LOAD(drmModeAddFB2WithModifiers);
+    LOAD(drmModeRmFB);
+    LOAD(drmModeCloseFB); /* libdrm 2.4.117 and later; else NULL */
+    LOAD(gbm_create_device);
+    LOAD(eglSwapBuffers);
+}
+
+void tp_real_resolve(void) { pthread_once(&s_once, resolve); }
+
+/* The interposers (interpose.c). */
+int drmModePageFlip(int, uint32_t, uint32_t, uint32_t, void*);
+int drmModeSetCrtc(int, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t*, int, drmModeModeInfoPtr);
+int drmModeAtomicCommit(int, drmModeAtomicReqPtr, uint32_t, void*);
+int drmModeAtomicAddProperty(drmModeAtomicReqPtr, uint32_t, uint32_t, uint64_t);
+void drmModeAtomicFree(drmModeAtomicReqPtr);
+int drmModeAddFB(int, uint32_t, uint32_t, uint8_t, uint8_t, uint32_t, uint32_t, uint32_t*);
+int drmModeAddFB2(int, uint32_t, uint32_t, uint32_t, const uint32_t[4], const uint32_t[4], const uint32_t[4], uint32_t*,
+                  uint32_t);
+int drmModeAddFB2WithModifiers(int, uint32_t, uint32_t, uint32_t, const uint32_t[4], const uint32_t[4],
+                               const uint32_t[4], const uint64_t[4], uint32_t*, uint32_t);
+int drmModeRmFB(int, uint32_t);
+int drmModeCloseFB(int, uint32_t);
+struct gbm_device* gbm_create_device(int);
+EGLBoolean eglSwapBuffers(EGLDisplay, EGLSurface);
+
+void* tp_interposer_for(const char* name) {
+    static const struct {
+        const char* name;
+        void* fn;
+    } kTable[] = {
+        {"drmModePageFlip", (void*)drmModePageFlip},
+        {"drmModeSetCrtc", (void*)drmModeSetCrtc},
+        {"drmModeAtomicCommit", (void*)drmModeAtomicCommit},
+        {"drmModeAtomicAddProperty", (void*)drmModeAtomicAddProperty},
+        {"drmModeAtomicFree", (void*)drmModeAtomicFree},
+        {"drmModeAddFB", (void*)drmModeAddFB},
+        {"drmModeAddFB2", (void*)drmModeAddFB2},
+        {"drmModeAddFB2WithModifiers", (void*)drmModeAddFB2WithModifiers},
+        {"drmModeRmFB", (void*)drmModeRmFB},
+        {"drmModeCloseFB", (void*)drmModeCloseFB},
+        {"gbm_create_device", (void*)gbm_create_device},
+        {"eglSwapBuffers", (void*)eglSwapBuffers},
+    };
+    size_t i;
+    if (name == NULL) return NULL;
+    for (i = 0; i < sizeof(kTable) / sizeof(kTable[0]); i++)
+        if (strcmp(kTable[i].name, name) == 0) return kTable[i].fn;
+    return NULL;
+}
+
+/* dlsym itself. A real handle gets the hook's function for the names above, so a library loaded
+ * with dlopen calls through the hook. RTLD_NEXT and RTLD_DEFAULT go to the real dlsym unchanged:
+ * glibc resolves RTLD_NEXT from its caller's address, which through this wrapper is the hook, so
+ * the lookup then starts after the hook. That is right for the names above (the hook forwards to
+ * the next definition itself) and only shifts the search start for others, which no game the hook
+ * targets depends on (guess; MangoHud ships the same compromise). */
+__attribute__((visibility("default"))) void* dlsym(void* handle, const char* name) {
+    void* mine;
+    tp_real_resolve();
+    if (tp_real.dlsym == NULL) return NULL;
+    if (handle != RTLD_NEXT && handle != RTLD_DEFAULT && (mine = tp_interposer_for(name)) != NULL) {
+        /* Only for a library that really defines the name, so a probe for a missing symbol still
+         * fails as it would. */
+        if (tp_real.dlsym(handle, name) != NULL) return mine;
+    }
+    return tp_real.dlsym(handle, name);
+}

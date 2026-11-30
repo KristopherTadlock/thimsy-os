@@ -1,0 +1,26 @@
+# What ts_store_parse_persist keeps from store.props (key = value, the value unescaped), and the
+# settings ts_settings_read makes of it. Read by tests/core_test.c and test_global_shaders.py.
+# No line outside the shader keys is kept: the scraper password never is.
+kept persist.gammaos.shader.blurfill.orientation = horizontal
+kept persist.gammaos.shader.crt-simple.curv = abc
+kept persist.gammaos.shader.crt-simple.scan_px = 20
+kept persist.gammaos.shader.crt-simple.scan_strength = 0,5
+kept persist.gammaos.shader.crt-simple.vignette = 0.2
+kept persist.gammaos.shader.custom.preset = /data/media/0/GammaShader/a\b<NL>c.slangp
+kept persist.gammaos.shader.enable = true
+kept persist.gammaos.shader.4x3.exclude = com.example.a, com.dsemu.drastic ,org.ppsspp.ppsspp
+kept persist.gammaos.shader.4x3.window.com.retroarch.aarch64 = false
+kept persist.gammaos.shader.lcd.response_time = -1
+kept persist.gammaos.shader.type = blurfill
+count 11
+# Settings: enabled, the blurfill alias folded, out-of-range values clamped, junk and a comma
+# decimal giving the default.
+enabled 1
+type blur-fill
+param crt-simple.scan_px 12
+param crt-simple.curv 0.03
+param crt-simple.scan_strength 0.40
+param crt-simple.vignette 0.2
+param lcd.response_time 0
+param blurfill.sigma 12
+orientation horizontal

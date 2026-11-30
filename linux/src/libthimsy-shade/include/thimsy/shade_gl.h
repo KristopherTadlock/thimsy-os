@@ -1,0 +1,130 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Thimsy OS contributors
+ *
+ * libthimsy-shade's GL shell (docs/linux/global-shaders.md 5.1): it runs a bundle's passes in a
+ * GLES 2 or 3 context. Used by libthimsy-plane inside a game (path S1 in the hook's own context,
+ * path S2 in the game's) and by Nano's Linux display back end for the home.
+ *
+ * Threads and contexts. ts_bundle_load reads files and touches no GL; call it anywhere.
+ * ts_chain_create compiles and links in the current context, which may be a second context sharing
+ * objects with the one that runs the chain (the hook's compile thread): it makes only programs and
+ * LUT textures, which contexts share. ts_chain_run and ts_chain_destroy run in the context that
+ * runs the chain, which owns the chain's framebuffer objects; they are made at the first run.
+ *
+ * The shader sources. Each pass is one file holding both stages, behind #if defined(VERTEX) and
+ * #if defined(FRAGMENT), as RetroArch's .glsl files do. The runner prepends a #version line (100,
+ * 300 es or 310 es), the stage's define, a default float precision (highp where the fragment stage
+ * has it) and these portable names, so one file compiles as GLSL ES 1.00 and 3.00:
+ *   TS_ATTR        attribute / in                 (vertex)
+ *   TS_VARY        varying / out (vertex), in (fragment)
+ *   TS_TEX(s, uv)  texture2D / texture            (fragment)
+ *   TS_FRAG_COLOR  gl_FragColor / an out vec4     (fragment)
+ * Attribute location 0 is aPosition (or Position): the clip-space corner of a triangle that covers
+ * the target. Location 1 is TexCoord, the logical position normalized to [0, 1], (0, 0) the
+ * picture's top-left corner.
+ *
+ * Uniforms the runner sets when a program declares them (by name and type, as RetroArch's GL
+ * drivers do; a program declares only what it uses):
+ *   uTargetToLogical     mat3   target pixels to logical pixels (shade_core.h)
+ *   uOriginalFromLogical mat3   logical pixels to the game texture's coordinates (built-ins only)
+ *   uLogicalSize         vec2   W_l, H_l
+ *   uTargetSize          vec2   this pass's target size
+ *   uFrameCount          float  the frame count (the pass's mod applied)
+ *   uDst, uDisplayToTexel, uScale, uTexClamp: the crop kernel's inputs (ts_crop_uniforms)
+ *   each manifest param, by its uniform name, as a float
+ *   RetroArch's: MVP (mat4, identity), OutputSize, SourceSize, OriginalSize, FinalViewportSize,
+ *     <alias>Size, PassOutputSize<n>, PassFeedbackSize<n>, OriginalHistorySize<n> (vec4: w, h,
+ *     1/w, 1/h), FrameCount (int or uint), FrameDirection (1), Rotation (0)
+ *   samplers: Original, Source, PassOutput<n>, PassFeedback<n>, OriginalHistory<n>, <alias>,
+ *     <alias>Feedback, and each LUT's name
+ */
+#ifndef THIMSY_SHADE_GL_H
+#define THIMSY_SHADE_GL_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "thimsy/shade_core.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct ts_bundle ts_bundle;
+typedef struct ts_chain ts_chain;
+
+/* Reads dir/manifest, every pass's source and every LUT. NULL on failure, with the reason in err
+ * (a status of parse_fail). */
+ts_bundle* ts_bundle_load(const char* dir, char* err, size_t err_len);
+void ts_bundle_free(ts_bundle* b);
+const ts_manifest* ts_bundle_manifest(const ts_bundle* b);
+/* The bundle's folder, as given to ts_bundle_load. */
+const char* ts_bundle_dir(const ts_bundle* b);
+
+/* What the context offers, read with ts_gl_caps_query in the context that will run the chain. */
+typedef struct {
+    int gles_major;      /* 2 or 3 */
+    int gles_minor;
+    int float_targets;   /* RGBA16F is renderable (ES 3 with EXT_color_buffer_half_float or _float) */
+    int srgb_targets;    /* GL_SRGB8_ALPHA8 is renderable (ES 3) */
+    int border_clamp;    /* GL_CLAMP_TO_BORDER (ES 3.2, or EXT/OES_texture_border_clamp) */
+    int highp_fragment;  /* the fragment stage has highp floats */
+    int max_texture_size;
+} ts_gl_caps;
+
+void ts_gl_caps_query(ts_gl_caps* caps);
+
+/* Compiles and links every pass. NULL on failure, with the driver's log in err (compile_fail).
+ * debug_dir, when not NULL, receives each stage's final source (persist.gammaos.shader.debug). */
+ts_chain* ts_chain_create(const ts_bundle* b, const ts_gl_caps* caps, const char* debug_dir, char* err,
+                          size_t err_len);
+
+/* Frees the programs, the LUTs and the targets. Run it in the context that ran the chain. */
+void ts_chain_destroy(ts_chain* c);
+
+/* Frees the chain's memory only, for a chain whose context is gone (path S2 after the game destroyed
+ * its context): its GL objects went with that context, and deleting their names in another context
+ * would be an error. */
+void ts_chain_forget(ts_chain* c);
+
+/* The manifest the chain was built from (its params' order is param_values' order). */
+const ts_manifest* ts_chain_manifest(const ts_chain* c);
+
+/* Why a pass fell back (a float or sRGB target the driver lacks); "" when none did. */
+const char* ts_chain_note(const ts_chain* c);
+
+typedef struct {
+    /* The game's frame as a GL_TEXTURE_2D, in panel orientation, row 0 at t = 0. */
+    unsigned int source_tex;
+    int source_w, source_h;
+    int source_y_up; /* 1 for a copy of a window's framebuffer 0 (path S2): row 0 is the bottom */
+    int rotation; /* the shader's rotation (ts_shader_rotation), 0 to 270 */
+    /* The final target, in panel orientation: a framebuffer object (0 for path S2's window). */
+    unsigned int target_fbo;
+    int target_w, target_h;
+    int target_y_up; /* 1 for a window surface's framebuffer 0 */
+    /* The manifest params' live values (ts_param_values_from_store, ts_param_file_apply). */
+    const float* param_values;
+    uint32_t frame_count;
+    /* 0 for a re-shade of the same frame or a mirror replay: history, feedback and the frame
+     * count stay as they were. */
+    int advance;
+    /* For 4:3 and 8:7 Cropped: the crop and how it is sized; crop < 0 for every other type. */
+    int crop;
+    ts_crop_size crop_size;
+    /* Refuse chains whose targets exceed this many pixels in all (0: no limit), with passes:N. */
+    long budget_px;
+} ts_frame;
+
+typedef enum { TS_RUN_OK = 0, TS_RUN_NOTHING, TS_RUN_BUDGET, TS_RUN_GL_ERROR } ts_run_result;
+
+/* Runs every pass. Leaves the GL state it touched as it found it only for the state the hook needs
+ * restored on path S2 (the caller saves and restores the rest; see libthimsy-plane's gl_state).
+ * TS_RUN_NOTHING: the crop misses the display, and the target was cleared to black. */
+ts_run_result ts_chain_run(ts_chain* c, const ts_frame* f);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* THIMSY_SHADE_GL_H */

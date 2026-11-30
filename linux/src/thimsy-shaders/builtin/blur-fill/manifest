@@ -1,0 +1,22 @@
+# Blur Fill (global-shaders.md 4.5, 5.2). The sliders are Nano's kBlurParams rows exactly;
+# orientation is blurfill.orientation's index (auto, vertical, horizontal); the grace frames are
+# shader.bp_grace_frames (Settings tree only; its meaning is SH0's to confirm).
+# Passes 0-3 find the picture on the GPU at 1/8 size; 4-5 blur the edge band at res_scale; 6 fills.
+needs es100
+feedback 3
+pass 0 luma.glsl scale=viewport:0.125 filter=linear wrap=clamp
+pass 1 rows.glsl scale=absolute:1,viewport:0.125 filter=nearest wrap=clamp
+pass 2 cols.glsl scale=viewport:0.125,absolute:1 filter=nearest wrap=clamp
+pass 3 rect.glsl scale=absolute:3,absolute:1 filter=nearest wrap=clamp format=rgba16f
+pass 4 blur_h.glsl scale=viewport:@uResScale filter=linear wrap=clamp
+pass 5 blur_v.glsl scale=source:1 filter=linear wrap=clamp
+pass 6 composite.glsl scale=viewport:1 filter=linear wrap=clamp
+param uSigma blurfill.sigma 12.0 0.1 64.0 0.1
+param uBlurScale blurfill.blur_scale 1.0 0.25 4.0 0.01
+param uEdgePx blurfill.edge_px 160.0 1.0 4096.0 1.0
+param uFeatherPx blurfill.feather_px 40.0 0.0 1024.0 1.0
+param uStrength blurfill.strength 1.0 0.0 1.0 0.01
+param uResScale blurfill.res_scale 0.5 0.1 1.0 0.01
+param uLumaThreshold blurfill.luma_threshold 0.06 0.0 0.3 0.001
+param uOrientation enum:blurfill.orientation:auto,vertical,horizontal 0 0 2 1
+param uGraceFrames bp_grace_frames 6 0 600 1

@@ -1,0 +1,12 @@
+# CRT Simple (global-shaders.md 5.2). The params are Nano's kCrtParams rows exactly:
+#   param <uniform> <key suffix> <default> <min> <max> <step>
+# crt-simple.half_res (Settings tree only) is read into ts_settings but not applied until SH0 says
+# what it does.
+needs es100
+pass 0 crt.glsl scale=viewport:1 filter=linear wrap=clamp
+param uScanPx crt-simple.scan_px 4.0 1.0 12.0 0.1
+param uScanStrength crt-simple.scan_strength 0.40 0.0 1.0 0.01
+param uCurv crt-simple.curv 0.03 0.0 0.1 0.001
+param uVignette crt-simple.vignette 0.01 0.0 0.4 0.004
+param uEdgeSoftPx crt-simple.edge_soft_px 4.0 0.0 32.0 0.1
+param uBlurIntensity crt-simple.blur_intensity 0.0 0.0 1.0 0.01

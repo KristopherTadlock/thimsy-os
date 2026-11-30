@@ -1,0 +1,10 @@
+# Each built-in bundle's pass target sizes (ts_pass_sizes), logical orientation. Read by
+# tests/core_test.c and test_global_shaders.py with the manifests in linux/src/thimsy-shaders/builtin.
+#
+#   <bundle> <original w> <original h> <viewport w> <viewport h> [<param uniform>=<value> ...] -> <w>x<h> ...
+crt-simple 640 480 640 480 -> 640x480
+4x3-cropped 720 720 720 720 -> 720x720
+lcd-shader 640 480 640 480 -> 640x480
+blur-fill 640 480 640 480 -> 80x60 1x60 80x1 3x1 320x240 320x240 640x480
+blur-fill 1920 1080 1920 1080 -> 240x135 1x135 240x1 3x1 960x540 960x540 1920x1080
+blur-fill 640 480 640 480 uResScale=0.25 -> 80x60 1x60 80x1 3x1 160x120 160x120 640x480

@@ -1,0 +1,16 @@
+# Thimsy persistent settings (persist.*), written by libthimsy. Use thimsy-prop to change them.
+persist.gammaos.scraper.sspass=hunter2
+persist.gammaos.shader.blurfill.orientation=horizontal
+persist.gammaos.shader.crt-simple.curv=abc
+persist.gammaos.shader.crt-simple.scan_px=20
+persist.gammaos.shader.crt-simple.scan_strength=0,5
+persist.gammaos.shader.crt-simple.vignette=0.2
+persist.gammaos.shader.custom.preset=/data/media/0/GammaShader/a\\b\nc.slangp
+persist.gammaos.shader.enable=true
+persist.gammaos.shader.4x3.exclude=com.example.a, com.dsemu.drastic ,org.ppsspp.ppsspp
+persist.gammaos.shader.4x3.window.com.retroarch.aarch64=false
+persist.gammaos.shader.lcd.response_time=-1
+persist.gammaos.shader.type=blurfill
+persist.sys.locale=en-US
+no equals sign here
+=novalue
