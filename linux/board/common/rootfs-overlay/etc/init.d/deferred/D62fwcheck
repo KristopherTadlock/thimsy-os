@@ -1,0 +1,91 @@
+#!/bin/sh
+# D62fwcheck: checks the firmware pack's files once per pack
+# (docs/linux/DEVICE-CATALOG.md 6.2).
+# SPDX-License-Identifier: MIT
+#
+# The pack is the info FAT's firmware/ folder, which S00base mounted
+# read-only at /run/thimsy/info. Keyed by firmware.json's release and
+# manifest_version, so it runs once for each pack the installer writes. Every
+# file's sha256 is compared with firmware.json's; the result, "ok" or one
+# "missing <path>" or "differs <path>" line per file, goes to
+# /storage/.config/thimsy/firmware-check, which Nano shows later (C++,
+# later). It never changes the card. firmware.json is one line, keys sorted:
+# each file entry has "path" before "sha256".
+. "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
+
+TAG=D62fwcheck
+INFO=$R$THIMSY_INFO_MOUNT
+OUT=$THIMSY_CONFIG/firmware-check
+KEY=$THIMSY_CONFIG/firmware-check.key
+
+check_pack() {
+	if [ ! -r "$INFO/firmware.json" ]; then
+		thimsy_log $TAG "no firmware pack to check"
+		return 0
+	fi
+	_j=
+	IFS= read -r _j < "$INFO/firmware.json" || :
+	thimsy_json_str "$_j" release || :
+	rel=$JSON_OUT
+	thimsy_json_num "$_j" manifest_version || :
+	key="${rel:-unknown} ${JSON_OUT:-0}"
+	if [ -r "$KEY" ]; then
+		old=
+		read -r old < "$KEY" || :
+		if [ "$old" = "$key" ]; then
+			return 0
+		fi
+	fi
+	mkdir -p "$THIMSY_CONFIG" || return 1
+	tmp=$OUT.tmp
+	: > "$tmp" || return 1
+	n=0
+	bad=0
+	rest=$_j
+	while :; do
+		case $rest in
+		*'"path":"'*) ;;
+		*) break ;;
+		esac
+		rest=${rest#*'"path":"'}
+		p=${rest%%'"'*}
+		case $rest in
+		*'"sha256":"'*) ;;
+		*) break ;;
+		esac
+		rest=${rest#*'"sha256":"'}
+		want=${rest%%'"'*}
+		n=$((n + 1))
+		f=$INFO/firmware/$p
+		if [ ! -f "$f" ]; then
+			printf 'missing %s\n' "$p" >> "$tmp"
+			bad=$((bad + 1))
+			continue
+		fi
+		got=$("$SHA256SUM" "$f" 2>/dev/null) || got=
+		got=${got%% *}
+		if [ "$got" != "$want" ]; then
+			printf 'differs %s\n' "$p" >> "$tmp"
+			bad=$((bad + 1))
+		fi
+	done
+	if [ "$bad" -eq 0 ]; then
+		printf 'ok\n' > "$tmp"
+	fi
+	mv -f "$tmp" "$OUT" || return 1
+	printf '%s\n' "$key" > "$KEY"
+	if [ "$bad" -eq 0 ]; then
+		thimsy_log $TAG "firmware pack $key: $n files, all match"
+	else
+		thimsy_warn $TAG "firmware pack $key: $bad of $n files missing or changed"
+	fi
+}
+
+case ${1:-start} in
+start) check_pack || thimsy_warn $TAG "the check could not be written" ;;
+stop) ;;
+*)
+	echo "usage: $0 start|stop" >&2
+	exit 2
+	;;
+esac

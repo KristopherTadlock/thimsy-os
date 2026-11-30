@@ -32,6 +32,9 @@ def _existing(root: Path, managed: list) -> set:
     out = set()
     for m in managed:
         d = root / m
+        if d.is_file():     # a managed file (generated/catalog-index.json)
+            out.add(Path(m).as_posix())
+            continue
         if not d.is_dir():
             continue
         for dirpath, _dirs, files in os.walk(str(d)):

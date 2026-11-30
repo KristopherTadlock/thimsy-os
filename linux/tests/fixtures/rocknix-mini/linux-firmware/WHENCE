@@ -1,6 +1,6 @@
 Thimsy fixture: imitates the format of linux-firmware's WHENCE file (git.kernel.org
-firmware/linux-firmware.git, WHENCE): blocks between dashed lines, File:/Link: entries and one
-Licence: line per block. Written for the test from the format, not copied; entries cut to two.
+firmware/linux-firmware.git, WHENCE): blocks between dashed lines, File:/RawFile:/Link: entries
+and one Licence: line per block. Written for the test from the format, not copied.
 
 --------------------------------------------------------------------------
 
@@ -16,6 +16,7 @@ Driver: btrtl - Realtek Bluetooth adapters
 
 File: rtl_bt/rtl8821cs_fw.bin
 File: rtl_bt/rtl8821cs_config.bin
+File: rtl_bt/rtl8723ds_fw.bin
 
 Licence: Redistributable. See LICENCE.rtlwifi_firmware.txt for details.
 
@@ -26,5 +27,49 @@ Driver: example - a block whose licence is not stated
 File: rtl_bt/unknown_example.bin
 
 Licence: Unknown
+
+--------------------------------------------------------------------------
+
+Driver: brcmfmac - Broadcom 802.11n fullmac wireless LAN driver
+
+File: brcm/brcmfmac43430-sdio.bin
+File: "brcm/brcmfmac4356-pcie.bin"
+Link: brcm/brcmfmac43430-sdio.anbernic,rg-arc-d.bin -> brcmfmac43430-sdio.bin
+
+Licence: Redistributable. See LICENCE.broadcom_bcm43xx for details.
+
+--------------------------------------------------------------------------
+
+Driver: ath3k - Atheros AR3011 Bluetooth
+
+File: ath3k-1.fw
+
+Licence: Redistributable. See LICENSE.QualcommAtheros_ar3k for details.
+
+--------------------------------------------------------------------------
+
+Driver: mt76x2u - MediaTek MT7612U
+
+RawFile: mt7662_rom_patch.bin
+File: mt7662.bin
+
+Licence: Redistributable. See LICENCE.mediatek for details.
+
+--------------------------------------------------------------------------
+
+Driver: panthor - Arm Mali CSF GPUs
+
+File: arm/mali/arch10.8/mali_csffw.bin
+
+Licence: Redistributable. See LICENCE.mali_csffw for details.
+
+--------------------------------------------------------------------------
+
+Driver: ath10k - Qualcomm Atheros 802.11ac (a family the fixture does not import)
+
+File: ath10k/WCN3990/hw1.0/wlanmdsp.mbn
+File: qcom/sm8250/Thundercomm/RB5/adsp.mbn
+
+Licence: Redistributable. See LICENSE.QualcommAtheros_ath10k for details.
 
 --------------------------------------------------------------------------

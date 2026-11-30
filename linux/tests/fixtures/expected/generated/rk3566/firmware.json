@@ -1,36 +1,446 @@
 {
+  "format": 2,
   "family": "rk3566",
+  "rocknix_tag": "next",
   "rocknix_commit": "0f4806b59bfd1d3e6b17e3a632e95ced82a28719",
-  "policy": "D24: ship known licences only; the rest is fetched from the user's device or left out",
-  "whence": "given",
+  "target_arch": "aarch64",
+  "licences": "recorded, never used to leave a file out (owner, 2026-11-29)",
+  "linux_firmware": {
+    "tag": "20260309",
+    "whence": "given",
+    "expanded": true
+  },
+  "lists": [
+    {
+      "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat",
+      "read": true
+    },
+    {
+      "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/aarch64.dat",
+      "read": false
+    },
+    {
+      "path": "projects/ROCKNIX/config/kernel-firmware-any.dat",
+      "read": false
+    },
+    {
+      "path": "projects/ROCKNIX/config/kernel-firmware-aarch64.dat",
+      "read": false
+    },
+    {
+      "path": "projects/ROCKNIX/devices/RK3566/config/kernel-firmware-any.dat",
+      "read": false
+    },
+    {
+      "path": "projects/ROCKNIX/devices/RK3566/config/kernel-firmware-aarch64.dat",
+      "read": false
+    }
+  ],
+  "fixes": [
+    {
+      "kind": "remove",
+      "pattern": "brcm/*-pcie.*",
+      "when": [
+        {
+          "target_arch": "x86_64",
+          "not": true
+        }
+      ]
+    }
+  ],
+  "packages": [
+    {
+      "name": "extra-firmware",
+      "version": "925dfb5efbe5d6c3ca654f81e3e1f367f8492777",
+      "licence": "proprietary",
+      "site": "https://github.com/ROCKNIX/extra-firmware",
+      "origin": "projects/ROCKNIX/devices/RK3566/options FIRMWARE",
+      "files": "unexpanded"
+    }
+  ],
+  "patch_files_not_installed": [
+    {
+      "path": "brcm/brcmfmac43430-sdio.txt",
+      "patch": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/patches/kernel-firmware-02-add-brcmfmac-43xxx-configs.patch",
+      "change": "added"
+    }
+  ],
   "entries": [
     {
       "path": "regulatory.db",
-      "package": "wireless-regdb",
-      "builtin": true,
-      "origin": "projects/ROCKNIX/packages/linux/package.mk:pre_make_target:cfg80211#2",
+      "purpose": "regdb",
+      "driver": null,
+      "comment": null,
+      "load": "builtin",
+      "scope": "device",
+      "source": {
+        "kind": "upstream",
+        "package": "wireless-regdb",
+        "repo": null,
+        "commit": null,
+        "path": "regulatory.db"
+      },
       "licence": "ISC",
-      "decision": "ship",
-      "reason": "package wireless-regdb has a known licence"
+      "licence_note": "wireless-regdb's LICENSE (ISC), the whole package",
+      "licence_files": [],
+      "origin": [
+        "projects/ROCKNIX/packages/linux/package.mk:pre_make_target:cfg80211#2"
+      ]
     },
     {
       "path": "regulatory.db.p7s",
-      "package": "wireless-regdb",
-      "builtin": true,
-      "origin": "projects/ROCKNIX/packages/linux/package.mk:pre_make_target:cfg80211#2",
+      "purpose": "regdb",
+      "driver": null,
+      "comment": null,
+      "load": "builtin",
+      "scope": "device",
+      "source": {
+        "kind": "upstream",
+        "package": "wireless-regdb",
+        "repo": null,
+        "commit": null,
+        "path": "regulatory.db.p7s"
+      },
       "licence": "ISC",
-      "decision": "ship",
-      "reason": "package wireless-regdb has a known licence"
+      "licence_note": "wireless-regdb's LICENSE (ISC), the whole package",
+      "licence_files": [],
+      "origin": [
+        "projects/ROCKNIX/packages/linux/package.mk:pre_make_target:cfg80211#2"
+      ]
     },
     {
       "path": "*",
-      "package": "extra-firmware",
-      "builtin": false,
-      "origin": "projects/ROCKNIX/devices/RK3566/options FIRMWARE",
+      "purpose": "other",
+      "driver": null,
+      "comment": null,
+      "load": "file",
+      "scope": "device",
+      "source": {
+        "kind": "rocknix-extra-firmware",
+        "commit": "925dfb5efbe5d6c3ca654f81e3e1f367f8492777",
+        "path": "RK3566/*"
+      },
+      "licence": "proprietary",
+      "licence_note": "ROCKNIX extra-firmware, no licence file",
+      "licence_files": [],
+      "origin": [
+        "projects/ROCKNIX/packages/linux-firmware/extra-firmware/package.mk:makeinstall_target(): cp -a RK3566/*"
+      ],
+      "note": "files not listed: pass --extra-firmware DIR (a checkout at the commit)",
+      "unexpanded": true
+    },
+    {
+      "path": "LICENCES/LICENCE.broadcom_bcm43xx",
+      "purpose": "licence",
+      "driver": null,
+      "comment": null,
+      "load": "file",
+      "scope": "device",
+      "source": {
+        "kind": "linux-firmware",
+        "tag": "20260309",
+        "path": "LICENCE.broadcom_bcm43xx"
+      },
       "licence": null,
-      "decision": "exclude",
-      "reason": "package extra-firmware is proprietary, with no licence file",
-      "fetch_candidate": true
+      "licence_note": "the licence text itself",
+      "licence_files": [],
+      "origin": [
+        "licence text named by WHENCE"
+      ]
+    },
+    {
+      "path": "LICENCES/LICENCE.mali_csffw",
+      "purpose": "licence",
+      "driver": null,
+      "comment": null,
+      "load": "file",
+      "scope": "device",
+      "source": {
+        "kind": "linux-firmware",
+        "tag": "20260309",
+        "path": "LICENCE.mali_csffw"
+      },
+      "licence": null,
+      "licence_note": "the licence text itself",
+      "licence_files": [],
+      "origin": [
+        "licence text named by WHENCE"
+      ]
+    },
+    {
+      "path": "LICENCES/LICENCE.mediatek",
+      "purpose": "licence",
+      "driver": null,
+      "comment": null,
+      "load": "file",
+      "scope": "device",
+      "source": {
+        "kind": "linux-firmware",
+        "tag": "20260309",
+        "path": "LICENCE.mediatek"
+      },
+      "licence": null,
+      "licence_note": "the licence text itself",
+      "licence_files": [],
+      "origin": [
+        "licence text named by WHENCE"
+      ]
+    },
+    {
+      "path": "LICENCES/LICENCE.rtlwifi_firmware.txt",
+      "purpose": "licence",
+      "driver": null,
+      "comment": null,
+      "load": "file",
+      "scope": "device",
+      "source": {
+        "kind": "linux-firmware",
+        "tag": "20260309",
+        "path": "LICENCE.rtlwifi_firmware.txt"
+      },
+      "licence": null,
+      "licence_note": "the licence text itself",
+      "licence_files": [],
+      "origin": [
+        "licence text named by WHENCE"
+      ]
+    },
+    {
+      "path": "LICENCES/LICENSE.QualcommAtheros_ar3k",
+      "purpose": "licence",
+      "driver": null,
+      "comment": null,
+      "load": "file",
+      "scope": "device",
+      "source": {
+        "kind": "linux-firmware",
+        "tag": "20260309",
+        "path": "LICENSE.QualcommAtheros_ar3k"
+      },
+      "licence": null,
+      "licence_note": "the licence text itself",
+      "licence_files": [],
+      "origin": [
+        "licence text named by WHENCE"
+      ]
+    },
+    {
+      "path": "arm/mali/arch10.8/mali_csffw.bin",
+      "purpose": "gpu",
+      "driver": null,
+      "comment": "Panthor GPU firmware",
+      "load": "file",
+      "scope": "device",
+      "source": {
+        "kind": "linux-firmware",
+        "tag": "20260309",
+        "path": "arm/mali/arch10.8/mali_csffw.bin"
+      },
+      "licence": "Redistributable. See LICENCE.mali_csffw for details.",
+      "licence_files": [
+        "LICENCE.mali_csffw"
+      ],
+      "origin": [
+        "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: arm/mali*"
+      ]
+    },
+    {
+      "path": "ath3k-1.fw",
+      "purpose": "bluetooth",
+      "driver": null,
+      "comment": "aarch64",
+      "load": "file",
+      "scope": "device",
+      "source": {
+        "kind": "linux-firmware",
+        "tag": "20260309",
+        "path": "ath3k-1.fw"
+      },
+      "licence": "Redistributable. See LICENSE.QualcommAtheros_ar3k for details.",
+      "licence_files": [
+        "LICENSE.QualcommAtheros_ar3k"
+      ],
+      "origin": [
+        "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: ath3k-1.fw"
+      ]
+    },
+    {
+      "path": "brcm/brcmfmac43430-sdio.anbernic,rg-arc-d.bin",
+      "purpose": "wifi",
+      "driver": null,
+      "comment": "mediatek",
+      "load": "file",
+      "scope": "device",
+      "source": {
+        "kind": "linux-firmware",
+        "tag": "20260309",
+        "path": "brcm/brcmfmac43430-sdio.bin"
+      },
+      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence_files": [
+        "LICENCE.broadcom_bcm43xx"
+      ],
+      "origin": [
+        "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
+      ],
+      "link_to": "brcm/brcmfmac43430-sdio.bin"
+    },
+    {
+      "path": "brcm/brcmfmac43430-sdio.bin",
+      "purpose": "wifi",
+      "driver": null,
+      "comment": "mediatek",
+      "load": "file",
+      "scope": "device",
+      "source": {
+        "kind": "linux-firmware",
+        "tag": "20260309",
+        "path": "brcm/brcmfmac43430-sdio.bin"
+      },
+      "licence": "Redistributable. See LICENCE.broadcom_bcm43xx for details.",
+      "licence_files": [
+        "LICENCE.broadcom_bcm43xx"
+      ],
+      "origin": [
+        "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: brcm/*"
+      ]
+    },
+    {
+      "path": "mt7662.bin",
+      "purpose": "wifi",
+      "driver": null,
+      "comment": "mediatek",
+      "load": "file",
+      "scope": "device",
+      "source": {
+        "kind": "linux-firmware",
+        "tag": "20260309",
+        "path": "mt7662.bin"
+      },
+      "licence": "Redistributable. See LICENCE.mediatek for details.",
+      "licence_files": [
+        "LICENCE.mediatek"
+      ],
+      "origin": [
+        "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: mt7662*.bin"
+      ]
+    },
+    {
+      "path": "mt7662_rom_patch.bin",
+      "purpose": "wifi",
+      "driver": null,
+      "comment": "mediatek",
+      "load": "file",
+      "scope": "device",
+      "source": {
+        "kind": "linux-firmware",
+        "tag": "20260309",
+        "path": "mt7662_rom_patch.bin"
+      },
+      "licence": "Redistributable. See LICENCE.mediatek for details.",
+      "licence_files": [
+        "LICENCE.mediatek"
+      ],
+      "origin": [
+        "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: mt7662*.bin"
+      ]
+    },
+    {
+      "path": "rtl_bt/rtl8723ds_fw.bin",
+      "purpose": "bluetooth",
+      "driver": null,
+      "comment": "mediatek",
+      "load": "file",
+      "scope": "device",
+      "source": {
+        "kind": "rocknix",
+        "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/rtl_bt/rtl8723ds_fw.bin"
+      },
+      "licence": null,
+      "licence_note": "ROCKNIX's kernel-firmware overlay; no licence stated (the package's PKG_LICENSE is \"other\")",
+      "licence_files": [],
+      "origin": [
+        "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
+      ],
+      "replaces": "linux-firmware rtl_bt/rtl8723ds_fw.bin"
+    },
+    {
+      "path": "rtl_bt/rtl8821cs_config.bin",
+      "purpose": "bluetooth",
+      "driver": null,
+      "comment": "mediatek",
+      "load": "file",
+      "scope": "device",
+      "source": {
+        "kind": "rocknix",
+        "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/extra-firmware/rtl_bt/rtl8821cs_config.bin"
+      },
+      "licence": null,
+      "licence_note": "ROCKNIX's kernel-firmware overlay; no licence stated (the package's PKG_LICENSE is \"other\")",
+      "licence_files": [],
+      "origin": [
+        "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
+      ],
+      "replaces": "linux-firmware rtl_bt/rtl8821cs_config.bin"
+    },
+    {
+      "path": "rtl_bt/rtl8821cs_fw.bin",
+      "purpose": "bluetooth",
+      "driver": null,
+      "comment": "mediatek",
+      "load": "file",
+      "scope": "device",
+      "source": {
+        "kind": "linux-firmware",
+        "tag": "20260309",
+        "path": "rtl_bt/rtl8821cs_fw.bin"
+      },
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
+      "licence_files": [
+        "LICENCE.rtlwifi_firmware.txt"
+      ],
+      "origin": [
+        "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
+      ]
+    },
+    {
+      "path": "rtl_bt/unknown_example.bin",
+      "purpose": "bluetooth",
+      "driver": null,
+      "comment": "mediatek",
+      "load": "file",
+      "scope": "device",
+      "source": {
+        "kind": "linux-firmware",
+        "tag": "20260309",
+        "path": "rtl_bt/unknown_example.bin"
+      },
+      "licence": null,
+      "licence_note": "linux-firmware's WHENCE gives no usable licence for it",
+      "licence_files": [],
+      "origin": [
+        "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
+      ]
+    },
+    {
+      "path": "rtw88/rtw8821c_fw.bin",
+      "purpose": "wifi",
+      "driver": null,
+      "comment": "mediatek",
+      "load": "file",
+      "scope": "device",
+      "source": {
+        "kind": "linux-firmware",
+        "tag": "20260309",
+        "path": "rtw88/rtw8821c_fw.bin"
+      },
+      "licence": "Redistributable. See LICENCE.rtlwifi_firmware.txt for details.",
+      "licence_files": [
+        "LICENCE.rtlwifi_firmware.txt"
+      ],
+      "origin": [
+        "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat: rt*/*"
+      ]
     }
   ]
 }

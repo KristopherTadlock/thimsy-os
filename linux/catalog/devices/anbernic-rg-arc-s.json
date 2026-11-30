@@ -1,0 +1,27 @@
+{
+  "id": "anbernic-rg-arc-s",
+  "wave": 0,
+  "boot": {
+    "slots": 2,
+    "slot": 1,
+    "slot_label": "TF1",
+    "internal": "none",
+    "start": {"kind": "none"},
+    "back_to_internal": {"kind": "none"},
+    "first_boot_minutes": 3,
+    "board_id": {
+      "adc": {"iio": "fe720000.saradc", "channel": 1, "value": 183, "tolerance": 15},
+      "emmc": false,
+      "uboot_fdtfile": "rockchip/rk3566-anbernic-rg-arc-s.dtb",
+      "source": "mainline U-Boot's rgxx3-rk3566 board table, read on master 2026-11-29"
+    }
+  },
+  "firmware": {"add": [], "remove": [], "scope": {}, "replace": []},
+  "notes": {
+    "/boot/slots": "guess until Phase 0: two card slots, the first boots",
+    "/boot/slot_label": "guess until Phase 0",
+    "/boot/internal": "the ARC-S has no eMMC: it starts from the card",
+    "/boot/board_id": "guess until Phase 0: the ARC-S shares the ARC-D's ADC value (183), so it is told apart by having no eMMC; an ARC-S card in an ARC-D is caught only by U-Boot if the ARC-S device tree leaves the eMMC controller off (DEVICE-CATALOG.md 7)",
+    "/firmware": "first pass: everything ROCKNIX installs for RK3566 (the ARC-S has no Wi-Fi or Bluetooth, but its USB port may host an adapter); no changes until a test on the device shows one"
+  }
+}

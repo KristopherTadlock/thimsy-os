@@ -1,0 +1,454 @@
+{
+  "format": 1,
+  "about": "Hand-written per-family facts for tools/catalog.py build (docs/linux/DEVICE-CATALOG.md 4.4). ROCKNIX facts were read on GitHub at tag 20261101 (cefc14339a4ae18c02bb69888f27835e50664b60) on 2026-11-29; the import of each family is the authority, and replaces 'firmware_reading' when generated/<family>/firmware.json exists. firmware_measured: the files and bytes of everything ROCKNIX installs for the family (the pool, at linux-firmware 20260309); largest_device.needed_bytes: the bytes of the files that one device loads at 20260309, as its device tree and kernel config show, regulatory.db included, before cluster rounding (no licence texts, firmware.json or README); per_device (OA-62, OA-63): the family's largest single device's list (catalog/hardware.json against the research's family lists) with the packs that are on by default for it (default_packs), measured at linux-firmware 20261124, the newest tag known (docs/linux/firmware-growth.md); info_mib is the smallest 32 MiB step whose FAT holds that list, plus 32 MiB of padding (OA-63); packs: each optional pack's files measured at the same tag.",
+  "makers": {
+    "anbernic": "Anbernic",
+    "ayaneo": "AYANEO",
+    "ayn": "AYN",
+    "batlexp": "Batlexp",
+    "gameconsole": "GameConsole",
+    "gameforce": "GameForce",
+    "gkd": "GKD",
+    "konkr": "Konkr",
+    "magicx": "MagicX",
+    "mangmi": "Mangmi",
+    "odroid": "Hardkernel",
+    "powkiddy": "Powkiddy",
+    "retro": "Retro Lite",
+    "retroid": "Retroid",
+    "retroidpocket": "Retroid",
+    "retroled": "RetroLED"
+  },
+  "names": {
+    "odroid-go2": "ODROID-GO Advance",
+    "odroid-go2-v11": "ODROID-GO Advance (rev 1.1)",
+    "odroid-go3": "ODROID-GO Super",
+    "odroid-go-ultra": "ODROID-GO Ultra",
+    "retro-lite-cm5": "Retro Lite CM5",
+    "powkiddy-rgb10max3": "Powkiddy RGB10 Max 3",
+    "powkiddy-rgb10-max-3-pro": "Powkiddy RGB10 Max 3 Pro",
+    "powkiddy-rgb20-pro": "Powkiddy RGB20 Pro",
+    "anbernic-rg-ds": "Anbernic RG DS",
+    "anbernic-rg-ds-plus": "Anbernic RG DS Plus",
+    "anbernic-rg-vita-pro": "Anbernic RG Vita Pro",
+    "anbernic-rg-sp": "Anbernic RG SP",
+    "anbernic-rgcubexx": "Anbernic RG CubeXX"
+  },
+  "questions": {
+    "ddr": {
+      "text": "Which memory does your device have?",
+      "answers": {
+        "ddr4": {"text": "DDR4", "how_to_tell": "Not known yet: to be written after testing. Thimsy cannot tell from outside the device.", "picture": null},
+        "ddr3": {"text": "DDR3", "how_to_tell": "Not known yet: to be written after testing. Thimsy cannot tell from outside the device.", "picture": null}
+      }
+    },
+    "panel": {
+      "text": "Which screen does your device have?",
+      "answers": {
+        "original": {"text": "The first screen", "how_to_tell": "Not known yet: to be written after testing.", "picture": null},
+        "rev6": {"text": "The revision 6 screen", "how_to_tell": "Not known yet: to be written after testing.", "picture": null},
+        "v2": {"text": "The second screen (v2)", "how_to_tell": "Not known yet: to be written after testing.", "picture": null}
+      }
+    }
+  },
+  "boot_default": {
+    "slots": null,
+    "slot": null,
+    "slot_label": null,
+    "internal": null,
+    "start": null,
+    "back_to_internal": null,
+    "first_boot_minutes": 3,
+    "board_id": null
+  },
+  "families": {
+    "H700": {
+      "soc": "Allwinner H700",
+      "target_arch": "aarch64",
+      "wave": 1,
+      "board_check_enforced": false,
+      "status": "catalogued",
+      "reason": "In ROCKNIX, not imported into Thimsy yet (wave 1).",
+      "layout": null,
+      "info_mib": 64,
+      "info_fixed": false,
+      "info_note": "64 MiB (OA-63): the largest device's list (anbernic-rg35xx-sp-v2-panel-ddr4, 0.19 MiB at linux-firmware 20261124) fits 32 MiB, plus 32 MiB of padding, with 63.3 MiB free. ROCKNIX builds all of it into the kernel, so the card may carry none of it. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md).",
+      "firmware_measured": {"files": 15, "bytes": 210118, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101",
+                            "largest_device": {"device": "anbernic-rg35xx-sp-v2-panel-ddr3", "needed_bytes": 204442},
+                            "per_device": {"device": "anbernic-rg35xx-sp-v2-panel-ddr4", "files": 6, "bytes": 204442, "linux_firmware_tag": "20261124", "default_packs": []},
+                            "packs": {"usb-adapters": {"files": 1, "bytes": 139472, "linux_firmware_tag": "20261124"}},
+                            "note": "ROCKNIX's full list for the family: its kernel-firmware.dat (Wi-Fi, Bluetooth, the panel files) and regulatory.db; ROCKNIX builds them into the kernel (docs/linux/firmware-sizes.md)."},
+      "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
+      "variants": {
+        "images": {"DDR4": {"ddr": "ddr4"}, "DDR3": {"ddr": "ddr3"}},
+        "suffixes": [
+          {"suffix": "-rev6-panel", "question": "panel", "answer": "rev6"},
+          {"suffix": "-v2-panel", "question": "panel", "answer": "v2"}
+        ],
+        "default_answers": {"panel": "original"}
+      },
+      "firmware_reading": {
+        "lists": ["projects/ROCKNIX/devices/H700/config/kernel-firmware.dat"],
+        "patterns": null,
+        "packages": [],
+        "note": "Its own kernel-firmware.dat replaces the package lists; that file was not read for this pass."
+      }
+    },
+    "RK3326": {
+      "soc": "Rockchip RK3326",
+      "target_arch": "aarch64",
+      "wave": 2,
+      "board_check_enforced": false,
+      "status": "catalogued",
+      "reason": "In ROCKNIX, not imported into Thimsy yet (wave 2).",
+      "images": {
+        "a": {"wave": 4, "reason": "Image a needs Hardkernel's vendor U-Boot (wave 4)."}
+      },
+      "layout": null,
+      "info_mib": 64,
+      "info_fixed": false,
+      "info_note": "64 MiB (OA-63): the largest device's list (gameconsole-r33s, regulatory.db and the USB adapter pack, on by default, 4.65 MiB at linux-firmware 20261124) fits 32 MiB, plus 32 MiB of padding, with 58.7 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md).",
+      "firmware_measured": {"files": 295, "bytes": 43888100, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101",
+                            "largest_device": {"device": "odroid-go2-v11", "needed_bytes": 126489},
+                            "per_device": {"device": "gameconsole-r33s", "files": 65, "bytes": 4872260, "linux_firmware_tag": "20261124", "default_packs": ["usb-adapters"],
+                                           "note": "regulatory.db (2 files, 7,465 bytes) and the USB adapter pack (63 files, 4,864,795 bytes), on by default; the other USB adapter devices are the same size. The largest list without a pack is odroid-go2-v11's (4 files, 126,489 bytes)."},
+                            "packs": {"usb-adapters": {"files": 63, "bytes": 4864795, "linux_firmware_tag": "20261124"}},
+                            "note": "ROCKNIX's full list for the family: any.dat against linux-firmware 20260309 after the *-pcie.* removal, ROCKNIX's overlay (a net 243,424 bytes), the FIRMWARE= packages and regulatory.db (docs/linux/firmware-sizes.md)."},
+      "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
+      "firmware_reading": {
+        "lists": ["projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat"],
+        "patterns": "any.dat",
+        "regdb": true,
+        "packages": ["esp8089-firmware"],
+        "note": "No RK3326 kernel-firmware.dat at the tag, so ROCKNIX reads the package's any.dat."
+      }
+    },
+    "RK3399": {
+      "soc": "Rockchip RK3399",
+      "target_arch": "aarch64",
+      "wave": 2,
+      "board_check_enforced": false,
+      "status": "catalogued",
+      "reason": "In ROCKNIX, not imported into Thimsy yet (wave 2).",
+      "layout": null,
+      "info_mib": 64,
+      "info_fixed": false,
+      "info_note": "64 MiB (OA-63): the largest device's list (anbernic-rg552, 0.03 MiB at linux-firmware 20261124) fits 32 MiB, plus 32 MiB of padding, with 63.5 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md).",
+      "firmware_measured": {"files": 292, "bytes": 43708628, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101",
+                            "largest_device": {"device": "anbernic-rg552", "needed_bytes": 21020},
+                            "per_device": {"device": "anbernic-rg552", "files": 3, "bytes": 28485, "linux_firmware_tag": "20261124", "default_packs": []},
+                            "packs": {"usb-adapters": {"files": 63, "bytes": 4864795, "linux_firmware_tag": "20261124"}},
+                            "note": "ROCKNIX's full list for the family: any.dat against linux-firmware 20260309 after the *-pcie.* removal, ROCKNIX's overlay (a net 243,424 bytes) and regulatory.db; its FIRMWARE= package RTL8188FU-firmware replaces linux-firmware's rtlwifi/rtl8188fufw.bin with a file of the same size (21,020 bytes), so the totals equal RK3576's and S922X's (docs/linux/firmware-sizes.md)."},
+      "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
+      "firmware_reading": {
+        "lists": ["projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat"],
+        "patterns": "any.dat",
+        "regdb": true,
+        "packages": ["RTL8188FU-firmware"],
+        "note": "No RK3399 kernel-firmware.dat at the tag, so ROCKNIX reads the package's any.dat."
+      }
+    },
+    "RK3566": {
+      "soc": "Rockchip RK3566",
+      "target_arch": "aarch64",
+      "wave": 1,
+      "board_check_enforced": false,
+      "status": "catalogued",
+      "reason": "In ROCKNIX, not imported into Thimsy yet (wave 1).",
+      "layout": "board/rk3566/genimage.cfg",
+      "info_mib": 64,
+      "info_fixed": false,
+      "info_note": "64 MiB (OA-63): the largest device's list (anbernic-rg-arc-s, with the USB adapter pack, on by default, 4.70 MiB at linux-firmware 20261124) fits 32 MiB, plus 32 MiB of padding, with 58.6 MiB free. Games start at 2474 MiB, unchanged. board/rk3566/genimage.cfg still has the 1 MiB FAT12, so no RK3566 device is installable until the layout moves. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md).",
+      "firmware_measured": {"files": 293, "bytes": 43853548, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101",
+                            "largest_device": {"device": "anbernic-rg-ds-plus", "needed_bytes": 341065},
+                            "per_device": {"device": "anbernic-rg-arc-s", "files": 67, "bytes": 4928933, "linux_firmware_tag": "20261124", "default_packs": ["usb-adapters"],
+                                           "note": "Its own list (5 files, 203,610 bytes) and the USB adapter pack, on by default, less rtw88/rtw8821c_fw.bin, which the list holds (62 files, 4,725,323 bytes). The largest list without a pack is anbernic-rg-ds-plus's (6 files, 348,530 bytes)."},
+                            "packs": {"usb-adapters": {"files": 63, "bytes": 4864795, "linux_firmware_tag": "20261124"}},
+                            "note": "ROCKNIX's full list for the family: any.dat against linux-firmware 20260309 after the *-pcie.* removal, ROCKNIX's overlay (a net 243,424 bytes), the FIRMWARE= packages and regulatory.db (docs/linux/firmware-sizes.md)."},
+      "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
+      "firmware_reading": {
+        "lists": ["projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat"],
+        "patterns": "any.dat",
+        "regdb": true,
+        "packages": ["extra-firmware"],
+        "extra_firmware": [{"path": "aw88166_acf.bin", "bytes": 144920}],
+        "note": "No RK3566 kernel-firmware.dat, no aarch64.dat and no project or device lists at the tag: ROCKNIX reads the package's any.dat and nothing else. Its brcm/* and rt*/* lines carry the ARC-D's own Wi-Fi and Bluetooth firmware."
+      }
+    },
+    "RK3576": {
+      "soc": "Rockchip RK3576",
+      "target_arch": "aarch64",
+      "wave": 2,
+      "board_check_enforced": false,
+      "status": "catalogued",
+      "reason": "In ROCKNIX, not imported into Thimsy yet (wave 2).",
+      "layout": null,
+      "info_mib": 64,
+      "info_fixed": false,
+      "info_note": "64 MiB (OA-63): the largest device's list (anbernic-rg-vita-pro, 3.85 MiB at linux-firmware 20261124) fits 32 MiB, plus 32 MiB of padding, with 59.6 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md).",
+      "firmware_measured": {"files": 292, "bytes": 43708628, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101",
+                            "largest_device": {"device": "anbernic-rg-vita-pro", "needed_bytes": 1706373},
+                            "per_device": {"device": "anbernic-rg-vita-pro", "files": 7, "bytes": 4035198, "linux_firmware_tag": "20261124", "default_packs": []},
+                            "packs": {"usb-adapters": {"files": 63, "bytes": 4864795, "linux_firmware_tag": "20261124"}},
+                            "note": "ROCKNIX's full list for the family: any.dat against linux-firmware 20260309 after the *-pcie.* removal, ROCKNIX's overlay (a net 243,424 bytes) and regulatory.db; no FIRMWARE= package (docs/linux/firmware-sizes.md)."},
+      "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
+      "firmware_reading": {
+        "lists": ["projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat"],
+        "patterns": "any.dat",
+        "regdb": true,
+        "packages": [],
+        "note": "No RK3576 kernel-firmware.dat at the tag, so ROCKNIX reads the package's any.dat."
+      }
+    },
+    "RK3588": {
+      "soc": "Rockchip RK3588",
+      "target_arch": "aarch64",
+      "wave": 4,
+      "board_check_enforced": false,
+      "status": "catalogued",
+      "reason": "In ROCKNIX, not imported: needs a vendor U-Boot fork and a BSP kernel (wave 4).",
+      "layout": null,
+      "info_mib": 64,
+      "info_fixed": false,
+      "info_note": "64 MiB (OA-63): the largest device's list (retro-lite-cm5, 2.32 MiB at linux-firmware 20261124) fits 32 MiB, plus 32 MiB of padding, with 61.2 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md).",
+      "firmware_measured": {"files": 371, "bytes": 64368327, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101",
+                            "largest_device": {"device": "retro-lite-cm5", "needed_bytes": 2420725},
+                            "per_device": {"device": "retro-lite-cm5", "files": 6, "bytes": 2428190, "linux_firmware_tag": "20261124", "default_packs": []},
+                            "packs": {"usb-adapters": {"files": 63, "bytes": 4864795, "linux_firmware_tag": "20261124"}},
+                            "note": "ROCKNIX's full list for the family: any.dat against linux-firmware 20260309 after the *-pcie.* removal, ROCKNIX's overlay (a net 243,424 bytes), the FIRMWARE= packages and regulatory.db, with the root copies of rtl_bt/*.bin (a FAT has no links) and the iwlwifi, ibt, ap6256, ap6611s and g610 packages (docs/linux/firmware-sizes.md)."},
+      "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
+      "firmware_reading": {
+        "lists": ["projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat"],
+        "patterns": "any.dat",
+        "regdb": true,
+        "packages": ["ap6256-firmware", "ap6611s-firmware", "g610-mali-csffw", "iwlwifi-firmware", "ibt-firmware"],
+        "note": "No RK3588 kernel-firmware.dat at the tag, so ROCKNIX reads the package's any.dat; its install also links each rtl_bt/*.bin at the firmware root (a link_to fix)."
+      }
+    },
+    "S922X": {
+      "soc": "Amlogic S922X",
+      "target_arch": "aarch64",
+      "wave": 2,
+      "board_check_enforced": false,
+      "status": "catalogued",
+      "reason": "In ROCKNIX, not imported into Thimsy yet (wave 2).",
+      "layout": null,
+      "info_mib": 64,
+      "info_fixed": false,
+      "info_note": "64 MiB (OA-63): the largest device's list (odroid-go-ultra, with the USB adapter pack, on by default, 4.70 MiB at linux-firmware 20261124) fits 32 MiB, plus 32 MiB of padding, with 58.6 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md).",
+      "firmware_measured": {"files": 292, "bytes": 43708628, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101",
+                            "largest_device": {"device": "odroid-go-ultra", "needed_bytes": 69632},
+                            "per_device": {"device": "odroid-go-ultra", "files": 67, "bytes": 4925508, "linux_firmware_tag": "20261124", "default_packs": ["usb-adapters"],
+                                           "note": "Its own list (4 files, 60,713 bytes) and the USB adapter pack (63 files, 4,864,795 bytes), on by default; powkiddy-rgb10-max-3-pro is the same size."},
+                            "packs": {"usb-adapters": {"files": 63, "bytes": 4864795, "linux_firmware_tag": "20261124"}},
+                            "note": "ROCKNIX's full list for the family: any.dat against linux-firmware 20260309 after the *-pcie.* removal, ROCKNIX's overlay (a net 243,424 bytes) and regulatory.db; no FIRMWARE= package (docs/linux/firmware-sizes.md)."},
+      "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
+      "firmware_reading": {
+        "lists": ["projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat"],
+        "patterns": "any.dat",
+        "regdb": true,
+        "packages": [],
+        "note": "No S922X kernel-firmware.dat at the tag, so ROCKNIX reads the package's any.dat."
+      }
+    },
+    "SM4450": {
+      "soc": "Snapdragon G1 Gen 2",
+      "target_arch": "aarch64",
+      "wave": 3,
+      "board_check_enforced": false,
+      "status": "deferred",
+      "reason": "Needs OpenABL written to internal storage (wave 3, SD-only principle).",
+      "layout": null,
+      "info_mib": 64,
+      "info_fixed": false,
+      "info_note": "64 MiB (OA-63): the largest device's list (anbernic-rg55g1, 22.12 MiB at linux-firmware 20261124) fits 32 MiB, plus 32 MiB of padding, with 41.3 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md).",
+      "firmware_measured": {"files": 20, "bytes": 48966700, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101",
+                            "largest_device": {"device": "anbernic-rg55g1", "needed_bytes": 23173279},
+                            "per_device": {"device": "anbernic-rg55g1", "files": 14, "bytes": 23199691, "linux_firmware_tag": "20261124", "default_packs": []},
+                            "note": "ROCKNIX's full list for the family: its kernel-firmware.dat, extra-firmware's SM4450 folder and regulatory.db (docs/linux/firmware-sizes.md)."},
+      "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
+      "firmware_reading": {
+        "lists": ["projects/ROCKNIX/devices/SM4450/config/kernel-firmware.dat"],
+        "patterns": null,
+        "packages": ["extra-firmware"],
+        "note": "Its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM4450 folder (14 files, 44,332,827 bytes at 925dfb5)."
+      }
+    },
+    "SM6115": {
+      "soc": "Snapdragon 662",
+      "target_arch": "aarch64",
+      "wave": 3,
+      "board_check_enforced": false,
+      "status": "deferred",
+      "reason": "Needs OpenABL written to internal storage (wave 3, SD-only principle).",
+      "layout": null,
+      "info_mib": 64,
+      "info_fixed": false,
+      "info_note": "64 MiB (OA-63): the largest device's list (mangmi-air-x-mq66, 26.34 MiB at linux-firmware 20261124) fits 32 MiB, plus 32 MiB of padding, with 37.1 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md).",
+      "firmware_measured": {"files": 40, "bytes": 50665671, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101",
+                            "largest_device": {"device": "mangmi-air-x-mq66", "needed_bytes": 27617806},
+                            "per_device": {"device": "mangmi-air-x-mq66", "files": 22, "bytes": 27617806, "linux_firmware_tag": "20261124", "default_packs": []},
+                            "note": "ROCKNIX's full list for the family: its kernel-firmware.dat, extra-firmware's SM6115 folder and regulatory.db (docs/linux/firmware-sizes.md)."},
+      "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
+      "firmware_reading": {
+        "lists": ["projects/ROCKNIX/devices/SM6115/config/kernel-firmware.dat"],
+        "patterns": null,
+        "packages": ["extra-firmware"],
+        "note": "Its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM6115 folder (32 files, 35,606,073 bytes at 925dfb5, three of them links)."
+      }
+    },
+    "SM8250": {
+      "soc": "Snapdragon 865",
+      "target_arch": "aarch64",
+      "wave": 3,
+      "board_check_enforced": false,
+      "status": "deferred",
+      "reason": "Needs OpenABL written to internal storage (wave 3, SD-only principle).",
+      "layout": null,
+      "info_mib": 96,
+      "info_fixed": false,
+      "info_note": "96 MiB (OA-63): the largest device's list (retroidpocket-rp5, 33.58 MiB at linux-firmware 20261124) fits 64 MiB, plus 32 MiB of padding, with 61.6 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md).",
+      "firmware_measured": {"files": 20, "bytes": 50837310, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101",
+                            "largest_device": {"device": "retroidpocket-rp5", "needed_bytes": 35216094},
+                            "per_device": {"device": "retroidpocket-rp5", "files": 14, "bytes": 35216094, "linux_firmware_tag": "20261124", "default_packs": []},
+                            "note": "ROCKNIX's full list for the family: its kernel-firmware.dat, extra-firmware's SM8250 folder and regulatory.db (docs/linux/firmware-sizes.md)."},
+      "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
+      "firmware_reading": {
+        "lists": ["projects/ROCKNIX/devices/SM8250/config/kernel-firmware.dat"],
+        "patterns": null,
+        "packages": ["extra-firmware"],
+        "note": "Its own kernel-firmware.dat (not read for this pass), extra-firmware's SM8250 folder (3 files, 15,619,224 bytes at 925dfb5) and the move of qcom/sm8250/Thundercomm/RB5/* (a move fix)."
+      }
+    },
+    "SM8550": {
+      "soc": "Snapdragon 8 Gen 2",
+      "target_arch": "aarch64",
+      "wave": 3,
+      "board_check_enforced": false,
+      "status": "deferred",
+      "reason": "Needs OpenABL written to internal storage (wave 3, SD-only principle).",
+      "layout": null,
+      "info_mib": 96,
+      "info_fixed": false,
+      "info_note": "96 MiB (OA-63): the largest device's list (ayn-thor, 42.90 MiB at linux-firmware 20261124) fits 64 MiB, plus 32 MiB of padding, with 52.2 MiB free. Each card carries only its own board's ADSP images (OA-62), not extra-firmware's whole SM8550 folder. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md).",
+      "firmware_measured": {"files": 133, "bytes": 167933203, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101",
+                            "largest_device": {"device": "ayn-thor", "needed_bytes": 44980626},
+                            "per_device": {"device": "ayn-thor", "files": 24, "bytes": 44980626, "linux_firmware_tag": "20261124", "default_packs": []},
+                            "note": "ROCKNIX's full list for the family: its kernel-firmware.dat, extra-firmware's SM8550 folder (per-board ADSP images) and regulatory.db (docs/linux/firmware-sizes.md)."},
+      "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
+      "firmware_reading": {
+        "lists": ["projects/ROCKNIX/devices/SM8550/config/kernel-firmware.dat"],
+        "patterns": null,
+        "packages": ["extra-firmware"],
+        "note": "Its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5, per-board ADSP images; each card carries only its own board's, OA-62)."
+      }
+    },
+    "SM8650": {
+      "soc": "Snapdragon 8 Gen 3",
+      "target_arch": "aarch64",
+      "wave": 3,
+      "board_check_enforced": false,
+      "status": "deferred",
+      "reason": "Needs OpenABL written to internal storage (wave 3, SD-only principle).",
+      "layout": null,
+      "info_mib": 96,
+      "info_fixed": false,
+      "info_note": "96 MiB (OA-63): the largest device's list (ayaneo-ps2, 37.43 MiB at linux-firmware 20261124) fits 64 MiB, plus 32 MiB of padding, with 57.7 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md).",
+      "firmware_measured": {"files": 29, "bytes": 42911408, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101",
+                            "largest_device": {"device": "ayaneo-ps2", "needed_bytes": 39251205},
+                            "per_device": {"device": "ayaneo-ps2", "files": 25, "bytes": 39251525, "linux_firmware_tag": "20261124", "default_packs": []},
+                            "note": "ROCKNIX's full list for the family: its kernel-firmware.dat, extra-firmware's SM8650 folder and regulatory.db (docs/linux/firmware-sizes.md)."},
+      "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
+      "firmware_reading": {
+        "lists": ["projects/ROCKNIX/devices/SM8650/config/kernel-firmware.dat"],
+        "patterns": null,
+        "packages": ["extra-firmware"],
+        "note": "Its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8650 folder (21 files, 40,260,395 bytes at 925dfb5)."
+      }
+    },
+    "SM8750": {
+      "soc": "Snapdragon 8 Elite",
+      "target_arch": "aarch64",
+      "wave": 3,
+      "board_check_enforced": false,
+      "status": "deferred",
+      "reason": "Needs OpenABL written to internal storage (wave 3, SD-only principle).",
+      "layout": null,
+      "info_mib": 96,
+      "info_fixed": false,
+      "info_note": "96 MiB (OA-63): the largest device's list (ayn-odin3, 34.83 MiB at linux-firmware 20261124) fits 64 MiB, plus 32 MiB of padding, with 60.3 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md).",
+      "firmware_measured": {"files": 39, "bytes": 62281491, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101",
+                            "largest_device": {"device": "ayn-odin3", "needed_bytes": 36552166},
+                            "per_device": {"device": "ayn-odin3", "files": 19, "bytes": 36527122, "linux_firmware_tag": "20261124", "default_packs": []},
+                            "note": "ROCKNIX's full list for the family: its kernel-firmware.dat, regulatory.db and extra-firmware's SM8750 folder, which ROCKNIX's own image leaves out (FIRMWARE=\"\") (docs/linux/firmware-sizes.md)."},
+      "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
+      "firmware_reading": {
+        "lists": ["projects/ROCKNIX/devices/SM8750/config/kernel-firmware.dat"],
+        "patterns": null,
+        "packages": [],
+        "note": "Its own kernel-firmware.dat (not read for this pass). FIRMWARE is empty at the tag, so extra-firmware's SM8750 folder (35 files, 62,073,654 bytes) is not installed by that option; to check at import."
+      }
+    },
+    "SDM845": {
+      "soc": "Snapdragon 845",
+      "target_arch": "aarch64",
+      "wave": 3,
+      "board_check_enforced": false,
+      "status": "deferred",
+      "reason": "Needs OpenABL written to internal storage (wave 3, SD-only principle).",
+      "layout": null,
+      "info_mib": 64,
+      "info_fixed": false,
+      "info_note": "64 MiB (OA-63): the largest device's list (ayn-odin-m0, 23.67 MiB at linux-firmware 20261124) fits 32 MiB, plus 32 MiB of padding, with 39.8 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md).",
+      "firmware_measured": {"files": 22, "bytes": 34197058, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101",
+                            "largest_device": {"device": "ayn-odin-m0", "needed_bytes": 24795572},
+                            "per_device": {"device": "ayn-odin-m0", "files": 15, "bytes": 24821984, "linux_firmware_tag": "20261124", "default_packs": []},
+                            "note": "ROCKNIX's full list for the family: its kernel-firmware.dat with the wlanmdsp.mbn copy, and regulatory.db (docs/linux/firmware-sizes.md)."},
+      "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
+      "firmware_reading": {
+        "lists": ["projects/ROCKNIX/devices/SDM845/config/kernel-firmware.dat"],
+        "patterns": null,
+        "packages": [],
+        "note": "Its own kernel-firmware.dat (not read for this pass) and the copy of ath10k/WCN3990/hw1.0/wlanmdsp.mbn to qcom/sdm845/ (a copy fix)."
+      }
+    }
+  },
+  "wireless_regdb": {
+    "package": "wireless-regdb",
+    "version": "2026.05.30",
+    "licence": "ISC",
+    "files": ["regulatory.db", "regulatory.db.p7s"],
+    "origin": "packages/network/wireless-regdb/package.mk: cp regulatory.db regulatory.db.p7s into the firmware folder (read on GitHub at tag 20261101)",
+    "note": "A reading with regdb true adds both files to the pool: every family's measured list counts them. Each device with Wi-Fi takes them through the wireless-regdb component (catalog/components.json)."
+  },
+  "any_dat": {
+    "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat",
+    "read": "on GitHub at tag 20261101, 2026-11-29",
+    "lines": [
+      ["aarch64", "htc_7010.fw"],
+      ["aarch64", "htc_9271.fw"],
+      ["aarch64", "ath3k-1.fw"],
+      ["aarch64", "ar5523.bin"],
+      ["aarch64", "carl9170-1.fw"],
+      ["aarch64", "rt2870.bin"],
+      ["aarch64", "rt73.bin"],
+      ["aarch64", "vntwusb.fw"],
+      ["mediatek", "mt7601u.bin"],
+      ["mediatek", "mt7662*.bin"],
+      ["mediatek", "mediatek/mt7662u*.bin"],
+      ["mediatek", "mediatek/mt7610u.bin"],
+      ["mediatek", "ath6k/AR6004/hw1.?/bdata.bin"],
+      ["mediatek", "ath9k_htc/*"],
+      ["mediatek", "brcm/*"],
+      ["mediatek", "rt*/*"],
+      ["Panthor GPU firmware", "arm/mali*"],
+      ["Amlogic hwdec firmware", "meson/vdec/g12a*.bin"]
+    ]
+  },
+  "rocknix_fixes": [
+    {"kind": "remove", "pattern": "brcm/*-pcie.*", "when": [{"target_arch": "x86_64", "not": true}]},
+    {"kind": "link_to", "glob": "rtl_bt/*.bin", "dir": "rtl_bt", "link": "{stem}", "when": [{"family": "RK3588"}]},
+    {"kind": "move", "from": "qcom/sm8250/Thundercomm/RB5", "to": "qcom/sm8250", "when": [{"family": "SM8250"}]},
+    {"kind": "copy", "from": "ath10k/WCN3990/hw1.0/wlanmdsp.mbn", "to": "qcom/sdm845", "when": [{"family": "SDM845"}]}
+  ]
+}

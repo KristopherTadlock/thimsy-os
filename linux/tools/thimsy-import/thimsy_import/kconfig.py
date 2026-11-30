@@ -106,4 +106,38 @@ def conformance(base: dict, fragment: "dict | None", critical: dict) -> dict:
             row["problem"] = "flipped" if f is not None else "not-covered"
             violations.append(row)
         rows.append(row)
+    if "CONFIG_VFAT_FS" in critical:
+        row = iocharset_row(base, fragment)
+        if row["option"] not in critical:      # else checked above already
+            rows.append(row)
+            if not row["ok"]:
+                violations.append(row)
     return {"rows": rows, "violations": violations}
+
+
+def nls_option(charset: str) -> str:
+    """The NLS option a vfat I/O charset needs: iso8859-1 -> CONFIG_NLS_ISO8859_1,
+    cp437 -> CONFIG_NLS_CODEPAGE_437, utf8 -> CONFIG_NLS_UTF8, koi8-r -> CONFIG_NLS_KOI8_R."""
+    c = charset.strip().strip('"').lower()
+    m = re.match(r"^cp(\d+)$", c)
+    if m:
+        return "CONFIG_NLS_CODEPAGE_%s" % m.group(1)
+    return "CONFIG_NLS_" + re.sub(r"[^A-Za-z0-9]", "_", c).upper()
+
+
+def iocharset_row(base: dict, fragment: "dict | None") -> "OrderedDict":
+    """vfat loads its default I/O charset (CONFIG_FAT_DEFAULT_IOCHARSET, iso8859-1 when
+    unset) even with the utf8 mount option; without that NLS built in, the info FAT does
+    not mount and the device has no firmware (docs/linux/DEVICE-CATALOG.md 6.2)."""
+    def eff(opt):
+        f = fragment.get(opt) if fragment is not None else None
+        return f if f is not None else base.get(opt)
+    cs = eff("CONFIG_FAT_DEFAULT_IOCHARSET") or '"iso8859-1"'
+    opt = nls_option(cs)
+    row = OrderedDict([("option", opt), ("want", "y"), ("base", _norm(base.get(opt)))])
+    if fragment is not None and fragment.get(opt) is not None:
+        row["fragment"] = fragment[opt]
+    row["ok"] = _norm(eff(opt)) == "y"
+    if not row["ok"]:
+        row["problem"] = "the FAT I/O charset %s needs it" % cs
+    return row

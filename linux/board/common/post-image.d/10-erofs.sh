@@ -10,8 +10,8 @@
 # In a hardware pack's tree, once per device (lib/card.sh says where each
 # part comes from): the tier's rootfs.erofs is unpacked with fsck.erofs, the
 # family's GPU pack over it, then this tree's modules and firmware, the
-# family's overlay and the device's JSON at /usr/share/thimsy/device.json,
-# and mkfs.erofs writes cards/<id>/rootfs.erofs with the tier's EROFS
+# family's overlay, the device's JSON at /usr/share/thimsy/device.json and its
+# board identity at /usr/share/thimsy/board-id, and mkfs.erofs writes cards/<id>/rootfs.erofs with the tier's EROFS
 # options (lz4hc level and physical cluster size from BR2_CONFIG), the
 # timestamp of SOURCE_DATE_EPOCH, a name-based UUID and every file owned by
 # root (users.table defines no other user). The result must fit the
@@ -179,6 +179,15 @@ for id in $plain ${with_bt:+--bluetooth} $with_bt; do
 	mkdir -p "$out"
 	cp "$json" "$stage/usr/share/thimsy/device.json"
 	chmod 0644 "$stage/usr/share/thimsy/device.json"
+	# The board identity S04board checks (tools/catalog.py build writes it from
+	# the catalog; DEVICE-CATALOG.md 7). A device without one boots unchecked.
+	rm -f "$stage/usr/share/thimsy/board-id"
+	if [ -f "$BOARD/devices/$id.board-id" ]; then
+		cp "$BOARD/devices/$id.board-id" "$stage/usr/share/thimsy/board-id"
+		chmod 0644 "$stage/usr/share/thimsy/board-id"
+	else
+		card_say "$id: no board-id: its card boots without the board check"
+	fi
 	rm -f "$out/rootfs.erofs"
 	uuid=$(card_uuid "$id:root:$epoch")
 	card_say "$id: mkfs.erofs"
