@@ -309,8 +309,6 @@
     {"match": "persist.gammaos.scraper.ssuser", "class": "S", "type": "string", "default": "", "chooser": "text", "note": "Scraper account: never on the card (OA-32 Q6)."},
     {"match": "persist.gammaos.scraper.sspass", "class": "S", "type": "string", "default": "", "chooser": "password", "note": "Scraper password: never on the card (OA-32 Q6)."},
     {"match": "persist.gammaos.scraper.tgdbkey", "class": "S", "type": "string", "default": "", "chooser": "password", "note": "TheGamesDB API key: never on the card (OA-32 Q6)."},
-    {"match": "persist.gammaos.scraper.ssdevid", "class": "S", "default": "", "note": "ScreenScraper developer id (NanoScraperDevCreds.h): never on the card."},
-    {"match": "persist.gammaos.scraper.ssdevpw", "class": "S", "default": "", "note": "ScreenScraper developer password: never on the card."},
     {"match": "persist.gammaos.scraper.softname", "class": "S", "note": "ScreenScraper software name sent with the developer credentials: kept with them."},
     {"match": "persist.gammaos.scraper.dir", "class": "D", "note": "Where the store is (plan §1.7)."},
     {"match": "persist.gammaos.nano.emu_sd", "class": "D", "note": "Keep emulator files on microSD: this unit's storage (plan §1.7)."},

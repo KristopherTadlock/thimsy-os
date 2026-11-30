@@ -63,17 +63,17 @@ TEST_F(PropTool, SetGetAndList) {
     EXPECT_EQ(run({"get", "sys.thimsy.a"}).out, "1\n");
     EXPECT_EQ(run({"get", "sys.thimsy.none", "dflt"}).out, "dflt\n");
     EXPECT_EQ(run({"get", "sys.thimsy.none"}).out, "\n");
-    EXPECT_EQ(run({"set", "persist.gammaos.scraper.ssdevpw", "hunter2"}).code(), 0);
+    EXPECT_EQ(run({"set", "persist.gammaos.scraper.sspass", "hunter2"}).code(), 0);
     EXPECT_EQ(run({"set", "persist.gammaos.lines", "a\nb"}).code(), 0);
     const auto list = run({"list"});
     EXPECT_EQ(list.code(), 0);
     EXPECT_EQ(list.out,
               "persist.gammaos.lines=a\\nb\n"
-              "persist.gammaos.scraper.ssdevpw=<redacted>\n"
+              "persist.gammaos.scraper.sspass=<redacted>\n"
               "sys.thimsy.a=1\n");
     EXPECT_EQ(run({"list", "sys."}).out, "sys.thimsy.a=1\n");
     // get is explicit: it prints the value, for scripts that need it.
-    EXPECT_EQ(run({"get", "persist.gammaos.scraper.ssdevpw"}).out, "hunter2\n");
+    EXPECT_EQ(run({"get", "persist.gammaos.scraper.sspass"}).out, "hunter2\n");
     auto s = store();
     ASSERT_TRUE(s != nullptr);
     EXPECT_EQ(s->get("persist.gammaos.lines"), "a\nb");

@@ -9,8 +9,9 @@
  * screenscraper_dev.local.txt for the one command to run.
  *
  * Without that local file this header defines nothing but a default softname, so
- * the tree still builds for anyone (scraping then falls back to a user account or
- * the persist.gammaos.scraper.ssdevid / .ssdevpw props). NanoMenuScraper.cpp only
+ * the tree still builds for anyone; ScreenScraper then reports its developer
+ * credentials missing (TheGamesDB still works with its key). No setting holds them
+ * (OA-64 A21): the compiled-in copy is the only one. NanoScrapeQueue.cpp only
  * touches the obfuscated arrays when NANO_SS_HAVE_DEV_CREDS is defined.
  */
 #pragma once
