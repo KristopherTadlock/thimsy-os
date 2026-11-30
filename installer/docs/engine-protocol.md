@@ -650,42 +650,67 @@ One line: the products of the cards file, each with its exact devices.
 - `download_bytes`: the card's parts, their bmaps and its default firmware,
   each file counted once (null when it isn't installable).
 
-### `drives [--watch] [--all] [--device ID] [--cards FILE] --json`
-A `drives` line (again on every change with `--watch`, polled once a
-second):
+### `drives [--watch] [--device ID] [--cards FILE] --json`
+A `drives` line: the SD card slots and card readers this computer has,
+empty ones too (OA-61: only SD cards are targets). With `--watch`, again on
+every change: the engine waits on the host's disk events, lists again once
+they settle (400 ms), and lists at least every 2 s in any case, since a
+card put into a reader that is already plugged in raises no device event
+on every host.
 ```json
 {"type":"drives","drives":[{"id":"…","path":"\\.\PhysicalDrive3",
-  "kind":"card","bus":"usb","vendor":"Generic","model":"STORAGE DEVICE","serial":"…",
+  "kind":"sd","reader":"usb_id","bus":"usb","vendor":"Generic","model":"STORAGE DEVICE",
+  "serial":"…","usb_id":"05e3:0751","slot":"USBSTOR\DISK&VEN_GENERIC&PROD_STORAGE_DEVICE\…&0",
+  "lun":0,"media":true,"probe":"ok","problem":null,
   "bytes":31914983424,"sector_bytes":512,"read_only":false,
   "labels":["NO NAME"],"filesystems":["fat32"],"mounted":["E:\\"],
   "partitions":[{"offset":4194304,"bytes":31910789120,"filesystem":"fat32","label":"NO NAME"}],
   "library":null,"confirm":"plain","confirm_reason":null,"refused":null,
   "fingerprint":"…"}]}
 ```
-- `kind`: `card` (SD or MMC bus, or a USB card reader with its card in),
-  `usb_flash`, `usb_disk`, `other` (other external buses, only with
-  `--all`).
-- Never listed, with or without `--all`: system disks, virtual disks, and
-  internal disks: every disk on SATA, ATA, NVMe, SAS, SCSI, RAID or PCIe,
-  whatever its removable and hot-plug flags say (Windows reports the
-  internal disks on SATA ports with hot-plug on as hot-pluggable), and a
-  disk on any other bus but SD or MMC with neither removable media nor a
-  hot-plug device. A computer's own SD slot is a card reader. So `other`
-  drives are external drives on Thunderbolt, FireWire and other buses;
-  eSATA disks and Thunderbolt NVMe enclosures, which report SATA or NVMe,
-  are never listed. `bus` is the disk's own bus: a USB reader or disk is
-  `usb` even where the host's driver stack calls it SCSI.
-- `confirm`: `plain`, or `typed` with `confirm_reason` `usb_disk`,
-  `other_bus`, `large` (over 512 GB) or `filesystems` (NTFS, APFS, HFS+,
-  ext4 or BitLocker on it). A typed drive's Write needs its size typed.
-- `refused`: `read_only`, `too_small` (with `--device`: below its card's
-  `min_bytes`), or null. Refused drives are shown, not picked.
+- `kind`: `sd` or `maybe`. `sd` is a card's slot: the host says the SD
+  protocol, the disk is in an SD slot, behind a PCI card reader or a
+  reader's own driver, or it is a USB reader known by its id, by a second
+  slot under the same USB interface, by an empty slot or by its name.
+  `maybe` is a USB device with removable media that can't be told apart
+  from a flash drive (many readers call themselves "Mass Storage Device"
+  or even "USB Flash Disk"): listed, and `typed` with `confirm_reason`
+  `unsure`. A possible card is never hidden. `reader` says what showed an
+  `sd` drive is a card: `sd_protocol`, `sd_slot`, `pci_reader`,
+  `reader_driver`, `usb_id`, `multi_slot`, `empty_slot` or `name`; null
+  for `maybe`. The rules, their order and their sources are in
+  `sd-card-detection.md`.
+- Never listed: system and virtual disks; eMMC (Linux mmc type `MMC`,
+  Windows `BusTypeMmc`); every disk on SATA, ATA, NVMe, SAS, SCSI, RAID,
+  PCIe, Thunderbolt, FireWire or another bus with no SD evidence (internal
+  disks, eSATA and Thunderbolt enclosures); USB disks that say so (a SATA
+  or NVMe bridge's id, spinning media, "SSD", "HDD", "SATA" or "NVMe" in
+  the name, a medium that can't be taken out) and USB flash drives that
+  say so (their id, udisks' thumb flag, a flash drive brand name), each
+  only when nothing shows a reader. `bus` is the disk's own bus: a USB
+  reader is `usb` even where the driver stack calls it SCSI.
+- `media`: false for an empty slot; then `bytes` is 0, there are no
+  partitions and `refused` is `no_card`. `probe`: `ok`, `timeout` (no
+  answer within 3 s) or `error`; a device that didn't answer is listed
+  with `refused` `not_responding` and `problem` (a few words, in English),
+  never dropped. `usb_id` (`vid:pid`), `slot` (the slot's key, the same
+  whatever card is in it) and `lun` (which slot of a multi-slot reader)
+  are as the host reports them, or null.
+- `confirm`: `plain`, or `typed` with `confirm_reason` `unsure` (every
+  `maybe`), `large` (a card over 512 GB) or `filesystems` (NTFS, APFS,
+  HFS+, ext4 or BitLocker on it), in that order. A typed drive's Write
+  needs its size typed.
+- `refused`: `not_responding`, `no_card`, `read_only`, `too_small` (with
+  `--device`: below its card's `min_bytes`), or null, in that order.
+  Refused drives are shown, not picked; `card-write` refuses `no_card` and
+  `not_responding` drives with `drive_changed`.
 - `library` (with `--device`): `{"offset","bytes","label"}` when an exFAT
   partition starts at the device's games start (a Thimsy games drive). On a
   disk with no partition table, also when a complete exFAT (boot sector,
   allocation bitmap, up-case table) starts there, read from the disk:
   `card-write --keep-library` leaves a card so when it fails or is
-  stopped, and the retry keeps it. Null otherwise.
+  stopped, and the retry keeps it. Null otherwise, and always for an
+  empty slot or a device that didn't answer.
 - `fingerprint`: sha256 over `path=`, `bus=`, `vendor=`, `model=`,
   `serial=`, `bytes=`, `sector=`, `table=` (the partition table's id) and
   `offsets=` (the partitions' start offsets, comma-separated), one
@@ -699,7 +724,12 @@ second):
   eight lower-case hex digits, with the primary records' starts (logical
   partitions are not read); else it is empty with no offsets, which
   includes a card formatted without a table (a FAT or exFAT volume at
-  sector 0).
+  sector 0). A card put into an empty slot keeps the slot's `id` (its
+  path) and gets a new fingerprint.
+- One device that fails never empties the list: it is a row of its own. A
+  listing that fails as a whole (the host can't list its drives: no
+  permission, no UDisks2) ends the watch with an `error` event, so the app
+  says it can't look for cards, never "no card".
 
 ### `card-plan --device ID [--pack ID]... [--keep-in DIR] [--cards FILE] --json`
 One line:
@@ -890,10 +920,15 @@ Only in builds with the `test-hooks` cargo feature (never in release
 artifacts):
 - `THIMSY_TEST_DRIVES=FILE`: a JSON list of fake drives, each a raw disk
   as a host reports it (`path`, `bus`, `vendor`, `model`, `serial`,
-  `bytes`, `sector_bytes`, `read_only`, `removable_media`, `hotplug`,
-  `card_reader`, `system`, `virtual_disk`, `partitions`, `mounted`) and
+  `bytes`, `sector_bytes`, `read_only`, `removable_media`, `media`,
+  `probe`, `problem`, `sd_proto`, `mmc_type`, `emmc`, `usb` with `vid`,
+  `pid`, `interface` and `serial`, `uas`, `pci` with `vendor`, `device`
+  and `class`, `enumerator`, `driver`, `thumb`, `rotational`, `slot`,
+  `lun`, `system`, `virtual_disk`, `table_id`, `partitions`, `mounted`;
+  `sd-card-detection.md` says where each comes from on each host) and
   `file`, a regular file that stands in for the disk (at least `bytes`
-  long). Its partition table and offsets are read from the file.
+  long). Its partition table and offsets are read from the file; an empty
+  slot or a device that doesn't answer is reported as given.
 - `THIMSY_TEST_ELEVATION=decline`: the permission prompt is declined
   (`elevation_declined`).
 
@@ -907,8 +942,8 @@ artifacts):
 
 - `drive_changed`: the chosen card is gone, isn't the one confirmed (its
   fingerprint differs, from the listing or from the open handle), isn't a
-  drive the installer writes, or (keep mode) its games drive isn't
-  complete. Choose the card again.
+  drive the installer writes, has no card in it, doesn't answer, or (keep
+  mode) its games drive isn't complete. Choose the card again.
 - `drive_protected`: the card is write-protected (its lock switch).
 - `drive_too_small`: the card is below the device's `min_bytes`.
 - `drive_busy`: a volume of the card won't unmount (another program has it

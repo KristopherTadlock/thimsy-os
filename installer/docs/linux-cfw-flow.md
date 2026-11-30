@@ -34,10 +34,15 @@ makes concrete and departs from in the places section 5.4 lists.
 - On the Device step the user picks **Linux on a microSD card** instead of
   Android firmware, then an exact device from the Linux catalog (answering
   variant questions where a product has variants).
-- **microSD card**: a live list of cards and USB drives. Internal disks and
-  system disks are never listed, with or without "Show all". Too small and
-  read-only drives are shown disabled; risky drives need a typed
-  confirmation.
+- **microSD card**: a live list of SD cards only (OA-61): a card in the
+  computer's SD slot or in a USB card reader. An attached card is never
+  hidden: empty slots and devices that don't answer are listed too, and a
+  USB device that may be a card reader is listed with a note. Internal
+  disks, system disks, USB flash drives and external disks are never
+  listed. Empty slots, devices that don't answer, too small and read-only
+  cards are shown disabled; an unsure USB device, a card over 512 GB and a
+  card with other volumes need a typed confirmation. "My card isn't
+  listed" says what to try.
 - **Downloads**: what will be fetched (the device's card parts, its firmware
   files from linux-firmware and ROCKNIX, optional packs) and how large.
 - **Review**: the card, what is erased, what is kept (an existing Thimsy
@@ -136,38 +141,71 @@ Done.
 
 ```
 ┌ Choose the microSD card ──────────────────────────────────────┐
-│ Put the card in this computer's card reader or a USB reader.  │
+│ Put the SD card in this computer's SD card slot or in a USB   │
+│ card reader.                                                  │
 │                                                               │
-│ (•) SD card reader · 31.9 GB · labels: NO NAME               │
-│ ( ) USB flash drive · 4.0 GB · Too small: needs 8 GB  (off)   │
-│ ( ) SD card · 15.9 GB · Write-protected: slide the lock up (off)│
-│ ( ) USB disk · 1.0 TB · You'll type its size to confirm       │
-│                                                [ ] Show all   │
+│ (•) SD card · 31.9 GB · Generic STORAGE DEVICE · NO NAME      │
+│ ( ) Card reader · No card in it. Put the SD card in.   (off)  │
+│ ( ) SD card · 4.0 GB · Too small: needs 7.0 GB         (off)  │
+│ ( ) SD card · 15.9 GB · Write-protected: slide … up    (off)  │
+│ ( ) USB device · 63.9 GB · Thimsy Installer can't tell if     │
+│     this is a card reader. Choose it only if your SD card is  │
+│     in it. You'll type its size to confirm                    │
+│ ( ) USB device · Not responding. Unplug it, then plug it      │
+│     back in. it didn't answer within 3 seconds         (off)  │
+│ ▸ My card isn't listed                                        │
 └───────────────────────────────────────────────────────────────┘
 ```
 
+- **Only SD cards (OA-61)**: a card in the computer's own SD slot or in a
+  USB card reader. The engine decides what is a card (5.2 and
+  `sd-card-detection.md`); the app only shows it.
 - Live list from `drives --watch --device ID` (section 5.2). Each row: what
-  it is (SD card, USB flash drive, USB disk, other drive), vendor and model,
-  size, the volume labels on it now, what is mounted from it, and "Has a
-  Thimsy games drive" when the engine finds one at this device's games start.
-- **Never listed, with or without "Show all"**: the computer's internal
-  disks (every disk on SATA, ATA, NVMe, SAS, SCSI, RAID or PCIe, whatever
-  its hot-plug flags say, and non-removable, non-hot-plug disks on other
-  buses; an internal SD or MMC slot is a card reader, not an internal
-  disk), system disks and virtual disks (plan 8.5's rules, applied in the
-  engine). Shown but disabled: read-only ("Write-protected: slide the
-  card's lock switch up"), too small for this device ("Too small: needs
-  8 GB").
-- "Show all" (advanced) adds external drives on other buses (Thunderbolt,
-  FireWire). Every one of them needs the typed confirmation. eSATA disks and
-  Thunderbolt NVMe enclosures report SATA or NVMe, as internal disks do, so
-  they are never listed (section 8, question 9).
+  it is (SD card; Card reader for a slot with no card; USB device for one
+  the engine can't tell), size, vendor and model, the volume labels on it
+  now, what is mounted from it, and "Has a Thimsy games drive" when the
+  engine finds one at this device's games start.
+- **Never hidden** (the owner, 2026-11-29: "We can't have users have cards
+  attached and not be able to find them in the installer"): a card is
+  listed whatever reader it is in: a USB reader that doesn't name itself,
+  every slot of a multi-slot reader, a built-in reader on USB or PCIe, a
+  card put in after the list opened, a reader whose card shows up late. A
+  USB device the engine can't tell from a flash drive is listed as "USB
+  device" with the note "Thimsy Installer can't tell if this is a card
+  reader. Choose it only if your SD card is in it.", and its Write needs
+  the size typed (3.4).
+- Shown but disabled: a slot with no card ("No card in it. Put the SD
+  card in."), a device that didn't answer ("Not responding. Unplug it,
+  then plug it back in." and the engine's reason), write-protected
+  ("Write-protected: slide the card's lock switch up"), too small for this
+  device ("Too small: needs 7.0 GB").
+- **Never listed**: the computer's internal disks (every disk on SATA,
+  ATA, NVMe, SAS, SCSI, RAID or PCIe, whatever its hot-plug flags say,
+  unless it sits behind a card reader's PCI device or driver), eMMC,
+  system and virtual disks, external disks (on USB when they say so: a
+  SATA or NVMe bridge, a spinning disk, "SSD" or "HDD" in the name, a
+  medium that can't be taken out; on Thunderbolt, FireWire and other
+  buses always), and USB flash drives that say so (by their id or a flash
+  drive brand name). There is no "Show all": nothing that could be a card
+  is held back, and nothing else is ever offered.
+- **My card isn't listed** (collapsed, under the list): push the card all
+  the way in; take it out and put it back (the list updates by itself);
+  plug a USB reader straight into the computer, not a hub, or try another
+  port; a reader listed with no card can't read the card, so try another
+  card or reader; only SD cards are listed, not USB flash drives or
+  external disks; on a Mac, allow Thimsy Installer to use removable
+  volumes (System Settings > Privacy & Security > Files and Folders),
+  since without it macOS lists no drives at all (Raspberry Pi Imager
+  issue 973).
 - The pick is bound to the drive's fingerprint. If the drive goes away or its
   fingerprint changes (another card in the same reader), the pick is cleared
   and a notice says "The card was removed or changed. Choose it again." The
-  one exception is the installer's own wipe during a failed write (3.5).
-- No card: an empty state with the same sentence as the subtitle and a small
-  picture of a card going into a reader.
+  one exception is the installer's own wipe during a failed write (3.5). A
+  card put into an empty slot keeps the slot's row and can be picked.
+- Nothing at all: an empty state with the same sentence as the subtitle
+  and a small picture of a card going into a reader. When the engine
+  can't list drives at all, the app says it stopped looking for cards,
+  with Try again, never "No card found yet".
 - Next needs a pick.
 
 ### 3.3 Downloads
@@ -235,14 +273,15 @@ engine's `library` field, 5.2), the erase line becomes a choice:
 - Write opens a confirmation, naming the card's model, size and labels:
   "Erase this card and write Thimsy Linux?" (erase), or "Write Thimsy Linux to
   this card? The games drive is kept; everything else on the card is
-  replaced." (keep). When the engine marks the drive `typed` (a USB disk, a
-  drive on another bus, a drive over 512 GB, or one with NTFS, APFS, HFS+,
-  ext4 or BitLocker volumes), the dialog has a field and the button stays
+  replaced." (keep). When the engine marks the drive `typed` (a USB device
+  it can't tell is a card reader, a card over 512 GB, or one with NTFS,
+  APFS, HFS+, ext4 or BitLocker volumes), the dialog has a field and the
+  button stays
   disabled until the user types the drive's size in whole GB as shown
   ("1000"): a number, so it needs no translation. The app passes it as
   `card-write --confirm-size`, and the engine refuses to write a `typed`
   drive without the right number (`bad_input`), so a slip in the app can't
-  skip the dialog.
+  skip the dialog. For an unsure USB device the dialog repeats its note.
 - Dry run (advanced, as on Android's Review): checks everything and shows the
   plan, writes nothing, asks for no permission.
 - "Check the card after writing" (advanced, on): the read-back verify. Off
@@ -434,13 +473,20 @@ folder, checks its size and sha256, and gives the local copy as
 `picture.path` (null when it couldn't be fetched; after one fails to
 download the rest aren't tried). It still prints one line.
 
-`drives [--watch] [--all] [--device ID] --json` (no log): a `drives` line,
-again on every change with `--watch` (polled about once a second, as `detect
---watch`).
+`drives [--watch] [--device ID] --json` (no log): a `drives` line, again on
+every change with `--watch`. The engine waits on the host's disk events
+(Windows `CM_Register_Notification`, macOS DiskArbitration, Linux UDisks2
+signals), lists again once they settle (400 ms), and lists at least every
+2 s in any case: a card put into a reader that is already plugged in
+raises no device event on Windows, and the poll re-reads each known slot's
+media state. Each device is asked in its own thread with a 3 s limit
+(`drives::Prober`), so one hung device never holds up or hides the others.
 
 ```json
 {"type":"drives","drives":[{"id":"…","path":"\\\\.\\PhysicalDrive3",
-  "kind":"card","bus":"usb","vendor":"Generic","model":"STORAGE DEVICE","serial":"…",
+  "kind":"sd","reader":"usb_id","bus":"usb","vendor":"Generic","model":"STORAGE DEVICE",
+  "serial":"…","usb_id":"05e3:0751","slot":"…","lun":0,
+  "media":true,"probe":"ok","problem":null,
   "bytes":31914983424,"sector_bytes":512,"read_only":false,
   "labels":["NO NAME"],"filesystems":["fat32"],"mounted":["E:\\"],
   "partitions":[{"offset":4194304,"bytes":31910789120,"filesystem":"fat32","label":"NO NAME"}],
@@ -449,25 +495,50 @@ again on every change with `--watch` (polled about once a second, as `detect
   "fingerprint":"…"}]}
 ```
 
-- `kind`: `card`, `usb_flash`, `usb_disk`, `other` (only with `--all`).
-- **Never listed, with or without `--all`:** system disks and virtual disks
-  (plan 8.5), and **internal disks**. On every host, a disk whose bus is
-  SATA, NVMe, SAS, SCSI, ATA, RAID or a PCIe-attached type is internal,
-  whatever its removable and hot-plug flags say (Windows reports internal
-  SATA disks on ports with hot-plug on as hot-pluggable). On other buses:
-  Windows, a disk that is not SD or MMC when `STORAGE_HOTPLUG_INFO` reports
-  neither removable media nor a hot-plug device; macOS, `Internal` and not
-  `RemovableMedia` (unless `BusProtocol` is Secure Digital, plan 8.5);
-  Linux, `removable` 0 and not hot-plug (UDisks2 `Drive.Removable`,
-  `Drive.Ejectable` and `ConnectionBus` all say internal) and not on
-  `usb`, `sdio` or `mmc`. An `other` drive is therefore always external
-  (Thunderbolt, FireWire). The drive layers report the disk's own bus: a
-  USB reader is `usb` even where the driver stack calls it SCSI.
-- `confirm`: `plain`, or `typed` with `confirm_reason` `usb_disk`,
-  `other_bus` (every `kind: other` drive), `large` (over 512 GB) or
-  `filesystems`.
-- `refused`: `read_only`, `too_small` (with `--device`: below its
-  `min_bytes`), or null.
+The drive layers report evidence (`RawDisk`: media, probe, SD protocol,
+mmc type, eMMC, the USB and PCI device above the disk, the reader's
+enumerator or driver, slot and LUN; where each comes from per host is in
+`sd-card-detection.md`); `drives::identify` decides, in this order:
+
+1. **Never**: a system or virtual disk; eMMC (Linux mmc type `MMC` or
+   `SDIO`, Windows `BusTypeMmc`, boot and RPMB areas).
+2. **`sd`, firm**: the host says SD (`sd_protocol`: Windows `BusTypeSd`,
+   macOS "Secure Digital", Linux mmc type `SD` or `SDcombo`, also behind a
+   USB reader); a disk on the SD or MMC bus (`sd_slot`); behind a PCI SD
+   host (class 0805) or a known PCI card reader such as Realtek's RTS5xxx
+   (`pci_reader`); run by a reader's own driver (`reader_driver`: Windows
+   enumerators such as `RTSPER`, `SD`, `O2SD`; Linux `ums-realtek`,
+   `rtsx_usb`, `rtsx_pci`). These override the bus: a built-in reader that
+   Windows puts on SCSI is a card's slot.
+3. **Never**: any other disk not on USB (internal disks on SATA, ATA,
+   NVMe, SAS, SCSI, RAID or PCIe, whatever their hot-plug flags; eSATA,
+   Thunderbolt and FireWire disks). This answers question 9 (OA-61).
+4. **`sd`, strong (USB)**: a known reader `vid:pid` (`usb_id`); a second
+   disk under the same USB interface, i.e. a multi-slot reader
+   (`multi_slot`); an empty slot, which a flash drive never has
+   (`empty_slot`); a reader's name ("Card Reader", "SD/MMC", "microSD",
+   "*Reader*SD*" and the like: `name`).
+5. **Never (USB)**: with no sign of a reader, a disk that says so (a SATA
+   or NVMe bridge's id, spinning, "SSD", "HDD", "SATA" or "NVMe" in the
+   name, or a medium that can't be taken out: a card can always be taken
+   out of its reader) or a flash drive that says so (its id, udisks'
+   thumb flag, "Cruzer", "DataTraveler", "JetFlash" and other brand
+   names; not "Flash Disk" or "USB Disk", which nameless readers use too).
+6. **`maybe`**: every other USB device. Listed, `typed` (`unsure`).
+
+The rules use one listing only, never an earlier one, so the fresh
+listing `card-write` checks against (5.4 step 1) decides the same. A
+nameless single-slot reader is `sd` while it is empty and `maybe` once the
+card is in.
+
+- `kind`: `sd` or `maybe`; `reader`: what showed an `sd` drive is a card
+  (above), null for `maybe`.
+- `media` false is an empty slot (`bytes` 0, no partitions); `probe` is
+  `ok`, `timeout` or `error`, with `problem` when it isn't `ok`.
+- `confirm`: `plain`, or `typed` with `confirm_reason` `unsure` (every
+  `maybe`), `large` (over 512 GB) or `filesystems`.
+- `refused`: `not_responding`, `no_card`, `read_only`, `too_small` (with
+  `--device`: below its `min_bytes`), or null.
 - `library` (with `--device`): when a partition starts at the device's games
   start and the OS reports it exFAT, `{"offset", "bytes", "label"}`; on a
   disk with no partition table, also when a complete exFAT (boot sector,
@@ -477,6 +548,7 @@ again on every change with `--watch` (polled about once a second, as `detect
   from the raw handle at write time (5.4 step 3). Null otherwise.
 - `fingerprint`: sha256 over path, bus, vendor, model, serial, size, sector
   size, the partition table's id and the partition offsets (plan 8.5).
+- The protocol doc has every field (`engine-protocol.md`).
 
 `card-plan --device ID [--pack ID]... [--keep-in DIR] --json` (no log): one
 line.
@@ -586,7 +658,8 @@ firmware", `finish` "Finishing the card", `eject` "Ejecting the card"; with
 1. **check.** The cards file and the device (installable; this host can
    write cards); the drive from a fresh listing: present, the same
    fingerprint, not read-only, at least `min_bytes`, not refused, and the
-   library flag matching the chosen mode. Errors: `drive_changed`,
+   library flag matching the chosen mode. An empty slot or a device that
+   doesn't answer is `drive_changed`. Errors: `drive_changed`,
    `drive_protected`, `drive_too_small`.
 2. **fetch_firmware.** Every firmware file of the device and the chosen
    packs, each from its URLs in order, checked by size and sha256, by the
@@ -821,7 +894,8 @@ variant questions), `card_screen.dart`, `contents_screen.dart`,
 `card_review_screen.dart`, `card_write_screen.dart`, `card_done_screen.dart`,
 using `StepPage`, `Notice`, `ErrorNotice` and the existing dialogs. Keys for
 tests: `target-linux`, `linux-device-<id>`, `linux-show-all`,
-`variant-<question>-<value>`, `drive-<id>`, `drives-show-all`, `pack-<id>`,
+`variant-<question>-<value>`, `drive-<id>`, `card-help`, `card-help-<n>`,
+`confirm-write-unsure`, `pack-<id>`,
 `keep-copy`, `keep-library`, `erase-library`, `write-button`,
 `confirm-write`, `confirm-write-yes`, `typed-size`, `card-stage-<stage>`,
 `write-another`.
@@ -831,8 +905,11 @@ tests: `target-linux`, `linux-device-<id>`, `linux-show-all`,
 Every new string goes through the ARB files (all 22: `app_en.arb` and the
 rest), with keys such as `targetAndroid`, `targetLinux`, `stepCard`,
 `stepContents`, `stepWrite`, `cardTitle`, `cardSubtitle`, `cardNone`,
-`driveKindCard`, `driveKindUsbFlash`, `driveKindUsbDisk`, `driveKindOther`,
-`driveReadOnly`, `driveTooSmall`, `driveTyped`, `driveChanged`,
+`driveKindCard`, `driveKindReader`, `driveKindMaybe`, `driveMaybeNote`,
+`driveNoCard`, `driveNotResponding`, `cardHelpTitle` and its six steps
+(`cardHelpInsert`, `cardHelpReinsert`, `cardHelpReader`, `cardHelpNoCard`,
+`cardHelpSdOnly`, `cardHelpMac`), `driveReadOnly`, `driveTooSmall`,
+`driveTyped`, `driveChanged`,
 `driveHasLibrary`, `contentsTitle`, `contentsParts`, `contentsFirmware`,
 `contentsFiles`, `contentsTotal`, `keepCopy`, `untestedTitle`, `untestedBody`,
 `eraseCard`, `libraryFound`, `keepLibrary`, `eraseLibrary`, `deviceUntouched`,
@@ -846,7 +923,7 @@ translated there (`catalog/i18n`).
 ### 6.4 Engine interface
 
 `Engine` gains `Future<LinuxCatalog> linuxCatalog()`,
-`EngineRun drives({String? device, bool all = false})`,
+`EngineRun drives({String? device})`,
 `Future<CardPlan> cardPlan({required String device, List<String> packs = const [], String? keepIn})`
 and `EngineRun cardWrite({required String device, required String drive,
 required String fingerprint, required bool? keepLibrary, int? confirmSize,
@@ -860,9 +937,12 @@ parses the `linux_catalog`, `drives` and `card_plan` lines into
 results and errors. `ProcessEngine` builds the command lines (`--keep-library`
 or `--erase-library` only when the drive has a library); `FakeEngine` answers
 with an ARC-D (`built`), an ARC-S, a product with DDR3 and DDR4 variants, a
-catalogued RG353V and a deferred Retroid Pocket 5, and drives: a 32 GB card,
-a 32 GB card with a Thimsy library, a 4 GB USB stick, a read-only card, a
-1 TB USB disk and an `other` drive; knobs `cardErrors` (errors the next writes
+catalogued RG353V and a deferred Retroid Pocket 5, and drives as the
+engine's rules list them: a 32 GB card in a USB reader, a 32 GB card in the
+SD slot with a Thimsy library, a 4 GB card, a read-only card, a 1 TB card
+(`large`), a 64 GB card in an unsure USB device (`maybe`), the empty slot of
+a multi-slot reader and a device that doesn't answer; knobs `cardErrors`
+(errors the next writes
 fail with, after a given stage, with `drive_after`), `holdCardWrite`,
 `notEjected`, `drivesSequence` (listings to step through: unplugging,
 swapping a card, the wipe's new fingerprint). Like the engine, it refuses a
@@ -892,17 +972,24 @@ swapping a card, the wipe's new fingerprint). Like the engine, it refuses a
   `..._single_slot`, `..._device_that_needs_a_key` (`start: hold`),
   `..._back_to_internal_by_key`, `..._not_ejected`, `..._keep_mode`;
   `guides_translated` (German); `space_with_keep_in`.
-- `tests/drives.rs` (table driven over fake raw disks):
-  `sd_bus_is_card`; `usb_removable_is_card_or_flash`;
-  `usb_fixed_needs_typed`; `over_512_gb_needs_typed`;
-  `foreign_filesystems_need_typed`; `system_disk_never_listed`, also with
-  `--all`; `internal_disk_never_listed_even_with_all` (Windows NVMe and
-  SATA with no hot-plug, macOS `Internal` and not `RemovableMedia`, Linux
-  non-removable, each with `--all`); `internal_sd_slot_is_a_card`;
-  `other_kind_needs_typed` (`other_bus`); `virtual_disk_hidden`;
-  `read_only_refused`; `too_small_with_device`; `library_at_games_start`
-  (and not at another offset, and not a FAT32 there); `fingerprint_stable`;
-  `fingerprint_changes_per_field`.
+- `tests/drives.rs` (fake raw disks, the matrix of `sd-card-detection.md`):
+  `a_card_in_an_sd_slot_is_offered` (also a built-in slot, and the SD
+  protocol on any bus); `linux_mmc_cards_are_offered_and_emmc_never`;
+  `a_built_in_pcie_reader_is_offered_whatever_bus_it_reports` (Realtek,
+  O2Micro, class 0805, reader enumerators and drivers; not a JMicron SATA
+  or Ricoh FireWire port); `a_usb_reader_that_is_identified_is_offered`
+  (by id, name, driver, UAS); `a_usb_device_that_cant_be_told_is_listed_as_maybe`;
+  `a_multi_slot_reader_lists_every_slot_with_the_empty_ones_refused`;
+  `a_device_that_doesnt_answer_is_listed_with_the_reason`;
+  `a_hung_device_never_holds_up_the_others` (`Prober`);
+  `a_card_put_in_after_the_list_opened_shows_up` (`watch`);
+  `usb_flash_drives_that_say_so_are_never_listed`;
+  `usb_disks_are_never_listed`; `internal_and_other_bus_disks_are_never_listed`;
+  `system_and_virtual_disks_are_never_listed`; `over_512_gb_needs_typed`;
+  `foreign_filesystems_need_typed`; `read_only_and_too_small_are_refused`;
+  `library_at_games_start`; `fingerprint_stable_and_changes_per_field`;
+  `raw_disks_read_from_json_with_their_defaults`; the fake-drive tests.
+  `tests/cardwrite.rs` adds `an_empty_slot_or_a_device_that_doesnt_answer_is_never_written`.
 - `tests/gpt.rs`: `builds_gpt_from_layout`; `reads_synthetic_gpt`;
   `guid_mixed_endian`; `random_guids_six_distinct_v4_not_pinned`;
   `both_copies_agree_and_crcs_valid`; `pinned_guids_give_genimage_bytes`;
@@ -964,9 +1051,13 @@ swapping a card, the wipe's new fingerprint). Like the engine, it refuses a
 - `linux_variants_test.dart`: the variant product shows its questions; Next
   stays disabled until both are answered; the answers pick the exact device;
   changing an answer resets the plan.
-- `card_safety_test.dart`: read-only and too-small rows can't be picked; the
-  1 TB disk's and the `other` drive's Write stays disabled until the size is
-  typed; unplugging the picked card clears it and disables Next; a swapped
+- `card_safety_test.dart`: read-only and too-small rows can't be picked;
+  an empty slot and a device that doesn't answer are listed, with their
+  texts, and can't be picked; a card put into the empty slot can; the
+  unsure USB device shows its note on its row and in the confirmation; "My
+  card isn't listed" shows its six steps; the 1 TB card's and the unsure
+  device's Write stays disabled until the size is typed; unplugging the
+  picked card clears it and disables Next; a swapped
   card (new fingerprint) clears it; Stop before the write stage needs no
   confirmation, during it does; events from a replaced run are ignored; the
   rail is locked while writing; each error code shows its title and its
@@ -977,7 +1068,7 @@ swapping a card, the wipe's new fingerprint). Like the engine, it refuses a
   `--erase-library`; a failed keep run offers Keep again.
 - `card_retry_test.dart`: a `verify_failed` with `drive_after` and a listing
   with that fingerprint keeps the pick; "Try again" asks for the confirmation
-  again (typed for the USB disk); a listing with another fingerprint clears
+  again (typed for the 1 TB card); a listing with another fingerprint clears
   it.
 - `card_done_test.dart`: `ejected: false` shows the eject step and notice; a
   device that needs a key shows the key step.
@@ -1025,14 +1116,17 @@ swapping a card, the wipe's new fingerprint). Like the engine, it refuses a
 7. **Minimum card.** Recommend `min_bytes` 7,000,000,000 (so every card sold
    as 8 GB passes) and a recommendation of 32 GB shown on the Downloads step.
 8. **Android hosts.** Not offered: the engine doesn't run on Android yet.
-9. **eSATA and Thunderbolt NVMe (owner).** A disk on SATA, NVMe or another
-   internal bus is never listed, whatever its hot-plug flags say, because
-   Windows calls a desktop's internal SATA disks hot-pluggable when their
-   port allows it. The cost: eSATA disks and Thunderbolt NVMe enclosures,
-   which report the same buses, can't be written either. Recommend keeping
-   it so: a card reader or USB reader works for every card, and the rule is
-   the only safety layer below the app. The engine and its tests follow
-   this reading until the owner says otherwise.
+9. **eSATA and Thunderbolt NVMe. Answered by OA-61:** only SD cards are
+   targets, a card in a built-in SD slot or in a USB card reader. USB
+   flash drives and external disks (SATA, NVMe, Thunderbolt and other
+   buses) are never offered; internal disks never were. The owner added
+   (2026-11-29) that finding cards must be robust: an attached card must
+   never be missing from the list. Section 3.2 and 5.2 and
+   `sd-card-detection.md` are written to both. Still open, for testing on
+   real readers: which bus Windows reports for vendor-driver PCIe readers
+   and for eMMC, and SD Express cards, which come up as NVMe in an SD
+   Express slot and so are not listed (any USB reader takes them in UHS
+   mode).
 
 ## 9. Changes after the review (2026-11-29)
 
@@ -1085,3 +1179,21 @@ The second review (2026-11-29) then changed:
   device paths; a GPT whose header isn't at LBA 1 or whose entries lie
   outside the disk is no GPT; old temporary download folders are removed.
 - Variant pictures are fetched, checked and cached, with a local `path`.
+
+The SD-only change (2026-11-29, OA-61 and the owner's rule that an
+attached card must always be found) then changed:
+
+- Drives: only SD cards; the drive layers report evidence and
+  `drives::identify` decides (5.2): `sd`, `maybe` (listed, typed,
+  `unsure`) or never. Empty slots (`no_card`) and devices that don't
+  answer (`not_responding`) are listed, refused. The `usb_flash`,
+  `usb_disk` and `other` kinds, the `usb_disk` and `other_bus` reasons and
+  `--all` ("Show all") are gone. eMMC is never a card; a built-in reader on
+  SCSI or PCIe is.
+- `drives --watch`: host events plus a 2 s poll; each device asked in its
+  own thread with a 3 s limit.
+- App: the card step's texts say SD slot or USB card reader; rows for an
+  empty slot, a device that didn't answer and an unsure USB device; "My
+  card isn't listed"; the confirmation repeats the unsure note.
+- `sd-card-detection.md`: the research, its sources, where each field comes
+  from on each host, and the test matrix for real readers.
