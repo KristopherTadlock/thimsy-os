@@ -1,0 +1,581 @@
+# Controls on Linux: the parity spec
+
+Date: 2026-11-30. Status: **design only.** Nothing in it has been built or run. Builds are paused (OA-36), so any C++ it calls for is written later and compiled when builds resume. Claims not checked against code or a source are marked *(guess)*, and each one names the device check that settles it (section 8).
+
+**The requirement.** The owner, 2026-11-30, answering `docs/linux/overlay.md` question 14: "The behavior of controls need to be identical between android and linux. Make a best attempt now and we will test later." OA-69 Q14 records it: external pads go through thimsy-padd, so ABXY Swap, the hotkeys and menu blocking apply to every pad, as the controller rule requires. It names this document as the parity spec. The controller rule is the owner's **test 37**: every pad is read by position, and ABXY Swap swaps every pad, emulators included (`TODO.md`:150 on the Android tree; memory note "controller position rule").
+
+**What it covers.** Every control behaviour Android has, with four things for each:
+
+- what Android does;
+- what Linux does today;
+- the target, which is Android's behaviour unless section 9 says otherwise;
+- how Linux gets there.
+
+Section 4 is the design asked for here: external pads through padd.
+
+**Which trees were read.**
+
+- **Android: the build-43 tree,** `thimsy-os-43fix` (branch `test43-fixes`, commit `7dd7349`). It is newer than the nano-144 snapshot in this repository's `patches/` and `nano/`. Only it has:
+  - the Hotkey Combo (`NanoHotkeyCombo.h`);
+  - gammapad's `RumbleRoute.h`, `DockWake.h` and `InstanceLock.h`;
+  - the source-tag test `gammapad/test/InputTransformer_test.cpp`.
+- **How Android citations are written:**
+  - **P43:N** is line N of that tree's `patches/thimsy/0001-thimsy.patch`.
+  - **File.java:N** is line N of the patched AOSP file, as read from the patch's hunk headers.
+  - **HOTKEYS.md** means that tree's copy unless a citation says otherwise.
+  - **"Base"** marks a fact about GammaOS's own gammapad code. That code is in no local tree, so these facts come from `controller_layout_plan.md` §1.3 (lines 100-108).
+- **Linux: `linux-next` at `aa0ba17`.** Line numbers in this document are for that commit. `overlay.md` and OA-69 are on `linux` (`80590ae`) only, so they are cited by section, not line.
+
+---
+
+## 1. The design in one page
+
+```
+                       ┌──────────────────────────── thimsy-padd (root, one epoll loop) ───────────────────────────┐
+ built-in nodes ──grab─┤ Merger ──> swap, tag ──> "Thimsy Gamepad" (BUS_VIRTUAL 5448:0001, phys thimsy-padd/p1)   ├──> games, Nano
+ (device.json)         │                                                                                             │
+ external pad A ──grab─┤ Mirror ──> swap, tag ──> pad A's mirror (A's name, bus, vid, pid, version; phys .../p2)     ├──> games, Nano
+ external pad B ──grab─┤ Mirror ──> swap, tag ──> pad B's mirror (B's identity; phys .../p3)                        ├──> games, Nano
+                       │   │  each mirror's force feedback ──> its own pad (EVIOCSFF on the grabbed node)            │
+                       │   └─ every pad's keys ──> Chords (the hotkey layer, overlay.md 5.2/5.3) ──> summon, router  │
+                       │      intercept (menu shown): every pad device silent, events on the tap with a pad record   │
+                       └────────────────────────────────────────────────────────────────────────────────────────────┘
+ left alone: keyboards, mice, touchscreens, a pad's motion-sensor and touchpad nodes, every uinput device (BUS_VIRTUAL)
+```
+
+- **Every gamepad goes through padd.** The built-in pad goes through as today: `device.json`'s sources are merged into `Thimsy Gamepad`.
+- **An external pad gets a mirror.** padd grabs it (`EVIOCGRAB`), hides its node, and re-emits it on its own uinput device, the pad's **mirror**. The mirror has the pad's name, bus, vendor, product and version. It also has the pad's keys, axes, axis ranges, input properties and force-feedback bits. So SDL's GUID and RetroArch's autoconfig match the real pad as before *(guess: check C-1)*.
+- **padd applies the same rules to every pad:**
+  - **ABXY Swap.** When it is on, padd swaps A with B and X with Y on the output. This is gammapad's `swapped()`.
+  - **The face-button source tag.** `EV_MSC MSC_SERIAL` (1 for a Nintendo print, 2 for an Xbox print) goes before every face button, and every padd device has a phys starting `thimsy-padd/`. With these, Nano's `NanoAbxy` reads each pad by its print, as it does on Android.
+  - **The hotkey layer** (`overlay.md` 5.2 and 5.3) reads every pad's keys. As on Android:
+    - the function button counts from any pad;
+    - a chord can span pads;
+    - the Hotkey Combo needs both of its buttons from one controller.
+  - **Menu blocking.** Intercept silences every padd device. Held outputs are released and axes centred on each one, and each pad's events go to Nano on the tap, marked with the pad's number.
+- **Force feedback goes to the pad the game addresses.** A mirror's effects are uploaded to its own pad. `Thimsy Gamepad`'s effects go to the built-in vibrator, as today.
+- **Motion and touchpads are passed through untouched.** A pad's motion-sensor and touchpad nodes are left alone.
+- **Player order follows Android's controller numbering.** The built-in pad is player 1. An external pad takes the lowest free number when it connects and gives it back when it goes. padd publishes the numbers, and the launch pins them in RetroArch.
+- **Keyboards and mice are left alone.** padd never opens them, so they reach the game, the stage and Nano as today.
+
+## 2. Terms
+
+- **Print:** the letter on a button.
+- **Position:** where a button sits. Bottom, right, left and top are Xbox A, B, X and Y. Test 37 is about position.
+- **Nintendo print:** A on the right, B at the bottom, X at the top, Y on the left. The RG Cube has it. So does the RG ARC for those four letters: its A and B sit as Nintendo's do, and so do its X and Y (`face_layout` `saturn`, `controller_layout_plan.md`:346).
+- **Built-in pad:** the nodes `device.json` names, which padd merges into `Thimsy Gamepad`.
+- **External pad:** any other gamepad node, from USB or Bluetooth (section 4.1 gives the rule).
+- **Mirror:** padd's uinput copy of one external pad.
+- **Function button:** the button that starts chords. It is called the Anbernic button on the Cube and the hotkey in `overlay.md`. Which buttons count is section 6.
+- **Android "Controller Enable":** `persist.gammaos.gamepad.enable`, which turns on gammapad's virtual pad. It is off by default (`README.md`:586-587), though the owner's test logs show it on in most sessions (`dual_screen_43_plan.md`:102). The table gives Android's behaviour with it on, which is the one test 37 describes. Where it being off matters, the table says so.
+
+---
+
+## 3. The parity table
+
+"Today" means Linux at `aa0ba17`. The last column says how Linux gets to the target. Rows marked **later** are behaviours the target keeps, but not in the first build of this work. Section 7 lists the changes per component.
+
+### 3.1 Devices and identity
+
+| # | Behaviour | Android | Linux today | Target | How Linux gets there |
+|---|---|---|---|---|---|
+| P-1 | The built-in pad as games see it | `Xbox Wireless Controller` 045e:0b13, phys `gammapad-virtual`, through `Generic.kl` (`README.md`:135-142; `HOTKEYS.md`:218). With gammapad off: `retrogame_joypad` 484b:1101 and its positional `.kl` | `Thimsy Gamepad`, BUS_VIRTUAL 5448:0001, version 1, no phys (`UinputSink.cpp`:27-38; DECISIONS I13). No SDL mapping or RetroArch autoconfig ships for it | One pad identity, mapped by position in every game | Keep I13. Ship its `gamecontrollerdb` line and RetroArch autoconfig file (the IMPLEMENTATION F.2 plan, not done yet). Set phys `thimsy-padd/p1` (UI_SET_PHYS). Question Q12 asks whether to copy Android's Xbox identity instead |
+| P-2 | An external pad as games see it | gammapad on: merged into the one virtual pad, so its identity is lost. Off: its own device with its own name, id and AOSP `.kl` | Its own kernel node, read directly; padd ignores it (`main.cpp`:152-160; trace `external-pad.golden`) | Its own device, keeping its identity, but with Swap, hotkeys and blocking applied (OA-69 Q14) | Its mirror (4.2) |
+| P-3 | Which devices are taken | Base gammapad: EV_ABS + EV_KEY with a stick or hat and BTN_A or BTN_GAMEPAD, plus names in `persist.gammaos.gamepad.devices` (`controller_layout_plan.md`:103) | The `device.json` sources only | The same rule as base gammapad. Never a uinput device, keyboard, mouse, motion node or touchpad | The classifier (4.1) |
+| P-4 | Source nodes hidden from games | EVIOCGRAB with `hide_source=1` (base) | Built-in: grab and unlink (`main.cpp`:176-181; `EvdevSource.h`:7-11) | Every taken node grabbed and hidden | Unchanged for the built-in pad. External pads the same way, plus a guard for the hot-plug window (4.3) |
+| P-5 | Hot-plug | InputReader, and gammapad's rescan | inotify rescan of `/dev/input` (`main.cpp`:346-348), for `device.json` names only | A pad plugged in or paired at any time works within one rescan. A pad that goes releases what it held | The existing inotify rescan takes external pads too (4.6) |
+| P-6 | Keyboards and mice | Reach apps unchanged. A keyboard's F10 is not the function button, and an external keyboard's Home stays Home (PWM :2917-2922) | Not touched by padd. The game, or the stage through libinput, reads them | Unchanged | padd never opens them (4.1) |
+| P-7 | A game reading `hidraw` behind the pad layer | Not possible for apps | Possible: games run as root with Nano's environment, and nothing sets `SDL_JOYSTICK_HIDAPI=0` (`Launcher.cpp`:130) | No game reads a pad behind padd | `SDL_JOYSTICK_HIDAPI=0` in every game's environment (`overlay.md` 4.4 already has it in the stage's spawn) |
+
+### 3.2 Face buttons and ABXY Swap (test 37)
+
+| # | Behaviour | Android | Linux today | Target | How Linux gets there |
+|---|---|---|---|---|---|
+| P-8 | Swap off: every pad by position (bottom is A) | The built-in pad (484b:1101 is the Nintendo source) is swapped to position. Other pads pass as reported (`InputTransformer.cpp`:270-272, P43:190629; `GamepadManager.cpp`:1056-1061) | Built-in: `device.json` maps the print to position (ARC: B to SOUTH, A to EAST; `anbernic-rg-arc-d.json`). External pads are whatever the kernel driver reports | Every pad by position in every game | Built-in: unchanged, plus its SDL line and autoconfig (P-1). External: their codes are left as the driver reports them, so each game's own mapping for that pad gives positions (5.2). `SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0` stops SDL moving a Nintendo pad back to its labels (P-13) |
+| P-9 | ABXY Swap (`persist.gammaos.gamepad.abxy_swap`) | Swaps A with B and X with Y on every pad, in every app and emulator, with no per-emulator rule (`README.md`:128-133; `OWNER_DECISIONS_43.md`:490-494). Only with Controller Enable on | None. Settings marks the key unsupported (`settings_test.cpp`:220) | Swaps every pad, always. Section 9 notes that Android does it only with Controller Enable on | padd swaps SOUTH with EAST and NORTH with WEST on every device's output while the key is `1`. It watches the key and applies a change at the next batch, releasing first whatever a held button had pressed (5.3). Settings stops refusing the key |
+| P-10 | Nano's menus read every pad by print (printed A confirms) | `NanoAbxy::unswap` undoes the swap on gammapad's pad, using the MSC_SERIAL tag and Swap (`nano/NanoAbxy.h`:71-102) | `NanoAbxy` sees no `gammapad-virtual` phys, so it reads codes raw. On the ARC that makes printed B confirm in Nano (`NanoMenuInput.cpp`:3695-3696) | Printed A confirms on every pad | padd tags each face button (1 or 2) and sets phys `thimsy-padd/...`. `isGammapadPad` also accepts that phys prefix (5.4). This is a one-line change to an Android-shared file and changes nothing on Android |
+| P-11 | OK Button, Button Prompts | `persist.gammaos.nano.face_swap` relabels; `face_glyphs` chooses letters or PS glyphs | Nano-only prefs, shown (FEATURE-GAPS C-10) | Unchanged | Nothing to do |
+| P-12 | The Button Map Button chosen by position | `buttonMapKeycode` (`ThimsyDeviceKeys.java`:202-234), held to `cases.json` | No chord | Matched by the physical position, through ABXY Swap, on any pad | Chords (section 6) match the button's position before the swap |
+| P-13 | SDL reading a Nintendo pad by its labels | Not applicable: apps read Android keycodes | `SDL_GAMECONTROLLER_USE_BUTTON_LABELS` is unset | Positions | Set it to `0` in every game's environment *(guess: SDL2's default and its effect on evdev mapping entries; under sdl2-compat on SDL3 the hint is gone and positions are the default. Check C-9)* |
+
+### 3.3 Hotkeys over a game, menu hidden
+
+These rows follow `HOTKEYS.md` and PhoneWindowManager. `overlay.md` 5.2 has the Linux chord table. This table adds what Q14 changes and the rows 5.2 does not have.
+
+| # | Behaviour | Android | Linux today | Target | How Linux gets there |
+|---|---|---|---|---|---|
+| P-14 | Which buttons are the function button | The device's function keys from `device_keys.json` (the Cube's F10, gamepad-only), plus `BUTTON_MODE` from any gamepad (`ThimsyDeviceKeys.java`:82-87; PWM :7479-7486). So an external pad's guide button is a function button | Only `BTN_MODE` on Thimsy Gamepad, and only for the quit combo (`KeyMachine.h`:17-19) | `pad.hotkey.button` on the built-in pad, and `BTN_MODE` on any padd device. Never a keyboard key | Chords (6.1) |
+| P-15 | Function button tapped (released within 3 s, not used in a chord) | Quick Menu (`qs_summon=1`). Within 10 s with Universal Hotkeys off | MODE reaches the game | Quick Menu | Summon 1 on the tap (`overlay.md` 5.2) |
+| P-16 | Function button held 3 s on its own | Quit (`ThimsyHotkeyController.QUIT`). Any other key pressed during the hold cancels it | The session's MODE + Start combo quits instead | The 3 s hold (OA-69 Q3) | Chords. The session's `KeyMachine` quit combo goes (7.3) |
+| P-17 | The 10 s recovery hold | Back, `BUTTON_MODE` or the emergency key held 10 s brings Nano's home back. It works through `drop_input` (PWM :7458-7474; `HOTKEYS.md`:81) | None | Menu shown: `overlay.md` 5.3's overlay reset. Menu hidden: the 3 s hold has already quit; with Universal Hotkeys off (no hold to quit), the same reset, so a crashed overlay can always be recovered | padd's own timer (`overlay.md` 5.3), on the function button of any pad |
+| P-18 | Function + Button Map Button | `qs_summon=3`, with `bmap_dev` set to the device's `vid:pid:descriptor:name` (PWM :3015-3027). Works with Universal Hotkeys off | None | The same, with `bmap_dev` naming the pad that pressed the button | Summon 3 plus a store key naming the pad: its mirror's identity, or `Thimsy Gamepad` |
+| P-19 | Function + R1 / L1 | Save / load state, through the router | None | The same | Router (`overlay.md` 5.2) |
+| P-20 | Function + R2 / L2 | Fast forward / rewind | None | The same | Router: held keys on `Thimsy Keys` |
+| P-21 | Function + Start | Applications (`qs_summon=2`) | None | Applications (OA-69 Q2) | Summon 2 |
+| P-22 | Function + Select | Toggles the global shader | None | Not planned (FEATURE-GAPS Q-15). The chord is withheld and does nothing | Chords swallow it |
+| P-23 | Function + Volume | Brightness | Volume belongs to the session | Brightness (C-9) | **Later.** padd publishes the function button's state, and the session reads it (`overlay.md` 5.2) |
+| P-24 | Function + Switch Screen Button | Dual Screen only | n/a | n/a: no dual-screen device in Linux v1 | Nothing |
+| P-25 | Hotkey Combo (`persist.gammaos.hotkeys.combo`: Start + Select by default, L3 + R3, or off) | The chord arms only when both buttons come from one controller (all built-in nodes count as one), no other pad button is held, and Controller Bindings is not 0. A pair with a stick click needs the second press within 200 ms. Both buttons still reach the game. Combo + a hotkey button runs the hotkey; holding the combo 3 s quits; it never opens the Quick Menu over a game (`ThimsyDeviceKeys.java`:262, 279-285, 352, 395-444; PWM :2868, 2884) | None | The same, on every pad | Chords, keyed by controller (6.1) |
+| P-26 | The function button kept from games | PWM swallows it over apps | It reaches games as `BTN_MODE` | Never reaches a game while a stage runs, from any pad. It reaches Nano's home as today | Chords withhold it on every padd device while `sys.thimsy.stage.pid` is set (`overlay.md` 5.1) |
+| P-27 | The keys of a chord kept from the game | `mNanoChordKeys`: their repeats and key-ups are swallowed (PWM :7568-7588) | n/a | The same | Chords withhold a chord key's press and its release |
+| P-28 | Universal Hotkeys off (`persist.gammaos.hotkeys.enabled`) | No chord runs, except the Button Map Button. The tap opens the Quick Menu within 10 s, and there is no hold to quit | The key is refused on Linux (`settings_test.cpp`:213-233) | The same | Settings accepts the key, and Chords reads it |
+| P-29 | Controller Bindings off (`sys.gammaos.bindings.enabled`) | Turns off mouse mode, the browser controls and the Hotkey Combo's hotkeys. The function-button hotkeys stay | n/a | The same for the rows Linux has (the Hotkey Combo) | Chords reads the key |
+| P-30 | How hotkey actions reach the emulator | `ThimsyHotkeyController`: key taps held 100 ms, `key_hold` and `key_toggle`, `retroarch_cmd`, intent, exit and force-stop. A `key_hold` is released when the Quick Menu opens, on quit, when the app changes and when the screen goes off (`HOTKEYS.md`:104-111) | None | The same drivers | Router (`overlay.md` 5.2), with the same profiles in `mods/hotkeys/*.json` and Linux targets |
+| P-31 | Back over a game | Back acts on release: a tap sends Back, and a long press exits (PWM :7508-7567) | The ARC has no Back button | No device in Linux v1 has one. A later device with Back follows `HOTKEYS.md`'s Back rules | Question Q8 |
+| P-32 | Power held | 7 s shuts down. Holding it over a game opens the Quick Menu (base GammaOS gesture) | The session's long-press time and OA-17's rules | As `overlay.md` 5.2 | Not changed by this spec |
+| P-33 | Key-ups lost when a game stops | `nanoChordReset` clears the chord and combo state when an app stops, and a stray key-up is dropped (PWM :3109-3114, :7494-7507) | n/a | The same | Chords resets at every launch and every game exit |
+
+### 3.4 With the menu shown (menu blocking)
+
+| # | Behaviour | Android | Linux today | Target | How Linux gets there |
+|---|---|---|---|---|---|
+| P-34 | The game gets no pad input | `drop_input`: InputDispatcher drops every pad key and motion, except BACK, MODE, F10, HOME, power and volume, which go to the recovery hold (`InputDispatcher.cpp`:4678-4686, 4793-4819) | Intercept exists for Thimsy Gamepad only, and nothing turns it on (FEATURE-GAPS Q-5) | Every pad silent to the game | Intercept on every padd device (4.8) |
+| P-35 | Buttons held at the summon | Not released explicitly; a button held at the summon may stay held in the app *(unverified on the Cube; audit)* | `Merger::setIntercept` releases held outputs and centres axes (`Merger.h`:10-15) | Released and centred on every pad within one batch (Q4's pass rule, `overlay.md` 5.6) | Each mirror does what Merger does (4.8). This replaces `overlay.md` 5.4's guessed release-then-grab for external pads. Section 9 notes that Android does not release them |
+| P-36 | Inputs held across the open or close | `drop_fence_ns` drops events up to the close | Merger suppresses held inputs until they are released | The same on every pad | Mirror |
+| P-37 | The menu reads every pad | Nano reads raw evdev, through `NanoAbxy` | The tap carries Thimsy Gamepad only. `pollInput` does not read it (G7-input) | Every pad, by print | Tap batches start with a pad record. Nano keeps `NanoAbxy` state per pad (5.4, 7.2) |
+| P-38 | Rumble while the menu is open | Not stopped *(guess: nothing in the B43 patch stops it)* | Not stopped (`main.cpp`:349-358); `Rumble.h`:56 intends to stop it | Stopped at the summon on both platforms (question Q3) | `Rumble::stopAll` and a stop of every mirror's playing effects at intercept on |
+| P-39 | The game paused under the Quick Menu | Paused by default (OA-69 Q4, an Android change) | n/a | Paused. The button map does not pause | The stage's freezer (`overlay.md` 4.4). No input change |
+
+### 3.5 Rumble
+
+| # | Behaviour | Android | Linux today | Target | How Linux gets there |
+|---|---|---|---|---|---|
+| P-40 | A game rumbling the built-in pad | The virtual pad always has FF_RUMBLE. The route goes to the Vibration Device if one is set, else to the last pad pressed, else to the handheld motor (`RumbleRoute.h`:75-109) | FF_RUMBLE on Thimsy Gamepad goes to `pwm-vibrator` (`Rumble.cpp`; `main.cpp`:266-274) | The built-in motor | Unchanged |
+| P-41 | A game rumbling an external pad | gammapad on: the route above sends it to the last pad pressed if that pad has FF_RUMBLE. Off: straight to the pad | Straight to the pad's kernel node | Straight to that pad: the game addresses the pad it reads | Force-feedback pass-through on the mirror (4.4) |
+| P-42 | Vibration rows (PWM Enable, Intensity, Vibration Device) | Built-in motor only | No Nano setting drives padd (C-5) | The same rows for the built-in motor | **Later** (C-5). The Vibration Device row does not apply, because each pad rumbles itself (question Q1) |
+
+### 3.6 Motion, touchpads, LEDs and battery
+
+| # | Behaviour | Android | Linux today | Target | How Linux gets there |
+|---|---|---|---|---|---|
+| P-43 | A pad's motion sensors (DualShock 4, DualSense, Switch Pro) | No Thimsy handling. gammapad does not capture them (base, inferred) | Read by games directly | Games get them unchanged | Left alone: not grabbed, hidden or mirrored (4.5) *(guess: SDL pairs the sensor node with the mirror; check C-4)* |
+| P-44 | A pad's touchpad (DualShock 4, DualSense) | A pointer device to Android | Read directly | Unchanged | Left alone, like a mouse (4.5) |
+| P-45 | Player LEDs and lightbars | The kernel driver's own choice | The same | The same | Not touched. Matching them to padd's player numbers is later (question Q7) |
+| P-46 | Pad battery | `power_supply` | `power_supply` sysfs | Unchanged | Not touched (the mirror has no `power_supply`; 4.2) |
+
+### 3.7 Sticks, d-pad and transforms
+
+| # | Behaviour | Android | Linux today | Target | How Linux gets there |
+|---|---|---|---|---|---|
+| P-47 | Built-in stick range and dead zone | gammapad calibration (`cal_axis*`, wizard `NanoMenuPS3Menu.cpp`:3411-3490), or Android's `flat 4096` | `device.json` calibration, rescaled to ±32767 inside padd (`Calibrate.cpp`) | Calibration from `device.json` plus the user's | **Later** (C-5). External pads keep their driver's ranges, as with gammapad off |
+| P-48 | Invert, DPAD/Analog Swap, sensitivity, d-pad threshold | gammapad applies them to the merged pad, so to every pad | Hidden: "thimsy-padd on Linux (hidden until it supports it)" (C-2) | Applied to every pad | **Later** (C-2): in Merger and Mirror, since both see every pad's events |
+| P-49 | Mouse mode, remaps, combos, axis to button, per-app profiles | gammapad (C-4, C-6) | None | As Android | **Later** (C-4, C-6). They sit in the same two places |
+| P-50 | Nano's own navigation | Hat, or the left stick at 90 %; L1/R1/L2/R2 page and jump | The same code | Unchanged | Mirrors keep the axis ranges, so the 90 % rule holds |
+
+### 3.8 Players
+
+| # | Behaviour | Android | Linux today | Target | How Linux gets there |
+|---|---|---|---|---|---|
+| P-51 | Player numbers | gammapad on: one merged pad, so player 1 only. Off: InputReader numbers controllers, the lowest free number to each device as it is added, so the built-in pad present at boot is 1 *(AOSP InputReader `mControllerNumbers`; not in the patch)* | Nothing assigns them; enumeration order decides *(not checked on a device)* | Android's numbering with gammapad off: built-in 1, then the lowest free | padd numbers its devices and publishes them. The launch pins the numbers in RetroArch (4.7) |
+| P-52 | Merge Controllers | Read and logged only; gammapad always merges (base) | n/a | **Question Q1** | — |
+| P-53 | Nano's DS player and Quick Resume players | Raw evdev through `NanoAbxy`, so an external pad with gammapad off is read by label (`TODO.md`:157) | Out of Linux v1 (A75) | By position | Mirrors carry tags, so `gameCode` is right on every pad |
+
+### 3.9 Nano's home and what emulators see
+
+| # | Behaviour | Android | Linux today | Target | How Linux gets there |
+|---|---|---|---|---|---|
+| P-54 | Nano's home reads every pad | Every `/dev/input/event*`, raw, without a grab | The same (`NanoMenuInput.cpp`:76-88; `InputPolicy.h`:15-21) | The same | Nano now finds mirrors where the originals were. No change, apart from P-10 |
+| P-55 | Nano's own chords on the home (Start + Select, function + Select, function + Start, the button map) | `NanoMenuInput.cpp`:3107-3130, 4048-4056 | The same code | Unchanged | padd withholds nothing on the home (P-26) |
+| P-56 | RetroArch's pads | Android pads, with input_player1 binds swapped to positions (`mods/10-update-emulators.sh`:186-208) | udev joypad driver; no autoconfig ships and no binds are set | Thimsy Gamepad and every mirror mapped by position | Autoconfig for Thimsy Gamepad, plus the udev autoconfig set for common pads, which match mirrors by name and vid:pid *(guess: check C-1)*. Player reservations (4.7) |
+| P-57 | SDL standalones (DraStic, PPSSPP, ScummVM, ports) | Android apps with provisioned controls | SDL's evdev joystick with its built-in mapping list; nothing for Thimsy Gamepad | Mapped by position | `SDL_GAMECONTROLLERCONFIG_FILE` points at a file with the Thimsy Gamepad line. Mirrors use SDL's built-in mappings, which are by GUID (C-1) |
+| P-58 | Hotkey binds provisioned in each emulator | NanoHotkeys at launch and when the overlay is raised | None | The same | NanoHotkeys with Linux paths (`overlay.md` 5.2) |
+| P-59 | A docked device asleep wakes on any pad's button or hat | `DockWake.h` (P43:189814) | None | **Question Q9** | padd sees every pad, so it could publish activity. Whether a suspended device can wake from a USB pad is a kernel matter |
+
+---
+
+## 4. External pads through padd
+
+### 4.1 What padd takes
+
+The rule is base gammapad's, so the same pads are taken on both platforms. It is checked from sysfs before padd opens anything. The session's `Evdev` already reads capability bitmaps the same way (`capabilityHas`, `linux/src/thimsy-session/src/io/Evdev.h`:4-7), so keyboards and power keys are never opened.
+
+A node is taken as an external pad when all of these hold:
+
+1. **No `device.json` source names it.** Sources are matched first, as today (`main.cpp`:152-160).
+2. **It is real hardware.** Its sysfs device is not under `/devices/virtual`, and its bus is not `BUS_VIRTUAL`. This leaves out:
+   - padd's own devices;
+   - `Thimsy Keys`;
+   - every uinput device a port makes, for example gptokeyb's keyboard or a port's virtual Xbox pad (OA-45 gives ports `uinput`).
+3. **It is not a sensor or a pointer.** It does not have `INPUT_PROP_ACCELEROMETER`, `INPUT_PROP_POINTER` or `INPUT_PROP_BUTTONPAD`. Motion nodes and touchpads are left alone (4.5).
+4. **It is a gamepad.** It has `EV_KEY` with `BTN_GAMEPAD` (`BTN_SOUTH`), and `EV_ABS` with `ABS_X` and `ABS_Y` or `ABS_HAT0X` and `ABS_HAT0Y`. **Or** its name is in `persist.gammaos.gamepad.devices` (Devices to Capture), as on Android.
+
+What this leaves alone:
+
+- keyboards, mice and touchscreens;
+- generic HID joysticks that have only `BTN_TRIGGER`-range buttons. Android does not capture these either; question Q4 asks about them.
+
+A pure function, `classifyNode(sysfs bitmaps, props, bus, virtual) -> {Source i | External | Ignore(reason)}`, is tested on the host. Ignored nodes are reported once, as `rejected_` does today.
+
+### 4.2 The mirror
+
+**What it copies.** `DeviceSetup` (`UinputSink.h`) grows the fields a mirror needs. For each external pad padd creates one uinput device with:
+
+- **identity:** name (`EVIOCGNAME`), bus, vendor, product and version (`EVIOCGID`). These are exactly what SDL2 builds an evdev GUID from: bus, a CRC of the name, vendor, product and version *(guess at the SDL2 2.26+ layout; check C-1)*. RetroArch's udev autoconfig matches on the name and vid:pid *(check C-1)*;
+- **keys:** every key code the pad has (`EVIOCGBIT(EV_KEY)`);
+- **axes:** every axis, with its min, max, fuzz, flat and resolution unchanged. A game's dead zone sees what it saw before;
+- **properties:** every `INPUT_PROP_*` bit (`UI_SET_PROPBIT`);
+- **force feedback:** every `FF_*` bit the pad has, and `ff_effects_max` from `EVIOCGEFFECTS`;
+- **the tag:** `EV_MSC` with `MSC_SERIAL`, so the source tag can be sent;
+- **phys:** `thimsy-padd/p<N>/<the pad's phys>`, cut to fit (`UI_SET_PHYS`). N is the player number.
+
+**What it cannot copy:**
+
+- **uniq** (the Bluetooth address or serial). uinput has no ioctl that sets it *(guess: none exists in mainline; check C-1)*. SDL does not use uniq in the GUID;
+- **the sysfs parent.** The mirror sits under `/devices/virtual/input`, so its HID siblings are not beside it: `power_supply`, `leds` and `hidraw`. A game that finds a pad's battery or LEDs through the parent no longer finds them;
+- **`MSC_SCAN` events.** They are dropped, as Merger drops `EV_MSC` today (`Merger.cpp`:223).
+
+**What passes through.** Every event passes from the grabbed node to the mirror, in the order read, one batch per `SYN_REPORT`, with these exceptions:
+
+- **ABXY Swap:** when it is on, `BTN_SOUTH` and `BTN_EAST` are exchanged, and so are `BTN_NORTH` and `BTN_WEST`;
+- **the tag:** `MSC_SERIAL` goes before each face key (5.4);
+- **withheld keys:** whatever Chords holds back (6.2);
+- **autorepeat:** value 2 is dropped (as `Merger.cpp`:133);
+- **`SYN_DROPPED`:** padd resyncs from `EVIOCGKEY` and `EVIOCGABS` and sends the difference, as Merger does for the built-in pad (`main.cpp`:375-379).
+
+**Where the code goes.** A new pure core, `Mirror`, does this for one pad. It holds what the pad holds, applies the swap, the tag, withholding and intercept, and releases everything when the pad goes. It is written and traced in the same style as `Merger`. A mirror has no remaps and no calibration of its own until C-2.
+
+### 4.3 Hiding the original node
+
+**The order of steps** for a node padd takes:
+
+1. open it read-write (`EvdevSource::open`; force feedback needs write);
+2. `EVIOCGRAB` it;
+3. unlink `/dev/input/eventN`. This is the same hide as for the built-in sources;
+4. create the mirror.
+
+A restart re-opens unlinked nodes through the private `mknod` path (`EvdevSource.h`:7-11).
+
+**The hot-plug window.** The image has devtmpfs and libudev-zero, and no udev daemon (`linux/configs/fragments/common.fragment`). So a node is in `/dev/input` from the moment the kernel adds it until padd unlinks it. A game that is running and watching for hot-plug may open it in that window.
+
+- The grab keeps every event from it. But the game may still count the dead node as a joystick, and that dead joystick can take a player slot.
+- Guard 1: the window is one inotify wake of padd *(guess: a few ms)*.
+- Guard 2, if check C-2 shows games counting the node: padd lists the nodes it has hidden in `/run/thimsy/padd/hidden`, and a small libudev-zero patch skips them. This is the fallback DECISIONS already names for the built-in pad (Q4, line 673).
+
+### 4.4 Force feedback pass-through
+
+A game's requests on the mirror reach the pad:
+
+| Request on the mirror | What padd does on the grabbed node |
+|---|---|
+| `UI_FF_UPLOAD` | `EVIOCSFF` with the effect as given (any type the pad declared, not only FF_RUMBLE). A new effect is sent with `id = -1`; padd keeps a table from the mirror's id to the id the pad returned. The pad's return value is the upload's `retval` |
+| `UI_FF_ERASE` | `EVIOCRMFF` on the mapped id |
+| `EV_FF` play or stop (code = effect id) | An `EV_FF` write with the mapped id and the count |
+| `EV_FF FF_GAIN`, `FF_AUTOCENTER` | Written through |
+
+What has to change:
+
+- `UinputSink::handleRequests` answers only FF_RUMBLE today and gives `-EINVAL` for everything else (`UinputSink.cpp`:160-169). It gets a second handler interface that takes the whole `ff_effect`. The built-in pad keeps the `Rumble` handler.
+- When the pad goes, its effects go with it.
+- At intercept on, every playing effect is stopped (question Q3).
+
+The kernel driver does the rest. Memoryless pads (xpad, hid-playstation, hid-nintendo) play through ff-memless as they do for a direct opener *(check C-3)*.
+
+### 4.5 Motion-sensor and touchpad nodes
+
+A pad's extra nodes are left alone: not grabbed, hidden or mirrored. Games read them as they do today. This is "passed through" in the plainest sense.
+
+- **Motion pairing.** SDL pairs a motion node with its pad *(guess: by name, or by name and uniq, not by sysfs parent)*. The mirror keeps the name. The uniq is not kept (4.2), so pairing may fail, and check C-4 settles it. If it fails, padd mirrors the motion node as well, with its identity and properties, so both mirrors sit side by side under `/devices/virtual`.
+- **Menu blocking does not cover them.** Android's `drop_input` does not cover sensors either *(guess)*. The game is paused under the Quick Menu (OA-69 Q4), so a touchpad click there is the only leak (question Q4).
+
+### 4.6 Hot-plug and removal
+
+- **Arrival:** the existing inotify rescan (`main.cpp`:346-348) runs the classifier on new nodes.
+- **Removal:** a read that returns `ENODEV` makes the Mirror release everything it held, as `Merger::dropSource` does. padd then destroys the mirror (`UI_DEV_DESTROY`) and frees the player number, and the game sees the pad go.
+- **Bluetooth after sleep:** a pad that reconnects is a new arrival, as on Android.
+
+### 4.7 Player numbers
+
+- **The rule.** Android's, with gammapad off: the built-in pad is player 1, and each external pad takes the lowest free number when it is added. padd keeps the numbers in a pure `Players` table.
+- **What padd publishes.**
+  - The number is in each device's phys (`p<N>`).
+  - `sys.thimsy.padd.players` holds one line per player: number, mirror node, name and `vid:pid`.
+- **What the launch does with it.**
+  - Nano's launcher (later, the stage's spawn) writes RetroArch's per-port device reservation from the list *(guess: `input_playerN_reserved_device` and `input_playerN_device_reservation_type` exist in RetroArch 1.22.2; check C-7)*. Without a reservation, RetroArch's udev driver numbers pads in enumeration order.
+  - SDL standalones number pads in their enumeration order *(guess: libudev-zero's order)*. Most single-player games read the first pad.
+- **The single-player problem.** A user holding only an external pad, with the built-in pad also present, is player 2. On Android with gammapad on they are player 1, because everything merges. Question Q1 asks which the owner wants.
+
+### 4.8 Menu blocking on every pad
+
+**Intercept on.** When `sys.thimsy.padd.intercept` goes on, every Mirror does what `Merger::setIntercept` does (`Merger.h`:10-15):
+
+- releases every held output and centres every axis on its device, in one batch;
+- then sends its events only to the tap;
+- suppresses inputs held at either switch until they are released.
+
+This replaces `overlay.md` 5.4's external-pad plan, which wrote a release into the device node and then grabbed it, with check S6 to see whether the release reached the game. A uinput release reaches the game for certain, and the original node is grabbed all the time.
+
+**The tap protocol.**
+
+- Each tap batch starts with a pad record: `TapRecord` type `0xF6`, code = the player number. Thimsy Gamepad is 1.
+- `overlay.md` 4.2 already uses type `0xF5` for the summon record.
+- Nano's `readTap` keeps one `NanoAbxy` state per player, using a pseudo descriptor per player, so the tags are read per pad (7.2).
+
+### 4.9 When padd is not running
+
+- **What breaks.** The grabs end with padd, but the unlinked nodes stay unlinked, so games see no pad until padd is back. Mirrors and Thimsy Gamepad vanish, so games see the pads go.
+- **What brings padd back.** The session already restarts padd (`Session.cpp`:509-517, 610-617). padd re-opens hidden nodes through `mknod` and re-creates the mirrors with fresh player numbers.
+
+### 4.10 What it costs
+
+- **Per event batch:** one `read` and one `write` per pad, in a root process that is already awake for the built-in pad.
+- **No GPU, and no copies** beyond the events themselves.
+- **Latency:** padd adds one hop on the path from the pad to the game *(guess: well under 1 ms; check C-6)*.
+
+---
+
+## 5. Face buttons and ABXY Swap: the contract
+
+### 5.1 Codes on padd's devices
+
+- **Thimsy Gamepad** keeps I13's layout, the kernel's `gamepad.rst`: `BTN_SOUTH` bottom, `BTN_EAST` right, `BTN_NORTH` top, `BTN_WEST` left.
+  - `device.json` maps each device's print to it. The ARC's map is positional for all four: B to SOUTH, A to EAST, X to NORTH, Y to WEST, as a Nintendo print sits.
+  - Its SDL line maps `NORTH` to `y` and `WEST` to `x`. Without that line, SDL's automatic mapping takes `BTN_X` (the same code as `BTN_NORTH`) as `x`, and the X/Y pair would cross *(the audit's reading of SDL2; check C-9)*.
+- **A mirror** keeps the kernel driver's codes, because each game's mapping for that pad expects them.
+  - Drivers do not agree on the X/Y pair. xpad sends the left button as `BTN_X`, the same code as `BTN_NORTH`, against `gamepad.rst`. hid-playstation follows `gamepad.rst` *(from memory; check C-5)*.
+  - Each game's mapping already turns its pad's codes into positions. That is why the mirror keeps them.
+
+### 5.2 By position with Swap off
+
+- **Built-in pad:** `device.json` gives positions.
+- **External pads:** the game's mapping gives positions.
+- **Nintendo-print pads, such as the Switch Pro:** what a game gets depends on the kernel driver and SDL.
+  - `SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0` makes SDL report the bottom button as `a` *(check C-9)*.
+  - RetroArch's udev autoconfig profiles are positional (RetroPad) *(check C-1)*.
+
+### 5.3 ABXY Swap
+
+- **What padd does.** While Swap is on, padd exchanges `BTN_SOUTH` with `BTN_EAST`, and `BTN_NORTH` with `BTN_WEST`, on every device's output. That is `nanoabxy::swapped` and gammapad's step 1b.
+- **Why it works on every driver.** The swap exchanges codes within the bottom/right pair and within the top/left pair. Every driver above puts bottom and right on `SOUTH`/`EAST`, and top and left on `NORTH`/`WEST`, in one order or the other. So the swap gives "A where B was, X where Y was" whatever order a driver uses within a pair, and the game's own mapping does the rest.
+- **When Swap changes during play.** A face button held at the moment is released on its old code and pressed on its new one in the same batch. A button pressed before the change and released after it is never released on the wrong code.
+
+### 5.4 The tag and Nano
+
+- **The tag.** Before every face-button event on every padd device, padd sends `EV_MSC MSC_SERIAL`:
+  - **1** for a Nintendo print. That is the built-in pad when `face_layout` is `nintendo` or `saturn`, and an external pad with vendor `0x057e` *(whether hid-nintendo's codes are positional is check C-5; question Q5)*;
+  - **2** for every other pad.
+- **The values are gammapad's** (`VirtualGamepad::writeEvent`, P43:190975). Games ignore `EV_MSC`.
+- **Nano's change.** `nanoabxy::isGammapadPad` accepts a phys starting `thimsy-padd/` as well as `gammapad-virtual`. With that change, `unswap`, `modelCode` and `gameCode` work unchanged on Linux:
+  - Tag 1 with Swap off: Nano swaps back to the print. The ARC's printed A arrives as `EAST` and Nano reads it as `SOUTH`, so printed A confirms.
+  - Tag 2 with Swap off: nothing changes. Xbox A is the bottom button, and it confirms.
+  - Swap on: padd has swapped the codes, and `unswap`'s `gameSwap` undoes it. Nano still reads the print.
+- **A limit shared with Android.** Nano names `BTN_WEST` as `x` (`NanoMenuInput.cpp`:1421). xpad's left button arrives as `BTN_NORTH`, so in Nano's menus an Xbox pad's X and Y are crossed. Nano reads raw codes on Android too, so this is the same there. It is not changed here (question Q10).
+
+### 5.5 Walk-through
+
+| Pad and button pressed | Swap off: code out → game | Swap on: code out → game | Nano's menus read |
+|---|---|---|---|
+| ARC, printed A (right) | `EAST` → right (Xbox B) | `SOUTH` → bottom (Xbox A) | A (confirm) |
+| ARC, printed B (bottom) | `SOUTH` → bottom (Xbox A) | `EAST` → right (Xbox B) | B (back) |
+| Xbox pad, A (bottom) | `SOUTH` → bottom | `EAST` → right | A (confirm) |
+| DualShock 4, Cross (bottom) | `SOUTH` → bottom | `EAST` → right | A (confirm) |
+| DualShock 4, Square (left) | `WEST` → left (Xbox X) | `NORTH` → top (Xbox Y) | X |
+| Switch Pro, B (bottom) *(codes per C-5)* | → bottom | → right | B (back) |
+
+---
+
+## 6. The hotkey layer on every pad
+
+The layer is `overlay.md` 5.2 and 5.3, with the same timings and the same router. It is a pure core, `Chords`, with time passed in as `Rumble` has it, and its own timerfd in padd's loop. What Q14 changes is where its input comes from.
+
+### 6.1 Its input
+
+Chords reads every padd device's key events before the swap and before withholding. Each event comes with its controller:
+
+- `-1` for every built-in source, so the built-in pad counts as one, as `nanoComboController` does (PWM :2884);
+- the player number for each mirror.
+
+The rules:
+
+- **Function button:**
+  - `pad.hotkey.button` on the built-in pad;
+  - `BTN_MODE` from any padd device, so an external pad's guide button counts, as `BUTTON_MODE` from a gamepad does on Android (P-14).
+- **"Physically held"** is the union over all pads, as `getKeyCodeState(-1, SOURCE_ANY)` is (PWM :2906-2915). Function on the built-in pad plus R1 on an external pad is a chord.
+- **The Hotkey Combo** needs both of its buttons from one controller, and no other pad button held. A pair with a stick click needs the second press within 200 ms. Controller Bindings must not be 0 (P-25).
+- **The Button Map Button** is matched by the physical position of the press, which is the code before the swap, through ABXY Swap as `buttonMapKeycode` resolves it. Its decisions are held to the shared `nano/test/fixtures/devkeys/cases.json` cases.
+- **Settings it reads from the store:**
+  - `persist.gammaos.hotkeys.{enabled, save, load, fastforward, rewind, quit, quithold, combo, startselect, buttonmap}`;
+  - `persist.gammaos.gamepad.abxy_swap`;
+  - `sys.gammaos.bindings.enabled`.
+
+  Defaults are as `NanoMenuPS3Menu.cpp`:9832-9842. Linux Settings stops refusing these keys (`settings_test.cpp`:213-233).
+
+### 6.2 What it withholds from the game
+
+While a stage runs (`sys.thimsy.stage.pid` is set), Chords withholds, on the device the press came from:
+
+- the function button's press and release;
+- every key used in a chord, its press and its release.
+
+The Hotkey Combo's two buttons are not withheld; both still reach the game. On the home, nothing is withheld, so Nano's own chords work as today (P-55).
+
+### 6.3 What it replaces
+
+- The session's `KeyMachine` quit combo (`KeyMachine.h`:17-19; `Evdev.h`:4-7, the Thimsy Gamepad reader) goes once the 3 s hold lands (OA-69 Q3).
+- Until the stage exists, the hold's quit goes to the session's `quit-game` request.
+
+---
+
+## 7. Changes per component
+
+### 7.1 thimsy-padd (`linux/src/thimsy-padd`)
+
+| Where | Change |
+|---|---|
+| `src/core/PadClass.*` (new, pure) | `classifyNode` (4.1) from sysfs bitmaps, properties, bus and the virtual flag |
+| `src/core/Mirror.*` (new, pure) | One external pad: pass-through, swap, tag, withholding hooks, intercept with suppression, release on drop, resync (4.2, 4.8) |
+| `src/core/Chords.*` (new, pure) | The hotkey layer (section 6, `overlay.md` 5.2-5.3) |
+| `src/core/Players.*` (new, pure) | The lowest-free numbering (4.7) |
+| `src/core/Merger.*` | Swap and tag on Thimsy Gamepad's output. The layout declares `EV_MSC`/`MSC_SERIAL`. A withholding hook for Chords |
+| `src/io/UinputSink.*` | `DeviceSetup` gains phys, properties, the MSC bit, a set of FF bits and a source `ff_effects_max`. A pass-through FF handler that takes the whole `ff_effect` (4.4) |
+| `src/io/EvdevSource.*` | Opening a node found by the classifier. FF pass-through (`EVIOCSFF`, `EVIOCRMFF`, `EV_FF` writes) |
+| `src/io/Control.*` | Watches the swap and hotkey keys. Publishes `sys.thimsy.padd.players`. Sends the tap's pad record |
+| `src/main.cpp` | `scan()` classifies the nodes that are not sources. New epoll kinds for mirror sources and mirror uinput fds. The chord timer. Stopping rumble at intercept |
+| `tests/` | Traces for an external pad mirrored (`external-pad.golden` changes from "ignore" to a mirror), Swap on and off and a change while held, tags, intercept on a mirror, a pad removed while held, player numbering, FF pass-through, and Chords cases ported from `HOTKEYS.md` |
+| `README.md` | The new responsibilities |
+
+### 7.2 Nano
+
+- `nano/NanoAbxy.h`: `isGammapadPad` also accepts the phys prefix `thimsy-padd/`. This is an Android-shared file. The change does nothing on Android, where no device has that phys, and it is flagged for cherry-pick to nano-144.
+- `nano/platform/linux/InputPolicy.*`: `readTap` handles the pad record and keeps `NanoAbxy` state per player. The `pollInput` wiring is already planned (G7-input, FEATURE-GAPS Q-5).
+- Environment: `SDL_JOYSTICK_HIDAPI=0` and `SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0` for every game. The stage's spawn already has the first. Until the stage exists, `Launcher.cpp` sets both.
+- Settings: accept `persist.gammaos.gamepad.abxy_swap` and the hotkey keys on Linux, and show their rows (`tools/nano-tree/prefs.json`).
+- Launch provisioning: RetroArch player reservations (4.7), hotkey binds (NanoHotkeys with Linux paths), and `SDL_GAMECONTROLLERCONFIG_FILE`.
+
+### 7.3 thimsy-session
+
+Drop `KeyMachine`'s quit combo and the Thimsy Gamepad reader once Chords quits. Power, volume and the lid stay the session's.
+
+### 7.4 The root and the kernel
+
+- `/usr/share/thimsy/input/`:
+  - `gamecontrollerdb.txt` with the Thimsy Gamepad line;
+  - RetroArch's autoconfig for Thimsy Gamepad;
+  - the udev autoconfig profiles for common pads (F.2's directory, not created yet).
+- Kernel options for common pads: xpad, hid-playstation, hid-nintendo, hid-microsoft, `uhid`/`hidp` for Bluetooth, and `INPUT_FF_MEMLESS`. Only `CONFIG_INPUT_UINPUT` is set by Thimsy today (`linux/board/rk3566/linux.fragment`:19); the rest come from ROCKNIX's base config *(to list per family)*.
+
+---
+
+## 8. Tests and device checks
+
+**Host (when builds resume, behind the memory guard):** padd's `make check` with the new traces and the Chords cases. The `cases.json` button-map cases apply to Chords' Button Map Button.
+
+**Device checks.** Each one has a pass rule:
+
+| Check | What | Pass |
+|---|---|---|
+| C-1 | Identity: an Xbox pad, a DualShock 4 and an 8BitDo pad, each through a mirror | The SDL GUID equals the original's (`sdl2-jstest --list`, before and after). RetroArch loads the same autoconfig profile. Note whether uinput can set uniq |
+| C-2 | Hiding: plug and unplug each pad 20 times, half of them while RetroArch and an SDL game run | Each pad seen exactly once, as its mirror, by RetroArch, SDL and `evtest`. No dead joystick. Otherwise apply 4.3's libudev-zero guard |
+| C-3 | Force feedback: RetroArch and an SDL game rumble each pad | Felt on the pad played. Stops at the summon. No effect is left running after the pad is unplugged |
+| C-4 | Motion: DualShock 4 or DualSense gyro in an SDL game that reads sensors | Works through the mirror. Otherwise mirror the motion node too (4.5) |
+| C-5 | Codes: which `BTN_*` each driver sends for bottom, right, left and top (xpad, hid-playstation, hid-nintendo) | The table filled in. hid-nintendo's answer sets question Q5 |
+| C-6 | Latency: from a button press to the game, with and without the mirror | Within 1 ms added |
+| C-7 | Players: built-in pad plus two external pads, plugged in different orders, then a RetroArch two-player game | Ports match padd's numbers |
+| C-8 | Ports' own devices: gptokeyb, and a port that makes a virtual pad | Not taken by padd. The port works |
+| C-9 | SDL face mapping: Thimsy Gamepad and a Switch Pro in an SDL game, with the shipped SDL2 (or sdl2-compat) | Bottom is `a` on both. ABXY Swap swaps both |
+| C-10 | Blocking: hold A and the left stick on an external pad, summon, release under the menu, then close | The game sees A released and the stick centred within one frame of the summon. Nothing is pressed after the close |
+| C-11 | Chords across pads: function on the built-in pad + R1 on an external pad; Start + Select split over two pads | The first saves. The second does not arm the combo |
+
+---
+
+## 9. Where Android is not the target
+
+The owner's rule (test 37) is the target. Where Android today misses it, Linux follows the rule, and the gap is listed so that Android can be brought to it. Those Android changes are not made here (question Q2).
+
+| Android today | Linux | Android change for identical behaviour |
+|---|---|---|
+| With Controller Enable off (the default), ABXY Swap does nothing and each pad uses its own `.kl` | Swap applies to every pad, always | Apply Swap with gammapad off too, or turn gammapad on by default |
+| With gammapad on, only 484b:1101 counts as a Nintendo pad. A Switch Pro is read by its labels, and a DS4 is scrambled because the `_Version_` `.kl` is not looked up (`controller_layout_plan.md`:105-106) | Every pad by position (5.2) | gammapad's `KeyLayoutParser` and its Nintendo list (`TODO.md`:151, 163) |
+| A button held at the summon is not explicitly released (`drop_input` drops it before it is queued) | Released and centred (P-35) | Release and centre on raise |
+| No player 2 while gammapad runs | Separate players (P-51) | Question Q1 decides which way both platforms go |
+| Rumble keeps running under the Quick Menu *(guess)* | Stopped at the summon (P-38) | Stop on raise (question Q3) |
+| The DS and Quick Resume players read an external pad by its labels with gammapad off | Mirrors are tagged, so `gameCode` gives positions | Follows the first row's fix |
+
+---
+
+## 10. Open questions, with recommendations
+
+1. **Q1. Player 1 when the user plays only on an external pad.**
+   - The problem: per-pad devices make it player 2 behind the built-in pad. On Android with gammapad on, every pad is player 1.
+   - The options:
+     - (a) per-pad, built-in pad first. This is the brief's design and Android with gammapad off;
+     - (b) a **Merge Controllers** switch. When it is on, external pads are merged into Thimsy Gamepad as gammapad merges them, with no mirror. They lose their identity, and padd's swap gives positions;
+     - (c) an external pad that connects becomes player 1, and the built-in pad moves to the next free number.
+   - *Recommended: (a) by default, with (b) behind the existing Merge Controllers row for docked and single-player use.* The owner picks the default. With (b), the Vibration Device row (P-42) becomes meaningful again.
+2. **Q2. Android's gaps (section 9).** Change Android so both platforms follow the rule, or have Linux copy Android's gaps?
+   - *Recommended: Linux follows the rule now. The Android changes go in Android's `TODO.md` and are made after the AOSP job.*
+3. **Q3. Stop rumble when the Quick Menu opens, on both platforms?**
+   - *Recommended: yes.* The game is paused under the menu (OA-69 Q4), so its rumble would otherwise run on unattended.
+4. **Q4. Generic HID pads without `BTN_SOUTH`, and the touchpad leak.** Old USB pads that report only `BTN_TRIGGER`-range buttons are not taken on Android either. A DualShock 4's touchpad click reaches the paused game under the menu.
+   - *Recommended: leave both as Android has them in v1.* Devices to Capture can still name such a pad: padd mirrors it with no swap, because padd cannot know its positions.
+5. **Q5. Tag Nintendo-print external pads (vendor `0x057e`) as 1, so printed A confirms in Nano's menus?**
+   - *Recommended: yes,* if check C-5 shows hid-nintendo reports positions. If it reports labels, padd swaps that pad's A/B and X/Y to positions first, as gammapad does for the Cube.
+6. **Q6. Motion nodes, if SDL stops pairing them with the mirror (C-4).**
+   - *Recommended: mirror the motion node too.* Keeping the originals visible is the simplest path only while pairing works.
+7. **Q7. Player LEDs and lightbars matched to padd's player numbers.**
+   - *Recommended: later.* Android does not do it either.
+8. **Q8. Back on a device that has one.** No Linux v1 device has a Back button.
+   - *Recommended: when one comes, follow `HOTKEYS.md`'s Back rules, with Back sent to the game as its own key.*
+9. **Q9. Waking a docked, sleeping device from any pad (`DockWake.h`).**
+   - *Recommended: decide it with the ARC's HDMI docked mode (OA-69 Q10).* padd can publish pad activity; a wake from suspend needs USB remote wakeup, which is a kernel and family check.
+10. **Q10. The X/Y pair of xpad pads in Nano's menus** (5.4). It is the same on Android.
+    - *Recommended: leave it.* A fix would read each pad's mapping from `gamecontrollerdb` on both platforms.
+11. **Q11. The libudev-zero hide-list patch: now, or only if check C-2 fails?**
+    - *Recommended: only if C-2 fails,* as DECISIONS Q4 already provides for the built-in pad.
+12. **Q12. Thimsy Gamepad's identity.** Android shows the built-in pad as `Xbox Wireless Controller` 045e:0b13 (settable), and Linux as `Thimsy Gamepad` 5448:0001 (I13).
+    - *Recommended: keep I13 and ship its SDL line and RetroArch autoconfig.* An Xbox identity would make RetroArch and SDL profiles match without files. But it claims another vendor's id on a device that is not one, and I13 chose against that.
+
+**To record once the owner answers.** This document does not edit DECISIONS. The owner's answers go there, and FEATURE-GAPS rows C-1 (ABXY Swap, In v1 by OA-69 Q14), C-7 and Q-5 then point at this document.
+
+---
+
+## 11. Sources
+
+- **Android, the build-43 tree** (`thimsy-os-43fix`, `7dd7349`):
+  - `patches/thimsy/0001-thimsy.patch`:
+    - PhoneWindowManager.java 2618-3149 and 7458-7750;
+    - `ThimsyDeviceKeys.java` 82-98, 151-285, 352-503;
+    - `ThimsyHotkeyController.java` 64-302;
+    - InputDispatcher.cpp 102-139, 1197-1326, 4631-4819;
+    - gammapad `InputTransformer.cpp` 270-272, `GamepadManager.cpp` 1056-1089, `VirtualGamepad` (P43:190956-190975), `RumbleRoute.h` 45-109, `DockWake.h` (P43:189814), `InstanceLock.h` (P43:190682), and `gammapad/test/InputTransformer_test.cpp` (P43:191220);
+    - drastic-nano `InputMap.cpp` 134-136, 540-541, 588-658, 780-783, 842-900, 960-968;
+  - `HOTKEYS.md` (21-36, 81-111, 206-241, 257-295, 379-420);
+  - `README.md` (110-152, 583-599);
+  - `OWNER_DECISIONS_43.md` (490-524);
+  - `TODO.md` (150-167, 697-698);
+  - `dual_screen_43_plan.md`:102;
+  - `mods/device-keys.json`;
+  - `mods/10-update-emulators.sh`:186-208.
+- **This repository, `linux-next` at `aa0ba17`:**
+  - `linux/src/thimsy-padd/`:
+    - `src/main.cpp` (152-233, 259-274, 346-393);
+    - `src/core/Merger.h` (10-15, 50-58);
+    - `src/core/Merger.cpp` (133, 223);
+    - `src/core/PadSpec.h` (27-34, 126-135);
+    - `src/core/Rumble.h` (56);
+    - `src/io/EvdevSource.h` (7-11);
+    - `src/io/UinputSink.h`;
+    - `src/io/UinputSink.cpp` (27-38, 99-113, 160-169);
+    - `src/io/Control.h` (1-85);
+    - `README.md`;
+    - `tests/traces/external-pad.*`;
+  - `linux/src/thimsy-session/src/io/Evdev.h` (4-7);
+  - `linux/src/thimsy-session/src/core/KeyMachine.h` (17-19, 54);
+  - `linux/src/thimsy-session/src/Session.cpp` (509-517, 610-617);
+  - `linux/board/rk3566/devices/anbernic-rg-arc-d.json` (pad section);
+  - `linux/board/rk3566/linux.fragment`:19;
+  - `linux/schema/device.schema.json`:206, 220-225;
+  - `nano/NanoAbxy.h` (1-117);
+  - `nano/NanoMenuInput.cpp` (76-88, 1421, 3107-3130, 3695-3696, 4048-4104);
+  - `nano/platform/linux/InputPolicy.h` (15-38);
+  - `nano/platform/linux/Launcher.cpp`:130;
+  - `nano/platform/linux/tests/settings_test.cpp` (213-233);
+  - `docs/linux/DECISIONS.md`: D23 (158-163), I13 (304), G3a-13 (528), the external-pad note (661), Q4 (673);
+  - `docs/linux/IMPLEMENTATION.md` F.2 (954-975);
+  - `docs/linux/FEATURE-GAPS.md` (rows Q-5, Q-12, C-1 to C-10);
+  - `controller_layout_plan.md` (100-108, 346, 655).
+- **The `linux` branch (`80590ae`):**
+  - `docs/linux/overlay.md` (sections 1, 4.2, 4.4, 5.1-5.6, 14 Q7 and Q12);
+  - `docs/linux/DECISIONS.md` OA-69.
+- **Kernel:**
+  - `Documentation/input/gamepad.rst`, the face-button layout;
+  - `include/uapi/linux/uinput.h`: `UI_SET_PHYS`, `UI_SET_PROPBIT`, `UI_SET_FFBIT`, and the FF upload and erase requests.
