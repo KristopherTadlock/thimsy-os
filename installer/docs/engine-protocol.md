@@ -705,10 +705,16 @@ on every host.
   `maybe`), `large` (a card over 512 GB) or `filesystems` (NTFS, APFS,
   HFS+, ext4 or BitLocker on it), in that order. A typed drive's Write
   needs its size typed.
-- `refused`: `not_responding`, `no_card`, `read_only`, `too_small` (with
-  `--device`: below its card's `min_bytes`), or null, in that order.
-  Refused drives are shown, not picked; `card-write` refuses `no_card` and
-  `not_responding` drives with `drive_changed`.
+- `refused`: `system`, `not_responding`, `no_card`, `read_only`,
+  `too_small` (with `--device`: below its card's `min_bytes`), or null, in
+  that order. `system`: the card holds the computer's running system (a
+  computer started from its SD card; OA-65 item 2): listed, never hidden,
+  and never written. Whether a disk is a card is decided as for any other;
+  the system flag only refuses it, so the computer's own disks stay out of
+  the list. Refused drives are shown, not picked; `card-write` refuses
+  `no_card` and `not_responding` drives with `drive_changed` and a
+  `system` one with `bad_input` (hint "This card is running your
+  computer's system. Choose another card.").
 - `library` (with `--device`): `{"offset","bytes","label"}` when an exFAT
   partition starts at the device's games start (a Thimsy games drive). On a
   disk with no partition table, also when a complete exFAT (boot sector,
@@ -796,8 +802,8 @@ One line:
   keys, or a boot menu); `first_boot`: how long the first start takes;
   `notes`: how to get back to the device's own system, that the card only
   starts on this model, to refuse a format offer, and the one THIMSY drive.
-  `card-write`'s result has the same, for how the write went (not ejected,
-  games drive kept).
+  `card-write`'s result has the same, for how the write went (not ejected;
+  the games drive kept or made, so the first start only finds it).
 - A device that isn't installable gives `installable: false`, its `reason`
   and empty parts.
 
@@ -815,7 +821,7 @@ Streaming, logged. Stages, in order (titles translated):
 | `write` | Writing the card | each part downloaded (or read from the kept copy), decompressed and its bmap's ranges written; progress label "Downloading and writing: {part title}" over the compressed bytes. A part the decoder refuses once all of it has arrived is `hash_mismatch`; a download that breaks off is tried again |
 | `verify` | Checking the card | (not with `--no-verify`) every mapped range read back and checked against its bmap sha256 |
 | `firmware` | Adding the firmware | the info partition written and read back |
-| `finish` | Finishing the card | a partition table with fresh random GUIDs (OA-9): the backup at the image's end, then the first MiB (protective MBR, primary GPT and the boot loader's start, held back until now) last, each read back |
+| `finish` | Finishing the card | the games drive made, when the card gets one (below): its FAT's unused part zeroed, then its FAT's head, allocation bitmap, up-case table, root folder and backup boot region, its main boot region last, each read back, then checked as D60firstboot checks a drive; then a partition table with fresh random GUIDs (OA-9): the backup at the card's end (at the image's end when the card gets no games entry), then the first MiB (protective MBR, primary GPT and the boot loader's start, held back until now) last, each read back |
 | `eject` | Ejecting the card | ejected before the handle is released; a failed eject is a `warn` log and `ejected: false`, not an error |
 
 ```json
@@ -823,8 +829,32 @@ Streaming, logged. Stages, in order (titles translated):
  "release":"0.1.0-alpha1","parts":5,"firmware_files":5,"firmware_bytes":203610,
  "packs":[],"library":"erased","dry_run":false,"disk_guid":"…","verified":true,"ejected":true,
  "drive_after":{"path":"\\.\PhysicalDrive3","serial":"…","bytes":31914983424,"fingerprint":"…"},
- "kept":null,"plan":["…"],"guides":{…}}
+ "kept":null,"plan":["…"],"games_drive":"made","guides":{…}}
 ```
+- Before the first start (OA-66 A65): the engine does what D60firstboot
+  would do at the device's first start, so D60firstboot finds nothing to
+  do on the card: random GUIDs (OA-9), the games drive, the backup GPT at
+  the card's end, and info retired. `games_drive` in the result:
+  - `made`: GPT entry 6, named `games`, typed Microsoft basic data
+    (`EBD0A0A2-B9E5-4433-87C0-68B6B72699C7`), attributes zero, from the
+    layout's games start to the card's last usable sector, formatted exFAT
+    labelled `THIMSY` (cluster size: 4 KiB under 256 MiB, 32 KiB under
+    32 GiB, 128 KiB above, doubled past 2^24 - 2 clusters; the FAT and the
+    cluster heap on 1 MiB boundaries of the card); entry 5, info, typed
+    Linux reserved (`8DA63339-0007-60C0-C436-083AC8230908`), so games is
+    the one entry Android's vold mounts. When the card has under 64 MiB
+    after the games start, no games drive is made (D60firstboot makes none
+    either).
+  - `kept` (`--keep-library`): entry 6 over the kept exFAT (its
+    `VolumeLength`), basic data, info Linux reserved, as D60firstboot
+    re-adopts a drive; nothing inside the games drive is written.
+  - `first_start`: the image's five entries and its backup GPT at the
+    image's end, as before: a card with under 64 MiB after the games start,
+    a kept exFAT that reaches into the card's last 33 sectors (where the
+    backup GPT goes; a `warn` log says so), or a layout whose info isn't
+    entry 5 of 5. D60firstboot does the rest at the first start.
+  The plan's lines say which; a dry run decides from the listing (`bytes`,
+  `library`), a write again from the open card.
 - The games drive (OA-7): when the drive has a `library`, one of
   `--keep-library` or `--erase-library` is required (`bad_input`
   otherwise); `--keep-library` without one is `bad_input`. Keep: the
@@ -832,12 +862,11 @@ Streaming, logged. Stages, in order (titles translated):
   sector, allocation bitmap and up-case table; else `drive_changed`), on a
   card whose table has an entry there or on a card with no table at all (a
   keep run that failed or was stopped), then writes nothing at or past the
-  games start except the old backup partition table at the card's very end
-  (which lies past every partition), and probes only the image's own
-  region. Erase: it also zeroes
-  the card's last MiB and the games start's first MiB, so the first start
-  makes a fresh games drive. `library` in the result: `kept`, `erased` or
-  `none`.
+  games start except the old and new backup partition tables at the
+  card's very end (which lie past every partition), and probes only the
+  image's own region. Erase: it also zeroes the card's last MiB and the
+  games start's first MiB before it makes a fresh games drive. `library`
+  in the result: `kept`, `erased` or `none`.
 - `--confirm-size GB`: a drive `drives` marks `typed` is written only when
   this is its size in whole GB as the user typed it (`bytes` / 10^9,
   rounded: "1000"); otherwise `bad_input`, before the card is opened. A dry
@@ -887,8 +916,11 @@ not a `\\.\` or `\\?\` path (`bad_input` otherwise). For the release build:
 `--pinned-guids` uses the GUIDs the release pinned for the device instead of
 random ones, and `--no-firmware` leaves the info partition with only
 `README.TXT` and an empty `firmware/` folder, so the file can be compared
-with genimage's image (D13's parity check). Stages `check`,
-`fetch_firmware`, `write`, `verify`, `firmware`, `finish`.
+with genimage's image (D13's parity check). It writes the image only:
+the image's five entries, info basic data, the backup GPT at the image's
+end, and no games drive (D60firstboot makes it on a card written from the
+file by another tool). Stages `check`, `fetch_firmware`, `write`,
+`verify`, `firmware`, `finish`.
 ```json
 {"type":"result","ok":true,"device":"…","out":"…","bytes":2660237312,"sha256":"…",
  "disk_guid":"…","pinned_guids":true,"firmware_files":0}

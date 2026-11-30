@@ -38,9 +38,9 @@ makes concrete and departs from in the places section 5.4 lists.
   computer's SD slot or in a USB card reader. An attached card is never
   hidden: empty slots and devices that don't answer are listed too, and a
   USB device that may be a card reader is listed with a note. Internal
-  disks, system disks, USB flash drives and external disks are never
-  listed. Empty slots, devices that don't answer, too small and read-only
-  cards are shown disabled; an unsure USB device, a card over 512 GB and a
+  disks, USB flash drives and external disks are never listed. Empty
+  slots, devices that don't answer, a card that holds the computer's
+  running system, too small and read-only cards are shown disabled; an unsure USB device, a card over 512 GB and a
   card with other volumes need a typed confirmation. "My card isn't
   listed" says what to try.
 - **Downloads**: what will be fetched (the device's card parts, its firmware
@@ -50,12 +50,13 @@ makes concrete and departs from in the places section 5.4 lists.
 - **Write**: the engine downloads and checks the firmware first, then
   assembles the card from its parts, each streamed from the release straight
   onto the card and checked, makes the info partition with the firmware,
+  makes the games drive (exFAT THIMSY over the rest of the card, OA-66 A65),
   writes a partition table with the card's own GUIDs last (OA-9), and ejects
-  it. Nothing has to fit on the computer's disk unless the user asks to keep
+  it. The device's first start then finds the card ready. Nothing has to fit on the computer's disk unless the user asks to keep
   a copy.
 - **Done**: which slot to put the card in, how to start it (a key to hold, if
-  the device needs one), that the first start takes longer, how to get back
-  to Android, and that the card only starts on that model.
+  the device needs one), what the first start does, how to get back to
+  Android, and that the card only starts on that model.
 
 ## 2. What exists today
 
@@ -179,11 +180,14 @@ Done.
   then plug it back in." and "It didn't answer in time." or "It
   reported an error.", from its `probe`), write-protected
   ("Write-protected: slide the card's lock switch up"), too small for this
-  device ("Too small: needs 7.0 GB").
+  device ("Too small: needs 7.0 GB"), and a card that holds the computer's
+  running system, a computer started from its SD card ("This card is
+  running your computer's system"; OA-65 item 2: listed, never hidden,
+  never written).
 - **Never listed**: the computer's internal disks (every disk on SATA,
   ATA, NVMe, SAS, SCSI, RAID or PCIe, whatever its hot-plug flags say,
   unless it sits behind a card reader's PCI device or driver), eMMC,
-  system and virtual disks, external disks (on USB when they say so: a
+  virtual disks, external disks (on USB when they say so: a
   SATA or NVMe bridge or a disk that reports it spins, multi-bay docks
   included, or "SSD" or "HDD" in the name; on Thunderbolt, FireWire and
   other buses always), and USB flash drives that say so (by their id or a
@@ -284,8 +288,10 @@ engine's `library` field, 5.2), the erase line becomes a choice:
 - **Keep is the default**, because OA-7 says D60 never formats an existing
   games library and "a fresh start is a format from the PC (or a future
   installer option)"; "Erase everything" is that installer option. With
-  Keep, the engine writes nothing at or past the games start and does not
-  run the full capacity probe there (5.4). This conflicts with plan 8.5's
+  Keep, the engine writes nothing inside the games drive (only the backup
+  partition table in the card's last sectors, past it), gives it its
+  table entry as D60 would, and does not run the full capacity probe
+  there (5.4). This conflicts with plan 8.5's
   probe over the whole card, and the owner has not ruled on it: section 8,
   question 1. Until then the design follows OA-7 and device-safety-2.
 - Write opens a confirmation, naming the card's model, size and labels:
@@ -376,9 +382,7 @@ engine's `library` field, 5.2), the erase line becomes a choice:
 │ 1. Take the card out of this computer.                        │
 │ 2. Put it in slot 1 (TF1) of your Anbernic RG ARC-D.          │
 │ 3. Turn the RG ARC-D on. It starts Thimsy from the card.      │
-│ 4. The first start takes longer, up to 3 minutes, while       │
-│    Thimsy sets up the games drive on the card. Don't turn it  │
-│    off.                                                       │
+│ 4. The first start finds your games drive and keeps it.       │
 │ • To start Android again, turn the device off and take the    │
 │   card out. Android and the internal storage are not changed. │
 │ • This card only starts on this model: Anbernic RG ARC-D.     │
@@ -399,8 +403,12 @@ engine's `library` field, 5.2), the erase line becomes a choice:
   Installer couldn't eject the card. The card is complete."
 - A device that needs a key: step 3 becomes "Hold {keys} and turn the
   {device} on. Let go when the screen lights up." (or the boot-menu text).
-- Keep mode: step 4 becomes "The first start finds your games drive and
-  keeps it."
+- Step 4 says "The first start finds your games drive and keeps it." when
+  the card already has its games drive: the installer made it (OA-66 A65)
+  or kept it (keep mode). On a card left with no games drive (under 64 MiB
+  after the games start), step 4 is "The first start takes longer, up to {minutes} minutes, while Thimsy
+  sets up the games drive on the card. Don't turn it off." `card-plan`,
+  before a card is chosen, gives that text too.
 - "Write another card" goes back to 3.2 with the same device and options; with
   a kept copy it downloads nothing.
 - "Free up space" is the existing section, shown only when a copy was kept.
@@ -458,7 +466,8 @@ In `thimsy-engine/src`, so the tests follow `src/tests/`:
 | `drives/mod.rs`, `drives/{windows,macos,linux}.rs` | listing, classification, fingerprint, the library probe; test hooks like `detect.rs` |
 | `bmap.rs` | bmap 2.0 (per-range sha256) reader, with `roxmltree` |
 | `gpt.rs` | GPT build and read: protective MBR, both headers, entries from a layout, CRC32, mixed-endian GUIDs, the vold check |
-| `fatpack.rs` | makes the info FAT whole, in memory, by the fork's spec (catalog 6.1.1); no FAT crate |
+| `fatpack.rs` | makes the info FAT whole, in memory, by the fork's spec (`docs/linux/info-fat.md`); no FAT crate |
+| `exfat.rs` | formats the games drive's exFAT by Microsoft's exFAT specification (OA-66 A65): boot regions and their checksum, FAT, allocation bitmap, up-case table and its checksum, root folder with the label; no exFAT crate |
 | `cardwrite.rs` | the assembler and write job (5.4) over a `Target` (write at, read at, flush, size), with `FileTarget` for tests; `card-assemble` uses it with a file target |
 | `broker.rs` | Windows only: the elevated `disk-broker` and its pipe protocol |
 | `mountveto.rs` | macOS only: a DiskArbitration mount-approval callback that refuses every mount of the target disk until eject |
@@ -671,8 +680,9 @@ it does device guides now. Templates, with `{device}`, `{slot}`, `{label}`,
   choose the card in the menu." `{keys}` joins the translated key names with
   the language's "and".
 - first boot: "The first start takes longer, up to {minutes} minutes, while
-  Thimsy sets up the games drive on the card. Don't turn it off." (keep mode:
-  "The first start finds your games drive and keeps it.").
+  Thimsy sets up the games drive on the card. Don't turn it off." (when the
+  card already has its games drive, made by the installer or kept: "The
+  first start finds your games drive and keeps it.").
 - notes, from `back_to_internal` and `internal`: `remove_card` with
   `android`: "To start Android again, turn the device off and take the card
   out. Android and the internal storage are not changed."; `remove_card` with
@@ -754,12 +764,12 @@ firmware", `finish` "Finishing the card", `eject` "Ejecting the card"; with
    protective MBR and primary GPT), and the old backup GPT's sectors, found
    from the old primary header before it is zeroed (its last 33 sectors on a
    GPT card). Erase mode also zeroes the card's last 1 MiB and 1 MiB at the
-   layout's games start (an old library's exFAT boot region), so D60
-   formats a fresh games drive. **Keep mode writes nothing inside the games
-   drive**: its only write past the games start is the old backup GPT,
-   which by GPT's rules lies after the last usable sector, so zeroing it
-   touches no partition, and the engine checks that against the old table
-   first. On a card with no table (a keep run that failed) it writes
+   layout's games start (an old library's exFAT boot region), before step 9
+   makes a fresh games drive. **Keep mode writes nothing inside the games
+   drive**: its only writes past the games start are the old backup GPT
+   and, in step 9, the new one, which by GPT's rules lie after the last
+   usable sector, so they touch no partition, and the engine checks that
+   against the old table and the kept exFAT's size first. On a card with no table (a keep run that failed) it writes
    nothing at or past the games start at all. Flush. From here until the last write
    of step 9, the card has no partition table. The engine computes
    `drive_after` from its handle before the first zero is written (the
@@ -801,14 +811,17 @@ firmware", `finish` "Finishing the card", `eject` "Ejecting the card"; with
    taking the held-back bytes from memory. `verify_failed`.
 8. **firmware.** Write the info FAT made in step 2 to the info region, flush,
    read it back uncached and compare. `verify_failed`.
-9. **finish.** Build the GPT from the layout: the entries with their names,
-   types, offsets and sizes, and a fresh random version-4 GUID for the disk
-   and for each entry from the OS (distinct from each other and from the
-   layout's pinned ones; OA-9, so D60firstboot's step R finds no pinned GUID
-   and leaves them). Check it (exactly one entry vold mounts, info, at entry
-   7 or lower; no entry beyond the image; `bad_package` otherwise). Write the
-   backup GPT at the image's end, flush, verify; then the held-back first
-   1 MiB **last**, flush, verify. Only this last write makes the card a card.
+9. **finish.** Make the games drive (below, "Before the first start"),
+   then build the GPT from the layout: the entries with their names,
+   types, offsets and sizes, the games entry when the card gets one, and a
+   fresh random version-4 GUID for the disk and for each entry from the OS
+   (distinct from each other and from the layout's pinned ones; OA-9, so
+   D60firstboot's step R finds no pinned GUID and leaves them). Check it
+   (exactly one entry vold mounts, at entry 7 or lower: games when the card
+   has it, else info; `bad_package` otherwise). Write the backup GPT at the
+   card's end (at the image's end when the card has no games entry), flush,
+   verify; then the held-back first 1 MiB **last**, flush, verify. Only this
+   last write makes the card a card.
 10. **eject.** Eject before releasing the handle where the OS allows it, so
     nothing mounts the new FAT in between: macOS `diskutil eject` (or
     DiskArbitration's eject) while the veto still holds, then the veto ends;
@@ -829,6 +842,47 @@ the card with its new table, which a fresh listing shows. The app's Stop kills t
 Windows broker watches the engine and its pipe and stops writing when either
 goes away (plan 8.5).
 
+**Before the first start (OA-66 A65).** The owner: "Let's do as much of
+the installation as we can before the user boots the device." The engine
+does D60firstboot's work while it writes the card, so D60firstboot (the
+fork's `etc/init.d/deferred/D60firstboot`, `linux/docs/init.md`) finds
+nothing to do on a card the installer wrote. Its first-start steps, and
+who does each now:
+
+| D60firstboot | What it does | The installer |
+|---|---|---|
+| R | replaces the image's pinned (version 5) GUIDs with random ones | already (OA-9): every card gets random version 4 GUIDs, so D60 leaves them |
+| 0 | moves the backup GPT from the image's end to the card's | now: the backup GPT is written at the card's end |
+| 1 | creates entry 6 from 2 MiB after the last entry (the layout's games start) to the card's end, Linux reserved, named `games`; none under 64 MiB | now: entry 6, named `games`, from the games start to the card's last usable sector (as sfdisk makes it), attributes zero; none under 64 MiB |
+| 2 | `mkfs.exfat -L THIMSY` on it | now: `exfat.rs` formats it by Microsoft's exFAT specification, label `THIMSY`, mkfs.exfat's cluster sizes and 1 MiB alignment |
+| 3 | retypes entry 6 Microsoft basic data | now: entry 6 is basic data from the start. The table is written after the format, so a basic-data entry never lacks its filesystem, as in D60 |
+| 4 | retypes entry 5, info, Linux reserved, so games is the one entry vold mounts | now: info is written Linux reserved. Safe: S00base finds info by its name, not its type, so the firmware pack is still found; a card in Android or on a computer shows the one THIMSY drive from the start |
+| re-adoption | an old library's complete exFAT at the games start becomes entry 6, basic data, over its `VolumeLength`, without a format | now, in keep mode: entry 6 over the kept exFAT, nothing inside it written |
+
+D60 reads entry 6 as basic data and named `games` ("games is done") and
+entry 5 as no longer basic data, so it changes nothing. It stays as the
+fallback for cards written by other tools (Etcher, `dd`, a plain image
+cannot know the card's size) and for what the installer leaves to it:
+`card-assemble`'s files (the image only), a card with under 64 MiB after
+the games start, a kept exFAT that reaches into the card's last 33 sectors
+(the backup GPT's place), and a layout whose info is not entry 5 of 5. The
+result's `games_drive` (`made`, `kept`, `first_start`) and the plan's lines
+say which. Nothing else of the first start moves: `D62fwcheck` checks the
+firmware pack on the device once per pack (the installer already reads the
+info FAT back whole as it writes it), and the rest of `rcD` sets up the
+running system.
+
+The format's order keeps a stopped write safe: the wipe has zeroed the
+games start's first MiB; the FAT's unused part is zeroed, then the FAT's
+head, the allocation bitmap, the up-case table and the root folder are
+written, then the backup boot region, then the main boot region last, each
+read back; then the exFAT is checked as D60 checks one (boot sector, bitmap
+and up-case entries, label). A write that stops before the main boot
+region leaves no exFAT, so `drives` shows no games drive and the retry
+makes a fresh one; one that stops after it but before the table leaves a
+complete, empty exFAT that `drives` lists (5.2) and the user may keep or
+erase.
+
 Where this departs from the plan's write order (8.5), on purpose:
 
 - **Streaming.** The plan said "write from the verified cache, never straight
@@ -844,6 +898,8 @@ Where this departs from the plan's write order (8.5), on purpose:
 - **Keeping a library** (pending the owner, section 8 question 1): keep mode
   writes nothing inside the games drive and limits the probe to the image
   region.
+- **The games drive is made here** (OA-66 A65), not at the first start:
+  the plan left it to D60firstboot.
 
 `--dry-run`: steps 1 and 2 (the firmware is downloaded and checked: it is
 small), the fit check, and the plan lines; no part download, no unmount, no
@@ -886,8 +942,10 @@ its own (section 8).
 - A synthetic test card, `testcard` (like `testdev`): a cards file with
   `file://` URLs, five small parts with their bmaps, a layout of a few MiB
   with a small FAT16 info, and the image they must give with pinned GUIDs.
-- The fork's golden FAT fixture (catalog 6.1.1), copied into the engine's
-  test data with its sha256.
+- The fork's golden FAT fixture (`docs/linux/info-fat.md` section 10,
+  `linux/tests/fixtures/fwpack/`), copied unchanged into the engine's test
+  data (`src/tests/data/fwpack`, `-text` in `.gitattributes` so no
+  checkout changes a byte).
 - App: `FakeEngine` answers the new calls (section 6.4).
 
 ## 6. The app
@@ -1035,11 +1093,14 @@ swapping a card, the wipe's new fingerprint). Like the engine, it refuses a
   `a_card_put_in_after_the_list_opened_shows_up` (`watch`);
   `usb_flash_drives_that_say_so_are_never_listed`;
   `usb_disks_are_never_listed`; `internal_and_other_bus_disks_are_never_listed`;
-  `system_and_virtual_disks_are_never_listed`; `over_512_gb_needs_typed`;
+  `virtual_disks_are_never_listed`;
+  `a_card_running_the_system_is_listed_and_refused` (OA-65 item 2);
+  `over_512_gb_needs_typed`;
   `foreign_filesystems_need_typed`; `read_only_and_too_small_are_refused`;
   `library_at_games_start`; `fingerprint_stable_and_changes_per_field`;
   `raw_disks_read_from_json_with_their_defaults`; the fake-drive tests.
-  `tests/cardwrite.rs` adds `an_empty_slot_or_a_device_that_doesnt_answer_is_never_written`.
+  `tests/cardwrite.rs` adds `an_empty_slot_or_a_device_that_doesnt_answer_is_never_written`
+  and `a_system_card_is_never_written`.
 - `tests/gpt.rs`: `builds_gpt_from_layout`; `reads_synthetic_gpt`;
   `guid_mixed_endian`; `random_guids_six_distinct_v4_not_pinned`;
   `both_copies_agree_and_crcs_valid`; `pinned_guids_give_genimage_bytes`;
@@ -1048,8 +1109,10 @@ swapping a card, the wipe's new fingerprint). Like the engine, it refuses a
 - `tests/bmap.rs`: `parses_bmap_2_with_sha256`; `refuses_bmap_without_checksums`;
   `refuses_ranges_outside_image`; `refuses_unsorted_or_overlapping`;
   malformed input never panics.
-- `tests/fatpack.rs`: `matches_fork_golden` (with and without firmware, byte
-  for byte); `golden_copy_hash_recorded`; `adds_nested_files_with_long_names`
+- `tests/fatpack.rs`: `the_forks_golden_fixture_comes_out_byte_for_byte`
+  (each of the fixture's five cases: the inputs' hashes, the image's
+  sha256 and its sector dumps, and `Cards::firmware_json` giving
+  `expected/firmware.json` with only `written_by` this installer's); `adds_nested_files_with_long_names`
   (commas, spaces, mixed case); `link_written_as_copy`;
   `hidden_and_system_attributes`; `firmware_json_lists_every_file`;
   `full_fat_refused_before_writing`; `same_input_same_bytes`.
@@ -1073,7 +1136,28 @@ swapping a card, the wipe's new fingerprint). Like the engine, it refuses a
   `eject_failure_is_ejected_false_not_error`;
   `a_default_pack_goes_on_the_card_without_asking`;
   `a_pack_that_doesnt_fit_is_refused_before_anything_is_downloaded` (only
-  the `check` stage, the card never opened).
+  the `check` stage, the card never opened). For the games drive (OA-66
+  A65): `a_card_gets_its_games_drive_before_the_first_start` (entry 6 basic
+  data from the games start to the last usable sector, attributes zero,
+  info Linux reserved, the backup GPT at the card's end, a complete exFAT
+  THIMSY, its main boot region written just before the table);
+  `a_dry_run_plans_the_games_drive_and_writes_nothing`;
+  `a_cut_format_leaves_no_table_and_no_games_drive`;
+  `a_card_written_again_keeps_the_games_drive_the_installer_made` (nothing
+  inside it written, its bytes unchanged);
+  `the_games_drive_needs_room_and_the_layouts_entry_numbers`; the keep
+  tests check entry 6 over the kept exFAT; `assembled_image_is_the_same_bytes_every_time`
+  checks `card-assemble` still writes the image only.
+- `tests/exfat.rs`: `volumes_from_4_gb_to_1_tb_read_back` (a small reader
+  of the tests' own: every boot-sector field in the specification's range,
+  the boot checksum and the backup region, the FAT chains, exactly the used
+  clusters in the bitmap, the up-case table's checksum and its 65,536
+  mappings, the label, and the card writer's D60 check);
+  `the_cluster_size_follows_the_volume_size`;
+  `the_up_case_table_maps_every_character_as_upper_says`;
+  `the_main_boot_region_is_written_last`;
+  `the_serial_number_is_the_callers_and_nothing_else_changes`;
+  `labels_and_sizes_are_checked`.
 - `tests/broker.rs` (Windows, the protocol over an in-memory pipe and a
   `FileTarget`): `broker_protocol_rejects_paths_and_urls` (and a second
   `open`, a message before `open`, an unaligned or out-of-disk write);
@@ -1111,7 +1195,8 @@ swapping a card, the wipe's new fingerprint). Like the engine, it refuses a
   changing an answer resets the plan.
 - `card_safety_test.dart`: read-only and too-small rows can't be picked;
   an empty slot and a device that doesn't answer are listed, with their
-  texts, and can't be picked; a card put into the empty slot can; the
+  texts, and can't be picked; a card running the computer's system is
+  listed with its text and can't be picked; a card put into the empty slot can; the
   unsure USB device shows its note on its row and in the confirmation; "My
   card isn't listed" shows its six steps; the 1 TB card's and the unsure
   device's Write stays disabled until the size is typed; unplugging the
@@ -1255,3 +1340,19 @@ attached card must always be found) then changed:
   card isn't listed"; the confirmation repeats the unsure note.
 - `sd-card-detection.md`: the research, its sources, where each field comes
   from on each host, and the test matrix for real readers.
+
+The owner's answers of 2026-11-30 (the fork's DECISIONS.md OA-65 and
+OA-66) then changed:
+
+- OA-66 A65: the games drive is made before the first start. `card-write`
+  makes entry 6 (`games`, basic data, exFAT `THIMSY`, from the games start
+  to the card's last usable sector), writes the backup GPT at the card's
+  end and info typed Linux reserved, so D60firstboot finds the card done
+  (5.4, "Before the first start"); keep mode gets entry 6 over the kept
+  exFAT. The result's `games_drive` says `made`, `kept` or `first_start`;
+  `card-assemble` still writes the image only. New module `exfat.rs`.
+- OA-65 item 2: a card that holds the computer's running system is listed,
+  refused (`system`, "This card is running your computer's system"), never
+  hidden, and never written.
+- The fork's golden FAT fixture is copied into the engine's tests, which
+  reproduce it byte for byte.

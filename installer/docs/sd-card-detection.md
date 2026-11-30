@@ -27,8 +27,11 @@ The drive layer reports evidence (`RawDisk`); `drives::identify` decides.
 It reads one listing only, so `card-write`'s fresh listing decides the
 same as the list the user picked from.
 
-1. Never: a system or virtual disk; eMMC (`emmc`, or mmc type `MMC` or
-   `SDIO`).
+1. Never: a virtual disk; eMMC (`emmc`, or mmc type `MMC` or `SDIO`).
+   Holding the running system (`system`) doesn't decide whether a disk is
+   a card: a card that does (a computer started from its SD card) is
+   listed and refused `system`, never hidden and never written (OA-65
+   item 2), and the computer's own disks stay out by the rules below.
 2. `sd`, firm, on any bus: `sd_proto` or mmc type `SD`/`SDcombo`
    (`sd_protocol`); bus `sd` or `mmc` (`sd_slot`); behind a PCI SD host,
    class 0805, or a known PCI reader (`pci_reader`); a reader's own
@@ -56,8 +59,9 @@ same as the list the user picked from.
    and UHS-II readers report their card as a fixed disk). Typed,
    `confirm_reason` `unsure`.
 
-Then for every listed drive: `not_responding` (the probe failed),
-`no_card` (empty slot), `read_only` and `too_small` are refused; `unsure`,
+Then for every listed drive: `system` (it holds the running system),
+`not_responding` (the probe failed), `no_card` (empty slot), `read_only`
+and `too_small` are refused, in that order; `unsure`,
 `large` (over 512 GB) and `filesystems` need the typed size.
 
 Why this order (the research's lessons from other tools):
@@ -183,11 +187,12 @@ confirmation; then put a card in, take it out, swap it.
 | T9 | A hub that drops and comes back; two identical readers; two identical cards | each listed once, with its own row |
 | T10 | A hung or faulty reader (a never-ready LUN, or a probe that blocks) | `not_responding` with its reason; every other drive still listed |
 | T11 | A write-protected card; a card too small; 1 TB and 2 TB cards; a 2 GB SD (not SDHC) | refused `read_only` / `too_small`; the large ones typed (`large`), never hidden |
-| T12 | Never listed: SanDisk Cruzer Blade 0781:5567, Kingston DataTraveler, a SanDisk Extreme reporting a fixed medium (by its id), a USB SATA SSD on JMicron 152d:0578, a two-bay USB dock (JMicron 152d:0562) with a disk in each bay, an NVMe in an RTL9210 enclosure, a Thunderbolt NVMe, a Samsung T7, internal SATA and NVMe, a Linux eMMC laptop (mmcblk0 type MMC, boot0, boot1, rpmb), a Windows eMMC tablet, VHD, Storage Spaces, loop, zram, macOS APFS containers and disk images; the installer's own boot stick (a system disk) | not listed |
+| T12 | Never listed: SanDisk Cruzer Blade 0781:5567, Kingston DataTraveler, a SanDisk Extreme reporting a fixed medium (by its id), a USB SATA SSD on JMicron 152d:0578, a two-bay USB dock (JMicron 152d:0562) with a disk in each bay, an NVMe in an RTL9210 enclosure, a Thunderbolt NVMe, a Samsung T7, internal SATA and NVMe, a Linux eMMC laptop (mmcblk0 type MMC, boot0, boot1, rpmb), a Windows eMMC tablet, VHD, Storage Spaces, loop, zram, macOS APFS containers and disk images | not listed |
 | T13 | A phone in MTP mode; a USB reader passed into a VM; Crostini | the phone isn't a disk; the VM's reader is listed; Crostini can't see the slot (say so) |
 | T14 | macOS with the removable-volumes permission denied | "stopped looking for cards" with Try again, not "No card found yet" |
 | T15 | Flatpak with only the UDisks2 talk-name and no `/run/udev` | the same results as the native build |
 | T16 | A security flash drive with a locked LUN; an SD Express card in an RTS5261 slot (NVMe on Linux) | write down what happens (the locked LUN shows as an empty slot; SD Express is not listed) |
+| T17 | A computer started from its SD card (a laptop booted from its slot, a single-board computer); a boot stick in a card reader | listed, refused `system` ("This card is running your computer's system"), never written |
 
 ## Open points, for the hardware tests
 
