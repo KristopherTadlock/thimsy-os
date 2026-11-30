@@ -55,19 +55,20 @@ void main() {
             x1 = float(i);
         }
     }
-    vec4 active = TS_TEX(PassFeedback3, vec2(1.0 / 6.0, 0.5));
+    // Not "active": GLSL ES 3.00 reserves that word (3.6), and every target context is GLES 3.
+    vec4 inUse = TS_TEX(PassFeedback3, vec2(1.0 / 6.0, 0.5));
     vec4 prev = TS_TEX(PassFeedback3, vec2(0.5, 0.5));
     float count = floor(TS_TEX(PassFeedback3, vec2(5.0 / 6.0, 0.5)).r * 255.0 + 0.5);
-    bool active_ok = active.z > active.x && active.w > active.y;
+    bool inUseOk = inUse.z > inUse.x && inUse.w > inUse.y;
     vec4 cand = vec4(x0 / w, y0 / h, (x1 + 1.0) / w, (y1 + 1.0) / h);
-    if (y0 < 0.0 || x0 < 0.0) cand = active_ok ? active : vec4(0.0, 0.0, 1.0, 1.0);
+    if (y0 < 0.0 || x0 < 0.0) cand = inUseOk ? inUse : vec4(0.0, 0.0, 1.0, 1.0);
     vec4 d = abs(cand - prev);
     float tol = 0.5 / max(min(w, h), 1.0);
     bool same = d.x <= tol && d.y <= tol && d.z <= tol && d.w <= tol;
     count = same ? min(count + 1.0, 255.0) : 0.0;
-    if (!active_ok || count >= uGraceFrames) active = cand;
+    if (!inUseOk || count >= uGraceFrames) inUse = cand;
     float px = floor(gl_FragCoord.x);
-    if (px < 0.5) TS_FRAG_COLOR = active;
+    if (px < 0.5) TS_FRAG_COLOR = inUse;
     else if (px < 1.5) TS_FRAG_COLOR = cand;
     else TS_FRAG_COLOR = vec4(count / 255.0, 0.0, 0.0, 1.0);
 }

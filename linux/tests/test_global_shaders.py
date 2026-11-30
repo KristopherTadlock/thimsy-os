@@ -504,6 +504,31 @@ def preamble(version: int, fragment: bool) -> str:
             "#define TS_FRAG_COLOR gl_FragColor\n#line 1\n")
 
 
+# Words a portable pass may not use as identifiers: the GLSL ES 1.00 (section 3.7) and 3.00
+# (section 3.7) "reserved for future use" lists, plus 3.00's keywords that 1.00 lacks (a 1.00
+# identifier named 'sample', 'flat' or 'layout' breaks the 3.00 compile).
+GLSL_ES_RESERVED = frozenset("""
+asm class union enum typedef template this packed resource goto switch default inline noinline
+volatile public static extern external interface long short double half fixed unsigned superp input
+output hvec2 hvec3 hvec4 dvec2 dvec3 dvec4 fvec2 fvec3 fvec4 sampler1D sampler3DRect sampler1DShadow
+sampler2DRect sampler2DRectShadow sampler1DArray sampler1DArrayShadow isampler1D isampler1DArray
+usampler1D usampler1DArray sampler2DMS isampler2DMS usampler2DMS sampler2DMSArray isampler2DMSArray
+usampler2DMSArray samplerBuffer isamplerBuffer usamplerBuffer filter image1D iimage1D uimage1D
+image1DArray iimage1DArray uimage1DArray imageBuffer iimageBuffer uimageBuffer image2DRect
+iimage2DRect uimage2DRect image2DMS iimage2DMS uimage2DMS image2DMSArray iimage2DMSArray
+uimage2DMSArray sizeof cast namespace using attribute varying coherent restrict readonly writeonly
+atomic_uint noperspective patch sample subroutine common partition active
+centroid flat smooth layout case uint uvec2 uvec3 uvec4 sampler3D sampler2DShadow samplerCubeShadow
+sampler2DArray sampler2DArrayShadow isampler2D isampler3D isamplerCube isampler2DArray usampler2D
+usampler3D usamplerCube usampler2DArray invariant
+image2D image3D imageCube image2DArray iimage2D iimage3D iimageCube iimage2DArray uimage2D uimage3D
+uimageCube uimage2DArray
+""".split())
+
+# The gl_ built-ins the passes use (any other name starting with gl_ is reserved).
+GL_BUILTINS_USED = frozenset({"gl_Position", "gl_FragCoord", "gl_FragColor"})
+
+
 def pass_files():
     for bundle in BUNDLES:
         m = Manifest(BUILTIN / bundle / "manifest")
@@ -551,6 +576,33 @@ class ShaderSources(unittest.TestCase):
             for m in re.finditer(r"for\s*\(([^)]*)\)", code):
                 self.assertRegex(m.group(1), r"^int (\w+) = \d+; \1 (<|<=) \d+; \1\+\+$",
                                  "%s: loop '%s' is not ES 1.00's form" % (path, m.group(1)))
+
+    def test_no_reserved_words(self):
+        """One source is compiled as GLSL ES 1.00 and as 3.00 (runner.c picks #version 300 es on every
+        GLES 3 context, which is every target's), so no identifier may be a word either version
+        reserves: Mesa's lexer refuses them, and the pass fails with compile_fail on the device."""
+        for _bundle, _m, _i, path in pass_files():
+            self._check_reserved(strip_comments(path.read_text(encoding="utf-8")), str(path))
+        runner = RUNNER.read_text(encoding="utf-8")
+        start = runner.index("kCopySource =")
+        copy = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', runner[start:runner.index(";\n", start)]))
+        self.assertIn("uSampleFromLogical", copy)
+        self._check_reserved(copy.replace("\\n", "\n"), "runner.c kCopySource")
+
+    def test_the_reserved_word_check_catches_active(self):
+        with self.assertRaises(AssertionError):
+            self._check_reserved("void main() {\n    vec4 active = vec4(0.0);\n}\n", "sample")
+
+    def _check_reserved(self, code: str, where: str):
+        for n, line in enumerate(code.splitlines(), 1):
+            if line.lstrip().startswith("#"):
+                continue  # preprocessor lines: defined(VERTEX) and the like
+            for word in re.findall(r"\b[A-Za-z_]\w*\b", line):
+                self.assertNotIn(word, GLSL_ES_RESERVED, "%s line %d: '%s' is reserved in GLSL ES 1.00 or 3.00"
+                                 % (where, n, word))
+                self.assertNotIn("__", word, "%s line %d: '%s': names with __ are reserved" % (where, n, word))
+                if word.startswith("gl_"):
+                    self.assertIn(word, GL_BUILTINS_USED, "%s line %d: '%s': gl_ names are reserved" % (where, n, word))
 
     def test_uniforms_are_set_by_the_runner(self):
         known = set(runner_known_names())
