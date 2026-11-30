@@ -357,6 +357,13 @@ To merge into the per-device entry when step/w10-oa55's TODO.md lands.
   - `thimsy-stage`, a per-game wlroots compositor; the home stays bare KMS;
   - `nano --overlay` on a layer-shell surface;
   - padd's hotkey layer and router;
+  - the controls identical on Android and Linux (OA-69 Q14, `docs/linux/controls.md`). *Written, not compiled (2026-11-30, step W24-controls):* external pads mirrored through padd, ABXY Swap and the face-button tag on every pad, the hotkey layer (no router), menu blocking and force feedback on every pad, player numbers, generated SDL and RetroArch mappings, the tap's pad records in Nano, the SDL environment for games, Settings rows for the padd keys. Still to do:
+    - compile when builds resume; `make golden` and review against the hand-worked goldens;
+    - device checks C-1 to C-11 (`controls.md` 8);
+    - RetroArch: point `joypad_autoconfig_dir` at `/run/thimsy/input/autoconfig`, package the udev autoconfig set for common pads, and pin ports from `sys.thimsy.padd.player.<N>`;
+    - drop the session's MODE + Start quit combo when the stage lands (`controls.md` 11.3);
+    - the owner's answers to `controls.md` questions Q1 to Q12;
+    - the Android follow-ups of `controls.md` section 9, after the AOSP job;
   - a `display: kms` fallback for games that cannot run under Wayland, cached per game (per port) only after the `kms` retry has worked and the failure was Wayland-specific;
   - every launch started by `thimsy-session` (the game forked with `uinput` only for ports, OA-45), one cgroup per launch;
   - pre-rotated client buffers or Cluster0 rotation on portrait panels, so the hidden overlay costs no composite;

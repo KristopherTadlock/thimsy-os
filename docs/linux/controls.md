@@ -1,6 +1,6 @@
 # Controls on Linux: the parity spec
 
-Date: 2026-11-30. Status: **design only.** Nothing in it has been built or run. Builds are paused (OA-36), so any C++ it calls for is written later and compiled when builds resume. Claims not checked against code or a source are marked *(guess)*, and each one names the device check that settles it (section 8).
+Date: 2026-11-30. Status: **written, not compiled.** The C++ this spec calls for in thimsy-padd and in Nano's Linux platform is written, with its tests (step W24-controls, the same day; section 11 says what was built and where it departs from this spec). Builds are paused (OA-36), so none of it has been compiled or run, and every device check in section 8 is open. Claims not checked against code or a source are marked *(guess)*, and each one names the device check that settles it (section 8).
 
 **The requirement.** The owner, 2026-11-30, answering `docs/linux/overlay.md` question 14: "The behavior of controls need to be identical between android and linux. Make a best attempt now and we will test later." OA-69 Q14 records it: external pads go through thimsy-padd, so ABXY Swap, the hotkeys and menu blocking apply to every pad, as the controller rule requires. It names this document as the parity spec. The controller rule is the owner's **test 37**: every pad is read by position, and ABXY Swap swaps every pad, emulators included (`TODO.md`:150 on the Android tree; memory note "controller position rule").
 
@@ -528,7 +528,51 @@ The owner's rule (test 37) is the target. Where Android today misses it, Linux f
 
 ---
 
-## 11. Sources
+## 11. What is built (step W24-controls)
+
+Written on 2026-11-30 on branch `step/w24-controls`, not compiled (OA-36). The owner's instruction: "Make a best attempt now and we will test later." Line numbers in sections 1 to 10 and 12 are for `aa0ba17`, before this step.
+
+### 11.1 thimsy-padd (`linux/src/thimsy-padd`)
+
+| Piece | What it does | Rows |
+|---|---|---|
+| `src/core/PadClass.*` | `classifyNode` (4.1, from sysfs: bus, `/devices/virtual`, `capabilities/{ev,key,abs}`, `properties`), `parseSysfsBitmap`, `parseDeviceList` (Devices to Capture, `;`-separated as Nano writes it), the tags (`faceTagFor`: `nintendo` and `saturn` are 1, anything else 2; `faceTagForExternal`: vendor `0x057e` is 1), `mirrorPhys` | P-3, P-10, P-53 |
+| `src/core/Mirror.*` | One external pad: its own codes and ranges, swap, tag, withholding, intercept with suppression, release on removal, resync after `SYN_DROPPED`, and each axis's rest value (`restValue`) | P-2, P-8, P-9, P-34 to P-36, P-41, P-50 |
+| `src/core/Chords.*` | The hotkey layer of section 6, with HOTKEYS.md's timings and NanoHotkeyCombo.h's combo rules, and `chordConfigFrom` for the settings | P-14 to P-30, P-33 |
+| `src/core/Players.*` | Lowest-free numbering, the built-in pad 1; `playerValue` | P-51 |
+| `src/core/Mappings.*` | Thimsy Gamepad's SDL line and RetroArch udev autoconfig, from the pad's layout | P-1, P-56, P-57 |
+| `src/core/Merger.*` | `setSwap`, `setFaceTag` (and `Layout::msc`), `setKeyHook` (the hook sees device.json's targets, before the swap; the d-pad is the hat and never a key, as PhoneWindowManager never sees it) | P-8 to P-10, P-26, P-27 |
+| `src/io/UinputSink.*` | `DeviceSetup` gains phys, properties, the MSC bit, a set of FF bits and each axis's start value; `mirrorSetup`; `FfPassHandler` (every effect type, `FF_AUTOCENTER` too); `sysName` | P-41, 4.2 |
+| `src/io/EvdevSource.*` | `listNodes` reads the classifier's inputs; `queryNode` reads `EVIOCGPROP` and `EVIOCGEFFECTS`; `ffUpload`, `ffErase`, `ffPlay`, `ffWrite`, `ffStopAll` with the mirror-to-pad id map | 4.3, 4.4 |
+| `src/io/Control.*` | Watches the intercept key and the `persist.gammaos.gamepad.`, `persist.gammaos.hotkeys.`, `sys.gammaos.bindings.` and `sys.thimsy.stage.` prefixes; `swap`, `gameRunning`, `get`, `set`; every tap batch starts with the pad record (`0xF6`, code the player); `sendSummon` (`0xF5`) | 4.8 |
+| `src/main.cpp` | Sources first, then the classifier for every other node; a mirror per external pad (grab, create the mirror, then hide); the chord timer; summons, quit and the emergency; rumble stopped at intercept on; players published; mappings written | all of section 4 |
+| `src/core/Replay.*` | Traces gain `swap`, `game`, `set`, `version=`, `virtual=1`, `caps ... props`; mirrors print as `p<N>`, chords as `chord` lines | — |
+
+Tests, in padd's own style: `padclass_test`, `mirror_test`, `chords_test`, `mappings_test`, new cases in `merger_test`, `io_test` and `replay_test`; the goldens `arc-d`, `qemu-virt` and `rocknix-joypad` gain the tag and phys lines, `external-pad` now mirrors (with a motion node, a port's uinput pad and a non-pad left alone), and `chords` is new. The goldens were worked out by hand: at the first build, run `make golden` and review the diff against them.
+
+### 11.2 Nano
+
+- `nano/NanoAbxy.h` (Android-shared, android-surface): `isGammapadPad` also accepts a phys starting `thimsy-padd/`; `unswap` becomes `unswapAs` with the pad check as a parameter, unchanged on Android, and `unswapTagged(tapKey(player), ev)` decodes the tap's events per pad. Flagged for cherry-pick to nano-144.
+- `nano/platform/linux/InputPolicy.*`: `readTap(out, players)` consumes pad records, reads each packet's face buttons by their print with that pad's own state, and passes summon records through. A packet without a pad record (an older padd) is passed as read.
+- `nano/platform/linux/Launcher.*`: `gameEnvironment` adds `SDL_JOYSTICK_HIDAPI=0`, `SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0` and `SDL_GAMECONTROLLERCONFIG_FILE=/run/thimsy/input/gamecontrollerdb.txt` to every game's environment.
+- `nano/platform/linux/Settings.*`: `kPaddSettings`, the keys padd acts on (ABXY Swap, Devices to Capture, the hotkey keys, Controller Bindings), are supported, so their rows show. The pad transforms stay hidden (C-2).
+- Python: `tools/nano-tree/tests/test_controls_linux.py` holds padd and Nano to the same tap records, phys prefix, mapping path and watched keys; `test_nano_ratchets.py` holds `kPaddSettings` to keys padd's source reads; `prefs.json` has a row for `persist.gammaos.hotkeys.combo`.
+
+### 11.3 Where this departs from sections 1 to 10
+
+1. **Mappings are made at run time, not shipped.** A mapping names buttons and axes by index, and the indexes depend on the keys and axes `device.json` gives the pad (the ARC has no sticks, an H700 has two), so one shipped file cannot serve every device. padd writes `/run/thimsy/input/gamecontrollerdb.txt` and `/run/thimsy/input/autoconfig/udev/Thimsy Gamepad.cfg` from the layout it created (7.4 named `/usr/share/thimsy/input/`). Still to do: point RetroArch's `joypad_autoconfig_dir` there (plan 6.4's append config) and package the udev autoconfig set for common pads (P-56).
+2. **Players are published one key each**, `sys.thimsy.padd.player.<N>` = `<event node> <vid>:<pid> <name>`, because the store holds 91 bytes a value (4.7 named one multi-line `sys.thimsy.padd.players`). RetroArch's per-port reservations from them are not written yet (check C-7 first).
+3. **A mirror's batch is in code order** (keys, then axes), as Merger's is, not "in the order read" (4.2). The batch is still one `SYN_REPORT`.
+4. **The hotkey layer acts only while `sys.thimsy.stage.pid` is set** (P-26, 6.2). The stage is not built, so today nothing changes over a game: `BTN_MODE` reaches games and the session's MODE + Start still quits. Once a stage runs, padd withholds the function button, so the session never sees MODE + Start and its combo is dead; removing it (7.3) is left to the stage's step.
+5. **A summon does not turn intercept on.** padd writes `qs_summon`, `show_overlay` and `bmap_dev` and sends the summon record, but with no overlay yet, intercept would leave the game with no pad and nothing to give it back. Intercept as a lease (`overlay.md` 8, guard 3) comes with the overlay.
+6. **No router.** Function + R1, L1, R2 and L2 (and the combo's hotkeys) are withheld from the game and logged. The 3 s hold sends the session's `quit-game`; the 10 s emergency clears `sys.thimsy.padd.intercept`.
+7. **Rumble stops at intercept on** ahead of the owner's answer to Q3, as P-38's target says.
+8. **The Hotkey Combo key** (`persist.gammaos.hotkeys.combo`) is read, but this tree's Nano (the nano-144 copy) has no row for it, so Start + Select Hotkeys decides between Start + Select and off, as build 43 does while the key is unset.
+9. **Not built:** the libudev-zero hide list (Q11: only if C-2 fails), the kernel options per family (7.4), the pad transforms (P-48, C-2), motion-node mirroring (Q6), LEDs (Q7), the dock wake (Q9), `SDL_JOYSTICK_HIDAPI=0` in the stage's spawn (no stage yet; the launcher sets it), and the Android follow-ups of section 9.
+
+---
+
+## 12. Sources
 
 - **Android, the build-43 tree** (`thimsy-os-43fix`, `7dd7349`):
   - `patches/thimsy/0001-thimsy.patch`:

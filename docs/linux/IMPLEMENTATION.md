@@ -959,7 +959,7 @@ linux/src/thimsy-session/
 
 ### F.2 `thimsy-padd`
 
-Responsibilities (plan 5.3): open and grab the source nodes `device.json` names; merge them into one uinput pad with the Thimsy identity; apply remaps, axis inversion and calibration; intercept mode; force feedback to the vibrator; hide the source nodes.
+Responsibilities (plan 5.3): open and grab the source nodes `device.json` names; merge them into one uinput pad with the Thimsy identity; apply remaps, axis inversion and calibration; intercept mode; force feedback to the vibrator; hide the source nodes. Since OA-69 Q14 (`docs/linux/controls.md`, written 2026-11-30, not compiled): pass every external pad through its own uinput device, its mirror, keeping its identity; ABXY Swap, the face-button source tag, the hotkey layer and intercept on every pad; force feedback passed through to each external pad; player numbers; Thimsy Gamepad's SDL and RetroArch mappings made from its layout.
 
 ```
 linux/src/thimsy-padd/
@@ -970,14 +970,22 @@ linux/src/thimsy-padd/
                           nothing forwarded; intercept off: resume from the current state
   src/core/Calibrate.*    deadzone and range per axis
   src/core/Rumble.*       FF upload, play and erase -> vibrator commands (pwm-vibrator, pm8xxx)
-  src/io/EvdevSource.*    open, EVIOCGBIT capability check, EVIOCGRAB, unlink the node after opening
-  src/io/UinputSink.*     UI_DEV_SETUP, UI_ABS_SETUP, FF requests
-  src/io/Control.*        sys.thimsy.padd.intercept through libthimsy's watch
-  tools/padd-replay.cpp   reads a trace ("<ms> <source> <type> <code> <value>" lines, and "intercept 1|0")
-                          and prints the events the core emits
+  src/core/PadClass.*     which other nodes are external pads (from sysfs, as base gammapad decides), the
+                          face-button tags, mirror phys (controls.md 4.1, 5.4)
+  src/core/Mirror.*       one external pad: pass-through, swap, tag, withholding, intercept, release, resync
+  src/core/Chords.*       the hotkey layer (controls.md 6; overlay.md 5.2, 5.3) with a fake clock
+  src/core/Players.*      player numbers: Thimsy Gamepad 1, external pads the lowest free
+  src/core/Mappings.*     Thimsy Gamepad's SDL line and RetroArch autoconfig from its layout
+  src/io/EvdevSource.*    sysfs scan with the classifier's inputs, open, EVIOCGBIT capability check,
+                          EVIOCGRAB, unlink the node after opening, FF pass-through to an external pad
+  src/io/UinputSink.*     UI_DEV_SETUP, UI_ABS_SETUP, phys, properties, FF requests (rumble or pass-through)
+  src/io/Control.*        sys.thimsy.padd.intercept and the controls settings through libthimsy's watch;
+                          the tap with its pad (0xF6) and summon (0xF5) records
+  tools/padd-replay.cpp   reads a trace ("<ms> <source> <type> <code> <value>" lines, "intercept 1|0",
+                          "swap 1|0", "game 1|0", "set KEY=VALUE") and prints the events the core emits
 ```
 
-**The identity** (decision I13): name `Thimsy Gamepad`, bus `BUS_VIRTUAL` (0x06), vendor 0x5448, product 0x0001, version 1. On `BUS_VIRTUAL` the ids can't collide with a USB device's in SDL's GUID; no USB vendor id is claimed. The layout follows the kernel's `Documentation/input/gamepad.rst`: `BTN_SOUTH`/`EAST`/`NORTH`/`WEST`, `BTN_TL`/`TR`/`TL2`/`TR2`, `BTN_SELECT`, `BTN_START`, `BTN_MODE`, `BTN_THUMBL`/`THUMBR`, the d-pad as `ABS_HAT0X`/`HAT0Y`, sticks as `ABS_X`/`Y`/`RX`/`RY`. The ARC's C and Z become `BTN_THUMBR` and `BTN_THUMBL`, as ROCKNIX maps them (plan 5.3); the facts live in its `device.json`. One `gamecontrollerdb` line and one RetroArch autoconfig file (`board/common/rootfs-overlay/usr/share/thimsy/input/`) serve every built-in pad.
+**The identity** (decision I13): name `Thimsy Gamepad`, bus `BUS_VIRTUAL` (0x06), vendor 0x5448, product 0x0001, version 1, phys `thimsy-padd/p1`. On `BUS_VIRTUAL` the ids can't collide with a USB device's in SDL's GUID; no USB vendor id is claimed. The layout follows the kernel's `Documentation/input/gamepad.rst`: `BTN_SOUTH`/`EAST`/`NORTH`/`WEST`, `BTN_TL`/`TR`/`TL2`/`TR2`, `BTN_SELECT`, `BTN_START`, `BTN_MODE`, `BTN_THUMBL`/`THUMBR`, the d-pad as `ABS_HAT0X`/`HAT0Y`, sticks as `ABS_X`/`Y`/`RX`/`RY`. The ARC's C and Z become `BTN_THUMBR` and `BTN_THUMBL`, as ROCKNIX maps them (plan 5.3); the facts live in its `device.json`. The pad's `gamecontrollerdb` line and RetroArch autoconfig file are made by padd from the layout it created and written to `/run/thimsy/input/` (a mapping names buttons and axes by index, and the indexes depend on which keys and axes `device.json` gives the pad, so one shipped file could not serve every device; `controls.md` 11.3). Nano's launcher points every game's `SDL_GAMECONTROLLERCONFIG_FILE` there. Still to do: RetroArch's `joypad_autoconfig_dir` (plan 6.4's append config) and the udev autoconfig set for common pads.
 
 **Host tests:** the cores with scripted events (a button held across intercept is released within the same batch; an axis returns to centre; a remap; an inverted axis; calibration bounds; a rumble effect uploaded and played maps to the right vibrator command). **Host E2E:** `padd-replay` against golden traces in `tests/traces/` (the ARC's three sources; a `rocknix-joypad`-style single source; an external pad ignored). uinput, grabbing and unlinking run as root on a device only: that is Phase 0's (c) item and open question 4.
 
@@ -987,7 +995,7 @@ linux/src/thimsy-padd/
 - **`pad.hotkey.button` is withheld** from the pad while a stage runs.
 - **Summon records on the tap:** type `0xF5`, code 1/2/3, sent after padd turns intercept on itself.
 - **A router**, porting `ThimsyHotkeyController`'s drivers. It sends RetroArch commands to the stage's socket and keys to Thimsy Keys.
-- **External pads** are read ungrabbed for chords, then released and grabbed during intercept.
+- **External pads**: *(revised by OA-69 Q14)* each goes through padd as a mirror, grabbed all the time (`controls.md` 4). Written with the hotkey layer, the summon records, the tags and MODE withheld while a stage runs (`controls.md` 11); the router and intercept as a lease are still to come.
 
 Tests: fake-clock chord tests and router tests in the core's style, plus `padd-replay` goldens with summon records.
 
