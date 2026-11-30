@@ -117,7 +117,7 @@ class Prefs(unittest.TestCase):
                   "persist.gammaos.nano.pinned_pkgs_%d", "persist.gammaos.qs.blacklist_%d"):  # "%s_%d" x bases
             self.assertIn(k, built)
         self.assertEqual(f["persist.gammaos.hotkeys.save"].defaults, {"BUTTON_R1"})
-        self.assertEqual(self.row("persist.gammaos.shader.blurfill.blur_scale")["class"], "A")
+        self.assertEqual(self.row("persist.gammaos.shader.blurfill.blur_scale")["class"], "M")  # OA-70
         self.assertEqual(self.cls_of("persist.gammaos.gamepad.act_count"), "?")
 
     def test_glob_keys_match_baseline(self):

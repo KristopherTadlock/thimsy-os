@@ -1,6 +1,6 @@
 # Global shaders on Linux
 
-Date: 2026-11-30. Status: **design only.** Nothing in it has been built or run; builds are paused (OA-36), and the C, C++ and GLSL it describes are to be written, not compiled, until they resume. Claims not checked against code or a source are marked *(guess)*. Line numbers are for the `linux` branch at `ef952c3`; `P:` is a line of `patches/thimsy/0001-thimsy.patch`, `PS3:` a line of `nano/NanoMenuPS3Menu.cpp`.
+Date: 2026-11-30. Status: **design, with its first code written (step W26, section 18).** Nothing has been built or run; builds are paused (OA-36), and the C, C++ and GLSL are written, not compiled, until they resume. Claims not checked against code or a source are marked *(guess)*. Line numbers are for the `linux` branch at `ef952c3`; `P:` is a line of `patches/thimsy/0001-thimsy.patch`, `PS3:` a line of `nano/NanoMenuPS3Menu.cpp`.
 
 **The requirement.** The owner, recorded as OA-70 (`DECISIONS.md`:1440-1443): "The global shaders should be implemented in V1 and it should support all the existing global shaders and all of the features of global shaders in linux." OA-70 also says, on rotation: "No present a landscape orientation to apps for now." So games are not shown a pretend landscape screen: each game keeps drawing in the panel's orientation in its own final pass (`overlay.md` 3.3). Two of OA-69's answers bound the design:
 
@@ -454,3 +454,18 @@ This document does not edit `DECISIONS.md`. For the owner or the orchestrator:
 - `HOTKEYS.md` (25-29, 64-66, 86-87, 204-206, 383-389, 447-450), `README.md` (445-500), `TODO.md` (29-48), `global_shader_extension_plan.md`
 - `docs/linux/controls.md` on `step/w24-controls` (P-22, P-23)
 - RetroArch's shader preset formats (`.glslp`, `.slangp`) and its slang pipeline (glslang to SPIR-V, SPIRV-Cross to GLSL), MangoHud's and ReShade's swap-time drawing, as prior art
+
+## 18. What step W26 wrote
+
+Written, not compiled (OA-36). Each part follows the sections above; the rest stays in the phases of section 12.
+
+| Part | Where | State |
+|---|---|---|
+| `libthimsy-shade` (5.1) | `linux/src/libthimsy-shade/` | The core: the store reader (shader keys only, 6.2), the settings with Android's defaults, aliases and clamping, the logical-space affines for the four rotations (4.1), `gammaCropProjection` and the sharp bilinear kernel's inputs ported (4.4, with the output rule of question Q2 behind a switch), the manifest, the pass graph with per-axis scale types and `@param` factors, the parameter file, the status values. The GL shell: one source compiled as GLSL ES 1.00, 3.00 or 3.10, uniforms set by name (Thimsy's and RetroArch's), history, feedback, LUTs, float and sRGB targets with fallback, the derotation and rotated copies, the budget refusal (`passes:N`) |
+| The built-in bundles (5.2) | `linux/src/thimsy-shaders/builtin/` | All six types. 4:3 and 8:7 Cropped are exact ports. CRT Simple, LCD3x, LCD and Blur Fill have exact parameters and provisional bodies until SH0; LCD's response time uses the previous frame's source as `GammaLcdShader` does; Blur Fill is the seven-pass chain of 4.5, with `bp_grace_frames` taken as the rectangle's hold count *(guess, SH0)*. Blur Fill's blur passes skip the texels the fill never reads in the shader rather than by a CPU scissor, since the picture's rectangle stays on the GPU |
+| `libthimsy-plane` (3.1, 3.3, 3.5, 6.2) | `linux/src/libthimsy-plane/` | The library's skeleton (C11, no libstdc++) with the shader part: the interposers and record-only interposers of `overlay.md` 2A.2, `dlsym`, path S1 for legacy flips, set-CRTC and atomic `FB_ID` (a duplicated request with the scanout buffer appended), path S2 with the game's GL state saved and restored, the compile thread, the store watch, the re-shade while the game is not flipping (until O2's atomic solo commit, by repeating the game's own mode set *(guess, SH-8)*), the 10 s free, and the `shader` line on `overlay.sock`. The menu plane and the pause gate are O2's |
+| Nano | `NanoPlatform.h` (`Cap::GlobalShaders`, `Cap::ShaderStatusEveryCustomType`), `platform/linux/LinuxPlatform.cpp`, `NanoMenuPS3Menu.cpp` | The Quick Menu's Global Shaders row is offered on Linux once the image ships the hook and the built-in bundles; the Custom Shader row shows the status for every custom type on Linux. Android's answers are unchanged |
+| Settings (6.3) | `tools/nano-tree/prefs.json` | The shader rows are class M (D for `custom.preset`); the four fractional keys typed `int` are `float` |
+| Tests | `linux/tests/test_global_shaders.py`; `tests/core_test.c` in both libraries; `linuxplatform_test.cpp` | The Python suite runs today: the shared fixtures against a Python reference, the tables against Nano's, the GLSL rules, the wiring. A GLSL validator test compiles every pass as ES 1.00 and 3.00 when `glslangValidator` is installed (it is not on the Windows host, so it skips) |
+
+Not written in W26: `thimsy-shaderc` and the session's runner (SH3), padd's function + Select chord (padd's hotkey layer is O3's and not on this branch), the home's shading in `DrmBuffersGbm.cpp` and the overlay's status mirror (SH4, with O2's `nano --overlay`), the disclaimer text fix, the Buildroot packages, and SH0's copy of the base shader bodies.
