@@ -1828,6 +1828,8 @@ another one.
   Auto and forgets that mode, so a mode that crashes the Cube doesn't come
   back at every docked boot. Unplugging the monitor in that time keeps the
   mode, and so does a normal restart or power off (from Android, Nano or adb).
+  A crash of the system outside the display code (the audio service's, say)
+  doesn't count either: the Cube logs it and keeps the mode.
   The same holds for Auto at a monitor's own resolution: if the system
   crashes before that mode has been on for 20 s, that monitor's Auto uses
   the mode nearest 1080p at 60 Hz from then on (Forget Monitor Resolutions
@@ -1852,11 +1854,12 @@ another one.
   far. A mode that shows nothing reverts as above. Higher modes take more
   power and heat, and a rate above 60 Hz may make some emulators run fast or
   judder.
-- **Known issues (test 42):** booting with a monitor attached has made the
-  system restart over and over (system_server, an AudioService crash) on
-  1.4.4 builds, and it isn't fixed yet: unplug the monitor at the monitor end
-  before booting or rebooting, and plug it in once the home screen is up. At
-  4K 30 Hz, pop-ups, the on-screen keyboard and some game overlays may not
+- **Booting with a monitor attached** made the system restart over and over
+  in test 42 (system_server, an AudioService crash) on 1.4.4 builds. Build 43
+  fixes that crash, but the fix hasn't been tried on a Cube yet. If a docked
+  boot still restarts over and over, unplug the monitor at the monitor end
+  before booting or rebooting, and plug it in once the home screen is up.
+- **Known issues (test 42):** at 4K 30 Hz, pop-ups, the on-screen keyboard and some game overlays may not
   show (Nano's own menus and the Keep dialog do); 4K at 60 Hz doesn't have
   this problem.
 - `cmd display gammaos-monitor-mode list|try W H HZ|keep|revert|auto|forget`

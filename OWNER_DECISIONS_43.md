@@ -585,6 +585,22 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 - Device test plan: TODO.md, "Build 43 owner bug fixes (2026-11-29)", the dptxpanic section (the dock with its charger first, pulled within 1 s, 20 times; then irqfix/NOTES.md's plug, sleep and replug steps).
 - To change: `IRQ_LOCK = False` in `scripts/sprd_drm.py` builds MOD-Y1-E and the plain module before fix F again (patch_release then pins `RELEASE_NOLOCK_SHA256`); REFRESH_MODES=1 needs fix F on (its pin `REFRESH_SHA256` is with it).
 
+## bootmonitor: booting with a monitor attached crash-looped system_server (known since test 42, 2026-11-29)
+
+### fix-bootmonitor-1: the accessory-plug unmute waits for AudioService, it is not dropped
+- Bug report: dp_dock_findings.md section 12 and `out\dp-evidence\test42\B2-hang\logcat-afterboot.txt` (158 restarts in 13 min). The log has only two crashes: 92 in `postAccessoryPlugMediaUnmute` (the audio handler is null) and 66 in `onAccessoryPlugMediaUnmute` (`mNm` is null). No other crash, native crash or watchdog kill is in that loop.
+- Found: AudioDeviceBroker's constructor runs inside AudioService's constructor, and GammaHDMI's UniSoc path sends MSG_TOGGLE_HDMI from it. The broker's thread registers the monitor's audio about 30 ms later, before AudioService has made its audio handler. Restarts that got past that hit `mNm`, which AudioService sets only in `onSystemReady()`.
+- Chosen: an unmute asked for before `onSystemReady()` waits, once per device, and is sent right after `mNm` is set (`GammaosEarlyUnmutes`, used by `postAccessoryPlugMediaUnmute` and `onSystemReady`). `onAccessoryPlugMediaUnmute` also skips an unmute that finds `mNm` null, with a warning. The monitor's audio is still registered from the broker's constructor, so the sound goes to the monitor from the start, as before.
+- Why wait and not drop: the unmute does nothing for the monitor (HDMI is not in Android's unmute-on-plug set), but it matters for headphones, a USB headset or Bluetooth audio connected at boot. Waiting keeps Android's own behaviour for them.
+- To change: drop the early unmutes instead by returning without `sendNow` in `postAccessoryPlugMediaUnmute` and removing the `ready()` loop in `onSystemReady` (AudioService.java). Or register the monitor's audio only from the broker's `onSystemReady()` (the `sendMsgNoDelay(MSG_TOGGLE_HDMI, ...)` in both AudioDeviceBroker constructors); the sound would then reach the monitor a few seconds later in the boot.
+
+### fix-bootmonitor-2: a system_server crash outside the display code doesn't count against a monitor's mode
+- Found: each restart of that loop came within 20 s of the monitor's connect, so the applying marker (a stored mode, or a mode native Auto picked) was left. The next start had no clean-shutdown file and dropped the monitor's stored mode and wrote `nonative` for it, for good.
+- Chosen: when system_server dies of an uncaught Java exception with no frame in the display code (`com.android.server.display.`, `com.android.server.wm.Display*`, `android.hardware.display.`, `android.view.Display*`, `android.view.SurfaceControl*`, in the exception or its causes), DisplayManagerService writes `/data/system/gammaos_framework_crash` (the thread and the exception, one line) before Android's own crash handler runs. The next start reads and deletes it, logs it, and treats the markers as after a clean shutdown: they go, and the stored mode and native Auto stay. Panics, hangs, watchdog kills, native crashes, SurfaceFlinger restarts and Java crashes with display code on the stack still drop the mode, as before.
+- Why: a crash elsewhere says nothing about the mode, and a crash loop like test 42's would otherwise cost the monitor its 1440p Auto at every docked boot. The risk: a mode that makes other code crash, with no display class on the stack, now loops until the monitor is unplugged instead of falling back to 1080p60.
+- Not done: monitors that a crash loop already marked keep their `nonative` line. Choosing the monitor's own resolution by hand brings it back (README, Kept modes), or `adb shell su -c "sed -i '/^nonative /d' /data/system/gammaos_monitor_modes.txt"` and a reboot.
+- To change: `DISPLAY_CODE` in GammaosScreenArrangement.java, or remove the `gammaosWatchFrameworkCrash()` call in `DisplayManagerService.onStart` to count every system_server restart again.
+
 ## prswap: a charger plugged into a dock after the dock is on the Cube (owner bug fixes, 2026-11-29)
 
 ### fix-prswap-1: the power-role swap is a build switch, off by default

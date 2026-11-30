@@ -151650,10 +151650,10 @@ index 00000000000..cb4a854fe28
 +    return 2;
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/README.md b/frameworks/base/cmds/gammaos-nano/test/README.md
-index b7a812e4485..a415d72504c 100644
+index b7a812e4485..9db5a958d27 100644
 --- a/frameworks/base/cmds/gammaos-nano/test/README.md
 +++ b/frameworks/base/cmds/gammaos-nano/test/README.md
-@@ -1,13 +1,138 @@
+@@ -1,13 +1,151 @@
 -# nano ES-DE parser host test
 +# Nano host tests
  
@@ -151746,6 +151746,19 @@ index b7a812e4485..a415d72504c 100644
 +
 +Thimsy's `tests/unit/test_monitor_audio.py` runs it too.
 +
++A docked boot's audio device (`services/core/java/com/android/server/audio/GammaosEarlyUnmutes.java`:
++an accessory-plug unmute asked for before AudioService is ready waits and is sent once it is)
++runs the same way, from `frameworks/base`:
++
++```sh
++mkdir -p /tmp/earlyunmute && javac -d /tmp/earlyunmute \
++  services/core/java/com/android/server/audio/GammaosEarlyUnmutes.java \
++  cmds/gammaos-nano/test/java/GammaosEarlyUnmutesCheck.java && java -cp /tmp/earlyunmute \
++  com.android.server.audio.GammaosEarlyUnmutesCheck
++```
++
++Thimsy's `tests/unit/test_boot_monitor.py` runs it too.
++
 +Wake on plug (`services/core/java/com/android/server/power/GammaosPlugWake.java`: which plug-ins,
 +unplugs and plug type changes wake the screen, so a power source that keeps dropping out wakes it
 +once) runs the same way, from `frameworks/base`:
@@ -151798,7 +151811,7 @@ index b7a812e4485..a415d72504c 100644
  
  ```sh
  c++ -std=c++17 -DESDE_HOST_TEST \
-@@ -22,27 +147,11 @@ c++ -std=c++17 -DESDE_HOST_TEST \
+@@ -22,27 +160,11 @@ c++ -std=c++17 -DESDE_HOST_TEST \
  /tmp/esde_parser_check <themeDir> [system] [variant] [colorScheme] [aspect] [screenAspect]
  ```
  
@@ -159590,6 +159603,109 @@ index 00000000000..9be584d41eb
 +
 +if __name__ == '__main__':
 +    main()
+diff --git a/frameworks/base/cmds/gammaos-nano/test/java/GammaosEarlyUnmutesCheck.java b/frameworks/base/cmds/gammaos-nano/test/java/GammaosEarlyUnmutesCheck.java
+new file mode 100644
+index 00000000000..8a4ed677206
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/java/GammaosEarlyUnmutesCheck.java
+@@ -0,0 +1,97 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.server.audio;
++
++import java.util.Arrays;
++import java.util.concurrent.CountDownLatch;
++import java.util.concurrent.atomic.AtomicIntegerArray;
++
++/**
++ * A docked boot's audio device (GammaosEarlyUnmutes.java): an accessory-plug unmute asked for
++ * before AudioService is ready waits, once per device, and is sent when it is; after that each is
++ * sent at once, and none is lost or sent twice when the two race (test/README.md has the command).
++ * Exits 1 on a failure.
++ */
++public final class GammaosEarlyUnmutesCheck {
++    private static final int HDMI = 0x400;
++    private static final int HEADPHONE = 0x8;
++    private static final int USB_HEADSET = 0x4000000;
++
++    private static int sFailures;
++
++    private static void check(String what, Object expected, Object actual) {
++        if (!String.valueOf(expected).equals(String.valueOf(actual))) {
++            System.out.println("FAIL " + what + ": expected " + expected + ", got " + actual);
++            sFailures++;
++        }
++    }
++
++    public static void main(String[] args) throws Exception {
++        // The docked boot: the monitor's audio connects (twice: the broker's constructor and a
++        // display event) before AudioService is ready, then a headset.
++        final GammaosEarlyUnmutes boot = new GammaosEarlyUnmutes();
++        check("monitor audio before ready waits", false, boot.sendNow(HDMI));
++        check("again, before ready", false, boot.sendNow(HDMI));
++        check("headphones before ready", false, boot.sendNow(HEADPHONE));
++        check("ready: each once, in order", Arrays.toString(new int[] {HDMI, HEADPHONE}),
++                Arrays.toString(boot.ready()));
++        check("after ready: sent at once", true, boot.sendNow(USB_HEADSET));
++        check("after ready: the monitor again", true, boot.sendNow(HDMI));
++        check("ready twice: nothing more", "[]", Arrays.toString(boot.ready()));
++        check("still sent at once", true, boot.sendNow(HEADPHONE));
++
++        // A boot with nothing connected early.
++        final GammaosEarlyUnmutes quiet = new GammaosEarlyUnmutes();
++        check("nothing waited", "[]", Arrays.toString(quiet.ready()));
++        check("then at once", true, quiet.sendNow(HDMI));
++
++        // The broker's thread asks while the audio thread gets ready: every unmute is sent
++        // exactly once, either at once or from ready().
++        for (int round = 0; round < 200; round++) {
++            final GammaosEarlyUnmutes race = new GammaosEarlyUnmutes();
++            final int devices = 64;
++            final AtomicIntegerArray sent = new AtomicIntegerArray(devices);
++            final CountDownLatch go = new CountDownLatch(1);
++            final Thread broker = new Thread(() -> {
++                try {
++                    go.await();
++                } catch (InterruptedException e) {
++                    return;
++                }
++                for (int d = 0; d < devices; d++) {
++                    if (race.sendNow(d)) sent.incrementAndGet(d);
++                }
++            });
++            broker.start();
++            go.countDown();
++            for (int d : race.ready()) sent.incrementAndGet(d);
++            broker.join();
++            for (int d : race.ready()) sent.incrementAndGet(d);
++            for (int d = 0; d < devices; d++) {
++                if (sent.get(d) != 1) {
++                    check("race round " + round + ", device " + d + " sent", 1, sent.get(d));
++                }
++            }
++        }
++
++        if (sFailures > 0) {
++            System.out.println("GammaosEarlyUnmutesCheck: " + sFailures + " failed");
++            System.exit(1);
++        }
++        System.out.println("GammaosEarlyUnmutesCheck: all passed");
++    }
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/java/GammaosMonitorAudioCheck.java b/frameworks/base/cmds/gammaos-nano/test/java/GammaosMonitorAudioCheck.java
 new file mode 100644
 index 00000000000..eae815fec06
@@ -159871,10 +159987,10 @@ index 00000000000..2ad6d9ec802
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/java/GammaosScreenArrangementCheck.java b/frameworks/base/cmds/gammaos-nano/test/java/GammaosScreenArrangementCheck.java
 new file mode 100644
-index 00000000000..56b6b89831d
+index 00000000000..362c306fcf5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/java/GammaosScreenArrangementCheck.java
-@@ -0,0 +1,795 @@
+@@ -0,0 +1,883 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -159903,8 +160019,8 @@ index 00000000000..56b6b89831d
 + * The screens with a monitor (GammaosScreenArrangement.java): which display is display 0, which are
 + * switched off or on beside it, or show it (docked, dual screen or mirror), a monitor's mode (Auto,
 + * Auto from the native size in its EDID (GammaosEdid.java), stored, trial, what "try" refuses, the
-+ * store), and the one-time cleanup of the old external display modes (test/README.md has the
-+ * command). Exits 1 on a failure.
++ * store and the crashes that count against a mode), and the one-time cleanup of the old external
++ * display modes (test/README.md has the command). Exits 1 on a failure.
 + */
 +public final class GammaosScreenArrangementCheck {
 +    private static int sFailures;
@@ -159918,6 +160034,18 @@ index 00000000000..56b6b89831d
 +
 +    private static List<String> list(String... items) {
 +        return Arrays.asList(items);
++    }
++
++    /** E with a stack of these methods ("package.Class.method"), the innermost first. */
++    private static Throwable crash(Throwable e, String... methods) {
++        final StackTraceElement[] frames = new StackTraceElement[methods.length];
++        for (int i = 0; i < methods.length; i++) {
++            final int dot = methods[i].lastIndexOf('.');
++            frames[i] = new StackTraceElement(methods[i].substring(0, dot),
++                    methods[i].substring(dot + 1), null, -1);
++        }
++        e.setStackTrace(frames);
++        return e;
 +    }
 +
 +    private static final GammaosScreenArrangement.Mode DOCKED = GammaosScreenArrangement.Mode.DOCKED;
@@ -160502,6 +160630,82 @@ index 00000000000..56b6b89831d
 +        check("other end, settled once", "[]", crashBoot.settle(false).toString());
 +        check("no markers", "[]", GammaosScreenArrangement.MonitorModes.parse(
 +                "mode 00ff 2560x1440@60\n").settle(false).toString());
++
++        // system_server dying of a Java exception outside the display code counts as a clean
++        // end: test 42's docked boot crash loop (AudioService, 158 restarts) must not drop the
++        // stored mode or the native step. The two crashes of that loop, as logged.
++        check("framework crash file", "gammaos_framework_crash",
++                GammaosScreenArrangement.FRAMEWORK_CRASH_FILE);
++        final Throwable brokerCrash = crash(new NullPointerException("Attempt to invoke virtual"
++                + " method 'android.os.Message android.os.Handler.obtainMessage(int, int, int,"
++                + " java.lang.Object)' on a null object reference"),
++                "com.android.server.audio.AudioService.sendMsg",
++                "com.android.server.audio.AudioService.postAccessoryPlugMediaUnmute",
++                "com.android.server.audio.AudioDeviceBroker.postAccessoryPlugMediaUnmute",
++                "com.android.server.audio.AudioDeviceInventory.handleDeviceConnection",
++                "com.android.server.audio.AudioDeviceBroker.handleDeviceConnection",
++                "com.android.server.audio.AudioDeviceBroker$BrokerHandler.handleMessage",
++                "android.os.Handler.dispatchMessage", "android.os.Looper.loopOnce",
++                "android.os.Looper.loop",
++                "com.android.server.audio.AudioDeviceBroker$BrokerThread.run");
++        final Throwable zenCrash = crash(new NullPointerException(),
++                "com.android.server.audio.AudioService.onAccessoryPlugMediaUnmute",
++                "com.android.server.audio.AudioService$AudioHandler.handleMessage",
++                "android.os.Handler.dispatchMessage", "android.os.Looper.loop",
++                "com.android.server.audio.AudioService$AudioSystemThread.run");
++        check("audio broker crash: not the display", false,
++                GammaosScreenArrangement.displayCrash(brokerCrash));
++        check("audio handler crash: not the display", false,
++                GammaosScreenArrangement.displayCrash(zenCrash));
++        check("display service crash", true, GammaosScreenArrangement.displayCrash(crash(
++                new IllegalStateException(), "java.util.ArrayList.get",
++                "com.android.server.display.LocalDisplayAdapter$LocalDisplayDevice.applyMode",
++                "android.os.Handler.dispatchMessage")));
++        check("window manager's display", true, GammaosScreenArrangement.displayCrash(crash(
++                new RuntimeException(),
++                "com.android.server.wm.DisplayContent.updateBaseDisplayMetrics",
++                "com.android.server.wm.WindowManagerService.onDisplayChanged")));
++        check("a display listener", true, GammaosScreenArrangement.displayCrash(crash(
++                new RuntimeException(), "com.example.Listener.onDisplayChanged",
++                "android.hardware.display.DisplayManagerGlobal$DisplayListenerDelegate"
++                        + ".handleMessage")));
++        check("SurfaceControl", true, GammaosScreenArrangement.displayCrash(crash(
++                new RuntimeException(), "android.view.SurfaceControl.setDisplayMode")));
++        check("the display code only as a cause", true, GammaosScreenArrangement.displayCrash(
++                crash(new RuntimeException("wrapped", crash(new IllegalArgumentException(),
++                        "com.android.server.display.DisplayManagerService.setUserPreferredMode")),
++                        "com.android.server.SystemServer.run")));
++        check("windows, not displays", false, GammaosScreenArrangement.displayCrash(crash(
++                new RuntimeException(), "com.android.server.wm.WindowState.relayout",
++                "com.android.server.wm.ActivityRecord.onDisplayed")));
++        check("no stack", false, GammaosScreenArrangement.displayCrash(crash(new Error())));
++        final Throwable loop = crash(new RuntimeException("loop"), "a.B.c");
++        final Throwable loopBack = crash(new RuntimeException("back"), "a.B.d");
++        loop.initCause(loopBack);
++        loopBack.initCause(loop);
++        check("a cause loop ends", false, GammaosScreenArrangement.displayCrash(loop));
++        check("crash line", "AudioDeviceBroker: java.lang.NullPointerException: a b",
++                GammaosScreenArrangement.crashLine("AudioDeviceBroker",
++                        new NullPointerException("a\nb")));
++        check("crash line, at most 200", 200, GammaosScreenArrangement.crashLine("t",
++                new RuntimeException(String.join("", Collections.nCopies(300, "x")))).length());
++        // The loop: each start settles the marker the last one left after an audio crash, and
++        // the connect marks the monitor again. The stored mode and the native step stay.
++        final GammaosScreenArrangement.MonitorModes audioLoop =
++                GammaosScreenArrangement.MonitorModes.parse("mode 00ff 2560x1440@60\n");
++        for (int restart = 0; restart < 5; restart++) {
++            audioLoop.applying.add("00ff");
++            audioLoop.applying.add("0c0d");
++            check("audio crash loop, start " + restart + ", nothing dropped", "[]", audioLoop
++                    .settle(!GammaosScreenArrangement.displayCrash(brokerCrash)).toString());
++        }
++        check("audio crash loop, mode and native step kept", "mode 00ff 2560x1440@60\n",
++                audioLoop.format());
++        // A display crash in the same place drops them, as before.
++        audioLoop.applying.add("00ff");
++        check("display crash at connect, dropped", "[00ff]", audioLoop.settle(
++                !GammaosScreenArrangement.displayCrash(crash(new RuntimeException(),
++                        "com.android.server.display.DisplayModeDirector.vote"))).toString());
 +
 +        // The marker goes APPLYING_MS after the stored mode is first active with no trial.
 +        final long ms = GammaosScreenArrangement.APPLYING_MS;
@@ -176760,6 +176964,135 @@ index a856860085d..50fcf37e9d8 100644
      // ===== GammaOS UniSoc helpers (HDMI evidence + roles) =====
      private boolean hasUnisocHdmiAudioEvidence() {
          final boolean ok = extconAudioAsserted() && drmExternalConnected();
+diff --git a/frameworks/base/services/core/java/com/android/server/audio/AudioService.java b/frameworks/base/services/core/java/com/android/server/audio/AudioService.java
+index d9251699ae1..52261b77356 100644
+--- a/frameworks/base/services/core/java/com/android/server/audio/AudioService.java
++++ b/frameworks/base/services/core/java/com/android/server/audio/AudioService.java
+@@ -945,6 +945,10 @@ public class AudioService extends IAudioService.Stub
+     };
+ 
+     private NotificationManager mNm;
++    // Thimsy: accessory-plug unmutes asked for before onSystemReady() (a docked boot's monitor
++    // audio, which AudioDeviceBroker connects while this service is still being built). Set here,
++    // not in the constructor, as the broker can ask before the constructor returns.
++    private final GammaosEarlyUnmutes mGammaEarlyUnmutes = new GammaosEarlyUnmutes();
+     private AudioManagerInternal.RingerModeDelegate mRingerModeDelegate;
+     private VolumePolicy mVolumePolicy = VolumePolicy.DEFAULT;
+     private long mLoweredFromNormalToVibrateTime;
+@@ -1645,6 +1649,15 @@ public class AudioService extends IAudioService.Stub
+ 
+         mNm = (NotificationManager) mContext.getSystemService(Context.NOTIFICATION_SERVICE);
+ 
++        // Thimsy: the unmutes that waited for mNm (postAccessoryPlugMediaUnmute). They run on this
++        // handler after onSystemReady() returns.
++        for (int device : mGammaEarlyUnmutes.ready()) {
++            Log.i(TAG, "accessory plug unmute of device 0x" + Integer.toHexString(device)
++                    + " sent now that the service is ready");
++            sendMsg(mAudioHandler, MSG_ACCESSORY_PLUG_MEDIA_UNMUTE, SENDMSG_QUEUE,
++                    device, 0, null, 0);
++        }
++
+         mSoundDoseHelper.configureSafeMedia(/*forced=*/true, TAG);
+ 
+         initA11yMonitoring();
+@@ -7947,6 +7960,14 @@ public class AudioService extends IAudioService.Stub
+     /** only public for mocking/spying, do not call outside of AudioService */
+     @VisibleForTesting
+     public void postAccessoryPlugMediaUnmute(int newDevice) {
++        // Thimsy: AudioDeviceBroker's thread can connect a device before this service is ready
++        // (a docked boot's monitor audio), when mAudioHandler or mNm may not exist yet. Such an
++        // unmute waits for onSystemReady() (GammaosEarlyUnmutes).
++        if (!mGammaEarlyUnmutes.sendNow(newDevice)) {
++            Log.i(TAG, "accessory plug unmute of device 0x" + Integer.toHexString(newDevice)
++                    + " waits for the service to be ready");
++            return;
++        }
+         sendMsg(mAudioHandler, MSG_ACCESSORY_PLUG_MEDIA_UNMUTE, SENDMSG_QUEUE,
+                 newDevice, 0, null, 0);
+     }
+@@ -7957,6 +7978,14 @@ public class AudioService extends IAudioService.Stub
+                     newDevice, AudioSystem.getOutputDeviceName(newDevice)));
+         }
+ 
++        // Thimsy: never before onSystemReady() (postAccessoryPlugMediaUnmute waits for it); if one
++        // comes anyway, skip it rather than crash system_server.
++        if (mNm == null) {
++            Log.w(TAG, "onAccessoryPlugMediaUnmute before the service is ready, device 0x"
++                    + Integer.toHexString(newDevice) + " skipped");
++            return;
++        }
++
+         if (mNm.getZenMode() != Settings.Global.ZEN_MODE_NO_INTERRUPTIONS
+                 && !isStreamMutedByRingerOrZenMode(AudioSystem.STREAM_MUSIC)
+                 && DEVICE_MEDIA_UNMUTED_ON_PLUG_SET.contains(newDevice)
+diff --git a/frameworks/base/services/core/java/com/android/server/audio/GammaosEarlyUnmutes.java b/frameworks/base/services/core/java/com/android/server/audio/GammaosEarlyUnmutes.java
+new file mode 100644
+index 00000000000..aa953199310
+--- /dev/null
++++ b/frameworks/base/services/core/java/com/android/server/audio/GammaosEarlyUnmutes.java
+@@ -0,0 +1,62 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.server.audio;
++
++import java.util.ArrayList;
++
++/**
++ * Thimsy: the accessory-plug unmutes (AudioService.postAccessoryPlugMediaUnmute) asked for before
++ * AudioService is ready. AudioDeviceBroker's thread can connect an audio device while AudioService
++ * is still being built: a monitor's audio at a docked boot, which the broker's vendor HDMI path
++ * registers from the broker's constructor. Then the audio handler the unmute is sent to doesn't
++ * exist yet, or onSystemReady() hasn't got the NotificationManager the unmute reads, and
++ * system_server crashed (a crash loop at every docked boot until test 42). Those unmutes wait here,
++ * once per device, and are sent when AudioService is ready. Thread safe.
++ *
++ * <p>Pure, so it runs on the host: cmds/gammaos-nano/test/java/GammaosEarlyUnmutesCheck.java.
++ */
++final class GammaosEarlyUnmutes {
++    private final ArrayList<Integer> mWaiting = new ArrayList<>();
++    private boolean mReady;
++
++    /**
++     * Whether the unmute for DEVICE may be sent now. Before {@link #ready} it waits instead, once
++     * per device, and this returns false.
++     */
++    synchronized boolean sendNow(int device) {
++        if (mReady) return true;
++        if (!mWaiting.contains(device)) mWaiting.add(device);
++        return false;
++    }
++
++    /**
++     * AudioService is ready: from now on {@link #sendNow} is true. Returns the devices whose
++     * unmutes waited, in the order they were asked for, each once; empty after the first call.
++     */
++    synchronized int[] ready() {
++        mReady = true;
++        final int[] waited = new int[mWaiting.size()];
++        for (int i = 0; i < waited.length; i++) waited[i] = mWaiting.get(i);
++        mWaiting.clear();
++        return waited;
++    }
++
++    @Override
++    public synchronized String toString() {
++        return "GammaosEarlyUnmutes{ready=" + mReady + ", waiting=" + mWaiting + "}";
++    }
++}
 diff --git a/frameworks/base/services/core/java/com/android/server/audio/GammaosMonitorAudio.java b/frameworks/base/services/core/java/com/android/server/audio/GammaosMonitorAudio.java
 new file mode 100644
 index 00000000000..1b6c62ea458
@@ -176828,10 +177161,10 @@ index 00000000000..1b6c62ea458
 +    }
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java b/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java
-index d5eb63c8fb6..008135612f2 100644
+index d5eb63c8fb6..870efdd5d96 100644
 --- a/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java
 +++ b/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java
-@@ -353,331 +353,657 @@ public final class DisplayManagerService extends SystemService {
+@@ -353,331 +353,721 @@ public final class DisplayManagerService extends SystemService {
      private final SparseArray<DisplayPowerControllerInterface> mDisplayPowerControllers =
              new SparseArray<>();
  
@@ -176861,17 +177194,15 @@ index d5eb63c8fb6..008135612f2 100644
 - 
 -    // Generation counter to invalidate delayed/retry runnables after unplug/replug.
 +    private GammaosScreenArrangement.MonitorModes mGammaosMonitorModes;
-     @GuardedBy("mSyncRoot")
--    private int mGammaosHalf4kExternalForcedGeneration = 0;
--
++    @GuardedBy("mSyncRoot")
 +    private final java.util.HashMap<String, GammaosScreenArrangement.MonitorMode>
 +            mGammaosSessionModes = new java.util.HashMap<>();
 +    @GuardedBy("mSyncRoot")
 +    private GammaosScreenArrangement.MonitorMode mGammaosTrial;
-     @GuardedBy("mSyncRoot")
--    private String mGammaosHalf4kExternalForcedUniqueId = null;
-+    private String mGammaosTrialDevice;
 +    @GuardedBy("mSyncRoot")
++    private String mGammaosTrialDevice;
+     @GuardedBy("mSyncRoot")
+-    private int mGammaosHalf4kExternalForcedGeneration = 0;
 +    private long mGammaosTrialEnds;
 +    @GuardedBy("mSyncRoot")
 +    private int mGammaosTrialGeneration;
@@ -176894,19 +177225,14 @@ index d5eb63c8fb6..008135612f2 100644
 +        return GammaosScreenArrangement.monitorKey(product.getManufacturerPnpId(),
 +                product.getProductId(), product.getModelYear(), product.getName());
 +    }
-+
+ 
 +    private static android.util.AtomicFile gammaosMonitorModesFile() {
 +        return new android.util.AtomicFile(new java.io.File(
 +                android.os.Environment.getDataSystemDirectory(),
 +                GammaosScreenArrangement.MODES_FILE));
 +    }
- 
-     @GuardedBy("mSyncRoot")
--    private void gammaosMarkHalf4kExternalForcedLocked(@NonNull LogicalDisplay display) {
--        final android.view.DisplayInfo di = display.getDisplayInfoLocked();
--        mGammaosHalf4kExternalForcedDisplayId = display.getDisplayIdLocked();
--        mGammaosHalf4kExternalForcedUniqueId = (di != null) ? di.uniqueId : null;
--        mGammaosHalf4kExternalForcedGeneration++;
++
++    @GuardedBy("mSyncRoot")
 +    private GammaosScreenArrangement.MonitorModes gammaosMonitorModesLocked() {
 +        if (mGammaosMonitorModes == null) {
 +            String text = null;
@@ -176921,14 +177247,11 @@ index d5eb63c8fb6..008135612f2 100644
 +            mGammaosMonitorModes = GammaosScreenArrangement.MonitorModes.parse(text);
 +        }
 +        return mGammaosMonitorModes;
-     }
- 
++    }
++
 +    /** GammaOS: writes the stored monitor modes; on disk (synced) once it returns. */
      @GuardedBy("mSyncRoot")
--    private boolean gammaosIsHalf4kExternalForcedLocked(@NonNull LogicalDisplay display) {
--        if (mGammaosHalf4kExternalForcedDisplayId != android.view.Display.INVALID_DISPLAY
--                && display.getDisplayIdLocked() == mGammaosHalf4kExternalForcedDisplayId) {
--            return true;
+-    private String mGammaosHalf4kExternalForcedUniqueId = null;
 +    private void gammaosSaveMonitorModesLocked() {
 +        final android.util.AtomicFile file = gammaosMonitorModesFile();
 +        java.io.FileOutputStream out = null;
@@ -176940,27 +177263,90 @@ index d5eb63c8fb6..008135612f2 100644
 +        } catch (java.io.IOException e) {
 +            Slog.w(TAG, "GammaOS: can't write the stored monitor modes", e);
 +            if (out != null) file.failWrite(out);
-         }
--        final android.view.DisplayInfo di = display.getDisplayInfoLocked();
--        return di != null && mGammaosHalf4kExternalForcedUniqueId != null
--                && mGammaosHalf4kExternalForcedUniqueId.equals(di.uniqueId);
-     }
++        }
++    }
  
      @GuardedBy("mSyncRoot")
--    private void gammaosClearHalf4kExternalForcedLocked() {
--        mGammaosHalf4kExternalForcedDisplayId = android.view.Display.INVALID_DISPLAY;
--        mGammaosHalf4kExternalForcedUniqueId = null;
+-    private void gammaosMarkHalf4kExternalForcedLocked(@NonNull LogicalDisplay display) {
+-        final android.view.DisplayInfo di = display.getDisplayInfoLocked();
+-        mGammaosHalf4kExternalForcedDisplayId = display.getDisplayIdLocked();
+-        mGammaosHalf4kExternalForcedUniqueId = (di != null) ? di.uniqueId : null;
 -        mGammaosHalf4kExternalForcedGeneration++;
 +    private GammaosScreenArrangement.MonitorMode gammaosStoredModeLocked(DisplayDevice device) {
 +        final String key = gammaosMonitorKey(device);
 +        return key != null ? gammaosMonitorModesLocked().modes.get(key)
 +                : mGammaosSessionModes.get(device.getUniqueId());
      }
+ 
+     @GuardedBy("mSyncRoot")
+-    private boolean gammaosIsHalf4kExternalForcedLocked(@NonNull LogicalDisplay display) {
+-        if (mGammaosHalf4kExternalForcedDisplayId != android.view.Display.INVALID_DISPLAY
+-                && display.getDisplayIdLocked() == mGammaosHalf4kExternalForcedDisplayId) {
+-            return true;
++    private GammaosScreenArrangement.MonitorMode gammaosTrialModeLocked(DisplayDevice device) {
++        return device.getUniqueId().equals(mGammaosTrialDevice) ? mGammaosTrial : null;
++    }
++
++    /** GammaOS: what a monitor is held at for a trial and a stored mode, as LocalDisplayAdapter. */
++    @GuardedBy("mSyncRoot")
++    private GammaosScreenArrangement.Choice gammaosChoiceLocked(DisplayDevice device,
++            GammaosScreenArrangement.MonitorMode trial,
++            GammaosScreenArrangement.MonitorMode stored) {
++        return LocalDisplayAdapter.gammaosChoice(device.getDisplayDeviceInfoLocked().supportedModes,
++                LocalDisplayAdapter.gammaosMonitorModeAtConnectLocked(device), trial, stored,
++                LocalDisplayAdapter.gammaosMonitorAutoNativeLocked(device));
++    }
++
++    /** GammaOS: the mode a choice holds, null for none. */
++    private static GammaosScreenArrangement.MonitorMode gammaosHeldMode(DisplayDevice device,
++            GammaosScreenArrangement.Choice choice) {
++        if (choice.index < 0) return null;
++        return LocalDisplayAdapter.gammaosAsMonitorMode(
++                device.getDisplayDeviceInfoLocked().supportedModes[choice.index]);
++    }
++
++    /** GammaOS: a display's active mode, null if it isn't one of its listed modes. */
++    private static Display.Mode gammaosActiveModeLocked(DisplayDevice device) {
++        final DisplayDeviceInfo info = device.getDisplayDeviceInfoLocked();
++        for (Display.Mode mode : info.supportedModes) {
++            if (mode.getModeId() == info.modeId) return mode;
+         }
+-        final android.view.DisplayInfo di = display.getDisplayInfoLocked();
+-        return di != null && mGammaosHalf4kExternalForcedUniqueId != null
+-                && mGammaosHalf4kExternalForcedUniqueId.equals(di.uniqueId);
++        return null;
++    }
++
++    /** GammaOS: whether a display's active mode is m. */
++    private static boolean gammaosIsActiveLocked(DisplayDevice device,
++            GammaosScreenArrangement.MonitorMode m) {
++        final Display.Mode active = gammaosActiveModeLocked(device);
++        return m != null && active != null && m.matches(active.getPhysicalWidth(),
++                active.getPhysicalHeight(), active.getRefreshRate());
+     }
+ 
++    /** GammaOS: hands a monitor its trial and stored mode, applied at the next traversal. */
+     @GuardedBy("mSyncRoot")
+-    private void gammaosClearHalf4kExternalForcedLocked() {
+-        mGammaosHalf4kExternalForcedDisplayId = android.view.Display.INVALID_DISPLAY;
+-        mGammaosHalf4kExternalForcedUniqueId = null;
+-        mGammaosHalf4kExternalForcedGeneration++;
++    private void gammaosApplyMonitorChoiceLocked(DisplayDevice device) {
++        LocalDisplayAdapter.gammaosSetMonitorChoiceLocked(device, gammaosTrialModeLocked(device),
++                gammaosStoredModeLocked(device));
++        mGammaosHeld.put(device.getUniqueId(), gammaosHeldTextLocked(device));   // asked for here
++        scheduleTraversalLocked(false);
++        gammaosPublishMonitorModeLocked();
++        gammaosUpdateApplyingLocked(device);
+     }
 - 
--    /**
++
+     /**
 -     * GammaOS: External-only half_4k mode can race WMS display bring-up on first plug.
 -     * Apply forced size with a short delay and a few retries, but abort if unplug/replug happens.
--     */
++     * GammaOS: the monitor gammaos-monitor-mode acts on: display 0's, else (mirror mode) the first
++     * one connected; null with none.
+      */
 -    private void gammaosPostApplyExternalForcedSizeWithRetry(
 -            final int targetDisplayId,
 -            @Nullable final String targetUniqueId,
@@ -176988,14 +177374,42 @@ index d5eb63c8fb6..008135612f2 100644
 -        synchronized (mSyncRoot) {
 -            expectedGen = mGammaosHalf4kExternalForcedGeneration;
 -        }
++    @GuardedBy("mSyncRoot")
++    private DisplayDevice gammaosMonitorDeviceLocked() {
++        final LogicalDisplay display0 = mLogicalDisplayMapper.getDisplayLocked(
++                Display.DEFAULT_DISPLAY);
++        final DisplayDevice device0 = display0 == null ? null
++                : display0.getPrimaryDisplayDeviceLocked();
++        // Display 0 still names a monitor just removed until LogicalDisplayMapper hears of it.
++        if (gammaosIsMonitor(device0) && mDisplayDeviceRepo.containsLocked(device0)) {
++            return device0;
++        }
++        final DisplayDevice[] first = new DisplayDevice[1];
++        mDisplayDeviceRepo.forEachLocked((DisplayDevice device) -> {
++            if (first[0] == null && gammaosIsMonitor(device)) first[0] = device;
++        });
++        return first[0];
++    }
  
 -        // Delay + retries only for non-default display IDs.
 -        final int attempts = 5;
 -        final long firstDelayMs = 250;
 -        final long stepDelayMs = 120;
++    /** GammaOS: sets MONITOR_MODE_PROP to what the monitor is held at, when that changed. */
 +    @GuardedBy("mSyncRoot")
-+    private GammaosScreenArrangement.MonitorMode gammaosTrialModeLocked(DisplayDevice device) {
-+        return device.getUniqueId().equals(mGammaosTrialDevice) ? mGammaosTrial : null;
++    private void gammaosPublishMonitorModeLocked() {
++        final DisplayDevice device = gammaosMonitorDeviceLocked();
++        String value = "";
++        if (device != null) {
++            final GammaosScreenArrangement.Choice choice = gammaosChoiceLocked(device,
++                    gammaosTrialModeLocked(device), gammaosStoredModeLocked(device));
++            value = GammaosScreenArrangement.monitorModeProp(gammaosHeldMode(device, choice),
++                    choice.why);
++        }
++        if (value.equals(mGammaosMonitorModeProp)) return;
++        mGammaosMonitorModeProp = value;
++        final String set = value;
++        mHandler.post(() -> SystemProperties.set(GammaosScreenArrangement.MONITOR_MODE_PROP, set));
 +    }
  
 -        for (int i = 0; i < attempts; i++) {
@@ -177015,14 +177429,43 @@ index d5eb63c8fb6..008135612f2 100644
 -                        return;
 -                    }
 -                }
-+    /** GammaOS: what a monitor is held at for a trial and a stored mode, as LocalDisplayAdapter. */
++    /**
++     * GammaOS: when system_server starts, before the display adapters (so before any monitor
++     * connects): the applying markers the boot before left (gammaosMarkApplyingLocked) are
++     * settled (GammaosScreenArrangement.MonitorModes.settle). A boot that ended cleanly (init's
++     * shutdown trigger wrote CLEAN_END_FILE: a reboot or power off from Android, Nano's
++     * sys.powerctl or adb) only clears them, and so does a system_server that died of a Java
++     * exception outside the display code (FRAMEWORK_CRASH_FILE, gammaosWatchFrameworkCrash): the
++     * audio service's crash loop at a docked boot in test 42, say. After any other end (a panic, a
++     * hang the watchdog reset, another system_server restart) each marked monitor's stored mode
++     * is dropped and its Auto skips the native step from then on, so it runs at the Auto of the
++     * builds before.
++     */
 +    @GuardedBy("mSyncRoot")
-+    private GammaosScreenArrangement.Choice gammaosChoiceLocked(DisplayDevice device,
-+            GammaosScreenArrangement.MonitorMode trial,
-+            GammaosScreenArrangement.MonitorMode stored) {
-+        return LocalDisplayAdapter.gammaosChoice(device.getDisplayDeviceInfoLocked().supportedModes,
-+                LocalDisplayAdapter.gammaosMonitorModeAtConnectLocked(device), trial, stored,
-+                LocalDisplayAdapter.gammaosMonitorAutoNativeLocked(device));
++    private void gammaosSettleApplyingLocked() {
++        final java.io.File clean = new java.io.File(
++                android.os.Environment.getDataSystemDirectory(),
++                GammaosScreenArrangement.CLEAN_END_FILE);
++        final boolean cleanEnd = clean.exists();
++        // Gone for this boot: a panic or hang from now on finds no file at the next start.
++        if (cleanEnd && !clean.delete()) Slog.w(TAG, "GammaOS: can't delete " + clean);
++        final String crash = gammaosTakeFrameworkCrash();
++        final GammaosScreenArrangement.MonitorModes store = gammaosMonitorModesLocked();
++        if (store.applying.isEmpty()) return;
++        if (cleanEnd) {
++            Slog.i(TAG, "GammaOS: the last boot ended cleanly; the monitor modes it was applying"
++                    + " (" + store.applying + ") are kept");
++        } else if (crash != null) {
++            Slog.i(TAG, "GammaOS: system_server last ended in a crash outside the display code ("
++                    + crash + "); the monitor modes it was applying (" + store.applying
++                    + ") are kept");
++        }
++        for (String key : store.settle(cleanEnd || crash != null)) {
++            Slog.w(TAG, "GammaOS: monitor " + key + " didn't get through its mode before the"
++                    + " last boot ended; its stored mode is dropped and its Auto skips the"
++                    + " native step");
++        }
++        gammaosSaveMonitorModesLocked();
 +    }
  
 -                if (mWindowManagerInternal == null) return;
@@ -177045,22 +177488,44 @@ index d5eb63c8fb6..008135612f2 100644
 -            mWindowManagerInternal.clearForcedDisplaySize(targetDisplayId);
 -            mWindowManagerInternal.requestTraversalFromDisplayManager();
 -        });
-+    /** GammaOS: the mode a choice holds, null for none. */
-+    private static GammaosScreenArrangement.MonitorMode gammaosHeldMode(DisplayDevice device,
-+            GammaosScreenArrangement.Choice choice) {
-+        if (choice.index < 0) return null;
-+        return LocalDisplayAdapter.gammaosAsMonitorMode(
-+                device.getDisplayDeviceInfoLocked().supportedModes[choice.index]);
++    /**
++     * GammaOS: the line FRAMEWORK_CRASH_FILE holds when the last system_server died of a Java
++     * exception outside the display code (gammaosWatchFrameworkCrash), null when it didn't. The
++     * file is deleted, as it speaks only of the system_server just before.
++     */
++    private static String gammaosTakeFrameworkCrash() {
++        final java.io.File file = new java.io.File(
++                android.os.Environment.getDataSystemDirectory(),
++                GammaosScreenArrangement.FRAMEWORK_CRASH_FILE);
++        if (!file.exists()) return null;
++        String line = "";
++        try {
++            line = new String(java.nio.file.Files.readAllBytes(file.toPath()),
++                    java.nio.charset.StandardCharsets.UTF_8).trim();
++        } catch (java.io.IOException e) {
++            Slog.w(TAG, "GammaOS: can't read " + file, e);
++        }
++        if (!file.delete()) Slog.w(TAG, "GammaOS: can't delete " + file);
++        return line;
      }
  
--    /**
++    // GammaOS: gammaosWatchFrameworkCrash ran in this process.
++    @GuardedBy("DisplayManagerService.class")
++    private static boolean sGammaosCrashWatch;
++
+     /**
 -     * GammaOS: Force WM size on a target display outside mSyncRoot to avoid lock inversion with
 -     * WMS/PMS.
 -     *
 -     * targetDisplayId:
 -     *  - Display.DEFAULT_DISPLAY for "resize primary to external"
 -     *  - external displayId for "resize external only" (half_4k-only mode)
--     */
++     * GammaOS: when system_server is about to die of an uncaught Java exception outside the
++     * display code (GammaosScreenArrangement.displayCrash), writes FRAMEWORK_CRASH_FILE, so the
++     * next start keeps the monitor modes being applied (gammaosSettleApplyingLocked). Then the
++     * handler before it (RuntimeInit's, which reports the crash and kills the process) runs as
++     * always. Once per process, from onStart.
+      */
 -    private void gammaosPostApplyForcedSize(final int targetDisplayId,
 -            final int sourceW, final int sourceH,
 -            final boolean applyHalf4k, final boolean suppressInternalBacklight) {
@@ -177088,19 +177553,27 @@ index d5eb63c8fb6..008135612f2 100644
 -                } else {
 -                    Slog.i(TAG, "GammaOS: (deferred) forcing WM size " + w + "x" + h
 -                            + " on displayId=" + targetDisplayId);
--                }
++    private static void gammaosWatchFrameworkCrash() {
++        synchronized (DisplayManagerService.class) {
++            if (sGammaosCrashWatch) return;
++            sGammaosCrashWatch = true;
++        }
++        final Thread.UncaughtExceptionHandler next = Thread.getDefaultUncaughtExceptionHandler();
++        final java.io.File file = new java.io.File(
++                android.os.Environment.getDataSystemDirectory(),
++                GammaosScreenArrangement.FRAMEWORK_CRASH_FILE);
++        Thread.setDefaultUncaughtExceptionHandler((thread, e) -> {
++            try {
++                if (!GammaosScreenArrangement.displayCrash(e)) {
++                    try (java.io.FileOutputStream out = new java.io.FileOutputStream(file)) {
++                        out.write(GammaosScreenArrangement.crashLine(thread.getName(), e)
++                                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
++                    }
+                 }
 -                mWindowManagerInternal.setForcedDisplaySize(targetDisplayId, w, h);
 -                mWindowManagerInternal.requestTraversalFromDisplayManager();
 -            }
-+    /** GammaOS: a display's active mode, null if it isn't one of its listed modes. */
-+    private static Display.Mode gammaosActiveModeLocked(DisplayDevice device) {
-+        final DisplayDeviceInfo info = device.getDisplayDeviceInfoLocked();
-+        for (Display.Mode mode : info.supportedModes) {
-+            if (mode.getModeId() == info.modeId) return mode;
-+        }
-+        return null;
-+    }
- 
+-
 -            if (suppressInternalBacklight) {
 -                Slog.i(TAG, "GammaOS: (deferred) Setting internal display ON with BRIGHTNESS_OFF (primary mode)");
 -                requestDisplayStateInternal(
@@ -177108,109 +177581,28 @@ index d5eb63c8fb6..008135612f2 100644
 -                        android.view.Display.STATE_ON,
 -                        android.os.PowerManager.BRIGHTNESS_OFF_FLOAT,
 -                        android.os.PowerManager.BRIGHTNESS_OFF_FLOAT);
--            }
--        });
-+    /** GammaOS: whether a display's active mode is m. */
-+    private static boolean gammaosIsActiveLocked(DisplayDevice device,
-+            GammaosScreenArrangement.MonitorMode m) {
-+        final Display.Mode active = gammaosActiveModeLocked(device);
-+        return m != null && active != null && m.matches(active.getPhysicalWidth(),
-+                active.getPhysicalHeight(), active.getRefreshRate());
++            } catch (Throwable t) {
++                // Never in the way of the crash itself.
+             }
++            if (next != null) next.uncaughtException(thread, e);
+         });
      }
  
 -    // ------------------------------------------------------------------------
 -    // GammaOS: restore DEFAULT_DISPLAY state after external-primary mode
 -    // ------------------------------------------------------------------------
-+    /** GammaOS: hands a monitor its trial and stored mode, applied at the next traversal. */
-     @GuardedBy("mSyncRoot")
+-    @GuardedBy("mSyncRoot")
 -    private boolean mGammaosInternalBrightnessSuppressed = false;
-+    private void gammaosApplyMonitorChoiceLocked(DisplayDevice device) {
-+        LocalDisplayAdapter.gammaosSetMonitorChoiceLocked(device, gammaosTrialModeLocked(device),
-+                gammaosStoredModeLocked(device));
-+        mGammaosHeld.put(device.getUniqueId(), gammaosHeldTextLocked(device));   // asked for here
-+        scheduleTraversalLocked(false);
-+        gammaosPublishMonitorModeLocked();
-+        gammaosUpdateApplyingLocked(device);
-+    }
- 
-+    /**
-+     * GammaOS: the monitor gammaos-monitor-mode acts on: display 0's, else (mirror mode) the first
-+     * one connected; null with none.
-+     */
-     @GuardedBy("mSyncRoot")
+-
+-    @GuardedBy("mSyncRoot")
 -    private float mGammaosSavedInternalBrightness = android.os.PowerManager.BRIGHTNESS_INVALID_FLOAT;
-+    private DisplayDevice gammaosMonitorDeviceLocked() {
-+        final LogicalDisplay display0 = mLogicalDisplayMapper.getDisplayLocked(
-+                Display.DEFAULT_DISPLAY);
-+        final DisplayDevice device0 = display0 == null ? null
-+                : display0.getPrimaryDisplayDeviceLocked();
-+        // Display 0 still names a monitor just removed until LogicalDisplayMapper hears of it.
-+        if (gammaosIsMonitor(device0) && mDisplayDeviceRepo.containsLocked(device0)) {
-+            return device0;
-+        }
-+        final DisplayDevice[] first = new DisplayDevice[1];
-+        mDisplayDeviceRepo.forEachLocked((DisplayDevice device) -> {
-+            if (first[0] == null && gammaosIsMonitor(device)) first[0] = device;
-+        });
-+        return first[0];
-+    }
- 
-+    /** GammaOS: sets MONITOR_MODE_PROP to what the monitor is held at, when that changed. */
-     @GuardedBy("mSyncRoot")
--    private float mGammaosSavedInternalSdrBrightness = android.os.PowerManager.BRIGHTNESS_INVALID_FLOAT;
-+    private void gammaosPublishMonitorModeLocked() {
-+        final DisplayDevice device = gammaosMonitorDeviceLocked();
-+        String value = "";
-+        if (device != null) {
-+            final GammaosScreenArrangement.Choice choice = gammaosChoiceLocked(device,
-+                    gammaosTrialModeLocked(device), gammaosStoredModeLocked(device));
-+            value = GammaosScreenArrangement.monitorModeProp(gammaosHeldMode(device, choice),
-+                    choice.why);
-+        }
-+        if (value.equals(mGammaosMonitorModeProp)) return;
-+        mGammaosMonitorModeProp = value;
-+        final String set = value;
-+        mHandler.post(() -> SystemProperties.set(GammaosScreenArrangement.MONITOR_MODE_PROP, set));
-+    }
- 
-+    /**
-+     * GammaOS: when system_server starts, before the display adapters (so before any monitor
-+     * connects): the applying markers the boot before left (gammaosMarkApplyingLocked) are
-+     * settled (GammaosScreenArrangement.MonitorModes.settle). A boot that ended cleanly (init's
-+     * shutdown trigger wrote CLEAN_END_FILE: a reboot or power off from Android, Nano's
-+     * sys.powerctl or adb) only clears them. After any other end (a panic, a hang the watchdog
-+     * reset, a system_server restart) each marked monitor's stored mode is dropped and its Auto
-+     * skips the native step from then on, so it runs at the Auto of the builds before.
-+     */
-     @GuardedBy("mSyncRoot")
--    private float mGammaosSavedInternalBrightnessDefault = android.os.PowerManager.BRIGHTNESS_INVALID_FLOAT;
-+    private void gammaosSettleApplyingLocked() {
-+        final java.io.File clean = new java.io.File(
-+                android.os.Environment.getDataSystemDirectory(),
-+                GammaosScreenArrangement.CLEAN_END_FILE);
-+        final boolean cleanEnd = clean.exists();
-+        // Gone for this boot: a panic or hang from now on finds no file at the next start.
-+        if (cleanEnd && !clean.delete()) Slog.w(TAG, "GammaOS: can't delete " + clean);
-+        final GammaosScreenArrangement.MonitorModes store = gammaosMonitorModesLocked();
-+        if (store.applying.isEmpty()) return;
-+        if (cleanEnd) {
-+            Slog.i(TAG, "GammaOS: the last boot ended cleanly; the monitor modes it was applying"
-+                    + " (" + store.applying + ") are kept");
-+        }
-+        for (String key : store.settle(cleanEnd)) {
-+            Slog.w(TAG, "GammaOS: monitor " + key + " didn't get through its mode before the"
-+                    + " last boot ended; its stored mode is dropped and its Auto skips the"
-+                    + " native step");
-+        }
-+        gammaosSaveMonitorModesLocked();
-+    }
- 
+-
 +    /**
 +     * GammaOS: a monitor connected. It gets its stored mode; its Auto skips the native step when
 +     * a marker of a boot before was left for it (gammaosSettleApplyingLocked).
 +     */
      @GuardedBy("mSyncRoot")
--    private int mGammaosActivePhysicalExternalDisplayId = android.view.Display.INVALID_DISPLAY;
+-    private float mGammaosSavedInternalSdrBrightness = android.os.PowerManager.BRIGHTNESS_INVALID_FLOAT;
 -
 +    private void gammaosMonitorConnectedLocked(DisplayDevice device) {
 +        final String key = gammaosMonitorKey(device);
@@ -177226,7 +177618,7 @@ index d5eb63c8fb6..008135612f2 100644
 +
 +    /** GammaOS: what a monitor is held at now, "trial " first during a trial. */
      @GuardedBy("mSyncRoot")
--    private String mGammaosActivePhysicalExternalUniqueId = null;
+-    private float mGammaosSavedInternalBrightnessDefault = android.os.PowerManager.BRIGHTNESS_INVALID_FLOAT;
 +    private String gammaosHeldTextLocked(DisplayDevice device) {
 +        final GammaosScreenArrangement.MonitorMode trial = gammaosTrialModeLocked(device);
 +        final GammaosScreenArrangement.MonitorMode held = gammaosHeldMode(device,
@@ -177243,10 +177635,7 @@ index d5eb63c8fb6..008135612f2 100644
 +     * guarded by its own revert, keep follows a trial, and auto and forget mark it themselves.
 +     */
      @GuardedBy("mSyncRoot")
--    private void gammaosMarkPhysicalExternalActiveLocked(@NonNull LogicalDisplay display) {
--        final android.view.DisplayInfo di = display.getDisplayInfoLocked();
--        mGammaosActivePhysicalExternalDisplayId = display.getDisplayIdLocked();
--        mGammaosActivePhysicalExternalUniqueId = (di != null) ? di.uniqueId : null;
+-    private int mGammaosActivePhysicalExternalDisplayId = android.view.Display.INVALID_DISPLAY;
 +    private void gammaosHeldChangedLocked(DisplayDevice device) {
 +        final String uniqueId = device.getUniqueId();
 +        final String now = gammaosHeldTextLocked(device);
@@ -177257,7 +177646,7 @@ index d5eb63c8fb6..008135612f2 100644
 +        }
 +        Slog.i(TAG, "GammaOS: monitor held at " + now + " now (was " + before + ")");
 +        gammaosMarkApplyingLocked(device);
-     }
++    }
  
 +    /**
 +     * GammaOS: marks a monitor's mode as applying (GammaosScreenArrangement.MonitorModes) when
@@ -177267,10 +177656,7 @@ index d5eb63c8fb6..008135612f2 100644
 +     * user chooses Auto.
 +     */
      @GuardedBy("mSyncRoot")
--    private boolean gammaosIsMarkedPhysicalExternalLocked(@NonNull LogicalDisplay display) {
--        if (mGammaosActivePhysicalExternalDisplayId != android.view.Display.INVALID_DISPLAY
--                && display.getDisplayIdLocked() == mGammaosActivePhysicalExternalDisplayId) {
--            return true;
+-    private String mGammaosActivePhysicalExternalUniqueId = null;
 +    private void gammaosMarkApplyingLocked(DisplayDevice device) {
 +        final String key = gammaosMonitorKey(device);
 +        if (key == null || gammaosTrialModeLocked(device) != null) return;
@@ -177286,17 +177672,14 @@ index d5eb63c8fb6..008135612f2 100644
 +            what = "Auto's native pick " + gammaosHeldMode(device, choice);
 +        } else {
 +            return;
-         }
--        final android.view.DisplayInfo di = display.getDisplayInfoLocked();
--        return di != null && mGammaosActivePhysicalExternalUniqueId != null
--                && mGammaosActivePhysicalExternalUniqueId.equals(di.uniqueId);
++        }
 +        Slog.i(TAG, "GammaOS: monitor " + key + " runs at " + what);
 +        final GammaosScreenArrangement.MonitorModes store = gammaosMonitorModesLocked();
 +        store.applying.add(key);
 +        gammaosSaveMonitorModesLocked();
 +        mGammaosApplying.put(device.getUniqueId(), new GammaosScreenArrangement.Applying(key));
 +        gammaosUpdateApplyingLocked(device);
-     }
++    }
  
 +    /**
 +     * GammaOS: for a monitor whose applying marker gammaosMarkApplyingLocked set, notes whether
@@ -177306,9 +177689,10 @@ index d5eb63c8fb6..008135612f2 100644
 +     * ends it.
 +     */
      @GuardedBy("mSyncRoot")
--    private void gammaosClearMarkedPhysicalExternalLocked() {
--        mGammaosActivePhysicalExternalDisplayId = android.view.Display.INVALID_DISPLAY;
--        mGammaosActivePhysicalExternalUniqueId = null;
+-    private void gammaosMarkPhysicalExternalActiveLocked(@NonNull LogicalDisplay display) {
+-        final android.view.DisplayInfo di = display.getDisplayInfoLocked();
+-        mGammaosActivePhysicalExternalDisplayId = display.getDisplayIdLocked();
+-        mGammaosActivePhysicalExternalUniqueId = (di != null) ? di.uniqueId : null;
 +    private void gammaosUpdateApplyingLocked(DisplayDevice device) {
 +        final String uniqueId = device.getUniqueId();
 +        final GammaosScreenArrangement.Applying applying = mGammaosApplying.get(uniqueId);
@@ -177345,18 +177729,10 @@ index d5eb63c8fb6..008135612f2 100644
 +     * neither panicked nor hung the system.
 +     */
      @GuardedBy("mSyncRoot")
--    private boolean gammaosHasAnyPhysicalExternalConnectedLocked() {
--        final boolean[] any = new boolean[] { false };
--        mLogicalDisplayMapper.forEachLocked(ld -> {
--            if (any[0]) return;
--            final android.view.DisplayInfo di = ld.getDisplayInfoLocked();
--            if (di != null
--                    && di.type == android.view.Display.TYPE_EXTERNAL
--                    && (di.address instanceof android.view.DisplayAddress.Physical)) {
--                any[0] = true;
--            }
--        });
--        return any[0];
+-    private boolean gammaosIsMarkedPhysicalExternalLocked(@NonNull LogicalDisplay display) {
+-        if (mGammaosActivePhysicalExternalDisplayId != android.view.Display.INVALID_DISPLAY
+-                && display.getDisplayIdLocked() == mGammaosActivePhysicalExternalDisplayId) {
+-            return true;
 +    private void gammaosDisplayDeviceRemovedLocked(DisplayDevice device) {
 +        final String uniqueId = device.getUniqueId();
 +        mGammaosSessionModes.remove(uniqueId);
@@ -177372,17 +177748,17 @@ index d5eb63c8fb6..008135612f2 100644
 +            mGammaosTrial = null;
 +            mGammaosTrialDevice = null;
 +            mGammaosTrialGeneration++;
-+        }
+         }
+-        final android.view.DisplayInfo di = display.getDisplayInfoLocked();
+-        return di != null && mGammaosActivePhysicalExternalUniqueId != null
+-                && mGammaosActivePhysicalExternalUniqueId.equals(di.uniqueId);
      }
  
 +    /** GammaOS: ends the running trial; its monitor goes back to its stored mode or Auto. */
      @GuardedBy("mSyncRoot")
--    private void gammaosSnapshotInternalBrightnessLocked() {
--        // Snapshot the current DEFAULT_DISPLAY brightness before we force BRIGHTNESS_OFF.
--        final BrightnessPair bp = mDisplayBrightnesses.get(android.view.Display.DEFAULT_DISPLAY);
--        if (bp != null) {
--            mGammaosSavedInternalBrightness = bp.brightness;
--            mGammaosSavedInternalSdrBrightness = bp.sdrBrightness;
+-    private void gammaosClearMarkedPhysicalExternalLocked() {
+-        mGammaosActivePhysicalExternalDisplayId = android.view.Display.INVALID_DISPLAY;
+-        mGammaosActivePhysicalExternalUniqueId = null;
 +    private void gammaosEndTrialLocked(String why) {
 +        if (mGammaosTrial == null) return;
 +        Slog.i(TAG, "GammaOS: monitor mode trial of " + mGammaosTrial + " ended: " + why);
@@ -177395,8 +177771,21 @@ index d5eb63c8fb6..008135612f2 100644
 +        } else {
 +            gammaosPublishMonitorModeLocked();
 +        }
-+    }
-+
+     }
+ 
+-    @GuardedBy("mSyncRoot")
+-    private boolean gammaosHasAnyPhysicalExternalConnectedLocked() {
+-        final boolean[] any = new boolean[] { false };
+-        mLogicalDisplayMapper.forEachLocked(ld -> {
+-            if (any[0]) return;
+-            final android.view.DisplayInfo di = ld.getDisplayInfoLocked();
+-            if (di != null
+-                    && di.type == android.view.Display.TYPE_EXTERNAL
+-                    && (di.address instanceof android.view.DisplayAddress.Physical)) {
+-                any[0] = true;
+-            }
+-        });
+-        return any[0];
 +    /** GammaOS: VERIFY_MS into a trial: ends it at once unless its mode is active. */
 +    private void gammaosVerifyTrial(int generation) {
 +        synchronized (mSyncRoot) {
@@ -177407,6 +177796,20 @@ index d5eb63c8fb6..008135612f2 100644
 +            mGammaosTrialFailure = "the monitor didn't switch to " + mGammaosTrial + " within "
 +                    + GammaosScreenArrangement.VERIFY_MS / 1000 + " s";
 +            gammaosEndTrialLocked(mGammaosTrialFailure);
++        }
+     }
+ 
+-    @GuardedBy("mSyncRoot")
+-    private void gammaosSnapshotInternalBrightnessLocked() {
+-        // Snapshot the current DEFAULT_DISPLAY brightness before we force BRIGHTNESS_OFF.
+-        final BrightnessPair bp = mDisplayBrightnesses.get(android.view.Display.DEFAULT_DISPLAY);
+-        if (bp != null) {
+-            mGammaosSavedInternalBrightness = bp.brightness;
+-            mGammaosSavedInternalSdrBrightness = bp.sdrBrightness;
++    /** GammaOS: TRIAL_MS into a trial: ends it, unless it was kept or ended before. */
++    private void gammaosTrialTimedOut(int generation) {
++        synchronized (mSyncRoot) {
++            if (generation == mGammaosTrialGeneration) gammaosEndTrialLocked("not kept in time");
          }
 +    }
  
@@ -177416,13 +177819,6 @@ index d5eb63c8fb6..008135612f2 100644
 -            final android.view.DisplayInfo di = ld.getDisplayInfoLocked();
 -            if (di != null) {
 -                mGammaosSavedInternalBrightnessDefault = di.brightnessDefault;
-+    /** GammaOS: TRIAL_MS into a trial: ends it, unless it was kept or ended before. */
-+    private void gammaosTrialTimedOut(int generation) {
-+        synchronized (mSyncRoot) {
-+            if (generation == mGammaosTrialGeneration) gammaosEndTrialLocked("not kept in time");
-+        }
-+    }
-+
 +    /**
 +     * GammaOS, "gammaos-monitor-mode list": the monitor, its key, the mode it is held at and why,
 +     * its active and Auto modes, its native size from its EDID (cropped to 16:9 as Auto uses
@@ -177746,7 +178142,7 @@ index d5eb63c8fb6..008135612f2 100644
      }
  
      /**
-@@ -801,6 +1127,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -801,6 +1191,9 @@ public final class DisplayManagerService extends SystemService {
      // A map from LogicalDisplay ID to display power state.
      @GuardedBy("mSyncRoot")
      private final SparseIntArray mDisplayStates = new SparseIntArray();
@@ -177756,7 +178152,7 @@ index d5eb63c8fb6..008135612f2 100644
  
      // A map from LogicalDisplay ID to display brightness.
      @GuardedBy("mSyncRoot")
-@@ -964,6 +1293,8 @@ public final class DisplayManagerService extends SystemService {
+@@ -964,6 +1357,8 @@ public final class DisplayManagerService extends SystemService {
          mHandler = new DisplayManagerHandler(DisplayThread.get().getLooper());
          mUiHandler = UiThread.getHandler();
          mDisplayDeviceRepo = new DisplayDeviceRepository(mSyncRoot, mPersistentDataStore);
@@ -177765,15 +178161,18 @@ index d5eb63c8fb6..008135612f2 100644
          mLogicalDisplayMapper = new LogicalDisplayMapper(mContext,
                  foldSettingProvider,
                  mDisplayDeviceRepo, new LogicalDisplayListener(), mSyncRoot, mHandler, mFlags);
-@@ -1040,6 +1371,7 @@ public final class DisplayManagerService extends SystemService {
+@@ -1040,7 +1435,10 @@ public final class DisplayManagerService extends SystemService {
          synchronized (mSyncRoot) {
              mPersistentDataStore.loadIfNeeded();
              loadStableDisplayValuesLocked();
 +            gammaosSettleApplyingLocked();
          }
++        // GammaOS: before any monitor connects, so a crash after one does is seen.
++        gammaosWatchFrameworkCrash();
          mHandler.sendEmptyMessage(MSG_REGISTER_DEFAULT_DISPLAY_ADAPTERS);
  
-@@ -1087,6 +1419,7 @@ public final class DisplayManagerService extends SystemService {
+         // If there was a runtime restart then we may have stale caches left around, so we need to
+@@ -1087,6 +1485,7 @@ public final class DisplayManagerService extends SystemService {
              mLogicalDisplayMapper.onBootCompleted();
              mDisplayNotificationManager.onBootCompleted();
              mExternalDisplayPolicy.onBootCompleted();
@@ -177781,7 +178180,7 @@ index d5eb63c8fb6..008135612f2 100644
          }
      }
  
-@@ -1364,7 +1697,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -1364,7 +1763,9 @@ public final class DisplayManagerService extends SystemService {
                  // If the display is disabled, any request other than turning it off should fail.
                  return;
              }
@@ -177792,7 +178191,7 @@ index d5eb63c8fb6..008135612f2 100644
              if (Trace.isTagEnabled(Trace.TRACE_TAG_POWER)) {
                  Trace.asyncTraceForTrackEnd(Trace.TRACE_TAG_POWER,
                          "requestDisplayStateInternal:" + displayId, displayId);
-@@ -1493,7 +1828,7 @@ public final class DisplayManagerService extends SystemService {
+@@ -1493,7 +1894,7 @@ public final class DisplayManagerService extends SystemService {
          mUserPreferredMode = isResolutionAndRefreshRateValid(mode) ? mode : null;
          if (mUserPreferredMode != null) {
              mDisplayDeviceRepo.forEachLocked((DisplayDevice device) -> {
@@ -177801,7 +178200,7 @@ index d5eb63c8fb6..008135612f2 100644
              });
          } else {
              mLogicalDisplayMapper.forEachLocked((LogicalDisplay display) -> {
-@@ -2389,47 +2724,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -2389,47 +2790,9 @@ public final class DisplayManagerService extends SystemService {
  
      @GuardedBy("mSyncRoot")
      private void handleLogicalDisplayDisconnectedLocked(LogicalDisplay display) {
@@ -177851,7 +178250,7 @@ index d5eb63c8fb6..008135612f2 100644
          }
          releaseDisplayAndEmitEvent(display, DisplayManagerGlobal.EVENT_DISPLAY_DISCONNECTED);
          mExternalDisplayPolicy.handleLogicalDisplayDisconnectedLocked(display);
-@@ -2450,7 +2747,7 @@ public final class DisplayManagerService extends SystemService {
+@@ -2450,7 +2813,7 @@ public final class DisplayManagerService extends SystemService {
              recordTopInsetLocked(display);
          }
          if (mUserPreferredMode != null) {
@@ -177860,7 +178259,7 @@ index d5eb63c8fb6..008135612f2 100644
          } else {
              configurePreferredDisplayModeLocked(display);
          }
-@@ -2523,81 +2820,14 @@ public final class DisplayManagerService extends SystemService {
+@@ -2523,81 +2886,14 @@ public final class DisplayManagerService extends SystemService {
  
          sendDisplayEventIfEnabledLocked(display, DisplayManagerGlobal.EVENT_DISPLAY_ADDED);
  
@@ -177949,7 +178348,7 @@ index d5eb63c8fb6..008135612f2 100644
          updateLogicalDisplayState(display);
  
          mExternalDisplayPolicy.handleLogicalDisplayAddedLocked(display);
-@@ -2676,95 +2906,37 @@ public final class DisplayManagerService extends SystemService {
+@@ -2676,95 +2972,37 @@ public final class DisplayManagerService extends SystemService {
      private void handleLogicalDisplayRemovedLocked(@NonNull LogicalDisplay display) {
          // With display management, the display is removed when disabled, and it might still exist.
          // Resources must only be released when the disconnected signal is received.
@@ -178061,7 +178460,7 @@ index d5eb63c8fb6..008135612f2 100644
      }
  
      private void releaseDisplayAndEmitEvent(LogicalDisplay display, int event) {
-@@ -2803,6 +2975,12 @@ public final class DisplayManagerService extends SystemService {
+@@ -2803,6 +3041,12 @@ public final class DisplayManagerService extends SystemService {
          final int displayId = display.getDisplayIdLocked();
          if (displayId == Display.DEFAULT_DISPLAY) {
              notifyDefaultDisplayDeviceUpdated(display);
@@ -178074,7 +178473,7 @@ index d5eb63c8fb6..008135612f2 100644
          }
          mHandler.sendEmptyMessage(MSG_LOAD_BRIGHTNESS_CONFIGURATIONS);
      }
-@@ -2841,7 +3019,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -2841,7 +3085,9 @@ public final class DisplayManagerService extends SystemService {
              if (display == null) {
                  return null;
              }
@@ -178085,7 +178484,7 @@ index d5eb63c8fb6..008135612f2 100644
              final int state = mDisplayStates.get(displayId);
  
              // Only send a request for display state if display state has already been initialized.
-@@ -2857,6 +3037,22 @@ public final class DisplayManagerService extends SystemService {
+@@ -2857,6 +3103,22 @@ public final class DisplayManagerService extends SystemService {
          return null;
      }
  
@@ -178108,7 +178507,7 @@ index d5eb63c8fb6..008135612f2 100644
      private void configureColorModeLocked(LogicalDisplay display, DisplayDevice device) {
          if (display.getPrimaryDisplayDeviceLocked() == device) {
              int colorMode = mPersistentDataStore.getColorMode(device);
-@@ -2873,6 +3069,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -2873,6 +3135,9 @@ public final class DisplayManagerService extends SystemService {
  
      private void configurePreferredDisplayModeLocked(LogicalDisplay display) {
          final DisplayDevice device = display.getPrimaryDisplayDeviceLocked();
@@ -178118,7 +178517,7 @@ index d5eb63c8fb6..008135612f2 100644
          final Point userPreferredResolution =
                  mPersistentDataStore.getUserPreferredResolution(device);
          final float refreshRate = mPersistentDataStore.getUserPreferredRefreshRate(device);
-@@ -3610,6 +3809,10 @@ public final class DisplayManagerService extends SystemService {
+@@ -3610,6 +3875,10 @@ public final class DisplayManagerService extends SystemService {
                      + device.getDisplayDeviceInfoLocked());
              return;
          }
@@ -178129,7 +178528,7 @@ index d5eb63c8fb6..008135612f2 100644
          display.configureDisplayLocked(t, device, info.state == Display.STATE_OFF);
          final Optional<Integer> viewportType = getViewportType(info);
          if (viewportType.isPresent()) {
-@@ -3617,6 +3820,44 @@ public final class DisplayManagerService extends SystemService {
+@@ -3617,6 +3886,44 @@ public final class DisplayManagerService extends SystemService {
          }
      }
  
@@ -178174,7 +178573,7 @@ index d5eb63c8fb6..008135612f2 100644
      /**
       * Get internal or external viewport. Create it if does not currently exist.
       * @param viewportType - either INTERNAL or EXTERNAL
-@@ -5609,7 +5850,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -5609,7 +5916,9 @@ public final class DisplayManagerService extends SystemService {
                  // WindowManager, return an invalid display id. This is to ensure we don't
                  // accidentally select the display id to mirror based on DM logic and instead allow
                  // the caller to specify what area to mirror.
@@ -178414,10 +178813,10 @@ index 00000000000..b0bc71a583b
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/display/GammaosScreenArrangement.java b/frameworks/base/services/core/java/com/android/server/display/GammaosScreenArrangement.java
 new file mode 100644
-index 00000000000..59a8c3fedd7
+index 00000000000..83396c36363
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/display/GammaosScreenArrangement.java
-@@ -0,0 +1,734 @@
+@@ -0,0 +1,781 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -178583,6 +178982,49 @@ index 00000000000..59a8c3fedd7
 +     * when the boot before ended cleanly; system_server deletes it when it starts (MonitorModes).
 +     */
 +    static final String CLEAN_END_FILE = "gammaos_clean_shutdown";
++
++    /**
++     * In /data/system: written when system_server dies of an uncaught Java exception outside the
++     * display code (displayCrash), with crashLine's text; the next system_server start reads and
++     * deletes it (MonitorModes).
++     */
++    static final String FRAMEWORK_CRASH_FILE = "gammaos_framework_crash";
++
++    /**
++     * The code a monitor's mode goes through in system_server, by class name prefix: a Java crash
++     * with any of it on the stack may be the mode's doing (displayCrash).
++     */
++    private static final String[] DISPLAY_CODE = {
++        "com.android.server.display.",
++        "com.android.server.wm.Display",
++        "android.hardware.display.",
++        "android.view.Display",
++        "android.view.SurfaceControl",
++    };
++
++    /**
++     * Whether an uncaught exception that kills system_server may come from a monitor's mode: any
++     * frame of it, or of its causes, is in DISPLAY_CODE. A crash elsewhere (the audio service at a
++     * docked boot, say) says nothing about the mode (MonitorModes).
++     */
++    static boolean displayCrash(Throwable e) {
++        int depth = 0;
++        for (Throwable t = e; t != null && depth < 16; t = t.getCause(), depth++) {
++            for (StackTraceElement frame : t.getStackTrace()) {
++                final String cls = frame.getClassName();
++                for (String prefix : DISPLAY_CODE) {
++                    if (cls != null && cls.startsWith(prefix)) return true;
++                }
++            }
++        }
++        return false;
++    }
++
++    /** FRAMEWORK_CRASH_FILE's text: the thread and the exception, on one line of 200 at most. */
++    static String crashLine(String thread, Throwable e) {
++        final String text = (thread + ": " + e).replace('\n', ' ').replace('\r', ' ');
++        return text.length() > 200 ? text.substring(0, 200) : text;
++    }
 +
 +    /** How long a trial runs before it is reverted, unless kept. */
 +    static final long TRIAL_MS = 15000;
@@ -178963,9 +179405,12 @@ index 00000000000..59a8c3fedd7
 +     * starts are settled then (settle), before any monitor connects: after a boot that ended
 +     * cleanly (init's shutdown trigger wrote CLEAN_END_FILE: a reboot or power off from Android,
 +     * Nano or adb) they are only cleared, as the mode had just not been active for APPLYING_MS yet.
-+     * After any other end the mode panicked or hung the system, or the framework restarted, before
-+     * then: the monitor's stored mode is dropped and its Auto skips the native step from then on
-+     * (noNative), so it comes up at the Auto of the builds before.
++     * So they are when system_server last died of a Java exception outside the display code
++     * (FRAMEWORK_CRASH_FILE, displayCrash): such a crash, or a crash loop of them at a docked
++     * boot, says nothing about the mode. After any other end the mode panicked or hung the system,
++     * or the framework restarted, before then: the monitor's stored mode is dropped and its Auto
++     * skips the native step from then on (noNative), so it comes up at the Auto of the builds
++     * before.
 +     */
 +    static final class MonitorModes {
 +        final TreeMap<String, MonitorMode> modes = new TreeMap<>();
@@ -179007,8 +179452,9 @@ index 00000000000..59a8c3fedd7
 +
 +        /**
 +         * When system_server starts, before any monitor connects: the markers the boot before
-+         * left. cleanEnd: it ended cleanly, so they only go (a reboot within APPLYING_MS of a
-+         * connect is not a mode that failed). Else each is a mode that never got through
++         * left. cleanEnd: it ended cleanly, or system_server died of a crash outside the display
++         * code, so they only go (a reboot within APPLYING_MS of a connect is not a mode that
++         * failed, and neither is an audio crash). Else each is a mode that never got through
 +         * APPLYING_MS (dropIfApplying). Returns the keys whose stored mode was dropped and whose
 +         * Auto skips the native step from now on.
 +         */
