@@ -122,10 +122,11 @@ abstract class Engine {
   /// made for (installable or not, with the reason).
   Future<LinuxCatalog> linuxCatalog();
 
-  /// `drives --watch`: emits [DrivesEvent]s until cancelled. With [device],
-  /// drives too small for it are marked and a Thimsy games drive at its
-  /// games start is reported; [all] adds external drives on other buses.
-  EngineRun drives({String? device, bool all = false});
+  /// `drives --watch`: emits [DrivesEvent]s until cancelled: the SD card
+  /// slots and USB card readers, empty ones too. With [device], cards too
+  /// small for it are marked and a Thimsy games drive at its games start is
+  /// reported.
+  EngineRun drives({String? device});
 
   /// `card-plan`: the parts, firmware and packs a card for [device] needs,
   /// their sizes and the Done step's guides. With [keepIn], the space

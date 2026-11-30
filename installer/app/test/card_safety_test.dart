@@ -1,6 +1,7 @@
-// Guards for writing a card: drives that can't be picked, the typed
-// confirmation, a card that is unplugged or swapped, Stop, the rail while
-// writing, every error's buttons, and switching flows.
+// Guards for writing a card: drives that can't be picked (empty slots,
+// devices that don't answer, write-protected and too small cards), the
+// typed confirmation, a card that is unplugged or swapped, Stop, the rail
+// while writing, every error's buttons, and switching flows.
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -23,41 +24,111 @@ void main() {
     );
     expect(find.textContaining('Too small: needs 7.0 GB'), findsOneWidget);
     expect(tester.widget<ListTile>(key('drive-card-ro')).enabled, isFalse);
-    expect(tester.widget<ListTile>(key('drive-usb-4')).enabled, isFalse);
+    expect(tester.widget<ListTile>(key('drive-card-4')).enabled, isFalse);
     await tester.tap(key('drive-card-ro'), warnIfMissed: false);
     await tester.pumpAndSettle();
-    await tester.tap(key('drive-usb-4'), warnIfMissed: false);
+    await tester.tap(key('drive-card-4'), warnIfMissed: false);
     await tester.pumpAndSettle();
     expect(s.pickedDrive, isNull);
     expect(nextEnabled(tester), isFalse);
-    // The USB disk is listed, with the typed confirmation said up front.
+    // The 1 TB card and the unsure USB device are listed, with the typed
+    // confirmation said up front.
     expect(
       find.textContaining("You'll type its size to confirm"),
-      findsWidgets,
+      findsNWidgets(2),
     );
   });
 
-  testWidgets('show all adds the other external drives', (tester) async {
+  testWidgets('an empty slot and a device that doesn\'t answer are listed, '
+      'not picked', (tester) async {
     final engine = FakeEngine(step: Duration.zero);
     final s = await startApp(tester, engine);
     await toCard(tester);
-    expect(key('drive-other-500'), findsNothing);
-    await tap(tester, key('drives-show-all'));
-    expect(engine.calls, contains('drives all $arcS'));
-    expect(key('drive-other-500'), findsOneWidget);
-    // Only one watch runs at a time.
-    expect(engine.driveWatches, 1);
-    await tap(tester, key('drive-other-500'));
-    expect(s.pickedDrive?.id, 'other-500');
-    // Hiding them again drops that pick; it wasn't removed.
-    await tap(tester, key('drives-show-all'));
-    expect(s.pickedDrive, isNull);
-    expect(key('drive-lost'), findsNothing);
+    // The reader's empty slot: found, with no card in it.
+    expect(key('drive-slot-empty'), findsOneWidget);
+    expect(tester.widget<ListTile>(key('drive-slot-empty')).enabled, isFalse);
+    expect(find.text('Card reader'), findsOneWidget);
+    expect(find.textContaining('No card in it. Put the SD card in.'), findsOneWidget);
+    // The device that didn't answer: listed with the reason.
+    expect(tester.widget<ListTile>(key('drive-stuck')).enabled, isFalse);
+    expect(
+      find.textContaining('Not responding. Unplug it, then plug it back in.'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining("it didn't answer within 3 seconds"),
+      findsOneWidget,
+    );
+    for (final id in ['slot-empty', 'stuck']) {
+      await tester.tap(key('drive-$id'), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(s.pickedDrive, isNull, reason: id);
+    }
+    expect(nextEnabled(tester), isFalse);
+    // No Show all: nothing that could be a card is ever held back.
+    expect(key('drives-show-all'), findsNothing);
+    expect(engine.calls, contains('drives $arcS'));
+  });
+
+  testWidgets('a card put in an empty slot can be picked', (tester) async {
+    final engine = FakeEngine(step: Duration.zero);
+    final s = await startApp(tester, engine);
+    await toCard(tester);
+    engine.pushDrives(
+      drivesWith('slot-empty', {
+        ...FakeEngine.fakeDrive('slot-empty'),
+        'media': true,
+        'bytes': 63864569856,
+        'labels': ['NEW'],
+        'filesystems': ['exfat'],
+        'fingerprint': 'fp-slot-card',
+      }),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.widget<ListTile>(key('drive-slot-empty')).enabled, isTrue);
+    expect(find.textContaining('Names: NEW'), findsOneWidget);
+    await tap(tester, key('drive-slot-empty'));
+    expect(s.pickedDrive?.fingerprint, 'fp-slot-card');
+    expect(nextEnabled(tester), isTrue);
+  });
+
+  testWidgets('the unsure USB device says so, on its row and before Write', (
+    tester,
+  ) async {
+    await startApp(tester, FakeEngine(step: Duration.zero));
+    await toCard(tester);
+    const note =
+        "Thimsy Installer can't tell if this is a card reader. "
+        'Choose it only if your SD card is in it.';
+    expect(find.textContaining(note), findsOneWidget);
+    expect(find.text('USB device · 63.9 GB'), findsOneWidget);
+    await tap(tester, key('drive-maybe-64'));
+    await next(tester);
+    await next(tester);
+    await tap(tester, key('write-button'));
+    expect(key('confirm-write-unsure'), findsOneWidget);
+    expect(key('typed-size'), findsOneWidget);
+  });
+
+  testWidgets("my card isn't listed: the steps to try", (tester) async {
+    await startApp(tester, FakeEngine(step: Duration.zero));
+    await toCard(tester);
+    expect(find.text("My card isn't listed"), findsOneWidget);
+    expect(key('card-help-0'), findsNothing);
+    await tap(tester, key('card-help'));
+    for (var i = 0; i < 6; i++) {
+      expect(key('card-help-$i'), findsOneWidget);
+    }
+    expect(
+      find.textContaining('USB flash drives and external disks are not'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('On a Mac'), findsOneWidget);
   });
 
   for (final (drive, size, path) in [
-    ('usb-1tb', '1000', '/dev/sde'),
-    ('other-500', '500', '/dev/sdf'),
+    ('card-1tb', '1000', '/dev/sde'),
+    ('maybe-64', '64', '/dev/sdf'),
   ]) {
     testWidgets('the $drive needs its size typed before Write', (
       tester,
@@ -65,7 +136,6 @@ void main() {
       final engine = FakeEngine(step: Duration.zero);
       await startApp(tester, engine);
       await toCard(tester);
-      if (drive == 'other-500') await tap(tester, key('drives-show-all'));
       await tap(tester, key('drive-$drive'));
       await next(tester);
       await next(tester);
@@ -101,7 +171,7 @@ void main() {
           .cardWrite(
             device: arcS,
             drive: '/dev/sde',
-            fingerprint: 'fp-usb-1tb',
+            fingerprint: 'fp-card-1tb',
             keepLibrary: null,
             confirmSize: size,
             dryRun: dryRun,
@@ -123,7 +193,7 @@ void main() {
     DriveInfo drive(int bytes) => DriveInfo(
       id: 'd',
       path: '/dev/d',
-      kind: 'usb_disk',
+      kind: 'sd',
       bytes: bytes,
       fingerprint: 'fp',
     );

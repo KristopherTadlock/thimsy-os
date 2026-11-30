@@ -42,19 +42,19 @@ String stepLabel(AppLocalizations l, WizardStep s) => switch (s) {
 String needsWindowsText(AppLocalizations l, DeviceInfo? d) =>
     d?.hostMessage ?? l.needsWindowsDefault;
 
-/// What kind of drive [kind] (`drives`' `kind`) is, in the UI language.
-String driveKindLabel(AppLocalizations l, String kind) => switch (kind) {
-  'card' => l.driveKindCard,
-  'usb_flash' => l.driveKindUsbFlash,
-  'usb_disk' => l.driveKindUsbDisk,
-  _ => l.driveKindOther,
-};
+/// What kind of drive [d] is, in the UI language: an SD card, a card
+/// reader with no card in it, or a USB device that may be a card reader.
+String driveKindLabel(AppLocalizations l, DriveInfo d) => d.empty
+    ? l.driveKindReader
+    : d.unsure
+    ? l.driveKindMaybe
+    : l.driveKindCard;
 
 /// One line naming a drive: what it is, its size, its maker and model and
 /// the names of its volumes ("SD card · 31.9 GB · Generic STORAGE DEVICE ·
 /// NO NAME").
 String describeDrive(AppLocalizations l, DriveInfo d) => [
-  driveKindLabel(l, d.kind),
+  driveKindLabel(l, d),
   formatBytes(d.bytes),
   d.product,
   d.labels.join(', '),

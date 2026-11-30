@@ -86,7 +86,7 @@ case "$1" in
     ;;
   drives)
     printf '{"type":"drives","drives":[{"id":"d","path":"/dev/sdb",'
-    printf '"kind":"card","bytes":32000000000,"fingerprint":"fp"}]}\n'
+    printf '"kind":"sd","bytes":32000000000,"fingerprint":"fp"}]}\n'
     exec sleep 30
     ;;
   card-plan)
@@ -382,8 +382,8 @@ void main() {
       expect(engine.stderrLog.last, 'args: linux-catalog --lang en --json');
     });
 
-    test('drives watches, for a device, with --all', () async {
-      final run = engine.drives(device: 'p', all: true);
+    test('drives watches, for a device', () async {
+      final run = engine.drives(device: 'p');
       final events = <EngineEvent>[];
       final first = Completer<void>();
       run.events.listen((e) {
@@ -393,16 +393,19 @@ void main() {
       await first.future.timeout(const Duration(seconds: 10));
       expect(
         engine.stderrLog.last,
-        'args: drives --watch --all --device p --lang en --json',
+        'args: drives --watch --device p --lang en --json',
       );
       final drive = (events.first as DrivesEvent).drives.single;
       expect(drive.fingerprint, 'fp');
-      // Left out by the engine: 512, not 0.
+      // Left out by the engine: 512, not 0; a card in it that answered.
       expect(drive.sectorBytes, 512);
+      expect(drive.kind, 'sd');
+      expect(drive.media, isTrue);
+      expect(drive.probe, 'ok');
       await run.cancel();
     });
 
-    test('drives without a device or --all', () async {
+    test('drives without a device', () async {
       final run = engine.drives();
       final first = Completer<void>();
       run.events.listen((e) {

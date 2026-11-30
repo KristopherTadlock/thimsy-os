@@ -354,12 +354,20 @@ void main() {
         for (final d in list.drives) {
           expect(d.fingerprint, isNotEmpty, reason: d.id);
           expect(d.path, isNotEmpty, reason: d.id);
-          const kinds = ['card', 'usb_flash', 'usb_disk', 'other'];
-          expect(kinds, contains(d.kind), reason: d.id);
+          expect(['sd', 'maybe'], contains(d.kind), reason: d.id);
           expect(['plain', 'typed'], contains(d.confirm));
-          if (d.kind == 'other') expect(d.typed, isTrue, reason: d.id);
+          if (d.kind == 'maybe') expect(d.typed, isTrue, reason: d.id);
+          if (d.kind == 'sd') expect(d.reader, isNotNull, reason: d.id);
+          expect(['ok', 'timeout', 'error'], contains(d.probe));
+          if (!d.media) expect(d.refused, isNotNull, reason: d.id);
           if (d.refused != null) {
-            expect(['read_only', 'too_small'], contains(d.refused));
+            const refusals = [
+              'not_responding',
+              'no_card',
+              'read_only',
+              'too_small',
+            ];
+            expect(refusals, contains(d.refused));
           }
         }
       }

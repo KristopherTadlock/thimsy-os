@@ -225,18 +225,26 @@ void main() {
       expect(p.deviceFor(const {'memory': 'ddr5'}), isNull);
     });
 
-    test('drives: kind, library, confirm, refused and the fingerprint', () {
+    test('drives: kind, reader, library, confirm, refused and the '
+        'fingerprint', () {
       final e = EngineEvent.fromJson({
         'type': 'drives',
         'drives': [
           {
             'id': 'd1',
             'path': r'\\.\PhysicalDrive3',
-            'kind': 'card',
+            'kind': 'sd',
+            'reader': 'usb_id',
             'bus': 'usb',
             'vendor': 'Generic',
             'model': 'STORAGE DEVICE',
             'serial': 's1',
+            'usb_id': '05e3:0751',
+            'slot': r'USBSTOR\DISK&VEN_GENERIC\1&0',
+            'lun': 0,
+            'media': true,
+            'probe': 'ok',
+            'problem': null,
             'bytes': 31914983424,
             'sector_bytes': 512,
             'read_only': false,
@@ -259,21 +267,54 @@ void main() {
           {
             'id': 'd2',
             'path': '/dev/sde',
-            'kind': 'usb_disk',
+            'kind': 'maybe',
+            'reader': null,
             'bytes': 1000204886016,
             'read_only': true,
             'library': null,
             'confirm': 'typed',
-            'confirm_reason': 'usb_disk',
+            'confirm_reason': 'unsure',
             'refused': 'read_only',
             'fingerprint': 'fp2',
           },
+          {
+            'id': 'd3',
+            'path': '/dev/sdf',
+            'kind': 'sd',
+            'reader': 'multi_slot',
+            'bytes': 0,
+            'media': false,
+            'confirm': 'plain',
+            'refused': 'no_card',
+            'fingerprint': 'fp3',
+          },
+          {
+            'id': 'd4',
+            'path': '/dev/sdg',
+            'kind': 'maybe',
+            'bytes': 0,
+            'probe': 'timeout',
+            'problem': "it didn't answer within 3 seconds",
+            'confirm': 'typed',
+            'confirm_reason': 'unsure',
+            'refused': 'not_responding',
+            'fingerprint': 'fp4',
+          },
+          // A kind this app doesn't know: shown as unsure.
+          {'id': 'd5', 'path': '/dev/sdh', 'kind': 'new', 'bytes': 5, 'fingerprint': 'fp5'},
         ],
       });
       final drives = (e as DrivesEvent).drives;
       final card = drives.first;
       expect(card.path, r'\\.\PhysicalDrive3');
-      expect(card.kind, 'card');
+      expect(card.kind, 'sd');
+      expect(card.reader, 'usb_id');
+      expect(card.usbId, '05e3:0751');
+      expect(card.media, isTrue);
+      expect(card.probe, 'ok');
+      expect(card.problem, isNull);
+      expect(card.unsure, isFalse);
+      expect(card.empty, isFalse);
       expect(card.product, 'Generic STORAGE DEVICE');
       expect(card.labels, ['NO NAME']);
       expect(card.mounted, ['E:']);
@@ -282,14 +323,28 @@ void main() {
       expect(card.typed, isFalse);
       expect(card.refused, isNull);
       expect(card.wholeGb, '32');
-      final disk = drives.last;
+      final disk = drives[1];
+      expect(disk.unsure, isTrue);
+      expect(disk.reader, isNull);
       expect(disk.typed, isTrue);
-      expect(disk.confirmReason, 'usb_disk');
+      expect(disk.confirmReason, 'unsure');
       expect(disk.refused, 'read_only');
       expect(disk.readOnly, isTrue);
       expect(disk.library, isNull);
       expect(disk.wholeGb, '1000');
       expect(disk.product, isEmpty);
+      // Left out: a card that answered.
+      expect(disk.media, isTrue);
+      expect(disk.probe, 'ok');
+      final slot = drives[2];
+      expect(slot.media, isFalse);
+      expect(slot.empty, isTrue);
+      expect(slot.unsure, isFalse);
+      final stuck = drives[3];
+      expect(stuck.probe, 'timeout');
+      expect(stuck.problem, "it didn't answer within 3 seconds");
+      expect(stuck.refused, 'not_responding');
+      expect(drives[4].unsure, isTrue);
     });
 
     test('card_plan: parts, firmware, space and guides', () {
@@ -398,7 +453,7 @@ void main() {
       }) => DriveInfo(
         id: 'x',
         path: path,
-        kind: 'card',
+        kind: 'sd',
         serial: 's',
         bytes: bytes,
         fingerprint: fingerprint,

@@ -238,6 +238,13 @@ class _ConfirmWriteDialogState extends State<_ConfirmWriteDialog> {
                   ? l.confirmWriteLibraryBody(name)
                   : l.confirmWriteBody(name),
             ),
+            if (d.unsure) ...[
+              const SizedBox(height: 16),
+              Text(
+                l.driveMaybeNote,
+                key: const ValueKey('confirm-write-unsure'),
+              ),
+            ],
             if (d.typed) ...[
               const SizedBox(height: 16),
               Text(l.typeSizeToConfirm(d.wholeGb)),

@@ -198,10 +198,9 @@ class ProcessEngine extends Engine {
       (await _one<LinuxCatalogEvent>(['linux-catalog'])).catalog;
 
   @override
-  EngineRun drives({String? device, bool all = false}) => _start([
+  EngineRun drives({String? device}) => _start([
     'drives',
     '--watch',
-    if (all) '--all',
     if (device != null) ...['--device', device],
   ]);
 

@@ -546,13 +546,9 @@ class AppState extends ChangeNotifier {
         !_untestedAccepted.contains(d.id);
   }
 
-  /// The cards and USB drives listed now (`drives --watch`, on the card,
-  /// contents, review and write steps).
+  /// The SD card slots and readers listed now, empty ones too (`drives
+  /// --watch`, on the card, contents, review and write steps).
   List<DriveInfo> drives = const [];
-
-  /// Also lists external drives on other buses (each needs the typed
-  /// confirmation).
-  bool drivesShowAll = false;
   EngineRun? _drivesHandle;
   StreamSubscription<EngineEvent>? _drivesSub;
 
@@ -1443,7 +1439,7 @@ class AppState extends ChangeNotifier {
   void startDrives() {
     if (_drivesHandle != null || _shutDown || !linux) return;
     drivesError = null;
-    final run = engine.drives(device: linuxDevice?.id, all: drivesShowAll);
+    final run = engine.drives(device: linuxDevice?.id);
     _drivesHandle = run;
     // The watch ended by itself: what it saw is no longer known.
     void ended(ErrorEvent error) {
@@ -1488,22 +1484,6 @@ class AppState extends ChangeNotifier {
     drivesError = null;
     await h?.cancel();
     await sub?.cancel();
-  }
-
-  Future<void> setDrivesShowAll(bool v) async {
-    if (busy || drivesShowAll == v) return;
-    drivesShowAll = v;
-    // Hiding the other drives drops a pick among them; it wasn't removed.
-    if (!v && pickedDrive?.kind == 'other') {
-      pickedDrive = null;
-      _backTo(WizardStep.card);
-    }
-    notifyListeners();
-    if (_drivesHandle != null || drivesError != null) {
-      await stopDrives();
-      startDrives();
-      notifyListeners();
-    }
   }
 
   /// A new listing. The pick stays only while the same drive is listed

@@ -174,8 +174,8 @@ class LinuxCatalogEvent extends EngineEvent {
   const LinuxCatalogEvent(this.catalog);
 }
 
-/// `drives`: the cards and USB drives this computer has now (again on
-/// every change with `--watch`).
+/// `drives`: the SD card slots and card readers this computer has now,
+/// empty ones too (again on every change with `--watch`).
 class DrivesEvent extends EngineEvent {
   final List<DriveInfo> drives;
   const DrivesEvent(this.drives);
@@ -834,18 +834,36 @@ class CardLibrary {
   }
 }
 
-/// One card or USB drive from `drives`. The engine never lists the
-/// computer's own disks.
+/// One SD card slot from `drives`: a built-in slot or a USB card reader,
+/// with or without a card in it. The engine never lists the computer's own
+/// disks, USB flash drives or external disks.
 class DriveInfo {
   final String id;
   final String path;
 
-  /// `card`, `usb_flash`, `usb_disk` or `other`.
+  /// `sd`, or `maybe`: a USB device the engine can't tell is a card reader
+  /// (listed with a note; its Write needs the size typed).
   final String kind;
+
+  /// What showed the engine an `sd` drive is a card (`sd_slot`, `usb_id`,
+  /// …), or null.
+  final String? reader;
   final String bus;
   final String vendor;
   final String model;
   final String serial;
+
+  /// `vid:pid` of the USB device it sits behind, or null.
+  final String? usbId;
+
+  /// A card is in it (false for an empty slot).
+  final bool media;
+
+  /// `ok`, `timeout` or `error`: whether the device answered.
+  final String probe;
+
+  /// Why it didn't answer, in the engine's words (English), or null.
+  final String? problem;
   final int bytes;
   final int sectorBytes;
   final bool readOnly;
@@ -858,17 +876,23 @@ class DriveInfo {
   final String confirm;
   final String? confirmReason;
 
-  /// `read_only`, `too_small`, or null when it can be picked.
+  /// `not_responding`, `no_card`, `read_only`, `too_small`, or null when it
+  /// can be picked.
   final String? refused;
   final String fingerprint;
   const DriveInfo({
     required this.id,
     required this.path,
     required this.kind,
+    this.reader,
     this.bus = '',
     this.vendor = '',
     this.model = '',
     this.serial = '',
+    this.usbId,
+    this.media = true,
+    this.probe = 'ok',
+    this.problem,
     required this.bytes,
     this.sectorBytes = 512,
     this.readOnly = false,
@@ -885,11 +909,17 @@ class DriveInfo {
   factory DriveInfo.fromJson(Map<String, dynamic> j) => DriveInfo(
     id: _s(j['id']),
     path: _s(j['path']),
-    kind: _s(j['kind'], 'other'),
+    // A kind this app doesn't know is shown with the unsure drives' note.
+    kind: _s(j['kind'], 'maybe'),
+    reader: _label(j['reader']),
     bus: _s(j['bus']),
     vendor: _s(j['vendor']),
     model: _s(j['model']),
     serial: _s(j['serial']),
+    usbId: _label(j['usb_id']),
+    media: j['media'] != false,
+    probe: _s(j['probe'], 'ok'),
+    problem: _label(j['problem']),
     bytes: _i(j['bytes']),
     // 512 when the engine leaves it out (or sends 0).
     sectorBytes: _i(j['sector_bytes']) > 0 ? _i(j['sector_bytes']) : 512,
@@ -906,6 +936,12 @@ class DriveInfo {
 
   /// The user must type the size to confirm the write.
   bool get typed => confirm == 'typed';
+
+  /// The engine can't tell whether it is a card reader.
+  bool get unsure => kind != 'sd';
+
+  /// A slot with no card in it.
+  bool get empty => refused == 'no_card';
 
   /// The size in whole GB (10^9 bytes, halves rounded up), as typed to
   /// confirm and sent as `--confirm-size`: the engine's `whole_gb`.

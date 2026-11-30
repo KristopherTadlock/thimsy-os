@@ -57,7 +57,7 @@ void main() {
     expect(key('card-written'), findsOneWidget);
   });
 
-  testWidgets('the USB disk needs its size typed again on the retry', (
+  testWidgets('the 1 TB card needs its size typed again on the retry', (
     tester,
   ) async {
     final engine = FakeEngine(step: Duration.zero);
@@ -65,12 +65,12 @@ void main() {
     engine.cardErrors.add(
       const FakeCardError('write', 'write_failed', driveAfter: true),
     );
-    await toReview(tester, drive: 'usb-1tb');
+    await toReview(tester, drive: 'card-1tb');
     await confirmWrite(tester, typed: '1000');
     expect(engine.lastConfirmSize, 1000);
     expect(
       s.pickedDrive?.fingerprint,
-      FakeEngine.wipedFingerprint('usb-1tb'),
+      FakeEngine.wipedFingerprint('card-1tb'),
     );
     await tap(tester, key('card-try-again'));
     await tap(tester, key('write-button'));

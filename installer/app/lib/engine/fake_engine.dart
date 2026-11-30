@@ -958,18 +958,27 @@ class FakeEngine extends Engine {
     ],
   };
 
-  /// The fake drives, by id: a 32 GB card, a 32 GB card with a Thimsy
-  /// games drive, a 4 GB USB stick, a write-protected card, a 1 TB USB
-  /// disk and a Thunderbolt drive (listed only with `--all`).
+  /// The fake drives, by id, as the engine's rules list them (OA-61: SD
+  /// cards only): a 32 GB card in a USB reader known by its id, a 32 GB
+  /// card in the computer's SD slot with a Thimsy games drive, a 4 GB card
+  /// (too small), a write-protected card, a 1 TB card (typed: large), a
+  /// 64 GB card in a USB device that can't be told from a flash drive
+  /// (typed: unsure), the empty second slot of a multi-slot reader, and a
+  /// USB device that doesn't answer. USB flash drives and external disks are
+  /// never listed, so there are none.
   static final Map<String, Map<String, dynamic>> fakeDrives = {
     'card-32': {
       'id': 'card-32',
       'path': '/dev/sdb',
-      'kind': 'card',
+      'kind': 'sd',
+      'reader': 'usb_id',
       'bus': 'usb',
       'vendor': 'Generic',
       'model': 'STORAGE DEVICE',
       'serial': '000000000001',
+      'usb_id': '05e3:0751',
+      'media': true,
+      'probe': 'ok',
       'bytes': 31914983424,
       'sector_bytes': 512,
       'read_only': false,
@@ -983,11 +992,14 @@ class FakeEngine extends Engine {
     'card-lib': {
       'id': 'card-lib',
       'path': '/dev/mmcblk0',
-      'kind': 'card',
-      'bus': 'sd',
+      'kind': 'sd',
+      'reader': 'sd_protocol',
+      'bus': 'mmc',
       'vendor': 'SanDisk',
       'model': 'SC32G',
       'serial': '000000000002',
+      'media': true,
+      'probe': 'ok',
       'bytes': 31914983424,
       'sector_bytes': 512,
       'read_only': false,
@@ -1003,32 +1015,39 @@ class FakeEngine extends Engine {
       'confirm_reason': null,
       'fingerprint': 'fp-card-lib',
     },
-    'usb-4': {
-      'id': 'usb-4',
+    'card-4': {
+      'id': 'card-4',
       'path': '/dev/sdc',
-      'kind': 'usb_flash',
+      'kind': 'sd',
+      'reader': 'name',
       'bus': 'usb',
-      'vendor': 'Kingston',
-      'model': 'DataTraveler',
+      'vendor': 'Generic',
+      'model': 'microSD Reader',
       'serial': '000000000003',
-      'bytes': 4000000000,
+      'usb_id': '1234:5678',
+      'media': true,
+      'probe': 'ok',
+      'bytes': 3965190144,
       'sector_bytes': 512,
       'read_only': false,
-      'labels': ['STICK'],
+      'labels': ['OLD'],
       'filesystems': ['fat32'],
       'mounted': <String>[],
       'confirm': 'plain',
       'confirm_reason': null,
-      'fingerprint': 'fp-usb-4',
+      'fingerprint': 'fp-card-4',
     },
     'card-ro': {
       'id': 'card-ro',
       'path': '/dev/sdd',
-      'kind': 'card',
+      'kind': 'sd',
+      'reader': 'name',
       'bus': 'usb',
       'vendor': 'Generic',
       'model': 'SD/MMC',
       'serial': '000000000004',
+      'media': true,
+      'probe': 'ok',
       'bytes': 15931539456,
       'sector_bytes': 512,
       'read_only': true,
@@ -1039,41 +1058,93 @@ class FakeEngine extends Engine {
       'confirm_reason': null,
       'fingerprint': 'fp-card-ro',
     },
-    'usb-1tb': {
-      'id': 'usb-1tb',
+    'card-1tb': {
+      'id': 'card-1tb',
       'path': '/dev/sde',
-      'kind': 'usb_disk',
+      'kind': 'sd',
+      'reader': 'usb_id',
       'bus': 'usb',
-      'vendor': 'WD',
-      'model': 'Elements',
+      'vendor': 'Realtek',
+      'model': 'RTS5411 Card Reader',
       'serial': '000000000005',
+      'usb_id': '0bda:0316',
+      'media': true,
+      'probe': 'ok',
       'bytes': 1000204886016,
       'sector_bytes': 512,
       'read_only': false,
-      'labels': ['Backup'],
-      'filesystems': ['ntfs'],
-      'mounted': ['/media/you/Backup'],
+      'labels': ['SDXC'],
+      'filesystems': ['exfat'],
+      'mounted': ['/media/you/SDXC'],
       'confirm': 'typed',
-      'confirm_reason': 'usb_disk',
-      'fingerprint': 'fp-usb-1tb',
+      'confirm_reason': 'large',
+      'fingerprint': 'fp-card-1tb',
     },
-    'other-500': {
-      'id': 'other-500',
+    'maybe-64': {
+      'id': 'maybe-64',
       'path': '/dev/sdf',
-      'kind': 'other',
-      'bus': 'thunderbolt',
-      'vendor': 'Samsung',
-      'model': 'T7',
+      'kind': 'maybe',
+      'reader': null,
+      'bus': 'usb',
+      'vendor': 'Generic',
+      'model': 'Mass Storage Device',
       'serial': '000000000006',
-      'bytes': 500107862016,
+      'usb_id': '1234:abcd',
+      'media': true,
+      'probe': 'ok',
+      'bytes': 63864569856,
+      'sector_bytes': 512,
+      'read_only': false,
+      'labels': ['UNTITLED'],
+      'filesystems': ['exfat'],
+      'mounted': <String>[],
+      'confirm': 'typed',
+      'confirm_reason': 'unsure',
+      'fingerprint': 'fp-maybe-64',
+    },
+    'slot-empty': {
+      'id': 'slot-empty',
+      'path': '/dev/sdg',
+      'kind': 'sd',
+      'reader': 'usb_id',
+      'bus': 'usb',
+      'vendor': 'Generic',
+      'model': 'STORAGE DEVICE',
+      'serial': '000000000001',
+      'usb_id': '05e3:0751',
+      'media': false,
+      'probe': 'ok',
+      'bytes': 0,
+      'sector_bytes': 512,
+      'read_only': false,
+      'labels': <String>[],
+      'filesystems': <String>[],
+      'mounted': <String>[],
+      'confirm': 'plain',
+      'confirm_reason': null,
+      'fingerprint': 'fp-slot-empty',
+    },
+    'stuck': {
+      'id': 'stuck',
+      'path': '/dev/sdh',
+      'kind': 'maybe',
+      'reader': null,
+      'bus': 'usb',
+      'vendor': '',
+      'model': '',
+      'serial': '',
+      'media': true,
+      'probe': 'timeout',
+      'problem': "it didn't answer within 3 seconds",
+      'bytes': 0,
       'sector_bytes': 512,
       'read_only': false,
       'labels': <String>[],
       'filesystems': <String>[],
       'mounted': <String>[],
       'confirm': 'typed',
-      'confirm_reason': 'other_bus',
-      'fingerprint': 'fp-other-500',
+      'confirm_reason': 'unsure',
+      'fingerprint': 'fp-stuck',
     },
   };
 
@@ -1103,16 +1174,18 @@ class FakeEngine extends Engine {
     'fingerprint': wipedFingerprint(raw['id'] as String),
   };
 
-  /// What the fake `drives` lists now (before `--all` and `--device` are
-  /// applied). Change it with [pushDrives].
+  /// What the fake `drives` lists now (before `--device` is applied).
+  /// Change it with [pushDrives].
   List<Map<String, dynamic>> driveList = [
     for (final id in const [
       'card-32',
       'card-lib',
-      'usb-4',
+      'card-4',
       'card-ro',
-      'usb-1tb',
-      'other-500',
+      'card-1tb',
+      'maybe-64',
+      'slot-empty',
+      'stuck',
     ])
       fakeDrives[id]!,
   ];
@@ -1123,7 +1196,7 @@ class FakeEngine extends Engine {
   void pushDrives(List<Map<String, dynamic>> drives) {
     driveList = drives;
     for (final w in _driveWatches.toList()) {
-      w.add(_drivesEvent(w.device, w.all));
+      w.add(_drivesEvent(w.device));
     }
   }
 
@@ -1154,9 +1227,10 @@ class FakeEngine extends Engine {
 
   /// What the engine's `check` stage refuses (`confirmed_drive` in
   /// cardwrite.rs), from the drive as listed now: one that isn't the
-  /// chosen card any more, a `typed` drive written without its size typed
-  /// ([confirmSize], in whole GB as `whole_gb` rounds; a dry run needs
-  /// none), and a games drive flag that doesn't fit it.
+  /// chosen card any more, an empty slot or a device that doesn't answer,
+  /// a `typed` drive written without its size typed ([confirmSize], in
+  /// whole GB as `whole_gb` rounds; a dry run needs none), and a games
+  /// drive flag that doesn't fit it.
   ErrorEvent? _refusal(
     String path,
     String fingerprint,
@@ -1169,6 +1243,15 @@ class FakeEngine extends Engine {
       return ErrorEvent(
         code: 'drive_changed',
         message: "$path isn't the card that was chosen",
+        hint: 'The card was removed or changed. Choose it again.',
+      );
+    }
+    if (now['media'] == false || (now['probe'] ?? 'ok') != 'ok') {
+      return ErrorEvent(
+        code: 'drive_changed',
+        message: now['media'] == false
+            ? '$path has no card in it'
+            : "$path isn't answering",
         hint: 'The card was removed or changed. Choose it again.',
       );
     }
@@ -1215,18 +1298,23 @@ class FakeEngine extends Engine {
   /// that doesn't send them: Done falls back to the plan's.
   bool resultGuides = true;
 
-  DrivesEvent _drivesEvent(String? device, bool all) => DrivesEvent([
+  /// The listing as the engine refuses its drives: not answering, no card,
+  /// write-protected, then (with a device) too small.
+  DrivesEvent _drivesEvent(String? device) => DrivesEvent([
     for (final raw in driveList)
-      if (all || raw['kind'] != 'other')
-        DriveInfo.fromJson({
-          ...raw,
-          'library': device == null ? null : raw['library'],
-          'refused': raw['read_only'] == true
-              ? 'read_only'
-              : device != null && (raw['bytes'] as int) < cardMinBytes
-              ? 'too_small'
-              : null,
-        }),
+      DriveInfo.fromJson({
+        ...raw,
+        'library': device == null ? null : raw['library'],
+        'refused': (raw['probe'] ?? 'ok') != 'ok'
+            ? 'not_responding'
+            : raw['media'] == false
+            ? 'no_card'
+            : raw['read_only'] == true
+            ? 'read_only'
+            : device != null && (raw['bytes'] as int) < cardMinBytes
+            ? 'too_small'
+            : null,
+      }),
   ]);
 
   @override
@@ -1237,11 +1325,11 @@ class FakeEngine extends Engine {
   }
 
   @override
-  EngineRun drives({String? device, bool all = false}) {
-    calls.add('drives${all ? ' all' : ''}${device == null ? '' : ' $device'}');
-    final watch = _FakeWatch(device, all, _driveWatches.remove);
+  EngineRun drives({String? device}) {
+    calls.add('drives${device == null ? '' : ' $device'}');
+    final watch = _FakeWatch(device, _driveWatches.remove);
     _driveWatches.add(watch);
-    _tick().then((_) => watch.add(_drivesEvent(device, all)));
+    _tick().then((_) => watch.add(_drivesEvent(device)));
     return watch;
   }
 
@@ -1609,11 +1697,10 @@ class FakeEngine extends Engine {
 /// A `--watch` run the fake pushes listings to until it's cancelled.
 class _FakeWatch implements EngineRun {
   final String? device;
-  final bool all;
   final bool Function(_FakeWatch) _onCancel;
   final StreamController<EngineEvent> _out = StreamController();
 
-  _FakeWatch(this.device, this.all, this._onCancel);
+  _FakeWatch(this.device, this._onCancel);
 
   void add(EngineEvent e) {
     if (!_out.isClosed) _out.add(e);

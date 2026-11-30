@@ -6,9 +6,11 @@ import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
 
-/// Choose the microSD card: a live list of the cards and USB drives the
-/// engine lists (never the computer's own disks). Write-protected and too
-/// small drives can't be picked.
+/// Choose the microSD card: a live list of the SD card slots and USB card
+/// readers the engine finds, empty ones too (never the computer's own
+/// disks, USB flash drives or external disks: OA-61). Empty slots,
+/// devices that don't answer, write-protected and too small cards can't be
+/// picked. "My card isn't listed" says what to try.
 class CardScreen extends StatelessWidget {
   const CardScreen({super.key});
 
@@ -68,21 +70,52 @@ class CardScreen extends StatelessWidget {
                 : null,
           ),
         const SizedBox(height: 8),
-        SwitchListTile(
-          key: const ValueKey('drives-show-all'),
-          contentPadding: EdgeInsets.zero,
-          title: Text(l.drivesShowAll),
-          subtitle: Text(l.drivesShowAllHelp),
-          value: s.drivesShowAll,
-          onChanged: s.busy ? null : s.setDrivesShowAll,
-        ),
+        const CardHelp(),
+      ],
+    );
+  }
+}
+
+/// "My card isn't listed": what to try, in order.
+class CardHelp extends StatelessWidget {
+  const CardHelp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final steps = [
+      l.cardHelpInsert,
+      l.cardHelpReinsert,
+      l.cardHelpReader,
+      l.cardHelpNoCard,
+      l.cardHelpSdOnly,
+      l.cardHelpMac,
+    ];
+    return ExpansionTile(
+      key: const ValueKey('card-help'),
+      tilePadding: EdgeInsets.zero,
+      childrenPadding: const EdgeInsets.only(bottom: 8),
+      leading: const Icon(Icons.help_outline),
+      title: Text(l.cardHelpTitle),
+      expandedCrossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final (i, step) in steps.indexed)
+          ListTile(
+            key: ValueKey('card-help-$i'),
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: CircleAvatar(radius: 12, child: Text('${i + 1}')),
+            title: Text(step),
+          ),
       ],
     );
   }
 }
 
 /// One drive: what it is, its size, its maker, the volumes on it now, and
-/// why it can't be picked or needs the typed confirmation.
+/// why it can't be picked (no card in it, not answering, write-protected,
+/// too small) or needs the typed confirmation (a USB device that may not be
+/// a card reader, a large card, other volumes on it).
 class DriveTile extends StatelessWidget {
   final DriveInfo drive;
 
@@ -104,17 +137,22 @@ class DriveTile extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final d = drive;
     final refusal = switch (d.refused) {
+      'not_responding' => l.driveNotResponding,
+      'no_card' => l.driveNoCard,
       'read_only' => l.driveReadOnly,
       'too_small' => l.driveTooSmall(formatBytes(minBytes)),
       null => null,
       _ => l.errTitleUnknown,
     };
+    final problem = d.refused == 'not_responding' ? d.problem : null;
     final lines = [
       if (d.product.isNotEmpty) d.product,
       if (d.labels.isNotEmpty) l.driveLabels(d.labels.join(', ')),
       if (d.mounted.isNotEmpty) l.driveMounted(d.mounted.join(', ')),
       if (d.library != null) l.driveHasLibrary,
       ?refusal,
+      ?problem,
+      if (refusal == null && d.unsure) l.driveMaybeNote,
       if (refusal == null && d.typed) l.driveTyped,
     ];
     return Card(
@@ -134,14 +172,21 @@ class DriveTile extends StatelessWidget {
           selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
         ),
         title: Text(
-          '${driveKindLabel(l, d.kind)} · ${formatBytes(d.bytes)}',
+          [
+            driveKindLabel(l, d),
+            if (d.media && d.bytes > 0) formatBytes(d.bytes),
+          ].join(' · '),
         ),
         subtitle: lines.isEmpty ? null : Text(lines.join('\n')),
-        trailing: Icon(switch (d.kind) {
-          'card' => Icons.sd_card,
-          'usb_flash' || 'usb_disk' => Icons.usb,
-          _ => Icons.storage,
-        }),
+        trailing: Icon(
+          d.refused == 'not_responding'
+              ? Icons.sd_card_alert
+              : d.empty
+              ? Icons.sd_card_outlined
+              : d.unsure
+              ? Icons.usb
+              : Icons.sd_card,
+        ),
       ),
     );
   }

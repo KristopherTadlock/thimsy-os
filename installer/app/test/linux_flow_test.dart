@@ -55,12 +55,13 @@ void main() {
     );
     await tap(tester, key('untested-continue'));
 
-    // The card step lists the cards and USB drives, not the other bus.
+    // The card step lists the SD cards and card readers, empty ones too.
     expect(find.text('Choose the microSD card'), findsOneWidget);
     expect(engine.calls, contains('drives $arcD'));
     expect(key('drive-card-32'), findsOneWidget);
-    expect(key('drive-usb-1tb'), findsOneWidget);
-    expect(key('drive-other-500'), findsNothing);
+    expect(key('drive-card-1tb'), findsOneWidget);
+    expect(key('drive-maybe-64'), findsOneWidget);
+    expect(key('drive-slot-empty'), findsOneWidget);
     expect(find.textContaining('Names: NO NAME'), findsOneWidget);
     expect(nextEnabled(tester), isFalse);
     await tap(tester, key('drive-card-32'));
