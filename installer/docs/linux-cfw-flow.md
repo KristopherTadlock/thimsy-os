@@ -467,7 +467,7 @@ In `thimsy-engine/src`, so the tests follow `src/tests/`:
 | `bmap.rs` | bmap 2.0 (per-range sha256) reader, with `roxmltree` |
 | `gpt.rs` | GPT build and read: protective MBR, both headers, entries from a layout, CRC32, mixed-endian GUIDs, the vold check |
 | `fatpack.rs` | makes the info FAT whole, in memory, by the fork's spec (`docs/linux/info-fat.md`); no FAT crate |
-| `exfat.rs` | formats the games drive's exFAT by Microsoft's exFAT specification (OA-66 A65): boot regions and their checksum, FAT, allocation bitmap, up-case table and its checksum, root folder with the label; no exFAT crate |
+| `exfat.rs` | formats the games drive's exFAT by Microsoft's exFAT specification (OA-66 A65): boot regions and their checksum, FAT, allocation bitmap, up-case table (the specification's recommended one, checksum `E619D30Dh`) and its checksum, root folder with the label; no exFAT crate |
 | `cardwrite.rs` | the assembler and write job (5.4) over a `Target` (write at, read at, flush, size), with `FileTarget` for tests; `card-assemble` uses it with a file target |
 | `broker.rs` | Windows only: the elevated `disk-broker` and its pipe protocol |
 | `mountveto.rs` | macOS only: a DiskArbitration mount-approval callback that refuses every mount of the target disk until eject |
@@ -1154,7 +1154,7 @@ swapping a card, the wipe's new fingerprint). Like the engine, it refuses a
   clusters in the bitmap, the up-case table's checksum and its 65,536
   mappings, the label, and the card writer's D60 check);
   `the_cluster_size_follows_the_volume_size`;
-  `the_up_case_table_maps_every_character_as_upper_says`;
+  `the_up_case_table_is_the_specifications_recommended_one`;
   `the_main_boot_region_is_written_last`;
   `the_serial_number_is_the_callers_and_nothing_else_changes`;
   `labels_and_sizes_are_checked`.
