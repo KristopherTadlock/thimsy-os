@@ -694,35 +694,18 @@ def board_id_text(dev: dict) -> str:
 # --- the FAT count ------------------------------------------------------------------------
 
 def fat_geometry(part_bytes: int) -> Dict[str, int]:
-    """The info FAT's shape for a partition size (DEVICE-CATALOG.md 6.1, 6.1.1), by the rule
-    the installer's fatpack.rs uses: FAT16 from 16 MiB, FAT12 below; 512-byte sectors, 1
-    reserved sector, two FATs, 512 root entries; the smallest power-of-two cluster that gives
-    a FAT12 of 16 to 4,068 clusters or a FAT16 of 4,101 to 32,768 clusters (2 KiB clusters at
-    64 MiB, 4 KiB at 128 MiB, 8 KiB at 256 MiB). card_image.py's 1 MiB FAT12 (one sector a
-    cluster) is this rule's answer too."""
-    if part_bytes % 512 or part_bytes // 512 < 64:
-        raise CatalogError("an info partition of %d bytes is not supported" % part_bytes)
-    total = part_bytes // 512
-    bits = 16 if part_bytes >= 16 * MIB else 12
-    root_sectors = 512 * 32 // 512
-    low, high = (4085 + 16, 32768) if bits == 16 else (16, 4085 - 17)
-    spc = 1
-    while spc <= 128:
-        fat_sectors = 1
-        while True:
-            used = 1 + 2 * fat_sectors + root_sectors
-            if used >= total:
-                clusters = 0
-                break
-            clusters = (total - used) // spc
-            need = (clusters + 2) * 2 if bits == 16 else ((clusters + 2) * 3 + 1) // 2
-            if (need + 511) // 512 <= fat_sectors:
-                break
-            fat_sectors += 1
-        if low <= clusters <= high:
-            return {"bits": bits, "cluster_bytes": spc * 512, "clusters": clusters, "root_entries": 512}
-        spc *= 2
-    raise CatalogError("no FAT%d cluster size fits %d bytes" % (bits, part_bytes))
+    """The info FAT's shape for a partition size (DEVICE-CATALOG.md 6.1, 6.1.1), by
+    docs/linux/info-fat.md's rule, which card_image.py writes and the installer's fatpack.rs
+    follows: FAT16 from 16 MiB, FAT12 below; 512-byte sectors, 1 reserved sector, two FATs,
+    512 root entries; the smallest power-of-two cluster that gives a FAT12 of 16 to 4,068
+    clusters or a FAT16 of 4,101 to 32,768 clusters (2 KiB clusters at 64 MiB, 4 KiB at
+    96 and 128 MiB, 8 KiB at 256 MiB). card_image.fat_geometry is the one copy of the rule."""
+    try:
+        g = card_image.fat_geometry(part_bytes)
+    except card_image.Refused as exc:
+        raise CatalogError(str(exc))
+    return {"bits": 16 if g.fat16 else 12, "cluster_bytes": g.cluster_bytes, "clusters": g.clusters,
+            "root_entries": card_image.ROOT_ENTRIES}
 
 
 def _dir_entries(name: str) -> int:

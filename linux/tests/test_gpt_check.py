@@ -33,7 +33,8 @@ LINUXFS = "0FC63DAF-8483-4772-8E79-3D69D8477DE4"
 
 MIB_S = 2048  # sectors per MiB
 # The E.6 layout, shrunk: 1 MiB regions tiled from LBA 16384 with equal spares,
-# then info (OA-2), 1 MiB right behind data.
+# then info (OA-2), 1 MiB (QEMU's size) right behind data; RK3566's 64 MiB info
+# is info_image()'s.
 DATA_END = 16384 + 7 * MIB_S          # first LBA after data
 INFO = ("info", BASIC, DATA_END, MIB_S)
 GOOD = [
@@ -317,12 +318,57 @@ class GptCheckTest(unittest.TestCase):
             ("gap", [GOOD[i] for i in range(4)] + [("info", BASIC, DATA_END + MIB_S, MIB_S)],
              TOTAL + MIB_S, DATA_END + MIB_S, "right behind data"),
             ("size", GOOD[:4] + [("info", BASIC, DATA_END, 2 * MIB_S)], TOTAL + MIB_S,
-             DATA_END, "must be 1 MiB"),
+             DATA_END, "it must be 1 MiB (no firmware pack, QEMU) or a multiple of 32 MiB"),
         ]
         for what, parts, total, at, needle in cases:
             with self.subTest(what=what):
                 write_image(self.img, parts, total, fs={at: fat12_boot_sector()})
                 self.assertFails(self.check(), needle)
+
+    def info_image(self, mib: int, *, at: int = DATA_END) -> int:
+        """The layout with info of mib MiB (RK3566's is 64) and the tail behind it; returns
+        where games would start."""
+        end = DATA_END + mib * MIB_S
+        write_image(self.img, GOOD[:4] + [("info", BASIC, at, mib * MIB_S)], end + MIB_S,
+                    fs={at: fat12_boot_sector()})
+        return end + 2 * MIB_S
+
+    def test_info_sizes(self):
+        """DEVICE-CATALOG.md 6.5: info's size is the layout's (--info-mib, card.conf's
+        CARD_INFO_MIB), a multiple of 32 MiB up to 256 MiB, or QEMU's 1 MiB; the tail and the
+        games gap count from its end as before."""
+        games = self.info_image(64)
+        self.assertEqual(self.check().errors, [])
+        self.assertEqual(self.check(info_mib=64).errors, [])
+        self.assertFails(self.check(info_mib=1), "info is 67108864 bytes; the layout's is 1 MiB")
+        self.assertFails(self.check(info_mib=96), "the layout's is 96 MiB")
+        self.assertFails(self.check(info_mib=48), "--info-mib 48 is not an info size")
+        # The tail: the image ends 1 MiB after the 64 MiB info, and games 2 MiB after it.
+        backup_end = self.check().info["image"]["sectors"]
+        self.assertEqual(backup_end + MIB_S, games)
+        for mib in (48, 3, 288):
+            with self.subTest(mib=mib):
+                self.info_image(mib)
+                self.assertFails(self.check(),
+                                 "info is %d bytes; it must be 1 MiB" % (mib * 1024 * 1024))
+        write_image(self.img, total=TOTAL)
+        self.assertEqual(self.check(info_mib=1).errors, [])
+        self.assertFails(self.check(info_mib=64), "the layout's is 64 MiB")
+
+    def test_card_with_a_64_mib_info(self):
+        """A booted RK3566 card: info retired, 64 MiB, games from 2 MiB after it."""
+        end = DATA_END + 64 * MIB_S
+        games = end + 2 * MIB_S
+        card = games + 4 * MIB_S
+        parts = GOOD[:4] + [("info", RESERVED, DATA_END, 64 * MIB_S),
+                            ("games", BASIC, games, card - 34 - games + 1)]
+        write_image(self.img, parts, card, fs={DATA_END: fat12_boot_sector(),
+                                               games: exfat_boot_sector()})
+        self.assertEqual(self.check(mode="card", info_mib=64).errors, [])
+        parts[5] = ("games", BASIC, games - MIB_S, card - 34 - games + MIB_S + 1)
+        write_image(self.img, parts, card, fs={DATA_END: fat12_boot_sector(),
+                                               games - MIB_S: exfat_boot_sector()})
+        self.assertFails(self.check(mode="card", info_mib=64), "device-safety-2")
 
     def test_info_in_another_slot(self):
         write_image(self.img, slots=[0, 1, 2, 3, 5])
@@ -547,6 +593,14 @@ class GptCheckTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
             self.run_cli(self.img, "--release", "1.2.0")
+        self.assertEqual(cm.exception.code, 2)
+        rc, _ = self.run_cli(self.img, "--family", "rk3566", "--info-mib", "1")
+        self.assertEqual(rc, 0)
+        rc, out = self.run_cli(self.img, "--family", "rk3566", "--info-mib", "64")
+        self.assertEqual(rc, 1)
+        self.assertIn("the layout's is 64 MiB", out)
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
+            self.run_cli(self.img, "--info-mib", "40")
         self.assertEqual(cm.exception.code, 2)
 
         missing = os.path.join(self.tmp, "missing.img")

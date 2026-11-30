@@ -81,9 +81,12 @@ library), OA-56.
   Anbernic's specification); the ARC-S has neither.
 - The card (IMPLEMENTATION E.6, `board/rk3566/genimage.cfg`): raw
   `idbloader` at 32 KiB, `uboot`, `boot`, `root` (EROFS, read-only), `data`
-  (ext4, `/storage`), `info` (1 MiB FAT12 `THIMSY-INFO` with `README.TXT`,
-  made byte by byte by `tools/card_image.py info`), image end at 2410 MiB,
-  then `games` (exFAT) made by `D60firstboot` at 2411 MiB. `gpt_check.py`
+  (ext4, `/storage`), `info` (64 MiB FAT16 `THIMSY-INFO` with `README.TXT`
+  and an empty `firmware/`, made byte by byte by `tools/card_image.py info`
+  by [info-fat.md](info-fat.md)), image end at 2473 MiB, then `games`
+  (exFAT) made by `D60firstboot` at 2474 MiB. Until 2026-11-30 info was a
+  1 MiB FAT12 with `README.TXT` only, the image ended at 2410 MiB and games
+  started at 2411 MiB (QEMU's disk keeps that layout). `gpt_check.py`
   checks every cfg and image. GUIDs are pinned per release and device
   (`card_image.py cfg`), and `D60firstboot` step R makes them random on a
   card's first boot.
@@ -764,8 +767,8 @@ network), and `fwpack` (6.4). `build` and `check` never use the network.
 
 ### 6.1 The info partition holds the firmware pack
 
-Today the info entry (entry 5, basic data, FAT12 `THIMSY-INFO`, 1 MiB) holds
-only `README.TXT`. It becomes:
+The info entry (entry 5, basic data, `THIMSY-INFO`) was a 1 MiB FAT12 holding
+only `README.TXT`. Since 2026-11-30 (6.5) it is, on RK3566, a 64 MiB FAT16:
 
 ```
 THIMSY-INFO (FAT16)
@@ -813,7 +816,10 @@ least 16 MiB free".
   This moves the games start once, from 2411 MiB, before any Linux card has
   shipped (W7-CARD-10's reason holds). D60firstboot already computes the
   games start from the last entry, so only its comments and the docs
-  change.
+  changed. Done 2026-11-30: `board/rk3566/genimage.cfg` has info at 2408 MiB,
+  64 MiB, and the image ends at 2473 MiB; `board/rk3566/card.conf` has
+  `CARD_INFO_MIB=64` (QEMU's has 1), and `tests/test_layout.py` holds it equal
+  to `families.json`'s `info_mib`.
 - **FAT16** when the partition is 16 MiB or more, FAT12 below. At 64 MiB the
   clusters are 2 KiB (32,695 clusters, a data area of 63.86 MiB), so the
   slack of RK3566's largest list (67 files) is under 0.1 MiB; at 96 MiB
@@ -825,15 +831,17 @@ least 16 MiB free".
   table gives the same 2 KiB at 64 MiB; at 96, 128 and 256 MiB it would take
   half the engine's cluster (about 49,000 to 65,500 clusters, also valid FAT16), but
   both writers must make the same bytes, so one rule holds for both:
-  `card_image.py`'s 1 MiB FAT12 (512-byte clusters) is that rule's answer,
-  and `tools/catalog.py`'s fit count uses it too.
+  `card_image.py` writes it (`fat_geometry`: FAT16 at 64 MiB, QEMU's 1 MiB
+  FAT12 with 512-byte clusters), and `tools/catalog.py`'s fit count uses the
+  same function.
 - `firmware/` and `firmware.json` carry the hidden and system attributes, so a
   PC shows only the README before the first boot.
 - **Android and PCs see one drive, as before.** Before the first boot, info is
   still the one entry vold mounts (OA-2); after it, D60 retypes it Linux
   reserved (OA-33) and its FAT stays as it is, so Linux still mounts it.
-- README gains: "The firmware folder holds files that make Wi-Fi, Bluetooth
-  and other parts of the device work. Do not change or delete it."
+- The README has (since 2026-11-30): "The firmware folder holds files that
+  make Wi-Fi, Bluetooth and other parts of the device work. Do not change or
+  delete it."
 
 `firmware.json` (format 1):
 
@@ -862,10 +870,10 @@ one is a new format number.
 
 The info FAT is not edited: it is made whole, from the README, the firmware
 files and `firmware.json`, by a written spec that fixes every byte:
-`docs/linux/info-fat.md` (new, with this work). Two writers implement it: the
+[info-fat.md](info-fat.md) (written 2026-11-30). Two writers implement it: the
 engine's `fatpack` (Rust, no FAT crate needed for writing) and
-`tools/card_image.py info` (Python, which already makes the 1 MiB FAT12 this
-way). The spec fixes: the boot sector and BPB values per partition size
+`tools/card_image.py` (Python: `make_fat`, `make_info_fat`, `firmware_json`;
+its `info` command makes each image's volume). The spec fixes: the boot sector and BPB values per partition size
 (cluster size, reserved sectors, two FATs, 512 root entries), the volume label
 and the name-based serial (as now), the directory order (sorted by UTF-8
 bytes), when a long name is written and how short names are made (one fixed
@@ -877,12 +885,14 @@ no symbolic links: a `link_to` entry is written into the FAT as a copy of its
 target's bytes, under its own path (it has its target's `bytes` and `sha256`
 in the cards file).
 
-A golden fixture, `linux/tests/fixtures/fwpack/` (a small cards file, a few
-firmware files, and the expected `info.vfat` with its sha256, with and
-without firmware), is the contract: `card_image.py`'s tests and the engine's
-`fatpack` tests must both reproduce it byte for byte. The installer keeps a
-copy under its engine's test data with the same sha256, and a test on each
-side checks the copy's hash.
+A golden fixture, `linux/tests/fixtures/fwpack/` (a small spec file, a few
+firmware files, the expected `firmware.json`, and five cases' sha256 and
+sector dumps, with and without firmware, at 1, 64 and 96 MiB; info-fat.md
+10), is the contract: `card_image.py`'s tests (`FwpackFixtureTest`) and the
+engine's `fatpack` tests must both reproduce it byte for byte. The installer
+keeps a copy under its engine's test data with the same sha256s, and a test
+on each side checks it; the installer's copy and test are the installer
+lane's, not written yet.
 
 Why this place, against the alternatives:
 
@@ -973,16 +983,23 @@ files included.
 
 ### 6.5 Changes to the card layout checks
 
+Done 2026-11-30:
+
 - `gpt_check.py`: info's size comes from the layout (`--info-mib`, from
-  `card.conf`): a multiple of 32 MiB up to 256 MiB (OA-61), or QEMU's 1 MiB;
-  the tail and games-gap rules are unchanged and count from info's end.
-- `card_image.py info`: `--size` from the cfg as now; FAT16 at 16 MiB and
-  more, by the spec (6.1.1); an empty `firmware/` directory and no
-  `firmware.json` in the image genimage writes.
+  `card.conf`'s `CARD_INFO_MIB`, which `post-image.d/40-gpt-check.sh`
+  passes): with it, exactly that size; without it, a multiple of 32 MiB up to
+  256 MiB (OA-61), or QEMU's 1 MiB. The tail and games-gap rules are
+  unchanged and count from info's end.
+- `card_image.py info`: the size from the cfg as before (`28-info.sh` checks
+  it against `CARD_INFO_MIB`); FAT16 at 16 MiB and more, by the spec
+  (6.1.1); an empty `firmware/` folder (hidden, system) and no
+  `firmware.json` in the image genimage writes. `S00base` treats a
+  `firmware/` folder without `firmware.json` as no pack, with a log line, not
+  a warning.
 - `board/rk3566/genimage.cfg`: `info` size 64M, image size 2473M; comments
-  updated.
-- IMPLEMENTATION E.6, `linux/docs/init.md` (S00base, D60's offsets, D62, the
-  board check), `board/common/card-info/README.txt`.
+  updated (QEMU's keeps 1M, 2410M).
+- IMPLEMENTATION E.6 and E.7.1, `linux/docs/init.md` (S00base, D60's
+  offsets), `board/common/card-info/README.txt`, D60firstboot's comments.
 
 ## 7. Board check (owner decision 4)
 
@@ -1297,10 +1314,18 @@ device, padding and free space), and OA-62's per-device lists (4.8: `components.
 `hardware.json` for every product, the `usb-adapters` pack, the unused-pool
 report, the lock's undeclared-file warning, `check`'s pack fit lines, the
 per-device measure at linux-firmware 20261124). OA-63's sizes are set in
-`families.json` (6.1); the layouts that carry them are not written yet. Not yet: the info layout change and its FAT spec
-(6.1, 6.1.1, 6.5), `fwpack` and complete images (6.4), the root without
-loadable firmware (6.4), `thimsy-firmware-builtin` (6.3), U-Boot's board
-check (7), and the C++ parts (6.2, 7, 8).
+`families.json` (6.1). The info layout change and its FAT spec (6.1, 6.1.1,
+6.5; 2026-11-30): RK3566's info is 64 MiB FAT16 at 2408 MiB, the image ends
+at 2473 MiB and games starts at 2474 MiB; [info-fat.md](info-fat.md) is the
+spec, `card_image.py` its Python writer, and `linux/tests/fixtures/fwpack/`
+the golden fixture (the installer's copy and test are still to come). The
+other families have no layout yet. Not yet: `fwpack` and complete images
+(6.4), the root without loadable firmware (6.4), `thimsy-firmware-builtin`
+(6.3), U-Boot's board check (7), and the C++ parts (6.2, 7, 8). No device is
+installable: the ARC-D and the ARC-S are still blocked by their level (no
+build reported), the family's board check (not enforced) and their
+unexpanded firmware patterns (the import has not run with a linux-firmware
+checkout).
 
 Three readings differ from this file and are noted in E.7.1: the patch's
 `.txt` files are not in WHENCE, so `copy-firmware.sh` does not copy them in

@@ -4,8 +4,12 @@
 # SPDX-License-Identifier: MIT
 #
 # The written image has entries 1 to 5 (IMPLEMENTATION E.6, decisions I39,
-# OA-2): uboot, boot, root, data and info, a 1 MiB FAT that Android's vold
-# mounts so a fresh card is not offered for formatting. On every boot this
+# OA-2): uboot, boot, root, data and info, a FAT that Android's vold mounts
+# so a fresh card is not offered for formatting, which also holds the
+# device's firmware pack (DEVICE-CATALOG.md 6.1; 64 MiB on RK3566, 2408 to
+# 2472 MiB, so games starts at 2474 MiB; 1 MiB on QEMU, games at 2411 MiB).
+# Nothing here depends on info's size: games starts from the last entry's
+# end, whatever it is. On every boot this
 # script, on the boot disk only and never on an eMMC (decision I40):
 #   R. replaces the image's pinned GPT GUIDs with random ones (OA-9). The
 #      image's are name-based (version 5) and the same on every card written

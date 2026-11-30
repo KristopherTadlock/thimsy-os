@@ -122,7 +122,10 @@ it has a `firmware/` folder, writes `/run/thimsy/info/firmware` (no newline)
 to `/sys/module/firmware_class/parameters/path`: the kernel then looks there
 first for every firmware file, and in `/lib/firmware` after it. A pack whose
 `firmware.json` (one line, keys sorted, written by the installer) names a
-`device` other than device.json's `id` is not used. A missing `info`, a failed
+`device` other than device.json's `id` is not used, and a `firmware/` folder
+with no `firmware.json` is no pack (a log line, not a warning): the image
+genimage writes has an empty one, and the installer writes the files and
+`firmware.json` together (docs/linux/info-fat.md 7). A missing `info`, a failed
 mount, a missing folder or a kernel without the parameter is a warning, and
 the device boots without the pack: Wi-Fi and Bluetooth may not work then
 (a card written from an image without firmware; Nano says so, C++, later).
@@ -136,10 +139,12 @@ pack (`CONFIG_EXTRA_FIRMWARE` is for that). The kernel options are in
 `kernel-critical.conf`'s `[all]`: `FAT_FS`, `VFAT_FS`, `NLS`,
 `NLS_CODEPAGE_437`, `NLS_ISO8859_1`, `NLS_UTF8`, `FW_LOADER`, and the
 conformance check holds the NLS of whatever `FAT_DEFAULT_IOCHARSET` a family
-sets. The 1 MiB info FAT of today's layout has no `firmware/` folder, so today
-every card boots without a pack; the FAT16 info of the catalog design, sized
-per family in 32 MiB steps (64 MiB on RK3566, docs/linux/firmware-sizes.md),
-is the next layout change.
+sets. RK3566's info is a 64 MiB FAT16 (2408 to 2472 MiB; sized per family in
+32 MiB steps with 32 MiB of padding, docs/linux/firmware-sizes.md, OA-63),
+made by docs/linux/info-fat.md's spec. A card written from the image (Etcher,
+`dd`) has `README.TXT` and an empty `firmware/` only, so it boots without a
+pack; the installer writes the device's firmware and `firmware.json` into the
+same FAT. QEMU's info stays a 1 MiB FAT12 with no pack.
 
 ### The board check (DEVICE-CATALOG.md 7)
 
@@ -358,9 +363,11 @@ anyone on the same local network can log in as root.
 ## The games partition (E.6, decisions I39, I44, OA-2 and OA-9)
 
 The written image has GPT entries 1 to 5 (`uboot`, `boot`, `root`, `data`,
-`info`) and leaves the rest of the card unallocated. `info` is a 1 MiB FAT
-with a README, the one entry Android's vold mounts on a fresh card (E.6,
-OA-2). `D60firstboot`, on the boot disk only and never on an eMMC:
+`info`) and leaves the rest of the card unallocated. `info` is a FAT with a
+README and the firmware pack (64 MiB on RK3566, 2408 to 2472 MiB; 1 MiB on
+QEMU), the one entry Android's vold mounts on a fresh card (E.6, OA-2,
+DEVICE-CATALOG.md 6.1). `D60firstboot`, on the boot disk only and never on an
+eMMC:
 
 R. if the disk GUID or the unique GUID of an image entry (`uboot`, `boot`,
    `root`, `data`, `info`) is still name-based (version 5, the value the
@@ -374,8 +381,9 @@ R. if the disk GUID or the unique GUID of an image entry (`uboot`, `boot`,
    than 1 MiB short), `sfdisk --relocate gpt-bak-std`;
 1. if there is no entry 6: creates it with `sfdisk --force -N 6`, starting
    2 MiB (`GAP_MIB`) after the first 1 MiB boundary after the end of the last
-   entry (so a spare area between entries is never used; 2411 MiB on the
-   cards), and running to the end of the card, typed **Linux reserved**,
+   entry (so a spare area between entries is never used; 2474 MiB on
+   RK3566's cards, 2411 MiB on QEMU's disk), and running to the end of the
+   card, typed **Linux reserved**,
    named `games`; not if less than 64 MiB is free. Unless the old library is
    there (re-adoption, below);
    `--force` because the disk is in use (root and `/storage` are mounted):
@@ -442,7 +450,8 @@ installer.
 An entry 6 that is `missing` is also what a card looks like when an image is
 written again over a used Thimsy card (a repair, or an update before there
 is an updater). The written image ends 1 MiB after `info` (genimage.cfg's
-`size = 2410M`; its backup GPT is its last 33 sectors) and games starts
+`size = 2473M` on RK3566, `2410M` on QEMU; its backup GPT is its last 33
+sectors) and games starts
 1 MiB after that, so a re-write leaves the old library's exFAT whole, boot
 region (sectors 0 to 23: main and backup boot regions) and all. The
 re-written image brings back `info` as basic data and the image's pinned

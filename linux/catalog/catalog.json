@@ -266,7 +266,7 @@
           ]
         }
       ],
-      "note": "64 MiB (OA-63): the largest device's list (anbernic-rg-arc-s, with the USB adapter pack, on by default, 4.70 MiB at linux-firmware 20261124) fits 32 MiB, plus 32 MiB of padding, with 58.6 MiB free. Games start at 2474 MiB, unchanged. board/rk3566/genimage.cfg still has the 1 MiB FAT12, so no RK3566 device is installable until the layout moves. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md)."
+      "note": "64 MiB (OA-63): the largest device's list (anbernic-rg-arc-s, with the USB adapter pack, on by default, 4.70 MiB at linux-firmware 20261124) fits 32 MiB, plus 32 MiB of padding, with 58.6 MiB free. Games start at 2474 MiB, unchanged. board/rk3566/genimage.cfg has it: info 2408 to 2472 MiB, a FAT16 with 2 KiB clusters (docs/linux/info-fat.md), the image ends at 2473 MiB (card.conf CARD_INFO_MIB=64). The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md)."
     },
     {
       "family": "rk3576",
@@ -29192,8 +29192,7 @@
       "blockers": [
         "level imported: no build of it reported yet",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
-        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)",
-        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
+        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)"
       ],
       "notes": {
         "/boot/slot_label": "guess until Phase 0",
@@ -30683,8 +30682,7 @@
       "blockers": [
         "level imported: no build of it reported yet",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
-        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)",
-        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
+        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)"
       ],
       "notes": {
         "/boot/slots": "guess until Phase 0: two card slots, the first boots",
@@ -32162,8 +32160,7 @@
         "level none: no build of it reported yet",
         "no board identity (DEVICE-CATALOG.md 7)",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
-        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)",
-        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
+        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)"
       ],
       "notes": {}
     },
@@ -33635,8 +33632,7 @@
         "level none: no build of it reported yet",
         "no board identity (DEVICE-CATALOG.md 7)",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
-        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)",
-        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
+        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)"
       ],
       "notes": {}
     },
@@ -35108,8 +35104,7 @@
         "level none: no build of it reported yet",
         "no board identity (DEVICE-CATALOG.md 7)",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
-        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)",
-        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
+        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)"
       ],
       "notes": {}
     },
@@ -36581,8 +36576,7 @@
         "level none: no build of it reported yet",
         "no board identity (DEVICE-CATALOG.md 7)",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
-        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)",
-        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
+        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)"
       ],
       "notes": {}
     },
@@ -38054,8 +38048,7 @@
         "level none: no build of it reported yet",
         "no board identity (DEVICE-CATALOG.md 7)",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
-        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)",
-        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
+        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)"
       ],
       "notes": {}
     },
@@ -39527,8 +39520,7 @@
         "level none: no build of it reported yet",
         "no board identity (DEVICE-CATALOG.md 7)",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
-        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)",
-        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
+        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)"
       ],
       "notes": {}
     },
@@ -41000,8 +40992,7 @@
         "level none: no build of it reported yet",
         "no board identity (DEVICE-CATALOG.md 7)",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
-        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)",
-        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
+        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)"
       ],
       "notes": {}
     },
@@ -42473,8 +42464,7 @@
         "level none: no build of it reported yet",
         "no board identity (DEVICE-CATALOG.md 7)",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
-        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)",
-        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
+        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)"
       ],
       "notes": {}
     },
@@ -43946,8 +43936,7 @@
         "level none: no build of it reported yet",
         "no board identity (DEVICE-CATALOG.md 7)",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
-        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)",
-        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
+        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)"
       ],
       "notes": {}
     },
@@ -45419,8 +45408,7 @@
         "level none: no build of it reported yet",
         "no board identity (DEVICE-CATALOG.md 7)",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
-        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)",
-        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
+        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)"
       ],
       "notes": {}
     },
@@ -46892,8 +46880,7 @@
         "level none: no build of it reported yet",
         "no board identity (DEVICE-CATALOG.md 7)",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
-        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)",
-        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
+        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)"
       ],
       "notes": {}
     },
@@ -48365,8 +48352,7 @@
         "level none: no build of it reported yet",
         "no board identity (DEVICE-CATALOG.md 7)",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
-        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)",
-        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
+        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)"
       ],
       "notes": {}
     },
@@ -49838,8 +49824,7 @@
         "level none: no build of it reported yet",
         "no board identity (DEVICE-CATALOG.md 7)",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
-        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)",
-        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
+        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)"
       ],
       "notes": {}
     },
@@ -51333,8 +51318,7 @@
         "level none: no build of it reported yet",
         "no board identity (DEVICE-CATALOG.md 7)",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
-        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)",
-        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
+        "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware (the device's files are named, not yet found in the pool)"
       ],
       "notes": {}
     },

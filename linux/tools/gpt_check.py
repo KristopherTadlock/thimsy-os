@@ -17,8 +17,12 @@ What it checks in an image:
     and ending before the first partition;
   - the Thimsy layout (E.6): entries 1 to 5 named uboot, boot, root, data,
     info with their types, uboot to root tiled from LBA 16384 with a spare as
-    large as each region, data right behind root's spare and info (1 MiB)
-    right behind data; on a card that has booted, games is entry 6;
+    large as each region, data right behind root's spare and info right
+    behind data; on a card that has booted, games is entry 6;
+  - info's size (DEVICE-CATALOG.md 6.1, 6.5): with --info-mib (the board's
+    card.conf CARD_INFO_MIB), exactly that; without it, a size the rule
+    allows: a multiple of 32 MiB up to 256 MiB (OA-61, OA-63), or QEMU's
+    1 MiB (no firmware pack);
   - the tail (E.6, device-safety-2): a written image ends IMAGE_TAIL_MIB after
     the 1 MiB boundary that ends its last entry, and games starts
     GAMES_GAP_MIB after that boundary, so the image's backup GPT ends at least
@@ -27,7 +31,7 @@ What it checks in an image:
   - the vold rule: Android's vold makes a public volume of every entry typed
     Microsoft basic data or Linux filesystem data. A card has exactly one, at
     entry 7 or lower, and it carries a filesystem. In a written image it is
-    info, entry 5, a small FAT, so Android mounts something and never offers
+    info, entry 5, a FAT, so Android mounts something and never offers
     to set up (format) the card before its first boot (OA-2); on a card that
     has booted it is games, and info is retyped Linux reserved;
   - the GUIDs (OA-9): the disk GUID and every entry's unique GUID are set and
@@ -73,8 +77,9 @@ VOLD_PRIVATE_TYPES = {GUID_ANDROID_META: "Android meta",
                       GUID_ANDROID_EXPAND: "Android expand"}
 VOLD_MAX_ENTRY = 7  # vold's minor-number arithmetic: MMC has 8 minors a disk
 
-# E.6: the written image's entries, in order. info (entry 5, OA-2) is a FAT of
-# INFO_MIB with a README: the one entry vold mounts before the first boot.
+# E.6: the written image's entries, in order. info (entry 5, OA-2) is a FAT
+# with a README and the device's firmware pack (DEVICE-CATALOG.md 6.1): the
+# one entry vold mounts before the first boot.
 # games (entry 6) is created on the device at first boot and is never in a
 # written image (I39); once it is ready, D60firstboot retypes info Linux
 # reserved, so a card always has exactly one vold-mounted entry.
@@ -87,7 +92,12 @@ THIMSY_LAYOUT: List[Tuple[str, str]] = [
     THIMSY_INFO,
 ]
 INFO_INDEX = 5
-INFO_MIB = 1
+# info's size (DEVICE-CATALOG.md 6.1, 6.5): whole 32 MiB steps up to 256 MiB
+# (OA-61; OA-63 adds the padding), or 1 MiB on a layout with no firmware pack
+# (QEMU). A family's own size is its card.conf's CARD_INFO_MIB (--info-mib).
+INFO_STEP_MIB = 32
+INFO_MAX_MIB = 256
+INFO_NO_PACK_MIB = 1
 INFO_RETIRED_TYPE = GUID_LINUX_RESERVED
 THIMSY_GAMES = ("games", GUID_BASIC_DATA)
 GAMES_INDEX = 6
@@ -107,6 +117,15 @@ IMAGE_TAIL_MIB = 1
 GAMES_GAP_MIB = 2
 assert (GAMES_GAP_MIB - IMAGE_TAIL_MIB) * MIB >= MIB
 TILED_REGIONS = ("uboot", "boot", "root")   # each followed by an equal spare
+
+
+def info_mib_allowed(mib: int) -> bool:
+    """An info size in MiB the layout rule allows (DEVICE-CATALOG.md 6.5)."""
+    return mib == INFO_NO_PACK_MIB or (0 < mib <= INFO_MAX_MIB and mib % INFO_STEP_MIB == 0)
+
+
+INFO_RULE = ("1 MiB (no firmware pack, QEMU) or a multiple of %d MiB up to %d MiB (OA-61)"
+             % (INFO_STEP_MIB, INFO_MAX_MIB))
 
 # Per family: where the raw first-stage loader sits (in 512-byte sectors).
 FAMILIES: Dict[str, Dict[str, Any]] = {
@@ -233,10 +252,12 @@ def check_layout(parts: List[Part], ss: int, rep: Report, *, mode: str,
                  family: Optional[str], thimsy: bool,
                  last_usable: Optional[int] = None,
                  entries_end_lba: Optional[int] = None,
-                 idbloader: Optional[Part] = None, sniffed: bool = True) -> None:
+                 idbloader: Optional[Part] = None, sniffed: bool = True,
+                 info_mib: Optional[int] = None) -> None:
     """parts: the GPT entries in table order. idbloader: the raw region.
     sniffed: each vold-mounted entry's filesystem was read (an image), not
-    unknown (a genimage.cfg)."""
+    unknown (a genimage.cfg). info_mib: the layout's info size in MiB (the
+    board's CARD_INFO_MIB), else any size the rule allows."""
     # Names: unique, non-empty.
     seen: Dict[str, int] = {}
     for p in parts:
@@ -295,7 +316,7 @@ def check_layout(parts: List[Part], ss: int, rep: Report, *, mode: str,
                  % (family, idbloader.name))
 
     if thimsy:
-        check_thimsy_layout(parts, ss, rep, mode=mode)
+        check_thimsy_layout(parts, ss, rep, mode=mode, info_mib=info_mib)
     check_vold(parts, rep, mode=mode, thimsy=thimsy, sniffed=sniffed)
 
 
@@ -327,7 +348,8 @@ def check_tail(parts: List[Part], ss: int, rep: Report, *, mode: str,
                           % (p.label(), p.first_lba, games_start, GAMES_GAP_MIB))
 
 
-def check_thimsy_layout(parts: List[Part], ss: int, rep: Report, *, mode: str) -> None:
+def check_thimsy_layout(parts: List[Part], ss: int, rep: Report, *, mode: str,
+                        info_mib: Optional[int] = None) -> None:
     want = list(THIMSY_LAYOUT)
     if mode == "card" and len(parts) > len(want):
         want.append(THIMSY_GAMES)
@@ -362,16 +384,25 @@ def check_thimsy_layout(parts: List[Part], ss: int, rep: Report, *, mode: str) -
             if by[b].first_lba != want_start:
                 rep.error("%s starts at LBA %d; behind %s and its equal spare it must "
                           "start at LBA %d" % (b, by[b].first_lba, a, want_start))
-    # info (OA-2): INFO_MIB right behind data, so the tail rules count from it.
+    # info (OA-2): right behind data, so the tail rules count from its end; its
+    # size the layout's (--info-mib) or one the rule allows (DEVICE-CATALOG 6.5).
     info = by.get(THIMSY_INFO[0])
     if info is not None and "data" in by:
         want_start = by["data"].last_lba + 1
         if info.first_lba != want_start:
             rep.error("info starts at LBA %d; it must start right behind data, at LBA %d "
                       "(OA-2)" % (info.first_lba, want_start))
-        if info.sectors * ss != INFO_MIB * MIB:
-            rep.error("info is %d bytes; it must be %d MiB (OA-2)"
-                      % (info.sectors * ss, INFO_MIB))
+    if info is not None:
+        size = info.sectors * ss
+        if info_mib is not None and not info_mib_allowed(info_mib):
+            rep.error("--info-mib %d is not an info size the layout allows: %s"
+                      % (info_mib, INFO_RULE))
+        elif info_mib is not None:
+            if size != info_mib * MIB:
+                rep.error("info is %d bytes; the layout's is %d MiB (card.conf's CARD_INFO_MIB, "
+                          "DEVICE-CATALOG.md 6.1)" % (size, info_mib))
+        elif size % MIB or not info_mib_allowed(size // MIB):
+            rep.error("info is %d bytes; it must be %s" % (size, INFO_RULE))
 
 
 def check_vold(parts: List[Part], rep: Report, *, mode: str, thimsy: bool = True,
@@ -599,12 +630,13 @@ def find_idbloader(img: Image, start_lba: int, limit_lba: int,
 def check_image(path: str, *, mode: str = "image", family: Optional[str] = None,
                 thimsy: bool = True, ss: int = 512,
                 idbloader_size: Optional[int] = None, release: Optional[str] = None,
-                device: Optional[str] = None) -> Report:
+                device: Optional[str] = None, info_mib: Optional[int] = None) -> Report:
     rep = Report()
     img = Image(path, ss)
     try:
         _check_image(img, rep, mode=mode, family=family, thimsy=thimsy,
-                     idbloader_size=idbloader_size, release=release, device=device)
+                     idbloader_size=idbloader_size, release=release, device=device,
+                     info_mib=info_mib)
     finally:
         img.close()
     return rep
@@ -612,7 +644,7 @@ def check_image(path: str, *, mode: str = "image", family: Optional[str] = None,
 
 def _check_image(img: Image, rep: Report, *, mode: str, family: Optional[str],
                  thimsy: bool, idbloader_size: Optional[int], release: Optional[str],
-                 device: Optional[str]) -> None:
+                 device: Optional[str], info_mib: Optional[int] = None) -> None:
     ss = img.ss
     if img.size % ss:
         rep.error("image size %d is not a multiple of the %d-byte sector" % (img.size, ss))
@@ -698,7 +730,7 @@ def _check_image(img: Image, rep: Report, *, mode: str, family: Optional[str],
     rep.info["entries"] = [p.as_dict(ss) for p in parts]
     check_layout(parts, ss, rep, mode=mode, family=family, thimsy=thimsy,
                  last_usable=prim["last_usable_lba"], entries_end_lba=entries_end,
-                 idbloader=idb)
+                 idbloader=idb, info_mib=info_mib)
     check_guids(parts, prim["disk_guid"], rep, mode=mode, thimsy=thimsy, release=release,
                 device=device)
     if thimsy:
@@ -836,10 +868,11 @@ def genimage_layout(text: str, ss: int = 512) -> Tuple[List[Dict[str, Any]], Lis
 
 def check_genimage(path: str, *, family: Optional[str] = None, thimsy: bool = True,
                    ss: int = 512, release: Optional[str] = None,
-                   device: Optional[str] = None) -> Report:
+                   device: Optional[str] = None, info_mib: Optional[int] = None) -> Report:
     """A board's genimage.cfg, or with release and device the cfg
     tools/card_image.py wrote for that device: a board's has no GUIDs (they
-    are pinned per device, OA-9), a device's has exactly the pinned ones."""
+    are pinned per device, OA-9), a device's has exactly the pinned ones.
+    info_mib: the board's CARD_INFO_MIB, info's size in MiB."""
     rep = Report()
     with open(path, "r", encoding="utf-8") as f:
         text = f.read()
@@ -896,7 +929,7 @@ def check_genimage(path: str, *, family: Optional[str] = None, thimsy: bool = Tr
                 rep.error("image %s: unexpected raw region %r" % (im["name"], r.name))
         # The primary GPT of 128 entries ends at LBA 33 (genimage's layout).
         check_layout(parts, ss, rep, mode="image", family=family, thimsy=thimsy,
-                     entries_end_lba=33, idbloader=idb, sniffed=False)
+                     entries_end_lba=33, idbloader=idb, sniffed=False, info_mib=info_mib)
         disk_guid = opts.get("disk-uuid", "").upper()
         if release and device:
             check_guids(parts, disk_guid, rep, mode="image", thimsy=thimsy,
@@ -950,6 +983,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--release", metavar="VERSION",
                     help="with --device: the image's GUIDs must be the ones pinned for them")
     ap.add_argument("--device", metavar="ID", help="the device id (with --release)")
+    ap.add_argument("--info-mib", type=int, metavar="MIB",
+                    help="info's size in MiB, the board's card.conf CARD_INFO_MIB; otherwise "
+                         "any size the layout rule allows (DEVICE-CATALOG.md 6.5)")
     ap.add_argument("--idbloader-size", type=int, metavar="BYTES",
                     help="the idbloader's size; otherwise its last non-zero sector ends it")
     ap.add_argument("--sector-size", type=int, default=512, choices=(512, 4096))
@@ -957,6 +993,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = ap.parse_args(argv)
     if bool(args.release) != bool(args.device):
         ap.error("--release and --device go together")
+    if args.info_mib is not None and not info_mib_allowed(args.info_mib):
+        ap.error("--info-mib %d is not an info size the layout allows: %s"
+                 % (args.info_mib, INFO_RULE))
 
     family = args.family
     if family is None:
@@ -967,12 +1006,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.genimage:
             rep = check_genimage(args.path, family=family, thimsy=args.layout == "thimsy",
                                  ss=args.sector_size, release=args.release,
-                                 device=args.device)
+                                 device=args.device, info_mib=args.info_mib)
         else:
             rep = check_image(args.path, mode=args.mode, family=family,
                               thimsy=args.layout == "thimsy", ss=args.sector_size,
                               idbloader_size=args.idbloader_size, release=args.release,
-                              device=args.device)
+                              device=args.device, info_mib=args.info_mib)
     except OSError as exc:
         print("gpt_check: %s" % exc, file=sys.stderr)
         return 2
