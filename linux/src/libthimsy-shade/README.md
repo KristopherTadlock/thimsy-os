@@ -10,7 +10,7 @@ engines (`.glslp` and `.slangp` presets, compiled to bundles by `thimsy-shaderc`
 
 | Part | Files | What |
 |---|---|---|
-| Core (pure, host-tested) | `src/core/`, `include/thimsy/shade_core.h`, `shade_params.inc` | the settings from the store (keys and values as on Android), the logical-space affines for the four rotations, Android's `gammaCropProjection` and the sharp bilinear kernel's inputs, the manifest, the pass graph, the parameter file, the status values |
+| Core (pure, host-tested) | `src/core/`, `include/thimsy/shade_core.h`, and the shared model `nano/shade/GlobalShaderModel.h` (types, parameters and their parse rules, options, parameter files, status; Nano compiles it too) | the settings from the store (keys and values as on Android), the logical-space affines for the four rotations, Android's `gammaCropProjection` and the sharp bilinear kernel's inputs, the manifest, the pass graph, the parameter file, the status values |
 | I/O | `src/io/`, `include/thimsy/shade_store.h` | reading a bundle folder, the store's files (shader keys only), `GammaShader/.shader_params` |
 | GL shell | `src/gl/runner.c`, `include/thimsy/shade_gl.h` | compiling (GLSL ES 1.00, 3.00 or 3.10 from one source), targets, uniforms by name, history, feedback, LUTs, the rotation copy |
 

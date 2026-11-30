@@ -6,19 +6,25 @@ named as `persist.gammaos.shader.type` names it:
 
 | Folder | Android type | Passes | Port status |
 |---|---|---|---|
-| `crt-simple/` | CRT Simple (the default) | 1 | provisional: parameters exact, maths from SH0 |
-| `lcd3x/` | LCD3x | 1 | provisional |
-| `lcd-shader/` | LCD (`lcd`, `lcd_shader`, `lcdshader`) | 1, with last frame's source (response time) | provisional |
-| `blur-fill/` | Blur Fill (`blurfill`, `blur_fill`) | 7: find the picture on the GPU, blur the edge band, fill the bars | provisional |
+| `crt-simple/` | CRT Simple (the default) | 1 | exact: GammaOS's `GammaCrtSimple` |
+| `lcd3x/` | LCD3x | 1 | exact: GammaOS's `GammaLcd3x` (adapted by GammaOS from RetroArch's public-domain lcd3x) |
+| `lcd-shader/` | LCD (`lcd_shader`, `lcdshader`) | 1 | exact: GammaOS's `GammaLcdShader` |
+| `blur-fill/` | Blur Fill (`blurfill`, `blur_fill`) | 4: the blur buffer, a two-pass Gaussian, the edge-band composite | exact: GammaOS's `GammaBlurFill` |
 | `4x3-cropped/` | 4:3 Cropped | 1 | exact: Android's sharp bilinear kernel and `gammaCropProjection` |
 | `8x7-cropped/` | 8:7 Cropped | 1 | exact |
 
-Each pass file starts with a header naming its Android source and its port status. The bodies of
-CRT Simple, LCD3x, LCD and Blur Fill live in GammaOS's base renderengine, which is in no
-Windows-side tree (`global-shaders.md` 0); phase SH0 copies them in and these files are then written
-line for line from them. Every slider's key, range and default is already exact: they are Nano's
-tables, and `linux/tests/test_global_shaders.py` fails if a manifest disagrees with them.
+Each pass file starts with a header naming its Android source and its port status. The four GammaOS
+ports come from the base renderengine's filters at
+<https://github.com/TheGammaSqueeze/GammaOSNextDistribution-14/tree/0bc531e2d64698316f28cedc8992ffa0e44f1a76/frameworks/native/libs/renderengine/skia/filters>
+(the commit Thimsy's patch is built on), line for line, and keep that code's licence: Apache-2.0
+(`global-shaders.md` 0, question Q7). They compute in the framebuffer's own pixels, as Android does.
+The crop kernels are Thimsy's own (MIT).
+
+A built-in manifest names its type (`builtin <type>`); the runner binds that type's parameters,
+switches and options from the shared model (`nano/shade/GlobalShaderParams.inc` and
+`GlobalShaderModel.h`, which Nano compiles too), so no manifest lists them and each key is read as
+its Android filter reads it.
 
 The sources are GLSL ES written once for both 1.00 and 3.00, with the runner's portable names
 (`TS_ATTR`, `TS_VARY`, `TS_TEX`, `TS_FRAG_COLOR`; see `libthimsy-shade/include/thimsy/shade_gl.h`).
-MIT, Thimsy's own; a body copied from the base code in SH0 keeps its own licence header.
+`libthimsy-shade`'s `make check-gl` compiles every pass at both versions on llvmpipe and runs them.
