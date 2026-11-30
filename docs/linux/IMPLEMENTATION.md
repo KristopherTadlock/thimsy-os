@@ -474,8 +474,8 @@ So the first refactor pass (P0 to P3) edits one existing Nano file, by a move. E
 Nano exits after every launch on Linux, as Android's home does (REV4-1), so threads `~NanoMenu` leaves behind (the render watchdog, the scan workers) end with the process instead of outliving the menu for the game's length. The exit status tells `thimsy-session` how the menu ended (REV4-2; `linux/docs/session.md`): 0 (`kExitLaunchOver`) after a launch, started or not, 1 (`kExitNoLaunch`) when the menu ended without one, 2 when the platform did not start. The session restarts Nano when the game ends, or at once after a 0 with no game running, and holds back a launch loop with the crash back-off: cycles under 10 s in which Nano was on screen under 2 s before the launch (or never), so no one had time to choose (an auto-launch); a user trying games that fail at once is not held back. `Launcher::nanoExitsOnLaunch()` still says false for Linux: a resident Nano that hands the panel over and polls the child is the intended contract, not yet built.
 
 **The overlay over a game ([`overlay.md`](overlay.md), 2026-11-30, design only)** keeps this exit: the home Nano still exits at every launch.
-- The Quick Menu and the button map over a game come from a second process, `nano --overlay`. It is started by `thimsy-stage`, the per-game compositor the launcher now execs in place of the bare game.
-- `leaveQueued()`'s child becomes `thimsy-stage --display wayland|kms --def <id> -- <argv>`. It writes `sys.thimsy.stage.pid`; the stage writes `sys.thimsy.game.pid`.
+- The Quick Menu and the button map over a game come from a second process, `nano --overlay`. It is started by `thimsy-stage`, the per-game compositor that now runs every game.
+- `leaveQueued()` no longer forks. It writes `/run/thimsy/launch.json` and the session request `<seq>:launch`, and Nano exits. Once Nano has gone, `thimsy-session` (root) creates the launch's cgroup, starts `thimsy-stage --display wayland|kms --def <id> ...` as `nano`, and forks the game at the stage's request, with the `uinput` group only for a port (OA-45: a `nano` process cannot add or drop a supplementary group, so the session, not the stage, sets it). The session writes `sys.thimsy.stage.pid` and `sys.thimsy.game.pid`.
 - The session's "a game runs" follows the stage.
 - The resident path (`pollChild`, `requestChildQuit`, `reacquire`) stays unused. A resident home was rejected there (`overlay.md` 3.1).
 
@@ -977,7 +977,8 @@ linux/src/thimsy-padd/
 **Host tests:** the cores with scripted events (a button held across intercept is released within the same batch; an axis returns to centre; a remap; an inverted axis; calibration bounds; a rumble effect uploaded and played maps to the right vibrator command). **Host E2E:** `padd-replay` against golden traces in `tests/traces/` (the ARC's three sources; a `rocknix-joypad`-style single source; an external pad ignored). uinput, grabbing and unlinking run as root on a device only: that is Phase 0's (c) item and open question 4.
 
 **Planned for the overlay** (`overlay.md` section 5, phase O3; revises G3a-13):
-- **A hotkey layer in the core**, ported from PhoneWindowManager's chord detector. Its gestures: tap for the Quick Menu, + Button Map Button for the map, a 3 s hold to quit, + R1/L1/R2/L2 for the hotkey actions, and a 10 s emergency.
+- **A hotkey layer in the core**, ported from PhoneWindowManager's chord detector. Its gestures while the menu is hidden: tap for the Quick Menu, + Button Map Button for the map, a 3 s hold to quit, + R1/L1/R2/L2 for the hotkey actions. While the menu is shown: a tap closes it (summon 1), hold-quit and the router are off, and a 10 s hold is the emergency on padd's own timer.
+- **Intercept as a lease** held by tap connections: cleared when the last holder disconnects, and off at start-up whatever the store says. Today `main.cpp`:226 re-applies a stale `sys.thimsy.padd.intercept=1`, and nothing clears it on disconnect; the key becomes a mirror.
 - **`pad.hotkey.button` is withheld** from the pad while a stage runs.
 - **Summon records on the tap:** type `0xF5`, code 1/2/3, sent after padd turns intercept on itself.
 - **A router**, porting `ThimsyHotkeyController`'s drivers. It sends RetroArch commands to the stage's socket and keys to Thimsy Keys.
@@ -989,9 +990,10 @@ Tests: fake-clock chord tests and router tests in the core's style, plus `padd-r
 
 The design is [`overlay.md`](overlay.md) sections 4, 7, 8 and 10. Phases O1 and O2.
 - A per-game wlroots compositor in `linux/src/thimsy-stage/`, MIT, written in C11, not C++17 (I12): wlroots' headers are not C++-safe *(guess)*.
-- **Like the session and padd:** a pure core (`core/`: the close ladder, respawn back-off, the `display: kms` fallback and its cache, the heartbeat watchdog, focus policy; clock and I/O injected) and a thin wlroots shell.
-- **The shell:** xdg-shell forced fullscreen, layer-shell for the overlay only (global filter), `linux-dmabuf` feedback, direct scanout, present on commit, libinput keyboard and touch, and a `kms` pass-through mode that only supervises.
-- **Its control socket**, `/run/thimsy/stage.sock`, takes `close`, `pause`, `resume`, `ra <COMMAND>` (written to RetroArch's stdin), `heartbeat` and `status`.
+- **Like the session and padd:** a pure core (`core/`: the close ladder, respawn back-off, the `display: kms` fallback and its cache keys, the heartbeat watchdog on a monotonic clock, focus policy, the game's run-state reasons, the `key` queue; clock and I/O injected) and a thin wlroots shell.
+- **The shell:** xdg-shell forced fullscreen, layer-shell for the pre-connected overlay client only (global filter), `linux-dmabuf` feedback (with a Cluster0 AFBC tranche on RK3566), direct scanout, present on commit, libinput keyboard and touch, connector loss, and a `kms` pass-through mode that only supervises.
+- **The game is forked by the session** at the stage's `spawn` on the launch channel (fd 3), so only ports get `uinput` (OA-45). The stage supervises it through a pidfd and the launch's cgroup (`cgroup.kill`, `cgroup.freeze`), and is the only owner of its run state: the session asks it to freeze for sleep.
+- **Its control socket**, `/run/thimsy/stage.sock`, takes `close`, `pause`, `resume`, `key <code>` (sent to the game once it has focus), `ra <COMMAND>` (written to RetroArch's stdin), `heartbeat` and `status`.
 - **Host tests:** the core with a fake clock, and the real stage on wlroots' headless backend with test clients and `nano --overlay`.
 
 ---
@@ -1072,9 +1074,9 @@ The G7 steps touch disjoint call-site files except where two areas meet in one f
 
 | Step | Owns | Done when |
 |---|---|---|
-| **O1** `thimsy-stage` | `linux/src/thimsy-stage/**`; the Buildroot recipes for wlroots, seatd, libinput, libxkbcommon and wayland-protocols; Launcher's stage wrapping and `sys.thimsy.stage.pid`; the session's stage watch and `linux/docs/session.md` | the stage core's fake-clock tests and the headless-backend integration tests pass; `kms` mode first |
+| **O1** `thimsy-stage` and the session's launch path | `linux/src/thimsy-stage/**`; the Buildroot recipes for wlroots, seatd, libinput, libxkbcommon and wayland-protocols; the kernel fragments' cgroup v2 and freezer; Launcher's `launch` request; the session's `launch` verb, launch cgroup, game fork (`uinput` for ports only), stage watch and sleep through the stage, and `linux/docs/session.md` | the stage core's fake-clock tests and the headless-backend integration tests pass; `kms` mode first |
 | **O2** the overlay presenter (after O1) | the `nanoplat::OverlayLayer` declaration; its firmware implementation wrapping today's SurfaceFlinger calls (with an `android-surface:` line, H); `nano/platform/linux/display/DisplayWayland.cpp`; `main_linux.cpp`'s `--overlay`; `ControlKeys` and `Cap::OverlayApps` in the overlay process; `NanoMenuOverlay.cpp`'s shell calls behind the seam | `FakeOverlayLayer` tests pass; a headless stage maps the overlay on a debug `qs_summon` and the frame dump matches its golden |
-| **O3** input and summoning (after O2) | `linux/src/thimsy-padd/**` (hotkey layer, router, summon records, external pads); `KeyMachine`'s quit combo removed (question Q3); `LinuxInputPolicy::readTap` into `pollInput` | the chord, router and Q4 tests pass; `padd-replay` goldens with summon records |
+| **O3** input and summoning (after O2) | `linux/src/thimsy-padd/**` (hotkey layer, router, summon records, external pads, intercept as a lease); `KeyMachine`'s quit combo removed (question Q3); `LinuxInputPolicy::readTap` into `pollInput` | the chord, router and Q4 tests pass; `padd-replay` goldens with summon records |
 | **O4** the light package under the stage (after O1) | RetroArch with Wayland and its `retroarch.cfg` provisioning; SDL2 with Wayland; the DraStic recipe; the definitions' `display` field; NanoHotkeys' Linux targets | provisioning goldens pass; the device matrix of `overlay.md` O4 |
 | **O5** actions and the map (after O3 and O4) | the Quick Menu's Linux actions; the Linux button-map readers (`drastic.cfg` and `.gptk` new) | reader fixtures pass; the device checks of `overlay.md` O5 |
 

@@ -340,15 +340,17 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
   - `thimsy-stage`, a per-game wlroots compositor; the home stays bare KMS;
   - `nano --overlay` on a layer-shell surface;
   - padd's hotkey layer and router;
-  - automatic `display: kms` fallback;
-  - its phases O0 to O5 on the ARC, with Phase 0 checks S0 to S8.
+  - a `display: kms` fallback for games that cannot run under Wayland, cached per game (per port) only after the `kms` retry has worked and the failure was Wayland-specific;
+  - every launch started by `thimsy-session` (the game forked with `uinput` only for ports, OA-45), one cgroup per launch;
+  - pre-rotated client buffers or Cluster0 rotation on portrait panels, so the hidden overlay costs no composite;
+  - its phases O0 to O5 on the ARC, with Phase 0 checks S0 to S9 (S3a and S3b, the rotated-scanout checks, moved into Phase 0).
 
   Also in v1: the same ES-DE features as Nano on Android (A78), RetroArch hotkeys (its own menu) and Close Current App, scraper, BIOS manager, File Explorer, setup wizard, update file, PPSSPP and ScummVM recipes, the ARC's HDMI in Docked mode (Nano and games on the TV, panel off; mirroring later), 3 s on the reference unit.
 - Phase 5: ~~Nano's Quick Menu through an in-process libretro host and padd's intercept mode; a DRM-lease spike for standalones; button map overlay~~ *(superseded 2026-11-30: the Quick Menu and the button map over a game are v1 by OA-66 A75 and OA-68, designed in `docs/linux/overlay.md`, phases O0 to O5)*. What stays after v1 is `overlay.md`'s O6 and O7:
   - the H700 and RK3326 checks;
   - plane offload of the menu (`wlr_output_layer` or libliftoff, the lease design's spikes S1a to S1c);
   - Xwayland for X11 ports;
-  - the lease path for a family that fails the latency or battery gate;
+  - the lease-while-hidden mode (Nano's menu still shown) for a family that still misses the latency or battery gate;
   - a volume and brightness HUD over a game;
   - game switching over a game.
 
