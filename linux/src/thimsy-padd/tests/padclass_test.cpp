@@ -1,60 +1,106 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Thimsy OS contributors
 //
-// Which nodes padd takes as external pads (core/PadClass.h), the face-button source tags, mirror
-// phys, and player numbering (core/Players.h): docs/linux/controls.md 4.1, 4.7 and 5.4.
+// Which nodes padd takes as external pads (core/PadClass.h), held to the table gammapad shares
+// (nano/test/fixtures/padclass/nodes.json), the face-button source tags, mirror phys, and player
+// numbering (core/Players.h): docs/linux/controls.md 4.1, 4.7 and 5.4.
 #include "core/PadClass.h"
 
 #include <linux/input.h>
 
+#include <stdlib.h>
+
+#include <set>
 #include <string>
 #include <vector>
 
+#include "core/InputCodes.h"
 #include "core/Players.h"
 #include "gtest/gtest.h"
 #include "padd_test_util.h"
+#include "thimsy/atomic_file.h"
+#include "thimsy/json.h"
 
 using namespace padd;
 
 namespace {
 
-// An Xbox 360 pad as xpad reports it.
-NodeClassInput xpad() {
-    NodeClassInput n;
-    n.name = "Microsoft X-Box 360 pad";
-    n.bus = BUS_USB;
-    n.ev = {EV_SYN, EV_KEY, EV_ABS, EV_FF};
-    n.keys = {BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST, BTN_TL, BTN_TR, BTN_SELECT, BTN_START, BTN_MODE};
-    n.abs = {ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ, ABS_HAT0X, ABS_HAT0Y};
-    return n;
+using thimsy::json::Value;
+
+// nano/test/fixtures (THIMSY_NANO_FIXTURES, set by the Makefile and CTest).
+std::string fixturesDir() {
+    const char* d = getenv("THIMSY_NANO_FIXTURES");
+    return d && *d ? d : padd_test::tracesDir() + "/../../../../../nano/test/fixtures";
+}
+
+std::set<uint16_t> codes(const Value& names, bool abs, bool* ok) {
+    std::set<uint16_t> out;
+    for (const Value& n : names.elements()) {
+        const int c = abs ? absCodeByName(n.asString()) : keyCodeByName(n.asString());
+        if (c < 0) *ok = false;
+        else out.insert(static_cast<uint16_t>(c));
+    }
+    return out;
+}
+
+std::set<uint16_t> props(const Value& names, bool* ok) {
+    std::set<uint16_t> out;
+    for (const Value& n : names.elements()) {
+        const std::string& s = n.asString();
+        if (s == "INPUT_PROP_POINTER") out.insert(INPUT_PROP_POINTER);
+        else if (s == "INPUT_PROP_BUTTONPAD") out.insert(INPUT_PROP_BUTTONPAD);
+        else if (s == "INPUT_PROP_ACCELEROMETER") out.insert(INPUT_PROP_ACCELEROMETER);
+        else *ok = false;
+    }
+    return out;
+}
+
+const char* reasonName(IgnoreReason r) {
+    switch (r) {
+        case IgnoreReason::None: return "";
+        case IgnoreReason::Virtual: return "virtual";
+        case IgnoreReason::OwnMirror: return "own_mirror";
+        case IgnoreReason::Sensor: return "sensor";
+        case IgnoreReason::Pointer: return "pointer";
+        case IgnoreReason::NoGamepadButton: return "no_gamepad_button";
+        case IgnoreReason::NoStickOrHat: return "no_stick_or_hat";
+    }
+    return "?";
 }
 
 }  // namespace
 
-TEST(PadClass, AGamepadIsTaken) {
-    Classified c = classifyNode(xpad(), {});
-    EXPECT_EQ(c.cls, NodeClass::External);
-    EXPECT_EQ(c.why, "");
-}
-
-TEST(PadClass, AHatAloneIsEnough) {
-    NodeClassInput n = xpad();
-    n.abs = {ABS_HAT0X, ABS_HAT0Y};
-    EXPECT_EQ(classifyNode(n, {}).cls, NodeClass::External);
-}
-
-TEST(PadClass, VirtualDevicesAreNeverTaken) {
-    NodeClassInput n = xpad();
-    n.isVirtual = true;  // a port's uinput pad, or padd's own mirror
-    Classified c = classifyNode(n, {});
-    EXPECT_EQ(c.cls, NodeClass::Ignore);
-    EXPECT_EQ(c.why, "a virtual device (uinput: padd's own, a port's)");
-    n = xpad();
-    n.bus = BUS_VIRTUAL;
-    EXPECT_EQ(classifyNode(n, {}).cls, NodeClass::Ignore);
-    // Devices to Capture does not take a virtual device either.
-    n.isVirtual = true;
-    EXPECT_EQ(classifyNode(n, {n.name}).cls, NodeClass::Ignore);
+// The shared table (nano/test/fixtures/padclass/nodes.json): the same pads taken on both builds.
+TEST(PadClass, TheSharedNodeTable) {
+    std::string text, err;
+    ASSERT_TRUE(thimsy::readFile(fixturesDir() + "/padclass/nodes.json", &text)) << fixturesDir();
+    Value doc;
+    ASSERT_TRUE(thimsy::json::parse(text, &doc, &err)) << err;
+    int run = 0;
+    for (const Value& c : doc["nodes"].elements()) {
+        SCOPED_TRACE(c["name"].asString());
+        const Value& j = c["node"];
+        bool ok = true;
+        NodeClassInput n;
+        n.name = j["name"].asString();
+        n.phys = j["phys"].asString();
+        n.bus = static_cast<int>(j["bus"].asInt());
+        n.isVirtual = isUinputPath(j["path"].asString());
+        n.keys = codes(j["keys"], false, &ok);
+        n.abs = codes(j["abs"], true, &ok);
+        n.props = props(j["props"], &ok);
+        if (!n.keys.empty()) n.ev.insert(EV_KEY);
+        if (!n.abs.empty()) n.ev.insert(EV_ABS);
+        std::vector<std::string> capture;
+        for (const Value& v : j["capture"].elements()) capture.push_back(v.asString());
+        ASSERT_TRUE(ok) << "a name the table uses is unknown here";
+        const Classified got = classifyNode(n, capture);
+        EXPECT_EQ(got.cls == NodeClass::External ? std::string("external") : std::string("ignore"),
+                  c["want"].asString());
+        EXPECT_EQ(std::string(reasonName(got.reason)), c["reason"].asString(""));
+        ++run;
+    }
+    EXPECT_GE(run, 15);
 }
 
 TEST(PadClass, UinputPathsAreVirtualAndUhidPathsAreNot) {
@@ -68,68 +114,6 @@ TEST(PadClass, UinputPathsAreVirtualAndUhidPathsAreNot) {
     EXPECT_FALSE(isUinputPath("/sys/devices/platform/fe650000.serial/serial1/serial1-0/bluetooth/hci0/"
                               "hci0:11/0005:054C:09CC.0002/input/input9/event9"));
     EXPECT_FALSE(isUinputPath(""));
-}
-
-TEST(PadClass, ABluetoothLePadIsTaken) {
-    NodeClassInput n = xpad();
-    n.name = "Xbox Wireless Controller";
-    n.bus = BUS_BLUETOOTH;
-    n.phys = "a0:b1:c2:d3:e4:f5";
-    n.isVirtual = isUinputPath("/sys/devices/virtual/misc/uhid/0005:045E:0B13.0001/input/input20/event11");
-    EXPECT_EQ(classifyNode(n, {}).cls, NodeClass::External);
-    n.isVirtual = isUinputPath("/sys/devices/virtual/input/input31/event13");
-    EXPECT_EQ(classifyNode(n, {}).cls, NodeClass::Ignore);
-}
-
-TEST(PadClass, PaddsOwnMirrorIsKnownByItsPhys) {
-    // A mirror keeps its pad's bus, so if the path test could not tell (realpath failed), the phys
-    // still keeps padd from taking its own mirror.
-    NodeClassInput n = xpad();
-    n.phys = mirrorPhys(2, "usb-xhci-hcd.0.auto-1/input0");
-    Classified c = classifyNode(n, {});
-    EXPECT_EQ(c.cls, NodeClass::Ignore);
-    EXPECT_EQ(c.why, "padd's own mirror (its phys starts with thimsy-padd/)");
-    n.phys = mirrorPhys(Players::kBuiltIn, "");  // Thimsy Gamepad
-    EXPECT_EQ(classifyNode(n, {}).cls, NodeClass::Ignore);
-    EXPECT_EQ(classifyNode(n, {n.name}).cls, NodeClass::Ignore);  // nor by Devices to Capture
-    n.phys = "usb-xhci-hcd.0.auto-1/input0/thimsy-padd/";  // only a prefix counts
-    EXPECT_EQ(classifyNode(n, {}).cls, NodeClass::External);
-    n.phys = "thimsy-pad";
-    EXPECT_EQ(classifyNode(n, {}).cls, NodeClass::External);
-}
-
-TEST(PadClass, SensorsAndPointersAreLeftAlone) {
-    NodeClassInput motion = xpad();
-    motion.name = "Sony Interactive Entertainment Wireless Controller Motion Sensors";
-    motion.props = {INPUT_PROP_ACCELEROMETER};
-    EXPECT_EQ(classifyNode(motion, {}).why, "a motion sensor");
-    NodeClassInput touchpad = xpad();
-    touchpad.props = {INPUT_PROP_POINTER, INPUT_PROP_BUTTONPAD};
-    EXPECT_EQ(classifyNode(touchpad, {}).why, "a pointer or touchpad");
-    EXPECT_EQ(classifyNode(touchpad, {touchpad.name}).cls, NodeClass::Ignore);
-}
-
-TEST(PadClass, KeyboardsAndJoysticksWithoutAGamepadButton) {
-    NodeClassInput kbd;
-    kbd.name = "USB Keyboard";
-    kbd.bus = BUS_USB;
-    kbd.ev = {EV_SYN, EV_KEY, EV_MSC, EV_LED, EV_REP};
-    kbd.keys = {KEY_A, KEY_ENTER, KEY_ESC};
-    EXPECT_EQ(classifyNode(kbd, {}).why, "not a gamepad (no BTN_GAMEPAD)");
-    NodeClassInput stick = xpad();
-    stick.keys = {BTN_TRIGGER, BTN_THUMB, BTN_THUMB2};  // an old HID joystick (question Q4)
-    EXPECT_EQ(classifyNode(stick, {}).cls, NodeClass::Ignore);
-    NodeClassInput keysOnly = xpad();
-    keysOnly.abs.clear();
-    keysOnly.ev.erase(EV_ABS);
-    EXPECT_EQ(classifyNode(keysOnly, {}).why, "not a gamepad (no stick or hat)");
-}
-
-TEST(PadClass, DevicesToCaptureTakesANamedNode) {
-    NodeClassInput stick = xpad();
-    stick.name = "Generic USB Joystick";
-    stick.keys = {BTN_TRIGGER, BTN_THUMB};
-    EXPECT_EQ(classifyNode(stick, parseDeviceList("Other; Generic USB Joystick ;")).cls, NodeClass::External);
 }
 
 TEST(PadClass, DeviceList) {
@@ -158,11 +142,13 @@ TEST(PadClass, FaceTags) {
     EXPECT_EQ(faceTagFor(s), kTagNintendo);
     s.faceLayout = "saturn";  // the ARC
     EXPECT_EQ(faceTagFor(s), kTagNintendo);
+    // Every external pad is 2, a Switch Pro too, as gammapad tags every pad but its built-in one
+    // (controls.md question Q5).
     NodeInfo n;
     n.vendor = 0x045e;
     EXPECT_EQ(faceTagForExternal(n), kTagXbox);
-    n.vendor = 0x057e;  // a Switch Pro
-    EXPECT_EQ(faceTagForExternal(n), kTagNintendo);
+    n.vendor = 0x057e;
+    EXPECT_EQ(faceTagForExternal(n), kTagXbox);
 }
 
 TEST(PadClass, MirrorPhys) {

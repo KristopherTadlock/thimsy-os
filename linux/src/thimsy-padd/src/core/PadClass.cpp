@@ -76,20 +76,24 @@ bool isUinputPath(std::string_view realPath) {
 Classified classifyNode(const NodeClassInput& n, const std::vector<std::string>& devicesToCapture) {
     Classified c;
     if (n.isVirtual || n.bus == BUS_VIRTUAL) {
+        c.reason = IgnoreReason::Virtual;
         c.why = "a virtual device (uinput: padd's own, a port's)";
         return c;
     }
     // A mirror keeps its pad's bus (USB, Bluetooth), so when the path test cannot tell (realpath
     // failed, an odd sysfs layout) its phys still does: padd never takes its own mirror.
     if (n.phys.compare(0, std::string(kPhysPrefix).size(), kPhysPrefix) == 0) {
+        c.reason = IgnoreReason::OwnMirror;
         c.why = "padd's own mirror (its phys starts with thimsy-padd/)";
         return c;
     }
     if (n.props.count(INPUT_PROP_ACCELEROMETER)) {
+        c.reason = IgnoreReason::Sensor;
         c.why = "a motion sensor";
         return c;
     }
     if (n.props.count(INPUT_PROP_POINTER) || n.props.count(INPUT_PROP_BUTTONPAD)) {
+        c.reason = IgnoreReason::Pointer;
         c.why = "a pointer or touchpad";
         return c;
     }
@@ -102,6 +106,7 @@ Classified classifyNode(const NodeClassInput& n, const std::vector<std::string>&
         c.cls = NodeClass::External;
         return c;
     }
+    c.reason = !keys ? IgnoreReason::NoGamepadButton : IgnoreReason::NoStickOrHat;
     c.why = !keys ? "not a gamepad (no BTN_GAMEPAD)" : "not a gamepad (no stick or hat)";
     return c;
 }
@@ -110,7 +115,7 @@ int faceTagFor(const PadSpec& spec) {
     return spec.faceLayout == "nintendo" || spec.faceLayout == "saturn" ? kTagNintendo : kTagXbox;
 }
 
-int faceTagForExternal(const NodeInfo& node) { return node.vendor == 0x057e ? kTagNintendo : kTagXbox; }
+int faceTagForExternal(const NodeInfo&) { return kTagXbox; }
 
 std::string mirrorPhys(int player, const std::string& padPhys) {
     std::string p = std::string(kPhysPrefix) + "p" + std::to_string(player);

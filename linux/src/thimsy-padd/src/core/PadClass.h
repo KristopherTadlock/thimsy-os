@@ -13,7 +13,9 @@
 // pointer (INPUT_PROP_ACCELEROMETER, INPUT_PROP_POINTER, INPUT_PROP_BUTTONPAD), and is a gamepad:
 // EV_KEY with BTN_GAMEPAD (BTN_SOUTH) and EV_ABS with ABS_X and ABS_Y or ABS_HAT0X and ABS_HAT0Y.
 // Or its name is in persist.gammaos.gamepad.devices (Devices to Capture), as on Android; the
-// virtual, sensor and pointer rules still hold for those.
+// virtual, sensor and pointer rules still hold for those. The cases are a shared table,
+// nano/test/fixtures/padclass/nodes.json, which padclass_test runs and gammapad's host test can run
+// once its grab decision is pure.
 #pragma once
 
 #include <cstdint>
@@ -40,10 +42,13 @@ struct NodeClassInput {
 };
 
 enum class NodeClass { External, Ignore };
+// Why a node is left alone (nodes.json's "reason").
+enum class IgnoreReason { None, Virtual, OwnMirror, Sensor, Pointer, NoGamepadButton, NoStickOrHat };
 
 struct Classified {
     NodeClass cls = NodeClass::Ignore;
-    std::string why;  // for Ignore: the reason, logged once
+    IgnoreReason reason = IgnoreReason::None;
+    std::string why;  // for Ignore: the reason in words, logged once
 };
 
 // Whether a node's real sysfs path (realpath of /sys/class/input/eventN) is a uinput device's:
@@ -66,14 +71,17 @@ std::vector<std::string> parseDeviceList(std::string_view text);
 
 // The face-button source tag (EV_MSC MSC_SERIAL before each face button, gammapad's
 // VirtualGamepad::writeEvent values): 1 when the pad's print is Nintendo's (A right, B bottom),
-// 2 otherwise. Nano's NanoAbxy reads a padd device's face buttons by their print with it.
+// 2 otherwise. Nano's NanoAbxy reads a padd device's face buttons by their print with it. The rule is
+// gammapad's, so a pad behaves the same in Nano's menus on both builds (OA-72).
 constexpr int kTagNintendo = 1;
 constexpr int kTagXbox = 2;
 // The built-in pad: its device.json face_layout ("nintendo" and "saturn" are Nintendo prints;
 // "xbox", or none given, Xbox).
 int faceTagFor(const PadSpec& spec);
-// An external pad: Nintendo's vendor id (0x057e) is a Nintendo print (controls.md question Q5),
-// every other pad Xbox.
+// An external pad: 2, as gammapad tags every pad but its built-in one (kSourceXbox), a Switch Pro
+// too. Whether a Nintendo-print pad (vendor 0x057e) should be 1 is controls.md's question Q5 (check
+// C-5); if so, the tag comes from Nano's pad model (standardPadSpec's print for the vendor), and
+// gammapad changes with it, so both builds take it from one table.
 int faceTagForExternal(const NodeInfo& node);
 
 // A mirror's phys (UI_SET_PHYS): "thimsy-padd/p<player>/<the pad's phys>", cut to 63 bytes, the
