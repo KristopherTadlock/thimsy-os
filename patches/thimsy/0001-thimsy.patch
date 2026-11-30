@@ -74027,6 +74027,154 @@ index f5ca32a9296..29b530b38ed 100644
  
      // Label, vertically centred.
      const float textX = barX + barW + barGap;
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoStorageUse.h b/frameworks/base/cmds/gammaos-nano/NanoStorageUse.h
+new file mode 100644
+index 00000000000..3f3ed3325a9
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoStorageUse.h
+@@ -0,0 +1,142 @@
++// Which storage device Nano uses for settings and playlists (per_device_config_plan.md §4.1 and
++// §4.4; OA-56, OA-60 Q33, OA-64 A2 and A54). Pure: the caller (the attach prompt, phase 3's
++// NanoEmuSets) says what is attached and what is remembered, and acts on the decision. Written,
++// not compiled yet (OA-36); nothing calls it until phase 3.
++//
++// A2: Nano remembers the storage device last used, by its volume id, in
++// persist.gammaos.nano.storage_last (name proposed; device only). At start, and when it is put
++// back, it is used at once, with no prompt. Another device asks "Use the files on this storage
++// device?"; "Yes" switches to it and remembers it; "No" changes nothing and is not remembered.
++// A54: clones of one card share its volume id, so they are that card. Of clones attached at once,
++// the one used is the one attached first, or at start the one in the lower slot; the others are
++// ignored. On Linux thimsy-session already leaves the others unmounted ("duplicate").
++// Not here: whether Thimsy is set up for external storage (the caller passes it), the Linux boot
++// card (always in use and never listed, OA-58), and what "use" does (§4.2, §5.1).
++#pragma once
++
++#include <algorithm>
++#include <cstdint>
++#include <string>
++#include <vector>
++
++namespace nanostorage {
++
++// One storage device attached.
++struct Attached {
++    std::string id;              // its volume id: FAT/exFAT "XXXX-XXXX", or an ext4 UUID
++    int slot = 0;                // its slot, lower first (Linux: /sys/class/block name order)
++    uint64_t seq = 0;            // when it was attached, earlier lower; 0 for every one there at start
++    bool holdsSettings = false;  // it has an emulator set, ES-DE/ or Thimsy/theme.json (§4.4)
++};
++
++// The remembered value is a volume id: letters, digits and '-', at most 64. Anything else (empty,
++// a damaged value) is nothing remembered.
++inline bool isVolumeId(const std::string& s) {
++    if (s.empty() || s.size() > 64) return false;
++    for (char c : s) {
++        const bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-';
++        if (!ok) return false;
++    }
++    return true;
++}
++
++// The property's value as read, spaces and line ends around it dropped.
++inline std::string parseRemembered(const std::string& value) {
++    const char* ws = " \t\r\n";
++    const size_t a = value.find_first_not_of(ws);
++    if (a == std::string::npos) return std::string();
++    const size_t b = value.find_last_not_of(ws);
++    const std::string id = value.substr(a, b - a + 1);
++    return isVolumeId(id) ? id : std::string();
++}
++
++// Clones (A54): one device per volume id, the one used: attached first (lowest seq); among those
++// there at start (the same seq), the lower slot. In slot order.
++inline std::vector<Attached> oneOfEach(const std::vector<Attached>& all) {
++    std::vector<Attached> out;
++    for (const Attached& a : all) {
++        if (!isVolumeId(a.id)) continue;
++        auto it = std::find_if(out.begin(), out.end(), [&](const Attached& o) { return o.id == a.id; });
++        if (it == out.end()) {
++            out.push_back(a);
++        } else if (a.seq < it->seq || (a.seq == it->seq && a.slot < it->slot)) {
++            *it = a;
++        }
++    }
++    std::stable_sort(out.begin(), out.end(), [](const Attached& x, const Attached& y) { return x.slot < y.slot; });
++    return out;
++}
++
++enum class Act {
++    None,  // nothing to use and nothing to ask
++    Use,   // use `id` at once, with no prompt: the remembered device, or a clone of it
++    Ask,   // ask "Use the files on this storage device?" about `id`
++    List,  // list `ids` (slot order) and let the user pick one, or none (OA-60 Q33)
++};
++
++struct Decision {
++    Act act = Act::None;
++    std::string id;                // Use, Ask
++    std::vector<std::string> ids;  // List
++};
++
++// At start, or when the device in use has left (OA-60 Q33, §4.4): the remembered device is used at
++// once when it is attached (or a clone of it), and then the others are not asked about (decided by
++// the coordinator, for owner audit: a "No" is not remembered, so asking would come at every start).
++// Without it, one device attached is asked about and several are listed. setUp: Thimsy is set up
++// for external storage (§4.1); when it is not, nothing is used or asked (OA-60 Q32).
++inline Decision atStart(bool setUp, const std::string& remembered, const std::vector<Attached>& attached) {
++    Decision d;
++    if (!setUp) return d;
++    const std::vector<Attached> devs = oneOfEach(attached);
++    for (const Attached& a : devs) {
++        if (!remembered.empty() && a.id == remembered) {
++            d.act = Act::Use;
++            d.id = a.id;
++            return d;
++        }
++    }
++    if (devs.size() == 1) {
++        d.act = Act::Ask;
++        d.id = devs.front().id;
++    } else if (devs.size() > 1) {
++        d.act = Act::List;
++        for (const Attached& a : devs) d.ids.push_back(a.id);
++    }
++    return d;
++}
++
++// The device in use left (removed, after the drive-out grace) while others are still attached:
++// as at start, with what is still attached (§4.4).
++inline Decision onInUseLeft(bool setUp, const std::string& remembered, const std::vector<Attached>& still) {
++    return atStart(setUp, remembered, still);
++}
++
++// A device attached while Nano runs. inUse: the id of the device in use, or empty.
++//   - a clone of the device in use: ignored (A54);
++//   - the remembered device put back: used at once (A2);
++//   - another, while one is in use: asked about only when it holds settings (§4.4);
++//   - another, with none in use: asked about.
++// A switch is never deferred (OA-64 A4): the caller asks, and acts on "Yes", during a game too.
++inline Decision onAttach(bool setUp, const std::string& remembered, const std::string& inUse, const Attached& dev) {
++    Decision d;
++    if (!setUp || !isVolumeId(dev.id)) return d;
++    if (!inUse.empty() && dev.id == inUse) return d;
++    if (!remembered.empty() && dev.id == remembered) {
++        d.act = Act::Use;
++        d.id = dev.id;
++        return d;
++    }
++    if (!inUse.empty() && !dev.holdsSettings) return d;
++    d.act = Act::Ask;
++    d.id = dev.id;
++    return d;
++}
++
++// What is remembered after the user's answer about `id` (a prompt, or a pick from the list): "Yes"
++// remembers it; "No", or "None" in the list, keeps what was remembered (not remembered itself).
++inline std::string rememberAfter(const std::string& remembered, const std::string& id, bool yes) {
++    return yes && isVolumeId(id) ? id : remembered;
++}
++
++}  // namespace nanostorage
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp b/frameworks/base/cmds/gammaos-nano/NanoSystemsHeal.cpp
 new file mode 100644
 index 00000000000..82144c12d1d
@@ -177402,6 +177550,120 @@ index 00000000000..d83cb492e23
 +    const std::string file = t / "file";
 +    { const int fd = open(file.c_str(), O_WRONLY | O_CREAT, 0644); ASSERT_GE(fd, 0); close(fd); }
 +    EXPECT_FALSE(syncDir(file + "/scummvm", {game("sky", "sky", "x")}));
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoStorageUse_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoStorageUse_test.cpp
+new file mode 100644
+index 00000000000..48bbc871542
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoStorageUse_test.cpp
+@@ -0,0 +1,108 @@
++#include <gtest/gtest.h>
++
++#include "NanoStorageUse.h"
++
++using namespace nanostorage;
++
++namespace {
++
++Attached dev(const std::string& id, int slot, uint64_t seq, bool settings = true) {
++    Attached a;
++    a.id = id;
++    a.slot = slot;
++    a.seq = seq;
++    a.holdsSettings = settings;
++    return a;
++}
++
++}  // namespace
++
++TEST(StorageUse, TheRememberedValue) {
++    EXPECT_EQ(parseRemembered("9602-C755"), "9602-C755");
++    EXPECT_EQ(parseRemembered(" 9602-C755\n"), "9602-C755");
++    EXPECT_EQ(parseRemembered("0b1c2d3e-0000-4000-8000-00000000abcd"), "0b1c2d3e-0000-4000-8000-00000000abcd");
++    EXPECT_EQ(parseRemembered(""), "");
++    EXPECT_EQ(parseRemembered("/storage/9602-C755"), "");  // a path, not an id
++    EXPECT_EQ(parseRemembered("96 02"), "");
++    EXPECT_EQ(parseRemembered(std::string(65, 'A')), "");
++}
++
++// A2: the device last used is used at once after a reboot; no prompt.
++TEST(StorageUse, AtStartTheRememberedDeviceIsUsedWithNoPrompt) {
++    Decision d = atStart(true, "9602-C755", {dev("9602-C755", 2, 0)});
++    EXPECT_EQ(d.act, Act::Use);
++    EXPECT_EQ(d.id, "9602-C755");
++    // Beside another that holds settings: still used at once, and the other is not asked about.
++    d = atStart(true, "9602-C755", {dev("1234-ABCD", 1, 0), dev("9602-C755", 2, 0)});
++    EXPECT_EQ(d.act, Act::Use);
++    EXPECT_EQ(d.id, "9602-C755");
++}
++
++TEST(StorageUse, AtStartANewDeviceIsAskedAboutAndSeveralAreListed) {
++    Decision d = atStart(true, "9602-C755", {dev("1234-ABCD", 2, 0)});
++    EXPECT_EQ(d.act, Act::Ask);
++    EXPECT_EQ(d.id, "1234-ABCD");
++    d = atStart(true, "", {dev("AAAA-0002", 3, 0), dev("AAAA-0001", 2, 0)});
++    EXPECT_EQ(d.act, Act::List);
++    EXPECT_EQ(d.ids, (std::vector<std::string>{"AAAA-0001", "AAAA-0002"}));  // slot order
++    EXPECT_EQ(atStart(true, "9602-C755", {}).act, Act::None);
++}
++
++// OA-60 Q32: not set up for external storage, no prompt and nothing used.
++TEST(StorageUse, NotSetUpUsesAndAsksNothing) {
++    EXPECT_EQ(atStart(false, "9602-C755", {dev("9602-C755", 2, 0)}).act, Act::None);
++    EXPECT_EQ(onAttach(false, "9602-C755", "", dev("9602-C755", 2, 5)).act, Act::None);
++}
++
++// A2: the same card removed and put back is used at once; a new card asks to switch.
++TEST(StorageUse, TheSameCardPutBackIsUsedAtOnce) {
++    Decision d = onAttach(true, "9602-C755", "", dev("9602-C755", 2, 7));
++    EXPECT_EQ(d.act, Act::Use);
++    EXPECT_EQ(d.id, "9602-C755");
++}
++
++TEST(StorageUse, ANewCardAsksToSwitch) {
++    Decision d = onAttach(true, "9602-C755", "9602-C755", dev("1234-ABCD", 3, 8));
++    EXPECT_EQ(d.act, Act::Ask);
++    EXPECT_EQ(d.id, "1234-ABCD");
++    // With nothing in use, any new device is asked about, settings or not.
++    d = onAttach(true, "9602-C755", "", dev("1234-ABCD", 3, 8, false));
++    EXPECT_EQ(d.act, Act::Ask);
++    // While one is in use, one with no settings is not (§4.4).
++    EXPECT_EQ(onAttach(true, "9602-C755", "9602-C755", dev("1234-ABCD", 3, 8, false)).act, Act::None);
++}
++
++TEST(StorageUse, YesIsRememberedAndNoIsNot) {
++    EXPECT_EQ(rememberAfter("9602-C755", "1234-ABCD", true), "1234-ABCD");
++    EXPECT_EQ(rememberAfter("9602-C755", "1234-ABCD", false), "9602-C755");
++    EXPECT_EQ(rememberAfter("", "1234-ABCD", false), "");
++    EXPECT_EQ(rememberAfter("9602-C755", "", true), "9602-C755");  // "None" in the list
++    // After "No", the same device is asked about again at its next attachment.
++    EXPECT_EQ(onAttach(true, "9602-C755", "", dev("1234-ABCD", 3, 9)).act, Act::Ask);
++}
++
++// A54: clones are one card. Of clones attached at once, the one attached first is used, or at start
++// the lower slot; a clone of the card in use is ignored.
++TEST(StorageUse, ClonesAreOneCard) {
++    std::vector<Attached> one = oneOfEach({dev("9602-C755", 3, 4), dev("9602-C755", 2, 6)});
++    ASSERT_EQ(one.size(), 1u);
++    EXPECT_EQ(one[0].slot, 3);  // attached first
++    one = oneOfEach({dev("9602-C755", 3, 0), dev("9602-C755", 2, 0)});
++    ASSERT_EQ(one.size(), 1u);
++    EXPECT_EQ(one[0].slot, 2);  // both there at start: the lower slot
++    // A clone of the remembered card is that card.
++    Decision d = atStart(true, "9602-C755", {dev("9602-C755", 3, 0), dev("9602-C755", 2, 0)});
++    EXPECT_EQ(d.act, Act::Use);
++    // Two clones of a new card are asked about once, not listed as two.
++    d = atStart(true, "", {dev("1234-ABCD", 3, 0), dev("1234-ABCD", 2, 0)});
++    EXPECT_EQ(d.act, Act::Ask);
++    EXPECT_EQ(onAttach(true, "9602-C755", "9602-C755", dev("9602-C755", 3, 9)).act, Act::None);
++}
++
++// A6: the device in use left while others are still attached: they are asked about as at start; a
++// clone of the one that left is that card, used at once.
++TEST(StorageUse, TheDeviceInUseLeft) {
++    EXPECT_EQ(onInUseLeft(true, "9602-C755", {dev("1234-ABCD", 3, 2)}).act, Act::Ask);
++    EXPECT_EQ(onInUseLeft(true, "9602-C755", {dev("9602-C755", 3, 2)}).act, Act::Use);
++    EXPECT_EQ(onInUseLeft(true, "9602-C755", {}).act, Act::None);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSystemsHeal_test.cpp
 new file mode 100644
