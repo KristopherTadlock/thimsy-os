@@ -194,6 +194,20 @@ int64_t nowMs() {
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+TEST(LauncherArgv, GameEnvironmentReadsPadsByPositionThroughPadd) {
+    using nanolinux::launcher::gameEnvironment;
+    char a[] = "HOME=/storage";
+    char b[] = "SDL_JOYSTICK_HIDAPI=1";  // Nano's own value is replaced, not kept twice
+    char c[] = "SDL_JOYSTICK_HIDAPI_X=1";
+    char* base[] = {a, b, c, nullptr};
+    std::vector<std::string> env = gameEnvironment(base, "/run/x/db.txt");
+    EXPECT_EQ(env, (std::vector<std::string>{"HOME=/storage", "SDL_JOYSTICK_HIDAPI_X=1", "SDL_JOYSTICK_HIDAPI=0",
+                                             "SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0",
+                                             "SDL_GAMECONTROLLERCONFIG_FILE=/run/x/db.txt"}));
+    EXPECT_EQ(gameEnvironment(nullptr).size(), 3u);
+    EXPECT_EQ(gameEnvironment(nullptr).back(), "SDL_GAMECONTROLLERCONFIG_FILE=/run/thimsy/input/gamecontrollerdb.txt");
+}
+
 TEST(LauncherArgv, CoreNames) {
     using nanolinux::launcher::coreName;
     EXPECT_EQ(coreName("/data/data/com.retroarch.aarch64/cores/snes9x_libretro_android.so"), "snes9x");

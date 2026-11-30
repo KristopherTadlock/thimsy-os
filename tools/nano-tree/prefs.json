@@ -209,6 +209,7 @@
     {"match": "persist.gammaos.hotkeys.rewind", "class": "D", "type": "string", "note": "Hotkey button: device only (OA-32 Q5)."},
     {"match": "persist.gammaos.hotkeys.quit", "class": "D", "type": "string", "note": "Hotkey button: device only (OA-32 Q5)."},
     {"match": "persist.gammaos.hotkeys.buttonmap", "class": "D", "type": "string", "note": "Hotkey button: device only (OA-32 Q5)."},
+    {"match": "persist.gammaos.hotkeys.combo", "class": "D", "type": "string", "note": "Hotkey Combo (build 43's NanoHotkeyCombo.h): BUTTON_START+BUTTON_SELECT, BUTTON_THUMBL+BUTTON_THUMBR or NONE; unset, Start + Select Hotkeys decides. No row in this tree's Nano yet; thimsy-padd's hotkey layer reads it (docs/linux/controls.md 6). Device only, like the hotkey buttons."},
     {"match": "persist.gammaos.hotkeys.screen", "class": "D", "type": "string", "note": "Hotkey button: device only (OA-32 Q5)."},
     {"match": "persist.gammaos.hotkeys.", "class": "D", "note": "Key prefix, joined at run time to build the hotkey buttons, from kHot (NanoMenuButtonMap.cpp:699; NanoMenu.cpp:880 walks the same five). prefs.py lists those keys (RUNTIME_FAMILIES) and each has its own row."},
     {"match": "persist.gammaos.gamepad.invert_left", "class": "P", "ini": "input.invert_left", "type": "bool", "default": "0", "encoding": "1/0", "applies": "pad", "note": "Pad transform: gammapad on Android, thimsy-padd on Linux (hidden until it supports it)."},

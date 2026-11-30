@@ -28,8 +28,14 @@
 //        can't be reached, the key is left alone: a game that keeps the pad is better than a menu
 //        that gets no input.
 //   off: sets the key to "0", then closes the tap.
-// While silenced, the menu's input from the built-in pad arrives only on the tap: readTap() turns
-// its packets into struct input_event records, as Nano's evdev loop reads them. Reading the tap in
+// While silenced, the menu's input from every pad arrives only on the tap (docs/linux/controls.md
+// 4.8: thimsy-padd silences Thimsy Gamepad and every external pad's mirror): readTap() turns its
+// packets into struct input_event records, as Nano's evdev loop reads them. Each packet starts with
+// a pad record (type kTapPadRecord, code the player number: 1 is the built-in pad), which readTap
+// consumes: it reads the packet's face buttons by their print through nano/NanoAbxy.h with that
+// pad's own state (unswapTagged), as Nano's evdev loop reads each device, and says which player each
+// event came from. A summon record (type kTapSummonRecord, overlay.md 4.2) is passed through as an
+// event of that type for the overlay's summon handler. Reading the tap in
 // that loop is not done yet: it needs an edit to NanoMenuInput.cpp's pollInput outside the grab
 // (G7-input's report and DECISIONS.md give the follow-up), and no Linux code path turns silencing on
 // before the Quick Menu over a running game exists.
@@ -39,6 +45,7 @@
 #pragma once
 
 #include <linux/input.h>
+#include <stdint.h>
 
 #include <memory>
 #include <mutex>
@@ -52,6 +59,9 @@ namespace input {
 
 constexpr const char* kInterceptKey = "sys.thimsy.padd.intercept";
 constexpr const char* kDefaultTapPath = "/run/thimsy/padd-tap.sock";
+// padd's tap records beyond input events (linux/src/thimsy-padd/src/io/Control.h).
+constexpr uint16_t kTapPadRecord = 0xF6;
+constexpr uint16_t kTapSummonRecord = 0xF5;
 
 struct Options {
     std::string tapPath = kDefaultTapPath;
@@ -74,9 +84,11 @@ class LinuxInputPolicy : public nanoplat::InputPolicy {
     int tapFd() const;
     // Appends the events of every packet waiting on the tap, stamped with the time they were read,
     // and returns how many it appended; never blocks. A record cut short at a packet's end is
-    // dropped. When padd closes the tap (it exited), the socket is closed and the next call tries to
+    // dropped. Pad records are consumed: players, when given, gets each appended event's player
+    // (0 for a packet without a pad record, from an older padd; its face buttons are passed as
+    // read). When padd closes the tap (it exited), the socket is closed and the next call tries to
     // reconnect, so a restarted padd's tap is picked up while still silenced.
-    size_t readTap(std::vector<struct input_event>* out);
+    size_t readTap(std::vector<struct input_event>* out, std::vector<int>* players = nullptr);
 
  private:
     int connectTap() const;  // a connected, non-blocking socket, or -1 (errno set)

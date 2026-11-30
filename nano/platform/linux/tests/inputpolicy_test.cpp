@@ -33,6 +33,7 @@
 
 #include <cutils/properties.h>
 
+#include "NanoAbxy.h"
 #include "compat_test_util.h"
 
 using namespace nanolinux::input;
@@ -265,3 +266,37 @@ TEST_F(InputPolicyTest, ATooLongTapPathFails) {
 }
 
 }  // namespace
+
+TEST_F(InputPolicyTest, PadRecordsNameThePlayerAndReadItsPrint) {
+    property_set("persist.gammaos.gamepad.abxy_swap", "0");
+    nanoabxy::forget(nanoabxy::tapKey(1));
+    nanoabxy::forget(nanoabxy::tapKey(2));
+    Tap tap(tapPath);
+    ASSERT_TRUE(tap.ok());
+    std::unique_ptr<LinuxInputPolicy> p = make();
+    p->silenceGamePad(true);
+    ASSERT_TRUE(tap.accept());
+
+    // The ARC (player 1, a Nintendo print, tag 1): printed A sits right, so padd sends BTN_EAST, and
+    // the menu reads A. An Xbox pad (player 2, tag 2): its bottom button is A as sent. A summon
+    // record passes through for the overlay.
+    ASSERT_TRUE(tap.send({{kTapPadRecord, 1, 0}, {EV_MSC, MSC_SERIAL, 1}, {EV_KEY, BTN_EAST, 1}, {EV_SYN, SYN_REPORT, 0}}));
+    ASSERT_TRUE(tap.send({{kTapPadRecord, 2, 0}, {EV_MSC, MSC_SERIAL, 2}, {EV_KEY, BTN_SOUTH, 1}, {EV_SYN, SYN_REPORT, 0}}));
+    ASSERT_TRUE(tap.send({{kTapPadRecord, 1, 0}, {kTapSummonRecord, 1, 7}, {EV_SYN, SYN_REPORT, 0}}));
+    std::vector<struct input_event> evs;
+    std::vector<int> players;
+    ASSERT_EQ(p->readTap(&evs, &players), 8u);
+    EXPECT_EQ(players, (std::vector<int>{1, 1, 1, 2, 2, 2, 1, 1}));
+    EXPECT_EQ(evs[1].code, BTN_A);
+    EXPECT_EQ(evs[4].code, BTN_A);
+    EXPECT_EQ(evs[6].type, kTapSummonRecord);
+    EXPECT_EQ(evs[6].code, 1);
+    EXPECT_EQ(evs[6].value, 7);
+
+    // A release gets the code its press got, per pad.
+    ASSERT_TRUE(tap.send({{kTapPadRecord, 1, 0}, {EV_MSC, MSC_SERIAL, 1}, {EV_KEY, BTN_EAST, 0}, {EV_SYN, SYN_REPORT, 0}}));
+    evs.clear();
+    ASSERT_EQ(p->readTap(&evs), 3u);
+    EXPECT_EQ(evs[1].code, BTN_A);
+    EXPECT_EQ(evs[1].value, 0);
+}

@@ -406,6 +406,25 @@ class LinuxSettingsTable(unittest.TestCase):
         android = [k for k in keys if k.startswith(ANDROID_CONSUMED_PREFIXES) or k in ANDROID_CONSUMED_KEYS]
         self.assertEqual(android, [], "keys another Android process acts on are unsupported on Linux (OA-4)")
 
+    def test_padds_table_is_what_thimsy_padd_reads(self):
+        # kPaddSettings (docs/linux/controls.md): the controls settings Linux supports because
+        # thimsy-padd acts on them, as gammapad and PhoneWindowManager do on Android. Each must be a key
+        # padd's source names, so the table cannot claim a setting nothing on Linux applies.
+        keys = linux_string_table(LINUX_SETTINGS, "kPaddSettings")
+        self.assertIn("persist.gammaos.gamepad.abxy_swap", keys)
+        self.assertIn("persist.gammaos.hotkeys.enable", keys)
+        self.assertEqual(keys, sorted(set(keys)), "kPaddSettings must be sorted (strcmp) and unique")
+        self.assertEqual(set(keys) & set(linux_nano_preferences(LINUX_SETTINGS)), set())
+        padd = os.path.join(ROOT, "linux", "src", "thimsy-padd", "src")
+        text = ""
+        for dirpath, _dirs, files in os.walk(padd):
+            for f in sorted(files):
+                if f.endswith((".cpp", ".h")):
+                    with open(os.path.join(dirpath, f), "rb") as fh:
+                        text += fh.read().decode("utf-8", "replace")
+        unread = [k for k in keys if '"%s"' % k not in text]
+        self.assertEqual(unread, [], "keys thimsy-padd does not read are unsupported on Linux")
+
     def test_read_only_state_is_read_only_and_shown_by_a_row(self):
         from nanotree.ratchets import lex
         keys = linux_string_table(LINUX_SETTINGS, "kReadOnly")

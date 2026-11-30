@@ -217,7 +217,7 @@ TEST_F(LinuxSettingsTest, KeysAnotherAndroidProcessActsOnAreUnsupported) {
         "persist.gammaos.nano.display.reading",      // LiveDisplay, through the framework bridge
         "persist.gammaos.nano.screencal.top.red",    // the RK356x display controller and composer
         "persist.gammaos.nano.mode_quick_settings",  // PhoneWindowManager
-        "persist.gammaos.gamepad.abxy_swap",         // the gammapad daemon
+        "persist.gammaos.gamepad.invert_left",       // the gammapad daemon (padd does not invert yet)
         "persist.gammaos.shader.enable",             // SurfaceFlinger's filters
         "persist.gammaos.rotate.enabled",            // WindowManager
         "persist.gammaos.hotkeys.enabled",           // PhoneWindowManager and drastic-nano
@@ -250,6 +250,38 @@ TEST_F(LinuxSettingsTest, DeviceNameIsReadNotWritten) {
         EXPECT_FALSE(nanolinux::settings::isReadOnlySetting(SettingSource::kProp, key)) << key;
         EXPECT_FALSE(settings->supports(SettingSource::kProp, key)) << key;
         EXPECT_EQ(settings->read(SettingSource::kProp, key, "def"), "def") << key;
+    }
+}
+
+TEST_F(LinuxSettingsTest, ControlsSettingsAreThimsyPadds) {
+    // ABXY Swap and the hotkeys: thimsy-padd acts on them for every pad (docs/linux/controls.md).
+    const char* padd[] = {
+        "persist.gammaos.gamepad.abxy_swap", "persist.gammaos.hotkeys.enable", "persist.gammaos.hotkeys.save",
+        "persist.gammaos.hotkeys.buttonmap", "persist.gammaos.hotkeys.quithold", "sys.gammaos.bindings.enabled",
+    };
+    for (const char* key : padd) {
+        EXPECT_TRUE(settings->supports(SettingSource::kProp, key)) << key;
+        EXPECT_TRUE(settings->write(SettingSource::kProp, key, "1")) << key;
+        EXPECT_EQ(prop(key), "1") << key;
+        EXPECT_EQ(settings->read(SettingSource::kProp, key, "def"), "1") << key;
+    }
+    EXPECT_FALSE(settings->supports(SettingSource::kProp, "persist.gammaos.hotkeys.enabled"));  // no such key
+    EXPECT_FALSE(settings->supports(SettingSource::kSystem, "persist.gammaos.gamepad.abxy_swap"));
+}
+
+TEST(LinuxSettingsTable, PaddsTableIsSortedAndControls) {
+    const std::vector<std::string> keys = nanolinux::settings::paddSettings();
+    ASSERT_FALSE(keys.empty());
+    for (size_t i = 0; i < keys.size(); ++i) {
+        EXPECT_TRUE(nanolinux::settings::isPaddSetting(keys[i])) << keys[i];
+        EXPECT_FALSE(nanolinux::settings::isNanoPreference(keys[i])) << keys[i];
+        if (i > 0) {
+            EXPECT_LT(strcmp(keys[i - 1].c_str(), keys[i].c_str()), 0) << keys[i];
+        }
+        const bool controls = keys[i].rfind("persist.gammaos.gamepad.", 0) == 0 ||
+                              keys[i].rfind("persist.gammaos.hotkeys.", 0) == 0 ||
+                              keys[i] == "sys.gammaos.bindings.enabled";
+        EXPECT_TRUE(controls) << keys[i];
     }
 }
 

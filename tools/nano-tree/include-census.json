@@ -2181,6 +2181,7 @@
   },
   "platform/linux/InputPolicy.cpp": {
    "includes": [
+    "nano:NanoAbxy.h",
     "nano:platform/linux/InputPolicy.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
@@ -2479,6 +2480,7 @@
    "includes": [
     "missing:InputPolicy.h",
     "missing:compat_test_util.h",
+    "nano:NanoAbxy.h",
     "shim:compat/include/cutils/properties.h"
    ]
   },

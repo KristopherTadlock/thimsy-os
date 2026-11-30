@@ -19,7 +19,10 @@
 //
 // - kProp: a key in the table of Nano's own preferences (Settings.cpp's kNanoPreferences: settings
 //   whose only reader is Nano, docs/linux/audit-2026-11-26/inv_props.md class 1a) is kept in the
-//   property store (persist.props), read and written as is. Every other property is unsupported:
+//   property store (persist.props), read and written as is. So is a key of the controls settings
+//   thimsy-padd acts on (Settings.cpp's kPaddSettings: ABXY Swap, Devices to Capture, the hotkeys,
+//   Controller Bindings; docs/linux/controls.md), which gammapad and PhoneWindowManager read on
+//   Android. Every other property is unsupported:
 //   the ones another Android process acts on (class 1b: SurfaceFlinger, WindowManager, the gammapad
 //   daemon, LiveDisplay, the Rockchip composer), the read-only system ones (ro.*), and any key not
 //   in the table, a new upstream row included. The exception: the read-only system state a row shows
@@ -60,6 +63,10 @@ std::unique_ptr<nanoplat::Settings> create(nanoplat::SystemActions* radios);
 bool isNanoPreference(const std::string& key);
 // Nano's own preferences, in the table's (strcmp) order.
 std::vector<std::string> nanoPreferences();
+// Whether the property `key` is a controls setting thimsy-padd acts on.
+bool isPaddSetting(const std::string& key);
+// Those settings, in the table's (strcmp) order.
+std::vector<std::string> paddSettings();
 // Whether (source, key) is read-only system state Linux provides (read, never written).
 bool isReadOnlySetting(nanoplat::SettingSource source, const std::string& key);
 // The property a system setting Linux implements is kept in, or "" when Linux does not implement it
