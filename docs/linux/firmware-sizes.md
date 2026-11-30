@@ -17,6 +17,13 @@ Thor), and the card layout is per family, so the size is set per family, not
 per device. RK3588 (1.3 MiB free) and SM8750 (4.0 MiB free) take the rule's
 64 MiB: the rule answers the earlier 128 MiB question.
 
+**OA-62 (2026-11-29).** Each card now carries only its own device's
+firmware, and the size is to come from the largest single device's list at
+the newest linux-firmware tag with at least 16 MiB free (section 11). That
+gives 32 MiB for H700 and the six `any.dat` families and 64 MiB for the seven
+Qualcomm families, SM8550 included. It is recorded, not applied: it moves
+RK3566 from its planned 64 MiB to 32 MiB, which waits for the owner.
+
 The sizes are in `linux/catalog/families.json` (`info_mib`, with
 `info_fixed`), with each family's measured totals (`firmware_measured`).
 `tools/catalog.py build` reports each family's right size and free space;
@@ -251,6 +258,156 @@ Measuring linux-firmware's growth across recent tags first is still to do
   figures come from reading their `kernel-firmware.dat` and the
   `extra-firmware` tree, not from a run of `thimsy-import`. The import is the
   authority when it runs.
+
+## 11. Per device (OA-62)
+
+Each device's list is the pool files its own hardware loads
+(DEVICE-CATALOG.md 4.8: `catalog/components.json`, `catalog/hardware.json`).
+Each list was measured at linux-firmware **20261124**, the newest upstream
+tag known (firmware-growth.md): linux-firmware files at that tag's sizes,
+ROCKNIX's overlay and packages and extra-firmware at 20261101's. Counted
+with the same `info_use` as section 1, from the device's file count and bytes
+with the licence bound. The rule's size is the smallest 32 MiB step with at
+least 16 MiB left free. Optional packs are not counted in the size; the USB
+adapter pack is shown with the free space it would leave.
+
+| Family | Largest device | Files | Bytes at 20261124 | MiB | Rule's size | Free at it (MiB) | Size now | USB adapter pack |
+|---|---|---|---|---|---|---|---|---|
+| H700 | anbernic-rg35xx-sp-v2-panel-ddr4 | 6 | 204,442 | 0.19 | 32 MiB | 31.43 | 32 MiB | 1 file, 139,472 bytes (0.13 MiB); 31.29 MiB free with it at the rule's size |
+| RK3326 | odroid-go2-v11 | 4 | 126,489 | 0.12 | 32 MiB | 31.50 | 64 MiB | 63 files, 4,864,795 bytes (4.64 MiB); 26.79 MiB free with it at the rule's size |
+| RK3399 | anbernic-rg552 | 3 | 28,485 | 0.03 | 32 MiB | 31.60 | 64 MiB | 63 files, 4,864,795 bytes (4.64 MiB); 26.88 MiB free with it at the rule's size |
+| RK3566 | anbernic-rg-ds-plus | 6 | 348,530 | 0.33 | 32 MiB | 31.29 | 64 MiB | 63 files, 4,864,795 bytes (4.64 MiB); 26.58 MiB free with it at the rule's size |
+| RK3576 | anbernic-rg-vita-pro | 7 | 4,035,198 | 3.85 | 32 MiB | 27.77 | 64 MiB | 63 files, 4,864,795 bytes (4.64 MiB); 23.06 MiB free with it at the rule's size |
+| RK3588 | retro-lite-cm5 | 6 | 2,428,190 | 2.32 | 32 MiB | 29.31 | 64 MiB | 63 files, 4,864,795 bytes (4.64 MiB); 24.59 MiB free with it at the rule's size |
+| S922X | odroid-go-ultra | 4 | 60,713 | 0.06 | 32 MiB | 31.57 | 64 MiB | 63 files, 4,864,795 bytes (4.64 MiB); 26.85 MiB free with it at the rule's size |
+| SDM845 | ayn-odin-m0 | 15 | 24,821,984 | 23.67 | 64 MiB | 39.78 | 64 MiB | none in the pool |
+| SM4450 | anbernic-rg55g1 | 14 | 23,199,691 | 22.12 | 64 MiB | 41.33 | 64 MiB | none in the pool |
+| SM6115 | mangmi-air-x-mq66 | 22 | 27,617,806 | 26.34 | 64 MiB | 37.10 | 64 MiB | none in the pool |
+| SM8250 | retroidpocket-rp5 | 14 | 35,216,094 | 33.58 | 64 MiB | 29.87 | 64 MiB | none in the pool |
+| SM8550 | ayn-thor | 24 | 44,980,626 | 42.90 | 64 MiB | 20.54 | 192 MiB | none in the pool |
+| SM8650 | ayaneo-ps2 | 25 | 39,251,525 | 37.43 | 64 MiB | 26.00 | 64 MiB | none in the pool |
+| SM8750 | ayn-odin3 | 19 | 36,527,122 | 34.83 | 64 MiB | 28.61 | 64 MiB | none in the pool |
+
+- **Differences from the expected sizes** ("H700 32, every other family 64"):
+  the `any.dat` families come out at **32 MiB**, not 64. Their largest
+  device needs at most 3.85 MiB (the RG Vita Pro, every rtw89 format kept),
+  so 32 MiB leaves 27.8 to 31.6 MiB free. RK3566's largest (the RG DS Plus)
+  needs 0.33 MiB. SM8550 comes out at 64 MiB (the AYN Thor, 42.90 MiB, 20.54
+  MiB free), as expected.
+- **Not applied.** RK3566's layout plan is a 64 MiB info (games at 2474 MiB);
+  the rule would make it 32 MiB. The sizes in `info_mib` stay OA-61's until
+  the owner decides. `families.json` records each family's
+  `firmware_measured.per_device` (device, files, bytes, tag, `rule_mib`) and
+  `packs`; `tools/catalog.py check` notes the rule's size where it differs
+  and whether each pack fits with the largest device's list.
+- **What grows.** Only in-place updates of a device's named files: from
+  20260309 to 20261124 the largest lists grew by 0 to 40,184 bytes (RK3576's
+  rtw89 files; SDM845's and SM4450's ath10k `board-2.bin`, 26,412 bytes).
+- **Inferred hardware** (DEVICE-CATALOG.md 4.8) is marked in the table
+  below: those devices' lists are the research's best guess. If the RK3588
+  CM5 boards' M.2 cards are not AX210s, they need other Intel files: all ten
+  iwlwifi and eight ibt files ROCKNIX ships are 17.4 MiB, which leaves under
+  16 MiB free at 32 MiB, so the rule would give RK3588 64 MiB.
+
+Every product (DDR3 and DDR4 images share their numbers):
+
+| Family | Product | Files | Bytes at 20261124 | Wi-Fi | Hardware |
+|---|---|---|---|---|---|
+| H700 | anbernic-rg35xx-plus | 6 | 204,305 | built-in | confirmed |
+| H700 | anbernic-rg35xx-plus-rev6-panel | 6 | 204,141 | built-in | confirmed |
+| H700 | anbernic-rg35xx-pro | 6 | 204,305 | built-in | confirmed |
+| H700 | anbernic-rg35xx-h | 6 | 204,305 | built-in | confirmed |
+| H700 | anbernic-rg35xx-h-rev6-panel | 6 | 204,141 | built-in | confirmed |
+| H700 | anbernic-rg35xx-sp | 6 | 204,305 | built-in | confirmed |
+| H700 | anbernic-rg35xx-sp-v2-panel | 6 | 204,442 | built-in | confirmed |
+| H700 | anbernic-rg35xx-2024 | 3 | 8,160 | usb-adapter | inferred |
+| H700 | anbernic-rg35xx-2024-rev6-panel | 3 | 7,996 | usb-adapter | inferred |
+| H700 | anbernic-rg40xx-h | 6 | 204,275 | built-in | confirmed |
+| H700 | anbernic-rg40xx-h-v2-panel | 6 | 204,437 | built-in | confirmed |
+| H700 | anbernic-rg40xx-v | 6 | 204,275 | built-in | confirmed |
+| H700 | anbernic-rg40xx-v-v2-panel | 6 | 204,437 | built-in | confirmed |
+| H700 | anbernic-rgcubexx | 6 | 204,236 | built-in | confirmed |
+| H700 | anbernic-rg28xx | 6 | 203,997 | built-in | inferred |
+| H700 | anbernic-rg34xx | 6 | 204,167 | built-in | confirmed |
+| H700 | anbernic-rg34xx-sp | 6 | 204,172 | built-in | confirmed |
+| H700 | anbernic-rg34xx-sp-v2-panel | 6 | 204,436 | built-in | confirmed |
+| H700 | anbernic-rg-sp | 6 | 204,436 | built-in | confirmed |
+| RK3326 | anbernic-rg351m | 3 | 28,485 | built-in | inferred |
+| RK3326 | anbernic-rg351v | 3 | 28,485 | built-in | inferred |
+| RK3326 | gameconsole-r33s | 2 | 7,465 | usb-adapter | confirmed |
+| RK3326 | gameconsole-r36s | 2 | 7,465 | usb-adapter | confirmed |
+| RK3326 | magicx-xu10 | 2 | 7,465 | usb-adapter | confirmed |
+| RK3326 | odroid-go2 | 2 | 7,465 | usb-adapter | confirmed |
+| RK3326 | odroid-go2-v11 | 4 | 126,489 | built-in | confirmed |
+| RK3326 | odroid-go3 | 2 | 7,465 | usb-adapter | confirmed |
+| RK3326 | powkiddy-rgb10 | 4 | 126,489 | built-in | confirmed |
+| RK3326 | powkiddy-rgb10x | 2 | 7,465 | usb-adapter | confirmed |
+| RK3326 | powkiddy-rgb20s | 2 | 7,465 | usb-adapter | confirmed |
+| RK3326 | magicx-xu-mini-m | 2 | 7,465 | usb-adapter | confirmed |
+| RK3326 | gameconsole-eeclone | 2 | 7,465 | usb-adapter | confirmed |
+| RK3326 | batlexp-g350 | 2 | 7,465 | usb-adapter | confirmed |
+| RK3326 | gkd-pixel2 | 2 | 7,465 | usb-adapter | confirmed |
+| RK3399 | anbernic-rg552 | 3 | 28,485 | built-in | inferred |
+| RK3566 | anbernic-rg-arc-d | 5 | 203,610 | built-in | confirmed |
+| RK3566 | anbernic-rg-arc-s | 5 | 203,610 | usb-adapter | inferred |
+| RK3566 | anbernic-rg353p | 5 | 203,610 | built-in | confirmed |
+| RK3566 | anbernic-rg353ps | 5 | 203,610 | built-in | confirmed |
+| RK3566 | anbernic-rg353v | 5 | 203,610 | built-in | confirmed |
+| RK3566 | anbernic-rg353vs | 5 | 203,610 | built-in | confirmed |
+| RK3566 | anbernic-rg503 | 5 | 203,610 | built-in | confirmed |
+| RK3566 | powkiddy-rgb10max3 | 5 | 85,384 | built-in | confirmed |
+| RK3566 | powkiddy-rgb20-pro | 5 | 203,610 | built-in | confirmed |
+| RK3566 | powkiddy-rgb20sx | 5 | 85,384 | built-in | confirmed |
+| RK3566 | powkiddy-rgb30 | 5 | 203,610 | built-in | confirmed |
+| RK3566 | powkiddy-rk2023 | 5 | 203,610 | built-in | confirmed |
+| RK3566 | powkiddy-x55 | 5 | 203,610 | built-in | confirmed |
+| RK3566 | powkiddy-x35s | 5 | 203,610 | built-in | confirmed |
+| RK3566 | anbernic-rg-ds | 5 | 203,610 | built-in | confirmed |
+| RK3566 | anbernic-rg-ds-plus | 6 | 348,530 | built-in | confirmed |
+| RK3576 | anbernic-rg-vita-pro | 7 | 4,035,198 | built-in | inferred |
+| RK3588 | gameforce-ace | 7 | 819,753 | built-in | confirmed |
+| RK3588 | retro-lite-cm5 | 6 | 2,428,190 | built-in | inferred |
+| RK3588 | retroled-cm5 | 6 | 2,428,190 | built-in | inferred |
+| S922X | odroid-go-ultra | 4 | 60,713 | usb-adapter | confirmed |
+| S922X | powkiddy-rgb10-max-3-pro | 4 | 60,713 | usb-adapter | confirmed |
+| SDM845 | ayn-odin-m0 | 15 | 24,821,984 | built-in | confirmed |
+| SDM845 | ayn-odin-m2 | 15 | 24,821,984 | built-in | confirmed |
+| SM4450 | anbernic-rg55g1 | 14 | 23,199,691 | built-in | confirmed |
+| SM4450 | retroid-pocket-classic | 14 | 23,045,571 | built-in | confirmed |
+| SM4450 | retroid-pocket-classic-revq | 14 | 23,045,571 | built-in | confirmed |
+| SM4450 | retroid-pocket-classic-6-revq | 14 | 23,045,571 | built-in | confirmed |
+| SM6115 | mangmi-air-x-mq66 | 22 | 27,617,806 | built-in | confirmed |
+| SM6115 | mangmi-air-x-mq66b | 21 | 27,486,734 | built-in | confirmed |
+| SM6115 | mangmi-air-x-mq65 | 21 | 27,486,734 | built-in | confirmed |
+| SM6115 | mangmi-air-y | 21 | 27,486,734 | built-in | confirmed |
+| SM6115 | retroid-pocket-duo-lite | 17 | 23,061,388 | built-in | confirmed |
+| SM8250 | retroidpocket-rp5 | 14 | 35,216,094 | built-in | confirmed |
+| SM8250 | retroidpocket-rp5-visionox | 14 | 35,216,094 | built-in | confirmed |
+| SM8250 | retroidpocket-flip2 | 14 | 35,216,094 | built-in | confirmed |
+| SM8250 | retroidpocket-flip2-visionox | 14 | 35,216,094 | built-in | confirmed |
+| SM8250 | retroidpocket-rpmini | 14 | 35,216,094 | built-in | confirmed |
+| SM8250 | retroidpocket-rpminiv2 | 14 | 35,216,094 | built-in | confirmed |
+| SM8250 | ayn-thorlite | 14 | 33,321,714 | built-in | confirmed |
+| SM8250 | mangmi-pocket-max | 14 | 35,216,094 | built-in | confirmed |
+| SM8250 | mangmi-air-y-pro | 14 | 35,216,094 | built-in | confirmed |
+| SM8550 | ayn-odin2 | 24 | 44,836,618 | built-in | confirmed |
+| SM8550 | ayn-odin2portal | 24 | 44,885,770 | built-in | confirmed |
+| SM8550 | ayn-odin2mini | 24 | 44,885,722 | built-in | confirmed |
+| SM8550 | ayn-thor | 24 | 44,980,626 | built-in | confirmed |
+| SM8550 | ayaneo-pocketace | 78 | 37,492,332 | built-in | confirmed |
+| SM8550 | ayaneo-pocketdmg | 78 | 37,492,332 | built-in | confirmed |
+| SM8550 | ayaneo-pocketevo | 78 | 37,492,332 | built-in | confirmed |
+| SM8550 | ayaneo-pocketds | 78 | 37,492,332 | built-in | confirmed |
+| SM8550 | ayaneo-pocketsmini | 78 | 37,492,332 | built-in | confirmed |
+| SM8550 | ayaneo-pockets2k | 78 | 37,492,332 | built-in | confirmed |
+| SM8550 | ayaneo-pockets1k | 78 | 37,492,332 | built-in | confirmed |
+| SM8550 | retroidpocket-rp6 | 24 | 44,836,618 | built-in | confirmed |
+| SM8550 | retroidpocket-rp6-top-dpad | 24 | 44,836,618 | built-in | confirmed |
+| SM8550 | retroidpocket-rpnova | 24 | 44,836,618 | built-in | confirmed |
+| SM8650 | ayaneo-ps2 | 25 | 39,251,525 | built-in | confirmed |
+| SM8650 | konkr-pf | 25 | 39,251,525 | built-in | confirmed |
+| SM8750 | ayn-odin3 | 19 | 36,527,122 | built-in | confirmed |
+| SM8750 | konkr-pf-elite | 18 | 33,608,186 | built-in | confirmed |
 
 ## 10. Sources
 

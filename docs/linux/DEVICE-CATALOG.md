@@ -231,8 +231,9 @@ Each entry has:
 | `variant_of`, `variant` | the product and the answers that select this entry, when the family has variants (above) |
 | `card` | the layout name, `min_bytes`, `recommended_bytes` (the layout itself is per family, 4.5) |
 | `boot` | facts the installer turns into instructions (below) |
-| `firmware` | the device's firmware entries (4.2) |
-| `packs` | optional firmware packs (4.3) |
+| `hardware` | the device's components, its own files, its Wi-Fi (`built-in`, `usb-adapter`, `none`), `source` (`confirmed` or `inferred`), a note, and the kernel modules its components load (4.8) |
+| `firmware` | the device's firmware entries (4.2): the pool files its own hardware loads (4.8); `null` while the family's list is not read |
+| `packs` | optional firmware packs (4.3): the USB adapter pack |
 | `builtin_firmware` | firmware built into the kernel (`CONFIG_EXTRA_FIRMWARE`): recorded only; it is inside the image |
 
 `boot` holds:
@@ -378,14 +379,23 @@ After `lock` (section 4.5) each entry also has `bytes`, `sha256` and `urls`.
 
 ### 4.3 Optional packs
 
-A pack is `{"id", "name", "default", "firmware": [entries]}`. In the first
-pass no device has one: everything is `device` scope. An override creates a
-pack when testing shows that a device does not need a group of files (for
-example the USB adapter firmware of `any.dat` on a device whose USB port
-cannot host), moving those files to the pack. `name` is plain English the
-installer translates through its own tables, so pack ids and names are a
-small fixed set the installer knows: `usb-wifi` ("USB Wi-Fi and Bluetooth
-adapter firmware") for now. A pack can be on by default.
+A pack is `{"id", "name", "default", "firmware": [entries]}`, its entries
+`pack` scope. There is one (OA-62): `usb-adapters` ("USB Wi-Fi and Bluetooth
+adapter firmware"), the firmware of common USB Wi-Fi and Bluetooth adapter
+chips. `catalog/components.json` names its components (4.8); each device's
+pack is the family pool's files those components name, less the files the
+device's own list already holds, so no file is on the card twice. A pool
+with none of them (H700's, the Qualcomm families') gives no pack. The pack is
+**on by default only for a device whose Wi-Fi comes from a USB adapter**
+(`hardware.wifi` is `usb-adapter`: no Wi-Fi of its own, a USB port that can
+host); for every other device it is off and the user can choose it. A pack
+that does not fit the info FAT with the device's list is refused by the
+installer, never squeezed in; `check` reports, per family, whether the largest
+device's list fits with each pack (6.1). An override can still move files of
+the device's list into the pack (`scope`, 4.6). `name` is plain English the
+installer translates through its own tables, so pack ids and names are a small
+fixed set the installer knows: `usb-adapters` only (it replaces the earlier
+`usb-wifi`; the installer's tables need the new id).
 
 ### 4.4 Where it lives
 
@@ -395,11 +405,18 @@ linux/generated/<family>/catalog.json    importer output (products), as now
 linux/catalog/families.json              hand: per family: wave, default status and
                                           reason, board_check_enforced, layout, info
                                           size, variant questions, default boot facts
+linux/catalog/components.json            hand: each hardware component's firmware
+                                          patterns, modules, MODULE_FIRMWARE names
+                                          and source, and the packs (4.8)
+linux/catalog/hardware.json              hand: per product: its components, its own
+                                          files, its Wi-Fi, confirmed or inferred (4.8)
 linux/catalog/devices/<id>.json          hand, optional: per device overrides (4.6)
 linux/catalog/catalog.json               tools/catalog.py build: the merged catalog,
                                           committed, deterministic, no hashes
 linux/schema/catalog.schema.json         the catalog's schema (devicejson.py's subset)
 linux/schema/cards.schema.json           the locked release file's schema
+linux/schema/components.schema.json      components.json's schema
+linux/schema/hardware.schema.json        hardware.json's schema
 ```
 
 `catalog.json` changes in review like any other file, so a firmware change for
@@ -544,7 +561,9 @@ installable device of a family that has it off.
 ```
 
 `remove` takes paths or patterns; `scope` moves a file to a pack (`{"<path
-or pattern>": "usb-wifi"}`); `add` and `replace` take whole entries (usually
+or pattern>": "usb-adapters"}`, the device's pack, made off when it has none;
+a pack id `components.json` does not name stops the build); `add` and
+`replace` take whole entries (usually
 `thimsy-release` fixes). Every change says why in `notes`, with the test that
 showed it. The first pass has no firmware changes for the ARC-D or the
 ARC-S.
@@ -570,6 +589,112 @@ ARC-S.
   is used only when its minisign signature verifies against a key built into
   the installer. Until that key exists, the installer uses only the copy
   bundled into it at build time (installer section 4).
+
+### 4.8 Per-device lists, components and the USB adapter pack (OA-62)
+
+Each card carries only the firmware its own device's hardware loads (OA-62):
+its Wi-Fi and Bluetooth chip, GPU, DSPs, panel, audio and the like. The
+family's list (the import's, or `families.json`'s reading while the family is
+not imported) stays the **pool**: everything ROCKNIX installs for the family.
+A device's list is drawn from it, as data:
+
+- **`catalog/components.json`**: one entry per hardware component
+  (`rtw88-8821c`, `rtl-bt-8821cs`, `adreno-a740`, `ath12k-wcn7850`, ...): its
+  firmware path patterns, the kernel modules that load them, the names those
+  modules declare with `MODULE_FIRMWARE`, and the source the facts were read
+  from (the driver's file in Linux master v7.4-rc5 or ROCKNIX's 7.2 kernel,
+  or ROCKNIX's package or device tree). A pattern `package:path` names the
+  files of an upstream package (`ap6256-firmware:brcm/BCM4345C5.hcd`,
+  `wireless-regdb:regulatory.db`); a bare pattern names linux-firmware,
+  ROCKNIX and extra-firmware files. It also names the packs (4.3) by their
+  components, and `regdb_component`.
+- **`catalog/hardware.json`**: one entry per ROCKNIX product (the DDR3 and
+  DDR4 images, and RK3326's two `magicx-xu10` images, share one): its
+  `components`, its own `files` (board-specific: per-board DSP images,
+  Wi-Fi NVRAM, panel files, amplifier tuning files, AudioReach topologies,
+  each with why), `wifi` (`built-in`, `usb-adapter` or `none`),
+  `hardware_source` and a `note`. `confirmed` means read from the device tree,
+  the kernel config and ROCKNIX's lists at tag 20261101; `inferred` means a
+  part the device tree does not name and the research guessed: the RG351M and
+  RG351V and the RG552 (an RTL8188FU on internal USB), the RG Vita Pro (an
+  RTL8852BE), the Retro Lite CM5 and RetroLED CM5 (an Intel AX210 M.2 card),
+  the ARC-S (retail units have no radio; its device tree's RTL8821CS stays as
+  an upper bound), the RG28XX (RTL8821CS not confirmed fitted) and the RG35XX
+  2024 (Wi-Fi only from a USB adapter). None is checked on a device yet.
+
+`catalog.py build` gives each device the pool files its components' patterns
+name, then its own files, in that order, each path once, with the targets of
+their links (the FAT has no links, so a link's target is on the card too).
+A pool entry that is still a pattern (`rt*/*` from `any.dat`, a package not
+listed yet as `*`) gives the narrower name: `rtw88/rtw8821c_fw.bin` comes
+from `rt*/*` as a concrete entry, its `origin` saying it was named from the
+pool's pattern, and the device stays blocked ("unexpanded") until the import
+finds the file. `driver` is the component's module when the pool gave none;
+a file named from a pattern takes the component's purpose. The rules:
+
+- a component's pattern, or a device's own file, that names nothing in the
+  pool stops the build (a pool not read yet is not checked: the device's
+  `firmware` is `null`, its `hardware` recorded);
+- a device with no `hardware.json` entry, an entry for a product not in the
+  index, an unknown component, two pool entries for one path, and a pack
+  naming an unknown component stop the build;
+- `built-in` Wi-Fi needs a Wi-Fi component or a Wi-Fi file of its own (the
+  Mangmi boards' ath10k files sit in their own folder); `none` allows
+  neither; the `wireless-regdb` component goes with Wi-Fi, built in or from a
+  USB adapter, and only then, so every device with Wi-Fi keeps
+  `regulatory.db`;
+- a pool file no device and no pack of the family uses is reported by
+  `build`, not refused (`vntwusb.fw`, `arm/mali*`, `ap6611s-firmware:*` on
+  RK3588, ...);
+- `lock --modinfo`: a device file that no module of the device's hardware
+  declares gets a warning line (the file is kept).
+
+**rtw89** keeps every firmware format linux-firmware has (`rtw8852b_fw.bin`,
+`-1`, `-2` for the RG Vita Pro): the driver loads the highest format up to its
+`FW_FORMAT_MAX` (2 in Linux 7.2) and steps down, and Thimsy's kernel is not
+pinned yet; trim to the formats that kernel loads once it is.
+
+**The USB adapter pack** (`usb-adapters`, 4.3) is made of the `usb-*`
+components: ath9k_htc, ath3k, ar5523, carl9170, rt2800usb, rt73usb, mt7601u,
+mt76x2u, mt76x0u, rtl8xxxu, rtl8192cu, rtl8192du, rtw88's USB chips, Realtek
+USB Bluetooth (RTL8761 dongles and the rtw88 and rtl8xxxu combos), brcmfmac
+USB and btbcm. From `any.dat` at 20261124 that is 63 files, 4,864,795 bytes.
+Left out: `vntwusb.fw` and `rtlwifi/rtl8712u.bin` (their staging drivers are
+gone from mainline), `mediatek/mt7662u*.bin` (not asked for), ath6k's
+`bdata.bin` (ROCKNIX ships no ath6kl firmware), rtw89 USB adapters (Wi-Fi
+6/7, 20 to 43 MiB) and USB Ethernet (`rtl_nic`).
+
+The device groups (each product's full entry is in `hardware.json`):
+
+| Devices | Components | Own files |
+|---|---|---|
+| H700 with Wi-Fi (17 products) | rtw88-8821c, rtl-bt-8821cs, wireless-regdb | `panels/<panel>.panel` |
+| RG35XX 2024 (2) | wireless-regdb; Wi-Fi from a USB adapter | `panels/<panel>.panel` |
+| RK3326: R33S, R36S, XU10, OGA 1.0, OGS, RGB10X, RGB20S, XU Mini M, EE clone, G350, GKD Pixel 2 | wireless-regdb; Wi-Fi from a USB adapter | none |
+| RK3326: RG351M, RG351V | rtl8188fu, wireless-regdb | none |
+| RK3326: OGA 1.1, RGB10 | esp8089, wireless-regdb | none |
+| RK3399: RG552 | rtl8188fu-rocknix (ROCKNIX's package), wireless-regdb | none |
+| RK3566 with the RTL8821CS (14, the ARC-S as an upper bound) | rtw88-8821c, rtl-bt-8821cs, wireless-regdb | RG DS Plus: `aw88166_acf.bin` |
+| RK3566: RGB10 Max 3, RGB20SX | rtw88-8723d, rtl-bt-8723ds, wireless-regdb | none |
+| RK3576: RG Vita Pro | rtw89-8852b, rtl-bt-8852bs, wireless-regdb | none |
+| RK3588: GameForce Ace | brcm-43456-ap6256, bt-bcm4345c5, mali-g610-csf, wireless-regdb | none |
+| RK3588: Retro Lite CM5, RetroLED CM5 | iwlwifi-ax210, bt-intel-0041, mali-g610-csf, wireless-regdb | none |
+| S922X (2) | meson-vdec-g12a, wireless-regdb; Wi-Fi from a USB adapter | none |
+| SDM845 (2) | adreno-a630, sdm845-soc, venus-5.2, ath10k-wcn3990, bt-qca-wcn3990, wireless-regdb | none |
+| SM4450 (4) | adreno-a6xx-gmuwrapper, ath10k-wcn3990, bt-qca-wcn3950, wireless-regdb | zap, the board's ADSP and WPSS, NVM variant, amp file, topology |
+| SM6115: Mangmi (4) | adreno-a6xx-gmuwrapper, qrb4210-adsp, venus-6.0, bt-qca-wcn3950, wireless-regdb | zap, CDSP, modem, WLAN firmware, ath10k board files, amp file, Himax touch (MQ66) |
+| SM6115: RP Duo Lite (SM6125) | adreno-a6xx-gmuwrapper, wireless-regdb | its SoC's zap, ADSP, modem, ath10k and Bluetooth files, amp file |
+| SM8250 (9) | adreno-a650, sm8250-soc, ath11k-qca6390, bt-qca-qca6390, wireless-regdb, iris-vpu20 (not the Thor Lite) | Thor Lite: amp file |
+| SM8550: AYANEO (7) | adreno-a740, sm8550-gpu-zap, ath12k-wcn7850 (+ regdb), bt-qca-wcn7850, iris-vpu30, renesas-upd720201, wireless-regdb | `qcom/sm8550/ayaneo/adsp*`, topology |
+| SM8550: AYN and Retroid (7) | as the AYANEO, without the Renesas controller | AYN's CDSP, the board's ADSP and amp file, topology |
+| SM8650 (2) | adreno-a750, ath12k-wcn7850, bt-qca-wcn7850, iris-vpu33, renesas-upd720201, wireless-regdb | the PS2's DSP images and zap, topology |
+| SM8750 (2) | adreno-a830, sm8750-gpu-zap, ath12k-wcn7860, bt-qca-wcn7860, wireless-regdb, iris-vpu35 (Odin 3) | the board's DSP images, amp file, topology |
+
+Checked against the research's per-device files (each device's model list
+over a pool made of the research's family lists): every device matches, apart
+from `regulatory.db` added where the research left it out, rtw89's other
+formats, and S922X's `meson/vdec/gxl_mpeg12.bin`, which the decoder asks for
+but ROCKNIX's pool does not hold.
 
 ## 5. Fork changes for the catalog (scripts and data)
 
@@ -637,6 +762,18 @@ THIMSY-INFO (FAT16)
   firmware/           the firmware root: <path> of every entry
     LICENCES/         the licence texts the entries name
 ```
+
+Under OA-62 the size is counted from the **largest single device's list**
+(without optional packs), measured at the newest upstream linux-firmware tag
+known (20261124, docs/linux/firmware-growth.md), with at least 16 MiB left
+free ([firmware-sizes.md](firmware-sizes.md) 11). That count is in
+`families.json` (`firmware_measured.per_device`, with `rule_mib`) and gives
+**32 MiB** for H700, RK3326, RK3399, RK3566, RK3576, RK3588 and S922X and
+**64 MiB** for SDM845, SM4450, SM6115, SM8250, SM8550, SM8650 and SM8750.
+It is **not applied yet**: it would move RK3566 from its planned 64 MiB (games
+at 2474 MiB) to 32 MiB, and that waits for the owner. Until then `info_mib`
+and `check` keep OA-61's sizes below, and `check` notes each family where the
+rule gives another size.
 
 - **Size per family, right-sized in 32 MiB steps (OA-61)**, from
   `board/<family>/card.conf` (`CARD_INFO_MIB`) and `families.json`'s
@@ -1132,7 +1269,11 @@ and nothing has been fetched), `schema/catalog.schema.json` and
 pack, `S04board` from a per-device `board-id` file, `D62fwcheck`, and the
 kernel options (6.2), and the info size rule (6.1, OA-61: `right_size_mib`,
 `info_fixed`, `check`'s 32 MiB steps, `build`'s report of each family's right
-size and free space). Not yet: the info layout change and its FAT spec
+size and free space), and OA-62's per-device lists (4.8: `components.json`,
+`hardware.json` for every product, the `usb-adapters` pack, the unused-pool
+report, the lock's undeclared-file warning, `check`'s pack fit lines, the
+per-device measure at linux-firmware 20261124). OA-62's sizes are measured,
+not applied (6.1). Not yet: the info layout change and its FAT spec
 (6.1, 6.1.1, 6.5), `fwpack` and complete images (6.4), the root without
 loadable firmware (6.4), `thimsy-firmware-builtin` (6.3), U-Boot's board
 check (7), and the C++ parts (6.2, 7, 8).

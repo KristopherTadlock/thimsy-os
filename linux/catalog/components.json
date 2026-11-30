@@ -1,0 +1,1009 @@
+{
+  "format": 1,
+  "about": "Hand-written (docs/linux/DEVICE-CATALOG.md 4.8, OA-62). Each component is one piece of hardware: the firmware path patterns its driver loads, matched against the family's pool (\"package:path\" names an upstream package's files), the kernel modules, the names they declare with MODULE_FIRMWARE, and where the facts were read. catalog/hardware.json gives each device its components.",
+  "regdb_component": "wireless-regdb",
+  "components": {
+    "wireless-regdb": {
+      "name": "Wi-Fi regulatory database",
+      "purpose": "regdb",
+      "modules": [
+        "cfg80211"
+      ],
+      "module_firmware": [
+        "regulatory.db",
+        "regulatory.db.p7s"
+      ],
+      "patterns": [
+        "wireless-regdb:regulatory.db",
+        "wireless-regdb:regulatory.db.p7s"
+      ],
+      "source": "net/wireless/reg.c MODULE_FIRMWARE (Linux master (v7.4-rc5), read on GitHub 2026-11-29); ROCKNIX 20261101 packages/network/wireless-regdb/package.mk",
+      "note": "Every device with Wi-Fi, built in or from a USB adapter, keeps it."
+    },
+    "rtw88-8821c": {
+      "name": "Realtek RTL8821C Wi-Fi (rtw88)",
+      "purpose": "wifi",
+      "modules": [
+        "rtw88_8821c",
+        "rtw88_8821cs"
+      ],
+      "module_firmware": [
+        "rtw88/rtw8821c_fw.bin"
+      ],
+      "patterns": [
+        "rtw88/rtw8821c_fw.bin"
+      ],
+      "source": "drivers/net/wireless/realtek/rtw88/rtw8821c.c MODULE_FIRMWARE (Linux master (v7.4-rc5), read on GitHub 2026-11-29)",
+      "note": "rtw88 also asks for rtw88/rtw8821c_wow_fw.bin at probe, with no error if it is missing; linux-firmware has none."
+    },
+    "rtl-bt-8821cs": {
+      "name": "Realtek RTL8821CS Bluetooth on UART",
+      "purpose": "bluetooth",
+      "modules": [
+        "btrtl",
+        "hci_uart"
+      ],
+      "module_firmware": [
+        "rtl_bt/rtl8821cs_fw.bin",
+        "rtl_bt/rtl8821cs_config.bin"
+      ],
+      "patterns": [
+        "rtl_bt/rtl8821cs_fw.bin",
+        "rtl_bt/rtl8821cs_config.bin"
+      ],
+      "source": "drivers/bluetooth/btrtl.c MODULE_FIRMWARE (Linux 7.2 (ROCKNIX's mainline kernel), read for docs/linux/firmware-sizes.md)",
+      "note": "In linux-firmware rtl8821cs_config.bin is a link to rtl8761b_config.bin; the card holds a copy."
+    },
+    "rtw88-8723d": {
+      "name": "Realtek RTL8723D Wi-Fi (rtw88)",
+      "purpose": "wifi",
+      "modules": [
+        "rtw88_8723d",
+        "rtw88_8723ds"
+      ],
+      "module_firmware": [
+        "rtw88/rtw8723d_fw.bin"
+      ],
+      "patterns": [
+        "rtw88/rtw8723d_fw.bin"
+      ],
+      "source": "drivers/net/wireless/realtek/rtw88/rtw8723d.c MODULE_FIRMWARE (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "rtl-bt-8723ds": {
+      "name": "Realtek RTL8723DS Bluetooth on UART",
+      "purpose": "bluetooth",
+      "modules": [
+        "btrtl",
+        "hci_uart"
+      ],
+      "module_firmware": [
+        "rtl_bt/rtl8723ds_fw.bin",
+        "rtl_bt/rtl8723ds_config.bin"
+      ],
+      "patterns": [
+        "rtl_bt/rtl8723ds_fw.bin",
+        "rtl_bt/rtl8723ds_config.bin"
+      ],
+      "source": "drivers/bluetooth/btrtl.c MODULE_FIRMWARE (Linux 7.2 (ROCKNIX's mainline kernel), read for docs/linux/firmware-sizes.md)",
+      "note": "Not in linux-firmware: ROCKNIX's kernel-firmware overlay adds both files (its rt*/* line installs them)."
+    },
+    "rtl8188fu": {
+      "name": "Realtek RTL8188FU Wi-Fi on internal USB (rtl8xxxu)",
+      "purpose": "wifi",
+      "modules": [
+        "rtl8xxxu"
+      ],
+      "module_firmware": [
+        "rtlwifi/rtl8188fufw.bin"
+      ],
+      "patterns": [
+        "rtlwifi/rtl8188fufw.bin"
+      ],
+      "source": "drivers/net/wireless/realtek/rtl8xxxu/core.c MODULE_FIRMWARE (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "rtl8188fu-rocknix": {
+      "name": "Realtek RTL8188FU Wi-Fi, ROCKNIX's RTL8188FU-firmware package",
+      "purpose": "wifi",
+      "modules": [
+        "rtl8xxxu"
+      ],
+      "module_firmware": [
+        "rtlwifi/rtl8188fufw.bin"
+      ],
+      "patterns": [
+        "RTL8188FU-firmware:rtlwifi/rtl8188fufw.bin"
+      ],
+      "source": "rtl8xxxu/core.c MODULE_FIRMWARE (Linux master (v7.4-rc5), read on GitHub 2026-11-29); ROCKNIX 20261101 projects/ROCKNIX/packages/linux-firmware/RTL8188FU-firmware/package.mk (cp firmware/rtl8188fufw.bin into rtlwifi/)",
+      "note": "ROCKNIX's RK3399 FIRMWARE= package; it replaces linux-firmware's file of the same name and size."
+    },
+    "esp8089": {
+      "name": "Espressif ESP8089 Wi-Fi on SDIO",
+      "purpose": "wifi",
+      "modules": [
+        "esp8089"
+      ],
+      "module_firmware": [],
+      "patterns": [
+        "esp8089-firmware:eagle_fw_ate_config_v19.bin",
+        "esp8089-firmware:eagle_fw_first_init_v19.bin"
+      ],
+      "source": "ROCKNIX 20261101 esp8089-firmware package (armbian/firmware 490722a: cp eagle_fw*.bin) and patch 008-esp-8089-wifi; the out-of-tree driver asks for both at first init",
+      "note": "eagle_fw_second_init_v19.bin is asked for only in the ATE test mode: left out."
+    },
+    "rtw89-8852b": {
+      "name": "Realtek RTL8852B Wi-Fi on PCIe (rtw89)",
+      "purpose": "wifi",
+      "modules": [
+        "rtw89_8852b",
+        "rtw89_8852be"
+      ],
+      "module_firmware": [
+        "rtw89/rtw8852b_fw-2.bin"
+      ],
+      "patterns": [
+        "rtw89/rtw8852b_fw.bin",
+        "rtw89/rtw8852b_fw-1.bin",
+        "rtw89/rtw8852b_fw-2.bin"
+      ],
+      "source": "drivers/net/wireless/realtek/rtw89/rtw8852b.c MODULE_FIRMWARE(RTW8852B_MODULE_FIRMWARE), RTW8852B_FW_FORMAT_MAX 2 (Linux 7.2 (ROCKNIX's mainline kernel), read for docs/linux/firmware-sizes.md)",
+      "note": "rtw89 loads the highest format up to its FW_FORMAT_MAX and steps down when one is missing. Thimsy's kernel is not pinned yet, so every format linux-firmware has is kept; trim to the formats that kernel loads once it is pinned."
+    },
+    "rtl-bt-8852bs": {
+      "name": "Realtek RTL8852BS Bluetooth on UART",
+      "purpose": "bluetooth",
+      "modules": [
+        "btrtl",
+        "hci_uart"
+      ],
+      "module_firmware": [
+        "rtl_bt/rtl8852bs_fw.bin",
+        "rtl_bt/rtl8852bs_config.bin"
+      ],
+      "patterns": [
+        "rtl_bt/rtl8852bs_fw.bin",
+        "rtl_bt/rtl8852bs_config.bin"
+      ],
+      "source": "drivers/bluetooth/btrtl.c MODULE_FIRMWARE (Linux 7.2 (ROCKNIX's mainline kernel), read for docs/linux/firmware-sizes.md)",
+      "note": "Not in linux-firmware: ROCKNIX's overlay adds them (commit 79d0718bde, RG Vita Pro support)."
+    },
+    "brcm-43456-ap6256": {
+      "name": "Broadcom BCM43456 Wi-Fi on SDIO (AMPAK AP6256)",
+      "purpose": "wifi",
+      "modules": [
+        "brcmfmac"
+      ],
+      "module_firmware": [
+        "brcm/brcmfmac43456-sdio.bin",
+        "brcm/brcmfmac43456-sdio.clm_blob"
+      ],
+      "patterns": [
+        "ap6256-firmware:brcm/brcmfmac43456-sdio.bin",
+        "ap6256-firmware:brcm/brcmfmac43456-sdio.clm_blob",
+        "ap6256-firmware:brcm/brcmfmac43456-sdio.txt"
+      ],
+      "source": "brcmfmac/sdio.c BRCMF_FW_CLM_DEF(43456, \"brcmfmac43456-sdio\") (Linux master (v7.4-rc5), read on GitHub 2026-11-29); ROCKNIX 20261101 ap6256-firmware package.mk",
+      "note": "The NVRAM .txt is asked for by name at probe; the board-named copies it tries first are absent."
+    },
+    "bt-bcm4345c5": {
+      "name": "Broadcom BCM4345C5 Bluetooth on UART (AP6256)",
+      "purpose": "bluetooth",
+      "modules": [
+        "btbcm",
+        "hci_uart"
+      ],
+      "module_firmware": [],
+      "patterns": [
+        "ap6256-firmware:brcm/BCM4345C5.hcd"
+      ],
+      "source": "drivers/bluetooth/btbcm.c builds brcm/<chip>.hcd from its chip table (Linux master (v7.4-rc5), read on GitHub 2026-11-29); ROCKNIX 20261101 ap6256-firmware package.mk"
+    },
+    "mali-g610-csf": {
+      "name": "Arm Mali-G610 CSF firmware (BSP mali_kbase)",
+      "purpose": "gpu",
+      "modules": [
+        "mali_kbase"
+      ],
+      "module_firmware": [],
+      "patterns": [
+        "g610-mali-csffw:mali_csffw.bin"
+      ],
+      "source": "mali_kbase_csf_firmware.c fw_name \"mali_csffw.bin\" (BSP kernel); ROCKNIX 20261101 g610-mali-csffw package.mk",
+      "note": "ROCKNIX's optional Panthor overlay would load arm/mali/arch10.8/mali_csffw.bin instead: left out."
+    },
+    "iwlwifi-ax210": {
+      "name": "Intel AX210 Wi-Fi on PCIe (iwlwifi)",
+      "purpose": "wifi",
+      "modules": [
+        "iwlwifi",
+        "iwlmvm"
+      ],
+      "module_firmware": [
+        "iwlwifi-ty-a0-gf-a0-72.ucode"
+      ],
+      "patterns": [
+        "iwlwifi-firmware:iwlwifi-ty-a0-gf-a0-59.ucode"
+      ],
+      "source": "iwlwifi 22000.c MODULE_FIRMWARE(IWL_TY_A_GF_A_MODULE_FIRMWARE(IWL_22000_UCODE_API_MAX)) (the BSP kernel); ROCKNIX 20261101 iwlwifi-firmware package",
+      "note": "The driver steps down from its API max to the newest file present: -59 is what ROCKNIX ships. It also asks for iwlwifi-ty-a0-gf-a0.pnvm, which ROCKNIX does not install."
+    },
+    "bt-intel-0041": {
+      "name": "Intel AX210 Bluetooth on USB (btintel)",
+      "purpose": "bluetooth",
+      "modules": [
+        "btintel",
+        "btusb"
+      ],
+      "module_firmware": [],
+      "patterns": [
+        "ibt-firmware:intel/ibt-0041-0041.sfi",
+        "ibt-firmware:intel/ibt-0041-0041.ddc"
+      ],
+      "source": "btintel.c builds intel/ibt-<hw>-<id>.sfi and .ddc (Linux master (v7.4-rc5), read on GitHub 2026-11-29); ROCKNIX 20261101 ibt-firmware package (armbian/firmware 6faef0d7)"
+    },
+    "meson-vdec-g12a": {
+      "name": "Amlogic G12A/G12B video decoder",
+      "purpose": "video",
+      "modules": [
+        "meson_vdec"
+      ],
+      "module_firmware": [
+        "meson/vdec/g12a_h264.bin",
+        "meson/vdec/g12a_vp9.bin",
+        "meson/vdec/gxl_mpeg12.bin"
+      ],
+      "patterns": [
+        "meson/vdec/g12a_h264.bin",
+        "meson/vdec/g12a_vp9.bin"
+      ],
+      "source": "drivers/staging/media/meson/vdec/vdec_platform.c MODULE_FIRMWARE and its G12A table (Linux master (v7.4-rc5), read on GitHub 2026-11-29)",
+      "note": "G12A also needs meson/vdec/gxl_mpeg12.bin for MPEG-1/2, which ROCKNIX's any.dat does not install."
+    },
+    "adreno-a630": {
+      "name": "Qualcomm Adreno 630 GPU",
+      "purpose": "gpu",
+      "modules": [
+        "msm"
+      ],
+      "module_firmware": [],
+      "patterns": [
+        "qcom/a630_sqe.fw",
+        "qcom/a630_gmu.bin"
+      ],
+      "source": "drivers/gpu/drm/msm/adreno/a6xx_catalog.c (Linux master (v7.4-rc5), read on GitHub 2026-11-29): names, no MODULE_FIRMWARE"
+    },
+    "adreno-a6xx-gmuwrapper": {
+      "name": "Qualcomm Adreno 610/613 GPU (GMU wrapper)",
+      "purpose": "gpu",
+      "modules": [
+        "msm"
+      ],
+      "module_firmware": [],
+      "patterns": [
+        "qcom/a630_sqe.fw"
+      ],
+      "source": "drivers/gpu/drm/msm/adreno/a6xx_catalog.c (Linux master (v7.4-rc5), read on GitHub 2026-11-29): a630_sqe.fw, no GMU file"
+    },
+    "adreno-a650": {
+      "name": "Qualcomm Adreno 650 GPU",
+      "purpose": "gpu",
+      "modules": [
+        "msm"
+      ],
+      "module_firmware": [],
+      "patterns": [
+        "qcom/a650_sqe.fw",
+        "qcom/a650_gmu.bin"
+      ],
+      "source": "drivers/gpu/drm/msm/adreno/a6xx_catalog.c (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "adreno-a740": {
+      "name": "Qualcomm Adreno 740 GPU",
+      "purpose": "gpu",
+      "modules": [
+        "msm"
+      ],
+      "module_firmware": [],
+      "patterns": [
+        "qcom/a740_sqe.fw",
+        "qcom/gmu_gen70200.bin"
+      ],
+      "source": "drivers/gpu/drm/msm/adreno/a7xx_catalog.c (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "adreno-a750": {
+      "name": "Qualcomm Adreno 750 GPU",
+      "purpose": "gpu",
+      "modules": [
+        "msm"
+      ],
+      "module_firmware": [],
+      "patterns": [
+        "qcom/gen70900_sqe.fw",
+        "qcom/gen70900_aqe.fw",
+        "qcom/gmu_gen70900.bin"
+      ],
+      "source": "drivers/gpu/drm/msm/adreno/a7xx_catalog.c (Linux master (v7.4-rc5), read on GitHub 2026-11-29); the AQE file from ROCKNIX 20261101's SM8650 list"
+    },
+    "adreno-a830": {
+      "name": "Qualcomm Adreno 830 GPU",
+      "purpose": "gpu",
+      "modules": [
+        "msm"
+      ],
+      "module_firmware": [],
+      "patterns": [
+        "qcom/gen80000_sqe.fw",
+        "qcom/gen80000_gmu.bin"
+      ],
+      "source": "drivers/gpu/drm/msm/adreno/a8xx_catalog.c (Linux master (v7.4-rc5), read on GitHub 2026-11-29)",
+      "note": "The driver also names qcom/gen80000_aqe.fw; ROCKNIX's SM8750 list leaves it out."
+    },
+    "sdm845-soc": {
+      "name": "Snapdragon 845 GPU zap, ADSP, CDSP and modem images",
+      "purpose": "dsp",
+      "modules": [
+        "msm",
+        "qcom_q6v5_pas",
+        "qcom_q6v5_mss"
+      ],
+      "module_firmware": [],
+      "patterns": [
+        "qcom/sdm845/a630_zap.mbn",
+        "qcom/sdm845/adsp.mbn",
+        "qcom/sdm845/cdsp.mbn",
+        "qcom/sdm845/mba.mbn",
+        "qcom/sdm845/modem.mbn",
+        "qcom/sdm845/wlanmdsp.mbn"
+      ],
+      "source": "the devices' DT firmware-name (ROCKNIX 20261101); wlanmdsp.mbn copied there by ROCKNIX's SDM845 fix",
+      "note": "The modem runs the WCN3990 WLAN firmware wlanmdsp.mbn, served by tqftpserv from qcom/sdm845/."
+    },
+    "venus-5.2": {
+      "name": "Qualcomm Venus 5.2 video",
+      "purpose": "video",
+      "modules": [
+        "venus_core"
+      ],
+      "module_firmware": [],
+      "patterns": [
+        "qcom/venus-5.2/venus.mbn"
+      ],
+      "source": "drivers/media/platform/qcom/venus/core.c fwname (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "venus-6.0": {
+      "name": "Qualcomm Venus 6.0 video",
+      "purpose": "video",
+      "modules": [
+        "venus_core"
+      ],
+      "module_firmware": [],
+      "patterns": [
+        "qcom/venus-6.0/venus.mbn"
+      ],
+      "source": "drivers/media/platform/qcom/venus/core.c fwname (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "ath10k-wcn3990": {
+      "name": "Qualcomm WCN3990/WCN3950 Wi-Fi (ath10k_snoc)",
+      "purpose": "wifi",
+      "modules": [
+        "ath10k_snoc",
+        "ath10k_core"
+      ],
+      "module_firmware": [],
+      "patterns": [
+        "ath10k/WCN3990/hw1.0/firmware-5.bin",
+        "ath10k/WCN3990/hw1.0/board-2.bin"
+      ],
+      "source": "drivers/net/wireless/ath/ath10k/hw.h WCN3990_HW_1_0_FW_DIR (Linux master (v7.4-rc5), read on GitHub 2026-11-29): names built at run time"
+    },
+    "bt-qca-wcn3990": {
+      "name": "Qualcomm WCN3990 Bluetooth",
+      "purpose": "bluetooth",
+      "modules": [
+        "btqca",
+        "hci_uart"
+      ],
+      "module_firmware": [],
+      "patterns": [
+        "qca/crbtfw21.tlv",
+        "qca/crnv21.bin"
+      ],
+      "source": "btqca.c builds the names from the SoC version (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "bt-qca-wcn3950": {
+      "name": "Qualcomm WCN3950 Bluetooth",
+      "purpose": "bluetooth",
+      "modules": [
+        "btqca",
+        "hci_uart"
+      ],
+      "module_firmware": [],
+      "patterns": [
+        "qca/cmbtfw13.tlv",
+        "qca/cmnv13.bin",
+        "qca/cmnv13s.bin"
+      ],
+      "source": "btqca.c builds the names from the SoC version (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "qrb4210-adsp": {
+      "name": "QRB4210 ADSP image (SM6115 boards)",
+      "purpose": "dsp",
+      "modules": [
+        "qcom_q6v5_pas"
+      ],
+      "module_firmware": [],
+      "patterns": [
+        "qcom/qrb4210/adsp.mbn",
+        "qcom/qrb4210/adspr.jsn",
+        "qcom/qrb4210/adsps.jsn",
+        "qcom/qrb4210/adspua.jsn"
+      ],
+      "source": "the devices' DT firmware-name (ROCKNIX 20261101); the .jsn files are read by pd-mapper"
+    },
+    "ath11k-qca6390": {
+      "name": "Qualcomm QCA6390 Wi-Fi on PCIe (ath11k)",
+      "purpose": "wifi",
+      "modules": [
+        "ath11k_pci",
+        "ath11k"
+      ],
+      "module_firmware": [
+        "ath11k/QCA6390/hw2.0/*"
+      ],
+      "patterns": [
+        "ath11k/QCA6390/hw2.0/amss.bin",
+        "ath11k/QCA6390/hw2.0/m3.bin",
+        "ath11k/QCA6390/hw2.0/board-2.bin"
+      ],
+      "source": "drivers/net/wireless/ath/ath11k/pci.c MODULE_FIRMWARE (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "bt-qca-qca6390": {
+      "name": "Qualcomm QCA6390 Bluetooth",
+      "purpose": "bluetooth",
+      "modules": [
+        "btqca",
+        "hci_uart"
+      ],
+      "module_firmware": [],
+      "patterns": [
+        "qca/htbtfw20.tlv",
+        "qca/htnv20.bin"
+      ],
+      "source": "btqca.c builds the names from the SoC version (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "sm8250-soc": {
+      "name": "Snapdragon 865 GPU zap, ADSP, CDSP and SLPI images",
+      "purpose": "dsp",
+      "modules": [
+        "msm",
+        "qcom_q6v5_pas"
+      ],
+      "module_firmware": [],
+      "patterns": [
+        "qcom/sm8250/a650_zap.mbn",
+        "qcom/sm8250/adsp.mbn",
+        "qcom/sm8250/cdsp.mbn",
+        "qcom/sm8250/slpi.mbn"
+      ],
+      "source": "the devices' DT firmware-name (ROCKNIX 20261101); slpi.mbn moved there from Thundercomm/RB5 by ROCKNIX's SM8250 fix"
+    },
+    "iris-vpu20": {
+      "name": "Qualcomm Iris video (VPU 2.0)",
+      "purpose": "video",
+      "modules": [
+        "qcom_iris"
+      ],
+      "module_firmware": [],
+      "patterns": [
+        "qcom/vpu/vpu20_p4.mbn"
+      ],
+      "source": "drivers/media/platform/qcom/iris platform data (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "ath12k-wcn7850": {
+      "name": "Qualcomm WCN7850 Wi-Fi on PCIe (ath12k)",
+      "purpose": "wifi",
+      "modules": [
+        "ath12k"
+      ],
+      "module_firmware": [
+        "ath12k/WCN7850/hw2.0/*"
+      ],
+      "patterns": [
+        "ath12k/WCN7850/hw2.0/amss.bin",
+        "ath12k/WCN7850/hw2.0/board-2.bin",
+        "ath12k/WCN7850/hw2.0/m3.bin"
+      ],
+      "source": "drivers/net/wireless/ath/ath12k/pci.c MODULE_FIRMWARE (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "ath12k-wcn7850-regdb": {
+      "name": "Qualcomm WCN7850 regulatory file",
+      "purpose": "wifi",
+      "modules": [
+        "ath12k"
+      ],
+      "module_firmware": [
+        "ath12k/WCN7850/hw2.0/*"
+      ],
+      "patterns": [
+        "ath12k/WCN7850/hw2.0/regdb.bin"
+      ],
+      "source": "drivers/net/wireless/ath/ath12k/pci.c MODULE_FIRMWARE (Linux master (v7.4-rc5), read on GitHub 2026-11-29); in extra-firmware's SM8550 folder"
+    },
+    "bt-qca-wcn7850": {
+      "name": "Qualcomm WCN7850 Bluetooth",
+      "purpose": "bluetooth",
+      "modules": [
+        "btqca",
+        "hci_uart"
+      ],
+      "module_firmware": [],
+      "patterns": [
+        "qca/hmtbtfw20.tlv",
+        "qca/hmtnv20.bin",
+        "qca/hmtnv20.b10f",
+        "qca/hmtnv20.b112"
+      ],
+      "source": "btqca.c builds the names from the SoC version and board id (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "sm8550-gpu-zap": {
+      "name": "Snapdragon 8 Gen 2 GPU zap",
+      "purpose": "gpu",
+      "modules": [
+        "msm"
+      ],
+      "module_firmware": [],
+      "patterns": [
+        "qcom/sm8550/a740_zap.mbn"
+      ],
+      "source": "the devices' DT firmware-name (ROCKNIX 20261101)"
+    },
+    "iris-vpu30": {
+      "name": "Qualcomm Iris video (VPU 3.0)",
+      "purpose": "video",
+      "modules": [
+        "qcom_iris"
+      ],
+      "module_firmware": [],
+      "patterns": [
+        "qcom/vpu/vpu30_p4.mbn"
+      ],
+      "source": "drivers/media/platform/qcom/iris platform data (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "iris-vpu33": {
+      "name": "Qualcomm Iris video (VPU 3.3)",
+      "purpose": "video",
+      "modules": [
+        "qcom_iris"
+      ],
+      "module_firmware": [],
+      "patterns": [
+        "qcom/vpu/vpu33_p4.mbn"
+      ],
+      "source": "drivers/media/platform/qcom/iris platform data (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "iris-vpu35": {
+      "name": "Qualcomm Iris video (VPU 3.5)",
+      "purpose": "video",
+      "modules": [
+        "qcom_iris"
+      ],
+      "module_firmware": [],
+      "patterns": [
+        "qcom/vpu/vpu35_p4.mbn"
+      ],
+      "source": "drivers/media/platform/qcom/iris platform data (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "renesas-upd720201": {
+      "name": "Renesas uPD720201 USB 3 controller on PCIe",
+      "purpose": "other",
+      "modules": [
+        "xhci_pci_renesas"
+      ],
+      "module_firmware": [
+        "renesas_usb_fw.mem"
+      ],
+      "patterns": [
+        "renesas_usb_fw.mem"
+      ],
+      "source": "drivers/usb/host/xhci-pci-renesas.c MODULE_FIRMWARE (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "ath12k-wcn7860": {
+      "name": "Qualcomm WCN7860 Wi-Fi on PCIe (ath12k)",
+      "purpose": "wifi",
+      "modules": [
+        "ath12k"
+      ],
+      "module_firmware": [],
+      "patterns": [
+        "ath12k/WCN7860/hw2.0/amss.bin",
+        "ath12k/WCN7860/hw2.0/m3.bin",
+        "ath12k/WCN7860/hw2.0/board-2.bin",
+        "ath12k/WCN7860/hw2.0/regdb.bin",
+        "ath12k/WCN7860/hw2.0/aux_ucode.bin"
+      ],
+      "source": "drivers/net/wireless/ath/ath12k (Linux master (v7.4-rc5), read on GitHub 2026-11-29): names built at run time"
+    },
+    "bt-qca-wcn7860": {
+      "name": "Qualcomm WCN7860 Bluetooth",
+      "purpose": "bluetooth",
+      "modules": [
+        "btqca",
+        "hci_uart"
+      ],
+      "module_firmware": [],
+      "patterns": [
+        "qca/gngbtfw20.mbn",
+        "qca/gngbtnv20.bin"
+      ],
+      "source": "btqca.c builds the names from the SoC version (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "sm8750-gpu-zap": {
+      "name": "Snapdragon 8 Elite GPU zap",
+      "purpose": "gpu",
+      "modules": [
+        "msm"
+      ],
+      "module_firmware": [],
+      "patterns": [
+        "qcom/sm8750/gen80000_zap.mbn"
+      ],
+      "source": "the devices' DT firmware-name (ROCKNIX 20261101)"
+    },
+    "usb-ath9k-htc": {
+      "name": "Atheros AR9271/AR7010 USB Wi-Fi (ath9k_htc)",
+      "purpose": "wifi",
+      "modules": [
+        "ath9k_htc"
+      ],
+      "module_firmware": [
+        "ath9k_htc/htc_7010-1.4.0.fw",
+        "ath9k_htc/htc_9271-1.4.0.fw"
+      ],
+      "patterns": [
+        "ath9k_htc/htc_7010-1.4.0.fw",
+        "ath9k_htc/htc_9271-1.4.0.fw",
+        "htc_7010.fw",
+        "htc_9271.fw"
+      ],
+      "source": "drivers/net/wireless/ath/ath9k/hif_usb.c MODULE_FIRMWARE and its fallback to the old names (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "usb-ath3k": {
+      "name": "Atheros AR3011 USB Bluetooth (ath3k)",
+      "purpose": "bluetooth",
+      "modules": [
+        "ath3k"
+      ],
+      "module_firmware": [
+        "ath3k-1.fw"
+      ],
+      "patterns": [
+        "ath3k-1.fw"
+      ],
+      "source": "drivers/bluetooth/ath3k.c MODULE_FIRMWARE (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "usb-ar5523": {
+      "name": "Atheros AR5523 USB Wi-Fi",
+      "purpose": "wifi",
+      "modules": [
+        "ar5523"
+      ],
+      "module_firmware": [
+        "ar5523.bin"
+      ],
+      "patterns": [
+        "ar5523.bin"
+      ],
+      "source": "drivers/net/wireless/ath/ar5523/ar5523.c MODULE_FIRMWARE (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "usb-carl9170": {
+      "name": "Atheros AR9170 USB Wi-Fi (carl9170)",
+      "purpose": "wifi",
+      "modules": [
+        "carl9170"
+      ],
+      "module_firmware": [
+        "carl9170-1.fw"
+      ],
+      "patterns": [
+        "carl9170-1.fw"
+      ],
+      "source": "drivers/net/wireless/ath/carl9170/usb.c MODULE_FIRMWARE (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "usb-rt2800": {
+      "name": "Ralink RT2870/RT3070 USB Wi-Fi (rt2800usb)",
+      "purpose": "wifi",
+      "modules": [
+        "rt2800usb"
+      ],
+      "module_firmware": [
+        "rt2870.bin"
+      ],
+      "patterns": [
+        "rt2870.bin"
+      ],
+      "source": "drivers/net/wireless/ralink/rt2x00/rt2800usb.c MODULE_FIRMWARE (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "usb-rt73": {
+      "name": "Ralink RT2571/RT73 USB Wi-Fi (rt73usb)",
+      "purpose": "wifi",
+      "modules": [
+        "rt73usb"
+      ],
+      "module_firmware": [
+        "rt73.bin"
+      ],
+      "patterns": [
+        "rt73.bin"
+      ],
+      "source": "drivers/net/wireless/ralink/rt2x00/rt73usb.c MODULE_FIRMWARE (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "usb-mt7601u": {
+      "name": "MediaTek MT7601U USB Wi-Fi",
+      "purpose": "wifi",
+      "modules": [
+        "mt7601u"
+      ],
+      "module_firmware": [
+        "mt7601u.bin"
+      ],
+      "patterns": [
+        "mt7601u.bin"
+      ],
+      "source": "drivers/net/wireless/mediatek/mt7601u/usb.c MODULE_FIRMWARE (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "usb-mt76x2u": {
+      "name": "MediaTek MT7612U USB Wi-Fi (mt76x2u)",
+      "purpose": "wifi",
+      "modules": [
+        "mt76x2u"
+      ],
+      "module_firmware": [
+        "mt7662.bin",
+        "mt7662_rom_patch.bin"
+      ],
+      "patterns": [
+        "mt7662.bin",
+        "mt7662_rom_patch.bin"
+      ],
+      "source": "drivers/net/wireless/mediatek/mt76/mt76x2/usb.c MODULE_FIRMWARE, usb_mcu.c (Linux master (v7.4-rc5), read on GitHub 2026-11-29)",
+      "note": "linux-firmware's mediatek/mt7662u*.bin are not asked for by the mainline driver: left out."
+    },
+    "usb-mt76x0u": {
+      "name": "MediaTek MT7610U USB Wi-Fi (mt76x0u)",
+      "purpose": "wifi",
+      "modules": [
+        "mt76x0u"
+      ],
+      "module_firmware": [
+        "mediatek/mt7610e.bin",
+        "mediatek/mt7610u.bin"
+      ],
+      "patterns": [
+        "mediatek/mt7610u.bin"
+      ],
+      "source": "drivers/net/wireless/mediatek/mt76/mt76x0/usb.c MODULE_FIRMWARE (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "usb-rtl8xxxu": {
+      "name": "Realtek RTL8188/8192/8723/8710 USB Wi-Fi (rtl8xxxu)",
+      "purpose": "wifi",
+      "modules": [
+        "rtl8xxxu"
+      ],
+      "module_firmware": [
+        "rtlwifi/rtl8723aufw_A.bin",
+        "rtlwifi/rtl8723aufw_B.bin",
+        "rtlwifi/rtl8723aufw_B_NoBT.bin",
+        "rtlwifi/rtl8188eufw.bin",
+        "rtlwifi/rtl8192cufw_A.bin",
+        "rtlwifi/rtl8192cufw_B.bin",
+        "rtlwifi/rtl8192cufw_TMSC.bin",
+        "rtlwifi/rtl8192eu_nic.bin",
+        "rtlwifi/rtl8723bu_nic.bin",
+        "rtlwifi/rtl8188fufw.bin",
+        "rtlwifi/rtl8710bufw_SMIC.bin",
+        "rtlwifi/rtl8710bufw_UMC.bin",
+        "rtlwifi/rtl8192fufw.bin"
+      ],
+      "patterns": [
+        "rtlwifi/rtl8723aufw_A.bin",
+        "rtlwifi/rtl8723aufw_B.bin",
+        "rtlwifi/rtl8723aufw_B_NoBT.bin",
+        "rtlwifi/rtl8188eufw.bin",
+        "rtlwifi/rtl8192cufw_A.bin",
+        "rtlwifi/rtl8192cufw_B.bin",
+        "rtlwifi/rtl8192cufw_TMSC.bin",
+        "rtlwifi/rtl8192eu_nic.bin",
+        "rtlwifi/rtl8723bu_nic.bin",
+        "rtlwifi/rtl8188fufw.bin",
+        "rtlwifi/rtl8710bufw_SMIC.bin",
+        "rtlwifi/rtl8710bufw_UMC.bin",
+        "rtlwifi/rtl8192fufw.bin"
+      ],
+      "source": "drivers/net/wireless/realtek/rtl8xxxu/core.c MODULE_FIRMWARE (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "usb-rtl8192cu": {
+      "name": "Realtek RTL8192CU USB Wi-Fi (rtlwifi)",
+      "purpose": "wifi",
+      "modules": [
+        "rtl8192cu"
+      ],
+      "module_firmware": [
+        "rtlwifi/rtl8192cufw.bin",
+        "rtlwifi/rtl8192cufw_A.bin",
+        "rtlwifi/rtl8192cufw_B.bin",
+        "rtlwifi/rtl8192cufw_TMSC.bin"
+      ],
+      "patterns": [
+        "rtlwifi/rtl8192cufw.bin",
+        "rtlwifi/rtl8192cufw_A.bin",
+        "rtlwifi/rtl8192cufw_B.bin",
+        "rtlwifi/rtl8192cufw_TMSC.bin"
+      ],
+      "source": "drivers/net/wireless/realtek/rtlwifi/rtl8192cu/sw.c MODULE_FIRMWARE (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "usb-rtl8192du": {
+      "name": "Realtek RTL8192DU USB Wi-Fi (rtlwifi)",
+      "purpose": "wifi",
+      "modules": [
+        "rtl8192du"
+      ],
+      "module_firmware": [
+        "rtlwifi/rtl8192dufw.bin"
+      ],
+      "patterns": [
+        "rtlwifi/rtl8192dufw.bin"
+      ],
+      "source": "drivers/net/wireless/realtek/rtlwifi/rtl8192du/sw.c MODULE_FIRMWARE (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "usb-rtw88": {
+      "name": "Realtek RTL8723DU/8812AU/8814AU/8821AU/8821CU/8822BU/8822CU USB Wi-Fi (rtw88)",
+      "purpose": "wifi",
+      "modules": [
+        "rtw88_8723d",
+        "rtw88_8812a",
+        "rtw88_8814a",
+        "rtw88_8821a",
+        "rtw88_8821c",
+        "rtw88_8822b",
+        "rtw88_8822c"
+      ],
+      "module_firmware": [
+        "rtw88/rtw8723d_fw.bin",
+        "rtw88/rtw8812a_fw.bin",
+        "rtw88/rtw8814a_fw.bin",
+        "rtw88/rtw8821a_fw.bin",
+        "rtw88/rtw8821c_fw.bin",
+        "rtw88/rtw8822b_fw.bin",
+        "rtw88/rtw8822c_fw.bin",
+        "rtw88/rtw8822c_wow_fw.bin"
+      ],
+      "patterns": [
+        "rtw88/rtw8723d_fw.bin",
+        "rtw88/rtw8812a_fw.bin",
+        "rtw88/rtw8814a_fw.bin",
+        "rtw88/rtw8821a_fw.bin",
+        "rtw88/rtw8821c_fw.bin",
+        "rtw88/rtw8822b_fw.bin",
+        "rtw88/rtw8822c_fw.bin",
+        "rtw88/rtw8822c_wow_fw.bin"
+      ],
+      "source": "drivers/net/wireless/realtek/rtw88/rtw8723d.c, rtw8812a.c, rtw8814a.c, rtw8821a.c, rtw8821c.c, rtw8822b.c, rtw8822c.c MODULE_FIRMWARE (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "usb-rtl-bt": {
+      "name": "Realtek USB Bluetooth (RTL8761 dongles and the rtw88 and rtl8xxxu combo adapters)",
+      "purpose": "bluetooth",
+      "modules": [
+        "btrtl",
+        "btusb"
+      ],
+      "module_firmware": [
+        "rtl_bt/rtl8723b_fw.bin",
+        "rtl_bt/rtl8723b_config.bin",
+        "rtl_bt/rtl8723d_fw.bin",
+        "rtl_bt/rtl8723d_config.bin",
+        "rtl_bt/rtl8761a_fw.bin",
+        "rtl_bt/rtl8761a_config.bin",
+        "rtl_bt/rtl8761b_fw.bin",
+        "rtl_bt/rtl8761b_config.bin",
+        "rtl_bt/rtl8761bu_fw.bin",
+        "rtl_bt/rtl8761bu_config.bin",
+        "rtl_bt/rtl8761cu_fw.bin",
+        "rtl_bt/rtl8761cu_config.bin",
+        "rtl_bt/rtl8821a_fw.bin",
+        "rtl_bt/rtl8821a_config.bin",
+        "rtl_bt/rtl8821c_fw.bin",
+        "rtl_bt/rtl8821c_config.bin",
+        "rtl_bt/rtl8822b_fw.bin",
+        "rtl_bt/rtl8822b_config.bin",
+        "rtl_bt/rtl8822cu_fw.bin",
+        "rtl_bt/rtl8822cu_config.bin"
+      ],
+      "patterns": [
+        "rtl_bt/rtl8723b_fw.bin",
+        "rtl_bt/rtl8723b_config.bin",
+        "rtl_bt/rtl8723d_fw.bin",
+        "rtl_bt/rtl8723d_config.bin",
+        "rtl_bt/rtl8761a_fw.bin",
+        "rtl_bt/rtl8761a_config.bin",
+        "rtl_bt/rtl8761b_fw.bin",
+        "rtl_bt/rtl8761b_config.bin",
+        "rtl_bt/rtl8761bu_fw.bin",
+        "rtl_bt/rtl8761bu_config.bin",
+        "rtl_bt/rtl8761cu_fw.bin",
+        "rtl_bt/rtl8761cu_config.bin",
+        "rtl_bt/rtl8821a_fw.bin",
+        "rtl_bt/rtl8821a_config.bin",
+        "rtl_bt/rtl8821c_fw.bin",
+        "rtl_bt/rtl8821c_config.bin",
+        "rtl_bt/rtl8822b_fw.bin",
+        "rtl_bt/rtl8822b_config.bin",
+        "rtl_bt/rtl8822cu_fw.bin",
+        "rtl_bt/rtl8822cu_config.bin"
+      ],
+      "source": "drivers/bluetooth/btrtl.c MODULE_FIRMWARE (Linux 7.2 (ROCKNIX's mainline kernel), read for docs/linux/firmware-sizes.md)",
+      "note": "rtl8761b_fw.bin and its config come from ROCKNIX's overlay, which replaces linux-firmware's."
+    },
+    "usb-brcmfmac": {
+      "name": "Broadcom USB Wi-Fi (brcmfmac)",
+      "purpose": "wifi",
+      "modules": [
+        "brcmfmac"
+      ],
+      "module_firmware": [
+        "brcm/brcmfmac43143.bin",
+        "brcm/brcmfmac43236b.bin",
+        "brcm/brcmfmac43242a.bin",
+        "brcm/brcmfmac43569.bin",
+        "brcm/brcmfmac4373.bin"
+      ],
+      "patterns": [
+        "brcm/brcmfmac43143.bin",
+        "brcm/brcmfmac43236b.bin",
+        "brcm/brcmfmac43242a.bin",
+        "brcm/brcmfmac43569.bin",
+        "brcm/brcmfmac4373.bin"
+      ],
+      "source": "drivers/net/wireless/broadcom/brcm80211/brcmfmac/usb.c BRCMF_FW_DEF (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    },
+    "usb-btbcm": {
+      "name": "Broadcom USB Bluetooth (btbcm)",
+      "purpose": "bluetooth",
+      "modules": [
+        "btbcm",
+        "btusb"
+      ],
+      "module_firmware": [],
+      "patterns": [
+        "brcm/BCM-0a5c-6410.hcd",
+        "brcm/BCM-0bb4-0306.hcd"
+      ],
+      "source": "drivers/bluetooth/btbcm.c falls back to brcm/BCM<postfix>.hcd (Linux master (v7.4-rc5), read on GitHub 2026-11-29)"
+    }
+  },
+  "packs": {
+    "usb-adapters": {
+      "name": "USB Wi-Fi and Bluetooth adapter firmware",
+      "components": [
+        "usb-ath9k-htc",
+        "usb-ath3k",
+        "usb-ar5523",
+        "usb-carl9170",
+        "usb-rt2800",
+        "usb-rt73",
+        "usb-mt7601u",
+        "usb-mt76x2u",
+        "usb-mt76x0u",
+        "usb-rtl8xxxu",
+        "usb-rtl8192cu",
+        "usb-rtl8192du",
+        "usb-rtw88",
+        "usb-rtl-bt",
+        "usb-brcmfmac",
+        "usb-btbcm"
+      ],
+      "default_for_wifi": [
+        "usb-adapter"
+      ],
+      "note": "The USB adapter chips of ROCKNIX's any.dat that a mainline driver loads. Left out: vntwusb.fw and rtlwifi/rtl8712u.bin (their staging drivers are gone from mainline), mediatek/mt7662u*.bin (not asked for), ath6k bdata (ROCKNIX ships no ath6kl firmware), rtw89 USB adapters (Wi-Fi 6/7, 20 to 43 MiB of firmware) and USB Ethernet (rtl_nic)."
+    }
+  }
+}

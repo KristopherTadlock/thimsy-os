@@ -101,6 +101,34 @@ def write_json(p: Path, obj) -> None:
     p.write_text(json.dumps(obj, indent=2) + "\n", encoding="utf-8")
 
 
+def component(purpose: str, modules: List[str], patterns: List[str]) -> "OrderedDict":
+    return OrderedDict([("name", "test " + patterns[0]), ("purpose", purpose), ("modules", modules),
+                        ("module_firmware", []), ("patterns", patterns), ("source", "test")])
+
+
+def synthetic_components() -> "OrderedDict":
+    """The synthetic family's components: its Wi-Fi chips, the regdb and one USB adapter."""
+    return OrderedDict([
+        ("format", 1), ("regdb_component", "wireless-regdb"),
+        ("components", OrderedDict([
+            ("wireless-regdb", component("regdb", ["cfg80211"], ["wireless-regdb:regulatory.db"])),
+            ("tst-rtw", component("wifi", ["rtw88_8821c"], ["rtw88/rtw8821c_fw.bin"])),
+            ("tst-brcm", component("wifi", ["brcmfmac"], ["brcm/brcmfmac43430-sdio.bin", "brcm/brcmfmac43430-sdio.board.bin",
+                                                           "brcm/brcmfmac43430-sdio.txt"])),
+            ("usb-tst", component("wifi", ["mt7601u"], ["mt7601u.bin"]))])),
+        ("packs", OrderedDict([("usb-adapters", OrderedDict([
+            ("name", "USB Wi-Fi and Bluetooth adapter firmware"), ("components", ["usb-tst"]),
+            ("default_for_wifi", ["usb-adapter"])]))]))])
+
+
+def synthetic_hardware(wifi: str = "built-in") -> "OrderedDict":
+    return OrderedDict([("format", 1), ("devices", OrderedDict(
+        (d, OrderedDict([("components", ["tst-rtw", "tst-brcm", "wireless-regdb"]),
+                         ("files", [OrderedDict([("path", "aw88166_acf.bin"), ("why", "test")])]),
+                         ("wifi", wifi), ("hardware_source", "confirmed"), ("note", "test")]))
+        for d in ("tst-one", "tst-two")))])
+
+
 def cards_schema() -> dict:
     return json.loads((LINUX / "schema" / "cards.schema.json").read_text(encoding="utf-8"))
 
@@ -174,6 +202,8 @@ class Synthetic:
             ("info_fixed", False),
             ("card", {"min_bytes": 64 * MIB, "recommended_bytes": 128 * MIB})]))])
         write_json(self.linux / "catalog" / "families.json", fams)
+        write_json(self.linux / "catalog" / "components.json", synthetic_components())
+        write_json(self.linux / "catalog" / "hardware.json", synthetic_hardware())
         for d in self.DEVICES:
             boot = OrderedDict([("slots", 1), ("slot", 1), ("slot_label", None), ("internal", "none"),
                                 ("start", {"kind": "none"}), ("back_to_internal", {"kind": "none"}),
@@ -302,12 +332,21 @@ class CommittedCatalogTest(unittest.TestCase):
         self.assertEqual(self.by["anbernic-rg-arc-d"]["level"], "imported")
         self.assertEqual(self.by["anbernic-rg-arc-d"]["wave"], 0)
 
-    def test_first_pass_arc_d_has_rocknix_list_and_says_why_it_is_not_installable(self):
+    def test_arc_d_has_its_own_list_and_says_why_it_is_not_installable(self):
+        """OA-62: the ARC-D's card holds the pool files its RTL8821CS and the regdb load, named
+        from ROCKNIX's rt*/* line, not the whole family list."""
         d = self.by["anbernic-rg-arc-d"]
         paths = [e["path"] for e in d["firmware"]]
-        for p in ("brcm/*", "rt*/*", "aw88166_acf.bin"):
-            self.assertIn(p, paths)
+        self.assertEqual(paths, ["rtw88/rtw8821c_fw.bin", "rtl_bt/rtl8821cs_fw.bin", "rtl_bt/rtl8821cs_config.bin",
+                                 "regulatory.db", "regulatory.db.p7s"])
+        self.assertEqual(d["hardware"]["components"], ["rtw88-8821c", "rtl-bt-8821cs", "wireless-regdb"])
+        self.assertEqual((d["hardware"]["wifi"], d["hardware"]["source"]), ("built-in", "confirmed"))
+        rtw = d["firmware"][0]
+        self.assertEqual(rtw["source"], {"kind": "linux-firmware", "tag": None, "path": "rtw88/rtw8821c_fw.bin"})
+        self.assertIn("named from the pool's rt*/* by catalog/components.json", rtw["origin"])
+        self.assertNotIn("unexpanded", rtw)
         self.assertTrue(all(e["scope"] == "device" for e in d["firmware"]))
+        self.assertEqual([(p["id"], p["default"]) for p in d["packs"]], [("usb-adapters", False)])
         self.assertFalse(d["installable"])
         self.assertTrue(any("unexpanded" in b for b in d["blockers"]))
         self.assertTrue(any("info partition" in b for b in d["blockers"]))
@@ -339,12 +378,13 @@ class CommittedCatalogTest(unittest.TestCase):
 
     def test_any_dat_comments_are_not_drivers(self):
         """any.dat's comments are section labels ("aarch64", "mediatek"): kept as comment, never
-        taken for a driver."""
+        taken for a driver; the driver is the component's module."""
         d = self.by["anbernic-rg-arc-d"]
-        brcm = next(e for e in d["firmware"] if e["path"] == "brcm/*")
-        self.assertIsNone(brcm["driver"])
-        self.assertEqual(brcm["comment"], "mediatek")
-        self.assertTrue(all(e["driver"] is None for e in d["firmware"]))
+        rtw = next(e for e in d["firmware"] if e["path"] == "rtw88/rtw8821c_fw.bin")
+        self.assertEqual(rtw["comment"], "mediatek")
+        self.assertEqual(rtw["driver"], "rtw88_8821c")
+        self.assertEqual([e["driver"] for e in d["firmware"]],
+                         ["rtw88_8821c", "btrtl", "btrtl", "cfg80211", "cfg80211"])
 
     def test_board_id_files(self):
         text = (LINUX / "board/rk3566/devices/anbernic-rg-arc-d.board-id").read_text(encoding="utf-8")
@@ -626,14 +666,20 @@ class SyntheticTest(unittest.TestCase):
     def test_override_moves_a_file_to_a_pack(self):
         p = self.s.linux / "catalog" / "devices" / "tst-two.json"
         o = json.loads(p.read_text(encoding="utf-8"))
-        o["firmware"] = {"scope": {"rtw88/*": "usb-wifi"}, "remove": ["aw88166_acf.bin"]}
+        o["firmware"] = {"scope": {"rtw88/*": "usb-adapters"}, "remove": ["aw88166_acf.bin"]}
         write_json(p, o)
         self.s.build()
         two = next(d for d in self.cat()["devices"] if d["id"] == "tst-two")
         self.assertNotIn("rtw88/rtw8821c_fw.bin", [e["path"] for e in two["firmware"]])
         self.assertNotIn("aw88166_acf.bin", [e["path"] for e in two["firmware"]])
-        self.assertEqual(two["packs"][0]["id"], "usb-wifi")
+        self.assertEqual(two["packs"][0]["id"], "usb-adapters")
         self.assertEqual(two["packs"][0]["firmware"][0]["scope"], "pack")
+        self.assertIs(two["packs"][0]["default"], False)
+        o["firmware"] = {"scope": {"rtw88/*": "usb-wifi"}}           # a pack components.json does not name
+        write_json(p, o)
+        with self.assertRaises(catalog.CatalogError) as cm:
+            catalog.build(self.s.linux)
+        self.assertIn("which catalog/components.json does not name", str(cm.exception))
 
     def test_no_device_installable_until_its_family_enforces_the_board_check(self):
         fp = self.s.linux / "catalog" / "families.json"
@@ -937,6 +983,430 @@ class SyntheticTest(unittest.TestCase):
         self.assertIn("<BlocksCount> 5 </BlocksCount>", text)
         field = text.split("<BmapFileChecksum> ")[1].split(" ")[0]
         self.assertEqual(hashlib.sha256(text.replace(field, "0" * 64).encode()).hexdigest(), field)
+
+
+# --- per-device lists (OA-62) ------------------------------------------------------------------
+
+def pool_entry(path: str, kind: str = "linux-firmware", package: str = None, unexpanded: bool = False,
+               **kw) -> "OrderedDict":
+    if kind == "upstream":
+        src = OrderedDict([("kind", "upstream"), ("package", package), ("repo", None), ("commit", None),
+                           ("path", path)])
+    elif kind == "rocknix-extra-firmware":
+        src = OrderedDict([("kind", kind), ("commit", "925dfb5"), ("path", "RK3566/" + path)])
+    else:
+        src = OrderedDict([("kind", kind), ("tag", None), ("path", path)])
+    e = fw_entry(path, src, **kw)
+    if unexpanded:
+        e["unexpanded"] = True
+        e["note"] = "files not listed"
+    return e
+
+
+WHAT = {"name": "component x", "module": "mod_x", "purpose": "wifi"}
+
+
+class PoolMatchTest(unittest.TestCase):
+    """catalog.pool_match: what a component's pattern names in a family's pool."""
+
+    def test_a_concrete_entry_matches_its_path_or_a_glob(self):
+        e = pool_entry("rtw88/rtw8821c_fw.bin")
+        self.assertIs(catalog.pool_match("rtw88/rtw8821c_fw.bin", e), e)
+        self.assertIs(catalog.pool_match("rtw88/rtw8821c_*.bin", e), e)
+        self.assertIsNone(catalog.pool_match("rtw88/rtw8822c_fw.bin", e))
+        self.assertIsNone(catalog.pool_match("rtw8821c_fw.bin", e))            # one folder level each
+
+    def test_a_pool_pattern_gives_the_narrower_name(self):
+        """ROCKNIX's rt*/* not expanded yet: a concrete name lies within it and is named, with
+        its source path, purpose and origin; the pattern's own note goes."""
+        e = pool_entry("rt*/*", unexpanded=True, purpose="other")
+        m = catalog.pool_match("rtw88/rtw8821c_fw.bin", e)
+        self.assertEqual(m["path"], "rtw88/rtw8821c_fw.bin")
+        self.assertEqual(m["source"]["path"], "rtw88/rtw8821c_fw.bin")
+        self.assertEqual(m["purpose"], "wifi")
+        self.assertNotIn("unexpanded", m)
+        self.assertNotIn("note", m)
+        self.assertEqual(m["origin"][-1], "named from the pool's rt*/* by catalog/components.json")
+        self.assertEqual(e["path"], "rt*/*")                                     # the pool is not changed
+        glob = catalog.pool_match("rtw89/rtw8852b_fw*.bin", e)                  # a pattern stays one
+        self.assertEqual((glob["path"], glob["unexpanded"]), ("rtw89/rtw8852b_fw*.bin", True))
+        self.assertIs(catalog.pool_match("rt*/*", e), e)                        # the whole pattern
+        self.assertIsNone(catalog.pool_match("brcm/brcmfmac4373.bin", e))
+
+    def test_a_package_is_named_with_its_prefix_only(self):
+        pkg = pool_entry("*", kind="upstream", package="ap6256-firmware", unexpanded=True)
+        m = catalog.pool_match("ap6256-firmware:brcm/BCM4345C5.hcd", pkg)      # "*": a package at any depth
+        self.assertEqual((m["path"], m["source"]["path"], m["source"]["package"]),
+                         ("brcm/BCM4345C5.hcd", "brcm/BCM4345C5.hcd", "ap6256-firmware"))
+        self.assertIsNone(catalog.pool_match("brcm/BCM4345C5.hcd", pkg))         # a bare pattern: not a package
+        self.assertIsNone(catalog.pool_match("ap6611s-firmware:brcm/x.hcd", pkg))
+        lf = pool_entry("brcm/BCM4345C5.hcd")
+        self.assertIsNone(catalog.pool_match("ap6256-firmware:brcm/BCM4345C5.hcd", lf))
+        regdb = pool_entry("regulatory.db", kind="upstream", package="wireless-regdb")
+        self.assertIs(catalog.pool_match("wireless-regdb:regulatory.db", regdb), regdb)
+        self.assertEqual(catalog.split_pattern("wireless-regdb:regulatory.db"), ("wireless-regdb", "regulatory.db"))
+        self.assertEqual(catalog.split_pattern("rtw88/x.bin"), (None, "rtw88/x.bin"))
+
+    def test_a_folder_prefixed_source_keeps_its_folder(self):
+        e = pool_entry("*", kind="rocknix-extra-firmware", unexpanded=True)
+        m = catalog.pool_match("aw88166_acf.bin", e)
+        self.assertEqual(m["source"]["path"], "RK3566/aw88166_acf.bin")
+        odd = pool_entry("x/*", unexpanded=True)
+        odd["source"]["path"] = "elsewhere"
+        with self.assertRaises(catalog.CatalogError):
+            catalog.pool_match("x/y.bin", odd)
+
+
+class PickFirmwareTest(unittest.TestCase):
+    """catalog.pick_firmware: a device's list from its patterns."""
+
+    def test_a_pattern_naming_nothing_is_an_error(self):
+        pool = [pool_entry("rtw88/rtw8821c_fw.bin")]
+        with self.assertRaises(catalog.CatalogError) as cm:
+            catalog.pick_firmware(pool, [("rtw88/rtw8822c_fw.bin", WHAT)], "dev", "fam")
+        self.assertIn("dev: component x's pattern rtw88/rtw8822c_fw.bin matches nothing in the fam pool",
+                      str(cm.exception))
+        self.assertEqual(catalog.pick_firmware(pool, [("rtw88/rtw8822c_fw.bin", WHAT)], "p", "fam", strict=False),
+                         ([], set()))
+
+    def test_each_path_once_in_pattern_order_with_the_module_as_driver(self):
+        pool = [pool_entry("b.bin"), pool_entry("a.bin", driver="given")]
+        got, used = catalog.pick_firmware(pool, [("a.bin", WHAT), ("*.bin", WHAT)], "dev", "fam")
+        self.assertEqual([e["path"] for e in got], ["a.bin", "b.bin"])
+        self.assertEqual([e["driver"] for e in got], ["given", "mod_x"])
+        self.assertEqual(used, {0, 1})
+
+    def test_two_sources_for_one_path_is_an_error(self):
+        pool = [pool_entry("x.bin"), pool_entry("x.bin", kind="rocknix")]
+        with self.assertRaises(catalog.CatalogError) as cm:
+            catalog.pick_firmware(pool, [("x.bin", WHAT)], "dev", "fam")
+        self.assertIn("two pool entries give x.bin", str(cm.exception))
+
+    def test_a_links_target_comes_along(self):
+        pool = [pool_entry("rtl_bt/rtl8761b_config.bin"),
+                pool_entry("rtl_bt/rtl8821cs_config.bin", link_to="rtl_bt/rtl8761b_config.bin")]
+        got, used = catalog.pick_firmware(pool, [("rtl_bt/rtl8821cs_config.bin", WHAT)], "dev", "fam")
+        self.assertEqual([e["path"] for e in got], ["rtl_bt/rtl8821cs_config.bin", "rtl_bt/rtl8761b_config.bin"])
+        self.assertEqual(used, {0, 1})
+
+
+class DeviceListsTest(unittest.TestCase):
+    """catalog.device_lists and the hardware rules, on the synthetic components."""
+
+    def setUp(self) -> None:
+        self.comps = synthetic_components()
+        self.pool = [pool_entry("rtw88/rtw8821c_fw.bin"), pool_entry("brcm/brcmfmac43430-sdio.bin"),
+                     pool_entry("brcm/brcmfmac43430-sdio.board.bin"), pool_entry("brcm/brcmfmac43430-sdio.txt"),
+                     pool_entry("aw88166_acf.bin"), pool_entry("mt7601u.bin"), pool_entry("unused.bin"),
+                     pool_entry("regulatory.db", kind="upstream", package="wireless-regdb", load="builtin")]
+
+    def lists(self, wifi="built-in", **hw):
+        h = synthetic_hardware(wifi)["devices"]["tst-one"]
+        h.update(hw)
+        return catalog.device_lists(self.pool, h, self.comps, "tst-one", "tst")
+
+    def test_the_list_is_the_pool_files_the_hardware_loads(self):
+        fw, packs, used = self.lists()
+        self.assertEqual([e["path"] for e in fw], ["rtw88/rtw8821c_fw.bin", "brcm/brcmfmac43430-sdio.bin",
+                                                    "brcm/brcmfmac43430-sdio.board.bin", "brcm/brcmfmac43430-sdio.txt",
+                                                    "regulatory.db", "aw88166_acf.bin"])
+        self.assertNotIn(6, used)                                              # unused.bin
+        self.assertEqual(catalog.unused_report("tst", self.pool, used), "tst: 1 pool entry no device or pack uses: unused.bin")
+        self.assertIsNone(catalog.unused_report("tst", self.pool, set(range(len(self.pool)))))
+
+    def test_the_pack_is_off_unless_wifi_comes_from_a_usb_adapter(self):
+        _fw, packs, _u = self.lists()
+        self.assertEqual([(p["id"], p["default"], [e["path"] for e in p["firmware"]]) for p in packs],
+                         [("usb-adapters", False, ["mt7601u.bin"])])
+        self.assertEqual(packs[0]["firmware"][0]["scope"], "pack")
+        _fw, packs, _u = self.lists(wifi="usb-adapter")
+        self.assertIs(packs[0]["default"], True)
+
+    def test_the_pack_leaves_out_what_the_list_holds_and_a_pack_with_nothing_goes(self):
+        self.comps["components"]["usb-tst"]["patterns"] = ["mt7601u.bin", "rtw88/rtw8821c_fw.bin", "nothing.bin"]
+        _fw, packs, _u = self.lists()
+        self.assertEqual([e["path"] for e in packs[0]["firmware"]], ["mt7601u.bin"])
+        self.pool = [e for e in self.pool if e["path"] != "mt7601u.bin"]
+        _fw, packs, _u = self.lists()
+        self.assertEqual(packs, [])
+
+    def test_an_unread_pool_gives_no_list(self):
+        h = synthetic_hardware()["devices"]["tst-one"]
+        self.assertEqual(catalog.device_lists(None, h, self.comps, "d", "f"), (None, [], set()))
+
+    def hardware_error(self, change) -> str:
+        tmp = Path(tempfile.mkdtemp(prefix="catalog-hw-"))
+        try:
+            shutil.copytree(str(LINUX / "schema"), str(tmp / "schema"))
+            hw = synthetic_hardware()
+            change(hw["devices"]["tst-one"])
+            write_json(tmp / "catalog" / "hardware.json", hw)
+            with self.assertRaises(catalog.CatalogError) as cm:
+                catalog.load_hardware(tmp, self.comps)
+            return str(cm.exception)
+        finally:
+            shutil.rmtree(str(tmp), ignore_errors=True)
+
+    def test_hardware_rules(self):
+        self.assertIn("names unknown components: nope",
+                      self.hardware_error(lambda h: h["components"].append("nope")))
+        self.assertIn("has built-in Wi-Fi but no Wi-Fi component or file",
+                      self.hardware_error(lambda h: h.update(components=["wireless-regdb"], files=[])))
+        self.assertIn("has no Wi-Fi but the Wi-Fi parts tst-rtw",
+                      self.hardware_error(lambda h: h.update(wifi="none", components=["tst-rtw"])))
+        self.assertIn("wireless-regdb goes with Wi-Fi",
+                      self.hardware_error(lambda h: h["components"].remove("wireless-regdb")))
+        self.assertIn("wireless-regdb goes with Wi-Fi",
+                      self.hardware_error(lambda h: h.update(wifi="none", components=["wireless-regdb"], files=[])))
+        self.assertIn("fails its schema", self.hardware_error(lambda h: h.update(hardware_source="guessed")))
+        self.assertIn("fails its schema", self.hardware_error(lambda h: h.pop("note")))
+
+    def test_own_wifi_files_count_as_wifi(self):
+        """A board whose Wi-Fi files sit in its own folder (the Mangmi Air X) has built-in Wi-Fi
+        with no Wi-Fi component."""
+        tmp = Path(tempfile.mkdtemp(prefix="catalog-hw-"))
+        try:
+            shutil.copytree(str(LINUX / "schema"), str(tmp / "schema"))
+            hw = synthetic_hardware()
+            hw["devices"]["tst-one"].update(components=["wireless-regdb"], files=[
+                {"path": "ath10k/WCN3990/hw1.0/board/board-2.bin", "why": "test"}])
+            write_json(tmp / "catalog" / "hardware.json", hw)
+            self.assertIn("tst-one", catalog.load_hardware(tmp, self.comps))
+        finally:
+            shutil.rmtree(str(tmp), ignore_errors=True)
+
+
+class OA62CatalogTest(unittest.TestCase):
+    """The committed hardware, components and per-device lists (DEVICE-CATALOG.md 4.8)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.doc = json.loads((LINUX / "catalog" / "catalog.json").read_text(encoding="utf-8"))
+        cls.by = {d["id"]: d for d in cls.doc["devices"]}
+        cls.comps = catalog.load_components(LINUX)
+        cls.hw = catalog.load_hardware(LINUX, cls.comps)
+
+    def test_every_device_has_its_hardware(self):
+        self.assertEqual(sorted({d["product"] for d in self.doc["devices"]}), sorted(self.hw))
+        for d in self.doc["devices"]:
+            h = d["hardware"]
+            self.assertTrue(h["note"], d["id"])
+            self.assertIn(h["source"], ("confirmed", "inferred"))
+            self.assertEqual(h["modules"], sorted({m for c in h["components"] for m in self.comps["components"][c]["modules"]}))
+
+    def test_the_inferred_devices(self):
+        """Hardware not read from a device tree is marked inferred, to be confirmed on the device."""
+        inferred = sorted(p for p, h in self.hw.items() if h["hardware_source"] == "inferred")
+        self.assertEqual(inferred, ["anbernic-rg-arc-s", "anbernic-rg-vita-pro", "anbernic-rg28xx", "anbernic-rg351m",
+                                    "anbernic-rg351v", "anbernic-rg35xx-2024", "anbernic-rg35xx-2024-rev6-panel",
+                                    "anbernic-rg552", "retro-lite-cm5", "retroled-cm5"])
+
+    def test_every_component_says_where_its_facts_come_from(self):
+        for cid, c in self.comps["components"].items():
+            with self.subTest(component=cid):
+                self.assertTrue(c["source"])
+                self.assertTrue(c["patterns"])
+                self.assertTrue(c["modules"])
+
+    def test_wifi_devices_keep_the_regdb(self):
+        for d in self.doc["devices"]:
+            paths = [e["path"] for e in d["firmware"] or []]
+            if d["firmware"] is None:
+                continue
+            with self.subTest(device=d["id"]):
+                if d["hardware"]["wifi"] != "none":
+                    self.assertIn("regulatory.db", paths)
+                    self.assertIn("regulatory.db.p7s", paths)
+
+    def test_the_pack_is_on_only_where_wifi_comes_from_a_usb_adapter(self):
+        seen = 0
+        for d in self.doc["devices"]:
+            for p in d["packs"]:
+                seen += 1
+                self.assertEqual(p["id"], "usb-adapters")
+                self.assertEqual(p["default"], d["hardware"]["wifi"] == "usb-adapter", d["id"])
+                self.assertFalse(set(e["path"] for e in p["firmware"]) & set(e["path"] for e in d["firmware"]))
+        self.assertGreater(seen, 0)
+        r36s = self.by["gameconsole-r36s"]
+        self.assertEqual([e["path"] for e in r36s["firmware"]], ["regulatory.db", "regulatory.db.p7s"])
+        self.assertIs(r36s["packs"][0]["default"], True)
+        self.assertIs(self.by["anbernic-rg-arc-s"]["packs"][0]["default"], True)
+        pack = [e["path"] for e in r36s["packs"][0]["firmware"]]
+        for p in ("rtlwifi/rtl8188fufw.bin", "rtw88/rtw8821c_fw.bin", "mt7601u.bin", "ath9k_htc/htc_9271-1.4.0.fw",
+                  "rtl_bt/rtl8761bu_fw.bin", "brcm/brcmfmac43569.bin", "mediatek/mt7610u.bin", "mt7662.bin"):
+            self.assertIn(p, pack)
+        self.assertFalse([p for p in pack if p.startswith(("rtw89/", "rtl_nic/")) or p == "vntwusb.fw"], pack)
+        self.assertNotIn("rtlwifi/rtl8188fufw.bin", [e["path"] for e in self.by["anbernic-rg351m"]["packs"][0]["firmware"]])
+
+    def test_rtw89_keeps_every_format_until_the_kernel_is_pinned(self):
+        d = self.by["anbernic-rg-vita-pro"]
+        self.assertEqual([e["path"] for e in d["firmware"] if e["path"].startswith("rtw89/")],
+                         ["rtw89/rtw8852b_fw.bin", "rtw89/rtw8852b_fw-1.bin", "rtw89/rtw8852b_fw-2.bin"])
+        for x in self.doc["devices"]:
+            if x["product"] != "anbernic-rg-vita-pro":
+                self.assertFalse([e for e in x["firmware"] or [] if e["path"].startswith("rtw89/")], x["id"])
+
+    def test_packages_and_board_files(self):
+        ace = [(e["path"], e["source"].get("package")) for e in self.by["gameforce-ace"]["firmware"]]
+        self.assertIn(("brcm/BCM4345C5.hcd", "ap6256-firmware"), ace)
+        self.assertIn(("mali_csffw.bin", "g610-mali-csffw"), ace)
+        rg552 = [(e["path"], e["source"].get("package")) for e in self.by["anbernic-rg552"]["firmware"]]
+        self.assertEqual(rg552[0], ("rtlwifi/rtl8188fufw.bin", "RTL8188FU-firmware"))
+        self.assertIn("aw88166_acf.bin", [e["path"] for e in self.by["anbernic-rg-ds-plus"]["firmware"]])
+        self.assertNotIn("aw88166_acf.bin", [e["path"] for e in self.by["anbernic-rg-ds"]["firmware"]])
+        self.assertEqual([e["path"] for e in self.by["odroid-go-ultra"]["firmware"]],
+                         ["meson/vdec/g12a_h264.bin", "meson/vdec/g12a_vp9.bin", "regulatory.db", "regulatory.db.p7s"])
+        self.assertIsNone(self.by["ayn-thor"]["firmware"])                      # the pool is not read yet
+        self.assertIn("qcom/sm8550/ayn/thor/adsp.mbn", self.by["ayn-thor"]["hardware"]["files"])
+
+    def test_build_reports_the_pool_files_no_device_uses(self):
+        _files, report = catalog.build(LINUX)
+        line = next(l for l in report if l.startswith("rk3588: ") and "no device or pack uses" in l)
+        self.assertIn("ap6611s-firmware:*", line)
+        self.assertIn("vntwusb.fw", line)
+
+    def test_each_family_has_its_largest_device_at_the_newest_tag(self):
+        """OA-62's measure: the largest device's list at linux-firmware 20261124 and the size
+        the rule gives (16 MiB free at least). Recorded, not applied: the rule would move every
+        any.dat family to 32 MiB, RK3566 included, against its 64 MiB layout plan (games at
+        2474 MiB), so the sizes wait for the owner."""
+        rule = {}
+        for f in self.doc["families"]:
+            pd = f["firmware_measured"]["per_device"]
+            self.assertEqual(pd["linux_firmware_tag"], "20261124", f["family"])
+            rule[f["family"]] = pd["rule_mib"]
+            used, _r, _m, geo = catalog.info_use([], pd["rule_mib"] * MIB, {}, bound=pd)
+            self.assertGreaterEqual((geo["clusters"] - used) * geo["cluster_bytes"], 16 * MIB, f["family"])
+            if pd["rule_mib"] > 32:
+                used, _r, _m, geo = catalog.info_use([], (pd["rule_mib"] - 32) * MIB, {}, bound=pd)
+                self.assertLess((geo["clusters"] - used) * geo["cluster_bytes"], 16 * MIB, f["family"])
+        self.assertEqual(rule, {f: (64 if f.startswith("s") and f != "s922x" else 32) for f in rule})
+        self.assertEqual(self.by["ayn-thor"]["family"], "sm8550")
+        sm8550 = next(f for f in self.doc["families"] if f["family"] == "sm8550")["firmware_measured"]["per_device"]
+        self.assertEqual((sm8550["device"], sm8550["bytes"]), ("ayn-thor", 44980626))
+        sizes = {f["family"]: f["info_mib"] for f in self.doc["families"]}
+        self.assertEqual(sizes["rk3566"], 64)
+
+    def test_check_reports_whether_each_pack_fits(self):
+        _p, warnings = catalog.check(LINUX)
+        self.assertIn("rk3566: with the usb-adapters pack (63 files, 4864795 bytes) it fits (2813 of 32695 clusters "
+                      "(2048 bytes each))", warnings)
+        self.assertTrue(any(w.startswith("rk3566: the largest device's list (anbernic-rg-ds-plus, 6 files") and
+                            w.endswith("OA-62's rule gives 32 MiB, not applied yet") for w in warnings), warnings)
+        doc = json.loads((LINUX / "catalog" / "catalog.json").read_text(encoding="utf-8"))
+        fam = next(f for f in doc["families"] if f["family"] == "rk3566")
+        fam["firmware_measured"]["packs"]["usb-adapters"]["bytes"] = 70 * MIB
+        warnings = catalog.check(LINUX, doc=doc)[1]
+        self.assertTrue(any(w.startswith("rk3566: with the usb-adapters pack") and
+                            w.endswith("; the installer refuses the pack") for w in warnings), warnings)
+
+    def test_check_counts_a_default_pack_in_the_fit(self):
+        doc = json.loads((LINUX / "catalog" / "catalog.json").read_text(encoding="utf-8"))
+        d = next(x for x in doc["devices"] if x["id"] == "anbernic-rg-arc-d")
+        e = fw_entry("rtw88/rtw8821c_fw.bin", {"kind": "linux-firmware", "tag": LF, "path": "rtw88/rtw8821c_fw.bin"},
+                     declared_by=[], bytes=1000)
+        big = fw_entry("big.bin", {"kind": "linux-firmware", "tag": LF, "path": "big.bin"}, declared_by=[],
+                       bytes=40 * MIB, scope="pack")
+        d.update(firmware=[e], blockers=[], installable=True,
+                 packs=[{"id": "usb-adapters", "name": "x", "default": False, "firmware": [big]}])
+        fam = next(f for f in doc["families"] if f["family"] == "rk3566")
+        fam.update(info_mib=32, board_check_enforced=True)
+        fam.pop("firmware_measured")
+        self.assertEqual(catalog.check(LINUX, doc=doc)[0], [])                  # off: not counted
+        d["packs"][0]["default"] = True
+        self.assertTrue(any(p.startswith("anbernic-rg-arc-d: the firmware does not fit the 32 MiB info FAT")
+                            for p in catalog.check(LINUX, doc=doc)[0]))
+
+
+class OA62BuildTest(unittest.TestCase):
+    """build's OA-62 rules on the synthetic family."""
+
+    def setUp(self) -> None:
+        self.s = Synthetic()
+
+    def tearDown(self) -> None:
+        self.s.close()
+
+    def write_hw(self, hw) -> None:
+        write_json(self.s.linux / "catalog" / "hardware.json", hw)
+
+    def test_a_device_with_no_hardware_stops_the_build(self):
+        hw = synthetic_hardware()
+        del hw["devices"]["tst-two"]
+        self.write_hw(hw)
+        with self.assertRaises(catalog.CatalogError) as cm:
+            catalog.build(self.s.linux)
+        self.assertIn("tst-two: no hardware for tst-two in catalog/hardware.json", str(cm.exception))
+
+    def test_hardware_for_a_product_not_in_the_index_stops_the_build(self):
+        hw = synthetic_hardware()
+        hw["devices"]["tst-three"] = hw["devices"]["tst-one"]
+        self.write_hw(hw)
+        with self.assertRaises(catalog.CatalogError) as cm:
+            catalog.build(self.s.linux)
+        self.assertIn("hardware for products not in the index: tst-three", str(cm.exception))
+
+    def test_a_component_pattern_naming_nothing_stops_the_build(self):
+        comps = synthetic_components()
+        comps["components"]["tst-rtw"]["patterns"].append("rtw88/rtw8822c_fw.bin")
+        write_json(self.s.linux / "catalog" / "components.json", comps)
+        with self.assertRaises(catalog.CatalogError) as cm:
+            catalog.build(self.s.linux)
+        self.assertIn("tst-one: component tst-rtw's pattern rtw88/rtw8822c_fw.bin matches nothing in the tst pool",
+                      str(cm.exception))
+
+    def test_a_pack_naming_an_unknown_component_stops_the_build(self):
+        comps = synthetic_components()
+        comps["packs"]["usb-adapters"]["components"].append("nope")
+        write_json(self.s.linux / "catalog" / "components.json", comps)
+        with self.assertRaises(catalog.CatalogError) as cm:
+            catalog.build(self.s.linux)
+        self.assertIn("pack usb-adapters names the unknown component nope", str(cm.exception))
+
+    def test_unused_pool_files_are_reported_not_refused(self):
+        self.s.entries.append(fw_entry("spare.bin", {"kind": "linux-firmware", "tag": LF, "path": "spare.bin"}))
+        write_json(self.s.linux / "generated" / "tst" / "firmware.json", OrderedDict([
+            ("format", 2), ("family", "tst"), ("lists", []), ("fixes", []), ("entries", self.s.entries)]))
+        _files, report = catalog.build(self.s.linux)
+        self.assertIn("tst: 1 pool entry no device or pack uses: spare.bin", report)
+
+    def test_the_pack_reaches_the_cards_file_and_the_lock_reports_its_fit(self):
+        self.s.entries.append(fw_entry("mt7601u.bin", {"kind": "linux-firmware", "tag": LF, "path": "mt7601u.bin"}))
+        write_json(self.s.linux / "generated" / "tst" / "firmware.json", OrderedDict([
+            ("format", 2), ("family", "tst"), ("lists", []), ("fixes", []), ("entries", self.s.entries)]))
+        hw = synthetic_hardware()
+        hw["devices"]["tst-two"]["wifi"] = "usb-adapter"
+        self.write_hw(hw)
+        self.s.build()
+        self.s.make_images()
+        f = self.s.fetcher(**{u: b"mt7601u" for u in lf_url("mt7601u.bin")})
+        lp, report = self.s.lock(f)
+        self.assertTrue(any(r.startswith("tst-one: with the usb-adapters pack the info FAT holds") for r in report),
+                        report)
+        self.assertFalse(any(r.startswith("tst-two: with the usb-adapters pack") for r in report))   # on: counted
+        paths = catalog.export(self.s.linux, lp, "https://example.invalid/x/", self.s.out)
+        doc = json.loads(paths[0].read_text(encoding="utf-8"))
+        self.assertEqual(catalog.devicejson.validate(doc, cards_schema()), [])
+        packs = {d["id"]: d["packs"] for d in doc["devices"]}
+        self.assertEqual([(p["id"], p["default"], [x["path"] for x in p["firmware"]]) for p in packs["tst-two"]],
+                         [("usb-adapters", True, ["mt7601u.bin"])])
+        self.assertIs(packs["tst-one"][0]["default"], False)
+        self.assertEqual(packs["tst-two"][0]["firmware"][0]["bytes"], len(b"mt7601u"))
+
+    def test_lock_warns_on_a_file_no_module_of_the_hardware_declares(self):
+        self.s.build()
+        self.s.make_images()
+        mi = self.s.tmp / "modinfo.txt"
+        mi.write_text("rtw88_8821c\trtw88/rtw8821c_fw.bin\nbrcmfmac\tbrcm/brcmfmac43430-sdio.bin\n"
+                      "other_mod\taw88166_acf.bin\n", encoding="utf-8")
+        _lp, report = self.s.lock(modinfo=mi)
+        warn = [r for r in report if r.startswith("tst-one: warning:")]
+        self.assertIn("tst-one: warning: aw88166_acf.bin is declared by no module its hardware loads (brcmfmac, "
+                      "cfg80211, rtw88_8821c): check the device's components", warn)
+        self.assertFalse(any("rtw88/rtw8821c_fw.bin" in r for r in warn), warn)
+        self.assertFalse(any(" brcm/brcmfmac43430-sdio.bin " in r for r in warn), warn)
+        _lp, report = self.s.lock()                                            # no modinfo: no warnings
+        self.assertFalse(any("warning:" in r for r in report))
 
 
 class CardsSchemaTest(unittest.TestCase):

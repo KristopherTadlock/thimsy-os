@@ -16,20 +16,27 @@ docs/linux/DEVICE-CATALOG.md is the design. In short:
   imported yet, catalog/families.json's reading of ROCKNIX, the device descriptors
   (board/<family>/devices/<id>.json), and the hand overrides (catalog/devices/<id>.json)
   make catalog/catalog.json: one entry per exact device, committed, deterministic, no
-  hashes. It also writes board/<family>/devices/<id>.board-id, the board identity
-  S04board checks (section 7). No network.
+  hashes. The family's list is the pool; each device's list is the pool files its own
+  hardware loads (OA-62): catalog/hardware.json names the device's components and its
+  own files, catalog/components.json gives each component's path patterns, and the
+  optional packs (USB adapters) come from the same pool. It also writes
+  board/<family>/devices/<id>.board-id, the board identity S04board checks (section 7).
+  No network.
 * check: the schema and the rules of section 4.5 (FAT-safe paths, no case-only clashes,
   link targets on the card, the firmware fits the family's info FAT by the spec's count,
   status rules, no installable device of a family whose board check is not enforced), and
   each family's info size (section 6.1, OA-61): a multiple of 32 MiB, the right size while
-  info_fixed is false, kept once it is true. --release also refuses an imported device
-  that is not installable. No network.
+  info_fixed is false, kept once it is true; and whether the largest device's list with
+  each optional pack fits (OA-62). --release also refuses an imported device that is not
+  installable. No network.
 * lock: at release time, with the network, after the images are built: every firmware
   file of every installable device fetched once by its URLs and pinned by size and
   sha256; the release's -firmware-fixes.tar; each device's card parts (D13) compressed
   with their bmap, named by hash, listed once; the parity check of the parts against
   genimage's image; each device's default firmware counted against its info FAT with the
-  fetched sizes. Writes thimsy-linux-<release>-lock.json and the assets.
+  fetched sizes, and each optional pack with it; with --modinfo, a note for each device
+  file no module of the device's hardware declares. Writes thimsy-linux-<release>-lock.json
+  and the assets.
 * export: the catalog and the lock make thimsy-linux-<release>-cards.json and the same
   bytes as thimsy-linux-cards.json (for the fixed linux-cards release tag), format 1,
   schema/cards.schema.json, in the shape the installer's linuxcat.rs reads (installer
@@ -41,6 +48,7 @@ Standard library only; Python 3.8+.
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import io
 import json
@@ -69,6 +77,10 @@ CARDS_SCHEMA = "schema/cards.schema.json"
 INDEX = "generated/catalog-index.json"
 FAMILIES = "catalog/families.json"
 OVERRIDES = "catalog/devices"
+COMPONENTS = "catalog/components.json"
+HARDWARE = "catalog/hardware.json"
+COMPONENTS_SCHEMA = "schema/components.schema.json"
+HARDWARE_SCHEMA = "schema/hardware.schema.json"
 CATALOG = "catalog/catalog.json"
 README_TEMPLATE = "board/common/card-info/README.txt"
 MIB = 1024 * 1024
@@ -79,6 +91,8 @@ INFO_IMAGE = "info.vfat"
 INFO_STEP_MIB = 32      # OA-61: an info partition is a whole number of 32 MiB steps
 INFO_MAX_MIB = 256      # the largest info_mib schema/catalog.schema.json allows
 OVERRIDE_KEYS = {"id", "status", "reason", "name", "maker", "wave", "boot", "firmware", "notes"}
+GLOB = re.compile(r"[*?\[]")
+NAMED_FROM = "named from the pool's "
 
 
 class CatalogError(Exception):
@@ -156,6 +170,15 @@ def _reading_firmware(fam: str, fam_cfg: dict, families: dict, rocknix_commit: s
         e.unexpanded = bool(re.search(r"[*?\[]", pat))
         e.licence_note = "not known until the import reads linux-firmware's WHENCE"
         out.append(e.to_json())
+    if r.get("regdb"):
+        rd = families["wireless_regdb"]
+        for f in rd["files"]:
+            e = fwmod.Entry(f, "file", OrderedDict([("kind", "upstream"), ("package", rd["package"]),
+                                                    ("repo", None), ("commit", None), ("path", f)]),
+                            [rd["origin"]])
+            e.licence = rd["licence"]
+            e.licence_note = "wireless-regdb's LICENSE (%s), the whole package" % rd["licence"]
+            out.append(e.to_json())
     for pkg in r.get("packages", []):
         if pkg == "extra-firmware":
             files = r.get("extra_firmware")
@@ -180,7 +203,9 @@ def _reading_firmware(fam: str, fam_cfg: dict, families: dict, rocknix_commit: s
     return out, ("ROCKNIX's lists read on GitHub, patterns not expanded yet: %s" % note).strip()
 
 
-def _apply_override_firmware(entries: list, ch: dict, packs: list) -> list:
+def _apply_override_firmware(entries: list, ch: dict, packs: list, pack_names: Dict[str, str]) -> list:
+    """An override's firmware changes (DEVICE-CATALOG.md 4.6): remove, replace, add, and
+    scope (files moved into a pack: the device's pack of that id, or a new one, off)."""
     if not ch:
         return entries
     out = []
@@ -201,11 +226,202 @@ def _apply_override_firmware(entries: list, ch: dict, packs: list) -> list:
             continue
         out.append(e)
     out += list(ch.get("add", []))
-    names = {"usb-wifi": "USB Wi-Fi and Bluetooth adapter firmware"}
     for pid, items in by_pack.items():
-        packs.append(OrderedDict([("id", pid), ("name", names.get(pid, pid)), ("default", False),
-                                  ("firmware", items)]))
+        pk = next((p for p in packs if p["id"] == pid), None)
+        if pk is None:
+            if pid not in pack_names:
+                raise CatalogError("an override scopes files to the pack %r, which %s does not name"
+                                   % (pid, COMPONENTS))
+            pk = OrderedDict([("id", pid), ("name", pack_names[pid]), ("default", False), ("firmware", [])])
+            packs.append(pk)
+        have = {e["path"] for e in pk["firmware"]}
+        pk["firmware"] += [e for e in items if e["path"] not in have]
     return out
+
+
+# --- per-device lists (OA-62) -------------------------------------------------------------
+
+def split_pattern(pattern: str) -> Tuple[Optional[str], str]:
+    """("package", "path") for "package:path", (None, path) otherwise. A FAT path never holds
+    a colon, so the colon is free for naming a package."""
+    if ":" in pattern:
+        pkg, _, path = pattern.partition(":")
+        return pkg, path
+    return None, pattern
+
+
+def pool_match(pattern: str, entry: dict) -> Optional["OrderedDict"]:
+    """The part of a pool entry a component's pattern names, or None. A bare pattern names
+    linux-firmware, ROCKNIX and extra-firmware entries; "package:path" names the files of
+    that upstream package. An entry that is itself a pattern (a list not expanded yet) gives
+    the pattern's narrower name: a concrete path from "rt*/*" for "rtw88/rtw8821c_fw.bin",
+    still a pattern when the name is one."""
+    pkg, pat = split_pattern(pattern)
+    src = entry["source"]
+    if (src.get("kind") == "upstream") != (pkg is not None):
+        return None
+    if pkg is not None and src.get("package") != pkg:
+        return None
+    path = entry["path"]
+    if path == pat or fwmod.seg_match(path, pat):
+        return entry
+    # "*" stands for a package's files not listed yet, at any depth
+    if not entry.get("unexpanded") or not (path == "*" or fwmod.seg_match(pat, path)):
+        return None
+    e = copy.deepcopy(entry)
+    sp = e["source"]["path"]
+    if sp == path:
+        e["source"]["path"] = pat
+    elif sp.endswith("/" + path):
+        e["source"]["path"] = sp[:len(sp) - len(path)] + pat
+    else:
+        raise CatalogError("cannot name %s from the pool entry %s (source path %s)" % (pat, path, sp))
+    e["path"] = pat
+    e["purpose"] = fwmod.purpose(pat)
+    e["origin"] = list(e.get("origin", [])) + ["%s%s by %s" % (NAMED_FROM, path, COMPONENTS)]
+    if not GLOB.search(pat):
+        e.pop("unexpanded", None)
+        e.pop("note", None)
+    return e
+
+
+def pick_firmware(pool: List[dict], patterns: List[Tuple[str, str]], who: str, fam: str,
+                  strict: bool = True) -> Tuple[List["OrderedDict"], set]:
+    """(entries, the pool's used indexes) for patterns [(pattern, what names it)]: the pool's
+    entries the patterns name, in the patterns' order, each path once, with the targets of
+    their links. strict: a pattern that names nothing in the pool is an error."""
+    out: "OrderedDict[str, OrderedDict]" = OrderedDict()
+    used = set()
+    for pattern, what in patterns:
+        hits = 0
+        for i, e in enumerate(pool):
+            m = pool_match(pattern, e)
+            if m is None:
+                continue
+            hits += 1
+            used.add(i)
+            prev = out.get(m["path"])
+            if prev is not None:
+                if source_key(prev["source"]) != source_key(m["source"]):
+                    raise CatalogError("%s: two pool entries give %s (%s and %s): name one with its package"
+                                       % (who, m["path"], source_key(prev["source"]), source_key(m["source"])))
+                continue
+            m = OrderedDict(m)
+            if not m.get("driver") and what.get("module"):
+                m["driver"] = what["module"]
+            if what.get("purpose") and m["path"] != e["path"]:
+                m["purpose"] = what["purpose"]            # named from a pattern: the component says
+            out[m["path"]] = m
+        if not hits and strict:
+            raise CatalogError("%s: %s's pattern %s matches nothing in the %s pool"
+                               % (who, what["name"], pattern, fam))
+    for e in list(out.values()):
+        target = e.get("link_to")
+        while target and target not in out:
+            i = next((i for i, x in enumerate(pool) if x["path"] == target and not x.get("unexpanded")), None)
+            if i is None:
+                break
+            used.add(i)
+            t = OrderedDict(pool[i])
+            out[target] = t
+            target = t.get("link_to")
+    return list(out.values()), used
+
+
+def load_components(linux: Path) -> dict:
+    """catalog/components.json, checked against its schema and its own rules."""
+    doc = read_json(linux / COMPONENTS)
+    errs = devicejson.validate(doc, read_json(linux / COMPONENTS_SCHEMA))
+    if errs:
+        raise CatalogError("%s fails its schema:\n  %s" % (COMPONENTS, "\n  ".join(errs)))
+    for cid, c in doc["components"].items():
+        for p in c["patterns"]:
+            _pkg, path = split_pattern(p)
+            if path.startswith("/") or ".." in path.split("/") or "\\" in path:
+                raise CatalogError("%s: %s: pattern %r is not a relative path" % (COMPONENTS, cid, p))
+    for pid, pk in doc["packs"].items():
+        for cid in pk["components"]:
+            if cid not in doc["components"]:
+                raise CatalogError("%s: pack %s names the unknown component %s" % (COMPONENTS, pid, cid))
+    return doc
+
+
+def load_hardware(linux: Path, components: dict) -> Dict[str, dict]:
+    """catalog/hardware.json's devices (by product), checked: known components, Wi-Fi said
+    the same way as the components say it, regulatory.db wherever Wi-Fi may be."""
+    doc = read_json(linux / HARDWARE)
+    errs = devicejson.validate(doc, read_json(linux / HARDWARE_SCHEMA))
+    if errs:
+        raise CatalogError("%s fails its schema:\n  %s" % (HARDWARE, "\n  ".join(errs)))
+    comps = components["components"]
+    regdb = components["regdb_component"]
+    for prod, hw in doc["devices"].items():
+        bad = [c for c in hw["components"] if c not in comps]
+        if bad:
+            raise CatalogError("%s: %s names unknown components: %s" % (HARDWARE, prod, ", ".join(bad)))
+        wifi = [c for c in hw["components"] if comps[c]["purpose"] == "wifi"]
+        wifi += [f["path"] for f in hw["files"] if fwmod.purpose(split_pattern(f["path"])[1]) == "wifi"]
+        if hw["wifi"] == "built-in" and not wifi:
+            raise CatalogError("%s: %s has built-in Wi-Fi but no Wi-Fi component or file" % (HARDWARE, prod))
+        if hw["wifi"] == "none" and wifi:
+            raise CatalogError("%s: %s has no Wi-Fi but the Wi-Fi parts %s" % (HARDWARE, prod, ", ".join(wifi)))
+        if (hw["wifi"] != "none") != (regdb in hw["components"]):
+            raise CatalogError("%s: %s: %s goes with Wi-Fi, built in or from a USB adapter, and only then"
+                               % (HARDWARE, prod, regdb))
+    return doc["devices"]
+
+
+def hardware_doc(hw: dict, components: dict) -> "OrderedDict":
+    """A device's hardware as catalog.json has it: its components, its own files, its Wi-Fi,
+    where the facts come from, and the kernel modules its components load."""
+    comps = components["components"]
+    mods = sorted({m for c in hw["components"] for m in comps[c]["modules"]})
+    return OrderedDict([("components", list(hw["components"])), ("files", [f["path"] for f in hw["files"]]),
+                        ("wifi", hw["wifi"]), ("source", hw["hardware_source"]), ("note", hw["note"]),
+                        ("modules", mods)])
+
+
+def device_lists(pool: Optional[List[dict]], hw: dict, components: dict, did: str,
+                 fam: str) -> Tuple[Optional[List["OrderedDict"]], List["OrderedDict"], set]:
+    """(the device's list, its packs, the pool indexes they use) from the family's pool
+    (OA-62): the pool files its components' patterns name, with its own files; then each pack,
+    the pool files the pack's components name that the list does not hold, on by default
+    only for a device whose Wi-Fi comes from a USB adapter. None when the pool is not read."""
+    if pool is None:
+        return None, [], set()
+    comps = components["components"]
+    pats = [(p, {"name": "component %s" % c, "module": (comps[c]["modules"] or [None])[0],
+                 "purpose": comps[c]["purpose"]})
+            for c in hw["components"] for p in comps[c]["patterns"]]
+    pats += [(f["path"], {"name": "its own file", "module": None}) for f in hw["files"]]
+    fw, used = pick_firmware(pool, pats, did, fam)
+    have = {e["path"] for e in fw}
+    packs = []
+    for pid, pk in components["packs"].items():
+        ppats = [(p, {"name": "component %s" % c, "module": (comps[c]["modules"] or [None])[0],
+                      "purpose": comps[c]["purpose"]})
+                 for c in pk["components"] for p in comps[c]["patterns"]]
+        items, pused = pick_firmware(pool, ppats, "%s pack %s" % (did, pid), fam, strict=False)
+        items = [e for e in items if e["path"] not in have and e.get("load") != "builtin"]
+        if not items:
+            continue
+        used |= pused
+        for e in items:
+            e["scope"] = "pack"
+        packs.append(OrderedDict([("id", pid), ("name", pk["name"]),
+                                  ("default", hw["wifi"] in pk["default_for_wifi"]), ("firmware", items)]))
+    return fw, packs, used
+
+
+def unused_report(fam: str, pool: List[dict], used: set) -> Optional[str]:
+    """build's line for the pool files no device of the family and no pack uses (OA-62: kept
+    in the pool, reported, not an error)."""
+    left = [("%s:%s" % (e["source"]["package"], e["path"]) if e["source"].get("kind") == "upstream" else e["path"])
+            for i, e in enumerate(pool) if i not in used and e.get("load") != "builtin"]
+    if not left:
+        return None
+    shown = ", ".join(left[:12]) + (" and %d more" % (len(left) - 12) if len(left) > 12 else "")
+    return "%s: %d pool entr%s no device or pack uses: %s" % (fam, len(left), "y" if len(left) == 1 else "ies", shown)
 
 
 def layout_info(linux: Path, layout: Optional[str]) -> Optional[dict]:
@@ -237,6 +453,10 @@ def build(linux: Path) -> Tuple["OrderedDict[str, bytes]", List[str]]:
             if bad:
                 raise CatalogError("%s: unknown keys %s" % (p, ", ".join(sorted(bad))))
             overrides[p.stem] = o
+    components = load_components(linux)
+    hardware = load_hardware(linux, components)
+    pack_names = {pid: pk["name"] for pid, pk in components["packs"].items()}
+    hw_used = set()
     makers = families.get("makers", {})
     names = families.get("names", {})
     fam_docs = []
@@ -300,6 +520,7 @@ def build(linux: Path) -> Tuple["OrderedDict[str, bytes]", List[str]]:
         fam_docs.append(fdoc)
         on_fat = None if fam_fw is None else [e for e in fam_fw if e.get("load") != "builtin"]
         report.append(info_report(fam, cfg.get("info_mib"), fixed, on_fat, meas))
+        fam_used: set = set()
         for entry in f["entries"]:
             did = entry["id"]
             if did in seen_ids:
@@ -335,18 +556,26 @@ def build(linux: Path) -> Tuple["OrderedDict[str, bytes]", List[str]]:
                 name = "%s (%s)" % (vname, variant_label(variant))
                 nsrc = "generated"
             boot = merge(OrderedDict(families["boot_default"]), ov.get("boot", {}))
-            packs: list = []
-            if fam_fw is None:
-                fw = None
-            else:
-                fw = []
-                for e in fam_fw:
+            hw = hardware.get(entry["product"])
+            if hw is None:
+                raise CatalogError("%s: no hardware for %s in %s: each card carries only its own device's "
+                                   "firmware (OA-62)" % (did, entry["product"], HARDWARE))
+            hw_used.add(entry["product"])
+            fw, packs, used = device_lists(fam_fw, hw, components, did, fam)
+            fam_used |= used
+            if fw is not None:
+                card = []
+                for e in fw:
                     if e.get("load") == "builtin":
                         continue
                     e = OrderedDict(e)
                     e.setdefault("declared_by", [])
-                    fw.append(e)
-                fw = _apply_override_firmware(fw, ov.get("firmware", {}), packs)
+                    card.append(e)
+                for p in packs:
+                    p["firmware"] = [OrderedDict(e) for e in p["firmware"]]
+                    for e in p["firmware"]:
+                        e.setdefault("declared_by", [])
+                fw = _apply_override_firmware(card, ov.get("firmware", {}), packs, pack_names)
             builtin = sorted(e["path"] for e in (fam_fw or []) if e.get("load") == "builtin")
             blockers = []
             if status != "imported":
@@ -360,9 +589,10 @@ def build(linux: Path) -> Tuple["OrderedDict[str, bytes]", List[str]]:
                                 "its own device (DEVICE-CATALOG.md 7)")
             if fw is None:
                 blockers.append("firmware list not read")
-            elif any(e.get("unexpanded") for e in fw):
+            elif any(e.get("unexpanded") or any(o.startswith(NAMED_FROM) for o in e.get("origin", []))
+                     for e in fw + [x for p in packs for x in p["firmware"]]):
                 blockers.append("firmware has unexpanded patterns: run thimsy-import with --linux-firmware "
-                                "and --extra-firmware")
+                                "and --extra-firmware (the device's files are named, not yet found in the pool)")
             if layout is None:
                 blockers.append("no card layout")
             elif cfg.get("info_mib"):
@@ -390,6 +620,7 @@ def build(linux: Path) -> Tuple["OrderedDict[str, bytes]", List[str]]:
                                        ("min_bytes", cfg["card"]["min_bytes"]),
                                        ("recommended_bytes", cfg["card"]["recommended_bytes"])])
             dev["boot"] = boot
+            dev["hardware"] = hardware_doc(hw, components)
             dev["firmware"] = fw
             dev["firmware_note"] = fw_note
             dev["packs"] = packs
@@ -400,6 +631,13 @@ def build(linux: Path) -> Tuple["OrderedDict[str, bytes]", List[str]]:
             devices.append(dev)
             if status == "imported" and (linux / "board" / fam / "devices").is_dir():
                 files["board/%s/devices/%s.board-id" % (fam, did)] = board_id_text(dev).encode("utf-8")
+        if fam_fw is not None:
+            line = unused_report(fam, fam_fw, fam_used)
+            if line:
+                report.append(line)
+    extra_hw = sorted(set(hardware) - hw_used)
+    if extra_hw:
+        raise CatalogError("%s: hardware for products not in the index: %s" % (HARDWARE, ", ".join(extra_hw)))
     if overrides:
         raise CatalogError("overrides for devices not in the index: %s" % ", ".join(sorted(overrides)))
     doc = OrderedDict([("format", 1), ("kind", "thimsy-linux-catalog"),
@@ -720,7 +958,9 @@ def check(linux: Path, *, release: bool = False, sizes: Optional[Dict[str, Dict[
                 problems.append("%s: %s links to %s, which is not on the card" % (did, e["path"], e["link_to"]))
         if d["installable"] or (release and d["status"] == "imported"):
             if fam["info_mib"]:
-                ok, how = pack_fits([e for e in fw if not e.get("unexpanded")], fam["info_mib"] * MIB,
+                # the device's list with its packs that are on by default (OA-62)
+                on = [e for p in d["packs"] if p["default"] for e in p["firmware"]]
+                ok, how = pack_fits([e for e in list(fw) + on if not e.get("unexpanded")], fam["info_mib"] * MIB,
                                     sizes.get(d["family"], {}), fam.get("firmware_measured"))
                 if not ok:
                     problems.append("%s: the firmware does not fit the %d MiB info FAT (%s)"
@@ -734,6 +974,7 @@ def check(linux: Path, *, release: bool = False, sizes: Optional[Dict[str, Dict[
     for (fam, prod), sets in variants.items():
         if len(set(sets)) != len(sets):
             problems.append("%s/%s: two variants with the same answers" % (fam, prod))
+    warnings += pack_fit_lines(doc)
     # the family's info size (DEVICE-CATALOG.md 6.1, OA-61): whole 32 MiB steps, the right size
     # for its firmware while info_fixed is false (the measured list: everything ROCKNIX
     # installs for the family, which the first pass puts on each card; or its devices'
@@ -764,6 +1005,36 @@ def check(linux: Path, *, release: bool = False, sizes: Optional[Dict[str, Dict[
             problems.append("%s: info_mib is %d MiB, the right size for %s is %d MiB; until info_fixed is "
                             "true the size follows the rule (OA-61)" % (fid, mib, what, right))
     return problems, warnings
+
+
+def plural(n: int, word: str) -> str:
+    return "%d %s%s" % (n, word, "" if n == 1 else "s")
+
+
+def pack_fit_lines(doc: dict) -> List[str]:
+    """check's lines (OA-62): for each family with its largest device measured at the newest
+    linux-firmware tag, whether that list fits its info FAT, alone and with each optional pack
+    measured from the family's pool. The installer refuses a pack that does not fit."""
+    out = []
+    for f in doc["families"]:
+        meas = f.get("firmware_measured") or {}
+        dev, mib = meas.get("per_device"), f["info_mib"]
+        if not dev or not mib:
+            continue
+        ok, how = pack_fits([], mib * MIB, {}, bound=dev)
+        rule = dev.get("rule_mib")
+        out.append("%s: the largest device's list (%s, %s, %d bytes at linux-firmware %s) %s the %d MiB "
+                   "info FAT (%s)%s" % (f["family"], dev["device"], plural(dev["files"], "file"), dev["bytes"],
+                                        dev["linux_firmware_tag"], "fits" if ok else "does not fit", mib, how,
+                                        "; OA-62's rule gives %d MiB, not applied yet" % rule
+                                        if rule and rule != mib else ""))
+        for pid, pk in sorted((meas.get("packs") or {}).items()):
+            both = {"files": dev["files"] + pk["files"], "bytes": dev["bytes"] + pk["bytes"]}
+            ok, how = pack_fits([], mib * MIB, {}, bound=both)
+            out.append("%s: with the %s pack (%s, %d bytes) it %s (%s)%s"
+                       % (f["family"], pid, plural(pk["files"], "file"), pk["bytes"], "fits" if ok else "does not fit",
+                          how, "" if ok else "; the installer refuses the pack"))
+    return out
 
 
 # --- lock -------------------------------------------------------------------------------------
@@ -1046,6 +1317,11 @@ def lock(linux: Path, release: str, images: Path, out: Path, fetcher, *, compres
         if declared:
             report.append("%s: %d of %d files declared by no built driver (pack candidates, kept)"
                           % (d["id"], len(undeclared), len(dfw)))
+            mods = set((d.get("hardware") or {}).get("modules", []))
+            for e in d["firmware"]:
+                if not mods & set(dfw[e["path"]]["declared_by"]):
+                    report.append("%s: warning: %s is declared by no module its hardware loads (%s): check the "
+                                  "device's components" % (d["id"], e["path"], ", ".join(sorted(mods)) or "none"))
             missing = sorted(set(declared) - set(dfw) - set(d["builtin_firmware"]))
             if missing:
                 report.append("%s: drivers declare %d file(s) the list lacks: %s"
@@ -1064,6 +1340,16 @@ def lock(linux: Path, release: str, images: Path, out: Path, fetcher, *, compres
             raise CatalogError("%s: the firmware does not fit the %d-byte info FAT (%s)"
                                % (d["id"], info["size"], how))
         report.append("%s: info FAT %s" % (d["id"], how))
+        for p in d["packs"]:
+            if p["default"]:
+                continue
+            both = list(default) + list(p["firmware"])
+            psizes = dict(sizes)
+            psizes.update({e["path"]: files[source_key(e["source"])]["bytes"] for e in p["firmware"]})
+            ok, how = pack_fits([OrderedDict([("path", e["path"])]) for e in both], info["size"], psizes)
+            report.append("%s: with the %s pack the info FAT %s %s%s" % (
+                d["id"], p["id"], "holds" if ok else "cannot hold", how,
+                "" if ok else ": the installer refuses the pack"))
         # the card's parts
         cards = images / "cards" / d["id"]
         part_files: Dict[str, Path] = {}

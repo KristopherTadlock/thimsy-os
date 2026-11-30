@@ -1,0 +1,47 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://thimsy.invalid/schema/components.schema.json",
+  "title": "Thimsy Linux firmware components (linux/catalog/components.json)",
+  "description": "Hand-written (docs/linux/DEVICE-CATALOG.md 4.8, OA-62): each component's firmware path patterns, matched against the family's pool ('package:path' names an upstream package's files), its kernel modules, the names they declare with MODULE_FIRMWARE, and the source the facts were read from; and the optional packs made of components. Checked by tools/catalog.py build with the devicejson.py subset.",
+  "type": "object",
+  "required": ["format", "regdb_component", "components", "packs"],
+  "additionalProperties": false,
+  "properties": {
+    "format": {"const": 1},
+    "about": {"type": "string"},
+    "regdb_component": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]*$"},
+    "components": {
+      "type": "object",
+      "propertyNames": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]*$"},
+      "additionalProperties": {
+        "type": "object",
+        "required": ["name", "purpose", "modules", "module_firmware", "patterns", "source"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {"type": "string", "minLength": 1},
+          "purpose": {"type": "string", "enum": ["wifi", "bluetooth", "gpu", "video", "audio", "dsp", "modem", "panel", "regdb", "other"]},
+          "modules": {"type": "array", "items": {"type": "string", "pattern": "^[a-z0-9_]+$"}},
+          "module_firmware": {"type": "array", "items": {"type": "string", "minLength": 1}},
+          "patterns": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+          "source": {"type": "string", "minLength": 1},
+          "note": {"type": "string"}
+        }
+      }
+    },
+    "packs": {
+      "type": "object",
+      "propertyNames": {"type": "string", "enum": ["usb-adapters"]},
+      "additionalProperties": {
+        "type": "object",
+        "required": ["name", "components", "default_for_wifi"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {"type": "string", "minLength": 1},
+          "components": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string"}},
+          "default_for_wifi": {"type": "array", "items": {"type": "string", "enum": ["built-in", "usb-adapter", "none"]}},
+          "note": {"type": "string"}
+        }
+      }
+    }
+  }
+}

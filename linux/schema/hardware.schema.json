@@ -1,0 +1,31 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://thimsy.invalid/schema/hardware.schema.json",
+  "title": "Thimsy Linux device hardware (linux/catalog/hardware.json)",
+  "description": "Hand-written (docs/linux/DEVICE-CATALOG.md 4.8, OA-62), one entry per ROCKNIX product: its components (catalog/components.json), its own files (board-specific DSP images, NVRAM, panels, amps), where its Wi-Fi comes from, and whether the hardware is confirmed (read from the device tree, kernel config and ROCKNIX's lists) or inferred. Checked by tools/catalog.py build with the devicejson.py subset.",
+  "type": "object",
+  "required": ["format", "devices"],
+  "additionalProperties": false,
+  "properties": {
+    "format": {"const": 1},
+    "about": {"type": "string"},
+    "devices": {
+      "type": "object",
+      "propertyNames": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+      "additionalProperties": {
+        "type": "object",
+        "required": ["components", "files", "wifi", "hardware_source", "note"],
+        "additionalProperties": false,
+        "properties": {
+          "components": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
+          "files": {"type": "array", "items": {
+            "type": "object", "required": ["path", "why"], "additionalProperties": false,
+            "properties": {"path": {"type": "string", "minLength": 1}, "why": {"type": "string", "minLength": 1}}}},
+          "wifi": {"type": "string", "enum": ["built-in", "usb-adapter", "none"]},
+          "hardware_source": {"type": "string", "enum": ["confirmed", "inferred"]},
+          "note": {"type": "string", "minLength": 1}
+        }
+      }
+    }
+  }
+}
