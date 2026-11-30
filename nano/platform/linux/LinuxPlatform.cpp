@@ -58,6 +58,10 @@ struct LinuxPlatform : nanoplat::Platform {
             case nanoplat::Cap::GlobalShaders: return shadersShipped;
             // The runner publishes sys.gammaos.shader.status for every custom type.
             case nanoplat::Cap::ShaderStatusEveryCustomType: return true;
+            // No custom preset runs until thimsy-shaderc and the session's compile runner ship
+            // (global-shaders.md 5.3, phase SH3): nothing publishes sys.thimsy.shader.bundle, so
+            // the hook refuses every custom type. Their rows stay hidden until then (OA-4 R3/R4).
+            case nanoplat::Cap::CustomShaders: return false;
         }
         return false;
     }

@@ -154,6 +154,7 @@ TEST(LinuxPlatform, GlobalShadersFollowWhatTheImageShips) {
     {
         std::unique_ptr<nanoplat::Platform> p = nanoplat::createPlatform(nanoplat::PlatformArgs());
         EXPECT_TRUE(p->has(nanoplat::Cap::GlobalShaders));
+        EXPECT_FALSE(p->has(nanoplat::Cap::CustomShaders));  // no shaderc or compile runner yet (SH3)
     }
     unlink((builtin + "/crt-simple/manifest").c_str());
     rmdir((builtin + "/crt-simple").c_str());

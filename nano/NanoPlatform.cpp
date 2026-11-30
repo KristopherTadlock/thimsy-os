@@ -39,6 +39,7 @@ bool Platform::has(Cap cap) const {
     switch (cap) {
         case Cap::GlobalShaders: return true;
         case Cap::ShaderStatusEveryCustomType: return false;
+        case Cap::CustomShaders: return true;
     }
     return false;
 }

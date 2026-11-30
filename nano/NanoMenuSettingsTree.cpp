@@ -35,6 +35,7 @@
 #include "NanoMenuStrings.h"
 #include "NanoI18n.h"
 #include "NanoLaunch.h"   // shellQuote
+#include "NanoPlatform.h" // nanoplat::get().has(): the global shader categories (W26-shaders)
 #include "NanoScreenCal.h"
 
 namespace android {
@@ -372,6 +373,11 @@ void NanoMenu::buildSettingsTree() {
                SettingSource::kProp, "persist.gammaos.bfi.flip.rgb.b", "1.0");
       b.endCategory();
 
+      // The global shader categories, where the global shaders run (W26-shaders: hidden, not
+      // store-only, OA-4 R3/R4); the custom engine's rows where it runs too.
+      const bool globalShaders = nanoplat::get().has(nanoplat::Cap::GlobalShaders);
+      const bool customShaders = globalShaders && nanoplat::get().has(nanoplat::Cap::CustomShaders);
+      if (globalShaders) {
       // -- CRT Shader --
       b.beginCategory("gos_shader", "CRT Shader");
         b.toggle("shader_enable", "Enable",
@@ -380,10 +386,12 @@ void NanoMenu::buildSettingsTree() {
                SettingSource::kProp, "persist.gammaos.shader.type", "");
         b.text("shader_bp_grace", "BP Grace Frames",
                SettingSource::kProp, "persist.gammaos.shader.bp_grace_frames", "6");
+        if (customShaders) {
         b.text("shader_custom_preset", "Custom Preset",
                SettingSource::kProp, "persist.gammaos.shader.custom.preset", "");
         b.text("shader_custom_res", "Custom Res Scale",
                SettingSource::kProp, "persist.gammaos.shader.custom.res_scale", "");
+        }
       b.endCategory();
 
       // -- CRT Simple --
@@ -449,6 +457,7 @@ void NanoMenu::buildSettingsTree() {
         b.text("blurfill_orientation", "Orientation",
                SettingSource::kProp, "persist.gammaos.shader.blurfill.orientation", "auto");
       b.endCategory();
+      }  // globalShaders
 
       // -- Dual-Stack Display --
       b.beginCategory("gos_dualstack", "Dual-Stack Display");

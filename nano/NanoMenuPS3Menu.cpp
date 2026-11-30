@@ -871,6 +871,8 @@ bool NanoMenu::themeSettingRowVisible(const char* name) const {
     if (is("Slide Behaviour")) return !property_get_bool("ro.gammaos.nano.no_slide", false);
     // drastic-nano's own folders, for a device that has it.
     if (is("DraStic Data Folder") || is("DraStic Cheats Folder")) return drasticNanoAvailable();
+    // The global shader switch, where the global shaders run (W26-shaders; hidden, not store-only).
+    if (is("CRT Shader")) return nanoplat::get().has(nanoplat::Cap::GlobalShaders);
     return true;
 }
 
@@ -11805,6 +11807,9 @@ void NanoMenu::externalDisplayTick() {
 void NanoMenu::buildShaderSubmenu(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Global Shaders"; out.screenKind = 0;
     std::string type = shaderCurType();
+    // W26-shaders: a platform whose custom engines do not run yet offers neither the custom types
+    // nor their rows (Cap::CustomShaders); a custom type stored on such a platform shows no rows.
+    const bool customOffered = nanoplat::get().has(nanoplat::Cap::CustomShaders);
     bool custom = isCustomShaderType(type);
     auto act = [&](const char* label, int qa, const std::string& val, int icon) {
         Ps3Item it; it.label = label; it.kind = PS3_QUICK; it.a = qa;
@@ -11812,17 +11817,20 @@ void NanoMenu::buildShaderSubmenu(Ps3Level& out) {
         it.iconTex = iconTexForIcon(icon); it.nmapTex = nmapForIcon(icon); it.iconR = it.iconG = it.iconB = 1.0f;
         out.items.push_back(it);
     };
-    // The shaders themselves, the selected one starred.
+    // The shaders themselves, the selected one starred. b holds the kShaderTypes index, so a
+    // skipped type does not shift the pick; sel is the row's own index.
     for (int i = 0; i < kNumShaderTypes; i++) {
         const char* ty = kShaderTypes[i].type;
+        if (!customOffered && isCustomShaderType(ty)) continue;
         std::string lbl = trDyn(kShaderTypes[i].label);
         const bool on = (i == 0) ? type.empty() : type == ty;
         if (on) lbl += "  \xE2\x98\x85";   // ★
         act(lbl.c_str(), QA_SHADER_PICK, on ? "Active" : "", 22);
         out.items.back().b = i;
-        if (on) out.sel = i;
+        if (on) out.sel = (int)out.items.size() - 1;
     }
     if (type.empty()) return;   // Off: nothing else to configure
+    if (custom && !customOffered) return;   // a custom type this platform cannot run
     if (type == "4x3-cropped" || type == "8x7-cropped") return;   // nothing to configure
     if (custom) {
         // Empty payload -> the browser opens at the RetroArch subfolder for this type;
@@ -11910,6 +11918,7 @@ void NanoMenu::openShaderDisclaimer() {
 // frame so a closing dialog does not clobber it.
 void NanoMenu::shaderChooseType(int sel) {
     if (sel < 0 || sel >= kNumShaderTypes) return;
+    if (isCustomShaderType(kShaderTypes[sel].type) && !nanoplat::get().has(nanoplat::Cap::CustomShaders)) return;
     if (isCustomShaderType(kShaderTypes[sel].type) && !isCustomShaderType(shaderCurType())) {
         mShaderPendingTypeSel = sel;
         mShaderDisclaimerArm = true;

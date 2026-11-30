@@ -439,6 +439,13 @@ enum class Cap {
     // for each. The firmware: no, only its GL chain publishes the status (custom-gl). Linux: yes,
     // the one runner publishes it for every custom type.
     ShaderStatusEveryCustomType,
+    // The custom engines run (custom-vk, custom-gl and the SkSL custom): the Global Shaders menu
+    // offers Custom (Vulkan) and Custom (GLSL) with their preset browser, Resolution Scale, Scanline
+    // Density and Parameters rows, and the Settings tree its Custom Preset and Custom Res Scale rows.
+    // The firmware: always. Linux: once thimsy-shaderc and the session's compile runner ship (phase
+    // SH3); until then those rows would only store values nothing reads (OA-4 R3/R4), so they are
+    // hidden.
+    CustomShaders,
 };
 // --- end Cap -------------------------------------------------------------------------------------
 

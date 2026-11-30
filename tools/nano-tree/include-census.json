@@ -1177,6 +1177,7 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuSettingsTree.h",
     "nano:NanoMenuStrings.h",
+    "nano:NanoPlatform.h",
     "nano:NanoScreenCal.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
