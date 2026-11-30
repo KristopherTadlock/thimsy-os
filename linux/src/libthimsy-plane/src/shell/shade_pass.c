@@ -294,12 +294,14 @@ void tp_shade_compile_on_thread(const char* dir) {
     ts_chain* chain;
     char err[512];
     const char* debug_dir = NULL;
+    uint32_t gen;
     pthread_mutex_lock(&tp_g.lock);
     if (strcmp(dir, tp_g.chain_dir) == 0 || strcmp(dir, tp_g.pending_dir) == 0 || strcmp(dir, s_failed_dir) == 0 ||
         tp_g.compile_ctx == EGL_NO_CONTEXT) {
         pthread_mutex_unlock(&tp_g.lock);
         return;
     }
+    gen = tp_g.ctx_gen;
     cctx = tp_g.compile_ctx;
     dpy = tp_g.dpy;
     caps = tp_g.caps;
@@ -312,6 +314,10 @@ void tp_shade_compile_on_thread(const char* dir) {
     b = ts_bundle_load(dir, err, sizeof(err));
     if (b == NULL) {
         pthread_mutex_lock(&tp_g.lock);
+        if (gen != tp_g.ctx_gen) { /* the contexts went meanwhile: the next frame asks again */
+            pthread_mutex_unlock(&tp_g.lock);
+            return;
+        }
         snprintf(s_failed_dir, sizeof(s_failed_dir), "%s", dir);
         tp_g.shade.status = TS_STATUS_PARSE_FAIL;
         snprintf(tp_g.shade.reason, sizeof(tp_g.shade.reason), "%s", err);
@@ -328,6 +334,15 @@ void tp_shade_compile_on_thread(const char* dir) {
         snprintf(err, sizeof(err), "cannot make the compile context current");
     }
     pthread_mutex_lock(&tp_g.lock);
+    if (gen != tp_g.ctx_gen) {
+        /* The hook's contexts were destroyed while this compiled (the 10 s free, or the game tore its
+         * display down): the chain's programs went with them, and a failure here is theirs, not the
+         * bundle's. Nothing is published; the next frame asks again in the new contexts. */
+        if (chain) ts_chain_forget(chain);
+        pthread_mutex_unlock(&tp_g.lock);
+        ts_bundle_free(b);
+        return;
+    }
     if (chain == NULL) {
         snprintf(s_failed_dir, sizeof(s_failed_dir), "%s", dir);
         tp_g.shade.status = TS_STATUS_COMPILE_FAIL;
@@ -717,6 +732,8 @@ uint32_t tp_shade_s1_locked(int fd, uint32_t fb_id, int advance) {
 typedef struct {
     int es3;
     GLint draw_fb, read_fb, program, active_tex, array_buffer, vao, unpack_align;
+    GLint unpack_buffer, unpack_row_length, unpack_skip_rows, unpack_skip_pixels; /* ES 3 */
+    GLboolean alpha_to_coverage, sample_coverage;
     GLint tex2d[TP_SAVED_UNITS], sampler[TP_SAVED_UNITS];
     int units;
     GLint viewport[4], scissor_box[4];
@@ -739,6 +756,10 @@ static void gl_save(gl_saved* s, int es3) {
         glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &s->read_fb);
         glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &s->vao);
         s->discard = glIsEnabled(GL_RASTERIZER_DISCARD);
+        glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &s->unpack_buffer);
+        glGetIntegerv(GL_UNPACK_ROW_LENGTH, &s->unpack_row_length);
+        glGetIntegerv(GL_UNPACK_SKIP_ROWS, &s->unpack_skip_rows);
+        glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &s->unpack_skip_pixels);
     } else {
         glGetIntegerv(GL_FRAMEBUFFER_BINDING, &s->draw_fb);
     }
@@ -764,6 +785,8 @@ static void gl_save(gl_saved* s, int es3) {
     s->scissor = glIsEnabled(GL_SCISSOR_TEST);
     s->cull = glIsEnabled(GL_CULL_FACE);
     s->dither = glIsEnabled(GL_DITHER);
+    s->alpha_to_coverage = glIsEnabled(GL_SAMPLE_ALPHA_TO_COVERAGE);
+    s->sample_coverage = glIsEnabled(GL_SAMPLE_COVERAGE);
     glGetBooleanv(GL_COLOR_WRITEMASK, s->color_mask);
     glGetFloatv(GL_COLOR_CLEAR_VALUE, s->clear_color);
     if (es3) glBindVertexArray(0); /* the attributes below are vertex array 0's */
@@ -783,6 +806,22 @@ static void set_cap(GLenum cap, GLboolean on) {
     else glDisable(cap);
 }
 
+/* After gl_save: the state the runner does not set itself but that changes what it does. A game's
+ * pixel unpack buffer would turn the runner's glTexImage2D(NULL) target allocations (and a LUT's
+ * upload) into reads at offsets into that buffer; rasterizer discard would drop every pass; the
+ * coverage switches would mask a multisampled framebuffer 0. */
+static void gl_neutral(const gl_saved* s) {
+    if (s->es3) {
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+        glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+        glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+        glDisable(GL_RASTERIZER_DISCARD);
+    }
+    glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+    glDisable(GL_SAMPLE_COVERAGE);
+}
+
 static void gl_restore(const gl_saved* s) {
     int i;
     for (i = 0; i < 2; i++) {
@@ -798,6 +837,10 @@ static void gl_restore(const gl_saved* s) {
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)s->draw_fb);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)s->read_fb);
         set_cap(GL_RASTERIZER_DISCARD, s->discard);
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, (GLuint)s->unpack_buffer);
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, s->unpack_row_length);
+        glPixelStorei(GL_UNPACK_SKIP_ROWS, s->unpack_skip_rows);
+        glPixelStorei(GL_UNPACK_SKIP_PIXELS, s->unpack_skip_pixels);
     } else {
         glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)s->draw_fb);
     }
@@ -817,8 +860,60 @@ static void gl_restore(const gl_saved* s) {
     set_cap(GL_SCISSOR_TEST, s->scissor);
     set_cap(GL_CULL_FACE, s->cull);
     set_cap(GL_DITHER, s->dither);
+    set_cap(GL_SAMPLE_ALPHA_TO_COVERAGE, s->alpha_to_coverage);
+    set_cap(GL_SAMPLE_COVERAGE, s->sample_coverage);
     glColorMask(s->color_mask[0], s->color_mask[1], s->color_mask[2], s->color_mask[3]);
     glClearColor(s->clear_color[0], s->clear_color[1], s->clear_color[2], s->clear_color[3]);
+}
+
+/* The copy of framebuffer 0 in a format the copy accepts (framebuffer 0 bound). On ES 2,
+ * glCopyTexSubImage2D into a texture with alpha from a framebuffer without it is
+ * GL_INVALID_OPERATION, so an RGB window gets an RGB copy. On ES 3, a blit that resolves a
+ * multisampled framebuffer 0 needs identical formats, so the copy takes the window's sized format
+ * (the usual EGL configs: RGB565, RGB888, RGBA8888, RGB10_A2); a single-sampled blit converts. */
+static void s2_copy_format(int es3, GLenum* internal, GLenum* format, GLenum* type) {
+    GLint r = 8, g = 8, b = 8, a = 0;
+    glGetIntegerv(GL_RED_BITS, &r);
+    glGetIntegerv(GL_GREEN_BITS, &g);
+    glGetIntegerv(GL_BLUE_BITS, &b);
+    glGetIntegerv(GL_ALPHA_BITS, &a);
+    *type = GL_UNSIGNED_BYTE;
+    if (!es3) {
+        *internal = *format = a > 0 ? GL_RGBA : GL_RGB;
+    } else if (r == 5 && g == 6 && b == 5) {
+        *internal = GL_RGB565;
+        *format = GL_RGB;
+        *type = GL_UNSIGNED_SHORT_5_6_5;
+    } else if (r == 10 && g == 10 && b == 10) {
+        *internal = GL_RGB10_A2;
+        *format = GL_RGBA;
+        *type = GL_UNSIGNED_INT_2_10_10_10_REV;
+    } else if (a == 0) {
+        *internal = GL_RGB8;
+        *format = GL_RGB;
+    } else {
+        *internal = GL_RGBA8;
+        *format = GL_RGBA;
+    }
+}
+
+/* (Re)allocates the copy texture, and on ES 3 its framebuffer object. want is s2_copy_format's
+ * choice and is what is remembered, so a fallback to RGBA8 does not reallocate every frame. */
+static void s2_alloc_copy(int es3, int w, int h, GLenum want, GLenum format, GLenum type) {
+    if (tp_g.s2_copy_tex == 0) glGenTextures(1, &tp_g.s2_copy_tex);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, tp_g.s2_copy_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, (GLint)want, w, h, 0, format, type, NULL);
+    if (es3) {
+        if (tp_g.s2_copy_fbo == 0) glGenFramebuffers(1, &tp_g.s2_copy_fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, tp_g.s2_copy_fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tp_g.s2_copy_tex, 0);
+        if (want != GL_RGBA8 && glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    }
+    tp_g.s2_copy_format = want;
+    tp_g.s2_w = w;
+    tp_g.s2_h = h;
 }
 
 void tp_shade_s2_locked(EGLDisplay dpy, EGLSurface surface) {
@@ -841,6 +936,7 @@ void tp_shade_s2_locked(EGLDisplay dpy, EGLSurface surface) {
         tp_g.s2_dir[0] = '\0';
         tp_g.s2_copy_tex = tp_g.s2_copy_fbo = 0;
         tp_g.s2_w = tp_g.s2_h = 0;
+        tp_g.s2_copy_format = 0;
         tp_g.s2_ctx = game_ctx;
     }
     if (want[0] == '\0') {
@@ -856,6 +952,7 @@ void tp_shade_s2_locked(EGLDisplay dpy, EGLSurface surface) {
         char err[512];
         ts_bundle* b = ts_bundle_load(want, err, sizeof(err));
         gl_save(&saved, caps.gles_major >= 3);
+        gl_neutral(&saved);
         if (tp_g.s2_chain) ts_chain_destroy(tp_g.s2_chain);
         tp_g.s2_chain = b ? ts_chain_create(b, &caps, NULL, err, sizeof(err)) : NULL;
         gl_restore(&saved);
@@ -875,18 +972,13 @@ void tp_shade_s2_locked(EGLDisplay dpy, EGLSurface surface) {
         }
     }
     gl_save(&saved, caps.gles_major >= 3);
-    if (tp_g.s2_copy_tex == 0 || tp_g.s2_w != w || tp_g.s2_h != h) {
-        if (tp_g.s2_copy_tex == 0) glGenTextures(1, &tp_g.s2_copy_tex);
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, tp_g.s2_copy_tex);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-        if (caps.gles_major >= 3) {
-            if (tp_g.s2_copy_fbo == 0) glGenFramebuffers(1, &tp_g.s2_copy_fbo);
-            glBindFramebuffer(GL_FRAMEBUFFER, tp_g.s2_copy_fbo);
-            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tp_g.s2_copy_tex, 0);
-        }
-        tp_g.s2_w = w;
-        tp_g.s2_h = h;
+    gl_neutral(&saved);
+    {
+        GLenum internal, format, type;
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        s2_copy_format(caps.gles_major >= 3, &internal, &format, &type);
+        if (tp_g.s2_copy_tex == 0 || tp_g.s2_w != w || tp_g.s2_h != h || tp_g.s2_copy_format != internal)
+            s2_alloc_copy(caps.gles_major >= 3, w, h, internal, format, type);
     }
     /* framebuffer 0 into the copy: a blit (it also resolves MSAA) on ES 3, a copy on ES 2. */
     if (caps.gles_major >= 3) {
@@ -924,31 +1016,100 @@ void tp_shade_s2_locked(EGLDisplay dpy, EGLSurface surface) {
 
 void tp_shade_free_locked(void) {
     egl_saved sv;
-    int i;
+    int i, gl;
     if (tp_g.ctx == EGL_NO_CONTEXT) {
         tp_g.shade.resources_live = 0;
         return;
     }
-    if (make_current(&sv)) {
+    tp_g.ctx_gen++; /* a compile running now forgets its chain (tp_shade_compile_on_thread) */
+    gl = make_current(&sv);
+    if (gl) {
         bury_chain(tp_g.chain);
         bury_chain(tp_g.pending_chain);
         free_dead_locked();
-        for (i = 0; i < TP_FB_MAX; i++) {
-            if (tp_g.fbs.fbs[i].in_use && tp_g.fbs.fbs[i].cookie) {
-                drop_image(&tp_g.fbs.fbs[i]); /* the record stays: the game still uses it */
-                tp_g.fbs.fbs[i].cookie = 0;
-            }
+    } else {
+        /* The context cannot be made current: its GL objects go when it is destroyed below, so
+         * only the memory and the objects that are not GL's (images, framebuffers, buffers) are
+         * freed here, and a ring is never left behind for ensure_ring to reuse. */
+        ts_chain_forget(tp_g.chain);
+        ts_chain_forget(tp_g.pending_chain);
+        for (i = 0; i < 4; i++) {
+            ts_chain_forget(s_dead_chains[i]);
+            s_dead_chains[i] = NULL;
         }
-        free_dead_locked();
-        free_retired();
-        free_ring(0);
-        restore_current(&sv);
+        for (i = 0; i < tp_g.ring_count; i++) tp_g.ring[i].renderbuffer = tp_g.ring[i].fbo = 0;
+        for (i = 0; i < s_retired_count; i++) s_retired[i].renderbuffer = s_retired[i].fbo = 0;
     }
+    for (i = 0; i < TP_FB_MAX; i++) {
+        if (tp_g.fbs.fbs[i].in_use && tp_g.fbs.fbs[i].cookie) {
+            drop_image(&tp_g.fbs.fbs[i]); /* the record stays: the game still uses it */
+            tp_g.fbs.fbs[i].cookie = 0;
+        }
+    }
+    if (gl) free_dead_locked();
+    s_dead_texture_count = 0;
+    free_retired();
+    free_ring(0);
+    if (gl) restore_current(&sv);
     tp_g.chain = tp_g.pending_chain = NULL;
     tp_g.chain_dir[0] = tp_g.pending_dir[0] = tp_g.wanted_dir[0] = '\0';
     eglDestroyContext(tp_g.dpy, tp_g.compile_ctx);
     eglDestroyContext(tp_g.dpy, tp_g.ctx);
     tp_g.ctx = tp_g.compile_ctx = EGL_NO_CONTEXT;
     tp_g.shade.resources_live = 0;
-    tp_log("shader off for 10 s: context and buffers freed");
+    tp_log("shader context and buffers freed");
+}
+
+void tp_shade_teardown_locked(const char* why) {
+    int i;
+    tp_shade_free_locked(); /* the device and the display are still valid here */
+    for (i = 0; i < TP_FB_MAX; i++) {
+        tp_fb* fb = &tp_g.fbs.fbs[i];
+        if (!fb->in_use) continue;
+        drop_image(fb); /* left only when the context was never made */
+        if (fb->own_handles && tp_g.drm_fd >= 0) close_handles(tp_g.drm_fd, fb); /* before the fd can close */
+    }
+    s_dead_texture_count = 0;
+    tp_fbtable_init(&tp_g.fbs);
+    for (i = 0; i < TP_FB_MAX; i++) {
+        tp_g.fb_images[i] = EGL_NO_IMAGE_KHR;
+        tp_g.fb_textures[i] = 0;
+    }
+    memset(tp_g.req_props, 0, sizeof(tp_g.req_props));
+    /* S2's chain was built in a game context that is going too: its names mean nothing now. */
+    ts_chain_forget(tp_g.s2_chain);
+    tp_g.s2_chain = NULL;
+    tp_g.s2_dir[0] = '\0';
+    tp_g.s2_ctx = EGL_NO_CONTEXT;
+    tp_g.s2_copy_tex = tp_g.s2_copy_fbo = 0;
+    tp_g.s2_w = tp_g.s2_h = 0;
+    tp_g.s2_copy_format = 0;
+    /* The fd may be closed, and its number given to something else, before the next flip. */
+    tp_g.drm_fd = -1;
+    tp_g.last_game_fb = 0;
+    tp_g.have_setcrtc = 0;
+    tp_shade_note_teardown(&tp_g.shade);
+    tp_log("%s: the hook's objects on it freed", why ? why : "teardown");
+}
+
+void tp_shade_s2_free_locked(void) {
+    ts_gl_caps caps;
+    gl_saved saved;
+    if (tp_g.s2_chain == NULL) return;
+    if (eglGetCurrentContext() == EGL_NO_CONTEXT || eglGetCurrentContext() != tp_g.s2_ctx)
+        return; /* only in the context that owns it; another context's swap waits */
+    while (glGetError() != GL_NO_ERROR) {
+    }
+    ts_gl_caps_query(&caps);
+    gl_save(&saved, caps.gles_major >= 3);
+    ts_chain_destroy(tp_g.s2_chain);
+    if (tp_g.s2_copy_fbo) glDeleteFramebuffers(1, &tp_g.s2_copy_fbo);
+    if (tp_g.s2_copy_tex) glDeleteTextures(1, &tp_g.s2_copy_tex);
+    gl_restore(&saved);
+    tp_g.s2_chain = NULL;
+    tp_g.s2_dir[0] = '\0';
+    tp_g.s2_copy_tex = tp_g.s2_copy_fbo = 0;
+    tp_g.s2_w = tp_g.s2_h = 0;
+    tp_g.s2_copy_format = 0;
+    tp_log("S2: shader off for 10 s: chain and copy freed");
 }

@@ -49,7 +49,9 @@ static void resolve(void) {
     LOAD(drmModeRmFB);
     LOAD(drmModeCloseFB); /* libdrm 2.4.117 and later; else NULL */
     LOAD(gbm_create_device);
+    LOAD(gbm_device_destroy);
     LOAD(eglSwapBuffers);
+    LOAD(eglTerminate);
 }
 
 void tp_real_resolve(void) { pthread_once(&s_once, resolve); }
@@ -68,7 +70,9 @@ int drmModeAddFB2WithModifiers(int, uint32_t, uint32_t, uint32_t, const uint32_t
 int drmModeRmFB(int, uint32_t);
 int drmModeCloseFB(int, uint32_t);
 struct gbm_device* gbm_create_device(int);
+void gbm_device_destroy(struct gbm_device*);
 EGLBoolean eglSwapBuffers(EGLDisplay, EGLSurface);
+EGLBoolean eglTerminate(EGLDisplay);
 
 void* tp_interposer_for(const char* name) {
     static const struct {
@@ -86,7 +90,9 @@ void* tp_interposer_for(const char* name) {
         {"drmModeRmFB", (void*)drmModeRmFB},
         {"drmModeCloseFB", (void*)drmModeCloseFB},
         {"gbm_create_device", (void*)gbm_create_device},
+        {"gbm_device_destroy", (void*)gbm_device_destroy},
         {"eglSwapBuffers", (void*)eglSwapBuffers},
+        {"eglTerminate", (void*)eglTerminate},
     };
     size_t i;
     if (name == NULL) return NULL;

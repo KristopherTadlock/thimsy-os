@@ -74,12 +74,22 @@ void tp_shade_note_settings(tp_shade_state* s, int64_t now, int on);
 
 /* The hook's thread, each tick: re-shade the last frame when the settings shown are older than
  * settings_generation, the game has not flipped for 2 frame periods (paused under the Quick Menu,
- * or stalled), a game frame exists, and the menu's cap allows it. */
+ * or stalled), a game frame exists, the menu's cap allows it, and either the shader is on (on) or a
+ * hook buffer is on screen that the game's own frame must replace. */
 int tp_shade_should_reshade(const tp_shade_state* s, int64_t now, uint32_t settings_generation, int on);
 
 /* The hook's thread, each tick: free the context, the chain and the buffers 10 s after the shader
  * went off, once no hook buffer is on the screen. */
 int tp_shade_should_free(const tp_shade_state* s, int64_t now);
+
+/* Path S2's chain lives in the game's context, so it is freed at a swap: 10 s after the shader went
+ * off, as tp_shade_should_free, whatever is on screen (S2 never puts a hook buffer there). */
+int tp_shade_should_free_s2(const tp_shade_state* s, int64_t now, int on);
+
+/* The game tore its display down (gbm_device_destroy or eglTerminate): the hook freed everything it
+ * held on that device, and the next set of framebuffers starts from nothing. The path is kept: the
+ * teardown is the game's, not a failure of the shader pass. */
+void tp_shade_note_teardown(tp_shade_state* s);
 
 #define TP_FREE_AFTER_NS (10LL * 1000 * 1000 * 1000)
 

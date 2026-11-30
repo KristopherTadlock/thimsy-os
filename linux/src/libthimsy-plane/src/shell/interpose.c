@@ -147,6 +147,47 @@ TP_EXPORT struct gbm_device* gbm_create_device(int fd) {
     return gbm;
 }
 
+static void forget_prop_caches(void);
+
+/* Record-only too: RetroArch's drm_ctx destroys its GBM device when it reinitialises video. The
+ * scanout ring was allocated on it, so the ring, the imports and the contexts go first, while the
+ * device still exists; the real call follows. */
+TP_EXPORT void gbm_device_destroy(struct gbm_device* gbm) {
+    int i;
+    tp_real_resolve();
+    if (gbm != NULL && !tp_g.forked) {
+        pthread_mutex_lock(&tp_g.lock);
+        for (i = 0; i < TP_GBM_MAX; i++) {
+            if (tp_g.gbms[i].gbm != gbm) continue;
+            tp_shade_teardown_locked("the game destroyed its GBM device");
+            forget_prop_caches(); /* the next device's ids may differ */
+            tp_g.gbms[i].gbm = NULL;
+            tp_g.gbms[i].fd = -1;
+        }
+        pthread_mutex_unlock(&tp_g.lock);
+    }
+    if (tp_real.gbm_device_destroy) tp_real.gbm_device_destroy(gbm);
+}
+
+/* ---- The game's EGL display ------------------------------------------------------------------- */
+
+/* Record-only: the hook's contexts live on the game's display, and an EGL 1.4 eglTerminate ends
+ * them with the game's. They, and everything made in them, are freed first; the display is
+ * forgotten, and the next swap records the new one. */
+TP_EXPORT EGLBoolean eglTerminate(EGLDisplay dpy) {
+    tp_real_resolve();
+    if (tp_real.eglTerminate == NULL) return EGL_FALSE;
+    if (dpy != EGL_NO_DISPLAY && !tp_g.forked) {
+        pthread_mutex_lock(&tp_g.lock);
+        if (dpy == tp_g.dpy) {
+            tp_shade_teardown_locked("the game terminated its EGL display");
+            tp_g.dpy = EGL_NO_DISPLAY;
+        }
+        pthread_mutex_unlock(&tp_g.lock);
+    }
+    return tp_real.eglTerminate(dpy);
+}
+
 /* ---- The flips -------------------------------------------------------------------------------- */
 
 /* With tp_g.lock held: the scanout buffer to show instead of fb_id, or 0 to pass through. */
@@ -229,32 +270,40 @@ TP_EXPORT int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint3
 
 /* ---- Atomic games ----------------------------------------------------------------------------- */
 
-/* What a property id is, found once per id from its name. */
+/* What a property id is, found once per id from its name (tp_g.lock held). Every id is cached,
+ * the ones the hook does not care about as PROP_OTHER, so a game that sets many properties does
+ * no drmModeGetProperty ioctl per call; once the table is full the oldest entry is replaced. */
 enum { PROP_UNKNOWN = 0, PROP_FB_ID, PROP_ROTATION, PROP_OTHER };
+
+#define TP_PROP_CACHE 256
 
 static struct {
     uint32_t id;
     int kind;
-} s_props[64];
+} s_props[TP_PROP_CACHE];
+static unsigned s_prop_next; /* the slot replaced next once the table is full */
 
 static int prop_kind(int fd, uint32_t prop_id) {
     int i, free_slot = -1;
     drmModePropertyPtr p;
     int kind = PROP_OTHER;
-    for (i = 0; i < 64; i++) {
+    for (i = 0; i < TP_PROP_CACHE; i++) {
         if (s_props[i].id == prop_id) return s_props[i].kind;
-        if (s_props[i].id == 0 && free_slot < 0) free_slot = i;
+        if (s_props[i].id == 0) {
+            free_slot = i; /* the table fills from the front, so nothing is cached beyond here */
+            break;
+        }
     }
     if (fd < 0) return PROP_UNKNOWN;
     p = drmModeGetProperty(fd, prop_id);
-    if (p == NULL) return PROP_UNKNOWN;
-    if (strcmp(p->name, "FB_ID") == 0) kind = PROP_FB_ID;
-    else if (strcmp(p->name, "rotation") == 0) kind = PROP_ROTATION;
-    drmModeFreeProperty(p);
-    if (free_slot >= 0) {
-        s_props[free_slot].id = prop_id;
-        s_props[free_slot].kind = kind;
-    }
+    if (p != NULL) {
+        if (strcmp(p->name, "FB_ID") == 0) kind = PROP_FB_ID;
+        else if (strcmp(p->name, "rotation") == 0) kind = PROP_ROTATION;
+        drmModeFreeProperty(p);
+    } /* an id the kernel does not know is nothing the hook acts on: PROP_OTHER, cached too */
+    if (free_slot < 0) free_slot = (int)(s_prop_next++ % TP_PROP_CACHE);
+    s_props[free_slot].id = prop_id;
+    s_props[free_slot].kind = kind;
     return kind;
 }
 
@@ -285,6 +334,13 @@ static int plane_is_primary(int fd, uint32_t plane_id) {
         s_planes[free_slot].primary = primary;
     }
     return primary;
+}
+
+/* With tp_g.lock held: the ids belonged to a device the game has destroyed. */
+static void forget_prop_caches(void) {
+    memset(s_props, 0, sizeof(s_props));
+    s_prop_next = 0;
+    memset(s_planes, 0, sizeof(s_planes));
 }
 
 TP_EXPORT int drmModeAtomicAddProperty(drmModeAtomicReqPtr req, uint32_t object_id, uint32_t property_id,
@@ -398,6 +454,8 @@ TP_EXPORT EGLBoolean eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         if ((tp_shade_on_fast() || tp_g.s2_chain) && tp_shade_refresh_locked() &&
             tp_shade_swap_action(&tp_g.shade, &tp_g.settings) == TP_DO_SHADE)
             tp_shade_s2_locked(dpy, surface);
+        else if (tp_g.s2_chain && tp_shade_should_free_s2(&tp_g.shade, tp_now_ns(), tp_shade_on_fast()))
+            tp_shade_s2_free_locked(); /* only here: it lives in the game's context */
         pthread_mutex_unlock(&tp_g.lock);
     }
     return tp_real.eglSwapBuffers(dpy, surface);

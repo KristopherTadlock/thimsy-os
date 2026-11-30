@@ -41,7 +41,9 @@ typedef struct {
     int (*drmModeRmFB)(int, uint32_t);
     int (*drmModeCloseFB)(int, uint32_t);
     struct gbm_device* (*gbm_create_device)(int);
+    void (*gbm_device_destroy)(struct gbm_device*);
     EGLBoolean (*eglSwapBuffers)(EGLDisplay, EGLSurface);
+    EGLBoolean (*eglTerminate)(EGLDisplay);
     void* (*dlsym)(void*, const char*);
 } tp_real_fns;
 
@@ -118,6 +120,8 @@ typedef struct {
     ts_chain* chain;
     char chain_dir[512];
     ts_chain* pending_chain; /* compiled on the watch thread, taken by the next frame */
+    uint32_t ctx_gen;        /* bumped whenever ctx and compile_ctx are destroyed: a compile that
+                              * started on an older generation forgets its chain */
     char pending_dir[512];
     char wanted_dir[512];    /* the bundle the frame path asked for; "" for none */
     tp_scanout ring[TP_RING];
@@ -131,6 +135,7 @@ typedef struct {
     EGLContext s2_ctx; /* the game context s2_chain was built in */
     unsigned int s2_copy_tex, s2_copy_fbo;
     int s2_w, s2_h;
+    unsigned int s2_copy_format; /* the copy's internal format, matched to framebuffer 0's */
 
     /* The watch thread. */
     pthread_t thread;
@@ -168,6 +173,16 @@ void tp_shade_s2_locked(EGLDisplay dpy, EGLSurface surface);
 
 /* Frees the context, the chains, the imports and the scanout buffers (tp_g.lock held). */
 void tp_shade_free_locked(void);
+
+/* The game is tearing down its display (gbm_device_destroy or eglTerminate, before the real call;
+ * tp_g.lock held): frees everything tp_shade_free_locked frees while the device and the display are
+ * still valid, closes the GEM handles the hook opened, forgets every framebuffer record, path S2's
+ * chain and the DRM fd, so nothing of the old device is touched again. The next flip rebuilds. */
+void tp_shade_teardown_locked(const char* why);
+
+/* Path S2, in the game's context at its swap (tp_g.lock held): frees the chain and the copy 10 s
+ * after the shader went off (global-shaders.md 3.5), with the game's GL state put back. */
+void tp_shade_s2_free_locked(void);
 
 /* Forgets an import (tp_g.lock held): a framebuffer was removed or replaced. */
 void tp_shade_drop_import_locked(const tp_fb* fb);

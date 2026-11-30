@@ -131,6 +131,11 @@ static void test_reshade_and_free(void) {
     st.last_reshade_ns = 1040 * ms;
     CHECK(!tp_shade_should_reshade(&st, 1060 * ms, 3, 1), "the menu's cap limits re-shades");
     CHECK(tp_shade_should_reshade(&st, 1100 * ms, 3, 1), "after the cap");
+    CHECK(tp_shade_should_reshade(&st, 1100 * ms, 3, 0), "off with a hook buffer on screen: the game's frame goes back");
+    st.ring_on_screen = 0;
+    CHECK(!tp_shade_should_reshade(&st, 1100 * ms, 3, 0), "off with the game's own frame on screen: no modeset");
+    CHECK(tp_shade_should_reshade(&st, 1100 * ms, 3, 1), "on with the game's frame on screen: shade it");
+    st.ring_on_screen = 1;
     /* Freeing: 10 s after off, and only once no hook buffer is on screen. */
     st.resources_live = 1;
     tp_shade_note_settings(&st, 2000 * ms, 0);
@@ -138,8 +143,20 @@ static void test_reshade_and_free(void) {
     tp_shade_note_flip(&st, 2100 * ms, 0);
     CHECK(!tp_shade_should_free(&st, 11000 * ms), "not 10 s yet");
     CHECK(tp_shade_should_free(&st, 12000 * ms), "10 s after off");
+    CHECK(!tp_shade_should_free_s2(&st, 11000 * ms, 0) && tp_shade_should_free_s2(&st, 12000 * ms, 0),
+          "S2's chain: 10 s after off");
+    CHECK(!tp_shade_should_free_s2(&st, 12000 * ms, 1), "S2's chain: not while on");
     tp_shade_note_settings(&st, 12500 * ms, 1);
     CHECK(!tp_shade_should_free(&st, 30000 * ms), "back on");
+    CHECK(!tp_shade_should_free_s2(&st, 30000 * ms, 0), "S2's chain: back on resets the clock");
+    /* The game reinitialises video: everything the hook held is gone, nothing is re-shaded until
+     * the game flips a frame of its new set, and the path is kept. */
+    st.ring_on_screen = 1;
+    tp_shade_note_teardown(&st);
+    CHECK(st.path == TP_PATH_S1 && !st.resources_live && !st.ring_on_screen, "teardown frees, keeps the path");
+    CHECK(!tp_shade_should_reshade(&st, 40000 * ms, 9, 1), "teardown: no re-shade of a frame from the old device");
+    tp_shade_note_flip(&st, 41000 * ms, 0);
+    CHECK(tp_shade_should_reshade(&st, 41100 * ms, 9, 1), "a frame of the new set can be re-shaded");
 }
 
 static void test_report_and_rotation(void) {

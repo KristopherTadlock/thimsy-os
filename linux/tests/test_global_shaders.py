@@ -695,7 +695,8 @@ class Wiring(unittest.TestCase):
             self.assertIn(n + "(", header)
         # overlay.md 2A.2's list plus the shader's record-only interposers (2A.7).
         for n in ("drmModeSetCrtc", "drmModePageFlip", "drmModeAtomicCommit", "eglSwapBuffers", "gbm_create_device",
-                  "drmModeAddFB", "drmModeAddFB2", "drmModeAddFB2WithModifiers", "drmModeRmFB", "drmModeCloseFB"):
+                  "drmModeAddFB", "drmModeAddFB2", "drmModeAddFB2WithModifiers", "drmModeRmFB", "drmModeCloseFB",
+                  "gbm_device_destroy", "eglTerminate"):
             self.assertIn(n, table)
 
     def test_makefiles_build_every_source(self):
