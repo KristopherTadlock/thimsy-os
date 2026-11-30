@@ -351,20 +351,28 @@ std::vector<VolAction> VolumeManager::resolveDuplicates() {
     }
     for (auto& kv : byId) {
         std::vector<Volume*>& group = kv.second;
-        if (group.size() > 1) {
-            for (Volume* v : group) {
-                if (v->state == VolState::Duplicate) continue;
-                std::vector<VolAction> r = release(v, false);
-                out.insert(out.end(), r.begin(), r.end());
-                v->state = VolState::Duplicate;
-                v->error = "another drive has the same id";
-                changed_ = true;
-            }
-            continue;
+        // Clones (OA-64 A54): one card. The one used is the one attached first: a mounted drive
+        // (a mount a respawned session adopted included), then one being checked, then the earliest
+        // to arrive; the rest wait as duplicates until it goes.
+        auto rank = [this](const Volume* v) {
+            const Extra& x = extra_[v->dev];
+            return x.mounted ? 2 : x.started ? 1 : 0;
+        };
+        Volume* used = group.front();
+        for (Volume* v : group) {
+            const int rv = rank(v), ru = rank(used);
+            if (rv > ru || (rv == ru && extra_[v->dev].seq < extra_[used->dev].seq)) used = v;
         }
-        Volume* v = group.front();
-        if (v->state == VolState::Duplicate || !extra_[v->dev].started) {
-            std::vector<VolAction> s = start(v);
+        for (Volume* v : group) {
+            if (v == used || v->state == VolState::Duplicate) continue;
+            std::vector<VolAction> r = release(v, false);
+            out.insert(out.end(), r.begin(), r.end());
+            v->state = VolState::Duplicate;
+            v->error = "a clone of " + used->dev + " (the same id), which is used";
+            changed_ = true;
+        }
+        if (used->state == VolState::Duplicate || !extra_[used->dev].started) {
+            std::vector<VolAction> s = start(used);
             out.insert(out.end(), s.begin(), s.end());
         }
     }
@@ -424,6 +432,7 @@ std::vector<VolAction> VolumeManager::onDevice(const BlockDev& dev, const BootDi
     Extra& x = extra_[dev.name];
     x = Extra();
     x.dirty = dev.fs.dirty;
+    x.seq = nextSeq_++;
     auto ad = adopted_.find(dev.name);
     if (ad != adopted_.end()) {
         if (ad->second.id == nv.id) {

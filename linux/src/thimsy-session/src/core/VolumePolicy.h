@@ -19,8 +19,14 @@
 //     first boot retypes it. A larger partition that happens to be named info is not a stub;
 //   - when the table can't be read, partitions named uboot, boot, root or data are not drives.
 // A drive's id is its filesystem serial: FAT and exFAT "XXXX-XXXX" (upper case, as vold and blkid
-// print it), ext4 its UUID (lower case, dashed). An all-zero serial is no id (plan 7.3). Two drives
-// with the same id are both left unused ("duplicate", plan 7.3 and decision 17) until one goes.
+// print it), ext4 its UUID (lower case, dashed). An all-zero serial is no id (plan 7.3). Drives
+// with the same id are clones of one card and count as that card (OA-64 A54, replacing decision
+// 17's refusal of both): one is used and the others are left unused ("duplicate") until it goes.
+// The one used is the one attached first: a mounted drive (a mount a respawned session adopted
+// included) keeps its place, then one being checked, else the earliest to arrive. At start the drives
+// arrive in slot order (D10cards and coldplug() walk /sys/class/block by name: mmcblk1, mmcblk2,
+// then sda...), so there the lower slot wins (decided by the coordinator, for owner audit). When
+// the one used goes, the next is used in its place.
 // A drive is checked first (vfat: fsck.fat -a when a dirty flag is set; exFAT: fsck.exfat -p
 // always, the plan's choice until Phase 0 times it; ext4: e2fsck -p), then mounted at
 // /storage/<id>. Removing a mounted drive detaches its mount; "eject" unmounts it fully.
@@ -232,6 +238,7 @@ class VolumeManager {
         bool started = false;  // checked or mounted, or on the way (not waiting as a duplicate)
         bool mounted = false;  // mounted at its mount point
         bool dirty = false;    // the filesystem's dirty flag, at the last probe
+        uint64_t seq = 0;      // arrival order (onDevice), for the clone rule (OA-64 A54)
     };
 
     PolicyConfig cfg_;
@@ -244,6 +251,7 @@ class VolumeManager {
     std::map<std::string, Adopted> adopted_;  // by dev
     std::set<std::string> keptReadOnly_;      // ids the user declined to let Thimsy take
     int nextJob_ = 1;
+    uint64_t nextSeq_ = 1;
     bool changed_ = true;
 };
 

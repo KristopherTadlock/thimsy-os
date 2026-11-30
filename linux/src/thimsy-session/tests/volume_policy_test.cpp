@@ -304,7 +304,9 @@ TEST(VolumeManager, CardRemovedWhileMountedIsDetached) {
     EXPECT_TRUE(m.volumes().empty());
 }
 
-TEST(VolumeManager, TwoCardsWithTheSameSerialAreBothLeftAlone) {
+// Clones (OA-64 A54): drives with one id are one card. The one attached first is used; the others
+// wait as duplicates until it goes, then the next is used.
+TEST(VolumeManager, OfTwoClonesTheOneAttachedFirstIsUsed) {
     VolumeManager m;
     std::vector<VolAction> a = m.onDevice(withFs(part("mmcblk2", 1, "", kTypeBasicData), "exfat", "9602-C755"),
                                           bootCard());
@@ -314,37 +316,81 @@ TEST(VolumeManager, TwoCardsWithTheSameSerialAreBothLeftAlone) {
     usb.name = "sda1";
     usb.kind = "usb";
     a = m.onDevice(usb, bootCard());
-    ASSERT_EQ(count(a, VolActKind::KillFsck), 1);
-    EXPECT_EQ(find(a, VolActKind::KillFsck)->job, jobA);
-    EXPECT_EQ(count(a, VolActKind::Fsck), 0);
-    EXPECT_EQ(count(a, VolActKind::Mount), 0);
-    EXPECT_EQ(stateOf(m, "mmcblk2p1"), VolState::Duplicate);
-    EXPECT_EQ(stateOf(m, "sda1"), VolState::Duplicate);
-    EXPECT_TRUE(m.onFsckDone(jobA, 0).empty());
-    json::Value j = m.toJson();
-    EXPECT_EQ(j["volumes"][size_t{0}]["state"].asString(), "duplicate");
-    EXPECT_FALSE(j["volumes"][size_t{0}]["error"].asString().empty());
-    // One goes: the other is used.
-    a = m.onRemoved("sda1");
-    ASSERT_EQ(count(a, VolActKind::Fsck), 1);
-    EXPECT_EQ(find(a, VolActKind::Fsck)->dev, "mmcblk2p1");
+    EXPECT_TRUE(a.empty());  // the first card's check goes on; the clone is neither checked nor mounted
     EXPECT_EQ(stateOf(m, "mmcblk2p1"), VolState::Checking);
+    EXPECT_EQ(stateOf(m, "sda1"), VolState::Duplicate);
+    json::Value j = m.toJson();  // sorted by kernel name: mmcblk2p1, sda1
+    EXPECT_EQ(j["volumes"][size_t{0}]["state"].asString(), "checking");
+    EXPECT_EQ(j["volumes"][size_t{1}]["state"].asString(), "duplicate");
+    EXPECT_NE(j["volumes"][size_t{1}]["error"].asString().find("mmcblk2p1"), std::string::npos);
+    a = m.onFsckDone(jobA, 0);
+    ASSERT_EQ(count(a, VolActKind::Mount), 1);
+    EXPECT_EQ(find(a, VolActKind::Mount)->dev, "mmcblk2p1");
+    m.onMountDone("mmcblk2p1", true, "");
+    // The one used goes: the clone is used in its place.
+    a = m.onRemoved("mmcblk2p1");
+    ASSERT_EQ(count(a, VolActKind::Fsck), 1);
+    EXPECT_EQ(find(a, VolActKind::Fsck)->dev, "sda1");
+    EXPECT_EQ(stateOf(m, "sda1"), VolState::Checking);
 }
 
-TEST(VolumeManager, ASecondCardWithTheSameSerialUnmountsTheFirst) {
+TEST(VolumeManager, AClonePutBesideAMountedCardIsIgnored) {
     VolumeManager m;
     m.onDevice(withFs(part("mmcblk2", 1, "", kTypeBasicData), "vfat", "1234-ABCD"), bootCard());
     m.onMountDone("mmcblk2p1", true, "");
     BlockDev usb = withFs(part("sda", 1, "", kTypeBasicData), "vfat", "1234-ABCD");
     usb.name = "sda1";
     std::vector<VolAction> a = m.onDevice(usb, bootCard());
-    ASSERT_EQ(count(a, VolActKind::Unmount), 1);
-    EXPECT_FALSE(find(a, VolActKind::Unmount)->lazy);
-    EXPECT_EQ(count(a, VolActKind::Mount), 0);
-    m.onUnmountDone("mmcblk2p1", true, "");
+    EXPECT_TRUE(a.empty());  // the card in use is not unmounted
+    EXPECT_EQ(stateOf(m, "mmcblk2p1"), VolState::Mounted);
+    EXPECT_EQ(stateOf(m, "sda1"), VolState::Duplicate);
+    EXPECT_EQ(m.byId("1234-ABCD")->dev, "mmcblk2p1");
+    // Removing the ignored clone changes nothing for the card in use.
+    EXPECT_TRUE(m.onRemoved("sda1").empty());
+    EXPECT_EQ(stateOf(m, "mmcblk2p1"), VolState::Mounted);
+}
+
+TEST(VolumeManager, AtStartTheLowerSlotIsUsed) {
+    // D10cards sends the adds in /sys/class/block's name order: the boot card's games partition
+    // (slot 1), then the card in slot 2, then a USB drive. A slot-2 clone of the boot card's games
+    // partition, and a USB clone of it, are ignored.
+    VolumeManager m;
+    std::vector<VolAction> a = m.onDevice(withFs(part("mmcblk1", 5, "games", kTypeBasicData), "exfat", "5E1F-0A11"),
+                                          bootCard());
+    ASSERT_EQ(count(a, VolActKind::Fsck), 1);
+    a = m.onDevice(withFs(part("mmcblk2", 1, "", kTypeBasicData), "exfat", "5E1F-0A11"), bootCard());
+    EXPECT_TRUE(a.empty());
+    BlockDev usb = withFs(part("sda", 1, "", kTypeBasicData), "exfat", "5E1F-0A11");
+    usb.name = "sda1";
+    usb.kind = "usb";
+    EXPECT_TRUE(m.onDevice(usb, bootCard()).empty());
+    EXPECT_EQ(stateOf(m, "mmcblk1p5"), VolState::Checking);
     EXPECT_EQ(stateOf(m, "mmcblk2p1"), VolState::Duplicate);
-    a = m.onRemoved("sda1");
-    ASSERT_EQ(count(a, VolActKind::Mount), 1);  // clean FAT: mounted again without a check
+    EXPECT_EQ(stateOf(m, "sda1"), VolState::Duplicate);
+    // The slot-2 clone goes: the boot card is still the one used, the USB clone still ignored.
+    EXPECT_TRUE(m.onRemoved("mmcblk2p1").empty());
+    EXPECT_EQ(stateOf(m, "sda1"), VolState::Duplicate);
+}
+
+TEST(VolumeManager, ARespawnedSessionKeepsTheCloneItFoundMounted) {
+    // The USB clone was attached first and is mounted; a respawned session's coldplug meets the
+    // slot-2 clone first, in name order. The mount it adopted wins: the other's check is stopped.
+    VolumeManager m;
+    m.adoptMounted("sda1", "9602-C755");
+    std::vector<VolAction> a = m.onDevice(withFs(part("mmcblk2", 1, "", kTypeBasicData), "exfat", "9602-C755"),
+                                          bootCard());
+    ASSERT_EQ(count(a, VolActKind::Fsck), 1);
+    int job = a[0].job;
+    BlockDev usb = withFs(part("sda", 1, "", kTypeBasicData), "exfat", "9602-C755");
+    usb.name = "sda1";
+    usb.kind = "usb";
+    a = m.onDevice(usb, bootCard());
+    ASSERT_EQ(count(a, VolActKind::KillFsck), 1);
+    EXPECT_EQ(find(a, VolActKind::KillFsck)->job, job);
+    EXPECT_EQ(count(a, VolActKind::Mount), 0);
+    EXPECT_EQ(stateOf(m, "sda1"), VolState::Mounted);
+    EXPECT_EQ(stateOf(m, "mmcblk2p1"), VolState::Duplicate);
+    EXPECT_TRUE(m.onFsckDone(job, 0).empty());  // the stopped check means nothing
 }
 
 TEST(VolumeManager, TheGamesPartitionAppearsReservedAndIsAcceptedAfterItsChange) {
