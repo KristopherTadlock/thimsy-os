@@ -187,6 +187,62 @@ fn read_only_and_too_small_cards() {
 }
 
 #[test]
+fn a_handle_that_says_read_only_is_refused_before_any_write() {
+    let b = build();
+    let card = blank_card(b.dir.path(), "card.img", CARD_BYTES);
+    let mut host = Host::new(vec![disk(&card, CARD_BYTES)]);
+    // The listing said writable; the lock switch moved since.
+    host.faults.read_only = true;
+    let drive = listed(&host, &host.disks[0], &b.cards);
+    let (rep, _) = reporter();
+    let err = cardwrite::write(&b.cards, &write_opts(&drive, LibraryChoice::Unset), &host, &rep)
+        .unwrap_err();
+    assert_eq!(code_of(&err).0, Code::DriveProtected);
+    assert!(drive_after_of(&err).is_none());
+    assert!(host.log.writes().is_empty());
+}
+
+#[test]
+fn a_typed_drive_needs_its_size_confirmed() {
+    let b = build();
+    let card = blank_card(b.dir.path(), "card.img", CARD_BYTES);
+    // A USB disk: typed.
+    let mut raw = disk(&card, CARD_BYTES);
+    raw.bus = crate::drives::Bus::Usb;
+    raw.removable_media = false;
+    raw.card_reader = false;
+    let host = Host::new(vec![raw]);
+    let drive = listed(&host, &host.disks[0], &b.cards);
+    assert_eq!(drive.confirm, "typed");
+    let gb = crate::drives::whole_gb(CARD_BYTES);
+    let (rep, _) = reporter();
+    let mut opts = write_opts(&drive, LibraryChoice::Unset);
+    for wrong in [None, Some(gb + 1)] {
+        opts.confirm_size = wrong;
+        let err = cardwrite::write(&b.cards, &opts, &host, &rep).unwrap_err();
+        assert_eq!(code_of(&err).0, Code::BadInput, "{wrong:?}");
+        assert_eq!(*host.opened.borrow(), 0);
+    }
+    // A dry run writes nothing and needs none.
+    opts.confirm_size = None;
+    opts.dry_run = true;
+    cardwrite::write(&b.cards, &opts, &host, &rep).unwrap();
+    opts.dry_run = false;
+    opts.confirm_size = Some(gb);
+    cardwrite::write(&b.cards, &opts, &host, &rep).unwrap();
+    assert!(table_of(&card).is_some());
+}
+
+#[test]
+fn whole_gb_rounds_as_the_app_shows_it() {
+    assert_eq!(crate::drives::whole_gb(31_914_983_424), 32);
+    assert_eq!(crate::drives::whole_gb(1_000_204_886_016), 1000);
+    assert_eq!(crate::drives::whole_gb(499_999_999), 0);
+    assert_eq!(crate::drives::whole_gb(500_000_000), 1);
+    assert_eq!(crate::drives::whole_gb(u64::MAX), u64::MAX / 1_000_000_000);
+}
+
+#[test]
 fn declined_permission() {
     let b = build();
     let card = blank_card(b.dir.path(), "card.img", CARD_BYTES);
@@ -593,6 +649,20 @@ fn drive_locks_live_in_the_user_state_folder() {
         Some(Path::new("/h").join(".local").join("state").join("thimsy-installer"))
     );
     assert_eq!(dir("linux", &[]), None);
+}
+
+#[test]
+fn assemble_refuses_an_out_path_that_isnt_a_regular_file() {
+    let b = build();
+    let (rep, _) = reporter();
+    let opts = AssembleOptions {
+        device: DEVICE.into(),
+        out: b.dir.path().to_path_buf(),
+        pinned_guids: true,
+        firmware: false,
+    };
+    let err = cardwrite::assemble(&b.cards, &opts, &rep).unwrap_err();
+    assert_eq!(code_of(&err).0, Code::BadInput);
 }
 
 #[test]

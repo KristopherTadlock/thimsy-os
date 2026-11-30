@@ -172,6 +172,12 @@ pub struct Drive {
     pub fingerprint: String,
 }
 
+/// A drive's size in whole GB (10^9 bytes, rounded), as the typed
+/// confirmation asks for it ("1000").
+pub fn whole_gb(bytes: u64) -> u64 {
+    bytes.saturating_add(500_000_000) / 1_000_000_000
+}
+
 /// What a device's card needs of a drive: its smallest size and where its
 /// games drive starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -335,6 +341,9 @@ pub fn list(host: &dyn DriveHost, all: bool, needs: Option<Needs>) -> Result<Vec
 pub trait Target {
     fn size(&self) -> u64;
     fn sector_bytes(&self) -> u64;
+    /// What the open handle says now (the card's lock switch, a read-only
+    /// medium), not what the listing said.
+    fn read_only(&self) -> bool;
     fn write_at(&mut self, offset: u64, data: &[u8]) -> Result<()>;
     fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<()>;
     fn flush(&mut self) -> Result<()>;
@@ -347,6 +356,7 @@ pub struct FileTarget {
     file: File,
     size: u64,
     sector: u64,
+    read_only: bool,
 }
 
 impl FileTarget {
@@ -357,11 +367,17 @@ impl FileTarget {
             .write(true)
             .open(path)
             .with_context(|| format!("opening {}", path.display()))?;
-        let have = file.metadata()?.len();
+        let meta = file.metadata()?;
+        let have = meta.len();
         if have < size {
             anyhow::bail!("{} is {have} bytes, not {size}", path.display());
         }
-        Ok(FileTarget { file, size, sector })
+        Ok(FileTarget {
+            file,
+            size,
+            sector,
+            read_only: meta.permissions().readonly(),
+        })
     }
 
     /// A new file of `size` bytes, all zero.
@@ -378,6 +394,7 @@ impl FileTarget {
             file,
             size,
             sector: 512,
+            read_only: false,
         })
     }
 }
@@ -388,6 +405,9 @@ impl Target for FileTarget {
     }
     fn sector_bytes(&self) -> u64 {
         self.sector
+    }
+    fn read_only(&self) -> bool {
+        self.read_only
     }
     fn write_at(&mut self, offset: u64, data: &[u8]) -> Result<()> {
         if crate::util::add(offset, data.len() as u64)? > self.size {
@@ -421,6 +441,13 @@ pub trait DriveHost {
     fn disks(&self) -> Result<Vec<RawDisk>>;
     /// Unmounts every volume of `raw`, asks for permission (the
     /// `allow_disk_access` prompt) and opens it for exclusive raw access.
+    ///
+    /// The process that holds the handle applies the rules again from what
+    /// the handle reports (linux-cfw-flow 5.4 step 3, 5.6): it refuses a
+    /// system, virtual or internal disk (`drive_changed`) before it returns
+    /// the target. The card writer then checks [`Target::read_only`] and
+    /// computes the fingerprint (which covers the size and the partition
+    /// table) from the handle.
     fn open(&self, raw: &RawDisk, rep: &Reporter) -> Result<Box<dyn Target>>;
 }
 

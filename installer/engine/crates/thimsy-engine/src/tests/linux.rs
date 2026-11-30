@@ -263,6 +263,8 @@ pub struct Faults {
     pub fail_write_at: Option<u64>,
     /// Reads covering this offset fail.
     pub fail_read_at: Option<u64>,
+    /// The open handle says the card is read-only.
+    pub read_only: bool,
     pub eject_fails: bool,
 }
 
@@ -293,6 +295,9 @@ impl Target for Faulty {
     }
     fn sector_bytes(&self) -> u64 {
         512
+    }
+    fn read_only(&self) -> bool {
+        self.faults.read_only
     }
     fn write_at(&mut self, offset: u64, data: &[u8]) -> Result<()> {
         self.log.0.borrow_mut().push(Op::Write(offset, data.len() as u64));
@@ -418,6 +423,7 @@ pub fn write_opts(
         keep_in: None,
         verify: true,
         dry_run: false,
+        confirm_size: None,
     }
 }
 

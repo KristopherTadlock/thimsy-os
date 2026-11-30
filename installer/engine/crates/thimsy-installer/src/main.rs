@@ -189,6 +189,10 @@ enum Cmd {
         no_verify: bool,
         #[arg(long)]
         dry_run: bool,
+        /// The drive's size in whole GB, as the user typed it to confirm a
+        /// drive `drives` marks typed (required to write one).
+        #[arg(long)]
+        confirm_size: Option<u64>,
         #[arg(long)]
         cards: Option<PathBuf>,
     },
@@ -435,6 +439,7 @@ fn main() {
             keep_in,
             no_verify,
             dry_run,
+            confirm_size,
             cards,
         } => cli::Command::CardWrite {
             device,
@@ -446,6 +451,7 @@ fn main() {
             keep_in,
             verify: !no_verify,
             dry_run,
+            confirm_size,
             cards,
         },
         Cmd::CardAssemble {

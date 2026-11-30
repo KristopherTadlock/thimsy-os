@@ -63,6 +63,9 @@ pub struct WriteOptions {
     pub keep_in: Option<PathBuf>,
     pub verify: bool,
     pub dry_run: bool,
+    /// The drive's size in whole GB as the user typed it: required to write
+    /// a drive `drives` marks `typed`.
+    pub confirm_size: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -116,6 +119,12 @@ fn artifact(id: &str, file: &str, bytes: u64, sha256: &str, urls: &[String]) -> 
 fn bad_release(message: impl Into<String>) -> anyhow::Error {
     EngineError::new(Code::BadPackage, message)
         .hint("This Thimsy Linux release can't be used. Report it, then try again with the next release.")
+        .into()
+}
+
+fn protected(drive: &str) -> anyhow::Error {
+    EngineError::new(Code::DriveProtected, format!("{drive} is write-protected"))
+        .hint("The card is write-protected. Slide the card's lock switch up, then try again.")
         .into()
 }
 
@@ -1124,14 +1133,7 @@ fn confirmed_drive(
         )));
     }
     match drive.refused {
-        Some("read_only") => {
-            return Err(EngineError::new(
-                Code::DriveProtected,
-                format!("{} is write-protected", opts.drive),
-            )
-            .hint("The card is write-protected. Slide the card's lock switch up, then try again.")
-            .into())
-        }
+        Some("read_only") => return Err(protected(&opts.drive)),
         Some(_) => {
             return Err(EngineError::new(
                 Code::DriveTooSmall,
@@ -1144,6 +1146,22 @@ fn confirmed_drive(
             .into())
         }
         None => {}
+    }
+    // The app asks a typed drive's size before it writes; the engine checks
+    // that it did (a dry run writes nothing, so it needs none).
+    if drive.confirm == "typed" && !opts.dry_run {
+        let gb = drives::whole_gb(raw.bytes);
+        if opts.confirm_size != Some(gb) {
+            return Err(EngineError::new(
+                Code::BadInput,
+                format!(
+                    "{} needs its size typed to confirm ({}): pass --confirm-size {gb}",
+                    opts.drive,
+                    drive.confirm_reason.unwrap_or("typed")
+                ),
+            )
+            .into());
+        }
     }
     match (drive.library.is_some(), opts.library) {
         (true, LibraryChoice::Unset) => {
@@ -1234,6 +1252,9 @@ pub fn write(
     rep.stage("elevate", "Asking for permission");
     let mut target = host.open(&raw, rep)?;
     let t: &mut dyn Target = target.as_mut();
+    if t.read_only() {
+        return Err(protected(&opts.drive));
+    }
     let ss = t.sector_bytes();
     let size = t.size();
     // The fingerprint again, from the open handle.
@@ -1315,6 +1336,16 @@ pub fn write(
 /// `result` line, with the file's size and sha256.
 pub fn assemble(cards: &Cards, opts: &AssembleOptions, rep: &Reporter) -> Result<Value> {
     rep.stage("check", "Checking");
+    // A new file or a regular one, never a device or a link to one.
+    if let Ok(m) = std::fs::symlink_metadata(&opts.out) {
+        if !m.is_file() {
+            return Err(EngineError::new(
+                Code::BadInput,
+                format!("{} exists and isn't a regular file", opts.out.display()),
+            )
+            .into());
+        }
+    }
     let d = cards.device(&opts.device)?;
     if !d.installable() {
         return Err(not_installable(d));

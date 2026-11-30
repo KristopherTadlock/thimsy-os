@@ -109,6 +109,8 @@ pub enum Command {
         keep_in: Option<PathBuf>,
         verify: bool,
         dry_run: bool,
+        /// The drive's size in whole GB, as the user typed it.
+        confirm_size: Option<u64>,
         cards: Option<PathBuf>,
     },
     /// Assemble a device's card into a file (the release build).
@@ -431,6 +433,7 @@ fn dispatch(
             keep_in,
             verify,
             dry_run,
+            confirm_size,
             cards,
         } => {
             let l = linux_cards(&cat, cards.as_deref())?;
@@ -458,6 +461,7 @@ fn dispatch(
                 keep_in,
                 verify,
                 dry_run,
+                confirm_size,
             };
             out(cardwrite::write(&l.cards, &opts, &drives::System, rep)?);
         }

@@ -722,7 +722,7 @@ One line:
 - A device that isn't installable gives `installable: false`, its `reason`
   and empty parts.
 
-### `card-write --device ID --drive PATH --fingerprint FP [--keep-library | --erase-library] [--pack ID]... [--keep-in DIR] [--no-verify] [--dry-run] [--cards FILE] --json`
+### `card-write --device ID --drive PATH --fingerprint FP [--keep-library | --erase-library] [--confirm-size GB] [--pack ID]... [--keep-in DIR] [--no-verify] [--dry-run] [--cards FILE] --json`
 Streaming, logged. Stages, in order (titles translated):
 
 | `stage` | Title | What |
@@ -731,7 +731,7 @@ Streaming, logged. Stages, in order (titles translated):
 | `fetch_firmware` | Downloading the firmware | each firmware file from its addresses, checked by size and sha256 (into `DIR/cache/linux` with `--keep-in`, else a temporary folder), then read into memory; the info partition made in memory; each part's bmap downloaded |
 | `download` | Downloading | (only with `--keep-in`) every part downloaded into `DIR/cache/linux` and checked, before the card is touched |
 | `unmount` | Getting the card ready | the card's volumes unmounted (the host's drive layer) |
-| `elevate` | Asking for permission | `prompt` `allow_disk_access`, then the card opened for raw access; the fingerprint is computed again from the open handle |
+| `elevate` | Asking for permission | `prompt` `allow_disk_access`, then the card opened for raw access; a handle that says read-only is `drive_protected`, and the fingerprint is computed again from the open handle |
 | `probe` | Checking the card's real size | the old partition tables wiped (from here the card has no table), then random blocks written near the card's end and across it, read back and zeroed. Data that doesn't come back is `drive_fake_capacity`; a read that fails is `verify_failed` |
 | `write` | Writing the card | each part downloaded (or read from the kept copy), decompressed and its bmap's ranges written; progress label "Downloading and writing: {part title}" over the compressed bytes. A part the decoder refuses once all of it has arrived is `hash_mismatch`; a download that breaks off is tried again |
 | `verify` | Checking the card | (not with `--no-verify`) every mapped range read back and checked against its bmap sha256 |
@@ -757,6 +757,10 @@ Streaming, logged. Stages, in order (titles translated):
   the card's last MiB and the games start's first MiB, so the first start
   makes a fresh games drive. `library` in the result: `kept`, `erased` or
   `none`.
+- `--confirm-size GB`: a drive `drives` marks `typed` is written only when
+  this is its size in whole GB as the user typed it (`bytes` / 10^9,
+  rounded: "1000"); otherwise `bad_input`, before the card is opened. A dry
+  run needs none.
 - `plan`: the write plan as text lines (offset, size, what), always; on a
   dry run it is the main output.
 - `--dry-run`: `check` and `fetch_firmware` (the firmware is downloaded and
@@ -788,7 +792,8 @@ Streaming, logged. Stages, in order (titles translated):
 
 ### `card-assemble --device ID --out FILE [--pinned-guids] [--no-firmware] [--cards FILE] --json`
 Streaming, logged. The same assembler into a regular file of the image's
-size: no drive, no probe, no eject, no permission. For the release build:
+size: no drive, no probe, no eject, no permission. `--out` must be a new
+path or a regular file (`bad_input` otherwise). For the release build:
 `--pinned-guids` uses the GUIDs the release pinned for the device instead of
 random ones, and `--no-firmware` leaves the info partition with only
 `README.TXT` and an empty `firmware/` folder, so the file can be compared

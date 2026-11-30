@@ -236,7 +236,10 @@ engine's `library` field, 5.2), the erase line becomes a choice:
   drive on another bus, a drive over 512 GB, or one with NTFS, APFS, HFS+,
   ext4 or BitLocker volumes), the dialog has a field and the button stays
   disabled until the user types the drive's size in whole GB as shown
-  ("1000"): a number, so it needs no translation.
+  ("1000"): a number, so it needs no translation. The app passes it as
+  `card-write --confirm-size`, and the engine refuses to write a `typed`
+  drive without the right number (`bad_input`), so a slip in the app can't
+  skip the dialog.
 - Dry run (advanced, as on Android's Review): checks everything and shows the
   plan, writes nothing, asks for no permission.
 - "Check the card after writing" (advanced, on): the read-back verify. Off
@@ -483,8 +486,9 @@ line.
   plan with `installable: false` and its reason.
 
 `card-write --device ID --drive PATH --fingerprint FP (--keep-library |
---erase-library) [--pack ID]... [--keep-in DIR] [--no-verify] [--dry-run]
---json` (streaming, logged): stages in section 5.4, then:
+--erase-library) [--confirm-size GB] [--pack ID]... [--keep-in DIR]
+[--no-verify] [--dry-run] --json` (streaming, logged): stages in section
+5.4, then:
 
 ```json
 {"type":"result","ok":true,"device":"anbernic-rg-arc-d","drive":"\\\\.\\PhysicalDrive3",
@@ -511,7 +515,8 @@ line.
 
 `card-assemble --device ID --out FILE [--pinned-guids] [--no-firmware]
 [--cards FILE] --json` (streaming, logged): the same assembler into a regular
-file, no drive and no elevation. The fork's release build runs it to make
+file, no drive and no elevation; `--out` must be a new path or a regular
+file. The fork's release build runs it to make
 complete images for certified devices and, with `--pinned-guids
 --no-firmware`, to check that the parts give genimage's image byte for byte
 (D13; catalog 4.5 step 5). Not shown in the app.
@@ -583,7 +588,10 @@ card", `firmware` "Adding the firmware", `finish` "Finishing the card",
    `--system-talk-name=org.freedesktop.UDisks2`. Declined:
    `elevation_declined`; a volume that won't unmount: `drive_busy`. The
    process holding the handle recomputes the fingerprint **from that
-   handle** and re-applies the rules; a difference is `drive_changed`. In
+   handle** and re-applies the rules (the drive layer refuses a system,
+   virtual or internal disk from the handle; the writer checks the handle's
+   read-only flag, `drive_protected`, and the fingerprint covers the size);
+   a difference is `drive_changed`. In
    keep mode it also reads the exFAT at the games start and checks it as D60
    does (boot sector, allocation bitmap and up-case table in the first root
    cluster, REV4-4); if it is not complete, `drive_changed` ("The games drive
