@@ -19,6 +19,8 @@
 #include <string.h>
 #include <sys/epoll.h>
 #include <sys/signalfd.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <sys/timerfd.h>
 #include <time.h>
 #include <unistd.h>
@@ -121,13 +123,50 @@ enum Kind : uint32_t {
     kChordTimer,
     kMirrorSource,
     kMirrorSink,
+    kRescanTimer,
 };
 uint64_t tag(Kind k, uint32_t i = 0) { return (static_cast<uint64_t>(k) << 32) | i; }
+
+// How long a pad whose node failed a read waits before padd mirrors it again, so a node that keeps
+// failing cannot spin the loop.
+constexpr int64_t kRetryNs = 1000 * 1000000LL;
+
+// A hidden pad's /dev/input node, as it was before padd unlinked it, so it can be put back.
+struct HiddenNode {
+    std::string event;
+    unsigned major = 0, minor = 0;
+    mode_t mode = 0600;  // devtmpfs's own, for a node an earlier padd had already hidden
+    uid_t uid = 0;
+    gid_t gid = 0;
+};
+
+// Puts a hidden pad's node back in devInputDir, as it was, so games see the pad again: when its
+// mirror fails, and when padd stops. Only while sysfs still shows the same device under that name
+// (a pad unplugged and another plugged in may have taken the number since).
+bool restoreNode(const std::string& sysDir, const std::string& devInputDir, const HiddenNode& h) {
+    if (h.major == 0) return false;
+    std::string text;
+    unsigned maj = 0, min = 0;
+    if (!thimsy::readFile(sysDir + "/class/input/" + h.event + "/dev", &text) ||
+        sscanf(text.c_str(), "%u:%u", &maj, &min) != 2 || maj != h.major || min != h.minor) {
+        return false;
+    }
+    const std::string path = devInputDir + "/" + h.event;
+    if (mknod(path.c_str(), S_IFCHR | (h.mode & 07777), makedev(h.major, h.minor)) != 0) {
+        return errno == EEXIST;  // already back (the kernel, or someone else): left as it is
+    }
+    if (chown(path.c_str(), h.uid, h.gid) != 0) say("%s: chown: %s", path.c_str(), strerror(errno));
+    // chmod past the umask.
+    if (chmod(path.c_str(), h.mode & 07777) != 0) say("%s: chmod: %s", path.c_str(), strerror(errno));
+    return true;
+}
 
 // One external pad: its node, grabbed and hidden, and its mirror (controls.md 4.2). A game's
 // force feedback on the mirror is passed to the pad (4.4).
 struct MirrorSlot : UinputSink::FfPassHandler {
     std::string event;
+    HiddenNode node;      // its /dev/input node as it was, for restoreNode
+    bool hidden = false;  // padd unlinked it (or an earlier padd had)
     int player = 0;
     std::unique_ptr<EvdevSource> src;
     std::unique_ptr<UinputSink> sink;
@@ -180,7 +219,10 @@ class Daemon : public UinputSink::FfHandler {
     void scan();
     bool takeSource(const NodeEntry& n, const EvdevSource::Paths& paths, std::vector<bool>* taken);
     void openMirror(const NodeEntry& n, const EvdevSource::Paths& paths);
-    void closeMirror(size_t i, const char* why);
+    // restore: the pad is still there (a read error, not its removal): its node is put back and it
+    // is mirrored again after kRetryNs.
+    void closeMirror(size_t i, const char* why, bool restore = false);
+    void armRescan();
     void syncMirror(size_t i);
     void emitMirror(size_t i, const std::vector<OutEvent>& evs);
     void present(bool timedOut);
@@ -214,11 +256,12 @@ class Daemon : public UinputSink::FfHandler {
     std::unique_ptr<Control> control_;
     std::unique_ptr<TapServer> tap_;
     std::unique_ptr<NodeWatch> watch_;
-    int ep_ = -1, sig_ = -1, waitTimer_ = -1, rumbleTimer_ = -1, chordTimer_ = -1;
+    int ep_ = -1, sig_ = -1, waitTimer_ = -1, rumbleTimer_ = -1, chordTimer_ = -1, rescanTimer_ = -1;
 
     // External pads (controls.md 4).
     std::vector<std::unique_ptr<MirrorSlot>> mirrors_;  // index = the epoll tag's
     std::map<std::string, size_t> mirrorEvents_;        // eventN -> mirrors_ index
+    std::map<std::string, int64_t> retryAt_;            // eventN -> when it may be mirrored again
     Players players_;
     std::string devicesToCapture_;
 
@@ -290,6 +333,8 @@ void Daemon::scan() {
             }
             continue;
         }
+        // Its mirror failed a moment ago: the rescan timer retries it.
+        if (retryAt_.count(n.event)) continue;
         openMirror(n, paths);
     }
     if (!merger_) {
@@ -318,6 +363,9 @@ void Daemon::openMirror(const NodeEntry& n, const EvdevSource::Paths& paths) {
     }
     std::unique_ptr<MirrorSlot> m(new MirrorSlot);
     m->event = n.event;
+    m->node.event = n.event;
+    m->node.major = n.major;
+    m->node.minor = n.minor;
     m->player = players_.take();
     const int faceTag = faceTagForExternal(s->info());
     const int effects = s->caps().ffEffectsMax > 0 ? s->caps().ffEffectsMax : 16;
@@ -328,8 +376,6 @@ void Daemon::openMirror(const NodeEntry& n, const EvdevSource::Paths& paths) {
         players_.give(m->player);
         return;  // closing the node ends the grab
     }
-    // Hidden only once the mirror stands, so a pad is never lost to games.
-    if (opt_.hide && !s->hide()) say("%s: can't hide: %s", s->path().c_str(), strerror(errno));
     m->core.reset(new Mirror(s->caps(), faceTag));
     m->core->setKeyHook(hookFor(m->player));
     std::vector<OutEvent> none;  // nothing is held yet: no output
@@ -345,7 +391,18 @@ void Daemon::openMirror(const NodeEntry& n, const EvdevSource::Paths& paths) {
         say("%s: epoll: %s", n.event.c_str(), strerror(errno));
         epoll_ctl(ep_, EPOLL_CTL_DEL, m->src->fd(), nullptr);
         players_.give(m->player);
-        return;
+        return;  // not hidden yet: closing the node ends the grab and leaves the pad to games
+    }
+    // Hidden only once the mirror stands and is read, so no failure above loses a pad to games.
+    if (opt_.hide) {
+        struct stat st;
+        if (stat(m->src->path().c_str(), &st) == 0 && S_ISCHR(st.st_mode)) {
+            m->node.mode = st.st_mode & 07777;
+            m->node.uid = st.st_uid;
+            m->node.gid = st.st_gid;
+        }
+        m->hidden = m->src->hide();
+        if (!m->hidden) say("%s: can't hide: %s", m->src->path().c_str(), strerror(errno));
     }
     say("%s (%s, %04x:%04x): mirrored as player %d", n.event.c_str(), n.name.c_str(),
         static_cast<unsigned>(m->src->info().vendor & 0xffff),
@@ -373,9 +430,11 @@ void Daemon::emitMirror(size_t i, const std::vector<OutEvent>& evs) {
     if (tap_) tap_->send(evs, m.player);
 }
 
-void Daemon::closeMirror(size_t i, const char* why) {
+void Daemon::closeMirror(size_t i, const char* why, bool restore) {
     MirrorSlot& m = *mirrors_[i];
     say("%s (player %d): %s", m.event.c_str(), m.player, why);
+    const HiddenNode node = m.node;
+    const bool putBack = restore && m.hidden;
     std::vector<OutEvent> evs;
     m.core->drop(&evs);  // the game sees every held button let go before the pad goes
     emitMirror(i, evs);
@@ -384,9 +443,26 @@ void Daemon::closeMirror(size_t i, const char* why) {
     epoll_ctl(ep_, EPOLL_CTL_DEL, m.sink->fd(), nullptr);
     mirrorEvents_.erase(m.event);
     players_.give(m.player);
-    mirrors_[i].reset();  // UI_DEV_DESTROY: the game sees the pad go
+    mirrors_[i].reset();  // UI_DEV_DESTROY: the game sees the pad go; closing its node ends the grab
     rejected_.clear();
     publishPlayers();
+    if (!restore) return;
+    // The pad is still there: games get its node back at once (nothing rescans until the next
+    // inotify wake otherwise), and padd mirrors it again after kRetryNs (the rescan timer; the
+    // inotify wake the node's return makes skips it until then).
+    if (putBack && !restoreNode(opt_.sysDir, opt_.devInputDir, node)) {
+        say("%s: its node was not put back (gone, or mknod failed)", node.event.c_str());
+    }
+    retryAt_[node.event] = nowNs() + kRetryNs;
+    armRescan();
+}
+
+void Daemon::armRescan() {
+    int64_t next = -1;
+    for (const auto& r : retryAt_) {
+        if (next < 0 || r.second < next) next = r.second;
+    }
+    armTimer(rescanTimer_, next);
 }
 
 void Daemon::present(bool timedOut) {
@@ -620,7 +696,8 @@ int Daemon::run() {
     waitTimer_ = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
     rumbleTimer_ = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
     chordTimer_ = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
-    if (ep_ < 0 || sig_ < 0 || waitTimer_ < 0 || rumbleTimer_ < 0 || chordTimer_ < 0) {
+    rescanTimer_ = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+    if (ep_ < 0 || sig_ < 0 || waitTimer_ < 0 || rumbleTimer_ < 0 || chordTimer_ < 0 || rescanTimer_ < 0) {
         say("setup: %s", strerror(errno));
         return 1;
     }
@@ -628,6 +705,7 @@ int Daemon::run() {
     add(waitTimer_, tag(kWaitTimer));
     add(rumbleTimer_, tag(kRumbleTimer));
     add(chordTimer_, tag(kChordTimer));
+    add(rescanTimer_, tag(kRescanTimer));
 
     std::string err;
     control_ = Control::create(thimsy::ConfigStore::defaultRoots(), nullptr, &err);
@@ -689,6 +767,17 @@ int Daemon::run() {
                     chords_.tick(nowNs(), &actions_);
                     runActions();
                     break;
+                case kRescanTimer: {
+                    while (read(rescanTimer_, &ticks, sizeof ticks) > 0) {
+                    }
+                    const int64_t now = nowNs();
+                    for (auto it = retryAt_.begin(); it != retryAt_.end();) {
+                        it = it->second <= now ? retryAt_.erase(it) : std::next(it);
+                    }
+                    scan();
+                    armRescan();
+                    break;
+                }
                 case kWatch:
                     if (watch_->drain()) scan();
                     break;
@@ -743,7 +832,7 @@ int Daemon::run() {
                     }
                     emitMirror(i, out);
                     if (r == EvdevSource::Read::Gone) closeMirror(i, "gone");
-                    else if (r == EvdevSource::Read::Error) closeMirror(i, strerror(readErr));
+                    else if (r == EvdevSource::Read::Error) closeMirror(i, strerror(readErr), true);
                     runActions();
                     break;
                 }
@@ -763,7 +852,17 @@ int Daemon::run() {
     rumble_.stopAll(nowNs(), &c);
     vibrate(c);
     publishPlayers(true);
-    mirrors_.clear();  // each mirror goes (UI_DEV_DESTROY); its pad's node stays hidden until padd is back
+    // Each mirror goes (UI_DEV_DESTROY) and its grab ends; then each external pad's node is put
+    // back, so games keep the pad while padd is down (controls.md 4.9). The built-in sources stay
+    // hidden, as before: padd's restart re-opens them through the private node.
+    std::vector<HiddenNode> back;
+    for (const auto& m : mirrors_) {
+        if (m && m->hidden) back.push_back(m->node);
+    }
+    mirrors_.clear();
+    for (const HiddenNode& h : back) {
+        if (!restoreNode(opt_.sysDir, opt_.devInputDir, h)) say("%s: its node was not put back", h.event.c_str());
+    }
     if (control_) control_->setReady(false);
     return 0;
 }
