@@ -168,7 +168,10 @@
         "questions": {"type": "array", "items": {"$ref": "#/definitions/question"}},
         "firmware_source": {"type": "string", "enum": ["import", "reading", "none"]},
         "firmware_lists": {"type": "array", "items": {"type": "string"}},
-        "firmware_measured": {"type": "object"},
+        "firmware_measured": {"type": "object", "required": ["files", "bytes", "linux_firmware_tag"],
+                              "properties": {"files": {"type": "integer", "minimum": 0},
+                                             "bytes": {"type": "integer", "minimum": 0},
+                                             "linux_firmware_tag": {"type": "string"}}},
         "fixes": {"type": "array", "items": {"type": "object"}},
         "note": {"type": ["string", "null"]}
       }

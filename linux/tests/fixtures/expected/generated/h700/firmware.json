@@ -45,6 +45,13 @@
     }
   ],
   "packages": [],
+  "patch_files_not_installed": [
+    {
+      "path": "brcm/brcmfmac43430-sdio.txt",
+      "patch": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/patches/kernel-firmware-02-add-brcmfmac-43xxx-configs.patch",
+      "change": "added"
+    }
+  ],
   "entries": [
     {
       "path": "panels/anbernic,rg40xx-panel.panel",

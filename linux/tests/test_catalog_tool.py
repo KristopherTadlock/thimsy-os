@@ -358,14 +358,36 @@ class CommittedCatalogTest(unittest.TestCase):
         self.assertTrue(any(p.startswith("anbernic-rg-arc-d: imported but not installable") for p in problems))
 
     def test_rk3566_first_pass_fits_info(self):
-        meas = next(f for f in self.doc["families"] if f["family"] == "rk3566")["firmware_measured"]
-        self.assertEqual((meas["files"], meas["bytes"]), (284, 43457739))
-        # ROCKNIX's overlay and patch add about 0.3 MiB and 30 files, extra-firmware 144,920 bytes
-        ok, how = catalog.pack_fits([], 128 * MIB, {}, bound={"files": meas["files"] + 30,
-                                                             "bytes": meas["bytes"] + 400 * 1024})
+        """ROCKNIX's whole RK3566 list (docs/linux/firmware-sizes.md: any.dat, the overlay,
+        extra-firmware's aw88166_acf.bin, regulatory.db) fits the 64 MiB info FAT."""
+        fam = next(f for f in self.doc["families"] if f["family"] == "rk3566")
+        meas = fam["firmware_measured"]
+        self.assertEqual((fam["info_mib"], meas["files"], meas["bytes"]), (64, 293, 43853548))
+        ok, how = catalog.pack_fits([], 64 * MIB, {}, bound=meas)
         self.assertTrue(ok, how)
+        self.assertIn("(2048 bytes each)", how)
         ok, how = catalog.pack_fits([], 32 * MIB, {}, bound=meas)
         self.assertFalse(ok, how)
+
+    def test_every_family_has_an_info_size_its_measured_list_fits(self):
+        """firmware-sizes.md: 64 MiB for every family but SM8550, whose 160 MiB list needs 256."""
+        sizes = {f["family"]: f["info_mib"] for f in self.doc["families"]}
+        self.assertEqual(sizes, {f: (256 if f == "sm8550" else 64) for f in sizes})
+        for f in self.doc["families"]:
+            with self.subTest(family=f["family"]):
+                ok, how = catalog.pack_fits([], f["info_mib"] * MIB, {}, bound=f["firmware_measured"])
+                self.assertTrue(ok, how)
+        sm8550 = next(f for f in self.doc["families"] if f["family"] == "sm8550")["firmware_measured"]
+        self.assertFalse(catalog.pack_fits([], 128 * MIB, {}, bound=sm8550)[0])
+        rk3588 = next(f for f in self.doc["families"] if f["family"] == "rk3588")["firmware_measured"]
+        self.assertFalse(catalog.pack_fits([], 64 * MIB, {}, bound=dict(rk3588, bytes=rk3588["bytes"] + 2 * MIB))[0])
+
+    def test_check_refuses_a_family_whose_measured_list_does_not_fit(self):
+        doc = json.loads((LINUX / "catalog" / "catalog.json").read_text(encoding="utf-8"))
+        next(f for f in doc["families"] if f["family"] == "sm8550")["info_mib"] = 128
+        problems, _w = catalog.check(LINUX, doc=doc)
+        self.assertTrue(any(p.startswith("sm8550: the measured firmware (133 files, 167933203 bytes) does not "
+                                         "fit the 128 MiB info FAT") for p in problems), problems)
 
 
 # --- check rules --------------------------------------------------------------------------
@@ -381,6 +403,7 @@ class CheckRulesTest(unittest.TestCase):
             d["boot"]["board_id"] = None
         fam = next(f for f in doc["families"] if f["family"] == "rk3566")
         fam["info_mib"] = info_mib
+        fam.pop("firmware_measured", None)      # the device's own list only
         fam["board_check_enforced"] = enforced
         problems, _w = catalog.check(LINUX, doc=doc)
         return problems
@@ -442,9 +465,12 @@ class CheckRulesTest(unittest.TestCase):
         clusters or a FAT16 of 4,101 to 32,768."""
         g = catalog.fat_geometry(1 * MIB)
         self.assertEqual((g["bits"], g["cluster_bytes"]), (12, 512))   # card_image.py's 1 MiB FAT12
+        g = catalog.fat_geometry(64 * MIB)
+        self.assertEqual((g["bits"], g["cluster_bytes"], g["clusters"]), (16, 2048, 32695))  # RK3566's info
         g = catalog.fat_geometry(128 * MIB)
         self.assertEqual((g["bits"], g["cluster_bytes"]), (16, 4096))  # 2 KiB would give 65,000-odd clusters
         self.assertTrue(4101 <= g["clusters"] <= 32768, g)
+        self.assertEqual(catalog.fat_geometry(256 * MIB)["cluster_bytes"], 8192)   # SM8550's info
         self.assertEqual(catalog.fat_geometry(16 * MIB)["bits"], 16)
         self.assertEqual(catalog.fat_geometry(32 * MIB)["cluster_bytes"], 1024)
         with self.assertRaises(catalog.CatalogError):

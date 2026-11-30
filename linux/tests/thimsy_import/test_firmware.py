@@ -188,18 +188,67 @@ class ExpansionTest(unittest.TestCase):
             self.assertEqual(c.run(tmp, "RK3566")[0], 0)
             self.assertFalse(any(p.startswith("panels/") for p in by_path(fw(tmp, "RK3566"))))
 
-    def test_patch_added_files_are_thimsy_release(self):
+    def test_patch_file_without_a_whence_entry_is_not_installed(self):
+        """ROCKNIX's 02 patch adds brcm/brcmfmac43430-sdio.txt and no WHENCE line, so
+        copy-firmware.sh never copies it and ROCKNIX's image does not carry it."""
         with c.TempDir() as tmp:
-            self.assertEqual(c.run(tmp, "RK3566")[0], 0)
-            e = by_path(fw(tmp, "RK3566"))["brcm/brcmfmac43430-sdio.txt"]
-            self.assertEqual(e["source"]["kind"], "thimsy-release")
-            self.assertEqual(e["made_from"], {
-                "patch": KF + "/patches/kernel-firmware-02-add-brcmfmac-43xxx-configs.patch", "change": "added"})
-            self.assertIn("WHENCE", e["note"])
+            code, out, _err = c.run(tmp, "RK3566")
+            self.assertEqual(code, 0)
+            doc = fw(tmp, "RK3566")
+            self.assertNotIn("brcm/brcmfmac43430-sdio.txt", by_path(doc))
+            self.assertEqual(doc["patch_files_not_installed"], [{
+                "path": "brcm/brcmfmac43430-sdio.txt",
+                "patch": KF + "/patches/kernel-firmware-02-add-brcmfmac-43xxx-configs.patch", "change": "added"}])
+            self.assertIn("brcm/brcmfmac43430-sdio.txt, added by", out)
+            self.assertIn("has no WHENCE entry", out)
         text = (c.FIXTURE / KF / "patches" / "kernel-firmware-02-add-brcmfmac-43xxx-configs.patch").read_text(
             encoding="utf-8")
         self.assertEqual(firmware.patch_added_text(text, "brcm/brcmfmac43430-sdio.txt"),
                          "# fixture NVRAM\nboardtype=0x0726\nboardrev=0x1202\n")
+
+    def test_patch_file_with_its_whence_entry_is_thimsy_release(self):
+        with c.TempDir() as tmp:
+            src = c.copy_fixture(tmp)
+            (src / KF / "patches" / "kernel-firmware-03-with-whence.patch").write_text(
+                "diff --git a/WHENCE b/WHENCE\n"
+                "index 1111111..2222222 100644\n"
+                "--- a/WHENCE\n"
+                "+++ b/WHENCE\n"
+                "@@ -35,2 +35,4 @@\n"
+                " File: brcm/brcmfmac43430-sdio.bin\n"
+                "+File: brcm/brcmfmac43455-sdio.txt\n"
+                "+Link: brcm/brcmfmac43455-sdio.board.txt -> brcmfmac43455-sdio.txt\n"
+                " File: \"brcm/brcmfmac4356-pcie.bin\"\n"
+                "diff --git a/brcm/brcmfmac43455-sdio.txt b/brcm/brcmfmac43455-sdio.txt\n"
+                "new file mode 100644\n"
+                "index 0000000..3333333\n"
+                "--- /dev/null\n"
+                "+++ b/brcm/brcmfmac43455-sdio.txt\n"
+                "@@ -0,0 +1,1 @@\n"
+                "+boardtype=0x6e4\n", encoding="utf-8")
+            code, _o, err = c.run(tmp / "out", "RK3566", src)
+            self.assertEqual(code, 0, err)
+            doc = fw(tmp / "out", "RK3566")
+            files = by_path(doc)
+            e = files["brcm/brcmfmac43455-sdio.txt"]
+            self.assertEqual(e["source"]["kind"], "thimsy-release")
+            self.assertEqual(e["made_from"], {
+                "patch": KF + "/patches/kernel-firmware-03-with-whence.patch", "change": "added"})
+            self.assertIn("WHENCE entry", e["note"])
+            self.assertEqual(files["brcm/brcmfmac43455-sdio.board.txt"]["link_to"], "brcm/brcmfmac43455-sdio.txt")
+            self.assertNotIn("brcm/brcmfmac43430-sdio.txt", files)     # the 02 patch's file still is not
+            self.assertEqual([n["path"] for n in doc["patch_files_not_installed"]], ["brcm/brcmfmac43430-sdio.txt"])
+
+    def test_patch_whence_reads_added_entries(self):
+        w = firmware.patch_whence(
+            "diff --git a/WHENCE b/WHENCE\n--- a/WHENCE\n+++ b/WHENCE\n@@ -1,1 +1,5 @@\n"
+            " Driver: x\n+File: a/b.txt\n+RawFile: a/c.bin\n+Link: a/d.txt -> b.txt\n+Licence: Redistributable.\n"
+            "diff --git a/a/b.txt b/a/b.txt\n+File: not/whence.txt\n", "p.patch")
+        self.assertEqual(list(w.files), ["a/b.txt", "a/c.bin", "a/d.txt"])
+        self.assertEqual(w.links, {"a/d.txt": "a/b.txt"})
+        self.assertEqual(w.licence("a/b.txt"), "Redistributable.")
+        self.assertEqual(firmware.patch_files("diff --git a/WHENCE b/WHENCE\n+File: a/b.txt\n", "p.patch"), [])
+        self.assertEqual(list(firmware.patch_whence("diff --git a/x b/x\n@@ -1 +1 @@\n+File: y\n", "p").files), [])
 
     def test_binary_patch_stops(self):
         with c.TempDir() as tmp:
@@ -211,12 +260,14 @@ class ExpansionTest(unittest.TestCase):
             code, _o, err = c.run(tmp / "out", "RK3566", src)
             self.assertEqual(code, 2)
             self.assertIn("changes the binary brcm/brcmfmac43430-sdio.bin", err)
-        for text, what in (("diff --git a/WHENCE b/WHENCE\n", "WHENCE"),
-                           ("diff --git a/x b/x\ndeleted file mode 100644\n", "deletes"),
+        for text, what in (("diff --git a/x b/x\ndeleted file mode 100644\n", "deletes"),
                            ("diff --git a/x b/y\n", "renames")):
             with self.assertRaises(firmware.ImportError_) as cm:
                 firmware.patch_files(text, "p.patch")
             self.assertIn(what, str(cm.exception))
+        with self.assertRaises(firmware.ImportError_) as cm:
+            firmware.patch_whence("diff --git a/WHENCE b/WHENCE\n@@ -1,2 +1,1 @@\n-File: a/b.txt\n", "p.patch")
+        self.assertIn("removes or changes WHENCE", str(cm.exception))
 
 
 class PackagesTest(unittest.TestCase):

@@ -17,9 +17,13 @@ ROCKNIX names firmware in these places, all read here and never run:
    "#" lines are skipped): the shell globs it inside the copied tree and find walks every
    match, so "rt*/*" takes every file under every top-level folder starting with "rt". A
    pattern that matches nothing stops ROCKNIX's build, and stops this import too.
-   The copied tree is what linux-firmware's copy-firmware.sh installs (WHENCE's File,
-   RawFile and Link entries), with the package's extra-firmware/ folder copied over it and
-   the files its patches add. After the copy come ROCKNIX's fixes (remove, link, move,
+   The copied tree is what linux-firmware's copy-firmware.sh installs after the package's
+   patches are applied (WHENCE's File, RawFile and Link entries, with the entries the patches
+   add to WHENCE), with the package's extra-firmware/ folder copied over it. A file a patch
+   adds or changes is in it only when that WHENCE lists it: copy-firmware.sh copies nothing
+   else, so a patch that adds a file and no WHENCE entry changes nothing ROCKNIX installs
+   (firmware.json lists such files under "patch_files_not_installed"). After the copy come
+   ROCKNIX's fixes (remove, link, move,
    copy), read from makeinstall_target's lines as data; a line this module does not know
    stops the import, and a scripts/cleanup.sh found by find_file_path stops it too (exit 3).
 2. The family's CONFIG_EXTRA_FIRMWARE block in packages/linux/package.mk (built into the
@@ -229,6 +233,7 @@ class CopiedTree:
 
     def __init__(self):
         self.nodes: "OrderedDict[str, Node]" = OrderedDict()
+        self.not_installed: list = []   # patched files the patched WHENCE does not list
         self._dirs = None
 
     def add(self, node: Node) -> None:
@@ -289,37 +294,48 @@ class CopiedTree:
         return sorted(q for q in self.nodes if q.startswith(prefix))
 
 
-def build_tree(whence: Whence, lf_tag: str, overlay: list, patched: list) -> CopiedTree:
-    """The copied tree: WHENCE's files and links, then the overlay over them, then the
-    files ROCKNIX's patches add or change. overlay: [(path, rocknix_rel)]; patched:
-    [(path, patch_rel, "added"|"changed")]."""
+def build_tree(whence: Whence, lf_tag: str, overlay: list, patched: list,
+               patch_whence: "Whence | None" = None) -> CopiedTree:
+    """The copied tree, in post_patch's order: copy-firmware.sh copies what the patched
+    WHENCE lists (linux-firmware's entries plus patch_whence's), a file a patch adds or
+    changes with the patch's bytes; then the overlay over them. overlay: [(path,
+    rocknix_rel)]; patched: [(path, patch_rel, "added"|"changed")]. A patched file the
+    patched WHENCE does not list is not copied: it goes to the tree's not_installed."""
     t = CopiedTree()
-    for path, lic in whence.files.items():
-        target = whence.links.get(path)
+    listed = Whence()
+    for w in (whence, patch_whence):
+        if w is None:
+            continue
+        for path, lic in w.files.items():
+            listed.files.setdefault(path, lic)
+        listed.links.update(w.links)
+    for path, lic in listed.files.items():
+        target = listed.links.get(path)
         src_path = path
         if target is not None:
             seen = set()
-            while target in whence.links and target not in seen:
+            while target in listed.links and target not in seen:
                 seen.add(target)
-                target = whence.links[target]
+                target = listed.links[target]
             src_path = target
         t.add(Node(path, OrderedDict([("kind", "linux-firmware"), ("tag", lf_tag), ("path", src_path)]),
                    lic or None, link_to=target))
+    for path, patch_rel, made in patched:
+        if path not in listed.files:
+            t.not_installed.append(OrderedDict([("path", path), ("patch", patch_rel), ("change", made)]))
+            continue
+        n = Node(path, OrderedDict([("kind", "thimsy-release"), ("path", path)]), listed.licence(path) or None)
+        n.made_from = OrderedDict([("patch", patch_rel), ("change", made)])
+        if made == "added":
+            n.note = ("added by ROCKNIX's patch with its WHENCE entry, so copy-firmware.sh installs it; "
+                      "Thimsy ships the patch's text as ROCKNIX's fix")
+        t.add(n)
     for path, rel in overlay:
         old = t.nodes.get(path)
         n = Node(path, OrderedDict([("kind", "rocknix"), ("path", rel)]), None)
         if old is not None:
-            n.replaces = "linux-firmware %s" % path
-        t.add(n)
-    for path, patch_rel, made in patched:
-        old = t.nodes.get(path)
-        n = Node(path, OrderedDict([("kind", "thimsy-release"), ("path", path)]),
-                 old.licence if old is not None else None)
-        n.made_from = OrderedDict([("patch", patch_rel), ("change", made)])
-        if made == "added":
-            n.note = ("added by ROCKNIX's patch; it is not in WHENCE, and copy-firmware.sh installs "
-                      "what WHENCE lists, so ROCKNIX's own image may not carry it (to check); "
-                      "Thimsy keeps it as ROCKNIX's fix")
+            n.replaces = ("linux-firmware %s" % path if old.source.get("kind") == "linux-firmware"
+                          else "%s from ROCKNIX's patch" % path)
         t.add(n)
     return t
 
@@ -328,21 +344,22 @@ _DIFF = re.compile(r"^diff --git a/(\S+) b/(\S+)$")
 
 
 def patch_files(text: str, rel: str) -> list:
-    """[(path, "added"|"changed")] a kernel-firmware patch touches. A binary patch, a
-    deletion, a rename or a change to WHENCE stops the import (a hand port)."""
+    """[(path, "added"|"changed")] a kernel-firmware patch touches, WHENCE left out (see
+    patch_whence). A binary patch, a deletion or a rename stops the import (a hand port)."""
     out = []
     cur = None
     new = False
+
+    def end():
+        if cur is not None and cur != "WHENCE":
+            out.append((cur, "added" if new else "changed"))
     for line in text.splitlines():
         m = _DIFF.match(line)
         if m:
-            if cur is not None:
-                out.append((cur, "added" if new else "changed"))
+            end()
             if m.group(1) != m.group(2):
                 raise ImportError_("%s renames %s: port it by hand" % (rel, m.group(1)))
             cur, new = m.group(2), False
-            if cur == "WHENCE":
-                raise ImportError_("%s changes WHENCE: port it by hand" % rel)
             continue
         if line.startswith("new file mode"):
             new = True
@@ -350,9 +367,37 @@ def patch_files(text: str, rel: str) -> list:
             raise ImportError_("%s deletes %s: port it by hand" % (rel, cur))
         elif line.startswith("GIT binary patch") or line.startswith("Binary files "):
             raise ImportError_("%s changes the binary %s: port it by hand" % (rel, cur))
-    if cur is not None:
-        out.append((cur, "added" if new else "changed"))
+    end()
     return out
+
+
+_WHENCE_ENTRY = re.compile(r"^(File|RawFile|Link):")
+
+
+def patch_whence(text: str, rel: str) -> Whence:
+    """The File, RawFile and Link entries a patch adds to WHENCE (its added lines read as
+    WHENCE text, so an added Licence line gives their licence). A patch that removes or
+    changes an entry stops the import (a hand port)."""
+    added: list = []
+    inside = False
+    in_hunk = False
+    for line in text.splitlines():
+        m = _DIFF.match(line)
+        if m:
+            inside, in_hunk = m.group(2) == "WHENCE", False
+            continue
+        if not inside:
+            continue
+        if line.startswith("@@"):
+            in_hunk = True
+            continue
+        if not in_hunk:
+            continue
+        if line.startswith("+"):
+            added.append(line[1:])
+        elif line.startswith("-") and _WHENCE_ENTRY.match(line[1:]):
+            raise ImportError_("%s removes or changes WHENCE's %r: port it by hand" % (rel, line[1:].strip()))
+    return parse_whence("\n".join(added))
 
 
 def patch_added_text(text: str, path: str):
@@ -694,6 +739,7 @@ class Collected:
         self.lists: list = []
         self.fixes: list = []
         self.packages: list = []
+        self.not_installed: list = []
         self.report: list = []
         self.lf_tag = None
         self.expanded = False
@@ -733,12 +779,22 @@ def collect(tree, family: str, arch: str, builtin: list, cfg80211, option_firmwa
                     if p.is_file():
                         overlay.append((p.relative_to(od).as_posix(), tree.rel(p)))
             patched = []
+            pwhence = Whence()
             pd = kf / "patches"
             if pd.is_dir():
                 for p in sorted(pd.glob("*.patch")):
-                    for path, made in patch_files(tree.read_text(p), tree.rel(p)):
+                    ptext = tree.read_text(p)
+                    for path, made in patch_files(ptext, tree.rel(p)):
                         patched.append((path, tree.rel(p), made))
-            ctree = build_tree(whence, out.lf_tag or "", overlay, patched)
+                    pw = patch_whence(ptext, tree.rel(p))
+                    for path, lic in pw.files.items():
+                        pwhence.files.setdefault(path, lic)
+                    pwhence.links.update(pw.links)
+            ctree = build_tree(whence, out.lf_tag or "", overlay, patched, pwhence)
+            out.not_installed = list(ctree.not_installed)
+            for ni in ctree.not_installed:
+                out.report.append("firmware: %s, %s by %s, has no WHENCE entry: copy-firmware.sh does "
+                                  "not copy it, so it is not installed" % (ni["path"], ni["change"], ni["patch"]))
             out.expanded = True
         for path, exists in dat_lists(tree, family, arch, kf):
             rel = tree.rel(path)
@@ -978,5 +1034,6 @@ def document(family: str, tag: str, commit: str, arch: str, whence_given: bool, 
     d["lists"] = col.lists
     d["fixes"] = col.fixes
     d["packages"] = col.packages
+    d["patch_files_not_installed"] = col.not_installed
     d["entries"] = [e.to_json() for e in col.entries]
     return d

@@ -284,7 +284,7 @@ def build(linux: Path) -> Tuple["OrderedDict[str, bytes]", List[str]]:
                             ("wave", cfg["wave"]), ("board_check_enforced", enforced),
                             ("layout", cfg.get("layout")), ("info_mib", cfg.get("info_mib")),
                             ("questions", questions), ("firmware_source", fw_source), ("firmware_lists", lists)])
-        meas = (cfg.get("firmware_reading") or {}).get("measured")
+        meas = cfg.get("firmware_measured")
         if meas:
             fdoc["firmware_measured"] = meas
         fdoc["fixes"] = fixes
@@ -443,8 +443,9 @@ def fat_geometry(part_bytes: int) -> Dict[str, int]:
     """The info FAT's shape for a partition size (DEVICE-CATALOG.md 6.1, 6.1.1), by the rule
     the installer's fatpack.rs uses: FAT16 from 16 MiB, FAT12 below; 512-byte sectors, 1
     reserved sector, two FATs, 512 root entries; the smallest power-of-two cluster that gives
-    a FAT12 of 16 to 4,068 clusters or a FAT16 of 4,101 to 32,768 clusters (4 KiB clusters at
-    128 MiB). card_image.py's 1 MiB FAT12 (one sector a cluster) is this rule's answer too."""
+    a FAT12 of 16 to 4,068 clusters or a FAT16 of 4,101 to 32,768 clusters (2 KiB clusters at
+    64 MiB, 4 KiB at 128 MiB, 8 KiB at 256 MiB). card_image.py's 1 MiB FAT12 (one sector a
+    cluster) is this rule's answer too."""
     if part_bytes % 512 or part_bytes // 512 < 64:
         raise CatalogError("an info partition of %d bytes is not supported" % part_bytes)
     total = part_bytes // 512
@@ -623,6 +624,15 @@ def check(linux: Path, *, release: bool = False, sizes: Optional[Dict[str, Dict[
     for (fam, prod), sets in variants.items():
         if len(set(sets)) != len(sets):
             problems.append("%s/%s: two variants with the same answers" % (fam, prod))
+    # the family's info size against everything ROCKNIX installs for it, measured
+    # (docs/linux/firmware-sizes.md): the first pass puts that whole list on each card
+    for f in doc["families"]:
+        meas = f.get("firmware_measured")
+        if f["info_mib"] and meas:
+            ok, how = pack_fits([], f["info_mib"] * MIB, {}, bound=meas)
+            if not ok:
+                problems.append("%s: the measured firmware (%d files, %d bytes) does not fit the %d MiB info "
+                                "FAT (%s)" % (f["family"], meas["files"], meas["bytes"], f["info_mib"], how))
     return problems, warnings
 
 

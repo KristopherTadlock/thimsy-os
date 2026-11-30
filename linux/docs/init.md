@@ -137,8 +137,8 @@ pack (`CONFIG_EXTRA_FIRMWARE` is for that). The kernel options are in
 `NLS_CODEPAGE_437`, `NLS_ISO8859_1`, `NLS_UTF8`, `FW_LOADER`, and the
 conformance check holds the NLS of whatever `FAT_DEFAULT_IOCHARSET` a family
 sets. The 1 MiB info FAT of today's layout has no `firmware/` folder, so today
-every card boots without a pack; the 128 MiB FAT16 info of the catalog design
-is the next layout change.
+every card boots without a pack; the 64 MiB FAT16 info of the catalog design
+(256 MiB on SM8550, docs/linux/firmware-sizes.md) is the next layout change.
 
 ### The board check (DEVICE-CATALOG.md 7)
 

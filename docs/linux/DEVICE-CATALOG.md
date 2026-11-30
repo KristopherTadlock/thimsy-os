@@ -46,9 +46,11 @@ library), OA-56.
   family**, after ROCKNIX's own fixes. Narrowing per device comes later,
   after testing, through overrides. On RK3566 that is about 42 MiB.
 - **Firmware lives in the info partition**, entry 5, the FAT that OA-2 put on
-  every card. It grows from 1 MiB to a size per family (128 MiB on RK3566)
-  and becomes FAT16. Its bytes follow one written spec (6.1.1), which both
-  the installer's engine and `tools/card_image.py` implement. `S00base`
+  every card. It grows from 1 MiB to a size per family (64 MiB on RK3566
+  and every other family but SM8550, which takes 256 MiB; measured in
+  [firmware-sizes.md](firmware-sizes.md)) and becomes FAT16. Its bytes
+  follow one written spec (6.1.1), which both the installer's engine and
+  `tools/card_image.py` implement. `S00base`
   mounts it read-only and points the kernel's firmware loader at it before
   any module loads.
 - **The release publishes each device's card as parts** (D13): the
@@ -108,7 +110,12 @@ corrected there.
   `cirrus/` (4 CS35L41 files), `panels/` (10 H700 `.panel` files) and
   `rtl_bt/` (`rtl8723ds`, `rtl8723fu`, `rtl8761b`, `rtl8852bs` firmware and
   configs). Its `patches/` holds one patch, which adds
-  `brcm/brcmfmac43430-sdio.txt` and `brcm/brcmfmac43455-sdio.txt`.
+  `brcm/brcmfmac43430-sdio.txt` and `brcm/brcmfmac43455-sdio.txt` (Raspberry
+  Pi 3B and 3B+ NVRAM, from LibreELEC in 2018) but no WHENCE entry for them,
+  so `copy-firmware.sh` never copies them and ROCKNIX's images do not carry
+  them. No catalogued device has a BCM43430 or BCM43455 (the GameForce Ace's
+  AP6256 is a BCM43456, from `ap6256-firmware`). The importer leaves them
+  out too (5.1).
 - `makeinstall_target` builds one list of `.dat` files:
   1. `config/kernel-firmware.dat` if `find_file_path` finds one; else the
      package's `firmwares/any.dat` and `firmwares/${TARGET_ARCH}.dat`;
@@ -170,8 +177,13 @@ corrected there.
   284 files, **43,457,739 bytes (41.4 MiB)**. By folder: `rtw89/` 24.8 MiB
   (17 files), `brcm/` 10.4 MiB (101), `arm/` 1.7 MiB, `rtl_bt/` 1.4 MiB (46),
   `rtlwifi/` 1.2 MiB, `rtw88/` 0.8 MiB (11), the rest under 1 MiB. ROCKNIX's
-  overlay and patch add about 0.3 MiB, `extra-firmware` one small file. The
-  ARC-D and the ARC-S read the same list, so both get about 42 MiB.
+  overlay adds a net 243,424 bytes (6 `rtl_bt/` files added, 2 replaced),
+  the patch adds nothing installed (its two `.txt` files have no WHENCE
+  entry), `extra-firmware` one file of 144,920 bytes and `regulatory.db`
+  with its signature 7,465 bytes: **293 files, 43,853,548 bytes (41.8 MiB)**,
+  42.3 MiB on the 64 MiB FAT16 with its 2 KiB clusters. The ARC-D and the
+  ARC-S read the same list, so both get about 42 MiB. Every family's
+  figures, measured the same way: [firmware-sizes.md](firmware-sizes.md).
 - Other firmware packages beside `kernel-firmware`: `RTL8188FU-firmware`,
   `ap6256-firmware`, `ap6611s-firmware`, `esp8089-firmware`,
   `g610-mali-csffw`, `ibt-firmware`, `iwlwifi-firmware`, `extra-firmware`.
@@ -323,8 +335,9 @@ One entry per file the device's card holds:
     that source is a Git host with raw file URLs at a commit; `repo`,
     `commit`, `path`.
   - `thimsy-release`: a file the release makes itself and publishes in
-    `thimsy-linux-<release>-firmware-fixes.tar`: files added by ROCKNIX's
-    `kernel-firmware/patches/*.patch`, files from packages whose source has
+    `thimsy-linux-<release>-firmware-fixes.tar`: files ROCKNIX's
+    `kernel-firmware/patches/*.patch` add or change, when the patched WHENCE
+    lists them (none at the tag, 5.1), files from packages whose source has
     no raw URLs (a tarball only), and Thimsy's own per-device fixes after
     testing. `made_from` records how (the patch path, the package and its
     version).
@@ -571,8 +584,9 @@ ARC-S.
 - **Patterns expanded.** A new `--linux-firmware DIR` (a linux-firmware
   checkout at ROCKNIX's `PKG_VERSION`; its WHENCE replaces `--whence`) turns
   each pattern into the files WHENCE installs (File, RawFile and Link
-  entries, as `copy-firmware.sh` installs them), with the overlay and the
-  patches applied on top, by ROCKNIX's rule: shell glob, then every file
+  entries, as `copy-firmware.sh` installs them after the patches, with the
+  entries the patches add), then the overlay on top, in `post_patch`'s
+  order, by ROCKNIX's rule: shell glob, then every file
   under each match at any depth. A pattern that matches nothing stops the
   import, as it stops ROCKNIX's build ("Firmware pattern does not exist").
   Without `--linux-firmware`, patterns stay patterns, marked `unexpanded`, and
@@ -583,8 +597,14 @@ ARC-S.
 - **Scope.** Every file of the expanded list is `device` scope in the first
   pass (4.2).
 - **The overlay, the patches, the other packages and `extra-firmware`** as
-  sources (4.2). Patches are read for the files they add; a patch that
-  changes an existing binary stops the import.
+  sources (4.2). Patches are read for the files they add or change and for
+  the WHENCE entries (File, RawFile, Link) they add. A patched file counts
+  as installed only when WHENCE or the patch's own WHENCE lines list it,
+  because `copy-firmware.sh` copies nothing else; the others go to
+  `firmware.json`'s `patch_files_not_installed` and the import's report. So
+  ROCKNIX's two Broadcom `.txt` files are left out, as ROCKNIX's images
+  leave them out. A patch that changes an existing binary, deletes or
+  renames a file, or removes a WHENCE entry stops the import.
 - **Licences recorded, never enforced.** `apply_policy` becomes
   `record_licence`: no `decision`, `reason` or `fetch_candidate` fields;
   `licence` and `licence_note` instead. `firmware.json` gets `"format": 2`
@@ -617,28 +637,38 @@ THIMSY-INFO (FAT16)
     LICENCES/         the licence texts the entries name
 ```
 
-- **Size per family**, from `board/<family>/card.conf` (`CARD_INFO_MIB`):
-  **RK3566 128 MiB**, QEMU 1 MiB (no firmware), later families as their
-  firmware needs (Qualcomm about 128 MiB too, a guess). RK3566's first-pass
-  pack is about 42 MiB (section 3), so 128 MiB leaves room for newer
-  linux-firmware tags (`rtw89/` alone grew to 24.8 MiB) **without moving the
-  games start in a later release**: the games start must stay where it is,
-  or writing a new release over a used card would no longer leave the old
-  library's boot region where D60 looks for it (OA-7, device-safety-2). It
-  stays right behind `data`, the image still ends 1 MiB after it, and games
-  still starts 2 MiB after that boundary: on RK3566 info is 2408 to 2536 MiB,
-  the image ends at 2537 MiB, games starts at 2538 MiB. This moves the games
-  start once, from 2411 MiB, before any Linux card has shipped (W7-CARD-10's
-  reason holds). D60firstboot already computes the games start from the last
-  entry, so only its comments and the docs change.
-- **FAT16** when the partition is 16 MiB or more, FAT12 below. At 128 MiB the
-  clusters are 4 KiB (32,731 clusters), so the slack of about 300 files is
-  about 0.6 MiB. The rule is the installer's `fatpack.rs`: the smallest
-  power-of-two cluster that gives a FAT16 of 4,101 to 32,768 clusters (a
-  FAT12 of 16 to 4,068). Microsoft's table would take 2 KiB (65,399
-  clusters, also valid FAT16), but both writers must make the same bytes, so
-  one rule holds for both: `card_image.py`'s 1 MiB FAT12 (512-byte clusters)
-  is that rule's answer, and `tools/catalog.py`'s fit count uses it too.
+- **Size per family**, from `board/<family>/card.conf` (`CARD_INFO_MIB`)
+  and `families.json`'s `info_mib`, measured in
+  [firmware-sizes.md](firmware-sizes.md): **64 MiB** for every family but
+  SM8550, **256 MiB** for SM8550 (its full list is 160 MiB, most of it
+  per-board ADSP images; no one device needs more than 42.9 MiB), QEMU 1 MiB
+  (no firmware). One size per family, since the layout is per family; no
+  family needs a different size per device. RK3566's first-pass pack is
+  42.3 MiB on the FAT (section 3), so 64 MiB leaves 21.6 MiB for newer
+  linux-firmware tags (`rtw89/` alone is 24.8 MiB). RK3588 (1.9 MiB free)
+  and SM8750 (4.3 MiB free) fit today; 128 MiB for their growth is an open
+  owner question (section 9, question 11). The size is chosen once **so the
+  games start does not move in a later release**: the games start must stay
+  where it is, or writing a new release over a used card would no longer
+  leave the old library's boot region where D60 looks for it (OA-7,
+  device-safety-2). It stays right behind `data`, the image still ends 1 MiB
+  after it, and games still starts 2 MiB after that boundary: on RK3566 info
+  is 2408 to 2472 MiB, the image ends at 2473 MiB, games starts at 2474 MiB.
+  This moves the games start once, from 2411 MiB, before any Linux card has
+  shipped (W7-CARD-10's reason holds). D60firstboot already computes the
+  games start from the last entry, so only its comments and the docs
+  change.
+- **FAT16** when the partition is 16 MiB or more, FAT12 below. At 64 MiB the
+  clusters are 2 KiB (32,695 clusters, a data area of 63.86 MiB), so the
+  slack of about 300 files is about 0.3 MiB (273,981 bytes on RK3566); at
+  256 MiB (SM8550) they are 8 KiB (32,749 clusters). The rule is the
+  installer's `fatpack.rs`: the smallest power-of-two cluster that gives a
+  FAT16 of 4,101 to 32,768 clusters (a FAT12 of 16 to 4,068). Microsoft's
+  table gives the same 2 KiB at 64 MiB; at 128 and 256 MiB it would take
+  half the engine's cluster (about 65,400 clusters, also valid FAT16), but
+  both writers must make the same bytes, so one rule holds for both:
+  `card_image.py`'s 1 MiB FAT12 (512-byte clusters) is that rule's answer,
+  and `tools/catalog.py`'s fit count uses it too.
 - `firmware/` and `firmware.json` carry the hidden and system attributes, so a
   PC shows only the README before the first boot.
 - **Android and PCs see one drive, as before.** Before the first boot, info is
@@ -791,7 +821,7 @@ files included.
 - `card_image.py info`: `--size` from the cfg as now; FAT16 at 16 MiB and
   more, by the spec (6.1.1); an empty `firmware/` directory and no
   `firmware.json` in the image genimage writes.
-- `board/rk3566/genimage.cfg`: `info` size 128M, image size 2537M; comments
+- `board/rk3566/genimage.cfg`: `info` size 64M, image size 2473M; comments
   updated.
 - IMPLEMENTATION E.6, `linux/docs/init.md` (S00base, D60's offsets, D62, the
   board check), `board/common/card-info/README.txt`.
@@ -927,8 +957,10 @@ and one `Link:`.
   installable needs parts, a layout and a `board_id`.
 - `test_check_refuses_case_clash`, `..._bad_fat_name`, `..._absolute_or_dotdot`,
   `..._too_large_for_info`, `..._unexpanded_pattern`, `..._no_board_id`.
-- `test_rk3566_first_pass_fits_info`: the section 3 sizes fit 128 MiB by the
-  spec's count.
+- `test_rk3566_first_pass_fits_info`: the section 3 sizes fit 64 MiB by the
+  spec's count; `test_every_family_has_an_info_size_its_measured_list_fits`
+  and `test_check_refuses_a_family_whose_measured_list_does_not_fit`
+  (`firmware_measured`, firmware-sizes.md).
 - `test_lock_with_fake_fetcher`: a fetcher stub returns bytes per URL; the
   lock records sizes and hashes, drops a failing URL, fails an entry with none,
   fails when two URLs disagree; `manifest_version` goes up on a second lock.
@@ -944,15 +976,15 @@ and one `Link:`.
 - `test_fixes_tar_is_deterministic`.
 - `test_cards_json_matches_schema`.
 
-`tests/test_card_image.py`: `test_fat16_info_at_128_mib` (4 KiB clusters),
+`tests/test_card_image.py`: `test_fat16_info_at_64_mib` (2 KiB clusters),
 `test_fat12_below_16_mib`, `test_info_has_empty_firmware_dir_hidden`,
 `test_fwpack_matches_golden` (with and without firmware, byte for byte with
 `fixtures/fwpack/`), `test_fwpack_golden_hash_recorded`,
 `test_fwpack_same_bytes_twice`, `test_fwpack_refuses_overflow`.
 
 `tests/test_layout.py` and `tests/test_gpt_check.py`:
-`test_info_size_from_card_conf`, `test_image_ends_a_mib_after_a_128_mib_info`,
-`test_games_start_2538_mib_on_rk3566`, `test_refuses_info_over_256_mib`.
+`test_info_size_from_card_conf`, `test_image_ends_a_mib_after_a_64_mib_info`,
+`test_games_start_2474_mib_on_rk3566`, `test_refuses_info_over_256_mib`.
 
 `tests/test_defconfig.py`: `test_kernel_critical_has_vfat_nls_options`
 (`[all]` holds `FAT_FS`, `VFAT_FS`, `NLS`, `NLS_CODEPAGE_437`, `NLS_ISO8859_1`,
@@ -997,7 +1029,7 @@ the session hands `umtprd` (mtp_plan), `TEST(MtpStorages, InfoIsNeverOffered)`
    it does not need to a pack, from `declared_by` and the test, one override
    at a time.
 3. **Info FAT or a separate entry.** Recommend the info FAT (6.1). Check on the
-   ARC-D in Phase 0 that Android's vold mounts a 128 MiB FAT16 basic-data
+   ARC-D in Phase 0 that Android's vold mounts a 64 MiB FAT16 basic-data
    entry without a set-up prompt, as it does the 1 MiB FAT12; if not, move to
    a separate Linux-reserved entry.
 4. **The root's `/lib/firmware`.** Recommend empty (6.4), so one place holds a
@@ -1028,6 +1060,13 @@ the session hands `umtprd` (mtp_plan), `TEST(MtpStorages, InfoIsNeverOffered)`
 10. **The board check without mainline U-Boot.** See section 7's last case:
     turn the eMMC controller on in the ARC-S DTB, or accept that an ARC-S card
     in an ARC-D is caught only by U-Boot. Decided in Phase 0 with the route.
+11. **Headroom on RK3588 and SM8750.** Their full lists fit 64 MiB with
+    1.9 and 4.3 MiB free (firmware-sizes.md); a newer linux-firmware tag may
+    not fit, and the size cannot change once a card has shipped (6.1).
+    Recommend: keep 64 MiB until the family is imported, measure
+    linux-firmware's growth across recent tags first (TODO.md), and take
+    128 MiB before the family's first card if that growth would fill the
+    space. For the owner.
 
 ## 10. Changes after the review (2026-11-29)
 
@@ -1038,8 +1077,11 @@ the session hands `umtprd` (mtp_plan), `TEST(MtpStorages, InfoIsNeverOffered)`
 - Scope: every file of the family's list is on the card in the first pass;
   the `accessory` scope and the default-off `usb-wifi` pack are gone;
   `declared_by` records what the built drivers declare.
-- Info partition: 128 MiB on RK3566 (from 32), FAT16 with 4 KiB clusters,
-  games at 2538 MiB, chosen so the games start does not move again.
+- Info partition: a size per family, chosen so the games start does not
+  move again. First 128 MiB on RK3566 (from 32); then, after every family's
+  firmware was measured (firmware-sizes.md), 64 MiB on RK3566 and every
+  family but SM8550 (256 MiB): FAT16 with 2 KiB clusters, games at 2474 MiB
+  on RK3566.
 - Fixes: a `remove` kind with conditions; `cleanup.sh` stops the import.
 - Parts (D13): the release publishes each device's card parts and the
   layout, and complete images only for certified devices; a parity check
@@ -1070,8 +1112,10 @@ loadable firmware (6.4), `thimsy-firmware-builtin` (6.3), U-Boot's board
 check (7), and the C++ parts (6.2, 7, 8).
 
 Three readings differ from this file and are noted in E.7.1: the patch's
-`.txt` files are not in WHENCE, so `copy-firmware.sh` may not copy them in
+`.txt` files are not in WHENCE, so `copy-firmware.sh` does not copy them in
 ROCKNIX's own build; SM8750's `FIRMWARE` is empty though `extra-firmware`
 has an SM8750 folder; and a 128 MiB FAT16 takes 2 KiB clusters by Microsoft's
-table. The last one is settled: the installer's `fatpack.rs` rule gives 4 KiB
-(6.1), and `catalog.py` uses that rule.
+table. The first is settled: the importer leaves such files out (5.1). The
+last is settled too: the installer's `fatpack.rs` rule gives 4 KiB at
+128 MiB (6.1), `catalog.py` uses that rule, and at 64 MiB, the size now
+chosen, both rules give 2 KiB.
