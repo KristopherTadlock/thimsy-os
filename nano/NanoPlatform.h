@@ -429,11 +429,12 @@ class InputPolicy {
 // --- GamePause (W28-android-pause) ---------------------------------------------------------------
 // Pauses the game under Nano's overlays and undoes it (OA-69 Q4, OA-71, OA-72). Shared code decides
 // when (overlaypause::Hold in NanoOverlayPause.h, kept by NanoMenuOverlay.cpp); the platform decides
-// how. The firmware's runs the driver the game's hotkey profile names: ShaderControl's
-// NanoPauseActivity, RetroArch's command port or SIGSTOP (platform/firmware/GamePause.cpp). Linux's
-// asks the stage for reason `menu` on stage.sock, the hook's gate plus RetroArch's PAUSE_TOGGLE
-// (docs/linux/overlay.md 2A.5 and section 6; platform/linux/GamePause.cpp). The host's records each
-// call (platform/host/FakeGamePause.cpp). Every call is safe when nothing is paused.
+// how, and which call each exit makes is overlaypause::releaseCall's. The firmware's runs the driver
+// the game's hotkey profile names: ShaderControl's NanoPauseActivity, RetroArch's command port or
+// SIGSTOP (platform/firmware/GamePause.cpp). Linux's asks the stage for reason `menu` on stage.sock
+// (RetroArch's PAUSE_TOGGLE) and closes the plane hook's gate (docs/linux/overlay.md 2A.5 and section
+// 6; platform/linux/GamePause.cpp). The host's records each call (platform/host/FakeGamePause.cpp).
+// Every call is safe when nothing is paused.
 class GamePause {
  public:
     virtual ~GamePause() = default;
@@ -444,10 +445,15 @@ class GamePause {
     virtual void pause(const std::string& package) = 0;
     virtual void resume() = 0;
 
-    // The game is closing while paused (Close Current App, Kill All, a launch over it, a power-off).
-    // It is not resumed first: with exitKey, the platform only lets the exit key Nano sends next
-    // reach the game, and returns once it can; without, it clears its pause after the game has gone.
-    // Blocks until that is done (a few seconds at most), so call it off the render thread.
+    // The game is closing while paused (Close Current App, Kill All, a launch over it, a power-off,
+    // the microSD move's RetroArch stop). It is not resumed first: with exitKey, the platform only
+    // lets the exit key Nano sends next reach the game, and returns once it can, whether or not the
+    // overlay is still up (firmware: the pause activity finished and the game back in front; Linux:
+    // the hook's gate opened, and no `resume`, so RetroArch gets no PAUSE_TOGGLE back); without, it
+    // clears its pause after the game has gone (Linux: the gate opened at once). Blocks until that is
+    // done (a few seconds at most on the firmware), so call it off the render thread; a power-off
+    // (prepareShutdown) may call it there, since it blocks that thread for seconds anyway while the
+    // game saves.
     virtual void abandon(bool exitKey) = 0;
 
     // The game is kept running while another app starts over it (Keep Running in Background, a

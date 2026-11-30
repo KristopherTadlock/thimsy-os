@@ -14,28 +14,22 @@
  * limitations under the License.
  */
 
-// The host's nanoplat::GamePause (W28-android-pause). There is no game on the host: each call is
-// recorded and told to the runner as {"ev":"pause","op":"pause"|"resume"|"abandon"|"resume_kept"|"recover",...},
-// so a scenario can check when the overlay pauses and resumes the game.
+// The host's nanoplat::GamePause (W28-android-pause). There is no game on the host: each call is told
+// to the runner as {"ev":"pause","op":"pause"|"resume"|"abandon"|"resume_kept"|"recover",...}.
+//
+// TODO(overlay.md O2/O5): nothing reads these events yet. nano-headless leaves out the --overlay
+// instance (main_headless.cpp), so no host scenario can summon the overlay, close it or run Close
+// Game. When O2 brings `--overlay` to the host (FakeOverlayLayer), add the scenario: summon, open the
+// map from the Quick Menu, close, then Close Game, expecting one pause, then one resume or one
+// abandon. The pause's logic is unit-tested meanwhile (test/unit/NanoOverlayPause_test.cpp).
 #pragma once
 
 #include <memory>
-#include <string>
 
 #include "NanoPlatform.h"
 
 namespace nanohost {
 
-// What the fake game pause has been asked, for tests.
-struct GamePauseRecord {
-    int pauses = 0, resumes = 0, abandons = 0, keptResumes = 0, recovers = 0;
-    std::string package;   // the last pause's
-    bool lastExitKey = false;
-};
-
 std::unique_ptr<nanoplat::GamePause> createFakeGamePause();
-
-// The record of the most recently made fake game pause (zeros before one is made).
-GamePauseRecord gamePauseRecord();
 
 }  // namespace nanohost

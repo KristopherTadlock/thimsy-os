@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// The Linux game pause (GamePause.h): the stage's `pause` and `resume` verbs.
+// The Linux game pause (GamePause.h): the stage's `pause` and `resume` verbs, and the hook's gate.
 
 #define LOG_TAG "ThimsyPause"
 
@@ -46,7 +46,8 @@ std::string stagePathFor(const Options& options) {
 
 }  // namespace
 
-LinuxGamePause::LinuxGamePause(Options options) : stagePath_(stagePathFor(options)) {}
+LinuxGamePause::LinuxGamePause(Options options)
+    : stagePath_(stagePathFor(options)), gate_(std::move(options.gate)) {}
 
 bool LinuxGamePause::send(const char* verb) {
     struct sockaddr_un addr;
@@ -78,23 +79,42 @@ bool LinuxGamePause::send(const char* verb) {
     return ok;
 }
 
+void LinuxGamePause::gate(bool on) {
+    const char* verb = on ? "pause on" : "pause off";
+    if (!gate_) {
+        ALOGI("game pause: no hook connection; `%s` not sent", verb);
+        return;
+    }
+    if (!gate_(on)) ALOGW("game pause: `%s` not sent to the hook", verb);
+}
+
+void LinuxGamePause::setGate(Gate gate) {
+    std::lock_guard<std::mutex> lock(mu_);
+    gate_ = std::move(gate);
+}
+
 void LinuxGamePause::pause(const std::string& package) {
     std::lock_guard<std::mutex> lock(mu_);
     if (paused_) return;
     paused_ = send("pause");
-    if (paused_) ALOGI("game pause: the stage holds %s (reason menu)", package.c_str());
+    if (!paused_) return;
+    gate(true);
+    ALOGI("game pause: the stage holds %s (reason menu), gate closed", package.c_str());
 }
 
 void LinuxGamePause::resume() {
     std::lock_guard<std::mutex> lock(mu_);
     if (!paused_) return;
+    gate(false);       // first: a gated game would not read RetroArch's PAUSE_TOGGLE
     send("resume");
     paused_ = false;
 }
 
 void LinuxGamePause::abandon(bool) {
     std::lock_guard<std::mutex> lock(mu_);
-    paused_ = false;   // the stage drops reason `menu` with the game (GamePause.h)
+    if (!paused_) return;
+    gate(false);       // the exit key, QUIT or SIGTERM must reach the game; no `resume` (GamePause.h)
+    paused_ = false;   // the stage drops reason `menu` with the game's `close`
 }
 
 bool LinuxGamePause::paused() const {

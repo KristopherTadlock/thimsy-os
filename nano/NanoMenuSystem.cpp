@@ -721,8 +721,10 @@ void NanoMenu::prepareShutdown(const char* action) {
     if (mOverlayMode && mOverlayShown) {
         ALOGI("NanoMenu: dismissing overlay before graceful shutdown so the game receives ESC");
         // The game is closing, not resumed (OA-69 Q4): its pause lets the ESC through first and
-        // returns once the game can take it (the pause activity gone, the game back in front).
-        if (overlayGameRelease()) nanoplat::get().pause->abandon(true);
+        // returns once the game can take it (the pause activity gone and the game back in front;
+        // Linux: the hook's gate open). It blocks this render thread, as the power-off already
+        // does for seconds below while the game saves (NanoPlatform.h allows it here).
+        overlayPauseRelease(overlaypause::releaseCall(overlayGameRelease(), false, true, false));
         property_set("sys.gammaos.nano.show_overlay", "0");
         overlayHide();
         usleep(300000);   // ~300ms for the layer removal + focus to settle

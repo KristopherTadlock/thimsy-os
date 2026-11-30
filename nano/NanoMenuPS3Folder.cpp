@@ -20,7 +20,6 @@
 #include "NanoRaConfig.h"
 #include "NanoScummvmList.h"
 #include "NanoSdMove.h"       // sdStopIfRunning
-#include "NanoPlatform.h"     // GamePause: RetroArch's pause lets its ESC through
 
 #include <dirent.h>
 #include <linux/input.h>   // BTN_WEST
@@ -878,12 +877,16 @@ void NanoMenu::fileCopyThreadFunc(std::vector<FileCopyPair> pairs) {
         if (stopRa && isRetroArchRunning()) {
             // RetroArch rewrites its config on exit: ask it to save and quit first (as a power-off
             // does), and stop it only if it does not.
-            // Paused under the overlay through lifecycle, it has lost its focus to the pause activity
-            // and would never see the ESC (it would be force-stopped without its save): the pause
-            // lets the ESC through first, as Close Game's does, without resuming it (abandon(true);
-            // retroarch_cmd keeps its focus and is left as it is). The render thread's hold still
-            // counts the menu; its resume at the hide then finds nothing held and does nothing.
-            if (heldPkg.find("retroarch") != std::string::npos) nanoplat::get().pause->abandon(true);
+            // Paused under the overlay, it would never see the ESC (lifecycle: it has lost its focus
+            // to the pause activity; Linux: it is blocked at the hook's gate) and would be
+            // force-stopped without its save: the pause lets the ESC through first, as Close Game's
+            // does, without resuming it (retroarch_cmd keeps its focus and is left as it is).
+            // This runs outside the Hold, which belongs to the render thread: the overlay stays up
+            // and its hold still counts the menu, so its resume at the hide reaches the platform,
+            // which finds nothing of its own left to undo after the abandon (firmware: the worker
+            // holds nothing; Linux: no pause outstanding) and sends nothing.
+            overlayPauseRelease(overlaypause::releaseCall(heldPkg.find("retroarch") != std::string::npos,
+                                                          false, true, false));
             property_set("sys.gammaos.nano.drop_input", "0");
             property_set("sys.gammaos.nano.overlay_esc", "1");
             for (int i = 0; i < 50 && isRetroArchRunning(); i++) {

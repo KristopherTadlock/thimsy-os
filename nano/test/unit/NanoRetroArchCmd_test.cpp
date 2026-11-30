@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// RetroArch's command-port rules (NanoRetroArchCmd.h), the one copy Android's retroarch_cmd driver
+// and Linux's thimsy-stage share: GET_STATUS's answer, and when PAUSE_TOGGLE is sent.
+
+#include <gtest/gtest.h>
+
+#include "NanoRetroArchCmd.h"
+
+using namespace thimsyra;
+
+TEST(RetroArchCmd, ParsesGetStatus) {
+    EXPECT_EQ(RaStatus::kPlaying, parseRaStatus("GET_STATUS PLAYING super_nes,Chrono Trigger,crc32=2d206bf7\n"));
+    EXPECT_EQ(RaStatus::kPaused, parseRaStatus("GET_STATUS PAUSED n64,Mario,crc32=0\n"));
+    EXPECT_EQ(RaStatus::kContentless, parseRaStatus("GET_STATUS CONTENTLESS"));
+    EXPECT_EQ(RaStatus::kContentless, parseRaStatus("GET_STATUS CONTENTLESS\n"));
+    EXPECT_EQ(RaStatus::kNoAnswer, parseRaStatus(""));
+    EXPECT_EQ(RaStatus::kNoAnswer, parseRaStatus("GET_STATUS"));
+    EXPECT_EQ(RaStatus::kNoAnswer, parseRaStatus("GET_STATUS RUNNING x"));
+    EXPECT_EQ(RaStatus::kNoAnswer, parseRaStatus("GET_STATUS PLAYINGX a,b"));   // the word, not a prefix
+    EXPECT_EQ(RaStatus::kNoAnswer, parseRaStatus("VERSION 1.22.2"));
+}
+
+TEST(RetroArchCmd, APlayerPausedRetroArchStaysPaused) {
+    EXPECT_TRUE(raToggleAtPause(RaStatus::kPlaying));
+    EXPECT_FALSE(raToggleAtPause(RaStatus::kPaused));        // the player paused it: left as it is
+    EXPECT_FALSE(raToggleAtPause(RaStatus::kContentless));
+    EXPECT_FALSE(raToggleAtPause(RaStatus::kNoAnswer));
+    EXPECT_TRUE(raToggleAtResume(true, RaStatus::kPaused));
+    EXPECT_FALSE(raToggleAtResume(false, RaStatus::kPaused)); // still the player's pause
+    EXPECT_FALSE(raToggleAtResume(true, RaStatus::kPlaying)); // already running: a toggle would pause it
+    EXPECT_FALSE(raToggleAtResume(true, RaStatus::kNoAnswer));
+}

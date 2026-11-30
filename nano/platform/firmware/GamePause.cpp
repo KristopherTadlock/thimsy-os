@@ -26,15 +26,24 @@
 //                  the path pspClockFreezeApp used, now shared by the clock and the menu.
 //   retroarch_cmd  GET_STATUS on RetroArch's command port (127.0.0.1:55355, network_cmd_enable), and
 //                  PAUSE_TOGGLE only when it answers PLAYING; toggled back only if Nano toggled it and
-//                  it is still PAUSED. RetroArch keeps its focus, and a game the player paused stays
-//                  paused. No answer (the port is off, as Thimsy ships it): the fallback.
+//                  it is still PAUSED (NanoRetroArchCmd.h). RetroArch keeps its focus, and a game the
+//                  player paused stays paused. No answer (the port is off, as Thimsy ships it): the
+//                  fallback.
 //   sigstop        SIGSTOP of the package's processes, recorded first in NanoMenuOverlay.cpp's frozen
 //                  marker so its SIGTERM handler and its start-up pass continue them. Opt-in only.
 //   none           nothing: the game runs under the menu.
+//
+// Everything that needs no device is shared and host-tested (NanoOverlayPause.h,
+// test/unit/NanoOverlayPause_test.cpp): the queue (PauseQueue: the skipped pause-then-resume, the
+// tickets abandon and resumeKept wait on), the worker's state (PauseWorker: the driver then its
+// fallback, what abandon undoes, when the 30 s re-arm runs), the profile lookup (choiceForPackage)
+// and the respawn record (formatRecord, parseRecord, recoverAction). This file is the Drivers they
+// call (am start, the UDP socket, /proc, kill and file I/O), plus the thread and its mutex.
+//
 // Requests run in order on one worker thread, so the render thread never waits on `am`, and a pause
-// still being sent can never land after the resume that followed it. The worker's own fields (the
-// package, the driver, what it did) are touched by the worker alone. The platform is never
-// destroyed (NanoPlatform.h), so the detached worker may keep `this`.
+// still being sent can never land after the resume that followed it. The PauseWorker and the driver
+// fields below are touched by the worker alone. The platform is never destroyed (NanoPlatform.h), so
+// the detached worker may keep `this`.
 
 #define LOG_TAG "GammaOSNano"
 
@@ -54,7 +63,6 @@
 
 #include <chrono>
 #include <condition_variable>
-#include <deque>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -69,20 +77,26 @@
 #include "GamePause.h"
 #include "NanoHotkeys.h"
 #include "NanoJson.h"
-#include "NanoMenu.h"   // nanoThreadNormalPriority
 #include "NanoOverlayPause.h"
 #include "NanoPlatform.h"
+#include "NanoThreadPriority.h"
 
 namespace android {
 namespace {
 
 using overlaypause::Choice;
 using overlaypause::Driver;
+using overlaypause::Kind;
+using overlaypause::Outcome;
+using overlaypause::PauseQueue;
+using overlaypause::PauseRecord;
+using overlaypause::PauseWorker;
 using overlaypause::RaStatus;
-using overlaypause::Undo;
+using overlaypause::Recovery;
+using overlaypause::Request;
 
 constexpr const char* kPauseActivity = "com.gammaos.shadercontrol/.NanoPauseActivity";
-// What the worker holds, "<driver> <toggled> <package>", written before it acts, so a later overlay
+// The respawn record (overlaypause::PauseRecord), written before the worker acts, so a later overlay
 // process undoes it (recover()) if this one dies while it holds the game.
 constexpr const char* kPausedMarker = "/data/local/tmp/.nano_overlay_paused";
 // NanoMenuOverlay.cpp's record of SIGSTOPped pids (kOverlayFrozenMarker), one per line: its SIGTERM
@@ -95,32 +109,20 @@ constexpr int kFrontWaitMs = 1500;   // the game back in front after the finish,
 constexpr int kGoneWaitMs = 3000;    // the closing game's processes ending, before the finish
 constexpr int kAbandonWaitMs = kGoneWaitMs + 3000;   // and the am calls around it
 
-// A profile's package entry: exact, or a prefix ending in '*' (gammapad's rule, as the button map's).
-bool packageMatches(const std::string& entry, const std::string& pkg) {
-    if (!entry.empty() && entry.back() == '*') return pkg.compare(0, entry.size() - 1, entry, 0, entry.size() - 1) == 0;
-    return !entry.empty() && entry == pkg;
-}
-
-Choice choiceOf(const njson::Value& profile) {
-    const njson::Value* p = profile.find("pause");
-    if (!p || !p->isObject()) return Choice();
-    return overlaypause::choiceFrom(p->getString("driver"), p->getString("fallback"));
-}
-
-// The driver of the profile whose packages name `pkg`; the "*" profile's (fallback.json) otherwise.
-Choice choiceFor(const std::string& pkg) {
-    const std::vector<nanohotkeys::Profile> profiles = nanohotkeys::loadProfiles();
-    const njson::Value* any = nullptr;
-    for (const auto& p : profiles) {
-        for (const auto& e : p.packages) {
-            if (e == "*") {
-                any = &p.json;
-                continue;
-            }
-            if (packageMatches(e, pkg)) return choiceOf(p.json);
+// The hotkey profiles' "pause" objects, for overlaypause::choiceForPackage.
+std::vector<overlaypause::ProfilePause> pauseProfiles() {
+    std::vector<overlaypause::ProfilePause> out;
+    for (const auto& p : nanohotkeys::loadProfiles()) {
+        overlaypause::ProfilePause pp;
+        pp.packages = p.packages;
+        const njson::Value* pause = p.json.find("pause");
+        if (pause && pause->isObject()) {
+            pp.driver = pause->getString("driver");
+            pp.fallback = pause->getString("fallback");
         }
+        out.push_back(std::move(pp));
     }
-    return any ? choiceOf(*any) : Choice();
+    return out;
 }
 
 // Every process of the package: its main process (cmdline is the package) and its named ones
@@ -151,11 +153,6 @@ std::set<int> pidsOf(const std::string& pkg) {
     return pids;
 }
 
-void waitGone(const std::string& pkg, int ms) {
-    const int64_t until = uptimeMillis() + ms;
-    while (!pidsOf(pkg).empty() && uptimeMillis() < until) usleep(50000);
-}
-
 // The first line of a shell command's output, trimmed.
 std::string firstLine(const char* cmd) {
     std::string out;
@@ -167,23 +164,6 @@ std::string firstLine(const char* cmd) {
     pclose(f);
     while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' ')) out.pop_back();
     return out;
-}
-
-// Waits until ActivityManager reports the package's activity resumed again (it has focus, so an
-// exit key reaches it, and the next app starts over it rather than over the pause activity), up to
-// `ms`.
-void waitInFront(const std::string& pkg, int ms) {
-    const std::string needle = " " + pkg + "/";
-    const int64_t until = uptimeMillis() + ms;
-    for (;;) {
-        const std::string top = firstLine("dumpsys activity activities 2>/dev/null | grep -m1 ResumedActivity");
-        if (top.find(needle) != std::string::npos) return;
-        if (uptimeMillis() >= until) {
-            ALOGW("pause: %s not back in front after %d ms; going on anyway", pkg.c_str(), ms);
-            return;
-        }
-        usleep(100000);
-    }
 }
 
 bool startPauseActivity(bool finish) {
@@ -254,38 +234,52 @@ void writeFile(const char* path, const std::string& text) {
     close(fd);
 }
 
-class FirmwareGamePause : public nanoplat::GamePause {
+// The whole of a small file (the first 4 KB at most); "" when it cannot be read.
+std::string readFile(const char* path) {
+    std::string out;
+    const int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return out;
+    char buf[512];
+    ssize_t n;
+    while (out.size() < 4096 && (n = read(fd, buf, sizeof(buf))) > 0) out.append(buf, static_cast<size_t>(n));
+    close(fd);
+    return out;
+}
+
+class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Drivers {
  public:
-    void pause(const std::string& package) override { post(Request{Kind::kPause, package, false, false}); }
-    void resume() override { post(Request{Kind::kResume, std::string(), false, false}); }
-    void abandon(bool exitKey) override { postAndWait(Request{Kind::kAbandon, std::string(), exitKey, false}); }
-    void resumeKept() override { postAndWait(Request{Kind::kAbandon, std::string(), false, true}); }
-    void recover() override { post(Request{Kind::kRecover, std::string(), false, false}); }
+    FirmwareGamePause() : core_(*this) {}
+
+    void pause(const std::string& package) override { post(request(Kind::kPause, package, false, false)); }
+    void resume() override { post(request(Kind::kResume, std::string(), false, false)); }
+    void abandon(bool exitKey) override { postAndWait(request(Kind::kAbandon, std::string(), exitKey, false)); }
+    void resumeKept() override { postAndWait(request(Kind::kAbandon, std::string(), false, true)); }
+    void recover() override { post(request(Kind::kRecover, std::string(), false, false)); }
 
  private:
-    enum class Kind { kPause, kResume, kAbandon, kRecover };
-    struct Request {
-        Kind kind;
-        std::string package;
-        bool exitKey;
-        bool keptRunning;   // kAbandon from resumeKept: the game stays, so its pause is undone
-    };
+    static Request request(Kind kind, const std::string& package, bool exitKey, bool keptRunning) {
+        Request r;
+        r.kind = kind;
+        r.package = package;
+        r.exitKey = exitKey;
+        r.keptRunning = keptRunning;
+        return r;
+    }
 
     // abandon and resumeKept: block until the worker has carried the request out (bounded).
     void postAndWait(Request r) {
         const uint64_t ticket = post(std::move(r));
         std::unique_lock<std::mutex> lk(mu_);
-        if (!cv_.wait_for(lk, std::chrono::milliseconds(kAbandonWaitMs), [&] { return done_ >= ticket; }))
+        if (!cv_.wait_for(lk, std::chrono::milliseconds(kAbandonWaitMs), [&] { return queue_.done(ticket); }))
             ALOGW("pause: abandon still running after %d ms", kAbandonWaitMs);
     }
 
     uint64_t post(Request r) {
         std::lock_guard<std::mutex> lk(mu_);
-        queue_.push_back(std::move(r));
-        const uint64_t ticket = ++posted_;
+        const uint64_t ticket = queue_.post(std::move(r));
         cv_.notify_all();
-        if (!worker_) {
-            worker_ = true;
+        if (!started_) {
+            started_ = true;
             std::thread([this] { run(); }).detach();
         }
         return ticket;
@@ -297,7 +291,7 @@ class FirmwareGamePause : public nanoplat::GamePause {
         std::unique_lock<std::mutex> lk(mu_);
         for (;;) {
             if (queue_.empty()) {
-                if (held_ && driver_ == Driver::kLifecycle) {
+                if (core_.rearmDue()) {
                     if (!cv_.wait_for(lk, std::chrono::milliseconds(kRearmMs), [this] { return !queue_.empty(); })) {
                         lk.unlock();
                         startPauseActivity(false);   // re-arms its watchdog; it is already in front
@@ -308,74 +302,49 @@ class FirmwareGamePause : public nanoplat::GamePause {
                     cv_.wait(lk, [this] { return !queue_.empty(); });
                 }
             }
-            Request r = std::move(queue_.front());
-            queue_.pop_front();
-            uint64_t handled = 1;
-            // A pause with its resume right behind it, the menu opened and closed before the first
-            // reached the game: neither needs to run.
-            const bool skip = r.kind == Kind::kPause && !held_ && !queue_.empty() && queue_.front().kind == Kind::kResume;
-            if (skip) {
-                queue_.pop_front();
-                handled = 2;
-            }
+            const PauseQueue::Next next = queue_.take(core_.held());
             lk.unlock();
-            if (!skip) handle(r);
+            if (next.run) report(core_.handle(next.request));
             lk.lock();
-            done_ += handled;
+            queue_.finish(next);
             cv_.notify_all();
         }
     }
 
-    void handle(const Request& r) {
-        switch (r.kind) {
-        case Kind::kPause:
-            take(r.package);
+    static void report(const Outcome& o) {
+        const char* d = overlaypause::driverName(o.driver);
+        if (o.fellBack)
+            ALOGW("pause: %s could not hold %s; %s instead", overlaypause::driverName(o.tried), o.package.c_str(), d);
+        switch (o.what) {
+        case Outcome::kNothing:
+        case Outcome::kRecovered:
             break;
-        case Kind::kResume:
-            if (held_) {
-                undo();
-                ALOGI("pause: %s resumed (%s)", package_.c_str(), overlaypause::driverName(driver_));
-                forget();
-            }
+        case Outcome::kPaused:
+            ALOGI("pause: %s paused (%s)", o.package.c_str(), d);
             break;
-        case Kind::kAbandon:
-            if (held_) {
-                leave(r.exitKey, r.keptRunning);
-                if (r.keptRunning)
-                    ALOGI("pause: %s resumed, kept running under the next app (%s)", package_.c_str(),
-                          overlaypause::driverName(driver_));
-                else
-                    ALOGI("pause: %s left paused for its close (%s, exit key %d)", package_.c_str(),
-                          overlaypause::driverName(driver_), r.exitKey ? 1 : 0);
-                forget();
-            }
+        case Outcome::kLeftRunning:
+            ALOGI("pause: %s left running (%s)", o.package.c_str(), d);
             break;
-        case Kind::kRecover:
-            recoverFromMarker();
+        case Outcome::kResumed:
+            ALOGI("pause: %s resumed (%s)", o.package.c_str(), d);
+            break;
+        case Outcome::kLeftForClose:
+            ALOGI("pause: %s left paused for its close (%s, exit key %d)", o.package.c_str(), d, o.exitKey ? 1 : 0);
+            break;
+        case Outcome::kResumedKept:
+            ALOGI("pause: %s resumed, kept running under the next app (%s)", o.package.c_str(), d);
             break;
         }
     }
 
-    void take(const std::string& pkg) {
-        if (held_ || pkg.empty()) return;
-        const Choice c = choiceFor(pkg);
-        Driver d = c.first;
-        if (!engage(d, pkg)) {
-            ALOGW("pause: %s could not hold %s; %s instead", overlaypause::driverName(d), pkg.c_str(),
-                  overlaypause::driverName(c.fallback));
-            d = engage(c.fallback, pkg) ? c.fallback : Driver::kNone;
-        }
-        package_ = pkg;
-        driver_ = d;
-        held_ = d != Driver::kNone;
-        ALOGI("pause: %s %s (%s)", pkg.c_str(), held_ ? "paused" : "left running", overlaypause::driverName(d));
-    }
+    // ---- overlaypause::Drivers, called by core_ on the worker thread ----
 
-    // Takes hold of the game with `d`; false when that driver cannot (the caller tries the fallback).
-    bool engage(Driver d, const std::string& pkg) {
+    Choice choiceFor(const std::string& pkg) override { return overlaypause::choiceForPackage(pauseProfiles(), pkg); }
+
+    bool engage(Driver d, const std::string& pkg) override {
         switch (d) {
         case Driver::kLifecycle:
-            marker(d, false, pkg);   // before the start: a crash right after it is still undone
+            record(d, false, pkg);   // before the start: a crash right after it is still undone
             if (startPauseActivity(false)) return true;
             unlink(kPausedMarker);
             return false;
@@ -384,7 +353,7 @@ class FirmwareGamePause : public nanoplat::GamePause {
             if (s == RaStatus::kNoAnswer) return false;
             toggled_ = false;
             if (overlaypause::raToggleAtPause(s)) {
-                marker(d, true, pkg);
+                record(d, true, pkg);
                 toggled_ = retroArchSend("PAUSE_TOGGLE");
                 if (!toggled_) unlink(kPausedMarker);
             } else {
@@ -408,9 +377,8 @@ class FirmwareGamePause : public nanoplat::GamePause {
         return false;
     }
 
-    // Undoes what engage did, as a menu close does.
-    void undo() {
-        switch (driver_) {
+    void undo(Driver d) override {
+        switch (d) {
         case Driver::kLifecycle:
             startPauseActivity(true);
             break;
@@ -426,71 +394,68 @@ class FirmwareGamePause : public nanoplat::GamePause {
         }
     }
 
-    // The game is closing: never resumed as a menu close resumes it; or it is kept running under the
-    // next app, and resumed as a menu close resumes it (NanoOverlayPause.h abandonUndo).
-    void leave(bool exitKey, bool keptRunning) {
-        switch (overlaypause::abandonUndo(driver_, exitKey, keptRunning)) {
-        case Undo::kNothing:
-            break;
-        case Undo::kBeforeExitKey:
-            undo();
-            if (driver_ == Driver::kLifecycle) waitInFront(package_, kFrontWaitMs);
-            break;
-        case Undo::kAfterGameGone:
-            waitGone(package_, kGoneWaitMs);
-            undo();
-            break;
-        case Undo::kResume:
-            undo();   // RetroArch's PAUSE_TOGGLE back too: it keeps running, not paused by Nano
-            if (driver_ == Driver::kLifecycle) waitInFront(package_, kFrontWaitMs);
-            break;
+    // Until ActivityManager reports the package's activity resumed again (it has focus, so an exit
+    // key reaches it, and the next app starts over it rather than over the pause activity).
+    void waitInFront(const std::string& pkg) override {
+        const std::string needle = " " + pkg + "/";
+        const int64_t until = uptimeMillis() + kFrontWaitMs;
+        for (;;) {
+            const std::string top = firstLine("dumpsys activity activities 2>/dev/null | grep -m1 ResumedActivity");
+            if (top.find(needle) != std::string::npos) return;
+            if (uptimeMillis() >= until) {
+                ALOGW("pause: %s not back in front after %d ms; going on anyway", pkg.c_str(), kFrontWaitMs);
+                return;
+            }
+            usleep(100000);
         }
     }
 
-    void forget() {
-        held_ = false;
-        toggled_ = false;
-        stopped_.clear();
-        driver_ = Driver::kNone;
-        package_.clear();
-        unlink(kPausedMarker);
+    void waitGone(const std::string& pkg) override {
+        const int64_t until = uptimeMillis() + kGoneWaitMs;
+        while (!pidsOf(pkg).empty() && uptimeMillis() < until) usleep(50000);
     }
 
-    void marker(Driver d, bool toggled, const std::string& pkg) {
-        writeFile(kPausedMarker, std::string(overlaypause::driverName(d)) + (toggled ? " 1 " : " 0 ") + pkg + "\n");
+    void forget() override {
+        toggled_ = false;
+        stopped_.clear();
+        unlink(kPausedMarker);
     }
 
     // A pause an earlier overlay process left: the activity still in front, or RetroArch still
-    // toggled. (Stopped pids are NanoMenuOverlay.cpp's frozen marker, continued before this runs.)
-    void recoverFromMarker() {
-        FILE* f = fopen(kPausedMarker, "re");
-        if (!f) return;
-        char driver[32] = {}, pkg[256] = {};
-        int toggled = 0;
-        const int got = fscanf(f, "%31s %d %255s", driver, &toggled, pkg);
-        fclose(f);
+    // toggled (overlaypause::recoverAction).
+    void recoverRecord() override {
+        const std::string text = readFile(kPausedMarker);
         unlink(kPausedMarker);
-        if (got < 2) return;
-        const Driver d = overlaypause::driverFromName(driver, Driver::kNone);
-        ALOGW("pause: undoing the %s pause of %s an earlier overlay left", driver, got == 3 ? pkg : "?");
-        if (d == Driver::kLifecycle && pauseActivityRunning()) {
+        PauseRecord r;
+        if (text.empty() || !overlaypause::parseRecord(text, &r)) return;
+        ALOGW("pause: undoing the %s pause of %s an earlier overlay left", overlaypause::driverName(r.driver),
+              r.package.empty() ? "?" : r.package.c_str());
+        switch (overlaypause::recoverAction(r, pauseActivityRunning, retroArchStatus)) {
+        case Recovery::kNothing:
+            break;
+        case Recovery::kFinishActivity:
             startPauseActivity(true);
-        } else if (d == Driver::kRetroArchCmd && toggled &&
-                   overlaypause::raToggleAtResume(true, retroArchStatus())) {
+            break;
+        case Recovery::kToggleBack:
             retroArchSend("PAUSE_TOGGLE");
+            break;
         }
+    }
+
+    void record(Driver d, bool toggled, const std::string& pkg) {
+        PauseRecord r;
+        r.driver = d;
+        r.toggled = toggled;
+        r.package = pkg;
+        writeFile(kPausedMarker, overlaypause::formatRecord(r));
     }
 
     std::mutex mu_;
     std::condition_variable cv_;
-    std::deque<Request> queue_;   // guarded by mu_
-    uint64_t posted_ = 0;         // guarded by mu_
-    uint64_t done_ = 0;           // guarded by mu_
-    bool worker_ = false;         // guarded by mu_
-    // The worker thread's alone.
-    bool held_ = false;
-    Driver driver_ = Driver::kNone;
-    std::string package_;
+    PauseQueue queue_;            // guarded by mu_
+    bool started_ = false;        // guarded by mu_: the worker thread runs
+    // The worker thread's alone (it reads core_.held() under mu_ for queue_.take).
+    PauseWorker core_;
     bool toggled_ = false;        // retroarch_cmd: Nano sent PAUSE_TOGGLE
     std::set<int> stopped_;       // sigstop: the pids it stopped
 };

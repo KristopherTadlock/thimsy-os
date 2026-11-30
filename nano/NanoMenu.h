@@ -40,22 +40,7 @@
 
 #include "NanoFrameFlag.h"
 
-namespace android {
-// GammaOS: a std::thread started from the SCHED_FIFO 80 / nice -20 render thread
-// inherits that policy, priority and nice, and so does every process it then
-// popen()s or system()s: a "settings get" child ran at FIFO 80 and its
-// system_server binder thread at nice -20, above every other system_server
-// thread. Under the nano startup load that stalled system_server for tens of
-// seconds (measured on the RG DS Plus), and the render thread waiting on such a
-// child tripped its own watchdog. Call this first in any helper thread that is
-// not itself latency critical.
-static inline void nanoThreadNormalPriority() {
-    sched_param sp = {};
-    sp.sched_priority = 0;
-    pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp);
-    setpriority(PRIO_PROCESS, (int)syscall(SYS_gettid), 0);
-}
-} // namespace android
+#include "NanoThreadPriority.h"   // nanoThreadNormalPriority
 
 #include "NanoMenuSettingsTree.h"
 #include "NanoOsk.h"
@@ -1178,6 +1163,10 @@ private:
     // not resumed first) or, for an app kept running, to resume it.
     void overlayGameHold(unsigned reasons, bool on);
     bool overlayGameRelease();
+    // Carries out overlaypause::releaseCall's answer on the platform (nanoplat::GamePause): the one
+    // place every exit lets the game go. Blocks unless the answer is kNone or kResume
+    // (overlaypause::releaseBlocks). Any thread.
+    static void overlayPauseRelease(overlaypause::Release r);
     overlaypause::Hold mGameHold;     // render thread
     // Freeze App Under Clock: holds the over-app game for overlaypause::kReasonClock (freeze=true)
     // while the slide clock is open, and lets it go (freeze=false). Async.
@@ -3589,7 +3578,7 @@ private:
     std::string shaderTypeLabel();                    // friendly label of the active shader for the menu row
     void shaderRebuildOpenLevel();                    // rebuild the open GammaShader/Params level in place (keep cursor)
     void shaderMetaTick();                            // per-frame: pick up custom .shader_param_meta once SF publishes it
-    void quickKillApps(bool includeForeground, bool abandonPause = false);   // abandonPause: after the sweep, abandon the game's pause
+    void quickKillApps(bool includeForeground, overlaypause::Release release = overlaypause::Release::kNone);   // release: the game's pause, let go after the sweep
     void overlayKillAll();   // Quick Menu Kill All Apps (overlay): hard-stop every app incl the game, no relaunch
     void buildRecentSubmenu(Ps3Level& out);
     void buildAppSubmenu(Ps3Level& out);

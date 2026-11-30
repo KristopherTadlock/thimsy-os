@@ -315,7 +315,7 @@ std::string knownSystem(const Catalog& cat, const std::string& systemId);
 // The core's own id for a system (one of cm.systems, by the same aliases); "" when it plays none.
 std::string coreSystem(const CoreMap& cm, const std::string& systemId);
 std::string coreFromSo(const std::string& soPath);   // ".../snes9x_libretro_android.so" -> "snes9x"
-bool packageMatches(const std::string& entry, const std::string& pkg);   // gammapad's rule
+bool packageMatches(const std::string& entry, const std::string& pkg);   // gammapad's rule (NanoPackageMatch.h)
 bool isBrowserPackage(const std::string& list, const std::string& pkg);
 std::string defaultSystemFor(const std::string& emulator);   // ppsspp -> psp ...
 // RetroArch's content_history.lpl: its newest entry. False when malformed or empty.

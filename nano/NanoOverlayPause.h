@@ -15,8 +15,8 @@
  */
 
 // The game's pause under Nano's overlays (OA-69 Q4, OA-71, OA-72; docs/linux/overlay.md 2A.5 and
-// section 6), shared by Android and Linux. Pure: no system header, no property read and no platform
-// call, so the host unit tests run it as it is (test/unit/NanoOverlayPause_test.cpp).
+// section 6), shared by Android and Linux. Pure: the standard library only, no property read and no
+// platform call, so the host unit tests run it as it is (test/unit/NanoOverlayPause_test.cpp).
 //
 // When: Nano holds the game for a set of reasons and keeps it paused while the set is not empty.
 // kReasonMenu is one raise of the overlay over a running game (the Quick Menu, Applications or the
@@ -24,12 +24,27 @@
 // keeps the one pause. kReasonClock is the PSP clock's Freeze App Under Clock. NanoMenuOverlay.cpp
 // keeps the Hold on its render thread.
 //
+// Which call lets the game go when it leaves the overlay: releaseCall (Release below), the one rule
+// for every exit (NanoMenuOverlay.cpp's overlayPauseRelease carries it out).
+//
 // How: the platform (nanoplat::GamePause, NanoPlatform.h). Android runs the driver the game's hotkey
 // profile names (Driver below; platform/firmware/GamePause.cpp); Linux asks the stage for reason
-// `menu`, which is the plane hook's gate plus RetroArch's PAUSE_TOGGLE (platform/linux/GamePause.cpp).
+// `menu` and closes the plane hook's gate (platform/linux/GamePause.cpp). Android's driver logic that
+// needs no device (the profile lookup, the worker's queue and its state, the respawn record) is here
+// too, so the host tests run it; the firmware file keeps only am, the UDP socket, /proc, kill and
+// file I/O. RetroArch's command-port rules are NanoRetroArchCmd.h's, shared with Linux's stage.
 #pragma once
 
+#include <stdint.h>
+
+#include <deque>
+#include <functional>
 #include <string>
+#include <utility>
+#include <vector>
+
+#include "NanoPackageMatch.h"
+#include "NanoRetroArchCmd.h"
 
 namespace android {
 namespace overlaypause {
@@ -93,6 +108,38 @@ class Hold {
     unsigned mReasons = 0;
 };
 
+// How the platform lets go of a game Nano held when it leaves the overlay: Close Current App, Kill
+// All, a launch from the overlay over it, the drastic hand-off, a power-off, and the microSD move's
+// RetroArch stop. One rule for every exit, so they cannot drift apart.
+enum class Release {
+    kNone,              // Nano did not hold it: nothing to do
+    kResume,            // kept running, and nothing starts over it: GamePause::resume (returns at once)
+    kResumeKept,        // kept running, and another app starts over it: GamePause::resumeKept, which
+                        // blocks until the pause is undone, so it never lands on that app
+    kAbandonExitKey,    // closing through its exit key: GamePause::abandon(true), before the key
+    kAbandonAfterGone,  // closed without a key (force-stopped): GamePause::abandon(false), after it
+};
+
+// held: Hold::close() returned kAbandon (or, off the render thread, the hold was read as paused when
+// the job started). keptRunning: the app stays alive (Keep Running in Background, a foreground
+// service). exitKey: it is asked to quit through its exit key (RetroArch's and DraStic's Esc).
+// nextAppStarts: another app is started over it right after (a launch from the overlay, drastic-nano).
+//
+// A kept app with nothing started over it gets a plain resume: the overlay launcher (an SF layer) or
+// Nano's DRM home takes the screen, not an activity, so the pause activity's finish cannot land on
+// another app, and those exits run on the render thread, which must not wait for it.
+inline Release releaseCall(bool held, bool keptRunning, bool exitKey, bool nextAppStarts) {
+    if (!held) return Release::kNone;
+    if (keptRunning) return nextAppStarts ? Release::kResumeKept : Release::kResume;
+    return exitKey ? Release::kAbandonExitKey : Release::kAbandonAfterGone;
+}
+
+// Whether the call blocks (abandon and resumeKept, NanoPlatform.h): its caller runs off the render
+// thread, except on a power-off path, which already blocks it for seconds.
+inline bool releaseBlocks(Release r) {
+    return r == Release::kResumeKept || r == Release::kAbandonExitKey || r == Release::kAbandonAfterGone;
+}
+
 // ---- Android's drivers (platform/firmware/GamePause.cpp; Linux has the hook's gate instead) ----
 
 // How the Android build pauses a game: the "pause" object of its hotkey profile (mods/hotkeys/*.json,
@@ -143,29 +190,36 @@ inline Choice choiceFrom(const std::string& driver, const std::string& fallback)
     return c;
 }
 
-// RetroArch's answer to GET_STATUS (RetroArch 1.22.2 command.c): "GET_STATUS PLAYING <system>,<game>,
-// crc32=<x>", "GET_STATUS PAUSED ..." or "GET_STATUS CONTENTLESS"; kNoAnswer for nothing or anything
-// else (the port is off: network_cmd_enable is not set).
-enum class RaStatus { kNoAnswer, kPlaying, kPaused, kContentless };
+// RetroArch's command port (NanoRetroArchCmd.h, the one copy Linux's stage shares): GET_STATUS's
+// answer, and PAUSE_TOGGLE only when it is playing, toggled back only if Nano toggled it.
+using thimsyra::RaStatus;
+using thimsyra::parseRaStatus;
+using thimsyra::raToggleAtPause;
+using thimsyra::raToggleAtResume;
 
-inline RaStatus parseRaStatus(const std::string& reply) {
-    static const std::string kHead = "GET_STATUS ";
-    if (reply.compare(0, kHead.size(), kHead) != 0) return RaStatus::kNoAnswer;
-    size_t end = kHead.size();
-    while (end < reply.size() && reply[end] != ' ' && reply[end] != '\n' && reply[end] != '\r') end++;
-    const std::string word = reply.substr(kHead.size(), end - kHead.size());
-    if (word == "PLAYING") return RaStatus::kPlaying;
-    if (word == "PAUSED") return RaStatus::kPaused;
-    if (word == "CONTENTLESS") return RaStatus::kContentless;
-    return RaStatus::kNoAnswer;
+// A hotkey profile's "pause" object and its packages (nanohotkeys::Profile, read by the firmware).
+struct ProfilePause {
+    std::vector<std::string> packages;
+    std::string driver;     // "" when the profile has no "pause" object
+    std::string fallback;
+};
+
+// The choice of the profile whose packages name `pkg` (exact or a prefix with '*', NanoPackageMatch.h;
+// the first such profile wins), else the "*" profile's (fallback.json; the last one listed), else
+// lifecycle then none.
+inline Choice choiceForPackage(const std::vector<ProfilePause>& profiles, const std::string& pkg) {
+    const ProfilePause* any = nullptr;
+    for (const auto& p : profiles) {
+        for (const auto& e : p.packages) {
+            if (e == "*") {
+                any = &p;
+                continue;
+            }
+            if (nanopkg::packageMatches(e, pkg)) return choiceFrom(p.driver, p.fallback);
+        }
+    }
+    return any ? choiceFrom(any->driver, any->fallback) : Choice();
 }
-
-// PAUSE_TOGGLE at the pause only when RetroArch is playing: a game the player paused stays paused.
-// RetroArch's own menu open without a player pause reads as PLAYING (GET_STATUS reports PAUSED only
-// from RUNLOOP_FLAG_PAUSED), so it is toggled too, and toggled back at the close: harmless.
-inline bool raToggleAtPause(RaStatus now) { return now == RaStatus::kPlaying; }
-// PAUSE_TOGGLE back at the close only when Nano toggled it and RetroArch is still paused.
-inline bool raToggleAtResume(bool toggledByNano, RaStatus now) { return toggledByNano && now == RaStatus::kPaused; }
 
 // What kAbandon does with the driver holding the game. A closing game is never resumed the way a
 // menu close resumes it; a driver whose pause keeps an exit key from the game lets it through first,
@@ -194,6 +248,246 @@ inline Undo abandonUndo(Driver d, bool exitKey, bool keptRunning) {
     }
     return Undo::kNothing;
 }
+
+// ---- Android's respawn record ----
+
+// What the worker holds, written to /data/local/tmp/.nano_overlay_paused before it acts, so a later
+// overlay process undoes it if this one dies while it holds the game: "<driver> <toggled> <package>\n".
+struct PauseRecord {
+    Driver driver = Driver::kNone;
+    bool toggled = false;   // retroarch_cmd: Nano sent PAUSE_TOGGLE
+    std::string package;    // "" when the record has none
+};
+
+inline std::string formatRecord(const PauseRecord& r) {
+    return std::string(driverName(r.driver)) + (r.toggled ? " 1 " : " 0 ") + r.package + "\n";
+}
+
+// The record in `text`; false when it names no driver Nano knows or has no toggled flag (empty, cut
+// short, or not a record), and then *out is left as it was.
+inline bool parseRecord(const std::string& text, PauseRecord* out) {
+    std::vector<std::string> words;
+    size_t i = 0;
+    while (i < text.size() && words.size() < 3) {
+        while (i < text.size() && (text[i] == ' ' || text[i] == '\t' || text[i] == '\n' || text[i] == '\r')) i++;
+        size_t j = i;
+        while (j < text.size() && text[j] != ' ' && text[j] != '\t' && text[j] != '\n' && text[j] != '\r') j++;
+        if (j > i) words.push_back(text.substr(i, j - i));
+        i = j;
+    }
+    if (words.size() < 2 || (words[1] != "0" && words[1] != "1")) return false;
+    const Driver d = driverFromName(words[0], Driver::kNone);
+    if (d == Driver::kNone && words[0] != "none") return false;   // not a driver Nano knows
+    out->driver = d;
+    out->toggled = words[1] == "1";
+    out->package = words.size() > 2 ? words[2] : std::string();
+    return true;
+}
+
+// What a respawned overlay does about a record an earlier one left.
+enum class Recovery {
+    kNothing,          // nothing of Nano's is left on the game
+    kFinishActivity,   // lifecycle: the pause activity is still there; finish it
+    kToggleBack,       // retroarch_cmd: Nano toggled it and RetroArch is still paused; PAUSE_TOGGLE
+};
+
+// The probes are asked only for the record's own driver: whether NanoPauseActivity is still running
+// (dumpsys), and RetroArch's GET_STATUS now. Stopped pids (sigstop) are NanoMenuOverlay.cpp's frozen
+// marker's, continued before this runs; "none" left nothing.
+inline Recovery recoverAction(const PauseRecord& r, const std::function<bool()>& activityRunning,
+                              const std::function<RaStatus()>& raStatusNow) {
+    switch (r.driver) {
+    case Driver::kLifecycle:
+        return activityRunning() ? Recovery::kFinishActivity : Recovery::kNothing;
+    case Driver::kRetroArchCmd:
+        return (r.toggled && raToggleAtResume(true, raStatusNow())) ? Recovery::kToggleBack : Recovery::kNothing;
+    case Driver::kSigStop:
+    case Driver::kNone:
+        return Recovery::kNothing;
+    }
+    return Recovery::kNothing;
+}
+
+// ---- Android's worker: its queue and its state (platform/firmware/GamePause.cpp runs them) ----
+
+// One call of nanoplat::GamePause, in the order the overlay made them.
+enum class Kind { kPause, kResume, kAbandon, kRecover };
+
+struct Request {
+    Kind kind = Kind::kPause;
+    std::string package;       // kPause: the app under the overlay
+    bool exitKey = false;      // kAbandon: abandon(true)
+    bool keptRunning = false;  // kAbandon from resumeKept: the game stays, so its pause is undone
+};
+
+// The worker's queue, with tickets for the calls that wait (abandon, resumeKept). Not thread-safe:
+// the platform holds its mutex around every call; any thread posts, the worker takes.
+class PauseQueue {
+ public:
+    // Adds `r`; its ticket, which done() reaches once the worker has carried r out or skipped it.
+    uint64_t post(Request r) {
+        mQueue.push_back(std::move(r));
+        return ++mPosted;
+    }
+    bool empty() const { return mQueue.empty(); }
+
+    // One step of the worker: the request to carry out (run), and how many requests it settles.
+    struct Next {
+        Request request;
+        bool run = true;
+        uint64_t count = 1;
+    };
+    // The front request; call only when !empty(). A pause with its resume right behind it while the
+    // worker holds nothing (the menu opened and closed before the pause reached the game) is taken
+    // with that resume, and neither runs. While a game is held the pair is not skipped: the pause
+    // does nothing then, and the resume must still undo the hold.
+    Next take(bool held) {
+        Next n;
+        n.request = std::move(mQueue.front());
+        mQueue.pop_front();
+        if (n.request.kind == Kind::kPause && !held && !mQueue.empty() && mQueue.front().kind == Kind::kResume) {
+            mQueue.pop_front();
+            n.run = false;
+            n.count = 2;
+        }
+        return n;
+    }
+    // The worker has carried out (or skipped) n.
+    void finish(const Next& n) { mDone += n.count; }
+    bool done(uint64_t ticket) const { return mDone >= ticket; }
+
+ private:
+    std::deque<Request> mQueue;
+    uint64_t mPosted = 0;
+    uint64_t mDone = 0;
+};
+
+// What the worker does to the game, one driver at a time: the firmware's am start, RetroArch's UDP
+// port, /proc, kill and the record file.
+class Drivers {
+ public:
+    virtual ~Drivers() = default;
+    virtual Choice choiceFor(const std::string& pkg) = 0;        // the game's hotkey profile
+    virtual bool engage(Driver d, const std::string& pkg) = 0;   // never kNone; false: it cannot hold
+    virtual void undo(Driver d) = 0;                             // engage's pause, undone as a menu close does
+    virtual void waitInFront(const std::string& pkg) = 0;        // bounded
+    virtual void waitGone(const std::string& pkg) = 0;           // bounded
+    virtual void forget() = 0;                                   // drop what engage recorded
+    virtual void recoverRecord() = 0;                            // the respawn record (recoverAction)
+};
+
+// What the worker did with one request, for its log line.
+struct Outcome {
+    enum What { kNothing, kPaused, kLeftRunning, kResumed, kLeftForClose, kResumedKept, kRecovered };
+    What what = kNothing;
+    Driver driver = Driver::kNone;   // the driver that holds (or held) the game
+    Driver tried = Driver::kNone;    // kPaused, kLeftRunning: the first choice, when it could not hold
+    bool fellBack = false;
+    bool exitKey = false;            // kLeftForClose
+    std::string package;
+};
+
+// The worker's state: the game it holds, and with which driver. Touched by the worker thread alone.
+class PauseWorker {
+ public:
+    explicit PauseWorker(Drivers& drivers) : mDrivers(drivers) {}
+
+    Outcome handle(const Request& r) {
+        switch (r.kind) {
+        case Kind::kPause:
+            return take(r.package);
+        case Kind::kResume: {
+            if (!mHeld) return Outcome();
+            Outcome o = outcome(Outcome::kResumed);
+            mDrivers.undo(mDriver);
+            forget();
+            return o;
+        }
+        case Kind::kAbandon: {
+            if (!mHeld) return Outcome();
+            Outcome o = outcome(r.keptRunning ? Outcome::kResumedKept : Outcome::kLeftForClose);
+            o.exitKey = r.exitKey;
+            leave(r.exitKey, r.keptRunning);
+            forget();
+            return o;
+        }
+        case Kind::kRecover: {
+            mDrivers.recoverRecord();
+            Outcome o;
+            o.what = Outcome::kRecovered;
+            return o;
+        }
+        }
+        return Outcome();
+    }
+
+    bool held() const { return mHeld; }
+    Driver driver() const { return mDriver; }
+    const std::string& package() const { return mPackage; }
+    // While idle and holding the game through lifecycle, the worker starts the pause activity again
+    // every 30 s, half its 60 s watchdog.
+    bool rearmDue() const { return mHeld && mDriver == Driver::kLifecycle; }
+
+ private:
+    // The profile's driver, else its fallback; held only when one of them took hold.
+    Outcome take(const std::string& pkg) {
+        if (mHeld || pkg.empty()) return Outcome();
+        const Choice c = mDrivers.choiceFor(pkg);
+        Outcome o;
+        o.package = pkg;
+        Driver d = c.first;
+        if (!engage(d, pkg)) {
+            o.fellBack = true;
+            o.tried = d;
+            d = engage(c.fallback, pkg) ? c.fallback : Driver::kNone;
+        }
+        mHeld = d != Driver::kNone;
+        mDriver = d;
+        mPackage = mHeld ? pkg : std::string();
+        o.what = mHeld ? Outcome::kPaused : Outcome::kLeftRunning;
+        o.driver = d;
+        return o;
+    }
+    bool engage(Driver d, const std::string& pkg) { return d == Driver::kNone || mDrivers.engage(d, pkg); }
+
+    // The game is closing (never resumed as a menu close resumes it), or kept running under the next
+    // app (resumed as a menu close resumes it): abandonUndo.
+    void leave(bool exitKey, bool keptRunning) {
+        switch (abandonUndo(mDriver, exitKey, keptRunning)) {
+        case Undo::kNothing:
+            break;
+        case Undo::kBeforeExitKey:
+        case Undo::kResume:
+            mDrivers.undo(mDriver);
+            if (mDriver == Driver::kLifecycle) mDrivers.waitInFront(mPackage);
+            break;
+        case Undo::kAfterGameGone:
+            mDrivers.waitGone(mPackage);
+            mDrivers.undo(mDriver);
+            break;
+        }
+    }
+
+    void forget() {
+        mHeld = false;
+        mDriver = Driver::kNone;
+        mPackage.clear();
+        mDrivers.forget();
+    }
+
+    Outcome outcome(Outcome::What what) const {
+        Outcome o;
+        o.what = what;
+        o.driver = mDriver;
+        o.package = mPackage;
+        return o;
+    }
+
+    Drivers& mDrivers;
+    bool mHeld = false;
+    Driver mDriver = Driver::kNone;
+    std::string mPackage;
+};
 
 }  // namespace overlaypause
 }  // namespace android

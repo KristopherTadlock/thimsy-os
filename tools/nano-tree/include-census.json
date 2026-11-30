@@ -263,6 +263,7 @@
     "nano:NanoButtonMap.h",
     "nano:NanoButtonMapReaders.h",
     "nano:NanoJson.h",
+    "nano:NanoPackageMatch.h",
     "nano:NanoSystemsHeal.h"
    ]
   },
@@ -537,6 +538,7 @@
     "nano:NanoScraper.h",
     "nano:NanoSyncthing.h",
     "nano:NanoSystemsHeal.h",
+    "nano:NanoThreadPriority.h",
     "nano:NanoTouch.h",
     "nano:NanoTsDemux.h",
     "shim:compat/include/sys/system_properties.h",
@@ -955,7 +957,6 @@
     "nano:NanoLaunch.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuPS3.h",
-    "nano:NanoPlatform.h",
     "nano:NanoRaConfig.h",
     "nano:NanoScummvmList.h",
     "nano:NanoSdMove.h",
@@ -1384,6 +1385,12 @@
     "shim:compat/include/android/log.h"
    ]
   },
+  "NanoOverlayPause.h": {
+   "includes": [
+    "nano:NanoPackageMatch.h",
+    "nano:NanoRetroArchCmd.h"
+   ]
+  },
   "NanoPlatform.cpp": {
    "includes": [
     "nano:NanoPlatform.h",
@@ -1748,9 +1755,9 @@
    "includes": [
     "nano:NanoHotkeys.h",
     "nano:NanoJson.h",
-    "nano:NanoMenu.h",
     "nano:NanoOverlayPause.h",
     "nano:NanoPlatform.h",
+    "nano:NanoThreadPriority.h",
     "nano:platform/firmware/GamePause.h",
     "shim:compat/include/utils/Log.h",
     "shim:compat/include/utils/SystemClock.h"
@@ -3177,6 +3184,12 @@
     "nano:NanoRaConfig.h",
     "nano:test/unit/nano_test_fs.h",
     "nano:test/unit/nano_test_util.h"
+   ]
+  },
+  "test/unit/NanoRetroArchCmd_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoRetroArchCmd.h"
    ]
   },
   "test/unit/NanoScreenChoice_test.cpp": {
@@ -5399,22 +5412,7 @@
    "modules": [
     "gammaos-nano"
    ],
-   "needs": {
-    "lib:egl": [
-     "EGL/egl.h"
-    ],
-    "lib:freetype": [
-     "ft2build.h"
-    ],
-    "lib:gles": [
-     "GLES2/gl2.h"
-    ],
-    "stub": [
-     "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
-    ]
-   }
+   "needs": {}
   },
   "platform/firmware/InputPolicy.cpp": {
    "modules": [
@@ -5913,6 +5911,12 @@
    "needs": {}
   },
   "test/unit/NanoRaConfig_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoRetroArchCmd_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
