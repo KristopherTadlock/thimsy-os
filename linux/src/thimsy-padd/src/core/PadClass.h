@@ -6,8 +6,10 @@
 //
 // The rule is base gammapad's (controller_layout_plan.md 1.3), so the same pads are taken on
 // Android and Linux. A node that no device.json source names is taken when it is real hardware
-// (not under /devices/virtual, not BUS_VIRTUAL: padd's own devices, Thimsy Keys and every uinput
-// device a port makes, gptokeyb's among them, are never taken), is not a motion sensor or a
+// (not a uinput device under /devices/virtual/input, not BUS_VIRTUAL, and no mirror's phys:
+// padd's own devices, Thimsy Keys and every uinput device a port makes, gptokeyb's among them,
+// are never taken; a Bluetooth LE pad, which BlueZ makes through uhid under
+// /devices/virtual/misc/uhid with its real bus, is real hardware), is not a motion sensor or a
 // pointer (INPUT_PROP_ACCELEROMETER, INPUT_PROP_POINTER, INPUT_PROP_BUTTONPAD), and is a gamepad:
 // EV_KEY with BTN_GAMEPAD (BTN_SOUTH) and EV_ABS with ABS_X and ABS_Y or ABS_HAT0X and ABS_HAT0Y.
 // Or its name is in persist.gammaos.gamepad.devices (Devices to Capture), as on Android; the
@@ -27,8 +29,9 @@ namespace padd {
 // One node as sysfs shows it under /sys/class/input/eventN/device.
 struct NodeClassInput {
     std::string name;            // name
+    std::string phys;            // phys (a mirror's starts with kPhysPrefix)
     int bus = 0;                 // id/bustype
-    bool isVirtual = false;      // the node's sysfs path runs through /devices/virtual/
+    bool isVirtual = false;      // a uinput device: isUinputPath(the node's real sysfs path)
     std::set<uint16_t> ev;       // capabilities/ev (EV_*)
     std::set<uint16_t> keys;     // capabilities/key
     std::set<uint16_t> abs;      // capabilities/abs
@@ -41,6 +44,11 @@ struct Classified {
     NodeClass cls = NodeClass::Ignore;
     std::string why;  // for Ignore: the reason, logged once
 };
+
+// Whether a node's real sysfs path (realpath of /sys/class/input/eventN) is a uinput device's:
+// it runs through /devices/virtual/input/. uhid's devices (Bluetooth LE pads through BlueZ's
+// HID-over-GATT) sit under /devices/virtual/misc/uhid/ and are real pads, so they are not.
+bool isUinputPath(std::string_view realPath);
 
 // The decision for a node that matched no device.json source. devicesToCapture: the names in
 // persist.gammaos.gamepad.devices (parseDeviceList).

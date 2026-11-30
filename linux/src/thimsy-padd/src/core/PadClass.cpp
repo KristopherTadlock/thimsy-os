@@ -69,10 +69,20 @@ std::vector<std::string> parseDeviceList(std::string_view text) {
     return out;
 }
 
+bool isUinputPath(std::string_view realPath) {
+    return realPath.find("/devices/virtual/input/") != std::string_view::npos;
+}
+
 Classified classifyNode(const NodeClassInput& n, const std::vector<std::string>& devicesToCapture) {
     Classified c;
     if (n.isVirtual || n.bus == BUS_VIRTUAL) {
         c.why = "a virtual device (uinput: padd's own, a port's)";
+        return c;
+    }
+    // A mirror keeps its pad's bus (USB, Bluetooth), so when the path test cannot tell (realpath
+    // failed, an odd sysfs layout) its phys still does: padd never takes its own mirror.
+    if (n.phys.compare(0, std::string(kPhysPrefix).size(), kPhysPrefix) == 0) {
+        c.why = "padd's own mirror (its phys starts with thimsy-padd/)";
         return c;
     }
     if (n.props.count(INPUT_PROP_ACCELEROMETER)) {

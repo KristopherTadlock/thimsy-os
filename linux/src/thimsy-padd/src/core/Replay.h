@@ -8,8 +8,10 @@
 //
 //   device PATH                         device.json, relative to the trace's directory
 //   node LABEL name="..." [phys="..."] [uniq="..."] [bus=N] [vendor=N] [product=N] [version=N]
-//             [virtual=1]               a node as EVIOCGNAME and friends report it; virtual=1: its
-//                                       sysfs device is under /devices/virtual (uinput)
+//             [virtual=1] [path=...]    a node as EVIOCGNAME and friends report it; virtual=1: its
+//                                       sysfs device is uinput's; path=: its real sysfs path, which
+//                                       decides that (isUinputPath: /devices/virtual/input/ is
+//                                       uinput, /devices/virtual/misc/uhid/ a Bluetooth LE pad)
 //   caps LABEL keys CODE...             its EV_KEY codes
 //   caps LABEL abs CODE MIN MAX [FUZZ FLAT]
 //   caps LABEL ff FF_RUMBLE

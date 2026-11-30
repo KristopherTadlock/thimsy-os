@@ -57,6 +57,47 @@ TEST(PadClass, VirtualDevicesAreNeverTaken) {
     EXPECT_EQ(classifyNode(n, {n.name}).cls, NodeClass::Ignore);
 }
 
+TEST(PadClass, UinputPathsAreVirtualAndUhidPathsAreNot) {
+    // uinput: padd's mirrors, Thimsy Keys, a port's pad.
+    EXPECT_TRUE(isUinputPath("/sys/devices/virtual/input/input31/event13"));
+    // uhid: a Bluetooth LE pad through BlueZ (the Xbox Wireless Controller, 8BitDo BLE modes).
+    EXPECT_FALSE(isUinputPath("/sys/devices/virtual/misc/uhid/0005:045E:0B13.0001/input/input20/event11"));
+    // A USB pad and a classic Bluetooth one.
+    EXPECT_FALSE(isUinputPath("/sys/devices/platform/usbhost/fcc00000.dwc3/xhci-hcd.0.auto/usb1/1-1/1-1:1.0/"
+                              "input/input7/event7"));
+    EXPECT_FALSE(isUinputPath("/sys/devices/platform/fe650000.serial/serial1/serial1-0/bluetooth/hci0/"
+                              "hci0:11/0005:054C:09CC.0002/input/input9/event9"));
+    EXPECT_FALSE(isUinputPath(""));
+}
+
+TEST(PadClass, ABluetoothLePadIsTaken) {
+    NodeClassInput n = xpad();
+    n.name = "Xbox Wireless Controller";
+    n.bus = BUS_BLUETOOTH;
+    n.phys = "a0:b1:c2:d3:e4:f5";
+    n.isVirtual = isUinputPath("/sys/devices/virtual/misc/uhid/0005:045E:0B13.0001/input/input20/event11");
+    EXPECT_EQ(classifyNode(n, {}).cls, NodeClass::External);
+    n.isVirtual = isUinputPath("/sys/devices/virtual/input/input31/event13");
+    EXPECT_EQ(classifyNode(n, {}).cls, NodeClass::Ignore);
+}
+
+TEST(PadClass, PaddsOwnMirrorIsKnownByItsPhys) {
+    // A mirror keeps its pad's bus, so if the path test could not tell (realpath failed), the phys
+    // still keeps padd from taking its own mirror.
+    NodeClassInput n = xpad();
+    n.phys = mirrorPhys(2, "usb-xhci-hcd.0.auto-1/input0");
+    Classified c = classifyNode(n, {});
+    EXPECT_EQ(c.cls, NodeClass::Ignore);
+    EXPECT_EQ(c.why, "padd's own mirror (its phys starts with thimsy-padd/)");
+    n.phys = mirrorPhys(Players::kBuiltIn, "");  // Thimsy Gamepad
+    EXPECT_EQ(classifyNode(n, {}).cls, NodeClass::Ignore);
+    EXPECT_EQ(classifyNode(n, {n.name}).cls, NodeClass::Ignore);  // nor by Devices to Capture
+    n.phys = "usb-xhci-hcd.0.auto-1/input0/thimsy-padd/";  // only a prefix counts
+    EXPECT_EQ(classifyNode(n, {}).cls, NodeClass::External);
+    n.phys = "thimsy-pad";
+    EXPECT_EQ(classifyNode(n, {}).cls, NodeClass::External);
+}
+
 TEST(PadClass, SensorsAndPointersAreLeftAlone) {
     NodeClassInput motion = xpad();
     motion.name = "Sony Interactive Entertainment Wireless Controller Motion Sensors";

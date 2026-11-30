@@ -107,7 +107,7 @@ class Replayer {
 
     std::vector<std::pair<std::string, NodeInfo>> nodes_;
     std::map<std::string, SourceCaps> caps_;
-    std::set<std::string> virtual_;  // labels with virtual=1
+    std::set<std::string> virtual_;  // labels with virtual=1, or a path= that isUinputPath
 
     bool started_ = false;
     PadSpec spec_;
@@ -179,6 +179,8 @@ bool Replayer::header(const std::vector<std::string>& t, std::string* err) {
                     static_cast<int>(num);
             } else if (k == "virtual" && (v == "1" || v == "0")) {
                 if (v == "1") virtual_.insert(t[1]);
+            } else if (k == "path" && !v.empty()) {
+                if (isUinputPath(v)) virtual_.insert(t[1]);
             } else {
                 *err = "node: bad '" + t[i] + "'";
                 return false;
@@ -278,6 +280,7 @@ bool Replayer::start(std::string* err) {
         // Not a source: an external pad, or left alone (controls.md 4.1).
         NodeClassInput in;
         in.name = n.second.name;
+        in.phys = n.second.phys;
         in.bus = n.second.bus;
         in.isVirtual = virtual_.count(n.first) > 0;
         in.keys = sc.keys;

@@ -72,17 +72,17 @@ std::vector<NodeEntry> listNodes(const std::string& sysDir) {
         if (thimsy::readFile(dir + "/" + name + "/device/name", &text)) n.name = trimmed(text);
         n.cls.name = n.name;
         std::string dev = dir + "/" + name + "/device/";
+        if (thimsy::readFile(dev + "phys", &text)) n.cls.phys = trimmed(text);
         if (thimsy::readFile(dev + "id/bustype", &text)) n.cls.bus = static_cast<int>(strtol(text.c_str(), nullptr, 16));
         if (thimsy::readFile(dev + "capabilities/ev", &text)) n.cls.ev = parseSysfsBitmap(text);
         if (thimsy::readFile(dev + "capabilities/key", &text)) n.cls.keys = parseSysfsBitmap(text);
         if (thimsy::readFile(dev + "capabilities/abs", &text)) n.cls.abs = parseSysfsBitmap(text);
         if (thimsy::readFile(dev + "properties", &text)) n.cls.props = parseSysfsBitmap(text);
         // /sys/class/input/eventN links into /sys/devices/...: uinput's devices sit under
-        // /sys/devices/virtual/input/.
+        // /sys/devices/virtual/input/, uhid's (Bluetooth LE pads) under
+        // /sys/devices/virtual/misc/uhid/, which are real pads (core/PadClass.h).
         char real[PATH_MAX];
-        if (realpath((dir + "/" + name).c_str(), real)) {
-            n.cls.isVirtual = std::string(real).find("/devices/virtual/") != std::string::npos;
-        }
+        if (realpath((dir + "/" + name).c_str(), real)) n.cls.isVirtual = isUinputPath(real);
         out.push_back(n);
     }
     closedir(d);

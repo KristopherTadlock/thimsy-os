@@ -11,7 +11,7 @@
 // users never see it (plan 5.3; proved or disproved on the device, open question 4).
 //
 // External pads (docs/linux/controls.md 4): listNodes also reads what core/PadClass.h decides on
-// from sysfs (bus, capability bitmaps, properties, whether the node is virtual), so a node padd
+// from sysfs (phys, bus, capability bitmaps, properties, whether the node is uinput's), so a node padd
 // does not take is never opened. A mirror's force feedback is passed through to its pad here.
 #pragma once
 
@@ -38,8 +38,8 @@ struct NodeEntry {
     std::string event;  // "event3"
     std::string name;   // device/name, for a cheap first match
     unsigned major = 0, minor = 0;
-    // device/id/bustype, device/capabilities/{ev,key,abs}, device/properties, and whether the
-    // node's real path runs through /devices/virtual/ (core/PadClass.h).
+    // device/phys, device/id/bustype, device/capabilities/{ev,key,abs}, device/properties, and
+    // whether the node's real path is a uinput device's (isUinputPath, core/PadClass.h).
     NodeClassInput cls;
 };
 

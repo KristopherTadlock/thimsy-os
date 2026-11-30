@@ -103,6 +103,50 @@ TEST(Io, ListNodesReadsSysfs) {
     removeTree(d);
 }
 
+TEST(Io, ListNodesTellsUinputFromUhid) {
+    // /sys/class/input/eventN is a link into /sys/devices: a Bluetooth LE pad's runs through uhid
+    // and is taken; a uinput device's is not; a mirror whose path says nothing is known by its phys.
+    std::string d = scratch();
+    ASSERT_FALSE(d.empty());
+    const std::string uhid = d + "/devices/virtual/misc/uhid/0005:045E:0B13.0001/input/input20/event11";
+    const std::string uinput = d + "/devices/virtual/input/input31/event13";
+    const std::string plain = d + "/devices/platform/usb1/1-1/input/input32/event14";
+    for (const std::string& node : {uhid, uinput, plain}) {
+        std::string dev = node.substr(0, node.rfind('/')) + "/";
+        writeFile(node + "/dev", "13:75\n");
+        writeFile(dev + "name", "Xbox Wireless Controller\n");
+        writeFile(dev + "capabilities/ev", "20000b\n");
+        writeFile(dev + "capabilities/key", "7fdb000000000000 0 0 0 0\n");
+        writeFile(dev + "capabilities/abs", "3003f\n");
+        // The node's device link, as the kernel makes it.
+        ASSERT_EQ(symlink(dev.c_str(), (node + "/device").c_str()), 0) << strerror(errno);
+    }
+    writeFile(uhid.substr(0, uhid.rfind('/')) + "/id/bustype", "0005\n");
+    writeFile(uhid.substr(0, uhid.rfind('/')) + "/phys", "a0:b1:c2:d3:e4:f5\n");
+    writeFile(uinput.substr(0, uinput.rfind('/')) + "/id/bustype", "0003\n");
+    writeFile(plain.substr(0, plain.rfind('/')) + "/id/bustype", "0003\n");
+    writeFile(plain.substr(0, plain.rfind('/')) + "/phys", "thimsy-padd/p2/usb-xhci-hcd.0.auto-1/input0\n");
+    thimsy::makeDirs(d + "/class/input");
+    ASSERT_EQ(symlink(uhid.c_str(), (d + "/class/input/event11").c_str()), 0);
+    ASSERT_EQ(symlink(uinput.c_str(), (d + "/class/input/event13").c_str()), 0);
+    ASSERT_EQ(symlink(plain.c_str(), (d + "/class/input/event14").c_str()), 0);
+    std::vector<NodeEntry> n = listNodes(d);
+    ASSERT_EQ(n.size(), 3u);
+    EXPECT_EQ(n[0].event, "event11");
+    EXPECT_FALSE(n[0].cls.isVirtual);
+    EXPECT_EQ(n[0].cls.bus, BUS_BLUETOOTH);
+    EXPECT_EQ(n[0].cls.phys, "a0:b1:c2:d3:e4:f5");
+    EXPECT_EQ(classifyNode(n[0].cls, {}).cls, NodeClass::External);
+    EXPECT_EQ(n[1].event, "event13");
+    EXPECT_TRUE(n[1].cls.isVirtual);
+    EXPECT_EQ(classifyNode(n[1].cls, {}).cls, NodeClass::Ignore);
+    EXPECT_EQ(n[2].event, "event14");
+    EXPECT_FALSE(n[2].cls.isVirtual);
+    EXPECT_EQ(n[2].cls.phys, "thimsy-padd/p2/usb-xhci-hcd.0.auto-1/input0");
+    EXPECT_EQ(classifyNode(n[2].cls, {}).cls, NodeClass::Ignore);
+    removeTree(d);
+}
+
 TEST(Io, OpenRefusesWhatIsNotEvdev) {
     std::string d = scratch();
     writeFile(d + "/input/event3", "plain file");
