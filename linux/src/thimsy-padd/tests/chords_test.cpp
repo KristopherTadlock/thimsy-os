@@ -101,8 +101,10 @@ TEST_F(ChordsTest, HotkeysAreWithheldAndRun) {
     key(kPad, BTN_TL2, false, 250);
     EXPECT_TRUE(key(kPad, BTN_TR2, true, 300));
     key(kPad, BTN_TR2, false, 350);
-    EXPECT_TRUE(key(kPad, BTN_SOUTH, true, 400));  // no hotkey: withheld all the same
-    key(kPad, BTN_SOUTH, false, 450);
+    // No hotkey (nor Start, Select or the Button Map Button, BTN_SOUTH by default): withheld all
+    // the same.
+    EXPECT_TRUE(key(kPad, BTN_NORTH, true, 400));
+    key(kPad, BTN_NORTH, false, 450);
     key(kPad, BTN_MODE, false, 500);  // after a chord: nothing
     EXPECT_EQ(actions, (Strings{"hotkey save_state -1", "hotkey rewind -1", "hotkey fast_forward -1"}));
 }
@@ -219,6 +221,27 @@ TEST_F(ChordsTest, MenuShown) {
     tick(12000);                                   // the emergency at 10 s
     key(kPad, BTN_MODE, false, 12500);
     EXPECT_EQ(actions, (Strings{"summon 1 -1", "emergency -1"}));
+}
+
+TEST_F(ChordsTest, TheEmergencyHoldWorksWithTheMenuLeftShownAndNoGame) {
+    // Intercept left on after the stage ended (an overlay crash): every padd device is silent, and
+    // the 10 s hold still turns it off, as Android's does whenever drop_input is set.
+    chords.setGameRunning(false);
+    chords.setMenuShown(true);
+    EXPECT_TRUE(key(kPad, BTN_MODE, true, 0));
+    tick(5000);  // no hold to quit
+    tick(10000);
+    key(kPad, BTN_MODE, false, 10500);
+    EXPECT_TRUE(key(2, BTN_MODE, true, 11000));  // an external pad's guide button too
+    tick(21000);
+    key(2, BTN_MODE, false, 21100);
+    EXPECT_EQ(actions, (Strings{"emergency -1", "emergency 2"}));
+    // Once the menu is gone, the home withholds nothing again.
+    chords.setMenuShown(false);
+    EXPECT_FALSE(key(kPad, BTN_MODE, true, 22000));
+    key(kPad, BTN_MODE, false, 22100);
+    tick(40000);
+    EXPECT_EQ(actions.size(), 2u);
 }
 
 TEST_F(ChordsTest, OpeningTheMenuCancelsAHold) {
