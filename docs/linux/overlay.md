@@ -1,12 +1,13 @@
 # The Quick Menu and the button map over a running game on Linux
 
-Date: 2026-11-30, revised the same day after a review (eleven findings: the fallback cache, ports and `uinput`, the per-family fallback, padd's intercept, the hotkey while the menu is shown, keys sent while the menu has focus, the game's run state, the plane table, cleanup and priority, missing Android rows, and recovery gaps). Status: **design only.** Nothing in it has been built or run; builds are paused (OA-36). This is the design that OA-68 names. Claims not checked against code or a source are marked *(guess)*. Line numbers are for the `linux` branch at `c083bbf`.
+Date: 2026-11-30, revised the same day after a review (eleven findings: the fallback cache, ports and `uinput`, the per-family fallback, padd's intercept, the hotkey while the menu is shown, keys sent while the menu has focus, the game's run state, the plane table, cleanup and priority, missing Android rows, and recovery gaps). **Revised again on 2026-11-30 for the owner's answer on Q12** (OA-69: "no extra GPU load on every frame"): the per-game compositor leaves the per-frame path, and Nano's menu reaches the screen on a spare display plane inside the game's own page flip (section 2A). The plane table was rewritten from the kernel source, and the owner's other OA-69 answers are reflected where they touch this design. **Revised once more on 2026-11-30 after a review of that revision:** the hook stays pure pass-through while hidden (the rotated blit and the Cluster0 rotation move into Thimsy's SDL, 3.3), the Snapdragon portrait panels and their SDE rotator are added, the RK3588 and RK3576 rows and the H700 panel and alpha facts are corrected, the muOS precedent is stated exactly, the RetroArch widget gap and the buffer gaps are closed, and every known divergence from Android is listed in 5.1. Status: **design only.** Nothing in it has been built or run; builds are paused (OA-36). This is the design that OA-68 names. Claims not checked against code or a source are marked *(guess)*. Line numbers are for the `linux` branch at `c083bbf`. Kernel facts are from mainline 7.4-rc5.
 
 **The requirement.** The owner, 2026-11-30: "Work on the overlay. This is a core feature. Quick menu and button overlay have to work on linux when a game is running." This builds on:
 
 - OA-66 A75: Linux v1 has the Nano Quick Menu over a game.
 - OA-67: the light package. That is the RetroArch cores, DraStic (a closed standalone binary), PPSSPP standalone, flycast, ScummVM and PortMaster ports.
 - OA-68: the Quick Menu and the button map must work over every game Linux runs, standalones and DraStic included. OA-68 reopens D4 and `linux_handheld_plan.md` 5.3 where they cannot deliver that.
+- OA-69 (the owner's answers to section 14): Q12 reopened, "research a display path that adds no GPU work per frame"; Q14, the controls must behave identically on Android and Linux; Q4, the game pauses while the Quick Menu is open.
 
 **How the design was chosen.** Two complete designs were written from the same facts. Three judges scored them, each through a different lens:
 
@@ -16,7 +17,9 @@ Date: 2026-11-30, revised the same day after a review (eleven findings: the fall
 | Performance, latency and battery on G31 devices | 4.5 | **8** |
 | Android parity, reuse, risk and effort | **7.5** | 5.5 |
 
-Two of the three judges chose the Stage. This document takes the Stage as its base. It grafts in the Lessor's summon path, its plane table and its cost controls. It also answers the performance judge's objections: the hidden overlay must cost no composite on any panel (direct scanout, with pre-rotated buffers on portrait panels, section 3.3), and Phase 0 has explicit gates. A family that misses a gate still gets Nano's menu; it never falls back to the emulator's own menu because of a gate (section 3.3).
+Two of the three judges chose the Stage, and the first version of this document took it as its base. **That table is kept as history.** The owner then rejected any design that adds GPU work on every game frame (OA-69 Q12), naming the ARC-D's portrait panel, which the Stage would rotate with a GPU composite when direct scanout missed. Research showed a third design that beats both on that lens: the compositor leaves the per-frame path. The game keeps D4's hand-off and flips its own frames, already rotated in the final pass it does anyway, and a small hook inside the game adds Nano's menu buffer to the game's own commit on a spare display plane (section 2A). muOS ships plane injection on H700 today, but only into games that already commit atomically; it has no precedent for the legacy-flip conversion at the core of path (a), and check Z2 is the gate for it (2A.4).
+
+What stays from the Stage design: the session's launch path and per-launch cgroup, the supervisor (`thimsy-stage`, no longer a compositor in v1), `stage.sock`, the close ladder, the RetroArch stdin pipe, the run-state reasons, padd's hotkey layer and intercept lease, the separate `nano --overlay` process, and the four recovery guards. The compositor itself is kept only as the O7 fallback for apps that cannot run on KMS.
 
 ---
 
@@ -27,63 +30,179 @@ Two of the three judges chose the Stage. This document takes the Stage as its ba
               │      ^ launch request, then Nano exits
               │
               ├── per launch: cgroup thimsy/launch-<n>/{stage,game}
-              ├──> thimsy-stage  (user nano; DRM master while the game runs)
-              │       ├── wlroots compositor: one output, scene graph, direct scanout
-              │       ├── child: nano --overlay (parked), a wlr-layer-shell client, OVERLAY layer
-              │       └── /run/thimsy/stage.sock  (close, pause, key, RetroArch commands, heartbeat)
-              └──> the game  (user nano; + uinput for ports only, OA-45), forked at the stage's request
-                      a Wayland client of the stage: RetroArch (wayland ctx) · SDL2 apps (DraStic, PPSSPP, ScummVM, ports)
+              ├──> thimsy-stage  (user nano; a supervisor: never opens the card in kms mode)
+              │       ├── child: nano --overlay (parked): EGL on the render node; no KMS, no Wayland
+              │       │          serves /run/thimsy/overlay.sock: menu buffers as dmabufs; show, hide, frame, release, pause, heartbeat
+              │       └── /run/thimsy/stage.sock  (close, pause, resume, RetroArch commands, heartbeat, status)
+              └──> the game  (user nano; DRM master as in D4; + uinput for ports only, OA-45), forked at the stage's request
+                      renders already rotated to the panel, in its own final pass; flips its own frames
+                      libthimsy-plane inside it (linked into Thimsy's SDL2, SDL3 and RetroArch; LD_PRELOAD for others):
+                        menu hidden: every flip passes through untouched
+                        menu shown:  Nano's buffer rides the game's flip on a spare plane
 
  thimsy-padd ── Thimsy Gamepad (uinput) ──> game (evdev)
       │  hotkey chord layer (ported from PhoneWindowManager)
       ├── summon record on the tap (type 0xF5, code 1/2/3) ──> nano --overlay  (wake < 1 ms)
       ├── intercept on at the summon, held as a lease by the tap connection: held buttons released, game's pad silent
-      └── hotkey actions ──> stage.sock (RetroArch commands, keys) or keys on "Thimsy Keys"
+      └── hotkey actions ──> stage.sock (RetroArch commands) or keys on "Thimsy Keys"
 ```
 
 - **Home screen: unchanged.** Nano runs on bare KMS/GBM as DRM master with no compositor, so D4 and the 3 s boot target stay. Nano exits on every launch (REV4-1).
 - **A launch goes through the session.** Nano writes a launch request and exits. The session, which is root, starts the stage once Nano has gone, and later forks the game at the stage's request, with the `uinput` group only for ports (OA-45). Every launch gets its own cgroup (section 4.4).
-- **Game: under `thimsy-stage`.** This is a small compositor that Thimsy owns, built on wlroots (plan 5.3 option D, scoped to games only).
-  - The stage is the DRM master while the game runs.
-  - It shows the game as its one fullscreen toplevel. Its buffer goes straight to the primary plane (direct scanout). On portrait panels the game renders pre-rotated buffers, or (RK3566) the rotated buffer goes to a plane that can rotate, so the hidden overlay costs no composite (section 3.3).
-  - It starts `nano --overlay` as a second process, as Android does. That process draws the Quick Menu and the button map on a `wlr-layer-shell` surface in the OVERLAY layer.
+- **Game: DRM master in `kms` mode, as in D4's hand-off.**
+  - Its own GBM buffer goes on the CRTC's primary plane through its own page flip. Nothing copies it.
+  - On portrait panels every game renders already rotated, inside the final pass it already does (section 3.3). So a portrait panel costs nothing for those games. The exceptions are listed exactly in 3.3: apps that draw raw GL with no rotation option of their own (copy (i), or a rotating plane where one is free), and flycast standalone's `rend.Rotate90` if it adds a pass (v). None of them is in the hook.
+  - With the menu hidden there is no compositor, no extra commit and no extra wake-up per game frame, on every family.
+- **Supervisor: `thimsy-stage`.** It keeps every job that is not about pixels: supervising the game, its run state, `stage.sock`, the close ladder and the RetroArch pipe. It starts `nano --overlay`. In v1 it is not a compositor and never opens the card. The name is kept so the session, the keys and the sockets do not change.
+- **The menu: `nano --overlay`**, a second process, as on Android. It draws the Quick Menu and the button map into three scanout-capable buffers it shares with the game's hook. **The plane hook** (`libthimsy-plane`) inside the game puts the current menu buffer on a spare plane in the game's next commit, or commits it alone while the game is not flipping (section 2A).
 - **The Android pieces map one to one:**
 
   | Android | Linux |
   |---|---|
-  | SurfaceFlinger layer `0x7FFFFFF0` | layer-shell surface (map is show, unmap is hide) |
-  | InputDispatcher `drop_input` | padd intercept, plus the stage moving keyboard and touch focus to the overlay |
+  | SurfaceFlinger layer `0x7FFFFFF0` | a spare KMS plane added to the game's own commit (enabled is shown, disabled is hidden) |
+  | InputDispatcher `drop_input` | padd intercept, with padd also grabbing keyboards during intercept |
   | PhoneWindowManager's chord detector | padd's hotkey layer |
   | `ThimsyHotkeyController` | padd's hotkey router |
   | `dumpsys`, `am force-stop`, `am start` | the stage's control socket and the session |
   | crash-respawn rc rule | the stage respawns the overlay |
   | the overlay's `SCHED_FIFO` 2 with `CAP_SYS_NICE` (`NanoMenuOverlay.cpp`:543-555) | `SCHED_FIFO` 2 through `RLIMIT_RTPRIO`, which the session grants the stage and the stage passes to the overlay only |
 
-- **Fallback: `display: kms`.** A game that cannot run as a Wayland client is detected and relaunched in pass-through mode. Examples are an X11-only port, a static binary that opens `/dev/dri` itself and a port with a bundled SDL that lacks Wayland. In that mode the game is DRM master as today, with no overlay. The hotkey tap then opens the emulator's own menu (D4 option A), and the hold-quit and the hotkey actions still work. The fallback is cached only after the `kms` retry has worked and only with a Wayland-specific signature, per game for ports and per game and definition for the rest (section 4.5).
+- **When the hook cannot reach a game** (a static binary, an fbdev app, a bundled libdrm the hook does not see), the game still runs as in D4 today, with no Nano menu. The hotkey tap then opens the emulator's own menu (D4 option A), and the hold-quit and the hotkey actions still work. This is recorded per game (section 4.5), and it is one of the divergences from Android listed in 5.1. Apps that run only under Wayland or X11 wait for O7's Stage.
 
 ## 2. Why this design
 
-1. **It reaches every game the owner named, with no change inside the game.**
-   - Any Wayland client gets the overlay. That includes the closed DraStic binary, PPSSPP, ScummVM, RetroArch and SDL ports.
-   - ROCKNIX already runs this light package under Sway on RK3326, RK3566 and H700 *(as the judges cite; Phase 0 check S0 confirms it for Thimsy's builds)*.
-   - The lease design needed every game to adopt a lease fd. That meant two library patches and an `LD_PRELOAD` shim, and it could not reach static binaries, bundled SDLs or raw syscalls. Its own write-up admitted that "every game" held only where the lease was taken.
-2. **Only one process ever commits to KMS.** So there are no page-flip races, no `EBUSY` dropped frames and no SDL atomic-path freezes. Nano's commits and the game's never contend, because Nano never commits.
+1. **No extra GPU pass per game frame, on every family.** While the menu is hidden, the game's frames reach the screen exactly as they do with no overlay at all: its own buffer, its own flip, rotated in its own final pass. While the menu is shown, the display controller blends Nano's plane, and the GPU only draws the menu at its 20/30 Hz cap. The exceptions are listed exactly in section 3.3.
+2. **The same frame path as D4, muOS and Knulli.** RetroArch's KMS context and SDL's KMSDRM back end are what Thimsy already planned for v1. No Wayland builds are needed in v1. Ports already target KMS SDL2 on muOS and Knulli, so coverage is better than under Wayland.
 3. **Android's process model is kept.** A second Nano process sits over the game, with the same properties, the same `overlayPoll`, `overlayShow` and `overlayHide`, the same `mapOnly` fast path and the same scrim.
    - A crashed overlay is restarted while the game plays on, as Android's rc does.
    - The home stays a bare KMS client, and REV4-1 is not reversed. A resident home Nano is exactly what REV4-1 removed to fix the watchdog and freed-NanoMenu bugs.
-4. **Closing is graceful for every SDL program.** An `xdg_toplevel.close` becomes `SDL_QUIT`. RetroArch gets `QUIT` on a pipe. Pausing freezes the game's cgroup, which is safe because the stage keeps scanning out the last buffer.
-5. **Under the stage the game is never DRM master.** A hung or unkillable game cannot keep the panel: the session can always bring the home back (section 8).
-6. **Rotation moves out of the KMS paths.** On portrait panels a Wayland game either renders pre-rotated buffers (`wl_surface.set_buffer_transform`) or, on RK3566, has its buffer scanned out through a plane that rotates. The SDL3 KMSDRM and RetroArch `drm_ctx.c` rotation patches (plan 5.3's rotation contract, item 3) are then needed only for `display: kms` games. A GPU composite with rotation is the last resort, not the plan (section 3.3).
+4. **Only the game's process commits.** The hook serialises its own menu-only commits with the game's flips inside the process, so there are no cross-process page-flip races. Nano never commits.
+5. **Closing is graceful for every SDL program.** SDL turns `SIGTERM` into `SDL_QUIT`. RetroArch gets `QUIT` on a pipe. The Quick Menu's pause (OA-69 Q4) is a gate inside the hook, so the menu keeps animating over a paused game (section 2A.5).
+6. **One rotation contract for every game.** Plan 5.3's rotation contract (item 3: the game rotates in its final pass) now applies to every game, not only to `display: kms` ones.
 
-**What it costs, and how this design bounds it.** These are the performance judge's points.
+**What it gives up.**
+
+- **The game is DRM master again,** as in D4 today. A game stuck in the kernel (a GPU hang) holds the panel until it dies, or until OA-17's forced reboot. The Stage design guaranteed otherwise. DRM leases would restore that guarantee at a cost (question Q15).
+- **The hook runs inside the game.** A bug in it crashes the game. It is kept small and fail-safe (2A.6).
+- **Games the hook cannot reach** have no Nano menu in v1 (4.5).
+
+**What it costs, and how this design bounds it.**
 
 | Cost | Bound |
 |---|---|
-| One extra process hop per game frame | The stage presents on the client's commit, not on its next frame event (section 7.2). Gate: no extra frame of latency (check S2) |
-| A CPU wake-up per frame | Measured as battery against the bare hand-off (check S4). Gate: within 2 % |
-| A GPU composite whenever direct scanout misses | Not accepted as normal. In `kms` mode RetroArch and SDL rotate inside their own final pass at no extra cost, while a stage composite adds a full-screen import, a draw, a buffer and a fence wait before the flip. So portrait panels need pre-rotated client buffers or a rotating plane (checks S3a and S3b, Phase 0). Every miss is logged with its reason. A family where neither works is in section 3.3 |
-| A GPU composite while the menu is open | Present on change, capped at 30 Hz (20 Hz on Mali-G31). Optional pause |
-| Memory on 1 GB devices | Budgets in section 7.4 |
+| GPU work per game frame, menu hidden | **Zero from the overlay on every family.** The hook adds no composite and no copy; rotation happens in the game's existing final pass. Rotation costs that remain on portrait panels are not the overlay's and are listed in 3.3: (i) the rotated blit in Thimsy's SDL for raw-GL apps where no rotating plane is free, and (v) flycast standalone's `rend.Rotate90` if it adds a pass. Gate: check Z6 |
+| Commits and wake-ups per game frame, menu hidden | None extra. The hook passes the game's flip through: one function call and a flag check. Gate: current drawn within 1 % of bare `kms` (Z6) |
+| Latency | None added: the same process and the same flip (check S2) |
+| Menu shown | The display controller blends the menu plane. Nano renders on change, capped at 30 Hz (20 Hz on Mali-G31). The game is paused under the Quick Menu (OA-69 Q4), so it renders nothing then. Under the button map it keeps running at its own cost; a game with vsync off is vsynced while the map shows (2A.4 a). S922X, and any family whose driver refuses the plane, draw the menu with the GPU while it is shown (2A.4 c and d) |
+| Memory on 1 GB devices | Three menu buffers (CMA on H700), and no compositor context. Budgets in section 7.4 |
+
+## 2A. The display path: no extra GPU pass per game frame (the answer to Q12)
+
+### 2A.1 The contract
+
+- **Game frames.** The game's own GBM buffer goes on the CRTC's primary plane through its own flip, as today. Nothing copies, composites or re-commits it.
+- **Rotation.** The game renders already rotated to the panel, inside its final pass (3.3). A display plane rotates a game only where that is free and proven.
+- **The menu.** It sits on a spare plane, and the display controller blends it. Nano draws it with the GPU only while it is shown, at the menu's cap.
+
+### 2A.2 The plane hook (`libthimsy-plane`)
+
+- **What it is.** A C11 library (section 10). It is linked into Thimsy's builds of SDL2 KMSDRM, SDL3 KMSDRM and RetroArch's `drm_ctx`. Other dynamically linked games (ports with a bundled SDL) get it as an `LD_PRELOAD` .so, built for aarch64 and armhf. A preloaded copy stands down when it finds a linked copy already in the process.
+- **What it interposes.** `drmModeSetCrtc` (to learn the CRTC, the connector and the mode), `drmModePageFlip`, `drmModeAtomicCommit` and `eglSwapBuffers`. It also interposes `dlsym`, so libraries that SDL loads with `SDL_LoadObject` are reached too, as MangoHud does.
+- **Hidden.** It passes every call through untouched. The cost is a function call and a flag check. The hook never redirects, rotates or copies a game frame, and it never changes the mode or the buffers a game allocates. Rotation for raw-GL windows lives in Thimsy's SDL, which owns the window's surface and mode (3.3), not in the hook. So the interposer list above is the whole list.
+- **Start.** At the game's first `drmModeSetCrtc` and flip (or its first atomic commit, for a game that commits atomically) it records the fd, the CRTC and the mode. On each flip it notes the game's framebuffer id, which path (d) needs to put the game's last frame back (2A.4). It then connects to `THIMSY_OVERLAY_SOCK` (retrying every 1 s while the overlay is absent, off the game's thread) and sets up the menu buffers (2A.3). None of this touches a game frame.
+
+### 2A.3 The menu buffers and the overlay protocol
+
+**Three panel-sized buffers.** The side that can allocate a scanout-capable buffer allocates them:
+
+- **Linear planes** (RK3326, H700, Snapdragon, the overlay Esmart windows on RK3588 and RK3576, and S922X for paths (c) and (d)): the hook creates dumb buffers on the game's KMS fd (`DRM_IOCTL_MODE_CREATE_DUMB`, which needs no master) plus `ADDFB2`.
+  - Dumb buffers are scanout-capable by definition and come from CMA on H700 and on S922X (the meson driver allocates through the GEM DMA helpers). They are exactly what Mesa's kmsro already hands Panfrost to render into. On S922X they are never put on a plane by path (c), only sampled as a texture; path (d) puts them on OSD1.
+  - They belong to the game's fd, so the kernel removes them, and disables the plane, when the game dies.
+  - A GBM device opened by the hook would load a second Mesa screen into every game, so it is not used.
+- **VOP2's Cluster0** (the ARC and the RGxx3 boards, where it is the only overlay plane, 4.3): it is AFBC-only. Nano allocates the buffers with Panfrost on the render node, ARGB8888 with a modifier from Cluster0's `format_modifiers_afbc` list, and passes them to the hook. The hook imports them with `drmPrimeFDToHandle` and `ADDFB2` with that modifier. The VOP2 sits behind an IOMMU (`vop_mmu` is enabled in `rk3566-anbernic-rgxx3.dtsi`), so a Panfrost buffer need not be contiguous *(guess: Panfrost on the G52 allocates and renders an AFBC layout the VOP2 accepts; check Z1 finds the exact modifier)*.
+- **VOP2's linear set** (the ARC and the RGxx3 boards, a second set of three). The menu moves to the linear primary, Esmart0, in two cases: path (d), where Nano's opaque frame replaces the game's on the primary, and a game that Thimsy's SDL has put on Cluster0 with a rotation (3.3, check Z5), where the menu sits on Esmart0 above it. Esmart0 does not take Cluster0's AFBC layout, so the hook creates three linear dumb buffers for it, as on the linear planes above, and Nano renders into whichever set the hook names. The linear set is made only when one of the two cases first arises, so most launches never allocate it.
+
+**The socket.** `/run/thimsy/overlay.sock`, `SOCK_SEQPACKET`, served by `nano --overlay`, with the peer's credentials checked against uid `nano`. Buffers travel as dmabufs (`SCM_RIGHTS`). Nano imports each one with EGL on the render node as an `EGLImage` render target.
+
+| Direction | Message | Meaning |
+|---|---|---|
+| hook → overlay | `buffers <n> <format> <modifier> <w> <h> <alpha>` (+ fds) | The menu's buffers, and the alpha form this plane blends with |
+| overlay → hook | `buffers <n> ...` (+ fds) | The same, the other way, on VOP2's Cluster0 |
+| overlay → hook | `frame <idx>` | Buffer `idx` holds a finished frame. Sent only after Nano's GPU fence for it has signalled, so the game's commit never waits on Nano's GPU, and no in-fence is ever passed to the kernel |
+| hook → overlay | `release <idx>` | The commit that replaced buffer `idx` on the plane has completed, so Nano may draw into it again |
+| overlay → hook | `show`, `hide` | Enable or disable the plane |
+| hook → overlay | `shown`, `hidden` | The commit that enabled or disabled the plane has completed |
+| overlay → hook | `pause on`, `pause off` | The Quick Menu's pause gate (2A.5) |
+| overlay → hook | `heartbeat` | Every 500 ms while shown (section 8, guard 2) |
+| hook → overlay | `path <a\|b\|c\|d\|none> <reason>` | Which way the menu reaches the screen (2A.4); the overlay mirrors it in `sys.thimsy.overlay.path` |
+
+**When a buffer is released.** After the flip event of the game commit that replaced it. For the hook's own menu-only commits (which are blocking), when that commit returns. On RK3326's cursor path (2A.4 b), one vblank after the update, through a blocking `drmWaitVBlank` with no event on the hook's thread.
+
+**The alpha form, per family.** The hook tells Nano which form the plane blends, and Nano renders in it:
+
+- **Premultiplied** on RK3326's VOP. Its blend is fixed (`SRC_COLOR_M0(ALPHA_SRC_PRE_MUL)`, `rockchip_drm_vop.c`:1049-1060).
+- **Straight (coverage)** on H700. The sun8i planes have no `pixel blend mode` property. The blend equation itself (`SUN8I_MIXER_BLEND_MODE_DEF` 0x03010301, Fs = 1 and Fd = 1 - As) is premultiplied-over; H700 blends straight alpha only because the mixer never writes its `BLEND_PREMULTIPLY` register, which therefore stays at its reset value 0 and marks every input as not premultiplied, so the mixer multiplies by alpha itself. Check Z1 must still confirm the form on the device.
+- **Either** on VOP2 and on Snapdragon's DPU, which honour `pixel blend mode`. The hook sets `Pre-multiplied` there, and Nano renders premultiplied.
+
+The wrong form gives halos around the menu's edges, so check Z1 records the form on each family.
+
+Nano renders nothing while the menu is hidden: it stays parked, as before.
+
+### 2A.4 Getting the menu on the screen
+
+**(a) Injected into the game's flip (VOP2, H700, Snapdragon, RK3588, RK3576).**
+
+- **Shown.** The hook turns the game's legacy `drmModePageFlip` into an atomic commit: `DRM_MODE_ATOMIC_NONBLOCK | DRM_MODE_PAGE_FLIP_EVENT` with the same `user_data`. It carries the primary plane's new `FB_ID` and the menu plane: `FB_ID`, `CRTC_ID`, the source and CRTC rectangles, an explicit `zpos` on every family, and plane alpha and blend mode where the plane has them. The game's `drmHandleEvent` gets the same event it would have got from its own flip.
+- **No shipped precedent for the conversion.** muOS's stage hook injects its plane only into games that already call `drmModeAtomicCommit`. The first legacy `drmModePageFlip` it sees sets `k_legacy_seen` and demotes it to drawing the overlay into the game's framebuffer on every frame (its `PATH_FBO0`, this document's path (c); `stage_render_kms.c`:2919, 3045, 3207-3218). SDL2's KMSDRM and RetroArch's `drm_ctx`, the main targets here, flip legacy. So the conversion is new work, and **check Z2 is its gate on every family**: where Z2 fails, that family uses (c) or (d) while the menu is shown (section 12).
+- **A game that commits atomically itself** gets the menu plane's properties appended to its request, and the request's cursor is restored afterwards. On the ARC, a game that Thimsy's SDL has put on Cluster0 with a rotation (3.3, Z5) commits atomically; its menu goes on the linear primary Esmart0 (2A.3's linear set), with an explicit `zpos` above Cluster0.
+- **`DRM_MODE_PAGE_FLIP_ASYNC`.** RetroArch and SDL ask for it when vsync is off (`gfx/drivers_context/drm_ctx.c`:618-624; SDL2 `kmsdrmopengles.c`:177). An async atomic commit cannot carry another plane, so the flag is dropped while the menu is shown. **So a game with vsync off is vsynced while the menu shows, and its fps can change** (for example a game running above the panel's rate drops to it, and one that tears below it may pace differently). This is a behaviour change, listed in 5.1's divergences and excepted in 7.1's fps target. Under the Quick Menu it does not matter, because the game is paused; it matters under the button map. *(Guess: Android shows every app through SurfaceFlinger at vsync, so the picture then matches Android's; S2 and Z2 measure it.)*
+- **The atomic cap** (`DRM_CLIENT_CAP_ATOMIC`) is set lazily, at the first show, so the game's start-up never sees it. Setting it also turns on universal planes and aspect-ratio modes on that fd (`drm_ioctl.c`:348-353), so a mode list the game reads later can carry aspect bits *(guess: harmless to SDL and RetroArch, which pick modes at start-up)*. The kernel refuses the cap to any process whose name starts with `X` (`drm_ioctl.c`:342); those games go straight to (c).
+- **Every new configuration is tested first** with `DRM_MODE_ATOMIC_TEST_ONLY`. After 3 refusals the hook demotes to (c) for this launch and reports the reason. If a real commit still fails, the hook issues the game's original call unchanged, so the game never sees an error it would not have got.
+- **Hide.** The next flip carries the plane disabled (`FB_ID` 0, `CRTC_ID` 0). After that, flips pass through again.
+- **When the game is not flipping** for 2 frame periods (a loading screen, a stall in user space, or the Quick Menu's pause gate), the hook's own thread commits the menu plane alone.
+  - It is a **blocking commit with no event**, so the game never receives an event it did not ask for. SDL2 treats `user_data` as its own `waiting_for_flip` pointer, so a stray event would corrupt it.
+  - A mutex serialises it with the game's flips inside the process. A game flip that arrives during a solo commit waits for it: at most one frame, and only when the game had stopped flipping.
+- **A mode set while shown.** If the game calls `drmModeSetCrtc` while the menu is shown, the hook disables the plane in a commit first and re-enables it at the new size. Nano gets new `buffers` if the size changed.
+
+**(b) RK3326's cursor plane (px30 `vopb`).**
+
+- The menu lives on **win2**, the CRTC's cursor plane: full panel size (win2 has no scaler), premultiplied. win1 stays spare.
+- **The universal-planes cap.** Without `DRM_CLIENT_CAP_UNIVERSAL_PLANES`, `drmModeGetPlaneResources` lists only overlay planes, so the cursor plane win2 can be neither found nor addressed by `drmModeSetPlane`. Path (b) does not set the atomic cap, so the hook sets the universal-planes cap itself, lazily at the first show, as it sets the atomic cap for (a). muOS sets it the same way (`stage_render_kms.c`:2074, 2586). After that the game's fd lists the primary and cursor planes too *(guess: harmless to SDL and RetroArch, which enumerate planes, if at all, at start-up)*.
+- The hook's thread updates it with legacy `drmModeSetPlane` on the game's fd. That goes through the legacy-cursor path (`drm_atomic_helper_update_plane` sets `legacy_cursor_update` for the CRTC's cursor plane, `drm_atomic_helper.c`:3441-3442):
+  - An async update when win2 already shows a buffer and its last update has completed (`vop_plane_atomic_async_check`, `rockchip_drm_vop.c`:1089-1093; `drm_atomic_helper_async_check`, `drm_atomic_helper.c`:2168-2174).
+  - Otherwise, such as at the first enable, a commit that does not wait for vblank: its flip is marked done at once.
+- The game's flips are never touched. So RK3326 needs no flip conversion at all, and a legacy cursor commit never makes the game's next non-blocking flip fail with `EBUSY`.
+- Whether win2 accepts a full-panel ARGB buffer is check Z8. If it does not, RK3326 uses (a) with the menu on win1.
+
+**(c) Drawn into the game's last pass** (the fallback when (a) is refused, and S922X under the button map).
+
+- At the game's `eglSwapBuffers`, the hook binds framebuffer 0 and draws one blended quad of the current menu buffer, imported as a texture in the game's own context. It restores the GL state it touched (as MangoHud does) and swaps.
+- Cost: one quad per game frame, only while the menu is shown.
+
+**(d) Replace** (the fallback while the game is paused, and S922X under the Quick Menu).
+
+- While the pause gate holds the game (2A.5), the hook puts Nano's opaque frame on the primary plane itself, through solo commits.
+- Nano draws the paused game's last frame under its scrim. The hook passes that frame's dmabuf to Nano once, at the pause. This is the one case where the overlay reads the game's picture.
+- **The buffers are linear:** dumb buffers in CMA on S922X; on VOP2 the linear set (2A.3), because the primary Esmart0 does not take Cluster0's AFBC buffers.
+- **Hide puts the game's frame back.** The menu replaced the primary, so "the next flip carries the plane disabled" does not apply. At `hide`, while the gate still holds, the hook's thread makes one blocking solo commit that puts the game's last framebuffer (the id it noted at the game's last flip, 2A.2) back on the primary. It answers `hidden` when that commit returns, and only then lifts the gate, so the game's next flip finds its own buffer on the plane.
+- Cost: Nano's GPU at the menu's rate, while it is shown only. There is no cost per game frame, because the game is paused.
+
+### 2A.5 The Quick Menu's pause with a hook inside the game
+
+- OA-69 Q4: the game pauses while the Quick Menu is open, on Android and on Linux. The button map does not pause.
+- **The cgroup freezer is not used for this.** It would freeze the hook's thread too, and the menu could not update. Reason `sleep` still freezes the cgroup, because the panel is off then.
+- **The pause is a gate in the hook.** At `pause on`, the game's render thread blocks in its next `eglSwapBuffers`, before the real swap, or in its next flip where the game reaches the hook only there. It stays blocked until `pause off`. The last frame stays on the primary plane, and the hook's thread commits the menu alone (2A.4).
+- **RetroArch.** The overlay first asks the stage to pause, and the stage sends `PAUSE_TOGGLE` (after `GET_STATUS`, section 6), so RetroArch stops its audio cleanly. The gate then stops RetroArch's paused loop, which otherwise redraws the cached frame on every iteration (`runloop.c`:7307-7324 calls `video_driver_cached_frame()`). At close the gate opens first, then `PAUSE_TOGGLE` restores the old state.
+- **SDL games** get the gate alone. Their audio thread keeps running and plays what the emulator has buffered, which drains to silence *(guess for DraStic and PPSSPP; check Z8)*.
+- **The gate is always lifted before the game is sent anything** (a RetroArch command, a key or `SIGTERM`), because a gated game would not read it. The hook also lifts it on `hide`, when the overlay socket closes, and when the heartbeat stops.
+- Whether the gate deadlocks a game whose audio thread waits on its render thread is check Z8. A game that does is recorded and runs with the gate off (the menu then rides its flips under (a)). **Such a game is not paused under the Quick Menu.** RetroArch still pauses through `PAUSE_TOGGLE`, but an SDL game has no other pause mechanism: the cgroup freezer is ruled out above, and there is no pause command to send it. So a gate-off SDL game keeps running under the Quick Menu, against OA-69 Q4. This is a divergence from Android, listed in 5.1, and each such title is flagged in Game Settings beside the miss record (4.5).
+
+### 2A.6 Safety rules for the hook
+
+- **Who commits.** Only the game's thread (its flips, converted or not) and the hook's thread (menu-only commits), serialised in the process. `thimsy-stage` and `nano --overlay` never open the card's primary node.
+- **Never stall the game.** No unsignalled fence is ever attached, and a buffer is published only after Nano's fence has signalled.
+- **Fail-safe.** If the overlay socket closes, or the heartbeat stops for 2 s while the menu is shown, the hook disables the plane (on the next flip, or by a solo commit), lifts the gate and returns to pure pass-through.
+- **Small.** The hook keeps no state that a game frame depends on. Its core (the path picker, the demotion counter, the release bookkeeping, the gate and the solo-commit timer) is plain C with an injected clock, tested on the host (section 11).
 
 ## 3. What was rejected, and why
 
@@ -91,45 +210,75 @@ Two of the three judges chose the Stage. This document takes the Stage as its ba
 
 | Option | Verdict | Why |
 |---|---|---|
-| (A) Hand-off plus each emulator's own menu (D4's v1) | **Rejected as the v1 menu.** Kept only as the `display: kms` fallback's behaviour for games that cannot run under Wayland | It is not Nano's Quick Menu or button map. A75 and OA-68 require Nano's |
+| **The plane hook in the game's own commit (2A)** | **Chosen for v1** | No extra pass, commit or wake-up per game frame. The game keeps D4's frame path. muOS injects a plane into the commits of games that already commit atomically on H700 today (it demotes legacy-flipping games to drawing into their framebuffer, so the legacy-flip conversion has no shipped precedent: Z2 gates it), and gamescope and Kodi's Direct-To-Plane put several buffers on planes in one commit. The costs: the game is DRM master, the hook runs inside the game, and games it cannot reach have no Nano menu (2) |
+| Thimsy Stage: a per-game wlroots compositor (judged 8, 4.5, 7.5; this document's first base) | **O7 only**, as the fallback for apps that run only under Wayland or X11 | Even with direct scanout it adds a compositor wake-up and a process hop on every game frame. It needs Wayland builds of RetroArch and SDL with buffer-transform patches; neither sets `set_buffer_transform` today. `wlr_scene` in wlroots 0.20.2 scans out directly only when its render list has one entry, and it has no output layers, so it composites every game frame while the menu is shown. The ARC-D's rotated scanout needs a wlroots patch: wlroots never writes the plane `rotation` property, and on the ARC the rotating window (Cluster0) is not the primary |
+| (A) Hand-off plus each emulator's own menu (D4's v1) | **Rejected as the v1 menu.** Kept only for games the hook cannot reach (4.5) | It is not Nano's Quick Menu or button map. A75 and OA-68 require Nano's |
 | (B) An in-process libretro host (`nano --run`) | **Rejected for v1** | It covers libretro cores only, not DraStic, PPSSPP, ScummVM or ports. `LibretroRunner` has no `SET_HW_RENDER`, so GL cores (flycast, mupen64plus_next) would need a real host. On the ARC it needs AFBC on Cluster0, which the GBM back end cannot allocate today |
-| (C) Lessor Nano: DRM leases plus Nano's own plane (judged 5.5, 8, 5.5) | **Not v1.** Its lease is kept as the last remedy for a family that misses a gate, in a form that still shows Nano's menu (3.3) | Coverage depends on every game adopting the lease: patched SDL2 and RetroArch, an `LD_PRELOAD` shim, nothing for static or bundled-SDL binaries. Nano's commits race the game's flips on the shared CRTC. The ARC's only spare plane (Cluster0) is AFBC-only and unproven with Panfrost and GBM. It reverses REV4-1 for a resident Nano. No handheld project ships it |
-| Sway or cage as shipped | **Rejected.** Sway serves only as the Phase 0 spike vehicle | cage has no layer-shell. Sway composites on the GPU whenever two surfaces show, has no way to privilege one client, and pulls in foot, bemenu and Xwayland |
-| Weston kiosk-shell (plan 5.3's `display: kiosk`, Q29) | **Superseded by the stage** | No `wlr-layer-shell`, so there is no way to stack Nano over the game. The stage covers kiosk's uses (Dolphin, Qt, Vulkan-only paths) as well |
+| (C) Lessor Nano: DRM leases plus Nano's own plane (judged 5.5, 8, 5.5) | **The alternative** if the owner values "the game is never DRM master" above the simpler path (question Q15) | It needs the same library patches as the hook (the game must adopt a lease fd), plus an `LD_PRELOAD` shim, and reaches nothing more. The lessor's plane commits contend with the game's flips on the shared CRTC, so the game drops frames with `EBUSY` (RK3326's cursor path, 2A.4 b, is the exception). It reverses REV4-1 for a resident Nano. No handheld project ships it |
+| Sway or cage as shipped | **Rejected.** Sway is only the O7 spike vehicle | cage has no layer-shell. Sway composites on the GPU whenever two surfaces show, has no way to privilege one client, and pulls in foot, bemenu and Xwayland |
+| Weston kiosk-shell (plan 5.3's `display: kiosk`, Q29) | **Superseded by O7's Stage** | No `wlr-layer-shell`, so there is no way to stack Nano over the game |
 | gamescope (E) | **Rejected on Mali** | Needs Vulkan, which PanVK refuses on Bifrost. Re-evaluated for Qualcomm and Turnip in wave 3, as before |
-| A compositor before the home screen | **Rejected** | It costs boot time (D4, decision 5). The stage starts only at a launch |
+| A compositor before the home screen | **Rejected** | It costs boot time (D4, decision 5) |
 | A resident home Nano that composites the game (snapshot or GETFB2) | **Rejected** | The game has to be paused, it reverses REV4-1, and it relies on guesses about GEM handle access |
 
 ### 3.2 What was taken from the Lessor design
 
 - **Summon delivery.** padd's tap carries a summon record, and padd turns intercept on itself at the summon, so there is no window in which the game sees the next press.
-- **External pads.** They are read ungrabbed for chords. On intercept, padd releases their held keys and then grabs them.
-- The fallback is detected and cached, not hand-flagged (section 4.5 says when, and for what).
+- **Nano's menu on a display plane.** The Lessor's plane table and plane-picker rules now carry the menu in v1 (4.3). The plane commits move into the game's own process (the hook), which removes the cross-process contention.
+- The fallback is detected, not hand-flagged (section 4.5).
 - Present on change; Quick Menu assets kept warm; the map raise that skips the XMB.
-- The per-SoC plane table and the plane-picker rules. The rotated-scanout spike now runs in Phase 0 (checks S3a and S3b); the menu-plane spikes S1a to S1c stay with the later plane offload (Phase O7).
-- The `nanoplat::OverlayLayer` seam. The SurfaceFlinger implementation wraps today's calls; the Linux one is the layer surface; a `KmsPlaneLayer` can come later.
-- A memory budget for 1 GB devices, with zram (S-14) as an owner question.
+- The `nanoplat::OverlayLayer` seam. The SurfaceFlinger implementation wraps today's calls; the Linux one is the plane-hook layer (section 10); a layer-shell one comes with O7's Stage.
+- A memory budget for 1 GB devices, with compressed or file swap as an owner experiment (OA-69 Q5).
 - One C++ port of `ThimsyHotkeyController`'s drivers, with fake-clock tests.
 
-### 3.3 When a family misses a gate
+### 3.3 Rotation, and the copies that remain (Q12, answered)
 
-The Stage is the default everywhere, and every family keeps Nano's Quick Menu and button map over every game that runs under Wayland. **A family never defaults to `kms` with the emulator's own menu because of a gate**: that would ship a family without what OA-68 requires.
+**The rotation contract: every family, every mode.** The game renders already rotated to the panel, inside its final pass:
 
-The likely cause of a missed gate is a composite on every game frame, and portrait panels are where that happens. The panels known so far:
+- **RetroArch:** `video_rotation`. `gl2_set_rotation` rotates the final quad's MVP (`gl2.c`:4213-4221), and a core's own rotation (vertical arcade games) composes into the same matrix. Never `screen_orientation`: its display-server hook is NULL on KMS.
+  - **Only the game's quad turns.** `video_rotation` rotates `gl->mvp` alone. `gfx_display` (RetroArch's own menu, its widgets and its OSD notifications) and the input overlays draw with `gl->mvp_no_rot`, which is the default MVP (`gl2.c`:725). On a portrait panel they draw sideways: "State saved", the fast-forward and load widgets, and RetroArch's menu.
+  - **So on portrait panels provisioning turns them off** in the per-device append config: `menu_enable_widgets = "false"`, `video_font_enable = "false"` (the OSD messages) and `input_overlay_enable = "false"`. Nano's Quick Menu replaces RetroArch's menu while the hook is attached. Where the hook misses a RetroArch launch (4.5), the tap opens RetroArch's own menu, which is then sideways on a portrait panel; 5.1 lists it. Check Z3 looks at each of these on the ARC-D *(guess: no other RetroArch drawing path uses `mvp_no_rot`; Z3 looks for one)*.
+- **PPSSPP:** `InternalScreenRotation`, applied in its presentation pass (`PresentationCommon.cpp`:846-855). On portrait panels `SkipBufferEffects` must be off, because PPSSPP ignores the rotation when it is on (`Config.cpp`:813-814).
+- **ScummVM:** `rotation_mode`, applied at the final draw (`windowed.h`:131-170), which also covers its GMM.
+- **flycast:** as a RetroArch core it rides RetroArch's pass. Standalone, `rend.Rotate90` (`option.cpp`:87); whether that adds a pass is (v) below, and if its ImGui UI does not rotate, the standalone is treated as a raw-GL app (below).
+- **Apps that draw with `SDL_Renderer`:** a Thimsy SDL2 and SDL3 KMSDRM patch rotates the renderer's projection, and with it the viewport, clip and read-pixels rectangles.
+- **Apps that draw raw GL to an SDL window** (gl4es ports, DraStic if it draws raw GL (Z4), flycast standalone if its UI does not rotate). The same Thimsy SDL patch owns their rotation, because SDL owns the window's surface and the mode. It reports a landscape window to the app, then uses, in this order:
+  1. **A rotating plane, where one is free and proven.** On the ARC, Cluster0: SDL allocates its `gbm_surface` landscape with Cluster0's AFBC modifiers and commits atomically on Cluster0 with `ROTATE_90` or `ROTATE_270` (check Z5). vop2 refuses 90 and 270 on an AFBC buffer whose pitch is not a multiple of 64 pixels (`rockchip_drm_vop2.c`:1160-1166); the ARC's landscape width, 640, is 10 x 64. The menu then sits on the linear primary Esmart0 above it (2A.3, 2A.4 a). On Snapdragon, a pipe whose `TEST_ONLY` commit accepts `ROTATE_90` for the window's buffer: inline rotation, or ROCKNIX's SDE rotator (below). No GPU pass.
+  2. **Otherwise copy (i):** SDL renders the app into a landscape FBO and blits it rotated into its portrait `gbm_surface` at `SDL_GL_SwapWindow`.
 
-- the ARC-D (RK3566, portrait 480x640);
-- portrait H700 devices such as the RG28XX: the sun8i DE33 UI and VI layers have no rotation property (mainline `sun8i_ui_layer.c` creates only alpha and zpos);
-- portrait RK3326 devices of the OGA and RGB10 class: VOP1 on px30 has no 90-degree rotation.
+  The plane hook takes no part in either. It sees SDL's legacy flips or atomic commits like any other game's (2A.2).
+- **A port that bundles its own SDL2** is given Thimsy's instead: its launch preloads Thimsy's `libSDL2-2.0.so.0` beside the hook through `LD_PRELOAD`. SDL2's ABI is stable across 2.x, and the dynamic linker binds a preloaded object ahead of the port's `RPATH` or `LD_LIBRARY_PATH` copy, so the port's SDL calls reach Thimsy's SDL and its rotation. *(Guess: a port that `dlopen`s its bundled copy by a path still loads a second SDL, because glibc matches a path by its file, not its soname; and a port built against an SDL2 newer than Thimsy's can need symbols Thimsy's lacks.)* Check Z7 records each port. A port whose SDL cannot be replaced (those two cases, or a static SDL) is not rotated on a portrait panel in v1: it is flagged in Game Settings, and whether such ports are offered on portrait devices at all is Q16.
+- **Nano itself** already rotates on the bare-KMS home.
 
-So the remedies are tried in this order, all in Phase 0 or O6, and each keeps Nano's menu:
+For every game with a rotation option of its own, this costs nothing: the rotation is a matrix in a pass the game does anyway. Android's Vulkan pre-rotation guidance and Knulli's rotated RetroArch on the RG28XX are the precedent.
 
-1. **No composite while hidden.**
-   - **Pre-rotation by the client.** The game renders its picture already rotated to the panel and says so with `wl_surface.set_buffer_transform`. wlroots' scene then scans the buffer out directly, because the buffer's transform matches the output's *(guess: `wlr_scene`'s direct-scanout check compares the two; S3a confirms)*. RetroArch needs a small patch to its Wayland context so that `video_rotation` rotates in its final pass and sets the transform. SDL2's Wayland back end needs one too *(guess: SDL2 has no hint for it)*. This works on every family, including H700 and RK3326 portrait panels. Check S3a.
-   - **A rotating plane (RK3566 only).** Cluster0 accepts `ROTATE_90` and `ROTATE_270` with AFBC modifiers (mainline v6.12 `rockchip_vop2_reg.c`, `format_modifiers_afbc`). Panfrost on the G52 can render AFBC if the dmabuf feedback offers a Cluster0 scanout tranche with those modifiers. The game's buffer then goes to Cluster0 rotated, with no client patch. Check S3b.
-2. **The remaining cost is the process hop itself** (present on commit still misses S2, or the wake-up misses S4). The stage then leases the CRTC, the connector and the primary plane to the game while the menu is hidden. That works only for games that adopt a lease (the Lessor's patched SDL2 and RetroArch). At a summon the stage freezes the game (reason `menu`, section 6), revokes the lease and shows the menu over a dark backdrop *(guess: the revoked lessee's framebuffer cannot be kept on screen by the stage)*. At close it grants the lease again and thaws the game. At a scrim of 0.90 the picture under the menu is barely visible anyway. Games that do not adopt the lease stay on the normal stage path in that family, at the measured cost. This is Phase O7's experiment, run only for a family that needs it.
-3. **What is left is an owner decision** (question Q12): ship the family with the measured cost, which is still Nano's menu over every game, or hold the family back.
+**Where a display plane rotates.** Only for raw-GL windows, through Thimsy's SDL, as above: the ARC's Cluster0 with AFBC (Z5), and Snapdragon pipes that pass `TEST_ONLY` with `ROTATE_90`. Nothing else rotates by default, no compositor ever does, and the plane hook never does.
 
-The overlay seam is built so that a `KmsPlaneLayer` can be added without touching the menu code.
+**Snapdragon's SDE rotator.** The Retroid Pocket 5 and Mini have natively portrait panels, and ROCKNIX carries kernel patches for exactly this case on SM8250 and SM6115: `0200-media-qcom-add-sde-rotator-m2m-driver`, `0201-drm-msm-dpu-sde-rotator-helper` and `0202-drm-msm-dpu-whole-output-plane-rotation`, with `sm8250-sde-rotator.dtsi`. With them, planes without inline rotation offer 90 and 270: a 32-bit RGB framebuffer is rotated whole by the SDE rotator into one of three scratch buffers, which the pipe scans out, and the rotate job's fence becomes the plane's fence. That is a hardware copy, not a GPU pass. It still moves the whole frame through memory, and the fence can hold the flip until the rotate starts or ends *(guess: S2 measures any latency)*. Thimsy's SDL uses it through the same `TEST_ONLY` rule, in preference to copy (i).
+
+**The panel cannot do it either.** No target panel rotates by 90 degrees in its own controller. The ARC's ST7701, the OGA-class `kd35t133` and the Odroid Go Ultra's `kd50t048a` run in DSI video mode. The H700 panels (the RG35XX family, the RG28XX, RG34XX, RG40XX and the CubeXX) are SPI-initialised parallel RGB (DPI) panels, which Batocera ships as `panel-mipi-dpi-spi` `.panel` firmware (`anbernic,rg28xx-panel.panel` and others). A panel fed a continuous pixel stream scans it in its own order: the ST7701's MADCTL and 0xC7, for example, only mirror. The Snapdragon panels are not checked *(guess: none of their drivers offers a 90-degree scan; Z0 records it)*. The DRM `panel orientation` property is only advisory.
+
+**The portrait families:**
+
+- the ARC-D and the ARC-S: the same 480x640 ST7701 panel (`rotation = <90>` in the shared `rk3566-anbernic-rg-arc.dtsi`);
+- the RG28XX (H700, 480x640, an SPI-initialised RGB panel);
+- OGA-class RK3326 devices (the OGA, OGS and RGB10's `kd35t133` 320x480, rotation 270);
+- the Odroid Go Ultra (S922X): `elida,kd50t048a`, 480x854. Mainline has the panel driver but no DT node;
+- the Retroid Pocket 5 and the Retroid Pocket Mini (SM8250; later): natively portrait panels, 1080x1920 on the Pocket 5.
+
+**Exactly where a copy remains** (none of them is the overlay's; the hidden hook adds nothing to any of them):
+
+| | Where | What it costs |
+|---|---|---|
+| (i) | A portrait panel, an app that draws raw GL to its window with no rotation option of its own, and no free rotating plane. Families: RK3326 portrait, the RG28XX, the Odroid Go Ultra, Snapdragon portrait panels without the SDE rotator, the ARC only if Z5 fails, and RK3576 if a portrait device appears. Apps: gl4es ports, ports drawing raw GL through Thimsy's SDL (their own SDL replaced), DraStic if it draws raw GL (Z4), and flycast standalone if its UI does not rotate (Z3) | One rotated blit per game frame inside Thimsy's SDL, in the game's process. It adds no latency, because it is the same process and the same flip. On a G31 at 480x640: about 0.2 to 0.5 ms of GPU and 2.4 MB of memory traffic per frame (about 150 MB/s at 60 fps). On a Snapdragon portrait panel at 1080x1920: about 8.3 MB read and 8.3 MB written per frame, about 1 GB/s at 60 fps, on a far faster GPU *(guesses; Z6 measures them)* |
+| (ii) | S922X while the menu is shown: OSD1 is its only RGB plane | (c) under the button map: one blended quad per game frame. (d) under the Quick Menu: Nano's frames only, because the game is paused. Zero while hidden |
+| (iii) | Any family whose driver refuses the injected plane, or where Z2's legacy-flip conversion fails | The same as (ii), only while the menu is shown |
+| (iv) | PPSSPP on portrait panels | `SkipBufferEffects` must stay off, so PPSSPP keeps its normal present pass. That is no extra pass compared with PPSSPP's default, only compared with a landscape device tuned with `SkipBufferEffects=true` |
+| (v) | flycast standalone with `rend.Rotate90`, on every portrait family | Possibly one offscreen pass per game frame *(unverified; Z3 and Z6 measure it)* |
+| (vi) | O7's Stage-fallback apps | One composite per game frame while the menu is shown, until the Stage drives `wlr_output_layer` with `WLR_DRM_FORCE_LIBLIFTOFF` |
+| (vii) | Snapdragon portrait panels with ROCKNIX's SDE rotator, for the apps in (i) | A hardware copy per game frame on the SDE rotator, not the GPU: the same memory traffic as (i) on that panel, about 16.6 MB per frame *(guess; Z6 measures it)* |
+
+**Q12 is answered.** For every game that rotates in its own last pass, the hidden overlay costs nothing on any family, so no family is held back on that account. The per-frame costs left on portrait panels are rotation costs, not the overlay's: (i), (v) and (vii). Z6 measures each, and they go to the owner together as question Q16.
 
 ---
 
@@ -142,9 +291,10 @@ The overlay seam is built so that a `KmsPlaneLayer` can be added without touchin
 | `thimsy-session` | root | boot | supervises Nano and the stage; **starts every launch: the stage, the launch cgroup and the game (new)**; power, volume, lid; sleep; `quit-game` |
 | `thimsy-padd` | root | boot | source nodes (grabbed), Thimsy Gamepad and Thimsy Keys (uinput), the tap socket, **the hotkey layer and router, intercept as a lease (new)** |
 | Nano (home) | `nano` (OA-27) | home screen only | DRM master on the home; writes the launch request and exits (REV4-1) |
-| **`thimsy-stage`** (new) | `nano`, never `uinput`; `RLIMIT_RTPRIO` 2 | one per launch | DRM master and the output while a game runs; the overlay's parent; the game's supervisor through a pidfd and its cgroup; the game's run state; `/run/thimsy/stage.sock` |
-| the game | `nano`; plus `uinput` only when the definition is a port (OA-45); `RLIMIT_RTPRIO` 0 | its own session and process group, in `launch-<n>/game` | its Wayland surface; reads Thimsy Gamepad through evdev |
-| **`nano --overlay`** (revived on Linux) | `nano`, never `uinput`; `RLIMIT_RTPRIO` 2 | started by the stage, respawned on a crash | the layer surface; a tap client |
+| **`thimsy-stage`** (new) | `nano`, never `uinput`; `RLIMIT_RTPRIO` 2 | one per launch | **a supervisor in v1; never opens the card in `kms` mode.** The overlay's parent; the game's supervisor through a pidfd and its cgroup; the game's run state; `/run/thimsy/stage.sock`. (O7: the Wayland compositor for apps that need one) |
+| the game | `nano`; plus `uinput` only when the definition is a port (OA-45); `RLIMIT_RTPRIO` 0 | its own session and process group, in `launch-<n>/game` | DRM master, as in D4; its own frames and flips; reads Thimsy Gamepad and keyboards through evdev |
+| **`libthimsy-plane`** (new; inside the game process) | the game's | the game's | the menu buffers' framebuffers on the game's fd; the menu plane; the pause gate; the thread for menu-only commits |
+| **`nano --overlay`** (revived on Linux) | `nano`, never `uinput`; `RLIMIT_RTPRIO` 2 | started by the stage, respawned on a crash | EGL on the render node only (no KMS, no Wayland); `/run/thimsy/overlay.sock`; a tap client |
 
 **Why the session forks the game.** OA-45 lets only port processes have `/dev/uinput`, because gptokeyb opens it. A process running as `nano` cannot add a supplementary group, and it cannot drop one either (`setgroups` needs `CAP_SETGID` both ways). So the group cannot come from the stage: the stage would have to hold it, and then the overlay it starts would inherit it. Passing an already-opened uinput fd does not help either: gptokeyb opens `/dev/uinput` by path, and re-opening a passed fd through `/proc/self/fd` checks permissions again. So the session, which is root, forks the game with exactly the groups its definition allows. The stage asks for the fork and supervises the result. Neither the stage nor the overlay ever holds `uinput`.
 
@@ -155,103 +305,100 @@ The overlay seam is built so that a `KmsPlaneLayer` can be added without touchin
 | `sys.thimsy.session.request` `<seq>:launch` (new verb) | home Nano | session | Start the launch described in `/run/thimsy/launch.json` (definition id, argv, environment, output, rotation, ROM), once Nano has exited |
 | `sys.thimsy.stage.pid` (new) | session | session, padd | The stage runs; the session's notion of "a game runs" follows it |
 | `sys.thimsy.game.pid` | session (today: Launcher) | session, padd, overlay | The game's process-group leader |
-| `sys.thimsy.stage.display` (new) | stage | overlay, padd | `wayland` or `kms`, the mode this launch actually runs in |
-| `persist.thimsy.display.game.<key>` (new) | stage | Launcher, Game Settings | The cached `kms` fallback for one game: a port's launch script, or a definition plus ROM. The value records the reason and the date (section 4.5) |
-| `persist.thimsy.display.def.<id>` (new) | stage | Launcher, Game Settings | The cached `kms` fallback for a whole definition, written only after three different ROMs of it each needed one. Never for ports |
+| `sys.thimsy.stage.display` (new) | stage | overlay, padd | `kms` (v1, the default) or `wayland` (O7's Stage), the mode this launch runs in |
+| `sys.thimsy.overlay.path` (new) | overlay | padd, Game Settings, logs | `a`, `b`, `c`, `d` or `none`, with a reason: how the menu reaches the screen in this launch (2A.4). padd sends a summon only when it is not `none` (4.5) |
+| `persist.thimsy.overlay.miss.<key>` (new) | overlay | Launcher, Game Settings | One game the hook did not reach: a port's launch script, or a definition plus ROM. The value records the reason and the date (4.5). Informational only; there is no switch (OA-69 Q9) |
 | `sys.thimsy.padd.intercept` | padd only (a mirror for visibility) | anyone | **Changed:** padd's in-memory state, held as a lease by tap connections (section 8, guard 3). Writing it no longer turns intercept on: a tap client asks on its connection |
 | `sys.gammaos.nano.qs_summon`, `show_overlay`, `bmap_dev` | padd (mirrored for visibility) | overlay | Android's names, kept so `overlayPoll` reads them unchanged |
 | `sys.thimsy.key.power_long` | session | overlay | A long power press during a game opens Quick Menu > Power |
-| `/run/thimsy/padd-tap.sock` | padd | overlay | Every client gets every batch while intercept is on (`Control.h`:7-10); now also summon records, and the `intercept on/off` requests of a client |
-| `/run/thimsy/stage.sock` (new) | overlay, padd | stage | `SOCK_SEQPACKET`; peer credentials checked against uid `nano` or root. Verbs: `close`, `pause`, `resume`, `key <code>`, `ra <COMMAND>`, `heartbeat`, `status`. Events to the overlay: `focus game`, `focus overlay` |
+| `/run/thimsy/padd-tap.sock` | padd | overlay | Every client gets every batch while intercept is on (`Control.h`:7-10); now also summon records, the `intercept on/off` requests of a client, keyboard events during intercept, and the overlay's `key <code>` requests (5.5) |
+| `/run/thimsy/stage.sock` (new) | overlay, padd | stage | `SOCK_SEQPACKET`; peer credentials checked against uid `nano` or root. Verbs: `close`, `pause`, `resume`, `ra <COMMAND>`, `heartbeat`, `status` |
+| `/run/thimsy/overlay.sock` (new) | overlay (server) | the hook in the game | The menu buffers and the show, hide, frame, release, pause and heartbeat messages (2A.3) |
 | the launch channel (new) | session and stage | each other | A socketpair the session gives the stage as fd 3. The stage sends `spawn` (with its RetroArch stdin pipe and the game's stderr pipe as `SCM_RIGHTS`); the session answers with the game's pid and a pidfd, and later with its wait status. The session sends `freeze sleep` and `thaw sleep` |
 
-**The summon record.** A `TapRecord` (`Control.h`:55-61) with `type = 0xF5` (above `EV_MAX`, so it is never a real event), `code` 1 (Quick Menu), 2 (hotkey + Start, see question Q2) or 3 (button map), and `value` a sequence number. It is sent alone in a batch ending with `SYN_REPORT`, right after the intercept switch's own batch. `LinuxInputPolicy::readTap` passes type `0xF5` to the overlay's summon handler instead of `pollInput`.
+**The game's environment** adds `SDL_VIDEODRIVER=kmsdrm`, `SDL_JOYSTICK_HIDAPI=0`, `THIMSY_OVERLAY_SOCK=/run/thimsy/overlay.sock` and, only for games not built by Thimsy, `LD_PRELOAD=/usr/lib/thimsy/libthimsy-plane.so` (the armhf copy for 32-bit ports). A port whose definition says `sdl: preload` also gets Thimsy's `libSDL2-2.0.so.0` in `LD_PRELOAD`, ahead of its bundled copy (3.3).
 
-**Wayland privilege.** The stage starts the overlay with a pre-connected socket (`WAYLAND_SOCKET`, made with `socketpair` and `wl_client_create`), so the overlay's client is known by its connection, not by a pid. The stage filters globals (`wl_display_set_global_filter`), so only that client can bind `zwlr_layer_shell_v1`. The game sees xdg-shell, `linux-dmabuf` v4 with scanout feedback, viewporter and presentation-time only. No private Wayland protocol is needed: control goes through `stage.sock`.
+**The summon record.** A `TapRecord` (`Control.h`:55-61) with `type = 0xF5` (above `EV_MAX`, so it is never a real event), `code` 1 (Quick Menu), 2 (hotkey + Start: Applications, OA-69 Q2) or 3 (button map), and `value` a sequence number. It is sent alone in a batch ending with `SYN_REPORT`, right after the intercept switch's own batch. `LinuxInputPolicy::readTap` passes type `0xF5` to the overlay's summon handler instead of `pollInput`.
+
+**Wayland privilege** (the pre-connected `WAYLAND_SOCKET`, the global filter that keeps `zwlr_layer_shell_v1` for the overlay alone) moves to O7 with the Stage.
 
 ### 4.3 KMS objects per chip family
 
-The stage owns every object of the output it drives. No other process commits. The facts below are from mainline v6.12 (`rockchip_vop2_reg.c`, `rockchip_vop_reg.c`, `sun8i_mixer.c`, `sun8i_ui_layer.c`, `sun8i_vi_layer.c`). Thimsy's device kernels may carry patches beyond mainline (ROCKNIX's), so each row is checked again with Phase 0's plane dump (check S9: `modetest -p` per family). Snapdragon is not checked.
+Only the game's process commits: its own flips, and the hook's menu-only commits (2A.6). The facts below are from mainline 7.4-rc5 (`rockchip_drm_vop2.c`, `rockchip_vop2_reg.c`, `rockchip_drm_vop.c`, `rockchip_vop_reg.c`, `sun8i_mixer.c`, `sun8i_ui_layer.c`, `sun8i_vi_layer.c`, `meson_plane.c`, `meson_overlay.c`, the DPU catalog, and the device trees). Thimsy's device kernels may carry patches beyond mainline (ROCKNIX's), so each row is checked again on the device by check Z0's plane dump.
 
-| Family | CRTC, connector, primary | Overlay hidden | Spare planes for the later offload (O7) |
-|---|---|---|---|
-| RK3566 ARC-D (portrait 480x640, transform 90) | VP1, DSI-1, Esmart0. Esmart0 is VP1's primary only while the HDMI port VP0 is enabled in the device tree: primaries are handed to video ports in window order, Smart0 first | Direct scanout of a pre-rotated client buffer (S3a), or of an AFBC buffer rotated on Cluster0 (S3b). A GPU composite only if both fail | Cluster0: AFBC only, `ROTATE_90`/`270` with AFBC modifiers. Cluster1, Smart1 and Esmart1 do not exist on the 3566. Esmart planes reflect in Y only (no 90-degree rotation) |
-| RK3566 landscape devices (ARC-S if its panel is landscape *(to check)*) | VP1, DSI, Esmart0 (same condition) | direct scanout of a linear XRGB/ARGB buffer | Cluster0 (AFBC) |
-| H700 landscape (640x480 class) | the mixer's CRTC, the panel, UI0 *(to confirm by S9)* | direct scanout | UI1 and UI2 (linear ARGB; alpha and zpos only) and VI0, which also scales (`sun50i_h616_mixer0_cfg`: `vi_num` 1, `ui_num` 3). There is no `pixel blend mode` property, so DRM's default, premultiplied alpha, applies |
-| H700 portrait (RG28XX class) | as above | direct scanout of a pre-rotated client buffer (S3a); otherwise a GPU composite every frame, since UI and VI layers cannot rotate | as above |
-| RK3326 landscape | vopb (never vopl), DSI, win0 | direct scanout | win1, a linear "lite" window with per-pixel alpha, and win2, a cursor-type plane that also has alpha. px30 has no AFBC (in mainline only rk3399's VOP has an `.afbc` block) |
-| RK3326 portrait (OGA, RGB10 class) | as above | direct scanout of a pre-rotated client buffer (S3a); otherwise a GPU composite every frame, since px30's VOP has no 90-degree rotation | as above |
-| Snapdragon (later) | DPU | direct scanout *(not checked)* | any DPU overlay plane *(not checked)* |
-| ARC HDMI, docked (v1, owner question 14) | VP0, HDMI-A-1, Smart0 | direct scanout at the TV's mode | none |
+| Family | CRTC, connector, game plane | Menu plane and path (2A.4) | Rotation | Notes |
+|---|---|---|---|---|
+| **RK3566 ARC-D and ARC-S** (VOP2; the same portrait 480x640 panel); **RGxx3** boards (landscape) | VP1, DSI-1. Primary: **Esmart0** in mainline, **Smart0** with ROCKNIX's window-reorder patch. Linear, scales 1/8 to 8 | **Cluster0**, the DSI CRTC's only other plane: AFBC only (ARGB8888 allowed), shared with the HDMI CRTC. Buffers from Nano (2A.3). Path (a). When Thimsy's SDL puts a raw-GL game on Cluster0 (Z5), or on path (d), the menu goes on Esmart0 instead, from the linear set (2A.3) | Game: last pass. Cluster0 can rotate 90/270 with AFBC and a 64-pixel-aligned pitch; Thimsy's SDL uses it for raw-GL windows (3.3, Z5). Esmart and Smart windows only reflect in Y | The ARC's DT includes `rk3566-anbernic-rgxx3.dtsi`, which enables HDMI on VP0 (`:229-238`, `:714-718`). Primaries are handed out in window order, Smart0 first, and a primary may serve only its own CRTC (`vop2_create_crtcs`, `rockchip_drm_vop2.c`:2549-2587), so VP0 takes Smart0 and VP1 takes Esmart0. Smart1, Esmart1 and Cluster1 are mirror windows on the 3566 and never become planes. So the DSI CRTC has exactly two planes |
+| ARC or RGxx3 docked on HDMI | VP0, HDMI-A-1, Smart0 (mainline) | Cluster0, free for VP0 while the panel's CRTC is off. Path (a) | none (a landscape TV) | Mirroring is out of scope (D-2), so Cluster0 is never needed on both CRTCs |
+| RK3588 (later) | a **Cluster**: in mainline Cluster0 to Cluster3 are the `PRIMARY` planes and every Esmart is `OVERLAY` (`rockchip_vop2_reg.c`, `rk3588_vop_win_data`). A linear buffer is accepted on a Cluster here, because the AFBC-only rule applies only to `VOP_VERSION_RK3568` | an **overlay Esmart** (linear dumb buffers), explicit `zpos`. Every Esmart can reach every video port. Path (a) | last pass, or Cluster AFBC 90/270 (for raw-GL windows, through Thimsy's SDL) | Never linear plus rotation on a Cluster: mainline accepts it but writes the rotation bits only for AFBC |
+| RK3576 (later) | a **Cluster**: Cluster0 and Cluster1 are the `PRIMARY` planes, each for VP0 or VP1; every Esmart is `OVERLAY` (`rk3576_vop_win_data`) | an **overlay Esmart**, chosen per video port: Esmart0 and Esmart2 reach only VP0 and VP2, Esmart1 and Esmart3 only VP1 and VP2. So the hook picks a free Esmart whose `possible_crtcs` includes the game's CRTC. Path (a) | last pass only: in mainline its Clusters offer only `REFLECT_X`/`Y` | Cluster AFBC blocks are 32x8 |
+| **RK3326** (px30 `vopb`; `vopl` is never used), landscape and OGA/RGB10-class portrait | DSI, **win0** (primary, the only window with a scaler) | **win2**, the CRTC's cursor plane: full panel size, premultiplied. Path (b). win1 (a linear "lite" RGB window, no scaler) is the backup on path (a) | none at all: no `rotation` property, not even 180, and no mirror. Last pass only | No `zpos` or plane-alpha properties: the order is fixed, win0 < win1 < win2 (`rockchip_vop_reg.c`:357-364). Premultiplied alpha only. No AFBC. Mainline `px30.dtsi` has no RGA node, so there is no 2D rotator |
+| **H700** (DE33 mixer0; the display DT is out of tree and needs ROCKNIX-style patches), landscape and RG28XX portrait | the mixer's CRTC, the panel, **UI0** (primary; every channel scales) | **UI1**: linear ARGB, **straight alpha**, `zpos` above UI0, plane alpha 0xFF. Path (a). UI2 and VI0 stay spare | none: UI and VI layers have no rotation property, and mainline `sun8i-rotate` matches only the A83T. Last pass | Scanout buffers must be CMA, because there is no IOMMU. Mixer0 has `vi_num` 1 and `ui_num` 3; default `zpos` VI0 0, UI0 1, UI1 2, UI2 3. This corrects the first version's "premultiplied": the inputs blend as straight alpha because the mixer never sets its premultiply register (2A.3; Z1 confirms). The panels are SPI-initialised parallel RGB panels (3.3) |
+| **S922X** (Meson G12B; the Odroid Go Ultra is portrait, 480x854) | **OSD1**, the only RGB plane: `zpos` immutable at 1, must fill the CRTC, upscales up to 5x, cannot downscale, no rotation or alpha (`meson_plane.c`:95-98, 566) | none: VD1 is YUV-only and sits below OSD1 (`meson_overlay.c`:184-187, 811-814, 859). Path (d) under the Quick Menu, (c) under the button map | last pass | Nano renders at the panel's size, because OSD1 cannot downscale |
+| **Snapdragon** (SM8250, SM8550, SM8650; later). The Retroid Pocket 5 and Mini (SM8250) are portrait (3.3) | one DMA or VIG pipe (SSPP) | another pipe, explicit `zpos` (0 to 255), premultiplied. Path (a) | last pass. `ROTATE_90` only where a `TEST_ONLY` commit accepts it, and only for raw-GL windows through Thimsy's SDL: in mainline that is SC7280's VIG0 with NV12 UBWC only; ROCKNIX patches add UBWC inline rotation on SM8550 and later, and, on SM8250 and SM6115, 90 and 270 on any pipe through the SDE rotator (patches 0200 to 0202): a hardware copy of the whole frame, not a GPU pass (3.3 vii) | msm has several primaries at equal `zpos` (ROCKNIX's libliftoff `zpos` fix), so the hook always sets `zpos` |
 
-Asynchronous updates are not a remedy on RK3326: `vop_plane_atomic_async_check` accepts only the CRTC's legacy cursor plane, so they exist for the legacy cursor path, not for an atomic page flip.
+**Rules for every family:**
 
-The stage drives one output, the one Nano was on (the panel, or HDMI when docked). Mirroring is out of scope (D-2). The scanout tranche of the dmabuf feedback lists the primary plane's formats with `LINEAR` first, and on RK3566 a second tranche for Cluster0 with its AFBC modifiers, so Mesa allocates scanout-capable buffers *(guess: Panfrost honours the tranches for EGL window surfaces; S3b checks it)*.
+- **Always set `zpos` explicitly** where the plane has it. VOP2's defaults differ between kernels: mainline gives Esmart0 3 and Cluster0 4 (the menu above), while ROCKNIX's reorder puts Cluster0 at 2 and Smart0 at 4 (the menu below).
+- **Never set a CRTC background colour together with plane alpha on VOP2.** vop2 rejects that combination ("Alpha-blending with background color is unsupported", `rockchip_drm_vop2.c`:1169-1172). The CRTC `background_color` property is newer than v6.12, so a device kernel may not have it at all.
+- **The plane is disabled while the menu is hidden.** Keeping a transparent plane enabled would cost scanout bandwidth on every frame. gamescope keeps an empty plane enabled to shorten the first show; this design disables it and measures the first show (Z9).
+
+**The ARC's third plane, if it is ever needed.** Dropping the VP0 HDMI endpoint in Thimsy's ARC device tree would make Smart0 the DSI primary and free Esmart0 for a linear menu. That costs HDMI output, which is in v1 (OA-69 Q10), so it is not chosen.
 
 ### 4.4 Lifecycle
 
 **Launch**
 
-1. Home Nano's `LinuxLauncher` builds the argv from the emulator definition's `launch.linux` block (plan 6.4) and the display mode (4.5): the definition's value, then the game's cached fallback, then the definition's cached fallback, then `wayland`.
+1. Home Nano's `LinuxLauncher` builds the argv from the emulator definition's `launch.linux` block (plan 6.4): the rotation keys for this device's panel (6), the hook mode (`linked`, `preload` or `none`) and the display mode (`kms`; `wayland` only for O7 definitions).
 2. It writes `/run/thimsy/launch.json` and the session request `<seq>:launch`, then exits (REV4-1). It no longer forks the game itself (this amends B.7: `leaveQueued()` sends the request instead of `releaseForChild`, fork and exec).
 3. The session waits for Nano's process to end, so the card is closed and master is free. Then it:
    - validates the request: the definition exists, and it is a port only if its kind says so (OA-45);
    - creates `/sys/fs/cgroup/thimsy/launch-<n>/` with `stage/` and `game/` below it, delegated to `nano` (the `cgroup.procs`, `cgroup.kill`, `cgroup.freeze` and `cgroup.events` files of `game/` are chowned to it);
-   - starts `thimsy-stage --display wayland|kms --def <id> --output <connector> --rotation <deg>` as `nano`, without `uinput`, with `RLIMIT_RTPRIO` 2, in `launch-<n>/stage`, with the launch channel as fd 3, and writes `sys.thimsy.stage.pid`.
+   - starts `thimsy-stage --display kms --def <id> --output <connector> --rotation <deg>` as `nano`, without `uinput`, with `RLIMIT_RTPRIO` 2, in `launch-<n>/stage`, with the launch channel as fd 3, and writes `sys.thimsy.stage.pid`.
 4. The stage:
-   - in `wayland` mode, opens the card through libseat's builtin backend (`SEATD_VTBOUND=0`) and becomes master as the first opener. That needs no `CAP_SYS_ADMIN`, which fits OA-27. It creates `$XDG_RUNTIME_DIR/wayland-thimsy`;
+   - opens no card in `kms` mode;
+   - forks `nano --overlay` with `RLIMIT_RTPRIO` 2. The overlay starts parked: no XMB is built, it creates `/run/thimsy/overlay.sock`, and it waits in `poll()` on the tap, `stage.sock`, the overlay socket and the store watch;
    - sends `spawn` on the launch channel, with the RetroArch stdin pipe's read end (RetroArch only) and the write end of a pipe for the game's stderr;
-   - the session forks the game into `launch-<n>/game`, in its own session and process group (`setsid`), as `nano` with `uinput` added only for a port, `RLIMIT_RTPRIO` 0, and the definition's environment plus `WAYLAND_DISPLAY`, `SDL_VIDEODRIVER=wayland` and `SDL_JOYSTICK_HIDAPI=0`. It writes `sys.thimsy.game.pid` and returns the pid and a pidfd;
-   - the stage writes `sys.thimsy.stage.display`, keeps the stderr pipe (copied to the launch log; the fallback reads its first 64 KB), and in `wayland` mode forks `nano --overlay` with `RLIMIT_RTPRIO` 2. The overlay starts parked: no XMB is built, and it waits in `poll()` on the tap, `stage.sock` and the store watch.
+   - the session forks the game into `launch-<n>/game`, in its own session and process group (`setsid`), as `nano` with `uinput` added only for a port, `RLIMIT_RTPRIO` 0, and the definition's environment plus the variables in 4.2. It writes `sys.thimsy.game.pid` and returns the pid and a pidfd;
+   - the stage writes `sys.thimsy.stage.display` and keeps the stderr pipe (copied to the launch log).
+5. The game opens the card as its first opener and becomes master, as in D4. At its first mode set and flip, the hook records the fd and the CRTC, connects to the overlay socket and exchanges the menu buffers (2A.3). The overlay writes `sys.thimsy.overlay.path`.
 
 **Run**
 
-- With the overlay hidden, the game's buffer is scanned out directly (4.3). A miss is logged once per game with its reason.
-- The stage wakes on each game commit, and on input from libinput (keyboard and touch only; pads go to the game through evdev).
+- With the menu hidden, the hook passes every flip through. Only the game wakes for its frames: the parked overlay sleeps in `poll()`, and the stage waits on the pidfd, `cgroup.events` and its sockets with no timers.
 
 **Summon**
 
 1. padd sees the chord, turns intercept on (held outputs released, axes centred, in one batch), writes the mirror keys and sends the summon record.
 2. The overlay wakes in under 1 ms, confirms the intercept lease on its tap connection, and runs `overlayShow`, which raises it to `SCHED_FIFO` 2 as on Android.
-3. On its first frame the overlay maps its layer surface (`keyboard_interactivity = exclusive`, anchored on all edges, `exclusive_zone = -1`).
-4. The stage moves keyboard and touch focus to it and sends `focus overlay` on `stage.sock`. The game gets `wl_keyboard.leave`, so SDL releases its keys.
+3. For the Quick Menu (not the button map), it sends `pause` on `stage.sock` (the stage adds reason `menu`, section 6) and `pause on` to the hook (2A.5).
+4. It renders its first frame. Once that frame's fence has signalled it sends `frame <idx>` and `show`.
+5. The hook enables the plane in the game's next flip, or by its own thread if the game is gated or has not flipped for 2 frame periods. It answers `shown`.
 
 **Close the menu**
 
-1. The overlay unmaps its surface (attaches a null buffer: `overlayHide`'s `t.hide()`) and drops back to `SCHED_OTHER`.
-2. The stage gives focus back to the game and sends `focus game`.
-3. The overlay releases the intercept lease (`silenceGamePad(false)`). Merger suppresses any input held at the switch until it is released (`Merger.h`:10-15). This replaces Android's `drop_fence_ns`.
-4. The render list is back to one surface, so direct scanout resumes on the next commit.
+1. The overlay sends `hide`. The hook disables the plane in the next commit (the game's, or its own) and answers `hidden`.
+2. For the Quick Menu, the overlay sends `pause off` to the hook and then `resume` on `stage.sock`; the stage removes reason `menu` (RetroArch gets its `PAUSE_TOGGLE` back).
+3. The overlay releases the intercept lease (`silenceGamePad(false)`) and drops back to `SCHED_OTHER`. Merger suppresses any input held at the switch until it is released (`Merger.h`:10-15). This replaces Android's `drop_fence_ns`.
+4. Flips pass through again.
 
 **Game exit**
 
 1. The game's cgroup empties (`cgroup.events` `populated 0`), or its main pid exits and the stage writes `cgroup.kill`. That kills every descendant, including any that called `setsid` or `setpgid` and left the process group.
-2. The stage tells the overlay to quit (`SIGTERM`, then `SIGKILL` after 1 s), destroys its output and closes the card. Master is free.
-3. The stage exits 0. The session sees it end, removes the launch cgroup and restarts home Nano, as it does today when a game ends (`linux/docs/session.md`:103-104).
+2. The game's fd closes with it, so the kernel removes its framebuffers (the menu buffers' included) and master is free.
+3. The stage tells the overlay to quit (`SIGTERM`, then `SIGKILL` after 1 s) and exits 0. The session sees it end, removes the launch cgroup and restarts home Nano, as it does today when a game ends (`linux/docs/session.md`:103-104).
 
-### 4.5 The `kms` fallback
+### 4.5 When the hook does not reach a game
 
-**When it runs.** In `wayland` mode, the fallback runs when the game never maps an `xdg_toplevel` before `first_frame_timeout_s` (default 10 s, set per definition), either because it is still alive at the timeout or because it exited earlier, **whatever its exit status**. PortMaster launch scripts usually exit 0, because their last command is `pm_finish` or a cleanup, so the status cannot be the trigger.
+**How it is detected.** No hook connects to the overlay socket within `first_frame_timeout_s` (default 10 s, set per definition) of the launch while the game is still running, or the hook connects and reports `path none`. Typical reasons: a static binary, an fbdev app, a bundled libdrm or EGL resolved through `dlsym(handle)` in a way the hook misses, Vulkan on `VK_KHR_display`, or a name starting with `X` (2A.4).
 
-**What it does.**
+**What happens.** The game keeps running: nothing is killed or relaunched. The overlay sets `sys.thimsy.overlay.path=none`, so padd's hotkey tap sends the profile's `menu` action (the emulator's own menu) instead of summon 1. The hold-quit and the hotkey actions work as usual.
 
-1. The stage kills the game's cgroup and closes the card.
-2. It records why: the exit status or the timeout, whether any client from the game's cgroup ever connected to `wayland-thimsy`, and any SDL video-driver error in the game's stderr (for example SDL's "No available video device" *(guess at the exact strings; S0 records the real ones per port)*).
-3. It re-runs the same launch in `kms` mode, once. In `kms` mode the stage opens nothing: the game becomes master as in today's hand-off. The stage still supervises it, holds the RetroArch pipe and serves `stage.sock`. No overlay process is started.
+**A demotion is not a miss.** A hook that connected but whose plane was refused uses path (c) or (d), and the game still gets Nano's menu.
 
-**When it is cached.** Only when both are true:
+**What is recorded.** `persist.thimsy.overlay.miss.<key>`, keyed per port (its launch script) or per definition plus ROM, with the reason and the date. Game Settings shows "Nano menu: not available (reason)". There is no switch (OA-69 Q9). The next launch tries again, since trying costs nothing.
 
-- **The `kms` retry worked:** it was still running 10 s after it started, or it ran longer than that before exiting.
-- **The failure was Wayland-specific:** no client from the game's cgroup ever connected to `wayland-thimsy`, or SDL reported that no video driver is available.
-
-A launch that fails early for another reason (a missing BIOS, a bad ROM, a core crash) fails the `kms` retry too, or shows no Wayland signature, so nothing is cached. The home comes back and the log has both attempts.
-
-**What the cache key is.**
-
-- **A port:** that port alone (its launch script's path). Ports share one definition, so one bad port never moves the others to `kms`.
-- **Anything else:** the definition plus the ROM. The whole definition is moved to `kms` only after three different ROMs of it have each been cached, with the same signature.
-
-**How it is shown and cleared.** Game Settings shows "Overlay: off (automatic)" with the reason and the date, and a reset. Every fallback, cached or not, writes one line to the launch log with its reason.
+**Apps that run only under Wayland or X11** (Dolphin, Qt front ends, `westonpack` ports; later) are given `display: wayland` in their definitions and wait for O7's Stage.
 
 ---
 
@@ -260,11 +407,23 @@ A launch that fails early for another reason (a missing BIOS, a bad ROM, a core 
 ### 5.1 Normal play
 
 - The built-in pad goes from the source nodes through padd (grabbed and merged) to Thimsy Gamepad, which the game reads through evdev: SDL's joystick layer, RetroArch's `udev` joypad driver.
-- External pads go from the kernel HID drivers straight to the game, with `SDL_JOYSTICK_HIDAPI=0` so no game reads `hidraw` behind padd.
-- Keyboard events, including keys padd emits on Thimsy Keys, are read by the stage through libinput and sent to the focused surface as `wl_keyboard`. In `kms` mode the game reads keyboards through evdev itself.
-- Touch is read by the stage through libinput, rotated by the output transform, and sent to the surface under the point.
+- **External pads (OA-69 Q14, which supersedes Q7).** The controls must behave identically on Android and Linux. So external pads go through padd too, and ABXY Swap, the hotkeys and the menu's input blocking apply to every pad, by position (owner's test 37). `SDL_JOYSTICK_HIDAPI=0` stays, so no game reads `hidraw` behind padd. The parity spec is `docs/linux/controls.md` (OA-69), which is on branch `step/w24-controls` and not yet on this one, so the reference resolves once that branch merges; this document's chord tables (5.2, 5.3) are the summon part of it.
+- **Keyboards** (including keys padd emits on Thimsy Keys) and **touch** are read by the game itself through evdev, as in D4 today.
 - **The hotkey button never reaches the game while a stage runs.** padd withholds `pad.hotkey.button` (BTN_MODE on the ARC, A83) from Thimsy Gamepad while `sys.thimsy.stage.pid` is set, as Android's PhoneWindowManager never passes the Anbernic key to an app. On the home, MODE reaches Nano as today. A button used in a chord is withheld too.
-- **ABXY Swap and external pads.** padd applies ABXY Swap to the built-in pad live. External pads bypass padd, so they are outside a live ABXY Swap until padd re-emits them (question Q7). That conflicts with the rule that ABXY Swap applies to every pad, emulators included (owner's test 37), and is recorded as a v1 gap on row C-1.
+- **Every known divergence from Android** (OA-69 Q14 asks for none). Each goes in the controls parity matrix in `controls.md`, and each that depends on the title is flagged in Game Settings:
+
+  | # | Divergence | Where | Why, and what closes it |
+  |---|---|---|---|
+  | 1 | The hotkey tap opens the emulator's own menu, not Nano's | games the hook cannot reach (4.5) | No Nano menu without the hook. Z7 lists them; each title is flagged |
+  | 2 | The game keeps running under the Quick Menu | SDL games recorded as deadlocking under the pause gate (2A.5) | The gate is their only pause. Z8 finds them; each title is flagged |
+  | 3 | A game with vsync off is vsynced while the menu is shown, so its fps can change | path (a), mostly under the button map (the Quick Menu pauses the game) | An async atomic commit cannot carry the menu plane (2A.4 a). Z2 measures it |
+  | 4 | Hotkey + Select does nothing (Android: the global shader toggle) | every game | Global shaders are not on Linux (5.2, Q-15) |
+  | 5 | Hotkey + Volume does nothing yet (Android: brightness) | every game | Later (5.2, C-9) |
+  | 6 | A long Back press does not close the app (Android: it does) | over a game | Back belongs to the game; the 3 s hotkey hold does the job (9.1, Q-4) |
+  | 7 | Touch reaches the game under the button map | touch devices only | The overlay reads touch without grabbing it (5.4); a v1 limit |
+  | 8 | RetroArch's own menu, reached only when the hook misses RetroArch, draws sideways on a portrait panel | portrait panels | `video_rotation` does not turn `gfx_display` (3.3). Not a controls row, but listed so the matrix is complete |
+
+  Everything else in 5.2 to 5.6 is meant to match Android exactly, and S6 checks the matrix row by row.
 
 ### 5.2 The chord table while the menu is hidden (padd's hotkey layer)
 
@@ -272,12 +431,12 @@ The layer is ported from the PhoneWindowManager behaviour in `patches/thimsy/000
 
 | Gesture (a game runs, the menu is hidden) | Android | Linux | v1 |
 |---|---|---|---|
-| Hotkey tapped alone (released under 3 s, not used in a chord) | Quick Menu (`qs_summon=1`) | summon 1. In `kms` mode, the profile's `menu` action (RetroArch `MENU_TOGGLE`, DraStic's menu key, ScummVM's GMM) | yes |
+| Hotkey tapped alone (released under 3 s, not used in a chord) | Quick Menu (`qs_summon=1`) | summon 1. When the hook has not reached the game (4.5), the profile's `menu` action (RetroArch `MENU_TOGGLE`, DraStic's menu key, ScummVM's GMM) | yes |
 | Hotkey + Button Map Button (`persist.gammaos.hotkeys.buttonmap`, default South, matched by position through ABXY Swap) | button map alone (`qs_summon=3`, `bmap_dev`) | summon 3, with `bmap_dev` naming the pad that pressed it | yes |
-| Hotkey held 3 s alone | quit (hold-quit) | Close Current App through the stage (section 8's ladder). Replaces the session's MODE + Start combo (question Q3) | yes |
+| Hotkey held 3 s alone | quit (hold-quit) | Close Current App through the stage (section 8's ladder). Replaces the session's MODE + Start combo (OA-69 Q3) | yes |
 | Hotkey + R1 / L1 | save / load state | router: the profile's `save_state` / `load_state` | yes |
 | Hotkey + R2 / L2 | fast forward / rewind | router: held keys on Thimsy Keys, so a hold works | yes |
-| Hotkey + Start | Applications (`qs_summon=2`) | question Q2 (recommended: the Quick Menu in v1; the game list over the game later) | as answered |
+| Hotkey + Start | Applications (`qs_summon=2`) | summon 2: Applications over the game (OA-69 Q2) | as OA-69 Q2 |
 | Hotkey + Select | global shader toggle | nothing (Q-15) | — |
 | Hotkey + Volume | brightness | later: padd publishes the hotkey's state, the session reads it (C-9) | later |
 | Power held (session's long-press time) | Quick Menu > Power | `sys.thimsy.key.power_long`, then the overlay's `openQuickPowerMenu`. OA-17's 7 s, 12 s and 60 s rules are unchanged | yes |
@@ -291,7 +450,7 @@ A hold timer is cancelled at every summon, so a hold that began before the menu 
 - `exit` (the stage's `close`), `force_stop` (the session's `quit-game`) and `none`;
 - the `then` fallback after `timeout_ms`.
 
-The router runs only while the menu is hidden, when the game has keyboard focus, so a key on Thimsy Keys reaches the game. Profiles are the same JSON files (`HOTKEYS.md`), with Linux targets. Provisioning writes the matching binds into each emulator's config at launch (NanoHotkeys, with Linux paths).
+The router runs only while the menu is hidden, when the game is the only reader of Thimsy Keys. Profiles are the same JSON files (`HOTKEYS.md`), with Linux targets. Provisioning writes the matching binds into each emulator's config at launch (NanoHotkeys, with Linux paths).
 
 ### 5.3 The chord table while the menu is shown (intercept on)
 
@@ -300,54 +459,58 @@ The router runs only while the menu is hidden, when the game has keyboard focus,
 | Hotkey tapped (released under 3 s) | padd sends summon 1 on the tap. The overlay treats summon 1 while shown as "close": it resumes the game from any depth | yes |
 | Hotkey held 3 s | nothing. Hold-quit is off while the menu is shown, so a hold never kills a game from behind a hung menu | yes |
 | Hotkey held 10 s | **the emergency.** padd's own timer, never the overlay: padd drops every intercept lease, sends `overlay-reset` on `stage.sock` and logs it. The stage then does what its heartbeat watchdog does (section 8, guard 2). The game keeps running | yes |
-| Hotkey + any button | nothing; the button goes to the overlay on the tap as a normal press. Router chords are off while shown: Save and Load are rows in the menu | yes |
+| Hotkey + any button | nothing; the button goes to the overlay on the tap as a normal press. Router chords are off while shown | yes |
 | Power held | as while hidden (Quick Menu > Power; OA-17) | yes |
 
 So a user with a hung menu has one safe action, a 10 s hold, which never closes the game. The hotkey's press and release never reach the overlay as navigation; only the tap's summon record does.
 
 ### 5.4 While the menu is open
 
-- The pad is silent to the game. padd sends its batches on the tap, and the overlay's `pollInput` reads them (G7-input's open gap).
-- Keyboard and touch go to the overlay through the stage's focus.
-- **External pads.** padd reads them ungrabbed all the time, for chords. On intercept it writes a release for every key it saw held into the device node, then `EVIOCGRAB`s it. It ungrabs on close. Whether an evdev write reaches the game as a release is a guess (check S6). Without it, a button held on an external pad at the summon stays held in the game. v1 limit: an external pad's guide press that opens the menu is also seen by the game.
+- The pad is silent to the game. padd sends its batches on the tap, and the overlay's `pollInput` reads them (G7-input's open gap). External pads go through padd (5.1), so they are silenced the same way.
+- **Keyboards:** padd grabs keyboard nodes during intercept (new) and passes their events on the tap, so a key typed in the menu never reaches the game. The overlay never opens Thimsy Keys.
+- **Touch** is read by the overlay itself. It is not grabbed, so under the button map (the game is not paused) the game sees it too: a v1 limit that matters only on touch devices (the ARC and most H700 and RK3326 devices have none).
 - The overlay drains its fds at show (`NanoMenuOverlay.cpp`:569-577), so the summon press does not act in the menu. Merger already suppresses inputs held across the switch.
 - **Navigation is confined to the Quick Menu.** On Android the Quick Menu is a category of the XMB: `overlayPrepareXmb` snaps `mPs3CatIdx` to it (`NanoMenuOverlay.cpp`:653-673). Over a game on Linux the full XMB is out of v1 (9.1), so left and right must not leave the Quick Menu category. That is new Nano code (section 10).
 
 ### 5.5 Keys sent to the game from the menu
 
-Some menu rows end by sending a key to the game: Save State and Load State for emulators driven by provisioned keys (DraStic, PPSSPP's `controls.ini`, ScummVM's GMM), and the provisioned exit key in Close Current App. While the menu is shown the overlay has keyboard focus, so a key on Thimsy Keys would reach the overlay, which could read it as navigation (an Esc-like key would close the menu). So:
+A menu row that ends by sending a key to the game (the provisioned exit key in Close Current App; Save and Load rows later, OA-69 Q1):
 
-1. A row that ends in a key first closes the menu (`overlayResume`). That is also what the user expects.
-2. The overlay sends `key <code>` on `stage.sock`.
-3. The stage queues it until the game's surface has keyboard focus again, then sends press, a 100 ms hold and release to the game's `wl_keyboard`. If the game has not got focus within 500 ms, the stage drops the key and logs it.
+1. The row first closes the menu (`overlayResume`), which also lifts the pause gate. That is also what the user expects.
+2. Once the hook has answered `hidden` and the intercept lease is released, the overlay sends `key <code>` on its tap connection. padd emits it on Thimsy Keys: press, a 100 ms hold, release.
+3. The game reads Thimsy Keys itself. The overlay never reads it, so the key cannot act as menu navigation.
 
-The stage never sends a key to a surface that does not have focus. In `kms` mode there is no overlay, and padd's router sends the key on Thimsy Keys, which the game reads itself. Check: O5's Save State over DraStic and PPSSPP from the open menu.
+If the hook does not answer `hidden` within 500 ms, the overlay drops the key and logs it. When the hook has not reached the game, there is no overlay over it, and padd's router sends the key on Thimsy Keys directly. Check: O5's Close Current App over DraStic.
 
 ### 5.6 After close
 
 - Back at the top level, or the hotkey tap at any depth, resumes (`overlayResume`).
 - The overlay releases its intercept lease. Held inputs stay suppressed until they are released.
-- Focus goes back to the game.
+- The plane is disabled and the pause gate lifted (4.4).
 - **Q4's pass rule applies:** held buttons released within one frame, and one built-in pad visible over 20 launches.
 
 ---
 
 ## 6. Each emulator in the light package
 
-| Emulator | Under the stage | Close (graceful step) | Save / Load (router) | Own menu (`kms` mode) | Button map reader | Risks to check |
+| Emulator | Frame path and rotation | Close (graceful step) | Save / Load (router) | Own menu (hook not attached) | Button map reader | Risks to check |
 |---|---|---|---|---|---|---|
-| **RetroArch 1.22.2 and its cores** (fceumm, snes9x, sameboy, mgba, genesis_plus_gx, picodrive, pcsx_rearmed, mupen64plus_next, libretro-flycast, mame2003_plus, FBNeo, ...) | Wayland EGL context. The recipe enables Wayland, which `retroarch.mk`:51 disables today; KMS stays for `kms` mode. Input: `wayland` keyboard, `udev` joypad. On portrait panels, `video_rotation` plus the buffer-transform patch (3.3) | `QUIT` on stdin (`stdin_cmd_enable=true`), wait 3 s | `SAVE_STATE` / `LOAD_STATE` on stdin; fast forward and rewind as held keyboard binds | `MENU_TOGGLE` | RetroArch reader at `/storage/.config/retroarch/retroarch.cfg`, plus remaps and overrides under it | Frame pacing of `wayland_ctx` on Mali (S2). `HAVE_STDIN_CMD` in this build *(to check)*; if absent, network commands bound to loopback by a patch (`HOTKEYS.md`:107). Whether `GET_STATUS` answers on the stdin interface *(to check)*. `--appendconfig` (plan 6.4) |
-| **DraStic** (closed SDL2 binary, aarch64) | the system libSDL2 with Wayland, through `LD_LIBRARY_PATH` if it bundles its own | its exit key, provisioned in `drastic.cfg`, sent by the stage's `key` (5.5), then `xdg close` | keys provisioned in `drastic.cfg`'s controls, emitted on Thimsy Keys while hidden, or by the stage's `key` from the menu | its menu key | **new** Linux reader for `drastic.cfg` (the Android one reads shared_prefs XML) | Whether it links the system SDL2 and runs on Wayland (S0). Its behaviour on `SDL_QUIT` and `SIGTERM` (save data flushed?). Its audio after a freeze and thaw (S8). Not packaged yet |
-| **PPSSPP 1.20.4** (PPSSPPSDL, GLES) | SDL2 Wayland | `xdg close`, which becomes `SDL_QUIT` (PPSSPP saves its settings) | keys in `controls.ini`, as DraStic's | Esc, the pause menu | PPSSPP reader moved to the Linux memstick path from the definition | SDL2 Wayland fullscreen sizing; Buildroot's SDL2 needs Wayland enabled (it has KMSDRM and GLES only, `apps-v1.fragment`:23-29). Audio after a thaw (S8) |
-| **flycast** (light: the libretro core; a standalone only if packaged) | core: as RetroArch. Standalone: SDL2 Wayland | as its host | as its host | as its host | RetroArch's reader, or Flycast's (Linux path) | GL core under `wayland_ctx` (S2) |
-| **ScummVM 2026.3.0** (SDL2, GLES2) | SDL2 Wayland | `xdg close` (provision `confirm_exit=false`) | no Save / Load rows (engine-dependent); the GMM key | the GMM key (Ctrl+F5) | ScummVM reader for `scummvm.ini` keymaps (Linux path) | none beyond SDL2 Wayland |
-| **PortMaster ports** | SDL2 Wayland where the port's SDL has it. The session forks the port with the `uinput` group (OA-45), so `gptokeyb` can open `/dev/uinput`; it keeps turning the pad into keys and sees nothing while intercept is on | `xdg close`, then the ladder (`cgroup.kill` catches helpers that left the group) | none, unless the port's `.gptk` maps one | none | **new** `.gptk` reader | Bundled SDLs without Wayland, X11-only ports and `westonpack` ports go to `kms` by the fallback, cached per port (4.5) *(guess for `westonpack`: nested Weston as a Wayland client)*. 32-bit ports need armhf Mesa and SDL. Audio after a thaw (S8) |
+| **RetroArch 1.22.2 and its cores** (fceumm, snes9x, sameboy, mgba, genesis_plus_gx, picodrive, pcsx_rearmed, mupen64plus_next, libretro-flycast, mame2003_plus, FBNeo, ...) | The KMS `drm_ctx` with EGL on GBM, as today; no Wayland build in v1. The hook is linked into `drm_ctx` and wraps its `drmModePageFlip` (`drm_ctx.c`:622, 634). Rotation: `video_rotation` provisioned per device, composed with the core's own rotation in the final MVP; never `screen_orientation`. On portrait panels its widgets, OSD messages and input overlays are provisioned off, because they draw with the unrotated MVP (3.3). Cost: zero per game frame, hidden or shown, except S922X while shown | `QUIT` on stdin (`stdin_cmd_enable=true`), wait 3 s. `SIGTERM` is graceful too | `SAVE_STATE` / `LOAD_STATE` on stdin; fast forward and rewind as held keyboard binds | `MENU_TOGGLE` | RetroArch reader at `/storage/.config/retroarch/retroarch.cfg`, plus remaps and overrides under it | `HAVE_STDIN_CMD` in this build *(to check)*; if absent, network commands bound to loopback by a patch (`HOTKEYS.md`:107). Whether `GET_STATUS` answers on the stdin interface *(to check)*. `PAUSE_TOGGLE` plus the gate (2A.5). With vsync off, `ASYNC` is dropped while the menu shows. `--appendconfig` (plan 6.4) |
+| **DraStic** (closed SDL2 binary, aarch64) | Thimsy's SDL2 KMSDRM, with the hook inside, if it links the system libSDL2 (through `LD_LIBRARY_PATH` if it bundles its own; otherwise the preloaded hook). Rotation depends on how it draws (Z4): through `SDL_Renderer`, SDL's projection rotation is free; raw GL gets a rotating plane through Thimsy's SDL where one is free (Cluster0 on the ARC, Z5), otherwise copy (i) in Thimsy's SDL. Both need DraStic on Thimsy's SDL, not a bundled one. Its own `screen_orientation` changes the DS layout, not the whole frame *(guess)*. Landscape devices: zero | its exit key, provisioned in `drastic.cfg`, sent as in 5.5, then `SIGTERM` (SDL2 turns it into `SDL_QUIT`) | keys provisioned in `drastic.cfg`'s controls, emitted on Thimsy Keys | its menu key | **new** Linux reader for `drastic.cfg` (the Android one reads shared_prefs XML) | Whether it links the system SDL2 (Z4, Z7). Its behaviour on `SDL_QUIT` and `SIGTERM` (save data flushed?). Its audio under the gate and after a thaw (Z8, S8). Not packaged yet |
+| **PPSSPP 1.20.4** (PPSSPPSDL, GLES) | Thimsy's SDL2 KMSDRM plus the hook. Rotation: `InternalScreenRotation`, provisioned, with `SkipBufferEffects` off on portrait panels (3.3 iv). Its own UI is not rotated; it shows only on error screens, because Nano's menu replaces its pause menu | `SIGTERM`, which becomes `SDL_QUIT` (PPSSPP saves its settings) | keys in `controls.ini`, as DraStic's | Esc, the pause menu | PPSSPP reader moved to the Linux memstick path from the definition | Buildroot's SDL2 needs the KMSDRM patches (it has KMSDRM and GLES only, `apps-v1.fragment`:23-29). Audio under the gate and after a thaw (Z8, S8) |
+| **flycast** (light: the libretro core; a standalone only if packaged) | Core: as RetroArch. Standalone: Thimsy's SDL2 KMSDRM plus `rend.Rotate90`. Whether that adds an offscreen pass (3.3 v), and whether it rotates its ImGui UI, are open (Z3, Z6); if the UI does not rotate, the standalone is a raw-GL app on portrait panels (a rotating plane where free, otherwise copy (i) in Thimsy's SDL). Either way it is a per-frame cost on portrait panels, counted in Q16 | as its host | as its host | as its host | RetroArch's reader, or Flycast's (Linux path) | a GL core in `drm_ctx` (Z6) |
+| **ScummVM 2026.3.0** (SDL2, OpenGL graphics manager) | Thimsy's SDL2 KMSDRM plus the hook. `rotation_mode` provisioned, applied at the final draw, which covers its GMM. Cost: zero | `SIGTERM` (provision `confirm_exit=false`) | no Save / Load rows (engine-dependent); the GMM key | the GMM key (Ctrl+F5) | ScummVM reader for `scummvm.ini` keymaps (Linux path) | none beyond SDL2 KMSDRM |
+| **PortMaster ports** | (a) System SDL2 with `SDL_Renderer`: projection rotation plus the hook; zero cost. (b) System SDL2 drawing raw GL or gl4es: on portrait panels a rotating plane where one is free, otherwise copy (i), both inside Thimsy's SDL. (c) A bundled SDL2: replaced by Thimsy's SDL2 through `LD_PRELOAD`, beside the preloaded hook (3.3), and then treated as (a) or (b). The hook never rotates or copies. A port whose SDL cannot be replaced still gets the hook (through its `dlsym` interposer) and Nano's menu, but is not rotated on portrait panels in v1 (flagged; Q16). (d) Static binaries, fbdev apps, a bundled libdrm the hook cannot see, X11-only or Wayland-only ports: no Nano menu in v1 (4.5), listed per port by Z7. The session forks the port with the `uinput` group (OA-45), so `gptokeyb` can open `/dev/uinput`; it keeps turning the pad into keys and sees nothing while intercept is on | `SIGTERM`, then the ladder (`cgroup.kill` catches helpers that left the group) | none, unless the port's `.gptk` maps one | none | **new** `.gptk` reader | 32-bit ports need armhf Mesa, SDL and the armhf hook. Audio under the gate and after a thaw (Z8, S8) |
 
 Rules shared by all:
 
-- The game keeps running under the menu (the Android default).
-- **The stage is the only owner of the game's run state.** It keeps a set of reasons to stop the game: `menu` (the pause option) and `sleep` (asked by the session on the launch channel). The game's cgroup is frozen (`cgroup.freeze`) while the set is not empty, and thawed when it empties. So waking from sleep with the menu open and the pause option on leaves the game frozen until the menu closes. If the stage does not answer `freeze sleep` within 500 ms, the session freezes the cgroup itself and, on wake, treats the stage as hung (section 8, guard 4).
-- `persist.gammaos.nano.overlay.pause=1` pauses with reason `menu`. For RetroArch the stage first reads RetroArch's state (`GET_STATUS`). It sends `PAUSE_TOGGLE` only if RetroArch is not already paused, and at close toggles back only if it paused it. The stage keeps the last buffer on screen.
+- **The game pauses while the Quick Menu is open** (OA-69 Q4, a change on Android too). The button map never pauses.
+- **The stage is the only owner of the game's run state.** It keeps a set of reasons to stop the game:
+  - `menu` (the Quick Menu): the hook's gate (2A.5), plus `PAUSE_TOGGLE` for RetroArch. Never the cgroup freezer, which would freeze the hook's thread too.
+  - `sleep` (asked by the session on the launch channel): the game's cgroup is frozen (`cgroup.freeze`). It is thawed when `sleep` is removed.
+  - Waking from sleep with the Quick Menu open leaves the gate in place until the menu closes.
+  - If the stage does not answer `freeze sleep` within 500 ms, the session freezes the cgroup itself and, on wake, treats the stage as hung (section 8, guard 4).
+- **For RetroArch** the stage first reads RetroArch's state (`GET_STATUS`). It sends `PAUSE_TOGGLE` only if RetroArch is not already paused, and at close toggles back only if it paused it.
 
 ---
 
@@ -357,45 +520,44 @@ Rules shared by all:
 
 | Measure | Target | Check |
 |---|---|---|
-| Added input-to-photon latency, overlay hidden, against the bare `kms` hand-off on the same game | no extra frame; median under 1 ms | S2 |
-| Battery, overlay hidden, 10 minutes of the same game, against `kms` | within 2 % of the current drawn | S4 |
-| Direct scanout on portrait panels, overlay hidden | every frame scanned out directly (pre-rotated client buffer, or Cluster0 rotation on RK3566) for RetroArch, PPSSPP and DraStic | S3a, S3b |
-| GPU time of a rotation composite, where direct scanout still misses | measured and reported; it is a fallback, not the plan | S3c |
-| Summon to first visible frame, button map (no XMB) | under 50 ms | O2 and O3 |
-| Summon to first visible frame, Quick Menu, warm | under 100 ms | O3 |
+| GPU work per game frame, menu hidden, against bare `kms` without the hook | none: the game's GPU engine time and the GPU devfreq load are identical | Z6 |
+| Current drawn, menu hidden, 10 minutes of the same game, against bare `kms` | within 1 % | Z6 |
+| Added input-to-photon latency, hidden and shown | none: the same process and the same flip; median under 1 ms against bare `kms` | S2 |
+| Game fps while the button map is shown | unchanged for a vsynced game (S922X measured and reported). A game with vsync off is vsynced while the map shows (2A.4 a), so its fps is measured and reported instead (5.1, divergence 3) | Z2, Z6, Z10 |
+| Rotation costs on portrait panels (3.3's (i), (v) and (vii)) | measured (GPU or rotator time per frame, current drawn) and reported to the owner (Q16) | Z6 |
+| Summon to first visible frame, button map (no XMB), including the plane's first enable | under 50 ms | Z9 |
+| Summon to first visible frame, Quick Menu, warm | under 100 ms | Z9 |
 | Summon to first visible frame, Quick Menu, first open within 10 s of a launch | under 250 ms | O3 |
-| Menu frame time over a CPU-heavy game | 95th percentile under 50 ms at the 20 Hz cap on G31; no frame over 100 ms | O6 (RK3326: N64 or PSP running) |
+| Menu frame time over a CPU-heavy game (the button map; the Quick Menu pauses the game) | 95th percentile under 50 ms at the 20 Hz cap on G31; no frame over 100 ms | O6 (RK3326: N64 or PSP running) |
 | Close to game input restored | the same batch; the picture within one frame | O3 |
-| Launch: extra time to the game's first frame from the session's hand-off and the stage | under 400 ms *(guess: 0.3 to 1 s, plan 5.3)* | S5 |
+| Launch: extra time to the game's first frame from the session's hand-off and the stage | under 200 ms *(guess: no compositor starts; the overlay starts beside the game)* | S5 |
 | Return to the home after a game | the stage's exit under 200 ms, then Nano's cold start as today | O1 |
-| Game fps while the menu is open and idle | unchanged on RK3566; at most 10 % lower on G31 | O6 |
 
-### 7.2 How the stage keeps the hidden overlay cheap
+### 7.2 Why the hidden overlay costs nothing
 
-- **Present on commit.** When the game commits a buffer and nothing else on the output has changed, the stage commits the output at once (a non-blocking page flip), instead of waiting for its next frame event. If a flip is already pending, the newest buffer replaces the queued one (mailbox) and is committed on the flip event. Frame callbacks are sent at flip completion.
-  - The game's buffer then reaches the screen at the same vblank it would by flipping itself.
-  - This is the stage's main difference from tinywl and Sway, and the subject of check S2.
-- **Direct scanout, always.** The stage prefers direct scanout through `wlr_scene`'s check. Its dmabuf feedback asks for buffers the primary plane (or, on RK3566, Cluster0) can scan out. On portrait panels the game pre-rotates (3.3). A miss is logged once per game with its reason (format, size, transform), so it can be fixed per emulator.
-- **Nothing else wakes.** The parked overlay sleeps in `poll()`, and the stage has no timers while the overlay is hidden. The heartbeat (section 8) runs only while the menu is shown.
+- **The game's frame path is untouched.** The hook's pass-through is a function call and a flag check. No buffer is copied, no commit is added, and no other process wakes.
+- **No plane is enabled while hidden** (4.3), so the display controller fetches nothing extra.
+- **Nothing else wakes.** The parked overlay sleeps in `poll()`. The stage has no timers while the menu is hidden. The heartbeat (section 8) runs only while the menu is shown.
 
 ### 7.3 While the menu is shown
 
-- The stage composites the game plus the overlay's ARGB surface with GLES on every game frame. The cost is two full-screen textured quads.
-- The overlay renders only when its picture changes. That is capped at 30 Hz over a live game (20 Hz on Mali-G31) and 60 Hz when paused.
-- The overlay runs at `SCHED_FIFO` 2 while shown, as on Android, so a CPU-heavy game on RK3326's four A35 cores does not starve it. It drops back to `SCHED_OTHER` at hide.
-- The scrim wave is baked once and frozen (`setScrimWaveFreeze`). The normal-map and animated passes are skipped while over a game.
-- The map-only raise never builds the XMB (`mapOnly`, `NanoMenuOverlay.cpp`:532, 602-606).
-- Later (O7): plane offload. The menu goes on a spare plane (4.3) through `wlr_output_layer` or libliftoff. The game then stays on direct scanout while the menu is open, and nothing is composited.
+- **On paths (a) and (b)** the display controller blends the menu plane, and the GPU does no work for the game's frames.
+- **The overlay renders only when its picture changes.** That is capped at 30 Hz over a live game (20 Hz on Mali-G31) and 60 Hz over a paused one.
+- **Paths (c) and (d)** (S922X, refused planes) cost one blended quad per game frame under the button map, and only Nano's frames under the Quick Menu (the game is paused).
+- **The overlay runs at `SCHED_FIFO` 2** while shown, as on Android, so a CPU-heavy game on RK3326's four A35 cores does not starve it. It drops back to `SCHED_OTHER` at hide.
+- **The scrim wave is baked once and frozen** (`setScrimWaveFreeze`). The normal-map and animated passes are skipped while over a game.
+- **The map-only raise never builds the XMB** (`mapOnly`, `NanoMenuOverlay.cpp`:532, 602-606).
 
 ### 7.4 Memory (1 GB devices: ARC-S, H700, RK3326)
 
 | Part | Budget | Note |
 |---|---|---|
-| `thimsy-stage` with its GLES context | 30 MB RSS | *(guess)* wlroots, Mesa and a 3-buffer swapchain for composites |
+| `thimsy-stage` | 5 MB RSS *(guess)* | A supervisor with no GPU context in v1 |
 | `nano --overlay`, parked | 60 MB RSS | It starts parked and never loads the XMB until asked. Quick Menu icons, fonts and the map's art are kept (a few MB); everything else is paged out as on Android (`overlayGpuPark`, `overlayPageOutSelf`). The gamelist caches are dropped while parked if RSS is over budget |
-| The overlay's buffers | 3 x 1.2 MB at 640x480 | |
+| The menu buffers | 3 x 1.2 MB at 640x480 ARGB; on the ARC another 3 x 1.2 MB for the linear set, only when path (d) or a game on Cluster0 needs it (2A.3) | CMA on H700 and S922X: the CMA pool must fit them beside the game's buffers (S7) |
+| The hook, in each game | under 1 MB *(guess)* | |
 
-zram (S-14) is owner question Q5. Without swap, `MADV_PAGEOUT` reclaims file-backed pages only.
+Swap on 1 GB devices is the owner's experiment (OA-69 Q5): a 1 GB swap file against compressed swap in memory, measured in S7. Without swap, `MADV_PAGEOUT` reclaims file-backed pages only.
 
 ---
 
@@ -404,35 +566,34 @@ zram (S-14) is owner question Q5. Without swap, `MADV_PAGEOUT` reclaims file-bac
 **The rule: the menu is never stuck on screen, and the game's input is never stranded.** Four independent guards ensure it:
 
 1. **The overlay itself.** Back at the top level, or the hotkey tap at any depth, resumes (`overlayResume`).
-2. **The stage's heartbeat.** While the layer surface is mapped, the overlay sends `heartbeat` on `stage.sock` every 500 ms. The watchdog uses `CLOCK_MONOTONIC`, which does not advance in suspend, and it is reset when the session sends `thaw sleep`, so a wake with the menu open never fires it. If 2 s pass without a heartbeat, the stage:
-   - disables the surface's scene node (the menu disappears);
-   - gives focus back to the game;
-   - removes reason `menu` from the run state (the game thaws unless the device is asleep);
-   - kills the overlay, which closes its tap connection and so drops its intercept lease (guard 3), and respawns it parked.
+2. **The heartbeat, watched twice.** While the menu is shown, the overlay sends `heartbeat` every 500 ms on `overlay.sock` (to the hook) and on `stage.sock`. Both watchdogs use `CLOCK_MONOTONIC`, which does not advance in suspend, and the stage's is reset when the session sends `thaw sleep`, so a wake with the menu open never fires it.
+   - The hook, after 2 s without a heartbeat or when the socket closes: disables the plane (on the next flip, or by a solo commit), lifts the gate and returns to pass-through.
+   - The stage, after 2 s: removes reason `menu` from the run state (RetroArch gets its `PAUSE_TOGGLE` back), kills the overlay, which closes its tap connection and so drops its intercept lease (guard 3), and respawns it parked.
 3. **padd.** This is **new padd work** (section 10); padd does not do it today. Today padd re-applies a stale `sys.thimsy.padd.intercept=1` at start-up (`main.cpp`:226), and neither `Control.cpp` nor the tap server clears intercept when a client disconnects. The new behaviour:
    - intercept is a lease held by a tap client's connection, not a store key. padd turns it on at a summon on behalf of the connected overlay, and it stays on only while some tap connection holds it;
    - when the last holding connection closes, intercept goes off, in the same batch;
    - at start-up padd starts with intercept off and writes the mirror key `0`, whatever the store says. A live tap client asks again on its connection if it still needs it;
    - holding the hotkey for 10 s while intercept is on drops every lease and sends `overlay-reset` to the stage (5.3).
-4. **The session.** If the stage dies, the session writes `cgroup.kill` on the launch's game cgroup, removes the cgroup and restarts the home. The card is free, because the stage's file closed.
+4. **The session.** If the stage dies, the session writes `cgroup.kill` on the launch's game cgroup, removes the cgroup and restarts the home once the game's fd has closed and master is free.
 
 | Failure | What happens | Recovery |
 |---|---|---|
-| **Game hangs** (no frames, ignores input) | The overlay still shows: the stage composites over the last buffer | Close Current App, or the 3 s hold while the menu is hidden, runs the ladder (below). The game is not DRM master, so it cannot keep the panel |
-| **Game ignores the graceful close** | — | The ladder: `QUIT` on stdin or `xdg close` (plus a provisioned exit key, 5.5) → wait 3 s → the session's `quit-game` (thaw, `SIGTERM` to the group, then `cgroup.kill` 3 s later). On Android this is `overlayCloseRunningApp`'s 10 s with re-sends |
-| **Game is unkillable** (uninterruptible sleep, a GPU hang) | `cgroup.kill` does not empty the cgroup | After 10 s the stage gives up waiting and exits. The session restarts the home, which can take the panel because the game was never master. The leftover processes and the cgroup are logged |
-| **Game crashes** | The cgroup empties | The stage exits and the home comes back, as today |
+| **Game hangs in user space** (no frames, ignores input) | The hook's thread still runs, so the menu shows over the last frame through solo commits | Close Current App, or the 3 s hold while the menu is hidden, runs the ladder (below) |
+| **Game ignores the graceful close** | — | The ladder: the gate lifted, then `QUIT` on stdin or `SIGTERM` (plus a provisioned exit key, 5.5) → wait 3 s → the session's `quit-game` (thaw, `SIGTERM` to the group, then `cgroup.kill` 3 s later). On Android this is `overlayCloseRunningApp`'s 10 s with re-sends |
+| **Game is unkillable** (uninterruptible sleep, a GPU hang) | `cgroup.kill` does not empty the cgroup; the game still holds master and the panel | After 10 s the stage gives up and exits. The session cannot show the home until the game's fd closes, so the recovery is OA-17's forced reboot (the long power hold). This is D4's case today, and the trade-off this design accepts (section 2, question Q15). The leftover processes and the cgroup are logged |
+| **Game crashes** | The cgroup empties; its fd closes, which removes the menu's framebuffers and frees master | The stage exits and the home comes back, as today |
 | **Game spawns helpers** (gptokeyb, scripts, daemons) | They stay in the game's cgroup, even after `setsid` or `setpgid` | `cgroup.kill` ends them with the game |
-| **Overlay crashes while hidden** | The game is unaffected | Respawned parked after 1 s, 2 s, 4 s; after 5 crashes in a minute, not respawned. The hotkey tap then opens the emulator's own menu, as in `kms` mode |
-| **Overlay crashes while shown** | The layer surface is destroyed and its tap connection closes | padd drops the lease at once (guard 3). The stage gives focus back and removes reason `menu`. Then the overlay is respawned as above |
+| **Overlay crashes while hidden** | The game is unaffected; the hook's socket closes and it keeps passing flips through | Respawned parked after 1 s, 2 s, 4 s; the hook reconnects. After 5 crashes in a minute, not respawned, and `sys.thimsy.overlay.path` becomes `none`, so the hotkey tap opens the emulator's own menu |
+| **Overlay crashes while shown** | The overlay socket and its tap connection close | The hook disables the plane and lifts the gate; padd drops the lease at once (guard 3); the stage removes reason `menu`. Then the overlay is respawned as above |
 | **Overlay hangs while shown** | No heartbeat | Guard 2, within 2 s; or the user's 10 s hotkey hold (5.3), which never closes the game |
+| **The plane is refused, or the hook fails** | A `TEST_ONLY` refusal, or an unexpected error from a converted commit | The game's original call is issued unchanged. After 3 refusals the hook demotes to (c) or (d) and reports it; the reason is logged |
 | **padd crashes while intercept is on** | The game gets no pad input; the overlay's tap connection closes | The session restarts padd, which starts with intercept off (guard 3: new work). The overlay sees its tap close, hides itself within 1 s and reconnects parked |
-| **Stage crashes** | The game loses its display (Wayland disconnect; SDL and RetroArch exit) | Guard 4. Unsaved game data is lost, so RetroArch's SRAM autosave interval is provisioned (10 s) |
-| **The game never maps a toplevel** | — | The fallback (4.5): kill, retry once in `kms`, cache only if the retry worked and the failure was Wayland-specific |
-| **Sleep with the menu open** | The session asks the stage to add reason `sleep`; the stage freezes the game (if not already frozen for `menu`); the stage and the overlay idle while the panel is off | On wake the session sends `thaw sleep`. The game stays frozen if the pause option holds reason `menu`, the menu is still open, the heartbeat watchdog restarts from zero and the stage re-commits the output. A frozen client is silent under dmix (REV4-5), but takes an ALSA xrun on thaw, so S8 checks DraStic, PPSSPP and the ports recover their audio |
-| **A game changes its size or mode** | — | The stage keeps the output mode; the game is told the fullscreen size and is scaled by viewporter, or composited if needed |
-| **HDMI is unplugged during a docked game** | The stage's output is gone | `wayland` mode: the stage moves its output to the panel (its transform and size), and the game gets a new fullscreen configure. If the panel cannot be enabled within 2 s, the stage closes the game gracefully (the ladder) and the home comes back on the panel. `kms` mode: the game owns the display, so the stage runs the ladder after 2 s without a connected output |
-| **HDMI is plugged in during a game** | — | v1: the stage keeps its output. The next launch picks the right connector, as Nano does |
+| **Stage crashes** | The game keeps its display, because it is master | Guard 4. Unsaved game data is lost, so RetroArch's SRAM autosave interval is provisioned (10 s) |
+| **The hook never attaches** | — | Section 4.5: the game keeps running with the emulator's own menu; the miss is recorded |
+| **Sleep with the menu open** | The session asks the stage to add reason `sleep`; the stage freezes the game's cgroup (the gate, if set, stays); the overlay idles while the panel is off | On wake the session sends `thaw sleep`. The menu is still open, the gate still holds a Quick Menu pause, the heartbeat watchdogs restart from zero, and the hook re-commits the menu plane by a solo commit. A frozen client is silent under dmix (REV4-5), but takes an ALSA xrun on thaw, so S8 checks DraStic, PPSSPP and the ports recover their audio |
+| **A game changes its size or mode** | — | The hook disables the plane around the game's `drmModeSetCrtc` and re-enables it at the new size (2A.4) |
+| **HDMI is unplugged during a docked game** | The game owns the display | The stage runs the ladder after 2 s without a connected output, and the home comes back on the panel |
+| **HDMI is plugged in during a game** | — | v1: the game keeps its output. The next launch picks the right connector, as Nano does |
 
 ---
 
@@ -458,15 +619,15 @@ zram (S-14) is owner question Q5. Without swap, `MADV_PAGEOUT` reclaims file-bac
 | Device > Fan, RGB, EQ, Deep Sleep | as their rows | as rows | S-5, S-6, S-30 |
 | Device > Quick Resume | later | later | Q-10 |
 | Device > version rows | yes | **yes** | — |
-| Controller > ABXY Swap, DPAD/Analog Swap, sensitivity, invert | padd applies them live to the built-in pad, so the game feels them at once. External pads bypass padd and are outside a live ABXY Swap until padd re-emits them (5.1, question Q7) | as C-1, C-2; external pads a v1 gap | C-1, C-2 |
-| **Save State, Load State** (new on Linux) | shown when the running emulator's profile has the action. A key-driven one closes the menu first (5.5) | **yes, if the owner agrees** (Q1) | Q-12 |
+| Controller > ABXY Swap, DPAD/Analog Swap, sensitivity, invert | padd applies them live to every pad, external pads included (OA-69 Q14), so the game feels them at once | as C-1, C-2 | C-1, C-2 |
+| **Save State, Load State** (new on Linux) | later (OA-69 Q1); the hotkeys stay. When added, a key-driven one closes the menu first (5.5) | later | Q-12 |
 | **Button Map** (opens the map from the Quick Menu, as `bmapChordKey` does) | yes | **yes** | Q-9 |
 | The PSP clock's standalone summon over an app (`pspclock_summon`, `NanoMenuOverlay.cpp`:510-525) | The clock drawn over the running game without opening the menu first. It needs a summon code and a padd or session trigger; none is designed | later | Q-1 |
 | The ES-DE home's in-game scrim (`esdeInGameScrim`) | With the ES-DE home, the overlay over a game skips screen-covering theme backgrounds, as on Android | **yes**, with the ES-DE home (A78 item 8) | Q-1 |
 
 Behaviour kept from Android:
 
-- The scrim is `RGBA(0,0,0,dim)` with `persist.gammaos.nano.overlay.dim`, default 0.90, over the live game. The overlay never reads the game's buffer.
+- The scrim is `RGBA(0,0,0,dim)` with `persist.gammaos.nano.overlay.dim`, default 0.90, over the game. The overlay never reads the game's buffer, except on path (d) (2A.4).
 - The Quick Menu category is snapped to with a clean stack.
 - Back at the top level, or the hotkey tap, resumes.
 - `fixedperf` is on while shown (the `hook:fixedperf-on` control key already routes it).
@@ -475,7 +636,7 @@ New over a game on Linux: navigation is confined to the Quick Menu category (5.4
 
 Not over a game in v1:
 
-- The full XMB and game switching (Android's "launch another game from the overlay"). These come in O6 or later (Q2).
+- The full XMB and game switching (Android's "launch another game from the overlay"). These come in O6 or later; Applications over a game follows OA-69 Q2.
 - The Control Center (Q-7), which is dual-screen only.
 - A performance overlay (Q-17).
 
@@ -488,7 +649,7 @@ Not over a game in v1:
   - `sys.thimsy.game.pid`.
 - **The device** comes from `bmap_dev`, written by padd.
 - **What it shows**, as on Android: the emulator's reader, then Thimsy's chord rows from the hotkey profiles (`bmap::chordRows`), then the pad model with ABXY Swap and the remap.
-- **It never pauses the game** (`NanoMenuButtonMap.cpp`:17-20).
+- **It never pauses the game** (`NanoMenuButtonMap.cpp`:17-20). So under the map, the menu rides the game's flips (2A.4 a) or updates on win2 (b).
 - **Readers in v1:** RetroArch, PPSSPP, DraStic (new: `drastic.cfg`), ScummVM and PortMaster (new: `.gptk`), all on Linux paths from the definitions. Flycast's reader comes if the standalone is packaged.
 - **Any other emulator** gets "No reader for X" plus the chord rows and the pad, as on Android.
 - **Its parts carry over:** the reader core (`NanoButtonMap`, `Nav`, `Art`) is plain C++ already. The reader paths move behind the definitions (FEATURE-GAPS Q-9).
@@ -499,13 +660,14 @@ Not over a game in v1:
 
 | Component | Change |
 |---|---|
-| **`thimsy-stage`** (new, `linux/src/thimsy-stage/`, MIT) | It is written in **C11**, not C++17 (I12). The reason: wlroots' headers use C99 array parameters (`[static N]`) that C++ does not accept *(guess, to confirm against the packaged version)*. Its parts: a pure core (`core/`: the close ladder, respawn back-off, the fallback rules and cache keys (4.5), the heartbeat watchdog on an injected monotonic clock, focus policy, the run-state reasons, the `key` queue; clock and I/O injected) and a thin wlroots shell. The shell covers the scene graph, xdg-shell with every toplevel forced fullscreen at output size, layer-shell for the pre-connected overlay client only, `linux-dmabuf` v4 feedback (with the Cluster0 tranche on RK3566), viewporter, presentation-time, libinput keyboard and touch, present-on-commit, connector loss (move to the panel or close), and `kms` pass-through mode. It supervises the game through the launch channel, a pidfd and the game's cgroup (`cgroup.events`, `cgroup.freeze`, `cgroup.kill`), and passes `RLIMIT_RTPRIO` to the overlay only. About 2k to 3k lines *(guess)* |
-| **Buildroot** | wlroots, wayland, wayland-protocols, libinput, seatd (libseat builtin backend) and libxkbcommon. SDL2 with Wayland (plus libdecor off), and its buffer-transform patch (3.3). RetroArch with `--enable-wayland` and its buffer-transform patch. The DraStic package (OA-67) and its `drastic.cfg` provisioning. The kernel fragments: cgroup v2 with the freezer (`cgroup.kill` needs 5.14 or later) *(to check in each family's fragment)* |
-| **Nano** | The `nanoplat::OverlayLayer` seam (`available`, `create`, `show`, `hide`, `setOpaque`, `present`). The firmware implementation wraps today's SurfaceFlinger calls (`NanoMenu.cpp`:1108-1181, the show and hide transactions, the deferred `t.show()` at `NanoMenuRender.cpp`:7603-7615), with no Android behaviour change. The Linux `LayerShellLayer` lives in `nano/platform/linux/display/DisplayWayland.cpp`: EGL on `wl_egl_window`, with an alpha config. `main_linux.cpp` accepts `--overlay` when `THIMSY_STAGE_SOCK` and `WAYLAND_SOCKET` are set (revises G9-17). `Cap::OverlayApps` is true in the overlay process. `ControlKeys` accepts `qs_summon` and `show_overlay` there. `readTap` feeds `pollInput` and summon records; summon 1 while shown closes the menu. `InputPolicy::silenceGamePad` takes and releases the intercept lease on the tap connection instead of writing `sys.thimsy.padd.intercept`. **Navigation confined to the Quick Menu category over a game** (new: `overlayPrepareXmb` and the category moves). `NanoMenuOverlay.cpp`'s shell calls go behind the seam: the foreground app comes from the launch keys, force-stop becomes the stage's `close`, pause becomes the stage's `pause`, `overlay_esc` and `qr_send_esc` become the ladder, key-driven rows close the menu and send the stage's `key` (5.5), and `fixedperf` is the existing hook. The `SCHED_FIFO` 2 boost works through `RLIMIT_RTPRIO`. The readers get Linux paths. NanoHotkeys provisioning gets Linux targets. The launcher's `leaveQueued()` writes `launch.json` and the `launch` request instead of forking |
-| **`thimsy-padd`** | The hotkey layer and router (5.2), with hold-quit and router chords off while the menu is shown and the hotkey tap sent as summon 1 (5.3). Summon records. MODE withheld while a stage runs. External pads read for chords and grabbed during intercept. The 10 s emergency on padd's own timer. **Intercept as a lease held by tap connections** (new, section 8 guard 3): cleared when the last holder disconnects; start-up begins with intercept off and ignores a stale `sys.thimsy.padd.intercept=1` (replacing `main.cpp`:226's re-apply); the key becomes a mirror. This revises G3a-13 ("padd does not act on the hotkey") |
-| **`thimsy-session`** | **Starts every launch** (amends OA-45's start path and B.7): the `launch` verb; waits for Nano's exit; creates and delegates the launch cgroup; starts the stage as `nano` without `uinput` with `RLIMIT_RTPRIO` 2 and the launch channel; forks the game at the stage's `spawn`, with `uinput` only for a port (OA-45), `RLIMIT_RTPRIO` 0, its own session and process group; reports its wait status; writes `sys.thimsy.stage.pid` and `sys.thimsy.game.pid`; kills and removes the cgroup when the stage ends. Sleep asks the stage for `freeze sleep` / `thaw sleep` instead of sending `SIGSTOP` / `SIGCONT` itself (it freezes the cgroup itself only if the stage does not answer). The MODE + Start quit combo leaves `KeyMachine` (it moves to padd's hold-quit; question Q3). `power_long` is sent while the overlay runs. `linux/docs/session.md` gets these rows |
-| **Emulator definitions** (`user_emulators_plan.md`, plan 6.4) | `launch.linux` gets `display: wayland | kms` (default `wayland`; replaces plan 5.3's `kms | kiosk`), `first_frame_timeout_s`, `close` (the graceful step), the hotkey profile id, and the `port` kind that the session reads for OA-45 |
-| **Launcher** | `argvFor` reads the definition and the fallback cache keys (4.5). `startAndLeave` writes the launch request; the session, not the launcher, writes `sys.thimsy.stage.pid` |
+| **`libthimsy-plane`** (new, `linux/src/libthimsy-plane/`, MIT) | The plane hook (2A). Written in **C11**, an I12 exception: it is loaded into arbitrary games, including C programs and ports with their own runtimes, so it must not bring in libstdc++. Built for aarch64 and armhf. A pure core (`core/`: the per-family path picker and its `TEST_ONLY` demotion counter, the release bookkeeping, the pause gate's state, the solo-commit timer and the heartbeat watchdog, on an injected clock) and a thin shell (the interposers for libdrm, EGL and `dlsym` listed in 2A.2, and no others; the lazy atomic and universal-planes caps; dumb-buffer allocation and `ADDFB2`, including VOP2's linear set; building the atomic request; path (d)'s put-back of the game's last framebuffer; the `overlay.sock` client; the GL quad for path (c)). It never rotates, redirects or copies a game frame. About 1.5k to 2.5k lines *(guess)* |
+| **`thimsy-stage`** (new, `linux/src/thimsy-stage/`, MIT) | **A supervisor in v1**, written in C++17 like the session and padd (I12; with no wlroots in v1 there is no reason for C). A pure core (the close ladder, respawn back-off, the heartbeat watchdog on an injected monotonic clock, the run-state reasons, the miss record's keys (4.5); clock and I/O injected) and a thin shell: the launch channel, a pidfd and the game's cgroup (`cgroup.events`, `cgroup.freeze`, `cgroup.kill`), `stage.sock`, the RetroArch stdin pipe, starting and respawning the overlay, and the connector watch for the HDMI unplug. About 1k lines *(guess)*. O7 adds the Wayland compositor mode (C11, for wlroots' headers) |
+| **Buildroot** | SDL2 and SDL3 with KMSDRM and two Thimsy patches: the hook linked in, and the rotation contract (plan 5.3 item 3): the `SDL_Renderer` projection with its viewport, clip and read-pixels rectangles; for raw-GL windows on portrait panels, a landscape window reported to the app, then a rotating plane where one passes `TEST_ONLY` (the ARC's Cluster0 with an AFBC `gbm_surface` and atomic commits, Z5; Snapdragon pipes, inline or SDE rotator), otherwise the rotated blit (3.3). Thimsy's `libSDL2-2.0.so.0` is also what a port with a bundled SDL2 is given through `LD_PRELOAD`, for both ABIs. RetroArch's `drm_ctx` with the hook linked, and its portrait-panel provisioning (widgets, OSD messages and input overlays off, 3.3). The `libthimsy-plane` package for both ABIs. The DraStic package (OA-67) and its `drastic.cfg` provisioning. The kernel fragments: cgroup v2 with the freezer (`cgroup.kill` needs 5.14 or later) *(to check in each family's fragment)*. No wlroots, seatd or libinput in v1 |
+| **Nano** | The `nanoplat::OverlayLayer` seam (`available`, `create`, `show`, `hide`, `setOpaque`, `present`). The firmware implementation wraps today's SurfaceFlinger calls (`NanoMenu.cpp`:1108-1181, the show and hide transactions, the deferred `t.show()` at `NanoMenuRender.cpp`:7603-7615), with no Android behaviour change. The Linux `PlaneHookLayer` lives in `nano/platform/linux/display/DisplayOverlayPlane.cpp`: EGL on the render node, the hook's dmabufs (or, on VOP2, its own AFBC buffers) imported as `EGLImage` render targets, a fence per frame waited on before `frame <idx>`, the alpha form from `buffers`, the release bookkeeping, and path (d)'s frozen frame. `main_linux.cpp` accepts `--overlay` when `THIMSY_STAGE_SOCK` and `THIMSY_OVERLAY_SOCK` are set (revises G9-17). `Cap::OverlayApps` is true in the overlay process. `ControlKeys` accepts `qs_summon` and `show_overlay` there. `readTap` feeds `pollInput` and summon records; summon 1 while shown closes the menu. `InputPolicy::silenceGamePad` takes and releases the intercept lease on the tap connection instead of writing `sys.thimsy.padd.intercept`. **Navigation confined to the Quick Menu category over a game** (new: `overlayPrepareXmb` and the category moves). `NanoMenuOverlay.cpp`'s shell calls go behind the seam: the foreground app comes from the launch keys, force-stop becomes the stage's `close`, the Quick Menu's pause becomes the stage's `pause` plus the hook's gate, `overlay_esc` and `qr_send_esc` become the ladder, key-driven rows close the menu and send the key through padd (5.5), and `fixedperf` is the existing hook. The `SCHED_FIFO` 2 boost works through `RLIMIT_RTPRIO`. The readers get Linux paths. NanoHotkeys provisioning gets Linux targets. The launcher's `leaveQueued()` writes `launch.json` and the `launch` request instead of forking |
+| **`thimsy-padd`** | The hotkey layer and router (5.2), with hold-quit and router chords off while the menu is shown and the hotkey tap sent as summon 1 (5.3), or as the emulator's menu action when `sys.thimsy.overlay.path` is `none` (4.5). Summon records. MODE withheld while a stage runs. External pads through padd (OA-69 Q14; `docs/linux/controls.md`, on `step/w24-controls` until it merges). Keyboards grabbed during intercept and passed on the tap; the overlay's `key <code>` requests emitted on Thimsy Keys (5.5). The 10 s emergency on padd's own timer. **Intercept as a lease held by tap connections** (new, section 8 guard 3): cleared when the last holder disconnects; start-up begins with intercept off and ignores a stale `sys.thimsy.padd.intercept=1` (replacing `main.cpp`:226's re-apply); the key becomes a mirror. This revises G3a-13 ("padd does not act on the hotkey") |
+| **`thimsy-session`** | **Starts every launch** (amends OA-45's start path and B.7; recorded by OA-69): the `launch` verb; waits for Nano's exit; creates and delegates the launch cgroup; starts the stage as `nano` without `uinput` with `RLIMIT_RTPRIO` 2 and the launch channel; forks the game at the stage's `spawn`, with `uinput` only for a port (OA-45), `RLIMIT_RTPRIO` 0, its own session and process group; reports its wait status; writes `sys.thimsy.stage.pid` and `sys.thimsy.game.pid`; kills and removes the cgroup when the stage ends. Sleep asks the stage for `freeze sleep` / `thaw sleep` instead of sending `SIGSTOP` / `SIGCONT` itself (it freezes the cgroup itself only if the stage does not answer). The MODE + Start quit combo leaves `KeyMachine` (it moves to padd's hold-quit; OA-69 Q3). `power_long` is sent while the overlay runs. `linux/docs/session.md` gets these rows |
+| **Emulator definitions** (`user_emulators_plan.md`, plan 6.4) | `launch.linux` gets `display: kms \| wayland` (default `kms`; `wayland` means O7's Stage; replaces plan 5.3's `kms \| kiosk`), `hook: linked \| preload \| none`, `sdl: system \| preload` (whether a port's bundled SDL2 is replaced by Thimsy's, 3.3), the rotation keys per emulator (`video_rotation` with the portrait-panel widget keys; `InternalScreenRotation` with `SkipBufferEffects` off on portrait panels; `rotation_mode`; `rend.Rotate90`), `first_frame_timeout_s`, `close` (the graceful step), the hotkey profile id, and the `port` kind that the session reads for OA-45 |
+| **Launcher** | `argvFor` reads the definition, this device's panel rotation and the miss record (4.5). `startAndLeave` writes the launch request; the session, not the launcher, writes `sys.thimsy.stage.pid` |
 
 ---
 
@@ -516,80 +678,113 @@ The v1 bar is phases O0 to O5 on the ARC. O6 comes with each later family's wave
 | Phase | Work | Unit tests (host, no GPU) | Host integration | Device exit check |
 |---|---|---|---|---|
 | **O0** Phase 0 checks (section 12) and this document | — | — | — | the gates in section 12 |
-| **O1** the session's launch path and the stage, pass-through first | the session's `launch` verb, launch cgroup, game fork with groups and limits, launch channel. The stage's `kms` mode: supervisor, `stage.sock`, the close ladder, the RetroArch stdin pipe, run-state reasons, the session watching the stage. Then `wayland` mode: the compositor, present-on-commit, direct scanout, the fallback and its cache, connector loss | stage core with a fake clock: ladder timings; respawn back-off; the fallback: a no-toplevel exit with status 0 before the timeout triggers it, a timeout triggers it, one retry only, no cache when the `kms` retry dies within 10 s, no cache without a Wayland signature, a port keyed per port, a definition cached only after three ROMs; the heartbeat watchdog does not fire across a sleep (monotonic clock, reset on `thaw sleep`); the run-state reasons (`menu` plus `sleep`, wake with the menu open leaves the game frozen); the `key` queue waits for focus and expires at 500 ms; connector loss moves to the panel, else closes. Session: a port gets `uinput`, nothing else does; the stage never does | the real stage on wlroots' headless backend (`WLR_BACKENDS=headless`, pixman renderer) with a test client that draws a pattern; a client that ignores `close`; one that never maps and exits 0; one whose helper calls `setsid` and is still killed by `cgroup.kill`; real fork, exec and cgroups with `sleep` stand-ins *(needs cgroup v2 on the test host)*; the session's fake-hardware E2E with a launch request and a stage pid | 50 launches and returns on the ARC through the stage with RetroArch and PPSSPP; no leaked fds or cgroups; S2, S3a or S3b, and S4 within target |
-| **O2** Nano overlay presenter | `OverlayLayer` seam (Android implementation first, no behaviour change); `DisplayWayland`; `main_linux --overlay`; Cap and ControlKeys; parked start; Quick Menu confinement | `FakeOverlayLayer` records show, hide and present. `overlayShow` and `overlayHide` on Linux take and release the intercept lease, drain, switch `SCHED_FIFO`, and run the `fixedperf` hook. ControlKeys accepts summons only with the Cap. Left and right over a game never leave the Quick Menu category | headless stage plus `nano --overlay` (host platform, Mesa llvmpipe EGL): a debug summon maps the surface within 3 frames; a frame dump matches the golden scrim and Quick Menu; unmap restores the single-surface list | the Quick Menu and the map over RetroArch on the ARC, from a debug summon |
-| **O3** input and summoning | padd's hotkey layer, summon records, router, external pads, intercept as a lease; session changes; Nano reads the tap | padd chord machine with a fake clock. Hidden: a tap under 3 s gives summon 1; a tap after a chord gives nothing; a 3 s hold gives quit; hotkey + South by position under ABXY Swap gives summon 3 with `bmap_dev`; hotkey + R1 routes `save_state`; MODE is withheld only while a stage runs; the summon record follows the intercept batch; a hold that began before a Power summon is cancelled. Shown: a tap sends summon 1 (closes the menu); a 3 s hold does not quit; a 10 s hold resets (drops every lease, `overlay-reset`); chords do not route. Intercept lease: the last holder's disconnect clears it in the same batch; start-up with a stale `sys.thimsy.padd.intercept=1` starts with intercept off. Router: each driver, plus the `then` fallback. Q4: held buttons released in the same batch | `padd-replay` goldens with summon records; a tap client sees summon then batches; the full chain headless: replayed chord, then overlay mapped, then close, then input back; a killed tap client releases the game's pad | Android's summon matrix on the ARC (tap, map, hold-quit, Power long, emergency); Q4 over 20 launches; an external pad (S6) |
-| **O4** the light package under the stage | RetroArch Wayland plus `retroarch.cfg` provisioning (`stdin_cmd_enable`, binds, SRAM autosave, `--appendconfig`) and the buffer-transform patch; SDL2 Wayland and its patch; DraStic packaged; PPSSPP, ScummVM, ports with gptokeyb and `uinput`; definitions' `display` and `port` kind; hotkey provisioning | provisioning writers against fixture configs (golden files) | — | the Quick Menu and the map over RetroArch (a GLES core and a GL core: flycast, mupen64plus_next), DraStic, PPSSPP, ScummVM and three PortMaster ports, each with working controls; one forced `kms` fallback, cached per port |
-| **O5** Quick Menu actions and the map on Linux | Close Current App, Save and Load rows (if Q1 is yes), pause option, Linux readers, the fallback's Game Settings row with its reason and reset | readers parse Linux fixtures (`retroarch.cfg`, `controls.ini`, `drastic.cfg`, `scummvm.ini`, `.gptk`); row visibility by Cap and profile; RetroArch already paused stays paused after the menu closes (`GET_STATUS` before `PAUSE_TOGGLE`) | headless: Close Current App drives the ladder against a fake game; a key row closes the menu and the key reaches the test client only after `focus game` | every row in 9.1 behaves as specified over each O4 emulator; **Save State and Load State over DraStic and PPSSPP with the menu open** reach the game, not the menu; 1 GB memory budget on an ARC-S (7.4) |
-| **O6** H700 and RK3326 | per-family checks; the 20 Hz cap on G31; pre-rotation on portrait panels; game switching over a game (Q2) if wanted | — | — | the O4 matrix on one H700 and one RK3326 device, and on one portrait device of each where available; S2, S3a and S4 per family; menu frame time over a CPU-heavy game on RK3326 (7.1) |
-| **O7** later | plane offload through `wlr_output_layer` or libliftoff (Lessor spikes S1a to S1c); Xwayland for X11 ports; the lease-while-hidden mode for a family that still misses S2 or S4 (3.3); a volume and brightness HUD over a game; the PSP clock's standalone summon; HDMI mirroring | — | — | — |
+| **O1** the session's launch path and the stage as a supervisor | the session's `launch` verb, launch cgroup, game fork with groups and limits, launch channel. The stage: `stage.sock`, the close ladder (lifting the gate first), the RetroArch stdin pipe, the run-state reasons, starting and respawning the overlay, the session watching the stage, the HDMI-unplug ladder | stage core with a fake clock: ladder timings; respawn back-off; the run-state reasons (`menu` never touches the freezer; `menu` plus `sleep`; a wake with the Quick Menu open keeps the gate); the heartbeat watchdog does not fire across a sleep (monotonic clock, reset on `thaw sleep`); the miss record keyed per port, or per definition plus ROM. Session: a port gets `uinput`, nothing else does; the stage never does | real fork, exec and cgroups with `sleep` stand-ins *(needs cgroup v2 on the test host)*; a stand-in game whose helper calls `setsid` and is still killed by `cgroup.kill`; the session's fake-hardware E2E with a launch request and a stage pid | 50 launches and returns on the ARC through the stage with RetroArch and PPSSPP; no leaked fds or cgroups |
+| **O2** the plane hook and Nano's presenter | `libthimsy-plane`; the `OverlayLayer` seam (Android implementation first, no behaviour change); `DisplayOverlayPlane`; `main_linux --overlay`; Cap and ControlKeys; parked start; Quick Menu confinement | Hook core against a fake KMS that records every call: hidden pass-through is byte-identical to no hook; shown turns a legacy flip into one atomic commit with the same `user_data` and no `ASYNC`; 3 `TEST_ONLY` refusals demote to (c); after 2 silent frame periods the hook thread commits alone, blocking and with no event; a game flip during a solo commit waits on the mutex; `release` only after the replacing commit completed; the gate lifts on `hide`, on socket loss and on heartbeat loss; a process name starting with `X` goes to (c); a mode set while shown disables and re-enables the plane; path (b) sets the universal-planes cap, not the atomic cap, at its first show; path (d)'s hide puts the game's last framebuffer back on the primary before it answers `hidden` and before the gate lifts; an atomic game on Cluster0 gets its menu on Esmart0 from the linear set. `FakeOverlayLayer` records show, hide and present; `overlayShow` and `overlayHide` take and release the intercept lease, drain, switch `SCHED_FIFO`, and run the `fixedperf` hook; left and right over a game never leave the Quick Menu category | the hook in a test game on the host's `vkms` with overlay planes and a writeback connector, and `nano --overlay` on llvmpipe rendering into the hook's dumb buffers *(guess: llvmpipe imports them through `EGL_EXT_image_dma_buf_import`)*: a debug summon shows the plane within 3 game frames; the writeback frame matches the golden scrim and Quick Menu; hide restores pass-through | the Quick Menu and the map over RetroArch on the ARC, from a debug summon, on Cluster0 |
+| **O3** input and summoning | padd's hotkey layer, summon records, router, external pads through padd (OA-69 Q14), keyboards grabbed during intercept, the overlay's `key` requests, intercept as a lease; session changes; Nano reads the tap | padd chord machine with a fake clock. Hidden: a tap under 3 s gives summon 1, or the emulator's menu action when the path is `none`; a tap after a chord gives nothing; a 3 s hold gives quit; hotkey + South by position under ABXY Swap gives summon 3 with `bmap_dev`; hotkey + R1 routes `save_state`; MODE is withheld only while a stage runs; the summon record follows the intercept batch; a hold that began before a Power summon is cancelled. Shown: a tap sends summon 1 (closes the menu); a 3 s hold does not quit; a 10 s hold resets (drops every lease, `overlay-reset`); chords do not route. Intercept lease: the last holder's disconnect clears it in the same batch; start-up with a stale `sys.thimsy.padd.intercept=1` starts with intercept off. Router: each driver, plus the `then` fallback. Q4: held buttons released in the same batch | `padd-replay` goldens with summon records; a tap client sees summon then batches; the full chain on `vkms`: replayed chord, then the plane shown, then close, then input back; a killed tap client releases the game's pad | Android's summon matrix on the ARC (tap, map, hold-quit, Power long, emergency); Q4 over 20 launches; an external pad (S6) |
+| **O4** the light package on KMS with the hook | RetroArch's `drm_ctx` with the hook, and `retroarch.cfg` provisioning (`video_rotation`, `stdin_cmd_enable`, binds, SRAM autosave, `--appendconfig`); SDL2 and SDL3 KMSDRM with their patches; DraStic packaged; PPSSPP (`InternalScreenRotation`, `SkipBufferEffects` off on portrait panels), ScummVM (`rotation_mode`), ports with gptokeyb, `uinput` and the preloaded hook; definitions' `display`, `hook` and `port` kind; hotkey provisioning | provisioning writers against fixture configs (golden files), including each emulator's rotation keys per panel | — | the Quick Menu and the map over RetroArch (a GLES core and a GL core: flycast, mupen64plus_next), DraStic, PPSSPP, ScummVM and three PortMaster ports, each with working controls and the correct orientation on the ARC-D; one hook miss recorded with its reason |
+| **O5** Quick Menu actions and the map on Linux | Close Current App, the Quick Menu's pause (OA-69 Q4), Linux readers, the miss row in Game Settings | readers parse Linux fixtures (`retroarch.cfg`, `controls.ini`, `drastic.cfg`, `scummvm.ini`, `.gptk`); row visibility by Cap and profile; RetroArch already paused stays paused after the menu closes (`GET_STATUS` before `PAUSE_TOGGLE`) | on `vkms`: Close Current App lifts the gate and drives the ladder against a fake game; a key row closes the menu and the key reaches the test game only after `hidden` | every row in 9.1 behaves as specified over each O4 emulator; the game is paused under the Quick Menu and not under the map; Close Current App's exit key reaches DraStic, not the menu; 1 GB memory budget on an ARC-S (7.4) |
+| **O6** H700 and RK3326, then S922X | per-family paths: (a) on UI1 with straight alpha on H700, (b) on win2 on RK3326, (c) and (d) on S922X; last-pass rotation on each portrait panel; the 20 Hz cap on G31 | — | — | the O4 matrix on one H700 and one RK3326 device, and on one portrait device of each where available; Z0 to Z3, Z6 and Z8 per family; menu frame time over a CPU-heavy game on RK3326 (7.1) |
+| **O7** later | the Stage, for apps that run only under Wayland or X11 (Xwayland), with `wlr_output_layer` and libliftoff so it does not composite while the menu is shown (old checks S0 and S1); leases if the owner chooses them (Q15); an RGA-backed rotator for copy (i) where the SoC has one; a volume and brightness HUD over a game; the PSP clock's standalone summon; HDMI mirroring | — | — | — |
 
-The host integration tests need wlroots, Mesa and the Wayland libraries on the build host. Until the WSL distro has them (G10), these steps are "written, not compiled", as IMPLEMENTATION section G describes.
+The host integration tests need `vkms`, Mesa and libdrm on the build host. Until the WSL distro has them (G10), these steps are "written, not compiled", as IMPLEMENTATION section G describes.
 
 ## 12. Phase 0 device checks
 
-These run on the ARC first, on Thimsy's own build once builds resume. **S0 can run earlier on a ROCKNIX card**, which already has Sway and the same emulators, to check coverage before any Thimsy build. No check touches the eMMC.
+These run on the ARC-D first, then on one H700 device and one RK3326 device, landscape and portrait where available, on Thimsy's own build once builds resume. **Z0 to Z3 can run earlier** with small test programs (a KMS test game, a menu-plane client), before any emulator is packaged. No check touches the eMMC.
+
+**How the GPU cost is measured:** Panfrost's per-process GPU engine time from `/proc/<pid>/fdinfo` (the `drm-engine-*` lines), the GPU devfreq load and `trans_stat`, and the current drawn.
 
 | Check | What | Pass |
 |---|---|---|
-| **S0** coverage | Each light-package emulator runs as a Wayland client under a configured Sway, then under the stage: RetroArch (a GLES core and flycast), DraStic, PPSSPP, ScummVM, five PortMaster ports (with gptokeyb on `/dev/uinput`). Record each one's SDL, Wayland support, close behaviour (`xdg close`, `SIGTERM`), save flushing, and the exact error and exit status of each one that fails under Wayland (the fallback's signature list) | every v1 emulator maps a toplevel and closes cleanly; ports that don't are listed for `kms`, with their signature |
-| **S1** layer-shell overlay | A test client on the OVERLAY layer over a live game, toggled every 500 ms, animated at 30 Hz | no tearing, no game stall, focus moves both ways |
-| **S2** latency and pacing | Presentation-time timestamps from the stage and the game, plus an input-to-photon rig (an LED driven by a GPIO key press, filmed at 240 fps) against `kms` mode, for RetroArch and PPSSPP, with direct scanout in place | no extra frame; median under 1 ms; no new stutter (frame-time variance) |
-| **S3a** pre-rotated client buffers (moved from O7) | On the ARC-D, RetroArch with `video_rotation` and the buffer-transform patch, and an SDL2 test client with its patch, under the stage. Is every frame scanned out directly, with no composite? | direct scanout on every frame (the stage's miss log is empty) |
-| **S3b** rotated scanout on Cluster0 (moved from O7) | On the ARC-D, the dmabuf feedback offers a Cluster0 tranche with AFBC modifiers; Panfrost on the G52 renders AFBC for an EGL window surface; the stage scans it out on Cluster0 with `ROTATE_90` or `270` | direct scanout on Cluster0, correct picture, no new stutter |
-| **S3c** the rotation composite (only if S3a and S3b both fail) | GPU time per frame and game fps for PPSSPP, flycast and N64 under the stage against `kms` with the in-game rotation | measured; the result goes to question Q12 |
-| **S4** battery | Current drawn over 10 minutes of the same game, overlay hidden, against `kms` | within 2 % |
-| **S5** start-up, the seat and the launch path | libseat builtin as user `nano` with `SEATD_VTBOUND=0`; libinput enumerating under libudev-zero; cgroup v2 with the freezer and `cgroup.kill`, delegated to `nano`; `RLIMIT_RTPRIO` 2 letting the overlay take `SCHED_FIFO` 2; the time from Nano's exit to the game's first frame; whether wlroots' first commit blanks the panel | runs non-root; under 400 ms; no visible blank, or one frame at most |
-| **S6** input | Q4 (held buttons released within one frame, 20 launches); the summon chord timing; an external pad's release-then-grab, with SDL HIDAPI on and off | Q4 passes; an external pad's held button is released in the game |
-| **S7** memory | RSS of the stage and the parked overlay on a 1 GB ARC-S, with PPSSPP and flycast running, with and without zram | within 7.4's budgets; no OOM kill |
-| **S8** sleep, pause and HDMI | Sleep and wake with the menu open and closed, with the pause option off and on; DraStic, PPSSPP and two ports recover their audio after a thaw; a docked launch on HDMI; HDMI unplugged during a docked game | the menu and the game return; the game stays frozen while the menu with pause on is open; audio recovers; the overlay shows on the TV; an unplug moves the game to the panel or returns home cleanly |
-| **S9** the plane dump | `modetest -p` (and the connector and CRTC lists) on each family's devices, landscape and portrait, recorded next to table 4.3 | table 4.3 matches; any difference is fixed there before O1's shell is written for that family |
+| **Z0** the plane dump (replaces S9) | `modetest -p`, plus the connector and CRTC lists, on each device. Record each plane's type, possible CRTCs, `IN_FORMATS` and modifiers, rotation mask, and `zpos` range or immutable value. Record the panel orientation property | Table 4.3 matches; any difference is fixed there before O2's shell is written for that family. Expected: on the ARC-D and ARC-S, both VP0 and VP1 are live and the DSI CRTC has two planes, its primary (Esmart0 in mainline, Smart0 with the reorder patch) and the AFBC-only Cluster0; the ARC-S panel is portrait, like the ARC-D's; RK3326 has no rotation property; H700 has UI0, UI1, UI2 and VI0; on S922X, OSD1 is at `zpos` 1 and VD1 is YUV-only; the Odroid Go Ultra panel is portrait; on the Retroid Pocket 5 and Mini (later), the panel is portrait, and whether the kernel offers `ROTATE_90` on RGB pipes (ROCKNIX's SDE rotator) is recorded |
+| **Z1** a static two-plane commit | One atomic commit puts a game-like XRGB buffer on the primary and an ARGB menu above it, at an explicit `zpos`: Cluster0 with an AFBC buffer that Nano rendered through Panfrost (plus a variant with `ROTATE_90`) on the ARC; win2, then win1, on RK3326; UI1 on H700. Once with premultiplied alpha and once with straight alpha. On the ARC also the linear set: a dumb-buffer menu on Esmart0 above a game on Cluster0. Also: Nano's EGL on the render node renders into dumb buffers made on the KMS fd (CMA on H700 and S922X) | Correct stacking and blending, with the alpha form recorded per family; the exact AFBC modifier recorded; no underflow in `dmesg` |
+| **Z2** a plane injected into a legacy flip (the gate for path (a): no shipped handheld project converts legacy flips, 2A.4) | Thimsy's SDL2 KMSDRM and RetroArch's `drm_ctx`, each with the hook, run a 60 fps test animation. A debug summon toggles the menu every 500 ms; the menu animates at 20/30 Hz. Also with vsync off, and with a mode set while shown | No `EBUSY` and no dropped game flips; frame-time variance the same as without the hook; page-flip events reach the game, and the game never receives an event of the hook's; `ASYNC` dropped while shown, and the vsync-off game's fps while shown recorded (5.1, divergence 3); buffers released only after replacement; the menu shows within 1 game frame of a ready buffer |
+| **Z3** rotation in the game's last pass | On the ARC-D, the RG28XX and an OGA-class device: RetroArch with `video_rotation`, PPSSPP with `InternalScreenRotation` (`SkipBufferEffects` off), ScummVM with `rotation_mode`, flycast standalone with `rend.Rotate90` if packaged, and an `SDL_Renderer` test app through the SDL projection patch. For RetroArch, also a save state, fast forward and a core's message with the portrait provisioning (widgets, OSD messages and input overlays off), and the same without it, to find every sideways drawing path (3.3) | A correct picture; fps and GPU engine time within noise of the same content on a landscape panel; nothing drawn sideways with the provisioning; flycast's extra pass, and whether its UI rotates, recorded |
+| **Z4** DraStic's render path | `LD_DEBUG=bindings` or `ltrace` on DraStic: does it draw through `SDL_Renderer` or raw GLES, and does it link the system libSDL2? | The path is recorded; it decides whether DraStic needs Z5 or copy (i) on portrait panels |
+| **Z5** Cluster0 rotation on the ARC-D, through Thimsy's SDL (replaces S3b) | A raw-GL test app on Thimsy's SDL2: SDL allocates a 640x480 AFBC `gbm_surface` with `gbm_surface_create_with_modifiers` and Cluster0's modifiers, reports a landscape window, and commits atomically on Cluster0 with `ROTATE_270` and `ROTATE_90`; the pitch is a multiple of 64 pixels (vop2 refuses it otherwise). The hook, seeing an atomic game, puts the menu on the primary Esmart0 from the linear set, with an explicit `zpos` above Cluster0; the primary is disabled while the menu is hidden (legal in vop2, untested) | A correct picture; no VOP2 underflow or `POST_BUF_EMPTY` errors; frame timing the same as on the primary; the hook passes SDL's atomic commits through untouched while hidden. If it fails, raw-GL apps on the ARC use copy (i) |
+| **Z6** proof that the hidden overlay adds no GPU work (replaces S3a, S3c and S4) | 10 minutes each of RetroArch with a GLES core, PPSSPP and DraStic, three ways: bare `kms` without the hook, the hook with the menu hidden, and the hook with the button map shown. On a portrait panel, also a raw-GL test app with copy (i), flycast standalone with `rend.Rotate90` if packaged, and on a Snapdragon portrait device the SDE rotator | **Hidden:** the game's GPU engine time and the devfreq load are identical to bare `kms`, and the current drawn is within 1 %. **Shown:** a vsynced game's fps is unchanged (S922X measured); only `nano --overlay`'s engine time grows. **Rotation costs (3.3's (i), (v) and (vii)):** GPU or rotator time per frame and current drawn, reported to the owner (Q16) |
+| **Z7** hook and SDL coverage | The preloaded hook on DraStic and on at least five PortMaster ports, mixing system SDL2, bundled SDL2 and gl4es, aarch64 and armhf. For each bundled SDL2, whether Thimsy's preloaded `libSDL2-2.0.so.0` replaces it (no second SDL in `/proc/<pid>/maps`, no missing symbol) | The hook attaches and the menu shows. Ports whose SDL cannot be replaced are listed (they are not rotated on portrait panels, Q16); ports the hook cannot reach are listed with their reason; ports that run only under Wayland or X11 are recorded for O7 |
+| **Z8** the menu over a game that stops flipping, and the pause gate | The Quick Menu over RetroArch (`PAUSE_TOGGLE` plus the gate), DraStic and PPSSPP (the gate), a loading screen, and a test game that sleeps in user space. On RK3326, the menu on win2 by legacy `drmModeSetPlane` while the game flips at 60 fps | The menu animates; the gated games stay silent and do not deadlock; their first flip after resume succeeds with no `EBUSY`; on RK3326 win2 takes a full-panel ARGB buffer with no `EBUSY` and no game stalls (otherwise RK3326 uses (a) on win1); the heartbeat watchdog disables the plane and lifts the gate when the overlay is killed. Any game that deadlocks under the gate is recorded and flagged, because it then runs unpaused under the Quick Menu (5.1, divergence 2); on path (d), hide puts the game's last frame back before the gate lifts |
+| **Z9** summon latency | The time from the chord to the first visible menu frame, including the plane's first enable | Under 50 ms for the button map, under 100 ms for the Quick Menu when warm (7.1) |
+| **Z10** S922X | The button map drawn into the game's last pass (c), and the Quick Menu by replacement (d), on an S922X device, with its panel orientation recorded | The menu is correct; the GPU cost while shown is measured and reported |
+| **S2** latency and pacing (kept) | Presentation timestamps plus an input-to-photon rig (an LED driven by a GPIO key press, filmed at 240 fps), the hook against bare `kms`, for RetroArch and PPSSPP | No extra frame; median under 1 ms; no new stutter. Expected to show nothing, because the game flips itself |
+| **S5** the launch path (kept, smaller) | cgroup v2 with the freezer and `cgroup.kill`, delegated to `nano`; `RLIMIT_RTPRIO` 2 letting the overlay take `SCHED_FIFO` 2; the time from Nano's exit to the game's first frame | Runs non-root; under 200 ms |
+| **S6** input (kept) | Q4 (held buttons released within one frame, 20 launches); the summon chord timing; external pads through padd (OA-69 Q14), with SDL HIDAPI on and off; the controls parity matrix against Android (`docs/linux/controls.md`, from `step/w24-controls`), including 5.1's divergence list | Q4 passes; an external pad's held button is released in the game; every row of the parity matrix matches Android, or is a listed divergence |
+| **S7** memory (kept) | RSS of the stage and the parked overlay on a 1 GB ARC-S, with PPSSPP and flycast running; the menu buffers in CMA on H700; with and without swap (OA-69 Q5) | Within 7.4's budgets; no OOM kill; no CMA allocation failure |
+| **S8** sleep, pause and HDMI (kept) | Sleep and wake with the menu open and closed; DraStic, PPSSPP and two ports recover their audio after the gate and after a thaw; a docked launch on HDMI with the menu on Cluster0; HDMI unplugged during a docked game | The menu and the game return; the game stays paused while the Quick Menu is open; audio recovers; the overlay shows on the TV; an unplug returns home cleanly |
 
-**Gates.** S0, S1, S5 and S9 must pass on the ARC before O1's `wayland` mode is built further. S3a or S3b must pass on the ARC-D. If S2 or S4 fails on a family, section 3.3's remedies are tried in order, and the family keeps Nano's menu throughout; the remaining choice is question Q12. If S0 shows an emulator cannot run under Wayland, it is `kms` by its definition, and that is recorded as a gap row.
+S0 and S1 (coverage and layer-shell under a compositor) move to O7 with the Stage. S3a, S3c and S4 are replaced by Z6, S3b by Z5, and S9 by Z0.
+
+**Gates.**
+
+- Z0, Z1, Z2 and Z6's hidden part must pass on the ARC before O2 goes past its host tests.
+- Z3 must pass on every portrait family.
+- If Z5 fails, raw-GL apps on the ARC use copy (i), at the cost Z6 measures.
+- Z2 is the gate for the legacy-flip conversion, which has no shipped precedent (2A.4 a). If it fails on a family, that family uses path (c) or (d) while the menu is shown; the hidden path stays zero.
+- If Z8's win2 test fails on RK3326, it uses path (a) on win1.
+- A failed gate never ships a family with the emulator's own menu instead of Nano's.
 
 ## 13. Decisions this needs recorded
 
-This document does not edit `DECISIONS.md`. These entries are for the owner or the orchestrator to record there:
+This document does not edit `DECISIONS.md`. These entries are for the owner or the orchestrator to record there (OA-69 has already recorded the owner's answers to section 14, and items 8 and 9 below):
 
-1. **D4 amended.** The home stays bare KMS. Games run under `thimsy-stage`, a per-game compositor, by default from v1. Option D, scoped to games, is the v1 overlay path. Option C (leases) is kept only as a lease-while-hidden remedy that still shows Nano's menu (3.3). D10 is already replaced by A75.
-2. **G9-17 revised.** `main_linux` accepts `--overlay` under the stage.
+1. **D4 amended (revised for Q12).** The home stays bare KMS. Games keep D4's hand-off in `kms` mode, as DRM master. Nano's Quick Menu and button map reach the screen through the plane hook inside the game (2A), never through a compositor in v1. `thimsy-stage` is a supervisor. Option D, the per-game compositor, is O7's fallback for apps that run only under Wayland or X11. Option C (leases) is the alternative if the owner chooses it (Q15). D10 is already replaced by A75.
+2. **G9-17 revised.** `main_linux` accepts `--overlay` when the stage starts it with `THIMSY_STAGE_SOCK` and `THIMSY_OVERLAY_SOCK`.
 3. **G3a-13 revised.** padd acts on the hotkey: chords, summon, router, emergency. Intercept becomes a lease held by tap connections; the store key becomes a mirror, and a stale key is ignored at start-up.
-4. **Plan 5.3's `display: kms | kiosk`** becomes `display: wayland | kms`. Q29's Weston kiosk spike is superseded by S5.
-5. **I12 exception.** `thimsy-stage` is written in C11 (wlroots' headers).
-6. **I43 extended.** SDL needs its Wayland back end, and RetroArch is built with Wayland, each with a buffer-transform patch for portrait panels.
-7. **Plan 5.4 row 566.** The Quick Menu and the button map over a game are v1. The Control Center stays dual-screen-only.
-8. **The session's quit combo,** if question Q3 is answered as recommended.
-9. **OA-45 amended (the start path).** Every launch goes through `thimsy-session`: home Nano sends a `launch` request and exits; the session starts the stage as `nano` without `uinput`, and forks the game at the stage's request, adding `uinput` only for a definition of kind `port`. The stage and `nano --overlay` never hold `uinput`. B.7 changes with it: `leaveQueued()` no longer forks.
-10. **The game's run state.** The stage is its only owner (reasons `menu` and `sleep`, through the cgroup freezer). The session's sleep sequence asks the stage instead of sending `SIGSTOP` and `SIGCONT` itself (`linux/docs/session.md`:192-197).
+4. **Plan 5.3's `display: kms | kiosk`** becomes `display: kms | wayland`, default `kms`; `wayland` is O7's Stage. Q29's Weston kiosk spike is superseded by O7.
+5. **I12.** `thimsy-stage` is C++17 in v1 (no exception). `libthimsy-plane` is written in C11, because it is loaded into arbitrary games. O7's Stage is C11, for wlroots' headers.
+6. **I43.** No Wayland builds in v1. SDL2 and SDL3 KMSDRM, and RetroArch's `drm_ctx`, each carry the hook and the rotation contract's patch.
+7. **The rotation contract applies to every game:** rotation in the game's last pass; for raw-GL windows, Thimsy's SDL uses a rotating plane where one is free and proven (VOP2 Cluster with AFBC, DPU pipes that pass `TEST_ONLY`, ROCKNIX's SDE rotator on Snapdragon), otherwise its rotated blit; the plane hook never rotates; a bundled SDL2 is replaced by Thimsy's where it can be; the `panel orientation` property is advisory. Plan 5.3 item 3 is no longer limited to `display: kms` games.
+8. **The session's quit combo** goes, as OA-69 Q3 answered.
+9. **OA-45 amended (the start path),** as OA-69 Q13 recorded. Every launch goes through `thimsy-session`: home Nano sends a `launch` request and exits; the session starts the stage as `nano` without `uinput`, and forks the game at the stage's request, adding `uinput` only for a definition of kind `port`. The stage and `nano --overlay` never hold `uinput`. B.7 changes with it: `leaveQueued()` no longer forks.
+10. **The game's run state.** The stage is its only owner. Reason `menu` (OA-69 Q4) is the hook's gate plus RetroArch's `PAUSE_TOGGLE`, never the cgroup freezer. Reason `sleep` is the freezer. The session's sleep sequence asks the stage instead of sending `SIGSTOP` and `SIGCONT` itself (`linux/docs/session.md`:192-197).
 11. **One cgroup per launch.** The session creates it under `/sys/fs/cgroup/thimsy/`, delegates the game's part to `nano`, and `cgroup.kill` ends a launch. The kernel fragments need cgroup v2 with the freezer.
 12. **Real-time priority for the overlay.** `RLIMIT_RTPRIO` 2 for the stage and the overlay, 0 for games, set by the session; it amends OA-27's "no capabilities" only by a resource limit, not a capability.
+13. **Q12 answered** by this revision (section 3.3), with Q15 and Q16 open.
 
 ## 14. Questions for the owner, with recommendations
 
+**Answered by OA-69 (2026-11-30):** Q1, Save and Load rows later, the hotkeys stay. Q2, Applications over a game, as on Android. Q3, as recommended. Q4, changed: the game pauses under the Quick Menu, on both platforms. Q5, an experiment: a 1 GB swap file against compressed swap. Q6, as recommended (now: the games the hook cannot reach, 4.5). Q7, superseded by Q14: external pads go through padd. Q8, Q10 and Q11, as recommended. Q9, no per-game switch. Q12, reopened, and answered below. The original questions are kept for the record.
+
 1. **Q1. Save State and Load State rows in the Quick Menu over a game?** Android has none: save and load are hotkeys only.
-   - *Recommended: yes, in v1, shown only when the running emulator's profile has the actions.* They are cheap through the router, and they are the most-wanted in-game actions. A key-driven one closes the menu first (5.5).
+   - *Recommended: yes, in v1, shown only when the running emulator's profile has the actions.* **Answered (OA-69): later.**
 2. **Q2. What does hotkey + Start do over a game?** On Android it opens Applications, which Linux does not have.
-   - *Recommended: in v1 it opens the Quick Menu. Later (O6) it opens the game list over the running game, for switching games.*
+   - *Recommended: in v1 it opens the Quick Menu. Later (O6) it opens the game list over the running game, for switching games.* **Answered (OA-69): Linux gets an Apps menu, and hotkey + Start opens Applications over a game.**
 3. **Q3. Quit by a 3 s hotkey hold, not MODE + Start?**
-   - *Recommended: yes, as on Android.* The session's MODE + Start combo goes, and MODE + Start becomes Q2's chord. The 3 s hold runs the graceful ladder. It is off while the menu is shown; the 10 s hold there resets the menu and never quits.
+   - *Recommended: yes, as on Android.* **Answered (OA-69): as recommended.**
 4. **Q4. Pause the game under the Quick Menu?** On Android it is not paused.
-   - *Recommended: not paused, as on Android.* A family whose O6 check shows stutter while the menu is open gets `overlay.pause=1` as its default. The map never pauses.
+   - *Recommended: not paused, as on Android.* **Answered (OA-69): paused by default while the Quick Menu is open, on Android and Linux; the button map does not pause.** On Linux the pause is the hook's gate (2A.5); an SDL game that deadlocks under the gate runs unpaused instead, a listed divergence (5.1).
 5. **Q5. zram on 1 GB devices (S-14)?**
-   - *Recommended: 256 MB lz4 on 1 GB devices.* It is decided from S7's numbers.
-6. **Q6. Games that cannot run under Wayland** (X11-only ports, some bundled-SDL ports) run without the overlay in v1, with the emulator's own menu and the hotkey actions.
-   - *Recommended: accept for v1, and add Xwayland in O7 if S0 shows many ports need it.*
-7. **Q7. External pads bypass padd in v1.** So an external pad's guide press also reaches the game, and a live ABXY Swap does not apply to external pads, against the rule that it applies to every pad.
-   - *Recommended: accept for v1 and record it on row C-1.* Fixing it means re-emitting external pads through padd, which changes their identity for SDL; that is its own design.
-8. **Q8. Up to about 0.4 s more per launch for the stage?**
-   - *Recommended: accept.* The home's boot time is unchanged.
-9. **Q9. A per-game "Overlay off" switch** (runs it in `kms` mode) for anyone who wants the bare path?
-   - *Recommended: yes, in Game Settings, default on.* It sits beside the automatic fallback's row, which shows its reason and a reset.
+   - **Answered (OA-69): an experiment in S7, a 1 GB swap file against compressed swap in memory.**
+6. **Q6. Games the overlay cannot reach** run without it in v1, with the emulator's own menu and the hotkey actions.
+   - **Answered (OA-69): as recommended.** With this revision those are the games the hook cannot reach (4.5); Wayland-only and X11-only apps wait for O7.
+7. **Q7. External pads bypass padd in v1.**
+   - **Superseded by OA-69 Q14:** controls must be identical on Android and Linux, so external pads go through padd (5.1; `docs/linux/controls.md`).
+8. **Q8. Up to about 0.4 s more per launch?**
+   - **Answered (OA-69): accept.** Without a compositor the expected cost is under 0.2 s (S5).
+9. **Q9. A per-game "Overlay off" switch?**
+   - **Answered (OA-69): no switch for now.**
 10. **Q10. The overlay on the TV when docked (v1 HDMI Docked mode)?**
-    - *Recommended: yes.* It is the same stage, on the HDMI output.
+    - **Answered (OA-69): yes.** On the ARC the menu uses Cluster0 on VP0 (4.3).
 11. **Q11. The two-finger tap over a game (Q-18)?**
-    - *Recommended: later.* The ARC and most H700 and RK3326 devices have no touchscreen.
-12. **Q12. A family that still misses the latency or battery gate after section 3.3's remedies:** ship it with the measured cost (Nano's menu over every game, a little more latency or current), or hold that family back?
-    - *Recommended: ship if it is within one frame and 5 % of current, with the Overlay off switch (Q9) for those who want the bare path; otherwise hold the family and run O7's lease-while-hidden experiment.* It never ships with the emulator's own menu instead of Nano's.
+    - **Answered (OA-69): later.**
+12. **Q12. A family that misses the latency or battery gate.**
+    - **Reopened by OA-69:** "extra GPU work on every game frame (for example rotating the ARC-D's portrait panel) is too inefficient."
+    - **Answered by this revision.** With the plane hook (2A) and the rotation contract (3.3), the game's frames reach the screen with no extra GPU pass, commit or wake-up on every family while the menu is hidden. While it is shown, the display controller blends the menu (S922X, refused planes and families where Z2 fails excepted, and only while shown). The per-frame costs left on portrait panels are rotation costs, not the overlay's: 3.3's (i) (the blit in Thimsy's SDL for raw-GL apps where no rotating plane is free), (v) (flycast standalone, if `rend.Rotate90` adds a pass) and (vii) (the SDE rotator's hardware copy on Snapdragon). They are question Q16. No family is held back.
+
+New questions from this revision:
+
+15. **Q15 (new). The game is DRM master again.** A game stuck in the kernel (a GPU hang) keeps the panel until it dies, and the recovery is OA-17's forced reboot. This is D4's behaviour today. Keeping the game off master needs DRM leases, which cost the same library patches plus cross-process commit contention (3.1).
+    - *Recommended: accept for v1, and keep leases as an O7 option.*
+16. **Q16 (new). The rotation costs left on portrait panels.** None is the overlay's; each is the price of a game that cannot rotate in a pass of its own (3.3):
+    - **(i)** A raw-GL app with no rotation option of its own, on a portrait panel with no free rotating plane (RK3326 portrait, the RG28XX, the Odroid Go Ultra, Snapdragon portrait panels without the SDE rotator, and the ARC if Z5 fails), gets one rotated blit per frame inside Thimsy's SDL. The estimate is 0.2 to 0.5 ms of GPU and 2.4 MB of memory traffic per frame on a G31 at 480x640, and about 16.6 MB per frame (about 1 GB/s at 60 fps) on a 1080x1920 Snapdragon panel *(guesses; Z6 measures them)*. The apps: gl4es ports, DraStic if it draws raw GL, flycast standalone if its UI does not rotate.
+    - **(v)** flycast standalone's `rend.Rotate90`, if it adds an offscreen pass, on every portrait family.
+    - **(vii)** On the Retroid Pocket 5 and Mini, ROCKNIX's SDE rotator takes (i) off the GPU, but it is still a hardware copy of every frame.
+    - **Ports whose bundled SDL cannot be replaced** are not rotated at all in v1, rather than given a copy inside the hook.
+    - The alternatives are not offering those apps on portrait devices, or a kernel rotator (an RGA where the SoC has one), which is still a copy.
+    - *Recommended: accept (i), (v) and (vii) for those apps only, show the measured cost, and flag each affected title in Game Settings; do not offer ports whose SDL cannot be replaced on portrait devices until a later revision rotates them.*
+
+(Q13 and Q14 are OA-69's numbers for the launch path and controls parity; they are not repeated here.)
 
 ## 15. Sources
 
@@ -606,8 +801,23 @@ This document does not edit `DECISIONS.md`. These entries are for the owner or t
 - `linux/docs/session.md` (89, 103-110, 184-188, 192-197 sleep)
 - `linux/package/retroarch/retroarch.mk` (37-61)
 - `linux/configs/fragments/apps-v1.fragment` (23-29)
-- `docs/linux/DECISIONS.md` (D4 33-38, D10 70-76, Q4 270, G3a-13 528, G9-17 783, REV4-1 988, G7-input 1015, OA-17 1117, OA-27/28 1141-1142, OA-30 1145, OA-45 1290, OA-66 1414, OA-67 1419-1426, OA-68 1428)
-- Linux v6.12 mainline: `drivers/gpu/drm/rockchip/rockchip_vop2_reg.c` (RK3566 windows, Cluster AFBC and rotation), `rockchip_vop_reg.c` (px30 windows; `.afbc` only on rk3399), `rockchip_drm_vop.c` (`vop_plane_atomic_async_check`), `drivers/gpu/drm/sun4i/sun8i_mixer.c` (`sun50i_h616_mixer0_cfg`), `sun8i_ui_layer.c` and `sun8i_vi_layer.c` (plane properties)
+- `docs/linux/DECISIONS.md` (D4 33-38, D10 70-76, Q4 270, G3a-13 528, G9-17 783, REV4-1 988, G7-input 1015, OA-17 1117, OA-27/28 1141-1142, OA-30 1145, OA-45 1290, OA-66 1414, OA-67 1419-1426, OA-68 1428, OA-69 1430-1438)
+- Linux 7.4-rc5 mainline:
+  - `drivers/gpu/drm/rockchip/rockchip_drm_vop2.c` (2486-2500 mirror windows on the 3566; 2549-2587 primaries per video port; 2596-2615 overlay `possible_crtcs`; Cluster rotation and AFBC rules 1075-1172, 1436-1437) and `rockchip_vop2_reg.c` (the rk3568 window table, 597-670; `rk3576_vop_win_data` and `rk3588_vop_win_data`, whose Clusters are the primaries; `vop2_setup_alpha`). In `rockchip_drm_vop2.c` also 1160-1166 (AFBC with 90 or 270 needs a 64-pixel-aligned pitch) and 1169-1172 (no background colour with plane alpha)
+  - `rockchip_vop_reg.c` (px30 windows 357-364) and `rockchip_drm_vop.c` (1049-1060 the fixed premultiplied blend; 1089-1093 `vop_plane_atomic_async_check`)
+  - `drivers/gpu/drm/drm_ioctl.c` (342 the `X` rule; 348-353 the atomic cap; 708 `CREATE_DUMB`) and `drm_atomic_helper.c` (2168-2174, 3441-3442)
+  - `drivers/gpu/drm/sun4i/sun8i_mixer.c` and `.h` (`sun50i_h616_mixer0_cfg`, `SUN8I_MIXER_BLEND_MODE_DEF`), `sun8i_ui_layer.c`, `sun8i_vi_layer.c`; and `drivers/media/platform/sunxi/sun8i-rotate/sun8i_rotate.c` (matches only the A83T)
+  - `drivers/gpu/drm/meson/meson_plane.c` (95-98, 566) and `meson_overlay.c` (184-187, 811-814, 859)
+  - `drivers/gpu/drm/msm/disp/dpu1/` (the catalog; `DPU_SSPP_INLINE_ROTATION` only in SC7280's VIG mask)
+  - `drivers/gpu/drm/panel/panel-sitronix-st7701.c` (the ARC panel; `elida,kd50t048a`)
+  - device trees: `rk3566-anbernic-rg-arc.dtsi` (8 the rgxx3 include; 111-118 the panel, `rotation = <90>`), `rk3566-anbernic-rgxx3.dtsi` (229-238, 714-718 HDMI on VP0), `px30.dtsi`, `rk3326-odroid-go.dtsi`, `sun50i-h616.dtsi`, `meson-g12b-odroid-go-ultra.dts`
+- ROCKNIX: `projects/ROCKNIX/devices/SM8250/patches/linux/0201-drm-msm-dpu-sde-rotator-helper.patch` and `0202-drm-msm-dpu-whole-output-plane-rotation.patch`, `devices/SM8250/linux/dts/qcom/sm8250-sde-rotator.dtsi`, and `devices/SM6115/patches/linux/0200` to `0202` (the SDE rotator)
+- Batocera: the H700 panels as `panel-mipi-dpi-spi` `.panel` firmware (`anbernic,rg28xx-panel.panel` and the others)
+- wlroots 0.20.2: `backend/drm/atomic.c` (no plane `rotation` written), `types/scene/wlr_scene.c` (direct scanout only for a one-entry render list; no output-layer use)
+- RetroArch: `gfx/drivers/gl2.c` (725 `mvp_no_rot` as the default MVP; 4213-4221 `gl2_set_rotation`), `gfx/drivers_context/drm_ctx.c` (618-634 the page flip and `ASYNC`), `runloop.c` (7307-7324 the paused loop's `video_driver_cached_frame`)
+- SDL2 `src/video/kmsdrm/kmsdrmopengles.c` (177 `ASYNC`) and SDL3 `SDL_kmsdrmvideo.c` (legacy flips after the first mode set)
+- PPSSPP `Core/Config.cpp` (813-814) and `GPU/Common/PresentationCommon.cpp` (846-855); ScummVM `backends/graphics/windowed.h` (131-170); flycast `core/cfg/option.cpp` (87)
+- muOS's stage hook, `stage_render_kms.c` (plane injection on H700 only for games that commit atomically; 2074 and 2586 the universal-planes cap; 2919, 3045 and 3207-3218 the demotion of legacy-flipping games to drawing into their framebuffer, `PATH_FBO0`), Knulli's rotated RetroArch on the RG28XX, MangoHud's `dlsym` interposition, gamescope's plane handling, Kodi's Direct-To-Plane and LibreELEC's VOP2 `zpos` reports, Android's Vulkan pre-rotation guidance
 - `linux_handheld_plan.md` 5.3 and 5.4
 - `docs/linux/FEATURE-GAPS.md` (A75, A78; rows Q-1 to Q-21, C-1)
 - `HOTKEYS.md`
