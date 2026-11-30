@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "about": "Hand-written per-family facts for tools/catalog.py build (docs/linux/DEVICE-CATALOG.md 4.4). ROCKNIX facts were read on GitHub at tag 20261101 (cefc14339a4ae18c02bb69888f27835e50664b60) on 2026-11-29; the import of each family is the authority, and replaces 'firmware_reading' when generated/<family>/firmware.json exists. firmware_measured: the files and bytes of everything ROCKNIX installs for the family, and the info FAT's use and room at info_mib by tools/catalog.py's count; largest_device.needed_bytes: the bytes of the files that one device loads, as its device tree and kernel config show, regulatory.db included, before cluster rounding (no licence texts, firmware.json or README).",
+  "about": "Hand-written per-family facts for tools/catalog.py build (docs/linux/DEVICE-CATALOG.md 4.4). ROCKNIX facts were read on GitHub at tag 20261101 (cefc14339a4ae18c02bb69888f27835e50664b60) on 2026-11-29; the import of each family is the authority, and replaces 'firmware_reading' when generated/<family>/firmware.json exists. firmware_measured: the files and bytes of everything ROCKNIX installs for the family, and the info FAT's use and room at info_mib by tools/catalog.py's count; largest_device.needed_bytes: the bytes of the files that one device loads, as its device tree and kernel config show, regulatory.db included, before cluster rounding (no licence texts, firmware.json or README); per_device (OA-62): the largest device's own list (catalog/hardware.json against the research's family lists) measured at linux-firmware 20261124, the newest tag known (docs/linux/firmware-growth.md), with rule_mib, the size OA-62's rule gives (16 MiB free at least), recorded but not applied yet; packs: each optional pack's files measured at the same tag.",
   "makers": {
     "anbernic": "Anbernic",
     "ayaneo": "AYANEO",
@@ -75,6 +75,8 @@
       "info_note": "32 MiB, the smallest 32 MiB step that holds the full list (OA-61), with 31.4 MiB free. ROCKNIX builds all of it into the kernel, so the card may carry none of it. The size is fixed when the family's first card ships; a list that outgrows it after that is narrowed to per-device lists or moved to packs (docs/linux/firmware-sizes.md).",
       "firmware_measured": {"files": 15, "bytes": 210118, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101", "info_used_mib": 0.45, "info_free_mib": 31.41,
                             "largest_device": {"device": "anbernic-rg35xx-sp-v2-panel-ddr3", "needed_bytes": 204442},
+                            "per_device": {"device": "anbernic-rg35xx-sp-v2-panel-ddr4", "files": 6, "bytes": 204442, "linux_firmware_tag": "20261124", "rule_mib": 32},
+                            "packs": {"usb-adapters": {"files": 1, "bytes": 139472, "linux_firmware_tag": "20261124"}},
                             "note": "ROCKNIX's full list for the family: its kernel-firmware.dat (Wi-Fi, Bluetooth, the panel files) and regulatory.db; ROCKNIX builds them into the kernel (docs/linux/firmware-sizes.md)."},
       "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
       "variants": {
@@ -108,11 +110,14 @@
       "info_note": "64 MiB, the smallest 32 MiB step that holds the full list (OA-61), with 21.0 MiB free. The size is fixed when the family's first card ships; a list that outgrows it after that is narrowed to per-device lists or moved to packs (docs/linux/firmware-sizes.md).",
       "firmware_measured": {"files": 295, "bytes": 43888100, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101", "info_used_mib": 42.87, "info_free_mib": 20.99,
                             "largest_device": {"device": "odroid-go2-v11", "needed_bytes": 126489},
+                            "per_device": {"device": "odroid-go2-v11", "files": 4, "bytes": 126489, "linux_firmware_tag": "20261124", "rule_mib": 32},
+                            "packs": {"usb-adapters": {"files": 63, "bytes": 4864795, "linux_firmware_tag": "20261124"}},
                             "note": "ROCKNIX's full list for the family: any.dat against linux-firmware 20260309 after the *-pcie.* removal, ROCKNIX's overlay (a net 243,424 bytes), the FIRMWARE= packages and regulatory.db (docs/linux/firmware-sizes.md)."},
       "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
       "firmware_reading": {
         "lists": ["projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat"],
         "patterns": "any.dat",
+        "regdb": true,
         "packages": ["esp8089-firmware"],
         "note": "No RK3326 kernel-firmware.dat at the tag, so ROCKNIX reads the package's any.dat."
       }
@@ -130,11 +135,14 @@
       "info_note": "64 MiB, the smallest 32 MiB step that holds the full list (OA-61), with 21.2 MiB free. The size is fixed when the family's first card ships; a list that outgrows it after that is narrowed to per-device lists or moved to packs (docs/linux/firmware-sizes.md).",
       "firmware_measured": {"files": 292, "bytes": 43708628, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101", "info_used_mib": 42.69, "info_free_mib": 21.17,
                             "largest_device": {"device": "anbernic-rg552", "needed_bytes": 21020},
+                            "per_device": {"device": "anbernic-rg552", "files": 3, "bytes": 28485, "linux_firmware_tag": "20261124", "rule_mib": 32},
+                            "packs": {"usb-adapters": {"files": 63, "bytes": 4864795, "linux_firmware_tag": "20261124"}},
                             "note": "ROCKNIX's full list for the family: any.dat against linux-firmware 20260309 after the *-pcie.* removal, ROCKNIX's overlay (a net 243,424 bytes) and regulatory.db; its FIRMWARE= package RTL8188FU-firmware replaces linux-firmware's rtlwifi/rtl8188fufw.bin with a file of the same size (21,020 bytes), so the totals equal RK3576's and S922X's (docs/linux/firmware-sizes.md)."},
       "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
       "firmware_reading": {
         "lists": ["projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat"],
         "patterns": "any.dat",
+        "regdb": true,
         "packages": ["RTL8188FU-firmware"],
         "note": "No RK3399 kernel-firmware.dat at the tag, so ROCKNIX reads the package's any.dat."
       }
@@ -152,11 +160,14 @@
       "info_note": "64 MiB, the smallest 32 MiB step that holds the full list (OA-61), with 21.0 MiB free. board/rk3566/genimage.cfg still has the 1 MiB FAT12, so no RK3566 device is installable until the layout moves. The size is fixed when the family's first card ships; a list that outgrows it after that is narrowed to per-device lists or moved to packs (docs/linux/firmware-sizes.md).",
       "firmware_measured": {"files": 293, "bytes": 43853548, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101", "info_used_mib": 42.83, "info_free_mib": 21.03,
                             "largest_device": {"device": "anbernic-rg-ds-plus", "needed_bytes": 341065},
+                            "per_device": {"device": "anbernic-rg-ds-plus", "files": 6, "bytes": 348530, "linux_firmware_tag": "20261124", "rule_mib": 32},
+                            "packs": {"usb-adapters": {"files": 63, "bytes": 4864795, "linux_firmware_tag": "20261124"}},
                             "note": "ROCKNIX's full list for the family: any.dat against linux-firmware 20260309 after the *-pcie.* removal, ROCKNIX's overlay (a net 243,424 bytes), the FIRMWARE= packages and regulatory.db (docs/linux/firmware-sizes.md)."},
       "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
       "firmware_reading": {
         "lists": ["projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat"],
         "patterns": "any.dat",
+        "regdb": true,
         "packages": ["extra-firmware"],
         "extra_firmware": [{"path": "aw88166_acf.bin", "bytes": 144920}],
         "note": "No RK3566 kernel-firmware.dat, no aarch64.dat and no project or device lists at the tag: ROCKNIX reads the package's any.dat and nothing else. Its brcm/* and rt*/* lines carry the ARC-D's own Wi-Fi and Bluetooth firmware."
@@ -175,11 +186,14 @@
       "info_note": "64 MiB, the smallest 32 MiB step that holds the full list (OA-61), with 21.2 MiB free. The size is fixed when the family's first card ships; a list that outgrows it after that is narrowed to per-device lists or moved to packs (docs/linux/firmware-sizes.md).",
       "firmware_measured": {"files": 292, "bytes": 43708628, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101", "info_used_mib": 42.69, "info_free_mib": 21.17,
                             "largest_device": {"device": "anbernic-rg-vita-pro", "needed_bytes": 1706373},
+                            "per_device": {"device": "anbernic-rg-vita-pro", "files": 7, "bytes": 4035198, "linux_firmware_tag": "20261124", "rule_mib": 32},
+                            "packs": {"usb-adapters": {"files": 63, "bytes": 4864795, "linux_firmware_tag": "20261124"}},
                             "note": "ROCKNIX's full list for the family: any.dat against linux-firmware 20260309 after the *-pcie.* removal, ROCKNIX's overlay (a net 243,424 bytes) and regulatory.db; no FIRMWARE= package (docs/linux/firmware-sizes.md)."},
       "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
       "firmware_reading": {
         "lists": ["projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat"],
         "patterns": "any.dat",
+        "regdb": true,
         "packages": [],
         "note": "No RK3576 kernel-firmware.dat at the tag, so ROCKNIX reads the package's any.dat."
       }
@@ -197,11 +211,14 @@
       "info_note": "64 MiB, the smallest 32 MiB step that holds the full list (OA-61), with 1.3 MiB free. The size is fixed when the family's first card ships; a list that outgrows it after that is narrowed to per-device lists or moved to packs (docs/linux/firmware-sizes.md).",
       "firmware_measured": {"files": 371, "bytes": 64368327, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101", "info_used_mib": 62.56, "info_free_mib": 1.29,
                             "largest_device": {"device": "retro-lite-cm5", "needed_bytes": 2420725},
+                            "per_device": {"device": "retro-lite-cm5", "files": 6, "bytes": 2428190, "linux_firmware_tag": "20261124", "rule_mib": 32},
+                            "packs": {"usb-adapters": {"files": 63, "bytes": 4864795, "linux_firmware_tag": "20261124"}},
                             "note": "ROCKNIX's full list for the family: any.dat against linux-firmware 20260309 after the *-pcie.* removal, ROCKNIX's overlay (a net 243,424 bytes), the FIRMWARE= packages and regulatory.db, with the root copies of rtl_bt/*.bin (a FAT has no links) and the iwlwifi, ibt, ap6256, ap6611s and g610 packages (docs/linux/firmware-sizes.md)."},
       "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
       "firmware_reading": {
         "lists": ["projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat"],
         "patterns": "any.dat",
+        "regdb": true,
         "packages": ["ap6256-firmware", "ap6611s-firmware", "g610-mali-csffw", "iwlwifi-firmware", "ibt-firmware"],
         "note": "No RK3588 kernel-firmware.dat at the tag, so ROCKNIX reads the package's any.dat; its install also links each rtl_bt/*.bin at the firmware root (a link_to fix)."
       }
@@ -219,11 +236,14 @@
       "info_note": "64 MiB, the smallest 32 MiB step that holds the full list (OA-61), with 21.2 MiB free. The size is fixed when the family's first card ships; a list that outgrows it after that is narrowed to per-device lists or moved to packs (docs/linux/firmware-sizes.md).",
       "firmware_measured": {"files": 292, "bytes": 43708628, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101", "info_used_mib": 42.69, "info_free_mib": 21.17,
                             "largest_device": {"device": "odroid-go-ultra", "needed_bytes": 69632},
+                            "per_device": {"device": "odroid-go-ultra", "files": 4, "bytes": 60713, "linux_firmware_tag": "20261124", "rule_mib": 32},
+                            "packs": {"usb-adapters": {"files": 63, "bytes": 4864795, "linux_firmware_tag": "20261124"}},
                             "note": "ROCKNIX's full list for the family: any.dat against linux-firmware 20260309 after the *-pcie.* removal, ROCKNIX's overlay (a net 243,424 bytes) and regulatory.db; no FIRMWARE= package (docs/linux/firmware-sizes.md)."},
       "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
       "firmware_reading": {
         "lists": ["projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat"],
         "patterns": "any.dat",
+        "regdb": true,
         "packages": [],
         "note": "No S922X kernel-firmware.dat at the tag, so ROCKNIX reads the package's any.dat."
       }
@@ -241,6 +261,7 @@
       "info_note": "64 MiB, the smallest 32 MiB step that holds the full list (OA-61), with 16.7 MiB free. The size is fixed when the family's first card ships; a list that outgrows it after that is narrowed to per-device lists or moved to packs (docs/linux/firmware-sizes.md).",
       "firmware_measured": {"files": 20, "bytes": 48966700, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101", "info_used_mib": 47.12, "info_free_mib": 16.74,
                             "largest_device": {"device": "anbernic-rg55g1", "needed_bytes": 23173279},
+                            "per_device": {"device": "anbernic-rg55g1", "files": 14, "bytes": 23199691, "linux_firmware_tag": "20261124", "rule_mib": 64},
                             "note": "ROCKNIX's full list for the family: its kernel-firmware.dat, extra-firmware's SM4450 folder and regulatory.db (docs/linux/firmware-sizes.md)."},
       "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
       "firmware_reading": {
@@ -263,6 +284,7 @@
       "info_note": "64 MiB, the smallest 32 MiB step that holds the full list (OA-61), with 15.1 MiB free. The size is fixed when the family's first card ships; a list that outgrows it after that is narrowed to per-device lists or moved to packs (docs/linux/firmware-sizes.md).",
       "firmware_measured": {"files": 40, "bytes": 50665671, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101", "info_used_mib": 48.78, "info_free_mib": 15.08,
                             "largest_device": {"device": "mangmi-air-x-mq66", "needed_bytes": 27617806},
+                            "per_device": {"device": "mangmi-air-x-mq66", "files": 22, "bytes": 27617806, "linux_firmware_tag": "20261124", "rule_mib": 64},
                             "note": "ROCKNIX's full list for the family: its kernel-firmware.dat, extra-firmware's SM6115 folder and regulatory.db (docs/linux/firmware-sizes.md)."},
       "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
       "firmware_reading": {
@@ -285,6 +307,7 @@
       "info_note": "64 MiB, the smallest 32 MiB step that holds the full list (OA-61), with 15.0 MiB free. The size is fixed when the family's first card ships; a list that outgrows it after that is narrowed to per-device lists or moved to packs (docs/linux/firmware-sizes.md).",
       "firmware_measured": {"files": 20, "bytes": 50837310, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101", "info_used_mib": 48.90, "info_free_mib": 14.96,
                             "largest_device": {"device": "retroidpocket-rp5", "needed_bytes": 35216094},
+                            "per_device": {"device": "retroidpocket-rp5", "files": 14, "bytes": 35216094, "linux_firmware_tag": "20261124", "rule_mib": 64},
                             "note": "ROCKNIX's full list for the family: its kernel-firmware.dat, extra-firmware's SM8250 folder and regulatory.db (docs/linux/firmware-sizes.md)."},
       "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
       "firmware_reading": {
@@ -307,6 +330,7 @@
       "info_note": "192 MiB, the smallest 32 MiB step that holds the full list (OA-61), with 29.4 MiB free. Most of the list is per-board ADSP images in extra-firmware's SM8550 folder; no one device needs more than 42.9 MiB (the AYN Thor). The size is fixed when the family's first card ships; a list that outgrows it after that is narrowed to per-device lists or moved to packs (docs/linux/firmware-sizes.md).",
       "firmware_measured": {"files": 133, "bytes": 167933203, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101", "info_used_mib": 162.46, "info_free_mib": 29.42,
                             "largest_device": {"device": "ayn-thor", "needed_bytes": 44980626},
+                            "per_device": {"device": "ayn-thor", "files": 24, "bytes": 44980626, "linux_firmware_tag": "20261124", "rule_mib": 64},
                             "note": "ROCKNIX's full list for the family: its kernel-firmware.dat, extra-firmware's SM8550 folder (per-board ADSP images) and regulatory.db (docs/linux/firmware-sizes.md)."},
       "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
       "firmware_reading": {
@@ -329,6 +353,7 @@
       "info_note": "64 MiB, the smallest 32 MiB step that holds the full list (OA-61), with 22.5 MiB free. The size is fixed when the family's first card ships; a list that outgrows it after that is narrowed to per-device lists or moved to packs (docs/linux/firmware-sizes.md).",
       "firmware_measured": {"files": 29, "bytes": 42911408, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101", "info_used_mib": 41.36, "info_free_mib": 22.50,
                             "largest_device": {"device": "ayaneo-ps2", "needed_bytes": 39251205},
+                            "per_device": {"device": "ayaneo-ps2", "files": 25, "bytes": 39251525, "linux_firmware_tag": "20261124", "rule_mib": 64},
                             "note": "ROCKNIX's full list for the family: its kernel-firmware.dat, extra-firmware's SM8650 folder and regulatory.db (docs/linux/firmware-sizes.md)."},
       "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
       "firmware_reading": {
@@ -351,6 +376,7 @@
       "info_note": "64 MiB, the smallest 32 MiB step that holds the full list (OA-61), with 4.0 MiB free. That counts extra-firmware's SM8750 folder, which ROCKNIX's own image leaves out. The size is fixed when the family's first card ships; a list that outgrows it after that is narrowed to per-device lists or moved to packs (docs/linux/firmware-sizes.md).",
       "firmware_measured": {"files": 39, "bytes": 62281491, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101", "info_used_mib": 59.85, "info_free_mib": 4.00,
                             "largest_device": {"device": "ayn-odin3", "needed_bytes": 36552166},
+                            "per_device": {"device": "ayn-odin3", "files": 19, "bytes": 36527122, "linux_firmware_tag": "20261124", "rule_mib": 64},
                             "note": "ROCKNIX's full list for the family: its kernel-firmware.dat, regulatory.db and extra-firmware's SM8750 folder, which ROCKNIX's own image leaves out (FIRMWARE=\"\") (docs/linux/firmware-sizes.md)."},
       "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
       "firmware_reading": {
@@ -373,6 +399,7 @@
       "info_note": "64 MiB, the smallest 32 MiB step that holds the full list (OA-61), with 30.8 MiB free. The size is fixed when the family's first card ships; a list that outgrows it after that is narrowed to per-device lists or moved to packs (docs/linux/firmware-sizes.md).",
       "firmware_measured": {"files": 22, "bytes": 34197058, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101", "info_used_mib": 33.03, "info_free_mib": 30.82,
                             "largest_device": {"device": "ayn-odin-m0", "needed_bytes": 24795572},
+                            "per_device": {"device": "ayn-odin-m0", "files": 15, "bytes": 24821984, "linux_firmware_tag": "20261124", "rule_mib": 64},
                             "note": "ROCKNIX's full list for the family: its kernel-firmware.dat with the wlanmdsp.mbn copy, and regulatory.db (docs/linux/firmware-sizes.md)."},
       "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
       "firmware_reading": {
@@ -382,6 +409,14 @@
         "note": "Its own kernel-firmware.dat (not read for this pass) and the copy of ath10k/WCN3990/hw1.0/wlanmdsp.mbn to qcom/sdm845/ (a copy fix)."
       }
     }
+  },
+  "wireless_regdb": {
+    "package": "wireless-regdb",
+    "version": "2026.05.30",
+    "licence": "ISC",
+    "files": ["regulatory.db", "regulatory.db.p7s"],
+    "origin": "packages/network/wireless-regdb/package.mk: cp regulatory.db regulatory.db.p7s into the firmware folder (read on GitHub at tag 20261101)",
+    "note": "A reading with regdb true adds both files to the pool: every family's measured list counts them. Each device with Wi-Fi takes them through the wireless-regdb component (catalog/components.json)."
   },
   "any_dat": {
     "path": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat",

@@ -294,7 +294,7 @@
         {
           "path": "rtw88/rtw8821c_fw.bin",
           "purpose": "wifi",
-          "driver": null,
+          "driver": "rtw88_8821c",
           "load": "file",
           "scope": "device",
           "declared_by": [],
@@ -318,7 +318,7 @@
         {
           "path": "brcm/brcmfmac43430-sdio.bin",
           "purpose": "wifi",
-          "driver": null,
+          "driver": "brcmfmac",
           "load": "file",
           "scope": "device",
           "declared_by": [],
@@ -342,7 +342,7 @@
         {
           "path": "brcm/brcmfmac43430-sdio.board.bin",
           "purpose": "wifi",
-          "driver": null,
+          "driver": "brcmfmac",
           "load": "file",
           "scope": "device",
           "declared_by": [],
@@ -367,7 +367,7 @@
         {
           "path": "brcm/brcmfmac43430-sdio.txt",
           "purpose": "wifi",
-          "driver": null,
+          "driver": "brcmfmac",
           "load": "file",
           "scope": "device",
           "declared_by": [],
@@ -486,7 +486,7 @@
         {
           "path": "rtw88/rtw8821c_fw.bin",
           "purpose": "wifi",
-          "driver": null,
+          "driver": "rtw88_8821c",
           "load": "file",
           "scope": "device",
           "declared_by": [],
@@ -510,7 +510,7 @@
         {
           "path": "brcm/brcmfmac43430-sdio.bin",
           "purpose": "wifi",
-          "driver": null,
+          "driver": "brcmfmac",
           "load": "file",
           "scope": "device",
           "declared_by": [],
@@ -534,7 +534,7 @@
         {
           "path": "brcm/brcmfmac43430-sdio.board.bin",
           "purpose": "wifi",
-          "driver": null,
+          "driver": "brcmfmac",
           "load": "file",
           "scope": "device",
           "declared_by": [],
@@ -559,7 +559,7 @@
         {
           "path": "brcm/brcmfmac43430-sdio.txt",
           "purpose": "wifi",
-          "driver": null,
+          "driver": "brcmfmac",
           "load": "file",
           "scope": "device",
           "declared_by": [],

@@ -129,7 +129,7 @@
       "required": ["id", "name", "default", "firmware"],
       "additionalProperties": false,
       "properties": {
-        "id": {"type": "string", "enum": ["usb-wifi"]},
+        "id": {"type": "string", "enum": ["usb-adapters"]},
         "name": {"type": "string"},
         "default": {"type": "boolean"},
         "firmware": {"type": "array", "items": {"$ref": "#/definitions/firmware"}}
@@ -172,15 +172,42 @@
         "firmware_measured": {"type": "object", "required": ["files", "bytes", "linux_firmware_tag"],
                               "properties": {"files": {"type": "integer", "minimum": 0},
                                              "bytes": {"type": "integer", "minimum": 0},
-                                             "linux_firmware_tag": {"type": "string"}}},
+                                             "linux_firmware_tag": {"type": "string"},
+                                             "per_device": {"$ref": "#/definitions/measured_device"},
+                                             "packs": {"type": "object", "additionalProperties": {
+                                               "type": "object", "required": ["files", "bytes", "linux_firmware_tag"],
+                                               "properties": {"files": {"type": "integer", "minimum": 0},
+                                                              "bytes": {"type": "integer", "minimum": 0},
+                                                              "linux_firmware_tag": {"type": "string"}}}}}},
         "fixes": {"type": "array", "items": {"type": "object"}},
         "note": {"type": ["string", "null"]}
+      }
+    },
+    "measured_device": {
+      "description": "OA-62: the family's largest device list measured at the newest linux-firmware tag known.",
+      "type": "object",
+      "required": ["device", "files", "bytes", "linux_firmware_tag"],
+      "properties": {"device": {"type": "string"}, "files": {"type": "integer", "minimum": 0},
+                     "bytes": {"type": "integer", "minimum": 0}, "linux_firmware_tag": {"type": "string"}}
+    },
+    "hardware": {
+      "description": "OA-62: the device's components (catalog/components.json), its own files, its Wi-Fi, where the facts come from, and the kernel modules its components load.",
+      "type": "object",
+      "required": ["components", "files", "wifi", "source", "note", "modules"],
+      "additionalProperties": false,
+      "properties": {
+        "components": {"type": "array", "items": {"type": "string"}},
+        "files": {"type": "array", "items": {"type": "string"}},
+        "wifi": {"type": "string", "enum": ["built-in", "usb-adapter", "none"]},
+        "source": {"type": "string", "enum": ["confirmed", "inferred"]},
+        "note": {"type": "string"},
+        "modules": {"type": "array", "items": {"type": "string"}}
       }
     },
     "device": {
       "type": "object",
       "required": ["id", "family", "image", "dtb", "product", "model", "name", "maker", "status", "reason", "level",
-                   "wave", "variant_of", "variant", "card", "boot", "firmware", "firmware_note", "packs",
+                   "wave", "variant_of", "variant", "card", "boot", "hardware", "firmware", "firmware_note", "packs",
                    "builtin_firmware", "installable", "blockers", "notes"],
       "additionalProperties": false,
       "properties": {
@@ -206,6 +233,7 @@
                          "recommended_bytes": {"type": "integer", "minimum": 0}}
         },
         "boot": {"$ref": "#/definitions/boot"},
+        "hardware": {"$ref": "#/definitions/hardware"},
         "firmware": {"anyOf": [{"type": "null"}, {"type": "array", "items": {"$ref": "#/definitions/firmware"}}]},
         "firmware_note": {"type": ["string", "null"]},
         "packs": {"type": "array", "items": {"$ref": "#/definitions/pack"}},

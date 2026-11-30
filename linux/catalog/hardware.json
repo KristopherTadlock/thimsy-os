@@ -1,0 +1,2058 @@
+{
+  "format": 1,
+  "about": "Hand-written (docs/linux/DEVICE-CATALOG.md 4.8, OA-62), one entry per ROCKNIX product: the device's components (catalog/components.json), its own files (board-specific: DSP images, NVRAM, panels, amps), where its Wi-Fi comes from (built-in, usb-adapter or none: the USB adapter pack is on by default only for usb-adapter), and whether the hardware is confirmed (read from the device tree, kernel config and ROCKNIX's lists) or inferred.",
+  "devices": {
+    "anbernic-rg35xx-plus": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "panels/anbernic,rg35xx-plus-panel.panel",
+          "why": "panel-mipi-dpi-spi loads panels/<the panel's first compatible>.panel (ROCKNIX patch 0110)"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8821CS Wi-Fi on SDIO and Bluetooth on UART; the panel's own file. Mali-G31 (panfrost) and the sun4i codec need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "anbernic-rg35xx-plus-rev6-panel": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "panels/anbernic,rg35xx-plus-rev6-panel.panel",
+          "why": "panel-mipi-dpi-spi loads panels/<the panel's first compatible>.panel (ROCKNIX patch 0110)"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8821CS Wi-Fi on SDIO and Bluetooth on UART; the panel's own file. Mali-G31 (panfrost) and the sun4i codec need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "anbernic-rg35xx-pro": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "panels/anbernic,rg35xx-plus-panel.panel",
+          "why": "panel-mipi-dpi-spi loads panels/<the panel's first compatible>.panel (ROCKNIX patch 0110)"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8821CS Wi-Fi on SDIO and Bluetooth on UART; the panel's own file. Mali-G31 (panfrost) and the sun4i codec need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "anbernic-rg35xx-h": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "panels/anbernic,rg35xx-plus-panel.panel",
+          "why": "panel-mipi-dpi-spi loads panels/<the panel's first compatible>.panel (ROCKNIX patch 0110)"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8821CS Wi-Fi on SDIO and Bluetooth on UART; the panel's own file. Mali-G31 (panfrost) and the sun4i codec need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "anbernic-rg35xx-h-rev6-panel": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "panels/anbernic,rg35xx-plus-rev6-panel.panel",
+          "why": "panel-mipi-dpi-spi loads panels/<the panel's first compatible>.panel (ROCKNIX patch 0110)"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8821CS Wi-Fi on SDIO and Bluetooth on UART; the panel's own file. Mali-G31 (panfrost) and the sun4i codec need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "anbernic-rg35xx-sp": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "panels/anbernic,rg35xx-plus-panel.panel",
+          "why": "panel-mipi-dpi-spi loads panels/<the panel's first compatible>.panel (ROCKNIX patch 0110)"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8821CS Wi-Fi on SDIO and Bluetooth on UART; the panel's own file. Mali-G31 (panfrost) and the sun4i codec need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "anbernic-rg35xx-sp-v2-panel": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "panels/anbernic,rg35xx-sp-v2-panel.panel",
+          "why": "panel-mipi-dpi-spi loads panels/<the panel's first compatible>.panel (ROCKNIX patch 0110)"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8821CS Wi-Fi on SDIO and Bluetooth on UART; the panel's own file. Mali-G31 (panfrost) and the sun4i codec need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "anbernic-rg35xx-2024": {
+      "components": [
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "panels/anbernic,rg35xx-plus-panel.panel",
+          "why": "panel-mipi-dpi-spi loads panels/<the panel's first compatible>.panel (ROCKNIX patch 0110)"
+        }
+      ],
+      "wifi": "usb-adapter",
+      "hardware_source": "inferred",
+      "note": "No Wi-Fi or Bluetooth chip is fitted (ROCKNIX patch 0127 enables mmc1 with nothing on it). Inferred: Wi-Fi only from a USB adapter on the USB-C port. Mali-G31 (panfrost) and the sun4i codec need no files."
+    },
+    "anbernic-rg35xx-2024-rev6-panel": {
+      "components": [
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "panels/anbernic,rg35xx-plus-rev6-panel.panel",
+          "why": "panel-mipi-dpi-spi loads panels/<the panel's first compatible>.panel (ROCKNIX patch 0110)"
+        }
+      ],
+      "wifi": "usb-adapter",
+      "hardware_source": "inferred",
+      "note": "No Wi-Fi or Bluetooth chip is fitted (ROCKNIX patch 0127 enables mmc1 with nothing on it). Inferred: Wi-Fi only from a USB adapter on the USB-C port. Mali-G31 (panfrost) and the sun4i codec need no files."
+    },
+    "anbernic-rg40xx-h": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "panels/anbernic,rg40xx-panel.panel",
+          "why": "panel-mipi-dpi-spi loads panels/<the panel's first compatible>.panel (ROCKNIX patch 0110)"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8821CS Wi-Fi on SDIO and Bluetooth on UART; the panel's own file. Mali-G31 (panfrost) and the sun4i codec need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "anbernic-rg40xx-h-v2-panel": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "panels/anbernic,rg40xx-v2-panel.panel",
+          "why": "panel-mipi-dpi-spi loads panels/<the panel's first compatible>.panel (ROCKNIX patch 0110)"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8821CS Wi-Fi on SDIO and Bluetooth on UART; the panel's own file. Mali-G31 (panfrost) and the sun4i codec need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "anbernic-rg40xx-v": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "panels/anbernic,rg40xx-panel.panel",
+          "why": "panel-mipi-dpi-spi loads panels/<the panel's first compatible>.panel (ROCKNIX patch 0110)"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8821CS Wi-Fi on SDIO and Bluetooth on UART; the panel's own file. Mali-G31 (panfrost) and the sun4i codec need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "anbernic-rg40xx-v-v2-panel": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "panels/anbernic,rg40xx-v2-panel.panel",
+          "why": "panel-mipi-dpi-spi loads panels/<the panel's first compatible>.panel (ROCKNIX patch 0110)"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8821CS Wi-Fi on SDIO and Bluetooth on UART; the panel's own file. Mali-G31 (panfrost) and the sun4i codec need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "anbernic-rgcubexx": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "panels/anbernic,rgcubexx-panel.panel",
+          "why": "panel-mipi-dpi-spi loads panels/<the panel's first compatible>.panel (ROCKNIX patch 0110)"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8821CS Wi-Fi on SDIO and Bluetooth on UART; the panel's own file. Mali-G31 (panfrost) and the sun4i codec need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "anbernic-rg28xx": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "panels/anbernic,rg28xx-panel.panel",
+          "why": "panel-mipi-dpi-spi loads panels/<the panel's first compatible>.panel (ROCKNIX patch 0110)"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "inferred",
+      "note": "The device tree inherits the RG35XX Plus RTL8821CS Wi-Fi (SDIO) and Bluetooth (UART) nodes; whether every RG28XX has the chip fitted is not confirmed. Mali-G31 and the codec need no files."
+    },
+    "anbernic-rg34xx": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "panels/anbernic,rg34xx-panel.panel",
+          "why": "panel-mipi-dpi-spi loads panels/<the panel's first compatible>.panel (ROCKNIX patch 0110)"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8821CS Wi-Fi on SDIO and Bluetooth on UART; the panel's own file. Mali-G31 (panfrost) and the sun4i codec need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "anbernic-rg34xx-sp": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "panels/anbernic,rg34xx-sp-panel.panel",
+          "why": "panel-mipi-dpi-spi loads panels/<the panel's first compatible>.panel (ROCKNIX patch 0110)"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8821CS Wi-Fi on SDIO and Bluetooth on UART; the panel's own file. Mali-G31 (panfrost) and the sun4i codec need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "anbernic-rg34xx-sp-v2-panel": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "panels/anbernic,rg34xx-sp-v2-panel.panel",
+          "why": "panel-mipi-dpi-spi loads panels/<the panel's first compatible>.panel (ROCKNIX patch 0110)"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8821CS Wi-Fi on SDIO and Bluetooth on UART; the panel's own file. Mali-G31 (panfrost) and the sun4i codec need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "anbernic-rg-sp": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "panels/anbernic,rg34xx-sp-v2-panel.panel",
+          "why": "panel-mipi-dpi-spi loads panels/<the panel's first compatible>.panel (ROCKNIX patch 0110)"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8821CS Wi-Fi on SDIO and Bluetooth on UART; the panel's own file. Mali-G31 (panfrost) and the sun4i codec need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "gameconsole-r33s": {
+      "components": [
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "usb-adapter",
+      "hardware_source": "confirmed",
+      "note": "No Wi-Fi or Bluetooth on board; a USB adapter on the OTG port is the way to Wi-Fi. Mali-G31 and the RK817 codec need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "gameconsole-r36s": {
+      "components": [
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "usb-adapter",
+      "hardware_source": "confirmed",
+      "note": "No Wi-Fi or Bluetooth on board; a USB adapter on the OTG port is the way to Wi-Fi. Mali-G31 and the RK817 codec need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "magicx-xu10": {
+      "components": [
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "usb-adapter",
+      "hardware_source": "confirmed",
+      "note": "No Wi-Fi or Bluetooth on board; a USB adapter on the OTG port is the way to Wi-Fi. Mali-G31 and the RK817 codec need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "odroid-go2": {
+      "components": [
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "usb-adapter",
+      "hardware_source": "confirmed",
+      "note": "No Wi-Fi or Bluetooth on board; a USB adapter on the OTG port is the way to Wi-Fi. Mali-G31 and the RK817 codec need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "odroid-go3": {
+      "components": [
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "usb-adapter",
+      "hardware_source": "confirmed",
+      "note": "No Wi-Fi or Bluetooth on board; a USB adapter on the OTG port is the way to Wi-Fi. Mali-G31 and the RK817 codec need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "powkiddy-rgb10x": {
+      "components": [
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "usb-adapter",
+      "hardware_source": "confirmed",
+      "note": "No Wi-Fi or Bluetooth on board; a USB adapter on the OTG port is the way to Wi-Fi. Mali-G31 and the RK817 codec need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "powkiddy-rgb20s": {
+      "components": [
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "usb-adapter",
+      "hardware_source": "confirmed",
+      "note": "No Wi-Fi or Bluetooth on board; a USB adapter on the OTG port is the way to Wi-Fi. Mali-G31 and the RK817 codec need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "magicx-xu-mini-m": {
+      "components": [
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "usb-adapter",
+      "hardware_source": "confirmed",
+      "note": "No Wi-Fi or Bluetooth on board; a USB adapter on the OTG port is the way to Wi-Fi. Mali-G31 and the RK817 codec need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "gameconsole-eeclone": {
+      "components": [
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "usb-adapter",
+      "hardware_source": "confirmed",
+      "note": "No Wi-Fi or Bluetooth on board; a USB adapter on the OTG port is the way to Wi-Fi. Mali-G31 and the RK817 codec need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "batlexp-g350": {
+      "components": [
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "usb-adapter",
+      "hardware_source": "confirmed",
+      "note": "No Wi-Fi or Bluetooth on board; a USB adapter on the OTG port is the way to Wi-Fi. Mali-G31 and the RK817 codec need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "gkd-pixel2": {
+      "components": [
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "usb-adapter",
+      "hardware_source": "confirmed",
+      "note": "No Wi-Fi or Bluetooth on board; a USB adapter on the OTG port is the way to Wi-Fi. Mali-G31 and the RK817 codec need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "anbernic-rg351m": {
+      "components": [
+        "rtl8188fu",
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "inferred",
+      "note": "Wi-Fi on the internal USB host; the device tree only powers it. The chip is taken to be an RTL8188FU (rtl8xxxu) from community reports; if it is an RTL8821CU, use the rtw88 USB files instead. No Bluetooth."
+    },
+    "anbernic-rg351v": {
+      "components": [
+        "rtl8188fu",
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "inferred",
+      "note": "Wi-Fi on the internal USB host; the device tree only powers it. The chip is taken to be an RTL8188FU (rtl8xxxu) from community reports; if it is an RTL8821CU, use the rtw88 USB files instead. No Bluetooth."
+    },
+    "odroid-go2-v11": {
+      "components": [
+        "esp8089",
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "ESP8089 Wi-Fi on SDIO (ROCKNIX patch 008-esp-8089-wifi); no Bluetooth. cfg80211 is a module here, so regulatory.db is read from the card. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "powkiddy-rgb10": {
+      "components": [
+        "esp8089",
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "ESP8089 Wi-Fi on SDIO (ROCKNIX patch 008-esp-8089-wifi); no Bluetooth. cfg80211 is a module here, so regulatory.db is read from the card. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "anbernic-rg552": {
+      "components": [
+        "rtl8188fu-rocknix",
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "inferred",
+      "note": "Wi-Fi inferred: the device tree has no SDIO Wi-Fi node and powers a USB module; the stock unit is 2.4 GHz with no Bluetooth, and ROCKNIX sets FIRMWARE=RTL8188FU-firmware for RK3399. A unit fitted with an RTL8821CU needs the rtw88 USB files instead."
+    },
+    "anbernic-rg-arc-d": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8821CS Wi-Fi on SDIO and Bluetooth on UART. Mali-G52 and the touch controllers need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "anbernic-rg353p": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8821CS Wi-Fi on SDIO and Bluetooth on UART. Mali-G52 and the touch controllers need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "anbernic-rg353ps": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8821CS Wi-Fi on SDIO and Bluetooth on UART. Mali-G52 and the touch controllers need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "anbernic-rg353v": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8821CS Wi-Fi on SDIO and Bluetooth on UART. Mali-G52 and the touch controllers need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "anbernic-rg353vs": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8821CS Wi-Fi on SDIO and Bluetooth on UART. Mali-G52 and the touch controllers need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "anbernic-rg503": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8821CS Wi-Fi on SDIO and Bluetooth on UART. Mali-G52 and the touch controllers need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "powkiddy-rgb20-pro": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8821CS Wi-Fi on SDIO and Bluetooth on UART. Mali-G52 and the touch controllers need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "powkiddy-rgb30": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8821CS Wi-Fi on SDIO and Bluetooth on UART. Mali-G52 and the touch controllers need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "powkiddy-rk2023": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8821CS Wi-Fi on SDIO and Bluetooth on UART. Mali-G52 and the touch controllers need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "powkiddy-x55": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8821CS Wi-Fi on SDIO and Bluetooth on UART. Mali-G52 and the touch controllers need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "powkiddy-x35s": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8821CS Wi-Fi on SDIO and Bluetooth on UART. Mali-G52 and the touch controllers need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "anbernic-rg-ds": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8821CS Wi-Fi on SDIO and Bluetooth on UART. Mali-G52 and the touch controllers need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "anbernic-rg-ds-plus": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "aw88166_acf.bin",
+          "why": "the AW88166 amps' tuning file, extra-firmware's RK3566 folder"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8821CS Wi-Fi on SDIO and Bluetooth on UART; two AW88166 amps share aw88166_acf.bin. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "anbernic-rg-arc-s": {
+      "components": [
+        "rtw88-8821c",
+        "rtl-bt-8821cs",
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "usb-adapter",
+      "hardware_source": "inferred",
+      "note": "Retail units are reported to have no Wi-Fi or Bluetooth, but the device tree (rgxx3) still describes the RTL8821CS, so its files stay as an upper bound. Wi-Fi from a USB adapter, so the adapter pack is on."
+    },
+    "powkiddy-rgb10max3": {
+      "components": [
+        "rtw88-8723d",
+        "rtl-bt-8723ds",
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8723DS Wi-Fi on SDIO and Bluetooth on UART. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "powkiddy-rgb20sx": {
+      "components": [
+        "rtw88-8723d",
+        "rtl-bt-8723ds",
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "RTL8723DS Wi-Fi on SDIO and Bluetooth on UART. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "anbernic-rg-vita-pro": {
+      "components": [
+        "rtw89-8852b",
+        "rtl-bt-8852bs",
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "inferred",
+      "note": "Inferred from the kernel config, the device tree and ROCKNIX's commit, not a boot log: RTL8852BE Wi-Fi on PCIe and its Bluetooth on UART. If the Bluetooth part is an RTL8822CS it needs rtl_bt/rtl8822cs_* instead. Every rtw89 format is kept until Thimsy's kernel is pinned."
+    },
+    "gameforce-ace": {
+      "components": [
+        "brcm-43456-ap6256",
+        "bt-bcm4345c5",
+        "mali-g610-csf",
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "AP6256 (BCM43456) Wi-Fi on SDIO and BCM4345C5 Bluetooth on UART; Mali-G610 with the BSP kbase driver. The Goodix touch may ask for goodix_911_cfg.bin, which is optional. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "retro-lite-cm5": {
+      "components": [
+        "iwlwifi-ax210",
+        "bt-intel-0041",
+        "mali-g610-csf",
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "inferred",
+      "note": "An M.2 Wi-Fi card on PCIe that the device tree does not name; taken to be an Intel AX210 (ROCKNIX ships iwlwifi and ibt only for RK3588). Any other Intel card needs other iwlwifi and ibt files (all ten and eight ROCKNIX ships: 17.4 MiB). Mali-G610 with the BSP kbase driver."
+    },
+    "retroled-cm5": {
+      "components": [
+        "iwlwifi-ax210",
+        "bt-intel-0041",
+        "mali-g610-csf",
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "inferred",
+      "note": "An M.2 Wi-Fi card on PCIe that the device tree does not name; taken to be an Intel AX210 (ROCKNIX ships iwlwifi and ibt only for RK3588). Any other Intel card needs other iwlwifi and ibt files (all ten and eight ROCKNIX ships: 17.4 MiB). Mali-G610 with the BSP kbase driver."
+    },
+    "odroid-go-ultra": {
+      "components": [
+        "meson-vdec-g12a",
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "usb-adapter",
+      "hardware_source": "confirmed",
+      "note": "No Wi-Fi or Bluetooth on board; USB-C OTG in host mode takes a USB adapter. The video decoder's files. Mali-G52 and the audio need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "powkiddy-rgb10-max-3-pro": {
+      "components": [
+        "meson-vdec-g12a",
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "usb-adapter",
+      "hardware_source": "confirmed",
+      "note": "No Wi-Fi or Bluetooth on board; USB-C OTG in host mode takes a USB adapter. The video decoder's files. Mali-G52 and the audio need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "ayn-odin-m0": {
+      "components": [
+        "adreno-a630",
+        "sdm845-soc",
+        "venus-5.2",
+        "ath10k-wcn3990",
+        "bt-qca-wcn3990",
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "WCN3990 Wi-Fi (ath10k_snoc) and Bluetooth, Adreno 630, the SoC's DSP and modem images, Venus 5.2. The device tree also starts the SLPI with qcom/sdm845/AYN/Odin/slpi.mbn, which no list provides. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "ayn-odin-m2": {
+      "components": [
+        "adreno-a630",
+        "sdm845-soc",
+        "venus-5.2",
+        "ath10k-wcn3990",
+        "bt-qca-wcn3990",
+        "wireless-regdb"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "WCN3990 Wi-Fi (ath10k_snoc) and Bluetooth, Adreno 630, the SoC's DSP and modem images, Venus 5.2. The device tree also starts the SLPI with qcom/sdm845/AYN/Odin/slpi.mbn, which no list provides. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "anbernic-rg55g1": {
+      "components": [
+        "adreno-a6xx-gmuwrapper",
+        "ath10k-wcn3990",
+        "bt-qca-wcn3950",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "qcom/sm4450/a613_zap.mbn",
+          "why": "the GPU zap shader, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm4450/RG55G1/adsp.mbn",
+          "why": "the board's ADSP image, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm4450/RG55G1/wpss.mbn",
+          "why": "the board's WPSS image, DT firmware-name"
+        },
+        {
+          "path": "qca/cmnv13t.bin",
+          "why": "the WCN3950 NVM variant in ROCKNIX's SM4450 list"
+        },
+        {
+          "path": "qcom/sm4450/RG55G1/aw88166_acf.bin",
+          "why": "the AW88166 amps' tuning file, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8450/AnbernicRG55G1-tplg.bin",
+          "why": "the AudioReach topology for the sound card's model"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "WCN3950 Wi-Fi (ath10k_snoc) and Bluetooth, Adreno 613, the board's ADSP and WPSS images, its AudioReach topology and amp file. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "retroid-pocket-classic": {
+      "components": [
+        "adreno-a6xx-gmuwrapper",
+        "ath10k-wcn3990",
+        "bt-qca-wcn3950",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "qcom/sm4450/a613_zap.mbn",
+          "why": "the GPU zap shader, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm4450/RPClassic/adsp.mbn",
+          "why": "the board's ADSP image, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm4450/RPClassic/wpss.mbn",
+          "why": "the board's WPSS image, DT firmware-name"
+        },
+        {
+          "path": "qca/cmnv13t.bin",
+          "why": "the WCN3950 NVM variant in ROCKNIX's SM4450 list"
+        },
+        {
+          "path": "qcom/sm4450/RPClassic/aw88166_acf.bin",
+          "why": "the AW88166 amps' tuning file, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8450/RetroidPocketClassic-tplg.bin",
+          "why": "the AudioReach topology for the sound card's model"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "WCN3950 Wi-Fi (ath10k_snoc) and Bluetooth, Adreno 613, the board's ADSP and WPSS images, its AudioReach topology and amp file. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "retroid-pocket-classic-revq": {
+      "components": [
+        "adreno-a6xx-gmuwrapper",
+        "ath10k-wcn3990",
+        "bt-qca-wcn3950",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "qcom/sm4450/a613_zap.mbn",
+          "why": "the GPU zap shader, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm4450/RPClassic/adsp.mbn",
+          "why": "the board's ADSP image, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm4450/RPClassic/wpss.mbn",
+          "why": "the board's WPSS image, DT firmware-name"
+        },
+        {
+          "path": "qca/cmnv13t.bin",
+          "why": "the WCN3950 NVM variant in ROCKNIX's SM4450 list"
+        },
+        {
+          "path": "qcom/sm4450/RPClassic/aw88166_acf.bin",
+          "why": "the AW88166 amps' tuning file, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8450/RetroidPocketClassic-tplg.bin",
+          "why": "the AudioReach topology for the sound card's model"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "WCN3950 Wi-Fi (ath10k_snoc) and Bluetooth, Adreno 613, the board's ADSP and WPSS images, its AudioReach topology and amp file. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "retroid-pocket-classic-6-revq": {
+      "components": [
+        "adreno-a6xx-gmuwrapper",
+        "ath10k-wcn3990",
+        "bt-qca-wcn3950",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "qcom/sm4450/a613_zap.mbn",
+          "why": "the GPU zap shader, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm4450/RPClassic/adsp.mbn",
+          "why": "the board's ADSP image, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm4450/RPClassic/wpss.mbn",
+          "why": "the board's WPSS image, DT firmware-name"
+        },
+        {
+          "path": "qca/cmnv13t.bin",
+          "why": "the WCN3950 NVM variant in ROCKNIX's SM4450 list"
+        },
+        {
+          "path": "qcom/sm4450/RPClassic/aw88166_acf.bin",
+          "why": "the AW88166 amps' tuning file, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8450/RetroidPocketClassic-tplg.bin",
+          "why": "the AudioReach topology for the sound card's model"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "WCN3950 Wi-Fi (ath10k_snoc) and Bluetooth, Adreno 613, the board's ADSP and WPSS images, its AudioReach topology and amp file. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "mangmi-air-x-mq66": {
+      "components": [
+        "adreno-a6xx-gmuwrapper",
+        "qrb4210-adsp",
+        "venus-6.0",
+        "bt-qca-wcn3950",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "qcom/sm6115/mangmi/a610_zap.mbn",
+          "why": "the GPU zap shader, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm6115/mangmi/cdsp.mbn",
+          "why": "the board's CDSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm6115/mangmi/cdspr.jsn",
+          "why": "the board's CDSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm6115/mangmi/modem.mbn",
+          "why": "the board's CDSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm6115/mangmi/modemr.jsn",
+          "why": "the board's CDSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm6115/mangmi/modemuw.jsn",
+          "why": "the board's CDSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm6115/mangmi/wlanmdsp.mbn",
+          "why": "the board's CDSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "ath10k/WCN3990/hw1.0/mangmi-air-x/firmware-5.bin",
+          "why": "ath10k looks in the DT firmware-name folder first"
+        },
+        {
+          "path": "ath10k/WCN3990/hw1.0/mangmi-air-x/board-2.bin",
+          "why": "ath10k looks in the DT firmware-name folder first"
+        },
+        {
+          "path": "aw88261_acf.bin",
+          "why": "the AW88261 amp's tuning file"
+        },
+        {
+          "path": "Himax_firmware.bin",
+          "why": "the zero-flash Himax touch uploads it every boot (ROCKNIX patch 0011)"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "WCN3950 Wi-Fi (ath10k_snoc, board files in its own folder) and Bluetooth, Adreno 610, the QRB4210 ADSP, the board's CDSP and modem, Venus 6.0, 2 AW88261 amps, the Himax touch. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "mangmi-air-x-mq66b": {
+      "components": [
+        "adreno-a6xx-gmuwrapper",
+        "qrb4210-adsp",
+        "venus-6.0",
+        "bt-qca-wcn3950",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "qcom/sm6115/mangmi/a610_zap.mbn",
+          "why": "the GPU zap shader, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm6115/mangmi/cdsp.mbn",
+          "why": "the board's CDSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm6115/mangmi/cdspr.jsn",
+          "why": "the board's CDSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm6115/mangmi/modem.mbn",
+          "why": "the board's CDSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm6115/mangmi/modemr.jsn",
+          "why": "the board's CDSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm6115/mangmi/modemuw.jsn",
+          "why": "the board's CDSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm6115/mangmi/wlanmdsp.mbn",
+          "why": "the board's CDSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "ath10k/WCN3990/hw1.0/mangmi-air-x/firmware-5.bin",
+          "why": "ath10k looks in the DT firmware-name folder first"
+        },
+        {
+          "path": "ath10k/WCN3990/hw1.0/mangmi-air-x/board-2.bin",
+          "why": "ath10k looks in the DT firmware-name folder first"
+        },
+        {
+          "path": "aw88261_acf.bin",
+          "why": "the AW88261 amp's tuning file"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "WCN3950 Wi-Fi (ath10k_snoc, board files in its own folder) and Bluetooth, Adreno 610, the QRB4210 ADSP, the board's CDSP and modem, Venus 6.0, 2 AW88261 amps. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "mangmi-air-x-mq65": {
+      "components": [
+        "adreno-a6xx-gmuwrapper",
+        "qrb4210-adsp",
+        "venus-6.0",
+        "bt-qca-wcn3950",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "qcom/sm6115/mangmi/a610_zap.mbn",
+          "why": "the GPU zap shader, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm6115/mangmi/cdsp.mbn",
+          "why": "the board's CDSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm6115/mangmi/cdspr.jsn",
+          "why": "the board's CDSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm6115/mangmi/modem.mbn",
+          "why": "the board's CDSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm6115/mangmi/modemr.jsn",
+          "why": "the board's CDSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm6115/mangmi/modemuw.jsn",
+          "why": "the board's CDSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm6115/mangmi/wlanmdsp.mbn",
+          "why": "the board's CDSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "ath10k/WCN3990/hw1.0/mangmi-air-x/firmware-5.bin",
+          "why": "ath10k looks in the DT firmware-name folder first"
+        },
+        {
+          "path": "ath10k/WCN3990/hw1.0/mangmi-air-x/board-2.bin",
+          "why": "ath10k looks in the DT firmware-name folder first"
+        },
+        {
+          "path": "aw88261_acf.bin",
+          "why": "the AW88261 amp's tuning file"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "WCN3950 Wi-Fi (ath10k_snoc, board files in its own folder) and Bluetooth, Adreno 610, the QRB4210 ADSP, the board's CDSP and modem, Venus 6.0, 2 AW88261 amps. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "mangmi-air-y": {
+      "components": [
+        "adreno-a6xx-gmuwrapper",
+        "qrb4210-adsp",
+        "venus-6.0",
+        "bt-qca-wcn3950",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "qcom/sm6115/mangmi/a610_zap.mbn",
+          "why": "the GPU zap shader, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm6115/mangmi/cdsp.mbn",
+          "why": "the board's CDSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm6115/mangmi/cdspr.jsn",
+          "why": "the board's CDSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm6115/mangmi/modem.mbn",
+          "why": "the board's CDSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm6115/mangmi/modemr.jsn",
+          "why": "the board's CDSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm6115/mangmi/modemuw.jsn",
+          "why": "the board's CDSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm6115/mangmi/wlanmdsp.mbn",
+          "why": "the board's CDSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "ath10k/WCN3990/hw1.0/mangmi-air-y/firmware-5.bin",
+          "why": "ath10k looks in the DT firmware-name folder first"
+        },
+        {
+          "path": "ath10k/WCN3990/hw1.0/mangmi-air-y/board-2.bin",
+          "why": "ath10k looks in the DT firmware-name folder first"
+        },
+        {
+          "path": "aw88261_acf.bin",
+          "why": "the AW88261 amp's tuning file"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "WCN3950 Wi-Fi (ath10k_snoc, board files in its own folder) and Bluetooth, Adreno 610, the QRB4210 ADSP, the board's CDSP and modem, Venus 6.0, 1 AW88261 amp. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "retroid-pocket-duo-lite": {
+      "components": [
+        "adreno-a6xx-gmuwrapper",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "qcom/sm6125/a610_zap.mbn",
+          "why": "the GPU zap shader, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm6125/adsp.mbn",
+          "why": "the SoC's ADSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm6125/adspr.jsn",
+          "why": "the SoC's ADSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm6125/adsps.jsn",
+          "why": "the SoC's ADSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm6125/adspua.jsn",
+          "why": "the SoC's ADSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm6125/modem.mbn",
+          "why": "the SoC's ADSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm6125/modemr.jsn",
+          "why": "the SoC's ADSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm6125/modemuw.jsn",
+          "why": "the SoC's ADSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm6125/wlanmdsp.mbn",
+          "why": "the SoC's ADSP and modem images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "ath10k/WCN3990/hw1.0/retroid-duolite/firmware-5.bin",
+          "why": "ath10k looks in the DT firmware-name folder first"
+        },
+        {
+          "path": "ath10k/WCN3990/hw1.0/retroid-duolite/board-2.bin",
+          "why": "ath10k looks in the DT firmware-name folder first"
+        },
+        {
+          "path": "qca/cmbtfw13.tlv",
+          "why": "the WCN3950 Bluetooth firmware"
+        },
+        {
+          "path": "qca/retroid-duolite/cmnv13.bin",
+          "why": "the Bluetooth NVM, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm6125/aw883xx_acf.bin",
+          "why": "the AW88166 amps' tuning file, DT firmware-name"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "SM6125: WCN3950 Wi-Fi (ath10k_snoc, board files in its own folder) and Bluetooth with its own NVM, Adreno 610, the SoC's ADSP and modem. No CDSP and no Venus node. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "retroidpocket-rp5": {
+      "components": [
+        "adreno-a650",
+        "sm8250-soc",
+        "ath11k-qca6390",
+        "bt-qca-qca6390",
+        "wireless-regdb",
+        "iris-vpu20"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "QCA6390 Wi-Fi (ath11k) and Bluetooth, Adreno 650, the SoC's ADSP, CDSP and SLPI, Iris video. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "retroidpocket-rp5-visionox": {
+      "components": [
+        "adreno-a650",
+        "sm8250-soc",
+        "ath11k-qca6390",
+        "bt-qca-qca6390",
+        "wireless-regdb",
+        "iris-vpu20"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "QCA6390 Wi-Fi (ath11k) and Bluetooth, Adreno 650, the SoC's ADSP, CDSP and SLPI, Iris video. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "retroidpocket-flip2": {
+      "components": [
+        "adreno-a650",
+        "sm8250-soc",
+        "ath11k-qca6390",
+        "bt-qca-qca6390",
+        "wireless-regdb",
+        "iris-vpu20"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "QCA6390 Wi-Fi (ath11k) and Bluetooth, Adreno 650, the SoC's ADSP, CDSP and SLPI, Iris video. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "retroidpocket-flip2-visionox": {
+      "components": [
+        "adreno-a650",
+        "sm8250-soc",
+        "ath11k-qca6390",
+        "bt-qca-qca6390",
+        "wireless-regdb",
+        "iris-vpu20"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "QCA6390 Wi-Fi (ath11k) and Bluetooth, Adreno 650, the SoC's ADSP, CDSP and SLPI, Iris video. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "retroidpocket-rpmini": {
+      "components": [
+        "adreno-a650",
+        "sm8250-soc",
+        "ath11k-qca6390",
+        "bt-qca-qca6390",
+        "wireless-regdb",
+        "iris-vpu20"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "QCA6390 Wi-Fi (ath11k) and Bluetooth, Adreno 650, the SoC's ADSP, CDSP and SLPI, Iris video. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "retroidpocket-rpminiv2": {
+      "components": [
+        "adreno-a650",
+        "sm8250-soc",
+        "ath11k-qca6390",
+        "bt-qca-qca6390",
+        "wireless-regdb",
+        "iris-vpu20"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "QCA6390 Wi-Fi (ath11k) and Bluetooth, Adreno 650, the SoC's ADSP, CDSP and SLPI, Iris video. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "mangmi-pocket-max": {
+      "components": [
+        "adreno-a650",
+        "sm8250-soc",
+        "ath11k-qca6390",
+        "bt-qca-qca6390",
+        "wireless-regdb",
+        "iris-vpu20"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "QCA6390 Wi-Fi (ath11k) and Bluetooth, Adreno 650, the SoC's ADSP, CDSP and SLPI, Iris video. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "mangmi-air-y-pro": {
+      "components": [
+        "adreno-a650",
+        "sm8250-soc",
+        "ath11k-qca6390",
+        "bt-qca-qca6390",
+        "wireless-regdb",
+        "iris-vpu20"
+      ],
+      "files": [],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "QCA6390 Wi-Fi (ath11k) and Bluetooth, Adreno 650, the SoC's ADSP, CDSP and SLPI, Iris video. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "ayn-thorlite": {
+      "components": [
+        "adreno-a650",
+        "sm8250-soc",
+        "ath11k-qca6390",
+        "bt-qca-qca6390",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "qcom/sm8250/ayn/thor/aw883xx_acf.bin",
+          "why": "the AW88166 amps' tuning file, DT firmware-name"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "QCA6390 Wi-Fi (ath11k) and Bluetooth, Adreno 650, the SoC's ADSP, CDSP and SLPI, two AW88166 amps; video is off in the device tree. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "ayaneo-pocketace": {
+      "components": [
+        "adreno-a740",
+        "sm8550-gpu-zap",
+        "ath12k-wcn7850",
+        "ath12k-wcn7850-regdb",
+        "bt-qca-wcn7850",
+        "iris-vpu30",
+        "wireless-regdb",
+        "renesas-upd720201"
+      ],
+      "files": [
+        {
+          "path": "qcom/sm8550/ayaneo/adsp*",
+          "why": "the AYANEO ADSP, split .mdt and .bNN images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm8550/SM8550-APS-tplg.bin",
+          "why": "the AudioReach topology for the sound card's model"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "WCN7850 Wi-Fi (ath12k) and Bluetooth, Adreno 740, the AYANEO ADSP (split images), Iris video, the Renesas USB 3 controller, the SM8550-APS topology. CDSP and modem are off in the device tree. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "ayaneo-pocketdmg": {
+      "components": [
+        "adreno-a740",
+        "sm8550-gpu-zap",
+        "ath12k-wcn7850",
+        "ath12k-wcn7850-regdb",
+        "bt-qca-wcn7850",
+        "iris-vpu30",
+        "wireless-regdb",
+        "renesas-upd720201"
+      ],
+      "files": [
+        {
+          "path": "qcom/sm8550/ayaneo/adsp*",
+          "why": "the AYANEO ADSP, split .mdt and .bNN images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm8550/SM8550-APS-tplg.bin",
+          "why": "the AudioReach topology for the sound card's model"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "WCN7850 Wi-Fi (ath12k) and Bluetooth, Adreno 740, the AYANEO ADSP (split images), Iris video, the Renesas USB 3 controller, the SM8550-APS topology. CDSP and modem are off in the device tree. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "ayaneo-pocketds": {
+      "components": [
+        "adreno-a740",
+        "sm8550-gpu-zap",
+        "ath12k-wcn7850",
+        "ath12k-wcn7850-regdb",
+        "bt-qca-wcn7850",
+        "iris-vpu30",
+        "wireless-regdb",
+        "renesas-upd720201"
+      ],
+      "files": [
+        {
+          "path": "qcom/sm8550/ayaneo/adsp*",
+          "why": "the AYANEO ADSP, split .mdt and .bNN images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm8550/SM8550-APS-tplg.bin",
+          "why": "the AudioReach topology for the sound card's model"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "WCN7850 Wi-Fi (ath12k) and Bluetooth, Adreno 740, the AYANEO ADSP (split images), Iris video, the Renesas USB 3 controller, the SM8550-APS topology. CDSP and modem are off in the device tree. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "ayaneo-pocketevo": {
+      "components": [
+        "adreno-a740",
+        "sm8550-gpu-zap",
+        "ath12k-wcn7850",
+        "ath12k-wcn7850-regdb",
+        "bt-qca-wcn7850",
+        "iris-vpu30",
+        "wireless-regdb",
+        "renesas-upd720201"
+      ],
+      "files": [
+        {
+          "path": "qcom/sm8550/ayaneo/adsp*",
+          "why": "the AYANEO ADSP, split .mdt and .bNN images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm8550/SM8550-APS-tplg.bin",
+          "why": "the AudioReach topology for the sound card's model"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "WCN7850 Wi-Fi (ath12k) and Bluetooth, Adreno 740, the AYANEO ADSP (split images), Iris video, the Renesas USB 3 controller, the SM8550-APS topology. CDSP and modem are off in the device tree. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "ayaneo-pockets1k": {
+      "components": [
+        "adreno-a740",
+        "sm8550-gpu-zap",
+        "ath12k-wcn7850",
+        "ath12k-wcn7850-regdb",
+        "bt-qca-wcn7850",
+        "iris-vpu30",
+        "wireless-regdb",
+        "renesas-upd720201"
+      ],
+      "files": [
+        {
+          "path": "qcom/sm8550/ayaneo/adsp*",
+          "why": "the AYANEO ADSP, split .mdt and .bNN images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm8550/SM8550-APS-tplg.bin",
+          "why": "the AudioReach topology for the sound card's model"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "WCN7850 Wi-Fi (ath12k) and Bluetooth, Adreno 740, the AYANEO ADSP (split images), Iris video, the Renesas USB 3 controller, the SM8550-APS topology. CDSP and modem are off in the device tree. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "ayaneo-pockets2k": {
+      "components": [
+        "adreno-a740",
+        "sm8550-gpu-zap",
+        "ath12k-wcn7850",
+        "ath12k-wcn7850-regdb",
+        "bt-qca-wcn7850",
+        "iris-vpu30",
+        "wireless-regdb",
+        "renesas-upd720201"
+      ],
+      "files": [
+        {
+          "path": "qcom/sm8550/ayaneo/adsp*",
+          "why": "the AYANEO ADSP, split .mdt and .bNN images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm8550/SM8550-APS-tplg.bin",
+          "why": "the AudioReach topology for the sound card's model"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "WCN7850 Wi-Fi (ath12k) and Bluetooth, Adreno 740, the AYANEO ADSP (split images), Iris video, the Renesas USB 3 controller, the SM8550-APS topology. CDSP and modem are off in the device tree. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "ayaneo-pocketsmini": {
+      "components": [
+        "adreno-a740",
+        "sm8550-gpu-zap",
+        "ath12k-wcn7850",
+        "ath12k-wcn7850-regdb",
+        "bt-qca-wcn7850",
+        "iris-vpu30",
+        "wireless-regdb",
+        "renesas-upd720201"
+      ],
+      "files": [
+        {
+          "path": "qcom/sm8550/ayaneo/adsp*",
+          "why": "the AYANEO ADSP, split .mdt and .bNN images, DT firmware-name; .jsn for pd-mapper"
+        },
+        {
+          "path": "qcom/sm8550/SM8550-APS-tplg.bin",
+          "why": "the AudioReach topology for the sound card's model"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "WCN7850 Wi-Fi (ath12k) and Bluetooth, Adreno 740, the AYANEO ADSP (split images), Iris video, the Renesas USB 3 controller, the SM8550-APS topology. CDSP and modem are off in the device tree. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "ayn-odin2": {
+      "components": [
+        "adreno-a740",
+        "sm8550-gpu-zap",
+        "ath12k-wcn7850",
+        "ath12k-wcn7850-regdb",
+        "bt-qca-wcn7850",
+        "iris-vpu30",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "qcom/sm8550/ayn/cdsp.mbn",
+          "why": "AYN's CDSP image, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/cdsp_dtb.mbn",
+          "why": "AYN's CDSP image, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2/adsp.mbn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2/adsp_dtb.mbn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2/adspr.jsn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2/adsps.jsn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2/adspua.jsn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2/battmgr.jsn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2/aw883xx_acf.bin",
+          "why": "the AW88166 amps' tuning file, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/AYN-Odin2-tplg.bin",
+          "why": "the AudioReach topology for the sound card's model"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "WCN7850 Wi-Fi (ath12k) and Bluetooth, Adreno 740, AYN's CDSP and the board's ADSP, two AW88166 amps, Iris video, the AYN-Odin2 topology. The modem is off in the device tree. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "ayn-odin2mini": {
+      "components": [
+        "adreno-a740",
+        "sm8550-gpu-zap",
+        "ath12k-wcn7850",
+        "ath12k-wcn7850-regdb",
+        "bt-qca-wcn7850",
+        "iris-vpu30",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "qcom/sm8550/ayn/cdsp.mbn",
+          "why": "AYN's CDSP image, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/cdsp_dtb.mbn",
+          "why": "AYN's CDSP image, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2mini/adsp.mbn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2mini/adsp_dtb.mbn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2mini/adspr.jsn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2mini/adsps.jsn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2mini/adspua.jsn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2mini/battmgr.jsn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2mini/aw883xx_acf.bin",
+          "why": "the AW88166 amps' tuning file, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/AYN-Odin2-tplg.bin",
+          "why": "the AudioReach topology for the sound card's model"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "WCN7850 Wi-Fi (ath12k) and Bluetooth, Adreno 740, AYN's CDSP and the board's ADSP, two AW88166 amps, Iris video, the AYN-Odin2 topology. The modem is off in the device tree. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "ayn-odin2portal": {
+      "components": [
+        "adreno-a740",
+        "sm8550-gpu-zap",
+        "ath12k-wcn7850",
+        "ath12k-wcn7850-regdb",
+        "bt-qca-wcn7850",
+        "iris-vpu30",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "qcom/sm8550/ayn/cdsp.mbn",
+          "why": "AYN's CDSP image, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/cdsp_dtb.mbn",
+          "why": "AYN's CDSP image, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2portal/adsp.mbn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2portal/adsp_dtb.mbn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2portal/adspr.jsn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2portal/adsps.jsn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2portal/adspua.jsn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2portal/battmgr.jsn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2portal/aw883xx_acf.bin",
+          "why": "the AW88166 amps' tuning file, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/AYN-Odin2-tplg.bin",
+          "why": "the AudioReach topology for the sound card's model"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "WCN7850 Wi-Fi (ath12k) and Bluetooth, Adreno 740, AYN's CDSP and the board's ADSP, two AW88166 amps, Iris video, the AYN-Odin2 topology. The modem is off in the device tree. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "ayn-thor": {
+      "components": [
+        "adreno-a740",
+        "sm8550-gpu-zap",
+        "ath12k-wcn7850",
+        "ath12k-wcn7850-regdb",
+        "bt-qca-wcn7850",
+        "iris-vpu30",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "qcom/sm8550/ayn/cdsp.mbn",
+          "why": "AYN's CDSP image, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/cdsp_dtb.mbn",
+          "why": "AYN's CDSP image, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/thor/adsp.mbn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/thor/adsp_dtb.mbn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/thor/adspr.jsn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/thor/adsps.jsn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/thor/adspua.jsn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/thor/battmgr.jsn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/thor/aw883xx_acf.bin",
+          "why": "the AW88166 amps' tuning file, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/AYN-Thor-tplg.bin",
+          "why": "the AudioReach topology for the sound card's model"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "WCN7850 Wi-Fi (ath12k) and Bluetooth, Adreno 740, AYN's CDSP and the board's ADSP, two AW88166 amps, Iris video, the AYN-Thor topology. The modem is off in the device tree. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "retroidpocket-rp6": {
+      "components": [
+        "adreno-a740",
+        "sm8550-gpu-zap",
+        "ath12k-wcn7850",
+        "ath12k-wcn7850-regdb",
+        "bt-qca-wcn7850",
+        "iris-vpu30",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "qcom/sm8550/ayn/cdsp.mbn",
+          "why": "AYN's CDSP image, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/cdsp_dtb.mbn",
+          "why": "AYN's CDSP image, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2/adsp.mbn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2/adsp_dtb.mbn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2/adspr.jsn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2/adsps.jsn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2/adspua.jsn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2/battmgr.jsn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2/aw883xx_acf.bin",
+          "why": "the AW88166 amps' tuning file, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/AYN-Odin2-tplg.bin",
+          "why": "the AudioReach topology for the sound card's model"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "WCN7850 Wi-Fi (ath12k) and Bluetooth, Adreno 740, AYN's CDSP and the board's ADSP, two AW88166 amps, Iris video, the AYN-Odin2 topology. The modem is off in the device tree. It uses the Odin 2's ADSP and amp files (DT firmware-name). Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "retroidpocket-rp6-top-dpad": {
+      "components": [
+        "adreno-a740",
+        "sm8550-gpu-zap",
+        "ath12k-wcn7850",
+        "ath12k-wcn7850-regdb",
+        "bt-qca-wcn7850",
+        "iris-vpu30",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "qcom/sm8550/ayn/cdsp.mbn",
+          "why": "AYN's CDSP image, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/cdsp_dtb.mbn",
+          "why": "AYN's CDSP image, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2/adsp.mbn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2/adsp_dtb.mbn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2/adspr.jsn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2/adsps.jsn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2/adspua.jsn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2/battmgr.jsn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2/aw883xx_acf.bin",
+          "why": "the AW88166 amps' tuning file, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/AYN-Odin2-tplg.bin",
+          "why": "the AudioReach topology for the sound card's model"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "WCN7850 Wi-Fi (ath12k) and Bluetooth, Adreno 740, AYN's CDSP and the board's ADSP, two AW88166 amps, Iris video, the AYN-Odin2 topology. The modem is off in the device tree. It uses the Odin 2's ADSP and amp files (DT firmware-name). Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "retroidpocket-rpnova": {
+      "components": [
+        "adreno-a740",
+        "sm8550-gpu-zap",
+        "ath12k-wcn7850",
+        "ath12k-wcn7850-regdb",
+        "bt-qca-wcn7850",
+        "iris-vpu30",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "qcom/sm8550/ayn/cdsp.mbn",
+          "why": "AYN's CDSP image, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/cdsp_dtb.mbn",
+          "why": "AYN's CDSP image, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2/adsp.mbn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2/adsp_dtb.mbn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2/adspr.jsn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2/adsps.jsn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2/adspua.jsn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2/battmgr.jsn",
+          "why": "the board's ADSP image and its files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/ayn/odin2/aw883xx_acf.bin",
+          "why": "the AW88166 amps' tuning file, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8550/AYN-Odin2-tplg.bin",
+          "why": "the AudioReach topology for the sound card's model"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "WCN7850 Wi-Fi (ath12k) and Bluetooth, Adreno 740, AYN's CDSP and the board's ADSP, two AW88166 amps, Iris video, the AYN-Odin2 topology. The modem is off in the device tree. It uses the Odin 2's ADSP and amp files (DT firmware-name). Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "ayaneo-ps2": {
+      "components": [
+        "adreno-a750",
+        "ath12k-wcn7850",
+        "bt-qca-wcn7850",
+        "iris-vpu33",
+        "renesas-upd720201",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "qcom/sm8650/ayaneo/ps2/adsp.mbn",
+          "why": "the board's DSP images, GPU zap and their files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8650/ayaneo/ps2/adsp_dtb.mbn",
+          "why": "the board's DSP images, GPU zap and their files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8650/ayaneo/ps2/adspr.jsn",
+          "why": "the board's DSP images, GPU zap and their files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8650/ayaneo/ps2/adsps.jsn",
+          "why": "the board's DSP images, GPU zap and their files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8650/ayaneo/ps2/adspua.jsn",
+          "why": "the board's DSP images, GPU zap and their files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8650/ayaneo/ps2/battmgr.jsn",
+          "why": "the board's DSP images, GPU zap and their files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8650/ayaneo/ps2/cdsp.mbn",
+          "why": "the board's DSP images, GPU zap and their files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8650/ayaneo/ps2/cdsp_dtb.mbn",
+          "why": "the board's DSP images, GPU zap and their files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8650/ayaneo/ps2/cdspr.jsn",
+          "why": "the board's DSP images, GPU zap and their files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8650/ayaneo/ps2/gen70900_zap.mbn",
+          "why": "the board's DSP images, GPU zap and their files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8650/SM8650-APS2-tplg.bin",
+          "why": "the AudioReach topology for the sound card's model"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "WCN7850 Wi-Fi (ath12k) and Bluetooth, Adreno 750, the AYANEO PS2 ADSP, CDSP and GPU zap (the KONKR Pocket FIT shares them), Iris video, the Renesas USB 3 controller, the SM8650-APS2 topology. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "konkr-pf": {
+      "components": [
+        "adreno-a750",
+        "ath12k-wcn7850",
+        "bt-qca-wcn7850",
+        "iris-vpu33",
+        "renesas-upd720201",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "qcom/sm8650/ayaneo/ps2/adsp.mbn",
+          "why": "the board's DSP images, GPU zap and their files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8650/ayaneo/ps2/adsp_dtb.mbn",
+          "why": "the board's DSP images, GPU zap and their files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8650/ayaneo/ps2/adspr.jsn",
+          "why": "the board's DSP images, GPU zap and their files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8650/ayaneo/ps2/adsps.jsn",
+          "why": "the board's DSP images, GPU zap and their files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8650/ayaneo/ps2/adspua.jsn",
+          "why": "the board's DSP images, GPU zap and their files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8650/ayaneo/ps2/battmgr.jsn",
+          "why": "the board's DSP images, GPU zap and their files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8650/ayaneo/ps2/cdsp.mbn",
+          "why": "the board's DSP images, GPU zap and their files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8650/ayaneo/ps2/cdsp_dtb.mbn",
+          "why": "the board's DSP images, GPU zap and their files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8650/ayaneo/ps2/cdspr.jsn",
+          "why": "the board's DSP images, GPU zap and their files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8650/ayaneo/ps2/gen70900_zap.mbn",
+          "why": "the board's DSP images, GPU zap and their files, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8650/SM8650-APS2-tplg.bin",
+          "why": "the AudioReach topology for the sound card's model"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "WCN7850 Wi-Fi (ath12k) and Bluetooth, Adreno 750, the AYANEO PS2 ADSP, CDSP and GPU zap (the KONKR Pocket FIT shares them), Iris video, the Renesas USB 3 controller, the SM8650-APS2 topology. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "ayn-odin3": {
+      "components": [
+        "adreno-a830",
+        "sm8750-gpu-zap",
+        "ath12k-wcn7860",
+        "bt-qca-wcn7860",
+        "iris-vpu35",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "qcom/sm8750/ayn/odin3/adsp.mbn",
+          "why": "the board's DSP images and amp file, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8750/ayn/odin3/adsp_dtb.mbn",
+          "why": "the board's DSP images and amp file, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8750/ayn/odin3/cdsp.mbn",
+          "why": "the board's DSP images and amp file, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8750/ayn/odin3/cdsp_dtb.mbn",
+          "why": "the board's DSP images and amp file, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8750/ayn/odin3/aw883xx_acf.bin",
+          "why": "the board's DSP images and amp file, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8750/SM8750-AYN-tplg.bin",
+          "why": "the AudioReach topology for the sound card's model"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "WCN7860 Wi-Fi (ath12k) and Bluetooth, Adreno 830, the board's ADSP and CDSP, its amp file and topology, Iris video. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    },
+    "konkr-pf-elite": {
+      "components": [
+        "adreno-a830",
+        "sm8750-gpu-zap",
+        "ath12k-wcn7860",
+        "bt-qca-wcn7860",
+        "wireless-regdb"
+      ],
+      "files": [
+        {
+          "path": "qcom/sm8750/konkr/pfe/adsp.mbn",
+          "why": "the board's DSP images and amp file, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8750/konkr/pfe/adsp_dtb.mbn",
+          "why": "the board's DSP images and amp file, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8750/konkr/pfe/cdsp.mbn",
+          "why": "the board's DSP images and amp file, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8750/konkr/pfe/cdsp_dtb.mbn",
+          "why": "the board's DSP images and amp file, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8750/konkr/pfe/aw88261_acf.bin",
+          "why": "the board's DSP images and amp file, DT firmware-name"
+        },
+        {
+          "path": "qcom/sm8750/SM8750-KONKR-tplg.bin",
+          "why": "the AudioReach topology for the sound card's model"
+        }
+      ],
+      "wifi": "built-in",
+      "hardware_source": "confirmed",
+      "note": "WCN7860 Wi-Fi (ath12k) and Bluetooth, Adreno 830, the board's ADSP and CDSP, its amp file and topology. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+    }
+  }
+}
