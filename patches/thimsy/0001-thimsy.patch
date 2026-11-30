@@ -65799,10 +65799,10 @@ index 00000000000..99b09ceca42
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.cpp b/frameworks/base/cmds/gammaos-nano/NanoPlatform.cpp
 new file mode 100644
-index 00000000000..ddf094f2741
+index 00000000000..9b1f919df6c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.cpp
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,57 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -65839,15 +65839,9 @@ index 00000000000..ddf094f2741
 +
 +Platform::~Platform() = default;
 +
-+// The firmware's answers (NanoPlatform.h, Cap); the host keeps them too.
-+bool Platform::has(Cap cap) const {
-+    switch (cap) {
-+        case Cap::GlobalShaders: return true;
-+        case Cap::ShaderStatusEveryCustomType: return false;
-+        case Cap::CustomShaders: return true;
-+    }
-+    return false;
-+}
++// A platform that has not said otherwise can do none of the Caps (NanoPlatform.h); each platform's
++// own answers are in its createPlatform()'s file.
++bool Platform::has(Cap /*cap*/) const { return false; }
 +
 +void install(std::unique_ptr<Platform> platform) {
 +    LOG_ALWAYS_FATAL_IF(!platform, "nanoplat::install: null platform");
@@ -65868,10 +65862,10 @@ index 00000000000..ddf094f2741
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..2a1c9626344
+index 00000000000..bc82155c69c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,486 @@
+@@ -0,0 +1,490 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -66301,9 +66295,12 @@ index 00000000000..2a1c9626344
 +// --- end InputPolicy -----------------------------------------------------------------------------
 +
 +// --- Cap (W26-shaders) ---------------------------------------------------------------------------
-+// What a platform can do that the shared menus offer rows for, where the platforms differ.
-+// Platform::has() gives the firmware's answer for each (NanoPlatform.cpp), so the firmware and the
-+// host keep it; a platform that differs overrides it (platform/linux/LinuxPlatform.cpp). Any thread.
++// What a platform can do that the shared menus offer rows for, where the platforms differ (OA-4: a
++// platform's answers live in its own implementation). Platform::has() answers false for every Cap,
++// so a platform that has not said otherwise offers nothing it may not run; each platform overrides it
++// with its own answers: platform/firmware/Platform.cpp (Android), platform/linux/LinuxPlatform.cpp,
++// and platform/host/HostPlatform.cpp, where the host config sets each answer so a scenario can run
++// with either platform's. Any thread.
 +enum class Cap {
 +    // The global shaders run (docs/linux/global-shaders.md 7): the Quick Menu's Global Shaders row
 +    // is offered. The firmware: always (SurfaceFlinger runs them). Linux: once the image ships the
@@ -66336,7 +66333,8 @@ index 00000000000..2a1c9626344
 +    std::unique_ptr<InputPolicy> input;  // G7-input: never null once createPlatform() returns
 +    std::unique_ptr<Network> net;  // G7-net: never null once createPlatform() returns
 +
-+    // W26-shaders: whether this platform can do `cap` (the Cap list above). The firmware's answers.
++    // W26-shaders: whether this platform can do `cap` (the Cap list above). False here for every
++    // Cap; each platform overrides it with its own answers.
 +    virtual bool has(Cap cap) const;
 +};
 +
@@ -85234,10 +85232,10 @@ index 00000000000..8e83c66bb65
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Platform.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Platform.cpp
 new file mode 100644
-index 00000000000..04ffa85fa03
+index 00000000000..6c4b189a6ba
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Platform.cpp
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,67 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -85273,8 +85271,27 @@ index 00000000000..04ffa85fa03
 +std::unique_ptr<nanoplat::Audio> makeAudio();  // platform/firmware/Audio.cpp (G7-audio)
 +}  // namespace nanofirmware
 +
++namespace {
++
++// The firmware's answers to NanoPlatform.h's Caps.
++struct FirmwarePlatform : nanoplat::Platform {
++    bool has(nanoplat::Cap cap) const override {
++        switch (cap) {
++            // SurfaceFlinger runs every global shader.
++            case nanoplat::Cap::GlobalShaders: return true;
++            // Only the GL chain publishes sys.gammaos.shader.status (docs/linux/FEATURE-GAPS.md).
++            case nanoplat::Cap::ShaderStatusEveryCustomType: return false;
++            // The Vulkan, GLSL and SkSL engines run.
++            case nanoplat::Cap::CustomShaders: return true;
++        }
++        return false;
++    }
++};
++
++}  // namespace
++
 +std::unique_ptr<nanoplat::Platform> nanoplat::createPlatform(const PlatformArgs& /*args*/) {
-+    std::unique_ptr<Platform> platform(new Platform);
++    std::unique_ptr<Platform> platform(new FirmwarePlatform);
 +    // The services, one line each (G7 steps).
 +    platform->display = nanofirmware::createDisplay();  // G7-display
 +    platform->launcher = nanofirmware::createLauncher();  // G7-launch-b

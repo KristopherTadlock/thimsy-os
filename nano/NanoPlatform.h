@@ -427,9 +427,12 @@ class InputPolicy {
 // --- end InputPolicy -----------------------------------------------------------------------------
 
 // --- Cap (W26-shaders) ---------------------------------------------------------------------------
-// What a platform can do that the shared menus offer rows for, where the platforms differ.
-// Platform::has() gives the firmware's answer for each (NanoPlatform.cpp), so the firmware and the
-// host keep it; a platform that differs overrides it (platform/linux/LinuxPlatform.cpp). Any thread.
+// What a platform can do that the shared menus offer rows for, where the platforms differ (OA-4: a
+// platform's answers live in its own implementation). Platform::has() answers false for every Cap,
+// so a platform that has not said otherwise offers nothing it may not run; each platform overrides it
+// with its own answers: platform/firmware/Platform.cpp (Android), platform/linux/LinuxPlatform.cpp,
+// and platform/host/HostPlatform.cpp, where the host config sets each answer so a scenario can run
+// with either platform's. Any thread.
 enum class Cap {
     // The global shaders run (docs/linux/global-shaders.md 7): the Quick Menu's Global Shaders row
     // is offered. The firmware: always (SurfaceFlinger runs them). Linux: once the image ships the
@@ -462,7 +465,8 @@ struct Platform {
     std::unique_ptr<InputPolicy> input;  // G7-input: never null once createPlatform() returns
     std::unique_ptr<Network> net;  // G7-net: never null once createPlatform() returns
 
-    // W26-shaders: whether this platform can do `cap` (the Cap list above). The firmware's answers.
+    // W26-shaders: whether this platform can do `cap` (the Cap list above). False here for every
+    // Cap; each platform overrides it with its own answers.
     virtual bool has(Cap cap) const;
 };
 

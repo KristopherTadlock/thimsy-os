@@ -34,15 +34,9 @@ std::atomic<Platform*> gPlatform{nullptr};
 
 Platform::~Platform() = default;
 
-// The firmware's answers (NanoPlatform.h, Cap); the host keeps them too.
-bool Platform::has(Cap cap) const {
-    switch (cap) {
-        case Cap::GlobalShaders: return true;
-        case Cap::ShaderStatusEveryCustomType: return false;
-        case Cap::CustomShaders: return true;
-    }
-    return false;
-}
+// A platform that has not said otherwise can do none of the Caps (NanoPlatform.h); each platform's
+// own answers are in its createPlatform()'s file.
+bool Platform::has(Cap /*cap*/) const { return false; }
 
 void install(std::unique_ptr<Platform> platform) {
     LOG_ALWAYS_FATAL_IF(!platform, "nanoplat::install: null platform");

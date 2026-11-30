@@ -56,7 +56,11 @@ SANITIZER_MARKERS = ("ERROR: AddressSanitizer", "ERROR: LeakSanitizer", "WARNING
 STEPS = ("boot", "expect", "expect_prop", "expect_persist", "expect_file", "expect_launch", "expect_no_shell",
          "press", "frames", "barrier", "capture", "wait_ms", "set_prop", "child_exit", "quit")
 MODIFIERS = ("within_ms", "hold_ms", "device", "note")
-BOOT_FIELDS = ("props", "devices", "display", "shell", "barrier", "files", "record_props", "volumes")
+BOOT_FIELDS = ("props", "devices", "display", "shell", "barrier", "files", "record_props", "volumes", "caps")
+# NanoPlatform.h's Caps as a scenario sets them (HostConfig.h "caps"): the firmware's unless given.
+CAP_FIELDS = ("global_shaders", "shader_status_every_custom_type", "custom_shaders")
+# Linux's answers today (platform/linux/LinuxPlatform.cpp, with the shader hook and bundles shipped).
+LINUX_CAPS = {"global_shaders": True, "shader_status_every_custom_type": True, "custom_shaders": False}
 EXPECT_FIELDS = ("present_count_at_least", "prop", "event", "exited")
 
 
@@ -169,6 +173,11 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
         if not isinstance(vols, list) or not all(isinstance(x, dict) and isinstance(x.get("id"), str) and x["id"]
                                                  for x in vols):
             raise ScenarioError("%s: boot.volumes lists drives, each with an \"id\" (FakeVolumes.h)" % where)
+        caps = v.get("caps", {})
+        if caps == "linux":
+            caps = LINUX_CAPS
+        if not isinstance(caps, dict) or set(caps) - set(CAP_FIELDS) or                 not all(isinstance(x, bool) for x in caps.values()):
+            raise ScenarioError("%s: boot.caps is \"linux\" or maps %s to true or false" % (where, ", ".join(CAP_FIELDS)))
     elif kind == "expect":
         if not isinstance(v, dict) or not v or set(v) - set(EXPECT_FIELDS):
             raise ScenarioError("%s: expect takes %s" % (where, ", ".join(EXPECT_FIELDS)))
@@ -250,6 +259,11 @@ def host_config(boot: Dict[str, Any]) -> Dict[str, Any]:
         "record_props": boot.get("record_props", [""]),
         "volumes": boot.get("volumes", []),
     }
+    caps = boot.get("caps", {})
+    if caps == "linux":
+        caps = LINUX_CAPS
+    if caps:
+        cfg["caps"] = dict(caps)
     return cfg
 
 

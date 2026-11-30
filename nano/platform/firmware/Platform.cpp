@@ -33,8 +33,27 @@ namespace nanofirmware {
 std::unique_ptr<nanoplat::Audio> makeAudio();  // platform/firmware/Audio.cpp (G7-audio)
 }  // namespace nanofirmware
 
+namespace {
+
+// The firmware's answers to NanoPlatform.h's Caps.
+struct FirmwarePlatform : nanoplat::Platform {
+    bool has(nanoplat::Cap cap) const override {
+        switch (cap) {
+            // SurfaceFlinger runs every global shader.
+            case nanoplat::Cap::GlobalShaders: return true;
+            // Only the GL chain publishes sys.gammaos.shader.status (docs/linux/FEATURE-GAPS.md).
+            case nanoplat::Cap::ShaderStatusEveryCustomType: return false;
+            // The Vulkan, GLSL and SkSL engines run.
+            case nanoplat::Cap::CustomShaders: return true;
+        }
+        return false;
+    }
+};
+
+}  // namespace
+
 std::unique_ptr<nanoplat::Platform> nanoplat::createPlatform(const PlatformArgs& /*args*/) {
-    std::unique_ptr<Platform> platform(new Platform);
+    std::unique_ptr<Platform> platform(new FirmwarePlatform);
     // The services, one line each (G7 steps).
     platform->display = nanofirmware::createDisplay();  // G7-display
     platform->launcher = nanofirmware::createLauncher();  // G7-launch-b

@@ -73,6 +73,9 @@ Nano process whose fields equal the given ones, e.g. `{"ev": "grab", "on": true}
 - `barrier`: start with the frame barrier on.
 - `files`: {absolute jail path: text}, written before Nano starts (ROMs, ES-DE files, state files).
 - `record_props`: key prefixes logged as `prop` events (default every key).
+- `caps`: `NanoPlatform.h`'s Caps as the host answers them, `{"global_shaders": bool,
+  "shader_status_every_custom_type": bool, "custom_shaders": bool}`, or `"linux"` for Linux's answers
+  (true, true, false). Unset members keep the firmware's answers (true, false, true).
 
 Key names: `DPAD_UP`, `DPAD_DOWN`, `DPAD_LEFT`, `DPAD_RIGHT` (the arrow keys, which Nano navigates
 by), `A` (`BTN_SOUTH`), `B` (`BTN_EAST`), `X` (`BTN_WEST`), `Y` (`BTN_NORTH`), `L`, `R`, `L2`, `R2`,

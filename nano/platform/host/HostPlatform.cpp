@@ -57,6 +57,17 @@ class HostPlatform : public nanoplat::Platform {
  public:
     explicit HostPlatform(HostConfig c) : config(std::move(c)) {}
     const HostConfig config;
+
+    // The host config's answers (HostConfig.h "caps"): the firmware's unless a scenario sets them,
+    // so a scenario can boot nano-headless with Linux's.
+    bool has(nanoplat::Cap cap) const override {
+        switch (cap) {
+            case nanoplat::Cap::GlobalShaders: return config.caps.globalShaders;
+            case nanoplat::Cap::ShaderStatusEveryCustomType: return config.caps.shaderStatusEveryCustomType;
+            case nanoplat::Cap::CustomShaders: return config.caps.customShaders;
+        }
+        return false;
+    }
 };
 
 bool readFile(const std::string& path, std::string* out, std::string* err) {

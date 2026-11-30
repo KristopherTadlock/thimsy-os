@@ -48,6 +48,24 @@ TEST(HostConfig, Defaults) {
     EXPECT_EQ(c.shellDefaultStatus, 127);
     ASSERT_EQ(c.recordProps.size(), 1u);
     EXPECT_EQ(c.recordProps[0], "");
+    // NanoPlatform.h's Caps: the firmware's answers unless the config sets them.
+    EXPECT_TRUE(c.caps.globalShaders);
+    EXPECT_FALSE(c.caps.shaderStatusEveryCustomType);
+    EXPECT_TRUE(c.caps.customShaders);
+}
+
+TEST(HostConfig, CapsAsLinuxAnswersThem) {
+    HostConfig c;
+    std::string err;
+    ASSERT_TRUE(parseHostConfig(R"({"caps": {"global_shaders": true, "shader_status_every_custom_type": true,
+                                             "custom_shaders": false}})",
+                                &c, &err))
+        << err;
+    EXPECT_TRUE(c.caps.globalShaders);
+    EXPECT_TRUE(c.caps.shaderStatusEveryCustomType);
+    EXPECT_FALSE(c.caps.customShaders);
+    ASSERT_TRUE(parseHostConfig(R"({"caps": {"global_shaders": false}})", &c, &err)) << err;
+    EXPECT_FALSE(c.caps.globalShaders);
 }
 
 TEST(HostConfig, Full) {
@@ -92,7 +110,7 @@ TEST(HostConfig, Errors) {
         "{\"display\": {\"wide\": 1}}", "{\"devices\": [{\"name\": \"no path\"}]}",
         "{\"devices\": [{\"path\": \"/x\", \"keys\": [99999]}]}", "{\"shell\": {\"rules\": [{\"status\": 1}]}}",
         "{\"shell\": {\"rules\": [{\"match\": \"a\", \"status\": 256}]}}", "{\"barrier\": 1}", "{\"events\": 3}",
-        "{\"record_props\": [1]}", "{",
+        "{\"record_props\": [1]}", "{", "{\"caps\": {\"gpu\": true}}", "{\"caps\": {\"custom_shaders\": 1}}",
     };
     for (const char* t : bad) {
         HostConfig c;

@@ -186,7 +186,7 @@ bool parseHostConfig(std::string_view text, HostConfig* out, std::string* err) {
     Reader r(err);
     const std::string top = "host config";
     if (!r.object(root, top, {"events", "control", "persist_file", "run_dir", "log_file", "display", "barrier",
-                              "devices", "shell", "record_props", "volumes", "network"}))
+                              "devices", "shell", "record_props", "volumes", "network", "caps"}))
         return false;
     HostConfig c = *out;
     if (!r.str(root, "events", top, &c.events) || !r.str(root, "control", top, &c.control) ||
@@ -261,6 +261,14 @@ bool parseHostConfig(std::string_view text, HostConfig* out, std::string* err) {
     }
     if (const Value* n = root.find("network")) {
         if (!parseNetwork(r, *n, top + ".network", &c.network)) return false;
+    }
+    if (const Value* caps = root.find("caps")) {
+        const std::string w = top + ".caps";
+        if (!r.object(*caps, w, {"global_shaders", "shader_status_every_custom_type", "custom_shaders"}) ||
+            !r.boolean(*caps, "global_shaders", w, &c.caps.globalShaders) ||
+            !r.boolean(*caps, "shader_status_every_custom_type", w, &c.caps.shaderStatusEveryCustomType) ||
+            !r.boolean(*caps, "custom_shaders", w, &c.caps.customShaders))
+            return false;
     }
     *out = std::move(c);
     return true;

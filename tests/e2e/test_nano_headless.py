@@ -139,6 +139,9 @@ class ScenarioFormat(util.TestCase):
             '{"boot": {"devices": [{"node": "event0", "keys": ["WARP"]}]}}',
             '{"boot": {"volumes": {"id": "9602-C755"}}}',
             '{"boot": {"volumes": [{"kind": "sd"}]}}',
+            '{"boot": {"caps": "android"}}',
+            '{"boot": {"caps": {"global_shaders": 1}}}',
+            '{"boot": {"caps": {"shaders": true}}}',
         ]
         for text in bad:
             with self.assertRaises(ScenarioError, msg=text):
@@ -173,6 +176,13 @@ class ScenarioFormat(util.TestCase):
         vols = [{"id": "9602-C755", "kind": "sd", "boot_disk": True}, {"id": "1234-ABCD", "state": "ejected"}]
         boot = nano_scenario.parse(json.dumps({"boot": {"volumes": vols}}))[0]["boot"]
         self.assertEqual(nano_scenario.host_config(boot)["volumes"], vols)
+        # The Caps: the firmware's (no member) unless the scenario sets them; "linux" is Linux's.
+        self.assertNotIn("caps", nano_scenario.host_config({}))
+        boot = nano_scenario.parse('{"boot": {"caps": "linux"}}')[0]["boot"]
+        self.assertEqual(nano_scenario.host_config(boot)["caps"],
+                         {"global_shaders": True, "shader_status_every_custom_type": True, "custom_shaders": False})
+        boot = nano_scenario.parse('{"boot": {"caps": {"custom_shaders": false}}}')[0]["boot"]
+        self.assertEqual(nano_scenario.host_config(boot)["caps"], {"custom_shaders": False})
 
     def test_match_value(self):
         self.assertTrue(nano_scenario.match_value("abc", {"equals": "abc"}))

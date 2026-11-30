@@ -40,8 +40,11 @@
 //                "networks": [{"ssid": "Home", "bssid": "", "rssi": -60, "security": 2, "saved_id": 0,
 //                              "in_range": true, "password": ""}],
 //                "bt_on": true, "bt_devices": [{"address": "AA:BB:CC:DD:EE:FF", "name": "Pad",
-//                              "bonded": false, "connected": false, "cod": 0, "in_range": true}]}}
+//                              "bonded": false, "connected": false, "cod": 0, "in_range": true}]},
 //                                                        the Wi-Fi and Bluetooth (FakeNetwork.h)
+//    "caps": {"global_shaders": true, "shader_status_every_custom_type": false,
+//             "custom_shaders": true}}                   NanoPlatform.h's Caps; the defaults are the
+//                                                        firmware's answers, Linux's are true, true, false
 #pragma once
 
 #include <string>
@@ -55,6 +58,14 @@
 #include "ShellGateHost.h"
 
 namespace nanohost {
+
+// NanoPlatform.h's Caps as the host answers them. The defaults are the firmware's
+// (platform/firmware/Platform.cpp); a scenario sets Linux's (platform/linux/LinuxPlatform.cpp).
+struct HostCaps {
+    bool globalShaders = true;
+    bool shaderStatusEveryCustomType = false;
+    bool customShaders = true;
+};
 
 struct HostConfig {
     std::string events;
@@ -70,6 +81,7 @@ struct HostConfig {
     std::vector<std::string> recordProps = {""};
     std::vector<FakeVolume> volumes;
     FakeNetConfig network;
+    HostCaps caps;
 };
 
 // Parses `text` over the defaults in *out. false, with *err naming the member, on a syntax error,
