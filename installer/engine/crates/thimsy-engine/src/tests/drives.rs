@@ -36,7 +36,7 @@ fn raw(bus: Bus, removable: bool, hotplug: bool, bytes: u64) -> RawDisk {
 fn needs() -> Needs {
     Needs {
         min_bytes: 7 * GB,
-        games_start: 2538 << 20,
+        games_start: 2474 << 20,
     }
 }
 
@@ -162,19 +162,19 @@ fn read_only_and_too_small_are_refused() {
 fn library_at_games_start() {
     let mut r = raw(Bus::Sd, true, false, 32 * GB);
     r.partitions.push(RawPartition {
-        offset: 2538 << 20,
+        offset: 2474 << 20,
         bytes: 29 * GB,
         filesystem: Some("exfat".into()),
         label: Some("THIMSY".into()),
     });
     let d = classify(&r, false, Some(needs())).unwrap();
     let lib = d.library.unwrap();
-    assert_eq!(lib.offset, 2538 << 20);
+    assert_eq!(lib.offset, 2474 << 20);
     assert_eq!(lib.label.as_deref(), Some("THIMSY"));
     // Not at another offset, and not a FAT32 there.
-    r.partitions[1].offset = 2539 << 20;
+    r.partitions[1].offset = 2475 << 20;
     assert!(classify(&r, false, Some(needs())).unwrap().library.is_none());
-    r.partitions[1].offset = 2538 << 20;
+    r.partitions[1].offset = 2474 << 20;
     r.partitions[1].filesystem = Some("fat32".into());
     assert!(classify(&r, false, Some(needs())).unwrap().library.is_none());
 }

@@ -146,10 +146,19 @@ fn geometry_per_size() {
     assert!(!g.fat16);
     assert_eq!(g.sectors_per_cluster, 1);
     assert_eq!(g.fat_sectors, 6);
+    // RK3566's info (the fork's docs/linux/firmware-sizes.md).
+    let g = fatpack::geometry(64 * MIB).unwrap();
+    assert!(g.fat16);
+    assert_eq!(g.cluster_bytes(), 2048);
+    assert_eq!(g.clusters, 32_695);
     let g = fatpack::geometry(128 * MIB).unwrap();
     assert!(g.fat16);
     assert_eq!(g.cluster_bytes(), 4096);
     assert!(g.clusters <= 32_768);
+    // SM8550's info.
+    let g = fatpack::geometry(256 * MIB).unwrap();
+    assert_eq!(g.cluster_bytes(), 8192);
+    assert_eq!(g.clusters, 32_749);
     let g = fatpack::geometry(16 * MIB).unwrap();
     assert!(g.fat16);
     assert_eq!(g.sectors_per_cluster, 1);

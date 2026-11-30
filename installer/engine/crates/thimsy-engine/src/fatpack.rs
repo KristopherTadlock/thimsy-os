@@ -12,7 +12,8 @@
 //!   0xF8, 32 sectors a track and 64 heads, the partition's offset as hidden
 //!   sectors; FAT16 from 16 MiB, FAT12 below; the smallest power-of-two
 //!   cluster that gives a FAT12 under 4,069 clusters or a FAT16 of 4,101 to
-//!   32,768 clusters (4 KiB clusters at 128 MiB).
+//!   32,768 clusters (2 KiB clusters at 64 MiB, RK3566's info; 4 KiB at
+//!   128 MiB; 8 KiB at 256 MiB).
 //! - Directory entries sorted by the UTF-8 bytes of their names (the volume
 //!   label first in the root; `.` and `..` first elsewhere).
 //! - A name that is a valid upper-case 8.3 name is written as that short name

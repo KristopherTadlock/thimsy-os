@@ -599,14 +599,14 @@ firmware", `finish` "Finishing the card", `eject` "Ejecting the card"; with
    the end; folders that killed runs left, over a day old or of a process
    that has ended, are removed first), or the cache with `--keep-in`; then each is
    read into memory for `fatpack`. Peak memory is the firmware plus the
-   whole info volume (up to 128 MiB on RK3566), which a computer that
-   writes cards has to spare. Reading the files from disk while `fatpack`
-   makes the volume would lower it, if a device's firmware ever grows that
-   large.
+   whole info volume (64 MiB on RK3566, 256 MiB at most: SM8550's), which
+   a computer that writes cards has to spare. Reading the files from disk
+   while `fatpack` makes the volume would lower it, if a device's firmware
+   ever grows that large.
    `thimsy-release` files come out of the release's fixes tar, which is
    checked first. Then `fatpack` makes the whole info FAT in memory (the
    README, `firmware/`, the licence texts, `firmware.json`; catalog 6.1.1;
-   128 MiB on RK3566); a full FAT is `bad_package`. Nothing has touched the
+   64 MiB on RK3566); a full FAT is `bad_package`. Nothing has touched the
    card yet, so a failure here leaves it as it was.
 3. **unmount, elevate.** On macOS, first register the mount veto
    (`mountveto.rs`) for the disk and all its partitions; it refuses every
