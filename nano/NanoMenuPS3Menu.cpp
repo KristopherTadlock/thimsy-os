@@ -40,6 +40,7 @@
 #include "NanoMenuDrm.h"   // sDrmGlRotation / sDrmRotationDeg for ticker scissor
 #include "NanoMenuUtils.h" // setLaunchRomPath for the Applications launch
 #include "NanoLaunchCommit.h" // commitLaunch: the launch handshake's writes
+#include "NanoPlatform.h"     // nanoplat::get().has(): the Global Shaders rows (W26-shaders)
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuStrings.h" // NanoLocale/LocaleInfo + nanoGetLocale/SetLocale/ApplyLocaleToSystem (System Language picker)
 #include "NanoOtaCheck.h"  // nano::kOnlineOtaEnabled for the System Update dialog
@@ -1898,7 +1899,8 @@ void NanoMenu::buildQuickMenuItems(std::vector<Ps3Item>& out) {
     }
     if (mDualPanel && mPanelApp.empty() && quickAppBehind() && !mOverlayPausedPkg.empty() && !gameOnMonitor())
         out.push_back(quickActionItem("Move Current App to Built-in Screen", QA_APP_TO_PANEL, 83));
-    if (!qsTileHidden("gammashader")) out.push_back(quickActionItem("Global Shaders", QA_SHADER_MENU, 16));
+    if (!qsTileHidden("gammashader") && nanoplat::get().has(nanoplat::Cap::GlobalShaders))
+        out.push_back(quickActionItem("Global Shaders", QA_SHADER_MENU, 16));
     out.push_back(quickActionItem("Notifications", QA_NOTIFICATIONS, 71));
     quickLeafItem(out, "Wi-Fi",     nullptr, 85, "internet");
     quickLeafItem(out, "Bluetooth", nullptr, 86, "bt");
@@ -10600,12 +10602,15 @@ std::string NanoMenu::resolvePs3ItemValue(const Ps3Item& it) {
     // GammaShader "Custom Shader" row: show the current preset's basename, and
     // flag it when SurfaceFlinger reports the preset cannot render (too many
     // passes / parse / compile). The GL chain publishes sys.gammaos.shader.status,
-    // so the marker is only authoritative for the custom-gl engine.
+    // so the marker is only authoritative for the custom-gl engine; on a platform
+    // whose one runner publishes it for every custom type (Linux), for all three.
     if (it.kind == PS3_QUICK && it.a == QA_SHADER_BROWSE && n == "Custom Shader") {
         std::string preset = readSettingValue(SettingSource::kProp, "persist.gammaos.shader.custom.preset", "");
         if (preset.empty()) return std::string("None");
         std::string base = preset.substr(preset.find_last_of('/') + 1);
-        if (shaderCurType() == "custom-gl") {
+        const std::string curType = shaderCurType();
+        if (curType == "custom-gl" ||
+            (isCustomShaderType(curType) && nanoplat::get().has(nanoplat::Cap::ShaderStatusEveryCustomType))) {
             char st[PROPERTY_VALUE_MAX] = {};
             property_get("sys.gammaos.shader.status", st, "ok");
             if (st[0] && strcmp(st, "ok") != 0) {

@@ -426,6 +426,22 @@ class InputPolicy {
 };
 // --- end InputPolicy -----------------------------------------------------------------------------
 
+// --- Cap (W26-shaders) ---------------------------------------------------------------------------
+// What a platform can do that the shared menus offer rows for, where the platforms differ.
+// Platform::has() gives the firmware's answer for each (NanoPlatform.cpp), so the firmware and the
+// host keep it; a platform that differs overrides it (platform/linux/LinuxPlatform.cpp). Any thread.
+enum class Cap {
+    // The global shaders run (docs/linux/global-shaders.md 7): the Quick Menu's Global Shaders row
+    // is offered. The firmware: always (SurfaceFlinger runs them). Linux: once the image ships the
+    // shader runner and the plane hook that runs it inside games.
+    GlobalShaders,
+    // sys.gammaos.shader.status speaks for every custom engine, so the Custom Shader row shows it
+    // for each. The firmware: no, only its GL chain publishes the status (custom-gl). Linux: yes,
+    // the one runner publishes it for every custom type.
+    ShaderStatusEveryCustomType,
+};
+// --- end Cap -------------------------------------------------------------------------------------
+
 // The platform's services, one member per G7 area. Each platform library derives from it to keep
 // its own state, and its createPlatform() sets every member, so call sites use them untested.
 struct Platform {
@@ -438,6 +454,9 @@ struct Platform {
     std::unique_ptr<SystemActions> actions;  // G7-power: never null once createPlatform() returns
     std::unique_ptr<InputPolicy> input;  // G7-input: never null once createPlatform() returns
     std::unique_ptr<Network> net;  // G7-net: never null once createPlatform() returns
+
+    // W26-shaders: whether this platform can do `cap` (the Cap list above). The firmware's answers.
+    virtual bool has(Cap cap) const;
 };
 
 struct PlatformArgs {

@@ -18,7 +18,11 @@
 // main_linux.cpp installs, after its own set-up (the log file, the property store, the control
 // keys). Each service is wired in here by the G7 step of its area, from platform/linux/<Area>*.cpp.
 
+#include <stdlib.h>
+#include <unistd.h>
+
 #include <memory>
+#include <string>
 
 #include "NanoPlatform.h"
 #include "Launcher.h"  // G7-launch-b
@@ -30,8 +34,39 @@
 #include "InputPolicy.h"  // G7-input
 #include "actions/Network.h"  // G7-net
 
+namespace {
+
+// What the image ships for the global shaders (docs/linux/global-shaders.md 5.1, 12): the plane hook
+// that runs them inside games, and the built-in bundles it runs. THIMSY_PLANE_LIB and
+// THIMSY_SHADERS_DIR point elsewhere for tests, as the hook itself reads THIMSY_SHADERS_DIR.
+bool globalShadersShipped() {
+    const char* lib = getenv("THIMSY_PLANE_LIB");
+    const char* dir = getenv("THIMSY_SHADERS_DIR");
+    const std::string hook = lib && *lib ? lib : "/usr/lib/thimsy/libthimsy-plane.so";
+    const std::string builtin = std::string(dir && *dir ? dir : "/usr/share/thimsy/shaders/builtin") +
+                                "/crt-simple/manifest";
+    return access(hook.c_str(), R_OK) == 0 && access(builtin.c_str(), R_OK) == 0;
+}
+
+struct LinuxPlatform : nanoplat::Platform {
+    // Read once: what the image ships does not change while Nano runs.
+    const bool shadersShipped = globalShadersShipped();
+
+    bool has(nanoplat::Cap cap) const override {
+        switch (cap) {
+            // Hidden rather than store-only until the runner and the hook ship (OA-4 R3/R4).
+            case nanoplat::Cap::GlobalShaders: return shadersShipped;
+            // The runner publishes sys.gammaos.shader.status for every custom type.
+            case nanoplat::Cap::ShaderStatusEveryCustomType: return true;
+        }
+        return false;
+    }
+};
+
+}  // namespace
+
 std::unique_ptr<nanoplat::Platform> nanoplat::createPlatform(const PlatformArgs& /*args*/) {
-    std::unique_ptr<Platform> platform(new Platform);
+    std::unique_ptr<Platform> platform(new LinuxPlatform);
     // The services, one line each (G7 steps).
     platform->display = nanolinux::display::create(nanolinux::display::createKms());  // G7-display
     platform->launcher = nanolinux::launcher::create(platform->display.get());  // G7-launch-b

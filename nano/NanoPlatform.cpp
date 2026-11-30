@@ -34,6 +34,15 @@ std::atomic<Platform*> gPlatform{nullptr};
 
 Platform::~Platform() = default;
 
+// The firmware's answers (NanoPlatform.h, Cap); the host keeps them too.
+bool Platform::has(Cap cap) const {
+    switch (cap) {
+        case Cap::GlobalShaders: return true;
+        case Cap::ShaderStatusEveryCustomType: return false;
+    }
+    return false;
+}
+
 void install(std::unique_ptr<Platform> platform) {
     LOG_ALWAYS_FATAL_IF(!platform, "nanoplat::install: null platform");
     Platform* expected = nullptr;
