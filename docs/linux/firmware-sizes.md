@@ -254,9 +254,9 @@ Notes on the rows:
   that no longer fits moves files to packs.
 - **RK3566** stays at 64 MiB. No Linux card has shipped, so the games start
   could still move, but it does not: info is 2408 to 2472 MiB, the image ends
-  at 2473 MiB, games starts at 2474 MiB. `board/rk3566/genimage.cfg` still
-  has the 1 MiB FAT12; the layout change is remaining work
-  (DEVICE-CATALOG.md 6.5).
+  at 2473 MiB, games starts at 2474 MiB. `board/rk3566/genimage.cfg` has it
+  since 2026-11-30 (a FAT16 with 2 KiB clusters, info-fat.md;
+  DEVICE-CATALOG.md 6.5).
 - **Where this differs from OA-61.** H700 goes from 32 to 64 MiB (its list is
   0.19 MiB; the padding makes it 64). SM8250, SM8650 and SM8750 go from 64
   to 96 MiB: each card's list is smaller than the family's, but over 32 MiB.
