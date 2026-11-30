@@ -736,6 +736,10 @@ static void copy_pass(ts_chain* c, GLuint src_tex, ts_affine sample_from_logical
     glDisableVertexAttribArray(0);
 }
 
+static int is_viewport_one(const ts_scale_axis* a) {
+    return a->type == TS_SCALE_VIEWPORT && a->factor_param < 0 && a->factor == 1.0f;
+}
+
 static void clear_target(const ts_frame* f) {
     glBindFramebuffer(GL_FRAMEBUFFER, f->target_fbo);
     glViewport(0, 0, f->target_w, f->target_h);
@@ -798,7 +802,9 @@ ts_run_result ts_chain_run(ts_chain* c, const ts_frame* f) {
     }
     r.original_tex = f->source_tex;
     r.original_is_game = 1;
-    if (c->needs_logical_original && (f->rotation != 0 || c->m.history > 0)) {
+    /* A y-up source (S2's copy of framebuffer 0) is not in logical orientation even at rotation 0:
+     * a chain sampling it by TexCoord would read it upside down, so the flip goes into the copy. */
+    if (c->needs_logical_original && (f->rotation != 0 || f->source_y_up || c->m.history > 0)) {
         if (!target_make(c, &c->original, r.ow, r.oh, 0, TS_FMT_RGBA8, -1)) return TS_RUN_GL_ERROR;
         copy_pass(c, f->source_tex, r.original_xform, c->original.fbo[0], r.ow, r.oh,
                   ts_target_to_logical_intermediate(r.ow, r.oh, r.ow, r.oh));
@@ -807,7 +813,11 @@ ts_run_result ts_chain_run(ts_chain* c, const ts_frame* f) {
         r.original_xform = ts_affine_scale(1.0f / (float)r.ow, 1.0f / (float)r.oh);
     }
 
-    direct_final = !(c->m.passes[last].final_logical || c->m.fragcoord_last || c->feedback_read[last]);
+    /* The last pass draws straight into the screen only when it is viewport:1 on both axes: a source
+     * or absolute scaled last pass (RetroArch stretches it to the viewport) renders at its own size
+     * into its target, so its OutputSize is the size it really draws at, then the rotated copy. */
+    direct_final = !(c->m.passes[last].final_logical || c->m.fragcoord_last || c->feedback_read[last]) &&
+                   is_viewport_one(&c->m.passes[last].sx) && is_viewport_one(&c->m.passes[last].sy);
     for (i = 0; i <= last; i++) {
         target* t = &c->targets[i];
         const int to_screen = (i == last) && direct_final;

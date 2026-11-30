@@ -5,6 +5,8 @@
 #
 #   make            libthimsy-shade.a (core, io and the GL runner; needs the GLES and EGL headers)
 #   make check      the core's tests with AddressSanitizer and UBSan (no GL needed)
+#   make check-gl   the GL runner's golden-pixel tests on Mesa's llvmpipe (surfaceless EGL; needs
+#                   libEGL, libGLESv2 and Mesa's software driver, no display or GPU)
 #   make clean
 #
 # Same rules as thimsy-padd/Makefile: out of tree (O, default ~/.cache/thimsy/libthimsy-shade), a
@@ -38,7 +40,11 @@ TEST_RUN = $(RUN) timeout $(TEST_TIMEOUT)
 TEST_ENV = THIMSY_SHADE_FIXTURES=$(SRC)/tests/fixtures THIMSY_SHADE_BUILTIN=$(SRC)/../thimsy-shaders/builtin \
 	ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
-.PHONY: all check clean guard
+GL_LIBS := -lEGL -lGLESv2
+GL_TEST_ENV = LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe EGL_PLATFORM=surfaceless ASAN_OPTIONS=detect_leaks=0 \
+	UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
+
+.PHONY: all check check-gl clean guard
 .SUFFIXES:
 .SECONDARY:
 
@@ -68,6 +74,15 @@ $(O)/test/core_test: $(SRC)/tests/core_test.c $(CORE_NAMES:%=$(O)/asan/%.o) $(IO
 
 check: guard $(O)/test/core_test
 	$(TEST_ENV) $(TEST_RUN) $(O)/test/core_test
+
+# Leaks are not checked here: Mesa's driver keeps allocations past eglTerminate.
+$(O)/test/runner_test: $(SRC)/tests/runner_test.c $(CORE_NAMES:%=$(O)/asan/%.o) $(IO_NAMES:%=$(O)/asan/%.o) \
+		$(GL_NAMES:%=$(O)/asan/%.o) | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $^ $(GL_LIBS) $(LIBS) -o $@
+
+check-gl: guard $(O)/test/runner_test
+	$(GL_TEST_ENV) $(TEST_RUN) $(O)/test/runner_test
 
 clean:
 	rm -rf $(O)
