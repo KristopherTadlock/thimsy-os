@@ -36941,10 +36941,10 @@ index 38089f122b6..6624ca35a6f 100644
  
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMonitorMode.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMonitorMode.cpp
 new file mode 100644
-index 00000000000..4aea2675493
+index 00000000000..dd3747cbdc7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuMonitorMode.cpp
-@@ -0,0 +1,644 @@
+@@ -0,0 +1,645 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -37536,8 +37536,9 @@ index 00000000000..4aea2675493
 +    }
 +}
 +
-+// Keep This Main Screen? (theme key 72), on the built-in screen, which is the main screen now. It
-+// ends a second before system_server's own revert, so Keep never comes too late.
++// Keep This Main Screen? (theme key 72), on the built-in screen, which is the main screen now.
++// system_server gives the trial's seconds left after the swap, rounded down, and the prompt ends a
++// second before that, so Keep never comes too late.
 +void NanoMenu::mainScreenAsk(int seconds) {
 +    const long now = (long)android::uptimeMillis();
 +    mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
@@ -39770,7 +39771,7 @@ index 3f568ae08a5..376253abcc6 100644
      // Set the trigger LAST (after the theme/package/autoinstall props above are set): an init rule
      // (on property:sys.gammaos.ota.prestage=1) starts gammaos-ota while nano is still alive. The
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
-index afbd4bb49c5..911d712132f 100644
+index afbd4bb49c5..1eee64988ce 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 @@ -40,10 +40,19 @@
@@ -40880,7 +40881,7 @@ index afbd4bb49c5..911d712132f 100644
      }
      eglMakeCurrent(mDisplay, ns, ns, mContext);
      // Overlay pacing is swap-interval 0 (the threadLoop top-up sleep drives frames),
-@@ -2111,6 +2291,548 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2111,6 +2291,571 @@ void NanoMenu::overlayUpdateSurfaceSize() {
            lw, lh, qw, qh, prevW, prevH);
      mWidth = qw; mHeight = qh;
      mDisplayDirty = true;
@@ -41268,14 +41269,20 @@ index afbd4bb49c5..911d712132f 100644
 +    return panelLaunch(pkg, false, true);
 +}
 +
-+// The Switch Screen hotkey. The controller stays on the main screen (display 0): until Swap
-+// Screens comes (dual_screen_43_plan.md 4.3) the main screen glows to show it has the controller, and
-+// Nano's menus say why nothing moved.
++// The Switch Screen hotkey. The controller stays on the main screen (display 0), or where
++// Controller Focus holds it: until Swap Screens comes (dual_screen_43_plan.md 4.3) the screen that
++// has the controller glows, and Nano's menus say why nothing moved.
 +void NanoMenu::screenSwap() {
 +    if (!mDualPanel && !mMonitorSecond) return;   // dual screen, the monitor or the panel as main screen
 +    if (mFocusNoticeCount == 0) mFocusNoticeCount = (uint32_t)uptimeMillis();   // new in each process
++    // Controller Focus holds the controller on the second screen only over an app Nano started, with
++    // an app there (InputDispatcher's rule); otherwise the main screen has it.
++    int held = 0;
++    if (mOverlayMode && !mOverlayShown && !mPanelApp.empty() &&
++        property_get_bool("sys.gammaos.nano.app_launched", false))
++        held = std::max(0, (int)property_get_int32("sys.gammaos.display.controller", -1));
 +    property_set("sys.gammaos.nano.focus.notice",
-+                 nanoscreen::noticeValue(++mFocusNoticeCount, 0).c_str());
++                 nanoscreen::noticeValue(++mFocusNoticeCount, held).c_str());
 +    if (!mOverlayMode || mOverlayShown) photoShowBanner(trDyn("Swap Screens comes later"));
 +}
 +
@@ -41319,13 +41326,17 @@ index afbd4bb49c5..911d712132f 100644
 +// (the controller's Back goes to the main screen). The menu closes first, back to the game or the
 +// home.
 +void NanoMenu::panelAppBack() {
-+    if (mPanelApp.empty() || mSecondaryAppliedLayerStacks.empty() ||
-+        mSecondaryAppliedLayerStacks[0] == ui::INVALID_LAYER_STACK.id)
-+        return;
-+    // The display InputDispatcher lets an injected Back keep (LogicalDisplayMapper writes it); the
-+    // panel's layer stack, which is its id, until it does.
++    if (mPanelApp.empty()) return;
++    // The display InputDispatcher lets an injected Back keep (LogicalDisplayMapper writes it: the
++    // panel, or the monitor while the panel is the main screen); the panel's layer stack, which is
++    // its id, until it does.
 +    int disp = property_get_int32("sys.gammaos.display.second", -1);
-+    if (disp < 0) disp = (int)mSecondaryAppliedLayerStacks[0];
++    if (disp < 0) {
++        if (mSecondaryAppliedLayerStacks.empty() ||
++            mSecondaryAppliedLayerStacks[0] == ui::INVALID_LAYER_STACK.id)
++            return;
++        disp = (int)mSecondaryAppliedLayerStacks[0];
++    }
 +    const std::string c = nanoscreen::backCommand(disp);
 +    if (mOverlayMode && mOverlayShown && !mOverlayWallpaper) overlayHide();
 +    else if (quickMenuOpen()) toggleQuickMenu();
@@ -41334,10 +41345,11 @@ index afbd4bb49c5..911d712132f 100644
 +
 +// Once a frame, and while the overlay is parked: adopt the panel's app from the other Nano process,
 +// notice that it has exited (three checks in a row, as for the Control Center's bottom app), and
-+// keep Nano's panel layer off it while the UI isn't there.
++// keep Nano's panel layer off it while the UI isn't there. It is the second screen's app: with the
++// panel as the main screen (mMonitorSecond) it is on the monitor, and still Nano's.
 +void NanoMenu::panelAppTick() {
 +    static bool sAdopted = false;
-+    if (!sAdopted && mDualPanel) {
++    if (!sAdopted && (mDualPanel || mMonitorSecond)) {
 +        sAdopted = true;
 +        char pa[PROPERTY_VALUE_MAX] = {};
 +        property_get("sys.gammaos.nano.panel_app", pa, "");
@@ -41352,11 +41364,23 @@ index afbd4bb49c5..911d712132f 100644
 +    if (mPanelApp.empty()) return;
 +    const bool gone = mPanelAppGoneGen.load(std::memory_order_acquire) ==
 +                      mPanelAppGen.load(std::memory_order_acquire);
-+    if (!mDualPanel || gone) {
-+        ALOGI("NanoMenu: the panel's app %s has gone", mPanelApp.c_str());
++    // Neither screen is the second one: out of Dual Screen or unplugged, or a swap under way (it
++    // passes through moments with neither). Only the first two end the app. Looked at twice a
++    // second (the monitor's connector is read).
++    bool leaving = false;
++    if (!mDualPanel && !mMonitorSecond) {
++        static int64_t sLeaveCheckMs = 0;
++        const int64_t t = uptimeMillis();
++        if (!gone && t - sLeaveCheckMs < 500) return;
++        sLeaveCheckMs = t;
 +        char mode[PROPERTY_VALUE_MAX] = {};
 +        property_get("persist.gammaos.display.mode", mode, "docked");
-+        if (!mDualPanel && (strcmp(mode, "dual") != 0 || !nanodisplay::monitorConnected())) {
++        leaving = strcmp(mode, "dual") != 0 || !nanodisplay::monitorConnected();
++        if (!leaving && !gone) return;
++    }
++    if (leaving || gone) {
++        ALOGI("NanoMenu: the panel's app %s has gone", mPanelApp.c_str());
++        if (leaving) {
 +            // Back to docked or unplugged: it closes with the panel (DESTROY_CONTENT does too).
 +            const std::string c = "am force-stop " + nanolaunch::shellQuote(mPanelApp) + " 2>/dev/null";
 +            std::thread([c]() { (void)system(c.c_str()); }).detach();
@@ -110374,7 +110398,7 @@ index 8735fdbe40f..548498dea06 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..76ac2347bd8
+index 00000000000..6333a52760d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 @@ -0,0 +1,3739 @@
@@ -114105,16 +114129,16 @@ index 00000000000..76ac2347bd8
 + "Plug the dock in again": "Kytke telakka uudelleen",
 + "Unplug the dock, then plug it in again with the charger in the dock": "Irrota telakka ja kytke se uudelleen laturi telakassa",
 + "Main Screen": "Päänäyttö",
-+ "The screen for games, the home and the controller in Dual Screen. The built-in screen shows for 15 s; choose Keep to keep it.": "Pelien, aloitusnäkymän ja ohjaimen näyttö Kaksoisnäytössä. Sisäänrakennettu näyttö näkyy 15 s; valitse Säilytä, niin se jää voimaan.",
++ "The screen for games, the home and the controller in Dual Screen. The built-in screen shows for 15 s; choose Keep to keep it.": "Pelien, aloitusnäkymän ja ohjaimen näyttö Kaksoisnäytössä. Laitteen näyttö näkyy 15 s; valitse Säilytä, niin se jää voimaan.",
 + "Controller Focus": "Ohjaimen kohdistus",
-+ "Where the controller goes in Dual Screen. Top Screen is the monitor, Bottom Screen the built-in screen. Touch goes to the screen you touch.": "Mihin ohjain menee Kaksoisnäytössä. Yläruutu on näyttö, Alanäyttö sisäänrakennettu. Kosketus menee näytölle, jota kosketat.",
++ "Where the controller goes in Dual Screen. Top Screen is the monitor, Bottom Screen the built-in screen. Touch goes to the screen you touch.": "Mihin ohjain menee Kaksoisnäytössä. Yläruutu on näyttö, Alanäyttö laitteen näyttö. Kosketus menee näytölle, jota kosketat.",
 + "Keep This Main Screen?": "Säilytetäänkö tämä päänäyttö?",
-+ "The built-in screen is now the main screen. The monitor is main again in %d s.": "Sisäänrakennettu näyttö on nyt päänäyttö. Näyttö on taas päänäyttö %d s:n kuluttua.",
++ "The built-in screen is now the main screen. The monitor is main again in %d s.": "Laitteen näyttö on nyt päänäyttö. Näyttö on taas päänäyttö %d s:n kuluttua.",
 + "Close the game's second screen first": "Sulje ensin pelin toinen näyttö",
 + "Close the game to change the main screen": "Sulje peli vaihtaaksesi päänäytön",
 + "Wait a moment, then try again": "Odota hetki ja yritä uudelleen",
 + "The main screen could not be changed": "Päänäyttöä ei voitu vaihtaa",
-+ "The built-in screen is the main screen": "Sisäänrakennettu näyttö on päänäyttö",
++ "The built-in screen is the main screen": "Laitteen näyttö on päänäyttö",
 + "Make the monitor the main screen first": "Tee ensin näytöstä päänäyttö"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
@@ -178295,10 +178319,10 @@ index 00000000000..1b6c62ea458
 +    }
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java b/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java
-index d5eb63c8fb6..413311497b9 100644
+index d5eb63c8fb6..bb2beeaccc7 100644
 --- a/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java
 +++ b/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java
-@@ -353,331 +353,770 @@ public final class DisplayManagerService extends SystemService {
+@@ -353,331 +353,780 @@ public final class DisplayManagerService extends SystemService {
      private final SparseArray<DisplayPowerControllerInterface> mDisplayPowerControllers =
              new SparseArray<>();
  
@@ -179137,21 +179161,31 @@ index d5eb63c8fb6..413311497b9 100644
 +     * screen (LogicalDisplayMapper.gammaos*MainLocked). A try names the game Nano started, if one
 +     * runs (gamePkg): one whose manifest doesn't say it is a game is refused, as the new screen's
 +     * size would restart it (ActivityRecord.thimsyIsGame hands the change only to games). A try is
-+     * refused during a monitor mode trial too. Null for an unknown verb.
++     * refused during a monitor mode trial too, and while a presentation window is shown (an
++     * emulator's second screen, which WindowManager is asked about at the time). Null for an
++     * unknown verb.
 +     */
 +    String gammaosMainCommand(String verb, String arg, String gamePkg) {
 +        final boolean gameRestarts = "try".equals(verb) && gamePkg != null
 +                && !gammaosIsGamePackage(gamePkg);
++        // Before mSyncRoot: WindowManager calls in here holding its own lock.
++        final boolean presentation = "try".equals(verb) && gammaosPresentationShown();
 +        synchronized (mSyncRoot) {
 +            if ("status".equals(verb)) return mLogicalDisplayMapper.gammaosMainStatusLocked();
 +            if ("try".equals(verb)) {
 +                return mLogicalDisplayMapper.gammaosTryMainLocked("panel".equals(arg),
-+                        mGammaosTrial != null, gameRestarts);
++                        mGammaosTrial != null, presentation, gameRestarts);
 +            }
 +            if ("keep".equals(verb)) return mLogicalDisplayMapper.gammaosKeepMainLocked();
 +            if ("revert".equals(verb)) return mLogicalDisplayMapper.gammaosRevertMainLocked();
 +            return null;
 +        }
++    }
++
++    /** GammaOS: whether a presentation window is on a display now (WindowManagerInternal). */
++    private boolean gammaosPresentationShown() {
++        final WindowManagerInternal wm = mWindowManagerInternal;
++        return wm != null && wm.gammaosHasPresentationWindow();
 +    }
 +
 +    /** GammaOS: whether a package's manifest says it is a game (ActivityRecord.thimsyIsGame). */
@@ -179325,7 +179359,7 @@ index d5eb63c8fb6..413311497b9 100644
      }
  
      /**
-@@ -801,6 +1240,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -801,6 +1250,9 @@ public final class DisplayManagerService extends SystemService {
      // A map from LogicalDisplay ID to display power state.
      @GuardedBy("mSyncRoot")
      private final SparseIntArray mDisplayStates = new SparseIntArray();
@@ -179335,7 +179369,7 @@ index d5eb63c8fb6..413311497b9 100644
  
      // A map from LogicalDisplay ID to display brightness.
      @GuardedBy("mSyncRoot")
-@@ -964,6 +1406,8 @@ public final class DisplayManagerService extends SystemService {
+@@ -964,6 +1416,8 @@ public final class DisplayManagerService extends SystemService {
          mHandler = new DisplayManagerHandler(DisplayThread.get().getLooper());
          mUiHandler = UiThread.getHandler();
          mDisplayDeviceRepo = new DisplayDeviceRepository(mSyncRoot, mPersistentDataStore);
@@ -179344,7 +179378,7 @@ index d5eb63c8fb6..413311497b9 100644
          mLogicalDisplayMapper = new LogicalDisplayMapper(mContext,
                  foldSettingProvider,
                  mDisplayDeviceRepo, new LogicalDisplayListener(), mSyncRoot, mHandler, mFlags);
-@@ -1040,7 +1484,10 @@ public final class DisplayManagerService extends SystemService {
+@@ -1040,7 +1494,10 @@ public final class DisplayManagerService extends SystemService {
          synchronized (mSyncRoot) {
              mPersistentDataStore.loadIfNeeded();
              loadStableDisplayValuesLocked();
@@ -179355,7 +179389,7 @@ index d5eb63c8fb6..413311497b9 100644
          mHandler.sendEmptyMessage(MSG_REGISTER_DEFAULT_DISPLAY_ADAPTERS);
  
          // If there was a runtime restart then we may have stale caches left around, so we need to
-@@ -1087,6 +1534,7 @@ public final class DisplayManagerService extends SystemService {
+@@ -1087,6 +1544,7 @@ public final class DisplayManagerService extends SystemService {
              mLogicalDisplayMapper.onBootCompleted();
              mDisplayNotificationManager.onBootCompleted();
              mExternalDisplayPolicy.onBootCompleted();
@@ -179363,7 +179397,7 @@ index d5eb63c8fb6..413311497b9 100644
          }
      }
  
-@@ -1364,7 +1812,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -1364,7 +1822,9 @@ public final class DisplayManagerService extends SystemService {
                  // If the display is disabled, any request other than turning it off should fail.
                  return;
              }
@@ -179374,7 +179408,7 @@ index d5eb63c8fb6..413311497b9 100644
              if (Trace.isTagEnabled(Trace.TRACE_TAG_POWER)) {
                  Trace.asyncTraceForTrackEnd(Trace.TRACE_TAG_POWER,
                          "requestDisplayStateInternal:" + displayId, displayId);
-@@ -1493,7 +1943,7 @@ public final class DisplayManagerService extends SystemService {
+@@ -1493,7 +1953,7 @@ public final class DisplayManagerService extends SystemService {
          mUserPreferredMode = isResolutionAndRefreshRateValid(mode) ? mode : null;
          if (mUserPreferredMode != null) {
              mDisplayDeviceRepo.forEachLocked((DisplayDevice device) -> {
@@ -179383,7 +179417,7 @@ index d5eb63c8fb6..413311497b9 100644
              });
          } else {
              mLogicalDisplayMapper.forEachLocked((LogicalDisplay display) -> {
-@@ -2389,47 +2839,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -2389,47 +2849,9 @@ public final class DisplayManagerService extends SystemService {
  
      @GuardedBy("mSyncRoot")
      private void handleLogicalDisplayDisconnectedLocked(LogicalDisplay display) {
@@ -179433,7 +179467,7 @@ index d5eb63c8fb6..413311497b9 100644
          }
          releaseDisplayAndEmitEvent(display, DisplayManagerGlobal.EVENT_DISPLAY_DISCONNECTED);
          mExternalDisplayPolicy.handleLogicalDisplayDisconnectedLocked(display);
-@@ -2450,7 +2862,7 @@ public final class DisplayManagerService extends SystemService {
+@@ -2450,7 +2872,7 @@ public final class DisplayManagerService extends SystemService {
              recordTopInsetLocked(display);
          }
          if (mUserPreferredMode != null) {
@@ -179442,7 +179476,7 @@ index d5eb63c8fb6..413311497b9 100644
          } else {
              configurePreferredDisplayModeLocked(display);
          }
-@@ -2523,81 +2935,14 @@ public final class DisplayManagerService extends SystemService {
+@@ -2523,81 +2945,14 @@ public final class DisplayManagerService extends SystemService {
  
          sendDisplayEventIfEnabledLocked(display, DisplayManagerGlobal.EVENT_DISPLAY_ADDED);
  
@@ -179531,7 +179565,7 @@ index d5eb63c8fb6..413311497b9 100644
          updateLogicalDisplayState(display);
  
          mExternalDisplayPolicy.handleLogicalDisplayAddedLocked(display);
-@@ -2676,95 +3021,37 @@ public final class DisplayManagerService extends SystemService {
+@@ -2676,95 +3031,37 @@ public final class DisplayManagerService extends SystemService {
      private void handleLogicalDisplayRemovedLocked(@NonNull LogicalDisplay display) {
          // With display management, the display is removed when disabled, and it might still exist.
          // Resources must only be released when the disconnected signal is received.
@@ -179643,7 +179677,7 @@ index d5eb63c8fb6..413311497b9 100644
      }
  
      private void releaseDisplayAndEmitEvent(LogicalDisplay display, int event) {
-@@ -2800,9 +3087,25 @@ public final class DisplayManagerService extends SystemService {
+@@ -2800,9 +3097,25 @@ public final class DisplayManagerService extends SystemService {
  
          updateLogicalDisplayState(display);
  
@@ -179669,7 +179703,7 @@ index d5eb63c8fb6..413311497b9 100644
          }
          mHandler.sendEmptyMessage(MSG_LOAD_BRIGHTNESS_CONFIGURATIONS);
      }
-@@ -2841,7 +3144,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -2841,7 +3154,9 @@ public final class DisplayManagerService extends SystemService {
              if (display == null) {
                  return null;
              }
@@ -179680,7 +179714,7 @@ index d5eb63c8fb6..413311497b9 100644
              final int state = mDisplayStates.get(displayId);
  
              // Only send a request for display state if display state has already been initialized.
-@@ -2857,6 +3162,22 @@ public final class DisplayManagerService extends SystemService {
+@@ -2857,6 +3172,22 @@ public final class DisplayManagerService extends SystemService {
          return null;
      }
  
@@ -179703,7 +179737,7 @@ index d5eb63c8fb6..413311497b9 100644
      private void configureColorModeLocked(LogicalDisplay display, DisplayDevice device) {
          if (display.getPrimaryDisplayDeviceLocked() == device) {
              int colorMode = mPersistentDataStore.getColorMode(device);
-@@ -2873,6 +3194,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -2873,6 +3204,9 @@ public final class DisplayManagerService extends SystemService {
  
      private void configurePreferredDisplayModeLocked(LogicalDisplay display) {
          final DisplayDevice device = display.getPrimaryDisplayDeviceLocked();
@@ -179713,7 +179747,7 @@ index d5eb63c8fb6..413311497b9 100644
          final Point userPreferredResolution =
                  mPersistentDataStore.getUserPreferredResolution(device);
          final float refreshRate = mPersistentDataStore.getUserPreferredRefreshRate(device);
-@@ -3610,6 +3934,10 @@ public final class DisplayManagerService extends SystemService {
+@@ -3610,6 +3944,10 @@ public final class DisplayManagerService extends SystemService {
                      + device.getDisplayDeviceInfoLocked());
              return;
          }
@@ -179724,7 +179758,7 @@ index d5eb63c8fb6..413311497b9 100644
          display.configureDisplayLocked(t, device, info.state == Display.STATE_OFF);
          final Optional<Integer> viewportType = getViewportType(info);
          if (viewportType.isPresent()) {
-@@ -3617,6 +3945,44 @@ public final class DisplayManagerService extends SystemService {
+@@ -3617,6 +3955,44 @@ public final class DisplayManagerService extends SystemService {
          }
      }
  
@@ -179769,7 +179803,7 @@ index d5eb63c8fb6..413311497b9 100644
      /**
       * Get internal or external viewport. Create it if does not currently exist.
       * @param viewportType - either INTERNAL or EXTERNAL
-@@ -5609,7 +5975,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -5609,7 +5985,9 @@ public final class DisplayManagerService extends SystemService {
                  // WindowManager, return an invalid display id. This is to ensure we don't
                  // accidentally select the display id to mirror based on DM logic and instead allow
                  // the caller to specify what area to mirror.
@@ -179780,17 +179814,6 @@ index d5eb63c8fb6..413311497b9 100644
                      return Display.INVALID_DISPLAY;
                  }
  
-@@ -5717,6 +6085,10 @@ public final class DisplayManagerService extends SystemService {
- 
-         @Override
-         public void onPresentation(int displayId, boolean isShown) {
-+            // GammaOS: no swap of dual screen mode's main screen while one is shown.
-+            synchronized (mSyncRoot) {
-+                mLogicalDisplayMapper.gammaosPresentationLocked(displayId, isShown);
-+            }
-             mExternalDisplayPolicy.onPresentation(displayId, isShown);
-         }
-     }
 diff --git a/frameworks/base/services/core/java/com/android/server/display/DisplayManagerShellCommand.java b/frameworks/base/services/core/java/com/android/server/display/DisplayManagerShellCommand.java
 index 8c39d7de54f..82d177aaeab 100644
 --- a/frameworks/base/services/core/java/com/android/server/display/DisplayManagerShellCommand.java
@@ -181440,7 +181463,7 @@ index f2f82c98ed5..a35fed234fb 100644
              int maskedWidth = deviceInfo.width - maskingInsets.left - maskingInsets.right;
              int maskedHeight = deviceInfo.height - maskingInsets.top - maskingInsets.bottom;
 diff --git a/frameworks/base/services/core/java/com/android/server/display/LogicalDisplayMapper.java b/frameworks/base/services/core/java/com/android/server/display/LogicalDisplayMapper.java
-index 09826b52602..0297d9538a5 100644
+index 09826b52602..81b5e536d4e 100644
 --- a/frameworks/base/services/core/java/com/android/server/display/LogicalDisplayMapper.java
 +++ b/frameworks/base/services/core/java/com/android/server/display/LogicalDisplayMapper.java
 @@ -30,6 +30,7 @@ import android.os.SystemClock;
@@ -181459,7 +181482,7 @@ index 09826b52602..0297d9538a5 100644
  import java.util.Arrays;
  import java.util.function.Consumer;
  
-@@ -193,6 +195,74 @@ class LogicalDisplayMapper implements DisplayDeviceRepository.Listener {
+@@ -193,6 +195,71 @@ class LogicalDisplayMapper implements DisplayDeviceRepository.Listener {
              isDefault ? DEFAULT_DISPLAY : sNextNonDefaultDisplayId++;
      private Layout mCurrentLayout = null;
      private int mDeviceState = DeviceStateManager.INVALID_DEVICE_STATE;
@@ -181502,9 +181525,6 @@ index 09826b52602..0297d9538a5 100644
 +    // displays' devices too, as a swap does).
 +    private boolean mGammaosPanelMain;
 +    private boolean mGammaosMainLayout;
-+    // GammaOS: the presentation windows on each display (DisplayManagerService.onPresentation): an
-+    // emulator's second screen, which a swap of the main screen would leave on the wrong screen.
-+    private final SparseIntArray mGammaosPresentations = new SparseIntArray();
 +    // While a monitor is in, the mode is checked each second, so a switch in Nano's settings or
 +    // the Quick Settings tile re-arranges the screens at once.
 +    private final Runnable mGammaosModeWatch = new Runnable() {
@@ -181534,7 +181554,7 @@ index 09826b52602..0297d9538a5 100644
      private int mPendingDeviceState = DeviceStateManager.INVALID_DEVICE_STATE;
      private int mDeviceStateToBeAppliedAfterBoot = DeviceStateManager.INVALID_DEVICE_STATE;
      private boolean mBootCompleted = false;
-@@ -643,11 +713,17 @@ class LogicalDisplayMapper implements DisplayDeviceRepository.Listener {
+@@ -643,11 +710,17 @@ class LogicalDisplayMapper implements DisplayDeviceRepository.Listener {
          LogicalDisplay display = createNewLogicalDisplayLocked(
                  device, mIdProducer.getId(/* isDefault= */ false));
  
@@ -181552,7 +181572,7 @@ index 09826b52602..0297d9538a5 100644
          final Layout layout = mDeviceStateToLayoutMap.get(DeviceStateToLayoutMap.STATE_DEFAULT);
          Layout.Display layoutDisplay = layout.getById(DEFAULT_DISPLAY);
          if (layoutDisplay == null) {
-@@ -681,6 +757,312 @@ class LogicalDisplayMapper implements DisplayDeviceRepository.Listener {
+@@ -681,6 +754,309 @@ class LogicalDisplayMapper implements DisplayDeviceRepository.Listener {
          }
      }
  
@@ -181728,16 +181748,6 @@ index 09826b52602..0297d9538a5 100644
 +        return mGammaosSwapping || mGammaosMainLayout;
 +    }
 +
-+    /** GammaOS: a presentation window was added to (shown) or removed from a display. */
-+    void gammaosPresentationLocked(int displayId, boolean shown) {
-+        final int n = Math.max(0, mGammaosPresentations.get(displayId) + (shown ? 1 : -1));
-+        if (n == 0) {
-+            mGammaosPresentations.delete(displayId);
-+        } else {
-+            mGammaosPresentations.put(displayId, n);
-+        }
-+    }
-+
 +    /**
 +     * GammaOS, "cmd display gammaos-main status": the main screen as arranged (monitor, panel, or
 +     * none outside dual screen mode with a monitor), the trial and its seconds left, the second
@@ -181765,13 +181775,18 @@ index 09826b52602..0297d9538a5 100644
 +     * main screen again unless kept; the monitor, dual screen mode's default, is kept at once.
 +     * Refused (GammaosScreenArrangement.swapRefusal) outside dual screen mode with a monitor,
 +     * during a trial of either kind, while a presentation is shown, for a game that would restart,
-+     * and within SWAP_GAP_MS of the last swap. Returns "trial panel SECONDS", "main monitor" or
-+     * "main panel" (nothing to change), or "error: REASON".
++     * and within SWAP_GAP_MS of the last swap; and as busy while a change is still to be applied.
++     * Returns "trial panel SECONDS" (the seconds left after the swap, rounded down), "main
++     * monitor" or "main panel" (nothing to change), or "error: REASON".
 +     */
-+    String gammaosTryMainLocked(boolean panel, boolean resolutionTrial, boolean gameRestarts) {
++    String gammaosTryMainLocked(boolean panel, boolean resolutionTrial, boolean presentation,
++            boolean gameRestarts) {
 +        final boolean dual = !TextUtils.isEmpty(mGammaosMainPublished);
 +        final boolean panelNow = "panel".equals(mGammaosMainPublished);
 +        if (mGammaosMainTrial != null) return "error: trial";
++        // A change the mode watch is still to apply (a revert within SWAP_GAP_MS of its swap): the
++        // main screen published is about to change, so it can't say what is there.
++        if (dual && gammaosMainChangedLocked()) return "error: busy";
 +        if (dual && panel == panelNow) {
 +            if (!panel && GammaosScreenArrangement.mainIsPanel(
 +                    SystemProperties.get(GammaosScreenArrangement.MAIN_PROP, ""))) {
@@ -181780,7 +181795,7 @@ index 09826b52602..0297d9538a5 100644
 +            return "main " + mGammaosMainPublished;
 +        }
 +        final String refusal = GammaosScreenArrangement.swapRefusal(dual, resolutionTrial,
-+                mGammaosPresentations.size() > 0, gameRestarts, gammaosSinceSwapMs());
++                presentation, gameRestarts, gammaosSinceSwapMs());
 +        if (refusal != null) return "error: " + refusal;
 +        if (panel) {
 +            mGammaosMainTrial = "panel";
@@ -181804,7 +181819,9 @@ index 09826b52602..0297d9538a5 100644
 +            if (panel) gammaosEndMainTrialLocked("not arranged");
 +            return "error: not-dual";
 +        }
-+        return panel ? "trial panel " + (GammaosScreenArrangement.TRIAL_MS + 999) / 1000
++        // What is left of the trial after the swap, rounded down: Nano's prompt ends before it.
++        return panel ? "trial panel "
++                + Math.max(0, mGammaosMainTrialEnds - SystemClock.uptimeMillis()) / 1000
 +                : "main monitor";
 +    }
 +
@@ -181865,7 +181882,7 @@ index 09826b52602..0297d9538a5 100644
      @VisibleForTesting
      void updateLogicalDisplays() {
          synchronized (mSyncRoot) {
-@@ -694,6 +1076,60 @@ class LogicalDisplayMapper implements DisplayDeviceRepository.Listener {
+@@ -694,6 +1070,65 @@ class LogicalDisplayMapper implements DisplayDeviceRepository.Listener {
  
      private void updateLogicalDisplaysLocked(int diff) {
          updateLogicalDisplaysLocked(diff, /* isSecondLoop= */ false);
@@ -181882,25 +181899,30 @@ index 09826b52602..0297d9538a5 100644
 +     * controller on (CONTROLLER_PROP, -1 for display 0).
 +     */
 +    private void gammaosPublishSecondLocked() {
-+        // A display that is gone shows no presentation: its count must not refuse swaps for good.
-+        for (int i = mGammaosPresentations.size() - 1; i >= 0; i--) {
-+            if (mLogicalDisplays.get(mGammaosPresentations.keyAt(i)) == null) {
-+                mGammaosPresentations.removeAt(i);
-+            }
-+        }
++        // The main screen is display 0's device. A panel there makes the monitor beside it the
++        // second screen, also with other panels on (on a two-panel device each is a secondary
++        // display too, maybe with a lower id than the monitor's); otherwise the first panel beside
++        // the monitor is.
++        final LogicalDisplay display0 = mLogicalDisplays.get(DEFAULT_DISPLAY);
++        final DisplayDevice device0 = display0 != null
++                ? display0.getPrimaryDisplayDeviceLocked() : null;
++        final boolean panelIs0 = device0 != null
++                && !gammaosIsMonitor(device0.getDisplayDeviceInfoLocked());
 +        int second = Display.INVALID_DISPLAY;
-+        boolean monitorSecond = false;
 +        for (int i = 0; i < mLogicalDisplays.size(); i++) {
 +            final LogicalDisplay display = mLogicalDisplays.valueAt(i);
 +            if (display.getDisplayIdLocked() != DEFAULT_DISPLAY && display.isValidLocked()
 +                    && display.isEnabledLocked() && display.isGammaosSecondaryPanelLocked()) {
-+                second = display.getDisplayIdLocked();
 +                final DisplayDevice device = display.getPrimaryDisplayDeviceLocked();
-+                monitorSecond = device != null
-+                        && gammaosIsMonitor(device.getDisplayDeviceInfoLocked());
++                if (panelIs0 && (device == null
++                        || !gammaosIsMonitor(device.getDisplayDeviceInfoLocked()))) {
++                    continue;
++                }
++                second = display.getDisplayIdLocked();
 +                break;
 +            }
 +        }
++        final boolean monitorSecond = panelIs0 && second != Display.INVALID_DISPLAY;
 +        final String main = second == Display.INVALID_DISPLAY ? ""
 +                : (monitorSecond ? "panel" : "monitor");
 +        final int controller = GammaosScreenArrangement.controllerDisplay(
@@ -181926,7 +181948,7 @@ index 09826b52602..0297d9538a5 100644
      }
  
      /**
-@@ -999,9 +1435,10 @@ class LogicalDisplayMapper implements DisplayDeviceRepository.Listener {
+@@ -999,9 +1434,10 @@ class LogicalDisplayMapper implements DisplayDeviceRepository.Listener {
          // Get the new display group if a change is needed, if display group name is empty and
          // {@code DisplayDeviceInfo.FLAG_OWN_DISPLAY_GROUP} is not set, the display is assigned
          // to the default display group.
@@ -181940,7 +181962,7 @@ index 09826b52602..0297d9538a5 100644
  
          final boolean hasOwnDisplayGroup = groupId != Display.DEFAULT_DISPLAY_GROUP;
          final boolean needsDeviceDisplayGroup =
-@@ -1163,6 +1600,12 @@ class LogicalDisplayMapper implements DisplayDeviceRepository.Listener {
+@@ -1163,6 +1599,12 @@ class LogicalDisplayMapper implements DisplayDeviceRepository.Listener {
                      )
              );
              setEnabledLocked(newDisplay, displayLayout.isEnabled());
@@ -187682,8 +187704,24 @@ index 2efa9b268e8..d22fe456625 100644
                  inOutConfig.orientation = ORIENTATION_LANDSCAPE;
              } else {
                  inOutConfig.orientation = (inOutConfig.screenWidthDp <= inOutConfig.screenHeightDp)
+diff --git a/frameworks/base/services/core/java/com/android/server/wm/WindowManagerInternal.java b/frameworks/base/services/core/java/com/android/server/wm/WindowManagerInternal.java
+index ea995d713ae..2893cf3e8c8 100644
+--- a/frameworks/base/services/core/java/com/android/server/wm/WindowManagerInternal.java
++++ b/frameworks/base/services/core/java/com/android/server/wm/WindowManagerInternal.java
+@@ -1096,4 +1096,11 @@ public abstract class WindowManagerInternal {
+     public abstract int getTopVisibleDisplayIdForUid(int uid);
+ 
+     public abstract ScreenCapture.ScreenshotHardwareBuffer takeAssistScreenshot();
++
++    /**
++     * GammaOS: whether a presentation window (TYPE_PRESENTATION or TYPE_PRIVATE_PRESENTATION) is on
++     * any display now, an emulator's second screen. DisplayManagerService refuses a swap of dual
++     * screen mode's main screen meanwhile. Takes the window manager lock.
++     */
++    public abstract boolean gammaosHasPresentationWindow();
+ }
 diff --git a/frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java b/frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java
-index b05f9fb1fa4..e925cdec10e 100644
+index b05f9fb1fa4..7709a247d82 100644
 --- a/frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java
 +++ b/frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java
 @@ -5709,6 +5709,23 @@ public class WindowManagerService extends IWindowManager.Stub
@@ -187791,7 +187829,22 @@ index b05f9fb1fa4..e925cdec10e 100644
                  final int tokenDisplayId = target.getDisplayContent().getDisplayId();
                  if (tokenDisplayId != displayId) {
                      Slog.e(TAG, "isInputMethodClientFocus: display ID mismatch."
-@@ -9412,6 +9460,17 @@ public class WindowManagerService extends IWindowManager.Stub
+@@ -9182,6 +9230,14 @@ public class WindowManagerService extends IWindowManager.Stub
+             // WMS.takeAssistScreenshot takes care of the locking.
+             return WindowManagerService.this.takeAssistScreenshot();
+         }
++
++        @Override
++        public boolean gammaosHasPresentationWindow() {
++            synchronized (mGlobalLock) {
++                return mRoot.getWindow(w -> w.mAttrs.type == TYPE_PRESENTATION
++                        || w.mAttrs.type == TYPE_PRIVATE_PRESENTATION) != null;
++            }
++        }
+     }
+ 
+     private final class ImeTargetVisibilityPolicyImpl extends ImeTargetVisibilityPolicy {
+@@ -9412,6 +9468,17 @@ public class WindowManagerService extends IWindowManager.Stub
                  // Don't disturb transient animation by accident touch.
                  return;
              }
@@ -191477,7 +191530,7 @@ index 398be5f3fcd..8ab48e3e5f7 100644
      return {displayId, *it->second};
  }
 diff --git a/frameworks/native/services/inputflinger/dispatcher/InputDispatcher.cpp b/frameworks/native/services/inputflinger/dispatcher/InputDispatcher.cpp
-index c74822bf94d..d972cd56caa 100644
+index c74822bf94d..b26236072be 100644
 --- a/frameworks/native/services/inputflinger/dispatcher/InputDispatcher.cpp
 +++ b/frameworks/native/services/inputflinger/dispatcher/InputDispatcher.cpp
 @@ -40,6 +40,7 @@
@@ -191488,7 +191541,7 @@ index c74822bf94d..d972cd56caa 100644
  #include <cerrno>
  #include <cinttypes>
  #include <climits>
-@@ -95,6 +96,48 @@ static inline bool isNavigationKey(int32_t keyCode) {
+@@ -95,6 +96,61 @@ static inline bool isNavigationKey(int32_t keyCode) {
      }
  }
  
@@ -191534,10 +191587,23 @@ index c74822bf94d..d972cd56caa 100644
 +    return gammaosControllerDisplay();
 +}
 +
++// Thimsy: a test's value for gammaosNanoAppInFront(), or -1 for the properties.
++std::atomic<int32_t> sGammaosAppInFrontForTest{-1};
++
++// Thimsy: an app Nano started is in front (sys.gammaos.nano.app_launched) and Nano's menus are not
++// over it (sys.gammaos.nano.show_overlay). Controller Focus moves the controller only then: Nano's
++// home and menus read the pads themselves, so an app getting them too would act on the same presses.
++bool gammaosNanoAppInFront() {
++    const int32_t test = sGammaosAppInFrontForTest.load(std::memory_order_relaxed);
++    if (test >= 0) return test != 0;
++    return base::GetBoolProperty("sys.gammaos.nano.app_launched", false) &&
++            !base::GetBoolProperty("sys.gammaos.nano.show_overlay", false);
++}
++
  // Input tracing is only available on debuggable builds (userdebug and eng) when the feature
  // flag is enabled. When the flag is changed, tracing will only be available after reboot.
  bool isInputTracingEnabled() {
-@@ -855,6 +898,20 @@ std::pair<bool /*cancelPointers*/, bool /*cancelNonPointers*/> expandCancellatio
+@@ -855,6 +911,27 @@ std::pair<bool /*cancelPointers*/, bool /*cancelNonPointers*/> expandCancellatio
  
  } // namespace
  
@@ -191555,10 +191621,17 @@ index c74822bf94d..d972cd56caa 100644
 +    sGammaosControllerForTest.store(displayId.value_or(INT32_MIN), std::memory_order_relaxed);
 +}
 +
++// Thimsy: sets whether an app Nano started is in front, for inputflinger_tests (std::nullopt: the
++// properties again).
++void gammaosSetNanoAppInFrontForTest(std::optional<bool> inFront);
++void gammaosSetNanoAppInFrontForTest(std::optional<bool> inFront) {
++    sGammaosAppInFrontForTest.store(inFront ? (*inFront ? 1 : 0) : -1, std::memory_order_relaxed);
++}
++
  // --- InputDispatcher ---
  
  InputDispatcher::InputDispatcher(InputDispatcherPolicyInterface& policy)
-@@ -1137,10 +1194,41 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
+@@ -1137,10 +1214,36 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
              // cleared together with drop_input by nano's overlayHide(), so this
              // gate never blocks a legitimate app launch or resume (those run with
              // show_overlay=0/unset).
@@ -191580,9 +191653,6 @@ index c74822bf94d..d972cd56caa 100644
                  !android::base::GetBoolProperty("sys.gammaos.nano.show_overlay", false)) {
 -                android::base::SetProperty("sys.gammaos.nano.drop_input", "0");
 +                int32_t keysDisplay = mFocusedDisplayId;
-+                // Controller Focus holding the controller on the second screen: a window gaining
-+                // focus there counts too (the game Nano starts gains it on display 0).
-+                const int32_t heldDisplay = gammaosControllerDisplay();
 +                if (gammaosSecondDisplay() != ADISPLAY_ID_NONE) {
 +                    keysDisplay = ADISPLAY_ID_DEFAULT;
 +                } else if (pin >= 0) {
@@ -191593,15 +191663,13 @@ index c74822bf94d..d972cd56caa 100644
 +                }
 +                const sp<WindowInfoHandle> focused =
 +                        getWindowHandleLocked(typedEntry->connectionToken);
-+                if (focused == nullptr || focused->getInfo()->displayId == keysDisplay ||
-+                    (heldDisplay != ADISPLAY_ID_NONE &&
-+                     focused->getInfo()->displayId == heldDisplay)) {
++                if (focused == nullptr || focused->getInfo()->displayId == keysDisplay) {
 +                    android::base::SetProperty("sys.gammaos.nano.drop_input", "0");
 +                }
              }
              break;
          }
-@@ -1184,7 +1272,12 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
+@@ -1184,7 +1287,12 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
                      resetKeyRepeatLocked();
                  }
              }
@@ -191615,7 +191683,7 @@ index c74822bf94d..d972cd56caa 100644
                  android::base::GetBoolProperty("sys.gammaos.nano.drop_input", false)) {
                  // GammaOS Nano: while drop_input is set (the overlay is shown and
                  // handles input itself via evdev), drop ALL keys to the app at
-@@ -1224,8 +1317,13 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
+@@ -1224,8 +1332,13 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
                      dropReason = DropReason::POLICY;
                  }
              }
@@ -191630,7 +191698,7 @@ index c74822bf94d..d972cd56caa 100644
                  dropReason = DropReason::POLICY;
              }
              if (dropReason == DropReason::NOT_DROPPED && isStaleEvent(currentTime, *motionEntry)) {
-@@ -1299,6 +1397,13 @@ bool InputDispatcher::shouldPruneInboundQueueLocked(const MotionEntry& motionEnt
+@@ -1299,6 +1412,13 @@ bool InputDispatcher::shouldPruneInboundQueueLocked(const MotionEntry& motionEnt
      // the touch into the other window.
      if (isPointerDownEvent && mAwaitedFocusedApplication != nullptr) {
          const int32_t displayId = motionEntry.displayId;
@@ -191644,7 +191712,7 @@ index c74822bf94d..d972cd56caa 100644
          const auto [x, y] = resolveTouchedPosition(motionEntry);
          const bool isStylus = isPointerFromStylus(motionEntry, /*pointerIndex=*/0);
  
-@@ -2212,8 +2317,22 @@ int32_t InputDispatcher::getTargetDisplayId(const EventEntry& entry) {
+@@ -2212,8 +2332,22 @@ int32_t InputDispatcher::getTargetDisplayId(const EventEntry& entry) {
              // For global navigation keys (HOME/BACK/RECENTS), deliberately do not trust the
              // device-reported display id. Instead, mark them as "no specific display" so the
              // final return uses the top-focused display (mFocusedDisplayId).
@@ -191668,7 +191736,7 @@ index c74822bf94d..d972cd56caa 100644
              } else {
                  displayId = keyEntry.displayId;
              }
-@@ -2353,7 +2472,37 @@ sp<WindowInfoHandle> InputDispatcher::findFocusedWindowTargetLocked(
+@@ -2353,7 +2487,37 @@ sp<WindowInfoHandle> InputDispatcher::findFocusedWindowTargetLocked(
      // To obtain this behavior, we must serialize key events with respect to all
      // prior input events.
      if (entry.type == EventEntry::Type::KEY) {
@@ -191707,7 +191775,7 @@ index c74822bf94d..d972cd56caa 100644
              nextWakeupTime = std::min(nextWakeupTime, *mKeyIsWaitingForEventsTimeout);
              outInjectionResult = InputEventInjectionResult::PENDING;
              return nullptr;
-@@ -3717,7 +3866,15 @@ void InputDispatcher::dispatchPointerDownOutsideFocus(uint32_t source, int32_t a
+@@ -3717,7 +3881,15 @@ void InputDispatcher::dispatchPointerDownOutsideFocus(uint32_t source, int32_t a
          return;
      }
  
@@ -191724,7 +191792,7 @@ index c74822bf94d..d972cd56caa 100644
      if (focusedToken == token) {
          // ignore since token is focused
          return;
-@@ -4471,11 +4628,34 @@ void InputDispatcher::notifyConfigurationChanged(const NotifyConfigurationChange
+@@ -4471,11 +4643,48 @@ void InputDispatcher::notifyConfigurationChanged(const NotifyConfigurationChange
  }
  
  void InputDispatcher::notifyKey(const NotifyKeyArgs& args) {
@@ -191732,21 +191800,35 @@ index c74822bf94d..d972cd56caa 100644
 +    // keyboards, a USB or Bluetooth pad) carries no display, so the policy, the dispatcher and the
 +    // app all see the main screen's: the top focused display, always display 0 there. With
 +    // Controller Focus on the second screen it carries that screen's instead (HOME and APP_SWITCH
-+    // excepted), while an app there has focus: with none the main screen's game keeps it.
-+    if (!(args.policyFlags & POLICY_FLAG_INJECTED) && gammaosSecondDisplay() != ADISPLAY_ID_NONE) {
++    // excepted), while an app Nano started is in front and an app there is focused. In Nano's home
++    // and menus, and with no app there (an emulator's presentation alone is none), the main screen
++    // keeps it. A key's up goes where its down went, so a focus change between them leaves no key
++    // held down in an app.
++    if (!mGammaosRouted && !(args.policyFlags & POLICY_FLAG_INJECTED) &&
++        gammaosSecondDisplay() != ADISPLAY_ID_NONE) {
 +        int32_t target = gammaosControllerKeyDisplay(args.keyCode);
++        if (target != ADISPLAY_ID_NONE && !gammaosNanoAppInFront()) target = ADISPLAY_ID_NONE;
 +        if (target != ADISPLAY_ID_NONE) {
 +            std::scoped_lock _l(mLock);
 +            if (mFocusedApplicationHandlesByDisplay.find(target) ==
-+                        mFocusedApplicationHandlesByDisplay.end() &&
-+                mFocusResolver.getFocusedWindowToken(target) == nullptr) {
++                mFocusedApplicationHandlesByDisplay.end()) {
 +                target = ADISPLAY_ID_NONE;
 +            }
++        }
++        const int64_t key =
++                int64_t((uint64_t(uint32_t(args.deviceId)) << 32) | uint32_t(args.keyCode));
++        if (args.action == AKEY_EVENT_ACTION_DOWN) {   // a repeat goes where the first down went
++            target = mGammaosKeyTargets.try_emplace(key, target).first->second;
++        } else if (const auto it = mGammaosKeyTargets.find(key); it != mGammaosKeyTargets.end()) {
++            target = it->second;
++            mGammaosKeyTargets.erase(it);
 +        }
 +        if (args.displayId != target) {
 +            NotifyKeyArgs mainArgs(args);
 +            mainArgs.displayId = target;
++            mGammaosRouted = true;
 +            notifyKey(mainArgs);
++            mGammaosRouted = false;
 +            return;
 +        }
 +    }
@@ -191761,7 +191843,7 @@ index c74822bf94d..d972cd56caa 100644
      //  - POWER (keyCode 26): PhoneWindowManager must see the FULL power gesture
      //    (down+up) to toggle the overlay reliably; dropping it here would strand
      //    the power single-key detector (the "every other press" bug).
-@@ -4498,6 +4678,9 @@ void InputDispatcher::notifyKey(const NotifyKeyArgs& args) {
+@@ -4498,6 +4707,9 @@ void InputDispatcher::notifyKey(const NotifyKeyArgs& args) {
      if (android::base::GetBoolProperty("sys.gammaos.nano.drop_input", false)
              && !gammaSlideKey
              && args.keyCode != 4 /* AKEYCODE_BACK */
@@ -191771,7 +191853,7 @@ index c74822bf94d..d972cd56caa 100644
              && args.keyCode != 26 /* AKEYCODE_POWER */
              && args.keyCode != 24 /* AKEYCODE_VOLUME_UP */
              && args.keyCode != 25 /* AKEYCODE_VOLUME_DOWN */
-@@ -4585,8 +4768,54 @@ bool InputDispatcher::shouldSendKeyToInputFilterLocked(const NotifyKeyArgs& args
+@@ -4585,8 +4797,74 @@ bool InputDispatcher::shouldSendKeyToInputFilterLocked(const NotifyKeyArgs& args
  }
  
  void InputDispatcher::notifyMotion(const NotifyMotionArgs& args) {
@@ -191779,23 +191861,43 @@ index c74822bf94d..d972cd56caa 100644
 -    if (android::base::GetBoolProperty("sys.gammaos.nano.drop_input", false)) {
 +    // Thimsy: in dual screen mode a device's non-pointer motion (sticks, a trackball) carries no
 +    // display, like its keys (notifyKey): it goes to the main screen's focused window, or to the
-+    // second screen's while Controller Focus holds the controller there.
-+    if (!(args.policyFlags & POLICY_FLAG_INJECTED) &&
++    // second screen's while Controller Focus holds the controller there, by the keys' rule. When a
++    // joystick's events move to the other screen, the app they leave gets the stick centred first
++    // (all axes 0, a joystick's neutral), so no stick is left held there.
++    if (!mGammaosRouted && !(args.policyFlags & POLICY_FLAG_INJECTED) &&
 +        !isFromSource(args.source, AINPUT_SOURCE_CLASS_POINTER) &&
 +        gammaosSecondDisplay() != ADISPLAY_ID_NONE) {
 +        int32_t target = gammaosControllerDisplay();
++        if (target != ADISPLAY_ID_NONE && !gammaosNanoAppInFront()) target = ADISPLAY_ID_NONE;
 +        if (target != ADISPLAY_ID_NONE) {   // as for a key (notifyKey)
 +            std::scoped_lock _l(mLock);
 +            if (mFocusedApplicationHandlesByDisplay.find(target) ==
-+                        mFocusedApplicationHandlesByDisplay.end() &&
-+                mFocusResolver.getFocusedWindowToken(target) == nullptr) {
++                mFocusedApplicationHandlesByDisplay.end()) {
 +                target = ADISPLAY_ID_NONE;
 +            }
 +        }
-+        if (args.displayId != target) {
++        std::optional<int32_t> left;   // the display a joystick's events leave
++        if (isFromSource(args.source, AINPUT_SOURCE_JOYSTICK)) {
++            const auto it = mGammaosStickTargets.find(args.deviceId);
++            if (it != mGammaosStickTargets.end() && it->second != target) left = it->second;
++            mGammaosStickTargets[args.deviceId] = target;
++        }
++        if (left || args.displayId != target) {
++            mGammaosRouted = true;
++            if (left) {
++                NotifyMotionArgs centre(args);
++                {
++                    std::scoped_lock _l(mLock);
++                    centre.id = mIdGenerator.nextId();
++                }
++                centre.displayId = *left;
++                for (PointerCoords& coords : centre.pointerCoords) coords.clear();
++                notifyMotion(centre);
++            }
 +            NotifyMotionArgs mainArgs(args);
 +            mainArgs.displayId = target;
 +            notifyMotion(mainArgs);
++            mGammaosRouted = false;
 +            return;
 +        }
 +    }
@@ -191828,6 +191930,25 @@ index c74822bf94d..d972cd56caa 100644
          return;
      }
      if (debugInboundEventDetails()) {
+diff --git a/frameworks/native/services/inputflinger/dispatcher/InputDispatcher.h b/frameworks/native/services/inputflinger/dispatcher/InputDispatcher.h
+index 9b15e2d1409..6186f1b75f3 100644
+--- a/frameworks/native/services/inputflinger/dispatcher/InputDispatcher.h
++++ b/frameworks/native/services/inputflinger/dispatcher/InputDispatcher.h
+@@ -183,6 +183,14 @@ private:
+ 
+     sp<Looper> mLooper;
+ 
++    // Thimsy: dual screen mode's Controller Focus (notifyKey, notifyMotion): the display each key
++    // went to at its down, so its up goes there too; the display each joystick's last event went
++    // to; and whether the event being notified was routed already. Only the thread that notifies
++    // (the reader's) touches them.
++    std::unordered_map<int64_t, int32_t> mGammaosKeyTargets;
++    std::unordered_map<int32_t, int32_t> mGammaosStickTargets;
++    bool mGammaosRouted = false;
++
+     std::shared_ptr<const EventEntry> mPendingEvent GUARDED_BY(mLock);
+     std::deque<std::shared_ptr<const EventEntry>> mInboundQueue GUARDED_BY(mLock);
+     std::deque<std::shared_ptr<const EventEntry>> mRecentQueue GUARDED_BY(mLock);
 diff --git a/frameworks/native/services/inputflinger/reader/EventHub.cpp b/frameworks/native/services/inputflinger/reader/EventHub.cpp
 index 2697ae1d368..5dc03644768 100644
 --- a/frameworks/native/services/inputflinger/reader/EventHub.cpp
@@ -191848,10 +191969,10 @@ index 2697ae1d368..5dc03644768 100644
      for (size_t i = 0; i < N && i <= KEY_MAX; i++) {
          int32_t sc = scanCodes[i];
 diff --git a/frameworks/native/services/inputflinger/tests/InputDispatcher_test.cpp b/frameworks/native/services/inputflinger/tests/InputDispatcher_test.cpp
-index f0f4d93ecd3..b5d9799d238 100644
+index f0f4d93ecd3..3dc26df0422 100644
 --- a/frameworks/native/services/inputflinger/tests/InputDispatcher_test.cpp
 +++ b/frameworks/native/services/inputflinger/tests/InputDispatcher_test.cpp
-@@ -53,6 +53,12 @@ using android::os::InputEventInjectionSync;
+@@ -53,6 +53,15 @@ using android::os::InputEventInjectionSync;
  
  namespace android::inputdispatcher {
  
@@ -191860,11 +191981,14 @@ index f0f4d93ecd3..b5d9799d238 100644
 +void gammaosSetSecondDisplayForTest(std::optional<int32_t> displayId);
 +// Thimsy: and for sys.gammaos.display.controller (Controller Focus).
 +void gammaosSetControllerDisplayForTest(std::optional<int32_t> displayId);
++// Thimsy: and for whether an app Nano started is in front (sys.gammaos.nano.app_launched and
++// show_overlay), which Controller Focus needs.
++void gammaosSetNanoAppInFrontForTest(std::optional<bool> inFront);
 +
  using namespace ftl::flag_operators;
  using testing::AllOf;
  using testing::Not;
-@@ -615,7 +621,9 @@ private:
+@@ -615,7 +624,9 @@ private:
                  NotifySwitchArgs(InputEvent::nextId(), when, policyFlags, switchValues, switchMask);
      }
  
@@ -191875,7 +191999,7 @@ index f0f4d93ecd3..b5d9799d238 100644
          std::scoped_lock lock(mLock);
          mNotifyUserActivity.notify_all();
          mUserActivityPokeEvents.push({eventTime, eventType, displayId});
-@@ -12465,4 +12473,451 @@ TEST_F(InputDispatcherPointerInWindowTest, MultipleDevicesControllingOneMouse) {
+@@ -12465,4 +12476,563 @@ TEST_F(InputDispatcherPointerInWindowTest, MultipleDevicesControllingOneMouse) {
                                                  /*pointerId=*/0));
  }
  
@@ -191899,6 +192023,7 @@ index f0f4d93ecd3..b5d9799d238 100644
 +        InputDispatcherTest::SetUp();
 +        gammaosSetSecondDisplayForTest(SECOND_DISPLAY_ID);
 +        gammaosSetControllerDisplayForTest(ADISPLAY_ID_NONE);   // Controller Focus: Main screen
++        gammaosSetNanoAppInFrontForTest(true);                  // a game Nano started is in front
 +
 +        mGameApp = std::make_shared<FakeApplicationHandle>();
 +        mGame = sp<FakeWindowHandle>::make(mGameApp, mDispatcher, "Game", ADISPLAY_ID_DEFAULT);
@@ -191923,6 +192048,7 @@ index f0f4d93ecd3..b5d9799d238 100644
 +    void TearDown() override {
 +        gammaosSetSecondDisplayForTest(std::nullopt);
 +        gammaosSetControllerDisplayForTest(std::nullopt);
++        gammaosSetNanoAppInFrontForTest(std::nullopt);
 +        InputDispatcherTest::TearDown();
 +        mGame.clear();
 +        mBrowser.clear();
@@ -192324,6 +192450,116 @@ index f0f4d93ecd3..b5d9799d238 100644
 +    mGame->consumeKeyDown(ADISPLAY_ID_NONE);
 +    mGame->consumeKeyUp(ADISPLAY_ID_NONE);
 +    mBrowser->assertNoEvents();
++}
++
++// Nano's home or menus in front (no app Nano started, or its menus over it): Nano reads the pads
++// itself, so the controller stays with the main screen, whatever Controller Focus says.
++TEST_F(InputDispatcherThimsyDualScreenTest, ControllerFocus_NanosHomeKeepsTheController) {
++    gammaosSetControllerDisplayForTest(SECOND_DISPLAY_ID);
++    gammaosSetNanoAppInFrontForTest(false);
++    mDispatcher->notifyKey(
++            keyArgs(AKEY_EVENT_ACTION_DOWN, AKEYCODE_BUTTON_A, BTN_A, ADISPLAY_ID_NONE));
++    mDispatcher->notifyKey(
++            keyArgs(AKEY_EVENT_ACTION_UP, AKEYCODE_BUTTON_A, BTN_A, ADISPLAY_ID_NONE));
++    mGame->consumeKeyDown(ADISPLAY_ID_NONE);
++    mGame->consumeKeyUp(ADISPLAY_ID_NONE);
++    mDispatcher->notifyMotion(
++            MotionArgsBuilder(ACTION_DOWN, AINPUT_SOURCE_TRACKBALL)
++                    .displayId(ADISPLAY_ID_NONE)
++                    .pointer(PointerBuilder(/*id=*/0, ToolType::FINGER).x(1).y(1))
++                    .build());
++    mGame->consumeMotionEvent(WithMotionAction(ACTION_DOWN));
++    mBrowser->assertNoEvents();
++}
++
++// A focused window with no focused app on the held screen is an emulator's presentation (its second
++// screen), not an app: the controller stays with the game on the main screen.
++TEST_F(InputDispatcherThimsyDualScreenTest, ControllerFocus_PresentationAloneIsNoApp) {
++    gammaosSetControllerDisplayForTest(SECOND_DISPLAY_ID);
++    mDispatcher->setFocusedApplication(SECOND_DISPLAY_ID, nullptr);
++    mDispatcher->notifyKey(
++            keyArgs(AKEY_EVENT_ACTION_DOWN, AKEYCODE_BUTTON_A, BTN_A, ADISPLAY_ID_NONE));
++    mDispatcher->notifyKey(
++            keyArgs(AKEY_EVENT_ACTION_UP, AKEYCODE_BUTTON_A, BTN_A, ADISPLAY_ID_NONE));
++    mGame->consumeKeyDown(ADISPLAY_ID_NONE);
++    mGame->consumeKeyUp(ADISPLAY_ID_NONE);
++    mBrowser->assertNoEvents();
++}
++
++// A key's up goes where its down went, though an app gained or lost focus on the held screen
++// between them: no key is left held down in either app.
++TEST_F(InputDispatcherThimsyDualScreenTest, ControllerFocus_KeyUpGoesWhereItsDownWent) {
++    gammaosSetControllerDisplayForTest(SECOND_DISPLAY_ID);
++    mDispatcher->setFocusedApplication(SECOND_DISPLAY_ID, nullptr);
++    mDispatcher->notifyKey(
++            keyArgs(AKEY_EVENT_ACTION_DOWN, AKEYCODE_BUTTON_A, BTN_A, ADISPLAY_ID_NONE));
++    mGame->consumeKeyDown(ADISPLAY_ID_NONE);
++    mDispatcher->setFocusedApplication(SECOND_DISPLAY_ID, mBrowserApp);
++    mDispatcher->notifyKey(
++            keyArgs(AKEY_EVENT_ACTION_UP, AKEYCODE_BUTTON_A, BTN_A, ADISPLAY_ID_NONE));
++    mGame->consumeKeyUp(ADISPLAY_ID_NONE);
++    mDispatcher->notifyKey(
++            keyArgs(AKEY_EVENT_ACTION_DOWN, AKEYCODE_BUTTON_B, BTN_B, ADISPLAY_ID_NONE));
++    mBrowser->consumeKeyDown(SECOND_DISPLAY_ID);
++    mDispatcher->setFocusedApplication(SECOND_DISPLAY_ID, nullptr);
++    mDispatcher->notifyKey(
++            keyArgs(AKEY_EVENT_ACTION_UP, AKEYCODE_BUTTON_B, BTN_B, ADISPLAY_ID_NONE));
++    mBrowser->consumeKeyUp(SECOND_DISPLAY_ID);
++    mGame->assertNoEvents();
++    mBrowser->assertNoEvents();
++}
++
++// A stick held while its events move to the other screen is centred in the app it leaves.
++TEST_F(InputDispatcherThimsyDualScreenTest, ControllerFocus_StickIsCentredWhereItWas) {
++    gammaosSetControllerDisplayForTest(SECOND_DISPLAY_ID);
++    auto stick = [](float x) {
++        return MotionArgsBuilder(ACTION_MOVE, AINPUT_SOURCE_JOYSTICK)
++                .displayId(ADISPLAY_ID_NONE)
++                .pointer(PointerBuilder(/*id=*/0, ToolType::UNKNOWN).x(x).y(0.5))
++                .build();
++    };
++    mDispatcher->notifyMotion(stick(0.5));
++    mBrowser->consumeMotionEvent(AllOf(WithMotionAction(ACTION_MOVE),
++                                       WithDisplayId(SECOND_DISPLAY_ID), WithCoords(0.5, 0.5)));
++    mDispatcher->setFocusedApplication(SECOND_DISPLAY_ID, nullptr);
++    mDispatcher->notifyMotion(stick(0.25));
++    mBrowser->consumeMotionEvent(AllOf(WithMotionAction(ACTION_MOVE),
++                                       WithDisplayId(SECOND_DISPLAY_ID), WithCoords(0, 0)));
++    mGame->consumeMotionEvent(AllOf(WithMotionAction(ACTION_MOVE), WithCoords(0.25, 0.5)));
++    mGame->assertNoEvents();
++    mBrowser->assertNoEvents();
++}
++
++// Recents (APP_SWITCH) stays with the main screen, like Home.
++TEST_F(InputDispatcherThimsyDualScreenTest, ControllerFocus_AppSwitchStaysOnTheMain) {
++    gammaosSetControllerDisplayForTest(SECOND_DISPLAY_ID);
++    mDispatcher->notifyKey(
++            keyArgs(AKEY_EVENT_ACTION_DOWN, AKEYCODE_APP_SWITCH, KEY_APPSELECT, ADISPLAY_ID_NONE));
++    mDispatcher->notifyKey(
++            keyArgs(AKEY_EVENT_ACTION_UP, AKEYCODE_APP_SWITCH, KEY_APPSELECT, ADISPLAY_ID_NONE));
++    mGame->consumeKeyDown(ADISPLAY_ID_NONE);
++    mGame->consumeKeyUp(ADISPLAY_ID_NONE);
++    mBrowser->assertNoEvents();
++}
++
++// A pad's B the held screen's app leaves unhandled falls back to Back there, as on display 0.
++TEST_F(InputDispatcherThimsyDualScreenTest, ControllerFocus_FallbackBackGoesToTheHeldApp) {
++    gammaosSetControllerDisplayForTest(SECOND_DISPLAY_ID);
++    mFakePolicy->setUnhandledKeyHandler([](const KeyEvent& event) {
++        return KeyEventBuilder(event).keyCode(AKEYCODE_BACK).build();
++    });
++    for (const int32_t action : {AKEY_EVENT_ACTION_DOWN, AKEY_EVENT_ACTION_UP}) {
++        mDispatcher->notifyKey(keyArgs(action, AKEYCODE_BUTTON_B, BTN_B, ADISPLAY_ID_NONE));
++        std::unique_ptr<KeyEvent> b = mBrowser->consumeKey(/*handled=*/false);
++        ASSERT_NE(nullptr, b);
++        ASSERT_THAT(*b, AllOf(WithKeyAction(action), WithKeyCode(AKEYCODE_BUTTON_B)));
++        std::unique_ptr<KeyEvent> back = mBrowser->consumeKey();
++        ASSERT_NE(nullptr, back);
++        ASSERT_THAT(*back, AllOf(WithKeyAction(action), WithKeyCode(AKEYCODE_BACK),
++                                 WithFlags(AKEY_EVENT_FLAG_FALLBACK),
++                                 WithDisplayId(SECOND_DISPLAY_ID)));
++    }
++    mGame->assertNoEvents();
 +}
 +
  } // namespace android::inputdispatcher
