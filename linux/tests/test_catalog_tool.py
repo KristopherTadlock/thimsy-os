@@ -398,52 +398,70 @@ class CommittedCatalogTest(unittest.TestCase):
         problems, _w = catalog.check(LINUX, release=True)
         self.assertTrue(any(p.startswith("anbernic-rg-arc-d: imported but not installable") for p in problems))
 
-    def test_rk3566_first_pass_fits_info(self):
-        """ROCKNIX's whole RK3566 list (docs/linux/firmware-sizes.md: any.dat, the overlay,
-        extra-firmware's aw88166_acf.bin, regulatory.db) fits the 64 MiB info FAT."""
+    def test_rk3566_info_stays_64_mib(self):
+        """OA-63: RK3566's largest device is the RG ARC-S with the USB adapter pack, on by
+        default for it (4.70 MiB). It fits 32 MiB; with 32 MiB of padding the info partition
+        stays 64 MiB, so the games start (2474 MiB) does not move."""
         fam = next(f for f in self.doc["families"] if f["family"] == "rk3566")
-        meas = fam["firmware_measured"]
-        self.assertEqual((fam["info_mib"], meas["files"], meas["bytes"]), (64, 293, 43853548))
-        ok, how = catalog.pack_fits([], 64 * MIB, {}, bound=meas)
+        pd = fam["firmware_measured"]["per_device"]
+        self.assertEqual((fam["info_mib"], pd["device"], pd["files"], pd["bytes"], pd["default_packs"]),
+                         (64, "anbernic-rg-arc-s", 67, 4928933, ["usb-adapters"]))
+        ok, how = catalog.pack_fits([], 32 * MIB, {}, bound=pd)
         self.assertTrue(ok, how)
-        self.assertIn("(2048 bytes each)", how)
-        ok, how = catalog.pack_fits([], 32 * MIB, {}, bound=meas)
-        self.assertFalse(ok, how)
+        self.assertIn("(1024 bytes each)", how)
+        self.assertEqual(catalog.fit_step_mib(None, None, pd), 32)
+        self.assertEqual(catalog.right_size_mib(None, None, pd), 64)
 
     def test_every_family_has_its_right_info_size(self):
-        """OA-61, firmware-sizes.md: the smallest 32 MiB step that holds the measured list.
-        H700 32 MiB, SM8550 192 (its 160.2 MiB list misses 160 by the cluster slack), the rest
-        64. No size is fixed yet: no card has shipped."""
+        """OA-63, firmware-sizes.md: the smallest 32 MiB step that holds the largest single
+        device's list (measured at linux-firmware 20261124, default packs included), plus 32 MiB
+        of padding. 64 MiB for H700, the Rockchip and Amlogic families, SDM845, SM4450 and
+        SM6115; 96 MiB for SM8250, SM8550, SM8650 and SM8750. No size is fixed yet."""
         sizes = {f["family"]: f["info_mib"] for f in self.doc["families"]}
-        self.assertEqual(sizes, {f: {"h700": 32, "sm8550": 192}.get(f, 64) for f in sizes})
+        self.assertEqual(sizes, {"h700": 64, "rk3326": 64, "rk3399": 64, "rk3566": 64, "rk3576": 64, "rk3588": 64,
+                                 "s922x": 64, "sdm845": 64, "sm4450": 64, "sm6115": 64, "sm8250": 96, "sm8550": 96,
+                                 "sm8650": 96, "sm8750": 96})
         for f in self.doc["families"]:
             with self.subTest(family=f["family"]):
+                pd = f["firmware_measured"]["per_device"]
                 self.assertIs(f["info_fixed"], False)
-                self.assertEqual(catalog.right_size_mib(None, None, f["firmware_measured"]), f["info_mib"])
-                ok, how = catalog.pack_fits([], f["info_mib"] * MIB, {}, bound=f["firmware_measured"])
-                self.assertTrue(ok, how)
-                if f["info_mib"] > 32:
-                    ok, how = catalog.pack_fits([], (f["info_mib"] - 32) * MIB, {}, bound=f["firmware_measured"])
-                    self.assertFalse(ok, how)
-        rk3588 = next(f for f in self.doc["families"] if f["family"] == "rk3588")["firmware_measured"]
-        self.assertEqual(catalog.right_size_mib(None, None, dict(rk3588, bytes=rk3588["bytes"] + 2 * MIB)), 96)
+                self.assertEqual(pd["linux_firmware_tag"], "20261124")
+                step = f["info_mib"] - catalog.INFO_PADDING_MIB
+                self.assertEqual(catalog.fit_step_mib(None, None, pd), step)
+                self.assertEqual(catalog.right_size_mib(None, None, pd), f["info_mib"])
+                self.assertTrue(catalog.pack_fits([], step * MIB, {}, bound=pd)[0])
+                if step > 32:
+                    self.assertFalse(catalog.pack_fits([], (step - 32) * MIB, {}, bound=pd)[0])
+                # the padding is free space on the card: at least 32 MiB more than the step leaves
+                self.assertGreaterEqual(catalog.info_free_bytes(f["info_mib"], None, None, pd),
+                                        catalog.info_free_bytes(step, None, None, pd) + 31 * MIB)
+        sm8550 = next(f for f in self.doc["families"] if f["family"] == "sm8550")["firmware_measured"]["per_device"]
+        self.assertEqual((sm8550["device"], sm8550["bytes"]), ("ayn-thor", 44980626))
+        # SM8250's largest device needs 33.58 MiB: just over 32, so 64 plus the padding
+        sm8250 = next(f for f in self.doc["families"] if f["family"] == "sm8250")["firmware_measured"]["per_device"]
+        self.assertEqual(catalog.right_size_mib(None, None, dict(sm8250, bytes=30 * MIB)), 64)
 
-    def test_build_reports_each_familys_right_size(self):
+    def test_build_reports_each_familys_size_largest_device_and_padding(self):
         _files, report = catalog.build(LINUX)
-        lines = {l.split(":")[0]: l for l in report}
-        self.assertEqual(len([f for f in self.doc["families"] if f["family"] in lines]), 14)
-        self.assertIn("sm8550: info_mib 192, right size 192 MiB from the measured list, 29.42 MiB free at that size",
-                      lines["sm8550"])
-        self.assertTrue(lines["h700"].startswith("h700: info_mib 32, right size 32 MiB"), lines["h700"])
+        lines = {l.split(":")[0]: l for l in report if ": info_mib " in l}
+        self.assertEqual(sorted(lines), sorted(f["family"] for f in self.doc["families"]))
+        self.assertEqual(lines["sm8550"], "sm8550: info_mib 96, right size 96 MiB: the largest device, ayn-thor (24 "
+                         "files, 44980626 bytes at linux-firmware 20261124), fits 64 MiB, plus 32 MiB of padding; "
+                         "52.23 MiB free at 96 MiB")
+        self.assertEqual(lines["rk3566"], "rk3566: info_mib 64, right size 64 MiB: the largest device, "
+                         "anbernic-rg-arc-s (67 files, 4928933 bytes at linux-firmware 20261124), fits 32 MiB, plus "
+                         "32 MiB of padding; 58.64 MiB free at 64 MiB")
+        self.assertTrue(lines["h700"].startswith("h700: info_mib 64, right size 64 MiB: the largest device, "
+                                                 "anbernic-rg35xx-sp-v2-panel-ddr4 "), lines["h700"])
         self.assertNotIn("check refuses", "".join(report))
 
-    def test_check_refuses_a_family_whose_measured_list_does_not_fit(self):
+    def test_check_refuses_a_size_without_the_padding(self):
         doc = json.loads((LINUX / "catalog" / "catalog.json").read_text(encoding="utf-8"))
-        next(f for f in doc["families"] if f["family"] == "sm8550")["info_mib"] = 160
+        next(f for f in doc["families"] if f["family"] == "sm8550")["info_mib"] = 64
         problems, _w = catalog.check(LINUX, doc=doc)
-        self.assertTrue(any(p.startswith("sm8550: the measured firmware (133 files, 167933203 bytes) does not "
-                                         "fit the 160 MiB info FAT") and p.endswith("the right size is 192 MiB")
-                            for p in problems), problems)
+        self.assertIn("sm8550: info_mib is 64 MiB, the right size is 96 MiB: the largest device, ayn-thor (24 files, "
+                      "44980626 bytes at linux-firmware 20261124), fits 64 MiB, plus 32 MiB of padding; until "
+                      "info_fixed is true the size follows the rule (OA-63)", problems)
 
     def test_check_refuses_an_info_size_not_in_32_mib_steps(self):
         doc = json.loads((LINUX / "catalog" / "catalog.json").read_text(encoding="utf-8"))
@@ -455,45 +473,67 @@ class CommittedCatalogTest(unittest.TestCase):
         """While info_fixed is false the size is the rule's; once true it is kept."""
         doc = json.loads((LINUX / "catalog" / "catalog.json").read_text(encoding="utf-8"))
         h700 = next(f for f in doc["families"] if f["family"] == "h700")
-        h700["info_mib"] = 64
+        h700["info_mib"] = 96
         problems, _w = catalog.check(LINUX, doc=doc)
-        self.assertIn("h700: info_mib is 64 MiB, the right size for the measured firmware (15 files, 210118 bytes) "
-                      "is 32 MiB; until info_fixed is true the size follows the rule (OA-61)", problems)
+        self.assertIn("h700: info_mib is 96 MiB, the right size is 64 MiB: the largest device, "
+                      "anbernic-rg35xx-sp-v2-panel-ddr4 (6 files, 204442 bytes at linux-firmware 20261124), fits "
+                      "32 MiB, plus 32 MiB of padding; until info_fixed is true the size follows the rule (OA-63)",
+                      problems)
         h700["info_fixed"] = True
         self.assertEqual(catalog.check(LINUX, doc=doc)[0], [])
 
-    def test_check_refuses_a_fixed_size_the_list_outgrew(self):
+    def test_the_padding_absorbs_growth_once_fixed(self):
+        """A fixed size is kept: growth into the padding is fine, a list that no longer fits is
+        refused. Not fixed, the rule moves the size with the list."""
         doc = json.loads((LINUX / "catalog" / "catalog.json").read_text(encoding="utf-8"))
-        rk3588 = next(f for f in doc["families"] if f["family"] == "rk3588")
-        rk3588["info_fixed"] = True
+        sm8550 = next(f for f in doc["families"] if f["family"] == "sm8550")
+        pd = sm8550["firmware_measured"]["per_device"]
+        sm8550["info_fixed"] = True
         self.assertEqual(catalog.check(LINUX, doc=doc)[0], [])
-        rk3588["firmware_measured"]["bytes"] += 2 * MIB          # a newer linux-firmware tag
+        pd["bytes"] += 30 * MIB                                  # a newer tag: 72.9 MiB, into the padding
+        self.assertEqual(catalog.check(LINUX, doc=doc)[0], [])
+        pd["bytes"] += 30 * MIB                                  # 102.9 MiB: more than 96 MiB holds
         problems, _w = catalog.check(LINUX, doc=doc)
-        self.assertTrue(any(p.startswith("rk3588: the measured firmware (371 files, 66465479 bytes) does not fit "
-                                         "the 64 MiB info FAT") and p.endswith(
-                                             "the right size is 96 MiB. The size is fixed: narrow it to per-device "
-                                             "lists or move files to packs") for p in problems), problems)
-        rk3588["info_fixed"] = False                            # not fixed: the rule moves it to 96
+        self.assertTrue(any(p.startswith("sm8550: the largest device's list (ayn-thor) does not fit the 96 MiB "
+                                         "info FAT (") and p.endswith("The size is fixed: move files to packs")
+                            for p in problems), problems)
+        sm8550["info_fixed"] = False                            # not fixed: 128 MiB holds it, plus 32
         problems, _w = catalog.check(LINUX, doc=doc)
-        self.assertTrue(any(p.startswith("rk3588:") and p.endswith("the right size is 96 MiB") for p in problems),
+        self.assertTrue(any(p.startswith("sm8550: info_mib is 96 MiB, the right size is 160 MiB:") for p in problems),
                         problems)
 
     def test_check_counts_the_devices_lists_once_every_size_is_known(self):
-        """The real list replaces the measured total once the import has expanded it and every
-        size is known (check --sizes): here one device's list, the other devices dropped."""
+        """The real lists replace the measured largest device once the import has expanded
+        them and every size is known (check --sizes): here two devices' lists, the family's
+        other devices dropped. The largest list counts, its default pack included."""
         doc = json.loads((LINUX / "catalog" / "catalog.json").read_text(encoding="utf-8"))
-        doc["devices"] = [d for d in doc["devices"] if d["family"] != "rk3566" or d["id"] == "anbernic-rg-arc-d"]
-        d = next(x for x in doc["devices"] if x["id"] == "anbernic-rg-arc-d")
-        d["firmware"] = [fw_entry("rtw88/rtw8821c_fw.bin", {"kind": "linux-firmware", "tag": LF,
-                                                            "path": "rtw88/rtw8821c_fw.bin"}, declared_by=[])]
-        lists = [[e for e in d["firmware"]]]
-        self.assertEqual(catalog.family_right_size(None, lists, {"rtw88/rtw8821c_fw.bin": 139472}),
-                         (32, "the devices' lists"))
-        self.assertEqual(catalog.family_right_size({"files": 293, "bytes": 43853548}, lists, {}),
-                         (64, "the measured list"))                # a size not known: the measured total
-        problems = catalog.check(LINUX, doc=doc, sizes={"rk3566": {"rtw88/rtw8821c_fw.bin": 139472}})[0]
-        self.assertIn("rk3566: info_mib is 64 MiB, the right size for the devices' lists is 32 MiB; until "
-                      "info_fixed is true the size follows the rule (OA-61)", problems)
+        doc["devices"] = [d for d in doc["devices"]
+                          if d["family"] != "rk3566" or d["id"] in ("anbernic-rg-arc-d", "anbernic-rg-arc-s")]
+        by = {d["id"]: d for d in doc["devices"]}
+
+        def entry(path):
+            return fw_entry(path, {"kind": "linux-firmware", "tag": LF, "path": path}, declared_by=[])
+
+        by["anbernic-rg-arc-d"]["firmware"] = [entry("rtw88/rtw8821c_fw.bin")]
+        by["anbernic-rg-arc-s"]["firmware"] = [entry("small.bin")]
+        by["anbernic-rg-arc-s"]["packs"] = [{"id": "usb-adapters", "name": "x", "default": True,
+                                             "firmware": [dict(entry("usb.bin"), scope="pack")]}]
+        sizes = {"rtw88/rtw8821c_fw.bin": 20 * MIB, "small.bin": 1000, "usb.bin": 35 * MIB}
+        lists = OrderedDict([("anbernic-rg-arc-d", by["anbernic-rg-arc-d"]["firmware"]),
+                             ("anbernic-rg-arc-s", by["anbernic-rg-arc-s"]["firmware"]
+                              + by["anbernic-rg-arc-s"]["packs"][0]["firmware"])])
+        s = catalog.family_info_size(None, lists, sizes)
+        self.assertEqual((s["mib"], s["step"], s["padding"], s["device"], s["files"], s["bytes"], s["basis"]),
+                         (96, 64, 32, "anbernic-rg-arc-s", 2, 35 * MIB + 1000, "lists"))
+        pd = {"device": "x", "files": 1, "bytes": 1000, "linux_firmware_tag": "t", "default_packs": []}
+        self.assertEqual(catalog.family_info_size(pd, lists, {})["basis"], "measured")    # a size not known
+        problems = catalog.check(LINUX, doc=doc, sizes={"rk3566": sizes})[0]
+        self.assertIn("rk3566: info_mib is 64 MiB, the right size is 96 MiB: the largest device, anbernic-rg-arc-s "
+                      "(2 files, 36701160 bytes counted file by file), fits 64 MiB, plus 32 MiB of padding; until "
+                      "info_fixed is true the size follows the rule (OA-63)", problems)
+        by["anbernic-rg-arc-s"]["packs"][0]["default"] = False  # off: the ARC-D's 20 MiB is the largest
+        problems = catalog.check(LINUX, doc=doc, sizes={"rk3566": sizes})[0]
+        self.assertFalse([p for p in problems if p.startswith("rk3566:")], problems)
 
 
 # --- check rules --------------------------------------------------------------------------
@@ -583,7 +623,7 @@ class CheckRulesTest(unittest.TestCase):
             catalog.fat_geometry(1000)
 
     def test_fat_geometry_at_the_32_mib_steps(self):
-        """The sizes OA-61's rule gives or tests (docs/linux/firmware-sizes.md 2), by fatpack.rs's
+        """The sizes OA-63's rule gives or tests (docs/linux/firmware-sizes.md 3), by fatpack.rs's
         rule: the cluster doubles when the count would pass 32,768."""
         want = {32: (1024, 32623), 64: (2048, 32695), 96: (4096, 24547), 128: (4096, 32731),
                 160: (8192, 20467), 192: (8192, 24561), 256: (8192, 32749)}
@@ -593,10 +633,26 @@ class CheckRulesTest(unittest.TestCase):
                 self.assertEqual((g["bits"], g["cluster_bytes"], g["clusters"], g["root_entries"]),
                                  (16, cluster, clusters, 512))
 
+    def test_fat_geometry_at_96_mib(self):
+        """The Snapdragon families' 96 MiB info FAT, worked by hand: 196,608 sectors; 2 KiB
+        clusters would give about 49,000, past FAT16's 32,768, so 4 KiB (8 sectors). Each FAT
+        is 96 sectors ((24,547 + 2) * 2 bytes = 49,098, 95.9 sectors); 1 reserved sector, two
+        FATs and 32 root sectors put the data at sector 225 (byte 115,200), leaving 196,383
+        sectors: 24,547 clusters, 100,544,512 bytes (95.89 MiB)."""
+        g = catalog.fat_geometry(96 * MIB)
+        self.assertEqual(g, {"bits": 16, "cluster_bytes": 4096, "clusters": 24547, "root_entries": 512})
+        total = 96 * MIB // 512
+        fat_sectors = ((g["clusters"] + 2) * 2 + 511) // 512
+        data_start = 1 + 2 * fat_sectors + 512 * 32 // 512
+        self.assertEqual((total, fat_sectors, data_start), (196608, 96, 225))
+        self.assertEqual((total - data_start) // (g["cluster_bytes"] // 512), g["clusters"])
+        self.assertEqual(g["clusters"] * g["cluster_bytes"], 100544512)
+        self.assertGreater((96 * MIB // 512 - 1 - 2 * 192 - 32) // 4, 32768)       # 2 KiB is too small
+
     def test_right_size_steps(self):
-        """A measured list just under a step takes it; just over takes the next. The count
-        holds README.TXT, firmware.json, and for each total (the list's, the licence bound's) its
-        bytes, a cluster a file and 64 for folders."""
+        """A measured list just under a step takes it, plus 32 MiB of padding; just over takes
+        the next step, plus the padding. The count holds README.TXT, firmware.json, and for each
+        total (the list's, the licence bound's) its bytes, a cluster a file and 64 for folders."""
         def fits(mib, files, nbytes):
             return catalog.pack_fits([], mib * MIB, {}, bound={"files": files, "bytes": nbytes})[0]
 
@@ -611,27 +667,32 @@ class CheckRulesTest(unittest.TestCase):
                 under = room * cb + cb - 1                     # the most bytes that fit
                 self.assertTrue(fits(mib, 10, under))
                 self.assertFalse(fits(mib, 10, under + 1))
-                self.assertEqual(catalog.right_size_mib(None, None, {"files": 10, "bytes": under}), mib)
-                self.assertEqual(catalog.right_size_mib(None, None, {"files": 10, "bytes": under + 1}), mib + 32)
+                self.assertEqual(catalog.fit_step_mib(None, None, {"files": 10, "bytes": under}), mib)
+                self.assertEqual(catalog.fit_step_mib(None, None, {"files": 10, "bytes": under + 1}), mib + 32)
+                self.assertEqual(catalog.right_size_mib(None, None, {"files": 10, "bytes": under}), mib + 32)
+                self.assertEqual(catalog.right_size_mib(None, None, {"files": 10, "bytes": under + 1}), mib + 64)
         self.assertIsNone(catalog.right_size_mib(None, None, None))
-        with self.assertRaises(catalog.CatalogError) as cm:
-            catalog.right_size_mib(None, None, {"files": 10, "bytes": 300 * MIB})
-        self.assertIn("narrow it to per-device lists or move files to packs", str(cm.exception))
+        self.assertEqual(catalog.right_size_mib(None, None, {"files": 10, "bytes": 200 * MIB}), 256)
+        for nbytes in (230 * MIB, 300 * MIB):                  # 224 MiB has no room for the padding
+            with self.assertRaises(catalog.CatalogError) as cm:
+                catalog.right_size_mib(None, None, {"files": 10, "bytes": nbytes})
+            self.assertIn("with 32 MiB of padding: move files to packs", str(cm.exception))
 
     def test_right_size_from_a_list(self):
         """A list with every size known is counted file by file; a list with an unknown size
-        or an unexpanded pattern falls back to the measured total."""
+        or an unexpanded pattern falls back to the measured total. The padding comes on top."""
         meas = {"files": 2, "bytes": 40 * MIB}
         known = [{"path": "a/x.bin", "bytes": 20 * MIB}, {"path": "b/y.bin", "bytes": 1000}]
-        self.assertEqual(catalog.right_size_mib(known, None, meas), 32)
-        self.assertEqual(catalog.right_size_mib([{"path": "a/x.bin"}], {"a/x.bin": 40 * MIB}, None), 64)
-        self.assertEqual(catalog.right_size_mib([{"path": "a/x.bin"}], {}, meas), 64)
-        self.assertEqual(catalog.right_size_mib([{"path": "rt*/*", "unexpanded": True}], {}, meas), 64)
+        self.assertEqual(catalog.right_size_mib(known, None, meas), 64)
+        self.assertEqual(catalog.right_size_mib([{"path": "a/x.bin"}], {"a/x.bin": 40 * MIB}, None), 96)
+        self.assertEqual(catalog.right_size_mib([{"path": "a/x.bin"}], {}, meas), 96)
+        self.assertEqual(catalog.right_size_mib([{"path": "rt*/*", "unexpanded": True}], {}, meas), 96)
         self.assertIsNone(catalog.right_size_mib([{"path": "a/x.bin"}], {}, None))
-        self.assertEqual(catalog.right_size_mib([], None, meas), 32)    # nothing on the FAT but README
+        self.assertEqual(catalog.right_size_mib([], None, meas), 64)    # nothing on the FAT but README
         free = catalog.info_free_bytes(32, known)
         g = catalog.fat_geometry(32 * MIB)
         self.assertTrue(0 < free < g["clusters"] * g["cluster_bytes"] - 20 * MIB, free)
+        self.assertGreater(catalog.info_free_bytes(64, known), free + 31 * MIB)
 
 
 # --- build, lock, export on the synthetic family -----------------------------------------------
@@ -1266,38 +1327,55 @@ class OA62CatalogTest(unittest.TestCase):
         self.assertIn("vntwusb.fw", line)
 
     def test_each_family_has_its_largest_device_at_the_newest_tag(self):
-        """OA-62's measure: the largest device's list at linux-firmware 20261124 and the size
-        the rule gives (16 MiB free at least). Recorded, not applied: the rule would move every
-        any.dat family to 32 MiB, RK3566 included, against its 64 MiB layout plan (games at
-        2474 MiB), so the sizes wait for the owner."""
-        rule = {}
+        """OA-63's measure: the largest single device's list at linux-firmware 20261124, with
+        the packs that are on by default for it. On the USB adapter devices the pack is on, so
+        it is counted: RK3326's, RK3566's and S922X's largest devices are USB adapter devices."""
+        want = {"h700": ("anbernic-rg35xx-sp-v2-panel-ddr4", 6, 204442, []),
+                "rk3326": ("gameconsole-r33s", 65, 4872260, ["usb-adapters"]),
+                "rk3399": ("anbernic-rg552", 3, 28485, []),
+                "rk3566": ("anbernic-rg-arc-s", 67, 4928933, ["usb-adapters"]),
+                "rk3576": ("anbernic-rg-vita-pro", 7, 4035198, []),
+                "rk3588": ("retro-lite-cm5", 6, 2428190, []),
+                "s922x": ("odroid-go-ultra", 67, 4925508, ["usb-adapters"]),
+                "sdm845": ("ayn-odin-m0", 15, 24821984, []),
+                "sm4450": ("anbernic-rg55g1", 14, 23199691, []),
+                "sm6115": ("mangmi-air-x-mq66", 22, 27617806, []),
+                "sm8250": ("retroidpocket-rp5", 14, 35216094, []),
+                "sm8550": ("ayn-thor", 24, 44980626, []),
+                "sm8650": ("ayaneo-ps2", 25, 39251525, []),
+                "sm8750": ("ayn-odin3", 19, 36527122, [])}
+        got = {}
         for f in self.doc["families"]:
             pd = f["firmware_measured"]["per_device"]
             self.assertEqual(pd["linux_firmware_tag"], "20261124", f["family"])
-            rule[f["family"]] = pd["rule_mib"]
-            used, _r, _m, geo = catalog.info_use([], pd["rule_mib"] * MIB, {}, bound=pd)
-            self.assertGreaterEqual((geo["clusters"] - used) * geo["cluster_bytes"], 16 * MIB, f["family"])
-            if pd["rule_mib"] > 32:
-                used, _r, _m, geo = catalog.info_use([], (pd["rule_mib"] - 32) * MIB, {}, bound=pd)
-                self.assertLess((geo["clusters"] - used) * geo["cluster_bytes"], 16 * MIB, f["family"])
-        self.assertEqual(rule, {f: (64 if f.startswith("s") and f != "s922x" else 32) for f in rule})
-        self.assertEqual(self.by["ayn-thor"]["family"], "sm8550")
-        sm8550 = next(f for f in self.doc["families"] if f["family"] == "sm8550")["firmware_measured"]["per_device"]
-        self.assertEqual((sm8550["device"], sm8550["bytes"]), ("ayn-thor", 44980626))
-        sizes = {f["family"]: f["info_mib"] for f in self.doc["families"]}
-        self.assertEqual(sizes["rk3566"], 64)
+            self.assertNotIn("rule_mib", pd)
+            got[f["family"]] = (pd["device"], pd["files"], pd["bytes"], pd["default_packs"])
+            dev = self.by[pd["device"]]
+            self.assertEqual(dev["family"], f["family"])
+            self.assertEqual(pd["default_packs"], [p["id"] for p in dev["packs"] if p["default"]], pd["device"])
+            for pid in pd["default_packs"]:
+                self.assertEqual(dev["hardware"]["wifi"], "usb-adapter")
+        self.assertEqual(got, want)
+        # the pack counted once: the ARC-S's list holds rtw88/rtw8821c_fw.bin (139,472 bytes)
+        rk3326 = next(f for f in self.doc["families"] if f["family"] == "rk3326")["firmware_measured"]
+        pack = rk3326["packs"]["usb-adapters"]
+        self.assertEqual((pack["files"], pack["bytes"]), (63, 4864795))
+        self.assertEqual(4928933, 203610 + pack["bytes"] - 139472)
+        self.assertEqual(4872260, 7465 + pack["bytes"])
 
     def test_check_reports_whether_each_pack_fits(self):
         _p, warnings = catalog.check(LINUX)
-        self.assertIn("rk3566: with the usb-adapters pack (63 files, 4864795 bytes) it fits (2813 of 32695 clusters "
-                      "(2048 bytes each))", warnings)
-        self.assertTrue(any(w.startswith("rk3566: the largest device's list (anbernic-rg-ds-plus, 6 files") and
-                            w.endswith("OA-62's rule gives 32 MiB, not applied yet") for w in warnings), warnings)
+        self.assertIn("rk3566: the largest device's list (anbernic-rg-arc-s, 67 files, 4928933 bytes at linux-firmware "
+                      "20261124, with the usb-adapters pack on by default) fits the 64 MiB info FAT (2672 of 32695 "
+                      "clusters (2048 bytes each))", warnings)
+        self.assertIn("rk3566: with the usb-adapters pack added (63 files, 4864795 bytes) it fits (5118 of 32695 "
+                      "clusters (2048 bytes each))", warnings)
+        self.assertFalse([w for w in warnings if "rule gives" in w], warnings)
         doc = json.loads((LINUX / "catalog" / "catalog.json").read_text(encoding="utf-8"))
         fam = next(f for f in doc["families"] if f["family"] == "rk3566")
         fam["firmware_measured"]["packs"]["usb-adapters"]["bytes"] = 70 * MIB
         warnings = catalog.check(LINUX, doc=doc)[1]
-        self.assertTrue(any(w.startswith("rk3566: with the usb-adapters pack") and
+        self.assertTrue(any(w.startswith("rk3566: with the usb-adapters pack added") and
                             w.endswith("; the installer refuses the pack") for w in warnings), warnings)
 
     def test_check_counts_a_default_pack_in_the_fit(self):
