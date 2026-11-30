@@ -64,6 +64,8 @@ DISPATCHER_TESTS = (
     # review-ds round 2
     "ControllerFocus_HeldKeyIsLetGoWhenDualScreenEnds", "ControllerFocus_StickIsCentredWhenDualScreenEnds",
     "ControllerFocus_BackUpFollowsItsDownThroughASwap",
+    # review-ds round 3
+    "ControllerFocus_DeviceResetDropsItsLatches",
 )
 # External Display's Main Screen and Controller Focus (item dualscreen2): their rows, their
 # descriptions, Keep This Main Screen?, and what Nano says about a swap.
@@ -331,10 +333,36 @@ class MainScreen(Sections):
                       "                        || mDisplayInfo.type == Display.TYPE_EXTERNAL)", dc)
         for rel in (REL_RWC, REL_WMS, REL_DC):
             self.assertNotIn("isGammaosDualScreenPanel", self.left(rel), rel)
-        # The monitor anywhere shows its own landscape mode; forced sizes stay display 0's rule.
+        # The monitor anywhere shows its own landscape mode at its own size; not a second panel the
+        # composer calls external, on a device with two panels.
         self.assertIn("static boolean gammaosRotationLocked(@NonNull DisplayContent dc) {", self.added(REL_DWS))
+        self.assertIn("&& gammaosExternalIsMonitor(info.deviceProductInfo != null));", self.added(REL_DWS))
+        self.assertIn("return hasProductInfo || !twoPanels;", self.added(REL_DWS))
+        self.assertIn("final boolean hasSizeOverride = !locked", self.added(REL_DWS))
+        self.assertNotIn("hasSizeOverride = !monitor", self.left(REL_DWS))
         self.assertIn("final boolean ignoreOrientationRequest = gammaosRotationLocked(dc)", self.added(REL_DWS))
         self.assertIn("if (DisplayWindowSettings.gammaosRotationLocked(mDisplayContent)) {", self.added(REL_ROT))
+
+    def test_the_devices_back_follows_controller_focus(self):
+        # PhoneWindowManager holds a device's Back over an app and injects it on release: with the
+        # display notifyKey gave the press, if that is the second screen.
+        pwm = self.added(REL_PWM)
+        self.assertIn("mNanoBackDisplayId = event.getDisplayId();", pwm)
+        self.assertIn("private void nanoInjectBack(int displayId) {", pwm)
+        self.assertIn("if (displayId > DEFAULT_DISPLAY\n"
+                      "                && displayId == SystemProperties.getInt(\"sys.gammaos.display.second\", -1)) {\n"
+                      "            down.setDisplayId(displayId);", pwm)
+        self.assertIn("mHandler.post(() -> nanoInjectBack(backDisplay));", pwm)
+        self.assertNotIn("this::nanoInjectBack", self.left(REL_PWM))
+
+    def test_the_trial_prompt_counts_from_the_answer(self):
+        # Keep This Main Screen? ends a second before system_server's trial, counted from when
+        # system_server answered, not from when Nano took the answer.
+        mm = self.added(NANO + "NanoMenuMonitorMode.cpp")
+        self.assertIn("mMainDoneMs = (long)android::uptimeMillis();", mm)
+        self.assertIn("const long end = doneMs + 1000L * std::min(std::max(secs - 1, 1), kTrialSecs);", mm)
+        self.assertIn("if (mPs3DlgActive || end - (long)android::uptimeMillis() <= kGuardMs) {", mm)
+        self.assertIn("mMainTrialEndMs = endMs;", mm)
 
     def test_surfaceflinger_paces_from_the_main_screen(self):
         sf = self.added(REL_SF)

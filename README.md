@@ -1918,8 +1918,9 @@ composer fix (SLEEP; CT4K has no effect there) and the charging fix are left
 out by default; `COMPOSER_FIX=1` or `CHARGE_FIX=1` puts them in, a
 combination never run on an RG Cube.
 
-In Dual Screen mode both screens stay on. Games run on the monitor, and
-Nano's menus show on the Cube's screen.
+In Dual Screen mode both screens stay on. With the monitor as main screen
+(the default), games run on the monitor and Nano's menus show on the Cube's
+screen. Main Screen and Controller Focus (below) change that.
 - **Where apps open:** on the monitor, or on the Cube's screen while a game
   runs on the monitor. An app's options in Applications offer **Open on
   Monitor** and **Open on Built-in Screen**, and Nano remembers the choice for
@@ -1968,16 +1969,19 @@ Nano's menus show on the Cube's screen.
   front, the controller (pads, the built-in controls, keyboards) goes to the
   app on the chosen screen. With no app there it goes to the main screen; an
   emulator's second screen alone is no app. Nano's home and menus always
-  take the controller. Home and Recents stay with the main screen, and touch
-  always goes to the screen you touch. A button or stick held while the
+  take the controller. Back (a pad's B or the Cube's Back button) goes to the
+  app that has the controller. Home and Recents stay with the main screen,
+  and touch always goes to the screen you touch. A button or stick held while the
   controller moves, or when Dual Screen ends, is let go in the app it was
   pressed in.
 - **Keys:** the Anbernic button always opens the menu over the game, and Back
-  goes to the game. Quick Menu > Second Screen App > Back goes back in the
+  goes to the game (with Controller Focus, to the app that has the
+  controller). Quick Menu > Second Screen App > Back goes back in the
   Cube's app; Close closes it.
-- **Unplugging:** the monitor's game or app comes back to the Cube's screen
-  with the controller. An app on the Cube's screen closes, so it doesn't land
-  over the game.
+- **Unplugging:** with the monitor as main screen, the monitor's game or app
+  comes back to the Cube's screen with the controller. An app on the Cube's
+  screen closes, so it doesn't land over the game. With the Cube's screen
+  main, nothing moves and the monitor's app closes (Main Screen above).
 
 Over USB-C, whichever side supplies power is the USB host, and only the host
 can start DisplayPort. A monitor's port is dual role like the Cube's: the first

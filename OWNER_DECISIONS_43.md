@@ -705,10 +705,12 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 - Not changed: gammapad's foreground app (profiles, BrowserMode) and PhoneWindowManager's hotkey and hold-to-quit lookups stay display 0's (dualscreen-D8). So BrowserMode does not turn on for a browser on the held screen (its mouse pointer would be on display 0 anyway), and hold to quit closes the main screen's game.
 - To change: `gammaosControllerKeyDisplay` and the first blocks of `notifyKey` and `notifyMotion` (InputDispatcher.cpp); for BrowserMode, `GammapadVibrationBridge.updateForegroundPackage`.
 - Changed in review-ds round 1: only over a game or app Nano started (fix-ds-review1-1), only to a focused app, not a window alone (fix-ds-review1-2), and a held button or stick is let go where it was pressed (fix-ds-review1-3).
+- Changed in review-ds round 3 (fix-ds-review3-1): the Cube's own Back button follows the held screen too, not only a pad's B.
 
 ### fix-dualscreen2-3: the trial and its prompt
 - Chosen: Built-in Screen runs as a trial in system_server (LogicalDisplayMapper, `cmd display gammaos-main try panel`), 15 s, like a resolution's: Keep This Main Screen? on the Cube's screen (the new main screen), Revert selected, no answer for its first 0.75 s. Revert, B, another dialog, a system_server restart and the timeout all give the monitor back. Going back to the monitor (the default, and the arrangement Dual Screen always had) is applied at once, with no trial.
 - To change: `gammaosTryMainLocked` (LogicalDisplayMapper.java), `mainScreenChosen` and `mainScreenAsk` (NanoMenuMonitorMode.cpp).
+- Changed in review-ds round 3 (fix-ds-review3-4): the prompt's seconds count from system_server's answer.
 
 ### fix-dualscreen2-4: kept across boots and plug-ins
 - Plan: dual_screen_43_plan.md 5.5. Chosen: `persist.gammaos.display.main` = monitor or panel, written only by Keep or by choosing Monitor. With panel kept, a monitor plugged in (or there at boot) becomes the second screen and nothing moves. Nano's home then says "The built-in screen is the main screen", since the monitor shows nothing until an app is there. Docked and Mirror ignore it.
@@ -745,6 +747,7 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 ### fix-dualscreen2-11: rotation, size and keyboard of the monitor as second screen
 - Chosen: the monitor never rotates there (rotation lock and orientation requests as for a monitor at display 0); forced sizes and densities stay display 0's rule. The on-screen keyboard keeps Android's rule for an external display (not local to it), as the monitor has no touch.
 - To change: `DisplayWindowSettings.gammaosRotationLocked`; `DisplayContent.getImePolicy`.
+- Changed in review-ds round 3: only a real monitor is locked, not a second built-in panel (fix-ds-review3-2), and the monitor as second screen takes no forced size either (fix-ds-review3-3).
 
 ### fix-dualscreen2-12: the Switch Screen chord
 - Chosen: unchanged (the main screen glows, "Swap Screens comes later"), and it now works with either screen main. The owner asked for the menu rows; a swap on the chord would run a trial over a game with no prompt there.
@@ -932,3 +935,33 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 - Also: the trial's decisions (what a try answers, its seconds, its timeout, its end, keep) are now pure functions in GammaosScreenArrangement, and GammaosScreenArrangementCheck runs their cases. TODO.md step 2 says "trial panel 14" (or less), as the reply is rounded down.
 - Not changed: the review's note that InputDispatcher reads two properties per controller event. It reads several per key already, and the dispatcher also builds for the host, where libbase's cached property reader does not exist. Not worth a host-only path for this build.
 - To change: the end of `gammaosArrangeLocked` (LogicalDisplayMapper.java); `SWAP_GAP_MS` (GammaosScreenArrangement.java).
+
+## review-ds round 3: fixes from the third review of dualscreen2 (2026-11-30)
+
+### fix-ds-review3-1: the Cube's Back button follows Controller Focus
+- Review finding: over an app PhoneWindowManager holds the Cube's Back press and injects a new Back when it is let go. The injected Back had no display, so the dispatcher sent it to the main screen. With Controller Focus on Brave, the Cube's Back went to the game. Only a pad's B (a fallback key) reached Brave.
+- Chosen: PhoneWindowManager keeps the display that notifyKey gave the press. When that is the second screen (`sys.gammaos.display.second`), the injected Back names it, and the dispatcher keeps an injected Back's display in Dual Screen. Any other press is injected with no display, as before. The long press still runs the long-press exit for the main screen's game (dualscreen-D8). The same holds where Back is also the function button.
+- To change: `nanoInjectBack` (PhoneWindowManager.java).
+
+### fix-ds-review3-2: the monitor's rotation lock skips a second built-in panel
+- Review finding: the lock for the monitor as second screen matched any physical display the composer calls external. On a two-panel device (RG DS) the second panel is called external too. In Dual Screen with the monitor main, that panel lost its own rotation settings and app orientation requests.
+- Chosen: the lock needs a real monitor, by the display service's rule (`externalIsMonitor`): on a device with two panels only a display whose EDID names it counts. That second panel keeps its saved rotation, as before.
+- Not changed: that panel is still a dual screen second screen for WindowManager (`isGammaosDualScreenSecondary` matches internal and external types). So with the monitor main it gets phase 1's rules like the first panel: its own focus, never the top focus, and a tap there changes no focus. Before dualscreen2 only the first panel had them. Why: both panels are second screens beside the monitor, and the controller rule is the same for both.
+- Not tried: an RG DS with a monitor. TODO.md has a step for it.
+- To change: `DisplayWindowSettings.gammaosRotationLocked` and `gammaosExternalIsMonitor`. For phase 1's rules on the internal panel only: match `TYPE_EXTERNAL` in `DisplayContent.isGammaosDualScreenSecondary` only when `gammaosExternalIsMonitor` holds.
+
+### fix-ds-review3-3: no forced size on the monitor as second screen
+- Review finding: old builds' half_4k mode forced the monitor's size while it was display 0. That size is still saved under the monitor's id, and only display 0's forced size is cleared. A monitor was only ever display 0, where forced sizes are ignored. As second screen it would get that old size.
+- Chosen: forced sizes are ignored on any display the rotation lock covers, so the monitor shows its own mode as second screen too. The saved entry stays on disk and does nothing. Densities stay display 0's rule.
+- To change: `hasSizeOverride` in `DisplayWindowSettings.applySettingsToDisplayLocked`.
+
+### fix-ds-review3-4: Keep This Main Screen? counts from system_server's answer
+- Review finding: Nano takes a call's result only while its menus draw. If the Quick Menu over a game closed while `try panel` ran, the result waited until it opened again. The prompt then counted 15 s from then, longer than system_server's trial. A Keep in the extra time was too late.
+- Chosen: the call's thread notes the time it returned, and the prompt ends a second before the trial, counted from then. With 0.75 s or less left to answer (the time the prompt takes no answer), Nano reverts and shows no prompt.
+- To change: `mainScreenResult` (NanoMenuMonitorMode.cpp).
+
+### fix-ds-review3-5: also fixed, and not changed
+- Fixed: README's general Dual Screen lines (games on the monitor, Back to the game, unplugging) now say they are for the monitor as main screen, and name Controller Focus.
+- Added: an inputflinger case for a device reset dropping its Controller Focus latches (`ControllerFocus_DeviceResetDropsItsLatches`). Host string checks for the Back display, the monitor rule, the size rule and the prompt's deadline.
+- Not added: an inputflinger case for PhoneWindowManager's held Back. The dispatcher test policy does not hold Back; the case that matters is the injected Back with a display (`InjectedBackForTheSecondScreenGoesThere`), which exists.
+- Checked here: the changed Java files compile against the build 43 services jar and the arrangement check passes. InputDispatcher.cpp, InputDispatcher_test.cpp, NanoMenuMonitorMode.cpp and NanoMenuPS3Menu.cpp pass the AOSP build's clang command (`-fsyntax-only`). Not run: inputflinger_tests (needs a build), and nothing on a Cube.

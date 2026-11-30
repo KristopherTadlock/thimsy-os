@@ -371,6 +371,7 @@ On every device, the RG Cube included, the Back button acts on its release, neve
 - **Over a running app (PhoneWindowManager):**
   - The press is held back.
   - Let go on its own, the app gets a normal Back press and release (injected), without the virtual-key vibration.
+  - In Dual Screen with Controller Focus on the second screen, that Back goes to the app there, as the press did (InputDispatcher gave the press that screen). The long press stays with the main screen.
   - Held to the long press, it runs the long-press-Back exit as before (where a long-press action is set), and the release sends nothing. A release that comes as the long press fires does exactly one of the two, never both.
   - Pressed during the Anbernic or hotkey combo 3 s hold to quit, it cancels the hold, like any other key.
   - Pressed while the Anbernic button is held, it makes a chord: the Anbernic button's release opens no Quick Menu, and with Universal Hotkeys on the release sends nothing. With them off the app gets Back as usual.
