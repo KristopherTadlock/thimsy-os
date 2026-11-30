@@ -10,6 +10,12 @@
 //! drives over 512 GB and drives with NTFS, APFS, HFS+, ext4 or BitLocker
 //! volumes need a typed confirmation.
 //!
+//! A Thimsy games drive is reported (with a device) when a partition at the
+//! device's games start is exFAT, and also on a disk with no partition
+//! table when a complete exFAT starts there: a keep-mode write that failed
+//! or was stopped leaves the card so (it writes nothing at the games start),
+//! and the retry keeps it.
+//!
 //! What each host reports about its disks ([`RawDisk`]) comes from the
 //! host's own drive layer. This version has none yet for Windows, macOS or
 //! Linux (the elevated broker, `authopen` with the mount veto, UDisks2:
@@ -330,12 +336,45 @@ pub fn classify(raw: &RawDisk, all: bool, needs: Option<Needs>) -> Option<Drive>
     })
 }
 
+/// The games drive a disk read through `t` holds at `games_start` when it
+/// has no partition table: a complete exFAT there
+/// ([`crate::cardwrite::exfat_volume`]). None when there is none or it
+/// can't be read.
+pub fn library_in(t: &mut dyn Target, games_start: u64) -> Option<Library> {
+    match crate::cardwrite::exfat_volume(t, games_start) {
+        Ok(Some(v)) => Some(Library {
+            offset: games_start,
+            bytes: v.bytes,
+            label: v.label,
+        }),
+        _ => None,
+    }
+}
+
+/// [`classify`], and for a disk with no partition table (with `needs`) the
+/// games drive the host finds at the games start
+/// ([`DriveHost::library_without_table`]).
+pub fn describe(
+    host: &dyn DriveHost,
+    raw: &RawDisk,
+    all: bool,
+    needs: Option<Needs>,
+) -> Option<Drive> {
+    let mut d = classify(raw, all, needs)?;
+    if let Some(n) = needs {
+        if d.library.is_none() && raw.table_id.is_empty() {
+            d.library = host.library_without_table(raw, n.games_start);
+        }
+    }
+    Some(d)
+}
+
 /// The drives to offer, sorted by path.
 pub fn list(host: &dyn DriveHost, all: bool, needs: Option<Needs>) -> Result<Vec<Drive>> {
     let mut out: Vec<Drive> = host
         .disks()?
         .iter()
-        .filter_map(|r| classify(r, all, needs))
+        .filter_map(|r| describe(host, r, all, needs))
         .collect();
     out.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(out)
@@ -383,6 +422,22 @@ impl FileTarget {
             size,
             sector,
             read_only: meta.permissions().readonly(),
+        })
+    }
+
+    /// An existing file of `size` bytes (at least), opened only to read:
+    /// its writes fail.
+    pub fn open_read(path: &Path, size: u64, sector: u64) -> Result<FileTarget> {
+        let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+        let have = file.metadata()?.len();
+        if have < size {
+            anyhow::bail!("{} is {have} bytes, not {size}", path.display());
+        }
+        Ok(FileTarget {
+            file,
+            size,
+            sector,
+            read_only: true,
         })
     }
 
@@ -455,6 +510,12 @@ pub trait DriveHost {
     /// computes the fingerprint (which covers the size and the partition
     /// table) from the handle.
     fn open(&self, raw: &RawDisk, rep: &Reporter) -> Result<Box<dyn Target>>;
+    /// The games drive at `games_start` of `raw`, a disk it reports with no
+    /// partition table ([`library_in`] over a raw read), without asking for
+    /// permission: the drive layer reads the disk's first sectors this way
+    /// for its table already. None when there is none, or the disk can't be
+    /// read so.
+    fn library_without_table(&self, raw: &RawDisk, games_start: u64) -> Option<Library>;
 }
 
 /// This computer's drives.
@@ -493,6 +554,12 @@ impl DriveHost for System {
         let t = FileTarget::open(file, raw.bytes, raw.sector_bytes as u64)?;
         Ok(Box::new(t))
     }
+
+    fn library_without_table(&self, raw: &RawDisk, games_start: u64) -> Option<Library> {
+        let file = raw.file.as_ref().filter(|_| test_disks().is_some())?;
+        let mut t = FileTarget::open_read(file, raw.bytes, raw.sector_bytes as u64).ok()?;
+        library_in(&mut t, games_start)
+    }
 }
 
 /// The `allow_disk_access` prompt, worded for this computer.
@@ -527,7 +594,7 @@ pub fn fake_disks(list: Vec<RawDisk>) -> Result<Vec<RawDisk>> {
         if let Some(path) = r.file.clone() {
             let mut t = FileTarget::open(&path, r.bytes, r.sector_bytes as u64)?;
             let ss = r.sector_bytes as u64;
-            let summary = crate::gpt::summary(&mut |o, b| t.read_at(o, b), ss)?;
+            let summary = crate::gpt::summary(&mut |o, b| t.read_at(o, b), ss, r.bytes)?;
             let old = std::mem::take(&mut r.partitions);
             let reported = |o: u64| RawPartition {
                 offset: o,

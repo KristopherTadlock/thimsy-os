@@ -381,7 +381,16 @@ fn dispatch(
         }
         Command::LinuxCatalog { cards } => {
             let loaded = linuxcat::load(&cat.files, cards.as_deref())?;
-            out(cardplan::catalog_line(loaded.as_ref()));
+            // The variant pictures, fetched on demand and cached.
+            let pictures = match &loaded {
+                Some(l) => cardplan::fetch_pictures(
+                    &l.cards,
+                    &cardplan::pictures_dir(),
+                    &cardplan::quiet(),
+                ),
+                None => Default::default(),
+            };
+            out(cardplan::catalog_line(loaded.as_ref(), &pictures));
         }
         Command::Drives {
             watch,

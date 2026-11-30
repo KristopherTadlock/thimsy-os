@@ -333,13 +333,19 @@ impl Found {
     }
 }
 
-/// Reads the primary GPT through `read_at` (offset, buffer). None when the
-/// disk has no valid primary GPT (no signature, a bad CRC, or entries that
-/// don't check out).
+/// Reads the primary GPT of a disk of `disk_bytes` through `read_at`
+/// (offset, buffer). None when the disk has no valid primary GPT: no
+/// signature, a bad CRC, a header that doesn't name LBA 1 as its own, an
+/// entry array that doesn't lie inside the disk, or entries that don't
+/// check out.
 pub fn read(
     read_at: &mut dyn FnMut(u64, &mut [u8]) -> Result<()>,
     sector: u64,
+    disk_bytes: u64,
 ) -> Result<Option<Found>> {
+    if disk_bytes < 2 * sector {
+        return Ok(None);
+    }
     let mut h = vec![0u8; sector as usize];
     read_at(sector, &mut h)?;
     if &h[0..8] != SIGNATURE {
@@ -355,6 +361,10 @@ pub fn read(
     if crc32(&copy) != stored {
         return Ok(None);
     }
+    // The primary header lives at LBA 1 and says so.
+    if crate::util::u64_at(&h, 24) != 1 {
+        return Ok(None);
+    }
     let entries_lba = crate::util::u64_at(&h, 72);
     let count = crate::util::u32_at(&h, 80) as u64;
     let esize = crate::util::u32_at(&h, 84) as u64;
@@ -362,10 +372,15 @@ pub fn read(
         return Ok(None);
     }
     let bytes = count * esize;
-    let mut array = vec![0u8; bytes.div_ceil(sector) as usize * sector as usize];
-    let Some(at) = entries_lba.checked_mul(sector) else {
+    let array_bytes = bytes.div_ceil(sector) * sector;
+    // The entry array after the header, and inside the disk.
+    let inside = entries_lba
+        .checked_mul(sector)
+        .and_then(|at| at.checked_add(array_bytes).map(|end| (at, end)));
+    let Some((at, _)) = inside.filter(|&(_, end)| entries_lba >= 2 && end <= disk_bytes) else {
         return Ok(None);
     };
+    let mut array = vec![0u8; array_bytes as usize];
     read_at(at, &mut array)?;
     if crc32(&array[..bytes as usize]) != crate::util::u32_at(&h, 88) {
         return Ok(None);
@@ -470,7 +485,9 @@ pub fn random_guids(n: usize, avoid: &[Guid]) -> Result<(Guid, Vec<Guid>)> {
 /// `table_id` and partition offsets it reports (best by running
 /// [`summary`] over a raw read of the disk's first sectors):
 ///
-/// - a valid primary GPT: `gpt:` and the disk GUID in upper case
+/// - a valid primary GPT (signature, header CRC, the header naming LBA 1 as
+///   its own, the entry array inside the disk, and the entries' CRC): `gpt:`
+///   and the disk GUID in upper case
 ///   (`gpt:7B0D2F6C-1A3E-5C4B-9D8E-0F1A2B3C4D5E`), and every used entry's
 ///   start, in entry order;
 /// - else an MBR (0x55AA at 510) that isn't a FAT or exFAT boot sector, with
@@ -484,6 +501,21 @@ pub fn random_guids(n: usize, avoid: &[Guid]) -> Result<(Guid, Vec<Guid>)> {
 pub struct Summary {
     pub id: String,
     pub offsets: Vec<u64>,
+}
+
+impl Summary {
+    /// The summary of a GPT disk holding `table` with `sector`-byte sectors.
+    pub fn of(table: &Table, sector: u64) -> Summary {
+        Summary {
+            id: format!("gpt:{}", table.disk_guid),
+            offsets: table
+                .entries
+                .iter()
+                .filter(|e| !e.type_guid.is_nil())
+                .map(|e| e.first_lba * sector)
+                .collect(),
+        }
+    }
 }
 
 /// Whether `s`, a disk's first sector (at least 512 bytes), is a FAT or
@@ -501,22 +533,14 @@ pub fn volume_boot_sector(s: &[u8]) -> bool {
     matches!(bps, 512 | 1024 | 2048 | 4096) && fat_name
 }
 
-/// Reads a disk's [`Summary`] through `read_at`.
+/// Reads the [`Summary`] of a disk of `disk_bytes` through `read_at`.
 pub fn summary(
     read_at: &mut dyn FnMut(u64, &mut [u8]) -> Result<()>,
     sector: u64,
+    disk_bytes: u64,
 ) -> Result<Summary> {
-    if let Some(f) = read(read_at, sector)? {
-        return Ok(Summary {
-            id: format!("gpt:{}", f.table.disk_guid),
-            offsets: f
-                .table
-                .entries
-                .iter()
-                .filter(|e| !e.type_guid.is_nil())
-                .map(|e| e.first_lba * sector)
-                .collect(),
-        });
+    if let Some(f) = read(read_at, sector, disk_bytes)? {
+        return Ok(Summary::of(&f.table, sector));
     }
     let mut m = vec![0u8; sector as usize];
     read_at(0, &mut m)?;

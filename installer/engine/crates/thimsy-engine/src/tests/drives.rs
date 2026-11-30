@@ -230,3 +230,51 @@ fn fake_drives_read_their_table_from_the_file() {
     let blank = drives::fingerprint(&r, &crate::gpt::Summary::default());
     assert_eq!(listed[0].fingerprint, blank);
 }
+
+/// What [`drives::System`] lists for `r` (a fake drive) with `needs`.
+fn listed_alone(r: &RawDisk, needs: Option<Needs>) -> Vec<drives::Drive> {
+    drives::test::DISKS.with(|d| *d.borrow_mut() = Some(vec![r.clone()]));
+    let listed = drives::list(&drives::System, false, needs);
+    drives::test::DISKS.with(|d| *d.borrow_mut() = None);
+    listed.unwrap()
+}
+
+#[test]
+fn a_card_with_no_table_shows_the_games_drive_its_exfat_still_holds() {
+    use super::linux::{blank_card, disk, label_games_drive, used_card, wipe_tables, MIB};
+    let dir = tempfile::tempdir().unwrap();
+    let (bytes, games) = (16 * MIB, 9 * MIB);
+    let needs = Needs {
+        min_bytes: bytes,
+        games_start: games,
+    };
+    // A keep-mode write that stopped after its wipe: no table, the games
+    // drive whole.
+    let file = blank_card(dir.path(), "card.img", bytes);
+    used_card(&file, bytes, games, true);
+    label_games_drive(&file, bytes, games, "THIMSY");
+    wipe_tables(&file, bytes);
+    let r = disk(&file, bytes);
+    let d = listed_alone(&r, Some(needs)).remove(0);
+    assert!(d.partitions.is_empty());
+    assert_eq!(
+        d.library,
+        Some(drives::Library {
+            offset: games,
+            bytes: bytes - MIB - games,
+            label: Some("THIMSY".into()),
+        })
+    );
+    // The fingerprint is a card's with no table: the games drive isn't in it.
+    assert_eq!(d.fingerprint, drives::fingerprint(&r, &crate::gpt::Summary::default()));
+    // Without a device there is no games start to look at.
+    assert_eq!(listed_alone(&r, None)[0].library, None);
+    // An exFAT without its up-case table is no games drive.
+    let half = blank_card(dir.path(), "half.img", bytes);
+    used_card(&half, bytes, games, false);
+    wipe_tables(&half, bytes);
+    assert_eq!(listed_alone(&disk(&half, bytes), Some(needs))[0].library, None);
+    // Nor is a blank card.
+    let blank = blank_card(dir.path(), "blank.img", bytes);
+    assert_eq!(listed_alone(&disk(&blank, bytes), Some(needs))[0].library, None);
+}

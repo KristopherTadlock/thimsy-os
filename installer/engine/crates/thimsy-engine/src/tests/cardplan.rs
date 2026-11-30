@@ -179,7 +179,7 @@ fn catalog_groups_variants_into_one_product() {
         cards: c,
         source: "bundled",
     };
-    let v = cardplan::catalog_line(Some(&loaded));
+    let v = cardplan::catalog_line(Some(&loaded), &Default::default());
     assert_eq!(v["type"], "linux_catalog");
     assert_eq!(v["source"], "bundled");
     let products = v["products"].as_array().unwrap();
@@ -199,7 +199,51 @@ fn catalog_groups_variants_into_one_product() {
     assert_eq!(rp5["installable"], false);
     assert!(rp5["download_bytes"].is_null());
     // No cards file at all.
-    let none = cardplan::catalog_line(None);
+    let none = cardplan::catalog_line(None, &Default::default());
     assert_eq!(none["source"], "none");
     assert!(none["products"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn variant_pictures_are_fetched_checked_and_cached() {
+    let dir = tempfile::tempdir().unwrap();
+    let png = b"\x89PNG a picture of the label".to_vec();
+    let src = dir.path().join("ddr4.png");
+    std::fs::write(&src, &png).unwrap();
+    let mut c = fixture();
+    let answers = &mut c.questions.get_mut("h700").unwrap()[0].answers;
+    answers[0].picture = Some(crate::linuxcat::Remote {
+        file: "ddr4.png".into(),
+        bytes: png.len() as u64,
+        sha256: crate::util::sha256_hex(&png),
+        urls: vec![super::linux::file_url(&src)],
+    });
+    // A picture that isn't the file the cards file lists.
+    answers[1].picture = Some(crate::linuxcat::Remote {
+        file: "ddr3.png".into(),
+        bytes: png.len() as u64,
+        sha256: "0".repeat(64),
+        urls: vec![super::linux::file_url(&src)],
+    });
+    let cache = dir.path().join("pictures");
+    let (rep, _) = super::linux::reporter();
+    let pictures = cardplan::fetch_pictures(&c, &cache, &rep);
+    assert_eq!(pictures.len(), 1);
+    let path = pictures[&crate::util::sha256_hex(&png)].clone();
+    assert!(path.starts_with(&cache));
+    assert_eq!(std::fs::read(&path).unwrap(), png);
+    let loaded = crate::linuxcat::Loaded {
+        cards: c,
+        source: "bundled",
+    };
+    let v = cardplan::catalog_line(Some(&loaded), &pictures);
+    let answers = &v["products"][3]["questions"][0]["answers"];
+    let ddr4 = &answers[0]["picture"];
+    assert_eq!(ddr4["path"], path.to_str().unwrap());
+    assert_eq!(ddr4["url"], super::linux::file_url(&src));
+    assert!(answers[1]["picture"]["path"].is_null());
+    // Kept: the next listing needs the source no more.
+    std::fs::remove_file(&src).unwrap();
+    let again = cardplan::fetch_pictures(&loaded.cards, &cache, &rep);
+    assert_eq!(again.get(&crate::util::sha256_hex(&png)), Some(&path));
 }

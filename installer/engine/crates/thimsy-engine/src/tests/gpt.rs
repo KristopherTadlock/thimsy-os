@@ -92,14 +92,15 @@ fn builds_a_table_that_reads_back() {
         buf.copy_from_slice(&disk[o as usize..o as usize + buf.len()]);
         Ok(())
     };
-    let found = gpt::read(&mut read, 512).unwrap().unwrap();
+    let found = gpt::read(&mut read, 512, 6 * MIB).unwrap().unwrap();
     assert_eq!(found.table, t);
     assert_eq!(found.alternate_lba, 6 * MIB / 512 - 1);
     assert_eq!(found.backup_range(512, 6 * MIB), Some((6 * MIB - 33 * 512, 6 * MIB)));
     // First usable LBA at the end of the raw region, as genimage sets it.
     assert_eq!(crate::util::u64_at(&b.primary, 512 + 40), MIB / 512);
-    let s = gpt::summary(&mut read, 512).unwrap();
+    let s = gpt::summary(&mut read, 512, 6 * MIB).unwrap();
     assert_eq!(s.id, format!("gpt:{}", t.disk_guid));
+    assert_eq!(s, gpt::Summary::of(&t, 512));
     assert_eq!(s.offsets, [MIB, 2 * MIB, 4 * MIB]);
 }
 
@@ -131,7 +132,47 @@ fn both_copies_agree_and_crcs_are_valid() {
         }
         Ok(())
     };
-    assert!(gpt::read(&mut read, 512).unwrap().is_none());
+    assert!(gpt::read(&mut read, 512, 6 * MIB).unwrap().is_none());
+}
+
+/// Reads `disk` (zeros past its bytes) as a disk of `disk_bytes`; a read
+/// past `disk_bytes` fails, as on a real card.
+fn read_disk(disk: &[u8], disk_bytes: u64) -> Option<gpt::Found> {
+    let mut read = |o: u64, buf: &mut [u8]| -> anyhow::Result<()> {
+        let end = o + buf.len() as u64;
+        anyhow::ensure!(end <= disk_bytes, "a read at {o} runs past the disk's end");
+        match disk.get(o as usize..end as usize) {
+            Some(s) => buf.copy_from_slice(s),
+            None => buf.fill(0),
+        }
+        Ok(())
+    };
+    gpt::read(&mut read, 512, disk_bytes).unwrap()
+}
+
+#[test]
+fn a_header_off_lba_1_or_entries_outside_the_disk_are_no_table() {
+    let b = gpt::build(&table(), &spec()).unwrap();
+    // The primary with one header field changed and its CRC made right.
+    let with = |off: usize, value: u64| -> Vec<u8> {
+        let mut d = b.primary.clone();
+        d[512 + off..512 + off + 8].copy_from_slice(&value.to_le_bytes());
+        d[512 + 16..512 + 20].fill(0);
+        let crc = gpt::crc32(&d[512..512 + 92]);
+        d[512 + 16..512 + 20].copy_from_slice(&crc.to_le_bytes());
+        d
+    };
+    assert!(read_disk(&b.primary, 6 * MIB).is_some());
+    // A header that names another LBA as its own (a backup header copied
+    // to LBA 1), though its CRC is right.
+    assert!(read_disk(&with(24, 6 * MIB / 512 - 1), 6 * MIB).is_none());
+    // An entry array that would run past the disk's end is never read.
+    assert!(read_disk(&with(72, 6 * MIB / 512 - 8), 6 * MIB).is_none());
+    assert!(read_disk(&with(72, u64::MAX / 256), 6 * MIB).is_none());
+    // Or one on top of the header.
+    assert!(read_disk(&with(72, 1), 6 * MIB).is_none());
+    // A disk smaller than the table it holds.
+    assert!(read_disk(&b.primary, 16 * 512).is_none());
 }
 
 #[test]
@@ -186,7 +227,7 @@ fn mbr_and_blank_disks() {
         buf.copy_from_slice(&disk[o as usize..o as usize + buf.len()]);
         Ok(())
     };
-    let s = gpt::summary(&mut read, 512).unwrap();
+    let s = gpt::summary(&mut read, 512, 4096).unwrap();
     assert_eq!(s.id, "mbr:1234abcd");
     assert_eq!(s.offsets, [8192 * 512]);
     let blank = vec![0u8; 4096];
@@ -194,7 +235,7 @@ fn mbr_and_blank_disks() {
         buf.copy_from_slice(&blank[o as usize..o as usize + buf.len()]);
         Ok(())
     };
-    assert_eq!(gpt::summary(&mut read, 512).unwrap(), gpt::Summary::default());
+    assert_eq!(gpt::summary(&mut read, 512, 4096).unwrap(), gpt::Summary::default());
 }
 
 #[test]
@@ -224,7 +265,7 @@ fn a_volume_at_sector_0_is_no_table() {
             buf.copy_from_slice(&disk[o as usize..o as usize + buf.len()]);
             Ok(())
         };
-        assert_eq!(gpt::summary(&mut read, 512).unwrap(), gpt::Summary::default());
+        assert_eq!(gpt::summary(&mut read, 512, 4096).unwrap(), gpt::Summary::default());
     }
     // An MBR's boot code starts otherwise.
     let mut mbr = vec![0u8; 512];

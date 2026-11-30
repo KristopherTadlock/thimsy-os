@@ -3,10 +3,11 @@
 //! purpose.
 
 use super::linux::{
-    blank_card, build, disk, listed, read_file, reporter, used_card, used_disk, write_opts,
-    Host, Op, CARD_BYTES, DEVICE, MIB,
+    blank_card, build, disk, label_games_drive, listed, read_file, reporter, used_card,
+    used_disk, write_opts, Host, Op, CARD_BYTES, DEVICE, MIB,
 };
 use crate::cardwrite::{self, AssembleOptions, LibraryChoice, HOLD};
+use crate::drives::{DriveHost, Target};
 use crate::error::{code_of, drive_after_of, Code};
 use crate::events::Event;
 use crate::gpt;
@@ -16,12 +17,14 @@ const IMAGE: u64 = 8 * MIB;
 
 fn table_of(file: &std::path::Path) -> Option<gpt::Found> {
     let mut f = std::fs::File::open(file).unwrap();
+    let bytes = f.metadata().unwrap().len();
     gpt::read(
         &mut |o, b| {
             b.copy_from_slice(&crate::util::read_at(&mut f, o, b.len())?);
             Ok(())
         },
         512,
+        bytes,
     )
     .unwrap()
 }
@@ -99,9 +102,12 @@ fn writes_a_card_that_reads_back() {
             "eject"
         ]
     );
-    // The drive as the engine left it: what a fresh listing now shows.
+    // The drive as the engine left it: what a fresh listing now shows, its
+    // new table and all.
     let after = listed(&host, &host.disks[0], &b.cards);
     assert_eq!(r["drive_after"]["path"], after.path.as_str());
+    assert_eq!(r["drive_after"]["fingerprint"], after.fingerprint.as_str());
+    assert_ne!(after.fingerprint, drive.fingerprint);
     assert!(sink.0.lock().unwrap().iter().any(
         |e| matches!(e, Event::Prompt { id, .. } if id == "allow_disk_access")
     ));
@@ -234,6 +240,32 @@ fn a_typed_drive_needs_its_size_confirmed() {
 }
 
 #[test]
+fn cards_without_512_byte_sectors_are_unsupported() {
+    let b = build();
+    let card = blank_card(b.dir.path(), "card.img", CARD_BYTES);
+    let (rep, _) = reporter();
+    // The listing says 4096-byte sectors: refused before the card is opened.
+    let mut raw = disk(&card, CARD_BYTES);
+    raw.sector_bytes = 4096;
+    let host = Host::new(vec![raw]);
+    let drive = listed(&host, &host.disks[0], &b.cards);
+    let err = cardwrite::write(&b.cards, &write_opts(&drive, LibraryChoice::Unset), &host, &rep)
+        .unwrap_err();
+    assert_eq!(code_of(&err).0, Code::UnsupportedHost, "{err:#}");
+    assert_eq!(*host.opened.borrow(), 0);
+    // The listing said 512 and the open handle says 4096: refused before
+    // anything is written.
+    let mut host = Host::new(vec![disk(&card, CARD_BYTES)]);
+    host.faults.sector_bytes = Some(4096);
+    let drive = listed(&host, &host.disks[0], &b.cards);
+    let err = cardwrite::write(&b.cards, &write_opts(&drive, LibraryChoice::Unset), &host, &rep)
+        .unwrap_err();
+    assert_eq!(code_of(&err).0, Code::UnsupportedHost, "{err:#}");
+    assert!(host.log.writes().is_empty());
+    assert!(drive_after_of(&err).is_none());
+}
+
+#[test]
 fn whole_gb_rounds_as_the_app_shows_it() {
     assert_eq!(crate::drives::whole_gb(31_914_983_424), 32);
     assert_eq!(crate::drives::whole_gb(1_000_204_886_016), 1000);
@@ -273,6 +305,53 @@ fn fake_capacity_stops_after_the_probe() {
     let writes = host.log.writes();
     assert!(writes.iter().all(|(_, n)| *n == HOLD || *n == 64 << 10), "{writes:?}");
     assert!(table_of(&card).is_none());
+}
+
+/// The test host's target over a blank card of [`CARD_BYTES`] that keeps
+/// only `real` bytes, wrapping every address above it around (None: all).
+fn probe_target(dir: &std::path::Path, real: Option<u64>) -> (Host, Box<dyn Target>) {
+    let card = blank_card(dir, "card.img", CARD_BYTES);
+    let mut host = Host::new(vec![disk(&card, CARD_BYTES)]);
+    host.faults.wraps_at = real;
+    let (rep, _) = reporter();
+    let t = host.open(&host.disks[0], &rep).unwrap();
+    (host, t)
+}
+
+#[test]
+fn the_probe_passes_a_real_card_and_zeroes_its_blocks() {
+    let dir = tempfile::tempdir().unwrap();
+    let (host, mut t) = probe_target(dir.path(), None);
+    cardwrite::probe(t.as_mut(), HOLD, CARD_BYTES).unwrap();
+    drop(t);
+    let file = host.disks[0].file.clone().unwrap();
+    assert!(read_file(&file, 0, CARD_BYTES as usize).iter().all(|&x| x == 0));
+    // The first MiB was read back after the blocks were written.
+    let reads = host.log.reads();
+    let first_write = host.log.writes()[0];
+    assert!(reads.contains(&(0, HOLD)));
+    assert!(first_write.0 >= HOLD);
+}
+
+#[test]
+fn the_probe_finds_a_card_that_wraps_onto_its_first_mib() {
+    // It says 16 MiB and holds 15: the block at 15 MiB lands at 0, and
+    // reads back at 15 MiB just as it was written.
+    let dir = tempfile::tempdir().unwrap();
+    let (_host, mut t) = probe_target(dir.path(), Some(15 * MIB));
+    let err = cardwrite::probe(t.as_mut(), HOLD, CARD_BYTES).unwrap_err();
+    assert_eq!(code_of(&err).0, Code::DriveFakeCapacity);
+}
+
+#[test]
+fn the_probe_finds_a_card_that_drops_high_address_bits() {
+    // It says 16 MiB and holds 8. Probing its top half, every block reads
+    // back as written and none lands in the first MiB; each also shows 8 MiB
+    // lower, where a card that drops its high address bits puts it.
+    let dir = tempfile::tempdir().unwrap();
+    let (_host, mut t) = probe_target(dir.path(), Some(8 * MIB));
+    let err = cardwrite::probe(t.as_mut(), 8 * MIB, CARD_BYTES).unwrap_err();
+    assert_eq!(code_of(&err).0, Code::DriveFakeCapacity);
 }
 
 #[test]
@@ -437,6 +516,47 @@ fn keep_library_never_writes_at_or_past_games_start() {
 }
 
 #[test]
+fn a_failed_keep_run_leaves_the_games_drive_and_the_retry_keeps_it() {
+    let b = build();
+    let card = blank_card(b.dir.path(), "card.img", CARD_BYTES);
+    used_card(&card, CARD_BYTES, GAMES, true);
+    label_games_drive(&card, CARD_BYTES, GAMES, "THIMSY");
+    let games = (CARD_BYTES - MIB - GAMES) as usize;
+    let before = read_file(&card, GAMES, games);
+    let mut host = Host::new(vec![used_disk(&card, CARD_BYTES, GAMES)]);
+    // Writing the root part fails, after the wipe and the probe.
+    host.faults.fail_write_at = Some(3 * MIB + 200_000);
+    let drive = listed(&host, &host.disks[0], &b.cards);
+    let (rep, _) = reporter();
+    let err = cardwrite::write(&b.cards, &write_opts(&drive, LibraryChoice::Keep), &host, &rep)
+        .unwrap_err();
+    assert_eq!(code_of(&err).0, Code::WriteFailed, "{err:#}");
+    assert!(table_of(&card).is_none());
+    assert_eq!(read_file(&card, GAMES, games), before);
+    // No table now, but a fresh listing finds the games drive by its exFAT,
+    // with the fingerprint the error gave.
+    let fresh = listed(&host, &host.disks[0], &b.cards);
+    let after = drive_after_of(&err).unwrap();
+    assert_eq!(after["fingerprint"], fresh.fingerprint.as_str());
+    assert!(fresh.partitions.is_empty());
+    let lib = fresh.library.clone().expect("the games drive, by its exFAT");
+    assert_eq!(lib.offset, GAMES);
+    assert_eq!(lib.bytes, CARD_BYTES - MIB - GAMES);
+    assert_eq!(lib.label.as_deref(), Some("THIMSY"));
+    // The retry keeps it, and writes nothing at or past the games start.
+    let good = Host::new(vec![used_disk(&card, CARD_BYTES, GAMES)]);
+    let r = cardwrite::write(&b.cards, &write_opts(&fresh, LibraryChoice::Keep), &good, &rep)
+        .unwrap();
+    assert_eq!(r["library"], "kept");
+    assert!(!good.log.writes().is_empty());
+    for (o, n) in good.log.writes() {
+        assert!(o + n <= GAMES, "a write at {o}+{n}");
+    }
+    assert_eq!(read_file(&card, GAMES, games), before);
+    assert_eq!(table_of(&card).unwrap().table.entries.len(), 5);
+}
+
+#[test]
 fn erase_library_wipes_the_games_start() {
     let b = build();
     let card = blank_card(b.dir.path(), "card.img", CARD_BYTES);
@@ -574,6 +694,58 @@ fn keep_in_without_room_is_not_enough_space() {
 }
 
 #[test]
+fn a_dry_run_with_a_kept_copy_locks_the_workspace() {
+    let b = build();
+    let card = blank_card(b.dir.path(), "card.img", CARD_BYTES);
+    let host = Host::new(vec![disk(&card, CARD_BYTES)]);
+    let drive = listed(&host, &host.disks[0], &b.cards);
+    let ws = tempfile::tempdir().unwrap();
+    let mut opts = write_opts(&drive, LibraryChoice::Unset);
+    opts.keep_in = Some(ws.path().to_path_buf());
+    opts.dry_run = true;
+    let (rep, _) = reporter();
+    // Another task holds the workspace: its cache isn't touched.
+    let held = crate::job::lock_workspace(ws.path()).unwrap();
+    let err = cardwrite::write(&b.cards, &opts, &host, &rep).unwrap_err();
+    assert_eq!(code_of(&err).0, Code::Busy);
+    drop(held);
+    // Without it the dry run goes on; it takes no drive lock.
+    let _drive = cardwrite::lock_drive(&drive.path).unwrap();
+    let r = cardwrite::write(&b.cards, &opts, &host, &rep).unwrap();
+    assert_eq!(r["dry_run"], true);
+    assert_eq!(*host.opened.borrow(), 0);
+}
+
+#[test]
+fn stale_temporary_downloads_are_removed() {
+    let temp = tempfile::tempdir().unwrap();
+    let now = 10 * 24 * 3600;
+    let made = |name: String| {
+        let p = temp.path().join(name);
+        std::fs::create_dir(&p).unwrap();
+        std::fs::write(p.join("part.zst"), b"x").unwrap();
+        p
+    };
+    // Its process has ended.
+    let ended = made(format!("thimsy-card-111-{now}"));
+    // Made more than a day ago.
+    let old = made(format!("thimsy-card-222-{}", now - 2 * 24 * 3600));
+    // A run going on now.
+    let live = made(format!("thimsy-card-222-{}", now - 60));
+    // Not one of the runs' folders.
+    let other = made("thimsy-card-notes".to_string());
+    // A file, not a folder.
+    let file = temp.path().join("thimsy-card-111-5");
+    std::fs::write(&file, b"x").unwrap();
+    cardwrite::remove_stale_downloads(temp.path(), now, &|pid| pid == 222);
+    assert!(!ended.exists());
+    assert!(!old.exists());
+    assert!(live.join("part.zst").exists());
+    assert!(other.exists());
+    assert!(file.exists());
+}
+
+#[test]
 fn two_runs_on_one_drive_are_busy() {
     let b = build();
     let card = blank_card(b.dir.path(), "card.img", CARD_BYTES);
@@ -663,6 +835,48 @@ fn assemble_refuses_an_out_path_that_isnt_a_regular_file() {
     };
     let err = cardwrite::assemble(&b.cards, &opts, &rep).unwrap_err();
     assert_eq!(code_of(&err).0, Code::BadInput);
+    // A link, even to a file that doesn't exist yet.
+    #[cfg(unix)]
+    {
+        let link = b.dir.path().join("link.img");
+        std::os::unix::fs::symlink(b.dir.path().join("missing.img"), &link).unwrap();
+        let opts = AssembleOptions {
+            device: DEVICE.into(),
+            out: link,
+            pinned_guids: true,
+            firmware: false,
+        };
+        let err = cardwrite::assemble(&b.cards, &opts, &rep).unwrap_err();
+        assert_eq!(code_of(&err).0, Code::BadInput);
+    }
+    // A Windows disk, by its device path.
+    #[cfg(windows)]
+    {
+        let opts = AssembleOptions {
+            device: DEVICE.into(),
+            out: std::path::PathBuf::from(r"\\.\PhysicalDrive99"),
+            pinned_guids: true,
+            firmware: false,
+        };
+        let err = cardwrite::assemble(&b.cards, &opts, &rep).unwrap_err();
+        assert_eq!(code_of(&err).0, Code::BadInput);
+    }
+}
+
+#[test]
+fn device_paths_are_windows_disks_not_files() {
+    use std::path::Path;
+    for p in [
+        r"\\.\PhysicalDrive1",
+        "//./PhysicalDrive1",
+        r"\\?\C:\card.img",
+        r"\\?\Volume{0}",
+    ] {
+        assert!(cardwrite::device_namespace(Path::new(p)), "{p}");
+    }
+    for p in ["C:\\card.img", "card.img", "/tmp/card.img", r"\\server\share\card.img"] {
+        assert!(!cardwrite::device_namespace(Path::new(p)), "{p}");
+    }
 }
 
 #[test]

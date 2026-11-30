@@ -8,7 +8,13 @@
 //! handheld, never half-bootable: the old partition tables are wiped first,
 //! the first MiB (protective MBR, primary GPT and the start of the boot
 //! loader) is held back in memory, and only its write, the very last one,
-//! makes the card a card.
+//! makes the card a card. Keeping the games drive (OA-7), nothing is written
+//! inside it, so a keep run that fails or is stopped leaves it whole: the
+//! card then has no table, `drives` still finds the games drive by its
+//! exFAT, and the retry keeps it.
+//!
+//! Only cards with 512-byte sectors are written (every SD card and reader
+//! reports them); others are `unsupported_host`.
 //!
 //! `card-assemble` runs the same assembler into a regular file, for the
 //! release build's complete images and its parity check against genimage.
@@ -43,6 +49,12 @@ const PROBE_SPREAD: u64 = 8;
 const ATTEMPTS: u32 = 3;
 /// Longest wait for a server's answer or the next piece of a part.
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
+/// The only sector size cards are written with.
+const SECTOR: u64 = 512;
+/// A run's temporary downloads older than this are another run's leftovers.
+const STALE_SECS: u64 = 24 * 60 * 60;
+/// Temporary download folders are `thimsy-card-<pid>-<seconds>`.
+const TEMP_PREFIX: &str = "thimsy-card-";
 
 /// What to do with a games drive found on the card (OA-7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -185,11 +197,10 @@ impl Downloads {
                 _temp: None,
             }),
             None => {
-                let dir = std::env::temp_dir().join(format!(
-                    "thimsy-card-{}-{}",
-                    std::process::id(),
-                    util::now_secs()
-                ));
+                let temp = std::env::temp_dir();
+                let now = util::now_secs();
+                remove_stale_downloads(&temp, now, &process_running);
+                let dir = temp.join(format!("{TEMP_PREFIX}{}-{now}", std::process::id()));
                 let cache = Cache::new(dir.clone(), Vec::new())?;
                 Ok(Downloads {
                     cache,
@@ -199,6 +210,79 @@ impl Downloads {
             }
         }
     }
+}
+
+/// Removes the temporary download folders in `temp` that runs left behind
+/// (a run that was killed never removes its own): those made more than a
+/// day before `now`, and those whose process isn't `running`. Only real
+/// folders, never a link to one.
+pub(crate) fn remove_stale_downloads(temp: &Path, now: u64, running: &dyn Fn(u32) -> bool) {
+    let Ok(entries) = std::fs::read_dir(temp) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let name = e.file_name();
+        let Some((pid, made)) = name
+            .to_str()
+            .and_then(|n| n.strip_prefix(TEMP_PREFIX))
+            .and_then(|rest| rest.split_once('-'))
+        else {
+            continue;
+        };
+        let (Ok(pid), Ok(made)) = (pid.parse::<u32>(), made.parse::<u64>()) else {
+            continue;
+        };
+        if now.saturating_sub(made) <= STALE_SECS && running(pid) {
+            continue;
+        }
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
+/// Whether a process with this id is running (one this user may not
+/// signal counts as running).
+#[cfg(unix)]
+fn process_running(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    if pid <= 0 {
+        return false;
+    }
+    // SAFETY: signal 0 only checks that the process exists.
+    unsafe { libc::kill(pid, 0) == 0 }
+        || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+/// Whether a process with this id is running (one this user may not open
+/// counts as running).
+#[cfg(windows)]
+fn process_running(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    /// GetExitCodeProcess's code for a process that hasn't ended.
+    const STILL_ACTIVE: u32 = 259;
+    // SAFETY: plain Win32 calls; the handle opened here is closed here.
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return GetLastError() == ERROR_ACCESS_DENIED;
+        }
+        let mut code = 0u32;
+        let ok = GetExitCodeProcess(h, &mut code) != 0;
+        CloseHandle(h);
+        !ok || code == STILL_ACTIVE
+    }
+}
+
+/// Elsewhere every folder counts as in use until it is a day old.
+#[cfg(not(any(unix, windows)))]
+fn process_running(_pid: u32) -> bool {
+    true
 }
 
 /// A card's firmware, by sha256, downloaded and checked.
@@ -820,9 +904,22 @@ fn table_for(d: &Device, layout: &Layout, pinned: bool, ss: u64) -> Result<gpt::
     Ok(table)
 }
 
+/// Cards with sectors of another size than 512 bytes aren't written.
+fn check_sector(ss: u64, what: &str) -> Result<()> {
+    if ss == SECTOR {
+        return Ok(());
+    }
+    Err(EngineError::new(
+        Code::UnsupportedHost,
+        format!("{what} has {ss}-byte sectors; cards are written with {SECTOR}-byte sectors only"),
+    )
+    .hint("This card can't be used for this device. Choose another card.")
+    .into())
+}
+
 /// Writes every part (with its bmap in `maps`), verifies them, writes the
 /// info volume and the partition table, the first MiB last. Returns the
-/// disk GUID.
+/// table written.
 fn assemble_onto(
     card: &mut Card,
     p: &Prepared,
@@ -831,8 +928,9 @@ fn assemble_onto(
     pinned: bool,
     verify: bool,
     rep: &Reporter,
-) -> Result<Guid> {
+) -> Result<gpt::Table> {
     let ss = card.ss;
+    check_sector(ss, "the card")?;
     for &(slot, offset, _, _) in &p.slots {
         if offset < gpt::primary_end(ss) || offset % ss != 0 {
             return Err(EngineError::new(
@@ -876,7 +974,7 @@ fn assemble_onto(
         .map_err(|e| bad_release(format!("{}'s partition table: {e:#}", p.d.id)))?;
     card.write_checked(built.backup_offset, &built.backup, "the backup partition table")?;
     card.finish_first_mib(&built.primary)?;
-    Ok(table.disk_guid)
+    Ok(table)
 }
 
 /// Writes zeros over `[offset, offset + len)` straight to the target.
@@ -892,9 +990,23 @@ fn zero(t: &mut dyn Target, offset: u64, len: u64) -> Result<()> {
     Ok(())
 }
 
+fn fake_capacity() -> anyhow::Error {
+    EngineError::new(
+        Code::DriveFakeCapacity,
+        "the card doesn't keep what is written near its end: it holds less than it reports",
+    )
+    .hint("This card is smaller than it says, so it is likely counterfeit. Choose another card.")
+    .into()
+}
+
 /// The capacity probe (plan 8.5 step 2): random blocks at the last MiB of
 /// `[lo, hi)` and spread over it, flushed, read back and compared, then
-/// zeroed. A card that holds less than it says loses or wraps some.
+/// zeroed. The card's first MiB must be zero when it starts (the wipe made
+/// it so). A card that holds less than it says loses some blocks, or wraps
+/// them around onto lower addresses: so the first MiB must still read zero
+/// after the writes, and no block may show up where it would land if the
+/// card dropped its high address bits (its address modulo each power of two
+/// from 2 MiB up to it).
 pub fn probe(t: &mut dyn Target, lo: u64, hi: u64) -> Result<()> {
     let mut at: Vec<u64> = Vec::new();
     let block = PROBE_BLOCK as u64;
@@ -922,12 +1034,31 @@ pub fn probe(t: &mut dyn Target, lo: u64, hi: u64) -> Result<()> {
         // that doesn't come back says it holds less than it reports.
         t.read_at(o, &mut back).map_err(read_failed)?;
         if &back != b {
-            return Err(EngineError::new(
-                Code::DriveFakeCapacity,
-                "the card doesn't keep what is written near its end: it holds less than it reports",
-            )
-            .hint("This card is smaller than it says, so it is likely counterfeit. Choose another card.")
-            .into());
+            return Err(fake_capacity());
+        }
+    }
+    let mut first = vec![0u8; HOLD as usize];
+    t.read_at(0, &mut first).map_err(read_failed)?;
+    if first.iter().any(|&x| x != 0) {
+        return Err(fake_capacity());
+    }
+    for (&o, b) in at.iter().zip(&blocks) {
+        let mut size = 2 * MIB;
+        while size <= o {
+            let w = o % size;
+            // Below HOLD the first MiB's check covers it; at a probe block,
+            // its own read back does.
+            if w >= HOLD && w + block <= t.size() && !at.contains(&w) {
+                let mut back = vec![0u8; PROBE_BLOCK];
+                t.read_at(w, &mut back).map_err(read_failed)?;
+                if &back == b {
+                    return Err(fake_capacity());
+                }
+            }
+            let Some(next) = size.checked_mul(2) else {
+                break;
+            };
+            size = next;
         }
     }
     for &o in &at {
@@ -940,44 +1071,75 @@ pub fn probe(t: &mut dyn Target, lo: u64, hi: u64) -> Result<()> {
 /// allocation bitmap and up-case table in the first cluster of its root
 /// folder (what D60firstboot checks before it adopts a games drive).
 pub fn exfat_complete(t: &mut dyn Target, at: u64) -> Result<bool> {
+    Ok(exfat_volume(t, at)?.is_some())
+}
+
+/// A complete exFAT, as [`exfat_volume`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Exfat {
+    /// The volume's size, from its boot sector.
+    pub bytes: u64,
+    /// Its label, when it has one.
+    pub label: Option<String>,
+}
+
+/// The complete exFAT that starts at `at` ([`exfat_complete`]'s rules),
+/// with its size and label; None when there is none.
+pub fn exfat_volume(t: &mut dyn Target, at: u64) -> Result<Option<Exfat>> {
     let ss = t.sector_bytes();
+    if ss < 512 || at.checked_add(ss).is_none_or(|end| end > t.size()) {
+        return Ok(None);
+    }
     let mut bs = vec![0u8; ss as usize];
     t.read_at(at, &mut bs).map_err(read_failed)?;
     if &bs[3..11] != b"EXFAT   " || bs[510] != 0x55 || bs[511] != 0xAA {
-        return Ok(false);
+        return Ok(None);
     }
     let (bps, spc) = (bs[108] as u32, bs[109] as u32);
     if !(9..=12).contains(&bps) || bps + spc > 25 {
-        return Ok(false);
+        return Ok(None);
     }
     let heap = util::u32_at(&bs, 88) as u64;
     let root = util::u32_at(&bs, 96) as u64;
     if root < 2 {
-        return Ok(false);
+        return Ok(None);
     }
     let cluster = 1u64 << (bps + spc);
     let Some(off) = (heap << bps)
         .checked_add((root - 2).saturating_mul(cluster))
         .and_then(|o| o.checked_add(at))
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let len = round_up(cluster.min(64 << 10), ss);
     if off % ss != 0 || off.saturating_add(len) > t.size() {
-        return Ok(false);
+        return Ok(None);
     }
     let mut dir = vec![0u8; len as usize];
     t.read_at(off, &mut dir).map_err(read_failed)?;
-    let (mut bitmap, mut upcase) = (false, false);
+    let (mut bitmap, mut upcase, mut label) = (false, false, None);
     for e in dir.chunks_exact(32) {
         match e[0] {
             0x00 => break,
             0x81 => bitmap = true,
             0x82 => upcase = true,
+            // The volume label: up to 11 UTF-16 characters.
+            0x83 => {
+                let n = (e[1] as usize).min(11);
+                let units: Vec<u16> = (0..n).map(|i| util::u16_at(e, 2 + 2 * i)).collect();
+                label = Some(String::from_utf16_lossy(&units)).filter(|l| !l.is_empty());
+            }
             _ => {}
         }
     }
-    Ok(bitmap && upcase)
+    if !(bitmap && upcase) {
+        return Ok(None);
+    }
+    let length = util::u64_at(&bs, 72);
+    Ok(Some(Exfat {
+        bytes: length.saturating_mul(1u64 << bps),
+        label,
+    }))
 }
 
 /// Held while a card is written: a lock named by the drive's path (not its
@@ -1120,7 +1282,7 @@ fn confirmed_drive(
     let Some(raw) = disks.into_iter().find(|r| r.path == opts.drive) else {
         return Err(changed(format!("{} isn't connected", opts.drive)));
     };
-    let Some(drive) = drives::classify(&raw, true, Some(needs)) else {
+    let Some(drive) = drives::describe(host, &raw, true, Some(needs)) else {
         return Err(changed(format!(
             "{} isn't a drive Thimsy Installer writes cards to",
             opts.drive
@@ -1147,6 +1309,7 @@ fn confirmed_drive(
         }
         None => {}
     }
+    check_sector(raw.sector_bytes as u64, &opts.drive)?;
     // The app asks a typed drive's size before it writes; the engine checks
     // that it did (a dry run writes nothing, so it needs none).
     if drive.confirm == "typed" && !opts.dry_run {
@@ -1212,17 +1375,18 @@ pub fn write(
         (true, false) => "erased",
         (false, _) => "none",
     };
-    // A dry run takes no lock. A real one locks the drive, and with a kept
-    // copy its workspace too.
-    let _locks = if opts.dry_run {
+    // With a kept copy the workspace is locked, on a dry run too (its
+    // firmware goes into the workspace's cache). A real run also locks the
+    // drive.
+    let _workspace = opts
+        .keep_in
+        .as_deref()
+        .map(crate::job::lock_workspace)
+        .transpose()?;
+    let _drive = if opts.dry_run {
         None
     } else {
-        let workspace = opts
-            .keep_in
-            .as_deref()
-            .map(crate::job::lock_workspace)
-            .transpose()?;
-        Some((workspace, lock_drive(&opts.drive)?))
+        Some(lock_drive(&opts.drive)?)
     };
     let dl = Downloads::new(opts.keep_in.as_deref())?;
     if let Some(dir) = &opts.keep_in {
@@ -1256,6 +1420,7 @@ pub fn write(
         return Err(protected(&opts.drive));
     }
     let ss = t.sector_bytes();
+    check_sector(ss, &opts.drive)?;
     let size = t.size();
     // The fingerprint again, from the open handle.
     let now = RawDisk {
@@ -1263,18 +1428,23 @@ pub fn write(
         sector_bytes: ss as u32,
         ..raw.clone()
     };
-    let table = gpt::summary(&mut |o, b| t.read_at(o, b), ss).map_err(read_failed)?;
+    let table = gpt::summary(&mut |o, b| t.read_at(o, b), ss, size).map_err(read_failed)?;
     if drives::fingerprint(&now, &table) != opts.fingerprint {
         return Err(changed(format!("{} changed after it was chosen", opts.drive)));
     }
-    let old = gpt::read(&mut |o, b| t.read_at(o, b), ss).map_err(read_failed)?;
+    let old = gpt::read(&mut |o, b| t.read_at(o, b), ss, size).map_err(read_failed)?;
     if keep {
-        let at_games = old.as_ref().is_some_and(|f| {
-            f.table
+        // The games drive is an entry at the games start, or, on a card with
+        // no table at all (a keep run that failed or was stopped), the
+        // exFAT that is still there.
+        let at_games = match &old {
+            Some(f) => f
+                .table
                 .entries
                 .iter()
-                .any(|e| !e.type_guid.is_nil() && e.first_lba * ss == needs.games_start)
-        });
+                .any(|e| !e.type_guid.is_nil() && e.first_lba * ss == needs.games_start),
+            None => table.id.is_empty(),
+        };
         if !at_games || !exfat_complete(t, needs.games_start)? {
             return Err(EngineError::new(
                 Code::DriveChanged,
@@ -1296,7 +1466,7 @@ pub fn write(
     let after = drive_after(&gpt::Summary::default());
     let with_after = |e: anyhow::Error| attach_after(e, &after);
     wipe(t, old.as_ref(), keep, needs.games_start, rep).map_err(with_after)?;
-    let wiped = gpt::summary(&mut |o, b| t.read_at(o, b), ss)
+    let wiped = gpt::summary(&mut |o, b| t.read_at(o, b), ss, size)
         .map_err(read_failed)
         .map_err(with_after)?;
     if wiped != gpt::Summary::default() {
@@ -1309,9 +1479,12 @@ pub fn write(
     let hi = if keep { p.layout.image_bytes } else { size };
     probe(t, HOLD, hi).map_err(with_after)?;
     let mut card = Card::new(t);
-    let disk =
+    let written =
         assemble_onto(&mut card, &p, &maps, &dl, false, opts.verify, rep).map_err(with_after)?;
     drop(card);
+    // The card as it is now: the table just written (its first MiB was read
+    // back and checked).
+    let finished = drive_after(&gpt::Summary::of(&written, ss));
 
     rep.stage("eject", "Ejecting the card");
     let ejected = match target.eject() {
@@ -1324,12 +1497,19 @@ pub fn write(
     drop(target);
     let mut v = base;
     v["dry_run"] = json!(false);
-    v["disk_guid"] = json!(disk.to_string());
+    v["disk_guid"] = json!(written.disk_guid.to_string());
     v["verified"] = json!(opts.verify);
     v["ejected"] = json!(ejected);
-    v["drive_after"] = after;
+    v["drive_after"] = finished;
     v["guides"] = crate::cardplan::guides(d, ejected, keep);
     Ok(v)
+}
+
+/// Whether `p` is in Windows' device namespace (`\\.\` or `\\?\`, either
+/// slash): a disk, not a file.
+pub(crate) fn device_namespace(p: &Path) -> bool {
+    let s = p.to_string_lossy().replace('/', "\\");
+    s.starts_with("\\\\.\\") || s.starts_with("\\\\?\\")
 }
 
 /// `card-assemble`: the same assembler into a regular file. Returns its
@@ -1337,14 +1517,17 @@ pub fn write(
 pub fn assemble(cards: &Cards, opts: &AssembleOptions, rep: &Reporter) -> Result<Value> {
     rep.stage("check", "Checking");
     // A new file or a regular one, never a device or a link to one.
-    if let Ok(m) = std::fs::symlink_metadata(&opts.out) {
-        if !m.is_file() {
-            return Err(EngineError::new(
-                Code::BadInput,
-                format!("{} exists and isn't a regular file", opts.out.display()),
-            )
-            .into());
-        }
+    let refuse = |why: String| -> anyhow::Error {
+        EngineError::new(Code::BadInput, format!("{}: {why}", opts.out.display())).into()
+    };
+    if cfg!(windows) && device_namespace(&opts.out) {
+        return Err(refuse("a device path, not a file".into()));
+    }
+    match std::fs::symlink_metadata(&opts.out) {
+        Ok(m) if m.is_file() => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Ok(_) => return Err(refuse("it exists and isn't a regular file".into())),
+        Err(e) => return Err(refuse(format!("it can't be checked ({e})"))),
     }
     let d = cards.device(&opts.device)?;
     if !d.installable() {
@@ -1355,7 +1538,7 @@ pub fn assemble(cards: &Cards, opts: &AssembleOptions, rep: &Reporter) -> Result
     let maps = fetch_parts(&p, &dl, rep)?;
     let mut target = drives::FileTarget::create(&opts.out, p.layout.image_bytes)?;
     let mut card = Card::new(&mut target);
-    let disk = assemble_onto(&mut card, &p, &maps, &dl, opts.pinned_guids, true, rep)?;
+    let disk = assemble_onto(&mut card, &p, &maps, &dl, opts.pinned_guids, true, rep)?.disk_guid;
     drop(card);
     drop(target);
     let sha = util::sha256_file(&opts.out, |done, total| {

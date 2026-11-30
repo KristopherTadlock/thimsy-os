@@ -4,12 +4,90 @@
 //! the sentences are made here, in English, and translated through
 //! `catalog/i18n` like every other text the engine shows.
 
+use crate::catalog::Artifact;
+use crate::error::{code_of, Code};
+use crate::events::{Event, Reporter, Sink};
+use crate::fetch::Cache;
 use crate::i18n::tr;
 use crate::linuxcat::{BackKind, Cards, Device, Internal, Loaded, StartKind};
 use anyhow::Result;
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+/// The largest variant picture fetched.
+const PICTURE_MAX: u64 = 8 << 20;
+
+/// Drops every event: `linux-catalog` prints one line only.
+struct Quiet;
+impl Sink for Quiet {
+    fn emit(&self, _: &Event) {}
+}
+
+/// A reporter that prints nothing, for fetching the pictures.
+pub fn quiet() -> Reporter {
+    Reporter::new(Arc::new(Quiet))
+}
+
+/// Where variant pictures are cached: `pictures` in this user's state
+/// folder (the temporary folder when there is none).
+pub fn pictures_dir() -> PathBuf {
+    crate::cardwrite::state_dir(std::env::consts::OS, &|k| std::env::var_os(k))
+        .map(|d| d.join("pictures"))
+        .unwrap_or_else(|| std::env::temp_dir().join("thimsy-installer-pictures"))
+}
+
+/// Fetches the variant pictures of `cards` into `dir` on demand (linux-cfw-
+/// flow 5.2): each from its addresses, checked by size and sha256, under
+/// the start of its sha256 and its name; one already there and checked is
+/// kept. Returns the local copies by sha256. A picture that can't be had
+/// is left out (the app shows an icon in its place), and after one that
+/// can't be downloaded the rest aren't tried, so a computer that is offline
+/// isn't kept waiting.
+pub fn fetch_pictures(cards: &Cards, dir: &Path, rep: &Reporter) -> BTreeMap<String, PathBuf> {
+    let mut out = BTreeMap::new();
+    let mut cache = match Cache::new(dir.to_path_buf(), Vec::new()) {
+        Ok(c) => c,
+        Err(e) => {
+            rep.warn(format!("no folder for the variant pictures: {e:#}"));
+            return out;
+        }
+    };
+    cache.read_timeout = Duration::from_secs(15);
+    cache.retry_delay = Duration::from_millis(500);
+    for q in cards.questions.values().flatten() {
+        for a in &q.answers {
+            let Some(p) = &a.picture else {
+                continue;
+            };
+            if out.contains_key(&p.sha256) || p.urls.is_empty() || p.bytes > PICTURE_MAX {
+                continue;
+            }
+            let art = Artifact {
+                id: p.file.clone(),
+                file: crate::cardwrite::cached_as(&p.sha256, &p.file),
+                size: p.bytes,
+                sha256: p.sha256.clone(),
+                urls: p.urls.clone(),
+                note: None,
+            };
+            match cache.get(&art, rep) {
+                Ok(path) => {
+                    out.insert(p.sha256.clone(), path);
+                }
+                Err(e) => {
+                    rep.warn(format!("the picture {}: {e:#}", p.file));
+                    if code_of(&e).0 != Code::HashMismatch {
+                        return out;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
 
 /// Key names (DEVICE-CATALOG 4.1's key ids), in English. Letters are kept
 /// as they are; the rest are translated.
@@ -165,8 +243,9 @@ pub fn download_bytes(cards: &Cards, d: &Device, packs: &[String]) -> Result<(u6
     Ok((parts, firmware))
 }
 
-/// The `linux_catalog` line.
-pub fn catalog_line(loaded: Option<&Loaded>) -> Value {
+/// The `linux_catalog` line, with the local copies of the variant pictures
+/// in `pictures` (by sha256, from [`fetch_pictures`]).
+pub fn catalog_line(loaded: Option<&Loaded>, pictures: &BTreeMap<String, PathBuf>) -> Value {
     let Some(l) = loaded else {
         return json!({"type": "linux_catalog", "release": null, "manifest_version": null,
             "source": "none", "products": []});
@@ -204,8 +283,13 @@ pub fn catalog_line(loaded: Option<&Loaded>) -> Value {
                         .answers
                         .iter()
                         .map(|a| {
+                            let picture = a.picture.as_ref().map(|p| {
+                                json!({"file": p.file, "bytes": p.bytes, "sha256": p.sha256,
+                                    "urls": p.urls, "url": p.urls.first(),
+                                    "path": pictures.get(&p.sha256)})
+                            });
                             json!({"value": a.value, "text": tr(&a.text),
-                                "how_to_tell": tr(&a.how_to_tell), "picture": a.picture})
+                                "how_to_tell": tr(&a.how_to_tell), "picture": picture})
                         })
                         .collect();
                     json!({"id": q.id, "text": text.replace("{device}", &first.name),

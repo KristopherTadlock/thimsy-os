@@ -3,7 +3,7 @@
 //! real files behind `file://` addresses, fake drives backed by regular
 //! files, and targets that record or fail on purpose.
 
-use crate::drives::{self, Bus, DriveHost, FileTarget, RawDisk, RawPartition, Target};
+use crate::drives::{self, Bus, DriveHost, FileTarget, Library, RawDisk, RawPartition, Target};
 use crate::error::{Code, EngineError};
 use crate::events::{MemorySink, Reporter};
 use crate::linuxcat::{self, Cards};
@@ -266,6 +266,8 @@ pub struct Faults {
     /// The open handle says the card is read-only.
     pub read_only: bool,
     pub eject_fails: bool,
+    /// The open handle's sector size (512 when not set).
+    pub sector_bytes: Option<u64>,
 }
 
 /// Whether `[offset, offset + len)` covers `at`.
@@ -294,7 +296,7 @@ impl Target for Faulty {
         self.size
     }
     fn sector_bytes(&self) -> u64 {
-        512
+        self.faults.sector_bytes.unwrap_or(512)
     }
     fn read_only(&self) -> bool {
         self.faults.read_only
@@ -393,6 +395,13 @@ impl DriveHost for Host {
             faults: self.faults,
         }))
     }
+    /// Read straight from the file: not a write's handle, so nothing is
+    /// recorded.
+    fn library_without_table(&self, raw: &RawDisk, games_start: u64) -> Option<Library> {
+        let file = raw.file.as_ref()?;
+        let mut t = FileTarget::open_read(file, raw.bytes, raw.sector_bytes as u64).ok()?;
+        drives::library_in(&mut t, games_start)
+    }
 }
 
 /// The drive `raw` as listed for the fixture's device.
@@ -481,6 +490,36 @@ pub fn used_card(file: &Path, bytes: u64, games_start: u64, complete: bool) {
         root[64] = 0x82; // the up-case table
     }
     t.write_at(games_start + 64 * 512, &root).unwrap();
+    t.flush().unwrap();
+}
+
+/// Writes the volume label `label` into the root folder of the exFAT that
+/// [`used_card`] made at `games_start`.
+pub fn label_games_drive(file: &Path, bytes: u64, games_start: u64, label: &str) {
+    let mut t = FileTarget::open(file, bytes, 512).unwrap();
+    let mut entry = vec![0u8; 32];
+    entry[0] = 0x83;
+    let units: Vec<u16> = label.encode_utf16().collect();
+    entry[1] = units.len() as u8;
+    for (i, u) in units.iter().enumerate() {
+        entry[2 + 2 * i..4 + 2 * i].copy_from_slice(&u.to_le_bytes());
+    }
+    // The label is the root folder's first entry; the sector holds the
+    // bitmap's and up-case table's entries after it.
+    let mut sector = vec![0u8; 512];
+    t.read_at(games_start + 64 * 512, &mut sector).unwrap();
+    sector[..32].copy_from_slice(&entry);
+    t.write_at(games_start + 64 * 512, &sector).unwrap();
+    t.flush().unwrap();
+}
+
+/// Zeroes the first MiB and the last 33 sectors of `file`: the card as a
+/// keep-mode write leaves it once it has wiped the old tables (its games
+/// drive untouched).
+pub fn wipe_tables(file: &Path, bytes: u64) {
+    let mut t = FileTarget::open(file, bytes, 512).unwrap();
+    t.write_at(0, &vec![0u8; MIB as usize]).unwrap();
+    t.write_at(bytes - 33 * 512, &vec![0u8; 33 * 512]).unwrap();
     t.flush().unwrap();
 }
 
