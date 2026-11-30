@@ -273,6 +273,12 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
 - [ ] **Toddler Mode (nickname): Kiosk Mode that can only be turned off by editing a file.** No menu, button combination or PIN turns it off; only a change to a file on the device's storage does (from a PC over MTP or a card reader, or over SSH). Decide the file's name and place, what it holds, and how a change is noticed (at start or while running); document it in the user guide.
 - Both features follow the shared-code rule (OA-73): the policy lives in shared Nano code, with per-platform hooks only where a platform needs them, and tests for the policy.
 
+## Cross-platform runtimes (owner, 2026-11-30)
+
+- [ ] **Explore: run PortMaster ports on Android with a Linux runtime environment.** PortMaster's ports are Linux programs (SDL2, GLES, often box64 or box86) that expect a Linux userland. Look at what it would take to run them on the Android build: a Linux root filesystem in a container or chroot (as Termux's proot or Winlator do), how the port reaches the screen (SDL on an Android surface, or a Wayland or X server in an app), sound, controllers through gammapad with the same positions and ABXY Swap (test 37), the Quick Menu and pause over a port (OA-68, OA-71), and storage paths shared with the Linux build. Measure the cost on the weakest Android devices.
+- [ ] **Explore: run Android games on Linux with an Android runtime environment.** Look at Waydroid (an Android container on Linux: needs binder in the kernel and a Wayland compositor) and the alternatives (Android in a VM, ATL or similar translation layers). Check which kernels in the catalog can enable binder, how it fits with no compositor in the game path (docs/linux/overlay.md), GPU support per chip family (Mali/Panfrost, Adreno/Freedreno, PowerVR), controllers through padd with the same identity, the Quick Menu over an Android app, memory on 1 GB devices, and how apps are installed and shown in Nano.
+- Both items follow OA-72 and OA-73: the same behaviour and the same Nano front end on both builds, with only the runtime layer per platform.
+
 ## Android launcher
 
 ### Thimsy Home: Nano as an installable Android home app (android_launcher_plan.md): not started (user request, 2026-11-24)
