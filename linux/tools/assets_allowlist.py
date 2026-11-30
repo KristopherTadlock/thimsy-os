@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Which of Nano's assets a Linux image may carry, from ASSETS.md (decision I38).
+"""Which of Nano's assets a Linux image carries, from ASSETS.md (OA-64 A45; was decision I38).
 
 Usage:
   assets_allowlist.py [--assets FILE] [--android-bp FILE] [--out FILE]
@@ -15,26 +15,31 @@ Usage:
                       the same copy without replacements, for linux/build.sh
                       before it packs thimsy-data's source tarball: DEST gets
                       only what the list allows, so the tarball legal-info
-                      publishes holds no REPLACE or ASK asset, and
-                      DEST/.thimsy-left-out.txt names (only names) what was
-                      left out, so "install" of DEST still knows which denied
-                      files to replace; each --licence FILE (the repository's
+                      publishes holds no original that a replacement takes
+                      the place of, and DEST/.thimsy-left-out.txt names (only
+                      names) what was left out, so "install" of DEST still
+                      knows which denied files to replace; each --licence FILE (the repository's
                       ATTRIBUTION.md and NOTICE) is copied to
                       DEST/.thimsy-licences/<name>, which thimsy-data's
                       LICENSE_FILES names so legal-info saves them, and which
                       "install" skips like every .thimsy- file
 
 The list is generated, never written by hand, and never mirrors Android.bp's
-prebuilt_etc modules: what ships is what ASSETS.md marks KEEP. Every row of
+prebuilt_etc modules. There is no licence gate on shipping (OA-64 A45, replacing
+decision I38's KEEP-only allow-list): everything committed ships, so the list
+starts with a "keep" line for every file ("**/*"). Only an asset ASSETS.md
+records a replacement for is left out, and its replacement ships in its place;
+an asset not replaced yet ships as it is until it is (TODO.md). Every row of
 ASSETS.md's tables is read by its "path" and "verdict" columns:
-  KEEP ...           its paths become "keep" lines;
-  REPLACE ..., ASK   its paths become "deny" lines, which win over any keep
-                     line, so no REPLACE or ASK asset can reach an image even
-                     when a keep glob also matches it;
+  KEEP ...           its paths become "keep" lines (the reason, for a reader);
+  REPLACE ..., ASK   its paths become "keep" lines too, marked "shipped until
+                     replaced", except a path REPLACED names, which becomes a
+                     "deny" line: deny wins over any keep line;
   anything else      ("not installed", "n/a") is left out.
-A sentence "<Name> counts as REPLACE" (or ASK) in the section "Changes since the
-audit" turns every keep path whose file name contains <Name> into a deny line
-(Akrobat today). Paths are written as ASSETS.md writes them: `ps3xmb/` and
+REPLACED holds the replacements ASSETS.md's "Changes since the audit" records
+(Barlow Semi Condensed for Akrobat, Urbanist for Gilroy, this project's
+quake.webp for the theme's); each of its patterns is a "deny" line whether or
+not a row names it. Paths are written as ASSETS.md writes them: `ps3xmb/` and
 `nano/` are in Nano's folder, `colorful/` is the Colorful theme under
 /system/etc/nano_esde_themes/, and `/system/etc/...` is an installed path (only
 in the folders Nano's files are installed in).
@@ -53,17 +58,17 @@ itself).
 Besides ASSETS.md's images, fonts and sounds, Nano reads data files that
 ASSETS.md does not cover (translations, the button-map and controller data,
 Daijishou's platform definitions). DATA lists them with their licences
-(ATTRIBUTION.md); they are kept unless a deny line says otherwise.
+(ATTRIBUTION.md), for a reader; the "**/*" line keeps them anyway.
 THEME_DATA does the same for the Colorful theme that linux/build.sh prepares
 with scripts/colorful_theme.sh, as Android does (decision OA-1): its XML, its
 README (the licence, credits and Thimsy's changes) and the licence texts the
 script adds.
 
 That theme carries one of this project's console pictures under the name of a
-theme file ASSETS.md denies (quake.webp, mods/console-pictures). For each such
+theme file REPLACED denies (quake.webp, mods/console-pictures). For each such
 file, from THIMSY_PICTURES, the list has a "keep-sha256" line with the
 picture's sha256: the file is installed when its bytes are exactly the
-picture's, so the denied original never is.
+picture's, so the replaced original never is.
 
 Lines of the list: "keep<TAB>PATTERN<TAB>WHY", "deny<TAB>PATTERN<TAB>WHY" and
 "keep-sha256<TAB>PATH<TAB>SHA256<TAB>WHY", PATTERN an installed path under
@@ -73,7 +78,7 @@ and no deny pattern does, or a keep-sha256 line names it with its sha256; it
 lists in --report every file it left out, and refuses a symlink or a path
 that leaves SRC.
 
-Some denied assets have a free replacement that Android installs under the
+Some replaced assets have a free replacement that Android installs under the
 same name (mods/50-nano.sh): Nano's two Akrobat files become Barlow Semi
 Condensed Medium and SemiBold, with Barlow's OFL text beside them, because
 Nano opens those paths for theme text with no fontPath. REPLACEMENTS maps
@@ -107,9 +112,10 @@ HEADER = """\
 # Generated by linux/tools/assets_allowlist.py from ASSETS.md (and nano/Android.bp
 # for where each file is installed); do not edit. Regenerate with
 #   python3 linux/tools/assets_allowlist.py
-# keep: installed when a file of the asset export matches; deny: never installed,
-# even when a keep line matches (decision I38); keep-sha256: installed only with
-# exactly this sha256 (a Thimsy file under a denied name). Patterns are paths under
+# keep: installed when a file of the asset export matches (everything ships, OA-64
+# A45); deny: an original ASSETS.md records a replacement for, never installed, even
+# when a keep line matches; keep-sha256: installed only with exactly this sha256 (a
+# Thimsy file under a denied name). Patterns are paths under
 # /system/etc ('*' stays inside one folder, '**/' is any number of folders).
 # thimsy-data.mk installs with
 #   assets_allowlist.py install --list assets.list SRC DEST
@@ -157,6 +163,27 @@ REPLACEMENTS: Tuple[Tuple[str, str], ...] = (
 REPLACEMENT_EXTRAS: Tuple[Tuple[str, str], ...] = (
     ("nano_xmb/fonts/Barlow-OFL.txt", "OFL.txt"),
 )
+
+# Everything committed ships (OA-64 A45): the list's first keep line.
+EVERYTHING = ("**/*", "OA-64 A45: everything committed ships, no licence gate")
+
+# The originals ASSETS.md records a replacement for ("Changes since the audit"), as
+# (installed pattern, what ships in its place): denied, so only the replacement ships
+# (OA-64 A45: use the replacement assets where they exist).
+REPLACED: Tuple[Tuple[str, str], ...] = (
+    ("nano_xmb/fonts/akrobat-*.ttf", "Barlow Semi Condensed under the same names (REPLACEMENTS)"),
+    (COLORFUL + "/_inc/fonts/Akrobat-*.ttf", "Barlow Semi Condensed Bold (scripts/colorful_theme.sh)"),
+    (COLORFUL + "/_inc/fonts/Gilroy-*.ttf", "Urbanist (scripts/colorful_theme.sh)"),
+    (COLORFUL + "/_inc/systems/images/quake.webp", "this project's picture (mods/console-pictures)"),
+)
+
+
+def replaced_by(inst: str) -> Optional[str]:
+    """What ships in place of the installed path inst, or None when it is not replaced."""
+    for pattern, by in REPLACED:
+        if glob_regex(pattern).match(inst):
+            return by
+    return None
 
 CHANGES_HEADING = "changes since the audit"
 COUNTS_AS_RE = re.compile(r"\b([A-Z][A-Za-z0-9-]+) counts as (REPLACE|ASK)\b")
@@ -433,8 +460,8 @@ def generate(assets_text: str, mapper: Mapper,
              repo: Optional[Path] = None) -> Tuple[List[Entry], List[str]]:
     """The list's entries and ASSETS.md's unmapped paths; with repo, the
     keep-sha256 lines of THIMSY_PICTURES too."""
-    rows, changes = read_assets(assets_text)
-    entries: List[Entry] = []
+    rows, _changes = read_assets(assets_text)
+    entries: List[Entry] = [Entry("keep", EVERYTHING[0], EVERYTHING[1])]
     unmapped: List[str] = []
     zips: Dict[str, str] = {}
     for row in rows:
@@ -443,17 +470,21 @@ def generate(assets_text: str, mapper: Mapper,
             if inst is None:
                 unmapped.append("%s (ASSETS.md:%d %s)" % (written, row.line_no, row.verdict))
                 continue
-            entries.append(Entry(row.kind, inst, "ASSETS.md:%d %s" % (row.line_no, row.verdict)))
+            by = replaced_by(inst)
+            if by is not None:
+                entries.append(Entry("deny", inst, "ASSETS.md:%d %s, replaced by %s"
+                                     % (row.line_no, row.verdict, by)))
+            elif row.kind == "deny":
+                entries.append(Entry("keep", inst, "ASSETS.md:%d %s, shipped until replaced (OA-64 A45)"
+                                     % (row.line_no, row.verdict)))
+            else:
+                entries.append(Entry("keep", inst, "ASSETS.md:%d %s" % (row.line_no, row.verdict)))
     for src, why in DATA:
         entries.append(Entry("keep", mapper.nano_path(src), why))
     for pattern, why in THEME_DATA:
         entries.append(Entry("keep", pattern, why))
-    # "Changes since the audit": a font family that counts as REPLACE or ASK.
-    for name, verdict, line_no in changes:
-        for e in list(entries):
-            if e.action == "keep" and name.lower() in os.path.basename(e.pattern).lower():
-                entries.append(Entry("deny", e.pattern, "ASSETS.md:%d %s counts as %s"
-                                     % (line_no, name, verdict)))
+    for pattern, by in REPLACED:
+        entries.append(Entry("deny", pattern, "ASSETS.md, Changes since the audit: replaced by " + by))
     # This project's pictures under a denied name: kept only with their own bytes.
     if repo is not None:
         denied = Allowlist(entries)
