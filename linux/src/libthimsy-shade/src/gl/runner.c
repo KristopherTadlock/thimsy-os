@@ -74,6 +74,11 @@ enum uni_kind {
     U_DISPLAY_TO_TEXEL,
     U_SCALE,
     U_TEX_CLAMP,
+    U_LOGICAL_TO_PANEL,
+    U_LOGICAL_FROM_PANEL,
+    U_ORIGINAL_FROM_PANEL,
+    U_PANEL_SIZE,
+    U_SCAN_ANGLE_DEG,
     U_PARAM,
     U_MVP,
     U_OUTPUT_SIZE,
@@ -288,6 +293,11 @@ static int classify(const ts_manifest* m, const char* name, int* kind, int* inde
         {"uDisplayToTexel", U_DISPLAY_TO_TEXEL},
         {"uScale", U_SCALE},
         {"uTexClamp", U_TEX_CLAMP},
+        {"uLogicalToPanel", U_LOGICAL_TO_PANEL},
+        {"uLogicalFromPanel", U_LOGICAL_FROM_PANEL},
+        {"uOriginalFromPanel", U_ORIGINAL_FROM_PANEL},
+        {"uPanelSize", U_PANEL_SIZE},
+        {"uScanAngleDeg", U_SCAN_ANGLE_DEG},
         {"MVP", U_MVP},
         {"OutputSize", U_OUTPUT_SIZE},
         {"SourceSize", U_SOURCE_SIZE},
@@ -360,7 +370,7 @@ static void reflect(ts_chain* c, int pass) {
         s->kind = kind;
         s->index = index;
         s->unit = -1;
-        if (kind == U_ORIGINAL_FROM_LOGICAL) pp->has_original_xform = 1;
+        if (kind == U_ORIGINAL_FROM_LOGICAL || kind == U_ORIGINAL_FROM_PANEL) pp->has_original_xform = 1;
         if (kind == S_ORIGINAL || kind == S_HISTORY || (kind == S_SOURCE && pass == 0)) pp->reads_original = 1;
         if (kind == S_PASS_FEEDBACK) c->feedback_read[index] = 1;
         if (is_sampler_kind(kind)) {
@@ -567,6 +577,10 @@ typedef struct {
     GLuint original_tex;   /* what Original samples: the game texture, or its logical copy */
     int original_is_game;  /* original_tex is the game's (rotated) texture */
     ts_affine original_xform; /* uOriginalFromLogical */
+    ts_affine logical_to_panel; /* uLogicalToPanel: logical pixels to the final target's panel pixels */
+    ts_affine logical_from_panel; /* uLogicalFromPanel, its inverse */
+    int pw, ph;               /* uPanelSize: the final target, in panel orientation */
+    float scan_angle_deg;     /* uScanAngleDeg */
     ts_size sizes[TS_MAX_PASSES];
     ts_crop_uniforms crop;
     int have_crop;
@@ -663,6 +677,11 @@ static void draw_pass(ts_chain* c, const run_ctx* r, const ts_frame* f, int p, G
                     glUniform4f(s->loc, r->crop.tex_clamp[0], r->crop.tex_clamp[1], r->crop.tex_clamp[2],
                                 r->crop.tex_clamp[3]);
                 break;
+            case U_LOGICAL_TO_PANEL: set_mat3(s->loc, r->logical_to_panel); break;
+            case U_LOGICAL_FROM_PANEL: set_mat3(s->loc, r->logical_from_panel); break;
+            case U_ORIGINAL_FROM_PANEL: set_mat3(s->loc, ts_affine_mul(r->original_xform, r->logical_from_panel)); break;
+            case U_PANEL_SIZE: glUniform2f(s->loc, (float)r->pw, (float)r->ph); break;
+            case U_SCAN_ANGLE_DEG: glUniform1f(s->loc, r->scan_angle_deg); break;
             case U_PARAM:
                 glUniform1f(s->loc, f->param_values ? f->param_values[s->index] : c->m.params[s->index].def);
                 break;
@@ -758,6 +777,15 @@ ts_run_result ts_chain_run(ts_chain* c, const ts_frame* f) {
     ts_logical_size(f->rotation, f->target_w, f->target_h, &r.lw, &r.lh);
     ts_logical_size(f->rotation, f->source_w, f->source_h, &r.ow, &r.oh);
     if (r.lw <= 0 || r.lh <= 0 || r.ow <= 0 || r.oh <= 0) return TS_RUN_NOTHING;
+    /* Panel space, where the GammaOS built-ins compute as Android's renderengine filters do: they
+     * run on the composed frame in the framebuffer's own orientation (global-shaders.md 4.1). CRT
+     * Simple turns its scanlines by SkiaRenderEngine's defaultScanAngleDeg, 90 when the display is
+     * turned a quarter, else 0. */
+    r.pw = f->target_w;
+    r.ph = f->target_h;
+    r.logical_to_panel = ts_logical_to_panel(f->rotation, r.lw, r.lh);
+    if (!ts_affine_invert(r.logical_to_panel, &r.logical_from_panel)) r.logical_from_panel = ts_affine_identity();
+    r.scan_angle_deg = (f->rotation % 180) == 90 ? 90.0f : 0.0f;
 
     {
         ts_size original, viewport;

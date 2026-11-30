@@ -1,12 +1,6 @@
-# LCD (global-shaders.md 5.2). The params are Nano's kLcdParams rows exactly. Nano writes the
-# keys as lcd.*; the base filters README lists lcd-shader.* (a point SH0 settles, 5.2).
-# history 1 keeps last frame's source for the response time (GammaLcdShader's gPrevImage), and
-# makes the runner give Original in logical orientation (one copy per frame).
+# LCD (global-shaders.md 5.2): GammaOS's GammaLcdShader, one pass in panel pixels.
+# builtin binds lcd-shader's rows from the shared model: the five sliders, lcd.scan_phase and
+# lcd.half_res. No history: Android's previous frame is always the current one (lcd.glsl's header).
 needs es100
-history 1
-pass 0 lcd.glsl scale=viewport:1 filter=linear wrap=clamp
-param uResponseTime lcd.response_time 0.0 0.0 0.78 0.01
-param uScanStrength lcd.scan_strength 0.20 0.0 1.0 0.01
-param uSubpixelStrength lcd.subpixel_strength 0.40 0.0 1.0 0.01
-param uGapStrength lcd.gap_strength 0.10 0.0 1.0 0.01
-param uGapPx lcd.gap_px 0.05 0.0 0.45 0.01
+builtin lcd-shader
+pass 0 lcd.glsl scale=viewport:1 filter=nearest wrap=clamp

@@ -28,6 +28,12 @@
  *   uTargetToLogical     mat3   target pixels to logical pixels (shade_core.h)
  *   uOriginalFromLogical mat3   logical pixels to the game texture's coordinates (built-ins only)
  *   uLogicalSize         vec2   W_l, H_l
+ *   uLogicalToPanel      mat3   logical pixels to the final target's panel pixels (row 0 at the top)
+ *   uLogicalFromPanel    mat3   its inverse
+ *   uOriginalFromPanel   mat3   panel pixels to the game texture's coordinates (built-ins only)
+ *   uPanelSize           vec2   the final target's size, in panel orientation
+ *   uScanAngleDeg        float  90 when the shader's rotation is 90 or 270, else 0: CRT Simple's
+ *                               defaultScanAngleDeg (SkiaRenderEngine.cpp)
  *   uTargetSize          vec2   this pass's target size
  *   uFrameCount          float  the frame count (the pass's mod applied)
  *   uDst, uDisplayToTexel, uScale, uTexClamp: the crop kernel's inputs (ts_crop_uniforms)

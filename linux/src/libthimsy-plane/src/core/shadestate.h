@@ -34,7 +34,7 @@ typedef enum {
 typedef struct {
     tp_shade_path path;
     char reason[TP_REASON_MAX];
-    ts_status status;  /* for the custom types' row (sys.gammaos.shader.status) */
+    gs_status status;  /* for the custom types' row (sys.gammaos.shader.status) */
     int status_passes; /* N of passes:N */
 
     int64_t frame_period_ns;    /* from the mode's refresh; 16.67 ms until known */

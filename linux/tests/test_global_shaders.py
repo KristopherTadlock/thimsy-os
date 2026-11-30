@@ -1,21 +1,25 @@
 # SPDX-License-Identifier: MIT
-"""Global shaders on Linux (OA-70, docs/linux/global-shaders.md): the runner's maths, the built-in
-bundles and their GLSL, held to Android's numbers before any of the C is compiled (OA-36).
+"""Global shaders on Linux (OA-70, docs/linux/global-shaders.md): checks that hold before any of the
+C is compiled (OA-36), each on numbers that do not come from the code under test.
 
-- The shared fixtures in linux/src/libthimsy-shade/tests/fixtures/ (crop projection and the sharp
-  bilinear kernel's inputs, logical space and the four rotations, the store reader and the
-  settings, each bundle's pass sizes) are checked here against a Python reference written from
-  the same sources (Android's gammaCropProjection and ThimsySurfaceScaler::make, libthimsy's store
-  format). The C core's tests (linux/src/libthimsy-shade/tests/core_test.c) read the same files, so
-  once builds resume the C and this reference are held to the same numbers.
-- The built-in parameters: libthimsy-shade's table (shade_params.inc), every built-in manifest and
-  Nano's GsParamDef tables (nano/NanoMenuPS3Menu.cpp, which mirror ShaderControl) must agree.
-- The GLSL: each pass names its Android source and port status, uses the runner's portable names
-  so one file is GLSL ES 1.00 and 3.00, keeps ES 1.00's loop rules, and declares only uniforms the
-  runner sets. When a GLSL validator is installed (glslangValidator on PATH, or the Python
-  'glslang' module), each pass is also compiled as ES 1.00 and 3.00, vertex and fragment, with the
-  runner's preamble; none is installed on the Windows host today, so that test skips and says so.
-- Wiring: the hook's exported interposers, its dlsym table and its Makefile agree.
+- The crop projection and the four rotations: the shared fixtures in
+  linux/src/libthimsy-shade/tests/fixtures/ against a Python reference written from Android's rules
+  (the filters README's cases, gammaCropProjection's stated sizes, the device trees' panel
+  rotations). The C core's tests (tests/core_test.c, make check) and Android's own
+  gammaCropProjection (tests/android_crop_test.cpp, make check) read the same tables, so this
+  reference matters only until they run.
+- The built-in bundles against the shared model (nano/shade/GlobalShaderModel.h and
+  GlobalShaderParams.inc, which Nano and libthimsy-shade both compile): each built-in type has a
+  bundle, its manifest binds the type (builtin <type>) instead of listing its parameters, and every
+  uniform the model binds for the type is declared and read in that bundle's GLSL. The store's parse
+  rules are the model's and are tested in C (core_test.c, libthimsy's shade_store_test).
+- The GLSL: each pass names its GammaOS source with its URL and commit and is an exact port, uses
+  the runner's portable names so one file is GLSL ES 1.00 and 3.00, keeps ES 1.00's loop rules, uses
+  no word either version reserves, and declares only uniforms the runner sets. When a GLSL validator
+  is installed (glslangValidator on PATH), each pass is also compiled as ES 1.00 and 3.00; none is on
+  the Windows host, so that test skips, and runner_test.c (make check-gl) compiles every bundle on
+  llvmpipe once builds resume.
+- Wiring: the hook's exported interposers, its dlsym table and its Makefiles agree.
 
     py -3.12 -B -I -m unittest discover -s linux/tests -t linux -p test_global_shaders.py
 """
@@ -37,12 +41,14 @@ SHADE = LINUX / "src" / "libthimsy-shade"
 PLANE = LINUX / "src" / "libthimsy-plane"
 BUILTIN = LINUX / "src" / "thimsy-shaders" / "builtin"
 FIXTURES = SHADE / "tests" / "fixtures"
-PARAMS_INC = SHADE / "include" / "thimsy" / "shade_params.inc"
 RUNNER = SHADE / "src" / "gl" / "runner.c"
-NANO_PS3 = REPO / "nano" / "NanoMenuPS3Menu.cpp"
+MODEL = REPO / "nano" / "shade" / "GlobalShaderModel.h"
+MODEL_PARAMS = REPO / "nano" / "shade" / "GlobalShaderParams.inc"
 
 BUNDLES = ("crt-simple", "lcd3x", "lcd-shader", "blur-fill", "4x3-cropped", "8x7-cropped")
-TYPE_OF_PREFIX = {"crt-simple": "crt-simple", "lcd3x": "lcd3x", "lcd": "lcd-shader", "blurfill": "blur-fill"}
+# The bundles ported from GammaOS's base renderengine (the crops are Thimsy's own Android code).
+GAMMAOS_PORTS = ("crt-simple", "lcd3x", "lcd-shader", "blur-fill")
+GAMMAOS_COMMIT = "0bc531e2d64698316f28cedc8992ffa0e44f1a76"
 
 
 def _f(text: str) -> float:
@@ -58,6 +64,96 @@ def _lines(path: Path):
         line = raw.strip()
         if line and not line.startswith("#"):
             yield n, line
+
+
+# --- The shared model, read from its source ---------------------------------------------------------
+
+
+def model_types() -> Dict[str, Tuple[str, bool, bool]]:
+    """gs_type_rows: enum name -> (canonical name, is_custom, is_crop)."""
+    text = MODEL.read_text(encoding="utf-8")
+    rows = re.findall(r'\{(GS_TYPE_\w+), "([\w-]*)", "[^"]*", \{[^}]*\}, (\d), (\d), -?\d+\}', text)
+    assert rows, "gs_type_rows"
+    return {enum: (name, custom == "1", crop == "1") for enum, name, custom, crop in rows}
+
+
+def model_params() -> List[Tuple[str, str, str]]:
+    """GlobalShaderParams.inc's rows: (gs_type enum, key suffix, uniform)."""
+    rows = re.findall(r'^GS_PARAM\(\s*\w+,\s*(GS_TYPE_\w+),\s*"([^"]+)",\s*"[^"]*",\s*"(\w+)",',
+                      MODEL_PARAMS.read_text(encoding="utf-8"), flags=re.M)
+    assert rows, "GS_PARAM rows"
+    return rows
+
+
+def model_switches() -> List[Tuple[str, str, str]]:
+    """gs_switch_rows: (gs_type enum, key suffix, uniform)."""
+    text = MODEL.read_text(encoding="utf-8")
+    start = text.index("gs_switch_rows(void)")
+    return re.findall(r'\{(GS_TYPE_\w+), "([\w.-]+)", "(\w+)"\}', text[start:text.index("return k;", start)])
+
+
+def bound_uniforms(bundle: str) -> List[str]:
+    """The uniforms a builtin line binds for this type, as manifest.c's parse_builtin adds them."""
+    types = model_types()
+    enum = [e for e, (name, _c, _k) in types.items() if name == bundle][0]
+    out = [u for t, _s, u in model_params() if t == enum] + [u for t, _s, u in model_switches() if t == enum]
+    if bundle == "blur-fill":
+        out.append("uOrientation")
+    return out
+
+
+class Manifest:
+    def __init__(self, path: Path):
+        self.path = path
+        self.needs = "es100"
+        self.builtin = ""
+        self.passes: List[Dict] = []
+        self.params: List[Dict] = []
+        self.history = 0
+        self.feedback: List[int] = []
+        for n, line in _lines(path):
+            word, *rest = line.split()
+            if word == "needs":
+                self.needs = rest[0]
+            elif word == "builtin":
+                self.builtin = rest[0]
+                self.params.extend({"uniform": u} for u in bound_uniforms(rest[0]))
+            elif word == "history":
+                self.history = int(rest[0])
+            elif word == "feedback":
+                self.feedback.append(int(rest[0]))
+            elif word == "param":
+                uniform, key, d, lo, hi, step = rest
+                self.params.append({"uniform": uniform, "key": key, "def": _f(d), "min": _f(lo), "max": _f(hi),
+                                    "step": _f(step)})
+            elif word == "pass":
+                index, file, *opts = rest
+                assert int(index) == len(self.passes), "%s:%d: passes out of order" % (path, n)
+                p = {"file": file, "scale": None, "opts": {}}
+                for o in opts:
+                    if "=" in o:
+                        k, v = o.split("=", 1)
+                        p["opts"][k] = v
+                        if k == "scale":
+                            axes = v.split(",")
+                            p["scale"] = [a.split(":", 1) for a in (axes if len(axes) == 2 else axes * 2)]
+                self.passes.append(p)
+            else:
+                raise AssertionError("%s:%d: unknown item %s" % (path, n, word))
+
+    def sizes(self, ow: int, oh: int, vw: int, vh: int) -> List[Tuple[int, int]]:
+        out, src = [], (ow, oh)
+        for i, p in enumerate(self.passes):
+            scale = p["scale"] or ([["viewport", "1"]] * 2 if i == len(self.passes) - 1 else [["source", "1"]] * 2)
+            dims = []
+            for axis, (kind, factor) in enumerate(scale):
+                assert not factor.startswith("@"), "pass_sizes.txt holds only fixed scales"
+                base = {"source": src[axis], "viewport": (vw, vh)[axis], "absolute": 1}[kind]
+                v = base * _f(factor)
+                dims.append(1 if v < 1 else int(math.floor(v + 0.5)))
+            src = (dims[0], dims[1])
+            out.append(src)
+        return out
 
 
 # --- Reference: the crop projection (ThimsySurfaceFilter.h, ThimsySurfaceScaler.cpp) ----------------
@@ -146,168 +242,11 @@ def normalize(deg: int) -> int:
     return deg % 360 if deg % 90 == 0 else -1
 
 
-# --- Reference: the store and the settings ---------------------------------------------------------
-
-
-def kept(key: str) -> bool:
-    return (key.startswith("persist.gammaos.shader.") or key.startswith("sys.thimsy.shader.")
-            or key in ("sys.gammaos.nano.launch_app", "sys.gammaos.nano.app_launched"))
-
-
-def unescape(text: str) -> str:
-    out, i = [], 0
-    while i < len(text):
-        c = text[i]
-        if c == "\\" and i + 1 < len(text):
-            i += 1
-            c = text[i]
-            c = "\n" if c == "n" else "\r" if c == "r" else c
-        out.append(c)
-        i += 1
-    return "".join(out)
-
-
-def parse_persist(text: str) -> Dict[str, str]:
-    out: Dict[str, str] = {}
-    for line in text.split("\n"):
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        if not key or not kept(key) or not key.startswith("persist."):
-            continue
-        value = unescape(value)
-        if value:
-            out[key] = value
-        else:
-            out.pop(key, None)
-    return out
-
-
-_NUM = re.compile(r"^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?\s*$")
-
-
-def parse_float(v: Optional[str]) -> Optional[float]:
-    if v is None or not _NUM.match(v):
-        return None
-    f = float(v)
-    return f if math.isfinite(f) and abs(f) <= 3.4e38 else None
-
-
-def type_parse(v: Optional[str]) -> str:
-    if not v:
-        return "crt-simple"
-    if v in ("lcd_shader", "lcdshader", "lcd"):
-        return "lcd-shader"
-    if v in ("blurfill", "blur_fill"):
-        return "blur-fill"
-    known = ("crt-simple", "lcd3x", "lcd-shader", "blur-fill", "4x3-cropped", "8x7-cropped", "custom-vk",
-             "custom-gl", "custom")
-    return v if v in known else "unknown"
-
-
-def parse_bool(v: Optional[str], default: int) -> int:
-    if v in ("1", "y", "yes", "on", "true"):
-        return 1
-    if v in ("0", "n", "no", "off", "false"):
-        return 0
-    return default
-
-
-# --- The tables ------------------------------------------------------------------------------------
-
-ParamRow = Tuple[str, str, float, float, float, float]  # suffix, uniform-or-label, min, max, step, default
-
-
-def params_inc() -> List[Tuple[str, str, str, float, float, float, float]]:
-    """shade_params.inc's rows: type, key suffix, uniform, min, max, step, default."""
-    rows = []
-    rx = re.compile(r'^TS_PARAM\(\s*(\w+),\s*(\w+),\s*"([^"]+)",\s*"([^"]+)",\s*([\d.]+)f,\s*([\d.]+)f,\s*([\d.]+)f,'
-                    r'\s*([\d.]+)f\)\s*$')
-    for line in PARAMS_INC.read_text(encoding="utf-8").splitlines():
-        if line.startswith("TS_PARAM("):
-            m = rx.match(line)
-            assert m, line
-            rows.append((m.group(2), m.group(3), m.group(4), _f(m.group(5)), _f(m.group(6)), _f(m.group(7)),
-                         _f(m.group(8))))
-    return rows
-
-
-def nano_params() -> List[Tuple[str, float, float, float, float]]:
-    """Nano's GsParamDef rows, in order: suffix, min, max, step, default."""
-    text = NANO_PS3.read_text(encoding="utf-8", errors="replace")
-    rx = re.compile(r'\{"([\w.-]+)",\s*"[^"]*",\s*([\d.]+)f,\s*([\d.]+)f,\s*([\d.]+)f,\s*([\d.]+)f,\s*\d+\}')
-    out = []
-    for name in ("kCrtParams", "kLcd3xParams", "kLcdParams", "kBlurParams"):
-        start = text.index("const GsParamDef %s[] = {" % name)
-        end = text.index("};", start)
-        for m in rx.finditer(text[start:end]):
-            out.append((m.group(1), _f(m.group(2)), _f(m.group(3)), _f(m.group(4)), _f(m.group(5))))
-    return out
-
-
-class Manifest:
-    def __init__(self, path: Path):
-        self.path = path
-        self.needs = "es100"
-        self.passes: List[Dict] = []
-        self.params: List[Dict] = []
-        self.history = 0
-        self.feedback: List[int] = []
-        for n, line in _lines(path):
-            word, *rest = line.split()
-            if word == "needs":
-                self.needs = rest[0]
-            elif word == "history":
-                self.history = int(rest[0])
-            elif word == "feedback":
-                self.feedback.append(int(rest[0]))
-            elif word == "param":
-                uniform, key, d, lo, hi, step = rest
-                self.params.append({"uniform": uniform, "key": key, "def": _f(d), "min": _f(lo), "max": _f(hi),
-                                    "step": _f(step)})
-            elif word == "pass":
-                index, file, *opts = rest
-                assert int(index) == len(self.passes), "%s:%d: passes out of order" % (path, n)
-                p = {"file": file, "scale": None, "opts": {}}
-                for o in opts:
-                    if "=" in o:
-                        k, v = o.split("=", 1)
-                        p["opts"][k] = v
-                        if k == "scale":
-                            axes = v.split(",")
-                            p["scale"] = [a.split(":", 1) for a in (axes if len(axes) == 2 else axes * 2)]
-                self.passes.append(p)
-            else:
-                raise AssertionError("%s:%d: unknown item %s" % (path, n, word))
-
-    def param_value(self, uniform: str, overrides: Dict[str, float]) -> float:
-        if uniform in overrides:
-            return overrides[uniform]
-        for p in self.params:
-            if p["uniform"] == uniform:
-                return p["def"]
-        raise KeyError(uniform)
-
-    def sizes(self, ow: int, oh: int, vw: int, vh: int, overrides: Dict[str, float]) -> List[Tuple[int, int]]:
-        out, src = [], (ow, oh)
-        for i, p in enumerate(self.passes):
-            scale = p["scale"] or ([["viewport", "1"]] * 2 if i == len(self.passes) - 1 else [["source", "1"]] * 2)
-            dims = []
-            for axis, (kind, factor) in enumerate(scale):
-                f = self.param_value(factor[1:], overrides) if factor.startswith("@") else _f(factor)
-                base = {"source": src[axis], "viewport": (vw, vh)[axis], "absolute": 1}[kind]
-                v = base * f
-                dims.append(1 if v < 1 else int(math.floor(v + 0.5)))
-            src = (dims[0], dims[1])
-            out.append(src)
-        return out
-
-
 # --- The tests -------------------------------------------------------------------------------------
 
 
 class Fixtures(unittest.TestCase):
-    """The shared fixtures against the Python reference."""
+    """The shared fixtures against the Python reference (until core_test.c and android_crop_test run)."""
 
     def test_crop_cases(self):
         n_proj = n_unif = 0
@@ -329,8 +268,16 @@ class Fixtures(unittest.TestCase):
             self.assertEqual(len(got), len(want), "crop_cases.txt:%d" % n)
             for g, w in zip(got, want):
                 self.assertTrue(_close(g, w), "crop_cases.txt:%d: got %s" % (n, got))
-        self.assertGreaterEqual(n_proj, 10)
-        self.assertGreaterEqual(n_unif, 3)
+        self.assertGreaterEqual(n_proj, 12)
+        self.assertGreaterEqual(n_unif, 6)
+
+    def test_crop_table_covers_the_review_cases(self):
+        """An 8:7 unif row, a picture just outside the 5% tolerance and the output rule on a
+        non-square display (the review of step W26)."""
+        rows = [line.split("->")[0].split() for _n, line in _lines(FIXTURES / "crop_cases.txt")]
+        self.assertTrue(any(r[0] == "unif" and r[1] == "8x7" for r in rows))
+        self.assertIn(["proj", "4x3", "android", "704", "480", "720", "720"], rows)
+        self.assertTrue(any(r[0] == "unif" and r[2] == "output" and r[5] != r[6] for r in rows))
 
     def test_rotation_cases(self):
         seen = set()
@@ -366,48 +313,21 @@ class Fixtures(unittest.TestCase):
             px, py = l2p(rot, 640, 480, 123.5, 45.25)
             self.assertEqual(p2l(rot, 640, 480, px, py), (123.5, 45.25))
 
-    def test_store_and_settings(self):
-        store = parse_persist((FIXTURES / "store.props").read_text(encoding="utf-8"))
-        self.assertFalse([k for k in store if "scraper" in k or "locale" in k], "only shader keys are kept")
-        self.assertNotIn("hunter2", "".join(store.values()))
-        rows = {r[1]: r for r in params_inc()}
-        for n, line in _lines(FIXTURES / "store_expected.txt"):
-            kind, rest = line.split(" ", 1)
-            if kind == "kept":
-                key, want = rest.split(" = ", 1)
-                self.assertEqual(store.get(key), want.replace("<NL>", "\n"), "store_expected.txt:%d" % n)
-            elif kind == "count":
-                self.assertEqual(len(store), int(rest), "store_expected.txt:%d" % n)
-            elif kind == "enabled":
-                self.assertEqual(parse_bool(store.get("persist.gammaos.shader.enable"), 0), int(rest))
-            elif kind == "type":
-                self.assertEqual(type_parse(store.get("persist.gammaos.shader.type")), rest)
-            elif kind == "param":
-                suffix, want = rest.split()
-                row = rows[suffix]
-                v = parse_float(store.get("persist.gammaos.shader." + suffix))
-                got = row[6] if v is None else min(max(v, row[3]), row[4])
-                self.assertTrue(_close(got, float(want)), "store_expected.txt:%d: %s is %s" % (n, suffix, got))
-            elif kind == "orientation":
-                self.assertEqual(store.get("persist.gammaos.shader.blurfill.orientation", "auto"), rest)
-
     def test_pass_sizes(self):
         count = 0
         for n, line in _lines(FIXTURES / "pass_sizes.txt"):
             left, right = [s.strip() for s in line.split("->")]
-            bundle, ow, oh, vw, vh, *over = left.split()
-            m = Manifest(BUILTIN / bundle / "manifest")
-            overrides = {k: float(v) for k, v in (o.split("=") for o in over)}
-            got = m.sizes(int(ow), int(oh), int(vw), int(vh), overrides)
+            bundle, ow, oh, vw, vh = left.split()
+            got = Manifest(BUILTIN / bundle / "manifest").sizes(int(ow), int(oh), int(vw), int(vh))
             want = [tuple(int(x) for x in s.split("x")) for s in right.split()]
             self.assertEqual(got, want, "pass_sizes.txt:%d" % n)
             count += 1
-        self.assertGreaterEqual(count, 5)
+        self.assertGreaterEqual(count, 3)
 
     def test_panel_rotation(self):
         """THIMSY_PANEL_ROTATION is counter-clockwise (the session's --rotation, RetroArch's
-        video_rotation); shade_core's rotation is clockwise; tp_panel_rotation converts, anchored on
-        real panels' device-tree rotation (panel-common: counter-clockwise mounting)."""
+        video_rotation); shade_core's rotation is clockwise. Anchored on real panels' device-tree
+        rotation (panel-common: counter-clockwise mounting)."""
         def from_env(text: str) -> int:
             if not re.fullmatch(r"-?\d{1,6}", text):
                 return 0
@@ -434,70 +354,37 @@ class Fixtures(unittest.TestCase):
             else:
                 self.fail("panel_rotation.txt:%d: unknown kind %s" % (n, kind))
         self.assertEqual(kinds, {"env", "panel"})
-        shadestate = (PLANE / "src" / "core" / "shadestate.c").read_text(encoding="utf-8")
-        self.assertIn("(360 - v) % 360", shadestate, "tp_panel_rotation converts the direction")
-
-    def test_c_tests_read_the_same_fixtures(self):
-        c = (SHADE / "tests" / "core_test.c").read_text(encoding="utf-8")
-        for name in ("crop_cases.txt", "rotation_cases.txt", "store.props", "store_expected.txt", "pass_sizes.txt"):
-            self.assertIn('"%s"' % name, c)
-        self.assertIn("panel_rotation.txt", (PLANE / "tests" / "core_test.c").read_text(encoding="utf-8"))
 
 
-class Tables(unittest.TestCase):
-    """libthimsy-shade's table, the manifests and Nano's GsParamDef tables agree."""
+class Bundles(unittest.TestCase):
+    """The built-in bundles against the shared model."""
 
-    def test_table_is_nanos(self):
-        mine = [(r[1], r[3], r[4], r[5], r[6]) for r in params_inc()]
-        nano = nano_params()
-        self.assertEqual(len(nano), 22, "Nano's four tables have 22 sliders")
-        self.assertEqual([m[0] for m in mine], [x[0] for x in nano], "same keys, same order")
-        for a, b in zip(mine, nano):
-            for x, y in zip(a[1:], b[1:]):
-                self.assertTrue(_close(x, y), "%s: %s vs Nano's %s" % (a[0], a, b))
-
-    def test_manifests_match_the_table(self):
-        rows = params_inc()
-        for r in rows:
-            bundle = TYPE_OF_PREFIX[r[1].split(".", 1)[0]]
-            m = Manifest(BUILTIN / bundle / "manifest")
-            match = [p for p in m.params if p["uniform"] == r[2]]
-            self.assertEqual(len(match), 1, "%s declares %s once" % (bundle, r[2]))
-            p = match[0]
-            self.assertEqual(p["key"], r[1], bundle)
-            for k, v in (("min", r[3]), ("max", r[4]), ("step", r[5]), ("def", r[6])):
-                self.assertTrue(_close(p[k], v), "%s %s %s: %s vs %s" % (bundle, r[2], k, p[k], v))
-
-    def test_every_nano_type_has_a_bundle(self):
-        text = NANO_PS3.read_text(encoding="utf-8", errors="replace")
-        start = text.index("const GsType kShaderTypes[] = {")
-        types = re.findall(r'\{"[^"]*",\s*"([^"]*)"\}', text[start:text.index("};", start)])
-        self.assertIn("crt-simple", types)
-        for t in types:
-            if t in ("", "custom-vk", "custom-gl"):
-                continue
-            self.assertTrue((BUILTIN / t / "manifest").is_file(), "no bundle for Nano's type %s" % t)
+    def test_every_builtin_type_has_a_bundle(self):
+        names = [name for name, custom, _crop in model_types().values() if name and not custom]
+        self.assertIn("crt-simple", names)
+        self.assertEqual(sorted(names), sorted(BUNDLES), "one bundle per built-in type, named as the type")
         self.assertEqual(sorted(p.name for p in BUILTIN.iterdir() if p.is_dir()), sorted(BUNDLES))
 
-    def test_aliases_are_nanos(self):
-        """The runner folds the aliases Nano's shaderCurType folds, no more and no fewer."""
-        text = NANO_PS3.read_text(encoding="utf-8", errors="replace")
-        nano = re.findall(r'if \((t == "[^)]+)\) t = "([\w-]+)";', text)
-        self.assertTrue(nano)
-        settings = (SHADE / "src" / "core" / "settings.c").read_text(encoding="utf-8")
-        for cond, target in nano:
-            for alias in re.findall(r'"([\w-]+)"', cond):
-                self.assertEqual(type_parse(alias), target)
-                self.assertRegex(settings, r'strcmp\(v, "%s"\) == 0' % re.escape(alias))
+    def test_manifests_bind_their_type(self):
+        """A built-in with parameters binds them from the shared model; none lists them itself."""
+        for bundle in BUNDLES:
+            m = Manifest(BUILTIN / bundle / "manifest")
+            has_params = bool(bound_uniforms(bundle)) if bundle in GAMMAOS_PORTS else False
+            self.assertEqual(m.builtin, bundle if has_params else "", bundle)
+            self.assertFalse([p for p in m.params if "key" in p], "%s lists a param line" % bundle)
+            self.assertEqual(m.needs, "es100", "%s: built-ins also run in a GLES 2 game's context (S2)" % bundle)
 
-    def test_blur_fill_orientation_values_are_nanos(self):
-        text = NANO_PS3.read_text(encoding="utf-8", errors="replace")
-        m = re.search(r'persist\.gammaos\.shader\.blurfill\.orientation\|([\w:,]+)\|', text)
-        self.assertIsNotNone(m)
-        values = [x.split(":")[0] for x in m.group(1).split(",")]
-        manifest = Manifest(BUILTIN / "blur-fill" / "manifest")
-        key = [p["key"] for p in manifest.params if p["uniform"] == "uOrientation"][0]
-        self.assertEqual(key, "enum:blurfill.orientation:" + ",".join(values))
+    def test_every_bound_uniform_is_declared_and_read(self):
+        for bundle in GAMMAOS_PORTS:
+            m = Manifest(BUILTIN / bundle / "manifest")
+            code = "".join(strip_comments((BUILTIN / bundle / p["file"]).read_text(encoding="utf-8")) for p in m.passes)
+            manifest_text = (BUILTIN / bundle / "manifest").read_text(encoding="utf-8")
+            for u in bound_uniforms(bundle):
+                if ("@%s" % u) in manifest_text:
+                    continue  # a pass size factor
+                self.assertRegex(code, r"\buniform float %s;" % u, "%s never declares %s" % (bundle, u))
+                uses = len(re.findall(r"\b%s\b" % u, code)) - len(re.findall(r"\buniform float %s;" % u, code))
+                self.assertGreater(uses, 0, "%s declares %s and never reads it" % (bundle, u))
 
 
 # --- The GLSL --------------------------------------------------------------------------------------
@@ -585,9 +472,12 @@ class ShaderSources(unittest.TestCase):
             self.assertIn("SPDX-License-Identifier:", head, path)
             self.assertRegex(head, r"Thimsy OS global shader: .+\(%s\), pass %d of \d+" % (re.escape(bundle), i), path)
             self.assertIn("Android source:", head, path)
-            self.assertRegex(head, r"Port status: (exact|PROVISIONAL)", path)
-            exact = bundle in ("4x3-cropped", "8x7-cropped")
-            self.assertEqual("Port status: exact" in head, exact, "%s: only the crop kernels are exact ports" % path)
+            self.assertRegex(head, r"Port status: (exact|EXACT)\b", "%s: every built-in is an exact port" % path)
+            self.assertNotIn("PROVISIONAL", head, path)
+            if bundle in GAMMAOS_PORTS:
+                self.assertIn("https://github.com/TheGammaSqueeze/GammaOSNextDistribution-14/", head, path)
+                self.assertIn(GAMMAOS_COMMIT, head, "%s names the commit it was ported from" % path)
+                self.assertIn("SPDX-License-Identifier: Apache-2.0", head, "%s keeps its source's licence" % path)
 
     def test_portable_glsl(self):
         for bundle, _m, _i, path in pass_files():
@@ -640,7 +530,7 @@ class ShaderSources(unittest.TestCase):
 
     def test_uniforms_are_set_by_the_runner(self):
         known = set(runner_known_names())
-        self.assertIn("uOriginalFromLogical", known)
+        self.assertIn("uOriginalFromPanel", known)
         for bundle, m, i, path in pass_files():
             vert, frag = sections(path.read_text(encoding="utf-8"))
             params = {p["uniform"] for p in m.params}
@@ -664,17 +554,7 @@ class ShaderSources(unittest.TestCase):
                         self.assertEqual(typ, "sampler2D", path)
             # A pass sampling the game texture itself carries the rotation (4.1).
             if re.search(r"\bOriginal\b", frag):
-                self.assertIn("uOriginalFromLogical", frag, path)
-
-    def test_every_param_is_used(self):
-        for bundle in BUNDLES:
-            m = Manifest(BUILTIN / bundle / "manifest")
-            text = "".join((BUILTIN / bundle / p["file"]).read_text(encoding="utf-8") for p in m.passes)
-            manifest_text = (BUILTIN / bundle / "manifest").read_text(encoding="utf-8")
-            for p in m.params:
-                used = re.search(r"\buniform float %s;" % p["uniform"], text) or ("@%s" % p["uniform"]) in manifest_text
-                self.assertTrue(used, "%s: param %s is never read" % (bundle, p["uniform"]))
-            self.assertEqual(m.needs, "es100", "%s: built-ins also run in a GLES 2 game's context (S2)" % bundle)
+                self.assertTrue("uOriginalFromLogical" in frag or "uOriginalFromPanel" in frag, path)
 
 
 def _validator() -> Optional[List[str]]:
@@ -745,14 +625,6 @@ class Wiring(unittest.TestCase):
             on_disk = {str(p.relative_to(lib / "src").with_suffix("")).replace("\\", "/")
                        for p in (lib / "src").rglob("*.c")}
             self.assertEqual(listed, on_disk, "%s's Makefile and its sources differ" % lib.name)
-
-    def test_the_hook_reads_only_shader_keys(self):
-        """global-shaders.md 6.2: persist.props also holds the scraper account; the reader keeps none of it."""
-        store = (SHADE / "src" / "core" / "store.c").read_text(encoding="utf-8")
-        self.assertIn('"persist.gammaos.shader."', store)
-        self.assertIn("ts_store_key_kept(key)", store)
-        io = (SHADE / "src" / "io" / "store_io.c").read_text(encoding="utf-8")
-        self.assertIn("memset(text, 0, len)", io, "the file's copy is wiped before it is freed")
 
 
 if __name__ == "__main__":

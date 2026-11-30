@@ -4,9 +4,15 @@
 # libthimsy-shade's host build (cc and make only).
 #
 #   make            libthimsy-shade.a (core, io and the GL runner; needs the GLES and EGL headers)
-#   make check      the core's tests with AddressSanitizer and UBSan (no GL needed)
-#   make check-gl   the GL runner's golden-pixel tests on Mesa's llvmpipe (surfaceless EGL; needs
-#                   libEGL, libGLESv2 and Mesa's software driver, no display or GPU)
+#   make check      the core's tests with AddressSanitizer and UBSan (no GL needed), and Android's own
+#                   gammaCropProjection, taken from patches/thimsy/0001-thimsy.patch, against the same
+#                   crop table (android_crop_test)
+#   make check-gl   the GL runner's tests on Mesa's llvmpipe: every built-in compiled as GLSL ES 1.00
+#                   and 3.00, the built-ins at every rotation, the crops, Blur Fill, the budget and S2
+#                   (surfaceless EGL; needs libEGL, libGLESv2 and Mesa's software driver, no display
+#                   or GPU)
+#   make tools      thimsy-shade-settings, which prints the settings the runner reads from a store (the
+#                   host scenarios' expect_shader step; THIMSY_SHADE_SETTINGS names it)
 #   make clean
 #
 # Same rules as thimsy-padd/Makefile: out of tree (O, default ~/.cache/thimsy/libthimsy-shade), a
@@ -25,7 +31,8 @@ AR ?= ar
 
 STD := -std=c11
 WARN := -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes
-INC := -I$(SRC)/include -I$(SRC)/src
+# nano/shade: the global shaders' model shared with Nano (GlobalShaderModel.h, through shade_core.h).
+INC := -I$(SRC)/include -I$(SRC)/src -I$(SRC)/../../../nano/shade
 REL_FLAGS := -O2 -g -fPIC -fvisibility=hidden
 ASAN_FLAGS := -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
 LIBS := -lm
@@ -41,10 +48,14 @@ TEST_ENV = THIMSY_SHADE_FIXTURES=$(SRC)/tests/fixtures THIMSY_SHADE_BUILTIN=$(SR
 	ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
 GL_LIBS := -lEGL -lGLESv2
-GL_TEST_ENV = LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe EGL_PLATFORM=surfaceless ASAN_OPTIONS=detect_leaks=0 \
+GL_TEST_ENV = THIMSY_SHADE_BUILTIN=$(SRC)/../thimsy-shaders/builtin LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe EGL_PLATFORM=surfaceless ASAN_OPTIONS=detect_leaks=0 \
 	UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
-.PHONY: all check check-gl clean guard
+.PHONY: all check check-gl clean guard tools
+
+CXX ?= c++
+PATCH := $(SRC)/../../../patches/thimsy/0001-thimsy.patch
+CXX_WARN := -Wall -Wextra -Werror -Wshadow
 .SUFFIXES:
 .SECONDARY:
 
@@ -72,8 +83,20 @@ $(O)/test/core_test: $(SRC)/tests/core_test.c $(CORE_NAMES:%=$(O)/asan/%.o) $(IO
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $^ $(LIBS) -o $@
 
-check: guard $(O)/test/core_test
+check: guard $(O)/test/core_test $(O)/test/android_crop_test
 	$(TEST_ENV) $(TEST_RUN) $(O)/test/core_test
+	$(TEST_ENV) $(TEST_RUN) $(O)/test/android_crop_test
+
+# Android's ThimsySurfaceFilter.h, a new file in the patch, as the AOSP tree has it.
+$(O)/android/renderengine/ThimsySurfaceFilter.h: $(PATCH) | guard
+	@mkdir -p $(@D)
+	awk '/^\+\+\+ b\/frameworks\/native\/libs\/renderengine\/include\/renderengine\/ThimsySurfaceFilter\.h$$/ {on = 1; next} \
+	     on && /^diff --git / {exit} on && /^@@/ {next} on {print substr($$0, 2)}' $< > $@.new
+	test -s $@.new && mv -f $@.new $@
+
+$(O)/test/android_crop_test: $(SRC)/tests/android_crop_test.cpp $(O)/android/renderengine/ThimsySurfaceFilter.h | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CXX) -std=c++17 $(CXX_WARN) $(ASAN_FLAGS) -I$(O)/android -I$(SRC)/tests/android_stub $< -o $@
 
 # Leaks are not checked here: Mesa's driver keeps allocations past eglTerminate.
 $(O)/test/runner_test: $(SRC)/tests/runner_test.c $(CORE_NAMES:%=$(O)/asan/%.o) $(IO_NAMES:%=$(O)/asan/%.o) \
@@ -83,6 +106,11 @@ $(O)/test/runner_test: $(SRC)/tests/runner_test.c $(CORE_NAMES:%=$(O)/asan/%.o) 
 
 check-gl: guard $(O)/test/runner_test
 	$(GL_TEST_ENV) $(TEST_RUN) $(O)/test/runner_test
+
+tools: guard $(O)/rel/thimsy-shade-settings
+
+$(O)/rel/thimsy-shade-settings: $(SRC)/tools/thimsy-shade-settings.c $(CORE_NAMES:%=$(O)/rel/%.o) $(IO_NAMES:%=$(O)/rel/%.o) | guard
+	$(CC_RUN) $(CC) $(STD) $(WARN) -O2 -g $(INC) $^ $(LIBS) -o $@
 
 clean:
 	rm -rf $(O)

@@ -15,66 +15,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* The global shaders' model shared with Nano (nano/shade/GlobalShaderModel.h: types, aliases, the
+ * built-in parameters and their parse rule, the switches, the option lists, the parameter files and
+ * the status values). The Makefile puts nano/shade on the include path. */
+#include "GlobalShaderModel.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/* ---- Types ------------------------------------------------------------------------------------ */
-
-/* The values of persist.gammaos.shader.type (Nano's kShaderTypes plus the SkSL engine's "custom").
- * TS_TYPE_OFF is never parsed from the key; it is the master switch being off. */
-typedef enum {
-    TS_TYPE_OFF = 0,
-    TS_TYPE_CRT_SIMPLE,
-    TS_TYPE_LCD3X,
-    TS_TYPE_LCD,
-    TS_TYPE_BLUR_FILL,
-    TS_TYPE_4X3_CROPPED,
-    TS_TYPE_8X7_CROPPED,
-    TS_TYPE_CUSTOM_VK,
-    TS_TYPE_CUSTOM_GL,
-    TS_TYPE_CUSTOM_SKSL,
-    TS_TYPE_UNKNOWN
-} ts_type;
-
-/* The type a stored value names. NULL and "" mean crt-simple, as SurfaceFlinger's default does
- * (ThimsySurfaceFilter.h's GetProperty("persist.gammaos.shader.type", "crt-simple")). The aliases
- * SurfaceFlinger accepts are folded as Nano's shaderCurType() folds them: lcd_shader, lcdshader and
- * lcd are lcd-shader; blurfill and blur_fill are blur-fill. Anything else is TS_TYPE_UNKNOWN. */
-ts_type ts_type_parse(const char* value);
-
-/* The canonical name ("crt-simple", ..., "custom"), which is also the built-in bundle's folder
- * name; "" for TS_TYPE_OFF and TS_TYPE_UNKNOWN. */
-const char* ts_type_name(ts_type type);
-
-/* A custom engine's type (custom-vk, custom-gl, custom): its chain is a compiled preset bundle. */
-int ts_type_is_custom(ts_type type);
-
-/* 4:3 Cropped or 8:7 Cropped: Android's surface types, which honour 4x3.exclude and 4x3.window. */
-int ts_type_is_crop(ts_type type);
-
-/* ---- Built-in parameters ---------------------------------------------------------------------- */
-
-#define TS_PARAM(name, type, suffix, uniform, mn, mx, step, def) TS_P_##name,
-typedef enum {
-#include "shade_params.inc"
-    TS_PARAM_COUNT
-} ts_param_id;
-#undef TS_PARAM
-
-typedef struct {
-    ts_type type;
-    const char* suffix;  /* the key is persist.gammaos.shader.<suffix> */
-    const char* uniform; /* the uniform the built-in bundle declares for it */
-    float min, max, step, def;
-} ts_param_def;
-
-/* The row for id, or NULL when id is out of range. */
-const ts_param_def* ts_param_def_get(int id);
-
-/* Parses a stored slider value: a decimal number, clamped into the row's range. A missing,
- * empty or unparsable value (or NaN) gives the row's default. */
-float ts_param_parse(const ts_param_def* def, const char* value);
 
 /* ---- The store -------------------------------------------------------------------------------- */
 
@@ -123,18 +71,13 @@ void ts_store_roots(ts_getenv_fn getenv_fn, const char** persist_file, const cha
 
 /* ---- Settings --------------------------------------------------------------------------------- */
 
-typedef enum { TS_ORIENT_AUTO = 0, TS_ORIENT_VERTICAL, TS_ORIENT_HORIZONTAL } ts_orientation;
-
-/* Which half_res switch (Settings tree only). */
-typedef enum { TS_HALF_CRT = 0, TS_HALF_LCD3X, TS_HALF_LCD, TS_HALF_COUNT } ts_half_res;
-
+/* Every shader key, read by the shared model's rules (GlobalShaderModel.h). */
 typedef struct {
-    int enabled;                  /* persist.gammaos.shader.enable is 1 or true */
-    ts_type type;                 /* TS_TYPE_OFF when not enabled */
-    float params[TS_PARAM_COUNT]; /* every slider, parsed and clamped */
-    int half_res[TS_HALF_COUNT];
-    ts_orientation blur_orientation;
-    int bp_grace_frames;          /* default 6; meaning to be read from the base code (SH0) */
+    int enabled;                    /* persist.gammaos.shader.enable, as GetBoolProperty reads it */
+    gs_type type;                   /* GS_TYPE_OFF when not enabled */
+    float params[GS_PARAM_COUNT];   /* every built-in parameter, as the renderengine reads it */
+    int switches[GS_SWITCH_COUNT];  /* the half_res switches and shader.fast (gs_switch_rows) */
+    gs_orientation blur_orientation;
     int debug;
     char custom_preset[TS_STORE_VALUE_MAX];
     char res_scale[32];           /* "" (auto), auto, full, 1/2, ..., or a decimal */
@@ -149,10 +92,6 @@ void ts_settings_read(const ts_store* st, ts_settings* out);
 
 /* Whether a comma-separated list (4x3.exclude) names pkg exactly; spaces around names ignored. */
 int ts_list_has(const char* list, const char* pkg);
-
-/* A stored boolean as Android's GetBoolProperty reads it: 1, y, yes, on, true are true; 0, n, no,
- * off, false are false; anything else (or NULL) is def. */
-int ts_parse_bool(const char* value, int def);
 
 /* ---- Geometry --------------------------------------------------------------------------------- */
 
@@ -258,9 +197,13 @@ int ts_crop_uniforms_make(ts_crop crop, ts_crop_size size, float picture_w, floa
  *     factor is a number, or @<param uniform> to take it from a parameter's live value (Blur
  *     Fill's res_scale). scale=<type>:<factor> sets both axes. The default is source:1 for every
  *     pass but the last, which is viewport:1.
+ *   builtin <type>
+ *     a built-in bundle's parameters, bound from the shared model by type (GlobalShaderModel.h):
+ *     each slider row's uniform, read by gs_param_parse; each switch's uniform, 0 or 1; and for
+ *     blur-fill uOrientation, 0 auto, 1 vertical, 2 horizontal. No built-in lists param lines.
  *   param <uniform> <key> <default> <min> <max> <step>
- *     key is a store key suffix (crt-simple.scan_px), enum:<suffix>:<v0>,<v1>,... for a chooser
- *     (the stored value's index: blurfill.orientation), or file:<id> for GammaShader/.shader_params
+ *     key is a store key suffix (clamped into min..max), enum:<suffix>:<v0>,<v1>,... for a chooser
+ *     (the stored value's index), or file:<id> for GammaShader/.shader_params
  *   lut <name> <file> <width> <height> <filter> <wrap> <mipmap>   (raw RGBA8)
  *   history <depth>
  *   feedback <pass index>
@@ -298,10 +241,15 @@ typedef struct {
     int final_logical;   /* the last pass renders into a logical target, then a rotated copy */
 } ts_pass;
 
+/* How a param's value is read: from its line (TS_BIND_NONE), or bound by a builtin line. */
+typedef enum { TS_BIND_NONE = 0, TS_BIND_SLIDER, TS_BIND_SWITCH, TS_BIND_ORIENTATION } ts_bind;
+
 typedef struct {
     char uniform[TS_NAME_MAX];
     char key[TS_NAME_MAX * 2]; /* store suffix, or file:<id> */
     float def, min, max, step;
+    ts_bind bind;
+    int bind_index; /* the gs_param_id (TS_BIND_SLIDER) or gs_switch_rows index (TS_BIND_SWITCH) */
 } ts_param;
 
 typedef struct {
@@ -315,6 +263,7 @@ typedef struct {
 
 typedef struct {
     ts_needs needs;
+    gs_type builtin;                     /* the builtin line's type, GS_TYPE_OFF when none */
     ts_pass passes[TS_MAX_PASSES];
     int pass_count;
     ts_param params[TS_MAX_PARAMS];
@@ -351,22 +300,19 @@ uint32_t ts_pass_frame_count(const ts_pass* p, uint32_t frame_count);
 
 /* ---- The parameter values file (GammaShader/.shader_params) ----------------------------------- */
 
-/* id=value lines, written by Nano by atomic rename. For each manifest param keyed file:<id>, the
- * value in text (clamped into its range) is written into values[i]; params keyed by the store, and
- * file params the text does not name, are left as they are. Returns the number of values applied. */
+/* id=value lines, written by Nano by atomic rename and read by the shared reader
+ * (gs_param_values_next) as the custom chains read them. For each manifest param keyed file:<id>, the
+ * value in text is written into values[i] unclamped, as the chains use it; params keyed by the store,
+ * and file params the text does not name, are left as they are. Returns the number of values applied. */
 int ts_param_file_apply(const ts_manifest* m, const char* text, size_t len, float* values);
 
-/* Each manifest param's value from the store (store and enum keys) or its default (file keys, and
- * store keys that are unset or unparsable). */
+/* Each manifest param's value from the store (bound params by the shared rules, store and enum keys)
+ * or its default (file keys, and store keys that are unset or unparsable). */
 void ts_param_values_from_store(const ts_manifest* m, const ts_store* st, float* values);
 
 /* ---- Status ----------------------------------------------------------------------------------- */
 
-/* sys.gammaos.shader.status, with Android's four values (the GL chain's, PS3:10600-10620). */
-typedef enum { TS_STATUS_OK = 0, TS_STATUS_PASSES, TS_STATUS_PARSE_FAIL, TS_STATUS_COMPILE_FAIL } ts_status;
-
-/* "ok", "passes:<n>", "parse_fail", "compile_fail". Returns the length written (snprintf). */
-int ts_status_format(ts_status status, int passes, char* out, size_t out_len);
+/* sys.gammaos.shader.status's values are the shared model's (gs_status, gs_status_format). */
 
 #ifdef __cplusplus
 }

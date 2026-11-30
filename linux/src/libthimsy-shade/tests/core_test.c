@@ -217,15 +217,15 @@ static void store_line(char* line, int lineno) {
     } else if (strcmp(kind, "enabled") == 0) {
         CHECK(s_settings.enabled == atoi(line + 8), "store_expected.txt:%d", lineno);
     } else if (strcmp(kind, "type") == 0) {
-        CHECK(strcmp(ts_type_name(s_settings.type), line + 5) == 0, "store_expected.txt:%d: type %s", lineno,
-              ts_type_name(s_settings.type));
+        CHECK(strcmp(gs_type_name(s_settings.type), line + 5) == 0, "store_expected.txt:%d: type %s", lineno,
+              gs_type_name(s_settings.type));
     } else if (strcmp(kind, "param") == 0) {
         char suffix[64];
         float want;
         int i, found = 0;
         if (sscanf(line + 6, "%63s %f", suffix, &want) != 2) return;
-        for (i = 0; i < TS_PARAM_COUNT; i++) {
-            if (strcmp(ts_param_def_get(i)->suffix, suffix) != 0) continue;
+        for (i = 0; i < GS_PARAM_COUNT; i++) {
+            if (strcmp(gs_param_row_get(i)->suffix, suffix) != 0) continue;
             found = 1;
             CHECK(near(s_settings.params[i], want), "store_expected.txt:%d: %s is %g", lineno, suffix, s_settings.params[i]);
         }
@@ -261,16 +261,20 @@ static void test_settings_rules(void) {
     ts_settings s;
     ts_store_clear(&st);
     ts_settings_read(&st, &s);
-    CHECK(!s.enabled && s.type == TS_TYPE_OFF && s.bp_grace_frames == 6, "an empty store is off");
+    CHECK(!s.enabled && s.type == GS_TYPE_OFF, "an empty store is off");
+    CHECK(near(s.params[GS_P_CRT_SCAN_PX], 4.0f) && near(s.params[GS_P_BLUR_SIGMA], 12.0f), "unset keys: defaults");
     ts_store_set(&st, "persist.gammaos.shader.enable", "1");
     ts_settings_read(&st, &s);
-    CHECK(s.type == TS_TYPE_CRT_SIMPLE, "unset type means crt-simple (SurfaceFlinger's default)");
+    CHECK(s.type == GS_TYPE_CRT_SIMPLE, "unset type means crt-simple (SurfaceFlinger's default)");
+    ts_store_set(&st, "persist.gammaos.shader.enable", "yes");
+    ts_settings_read(&st, &s);
+    CHECK(s.enabled && s.type == GS_TYPE_CRT_SIMPLE, "enable is read as GetBoolProperty reads it");
+    ts_store_set(&st, "persist.gammaos.shader.type", "lcd_shader");
+    ts_settings_read(&st, &s);
+    CHECK(s.type == GS_TYPE_LCD, "lcd_shader is lcd-shader");
     ts_store_set(&st, "persist.gammaos.shader.type", "lcd");
     ts_settings_read(&st, &s);
-    CHECK(s.type == TS_TYPE_LCD, "lcd is lcd-shader");
-    ts_store_set(&st, "persist.gammaos.shader.type", "bogus");
-    ts_settings_read(&st, &s);
-    CHECK(s.type == TS_TYPE_UNKNOWN, "an unknown type");
+    CHECK(s.type == GS_TYPE_UNKNOWN, "lcd is no alias: the dispatch sends it to CRT Simple, which draws nothing");
     ts_store_set(&st, "persist.gammaos.shader.type", "4x3-cropped");
     ts_store_set(&st, "sys.gammaos.nano.launch_app", "com.dsemu.drastic");
     ts_settings_read(&st, &s);
@@ -290,13 +294,19 @@ static void test_settings_rules(void) {
     ts_store_set(&st, "persist.gammaos.shader.type", "crt-simple");
     ts_settings_read(&st, &s);
     CHECK(!s.crop_skipped, "the window key only matters to the crop types");
+    /* The switches and the orientation, by the shared rules. */
+    ts_store_set(&st, "persist.gammaos.shader.crt-simple.half_res", "true");
+    ts_store_set(&st, "persist.gammaos.shader.fast", "on");
+    ts_store_set(&st, "persist.gammaos.shader.blurfill.orientation", "letterbox");
+    ts_settings_read(&st, &s);
+    CHECK(s.switches[0] == 1 && s.switches[1] == 1 && s.switches[2] == 0, "half_res and fast");
+    CHECK(s.blur_orientation == GS_ORIENT_HORIZONTAL, "letterbox is the filter's alias of horizontal");
     ts_store_set(&st, "persist.thimsy.other", "x");
     CHECK(ts_store_get(&st, "persist.thimsy.other") == NULL, "only shader keys are kept");
     ts_store_set(&st, "persist.gammaos.shader.enable", "");
     CHECK(ts_store_get(&st, "persist.gammaos.shader.enable") == NULL, "an empty value removes a key");
     CHECK(ts_list_has(" a ,b", "a") && ts_list_has("a,b", "b") && !ts_list_has("ab", "a") && !ts_list_has("", "a"),
           "list matching");
-    CHECK(ts_parse_bool("yes", 0) == 1 && ts_parse_bool("off", 1) == 0 && ts_parse_bool("maybe", 1) == 1, "booleans");
 }
 
 static void test_text(void) {
@@ -417,40 +427,121 @@ static void test_manifest_rules(void) {
         ts_param_values_from_store(&m, &st, vals);
         CHECK(vals[0] == 0.5f && near(vals[1], 0.1f) && vals[2] == 1.0f, "store values clamped, enum indexed");
         CHECK(ts_param_file_apply(&m, params, strlen(params), vals) == 2 && vals[0] == 0.25f, "the param file's last value wins");
-    }
-}
-
-static void test_builtin_params_match_table(void) {
-    static const char* const kBundles[] = {"crt-simple", "lcd3x", "lcd-shader", "blur-fill"};
-    static const ts_type kTypes[] = {TS_TYPE_CRT_SIMPLE, TS_TYPE_LCD3X, TS_TYPE_LCD, TS_TYPE_BLUR_FILL};
-    size_t b;
-    int i;
-    for (b = 0; b < 4; b++) {
-        CHECK(load_manifest(kBundles[b], &s_m), "%s's manifest parses", kBundles[b]);
-        for (i = 0; i < TS_PARAM_COUNT; i++) {
-            const ts_param_def* d = ts_param_def_get(i);
-            int p;
-            if (d->type != kTypes[b]) continue;
-            p = ts_manifest_param(&s_m, d->uniform);
-            CHECK(p >= 0, "%s declares %s", kBundles[b], d->uniform);
-            if (p < 0) continue;
-            CHECK(strcmp(s_m.params[p].key, d->suffix) == 0 && near(s_m.params[p].def, d->def) &&
-                      near(s_m.params[p].min, d->min) && near(s_m.params[p].max, d->max),
-                  "%s's %s matches Nano's table", kBundles[b], d->uniform);
+        {
+            const char* odd = "  alpha = 3 \n# alpha=9\nalpha\n";
+            CHECK(ts_param_file_apply(&m, odd, strlen(odd), vals) == 1 && vals[0] == 3.0f,
+                  "trimmed, comments skipped, never clamped: as the custom chains read it");
         }
     }
 }
 
+/* Each built-in manifest's builtin line binds its type's rows from the shared model, and the values
+ * read from the store follow the shared rules (GlobalShaderModel.h). */
+static void test_builtin_binding(void) {
+    static const char* const kBundles[] = {"crt-simple", "lcd3x", "lcd-shader", "blur-fill"};
+    static const gs_type kTypes[] = {GS_TYPE_CRT_SIMPLE, GS_TYPE_LCD3X, GS_TYPE_LCD, GS_TYPE_BLUR_FILL};
+    float vals[TS_MAX_PARAMS];
+    ts_store st;
+    size_t b;
+    int i, n = 0, p;
+    for (b = 0; b < 4; b++) {
+        int first = gs_param_first(kTypes[b], &n);
+        CHECK(load_manifest(kBundles[b], &s_m), "%s's manifest parses", kBundles[b]);
+        CHECK(s_m.builtin == kTypes[b], "%s binds its type", kBundles[b]);
+        for (i = first; i < first + n; i++) {
+            p = ts_manifest_param(&s_m, gs_param_row_get(i)->uniform);
+            CHECK(p >= 0 && s_m.params[p].bind == TS_BIND_SLIDER && s_m.params[p].bind_index == i, "%s binds %s",
+                  kBundles[b], gs_param_row_get(i)->uniform);
+        }
+        for (i = 0; i < GS_SWITCH_COUNT; i++) {
+            if (gs_switch_rows()[i].type != kTypes[b]) continue;
+            p = ts_manifest_param(&s_m, gs_switch_rows()[i].uniform);
+            CHECK(p >= 0 && s_m.params[p].bind == TS_BIND_SWITCH, "%s binds %s", kBundles[b], gs_switch_rows()[i].suffix);
+        }
+    }
+    CHECK(load_manifest("crt-simple", &s_m), "crt-simple");
+    ts_store_clear(&st);
+    ts_store_set(&st, "persist.gammaos.shader.crt-simple.scan_px", "20");
+    ts_store_set(&st, "persist.gammaos.shader.crt-simple.curv", "abc");
+    ts_store_set(&st, "persist.gammaos.shader.crt-simple.scan_strength", "0,5");
+    ts_store_set(&st, "persist.gammaos.shader.fast", "yes");
+    ts_param_values_from_store(&s_m, &st, vals);
+    CHECK(near(vals[ts_manifest_param(&s_m, "uScanPx")], 20.0f), "scan_px has no upper clamp in the filter");
+    CHECK(vals[ts_manifest_param(&s_m, "uCurv")] == 0.0f, "atof's 0 for text");
+    CHECK(vals[ts_manifest_param(&s_m, "uScanStrength")] == 0.0f, "0,5 is 0 (the C locale stops at the comma)");
+    CHECK(vals[ts_manifest_param(&s_m, "uFast")] == 1.0f, "shader.fast");
+    CHECK(load_manifest("blur-fill", &s_m), "blur-fill");
+    ts_store_clear(&st);
+    ts_store_set(&st, "persist.gammaos.shader.blurfill.sigma", "abc");
+    ts_store_set(&st, "persist.gammaos.shader.blurfill.orientation", "pillar");
+    ts_param_values_from_store(&s_m, &st, vals);
+    CHECK(near(vals[ts_manifest_param(&s_m, "uSigma")], 12.0f), "Blur Fill's strtof check: the default for text");
+    CHECK(vals[ts_manifest_param(&s_m, "uOrientation")] == 1.0f, "pillar is vertical");
+    {
+        const char* twice = "builtin crt-simple\nparam uScanPx k 1 0 2 1\npass 0 a.glsl\n";
+        const char* custom = "builtin custom-gl\npass 0 a.glsl\n";
+        char err[128];
+        ts_manifest m;
+        CHECK(!ts_manifest_parse(twice, strlen(twice), &m, err, sizeof(err)), "a bound uniform listed again");
+        CHECK(!ts_manifest_parse(custom, strlen(custom), &m, err, sizeof(err)), "builtin names a built-in type");
+    }
+}
+
+/* Blur Fill's pass sizes, by rule rather than restated from its manifest: the composite is the
+ * viewport, the blur buffer is the viewport times blurfill.res_scale (rounded, at least 1, as
+ * GammaBlurFill sizes it) and the blur passes keep its size; a budget below the chain's targets
+ * refuses it (passes:N). */
+static void test_blur_fill_sizes(void) {
+    static const float kRes[] = {0.5f, 0.25f, 0.1f, 1.0f};
+    static const int kView[][2] = {{640, 480}, {1920, 1080}, {720, 720}, {7, 5}};
+    float values[TS_MAX_PARAMS];
+    ts_size sizes[TS_MAX_PASSES], v;
+    size_t a, b;
+    int i, res, last;
+    CHECK(load_manifest("blur-fill", &s_m), "blur-fill");
+    res = ts_manifest_param(&s_m, "uResScale");
+    CHECK(res >= 0, "blur-fill binds uResScale");
+    if (res < 0) return;
+    last = s_m.pass_count - 1;
+    for (a = 0; a < sizeof(kRes) / sizeof(kRes[0]); a++) {
+        for (b = 0; b < sizeof(kView) / sizeof(kView[0]); b++) {
+            int bw, bh;
+            for (i = 0; i < s_m.param_count; i++) values[i] = s_m.params[i].def;
+            values[res] = kRes[a];
+            v.width = kView[b][0];
+            v.height = kView[b][1];
+            bw = (int)floorf((float)v.width * kRes[a] + 0.5f);
+            bh = (int)floorf((float)v.height * kRes[a] + 0.5f);
+            if (bw < 1) bw = 1;
+            if (bh < 1) bh = 1;
+            CHECK(ts_pass_sizes(&s_m, v, v, values, 8192, 0, sizes), "blur-fill sizes at %dx%d", v.width, v.height);
+            CHECK(sizes[last].width == v.width && sizes[last].height == v.height, "the composite is the viewport");
+            for (i = 0; i < last; i++)
+                CHECK(sizes[i].width == bw && sizes[i].height == bh, "pass %d is the blur buffer, %dx%d at %g of %dx%d",
+                      i, bw, bh, kRes[a], v.width, v.height);
+        }
+    }
+    for (i = 0; i < s_m.param_count; i++) values[i] = s_m.params[i].def;
+    v.width = 640;
+    v.height = 480;
+    CHECK(!ts_pass_sizes(&s_m, v, v, values, 8192, 320L * 240L, sizes), "a budget under the targets refuses the chain");
+}
+
 static void test_status(void) {
     char out[32];
-    ts_status_format(TS_STATUS_PASSES, 9, out, sizeof(out));
-    CHECK(strcmp(out, "passes:9") == 0, "passes:N");
-    ts_status_format(TS_STATUS_OK, 0, out, sizeof(out));
-    CHECK(strcmp(out, "ok") == 0, "ok");
-    ts_status_format(TS_STATUS_PARSE_FAIL, 0, out, sizeof(out));
-    CHECK(strcmp(out, "parse_fail") == 0, "parse_fail");
-    ts_status_format(TS_STATUS_COMPILE_FAIL, 0, out, sizeof(out));
-    CHECK(strcmp(out, "compile_fail") == 0, "compile_fail");
+    gs_status_format(GS_STATUS_PASSES, 9, 0, out, sizeof(out));
+    CHECK(strcmp(out, "passes:9") == 0 && gs_status_parse(out) == GS_STATUS_PASSES, "passes:N");
+    gs_status_format(GS_STATUS_PASSES, 9, 8, out, sizeof(out));
+    CHECK(strcmp(out, "passes:9/8") == 0 && gs_status_parse(out) == GS_STATUS_PASSES, "the GL chain's passes:N/M");
+    gs_status_format(GS_STATUS_OK, 0, 0, out, sizeof(out));
+    CHECK(strcmp(out, "ok") == 0 && gs_status_parse(out) == GS_STATUS_OK && gs_status_reason(GS_STATUS_OK) == NULL, "ok");
+    gs_status_format(GS_STATUS_PARSE_FAIL, 0, 0, out, sizeof(out));
+    CHECK(strcmp(out, "parse_fail") == 0 && gs_status_parse(out) == GS_STATUS_PARSE_FAIL, "parse_fail");
+    gs_status_format(GS_STATUS_COMPILE_FAIL, 0, 0, out, sizeof(out));
+    CHECK(strcmp(out, "compile_fail") == 0 && gs_status_parse(out) == GS_STATUS_COMPILE_FAIL, "compile_fail");
+    CHECK(gs_status_parse("") == GS_STATUS_OK && gs_status_parse("weird") == GS_STATUS_OTHER &&
+              strcmp(gs_status_reason(GS_STATUS_OTHER), "Incompatible") == 0,
+          "unset is ok; anything else is flagged");
 }
 
 static void run_fixture(const char* name, void (*fn)(char*, int)) {
@@ -470,7 +561,8 @@ int main(void) {
     test_settings_rules();
     test_manifest_rules();
     run_fixture("pass_sizes.txt", sizes_line);
-    test_builtin_params_match_table();
+    test_builtin_binding();
+    test_blur_fill_sizes();
     test_status();
     printf("%d tests, %d failed\n", s_tests, s_failed);
     return s_failed ? 1 : 0;

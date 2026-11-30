@@ -24,7 +24,8 @@ PKG_CONFIG ?= pkg-config
 
 STD := -std=c11
 WARN := -Wall -Wextra -Werror -Wshadow
-INC := -I$(SRC)/include -I$(SRC)/src -I$(SHADE)/include -I$(SHADE)/src
+# nano/shade: the global shaders' model shared with Nano (GlobalShaderModel.h, through shade_core.h).
+INC := -I$(SRC)/include -I$(SRC)/src -I$(SHADE)/include -I$(SHADE)/src -I$(SRC)/../../../nano/shade
 REL_FLAGS := -O2 -g -fPIC -fvisibility=hidden
 ASAN_FLAGS := -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
 SYS_CFLAGS = $(shell $(PKG_CONFIG) --cflags libdrm gbm egl glesv2)

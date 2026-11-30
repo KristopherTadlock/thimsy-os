@@ -73,7 +73,7 @@ static void test_fbtable(void) {
           "legacy formats");
 }
 
-static ts_settings settings_on(ts_type type) {
+static ts_settings settings_on(gs_type type) {
     ts_settings s;
     memset(&s, 0, sizeof(s));
     s.enabled = 1;
@@ -83,27 +83,27 @@ static ts_settings settings_on(ts_type type) {
 
 static void test_actions(void) {
     tp_shade_state st;
-    ts_settings s = settings_on(TS_TYPE_CRT_SIMPLE);
+    ts_settings s = settings_on(GS_TYPE_CRT_SIMPLE);
     const char* why;
     tp_shade_init(&st, 0);
     CHECK(tp_shade_flip_action(&st, &s, 1, 1) == TP_DO_SHADE, "S1 shades at the flip");
     CHECK(tp_shade_swap_action(&st, &s) == TP_DO_PASS, "S1 leaves the swap alone");
     CHECK(tp_shade_flip_action(&st, &s, 0, 1) == TP_DO_PASS, "no display known yet: pass through");
     s.enabled = 0;
-    s.type = TS_TYPE_OFF;
+    s.type = GS_TYPE_OFF;
     CHECK(tp_shade_flip_action(&st, &s, 1, 1) == TP_DO_PASS && !tp_shade_wanted(&s, &why), "off passes through");
-    s = settings_on(TS_TYPE_CUSTOM_VK);
+    s = settings_on(GS_TYPE_CUSTOM_VK);
     CHECK(!tp_shade_wanted(&s, &why) && strstr(why, "no custom preset"), "custom with nothing chosen");
     strcpy(s.custom_preset, "/x.slangp");
     CHECK(!tp_shade_wanted(&s, &why) && strstr(why, "not compiled"), "custom not compiled yet");
     strcpy(s.bundle, "/storage/.cache/thimsy/shaders/abc");
     CHECK(tp_shade_wanted(&s, &why), "custom with a bundle");
-    s = settings_on(TS_TYPE_4X3_CROPPED);
+    s = settings_on(GS_TYPE_4X3_CROPPED);
     s.crop_skipped = 1;
     CHECK(!tp_shade_wanted(&s, &why), "an excluded package");
-    s = settings_on(TS_TYPE_UNKNOWN);
+    s = settings_on(GS_TYPE_UNKNOWN);
     CHECK(!tp_shade_wanted(&s, &why), "an unknown type");
-    s = settings_on(TS_TYPE_CRT_SIMPLE);
+    s = settings_on(GS_TYPE_CRT_SIMPLE);
     st.owned_by_sdl = 1;
     CHECK(tp_shade_flip_action(&st, &s, 1, 1) == TP_DO_PASS, "SDL shades itself under copy (i)");
     st.owned_by_sdl = 0;
@@ -166,7 +166,7 @@ static void test_report_and_rotation(void) {
     tp_shade_init(&st, 0);
     tp_shade_report_line(&st, line, sizeof(line));
     CHECK(strcmp(line, "shader ok \n") == 0, "ok line: '%s'", line);
-    st.status = TS_STATUS_PASSES;
+    st.status = GS_STATUS_PASSES;
     st.status_passes = 12;
     strcpy(st.reason, "too\nbig");
     tp_shade_report_line(&st, line, sizeof(line));

@@ -199,6 +199,61 @@ static int parse_lut(const char* rest, ts_manifest* m, char* err, size_t err_len
     return 1;
 }
 
+static int add_bound(ts_manifest* m, const char* uniform, const char* key, float def, float mn, float mx, float step,
+                     ts_bind bind, int index, char* err, size_t err_len, int line) {
+    ts_param* p;
+    if (m->param_count >= TS_MAX_PARAMS) return fail(err, err_len, line, "too many params", NULL);
+    if (ts_manifest_param(m, uniform) >= 0) return fail(err, err_len, line, "param listed twice", uniform);
+    p = &m->params[m->param_count];
+    memset(p, 0, sizeof(*p));
+    if (!ts_text_copy(p->uniform, sizeof(p->uniform), uniform) || !ts_text_copy(p->key, sizeof(p->key), key))
+        return fail(err, err_len, line, "param name too long", uniform);
+    p->def = def;
+    p->min = mn;
+    p->max = mx;
+    p->step = step;
+    p->bind = bind;
+    p->bind_index = index;
+    m->param_count++;
+    return 1;
+}
+
+/* builtin <type>: the type's parameters from the shared model (GlobalShaderModel.h), so no built-in
+ * bundle lists them: each slider row of the type as a float uniform, its switches as 0 or 1, and Blur
+ * Fill's orientation as 0 (auto), 1 (vertical) or 2 (horizontal). */
+static int parse_builtin(const char* rest, ts_manifest* m, char* err, size_t err_len, int line) {
+    char name[32];
+    char key[TS_NAME_MAX * 2];
+    const char* cur = rest;
+    gs_type t;
+    int i, first, count = 0;
+    if (m->builtin != GS_TYPE_OFF) return fail(err, err_len, line, "builtin listed twice", NULL);
+    if (!ts_text_token(&cur, name, sizeof(name))) return fail(err, err_len, line, "builtin needs a type", NULL);
+    t = gs_type_parse(name);
+    if (t == GS_TYPE_UNKNOWN || gs_type_is_custom(t) || strcmp(gs_type_name(t), name) != 0)
+        return fail(err, err_len, line, "builtin names a built-in type by its name", name);
+    m->builtin = t;
+    first = gs_param_first(t, &count);
+    for (i = first; first >= 0 && i < first + count; i++) {
+        const gs_param_row* r = gs_param_row_get(i);
+        if (!add_bound(m, r->uniform, r->suffix, r->def, r->min, r->max, r->step, TS_BIND_SLIDER, i, err, err_len, line))
+            return 0;
+    }
+    for (i = 0; i < GS_SWITCH_COUNT; i++) {
+        const gs_switch_row* s = &gs_switch_rows()[i];
+        if (s->type != t) continue;
+        if (!ts_text_join(key, sizeof(key), "bool:", s->suffix) ||
+            !add_bound(m, s->uniform, key, 0.0f, 0.0f, 1.0f, 1.0f, TS_BIND_SWITCH, i, err, err_len, line))
+            return 0;
+    }
+    if (t == GS_TYPE_BLUR_FILL &&
+        !add_bound(m, "uOrientation", "blurfill.orientation", 0.0f, 0.0f, 2.0f, 1.0f, TS_BIND_ORIENTATION, 0, err,
+                   err_len, line))
+        return 0;
+    if (ts_text_token(&cur, name, sizeof(name))) return fail(err, err_len, line, "trailing text", name);
+    return 1;
+}
+
 int ts_manifest_param(const ts_manifest* m, const char* uniform) {
     int i;
     for (i = 0; i < m->param_count; i++)
@@ -243,6 +298,8 @@ int ts_manifest_parse(const char* text, size_t len, ts_manifest* out, char* err,
             if (!parse_pass(cur, out, pend, err, err_len, line)) return 0;
         } else if (strcmp(word, "param") == 0) {
             if (!parse_param(cur, out, err, err_len, line)) return 0;
+        } else if (strcmp(word, "builtin") == 0) {
+            if (!parse_builtin(cur, out, err, err_len, line)) return 0;
         } else if (strcmp(word, "lut") == 0) {
             if (!parse_lut(cur, out, err, err_len, line)) return 0;
         } else if (strcmp(word, "history") == 0) {
@@ -336,30 +393,15 @@ uint32_t ts_pass_frame_count(const ts_pass* p, uint32_t frame_count) {
 int ts_param_file_apply(const ts_manifest* m, const char* text, size_t len, float* values) {
     size_t pos = 0;
     int applied = 0;
-    while (pos < len) {
-        char buf[LINE_MAX_LEN];
-        size_t end = pos, n;
-        char* eq;
+    char id[GS_PARAM_ID_MAX];
+    float v;
+    /* The shared reader reads the file as the custom chains do, and the value is used unclamped. */
+    while (gs_param_values_next(text, len, &pos, id, sizeof(id), &v)) {
         int i;
-        while (end < len && text[end] != '\n') end++;
-        n = end - pos;
-        if (n > 0 && text[pos + n - 1] == '\r') n--;
-        if (n >= sizeof(buf)) {
-            pos = end + 1;
-            continue;
-        }
-        memcpy(buf, text + pos, n);
-        buf[n] = '\0';
-        pos = end + 1;
-        eq = strchr(buf, '=');
-        if (eq == NULL || eq == buf) continue;
-        *eq = '\0';
         for (i = 0; i < m->param_count; i++) {
             const ts_param* p = &m->params[i];
-            float v;
-            if (strncmp(p->key, "file:", 5) != 0 || strcmp(p->key + 5, buf) != 0) continue;
-            if (!ts_text_float(eq + 1, &v)) continue;
-            values[i] = ts_clampf(v, p->min, p->max);
+            if (strncmp(p->key, "file:", 5) != 0 || strcmp(p->key + 5, id) != 0) continue;
+            values[i] = v;
             applied++;
         }
     }
@@ -397,12 +439,25 @@ static int enum_index(const char* spec, const ts_store* st) {
     return -1;
 }
 
+static const char* shader_key(const ts_store* st, const char* suffix) {
+    char key[TS_STORE_KEY_MAX];
+    if (!ts_text_join(key, sizeof(key), GS_KEY_PREFIX, suffix)) return NULL;
+    return ts_store_get(st, key);
+}
+
 void ts_param_values_from_store(const ts_manifest* m, const ts_store* st, float* values) {
     int i;
     for (i = 0; i < m->param_count; i++) {
         const ts_param* p = &m->params[i];
         float v = p->def;
-        if (strncmp(p->key, "enum:", 5) == 0) {
+        if (p->bind == TS_BIND_SLIDER) {
+            /* The renderengine's parse and clamp, the value Nano's slider shows (GlobalShaderModel.h). */
+            v = gs_param_parse(gs_param_row_get(p->bind_index), shader_key(st, p->key));
+        } else if (p->bind == TS_BIND_SWITCH) {
+            v = gs_parse_bool(shader_key(st, gs_switch_rows()[p->bind_index].suffix), 0) ? 1.0f : 0.0f;
+        } else if (p->bind == TS_BIND_ORIENTATION) {
+            v = (float)gs_blur_orientation_parse(shader_key(st, p->key));
+        } else if (strncmp(p->key, "enum:", 5) == 0) {
             const int index = enum_index(p->key + 5, st);
             if (index >= 0) v = ts_clampf((float)index, p->min, p->max);
         } else if (strncmp(p->key, "file:", 5) != 0) {
@@ -413,17 +468,5 @@ void ts_param_values_from_store(const ts_manifest* m, const ts_store* st, float*
                 v = ts_clampf(parsed, p->min, p->max);
         }
         values[i] = v;
-    }
-}
-
-/* ---- Status ----------------------------------------------------------------------------------- */
-
-int ts_status_format(ts_status status, int passes, char* out, size_t out_len) {
-    switch (status) {
-        case TS_STATUS_PASSES: return snprintf(out, out_len, "passes:%d", passes);
-        case TS_STATUS_PARSE_FAIL: return snprintf(out, out_len, "parse_fail");
-        case TS_STATUS_COMPILE_FAIL: return snprintf(out, out_len, "compile_fail");
-        case TS_STATUS_OK:
-        default: return snprintf(out, out_len, "ok");
     }
 }

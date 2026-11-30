@@ -1,107 +1,141 @@
-// SPDX-License-Identifier: MIT
-// Thimsy OS global shader: Blur Fill (blur-fill), pass 6 of 7: the picture, with the bars filled.
-// Android source: GammaOS base renderengine, the Blur Fill filter under
-//   frameworks/native/libs/renderengine/skia/filters/ (driven from SkiaRenderEngine.cpp's global
-//   post-process; labelled experimental in ShaderControl, patches/thimsy/0001-thimsy.patch).
-// Port status: PROVISIONAL (global-shaders.md 0 and 4.5, phase SH0). The parameters are exact
-//   (Nano's kBlurParams and blurfill.orientation); the chain is the Linux design of 4.5, on the GPU
-//   with no readback, and is replaced or confirmed from the base code in SH0.
-
-// Step 4 of 4.5. Inside the rectangle the picture is untouched. In a filled bar, the blurred band
-// (edge_px wide, inside the picture's edge) is stretched outward to the screen's edge, blended into
-// the picture's edge column over feather_px, and mixed over what the game drew there by strength.
+// SPDX-License-Identifier: Apache-2.0
+// Thimsy OS global shader: Blur Fill (blur-fill), pass 3 of 4.
+// Android source: GammaOS base renderengine, frameworks/native/libs/renderengine/skia/filters/
+//   GammaBlurFill.cpp (kSkSL, the one composite pass, and GammaBlurFill::apply's uniform set-up)
+//   and GammaBlurFill.h, at
+//   https://github.com/TheGammaSqueeze/GammaOSNextDistribution-14/blob/0bc531e2d64698316f28cedc8992ffa0e44f1a76/frameworks/native/libs/renderengine/skia/filters/GammaBlurFill.cpp
+//   (commit 0bc531e2d64698316f28cedc8992ffa0e44f1a76; blob 4f89d06d). Apache License 2.0 (AOSP's
+//   frameworks/native; the file carries no header of its own).
+// Port status: EXACT. main() is the SkSL line for line in GLSL ES. Two guards keep GLSL defined where
+//   the SkSL relies on its own lowering: smoothstep with equal edges (feather_px at least edge_px) is
+//   the step it tends to, and the sampling clamp is written as max then min, so an edge band wider
+//   than half the screen pins to the far edge as SkSL's clamp does. Blur Fill fills fixed bands
+//   along the screen's edges, where the pixels are dark: it detects nothing and holds nothing.
+//   Both reads are bilinear, as Android's.
+//
+// Coordinates: the framebuffer's own (panel) pixels, pixel centres at +0.5, as Android's filter, so
+// orientation 1 (vertical) fills the panel's left and right bands. The blur buffer is in the
+// picture's orientation and is sampled through uLogicalFromPanel.
 
 #if defined(VERTEX)
 TS_ATTR vec2 aPosition;
 uniform mat3 uTargetToLogical;
+uniform mat3 uLogicalToPanel;
 uniform vec2 uTargetSize;
-TS_VARY vec2 vLogical;
+TS_VARY vec2 vPanel;
 
 void main() {
     vec2 px = (aPosition * 0.5 + 0.5) * uTargetSize;
-    vLogical = (uTargetToLogical * vec3(px, 1.0)).xy;
+    vec2 l = (uTargetToLogical * vec3(px, 1.0)).xy;
+    vPanel = (uLogicalToPanel * vec3(l, 1.0)).xy;
     gl_Position = vec4(aPosition, 0.0, 1.0);
 }
 
 #elif defined(FRAGMENT)
 uniform sampler2D Original;
-uniform mat3 uOriginalFromLogical;
-uniform sampler2D PassOutput3;
-uniform sampler2D PassOutput5;
+uniform sampler2D PassOutput2;   // the blurred buffer
+uniform mat3 uOriginalFromPanel;
+uniform mat3 uLogicalFromPanel;
 uniform vec2 uLogicalSize;
-uniform float uEdgePx;      // blurfill.edge_px
-uniform float uFeatherPx;   // blurfill.feather_px
-uniform float uStrength;    // blurfill.strength
-uniform float uOrientation; // blurfill.orientation
-TS_VARY vec2 vLogical;
+uniform vec2 uPanelSize;         // wh
+uniform float uEdgePx;           // blurfill.edge_px: width of the border band in px
+uniform float uFeatherPx;        // blurfill.feather_px: inner soft transition in px
+uniform float uStrength;         // blurfill.strength: 0..1 overall intensity
+uniform float uOrientation;      // blurfill.orientation: 0 auto, 1 vertical, 2 horizontal
+uniform float uLumaThreshold;    // blurfill.luma_threshold: <= threshold considered "border black"
+TS_VARY vec2 vPanel;
 
-// The picture's rectangle in use (pass 3's texel 0), normalized x0, y0, x1, y1.
-vec4 picture_rect() {
-    return TS_TEX(PassOutput3, vec2(1.0 / 6.0, 0.5));
-}
-
-// As in blur_h.glsl.
-float bars_mode(vec4 r, float orientation) {
-    if (!(r.z > r.x && r.w > r.y)) return 0.0;
-    float side = r.x + (1.0 - r.z);
-    float top = r.y + (1.0 - r.w);
-    if (orientation > 1.5) return side > 0.01 ? 1.0 : 0.0;
-    if (orientation > 0.5) return top > 0.01 ? 2.0 : 0.0;
-    if (side <= 0.01 && top <= 0.01) return 0.0;
-    return side >= top ? 1.0 : 2.0;
-}
-
-vec3 src(vec2 l) {
-    return TS_TEX(Original, (uOriginalFromLogical * vec3(l, 1.0)).xy).rgb;
+float ramp(float e0, float e1, float x) {
+    if (e1 <= e0) return step(e0, x);
+    return smoothstep(e0, e1, x);
 }
 
 void main() {
-    vec2 size = uLogicalSize;
-    vec2 l = vLogical;
-    vec4 r = picture_rect();
-    float mode = bars_mode(r, uOrientation);
-    vec4 R = r * size.xyxy;
-    vec3 pic = src(l);
-    bool in_x = l.x >= R.x && l.x < R.z;
-    bool in_y = l.y >= R.y && l.y < R.w;
-    // Outside the bars this mode fills (or with no bars): the frame as the game drew it.
-    if (mode == 0.0 || (mode == 1.0 && in_x) || (mode == 2.0 && in_y)) {
-        TS_FRAG_COLOR = vec4(pic, 1.0);
+    vec2 p = vPanel;
+    vec2 wh = uPanelSize;
+    float edge_px = uEdgePx;
+    vec4 c = TS_TEX(Original, (uOriginalFromPanel * vec3(p, 1.0)).xy);
+
+    // Luma of the current pixel.
+    float y = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+
+    // Distances to each edge.
+    float dl = p.x;
+    float dr = wh.x - 1.0 - p.x;
+    float dt = p.y;
+    float db = wh.y - 1.0 - p.y;
+
+    float band = max(edge_px, 0.0);
+    float feather = clamp(uFeatherPx, 0.0, band);
+
+    float edgeStart = feather;  // full strength from edge to 'feather'
+    float edgeEnd   = band;     // fade to 0 between feather..band
+
+    float maskLeft  = 0.0;
+    float maskRight = 0.0;
+    float maskTop   = 0.0;
+    float maskBottom= 0.0;
+
+    if (band > 0.0) {
+        // 1.0 from [0, edgeStart], then smooth falloff to 0 at edgeEnd.
+        maskLeft   = 1.0 - ramp(edgeStart, edgeEnd, dl);
+        maskRight  = 1.0 - ramp(edgeStart, edgeEnd, dr);
+        maskTop    = 1.0 - ramp(edgeStart, edgeEnd, dt);
+        maskBottom = 1.0 - ramp(edgeStart, edgeEnd, db);
+    }
+
+    // Combine sides into vertical vs horizontal bands.
+    float borderX = max(maskLeft, maskRight);   // left/right band
+    float borderY = max(maskTop, maskBottom);   // top/bottom band
+
+    float borderMask;
+    float useVertical;
+
+    if (uOrientation == 1.0) {
+        // Force pillarbox: left/right only.
+        borderMask = borderX;
+        useVertical = 1.0;
+    } else if (uOrientation == 2.0) {
+        // Force letterbox: top/bottom only.
+        borderMask = borderY;
+        useVertical = 0.0;
+    } else {
+        // Auto: pick whichever band is stronger for this pixel.
+        if (borderX >= borderY) {
+            borderMask = borderX;
+            useVertical = 1.0;
+        } else {
+            borderMask = borderY;
+            useVertical = 0.0;
+        }
+    }
+
+    // Dark-only gating: only treat genuinely dark pixels as borders.
+    // Use a small ramp above luma_threshold to avoid harsh steps.
+    float dark = 1.0 - smoothstep(uLumaThreshold,
+                                  uLumaThreshold + 0.05, // 5% luma ramp
+                                  y);
+
+    float border = borderMask * dark * uStrength;
+    if (border <= 0.0) {
+        TS_FRAG_COLOR = c;
         return;
     }
-    vec2 at;
-    vec2 edge_at;
-    float dist;
-    if (mode == 1.0) {
-        float y = clamp(l.y, R.y + 0.5, R.w - 0.5);
-        if (l.x < R.x) {
-            float t = (R.x - l.x) / max(R.x, 1.0);
-            at = vec2(min(R.x + t * uEdgePx, R.z - 0.5), y);
-            edge_at = vec2(R.x + 0.5, y);
-            dist = R.x - l.x;
-        } else {
-            float t = (l.x - R.z) / max(size.x - R.z, 1.0);
-            at = vec2(max(R.z - t * uEdgePx, R.x + 0.5), y);
-            edge_at = vec2(R.z - 0.5, y);
-            dist = l.x - R.z;
-        }
+
+    // Clamp sampling direction so we only pull from the interior, never from
+    // outside the content; this avoids "triangles" and gaps.
+    vec2 q = p;
+    if (useVertical > 0.5) {
+        // Pillarbox: clamp along X into content region.
+        q.x = min(max(q.x, edge_px), wh.x - 1.0 - edge_px);
     } else {
-        float x = clamp(l.x, R.x + 0.5, R.z - 0.5);
-        if (l.y < R.y) {
-            float t = (R.y - l.y) / max(R.y, 1.0);
-            at = vec2(x, min(R.y + t * uEdgePx, R.w - 0.5));
-            edge_at = vec2(x, R.y + 0.5);
-            dist = R.y - l.y;
-        } else {
-            float t = (l.y - R.w) / max(size.y - R.w, 1.0);
-            at = vec2(x, max(R.w - t * uEdgePx, R.y + 0.5));
-            edge_at = vec2(x, R.w - 0.5);
-            dist = l.y - R.w;
-        }
+        // Letterbox: clamp along Y into content region.
+        q.y = min(max(q.y, edge_px), wh.y - 1.0 - edge_px);
     }
-    vec3 blurred = TS_TEX(PassOutput5, at / size).rgb;
-    float k = uFeatherPx > 0.0 ? smoothstep(0.0, 1.0, dist / uFeatherPx) : 1.0;
-    vec3 fill = mix(src(edge_at), blurred, k);
-    TS_FRAG_COLOR = vec4(mix(pic, fill, uStrength), 1.0);
+
+    // Map to the downscaled blur buffer: blur.eval(q * blur_wh / wh) is the buffer at q's place.
+    vec2 lq = (uLogicalFromPanel * vec3(q, 1.0)).xy;
+    vec4 cb = TS_TEX(PassOutput2, lq / uLogicalSize);
+    TS_FRAG_COLOR = mix(c, cb, border);
 }
 #endif

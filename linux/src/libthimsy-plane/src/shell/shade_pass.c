@@ -249,11 +249,11 @@ int tp_shade_refresh_locked(void) {
     on = tp_shade_wanted(&tp_g.settings, &why);
     want[0] = '\0';
     if (on) {
-        if (ts_type_is_custom(tp_g.settings.type))
+        if (gs_type_is_custom(tp_g.settings.type))
             snprintf(want, sizeof(want), "%s", tp_g.settings.bundle);
         else
-            snprintf(want, sizeof(want), "%s/%s", builtin_root(), ts_type_name(tp_g.settings.type));
-    } else if (ts_type_is_custom(tp_g.settings.type) && tp_g.settings.enabled) {
+            snprintf(want, sizeof(want), "%s/%s", builtin_root(), gs_type_name(tp_g.settings.type));
+    } else if (gs_type_is_custom(tp_g.settings.type) && tp_g.settings.enabled) {
         snprintf(tp_g.shade.reason, sizeof(tp_g.shade.reason), "%s", why);
     }
     if (strcmp(want, tp_g.chain_dir) != 0 && strcmp(want, tp_g.pending_dir) != 0 && strcmp(want, s_failed_dir) != 0) {
@@ -272,10 +272,10 @@ int tp_shade_refresh_locked(void) {
 static void adopt_pending_locked(void) {
     char want[sizeof(tp_g.wanted_dir)];
     if (tp_g.pending_chain == NULL) return;
-    if (ts_type_is_custom(tp_g.settings.type))
+    if (gs_type_is_custom(tp_g.settings.type))
         snprintf(want, sizeof(want), "%s", tp_g.settings.bundle);
     else
-        snprintf(want, sizeof(want), "%s/%s", builtin_root(), ts_type_name(tp_g.settings.type));
+        snprintf(want, sizeof(want), "%s/%s", builtin_root(), gs_type_name(tp_g.settings.type));
     if (strcmp(tp_g.pending_dir, want) != 0) return; /* compiled for a type no longer chosen */
     bury_chain(tp_g.chain);
     tp_g.chain = tp_g.pending_chain;
@@ -319,7 +319,7 @@ void tp_shade_compile_on_thread(const char* dir) {
             return;
         }
         snprintf(s_failed_dir, sizeof(s_failed_dir), "%s", dir);
-        tp_g.shade.status = TS_STATUS_PARSE_FAIL;
+        tp_g.shade.status = GS_STATUS_PARSE_FAIL;
         snprintf(tp_g.shade.reason, sizeof(tp_g.shade.reason), "%s", err);
         report_locked();
         pthread_mutex_unlock(&tp_g.lock);
@@ -345,13 +345,13 @@ void tp_shade_compile_on_thread(const char* dir) {
     }
     if (chain == NULL) {
         snprintf(s_failed_dir, sizeof(s_failed_dir), "%s", dir);
-        tp_g.shade.status = TS_STATUS_COMPILE_FAIL;
+        tp_g.shade.status = GS_STATUS_COMPILE_FAIL;
         snprintf(tp_g.shade.reason, sizeof(tp_g.shade.reason), "%s", err);
     } else {
         bury_chain(tp_g.pending_chain);
         tp_g.pending_chain = chain;
         snprintf(tp_g.pending_dir, sizeof(tp_g.pending_dir), "%s", dir);
-        tp_g.shade.status = TS_STATUS_OK;
+        tp_g.shade.status = GS_STATUS_OK;
         tp_g.shade.status_passes = ts_bundle_manifest(b)->pass_count;
         snprintf(tp_g.shade.reason, sizeof(tp_g.shade.reason), "%s", ts_chain_note(chain));
         if (strcmp(tp_g.wanted_dir, dir) == 0) tp_g.wanted_dir[0] = '\0';
@@ -656,10 +656,10 @@ static void fill_frame(ts_frame* f, unsigned int tex, int sw, int sh, int advanc
     f->param_values = tp_g.param_values;
     f->frame_count = tp_g.shade.frame_count;
     f->advance = advance;
-    f->crop = tp_g.settings.type == TS_TYPE_4X3_CROPPED ? TS_CROP_4X3
-            : tp_g.settings.type == TS_TYPE_8X7_CROPPED ? TS_CROP_8X7 : -1;
+    f->crop = tp_g.settings.type == GS_TYPE_4X3_CROPPED ? TS_CROP_4X3
+            : tp_g.settings.type == GS_TYPE_8X7_CROPPED ? TS_CROP_8X7 : -1;
     f->crop_size = TS_CROP_SIZE_ANDROID; /* until question Q2 is answered */
-    f->budget_px = ts_type_is_custom(tp_g.settings.type) ? budget_px() : 0;
+    f->budget_px = gs_type_is_custom(tp_g.settings.type) ? budget_px() : 0;
 }
 
 uint32_t tp_shade_s1_locked(int fd, uint32_t fb_id, int advance) {
@@ -711,7 +711,7 @@ uint32_t tp_shade_s1_locked(int fd, uint32_t fb_id, int advance) {
             tp_g.shade.settings_shown = tp_g.settings_used;
             return out->fb_id;
         case TS_RUN_BUDGET:
-            tp_g.shade.status = TS_STATUS_PASSES;
+            tp_g.shade.status = GS_STATUS_PASSES;
             tp_g.shade.status_passes = ts_chain_manifest(tp_g.chain)->pass_count;
             snprintf(tp_g.shade.reason, sizeof(tp_g.shade.reason), "the chain's targets exceed this device's budget");
             report_locked();
@@ -941,8 +941,8 @@ void tp_shade_s2_locked(EGLDisplay dpy, EGLSurface surface) {
     }
     if (want[0] == '\0') {
         char d[sizeof(tp_g.wanted_dir)];
-        if (ts_type_is_custom(tp_g.settings.type)) snprintf(d, sizeof(d), "%s", tp_g.settings.bundle);
-        else snprintf(d, sizeof(d), "%s/%s", builtin_root(), ts_type_name(tp_g.settings.type));
+        if (gs_type_is_custom(tp_g.settings.type)) snprintf(d, sizeof(d), "%s", tp_g.settings.bundle);
+        else snprintf(d, sizeof(d), "%s/%s", builtin_root(), gs_type_name(tp_g.settings.type));
         snprintf(tp_g.wanted_dir, sizeof(tp_g.wanted_dir), "%s", d);
         want = tp_g.wanted_dir;
     }
@@ -957,7 +957,7 @@ void tp_shade_s2_locked(EGLDisplay dpy, EGLSurface surface) {
         tp_g.s2_chain = b ? ts_chain_create(b, &caps, NULL, err, sizeof(err)) : NULL;
         gl_restore(&saved);
         if (tp_g.s2_chain == NULL) {
-            tp_g.shade.status = b ? TS_STATUS_COMPILE_FAIL : TS_STATUS_PARSE_FAIL;
+            tp_g.shade.status = b ? GS_STATUS_COMPILE_FAIL : GS_STATUS_PARSE_FAIL;
             ts_bundle_free(b);
             tp_shade_demote(&tp_g.shade, TP_PATH_NONE, err);
             report_locked();
@@ -1003,7 +1003,7 @@ void tp_shade_s2_locked(EGLDisplay dpy, EGLSurface surface) {
     if (rr == TS_RUN_OK) {
         tp_g.shade.frame_count++;
     } else if (rr == TS_RUN_BUDGET) {
-        tp_g.shade.status = TS_STATUS_PASSES;
+        tp_g.shade.status = GS_STATUS_PASSES;
         tp_g.shade.status_passes = ts_chain_manifest(tp_g.s2_chain)->pass_count;
         report_locked();
     } else if (rr == TS_RUN_GL_ERROR) {

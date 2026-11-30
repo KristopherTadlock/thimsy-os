@@ -9,7 +9,7 @@
 void tp_shade_init(tp_shade_state* s, int mali_g31) {
     memset(s, 0, sizeof(*s));
     s->path = TP_PATH_S1;
-    s->status = TS_STATUS_OK;
+    s->status = GS_STATUS_OK;
     s->frame_period_ns = 16666667;
     /* overlay.md 7: the menu's cap is 30 Hz, 20 Hz on Mali-G31. */
     s->reshade_interval_ns = mali_g31 ? 50000000 : 33333333;
@@ -17,11 +17,11 @@ void tp_shade_init(tp_shade_state* s, int mali_g31) {
 
 int tp_shade_wanted(const ts_settings* st, const char** why) {
     *why = "";
-    if (!st->enabled || st->type == TS_TYPE_OFF) {
+    if (!st->enabled || st->type == GS_TYPE_OFF) {
         *why = "off";
         return 0;
     }
-    if (st->type == TS_TYPE_UNKNOWN) {
+    if (st->type == GS_TYPE_UNKNOWN) {
         *why = "unknown shader type";
         return 0;
     }
@@ -29,7 +29,7 @@ int tp_shade_wanted(const ts_settings* st, const char** why) {
         *why = "no app launched, or 4x3.exclude or 4x3.window leaves this game alone";
         return 0;
     }
-    if (ts_type_is_custom(st->type) && st->bundle[0] == '\0') {
+    if (gs_type_is_custom(st->type) && st->bundle[0] == '\0') {
         *why = st->custom_preset[0] ? "the preset is not compiled yet" : "no custom preset chosen";
         return 0;
     }
@@ -105,7 +105,7 @@ int tp_shade_report_line(const tp_shade_state* s, char* out, size_t cap) {
     char status[32];
     char reason[TP_REASON_MAX];
     size_t i;
-    ts_status_format(s->status, s->status_passes, status, sizeof(status));
+    gs_status_format(s->status, s->status_passes, 0, status, sizeof(status));
     snprintf(reason, sizeof(reason), "%s", s->reason);
     for (i = 0; reason[i]; i++)
         if (reason[i] == '\n' || reason[i] == '\r') reason[i] = ' ';
