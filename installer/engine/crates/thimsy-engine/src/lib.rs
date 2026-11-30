@@ -20,6 +20,7 @@ pub mod drivers;
 pub mod drives;
 pub mod error;
 pub mod events;
+pub mod exfat;
 pub mod fatpack;
 pub mod fetch;
 pub mod flash;

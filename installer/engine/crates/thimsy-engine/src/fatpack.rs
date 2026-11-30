@@ -4,9 +4,9 @@
 //! (DEVICE-CATALOG 6.1). Nothing is edited on the card: the volume is made
 //! here, written once and read back whole (linux-cfw-flow 5.4).
 //!
-//! Every byte is fixed by the inputs, so the same files give the same bytes
-//! (DEVICE-CATALOG 6.1.1). The rules, which match the fork's
-//! `tools/card_image.py info` for its 1 MiB FAT12 and extend it:
+//! Every byte is fixed by the inputs, so the same files give the same bytes.
+//! The spec is the fork's `docs/linux/info-fat.md`, which the fork's
+//! `tools/card_image.py` follows too; its rules, in short:
 //!
 //! - 512-byte sectors, 1 reserved sector, 2 FATs, 512 root entries, media
 //!   0xF8, 32 sectors a track and 64 heads, the partition's offset as hidden
@@ -31,9 +31,12 @@
 //!   for `firmware/` and `firmware.json`).
 //! - Zeros everywhere else.
 //!
-//! The fork's `docs/linux/info-fat.md` will state the spec and a golden
-//! fixture both writers reproduce; until it lands, these rules are the
-//! engine's reading of DEVICE-CATALOG 6.1.1.
+//! The spec's golden fixture (info-fat.md section 10, the fork's
+//! `linux/tests/fixtures/fwpack/`) is copied unchanged into
+//! `src/tests/data/fwpack`; `tests/fatpack.rs` makes each of its cases and
+//! checks the sha256 and the sector dumps, and that `Cards::firmware_json`
+//! gives its `firmware.json`. A change to the spec reaches this crate as a
+//! new copy of the fixture, never as a fixture written from this code.
 
 use crate::error::Code;
 use anyhow::{bail, Result};

@@ -1,10 +1,12 @@
-//! The info FAT (DEVICE-CATALOG 6.1.1): geometry, the bytes `card_image.py`
-//! makes for the README-only volume, and a whole volume read back by a small
-//! FAT reader.
+//! The info FAT (DEVICE-CATALOG 6.1.1, the fork's docs/linux/info-fat.md):
+//! geometry, the bytes `card_image.py` makes for the README-only volume, a
+//! whole volume read back by a small FAT reader, and the fork's golden
+//! fixture reproduced byte for byte.
 
 use crate::error::{code_of, Code};
 use crate::fatpack::{self, Dir, File, Spec, ATTR_DIR, ATTR_HIDDEN, ATTR_SYSTEM};
-use crate::util::{u16_at, u32_at};
+use crate::linuxcat::{Firmware, FwSource, Pack};
+use crate::util::{sha256_hex, u16_at, u32_at};
 use std::collections::BTreeMap;
 
 const MIB: u64 = 1 << 20;
@@ -377,4 +379,173 @@ fn fat_dates_are_clamped() {
     let (d, t) = fatpack::fat_datetime(1_764_374_400 + 3 * 3600 + 25 * 60 + 7);
     assert_eq!(d, ((2025 - 1980) << 9) | (11 << 5) | 29);
     assert_eq!(t, (3 << 11) | (25 << 5) | 3);
+}
+
+/// The fork's golden fixture (docs/linux/info-fat.md section 10), copied
+/// unchanged into `data/fwpack`.
+fn fwpack(rel: &str) -> Vec<u8> {
+    let path = format!("{}/src/tests/data/fwpack/{rel}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read(path).unwrap_or_else(|e| panic!("fwpack/{rel}: {e}"))
+}
+
+/// `expected/<case>.sectors`: each sector's number and its 512 bytes.
+fn sector_dump(text: &str) -> Vec<(u64, Vec<u8>)> {
+    let mut out: Vec<(u64, Vec<u8>)> = Vec::new();
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        if let Some(n) = line.strip_prefix("sector ") {
+            out.push((n.trim().parse().unwrap(), Vec::new()));
+        } else {
+            let bytes = hex::decode(line.trim()).unwrap();
+            assert_eq!(bytes.len(), 16, "{line}");
+            out.last_mut().expect("a sector line first").1.extend(bytes);
+        }
+    }
+    for (n, bytes) in &out {
+        assert_eq!(bytes.len(), 512, "sector {n}");
+    }
+    out
+}
+
+/// A firmware entry of the fixture's list as the cards file has it: the
+/// source from the text `firmware.json` shows ("linux-firmware 20261124",
+/// "ROCKNIX 20261101", "Thimsy").
+fn fixture_firmware(f: &serde_json::Value, template: &Firmware) -> Firmware {
+    let source = f["source"].as_str().unwrap();
+    let (name, tag) = match source.split_once(' ') {
+        Some((n, t)) => (n, Some(t)),
+        None => (source, None),
+    };
+    let kind = match name {
+        "ROCKNIX" => "rocknix",
+        "Thimsy" => "thimsy-release",
+        n => n,
+    };
+    let source: FwSource =
+        serde_json::from_value(serde_json::json!({"kind": kind, "tag": tag})).unwrap();
+    Firmware {
+        path: f["path"].as_str().unwrap().into(),
+        source,
+        link_to: f["link_to"].as_str().map(String::from),
+        bytes: f["bytes"].as_u64().unwrap(),
+        sha256: f["sha256"].as_str().unwrap().into(),
+        ..template.clone()
+    }
+}
+
+#[test]
+fn the_forks_golden_fixture_comes_out_byte_for_byte() {
+    let spec_json: serde_json::Value = serde_json::from_slice(&fwpack("spec.json")).unwrap();
+    let s = &spec_json;
+    let text = |k: &str| s[k].as_str().unwrap().to_string();
+    // The inputs are the fork's, unchanged.
+    let firmware_json = fwpack("expected/firmware.json");
+    assert_eq!(sha256_hex(&firmware_json), text("firmware_json_sha256"));
+    let list = s["firmware"].as_array().unwrap();
+    let mut contents: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    for f in list {
+        if let Some(file) = f["file"].as_str() {
+            let data = fwpack(file);
+            assert_eq!(sha256_hex(&data), f["sha256"].as_str().unwrap(), "{file}");
+            assert_eq!(data.len() as u64, f["bytes"].as_u64().unwrap(), "{file}");
+            contents.insert(f["path"].as_str().unwrap().into(), data);
+        }
+    }
+    // A link is a copy of its target's bytes.
+    for f in list {
+        if let Some(target) = f["link_to"].as_str() {
+            let data = contents[target].clone();
+            assert_eq!(sha256_hex(&data), f["sha256"].as_str().unwrap());
+            contents.insert(f["path"].as_str().unwrap().into(), data);
+        }
+    }
+
+    // The README and firmware.json through the cards file's own code: the
+    // fixture's release, device, model and README template.
+    let mut cards = super::linux::fixture();
+    cards.release = text("release");
+    cards.manifest_version = s["manifest_version"].as_u64().unwrap();
+    let template = String::from_utf8(fwpack(s["readme_template"].as_str().unwrap())).unwrap();
+    let d = cards
+        .devices
+        .iter_mut()
+        .find(|d| d.id == super::linux::DEVICE)
+        .unwrap();
+    d.id = text("device");
+    d.model = Some(text("model"));
+    let layout_name = d.card.as_ref().unwrap().layout.clone();
+    let fw_template = d.firmware[0].clone();
+    cards.layouts.get_mut(&layout_name).unwrap().info.readme = template;
+    let d = cards.devices.iter().find(|d| d.id == text("device")).unwrap();
+    let layout = cards.layout_of(d).unwrap();
+    let readme = cards.readme(d, layout).unwrap();
+
+    let firmware: Vec<Firmware> = list
+        .iter()
+        .map(|f| fixture_firmware(f, &fw_template))
+        .collect();
+    let refs: Vec<&Firmware> = firmware.iter().collect();
+    let packs: Vec<Pack> = s["packs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| Pack {
+            id: p.as_str().unwrap().into(),
+            name: "pack".into(),
+            default: false,
+            firmware: Vec::new(),
+        })
+        .collect();
+    let pack_refs: Vec<&Pack> = packs.iter().collect();
+    // Only `written_by` names this installer's version, not the fixture's.
+    let ours = format!("\"written_by\":\"thimsy-installer {}\"", crate::INSTALLER_VERSION);
+    let theirs = format!("\"written_by\":\"{}\"", text("written_by"));
+    let made = String::from_utf8(cards.firmware_json(d, &pack_refs, &refs)).unwrap();
+    assert_eq!(made.matches(&ours).count(), 1);
+    assert_eq!(made.replace(&ours, &theirs).into_bytes(), firmware_json);
+
+    let dirs = [Dir {
+        path: "firmware".into(),
+        attr: ATTR_HIDDEN | ATTR_SYSTEM,
+    }];
+    for case in s["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let spec = Spec {
+            bytes: case["bytes"].as_u64().unwrap(),
+            hidden_sectors: case["hidden_sectors"].as_u64().unwrap() as u32,
+            label: text("label"),
+            serial: s["serial"].as_u64().unwrap() as u32,
+            epoch: s["epoch"].as_u64().unwrap(),
+        };
+        let mut files = vec![file("README.TXT", &readme, 0)];
+        if case["firmware"].as_bool().unwrap() {
+            for f in list {
+                let path = f["path"].as_str().unwrap();
+                files.push(File {
+                    path: format!("firmware/{path}"),
+                    len: contents[path].len() as u64,
+                    data: &contents[path],
+                    attr: 0,
+                });
+            }
+            files.push(file("firmware.json", &firmware_json, ATTR_HIDDEN | ATTR_SYSTEM));
+        }
+        let img = fatpack::make(&spec, &files, &dirs).unwrap();
+        assert_eq!(img.len() as u64, spec.bytes, "{name}");
+        assert_eq!(sha256_hex(&img), case["sha256"].as_str().unwrap(), "{name}");
+        let dump = String::from_utf8(fwpack(&format!("expected/{name}.sectors"))).unwrap();
+        let sectors = sector_dump(&dump);
+        let listed: Vec<u64> = case["sectors"]
+            .as_object()
+            .unwrap()
+            .values()
+            .map(|v| v.as_u64().unwrap())
+            .collect();
+        for lba in &listed {
+            assert!(sectors.iter().any(|(n, _)| n == lba), "{name}: sector {lba}");
+        }
+        for (lba, bytes) in sectors {
+            let at = lba as usize * 512;
+            assert_eq!(&img[at..at + 512], &bytes[..], "{name}: sector {lba}");
+        }
+    }
 }

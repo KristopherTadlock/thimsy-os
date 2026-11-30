@@ -1,0 +1,1 @@
+Fixture notice with a name outside ASCII (ü).

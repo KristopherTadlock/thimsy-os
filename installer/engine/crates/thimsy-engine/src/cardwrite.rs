@@ -1,29 +1,46 @@
 //! The card assembler and the card write job (D13, linux-cfw-flow 5.4): a
 //! Thimsy Linux card made from its release parts, each streamed from the
 //! release straight onto the card (or from the kept copy) and checked, the
-//! info partition made with the device's firmware, a fresh partition table
-//! with the card's own random GUIDs written last (OA-9), then ejected.
+//! info partition made with the device's firmware, the games drive made, a
+//! fresh partition table with the card's own random GUIDs written last
+//! (OA-9), then ejected.
+//!
+//! As much of the device's first-start work as can be done here is done
+//! here (OA-66 A65), so D60firstboot finds nothing to do on a card this
+//! writes: random GUIDs (its step R); the games drive, exFAT `THIMSY` from
+//! the layout's games start to the card's last usable sector, as GPT entry 6
+//! named `games` and typed Microsoft basic data (its steps 1 to 3); the
+//! backup GPT at the card's end (its step 0); and info typed Linux reserved
+//! (its step 4). Keeping the games drive (OA-7), entry 6 covers the kept
+//! exFAT, as D60firstboot re-adopts one. D60firstboot stays the fallback
+//! for cards written by other tools, and for a card this leaves without a
+//! games entry: `card-assemble`'s images, a card with less than 64 MiB
+//! after the games start, and a kept exFAT that reaches into the card's
+//! last sectors.
 //!
 //! The order keeps a card that fails half-way blank to every computer and
 //! handheld, never half-bootable: the old partition tables are wiped first,
 //! the first MiB (protective MBR, primary GPT and the start of the boot
 //! loader) is held back in memory, and only its write, the very last one,
-//! makes the card a card. Keeping the games drive (OA-7), nothing is written
-//! inside it, so a keep run that fails or is stopped leaves it whole: the
-//! card then has no table, `drives` still finds the games drive by its
-//! exFAT, and the retry keeps it.
+//! makes the card a card. The games drive's main boot region is the last of
+//! its writes, so a format that stops half-way leaves no exFAT. Keeping the
+//! games drive (OA-7), nothing is written inside it, so a keep run that
+//! fails or is stopped leaves it whole: the card then has no table, `drives`
+//! still finds the games drive by its exFAT, and the retry keeps it.
 //!
 //! Only cards with 512-byte sectors are written (every SD card and reader
 //! reports them); others are `unsupported_host`.
 //!
 //! `card-assemble` runs the same assembler into a regular file, for the
-//! release build's complete images and its parity check against genimage.
+//! release build's complete images and its parity check against genimage:
+//! the image only, its backup GPT at the image's end, no games drive.
 
 use crate::bmap::{self, Bmap};
 use crate::catalog::Artifact;
 use crate::drives::{self, DriveHost, Needs, RawDisk, Target};
 use crate::error::{code_of, Code, EngineError};
 use crate::events::Reporter;
+use crate::exfat;
 use crate::fatpack;
 use crate::fetch::{self, Cache};
 use crate::gpt::{self, Guid};
@@ -55,6 +72,87 @@ const SECTOR: u64 = 512;
 const STALE_SECS: u64 = 24 * 60 * 60;
 /// Temporary download folders are `thimsy-card-<pid>-<seconds>`.
 const TEMP_PREFIX: &str = "thimsy-card-";
+
+/// The games drive's exFAT label (D60firstboot's `THIMSY_GAMES_LABEL`).
+pub const GAMES_LABEL: &str = "THIMSY";
+/// Its GPT entry's name (`THIMSY_GAMES_NAME`).
+pub const GAMES_NAME: &str = "games";
+/// Its entry number (D60firstboot's `GAMES_N`), after the image's five;
+/// info is the one before it (`INFO_N`).
+pub const GAMES_ENTRY: usize = 6;
+/// With less room than this after the games start, no games drive is made
+/// (`THIMSY_GAMES_MIN_MIB`).
+pub const GAMES_MIN_BYTES: u64 = 64 * MIB;
+
+/// The games drive a write leaves on the card (OA-66 A65, OA-7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Games {
+    /// Made now, this many bytes from the games start to the card's last
+    /// usable sector: exFAT [`GAMES_LABEL`], entry [`GAMES_ENTRY`].
+    Make(u64),
+    /// The card's own, kept: entry [`GAMES_ENTRY`] over its exFAT, this
+    /// many bytes, as D60firstboot re-adopts one.
+    Keep(u64),
+    /// None in the table: the image's five entries, its backup GPT at the
+    /// image's end, and D60firstboot makes the games drive, or adopts the
+    /// kept one, at the first start.
+    FirstStart,
+}
+
+impl Games {
+    /// The games entry's length, when the table has one.
+    pub fn bytes(self) -> Option<u64> {
+        match self {
+            Games::Make(b) | Games::Keep(b) => Some(b),
+            Games::FirstStart => None,
+        }
+    }
+
+    /// As the result's `games_drive` says it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Games::Make(_) => "made",
+            Games::Keep(_) => "kept",
+            Games::FirstStart => "first_start",
+        }
+    }
+}
+
+/// The games drive for a card of `card_bytes` with `layout`: `kept` is the
+/// size of the exFAT kept at the games start (keep mode), None otherwise.
+/// D60firstboot reads entries 5 and 6, so the layout must have info as its
+/// fifth and last entry; a made drive needs [`GAMES_MIN_BYTES`]; a kept one
+/// must end by the card's last usable sector, where the backup GPT starts.
+pub fn games_plan(layout: &Layout, card_bytes: u64, kept: Option<u64>) -> Games {
+    let start = layout.games_start;
+    let end = gpt::usable_end(card_bytes, SECTOR);
+    let numbered = layout.entries.len() == GAMES_ENTRY - 1
+        && layout
+            .info_entry()
+            .is_some_and(|(i, _)| i + 1 == GAMES_ENTRY - 1);
+    let aligned = start % SECTOR == 0 && card_bytes % SECTOR == 0;
+    if !numbered || !aligned || start < layout.image_bytes {
+        return Games::FirstStart;
+    }
+    match kept {
+        Some(bytes) => {
+            let fits = start.checked_add(bytes).is_some_and(|e| e <= end);
+            if bytes > 0 && bytes % SECTOR == 0 && fits {
+                Games::Keep(bytes)
+            } else {
+                Games::FirstStart
+            }
+        }
+        None => {
+            let room = end.saturating_sub(start);
+            if room >= GAMES_MIN_BYTES {
+                Games::Make(room)
+            } else {
+                Games::FirstStart
+            }
+        }
+    }
+}
 
 /// What to do with a games drive found on the card (OA-7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -466,6 +564,27 @@ impl<'t> Card<'t> {
     }
 }
 
+/// Makes the games drive: exFAT [`GAMES_LABEL`] of `bytes` at `start`, its
+/// FAT's unused part zeroed, every other part written straight to the card
+/// and read back, the main boot region last; then checks it as
+/// D60firstboot does before it adopts a drive.
+fn make_games(card: &mut Card, start: u64, bytes: u64) -> Result<()> {
+    let mut serial = [0u8; 4];
+    gpt::fill_random(&mut serial)?;
+    let f = exfat::format(bytes, start, GAMES_LABEL, u32::from_le_bytes(serial))
+        .context("making the games drive")?;
+    for &(at, len) in &f.zeros {
+        zero(card.t, start + at, len)?;
+    }
+    for (at, data) in &f.regions {
+        card.write_checked(start + at, data, "the games drive")?;
+    }
+    match exfat_volume(card.t, start)? {
+        Some(v) if v.bytes == bytes && v.label.as_deref() == Some(GAMES_LABEL) => Ok(()),
+        _ => Err(verify_failed("the games drive doesn't read back as a complete exFAT")),
+    }
+}
+
 fn round_up(n: u64, to: u64) -> u64 {
     n.div_ceil(to) * to
 }
@@ -829,13 +948,14 @@ fn check_space(cards: &Cards, d: &Device, packs: &[String], dir: &Path) -> Resul
     }
 }
 
-/// The write plan, as text lines: every region in order.
-fn plan_lines(p: &Prepared, keep: bool) -> Vec<String> {
+/// The write plan, as text lines: every region in order, on a card of
+/// `card_bytes` with `games`.
+fn plan_lines(p: &Prepared, games: Games, keep: bool, card_bytes: u64) -> Vec<String> {
     let mut v = Vec::new();
     v.push(format!(
         "{:>12} {:>12}  protective MBR and primary GPT (written last)",
         0,
-        gpt::primary_end(512)
+        gpt::primary_end(SECTOR)
     ));
     for (slot, offset, bytes, part) in &p.slots {
         v.push(format!(
@@ -844,33 +964,65 @@ fn plan_lines(p: &Prepared, keep: bool) -> Vec<String> {
         ));
     }
     v.push(format!(
-        "{:>12} {:>12}  {INFO}: {} firmware files ({} bytes)",
+        "{:>12} {:>12}  {INFO}: {} firmware files ({} bytes){}",
         p.info_offset,
         p.info.len(),
         p.files.len(),
-        p.files.iter().map(|f| f.bytes).sum::<u64>()
+        p.files.iter().map(|f| f.bytes).sum::<u64>(),
+        if games == Games::FirstStart {
+            ""
+        } else {
+            ", typed Linux reserved"
+        }
     ));
-    v.push(format!(
-        "{:>12} {:>12}  backup GPT",
-        p.layout.image_bytes - 33 * 512,
-        33 * 512
-    ));
-    v.push(format!(
-        "{:>12} {:>12}  games drive ({})",
-        p.layout.games_start,
-        "-",
-        if keep { "kept" } else { "made at first start" }
-    ));
+    let start = p.layout.games_start;
+    match games {
+        Games::Make(bytes) => v.push(format!(
+            "{start:>12} {bytes:>12}  {GAMES_NAME}: the games drive, exFAT {GAMES_LABEL}, made now"
+        )),
+        Games::Keep(bytes) => v.push(format!(
+            "{start:>12} {bytes:>12}  {GAMES_NAME}: the games drive, kept"
+        )),
+        Games::FirstStart => {}
+    }
+    let disk = match games {
+        Games::FirstStart => p.layout.image_bytes,
+        _ => card_bytes,
+    };
+    let backup = gpt::usable_end(disk, SECTOR);
+    v.push(format!("{backup:>12} {:>12}  backup GPT", disk - backup));
+    if games == Games::FirstStart {
+        v.push(format!(
+            "{start:>12} {:>12}  games drive ({})",
+            "-",
+            if keep {
+                "kept, adopted at first start"
+            } else {
+                "made at first start"
+            }
+        ));
+    }
     v
 }
 
 /// Builds the card's partition table (random GUIDs unless `pinned`) and
-/// checks the one-volume rule.
-fn table_for(d: &Device, layout: &Layout, pinned: bool, ss: u64) -> Result<gpt::Table> {
+/// checks the one-volume rule. With a games entry (`games`), info is typed
+/// Linux reserved and games is the entry vold mounts, as D60firstboot's
+/// step 4 leaves a card.
+fn table_for(
+    d: &Device,
+    layout: &Layout,
+    pinned: bool,
+    ss: u64,
+    games: Games,
+) -> Result<gpt::Table> {
     let card = d.card.as_ref().context("the device has no card")?;
     let pins = &card.pinned_guids;
     let bad = |e: anyhow::Error| bad_release(format!("{}'s partition table: {e:#}", d.id));
+    let extra = games.bytes().map_or(0, |_| 1);
     let (disk, guids) = if pinned {
+        // Only card-assemble pins GUIDs, and its image has no games drive.
+        anyhow::ensure!(extra == 0, "a card with a games drive never has pinned GUIDs");
         let disk = Guid::parse(&pins.disk).map_err(bad)?;
         let mut v = Vec::new();
         for e in &layout.entries {
@@ -888,23 +1040,40 @@ fn table_for(d: &Device, layout: &Layout, pinned: bool, ss: u64) -> Result<gpt::
         for g in std::iter::once(&pins.disk).chain(pins.entries.values()) {
             avoid.push(Guid::parse(g).map_err(bad)?);
         }
-        gpt::random_guids(layout.entries.len(), &avoid)?
+        gpt::random_guids(layout.entries.len() + extra, &avoid)?
     };
+    let basic = Guid::parse(gpt::BASIC_DATA).expect("valid");
+    let reserved = Guid::parse(gpt::LINUX_RESERVED).expect("valid");
+    let mut guids = guids.into_iter();
     let mut entries = Vec::new();
-    for (e, g) in layout.entries.iter().zip(guids) {
+    for e in &layout.entries {
+        let mut type_guid = Guid::parse(&e.type_guid).map_err(bad)?;
+        if extra > 0 && e.name == INFO && type_guid == basic {
+            type_guid = reserved;
+        }
         entries.push(gpt::Entry {
             name: e.name.clone(),
-            type_guid: Guid::parse(&e.type_guid).map_err(bad)?,
-            guid: g,
+            type_guid,
+            guid: guids.next().context("a GUID for every entry")?,
             first_lba: e.offset / ss,
             last_lba: (e.offset + e.bytes) / ss - 1,
+        });
+    }
+    if let Some(bytes) = games.bytes() {
+        entries.push(gpt::Entry {
+            name: GAMES_NAME.into(),
+            type_guid: basic,
+            guid: guids.next().context("a GUID for every entry")?,
+            first_lba: layout.games_start / ss,
+            last_lba: (layout.games_start + bytes) / ss - 1,
         });
     }
     let table = gpt::Table {
         disk_guid: disk,
         entries,
     };
-    gpt::check_vold(&table, INFO).map_err(bad)?;
+    let public = if extra > 0 { GAMES_NAME } else { INFO };
+    gpt::check_vold(&table, public).map_err(bad)?;
     Ok(table)
 }
 
@@ -922,8 +1091,11 @@ fn check_sector(ss: u64, what: &str) -> Result<()> {
 }
 
 /// Writes every part (with its bmap in `maps`), verifies them, writes the
-/// info volume and the partition table, the first MiB last. Returns the
-/// table written.
+/// info volume, makes the games drive (`games`) and writes the partition
+/// table, the first MiB last. With a games entry the table covers the
+/// card's `card_bytes` (its backup GPT at the card's end); without one, the
+/// image. Returns the table written.
+#[allow(clippy::too_many_arguments)]
 fn assemble_onto(
     card: &mut Card,
     p: &Prepared,
@@ -931,6 +1103,8 @@ fn assemble_onto(
     dl: &Downloads,
     pinned: bool,
     verify: bool,
+    games: Games,
+    card_bytes: u64,
     rep: &Reporter,
 ) -> Result<gpt::Table> {
     let ss = card.ss;
@@ -959,7 +1133,10 @@ fn assemble_onto(
     rep.stage("firmware", "Adding the firmware");
     card.write_checked(p.info_offset, &p.info, "the info partition")?;
     rep.stage("finish", "Finishing the card");
-    let table = table_for(p.d, p.layout, pinned, ss)?;
+    if let Games::Make(bytes) = games {
+        make_games(card, p.layout.games_start, bytes)?;
+    }
+    let table = table_for(p.d, p.layout, pinned, ss, games)?;
     let first_entry = p.layout.entries.first().map_or(0, |e| e.offset);
     let raw_end = p
         .layout
@@ -969,8 +1146,12 @@ fn assemble_onto(
         .filter(|&end| end <= first_entry)
         .max()
         .unwrap_or(0);
+    let disk_bytes = match games {
+        Games::FirstStart => p.layout.image_bytes,
+        _ => card_bytes,
+    };
     let spec = gpt::Spec {
-        disk_bytes: p.layout.image_bytes,
+        disk_bytes,
         sector: ss,
         raw_end,
     };
@@ -1304,6 +1485,14 @@ fn confirmed_drive(
         Some("not_responding") => {
             return Err(changed(format!("{} isn't answering", opts.drive)))
         }
+        Some("system") => {
+            return Err(EngineError::new(
+                Code::BadInput,
+                format!("{} holds this computer's running system", opts.drive),
+            )
+            .hint("This card is running your computer's system. Choose another card.")
+            .into())
+        }
         Some(_) => {
             return Err(EngineError::new(
                 Code::DriveTooSmall,
@@ -1403,13 +1592,20 @@ pub fn write(
         check_space(cards, d, &opts.packs, dir)?;
     }
     let p = prepare(cards, &opts.device, &opts.packs, true, &dl, rep)?;
-    let plan = plan_lines(&p, keep);
+    // The games drive as the listing shows the card; a real run decides
+    // again from the open card.
+    let listed = games_plan(
+        p.layout,
+        raw.bytes,
+        keep.then(|| drive.library.as_ref().map_or(0, |l| l.bytes)),
+    );
+    let plan = plan_lines(&p, listed, keep, raw.bytes);
     let packs: Vec<&str> = p.packs.iter().map(|x| x.id.as_str()).collect();
     let firmware_bytes: u64 = p.files.iter().map(|f| f.bytes).sum();
     let base = json!({"type": "result", "ok": true, "device": d.id, "drive": opts.drive,
         "release": cards.release, "parts": p.slots.len(), "firmware_files": p.files.len(),
         "firmware_bytes": firmware_bytes, "library": library, "kept": opts.keep_in,
-        "plan": plan, "packs": packs});
+        "plan": plan, "packs": packs, "games_drive": listed.as_str()});
     if opts.dry_run {
         let mut v = base;
         v["dry_run"] = json!(true);
@@ -1417,7 +1613,8 @@ pub fn write(
         v["verified"] = json!(false);
         v["ejected"] = json!(false);
         v["drive_after"] = Value::Null;
-        v["guides"] = crate::cardplan::guides(d, true, keep);
+        let ready = keep || matches!(listed, Games::Make(_));
+        v["guides"] = crate::cardplan::guides(d, true, ready);
         return Ok(v);
     }
     let maps = fetch_parts(&p, &dl, rep)?;
@@ -1443,7 +1640,7 @@ pub fn write(
         return Err(changed(format!("{} changed after it was chosen", opts.drive)));
     }
     let old = gpt::read(&mut |o, b| t.read_at(o, b), ss, size).map_err(read_failed)?;
-    if keep {
+    let kept = if keep {
         // The games drive is an entry at the games start, or, on a card with
         // no table at all (a keep run that failed or was stopped), the
         // exFAT that is still there.
@@ -1455,14 +1652,28 @@ pub fn write(
                 .any(|e| !e.type_guid.is_nil() && e.first_lba * ss == needs.games_start),
             None => table.id.is_empty(),
         };
-        if !at_games || !exfat_complete(t, needs.games_start)? {
+        let volume = if at_games {
+            exfat_volume(t, needs.games_start)?
+        } else {
+            None
+        };
+        let Some(volume) = volume else {
             return Err(EngineError::new(
                 Code::DriveChanged,
                 "the games drive on this card is not complete",
             )
             .hint("The games drive on this card is not complete. Choose Erase everything, or use another card.")
             .into());
-        }
+        };
+        Some(volume.bytes)
+    } else {
+        None
+    };
+    let games = games_plan(p.layout, size, kept);
+    if keep && games == Games::FirstStart {
+        rep.warn(
+            "the kept games drive reaches the card's last sectors: the device adopts it at its first start",
+        );
     }
 
     rep.stage("probe", "Checking the card's real size");
@@ -1489,8 +1700,8 @@ pub fn write(
     let hi = if keep { p.layout.image_bytes } else { size };
     probe(t, HOLD, hi).map_err(with_after)?;
     let mut card = Card::new(t);
-    let written =
-        assemble_onto(&mut card, &p, &maps, &dl, false, opts.verify, rep).map_err(with_after)?;
+    let written = assemble_onto(&mut card, &p, &maps, &dl, false, opts.verify, games, size, rep)
+        .map_err(with_after)?;
     drop(card);
     // The card as it is now: the table just written (its first MiB was read
     // back and checked).
@@ -1511,7 +1722,10 @@ pub fn write(
     v["verified"] = json!(opts.verify);
     v["ejected"] = json!(ejected);
     v["drive_after"] = finished;
-    v["guides"] = crate::cardplan::guides(d, ejected, keep);
+    v["plan"] = json!(plan_lines(&p, games, keep, size));
+    v["games_drive"] = json!(games.as_str());
+    let ready = keep || matches!(games, Games::Make(_));
+    v["guides"] = crate::cardplan::guides(d, ejected, ready);
     Ok(v)
 }
 
@@ -1548,7 +1762,19 @@ pub fn assemble(cards: &Cards, opts: &AssembleOptions, rep: &Reporter) -> Result
     let maps = fetch_parts(&p, &dl, rep)?;
     let mut target = drives::FileTarget::create(&opts.out, p.layout.image_bytes)?;
     let mut card = Card::new(&mut target);
-    let disk = assemble_onto(&mut card, &p, &maps, &dl, opts.pinned_guids, true, rep)?.disk_guid;
+    let image = p.layout.image_bytes;
+    let disk = assemble_onto(
+        &mut card,
+        &p,
+        &maps,
+        &dl,
+        opts.pinned_guids,
+        true,
+        Games::FirstStart,
+        image,
+        rep,
+    )?
+    .disk_guid;
     drop(card);
     drop(target);
     let sha = util::sha256_file(&opts.out, |done, total| {

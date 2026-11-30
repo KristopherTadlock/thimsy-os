@@ -227,6 +227,7 @@
 "This Thimsy Linux release can't be used. Report it, then try again with the next release.": "无法使用此 Thimsy Linux 版本。请报告此问题，然后用下一个版本重试。"
 "This Thimsy Linux release needs a newer Thimsy Installer. Download the latest installer, then try again.": "此 Thimsy Linux 版本需要更新的 Thimsy Installer。请下载最新的安装程序，然后重试。"
 "This card can't be used for this device. Choose another card.": "这张存储卡不能用于此设备。请选择另一张存储卡。"
+"This card is running your computer's system. Choose another card.": "这张存储卡正在运行这台电脑的系统。请选择另一张卡。"
 "This card is smaller than it says, so it is likely counterfeit. Choose another card.": "这张存储卡的实际容量比标称的小，很可能是假卡。请选择另一张存储卡。"
 "This card is too small for this device. Choose a larger card.": "这张存储卡对此设备来说太小。请选择更大的存储卡。"
 "This card only starts on this model: {device}.": "这张存储卡只能在此型号上启动：{device}。"

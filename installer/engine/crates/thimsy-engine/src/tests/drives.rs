@@ -574,18 +574,48 @@ fn internal_and_other_bus_disks_are_never_listed() {
 }
 
 #[test]
-fn system_and_virtual_disks_are_never_listed() {
+fn virtual_disks_are_never_listed() {
     for bus in [Bus::Sd, Bus::Usb] {
-        let mut r = usb("0bda", "0158", "Generic", "SD/MMC");
-        r.bus = bus;
-        r.system = true;
-        assert!(alone(&r, None).is_none(), "{bus:?}");
         let mut r = usb("0bda", "0158", "Generic", "SD/MMC");
         r.bus = bus;
         r.virtual_disk = true;
         assert!(alone(&r, None).is_none(), "{bus:?}");
     }
     assert!(alone(&raw(Bus::Virtual, true, GB), None).is_none());
+}
+
+#[test]
+fn a_card_running_the_system_is_listed_and_refused() {
+    // OA-65 item 2: a computer started from its SD card shows that card,
+    // refused, never hidden; first of the reasons, whatever else is true.
+    for bus in [Bus::Sd, Bus::Usb] {
+        let mut r = usb("0bda", "0158", "Generic", "SD/MMC");
+        r.bus = bus;
+        r.system = true;
+        let d = alone(&r, Some(needs())).unwrap();
+        assert_eq!((d.kind, d.refused), ("sd", Some("system")), "{bus:?}");
+        r.read_only = true;
+        r.bytes = 4 * GB;
+        assert_eq!(alone(&r, Some(needs())).unwrap().refused, Some("system"));
+        // Without a device too.
+        assert_eq!(alone(&r, None).unwrap().refused, Some("system"));
+    }
+    // An unsure USB device that holds the system: listed, refused.
+    let mut r = usb("1234", "5678", "Generic", "Mass Storage Device");
+    r.system = true;
+    let d = alone(&r, None).unwrap();
+    assert_eq!((d.kind, d.refused), ("maybe", Some("system")));
+    // The flag never makes a card of a disk: the computer's own disks and
+    // eMMC stay out of the list.
+    for bus in [Bus::Sata, Bus::Nvme] {
+        let mut r = raw(bus, false, 512 * GB);
+        r.system = true;
+        assert!(alone(&r, None).is_none(), "{bus:?}");
+    }
+    let mut r = raw(Bus::Mmc, false, 32 * GB);
+    r.emmc = true;
+    r.system = true;
+    assert!(alone(&r, None).is_none());
 }
 
 #[test]

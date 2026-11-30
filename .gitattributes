@@ -7,3 +7,6 @@
 *.zip binary
 # Third-party license texts stay byte for byte as published.
 mods/rom-licenses/** -text
+# The info FAT's golden fixture, copied from the fork unchanged
+# (docs/linux/info-fat.md 10): image inputs and expected bytes, kept byte for byte.
+installer/engine/crates/thimsy-engine/src/tests/data/fwpack/** -text

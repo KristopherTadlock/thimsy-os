@@ -274,3 +274,26 @@ fn a_volume_at_sector_0_is_no_table() {
     mbr[511] = 0xAA;
     assert!(!gpt::volume_boot_sector(&mbr));
 }
+
+#[test]
+fn usable_end_is_where_the_backup_gpt_starts() {
+    // An entry may run up to it, and no further (a games drive "to the end
+    // of the card", as sfdisk makes it).
+    let end = gpt::usable_end(6 * MIB, 512);
+    assert_eq!(end, 6 * MIB - 33 * 512);
+    assert_eq!(gpt::usable_end(6 * MIB, 4096), 6 * MIB - 5 * 4096);
+    assert_eq!(gpt::usable_end(512, 512), 0);
+    let mut t = table();
+    let last = t.entries.last().unwrap().last_lba;
+    t.entries.push(Entry {
+        name: "games".into(),
+        type_guid: guid(gpt::BASIC_DATA),
+        guid: Guid::random().unwrap(),
+        first_lba: last + 1,
+        last_lba: end / 512 - 1,
+    });
+    gpt::build(&t, &spec()).unwrap();
+    t.entries.last_mut().unwrap().last_lba += 1;
+    assert!(gpt::build(&t, &spec()).is_err());
+    assert_eq!(guid(gpt::LINUX_RESERVED).to_string(), gpt::LINUX_RESERVED);
+}

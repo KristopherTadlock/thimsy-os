@@ -190,9 +190,10 @@ fn step(text: String) -> Value {
 }
 
 /// The Done step's instructions for `d` (linux-cfw-flow 5.3): `ejected`
-/// false when the card couldn't be ejected, `kept` true when its games
-/// drive was kept.
-pub fn guides(d: &Device, ejected: bool, kept: bool) -> Value {
+/// false when the card couldn't be ejected, `ready` true when the card
+/// already has its games drive (kept, or made by the card writer), so the
+/// first start only finds it.
+pub fn guides(d: &Device, ejected: bool, ready: bool) -> Value {
     let Some(boot) = &d.boot else {
         return json!({"insert": [], "boot": [], "first_boot": [], "notes": []});
     };
@@ -226,7 +227,7 @@ pub fn guides(d: &Device, ejected: bool, kept: bool) -> Value {
         ),
     };
     let start = fill(start).replace("{keys}", &keys);
-    let first = if kept {
+    let first = if ready {
         tr("The first start finds your games drive and keeps it.")
     } else {
         fill(tr("The first start takes longer, up to {minutes} minutes, while Thimsy sets up the games drive on the card. Don't turn it off."))

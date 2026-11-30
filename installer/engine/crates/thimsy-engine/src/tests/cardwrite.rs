@@ -6,14 +6,21 @@ use super::linux::{
     blank_card, build, disk, label_games_drive, listed, read_file, reporter, used_card,
     used_disk, write_opts, Host, Op, CARD_BYTES, DEVICE, MIB,
 };
-use crate::cardwrite::{self, AssembleOptions, LibraryChoice, HOLD};
-use crate::drives::{DriveHost, Target};
+use crate::cardwrite::{self, AssembleOptions, Exfat, Games, LibraryChoice, HOLD};
+use crate::drives::{DriveHost, FileTarget, Target};
 use crate::error::{code_of, drive_after_of, Code};
 use crate::events::Event;
 use crate::gpt;
 
 const GAMES: u64 = 9 * MIB;
 const IMAGE: u64 = 8 * MIB;
+/// A card with room for a games drive (64 MiB or more after the games
+/// start): the installer makes it.
+const BIG: u64 = 80 * MIB;
+/// Where the backup GPT starts on a card of `bytes`: its last 33 sectors.
+fn backup_of(bytes: u64) -> u64 {
+    bytes - 33 * 512
+}
 
 fn table_of(file: &std::path::Path) -> Option<gpt::Found> {
     let mut f = std::fs::File::open(file).unwrap();
@@ -73,7 +80,10 @@ fn writes_a_card_that_reads_back() {
         assert_eq!(e.guid.version(), 4);
     }
     gpt::check_vold(&t.table, "info").unwrap();
-    // Its backup at the image's end, not the card's: D60 moves it.
+    // A 16 MiB card has under 64 MiB after the games start: no games drive,
+    // as D60firstboot would make none, and the image's table, its backup at
+    // the image's end.
+    assert_eq!(r["games_drive"], "first_start");
     assert_eq!(t.alternate_lba, IMAGE / 512 - 1);
     assert_eq!(&read_file(&card, IMAGE - 512, 8), gpt::SIGNATURE);
     // The stages, in order.
@@ -596,8 +606,26 @@ fn keep_library_never_writes_at_or_past_games_start() {
         read_file(&card, GAMES, (CARD_BYTES - MIB - GAMES) as usize),
         before
     );
-    // The card's new table ends at the image; D60 finds the games drive.
-    assert_eq!(table_of(&card).unwrap().table.entries.len(), 5);
+    // The card's new table adopts the kept drive as D60firstboot would:
+    // entry 6 over its exFAT, basic data, and info retired.
+    assert_eq!(r["games_drive"], "kept");
+    let t = table_of(&card).unwrap();
+    assert_kept_entry(&t, CARD_BYTES - MIB - GAMES);
+    assert_eq!(t.alternate_lba, CARD_BYTES / 512 - 1);
+}
+
+/// `t` has the kept games drive as entry 6 (`bytes` from the games start)
+/// and info typed Linux reserved.
+fn assert_kept_entry(t: &gpt::Found, bytes: u64) {
+    let names: Vec<&str> = t.table.entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["uboot", "boot", "root", "data", "info", "games"]);
+    let games = &t.table.entries[5];
+    assert_eq!(games.type_guid.to_string(), gpt::BASIC_DATA);
+    assert_eq!(games.first_lba * 512, GAMES);
+    assert_eq!((games.last_lba + 1) * 512, GAMES + bytes);
+    assert_eq!(games.guid.version(), 4);
+    assert_eq!(t.table.entries[4].type_guid.to_string(), gpt::LINUX_RESERVED);
+    gpt::check_vold(&t.table, "games").unwrap();
 }
 
 #[test]
@@ -628,17 +656,18 @@ fn a_failed_keep_run_leaves_the_games_drive_and_the_retry_keeps_it() {
     assert_eq!(lib.offset, GAMES);
     assert_eq!(lib.bytes, CARD_BYTES - MIB - GAMES);
     assert_eq!(lib.label.as_deref(), Some("THIMSY"));
-    // The retry keeps it, and writes nothing at or past the games start.
+    // The retry keeps it, and writes nothing at or past the games start
+    // but the new backup table in the card's last sectors.
     let good = Host::new(vec![used_disk(&card, CARD_BYTES, GAMES)]);
     let r = cardwrite::write(&b.cards, &write_opts(&fresh, LibraryChoice::Keep), &good, &rep)
         .unwrap();
     assert_eq!(r["library"], "kept");
     assert!(!good.log.writes().is_empty());
     for (o, n) in good.log.writes() {
-        assert!(o + n <= GAMES, "a write at {o}+{n}");
+        assert!(o + n <= GAMES || o >= backup_of(CARD_BYTES), "a write at {o}+{n}");
     }
     assert_eq!(read_file(&card, GAMES, games), before);
-    assert_eq!(table_of(&card).unwrap().table.entries.len(), 5);
+    assert_kept_entry(&table_of(&card).unwrap(), games as u64);
 }
 
 #[test]
@@ -988,9 +1017,235 @@ fn assembled_image_is_the_same_bytes_every_time() {
     let t = table_of(&out).unwrap();
     assert_eq!(t.table.disk_guid.to_string(), pinned.disk);
     assert_eq!(t.table.entries[2].guid.to_string(), pinned.entries["root"]);
+    // The image only, as genimage makes it: no games drive, info basic
+    // data, the backup GPT at the image's end.
+    assert_eq!(t.table.entries.len(), 5);
+    assert_eq!(t.table.entries[4].type_guid.to_string(), gpt::BASIC_DATA);
+    assert_eq!(t.alternate_lba, IMAGE / 512 - 1);
+    assert!(one.get("games_drive").is_none());
     // Without firmware the info partition has the README and an empty
     // firmware folder, as genimage's image does; with it, more.
     let (with, _) = assemble("three.img", true);
     assert_ne!(with["sha256"], one["sha256"]);
     assert_eq!(with["firmware_files"], 4);
+}
+
+/// The exFAT at the games start of `file`, a card of `bytes`, as the card
+/// writer (and D60firstboot) checks it.
+fn games_volume(file: &std::path::Path, bytes: u64) -> Option<Exfat> {
+    let mut t = FileTarget::open_read(file, bytes, 512).unwrap();
+    cardwrite::exfat_volume(&mut t, GAMES).unwrap()
+}
+
+#[test]
+fn a_card_gets_its_games_drive_before_the_first_start() {
+    let b = build();
+    let card = blank_card(b.dir.path(), "big.img", BIG);
+    let host = Host::new(vec![disk(&card, BIG)]);
+    let drive = listed(&host, &host.disks[0], &b.cards);
+    let (rep, sink) = reporter();
+    let r = cardwrite::write(&b.cards, &write_opts(&drive, LibraryChoice::Unset), &host, &rep)
+        .unwrap();
+    assert_eq!(r["games_drive"], "made");
+    let end = backup_of(BIG);
+    let bytes = end - GAMES;
+    // Entry 6, games, from the games start to the card's last usable
+    // sector, Microsoft basic data, attributes zero; info Linux reserved:
+    // what D60firstboot leaves, so it finds entry 6 basic data and named
+    // games ("games is done") and info already retired.
+    let t = table_of(&card).unwrap();
+    assert_kept_entry(&t, bytes);
+    assert_eq!(t.last_usable, end / 512 - 1);
+    for e in &t.table.entries {
+        assert_eq!(e.guid.version(), 4, "{}", e.name);
+    }
+    let attributes = read_file(&card, 2 * 512 + 5 * 128 + 48, 8);
+    assert!(attributes.iter().all(|&x| x == 0));
+    // The backup GPT at the card's end, not the image's.
+    assert_eq!(t.alternate_lba, BIG / 512 - 1);
+    assert_eq!(&read_file(&card, BIG - 512, 8), gpt::SIGNATURE);
+    // A complete exFAT labelled THIMSY over all of it.
+    assert_eq!(
+        games_volume(&card, BIG),
+        Some(Exfat {
+            bytes,
+            label: Some("THIMSY".into()),
+        })
+    );
+    // The image's own parts are where they were.
+    let d = b.cards.device(DEVICE).unwrap();
+    for (_, offset, _, part) in b.cards.parts_of(d).unwrap() {
+        let image = &b.images[&part.name];
+        assert_eq!(&read_file(&card, offset, image.len()), image, "{}", part.name);
+    }
+    // The games drive is made in the finish stage: its backup boot region,
+    // then its main one, then the backup table, then the first MiB.
+    assert_eq!(stages_of(&sink).last().map(String::as_str), Some("eject"));
+    let writes = host.log.writes();
+    let n = writes.len();
+    assert_eq!(writes[n - 1], (0, HOLD));
+    assert_eq!(writes[n - 2], (end, 33 * 512));
+    assert_eq!(writes[n - 3], (GAMES, 12 * 512));
+    assert_eq!(writes[n - 4], (GAMES + 12 * 512, 12 * 512));
+    // The plan says so; the first start only finds it.
+    let plan: Vec<&str> = r["plan"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l.as_str().unwrap())
+        .collect();
+    assert!(plan
+        .iter()
+        .any(|l| l.contains("games: the games drive, exFAT THIMSY, made now")));
+    assert!(plan
+        .iter()
+        .any(|l| l.contains("info:") && l.contains("Linux reserved")));
+    assert!(plan
+        .iter()
+        .any(|l| l.trim_start().starts_with(&end.to_string())));
+    assert_eq!(
+        r["guides"]["first_boot"][0]["title"],
+        "The first start finds your games drive and keeps it."
+    );
+    // The listing after it: the table just written.
+    let after = listed(&host, &host.disks[0], &b.cards);
+    assert_eq!(r["drive_after"]["fingerprint"], after.fingerprint.as_str());
+    assert_eq!(after.partitions.len(), 6);
+    assert_eq!(after.partitions[5].offset, GAMES);
+}
+
+#[test]
+fn a_dry_run_plans_the_games_drive_and_writes_nothing() {
+    let b = build();
+    let card = blank_card(b.dir.path(), "big.img", BIG);
+    let host = Host::new(vec![disk(&card, BIG)]);
+    let drive = listed(&host, &host.disks[0], &b.cards);
+    let mut opts = write_opts(&drive, LibraryChoice::Unset);
+    opts.dry_run = true;
+    let (rep, _) = reporter();
+    let r = cardwrite::write(&b.cards, &opts, &host, &rep).unwrap();
+    assert_eq!(r["games_drive"], "made");
+    let plan = r["plan"].to_string();
+    assert!(plan.contains("made now"), "{plan}");
+    assert!(host.log.ops().is_empty());
+    assert!(read_file(&card, GAMES, MIB as usize).iter().all(|&x| x == 0));
+}
+
+#[test]
+fn a_cut_format_leaves_no_table_and_no_games_drive() {
+    let b = build();
+    let card = blank_card(b.dir.path(), "big.img", BIG);
+    let mut host = Host::new(vec![disk(&card, BIG)]);
+    // The games drive's cluster heap starts 2 MiB in: its allocation bitmap
+    // can't be written.
+    host.faults.fail_write_at = Some(GAMES + 2 * MIB + 100);
+    let drive = listed(&host, &host.disks[0], &b.cards);
+    let (rep, _) = reporter();
+    let err = cardwrite::write(&b.cards, &write_opts(&drive, LibraryChoice::Unset), &host, &rep)
+        .unwrap_err();
+    assert_eq!(code_of(&err).0, Code::WriteFailed, "{err:#}");
+    assert!(drive_after_of(&err).is_some());
+    assert!(table_of(&card).is_none());
+    // Its boot regions come last, so there is no exFAT for a retry to keep.
+    assert_eq!(games_volume(&card, BIG), None);
+    let fresh = listed(&host, &host.disks[0], &b.cards);
+    assert_eq!(fresh.library, None);
+}
+
+#[test]
+fn a_card_written_again_keeps_the_games_drive_the_installer_made() {
+    let b = build();
+    let card = blank_card(b.dir.path(), "big.img", BIG);
+    let host = Host::new(vec![disk(&card, BIG)]);
+    let drive = listed(&host, &host.disks[0], &b.cards);
+    let (rep, _) = reporter();
+    cardwrite::write(&b.cards, &write_opts(&drive, LibraryChoice::Unset), &host, &rep).unwrap();
+    let end = backup_of(BIG);
+    let bytes = end - GAMES;
+    // Something on the games drive, as the user would put there.
+    {
+        let mut f = std::fs::OpenOptions::new().write(true).open(&card).unwrap();
+        crate::util::write_at(&mut f, GAMES + 40 * MIB, &[0x5A; 4096]).unwrap();
+    }
+    let before = crate::util::sha256_hex(&read_file(&card, GAMES, bytes as usize));
+    // The drive layer reports the games partition as exFAT.
+    let mut raw = disk(&card, BIG);
+    raw.partitions = vec![crate::drives::RawPartition {
+        offset: GAMES,
+        bytes,
+        filesystem: Some("exfat".into()),
+        label: Some("THIMSY".into()),
+    }];
+    let again = Host::new(vec![raw]);
+    let drive = listed(&again, &again.disks[0], &b.cards);
+    assert_eq!(drive.library.as_ref().map(|l| l.offset), Some(GAMES));
+    let r = cardwrite::write(&b.cards, &write_opts(&drive, LibraryChoice::Keep), &again, &rep)
+        .unwrap();
+    assert_eq!(r["library"], "kept");
+    assert_eq!(r["games_drive"], "kept");
+    // Nothing written inside it: only below it, and the backup table after.
+    for (o, n) in again.log.writes() {
+        assert!(o + n <= GAMES || o >= end, "a write at {o}+{n}");
+    }
+    assert_eq!(
+        crate::util::sha256_hex(&read_file(&card, GAMES, bytes as usize)),
+        before
+    );
+    let t = table_of(&card).unwrap();
+    assert_kept_entry(&t, bytes);
+    assert_eq!(t.alternate_lba, BIG / 512 - 1);
+}
+
+#[test]
+fn the_games_drive_needs_room_and_the_layouts_entry_numbers() {
+    let b = build();
+    let d = b.cards.device(DEVICE).unwrap();
+    let layout = b.cards.layout_of(d).unwrap();
+    let start = layout.games_start;
+    // Exactly 64 MiB from the games start to the backup GPT: made.
+    let card = start + 64 * MIB + 33 * 512;
+    assert_eq!(cardwrite::games_plan(layout, card, None), Games::Make(64 * MIB));
+    assert_eq!(cardwrite::games_plan(layout, card - 512, None), Games::FirstStart);
+    assert_eq!(cardwrite::games_plan(layout, CARD_BYTES, None), Games::FirstStart);
+    // A kept drive of any size, if it ends before the backup GPT.
+    let room = backup_of(CARD_BYTES) - start;
+    assert_eq!(cardwrite::games_plan(layout, CARD_BYTES, Some(MIB)), Games::Keep(MIB));
+    assert_eq!(cardwrite::games_plan(layout, CARD_BYTES, Some(room)), Games::Keep(room));
+    for bad in [room + 512, 0, MIB + 1] {
+        assert_eq!(
+            cardwrite::games_plan(layout, CARD_BYTES, Some(bad)),
+            Games::FirstStart,
+            "{bad}"
+        );
+    }
+    // A card that isn't whole sectors.
+    assert_eq!(cardwrite::games_plan(layout, BIG + 1, None), Games::FirstStart);
+    // D60firstboot reads entries 5 and 6: a layout with another number of
+    // entries gets no games entry.
+    let mut more = layout.clone();
+    more.entries.push(more.entries[0].clone());
+    assert_eq!(cardwrite::games_plan(&more, BIG, None), Games::FirstStart);
+    assert_eq!(Games::Make(1).as_str(), "made");
+    assert_eq!(Games::Keep(1).as_str(), "kept");
+    assert_eq!(Games::FirstStart.as_str(), "first_start");
+}
+
+#[test]
+fn a_system_card_is_never_written() {
+    let b = build();
+    let card = blank_card(b.dir.path(), "card.img", CARD_BYTES);
+    let mut raw = disk(&card, CARD_BYTES);
+    raw.system = true;
+    let host = Host::new(vec![raw]);
+    let drive = listed(&host, &host.disks[0], &b.cards);
+    assert_eq!(drive.refused, Some("system"));
+    let (rep, _) = reporter();
+    let err = cardwrite::write(&b.cards, &write_opts(&drive, LibraryChoice::Unset), &host, &rep)
+        .unwrap_err();
+    assert_eq!(code_of(&err).0, Code::BadInput);
+    assert_eq!(
+        code_of(&err).1.as_deref(),
+        Some("This card is running your computer's system. Choose another card.")
+    );
+    assert_eq!(*host.opened.borrow(), 0);
 }

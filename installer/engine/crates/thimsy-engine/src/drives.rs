@@ -16,7 +16,7 @@
 //!   of both a reader and a disk or flash drive, and a disk on another bus
 //!   that names itself a card reader. Listed with a note; its Write needs
 //!   the card's size typed. Never hidden: a possible card is always listed.
-//! - Never listed: system and virtual disks, eMMC, every other disk on
+//! - Never listed: virtual disks, eMMC, every other disk on
 //!   SATA, ATA, NVMe, SAS, SCSI, RAID, PCIe, Thunderbolt, FireWire or
 //!   another bus without SD evidence, USB disks (a SATA or NVMe bridge, a
 //!   medium the device itself says spins, or "SSD" or "HDD" in the name
@@ -26,8 +26,12 @@
 //! A slot with no card is listed (`no_card`), so the user sees the reader
 //! was found; a device that didn't answer is listed with the reason
 //! (`not_responding`), never dropped. Both are refused, as read-only and
-//! too-small cards are. Cards over 512 GB and cards with NTFS, APFS, HFS+,
-//! ext4 or BitLocker volumes need the typed confirmation too.
+//! too-small cards are. A card that holds the computer's running system (a
+//! computer started from its SD card) is listed too, refused as `system`,
+//! never hidden (OA-65 item 2): the rules above decide whether it is a
+//! card, and the system flag only refuses it. Cards over 512 GB and cards
+//! with NTFS, APFS, HFS+, ext4 or BitLocker volumes need the typed
+//! confirmation too.
 //!
 //! A Thimsy games drive is reported (with a device) when a partition at the
 //! device's games start is exFAT, and also on a disk with no partition
@@ -394,7 +398,8 @@ pub struct RawDisk {
     /// Which slot of its reader (the SCSI LUN), when it has several.
     #[serde(default)]
     pub lun: Option<u32>,
-    /// Holds the running system, its boot files, swap or a page file.
+    /// Holds the running system, its boot files, swap or a page file. Such a
+    /// card is listed and refused (`system`), never written.
     #[serde(default)]
     pub system: bool,
     /// A disk image, VHD, loop device or storage pool.
@@ -517,7 +522,7 @@ pub struct Drive {
     pub confirm: &'static str,
     /// `unsure`, `large` or `filesystems`, when typed.
     pub confirm_reason: Option<&'static str>,
-    /// `not_responding`, `no_card`, `read_only` or `too_small`.
+    /// `system`, `not_responding`, `no_card`, `read_only` or `too_small`.
     pub refused: Option<&'static str>,
     pub fingerprint: String,
 }
@@ -580,9 +585,11 @@ pub enum Verdict {
 /// `listing` is every disk of the same listing (`raw` may be among them):
 /// a second disk under the same USB interface is a second slot of one
 /// reader. Nothing here depends on earlier listings, so the fresh listing
-/// `card-write` checks against decides the same.
+/// `card-write` checks against decides the same. Whether the disk holds the
+/// running system doesn't count here: a card that does is still a card,
+/// which [`classify`] lists and refuses.
 pub fn identify(raw: &RawDisk, listing: &[RawDisk]) -> Verdict {
-    if raw.system || raw.virtual_disk || raw.bus == Bus::Virtual {
+    if raw.virtual_disk || raw.bus == Bus::Virtual {
         return Verdict::Never;
     }
     // eMMC is soldered on: the computer's own storage, on SD hosts too.
@@ -705,7 +712,9 @@ pub fn classify(raw: &RawDisk, listing: &[RawDisk], needs: Option<Needs>) -> Opt
     } else {
         None
     };
-    let refused = if !raw.answered() {
+    let refused = if raw.system {
+        Some("system")
+    } else if !raw.answered() {
         Some("not_responding")
     } else if !raw.media {
         Some("no_card")

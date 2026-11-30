@@ -2,7 +2,8 @@
 //! array built from a card layout, CRC32, GUIDs in GPT's mixed-endian byte
 //! order, fresh random GUIDs for every card (OA-9), reading a table back, and
 //! the one-volume rule Android's vold needs (exactly one entry of a type it
-//! mounts, at entry 7 or lower; plan 8.2).
+//! mounts, at entry 7 or lower; plan 8.2), and the types of the games drive
+//! and of info once games is ready (OA-66 A65).
 //!
 //! The bytes follow genimage's `hdimage` (`image-hd.c`) so that a card made
 //! with the release's pinned GUIDs equals genimage's image (D13): 128
@@ -32,6 +33,12 @@ pub const VOLD_TYPES: [&str; 2] = [
 ];
 /// The highest entry number vold mounts (8 minors per MMC disk).
 pub const VOLD_MAX_ENTRY: usize = 7;
+/// Microsoft basic data: the games drive's type, and info's in a written
+/// image.
+pub const BASIC_DATA: &str = "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7";
+/// Linux reserved: info's type once the games drive is ready
+/// (D60firstboot's step 4), so games is the one entry vold mounts.
+pub const LINUX_RESERVED: &str = "8DA63339-0007-60C0-C436-083AC8230908";
 /// Longest entry name, in UTF-16 units.
 pub const NAME_UNITS: usize = 36;
 
@@ -201,6 +208,14 @@ pub fn primary_end(sector: u64) -> u64 {
     (2 + entry_sectors(sector)) * sector
 }
 
+/// The first byte after the last usable sector of a disk of `disk_bytes`:
+/// the backup entries and header take the sectors from there to the end.
+/// An entry that runs "to the end of the card" ends here, as sfdisk makes
+/// it.
+pub fn usable_end(disk_bytes: u64, sector: u64) -> u64 {
+    (disk_bytes / sector).saturating_sub(1 + entry_sectors(sector)) * sector
+}
+
 /// Builds the table's bytes.
 pub fn build(table: &Table, spec: &Spec) -> Result<Built> {
     let ss = spec.sector;
@@ -239,7 +254,8 @@ pub fn build(table: &Table, spec: &Spec) -> Result<Built> {
         r[16..32].copy_from_slice(&e.guid.to_disk());
         r[32..40].copy_from_slice(&e.first_lba.to_le_bytes());
         r[40..48].copy_from_slice(&e.last_lba.to_le_bytes());
-        // Attributes (48..56) stay zero.
+        // Attributes (48..56) stay zero, as sfdisk leaves D60firstboot's
+        // games entry.
         for (j, u) in units.iter().enumerate() {
             r[56 + 2 * j..58 + 2 * j].copy_from_slice(&u.to_le_bytes());
         }
@@ -426,7 +442,8 @@ pub fn read(
 
 /// Checks the one-volume rule: exactly one entry with a type vold mounts,
 /// at entry [`VOLD_MAX_ENTRY`] or lower, and it is `public` (the info
-/// entry). Every entry needs a name.
+/// entry, or the games entry once the card has one). Every entry needs a
+/// name.
 pub fn check_vold(table: &Table, public: &str) -> Result<()> {
     let vold: Vec<Guid> = VOLD_TYPES
         .iter()

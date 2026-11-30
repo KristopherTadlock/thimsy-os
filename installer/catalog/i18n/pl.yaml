@@ -227,6 +227,7 @@
 "This Thimsy Linux release can't be used. Report it, then try again with the next release.": "Tego wydania Thimsy Linux nie można użyć. Zgłoś to, a następnie spróbuj ponownie z kolejnym wydaniem."
 "This Thimsy Linux release needs a newer Thimsy Installer. Download the latest installer, then try again.": "To wydanie Thimsy Linux wymaga nowszego Thimsy Installer. Pobierz najnowszy instalator, a następnie spróbuj ponownie."
 "This card can't be used for this device. Choose another card.": "Tej karty nie można użyć dla tego urządzenia. Wybierz inną kartę."
+"This card is running your computer's system. Choose another card.": "Na tej karcie działa system twojego komputera. Wybierz inną kartę."
 "This card is smaller than it says, so it is likely counterfeit. Choose another card.": "Ta karta jest mniejsza, niż podaje, więc prawdopodobnie jest podrobiona. Wybierz inną kartę."
 "This card is too small for this device. Choose a larger card.": "Ta karta jest za mała dla tego urządzenia. Wybierz większą kartę."
 "This card only starts on this model: {device}.": "Ta karta uruchamia się tylko na tym modelu: {device}."

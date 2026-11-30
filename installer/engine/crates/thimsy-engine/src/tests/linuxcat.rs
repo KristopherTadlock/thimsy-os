@@ -101,7 +101,9 @@ fn readme_is_filled_in_with_crlf() {
     let c = fixture();
     let d = c.device(DEVICE).unwrap();
     let r = String::from_utf8(c.readme(d, c.layout_of(d).unwrap()).unwrap()).unwrap();
-    assert!(r.starts_with("Thimsy Linux 0.1.0-test for the Test RG ARC-D (test-arc-d).\r\n"));
+    // The fork's README (cards-sample.json): model, release and device.
+    assert!(r.starts_with("Thimsy OS Linux 0.1.0-test for the Test RG ARC-D\r\n===="));
+    assert!(r.ends_with("\r\nDevice id: test-arc-d\r\n"), "{r}");
     assert!(!r.replace("\r\n", "").contains('\n'));
     let mut v = fixture_json();
     v["layouts"]["testcard"]["info"]["readme"] = json!("Hello @NAME@\n");

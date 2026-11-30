@@ -26,7 +26,7 @@
       ],
       "info": {
         "label": "THIMSY-INFO",
-        "readme": "Thimsy Linux @VERSION@ for the @MODEL@ (@DEVICE@).\nThis card starts Thimsy on that device only.\nThe firmware folder holds files that make Wi-Fi, Bluetooth and other parts of the device work. Do not change or delete it.\n"
+        "readme": "Thimsy OS Linux @VERSION@ for the @MODEL@\n=========================================\n\nThis memory card holds Thimsy OS, a Linux system for handheld game\nconsoles. This small drive explains the card and keeps files the console\nneeds; Thimsy itself is in partitions that Windows, macOS and Android do\nnot show.\n\nTo use it:\n\n1. Put the card in the @MODEL@ and switch it on.\n2. The first start makes the games partition, a drive called THIMSY that\n   fills the rest of the card. Put your games there, from the console or\n   from a computer. This small drive is hidden from then on.\n\nDo not format this card, and do not let Android \"set up\" this card or use\nit as internal storage: either erases Thimsy. If a computer or a phone\noffers to format the card, say no.\n\nThe firmware folder holds files that make Wi-Fi, Bluetooth and other\nparts of the device work. Do not change or delete it.\n\nTo start again, write the Thimsy image to the card again. A games\npartition that is already on the card is kept.\n\nDevice id: @DEVICE@\n"
       }
     }
   },

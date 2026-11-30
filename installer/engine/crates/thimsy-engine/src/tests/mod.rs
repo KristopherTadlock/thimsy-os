@@ -6,6 +6,7 @@ mod cardwrite;
 mod catalog;
 mod drives;
 mod events;
+mod exfat;
 mod fatpack;
 mod fetch_http;
 mod flash;

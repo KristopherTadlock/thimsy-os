@@ -227,6 +227,7 @@
 "This Thimsy Linux release can't be used. Report it, then try again with the next release.": "Denne Thimsy Linux-udgivelse kan ikke bruges. Rapportér det, og prøv derefter igen med den næste udgivelse."
 "This Thimsy Linux release needs a newer Thimsy Installer. Download the latest installer, then try again.": "Denne Thimsy Linux-udgivelse kræver en nyere Thimsy Installer. Download den nyeste installer, og prøv derefter igen."
 "This card can't be used for this device. Choose another card.": "Dette kort kan ikke bruges til denne enhed. Vælg et andet kort."
+"This card is running your computer's system. Choose another card.": "Dette kort kører din computers system. Vælg et andet kort."
 "This card is smaller than it says, so it is likely counterfeit. Choose another card.": "Dette kort er mindre, end det angiver, så det er sandsynligvis forfalsket. Vælg et andet kort."
 "This card is too small for this device. Choose a larger card.": "Dette kort er for lille til denne enhed. Vælg et større kort."
 "This card only starts on this model: {device}.": "Dette kort starter kun på denne model: {device}."
