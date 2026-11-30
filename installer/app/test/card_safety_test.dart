@@ -1,7 +1,8 @@
 // Guards for writing a card: drives that can't be picked (empty slots,
-// devices that don't answer, write-protected and too small cards), the
-// typed confirmation, a card that is unplugged or swapped, Stop, the rail
-// while writing, every error's buttons, and switching flows.
+// devices that don't answer, write-protected and too small cards, a card
+// running this computer's system), the typed confirmation, a card that is
+// unplugged or swapped, Stop, the rail while writing, every error's
+// buttons, and switching flows.
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -65,6 +66,31 @@ void main() {
     // No Show all: nothing that could be a card is ever held back.
     expect(key('drives-show-all'), findsNothing);
     expect(engine.calls, contains('drives $arcS'));
+  });
+
+  testWidgets('a card running this computer's system is listed, not '
+      'picked', (tester) async {
+    final engine = FakeEngine(step: Duration.zero);
+    final s = await startApp(tester, engine);
+    await toCard(tester);
+    engine.pushDrives(
+      drivesWith('card-32', {
+        ...FakeEngine.fakeDrive('card-32'),
+        'refused': 'system',
+      }),
+    );
+    await tester.pumpAndSettle();
+    // Never hidden: listed with the reason, and it can't be chosen.
+    expect(key('drive-card-32'), findsOneWidget);
+    expect(
+      find.textContaining("This card is running your computer's system"),
+      findsOneWidget,
+    );
+    expect(tester.widget<ListTile>(key('drive-card-32')).enabled, isFalse);
+    await tester.tap(key('drive-card-32'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(s.pickedDrive, isNull);
+    expect(nextEnabled(tester), isFalse);
   });
 
   testWidgets('a card put in an empty slot can be picked', (tester) async {

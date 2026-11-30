@@ -450,6 +450,7 @@
     }
   },
   "driveReadOnly": "Write-protected: slide the card's lock switch up",
+  "driveSystem": "This card is running your computer's system",
   "driveTooSmall": "Too small: needs {size}",
   "@driveTooSmall": {
     "placeholders": {

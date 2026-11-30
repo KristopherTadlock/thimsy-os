@@ -250,6 +250,7 @@
   "driveLabels": "Nazwy: {labels}",
   "driveMounted": "Widoczna jako {mounts}",
   "driveReadOnly": "Ochrona przed zapisem: przesuń przełącznik blokady karty w górę",
+  "driveSystem": "Na tej karcie działa system twojego komputera",
   "driveTooSmall": "Za mała: potrzeba {size}",
   "driveTyped": "Aby potwierdzić, wpiszesz jej rozmiar",
   "driveChanged": "Karta została wyjęta lub zmieniona. Wybierz ją ponownie.",

@@ -250,6 +250,7 @@
   "driveLabels": "שמות: {labels}",
   "driveMounted": "מופיע בתור {mounts}",
   "driveReadOnly": "מוגן מכתיבה: הזיזו את מתג הנעילה של הכרטיס למעלה",
+  "driveSystem": "על הכרטיס הזה פועלת מערכת ההפעלה של המחשב",
   "driveTooSmall": "קטן מדי: נדרש {size}",
   "driveTyped": "תקלידו את הגודל שלו לאישור",
   "driveChanged": "הכרטיס הוצא או הוחלף. בחרו אותו שוב.",

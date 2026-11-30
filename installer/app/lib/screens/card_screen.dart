@@ -137,6 +137,7 @@ class DriveTile extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final d = drive;
     final refusal = switch (d.refused) {
+      'system' => l.driveSystem,
       'not_responding' => l.driveNotResponding,
       'no_card' => l.driveNoCard,
       'read_only' => l.driveReadOnly,

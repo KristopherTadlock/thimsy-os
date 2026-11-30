@@ -1303,14 +1303,17 @@ class FakeEngine extends Engine {
   /// that doesn't send them: Done falls back to the plan's.
   bool resultGuides = true;
 
-  /// The listing as the engine refuses its drives: not answering, no card,
-  /// write-protected, then (with a device) too small.
+  /// The listing as the engine refuses its drives: the computer's running
+  /// system (a fake drive says so with `'refused': 'system'`), not
+  /// answering, no card, write-protected, then (with a device) too small.
   DrivesEvent _drivesEvent(String? device) => DrivesEvent([
     for (final raw in driveList)
       DriveInfo.fromJson({
         ...raw,
         'library': device == null ? null : raw['library'],
-        'refused': (raw['probe'] ?? 'ok') != 'ok'
+        'refused': raw['refused'] == 'system'
+            ? 'system'
+            : (raw['probe'] ?? 'ok') != 'ok'
             ? 'not_responding'
             : raw['media'] == false
             ? 'no_card'

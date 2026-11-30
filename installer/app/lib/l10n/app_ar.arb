@@ -250,6 +250,7 @@
   "driveLabels": "الأسماء: {labels}",
   "driveMounted": "تظهر باسم {mounts}",
   "driveReadOnly": "محمية من الكتابة: حرّك مفتاح القفل في البطاقة إلى الأعلى",
+  "driveSystem": "هذه البطاقة تشغّل نظام حاسوبك",
   "driveTooSmall": "صغيرة جدًا: تحتاج إلى {size}",
   "driveTyped": "ستكتب حجمها للتأكيد",
   "driveChanged": "أُزيلت البطاقة أو تغيّرت. اخترها مرة أخرى.",

@@ -250,6 +250,7 @@
   "driveLabels": "Navn: {labels}",
   "driveMounted": "Vises som {mounts}",
   "driveReadOnly": "Skrivebeskyttet: skyv låsebryteren på kortet opp",
+  "driveSystem": "Dette kortet kjører systemet til datamaskinen din",
   "driveTooSmall": "For lite: trenger {size}",
   "driveTyped": "Du skriver størrelsen for å bekrefte",
   "driveChanged": "Kortet ble tatt ut eller byttet. Velg det på nytt.",

@@ -250,6 +250,7 @@
   "driveLabels": "Navne: {labels}",
   "driveMounted": "Vises som {mounts}",
   "driveReadOnly": "Skrivebeskyttet: skub kortets låseknap op",
+  "driveSystem": "Dette kort kører din computers system",
   "driveTooSmall": "For lille: kræver {size}",
   "driveTyped": "Du skriver størrelsen for at bekræfte",
   "driveChanged": "Kortet blev fjernet eller skiftet. Vælg det igen.",

@@ -250,6 +250,7 @@
   "driveLabels": "Nimet: {labels}",
   "driveMounted": "Näkyy nimellä {mounts}",
   "driveReadOnly": "Kirjoitussuojattu: työnnä kortin lukituskytkin ylös",
+  "driveSystem": "Tällä kortilla toimii tietokoneesi järjestelmä",
   "driveTooSmall": "Liian pieni: tarvitaan {size}",
   "driveTyped": "Kirjoitat sen koon vahvistukseksi",
   "driveChanged": "Kortti poistettiin tai vaihdettiin. Valitse se uudelleen.",

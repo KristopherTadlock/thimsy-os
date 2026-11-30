@@ -250,6 +250,7 @@
   "driveLabels": "Namn: {labels}",
   "driveMounted": "Visas som {mounts}",
   "driveReadOnly": "Skrivskyddat: skjut upp kortets låsreglage",
+  "driveSystem": "Det här kortet kör din dators system",
   "driveTooSmall": "För litet: behöver {size}",
   "driveTyped": "Du skriver storleken för att bekräfta",
   "driveChanged": "Kortet togs bort eller byttes. Välj det igen.",

@@ -877,8 +877,8 @@ class DriveInfo {
   final String confirm;
   final String? confirmReason;
 
-  /// `not_responding`, `no_card`, `read_only`, `too_small`, or null when it
-  /// can be picked.
+  /// `system` (it holds this computer's running system), `not_responding`,
+  /// `no_card`, `read_only`, `too_small`, or null when it can be picked.
   final String? refused;
   final String fingerprint;
   const DriveInfo({

@@ -250,6 +250,7 @@
   "driveLabels": "名称：{labels}",
   "driveMounted": "显示为 {mounts}",
   "driveReadOnly": "写保护：请将卡的锁定开关向上推",
+  "driveSystem": "这张卡正在运行您电脑的系统",
   "driveTooSmall": "容量太小：需要 {size}",
   "driveTyped": "您需要输入其容量来确认",
   "driveChanged": "卡已被取出或更换。请重新选择。",

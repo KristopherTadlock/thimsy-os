@@ -250,6 +250,7 @@
   "driveLabels": "이름: {labels}",
   "driveMounted": "{mounts}(으)로 표시됨",
   "driveReadOnly": "쓰기 방지: 카드의 잠금 스위치를 위로 밀어 주세요",
+  "driveSystem": "이 카드에서 컴퓨터의 시스템이 실행 중입니다",
   "driveTooSmall": "용량 부족: {size} 필요",
   "driveTyped": "확인을 위해 용량을 입력하게 됩니다",
   "driveChanged": "카드가 제거되었거나 바뀌었습니다. 다시 선택하세요.",

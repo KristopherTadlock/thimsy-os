@@ -250,6 +250,7 @@
   "driveLabels": "Namen: {labels}",
   "driveMounted": "Verschijnt als {mounts}",
   "driveReadOnly": "Schrijfbeveiligd: schuif het slotje van de kaart omhoog",
+  "driveSystem": "Op deze kaart draait het systeem van je computer",
   "driveTooSmall": "Te klein: {size} nodig",
   "driveTyped": "Je typt de grootte om te bevestigen",
   "driveChanged": "De kaart is verwijderd of verwisseld. Kies hem opnieuw.",

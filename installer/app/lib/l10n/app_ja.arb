@@ -250,6 +250,7 @@
   "driveLabels": "名前: {labels}",
   "driveMounted": "{mounts} として表示",
   "driveReadOnly": "書き込み禁止: カードのロックスイッチを上にスライドしてください",
+  "driveSystem": "このカードではコンピューターのシステムが動作しています",
   "driveTooSmall": "容量不足: {size} 必要です",
   "driveTyped": "確認のために容量を入力します",
   "driveChanged": "カードが取り外されたか、交換されました。もう一度選んでください。",

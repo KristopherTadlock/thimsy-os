@@ -250,6 +250,7 @@
   "driveLabels": "Adlar: {labels}",
   "driveMounted": "{mounts} olarak görünüyor",
   "driveReadOnly": "Yazmaya karşı korumalı: kartın kilit anahtarını yukarı kaydırın",
+  "driveSystem": "Bu kart bilgisayarınızın sistemini çalıştırıyor",
   "driveTooSmall": "Çok küçük: {size} gerekiyor",
   "driveTyped": "Onaylamak için boyutunu yazacaksınız",
   "driveChanged": "Kart çıkarıldı veya değiştirildi. Yeniden seçin.",

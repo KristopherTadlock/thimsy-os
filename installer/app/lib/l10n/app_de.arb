@@ -250,6 +250,7 @@
   "driveLabels": "Namen: {labels}",
   "driveMounted": "Erscheint als {mounts}",
   "driveReadOnly": "Schreibgeschützt: Schieben Sie den Sperrschalter der Karte nach oben",
+  "driveSystem": "Auf dieser Karte läuft das System Ihres Computers",
   "driveTooSmall": "Zu klein: braucht {size}",
   "driveTyped": "Zur Bestätigung geben Sie die Größe ein",
   "driveChanged": "Die Karte wurde entfernt oder gewechselt. Wählen Sie sie erneut aus.",

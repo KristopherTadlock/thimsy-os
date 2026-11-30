@@ -250,6 +250,7 @@
   "driveLabels": "Nomi: {labels}",
   "driveMounted": "Compare come {mounts}",
   "driveReadOnly": "Protetta da scrittura: sposta in alto l'interruttore di blocco della scheda",
+  "driveSystem": "Su questa scheda è in esecuzione il sistema del tuo computer",
   "driveTooSmall": "Troppo piccola: servono {size}",
   "driveTyped": "Ne digiterai la dimensione per confermare",
   "driveChanged": "La scheda è stata rimossa o cambiata. Sceglila di nuovo.",

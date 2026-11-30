@@ -362,6 +362,7 @@ void main() {
           if (!d.media) expect(d.refused, isNotNull, reason: d.id);
           if (d.refused != null) {
             const refusals = [
+              'system',
               'not_responding',
               'no_card',
               'read_only',

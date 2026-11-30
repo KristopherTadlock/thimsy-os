@@ -250,6 +250,7 @@
   "driveLabels": "Nomes: {labels}",
   "driveMounted": "Aparece como {mounts}",
   "driveReadOnly": "Protegido contra escrita: deslize para cima o bloqueio do cartão",
+  "driveSystem": "Este cartão está a executar o sistema do seu computador",
   "driveTooSmall": "Demasiado pequeno: precisa de {size}",
   "driveTyped": "Vai escrever o tamanho para confirmar",
   "driveChanged": "O cartão foi removido ou trocado. Escolha-o novamente.",
