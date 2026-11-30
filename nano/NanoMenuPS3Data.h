@@ -66,9 +66,9 @@ static const Ps3DataItem kScraperSettingsCh[] = {
   {"Overwrite Existing",22,"Re-download art for games that have already been scraped.","Off",1,nullptr,0},
   {"ScreenScraper Username",22,"Optional ScreenScraper account for higher download limits. Register free at screenscraper.fr.",nullptr,1,nullptr,0},
   {"ScreenScraper Password",22,"Password for the ScreenScraper account above.",nullptr,1,nullptr,0},
-  // ScreenScraper developer credentials (ssdevid/ssdevpw) ship as build defaults,
-  // like ES-DE, so scraping works out of the box and users never enter them - only
-  // the optional account above (ssuser/sspass) for a higher quota. Not in the UI.
+  // ScreenScraper developer credentials are compiled into Nano, obfuscated, like
+  // ES-DE, so scraping works out of the box and users never enter them - only the
+  // optional account above (ssuser/sspass) for a higher quota. No setting, no UI.
   {"TheGamesDB API Key",22,"API key for TheGamesDB. Request one at thegamesdb.net.",nullptr,1,nullptr,0},
   {"Content Settings",25,"Choose more media to download for each game: screenshots, title screens, back covers, 3D boxes, cartridges and discs, logos, manuals and videos. Scraping again downloads any of these a game does not have yet.",nullptr,0,PS3CH(kScraperMediaCh)},
   {"Boxart Folder",62,"Where scraped box art and background art are stored. Default is internal storage; pick a folder on the SD card or removable media to keep the art off internal storage. Existing art is moved to the new folder. If the card is removed the art is hidden until it is back. Pick Use Default Folder to move it back to internal storage.","Default",1,nullptr,0},

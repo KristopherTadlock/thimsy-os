@@ -10029,8 +10029,8 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     {"PEQ2 Band 1", SettingSource::kProp, "persist.sys.spk.peq2.b1", "0", "slider:-4:4:0.05:2"},
     {"PEQ2 Band 2", SettingSource::kProp, "persist.sys.spk.peq2.b2", "0", "slider:0:2:0.05:2"},
     // Boxart / cover scraper (persist.gammaos.scraper.* props). The ScreenScraper
-    // developer credentials (ssdevid/ssdevpw) ship as build defaults, like ES-DE,
-    // so they are NOT exposed here; users only optionally add their own account
+    // developer credentials are compiled into Nano, obfuscated, like ES-DE, and are
+    // no setting at all; users only optionally add their own account
     // (ssuser/sspass) for a higher quota, or a TheGamesDB API key. "@password" masks.
     {"Scraper", SettingSource::kProp, "persist.gammaos.scraper.engine", "screenscraper",
      "screenscraper:ScreenScraper,thegamesdb:TheGamesDB"},

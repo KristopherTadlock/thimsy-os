@@ -21,8 +21,9 @@ For the libretro cores (package/libretro-*): the _VERSION equals the commit of
 mods/retroarch-cores.src.lock for the core, and the _SITE names the lock's
 repository (decision I10).
 For thimsy-data: package/thimsy-data/assets.list equals what
-tools/assets_allowlist.py generates from ASSETS.md, and every REPLACE or ASK path
-is denied by it (decision I38).
+tools/assets_allowlist.py generates from ASSETS.md, it keeps everything (OA-64 A45:
+no licence gate), and every original ASSETS.md records a replacement for
+(assets_allowlist.py's REPLACED) is denied by it.
 For the tarball packages built from the repository (libthimsy, thimsy-nano), the
 licence files exist in the repository's folder.
 
@@ -374,21 +375,24 @@ def check_assets(rep: Report, linux: Path, repo: Optional[Path], data: Path) -> 
     if data.read_text(encoding="utf-8").replace("\r\n", "\n") != fresh:
         rep.error("package/thimsy-data/assets.list is stale: run tools/assets_allowlist.py")
         return
-    # Every REPLACE or ASK path of ASSETS.md is denied by the list (the deny lines
-    # are the rows themselves, so check the decision for each).
+    # No licence gate (OA-64 A45): everything committed ships, so the list keeps every
+    # file; only an original with a recorded replacement is denied, and every one is.
     al = aa.Allowlist(entries)
+    if not any(e.action == "keep" and e.pattern == aa.EVERYTHING[0] for e in entries):
+        rep.error("package/thimsy-data/assets.list does not keep everything (%s, OA-64 A45)"
+                  % aa.EVERYTHING[0])
     mapper = aa.Mapper.from_blueprint(bp)
     rows, _ = aa.read_assets(assets.read_text(encoding="utf-8"))
     zips: Dict[str, str] = {}
     for row in rows:
         for written in aa.row_paths(row, zips):
             inst = mapper.installed(written)
-            if inst is None or row.kind != "deny" or aa.has_glob(inst):
+            if inst is None or aa.has_glob(inst) or aa.replaced_by(inst) is None:
                 continue
             ok, _why = al.decide(inst)
             if ok:
-                rep.error("assets.list would install %s, which ASSETS.md:%d marks %s"
-                          % (inst, row.line_no, row.verdict))
+                rep.error("assets.list would install %s, which ASSETS.md:%d says is replaced by %s"
+                          % (inst, row.line_no, aa.replaced_by(inst)))
 
 
 def check_package_tool(rep: Report, linux: Path, buildroot: Path) -> None:

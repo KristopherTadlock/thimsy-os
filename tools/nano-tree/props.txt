@@ -501,8 +501,6 @@ persist.gammaos.scraper.media.video
 persist.gammaos.scraper.overwrite
 persist.gammaos.scraper.region
 persist.gammaos.scraper.softname
-persist.gammaos.scraper.ssdevid
-persist.gammaos.scraper.ssdevpw
 persist.gammaos.scraper.sspass
 persist.gammaos.scraper.ssuser
 persist.gammaos.scraper.tgdbkey

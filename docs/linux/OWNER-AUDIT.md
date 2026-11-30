@@ -2,6 +2,8 @@
 
 Compiled 2026-11-29 from the `linux` branch of `C:/Users/krist/code/thimsy-os-linux` (read only). Line numbers are for that checkout. Paths without a folder are at the repository root; `DECISIONS.md` and `AUDIT.md` are in `docs/linux/`, and `portmaster.md`, `media-decode.md` and `archive-and-manuals.md` are in `docs/linux/research/`.
 
+**Groups 1 to 5 are answered** (owner, 2026-11-29, `DECISIONS.md` OA-64): each of their items now opens with its answer. Groups 6 to 13 and the appendix are still open.
+
 Rules used: an item is listed if it was decided by the coordinator, decided autonomously, or proposed for your audit, and no OA-1 to OA-60 answer settles it. Items an OA answer settled or that are marked superseded are left out (see "Left out" at the end). When several files repeat a decision, it is listed once, with every place it appears.
 
 Tags: **ATTENTION** means user-visible behaviour, data safety, security, licensing, or hard to reverse. **DEFAULT** means a technical choice you can accept in bulk.
@@ -32,78 +34,91 @@ After the list: an appendix of open questions that have a recommendation but no 
 ## 1. Storage and the attach prompt (12 ATTENTION, 1 DEFAULT)
 
 **A1. "Yes" on a card with no set for this device copies the device's set there first.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: when you answer "Yes" for a card that has no emulator set for this unit, Nano first copies the device's own set to the card (each file, then `picks.json`, then `device.json` last), and then uses the card's copy.
 - Why: OA-46's rule; the card needs a set to write changes into, and the device's own files are never changed.
 - You would notice: the first "Yes" on a new card takes a moment, and the card gains `emulator_config/devices/<id>/`.
 - Sources: DECISIONS.md OA-56 coordinator note (l.1347); per_device_config_plan.md §4.2 step 2 (l.368), §7 (l.555); LIBRARY-FORMAT.md 4.24, §10 (l.719); usb_storage_plan.md §2 ("Choosing a drive at any time"); TODO.md l.356, l.372.
 
 **A2. A run cut short by a power cut, with its card still in, is saved into that card at the next start.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** changed. The attach prompt is remembered: Thimsy remembers the last attached storage device used for settings and playlists; a reboot does not ask again; the same card removed and put back is used at once; a new card asks to switch to it. The power-cut take-back (OA-60 Q34's exception) is dropped: no power-cut handling for now. Done in per_device_config_plan.md §4.1 and §5.6, LIBRARY-FORMAT.md, usb_storage_plan.md (step/w20-audit) and `nano/NanoStorageUse.h` (step/w20-audit-next, uncompiled).
 - Decided: after a crash, power cut, flat battery or reboot during a game, if the same card is still attached at the next start, the run's changed emulator settings go into that card's set before the prompt, and they stay even if you then answer "No". A PC edit made since wins over the run's file.
 - Why: otherwise a power cut loses that run's settings; this is the one recorded exception to "a card is read or written only after Yes".
 - You would notice: settings changed in a game survive a power cut; a card is written before you are asked about it.
 - Sources: DECISIONS.md OA-60 Q34 (l.1358); per_device_config_plan.md §5.6 (l.481), §7 (l.555), §9 Q34 (l.677); LIBRARY-FORMAT.md 4.24 (l.477), §10 (l.719); usb_storage_plan.md §2; TODO.md l.373.
 
 **A3. Changes are held in the emulators' live files while a card cannot take them for a moment.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** not implemented. No hold or retry for a card that turns read-only, a failed write or the grace period; such changes are lost (OA-60 Q34). Removed from the plan, LIBRARY-FORMAT.md and usb_storage_plan.md.
 - Decided: while the card in use is read-only, fails a write, or is inside the 10 s reconnect grace, changes stay in the live files and go into the card's set if it takes writes again or comes back inside the grace. OA-60 Q34 itself says only that such changes are lost.
 - Why: a dock or hub that power-cycles the port should not lose a change.
 - You would notice: a drive that blips off and on keeps your changes; one gone longer than the grace loses them.
 - Sources: per_device_config_plan.md §4.1 (l.363), §4.3, §5.5; LIBRARY-FORMAT.md 4.24 (l.476), §10 (l.721); usb_storage_plan.md §2 (l.69); TODO.md l.373.
 
 **A4. Switching storage during a game waits until the game closes.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** not guarded. A switch during a game is not deferred (very unlikely). Removed from the docs.
 - Decided: a "Yes" to a new storage device given while an emulator runs takes effect only after the emulator exits and the old card has taken that run's changes.
 - Why: switching mid-game would split one run's settings between two cards.
 - You would notice: the switch happens after you quit the game, not at once.
 - Sources: per_device_config_plan.md §4.4, §9 Q33 (l.676); usb_storage_plan.md §2 (l.65); LIBRARY-FORMAT.md 1.1, 4.24, §10 (l.721); TODO.md l.351, l.373.
 
 **A5. A drive with no settings on it is not asked about while another is in use.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: OA-60 Q33's "ask even while another is in use" applies only to a drive that holds an emulator set, `ES-DE/` or `Thimsy/theme.json`.
 - Why: a plain ROM or blank drive would otherwise interrupt with a prompt it cannot satisfy.
 - You would notice: plugging in such a drive while a card is in use shows no prompt, and its files are not used.
 - Sources: usb_storage_plan.md §2 (l.65); per_device_config_plan.md §4.4; LIBRARY-FORMAT.md §10 (l.721); TODO.md l.373.
 
 **A6. When the drive in use leaves and another is still attached, Nano asks about the other.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: Nano asks about the remaining drive as at an attachment, or lists them when there are several. The drive that left is a removal, so its unsaved changes are lost.
 - Why: no drive is used without a "Yes".
 - You would notice: a prompt right after pulling one of two drives.
 - Sources: per_device_config_plan.md §4.4 (l.383); TODO.md l.373.
 
 **A7. ES-DE's store mode keeps working on a device not set up for external storage.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: with Move Emulator Files off (Android `emu_sd` off), a library store moved to the card with "Move ES-DE to microSD" is still used; only the card's emulator sets and theme are ignored.
 - Why: keeps today's Android behaviour for users who only moved ES-DE.
 - You would notice: nothing changes for such users.
 - Sources: per_device_config_plan.md §4.1 (l.352), §9 Q32 (l.675); LIBRARY-FORMAT.md l.47, 4.24, 4.26, §10 (l.721); usb_storage_plan.md §2 (l.63); TODO.md l.351, l.373.
 
 **A8. A play-journal line kept for an absent card expires after 30 days, as today.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: play starts recorded on the device for a card keep the shipped 30-day expiry.
 - Why: OA-60 withdrew the no-expiry waiting lines; this returns to shipped behaviour.
 - You would notice: a game played with its card away for over 30 days does not get that play counted on the card.
 - Sources: per_device_config_plan.md §2.5 (l.197), §7 (l.551); LIBRARY-FORMAT.md 4.2, §10 (l.721); TODO.md l.373.
 
 **A9. A folder you chose inside an emulator is copied onto the card before Nano points the emulator at the card.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** changed. Moving files to an SD card is explicit, through the menus; nothing copies a user-chosen folder on its own. Otherwise merge where possible; the card always wins (per_device_config_plan.md §2.7).
 - Decided: with a card in use, if an emulator's storage key names a folder you set yourself (ScummVM `savepath`, Vita3K `pref-path`, Eden or Azahar storage), files the card's folder lacks are copied there from your folder first; a file both hold stays as the card has it; your folder is left alone; Settings says so once.
 - Why: never drop your files and never make clash copies.
 - You would notice: a one-time notice, and your saves appear on the card.
 - Sources: DECISIONS.md OA-55 review findings 4 (l.1335); per_device_config_plan.md §2.7 (l.246), §10 item 4 (l.686); LIBRARY-FORMAT.md 4.15, §10 (l.718); TODO.md l.372.
 
 **A10. On Linux, the emulator set and shared storage move with "Move Emulator Files" to slot 2.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: moving the emulator files to the slot-2 card also copies this unit's set from the boot card to slot 2 (unless slot 2 already has one, which is kept), and moves the boot card's shared storage (saves, installed content) into slot 2 with nothing overwritten. From then on the boot card's set is the device's own set, used whenever slot 2 is out or you answer "No".
 - Why: otherwise the boot card's set, the only up-to-date one, would never be used again after slot 2 is set up.
 - You would notice: saves are used from slot 2 after the move; with slot 2 out, the boot card's older copy is used.
 - Sources: per_device_config_plan.md §4.8 (l.416); LIBRARY-FORMAT.md 4.24 (l.481); TODO.md l.372.
 
 **A11. (Proposed) After Linux's move back from slot 2, an offer to copy slot 2's set, not an automatic copy.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided (proposal): the move back copies no set; Nano then offers §4.5's copy into the card set on request. The order of the move-back steps is not yet written (open review finding 3).
 - Why: OA-56 withdrew the earlier choice that copied slot 2's set over the boot card's.
 - You would notice: an offer after the move back.
 - Sources: per_device_config_plan.md §4.8, §7 (l.553), §10 open finding 3; LIBRARY-FORMAT.md §10 ("Proposed with OA-56, open").
 
 **A12. (Proposed) A notice for a held switch, and two clean-ups around it.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** not implemented: no held-switch notice, no dropping of a pending switch, no play-journal flush at a switch (per_device_config_plan.md §4.4, §10 open findings 8 and 9).
 - Decided (proposal, marked "to mark for owner audit"): a switch held during a game shows "Switching after the game closes" with an offer to close the game; a held "Yes" whose new card is pulled before the switch is dropped; at a switch, the old card's pending play-journal lines are written into its gamelists first.
 - Why: today the held switch is silent, and the old card's play counts would be left behind.
 - You would notice: the notice, and play counts kept on the old card.
 - Sources: per_device_config_plan.md §10 open findings 8 and 9 (l.703-704).
 
 **A13. The Storage Drive setting's key name and row.** DEFAULT
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: Settings > Storage > Storage Drive, stored as `persist.gammaos.nano.storage.drive` (name proposed), listing Internal Storage and every drive with free space and what it holds; setup's "keep files on the microSD card" sets it to the card.
 - Why: OA-60 confirmed one Storage Drive setting (one storage drive plus the boot drive, for now). Only the key name, marked "name proposed", and what the row lists are still open.
 - You would notice: one row instead of two.
@@ -112,72 +127,84 @@ After the list: an appendix of open questions that have a recommendation but no 
 ## 2. SSH and security (11 ATTENTION, 1 DEFAULT)
 
 **A14. SSH starts on in dev builds and off in release builds, with the same `thimsy` password in both.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: `persist.thimsy.ssh.enabled` unset means on in dev and off in release; `persist.thimsy.ssh.any_network` unset means LAN only; dev builds use the `thimsy` default too.
 - Why: a known password is acceptable only while SSH is off unless the user turns it on; this also fixes dev builds' empty password, which dropbear refuses.
 - You would notice: release users must turn SSH on in Settings.
 - Sources: DECISIONS.md OA-3 "decided autonomously within OA-3" (l.1093); W7-SSH-4 (l.1187); W7-PREFS-R3 (l.1268).
 
 **A15. The LAN-only rule uses BusyBox `tcpsvd` and a small shell gate, not a firewall.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept: by default only devices on the LAN can connect over SSH.
 - Decided: `tcpsvd` runs `dropbear -i` once per connection behind a sh gate that reads `TCPREMOTEADDR`; it fails closed; a bare IPv4 address (no port) is accepted, a bare IPv6 address is not handled.
 - Why: the RK3566 kernel config is not in the repo, the image has no nft or iptables, and this is testable in the fake root with no kernel option.
 - You would notice: nothing, unless a parse problem refuses a LAN connection.
 - Sources: W7-SSH-1 (l.1184), W7-SSH-11 (l.1194).
 
 **A16. The image keeps a locked `/etc/shadow`; SSH binds a generated copy only while it runs.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: the read-only root keeps Buildroot's shadow (root locked on release); D50ssh binds a copy from `/run` over it only while SSH runs, and deletes it only after the unmount succeeds. This departs from OA-3's work text (the hash baked into the image), and dev images' serial-console root password stays empty.
 - Why: no root password exists while SSH is off, the release checks are untouched, and your own hash applies with no rebuild.
 - You would notice: nothing over SSH; on a dev image's serial console, root has no password.
 - Sources: W7-SSH-2 (l.1185), W7-SSH-10 (l.1193), W7-C-3 (l.1247).
 
 **A17. The default password hash is a fixed constant.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: a SHA-512 crypt of "thimsy" with the fixed salt "ThimsyDefault", stored in D50ssh and checked by a test.
 - Why: reproducible builds; the password is public anyway; no plaintext on disk.
 - You would notice: nothing.
 - Sources: W7-SSH-3 (l.1186).
 
 **A18. A bad custom password file locks password login instead of falling back to `thimsy`.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: your hash is one line in `/storage/.config/thimsy/ssh/root.hash` (mode 0600; missing means the default); a link, an empty file or anything that is not a crypt hash locks the password. Key logins still work.
 - Why: fail closed.
 - You would notice: after a damaged file, password login is refused until "Restore default password".
 - Sources: W7-SSH-4, W7-SSH-5 (l.1187-1188).
 
 **A19. Root's home and `authorized_keys` live on the card's ext4 data partition.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: `/storage/.config/thimsy/home/root/.ssh/authorized_keys`, bound over `/root` on dev builds and on release builds with SSH on; links are refused and modes reset each boot; turning SSH on after boot runs a new `S00base home` action.
 - Why: dropbear reads `~/.ssh`, and keys survive updates.
 - You would notice: anyone who can write the card's data partition (a Linux PC) can add a key.
 - Sources: AUDIT.md wave 3 (a) 5 and wave 3 note (l.55, l.68); DECISIONS.md gfix-6, GF2-6 (l.977); W7-SSH-6 (l.1189).
 
 **A20. Turning SSH off leaves open sessions running; at most 10 connections.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: stopping SSH ends the listener only; `tcpsvd -c 10`.
 - Why: matches the old dropbear behaviour, and limits memory on 1 GB devices.
 - You would notice: an SSH session already open survives switching SSH off.
 - Sources: W7-SSH-7 (l.1190).
 
 **A21. Secrets in the settings store.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** changed. The ScreenScraper developer credentials must not be readable on the device by anyone: not through thimsy-prop get, list or watch, logs or files. `persist.gammaos.scraper.ssdevid` and `ssdevpw` are dropped (coordinator, for owner audit), so the only copy is the obfuscated one compiled into Nano (OA-59); done on step/w20-audit. Other secrets (the user's account, the TGDB key) stay as decided.
 - Decided: `thimsy-prop list` and `watch` redact values by key-name heuristics, `get` does not; `persist.props` is mode 0600; `install.json` on a user-writable partition can add only `ro.thimsy.install.*`. The removable-card exposure is noted in the plan.
 - Why: keep secrets out of logs, and keep a card file from setting system keys.
 - You would notice: nothing.
 - Sources: AUDIT.md waves 1-2 (a) 10 (l.20); DECISIONS.md G1a-9, G1a-10, G1a-12 (l.379-382), I46 (l.342).
 
 **A22. Release builds are recognised by having no root login and no serial getty.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: "release" is inferred from those two facts (G2e-12); root login is locked except in dev targets (G2a-4; OA-3's SSH password is applied only while SSH runs, A16).
 - Why: one rule that the release checks and D50ssh share.
 - You would notice: nothing; a wrong inference would leave dev services on or off.
 - Sources: AUDIT.md waves 1-2 (a) 8 (l.18); DECISIONS.md G2a-4 (l.416), G2e-12 (l.509), I37 (l.333).
 
 **A23. The D-Bus activation helper stays setuid root in every image.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: `usr/libexec/dbus-daemon-launch-helper` stays in every tier root (root:root 4750), even on devices without Bluetooth.
 - Why: Buildroot's permissions table names it and the build fails without it; nothing runs it without `dbus-daemon`.
 - You would notice: nothing; it is one more setuid file on images without D-Bus.
 - Sources: W7-BT-9 (l.1207).
 
 **A24. The ScreenScraper software name sent is `thimsy-os`.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept: the software name is `thimsy-os`.
 - Decided: the scraper identifies itself as `thimsy-os` with your developer credentials.
 - Why: matches the project's name.
 - You would notice: nothing, but it must match what your ScreenScraper developer account expects.
 - Sources: DECISIONS.md OA-59 (l.1350).
 
 **A25. SSH implementation details.** DEFAULT
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: SSH tests live in `test_rcs.py` with a new `sha_crypt.py` (W7-SSH-8); a start counts as failed only when `tcpsvd` exits non-zero within the start window (W7-SSH-9); commit 4444bbb was made from the index because of `core.fileMode=false` (W7-SSH-12).
 - Why: reuse of the fake root; a test fake that exits 0; git's mode handling.
 - You would notice: nothing visible.
@@ -186,102 +213,119 @@ After the list: an appendix of open questions that have a recommendation but no 
 ## 3. Per-device emulator sets, saves and systems (8 ATTENTION, 9 DEFAULT)
 
 **A26. "Copy emulator settings from another device" copies across platforms only what the definitions mark compatible.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: copying an Android set to Linux (or back) copies only emulators whose definitions mark their settings files compatible; the rest are skipped and listed.
 - Why: Android and Linux builds of an emulator often use different config formats or values.
 - You would notice: a list of skipped emulators after a cross-platform copy.
 - Sources: DECISIONS.md OA-55 Q7 (l.1318); per_device_config_plan.md §4.5, §9 Q7 (l.647); LIBRARY-FORMAT.md 4.24, §10 (l.718); TODO.md l.372.
 
 **A27. Quick Resume's preview uses RetroArch's save and system folders.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: the preview, which runs the core inside Nano, uses the save and system folders from this device's `retroarch.cfg` (the save folder beside the ROM as shipped), not `/data/system/nano_cache`.
 - Why: files a core keeps itself (Sega CD `scd_U.brm`, Saturn backup RAM, Beetle memory cards) are then not split in two.
 - You would notice: Quick Resume sees the same saves as the game.
 - Sources: DECISIONS.md OA-55 review finding 5 (l.1335); per_device_config_plan.md §5.6 (l.489), §10 item 5 (l.687); TODO.md l.372.
 
 **A28. Migration from a shipped Android build: the card's old emulator settings become this device's card set.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: the device's own set is made only from its own files. The emulator settings shipped builds kept on the card (`retroarch.cfg`, `config/`, user `autoconfig/` and the folder emulators' files) are copied card to card into `devices/<id>/` at the first "Yes" for that card. RetroArch's large folders (thumbnails, downloads) stay where they are and are pointed at. Nothing from a card is written into the device's own files.
 - Why: OA-56, a card never changes the device's own data; this replaces an earlier copy that overwrote settings changed on the device.
 - You would notice: after the update, with the card out, the device runs on the settings it held itself.
 - Sources: DECISIONS.md OA-56 coordinator note (l.1347); per_device_config_plan.md §6.1 step 4 (l.506), §7 (l.550), §10 item 8 (l.690); LIBRARY-FORMAT.md 4.17, §10 (l.719); TODO.md l.372.
 
 **A29. Migrated music playlists go to the device's own folder, not the card.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** changed: migrated music playlists go to the card (OA-48), not the device.
 - Decided: user playlists from `nano_music.json` are written to the device's `Thimsy/playlists/` on internal storage; a name already taken becomes `<name> (<model name>).m3u8`. This departs from OA-48, which moved them to the card.
 - Why: under OA-56 they are the device's data, and a card in use shows its own beside them.
 - You would notice: old playlists stay on the device, not on the card.
 - Sources: per_device_config_plan.md §6.1 step 7 (l.509), §7 (l.550); LIBRARY-FORMAT.md 4.22 (l.438), §10 (l.719).
 
 **A30. The compatibility floor is kept for `names.json`, `index.json` and the ES-DE labels.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** changed: the compatibility floor is dropped (OA-55 Q12); Linux writes `names.json`, `index.json` and its scrape data normally (LIBRARY-FORMAT.md 1.4, 4.11).
 - Decided: until the first Thimsy Android release that carries the card-contract changes has written a card, Linux never rewrites `names.json` or `index.json` in place, keeps every Android label, keeps its scrape index on internal storage (titles in gamelist `<name>`, art in `downloaded_media`), and `format.json` stays at major 1. OA-55 Q12 dropped the floor only for the per-device files.
 - Why: shipped Android builds read no format version and would misread a changed file.
 - You would notice: nothing; scraping on Linux before the floor keeps its index on the device.
 - Sources: DECISIONS.md interop Q12 (l.1140), W7-INTEROP-5, W7-INTEROP-7 (l.1230, l.1232); LIBRARY-FORMAT.md 1.4, §10 (l.718); per_device_config_plan.md §10 item 8; TODO.md l.372.
 
 **A31. Linux RetroArch screenshots stay on internal storage.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: screenshots are not written to the card.
 - Why: keeps `ROMs/` clean.
 - You would notice: Linux screenshots do not travel with the card.
 - Sources: DECISIONS.md W7-INTEROP-10 (l.1235); LIBRARY-FORMAT.md §10.
 
 **A32. Linux's default cores match the Cube's, except PlayStation.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** deferred: Linux's default emulators and cores are decided later; the Linux build mainly targets low-end devices, so its defaults will probably differ from the RG Cube's. Today's table is a placeholder (linux_handheld_plan.md section 6.2).
 - Decided: on RK3566, Linux uses the Cube's (Large) RetroArch default core for every system except PlayStation (`pcsx_rearmed` instead of `mednafen_psx_hw`); N64, DS and Dreamcast differ because Android's defaults are Android-only apps. The Linux core defaults are their own column.
 - Why: the same core keeps saves and behaviour the same between devices.
 - You would notice: PlayStation runs a different core on Linux.
 - Sources: DECISIONS.md Q10 answered (l.210-215), D12 (l.94).
 
 **A33. Arcade core by RAM, and no second PlayStation memory card.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** deferred: Linux's default emulators and cores are decided later; the Linux build mainly targets low-end devices, so its defaults will probably differ from the RG Cube's. Today's table is a placeholder (linux_handheld_plan.md section 6.2).
 - Decided: `mamearcade` is the arcade default on 2 GB images and `mame2003_plus` on 1 GB; `pcsx_rearmed_memcard2 = "none"` on Linux. (Q10's MAME `cfg/` part was replaced by OA-55 Q24.)
 - Why: `mamearcade` is about 257 MB and tight in 1 GB (guess); card 2 would leave a file beside the ROMs for one core only.
 - You would notice: 1 GB devices need MAME 2003-Plus ROM sets, 2 GB devices current MAME sets.
 - Sources: DECISIONS.md "Q10's three small choices" (l.187-192).
 
 **A34. A trailing `.` in a chip serial is written as `_` in the set's id.** DEFAULT
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: in `<platform>-<serial>`, a trailing `.` becomes `_`.
 - Why: FAT and exFAT drop a trailing dot from folder names.
 - You would notice: nothing visible.
 - Sources: per_device_config_plan.md §1, §10 item 8 (l.690); LIBRARY-FORMAT.md 4.24 (l.448), §10 (l.718); TODO.md l.372.
 
 **A35. Per-device picks on the card (`picks.json`) wait for phase 3.** DEFAULT
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: phase 2 does local picks only; `picks.json` on the card comes in phase 3, after the linux-next rework.
 - Why: the wave 8 pick code must be reworked first.
 - You would notice: nothing visible.
 - Sources: DECISIONS.md OA-56 coordinator note (l.1347); per_device_config_plan.md §8 phase 3 (l.628); LIBRARY-FORMAT.md 4.25 (l.501), §10; TODO.md l.364, l.367.
 
 **A36. No play journal on the card.** DEFAULT
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: play starts are recorded on the device and flushed to the card's gamelists when the card is present.
 - Why: starts made with the card out are of games not on that card.
 - You would notice: nothing visible.
 - Sources: DECISIONS.md interop Q6 (l.1139); per_device_config_plan.md §2.5 (l.197); LIBRARY-FORMAT.md l.7.
 
 **A37. Nobody rewrites `systems.json` unless every launch field stays byte-identical.** DEFAULT
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: Linux does not write `systems.json` until its writer keeps every system's launch fields verbatim; the same rule now binds Android.
 - Why: Android rebuilds the file from structs, and the two writers would ping-pong.
 - You would notice: nothing visible.
 - Sources: DECISIONS.md W7-INTEROP-4 (l.1229); LIBRARY-FORMAT.md 4.8, §10.
 
 **A38. `card.json` is written only where `emulator_config/` already is.** DEFAULT
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: `card.json` goes only where `emulator_config/` exists or Linux creates it for its own data; aliases are objects `{id, kind, platform, source, first, last}`, and a writer's `contract` field marks the floor.
 - Why: an ES-DE-only card should not gain a folder that Android's foreign-card check might react to.
 - You would notice: nothing visible.
 - Sources: DECISIONS.md W7-INTEROP-6, W7-INTEROP-8 (l.1231, l.1233); LIBRARY-FORMAT.md §10.
 
 **A39. Card-contract format choices.** DEFAULT
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: LIBRARY-FORMAT.md lives at the repo root (W7-INTEROP-1); path form (d) is written `/storage/%CARDID%/<rel>` and `%CARDID%/<rel>` is also read (W7-INTEROP-14); schemas of new Thimsy files are strict, those of Android files already in use allow unknown fields, and readers never refuse a file for an unknown field (W7-INTEROP-16).
 - Why: one shared contract doc; match what `systems.json` already writes; forward compatibility.
 - You would notice: nothing visible.
 - Sources: DECISIONS.md l.1226, l.1239, l.1241; LIBRARY-FORMAT.md §10.
 
 **A40. What remains of D8, the card contract.** DEFAULT
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: `/storage/<VOLID>` is the canonical card path on Linux; exFAT recommended, FAT32 accepted. (Its sharing set and `systems.linux.json` were replaced by OA-46 to OA-55.)
 - Why: section 7 of linux_handheld_plan.md.
 - You would notice: nothing visible.
 - Sources: DECISIONS.md D8 (l.56-61).
 
 **A41. Linux paths for emulator definitions (proposed).** DEFAULT
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: shipped definitions in `/usr/share/thimsy/emulators/`, user ones in `/storage/.config/thimsy/emulators/`.
 - Why: read-only image for shipped files, the data partition for yours.
 - You would notice: nothing visible.
 - Sources: user_emulators_plan.md §1 (l.188); per_device_config_plan.md §2.8.
 
 **A42. Linux core library names follow the Android buildbot.** DEFAULT
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: recipes name cores as Android does (`mednafen_vb`, not ROCKNIX's `beetle_vb`); an alias column in `mods/retroarch-cores.txt` covers real differences.
 - Why: fewer aliases, fewer mistakes.
 - You would notice: nothing visible.
@@ -290,72 +334,84 @@ After the list: an appendix of open questions that have a recommendation but no 
 ## 4. Build and licensing (8 ATTENTION, 4 DEFAULT)
 
 **A43. Repositories and licences (D6).** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: everything lives in this fork under `linux/` (a BR2_EXTERNAL tree). MIT for Thimsy's code and FlipBase's files; `libthimsy/` a second MIT area; `linux/gpl/` holds copyleft material under each item's own licence (GPL-2.0 kernel, U-Boot and ROCKNIX imports, GPL-3.0 RetroArch patches, zlib SDL patches); the rest stays Apache-2.0; sources published as `git archive` tarballs and the whole repo at each release tag. Can be split out later with `git subtree split`.
 - Why: one commit versions Nano, the shared lists and the image; directory-level licences that `legal-info` follows.
 - You would notice: what licence each folder carries.
 - Sources: DECISIONS.md D6 (l.40-46), I5, I9, I41 (l.296, l.300, l.337).
 
 **A44. Firmware ships only with a known licence (D24).** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** changed: the device catalog with firmware sourced per device (OA-61 to OA-63). Pulling firmware from the device itself stays a possible later source, not decided.
 - Decided: only `linux-firmware` files with a WHENCE licence ship; the rest is to be fetched from the user's own device at install time; a device whose firmware can be neither is left out.
 - Why: keeps the image redistributable without makers' blobs.
 - You would notice: some devices may lack Wi-Fi or other parts until the installer fetches firmware.
 - Sources: DECISIONS.md D24 (l.165-170), G2d-13 (l.488); AUDIT.md waves 1-2 (a) 11 (l.21).
 
 **A45. Only allowlisted assets ship.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** changed: no licence gate on shipping; everything committed ships (the ASSETS.md KEEP-only allow-list no longer applies to committed files). The replacement assets are used where they exist (Urbanist for Gilroy, Barlow for Akrobat and the rest ASSETS.md records); the original ships where an asset has not been replaced yet; replacing the rest is later work (TODO.md). Done in thimsy-data's packaging on step/w20-audit.
 - Decided: `thimsy-data` installs only `ASSETS.md`'s KEEP rows; undocumented data files are kept under ATTRIBUTION.md's licences.
 - Why: a D16 condition for a public image.
 - You would notice: a missing asset shows a fallback.
 - Sources: DECISIONS.md I38 (l.334), G2d-12 (l.487); AUDIT.md waves 1-2 (a) 11 (l.21).
 
 **A46. `nano/NOTICE` declares GPL-2.0+ for the Kanji table and AC-3.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: GPL-2.0+ for `NanoOskKanji.h` (SKK-JISYO) and for liba52/NanoAc3, the latter only with `NANO_WITH_AC3=ON`.
 - Why: an honest licence for those parts (I41).
 - You would notice: nothing visible; the Linux Nano binary carries GPL parts.
 - Sources: DECISIONS.md gfix-9 (l.799); AUDIT.md wave 3 (a) 6 (l.55).
 
 **A47. Nano's XMB fonts: Barlow Semi Condensed under Akrobat's file names.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: `thimsy-data` installs Barlow Semi Condensed Medium and SemiBold (OFL-1.1) as `nano_xmb/fonts/akrobat-{regular,semibold}.ttf`, with `Barlow-OFL.txt`, exactly as Android's `mods/50-nano.sh` does (same files, same sha256s, held equal by a test), from full-URL downloads not yet tried in Buildroot. These are Nano's own XMB fonts, not the ES-DE theme's; OA-1 already decided the theme's font swap.
 - Why: Nano's XMB loads those file names; Akrobat is denied and cannot ship.
 - You would notice: Nano's XMB menu text in Barlow Semi Condensed, as on Android.
 - Sources: DECISIONS.md gfix-10 (l.800); AUDIT.md wave 3 (a) 6 (l.55).
 
 **A48. The RK3566 hardware pack is publishable.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: G2a-9 treats the RK3566 hardware pack as fine to publish.
 - Why: what it contains passed the licence checks.
 - You would notice: nothing visible.
 - Sources: DECISIONS.md G2a-9 (l.421); AUDIT.md waves 1-2 (a) 8 (l.18).
 
 **A49. A public alpha, as a GitHub pre-release, on conditions (D16).** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: public once the legal-info sources, the Buildroot tarball, the `linux/` tree and `git archive` of the repo at the tag are published beside it, FlipBase's notice and a "based on FlipBase, with device patches from ROCKNIX; not affiliated" line are in place, every imported patch has a provenance line, and no asset marked REPLACE or ASK ships; release targets only. Note: its SSH condition ("dropbear off or key-only, root password locked") now reads as OA-3's off-by-default switch with the known password.
 - Why: later waves need testers, and an SD-only alpha cannot harm a unit.
 - You would notice: the alpha is public.
 - Sources: DECISIONS.md D16 (l.114-120), I37, I38, I41 (l.333-337).
 
 **A50. FlipBase is taken by a subtree merge with its history.** DEFAULT
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: `git merge --allow-unrelated-histories -X subtree=linux` at a pinned commit; Thimsy's files win except licence files: FlipBase's `LICENSE` kept as `LICENSE.FlipBase`, its `NOTICE` kept.
 - Why: keeps FlipBase's history and credit.
 - You would notice: nothing visible.
 - Sources: DECISIONS.md D19 (l.136-142), I42 (l.338).
 
 **A51. One card assembler for the installer and the published images (D13).** DEFAULT
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: a Rust crate in the installer engine makes both the installer's cards and the plain `.img.zst` files; `genimage` until Phase 4, checked by `gpt_check.py`.
 - Why: about 83 products would make about 66 GB of images per release (guess).
 - You would notice: nothing visible.
 - Sources: DECISIONS.md D13 (l.99-105).
 
 **A52. Image structure: a userland per CPU tier, GPU packs, a hardware pack per family (D25).** DEFAULT
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: as written, with a fallback to one full Buildroot tree if GPU packs cannot be built per tier.
 - Why: about 10 to 20 h for a full rebuild instead of 30 to 60 (guess).
 - You would notice: nothing visible.
 - Sources: DECISIONS.md D25 (l.172-177).
 
 **A53. A separate `thimsy-linux` WSL2 distro on D:.** DEFAULT
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: at `D:\WSL\thimsy-linux`, apart from `thimsy-aosp`.
 - Why: keeps host packages and disk apart from the Android build.
 - You would notice: nothing visible.
 - Sources: DECISIONS.md "Build distro" (l.201-206).
 
 **A54. The second review's five rules are accepted (D17).** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** changed: cards may be cloned; a clone counts as the same card. With two clones in one device, one wins and the other is ignored: the one attached first, or at start the one in the lower slot (coordinator, for owner audit). Done in thimsy-session's `VolumePolicy` (step/w20-audit-next, uncompiled) and the docs.
 - Decided: all five, with the `/storage/roms` clause moot: (1) two drives with the same volume id (cloned from one image) are refused, so neither is used, with a message; (2) `dirsync` on both filesystems; (3) the fsck rule (vfat only when dirty, exFAT when flagged or not cleanly unmounted), since changed by OA-13: a check only when the filesystem says it is dirty; (4) a per-game emulator that is in the image but off in the device's profile falls back to the system default; (5) emulator definitions are imported from internal storage and from the ES-DE Drive, always through the import screen. OA-55 Q21 settles where definitions live (this device's set on the card, used only after the import screen accepts them); the import folders overlap appendix P1 D11. Still yours to confirm: rules 1, 2, 4 and what is left of 5.
 - Why: each was the reviewed recommendation.
 - You would notice: a cloned card next to its twin makes neither drive usable; a game set to an emulator the profile turned off runs on the system's default.
@@ -364,42 +420,49 @@ After the list: an appendix of open questions that have a recommendation but no 
 ## 5. PortMaster and research recommendations (3 ATTENTION, 4 DEFAULT)
 
 **A55. PortMaster lives in an ext4 image file on the ROM partition.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: `Thimsy/PortMaster.img`, loop-mounted at `/storage/ports` by thimsy-session; a plain folder is the fallback.
 - Why: the ROM partition is exFAT and `noexec`; an ext4 image keeps ports' symlinks and exec bits.
 - You would notice: one large file on the card; a damaged image affects every port (an fsck round trip is in the device test).
 - Sources: DECISIONS.md OA-55 Q22 (l.1331); per_device_config_plan.md §2.5, §9 Q22 (l.662); LIBRARY-FORMAT.md 4.20 (l.421), §10 (l.718); portmaster.md §5 (l.237), §9 Q1 (l.318); TODO.md l.372.
 
 **A56. A small root broker for ports' `sudo` calls (`pm-esudo`).** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided (proposal): ports' `$ESUDO` runs a Thimsy client; the session only mounts squashfs runtimes from `PortMaster/libs/` onto `nano`-owned folders in `$HOME`, read-only with `nosuid,nodev`, refusing links, and unmounts them when the port's process group ends. Everything else runs unprivileged, the GUI included.
 - Why: Nano and games run as `nano` with no new privileges, but ports mount runtimes.
 - You would notice: nothing, unless a port needs another root action, which then fails.
 - Sources: portmaster.md §3.5; DECISIONS.md W7-RES-1 (l.1272).
 
 **A59. Software video decode for the alpha; hardware decode after it.** ATTENTION
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** changed: the Linux build uses hardware video decoding (the V4L2 request API: H.264 on Hantro, HEVC and VP9 on rkvdec where the kernel has them), with software decoding only as the fallback; not deferred past the alpha.
 - Decided (recommended): the alpha decodes in software at snap sizes; H.264 on the Hantro block comes after the alpha, HEVC and VP9 once the VDPU346 driver reaches the imported kernel.
 - Why: OA-24 allows software decode at snap sizes, and hardware decode needs out-of-tree FFmpeg patches today.
 - You would notice: large theme or snap videos may use more CPU or stutter on the alpha.
 - Sources: media-decode.md §10 ("Not decided here, for the coordinator", l.153); DECISIONS.md W7-RES-2 (l.1273).
 
 **A61. FFmpeg's libraries are linked into Nano behind a player-level interface.** DEFAULT
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: FFmpeg libraries in Nano, behind a player-level `nanoplat` media interface (Android code moved verbatim); hardware decode via the V4L2 request API; not libmpv, ffplay, rkmpp or GStreamer.
 - Why: smallest change for a verbatim Android move; one decoder for video and music.
 - You would notice: nothing visible.
 - Sources: media-decode.md §10; DECISIONS.md W7-RES-2 (l.1273).
 
 **A62. libarchive for archive browsing.** DEFAULT
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: libarchive (BSD) with zlib and liblzma, behind the unchanged `nanoarc` API; it also replaces the theme-install `unzip`; guard PPMd and very large dictionaries before the alpha.
 - Why: one library for zip and 7z, no RAR licence issue.
 - You would notice: nothing visible.
 - Sources: archive-and-manuals.md §9; DECISIONS.md W7-RES-3 (l.1274).
 
 **A63. PDF manuals through Poppler out of process.** DEFAULT
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided: first ES-DE's `es-pdf-convert` built by an MIT Thimsy recipe, behind a new `nanoplat` PDF interface, with PDFium kept on Android; `thimsy-pdf-render` only if page turns are too slow. (PDFium for Linux later is an open question: appendix P11.)
 - Why: Poppler in-process would change Nano's licence.
 - You would notice: nothing visible, unless page turns are slow.
 - Sources: archive-and-manuals.md §9 item 2; DECISIONS.md W7-RES-3 (l.1274).
 
 **A64. PortMaster paths and glue (proposals).** DEFAULT
+- **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
 - Decided (proposal): `/roms/ports` is a link in the root to `/storage/ports`; one-folder layout (`HM_*_DIR=/roms/ports`); `PM_CAN_MOUNT=N`; `CFW_NAME=Thimsy` from `/etc/os-release`; Thimsy's own MIT `control.txt` and `mod_Thimsy.txt`, copied again at each start; the image mounted `exec,nosuid,nodev` when the card is adopted; `/dev/uinput` as `root:uinput` 0660.
 - Why: matches what ports and ROCKNIX expect, without root.
 - You would notice: nothing visible.

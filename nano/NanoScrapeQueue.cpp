@@ -491,19 +491,18 @@ static std::string nanoSsDecode(const unsigned char* h1, size_t n1,
 Credentials globalCredentials() {
     Credentials c;
     char buf[PROPERTY_VALUE_MAX];
-    property_get("persist.gammaos.scraper.ssdevid", buf, ""); c.ssDevId = buf;
-    property_get("persist.gammaos.scraper.ssdevpw", buf, ""); c.ssDevPw = buf;
     property_get("persist.gammaos.scraper.softname", buf, NANO_SS_SOFTNAME); c.ssSoftname = buf;
     property_get("persist.gammaos.scraper.ssuser",  buf, ""); c.ssUser  = buf;
     property_get("persist.gammaos.scraper.sspass",  buf, ""); c.ssPass  = buf;
     property_get("persist.gammaos.scraper.tgdbkey", buf, ""); c.tgdbKey = buf;
     property_get("persist.gammaos.scraper.region",  buf, "us"); c.region = buf;
 #ifdef NANO_SS_HAVE_DEV_CREDS
-    // Fall back to the built-in developer credentials when the props are unset, so
-    // scraping works out of the box without exposing the raw secret (see
-    // NanoScraperDevCreds.h). A user-set prop still overrides.
-    if (c.ssDevId.empty()) c.ssDevId = nanoSsDecode(kNanoSsID1, sizeof(kNanoSsID1), kNanoSsID2, sizeof(kNanoSsID2));
-    if (c.ssDevPw.empty()) c.ssDevPw = nanoSsDecode(kNanoSsPW1, sizeof(kNanoSsPW1), kNanoSsPW2, sizeof(kNanoSsPW2));
+    // The ScreenScraper developer credentials are only the built-in, obfuscated ones (OA-59; see
+    // NanoScraperDevCreds.h): no setting holds them (OA-64 A21), so nothing on the device reads
+    // them back (thimsy-prop, logs, files). They live only in this process's memory and in the
+    // request it sends.
+    c.ssDevId = nanoSsDecode(kNanoSsID1, sizeof(kNanoSsID1), kNanoSsID2, sizeof(kNanoSsID2));
+    c.ssDevPw = nanoSsDecode(kNanoSsPW1, sizeof(kNanoSsPW1), kNanoSsPW2, sizeof(kNanoSsPW2));
 #endif
     return c;
 }

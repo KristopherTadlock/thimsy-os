@@ -200,7 +200,8 @@ class ColorfulThemeScript(unittest.TestCase):
 
     def test_the_prepared_theme_passes_assets_list(self) -> None:
         """thimsy-data installs every file of the prepared theme; the theme's own Quake
-        picture, Gilroy and Akrobat never (assets.list, ASSETS.md)."""
+        picture, Gilroy and Akrobat never, since ASSETS.md records their replacements
+        (assets.list, OA-64 A45)."""
         r = self.build()
         self.assertEqual(r.returncode, 0, r.stderr)
         export = self.out.parent.parent
@@ -222,7 +223,9 @@ class ColorfulThemeScript(unittest.TestCase):
         left = report2.read_text(encoding="utf-8")
         for rel in ("_inc/systems/images/quake.webp", "_inc/fonts/Gilroy-Bold.ttf", "_inc/fonts/Akrobat-Bold.ttf"):
             self.assertIn("left out\t%s%s\tdenied" % (theme, rel), left)
-        self.assertIn("left out\tnano_esde_themes/slate-es-de.zip\tdenied", left)
+        # Slate is not shipped because build.sh removes it before the filter, as on Android; the
+        # list no longer denies it (no licence gate, OA-64 A45).
+        self.assertNotIn("left out\tnano_esde_themes/slate-es-de.zip", left)
         self.assertFalse((dest2 / theme / "_inc/systems/images/quake.webp").exists())
 
     def test_refusals(self) -> None:
