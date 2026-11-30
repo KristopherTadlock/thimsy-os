@@ -643,3 +643,12 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 - Chosen: Nano's centred message (showXmbMessage, 300 frames), one line each, in all 21 languages; tests/unit/test_text_fit.py checks they fit at 640x480, 720x720, 1280x720 and 480x640. The text says "the device", not "the Cube", because Nano runs on other devices too. A notice waits while a game launch is waiting (it would cancel it).
 - Where: the Nano process that watches the USB-C port shows it. In Nano's home it shows at once. With a game in front it shows the next time Nano draws its screen. Where no Nano process runs, there is no notice.
 - To change: the strings in `NanoMenu::showDockNotice` (NanoMenuMtp.cpp), their i18n entries and `DOCK_NOTICES` in test_text_fit.py.
+
+## easysmxrumble: EasySMX X05 rumble over USB (owner bug fixes, 2026-11-29)
+
+### fix-easysmxrumble-1: no USB rumble for the X05 in build 43; it stays silent
+- Bug report: new_bugs_2026-11-29.md, device evidence 4, and `out\dp-evidence\test43\device-1129\pad2\easysmx_hid.txt` and `ffinfo.txt`. The owner asked to try USB rumble for build 43, with the rule: no guessed bytes at the pad.
+- Found: no documented rumble command for the X05 in its USB mode (2345:e035 on hid-generic). SDL's HIDAPI drivers, controller list and USB ids have no 0x2345 entry. Linux's hid drivers have none, and xpad lists 0x2345 only for Machenike's Xbox 360 pads (2345:e00b). EasySMX's support page and reviews have none. The descriptors declare no output report (report 7 is input only), and the OUT endpoint 0x02 on interface 0 is named by no descriptor. The same USB link carries EasySMX's firmware updater (hold X, Y and HOME), so unknown bytes on it could reach a mode or firmware path.
+- Chosen: no rumble backend, no patch change. The gamepad item's rule stays: with the X05 on USB in use, rumble goes nowhere and the Cube's motor stays off (fix-gamepad-2, RumbleRoute.h). The capture method for later is in TODO.md, "EasySMX X05 rumble over USB".
+- Why: a wrong report could change the pad's mode or settings, or worse. Bluetooth (045e:02e0) already rumbles.
+- To change: with a capture of the pad's own rumble traffic (TODO.md steps 3 and 4), add a small hidraw backend in gammapad for 2345:e035 that writes only that report, with its ueventd, file_contexts and gammapad.te rules, an entry in RumbleRoute.h so the pad counts as one with its own motors, and a host test of the bytes. Or, for the Cube's motor while the X05 is in use, make `chooseRumbleRoute` send a silent pad's rumble to the built-in motor.
