@@ -88,8 +88,11 @@ def shader_matches(got: Dict[str, str], want: Dict[str, Any]) -> bool:
     if "orientation" in want and got.get("orientation") != want["orientation"]:
         return False
     for suffix, value in want.get("params", {}).items():
+        text = got.get("param." + suffix)
+        if text is None:
+            return False
         try:
-            if abs(float(got.get("param." + suffix, "nan")) - float(value)) > 1e-4 * (1.0 + abs(float(value))):
+            if not abs(float(text) - float(value)) <= 1e-4 * (1.0 + abs(float(value))):
                 return False
         except ValueError:
             return False
