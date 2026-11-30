@@ -230,7 +230,8 @@ fn read_exfat(disk: &Sparse, at: u64) -> Found {
     let mut up: Vec<u16> = Vec::new();
     let mut i = 0;
     while i < units.len() {
-        if units[i] == 0xFFFF {
+        // At character FFFFh, FFFFh is its mapping, not a run.
+        if units[i] == 0xFFFF && up.len() < 0xFFFF {
             for _ in 0..units[i + 1] {
                 up.push(up.len() as u16);
             }
@@ -303,7 +304,14 @@ fn volumes_from_4_gb_to_1_tb_read_back() {
             let want = if (0x61..=0x7A).contains(&c) { c - 0x20 } else { c };
             assert_eq!(found.upcase[c as usize], want, "{c:#x}");
         }
-        for (c, want) in [(0xE9, 0xC9), (0x3B1, 0x391), (0x430, 0x410), (0xDF, 0xDF)] {
+        for (c, want) in [
+            (0xE9, 0xC9),
+            (0xFF, 0x178),
+            (0x3B1, 0x391),
+            (0x430, 0x410),
+            (0xDF, 0xDF),
+            (0xFFFF, 0xFFFF),
+        ] {
             assert_eq!(found.upcase[c], want, "{c:#x}");
         }
     }
@@ -327,29 +335,25 @@ fn the_cluster_size_follows_the_volume_size() {
 }
 
 #[test]
-fn the_up_case_table_maps_every_character_as_upper_says() {
+fn the_up_case_table_is_the_specifications_recommended_one() {
     let table = exfat::upcase_table();
-    let units: Vec<u16> = table.chunks_exact(2).map(|w| u16_at(w, 0)).collect();
-    let mut c: u32 = 0;
-    let mut i = 0;
-    while i < units.len() {
-        if units[i] == 0xFFFF {
-            for _ in 0..units[i + 1] {
-                assert_eq!(exfat::upper(c as u16), c as u16, "{c:#x}");
-                c += 1;
-            }
-            i += 2;
-        } else {
-            assert_ne!(c, 0xFFFF, "a literal at FFFFh");
-            assert_eq!(exfat::upper(c as u16), units[i], "{c:#x}");
-            c += 1;
-            i += 1;
-        }
+    assert_eq!(table.len(), 5836);
+    assert_eq!(table.len(), exfat::RECOMMENDED_UPCASE.len() * 2);
+    // Table 25's checksum, by the specification's own steps and by the
+    // writer's.
+    let sum = table.iter().fold(0, |s, &x| step(s, x));
+    assert_eq!(sum, 0xE619_D30D);
+    assert_eq!(exfat::table_checksum(&table), sum);
+    assert_eq!(exfat::RECOMMENDED_UPCASE_CHECKSUM, sum);
+    // The first 128 entries are written out, as the specification fixes
+    // them: only a to z map, to A to Z.
+    for c in 0u16..0x80 {
+        let want = if (0x61..=0x7A).contains(&c) { c - 0x20 } else { c };
+        assert_eq!(exfat::RECOMMENDED_UPCASE[c as usize], want, "{c:#x}");
     }
-    assert_eq!(c, 0x10000);
-    // Compressed: far smaller than 128 KiB written out.
-    assert!(table.len() < 16 << 10, "{}", table.len());
-    assert_eq!(exfat::table_checksum(&table), table.iter().fold(0, |s, &x| step(s, x)));
+    // A volume's up-case table is this one.
+    let f = exfat::format(4 * GB, START, "THIMSY", 0).unwrap();
+    assert_eq!(f.geometry.upcase_bytes, 5836);
 }
 
 #[test]

@@ -1670,10 +1670,18 @@ pub fn write(
         None
     };
     let games = games_plan(p.layout, size, kept);
-    if keep && games == Games::FirstStart {
-        rep.warn(
-            "the kept games drive reaches the card's last sectors: the device adopts it at its first start",
-        );
+    if let (Games::FirstStart, Some(bytes)) = (games, kept) {
+        // Only a kept exFAT past the card's last usable sector is the
+        // card's doing; any other reason is the layout's.
+        let start = p.layout.games_start;
+        let end = gpt::usable_end(size, SECTOR);
+        let fits = start.checked_add(bytes).is_some_and(|e| e <= end);
+        let why = if fits {
+            "the kept games drive gets no entry in the new table: the device adopts it at its first start"
+        } else {
+            "the kept games drive reaches the card's last sectors: the device adopts it at its first start"
+        };
+        rep.warn(why);
     }
 
     rep.stage("probe", "Checking the card's real size");
