@@ -14,7 +14,7 @@
       "wave": 1,
       "board_check_enforced": false,
       "layout": null,
-      "info_mib": null,
+      "info_mib": 64,
       "questions": [
         {
           "id": "ddr",
@@ -63,6 +63,19 @@
       "firmware_lists": [
         "projects/ROCKNIX/devices/H700/config/kernel-firmware.dat"
       ],
+      "firmware_measured": {
+        "files": 15,
+        "bytes": 210118,
+        "linux_firmware_tag": "20260309",
+        "rocknix_tag": "20261101",
+        "info_used_mib": 0.31,
+        "info_free_mib": 63.54,
+        "largest_device": {
+          "device": "anbernic-rg35xx-plus",
+          "fat_bytes_2k": 212992
+        },
+        "note": "ROCKNIX's full list for the family: its kernel-firmware.dat (Wi-Fi, Bluetooth, the panel files) and regulatory.db; ROCKNIX builds them into the kernel (docs/linux/firmware-sizes.md)."
+      },
       "fixes": [
         {
           "kind": "remove",
@@ -84,12 +97,25 @@
       "wave": 2,
       "board_check_enforced": false,
       "layout": null,
-      "info_mib": null,
+      "info_mib": 64,
       "questions": [],
       "firmware_source": "reading",
       "firmware_lists": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat"
       ],
+      "firmware_measured": {
+        "files": 295,
+        "bytes": 43888100,
+        "linux_firmware_tag": "20260309",
+        "rocknix_tag": "20261101",
+        "info_used_mib": 42.32,
+        "info_free_mib": 21.53,
+        "largest_device": {
+          "device": "rk3326-odroid-go2-v11",
+          "fat_bytes_2k": 131072
+        },
+        "note": "ROCKNIX's full list for the family: any.dat against linux-firmware 20260309 after the *-pcie.* removal, ROCKNIX's overlay (a net 243,424 bytes), the FIRMWARE= packages and regulatory.db (docs/linux/firmware-sizes.md)."
+      },
       "fixes": [
         {
           "kind": "remove",
@@ -111,12 +137,25 @@
       "wave": 2,
       "board_check_enforced": false,
       "layout": null,
-      "info_mib": null,
+      "info_mib": 64,
       "questions": [],
       "firmware_source": "reading",
       "firmware_lists": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat"
       ],
+      "firmware_measured": {
+        "files": 292,
+        "bytes": 43708628,
+        "linux_firmware_tag": "20260309",
+        "rocknix_tag": "20261101",
+        "info_used_mib": 42.15,
+        "info_free_mib": 21.71,
+        "largest_device": {
+          "device": "anbernic-rg552",
+          "fat_bytes_2k": 24576
+        },
+        "note": "ROCKNIX's full list for the family: any.dat against linux-firmware 20260309 after the *-pcie.* removal, ROCKNIX's overlay (a net 243,424 bytes), the FIRMWARE= packages and regulatory.db (docs/linux/firmware-sizes.md)."
+      },
       "fixes": [
         {
           "kind": "remove",
@@ -138,17 +177,24 @@
       "wave": 1,
       "board_check_enforced": false,
       "layout": "board/rk3566/genimage.cfg",
-      "info_mib": 128,
+      "info_mib": 64,
       "questions": [],
       "firmware_source": "reading",
       "firmware_lists": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat"
       ],
       "firmware_measured": {
-        "files": 284,
-        "bytes": 43457739,
+        "files": 293,
+        "bytes": 43853548,
         "linux_firmware_tag": "20260309",
-        "note": "any.dat expanded against linux-firmware 20260309 after the *-pcie.* removal (DEVICE-CATALOG.md 3); ROCKNIX's overlay and patch add about 0.3 MiB"
+        "rocknix_tag": "20261101",
+        "info_used_mib": 42.29,
+        "info_free_mib": 21.57,
+        "largest_device": {
+          "device": "anbernic-rg-ds-plus",
+          "fat_bytes_2k": 350208
+        },
+        "note": "ROCKNIX's full list for the family: any.dat against linux-firmware 20260309 after the *-pcie.* removal, ROCKNIX's overlay (a net 243,424 bytes), the FIRMWARE= packages and regulatory.db (docs/linux/firmware-sizes.md)."
       },
       "fixes": [
         {
@@ -162,7 +208,7 @@
           ]
         }
       ],
-      "note": "The firmware pack needs the info FAT grown to 128 MiB (DEVICE-CATALOG.md 6.1); board/rk3566/genimage.cfg still has the 1 MiB FAT12, so no RK3566 device is installable until the layout moves."
+      "note": "Needs the 64 MiB info FAT (DEVICE-CATALOG.md 6.1, docs/linux/firmware-sizes.md); board/rk3566/genimage.cfg still has the 1 MiB FAT12, so no RK3566 device is installable until the layout moves."
     },
     {
       "family": "rk3576",
@@ -171,12 +217,25 @@
       "wave": 2,
       "board_check_enforced": false,
       "layout": null,
-      "info_mib": null,
+      "info_mib": 64,
       "questions": [],
       "firmware_source": "reading",
       "firmware_lists": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat"
       ],
+      "firmware_measured": {
+        "files": 292,
+        "bytes": 43708628,
+        "linux_firmware_tag": "20260309",
+        "rocknix_tag": "20261101",
+        "info_used_mib": 42.15,
+        "info_free_mib": 21.71,
+        "largest_device": {
+          "device": "anbernic-rg-vita-pro",
+          "fat_bytes_2k": 1710080
+        },
+        "note": "ROCKNIX's full list for the family: any.dat against linux-firmware 20260309 after the *-pcie.* removal, ROCKNIX's overlay (a net 243,424 bytes) and regulatory.db; no FIRMWARE= package (docs/linux/firmware-sizes.md)."
+      },
       "fixes": [
         {
           "kind": "remove",
@@ -198,12 +257,25 @@
       "wave": 4,
       "board_check_enforced": false,
       "layout": null,
-      "info_mib": null,
+      "info_mib": 64,
       "questions": [],
       "firmware_source": "reading",
       "firmware_lists": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat"
       ],
+      "firmware_measured": {
+        "files": 371,
+        "bytes": 64368327,
+        "linux_firmware_tag": "20260309",
+        "rocknix_tag": "20261101",
+        "info_used_mib": 61.98,
+        "info_free_mib": 1.88,
+        "largest_device": {
+          "device": "retro-lite-cm5",
+          "fat_bytes_2k": 2424832
+        },
+        "note": "ROCKNIX's full list for the family: any.dat against linux-firmware 20260309 after the *-pcie.* removal, ROCKNIX's overlay (a net 243,424 bytes), the FIRMWARE= packages and regulatory.db, with the root copies of rtl_bt/*.bin (a FAT has no links) and the iwlwifi, ibt, ap6256, ap6611s and g610 packages (docs/linux/firmware-sizes.md)."
+      },
       "fixes": [
         {
           "kind": "remove",
@@ -227,7 +299,7 @@
           ]
         }
       ],
-      "note": null
+      "note": "64 MiB: the full list fits with 1.9 MiB free (docs/linux/firmware-sizes.md). 128 MiB for growth is an open owner question."
     },
     {
       "family": "s922x",
@@ -236,12 +308,25 @@
       "wave": 2,
       "board_check_enforced": false,
       "layout": null,
-      "info_mib": null,
+      "info_mib": 64,
       "questions": [],
       "firmware_source": "reading",
       "firmware_lists": [
         "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/firmwares/any.dat"
       ],
+      "firmware_measured": {
+        "files": 292,
+        "bytes": 43708628,
+        "linux_firmware_tag": "20260309",
+        "rocknix_tag": "20261101",
+        "info_used_mib": 42.15,
+        "info_free_mib": 21.71,
+        "largest_device": {
+          "device": "odroid-go-ultra",
+          "fat_bytes_2k": 86016
+        },
+        "note": "ROCKNIX's full list for the family: any.dat against linux-firmware 20260309 after the *-pcie.* removal, ROCKNIX's overlay (a net 243,424 bytes) and regulatory.db; no FIRMWARE= package (docs/linux/firmware-sizes.md)."
+      },
       "fixes": [
         {
           "kind": "remove",
@@ -263,12 +348,25 @@
       "wave": 3,
       "board_check_enforced": false,
       "layout": null,
-      "info_mib": null,
+      "info_mib": 64,
       "questions": [],
       "firmware_source": "none",
       "firmware_lists": [
         "projects/ROCKNIX/devices/SM4450/config/kernel-firmware.dat"
       ],
+      "firmware_measured": {
+        "files": 20,
+        "bytes": 48966700,
+        "linux_firmware_tag": "20260309",
+        "rocknix_tag": "20261101",
+        "info_used_mib": 46.82,
+        "info_free_mib": 17.03,
+        "largest_device": {
+          "device": "anbernic-rg55g1",
+          "fat_bytes_2k": 23234560
+        },
+        "note": "ROCKNIX's full list for the family: its kernel-firmware.dat, extra-firmware's SM4450 folder and regulatory.db (docs/linux/firmware-sizes.md)."
+      },
       "fixes": [
         {
           "kind": "remove",
@@ -290,12 +388,25 @@
       "wave": 3,
       "board_check_enforced": false,
       "layout": null,
-      "info_mib": null,
+      "info_mib": 64,
       "questions": [],
       "firmware_source": "none",
       "firmware_lists": [
         "projects/ROCKNIX/devices/SM6115/config/kernel-firmware.dat"
       ],
+      "firmware_measured": {
+        "files": 40,
+        "bytes": 50665671,
+        "linux_firmware_tag": "20260309",
+        "rocknix_tag": "20261101",
+        "info_used_mib": 48.48,
+        "info_free_mib": 15.38,
+        "largest_device": {
+          "device": "mangmi-air-x-mq66",
+          "fat_bytes_2k": 27707392
+        },
+        "note": "ROCKNIX's full list for the family: its kernel-firmware.dat, extra-firmware's SM6115 folder and regulatory.db (docs/linux/firmware-sizes.md)."
+      },
       "fixes": [
         {
           "kind": "remove",
@@ -317,12 +428,25 @@
       "wave": 3,
       "board_check_enforced": false,
       "layout": null,
-      "info_mib": null,
+      "info_mib": 64,
       "questions": [],
       "firmware_source": "none",
       "firmware_lists": [
         "projects/ROCKNIX/devices/SM8250/config/kernel-firmware.dat"
       ],
+      "firmware_measured": {
+        "files": 20,
+        "bytes": 50837310,
+        "linux_firmware_tag": "20260309",
+        "rocknix_tag": "20261101",
+        "info_used_mib": 48.61,
+        "info_free_mib": 15.24,
+        "largest_device": {
+          "device": "retroidpocket-rp5",
+          "fat_bytes_2k": 35246080
+        },
+        "note": "ROCKNIX's full list for the family: its kernel-firmware.dat, extra-firmware's SM8250 folder and regulatory.db (docs/linux/firmware-sizes.md)."
+      },
       "fixes": [
         {
           "kind": "remove",
@@ -354,12 +478,25 @@
       "wave": 3,
       "board_check_enforced": false,
       "layout": null,
-      "info_mib": null,
+      "info_mib": 256,
       "questions": [],
       "firmware_source": "none",
       "firmware_lists": [
         "projects/ROCKNIX/devices/SM8550/config/kernel-firmware.dat"
       ],
+      "firmware_measured": {
+        "files": 133,
+        "bytes": 167933203,
+        "linux_firmware_tag": "20260309",
+        "rocknix_tag": "20261101",
+        "info_used_mib": 160.97,
+        "info_free_mib": 94.88,
+        "largest_device": {
+          "device": "ayn-thor",
+          "fat_bytes_2k": 45018960
+        },
+        "note": "ROCKNIX's full list for the family: its kernel-firmware.dat, extra-firmware's SM8550 folder (per-board ADSP images) and regulatory.db (docs/linux/firmware-sizes.md)."
+      },
       "fixes": [
         {
           "kind": "remove",
@@ -372,7 +509,7 @@
           ]
         }
       ],
-      "note": null
+      "note": "256 MiB: the full list is 160.2 MiB, most of it per-board ADSP images in extra-firmware's SM8550 folder; no one device needs more than 42.9 MiB (the AYN Thor) (docs/linux/firmware-sizes.md)."
     },
     {
       "family": "sm8650",
@@ -381,12 +518,25 @@
       "wave": 3,
       "board_check_enforced": false,
       "layout": null,
-      "info_mib": null,
+      "info_mib": 64,
       "questions": [],
       "firmware_source": "none",
       "firmware_lists": [
         "projects/ROCKNIX/devices/SM8650/config/kernel-firmware.dat"
       ],
+      "firmware_measured": {
+        "files": 29,
+        "bytes": 42911408,
+        "linux_firmware_tag": "20260309",
+        "rocknix_tag": "20261101",
+        "info_used_mib": 41.06,
+        "info_free_mib": 22.79,
+        "largest_device": {
+          "device": "ayaneo-ps2",
+          "fat_bytes_2k": 39081328
+        },
+        "note": "ROCKNIX's full list for the family: its kernel-firmware.dat, extra-firmware's SM8650 folder and regulatory.db (docs/linux/firmware-sizes.md)."
+      },
       "fixes": [
         {
           "kind": "remove",
@@ -408,12 +558,25 @@
       "wave": 3,
       "board_check_enforced": false,
       "layout": null,
-      "info_mib": null,
+      "info_mib": 64,
       "questions": [],
       "firmware_source": "none",
       "firmware_lists": [
         "projects/ROCKNIX/devices/SM8750/config/kernel-firmware.dat"
       ],
+      "firmware_measured": {
+        "files": 39,
+        "bytes": 62281491,
+        "linux_firmware_tag": "20260309",
+        "rocknix_tag": "20261101",
+        "info_used_mib": 59.55,
+        "info_free_mib": 4.31,
+        "largest_device": {
+          "device": "ayn-odin3",
+          "fat_bytes_2k": 36589568
+        },
+        "note": "ROCKNIX's full list for the family: its kernel-firmware.dat, regulatory.db and extra-firmware's SM8750 folder, which ROCKNIX's own image leaves out (FIRMWARE=\"\") (docs/linux/firmware-sizes.md)."
+      },
       "fixes": [
         {
           "kind": "remove",
@@ -426,7 +589,7 @@
           ]
         }
       ],
-      "note": null
+      "note": "64 MiB: the full list fits with 4.3 MiB free, counting extra-firmware's SM8750 folder (docs/linux/firmware-sizes.md). 128 MiB for growth is an open owner question."
     },
     {
       "family": "sdm845",
@@ -435,12 +598,25 @@
       "wave": 3,
       "board_check_enforced": false,
       "layout": null,
-      "info_mib": null,
+      "info_mib": 64,
       "questions": [],
       "firmware_source": "none",
       "firmware_lists": [
         "projects/ROCKNIX/devices/SDM845/config/kernel-firmware.dat"
       ],
+      "firmware_measured": {
+        "files": 22,
+        "bytes": 34197058,
+        "linux_firmware_tag": "20260309",
+        "rocknix_tag": "20261101",
+        "info_used_mib": 32.74,
+        "info_free_mib": 31.12,
+        "largest_device": {
+          "device": "ayn-odin-m0",
+          "fat_bytes_2k": 24827904
+        },
+        "note": "ROCKNIX's full list for the family: its kernel-firmware.dat with the wlanmdsp.mbn copy, and regulatory.db (docs/linux/firmware-sizes.md)."
+      },
       "fixes": [
         {
           "kind": "remove",
@@ -10235,7 +10411,7 @@
         "level imported: no build of it reported yet",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
         "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware",
-        "the layout's info partition is 1048576 bytes, the catalog needs 128 MiB"
+        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
       ],
       "notes": {
         "/boot/slot_label": "guess until Phase 0",
@@ -10688,7 +10864,7 @@
         "level imported: no build of it reported yet",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
         "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware",
-        "the layout's info partition is 1048576 bytes, the catalog needs 128 MiB"
+        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
       ],
       "notes": {
         "/boot/slots": "guess until Phase 0: two card slots, the first boots",
@@ -11129,7 +11305,7 @@
         "no board identity (DEVICE-CATALOG.md 7)",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
         "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware",
-        "the layout's info partition is 1048576 bytes, the catalog needs 128 MiB"
+        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
       ],
       "notes": {}
     },
@@ -11564,7 +11740,7 @@
         "no board identity (DEVICE-CATALOG.md 7)",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
         "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware",
-        "the layout's info partition is 1048576 bytes, the catalog needs 128 MiB"
+        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
       ],
       "notes": {}
     },
@@ -11999,7 +12175,7 @@
         "no board identity (DEVICE-CATALOG.md 7)",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
         "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware",
-        "the layout's info partition is 1048576 bytes, the catalog needs 128 MiB"
+        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
       ],
       "notes": {}
     },
@@ -12434,7 +12610,7 @@
         "no board identity (DEVICE-CATALOG.md 7)",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
         "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware",
-        "the layout's info partition is 1048576 bytes, the catalog needs 128 MiB"
+        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
       ],
       "notes": {}
     },
@@ -12869,7 +13045,7 @@
         "no board identity (DEVICE-CATALOG.md 7)",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
         "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware",
-        "the layout's info partition is 1048576 bytes, the catalog needs 128 MiB"
+        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
       ],
       "notes": {}
     },
@@ -13304,7 +13480,7 @@
         "no board identity (DEVICE-CATALOG.md 7)",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
         "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware",
-        "the layout's info partition is 1048576 bytes, the catalog needs 128 MiB"
+        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
       ],
       "notes": {}
     },
@@ -13739,7 +13915,7 @@
         "no board identity (DEVICE-CATALOG.md 7)",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
         "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware",
-        "the layout's info partition is 1048576 bytes, the catalog needs 128 MiB"
+        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
       ],
       "notes": {}
     },
@@ -14174,7 +14350,7 @@
         "no board identity (DEVICE-CATALOG.md 7)",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
         "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware",
-        "the layout's info partition is 1048576 bytes, the catalog needs 128 MiB"
+        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
       ],
       "notes": {}
     },
@@ -14609,7 +14785,7 @@
         "no board identity (DEVICE-CATALOG.md 7)",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
         "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware",
-        "the layout's info partition is 1048576 bytes, the catalog needs 128 MiB"
+        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
       ],
       "notes": {}
     },
@@ -15044,7 +15220,7 @@
         "no board identity (DEVICE-CATALOG.md 7)",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
         "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware",
-        "the layout's info partition is 1048576 bytes, the catalog needs 128 MiB"
+        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
       ],
       "notes": {}
     },
@@ -15479,7 +15655,7 @@
         "no board identity (DEVICE-CATALOG.md 7)",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
         "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware",
-        "the layout's info partition is 1048576 bytes, the catalog needs 128 MiB"
+        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
       ],
       "notes": {}
     },
@@ -15914,7 +16090,7 @@
         "no board identity (DEVICE-CATALOG.md 7)",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
         "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware",
-        "the layout's info partition is 1048576 bytes, the catalog needs 128 MiB"
+        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
       ],
       "notes": {}
     },
@@ -16349,7 +16525,7 @@
         "no board identity (DEVICE-CATALOG.md 7)",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
         "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware",
-        "the layout's info partition is 1048576 bytes, the catalog needs 128 MiB"
+        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
       ],
       "notes": {}
     },
@@ -16784,7 +16960,7 @@
         "no board identity (DEVICE-CATALOG.md 7)",
         "the family's board check is not enforced yet: a card must start only on its own device (DEVICE-CATALOG.md 7)",
         "firmware has unexpanded patterns: run thimsy-import with --linux-firmware and --extra-firmware",
-        "the layout's info partition is 1048576 bytes, the catalog needs 128 MiB"
+        "the layout's info partition is 1048576 bytes, the catalog needs 64 MiB"
       ],
       "notes": {}
     },
@@ -20498,7 +20674,7 @@
         "board_id": null
       },
       "firmware": null,
-      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): more than a 128 MiB info FAT holds, so this family needs a larger one or packs. The import will list the files.",
+      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): more than a 128 MiB info FAT holds, so this family's info FAT is 256 MiB (docs/linux/firmware-sizes.md). The import will list the files.",
       "packs": [],
       "builtin_firmware": [],
       "installable": false,
@@ -20544,7 +20720,7 @@
         "board_id": null
       },
       "firmware": null,
-      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): more than a 128 MiB info FAT holds, so this family needs a larger one or packs. The import will list the files.",
+      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): more than a 128 MiB info FAT holds, so this family's info FAT is 256 MiB (docs/linux/firmware-sizes.md). The import will list the files.",
       "packs": [],
       "builtin_firmware": [],
       "installable": false,
@@ -20590,7 +20766,7 @@
         "board_id": null
       },
       "firmware": null,
-      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): more than a 128 MiB info FAT holds, so this family needs a larger one or packs. The import will list the files.",
+      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): more than a 128 MiB info FAT holds, so this family's info FAT is 256 MiB (docs/linux/firmware-sizes.md). The import will list the files.",
       "packs": [],
       "builtin_firmware": [],
       "installable": false,
@@ -20636,7 +20812,7 @@
         "board_id": null
       },
       "firmware": null,
-      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): more than a 128 MiB info FAT holds, so this family needs a larger one or packs. The import will list the files.",
+      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): more than a 128 MiB info FAT holds, so this family's info FAT is 256 MiB (docs/linux/firmware-sizes.md). The import will list the files.",
       "packs": [],
       "builtin_firmware": [],
       "installable": false,
@@ -20682,7 +20858,7 @@
         "board_id": null
       },
       "firmware": null,
-      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): more than a 128 MiB info FAT holds, so this family needs a larger one or packs. The import will list the files.",
+      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): more than a 128 MiB info FAT holds, so this family's info FAT is 256 MiB (docs/linux/firmware-sizes.md). The import will list the files.",
       "packs": [],
       "builtin_firmware": [],
       "installable": false,
@@ -20728,7 +20904,7 @@
         "board_id": null
       },
       "firmware": null,
-      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): more than a 128 MiB info FAT holds, so this family needs a larger one or packs. The import will list the files.",
+      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): more than a 128 MiB info FAT holds, so this family's info FAT is 256 MiB (docs/linux/firmware-sizes.md). The import will list the files.",
       "packs": [],
       "builtin_firmware": [],
       "installable": false,
@@ -20774,7 +20950,7 @@
         "board_id": null
       },
       "firmware": null,
-      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): more than a 128 MiB info FAT holds, so this family needs a larger one or packs. The import will list the files.",
+      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): more than a 128 MiB info FAT holds, so this family's info FAT is 256 MiB (docs/linux/firmware-sizes.md). The import will list the files.",
       "packs": [],
       "builtin_firmware": [],
       "installable": false,
@@ -20820,7 +20996,7 @@
         "board_id": null
       },
       "firmware": null,
-      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): more than a 128 MiB info FAT holds, so this family needs a larger one or packs. The import will list the files.",
+      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): more than a 128 MiB info FAT holds, so this family's info FAT is 256 MiB (docs/linux/firmware-sizes.md). The import will list the files.",
       "packs": [],
       "builtin_firmware": [],
       "installable": false,
@@ -20866,7 +21042,7 @@
         "board_id": null
       },
       "firmware": null,
-      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): more than a 128 MiB info FAT holds, so this family needs a larger one or packs. The import will list the files.",
+      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): more than a 128 MiB info FAT holds, so this family's info FAT is 256 MiB (docs/linux/firmware-sizes.md). The import will list the files.",
       "packs": [],
       "builtin_firmware": [],
       "installable": false,
@@ -20912,7 +21088,7 @@
         "board_id": null
       },
       "firmware": null,
-      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): more than a 128 MiB info FAT holds, so this family needs a larger one or packs. The import will list the files.",
+      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): more than a 128 MiB info FAT holds, so this family's info FAT is 256 MiB (docs/linux/firmware-sizes.md). The import will list the files.",
       "packs": [],
       "builtin_firmware": [],
       "installable": false,
@@ -20958,7 +21134,7 @@
         "board_id": null
       },
       "firmware": null,
-      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): more than a 128 MiB info FAT holds, so this family needs a larger one or packs. The import will list the files.",
+      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): more than a 128 MiB info FAT holds, so this family's info FAT is 256 MiB (docs/linux/firmware-sizes.md). The import will list the files.",
       "packs": [],
       "builtin_firmware": [],
       "installable": false,
@@ -21004,7 +21180,7 @@
         "board_id": null
       },
       "firmware": null,
-      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): more than a 128 MiB info FAT holds, so this family needs a larger one or packs. The import will list the files.",
+      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): more than a 128 MiB info FAT holds, so this family's info FAT is 256 MiB (docs/linux/firmware-sizes.md). The import will list the files.",
       "packs": [],
       "builtin_firmware": [],
       "installable": false,
@@ -21050,7 +21226,7 @@
         "board_id": null
       },
       "firmware": null,
-      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): more than a 128 MiB info FAT holds, so this family needs a larger one or packs. The import will list the files.",
+      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): more than a 128 MiB info FAT holds, so this family's info FAT is 256 MiB (docs/linux/firmware-sizes.md). The import will list the files.",
       "packs": [],
       "builtin_firmware": [],
       "installable": false,
@@ -21096,7 +21272,7 @@
         "board_id": null
       },
       "firmware": null,
-      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): more than a 128 MiB info FAT holds, so this family needs a larger one or packs. The import will list the files.",
+      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): more than a 128 MiB info FAT holds, so this family's info FAT is 256 MiB (docs/linux/firmware-sizes.md). The import will list the files.",
       "packs": [],
       "builtin_firmware": [],
       "installable": false,
