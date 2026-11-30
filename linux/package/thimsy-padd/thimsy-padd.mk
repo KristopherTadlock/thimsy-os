@@ -16,21 +16,23 @@
 THIMSY_PADD_VERSION = $(or $(THIMSY_GIT_SHA),dev)
 THIMSY_PADD_SITE = $(BR2_EXTERNAL_THIMSY_PATH)/src/thimsy-padd
 THIMSY_PADD_SITE_METHOD = local
-THIMSY_PADD_LICENSE = MIT
-THIMSY_PADD_LICENSE_FILES = LICENSE
+# The binary compiles Nano's shared rule headers (below), which are Apache-2.0
+# as the rest of nano/ is, so legal-info saves nano/LICENSE beside padd's own.
+THIMSY_PADD_LICENSE = MIT, Apache-2.0 (Nano's shared rule headers)
+THIMSY_PADD_LICENSE_FILES = LICENSE nano-shared/LICENSE
 THIMSY_PADD_DEPENDENCIES = libthimsy
 THIMSY_PADD_CONF_OPTS = -DTHIMSY_BUILD_TESTS=OFF -DTHIMSY_NANO_DIR=$(@D)/nano-shared
 
 # The hotkey layer compiles Nano's shared rule headers (OA-73: the same rules
 # as Android's), header only. They come from the nano tarball linux/build.sh
 # writes (the same git archive thimsy-nano builds from), so nothing untracked
-# reaches the image.
+# reaches the image. nano/LICENSE comes with them, for legal-info.
 THIMSY_PADD_NANO_HEADERS = NanoHotkeyCombo.h NanoDeviceKeysRules.h NanoPadStandard.h NanoButtonMap.h
 define THIMSY_PADD_NANO_HEADERS_UNPACK
 	mkdir -p $(@D)/nano-shared
 	$(TAR) -xzf $(or $(THIMSY_SRC_DIR),$(DL_DIR)/thimsy-src)/nano-$(THIMSY_GIT_SHA).tar.gz \
 		-C $(@D)/nano-shared --strip-components=1 \
-		$(addprefix nano-$(THIMSY_GIT_SHA)/,$(THIMSY_PADD_NANO_HEADERS))
+		$(addprefix nano-$(THIMSY_GIT_SHA)/,$(THIMSY_PADD_NANO_HEADERS) LICENSE)
 endef
 THIMSY_PADD_POST_RSYNC_HOOKS += THIMSY_PADD_NANO_HEADERS_UNPACK
 

@@ -166,6 +166,20 @@ class CommittedRecipes(unittest.TestCase):
         self.assertIn("NOTICE", upstream["fork_only"])
         self.assertFalse([w for w in self.report.pending if "NOTICE" in w or "nano/LICENSE" in w])
 
+    def test_padd_licence_covers_the_nano_headers(self):
+        """thimsy-padd compiles Nano's shared rule headers (OA-73), so its licence names
+        Apache-2.0 and legal-info saves nano/LICENSE, unpacked with the headers."""
+        mk = LINUX / "package/thimsy-padd/thimsy-padd.mk"
+        v = lp.Recipe(mk).vars
+        self.assertIn("MIT", v["THIMSY_PADD_LICENSE"])
+        self.assertIn("Apache-2.0", v["THIMSY_PADD_LICENSE"])
+        self.assertEqual(v["THIMSY_PADD_LICENSE_FILES"].split(), ["LICENSE", "nano-shared/LICENSE"])
+        self.assertTrue((LINUX / "src/thimsy-padd/LICENSE").is_file())
+        text = mk.read_text(encoding="utf-8")
+        self.assertIn("$(THIMSY_PADD_NANO_HEADERS) LICENSE)", text)
+        for h in v["THIMSY_PADD_NANO_HEADERS"].split():
+            self.assertTrue((REPO / "nano" / h).is_file(), h)
+
     def test_gpl_package_menu_is_sourced(self):
         top = (LINUX / "Config.in").read_text(encoding="utf-8")
         self.assertIn('source "$BR2_EXTERNAL_THIMSY_PATH/gpl/package/Config.in"', top)
