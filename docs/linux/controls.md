@@ -401,8 +401,8 @@ The rules:
   - `pad.hotkey.button` on the built-in pad;
   - `BTN_MODE` from any padd device, so an external pad's guide button counts, as `BUTTON_MODE` from a gamepad does on Android (P-14).
 - **"Physically held"** is the union over all pads, as `getKeyCodeState(-1, SOURCE_ANY)` is (PWM :2906-2915). Function on the built-in pad plus R1 on an external pad is a chord.
-- **The Hotkey Combo** needs both of its buttons from one controller, and no other pad button held. A pair with a stick click needs the second press within 200 ms. Controller Bindings must not be 0 (P-25).
-- **The Button Map Button** is matched by the physical position of the press, which is the code before the swap, through ABXY Swap as `buttonMapKeycode` resolves it. **The hotkey buttons** are matched by the position games see, after the swap. Chords' decisions are held to the shared `nano/test/fixtures/devkeys/cases.json` cases (`shared_cases_test`: `function_release`, `function_hold`, `hotkey_combo`, `combo_step`, `chords`).
+- **The Hotkey Combo** needs both of its buttons from one controller, and no other pad button held. The pad buttons are Android's `comboOtherButtons`: A, B, X, Y, L1, R1, L2, R2, L3, R3, Start, Select and the d-pad's keys, less the combo's own two. A capture button, a paddle, Home or the function button held does not stop it. A pair with a stick click needs the second press within 200 ms. Controller Bindings must not be 0 (P-25).
+- **The Button Map Button** is matched by the physical position of the press, which is the code before the swap, through ABXY Swap as `buttonMapKeycode` resolves it. **The hotkey buttons** are matched by the position games see, after the swap. Chords' decisions are held to the shared `nano/test/fixtures/devkeys/cases.json` cases (`shared_cases_test`: `function_release`, `function_hold`, `hotkey_combo`, `combo_step`, `combo_other_buttons`, `chords`).
 - **Settings it reads from the store:**
   - `persist.gammaos.hotkeys.{enable, save, load, fastforward, rewind, quit, quithold, combo, startselect, buttonmap}`;
   - `persist.gammaos.gamepad.abxy_swap`;

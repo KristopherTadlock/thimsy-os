@@ -13,7 +13,9 @@
 //   combo_step         key sequences through the combo over a game; start_hold is the hold to quit
 //                      pending 3 s on, stop_hold a hold cancelled, hotkey a hotkey run and its key
 //                      kept from the game
-//   chords             the rules Android keeps in ThimsyHotkeyController, by position
+//   combo_other_buttons  the pad buttons (Android keycodes) whose being held keeps the combo from
+//                      arming: each held, then the combo pressed
+//   chords            the rules Android keeps in ThimsyHotkeyController, by position
 // Cases about an Android HOME function key, repeats or key-ups that went missing are Android's
 // alone: padd has no HOME key, and hears every edge of every pad. They are counted, not run.
 #include <linux/input.h>
@@ -108,7 +110,8 @@ ChordConfig withFunction() {
 
 TEST(SharedCases, TheFileLoads) {
     ASSERT_TRUE(cases().isObject()) << fixturesDir() << "/devkeys/cases.json";
-    for (const char* section : {"function_release", "function_hold", "hotkey_combo", "combo_step", "chords"}) {
+    for (const char* section :
+         {"function_release", "function_hold", "hotkey_combo", "combo_step", "combo_other_buttons", "chords"}) {
         EXPECT_GT(cases()[section].size(), 0u) << section;
     }
 }
@@ -252,6 +255,83 @@ TEST(SharedCases, ComboStep) {
     }
     EXPECT_GE(run, 12);
     EXPECT_GE(androidOnly, 1);
+}
+
+namespace {
+
+// An Android keycode as the code a padd device sends for that button: by position through
+// NanoPadStandard.h; the d-pad's keys as BTN_DPAD_*, BUTTON_C and BUTTON_Z as BTN_C and BTN_Z (the
+// codes Android's Generic.kl gives those keycodes). -1 for any other.
+int evdevOfKeycode(int keycode) {
+    namespace akey = android::bmap::akey;
+    switch (keycode) {
+        case akey::kDpadUp: return BTN_DPAD_UP;
+        case akey::kDpadDown: return BTN_DPAD_DOWN;
+        case akey::kDpadLeft: return BTN_DPAD_LEFT;
+        case akey::kDpadRight: return BTN_DPAD_RIGHT;
+        case akey::kButtonC: return BTN_C;
+        case akey::kButtonZ: return BTN_Z;
+        default: break;
+    }
+    for (const android::bmap::StandardButton& b : android::bmap::kStandardButtons) {
+        if (b.keycode == keycode) return b.evdev;
+    }
+    return -1;
+}
+
+// code held on holder first (none when -1), then the combo's two buttons pressed on the built-in
+// pad over a game: whether the combo armed.
+bool armsWith(const android::hkcombo::Combo& combo, int holder, int code) {
+    ChordConfig cfg = withFunction();
+    cfg.combo = combo;
+    Chords chords(cfg);
+    chords.setGameRunning(true);
+    std::vector<ChordAction> out;
+    if (code >= 0) chords.keys(holder, {{static_cast<uint16_t>(code), true}}, 0, &out);
+    chords.keys(kPad, {{static_cast<uint16_t>(combo.linuxCode(0)), true}}, 10 * kMs, &out);
+    chords.keys(kPad, {{static_cast<uint16_t>(combo.linuxCode(1)), true}}, 20 * kMs, &out);
+    return chords.comboArmed();
+}
+
+bool listed(const Value& list, int keycode) {
+    for (const Value& v : list.elements()) {
+        if (v.asInt() == keycode) return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+TEST(SharedCases, ComboOtherButtons) {
+    namespace akey = android::bmap::akey;
+    int run = 0;
+    for (const Value& c : cases()["combo_other_buttons"].elements()) {
+        const std::string name = c["combo"].asString();
+        android::hkcombo::Combo combo;
+        ASSERT_TRUE(android::hkcombo::parse(name, &combo)) << name;
+        EXPECT_TRUE(armsWith(combo, kPad, -1)) << name << ": nothing else held";
+        // has: held on the pad, the combo does not arm.
+        for (const Value& v : c["has"].elements()) {
+            const int code = evdevOfKeycode(static_cast<int>(v.asInt()));
+            ASSERT_GE(code, 0) << name << ": keycode " << v.asInt();
+            EXPECT_FALSE(armsWith(combo, kPad, code)) << name << ": keycode " << v.asInt() << " held";
+        }
+        // lacks: the combo's own buttons are not others; one held on another pad leaves it arming.
+        for (const Value& v : c["lacks"].elements()) {
+            const int code = evdevOfKeycode(static_cast<int>(v.asInt()));
+            ASSERT_GE(code, 0) << name << ": keycode " << v.asInt();
+            EXPECT_GE(combo.slotOfLinux(code), 0) << name << ": keycode " << v.asInt();
+            EXPECT_TRUE(armsWith(combo, 2, code)) << name << ": keycode " << v.asInt() << " held on another pad";
+        }
+        // A pad button in neither list (BUTTON_C, BUTTON_Z) held leaves it arming, as on Android.
+        // BUTTON_MODE is the function button on padd, so it never reaches the combo.
+        for (int keycode : {static_cast<int>(akey::kButtonC), static_cast<int>(akey::kButtonZ)}) {
+            if (listed(c["has"], keycode) || listed(c["lacks"], keycode)) continue;
+            EXPECT_TRUE(armsWith(combo, kPad, evdevOfKeycode(keycode))) << name << ": keycode " << keycode << " held";
+        }
+        ++run;
+    }
+    EXPECT_EQ(run, 2);
 }
 
 TEST(SharedCases, Chords) {

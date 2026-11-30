@@ -150,8 +150,17 @@ class Chords {
     bool isFunction(int controller, uint16_t code) const;
     bool functionHeld() const;
     bool heldOn(int controller, int code) const;
-    // Any key held on any pad, other than code on controller and the codes in except on controller.
-    bool otherHeld(int controller, uint16_t code, const std::set<int>& except = {}) const;
+    // Any key held on any pad, other than code on controller (a key pressed during the function
+    // button's hold cancels it).
+    bool otherHeld(int controller, uint16_t code) const;
+    // A key on controller that, held, keeps the hotkey combo from chording: Android's
+    // ThimsyDeviceKeys.comboOtherButtons (cases.json combo_other_buttons) by the code padd hears.
+    // A, B, X, Y, L1, R1, L2, R2, L3, R3, Start and Select by position (NanoPadStandard.h) and the
+    // d-pad's keys, less the combo's own two. Home, a function button and the keys no standard pad
+    // has (BTN_C, BTN_Z, paddles as BTN_TRIGGER_HAPPY*) never count, as on Android.
+    bool comboOtherButton(int controller, uint16_t code) const;
+    // A comboOtherButton held on any pad, other than code on controller.
+    bool comboOtherHeld(int controller, uint16_t code) const;
     // The position games see a key at: after ABXY Swap.
     Phys seenAs(uint16_t code) const;
     bool isHotkeyButton(uint16_t code) const;

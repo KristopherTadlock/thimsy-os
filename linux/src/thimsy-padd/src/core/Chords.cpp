@@ -81,11 +81,36 @@ bool Chords::heldOn(int controller, int code) const {
     return code >= 0 && it != held_.end() && it->second.count(static_cast<uint16_t>(code)) > 0;
 }
 
-bool Chords::otherHeld(int controller, uint16_t code, const std::set<int>& except) const {
+bool Chords::otherHeld(int controller, uint16_t code) const {
     for (const auto& c : held_) {
         for (uint16_t k : c.second) {
-            if (c.first == controller && (k == code || except.count(k))) continue;
+            if (c.first == controller && k == code) continue;
             return true;
+        }
+    }
+    return false;
+}
+
+bool Chords::comboOtherButton(int controller, uint16_t code) const {
+    if (isFunction(controller, code) || cfg_.combo.slotOfLinux(code) >= 0) return false;
+    switch (code) {
+        case BTN_DPAD_UP:
+        case BTN_DPAD_DOWN:
+        case BTN_DPAD_LEFT:
+        case BTN_DPAD_RIGHT:
+            return true;  // KEYCODE_DPAD_* (a hat is axes: Android's policy sees no key for it either)
+        default:
+            break;
+    }
+    const Phys p = bmap::standardPhysOf(code);
+    return p != Phys::kCount && p != Phys::Home;
+}
+
+bool Chords::comboOtherHeld(int controller, uint16_t code) const {
+    for (const auto& c : held_) {
+        for (uint16_t k : c.second) {
+            if (c.first == controller && k == code) continue;
+            if (comboOtherButton(c.first, k)) return true;
         }
     }
     return false;
@@ -150,9 +175,9 @@ bool Chords::comboKey(int controller, uint16_t code, bool down, int64_t now, std
     k.t = static_cast<long>(now / kMs);
     k.dev = controller;
     k.canArm = game_ && !shown_ && cfg_.hotkeysEnabled && cfg_.bindings;
-    std::set<int> except;
-    if (k.slot >= 0) except.insert(cfg_.combo.linuxCode(1 - k.slot));
-    k.otherHeld = otherHeld(controller, code, except);
+    // Only the pad buttons Android's comboOtherButtons lists stop it arming (A + B + Start + Select
+    // resets many games); a capture button or a paddle held does not, as on Android.
+    k.otherHeld = comboOtherHeld(controller, code);
     for (int i = 0; i < 2; ++i) {
         k.held[i] = i == k.slot ? down : heldOn(combo_.downDev[i], cfg_.combo.linuxCode(i));
     }
