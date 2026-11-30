@@ -1,7 +1,8 @@
 """Nano's USB-C role helper (NanoTypec), what keeps its USB link to a computer steady under a file
 transfer (NanoUsbGuard), its monitor mode helper (NanoMonitorMode), its sync of
 emulator settings with the card (NanoEmuSync), its line breaking (NanoTextWrap) and dual screen
-mode's screen choice (NanoScreenChoice, a header only), with their AOSP unit tests
+mode's screen choice (NanoScreenChoice, a header only) and display target (NanoDisplayTarget), with
+their AOSP unit tests
 (test/unit/*_test.cpp), built with g++ and run on the host against a small stand-in for GoogleTest
 (tests/fixtures/nano_gtest). So are the copy engine behind the microSD moves (NanoFileJob) with its
 end-to-end test (test/e2e), and where a move takes an emulator's files from (NanoAppFiles) with its
@@ -33,6 +34,7 @@ PROGRAMS = {
     "emusync": ("NanoEmuSync.h", "NanoEmuSync.cpp", "test/unit/NanoEmuSync_test.cpp"),
     "textwrap": ("NanoTextWrap.h", "NanoTextWrap.cpp", "test/unit/NanoTextWrap_test.cpp"),
     "screenchoice": ("NanoScreenChoice.h", None, "test/unit/NanoScreenChoice_test.cpp"),
+    "displaytarget": ("NanoDisplayTarget.h", "NanoDisplayTarget.cpp", "test/unit/NanoDisplayTarget_test.cpp"),
 }
 # Programs of several sources: the helpers (as Soong builds Nano, -Wextra on top) and the test.
 # NanoBiosUtil needs the BIOS catalogue, which needs OpenSSL and zlib (the host's OpenSSL 3 calls
@@ -310,10 +312,24 @@ class HostTests(util.TestCase):
     def test_screen_choice(self):
         """Dual screen mode: Controller Screen is gone (only its old setting's name is left, cleared
         at boot), where an app opens, and Second Screen App > Back injects Back for the second
-        screen's display (dual_screen_43_plan.md 4.3, 4.4)."""
+        screen's display (dual_screen_43_plan.md 4.3, 4.4). External Display's Main Screen and
+        Controller Focus show only in Dual Screen with a monitor in, and what Main Screen asks
+        system_server and says back (item dualscreen2)."""
         proc = self.build_and_run("screenchoice")
         for name in ("ScreenChoice.ControllerScreenIsGone", "ScreenChoice.WhereAnAppOpens",
-                     "ScreenChoice.NoticeChangesEachTime", "ScreenChoice.BackNamesTheSecondScreen"):
+                     "ScreenChoice.NoticeChangesEachTime", "ScreenChoice.BackNamesTheSecondScreen",
+                     "ScreenChoice.DualScreenRowsNeedDualScreenAndAMonitor",
+                     "ScreenChoice.MainScreenAsksSystemServer", "ScreenChoice.RefusalsHaveTheirOwnWords",
+                     "ScreenChoice.ControllerFocusValues"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_display_target(self):
+        """The display Nano draws on (NanoDisplayTarget): a monitor as display 0 takes over, a second
+        screen is another panel, and with the panel as dual screen mode's main screen the monitor is
+        the second screen, where Nano draws nothing (item dualscreen2)."""
+        proc = self.build_and_run("displaytarget")
+        for name in ("DisplayTarget.DualScreenPanelBesideTheMonitor", "DisplayTarget.DualScreenPanelAsTheMainScreen",
+                     "DisplayTarget.DualScreenWaitsForThePanel"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_gtest_stand_in_reports_failures(self):

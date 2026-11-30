@@ -5,8 +5,13 @@ and sticks there, a key waits only for its own display, a touch on the second sc
 the main screen's queue nor runs the focus path, and the gamepad bridge and PhoneWindowManager take
 the main screen's app as the foreground app. Nano has no Controller Screen and no focus pin; its
 Quick Menu has a Second Screen App submenu. The built-in pad's keys carry no display (an idc).
+And item dualscreen2 (build 43, owner request of 2026-11-29): External Display's Main Screen, which
+makes the built-in screen display 0 as a trial system_server holds, and Controller Focus, which
+holds the controller on the top (the monitor) or the bottom (the built-in) screen; both only in
+Dual Screen with a monitor in (dual_screen_43_plan.md section 5).
 Reads the sections of patches/thimsy/0001-thimsy.patch: these files are all in the GammaOS base.
 """
+import json
 import os
 import re
 
@@ -22,6 +27,14 @@ REL_RWC = SERVER + "wm/RootWindowContainer.java"
 REL_WMS = SERVER + "wm/WindowManagerService.java"
 REL_PWM = SERVER + "policy/PhoneWindowManager.java"
 REL_BRIDGE = SERVER + "gamepad/GammapadVibrationBridge.java"
+REL_DMS = SERVER + "display/DisplayManagerService.java"
+REL_SHELL = SERVER + "display/DisplayManagerShellCommand.java"
+REL_EDP = SERVER + "display/ExternalDisplayPolicy.java"
+REL_SA = SERVER + "display/GammaosScreenArrangement.java"
+REL_DC = SERVER + "wm/DisplayContent.java"
+REL_DWS = SERVER + "wm/DisplayWindowSettings.java"
+REL_ROT = SERVER + "wm/DisplayRotation.java"
+REL_SF = "frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp"
 IF = "frameworks/native/services/inputflinger/"
 REL_DISPATCHER = IF + "dispatcher/InputDispatcher.cpp"
 REL_DISPATCHER_TEST = IF + "tests/InputDispatcher_test.cpp"
@@ -39,6 +52,24 @@ DISPATCHER_TESTS = (
     "MonitorsCountForTheirOwnDisplay", "TouchOnTheSecondScreenDoesNotPruneTheMainScreen",
     "GateOff_TouchOnTheSecondScreenPrunesTheQueue", "TouchOnTheMainScreenStillPrunesIt",
     "TapOnTheSecondScreensFocusedAppChangesNoFocus", "GateOff_TapOnTheSecondScreenRunsTheFocusPath",
+    # Controller Focus (item dualscreen2)
+    "ControllerFocus_DeviceKeyGoesToTheHeldScreen", "ControllerFocus_NonPointerMotionGoesToTheHeldScreen",
+    "ControllerFocus_BackGoesThereAndHomeStaysOnTheMain", "ControllerFocus_TouchStaysWhereItIs",
+    "ControllerFocus_InjectedKeyKeepsItsDisplay", "ControllerFocus_NoAppThereGoesToTheMainScreen",
+    "ControllerFocusMain_KeyGoesToTheMainScreen", "GateOff_ControllerFocusDoesNothing",
+)
+# External Display's Main Screen and Controller Focus (item dualscreen2): their rows, their
+# descriptions, Keep This Main Screen?, and what Nano says about a swap.
+DUAL2_STRINGS = (
+    "Main Screen", "Controller Focus", "Keep This Main Screen?",
+    "The screen for games, the home and the controller in Dual Screen. The built-in screen shows for 15 s; "
+    "choose Keep to keep it.",
+    "Where the controller goes in Dual Screen. Top Screen is the monitor, Bottom Screen the built-in screen. "
+    "Touch goes to the screen you touch.",
+    "The built-in screen is now the main screen. The monitor is main again in %d s.",
+    "Close the game's second screen first", "Close the game to change the main screen",
+    "Wait a moment, then try again", "The main screen could not be changed",
+    "The built-in screen is the main screen", "Make the monitor the main screen first",
 )
 # Quick Menu > Second Screen App's rows, and the strings the old controller hand-over had.
 NEW_STRINGS = ("Second Screen App", "Move to Main Screen")
@@ -97,14 +128,23 @@ class Framework(Sections):
         self.assertNotIn("if (forceDefaultFocus) {", self.left(REL_RWC))
 
     def test_the_controller_never_names_a_display(self):
+        # Every device key and non-pointer motion is given the controller's display: none (the
+        # main screen) unless Controller Focus holds it on the second screen and an app there has
+        # focus.
         d = self.added(REL_DISPATCHER)
-        cleared = r"\s*mainArgs\.displayId = ADISPLAY_ID_NONE;\n"
-        self.assertRegex(d, r"if \(args\.displayId != ADISPLAY_ID_NONE && "
-                            r"!\(args\.policyFlags & POLICY_FLAG_INJECTED\) &&\n\s*" + GATE + r"\) \{\n"
-                            r"\s*NotifyKeyArgs mainArgs\(args\);\n" + cleared + r"\s*notifyKey\(mainArgs\);")
+        held = (r"\s*if \(target != ADISPLAY_ID_NONE\) \{(?:   // [^\n]*)?\n\s*std::scoped_lock _l\(mLock\);\n"
+                r"\s*if \(mFocusedApplicationHandlesByDisplay\.find\(target\) ==\n"
+                r"\s*mFocusedApplicationHandlesByDisplay\.end\(\) &&\n"
+                r"\s*mFocusResolver\.getFocusedWindowToken\(target\) == nullptr\) \{\n"
+                r"\s*target = ADISPLAY_ID_NONE;\n\s*\}\n\s*\}\n\s*if \(args\.displayId != target\) \{\n")
+        self.assertRegex(d, r"if \(!\(args\.policyFlags & POLICY_FLAG_INJECTED\) && " + GATE + r"\) \{\n"
+                            r"\s*int32_t target = gammaosControllerKeyDisplay\(args\.keyCode\);\n" + held
+                            + r"\s*NotifyKeyArgs mainArgs\(args\);\n\s*mainArgs\.displayId = target;\n"
+                            r"\s*notifyKey\(mainArgs\);")
         self.assertRegex(d, r"!isFromSource\(args\.source, AINPUT_SOURCE_CLASS_POINTER\) &&\n\s*" + GATE
-                         + r"\) \{\n\s*NotifyMotionArgs mainArgs\(args\);\n" + cleared
-                         + r"\s*notifyMotion\(mainArgs\);")
+                         + r"\) \{\n\s*int32_t target = gammaosControllerDisplay\(\);\n" + held
+                         + r"\s*NotifyMotionArgs mainArgs\(args\);\n\s*mainArgs\.displayId = target;\n"
+                         r"\s*notifyMotion\(mainArgs\);")
         # A touch on the second screen no longer moves the controller there (Last Touched).
         self.assertNotIn("panel_touch", self.left(REL_DISPATCHER))
 
@@ -150,7 +190,7 @@ class Framework(Sections):
     def test_a_tap_on_the_second_screens_focused_activity_moves_nothing(self):
         # Only its focused activity: a tap on another activity there (a split) still focuses it.
         wms = self.added(REL_WMS)
-        self.assertRegex(wms, r"dc\.isGammaosDualScreenPanel\(\)\n\s*&& w\.mActivityRecord != null "
+        self.assertRegex(wms, r"dc\.isGammaosDualScreenSecondary\(\)\n\s*&& w\.mActivityRecord != null "
                               r"&& w\.mActivityRecord == dc\.mFocusedApp\) \{\n"
                               r"\s*updateFocusedWindowLocked\(")
         self.assertNotIn("task.getRootTask() == dc.getFocusedRootTask()", wms)
@@ -163,6 +203,119 @@ class Framework(Sections):
         self.assertNotIn("sys.gammaos.nano.focus.display", chord)
         self.assertNotIn("screenChordOverApp", chord)
         self.assertIn("&& nanoFunctionOverApp(policyFlags, mNanoChordArmed && mNanoChordHome)\n", chord)
+
+
+class MainScreen(Sections):
+    """Main Screen: with the panel as main the monitor takes the second screen's id, and the swap is
+    held, guarded and paced in the framework. Every rule is gated on dual screen mode."""
+
+    def test_the_mapper_arranges_the_main_screen_asked_for(self):
+        ldm = self.added(REL_LDM)
+        self.assertIn("currentAddress, panels, monitors, mGammaosPanelAddress, mode, mGammaosMainArranged);", ldm)
+        self.assertIn("mGammaosMainArranged = mode == GammaosScreenArrangement.Mode.DUAL\n"
+                      "                && gammaosWantMainPanelLocked();", ldm)
+        # The monitor as the second screen takes the kept panel's id: a swap is an exchange of two
+        # logical displays, each keeping its apps.
+        self.assertIn("address.equals(roleMonitor) ? gammaosRoleIdLocked(plan.panel) : null);", ldm)
+        # The trial ends when dual screen mode or the monitor does; it is reverted after TRIAL_MS.
+        self.assertIn("if (!dual && mGammaosMainTrial != null) {", ldm)
+        self.assertIn("}, GammaosScreenArrangement.TRIAL_MS);", ldm)
+        # One swap at a time, SWAP_GAP_MS apart; refused for the plan's reasons.
+        self.assertIn("GammaosScreenArrangement.swapRefusal(dual, resolutionTrial,\n"
+                      "                mGammaosPresentations.size() > 0, gameRestarts, gammaosSinceSwapMs());", ldm)
+        self.assertIn("if (gammaosSinceSwapMs() >= GammaosScreenArrangement.SWAP_GAP_MS) {", ldm)
+        # It publishes the main screen and the controller's display with the second screen.
+        self.assertIn("SystemProperties.set(GammaosScreenArrangement.MAIN_NOW_PROP, main);", ldm)
+        self.assertIn("SystemProperties.set(GammaosScreenArrangement.CONTROLLER_PROP,", ldm)
+        sa = self.added(REL_SA)
+        for prop in ('MAIN_PROP = "persist.gammaos.display.main";', 'MAIN_NOW_PROP = "sys.gammaos.display.main_now";',
+                     'CONTROLLER_FOCUS_PROP = "persist.gammaos.display.ctrl_focus";',
+                     'CONTROLLER_PROP = "sys.gammaos.display.controller";'):
+            self.assertIn(prop, sa)
+
+    def test_the_display_service_follows_a_swap(self):
+        dms = self.added(REL_DMS)
+        # Each power controller follows its display's new device, only for a swap of the main
+        # screen or a switch into or out of dual screen mode with the panel kept as main (docked and
+        # mirror plug-ins as before).
+        self.assertRegex(dms, r"final boolean gammaosMainSwap = mLogicalDisplayMapper\.gammaosSwappingLocked\(\);\n"
+                              r"\s*if \(gammaosMainSwap\) \{\n\s*gammaosTellPowerControllerLocked\(display\);")
+        ldm = self.added(REL_LDM)
+        self.assertIn("final boolean panelMain = dual && mGammaosMainArranged;\n"
+                      "        mGammaosMainLayout = panelMain || mGammaosPanelMain;\n", ldm)
+        self.assertIn("return mGammaosSwapping || mGammaosMainLayout;", ldm)
+        # A display that is gone holds no presentation that would refuse every swap.
+        self.assertIn("if (mLogicalDisplays.get(mGammaosPresentations.keyAt(i)) == null) {", ldm)
+        # The old external display modes are not cleared for the panel made main, the monitor in.
+        self.assertIn("if (display.getDisplayInfoLocked().type == Display.TYPE_INTERNAL && !gammaosMainSwap) {", dms)
+        self.assertIn("mLogicalDisplayMapper.gammaosPresentationLocked(displayId, isShown);", dms)
+        # A game whose manifest doesn't say so would restart on the new screen: refused.
+        self.assertIn("ai.category == android.content.pm.ApplicationInfo.CATEGORY_GAME", dms)
+        self.assertIn('case "gammaos-main":\n                return gammaosMain();', self.added(REL_SHELL))
+        # The monitor as the second screen is never held back for a connect dialog nor heat.
+        self.assertIn("&& !logicalDisplay.isGammaosSecondaryPanelLocked();", self.added(REL_EDP))
+
+    def test_window_manager_takes_either_screen_as_the_second(self):
+        dc = self.added(REL_DC)
+        self.assertIn("boolean isGammaosDualScreenSecondary() {", dc)
+        self.assertIn("(mDisplayInfo.type == Display.TYPE_INTERNAL\n"
+                      "                        || mDisplayInfo.type == Display.TYPE_EXTERNAL)", dc)
+        for rel in (REL_RWC, REL_WMS, REL_DC):
+            self.assertNotIn("isGammaosDualScreenPanel", self.left(rel), rel)
+        # The monitor anywhere shows its own landscape mode; forced sizes stay display 0's rule.
+        self.assertIn("static boolean gammaosRotationLocked(@NonNull DisplayContent dc) {", self.added(REL_DWS))
+        self.assertIn("final boolean ignoreOrientationRequest = gammaosRotationLocked(dc)", self.added(REL_DWS))
+        self.assertIn("if (DisplayWindowSettings.gammaosRotationLocked(mDisplayContent)) {", self.added(REL_ROT))
+
+    def test_surfaceflinger_paces_from_the_main_screen(self):
+        sf = self.added(REL_SF)
+        self.assertIn('base::GetProperty("sys.gammaos.display.main_now"s, ""s) == "panel";', sf)
+        self.assertIn('if (mode == "dual") return !gammaPanelIsMain();', sf)
+        self.assertRegex(sf, r"\} else if \(!activeIsInternal && gammaPanelIsMain\(\)\) \{\n"
+                             r"(?:.*\n){2}\s*return id && d\.isPoweredOn\(\) && "
+                             r"d\.getLayerStack\(\) == ui::DEFAULT_LAYER_STACK &&")
+
+    def test_controller_focus_in_the_dispatcher(self):
+        d = self.added(REL_DISPATCHER)
+        self.assertIn('base::GetIntProperty<int32_t>("sys.gammaos.display.controller", ADISPLAY_ID_NONE);', d)
+        # Only the second screen counts, and only in dual screen mode.
+        self.assertIn("return id == second ? second : ADISPLAY_ID_NONE;", d)
+        self.assertIn("if (keyCode == AKEYCODE_HOME || keyCode == AKEYCODE_APP_SWITCH) return ADISPLAY_ID_NONE;", d)
+        self.assertIn("void gammaosSetControllerDisplayForTest(std::optional<int32_t> displayId) {", d)
+        self.assertIn("void gammaosSetControllerDisplayForTest(std::optional<int32_t> displayId);",
+                      self.added(REL_DISPATCHER_TEST))
+
+    def test_nano_shows_the_rows_only_in_dual_screen_with_a_monitor(self):
+        menu = self.added(NANO + "NanoMenuPS3Menu.cpp")
+        self.assertIn("if (mainScreenRowsShown()) mainScreenRows(out, QA_MAIN_SCREEN);", menu)
+        self.assertIn('{"Controller Focus", SettingSource::kProp, "persist.gammaos.display.ctrl_focus", "main",\n'
+                      '     "main:Main Screen,top:Top Screen,bottom:Bottom Screen"},', menu)
+        self.assertIn('externalDisplayMode() + "|" + monitorModeSig() + "|" + mainScreenSig() == mExtDisplaySig', menu)
+        mon = self.added(NANO + "NanoMenuMonitorMode.cpp")
+        self.assertIn("return nanoscreen::dualScreenRowsShown(externalDisplayMode(),\n"
+                      '                                           property_get_int32("sys.gammaos.display.second", -1));',
+                      mon)
+        self.assertIn('runDisplayCmd("gammaos-main", args, &out);', mon)
+        self.assertIn("mainScreenCall(MSC_TRY, nanoscreen::mainTryArgs(panel, game));", mon)
+        self.assertIn('mainScreenCall(MSC_KEEP, "keep")', mon)
+        self.assertIn('mPs3DlgTitle = "Keep This Main Screen?";', mon)
+        self.assertIn("if (mainScreenDlgGuard()) return true;", mon)
+        # The Switch Screen chord works with either screen main.
+        overlay = self.added(NANO + "NanoMenuOverlay.cpp")
+        self.assertIn("    if (!mDualPanel && !mMonitorSecond) return;", overlay)
+        self.assertIn("    if (mDualPanel || mMonitorSecond) screenSwapPoll();", overlay)
+
+    def test_every_language_has_the_main_screen_strings(self):
+        langs = [rel for rel in self.sections if rel.startswith(REL_I18N) and rel.endswith(".json")]
+        self.assertEqual(len(langs), 21)
+        for rel in langs:
+            for key in DUAL2_STRINGS:
+                k = re.escape(json_key(key))
+                self.assertRegex(self.added(rel), r'(^|\n) %s: "[^"]+",?(\n|$)' % k, (rel, key))
+
+
+def json_key(text):
+    return json.dumps(text, ensure_ascii=False)
 
 
 class Nano(Sections):

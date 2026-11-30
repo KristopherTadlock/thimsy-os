@@ -1845,7 +1845,8 @@ another one.
   blanks the monitor for a second or more.
 - **In Dual Screen** the monitor paces both screens, so modes below 50 Hz are
   not offered there, and a kept one is not used (Auto instead; it still
-  applies in Docked and Mirror).
+  applies in Docked and Mirror). With the Cube's screen as main screen the
+  Cube's screen paces instead.
 - **Not offered:** anything 3840 or more wide but TV 4K at 30 Hz and 4K at
   60 Hz 4:2:0 (the driver drops it: cinema 4096x2160, say); nothing smaller
   than 640x480.
@@ -1925,14 +1926,47 @@ Nano's menus show on the Cube's screen.
   that app (Search opens it there too). The Quick Menu moves a running app to
   the other screen when nothing is open there, without restarting it (from
   the home Nano starts at boot, an app moving to the monitor starts again).
-- **Who gets the controller:** always the monitor, the main screen. The Cube's
-  screen is for touch: its app has its own focus and its keyboard shows there,
-  so you can use a browser there while the game keeps every button press. To
-  use that app with the controller, move it to the monitor (Quick Menu >
-  Second Screen App > Move to Main Screen). Anbernic + the **Switch Screen
-  Button** (Hotkeys, the top button by default) is kept for Swap Screens: for
-  now the monitor only glows at its edges, and Nano's menus say "Swap Screens
-  comes later".
+- **Who gets the controller:** the main screen (the monitor by default). The
+  other screen is for touch: its app has its own focus and its keyboard shows
+  there, so you can use a browser there while the game keeps every button
+  press. To use that app with the controller, move it to the main screen
+  (Quick Menu > Second Screen App > Move to Main Screen), or use Controller
+  Focus (below). Anbernic + the **Switch Screen Button** (Hotkeys, the top
+  button by default) is kept for Swap Screens: for now the main screen only
+  glows at its edges, and Nano's menus say "Swap Screens comes later". Main
+  Screen (below) swaps the screens from the menu.
+- **Main Screen** (Settings > Display Settings > External Display, and the
+  Quick Menu's copy; shown only in Dual Screen with a monitor in): **Monitor**
+  (the default) or **Built-in Screen**. The main screen is Android's display 0:
+  games, Nano's home and the controller are there. Built-in Screen swaps the
+  screens: the game moves to the Cube's screen without restarting, and the
+  app on the Cube's screen moves to the monitor. It runs as a trial: Keep This
+  Main Screen? shows on the Cube's screen, and after 15 s the monitor is the
+  main screen again unless you choose Keep. Monitor swaps back at once.
+  - With the Cube's screen main, Nano works there as on a handheld, with
+    touch. The monitor is the second screen: it shows only the app moved
+    there (black with none), has no touch and no mouse pointer, and Nano
+    draws nothing on it. Controller Focus > Top Screen drives its app with
+    the controller. Apps open on the Cube's screen then; Open on Monitor and
+    Open on Built-in Screen apply while the monitor is main.
+  - A swap is refused while a game Nano started would restart on the new
+    screen (an Android game whose manifest doesn't say it is a game), while
+    the DS player runs, while an emulator shows its second screen (Azahar,
+    WatermelonDS), during Keep This Resolution?, and for 3 s after a swap.
+    Output Resolution waits until the monitor is main again.
+  - The choice is kept across reboots and plug-ins: with Built-in Screen
+    kept, a monitor plugged in becomes the second screen, nothing moves, and
+    Nano says "The built-in screen is the main screen". Leaving Dual Screen
+    or unplugging puts the game on display 0 as before (on the monitor in
+    Docked); the app on the monitor closes.
+- **Controller Focus** (same place, same rule): **Main Screen** (the
+  default, the rule above), **Top Screen** or **Bottom Screen**. Top is the
+  monitor and Bottom the Cube's screen, as in the DSi home's top and bottom
+  screens, whichever of them is main. The controller (pads, the built-in
+  controls, keyboards) goes to the app on the chosen screen; with no app
+  there it goes to the main screen. Home stays with the main screen, and
+  touch always goes to the screen you touch. Nano's own menus still take the
+  controller.
 - **Keys:** the Anbernic button always opens the menu over the game, and Back
   goes to the game. Quick Menu > Second Screen App > Back goes back in the
   Cube's app; Close closes it.

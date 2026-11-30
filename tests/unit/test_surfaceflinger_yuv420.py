@@ -52,8 +52,9 @@ T3_BLOBS = {
 # Build 43 changes some of them and adds two: one for the monitor vsync watchdog's grace after a
 # mode switch (refresh_matching_plan.md 5.5), one for a monitor in DPU1's bypass, which gets one
 # layer (tests/unit/test_surfaceflinger_bypass.py). The converter lets go of a fence fd before
-# eglCreateSyncKHR takes it (tests/unit/test_nano_mode_stability.py). Their blobs after it. Those
-# have not run on a Cube yet.
+# eglCreateSyncKHR takes it (tests/unit/test_nano_mode_stability.py). SurfaceFlinger.cpp paces from
+# the panel while it is dual screen mode's main screen (tests/unit/test_dual_screen.py). Their blobs
+# after it. Those have not run on a Cube yet.
 BUILD43_BLOBS = {
     CE + "include/compositionengine/Output.h": "f92cbfb4c3a4422b4d9651b73857013b84e8afba",
     CE + "include/compositionengine/impl/Output.h": "5a6b719d91a824d0c712e71e20368f4e00839475",
@@ -64,7 +65,7 @@ BUILD43_BLOBS = {
     CE + "src/ThimsyYuv420Converter.cpp": "67e84acee5d5d189609c1da6d468f361b2d4471f",
     SF + "GammaDpuBypass.h": "758fb6c86b1d8942979d11817588f119182faec8",
     SF + "GammaVsyncWatch.h": "dca7110e8eaf4f1f2c0cb2667ad287565cf1046d",
-    SF + "SurfaceFlinger.cpp": "c026924f06133199157f6ed99daaa179547178d4",
+    SF + "SurfaceFlinger.cpp": "d4cfcf635ac17836469f3f887390f1784117be30",
     SF + "SurfaceFlinger.h": "611f2a3b7d3a3ef48c93c0b2377b613a6400ee49",
 }
 BLOBS = {**T3_BLOBS, **BUILD43_BLOBS}

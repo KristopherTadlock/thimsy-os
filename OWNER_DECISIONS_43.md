@@ -693,6 +693,74 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
   - Nano writes 0 to `enable` when the built-in pad is not wanted (for example docked with another pad as player 1) and 1 when it is. That also turns the built-in buttons off, and the sticks come back 1 s after the 1.
 - Changed in review round 3 (fix-review3-3): one screen-off case does not suspend. Asleep on a powered dock, Nano holds `nano_dock` so a controller can wake the Cube (fix-nanousb-6), and `nano_mtp` holds during a copy. Then the thread keeps using about 0.45 of a core with the screen off, for as long as the Cube stays docked. That costs heat, not battery (the dock powers it). Writing 0 to `enable` would not suit it, because it also turns off the buttons meant to wake the Cube. TODO.md has a CPU check for it.
 
+## dualscreen2: Main Screen and Controller Focus in Dual Screen (owner request, 2026-11-29)
+
+### fix-dualscreen2-1: what the top and bottom screens are
+- Request: "force focus on either the top or bottom screen", in External Display, only in Dual Screen with a monitor in.
+- Chosen: Top Screen is the monitor and Bottom Screen the built-in screen, as in Nano's dual screen layouts (the DSi home's top screen on the monitor, its touch screen on the Cube). That holds whichever is the main screen. LogicalDisplayMapper turns the choice (`persist.gammaos.display.ctrl_focus` = main, top or bottom) into a display id each pass (`sys.gammaos.display.controller`, -1 for the main screen). Main Screen, the default, is exactly the phase 1 rule.
+- To change: `GammaosScreenArrangement.controllerDisplay`.
+
+### fix-dualscreen2-2: how Controller Focus moves the controller
+- Chosen: InputDispatcher gives every device key and stick event the held screen's display at `notifyKey` and `notifyMotion`, so the app there gets them while display 0 stays the top focused display (the game keeps its window focus and stays resumed). With no app focused on the held screen the controller goes to the main screen, not nowhere. Back follows the held screen (a pad's B falls back to Back); Home and Recents stay with the main screen. Touch, injected keys and Nano's own menus (`drop_input`) are unchanged. A USB or Bluetooth keyboard follows Controller Focus too (its keys are device keys, dualscreen-D9).
+- Not changed: gammapad's foreground app (profiles, BrowserMode) and PhoneWindowManager's hotkey and hold-to-quit lookups stay display 0's (dualscreen-D8). So BrowserMode does not turn on for a browser on the held screen (its mouse pointer would be on display 0 anyway), and hold to quit closes the main screen's game.
+- To change: `gammaosControllerKeyDisplay` and the first blocks of `notifyKey` and `notifyMotion` (InputDispatcher.cpp); for BrowserMode, `GammapadVibrationBridge.updateForegroundPackage`.
+
+### fix-dualscreen2-3: the trial and its prompt
+- Chosen: Built-in Screen runs as a trial in system_server (LogicalDisplayMapper, `cmd display gammaos-main try panel`), 15 s, like a resolution's: Keep This Main Screen? on the Cube's screen (the new main screen), Revert selected, no answer for its first 0.75 s. Revert, B, another dialog, a system_server restart and the timeout all give the monitor back. Going back to the monitor (the default, and the arrangement Dual Screen always had) is applied at once, with no trial.
+- To change: `gammaosTryMainLocked` (LogicalDisplayMapper.java), `mainScreenChosen` and `mainScreenAsk` (NanoMenuMonitorMode.cpp).
+
+### fix-dualscreen2-4: kept across boots and plug-ins
+- Plan: dual_screen_43_plan.md 5.5. Chosen: `persist.gammaos.display.main` = monitor or panel, written only by Keep or by choosing Monitor. With panel kept, a monitor plugged in (or there at boot) becomes the second screen and nothing moves. Nano's home then says "The built-in screen is the main screen", since the monitor shows nothing until an app is there. Docked and Mirror ignore it.
+- Not done: a fallback after a framework crash with the panel kept. Recovery: unplug the monitor, or `adb shell setprop persist.gammaos.display.main monitor`.
+- To change: `MAIN_PROP` in GammaosScreenArrangement.java; the notice in `mainScreenTick`.
+
+### fix-dualscreen2-5: what a swap moves, and what Nano draws (D1, D2, D10, D11)
+- Chosen: D1 as recommended: the screens' contents swap. The game moves to the Cube's screen without a relaunch (the screen swap game guard), and the second screen's app moves to the monitor. The second screen keeps one logical id (the panel's) whichever device it is, so both displays keep their apps. D2: Nano's menus on the Cube's screen in both arrangements.
+- Chosen, beyond the plan: with the Cube's screen main, Nano runs there as on a handheld and draws nothing on the monitor (no wallpaper, no split ES-DE or DSi home). The monitor shows only the Android app there, black without one. Why: a second Nano layer on a monitor is multi-layer composition on its DPU (the 1440p reboots of test 42), and Nano's second screen surfaces were only ever made for a 720x720 panel. D10: the monitor as second screen is view-only (no touch, the mouse pointer stays on display 0); Controller Focus > Top Screen drives its app.
+- To change: a second screen surface on the monitor would go in `setupSecondaryEglSurfaces` and `followDisplay0` (`Choice.secondMonitor` marks the case).
+
+### fix-dualscreen2-6: when a swap is refused (D19, plan 5.2.10, 5.2.13, 5.6)
+- Chosen: refused outside Dual Screen with a monitor; while a game Nano started runs whose manifest doesn't say it is a game (`CATEGORY_GAME` or `isGame`: the new screen would restart it, as the guard hands the change only to those); while the DS player runs; while any presentation window is shown (an emulator's second screen, which would be left on the wrong screen); during Keep This Resolution?; during another main screen trial; and within 3 s of the last swap (both screens re-apply their modes). So a game that would restart is never swapped.
+- To change: `GammaosScreenArrangement.swapRefusal`, `gammaosMainCommand` (DisplayManagerService.java), `mainScreenChosen`.
+
+### fix-dualscreen2-7: leaving Dual Screen with the Cube's screen main (D16)
+- Chosen: one step in the arrangement. Outside Dual Screen the main screen is ignored, so the game on display 0 lands on the monitor in Docked (or stays on the Cube's screen, mirrored, in Mirror) and the monitor's app closes. That is what the plan's swap back first gives, with one configuration change instead of two. The kept choice stays for the next Dual Screen. Unplugging likewise: only the monitor's display goes.
+- To change: `gammaosArrangeLocked` (LogicalDisplayMapper.java).
+
+### fix-dualscreen2-8: Open on, and the monitor's app (D18)
+- Chosen: with the Cube's screen main, apps open on the main screen; Open on Monitor and Open on Built-in Screen apply while the monitor is main. The Second Screen App submenu is for the Cube's screen's app only, so an app on the monitor as second screen is closed by swapping back (it comes to the Cube's screen) or by leaving Dual Screen.
+- To change: `panelLaunch` and `panelAppTick` (NanoMenuOverlay.cpp) would need the monitor as their second screen.
+
+### fix-dualscreen2-9: sound, pacing and refresh (D13, D20, D21)
+- Chosen: Audio Output unchanged (sound on the monitor unless Built-in Speakers). With the Cube's screen main SurfaceFlinger paces from it (the panel with layer stack 0, while `sys.gammaos.display.main_now` says panel); with the monitor main, as before. `MIN_DUAL_HZ` stays 50. Refresh matching is not changed for the Cube's screen as main.
+- To change: `gammaPanelIsMain` and `gammaMonitorIsActivatable` (SurfaceFlinger.cpp).
+
+### fix-dualscreen2-10: Output Resolution with the Cube's screen main
+- Chosen: refused with "Make the monitor the main screen first": the monitor may show nothing as second screen, so a new resolution can't be judged.
+- To change: `monitorModeOpen` (NanoMenuMonitorMode.cpp).
+
+### fix-dualscreen2-11: rotation, size and keyboard of the monitor as second screen
+- Chosen: the monitor never rotates there (rotation lock and orientation requests as for a monitor at display 0); forced sizes and densities stay display 0's rule. The on-screen keyboard keeps Android's rule for an external display (not local to it), as the monitor has no touch.
+- To change: `DisplayWindowSettings.gammaosRotationLocked`; `DisplayContent.getImePolicy`.
+
+### fix-dualscreen2-12: the Switch Screen chord
+- Chosen: unchanged (the main screen glows, "Swap Screens comes later"), and it now works with either screen main. The owner asked for the menu rows; a swap on the chord would run a trial over a game with no prompt there.
+- To change: `screenSwap` (NanoMenuOverlay.cpp).
+
+### fix-dualscreen2-13: nothing behind a switch
+- Chosen: every part ships on, each gated on Dual Screen with a monitor (`sys.gammaos.display.second`, `main_now`), so Single, Docked and Mirror run the code of before: the arrangement, the power controllers and the old mode cleanup change only while the panel is, or was just, the main screen beside a monitor (a swap, or a switch between Docked and Dual Screen with Built-in Screen kept, which moves both displays' devices as a swap does), SurfaceFlinger only with the panel main, InputDispatcher only with a second screen. The parts judged unsafe were left out instead of switched off: Nano surfaces on the monitor, split homes, Move App (plan phase 2).
+- To change: a kill switch would go in `gammaosWantMainPanelLocked` (LogicalDisplayMapper.java) and `mainScreenRowsShown`.
+
+### fix-dualscreen2-14: what was checked here
+- Checked, on the final patch: the 12 changed Java files compile against the build 43 services jar, and the arrangement check passes (`GammaosScreenArrangementCheck`). InputDispatcher.cpp, SurfaceFlinger.cpp and the changed Nano files pass the AOSP build's own clang command (`-fsyntax-only`); so does InputDispatcher_test.cpp, with libinputdispatcher's command plus the test's include paths. Nano's display target and screen choice tests run with g++ in the quick suite. Not run: inputflinger_tests (needs a build), and nothing on a Cube (TODO.md, item dualscreen2).
+- Text fit: a few translations were shortened to fit the message box at 480x640 (de, fr, ja, nl, ru), a space was added in the Thai Controller Focus text so it wraps, and Finnish "Built-in Screen" is now "Laitteen näyttö" (the old one was 4 px too wide for the side panel; only Main Screen uses that string now).
+- Checked again before the commit, on the tree merged with review rounds 1 to 3: the patch applies to the base with `git apply --cached`, and only the 47 dual screen sections differ from round 3's patch. The same Java and clang checks pass, now against the whole merged directories. The dual screen, Nano unit, text fit, SurfaceFlinger, screen arrangement and patch sync tests pass. The full quick suite ran 608 tests: all passed but the 14 sandboxed runs of the first-boot setup.sh (test_offline_mods, test_setup_sandbox). Those timed out because `sync` hung in the build PC's WSL on a virtual disk that had dropped out. setup.sh is not part of this item; run those two files again on a healthy WSL.
+
+### fix-dualscreen2-15: the names of the choices
+- Request: Main Screen "External (default) or Cube"; Controller Focus "Main screen / Top screen / Bottom screen".
+- Chosen: Main Screen offers Monitor and Built-in Screen, the words Nano already uses for the two screens (Open on Monitor, Open on Built-in Screen, Audio Output's Monitor). Controller Focus offers Main Screen, Top Screen and Bottom Screen, as asked, in Nano's title case.
+- To change: the options in `mainScreenOpen` and `mainScreenRows` (NanoMenuMonitorMode.cpp) and the Controller Focus binding in `kPs3Bindings` (NanoMenuPS3Menu.cpp), with new i18n keys in all 21 files.
+
 ## review43fix round 1: fixes from the first review of the owner bug fixes (2026-11-30)
 
 ### fix-review1-1: the USB-C monitor try waits for Nano's USB set-up, and the USB-A rule is gone

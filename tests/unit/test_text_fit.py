@@ -6,7 +6,9 @@ box. The toast "Games get <the combo>" fits the XMB clock bar without scrolling.
 "Swap Screens comes later" (dual_screen_43_plan.md 4.3), and Output Resolution's description, its
 "(native)" entry and its Auto row (auto_native_resolution_plan.md; the choices in the PS3 side panel).
 And the dock notices (item docknotice, NanoMenuMtp.cpp's showDockNotice) fit the centred message box
-on one line each, in every language.
+on one line each, in every language. So do External Display's Main Screen and Controller Focus
+(item dualscreen2): their descriptions in 4 lines, their choices in the side panel, and what Nano says
+about the main screen in the message box.
 
 Uses Nano's own wrap (NanoTextWrap.cpp as patches/thimsy/0001-thimsy.patch creates it, built with
 g++ beside tests/fixtures/nano_textwrap/fit.cpp) and the device's fonts from the AOSP tree, measured
@@ -97,6 +99,21 @@ OLD = ("Off: the controller reaches apps as a plain gamepad, with no browser con
        "%1$s + this button closes the game and returns to the menu, as holding the %1$s button or Start + "
        "Select for 3 seconds does. The emulator saves first where it can. Off by default.",
        "Games get Start + Select")
+# External Display's Main Screen and Controller Focus (item dualscreen2, NanoMenuMonitorMode.cpp): the
+# descriptions, the choices of both side panels, and the messages (showXmbMessage, one line each; the
+# refusals are in NanoScreenChoice.h's mainRefusalMessage).
+REL_CHOICE = NANO + "/NanoScreenChoice.h"
+MAIN_DESC = ("The screen for games, the home and the controller in Dual Screen. The built-in screen shows for "
+             "15 s; choose Keep to keep it.")
+FOCUS_DESC = ("Where the controller goes in Dual Screen. Top Screen is the monitor, Bottom Screen the built-in "
+              "screen. Touch goes to the screen you touch.")
+MAIN_CHOICES = ("Monitor", "Built-in Screen", "Main Screen", "Top Screen", "Bottom Screen")
+MAIN_MESSAGES = ("The built-in screen is the main screen", "Make the monitor the main screen first",
+                 "Close the game to change the main screen")
+MAIN_REFUSALS = ("Close the game's second screen first", "Close the game to change the main screen",
+                 "Wait a moment, then try again", "The main screen could not be changed")
+MAIN_KEEP = ("Keep This Main Screen?",
+             "The built-in screen is now the main screen. The monitor is main again in %d s.")
 # Screens the descriptions must fit in 4 lines, and the portrait one where the cap is larger.
 SCREENS = ((640, 480), (720, 720), (1280, 720))
 PORTRAIT = (480, 640)
@@ -420,7 +437,7 @@ class Fit(util.TestCase):
     def check_screen(self, exe, work, w, h):
         g = desc_geometry(w, h)
         cases = []
-        for key in (DESC, DESC_OFF, HOTKEYS, SWAP_DESC, MON_DESC):
+        for key in (DESC, DESC_OFF, HOTKEYS, SWAP_DESC, MON_DESC, MAIN_DESC, FOCUS_DESC):
             for lang, text in self.texts(key):
                 cases.append((lang, key[:12], self.widest(text, g["em"])))
         px = raster(g["em"])
@@ -457,6 +474,81 @@ def message_geometry(w, h):
     the box centred and no wider than the screen. No wrap: one line each."""
     sf = max(0.5, min(w / 1080.0, h / 720.0))
     return dict(em1=16 * 2.5 * sf, em2=16 * 1.5 * sf, room=w - 2 * 24.0 * sf)
+
+
+class MainScreen(util.TestCase):
+    """Main Screen and Controller Focus (item dualscreen2): Nano uses the strings, every language
+    translates them, and the choices and messages fit (the descriptions are in Fit)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.sections = monaudio.sections(util.slurp(PATCH, text=True))
+        paths = [os.path.join(util.AOSP, rel) for rel in FONTS]
+        cls.chain = [Font(p) for p in paths] if all(map(os.path.isfile, paths)) else None
+
+    def test_nano_uses_them(self):
+        monitor = literals(monaudio.added(self.sections[REL_MONMODE]))
+        for key in (MAIN_DESC, FOCUS_DESC) + MAIN_MESSAGES + MAIN_KEEP:
+            self.assertIn(key, monitor)
+        choice = literals(monaudio.added(self.sections[REL_CHOICE]))
+        for key in MAIN_REFUSALS:
+            self.assertIn(key, choice)
+
+    def test_every_language_translates_them(self):
+        conv = re.compile(r"%(?:[0-9]+\$)?[sd]")
+        keys = (MAIN_DESC, FOCUS_DESC, "Main Screen", "Controller Focus") + MAIN_MESSAGES + MAIN_REFUSALS + MAIN_KEEP
+        for key in keys:
+            found = translations(self.sections, key)
+            self.assertEqual(len(found), 21, key)
+            for lang, text in found.items():
+                self.assertTrue(text and text.strip(), f"{lang}: {key!r} is not translated")
+                self.assertNotEqual(text, key, f"{lang}: {key!r} is English")
+                self.assertEqual(conv.findall(text), conv.findall(key), (lang, key))
+                self.assertEqual(text.count("%"), key.count("%"), (lang, key))
+
+    def texts(self, key):
+        found = translations(self.sections, key)
+        return [("en", key)] + sorted((lang, text) for lang, text in found.items() if text)
+
+    def existing(self, key):
+        """KEY in English and in each language file as the patch leaves it (a string Nano had)."""
+        out = [("en", key)]
+        for rel, lines in sorted(self.sections.items()):
+            if rel.startswith(REL_I18N) and rel.endswith(".json"):
+                m = re.search(r'^[ +] %s: ("(?:[^"\\]|\\.)*"),?$' % re.escape(json.dumps(key, ensure_ascii=False)),
+                              "\n".join(lines), re.M)
+                if m:
+                    out.append((rel[len(REL_I18N):-5], json.loads(m.group(1))))
+        return out
+
+    def test_choices_fit_the_side_panel(self):
+        """Both side panels' choices are drawn at full size at 640x480, 720x720 and 1280x720."""
+        if self.chain is None:
+            self.skipTest("the device fonts aren't in the AOSP tree ($AOSP)")
+        bad = []
+        for w, h in SCREENS:
+            g = side_panel_geometry(w, h)
+            for key in MAIN_CHOICES:
+                texts = self.texts(key) if key == "Main Screen" else self.existing(key)
+                for lang, text in texts:
+                    px = width(self.chain, text, g["em"])
+                    if px > g["room"]:
+                        bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {g['room']:.0f}")
+        self.assertEqual(bad, [])
+
+    def test_messages_fit(self):
+        """Each message fits the message box on one line at 640x480, 720x720, 1280x720 and 480x640."""
+        if self.chain is None:
+            self.skipTest("the device fonts aren't in the AOSP tree ($AOSP)")
+        bad = []
+        for w, h in SCREENS + (PORTRAIT,):
+            g = message_geometry(w, h)
+            for key in sorted(set(MAIN_MESSAGES + MAIN_REFUSALS)):
+                for lang, text in self.texts(key):
+                    px = width(self.chain, text, g["em1"])
+                    if px > g["room"]:
+                        bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {g['room']:.0f}")
+        self.assertEqual(bad, [])
 
 
 class DockNotice(util.TestCase):
