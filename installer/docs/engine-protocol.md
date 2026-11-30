@@ -623,7 +623,7 @@ One line: the products of the cards file, each with its exact devices.
  "products":[{"id":"anbernic-rg-arc-d","name":"Anbernic RG ARC-D","maker":"Anbernic",
    "family":"rk3566","soc":"Rockchip RK3566","questions":[],
    "devices":[{"id":"anbernic-rg-arc-d","answers":{},"status":"imported","level":"built",
-     "installable":true,"reason":null,"min_bytes":7000000000,"download_bytes":655827200}]}]}
+     "installable":true,"reason":null,"min_bytes":7000000000,"download_bytes":612203610}]}]}
 ```
 - `source`: `bundled` (the copy built into the installer,
   `installer/catalog/linux/cards.json`), `file` (`--cards`), or `none` (no
@@ -743,11 +743,13 @@ One line:
  "release":"0.1.0-alpha1","installable":true,"reason":null,"level":"built",
  "parts":[{"name":"idbloader","title":"Boot loader","bytes":1048576,"download_bytes":180224}],
  "image_bytes":2660237312,
- "firmware":{"files":284,"bytes":43827200,"sources":["ROCKNIX 20261101","linux-firmware 20260309"],
+ "firmware":{"files":5,"bytes":203610,"sources":["ROCKNIX 20261101","linux-firmware 20260309"],
    "list":[{"path":"rtw88/rtw8821c_fw.bin","purpose":"wifi","source":"linux-firmware 20260309",
      "licence":"…","licence_note":null,"bytes":139472}]},
- "packs":[{"id":"usb-wifi","name":"…","default":false,"on":false,"bytes":1234}],
- "download_bytes":655827200,"min_bytes":7000000000,"recommended_bytes":32000000000,
+ "packs":[{"id":"usb-adapters","name":"USB Wi-Fi and Bluetooth adapters",
+   "summary":"Firmware for USB Wi-Fi and Bluetooth adapters","note":null,
+   "default":false,"fits":true,"on":false,"bytes":4800000}],
+ "download_bytes":612203610,"min_bytes":7000000000,"recommended_bytes":32000000000,
  "space":null,
  "guides":{"insert":[{"title":"…","body":"","link":null}],"boot":[…],"first_boot":[…],"notes":[…]}}
 ```
@@ -756,11 +758,35 @@ One line:
   "System", "Settings partition"); `bytes` is the decompressed image,
   `download_bytes` the compressed file and its bmap.
 - `firmware`: the files the card's info partition will hold (the device's
-  `file` entries and the packs that are on), with where each comes from and
-  its licence as the catalog records it (recorded, never used to leave a
-  file out).
-- `packs`: the device's optional firmware packs; `on` is the default packs
-  and the ones `--pack` turned on. An unknown pack is `bad_input`.
+  own `file` entries and the packs that are on), with where each comes from
+  and its licence as the catalog records it (recorded, never used to leave
+  a file out). Each device has its own list (OA-62): only the firmware its
+  hardware loads, not the family's whole set. The figures are the Anbernic
+  RG ARC-D's own list as the fork measured it at linux-firmware 20261124:
+  5 files, 203,610 bytes (its Wi-Fi and Bluetooth chip and
+  `regulatory.db`). The pack's `bytes` is approximate: the pack is
+  4,864,795 bytes on the largest devices (the fork's firmware-sizes.md,
+  section 11), and 62 files on the RG ARC-D.
+- `packs`: the device's firmware packs. There is one,
+  `usb-adapters` (DEVICE-CATALOG 4.3, OA-62): the firmware of common USB
+  Wi-Fi and Bluetooth adapters. `name` and `summary` are the installer's
+  own translated words for the pack id ("USB Wi-Fi and Bluetooth
+  adapters", "Firmware for USB Wi-Fi and Bluetooth adapters"; another id
+  shows the catalog's `name`). `default` is true on a device whose Wi-Fi
+  comes from a USB adapter: the pack is then always on the card, `--pack`
+  or not, and `note` says why ("Always on for this device: its Wi-Fi comes
+  from a USB adapter."). `on` is the default packs and the ones `--pack`
+  turned on. `bytes` is what the pack adds: its files the device's own
+  list doesn't hold. `fits` is whether the info partition holds the
+  device's own firmware, the default packs and this one, by the FAT
+  writer's count; when it is false, `note` says "It doesn't fit on this
+  device's card, so it can't be added." A pack is on the card whole or not
+  at all: nothing is left out to make room. `--pack` with a pack that
+  doesn't fit is refused (`bad_input`, hint "This extra doesn't fit on
+  this device's card. Turn it off, then try again."), here and in
+  `card-write`; an unknown pack is `bad_input` too. A default pack that
+  doesn't fit refuses the whole cards file when it is loaded
+  (`bad_package`).
 - `space` (with `--keep-in DIR`): `{"need","free","ok","reason","hint"}` as
   the `space` command has them, `need` being what isn't in
   `DIR/cache/linux` yet.
@@ -780,7 +806,7 @@ Streaming, logged. Stages, in order (titles translated):
 
 | `stage` | Title | What |
 |---|---|---|
-| `check` | Checking | the device is installable; a fresh listing has the drive, with the same fingerprint, not read-only, large enough; the games-drive choice fits the card |
+| `check` | Checking | the device is installable; the packs asked for are known and fit (`bad_input` otherwise, before the drive is looked at or anything downloaded); a fresh listing has the drive, with the same fingerprint, not read-only, large enough; the games-drive choice fits the card |
 | `fetch_firmware` | Downloading the firmware | each firmware file from its addresses, checked by size and sha256 (into `DIR/cache/linux` with `--keep-in`, else a temporary folder), then read into memory; the info partition made in memory; each part's bmap downloaded (not on a dry run) |
 | `download` | Downloading | (only with `--keep-in`) every part downloaded into `DIR/cache/linux` and checked, before the card is touched |
 | `unmount` | Getting the card ready | the card's volumes unmounted (the host's drive layer) |
@@ -794,7 +820,7 @@ Streaming, logged. Stages, in order (titles translated):
 
 ```json
 {"type":"result","ok":true,"device":"anbernic-rg-arc-d","drive":"\\.\PhysicalDrive3",
- "release":"0.1.0-alpha1","parts":5,"firmware_files":284,"firmware_bytes":43827200,
+ "release":"0.1.0-alpha1","parts":5,"firmware_files":5,"firmware_bytes":203610,
  "packs":[],"library":"erased","dry_run":false,"disk_guid":"…","verified":true,"ejected":true,
  "drive_after":{"path":"\\.\PhysicalDrive3","serial":"…","bytes":31914983424,"fingerprint":"…"},
  "kept":null,"plan":["…"],"guides":{…}}

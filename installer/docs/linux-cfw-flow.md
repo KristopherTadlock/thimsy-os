@@ -217,9 +217,12 @@ Done.
 ┌ What will be downloaded ──────────────────────────────────────┐
 │ Thimsy Linux 0.1.0-alpha1 for the Anbernic RG ARC-D   612 MB  │
 │   ▸ 5 parts: boot loader, kernel, system, settings            │
-│ Device firmware: 284 files from linux-firmware and ROCKNIX 44 MB│
+│ Device firmware: 5 files (linux-firmware, ROCKNIX)    204 KB  │
 │   ▸ Files and licences                                        │
-│ Total: 656 MB, written straight to the card.                  │
+│ Extras                                                        │
+│   [ ] USB Wi-Fi and Bluetooth adapters                        │
+│       Firmware for USB Wi-Fi and Bluetooth adapters · 4.8 MB  │
+│ Total: 612 MB, written straight to the card.                  │
 │ ▸ Advanced: [ ] Keep a copy on this computer  [Folder…]      │
 └───────────────────────────────────────────────────────────────┘
 ```
@@ -227,9 +230,21 @@ Done.
 - From `card-plan` (section 5.3): the release and the card's parts (each
   with what it is, "Boot loader", "Boot loader (second stage)", "Linux kernel
   and device tree", "System", "Settings partition", and its download size),
-  the firmware (count, size, where from), each optional pack with a switch
-  (none in the first pass; off unless the catalog says otherwise), and the
-  total.
+  the firmware (count, size, where from), each pack with a switch, and the
+  total. The firmware is the device's own list (OA-62), not the family's:
+  204 KB in 5 files on the RG ARC-D, under 4 MB on every Rockchip, Allwinner
+  and Amlogic device, and up to about 45 MB on the Qualcomm ones (the AYN
+  Thor; the fork's firmware-sizes.md, section 11).
+- The pack: "USB Wi-Fi and Bluetooth adapters", with "Firmware for USB
+  Wi-Fi and Bluetooth adapters" and its size under it. Off unless the
+  catalog says otherwise. On a device whose Wi-Fi comes from a USB adapter
+  it is on by default: the switch is on and can't be turned off, and a line
+  under it says "Always on for this device: its Wi-Fi comes from a USB
+  adapter." A pack that doesn't fit the card's info partition with the
+  device's own firmware has its switch off and disabled, and a line in the
+  error colour says "It doesn't fit on this device's card, so it can't be
+  added." It is never squeezed in: the engine refuses it (`bad_input`) if
+  it is asked for anyway. Review lists the packs that are on ("Extras").
 - "Files and licences" expands to each firmware file: its path, what it is
   for (Wi-Fi, Bluetooth, GPU…), where it comes from, and its licence as the
   catalog records it.
@@ -248,7 +263,7 @@ Done.
 ┌ Review ───────────────────────────────────────────────────────┐
 │ Device     Anbernic RG ARC-D                                  │
 │ Card       SD card reader · 31.9 GB · NO NAME                 │
-│ Downloads  656 MB                                             │
+│ Downloads  612 MB                                             │
 │ ⚠ Everything on this card is erased.                          │
 │ ✓ Your RG ARC-D is not changed: Android and its internal      │
 │   storage stay as they are.                                   │
@@ -464,7 +479,7 @@ writer, kept inside the engine for now; it can move to its own crate later.
  "products":[{"id":"anbernic-rg-arc-d","name":"Anbernic RG ARC-D","maker":"Anbernic",
    "family":"rk3566","soc":"Rockchip RK3566","questions":[],
    "devices":[{"id":"anbernic-rg-arc-d","answers":{},"status":"imported","level":"built",
-     "installable":true,"reason":null,"min_bytes":7000000000,"download_bytes":655827200}]}]}
+     "installable":true,"reason":null,"min_bytes":7000000000,"download_bytes":612203610}]}]}
 ```
 
 `reason` is translated; `source` is `bundled`, `fetched` or `cached`. A
@@ -574,18 +589,27 @@ line.
  "parts":[{"name":"idbloader","title":"Boot loader","bytes":1048576,"download_bytes":180224},
           {"name":"root","title":"System","bytes":812646400,"download_bytes":608174080}],
  "image_bytes":2660237312,
- "firmware":{"files":284,"bytes":43827200,"sources":["linux-firmware 20260309","ROCKNIX 20261101"],
+ "firmware":{"files":5,"bytes":203610,"sources":["linux-firmware 20260309","ROCKNIX 20261101"],
    "list":[{"path":"rtw88/rtw8821c_fw.bin","purpose":"wifi","source":"linux-firmware 20260309","licence":"…","bytes":139472}]},
- "packs":[],
- "download_bytes":655827200,"min_bytes":7000000000,"recommended_bytes":32000000000,
+ "packs":[{"id":"usb-adapters","name":"USB Wi-Fi and Bluetooth adapters",
+   "summary":"Firmware for USB Wi-Fi and Bluetooth adapters","note":null,
+   "default":false,"fits":true,"on":false,"bytes":4800000}],
+ "download_bytes":612203610,"min_bytes":7000000000,"recommended_bytes":32000000000,
  "space":null,
  "guides":{"insert":[{"title":"…","body":"…","link":null}],"boot":[…],"first_boot":[…],"notes":[…]}}
 ```
 
 - `space` is set with `--keep-in`: the same fields as the `space` command
   (`need`, `free`, `ok`, `reason`, `hint`).
-- An unknown pack is `bad_input`; a device that isn't installable gives the
-  plan with `installable: false` and its reason.
+- The firmware figures are the RG ARC-D's own list as the fork measured it
+  at linux-firmware 20261124 (5 files, 203,610 bytes); the pack's 4.8 MB is
+  approximate.
+- `packs`: each pack's translated `name` and `summary`, `default`, `on`,
+  `bytes` (what it adds), `fits` and `note` (why it is always on, or why it
+  can't be added); `engine-protocol.md` has the rules.
+- An unknown pack, or one that doesn't fit, is `bad_input`; a device that
+  isn't installable gives the plan with `installable: false` and its
+  reason.
 
 `card-write --device ID --drive PATH --fingerprint FP (--keep-library |
 --erase-library) [--confirm-size GB] [--pack ID]... [--keep-in DIR]
@@ -594,7 +618,7 @@ line.
 
 ```json
 {"type":"result","ok":true,"device":"anbernic-rg-arc-d","drive":"\\\\.\\PhysicalDrive3",
- "release":"0.1.0-alpha1","parts":5,"firmware_files":284,"firmware_bytes":43827200,
+ "release":"0.1.0-alpha1","parts":5,"firmware_files":5,"firmware_bytes":203610,
  "disk_guid":"…","library":"erased","verified":true,"ejected":true,
  "drive_after":{"path":"\\\\.\\PhysicalDrive3","serial":"…","bytes":31914983424,"fingerprint":"…"},
  "kept":null,"plan":["…"]}
@@ -674,8 +698,11 @@ firmware", `finish` "Finishing the card", `eject` "Ejecting the card"; with
    write cards); the drive from a fresh listing: present, the same
    fingerprint, not read-only, at least `min_bytes`, not refused, and the
    library flag matching the chosen mode. An empty slot or a device that
-   doesn't answer is `drive_changed`. Errors: `drive_changed`,
-   `drive_protected`, `drive_too_small`.
+   doesn't answer is `drive_changed`. The packs asked for are known and
+   fit the info partition with the device's own firmware and its default
+   packs, by the FAT writer's count; one that doesn't is `bad_input`, never
+   squeezed in. Errors: `drive_changed`, `drive_protected`,
+   `drive_too_small`, `bad_input`.
 2. **fetch_firmware.** Every firmware file of the device and the chosen
    packs, each from its URLs in order, checked by size and sha256, by the
    download cache's rule (`Cache::get`): at each address an attempt that
@@ -694,7 +721,9 @@ firmware", `finish` "Finishing the card", `eject` "Ejecting the card"; with
    `thimsy-release` files come out of the release's fixes tar, which is
    checked first. Then `fatpack` makes the whole info FAT in memory (the
    README, `firmware/`, the licence texts, `firmware.json`; catalog 6.1.1;
-   64 MiB on RK3566); a full FAT is `bad_package`. Nothing has touched the
+   64 MiB on RK3566); a full FAT is `bad_package`. A pack that doesn't fit
+   never gets here: step 1 refuses it (`bad_input`), before anything is
+   downloaded. Nothing has touched the
    card yet, so a failure here leaves it as it was.
 3. **unmount, elevate.** On macOS, first register the mount veto
    (`mountveto.rs`) for the disk and all its partitions; it refuses every
@@ -910,7 +939,7 @@ variant questions), `card_screen.dart`, `contents_screen.dart`,
 using `StepPage`, `Notice`, `ErrorNotice` and the existing dialogs. Keys for
 tests: `target-linux`, `linux-device-<id>`, `linux-show-all`,
 `variant-<question>-<value>`, `drive-<id>`, `card-help`, `card-help-<n>`,
-`confirm-write-unsure`, `pack-<id>`,
+`confirm-write-unsure`, `pack-<id>`, `pack-note-<id>`, `row-packs`,
 `keep-copy`, `keep-library`, `erase-library`, `write-button`,
 `confirm-write`, `confirm-write-yes`, `typed-size`, `card-stage-<stage>`,
 `write-another`.
@@ -980,9 +1009,14 @@ swapping a card, the wipe's new fingerprint). Like the engine, it refuses a
   `fetched_unsigned_ignored`; `fetched_bad_signature_ignored`;
   `fetched_signed_newer_wins_older_ignored` (a test key);
   `cached_copy_verified_again`; `fetch_failure_falls_back_to_bundled`;
-  `installable_rules` (status, level, parts, boot facts, board id).
+  `installable_rules` (status, level, parts, boot facts, board id);
+  `a_default_pack_is_on_and_a_pack_that_doesnt_fit_is_refused`.
 - `tests/cardplan.rs`: `sizes_add_up`; `shared_parts_counted_once`;
   `default_packs_only`; `unknown_pack_is_bad_input`;
+  `the_pack_is_explained_in_plain_words`;
+  `a_default_pack_is_on_without_asking`;
+  `a_pack_that_doesnt_fit_is_refused_not_squeezed_in`;
+  `a_default_pack_that_doesnt_fit_refuses_the_cards_file`;
   `guides_for_android_device`, `..._for_stock_linux_device`,
   `..._single_slot`, `..._device_that_needs_a_key` (`start: hold`),
   `..._back_to_internal_by_key`, `..._not_ejected`, `..._keep_mode`;
@@ -1035,7 +1069,10 @@ swapping a card, the wipe's new fingerprint). Like the engine, it refuses a
   `keep_in_caches_and_second_write_downloads_nothing`;
   `dry_run_touches_no_drive`; `two_runs_one_drive_is_busy`;
   `eject_before_handle_released` (the recording target: eject, then close);
-  `eject_failure_is_ejected_false_not_error`.
+  `eject_failure_is_ejected_false_not_error`;
+  `a_default_pack_goes_on_the_card_without_asking`;
+  `a_pack_that_doesnt_fit_is_refused_before_anything_is_downloaded` (only
+  the `check` stage, the card never opened).
 - `tests/broker.rs` (Windows, the protocol over an in-memory pipe and a
   `FileTarget`): `broker_protocol_rejects_paths_and_urls` (and a second
   `open`, a message before `open`, an unaligned or out-of-disk write);
@@ -1063,6 +1100,11 @@ swapping a card, the wipe's new fingerprint). Like the engine, it refuses a
   changed" notices; confirm; the write screen walks the stages; Done shows
   "slot 1", the Android sentence and the first-start sentence; Write another
   card returns to the card step with the device kept.
+- `card_packs_test.dart`: a default pack is on, its switch disabled, with
+  its note, and is never passed as `--pack`; an optional pack is off until
+  it is turned on, then `card-plan` and `card-write` get `--pack
+  usb-adapters` and Review lists it; a pack that doesn't fit has its switch
+  disabled and its note, and can't be asked for.
 - `linux_variants_test.dart`: the variant product shows its questions; Next
   stays disabled until both are answered; the answers pick the exact device;
   changing an answer resets the plan.
