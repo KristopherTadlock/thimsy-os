@@ -151,11 +151,15 @@ void ts_settings_read(const ts_store* st, ts_settings* out) {
                get_shader_key(st, "custom.scanline_density"));
     copy_value(out->bundle, sizeof(out->bundle), ts_store_get(st, "sys.thimsy.shader.bundle"));
 
-    /* 4:3 and 8:7 Cropped skip a package in 4x3.exclude, and one whose 4x3.window.<package> is
-     * false: on Linux every game draws its picture into its whole frame, Android's window case
-     * (global-shaders.md 4.3, 4.4), so turning the window mode off leaves nothing to project. */
+    /* 4:3 and 8:7 Cropped act only on a launched app, as Android's thimsySurfaceFilterTarget
+     * requires sys.gammaos.nano.app_launched (the Linux launcher sets it at a launch and the
+     * session clears it when the game ends, so inside a game it is 1). They skip a package in
+     * 4x3.exclude, and one whose 4x3.window.<package> is false: on Linux every game draws its
+     * picture into its whole frame, Android's window case (global-shaders.md 4.3, 4.4), so turning
+     * the window mode off leaves nothing to project. */
     if (ts_type_is_crop(out->type)) {
         const char* app = ts_store_get(st, "sys.gammaos.nano.launch_app");
+        if (!ts_parse_bool(ts_store_get(st, "sys.gammaos.nano.app_launched"), 0)) out->crop_skipped = 1;
         if (app && app[0]) {
             char suffix[TS_STORE_KEY_MAX];
             if (ts_list_has(get_shader_key(st, "4x3.exclude"), app)) out->crop_skipped = 1;

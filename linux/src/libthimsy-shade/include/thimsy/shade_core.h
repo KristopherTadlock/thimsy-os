@@ -98,7 +98,7 @@ typedef struct {
     int dropped; /* kept keys that did not fit (TS_STORE_MAX) or were too long */
 } ts_store;
 
-/* persist.gammaos.shader.*, sys.thimsy.shader.*, sys.gammaos.nano.launch_app. */
+/* persist.gammaos.shader.*, sys.thimsy.shader.*, sys.gammaos.nano.launch_app and .app_launched. */
 int ts_store_key_kept(const char* key);
 
 void ts_store_clear(ts_store* st);
@@ -140,7 +140,8 @@ typedef struct {
     char res_scale[32];           /* "" (auto), auto, full, 1/2, ..., or a decimal */
     char scanline_density[16];    /* "" (auto), auto, fine, coarse, off */
     char bundle[TS_STORE_VALUE_MAX]; /* sys.thimsy.shader.bundle: a custom preset's compiled bundle */
-    int crop_skipped;             /* a crop type, and 4x3.exclude or 4x3.window.<package> says skip */
+    int crop_skipped;             /* a crop type, and no app launched, or 4x3.exclude or
+                                   * 4x3.window.<package> says skip */
 } ts_settings;
 
 /* Reads every shader key from st. Never fails: what is missing takes its default. */

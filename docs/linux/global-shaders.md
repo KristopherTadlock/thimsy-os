@@ -247,9 +247,10 @@ Ranges, steps and defaults are Nano's tables (PS3:11499-11528), which mirror Sha
 | `persist.gammaos.shader.custom.preset` | a path | session (shaderc) | |
 | `persist.gammaos.shader.custom.res_scale`, `.scanline_density` | as 5.3 | shaderc and the runner | |
 | `persist.gammaos.shader.4x3.exclude`, `4x3.window.<package>` | as 4.4 | the hook | matched against `sys.gammaos.nano.launch_app` |
-| `persist.gammaos.shader.debug` | `0` / `1` | the runner | dumps each pass's final GLSL beside the bundle |
+| `sys.gammaos.nano.app_launched` | `0` / `1` | the hook | 4:3 and 8:7 Cropped act only while it is 1, as Android's `thimsySurfaceFilterTarget` requires. The Linux launcher sets it at a launch and the session clears it when the game ends, so inside a game it is 1 |
+| `persist.gammaos.shader.debug` | `0` / `1` | the runner | dumps each pass's final GLSL as `/tmp/thimsy-shader-debug/pass<N>.<vert or frag>.glsl`, not beside the bundle: the built-in bundles are on the read-only image. Linux only; Android logs instead |
 | `sys.gammaos.shader.status` | `ok`, `passes:N`, `parse_fail`, `compile_fail` | Nano's Custom Shader row | written by the overlay from the hook's report during a game, by Nano on the home, by the session for shaderc's failures |
-| `sys.gammaos.renderengine.active` | `gl` | Nano | Android also has `vk`; Linux always runs GLES |
+| `sys.gammaos.renderengine.active` | `gl` | Nano | Android also has `vk`; Linux always runs GLES. To be written by the overlay's status mirror with `sys.gammaos.shader.status` (SH4); **not written yet**, so Nano reads it unset on Linux |
 | `sys.thimsy.shader.bundle` (new, Linux only) | a bundle path | the hook, Nano | written by the session |
 | `sys.thimsy.shader.reason` (new, Linux only) | free text | logs, Game Settings | why a shader is not running (11) |
 | `GammaShader/.shader_param_meta`, `.shader_params` | as Android | Nano, the hook | 5.3 |
@@ -262,15 +263,15 @@ No key gets a Linux-only name or value. The legacy Settings tree's default for `
 
 - `persist.*` keys come from `/storage/.config/thimsy/persist.props`: sorted `key=value` lines with `\n` and `\\` escapes, replaced by rename. The game runs as `nano`, the file's owner (OA-27) *(guess: check the owner S00base gives it)*.
 - `sys.*` keys come from `/run/thimsy/props/<key>`, one file per key.
-- A small C reader in the runner's core parses only these: keys starting `persist.gammaos.shader.`, `sys.thimsy.shader.`, and `sys.gammaos.nano.launch_app`. **It never keeps any other line**: `persist.props` also holds the user's scraper account (B.3, "Secrets").
-- inotify on the two directories and on `GammaShader/`, on the hook's own thread, picks up changes. A change applies at the next game flip, or at once by a re-shade while the game is gated (3.5).
+- A small C reader in the runner's core parses only these: keys starting `persist.gammaos.shader.`, `sys.thimsy.shader.`, `sys.gammaos.nano.launch_app` and `sys.gammaos.nano.app_launched`. **It never keeps any other line**: `persist.props` also holds the user's scraper account (B.3, "Secrets").
+- inotify on the two directories and on `GammaShader/`, on the hook's own thread, picks up changes. Only events naming a file the runner reads (`persist.props`, the three `sys.*` keys of `ts_store_sys_keys`, `.shader_params`) re-read the store; other `sys.*` writes and the store's temp files are ignored, and the thread sleeps with no timeout while nothing is due. A change applies at the next game flip, or at once by a re-shade while the game is gated (3.5).
 - A host test has libthimsy write a store and the C reader read it back, so the two cannot drift.
 
 The hook writes no key. It reports `shader <status> <reason>` to the overlay on `overlay.sock` (a new message in `overlay.md` 2A.3), and the overlay writes `sys.gammaos.shader.status` and `sys.thimsy.shader.reason`.
 
 ### 6.3 `tools/nano-tree/prefs.json`
 
-Its shader rows are class A ("android-only... may make it portable to Linux later", :465-497). With OA-70 they apply on Linux, and their type errors get fixed in the same step: `crt-simple.blur_intensity`, `.edge_soft_px`, `.scan_px` and `lcd.response_time` are typed `int` but are fractional. The recommended classes (`portable_settings_plan.md` 1): **M** (portable per model) for `enable`, `type` and the built-in parameters, since a good scanline size depends on the screen; **D** (device) for `custom.preset`, `4x3.window.*` and `debug`. These edits belong to phase SH4, with the `portable_settings_plan.md` row (:166) that still says class A.
+Its shader rows are class A ("android-only... may make it portable to Linux later", :465-497). With OA-70 they apply on Linux, and their type errors get fixed in the same step: `crt-simple.blur_intensity`, `.edge_soft_px`, `.scan_px` and `lcd.response_time` are typed `int` but are fractional. The recommended classes (`portable_settings_plan.md` 1): **M** (portable per model) for `enable`, `type` and the built-in parameters, since a good scanline size depends on the screen; **D** (device) for `custom.preset`, `4x3.window.*` and `debug`. Step W26 made these edits: the rows are M with `device.*.shader.*` ini names, `custom.preset`, `4x3.exclude`, `4x3.window.*` and `debug` are D (the last three as manual rows, since the readers build those keys from parts), and the four fractional keys are `float`; the `portable_settings_plan.md` row follows.
 
 ## 7. The Nano rows on Linux
 

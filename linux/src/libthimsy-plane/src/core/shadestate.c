@@ -26,7 +26,7 @@ int tp_shade_wanted(const ts_settings* st, const char** why) {
         return 0;
     }
     if (st->crop_skipped) {
-        *why = "4x3.exclude or 4x3.window leaves this game alone";
+        *why = "no app launched, or 4x3.exclude or 4x3.window leaves this game alone";
         return 0;
     }
     if (ts_type_is_custom(st->type) && st->bundle[0] == '\0') {

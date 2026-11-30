@@ -16,7 +16,7 @@ static int starts_with(const char* s, const char* prefix) { return strncmp(s, pr
 int ts_store_key_kept(const char* key) {
     if (key == NULL) return 0;
     return starts_with(key, "persist.gammaos.shader.") || starts_with(key, "sys.thimsy.shader.") ||
-           strcmp(key, "sys.gammaos.nano.launch_app") == 0;
+           strcmp(key, "sys.gammaos.nano.launch_app") == 0 || strcmp(key, "sys.gammaos.nano.app_launched") == 0;
 }
 
 void ts_store_clear(ts_store* st) {

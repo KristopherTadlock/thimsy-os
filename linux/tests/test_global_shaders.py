@@ -151,7 +151,7 @@ def normalize(deg: int) -> int:
 
 def kept(key: str) -> bool:
     return (key.startswith("persist.gammaos.shader.") or key.startswith("sys.thimsy.shader.")
-            or key == "sys.gammaos.nano.launch_app")
+            or key in ("sys.gammaos.nano.launch_app", "sys.gammaos.nano.app_launched"))
 
 
 def unescape(text: str) -> str:
