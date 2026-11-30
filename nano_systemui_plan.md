@@ -403,6 +403,7 @@ Recommended: add `com.stevesoltys.seedvault` to `NanoProcessGuard`'s list. Its p
 - It is the vendor SPI-MCU pad transport (`sprd,spi-mcu-joy`, SPI at about 1.2 MHz, buf-len 64; built into the vendor kernel 5.4.233) [C from the DT and kernel log, per the stability research]. Thimsy ships no kernel changes, so this is stock GammaOS and Anbernic behaviour [I]. No source is public [U].
 - The built-in pad sends events even when idle: the singleadc-joypad input has fuzz=1, flat=1 over +/-16384 and a 4 ms poll [C], so ADC jitter becomes events [I].
 - Nothing changes before the read-only checks in section 10 (priority, scheduling class, D state, CPU frequency). The only known knobs (the input-polldev `poll` interval, `init.joypad_control.rc`) trade input latency for games, so any change is a separate owner decision (D7).
+- Update, 2026-11-29 (build 43, item joypadcpu): the thread is not built into the kernel. It is in the vendor module `singleadcjoy.ko` (vendor_dlkm) [C, disassembly]. An hrtimer wakes it every 1 ms, and each wake is one 64-byte `spi_sync` at 1.2 MHz, about 427 us on the wire, so about 43 % of a core [C for the code, I for where the wait spins: the built-in SPI controller driver, no DMA on spi@60000]. It reads the sticks; the buttons are the 4 ms GPIO poll. No change in build 43 (OWNER_DECISIONS_43.md fix-joypadcpu-1, the options there; device checks in TODO.md).
 
 ### 5.8 Part G: folded into Part A
 
