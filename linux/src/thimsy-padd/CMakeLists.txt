@@ -64,6 +64,7 @@ add_library(padd_core STATIC
     src/core/Mirror.cpp
     src/core/Chords.cpp
     src/core/Mappings.cpp
+    src/core/Router.cpp
     src/io/EvdevSource.cpp
     src/io/UinputSink.cpp
     src/io/Control.cpp

@@ -21,7 +21,9 @@
 #include "core/PadClass.h"
 #include "core/PadSpec.h"
 #include "core/Players.h"
+#include "core/Router.h"
 #include "core/Rumble.h"
+#include "thimsy/padd_protocol.h"
 
 namespace padd {
 namespace {
@@ -65,7 +67,20 @@ std::string hex(int v, int width) {
     return buf;
 }
 
-class Replayer {
+// Whether a change to key wakes padd (thimsy/padd_protocol.h's kWatchedKeys: a key, or a prefix
+// ending in '.'), as the daemon's Control hears it.
+bool watched(const std::string& key) {
+    for (const char* w : thimsy::padd::kWatchedKeys) {
+        const std::string ws = w;
+        if (key == ws || (!ws.empty() && ws.back() == '.' && key.compare(0, ws.size(), ws) == 0)) return true;
+    }
+    return false;
+}
+
+// The trace's side of the daemon: nodes come from the trace, the store is a map, and what the
+// router sends to a device or writes to the store is printed. The router (core/Router.h) is the
+// daemon's own.
+class Replayer : public RouterHost {
  public:
     Replayer(const std::string& dir, std::ostream& out, const std::string& deviceOverride)
         : dir_(dir), out_(out), device_(deviceOverride), deviceFixed_(!deviceOverride.empty()) {}
@@ -73,13 +88,25 @@ class Replayer {
     bool line(const std::string& text, std::string* err);
     bool finish(std::string* err);
 
+    // RouterHost.
+    void padEvents(const std::vector<OutEvent>& evs) override { print(curMs_, evs); }
+    void mirrorEvents(int player, const std::vector<OutEvent>& evs) override { printMirror(curMs_, player, evs); }
+    std::string get(const std::string& key) override {
+        auto it = store_.find(key);
+        return it == store_.end() ? std::string() : it->second;
+    }
+    void set(const std::string& key, const std::string& value) override;
+    void summonTap(int player, int which, int32_t seq) override {
+        out_ << stamp() << "tap summon " << which << " player " << player << " seq " << seq << "\n";
+    }
+    void chord(const ChordAction& a, int player) override;
+
  private:
-    // An external pad and its mirror.
+    // An external pad: its node and its player number.
     struct MirrorRec {
         int player = 0;
         NodeInfo info;
         SourceCaps caps;
-        std::unique_ptr<Mirror> core;
     };
 
     bool header(const std::vector<std::string>& t, std::string* err);
@@ -89,16 +116,14 @@ class Replayer {
     void print(int64_t ms, const std::vector<OutEvent>& evs);
     void printMirror(int64_t ms, int player, const std::vector<OutEvent>& evs);
     void printVib(int64_t ms, const std::vector<VibCommand>& cmds);
-    void printActions(int64_t ms);
     void printMirrorSetup(const MirrorRec& m);
     void drainRumble(int64_t uptoMs);
     void drainChords(int64_t uptoMs);
-    void applySettings();
-    KeyHook hookFor(int controller) {
-        return [this, controller](const std::vector<KeyEdge>& edges) {
-            return chords_.keys(controller, edges, nowNs_, &actions_);
-        };
-    }
+    // A store write to a watched key wakes the daemon's loop, which applies the settings again;
+    // the replay does it once the router's call is over.
+    void settle();
+    // "<ms> " for a timed line, "" before the first.
+    std::string stamp() const { return timed_ ? std::to_string(curMs_) + " " : std::string(); }
 
     std::string dir_;
     std::ostream& out_;
@@ -110,22 +135,44 @@ class Replayer {
     std::set<std::string> virtual_;  // labels with virtual=1, or a path= that isUinputPath
 
     bool started_ = false;
+    bool timed_ = false;
     PadSpec spec_;
-    std::unique_ptr<Merger> merger_;
+    std::unique_ptr<Router> router_;
     Rumble rumble_;
     std::map<std::string, int> bound_;          // label -> source
     std::set<std::string> ignored_;
     std::vector<bool> taken_;
     int64_t lastMs_ = 0;
+    int64_t curMs_ = 0;
 
     std::map<std::string, MirrorRec> mirrors_;  // label -> mirror
-    std::map<int, std::string> byPlayer_;       // player -> label
-    Players players_;
-    Chords chords_;
-    std::vector<ChordAction> actions_;
-    std::map<std::string, std::string> settings_;
-    int64_t nowNs_ = 0;
+    std::map<std::string, std::string> store_;  // the config store
+    bool dirty_ = false;
 };
+
+void Replayer::set(const std::string& key, const std::string& value) {
+    out_ << stamp() << "set " << key << "=\"" << value << "\"\n";
+    store_[key] = value;
+    if (watched(key)) dirty_ = true;
+}
+
+void Replayer::chord(const ChordAction& a, int player) {
+    out_ << stamp() << "chord ";
+    switch (a.kind) {
+        case ChordAction::Kind::Summon: out_ << "summon " << a.summon; break;
+        case ChordAction::Kind::Hotkey: out_ << "hotkey " << a.hotkey; break;
+        case ChordAction::Kind::Quit: out_ << "quit"; break;
+        case ChordAction::Kind::Emergency: out_ << "emergency"; break;
+    }
+    out_ << " player " << player << "\n";
+}
+
+void Replayer::settle() {
+    for (int guard = 0; dirty_ && guard < 16; ++guard) {
+        dirty_ = false;
+        router_->applySettings(curMs_ * kMs);
+    }
+}
 
 bool Replayer::line(const std::string& text, std::string* err) {
     std::vector<std::string> t = tokenize(text);
@@ -140,9 +187,12 @@ bool Replayer::line(const std::string& text, std::string* err) {
         drainRumble(ms);
         drainChords(ms);
         lastMs_ = ms;
-        nowNs_ = ms * kMs;
+        curMs_ = ms;
+        timed_ = true;
         t.erase(t.begin());
-        return timed(ms, t, err);
+        bool ok = timed(ms, t, err);
+        settle();
+        return ok;
     }
     if (started_) {
         *err = "'" + t[0] + "' must come before the first timed line";
@@ -243,17 +293,6 @@ bool Replayer::header(const std::vector<std::string>& t, std::string* err) {
     return false;
 }
 
-void Replayer::applySettings() {
-    bool stickClicks = merger_ && merger_->layout().padKeys.count(BTN_THUMBL) &&
-                       merger_->layout().padKeys.count(BTN_THUMBR);
-    chords_.setConfig(chordConfigFrom(
-        [this](const std::string& k) {
-            auto it = settings_.find(k);
-            return it == settings_.end() ? std::string() : it->second;
-        },
-        spec_.hotkey, stickClicks));
-}
-
 bool Replayer::start(std::string* err) {
     started_ = true;
     if (device_.empty()) {
@@ -294,12 +333,12 @@ bool Replayer::start(std::string* err) {
             ignored_.insert(n.first);
             continue;
         }
+        if (!router_) router_.reset(new Router(spec_, this));
         MirrorRec m;
-        m.player = players_.take();
+        m.player = router_->reservePlayer();
         m.info = n.second;
         m.caps = sc;
         out_ << "mirror " << n.first << " -> p" << m.player << "\n";
-        byPlayer_[m.player] = n.first;
         mirrors_[n.first] = std::move(m);
     }
     // Labels with caps but no node line are sources by id.
@@ -308,13 +347,10 @@ bool Replayer::start(std::string* err) {
         int s = spec_.sourceIndex(c.first);
         if (s >= 0 && !taken_[s]) caps[s] = c.second;
     }
-    merger_.reset(new Merger(spec_, caps));
-    merger_->setFaceTag(faceTagFor(spec_));
-    merger_->setKeyHook(hookFor(Chords::kBuiltIn));
+    if (!router_) router_.reset(new Router(spec_, this));
+    const Layout& l = router_->attachPad(caps);
     rumble_ = Rumble();
-    applySettings();
 
-    const Layout& l = merger_->layout();
     auto ident = [&](const char* dev, const char* name, uint16_t product) {
         out_ << "setup " << dev << " name=\"" << name << "\" bus=" << hex(kBusVirtual, 2)
              << " vendor=" << hex(kVendor, 4) << " product=" << hex(product, 4) << " version=" << kVersion
@@ -329,7 +365,7 @@ bool Replayer::start(std::string* err) {
         out_ << "setup pad abs " << eventCodeName(EV_ABS, a.first) << " " << a.second.min << " "
              << a.second.max << "\n";
     }
-    if (l.msc) out_ << "setup pad msc MSC_SERIAL tag=" << merger_->faceTag() << "\n";
+    if (l.msc) out_ << "setup pad msc MSC_SERIAL tag=" << router_->merger()->faceTag() << "\n";
     if (l.ff) out_ << "setup pad ff FF_RUMBLE FF_GAIN effects=" << rumble_.maxEffects() << "\n";
     if (!l.keysKeys.empty()) {
         ident("keys", kKeysName, kKeysProduct);
@@ -338,12 +374,16 @@ bool Replayer::start(std::string* err) {
         for (uint16_t k : l.keysKeys) out_ << " " << eventCodeName(EV_KEY, k);
         out_ << "\n";
     }
-    for (const auto& p : byPlayer_) {
-        MirrorRec& m = mirrors_.at(p.second);
-        m.core.reset(new Mirror(m.caps, faceTagForExternal(m.info)));
-        m.core->setKeyHook(hookFor(m.player));
-        printMirrorSetup(m);
+    // As the daemon: the pad stands (settings applied, players published), then each mirror, in
+    // player order, once its device stands. No event node in a replay: "-".
+    router_->padReady("", 0);
+    std::map<int, const MirrorRec*> byPlayer;
+    for (const auto& m : mirrors_) byPlayer[m.second.player] = &m.second;
+    for (const auto& p : byPlayer) {
+        printMirrorSetup(*p.second);
+        router_->addMirror(p.first, p.second->info, p.second->caps, "", 0);
     }
+    settle();
     return true;
 }
 
@@ -364,7 +404,8 @@ void Replayer::printMirrorSetup(const MirrorRec& m) {
         for (uint16_t p : m.caps.props) out_ << " " << p;
         out_ << "\n";
     }
-    if (m.core->faceTag() != 0) out_ << dev << " msc MSC_SERIAL tag=" << m.core->faceTag() << "\n";
+    const int tag = faceTagForExternal(m.info);  // the router's mirror takes the same
+    if (tag != 0) out_ << dev << " msc MSC_SERIAL tag=" << tag << "\n";
     if (!m.caps.ff.empty()) {
         out_ << dev << " ff";
         for (uint16_t f : m.caps.ff) out_ << " " << (f == FF_RUMBLE ? std::string("FF_RUMBLE") : std::to_string(f));
@@ -418,21 +459,6 @@ void Replayer::printVib(int64_t ms, const std::vector<VibCommand>& cmds) {
     }
 }
 
-void Replayer::printActions(int64_t ms) {
-    for (const ChordAction& a : actions_) {
-        int player = a.controller == Chords::kBuiltIn ? Players::kBuiltIn : a.controller;
-        out_ << ms << " chord ";
-        switch (a.kind) {
-            case ChordAction::Kind::Summon: out_ << "summon " << a.summon; break;
-            case ChordAction::Kind::Hotkey: out_ << "hotkey " << a.hotkey; break;
-            case ChordAction::Kind::Quit: out_ << "quit"; break;
-            case ChordAction::Kind::Emergency: out_ << "emergency"; break;
-        }
-        out_ << " player " << player << "\n";
-    }
-    actions_.clear();
-}
-
 void Replayer::drainRumble(int64_t uptoMs) {
     for (int guard = 0; guard < 10000; ++guard) {
         int64_t d = rumble_.nextDeadlineNs();
@@ -445,16 +471,15 @@ void Replayer::drainRumble(int64_t uptoMs) {
 
 void Replayer::drainChords(int64_t uptoMs) {
     for (int guard = 0; guard < 10000; ++guard) {
-        int64_t d = chords_.nextDeadlineNs();
+        int64_t d = router_ ? router_->nextDeadlineNs() : -1;
         if (d < 0 || d > uptoMs * kMs) return;
-        nowNs_ = d;
-        chords_.tick(d, &actions_);
-        printActions(d / kMs);
+        curMs_ = d / kMs;
+        router_->tick(d);
+        settle();
     }
 }
 
 bool Replayer::timed(int64_t ms, const std::vector<std::string>& t, std::string* err) {
-    std::vector<OutEvent> evs;
     if (t.empty()) {
         *err = "nothing after the time";
         return false;
@@ -462,33 +487,17 @@ bool Replayer::timed(int64_t ms, const std::vector<std::string>& t, std::string*
     if ((t[0] == "intercept" || t[0] == "swap" || t[0] == "game") && t.size() == 2 && (t[1] == "1" || t[1] == "0")) {
         bool on = t[1] == "1";
         out_ << ms << " " << t[0] << " " << (on ? "on" : "off") << "\n";
-        if (t[0] == "game") {
-            chords_.setGameRunning(on);
-        } else {
-            if (t[0] == "intercept") {
-                chords_.setMenuShown(on);
-                merger_->setIntercept(on, &evs);
-            } else {
-                settings_["persist.gammaos.gamepad.abxy_swap"] = on ? "1" : "0";
-                applySettings();
-                merger_->setSwap(on, &evs);
-            }
-            print(ms, evs);
-            for (const auto& p : byPlayer_) {
-                evs.clear();
-                Mirror& m = *mirrors_.at(p.second).core;
-                if (t[0] == "intercept") m.setIntercept(on, &evs);
-                else m.setSwap(on, &evs);
-                printMirror(ms, p.first, evs);
-            }
-        }
-        printActions(ms);
+        // The keys the daemon's store holds them in; any change wakes it, and it applies them all.
+        if (t[0] == "intercept") store_[thimsy::padd::kInterceptKey] = on ? "1" : "";
+        else if (t[0] == "swap") store_[thimsy::padd::kSwapKey] = on ? "1" : "0";
+        else store_[thimsy::padd::kStagePidKey] = on ? "1" : "";
+        router_->applySettings(ms * kMs);
         return true;
     }
     if (t[0] == "set" && t.size() == 2 && t[1].find('=') != std::string::npos) {
         size_t eq = t[1].find('=');
-        settings_[t[1].substr(0, eq)] = t[1].substr(eq + 1);
-        applySettings();
+        store_[t[1].substr(0, eq)] = t[1].substr(eq + 1);
+        router_->applySettings(ms * kMs);
         return true;
     }
     if (t[0] == "sync" && t.size() >= 2) {
@@ -515,40 +524,30 @@ bool Replayer::timed(int64_t ms, const std::vector<std::string>& t, std::string*
         }
         auto mi = mirrors_.find(t[1]);
         if (mi != mirrors_.end()) {
-            mi->second.core->sync(keys, abs, &evs);
-            printMirror(ms, mi->second.player, evs);
+            router_->syncMirror(mi->second.player, keys, abs, ms * kMs);
         } else {
             int s = sourceOf(t[1], ms);
-            if (s >= 0) merger_->syncSource(s, keys, abs, &evs);
-            print(ms, evs);
+            if (s >= 0) router_->syncSource(s, keys, abs, ms * kMs);
         }
-        printActions(ms);
         return true;
     }
     if (t[0] == "gone" && t.size() == 2) {
         auto mi = mirrors_.find(t[1]);
         if (mi != mirrors_.end()) {
             int player = mi->second.player;
-            mi->second.core->drop(&evs);
-            printMirror(ms, player, evs);
-            chords_.controllerGone(player);
+            router_->removeMirror(player, ms * kMs);
             out_ << ms << " unmirror " << t[1] << " (p" << player << ")\n";
-            players_.give(player);
-            byPlayer_.erase(player);
             mirrors_.erase(mi);
-            printActions(ms);
             return true;
         }
         int s = sourceOf(t[1], ms);
         if (s >= 0) {
-            merger_->dropSource(s, &evs);
+            router_->dropSource(s, ms * kMs);
             for (auto it = bound_.begin(); it != bound_.end();) {
                 it = it->second == s ? bound_.erase(it) : std::next(it);
             }
             taken_[s] = false;
         }
-        print(ms, evs);
-        printActions(ms);
         return true;
     }
     if (t[0] == "ff" && t.size() >= 3) {
@@ -607,20 +606,16 @@ bool Replayer::timed(int64_t ms, const std::vector<std::string>& t, std::string*
         e.timeNs = ms * kMs;
         auto mi = mirrors_.find(t[0]);
         if (mi != mirrors_.end()) {
-            mi->second.core->process(e, &evs);
-            if (mi->second.core->needsSync()) out_ << ms << " needs-sync " << t[0] << "\n";
-            printMirror(ms, mi->second.player, evs);
-            printActions(ms);
+            router_->mirrorEvent(mi->second.player, e, ms * kMs);
+            if (router_->mirrorNeedsSync(mi->second.player)) out_ << ms << " needs-sync " << t[0] << "\n";
             return true;
         }
         int s = sourceOf(t[0], ms);
         if (s >= 0) {
             e.source = s;
-            merger_->process(e, &evs);
-            if (merger_->needsSync(s)) out_ << ms << " needs-sync " << t[0] << "\n";
+            router_->padEvent(e, ms * kMs);
+            if (router_->padNeedsSync(s)) out_ << ms << " needs-sync " << t[0] << "\n";
         }
-        print(ms, evs);
-        printActions(ms);
         return true;
     }
     *err = "unknown statement '" + t[0] + "'";

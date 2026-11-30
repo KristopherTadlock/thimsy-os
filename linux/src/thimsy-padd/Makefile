@@ -36,7 +36,7 @@ LIBS := -pthread
 
 LIBTHIMSY_NAMES := atomic_file config json uevent watch
 CORE_NAMES := core/InputCodes core/PadSpec core/Calibrate core/Merger core/Rumble core/Replay \
-	core/PadClass core/Players core/Mirror core/Chords core/Mappings
+	core/PadClass core/Players core/Mirror core/Chords core/Mappings core/Router
 IO_NAMES := io/EvdevSource io/UinputSink io/Control
 TESTS := input_codes_test calibrate_test padspec_test merger_test rumble_test replay_test io_test \
 	padclass_test mirror_test chords_test mappings_test shared_cases_test

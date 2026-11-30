@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Thimsy OS contributors
 //
-// Replays a trace through the core (PadSpec, Merger, Mirror, Chords, Rumble) and prints what padd
-// would emit. Used by tools/padd-replay and the golden tests (tests/traces/*.trace and *.golden).
+// Replays a trace through the core and prints what padd would emit. Used by tools/padd-replay and the
+// golden tests (tests/traces/*.trace and *.golden). The pads, the hotkey layer and the store writes
+// are the daemon's own Router (core/Router.h); the replay stands in for the hardware and the store
+// (a map), so a golden covers the wiring the device runs. Rumble is core/Rumble.h's.
 //
 // Trace format, one statement per line; '#' starts a comment line; "double quotes" group words:
 //
@@ -17,19 +19,21 @@
 //   caps LABEL ff FF_RUMBLE
 //   caps LABEL props N...               its INPUT_PROP_* bits, by number
 //   <ms> LABEL TYPE CODE VALUE          an event from a node (names or numbers)
-//   <ms> intercept 1|0                  sys.thimsy.padd.intercept, for the pad and every mirror
-//   <ms> swap 1|0                       ABXY Swap, for the pad and every mirror
-//   <ms> game 1|0                       a game's stage runs (sys.thimsy.stage.pid): the hotkey layer acts
-//   <ms> set KEY=VALUE                  a hotkey setting (persist.gammaos.hotkeys.*, ...); VALUE may be empty
+//   <ms> intercept 1|0                  sys.thimsy.padd.intercept "1" or "" in the store
+//   <ms> swap 1|0                       ABXY Swap (persist.gammaos.gamepad.abxy_swap) in the store
+//   <ms> game 1|0                       a game's stage runs (sys.thimsy.stage.pid set or cleared)
+//   <ms> set KEY=VALUE                  any store key (persist.gammaos.hotkeys.*, ...); VALUE may be empty
+//                                       Each of these four applies every setting again, as a store
+//                                       change wakes the daemon.
 //   <ms> sync LABEL [CODE...] [ABS_CODE=VALUE...]   the node's whole state (after SYN_DROPPED)
-//   <ms> gone LABEL                     the node went away
+//   <ms> gone LABEL                     the node went away (unplugged, or its read failed)
 //   <ms> ff upload ID STRONG WEAK LENGTH_MS [DELAY_MS]
 //   <ms> ff play ID COUNT | ff stop ID | ff erase ID | ff gain GAIN
 //
 // Header statements come before the first timed one. Then each node is matched against the
 // pad's sources (pickSource); a LABEL with no node line that equals a source id is that source.
 // A node that is no source is classified (core/PadClass.h): an external pad gets a mirror with the
-// lowest free player number (core/Players.h), anything else is ignored. Output lines:
+// router's lowest free player number, anything else is ignored. Output lines:
 //
 //   setup ...                           the virtual devices padd would create (pad, keys, p<N>)
 //   [<ms>] bind LABEL -> SOURCE | [<ms>] ignore LABEL: why  (with <ms> when first seen in an event)
@@ -38,6 +42,11 @@
 //   <ms> p<N>|p<N>-tap TYPE CODE VALUE  events on a mirror, or on the tap from it
 //   <ms> unmirror LABEL (p<N>)          a mirrored pad went away; its number is free again
 //   <ms> chord summon S|hotkey NAME|quit|emergency player N   what the hotkey layer did
+//   [<ms>] set KEY="VALUE"              a store write: the summon keys Nano's overlay reads, the
+//                                       quit request, intercept cleared, sys.thimsy.padd.player.<N>
+//                                       (no event node in a replay: "-"); a write to a watched key
+//                                       applies the settings again once the statement is done
+//   <ms> tap summon S player N seq Q    the tap's summon record
 //   <ms> vib SOURCE on strong=S weak=W for=MS | <ms> vib SOURCE off
 //   <ms> intercept on|off | <ms> swap on|off | <ms> game on|off
 #pragma once

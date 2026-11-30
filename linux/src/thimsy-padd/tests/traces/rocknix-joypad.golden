@@ -9,6 +9,7 @@ setup pad abs ABS_RY -32768 32767
 setup pad abs ABS_HAT0X -1 1
 setup pad abs ABS_HAT0Y -1 1
 setup pad msc MSC_SERIAL tag=2
+set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 100 pad EV_MSC MSC_SERIAL 2
 100 pad EV_KEY BTN_SOUTH 1
 100 pad EV_SYN SYN_REPORT 0
