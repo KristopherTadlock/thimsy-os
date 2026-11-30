@@ -2370,6 +2370,58 @@
     "shim:compat/include/utils/Thread.h"
    ]
   },
+  "platform/linux/media/HwDecode.cpp": {
+   "includes": [
+    "nano:platform/linux/media/HwDecode.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/linux/media/HwDecodeFfmpeg.cpp": {
+   "conditional": [
+    "nano:platform/linux/media/HwDecodeFfmpeg.h",
+    "shim:compat/include/log/log.h",
+    "unknown:libavutil/buffer.h",
+    "unknown:libavutil/error.h",
+    "unknown:libavutil/hwcontext.h",
+    "unknown:libavutil/hwcontext_drm.h",
+    "unknown:libavutil/pixdesc.h"
+   ]
+  },
+  "platform/linux/media/HwDecodeFfmpeg.h": {
+   "conditional": [
+    "nano:platform/linux/media/HwDecode.h",
+    "nano:platform/linux/media/PrimeFrame.h",
+    "unknown:libavcodec/avcodec.h",
+    "unknown:libavutil/frame.h"
+   ]
+  },
+  "platform/linux/media/PrimeFrame.cpp": {
+   "includes": [
+    "nano:platform/linux/media/PrimeFrame.h"
+   ]
+  },
+  "platform/linux/media/PrimeImport.cpp": {
+   "includes": [
+    "nano:platform/linux/media/PrimeImport.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/linux/media/PrimeImport.h": {
+   "includes": [
+    "lib:egl:EGL/egl.h",
+    "lib:egl:EGL/eglext.h",
+    "lib:gles:GLES2/gl2.h",
+    "lib:gles:GLES2/gl2ext.h",
+    "nano:platform/linux/media/PrimeFrame.h"
+   ]
+  },
+  "platform/linux/media/V4l2Probe.cpp": {
+   "includes": [
+    "nano:platform/linux/media/HwDecode.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
   "platform/linux/tests/actions_test.cpp": {
    "includes": [
     "missing:actions/Run.h",
@@ -2416,6 +2468,13 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/linux/tests/hwdecode_test.cpp": {
+   "includes": [
+    "android:media/HwDecode.h",
+    "missing:compat_test_util.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
   "platform/linux/tests/inputpolicy_test.cpp": {
    "includes": [
     "missing:InputPolicy.h",
@@ -2457,6 +2516,12 @@
     "missing:Power.h",
     "missing:compat_test_util.h",
     "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/primeframe_test.cpp": {
+   "includes": [
+    "android:media/PrimeFrame.h",
+    "gtest:gtest/gtest.h"
    ]
   },
   "platform/linux/tests/settings_test.cpp": {

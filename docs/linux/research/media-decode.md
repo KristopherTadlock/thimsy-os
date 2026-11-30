@@ -2,6 +2,8 @@
 
 Date: 2026-11-26. Status: research only. Nothing was built or run, and no device was touched. Public pages were read on this date; where a page could not be read in full, the note says so. Claims not backed by a source or by the code are marked *(guess)*. Numbers in brackets are the sources at the end.
 
+**Since changed:** OA-64 (A59) makes hardware decoding part of the Linux build from the start, not a stage after the alpha; what was built is in `../video-decode.md`.
+
 OA-24 makes video and music a requirement for the Linux alpha: game video snaps, theme background videos and the music player, on FFmpeg's libraries, an LGPL build, with the RK3566 hardware decoder where the kernel and Buildroot support it and software decode otherwise. This note works out how.
 
 ## Summary

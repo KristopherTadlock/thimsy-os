@@ -405,7 +405,8 @@ class Vectors(unittest.TestCase):
     """The rules between an Android-written card and the same card after a Linux visit."""
 
     def test_files_linux_only_reads_stay_byte_identical(self):
-        # names.json and index.json: compatibility mode until the floor (interop Q12).
+        # names.json and index.json: Linux writes them normally (no floor, OA-64 A30), but this visit
+        #   scraped nothing, so they stay as Android wrote them.
         # emulators.json: legacy; no build with this contract writes it (4.10).
         # es_settings.xml: ROMDirectory is written only when empty, and the theme mirror
         #   only when the chosen set is in the store's themes (4.1); this card has none.
@@ -521,9 +522,10 @@ class Vectors(unittest.TestCase):
             self.assertNotIn(gone, tree, "dropped by OA-55")
 
     def test_a_change_a_card_cannot_take_is_lost(self):
-        """4.24 (plan 5.1, OA-60 Q34): a change bound for a card that cannot be written (the card
-        pulled, read-only, gone when the grace ends) is lost. Nothing waits on the device for a card,
-        so no build writes a held folder anywhere, and there is no Discard action."""
+        """4.24 (plan 5.1, OA-60 Q34, OA-64 A3): a change bound for a card that cannot be written (the
+        card pulled, read-only, inside the grace or after it) is lost at once. Nothing waits on the
+        device for a card, so no build writes a held folder anywhere, there is no Discard action, and
+        nothing is held in the live files or tried again."""
         for rel in ("emulator_config/held/1A2B-3C4D/retroarch/retroarch.cfg",
                     "emulator_config/devices/held/1A2B-3C4D/retroarch/retroarch.cfg"):
             with self.subTest(file=rel):
@@ -539,7 +541,10 @@ class Vectors(unittest.TestCase):
         self.assertIn("no Discard action", sets)
         for gone in ("emu-set/held/<card id>/", "In use, changes waiting", "never dropped"):
             self.assertNotIn(gone, sets, "withdrawn by OA-60 Q34")
-        self.assertIn("one recorded exception", sets, "the power-cut take-back stays")
+        self.assertNotIn("one recorded exception", sets, "the power-cut take-back is dropped (OA-64 A2)")
+        self.assertIn("no special handling", sets, "a run cut short (OA-64 A2)")
+        self.assertIn("no retry", sets, "OA-64 A3")
+        self.assertNotIn("a later sweep takes it in", sets, "no take-in after a failed write (OA-64 A3)")
         self.assertNotIn("set unusable", text, "nothing is put back over a change while the card is in use")
         gamelists = text.split("### 4.2 ", 1)[1].split("### 4.3 ", 1)[0]
         self.assertNotIn("30 days", gamelists)
@@ -547,17 +552,21 @@ class Vectors(unittest.TestCase):
         self.assertNotIn("Discard waiting changes clears", gamelists)
 
     def test_a_switch_takes_the_old_cards_changes_first(self):
-        """1.1 and 4.24 (plan 4.4, 5.1; OA-56, OA-60 Q33 and Q34): at a switch the card in use is
-        still attached, so the live files' changes go into its set before the put-back, and a switch
-        asked for during a game waits until the emulator exits; only a change it cannot take is lost."""
+        """1.1 and 4.24 (plan 4.4, 5.1; OA-56, OA-60 Q33 and Q34, OA-64 A4): at a switch the card in
+        use is still attached, so the live files' changes go into its set before the put-back; a
+        switch asked for during a game is not deferred; only a change it cannot take is lost."""
         text = DOC.read_text(encoding="utf-8")
         card = text.split("### 1.1 ", 1)[1].split("### 1.2 ", 1)[0]
         sets = text.split("### 4.24 ", 1)[1].split("### 4.25 ", 1)[0]
         for section in (card, sets):
             self.assertIn("switches to it", section)
             self.assertIn("go into", section)
-            self.assertIn("waits until", section)
+            self.assertNotIn("waits until the emulator", section, "OA-64 A4: never deferred")
+        self.assertIn("never deferred", card)
+        self.assertIn("not deferred", sets)
         self.assertIn("only a change it cannot take is lost", card)
+        # OA-64 A2: the storage device last used is remembered.
+        self.assertIn("remembers the storage device last used", card)
         self.assertNotIn("***proposed***):", sets.split("**In use, card can't be written**", 1)[1][:40],
                          "the live-file keeping is for owner audit, not proposed")
 
@@ -578,7 +587,8 @@ class Vectors(unittest.TestCase):
         self.assertNotIn("into the device's local set", retroarch)
         self.assertIn("never into the local set or the internal root", retroarch)
         playlists = text.split("### 4.22 ", 1)[1].split("### 4.23 ", 1)[0]
-        self.assertIn("not to a card", playlists)
+        self.assertIn("go to the card", playlists, "migrated playlists go to the card (OA-64 A29)")
+        self.assertNotIn("not to a card", playlists)
         sets = text.split("### 4.24 ", 1)[1].split("### 4.25 ", 1)[0]
         self.assertIn("makes the local set from the device's own files only", sets)
         self.assertNotIn("copies slot 2's set over", sets, "the move back copies no set (OA-56)")

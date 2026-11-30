@@ -171,6 +171,41 @@ class CommittedRecipes(unittest.TestCase):
         self.assertIn('source "$BR2_EXTERNAL_THIMSY_PATH/gpl/package/Config.in"', top)
         self.assertTrue((LINUX / "gpl" / "package" / "Config.in").is_file())
 
+    def test_ffmpeg_is_lgpl_with_the_request_api(self):
+        # OA-24 and OA-64 (A59; docs/linux/video-decode.md): an LGPL FFmpeg with the V4L2 request
+        # API hwaccels, from Karlman's series as ROCKNIX carries it, at a pinned ROCKNIX commit.
+        d = LINUX / "gpl" / "package" / "thimsy-ffmpeg"
+        recipe = lp.Recipe(d / "thimsy-ffmpeg.mk")
+        # The recipe's code, its comments left out.
+        text = "\n".join(l for l in (d / "thimsy-ffmpeg.mk").read_text(encoding="utf-8").splitlines()
+                         if not l.lstrip().startswith("#"))
+        self.assertEqual(recipe.vars["THIMSY_FFMPEG_LICENSE"], "LGPL-2.1+, libjpeg license")
+        for opt in ("--disable-gpl", "--disable-nonfree", "--disable-version3", "--enable-v4l2-request",
+                    "--enable-libudev", "--enable-libdrm", "--enable-protocol=file"):
+            self.assertIn(opt, text)
+        for bad in ("--enable-gpl", "--enable-nonfree", "--enable-version3", "--enable-rkmpp"):
+            self.assertNotIn(bad, text)
+        hwaccels = recipe.vars["THIMSY_FFMPEG_HWACCELS"].split()
+        for codec in ("h264", "hevc", "vp9"):
+            self.assertIn(codec + "_v4l2request", hwaccels)
+        self.assertIn("$(addprefix --enable-hwaccel=,$(THIMSY_FFMPEG_HWACCELS))", text)
+        for name in ("DECODERS", "DEMUXERS", "PARSERS", "HWACCELS"):
+            self.assertNotIn(",", recipe.vars["THIMSY_FFMPEG_" + name], name)
+        for dep in ("libdrm", "libudev"):
+            self.assertIn(dep, recipe.vars["THIMSY_FFMPEG_DEPENDENCIES"].split())
+        patch = recipe.vars["THIMSY_FFMPEG_PATCH"]
+        self.assertRegex(patch, r"^https://raw\.githubusercontent\.com/ROCKNIX/distribution/[0-9a-f]{40}/"
+                                r"packages/multimedia/ffmpeg/patches/v4l2-request/0001-v4l2-request\.patch$")
+        cfg = (d / "Config.in").read_text(encoding="utf-8")
+        self.assertIn("depends on !BR2_PACKAGE_FFMPEG", cfg)
+        self.assertIn("depends on BR2_PACKAGE_HAS_LIBUDEV", cfg)
+        self.assertIn("config BR2_PACKAGE_THIMSY_FFMPEG_TOOLS", cfg)
+        # Pending until the first download names the tarball and the patch.
+        self.assertTrue([w for w in self.report.pending if w.startswith("thimsy-ffmpeg:")])
+        hashes = (d / "thimsy-ffmpeg.hash").read_text(encoding="utf-8")
+        for f in ("ffmpeg-9.0.tar.xz", "0001-v4l2-request.patch", "LICENSE.md", "COPYING.LGPLv2.1"):
+            self.assertIn(f, hashes)
+
     def test_libretro_macro_is_included_first(self):
         mk = (LINUX / "external.mk").read_text(encoding="utf-8")
         self.assertLess(mk.index("package/libretro/libretro.mk"), mk.index("package/*/*.mk"))
@@ -364,7 +399,9 @@ class ScratchLint(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_ASSETS, "ASSETS.md, nano/Android.bp or tools/nano-tree are not in this tree")
 class AssetAllowlist(unittest.TestCase):
-    """Decision I38: thimsy-data installs ASSETS.md's KEEP rows only."""
+    """OA-64 A45 (replacing decision I38's KEEP-only list): thimsy-data installs everything
+    committed, except an original ASSETS.md records a replacement for, which the replacement
+    takes the place of."""
 
     @classmethod
     def setUpClass(cls):
@@ -376,9 +413,23 @@ class AssetAllowlist(unittest.TestCase):
         code, _, err = quiet(aa.main, ["--check"])
         self.assertEqual(code, 0, err)
 
-    def test_replace_and_ask_assets_are_denied(self):
-        # The design's examples: the Rodin fonts, the XMB icons with the PSN logo, the wave
-        # captures, the DSi sprites and sounds, the Mirsany font; and Akrobat (changes section).
+    def test_replaced_originals_are_denied(self):
+        # ASSETS.md's recorded replacements: Akrobat (Barlow Semi Condensed), and the Colorful
+        # files scripts/colorful_theme.sh replaces (OA-1): Gilroy (Urbanist), Akrobat Bold, quake.webp.
+        for path in ("nano_xmb/fonts/akrobat-regular.ttf", "nano_xmb/fonts/akrobat-semibold.ttf",
+                     "nano_esde_themes/colorful-simplified-es-de/_inc/systems/images/quake.webp",
+                     "nano_esde_themes/colorful-simplified-es-de/_inc/fonts/Gilroy-Bold.ttf",
+                     "nano_esde_themes/colorful-simplified-es-de/_inc/fonts/Gilroy-Light.ttf",
+                     "nano_esde_themes/colorful-simplified-es-de/_inc/fonts/Akrobat-Bold.ttf"):
+            ok, why = self.allow.decide(path)
+            self.assertFalse(ok, path)
+            self.assertTrue(why.startswith("denied"), (path, why))
+            self.assertIn("replaced by", why)
+
+    def test_assets_not_replaced_yet_ship(self):
+        # No licence gate (OA-64 A45): REPLACE and ASK rows with no replacement yet ship as they
+        # are until replaced (TODO.md): the Rodin fonts, the XMB icons with the PSN logo, the wave
+        # captures, the DSi sprites and sounds, the Mirsany font, the boot logo.
         for path in ("nano_xmb/fonts/ps3-rodin-regular.ttf", "nano_xmb/fonts/ps3-rodin-bold.ttf",
                      "nano_xmb/icons/xmb_icon_psn.png", "nano_xmb/icons/xmb_icon_000.png",
                      "nano_xmb/icons/xmb_icon_070.png", "nano_xmb/normalmaps/nmap_069.png",
@@ -386,16 +437,9 @@ class AssetAllowlist(unittest.TestCase):
                      "nano_xmb/nds/nds_frame.png", "nano_xmb/nds/nds_ring_35.png",
                      "nano_xmb/nds/dialog_box_blue.png", "nano_xmb/audio/nav_blip.wav",
                      "nano_xmb/audio/menu_ambiance.wav", "nano_xmb/audio/SE02_Cursor.wav",
-                     "nano_xmb/nds/dsvec.ttf", "nano_xmb/fonts/akrobat-regular.ttf",
-                     "nano_xmb/assets/icon_amb.png", "nano_xmb/boot/logo.svg",
-                     "nano_esde_themes/slate-es-de.zip",
-                     # OA-1: the Colorful files scripts/colorful_theme.sh removes.
-                     "nano_esde_themes/colorful-simplified-es-de/_inc/systems/images/quake.webp",
-                     "nano_esde_themes/colorful-simplified-es-de/_inc/fonts/Gilroy-Bold.ttf",
-                     "nano_esde_themes/colorful-simplified-es-de/_inc/fonts/Akrobat-Bold.ttf"):
+                     "nano_xmb/nds/dsvec.ttf", "nano_xmb/assets/icon_amb.png", "nano_xmb/boot/logo.svg"):
             ok, why = self.allow.decide(path)
-            self.assertFalse(ok, path)
-            self.assertTrue(why.startswith("denied"), (path, why))
+            self.assertTrue(ok, (path, why))
 
     def test_keep_assets_and_data_are_allowed(self):
         for path in ("nano_xmb/fonts/fontawesome-webfont.ttf", "nano_xmb/icons_retroarch/Nintendo_-_SNES.png",
@@ -407,11 +451,12 @@ class AssetAllowlist(unittest.TestCase):
             ok, why = self.allow.decide(path)
             self.assertTrue(ok, (path, why))
 
-    def test_anything_else_is_left_out(self):
+    def test_anything_else_ships(self):
+        # Everything committed ships (OA-64 A45), files ASSETS.md does not list included.
         for path in ("nano_xmb/unknown/x.png", "nano_xmb/icons_retroarch/sub/x.png", "x.png"):
-            self.assertFalse(self.allow.decide(path)[0], path)
+            self.assertTrue(self.allow.decide(path)[0], path)
 
-    def test_every_replace_and_ask_path_is_denied(self):
+    def test_lint_keeps_everything_and_denies_every_replaced_original(self):
         rep = lp.Report()
         lp.check_assets(rep, LINUX, REPO, self.list_path)
         self.assertEqual(rep.errors, [])
@@ -434,10 +479,13 @@ class AssetAllowlist(unittest.TestCase):
         self.assertEqual(code, 0, err)
         got = sorted(p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file())
         self.assertEqual(got, ["gammaos-nano/i18n/de.json", "nano_xmb/fonts/fontawesome-webfont.ttf",
-                               "nano_xmb/nds/nds_sb_wifi.png"])
+                               "nano_xmb/fonts/ps3-rodin-regular.ttf", "nano_xmb/icons/xmb_icon_psn.png",
+                               "nano_xmb/nds/nds_sb_wifi.png", "nano_xmb/nds/nds_tile.png",
+                               "nano_xmb/unlisted.bin", "nano_xmb/wave/wave_geo.bin"])
         text = report.read_text(encoding="utf-8")
-        self.assertIn("left out\tnano_xmb/fonts/ps3-rodin-regular.ttf\tdenied", text)
-        self.assertIn("left out\tnano_xmb/unlisted.bin\tnot on the list", text)
+        self.assertIn("left out\tnano_xmb/fonts/akrobat-semibold.ttf\tdenied", text)
+        self.assertNotIn("left out\tnano_xmb/fonts/ps3-rodin-regular.ttf", text)
+        self.assertNotIn("left out\tnano_xmb/unlisted.bin", text)
         self.assertNotIn(".stamp_extracted", text)
 
 
@@ -486,8 +534,9 @@ class AssetAllowlist(unittest.TestCase):
 
     def test_filter_leaves_no_denied_file_and_install_still_replaces(self):
         """security-1: build.sh filters the export before it packs thimsy-data's source tarball,
-        which legal-info publishes; the filtered tree has no REPLACE or ASK file, only their
-        names, and installing it gives what installing the full export gives."""
+        which legal-info publishes; the filtered tree has no replaced original, only its name,
+        and installing it gives what installing the full export gives. Since OA-64 A45 the rest
+        is kept, REPLACE and ASK assets not replaced yet included."""
         tmp = Path(tempfile.mkdtemp(prefix="thimsy-assets-"))
         self.addCleanup(shutil.rmtree, str(tmp), True)
         src = self.fake_export(tmp, ["nano_xmb/fonts/akrobat-semibold.ttf", "nano_xmb/fonts/ps3-rodin-regular.ttf",
@@ -497,7 +546,9 @@ class AssetAllowlist(unittest.TestCase):
         code, _, err = quiet(aa.main, ["filter", "--list", str(self.list_path), str(src), str(filtered)])
         self.assertEqual(code, 0, err)
         got = sorted(p.relative_to(filtered).as_posix() for p in filtered.rglob("*") if p.is_file())
-        self.assertEqual(got, [aa.LEFT_OUT, "nano_xmb/controllers/LICENSE", "nano_xmb/fonts/fontawesome-webfont.ttf"])
+        self.assertEqual(got, [aa.LEFT_OUT, "nano_xmb/controllers/LICENSE", "nano_xmb/fonts/fontawesome-webfont.ttf",
+                               "nano_xmb/fonts/ps3-rodin-regular.ttf", "nano_xmb/icons/xmb_icon_psn.png",
+                               "nano_xmb/unlisted.bin"])
         for rel in got:
             if rel != aa.LEFT_OUT:
                 self.assertTrue(self.allow.decide(rel)[0], rel)
@@ -637,6 +688,7 @@ class AllowlistParsing(unittest.TestCase):
         | `/system/etc/res/charger.png` | not Nano's | KEEP |
         | `ps3xmb/old/x.png` | gone | not installed |
         | `ps3xmb/fonts`, `icons` | overrides | n/a |
+        | `colorful/_inc/fonts/Gilroy-Bold.ttf` | font | REPLACE |
         """)
 
     def test_generate(self):
@@ -644,21 +696,29 @@ class AllowlistParsing(unittest.TestCase):
                            {"ps3xmb/fonts": "nano_xmb/fonts", "ps3xmb/i18n": "gammaos-nano/i18n"})
         entries, unmapped = aa.generate(self.TABLE, mapper)
         got = {(e.action, e.pattern) for e in entries}
-        for want in (("deny", "nano_xmb/fonts/rodin-regular.ttf"), ("deny", "nano_xmb/fonts/rodin-bold.ttf"),
+        # OA-64 A45: REPLACE and ASK rows ship until replaced; only a path REPLACED names is
+        # denied ("Foo counts as REPLACE" denies nothing: Foo has no recorded replacement).
+        for want in (("keep", aa.EVERYTHING[0]),
+                     ("keep", "nano_xmb/fonts/rodin-regular.ttf"), ("keep", "nano_xmb/fonts/rodin-bold.ttf"),
                      ("keep", "nano_xmb/fonts/foo-regular.ttf"), ("keep", "nano_xmb/fonts/bar.ttf"),
-                     ("deny", "nano_xmb/fonts/foo-regular.ttf"),
-                     ("deny", "nano_xmb/icons/i_00.png"), ("deny", "nano_xmb/icons/i_02.png"),
-                     ("keep", "x/a/*.svg"), ("keep", "x/b/*.svg"), ("deny", "t/theme.zip"),
-                     ("deny", "nano_esde_themes/colorful-simplified-es-de/_inc/q.webp"),
+                     ("keep", "nano_xmb/icons/i_00.png"), ("keep", "nano_xmb/icons/i_02.png"),
+                     ("keep", "x/a/*.svg"), ("keep", "x/b/*.svg"), ("keep", "t/theme.zip"),
+                     ("keep", "nano_esde_themes/colorful-simplified-es-de/_inc/q.webp"),
+                     ("deny", "nano_esde_themes/colorful-simplified-es-de/_inc/fonts/Gilroy-Bold.ttf"),
+                     ("deny", "nano_esde_themes/colorful-simplified-es-de/_inc/fonts/Gilroy-*.ttf"),
+                     ("deny", "nano_xmb/fonts/akrobat-*.ttf"),
                      ("keep", "nano_xmb/audio/boot.mp3"), ("keep", "gammaos-nano/i18n/*.json")):
             self.assertIn(want, got)
-        self.assertNotIn(("keep", "t/theme.zip"), got)
+        self.assertNotIn(("deny", "nano_xmb/fonts/foo-regular.ttf"), got)
+        self.assertNotIn(("deny", "nano_xmb/fonts/rodin-regular.ttf"), got)
         self.assertFalse(any("logo.img" in p for _, p in got))
         self.assertFalse(any("old/x.png" in p for _, p in got))
         self.assertIn("/system/etc/res/charger.png (ASSETS.md:19 KEEP)", unmapped)
         al = aa.Allowlist(entries)
-        self.assertFalse(al.decide("nano_xmb/fonts/foo-regular.ttf")[0])
+        self.assertTrue(al.decide("nano_xmb/fonts/foo-regular.ttf")[0])
         self.assertTrue(al.decide("nano_xmb/fonts/bar.ttf")[0])
+        self.assertTrue(al.decide("nano_xmb/never/listed.png")[0])
+        self.assertFalse(al.decide("nano_esde_themes/colorful-simplified-es-de/_inc/fonts/Gilroy-Bold.ttf")[0])
 
     def test_expand(self):
         self.assertEqual(aa.expand("a_{x,y}_0..2.png"),

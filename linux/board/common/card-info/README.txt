@@ -2,8 +2,9 @@ Thimsy OS Linux @VERSION@ for the @MODEL@
 =========================================
 
 This memory card holds Thimsy OS, a Linux system for handheld game
-consoles. This small drive only explains the card; Thimsy itself is in
-partitions that Windows, macOS and Android do not show.
+consoles. This small drive explains the card and keeps files the console
+needs; Thimsy itself is in partitions that Windows, macOS and Android do
+not show.
 
 To use it:
 
@@ -15,6 +16,9 @@ To use it:
 Do not format this card, and do not let Android "set up" this card or use
 it as internal storage: either erases Thimsy. If a computer or a phone
 offers to format the card, say no.
+
+The firmware folder holds files that make Wi-Fi, Bluetooth and other
+parts of the device work. Do not change or delete it.
 
 To start again, write the Thimsy image to the card again. A games
 partition that is already on the card is kept.

@@ -1,0 +1,13 @@
+# A stand-in for an NVRAM text, under a long name with spaces and a comma.
+boardtype=0x0000
+boardtype=0x0000
+boardtype=0x0000
+boardtype=0x0000
+boardtype=0x0000
+boardtype=0x0000
+boardtype=0x0000
+boardtype=0x0000
+boardtype=0x0000
+boardtype=0x0000
+boardtype=0x0000
+boardtype=0x0000

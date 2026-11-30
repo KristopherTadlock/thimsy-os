@@ -337,8 +337,8 @@ class Rk3566CardTest(unittest.TestCase):
             a = c["argv"]
             self.assertTrue(same(a[0], self.rig.bin / ("thimsy-%s.img" % dev)))
             self.assertEqual(a[1:], ["--mode", "image", "--family", "rk3566", "--layout",
-                                     "thimsy", "--release", RELEASE, "--device", dev,
-                                     "--idbloader-size", str(PAD)])
+                                     "thimsy", "--info-mib", "64", "--release", RELEASE,
+                                     "--device", dev, "--idbloader-size", str(PAD)])
 
     def test_pinned_cfg_per_device(self) -> None:
         """OA-9: 30-genimage.sh gives genimage the board's cfg with the GUIDs pinned for this
@@ -367,8 +367,9 @@ class Rk3566CardTest(unittest.TestCase):
         self.assertEqual(len(disks), 2)
 
     def test_info_fat_per_device(self) -> None:
-        """OA-2: each device's info.vfat is the info partition's size, FAT12 THIMSY-INFO, with
-        a README that names the device."""
+        """OA-2: each device's info.vfat is the info partition's size (card.conf's
+        CARD_INFO_MIB, 64 MiB), FAT16 THIMSY-INFO by docs/linux/info-fat.md, with a README that
+        names the device and an empty, hidden firmware folder."""
         infos = [c for c in self.rig.calls()
                  if c["tool"] == "card_image.py" and c["argv"][0] == "info"]
         self.assertEqual(len(infos), 2)
@@ -380,10 +381,11 @@ class Rk3566CardTest(unittest.TestCase):
                                .read_text(encoding="utf-8"))["model"]
             self.assertEqual(a[a.index("--model") + 1], model)
             blob = (self.rig.bin / "cards" / dev / "info.vfat").read_bytes()
-            self.assertEqual(len(blob), 1024 * 1024)
-            fat = test_card_image.read_fat12(blob)
-            self.assertEqual(fat["label"], "THIMSY-INFO")
-            readme = fat["files"]["README.TXT"].decode("utf-8")
+            self.assertEqual(len(blob), 64 * 1024 * 1024)
+            fat = test_card_image.read_fat(blob)
+            self.assertEqual((fat["label"], fat["fstype"]), ("THIMSY-INFO", "FAT16   "))
+            self.assertEqual(fat["dirs"], {"firmware": 0x16})
+            readme = fat["files"]["README.TXT"][1].decode("utf-8")
             self.assertIn("Thimsy OS Linux %s for the %s" % (RELEASE, model), readme)
             self.assertIn("Device id: %s" % dev, readme)
 
@@ -650,8 +652,8 @@ class QemuCardTest(unittest.TestCase):
         gpt = self.rig.calls()[-1]["argv"]
         self.assertTrue(same(gpt[0], card))
         self.assertEqual(gpt[1:], ["--mode", "image", "--family", "qemu-aarch64-virt",
-                                   "--layout", "thimsy", "--release", RELEASE,
-                                   "--device", "qemu-virt"])
+                                   "--layout", "thimsy", "--info-mib", "1", "--release",
+                                   RELEASE, "--device", "qemu-virt"])
         root = card_files(self.rig.bin / "cards" / "qemu-virt" / "rootfs.erofs")
         self.assertEqual(json.loads(root["usr/share/thimsy/device.json"])["id"], "qemu-virt")
         for f in BT_FILES:  # the virt machine has no Bluetooth (OA-15)
@@ -736,7 +738,7 @@ class CardLibTest(unittest.TestCase):
             self.assertEqual(sizes["boot"], str(40 * 1024 ** 2))
             self.assertEqual(sizes["root"], str(1024 ** 3))
             self.assertEqual(sizes["data"], str(256 * 1024 ** 2))
-            self.assertEqual(sizes["info"], str(1024 ** 2))
+            self.assertEqual(sizes["info"], str((64 if fam == "rk3566" else 1) * 1024 ** 2))
             self.assertEqual(sizes["games"], "")
             self.assertEqual(got[7], out)
             self.assertEqual([x for x in got[8:] if x], images)

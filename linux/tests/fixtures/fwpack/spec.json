@@ -1,0 +1,230 @@
+{
+  "format": 1,
+  "about": "The golden fixture of docs/linux/info-fat.md (section 10). Both writers of the info FAT, the fork's tools/card_image.py and the installer's fatpack.rs, must make each case's bytes from these inputs: the README from readme_template with model, release and device filled in (CRLF), firmware/ (hidden and system) with each firmware file at firmware/<path> (a link_to entry as a copy of its target's bytes), and expected/firmware.json (hidden and system) when the case has firmware. sha256 is the whole image's; sectors names the sectors expected/<case>.sectors holds as hex. Written by tests/test_card_image.py --write-fwpack; never edited by hand.",
+  "label": "THIMSY-INFO",
+  "release": "0.1.0-fixture",
+  "device": "anbernic-rg-arc-d",
+  "model": "Anbernic RG ARC-D",
+  "serial": 809843396,
+  "epoch": 1764386707,
+  "manifest_version": 1,
+  "written_by": "thimsy-installer 0.1.0-fixture",
+  "packs": [
+    "usb-adapters"
+  ],
+  "readme_template": "readme-template.txt",
+  "firmware": [
+    {
+      "path": "LICENCES/LICENCE.rtlwifi_firmware.txt",
+      "file": "files/LICENCES/LICENCE.rtlwifi_firmware.txt",
+      "source": "linux-firmware 20261124",
+      "bytes": 117,
+      "sha256": "a0ffd21155efad4dc77ba9a3a878fdf2fd1281e0806540b94cf20e84de5cad62"
+    },
+    {
+      "path": "LICENCES/Notice ü.txt",
+      "file": "files/LICENCES/notice-u-umlaut.txt",
+      "source": "Thimsy",
+      "bytes": 47,
+      "sha256": "a750167df5ed123e9d8e49b4802239f2ac075d38fad3ea3ba70c4567e8470191"
+    },
+    {
+      "path": "LICENCES/WHENCE",
+      "file": "files/LICENCES/WHENCE",
+      "source": "linux-firmware 20261124",
+      "bytes": 70,
+      "sha256": "f1dfd7348be18a80c3fc42f7563afe1d8470f22b2a993aa962be4be805557e2a"
+    },
+    {
+      "path": "brcm/brcmfmac43455-sdio.AW-CM256SM, rev 2.txt",
+      "file": "files/brcm/brcmfmac43455-sdio.AW-CM256SM, rev 2.txt",
+      "source": "ROCKNIX 20261101",
+      "bytes": 279,
+      "sha256": "9e6dbfeecc516b5b48789a3d278c483312592aae485434b8c206c79931e7ff3c"
+    },
+    {
+      "path": "qcom/sm8550/a740_zap.mbn",
+      "file": "files/qcom/sm8550/a740_zap.mbn",
+      "source": "linux-firmware 20261124",
+      "bytes": 1500,
+      "sha256": "aff98fc40ff1df75c69630bd615a009351a40f009086f056338d31a22cf80a9b"
+    },
+    {
+      "path": "regulatory.db",
+      "file": "files/regulatory.db",
+      "source": "wireless-regdb 2025.10.07",
+      "bytes": 1234,
+      "sha256": "9134b0b8dde40a2c633b303d16709c03888ba95fc47b1830a2455000f3e47f79"
+    },
+    {
+      "path": "regulatory.db.p7s",
+      "file": "files/regulatory.db.p7s",
+      "source": "wireless-regdb 2025.10.07",
+      "bytes": 600,
+      "sha256": "005229b0ff0bf217ce43e518153e9ab2ad7dee5c87346ada3cad2ee3060819d7"
+    },
+    {
+      "path": "rtl8821cs_fw.bin",
+      "link_to": "rtl_bt/rtl8821cs_fw.bin",
+      "source": "Thimsy",
+      "bytes": 3000,
+      "sha256": "cfdebd4c075bbcdd5ce5b7e0c08a4c6c918365b9cada4c2a4382f24ed81dc803"
+    },
+    {
+      "path": "rtl_bt/RTL882~1.BIN",
+      "file": "files/rtl_bt/empty-short-name.bin",
+      "source": "linux-firmware 20261124",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "rtl_bt/rtl8821cs_config.bin",
+      "file": "files/rtl_bt/rtl8821cs_config.bin",
+      "source": "linux-firmware 20261124",
+      "bytes": 40,
+      "sha256": "19fead4b4703829820d063d07a473c906837c7b1af60702d0e19400ce524e3be"
+    },
+    {
+      "path": "rtl_bt/rtl8821cs_fw.bin",
+      "file": "files/rtl_bt/rtl8821cs_fw.bin",
+      "source": "linux-firmware 20261124",
+      "bytes": 3000,
+      "sha256": "cfdebd4c075bbcdd5ce5b7e0c08a4c6c918365b9cada4c2a4382f24ed81dc803"
+    },
+    {
+      "path": "rtw88/rtw8821c_fw.bin",
+      "file": "files/rtw88/rtw8821c_fw.bin",
+      "source": "linux-firmware 20261124",
+      "bytes": 5000,
+      "sha256": "bd7edc4e955cc2edd4ce57f6590f15612a0dc83a757f1a963f321692b0164ad0"
+    },
+    {
+      "path": "rtw88/rtw8822c_wow_fw.bin",
+      "file": "files/rtw88/rtw8822c_wow_fw.bin",
+      "source": "linux-firmware 20261124",
+      "bytes": 2048,
+      "sha256": "5f33ef9f8d54e1a8ddfbfeb897955cceeeb74498a71ab9d57854ff0a33f3244e"
+    },
+    {
+      "path": "rtw89/rtw8851b_fw.bin",
+      "file": "files/rtw89/rtw8851b_fw.bin",
+      "source": "linux-firmware 20261124",
+      "bytes": 100,
+      "sha256": "3ceeaf7889b4d690366e563761d7f8ccdf3124a59df0bd98ec07b39e6490394a"
+    },
+    {
+      "path": "rtw89/rtw8852a_fw.bin",
+      "file": "files/rtw89/rtw8852a_fw.bin",
+      "source": "linux-firmware 20261124",
+      "bytes": 200,
+      "sha256": "62fb5cbbe01eca8772cef63b238b5da755544471cb0ff5fb0c3aeeb33ef772b2"
+    },
+    {
+      "path": "rtw89/rtw8852b_fw-1.bin",
+      "file": "files/rtw89/rtw8852b_fw-1.bin",
+      "source": "linux-firmware 20261124",
+      "bytes": 300,
+      "sha256": "95e589b72bbe4840918309edc473d667275f3116a8b8b6e918aad3f5d7c8f327"
+    },
+    {
+      "path": "rtw89/rtw8852b_fw.bin",
+      "file": "files/rtw89/rtw8852b_fw.bin",
+      "source": "linux-firmware 20261124",
+      "bytes": 400,
+      "sha256": "e93ff55f41373c822d91280076ef62c9b37cbd53477a95f1b532c86a4296263d"
+    },
+    {
+      "path": "rtw89/rtw8852c_fw.bin",
+      "file": "files/rtw89/rtw8852c_fw.bin",
+      "source": "linux-firmware 20261124",
+      "bytes": 500,
+      "sha256": "643c40c8044521e13c338389315d125ec71538f840744af6f725cf31f91680d5"
+    },
+    {
+      "path": "rtw89/rtw8922a_fw.bin",
+      "file": "files/rtw89/rtw8922a_fw.bin",
+      "source": "linux-firmware 20261124",
+      "bytes": 600,
+      "sha256": "873d39ffaae091ed30df7481d1577d09b1021dcd5cc2eb1f208658789871c444"
+    }
+  ],
+  "cases": [
+    {
+      "name": "qemu-1m-readme",
+      "bytes": 1048576,
+      "hidden_sectors": 4931584,
+      "firmware": false,
+      "sha256": "217e277173191f2999db905e24279a01c3e5cf76b9f9b0e8d37a1526fcb10604",
+      "sectors": {
+        "boot": 0,
+        "fat1": 1,
+        "fat2": 7,
+        "root": 13,
+        "firmware": 46
+      }
+    },
+    {
+      "name": "fat12-1m-firmware",
+      "bytes": 1048576,
+      "hidden_sectors": 4931584,
+      "firmware": true,
+      "sha256": "011d7f9dd00dfd95c8d928dcbdca5a96ad8e69d670452365cbc1f4eaa8201f1d",
+      "sectors": {
+        "boot": 0,
+        "fat1": 1,
+        "fat2": 7,
+        "root": 13,
+        "firmware": 46,
+        "firmware.json": 102,
+        "rtl_bt": 70
+      }
+    },
+    {
+      "name": "rk3566-64m-readme",
+      "bytes": 67108864,
+      "hidden_sectors": 4931584,
+      "firmware": false,
+      "sha256": "756b93ec28bdd84226d56c6b6bfd4e98e8ee8eec14738e167a9f2488bb98ad9e",
+      "sectors": {
+        "boot": 0,
+        "fat1": 1,
+        "fat2": 129,
+        "root": 257,
+        "firmware": 293
+      }
+    },
+    {
+      "name": "rk3566-64m-firmware",
+      "bytes": 67108864,
+      "hidden_sectors": 4931584,
+      "firmware": true,
+      "sha256": "c8d97af7a3b903291852ff566075a7ca0031f67e3dba8799c0c7d307999878fc",
+      "sectors": {
+        "boot": 0,
+        "fat1": 1,
+        "fat2": 129,
+        "root": 257,
+        "firmware": 293,
+        "firmware.json": 413,
+        "rtl_bt": 349
+      }
+    },
+    {
+      "name": "fat16-96m-firmware",
+      "bytes": 100663296,
+      "hidden_sectors": 4943929,
+      "firmware": true,
+      "sha256": "e2757f894e1ad331da4d0dc517e4e4b1f67ae115277aa93b4e115aab55fbf544",
+      "sectors": {
+        "boot": 0,
+        "fat1": 1,
+        "fat2": 97,
+        "root": 193,
+        "firmware": 233,
+        "firmware.json": 449,
+        "rtl_bt": 337
+      }
+    }
+  ],
+  "firmware_json_sha256": "8544484626f242271878ddf0a97100bac203d508c6c05ddca0c42fe992cda55c"
+}

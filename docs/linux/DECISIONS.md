@@ -1396,3 +1396,22 @@ Made by the implementing agents, verified adversarially, merged into `linux` by 
   - *A54, changed:* cards may be cloned; a clone counts as the same card. If two clones are in one device at once, one wins and the other is ignored (it should almost never happen). Coordinator (for owner audit): the winner is the one attached first, or at start the one in the lower slot.
   - *A59, changed:* the Linux build uses hardware video decoding (the V4L2 request API: H.264 on Hantro, HEVC and VP9 on rkvdec where the kernel has them), with software decoding only as the fallback; not deferred past the alpha.
   - *ScreenScraper check (2026-11-29):* a POST to ssinfraInfos.php with the credentials in the body returned HTTP 403, "Vérifier vos identifiants développeur". The owner is to check the file's values; the first scrape on a device is the definitive test.
+
+## Owner answers of 2026-11-30: installer details and audit groups 6-7
+
+- **OA-65, installer and firmware details (recommendations accepted).**
+  1. A pack that is on by default (the usb-adapters pack on a device whose Wi-Fi comes from a USB adapter) stays on; the user cannot turn it off.
+  2. A card that holds the computer's running system is listed as refused ("this card is running your system"), never hidden.
+  3. SD Express cards, which the computer sees as NVMe, are left out for now; revisit later.
+  4. An external USB disk that does not identify itself (for example a WD Elements) stays listed as "USB device" with a typed size, never hidden, so no card in an odd reader is hidden.
+  5. S922X: add meson/vdec/gxl_mpeg12.bin from linux-firmware (its decoder asks for it; ROCKNIX's list misses it).
+  6. SM8750: add qcom/gen80000_aqe.fw from linux-firmware (the Adreno 830 driver asks for it; ROCKNIX's list misses it).
+  7. RK3588 CM5 boards: ship the Intel AX210 firmware set only, not every Intel card's.
+- **OA-66, the owner's answers to docs/linux/OWNER-AUDIT.md groups 6 and 7.** Kept as written: A66-A68, A70, A72-A74, A79, A80 (a version question with pictures where one product name covers several screens or memory types, with a way to switch after a wrong pick).
+  - *The info drive holds the README and the device's firmware* (one drive, sized by OA-63; A71's 1 MiB FAT12 stub is superseded). A firmware upgrade later writes the new files first and firmware.json last, so a power cut never leaves a half-switched set; the boot-time hash check catches a damaged one.
+  - *A65, changed: as much of the installation as possible happens in the installer, before the device first starts.* The installer creates and formats the games drive at full card size (with the partition table's backup at the card's end), so the first start only adopts it. D60firstboot's repartitioning stays as the fallback for cards written by other tools (a plain image cannot know the card's size). Other first-start work moves to the installer where it can.
+  - *A69:* README.TXT also says the drive holds the device's firmware.
+  - *A75, changed:* Linux v1 has the Nano Quick Menu over a game. Quick Resume, the DS player and the media apps come later.
+  - *A76:* network shares and RGB follow stay out of Linux v1; both are possible on Linux and come later. The owner: keep a list of every feature Linux is missing compared with Android, so none is forgotten.
+  - *A77, not correct:* the Linux package profiles are to be defined by a new audit (D12 is replaced by its result once the owner decides).
+  - *A78, changed:* the Linux build supports the same ES-DE features as Nano has on Android (parity with Nano's ES-DE support on Android); a separate ES-DE app is not part of it.

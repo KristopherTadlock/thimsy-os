@@ -10,6 +10,13 @@ BR2_PACKAGE_THIMSY_SESSION=y
 BR2_PACKAGE_THIMSY_PADD=y
 BR2_PACKAGE_THIMSY_FONTS=y
 
+# Video and music (decision OA-24): FFmpeg's libraries, an LGPL build with the
+# V4L2 request API hwaccels, so video decodes on the SoC's stateless decoder
+# where the kernel has one and in software otherwise (OA-64, A59;
+# docs/linux/video-decode.md). Every tier: the hwaccel finds the decoder at run
+# time, and a family without one decodes in software.
+BR2_PACKAGE_THIMSY_FFMPEG=y
+
 # Network: the scraper and RetroAchievements over HTTPS.
 BR2_PACKAGE_LIBCURL=y
 BR2_PACKAGE_LIBCURL_OPENSSL=y

@@ -251,6 +251,11 @@ platform/linux/Volumes.cpp
 platform/linux/display/DrmBuffersGbm.cpp
 platform/linux/display/EglWraps.cpp
 platform/linux/display/PanelOrientation.cpp
+platform/linux/media/HwDecode.cpp
+platform/linux/media/HwDecodeFfmpeg.cpp
+platform/linux/media/PrimeFrame.cpp
+platform/linux/media/PrimeImport.cpp
+platform/linux/media/V4l2Probe.cpp
 platform/linux/main_linux.cpp
 
 # The host platform (G5): platform/host/**.cpp and test/host/headless/main_headless.cpp

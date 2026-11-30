@@ -1,0 +1,2 @@
+Made-up licence text for the info FAT fixture.
+It stands in for a licence text under LICENCES/; it licenses nothing.

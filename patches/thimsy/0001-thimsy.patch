@@ -42906,7 +42906,7 @@ index c6999092cc9..be2d5aa5c61 100644
      // at-size (grid snap) instead of a blurry fractional downscale of the master.
      float sizePx = 11.0f * sc;
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Data.h b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Data.h
-index 166225b4864..e03697cb284 100644
+index 166225b4864..85196d12b4d 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Data.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Data.h
 @@ -46,6 +46,18 @@ namespace android {
@@ -42928,9 +42928,16 @@ index 166225b4864..e03697cb284 100644
  static const Ps3DataItem kScraperSettingsCh[] = {
    {"Scraper",22,"Choose the online service used to fetch box art and background art for your games.","ScreenScraper",1,nullptr,0},
    {"Replace Icons with Boxart",22,"Show scraped cover art in place of the generic game icon in the Game menu.","On",1,nullptr,0},
-@@ -58,8 +70,9 @@ static const Ps3DataItem kScraperSettingsCh[] = {
-   // like ES-DE, so scraping works out of the box and users never enter them - only
-   // the optional account above (ssuser/sspass) for a higher quota. Not in the UI.
+@@ -54,12 +66,13 @@ static const Ps3DataItem kScraperSettingsCh[] = {
+   {"Overwrite Existing",22,"Re-download art for games that have already been scraped.","Off",1,nullptr,0},
+   {"ScreenScraper Username",22,"Optional ScreenScraper account for higher download limits. Register free at screenscraper.fr.",nullptr,1,nullptr,0},
+   {"ScreenScraper Password",22,"Password for the ScreenScraper account above.",nullptr,1,nullptr,0},
+-  // ScreenScraper developer credentials (ssdevid/ssdevpw) ship as build defaults,
+-  // like ES-DE, so scraping works out of the box and users never enter them - only
+-  // the optional account above (ssuser/sspass) for a higher quota. Not in the UI.
++  // ScreenScraper developer credentials are compiled into Nano, obfuscated, like
++  // ES-DE, so scraping works out of the box and users never enter them - only the
++  // optional account above (ssuser/sspass) for a higher quota. No setting, no UI.
    {"TheGamesDB API Key",22,"API key for TheGamesDB. Request one at thegamesdb.net.",nullptr,1,nullptr,0},
 +  {"Content Settings",25,"Choose more media to download for each game: screenshots, title screens, back covers, 3D boxes, cartridges and discs, logos, manuals and videos. Scraping again downloads any of these a game does not have yet.",nullptr,0,PS3CH(kScraperMediaCh)},
    {"Boxart Folder",62,"Where scraped box art and background art are stored. Default is internal storage; pick a folder on the SD card or removable media to keep the art off internal storage. Existing art is moved to the new folder. If the card is removed the art is hidden until it is back. Pick Use Default Folder to move it back to internal storage.","Default",1,nullptr,0},
@@ -45061,7 +45068,7 @@ index a778ea7da0d..6a8c7d99089 100644
  // aspect bucket so the Test Controller / Calibration buttons get the identical glass
  // relight as the console icons (bevelFromRGBA), refracting the live XMB wave. round =
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
-index c6a8e9c9dc1..01196999bac 100644
+index c6a8e9c9dc1..42a933900ec 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
 @@ -25,6 +25,8 @@
@@ -48128,6 +48135,17 @@ index c6a8e9c9dc1..01196999bac 100644
      {"Bluetooth", SettingSource::kGlobal, "bluetooth_on", "0", "0:Off,1:On"},
      {"Do Not Disturb", SettingSource::kGlobal, "zen_mode", "0", "0:Off,2:On"},
      {"Location", SettingSource::kSecure, "location_mode", "0", "0:Off,3:On"},
+@@ -9219,8 +10092,8 @@ static const Ps3SettingBinding kPs3Bindings[] = {
+     {"PEQ2 Band 1", SettingSource::kProp, "persist.sys.spk.peq2.b1", "0", "slider:-4:4:0.05:2"},
+     {"PEQ2 Band 2", SettingSource::kProp, "persist.sys.spk.peq2.b2", "0", "slider:0:2:0.05:2"},
+     // Boxart / cover scraper (persist.gammaos.scraper.* props). The ScreenScraper
+-    // developer credentials (ssdevid/ssdevpw) ship as build defaults, like ES-DE,
+-    // so they are NOT exposed here; users only optionally add their own account
++    // developer credentials are compiled into Nano, obfuscated, like ES-DE, and are
++    // no setting at all; users only optionally add their own account
+     // (ssuser/sspass) for a higher quota, or a TheGamesDB API key. "@password" masks.
+     {"Scraper", SettingSource::kProp, "persist.gammaos.scraper.engine", "screenscraper",
+      "screenscraper:ScreenScraper,thegamesdb:TheGamesDB"},
 @@ -9236,8 +10109,22 @@ static const Ps3SettingBinding kPs3Bindings[] = {
      {"ScreenScraper Username", SettingSource::kProp, "persist.gammaos.scraper.ssuser", "", "@text"},
      {"ScreenScraper Password", SettingSource::kProp, "persist.gammaos.scraper.sspass", "", "@password"},
@@ -68718,10 +68736,10 @@ index 00000000000..4015b0f5ec3
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScrapeQueue.cpp b/frameworks/base/cmds/gammaos-nano/NanoScrapeQueue.cpp
 new file mode 100644
-index 00000000000..18211a900fa
+index 00000000000..fad44581d11
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScrapeQueue.cpp
-@@ -0,0 +1,554 @@
+@@ -0,0 +1,553 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -69215,19 +69233,18 @@ index 00000000000..18211a900fa
 +Credentials globalCredentials() {
 +    Credentials c;
 +    char buf[PROPERTY_VALUE_MAX];
-+    property_get("persist.gammaos.scraper.ssdevid", buf, ""); c.ssDevId = buf;
-+    property_get("persist.gammaos.scraper.ssdevpw", buf, ""); c.ssDevPw = buf;
 +    property_get("persist.gammaos.scraper.softname", buf, NANO_SS_SOFTNAME); c.ssSoftname = buf;
 +    property_get("persist.gammaos.scraper.ssuser",  buf, ""); c.ssUser  = buf;
 +    property_get("persist.gammaos.scraper.sspass",  buf, ""); c.ssPass  = buf;
 +    property_get("persist.gammaos.scraper.tgdbkey", buf, ""); c.tgdbKey = buf;
 +    property_get("persist.gammaos.scraper.region",  buf, "us"); c.region = buf;
 +#ifdef NANO_SS_HAVE_DEV_CREDS
-+    // Fall back to the built-in developer credentials when the props are unset, so
-+    // scraping works out of the box without exposing the raw secret (see
-+    // NanoScraperDevCreds.h). A user-set prop still overrides.
-+    if (c.ssDevId.empty()) c.ssDevId = nanoSsDecode(kNanoSsID1, sizeof(kNanoSsID1), kNanoSsID2, sizeof(kNanoSsID2));
-+    if (c.ssDevPw.empty()) c.ssDevPw = nanoSsDecode(kNanoSsPW1, sizeof(kNanoSsPW1), kNanoSsPW2, sizeof(kNanoSsPW2));
++    // The ScreenScraper developer credentials are only the built-in, obfuscated ones (OA-59; see
++    // NanoScraperDevCreds.h): no setting holds them (OA-64 A21), so nothing on the device reads
++    // them back (thimsy-prop, logs, files). They live only in this process's memory and in the
++    // request it sends.
++    c.ssDevId = nanoSsDecode(kNanoSsID1, sizeof(kNanoSsID1), kNanoSsID2, sizeof(kNanoSsID2));
++    c.ssDevPw = nanoSsDecode(kNanoSsPW1, sizeof(kNanoSsPW1), kNanoSsPW2, sizeof(kNanoSsPW2));
 +#endif
 +    return c;
 +}
@@ -70820,6 +70837,22 @@ index 7b4e9412c26..6c42e1edbfe 100644
  } // namespace nanoscraper
  } // namespace android
  
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoScraperDevCreds.h b/frameworks/base/cmds/gammaos-nano/NanoScraperDevCreds.h
+index f9b7c6bf95b..02d19136854 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoScraperDevCreds.h
++++ b/frameworks/base/cmds/gammaos-nano/NanoScraperDevCreds.h
+@@ -9,8 +9,9 @@
+  * screenscraper_dev.local.txt for the one command to run.
+  *
+  * Without that local file this header defines nothing but a default softname, so
+- * the tree still builds for anyone (scraping then falls back to a user account or
+- * the persist.gammaos.scraper.ssdevid / .ssdevpw props). NanoMenuScraper.cpp only
++ * the tree still builds for anyone; ScreenScraper then reports its developer
++ * credentials missing (TheGamesDB still works with its key). No setting holds them
++ * (OA-64 A21): the compiled-in copy is the only one. NanoScrapeQueue.cpp only
+  * touches the obfuscated arrays when NANO_SS_HAVE_DEV_CREDS is defined.
+  */
+ #pragma once
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScreenChoice.h b/frameworks/base/cmds/gammaos-nano/NanoScreenChoice.h
 new file mode 100644
 index 00000000000..70de1def59f

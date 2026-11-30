@@ -1,0 +1,72 @@
+# Thimsy's kernel fragment for RK3566, on top of ROCKNIX's RK3566 config
+# (hw-rk3566.fragment: gpl/generated/rk3566/linux/config, 7.3.5 on branch
+# next). thimsy-import's conformance check reads ROCKNIX's config merged with
+# this file and fails when an option of tools/thimsy-import/kernel-critical.conf
+# ([all] and [RK3566]) does not come out with its value.
+# SPDX-License-Identifier: MIT
+#
+# Phase 2a (the RK3566 hand import) adds the rest of Thimsy's options here.
+# Every option of kernel-critical.conf is stated, even where ROCKNIX's config
+# already has it, so a change on ROCKNIX's side cannot drop one
+# (test_defconfig.py checks this file against kernel-critical.conf).
+
+# No initramfs: the kernel mounts the EROFS root itself. ROCKNIX's config has
+# "@INITRAMFS_SOURCE@" for its own build and no EROFS.
+CONFIG_INITRAMFS_SOURCE=""
+CONFIG_EROFS_FS=y
+CONFIG_DEVTMPFS=y
+CONFIG_INPUT_EVDEV=y
+CONFIG_INPUT_UINPUT=y
+CONFIG_EXT4_FS=y
+CONFIG_EXFAT_FS=y
+CONFIG_EFI_PARTITION=y
+CONFIG_PM_SLEEP=y
+
+# Idmapped mounts of ext4 drives made on a PC (decision OA-29). ROCKNIX's
+# config has NAMESPACES=y and USER_NS not set (read 2026-11-27).
+CONFIG_NAMESPACES=y
+CONFIG_USER_NS=y
+
+# The info FAT's firmware pack (docs/linux/DEVICE-CATALOG.md 6.2).
+CONFIG_FAT_FS=y
+CONFIG_VFAT_FS=y
+CONFIG_NLS=y
+CONFIG_NLS_CODEPAGE_437=y
+CONFIG_NLS_ISO8859_1=y
+CONFIG_NLS_UTF8=y
+CONFIG_FW_LOADER=y
+
+# Panfrost and the display, built in: nothing loads modules on hotplug.
+CONFIG_DRM_PANFROST=y
+CONFIG_DRM_ROCKCHIP=y
+
+# Hardware video decoding (decision OA-64, A59; docs/linux/video-decode.md).
+# Both decoders are V4L2 stateless decoders: FFmpeg's v4l2-request hwaccel
+# drives them through the media request API, which has no option of its own
+# (MEDIA_CONTROLLER_REQUEST_API left Kconfig in 2021; mc-request.o is part of
+# the media core). Built in, not modules: the image loads only the modules
+# device.json names (S03modules), and ROCKNIX has VIDEO_HANTRO=m.
+CONFIG_MEDIA_SUPPORT=y
+CONFIG_MEDIA_PLATFORM_SUPPORT=y
+CONFIG_MEDIA_CONTROLLER=y
+CONFIG_VIDEO_DEV=y
+CONFIG_V4L_MEM2MEM_DRIVERS=y
+# The Hantro VDPU2 block ("rockchip,rk3568-vpu" in rk356x-base.dtsi): H.264
+# and MPEG-2 up to 1920x1088, VP8 up to 3840x2160 (mainline
+# rockchip_vpu_hw.c, rockchip_vdpu2_dec_fmts).
+CONFIG_VIDEO_HANTRO=y
+CONFIG_VIDEO_HANTRO_ROCKCHIP=y
+# rkvdec. Mainline matches rk3288, rk3328, rk3399, rk3588 and rk3576 only;
+# the RK3566's VDPU346 (HEVC, H.264, VP9) is Christian Hewitt's series, not
+# merged (read 2026-11-30). Built in now, so HEVC and VP9 decode in hardware
+# as soon as the imported kernel carries that series and the vdec node;
+# until then the driver never binds on RK3566.
+CONFIG_VIDEO_ROCKCHIP_VDEC=y
+# The VPU sits behind its own IOMMU (vdpu_mmu); so do the display and GPU.
+CONFIG_ROCKCHIP_IOMMU=y
+# DMA-BUF heaps: the system heap, for userspace that allocates shared buffers
+# for the decoder or the GPU. No CMA heap: the decoder's buffers are its own
+# (vb2 over the IOMMU, exported as dma-bufs), so nothing needs contiguous
+# memory, and a CMA heap would hold RAM back for nothing.
+CONFIG_DMABUF_HEAPS=y
+CONFIG_DMABUF_HEAPS_SYSTEM=y

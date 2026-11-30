@@ -160,8 +160,13 @@ class Prefs(unittest.TestCase):
                   "persist.gammaos.rotate.launch_target"):
             self.assertEqual(self.cls_of(k), "D", k)
         # Scraper account and API keys: never on the card (OA-32 Q6, kept by OA-47).
-        for k in ("ssuser", "sspass", "tgdbkey", "ssdevid", "ssdevpw"):
+        for k in ("ssuser", "sspass", "tgdbkey"):
             self.assertEqual(self.cls_of("persist.gammaos.scraper." + k), "S")
+        # The ScreenScraper developer credentials are no setting at all (OA-64 A21): only the
+        # obfuscated copy compiled into Nano (OA-59).
+        keys = {r["match"] for r in self.rows}
+        for k in ("ssdevid", "ssdevpw"):
+            self.assertNotIn("persist.gammaos.scraper." + k, keys)
         # Language is local like every Thimsy setting (OA-47); time zone and automatic time stay too.
         self.assertNotIn("card", self.row("persist.sys.locale"))
         for k in ("persist.sys.timezone", "persist.gammaos.nano.tz_olson", "global:auto_time", "global:auto_time_zone"):

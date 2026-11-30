@@ -1,0 +1,85 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// HwDecode.h's choices applied to FFmpeg's decoder (decision OA-64, A59;
+// docs/linux/video-decode.md). For the Linux media back end of OA-24, which opens each video
+// like this:
+//
+//   Stream s = ff::streamOf(par);
+//   Choice c = policy().choose(s);
+//   avcodec_parameters_to_context(ctx, par);
+//   if (c.output == Output::kSoftware || !ff::prepareHardware(ctx)) {
+//       if (c.output != Output::kSoftware) policy().report(s.codec, Failure::kOpen);
+//       ff::prepareSoftware(ctx);
+//   }
+//   avcodec_open2(ctx, codec, nullptr);
+//
+// then, for the first frame of a hardware open, !ff::isHardwareFrame(frame) means FFmpeg fell
+// back inside get_format (the hwaccel did not start): report kOpen and reopen in software, so
+// the software decoder gets its threads. A decode error on the hardware path: report kDecode and
+// reopen in software from that position. Each hardware frame goes to PrimeImporter::bind()
+// through ff::primeFrameOf() (kHardwareZeroCopy), or through ff::copyToSoftware() into the YUV
+// textures (kHardwareCopy, and when primeFrameOf or bind fails: report kImport).
+//
+// Built only with NANO_MEDIA_FFMPEG, which the media back end's CMake change defines together
+// with the libavcodec, libavformat, libavutil and libswresample link (thimsy-ffmpeg); until then
+// this file and HwDecodeFfmpeg.cpp compile to nothing, so [linux] needs no FFmpeg yet.
+// Written, not compiled yet (decision OA-36).
+#pragma once
+
+#ifdef NANO_MEDIA_FFMPEG
+
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavutil/frame.h>
+}
+
+#include "HwDecode.h"
+#include "PrimeFrame.h"
+
+namespace nanolinux {
+namespace media {
+namespace ff {
+
+Codec codecOf(enum AVCodecID id);
+
+// The stream as the policy sees it: codec, size, and luma bit depth from its pixel format.
+Stream streamOf(const AVCodecParameters* par);
+
+// Before avcodec_open2: the shared v4l2request device, a get_format that takes DRM_PRIME when it
+// is offered and a software format otherwise, one decoding thread (the VPU does the work) and two
+// extra frames for the ones Nano holds (on screen, and latched). False when FFmpeg has no
+// v4l2request device type or the device cannot be made; ctx is then as it was.
+bool prepareHardware(AVCodecContext* ctx);
+
+// Before avcodec_open2 on the software path: frame and slice threads, as many as the CPU has.
+void prepareSoftware(AVCodecContext* ctx);
+
+bool isHardwareFrame(const AVFrame* f);
+
+// A DRM_PRIME frame as dma-bufs; false for anything else, for a frame of several layers (one per
+// plane), or one cropped at the left or top (the import has no offset for that).
+bool primeFrameOf(const AVFrame* f, PrimeFrame* out);
+
+// The copy path: the frame's planes into sw (which must hold no buffer; its format is chosen by
+// the hwdevice: NV12 for 8-bit, P010 for 10-bit). 0, or a negative AVERROR.
+int copyToSoftware(const AVFrame* hw, AVFrame* sw);
+
+}  // namespace ff
+}  // namespace media
+}  // namespace nanolinux
+
+#endif  // NANO_MEDIA_FFMPEG

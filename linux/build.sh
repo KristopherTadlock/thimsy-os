@@ -264,10 +264,12 @@ else
 archive libthimsy libthimsy libthimsy
 archive thimsy-nano nano nano
 # The assets: nano_tree.py's export (tracked files plus the fetched upstream
-# assets, decision I2), filtered through the ASSETS.md allowlist (I38) before
-# it is packed reproducibly: legal-info saves this tarball as thimsy-data's
-# source and --publish publishes it, so it must hold no REPLACE or ASK asset
-# (security-1). thimsy-data's install applies the same list again.
+# assets, decision I2), filtered through package/thimsy-data/assets.list before
+# it is packed reproducibly. Everything committed ships (OA-64 A45: no licence
+# gate); the list leaves out only the originals ASSETS.md records a replacement
+# for, so the tarball legal-info saves and --publish publishes holds the
+# replacements' sources, not those originals (security-1). thimsy-data's
+# install applies the same list again.
 # export-assets takes its output directory as a positional argument.
 step archive "nano_tree.py export-assets, filtered by package/thimsy-data/assets.list -> dl/thimsy-src/nano-assets-$SHA.tar.gz (package thimsy-data)"
 step theme "scripts/colorful_theme.sh prepare (HEAD's, downloads in dl/colorful-theme) into the export before the filter, Slate removed, and mods/nano-theme.props as .thimsy-defaults/ (OA-1)"

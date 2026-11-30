@@ -90,6 +90,12 @@ PLAT_TESTS += emulators_test
 PLAT_SRCS_emulators_test := Emulators.cpp Launcher.cpp ControlKeys.cpp ShellGate.cpp
 PLAT_NANO_SRCS_emulators_test := NanoPlatform.cpp NanoLaunchCommit.cpp
 PLAT_SRCS_linuxplatform_test += Emulators.cpp
+# OA-64 (A59): hardware video decoding's policy and its EGL import attributes; the V4L2 probe,
+# the EGL import and the FFmpeg glue (media/V4l2Probe.cpp, PrimeImport.cpp, HwDecodeFfmpeg.cpp)
+# need devices, EGL or FFmpeg and are not built here.
+PLAT_TESTS += hwdecode_test primeframe_test
+PLAT_SRCS_hwdecode_test := media/HwDecode.cpp
+PLAT_SRCS_primeframe_test := media/PrimeFrame.cpp
 PLAT_TEST_BINS := $(PLAT_TESTS:%=$(PLAT_O)/test/%)
 # volumes_test reads thimsy-session's own volumes.json files from data/.
 PLAT_TEST_DEFS := -DPLAT_TEST_DATA_DIR='"$(PLAT_TEST_DIR)/data"'
