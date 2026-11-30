@@ -49,6 +49,7 @@ LICENCE_DIR = "LICENCES"
 _UNKNOWN_LICENCE = re.compile(r"unknown|not redistributable|no licen[cs]e", re.I)
 _LICENCE_FILE = re.compile(r"\b(LICEN[CS]E[A-Za-z0-9_.\-]*)")
 _GLOB = re.compile(r"[*?\[]")
+_KCONFIG = re.compile(r"^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$")
 
 
 # --- linux-firmware's WHENCE ------------------------------------------------------------
@@ -131,18 +132,27 @@ def licence_files(text) -> list:
 # --- the .dat lists ------------------------------------------------------------------------
 
 def parse_dat(text: str) -> list:
-    """[(driver_comment, pattern)] from a kernel-firmware .dat file, as ROCKNIX reads it."""
+    """[(comment, pattern)] from a kernel-firmware .dat file, as ROCKNIX reads it: each
+    pattern with the nearest "#" line above it ("" when there is none)."""
     out = []
-    driver = ""
+    comment = ""
     for line in text.splitlines():
         s = line.strip()           # read -r with the default IFS strips the blanks
         if not s:
             continue
         if s.startswith("#"):
-            driver = s.lstrip("#").strip()
+            comment = s.lstrip("#").strip()
             continue
-        out.append((driver, s))
+        out.append((comment, s))
     return out
+
+
+def dat_driver(comment) -> "str | None":
+    """The driver a .dat comment names, or None. Only a comment that looks like a Kconfig
+    symbol (RTW_88, DRM_MSM) is taken as one; any.dat's comments are section labels
+    ("aarch64", "mediatek", "Panthor GPU firmware") and stay comments."""
+    c = (comment or "").strip()
+    return c if _KCONFIG.match(c) else None
 
 
 def find_file_path(tree, family: str, rel: str, pkg_name: str, pkg_dir):
@@ -205,6 +215,7 @@ class Node:
         self.note = None
         self.origin: list = []
         self.driver = None
+        self.comment = None
 
     def installed(self) -> "Node":
         """A copy for the installed set, so fixes and origins never touch the tree."""
@@ -508,7 +519,7 @@ def apply_fixes(files: "OrderedDict[str, Node]", fixes: list, facts: dict) -> li
                 n = Node(stem, src.source, src.licence, link_to=fx["dir"] + "/" + name)
                 n.made_from = OrderedDict([("fix", "link_to")])
                 n.origin = ["fix link_to %s" % fx["glob"]] + src.origin
-                n.driver = src.driver
+                n.driver, n.comment = src.driver, src.comment
                 files[stem] = n
         elif kind == "move":
             pre = fx["from"].rstrip("/") + "/"
@@ -526,7 +537,7 @@ def apply_fixes(files: "OrderedDict[str, Node]", fixes: list, facts: dict) -> li
             n = Node(np_, src.source, src.licence, link_to=src.link_to)
             n.made_from = OrderedDict([("fix", "copy"), ("from", fx["from"])])
             n.origin = ["fix copy %s" % fx["from"]] + src.origin
-            n.driver = src.driver
+            n.driver, n.comment = src.driver, src.comment
             files[np_] = n
         else:
             raise ImportError_("fix kind not known: %s" % kind)
@@ -616,6 +627,7 @@ class Entry:
         self.source = source
         self.origin = list(origin)
         self.driver = None
+        self.comment = None
         self.licence = None
         self.licence_note = None
         self.licence_files: list = []
@@ -631,6 +643,7 @@ class Entry:
         d["path"] = self.path
         d["purpose"] = self.purpose
         d["driver"] = self.driver or None
+        d["comment"] = self.comment or None
         d["load"] = self.load
         d["scope"] = "device"
         d["source"] = self.source
@@ -732,11 +745,13 @@ def collect(tree, family: str, arch: str, builtin: list, cfg80211, option_firmwa
             out.lists.append(OrderedDict([("path", rel), ("read", exists)]))
             if not exists:
                 continue
-            for driver, pat in parse_dat(tree.read_text(path)):
+            for comment, pat in parse_dat(tree.read_text(path)):
                 origin = "%s: %s" % (rel, pat)
+                driver = dat_driver(comment)
                 if ctree is None:
                     e = Entry(pat, "file", _source("linux-firmware", tag=out.lf_tag, path=pat), [origin])
-                    e.driver = driver or None
+                    e.driver = driver
+                    e.comment = comment or None
                     e.unexpanded = bool(_GLOB.search(pat))
                     e.licence_note = "not known: WHENCE was not given to the import"
                     pattern_entries.append(e)
@@ -751,6 +766,8 @@ def collect(tree, family: str, arch: str, builtin: list, cfg80211, option_firmwa
                             node = installed[f] = ctree.nodes[f].installed()
                         if origin not in node.origin:
                             node.origin.append(origin)
+                        if comment and not node.comment:
+                            node.comment = comment
                         if driver and not node.driver:
                             node.driver = driver
         # ROCKNIX's fixes, as data
@@ -774,6 +791,7 @@ def collect(tree, family: str, arch: str, builtin: list, cfg80211, option_firmwa
     for node in installed.values():
         e = _entry_from_node(node, "file", node.origin)
         e.driver = node.driver
+        e.comment = node.comment
         files.append(e)
     files += pattern_entries
     # the licence texts the files name, each under LICENCES/

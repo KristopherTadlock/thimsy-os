@@ -110,6 +110,32 @@ class ListsTest(unittest.TestCase):
         self.assertEqual(firmware.parse_dat("# WIFI\n  brcm/*\n\n   \n#x\nrt*/*\n"),
                          [("WIFI", "brcm/*"), ("x", "rt*/*")])
 
+    def test_only_a_kconfig_symbol_comment_is_a_driver(self):
+        for comment in ("RTW_88", "DRM_MSM", "RTL_8821CS", "BRCMFMAC"):
+            self.assertEqual(firmware.dat_driver(comment), comment)
+        for comment in ("aarch64", "mediatek", "Panthor GPU firmware", "Amlogic hwdec firmware", "Panels",
+                        "", None, "RTW 88", "_RTW", "RTW_", "rtw_88"):
+            self.assertIsNone(firmware.dat_driver(comment), comment)
+
+    def test_any_dat_section_labels_are_comments_not_drivers(self):
+        """any.dat's comments are section labels ("#aarch64", "#mediatek"); H700's
+        kernel-firmware.dat names Kconfig symbols ("#RTW_88") and labels ("#Panels")."""
+        with c.TempDir() as tmp:
+            for fam in ("RK3566", "H700"):
+                code, _o, err = c.run(tmp, fam)
+                self.assertEqual(code, 0, err)
+            rk = by_path(fw(tmp, "RK3566"))
+            self.assertEqual((rk["ath3k-1.fw"]["driver"], rk["ath3k-1.fw"]["comment"]), (None, "aarch64"))
+            self.assertEqual((rk["rtw88/rtw8821c_fw.bin"]["driver"], rk["rtw88/rtw8821c_fw.bin"]["comment"]),
+                             (None, "mediatek"))
+            self.assertTrue(all(e["driver"] is None for e in rk.values()))
+            h7 = by_path(fw(tmp, "H700"))
+            self.assertEqual((h7["rtw88/rtw8821c_fw.bin"]["driver"], h7["rtw88/rtw8821c_fw.bin"]["comment"]),
+                             ("RTW_88", "RTW_88"))
+            panels = [e for e in h7.values() if e["path"].endswith(".panel")]
+            self.assertTrue(panels)
+            self.assertTrue(all(e["driver"] is None and e["comment"] == "Panels" for e in panels))
+
 
 class ExpansionTest(unittest.TestCase):
     def tree(self) -> firmware.CopiedTree:

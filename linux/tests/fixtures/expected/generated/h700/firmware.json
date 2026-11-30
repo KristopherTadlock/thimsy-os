@@ -50,6 +50,7 @@
       "path": "panels/anbernic,rg40xx-panel.panel",
       "purpose": "panel",
       "driver": null,
+      "comment": null,
       "load": "builtin",
       "scope": "device",
       "source": {
@@ -67,6 +68,7 @@
       "path": "panels/anbernic,rg40xx-v2-panel.panel",
       "purpose": "panel",
       "driver": null,
+      "comment": null,
       "load": "builtin",
       "scope": "device",
       "source": {
@@ -84,6 +86,7 @@
       "path": "regulatory.db",
       "purpose": "regdb",
       "driver": null,
+      "comment": null,
       "load": "builtin",
       "scope": "device",
       "source": {
@@ -104,6 +107,7 @@
       "path": "regulatory.db.p7s",
       "purpose": "regdb",
       "driver": null,
+      "comment": null,
       "load": "builtin",
       "scope": "device",
       "source": {
@@ -124,6 +128,7 @@
       "path": "rtl_bt/rtl8821cs_config.bin",
       "purpose": "bluetooth",
       "driver": null,
+      "comment": null,
       "load": "builtin",
       "scope": "device",
       "source": {
@@ -142,6 +147,7 @@
       "path": "rtl_bt/rtl8821cs_fw.bin",
       "purpose": "bluetooth",
       "driver": null,
+      "comment": null,
       "load": "builtin",
       "scope": "device",
       "source": {
@@ -161,6 +167,7 @@
       "path": "rtw88/rtw8821c_fw.bin",
       "purpose": "wifi",
       "driver": null,
+      "comment": null,
       "load": "builtin",
       "scope": "device",
       "source": {
@@ -180,6 +187,7 @@
       "path": "LICENCES/LICENCE.rtlwifi_firmware.txt",
       "purpose": "licence",
       "driver": null,
+      "comment": null,
       "load": "file",
       "scope": "device",
       "source": {
@@ -197,7 +205,8 @@
     {
       "path": "panels/anbernic,rg28xx-panel.panel",
       "purpose": "panel",
-      "driver": "Panels",
+      "driver": null,
+      "comment": "Panels",
       "load": "file",
       "scope": "device",
       "source": {
@@ -214,7 +223,8 @@
     {
       "path": "panels/anbernic,rg34xx-panel.panel",
       "purpose": "panel",
-      "driver": "Panels",
+      "driver": null,
+      "comment": "Panels",
       "load": "file",
       "scope": "device",
       "source": {
@@ -231,7 +241,8 @@
     {
       "path": "panels/anbernic,rg34xx-sp-panel.panel",
       "purpose": "panel",
-      "driver": "Panels",
+      "driver": null,
+      "comment": "Panels",
       "load": "file",
       "scope": "device",
       "source": {
@@ -248,7 +259,8 @@
     {
       "path": "panels/anbernic,rg34xx-sp-v2-panel.panel",
       "purpose": "panel",
-      "driver": "Panels",
+      "driver": null,
+      "comment": "Panels",
       "load": "file",
       "scope": "device",
       "source": {
@@ -265,7 +277,8 @@
     {
       "path": "panels/anbernic,rg35xx-plus-panel.panel",
       "purpose": "panel",
-      "driver": "Panels",
+      "driver": null,
+      "comment": "Panels",
       "load": "file",
       "scope": "device",
       "source": {
@@ -282,7 +295,8 @@
     {
       "path": "panels/anbernic,rg35xx-plus-rev6-panel.panel",
       "purpose": "panel",
-      "driver": "Panels",
+      "driver": null,
+      "comment": "Panels",
       "load": "file",
       "scope": "device",
       "source": {
@@ -299,7 +313,8 @@
     {
       "path": "panels/anbernic,rg35xx-sp-v2-panel.panel",
       "purpose": "panel",
-      "driver": "Panels",
+      "driver": null,
+      "comment": "Panels",
       "load": "file",
       "scope": "device",
       "source": {
@@ -316,7 +331,8 @@
     {
       "path": "panels/anbernic,rg40xx-panel.panel",
       "purpose": "panel",
-      "driver": "Panels",
+      "driver": null,
+      "comment": "Panels",
       "load": "file",
       "scope": "device",
       "source": {
@@ -333,7 +349,8 @@
     {
       "path": "panels/anbernic,rg40xx-v2-panel.panel",
       "purpose": "panel",
-      "driver": "Panels",
+      "driver": null,
+      "comment": "Panels",
       "load": "file",
       "scope": "device",
       "source": {
@@ -350,7 +367,8 @@
     {
       "path": "panels/anbernic,rgcubexx-panel.panel",
       "purpose": "panel",
-      "driver": "Panels",
+      "driver": null,
+      "comment": "Panels",
       "load": "file",
       "scope": "device",
       "source": {
@@ -368,6 +386,7 @@
       "path": "rtl_bt/rtl8821cs_config.bin",
       "purpose": "bluetooth",
       "driver": "RTL_8821CS",
+      "comment": "RTL_8821CS",
       "load": "file",
       "scope": "device",
       "source": {
@@ -386,6 +405,7 @@
       "path": "rtl_bt/rtl8821cs_fw.bin",
       "purpose": "bluetooth",
       "driver": "RTL_8821CS",
+      "comment": "RTL_8821CS",
       "load": "file",
       "scope": "device",
       "source": {
@@ -405,6 +425,7 @@
       "path": "rtw88/rtw8821c_fw.bin",
       "purpose": "wifi",
       "driver": "RTW_88",
+      "comment": "RTW_88",
       "load": "file",
       "scope": "device",
       "source": {
