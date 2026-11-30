@@ -225,7 +225,10 @@ bool Chords::press(int controller, uint16_t code, int64_t now, std::vector<Chord
     const bool firstFunction = isFunction(controller, code) && !functionHeld();
     const bool others = otherHeld(controller, code);
     held_[controller].insert(code);
-    if (!game_) return false;  // the home: Nano's own chords, nothing withheld
+    // The home: Nano's own chords, nothing withheld. With the menu shown and no game (intercept
+    // left on after the stage ended, an overlay crash) the function button still arms, so its 10 s
+    // hold turns intercept off, as Android's recovery hold does whenever drop_input is set.
+    if (!game_ && !shown_) return false;
 
     if (isFunction(controller, code)) {
         if (firstFunction) {
@@ -312,9 +315,9 @@ void Chords::release(int controller, uint16_t code, int64_t now, std::vector<Cho
             if (!combo_.down[0] && !combo_.down[1]) combo_.armed = false;
         }
     }
-    if (!game_ || !wasFunction || functionHeld()) return;
+    if (!wasFunction || functionHeld()) return;
     // The last function button let go.
-    if (armed_ && !chordUsed_) {
+    if ((game_ || shown_) && armed_ && !chordUsed_) {
         int64_t limit = cfg_.hotkeysEnabled ? kHoldNs : kTapLimitOffNs;
         if (now - fnDownAt_ < limit) summon(1, fnController_, out);
     }
@@ -373,7 +376,7 @@ void Chords::tick(int64_t nowNs, std::vector<ChordAction>* out) {
         out->push_back(a);
         chordUsed_ = true;
     }
-    if (due(&emergencyAt_) && game_ && armed_ && functionHeld()) {
+    if (due(&emergencyAt_) && (game_ || shown_) && armed_ && functionHeld()) {
         ChordAction a;
         a.kind = ChordAction::Kind::Emergency;
         a.controller = fnController_;

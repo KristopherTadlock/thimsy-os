@@ -8,8 +8,10 @@
 // Its input is every padd device's key edges (Merger's and each Mirror's KeyHook), before ABXY Swap
 // and before withholding, each with its controller: kBuiltIn for Thimsy Gamepad (all built-in
 // source nodes count as one controller, as Android's nanoComboController does), the player number
-// for a mirror. It acts only while a game runs (sys.thimsy.stage.pid is set); on the home nothing is
-// withheld, so Nano's own chords work as today.
+// for a mirror. It acts only while a game runs (sys.thimsy.stage.pid is set) or the menu is shown;
+// on the home nothing is withheld, so Nano's own chords work as today. The menu shown with no game
+// (intercept left on after the stage ended: an overlay crash) follows "Menu shown" below, so the
+// 10 s emergency hold can still turn intercept off (HOTKEYS.md step 4).
 //
 // The function button is pad.hotkey.button on the built-in pad, or BTN_MODE on any padd device (an
 // external pad's guide button, as BUTTON_MODE from any gamepad is on Android). "Held" is the union
@@ -165,7 +167,7 @@ class Chords {
     bool shown_ = false;
     std::map<int, std::set<uint16_t>> held_;  // controller -> keys physically held
 
-    bool armed_ = false;      // the function button went down while a game ran
+    bool armed_ = false;      // the function button went down while a game ran or the menu was shown
     bool chordUsed_ = false;  // something happened while it was held: its release opens nothing
     int64_t fnDownAt_ = 0;
     int fnController_ = 0;
