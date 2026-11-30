@@ -862,7 +862,8 @@ class DriveInfo {
   /// `ok`, `timeout` or `error`: whether the device answered.
   final String probe;
 
-  /// Why it didn't answer, in the engine's words (English), or null.
+  /// Why it didn't answer, in the host's own words (maybe in another
+  /// language), or null. Not shown: the tile words it from [probe].
   final String? problem;
   final int bytes;
   final int sectorBytes;

@@ -245,6 +245,8 @@
   "driveMaybeNote": "Thimsy Installer לא יכול לדעת אם זה קורא כרטיסים. בחרו בו רק אם כרטיס ה-SD שלכם נמצא בתוכו.",
   "driveNoCard": "אין בו כרטיס. הכניסו את כרטיס ה-SD.",
   "driveNotResponding": "לא מגיב. נתקו אותו וחברו אותו שוב.",
+  "driveProbeTimeout": "הוא לא הגיב בזמן.",
+  "driveProbeError": "הוא דיווח על שגיאה.",
   "driveLabels": "שמות: {labels}",
   "driveMounted": "מופיע בתור {mounts}",
   "driveReadOnly": "מוגן מכתיבה: הזיזו את מתג הנעילה של הכרטיס למעלה",

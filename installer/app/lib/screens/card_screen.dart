@@ -144,7 +144,13 @@ class DriveTile extends StatelessWidget {
       null => null,
       _ => l.errTitleUnknown,
     };
-    final problem = d.refused == 'not_responding' ? d.problem : null;
+    // Why it didn't answer, in the user's language. The host's own words
+    // (`d.problem`) aren't shown: they may be in another language.
+    final problem = switch (d.probe) {
+      'timeout' => l.driveProbeTimeout,
+      'error' => l.driveProbeError,
+      _ => null,
+    };
     final lines = [
       if (d.product.isNotEmpty) d.product,
       if (d.labels.isNotEmpty) l.driveLabels(d.labels.join(', ')),

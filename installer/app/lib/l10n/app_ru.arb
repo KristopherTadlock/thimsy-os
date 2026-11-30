@@ -245,6 +245,8 @@
   "driveMaybeNote": "Thimsy Installer не может определить, картридер ли это. Выбирайте его, только если в нём ваша SD-карта.",
   "driveNoCard": "Карты нет. Вставьте SD-карту.",
   "driveNotResponding": "Не отвечает. Отключите его и подключите снова.",
+  "driveProbeTimeout": "Не ответило вовремя.",
+  "driveProbeError": "Сообщило об ошибке.",
   "driveLabels": "Имена: {labels}",
   "driveMounted": "Видна как {mounts}",
   "driveReadOnly": "Защищена от записи: сдвиньте переключатель блокировки карты вверх",

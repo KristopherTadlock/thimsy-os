@@ -245,6 +245,8 @@
   "driveMaybeNote": "لا يستطيع Thimsy Installer معرفة ما إذا كان هذا قارئ بطاقات. اختره فقط إذا كانت بطاقة SD الخاصة بك فيه.",
   "driveNoCard": "لا توجد بطاقة فيه. ضع بطاقة SD.",
   "driveNotResponding": "لا يستجيب. افصله ثم أعد توصيله.",
+  "driveProbeTimeout": "لم يستجب في الوقت المناسب.",
+  "driveProbeError": "أبلغ عن خطأ.",
   "driveLabels": "الأسماء: {labels}",
   "driveMounted": "تظهر باسم {mounts}",
   "driveReadOnly": "محمية من الكتابة: حرّك مفتاح القفل في البطاقة إلى الأعلى",

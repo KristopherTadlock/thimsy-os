@@ -245,6 +245,8 @@
   "driveMaybeNote": "Thimsy Installer ei pysty päättelemään, onko tämä kortinlukija. Valitse se vain, jos SD-korttisi on siinä.",
   "driveNoCard": "Ei korttia. Laita SD-kortti paikalleen.",
   "driveNotResponding": "Ei vastaa. Irrota se ja liitä se uudelleen.",
+  "driveProbeTimeout": "Se ei vastannut ajoissa.",
+  "driveProbeError": "Se ilmoitti virheestä.",
   "driveLabels": "Nimet: {labels}",
   "driveMounted": "Näkyy nimellä {mounts}",
   "driveReadOnly": "Kirjoitussuojattu: työnnä kortin lukituskytkin ylös",

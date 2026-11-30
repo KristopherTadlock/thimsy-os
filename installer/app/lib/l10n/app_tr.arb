@@ -245,6 +245,8 @@
   "driveMaybeNote": "Thimsy Installer bunun bir kart okuyucu olup olmadığını anlayamıyor. Yalnızca SD kartınız içindeyse seçin.",
   "driveNoCard": "İçinde kart yok. SD kartı takın.",
   "driveNotResponding": "Yanıt vermiyor. Çıkarıp yeniden takın.",
+  "driveProbeTimeout": "Zamanında yanıt vermedi.",
+  "driveProbeError": "Bir hata bildirdi.",
   "driveLabels": "Adlar: {labels}",
   "driveMounted": "{mounts} olarak görünüyor",
   "driveReadOnly": "Yazmaya karşı korumalı: kartın kilit anahtarını yukarı kaydırın",

@@ -245,6 +245,8 @@
   "driveMaybeNote": "Thimsy Installer 無法判斷這是不是讀卡機。只有你的 SD 卡插在裡面時才選擇它。",
   "driveNoCard": "裡面沒有卡。請插入 SD 卡。",
   "driveNotResponding": "沒有回應。請拔下後重新插上。",
+  "driveProbeTimeout": "未在規定時間內回應。",
+  "driveProbeError": "回報了錯誤。",
   "driveLabels": "名稱：{labels}",
   "driveMounted": "顯示為 {mounts}",
   "driveReadOnly": "防寫保護：請將卡的鎖定開關往上推",

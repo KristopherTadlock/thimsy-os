@@ -245,6 +245,8 @@
   "driveMaybeNote": "Thimsy Installer บอกไม่ได้ว่านี่เป็นเครื่องอ่านการ์ดหรือไม่ เลือกเฉพาะเมื่อการ์ด SD ของคุณอยู่ในนั้น",
   "driveNoCard": "ไม่มีการ์ดอยู่ข้างใน ใส่การ์ด SD",
   "driveNotResponding": "ไม่ตอบสนอง ถอดออกแล้วเสียบใหม่",
+  "driveProbeTimeout": "ไม่ตอบสนองภายในเวลาที่กำหนด",
+  "driveProbeError": "แจ้งข้อผิดพลาด",
   "driveLabels": "ชื่อ: {labels}",
   "driveMounted": "แสดงเป็น {mounts}",
   "driveReadOnly": "ป้องกันการเขียน: เลื่อนสวิตช์ล็อกของการ์ดขึ้น",

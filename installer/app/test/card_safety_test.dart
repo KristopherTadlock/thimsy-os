@@ -55,10 +55,7 @@ void main() {
       find.textContaining('Not responding. Unplug it, then plug it back in.'),
       findsOneWidget,
     );
-    expect(
-      find.textContaining("it didn't answer within 3 seconds"),
-      findsOneWidget,
-    );
+    expect(find.textContaining("It didn't answer in time."), findsOneWidget);
     for (final id in ['slot-empty', 'stuck']) {
       await tester.tap(key('drive-$id'), warnIfMissed: false);
       await tester.pumpAndSettle();

@@ -245,6 +245,8 @@
   "driveMaybeNote": "Thimsy Installer nie potrafi stwierdzić, czy to czytnik kart. Wybierz je tylko wtedy, gdy jest w nim twoja karta SD.",
   "driveNoCard": "Brak karty. Włóż kartę SD.",
   "driveNotResponding": "Nie odpowiada. Odłącz je i podłącz ponownie.",
+  "driveProbeTimeout": "Nie odpowiedziało na czas.",
+  "driveProbeError": "Zgłosiło błąd.",
   "driveLabels": "Nazwy: {labels}",
   "driveMounted": "Widoczna jako {mounts}",
   "driveReadOnly": "Ochrona przed zapisem: przesuń przełącznik blokady karty w górę",

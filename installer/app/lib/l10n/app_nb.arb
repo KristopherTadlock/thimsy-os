@@ -245,6 +245,8 @@
   "driveMaybeNote": "Thimsy Installer kan ikke se om dette er en kortleser. Velg den bare hvis SD-kortet ditt står i den.",
   "driveNoCard": "Ingen kort i. Sett i SD-kortet.",
   "driveNotResponding": "Svarer ikke. Koble den fra og koble den til igjen.",
+  "driveProbeTimeout": "Den svarte ikke i tide.",
+  "driveProbeError": "Den meldte en feil.",
   "driveLabels": "Navn: {labels}",
   "driveMounted": "Vises som {mounts}",
   "driveReadOnly": "Skrivebeskyttet: skyv låsebryteren på kortet opp",

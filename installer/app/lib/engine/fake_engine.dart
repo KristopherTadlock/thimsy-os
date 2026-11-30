@@ -1135,7 +1135,7 @@ class FakeEngine extends Engine {
       'serial': '',
       'media': true,
       'probe': 'timeout',
-      'problem': "it didn't answer within 3 seconds",
+      'problem': null,
       'bytes': 0,
       'sector_bytes': 512,
       'read_only': false,

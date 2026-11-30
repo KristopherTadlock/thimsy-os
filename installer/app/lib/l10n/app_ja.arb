@@ -245,6 +245,8 @@
   "driveMaybeNote": "Thimsy Installer にはこれがカードリーダーかどうか判別できません。SD カードが入っている場合だけ選んでください。",
   "driveNoCard": "カードが入っていません。SD カードを入れてください。",
   "driveNotResponding": "応答がありません。取り外してから、もう一度つないでください。",
+  "driveProbeTimeout": "時間内に応答しませんでした。",
+  "driveProbeError": "エラーが報告されました。",
   "driveLabels": "名前: {labels}",
   "driveMounted": "{mounts} として表示",
   "driveReadOnly": "書き込み禁止: カードのロックスイッチを上にスライドしてください",

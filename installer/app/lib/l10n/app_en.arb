@@ -431,6 +431,8 @@
   "driveMaybeNote": "Thimsy Installer can't tell if this is a card reader. Choose it only if your SD card is in it.",
   "driveNoCard": "No card in it. Put the SD card in.",
   "driveNotResponding": "Not responding. Unplug it, then plug it back in.",
+  "driveProbeTimeout": "It didn't answer in time.",
+  "driveProbeError": "It reported an error.",
   "driveLabels": "Names: {labels}",
   "@driveLabels": {
     "placeholders": {

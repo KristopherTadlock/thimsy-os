@@ -293,8 +293,8 @@ void main() {
             'path': '/dev/sdg',
             'kind': 'maybe',
             'bytes': 0,
-            'probe': 'timeout',
-            'problem': "it didn't answer within 3 seconds",
+            'probe': 'error',
+            'problem': 'The device is not ready.',
             'confirm': 'typed',
             'confirm_reason': 'unsure',
             'refused': 'not_responding',
@@ -341,8 +341,8 @@ void main() {
       expect(slot.empty, isTrue);
       expect(slot.unsure, isFalse);
       final stuck = drives[3];
-      expect(stuck.probe, 'timeout');
-      expect(stuck.problem, "it didn't answer within 3 seconds");
+      expect(stuck.probe, 'error');
+      expect(stuck.problem, 'The device is not ready.');
       expect(stuck.refused, 'not_responding');
       expect(drives[4].unsure, isTrue);
     });
