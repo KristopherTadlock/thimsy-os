@@ -985,6 +985,7 @@ linux/src/thimsy-padd/
 - **External pads** go through padd like the built-in pad, so ABXY Swap, the hotkeys and intercept apply to every pad (OA-69 Q14; the parity spec is `docs/linux/controls.md`).
 - **Keyboards are grabbed during intercept** and passed on the tap; the overlay's `key <code>` requests are emitted on Thimsy Keys after the menu has closed.
 - **The hotkey tap sends summon 1 only while the hook has reached the game** (`sys.thimsy.overlay.path` is not `none`); otherwise it sends the emulator's own menu action.
+- **The global shader toggle** (OA-70; [`global-shaders.md`](global-shaders.md) section 8): function + Select (Back + Select on `fallback: back` devices) flips `persist.gammaos.shader.enable` on a worker thread while a stage runs, also while the menu is shown, and Select is withheld from the game. The brightness chord (function + Volume) is v1 too (OA-69 Q14, FEATURE-GAPS C-9): padd publishes the function button's state and the session reads it.
 
 Tests: fake-clock chord tests and router tests in the core's style, plus `padd-replay` goldens with summon records.
 
@@ -1006,6 +1007,15 @@ The design is [`overlay.md`](overlay.md) section 2A. Phase O2.
 - With the menu hidden it passes every call through. With it shown, it turns the game's legacy flip into an atomic commit carrying the menu plane (same `user_data` and event), commits the plane alone with no event while the game is paused or not flipping, and demotes to drawing the menu into the game's last pass after 3 `TEST_ONLY` refusals. RK3326 uses legacy `drmModeSetPlane` on its cursor plane instead.
 - A pure core (the per-family path picker, the demotion counter, the buffer-release bookkeeping, the Quick Menu's pause gate, the solo-commit timer and the heartbeat watchdog; clock injected) and a thin shell (the interposers, dumb buffers and `ADDFB2`, the atomic request, the `overlay.sock` client, the GL quad for the fallback).
 - **Host tests:** the core against a fake KMS that records every call; integration against the host's `vkms` with overlay planes and a writeback connector.
+### F.3b Global shaders: `libthimsy-shade` and `thimsy-shaderc` (planned)
+
+The design is [`global-shaders.md`](global-shaders.md) (OA-70: every Android global shader and its features in Linux v1). Phases SH0 to SH5, after O2.
+- **`libthimsy-shade`**, `linux/src/libthimsy-shade/`, MIT, C11 (it is linked into the hook, so no libstdc++), for aarch64 and armhf. It runs a shader *bundle* (a manifest, GLSL ES 1.00 and 3.00 pass sources, raw LUTs), never a preset. A pure core (the manifest reader, pass graph and target sizes, history ring, parameter clamping, the logical-space affines for the four rotations, `gammaCropProjection` ported with Android's cases, a reader for the store's shader keys, the status machine; clock injected) and a GL shell (contexts, EGLImage import, targets, uniforms, a compile thread). Linked by `libthimsy-plane` for games, by Nano's `DrmBuffersGbm.cpp` for the home, and by Thimsy's SDL for copy (i).
+- **In the hook:** while a shader is on, the game's flip (or set-CRTC, or atomic `FB_ID`) goes out with a shaded copy: the game's framebuffer imported as a texture, the bundle run in the hook's own surfaceless GLES context on the game's `EGLDisplay`, into one of three scanout buffers allocated on the game's own GBM device. The fallback draws at `eglSwapBuffers` in the game's context. Off, the hook is the pass-through of F.3a. The menu stays unshaded. The hook reads the shader keys from the store's files itself (B.3's formats), so the shader works while `nano --overlay` is down.
+- **The built-in shaders** (CRT Simple, LCD3x, LCD, Blur Fill, 4:3 and 8:7 Cropped) are bundles in a data package, `thimsy-shaders`, each under its own licence. Their bodies are ported from GammaOS's base renderengine, which is not in this tree: phase SH0 copies it in once WSL may be used.
+- **`thimsy-shaderc`**, `linux/src/thimsy-shaderc/`, MIT, C++17 with glslang and SPIRV-Cross: `.glslp` and `.slangp` presets (Custom (GLSL), Custom (Vulkan) and Custom (SkSL) alike) to bundles, every RetroArch preset feature included; it writes `GammaShader/.shader_param_meta` before compiling. `thimsy-session` runs it as `nano` with a memory limit when a custom preset is chosen, caches the bundles and publishes `sys.thimsy.shader.bundle`.
+- **Keys:** the same `persist.gammaos.shader.*` keys and values as Android, `sys.gammaos.shader.status` for every custom type, `sys.gammaos.renderengine.active=gl`; two new Linux-only keys, `sys.thimsy.shader.bundle` and `sys.thimsy.shader.reason`.
+- **Host tests:** the core's units; golden frames on llvmpipe for each built-in in all four rotations; golden bundles for a fixture set of presets; the hook's fake-KMS tests for substitution (off is byte-identical pass-through; on swaps only the framebuffer id; a refused substitution re-issues the original call; a reused framebuffer id is never served from the cache); a libthimsy-written store read back by the C reader.
 
 ---
 
@@ -1090,6 +1100,16 @@ The G7 steps touch disjoint call-site files except where two areas meet in one f
 | **O3** input and summoning (after O2) | `linux/src/thimsy-padd/**` (hotkey layer, router, summon records, external pads, intercept as a lease); `KeyMachine`'s quit combo removed (question Q3); `LinuxInputPolicy::readTap` into `pollInput` | the chord, router and Q4 tests pass; `padd-replay` goldens with summon records |
 | **O4** the light package on KMS with the hook (after O2) | RetroArch's `drm_ctx` with the hook and its `retroarch.cfg` provisioning (`video_rotation` per panel); SDL2 and SDL3 KMSDRM with the hook and the rotation patch; the DraStic recipe; PPSSPP's and ScummVM's rotation keys; the definitions' `display`, `hook` and `port` fields; NanoHotkeys' Linux targets | provisioning goldens pass; the device matrix of `overlay.md` O4 |
 | **O5** actions and the map (after O3 and O4) | the Quick Menu's Linux actions; the Linux button-map readers (`drastic.cfg` and `.gptk` new) | reader fixtures pass; the device checks of `overlay.md` O5 |
+**Stage 5b: global shaders** (OA-70; [`global-shaders.md`](global-shaders.md) sections 12 and 13; the v1 bar is SH0 to SH5 on the ARC, the other families with O6)
+
+| Step | Owns | Done when |
+|---|---|---|
+| **SH0** the base code (after the AOSP job) | `docs/linux/research/gammaos-shaders/` (the base renderengine shader files, copied read-only as the port's reference); `global-shaders.md`'s open points | the key prefixes, `bp_grace_frames`, `half_res`, Blur Fill's rules, `res_scale=auto` and the density heights are settled in `global-shaders.md`; reference frames captured on the RG Cube |
+| **SH1** the runner (after SH0 for the shader bodies) | `linux/src/libthimsy-shade/**`; the `thimsy-shaders` package | core tests pass; llvmpipe golden frames for each built-in in four rotations |
+| **SH2** the hook's shader paths (after O2 and SH1) | the shader part of `linux/src/libthimsy-plane/**` | the substitution fake-KMS tests pass; on `vkms` a shaded test game matches its golden with the menu plane unshaded |
+| **SH3** the preset compiler (after SH1) | `linux/src/thimsy-shaderc/**`; glslang and SPIRV-Cross recipes; the session's shaderc runner and keys | golden bundles pass; one `.slangp` and one `.glslp` preset run on llvmpipe |
+| **SH4** controls and Nano (after SH2 and O3) | padd's shader chord; `Cap::GlobalShaders`; Nano's home shading in `DrmBuffersGbm.cpp`; the Custom Shader row's status for every custom type; the disclaimer's chord text (shared, flagged for `nano-144`); `tools/nano-tree/prefs.json`'s shader rows | padd replay goldens with the chord; the headless home scenario with a shader on; Android unchanged |
+| **SH5** device checks | — | `global-shaders.md` 13's SH-1 to SH-11 on the ARC |
 
 **Queued until the AOSP job has finished and downloads are allowed**
 

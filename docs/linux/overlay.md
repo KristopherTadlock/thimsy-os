@@ -8,6 +8,7 @@ Date: 2026-11-30, revised the same day after a review (eleven findings: the fall
 - OA-67: the light package. That is the RetroArch cores, DraStic (a closed standalone binary), PPSSPP standalone, flycast, ScummVM and PortMaster ports.
 - OA-68: the Quick Menu and the button map must work over every game Linux runs, standalones and DraStic included. OA-68 reopens D4 and `linux_handheld_plan.md` 5.3 where they cannot deliver that.
 - OA-69 (the owner's answers to section 14): Q12 reopened, "research a display path that adds no GPU work per frame"; Q14, the controls must behave identically on Android and Linux; Q4, the game pauses while the Quick Menu is open.
+- OA-70: every Android global shader is in Linux v1, run by this hook inside the game while a shader is on (section 2A.7; the design is [`global-shaders.md`](global-shaders.md)); games are not shown a pretend landscape screen, so the rotation contract in 3.3 stays.
 
 **How the design was chosen.** Two complete designs were written from the same facts. Three judges scored them, each through a different lens:
 
@@ -107,8 +108,8 @@ What stays from the Stage design: the session's launch path and per-launch cgrou
 ### 2A.2 The plane hook (`libthimsy-plane`)
 
 - **What it is.** A C11 library (section 10). It is linked into Thimsy's builds of SDL2 KMSDRM, SDL3 KMSDRM and RetroArch's `drm_ctx`. Other dynamically linked games (ports with a bundled SDL) get it as an `LD_PRELOAD` .so, built for aarch64 and armhf. A preloaded copy stands down when it finds a linked copy already in the process.
-- **What it interposes.** `drmModeSetCrtc` (to learn the CRTC, the connector and the mode), `drmModePageFlip`, `drmModeAtomicCommit` and `eglSwapBuffers`. It also interposes `dlsym`, so libraries that SDL loads with `SDL_LoadObject` are reached too, as MangoHud does.
-- **Hidden.** It passes every call through untouched. The cost is a function call and a flag check. The hook never redirects, rotates or copies a game frame, and it never changes the mode or the buffers a game allocates. Rotation for raw-GL windows lives in Thimsy's SDL, which owns the window's surface and mode (3.3), not in the hook. So the interposer list above is the whole list.
+- **What it interposes.** `drmModeSetCrtc` (to learn the CRTC, the connector and the mode), `drmModePageFlip`, `drmModeAtomicCommit` and `eglSwapBuffers`. It also interposes `dlsym`, so libraries that SDL loads with `SDL_LoadObject` are reached too, as MangoHud does. For the global shaders (2A.7) it also records, without changing them, `gbm_create_device`, `drmModeAddFB`, `drmModeAddFB2`, `drmModeAddFB2WithModifiers`, `drmModeRmFB` and `drmModeCloseFB`.
+- **Hidden.** It passes every call through untouched. The cost is a function call and a flag check. The hook never redirects, rotates or copies a game frame, and it never changes the mode or the buffers a game allocates. Rotation for raw-GL windows lives in Thimsy's SDL, which owns the window's surface and mode (3.3), not in the hook. So the interposer list above is the whole list. **The one exception is a global shader the user turned on** (OA-70): the hook then shows a shaded copy of each game frame in place of the frame itself (2A.7). It still never rotates one, and with the shader off it is exactly this pass-through.
 - **Start.** At the game's first `drmModeSetCrtc` and flip (or its first atomic commit, for a game that commits atomically) it records the fd, the CRTC and the mode. On each flip it notes the game's framebuffer id, which path (d) needs to put the game's last frame back (2A.4). It then connects to `THIMSY_OVERLAY_SOCK` (retrying every 1 s while the overlay is absent, off the game's thread) and sets up the menu buffers (2A.3). None of this touches a game frame.
 
 ### 2A.3 The menu buffers and the overlay protocol
@@ -135,6 +136,7 @@ What stays from the Stage design: the session's launch path and per-launch cgrou
 | overlay → hook | `pause on`, `pause off` | The Quick Menu's pause gate (2A.5) |
 | overlay → hook | `heartbeat` | Every 500 ms while shown (section 8, guard 2) |
 | hook → overlay | `path <a\|b\|c\|d\|none> <reason>` | Which way the menu reaches the screen (2A.4); the overlay mirrors it in `sys.thimsy.overlay.path` |
+| hook → overlay | `shader <status> <reason>` | The global shader's state (2A.7); the overlay mirrors it in `sys.gammaos.shader.status` and `sys.thimsy.shader.reason` (`global-shaders.md` 6) |
 
 **When a buffer is released.** After the flip event of the game commit that replaced it. For the hook's own menu-only commits (which are blocking), when that commit returns. On RK3326's cursor path (2A.4 b), one vblank after the update, through a blocking `drmWaitVBlank` with no event on the hook's thread.
 
@@ -203,6 +205,18 @@ Nano renders nothing while the menu is hidden: it stays parked, as before.
 - **Never stall the game.** No unsignalled fence is ever attached, and a buffer is published only after Nano's fence has signalled.
 - **Fail-safe.** If the overlay socket closes, or the heartbeat stops for 2 s while the menu is shown, the hook disables the plane (on the next flip, or by a solo commit), lifts the gate and returns to pure pass-through.
 - **Small.** The hook keeps no state that a game frame depends on. Its core (the path picker, the demotion counter, the release bookkeeping, the gate and the solo-commit timer) is plain C with an injected clock, tested on the host (section 11).
+
+### 2A.7 Global shaders (OA-70)
+
+The design is [`global-shaders.md`](global-shaders.md). In short, as it touches this hook:
+
+- **Only while a shader is on.** With `persist.gammaos.shader.enable` off (or the type Off) the hook is the pass-through of 2A.2, at the same cost, and allocates nothing for shaders.
+- **Substitution at the game's flip** (its path S1). At the game's flip, set-CRTC or atomic `FB_ID`, the hook imports the game's framebuffer as a texture, runs the shader bundle (`libthimsy-shade`) in its own surfaceless GLES context on the game's `EGLDisplay`, writes one of three scanout buffers that it allocates on the game's own GBM device with the game buffer's format and modifier, and sends the game's call with that buffer's framebuffer id: the same flags, the same `user_data` and the same event. The game's frame is not copied, and no game GL state is touched. A refused substitution re-issues the game's original call at once.
+- **The fallback** (its path S2): at `eglSwapBuffers`, in the game's context, a copy of framebuffer 0, then the shader into it.
+- **The picture's orientation.** The shader computes in the picture's logical orientation (panel rotation minus any plane rotation), so scanlines follow the game's picture on portrait panels. The game still renders in panel orientation (3.3), and the hook still never rotates a frame.
+- **The menu stays unshaded** on every path: above the shaded primary on (a) and (b); drawn after the shader's last pass on (c); and on (d), Nano gets the last shaded frame as its frozen picture.
+- **While the pause gate holds,** a settings change re-runs the shader on the game's last frame from the hook's thread and shows it with a solo commit, so the Quick Menu's shader rows act live.
+- **The hook reads the shader keys from the store's files itself** (`global-shaders.md` 6.2), so a shader keeps running, and keeps toggling, while `nano --overlay` is down. It writes no key: it reports `shader <status> <reason>` on this socket (2A.3).
 
 ## 3. What was rejected, and why
 
@@ -417,8 +431,8 @@ Only the game's process commits: its own flips, and the hook's menu-only commits
   | 1 | The hotkey tap opens the emulator's own menu, not Nano's | games the hook cannot reach (4.5) | No Nano menu without the hook. Z7 lists them; each title is flagged |
   | 2 | The game keeps running under the Quick Menu | SDL games recorded as deadlocking under the pause gate (2A.5) | The gate is their only pause. Z8 finds them; each title is flagged |
   | 3 | A game with vsync off is vsynced while the menu is shown, so its fps can change | path (a), mostly under the button map (the Quick Menu pauses the game) | An async atomic commit cannot carry the menu plane (2A.4 a). Z2 measures it |
-  | 4 | Hotkey + Select does nothing (Android: the global shader toggle) | every game | Global shaders are not on Linux (5.2, Q-15) |
-  | 5 | Hotkey + Volume does nothing yet (Android: brightness) | every game | Later (5.2, C-9) |
+  | 4 | The Quick Menu and the button map are not shaded by a global shader (Android: the composition shader shades them too). Replaces "Hotkey + Select does nothing": OA-70 puts the global shaders and their toggle in v1 | every game, while a shader is on | The menu sits on its own plane, above the shaded game (2A.7; `global-shaders.md` 3.5, its question Q1) |
+  | 5 | ~~Hotkey + Volume does nothing yet (Android: brightness)~~ | every game | Closed: brightness is in v1 under OA-69 Q14 (5.2; FEATURE-GAPS C-9) |
   | 6 | A long Back press does not close the app (Android: it does) | over a game | Back belongs to the game; the 3 s hotkey hold does the job (9.1, Q-4) |
   | 7 | Touch reaches the game under the button map | touch devices only | The overlay reads touch without grabbing it (5.4); a v1 limit |
   | 8 | RetroArch's own menu, reached only when the hook misses RetroArch, draws sideways on a portrait panel | portrait panels | `video_rotation` does not turn `gfx_display` (3.3). Not a controls row, but listed so the matrix is complete |
@@ -437,8 +451,8 @@ The layer is ported from the PhoneWindowManager behaviour in `patches/thimsy/000
 | Hotkey + R1 / L1 | save / load state | router: the profile's `save_state` / `load_state` | yes |
 | Hotkey + R2 / L2 | fast forward / rewind | router: held keys on Thimsy Keys, so a hold works | yes |
 | Hotkey + Start | Applications (`qs_summon=2`) | summon 2: Applications over the game (OA-69 Q2) | as OA-69 Q2 |
-| Hotkey + Select | global shader toggle | nothing (Q-15) | — |
-| Hotkey + Volume | brightness | later: padd publishes the hotkey's state, the session reads it (C-9) | later |
+| Hotkey + Select | global shader toggle | the same: padd flips `persist.gammaos.shader.enable` on Select's press (on a worker thread), keeping the type; Select is withheld from the game. Back + Select on `fallback: back` devices (`global-shaders.md` 8) | yes (OA-70) |
+| Hotkey + Volume | brightness | padd publishes the hotkey's state, and the session reads it with the volume keys (C-9) | yes (OA-69 Q14: controls identical; C-9) |
 | Power held (session's long-press time) | Quick Menu > Power | `sys.thimsy.key.power_long`, then the overlay's `openQuickPowerMenu`. OA-17's 7 s, 12 s and 60 s rules are unchanged | yes |
 
 A hold timer is cancelled at every summon, so a hold that began before the menu opened (possible only through the Power press) never quits a game once the menu is shown.
@@ -459,7 +473,7 @@ The router runs only while the menu is hidden, when the game is the only reader 
 | Hotkey tapped (released under 3 s) | padd sends summon 1 on the tap. The overlay treats summon 1 while shown as "close": it resumes the game from any depth | yes |
 | Hotkey held 3 s | nothing. Hold-quit is off while the menu is shown, so a hold never kills a game from behind a hung menu | yes |
 | Hotkey held 10 s | **the emergency.** padd's own timer, never the overlay: padd drops every intercept lease, sends `overlay-reset` on `stage.sock` and logs it. The stage then does what its heartbeat watchdog does (section 8, guard 2). The game keeps running | yes |
-| Hotkey + any button | nothing; the button goes to the overlay on the tap as a normal press. Router chords are off while shown | yes |
+| Hotkey + any button | nothing; the button goes to the overlay on the tap as a normal press. Router chords are off while shown. **Except Select:** padd toggles the global shader, as while hidden, and does not pass Select's press to the overlay, because Android's Nano also toggles over its own menu (`global-shaders.md` 8) | yes |
 | Power held | as while hidden (Quick Menu > Power; OA-17) | yes |
 
 So a user with a hung menu has one safe action, a 10 s hold, which never closes the game. The hotkey's press and release never reach the overlay as navigation; only the tap's summon record does.
@@ -520,7 +534,7 @@ Rules shared by all:
 
 | Measure | Target | Check |
 |---|---|---|
-| GPU work per game frame, menu hidden, against bare `kms` without the hook | none: the game's GPU engine time and the GPU devfreq load are identical | Z6 |
+| GPU work per game frame, menu hidden, against bare `kms` without the hook | none: the game's GPU engine time and the GPU devfreq load are identical (with the global shader off; with one on, the shader pass alone, `global-shaders.md` 10) | Z6, SH-4 |
 | Current drawn, menu hidden, 10 minutes of the same game, against bare `kms` | within 1 % | Z6 |
 | Added input-to-photon latency, hidden and shown | none: the same process and the same flip; median under 1 ms against bare `kms` | S2 |
 | Game fps while the button map is shown | unchanged for a vsynced game (S922X measured and reported). A game with vsync off is vsynced while the map shows (2A.4 a), so its fps is measured and reported instead (5.1, divergence 3) | Z2, Z6, Z10 |
@@ -610,7 +624,8 @@ Swap on 1 GB devices is the owner's experiment (OA-69 Q5): a 1 GB swap file agai
 | **Close Current App** | the ladder, through the stage | **yes** | Q-4 |
 | Close Current App by a long Back press | On Android a long Back closes the app. Over a game on Linux, Back (East) belongs to the game, so a long Back is not read; the 3 s hotkey hold does the same job | not planned (the hotkey hold covers it) | Q-4 |
 | Dual-screen rows | hidden (single-screen targets) | — | Q-7, D-7 |
-| Global Shaders, Notifications | hidden by Cap | — | Q-15, Q-16 |
+| Global Shaders | the same submenu as on Android; with the game paused, each change is shown at once behind the scrim (2A.7; `global-shaders.md` 9). Hidden by `Cap::GlobalShaders` until the runner ships | **yes** (OA-70) | Q-15 |
+| Notifications | hidden by Cap | — | Q-16 |
 | Wi-Fi, Bluetooth | the system actions, as on the home | **yes** | N-3, N-4 |
 | Display > Brightness | the session's `brightness` verb | **yes** | D-1 |
 | Display > Screen Orientation (per app) | hidden (the rotation contract) | — | D-6 |
@@ -660,7 +675,7 @@ Not over a game in v1:
 
 | Component | Change |
 |---|---|
-| **`libthimsy-plane`** (new, `linux/src/libthimsy-plane/`, MIT) | The plane hook (2A). Written in **C11**, an I12 exception: it is loaded into arbitrary games, including C programs and ports with their own runtimes, so it must not bring in libstdc++. Built for aarch64 and armhf. A pure core (`core/`: the per-family path picker and its `TEST_ONLY` demotion counter, the release bookkeeping, the pause gate's state, the solo-commit timer and the heartbeat watchdog, on an injected clock) and a thin shell (the interposers for libdrm, EGL and `dlsym` listed in 2A.2, and no others; the lazy atomic and universal-planes caps; dumb-buffer allocation and `ADDFB2`, including VOP2's linear set; building the atomic request; path (d)'s put-back of the game's last framebuffer; the `overlay.sock` client; the GL quad for path (c)). It never rotates, redirects or copies a game frame. About 1.5k to 2.5k lines *(guess)* |
+| **`libthimsy-plane`** (new, `linux/src/libthimsy-plane/`, MIT) | The plane hook (2A). Written in **C11**, an I12 exception: it is loaded into arbitrary games, including C programs and ports with their own runtimes, so it must not bring in libstdc++. Built for aarch64 and armhf. A pure core (`core/`: the per-family path picker and its `TEST_ONLY` demotion counter, the release bookkeeping, the pause gate's state, the solo-commit timer and the heartbeat watchdog, on an injected clock) and a thin shell (the interposers for libdrm, EGL and `dlsym` listed in 2A.2, and no others; the lazy atomic and universal-planes caps; dumb-buffer allocation and `ADDFB2`, including VOP2's linear set; building the atomic request; path (d)'s put-back of the game's last framebuffer; the `overlay.sock` client; the GL quad for path (c)). It never rotates, redirects or copies a game frame. About 1.5k to 2.5k lines *(guess)*. **Global shaders (OA-70):** while a shader is on, the substitution at the flip and the swap-time fallback, linking `libthimsy-shade`, with the record-only interposers of 2A.2 (2A.7; `global-shaders.md` 12) |
 | **`thimsy-stage`** (new, `linux/src/thimsy-stage/`, MIT) | **A supervisor in v1**, written in C++17 like the session and padd (I12; with no wlroots in v1 there is no reason for C). A pure core (the close ladder, respawn back-off, the heartbeat watchdog on an injected monotonic clock, the run-state reasons, the miss record's keys (4.5); clock and I/O injected) and a thin shell: the launch channel, a pidfd and the game's cgroup (`cgroup.events`, `cgroup.freeze`, `cgroup.kill`), `stage.sock`, the RetroArch stdin pipe, starting and respawning the overlay, and the connector watch for the HDMI unplug. About 1k lines *(guess)*. O7 adds the Wayland compositor mode (C11, for wlroots' headers) |
 | **Buildroot** | SDL2 and SDL3 with KMSDRM and two Thimsy patches: the hook linked in, and the rotation contract (plan 5.3 item 3): the `SDL_Renderer` projection with its viewport, clip and read-pixels rectangles; for raw-GL windows on portrait panels, a landscape window reported to the app, then a rotating plane where one passes `TEST_ONLY` (the ARC's Cluster0 with an AFBC `gbm_surface` and atomic commits, Z5; Snapdragon pipes, inline or SDE rotator), otherwise the rotated blit (3.3). Thimsy's `libSDL2-2.0.so.0` is also what a port with a bundled SDL2 is given through `LD_PRELOAD`, for both ABIs. RetroArch's `drm_ctx` with the hook linked, and its portrait-panel provisioning (widgets, OSD messages and input overlays off, 3.3). The `libthimsy-plane` package for both ABIs. The DraStic package (OA-67) and its `drastic.cfg` provisioning. The kernel fragments: cgroup v2 with the freezer (`cgroup.kill` needs 5.14 or later) *(to check in each family's fragment)*. No wlroots, seatd or libinput in v1 |
 | **Nano** | The `nanoplat::OverlayLayer` seam (`available`, `create`, `show`, `hide`, `setOpaque`, `present`). The firmware implementation wraps today's SurfaceFlinger calls (`NanoMenu.cpp`:1108-1181, the show and hide transactions, the deferred `t.show()` at `NanoMenuRender.cpp`:7603-7615), with no Android behaviour change. The Linux `PlaneHookLayer` lives in `nano/platform/linux/display/DisplayOverlayPlane.cpp`: EGL on the render node, the hook's dmabufs (or, on VOP2, its own AFBC buffers) imported as `EGLImage` render targets, a fence per frame waited on before `frame <idx>`, the alpha form from `buffers`, the release bookkeeping, and path (d)'s frozen frame. `main_linux.cpp` accepts `--overlay` when `THIMSY_STAGE_SOCK` and `THIMSY_OVERLAY_SOCK` are set (revises G9-17). `Cap::OverlayApps` is true in the overlay process. `ControlKeys` accepts `qs_summon` and `show_overlay` there. `readTap` feeds `pollInput` and summon records; summon 1 while shown closes the menu. `InputPolicy::silenceGamePad` takes and releases the intercept lease on the tap connection instead of writing `sys.thimsy.padd.intercept`. **Navigation confined to the Quick Menu category over a game** (new: `overlayPrepareXmb` and the category moves). `NanoMenuOverlay.cpp`'s shell calls go behind the seam: the foreground app comes from the launch keys, force-stop becomes the stage's `close`, the Quick Menu's pause becomes the stage's `pause` plus the hook's gate, `overlay_esc` and `qr_send_esc` become the ladder, key-driven rows close the menu and send the key through padd (5.5), and `fixedperf` is the existing hook. The `SCHED_FIFO` 2 boost works through `RLIMIT_RTPRIO`. The readers get Linux paths. NanoHotkeys provisioning gets Linux targets. The launcher's `leaveQueued()` writes `launch.json` and the `launch` request instead of forking |
@@ -741,6 +756,7 @@ This document does not edit `DECISIONS.md`. These entries are for the owner or t
 11. **One cgroup per launch.** The session creates it under `/sys/fs/cgroup/thimsy/`, delegates the game's part to `nano`, and `cgroup.kill` ends a launch. The kernel fragments need cgroup v2 with the freezer.
 12. **Real-time priority for the overlay.** `RLIMIT_RTPRIO` 2 for the stage and the overlay, 0 for games, set by the session; it amends OA-27's "no capabilities" only by a resource limit, not a capability.
 13. **Q12 answered** by this revision (section 3.3), with Q15 and Q16 open.
+14. **Global shaders through the hook (OA-70):** the hook shows a shaded copy of the game's frame while a global shader is on, never rotating it; padd acts on hotkey + Select even while the menu is shown; the menu stays unshaded (2A.7). The decisions are listed in `global-shaders.md` 16.
 
 ## 14. Questions for the owner, with recommendations
 
