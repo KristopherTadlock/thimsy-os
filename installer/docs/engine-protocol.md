@@ -736,7 +736,7 @@ Streaming, logged. Stages, in order (titles translated):
 | `stage` | Title | What |
 |---|---|---|
 | `check` | Checking | the device is installable; a fresh listing has the drive, with the same fingerprint, not read-only, large enough; the games-drive choice fits the card |
-| `fetch_firmware` | Downloading the firmware | each firmware file from its addresses, checked by size and sha256 (into `DIR/cache/linux` with `--keep-in`, else a temporary folder), then read into memory; the info partition made in memory; each part's bmap downloaded |
+| `fetch_firmware` | Downloading the firmware | each firmware file from its addresses, checked by size and sha256 (into `DIR/cache/linux` with `--keep-in`, else a temporary folder), then read into memory; the info partition made in memory; each part's bmap downloaded (not on a dry run) |
 | `download` | Downloading | (only with `--keep-in`) every part downloaded into `DIR/cache/linux` and checked, before the card is touched |
 | `unmount` | Getting the card ready | the card's volumes unmounted (the host's drive layer) |
 | `elevate` | Asking for permission | `prompt` `allow_disk_access`, then the card opened for raw access; a handle that says read-only is `drive_protected`, and the fingerprint is computed again from the open handle |
@@ -819,7 +819,11 @@ reads (`linuxcat.rs`). JSON; every object refuses unknown fields; `kind`,
 `format` and `min_installer` are read first, so a newer format is refused
 by its number (`bad_package`, "needs a newer Thimsy Installer"). Every
 sha256 is 64 lower-case hex digits, every file name a plain name, every
-address `https://` (test builds also take `file://`). The engine's test
+address `https://`. `card-assemble --cards FILE` also takes `file://`
+addresses, in every build (it never touches a drive, and the release build
+runs it on parts that aren't published yet); so do test and `test-hooks`
+builds everywhere. A `min_installer` of null is the same as none. The
+engine's test
 fixture, `engine/crates/thimsy-engine/src/tests/data/linux-cards.json`, is a
 small complete example.
 
@@ -843,7 +847,9 @@ primary GPT, info the last entry right behind `data`, the image ending
 type Android mounts, info, at entry 7 or lower); for installable devices,
 every part present and fitting its place, known keys, `min_bytes` past the
 games start, firmware paths (relative, no `..`, no backslash or character
-FAT refuses, no two differing only by case, no file where a folder is),
+FAT refuses, no two differing only by case, no path listed as two
+different files, no file where a folder is; only the files the card holds,
+`load: file`, the packs' too),
 links to the same file, and the default firmware fitting the info
 partition by the FAT writer's own count; variant answers picking exactly
 one device.

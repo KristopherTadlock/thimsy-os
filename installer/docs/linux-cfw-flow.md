@@ -519,7 +519,11 @@ file, no drive and no elevation; `--out` must be a new path or a regular
 file. The fork's release build runs it to make
 complete images for certified devices and, with `--pinned-guids
 --no-firmware`, to check that the parts give genimage's image byte for byte
-(D13; catalog 4.5 step 5). Not shown in the app.
+(D13; catalog 4.5 step 5). The release build's ordinary engine runs it:
+`card-assemble` alone takes `file://` addresses in a cards file in every
+build, so the parts can come from the build's own folder before they are
+published (`card-write` and the rest take only `https://`, outside test
+builds). Not shown in the app.
 
 The protocol doc (`engine-protocol.md`) gains these five commands, the new
 stages, prompts and error codes, and the samples below.

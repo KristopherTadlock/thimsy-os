@@ -142,6 +142,10 @@ fn newer_min_installer_refused() {
     let mut v = fixture_json();
     v["min_installer"] = json!("soon");
     refused(&v, "min_installer");
+    // null is the same as none.
+    let mut v = fixture_json();
+    v["min_installer"] = serde_json::Value::Null;
+    parse_value(&v).unwrap();
 }
 
 #[test]
@@ -166,6 +170,10 @@ fn http_url_refused() {
     let mut v = fixture_json();
     v["parts"][0]["urls"] = json!(["file:///tmp/x.zst"]);
     parse_value(&v).unwrap();
+    // card-assemble takes them in every build; nothing takes http://.
+    assert!(linuxcat::url_ok("file:///tmp/x.zst", true));
+    assert!(linuxcat::url_ok("https://example.com/x", false));
+    assert!(!linuxcat::url_ok("http://example.com/x", true));
 }
 
 #[test]
@@ -204,6 +212,33 @@ fn case_only_clash_refused() {
     clash["path"] = json!("rtw88");
     d["firmware"].as_array_mut().unwrap().push(clash);
     refused(&v, "both a file and a folder");
+    // A built-in pack file isn't on the card: no clash.
+    let mut v = fixture_json();
+    let d = device_mut(&mut v, DEVICE);
+    let mut builtin = d["packs"][0]["firmware"][0].clone();
+    builtin["path"] = json!("RTW88/rtw8821c_fw.bin");
+    builtin["load"] = json!("builtin");
+    d["packs"][0]["firmware"].as_array_mut().unwrap().push(builtin);
+    parse_value(&v).unwrap();
+}
+
+#[test]
+fn one_path_listed_as_two_files_refused() {
+    // The device's file and a pack's at one path, with other contents: the
+    // card would silently keep one of them.
+    let mut v = fixture_json();
+    let d = device_mut(&mut v, DEVICE);
+    let mut twin = d["packs"][0]["firmware"][0].clone();
+    twin["path"] = json!("rtw88/rtw8821c_fw.bin");
+    d["packs"][0]["firmware"].as_array_mut().unwrap().push(twin);
+    refused(&v, "listed twice");
+    // The same file twice is fine.
+    let mut v = fixture_json();
+    let d = device_mut(&mut v, DEVICE);
+    let mut same = d["firmware"][0].clone();
+    same["scope"] = json!("pack");
+    d["packs"][0]["firmware"].as_array_mut().unwrap().push(same);
+    parse_value(&v).unwrap();
 }
 
 #[test]

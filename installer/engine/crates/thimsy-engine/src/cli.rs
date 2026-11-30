@@ -391,7 +391,7 @@ fn dispatch(
         } => {
             let needs = match &device {
                 Some(id) => {
-                    let l = linux_cards(&cat, cards.as_deref())?;
+                    let l = linux_cards(&cat, cards.as_deref(), false)?;
                     let d = l.cards.device(id)?;
                     let layout = l.cards.layout_of(d);
                     d.card.as_ref().zip(layout).map(|(c, layout)| drives::Needs {
@@ -420,7 +420,7 @@ fn dispatch(
             keep_in,
             cards,
         } => {
-            let l = linux_cards(&cat, cards.as_deref())?;
+            let l = linux_cards(&cat, cards.as_deref(), false)?;
             out(cardplan::plan_line(&l.cards, &device, &packs, keep_in.as_deref())?);
         }
         Command::CardWrite {
@@ -436,7 +436,7 @@ fn dispatch(
             confirm_size,
             cards,
         } => {
-            let l = linux_cards(&cat, cards.as_deref())?;
+            let l = linux_cards(&cat, cards.as_deref(), false)?;
             if l.source == "bundled" {
                 rep.info(linuxcat::NO_FETCH);
             }
@@ -472,7 +472,9 @@ fn dispatch(
             firmware,
             cards,
         } => {
-            let l = linux_cards(&cat, cards.as_deref())?;
+            // card-assemble alone takes file:// addresses (it never touches
+            // a drive): the release build assembles parts not yet published.
+            let l = linux_cards(&cat, cards.as_deref(), true)?;
             let opts = cardwrite::AssembleOptions {
                 device,
                 out: file,
@@ -485,9 +487,14 @@ fn dispatch(
     Ok(())
 }
 
-/// The Thimsy Linux cards file: `file`, or the bundled one.
-fn linux_cards(cat: &Catalog, file: Option<&std::path::Path>) -> Result<linuxcat::Loaded> {
-    linuxcat::load(&cat.files, file)?.ok_or_else(|| {
+/// The Thimsy Linux cards file: `file`, or the bundled one; `local` lets
+/// `file` use `file://` addresses.
+fn linux_cards(
+    cat: &Catalog,
+    file: Option<&std::path::Path>,
+    local: bool,
+) -> Result<linuxcat::Loaded> {
+    linuxcat::load_with(&cat.files, file, local)?.ok_or_else(|| {
         crate::EngineError::new(
             crate::Code::BadPackage,
             "this installer has no Thimsy Linux cards file",

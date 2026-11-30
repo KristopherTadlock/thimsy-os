@@ -511,10 +511,20 @@ macro_rules! ensure_cards {
 /// The cards file to use: `file` when given, else the bundled copy (None
 /// when this installer has none).
 pub fn load(files: &[(String, String)], file: Option<&Path>) -> Result<Option<Loaded>> {
+    load_with(files, file, false)
+}
+
+/// [`load`], where a `file` may also use `file://` addresses when `local`
+/// (`card-assemble`, which never writes a drive).
+pub fn load_with(
+    files: &[(String, String)],
+    file: Option<&Path>,
+    local: bool,
+) -> Result<Option<Loaded>> {
     if let Some(f) = file {
         let raw = std::fs::read(f).with_context(|| format!("reading {}", f.display()))?;
         return Ok(Some(Loaded {
-            cards: parse(&raw)?,
+            cards: parse_with(&raw, local)?,
             source: "file",
         }));
     }
@@ -536,6 +546,11 @@ pub const NO_FETCH: &str =
 /// first (a newer format may have fields this installer doesn't know), then
 /// the format-1 schema and every check of [`Cards::check`].
 pub fn parse(raw: &[u8]) -> Result<Cards> {
+    parse_with(raw, false)
+}
+
+/// [`parse`], taking `file://` addresses too when `local`.
+pub fn parse_with(raw: &[u8], local: bool) -> Result<Cards> {
     let v: serde_json::Value =
         serde_json::from_slice(raw).map_err(|e| bad(format!("it isn't valid JSON ({e})")))?;
     let obj = v.as_object().ok_or_else(|| bad("it isn't a JSON object"))?;
@@ -559,7 +574,8 @@ pub fn parse(raw: &[u8]) -> Result<Cards> {
         };
         return Err(e.into());
     }
-    if let Some(mi) = obj.get("min_installer") {
+    // A null min_installer is the same as none.
+    if let Some(mi) = obj.get("min_installer").filter(|v| !v.is_null()) {
         let need = mi.as_str().and_then(crate::package::parse_version);
         let Some(need) = need else {
             return Err(bad(format!("its min_installer {mi} is malformed")));
@@ -579,7 +595,7 @@ pub fn parse(raw: &[u8]) -> Result<Cards> {
         }
     }
     let cards: Cards = serde_json::from_value(v).map_err(|e| bad(e.to_string()))?;
-    cards.check()?;
+    cards.check_with(local)?;
     Ok(cards)
 }
 
@@ -598,11 +614,13 @@ fn plain_name(s: &str) -> bool {
         })
 }
 
-/// Whether `url` is one this installer downloads from: `https://`, and in
-/// test builds also `file://`.
-pub fn url_ok(url: &str) -> bool {
+/// Whether `url` is one this installer downloads from: `https://`; also
+/// `file://` when `local` (`card-assemble`, in every build: it never
+/// touches a drive, and the release build runs it on parts not yet
+/// published) and in test builds.
+pub fn url_ok(url: &str, local: bool) -> bool {
     url.starts_with("https://")
-        || ((cfg!(test) || cfg!(feature = "test-hooks")) && url.starts_with("file://"))
+        || ((local || cfg!(test) || cfg!(feature = "test-hooks")) && url.starts_with("file://"))
 }
 
 /// Why a firmware path can't be one, or None: relative, `/`-separated, no
@@ -817,6 +835,11 @@ impl Cards {
     /// Every check of the format (linux-cfw-flow 4): names, hashes, URLs,
     /// paths, layouts, parts, and each installable device in full.
     pub fn check(&self) -> Result<()> {
+        self.check_with(false)
+    }
+
+    /// [`Cards::check`], taking `file://` addresses too when `local`.
+    pub fn check_with(&self, local: bool) -> Result<()> {
         ensure_cards!(!self.release.is_empty(), "it has no release");
         let remote = |r: &Remote, what: &str| -> Result<()> {
             ensure_cards!(
@@ -826,7 +849,7 @@ impl Cards {
             );
             ensure_cards!(sha256_ok(&r.sha256), "{what}: malformed sha256");
             for u in &r.urls {
-                ensure_cards!(url_ok(u), "{what}: {u} isn't an https:// address");
+                ensure_cards!(url_ok(u, local), "{what}: {u} isn't an https:// address");
             }
             Ok(())
         };
@@ -908,7 +931,7 @@ impl Cards {
                 );
                 for u in &f.urls {
                     ensure_cards!(
-                        url_ok(u),
+                        url_ok(u, local),
                         "{}: firmware {}: {u} isn't an https:// address",
                         d.id,
                         f.path
@@ -987,22 +1010,35 @@ impl Cards {
                 d.id
             );
         }
-        // Paths of one card that differ only by case, or a file where a
-        // folder is: FAT can't hold both.
-        let mut all: Vec<&Firmware> = d.firmware.iter().filter(|f| f.load == Load::File).collect();
-        all.extend(d.packs.iter().flat_map(|p| p.firmware.iter()));
-        let mut seen: BTreeMap<String, &str> = BTreeMap::new();
+        // Paths of one card that differ only by case, one path listed with
+        // two different files (the card would keep only one), or a file
+        // where a folder is: FAT can't hold them. Only files the card holds
+        // count, the device's and the packs' alike.
+        let all: Vec<&Firmware> = d
+            .firmware
+            .iter()
+            .chain(d.packs.iter().flat_map(|p| p.firmware.iter()))
+            .filter(|f| f.load == Load::File)
+            .collect();
+        let mut seen: BTreeMap<String, &Firmware> = BTreeMap::new();
         for f in &all {
             let key = f.path.to_uppercase();
             if let Some(other) = seen.get(&key) {
                 ensure_cards!(
-                    *other == f.path,
-                    "{}: {} and {other} differ only by case",
+                    other.path == f.path,
+                    "{}: {} and {} differ only by case",
+                    d.id,
+                    f.path,
+                    other.path
+                );
+                ensure_cards!(
+                    other.sha256 == f.sha256 && other.bytes == f.bytes,
+                    "{}: {} is listed twice, as two different files",
                     d.id,
                     f.path
                 );
             }
-            seen.insert(key, &f.path);
+            seen.insert(key, *f);
         }
         for f in &all {
             let mut up = String::new();
