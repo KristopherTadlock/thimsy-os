@@ -283,6 +283,12 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
 
 - [ ] **Explore (later, no investigation yet): devices with as little as 32 MB of memory, such as the Powkiddy V90.** Unverified: these are thought to use an Allwinner F1C100s (ARM9, no GPU, 32 MB built in, 320x240), which MiyooCFW already supports. Nano, the overlay, shaders, ES-DE and Android cannot fit. Cheaper first step: the installer writes MiyooCFW plus Thimsy's folder layout, PC-side scraped art and playlists, so the card and saves move between these devices and bigger Thimsy devices. Bigger option: a Thimsy "micro" tier (ARMv5 toolchain, a small software-drawn launcher sharing Nano's hardware-free headers, a simple Quick Menu while the emulator is suspended), with the parity exceptions listed per feature.
 
+## Game streaming and media streaming (owner, 2026-11-30)
+
+- [ ] **Game streaming app support, on Android and Linux.** Streaming games from a PC or console to the device, for example Moonlight (with Sunshine or a GameStream host), Steam Link, and remote play or cloud gaming services where a client exists. Decide which clients, how they show in Nano (a system or the apps menu), controllers through gammapad and padd with the same positions and ABXY Swap, the Quick Menu over a stream, and hardware video decode per chip (docs/linux/video-decode.md). On Linux, look at Moonlight's Linux clients.
+- [ ] **Media streaming app support, on Android and Linux.** Video and music from a home server or service, for example Jellyfin, Plex and Kodi. Decide which apps, how they show in Nano, controller navigation, and hardware decode. Linux depends on the media apps that come after v1 (OA-66 A75).
+- Both follow OA-72 and OA-73: the same behaviour and Nano front end on both builds, with only the app layer per platform; a gap on one build gets a FEATURE-GAPS.md row.
+
 ## Android launcher
 
 ### Thimsy Home: Nano as an installable Android home app (android_launcher_plan.md): not started (user request, 2026-11-24)
