@@ -114,7 +114,7 @@ int closeLimit() {
 }
 
 // The forked child, up to execve: async-signal-safe calls only (Nano has many threads).
-[[noreturn]] void childExec(char* const* argv, int errFd, int maxFd) {
+[[noreturn]] void childExec(char* const* argv, char* const* envp, int errFd, int maxFd) {
     setsid();
     sigset_t none;
     sigemptyset(&none);
@@ -127,7 +127,7 @@ int closeLimit() {
         if (fd != errFd) close(fd);
     }
     // The platform's own start (OA-5), not through the shell gate, which refuses by default.
-    nanolinux::shellgate::platformExecve(argv[0], argv, environ);
+    nanolinux::shellgate::platformExecve(argv[0], argv, envp);
     int e = errno;
     ssize_t w = write(errFd, &e, sizeof e);
     (void)w;
@@ -337,6 +337,10 @@ class LinuxLauncherImpl : public LinuxLauncher {
         std::vector<char*> av;
         for (std::string& a : argv) av.push_back(&a[0]);
         av.push_back(nullptr);
+        std::vector<std::string> env = gameEnvironment(environ);
+        std::vector<char*> ev;
+        for (std::string& e : env) ev.push_back(&e[0]);
+        ev.push_back(nullptr);
         const int maxFd = closeLimit();
         int pipeFds[2];
         if (pipe2(pipeFds, O_CLOEXEC) != 0) return fail(error, std::string("pipe2: ") + strerror(errno));
@@ -347,7 +351,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
         ALOGI("launch (%s, by %s): %s", q.request.kind == nanoplat::LaunchRequest::Kind::Core ? "core" : "package",
               q.request.trigger.c_str(), joined(argv).c_str());
         const pid_t pid = fork();
-        if (pid == 0) childExec(av.data(), pipeFds[1], maxFd);
+        if (pid == 0) childExec(av.data(), ev.data(), pipeFds[1], maxFd);
         const int forkErr = errno;
         close(pipeFds[1]);
         if (pid < 0) {
@@ -383,6 +387,26 @@ class LinuxLauncherImpl : public LinuxLauncher {
 };
 
 }  // namespace
+
+std::vector<std::string> gameEnvironment(char* const* base, const std::string& sdlMappings) {
+    const std::pair<const char*, std::string> set[] = {
+        {"SDL_JOYSTICK_HIDAPI", "0"},
+        {"SDL_GAMECONTROLLER_USE_BUTTON_LABELS", "0"},
+        {"SDL_GAMECONTROLLERCONFIG_FILE", sdlMappings},
+    };
+    std::vector<std::string> env;
+    for (char* const* e = base; e && *e; ++e) {
+        const std::string kv = *e;
+        bool replaced = false;
+        for (const auto& s : set) {
+            const std::string prefix = std::string(s.first) + "=";
+            if (kv.compare(0, prefix.size(), prefix) == 0) replaced = true;
+        }
+        if (!replaced) env.push_back(kv);
+    }
+    for (const auto& s : set) env.push_back(std::string(s.first) + "=" + s.second);
+    return env;
+}
 
 std::string coreName(const std::string& corePath) {
     const size_t slash = corePath.rfind('/');

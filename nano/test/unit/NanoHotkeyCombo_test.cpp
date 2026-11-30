@@ -1,0 +1,161 @@
+// The hotkey combo (NanoHotkeyCombo.h): what the setting resolves to, the chord over a game and
+// RetroArch's menu combo, on the cases ThimsyDeviceKeys (PhoneWindowManager) is held to as well
+// (test/fixtures/devkeys/cases.json). Plain C++ and NanoJson: also built and run on the host.
+
+#include <gtest/gtest.h>
+
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "NanoHotkeyCombo.h"
+#include "NanoJson.h"
+#include "nano_test_util.h"
+
+using namespace android;
+
+namespace {
+
+njson::Value cases() {
+    std::ifstream f(nanotest::fixture("devkeys/cases.json"), std::ios::binary);
+    std::ostringstream s;
+    s << f.rdbuf();
+    njson::Value doc;
+    EXPECT_TRUE(njson::parse(s.str(), &doc));
+    return doc;
+}
+
+// A step's key as a Linux code (what drastic-nano and Nano read).
+int linuxOf(const std::string& key) {
+    if (key == "start") return 315;
+    if (key == "select") return 314;
+    if (key == "l3") return 317;
+    if (key == "r3") return 318;
+    if (key == "a") return 304;
+    if (key == "r1") return 311;
+    return -1;
+}
+
+std::vector<std::string> acts(unsigned a) {
+    std::vector<std::string> out;
+    if (a & hkcombo::kStopHold) out.push_back("stop_hold");
+    if (a & hkcombo::kStartHold) out.push_back("start_hold");
+    if (a & hkcombo::kHotkey) out.push_back("hotkey");
+    return out;
+}
+
+}  // namespace
+
+TEST(HotkeyCombo, ResolveSharedCases) {
+    const njson::Value doc = cases();
+    const njson::Value* list = doc.find("hotkey_combo");
+    ASSERT_TRUE(list && list->isArray() && !list->arr.empty());
+    for (const auto& c : list->arr) {
+        const std::string name = c.getString("name");
+        const hkcombo::Combo combo =
+                hkcombo::resolve(c.getString("combo"), c.getString("legacy"), c.getBool("stick_clicks", true));
+        EXPECT_EQ(combo.value(), c.getString("want")) << name;
+        EXPECT_EQ(combo.window(), c.getBool("window")) << name;
+        EXPECT_EQ(combo.label(), c.getString("label")) << name;
+        EXPECT_EQ(combo.enabled, c.getString("want") != "NONE") << name;
+    }
+}
+
+TEST(HotkeyCombo, ButtonsAndSlots) {
+    hkcombo::Combo c;
+    ASSERT_TRUE(hkcombo::parse("BUTTON_THUMBR+BUTTON_THUMBL", &c));
+    EXPECT_EQ(c.value(), "BUTTON_THUMBL+BUTTON_THUMBR");
+    EXPECT_EQ(c.linuxCode(0), 317);
+    EXPECT_EQ(c.linuxCode(1), 318);
+    EXPECT_EQ(c.keycode(0), 106);
+    EXPECT_EQ(c.slotOfLinux(318), 1);
+    EXPECT_EQ(c.slotOfLinux(315), -1);
+    EXPECT_EQ(c.slotOfKeycode(106), 0);
+    EXPECT_EQ(hkcombo::startSelect().value(), hkcombo::kDefault);
+    EXPECT_EQ(hkcombo::startSelect().slotOfLinux(314), 1);   // BTN_SELECT
+    EXPECT_EQ(hkcombo::indexOfLinux(317), 2);
+    EXPECT_EQ(hkcombo::indexOfLinux(304), -1);
+    const hkcombo::Combo off;
+    EXPECT_EQ(off.value(), "NONE");
+    EXPECT_EQ(off.slotOfLinux(315), -1);
+    EXPECT_EQ(off.linuxCode(0), -1);
+    EXPECT_FALSE(off.window());
+}
+
+TEST(HotkeyCombo, ChordSharedCases) {
+    const njson::Value doc = cases();
+    const njson::Value* list = doc.find("combo_step");
+    ASSERT_TRUE(list && list->isArray() && !list->arr.empty());
+    for (const auto& seq : list->arr) {
+        const std::string name = seq.getString("name");
+        hkcombo::ChordState s;
+        std::string comboValue = seq.getString("combo");
+        int n = 0;
+        for (const auto& st : seq.find("steps")->arr) {
+            if (st.find("combo")) comboValue = st.getString("combo");
+            hkcombo::Combo combo;
+            ASSERT_TRUE(hkcombo::parse(comboValue, &combo)) << name;
+            hkcombo::ChordKey k;
+            k.slot = combo.slotOfLinux(linuxOf(st.getString("key")));
+            k.down = st.getBool("down");
+            k.fresh = st.getBool("fresh", k.down);
+            k.t = st.getInt("t");
+            k.dev = st.getInt("dev", 0);
+            k.canArm = st.getBool("can_arm", true);
+            k.otherHeld = st.getBool("other_held", false);
+            k.hotkey = st.getBool("hotkey", false);
+            const bool same = s.pair == combo.value();
+            for (int i = 0; i < 2; i++) k.held[i] = i == k.slot ? k.down : same && s.down[i];
+            if (const njson::Value* held = st.find("held")) {
+                for (int i = 0; i < 2; i++) k.held[i] = held->arr[i].b;
+            }
+            std::vector<std::string> want;
+            for (const auto& w : st.find("want")->arr) want.push_back(w.str);
+            const unsigned got = hkcombo::step(s, combo, k);
+            EXPECT_EQ(acts(got), want) << name << ", step " << n;
+            EXPECT_EQ(s.armed, st.getBool("armed")) << name << ", step " << n;
+            n++;
+        }
+    }
+}
+
+TEST(HotkeyCombo, ResetKeepsThePair) {
+    hkcombo::ChordState s;
+    hkcombo::ChordKey k;
+    k.slot = 0;
+    k.down = k.fresh = true;
+    k.canArm = true;
+    hkcombo::step(s, hkcombo::startSelect(), k);
+    k.slot = 1;
+    k.t = 10;
+    k.held[0] = k.held[1] = true;
+    EXPECT_EQ(hkcombo::step(s, hkcombo::startSelect(), k), unsigned(hkcombo::kStopHold | hkcombo::kStartHold));
+    hkcombo::reset(s);
+    EXPECT_FALSE(s.armed);
+    EXPECT_FALSE(s.down[0]);
+    EXPECT_EQ(s.pair, hkcombo::kDefault);
+}
+
+TEST(HotkeyCombo, RetroArchMenuComboSharedCases) {
+    const njson::Value doc = cases();
+    const njson::Value* list = doc.find("ra_combo");
+    ASSERT_TRUE(list && list->isArray() && !list->arr.empty());
+    for (const auto& c : list->arr) {
+        std::vector<std::string> cur, want;
+        for (const auto& v : c.find("cur")->arr) cur.push_back(v.str);
+        for (const auto& v : c.find("write")->arr) want.push_back(v.str);
+        std::string name = std::string(c.getBool("active") ? "active" : "not active") +
+                           (c.getBool("marked") ? ", marked:" : ":");
+        for (const auto& v : cur) name += " [" + v + "]";
+        const hkcombo::RaComboPass r = hkcombo::raComboPass(c.getBool("active"), c.getBool("marked"), cur);
+        EXPECT_EQ(r.write, want) << name;
+        EXPECT_EQ(r.marked, c.getBool("marked_after")) << name;
+    }
+    hkcombo::Combo lr;
+    ASSERT_TRUE(hkcombo::parse("BUTTON_THUMBL+BUTTON_THUMBR", &lr));
+    EXPECT_TRUE(hkcombo::raComboActive(lr, true));
+    EXPECT_FALSE(hkcombo::raComboActive(lr, false));   // Universal Hotkeys off puts RetroArch's back
+    EXPECT_FALSE(hkcombo::raComboActive(hkcombo::startSelect(), true));
+    EXPECT_FALSE(hkcombo::raComboActive(hkcombo::Combo(), true));
+}

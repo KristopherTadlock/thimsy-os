@@ -1415,3 +1415,24 @@ Made by the implementing agents, verified adversarially, merged into `linux` by 
   - *A76:* network shares and RGB follow stay out of Linux v1; both are possible on Linux and come later. The owner: keep a list of every feature Linux is missing compared with Android, so none is forgotten.
   - *A77, not correct:* the Linux package profiles are to be defined by a new audit (D12 is replaced by its result once the owner decides).
   - *A78, changed:* the Linux build supports the same ES-DE features as Nano has on Android (parity with Nano's ES-DE support on Android); a separate ES-DE app is not part of it.
+
+- **OA-67, the Linux package profiles (replaces D12; answers A77).** After the profiles audit (2026-11-30), the owner: "For now let's focus on a light package."
+  - *Light only, for now.* Linux offers one profile, **light** (the installer's existing name), on every Linux device. Medium, Large and Ultra come later; the audit's proposal for them stays on file, not decided.
+  - *A profile is a preset, not a package.* Each chip family has one system image; a profile sets the default emulator per system, the home theme and RetroArch settings, so changing it later needs no download.
+  - *Dreamcast is in light.* D12's "Dreamcast needs 2 GB / Small has no Flycast" had no source; ROCKNIX, Knulli, muOS and ArkOS run Dreamcast on 1 GB devices.
+  - *DraStic ships in the light package* and is its DS emulator (the owner). The Android build's DS player is DraStic too, so DS saves are expected to move between the two (to confirm on a device). The Quick Menu over a game (OA-66 A75) needs the standalone overlay for DraStic.
+  - *Speed or saves that move to Android:* on the weakest devices (H700, RK3326) speed wins; on the others, the emulator whose saves Android can read wherever it plays well (N64 and Dreamcast measured both ways).
+  - *Systems shown:* any system with games on the card and an emulator in the image; OA-55 Q15 still disables systems without an emulator.
+  - *Light's defaults (from the audit, corrected by its critique):* NES fceumm, SNES snes9x, Game Boy sameboy, GBA mgba (gpsp on RK3326 only if mgba is too slow there), Mega Drive, Master System, Game Gear and Sega CD genesis_plus_gx, 32X picodrive, PlayStation pcsx_rearmed, N64 mupen64plus_next, DS DraStic, Dreamcast, Naomi and Atomiswave flycast, PSP PPSSPP, arcade mame2003_plus and FBNeo, ScummVM, Ports, and the small consoles Android's light package has.
+
+- **OA-68, the overlay over a running game is a core feature (2026-11-30).** The owner: "Quick menu and button overlay have to work on linux when a game is running." Nano's Quick Menu and the button map overlay must work over every game Linux runs (RetroArch cores and the standalones, DraStic included), not only over libretro cores. This strengthens OA-66 A75 and reopens D4 and linux_handheld_plan.md 5.3 where they cannot deliver it; the design is docs/linux/overlay.md.
+
+- **OA-69, the owner's answers to docs/linux/overlay.md's questions (2026-11-30).**
+  - *Q1:* Save State and Load State rows in the Quick Menu over a game: future work, not v1 (the hotkeys stay).
+  - *Q2:* Linux gets an Apps menu; hotkey + Start opens Applications over a game, as on Android.
+  - *Q4, changed on both platforms:* the game pauses by default while the Quick Menu is open, on Android and on Linux (an Android change). The button map does not pause.
+  - *Q5:* experiment: on 1 GB devices compare a full 1 GB swap file (the owner's idea) with compressed swap in memory during the device checks.
+  - *Q9:* no per-game "Overlay off" option in the menu for now; the automatic fallback for games that cannot run under the stage stays, with no switch.
+  - *Q12, reopened:* the owner finds extra GPU work on every game frame (for example rotating the ARC-D's portrait panel) too inefficient; research a display path that adds no GPU work per frame before the gate is settled.
+  - *Q14, changed:* the behaviour of the controls must be identical on Android and Linux. External pads go through thimsy-padd so ABXY Swap, the hotkeys and menu blocking apply to every pad, as the controller rule (test 37: every pad by position) requires; a best attempt now, tested on devices later. The parity spec is docs/linux/controls.md.
+  - *As recommended:* Q3 (quit with a 3 s hotkey hold), Q6 (games that cannot run under the stage get their own menu and the hotkeys in v1), Q7 (superseded by Q14), Q8 (up to about 0.4 s more per launch), Q10 (the overlay on the TV in HDMI docked mode), Q11 (two-finger tap later), Q13 (every launch goes through thimsy-session, amending OA-45 and B.7).

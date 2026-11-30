@@ -599,8 +599,25 @@ ARC-S.
 Each card carries only the firmware its own device's hardware loads (OA-62):
 its Wi-Fi and Bluetooth chip, GPU, DSPs, panel, audio and the like. The
 family's list (the import's, or `families.json`'s reading while the family is
-not imported) stays the **pool**: everything ROCKNIX installs for the family.
-A device's list is drawn from it, as data:
+not imported) stays the **pool**: everything ROCKNIX installs for the family,
+plus the family's **Thimsy additions** (OA-65). A device's list is drawn from
+it, as data:
+
+- **`families.json`'s `thimsy_additions`**: per family, the linux-firmware
+  files beyond ROCKNIX's pool that a driver of the family's hardware asks
+  for, each with its `path`, `why`, the driver source that names it
+  (`citation`: a `MODULE_FIRMWARE` line or the driver's table) and, where
+  the path does not say it, its `purpose`. `build` adds each to the pool as
+  a `linux-firmware` entry (at the import's tag once the family is
+  imported) whose `origin` starts "Thimsy addition beyond ROCKNIX's pool
+  (OA-65)" and whose `note` starts "Thimsy addition:", and copies the list
+  into the family's `thimsy_additions` in `catalog.json`. A pool not read
+  yet gets none (SM8750's addition waits for its list). A path the pool
+  already holds is not added twice: `build` reports it, so the addition can
+  be dropped once ROCKNIX ships the file. A path that is a pattern, not
+  relative, or without `why` and `citation` stops the build. Today:
+  S922X's `meson/vdec/gxl_mpeg12.bin` (OA-65 item 5) and SM8750's
+  `qcom/gen80000_aqe.fw` (item 6).
 
 - **`catalog/components.json`**: one entry per hardware component
   (`rtw88-8821c`, `rtl-bt-8821cs`, `adreno-a740`, `ath12k-wcn7850`, ...): its
@@ -682,8 +699,8 @@ The device groups (each product's full entry is in `hardware.json`):
 | RK3566: RGB10 Max 3, RGB20SX | rtw88-8723d, rtl-bt-8723ds, wireless-regdb | none |
 | RK3576: RG Vita Pro | rtw89-8852b, rtl-bt-8852bs, wireless-regdb | none |
 | RK3588: GameForce Ace | brcm-43456-ap6256, bt-bcm4345c5, mali-g610-csf, wireless-regdb | none |
-| RK3588: Retro Lite CM5, RetroLED CM5 | iwlwifi-ax210, bt-intel-0041, mali-g610-csf, wireless-regdb | none |
-| S922X (2) | meson-vdec-g12a, wireless-regdb; Wi-Fi from a USB adapter | none |
+| RK3588: Retro Lite CM5, RetroLED CM5 | iwlwifi-ax210, bt-intel-0041 (the AX210's files only, OA-65 item 7), mali-g610-csf, wireless-regdb | none |
+| S922X (2) | meson-vdec-g12a (with the Thimsy addition `gxl_mpeg12.bin`), wireless-regdb; Wi-Fi from a USB adapter | none |
 | SDM845 (2) | adreno-a630, sdm845-soc, venus-5.2, ath10k-wcn3990, bt-qca-wcn3990, wireless-regdb | none |
 | SM4450 (4) | adreno-a6xx-gmuwrapper, ath10k-wcn3990, bt-qca-wcn3950, wireless-regdb | zap, the board's ADSP and WPSS, NVM variant, amp file, topology |
 | SM6115: Mangmi (4) | adreno-a6xx-gmuwrapper, qrb4210-adsp, venus-6.0, bt-qca-wcn3950, wireless-regdb | zap, CDSP, modem, WLAN firmware, ath10k board files, amp file, Himax touch (MQ66) |
@@ -692,13 +709,14 @@ The device groups (each product's full entry is in `hardware.json`):
 | SM8550: AYANEO (7) | adreno-a740, sm8550-gpu-zap, ath12k-wcn7850 (+ regdb), bt-qca-wcn7850, iris-vpu30, renesas-upd720201, wireless-regdb | `qcom/sm8550/ayaneo/adsp*`, topology |
 | SM8550: AYN and Retroid (7) | as the AYANEO, without the Renesas controller | AYN's CDSP, the board's ADSP and amp file, topology |
 | SM8650 (2) | adreno-a750, ath12k-wcn7850, bt-qca-wcn7850, iris-vpu33, renesas-upd720201, wireless-regdb | the PS2's DSP images and zap, topology |
-| SM8750 (2) | adreno-a830, sm8750-gpu-zap, ath12k-wcn7860, bt-qca-wcn7860, wireless-regdb, iris-vpu35 (Odin 3) | the board's DSP images, amp file, topology |
+| SM8750 (2) | adreno-a830 (with the Thimsy addition `gen80000_aqe.fw`), sm8750-gpu-zap, ath12k-wcn7860, bt-qca-wcn7860, wireless-regdb, iris-vpu35 (Odin 3) | the board's DSP images, amp file, topology |
 
 Checked against the research's per-device files (each device's model list
 over a pool made of the research's family lists): every device matches, apart
 from `regulatory.db` added where the research left it out, rtw89's other
-formats, and S922X's `meson/vdec/gxl_mpeg12.bin`, which the decoder asks for
-but ROCKNIX's pool does not hold.
+formats, and the two Thimsy additions (S922X's `meson/vdec/gxl_mpeg12.bin`
+and SM8750's `qcom/gen80000_aqe.fw`), which their drivers ask for but
+ROCKNIX's pool does not hold (OA-65).
 
 **The info size (OA-63, 6.1)** comes from the family's largest single
 device's list with the packs that are on by default for that device: on a
@@ -706,9 +724,9 @@ USB adapter device the adapter pack is on, so it counts, and a file the
 device's own list holds counts once. So RK3326's, RK3566's and S922X's
 largest lists are USB adapter devices': the R33S (4.65 MiB), the ARC-S
 (4.70 MiB: its RTL8821CS files and the pack less `rtw88/rtw8821c_fw.bin`)
-and the ODROID-GO Ultra (4.70 MiB). `families.json` records each family's
-largest list as `firmware_measured.per_device`, with `default_packs`
-(firmware-sizes.md 1). An optional pack that is off is not counted; `check`
+and the ODROID-GO Ultra (4.71 MiB, with `gxl_mpeg12.bin`). `families.json`
+records each family's largest list as `firmware_measured.per_device`, with
+`default_packs` (firmware-sizes.md 1). An optional pack that is off is not counted; `check`
 reports whether each fits with the largest list, and the installer refuses
 one that does not fit.
 
@@ -915,12 +933,21 @@ any module):
 2. `mount -t vfat -o ro,nosuid,nodev,noexec,utf8,shortname=mixed` it at
    `/run/thimsy/info`. No check runs on it: it is mounted read-only, and a
    failed mount is a warning, not a stop.
-3. If `/run/thimsy/info/firmware` is a directory, write its path to
-   `/sys/module/firmware_class/parameters/path`. The kernel then looks there
-   first for every firmware file, then in `/lib/firmware` as before
-   (`firmware_class.path`, which is writable at run time).
-4. Log `firmware pack: <device> <release> <N> files` from `firmware.json`
-   (shell builtins only; the boot budget allows no `sha256sum` here).
+3. Use the pack only when `/run/thimsy/info/firmware` is a directory **and**
+   `/run/thimsy/info/firmware.json` is there: a `firmware/` folder with no
+   `firmware.json` is no pack (the image genimage writes has an empty one,
+   info-fat.md; a firmware upgrade writes `firmware.json` last, OA-66). Read
+   `device`, `release` and `manifest_version` from `firmware.json`'s first
+   line; a `device` that is not this device's id skips the pack with a
+   warning (an empty one is taken). Then write the folder's path, with no
+   newline, to `/sys/module/firmware_class/parameters/path`. The kernel then
+   looks there first for every firmware file, then in `/lib/firmware` as
+   before (`firmware_class.path`, which is writable at run time). A kernel
+   without that parameter, or a failed write, leaves the pack unused with a
+   warning.
+4. Log `firmware pack: <device> <release> (manifest <N>) on <partition>`
+   from those fields (shell builtins only; the boot budget allows no
+   `sha256sum` here). Each case that skips the pack logs why.
 
 Rules this adds:
 
@@ -932,7 +959,7 @@ Rules this adds:
   no firmware pack: Wi-Fi and Bluetooth may not work, and Nano says so (C++,
   later). Complete images for Etcher users carry the pack (6.4).
 - A firmware pack for another device (`firmware.json`'s `device` is not
-  device.json's `id`) is not used: step 3 is skipped and a warning logged.
+  device.json's `id`) is not used: step 3 stops there and a warning is logged.
 
 `deferred/D62fwcheck` (new, after D60): once per pack (keyed by
 `firmware.json`'s release and `manifest_version`), `sha256sum` every file
@@ -1313,7 +1340,10 @@ kernel options (6.2), and the info size rule (6.1, OA-63: `fit_step_mib`,
 device, padding and free space), and OA-62's per-device lists (4.8: `components.json`,
 `hardware.json` for every product, the `usb-adapters` pack, the unused-pool
 report, the lock's undeclared-file warning, `check`'s pack fit lines, the
-per-device measure at linux-firmware 20261124). OA-63's sizes are set in
+per-device measure at linux-firmware 20261124), and OA-65's Thimsy additions
+(4.8: `families.json`'s `thimsy_additions`, S922X's `gxl_mpeg12.bin` and
+SM8750's `gen80000_aqe.fw`; the RK3588 CM5 boards keep the AX210's Intel
+files only). OA-63's sizes are set in
 `families.json` (6.1). The info layout change and its FAT spec (6.1, 6.1.1,
 6.5; 2026-11-30): RK3566's info is 64 MiB FAT16 at 2408 MiB, the image ends
 at 2473 MiB and games starts at 2474 MiB; [info-fat.md](info-fat.md) is the

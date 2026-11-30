@@ -16,8 +16,10 @@ docs/linux/DEVICE-CATALOG.md is the design. In short:
   imported yet, catalog/families.json's reading of ROCKNIX, the device descriptors
   (board/<family>/devices/<id>.json), and the hand overrides (catalog/devices/<id>.json)
   make catalog/catalog.json: one entry per exact device, committed, deterministic, no
-  hashes. The family's list is the pool; each device's list is the pool files its own
-  hardware loads (OA-62): catalog/hardware.json names the device's components and its
+  hashes. The family's list, with its Thimsy additions (families.json's thimsy_additions:
+  linux-firmware files beyond ROCKNIX's pool that a driver asks for, OA-65), is the pool;
+  each device's list is the pool files its own hardware loads (OA-62):
+  catalog/hardware.json names the device's components and its
   own files, catalog/components.json gives each component's path patterns, and the
   optional packs (USB adapters) come from the same pool. It also writes
   board/<family>/devices/<id>.board-id, the board identity S04board checks (section 7).
@@ -427,6 +429,38 @@ def unused_report(fam: str, pool: List[dict], used: set) -> Optional[str]:
     return "%s: %d pool entr%s no device or pack uses: %s" % (fam, len(left), "y" if len(left) == 1 else "ies", shown)
 
 
+def add_thimsy_files(fam: str, pool: List[dict], additions: List[dict],
+                     lf_tag: Optional[str]) -> Tuple[List[dict], List[str]]:
+    """(the family's pool with its Thimsy additions, build's report lines). An addition
+    (families.json's thimsy_additions, OA-65) is a linux-firmware file beyond ROCKNIX's pool
+    that a driver of the family's hardware asks for: its path, why, and the driver source that
+    names it (citation). Each joins the pool as a linux-firmware entry at lf_tag (the import's
+    tag; None for a reading), marked in its origin and note. A path the pool already holds as
+    a bare (not a package's) file, or one of its bare patterns covers, is not added: build
+    reports it, so the addition can go."""
+    out = list(pool)
+    lines: List[str] = []
+    for a in additions:
+        path = a.get("path") or ""
+        if path_problems(path) or GLOB.search(path):
+            raise CatalogError("%s: %s's Thimsy addition %r is not a plain relative path" % (FAMILIES, fam, path))
+        if not a.get("why") or not a.get("citation"):
+            raise CatalogError("%s: %s's Thimsy addition %s needs why and citation" % (FAMILIES, fam, path))
+        if any(e["source"].get("kind") != "upstream"
+               and (e["path"] == path or (e.get("unexpanded") and fwmod.seg_match(path, e["path"])))
+               for e in out):
+            lines.append("%s: the Thimsy addition %s is in the pool already: drop it from %s" % (fam, path, FAMILIES))
+            continue
+        e = fwmod.Entry(path, "file", OrderedDict([("kind", "linux-firmware"), ("tag", lf_tag), ("path", path)]),
+                        ["Thimsy addition beyond ROCKNIX's pool (OA-65): %s" % a["citation"]])
+        e.licence_note = "not known until the import reads linux-firmware's WHENCE"
+        e.note = "Thimsy addition: %s" % a["why"]
+        if a.get("purpose"):
+            e.purpose = a["purpose"]
+        out.append(e.to_json())
+    return out, lines
+
+
 def layout_info(linux: Path, layout: Optional[str]) -> Optional[dict]:
     """The family's layout from its genimage.cfg, read the way gpt_check.py reads it."""
     if not layout:
@@ -499,6 +533,10 @@ def build(linux: Path) -> Tuple["OrderedDict[str, bytes]", List[str]]:
                      if all(fwmod.condition_holds(c, {"family": FAM, "target_arch": cfg["target_arch"],
                                                       "kernel_config": {}, "firmware_packages": []})
                             for c in fx.get("when", []))]
+        if fam_fw is not None and cfg.get("thimsy_additions"):
+            lf_tag = ((gen_fw or {}).get("linux_firmware") or {}).get("tag")
+            fam_fw, lines = add_thimsy_files(fam, fam_fw, cfg["thimsy_additions"], lf_tag)
+            report += lines
         layout = layout_info(linux, cfg.get("layout"))
         questions = []
         if cfg.get("variants"):
@@ -519,6 +557,8 @@ def build(linux: Path) -> Tuple["OrderedDict[str, bytes]", List[str]]:
         if meas:
             fdoc["firmware_measured"] = meas
         fdoc["fixes"] = fixes
+        if cfg.get("thimsy_additions"):
+            fdoc["thimsy_additions"] = [OrderedDict(a) for a in cfg["thimsy_additions"]]
         fdoc["note"] = cfg.get("info_note")
         fam_docs.append(fdoc)
         fam_used: set = set()

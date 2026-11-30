@@ -13,6 +13,9 @@
 #include <sys/sysmacros.h>
 #include <unistd.h>
 
+#include <limits.h>
+#include <stdlib.h>
+
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -67,6 +70,19 @@ std::vector<NodeEntry> listNodes(const std::string& sysDir) {
             }
         }
         if (thimsy::readFile(dir + "/" + name + "/device/name", &text)) n.name = trimmed(text);
+        n.cls.name = n.name;
+        std::string dev = dir + "/" + name + "/device/";
+        if (thimsy::readFile(dev + "phys", &text)) n.cls.phys = trimmed(text);
+        if (thimsy::readFile(dev + "id/bustype", &text)) n.cls.bus = static_cast<int>(strtol(text.c_str(), nullptr, 16));
+        if (thimsy::readFile(dev + "capabilities/ev", &text)) n.cls.ev = parseSysfsBitmap(text);
+        if (thimsy::readFile(dev + "capabilities/key", &text)) n.cls.keys = parseSysfsBitmap(text);
+        if (thimsy::readFile(dev + "capabilities/abs", &text)) n.cls.abs = parseSysfsBitmap(text);
+        if (thimsy::readFile(dev + "properties", &text)) n.cls.props = parseSysfsBitmap(text);
+        // /sys/class/input/eventN links into /sys/devices/...: uinput's devices sit under
+        // /sys/devices/virtual/input/, uhid's (Bluetooth LE pads) under
+        // /sys/devices/virtual/misc/uhid/, which are real pads (core/PadClass.h).
+        char real[PATH_MAX];
+        if (realpath((dir + "/" + name).c_str(), real)) n.cls.isVirtual = isUinputPath(real);
         out.push_back(n);
     }
     closedir(d);
@@ -124,6 +140,15 @@ bool queryNode(int fd, NodeInfo* info, SourceCaps* caps) {
             for (size_t f = 0; f < FF_CNT; ++f) {
                 if (testBit(bits, f)) caps->ff.insert(static_cast<uint16_t>(f));
             }
+        }
+        int effects = 0;
+        if (ioctl(fd, EVIOCGEFFECTS, &effects) >= 0) caps->ffEffectsMax = effects;
+    }
+    caps->props.clear();
+    unsigned long props[longsFor(INPUT_PROP_CNT)] = {};
+    if (ioctl(fd, EVIOCGPROP(sizeof props), props) >= 0) {
+        for (size_t p = 0; p < INPUT_PROP_CNT; ++p) {
+            if (testBit(props, p)) caps->props.insert(static_cast<uint16_t>(p));
         }
     }
     return true;
@@ -266,6 +291,42 @@ bool EvdevSource::rumble(const VibCommand& c) {
     ev.code = static_cast<uint16_t>(ffId_);
     ev.value = 1;
     return write(fd_, &ev, sizeof ev) == static_cast<ssize_t>(sizeof ev);
+}
+
+int EvdevSource::ffUpload(const struct ff_effect& mirrorEffect) {
+    struct ff_effect e = mirrorEffect;
+    auto it = ffIds_.find(mirrorEffect.id);
+    e.id = static_cast<int16_t>(it == ffIds_.end() ? -1 : it->second);
+    if (ioctl(fd_, EVIOCSFF, &e) < 0) return -errno;
+    ffIds_[mirrorEffect.id] = e.id;
+    return 0;
+}
+
+int EvdevSource::ffErase(int mirrorId) {
+    auto it = ffIds_.find(mirrorId);
+    if (it == ffIds_.end()) return -EINVAL;
+    int rc = ioctl(fd_, EVIOCRMFF, it->second) < 0 ? -errno : 0;
+    ffIds_.erase(it);
+    return rc;
+}
+
+bool EvdevSource::ffPlay(int mirrorId, int count) {
+    auto it = ffIds_.find(mirrorId);
+    if (it == ffIds_.end()) return false;
+    return ffWrite(static_cast<uint16_t>(it->second), count);
+}
+
+bool EvdevSource::ffWrite(uint16_t code, int32_t value) {
+    struct input_event ev;
+    memset(&ev, 0, sizeof ev);
+    ev.type = EV_FF;
+    ev.code = code;
+    ev.value = value;
+    return write(fd_, &ev, sizeof ev) == static_cast<ssize_t>(sizeof ev);
+}
+
+void EvdevSource::ffStopAll() {
+    for (const auto& m : ffIds_) ffWrite(static_cast<uint16_t>(m.second), 0);
 }
 
 std::unique_ptr<NodeWatch> NodeWatch::create(const std::string& devInputDir) {

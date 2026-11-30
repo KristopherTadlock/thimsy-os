@@ -5,6 +5,9 @@
 // players take what apps get, by position (gameCode). gammapad says which
 // layout each face button comes from with an EV_MSC MSC_SERIAL event before it
 // (VirtualGamepad::writeEvent): 1 Nintendo, 2 Xbox.
+// On Linux thimsy-padd does the same on every device it makes (Thimsy Gamepad and each external pad's
+// mirror, docs/linux/controls.md 5.4), all with a phys starting "thimsy-padd/"; no Android device has
+// that phys, so nothing changes on Android.
 #pragma once
 
 #include <atomic>
@@ -29,10 +32,11 @@ inline bool swapOn() {
     return property_get_int32("persist.gammaos.gamepad.abxy_swap", 0) != 0;
 }
 
-// The virtual pad (gammapad's VirtualGamepad.cpp kPhysId).
+// The virtual pad (gammapad's VirtualGamepad.cpp kPhysId), or a thimsy-padd device on Linux.
 inline bool isGammapadPad(int fd) {
     char phys[64] = {};
-    return fd >= 0 && ioctl(fd, EVIOCGPHYS(sizeof(phys) - 1), phys) >= 0 && strcmp(phys, "gammapad-virtual") == 0;
+    return fd >= 0 && ioctl(fd, EVIOCGPHYS(sizeof(phys) - 1), phys) >= 0 &&
+           (strcmp(phys, "gammapad-virtual") == 0 || strncmp(phys, "thimsy-padd/", 12) == 0);
 }
 
 // held: per face button held (BTN_A..BTN_Y order), the code it was given, plus kFlip when it came from
@@ -68,13 +72,14 @@ inline void forget(int fd) {
     for (auto& h : stateOf(fd).held) h.store(0, std::memory_order_relaxed);
 }
 
-// A face button read from fd, as its print names it. Every event read from the fd goes through here,
-// so the source tags are seen in order. A release gets the code its press got, whatever its tag: the
-// pads share the virtual pad's key state, and gammapad's own releases carry the last pad's tag.
-inline void unswap(int fd, input_event& ev) {
+// unswap's work for a source whose pad check is isPad(fd) (an open device, or Linux's intercept tap,
+// which has no fd to ask and whose every batch is from a thimsy-padd device: unswapTagged), with ABXY
+// Swap read by swap() (swapOn; the host tests give their own, test/unit/NanoAbxy_test.cpp).
+template <typename IsPad, typename SwapOn>
+inline void unswapWith(int fd, input_event& ev, IsPad isPad, SwapOn swap) {
     if (fd < 0) return;
     if (ev.type == EV_MSC && ev.code == MSC_SERIAL && (ev.value == 1 || ev.value == 2)) {
-        if (isGammapadPad(fd)) stateOf(fd).tag.store((unsigned char)ev.value, std::memory_order_relaxed);
+        if (isPad(fd)) stateOf(fd).tag.store((unsigned char)ev.value, std::memory_order_relaxed);
         return;
     }
     const int i = ev.type == EV_KEY ? faceIndex(ev.code) : -1;
@@ -89,9 +94,9 @@ inline void unswap(int fd, input_event& ev) {
         return;
     }
     bool flip = false, gameSwap = false;
-    if (isGammapadPad(fd)) {
+    if (isPad(fd)) {
         flip = st.tag.load(std::memory_order_relaxed) == 2;
-        gameSwap = swapOn();
+        gameSwap = swap();
         if (!flip != gameSwap) ev.code = swapped(ev.code);
     }
     st.flip.store(flip, std::memory_order_relaxed);
@@ -99,6 +104,24 @@ inline void unswap(int fd, input_event& ev) {
     if (ev.value != 0)
         st.held[i].store((unsigned short)(ev.code | (flip ? kFlip : 0) | (gameSwap ? kGameSwap : 0)),
                          std::memory_order_relaxed);
+}
+
+template <typename IsPad>
+inline void unswapAs(int fd, input_event& ev, IsPad isPad) {
+    unswapWith(fd, ev, isPad, swapOn);
+}
+
+// A face button read from fd, as its print names it. Every event read from the fd goes through here,
+// so the source tags are seen in order. A release gets the code its press got, whatever its tag: the
+// pads share the virtual pad's key state, and gammapad's own releases carry the last pad's tag.
+inline void unswap(int fd, input_event& ev) { unswapAs(fd, ev, isGammapadPad); }
+
+// Linux's intercept tap (nano/platform/linux/InputPolicy.h): the events of one thimsy-padd device,
+// keyed by tapKey(player) instead of an fd, so each pad's tags and held buttons are its own.
+constexpr int kTapKeyBase = 1023;
+inline int tapKey(int player) { return kTapKeyBase - (player > 0 && player < 64 ? player : 63); }
+inline void unswapTagged(int key, input_event& ev) {
+    unswapAs(key, ev, [](int) { return true; });
 }
 
 // The face button code just decoded from fd by unswap, as the built-in pad's model names that

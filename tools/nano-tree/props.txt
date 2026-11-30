@@ -185,11 +185,13 @@ persist.gammaos.gamepad.remap_btn
 persist.gammaos.gesture_wake_ignore
 persist.gammaos.hotkeys.
 persist.gammaos.hotkeys.buttonmap
+persist.gammaos.hotkeys.combo
 persist.gammaos.hotkeys.enable
 persist.gammaos.hotkeys.fastforward
 persist.gammaos.hotkeys.load
 persist.gammaos.hotkeys.quit
 persist.gammaos.hotkeys.quithold
+persist.gammaos.hotkeys.ra_combo_moved
 persist.gammaos.hotkeys.rewind
 persist.gammaos.hotkeys.save
 persist.gammaos.hotkeys.screen

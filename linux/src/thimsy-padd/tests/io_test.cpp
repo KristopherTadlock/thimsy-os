@@ -16,6 +16,8 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -71,15 +73,77 @@ TEST(Io, ListNodesReadsSysfs) {
     writeFile(d + "/class/input/event2/device/name", "gpio-keys-control\n");
     writeFile(d + "/class/input/input2/name", "not an event node\n");
     writeFile(d + "/class/input/mouse0/dev", "13:32\n");
+    // What core/PadClass.h decides on: bus, capabilities, properties.
+    writeFile(d + "/class/input/event10/device/id/bustype", "0003\n");
+    writeFile(d + "/class/input/event10/device/capabilities/ev", "20000b\n");
+    writeFile(d + "/class/input/event10/device/capabilities/key", "7fdb000000000000 0 0 0 0\n");
+    writeFile(d + "/class/input/event10/device/capabilities/abs", "3003f\n");
+    writeFile(d + "/class/input/event10/device/properties", "0\n");
     std::vector<NodeEntry> n = listNodes(d);
     ASSERT_EQ(n.size(), 2u);
     EXPECT_EQ(n[0].event, "event2");
     EXPECT_EQ(n[0].name, "gpio-keys-control");
     EXPECT_EQ(n[0].major, 13u);
     EXPECT_EQ(n[0].minor, 66u);
+    EXPECT_EQ(n[0].cls.bus, 0);
+    EXPECT_TRUE(n[0].cls.keys.empty());
     EXPECT_EQ(n[1].event, "event10");  // numeric order, not text order
     EXPECT_EQ(n[1].name, "adc-keys-home");
+    EXPECT_EQ(n[1].cls.name, "adc-keys-home");
+    EXPECT_EQ(n[1].cls.bus, BUS_USB);
+    EXPECT_FALSE(n[1].cls.isVirtual);
+    EXPECT_EQ(n[1].cls.ev, (std::set<uint16_t>{EV_SYN, EV_KEY, EV_ABS, EV_FF}));
+    EXPECT_TRUE(n[1].cls.keys.count(BTN_SOUTH));
+    EXPECT_TRUE(n[1].cls.keys.count(BTN_THUMBR));
+    EXPECT_FALSE(n[1].cls.keys.count(BTN_C));
+    EXPECT_EQ(n[1].cls.abs, (std::set<uint16_t>{ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ, ABS_HAT0X, ABS_HAT0Y}));
+    EXPECT_TRUE(n[1].cls.props.empty());
+    EXPECT_EQ(classifyNode(n[1].cls, {}).cls, NodeClass::External);
     EXPECT_TRUE(listNodes(d + "/nothing").empty());
+    removeTree(d);
+}
+
+TEST(Io, ListNodesTellsUinputFromUhid) {
+    // /sys/class/input/eventN is a link into /sys/devices: a Bluetooth LE pad's runs through uhid
+    // and is taken; a uinput device's is not; a mirror whose path says nothing is known by its phys.
+    std::string d = scratch();
+    ASSERT_FALSE(d.empty());
+    const std::string uhid = d + "/devices/virtual/misc/uhid/0005:045E:0B13.0001/input/input20/event11";
+    const std::string uinput = d + "/devices/virtual/input/input31/event13";
+    const std::string plain = d + "/devices/platform/usb1/1-1/input/input32/event14";
+    for (const std::string& node : {uhid, uinput, plain}) {
+        std::string dev = node.substr(0, node.rfind('/')) + "/";
+        writeFile(node + "/dev", "13:75\n");
+        writeFile(dev + "name", "Xbox Wireless Controller\n");
+        writeFile(dev + "capabilities/ev", "20000b\n");
+        writeFile(dev + "capabilities/key", "7fdb000000000000 0 0 0 0\n");
+        writeFile(dev + "capabilities/abs", "3003f\n");
+        // The node's device link, as the kernel makes it.
+        ASSERT_EQ(symlink(dev.c_str(), (node + "/device").c_str()), 0) << strerror(errno);
+    }
+    writeFile(uhid.substr(0, uhid.rfind('/')) + "/id/bustype", "0005\n");
+    writeFile(uhid.substr(0, uhid.rfind('/')) + "/phys", "a0:b1:c2:d3:e4:f5\n");
+    writeFile(uinput.substr(0, uinput.rfind('/')) + "/id/bustype", "0003\n");
+    writeFile(plain.substr(0, plain.rfind('/')) + "/id/bustype", "0003\n");
+    writeFile(plain.substr(0, plain.rfind('/')) + "/phys", "thimsy-padd/p2/usb-xhci-hcd.0.auto-1/input0\n");
+    thimsy::makeDirs(d + "/class/input");
+    ASSERT_EQ(symlink(uhid.c_str(), (d + "/class/input/event11").c_str()), 0);
+    ASSERT_EQ(symlink(uinput.c_str(), (d + "/class/input/event13").c_str()), 0);
+    ASSERT_EQ(symlink(plain.c_str(), (d + "/class/input/event14").c_str()), 0);
+    std::vector<NodeEntry> n = listNodes(d);
+    ASSERT_EQ(n.size(), 3u);
+    EXPECT_EQ(n[0].event, "event11");
+    EXPECT_FALSE(n[0].cls.isVirtual);
+    EXPECT_EQ(n[0].cls.bus, BUS_BLUETOOTH);
+    EXPECT_EQ(n[0].cls.phys, "a0:b1:c2:d3:e4:f5");
+    EXPECT_EQ(classifyNode(n[0].cls, {}).cls, NodeClass::External);
+    EXPECT_EQ(n[1].event, "event13");
+    EXPECT_TRUE(n[1].cls.isVirtual);
+    EXPECT_EQ(classifyNode(n[1].cls, {}).cls, NodeClass::Ignore);
+    EXPECT_EQ(n[2].event, "event14");
+    EXPECT_FALSE(n[2].cls.isVirtual);
+    EXPECT_EQ(n[2].cls.phys, "thimsy-padd/p2/usb-xhci-hcd.0.auto-1/input0");
+    EXPECT_EQ(classifyNode(n[2].cls, {}).cls, NodeClass::Ignore);
     removeTree(d);
 }
 
@@ -128,6 +192,7 @@ namespace {
 
 struct Recorder {
     std::vector<std::string> calls;
+    std::map<int, int> absValue;  // UI_ABS_SETUP's value per axis
     uinput_ff_upload upload;
     uinput_ff_erase erase;
     int fail = 0;  // the request that fails, if any
@@ -149,8 +214,15 @@ struct Recorder {
                 calls.push_back("absbit " + eventCodeName(EV_ABS, static_cast<int>(v)));
             } else if (req == UI_SET_FFBIT) {
                 calls.push_back("ffbit " + std::to_string(v));
+            } else if (req == UI_SET_MSCBIT) {
+                calls.push_back("mscbit " + eventCodeName(EV_MSC, static_cast<int>(v)));
+            } else if (req == UI_SET_PROPBIT) {
+                calls.push_back("propbit " + std::to_string(v));
+            } else if (req == UI_SET_PHYS) {
+                calls.push_back(std::string("phys ") + static_cast<const char*>(arg));
             } else if (req == UI_ABS_SETUP) {
                 auto* a = static_cast<uinput_abs_setup*>(arg);
+                absValue[a->code] = a->absinfo.value;
                 calls.push_back("abs " + eventCodeName(EV_ABS, a->code) + " " + std::to_string(a->absinfo.minimum) +
                                 " " + std::to_string(a->absinfo.maximum));
             } else if (req == UI_DEV_SETUP) {
@@ -227,7 +299,7 @@ TEST(Io, UinputSetupSequence) {
     EXPECT_EQ(rec.calls, (std::vector<std::string>{
                              "version", "evbit EV_KEY", "keybit BTN_SOUTH", "keybit BTN_MODE", "evbit EV_ABS",
                              "absbit ABS_X", "abs ABS_X -32768 32767", "absbit ABS_HAT0X", "abs ABS_HAT0X -1 1",
-                             "evbit EV_FF", "ffbit 80", "ffbit 96",
+                             "evbit EV_FF", "ffbit 80", "ffbit 96", "phys thimsy-padd/p1",
                              "setup Thimsy Gamepad 0006:5448:0001 v1 ff16", "create", "destroy"}));
     close(sv[1]);
 }
@@ -242,7 +314,8 @@ TEST(Io, UinputKeyboardHasNoAxesOrFf) {
     std::unique_ptr<UinputSink> s = UinputSink::createOnFd(sv[0], keysSetup(l), rec.fn(), &err);
     ASSERT_NE(s, nullptr) << err;
     EXPECT_EQ(rec.calls, (std::vector<std::string>{"version", "evbit EV_KEY", "keybit KEY_VOLUMEUP",
-                                                   "setup Thimsy Keys 0006:5448:0002 v1 ff0", "create"}));
+                                                   "phys thimsy-padd/keys", "setup Thimsy Keys 0006:5448:0002 v1 ff0",
+                                                   "create"}));
     close(sv[1]);
 }
 
@@ -310,6 +383,136 @@ TEST(Io, UinputForceFeedbackHandshake) {
     close(sv[1]);
 }
 
+TEST(Io, MirrorSetupKeepsThePadsIdentity) {
+    int sv[2];
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sv), 0);
+    NodeInfo info;
+    info.name = "Sony Interactive Entertainment Wireless Controller";
+    info.phys = "usb-xhci-hcd.0.auto-1/input3";
+    info.bus = BUS_USB;
+    info.vendor = 0x054c;
+    info.product = 0x09cc;
+    info.version = 0x8111;
+    SourceCaps caps;
+    caps.keys = {BTN_SOUTH, BTN_MODE};
+    caps.abs[ABS_X] = AbsInfo{0, 0, 255, 0, 15, 0};
+    caps.abs[ABS_HAT0X] = AbsInfo{0, -1, 1, 0, 0, 0};
+    caps.ff = {FF_RUMBLE, FF_PERIODIC, FF_GAIN};
+    caps.props = {INPUT_PROP_DIRECT};
+    Recorder rec;
+    std::string err;
+    std::unique_ptr<UinputSink> s =
+        UinputSink::createOnFd(sv[0], mirrorSetup(info, caps, 2, kTagXbox, 10), rec.fn(), &err);
+    ASSERT_NE(s, nullptr) << err;
+    EXPECT_EQ(rec.calls, (std::vector<std::string>{
+                             "version", "evbit EV_KEY", "keybit BTN_SOUTH", "keybit BTN_MODE", "evbit EV_ABS",
+                             "absbit ABS_X", "abs ABS_X 0 255", "absbit ABS_HAT0X", "abs ABS_HAT0X -1 1",
+                             "evbit EV_MSC", "mscbit MSC_SERIAL", "propbit 1", "evbit EV_FF", "ffbit 80", "ffbit 87",
+                             "ffbit 96", "phys thimsy-padd/p2/usb-xhci-hcd.0.auto-1/input3",
+                             "setup Sony Interactive Entertainment Wireless Controller 0003:054c:09cc v33041 ff10",
+                             "create"}));
+    EXPECT_EQ(rec.absValue[ABS_X], 128);  // created at rest (core/Mirror.h restValue)
+    EXPECT_EQ(rec.absValue[ABS_HAT0X], 0);
+    close(sv[1]);
+}
+
+namespace {
+
+struct PassHandler : UinputSink::FfPassHandler {
+    std::vector<std::string> log;
+    int upload(const struct ff_effect& e) override {
+        log.push_back("upload " + std::to_string(e.id) + " type " + std::to_string(e.type));
+        return 0;
+    }
+    int erase(int id) override {
+        log.push_back("erase " + std::to_string(id));
+        return 0;
+    }
+    void play(int id, int count) override { log.push_back("play " + std::to_string(id) + " " + std::to_string(count)); }
+    void gain(uint16_t g) override { log.push_back("gain " + std::to_string(g)); }
+    void autocenter(uint16_t v) override { log.push_back("autocenter " + std::to_string(v)); }
+};
+
+}  // namespace
+
+TEST(Io, MirrorForceFeedbackPassesEveryEffectType) {
+    int sv[2];
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sv), 0);
+    Recorder rec;
+    std::string err;
+    SourceCaps caps;
+    caps.ff = {FF_RUMBLE, FF_PERIODIC};
+    std::unique_ptr<UinputSink> s =
+        UinputSink::createOnFd(sv[0], mirrorSetup(NodeInfo{}, caps, 2, 0, 16), rec.fn(), &err);
+    ASSERT_NE(s, nullptr) << err;
+    rec.calls.clear();
+    memset(&rec.upload, 0, sizeof rec.upload);
+    rec.upload.effect.type = FF_PERIODIC;
+    rec.upload.effect.id = 4;
+    memset(&rec.erase, 0, sizeof rec.erase);
+    rec.erase.effect_id = 4;
+    std::vector<input_event> in = {ev(EV_UINPUT, UI_FF_UPLOAD, 7), ev(EV_FF, 4, 2), ev(EV_FF, FF_GAIN, 0x8000),
+                                   ev(EV_FF, FF_AUTOCENTER, 0x1000), ev(EV_UINPUT, UI_FF_ERASE, 8)};
+    ASSERT_EQ(write(sv[1], in.data(), in.size() * sizeof in[0]), static_cast<ssize_t>(in.size() * sizeof in[0]));
+    PassHandler h;
+    EXPECT_TRUE(s->handleRequests(&h));
+    EXPECT_EQ(h.log, (std::vector<std::string>{"upload 4 type " + std::to_string(FF_PERIODIC), "play 4 2",
+                                               "gain 32768", "autocenter 4096", "erase 4"}));
+    EXPECT_EQ(rec.calls, (std::vector<std::string>{"begin-upload 7", "end-upload 7 0", "begin-erase 8",
+                                                   "end-erase 8 0"}));
+    close(sv[1]);
+}
+
+TEST(Io, ForceFeedbackPassThroughNeedsAMappedId) {
+    int sv[2];
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sv), 0);
+    std::unique_ptr<EvdevSource> s = EvdevSource::adopt(sv[0], "test", NodeInfo{}, SourceCaps{});
+    EXPECT_EQ(s->ffErase(3), -EINVAL);  // never uploaded
+    EXPECT_FALSE(s->ffPlay(3, 1));
+    s->ffStopAll();  // nothing uploaded: nothing written
+    char buf[64];
+    EXPECT_LT(read(sv[1], buf, sizeof buf), 0);
+    EXPECT_TRUE(s->ffWrite(FF_GAIN, 0x4000));
+    input_event got;
+    ASSERT_EQ(read(sv[1], &got, sizeof got), static_cast<ssize_t>(sizeof got));
+    EXPECT_EQ(got.type, EV_FF);
+    EXPECT_EQ(got.code, FF_GAIN);
+    EXPECT_EQ(got.value, 0x4000);
+    close(sv[1]);
+}
+
+TEST(Io, ControlFollowsSwapAndTheStage) {
+    std::string d = scratch();
+    thimsy::ConfigStore::Roots roots;
+    roots.persistFile = d + "/persist.props";
+    roots.runDir = d + "/run";
+    std::string err;
+    std::unique_ptr<Control> c = Control::create(roots, nullptr, &err);
+    ASSERT_NE(c, nullptr) << err;
+    EXPECT_FALSE(c->swap());
+    EXPECT_FALSE(c->gameRunning());
+    std::unique_ptr<thimsy::ConfigStore> other = thimsy::ConfigStore::open(roots, &err);
+    ASSERT_NE(other, nullptr) << err;
+    pollfd p = {c->fd(), POLLIN, 0};
+    for (const char* key : {kSwapKey, "persist.gammaos.hotkeys.save", "sys.thimsy.stage.pid"}) {
+        SCOPED_TRACE(key);
+        ASSERT_TRUE(other->set(key, std::string(key) == kSwapKey ? "1" : "1234"));
+        ASSERT_EQ(poll(&p, 1, 5000), 1);  // each wakes the loop
+        c->drain();
+    }
+    EXPECT_TRUE(c->swap());
+    EXPECT_TRUE(c->gameRunning());
+    EXPECT_EQ(c->get("persist.gammaos.hotkeys.save"), "1234");
+    EXPECT_TRUE(c->set("sys.thimsy.padd.player.2", "event9 045e:028e pad"));
+    EXPECT_EQ(other->get("sys.thimsy.padd.player.2"), "event9 045e:028e pad");
+    c->drain();
+    ASSERT_TRUE(other->set("persist.example.other", "x"));  // not watched
+    EXPECT_EQ(poll(&p, 1, 300), 0);
+    c.reset();
+    other.reset();
+    removeTree(d);
+}
+
 TEST(Io, ControlSeesAnotherWritersIntercept) {
     std::string d = scratch();
     thimsy::ConfigStore::Roots roots;
@@ -358,14 +561,31 @@ TEST(Io, TapSendsOnePacketPerBatch) {
              {Dev::Tap, EV_ABS, ABS_HAT0Y, -1}, {Dev::Tap, EV_SYN, SYN_REPORT, 0}});
     TapRecord r[8];
     ssize_t n = recv(c, r, sizeof r, 0);
-    ASSERT_EQ(n, 16);
-    EXPECT_EQ(r[0].code, BTN_SOUTH);
-    EXPECT_EQ(r[0].value, 1);
-    EXPECT_EQ(r[1].code, SYN_REPORT);
+    ASSERT_EQ(n, 24);  // the pad record (player 1, the built-in pad), the event, SYN_REPORT
+    EXPECT_EQ(r[0].type, kTapPadRecord);
+    EXPECT_EQ(r[0].code, 1);
+    EXPECT_EQ(r[1].code, BTN_SOUTH);
+    EXPECT_EQ(r[1].value, 1);
+    EXPECT_EQ(r[2].code, SYN_REPORT);
     n = recv(c, r, sizeof r, 0);
-    ASSERT_EQ(n, 16);
-    EXPECT_EQ(r[0].code, ABS_HAT0Y);
-    EXPECT_EQ(r[0].value, -1);
+    ASSERT_EQ(n, 24);
+    EXPECT_EQ(r[1].code, ABS_HAT0Y);
+    EXPECT_EQ(r[1].value, -1);
+    // A mirror's batch names its player; a summon is a batch of its own.
+    t->send({{Dev::Tap, EV_KEY, BTN_EAST, 1}, {Dev::Tap, EV_SYN, SYN_REPORT, 0}}, 3);
+    n = recv(c, r, sizeof r, 0);
+    ASSERT_EQ(n, 24);
+    EXPECT_EQ(r[0].type, kTapPadRecord);
+    EXPECT_EQ(r[0].code, 3);
+    t->sendSummon(2, 3, 41);
+    n = recv(c, r, sizeof r, 0);
+    ASSERT_EQ(n, 24);
+    EXPECT_EQ(r[0].type, kTapPadRecord);
+    EXPECT_EQ(r[0].code, 2);
+    EXPECT_EQ(r[1].type, kTapSummonRecord);
+    EXPECT_EQ(r[1].code, 3);
+    EXPECT_EQ(r[1].value, 41);
+    EXPECT_EQ(r[2].type, EV_SYN);
     close(c);
     t->send({{Dev::Tap, EV_KEY, BTN_SOUTH, 0}, {Dev::Tap, EV_SYN, SYN_REPORT, 0}});
     EXPECT_EQ(t->clients(), 0u);  // the closed client is dropped

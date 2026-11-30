@@ -1317,9 +1317,54 @@ class OA62CatalogTest(unittest.TestCase):
         self.assertIn("aw88166_acf.bin", [e["path"] for e in self.by["anbernic-rg-ds-plus"]["firmware"]])
         self.assertNotIn("aw88166_acf.bin", [e["path"] for e in self.by["anbernic-rg-ds"]["firmware"]])
         self.assertEqual([e["path"] for e in self.by["odroid-go-ultra"]["firmware"]],
-                         ["meson/vdec/g12a_h264.bin", "meson/vdec/g12a_vp9.bin", "regulatory.db", "regulatory.db.p7s"])
+                         ["meson/vdec/g12a_h264.bin", "meson/vdec/g12a_vp9.bin", "meson/vdec/gxl_mpeg12.bin",
+                          "regulatory.db", "regulatory.db.p7s"])
         self.assertIsNone(self.by["ayn-thor"]["firmware"])                      # the pool is not read yet
         self.assertIn("qcom/sm8550/ayn/thor/adsp.mbn", self.by["ayn-thor"]["hardware"]["files"])
+
+    def test_oa65_s922x_carries_gxl_mpeg12_as_a_thimsy_addition(self):
+        """OA-65 item 5: the decoder asks for meson/vdec/gxl_mpeg12.bin and ROCKNIX's any.dat
+        misses it, so both S922X devices carry it from linux-firmware, marked as a Thimsy
+        addition with the driver source that names it."""
+        for did in ("odroid-go-ultra", "powkiddy-rgb10-max-3-pro"):
+            with self.subTest(device=did):
+                e = next(x for x in self.by[did]["firmware"] if x["path"] == "meson/vdec/gxl_mpeg12.bin")
+                self.assertEqual((e["source"]["kind"], e["source"]["path"], e["purpose"], e["scope"]),
+                                 ("linux-firmware", "meson/vdec/gxl_mpeg12.bin", "video", "device"))
+                self.assertTrue(e["origin"][0].startswith("Thimsy addition beyond ROCKNIX's pool (OA-65): "
+                                                          "drivers/staging/media/meson/vdec/vdec_platform.c"))
+                self.assertTrue(e["note"].startswith("Thimsy addition: "))
+        fam = next(f for f in self.doc["families"] if f["family"] == "s922x")
+        self.assertEqual([a["path"] for a in fam["thimsy_additions"]], ["meson/vdec/gxl_mpeg12.bin"])
+        self.assertIn("meson/vdec/gxl_mpeg12.bin", self.comps["components"]["meson-vdec-g12a"]["patterns"])
+        # no other family's devices carry it
+        for d in self.doc["devices"]:
+            if d["family"] != "s922x":
+                self.assertNotIn("meson/vdec/gxl_mpeg12.bin", [e["path"] for e in d["firmware"] or []], d["id"])
+
+    def test_oa65_sm8750_names_gen80000_aqe_as_a_thimsy_addition(self):
+        """OA-65 item 6: the Adreno 830 driver asks for qcom/gen80000_aqe.fw; ROCKNIX's install
+        drops it. SM8750's pool is not read yet, so the family records the addition and the
+        component names it; the measured list counts it (20 files, 36,552,166 bytes)."""
+        fam = next(f for f in self.doc["families"] if f["family"] == "sm8750")
+        add = fam["thimsy_additions"]
+        self.assertEqual([(a["path"], a["purpose"]) for a in add], [("qcom/gen80000_aqe.fw", "gpu")])
+        self.assertIn("a8xx_catalog.c", add[0]["citation"])
+        self.assertIn("qcom/gen80000_aqe.fw", self.comps["components"]["adreno-a830"]["patterns"])
+        pd = fam["firmware_measured"]["per_device"]
+        self.assertEqual((pd["files"], pd["bytes"]), (20, 36527122 + 25044))
+        self.assertIsNone(self.by["ayn-odin3"]["firmware"])
+
+    def test_oa65_the_cm5_boards_carry_only_the_ax210s_intel_files(self):
+        """OA-65 item 7: the Retro Lite CM5 and RetroLED CM5 carry the Intel AX210's Wi-Fi and
+        Bluetooth files only, none of the other Intel cards' files ROCKNIX ships."""
+        for did in ("retro-lite-cm5", "retroled-cm5"):
+            with self.subTest(device=did):
+                d = self.by[did]
+                intel = [e["path"] for e in d["firmware"] + [x for p in d["packs"] for x in p["firmware"]]
+                         if e["source"].get("package") in ("iwlwifi-firmware", "ibt-firmware")]
+                self.assertEqual(intel, ["iwlwifi-ty-a0-gf-a0-59.ucode", "intel/ibt-0041-0041.sfi",
+                                         "intel/ibt-0041-0041.ddc"])
 
     def test_build_reports_the_pool_files_no_device_uses(self):
         _files, report = catalog.build(LINUX)
@@ -1337,14 +1382,14 @@ class OA62CatalogTest(unittest.TestCase):
                 "rk3566": ("anbernic-rg-arc-s", 67, 4928933, ["usb-adapters"]),
                 "rk3576": ("anbernic-rg-vita-pro", 7, 4035198, []),
                 "rk3588": ("retro-lite-cm5", 6, 2428190, []),
-                "s922x": ("odroid-go-ultra", 67, 4925508, ["usb-adapters"]),
+                "s922x": ("odroid-go-ultra", 68, 4941892, ["usb-adapters"]),
                 "sdm845": ("ayn-odin-m0", 15, 24821984, []),
                 "sm4450": ("anbernic-rg55g1", 14, 23199691, []),
                 "sm6115": ("mangmi-air-x-mq66", 22, 27617806, []),
                 "sm8250": ("retroidpocket-rp5", 14, 35216094, []),
                 "sm8550": ("ayn-thor", 24, 44980626, []),
                 "sm8650": ("ayaneo-ps2", 25, 39251525, []),
-                "sm8750": ("ayn-odin3", 19, 36527122, [])}
+                "sm8750": ("ayn-odin3", 20, 36552166, [])}
         got = {}
         for f in self.doc["families"]:
             pd = f["firmware_measured"]["per_device"]
@@ -1441,6 +1486,58 @@ class OA62BuildTest(unittest.TestCase):
         with self.assertRaises(catalog.CatalogError) as cm:
             catalog.build(self.s.linux)
         self.assertIn("pack usb-adapters names the unknown component nope", str(cm.exception))
+
+    def set_additions(self, additions) -> None:
+        p = self.s.linux / "catalog" / "families.json"
+        fams = json.loads(p.read_text(encoding="utf-8"), object_pairs_hook=OrderedDict)
+        fams["families"]["TST"]["thimsy_additions"] = additions
+        write_json(p, fams)
+
+    def test_a_thimsy_addition_joins_the_pool_marked_with_its_citation(self):
+        """OA-65: a linux-firmware file beyond ROCKNIX's pool, from families.json, at the
+        import's linux-firmware tag; a component names it as any pool file."""
+        write_json(self.s.linux / "generated" / "tst" / "firmware.json", OrderedDict([
+            ("format", 2), ("family", "tst"), ("lists", []), ("fixes", []),
+            ("linux_firmware", OrderedDict([("tag", LF)])), ("entries", self.s.entries)]))
+        self.set_additions([OrderedDict([("path", "meson/vdec/gxl_mpeg12.bin"), ("purpose", "video"),
+                                         ("why", "the decoder asks for it"), ("citation", "vdec_platform.c")])])
+        comps = synthetic_components()
+        comps["components"]["tst-vdec"] = component("video", ["meson_vdec"], ["meson/vdec/gxl_mpeg12.bin"])
+        write_json(self.s.linux / "catalog" / "components.json", comps)
+        hw = synthetic_hardware()
+        hw["devices"]["tst-one"]["components"].append("tst-vdec")
+        self.write_hw(hw)
+        files, report = catalog.build(self.s.linux)
+        doc = json.loads(files[catalog.CATALOG].decode("utf-8"))
+        by = {d["id"]: d for d in doc["devices"]}
+        e = next(x for x in by["tst-one"]["firmware"] if x["path"] == "meson/vdec/gxl_mpeg12.bin")
+        self.assertEqual(e["source"], {"kind": "linux-firmware", "tag": LF, "path": "meson/vdec/gxl_mpeg12.bin"})
+        self.assertEqual((e["purpose"], e["driver"], e["load"]), ("video", "meson_vdec", "file"))
+        self.assertEqual(e["origin"], ["Thimsy addition beyond ROCKNIX's pool (OA-65): vdec_platform.c"])
+        self.assertEqual(e["note"], "Thimsy addition: the decoder asks for it")
+        self.assertNotIn("meson/vdec/gxl_mpeg12.bin", [x["path"] for x in by["tst-two"]["firmware"]])
+        self.assertEqual(doc["families"][0]["thimsy_additions"][0]["citation"], "vdec_platform.c")
+        self.assertEqual(catalog.check(self.s.linux, doc=doc)[0], [])
+        self.assertFalse([l for l in report if "Thimsy addition" in l], report)
+
+    def test_a_thimsy_addition_the_pool_holds_is_reported_not_added_twice(self):
+        self.set_additions([OrderedDict([("path", "rtw88/rtw8821c_fw.bin"), ("why", "x"), ("citation", "y")])])
+        files, report = catalog.build(self.s.linux)
+        self.assertIn("tst: the Thimsy addition rtw88/rtw8821c_fw.bin is in the pool already: drop it from "
+                      "catalog/families.json", report)
+        doc = json.loads(files[catalog.CATALOG].decode("utf-8"))
+        one = next(d for d in doc["devices"] if d["id"] == "tst-one")
+        rtw = [e for e in one["firmware"] if e["path"] == "rtw88/rtw8821c_fw.bin"]
+        self.assertEqual([e["origin"] for e in rtw], [["test"]])
+
+    def test_a_thimsy_addition_needs_a_citation_and_a_plain_path(self):
+        for bad in (OrderedDict([("path", "x.bin"), ("why", "x")]),
+                    OrderedDict([("path", "x/*.bin"), ("why", "x"), ("citation", "y")]),
+                    OrderedDict([("path", "../x.bin"), ("why", "x"), ("citation", "y")])):
+            with self.subTest(addition=bad["path"]):
+                self.set_additions([bad])
+                with self.assertRaises(catalog.CatalogError):
+                    catalog.build(self.s.linux)
 
     def test_unused_pool_files_are_reported_not_refused(self):
         self.s.entries.append(fw_entry("spare.bin", {"kind": "linux-firmware", "tag": LF, "path": "spare.bin"}))

@@ -2,8 +2,9 @@
 // Copyright (c) 2026 Thimsy OS contributors
 //
 // The virtual devices through /dev/uinput: the "Thimsy Gamepad" (and "Thimsy Keys" when
-// device.json maps a button to a KEY_*), with UI_DEV_SETUP and UI_ABS_SETUP (uinput 5, kernel
-// 4.5 and later), and the force-feedback requests a game sends to the pad.
+// device.json maps a button to a KEY_*), each external pad's mirror (docs/linux/controls.md 4.2),
+// with UI_DEV_SETUP and UI_ABS_SETUP (uinput 5, kernel 4.5 and later), and the force-feedback
+// requests a game sends to them.
 #pragma once
 
 #include <cstdint>
@@ -16,22 +17,34 @@
 
 #include "core/Calibrate.h"
 #include "core/Merger.h"
+#include "core/PadSpec.h"
 #include "core/Rumble.h"
+
+struct ff_effect;
 
 namespace padd {
 
 struct DeviceSetup {
     std::string name;
     uint16_t bus = 0, vendor = 0, product = 0, version = 0;
+    std::string phys;                 // UI_SET_PHYS; empty: none
     std::set<uint16_t> keys;
-    std::map<uint16_t, AbsInfo> abs;
-    bool ff = false;  // FF_RUMBLE and FF_GAIN
+    std::map<uint16_t, AbsInfo> abs;  // each axis's value is its value at creation (its rest)
+    std::set<uint16_t> props;         // INPUT_PROP_* (UI_SET_PROPBIT)
+    bool msc = false;                 // EV_MSC MSC_SERIAL: the face-button source tag
+    bool ff = false;                  // FF_RUMBLE and FF_GAIN (the built-in pad)
+    std::set<uint16_t> ffBits;        // a mirror's FF_* bits, passed through; used instead of ff
     int ffEffectsMax = 16;
 };
 
-// The pad and keyboard devices for a layout (identity: decision I13).
+// The pad and keyboard devices for a layout (identity: decision I13). The pad's phys is
+// "thimsy-padd/p1" and the keyboard's "thimsy-padd/keys" (core/PadClass.h's prefix).
 DeviceSetup padSetup(const Layout& l, int ffEffectsMax);
 DeviceSetup keysSetup(const Layout& l);
+// An external pad's mirror: its name, bus, vendor, product and version, keys, axes (ranges kept,
+// each at its rest value, core/Mirror.h), input properties and FF bits with its ff_effects_max,
+// the source tag when tag is not 0, and core/PadClass.h's mirrorPhys.
+DeviceSetup mirrorSetup(const NodeInfo& info, const SourceCaps& caps, int player, int tag, int ffEffectsMax);
 
 class UinputSink {
  public:
@@ -62,8 +75,25 @@ class UinputSink {
         virtual void gain(uint16_t gain) = 0;
     };
     // Reads what is queued on the uinput fd (non-blocking) and answers upload and erase
-    // requests (UI_BEGIN_FF_UPLOAD .. UI_END_FF_UPLOAD). False when the fd failed.
+    // requests (UI_BEGIN_FF_UPLOAD .. UI_END_FF_UPLOAD). False when the fd failed. Only FF_RUMBLE
+    // effects reach h; any other type is refused with -EINVAL.
     bool handleRequests(FfHandler* h);
+
+    // A mirror's force feedback, passed through to its pad whole (controls.md 4.4).
+    class FfPassHandler {
+     public:
+        virtual ~FfPassHandler() = default;
+        // effect->id is the mirror's id for it. 0 or -errno.
+        virtual int upload(const struct ff_effect& effect) = 0;
+        virtual int erase(int id) = 0;
+        virtual void play(int id, int count) = 0;
+        virtual void gain(uint16_t gain) = 0;
+        virtual void autocenter(uint16_t value) = 0;
+    };
+    bool handleRequests(FfPassHandler* h);
+
+    // The device's sysfs name ("input12", UI_GET_SYSNAME), "" when unknown.
+    std::string sysName();
 
  private:
     UinputSink(int fd, IoctlFn fn) : fd_(fd), ioctl_(std::move(fn)) {}

@@ -2,20 +2,25 @@
 // Copyright (c) 2026 Thimsy OS contributors
 //
 // thimsy-padd: merges the device's input nodes (device.json's pad section) into one virtual pad,
-// "Thimsy Gamepad" (IMPLEMENTATION.md F.2; decisions D23, I12, I13). One epoll loop, one thread
-// (plus the config store's watcher thread, which only wakes the loop).
+// "Thimsy Gamepad" (IMPLEMENTATION.md F.2; decisions D23, I12, I13), and passes every external
+// pad through its own uinput device, its mirror, so ABXY Swap, the hotkeys and menu blocking apply
+// to every pad as on Android (docs/linux/controls.md, OA-69 Q14). One epoll loop, one thread (plus
+// the config store's watcher thread, which only wakes the loop).
 //
 //   thimsy-padd [--device FILE] [--wait-ms N] [--no-hide] [--verbose]
 //   thimsy-padd --check [--device FILE]     read device.json's pad section and exit
 //
 // S02padd starts it in the background at boot; it runs until SIGTERM or SIGINT.
 
+#include <dirent.h>
 #include <errno.h>
 #include <linux/input.h>
 #include <signal.h>
 #include <string.h>
 #include <sys/epoll.h>
 #include <sys/signalfd.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <sys/timerfd.h>
 #include <time.h>
 #include <unistd.h>
@@ -30,12 +35,19 @@
 #include <string>
 #include <vector>
 
+#include "core/Chords.h"
+#include "core/Mappings.h"
 #include "core/Merger.h"
+#include "core/Mirror.h"
+#include "core/PadClass.h"
 #include "core/PadSpec.h"
+#include "core/Players.h"
+#include "core/Router.h"
 #include "core/Rumble.h"
 #include "io/Control.h"
 #include "io/EvdevSource.h"
 #include "io/UinputSink.h"
+#include "thimsy/atomic_file.h"
 #include "thimsy/watch.h"
 
 namespace padd {
@@ -48,6 +60,7 @@ struct Options {
     std::string uinput = "/dev/uinput";
     std::string privateDir = "/run/thimsy/padd";
     std::string tapPath = kDefaultTapPath;
+    std::string inputDir = kInputDir;
     int waitMs = 2000;
     bool hide = true;
     bool verbose = false;
@@ -80,13 +93,98 @@ void armTimer(int fd, int64_t atNs) {
     timerfd_settime(fd, TFD_TIMER_ABSTIME, &its, nullptr);
 }
 
+// The event node ("event13") of an input device ("input12") under <sysDir>/class/input; "" if none.
+std::string eventNodeOf(const std::string& sysDir, const std::string& inputName) {
+    if (inputName.empty()) return "";
+    std::string dir = sysDir + "/class/input/" + inputName;
+    DIR* d = opendir(dir.c_str());
+    if (!d) return "";
+    std::string found;
+    while (struct dirent* e = readdir(d)) {
+        std::string name = e->d_name;
+        if (name.size() > 5 && name.compare(0, 5, "event") == 0) {
+            found = name;
+            break;
+        }
+    }
+    closedir(d);
+    return found;
+}
+
 // epoll tags: the kind in the high half, an index in the low half.
-enum Kind : uint32_t { kSignal = 1, kWatch, kControl, kTapListen, kPad, kWaitTimer, kRumbleTimer, kSource };
+enum Kind : uint32_t {
+    kSignal = 1,
+    kWatch,
+    kControl,
+    kTapListen,
+    kPad,
+    kWaitTimer,
+    kRumbleTimer,
+    kSource,
+    kChordTimer,
+    kMirrorSource,
+    kMirrorSink,
+    kRescanTimer,
+};
 uint64_t tag(Kind k, uint32_t i = 0) { return (static_cast<uint64_t>(k) << 32) | i; }
 
-class Daemon : public UinputSink::FfHandler {
+// How long a pad whose node failed a read waits before padd mirrors it again, so a node that keeps
+// failing cannot spin the loop.
+constexpr int64_t kRetryNs = 1000 * 1000000LL;
+
+// A hidden pad's /dev/input node, as it was before padd unlinked it, so it can be put back.
+struct HiddenNode {
+    std::string event;
+    unsigned major = 0, minor = 0;
+    mode_t mode = 0600;  // devtmpfs's own, for a node an earlier padd had already hidden
+    uid_t uid = 0;
+    gid_t gid = 0;
+};
+
+// Puts a hidden pad's node back in devInputDir, as it was, so games see the pad again: when its
+// mirror fails, and when padd stops. Only while sysfs still shows the same device under that name
+// (a pad unplugged and another plugged in may have taken the number since).
+bool restoreNode(const std::string& sysDir, const std::string& devInputDir, const HiddenNode& h) {
+    if (h.major == 0) return false;
+    std::string text;
+    unsigned maj = 0, min = 0;
+    if (!thimsy::readFile(sysDir + "/class/input/" + h.event + "/dev", &text) ||
+        sscanf(text.c_str(), "%u:%u", &maj, &min) != 2 || maj != h.major || min != h.minor) {
+        return false;
+    }
+    const std::string path = devInputDir + "/" + h.event;
+    if (mknod(path.c_str(), S_IFCHR | (h.mode & 07777), makedev(h.major, h.minor)) != 0) {
+        return errno == EEXIST;  // already back (the kernel, or someone else): left as it is
+    }
+    if (chown(path.c_str(), h.uid, h.gid) != 0) say("%s: chown: %s", path.c_str(), strerror(errno));
+    // chmod past the umask.
+    if (chmod(path.c_str(), h.mode & 07777) != 0) say("%s: chmod: %s", path.c_str(), strerror(errno));
+    return true;
+}
+
+// One external pad: its node, grabbed and hidden, and its mirror (controls.md 4.2). A game's
+// force feedback on the mirror is passed to the pad (4.4).
+struct MirrorSlot : UinputSink::FfPassHandler {
+    std::string event;
+    HiddenNode node;      // its /dev/input node as it was, for restoreNode
+    bool hidden = false;  // padd unlinked it (or an earlier padd had)
+    int player = 0;
+    std::unique_ptr<EvdevSource> src;
+    std::unique_ptr<UinputSink> sink;
+
+    int upload(const struct ff_effect& e) override { return src->ffUpload(e); }
+    int erase(int id) override { return src->ffErase(id); }
+    void play(int id, int count) override { src->ffPlay(id, count); }
+    void gain(uint16_t g) override { src->ffWrite(FF_GAIN, g); }
+    void autocenter(uint16_t v) override { src->ffWrite(FF_AUTOCENTER, v); }
+};
+
+// The hardware half of padd: epoll, evdev, uinput, sysfs, the timers and the store. What it does with
+// each pad, key and setting is the Router's (core/Router.h), which the replay drives too.
+class Daemon : public UinputSink::FfHandler, public RouterHost {
  public:
-    Daemon(const Options& o, PadSpec spec) : opt_(o), spec_(std::move(spec)), open_(spec_.sources.size()) {}
+    Daemon(const Options& o, PadSpec spec)
+        : opt_(o), spec_(std::move(spec)), open_(spec_.sources.size()), router_(spec_, this) {}
     int run();
 
     // FfHandler: a game's force feedback on the pad.
@@ -113,6 +211,31 @@ class Daemon : public UinputSink::FfHandler {
         vibrate(c);
     }
 
+    // RouterHost: the router's output.
+    void padEvents(const std::vector<OutEvent>& evs) override { emit(evs); }
+    void mirrorEvents(int player, const std::vector<OutEvent>& evs) override {
+        for (size_t i = 0; i < mirrors_.size(); ++i) {
+            if (mirrors_[i] && mirrors_[i]->player == player) emitMirror(i, evs);
+        }
+    }
+    std::string get(const std::string& key) override { return control_ ? control_->get(key) : std::string(); }
+    void set(const std::string& key, const std::string& value) override {
+        if (control_) control_->set(key, value);
+    }
+    void summonTap(int player, int which, int32_t seq) override {
+        if (tap_) tap_->sendSummon(player, which, seq);
+    }
+    void chord(const ChordAction& a, int player) override;
+    void interceptChanged(bool on) override {
+        say("intercept %s", on ? "on" : "off");
+        // The game is paused under the menu: its rumble would run on unattended (controls.md P-38,
+        // question Q3).
+        if (on) stopAllRumble();
+    }
+    void deadline(int64_t atNs) override {
+        if (chordTimer_ >= 0) armTimer(chordTimer_, atNs);
+    }
+
  private:
     bool add(int fd, uint64_t t) {
         struct epoll_event ev;
@@ -122,26 +245,101 @@ class Daemon : public UinputSink::FfHandler {
         return epoll_ctl(ep_, EPOLL_CTL_ADD, fd, &ev) == 0;
     }
     void scan();
+    bool takeSource(const NodeEntry& n, const EvdevSource::Paths& paths, std::vector<bool>* taken);
+    void openMirror(const NodeEntry& n, const EvdevSource::Paths& paths);
+    // restore: the pad is still there (a read error, not its removal): its node is put back and it
+    // is mirrored again after kRetryNs.
+    void closeMirror(size_t i, const char* why, bool restore = false);
+    void armRescan();
+    void syncMirror(size_t i);
+    void emitMirror(size_t i, const std::vector<OutEvent>& evs);
     void present(bool timedOut);
     void syncFrom(int i);
     void closeSource(int i, const char* why);
     void emit(const std::vector<OutEvent>& evs);
     void vibrate(const std::vector<VibCommand>& cmds);
     void rearmRumble() { armTimer(rumbleTimer_, rumble_.nextDeadlineNs()); }
+    void applyControl();
+    void stopAllRumble();
+    void writeMappings(const Layout& layout);
 
     Options opt_;
     PadSpec spec_;
     std::vector<std::unique_ptr<EvdevSource>> open_;
     std::map<std::string, int> openEvents_;  // eventN -> source
     std::set<std::string> rejected_;         // nodes already reported as not ours
-    std::unique_ptr<Merger> merger_;
     std::unique_ptr<UinputSink> pad_, keys_;
     Rumble rumble_;
     std::unique_ptr<Control> control_;
     std::unique_ptr<TapServer> tap_;
     std::unique_ptr<NodeWatch> watch_;
-    int ep_ = -1, sig_ = -1, waitTimer_ = -1, rumbleTimer_ = -1;
+    int ep_ = -1, sig_ = -1, waitTimer_ = -1, rumbleTimer_ = -1, chordTimer_ = -1, rescanTimer_ = -1;
+
+    // External pads (controls.md 4).
+    std::vector<std::unique_ptr<MirrorSlot>> mirrors_;  // index = the epoll tag's
+    std::map<std::string, size_t> mirrorEvents_;        // eventN -> mirrors_ index
+    std::map<std::string, int64_t> retryAt_;            // eventN -> when it may be mirrored again
+    std::string devicesToCapture_;
+
+    // The pads, the hotkey layer and the store writes (controls.md 4 to 6). Declared last: it calls
+    // back into the members above.
+    Router router_;
 };
+
+void Daemon::chord(const ChordAction& a, int player) {
+    switch (a.kind) {
+        case ChordAction::Kind::Summon:
+            say("summon %d (player %d)", a.summon, player);
+            break;
+        case ChordAction::Kind::Hotkey:
+            // The router of overlay.md 5.2 is not built yet: the chord is kept from the game.
+            say("hotkey %s (player %d): no router yet", a.hotkey.c_str(), player);
+            break;
+        case ChordAction::Kind::Quit:
+            say("quit (player %d)", player);
+            break;
+        case ChordAction::Kind::Emergency:
+            say("emergency hold (player %d): intercept off", player);
+            break;
+    }
+}
+
+bool Daemon::takeSource(const NodeEntry& n, const EvdevSource::Paths& paths, std::vector<bool>* taken) {
+    std::string err;
+    std::unique_ptr<EvdevSource> s = EvdevSource::open(n, paths, &err);
+    if (!s) {
+        if (rejected_.insert(n.event + err).second) say("%s: %s", n.event.c_str(), err.c_str());
+        return false;
+    }
+    std::string why;
+    int i = pickSource(spec_, s->info(), s->caps(), *taken, &why);
+    if (i < 0) {
+        if (rejected_.insert(n.event + why).second) {
+            say("%s (%s): not used: %s", n.event.c_str(), n.name.c_str(), why.c_str());
+        }
+        return false;
+    }
+    const Source& src = spec_.sources[i];
+    if (src.grab && src.role != Role::Rumble && !s->grab()) {
+        say("%s: EVIOCGRAB failed: %s", n.event.c_str(), strerror(errno));
+    }
+    if (src.hide && opt_.hide && !s->hide()) {
+        say("%s: can't hide: %s", s->path().c_str(), strerror(errno));
+    }
+    if (!add(s->fd(), tag(kSource, static_cast<uint32_t>(i)))) {
+        say("%s: epoll: %s", n.event.c_str(), strerror(errno));
+        return false;
+    }
+    if (opt_.verbose) say("%s -> %s", n.event.c_str(), src.id.c_str());
+    (*taken)[i] = true;
+    openEvents_[n.event] = i;
+    open_[i] = std::move(s);
+    if (router_.merger()) {
+        router_.attachSource(i, open_[i]->caps());
+        syncFrom(i);
+    }
+    return true;
+}
 
 void Daemon::scan() {
     std::vector<bool> taken(spec_.sources.size());
@@ -149,50 +347,29 @@ void Daemon::scan() {
     EvdevSource::Paths paths;
     paths.devInputDir = opt_.devInputDir;
     paths.privateDir = opt_.privateDir;
+    const std::vector<std::string> capture = parseDeviceList(devicesToCapture_);
     for (const NodeEntry& n : listNodes(opt_.sysDir)) {
-        if (openEvents_.count(n.event)) continue;
-        // Cheap first filter on the sysfs name, so other devices (our own pad, an external pad,
-        // the power key) are never opened.
+        if (openEvents_.count(n.event) || mirrorEvents_.count(n.event)) continue;
+        // device.json's sources first, by a cheap match on the sysfs name.
         bool candidate = false;
         for (size_t i = 0; i < spec_.sources.size(); ++i) {
             if (!taken[i] && spec_.sources[i].match.name == n.name) candidate = true;
         }
-        if (!candidate) continue;
-        std::string err;
-        std::unique_ptr<EvdevSource> s = EvdevSource::open(n, paths, &err);
-        if (!s) {
-            if (rejected_.insert(n.event + err).second) say("%s: %s", n.event.c_str(), err.c_str());
-            continue;
-        }
-        std::string why;
-        int i = pickSource(spec_, s->info(), s->caps(), taken, &why);
-        if (i < 0) {
-            if (rejected_.insert(n.event + why).second) {
-                say("%s (%s): not used: %s", n.event.c_str(), n.name.c_str(), why.c_str());
+        if (candidate && takeSource(n, paths, &taken)) continue;
+        // Any other gamepad is an external pad (controls.md 4.1), decided from sysfs, so nothing
+        // else (keyboards, the power key, padd's own devices, a port's uinput pad) is opened.
+        Classified c = classifyNode(n.cls, capture);
+        if (c.cls != NodeClass::External) {
+            if (opt_.verbose && rejected_.insert(n.event + c.why).second) {
+                say("%s (%s): not a pad padd takes: %s", n.event.c_str(), n.name.c_str(), c.why.c_str());
             }
             continue;
         }
-        const Source& src = spec_.sources[i];
-        if (src.grab && src.role != Role::Rumble && !s->grab()) {
-            say("%s: EVIOCGRAB failed: %s", n.event.c_str(), strerror(errno));
-        }
-        if (src.hide && opt_.hide && !s->hide()) {
-            say("%s: can't hide: %s", s->path().c_str(), strerror(errno));
-        }
-        if (!add(s->fd(), tag(kSource, static_cast<uint32_t>(i)))) {
-            say("%s: epoll: %s", n.event.c_str(), strerror(errno));
-            continue;
-        }
-        if (opt_.verbose) say("%s -> %s", n.event.c_str(), src.id.c_str());
-        taken[i] = true;
-        openEvents_[n.event] = i;
-        open_[i] = std::move(s);
-        if (merger_) {
-            merger_->attachSource(i, open_[i]->caps());
-            syncFrom(i);
-        }
+        // Its mirror failed a moment ago: the rescan timer retries it.
+        if (retryAt_.count(n.event)) continue;
+        openMirror(n, paths);
     }
-    if (!merger_) {
+    if (!router_.merger()) {
         bool all = true;
         for (size_t i = 0; i < spec_.sources.size(); ++i) {
             if (spec_.sources[i].required && !open_[i]) all = false;
@@ -201,34 +378,147 @@ void Daemon::scan() {
     }
 }
 
+void Daemon::openMirror(const NodeEntry& n, const EvdevSource::Paths& paths) {
+    std::string err;
+    std::unique_ptr<EvdevSource> s = EvdevSource::open(n, paths, &err);
+    if (!s) {
+        if (rejected_.insert(n.event + err).second) say("%s: %s", n.event.c_str(), err.c_str());
+        return;
+    }
+    // Without the grab a game would read the pad twice: leave it to games as it is.
+    if (!s->grab()) {
+        if (rejected_.insert(n.event + "grab").second) {
+            say("%s (%s): EVIOCGRAB failed: %s; left to games unmirrored", n.event.c_str(), n.name.c_str(),
+                strerror(errno));
+        }
+        return;
+    }
+    std::unique_ptr<MirrorSlot> m(new MirrorSlot);
+    m->event = n.event;
+    m->node.event = n.event;
+    m->node.major = n.major;
+    m->node.minor = n.minor;
+    m->player = router_.reservePlayer();
+    const int faceTag = faceTagForExternal(s->info());  // the router's mirror takes the same
+    const int effects = s->caps().ffEffectsMax > 0 ? s->caps().ffEffectsMax : 16;
+    m->sink = UinputSink::create(opt_.uinput, mirrorSetup(s->info(), s->caps(), m->player, faceTag, effects), &err);
+    if (!m->sink) {
+        say("%s (%s): can't create its mirror: %s; left to games unmirrored", n.event.c_str(), n.name.c_str(),
+            err.c_str());
+        router_.releasePlayer(m->player);
+        return;  // closing the node ends the grab
+    }
+    m->src = std::move(s);
+
+    size_t i = 0;
+    while (i < mirrors_.size() && mirrors_[i]) ++i;
+    if (i == mirrors_.size()) mirrors_.emplace_back();
+    if (!add(m->src->fd(), tag(kMirrorSource, static_cast<uint32_t>(i))) ||
+        !add(m->sink->fd(), tag(kMirrorSink, static_cast<uint32_t>(i)))) {
+        say("%s: epoll: %s", n.event.c_str(), strerror(errno));
+        epoll_ctl(ep_, EPOLL_CTL_DEL, m->src->fd(), nullptr);
+        router_.releasePlayer(m->player);
+        return;  // not hidden yet: closing the node ends the grab and leaves the pad to games
+    }
+    // Hidden only once the mirror stands and is read, so no failure above loses a pad to games.
+    if (opt_.hide) {
+        struct stat st;
+        if (stat(m->src->path().c_str(), &st) == 0 && S_ISCHR(st.st_mode)) {
+            m->node.mode = st.st_mode & 07777;
+            m->node.uid = st.st_uid;
+            m->node.gid = st.st_gid;
+        }
+        m->hidden = m->src->hide();
+        if (!m->hidden) say("%s: can't hide: %s", m->src->path().c_str(), strerror(errno));
+    }
+    say("%s (%s, %04x:%04x): mirrored as player %d", n.event.c_str(), n.name.c_str(),
+        static_cast<unsigned>(m->src->info().vendor & 0xffff),
+        static_cast<unsigned>(m->src->info().product & 0xffff), m->player);
+    const int player = m->player;
+    const std::string eventNode = eventNodeOf(opt_.sysDir, m->sink->sysName());
+    mirrors_[i] = std::move(m);
+    mirrorEvents_[n.event] = i;
+    router_.addMirror(player, mirrors_[i]->src->info(), mirrors_[i]->src->caps(), eventNode, nowNs());
+    syncMirror(i);
+}
+
+void Daemon::syncMirror(size_t i) {
+    MirrorSlot& m = *mirrors_[i];
+    std::set<uint16_t> keys;
+    std::map<uint16_t, int32_t> abs;
+    if (!m.src->currentState(&keys, &abs)) return;
+    router_.syncMirror(m.player, keys, abs, nowNs());
+}
+
+void Daemon::emitMirror(size_t i, const std::vector<OutEvent>& evs) {
+    if (evs.empty()) return;
+    MirrorSlot& m = *mirrors_[i];
+    if (!m.sink->write(evs, Dev::Pad)) say("%s's mirror: write: %s", m.event.c_str(), strerror(errno));
+    if (tap_) tap_->send(evs, m.player);
+}
+
+void Daemon::closeMirror(size_t i, const char* why, bool restore) {
+    MirrorSlot& m = *mirrors_[i];
+    say("%s (player %d): %s", m.event.c_str(), m.player, why);
+    const HiddenNode node = m.node;
+    const bool putBack = restore && m.hidden;
+    // Its held buttons let go on the mirror, the hotkey layer forgets it, its number is free, the
+    // players are published again.
+    router_.removeMirror(m.player, nowNs());
+    epoll_ctl(ep_, EPOLL_CTL_DEL, m.src->fd(), nullptr);
+    epoll_ctl(ep_, EPOLL_CTL_DEL, m.sink->fd(), nullptr);
+    mirrorEvents_.erase(m.event);
+    mirrors_[i].reset();  // UI_DEV_DESTROY: the game sees the pad go; closing its node ends the grab
+    rejected_.clear();
+    if (!restore) return;
+    // The pad is still there: games get its node back at once (nothing rescans until the next
+    // inotify wake otherwise), and padd mirrors it again after kRetryNs (the rescan timer; the
+    // inotify wake the node's return makes skips it until then).
+    if (putBack && !restoreNode(opt_.sysDir, opt_.devInputDir, node)) {
+        say("%s: its node was not put back (gone, or mknod failed)", node.event.c_str());
+    }
+    retryAt_[node.event] = nowNs() + kRetryNs;
+    armRescan();
+}
+
+void Daemon::armRescan() {
+    int64_t next = -1;
+    for (const auto& r : retryAt_) {
+        if (next < 0 || r.second < next) next = r.second;
+    }
+    armTimer(rescanTimer_, next);
+}
+
 void Daemon::present(bool timedOut) {
-    if (merger_) return;
+    if (router_.merger()) return;
     std::vector<std::optional<SourceCaps>> caps(spec_.sources.size());
     for (size_t i = 0; i < open_.size(); ++i) {
         if (open_[i]) caps[i] = open_[i]->caps();
         else if (timedOut && spec_.sources[i].required) say("%s: not found; the pad starts without it",
                                                               spec_.sources[i].id.c_str());
     }
-    merger_.reset(new Merger(spec_, caps));
+    const Layout& layout = router_.attachPad(caps);
     std::string err;
-    pad_ = UinputSink::create(opt_.uinput, padSetup(merger_->layout(), rumble_.maxEffects()), &err);
+    pad_ = UinputSink::create(opt_.uinput, padSetup(layout, rumble_.maxEffects()), &err);
     if (!pad_) {
         say("can't create the pad: %s", err.c_str());
         exit(1);
     }
     add(pad_->fd(), tag(kPad));
-    if (!merger_->layout().keysKeys.empty()) {
-        keys_ = UinputSink::create(opt_.uinput, keysSetup(merger_->layout()), &err);
+    if (!layout.keysKeys.empty()) {
+        keys_ = UinputSink::create(opt_.uinput, keysSetup(layout), &err);
         if (!keys_) say("can't create the keyboard: %s", err.c_str());
     }
     armTimer(waitTimer_, 0);
-    std::vector<OutEvent> evs;
-    if (control_ && control_->intercept()) merger_->setIntercept(true, &evs);
-    emit(evs);
+    writeMappings(layout);
+    // Intercept and ABXY Swap before the sources' state, so a button held now goes where they say.
+    router_.applySettings(nowNs());
     for (size_t i = 0; i < open_.size(); ++i) {
         if (open_[i]) syncFrom(static_cast<int>(i));
     }
     if (control_) control_->setReady(true);
+    // The hotkey layer's settings, now that the pad's layout is known, and the players.
+    router_.padReady(eventNodeOf(opt_.sysDir, pad_->sysName()), nowNs());
     say("%s ready", kPadName);
 }
 
@@ -236,9 +526,7 @@ void Daemon::syncFrom(int i) {
     std::set<uint16_t> keys;
     std::map<uint16_t, int32_t> abs;
     if (!open_[i]->currentState(&keys, &abs)) return;
-    std::vector<OutEvent> evs;
-    merger_->syncSource(i, keys, abs, &evs);
-    emit(evs);
+    router_.syncSource(i, keys, abs, nowNs());
 }
 
 void Daemon::closeSource(int i, const char* why) {
@@ -249,18 +537,14 @@ void Daemon::closeSource(int i, const char* why) {
     }
     open_[i].reset();
     rejected_.clear();
-    if (merger_) {
-        std::vector<OutEvent> evs;
-        merger_->dropSource(i, &evs);
-        emit(evs);
-    }
+    router_.dropSource(i, nowNs());
 }
 
 void Daemon::emit(const std::vector<OutEvent>& evs) {
     if (evs.empty()) return;
     if (pad_ && !pad_->write(evs, Dev::Pad)) say("pad write: %s", strerror(errno));
     if (keys_ && !keys_->write(evs, Dev::Keys)) say("keyboard write: %s", strerror(errno));
-    if (tap_) tap_->send(evs);
+    if (tap_) tap_->send(evs, Players::kBuiltIn);
 }
 
 void Daemon::vibrate(const std::vector<VibCommand>& cmds) {
@@ -271,6 +555,40 @@ void Daemon::vibrate(const std::vector<VibCommand>& cmds) {
         }
     }
     rearmRumble();
+}
+
+void Daemon::stopAllRumble() {
+    std::vector<VibCommand> c;
+    rumble_.stopAll(nowNs(), &c);
+    vibrate(c);
+    for (auto& m : mirrors_) {
+        if (m) m->src->ffStopAll();
+    }
+}
+
+// Every setting the controls follow, read again on any change (Control's fd): the router applies
+// them; a pad newly named in Devices to Capture is taken at once.
+void Daemon::applyControl() {
+    router_.applySettings(nowNs());
+    if (!control_) return;
+    std::string devices = control_->get(kDevicesKey);
+    if (devices != devicesToCapture_) {
+        devicesToCapture_ = devices;
+        if (router_.merger()) scan();
+    }
+}
+
+void Daemon::writeMappings(const Layout& layout) {
+    thimsy::AtomicWriteOptions o;
+    o.durable = false;  // tmpfs
+    const std::string dir = opt_.inputDir;
+    std::string err;
+    if (!thimsy::makeDirs(dir + "/autoconfig/udev") ||
+        !thimsy::writeFileAtomic(dir + "/" + kSdlMappingFile, sdlMapping(layout), o, &err) ||
+        !thimsy::writeFileAtomic(dir + "/" + kRetroarchAutoconfigFile, retroarchAutoconfig(layout), o,
+                                 &err)) {
+        say("%s: can't write the pad's mappings: %s", dir.c_str(), err.empty() ? strerror(errno) : err.c_str());
+    }
 }
 
 int Daemon::run() {
@@ -285,18 +603,26 @@ int Daemon::run() {
     sig_ = signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC);
     waitTimer_ = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
     rumbleTimer_ = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
-    if (ep_ < 0 || sig_ < 0 || waitTimer_ < 0 || rumbleTimer_ < 0) {
+    chordTimer_ = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+    rescanTimer_ = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+    if (ep_ < 0 || sig_ < 0 || waitTimer_ < 0 || rumbleTimer_ < 0 || chordTimer_ < 0 || rescanTimer_ < 0) {
         say("setup: %s", strerror(errno));
         return 1;
     }
     add(sig_, tag(kSignal));
     add(waitTimer_, tag(kWaitTimer));
     add(rumbleTimer_, tag(kRumbleTimer));
+    add(chordTimer_, tag(kChordTimer));
+    add(rescanTimer_, tag(kRescanTimer));
 
     std::string err;
     control_ = Control::create(thimsy::ConfigStore::defaultRoots(), nullptr, &err);
-    if (control_) add(control_->fd(), tag(kControl));
-    else say("no config store (%s): intercept is unavailable", err.c_str());
+    if (control_) {
+        add(control_->fd(), tag(kControl));
+        devicesToCapture_ = control_->get(kDevicesKey);
+    } else {
+        say("no config store (%s): intercept, ABXY Swap and the hotkeys are unavailable", err.c_str());
+    }
     tap_ = TapServer::create(opt_.tapPath, &err);
     if (tap_) add(tap_->listenFd(), tag(kTapListen));
     else say("no intercept tap: %s", err.c_str());
@@ -343,20 +669,29 @@ int Daemon::run() {
                     vibrate(c);
                     break;
                 }
+                case kChordTimer:
+                    while (read(chordTimer_, &ticks, sizeof ticks) > 0) {
+                    }
+                    router_.tick(nowNs());
+                    break;
+                case kRescanTimer: {
+                    while (read(rescanTimer_, &ticks, sizeof ticks) > 0) {
+                    }
+                    const int64_t now = nowNs();
+                    for (auto it = retryAt_.begin(); it != retryAt_.end();) {
+                        it = it->second <= now ? retryAt_.erase(it) : std::next(it);
+                    }
+                    scan();
+                    armRescan();
+                    break;
+                }
                 case kWatch:
                     if (watch_->drain()) scan();
                     break;
-                case kControl: {
+                case kControl:
                     control_->drain();
-                    if (merger_) {
-                        std::vector<OutEvent> out;
-                        bool on = control_->intercept();
-                        if (on != merger_->intercept()) say("intercept %s", on ? "on" : "off");
-                        merger_->setIntercept(on, &out);
-                        emit(out);
-                    }
+                    applyControl();
                     break;
-                }
                 case kTapListen:
                     tap_->acceptClients();
                     break;
@@ -368,20 +703,38 @@ int Daemon::run() {
                     if (i < 0 || i >= static_cast<int>(open_.size()) || !open_[i]) break;
                     std::vector<SourceEvent> in;
                     EvdevSource::Read r = open_[i]->readEvents(i, &in);
-                    if (merger_) {
-                        std::vector<OutEvent> out;
+                    int readErr = errno;
+                    if (router_.merger()) {
                         for (const SourceEvent& e : in) {
-                            merger_->process(e, &out);
-                            if (merger_->needsSync(i)) {
-                                emit(out);
-                                out.clear();
-                                syncFrom(i);
-                            }
+                            router_.padEvent(e, nowNs());
+                            if (router_.padNeedsSync(i)) syncFrom(i);
                         }
-                        emit(out);
                     }
                     if (r == EvdevSource::Read::Gone) closeSource(i, "gone");
-                    else if (r == EvdevSource::Read::Error) closeSource(i, strerror(errno));
+                    else if (r == EvdevSource::Read::Error) closeSource(i, strerror(readErr));
+                    break;
+                }
+                case kMirrorSource: {
+                    size_t i = idx;
+                    if (i >= mirrors_.size() || !mirrors_[i]) break;
+                    MirrorSlot& m = *mirrors_[i];
+                    std::vector<SourceEvent> in;
+                    EvdevSource::Read r = m.src->readEvents(0, &in);
+                    int readErr = errno;
+                    for (const SourceEvent& e : in) {
+                        router_.mirrorEvent(m.player, e, nowNs());
+                        if (router_.mirrorNeedsSync(m.player)) syncMirror(i);
+                    }
+                    if (r == EvdevSource::Read::Gone) closeMirror(i, "gone");
+                    else if (r == EvdevSource::Read::Error) closeMirror(i, strerror(readErr), true);
+                    break;
+                }
+                case kMirrorSink: {
+                    size_t i = idx;
+                    if (i >= mirrors_.size() || !mirrors_[i]) break;
+                    if (!mirrors_[i]->sink->handleRequests(mirrors_[i].get())) {
+                        say("%s's mirror: uinput read: %s", mirrors_[i]->event.c_str(), strerror(errno));
+                    }
                     break;
                 }
             }
@@ -391,6 +744,18 @@ int Daemon::run() {
     std::vector<VibCommand> c;
     rumble_.stopAll(nowNs(), &c);
     vibrate(c);
+    router_.clearPlayers();
+    // Each mirror goes (UI_DEV_DESTROY) and its grab ends; then each external pad's node is put
+    // back, so games keep the pad while padd is down (controls.md 4.9). The built-in sources stay
+    // hidden, as before: padd's restart re-opens them through the private node.
+    std::vector<HiddenNode> back;
+    for (const auto& m : mirrors_) {
+        if (m && m->hidden) back.push_back(m->node);
+    }
+    mirrors_.clear();
+    for (const HiddenNode& h : back) {
+        if (!restoreNode(opt_.sysDir, opt_.devInputDir, h)) say("%s: its node was not put back", h.event.c_str());
+    }
     if (control_) control_->setReady(false);
     return 0;
 }
@@ -401,7 +766,7 @@ void usage() {
             "       thimsy-padd --check [--device FILE]\n"
             "  --device FILE   device.json (default $THIMSY_DEVICE_JSON or /usr/share/thimsy/device.json)\n"
             "  --wait-ms N     how long to wait for required sources before starting without them\n"
-            "  --sys DIR, --dev-input DIR, --uinput PATH, --tap PATH   for tests\n");
+            "  --sys DIR, --dev-input DIR, --uinput PATH, --tap PATH, --input-dir DIR   for tests\n");
 }
 
 }  // namespace
@@ -427,6 +792,7 @@ int main(int argc, char** argv) {
         else if (a == "--dev-input") o.devInputDir = value();
         else if (a == "--uinput") o.uinput = value();
         else if (a == "--tap") o.tapPath = value();
+        else if (a == "--input-dir") o.inputDir = value();
         else if (a == "--no-hide") o.hide = false;
         else if (a == "--verbose" || a == "-v") o.verbose = true;
         else if (a == "--check") o.check = true;

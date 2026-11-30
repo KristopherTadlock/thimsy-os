@@ -3285,10 +3285,10 @@ index a3436ab84fa..4b959033df0 100644
 +  changes brightness.
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAbxy.h b/frameworks/base/cmds/gammaos-nano/NanoAbxy.h
 new file mode 100644
-index 00000000000..669ac292159
+index 00000000000..ce481d21514
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAbxy.h
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,141 @@
 +// gammapad gives apps the face buttons by position, as on an Xbox pad: a Nintendo-layout pad's (the
 +// built-in pad, which reports them by print) are swapped, and ABXY Swap
 +// (persist.gammaos.gamepad.abxy_swap) then swaps every pad's. Nano's menus and drastic-nano's overlay read
@@ -3296,6 +3296,9 @@ index 00000000000..669ac292159
 +// players take what apps get, by position (gameCode). gammapad says which
 +// layout each face button comes from with an EV_MSC MSC_SERIAL event before it
 +// (VirtualGamepad::writeEvent): 1 Nintendo, 2 Xbox.
++// On Linux thimsy-padd does the same on every device it makes (Thimsy Gamepad and each external pad's
++// mirror, docs/linux/controls.md 5.4), all with a phys starting "thimsy-padd/"; no Android device has
++// that phys, so nothing changes on Android.
 +#pragma once
 +
 +#include <atomic>
@@ -3320,10 +3323,11 @@ index 00000000000..669ac292159
 +    return property_get_int32("persist.gammaos.gamepad.abxy_swap", 0) != 0;
 +}
 +
-+// The virtual pad (gammapad's VirtualGamepad.cpp kPhysId).
++// The virtual pad (gammapad's VirtualGamepad.cpp kPhysId), or a thimsy-padd device on Linux.
 +inline bool isGammapadPad(int fd) {
 +    char phys[64] = {};
-+    return fd >= 0 && ioctl(fd, EVIOCGPHYS(sizeof(phys) - 1), phys) >= 0 && strcmp(phys, "gammapad-virtual") == 0;
++    return fd >= 0 && ioctl(fd, EVIOCGPHYS(sizeof(phys) - 1), phys) >= 0 &&
++           (strcmp(phys, "gammapad-virtual") == 0 || strncmp(phys, "thimsy-padd/", 12) == 0);
 +}
 +
 +// held: per face button held (BTN_A..BTN_Y order), the code it was given, plus kFlip when it came from
@@ -3359,13 +3363,14 @@ index 00000000000..669ac292159
 +    for (auto& h : stateOf(fd).held) h.store(0, std::memory_order_relaxed);
 +}
 +
-+// A face button read from fd, as its print names it. Every event read from the fd goes through here,
-+// so the source tags are seen in order. A release gets the code its press got, whatever its tag: the
-+// pads share the virtual pad's key state, and gammapad's own releases carry the last pad's tag.
-+inline void unswap(int fd, input_event& ev) {
++// unswap's work for a source whose pad check is isPad(fd) (an open device, or Linux's intercept tap,
++// which has no fd to ask and whose every batch is from a thimsy-padd device: unswapTagged), with ABXY
++// Swap read by swap() (swapOn; the host tests give their own, test/unit/NanoAbxy_test.cpp).
++template <typename IsPad, typename SwapOn>
++inline void unswapWith(int fd, input_event& ev, IsPad isPad, SwapOn swap) {
 +    if (fd < 0) return;
 +    if (ev.type == EV_MSC && ev.code == MSC_SERIAL && (ev.value == 1 || ev.value == 2)) {
-+        if (isGammapadPad(fd)) stateOf(fd).tag.store((unsigned char)ev.value, std::memory_order_relaxed);
++        if (isPad(fd)) stateOf(fd).tag.store((unsigned char)ev.value, std::memory_order_relaxed);
 +        return;
 +    }
 +    const int i = ev.type == EV_KEY ? faceIndex(ev.code) : -1;
@@ -3380,9 +3385,9 @@ index 00000000000..669ac292159
 +        return;
 +    }
 +    bool flip = false, gameSwap = false;
-+    if (isGammapadPad(fd)) {
++    if (isPad(fd)) {
 +        flip = st.tag.load(std::memory_order_relaxed) == 2;
-+        gameSwap = swapOn();
++        gameSwap = swap();
 +        if (!flip != gameSwap) ev.code = swapped(ev.code);
 +    }
 +    st.flip.store(flip, std::memory_order_relaxed);
@@ -3390,6 +3395,24 @@ index 00000000000..669ac292159
 +    if (ev.value != 0)
 +        st.held[i].store((unsigned short)(ev.code | (flip ? kFlip : 0) | (gameSwap ? kGameSwap : 0)),
 +                         std::memory_order_relaxed);
++}
++
++template <typename IsPad>
++inline void unswapAs(int fd, input_event& ev, IsPad isPad) {
++    unswapWith(fd, ev, isPad, swapOn);
++}
++
++// A face button read from fd, as its print names it. Every event read from the fd goes through here,
++// so the source tags are seen in order. A release gets the code its press got, whatever its tag: the
++// pads share the virtual pad's key state, and gammapad's own releases carry the last pad's tag.
++inline void unswap(int fd, input_event& ev) { unswapAs(fd, ev, isGammapadPad); }
++
++// Linux's intercept tap (nano/platform/linux/InputPolicy.h): the events of one thimsy-padd device,
++// keyed by tapKey(player) instead of an fd, so each pad's tags and held buttons are its own.
++constexpr int kTapKeyBase = 1023;
++inline int tapKey(int player) { return kTapKeyBase - (player > 0 && player < 64 ? player : 63); }
++inline void unswapTagged(int key, input_event& ev) {
++    unswapAs(key, ev, [](int) { return true; });
 +}
 +
 +// The face button code just decoded from fd by unswap, as the built-in pad's model names that
@@ -11104,10 +11127,10 @@ index 00000000000..7ed745f4118
 +android::sp<android::NanoMenu> nanoBootSequence(void (*platformSteps)());
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..0f972cbdb78
+index 00000000000..fdc7364fb1a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
-@@ -0,0 +1,1515 @@
+@@ -0,0 +1,1524 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11138,6 +11161,7 @@ index 00000000000..0f972cbdb78
 +
 +#include "NanoButtonMapReaders.h"
 +#include "NanoJson.h"
++#include "NanoPadStandard.h"
 +#include "NanoSystemsHeal.h"
 +
 +namespace android {
@@ -11386,22 +11410,30 @@ index 00000000000..0f972cbdb78
 +    } else {
 +        s.id = "generic";
 +    }
-+    auto btn = [&](Phys p, const std::string& label, int evdev, int android) {
-+        PadSpec::Button b;
-+        b.phys = p; b.label = label; b.evdev = evdev; b.android = android;
-+        s.buttons.push_back(b);
++    auto labelOf = [&](Phys p) -> std::string {
++        switch (p) {
++            case Phys::South: return south;
++            case Phys::East: return east;
++            case Phys::North: return north;
++            case Phys::West: return west;
++            case Phys::L1: return l1;
++            case Phys::R1: return r1;
++            case Phys::L3: return l3;
++            case Phys::R3: return r3;
++            case Phys::Start: return start;
++            case Phys::Select: return select;
++            case Phys::Home: return "Home";
++            default: return std::string();
++        }
 +    };
-+    btn(Phys::South, south, BTN_A, akey::kButtonA);
-+    btn(Phys::East, east, BTN_B, akey::kButtonB);
-+    btn(Phys::North, north, BTN_X, akey::kButtonY);   // BTN_NORTH is BTN_X; Android's layouts say BUTTON_Y
-+    btn(Phys::West, west, BTN_Y, akey::kButtonX);
-+    btn(Phys::L1, l1, BTN_TL, akey::kL1);
-+    btn(Phys::R1, r1, BTN_TR, akey::kR1);
-+    btn(Phys::L3, l3, BTN_THUMBL, akey::kThumbL);
-+    btn(Phys::R3, r3, BTN_THUMBR, akey::kThumbR);
-+    btn(Phys::Start, start, BTN_START, akey::kStart);
-+    btn(Phys::Select, select, BTN_SELECT, akey::kSelect);
-+    btn(Phys::Home, "Home", BTN_MODE, akey::kMode);
++    // The buttons by position (NanoPadStandard.h, which thimsy-padd shares on Linux): BTN_NORTH is
++    // BTN_X, and Android's layouts say BUTTON_Y for it.
++    for (const StandardButton& sb : kStandardButtons) {
++        if (!sb.key) continue;   // L2 and R2: its triggers, below
++        PadSpec::Button b;
++        b.phys = sb.phys; b.label = labelOf(sb.phys); b.evdev = sb.evdev; b.android = sb.keycode;
++        s.buttons.push_back(b);
++    }
 +    auto axis = [&](Phys neg, Phys pos, int evdev, int android, const std::string& posLabel = std::string()) {
 +        PadSpec::Axis a;
 +        a.neg = neg; a.pos = pos; a.evdev = evdev; a.android = android; a.posLabel = posLabel;
@@ -17282,10 +17314,10 @@ index 4e5b500403f..f2179d4c9b6 100644
              else if (mCcPage == 1) {
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.cpp
 new file mode 100644
-index 00000000000..b919e4f3504
+index 00000000000..1b74622b0f7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.cpp
-@@ -0,0 +1,195 @@
+@@ -0,0 +1,184 @@
 +#define LOG_TAG "NanoDeviceKeys"
 +
 +#include "NanoDeviceKeys.h"
@@ -17408,17 +17440,6 @@ index 00000000000..b919e4f3504
 +    return sharedBack ? "Back" : "Anbernic";
 +}
 +
-+FunctionRelease functionRelease(bool home, bool hotkeys, bool used, long heldMs) {
-+    if (used || heldMs < 0) return FunctionRelease::Nothing;
-+    const long limit = home || hotkeys ? kFunctionHoldMs : kRecoveryHoldMs;
-+    return heldMs < limit ? FunctionRelease::QuickMenu : FunctionRelease::Nothing;
-+}
-+
-+FunctionHold functionHold(bool home, bool hotkeys) {
-+    if (home) return FunctionHold::Home;
-+    return hotkeys ? FunctionHold::Quit : FunctionHold::Nothing;
-+}
-+
 +BackRelease backRelease(bool sharedBack, bool used, long heldMs) {
 +    if (used || heldMs < 0) return BackRelease::Nothing;
 +    if (sharedBack) {
@@ -17483,10 +17504,10 @@ index 00000000000..b919e4f3504
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.h b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.h
 new file mode 100644
-index 00000000000..d80bad4c394
+index 00000000000..a7e450990ad
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.h
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,91 @@
 +// The device's function button (the Anbernic button on the RG Cube) and Back button, from the
 +// per-device table /system/etc/gammaos/device_keys.json (HOTKEYS.md, Devices). Nano and drastic-nano
 +// read the keys as evdev codes; PhoneWindowManager reads the same table through ThimsyDeviceKeys.java,
@@ -17496,6 +17517,8 @@ index 00000000000..d80bad4c394
 +#include <functional>
 +#include <string>
 +#include <vector>
++
++#include "NanoDeviceKeysRules.h"
 +
 +namespace android {
 +namespace devkeys {
@@ -17537,26 +17560,15 @@ index 00000000000..d80bad4c394
 +// What a Back key does when it is let go (it acts on release, never on press). used: another key
 +// went down while it was held. Where Back doubles as the function button, a tap is Back, a hold of
 +// 1 to 3 s the Quick Menu, and a longer hold was the hold to quit; elsewhere anything short of the
-+// 10 s recovery hold is Back. ThimsyDeviceKeys.backRelease is the same.
++// 10 s recovery hold (kRecoveryHoldMs, NanoDeviceKeysRules.h) is Back. ThimsyDeviceKeys.backRelease
++// is the same.
 +enum class BackRelease { Nothing, Back, QuickMenu };
 +constexpr long kSharedBackTapMs = 1000;
 +constexpr long kSharedBackMenuMs = 3000;
-+constexpr long kRecoveryHoldMs = 10000;
 +BackRelease backRelease(bool sharedBack, bool used, long heldMs);
 +
-+// What the function button does when let go after heldMs (used: another key went down while it
-+// was held), over an app or in drastic-nano. A press shorter than the 3 s hold opens the Quick Menu,
-+// and with Universal Hotkeys off, where a non-HOME key has no hold, anything short of the 10 s
-+// recovery hold does. ThimsyDeviceKeys.functionRelease is the same.
-+enum class FunctionRelease { Nothing, QuickMenu };
-+constexpr long kFunctionHoldMs = 3000;
-+FunctionRelease functionRelease(bool home, bool hotkeys, bool used, long heldMs);
-+
-+// What the function button held on its own for kFunctionHoldMs does: Home where it is Android's HOME
-+// key, Universal Hotkeys or not, so Home is always reachable; else the hold to quit, with hotkeys on.
-+// ThimsyDeviceKeys.functionHold is the same.
-+enum class FunctionHold { Nothing, Quit, Home };
-+FunctionHold functionHold(bool home, bool hotkeys);
++// The function button's tap and hold (functionRelease, functionHold, kFunctionHoldMs) are in
++// NanoDeviceKeysRules.h, which thimsy-padd shares on Linux.
 +
 +// The function button is the system's rather than the app's: Toolbox's "Anbernic Button Opens Quick
 +// Menu" is on (switchOn), or the key is HOME, which can't be given to an app.
@@ -17584,6 +17596,51 @@ index 00000000000..d80bad4c394
 +inline bool isModifierCode(int code) { return current().isModifier(code); }
 +inline bool isHomeFunctionCode(int code) { return current().isHomeFunction(code); }
 +inline std::string functionPrompt() { return current().functionPrompt(); }
++
++}  // namespace devkeys
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoDeviceKeysRules.h b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeysRules.h
+new file mode 100644
+index 00000000000..97317ac8ad1
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeysRules.h
+@@ -0,0 +1,39 @@
++// The function button's tap and hold (HOTKEYS.md, Devices): what a press of it does when let go, and
++// what holding it on its own does. Header only and plain C++, with none of NanoDeviceKeys.cpp's table
++// reading, so Nano, drastic-nano, the host tests and Linux's thimsy-padd (its hotkey layer,
++// docs/linux/controls.md 6) share one copy; ThimsyDeviceKeys.java (PhoneWindowManager) follows the
++// same rules, held to the same cases (test/fixtures/devkeys/cases.json, function_release and
++// function_hold). NanoDeviceKeys.h includes it.
++#pragma once
++
++namespace android {
++namespace devkeys {
++
++// The hold on its own that quits (or goes Home where the key is Android's HOME); a press let go
++// sooner opens the Quick Menu.
++constexpr long kFunctionHoldMs = 3000;
++// The recovery hold: the function button (or Back) held this long always gives the pad back.
++constexpr long kRecoveryHoldMs = 10000;
++
++// What the function button does when let go after heldMs (used: another key went down while it
++// was held), over an app or in drastic-nano. A press shorter than the 3 s hold opens the Quick Menu,
++// and with Universal Hotkeys off, where a non-HOME key has no hold, anything short of the 10 s
++// recovery hold does. ThimsyDeviceKeys.functionRelease is the same.
++enum class FunctionRelease { Nothing, QuickMenu };
++inline FunctionRelease functionRelease(bool home, bool hotkeys, bool used, long heldMs) {
++    if (used || heldMs < 0) return FunctionRelease::Nothing;
++    const long limit = home || hotkeys ? kFunctionHoldMs : kRecoveryHoldMs;
++    return heldMs < limit ? FunctionRelease::QuickMenu : FunctionRelease::Nothing;
++}
++
++// What the function button held on its own for kFunctionHoldMs does: Home where it is Android's HOME
++// key, Universal Hotkeys or not, so Home is always reachable; else the hold to quit, with hotkeys on.
++// ThimsyDeviceKeys.functionHold is the same.
++enum class FunctionHold { Nothing, Quit, Home };
++inline FunctionHold functionHold(bool home, bool hotkeys) {
++    if (home) return FunctionHold::Home;
++    return hotkeys ? FunctionHold::Quit : FunctionHold::Nothing;
++}
 +
 +}  // namespace devkeys
 +}  // namespace android
@@ -23556,6 +23613,281 @@ index b98dee73eef..7a4ba5b0964 100644
  }
  // Lowercased file extension of the URL's last path segment (no query/fragment); "" if none.
  static std::string urlPathExt(const std::string& url) {
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeyCombo.h b/frameworks/base/cmds/gammaos-nano/NanoHotkeyCombo.h
+new file mode 100644
+index 00000000000..739b3d0d14b
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeyCombo.h
+@@ -0,0 +1,269 @@
++// The hotkey combo (hotkey_combo_plan.md): the two buttons that stand in for the function button's
++// hotkeys and its hold to quit in a game, Start + Select by default. persist.gammaos.hotkeys.combo
++// holds two keycode names ("BUTTON_THUMBL+BUTTON_THUMBR") or NONE. Header only and plain C++, so
++// Nano, drastic-nano and the host tests share it; ThimsyDeviceKeys.java (PhoneWindowManager) and
++// gammapad's BrowserMode follow the same rules, held to the same cases (test/fixtures/devkeys).
++#pragma once
++
++#include <string>
++#include <vector>
++
++namespace android {
++namespace hkcombo {
++
++inline constexpr const char* kProp = "persist.gammaos.hotkeys.combo";
++// Before build 43: Start + Select Hotkeys, On or Off. Read only while the combo is unset.
++inline constexpr const char* kLegacyProp = "persist.gammaos.hotkeys.startselect";
++inline constexpr const char* kDefault = "BUTTON_START+BUTTON_SELECT";
++inline constexpr const char* kOff = "NONE";
++// A pair with a stick click is a chord only when its second button goes down this soon after the
++// first, so a held L3 (sprint) and a later R3 are not one. Start + Select has no window.
++inline constexpr long kWindowMs = 200;
++// The combo held on its own this long quits, as the function button held (devkeys::kFunctionHoldMs).
++inline constexpr long kHoldMs = 3000;
++
++struct Button {
++    const char* android;   // Android keycode name without KEYCODE_
++    const char* evdev;     // Linux code name, as browser.json names it
++    int linuxCode;         // what Nano and drastic-nano read
++    int keycode;           // what PhoneWindowManager sees
++    const char* label;     // the built-in pad's print (pads.json)
++    bool stickClick;
++};
++// The buttons a combo can be made of, in the order a stored value lists them.
++inline constexpr Button kButtons[] = {
++    {"BUTTON_START", "BTN_START", 315, 108, "Start", false},
++    {"BUTTON_SELECT", "BTN_SELECT", 314, 109, "Select", false},
++    {"BUTTON_THUMBL", "BTN_THUMBL", 317, 106, "L3", true},
++    {"BUTTON_THUMBR", "BTN_THUMBR", 318, 107, "R3", true},
++};
++inline constexpr int kButtonCount = 4;
++
++// The kButtons index of a Linux code, -1 for a button no combo can have.
++inline int indexOfLinux(int code) {
++    for (int i = 0; i < kButtonCount; i++) if (kButtons[i].linuxCode == code) return i;
++    return -1;
++}
++
++struct Combo {
++    bool enabled = false;
++    int button[2] = {-1, -1};   // kButtons indexes, the lower first
++
++    bool operator==(const Combo& o) const {
++        return enabled == o.enabled && button[0] == o.button[0] && button[1] == o.button[1];
++    }
++    bool operator!=(const Combo& o) const { return !(*this == o); }
++    // The stored value: "BUTTON_START+BUTTON_SELECT", or NONE.
++    std::string value() const {
++        if (!enabled) return kOff;
++        return std::string(kButtons[button[0]].android) + "+" + kButtons[button[1]].android;
++    }
++    int linuxCode(int i) const { return enabled ? kButtons[button[i]].linuxCode : -1; }
++    int keycode(int i) const { return enabled ? kButtons[button[i]].keycode : -1; }
++    // Which of the two a Linux code or Android keycode is: 0, 1, or -1 for neither.
++    int slotOfLinux(int code) const {
++        for (int i = 0; enabled && i < 2; i++) if (kButtons[button[i]].linuxCode == code) return i;
++        return -1;
++    }
++    int slotOfKeycode(int code) const {
++        for (int i = 0; enabled && i < 2; i++) if (kButtons[button[i]].keycode == code) return i;
++        return -1;
++    }
++    // The second press must come within kWindowMs: the pair has a stick click.
++    bool window() const { return enabled && (kButtons[button[0]].stickClick || kButtons[button[1]].stickClick); }
++    // "Start + Select", "L3 + R3"; "" when off.
++    std::string label() const {
++        if (!enabled) return std::string();
++        return std::string(kButtons[button[0]].label) + " + " + kButtons[button[1]].label;
++    }
++};
++
++inline Combo startSelect() {
++    Combo c;
++    c.enabled = true;
++    c.button[0] = 0;
++    c.button[1] = 1;
++    return c;
++}
++
++// A stored value: two different names of kButtons joined by '+', in either order (KEYCODE_ allowed),
++// or NONE. False for anything else.
++inline bool parse(const std::string& v, Combo* out) {
++    if (v == kOff) {
++        *out = Combo();
++        return true;
++    }
++    const size_t plus = v.find('+');
++    if (plus == std::string::npos || v.find('+', plus + 1) != std::string::npos) return false;
++    auto index = [](std::string name) {
++        if (name.compare(0, 8, "KEYCODE_") == 0) name = name.substr(8);
++        for (int i = 0; i < kButtonCount; i++) if (name == kButtons[i].android) return i;
++        return -1;
++    };
++    const int a = index(v.substr(0, plus)), b = index(v.substr(plus + 1));
++    if (a < 0 || b < 0 || a == b) return false;
++    out->enabled = true;
++    out->button[0] = a < b ? a : b;
++    out->button[1] = a < b ? b : a;
++    return true;
++}
++
++// A boolean property as property_get_bool and SystemProperties.getBoolean read it: false for
++// 0, n, no, false, off; true for 1, y, yes, true, on; else def.
++inline bool boolValue(const std::string& v, bool def) {
++    if (v == "0" || v == "n" || v == "no" || v == "false" || v == "off") return false;
++    if (v == "1" || v == "y" || v == "yes" || v == "true" || v == "on") return true;
++    return def;
++}
++
++// The combo in effect. combo: persist.gammaos.hotkeys.combo; legacy: Start + Select Hotkeys'
++// property, which counts while the combo is unset or not valid (the first boot after the update,
++// before Nano migrates it); stickClicks: the device's built-in controller has L3 and R3
++// (device_keys.json), else a pair with one is Start + Select.
++inline Combo resolve(const std::string& combo, const std::string& legacy, bool stickClicks) {
++    Combo c;
++    if (!parse(combo, &c)) return boolValue(legacy, true) ? startSelect() : Combo();
++    if (c.window() && !stickClicks) return startSelect();
++    return c;
++}
++
++// ---- the chord over a game (PhoneWindowManager's detector, drastic-nano's) ----
++
++// What the chord asks of its caller after a key.
++enum Act : unsigned {
++    kPass = 0,
++    kStartHold = 1,   // (re)start the hold to quit, kHoldMs from now
++    kStopHold = 2,    // cancel a pending hold to quit (done before kStartHold when both are set)
++    kHotkey = 4,      // run the hotkey of this key and keep the key from the game, its release too
++};
++
++struct ChordState {
++    std::string pair;          // the combo's value() the state belongs to
++    bool down[2] = {false, false};
++    long downAt[2] = {0, 0};   // event time of each press, in ms
++    int downDev[2] = {0, 0};   // the controller each was pressed on
++    bool armed = false;
++    long armedAt = 0;
++};
++
++// One key event. slot: which of the combo's buttons it is (Combo::slotOf*), -1 for another key.
++// fresh: a press, not a repeat. dev: the controller it came from (one id for every built-in input
++// node: both buttons must come from one controller). canArm: the combo may chord now (Controller
++// Bindings on, over a game). otherHeld: a pad button other than the combo's two is held (A + B +
++// Start + Select resets many games). held: the combo's buttons are physically down (the caller's
++// best knowledge). hotkey: this key is a hotkey's button, pressed with hotkeys on.
++struct ChordKey {
++    int slot = -1;
++    bool down = false;
++    bool fresh = false;
++    long t = 0;
++    int dev = 0;
++    bool canArm = false;
++    bool otherHeld = false;
++    bool held[2] = {false, false};
++    bool hotkey = false;
++};
++
++// Both buttons are pressed and armed: another button pressed now is a hotkey.
++inline unsigned step(ChordState& s, const Combo& c, const ChordKey& k) {
++    unsigned act = kPass;
++    const std::string pair = c.value();
++    if (s.pair != pair) {   // the combo changed: a chord made with the old one is dropped
++        if (s.armed) act |= kStopHold;
++        s = ChordState();
++        s.pair = pair;
++    }
++    if (!c.enabled) return act;
++    if (k.slot >= 0) {
++        const int me = k.slot, other = 1 - k.slot;
++        if (k.down && k.fresh) {
++            const bool otherDown = s.down[other];
++            s.down[me] = true;
++            s.downAt[me] = k.t;
++            s.downDev[me] = k.dev;
++            // A chord whose key-ups went missing (the overlay holds them back) is over.
++            if (s.armed && !k.held[other]) s.armed = false;
++            if (s.armed) {
++                act |= kStopHold;   // pressed again before both were let go
++            } else if (otherDown && k.held[other] && s.downDev[other] == k.dev
++                       && (!c.window() || k.t - s.downAt[other] <= kWindowMs) && !k.otherHeld && k.canArm) {
++                s.armed = true;
++                s.armedAt = k.t;
++                act |= kStopHold | kStartHold;
++            }
++        } else if (!k.down) {
++            s.down[me] = false;
++            if (s.armed) {
++                // Past the hold the quit runs, even if the caller has not got to it yet.
++                if (k.t - s.armedAt < kHoldMs) act |= kStopHold;
++                if (!s.down[0] && !s.down[1]) s.armed = false;
++            }
++        }
++        return act;
++    }
++    if (s.armed && k.down && k.fresh) {
++        act |= kStopHold;   // any other key ends the hold
++        if (!k.held[0] && !k.held[1]) {
++            s.armed = false;   // its key-ups went missing
++            s.down[0] = s.down[1] = false;
++        } else if (k.held[0] && k.held[1] && k.hotkey) {
++            act |= kHotkey;
++        }
++    }
++    return act;
++}
++
++// ---- RetroArch's own menu combo (hotkey_combo_plan.md D6) ----
++
++// RetroArch ships input_menu_toggle_gamepad_combo = "2" (L3 + R3). While the hotkey combo is L3 + R3
++// and Universal Hotkeys is on, Nano moves it to "7" (Hold Start), so a hotkey chord does not open
++// RetroArch's menu too, and puts "2" back after. Only a value Nano moved is put back: the marker says
++// Nano moved it. It is one marker for all the config files, not one per file: a copy of a moved file
++// (RetroArch's folder moved to the card, or back) carries Nano's "7", and that "7" is Nano's too.
++inline constexpr const char* kRaComboKey = "input_menu_toggle_gamepad_combo";
++inline constexpr const char* kRaComboMovedProp = "persist.gammaos.hotkeys.ra_combo_moved";
++inline constexpr const char* kRaComboShipped = "2";
++inline constexpr const char* kRaComboMoved = "7";
++
++// The move is wanted: the combo is L3 + R3 and Universal Hotkeys is on.
++inline bool raComboActive(const Combo& c, bool hotkeys) {
++    return hotkeys && c.enabled && c.button[0] == 2 && c.button[1] == 3;
++}
++
++struct RaComboPass {
++    std::vector<std::string> write;   // for each file: the value to write, "" to leave it
++    bool marked = false;              // the marker after, once the writes are made
++};
++// One pass over the config files, by their values (cur: "" for a file that has none or could not be
++// read). marked: the marker before. A value other than the shipped one, or the moved one with the
++// marker, is the user's: never written. The marker stays while a moved value may be left somewhere:
++// a "7" in a file, or a file that could not be read.
++inline RaComboPass raComboPass(bool active, bool marked, const std::vector<std::string>& cur) {
++    RaComboPass p;
++    bool moved = false, seven = false, unknown = false;
++    for (const auto& v : cur) {
++        std::string w;
++        if (v.empty()) {
++            unknown = true;
++        } else if (active && v == kRaComboShipped) {
++            w = kRaComboMoved;   // also after RetroArch wrote it back
++            moved = true;
++        } else if (v == kRaComboMoved) {
++            seven = true;
++            if (!active && marked) w = kRaComboShipped;
++        }
++        p.write.push_back(w);
++    }
++    p.marked = active ? moved || (marked && (seven || unknown)) : marked && unknown;
++    return p;
++}
++
++// Forgets the chord (the buttons' key-ups will not come: a rescan, the overlay raised).
++inline void reset(ChordState& s) {
++    const std::string pair = s.pair;
++    s = ChordState();
++    s.pair = pair;
++}
++
++}  // namespace hkcombo
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
 index 00000000000..f5104692ff9
@@ -67424,6 +67756,101 @@ index 00000000000..99b09ceca42
 +inline bool scrimWave(bool waveOn, bool musicWaves, bool mapAloneUp) { return (waveOn || musicWaves) && !mapAloneUp; }
 +
 +}  // namespace overlayraise
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadStandard.h b/frameworks/base/cmds/gammaos-nano/NanoPadStandard.h
+new file mode 100644
+index 00000000000..88cad1cbfcc
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoPadStandard.h
+@@ -0,0 +1,89 @@
++// A pad that follows the Linux gamepad convention (the kernel's gamepad.rst), by position: the evdev
++// code it sends for each button and the Android keycode Android's key layouts give that button. One
++// table, so the places that name a button by setting agree: standardPadSpec (NanoButtonMap.cpp)
++// builds every pad with no device-table entry from it, and Linux's thimsy-padd resolves the hotkey and
++// Button Map settings against its devices' keys with it (docs/linux/controls.md 6). A setting then
++// names the same button in padd as in Nano's menus on Linux, and the same button as Android's
++// keycode does on Android (the top one for BUTTON_Y). Header only and plain C++ (no kernel headers:
++// the codes are written as numbers, as NanoHotkeyCombo.h writes them).
++#pragma once
++
++#include <string>
++
++#include "NanoButtonMap.h"
++
++namespace android {
++namespace bmap {
++
++struct StandardButton {
++    Phys phys;
++    int evdev;         // what the pad sends (BTN_NORTH is the same code as BTN_X: 307)
++    int keycode;       // what Android's layouts make of it, by position: the top button is BUTTON_Y
++    const char* name;  // the keycode's name (without KEYCODE_), as the settings store it
++    bool key;          // a key on a standard pad; its L2 and R2 are triggers (ABS_Z, ABS_RZ) instead,
++                       // though a pad may send them as keys too (thimsy-padd's built-in pad does)
++};
++
++// In standardPadSpec's order.
++inline constexpr StandardButton kStandardButtons[] = {
++    {Phys::South, 304, akey::kButtonA, "BUTTON_A", true},
++    {Phys::East, 305, akey::kButtonB, "BUTTON_B", true},
++    {Phys::North, 307, akey::kButtonY, "BUTTON_Y", true},
++    {Phys::West, 308, akey::kButtonX, "BUTTON_X", true},
++    {Phys::L1, 310, akey::kL1, "BUTTON_L1", true},
++    {Phys::R1, 311, akey::kR1, "BUTTON_R1", true},
++    {Phys::L2, 312, akey::kL2, "BUTTON_L2", false},
++    {Phys::R2, 313, akey::kR2, "BUTTON_R2", false},
++    {Phys::L3, 317, akey::kThumbL, "BUTTON_THUMBL", true},
++    {Phys::R3, 318, akey::kThumbR, "BUTTON_THUMBR", true},
++    {Phys::Start, 315, akey::kStart, "BUTTON_START", true},
++    {Phys::Select, 314, akey::kSelect, "BUTTON_SELECT", true},
++    {Phys::Home, 316, akey::kMode, "BUTTON_MODE", true},
++};
++
++// The position of a key a standard pad sends (L2 and R2 sent as keys too); kCount for any other code.
++inline Phys standardPhysOf(int evdev) {
++    for (const StandardButton& b : kStandardButtons)
++        if (b.evdev == evdev) return b.phys;
++    return Phys::kCount;
++}
++
++// The evdev code of a position on a standard pad (L2 and R2 as keys); -1 for one with no key (the
++// d-pad and the sticks are axes).
++inline int standardEvdevOf(Phys p) {
++    for (const StandardButton& b : kStandardButtons)
++        if (b.phys == p) return b.evdev;
++    return -1;
++}
++
++// ABXY Swap by position: bottom with right, top with left; any other position unchanged.
++inline Phys swappedPhys(Phys p) {
++    switch (p) {
++        case Phys::South: return Phys::East;
++        case Phys::East: return Phys::South;
++        case Phys::North: return Phys::West;
++        case Phys::West: return Phys::North;
++        default: return p;
++    }
++}
++
++// The position a hotkey or Button Map setting names on a standard pad, as settingButton names it on
++// standardPadSpec's model: FACE_SOUTH, FACE_EAST, FACE_NORTH, FACE_WEST by position; a keycode name
++// (KEYCODE_ allowed) by the button that sends it, L2 and R2 as keys. kCount for NONE, the d-pad (a
++// hat, never a key) and anything no button sends.
++inline Phys standardSettingButton(const std::string& value) {
++    static const struct {
++        const char* name;
++        Phys phys;
++    } kFace[] = {{"FACE_SOUTH", Phys::South}, {"FACE_EAST", Phys::East}, {"FACE_NORTH", Phys::North},
++                 {"FACE_WEST", Phys::West}};
++    for (const auto& f : kFace)
++        if (value == f.name) return f.phys;
++    const std::string name = value.compare(0, 8, "KEYCODE_") == 0 ? value.substr(8) : value;
++    for (const StandardButton& b : kStandardButtons)
++        if (name == b.name) return b.phys;
++    return Phys::kCount;
++}
++
++}  // namespace bmap
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.cpp b/frameworks/base/cmds/gammaos-nano/NanoPlatform.cpp
 new file mode 100644
@@ -166815,10 +167242,10 @@ index 00000000000..efe062df353
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json
 new file mode 100644
-index 00000000000..01d105eee7c
+index 00000000000..361556763dc
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,208 @@
 +{
 +  "table": "table.json",
 +  "cases": [
@@ -166927,6 +167354,104 @@ index 00000000000..01d105eee7c
 +    {"name": "a shoulder button is its keycode", "setting": "BUTTON_R1", "vendor": "484b", "product": "1101", "gammapad": false, "swap": false, "gammapad_vendor": "045e", "gammapad_product": "0b13", "remap": "", "want": 103},
 +    {"name": "the same through gammapad", "setting": "BUTTON_R1", "vendor": "045e", "product": "0b13", "gammapad": true, "swap": true, "gammapad_vendor": "045e", "gammapad_product": "0b13", "remap": "", "want": 103},
 +    {"name": "off", "setting": "NONE", "vendor": "484b", "product": "1101", "gammapad": false, "swap": false, "gammapad_vendor": "045e", "gammapad_product": "0b13", "remap": "", "want": 0}
++  ],
++  "hotkey_combo_note": "persist.gammaos.hotkeys.combo, the old persist.gammaos.hotkeys.startselect and the device's stick clicks -> the combo in effect (NanoHotkeyCombo.h resolve, ThimsyDeviceKeys.hotkeyCombo)",
++  "hotkey_combo": [
++    {"name": "unset, the old switch unset: Start + Select", "combo": "", "legacy": "", "stick_clicks": true, "want": "BUTTON_START+BUTTON_SELECT", "window": false, "label": "Start + Select"},
++    {"name": "unset, the old switch On", "combo": "", "legacy": "1", "stick_clicks": true, "want": "BUTTON_START+BUTTON_SELECT", "window": false, "label": "Start + Select"},
++    {"name": "unset, the old switch Off: Off", "combo": "", "legacy": "0", "stick_clicks": true, "want": "NONE", "window": false, "label": ""},
++    {"name": "unset, the old switch false: Off", "combo": "", "legacy": "false", "stick_clicks": true, "want": "NONE", "window": false, "label": ""},
++    {"name": "unset, the old switch not a boolean: Start + Select", "combo": "", "legacy": "maybe", "stick_clicks": true, "want": "BUTTON_START+BUTTON_SELECT", "window": false, "label": "Start + Select"},
++    {"name": "Start + Select", "combo": "BUTTON_START+BUTTON_SELECT", "legacy": "0", "stick_clicks": true, "want": "BUTTON_START+BUTTON_SELECT", "window": false, "label": "Start + Select"},
++    {"name": "the other order, with KEYCODE_", "combo": "KEYCODE_BUTTON_SELECT+KEYCODE_BUTTON_START", "legacy": "", "stick_clicks": true, "want": "BUTTON_START+BUTTON_SELECT", "window": false, "label": "Start + Select"},
++    {"name": "L3 + R3", "combo": "BUTTON_THUMBL+BUTTON_THUMBR", "legacy": "", "stick_clicks": true, "want": "BUTTON_THUMBL+BUTTON_THUMBR", "window": true, "label": "L3 + R3"},
++    {"name": "R3 + L3 is L3 + R3", "combo": "BUTTON_THUMBR+BUTTON_THUMBL", "legacy": "", "stick_clicks": true, "want": "BUTTON_THUMBL+BUTTON_THUMBR", "window": true, "label": "L3 + R3"},
++    {"name": "L3 + R3 without stick clicks: Start + Select", "combo": "BUTTON_THUMBL+BUTTON_THUMBR", "legacy": "0", "stick_clicks": false, "want": "BUTTON_START+BUTTON_SELECT", "window": false, "label": "Start + Select"},
++    {"name": "Off, whatever the old switch says", "combo": "NONE", "legacy": "1", "stick_clicks": true, "want": "NONE", "window": false, "label": ""},
++    {"name": "Off without stick clicks", "combo": "NONE", "legacy": "", "stick_clicks": false, "want": "NONE", "window": false, "label": ""},
++    {"name": "a mixed pair", "combo": "BUTTON_START+BUTTON_THUMBR", "legacy": "", "stick_clicks": true, "want": "BUTTON_START+BUTTON_THUMBR", "window": true, "label": "Start + R3"},
++    {"name": "a mixed pair without stick clicks: Start + Select", "combo": "BUTTON_SELECT+BUTTON_THUMBL", "legacy": "", "stick_clicks": false, "want": "BUTTON_START+BUTTON_SELECT", "window": false, "label": "Start + Select"},
++    {"name": "not a combo button: the old switch", "combo": "BUTTON_A+BUTTON_B", "legacy": "0", "stick_clicks": true, "want": "NONE", "window": false, "label": ""},
++    {"name": "one button twice: the old switch", "combo": "BUTTON_START+BUTTON_START", "legacy": "", "stick_clicks": true, "want": "BUTTON_START+BUTTON_SELECT", "window": false, "label": "Start + Select"},
++    {"name": "three buttons: the old switch", "combo": "BUTTON_START+BUTTON_SELECT+BUTTON_THUMBL", "legacy": "", "stick_clicks": true, "want": "BUTTON_START+BUTTON_SELECT", "window": false, "label": "Start + Select"},
++    {"name": "one button: the old switch", "combo": "BUTTON_THUMBL", "legacy": "0", "stick_clicks": true, "want": "NONE", "window": false, "label": ""},
++    {"name": "none in lower case is not Off", "combo": "none", "legacy": "", "stick_clicks": true, "want": "BUTTON_START+BUTTON_SELECT", "window": false, "label": "Start + Select"}
++  ],
++  "combo_step_note": "Keys through the chord over a game (NanoHotkeyCombo.h step, ThimsyDeviceKeys.comboStep). A step's fresh defaults to down, dev to 0, can_arm to true, other_held and hotkey to false; held to the chord's own down state with this key's; combo to the sequence's, and a step's stays for the rest.",
++  "combo_step": [
++    {"name": "Start + Select: the second press arms, both up ends it", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "select", "down": false, "t": 500, "want": ["stop_hold"], "armed": true}, {"key": "start", "down": false, "t": 600, "want": ["stop_hold"], "armed": false}]},
++    {"name": "Start + Select has no window", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 2000, "want": ["stop_hold", "start_hold"], "armed": true}]},
++    {"name": "L3 + R3 150 ms apart arms", "combo": "BUTTON_THUMBL+BUTTON_THUMBR", "steps": [{"key": "l3", "down": true, "t": 0, "want": [], "armed": false}, {"key": "r3", "down": true, "t": 150, "want": ["stop_hold", "start_hold"], "armed": true}]},
++    {"name": "L3 + R3 210 ms apart does not", "combo": "BUTTON_THUMBL+BUTTON_THUMBR", "steps": [{"key": "l3", "down": true, "t": 0, "want": [], "armed": false}, {"key": "r3", "down": true, "t": 210, "want": [], "armed": false}, {"key": "r1", "down": true, "t": 300, "hotkey": true, "want": [], "armed": false}]},
++    {"name": "another pad button held: no chord", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "other_held": true, "want": [], "armed": false}]},
++    {"name": "not over a game, or Controller Bindings off: no chord", "combo": "BUTTON_THUMBL+BUTTON_THUMBR", "steps": [{"key": "l3", "down": true, "t": 0, "want": [], "armed": false}, {"key": "r3", "down": true, "t": 50, "can_arm": false, "want": [], "armed": false}]},
++    {"name": "both from one controller", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "dev": 3, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "dev": 4, "want": [], "armed": false}, {"key": "start", "down": false, "t": 100, "dev": 3, "want": [], "armed": false}, {"key": "start", "down": true, "t": 150, "dev": 4, "want": ["stop_hold", "start_hold"], "armed": true}]},
++    {"name": "Off: nothing", "combo": "NONE", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": [], "armed": false}, {"key": "r1", "down": true, "t": 100, "hotkey": true, "want": [], "armed": false}]},
++    {"name": "a hotkey button runs its hotkey", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "r1", "down": true, "t": 100, "hotkey": true, "want": ["stop_hold", "hotkey"], "armed": true}]},
++    {"name": "a button that is no hotkey's ends the hold and goes on", "combo": "BUTTON_THUMBL+BUTTON_THUMBR", "steps": [{"key": "l3", "down": true, "t": 0, "want": [], "armed": false}, {"key": "r3", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "a", "down": true, "t": 100, "want": ["stop_hold"], "armed": true}]},
++    {"name": "a combo button set as a hotkey's is never combo + itself", "combo": "BUTTON_THUMBL+BUTTON_THUMBR", "steps": [{"key": "l3", "down": true, "t": 0, "want": [], "armed": false}, {"key": "r3", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "r3", "down": false, "t": 100, "want": ["stop_hold"], "armed": true}, {"key": "r3", "down": true, "t": 200, "hotkey": true, "want": ["stop_hold"], "armed": true}]},
++    {"name": "held past the hold: the quit runs, release cancels nothing", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "select", "down": false, "t": 3100, "want": [], "armed": true}, {"key": "start", "down": false, "t": 3200, "want": [], "armed": false}]},
++    {"name": "a repeat changes nothing", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "start", "down": true, "t": 600, "fresh": false, "want": [], "armed": true}, {"key": "r1", "down": true, "t": 700, "fresh": false, "hotkey": true, "want": [], "armed": true}]},
++    {"name": "key-ups that went missing drop the chord", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "r1", "down": true, "t": 500, "held": [false, false], "hotkey": true, "want": ["stop_hold"], "armed": false}, {"key": "r1", "down": true, "t": 600, "hotkey": true, "want": [], "armed": false}]},
++    {"name": "pressed again with the other's key-up missing: no chord", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "select", "down": true, "t": 600, "held": [false, true], "want": [], "armed": false}]},
++    {"name": "the combo changed while armed: dropped", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "select", "down": true, "t": 50, "want": ["stop_hold", "start_hold"], "armed": true}, {"key": "a", "down": true, "t": 100, "combo": "BUTTON_THUMBL+BUTTON_THUMBR", "want": ["stop_hold"], "armed": false}, {"key": "r1", "down": true, "t": 200, "hotkey": true, "want": [], "armed": false}]},
++    {"name": "the combo changed while not armed: starts over", "combo": "BUTTON_START+BUTTON_SELECT", "steps": [{"key": "start", "down": true, "t": 0, "want": [], "armed": false}, {"key": "l3", "down": true, "t": 50, "combo": "BUTTON_THUMBL+BUTTON_THUMBR", "want": [], "armed": false}, {"key": "r3", "down": true, "t": 100, "want": ["stop_hold", "start_hold"], "armed": true}]}
++  ],
++  "combo_other_buttons_note": "The pad buttons (Android keycodes) whose being held keeps the combo from chording (ThimsyDeviceKeys.comboOtherButtons)",
++  "combo_other_buttons": [
++    {"combo": "BUTTON_START+BUTTON_SELECT", "lacks": [108, 109], "has": [96, 97, 99, 100, 102, 103, 104, 105, 106, 107, 19, 20, 21, 22]},
++    {"combo": "BUTTON_THUMBL+BUTTON_THUMBR", "lacks": [106, 107], "has": [96, 97, 99, 100, 102, 103, 104, 105, 108, 109, 19, 20, 21, 22]}
++  ],
++  "ra_combo_note": "RetroArch's input_menu_toggle_gamepad_combo over the config files one sync covers, by their values (\"\" for none or not readable), with one marker for all of them (NanoHotkeyCombo.h raComboPass). A card copy of a moved file carries Nano's 7: [\"2\", \"7\"] with the marker is put back",
++  "ra_combo": [
++    {"active": true, "marked": false, "cur": ["2"], "write": ["7"], "marked_after": true},
++    {"active": true, "marked": true, "cur": ["7"], "write": [""], "marked_after": true},
++    {"active": true, "marked": true, "cur": ["2"], "write": ["7"], "marked_after": true},
++    {"active": true, "marked": false, "cur": ["7"], "write": [""], "marked_after": false},
++    {"active": true, "marked": false, "cur": ["0"], "write": [""], "marked_after": false},
++    {"active": true, "marked": true, "cur": ["4"], "write": [""], "marked_after": false},
++    {"active": true, "marked": true, "cur": [""], "write": [""], "marked_after": true},
++    {"active": false, "marked": true, "cur": ["7"], "write": ["2"], "marked_after": false},
++    {"active": false, "marked": false, "cur": ["7"], "write": [""], "marked_after": false},
++    {"active": false, "marked": true, "cur": ["4"], "write": [""], "marked_after": false},
++    {"active": false, "marked": false, "cur": ["2"], "write": [""], "marked_after": false},
++    {"active": false, "marked": true, "cur": [""], "write": [""], "marked_after": true},
++    {"active": true, "marked": false, "cur": ["2", "2"], "write": ["7", "7"], "marked_after": true},
++    {"active": true, "marked": true, "cur": ["7", "7"], "write": ["", ""], "marked_after": true},
++    {"active": false, "marked": true, "cur": ["7", "7"], "write": ["2", "2"], "marked_after": false},
++    {"active": false, "marked": true, "cur": ["2", "7"], "write": ["", "2"], "marked_after": false},
++    {"active": true, "marked": true, "cur": ["4", "7"], "write": ["", ""], "marked_after": true},
++    {"active": true, "marked": true, "cur": ["4", "4"], "write": ["", ""], "marked_after": false},
++    {"active": true, "marked": true, "cur": ["4", ""], "write": ["", ""], "marked_after": true},
++    {"active": true, "marked": false, "cur": ["7", "2"], "write": ["", "7"], "marked_after": true},
++    {"active": false, "marked": true, "cur": ["7", ""], "write": ["2", ""], "marked_after": true},
++    {"active": false, "marked": true, "cur": ["7", "4"], "write": ["2", ""], "marked_after": false}
++  ],
++  "chords_note": "Key sequences through the function button's chords over a game (ThimsyHotkeyController on Android, thimsy-padd's Chords on Linux), for the rules that live outside the shared headers (function + Start, the Button Map Button, the hotkeys by position, the Quit Game Button's 1 s, the emergency hold with the menu shown). A step is {t, key, down} with key one of function, south, east, north, west (positions), l1, r1, l2, r2, l3, r3, start, select; or {t, tick: true}, time moving on with no key. Settings, each optional: hotkeys (Universal Hotkeys, default true), quithold (Hold to Quit, true), save, load, fastforward, rewind, quit, buttonmap (the stored values; defaults BUTTON_R1, BUTTON_L1, BUTTON_R2, BUTTON_L2, NONE, FACE_SOUTH), swap (ABXY Swap, false), menu (the Quick Menu shown, false), game (a game in front, true). want: every action in order, summon N, hotkey NAME, quit or emergency.",
++  "chords": [
++    {"name": "a tap opens the Quick Menu", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 200, "key": "function", "down": false}], "want": ["summon 1"]},
++    {"name": "function + Start: Applications", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "start", "down": true}, {"t": 150, "key": "start", "down": false}, {"t": 300, "key": "function", "down": false}], "want": ["summon 2"]},
++    {"name": "function + Start with Universal Hotkeys off: still Applications", "hotkeys": false, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "start", "down": true}, {"t": 150, "key": "start", "down": false}, {"t": 300, "key": "function", "down": false}], "want": ["summon 2"]},
++    {"name": "function + the Button Map Button (the bottom one by default): the button map", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "south", "down": true}, {"t": 150, "key": "south", "down": false}, {"t": 300, "key": "function", "down": false}], "want": ["summon 3"]},
++    {"name": "the Button Map Button is a position, whatever ABXY Swap says", "swap": true, "buttonmap": "FACE_WEST", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "west", "down": true}, {"t": 150, "key": "west", "down": false}, {"t": 300, "key": "function", "down": false}], "want": ["summon 3"]},
++    {"name": "the Button Map Button with Universal Hotkeys off: still the button map", "hotkeys": false, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "south", "down": true}, {"t": 150, "key": "south", "down": false}, {"t": 300, "key": "function", "down": false}], "want": ["summon 3"]},
++    {"name": "function + R1: save state", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "r1", "down": true}, {"t": 150, "key": "r1", "down": false}, {"t": 300, "key": "function", "down": false}], "want": ["hotkey save_state"]},
++    {"name": "function + L2: rewind", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "l2", "down": true}, {"t": 150, "key": "l2", "down": false}, {"t": 300, "key": "function", "down": false}], "want": ["hotkey rewind"]},
++    {"name": "Universal Hotkeys off: function + R1 runs nothing", "hotkeys": false, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "r1", "down": true}, {"t": 150, "key": "r1", "down": false}, {"t": 300, "key": "function", "down": false}], "want": []},
++    {"name": "BUTTON_Y is the top button, as Android's keycode is", "save": "BUTTON_Y", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "west", "down": true}, {"t": 150, "key": "west", "down": false}, {"t": 300, "key": "function", "down": false}, {"t": 400, "key": "function", "down": true}, {"t": 500, "key": "north", "down": true}, {"t": 550, "key": "north", "down": false}, {"t": 700, "key": "function", "down": false}], "want": ["hotkey save_state"]},
++    {"name": "BUTTON_X is the left button", "load": "KEYCODE_BUTTON_X", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "west", "down": true}, {"t": 150, "key": "west", "down": false}, {"t": 300, "key": "function", "down": false}], "want": ["hotkey load_state"]},
++    {"name": "a hotkey is matched as games see the button: BUTTON_A under ABXY Swap is the right one", "swap": true, "save": "BUTTON_A", "buttonmap": "FACE_NORTH", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "east", "down": true}, {"t": 150, "key": "east", "down": false}, {"t": 300, "key": "function", "down": false}], "want": ["hotkey save_state"]},
++    {"name": "the Quit Game Button held 1 s quits", "quit": "BUTTON_Y", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "north", "down": true}, {"t": 1099, "tick": true}, {"t": 1100, "tick": true}], "want": ["quit"]},
++    {"name": "the Quit Game Button let go sooner: nothing", "quit": "BUTTON_Y", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "north", "down": true}, {"t": 900, "key": "north", "down": false}, {"t": 2000, "tick": true}, {"t": 2100, "key": "function", "down": false}], "want": []},
++    {"name": "the function button held 3 s on its own quits; its release opens nothing", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 2999, "tick": true}, {"t": 3000, "tick": true}, {"t": 3500, "key": "function", "down": false}], "want": ["quit"]},
++    {"name": "another key during the hold cancels it", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "north", "down": true}, {"t": 200, "key": "north", "down": false}, {"t": 3000, "tick": true}, {"t": 5000, "key": "function", "down": false}], "want": []},
++    {"name": "Hold to Quit off: held 10 s is the emergency", "quithold": false, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 3000, "tick": true}, {"t": 9999, "tick": true}, {"t": 10000, "tick": true}, {"t": 10100, "key": "function", "down": false}], "want": ["emergency"]},
++    {"name": "Universal Hotkeys off: no hold to quit, and a tap within 10 s opens the Quick Menu", "hotkeys": false, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 5000, "tick": true}, {"t": 9000, "key": "function", "down": false}], "want": ["summon 1"]},
++    {"name": "a key held before the function button passes; the tap still opens the Quick Menu", "steps": [{"t": 0, "key": "r1", "down": true}, {"t": 100, "key": "function", "down": true}, {"t": 200, "key": "r1", "down": false}, {"t": 300, "key": "function", "down": false}], "want": ["summon 1"]},
++    {"name": "menu shown: a tap closes it", "menu": true, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 200, "key": "function", "down": false}], "want": ["summon 1"]},
++    {"name": "menu shown: held 10 s is the emergency, never a quit", "menu": true, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 3000, "tick": true}, {"t": 10000, "tick": true}, {"t": 10500, "key": "function", "down": false}], "want": ["emergency"]},
++    {"name": "menu shown: a key with the function button goes to the menu, and the release opens nothing", "menu": true, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "r1", "down": true}, {"t": 150, "key": "r1", "down": false}, {"t": 300, "key": "function", "down": false}], "want": []},
++    {"name": "menu shown and no game (intercept left on): the 10 s hold still gives the pad back", "menu": true, "game": false, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 10000, "tick": true}, {"t": 10500, "key": "function", "down": false}], "want": ["emergency"]}
 +  ]
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/table.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/table.json
@@ -167165,6 +167690,35 @@ index 00000000000..9702e586990
 +<v39>${v38}${v38}</v39>
 +</variables><view name="system"><text name="t"><text>${v39}</text></text></view></theme>
 \ No newline at end of file
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/padclass/nodes.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/padclass/nodes.json
+new file mode 100644
+index 00000000000..7d7ca54bbb0
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/padclass/nodes.json
+@@ -0,0 +1,23 @@
++{
++  "note": "Which input nodes are a pad to take: thimsy-padd's core/PadClass.h classifyNode on Linux, base gammapad's grab rule on Android (controller_layout_plan.md 1.3), so the same pads are taken on both builds. padd's padclass_test runs this table; gammapad's host test can once its grab decision is pure. A node: name, phys, bus (BUS_* number), path (its real sysfs path: under /devices/virtual/input/ is a uinput device, under /devices/virtual/misc/uhid/ a Bluetooth LE pad and real), keys and abs (the kernel's names; ev is EV_KEY and EV_ABS when they are not empty), props (INPUT_PROP_* names), capture (the names in Devices to Capture, persist.gammaos.gamepad.devices). want: external or ignore; reason, for ignore: virtual, own_mirror, sensor, pointer, no_gamepad_button or no_stick_or_hat.",
++  "nodes": [
++    {"name": "an Xbox 360 pad through xpad", "node": {"name": "Microsoft X-Box 360 pad", "phys": "usb-xhci-hcd.0.auto-1/input0", "bus": 3, "path": "/sys/devices/platform/usbhost/fcc00000.dwc3/xhci-hcd.0.auto/usb1/1-1/1-1:1.0/input/input7/event7", "keys": ["BTN_SOUTH", "BTN_EAST", "BTN_NORTH", "BTN_WEST", "BTN_TL", "BTN_TR", "BTN_SELECT", "BTN_START", "BTN_MODE", "BTN_THUMBL", "BTN_THUMBR"], "abs": ["ABS_X", "ABS_Y", "ABS_Z", "ABS_RX", "ABS_RY", "ABS_RZ", "ABS_HAT0X", "ABS_HAT0Y"]}, "want": "external"},
++    {"name": "a DualShock 4 through hid-playstation", "node": {"name": "Sony Interactive Entertainment Wireless Controller", "phys": "usb-xhci-hcd.0.auto-1/input0", "bus": 5, "path": "/sys/devices/platform/fe650000.serial/serial1/serial1-0/bluetooth/hci0/hci0:11/0005:054C:09CC.0002/input/input9/event9", "keys": ["BTN_SOUTH", "BTN_EAST", "BTN_NORTH", "BTN_WEST", "BTN_TL", "BTN_TR", "BTN_TL2", "BTN_TR2", "BTN_SELECT", "BTN_START", "BTN_MODE", "BTN_THUMBL", "BTN_THUMBR"], "abs": ["ABS_X", "ABS_Y", "ABS_Z", "ABS_RX", "ABS_RY", "ABS_RZ", "ABS_HAT0X", "ABS_HAT0Y"]}, "want": "external"},
++    {"name": "a Switch Pro through hid-nintendo", "node": {"name": "Nintendo Switch Pro Controller", "phys": "usb-xhci-hcd.0.auto-1/input0", "bus": 3, "path": "/sys/devices/platform/usbhost/fcc00000.dwc3/xhci-hcd.0.auto/usb1/1-1/1-1:1.0/input/input7/event7", "keys": ["BTN_SOUTH", "BTN_EAST", "BTN_NORTH", "BTN_WEST", "BTN_TL", "BTN_TR", "BTN_TL2", "BTN_TR2", "BTN_SELECT", "BTN_START", "BTN_MODE", "BTN_THUMBL", "BTN_THUMBR", "BTN_Z"], "abs": ["ABS_X", "ABS_Y", "ABS_RX", "ABS_RY", "ABS_HAT0X", "ABS_HAT0Y"]}, "want": "external"},
++    {"name": "a pad with a hat and no stick", "node": {"name": "USB Gamepad", "phys": "usb-xhci-hcd.0.auto-1/input0", "bus": 3, "path": "/sys/devices/platform/usbhost/fcc00000.dwc3/xhci-hcd.0.auto/usb1/1-1/1-1:1.0/input/input7/event7", "keys": ["BTN_SOUTH", "BTN_EAST", "BTN_START", "BTN_SELECT"], "abs": ["ABS_HAT0X", "ABS_HAT0Y"]}, "want": "external"},
++    {"name": "a Bluetooth LE pad, which BlueZ makes through uhid with its real bus", "node": {"name": "Xbox Wireless Controller", "phys": "a0:b1:c2:d3:e4:f5", "bus": 5, "path": "/sys/devices/virtual/misc/uhid/0005:045E:0B13.0001/input/input20/event11", "keys": ["BTN_SOUTH", "BTN_EAST", "BTN_NORTH", "BTN_WEST", "BTN_TL", "BTN_TR", "BTN_SELECT", "BTN_START", "BTN_MODE", "BTN_THUMBL", "BTN_THUMBR"], "abs": ["ABS_X", "ABS_Y", "ABS_Z", "ABS_RX", "ABS_RY", "ABS_RZ", "ABS_HAT0X", "ABS_HAT0Y"]}, "want": "external"},
++    {"name": "a port's uinput pad (gptokeyb's), under /devices/virtual/input", "node": {"name": "Microsoft X-Box 360 pad", "phys": "", "bus": 3, "path": "/sys/devices/virtual/input/input31/event13", "keys": ["BTN_SOUTH", "BTN_EAST", "BTN_NORTH", "BTN_WEST", "BTN_TL", "BTN_TR", "BTN_SELECT", "BTN_START", "BTN_MODE", "BTN_THUMBL", "BTN_THUMBR"], "abs": ["ABS_X", "ABS_Y", "ABS_Z", "ABS_RX", "ABS_RY", "ABS_RZ", "ABS_HAT0X", "ABS_HAT0Y"]}, "want": "ignore", "reason": "virtual"},
++    {"name": "a uinput device on BUS_VIRTUAL", "node": {"name": "Some Virtual Pad", "phys": "", "bus": 6, "path": "/sys/devices/virtual/input/input31/event13", "keys": ["BTN_SOUTH", "BTN_EAST", "BTN_NORTH", "BTN_WEST", "BTN_TL", "BTN_TR", "BTN_SELECT", "BTN_START", "BTN_MODE", "BTN_THUMBL", "BTN_THUMBR"], "abs": ["ABS_X", "ABS_Y", "ABS_Z", "ABS_RX", "ABS_RY", "ABS_RZ", "ABS_HAT0X", "ABS_HAT0Y"]}, "want": "ignore", "reason": "virtual"},
++    {"name": "Devices to Capture never takes a virtual device", "node": {"name": "Some Virtual Pad", "phys": "", "bus": 6, "path": "/sys/devices/virtual/input/input31/event13", "keys": ["BTN_SOUTH", "BTN_EAST", "BTN_NORTH", "BTN_WEST", "BTN_TL", "BTN_TR", "BTN_SELECT", "BTN_START", "BTN_MODE", "BTN_THUMBL", "BTN_THUMBR"], "abs": ["ABS_X", "ABS_Y", "ABS_Z", "ABS_RX", "ABS_RY", "ABS_RZ", "ABS_HAT0X", "ABS_HAT0Y"], "capture": ["Some Virtual Pad"]}, "want": "ignore", "reason": "virtual"},
++    {"name": "padd's own mirror, known by its phys when the path cannot tell", "node": {"name": "Microsoft X-Box 360 pad", "phys": "thimsy-padd/p2/usb-xhci-hcd.0.auto-1/input0", "bus": 3, "path": "/sys/devices/platform/usbhost/fcc00000.dwc3/xhci-hcd.0.auto/usb1/1-1/1-1:1.0/input/input7/event7", "keys": ["BTN_SOUTH", "BTN_EAST", "BTN_NORTH", "BTN_WEST", "BTN_TL", "BTN_TR", "BTN_SELECT", "BTN_START", "BTN_MODE", "BTN_THUMBL", "BTN_THUMBR"], "abs": ["ABS_X", "ABS_Y", "ABS_Z", "ABS_RX", "ABS_RY", "ABS_RZ", "ABS_HAT0X", "ABS_HAT0Y"]}, "want": "ignore", "reason": "own_mirror"},
++    {"name": "Thimsy Gamepad, even named in Devices to Capture", "node": {"name": "Thimsy Gamepad", "phys": "thimsy-padd/p1", "bus": 3, "path": "/sys/devices/platform/usbhost/fcc00000.dwc3/xhci-hcd.0.auto/usb1/1-1/1-1:1.0/input/input7/event7", "keys": ["BTN_SOUTH", "BTN_EAST", "BTN_NORTH", "BTN_WEST", "BTN_TL", "BTN_TR", "BTN_SELECT", "BTN_START", "BTN_MODE", "BTN_THUMBL", "BTN_THUMBR"], "abs": ["ABS_X", "ABS_Y", "ABS_Z", "ABS_RX", "ABS_RY", "ABS_RZ", "ABS_HAT0X", "ABS_HAT0Y"], "capture": ["Thimsy Gamepad"]}, "want": "ignore", "reason": "own_mirror"},
++    {"name": "thimsy-padd/ inside a phys is not the prefix", "node": {"name": "Microsoft X-Box 360 pad", "phys": "usb-xhci-hcd.0.auto-1/input0/thimsy-padd/", "bus": 3, "path": "/sys/devices/platform/usbhost/fcc00000.dwc3/xhci-hcd.0.auto/usb1/1-1/1-1:1.0/input/input7/event7", "keys": ["BTN_SOUTH", "BTN_EAST", "BTN_NORTH", "BTN_WEST", "BTN_TL", "BTN_TR", "BTN_SELECT", "BTN_START", "BTN_MODE", "BTN_THUMBL", "BTN_THUMBR"], "abs": ["ABS_X", "ABS_Y", "ABS_Z", "ABS_RX", "ABS_RY", "ABS_RZ", "ABS_HAT0X", "ABS_HAT0Y"]}, "want": "external"},
++    {"name": "a DualShock 4's motion sensors", "node": {"name": "Sony Interactive Entertainment Wireless Controller Motion Sensors", "phys": "usb-xhci-hcd.0.auto-1/input0", "bus": 5, "path": "/sys/devices/platform/usbhost/fcc00000.dwc3/xhci-hcd.0.auto/usb1/1-1/1-1:1.0/input/input7/event7", "keys": [], "abs": ["ABS_X", "ABS_Y", "ABS_Z", "ABS_RX", "ABS_RY", "ABS_RZ"], "props": ["INPUT_PROP_ACCELEROMETER"]}, "want": "ignore", "reason": "sensor"},
++    {"name": "a DualShock 4's touchpad", "node": {"name": "Sony Interactive Entertainment Wireless Controller Touchpad", "phys": "usb-xhci-hcd.0.auto-1/input0", "bus": 5, "path": "/sys/devices/platform/usbhost/fcc00000.dwc3/xhci-hcd.0.auto/usb1/1-1/1-1:1.0/input/input7/event7", "keys": ["BTN_LEFT", "BTN_TOUCH", "BTN_TOOL_FINGER", "BTN_TOOL_DOUBLETAP"], "abs": ["ABS_X", "ABS_Y", "ABS_MT_SLOT", "ABS_MT_POSITION_X", "ABS_MT_POSITION_Y"], "props": ["INPUT_PROP_POINTER", "INPUT_PROP_BUTTONPAD"]}, "want": "ignore", "reason": "pointer"},
++    {"name": "a touchpad named in Devices to Capture is still a pointer", "node": {"name": "Sony Interactive Entertainment Wireless Controller Touchpad", "phys": "usb-xhci-hcd.0.auto-1/input0", "bus": 5, "path": "/sys/devices/platform/usbhost/fcc00000.dwc3/xhci-hcd.0.auto/usb1/1-1/1-1:1.0/input/input7/event7", "keys": ["BTN_LEFT", "BTN_TOUCH"], "abs": ["ABS_X", "ABS_Y"], "props": ["INPUT_PROP_POINTER", "INPUT_PROP_BUTTONPAD"], "capture": ["Sony Interactive Entertainment Wireless Controller Touchpad"]}, "want": "ignore", "reason": "pointer"},
++    {"name": "a USB keyboard", "node": {"name": "USB Keyboard", "phys": "usb-xhci-hcd.0.auto-1/input0", "bus": 3, "path": "/sys/devices/platform/usbhost/fcc00000.dwc3/xhci-hcd.0.auto/usb1/1-1/1-1:1.0/input/input7/event7", "keys": ["KEY_A", "KEY_ENTER", "KEY_ESC"], "abs": []}, "want": "ignore", "reason": "no_gamepad_button"},
++    {"name": "an old HID joystick with BTN_TRIGGER and no BTN_GAMEPAD", "node": {"name": "Generic USB Joystick", "phys": "usb-xhci-hcd.0.auto-1/input0", "bus": 3, "path": "/sys/devices/platform/usbhost/fcc00000.dwc3/xhci-hcd.0.auto/usb1/1-1/1-1:1.0/input/input7/event7", "keys": ["BTN_TRIGGER", "BTN_THUMB", "BTN_THUMB2"], "abs": ["ABS_X", "ABS_Y", "ABS_HAT0X", "ABS_HAT0Y"]}, "want": "ignore", "reason": "no_gamepad_button"},
++    {"name": "the same joystick named in Devices to Capture", "node": {"name": "Generic USB Joystick", "phys": "usb-xhci-hcd.0.auto-1/input0", "bus": 3, "path": "/sys/devices/platform/usbhost/fcc00000.dwc3/xhci-hcd.0.auto/usb1/1-1/1-1:1.0/input/input7/event7", "keys": ["BTN_TRIGGER", "BTN_THUMB", "BTN_THUMB2"], "abs": ["ABS_X", "ABS_Y"], "capture": ["Other", "Generic USB Joystick"]}, "want": "external"},
++    {"name": "gamepad buttons and no stick or hat", "node": {"name": "Some Button Box", "phys": "usb-xhci-hcd.0.auto-1/input0", "bus": 3, "path": "/sys/devices/platform/usbhost/fcc00000.dwc3/xhci-hcd.0.auto/usb1/1-1/1-1:1.0/input/input7/event7", "keys": ["BTN_SOUTH", "BTN_EAST", "BTN_NORTH", "BTN_WEST", "BTN_TL", "BTN_TR", "BTN_SELECT", "BTN_START", "BTN_MODE", "BTN_THUMBL", "BTN_THUMBR"], "abs": []}, "want": "ignore", "reason": "no_stick_or_hat"}
++  ]
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/retroarch/config/Snes9x/Snes9x.cfg b/frameworks/base/cmds/gammaos-nano/test/fixtures/retroarch/config/Snes9x/Snes9x.cfg
 new file mode 100644
 index 00000000000..cba02f808b1
@@ -168515,6 +169069,157 @@ index 00000000000..951c97497b6
 +TEST(DsScreenLayout, FitOneNoSurface) {
 +    const Rect r = fitOne(0, 0);
 +    EXPECT_LE(r.w, 0.0f);
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoAbxy_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAbxy_test.cpp
+new file mode 100644
+index 00000000000..86901663a0b
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAbxy_test.cpp
+@@ -0,0 +1,145 @@
++// NanoAbxy.h: Nano reading each pad's face buttons by its print (A confirms), from gammapad's source
++// tag on Android and thimsy-padd's on Linux (docs/linux/controls.md 5.4). Driven through unswapWith
++// with a fake pad check and a fake ABXY Swap, so no device and no property is needed: both builds run
++// it (Android's host tests and the fork's).
++
++#include <gtest/gtest.h>
++
++#include <linux/input.h>
++
++#include "NanoAbxy.h"
++
++using namespace nanoabxy;
++
++namespace {
++
++// Every case its own key into the shared state table, cleared first.
++int freshFd(int fd) {
++    forget(fd);
++    stateOf(fd).tag.store(0);
++    return fd;
++}
++
++input_event key(int code, int value) {
++    input_event ev = {};
++    ev.type = EV_KEY;
++    ev.code = (unsigned short)code;
++    ev.value = value;
++    return ev;
++}
++
++input_event tag(int value) {
++    input_event ev = {};
++    ev.type = EV_MSC;
++    ev.code = MSC_SERIAL;
++    ev.value = value;
++    return ev;
++}
++
++// One event through unswapWith; returns the code it leaves.
++int decode(int fd, input_event ev, bool pad, bool swap) {
++    unswapWith(fd, ev, [pad](int) { return pad; }, [swap]() { return swap; });
++    return ev.code;
++}
++
++}  // namespace
++
++TEST(Abxy, TagAndSwapDecideTheCodeOnAPad) {
++    // gammapad (and padd) give every pad's face buttons by position; Nano wants the print.
++    struct Case {
++        int tag;    // 0: no tag seen yet (taken as Nintendo)
++        bool swap;
++        int in, want;
++    };
++    const Case kCases[] = {
++        {1, false, BTN_A, BTN_B},  // a Nintendo print: the bottom button is printed B
++        {1, false, BTN_X, BTN_Y},
++        {2, false, BTN_A, BTN_A},  // an Xbox print: as given
++        {2, false, BTN_Y, BTN_Y},
++        {1, true, BTN_A, BTN_A},   // ABXY Swap undoes the Nintendo flip
++        {2, true, BTN_A, BTN_B},   // and flips an Xbox print
++        {2, true, BTN_X, BTN_Y},
++        {0, false, BTN_B, BTN_A},  // no tag yet: Nintendo
++    };
++    int fd = 900;
++    for (const Case& c : kCases) {
++        SCOPED_TRACE(testing::Message() << "tag " << c.tag << " swap " << c.swap << " code " << c.in);
++        freshFd(++fd);
++        if (c.tag) decode(fd, tag(c.tag), true, c.swap);
++        EXPECT_EQ(decode(fd, key(c.in, 1), true, c.swap), c.want);
++        EXPECT_EQ(decode(fd, key(c.in, 0), true, c.swap), c.want);  // the release, the same
++    }
++}
++
++TEST(Abxy, AReleaseTakesItsPressesCode) {
++    const int fd = freshFd(940);
++    decode(fd, tag(1), true, false);
++    EXPECT_EQ(decode(fd, key(BTN_A, 1), true, false), BTN_B);
++    // ABXY Swap turned on and another pad's tag in between: the release is still the press's.
++    decode(fd, tag(2), true, true);
++    EXPECT_EQ(decode(fd, key(BTN_A, 0), true, true), BTN_B);
++    // The next press follows the new state.
++    EXPECT_EQ(decode(fd, key(BTN_A, 1), true, true), BTN_B);
++    EXPECT_EQ(decode(fd, key(BTN_A, 0), true, false), BTN_B);
++    EXPECT_EQ(decode(fd, key(BTN_A, 1), true, false), BTN_A);
++}
++
++TEST(Abxy, ADeviceThatIsNoPadPassesUntouched) {
++    const int fd = freshFd(941);
++    decode(fd, tag(1), false, false);  // not a pad: its tag is not taken
++    EXPECT_EQ(stateOf(fd).tag.load(), 0);
++    EXPECT_EQ(decode(fd, key(BTN_A, 1), false, true), BTN_A);
++    EXPECT_EQ(decode(fd, key(BTN_A, 0), false, true), BTN_A);
++    EXPECT_EQ(modelCode(fd, BTN_A), BTN_A);
++    EXPECT_EQ(gameCode(fd, BTN_A), BTN_A);
++}
++
++TEST(Abxy, OtherKeysAndNoDescriptor) {
++    const int fd = freshFd(942);
++    decode(fd, tag(1), true, false);
++    EXPECT_EQ(decode(fd, key(BTN_TL, 1), true, false), BTN_TL);
++    EXPECT_EQ(decode(fd, key(BTN_START, 1), true, true), BTN_START);
++    input_event ev = key(BTN_A, 1);
++    unswapWith(-1, ev, [](int) { return true; }, []() { return true; });
++    EXPECT_EQ(ev.code, BTN_A);
++    EXPECT_FALSE(isGammapadPad(-1));
++}
++
++TEST(Abxy, ModelAndGameCodes) {
++    // An Xbox print's bottom button arrives as BTN_A and sits where the built-in pad's BTN_B does.
++    const int fd = freshFd(943);
++    decode(fd, tag(2), true, false);
++    const int code = decode(fd, key(BTN_A, 1), true, false);
++    EXPECT_EQ(code, BTN_A);
++    EXPECT_EQ(modelCode(fd, code), BTN_B);
++    EXPECT_EQ(gameCode(fd, code), BTN_B);
++    decode(fd, key(BTN_A, 0), true, false);
++    // With ABXY Swap the game gets the position swapped.
++    const int code2 = decode(fd, key(BTN_A, 1), true, true);
++    EXPECT_EQ(code2, BTN_B);
++    EXPECT_EQ(modelCode(fd, code2), BTN_A);
++    EXPECT_EQ(gameCode(fd, code2), BTN_B);
++}
++
++TEST(Abxy, EachTapKeyKeepsItsOwnState) {
++    // Linux's tap: one key per player, so two pads' tags and held buttons never mix.
++    const int p1 = freshFd(tapKey(1)), p2 = freshFd(tapKey(2));
++    EXPECT_NE(p1, p2);
++    input_event t1 = tag(1), t2 = tag(2);
++    unswapTagged(p1, t1);
++    unswapTagged(p2, t2);
++    EXPECT_EQ(stateOf(p1).tag.load(), 1);
++    EXPECT_EQ(stateOf(p2).tag.load(), 2);
++    // Swap from the property: unset on the host, off.
++    input_event a1 = key(BTN_A, 1), a2 = key(BTN_A, 1);
++    unswapTagged(p1, a1);
++    unswapTagged(p2, a2);
++    EXPECT_EQ(a1.code, BTN_B);
++    EXPECT_EQ(a2.code, BTN_A);
++    input_event r1 = key(BTN_A, 0);
++    unswapTagged(p1, r1);
++    EXPECT_EQ(r1.code, BTN_B);
++    EXPECT_EQ(tapKey(1), kTapKeyBase - 1);
++    EXPECT_EQ(tapKey(0), kTapKeyBase - 63);   // out of range: the last key
++    EXPECT_EQ(tapKey(64), kTapKeyBase - 63);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppFiles_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppFiles_test.cpp
 new file mode 100644
@@ -171589,10 +172294,10 @@ index 00000000000..49cec741224
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
 new file mode 100644
-index 00000000000..3b27a15e1eb
+index 00000000000..7f5ac64062b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
-@@ -0,0 +1,824 @@
+@@ -0,0 +1,867 @@
 +// The button map's core (button_map_overlay_plan.md §9.2): the pad model and ABXY Swap (T3), the
 +// context (T4), the trigger rules, the art catalogue and retropad.json, the browser list's drift
 +// guard against gammapad's BrowserMode (T7) and the Button Map Button setting (T8).
@@ -171615,6 +172320,7 @@ index 00000000000..3b27a15e1eb
 +#include "NanoButtonMap.h"
 +#include "NanoDeviceKeys.h"
 +#include "NanoJson.h"
++#include "NanoPadStandard.h"
 +#include "NanoSystemsHeal.h"
 +#include "nano_test_fs.h"
 +#include "nano_test_util.h"
@@ -171773,6 +172479,48 @@ index 00000000000..3b27a15e1eb
 +        EXPECT_EQ(304, southEvdev(m));
 +        EXPECT_EQ(96, southKeycode(m));
 +    }
++}
++
++// NanoPadStandard.h's table is what settingButton reads on a pad with no table entry: thimsy-padd
++// resolves the hotkey and Button Map settings with standardSettingButton on Linux, so it names the
++// same button as Nano's menus and as Android's keycode (BUTTON_Y the top one, BUTTON_X the left).
++TEST(ButtonMapPad, StandardTableIsWhatSettingButtonReads) {
++    for (int vendor : {0x045e, 0x054c, 0x057e, 0x2dc8, 0}) {
++        SCOPED_TRACE(vendor);
++        DeviceId d;
++        d.vendor = vendor;
++        const PadModel m = padModel(standardPadSpec(d), GamepadState());
++        for (const StandardButton& b : kStandardButtons) {
++            SCOPED_TRACE(b.name);
++            EXPECT_EQ(keycodeFromName(b.name), b.keycode);
++            EXPECT_EQ(standardSettingButton(b.name), b.phys);
++            EXPECT_EQ(standardSettingButton(std::string("KEYCODE_") + b.name), b.phys);
++            EXPECT_EQ(standardPhysOf(b.evdev), b.phys);
++            EXPECT_EQ(standardEvdevOf(b.phys), b.evdev);
++            if (!b.key) {
++                // A standard pad's L2 and R2 are its triggers: no key sends BUTTON_L2 there.
++                EXPECT_EQ(settingButton(b.name, m), Phys::kCount);
++                continue;
++            }
++            EXPECT_EQ(settingButton(b.name, m), b.phys);
++            const Input ev = m.input(b.phys, Input::kEvKey);
++            EXPECT_EQ(ev.kind, Input::kEvKey);
++            EXPECT_EQ(ev.code, b.evdev);
++        }
++        for (const char* face : {"FACE_SOUTH", "FACE_EAST", "FACE_NORTH", "FACE_WEST"}) {
++            EXPECT_EQ(standardSettingButton(face), settingButton(face, m)) << face;
++        }
++        for (const char* none : {"NONE", "DPAD_UP", "KEYCODE_DPAD_LEFT", "", "BUTTON_C", "bogus"}) {
++            EXPECT_EQ(standardSettingButton(none), Phys::kCount) << none;
++        }
++    }
++    EXPECT_EQ(standardSettingButton("BUTTON_Y"), Phys::North);
++    EXPECT_EQ(standardSettingButton("BUTTON_X"), Phys::West);
++    EXPECT_EQ(standardPhysOf(307), Phys::North);   // BTN_NORTH (= BTN_X)
++    EXPECT_EQ(standardPhysOf(306), Phys::kCount);  // BTN_C
++    EXPECT_EQ(swappedPhys(Phys::South), Phys::East);
++    EXPECT_EQ(swappedPhys(Phys::West), Phys::North);
++    EXPECT_EQ(swappedPhys(Phys::R1), Phys::R1);
 +}
 +
 +TEST(ButtonMapPad, SouthResolution) {
@@ -174591,6 +175339,173 @@ index 00000000000..73158c9b2b4
 +  EXPECT_EQ(Outcome::kWait, sync(env, defaults(false)));
 +  EXPECT_TRUE(granted.empty());
 +  EXPECT_EQ("psk=hunter2\n", get(root + "/data/system/secret.conf"));
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoHotkeyCombo_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoHotkeyCombo_test.cpp
+new file mode 100644
+index 00000000000..2909307157d
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoHotkeyCombo_test.cpp
+@@ -0,0 +1,161 @@
++// The hotkey combo (NanoHotkeyCombo.h): what the setting resolves to, the chord over a game and
++// RetroArch's menu combo, on the cases ThimsyDeviceKeys (PhoneWindowManager) is held to as well
++// (test/fixtures/devkeys/cases.json). Plain C++ and NanoJson: also built and run on the host.
++
++#include <gtest/gtest.h>
++
++#include <fstream>
++#include <sstream>
++#include <string>
++#include <vector>
++
++#include "NanoHotkeyCombo.h"
++#include "NanoJson.h"
++#include "nano_test_util.h"
++
++using namespace android;
++
++namespace {
++
++njson::Value cases() {
++    std::ifstream f(nanotest::fixture("devkeys/cases.json"), std::ios::binary);
++    std::ostringstream s;
++    s << f.rdbuf();
++    njson::Value doc;
++    EXPECT_TRUE(njson::parse(s.str(), &doc));
++    return doc;
++}
++
++// A step's key as a Linux code (what drastic-nano and Nano read).
++int linuxOf(const std::string& key) {
++    if (key == "start") return 315;
++    if (key == "select") return 314;
++    if (key == "l3") return 317;
++    if (key == "r3") return 318;
++    if (key == "a") return 304;
++    if (key == "r1") return 311;
++    return -1;
++}
++
++std::vector<std::string> acts(unsigned a) {
++    std::vector<std::string> out;
++    if (a & hkcombo::kStopHold) out.push_back("stop_hold");
++    if (a & hkcombo::kStartHold) out.push_back("start_hold");
++    if (a & hkcombo::kHotkey) out.push_back("hotkey");
++    return out;
++}
++
++}  // namespace
++
++TEST(HotkeyCombo, ResolveSharedCases) {
++    const njson::Value doc = cases();
++    const njson::Value* list = doc.find("hotkey_combo");
++    ASSERT_TRUE(list && list->isArray() && !list->arr.empty());
++    for (const auto& c : list->arr) {
++        const std::string name = c.getString("name");
++        const hkcombo::Combo combo =
++                hkcombo::resolve(c.getString("combo"), c.getString("legacy"), c.getBool("stick_clicks", true));
++        EXPECT_EQ(combo.value(), c.getString("want")) << name;
++        EXPECT_EQ(combo.window(), c.getBool("window")) << name;
++        EXPECT_EQ(combo.label(), c.getString("label")) << name;
++        EXPECT_EQ(combo.enabled, c.getString("want") != "NONE") << name;
++    }
++}
++
++TEST(HotkeyCombo, ButtonsAndSlots) {
++    hkcombo::Combo c;
++    ASSERT_TRUE(hkcombo::parse("BUTTON_THUMBR+BUTTON_THUMBL", &c));
++    EXPECT_EQ(c.value(), "BUTTON_THUMBL+BUTTON_THUMBR");
++    EXPECT_EQ(c.linuxCode(0), 317);
++    EXPECT_EQ(c.linuxCode(1), 318);
++    EXPECT_EQ(c.keycode(0), 106);
++    EXPECT_EQ(c.slotOfLinux(318), 1);
++    EXPECT_EQ(c.slotOfLinux(315), -1);
++    EXPECT_EQ(c.slotOfKeycode(106), 0);
++    EXPECT_EQ(hkcombo::startSelect().value(), hkcombo::kDefault);
++    EXPECT_EQ(hkcombo::startSelect().slotOfLinux(314), 1);   // BTN_SELECT
++    EXPECT_EQ(hkcombo::indexOfLinux(317), 2);
++    EXPECT_EQ(hkcombo::indexOfLinux(304), -1);
++    const hkcombo::Combo off;
++    EXPECT_EQ(off.value(), "NONE");
++    EXPECT_EQ(off.slotOfLinux(315), -1);
++    EXPECT_EQ(off.linuxCode(0), -1);
++    EXPECT_FALSE(off.window());
++}
++
++TEST(HotkeyCombo, ChordSharedCases) {
++    const njson::Value doc = cases();
++    const njson::Value* list = doc.find("combo_step");
++    ASSERT_TRUE(list && list->isArray() && !list->arr.empty());
++    for (const auto& seq : list->arr) {
++        const std::string name = seq.getString("name");
++        hkcombo::ChordState s;
++        std::string comboValue = seq.getString("combo");
++        int n = 0;
++        for (const auto& st : seq.find("steps")->arr) {
++            if (st.find("combo")) comboValue = st.getString("combo");
++            hkcombo::Combo combo;
++            ASSERT_TRUE(hkcombo::parse(comboValue, &combo)) << name;
++            hkcombo::ChordKey k;
++            k.slot = combo.slotOfLinux(linuxOf(st.getString("key")));
++            k.down = st.getBool("down");
++            k.fresh = st.getBool("fresh", k.down);
++            k.t = st.getInt("t");
++            k.dev = st.getInt("dev", 0);
++            k.canArm = st.getBool("can_arm", true);
++            k.otherHeld = st.getBool("other_held", false);
++            k.hotkey = st.getBool("hotkey", false);
++            const bool same = s.pair == combo.value();
++            for (int i = 0; i < 2; i++) k.held[i] = i == k.slot ? k.down : same && s.down[i];
++            if (const njson::Value* held = st.find("held")) {
++                for (int i = 0; i < 2; i++) k.held[i] = held->arr[i].b;
++            }
++            std::vector<std::string> want;
++            for (const auto& w : st.find("want")->arr) want.push_back(w.str);
++            const unsigned got = hkcombo::step(s, combo, k);
++            EXPECT_EQ(acts(got), want) << name << ", step " << n;
++            EXPECT_EQ(s.armed, st.getBool("armed")) << name << ", step " << n;
++            n++;
++        }
++    }
++}
++
++TEST(HotkeyCombo, ResetKeepsThePair) {
++    hkcombo::ChordState s;
++    hkcombo::ChordKey k;
++    k.slot = 0;
++    k.down = k.fresh = true;
++    k.canArm = true;
++    hkcombo::step(s, hkcombo::startSelect(), k);
++    k.slot = 1;
++    k.t = 10;
++    k.held[0] = k.held[1] = true;
++    EXPECT_EQ(hkcombo::step(s, hkcombo::startSelect(), k), unsigned(hkcombo::kStopHold | hkcombo::kStartHold));
++    hkcombo::reset(s);
++    EXPECT_FALSE(s.armed);
++    EXPECT_FALSE(s.down[0]);
++    EXPECT_EQ(s.pair, hkcombo::kDefault);
++}
++
++TEST(HotkeyCombo, RetroArchMenuComboSharedCases) {
++    const njson::Value doc = cases();
++    const njson::Value* list = doc.find("ra_combo");
++    ASSERT_TRUE(list && list->isArray() && !list->arr.empty());
++    for (const auto& c : list->arr) {
++        std::vector<std::string> cur, want;
++        for (const auto& v : c.find("cur")->arr) cur.push_back(v.str);
++        for (const auto& v : c.find("write")->arr) want.push_back(v.str);
++        std::string name = std::string(c.getBool("active") ? "active" : "not active") +
++                           (c.getBool("marked") ? ", marked:" : ":");
++        for (const auto& v : cur) name += " [" + v + "]";
++        const hkcombo::RaComboPass r = hkcombo::raComboPass(c.getBool("active"), c.getBool("marked"), cur);
++        EXPECT_EQ(r.write, want) << name;
++        EXPECT_EQ(r.marked, c.getBool("marked_after")) << name;
++    }
++    hkcombo::Combo lr;
++    ASSERT_TRUE(hkcombo::parse("BUTTON_THUMBL+BUTTON_THUMBR", &lr));
++    EXPECT_TRUE(hkcombo::raComboActive(lr, true));
++    EXPECT_FALSE(hkcombo::raComboActive(lr, false));   // Universal Hotkeys off puts RetroArch's back
++    EXPECT_FALSE(hkcombo::raComboActive(hkcombo::startSelect(), true));
++    EXPECT_FALSE(hkcombo::raComboActive(hkcombo::Combo(), true));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoI18n_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoI18n_test.cpp
 new file mode 100644

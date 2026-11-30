@@ -13,7 +13,10 @@
 #include <algorithm>
 #include <cstdint>
 
+#include "core/Mirror.h"
+#include "core/PadClass.h"
 #include "core/PadSpec.h"
+#include "core/Players.h"
 
 namespace padd {
 namespace {
@@ -21,6 +24,30 @@ namespace {
 void* intArg(unsigned long v) { return reinterpret_cast<void*>(static_cast<uintptr_t>(v)); }
 
 int realIoctl(int fd, unsigned long req, void* arg) { return ioctl(fd, req, arg); }
+
+// The built-in pad's handler seen as a pass-through one: FF_RUMBLE effects become RumbleEffects,
+// any other type is refused, and FF_AUTOCENTER is ignored.
+class RumbleAdapter : public UinputSink::FfPassHandler {
+ public:
+    explicit RumbleAdapter(UinputSink::FfHandler* h) : h_(h) {}
+    int upload(const struct ff_effect& effect) override {
+        if (effect.type != FF_RUMBLE) return -EINVAL;
+        RumbleEffect e;
+        e.id = effect.id;
+        e.strong = effect.u.rumble.strong_magnitude;
+        e.weak = effect.u.rumble.weak_magnitude;
+        e.lengthMs = effect.replay.length;
+        e.delayMs = effect.replay.delay;
+        return h_->upload(e);
+    }
+    int erase(int id) override { return h_->erase(id); }
+    void play(int id, int count) override { h_->play(id, count); }
+    void gain(uint16_t g) override { h_->gain(g); }
+    void autocenter(uint16_t) override {}
+
+ private:
+    UinputSink::FfHandler* h_;
+};
 
 }  // namespace
 
@@ -33,6 +60,8 @@ DeviceSetup padSetup(const Layout& l, int ffEffectsMax) {
     s.version = kVersion;
     s.keys = l.padKeys;
     s.abs = l.padAbs;
+    s.phys = mirrorPhys(Players::kBuiltIn, "");
+    s.msc = l.msc;
     s.ff = l.ff;
     s.ffEffectsMax = ffEffectsMax;
     return s;
@@ -45,7 +74,29 @@ DeviceSetup keysSetup(const Layout& l) {
     s.vendor = kVendor;
     s.product = kKeysProduct;
     s.version = kVersion;
+    s.phys = std::string(kPhysPrefix) + "keys";
     s.keys = l.keysKeys;
+    return s;
+}
+
+DeviceSetup mirrorSetup(const NodeInfo& info, const SourceCaps& caps, int player, int tag, int ffEffectsMax) {
+    DeviceSetup s;
+    s.name = info.name;
+    s.bus = static_cast<uint16_t>(info.bus);
+    s.vendor = static_cast<uint16_t>(info.vendor);
+    s.product = static_cast<uint16_t>(info.product);
+    s.version = static_cast<uint16_t>(info.version);
+    s.phys = mirrorPhys(player, info.phys);
+    s.keys = caps.keys;
+    for (const auto& a : caps.abs) {
+        AbsInfo x = a.second;
+        x.value = restValue(a.first, a.second, caps);
+        s.abs[a.first] = x;
+    }
+    s.props = caps.props;
+    s.msc = tag != 0;
+    s.ffBits = caps.ff;
+    s.ffEffectsMax = ffEffectsMax;
     return s;
 }
 
@@ -92,14 +143,31 @@ std::unique_ptr<UinputSink> UinputSink::createOnFd(int fd, const DeviceSetup& se
             as.absinfo.fuzz = a.second.fuzz;
             as.absinfo.flat = a.second.flat;
             as.absinfo.resolution = a.second.resolution;
-            as.absinfo.value = 0;
+            as.absinfo.value = a.second.value;
             if (!io(UI_ABS_SETUP, &as, "UI_ABS_SETUP")) return nullptr;
         }
     }
-    if (setup.ff) {
+    if (setup.msc) {
+        if (!io(UI_SET_EVBIT, intArg(EV_MSC), "UI_SET_EVBIT EV_MSC")) return nullptr;
+        if (!io(UI_SET_MSCBIT, intArg(MSC_SERIAL), "UI_SET_MSCBIT MSC_SERIAL")) return nullptr;
+    }
+    for (uint16_t p : setup.props) {
+        if (!io(UI_SET_PROPBIT, intArg(p), "UI_SET_PROPBIT")) return nullptr;
+    }
+    const bool ff = setup.ff || !setup.ffBits.empty();
+    if (!setup.ffBits.empty()) {
+        if (!io(UI_SET_EVBIT, intArg(EV_FF), "UI_SET_EVBIT EV_FF")) return nullptr;
+        for (uint16_t f : setup.ffBits) {
+            if (!io(UI_SET_FFBIT, intArg(f), "UI_SET_FFBIT")) return nullptr;
+        }
+    } else if (setup.ff) {
         if (!io(UI_SET_EVBIT, intArg(EV_FF), "UI_SET_EVBIT EV_FF")) return nullptr;
         if (!io(UI_SET_FFBIT, intArg(FF_RUMBLE), "UI_SET_FFBIT FF_RUMBLE")) return nullptr;
         if (!io(UI_SET_FFBIT, intArg(FF_GAIN), "UI_SET_FFBIT FF_GAIN")) return nullptr;
+    }
+    if (!setup.phys.empty()) {
+        // uinput copies the string (strndup_user) before the call returns.
+        if (!io(UI_SET_PHYS, const_cast<char*>(setup.phys.c_str()), "UI_SET_PHYS")) return nullptr;
     }
     struct uinput_setup us;
     memset(&us, 0, sizeof us);
@@ -108,7 +176,7 @@ std::unique_ptr<UinputSink> UinputSink::createOnFd(int fd, const DeviceSetup& se
     us.id.product = setup.product;
     us.id.version = setup.version;
     memcpy(us.name, setup.name.data(), std::min(setup.name.size(), sizeof us.name - 1));
-    us.ff_effects_max = setup.ff ? static_cast<uint32_t>(setup.ffEffectsMax) : 0;
+    us.ff_effects_max = ff ? static_cast<uint32_t>(setup.ffEffectsMax) : 0;
     if (!io(UI_DEV_SETUP, &us, "UI_DEV_SETUP")) return nullptr;
     if (!io(UI_DEV_CREATE, nullptr, "UI_DEV_CREATE")) return nullptr;
     s->created_ = true;
@@ -146,6 +214,18 @@ bool UinputSink::write(const std::vector<OutEvent>& events, Dev dev) {
 }
 
 bool UinputSink::handleRequests(FfHandler* h) {
+    RumbleAdapter a(h);
+    return handleRequests(&a);
+}
+
+std::string UinputSink::sysName() {
+    char buf[64];
+    memset(buf, 0, sizeof buf);
+    if (ioctl_(fd_, UI_GET_SYSNAME(sizeof buf - 1), buf) < 0) return "";
+    return buf;
+}
+
+bool UinputSink::handleRequests(FfPassHandler* h) {
     struct input_event ev;
     for (;;) {
         ssize_t n = read(fd_, &ev, sizeof ev);
@@ -157,17 +237,7 @@ bool UinputSink::handleRequests(FfHandler* h) {
             memset(&up, 0, sizeof up);
             up.request_id = static_cast<uint32_t>(ev.value);
             if (ioctl_(fd_, UI_BEGIN_FF_UPLOAD, &up) < 0) continue;
-            if (up.effect.type == FF_RUMBLE) {
-                RumbleEffect e;
-                e.id = up.effect.id;
-                e.strong = up.effect.u.rumble.strong_magnitude;
-                e.weak = up.effect.u.rumble.weak_magnitude;
-                e.lengthMs = up.effect.replay.length;
-                e.delayMs = up.effect.replay.delay;
-                up.retval = h->upload(e);
-            } else {
-                up.retval = -EINVAL;
-            }
+            up.retval = h->upload(up.effect);
             ioctl_(fd_, UI_END_FF_UPLOAD, &up);
         } else if (ev.type == EV_UINPUT && ev.code == UI_FF_ERASE) {
             struct uinput_ff_erase er;
@@ -178,6 +248,8 @@ bool UinputSink::handleRequests(FfHandler* h) {
             ioctl_(fd_, UI_END_FF_ERASE, &er);
         } else if (ev.type == EV_FF && ev.code == FF_GAIN) {
             h->gain(static_cast<uint16_t>(ev.value));
+        } else if (ev.type == EV_FF && ev.code == FF_AUTOCENTER) {
+            h->autocenter(static_cast<uint16_t>(ev.value));
         } else if (ev.type == EV_FF && ev.code < FF_EFFECT_MIN) {
             h->play(ev.code, ev.value);  // the code is the effect id
         }

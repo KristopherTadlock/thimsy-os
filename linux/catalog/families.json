@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "about": "Hand-written per-family facts for tools/catalog.py build (docs/linux/DEVICE-CATALOG.md 4.4). ROCKNIX facts were read on GitHub at tag 20261101 (cefc14339a4ae18c02bb69888f27835e50664b60) on 2026-11-29; the import of each family is the authority, and replaces 'firmware_reading' when generated/<family>/firmware.json exists. firmware_measured: the files and bytes of everything ROCKNIX installs for the family (the pool, at linux-firmware 20260309); largest_device.needed_bytes: the bytes of the files that one device loads at 20260309, as its device tree and kernel config show, regulatory.db included, before cluster rounding (no licence texts, firmware.json or README); per_device (OA-62, OA-63): the family's largest single device's list (catalog/hardware.json against the research's family lists) with the packs that are on by default for it (default_packs), measured at linux-firmware 20261124, the newest tag known (docs/linux/firmware-growth.md); info_mib is the smallest 32 MiB step whose FAT holds that list, plus 32 MiB of padding (OA-63); packs: each optional pack's files measured at the same tag.",
+  "about": "Hand-written per-family facts for tools/catalog.py build (docs/linux/DEVICE-CATALOG.md 4.4). ROCKNIX facts were read on GitHub at tag 20261101 (cefc14339a4ae18c02bb69888f27835e50664b60) on 2026-11-29; the import of each family is the authority, and replaces 'firmware_reading' when generated/<family>/firmware.json exists. firmware_measured: the files and bytes of everything ROCKNIX installs for the family (the pool, at linux-firmware 20260309); largest_device.needed_bytes: the bytes of the files that one device loads at 20260309, as its device tree and kernel config show, regulatory.db included, before cluster rounding (no licence texts, firmware.json or README); per_device (OA-62, OA-63): the family's largest single device's list (catalog/hardware.json against the research's family lists) with the packs that are on by default for it (default_packs), measured at linux-firmware 20261124, the newest tag known (docs/linux/firmware-growth.md); info_mib is the smallest 32 MiB step whose FAT holds that list, plus 32 MiB of padding (OA-63); packs: each optional pack's files measured at the same tag. thimsy_additions (OA-65): linux-firmware files beyond ROCKNIX's pool that a driver of the family's hardware asks for, each with why and the driver source that names it (citation); build adds them to the pool, marked as Thimsy additions.",
   "makers": {
     "anbernic": "Anbernic",
     "ayaneo": "AYANEO",
@@ -235,11 +235,11 @@
       "layout": null,
       "info_mib": 64,
       "info_fixed": false,
-      "info_note": "64 MiB (OA-63): the largest device's list (odroid-go-ultra, with the USB adapter pack, on by default, 4.70 MiB at linux-firmware 20261124) fits 32 MiB, plus 32 MiB of padding, with 58.6 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md).",
+      "info_note": "64 MiB (OA-63): the largest device's list (odroid-go-ultra, with the USB adapter pack, on by default, 4.71 MiB at linux-firmware 20261124) fits 32 MiB, plus 32 MiB of padding, with 58.6 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md).",
       "firmware_measured": {"files": 292, "bytes": 43708628, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101",
                             "largest_device": {"device": "odroid-go-ultra", "needed_bytes": 69632},
-                            "per_device": {"device": "odroid-go-ultra", "files": 67, "bytes": 4925508, "linux_firmware_tag": "20261124", "default_packs": ["usb-adapters"],
-                                           "note": "Its own list (4 files, 60,713 bytes) and the USB adapter pack (63 files, 4,864,795 bytes), on by default; powkiddy-rgb10-max-3-pro is the same size."},
+                            "per_device": {"device": "odroid-go-ultra", "files": 68, "bytes": 4941892, "linux_firmware_tag": "20261124", "default_packs": ["usb-adapters"],
+                                           "note": "Its own list (5 files, 77,097 bytes, with the Thimsy addition meson/vdec/gxl_mpeg12.bin, 16,384 bytes) and the USB adapter pack (63 files, 4,864,795 bytes), on by default; powkiddy-rgb10-max-3-pro is the same size."},
                             "packs": {"usb-adapters": {"files": 63, "bytes": 4864795, "linux_firmware_tag": "20261124"}},
                             "note": "ROCKNIX's full list for the family: any.dat against linux-firmware 20260309 after the *-pcie.* removal, ROCKNIX's overlay (a net 243,424 bytes) and regulatory.db; no FIRMWARE= package (docs/linux/firmware-sizes.md)."},
       "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
@@ -249,7 +249,12 @@
         "regdb": true,
         "packages": [],
         "note": "No S922X kernel-firmware.dat at the tag, so ROCKNIX reads the package's any.dat."
-      }
+      },
+      "thimsy_additions": [
+        {"path": "meson/vdec/gxl_mpeg12.bin", "purpose": "video",
+         "why": "the G12A/G12B video decoder loads it for MPEG-1 and MPEG-2; ROCKNIX's any.dat installs only meson/vdec/g12a*.bin (OA-65 item 5). 16,384 bytes at linux-firmware 20261124.",
+         "citation": "drivers/staging/media/meson/vdec/vdec_platform.c: vdec_formats_g12a's MPEG-1 and MPEG-2 firmware_path, and MODULE_FIRMWARE(\"meson/vdec/gxl_mpeg12.bin\") (Linux master, read on GitHub 2026-11-30)"}
+      ]
     },
     "SM4450": {
       "soc": "Snapdragon G1 Gen 2",
@@ -376,10 +381,11 @@
       "layout": null,
       "info_mib": 96,
       "info_fixed": false,
-      "info_note": "96 MiB (OA-63): the largest device's list (ayn-odin3, 34.83 MiB at linux-firmware 20261124) fits 64 MiB, plus 32 MiB of padding, with 60.3 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md).",
+      "info_note": "96 MiB (OA-63): the largest device's list (ayn-odin3, 34.86 MiB at linux-firmware 20261124) fits 64 MiB, plus 32 MiB of padding, with 60.3 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md).",
       "firmware_measured": {"files": 39, "bytes": 62281491, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101",
                             "largest_device": {"device": "ayn-odin3", "needed_bytes": 36552166},
-                            "per_device": {"device": "ayn-odin3", "files": 19, "bytes": 36527122, "linux_firmware_tag": "20261124", "default_packs": []},
+                            "per_device": {"device": "ayn-odin3", "files": 20, "bytes": 36552166, "linux_firmware_tag": "20261124", "default_packs": [],
+                                           "note": "With the Thimsy addition qcom/gen80000_aqe.fw (25,044 bytes)."},
                             "note": "ROCKNIX's full list for the family: its kernel-firmware.dat, regulatory.db and extra-firmware's SM8750 folder, which ROCKNIX's own image leaves out (FIRMWARE=\"\") (docs/linux/firmware-sizes.md)."},
       "card": {"min_bytes": 7000000000, "recommended_bytes": 32000000000},
       "firmware_reading": {
@@ -387,7 +393,12 @@
         "patterns": null,
         "packages": [],
         "note": "Its own kernel-firmware.dat (not read for this pass). FIRMWARE is empty at the tag, so extra-firmware's SM8750 folder (35 files, 62,073,654 bytes) is not installed by that option; to check at import."
-      }
+      },
+      "thimsy_additions": [
+        {"path": "qcom/gen80000_aqe.fw", "purpose": "gpu",
+         "why": "the Adreno 830 driver asks for it; ROCKNIX's SM8750 kernel-firmware.dat names it on its last line, which has no newline, so ROCKNIX's install drops it (OA-65 item 6). 25,044 bytes at linux-firmware 20261124.",
+         "citation": "drivers/gpu/drm/msm/adreno/a8xx_catalog.c: the gen80000 entry's .fw[ADRENO_FW_AQE] = \"gen80000_aqe.fw\"; no MODULE_FIRMWARE (Linux master, read on GitHub 2026-11-30)"}
+      ]
     },
     "SDM845": {
       "soc": "Snapdragon 845",

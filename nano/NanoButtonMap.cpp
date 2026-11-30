@@ -28,6 +28,7 @@
 
 #include "NanoButtonMapReaders.h"
 #include "NanoJson.h"
+#include "NanoPadStandard.h"
 #include "NanoSystemsHeal.h"
 
 namespace android {
@@ -276,22 +277,30 @@ PadSpec standardPadSpec(const DeviceId& dev) {
     } else {
         s.id = "generic";
     }
-    auto btn = [&](Phys p, const std::string& label, int evdev, int android) {
-        PadSpec::Button b;
-        b.phys = p; b.label = label; b.evdev = evdev; b.android = android;
-        s.buttons.push_back(b);
+    auto labelOf = [&](Phys p) -> std::string {
+        switch (p) {
+            case Phys::South: return south;
+            case Phys::East: return east;
+            case Phys::North: return north;
+            case Phys::West: return west;
+            case Phys::L1: return l1;
+            case Phys::R1: return r1;
+            case Phys::L3: return l3;
+            case Phys::R3: return r3;
+            case Phys::Start: return start;
+            case Phys::Select: return select;
+            case Phys::Home: return "Home";
+            default: return std::string();
+        }
     };
-    btn(Phys::South, south, BTN_A, akey::kButtonA);
-    btn(Phys::East, east, BTN_B, akey::kButtonB);
-    btn(Phys::North, north, BTN_X, akey::kButtonY);   // BTN_NORTH is BTN_X; Android's layouts say BUTTON_Y
-    btn(Phys::West, west, BTN_Y, akey::kButtonX);
-    btn(Phys::L1, l1, BTN_TL, akey::kL1);
-    btn(Phys::R1, r1, BTN_TR, akey::kR1);
-    btn(Phys::L3, l3, BTN_THUMBL, akey::kThumbL);
-    btn(Phys::R3, r3, BTN_THUMBR, akey::kThumbR);
-    btn(Phys::Start, start, BTN_START, akey::kStart);
-    btn(Phys::Select, select, BTN_SELECT, akey::kSelect);
-    btn(Phys::Home, "Home", BTN_MODE, akey::kMode);
+    // The buttons by position (NanoPadStandard.h, which thimsy-padd shares on Linux): BTN_NORTH is
+    // BTN_X, and Android's layouts say BUTTON_Y for it.
+    for (const StandardButton& sb : kStandardButtons) {
+        if (!sb.key) continue;   // L2 and R2: its triggers, below
+        PadSpec::Button b;
+        b.phys = sb.phys; b.label = labelOf(sb.phys); b.evdev = sb.evdev; b.android = sb.keycode;
+        s.buttons.push_back(b);
+    }
     auto axis = [&](Phys neg, Phys pos, int evdev, int android, const std::string& posLabel = std::string()) {
         PadSpec::Axis a;
         a.neg = neg; a.pos = pos; a.evdev = evdev; a.android = android; a.posLabel = posLabel;

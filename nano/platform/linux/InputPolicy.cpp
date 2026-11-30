@@ -36,6 +36,8 @@
 #include <cutils/properties.h>
 #include <log/log.h>
 
+#include "NanoAbxy.h"
+
 namespace nanolinux {
 namespace input {
 
@@ -127,7 +129,7 @@ int LinuxInputPolicy::tapFd() const {
     return tap_;
 }
 
-size_t LinuxInputPolicy::readTap(std::vector<struct input_event>* out) {
+size_t LinuxInputPolicy::readTap(std::vector<struct input_event>* out, std::vector<int>* players) {
     std::lock_guard<std::mutex> lock(mu_);
     if (!silenced_) return 0;
     if (tap_ < 0) {
@@ -154,12 +156,17 @@ size_t LinuxInputPolicy::readTap(std::vector<struct input_event>* out) {
         }
         struct timeval now;
         gettimeofday(&now, nullptr);
+        int player = 0;  // the packet's pad record says whose it is
         for (size_t off = 0; off + kRecordSize <= static_cast<size_t>(n); off += kRecordSize) {
             uint16_t type, code;
             int32_t value;
             memcpy(&type, &buf[off], sizeof type);
             memcpy(&code, &buf[off + 2], sizeof code);
             memcpy(&value, &buf[off + 4], sizeof value);
+            if (type == kTapPadRecord) {
+                player = code;
+                continue;
+            }
             struct input_event ev;
             memset(&ev, 0, sizeof ev);
             ev.input_event_sec = now.tv_sec;
@@ -167,7 +174,10 @@ size_t LinuxInputPolicy::readTap(std::vector<struct input_event>* out) {
             ev.type = type;
             ev.code = code;
             ev.value = value;
+            // Each pad's face buttons by their print, with that pad's own tag and held state.
+            if (player > 0) nanoabxy::unswapTagged(nanoabxy::tapKey(player), ev);
             out->push_back(ev);
+            if (players) players->push_back(player);
             ++added;
         }
     }

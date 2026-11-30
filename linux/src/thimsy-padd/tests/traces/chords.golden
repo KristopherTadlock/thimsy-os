@@ -1,0 +1,87 @@
+bind event2 -> gpio-keys-control
+bind event3 -> adc-keys-home
+mirror event7 -> p2
+setup pad name="Thimsy Gamepad" bus=0x06 vendor=0x5448 product=0x0001 version=1
+setup pad phys="thimsy-padd/p1"
+setup pad keys BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_TL BTN_TR BTN_TL2 BTN_TR2 BTN_SELECT BTN_START BTN_MODE BTN_THUMBL BTN_THUMBR
+setup pad abs ABS_X -32768 32767
+setup pad abs ABS_Y -32768 32767
+setup pad abs ABS_HAT0X -1 1
+setup pad abs ABS_HAT0Y -1 1
+setup pad msc MSC_SERIAL tag=1
+setup pad ff FF_RUMBLE FF_GAIN effects=16
+set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
+setup p2 name="8BitDo Pro 2" bus=0x03 vendor=0x2dc8 product=0x6006 version=273
+setup p2 phys="thimsy-padd/p2/usb-xhci-hcd.0.auto-1/input0"
+setup p2 keys BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_TL BTN_TR BTN_SELECT BTN_START BTN_MODE
+setup p2 abs ABS_X 0 255 rest=128
+setup p2 abs ABS_Y 0 255 rest=128
+setup p2 abs ABS_HAT0X -1 1 rest=0
+setup p2 abs ABS_HAT0Y -1 1 rest=0
+setup p2 msc MSC_SERIAL tag=2
+set sys.thimsy.padd.player.2="- 2dc8:6006 8BitDo Pro 2"
+100 pad EV_KEY BTN_MODE 1
+100 pad EV_SYN SYN_REPORT 0
+110 pad EV_KEY BTN_MODE 0
+110 pad EV_SYN SYN_REPORT 0
+200 game on
+400 chord summon 1 player 1
+400 set sys.gammaos.nano.qs_summon="1"
+400 set sys.gammaos.nano.show_overlay="1"
+400 tap summon 1 player 1 seq 1
+600 chord hotkey save_state player 1
+900 chord summon 2 player 2
+900 set sys.gammaos.nano.qs_summon="2"
+900 set sys.gammaos.nano.show_overlay="1"
+900 tap summon 2 player 2 seq 2
+1100 swap on
+1300 chord summon 3 player 1
+1300 set sys.gammaos.nano.bmap_dev="5448:0001::Thimsy Gamepad"
+1300 set sys.gammaos.nano.qs_summon="3"
+1300 set sys.gammaos.nano.show_overlay="1"
+1300 tap summon 3 player 1 seq 3
+1450 swap off
+4500 chord quit player 2
+4500 set sys.thimsy.session.request="quit-game"
+9100 pad EV_KEY BTN_START 1
+9100 pad EV_SYN SYN_REPORT 0
+9150 pad EV_KEY BTN_SELECT 1
+9150 pad EV_SYN SYN_REPORT 0
+9200 chord hotkey save_state player 1
+9300 pad EV_KEY BTN_SELECT 0
+9300 pad EV_SYN SYN_REPORT 0
+9310 pad EV_KEY BTN_START 0
+9310 pad EV_SYN SYN_REPORT 0
+9400 pad EV_KEY BTN_START 1
+9400 pad EV_SYN SYN_REPORT 0
+9450 p2 EV_KEY BTN_SELECT 1
+9450 p2 EV_SYN SYN_REPORT 0
+9500 pad EV_KEY BTN_TR 1
+9500 pad EV_SYN SYN_REPORT 0
+9550 pad EV_KEY BTN_TR 0
+9550 pad EV_SYN SYN_REPORT 0
+9560 p2 EV_KEY BTN_SELECT 0
+9560 p2 EV_SYN SYN_REPORT 0
+9570 pad EV_KEY BTN_START 0
+9570 pad EV_SYN SYN_REPORT 0
+9600 intercept on
+9800 chord summon 1 player 1
+9800 set sys.gammaos.nano.qs_summon="1"
+9800 set sys.gammaos.nano.show_overlay="1"
+9800 tap summon 1 player 1 seq 4
+9810 tap EV_MSC MSC_SERIAL 1
+9810 tap EV_KEY BTN_EAST 1
+9810 tap EV_SYN SYN_REPORT 0
+9820 tap EV_MSC MSC_SERIAL 1
+9820 tap EV_KEY BTN_EAST 0
+9820 tap EV_SYN SYN_REPORT 0
+9900 intercept off
+9950 intercept on
+20000 chord emergency player 1
+20000 set sys.thimsy.padd.intercept=""
+20200 intercept off
+20300 game off
+20400 pad EV_KEY BTN_MODE 1
+20400 pad EV_SYN SYN_REPORT 0
+20500 pad EV_KEY BTN_MODE 0
+20500 pad EV_SYN SYN_REPORT 0

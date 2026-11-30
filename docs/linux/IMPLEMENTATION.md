@@ -468,7 +468,7 @@ So the first refactor pass (P0 to P3) edits one existing Nano file, by a move. E
 | `main.cpp` step | `main_linux.cpp` |
 |---|---|
 | `install(createPlatform())`, the first statement | after the set-up above (store and control keys first) |
-| `--overlay` (the in-game SurfaceFlinger overlay) | refused: exit 0 (no SurfaceFlinger), after `install()` as in `main.cpp` |
+| `--overlay` (the in-game SurfaceFlinger overlay) | today: refused, exit 0 (no SurfaceFlinger), after `install()` as in `main.cpp`. **Planned** (`overlay.md`, phase O2; revises G9-17): accepted when `THIMSY_STAGE_SOCK` and `WAYLAND_DISPLAY` are set, that is when `thimsy-stage` started it. Overlay mode then presents through the `nanoplat::OverlayLayer` seam's layer-shell implementation, never takes DRM, and starts parked. Without them it is refused as today |
 | drastic-nano relaunch (`auto_relaunch`) | left out: the DS player is out of scope |
 | `overlay_home` stray-instance guard | left out: no overlay, so no stray |
 | early DRM master grab on `/dev/dri/card0` | left out: no HWComposer to beat; `readyToRun`'s `drmEarlySplash` (through `Display::startScanout`) opens the card itself (`gEarlyDrmFd` stays -1, as on Qualcomm) |
@@ -477,6 +477,12 @@ So the first refactor pass (P0 to P3) edits one existing Nano file, by a move. E
 | (Android's framework starts the launched activity as the home exits) | `nano.clear()` (`~NanoMenu` releases and closes the pads), then `leaveQueued()`: the launch the control keys queued is started in its own session and left running with `sys.thimsy.game.pid` set, and the handshake is cleared (B.6's Launch row). `controlkeys::uninstall()`, then exit |
 
 Nano exits after every launch on Linux, as Android's home does (REV4-1), so threads `~NanoMenu` leaves behind (the render watchdog, the scan workers) end with the process instead of outliving the menu for the game's length. The exit status tells `thimsy-session` how the menu ended (REV4-2; `linux/docs/session.md`): 0 (`kExitLaunchOver`) after a launch, started or not, 1 (`kExitNoLaunch`) when the menu ended without one, 2 when the platform did not start. The session restarts Nano when the game ends, or at once after a 0 with no game running, and holds back a launch loop with the crash back-off: cycles under 10 s in which Nano was on screen under 2 s before the launch (or never), so no one had time to choose (an auto-launch); a user trying games that fail at once is not held back. `Launcher::nanoExitsOnLaunch()` still says false for Linux: a resident Nano that hands the panel over and polls the child is the intended contract, not yet built.
+
+**The overlay over a game ([`overlay.md`](overlay.md), 2026-11-30, design only)** keeps this exit: the home Nano still exits at every launch.
+- The Quick Menu and the button map over a game come from a second process, `nano --overlay`. It is started by `thimsy-stage`, the per-game compositor that now runs every game.
+- `leaveQueued()` no longer forks. It writes `/run/thimsy/launch.json` and the session request `<seq>:launch`, and Nano exits. Once Nano has gone, `thimsy-session` (root) creates the launch's cgroup, starts `thimsy-stage --display wayland|kms --def <id> ...` as `nano`, and forks the game at the stage's request, with the `uinput` group only for a port (OA-45: a `nano` process cannot add or drop a supplementary group, so the session, not the stage, sets it). The session writes `sys.thimsy.stage.pid` and `sys.thimsy.game.pid`.
+- The session's "a game runs" follows the stage.
+- The resident path (`pollChild`, `requestChildQuit`, `reacquire`) stays unused. A resident home was rejected there (`overlay.md` 3.1).
 
 SIGPIPE stays at its default, as on Android. `tools/nano-tree/tests/test_main_linux.py` fingerprints `main.cpp` from `firmwareBootSteps()` to the end, so a change there (a merge from `nano-144`) fails until this table is reviewed. It also checks the set-up order, that the platform is installed first, `nanoBootSequence()`'s order and tag, and `gEarlyDrmFd` in every main (G7-main-6). `main_headless.cpp` does not call `nanoBootSequence()` yet: it still mirrors `main.cpp` by hand and cites old line numbers (DECISIONS.md, open items from wave 4).
 
@@ -953,7 +959,7 @@ linux/src/thimsy-session/
 
 ### F.2 `thimsy-padd`
 
-Responsibilities (plan 5.3): open and grab the source nodes `device.json` names; merge them into one uinput pad with the Thimsy identity; apply remaps, axis inversion and calibration; intercept mode; force feedback to the vibrator; hide the source nodes.
+Responsibilities (plan 5.3): open and grab the source nodes `device.json` names; merge them into one uinput pad with the Thimsy identity; apply remaps, axis inversion and calibration; intercept mode; force feedback to the vibrator; hide the source nodes. Since OA-69 Q14 (`docs/linux/controls.md`, written 2026-11-30, not compiled): pass every external pad through its own uinput device, its mirror, keeping its identity; ABXY Swap, the face-button source tag, the hotkey layer and intercept on every pad; force feedback passed through to each external pad; player numbers; Thimsy Gamepad's SDL and RetroArch mappings made from its layout.
 
 ```
 linux/src/thimsy-padd/
@@ -964,16 +970,44 @@ linux/src/thimsy-padd/
                           nothing forwarded; intercept off: resume from the current state
   src/core/Calibrate.*    deadzone and range per axis
   src/core/Rumble.*       FF upload, play and erase -> vibrator commands (pwm-vibrator, pm8xxx)
-  src/io/EvdevSource.*    open, EVIOCGBIT capability check, EVIOCGRAB, unlink the node after opening
-  src/io/UinputSink.*     UI_DEV_SETUP, UI_ABS_SETUP, FF requests
-  src/io/Control.*        sys.thimsy.padd.intercept through libthimsy's watch
-  tools/padd-replay.cpp   reads a trace ("<ms> <source> <type> <code> <value>" lines, and "intercept 1|0")
-                          and prints the events the core emits
+  src/core/PadClass.*     which other nodes are external pads (from sysfs, as base gammapad decides), the
+                          face-button tags, mirror phys (controls.md 4.1, 5.4)
+  src/core/Mirror.*       one external pad: pass-through, swap, tag, withholding, intercept, release, resync
+  src/core/Chords.*       the hotkey layer (controls.md 6; overlay.md 5.2, 5.3) with a fake clock
+  src/core/Players.*      player numbers: Thimsy Gamepad 1, external pads the lowest free
+  src/core/Mappings.*     Thimsy Gamepad's SDL line and RetroArch autoconfig from its layout
+  src/io/EvdevSource.*    sysfs scan with the classifier's inputs, open, EVIOCGBIT capability check,
+                          EVIOCGRAB, unlink the node after opening, FF pass-through to an external pad
+  src/io/UinputSink.*     UI_DEV_SETUP, UI_ABS_SETUP, phys, properties, FF requests (rumble or pass-through)
+  src/io/Control.*        sys.thimsy.padd.intercept and the controls settings through libthimsy's watch;
+                          the tap with its pad (0xF6) and summon (0xF5) records
+  tools/padd-replay.cpp   reads a trace ("<ms> <source> <type> <code> <value>" lines, "intercept 1|0",
+                          "swap 1|0", "game 1|0", "set KEY=VALUE") and prints the events the core emits
 ```
 
-**The identity** (decision I13): name `Thimsy Gamepad`, bus `BUS_VIRTUAL` (0x06), vendor 0x5448, product 0x0001, version 1. On `BUS_VIRTUAL` the ids can't collide with a USB device's in SDL's GUID; no USB vendor id is claimed. The layout follows the kernel's `Documentation/input/gamepad.rst`: `BTN_SOUTH`/`EAST`/`NORTH`/`WEST`, `BTN_TL`/`TR`/`TL2`/`TR2`, `BTN_SELECT`, `BTN_START`, `BTN_MODE`, `BTN_THUMBL`/`THUMBR`, the d-pad as `ABS_HAT0X`/`HAT0Y`, sticks as `ABS_X`/`Y`/`RX`/`RY`. The ARC's C and Z become `BTN_THUMBR` and `BTN_THUMBL`, as ROCKNIX maps them (plan 5.3); the facts live in its `device.json`. One `gamecontrollerdb` line and one RetroArch autoconfig file (`board/common/rootfs-overlay/usr/share/thimsy/input/`) serve every built-in pad.
+**The identity** (decision I13): name `Thimsy Gamepad`, bus `BUS_VIRTUAL` (0x06), vendor 0x5448, product 0x0001, version 1, phys `thimsy-padd/p1`. On `BUS_VIRTUAL` the ids can't collide with a USB device's in SDL's GUID; no USB vendor id is claimed. The layout follows the kernel's `Documentation/input/gamepad.rst`: `BTN_SOUTH`/`EAST`/`NORTH`/`WEST`, `BTN_TL`/`TR`/`TL2`/`TR2`, `BTN_SELECT`, `BTN_START`, `BTN_MODE`, `BTN_THUMBL`/`THUMBR`, the d-pad as `ABS_HAT0X`/`HAT0Y`, sticks as `ABS_X`/`Y`/`RX`/`RY`. The ARC's C and Z become `BTN_THUMBR` and `BTN_THUMBL`, as ROCKNIX maps them (plan 5.3); the facts live in its `device.json`. The pad's `gamecontrollerdb` line and RetroArch autoconfig file are made by padd from the layout it created and written to `/run/thimsy/input/` (a mapping names buttons and axes by index, and the indexes depend on which keys and axes `device.json` gives the pad, so one shipped file could not serve every device; `controls.md` 11.3). Nano's launcher points every game's `SDL_GAMECONTROLLERCONFIG_FILE` there. Still to do: RetroArch's `joypad_autoconfig_dir` (plan 6.4's append config) and the udev autoconfig set for common pads.
 
 **Host tests:** the cores with scripted events (a button held across intercept is released within the same batch; an axis returns to centre; a remap; an inverted axis; calibration bounds; a rumble effect uploaded and played maps to the right vibrator command). **Host E2E:** `padd-replay` against golden traces in `tests/traces/` (the ARC's three sources; a `rocknix-joypad`-style single source; an external pad ignored). uinput, grabbing and unlinking run as root on a device only: that is Phase 0's (c) item and open question 4.
+
+**Planned for the overlay** (`overlay.md` section 5, phase O3; revises G3a-13):
+- **A hotkey layer in the core**, ported from PhoneWindowManager's chord detector. Its gestures while the menu is hidden: tap for the Quick Menu, + Button Map Button for the map, a 3 s hold to quit, + R1/L1/R2/L2 for the hotkey actions. While the menu is shown: a tap closes it (summon 1), hold-quit and the router are off, and a 10 s hold is the emergency on padd's own timer.
+- **Intercept as a lease** held by tap connections: cleared when the last holder disconnects, and off at start-up whatever the store says. Today `main.cpp`:226 re-applies a stale `sys.thimsy.padd.intercept=1`, and nothing clears it on disconnect; the key becomes a mirror.
+- **`pad.hotkey.button` is withheld** from the pad while a stage runs.
+- **Summon records on the tap:** type `0xF5`, code 1/2/3, sent after padd turns intercept on itself.
+- **A router**, porting `ThimsyHotkeyController`'s drivers. It sends RetroArch commands to the stage's socket and keys to Thimsy Keys.
+- **External pads**: *(revised by OA-69 Q14)* each goes through padd as a mirror, grabbed all the time (`controls.md` 4). Written with the hotkey layer, the summon records, the tags and MODE withheld while a stage runs (`controls.md` 11); the router and intercept as a lease are still to come.
+
+Tests: fake-clock chord tests and router tests in the core's style, plus `padd-replay` goldens with summon records.
+
+### F.3 `thimsy-stage` (planned)
+
+The design is [`overlay.md`](overlay.md) sections 4, 7, 8 and 10. Phases O1 and O2.
+- A per-game wlroots compositor in `linux/src/thimsy-stage/`, MIT, written in C11, not C++17 (I12): wlroots' headers are not C++-safe *(guess)*.
+- **Like the session and padd:** a pure core (`core/`: the close ladder, respawn back-off, the `display: kms` fallback and its cache keys, the heartbeat watchdog on a monotonic clock, focus policy, the game's run-state reasons, the `key` queue; clock and I/O injected) and a thin wlroots shell.
+- **The shell:** xdg-shell forced fullscreen, layer-shell for the pre-connected overlay client only (global filter), `linux-dmabuf` feedback (with a Cluster0 AFBC tranche on RK3566), direct scanout, present on commit, libinput keyboard and touch, connector loss, and a `kms` pass-through mode that only supervises.
+- **The game is forked by the session** at the stage's `spawn` on the launch channel (fd 3), so only ports get `uinput` (OA-45). The stage supervises it through a pidfd and the launch's cgroup (`cgroup.kill`, `cgroup.freeze`), and is the only owner of its run state: the session asks it to freeze for sleep.
+- **Its control socket**, `/run/thimsy/stage.sock`, takes `close`, `pause`, `resume`, `key <code>` (sent to the game once it has focus), `ra <COMMAND>` (written to RetroArch's stdin), `heartbeat` and `status`.
+- **Host tests:** the core with a fake clock, and the real stage on wlroots' headless backend with test clients and `nano --overlay`.
 
 ---
 
@@ -1048,6 +1082,16 @@ The G7 steps touch disjoint call-site files except where two areas meet in one f
 |---|---|---|
 | **G8** the Linux image's assembly, written | `linux/board/common/post-image.d/**`, `linux/board/rk3566/post-image.d/**`, `linux/board/qemu-aarch64-virt/**`, `linux/tests/qemu/**` | everything a `build.sh` run needs exists and passes the static tests; **no build is run** |
 | **G2c** importer (deferred) | `linux/tools/thimsy-import/**`, `linux/tests/thimsy_import/**`, `linux/tests/fixtures/rocknix-mini/**` | when ROCKNIX's real files have been read (E.7); E.7's tests pass |
+
+**Stage 5: the overlay over a game** (OA-68; [`overlay.md`](overlay.md) section 11 has each phase's unit, host and device tests; the v1 bar is O0 to O5 on the ARC)
+
+| Step | Owns | Done when |
+|---|---|---|
+| **O1** `thimsy-stage` and the session's launch path | `linux/src/thimsy-stage/**`; the Buildroot recipes for wlroots, seatd, libinput, libxkbcommon and wayland-protocols; the kernel fragments' cgroup v2 and freezer; Launcher's `launch` request; the session's `launch` verb, launch cgroup, game fork (`uinput` for ports only), stage watch and sleep through the stage, and `linux/docs/session.md` | the stage core's fake-clock tests and the headless-backend integration tests pass; `kms` mode first |
+| **O2** the overlay presenter (after O1) | the `nanoplat::OverlayLayer` declaration; its firmware implementation wrapping today's SurfaceFlinger calls (with an `android-surface:` line, H); `nano/platform/linux/display/DisplayWayland.cpp`; `main_linux.cpp`'s `--overlay`; `ControlKeys` and `Cap::OverlayApps` in the overlay process; `NanoMenuOverlay.cpp`'s shell calls behind the seam | `FakeOverlayLayer` tests pass; a headless stage maps the overlay on a debug `qs_summon` and the frame dump matches its golden |
+| **O3** input and summoning (after O2) | `linux/src/thimsy-padd/**` (hotkey layer, router, summon records, external pads, intercept as a lease); `KeyMachine`'s quit combo removed (question Q3); `LinuxInputPolicy::readTap` into `pollInput` | the chord, router and Q4 tests pass; `padd-replay` goldens with summon records |
+| **O4** the light package under the stage (after O1) | RetroArch with Wayland and its `retroarch.cfg` provisioning; SDL2 with Wayland; the DraStic recipe; the definitions' `display` field; NanoHotkeys' Linux targets | provisioning goldens pass; the device matrix of `overlay.md` O4 |
+| **O5** actions and the map (after O3 and O4) | the Quick Menu's Linux actions; the Linux button-map readers (`drastic.cfg` and `.gptk` new) | reader fixtures pass; the device checks of `overlay.md` O5 |
 
 **Queued until the AOSP job has finished and downloads are allowed**
 

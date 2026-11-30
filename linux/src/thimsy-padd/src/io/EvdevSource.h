@@ -9,6 +9,10 @@
 // /dev/input/eventN is gone, padd makes a private node in its run directory, opens it and
 // removes it again. Hiding is unlinking /dev/input/eventN after opening it, so libudev-zero
 // users never see it (plan 5.3; proved or disproved on the device, open question 4).
+//
+// External pads (docs/linux/controls.md 4): listNodes also reads what core/PadClass.h decides on
+// from sysfs (phys, bus, capability bitmaps, properties, whether the node is uinput's), so a node padd
+// does not take is never opened. A mirror's force feedback is passed through to its pad here.
 #pragma once
 
 #include <sys/types.h>
@@ -21,8 +25,11 @@
 #include <vector>
 
 #include "core/Merger.h"
+#include "core/PadClass.h"
 #include "core/PadSpec.h"
 #include "core/Rumble.h"
+
+struct ff_effect;
 
 namespace padd {
 
@@ -31,6 +38,9 @@ struct NodeEntry {
     std::string event;  // "event3"
     std::string name;   // device/name, for a cheap first match
     unsigned major = 0, minor = 0;
+    // device/phys, device/id/bustype, device/capabilities/{ev,key,abs}, device/properties, and
+    // whether the node's real path is a uinput device's (isUinputPath, core/PadClass.h).
+    NodeClassInput cls;
 };
 
 // Lists <sysDir>/class/input/event*; sorted by number.
@@ -73,6 +83,17 @@ class EvdevSource {
     // Force feedback on this node: one FF_RUMBLE effect, re-uploaded for each command.
     bool rumble(const VibCommand& c);
 
+    // A mirror's force feedback passed through (controls.md 4.4). The mirror's effect ids are
+    // mapped to the ids this node gives: a new effect is uploaded with id -1, an update with the
+    // id the node gave. 0 or -errno.
+    int ffUpload(const struct ff_effect& mirrorEffect);
+    int ffErase(int mirrorId);
+    bool ffPlay(int mirrorId, int count);
+    // FF_GAIN or FF_AUTOCENTER, written through.
+    bool ffWrite(uint16_t code, int32_t value);
+    // Stops every effect the mirror uploaded (intercept on); they stay uploaded.
+    void ffStopAll();
+
  private:
     EvdevSource(int fd, std::string path) : fd_(fd), path_(std::move(path)) {}
     int fd_ = -1;
@@ -81,6 +102,7 @@ class EvdevSource {
     NodeInfo info_;
     SourceCaps caps_;
     int ffId_ = -1;
+    std::map<int, int> ffIds_;  // a mirror's effect id -> this node's
 };
 
 // Watches /dev/input for new nodes (inotify); readable when something changed.

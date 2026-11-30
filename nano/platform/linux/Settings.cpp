@@ -33,6 +33,8 @@
 #include <cutils/properties.h>
 #include <log/log.h>
 
+#include "thimsy/padd_protocol.h"
+
 namespace nanolinux {
 namespace settings {
 
@@ -112,6 +114,16 @@ constexpr const char* kNanoPreferences[] = {
     // Nano's language: Nano's strings, theme engine and BIOS installer read it (NanoMenuStrings.cpp).
     "persist.sys.locale",
 };
+
+// The controls settings thimsy-padd acts on (docs/linux/controls.md): on Android gammapad and
+// PhoneWindowManager read them; on Linux thimsy-padd does, for every pad (ABXY Swap, Devices to
+// Capture, the hotkey layer: linux/src/thimsy-padd/src/core/Chords.h and io/Control.h). Kept in the
+// property store, read and written as is; padd watches them and applies a change at once. Sorted by
+// strcmp, for the binary search (settings_test checks it). The pad transforms (invert, sensitivity,
+// d-pad and analog swaps, mouse mode) stay out until padd applies them (FEATURE-GAPS C-2, C-6).
+// The table is thimsy/padd_protocol.h's, which padd reads its settings by, so a key padd reads is
+// one Nano can write and the other way round.
+constexpr const auto& kPaddSettings = thimsy::padd::kPaddSettings;
 
 // Read-only system state a settings row shows and Linux provides: About Device > Device Name's
 // ro.product.model, which thimsy-prop boot writes from the device's description (libthimsy). Read
@@ -197,7 +209,8 @@ const char* sourceName(SettingSource source) {
 std::string storeKeyFor(SettingSource source, const std::string& key) {
     if (key.empty()) return "";
     if (source == SettingSource::kProp)
-        return (isNanoPreference(key) || isReadOnlySetting(source, key)) ? key : std::string();
+        return (isNanoPreference(key) || isPaddSetting(key) || isReadOnlySetting(source, key)) ? key
+                                                                                               : std::string();
     return nativeStoreKey(source, key);
 }
 
@@ -289,6 +302,14 @@ bool isNanoPreference(const std::string& key) {
 
 std::vector<std::string> nanoPreferences() {
     return std::vector<std::string>(std::begin(kNanoPreferences), std::end(kNanoPreferences));
+}
+
+bool isPaddSetting(const std::string& key) {
+    return std::binary_search(std::begin(kPaddSettings), std::end(kPaddSettings), key.c_str(), lessCStr);
+}
+
+std::vector<std::string> paddSettings() {
+    return std::vector<std::string>(std::begin(kPaddSettings), std::end(kPaddSettings));
 }
 
 bool isReadOnlySetting(nanoplat::SettingSource source, const std::string& key) {

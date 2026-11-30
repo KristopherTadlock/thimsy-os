@@ -34,7 +34,8 @@
 //   leaveQueued(), as Android starts the activity as the home exits.
 // - startQueued: Display::releaseForChild, then fork; the child calls setsid (its own session and
 //   process group), puts the signals back to their defaults, closes every descriptor but 0, 1 and 2,
-//   and execve's the argv with Nano's environment. A close-on-exec pipe tells the parent whether
+//   and execve's the argv with Nano's environment and gameEnvironment()'s pad settings. A
+//   close-on-exec pipe tells the parent whether
 //   execve worked; when it did not, or fork failed, the child is reaped, the panel is taken back
 //   (Display::reacquire) and startQueued() returns false.
 // - A started child's pid is sys.thimsy.game.pid (kGamePidKey, linux/docs/session.md): thimsy-session
@@ -67,6 +68,7 @@
 
 #include "ControlKeys.h"
 #include "NanoPlatform.h"
+#include "thimsy/padd_protocol.h"
 
 namespace nanolinux {
 namespace launcher {
@@ -104,6 +106,18 @@ constexpr int kExitNoLaunch = 1;    // the menu ended with no launch
 // "/data/data/com.retroarch.aarch64/cores/snes9x_libretro_android.so" -> "snes9x". "_libretro_android.so",
 // "_libretro.so" or ".so" is stripped (plan 6.4). "" when the path names no usable core.
 std::string coreName(const std::string& corePath);
+
+// The environment a game starts with (docs/linux/controls.md P-7, P-13, P-57): base (Nano's own,
+// NULL-terminated), with these set, replacing any value base has:
+//   SDL_JOYSTICK_HIDAPI=0                     no game reads a pad's hidraw behind thimsy-padd, which
+//                                             would skip ABXY Swap, the hotkeys and menu blocking;
+//   SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0    SDL reads a Nintendo pad by position, not by its labels;
+//   SDL_GAMECONTROLLERCONFIG_FILE=<sdlMappings>   Thimsy Gamepad's mapping, which thimsy-padd writes
+//                                             from the pad's layout (linux/src/thimsy-padd Mappings.h;
+//                                             the path is thimsy/padd_protocol.h's kSdlMappingPath).
+// Until the stage starts games (overlay.md 4.4), this launcher is where they start.
+std::vector<std::string> gameEnvironment(char* const* base,
+                                         const std::string& sdlMappings = thimsy::padd::kSdlMappingPath);
 
 // The argv for `request`: for a core, {retroarch, "-L", <coreDir>/<name>_libretro.so, "--config",
 // <retroarchConfig>, rom} (rom left out when ""); for RetroArch's package (or ""), {retroarch,

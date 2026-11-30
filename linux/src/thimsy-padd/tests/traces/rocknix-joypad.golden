@@ -1,5 +1,6 @@
 bind event1 -> h700-gamepad
 setup pad name="Thimsy Gamepad" bus=0x06 vendor=0x5448 product=0x0001 version=1
+setup pad phys="thimsy-padd/p1"
 setup pad keys BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_TL BTN_TR BTN_TL2 BTN_TR2 BTN_SELECT BTN_START BTN_MODE BTN_THUMBL BTN_THUMBR
 setup pad abs ABS_X -32768 32767
 setup pad abs ABS_Y -32768 32767
@@ -7,8 +8,12 @@ setup pad abs ABS_RX -32768 32767
 setup pad abs ABS_RY -32768 32767
 setup pad abs ABS_HAT0X -1 1
 setup pad abs ABS_HAT0Y -1 1
+setup pad msc MSC_SERIAL tag=2
+set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
+100 pad EV_MSC MSC_SERIAL 2
 100 pad EV_KEY BTN_SOUTH 1
 100 pad EV_SYN SYN_REPORT 0
+120 pad EV_MSC MSC_SERIAL 2
 120 pad EV_KEY BTN_SOUTH 0
 120 pad EV_KEY BTN_MODE 1
 120 pad EV_SYN SYN_REPORT 0
