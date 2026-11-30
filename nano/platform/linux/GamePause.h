@@ -22,6 +22,13 @@
 // with the overlay layer's show and hide (nanoplat::OverlayLayer, overlay.md section 10, O5), which
 // is not written yet; neither is the stage, so today the verbs find no socket and are logged.
 //
+// The verbs go out on a non-blocking socket from the caller's thread (the render thread), so a busy
+// stage never stalls a frame: a connect or send that would wait (the stage's backlog is full) drops
+// the request with a log line, and the game keeps running, as it does with no stage at all.
+//
+// resumeKept is resume: the game is kept running under the next app, so the stage removes reason
+// `menu` and hands RetroArch its PAUSE_TOGGLE back.
+//
 // abandon sends nothing: Close Current App's `close` makes the stage drop reason `menu` with the
 // game, without handing RetroArch its PAUSE_TOGGLE back (RetroArch quits while paused; the gate
 // lifts at the hide so the exit key reaches the game, overlay.md 5.5). recover sends nothing: when an
@@ -52,13 +59,15 @@ class LinuxGamePause : public nanoplat::GamePause {
     void pause(const std::string& package) override;
     void resume() override;
     void abandon(bool exitKey) override;
+    void resumeKept() override { resume(); }
     void recover() override {}
 
     // Whether a `pause` the stage took is outstanding (for tests).
     bool paused() const;
 
  private:
-    bool send(const char* verb);   // one packet on a fresh connection; false when the stage is absent
+    bool send(const char* verb);   // one packet on a fresh non-blocking connection; false when the
+                                   // stage is absent or would make the caller wait
 
     const std::string stagePath_;
     mutable std::mutex mu_;

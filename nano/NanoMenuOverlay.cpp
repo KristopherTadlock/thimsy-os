@@ -1307,9 +1307,11 @@ void NanoMenu::overlayCloseRunningApp(const std::string& old, const std::string&
         system(c);
         if (held) nanoplat::get().pause->abandon(false);   // cleared once it has gone
     } else if (held) {
-        // Kept running: the pause is lifted, and waited for, before the next app starts over it (the
-        // same as for an exit key, with none sent), so the pause activity never lands on top of it.
-        nanoplat::get().pause->abandon(true);
+        // Kept running (Keep Running in Background, a foreground service): resumed as a menu close
+        // resumes it, RetroArch's PAUSE_TOGGLE included, so Nano never leaves it paused in the
+        // background, and waited for before the next app starts over it, so the pause activity never
+        // lands on top of that app.
+        nanoplat::get().pause->resumeKept();
     }
 }
 
@@ -1767,6 +1769,16 @@ void NanoMenu::overlayPoll() {
             mPspClockRaisedOverlay = false;
             if (!mOverlayWallpaper && !quickMenuOpen()) toggleQuickMenu();
         }
+        // OA-69 Q4, OA-71: the menu opened on this layer holds the game, as overlayShow's raise does.
+        // The layer was the standalone PSP clock's, whose raise held nothing for the menu (raiseHolds
+        // is false for it), so without this the game ran under the menu, and with Freeze App Under
+        // Clock it resumed under it when the clock's close let kReasonClock go. The clock's raise is
+        // over here, so it is asked as an ordinary raise; the map holds only with something to show.
+        const bool opened = summon == 3 ? bmapActive() : summon == 2 ? applicationsViewOpen() : quickMenuOpen();
+        if (opened &&
+            overlaypause::raiseHolds(property_get_bool(overlaypause::kSettingKey, overlaypause::kSettingDefault),
+                                     mOverlayWallpaper, !mOverlayPausedPkg.empty(), false))
+            overlayGameHold(overlaypause::kReasonMenu, true);
     } else if (!want && mOverlayShown) {
         // Do NOT lower the overlay while a standalone clock summon is still retracting:
         // let drawPspClock's teardown clear show_overlay once the clock reaches reveal 0,

@@ -20,6 +20,7 @@
 #include "NanoRaConfig.h"
 #include "NanoScummvmList.h"
 #include "NanoSdMove.h"       // sdStopIfRunning
+#include "NanoPlatform.h"     // GamePause: RetroArch's pause lets its ESC through
 
 #include <dirent.h>
 #include <linux/input.h>   // BTN_WEST
@@ -846,6 +847,9 @@ bool NanoMenu::fileCopyStart(int kind, const char* title, std::vector<FileCopyPa
     mScrapeDone = 0; mScrapeHits = 0; mScrapeFail = 0; mScrapeSkip = 0;
     mScrapeTotal = 0;
     mScrapeRunning = true;
+    // The game Nano holds paused under the overlay (OA-69 Q4), read here on the render thread that
+    // owns the hold, for the worker's stopPrograms.
+    mFileJobHeldPkg = mGameHold.paused() ? mOverlayPausedPkg : std::string();
     std::thread(&NanoMenu::fileCopyThreadFunc, this, std::move(pairs)).detach();
     mDisplayDirty = true;
     return true;
@@ -855,6 +859,8 @@ void NanoMenu::fileCopyThreadFunc(std::vector<FileCopyPair> pairs) {
     nanoThreadNormalPriority();
     std::vector<std::string> stopPkgs;
     stopPkgs.swap(mFileJobStopPkgs);   // this job's only
+    std::string heldPkg;
+    heldPkg.swap(mFileJobHeldPkg);
     nanofilejob::Hooks h;
     h.cancelled = [this]() { std::lock_guard<std::mutex> lk(mScrapeMutex); return (bool)mScrapeCancel; };
     h.progress = [this](const nanofilejob::Counters& c) {
@@ -864,7 +870,7 @@ void NanoMenu::fileCopyThreadFunc(std::vector<FileCopyPair> pairs) {
         if (!c.status.empty()) mScrapeStatus = c.status;
     };
     // The programs whose files move are closed first (they write their settings when they close).
-    h.stopPrograms = [this, &stopPkgs]() {
+    h.stopPrograms = [this, &stopPkgs, &heldPkg]() {
         const bool stopRa = std::find(stopPkgs.begin(), stopPkgs.end(), "com.retroarch.aarch64") != stopPkgs.end();
         for (const auto& pkg : stopPkgs) {
             if (pkg != "com.retroarch.aarch64") sdStopIfRunning(pkg);
@@ -872,6 +878,12 @@ void NanoMenu::fileCopyThreadFunc(std::vector<FileCopyPair> pairs) {
         if (stopRa && isRetroArchRunning()) {
             // RetroArch rewrites its config on exit: ask it to save and quit first (as a power-off
             // does), and stop it only if it does not.
+            // Paused under the overlay through lifecycle, it has lost its focus to the pause activity
+            // and would never see the ESC (it would be force-stopped without its save): the pause
+            // lets the ESC through first, as Close Game's does, without resuming it (abandon(true);
+            // retroarch_cmd keeps its focus and is left as it is). The render thread's hold still
+            // counts the menu; its resume at the hide then finds nothing held and does nothing.
+            if (heldPkg.find("retroarch") != std::string::npos) nanoplat::get().pause->abandon(true);
             property_set("sys.gammaos.nano.drop_input", "0");
             property_set("sys.gammaos.nano.overlay_esc", "1");
             for (int i = 0; i < 50 && isRetroArchRunning(); i++) {

@@ -450,6 +450,12 @@ class GamePause {
     // Blocks until that is done (a few seconds at most), so call it off the render thread.
     virtual void abandon(bool exitKey) = 0;
 
+    // The game is kept running while another app starts over it (Keep Running in Background, a
+    // foreground service): its pause is undone as a menu close undoes it (RetroArch's PAUSE_TOGGLE
+    // is sent back), and the call blocks until it is (the pause activity gone, the game back in
+    // front), so the pause never lands on the next app. A few seconds at most; off the render thread.
+    virtual void resumeKept() = 0;
+
     // Once, when the overlay starts: undo a pause that an earlier overlay process left behind (it
     // crashed or was stopped while it held a game).
     virtual void recover() = 0;

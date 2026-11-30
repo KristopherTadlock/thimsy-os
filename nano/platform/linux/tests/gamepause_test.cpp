@@ -115,12 +115,26 @@ TEST_F(GamePauseTest, CloseGameSendsNoResume) {
     EXPECT_EQ(stage.verbs(), (std::vector<std::string>{"pause"}));
 }
 
+TEST_F(GamePauseTest, AGameKeptRunningIsResumed) {
+    // Keep Running in Background under a launch from the overlay: the stage removes reason menu and
+    // hands RetroArch its PAUSE_TOGGLE back, unlike Close Game.
+    Stage stage(stagePath);
+    ASSERT_TRUE(stage.ok());
+    std::unique_ptr<LinuxGamePause> p = make();
+    p->pause("retroarch");
+    p->resumeKept();
+    EXPECT_FALSE(p->paused());
+    p->resumeKept();         // nothing outstanding: nothing sent
+    EXPECT_EQ(stage.verbs(), (std::vector<std::string>{"pause", "resume"}));
+}
+
 TEST_F(GamePauseTest, NoStageMeansNoPause) {
     std::unique_ptr<LinuxGamePause> p = make();   // nothing listens at stagePath
     p->pause("ppsspp");
     EXPECT_FALSE(p->paused());
     p->resume();
     p->abandon(false);
+    p->resumeKept();
     p->recover();
     EXPECT_FALSE(p->paused());
 }

@@ -955,6 +955,7 @@
     "nano:NanoLaunch.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuPS3.h",
+    "nano:NanoPlatform.h",
     "nano:NanoRaConfig.h",
     "nano:NanoScummvmList.h",
     "nano:NanoSdMove.h",

@@ -1201,7 +1201,9 @@ private:
     // exit+launch on a detached thread so the overlay keeps animating; overlayPoll
     // dismisses onto the new app once it resumes.
     void overlayLaunchCommand(const std::string& pkg, const std::string& amCmd);
-    // held: overlayGameRelease() said Nano had paused `old`; its pause is abandoned around the exit.
+    // held: overlayGameRelease() said Nano had paused `old`; its pause is abandoned around the exit,
+    // or, for an app kept running (Keep Running in Background, a foreground service), resumed and
+    // waited for (GamePause::resumeKept) before the next app starts.
     void overlayCloseRunningApp(const std::string& old, const std::string& next = "", bool held = false);   // ESC + wait / force-stop the app under the overlay
     // Launch the currently selected XMB game/ROM from the overlay (resolves the
     // emulator package for the selected system/recent entry, then reuses
@@ -3756,6 +3758,7 @@ private:
     std::string mFileJobBackupRoot;                        // where they are
     std::vector<int> mFileJobFailedGroups;                 // groups whose relocation failed (kept as they were)
     std::vector<std::string> mFileJobStopPkgs;             // closed before the job's files are copied
+    std::string mFileJobHeldPkg;                           // the game paused under the overlay at the job's start
     bool mFileJobCommitted = false;                        // a move past its copy: no cancelling it now (under mScrapeMutex)
     bool mFileJobIncomplete = false;   // a move whose backup or deletion stopped part way (under mScrapeMutex)
     bool fileJobRelocate(int group);                       // worker: point a group's program at the copy

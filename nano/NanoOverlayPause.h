@@ -160,23 +160,30 @@ inline RaStatus parseRaStatus(const std::string& reply) {
     return RaStatus::kNoAnswer;
 }
 
-// PAUSE_TOGGLE at the pause only when RetroArch is playing: a game the player paused stays paused,
-// and RetroArch's own menu (paused) is left alone.
+// PAUSE_TOGGLE at the pause only when RetroArch is playing: a game the player paused stays paused.
+// RetroArch's own menu open without a player pause reads as PLAYING (GET_STATUS reports PAUSED only
+// from RUNLOOP_FLAG_PAUSED), so it is toggled too, and toggled back at the close: harmless.
 inline bool raToggleAtPause(RaStatus now) { return now == RaStatus::kPlaying; }
 // PAUSE_TOGGLE back at the close only when Nano toggled it and RetroArch is still paused.
 inline bool raToggleAtResume(bool toggledByNano, RaStatus now) { return toggledByNano && now == RaStatus::kPaused; }
 
-// What kAbandon does with the driver holding the game. The game is never resumed the way a menu
-// close resumes it; a driver whose pause keeps an exit key from the game lets it through first,
+// What kAbandon does with the driver holding the game. A closing game is never resumed the way a
+// menu close resumes it; a driver whose pause keeps an exit key from the game lets it through first,
 // and one that would otherwise stay behind (the activity in front, a stopped process) is cleared
-// once the game is gone.
+// once the game is gone. A game kept running while another app starts over it (Keep Running in
+// Background, a foreground service; nanoplat::GamePause::resumeKept) is not closing: every driver's
+// pause is undone as a menu close undoes it, RetroArch's PAUSE_TOGGLE included, so Nano never leaves
+// it paused in the background with no record left to undo it.
 enum class Undo {
     kNothing,         // nothing to undo: RetroArch quits while paused, and is not toggled back
     kBeforeExitKey,   // undo, and (lifecycle) wait for the game to be in front, then the exit key
     kAfterGameGone,   // wait for the package's processes to end (bounded), then undo
+    kResume,          // kept running: undo as a menu close does, and (lifecycle) wait for the game to
+                      // be in front, so the pause activity never lands on the next app
 };
 
-inline Undo abandonUndo(Driver d, bool exitKey) {
+inline Undo abandonUndo(Driver d, bool exitKey, bool keptRunning) {
+    if (keptRunning) return d == Driver::kNone ? Undo::kNothing : Undo::kResume;
     switch (d) {
     case Driver::kLifecycle:
     case Driver::kSigStop:

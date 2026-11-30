@@ -15,7 +15,7 @@
  */
 
 // The host's nanoplat::GamePause (W28-android-pause). There is no game on the host: each call is
-// recorded and told to the runner as {"ev":"pause","op":"pause"|"resume"|"abandon"|"recover",...},
+// recorded and told to the runner as {"ev":"pause","op":"pause"|"resume"|"abandon"|"resume_kept"|"recover",...},
 // so a scenario can check when the overlay pauses and resumes the game.
 #pragma once
 
@@ -28,7 +28,7 @@ namespace nanohost {
 
 // What the fake game pause has been asked, for tests.
 struct GamePauseRecord {
-    int pauses = 0, resumes = 0, abandons = 0, recovers = 0;
+    int pauses = 0, resumes = 0, abandons = 0, keptResumes = 0, recovers = 0;
     std::string package;   // the last pause's
     bool lastExitKey = false;
 };

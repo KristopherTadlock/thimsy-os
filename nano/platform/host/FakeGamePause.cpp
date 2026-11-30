@@ -66,6 +66,14 @@ class FakeGamePause : public nanoplat::GamePause {
         event("pause", std::string("\"op\":\"abandon\",\"exit_key\":") + (exitKey ? "true" : "false"));
     }
 
+    void resumeKept() override {
+        {
+            std::lock_guard<std::mutex> lock(gRecordMu);
+            gRecord.keptResumes++;
+        }
+        event("pause", "\"op\":\"resume_kept\"");
+    }
+
     void recover() override {
         {
             std::lock_guard<std::mutex> lock(gRecordMu);

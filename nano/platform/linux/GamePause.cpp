@@ -57,16 +57,24 @@ bool LinuxGamePause::send(const char* verb) {
         return false;
     }
     memcpy(addr.sun_path, stagePath_.data(), stagePath_.size());
-    const int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+    // Non-blocking (NanoPlatform.h: the calls return at once): a local AF_UNIX connect either
+    // completes at once or fails with EAGAIN when the stage's backlog is full, and a send with no
+    // room fails with EAGAIN too. Either drops the request rather than stall the render thread.
+    const int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (fd < 0) return false;
     bool ok = connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof addr) == 0;
     if (ok) {
         const size_t len = strlen(verb);
-        ok = ::send(fd, verb, len, MSG_NOSIGNAL) == static_cast<ssize_t>(len);
+        ok = ::send(fd, verb, len, MSG_NOSIGNAL | MSG_DONTWAIT) == static_cast<ssize_t>(len);
     }
     const int e = errno;
     close(fd);
-    if (!ok) ALOGI("game pause: `%s` not sent to %s (%s); the game keeps running", verb, stagePath_.c_str(), strerror(e));
+    if (!ok) {
+        if (e == EAGAIN || e == EWOULDBLOCK)
+            ALOGW("game pause: the stage at %s is busy; `%s` dropped, the game keeps running", stagePath_.c_str(), verb);
+        else
+            ALOGI("game pause: `%s` not sent to %s (%s); the game keeps running", verb, stagePath_.c_str(), strerror(e));
+    }
     return ok;
 }
 

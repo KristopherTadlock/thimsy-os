@@ -170,7 +170,8 @@ std::string firstLine(const char* cmd) {
 }
 
 // Waits until ActivityManager reports the package's activity resumed again (it has focus, so an
-// exit key reaches it), up to `ms`.
+// exit key reaches it, and the next app starts over it rather than over the pause activity), up to
+// `ms`.
 void waitInFront(const std::string& pkg, int ms) {
     const std::string needle = " " + pkg + "/";
     const int64_t until = uptimeMillis() + ms;
@@ -178,7 +179,7 @@ void waitInFront(const std::string& pkg, int ms) {
         const std::string top = firstLine("dumpsys activity activities 2>/dev/null | grep -m1 ResumedActivity");
         if (top.find(needle) != std::string::npos) return;
         if (uptimeMillis() >= until) {
-            ALOGW("pause: %s not back in front after %d ms; sending its exit key anyway", pkg.c_str(), ms);
+            ALOGW("pause: %s not back in front after %d ms; going on anyway", pkg.c_str(), ms);
             return;
         }
         usleep(100000);
@@ -255,15 +256,11 @@ void writeFile(const char* path, const std::string& text) {
 
 class FirmwareGamePause : public nanoplat::GamePause {
  public:
-    void pause(const std::string& package) override { post(Request{Kind::kPause, package, false}); }
-    void resume() override { post(Request{Kind::kResume, std::string(), false}); }
-    void abandon(bool exitKey) override {
-        const uint64_t ticket = post(Request{Kind::kAbandon, std::string(), exitKey});
-        std::unique_lock<std::mutex> lk(mu_);
-        if (!cv_.wait_for(lk, std::chrono::milliseconds(kAbandonWaitMs), [&] { return done_ >= ticket; }))
-            ALOGW("pause: abandon still running after %d ms", kAbandonWaitMs);
-    }
-    void recover() override { post(Request{Kind::kRecover, std::string(), false}); }
+    void pause(const std::string& package) override { post(Request{Kind::kPause, package, false, false}); }
+    void resume() override { post(Request{Kind::kResume, std::string(), false, false}); }
+    void abandon(bool exitKey) override { postAndWait(Request{Kind::kAbandon, std::string(), exitKey, false}); }
+    void resumeKept() override { postAndWait(Request{Kind::kAbandon, std::string(), false, true}); }
+    void recover() override { post(Request{Kind::kRecover, std::string(), false, false}); }
 
  private:
     enum class Kind { kPause, kResume, kAbandon, kRecover };
@@ -271,7 +268,16 @@ class FirmwareGamePause : public nanoplat::GamePause {
         Kind kind;
         std::string package;
         bool exitKey;
+        bool keptRunning;   // kAbandon from resumeKept: the game stays, so its pause is undone
     };
+
+    // abandon and resumeKept: block until the worker has carried the request out (bounded).
+    void postAndWait(Request r) {
+        const uint64_t ticket = post(std::move(r));
+        std::unique_lock<std::mutex> lk(mu_);
+        if (!cv_.wait_for(lk, std::chrono::milliseconds(kAbandonWaitMs), [&] { return done_ >= ticket; }))
+            ALOGW("pause: abandon still running after %d ms", kAbandonWaitMs);
+    }
 
     uint64_t post(Request r) {
         std::lock_guard<std::mutex> lk(mu_);
@@ -334,9 +340,13 @@ class FirmwareGamePause : public nanoplat::GamePause {
             break;
         case Kind::kAbandon:
             if (held_) {
-                leave(r.exitKey);
-                ALOGI("pause: %s left paused for its close (%s, exit key %d)", package_.c_str(),
-                      overlaypause::driverName(driver_), r.exitKey ? 1 : 0);
+                leave(r.exitKey, r.keptRunning);
+                if (r.keptRunning)
+                    ALOGI("pause: %s resumed, kept running under the next app (%s)", package_.c_str(),
+                          overlaypause::driverName(driver_));
+                else
+                    ALOGI("pause: %s left paused for its close (%s, exit key %d)", package_.c_str(),
+                          overlaypause::driverName(driver_), r.exitKey ? 1 : 0);
                 forget();
             }
             break;
@@ -416,9 +426,10 @@ class FirmwareGamePause : public nanoplat::GamePause {
         }
     }
 
-    // The game is closing: never resumed as a menu close resumes it (NanoOverlayPause.h abandonUndo).
-    void leave(bool exitKey) {
-        switch (overlaypause::abandonUndo(driver_, exitKey)) {
+    // The game is closing: never resumed as a menu close resumes it; or it is kept running under the
+    // next app, and resumed as a menu close resumes it (NanoOverlayPause.h abandonUndo).
+    void leave(bool exitKey, bool keptRunning) {
+        switch (overlaypause::abandonUndo(driver_, exitKey, keptRunning)) {
         case Undo::kNothing:
             break;
         case Undo::kBeforeExitKey:
@@ -428,6 +439,10 @@ class FirmwareGamePause : public nanoplat::GamePause {
         case Undo::kAfterGameGone:
             waitGone(package_, kGoneWaitMs);
             undo();
+            break;
+        case Undo::kResume:
+            undo();   // RetroArch's PAUSE_TOGGLE back too: it keeps running, not paused by Nano
+            if (driver_ == Driver::kLifecycle) waitInFront(package_, kFrontWaitMs);
             break;
         }
     }

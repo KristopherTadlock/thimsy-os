@@ -31,10 +31,13 @@ TEST(OverlayPause, TheMapOpenedFromTheQuickMenuKeepsTheOnePause) {
 }
 
 TEST(OverlayPause, TheClockAndTheMenuShareOnePause) {
-    // The clock's finish under an open menu must not resume the game (the race the old code had).
+    // The only order the two meet in: the standalone clock (Freeze App Under Clock) holds the game,
+    // the Anbernic button opens the Quick Menu on its layer during the retract (overlayPoll's summon
+    // while the layer is up), and the clock's close lets its reason go. The game stays paused under
+    // the menu, and resumes once, when the overlay goes down.
     Hold h;
-    EXPECT_EQ(Op::kPause, h.add(kReasonMenu));
-    EXPECT_EQ(Op::kNone, h.add(kReasonClock));
+    EXPECT_EQ(Op::kPause, h.add(kReasonClock));
+    EXPECT_EQ(Op::kNone, h.add(kReasonMenu));
     EXPECT_EQ(Op::kNone, h.remove(kReasonClock));
     EXPECT_TRUE(h.paused());
     EXPECT_TRUE(h.holds(kReasonMenu));
@@ -73,6 +76,9 @@ TEST(OverlayPause, WhichRaisesHold) {
     EXPECT_FALSE(raiseHolds(true, true, true, false));     // the launcher's wallpaper: no game behind
     EXPECT_FALSE(raiseHolds(true, false, false, false));   // no package known: nothing to pause
     EXPECT_FALSE(raiseHolds(true, false, true, true));     // the PSP clock's raise: its own setting
+    // The Quick Menu summoned on the clock's layer during its retract is asked as an ordinary raise
+    // (clockStandalone false): it holds, so the clock's close does not resume the game under it.
+    EXPECT_TRUE(raiseHolds(true, false, true, false));
     static_assert(kSettingDefault, "OA-69 Q4: the game pauses by default");
 }
 
@@ -130,13 +136,26 @@ TEST(OverlayPauseDriver, APlayerPausedRetroArchStaysPaused) {
 TEST(OverlayPauseDriver, CloseGameUndoesOnlyWhatBlocksTheExit) {
     // Lifecycle: the exit key goes to the focused window, so the activity goes first; with no key the
     // game is closed paused and the activity is cleared after it.
-    EXPECT_EQ(Undo::kBeforeExitKey, abandonUndo(Driver::kLifecycle, true));
-    EXPECT_EQ(Undo::kAfterGameGone, abandonUndo(Driver::kLifecycle, false));
+    EXPECT_EQ(Undo::kBeforeExitKey, abandonUndo(Driver::kLifecycle, true, false));
+    EXPECT_EQ(Undo::kAfterGameGone, abandonUndo(Driver::kLifecycle, false, false));
     // A stopped process reads no key; force-stop kills it stopped, then whatever is left is continued.
-    EXPECT_EQ(Undo::kBeforeExitKey, abandonUndo(Driver::kSigStop, true));
-    EXPECT_EQ(Undo::kAfterGameGone, abandonUndo(Driver::kSigStop, false));
+    EXPECT_EQ(Undo::kBeforeExitKey, abandonUndo(Driver::kSigStop, true, false));
+    EXPECT_EQ(Undo::kAfterGameGone, abandonUndo(Driver::kSigStop, false, false));
     // RetroArch quits while paused and is never toggled back.
-    EXPECT_EQ(Undo::kNothing, abandonUndo(Driver::kRetroArchCmd, true));
-    EXPECT_EQ(Undo::kNothing, abandonUndo(Driver::kRetroArchCmd, false));
-    EXPECT_EQ(Undo::kNothing, abandonUndo(Driver::kNone, true));
+    EXPECT_EQ(Undo::kNothing, abandonUndo(Driver::kRetroArchCmd, true, false));
+    EXPECT_EQ(Undo::kNothing, abandonUndo(Driver::kRetroArchCmd, false, false));
+    EXPECT_EQ(Undo::kNothing, abandonUndo(Driver::kNone, true, false));
+}
+
+TEST(OverlayPauseDriver, AGameKeptRunningIsResumedNotAbandoned) {
+    // Keep Running in Background or a foreground service, with another app launched over it
+    // (overlayCloseRunningApp, GamePause::resumeKept): the game stays, so every driver's pause is
+    // undone as a menu close undoes it. RetroArch gets its PAUSE_TOGGLE back rather than being left
+    // paused in the background with no record of Nano's pause.
+    EXPECT_EQ(Undo::kResume, abandonUndo(Driver::kRetroArchCmd, false, true));
+    EXPECT_EQ(Undo::kResume, abandonUndo(Driver::kLifecycle, false, true));
+    EXPECT_EQ(Undo::kResume, abandonUndo(Driver::kSigStop, false, true));
+    EXPECT_EQ(Undo::kNothing, abandonUndo(Driver::kNone, false, true));
+    // Kept running wins over an exit key: none is sent to a game that stays.
+    EXPECT_EQ(Undo::kResume, abandonUndo(Driver::kRetroArchCmd, true, true));
 }
