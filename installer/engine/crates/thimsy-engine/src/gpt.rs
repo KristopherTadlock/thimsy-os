@@ -465,12 +465,40 @@ pub fn random_guids(n: usize, avoid: &[Guid]) -> Result<(Guid, Vec<Guid>)> {
 }
 
 /// What identifies a disk's partition table for the drive fingerprint: the
-/// table's id (`gpt:<disk GUID>`, `mbr:<signature>`, or empty for none) and
-/// the partitions' start offsets in bytes, in table order.
+/// table's id and the partitions' start offsets in bytes, in table order.
+/// The rules, which every host's drive layer must follow for the
+/// `table_id` and partition offsets it reports (best by running
+/// [`summary`] over a raw read of the disk's first sectors):
+///
+/// - a valid primary GPT: `gpt:` and the disk GUID in upper case
+///   (`gpt:7B0D2F6C-1A3E-5C4B-9D8E-0F1A2B3C4D5E`), and every used entry's
+///   start, in entry order;
+/// - else an MBR (0x55AA at 510) that isn't a FAT or exFAT boot sector, with
+///   at least one used primary record: `mbr:` and the disk signature as
+///   eight lower-case hex digits (`mbr:1234abcd`), and the used primary
+///   records' starts in record order (logical partitions are not read);
+/// - else none: an empty id and no offsets. A card formatted without a
+///   partition table (a FAT or exFAT volume at sector 0, a "superfloppy")
+///   counts as none.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Summary {
     pub id: String,
     pub offsets: Vec<u64>,
+}
+
+/// Whether `s`, a disk's first sector (at least 512 bytes), is a FAT or
+/// exFAT boot sector rather than an MBR: a jump instruction, then exFAT's
+/// name, or a FAT boot sector's sector size and file system name.
+pub fn volume_boot_sector(s: &[u8]) -> bool {
+    if s.len() < 512 || !((s[0] == 0xEB && s[2] == 0x90) || s[0] == 0xE9) {
+        return false;
+    }
+    if &s[3..11] == b"EXFAT   " {
+        return true;
+    }
+    let bps = crate::util::u16_at(s, 11);
+    let fat_name = &s[54..57] == b"FAT" || &s[82..87] == b"FAT32";
+    matches!(bps, 512 | 1024 | 2048 | 4096) && fat_name
 }
 
 /// Reads a disk's [`Summary`] through `read_at`.
@@ -492,7 +520,7 @@ pub fn summary(
     }
     let mut m = vec![0u8; sector as usize];
     read_at(0, &mut m)?;
-    if m[510] != 0x55 || m[511] != 0xAA {
+    if m[510] != 0x55 || m[511] != 0xAA || volume_boot_sector(&m) {
         return Ok(Summary::default());
     }
     let mut offsets = Vec::new();

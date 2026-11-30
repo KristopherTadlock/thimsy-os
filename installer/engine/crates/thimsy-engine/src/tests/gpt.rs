@@ -196,3 +196,40 @@ fn mbr_and_blank_disks() {
     };
     assert_eq!(gpt::summary(&mut read, 512).unwrap(), gpt::Summary::default());
 }
+
+#[test]
+fn a_volume_at_sector_0_is_no_table() {
+    // A FAT32 card formatted without a partition table.
+    let mut fat32 = vec![0u8; 4096];
+    fat32[0..3].copy_from_slice(&[0xEB, 0x58, 0x90]);
+    fat32[3..11].copy_from_slice(b"MSDOS5.0");
+    fat32[11..13].copy_from_slice(&512u16.to_le_bytes());
+    fat32[82..90].copy_from_slice(b"FAT32   ");
+    // Boot code bytes where an MBR's records would be.
+    fat32[446..510].fill(0x7A);
+    fat32[510] = 0x55;
+    fat32[511] = 0xAA;
+    // FAT16, and exFAT.
+    let mut fat16 = fat32.clone();
+    fat16[82..90].fill(0);
+    fat16[54..62].copy_from_slice(b"FAT16   ");
+    let mut exfat = fat32.clone();
+    exfat[0..3].copy_from_slice(&[0xEB, 0x76, 0x90]);
+    exfat[3..11].copy_from_slice(b"EXFAT   ");
+    exfat[11..13].fill(0);
+    exfat[82..90].fill(0);
+    for disk in [fat32, fat16, exfat] {
+        assert!(gpt::volume_boot_sector(&disk[..512]));
+        let mut read = |o: u64, buf: &mut [u8]| -> anyhow::Result<()> {
+            buf.copy_from_slice(&disk[o as usize..o as usize + buf.len()]);
+            Ok(())
+        };
+        assert_eq!(gpt::summary(&mut read, 512).unwrap(), gpt::Summary::default());
+    }
+    // An MBR's boot code starts otherwise.
+    let mut mbr = vec![0u8; 512];
+    mbr[0..2].copy_from_slice(&[0x33, 0xC0]);
+    mbr[510] = 0x55;
+    mbr[511] = 0xAA;
+    assert!(!gpt::volume_boot_sector(&mbr));
+}

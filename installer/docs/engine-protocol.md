@@ -677,11 +677,19 @@ second):
   partition starts at the device's games start (a Thimsy games drive),
   else null.
 - `fingerprint`: sha256 over `path=`, `bus=`, `vendor=`, `model=`,
-  `serial=`, `bytes=`, `sector=`, `table=` (the partition table's id:
-  `gpt:<disk GUID>`, `mbr:<signature in hex>`, or empty) and `offsets=`
-  (the partitions' start offsets, comma-separated), one `key=value` line
-  each. The user's confirmation is bound to it; `card-write` refuses a
-  drive whose fingerprint differs.
+  `serial=`, `bytes=`, `sector=`, `table=` (the partition table's id) and
+  `offsets=` (the partitions' start offsets, comma-separated), one
+  `key=value` line each. The user's confirmation is bound to it;
+  `card-write` refuses a drive whose fingerprint differs, computed again
+  from the open handle. So every drive layer reports the table by one set
+  of rules (`gpt::Summary`), best by reading the disk's first sectors
+  through `gpt::summary`: a valid primary GPT is `gpt:` and the disk GUID
+  in upper case, with every used entry's start in entry order; else an MBR
+  (0x55AA) with a used primary record is `mbr:` and the disk signature as
+  eight lower-case hex digits, with the primary records' starts (logical
+  partitions are not read); else it is empty with no offsets, which
+  includes a card formatted without a table (a FAT or exFAT volume at
+  sector 0).
 
 ### `card-plan --device ID [--pack ID]... [--keep-in DIR] [--cards FILE] --json`
 One line:

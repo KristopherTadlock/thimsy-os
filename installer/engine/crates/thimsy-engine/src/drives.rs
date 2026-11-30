@@ -120,9 +120,15 @@ pub struct RawDisk {
     /// A disk image, VHD, loop device or storage pool.
     #[serde(default)]
     pub virtual_disk: bool,
-    /// The partition table's id (`gpt:<GUID>`, `mbr:<signature>`, or empty).
+    /// The partition table's id, by [`crate::gpt::Summary`]'s rules:
+    /// `gpt:<disk GUID, upper case>`, `mbr:<signature, %08x>` (primary
+    /// records only), or empty (none, a superfloppy included). It and the
+    /// partitions' offsets must be what `gpt::summary` reads from the disk,
+    /// or the fingerprint the writer computes from its handle won't match.
     #[serde(default)]
     pub table_id: String,
+    /// The partitions, in the same order and with the same starts as
+    /// `gpt::summary` gives them.
     #[serde(default)]
     pub partitions: Vec<RawPartition>,
     #[serde(default)]
