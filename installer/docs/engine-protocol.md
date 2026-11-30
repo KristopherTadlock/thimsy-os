@@ -672,30 +672,35 @@ on every host.
   protocol, the disk is in an SD slot, behind a PCI card reader or a
   reader's own driver, or it is a USB reader known by its id, by a second
   slot under the same USB interface, by an empty slot or by its name.
-  `maybe` is a USB device with removable media that can't be told apart
-  from a flash drive (many readers call themselves "Mass Storage Device"
-  or even "USB Flash Disk"): listed, and `typed` with `confirm_reason`
-  `unsure`. A possible card is never hidden. `reader` says what showed an
-  `sd` drive is a card: `sd_protocol`, `sd_slot`, `pci_reader`,
-  `reader_driver`, `usb_id`, `multi_slot`, `empty_slot` or `name`; null
-  for `maybe`. The rules, their order and their sources are in
+  `maybe` is a USB device that can't be told apart from a flash drive
+  or disk (many readers call themselves "Mass Storage Device" or even
+  "USB Flash Disk", and some report their card as fixed), one with signs
+  of both a reader and a disk or flash drive, or a disk on another bus
+  that names itself a card reader: listed, and `typed` with
+  `confirm_reason` `unsure`. A possible card is never hidden. `reader`
+  says what showed an `sd` drive is a card: `sd_protocol`, `sd_slot`,
+  `pci_reader`, `reader_driver`, `usb_id`, `multi_slot`, `empty_slot` or
+  `name`; null for `maybe`. The rules, their order and their sources are in
   `sd-card-detection.md`.
 - Never listed: system and virtual disks; eMMC (Linux mmc type `MMC`,
   Windows `BusTypeMmc`); every disk on SATA, ATA, NVMe, SAS, SCSI, RAID,
   PCIe, Thunderbolt, FireWire or another bus with no SD evidence (internal
-  disks, eSATA and Thunderbolt enclosures); USB disks that say so (a SATA
-  or NVMe bridge's id, spinning media, "SSD", "HDD", "SATA" or "NVMe" in
-  the name, a medium that can't be taken out) and USB flash drives that
-  say so (their id, udisks' thumb flag, a flash drive brand name), each
-  only when nothing shows a reader. `bus` is the disk's own bus: a USB
-  reader is `usb` even where the driver stack calls it SCSI.
+  disks, eSATA and Thunderbolt enclosures); USB disks (a SATA or NVMe
+  bridge's id or a medium the device itself says spins, whatever else it
+  shows, multi-bay docks included; "SSD", "HDD", "SATA" or "NVMe" in the
+  name with no reader's name); USB flash drives that say so (their id,
+  udisks' thumb flag, a flash drive brand name) when nothing shows a
+  reader. `bus` is the disk's own bus: a USB reader is `usb` even where
+  the driver stack calls it SCSI.
 - `media`: false for an empty slot; then `bytes` is 0, there are no
   partitions and `refused` is `no_card`. `probe`: `ok`, `timeout` (no
   answer within 3 s) or `error`; a device that didn't answer is listed
-  with `refused` `not_responding` and `problem` (a few words, in English),
-  never dropped. `usb_id` (`vid:pid`), `slot` (the slot's key, the same
-  whatever card is in it) and `lun` (which slot of a multi-slot reader)
-  are as the host reports them, or null.
+  with `refused` `not_responding`, never dropped. `problem` is the host's
+  own words for it when it gave any (Windows' system message, in the
+  system's language), else null; the app says why in the user's
+  language from `probe`. `usb_id` (`vid:pid`), `slot` (the slot's key,
+  the same whatever card is in it) and `lun` (which slot of a multi-slot
+  reader) are as the host reports them, or null.
 - `confirm`: `plain`, or `typed` with `confirm_reason` `unsure` (every
   `maybe`), `large` (a card over 512 GB) or `filesystems` (NTFS, APFS,
   HFS+, ext4 or BitLocker on it), in that order. A typed drive's Write
@@ -923,7 +928,7 @@ artifacts):
   `bytes`, `sector_bytes`, `read_only`, `removable_media`, `media`,
   `probe`, `problem`, `sd_proto`, `mmc_type`, `emmc`, `usb` with `vid`,
   `pid`, `interface` and `serial`, `uas`, `pci` with `vendor`, `device`
-  and `class`, `enumerator`, `driver`, `thumb`, `rotational`, `slot`,
+  and `class`, `enumerator`, `driver`, `thumb`, `spinning`, `slot`,
   `lun`, `system`, `virtual_disk`, `table_id`, `partitions`, `mounted`;
   `sd-card-detection.md` says where each comes from on each host) and
   `file`, a regular file that stands in for the disk (at least `bytes`

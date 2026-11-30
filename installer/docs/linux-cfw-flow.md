@@ -152,7 +152,7 @@ Done.
 │     this is a card reader. Choose it only if your SD card is  │
 │     in it. You'll type its size to confirm                    │
 │ ( ) USB device · Not responding. Unplug it, then plug it      │
-│     back in. it didn't answer within 3 seconds         (off)  │
+│     back in. It didn't answer in time.                 (off)  │
 │ ▸ My card isn't listed                                        │
 └───────────────────────────────────────────────────────────────┘
 ```
@@ -176,17 +176,20 @@ Done.
   the size typed (3.4).
 - Shown but disabled: a slot with no card ("No card in it. Put the SD
   card in."), a device that didn't answer ("Not responding. Unplug it,
-  then plug it back in." and the engine's reason), write-protected
+  then plug it back in." and "It didn't answer in time." or "It
+  reported an error.", from its `probe`), write-protected
   ("Write-protected: slide the card's lock switch up"), too small for this
   device ("Too small: needs 7.0 GB").
 - **Never listed**: the computer's internal disks (every disk on SATA,
   ATA, NVMe, SAS, SCSI, RAID or PCIe, whatever its hot-plug flags say,
   unless it sits behind a card reader's PCI device or driver), eMMC,
   system and virtual disks, external disks (on USB when they say so: a
-  SATA or NVMe bridge, a spinning disk, "SSD" or "HDD" in the name, a
-  medium that can't be taken out; on Thunderbolt, FireWire and other
-  buses always), and USB flash drives that say so (by their id or a flash
-  drive brand name). There is no "Show all": nothing that could be a card
+  SATA or NVMe bridge or a disk that reports it spins, multi-bay docks
+  included, or "SSD" or "HDD" in the name; on Thunderbolt, FireWire and
+  other buses always), and USB flash drives that say so (by their id or a
+  flash drive brand name). A USB device that reports a fixed medium and
+  nothing else is listed as "USB device": some readers report their card
+  so. There is no "Show all": nothing that could be a card
   is held back, and nothing else is ever offered.
 - **My card isn't listed** (collapsed, under the list): push the card all
   the way in; take it out and put it back (the list updates by itself);
@@ -510,21 +513,31 @@ enumerator or driver, slot and LUN; where each comes from per host is in
    enumerators such as `RTSPER`, `SD`, `O2SD`; Linux `ums-realtek`,
    `rtsx_usb`, `rtsx_pci`). These override the bus: a built-in reader that
    Windows puts on SCSI is a card's slot.
-3. **Never**: any other disk not on USB (internal disks on SATA, ATA,
-   NVMe, SAS, SCSI, RAID or PCIe, whatever their hot-plug flags; eSATA,
-   Thunderbolt and FireWire disks). This answers question 9 (OA-61).
-4. **`sd`, strong (USB)**: a known reader `vid:pid` (`usb_id`); a second
-   disk under the same USB interface, i.e. a multi-slot reader
-   (`multi_slot`); an empty slot, which a flash drive never has
-   (`empty_slot`); a reader's name ("Card Reader", "SD/MMC", "microSD",
-   "*Reader*SD*" and the like: `name`).
-5. **Never (USB)**: with no sign of a reader, a disk that says so (a SATA
-   or NVMe bridge's id, spinning, "SSD", "HDD", "SATA" or "NVMe" in the
-   name, or a medium that can't be taken out: a card can always be taken
-   out of its reader) or a flash drive that says so (its id, udisks'
-   thumb flag, "Cruzer", "DataTraveler", "JetFlash" and other brand
-   names; not "Flash Disk" or "USB Disk", which nameless readers use too).
-6. **`maybe`**: every other USB device. Listed, `typed` (`unsure`).
+3. **Off USB**: `maybe` for a disk that names itself a card reader (and
+   no disk) with a removable medium or none: a built-in reader on a
+   vendor driver no table knows. **Never** for any other disk not on USB
+   (internal disks on SATA, ATA, NVMe, SAS, SCSI, RAID or PCIe, whatever
+   their hot-plug flags; eSATA, Thunderbolt and FireWire disks). This
+   answers question 9 (OA-61).
+4. **Never (USB)**: a disk's own hardware, a SATA or NVMe bridge's id or
+   a medium the device itself says spins (never Linux's sysfs
+   `queue/rotational`, which is 1 for USB readers too). No reader has
+   either, so it comes first: a multi-bay dock has a slot per bay.
+5. **`sd` (USB)**: a known reader `vid:pid` (`usb_id`).
+6. **Never (USB)**: "SSD", "HDD", "SATA", "NVMe" or "hard disk" in the
+   name, with no reader's name.
+7. **A reader's sign (USB)**: a second disk under the same USB interface,
+   i.e. a multi-slot reader (`multi_slot`); an empty slot, which a flash
+   drive never has (`empty_slot`); a reader's name ("Card Reader",
+   "SD/MMC", "microSD", "*Reader*SD*" and the like: `name`). `sd`, or
+   `maybe` when a disk's name or a flash drive's sign is there too.
+8. **Never (USB)**: with no sign of a reader, a flash drive that says so
+   (its id, udisks' thumb flag, "Cruzer", "DataTraveler", "JetFlash" and
+   other brand names; not "Flash Disk" or "USB Disk", which nameless
+   readers use too).
+9. **`maybe`**: every other USB device, one that reports a fixed medium
+   included (some readers report their card so). Listed, `typed`
+   (`unsure`).
 
 The rules use one listing only, never an earlier one, so the fresh
 listing `card-write` checks against (5.4 step 1) decides the same. A
@@ -534,7 +547,9 @@ card is in.
 - `kind`: `sd` or `maybe`; `reader`: what showed an `sd` drive is a card
   (above), null for `maybe`.
 - `media` false is an empty slot (`bytes` 0, no partitions); `probe` is
-  `ok`, `timeout` or `error`, with `problem` when it isn't `ok`.
+  `ok`, `timeout` or `error`; `problem` is the host's own words when it
+  isn't `ok` and the host gave any, else null (the app words it from
+  `probe`).
 - `confirm`: `plain`, or `typed` with `confirm_reason` `unsure` (every
   `maybe`), `large` (over 512 GB) or `filesystems`.
 - `refused`: `not_responding`, `no_card`, `read_only`, `too_small` (with
