@@ -10,7 +10,6 @@
 #include "core/PadSpec.h"
 
 namespace padd {
-namespace {
 
 std::map<uint16_t, int> buttonIndexes(const Layout& l) {
     std::map<uint16_t, int> idx;
@@ -24,7 +23,11 @@ std::map<uint16_t, int> buttonIndexes(const Layout& l) {
     return idx;
 }
 
+namespace {
+
 bool isHat(uint16_t code) { return code >= ABS_HAT0X && code <= ABS_HAT3Y; }
+
+}  // namespace
 
 std::map<uint16_t, int> axisIndexes(const Layout& l) {
     std::map<uint16_t, int> idx;
@@ -34,6 +37,8 @@ std::map<uint16_t, int> axisIndexes(const Layout& l) {
     }
     return idx;
 }
+
+namespace {
 
 bool hasHat(const Layout& l) { return l.padAbs.count(ABS_HAT0X) || l.padAbs.count(ABS_HAT0Y); }
 

@@ -24,12 +24,19 @@
 // out; the first hat is h0 (up 1, right 2, down 4, left 8).
 #pragma once
 
+#include <cstdint>
+#include <map>
 #include <string>
 
 #include "core/Merger.h"
 #include "thimsy/padd_protocol.h"
 
 namespace padd {
+
+// The index of each of the pad's keys and non-hat axes, by the rule above. mappings_test holds the
+// rule to SDL's and RetroArch's own published mappings of an Xbox 360 pad (xpad).
+std::map<uint16_t, int> buttonIndexes(const Layout& l);
+std::map<uint16_t, int> axisIndexes(const Layout& l);
 
 // SDL2's GUID for an evdev device with CRC 0, which SDL 2.26 and later match against any name CRC
 // (and older SDL never sets): bus, vendor, product and version as little-endian 16-bit words.

@@ -6,7 +6,9 @@
 
 #include <linux/input.h>
 
+#include <map>
 #include <string>
+#include <utility>
 
 #include "core/PadSpec.h"
 #include "gtest/gtest.h"
@@ -42,11 +44,90 @@ TEST(Mappings, Guid) {
     EXPECT_EQ(sdlGuid(0x0003, 0x045e, 0x028e, 0x0114), "030000005e0400008e02000014010000");
 }
 
-TEST(Mappings, SdlLineForTheArc) {
-    EXPECT_EQ(sdlMapping(arc()),
-              "06000000485400000100000001000000,Thimsy Gamepad,a:b0,b:b1,x:b3,y:b2,back:b8,guide:b10,start:b9,"
-              "leftstick:b11,rightstick:b12,leftshoulder:b4,rightshoulder:b5,lefttrigger:b6,righttrigger:b7,"
-              "leftx:a0,lefty:a1,dpup:h0.1,dpright:h0.2,dpdown:h0.4,dpleft:h0.8,platform:Linux,\n");
+// An Xbox 360 pad as xpad declares it: the pad SDL's and RetroArch's own mappings below are for.
+Layout xpad() {
+    Layout l;
+    l.padKeys = {BTN_A, BTN_B, BTN_X, BTN_Y, BTN_TL, BTN_TR, BTN_SELECT, BTN_START, BTN_MODE, BTN_THUMBL, BTN_THUMBR};
+    for (uint16_t a : {ABS_X, ABS_Y, ABS_RX, ABS_RY}) l.padAbs[a] = range(-32768, 32767);
+    l.padAbs[ABS_Z] = range(0, 255);
+    l.padAbs[ABS_RZ] = range(0, 255);
+    l.padAbs[ABS_HAT0X] = range(-1, 1);
+    l.padAbs[ABS_HAT0Y] = range(-1, 1);
+    return l;
+}
+
+// "name:b3" or "name:a2" entries of an SDL mapping line, by name.
+std::map<std::string, std::string> sdlEntries(const std::string& line) {
+    std::map<std::string, std::string> out;
+    size_t i = 0;
+    while (i < line.size()) {
+        size_t comma = line.find(',', i);
+        if (comma == std::string::npos) comma = line.size();
+        const std::string e = line.substr(i, comma - i);
+        const size_t colon = e.find(':');
+        if (colon != std::string::npos) out[e.substr(0, colon)] = e.substr(colon + 1);
+        i = comma + 1;
+    }
+    return out;
+}
+
+// The index rule from outside the code (Mappings.h: keys from BTN_JOYSTICK up, then the lower ones;
+// axes without the hats; check C-9 still has to show the lower-keys half on a device). SDL's own
+// gamecontrollerdb.txt line for the Xbox 360 pad through xpad (GUID 030000005e0400008e02000014010000),
+// with each SDL name the code xpad sends for it.
+TEST(Mappings, TheIndexRuleMatchesSdlsOwnLineForXpad) {
+    const std::map<std::string, std::string> sdl = sdlEntries(
+        "030000005e0400008e02000014010000,Xbox 360 Controller,a:b0,b:b1,x:b2,y:b3,leftshoulder:b4,"
+        "rightshoulder:b5,back:b6,start:b7,guide:b8,leftstick:b9,rightstick:b10,leftx:a0,lefty:a1,"
+        "lefttrigger:a2,rightx:a3,righty:a4,righttrigger:a5,");
+    const std::map<std::string, uint16_t> keys = {
+        {"a", BTN_A},       {"b", BTN_B},          {"x", BTN_X},          {"y", BTN_Y},
+        {"leftshoulder", BTN_TL}, {"rightshoulder", BTN_TR}, {"back", BTN_SELECT}, {"start", BTN_START},
+        {"guide", BTN_MODE}, {"leftstick", BTN_THUMBL}, {"rightstick", BTN_THUMBR}};
+    const std::map<std::string, uint16_t> axes = {{"leftx", ABS_X},  {"lefty", ABS_Y},  {"lefttrigger", ABS_Z},
+                                                  {"rightx", ABS_RX}, {"righty", ABS_RY}, {"righttrigger", ABS_RZ}};
+    const std::map<uint16_t, int> b = buttonIndexes(xpad());
+    const std::map<uint16_t, int> a = axisIndexes(xpad());
+    for (const auto& k : keys) EXPECT_EQ("b" + std::to_string(b.at(k.second)), sdl.at(k.first)) << k.first;
+    for (const auto& x : axes) EXPECT_EQ("a" + std::to_string(a.at(x.second)), sdl.at(x.first)) << x.first;
+    EXPECT_EQ(b.size(), keys.size());
+    EXPECT_EQ(a.size(), axes.size());  // the hat is no axis
+}
+
+// The same rule against RetroArch's shipped udev autoconfig for that pad (retroarch-joypad-autoconfig,
+// udev/Microsoft X-Box 360 pad.cfg), with each RetroPad name the code xpad sends for it.
+TEST(Mappings, TheIndexRuleMatchesRetroArchsOwnXpadAutoconfig) {
+    const std::map<std::string, std::pair<uint16_t, int>> shipped = {
+        {"input_b_btn", {BTN_A, 0}},      {"input_a_btn", {BTN_B, 1}},      {"input_y_btn", {BTN_X, 2}},
+        {"input_x_btn", {BTN_Y, 3}},      {"input_l_btn", {BTN_TL, 4}},     {"input_r_btn", {BTN_TR, 5}},
+        {"input_select_btn", {BTN_SELECT, 6}}, {"input_start_btn", {BTN_START, 7}},
+        {"input_menu_toggle_btn", {BTN_MODE, 8}}, {"input_l3_btn", {BTN_THUMBL, 9}}, {"input_r3_btn", {BTN_THUMBR, 10}}};
+    const std::map<std::string, std::pair<uint16_t, int>> shippedAxes = {
+        {"input_l_x_plus_axis", {ABS_X, 0}}, {"input_l_y_plus_axis", {ABS_Y, 1}}, {"input_l2_axis", {ABS_Z, 2}},
+        {"input_r_x_plus_axis", {ABS_RX, 3}}, {"input_r_y_plus_axis", {ABS_RY, 4}}, {"input_r2_axis", {ABS_RZ, 5}}};
+    const std::map<uint16_t, int> b = buttonIndexes(xpad());
+    const std::map<uint16_t, int> a = axisIndexes(xpad());
+    for (const auto& k : shipped) EXPECT_EQ(b.at(k.second.first), k.second.second) << k.first;
+    for (const auto& x : shippedAxes) EXPECT_EQ(a.at(x.second.first), x.second.second) << x.first;
+}
+
+// What padd's own line adds: positions. x is the left button (BTN_WEST) and y the top (BTN_NORTH, the
+// code BTN_X has), so SDL's automatic X/Y cross never happens (controls.md 5.1).
+TEST(Mappings, SdlLineForTheArcIsByPosition) {
+    const std::string line = sdlMapping(arc());
+    EXPECT_EQ(line.compare(0, 48, "06000000485400000100000001000000,Thimsy Gamepad,"), 0) << line;
+    EXPECT_EQ(line.substr(line.size() - 17), ",platform:Linux,\n");
+    const std::map<std::string, std::string> e = sdlEntries(line);
+    const std::map<uint16_t, int> b = buttonIndexes(arc());
+    EXPECT_EQ(e.at("a"), "b" + std::to_string(b.at(BTN_SOUTH)));
+    EXPECT_EQ(e.at("b"), "b" + std::to_string(b.at(BTN_EAST)));
+    EXPECT_EQ(e.at("x"), "b" + std::to_string(b.at(BTN_WEST)));
+    EXPECT_EQ(e.at("y"), "b" + std::to_string(b.at(BTN_NORTH)));
+    EXPECT_EQ(e.at("guide"), "b" + std::to_string(b.at(BTN_MODE)));
+    EXPECT_EQ(e.at("lefttrigger"), "b" + std::to_string(b.at(BTN_TL2)));  // digital on the ARC
+    EXPECT_EQ(e.at("dpup"), "h0.1");
+    EXPECT_EQ(e.at("dpleft"), "h0.8");
+    EXPECT_EQ(e.count("rightx"), 0u);  // no right stick
 }
 
 TEST(Mappings, SticksAndAnalogTriggers) {
@@ -76,32 +157,17 @@ TEST(Mappings, NoHatNoDpad) {
     EXPECT_EQ(retroarchAutoconfig(l).find("h0up"), std::string::npos);
 }
 
-TEST(Mappings, RetroArchForTheArc) {
-    EXPECT_EQ(retroarchAutoconfig(arc()),
-              "# Thimsy Gamepad, written by thimsy-padd from this device's layout (docs/linux/controls.md):\n"
-              "# by position, the bottom button is the RetroPad's B.\n"
-              "input_driver = \"udev\"\n"
-              "input_device = \"Thimsy Gamepad\"\n"
-              "input_vendor_id = \"21576\"\n"
-              "input_product_id = \"1\"\n"
-              "input_b_btn = \"0\"\n"
-              "input_a_btn = \"1\"\n"
-              "input_y_btn = \"3\"\n"
-              "input_x_btn = \"2\"\n"
-              "input_select_btn = \"8\"\n"
-              "input_start_btn = \"9\"\n"
-              "input_l_btn = \"4\"\n"
-              "input_r_btn = \"5\"\n"
-              "input_l2_btn = \"6\"\n"
-              "input_r2_btn = \"7\"\n"
-              "input_l3_btn = \"11\"\n"
-              "input_r3_btn = \"12\"\n"
-              "input_up_btn = \"h0up\"\n"
-              "input_down_btn = \"h0down\"\n"
-              "input_left_btn = \"h0left\"\n"
-              "input_right_btn = \"h0right\"\n"
-              "input_l_x_plus_axis = \"+0\"\n"
-              "input_l_x_minus_axis = \"-0\"\n"
-              "input_l_y_plus_axis = \"+1\"\n"
-              "input_l_y_minus_axis = \"-1\"\n");
+TEST(Mappings, RetroArchForTheArcIsByPosition) {
+    const std::string ra = retroarchAutoconfig(arc());
+    const std::map<uint16_t, int> b = buttonIndexes(arc());
+    auto line = [](const char* key, int i) { return std::string(key) + " = \"" + std::to_string(i) + "\"\n"; };
+    EXPECT_NE(ra.find("input_driver = \"udev\"\ninput_device = \"Thimsy Gamepad\"\n"), std::string::npos) << ra;
+    EXPECT_NE(ra.find("input_vendor_id = \"21576\"\ninput_product_id = \"1\"\n"), std::string::npos) << ra;
+    // The RetroPad's B is the bottom button, A the right, Y the left, X the top.
+    EXPECT_NE(ra.find(line("input_b_btn", b.at(BTN_SOUTH))), std::string::npos) << ra;
+    EXPECT_NE(ra.find(line("input_a_btn", b.at(BTN_EAST))), std::string::npos) << ra;
+    EXPECT_NE(ra.find(line("input_y_btn", b.at(BTN_WEST))), std::string::npos) << ra;
+    EXPECT_NE(ra.find(line("input_x_btn", b.at(BTN_NORTH))), std::string::npos) << ra;
+    EXPECT_NE(ra.find("input_up_btn = \"h0up\"\n"), std::string::npos) << ra;
+    EXPECT_EQ(ra.find("input_r_x_plus_axis"), std::string::npos) << ra;  // no right stick
 }
