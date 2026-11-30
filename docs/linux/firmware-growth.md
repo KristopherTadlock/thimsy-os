@@ -142,6 +142,13 @@ Notes and data (scratchpad):
 
 ## Recommendation (research, not yet an owner decision)
 
+*Answered (2026-11-30).* OA-62 put only each device's own firmware on its
+card, and OA-63 sizes each family's info partition as the smallest 32 MiB
+step that holds its largest single device's list (default packs included,
+at linux-firmware 20261124), plus 32 MiB of padding: 64 MiB for most
+families, 96 MiB for SM8250, SM8550, SM8650 and SM8750
+(firmware-sizes.md 1). The recommendation below is kept as written.
+
 Recommendation: before any family's size is fixed, put only that device's own firmware on the card, and size the partition from the largest single device in the family. The catalog already sources firmware per device (OA-61).
 
 Rule:
