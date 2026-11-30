@@ -154,8 +154,8 @@
     },
     "family": {
       "type": "object",
-      "required": ["family", "soc", "target_arch", "wave", "board_check_enforced", "layout", "info_mib", "questions",
-                   "firmware_source", "note"],
+      "required": ["family", "soc", "target_arch", "wave", "board_check_enforced", "layout", "info_mib", "info_fixed",
+                   "questions", "firmware_source", "note"],
       "additionalProperties": false,
       "properties": {
         "family": {"type": "string", "pattern": "^[a-z0-9]+$"},
@@ -165,6 +165,7 @@
         "board_check_enforced": {"type": "boolean"},
         "layout": {"type": ["string", "null"]},
         "info_mib": {"type": ["integer", "null"], "minimum": 1, "maximum": 256},
+        "info_fixed": {"type": "boolean"},
         "questions": {"type": "array", "items": {"$ref": "#/definitions/question"}},
         "firmware_source": {"type": "string", "enum": ["import", "reading", "none"]},
         "firmware_lists": {"type": "array", "items": {"type": "string"}},

@@ -20,8 +20,10 @@ docs/linux/DEVICE-CATALOG.md is the design. In short:
   S04board checks (section 7). No network.
 * check: the schema and the rules of section 4.5 (FAT-safe paths, no case-only clashes,
   link targets on the card, the firmware fits the family's info FAT by the spec's count,
-  status rules, no installable device of a family whose board check is not enforced).
-  --release also refuses an imported device that is not installable. No network.
+  status rules, no installable device of a family whose board check is not enforced), and
+  each family's info size (section 6.1, OA-61): a multiple of 32 MiB, the right size while
+  info_fixed is false, kept once it is true. --release also refuses an imported device
+  that is not installable. No network.
 * lock: at release time, with the network, after the images are built: every firmware
   file of every installable device fetched once by its URLs and pinned by size and
   sha256; the release's -firmware-fixes.tar; each device's card parts (D13) compressed
@@ -74,6 +76,8 @@ FAT_BAD = set('"*:<>?\\|')
 PART_OF_IMAGE = OrderedDict([("idbloader.img", "idbloader"), ("u-boot.itb", "uboot"),
                              ("boot.img", "boot"), ("rootfs.erofs", "root"), ("data.ext4", "data")])
 INFO_IMAGE = "info.vfat"
+INFO_STEP_MIB = 32      # OA-61: an info partition is a whole number of 32 MiB steps
+INFO_MAX_MIB = 256      # the largest info_mib schema/catalog.schema.json allows
 OVERRIDE_KEYS = {"id", "status", "reason", "name", "maker", "wave", "boot", "firmware", "notes"}
 
 
@@ -248,6 +252,9 @@ def build(linux: Path) -> Tuple["OrderedDict[str, bytes]", List[str]]:
         enforced = cfg.get("board_check_enforced")
         if not isinstance(enforced, bool):
             raise CatalogError("%s: %s needs board_check_enforced, true or false" % (FAMILIES, FAM))
+        fixed = cfg.get("info_fixed")
+        if not isinstance(fixed, bool):
+            raise CatalogError("%s: %s needs info_fixed, true or false" % (FAMILIES, FAM))
         gen_fw_path = linux / "generated" / fam / "firmware.json"
         gen_fw = read_json(gen_fw_path) if gen_fw_path.is_file() else None
         gen_cat_path = linux / "generated" / fam / "catalog.json"
@@ -283,13 +290,16 @@ def build(linux: Path) -> Tuple["OrderedDict[str, bytes]", List[str]]:
         fdoc = OrderedDict([("family", fam), ("soc", cfg["soc"]), ("target_arch", cfg["target_arch"]),
                             ("wave", cfg["wave"]), ("board_check_enforced", enforced),
                             ("layout", cfg.get("layout")), ("info_mib", cfg.get("info_mib")),
-                            ("questions", questions), ("firmware_source", fw_source), ("firmware_lists", lists)])
+                            ("info_fixed", fixed), ("questions", questions), ("firmware_source", fw_source),
+                            ("firmware_lists", lists)])
         meas = cfg.get("firmware_measured")
         if meas:
             fdoc["firmware_measured"] = meas
         fdoc["fixes"] = fixes
         fdoc["note"] = cfg.get("info_note")
         fam_docs.append(fdoc)
+        on_fat = None if fam_fw is None else [e for e in fam_fw if e.get("load") != "builtin"]
+        report.append(info_report(fam, cfg.get("info_mib"), fixed, on_fat, meas))
         for entry in f["entries"]:
             did = entry["id"]
             if did in seen_ids:
@@ -502,33 +512,130 @@ def clusters_needed(files: List[Tuple[str, int]], cluster: int) -> Tuple[int, in
     return used, root
 
 
-def pack_fits(entries: List[dict], info_bytes: int, sizes: Dict[str, int],
-              measured: Optional[dict] = None, bound: Optional[dict] = None) -> Tuple[bool, str]:
-    """Whether a device's default firmware fits its info FAT: README.TXT and firmware.json at
-    the root, every file under firmware/. Unknown sizes use the family's measured total
-    ({"files", "bytes"}) as an upper bound; bound adds such a total in any case."""
+# The LICENCES/ texts a measured total leaves out, as an upper bound: the counts made so far
+# name at most 14 texts and 63,379 bytes for one family (docs/linux/firmware-sizes.md 1).
+LICENCE_BOUND = OrderedDict([("files", 20), ("bytes", 80000)])
+
+
+def info_use(entries: List[dict], info_bytes: int, sizes: Dict[str, int], measured: Optional[dict] = None,
+             bound: Optional[dict] = None) -> Tuple[Optional[int], int, int, Dict[str, int]]:
+    """(clusters used, root entries, files of unknown size, the FAT's geometry) for firmware on
+    an info FAT: README.TXT and firmware.json at the root, every file under firmware/.
+    Unknown sizes use the family's measured total ({"files", "bytes"}) as an upper bound;
+    bound adds such a total in any case. A measured total leaves out the LICENCES/ texts,
+    so LICENCE_BOUND comes with it. used is None when sizes are unknown and no measured
+    total bounds them."""
     geo = fat_geometry(info_bytes)
-    known: List[Tuple[str, int]] = [("README.TXT", 4096), ("firmware.json", 200 + 220 * len(entries))]
+    files: List[Tuple[str, int]] = []
     missing = 0
     for e in entries:
         b = e.get("bytes", sizes.get(e["path"]))
         if b is None:
             missing += 1
             continue
-        known.append(("firmware/" + e["path"], b))
-    used, root = clusters_needed(known, geo["cluster_bytes"])
+        files.append(("firmware/" + e["path"], b))
     totals = [bound] if bound else []
     if missing:
         if not measured:
-            return True, "sizes unknown for %d file(s): not counted" % missing
+            return None, 0, missing, geo
         totals.append(measured)
+    if totals:
+        totals.append(LICENCE_BOUND)
+    listed = len(entries) + (bound["files"] if bound else 0) + (LICENCE_BOUND["files"] if totals else 0)
+    known = [("README.TXT", 4096), ("firmware.json", 200 + 220 * listed)] + files
+    used, root = clusters_needed(known, geo["cluster_bytes"])
     for t in totals:
         # an upper bound: every file wastes at most one cluster, its folders a few more
         used += t["bytes"] // geo["cluster_bytes"] + t["files"] + 64
+    return used, root, missing, geo
+
+
+def pack_fits(entries: List[dict], info_bytes: int, sizes: Dict[str, int],
+              measured: Optional[dict] = None, bound: Optional[dict] = None) -> Tuple[bool, str]:
+    """Whether a device's default firmware fits its info FAT, counted by info_use."""
+    used, root, missing, geo = info_use(entries, info_bytes, sizes, measured, bound)
+    if used is None:
+        return True, "sizes unknown for %d file(s): not counted" % missing
     if root > geo["root_entries"]:
         return False, "%d root entries, the FAT has %d" % (root, geo["root_entries"])
     return used <= geo["clusters"], "%d of %d clusters (%d bytes each)" % (used, geo["clusters"],
                                                                          geo["cluster_bytes"])
+
+
+MEASURED = "the measured list"
+
+
+def size_basis(entries: Optional[List[dict]], sizes: Optional[Dict[str, int]],
+               measured: Optional[dict]) -> Optional[Tuple[List[dict], Dict[str, int], Optional[dict], str]]:
+    """What an info size is counted from: (entries, sizes, bound, name). The list itself when
+    it has no unexpanded pattern and every file's size is known (its bytes, or sizes); else
+    the measured total; None when neither is known."""
+    sizes = sizes or {}
+    if entries is not None and all(not e.get("unexpanded") and e.get("bytes", sizes.get(e["path"])) is not None
+                                   for e in entries):
+        return entries, sizes, None, "the list"
+    if measured:
+        return [], {}, measured, MEASURED
+    return None
+
+
+def right_size_mib(entries: Optional[List[dict]] = None, sizes: Optional[Dict[str, int]] = None,
+                   measured: Optional[dict] = None) -> Optional[int]:
+    """The info partition's right size (OA-61, DEVICE-CATALOG.md 6.1): the smallest multiple of
+    INFO_STEP_MIB whose FAT holds the firmware by info_use's count (cluster slack, folders,
+    the licence texts, firmware.json and README.TXT included). Counted from the list once
+    every size in it is known, else from the measured total (size_basis); None when neither
+    is known. CatalogError when no size up to INFO_MAX_MIB holds it."""
+    basis = size_basis(entries, sizes, measured)
+    if basis is None:
+        return None
+    for mib in range(INFO_STEP_MIB, INFO_MAX_MIB + 1, INFO_STEP_MIB):
+        if pack_fits(basis[0], mib * MIB, basis[1], bound=basis[2])[0]:
+            return mib
+    raise CatalogError("no info size up to %d MiB holds %s: narrow it to per-device lists or move "
+                       "files to packs" % (INFO_MAX_MIB, basis[3]))
+
+
+def info_free_bytes(mib: int, entries: Optional[List[dict]] = None, sizes: Optional[Dict[str, int]] = None,
+                    measured: Optional[dict] = None) -> Optional[int]:
+    """The bytes left on a FAT of mib MiB after the firmware, counted as right_size_mib counts
+    it; None when nothing is known, negative when it does not fit."""
+    basis = size_basis(entries, sizes, measured)
+    if basis is None:
+        return None
+    used, _root, _missing, geo = info_use(basis[0], mib * MIB, basis[1], bound=basis[2])
+    return (geo["clusters"] - used) * geo["cluster_bytes"]
+
+
+def info_report(fam: str, info_mib: Optional[int], fixed: bool, entries: Optional[List[dict]],
+                measured: Optional[dict]) -> str:
+    """build's line for a family's info size: the right size (OA-61) and the room it leaves."""
+    try:
+        right = right_size_mib(entries, None, measured)
+    except CatalogError as e:
+        return "%s: info_mib %s; %s" % (fam, info_mib, e)
+    if right is None:
+        return "%s: info_mib %s; right size not known: nothing measured" % (fam, info_mib)
+    free = info_free_bytes(right, entries, None, measured)
+    basis = size_basis(entries, None, measured)
+    line = "%s: info_mib %s, right size %d MiB from %s, %.2f MiB free at that size" % (
+        fam, info_mib, right, basis[3] if basis else "nothing", free / MIB)
+    if fixed:
+        line += "; fixed"
+        if info_mib is not None and right > info_mib:
+            line += ", outgrown: narrow the list or use packs"
+    elif info_mib != right:
+        line += "; info_mib is not the right size: check refuses it"
+    return line
+
+
+def family_right_size(measured: Optional[dict], lists: List[Optional[List[dict]]],
+                      sizes: Dict[str, int]) -> Tuple[Optional[int], str]:
+    """(right size, what it was counted from) for a family: the largest of its devices'
+    default lists when every one of them is known file by file, else its measured total."""
+    if lists and all(l is not None and size_basis(l, sizes, None) is not None for l in lists):
+        return max(right_size_mib(l, sizes) or 0 for l in lists), "the devices' lists"
+    return right_size_mib(None, None, measured), MEASURED
 
 
 # --- check ----------------------------------------------------------------------------------
@@ -569,6 +676,7 @@ def check(linux: Path, *, release: bool = False, sizes: Optional[Dict[str, Dict[
     fams = {f["family"]: f for f in doc["families"]}
     sizes = sizes or {}
     variants: Dict[Tuple[str, str], List[str]] = {}
+    lists: Dict[str, List[Optional[List[dict]]]] = {}
     for d in doc["devices"]:
         did = d["id"]
         fam = fams.get(d["family"])
@@ -587,6 +695,8 @@ def check(linux: Path, *, release: bool = False, sizes: Optional[Dict[str, Dict[
         if d["variant_of"]:
             variants.setdefault((d["family"], d["variant_of"]), []).append(json.dumps(d["variant"], sort_keys=True))
         fw = d["firmware"]
+        lists.setdefault(d["family"], []).append(
+            None if fw is None else list(fw) + [e for p in d["packs"] if p["default"] for e in p["firmware"]])
         if fw is None:
             if d["installable"]:
                 problems.append("%s: installable with no firmware list" % did)
@@ -624,15 +734,35 @@ def check(linux: Path, *, release: bool = False, sizes: Optional[Dict[str, Dict[
     for (fam, prod), sets in variants.items():
         if len(set(sets)) != len(sets):
             problems.append("%s/%s: two variants with the same answers" % (fam, prod))
-    # the family's info size against everything ROCKNIX installs for it, measured
-    # (docs/linux/firmware-sizes.md): the first pass puts that whole list on each card
+    # the family's info size (DEVICE-CATALOG.md 6.1, OA-61): whole 32 MiB steps, the right size
+    # for its firmware while info_fixed is false (the measured list: everything ROCKNIX
+    # installs for the family, which the first pass puts on each card; or its devices'
+    # lists once every size in them is known), kept once it is true
     for f in doc["families"]:
-        meas = f.get("firmware_measured")
-        if f["info_mib"] and meas:
-            ok, how = pack_fits([], f["info_mib"] * MIB, {}, bound=meas)
-            if not ok:
-                problems.append("%s: the measured firmware (%d files, %d bytes) does not fit the %d MiB info "
-                                "FAT (%s)" % (f["family"], meas["files"], meas["bytes"], f["info_mib"], how))
+        fid, mib, meas = f["family"], f["info_mib"], f.get("firmware_measured")
+        if mib is not None and mib % INFO_STEP_MIB:
+            problems.append("%s: info_mib %d is not a multiple of %d MiB (OA-61)" % (fid, mib, INFO_STEP_MIB))
+            continue
+        try:
+            right, basis = family_right_size(meas, lists.get(fid, []), sizes.get(fid, {}))
+        except CatalogError as e:
+            problems.append("%s: %s" % (fid, e))
+            continue
+        if right is None:
+            continue
+        what = ("the measured firmware (%d files, %d bytes)" % (meas["files"], meas["bytes"]) if basis == MEASURED
+                else basis)
+        if mib is None:
+            problems.append("%s: no info_mib; the right size for %s is %d MiB" % (fid, what, right))
+        elif right > mib:
+            how = (" (%s)" % pack_fits([], mib * MIB, {}, bound=meas)[1]) if basis == MEASURED else ""
+            msg = "%s: %s does not fit the %d MiB info FAT%s; the right size is %d MiB" % (fid, what, mib, how, right)
+            if f["info_fixed"]:
+                msg += ". The size is fixed: narrow it to per-device lists or move files to packs"
+            problems.append(msg)
+        elif right < mib and not f["info_fixed"]:
+            problems.append("%s: info_mib is %d MiB, the right size for %s is %d MiB; until info_fixed is "
+                            "true the size follows the rule (OA-61)" % (fid, mib, what, right))
     return problems, warnings
 
 

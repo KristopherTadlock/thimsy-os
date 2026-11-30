@@ -46,9 +46,10 @@ library), OA-56.
   family**, after ROCKNIX's own fixes. Narrowing per device comes later,
   after testing, through overrides. On RK3566 that is about 42 MiB.
 - **Firmware lives in the info partition**, entry 5, the FAT that OA-2 put on
-  every card. It grows from 1 MiB to a size per family (64 MiB on RK3566
-  and every other family but SM8550, which takes 256 MiB; measured in
-  [firmware-sizes.md](firmware-sizes.md)) and becomes FAT16. Its bytes
+  every card. It grows from 1 MiB to a size per family, the smallest 32 MiB
+  step that holds the family's firmware (OA-61): 64 MiB on RK3566 and 11
+  other families, 32 MiB on H700, 192 MiB on SM8550 (measured in
+  [firmware-sizes.md](firmware-sizes.md)). It becomes FAT16. Its bytes
   follow one written spec (6.1.1), which both the installer's engine and
   `tools/card_image.py` implement. `S00base`
   mounts it read-only and points the kernel's firmware loader at it before
@@ -637,18 +638,26 @@ THIMSY-INFO (FAT16)
     LICENCES/         the licence texts the entries name
 ```
 
-- **Size per family**, from `board/<family>/card.conf` (`CARD_INFO_MIB`)
-  and `families.json`'s `info_mib`, measured in
-  [firmware-sizes.md](firmware-sizes.md): **64 MiB** for every family but
-  SM8550, **256 MiB** for SM8550 (its full list is 160 MiB, most of it
-  per-board ADSP images; no one device needs more than 42.9 MiB), QEMU 1 MiB
-  (no firmware). One size per family, since the layout is per family; no
-  family needs a different size per device. RK3566's first-pass pack is
-  42.3 MiB on the FAT (section 3), so 64 MiB leaves 21.6 MiB for newer
-  linux-firmware tags (`rtw89/` alone is 24.8 MiB). RK3588 (1.9 MiB free)
-  and SM8750 (4.3 MiB free) fit today; 128 MiB for their growth is an open
-  owner question (section 9, question 11). The size is chosen once **so the
-  games start does not move in a later release**: the games start must stay
+- **Size per family, right-sized in 32 MiB steps (OA-61)**, from
+  `board/<family>/card.conf` (`CARD_INFO_MIB`) and `families.json`'s
+  `info_mib`: the smallest multiple of 32 MiB whose FAT holds the family's
+  measured firmware list, counting each file's cluster slack, the folders, the
+  licence texts, `firmware.json` and the README
+  ([firmware-sizes.md](firmware-sizes.md) 1). That gives **64 MiB** for
+  RK3326, RK3399, RK3566, RK3576, RK3588, S922X, SDM845, SM4450, SM6115,
+  SM8250, SM8650 and SM8750, **32 MiB** for H700 and **192 MiB** for SM8550
+  (its full list is 160.2 MiB, most of it per-board ADSP images; no one device
+  needs more than 42.9 MiB). QEMU keeps 1 MiB (no firmware). One size per
+  family, since the layout is per family; no family needs a different size per
+  device. RK3566's first-pass pack leaves 21.0 MiB free at 64 MiB; RK3588
+  leaves 1.3 MiB and SM8750 4.0 MiB. `tools/catalog.py` computes the size
+  (`right_size_mib`) and `check` holds it: an `info_mib` that is not a
+  multiple of 32 MiB is refused, and while the family's `info_fixed` is false
+  (every family now: no card has shipped) `info_mib` must be the right size.
+  `info_fixed` becomes true when the family's first card ships; from then on
+  the size is kept, and a list that outgrows it is an error: narrow it to
+  per-device lists or move files to packs (4.3). The size is fixed then **so
+  the games start does not move in a later release**: the games start must stay
   where it is, or writing a new release over a used card would no longer
   leave the old library's boot region where D60 looks for it (OA-7,
   device-safety-2). It stays right behind `data`, the image still ends 1 MiB
@@ -661,7 +670,8 @@ THIMSY-INFO (FAT16)
 - **FAT16** when the partition is 16 MiB or more, FAT12 below. At 64 MiB the
   clusters are 2 KiB (32,695 clusters, a data area of 63.86 MiB), so the
   slack of about 300 files is about 0.3 MiB (273,981 bytes on RK3566); at
-  256 MiB (SM8550) they are 8 KiB (32,749 clusters). The rule is the
+  32 MiB (H700) they are 1 KiB (32,623 clusters), at 192 MiB (SM8550) 8 KiB
+  (24,561 clusters). The rule is the
   installer's `fatpack.rs`: the smallest power-of-two cluster that gives a
   FAT16 of 4,101 to 32,768 clusters (a FAT12 of 16 to 4,068). Microsoft's
   table gives the same 2 KiB at 64 MiB; at 128 and 256 MiB it would take
@@ -816,8 +826,8 @@ files included.
 ### 6.5 Changes to the card layout checks
 
 - `gpt_check.py`: info's size comes from the layout (`--info-mib`, from
-  `card.conf`), between 1 and 256 MiB; the tail and games-gap rules are
-  unchanged and count from info's end.
+  `card.conf`): a multiple of 32 MiB up to 256 MiB (OA-61), or QEMU's 1 MiB;
+  the tail and games-gap rules are unchanged and count from info's end.
 - `card_image.py info`: `--size` from the cfg as now; FAT16 at 16 MiB and
   more, by the spec (6.1.1); an empty `firmware/` directory and no
   `firmware.json` in the image genimage writes.
@@ -958,9 +968,18 @@ and one `Link:`.
 - `test_check_refuses_case_clash`, `..._bad_fat_name`, `..._absolute_or_dotdot`,
   `..._too_large_for_info`, `..._unexpanded_pattern`, `..._no_board_id`.
 - `test_rk3566_first_pass_fits_info`: the section 3 sizes fit 64 MiB by the
-  spec's count; `test_every_family_has_an_info_size_its_measured_list_fits`
-  and `test_check_refuses_a_family_whose_measured_list_does_not_fit`
-  (`firmware_measured`, firmware-sizes.md).
+  spec's count; `test_every_family_has_its_right_info_size` (OA-61: H700
+  32 MiB, SM8550 192, the rest 64, none fixed),
+  `test_build_reports_each_familys_right_size`,
+  `test_check_refuses_a_family_whose_measured_list_does_not_fit`,
+  `..._an_info_size_not_in_32_mib_steps`,
+  `..._more_than_the_right_size_until_fixed`,
+  `..._a_fixed_size_the_list_outgrew`,
+  `test_check_counts_the_devices_lists_once_every_size_is_known`,
+  `test_fat_geometry_at_the_32_mib_steps` (32, 64, 96, 128, 160, 192 and
+  256 MiB), `test_right_size_steps` (a list just under and just over each
+  step) and `test_right_size_from_a_list` (`firmware_measured`,
+  firmware-sizes.md).
 - `test_lock_with_fake_fetcher`: a fetcher stub returns bytes per URL; the
   lock records sizes and hashes, drops a failing URL, fails an entry with none,
   fails when two URLs disagree; `manifest_version` goes up on a second lock.
@@ -1060,13 +1079,13 @@ the session hands `umtprd` (mtp_plan), `TEST(MtpStorages, InfoIsNeverOffered)`
 10. **The board check without mainline U-Boot.** See section 7's last case:
     turn the eMMC controller on in the ARC-S DTB, or accept that an ARC-S card
     in an ARC-D is caught only by U-Boot. Decided in Phase 0 with the route.
-11. **Headroom on RK3588 and SM8750.** Their full lists fit 64 MiB with
-    1.9 and 4.3 MiB free (firmware-sizes.md); a newer linux-firmware tag may
-    not fit, and the size cannot change once a card has shipped (6.1).
-    Recommend: keep 64 MiB until the family is imported, measure
-    linux-firmware's growth across recent tags first (TODO.md), and take
-    128 MiB before the family's first card if that growth would fill the
-    space. For the owner.
+11. **Headroom on RK3588 and SM8750.** Answered by OA-61: every family's
+    info partition is right-sized in 32 MiB steps, so RK3588 and SM8750 take
+    the rule's 64 MiB (1.3 and 4.0 MiB free, firmware-sizes.md), not
+    128 MiB. Until a family's first card ships, a list that grows moves it to
+    the next step; after that, the list is narrowed to per-device lists or
+    files move to packs (6.1). Measuring linux-firmware's growth across recent
+    tags is still to do (TODO.md).
 
 ## 10. Changes after the review (2026-11-29)
 
@@ -1082,6 +1101,11 @@ the session hands `umtprd` (mtp_plan), `TEST(MtpStorages, InfoIsNeverOffered)`
   firmware was measured (firmware-sizes.md), 64 MiB on RK3566 and every
   family but SM8550 (256 MiB): FAT16 with 2 KiB clusters, games at 2474 MiB
   on RK3566.
+- Info partition, OA-61 (2026-11-29): each family's size is the smallest
+  multiple of 32 MiB that holds its measured list: 32 MiB on H700, 192 MiB on
+  SM8550 (not 256 MiB), 64 MiB on the rest, RK3566 included (games still at
+  2474 MiB). `families.json` gains `info_fixed`, false for every family until
+  its first card ships. This answers question 11.
 - Fixes: a `remove` kind with conditions; `cleanup.sh` stops the import.
 - Parts (D13): the release publishes each device's card parts and the
   layout, and complete images only for certified devices; a parity check
@@ -1106,7 +1130,9 @@ and nothing has been fetched), `schema/catalog.schema.json` and
 `schema/cards.schema.json`, the catalog data for every product at tag
 20261101 (4.1; lists not read are said so per entry), `S00base`'s firmware
 pack, `S04board` from a per-device `board-id` file, `D62fwcheck`, and the
-kernel options (6.2). Not yet: the info layout change and its FAT spec
+kernel options (6.2), and the info size rule (6.1, OA-61: `right_size_mib`,
+`info_fixed`, `check`'s 32 MiB steps, `build`'s report of each family's right
+size and free space). Not yet: the info layout change and its FAT spec
 (6.1, 6.1.1, 6.5), `fwpack` and complete images (6.4), the root without
 loadable firmware (6.4), `thimsy-firmware-builtin` (6.3), U-Boot's board
 check (7), and the C++ parts (6.2, 7, 8).
@@ -1117,5 +1143,5 @@ ROCKNIX's own build; SM8750's `FIRMWARE` is empty though `extra-firmware`
 has an SM8750 folder; and a 128 MiB FAT16 takes 2 KiB clusters by Microsoft's
 table. The first is settled: the importer leaves such files out (5.1). The
 last is settled too: the installer's `fatpack.rs` rule gives 4 KiB at
-128 MiB (6.1), `catalog.py` uses that rule, and at 64 MiB, the size now
-chosen, both rules give 2 KiB.
+128 MiB (6.1), and `catalog.py` uses that rule; at 64 MiB, the size of 12
+families, both rules give 2 KiB.

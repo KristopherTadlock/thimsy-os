@@ -20,8 +20,8 @@
   },
   "layouts": {
     "tst": {
-      "image_bytes": 17825792,
-      "games_start": 18874368,
+      "image_bytes": 50331648,
+      "games_start": 51380224,
       "regions": [
         {
           "name": "idbloader",
@@ -63,7 +63,7 @@
           "name": "info",
           "type_guid": "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7",
           "offset": 15728640,
-          "bytes": 1048576
+          "bytes": 33554432
         }
       ],
       "info": {
