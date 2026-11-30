@@ -2200,6 +2200,7 @@
   },
   "platform/linux/InputPolicy.h": {
    "includes": [
+    "libthimsy:thimsy/padd_protocol.h",
     "nano:NanoPlatform.h"
    ]
   },
@@ -2215,6 +2216,7 @@
   },
   "platform/linux/Launcher.h": {
    "includes": [
+    "libthimsy:thimsy/padd_protocol.h",
     "nano:NanoPlatform.h",
     "nano:platform/linux/ControlKeys.h"
    ]
@@ -2251,6 +2253,7 @@
   },
   "platform/linux/Settings.cpp": {
    "includes": [
+    "libthimsy:thimsy/padd_protocol.h",
     "nano:platform/linux/Settings.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
