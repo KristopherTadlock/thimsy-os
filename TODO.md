@@ -279,6 +279,10 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
 - [ ] **Explore: run Android games on Linux with an Android runtime environment.** Look at Waydroid (an Android container on Linux: needs binder in the kernel and a Wayland compositor) and the alternatives (Android in a VM, ATL or similar translation layers). Check which kernels in the catalog can enable binder, how it fits with no compositor in the game path (docs/linux/overlay.md), GPU support per chip family (Mali/Panfrost, Adreno/Freedreno, PowerVR), controllers through padd with the same identity, the Quick Menu over an Android app, memory on 1 GB devices, and how apps are installed and shown in Nano.
 - Both items follow OA-72 and OA-73: the same behaviour and the same Nano front end on both builds, with only the runtime layer per platform.
 
+## Tiny devices (owner, 2026-11-30)
+
+- [ ] **Explore (later, no investigation yet): devices with as little as 32 MB of memory, such as the Powkiddy V90.** Unverified: these are thought to use an Allwinner F1C100s (ARM9, no GPU, 32 MB built in, 320x240), which MiyooCFW already supports. Nano, the overlay, shaders, ES-DE and Android cannot fit. Cheaper first step: the installer writes MiyooCFW plus Thimsy's folder layout, PC-side scraped art and playlists, so the card and saves move between these devices and bigger Thimsy devices. Bigger option: a Thimsy "micro" tier (ARMv5 toolchain, a small software-drawn launcher sharing Nano's hardware-free headers, a simple Quick Menu while the emulator is suspended), with the parity exceptions listed per feature.
+
 ## Android launcher
 
 ### Thimsy Home: Nano as an installable Android home app (android_launcher_plan.md): not started (user request, 2026-11-24)
