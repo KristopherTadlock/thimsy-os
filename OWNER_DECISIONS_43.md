@@ -444,6 +444,7 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 - Bug report: 1c.
 - Chosen: a new partner is never tried in its first 4 s (`kHostWaitMs`), so a computer can enumerate the Cube first (then it is left alone all plug-in long, as before). A source with only the default USB current (`power_operation_mode` "default", as a USB-A port gives) that the charger manager typed a computer's port (`usb/online` 1) is left alone too, even when it never enumerates. The gadget states "attached" and "powered" do not count as a computer: a monitor's power could give them.
 - To change: `kHostWaitMs` in NanoTypec.h, and the USB-A branch in `typec::step` (NanoTypec.cpp). If a monitor reads "default" and usb online 1 (device step 6), remove that branch.
+- Changed in review round 1 (fix-review1-1): the USB-A branch is removed, and the try waits for Nano's USB set-up instead.
 
 ## plugwake: the screen going on and off with power plugged in at 100 % (owner bug 2, 2026-11-29)
 
@@ -462,6 +463,7 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 - Chosen: no try while the screen is off (`sys.gammaos.nano.screenoff` is 1, or `sys.screen.state` is off). The try waits and runs once the screen is on, so a monitor plugged in while asleep still gets its picture after a wake. With the battery at 95 % or more, a source that did not negotiate is left alone for the plug-in when the charger manager typed it a wall charger (`power_supply/ac/online` 1), or when it gives only the default USB current (a USB-A charger). A source that offers Type-C current and is not typed a wall charger is still tried at full charge, because the KTC and LG monitors need the try for a picture. Below 95 % nothing changed. The low-battery guard (below 10 %) is as it was.
 - Not done: remembering a charger for a minute after its try, as the bug report suggested. Nano cannot tell a charger from a monitor plugged in after it, so a monitor swapped in within that minute would get no picture. The framework fix already stops the wakes.
 - To change: `kFullPercent` in NanoTypec.h, and the full-battery branch in `typec::step` (NanoTypec.cpp). If a monitor reads `ac/online` 1 (on-device step 5), drop `v.acOnline ||` from that branch.
+- Changed in review round 1 (fix-review1-2): only `ac/online` 1 counts now; the default current alone no longer does.
 
 ## wide1440: hakuX rebooting the Cube on a 2560 x 1440 monitor (owner bug 3, 2026-11-29)
 
@@ -680,3 +682,36 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
   - A 2 ms poll: two words in `scan_timer_func`, file offsets 0xcc74 `52884802` to `52909002` (mov w2, #0x8480) and 0xcc7c `72a001e2` to `72a003c2` (movk w2, #0x1e, lsl #16), in a script like scripts/sprd_drm.py with the stock and patched sha256 pinned, wired into scripts/patch_vendor_dlkm.py. About half the CPU. Stick lag doubles (the 10-read average then spans 20 ms, about 10 ms behind instead of 5).
   - A faster SPI clock (`spi-max-frequency` on spi-mcu-joy@0, in the base device tree): CPU falls in step with the clock. The MCU's top SPI speed is not known, so it needs a test on the Cube.
   - Nano writes 0 to `enable` when the built-in pad is not wanted (for example docked with another pad as player 1) and 1 when it is. That also turns the built-in buttons off, and the sticks come back 1 s after the 1.
+
+## review43fix round 1: fixes from the first review of the owner bug fixes (2026-11-30)
+
+### fix-review1-1: the USB-C monitor try waits for Nano's USB set-up, and the USB-A rule is gone
+- Review finding: item nanousb (DeviceRole) moved Nano's first USB set-up to about 5 s after a plug-in, past the 4 s wait (`kHostWaitMs`), so the hold of fix-mtp-6 no longer covered it. A computer's USB-C port without PD that offers Type-C current, plugged in first after a boot with USB debugging off, could then be cut for up to 12 s before it ever saw the Cube.
+- Chosen: the try also waits while the charger manager types the cable a computer's port (`usb/online` 1) and File Transfer is not applied yet, and for 3 s after each apply, at most 15 s from the plug-in (`typec::usbHold`). A computer that enumerates the Cube in that time is left alone all plug-in long, as before.
+- Chosen: the USB-A rule of fix-mtp-6 (the default current with `usb/online` 1 left alone even with no enumeration) is removed. A monitor that powers the Cube is a USB host on that cable too, so it can read the same, and it would never get its picture. A computer that never enumerates the Cube (asleep) can now get one try of at most 12 s; no data moves on that link then.
+- Cost: a monitor without PD gets its try about 3 to 4 s later than in test 42 when Nano first sets File Transfer up for it (about 8 s from the plug-in), and never later than 15 s.
+- To change: `kHoldMaxMs` and `kHoldAppliedMs` in NanoTypec.h, `typec::usbHold` (NanoTypec.cpp) and where `typecTick` (NanoMenuMtp.cpp) fills `v.hold`.
+
+### fix-review1-2: at full charge only a charger typed a wall charger is left alone
+- Review finding: the full-battery rule of fix-plugwake-3 also skipped any source with only the default USB current, which a monitor's port may give.
+- Chosen: at 95 % or more only `ac/online` 1 skips the try. A USB-A charger the charger manager types a wall charger (D+ and D- shorted) is still left alone. A charger it types a computer's port gets one try per plug-in of at most 12 s, then charges. The screen-off rule is unchanged, so bug 2 (the screen going on and off while asleep) is not affected.
+- To change: the full-battery branch in `typec::step` (NanoTypec.cpp).
+
+### fix-review1-3: MTP is measured on MTP's own threads
+- Review finding: the MediaProvider module that hosts MTP is also the FUSE daemon, so its process-wide byte counts include every app's storage reads and writes. An app loading ROMs with a PC connected kept the Cube awake, held the card scans and could arm the stuck-transfer reset.
+- Chosen: only the threads named `MtpServer` (MtpServer.java's thread and its event threads) and `AsyncIO work` (the worker MTP starts for each file, PosixAsyncIO.cpp, which reads and writes the file) count. Their `rchar` and `wchar` from `/proc/<pid>/task/<tid>/io` are summed look by look, so a worker that ends with its file loses at most the last second. Writing to the card now counts MTP's `wchar`, not the process's `write_bytes`. A thread in state D counts as the card still busy only for those threads. The open-file list for the stuck-transfer check is still the whole process's: only the files open when MTP's flow stopped are watched.
+- To change: `usbguard::isMtpThread` and `usbguard::MtpCount` (NanoUsbGuard.cpp), `mtpThreads` (NanoMenuMtp.cpp). If a later Android renames these threads, MTP stops counting as activity (the copy then behaves as before build 43); TODO.md has the check.
+
+### fix-review1-4: an unknown framework crash keeps a monitor's mode at most twice in a row
+- Review finding: item bootmonitor kept a monitor's stored mode and native Auto after any system_server Java crash without a display frame, however often. A mode that crashes system_server elsewhere (window layout, an OutOfMemoryError) would loop for ever with the monitor attached.
+- Chosen: a crash in the audio service (`com.android.server.audio.`, the test 42 docked boot loop) with no display frame still keeps the mode however often (the crash file's line starts with `known `). Any other crash outside the display code keeps it at most 2 starts in a row (`CRASH_KEEPS`, a `crashkeep KEY N` line in `gammaos_monitor_modes.txt`); the third drops it as after a panic (the stored mode goes and `nonative` is written). A start whose boot left no marker for that monitor, or a clean shutdown, starts the count again.
+- Why 2: one or two unrelated crashes during the 20 s after a connect are rare, and a third in a row is a loop; the fallback (1080p60 Auto) is then the safer guess. The audio crash itself is fixed in build 43 (fix-bootmonitor-1).
+- To change: `CRASH_KEEPS` and `KNOWN_OTHER_CODE` in GammaosScreenArrangement.java.
+
+### fix-review1-5: an app Nano cannot resolve clears its launch request
+- Review finding: when Nano's requested app cannot be resolved (uninstalled while set), the new Nano-mode home fallback showed Nano but left the request set, so every later home request restarted Nano.
+- Chosen: in Nano mode the request is cleared first, as on the crash-loop path: `sys.gammaos.nano.app_launched` 0, `persist.gammaos.nano.qr_prepared` 0 (not while shutting down), the launch ROM, `launch_core`, `launch_intent` and `launch_app`. The next home request then finds no request and shows Nano without a restart.
+- To change: the block after "could not resolve" in `startHomeOnTaskDisplayArea` (RootWindowContainer.java).
+
+### fix-review1-6: the log line for a plug change that does not wake
+- Chosen: at most one "Plug change not waking" line per 20 s (`GammaosPlugWake.WINDOW_MS`), with how many were not logged before it, so a charger that drops out every second at full charge does not fill the log.

@@ -94,7 +94,10 @@ class PlugWake(util.TestCase):
             self.assertIn(field, header)
         # The flip waits while asleep; the normal charge path (below full) is unchanged.
         self.assertRegex(typec, r"if \(v\.dpCapable && !v\.hold && !v\.batteryLow && !v\.asleep && v\.partner")
-        self.assertIn("v.batteryFull &&\n        (v.acOnline || v.opMode == \"default\")", typec)
+        # Only a charger typed a wall charger: a monitor's port may give only the default current
+        # too (review round 1).
+        self.assertIn('v.pd == "no" && v.batteryFull && v.acOnline) {', typec)
+        self.assertNotIn('v.opMode == "default"', typec)
         tick = monaudio.added(self.sections[REL_TICK])
         self.assertIn('v.acOnline = readSmallFile("/sys/class/power_supply/ac/online", s) && s == "1";', tick)
         self.assertIn("v.batteryFull = atoi(s.c_str()) >= typec::kFullPercent;", tick)

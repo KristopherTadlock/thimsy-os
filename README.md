@@ -137,8 +137,9 @@ gammapad merges the controllers into one virtual controller that calls itself
 Settings > Controllers > Virtual Device Name). Apps see that name and ID, not
 the real pad's. An app that keeps a
 profile per controller model (RetroArch's autoconfig, hakuX's controller
-profiles, Android's key layout for `045e:0b13`) uses the same profile for it
-and for a real Xbox Wireless Controller.
+profiles) uses the same profile for it and for a real Xbox Wireless
+Controller. Android itself has no key layout for that ID on the Cube and
+reads the pad with its generic one (`Generic.kl`).
 
 Rumble goes to the controller in use: the one whose button was pressed last
 (Gamepad Settings > Vibration > Vibration Device on Auto-detect, the default).
@@ -1828,8 +1829,10 @@ another one.
   Auto and forgets that mode, so a mode that crashes the Cube doesn't come
   back at every docked boot. Unplugging the monitor in that time keeps the
   mode, and so does a normal restart or power off (from Android, Nano or adb).
-  A crash of the system outside the display code (the audio service's, say)
-  doesn't count either: the Cube logs it and keeps the mode.
+  A crash of the audio service (test 42's crash at a docked boot) doesn't
+  count either: the Cube logs it and keeps the mode. Another crash of the
+  system outside the display code is let off twice in a row; a third in a
+  row drops the mode as above.
   The same holds for Auto at a monitor's own resolution: if the system
   crashes before that mode has been on for 20 s, that monitor's Auto uses
   the mode nearest 1080p at 60 Hz from then on (Forget Monitor Resolutions

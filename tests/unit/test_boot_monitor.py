@@ -2,9 +2,10 @@
 minutes: dp_dock_findings.md section 12). AudioDeviceBroker registers the monitor's audio device from
 its constructor, while AudioService is still being built, and the accessory-plug unmute that follows
 hit a null audio handler, or a null NotificationManager before onSystemReady(). That unmute now waits
-for the service to be ready (GammaosEarlyUnmutes). And a system_server crash outside the display code
-no longer counts against the monitor mode being applied, so such a crash loop can't drop a stored
-mode or leave a permanent 'nonative' (GammaosScreenArrangement.displayCrash). Runs
+for the service to be ready (GammaosEarlyUnmutes). And a system_server crash in the audio service no
+longer counts against the monitor mode being applied, so such a crash loop can't drop a stored mode
+or leave a permanent 'nonative' (GammaosScreenArrangement.knownCrash); another crash outside the
+display code is let off at most CRASH_KEEPS starts in a row (MonitorModes.settle). Runs
 GammaosEarlyUnmutesCheck on the host, compiled from the files patches/thimsy/0001-thimsy.patch
 creates, and checks that AudioService and DisplayManagerService use both.
 """
@@ -111,27 +112,38 @@ class BootMonitor(util.TestCase):
                        "android.hardware.display.", "android.view.Display",
                        "android.view.SurfaceControl"):
             self.assertIn(f'"{prefix}",', java)
-        self.assertNotIn('"com.android.server.audio', java)
+        # The audio service is a known crash, never display code.
+        display = java[java.index("String[] DISPLAY_CODE = {"):]
+        display = display[:display.index("};")]
+        self.assertNotIn('"com.android.server.audio', display)
+        known = java[java.index("String[] KNOWN_OTHER_CODE = {"):]
+        known = known[:known.index("};")]
+        self.assertIn('"com.android.server.audio.",', known)
+        self.assertIn("static final int CRASH_KEEPS = 2;", java)
         dms = monaudio.added(self.sections[REL_DMS])
         # The crash is noted before RuntimeInit's handler kills system_server, and only one
-        # outside the display code.
-        self.assertIn("if (!GammaosScreenArrangement.displayCrash(e)) {", dms)
+        # outside the display code (crashFileLine is null for a display crash).
+        self.assertIn("final String line = GammaosScreenArrangement.crashFileLine(thread.getName(), e);", dms)
+        self.assertIn("if (line != null) {", dms)
         self.assertIn("if (next != null) next.uncaughtException(thread, e);", dms)
         self.assertIn("Thread.setDefaultUncaughtExceptionHandler((thread, e) -> {", dms)
         # Installed once, at onStart, before the display adapters (so before any monitor).
         self.assertRegex("\n".join(hunks(self.sections[REL_DMS])), r"gammaosSettleApplyingLocked\(\);\n\s*\}\n(\s*//.*\n)*"
                               r"\s*gammaosWatchFrameworkCrash\(\);\n"
                               r"\s*mHandler\.sendEmptyMessage\(MSG_REGISTER_DEFAULT_DISPLAY_ADAPTERS\);")
-        # The next start reads (and deletes) the note: then the markers only go, as after a clean
-        # end, and nothing is dropped.
+        # The next start reads (and deletes) the note: after a known crash the markers only go,
+        # as after a clean end, and nothing is dropped; after another one they go at most
+        # CRASH_KEEPS starts in a row (review round 1).
         self.assertIn("final String crash = gammaosTakeFrameworkCrash();", dms)
-        self.assertIn("for (String key : store.settle(cleanEnd || crash != null)) {", dms)
+        self.assertIn("&& crash.startsWith(GammaosScreenArrangement.KNOWN_CRASH_TAG);", dms)
+        self.assertIn("for (String key : store.settle(cleanEnd || knownCrash, crash != null)) {", dms)
         self.assertIn("if (!file.delete()) Slog.w(TAG, \"GammaOS: can't delete \" + file);", dms)
         # The host check has test 42's two crashes and the loop.
         check = arrangement.new_file(self.patch, REL_SA_CHECK)
         self.assertIn('"com.android.server.audio.AudioService.postAccessoryPlugMediaUnmute"', check)
         self.assertIn('"com.android.server.audio.AudioService.onAccessoryPlugMediaUnmute"', check)
         self.assertIn('check("audio crash loop, mode and native step kept"', check)
+        self.assertIn('check("other crash, one more, dropped"', check)
 
     def test_readme_has_the_command(self):
         readme = monaudio.added(self.sections[REL_README])

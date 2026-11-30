@@ -242,8 +242,13 @@ class HostTests(util.TestCase):
         proc = self.build_and_run("typec")
         for name in ("Typec.LeavesDocksAlone", "Typec.ADockBackDuringTheTryEndsIt",
                      "Typec.FindsThePdPortByWhatItCanDo", "Typec.PicksThePortThatNegotiates",
-                     "Typec.ANewPartnerGetsTimeToEnumerateFirst", "Typec.AComputersUsbAPortIsLeftAlone",
-                     "Typec.NoticeReadsTheDisplayPortMode", "Typec.NoticeTheDockNeedsItsCharger",
+                     "Typec.ANewPartnerGetsTimeToEnumerateFirst", "Typec.AComputerWaitsForTheUsbMode",
+                     "Typec.TheUsbModeHoldsTheTryBack", "Typec.NothingIsTriedWhileAsleep",
+                     "Typec.AFullBatteryLeavesAChargerAlone", "Typec.SwapAsksAPoweredDockOnce",
+                     "Typec.SwapIsNotAskedOtherwise", "Typec.SwapEndsInTheRoles", "Typec.SwapOffUntilARestart",
+                     "Typec.SwapOncePerPlugInAndNotTooOften", "Typec.SwapNeverLoopsWithADockThatFails",
+                     "Typec.SwapReadsTheIdentityAndTheAdbLink", "Typec.NoticeReadsTheDisplayPortMode",
+                     "Typec.NoticeTheDockNeedsItsCharger",
                      "Typec.NoticeNotShownOtherwise", "Typec.NoticeWaitsForTheScreen",
                      "Typec.NoticePlugTheDockInAgain", "Typec.NoticeOncePerPlugIn"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
@@ -263,7 +268,8 @@ class HostTests(util.TestCase):
                      "UsbGuard.TheClocksStayUpWhileMtpIsInUse", "UsbGuard.AStuckReceiveIsResetOnce",
                      "UsbGuard.ASlowCardIsNoStall", "UsbGuard.AFinishedCopyIsNoStall",
                      "UsbGuard.AStallNeedsTheLinkAndOneHost", "UsbGuard.AResetIsNotRepeatedSoon",
-                     "UsbGuard.CardScansWaitWhileAComputerWrites", "UsbGuard.ReadsTheProcFiles",
+                     "UsbGuard.CardScansWaitWhileAComputerWrites", "UsbGuard.OnlyMtpsThreadsCount",
+                     "UsbGuard.AppsStorageTrafficIsNoTransfer", "UsbGuard.ReadsTheProcFiles",
                      "UsbGuard.FunctionsWaitForASteadyDevicePort", "UsbGuard.ADockWakesTheCube",
                      "UsbGuard.AControllerWakesADockedCube"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
