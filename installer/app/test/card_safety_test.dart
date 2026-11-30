@@ -68,7 +68,7 @@ void main() {
     expect(engine.calls, contains('drives $arcS'));
   });
 
-  testWidgets('a card running this computer's system is listed, not '
+  testWidgets("a card running this computer's system is listed, not "
       'picked', (tester) async {
     final engine = FakeEngine(step: Duration.zero);
     final s = await startApp(tester, engine);
