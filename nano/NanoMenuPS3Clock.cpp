@@ -1126,7 +1126,7 @@ void NanoMenu::drawPspClock(float dtMs) {
         // left show_overlay=1 through the retract so this animates fully first). Clearing
         // standalone first lets overlayPoll's hide guard pass; it does the actual overlayHide.
         if (mPspClockStandalone) {
-            // Fully closed: drop the still-hold. Backstop SIGCONT in case the close-start resume above
+            // Fully closed: drop the still-hold. Backstop release in case the close-start resume above
             // never ran (e.g. the clock snapped shut). The overlay is torn down just below, revealing
             // the real game (already resuming since close-start).
             if (mPspAppFrozen) {
@@ -1258,19 +1258,19 @@ void NanoMenu::drawPspClock(float dtMs) {
     { static int sG = 0; if ((sG++ % sampleiv) == 0) pspClockSampleGlow(); }
     pspClockAppCaptureTick();                 // #5: pump live-app capture -> mPspClockAppTex
     // Freeze App Under Clock (over-app standalone summon only, gated). Once a real game frame is
-    // captured, SIGSTOP the game in place and hold that still (the game stays the foreground task, so
+    // captured, pause the game (pspClockFreezeApp: the clock holds it, as the menu does) and hold that still (so
     // no launcher is ever launched). The moment the clock starts closing (mPspClockOn cleared on slide
-    // release) SIGCONT it so it is rendering again by the time the overlay is fully gone - but keep
+    // release) let it go so it is rendering again by the time the overlay is fully gone - but keep
     // holding the still (mPspAppFrozen stays set) right through the fade, so the launcher/stale frame
     // never shows; the real, resumed game is revealed only when the overlay tears down at full close.
     if (mPspClockStandalone && property_get_bool("persist.gammaos.nano.pspclock.freezeapp", false)) {
         if (mPspClockOn && !mPspAppFrozen && mPspClockAppTexValid
                 && (mPspClockAppFrameSeq - mPspAppFreezeBaseSeq) >= 2 && !mOverlayPausedPkg.empty()) {
             mPspAppFrozen = true; mPspAppResumeSent = false;
-            pspClockFreezeApp(true);          // SIGSTOP the game, hold the just-captured (fresh) still
+            pspClockFreezeApp(true);          // pause the game (its lifecycle), hold the just-captured (fresh) still
         } else if (!mPspClockOn && mPspAppFrozen && !mPspAppResumeSent) {
             mPspAppResumeSent = true;
-            pspClockFreezeApp(false);         // SIGCONT at close-start; still stays held until full close
+            pspClockFreezeApp(false);         // let it go at close-start; still stays held until full close
         }
     } else if (mPspAppFrozen) {
         // Feature toggled off, or the summon ended, while still frozen: resume the game and drop the hold.

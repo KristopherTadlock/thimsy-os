@@ -194,9 +194,10 @@ enum class Where : uint8_t {
 // Decided 2026-11-13: Anbernic + bottom works everywhere; Start + Select + bottom only in Nano's
 // menus (in a game it is a common in-game combination).
 bool triggerOpens(Trigger t, Where w);
-// The map over a game is the Quick Menu's kind of overlay: it blocks the game's input and the game
-// keeps running. Gammapad is never turned on for it.
-constexpr bool kPausesGame = false;
+// The map over a game is the Quick Menu's kind of overlay: it blocks the game's input and, as the
+// Quick Menu does, pauses the game (OA-71; the overlay's one hold, NanoOverlayPause.h). Gammapad is
+// never turned on for it.
+constexpr bool kPausesGame = true;
 constexpr bool kBlocksGameInput = true;
 constexpr bool kTurnsOnGammapad = false;
 

@@ -16,8 +16,9 @@
 
 // The button map in Nano (button_map_overlay_plan.md phases 3 and 4): the chords in the menus, the
 // raise over a running app (qs_summon=3), the context from what has focus or what is in front, the
-// panel drawn by NanoButtonMapArt into one texture over any theme, and its input. The map never
-// pauses a game: over an app the overlay layer is up with drop_input, as under the Quick Menu.
+// panel drawn by NanoButtonMapArt into one texture over any theme, and its input. Over an app the
+// overlay layer is up with drop_input and the game is paused, as under the Quick Menu (OA-71: the
+// raise's one hold, NanoMenuOverlay.cpp overlayShow; opened from the Quick Menu it keeps that pause).
 
 #define LOG_TAG "GammaOSNano"
 

@@ -45,6 +45,7 @@
 #include "FakePower.h"  // G7-power
 #include "FakeInput.h"  // G7-input
 #include "FakeNetwork.h"  // G7-net
+#include "FakeGamePause.h"  // W28-android-pause
 #include "HostConfig.h"
 #include "NanoPlatform.h"
 #include "FakeAudio.h"  // G7-audio
@@ -156,5 +157,6 @@ std::unique_ptr<nanoplat::Platform> nanoplat::createPlatform(const PlatformArgs&
     platform->actions = createFakeActions();  // G7-power
     platform->input = createFakeInput();  // G7-input
     platform->net = std::move(net);   // G7-net: the config's scripted networks and devices
+    platform->pause = createFakeGamePause();  // W28-android-pause
     return platform;
 }

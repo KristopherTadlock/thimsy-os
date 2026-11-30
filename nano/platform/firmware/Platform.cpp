@@ -28,6 +28,7 @@
 #include "SystemActions.h"  // G7-power
 #include "InputPolicy.h"  // G7-input
 #include "Network.h"  // G7-net
+#include "GamePause.h"  // W28-android-pause
 
 namespace nanofirmware {
 std::unique_ptr<nanoplat::Audio> makeAudio();  // platform/firmware/Audio.cpp (G7-audio)
@@ -44,5 +45,6 @@ std::unique_ptr<nanoplat::Platform> nanoplat::createPlatform(const PlatformArgs&
     platform->actions = nanofirmware::createSystemActions();  // G7-power
     platform->input = nanofirmware::createInputPolicy();  // G7-input
     platform->net = nanofirmware::createNetwork();  // G7-net
+    platform->pause = nanofirmware::createGamePause();  // W28-android-pause
     return platform;
 }

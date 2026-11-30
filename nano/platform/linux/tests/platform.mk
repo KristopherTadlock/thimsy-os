@@ -76,6 +76,10 @@ PLAT_SRCS_linuxplatform_test += InputPolicy.cpp
 PLAT_TESTS += network_test
 PLAT_SRCS_network_test := actions/Network.cpp actions/SystemActions.cpp actions/Run.cpp actions/WpaCtrl.cpp
 PLAT_SRCS_linuxplatform_test += actions/Network.cpp
+# W28-android-pause: the game pause (the stage's pause and resume verbs, against a stand-in stage).
+PLAT_TESTS += gamepause_test
+PLAT_SRCS_gamepause_test := GamePause.cpp
+PLAT_SRCS_linuxplatform_test += GamePause.cpp
 # OA-64 (A59): hardware video decoding's policy and its EGL import attributes; the V4L2 probe,
 # the EGL import and the FFmpeg glue (media/V4l2Probe.cpp, PrimeImport.cpp, HwDecodeFfmpeg.cpp)
 # need devices, EGL or FFmpeg and are not built here.

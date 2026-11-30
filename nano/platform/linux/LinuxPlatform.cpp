@@ -29,6 +29,7 @@
 #include "actions/SystemActions.h"  // G7-power
 #include "InputPolicy.h"  // G7-input
 #include "actions/Network.h"  // G7-net
+#include "GamePause.h"  // W28-android-pause
 
 std::unique_ptr<nanoplat::Platform> nanoplat::createPlatform(const PlatformArgs& /*args*/) {
     std::unique_ptr<Platform> platform(new Platform);
@@ -41,5 +42,6 @@ std::unique_ptr<nanoplat::Platform> nanoplat::createPlatform(const PlatformArgs&
     platform->actions = nanolinux::actions::create();  // G7-power
     platform->input = nanolinux::input::create();  // G7-input
     platform->net = nanolinux::net::create();  // G7-net: wpa_supplicant and bluetoothctl
+    platform->pause = nanolinux::gamepause::create();  // W28-android-pause: the stage's pause and resume
     return platform;
 }

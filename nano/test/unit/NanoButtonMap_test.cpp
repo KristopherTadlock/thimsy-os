@@ -252,7 +252,7 @@ TEST(ButtonMapTrigger, StartSelectOnlyInNanosMenus) {
     EXPECT_TRUE(triggerOpens(Trigger::kFunctionSouth, Where::kOverGame));
     EXPECT_TRUE(triggerOpens(Trigger::kStartSelectSouth, Where::kNanoMenus));
     EXPECT_FALSE(triggerOpens(Trigger::kStartSelectSouth, Where::kOverGame));
-    static_assert(!kPausesGame, "the map blocks input like the Quick Menu; the game keeps running");
+    static_assert(kPausesGame, "OA-71: the map pauses the game, as the Quick Menu does");
     static_assert(kBlocksGameInput, "the game gets no input while the map is up");
     static_assert(!kTurnsOnGammapad, "gammapad is never turned on for the browser list");
 }
