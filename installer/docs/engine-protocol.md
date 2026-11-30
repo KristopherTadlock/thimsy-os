@@ -640,6 +640,13 @@ One line: the products of the cards file, each with its exact devices.
   "answers":[{"value":"ddr4","text":"DDR4","how_to_tell":"…","picture":null}]}]`
   and each device's `answers` is `{"ddr":"ddr4"}`. Every question must be
   answered: the answers pick exactly one device.
+- `picture` (null when the answer has none): `{"file","bytes","sha256",
+  "urls","url","path"}`. The engine fetches each picture when it lists the
+  catalog, checks its size and sha256, and keeps it in `pictures` in the
+  user's state folder; `path` is that local copy, or null when it couldn't
+  be fetched (the app then shows an icon). After one picture fails to
+  download the rest aren't tried, so an offline computer isn't kept
+  waiting. Still one line: nothing else is printed.
 - `download_bytes`: the card's parts, their bmaps and its default firmware,
   each file counted once (null when it isn't installable).
 
@@ -674,8 +681,11 @@ second):
 - `refused`: `read_only`, `too_small` (with `--device`: below its card's
   `min_bytes`), or null. Refused drives are shown, not picked.
 - `library` (with `--device`): `{"offset","bytes","label"}` when an exFAT
-  partition starts at the device's games start (a Thimsy games drive),
-  else null.
+  partition starts at the device's games start (a Thimsy games drive). On a
+  disk with no partition table, also when a complete exFAT (boot sector,
+  allocation bitmap, up-case table) starts there, read from the disk:
+  `card-write --keep-library` leaves a card so when it fails or is
+  stopped, and the retry keeps it. Null otherwise.
 - `fingerprint`: sha256 over `path=`, `bus=`, `vendor=`, `model=`,
   `serial=`, `bytes=`, `sector=`, `table=` (the partition table's id) and
   `offsets=` (the partitions' start offsets, comma-separated), one
@@ -740,7 +750,7 @@ Streaming, logged. Stages, in order (titles translated):
 | `download` | Downloading | (only with `--keep-in`) every part downloaded into `DIR/cache/linux` and checked, before the card is touched |
 | `unmount` | Getting the card ready | the card's volumes unmounted (the host's drive layer) |
 | `elevate` | Asking for permission | `prompt` `allow_disk_access`, then the card opened for raw access; a handle that says read-only is `drive_protected`, and the fingerprint is computed again from the open handle |
-| `probe` | Checking the card's real size | the old partition tables wiped (from here the card has no table), then random blocks written near the card's end and across it, read back and zeroed. Data that doesn't come back is `drive_fake_capacity`; a read that fails is `verify_failed` |
+| `probe` | Checking the card's real size | the old partition tables wiped (from here the card has no table), then random blocks written near the card's end and across it, read back and zeroed. Data that doesn't come back, a first MiB that no longer reads zero, or a block that shows up at a lower address (where a card that drops its high address bits puts it) is `drive_fake_capacity`; a read that fails is `verify_failed` |
 | `write` | Writing the card | each part downloaded (or read from the kept copy), decompressed and its bmap's ranges written; progress label "Downloading and writing: {part title}" over the compressed bytes. A part the decoder refuses once all of it has arrived is `hash_mismatch`; a download that breaks off is tried again |
 | `verify` | Checking the card | (not with `--no-verify`) every mapped range read back and checked against its bmap sha256 |
 | `firmware` | Adding the firmware | the info partition written and read back |
@@ -758,10 +768,12 @@ Streaming, logged. Stages, in order (titles translated):
   `--keep-library` or `--erase-library` is required (`bad_input`
   otherwise); `--keep-library` without one is `bad_input`. Keep: the
   engine first checks the exFAT at the games start is complete (boot
-  sector, allocation bitmap and up-case table; else `drive_changed`), then
-  writes nothing at or past the games start except the old backup
-  partition table at the card's very end (which lies past every
-  partition), and probes only the image's own region. Erase: it also zeroes
+  sector, allocation bitmap and up-case table; else `drive_changed`), on a
+  card whose table has an entry there or on a card with no table at all (a
+  keep run that failed or was stopped), then writes nothing at or past the
+  games start except the old backup partition table at the card's very end
+  (which lies past every partition), and probes only the image's own
+  region. Erase: it also zeroes
   the card's last MiB and the games start's first MiB, so the first start
   makes a fresh games drive. `library` in the result: `kept`, `erased` or
   `none`.
@@ -773,17 +785,20 @@ Streaming, logged. Stages, in order (titles translated):
   dry run it is the main output.
 - `--dry-run`: `check` and `fetch_firmware` (the firmware is downloaded and
   checked), the plan and the guides; the card isn't opened, nothing is
-  written, no permission is asked, no lock is taken. `dry_run: true`,
+  written, no permission is asked, and no drive lock is taken. With
+  `--keep-in` it holds the workspace lock (`busy` otherwise), since the
+  firmware goes into the workspace's cache. `dry_run: true`,
   `disk_guid`/`drive_after` null.
 - `--keep-in DIR`: the space check of `card-plan` runs first (dry run too):
   what isn't in `DIR/cache/linux` yet against the free space
   (`not_enough_space`). Every file is kept there under the start of its
   sha256 and its name, so a part two devices share is kept once.
 - `drive_after`: the card as the engine left it, with the fingerprint it
-  now has. After the wipe the card's fingerprint changes (it has no
-  partition table), so every error from the `probe` stage on, the wipe's
-  own included, carries `drive_after` (on the `error` line and on the
-  final `result`): while
+  now has: on success the fingerprint of the card with its new table, what
+  a fresh `drives` listing shows. After the wipe the card's fingerprint
+  changes (it has no partition table), so every error from the `probe`
+  stage on, the wipe's own included, carries `drive_after` (on the `error`
+  line and on the final `result`): while
   that error shows, the app keeps the user's pick when the listing has a
   drive with the same path, serial and size and exactly that fingerprint,
   and a retry passes it as `--fingerprint`.
@@ -796,12 +811,18 @@ Streaming, logged. Stages, in order (titles translated):
   fingerprint.
 - Failing or being stopped at any point before the last write leaves a card
   with no partition table: blank to every computer and handheld, never
-  half-bootable. In keep mode the games drive is untouched.
+  half-bootable. In keep mode the games drive is untouched: `drives` still
+  lists it (from its exFAT, the card having no table), and a retry with
+  `--keep-library` keeps it.
+- Only drives with 512-byte sectors are written (every SD card and reader
+  reports them): another size, in the listing or from the open handle, is
+  `unsupported_host` before anything is written.
 
 ### `card-assemble --device ID --out FILE [--pinned-guids] [--no-firmware] [--cards FILE] --json`
 Streaming, logged. The same assembler into a regular file of the image's
 size: no drive, no probe, no eject, no permission. `--out` must be a new
-path or a regular file (`bad_input` otherwise). For the release build:
+path or a regular file, not a link, a folder or a device, and on Windows
+not a `\\.\` or `\\?\` path (`bad_input` otherwise). For the release build:
 `--pinned-guids` uses the GUIDs the release pinned for the device instead of
 random ones, and `--no-firmware` leaves the info partition with only
 `README.TXT` and an empty `firmware/` folder, so the file can be compared
@@ -901,7 +922,8 @@ artifacts):
 - For a card write, `download_failed` and `hash_mismatch` mean a part or a
   firmware file couldn't be downloaded or was damaged; `bad_package` a
   cards file or part the installer can't use; `unsupported_host` a
-  computer whose drive layer isn't there yet.
+  computer whose drive layer isn't there yet, or a drive whose sectors
+  aren't 512 bytes.
 
 - `device_not_found`: the device never answered in its flashing mode (or, on
   Linux, couldn't be opened); nothing was written.

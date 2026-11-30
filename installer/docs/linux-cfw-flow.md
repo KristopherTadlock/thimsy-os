@@ -1,7 +1,10 @@
 # The Linux custom-firmware flow: a Thimsy Linux microSD card
 
-Date: 2026-11-29. Design only: no code here is written, built or tested yet.
-Revised the same day after a review (section 9 lists what changed).
+Date: 2026-11-29. Implemented but not compiled: the engine's and the app's
+code and tests are written, and none of it has been built or run yet. The
+hosts' own drive layers (5.4 step 3, 5.6) aren't written, so on a real
+computer listing and writing cards fail with `unsupported_host`. Revised
+the same day after the reviews (section 9 lists what changed).
 
 This file is the installer's half of one design. The fork's half, the device
 catalog and where firmware lands on the card, is `docs/linux/DEVICE-CATALOG.md`
@@ -253,7 +256,8 @@ engine's `library` field, 5.2), the erase line becomes a choice:
 │ ✓ Downloading the firmware                                    │
 │ ✓ Getting the card ready                                      │
 │ ✓ Checking the card's real size                               │
-│ ● Downloading and writing: System    ███████░░░  412 of 580 MB│
+│ ● Writing the card                                            │
+│   Downloading and writing: System ███████░░░ 412 of 580 MB    │
 │ ○ Checking the card                                           │
 │ ○ Adding the firmware                                         │
 │ ○ Finishing the card                                          │
@@ -263,7 +267,7 @@ engine's `library` field, 5.2), the erase line becomes a choice:
 ```
 
 - One line per engine stage (section 5.4), the current one with its progress
-  bar and label (the part being written, and its bytes). Prompts show above
+  bar and label ("Downloading and writing: {part}", and its bytes). Prompts show above
   the list: `allow_disk_access` ("Windows will ask whether Thimsy Installer
   may make changes. Choose Yes." / "Enter your Mac's password to let Thimsy
   Installer write the card." / "Enter your password to let Thimsy Installer
@@ -299,8 +303,12 @@ engine's `library` field, 5.2), the erase line becomes a choice:
   path, serial and size and exactly that fingerprint, and rebinds it. Any
   other change clears the pick as usual. "Try again" then goes back to Review
   and asks for the erase confirmation again (typed when the drive is
-  `typed`). After a failed run in keep mode the games drive is still intact,
-  so the retry offers Keep again.
+  `typed`). A run in keep mode writes nothing inside the games drive, so
+  after it fails or is stopped the games drive is still intact: the card
+  has no partition table, but `drives` finds the games drive by its exFAT
+  (5.2), so the retry (or a new pick of the same card after a Stop) offers
+  Keep again, selected, and keeps it. After an erase-mode run the games
+  drive is gone, as the user chose.
 - Next appears once the result is `ok` and goes to Done. A dry run ends on a
   summary of the plan instead ("Dry run finished: nothing was written").
 
@@ -316,7 +324,7 @@ engine's `library` field, 5.2), the erase line becomes a choice:
 │    off.                                                       │
 │ • To start Android again, turn the device off and take the    │
 │   card out. Android and the internal storage are not changed. │
-│ • This card only starts on an Anbernic RG ARC-D.              │
+│ • This card only starts on this model: Anbernic RG ARC-D.     │
 │ • If Android or a computer offers to format or set up the     │
 │   card, choose No or Cancel.                                  │
 │ • After the first start the card shows one drive, THIMSY,     │
@@ -421,6 +429,10 @@ writer, kept inside the engine for now; it can move to its own crate later.
 product with variants has `questions` (`id`, translated `text`, `answers`
 with `value`, translated `text`, `how_to_tell` and `picture` with its URL
 and sha256, fetched and cached on demand) and one device per answer set.
+`linux-catalog` fetches each picture into `pictures` in the user's state
+folder, checks its size and sha256, and gives the local copy as
+`picture.path` (null when it couldn't be fetched; after one fails to
+download the rest aren't tried). It still prints one line.
 
 `drives [--watch] [--all] [--device ID] --json` (no log): a `drives` line,
 again on every change with `--watch` (polled about once a second, as `detect
@@ -457,9 +469,12 @@ again on every change with `--watch` (polled about once a second, as `detect
 - `refused`: `read_only`, `too_small` (with `--device`: below its
   `min_bytes`), or null.
 - `library` (with `--device`): when a partition starts at the device's games
-  start and the OS reports it exFAT, `{"offset", "bytes", "label"}`; the
-  engine confirms it from the raw handle at write time (5.4 step 3). Null
-  otherwise.
+  start and the OS reports it exFAT, `{"offset", "bytes", "label"}`; on a
+  disk with no partition table, also when a complete exFAT (boot sector,
+  allocation bitmap and up-case table, as D60 checks) starts there, read
+  from the disk, with its size and label from the exFAT: a keep-mode write
+  that failed or was stopped leaves the card so. The engine confirms it
+  from the raw handle at write time (5.4 step 3). Null otherwise.
 - `fingerprint`: sha256 over path, bus, vendor, model, serial, size, sector
   size, the partition table's id and the partition offsets (plan 8.5).
 
@@ -553,7 +568,7 @@ it does device guides now. Templates, with `{device}`, `{slot}`, `{label}`,
   `stock-linux`: "To start the device's own system again, turn it off and
   take the card out."; `hold`: "To start Android with the card in, hold
   {keys} while you turn the device on."; `none`: no sentence. Then "This card
-  only starts on an {device}."; "If Android or a computer offers to format or
+  only starts on this model: {device}."; "If Android or a computer offers to format or
   set up the card, choose No or Cancel."; "After the first start the card
   shows one drive, THIMSY, for your games."
 
@@ -562,9 +577,11 @@ it does device guides now. Templates, with `{device}`, `{slot}`, `{label}`,
 Stages and their titles (English source, translated): `check` "Checking",
 `fetch_firmware` "Downloading the firmware", `unmount` "Getting the card
 ready", `elevate` "Asking for permission", `probe` "Checking the card's real
-size", `write` "Downloading and writing: {part}", `verify` "Checking the
-card", `firmware` "Adding the firmware", `finish` "Finishing the card",
-`eject` "Ejecting the card".
+size", `write` "Writing the card" (its progress label "Downloading and
+writing: {part}"), `verify` "Checking the card", `firmware` "Adding the
+firmware", `finish` "Finishing the card", `eject` "Ejecting the card"; with
+`--keep-in`, `download` "Downloading" between `fetch_firmware` and
+`unmount`.
 
 1. **check.** The cards file and the device (installable; this host can
    write cards); the drive from a fresh listing: present, the same
@@ -572,9 +589,15 @@ card", `firmware` "Adding the firmware", `finish` "Finishing the card",
    library flag matching the chosen mode. Errors: `drive_changed`,
    `drive_protected`, `drive_too_small`.
 2. **fetch_firmware.** Every firmware file of the device and the chosen
-   packs, each from its URLs in order, checked by size and sha256
-   (`hash_mismatch` after one retry from the next URL), into a temporary
-   folder (removed at the end), or the cache with `--keep-in`; then each is
+   packs, each from its URLs in order, checked by size and sha256, by the
+   download cache's rule (`Cache::get`): at each address an attempt that
+   got nothing is tried again, up to three of them (attempts that make
+   progress don't count); a resumed download that doesn't match is
+   downloaded once more from the start; a file with the wrong sha256 moves
+   on to the next address. `hash_mismatch` when the last address gave a
+   wrong file, else `download_failed`. Into a temporary folder (removed at
+   the end; folders that killed runs left, over a day old or of a process
+   that has ended, are removed first), or the cache with `--keep-in`; then each is
    read into memory for `fatpack`. Peak memory is the firmware plus the
    whole info volume (up to 128 MiB on RK3566), which a computer that
    writes cards has to spare. Reading the files from disk while `fatpack`
@@ -600,27 +623,37 @@ card", `firmware` "Adding the firmware", `finish` "Finishing the card",
    handle** and re-applies the rules (the drive layer refuses a system,
    virtual or internal disk from the handle; the writer checks the handle's
    read-only flag, `drive_protected`, and the fingerprint covers the size);
-   a difference is `drive_changed`. In
+   a difference is `drive_changed`. Only cards with 512-byte sectors are
+   written (every SD card and reader reports them): another size, in the
+   listing or from the handle, is `unsupported_host`. In
    keep mode it also reads the exFAT at the games start and checks it as D60
    does (boot sector, allocation bitmap and up-case table in the first root
-   cluster, REV4-4); if it is not complete, `drive_changed` ("The games drive
-   on this card is not complete").
+   cluster, REV4-4), on a card whose table has an entry there or, after a
+   keep run that failed, a card with no table at all; if it is not
+   complete, `drive_changed` ("The games drive on this card is not
+   complete").
 4. **Zero the old tables.** Always: the card's first 1 MiB (the old
    protective MBR and primary GPT), and the old backup GPT's sectors, found
    from the old primary header before it is zeroed (its last 33 sectors on a
    GPT card). Erase mode also zeroes the card's last 1 MiB and 1 MiB at the
    layout's games start (an old library's exFAT boot region), so D60
-   formats a fresh games drive. **Keep mode writes nothing at or past the
-   games start**: by GPT's rules the old backup GPT lies after the last
-   usable sector, so zeroing it touches no partition, and the engine checks
-   that against the old table first. Flush. From here until the last write
+   formats a fresh games drive. **Keep mode writes nothing inside the games
+   drive**: its only write past the games start is the old backup GPT,
+   which by GPT's rules lies after the last usable sector, so zeroing it
+   touches no partition, and the engine checks that against the old table
+   first. On a card with no table (a keep run that failed) it writes
+   nothing at or past the games start at all. Flush. From here until the last write
    of step 9, the card has no partition table. The engine computes
    `drive_after` from its handle before the first zero is written (the
    handle's size and no table), so errors of the wipe itself carry it too,
    and checks after the flush that the card reads back with no table.
 5. **probe.** The capacity probe (plan 8.5 step 2): random blocks at the
    last MiB and spread over the reported size, read back uncached, then
-   zeroed. A mismatch, wrap-around or timeout: `drive_fake_capacity`; a read
+   zeroed. After the writes the first MiB (zero since step 4) must still
+   read zero, and no block may show up again where a card that drops its
+   high address bits would put it (its address modulo each power of two
+   from 2 MiB up). A mismatch or a block found lower down:
+   `drive_fake_capacity`; a read
    that fails (the card pulled out, a failing card): `verify_failed`. In keep
    mode the probe stays inside the image region (from 1 MiB to the image's
    end): a card that already held a working library at its full size is less
@@ -629,7 +662,8 @@ card", `firmware` "Adding the firmware", `finish` "Finishing the card",
 6. **write.** For each part in the layout's order (`idbloader`, `uboot`,
    `boot`, `root`, `data`): download it (`ureq`), hash the compressed stream,
    decompress (`zstd`), and write its bmap's mapped ranges at its region's
-   offset in aligned 4 MiB blocks, on separate threads. Ranges its bmap does
+   offset in aligned 4 MiB blocks, in one thread (the download, the
+   decompression and the writes of a part take turns). Ranges its bmap does
    not map are left as they are, as bmaptool does; the fork's lock checks
    that every part's bmap maps every non-zero block. The first 1 MiB is
    **held back** in memory (the protective MBR and primary GPT the engine
@@ -671,7 +705,9 @@ card", `firmware` "Adding the firmware", `finish` "Finishing the card",
 
 Cancelling or failing at any point before step 9 leaves a card with no
 partition table: blank to every OS, never half-bootable; in keep mode the
-games drive's sectors are untouched. The app's Stop kills the engine; the
+games drive's sectors are untouched, `drives` still lists it (5.2), and the
+retry keeps it. On success the result's `drive_after` has the fingerprint of
+the card with its new table, which a fresh listing shows. The app's Stop kills the engine; the
 Windows broker watches the engine and its pipe and stops writing when either
 goes away (plan 8.5).
 
@@ -688,12 +724,13 @@ Where this departs from the plan's write order (8.5), on purpose:
   whole info FAT in memory by the fork's spec, writes it once and reads it
   back whole.
 - **Keeping a library** (pending the owner, section 8 question 1): keep mode
-  writes nothing at or past the games start and limits the probe to the
-  image region.
+  writes nothing inside the games drive and limits the probe to the image
+  region.
 
 `--dry-run`: steps 1 and 2 (the firmware is downloaded and checked: it is
 small), the fit check, and the plan lines; no part download, no unmount, no
-permission prompt, no write, no lock.
+permission prompt, no write, no drive lock. With `--keep-in` it holds the
+workspace lock, since the firmware goes into the workspace's cache.
 
 ### 5.5 Error codes
 
@@ -812,8 +849,12 @@ translated there (`catalog/i18n`).
 `EngineRun drives({String? device, bool all = false})`,
 `Future<CardPlan> cardPlan({required String device, List<String> packs = const [], String? keepIn})`
 and `EngineRun cardWrite({required String device, required String drive,
-required String fingerprint, required bool keepLibrary, List<String> packs = const [],
-String? keepIn, bool verify = true, bool dryRun = false})`. `events.dart`
+required String fingerprint, required bool? keepLibrary, int? confirmSize,
+List<String> packs = const [], String? keepIn, bool verify = true,
+bool dryRun = false})`. `keepLibrary` is null when the drive has no games
+drive; `confirmSize` is the size in whole GB the user typed for a `typed`
+drive (rounded as the engine's `whole_gb`: bytes / 10^9, halves up), sent
+as `--confirm-size`; the engine refuses a `typed` drive without it. `events.dart`
 parses the `linux_catalog`, `drives` and `card_plan` lines into
 `LinuxCatalogEvent`, `DrivesEvent`, `CardPlanEvent`, and `drive_after` on
 results and errors. `ProcessEngine` builds the command lines (`--keep-library`
@@ -824,7 +865,8 @@ a 32 GB card with a Thimsy library, a 4 GB USB stick, a read-only card, a
 1 TB USB disk and an `other` drive; knobs `cardErrors` (errors the next writes
 fail with, after a given stage, with `drive_after`), `holdCardWrite`,
 `notEjected`, `drivesSequence` (listings to step through: unplugging,
-swapping a card, the wipe's new fingerprint).
+swapping a card, the wipe's new fingerprint). Like the engine, it refuses a
+`typed` drive written without `confirmSize` (or with another size).
 
 ## 7. Tests (written with the work, run later)
 
@@ -1029,3 +1071,17 @@ The engine's review (2026-11-29) then changed:
 - The cache names every file by the start of its sha256 and its name.
 - The cards file: one path as two files is refused; `card-assemble` takes
   `file://` addresses in every build.
+
+The second review (2026-11-29) then changed:
+
+- The games drive survives a failed or stopped keep run: `drives` reports
+  it on a card with no table from its exFAT, `card-write --keep-library`
+  accepts such a card, and the app offers Keep again.
+- The app sends `--confirm-size` with the size the user typed.
+- `drive_after` on success has the new table's fingerprint.
+- The capacity probe also reads back the first MiB and looks for wrapped
+  blocks; only 512-byte sectors are written; a dry run with `--keep-in`
+  takes the workspace lock; `card-assemble` refuses links and Windows
+  device paths; a GPT whose header isn't at LBA 1 or whose entries lie
+  outside the disk is no GPT; old temporary download folders are removed.
+- Variant pictures are fetched, checked and cached, with a local `path`.
