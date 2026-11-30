@@ -220,12 +220,14 @@ class ProcessEngine extends Engine {
 
   /// `--keep-library` or `--erase-library` only when the drive has a games
   /// drive ([keepLibrary] not null): the engine refuses either otherwise.
+  /// `--confirm-size` when the user typed the drive's size.
   @override
   EngineRun cardWrite({
     required String device,
     required String drive,
     required String fingerprint,
     required bool? keepLibrary,
+    int? confirmSize,
     List<String> packs = const [],
     String? keepIn,
     bool verify = true,
@@ -240,6 +242,7 @@ class ProcessEngine extends Engine {
     fingerprint,
     if (keepLibrary == true) '--keep-library',
     if (keepLibrary == false) '--erase-library',
+    if (confirmSize != null) ...['--confirm-size', '$confirmSize'],
     for (final pack in packs) ...['--pack', pack],
     if (keepIn != null && keepIn.isNotEmpty) ...['--keep-in', keepIn],
     if (!verify) '--no-verify',

@@ -21,14 +21,15 @@ class CardReviewScreen extends StatelessWidget {
       return;
     }
     final library = s.cardLibrary;
-    final ok = await showConfirmWriteDialog(
+    final confirmed = await showConfirmWriteDialog(
       context,
       drive: d,
       keep: library != null && s.keepLibrary,
-      erasesLibrary:
-          (library != null && !s.keepLibrary) || s.wipedLibrary != null,
+      erasesLibrary: library != null && !s.keepLibrary,
     );
-    if (ok && context.mounted) s.writeCard();
+    if (confirmed != null && context.mounted) {
+      s.writeCard(confirmSize: confirmed.typedGb);
+    }
   }
 
   @override
@@ -39,7 +40,6 @@ class CardReviewScreen extends StatelessWidget {
     final plan = s.cardPlan;
     final d = s.drive;
     final library = s.cardLibrary;
-    final wiped = s.wipedLibrary;
     final deviceName = plan?.deviceName ?? s.linuxProduct?.name ?? '—';
     Widget row(String k, String v, {Key? key}) => Padding(
       key: key,
@@ -111,19 +111,7 @@ class CardReviewScreen extends StatelessWidget {
             ),
           ),
         ],
-        // A games drive the last write wiped from the table can't be kept:
-        // this write erases it.
-        if (wiped != null)
-          Notice(
-            key: const ValueKey('library-wiped'),
-            icon: Icons.warning_amber,
-            title: l.libraryWiped(
-              formatBytes(wiped.bytes),
-              wiped.label.isEmpty ? '—' : wiped.label,
-            ),
-            color: scheme.error,
-          )
-        else if (library == null || !s.keepLibrary)
+        if (library == null || !s.keepLibrary)
           Notice(
             key: const ValueKey('erase-card'),
             icon: Icons.warning_amber,
@@ -175,27 +163,28 @@ class CardReviewScreen extends StatelessWidget {
   }
 }
 
+/// The user's Write in [showConfirmWriteDialog]: [typedGb] is the size in
+/// GB they typed for a drive the engine marks `typed` (null for the rest).
+typedef ConfirmedWrite = ({int? typedGb});
+
 /// "Erase this card and write Thimsy Linux?" (or, keeping its games drive,
 /// "Write Thimsy Linux to this card?"), naming the card; [erasesLibrary]
-/// when a games drive on it (or one the last write wiped from its table)
-/// is erased too. For a drive the engine marks `typed`, Write stays off
-/// until its size in GB is typed. True when the user chose Write.
-Future<bool> showConfirmWriteDialog(
+/// when a games drive on it is erased too. For a drive the engine marks
+/// `typed`, Write stays off until its size in GB is typed. Null when the
+/// user didn't choose Write.
+Future<ConfirmedWrite?> showConfirmWriteDialog(
   BuildContext context, {
   required DriveInfo drive,
   required bool keep,
   bool erasesLibrary = false,
-}) async {
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (ctx) => _ConfirmWriteDialog(
-      drive: drive,
-      keep: keep,
-      erasesLibrary: erasesLibrary,
-    ),
-  );
-  return ok ?? false;
-}
+}) => showDialog<ConfirmedWrite>(
+  context: context,
+  builder: (ctx) => _ConfirmWriteDialog(
+    drive: drive,
+    keep: keep,
+    erasesLibrary: erasesLibrary,
+  ),
+);
 
 class _ConfirmWriteDialog extends StatefulWidget {
   final DriveInfo drive;
@@ -222,6 +211,11 @@ class _ConfirmWriteDialogState extends State<_ConfirmWriteDialog> {
 
   bool get _confirmed =>
       !widget.drive.typed || _typed.text.trim() == widget.drive.wholeGb;
+
+  /// What Write answers: the typed size, for a `typed` drive.
+  ConfirmedWrite get _answer => (
+    typedGb: widget.drive.typed ? int.tryParse(_typed.text.trim()) : null,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -266,12 +260,14 @@ class _ConfirmWriteDialogState extends State<_ConfirmWriteDialog> {
       actions: [
         TextButton(
           key: const ValueKey('confirm-write-cancel'),
-          onPressed: () => Navigator.of(context).pop(false),
+          onPressed: () => Navigator.of(context).pop(),
           child: Text(l.cancel),
         ),
         FilledButton(
           key: const ValueKey('confirm-write-yes'),
-          onPressed: _confirmed ? () => Navigator.of(context).pop(true) : null,
+          onPressed: _confirmed
+              ? () => Navigator.of(context).pop(_answer)
+              : null,
           child: Text(l.writeButton),
         ),
       ],

@@ -67,6 +67,7 @@ void main() {
     );
     await toReview(tester, drive: 'usb-1tb');
     await confirmWrite(tester, typed: '1000');
+    expect(engine.lastConfirmSize, 1000);
     expect(
       s.pickedDrive?.fingerprint,
       FakeEngine.wipedFingerprint('usb-1tb'),
@@ -85,6 +86,39 @@ void main() {
       engine.calls.where((c) => c == 'card-write $arcS /dev/sde none'),
       hasLength(2),
     );
+    expect(engine.lastConfirmSize, 1000);
+    expect(key('card-written'), findsOneWidget);
+  });
+
+  testWidgets('a failed keep run rebinds the card with its games drive', (
+    tester,
+  ) async {
+    final engine = FakeEngine(step: Duration.zero);
+    final s = await startApp(tester, engine);
+    engine.cardErrors.add(
+      const FakeCardError('verify', 'verify_failed', driveAfter: true),
+    );
+    await toReview(tester, drive: 'card-lib');
+    await confirmWrite(tester);
+    expect(s.cardRun.error?.code, 'verify_failed');
+    // The wiped card (no table) is rebound, and the games drive the write
+    // kept is still listed on it.
+    expect(s.pickedDrive?.id, 'card-lib');
+    expect(
+      s.pickedDrive?.fingerprint,
+      FakeEngine.wipedFingerprint('card-lib'),
+    );
+    expect(s.driveLost, isFalse);
+    expect(s.cardLibrary?.label, 'THIMSY');
+    expect(s.keepLibrary, isTrue);
+    // The retry keeps it again.
+    await tap(tester, key('card-try-again'));
+    await confirmWrite(tester);
+    expect(
+      engine.calls.where((c) => c == 'card-write $arcS /dev/mmcblk0 keep'),
+      hasLength(2),
+    );
+    expect(key('card-written'), findsOneWidget);
   });
 
   testWidgets('a listing with another fingerprint clears the pick', (

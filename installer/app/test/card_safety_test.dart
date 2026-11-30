@@ -86,8 +86,53 @@ void main() {
       expect(yes().onPressed, isNotNull);
       await tap(tester, key('confirm-write-yes'));
       expect(engine.calls, contains('card-write $arcS $path none'));
+      // The size typed goes to the engine (`--confirm-size`), which writes
+      // a typed drive only with it.
+      expect(engine.lastConfirmSize, int.parse(size));
+      expect(key('card-written'), findsOneWidget);
     });
   }
+
+  test('the fake engine refuses a typed drive without its size, '
+      'like the engine', () async {
+    final engine = FakeEngine(step: Duration.zero);
+    Future<String?> refusal(int? size, {bool dryRun = false}) async {
+      final events = await engine
+          .cardWrite(
+            device: arcS,
+            drive: '/dev/sde',
+            fingerprint: 'fp-usb-1tb',
+            keepLibrary: null,
+            confirmSize: size,
+            dryRun: dryRun,
+          )
+          .events
+          .toList();
+      return events.whereType<ErrorEvent>().firstOrNull?.code;
+    }
+
+    expect(await refusal(null), 'bad_input');
+    expect(await refusal(999), 'bad_input');
+    // A dry run writes nothing and needs none.
+    expect(await refusal(null, dryRun: true), isNull);
+    // Last: a real write wipes the drive, which changes its fingerprint.
+    expect(await refusal(1000), isNull);
+  });
+
+  test("the typed size rounds as the engine's whole_gb", () {
+    DriveInfo drive(int bytes) => DriveInfo(
+      id: 'd',
+      path: '/dev/d',
+      kind: 'usb_disk',
+      bytes: bytes,
+      fingerprint: 'fp',
+    );
+    expect(drive(31914983424).sizeGb, 32);
+    expect(drive(1000204886016).wholeGb, '1000');
+    expect(drive(499999999).sizeGb, 0);
+    expect(drive(500000000).sizeGb, 1);
+    expect(drive(1500000000).sizeGb, 2);
+  });
 
   testWidgets('cancelling the confirmation writes nothing', (tester) async {
     final engine = FakeEngine(step: Duration.zero);

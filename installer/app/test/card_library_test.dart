@@ -1,8 +1,9 @@
 // A card that already has a Thimsy games drive: Keep is the default (OA-7),
 // Erase is the other choice, and the confirmation, the write and Stop say
-// which. A keep run that fails or is stopped after the wipe leaves the
-// games drive out of the card's table: the engine can't keep it then, so
-// the next write erases it, and Review says so first.
+// which. A keep run writes nothing inside the games drive, so one that
+// fails or is stopped leaves it whole: the card has no table then, but the
+// listing still shows the games drive (the engine finds it by its exFAT),
+// and the retry offers Keep again.
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -95,7 +96,7 @@ void main() {
     expect(s.keepLibrary, isTrue);
   });
 
-  testWidgets('Stop while keeping says the next write erases the games drive', (
+  testWidgets('Stop while keeping keeps the games drive for the next write', (
     tester,
   ) async {
     final engine = FakeEngine(step: Duration.zero)
@@ -107,7 +108,8 @@ void main() {
     await tapRunning(tester, key('stop-write'));
     expect(
       find.text(
-        "The card won't start, and writing it again erases its games drive.",
+        "The card won't start, but its games drive is kept. You can write it "
+        'again.',
       ),
       findsOneWidget,
     );
@@ -121,27 +123,30 @@ void main() {
     expect(s.driveLost, isTrue);
     await tap(tester, key('card-try-again'));
     expect(find.text('Choose the microSD card'), findsOneWidget);
-    // The same card, picked again: its games drive is remembered.
+    // The same card, picked again: no table now, but its games drive is
+    // still listed, and Keep is offered and chosen again.
     await tap(tester, key('drive-card-lib'));
-    await next(tester);
-    await next(tester);
-    expect(s.cardLibrary, isNull);
-    expect(s.wipedLibrary?.label, 'THIMSY');
-    expect(key('library-wiped'), findsOneWidget);
-    expect(key('keep-library'), findsNothing);
-    expect(key('erase-card'), findsNothing);
-    await tap(tester, key('write-button'));
     expect(
-      find.textContaining('is erased, the games drive too.'),
-      findsOneWidget,
+      s.pickedDrive?.fingerprint,
+      FakeEngine.wipedFingerprint('card-lib'),
     );
+    await next(tester);
+    await next(tester);
+    expect(s.cardLibrary?.label, 'THIMSY');
+    expect(key('library-found'), findsOneWidget);
+    expect(key('keep-library'), findsOneWidget);
+    expect(s.keepLibrary, isTrue);
+    expect(key('erase-card'), findsNothing);
+    // This write runs to the end.
+    engine.cardWriteGate = null;
+    await tap(tester, key('write-button'));
+    expect(find.text('Write Thimsy Linux to this card?'), findsOneWidget);
     await tap(tester, key('confirm-write-yes'));
-    expect(engine.calls.last, 'card-write $arcS $libPath none');
+    expect(engine.calls.last, 'card-write $arcS $libPath keep');
+    expect(key('card-written'), findsOneWidget);
   });
 
-  testWidgets('a failed keep run says the retry erases the games drive', (
-    tester,
-  ) async {
+  testWidgets('a failed keep run offers Keep again', (tester) async {
     final engine = FakeEngine(step: Duration.zero);
     final s = await startApp(tester, engine);
     engine.cardErrors.add(
@@ -150,44 +155,25 @@ void main() {
     await toReview(tester, drive: 'card-lib');
     await confirmWrite(tester);
     expect(key('run-error'), findsOneWidget);
-    // The card has no partition table now: the listing (sent during the
-    // write) shows no games drive. Its files are still there, but the
-    // engine keeps only a games drive it finds in the table.
+    // The card has no partition table now, and the listing (sent during the
+    // write) still shows its games drive: the pick is rebound with it.
     expect(
       s.pickedDrive?.fingerprint,
       FakeEngine.wipedFingerprint('card-lib'),
     );
-    expect(s.pickedDrive?.library, isNull);
-    expect(s.cardLibrary, isNull);
-    expect(s.wipedLibrary, isNotNull);
+    expect(s.pickedDrive?.library?.label, 'THIMSY');
+    expect(s.cardLibrary, isNotNull);
+    expect(s.keepLibrary, isTrue);
 
     await tap(tester, key('card-try-again'));
-    expect(key('library-found'), findsNothing);
-    expect(key('keep-library'), findsNothing);
-    expect(key('library-wiped'), findsOneWidget);
-    expect(
-      find.text(
-        'This card had a Thimsy games drive (29.4 GB, THIMSY). The last '
-        "write stopped partway, so it can't be kept now. Writing the card "
-        'erases it.',
-      ),
-      findsOneWidget,
-    );
+    expect(key('library-found'), findsOneWidget);
+    expect(key('keep-library'), findsOneWidget);
+    expect(key('erase-card'), findsNothing);
     await tap(tester, key('write-button'));
-    expect(
-      find.text('Erase this card and write Thimsy Linux?'),
-      findsOneWidget,
-    );
-    expect(
-      find.textContaining('is erased, the games drive too.'),
-      findsOneWidget,
-    );
+    expect(find.text('Write Thimsy Linux to this card?'), findsOneWidget);
     await tap(tester, key('confirm-write-yes'));
-    // No --keep-library: the engine refuses it on a card without one.
-    expect(engine.calls.last, 'card-write $arcS $libPath none');
+    expect(engine.calls.last, 'card-write $arcS $libPath keep');
     expect(key('card-written'), findsOneWidget);
-    // Written again: nothing left to warn about.
-    expect(s.wipedLibrary, isNull);
   });
 
   test('the fake engine refuses games drive flags like the engine', () async {
@@ -225,12 +211,11 @@ void main() {
     await tap(tester, key('erase-library'));
     await confirmWrite(tester);
     expect(s.pickedDrive?.id, 'card-lib');
+    // The user chose to erase it, and the wipe did: no games drive to keep.
     expect(s.cardLibrary, isNull);
-    // The user chose to erase it: no warning about a wiped games drive.
-    expect(s.wipedLibrary, isNull);
     await tap(tester, key('card-try-again'));
     expect(key('library-found'), findsNothing);
-    expect(key('library-wiped'), findsNothing);
+    expect(key('keep-library'), findsNothing);
     expect(key('erase-card'), findsOneWidget);
     await confirmWrite(tester);
     expect(engine.calls.last, 'card-write $arcS $libPath none');

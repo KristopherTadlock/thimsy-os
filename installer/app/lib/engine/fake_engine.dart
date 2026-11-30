@@ -1087,14 +1087,19 @@ class FakeEngine extends Engine {
       '${fakeDrives[id]!['fingerprint']}-wiped';
 
   /// [raw] as `drives` lists it once the engine zeroed its old partition
-  /// tables (step 4 of a write): no volumes, no games drive, and the
-  /// fingerprint [wipedFingerprint].
-  static Map<String, dynamic> wipedDrive(Map<String, dynamic> raw) => {
+  /// tables (step 4 of a write): no volumes and the fingerprint
+  /// [wipedFingerprint]. A write that keeps the games drive ([keepLibrary])
+  /// writes nothing inside it, so `drives` still finds it by its exFAT;
+  /// otherwise it is gone.
+  static Map<String, dynamic> wipedDrive(
+    Map<String, dynamic> raw, {
+    bool keepLibrary = false,
+  }) => {
     ...raw,
     'labels': <String>[],
     'filesystems': <String>[],
     'mounted': <String>[],
-    'library': null,
+    'library': keepLibrary ? raw['library'] : null,
     'fingerprint': wipedFingerprint(raw['id'] as String),
   };
 
@@ -1133,13 +1138,14 @@ class FakeEngine extends Engine {
   }
 
   /// The write's wipe, as the running watches see it: the drive at [path]
-  /// is listed wiped ([wipedDrive]). Like `drives --watch`, nothing is
-  /// sent when the listing doesn't change.
-  void _wipe(String path) {
+  /// is listed wiped ([wipedDrive], its games drive still there when
+  /// [keepLibrary]). Like `drives --watch`, nothing is sent when the
+  /// listing doesn't change.
+  void _wipe(String path, {required bool keepLibrary}) {
     final i = driveList.indexWhere((d) => d['path'] == path);
     if (i < 0) return;
     final raw = driveList[i];
-    final wiped = wipedDrive(raw);
+    final wiped = wipedDrive(raw, keepLibrary: keepLibrary);
     if (raw['fingerprint'] == wiped['fingerprint']) return;
     pushDrives([
       for (final (j, d) in driveList.indexed) j == i ? wiped : d,
@@ -1148,8 +1154,16 @@ class FakeEngine extends Engine {
 
   /// What the engine's `check` stage refuses (`confirmed_drive` in
   /// cardwrite.rs), from the drive as listed now: one that isn't the
-  /// chosen card any more, and a games drive flag that doesn't fit it.
-  ErrorEvent? _refusal(String path, String fingerprint, bool? keepLibrary) {
+  /// chosen card any more, a `typed` drive written without its size typed
+  /// ([confirmSize], in whole GB as `whole_gb` rounds; a dry run needs
+  /// none), and a games drive flag that doesn't fit it.
+  ErrorEvent? _refusal(
+    String path,
+    String fingerprint,
+    bool? keepLibrary, {
+    int? confirmSize,
+    bool dryRun = false,
+  }) {
     final now = driveList.where((d) => d['path'] == path).firstOrNull;
     if (now == null || now['fingerprint'] != fingerprint) {
       return ErrorEvent(
@@ -1157,6 +1171,16 @@ class FakeEngine extends Engine {
         message: "$path isn't the card that was chosen",
         hint: 'The card was removed or changed. Choose it again.',
       );
+    }
+    if (now['confirm'] == 'typed' && !dryRun) {
+      final gb = ((now['bytes'] as int) + 500000000) ~/ 1000000000;
+      if (confirmSize != gb) {
+        return ErrorEvent(
+          code: 'bad_input',
+          message:
+              '$path needs its size typed to confirm: pass --confirm-size $gb',
+        );
+      }
     }
     final hasLibrary = now['library'] != null;
     if (hasLibrary && keepLibrary == null) {
@@ -1292,7 +1316,7 @@ class FakeEngine extends Engine {
           'To start Android again, turn the device off and take the card '
           'out. Android and the internal storage are not changed.',
         ),
-        step('This card only starts on an $name.'),
+        step('This card only starts on this model: $name.'),
         step(
           'If Android or a computer offers to format or set up the card, '
           'choose No or Cancel.',
@@ -1380,17 +1404,22 @@ class FakeEngine extends Engine {
     });
   }
 
+  /// The size typed for the last card write (`--confirm-size`), or null.
+  int? lastConfirmSize;
+
   @override
   EngineRun cardWrite({
     required String device,
     required String drive,
     required String fingerprint,
     required bool? keepLibrary,
+    int? confirmSize,
     List<String> packs = const [],
     String? keepIn,
     bool verify = true,
     bool dryRun = false,
   }) {
+    lastConfirmSize = confirmSize;
     final mode = switch (keepLibrary) {
       true => 'keep',
       false => 'erase',
@@ -1466,7 +1495,13 @@ class FakeEngine extends Engine {
           run.add(StageEvent(stage, title));
         }
         if (stage == 'check') {
-          final refused = _refusal(drive, fingerprint, keepLibrary);
+          final refused = _refusal(
+            drive,
+            fingerprint,
+            keepLibrary,
+            confirmSize: confirmSize,
+            dryRun: dryRun,
+          );
           if (refused != null) {
             if (!await run.tick(_tick())) return;
             run.add(refused);
@@ -1476,7 +1511,7 @@ class FakeEngine extends Engine {
         }
         // The old tables are zeroed here; the watches see the wiped card
         // while the write goes on.
-        if (stage == 'probe') _wipe(drive);
+        if (stage == 'probe') _wipe(drive, keepLibrary: keepLibrary == true);
         if (stage == 'elevate') {
           run.add(
             const PromptEvent(

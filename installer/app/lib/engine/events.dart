@@ -907,8 +907,12 @@ class DriveInfo {
   /// The user must type the size to confirm the write.
   bool get typed => confirm == 'typed';
 
-  /// The size in whole GB, as typed to confirm ("1000").
-  String get wholeGb => (bytes / 1000000000).round().toString();
+  /// The size in whole GB (10^9 bytes, halves rounded up), as typed to
+  /// confirm and sent as `--confirm-size`: the engine's `whole_gb`.
+  int get sizeGb => (bytes + 500000000) ~/ 1000000000;
+
+  /// [sizeGb] as the user types it ("1000").
+  String get wholeGb => '$sizeGb';
 
   /// Vendor and model, for display.
   String get product =>

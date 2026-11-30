@@ -151,6 +151,7 @@ class HeldCardEngine extends FakeEngine {
     required String drive,
     required String fingerprint,
     required bool? keepLibrary,
+    int? confirmSize,
     List<String> packs = const [],
     String? keepIn,
     bool verify = true,

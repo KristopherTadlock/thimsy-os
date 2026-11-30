@@ -67,18 +67,18 @@ void main() {
     expect(s.cardGuidesFromWrite, isFalse);
     await next(tester);
     expect(key('not-ejected'), findsOneWidget);
-    // The plan's steps don't know the card is still in: step 1 says to
-    // eject it, once (not also in the notice).
+    // The plan's steps don't know the card is still in: their step 1 (take
+    // it out) becomes the eject, said once (not also in the notice).
     expect(
       find.text("Eject it in your computer's file manager, then take it out."),
       findsOneWidget,
     );
-    expect(find.text('Take the card out of this computer.'), findsOneWidget);
+    expect(find.text('Take the card out of this computer.'), findsNothing);
     final first = tester.getTopLeft(
       find.text("Eject it in your computer's file manager, then take it out."),
     );
     final second = tester.getTopLeft(
-      find.text('Take the card out of this computer.'),
+      find.text('Put it in slot 1 (TF1) of your Anbernic RG ARC-S.'),
     );
     expect(first.dy, lessThan(second.dy));
   });

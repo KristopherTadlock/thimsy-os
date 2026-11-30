@@ -174,7 +174,9 @@ void main() {
     expect(find.textContaining('The first start takes longer'), findsOneWidget);
     expect(find.textContaining('To start Android again'), findsOneWidget);
     expect(
-      find.textContaining('This card only starts on an Anbernic RG ARC-D.'),
+      find.textContaining(
+        'This card only starts on this model: Anbernic RG ARC-D.',
+      ),
       findsOneWidget,
     );
     expect(key('not-ejected'), findsNothing);

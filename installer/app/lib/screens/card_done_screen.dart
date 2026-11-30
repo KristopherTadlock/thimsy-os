@@ -20,12 +20,16 @@ class CardDoneScreen extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final guides = s.cardGuides;
     // The write's own steps say how to eject a card it couldn't; the
-    // plan's don't, so the eject comes first.
+    // plan's say to take it out, so their first step becomes the eject.
     final ejectFirst = !s.cardEjected && !s.cardGuidesFromWrite;
-    final steps = [
-      if (ejectFirst) GuideStep(l.notEjectedBody, ''),
-      ...guides.steps,
-    ];
+    final steps = ejectFirst
+        ? [
+            GuideStep(l.notEjectedBody, ''),
+            ...guides.insert.skip(1),
+            ...guides.boot,
+            ...guides.firstBoot,
+          ]
+        : guides.steps;
     return StepPage(
       title: l.cardReadyTitle,
       children: [

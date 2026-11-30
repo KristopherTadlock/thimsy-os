@@ -139,13 +139,16 @@ abstract class Engine {
   /// `card-write`: assembles a card for [device] on [drive], which must
   /// still have [fingerprint]. [keepLibrary] is null when the drive has no
   /// Thimsy games drive; otherwise true keeps it (`--keep-library`) and
-  /// false erases it (`--erase-library`). [keepIn] keeps a copy of the
-  /// downloads there.
+  /// false erases it (`--erase-library`). [confirmSize] is the size in
+  /// whole GB the user typed for a drive the engine marks `typed`
+  /// (`--confirm-size`): the engine writes such a drive only with it.
+  /// [keepIn] keeps a copy of the downloads there.
   EngineRun cardWrite({
     required String device,
     required String drive,
     required String fingerprint,
     required bool? keepLibrary,
+    int? confirmSize,
     List<String> packs = const [],
     String? keepIn,
     bool verify = true,

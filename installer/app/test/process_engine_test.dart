@@ -491,5 +491,23 @@ void main() {
         '--erase-library --lang en --json',
       );
     });
+
+    test('card-write passes the size typed for a typed drive', () async {
+      await engine
+          .cardWrite(
+            device: 'p',
+            drive: '/dev/sde',
+            fingerprint: 'fp',
+            keepLibrary: null,
+            confirmSize: 1000,
+          )
+          .events
+          .toList();
+      expect(
+        engine.stderrLog.last,
+        'args: card-write --device p --drive /dev/sde --fingerprint fp '
+        '--confirm-size 1000 --lang en --json',
+      );
+    });
   });
 }
