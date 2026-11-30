@@ -665,7 +665,7 @@
       "files": [],
       "wifi": "built-in",
       "hardware_source": "inferred",
-      "note": "An M.2 Wi-Fi card on PCIe that the device tree does not name; taken to be an Intel AX210 (ROCKNIX ships iwlwifi and ibt only for RK3588). Any other Intel card needs other iwlwifi and ibt files (all ten and eight ROCKNIX ships: 17.4 MiB). Mali-G610 with the BSP kbase driver."
+      "note": "An M.2 Wi-Fi card on PCIe that the device tree does not name; taken to be an Intel AX210 (ROCKNIX ships iwlwifi and ibt only for RK3588). The card carries the AX210's files only (OA-65 item 7), not every Intel card's (all ten iwlwifi and eight ibt files ROCKNIX ships, 17.4 MiB); another card needs its own component. Mali-G610 with the BSP kbase driver."
     },
     "retroled-cm5": {
       "components": [
@@ -677,7 +677,7 @@
       "files": [],
       "wifi": "built-in",
       "hardware_source": "inferred",
-      "note": "An M.2 Wi-Fi card on PCIe that the device tree does not name; taken to be an Intel AX210 (ROCKNIX ships iwlwifi and ibt only for RK3588). Any other Intel card needs other iwlwifi and ibt files (all ten and eight ROCKNIX ships: 17.4 MiB). Mali-G610 with the BSP kbase driver."
+      "note": "An M.2 Wi-Fi card on PCIe that the device tree does not name; taken to be an Intel AX210 (ROCKNIX ships iwlwifi and ibt only for RK3588). The card carries the AX210's files only (OA-65 item 7), not every Intel card's (all ten iwlwifi and eight ibt files ROCKNIX ships, 17.4 MiB); another card needs its own component. Mali-G610 with the BSP kbase driver."
     },
     "odroid-go-ultra": {
       "components": [
@@ -687,7 +687,7 @@
       "files": [],
       "wifi": "usb-adapter",
       "hardware_source": "confirmed",
-      "note": "No Wi-Fi or Bluetooth on board; USB-C OTG in host mode takes a USB adapter. The video decoder's files. Mali-G52 and the audio need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+      "note": "No Wi-Fi or Bluetooth on board; USB-C OTG in host mode takes a USB adapter. The video decoder's files, meson/vdec/gxl_mpeg12.bin a Thimsy addition (OA-65 item 5). Mali-G52 and the audio need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
     },
     "powkiddy-rgb10-max-3-pro": {
       "components": [
@@ -697,7 +697,7 @@
       "files": [],
       "wifi": "usb-adapter",
       "hardware_source": "confirmed",
-      "note": "No Wi-Fi or Bluetooth on board; USB-C OTG in host mode takes a USB adapter. The video decoder's files. Mali-G52 and the audio need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
+      "note": "No Wi-Fi or Bluetooth on board; USB-C OTG in host mode takes a USB adapter. The video decoder's files, meson/vdec/gxl_mpeg12.bin a Thimsy addition (OA-65 item 5). Mali-G52 and the audio need no files. Read from the device tree, kernel config and ROCKNIX's lists at tag 20261101; not checked on a device yet."
     },
     "ayn-odin-m0": {
       "components": [

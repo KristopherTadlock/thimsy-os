@@ -224,7 +224,7 @@
         "iwlwifi-firmware:iwlwifi-ty-a0-gf-a0-59.ucode"
       ],
       "source": "iwlwifi 22000.c MODULE_FIRMWARE(IWL_TY_A_GF_A_MODULE_FIRMWARE(IWL_22000_UCODE_API_MAX)) (the BSP kernel); ROCKNIX 20261101 iwlwifi-firmware package",
-      "note": "The driver steps down from its API max to the newest file present: -59 is what ROCKNIX ships. It also asks for iwlwifi-ty-a0-gf-a0.pnvm, which ROCKNIX does not install."
+      "note": "Only the AX210's file (OA-65 item 7): none of the other Intel cards' files in ROCKNIX's iwlwifi-firmware package. The driver steps down from its API max to the newest file present: -59 is what ROCKNIX ships. It also asks for iwlwifi-ty-a0-gf-a0.pnvm, which ROCKNIX does not install."
     },
     "bt-intel-0041": {
       "name": "Intel AX210 Bluetooth on USB (btintel)",
@@ -238,7 +238,8 @@
         "ibt-firmware:intel/ibt-0041-0041.sfi",
         "ibt-firmware:intel/ibt-0041-0041.ddc"
       ],
-      "source": "btintel.c builds intel/ibt-<hw>-<id>.sfi and .ddc (Linux master (v7.4-rc5), read on GitHub 2026-11-29); ROCKNIX 20261101 ibt-firmware package (armbian/firmware 6faef0d7)"
+      "source": "btintel.c builds intel/ibt-<hw>-<id>.sfi and .ddc (Linux master (v7.4-rc5), read on GitHub 2026-11-29); ROCKNIX 20261101 ibt-firmware package (armbian/firmware 6faef0d7)",
+      "note": "Only the AX210's two files (OA-65 item 7): none of the other Intel cards' files in ROCKNIX's ibt-firmware package."
     },
     "meson-vdec-g12a": {
       "name": "Amlogic G12A/G12B video decoder",
@@ -253,10 +254,11 @@
       ],
       "patterns": [
         "meson/vdec/g12a_h264.bin",
-        "meson/vdec/g12a_vp9.bin"
+        "meson/vdec/g12a_vp9.bin",
+        "meson/vdec/gxl_mpeg12.bin"
       ],
-      "source": "drivers/staging/media/meson/vdec/vdec_platform.c MODULE_FIRMWARE and its G12A table (Linux master (v7.4-rc5), read on GitHub 2026-11-29)",
-      "note": "G12A also needs meson/vdec/gxl_mpeg12.bin for MPEG-1/2, which ROCKNIX's any.dat does not install."
+      "source": "drivers/staging/media/meson/vdec/vdec_platform.c MODULE_FIRMWARE and its G12A table (Linux master (v7.4-rc5), read on GitHub 2026-11-29); gxl_mpeg12.bin: vdec_formats_g12a's MPEG-1 and MPEG-2 firmware_path and MODULE_FIRMWARE(\"meson/vdec/gxl_mpeg12.bin\") (Linux master, read on GitHub 2026-11-30)",
+      "note": "meson/vdec/gxl_mpeg12.bin (MPEG-1 and MPEG-2) is a Thimsy addition beyond ROCKNIX's pool (OA-65 item 5): ROCKNIX's any.dat installs only meson/vdec/g12a*.bin, so families.json's S922X thimsy_additions adds it from linux-firmware."
     },
     "adreno-a630": {
       "name": "Qualcomm Adreno 630 GPU",
@@ -332,10 +334,11 @@
       "module_firmware": [],
       "patterns": [
         "qcom/gen80000_sqe.fw",
-        "qcom/gen80000_gmu.bin"
+        "qcom/gen80000_gmu.bin",
+        "qcom/gen80000_aqe.fw"
       ],
-      "source": "drivers/gpu/drm/msm/adreno/a8xx_catalog.c (Linux master (v7.4-rc5), read on GitHub 2026-11-29)",
-      "note": "The driver also names qcom/gen80000_aqe.fw; ROCKNIX's SM8750 list leaves it out."
+      "source": "drivers/gpu/drm/msm/adreno/a8xx_catalog.c (Linux master (v7.4-rc5), read on GitHub 2026-11-29); gen80000_aqe.fw: the same entry's .fw[ADRENO_FW_AQE] = \"gen80000_aqe.fw\", no MODULE_FIRMWARE (Linux master, read on GitHub 2026-11-30)",
+      "note": "qcom/gen80000_aqe.fw is a Thimsy addition beyond ROCKNIX's pool (OA-65 item 6): ROCKNIX's SM8750 kernel-firmware.dat names it on its last line, which has no newline, so ROCKNIX's install drops it; families.json's SM8750 thimsy_additions adds it from linux-firmware."
     },
     "sdm845-soc": {
       "name": "Snapdragon 845 GPU zap, ADSP, CDSP and modem images",
