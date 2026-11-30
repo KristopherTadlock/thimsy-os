@@ -320,6 +320,7 @@ NanoTypec.cpp
 NanoMonitorMode.cpp
 NanoEmuSync.cpp
 NanoManual.cpp
+test/unit/NanoAbxy_test.cpp
 test/unit/NanoAppFiles_test.cpp
 test/unit/NanoBidi_test.cpp
 test/unit/NanoBiosCatalog_test.cpp
@@ -336,6 +337,7 @@ test/unit/NanoEsdeTheme_test.cpp
 test/unit/NanoEsdeThemeFallback_test.cpp
 test/unit/NanoFrameFlag_test.cpp
 test/unit/NanoHakuxSetup_test.cpp
+test/unit/NanoHotkeyCombo_test.cpp
 test/unit/NanoI18n_test.cpp
 test/unit/NanoJson_test.cpp
 test/unit/NanoLaunch_test.cpp

@@ -120,17 +120,6 @@ std::string Map::functionPrompt() const {
     return sharedBack ? "Back" : "Anbernic";
 }
 
-FunctionRelease functionRelease(bool home, bool hotkeys, bool used, long heldMs) {
-    if (used || heldMs < 0) return FunctionRelease::Nothing;
-    const long limit = home || hotkeys ? kFunctionHoldMs : kRecoveryHoldMs;
-    return heldMs < limit ? FunctionRelease::QuickMenu : FunctionRelease::Nothing;
-}
-
-FunctionHold functionHold(bool home, bool hotkeys) {
-    if (home) return FunctionHold::Home;
-    return hotkeys ? FunctionHold::Quit : FunctionHold::Nothing;
-}
-
 BackRelease backRelease(bool sharedBack, bool used, long heldMs) {
     if (used || heldMs < 0) return BackRelease::Nothing;
     if (sharedBack) {

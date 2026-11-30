@@ -20,6 +20,7 @@
 #include "NanoButtonMap.h"
 #include "NanoDeviceKeys.h"
 #include "NanoJson.h"
+#include "NanoPadStandard.h"
 #include "NanoSystemsHeal.h"
 #include "nano_test_fs.h"
 #include "nano_test_util.h"
@@ -178,6 +179,48 @@ TEST(ButtonMapPad, ExternalPadsKeepTheirOwnPrint) {
         EXPECT_EQ(304, southEvdev(m));
         EXPECT_EQ(96, southKeycode(m));
     }
+}
+
+// NanoPadStandard.h's table is what settingButton reads on a pad with no table entry: thimsy-padd
+// resolves the hotkey and Button Map settings with standardSettingButton on Linux, so it names the
+// same button as Nano's menus and as Android's keycode (BUTTON_Y the top one, BUTTON_X the left).
+TEST(ButtonMapPad, StandardTableIsWhatSettingButtonReads) {
+    for (int vendor : {0x045e, 0x054c, 0x057e, 0x2dc8, 0}) {
+        SCOPED_TRACE(vendor);
+        DeviceId d;
+        d.vendor = vendor;
+        const PadModel m = padModel(standardPadSpec(d), GamepadState());
+        for (const StandardButton& b : kStandardButtons) {
+            SCOPED_TRACE(b.name);
+            EXPECT_EQ(keycodeFromName(b.name), b.keycode);
+            EXPECT_EQ(standardSettingButton(b.name), b.phys);
+            EXPECT_EQ(standardSettingButton(std::string("KEYCODE_") + b.name), b.phys);
+            EXPECT_EQ(standardPhysOf(b.evdev), b.phys);
+            EXPECT_EQ(standardEvdevOf(b.phys), b.evdev);
+            if (!b.key) {
+                // A standard pad's L2 and R2 are its triggers: no key sends BUTTON_L2 there.
+                EXPECT_EQ(settingButton(b.name, m), Phys::kCount);
+                continue;
+            }
+            EXPECT_EQ(settingButton(b.name, m), b.phys);
+            const Input ev = m.input(b.phys, Input::kEvKey);
+            EXPECT_EQ(ev.kind, Input::kEvKey);
+            EXPECT_EQ(ev.code, b.evdev);
+        }
+        for (const char* face : {"FACE_SOUTH", "FACE_EAST", "FACE_NORTH", "FACE_WEST"}) {
+            EXPECT_EQ(standardSettingButton(face), settingButton(face, m)) << face;
+        }
+        for (const char* none : {"NONE", "DPAD_UP", "KEYCODE_DPAD_LEFT", "", "BUTTON_C", "bogus"}) {
+            EXPECT_EQ(standardSettingButton(none), Phys::kCount) << none;
+        }
+    }
+    EXPECT_EQ(standardSettingButton("BUTTON_Y"), Phys::North);
+    EXPECT_EQ(standardSettingButton("BUTTON_X"), Phys::West);
+    EXPECT_EQ(standardPhysOf(307), Phys::North);   // BTN_NORTH (= BTN_X)
+    EXPECT_EQ(standardPhysOf(306), Phys::kCount);  // BTN_C
+    EXPECT_EQ(swappedPhys(Phys::South), Phys::East);
+    EXPECT_EQ(swappedPhys(Phys::West), Phys::North);
+    EXPECT_EQ(swappedPhys(Phys::R1), Phys::R1);
 }
 
 TEST(ButtonMapPad, SouthResolution) {

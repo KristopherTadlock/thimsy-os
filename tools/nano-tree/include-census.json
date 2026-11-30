@@ -263,6 +263,7 @@
     "nano:NanoButtonMap.h",
     "nano:NanoButtonMapReaders.h",
     "nano:NanoJson.h",
+    "nano:NanoPadStandard.h",
     "nano:NanoSystemsHeal.h"
    ]
   },
@@ -333,6 +334,11 @@
     "shim:compat/include/android-base/file.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/log/log.h"
+   ]
+  },
+  "NanoDeviceKeys.h": {
+   "includes": [
+    "nano:NanoDeviceKeysRules.h"
    ]
   },
   "NanoDisplayTarget.cpp": {
@@ -1399,6 +1405,11 @@
     "nano:NanoOtaCheck.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/android/log.h"
+   ]
+  },
+  "NanoPadStandard.h": {
+   "includes": [
+    "nano:NanoButtonMap.h"
    ]
   },
   "NanoPlatform.cpp": {
@@ -3188,6 +3199,12 @@
     "sibling:DsScreenLayout.h"
    ]
   },
+  "test/unit/NanoAbxy_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoAbxy.h"
+   ]
+  },
   "test/unit/NanoAppFiles_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -3240,6 +3257,7 @@
     "nano:NanoButtonMap.h",
     "nano:NanoDeviceKeys.h",
     "nano:NanoJson.h",
+    "nano:NanoPadStandard.h",
     "nano:NanoSystemsHeal.h",
     "nano:test/unit/nano_test_fs.h",
     "nano:test/unit/nano_test_util.h"
@@ -3310,6 +3328,14 @@
     "gtest:gtest/gtest.h",
     "nano:NanoHakuxSetup.h",
     "nano:test/unit/nano_test_fs.h"
+   ]
+  },
+  "test/unit/NanoHotkeyCombo_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoHotkeyCombo.h",
+    "nano:NanoJson.h",
+    "nano:test/unit/nano_test_util.h"
    ]
   },
   "test/unit/NanoI18n_test.cpp": {
@@ -5974,6 +6000,12 @@
     ]
    }
   },
+  "test/unit/NanoAbxy_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoAppFiles_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -6081,6 +6113,12 @@
    "needs": {}
   },
   "test/unit/NanoHakuxSetup_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoHotkeyCombo_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

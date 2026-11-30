@@ -72,10 +72,11 @@ inline void forget(int fd) {
     for (auto& h : stateOf(fd).held) h.store(0, std::memory_order_relaxed);
 }
 
-// unswap's work for a source whose pad check is isPad(fd): an open device, or Linux's intercept tap,
-// which has no fd to ask and whose every batch is from a thimsy-padd device (unswapTagged).
-template <typename IsPad>
-inline void unswapAs(int fd, input_event& ev, IsPad isPad) {
+// unswap's work for a source whose pad check is isPad(fd) (an open device, or Linux's intercept tap,
+// which has no fd to ask and whose every batch is from a thimsy-padd device: unswapTagged), with ABXY
+// Swap read by swap() (swapOn; the host tests give their own, test/unit/NanoAbxy_test.cpp).
+template <typename IsPad, typename SwapOn>
+inline void unswapWith(int fd, input_event& ev, IsPad isPad, SwapOn swap) {
     if (fd < 0) return;
     if (ev.type == EV_MSC && ev.code == MSC_SERIAL && (ev.value == 1 || ev.value == 2)) {
         if (isPad(fd)) stateOf(fd).tag.store((unsigned char)ev.value, std::memory_order_relaxed);
@@ -95,7 +96,7 @@ inline void unswapAs(int fd, input_event& ev, IsPad isPad) {
     bool flip = false, gameSwap = false;
     if (isPad(fd)) {
         flip = st.tag.load(std::memory_order_relaxed) == 2;
-        gameSwap = swapOn();
+        gameSwap = swap();
         if (!flip != gameSwap) ev.code = swapped(ev.code);
     }
     st.flip.store(flip, std::memory_order_relaxed);
@@ -103,6 +104,11 @@ inline void unswapAs(int fd, input_event& ev, IsPad isPad) {
     if (ev.value != 0)
         st.held[i].store((unsigned short)(ev.code | (flip ? kFlip : 0) | (gameSwap ? kGameSwap : 0)),
                          std::memory_order_relaxed);
+}
+
+template <typename IsPad>
+inline void unswapAs(int fd, input_event& ev, IsPad isPad) {
+    unswapWith(fd, ev, isPad, swapOn);
 }
 
 // A face button read from fd, as its print names it. Every event read from the fd goes through here,

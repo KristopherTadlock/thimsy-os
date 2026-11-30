@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+#include "NanoDeviceKeysRules.h"
+
 namespace android {
 namespace devkeys {
 
@@ -48,26 +50,15 @@ struct Map {
 // What a Back key does when it is let go (it acts on release, never on press). used: another key
 // went down while it was held. Where Back doubles as the function button, a tap is Back, a hold of
 // 1 to 3 s the Quick Menu, and a longer hold was the hold to quit; elsewhere anything short of the
-// 10 s recovery hold is Back. ThimsyDeviceKeys.backRelease is the same.
+// 10 s recovery hold (kRecoveryHoldMs, NanoDeviceKeysRules.h) is Back. ThimsyDeviceKeys.backRelease
+// is the same.
 enum class BackRelease { Nothing, Back, QuickMenu };
 constexpr long kSharedBackTapMs = 1000;
 constexpr long kSharedBackMenuMs = 3000;
-constexpr long kRecoveryHoldMs = 10000;
 BackRelease backRelease(bool sharedBack, bool used, long heldMs);
 
-// What the function button does when let go after heldMs (used: another key went down while it
-// was held), over an app or in drastic-nano. A press shorter than the 3 s hold opens the Quick Menu,
-// and with Universal Hotkeys off, where a non-HOME key has no hold, anything short of the 10 s
-// recovery hold does. ThimsyDeviceKeys.functionRelease is the same.
-enum class FunctionRelease { Nothing, QuickMenu };
-constexpr long kFunctionHoldMs = 3000;
-FunctionRelease functionRelease(bool home, bool hotkeys, bool used, long heldMs);
-
-// What the function button held on its own for kFunctionHoldMs does: Home where it is Android's HOME
-// key, Universal Hotkeys or not, so Home is always reachable; else the hold to quit, with hotkeys on.
-// ThimsyDeviceKeys.functionHold is the same.
-enum class FunctionHold { Nothing, Quit, Home };
-FunctionHold functionHold(bool home, bool hotkeys);
+// The function button's tap and hold (functionRelease, functionHold, kFunctionHoldMs) are in
+// NanoDeviceKeysRules.h, which thimsy-padd shares on Linux.
 
 // The function button is the system's rather than the app's: Toolbox's "Anbernic Button Opens Quick
 // Menu" is on (switchOn), or the key is HOME, which can't be given to an app.
