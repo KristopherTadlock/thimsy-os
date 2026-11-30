@@ -7,6 +7,7 @@
  * call) come with phase O2's fake KMS (overlay.md 12, global-shaders.md 12).
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "core/fbtable.h"
@@ -170,13 +171,51 @@ static void test_report_and_rotation(void) {
     strcpy(st.reason, "too\nbig");
     tp_shade_report_line(&st, line, sizeof(line));
     CHECK(strcmp(line, "shader passes:12 too big\n") == 0, "passes line: '%s'", line);
-    CHECK(tp_panel_rotation("90") == 90 && tp_panel_rotation("-90") == 270 && tp_panel_rotation("45") == 0 &&
-              tp_panel_rotation(NULL) == 0 && tp_panel_rotation("x") == 0,
-          "THIMSY_PANEL_ROTATION");
+    CHECK(tp_panel_rotation(NULL) == 0, "THIMSY_PANEL_ROTATION unset");
     CHECK(tp_plane_rotation_cw(1) == 0 && tp_plane_rotation_cw(2) == 270 && tp_plane_rotation_cw(8) == 90 &&
               tp_plane_rotation_cw(4) == 180,
           "DRM's counter-clockwise rotation as the clockwise picture-to-panel turn");
     CHECK(ts_shader_rotation(90, tp_plane_rotation_cw(8)) == 0, "a plane that rotates the picture leaves the shader unrotated");
+}
+
+/* tests/fixtures/panel_rotation.txt (THIMSY_PLANE_FIXTURES names the folder): the environment's
+ * counter-clockwise value as shade_core's clockwise rotation, anchored on real panels. */
+static void test_panel_rotation_fixture(void) {
+    char path[1024], line[256];
+    const char* dir = getenv("THIMSY_PLANE_FIXTURES");
+    FILE* f;
+    int lineno = 0, envs = 0, panels = 0;
+    snprintf(path, sizeof(path), "%s/panel_rotation.txt", dir && *dir ? dir : "tests/fixtures");
+    f = fopen(path, "r");
+    CHECK(f != NULL, "cannot read %s", path);
+    if (f == NULL) return;
+    while (fgets(line, sizeof(line), f)) {
+        char value[32], name[32];
+        int want, pw, ph, dt, env, x, y;
+        lineno++;
+        if (line[0] == '#' || line[0] == '\n') continue;
+        if (sscanf(line, "env %31s -> %d", value, &want) == 2) {
+            envs++;
+            CHECK(tp_panel_rotation(value) == want, "panel_rotation.txt:%d: '%s' gave %d", lineno, value,
+                  tp_panel_rotation(value));
+        } else if (sscanf(line, "panel %31s %d %d %d -> %d %d %d", name, &pw, &ph, &dt, &env, &x, &y) == 7) {
+            char env_text[16];
+            int rot, lw, lh;
+            ts_vec2 corner;
+            panels++;
+            snprintf(env_text, sizeof(env_text), "%d", env);
+            rot = tp_panel_rotation(env_text);
+            CHECK(rot == dt, "panel_rotation.txt:%d: %s shades at %d, not its device tree's %d", lineno, name, rot, dt);
+            ts_logical_size(rot, pw, ph, &lw, &lh);
+            corner = ts_affine_apply(ts_logical_to_panel(rot, lw, lh), 0.0f, 0.0f);
+            CHECK(corner.x == (float)x && corner.y == (float)y, "panel_rotation.txt:%d: %s: the picture's corner at %g %g",
+                  lineno, name, corner.x, corner.y);
+        } else {
+            CHECK(0, "panel_rotation.txt:%d: unreadable", lineno);
+        }
+    }
+    fclose(f);
+    CHECK(envs > 0 && panels > 0, "panel_rotation.txt has env and panel lines");
 }
 
 int main(void) {
@@ -184,6 +223,7 @@ int main(void) {
     test_actions();
     test_reshade_and_free();
     test_report_and_rotation();
+    test_panel_rotation_fixture();
     printf("%d tests, %d failed\n", s_tests, s_failed);
     return s_failed ? 1 : 0;
 }

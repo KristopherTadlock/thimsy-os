@@ -132,7 +132,9 @@ int tp_panel_rotation(const char* env_value) {
     if (v % 90 != 0) return 0;
     v %= 360;
     if (v < 0) v += 360;
-    return (int)v;
+    /* The session's value turns the picture counter-clockwise (RetroArch's video_rotation); the
+     * shader's rotation is the clockwise turn from picture to panel (shade_core.h). */
+    return (int)((360 - v) % 360);
 }
 
 int tp_plane_rotation_cw(uint64_t drm_rotation) {

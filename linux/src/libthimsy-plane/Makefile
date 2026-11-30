@@ -76,7 +76,7 @@ $(O)/test/core_test: $(SRC)/tests/core_test.c $(CORE_NAMES:%=$(O)/asan/%.o) $(SH
 	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $^ -lm -o $@
 
 check: guard $(O)/test/core_test
-	$(TEST_RUN) $(O)/test/core_test
+	THIMSY_PLANE_FIXTURES=$(SRC)/tests/fixtures $(TEST_RUN) $(O)/test/core_test
 
 clean:
 	rm -rf $(O)

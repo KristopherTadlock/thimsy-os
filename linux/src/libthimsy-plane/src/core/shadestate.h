@@ -97,8 +97,11 @@ void tp_shade_note_teardown(tp_shade_state* s);
  * newlines become spaces. Returns the length written (snprintf). */
 int tp_shade_report_line(const tp_shade_state* s, char* out, size_t cap);
 
-/* The panel's rotation from THIMSY_PANEL_ROTATION (the session's --rotation value); 0 when unset
- * or not a multiple of 90. */
+/* The panel's rotation from THIMSY_PANEL_ROTATION, as the clockwise turn from picture to panel that
+ * shade_core.h uses; 0 when unset or not a multiple of 90. The variable holds the session's
+ * --rotation value, the counter-clockwise degrees it provisions into RetroArch's video_rotation
+ * (global-shaders.md 4.2), so this is the one place the direction is converted: (360 - v) mod 360.
+ * The ARC-D (device tree rotation = <90>) gets 270 and shades at 90 (tests/fixtures/panel_rotation.txt). */
 int tp_panel_rotation(const char* env_value);
 
 /* A plane's DRM `rotation` property value (DRM_MODE_ROTATE_*, counter-clockwise) as the clockwise

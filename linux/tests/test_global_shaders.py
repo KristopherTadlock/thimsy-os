@@ -404,10 +404,44 @@ class Fixtures(unittest.TestCase):
             count += 1
         self.assertGreaterEqual(count, 5)
 
+    def test_panel_rotation(self):
+        """THIMSY_PANEL_ROTATION is counter-clockwise (the session's --rotation, RetroArch's
+        video_rotation); shade_core's rotation is clockwise; tp_panel_rotation converts, anchored on
+        real panels' device-tree rotation (panel-common: counter-clockwise mounting)."""
+        def from_env(text: str) -> int:
+            if not re.fullmatch(r"-?\d{1,6}", text):
+                return 0
+            v = int(text)
+            if v % 90:
+                return 0
+            return (360 - v % 360) % 360
+
+        kinds = set()
+        for n, line in _lines(PLANE / "tests" / "fixtures" / "panel_rotation.txt"):
+            left, right = [s.strip() for s in line.split("->")]
+            kind, *a = left.split()
+            kinds.add(kind)
+            if kind == "env":
+                self.assertEqual(from_env(a[0]), int(right), "panel_rotation.txt:%d" % n)
+            elif kind == "panel":
+                _name, pw, ph, dt = a[0], int(a[1]), int(a[2]), int(a[3])
+                env, x, y = (int(v) for v in right.split())
+                self.assertEqual(env, (360 - dt) % 360, "panel_rotation.txt:%d: the session passes the inverse" % n)
+                rot = from_env(str(env))
+                self.assertEqual(rot, dt, "panel_rotation.txt:%d: the shader turns as the panel is mounted" % n)
+                lw, lh = logical_size(rot, pw, ph)
+                self.assertEqual(l2p(rot, lw, lh, 0.0, 0.0), (float(x), float(y)), "panel_rotation.txt:%d" % n)
+            else:
+                self.fail("panel_rotation.txt:%d: unknown kind %s" % (n, kind))
+        self.assertEqual(kinds, {"env", "panel"})
+        shadestate = (PLANE / "src" / "core" / "shadestate.c").read_text(encoding="utf-8")
+        self.assertIn("(360 - v) % 360", shadestate, "tp_panel_rotation converts the direction")
+
     def test_c_tests_read_the_same_fixtures(self):
         c = (SHADE / "tests" / "core_test.c").read_text(encoding="utf-8")
         for name in ("crop_cases.txt", "rotation_cases.txt", "store.props", "store_expected.txt", "pass_sizes.txt"):
             self.assertIn('"%s"' % name, c)
+        self.assertIn("panel_rotation.txt", (PLANE / "tests" / "core_test.c").read_text(encoding="utf-8"))
 
 
 class Tables(unittest.TestCase):
