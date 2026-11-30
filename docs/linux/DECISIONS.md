@@ -1426,3 +1426,13 @@ Made by the implementing agents, verified adversarially, merged into `linux` by 
   - *Light's defaults (from the audit, corrected by its critique):* NES fceumm, SNES snes9x, Game Boy sameboy, GBA mgba (gpsp on RK3326 only if mgba is too slow there), Mega Drive, Master System, Game Gear and Sega CD genesis_plus_gx, 32X picodrive, PlayStation pcsx_rearmed, N64 mupen64plus_next, DS DraStic, Dreamcast, Naomi and Atomiswave flycast, PSP PPSSPP, arcade mame2003_plus and FBNeo, ScummVM, Ports, and the small consoles Android's light package has.
 
 - **OA-68, the overlay over a running game is a core feature (2026-11-30).** The owner: "Quick menu and button overlay have to work on linux when a game is running." Nano's Quick Menu and the button map overlay must work over every game Linux runs (RetroArch cores and the standalones, DraStic included), not only over libretro cores. This strengthens OA-66 A75 and reopens D4 and linux_handheld_plan.md 5.3 where they cannot deliver it; the design is docs/linux/overlay.md.
+
+- **OA-69, the owner's answers to docs/linux/overlay.md's questions (2026-11-30).**
+  - *Q1:* Save State and Load State rows in the Quick Menu over a game: future work, not v1 (the hotkeys stay).
+  - *Q2:* Linux gets an Apps menu; hotkey + Start opens Applications over a game, as on Android.
+  - *Q4, changed on both platforms:* the game pauses by default while the Quick Menu is open, on Android and on Linux (an Android change). The button map does not pause.
+  - *Q5:* experiment: on 1 GB devices compare a full 1 GB swap file (the owner's idea) with compressed swap in memory during the device checks.
+  - *Q9:* no per-game "Overlay off" option in the menu for now; the automatic fallback for games that cannot run under the stage stays, with no switch.
+  - *Q12, reopened:* the owner finds extra GPU work on every game frame (for example rotating the ARC-D's portrait panel) too inefficient; research a display path that adds no GPU work per frame before the gate is settled.
+  - *Q14, changed:* the behaviour of the controls must be identical on Android and Linux. External pads go through thimsy-padd so ABXY Swap, the hotkeys and menu blocking apply to every pad, as the controller rule (test 37: every pad by position) requires; a best attempt now, tested on devices later. The parity spec is docs/linux/controls.md.
+  - *As recommended:* Q3 (quit with a 3 s hotkey hold), Q6 (games that cannot run under the stage get their own menu and the hotkeys in v1), Q7 (superseded by Q14), Q8 (up to about 0.4 s more per launch), Q10 (the overlay on the TV in HDMI docked mode), Q11 (two-finger tap later), Q13 (every launch goes through thimsy-session, amending OA-45 and B.7).
