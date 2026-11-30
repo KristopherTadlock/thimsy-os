@@ -479,6 +479,13 @@ The Thimsy Base runs the session as root, as FlipBase does: `/init` starts BusyB
 
 ### 5.3 The display stack, the Quick Menu and the pad
 
+> **Superseded in part, 2026-11-30, by [`docs/linux/overlay.md`](docs/linux/overlay.md)** (OA-68: the Quick Menu and the button map must work over every running game, standalones and DraStic included).
+> - **Still in force:** the home screen stays a bare KMS/GBM client with no compositor in front of it, and the hand-off below.
+> - **Now the v1 path for games:** option (D), scoped to games only. Each game runs under `thimsy-stage`, a small wlroots compositor that Thimsy owns. `nano --overlay` draws the Quick Menu and the button map on a layer-shell surface above the game, and padd's hotkey layer summons it.
+> - **(B) and (C)** are no longer the v1 path. (C) stays as a later per-family fallback if Phase 0's latency or battery gate fails.
+> - **(A)** becomes the behaviour of the `display: kms` fallback, for games that cannot run under Wayland.
+> - **The parts marked *(superseded)*** below are kept for the record. `overlay.md` section 13 lists the decisions to amend (D4, G9-17, G3a-13, Q29, I12, I43).
+
 **Display (decision 4, reopened 2026-11-25; decided autonomously 2026-11-25 as chosen below).** The earlier recommendation, Nano as a Wayland client under ROCKNIX's Sway, left with ROCKNIX. The facts that shape the choice now:
 
 - **DRM master.** One master per device at a time. Opening the primary node when there is none makes the opener master. `SET_MASTER` and `DROP_MASTER` need `CAP_SYS_ADMIN`, except for the process that opened the file when that file was master before (Linux 5.8 and later, `drm_master_check_perm`); a forked child never passes that check with its parent's file. Mode setting needs the current master. When the master's file closes, including on a crash, the device is free again.
@@ -497,7 +504,7 @@ The Thimsy Base runs the session as root, as FlipBase does: `/init` starts BusyB
 | (D) Our own minimal wlroots compositor with layer-shell | The overlay instance opens a `wlr-layer-shell` surface over the game, as the earlier draft planned under Sway | The boot cost and session stack above; a new program to maintain. cage can't do it as it is |
 | (E) gamescope | its own overlay protocol | On the Mali families, no: it needs Vulkan, which PanVK refuses on Bifrost without an override (section 6.3). On the Qualcomm families (Turnip), re-evaluated in wave 3: ROCKNIX maintains a gamescope package with DPU-rotation patches (3.16.31, 2026-10-06; a rotated-copy composite blit), and it would cover Vulkan rotation too. Its libseat and udev needs are unverified |
 
-**Chosen: in stages, with no compositor in front of the home screen.** (A) for the alpha and v1. (B) in Phase 5, for the libretro systems. (C) as a Phase 5 spike. (D) only if (C) fails and a Nano Quick Menu over standalone emulators becomes a requirement. Any compositor in front of the home screen works against the 3 s target (decision 5). Decision 4.
+**Chosen: in stages, with no compositor in front of the home screen.** ~~(A) for the alpha and v1. (B) in Phase 5, for the libretro systems. (C) as a Phase 5 spike. (D) only if (C) fails and a Nano Quick Menu over standalone emulators becomes a requirement.~~ *(Superseded 2026-11-30 by `docs/linux/overlay.md`. A Quick Menu over standalones became a requirement (OA-68). (D), scoped to games (`thimsy-stage`), is the v1 path for every game, and (A) is the `display: kms` fallback. (B) is dropped for the Quick Menu, and (C) is a later per-family fallback.)* Any compositor in front of the home screen works against the 3 s target (decision 5), and that still holds: the stage starts only at a launch. Decision 4.
 
 **The rotation contract** (decision 4's amendment). With 47 of about 83 products portrait-native (section 2.4), per-emulator rotation would be a matrix of emulators by devices. Instead:
 
@@ -509,9 +516,11 @@ The Thimsy Base runs the session as root, as FlipBase does: `/init` starts BusyB
 
 The P0 device is portrait, so the SDL3 and RetroArch patches are Phase 2b work.
 
+*(Changed 2026-11-30 by `docs/linux/overlay.md`: under `thimsy-stage` the stage rotates games through its output transform. Item 3's SDL3 KMSDRM and RetroArch `drm_ctx.c` patches are then needed only for games launched with `display: kms`. Items 1, 2, 4 and 5 stand; for Wayland clients the stage rotates touch.)*
+
 **Not confirmed for the Qualcomm families.** Mesa's `VK_KHR_display` WSI advertises only the identity transform (`wsi_common_display.c`), and an SDL `SwapWindow` hook can't reach a Vulkan app's own swapchain. On the about 32 to 35 Qualcomm products (depending on how variants are counted; Turnip, mostly portrait), the heavy standalones prefer Vulkan, so a compositor would likely be the common launch path there, not an exception *(guess)*. So each Qualcomm family gets a **display setting**: a compositor by default for its games (Nano's home still needs none), with gamescope re-evaluated for Turnip and a fourth carried path (a Mesa `wsi_display` rotation patch or a present-time Vulkan layer) as the alternative; measured in wave 3 (open question 35). Qualcomm plane rotation needs ROCKNIX's DPU kernel patches (SSPP inline rotation and the SDE rotator; upstream sets inline rotation only for SC7280; UBWC only, height at most 1088), and the cheap blit would likely want ROCKNIX's Mesa patches 0007 to 0010 (rotated blits in gallium, the util blitter, Freedreno and `dri2_blit_image`), which are not Wayland-specific. ROCKNIX's figure for moving Sway's composite to the plane (PR #3377) is an estimate, not a measurement ("Don't have hard numbers yet"); Thimsy measures its own.
 
-**A per-game compositor fallback.** The emulator definition gets `display: kms | kiosk`. A `kiosk` launch runs a small compositor as Nano's DRM-master child, for the game only, never at boot. It covers Dolphin (only Wayland and X11 nogui platforms), Qt GL frontends (`eglfs` rotation is software-only), Vulkan-only paths, and per-game dual-screen layouts. Weston's kiosk-shell honours panel orientation itself; cage needs `wlr-randr` for the transform and has no layer-shell. Launch cost *(guess: 0.2 to 0.6 s per game)*; whether Weston runs as root with libudev-zero and libseat's builtin backend is open question 29.
+**A per-game compositor fallback** *(superseded 2026-11-30 by `docs/linux/overlay.md`: the per-game compositor is now the default for every game, `thimsy-stage` on wlroots with layer-shell, not Weston. The field becomes `display: wayland | kms`, with `kms` chosen automatically for games that cannot run under Wayland. Open question 29's Weston spike is replaced by that document's check S5.)*. The emulator definition gets `display: kms | kiosk`. A `kiosk` launch runs a small compositor as Nano's DRM-master child, for the game only, never at boot. It covers Dolphin (only Wayland and X11 nogui platforms), Qt GL frontends (`eglfs` rotation is software-only), Vulkan-only paths, and per-game dual-screen layouts. Weston's kiosk-shell honours panel orientation itself; cage needs `wlr-randr` for the transform and has no layer-shell. Launch cost *(guess: 0.2 to 0.6 s per game)*; whether Weston runs as root with libudev-zero and libseat's builtin backend is open question 29.
 
 **Dual-screen devices** (RG DS and DS Plus, AYN Thor and Thor Lite, AYANEO Pocket DS, Retroid Duo Lite) are all Sway window rules in ROCKNIX. Nano drives both CRTCs itself for its home; DS and vertical-arcade split layouts use the `kiosk` path. Dual-screen features are tested per device and are not in a family's first release.
 
@@ -520,7 +529,7 @@ The P0 device is portrait, so the SDL3 and RetroArch patches are Phase 2b work.
 **Silencing the pad while a menu is open.** On Android the framework drops input to the game. On the Thimsy Base:
 
 - **The built-in pad.** There is no InputPlumber. The ARC is three source nodes on mainline device trees: `gpio-keys-control` (`BTN_A`, `BTN_B`, `BTN_C`, `BTN_X`, `BTN_Y`, `BTN_Z`, the d-pad, the shoulders), `adc-keys-home` and `pwm-vibrator`, so an `EVIOCGRAB` of `gpio-keys-control` alone would miss the home key and the vibrator. With `thimsy-padd` (below) the game only ever sees padd's pad, and silencing is padd's **intercept mode**: it stops forwarding and synthesises a release for every held button, so a hotkey held while the menu opens no longer sticks in the game. Nano's own `EVIOCGRAB` silencing goes away.
-- **External pads** are handled by the kernel's HID drivers. SDL's HIDAPI driver may read an external pad's `hidraw` node behind an evdev grab *(guess)*; if Phase 0 shows it does, emulators are launched with `SDL_JOYSTICK_HIDAPI=0`. padd can grab external pads too while the Quick Menu is open.
+- **External pads** are handled by the kernel's HID drivers. SDL's HIDAPI driver may read an external pad's `hidraw` node behind an evdev grab *(guess)*; if Phase 0 shows it does, emulators are launched with `SDL_JOYSTICK_HIDAPI=0`. padd can grab external pads too while the Quick Menu is open. *(Detailed 2026-11-30 in `docs/linux/overlay.md` section 5: padd also gains the hotkey layer, which summons the overlay, turns intercept on itself and routes hotkey actions. External pads are read ungrabbed for chords, then released and grabbed during intercept, and `SDL_JOYSTICK_HIDAPI=0` is set for every game.)*
 
 Phase 0 tests this with RetroArch and one SDL standalone emulator, including the held-button case and an external pad.
 
@@ -563,7 +572,7 @@ So the device descriptor gains, per device: the number of face buttons (4 or 6),
 | File Explorer, archives (zip, 7z) | **v1** (`NanoFileJob`, `NanoArchive` are host-tested). PDF viewer later |
 | Standalone emulators with their hotkeys (PPSSPP first) | **v1** for PPSSPP and ScummVM; others as added |
 | System update | **v1**, the A/B update file from Thimsy's release page (section 5.2) |
-| Quick Menu and Control Center over a game; button map overlay | **Later** (Phase 5, through the in-process libretro host; at v1 a hotkey opens RetroArch's own menu; section 5.3) |
+| Quick Menu and Control Center over a game; button map overlay | **v1** for the Quick Menu and the button map over every game (OA-66 A75, OA-68; `docs/linux/overlay.md`). The Control Center stays out: it is dual-screen only. ~~Later (Phase 5, through the in-process libretro host; at v1 a hotkey opens RetroArch's own menu; section 5.3)~~ |
 | Quick Resume | **Later** |
 | Built-in DS player (drastic-nano) | **Dropped**; melonDS core instead |
 | Video, music, photos, radio, IPTV | **Later**, on FFmpeg; photos first |
