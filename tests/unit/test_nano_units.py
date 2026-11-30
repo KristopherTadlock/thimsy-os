@@ -237,10 +237,15 @@ class HostTests(util.TestCase):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_typec(self):
+        """And the dock notices (item docknotice, build 43): a dock the Cube powers that sets up
+        DisplayPort but gives no picture, and one that lost its PD contract, each once per plug-in."""
         proc = self.build_and_run("typec")
         for name in ("Typec.LeavesDocksAlone", "Typec.ADockBackDuringTheTryEndsIt",
                      "Typec.FindsThePdPortByWhatItCanDo", "Typec.PicksThePortThatNegotiates",
-                     "Typec.ANewPartnerGetsTimeToEnumerateFirst", "Typec.AComputersUsbAPortIsLeftAlone"):
+                     "Typec.ANewPartnerGetsTimeToEnumerateFirst", "Typec.AComputersUsbAPortIsLeftAlone",
+                     "Typec.NoticeReadsTheDisplayPortMode", "Typec.NoticeTheDockNeedsItsCharger",
+                     "Typec.NoticeNotShownOtherwise", "Typec.NoticeWaitsForTheScreen",
+                     "Typec.NoticePlugTheDockInAgain", "Typec.NoticeOncePerPlugIn"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_usbguard(self):

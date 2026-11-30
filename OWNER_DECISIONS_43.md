@@ -617,3 +617,29 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 - Chosen: once per plug-in, at most once every 5 minutes. Out for 5 s or more counts as an unplug (a hard reset re-attaches sooner). A dock that drops out after the request turns the swap off until the next restart. Not while a computer is on the USB link, nor while adb runs over the network (adbd restarts at each role change), nor with the screen off, nor in the first 30 s after Nano saw the boot complete. The state is `sys.gammaos.nano.prswap`.
 - The picture: Nano asks even when a monitor already shows a picture through the dock. An accepted swap may turn DisplayPort off (hpd 3 on the extcon change, inferred); unplugging HDMI at the monitor end and plugging it in again should bring it back. Charging was chosen over keeping the picture, because the Cube otherwise runs flat while docked.
 - To change: `kSwapAfterMs`, `kSwapWaitMs`, `kSwapQuietMs`, `kSwapUnplugMs`, `kBootQuietMs` in NanoTypec.h. To keep a picture that is up, add a DisplayPort check to `SwapView` and `swapStep`.
+
+## docknotice: a dock without its own charger gives no picture (owner bug fixes, 2026-11-29)
+
+### fix-docknotice-1: when Nano says the dock needs its own charger
+- Bug: the multi-function dock powered by the Cube (no charger, or the charger plugged in later) enters DisplayPort alternate mode and is configured, but never raises hot-plug, so no picture comes (dp_dock_findings.md DK2, DK3, D-11). Its HDMI side wants more than the Cube's boost gives (900 mA offered, 1 A rated). No code fixes that.
+- Chosen: Nano shows "The dock needs its own charger" / "Plug the charger into the dock first, then the dock into the device" when the Cube is the power source, the partner's DisplayPort mode (svid ff01) reads `active` yes and its `displayport/configuration` is not `[USB]`, no `/sys/class/drm/*-DP-*` connector is connected 15 s later, and a USB hub is enumerated under `/sys/bus/usb/devices`. Once per plug-in; an unplug of 5 s or more starts the next plug-in over. The state is `sys.gammaos.nano.docknotice` (`d` a dock seen, `c` this notice shown, `r` the second one shown).
+- Why 15 s: with its charger the dock raised hot-plug about 7 s after the configure (DK1.kmsg 101.92 / 108.88), and the HDMI-only adapter 1.1 s after it (dk3/NOTES.md). 15 s leaves room for both.
+- Why read-only sysfs: these files are what the Cube showed in DK3 (`port0-partner.0 active=yes`, configuration `USB [sink]`). The tcpm logs are not read: the vendor's log ring reaches the kernel log late and in batches. Nothing is written, nothing in debugfs.
+- To change: `kNoticeHpdMs`, `kNoticeUnplugMs` in NanoTypec.h; the conditions in `noticeStep` (NanoTypec.cpp).
+
+### fix-docknotice-2: a USB hub is needed, a monitor is not
+- Chosen: the notice needs a USB hub behind the port, so a bus-powered HDMI adapter with no monitor on it shows nothing (it has no charger port to name). The dock always shows its USB hubs, also without its charger (DK2, DK3).
+- The risk: a dock without its charger and with no monitor on its HDMI port shows the notice too. Nano can't tell a missing monitor from a dock that doesn't light its HDMI side. The words hold for that dock anyway.
+- Not shown: while the monitor fix tries or keeps a monitor (`flip:`, `sink:`, `kept:`), during a swap's ask (`ask:`), and with the screen off (it waits until the screen is on).
+- To change: drop `v.usbHub` from the first condition in `noticeStep`.
+
+### fix-docknotice-3: the charger-later case, where the power-role swap can't help
+- Chosen: a second notice, "Plug the dock in again" / "Unplug the dock, then plug it in again with the charger in the dock", when a dock (a hub or an alternate mode adapter by its id_header) was powered by the Cube under a PD contract in this plug-in, and the Cube has then powered it without a contract for 5 s. That is the "Dock charger replug" state (caps unanswered, SRC_READY without a contract, dp_dock_findings.md 12.3). The swap (item prswap) needs a contract, so it can't reach it. A dock whose PD link with the Cube failed (DK3) ends the same way, and the same replug is the way out.
+- Why this sign: the Cube's 5.4 kernel has no `usb_power_delivery` class in sysfs, so a dock's "externally powered" bit (in its Sink_Capabilities) can't be read. Losing the contract while the dock stays is the one sign Nano can read.
+- Not covered: a charger added to the dock while it keeps its contract (D-12): nothing changes that Nano can see. The first notice has then already told the owner the order. A build with `PR_SWAP=1` asks the swap in that case.
+- To change: `kNoticeContractMs` in NanoTypec.h, the second condition in `noticeStep`.
+
+### fix-docknotice-4: the words and where they show
+- Chosen: Nano's centred message (showXmbMessage, 300 frames), one line each, in all 21 languages; tests/unit/test_text_fit.py checks they fit at 640x480, 720x720, 1280x720 and 480x640. The text says "the device", not "the Cube", because Nano runs on other devices too. A notice waits while a game launch is waiting (it would cancel it).
+- Where: the Nano process that watches the USB-C port shows it. In Nano's home it shows at once. With a game in front it shows the next time Nano draws its screen. Where no Nano process runs, there is no notice.
+- To change: the strings in `NanoMenu::showDockNotice` (NanoMenuMtp.cpp), their i18n entries and `DOCK_NOTICES` in test_text_fit.py.

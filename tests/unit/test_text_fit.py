@@ -5,6 +5,8 @@ at 480x640, in every language with the widest function button name and combo, no
 box. The toast "Games get <the combo>" fits the XMB clock bar without scrolling. So do dual screen mode's Switch Screen Button description and its notice
 "Swap Screens comes later" (dual_screen_43_plan.md 4.3), and Output Resolution's description, its
 "(native)" entry and its Auto row (auto_native_resolution_plan.md; the choices in the PS3 side panel).
+And the dock notices (item docknotice, NanoMenuMtp.cpp's showDockNotice) fit the centred message box
+on one line each, in every language.
 
 Uses Nano's own wrap (NanoTextWrap.cpp as patches/thimsy/0001-thimsy.patch creates it, built with
 g++ beside tests/fixtures/nano_textwrap/fit.cpp) and the device's fonts from the AOSP tree, measured
@@ -75,6 +77,12 @@ AUTO_PICKS = ("2560 x 1440", "1920 x 1080")   # what Auto runs a monitor at unde
 AT, HZ = "%s at %s", "%s Hz"
 AUTO_RATE_PICKS = (("2560 x 1440", "50"), ("1920 x 1080", "50"))
 CHOICE_FLOOR = 0.6
+# The dock notices (item docknotice): showXmbMessage's two lines each, in NanoMenuMtp.cpp's showDockNotice.
+REL_MTP = NANO + "/NanoMenuMtp.cpp"
+DOCK_NOTICES = (("The dock needs its own charger",
+                 "Plug the charger into the dock first, then the dock into the device"),
+                ("Plug the dock in again",
+                 "Unplug the dock, then plug it in again with the charger in the dock"))
 OLD = ("Off: the controller reaches apps as a plain gamepad, with no browser controls or Start + Select "
        "hotkeys. The %s button still works. On again after a restart.",
        "On: in a game, Start + Select works like the %s button for hotkeys (Start + Select + R1 saves), and "
@@ -442,3 +450,46 @@ class Fit(util.TestCase):
         for (w, h), box in (((640, 480), 321), ((720, 720), 376), ((480, 640), 260)):
             self.assertAlmostEqual(desc_geometry(w, h)["maxW"], box, delta=1.5)
         self.assertAlmostEqual(toast_geometry(640, 480)["visible"], 244, delta=1.5)
+
+
+def message_geometry(w, h):
+    """renderLaunchBusyToast's box (showXmbMessage): each line's em and the room for the wider line,
+    the box centred and no wider than the screen. No wrap: one line each."""
+    sf = max(0.5, min(w / 1080.0, h / 720.0))
+    return dict(em1=16 * 2.5 * sf, em2=16 * 1.5 * sf, room=w - 2 * 24.0 * sf)
+
+
+class DockNotice(util.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.sections = monaudio.sections(util.slurp(PATCH, text=True))
+        paths = [os.path.join(util.AOSP, rel) for rel in FONTS]
+        cls.chain = [Font(p) for p in paths] if all(map(os.path.isfile, paths)) else None
+
+    def test_nano_shows_them_translated(self):
+        added = literals(monaudio.added(self.sections[REL_MTP]))
+        for pair in DOCK_NOTICES:
+            for key in pair:
+                self.assertIn(key, added)
+                found = translations(self.sections, key)
+                self.assertEqual(len(found), 21)
+                for lang, text in found.items():
+                    self.assertTrue(text and text.strip(), f"{lang}: {key!r} is not translated")
+                    self.assertNotEqual(text, key, f"{lang}: {key!r} is English")
+                    self.assertNotIn("%", text, (lang, key))
+
+    def test_they_fit(self):
+        """Each line fits the box at 640x480, 720x720, 1280x720 and 480x640."""
+        if self.chain is None:
+            self.skipTest("the device fonts aren't in the AOSP tree ($AOSP)")
+        bad = []
+        for w, h in SCREENS + (PORTRAIT,):
+            g = message_geometry(w, h)
+            for line1, line2 in DOCK_NOTICES:
+                one = [("en", line1)] + sorted(translations(self.sections, line1).items())
+                two = [("en", line2)] + sorted(translations(self.sections, line2).items())
+                for (lang, a), (_l, b) in zip(one, two):
+                    px = max(width(self.chain, a, g["em1"]), width(self.chain, b, g["em2"]))
+                    if px > g["room"]:
+                        bad.append(f"{lang} {w}x{h} {a!r} / {b!r}: {px} px of {g['room']:.0f}")
+        self.assertEqual(bad, [])

@@ -1992,6 +1992,13 @@ about 3 A, more than the Cube supplies); and pulling the dock's charger and
 plugging it in again leaves the Cube as the source with no picture until the
 dock itself is unplugged and plugged in again.
 
+Since build 43 Nano says what to do. When the Cube powers a dock that sets up
+DisplayPort but gives no picture within 15 s, Nano shows "The dock needs its
+own charger" (plug the charger into the dock first, then the dock into the
+Cube). When a dock the Cube powered loses its power contract while it stays
+plugged in, as after its charger is plugged in later, Nano shows "Plug the
+dock in again". Each shows once per plug-in.
+
 A test build made with `PR_SWAP=1` (Building above) tries to fix the charger
 added later. Its dtbo turns on the swap of power roles that Unisoc's USB-C
 driver has, and Nano asks a dock the Cube powers to power the Cube instead:
