@@ -30,7 +30,8 @@ ASAN_FLAGS := -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-s
 LIBS := -pthread
 
 LIB_NAMES := atomic_file config json uevent watch
-TESTS := gtest_standin_test atomic_file_test json_test uevent_test watch_test config_test thimsy_prop_test
+TESTS := gtest_standin_test atomic_file_test json_test uevent_test watch_test config_test thimsy_prop_test \
+	shade_store_test
 
 REL_OBJS := $(LIB_NAMES:%=$(O)/rel/%.o)
 ASAN_OBJS := $(LIB_NAMES:%=$(O)/asan/%.o)
@@ -85,6 +86,22 @@ $(O)/rel/thimsy-prop: $(SRC)/tools/thimsy-prop.cpp $(O)/rel/libthimsy.a | guard
 $(O)/asan/thimsy-prop: $(SRC)/tools/thimsy-prop.cpp $(O)/asan/libthimsy.a | guard
 	$(CC_RUN) $(CXX) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) -MMD -MP $< $(O)/asan/libthimsy.a $(LIBS) -o $@
 
+# shade_store_test also links libthimsy-shade's C store reader (the shader hook's), which reads what
+# this library writes (docs/linux/global-shaders.md 6.2), and the shared shader model it includes.
+CC ?= cc
+SHADE := $(SRC)/../linux/src/libthimsy-shade
+SHADE_INC := -I$(SHADE)/include -I$(SHADE)/src -I$(SRC)/../nano/shade
+SHADE_NAMES := core/text core/store core/settings core/manifest io/store_io io/bundle_io
+
+$(O)/shade/%.o: $(SHADE)/src/%.c | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CC) -std=c11 $(WARN) $(ASAN_FLAGS) $(SHADE_INC) -MMD -MP -c $< -o $@
+
+$(O)/test/shade_store_test: $(SRC)/tests/shade_store_test.cpp $(O)/asan/libthimsy.a $(SHADE_NAMES:%=$(O)/shade/%.o) | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CXX) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $(SHADE_INC) -I$(SRC)/testing -I$(SRC)/tests -MMD -MP \
+		$< $(SHADE_NAMES:%=$(O)/shade/%.o) $(O)/asan/libthimsy.a $(LIBS) -lm -o $@
+
 $(O)/test/%: $(SRC)/tests/%.cpp $(O)/asan/libthimsy.a | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CXX) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) -I$(SRC)/testing -I$(SRC)/tests -MMD -MP \
@@ -108,6 +125,6 @@ check: guard all $(TEST_BINS) $(O)/asan/thimsy-prop
 # Removes only this Makefile's own output directories.
 clean:
 	@test -n "$(O)" && test "$(O)" != "/"
-	rm -rf -- "$(O)/rel" "$(O)/asan" "$(O)/test" "$(O)/log"
+	rm -rf -- "$(O)/rel" "$(O)/asan" "$(O)/test" "$(O)/log" "$(O)/shade"
 
 -include $(wildcard $(O)/*/*.d)

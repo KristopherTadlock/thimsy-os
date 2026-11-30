@@ -45,6 +45,7 @@ deadline), `hold_ms` (`press`), `device` (`press`: the node, default the first d
 | `expect_file` | `{"path": "/data/...", "contains"\|"equals": text}` or `"exists": bool` | waits for a file in the jail (links followed as Nano sees them) |
 | `expect_launch` | `{"kind": "Core"\|"Package", "core", "rom_endswith", "package"}` | waits until the fake launcher records a launch with those values (below) |
 | `expect_no_shell` | list of command prefixes | fails if any shell command so far starts with one |
+| `expect_shader` | `{"enabled": bool, "type": name\|"off"\|"unknown", "params": {suffix: number}, "orientation": "auto"\|"vertical"\|"horizontal"}` | waits until libthimsy-shade's runner reads these from the jail's store: `thimsy-shade-settings` (`make -C linux/src/libthimsy-shade tools`), named by `THIMSY_SHADE_SETTINGS`, on `persist.props` and the run dir |
 | `press` | key name or code | key down, `hold_ms` (default 80), key up, each followed by `SYN_REPORT` |
 | `barrier` | bool | turns the frame barrier on (each present then waits for a grant) or off |
 | `frames` | N | grants N presents and waits until they happened (barrier on) |
@@ -114,6 +115,8 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
 | `navigate.jsonl` | presses reach Nano; it keeps presenting; nothing launches |
 | `launch_game.jsonl` | a system opened and a game launched with a core; the handshake and the ROM file; the game ends and Nano comes back with it played |
 | `setting_persisted.jsonl` | Font Size changed: `settings put system font_scale` through the gate and `persist.gammaos.nano.fontscale` in `persist.props`, still there after exit |
+| `global_shaders.jsonl` | Quick Menu > Global Shaders: CRT picked, Scanline Size stepped twice, Reset to Defaults; each time `persist.props` holds Nano's text and the shader runner reads the same type and value (`expect_shader`) |
+| `global_shaders_linux.jsonl` | the same menu with Linux's Caps: no custom types, the star row selected, the row after 8:7 Cropped is Parameters and picks no custom type |
 
-The key sequences of `launch_game` and `setting_persisted` are first guesses at the XMB's layout,
+The key sequences of `launch_game`, `setting_persisted` and the two `global_shaders` scenarios are first guesses at the XMB's layout,
 marked `TODO(G10)`: they are fixed from the first run's captures and events.
