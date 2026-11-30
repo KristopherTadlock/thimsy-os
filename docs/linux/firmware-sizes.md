@@ -269,7 +269,7 @@ SM8550's list is large because `extra-firmware`'s SM8550 folder holds a
 separate audio DSP image for each board. The four AYN `adsp.mbn` files are
 about 28 MB each (Thor 28,473,688 bytes; Odin 2 Mini and Odin 2 Portal
 28,379,480; Odin 2 28,330,328), and `qcom/sm8550/ayaneo/` is 35.8 MiB.
-Every device gets all of them in the first pass, but each device loads only
+Under OA-61 every card carried all of them, though each device loads only
 its own. The largest single device, the AYN Thor, loads 42.90 MiB; the
 AYANEO devices load about 35.8 MiB each.
 
