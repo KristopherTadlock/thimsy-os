@@ -3522,7 +3522,7 @@ private:
     long   mShaderMetaDeadlineMs = 0;         // poll .shader_param_meta until this uptime (after a preset/type change)
     std::string mShaderOptKey;                // discrete-option chooser: the prop key being edited
     std::vector<std::pair<std::string,std::string>> mShaderOptVals;  // (value,label) for the open opt chooser
-    int    mShaderPendingTypeSel = -1;        // kShaderTypes index awaiting the custom-shader disclaimer accept
+    int    mShaderPendingTypeSel = -1;        // gs_menu_type index awaiting the custom-shader disclaimer accept
     bool   mShaderDisclaimerArm = false;      // open the custom-shader disclaimer dialog on the next frame
     void   openShaderDisclaimer();            // confirm dialog shown before switching to a custom shader
     void shaderApplyParamLive(int idx);       // write mShaderParams[idx] live (prop or .shader_params)

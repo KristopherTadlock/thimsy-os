@@ -26719,7 +26719,7 @@ index dcd7bbaf475..4cc1c35f703 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..2262a051f78 100644
+index 88e7cae6699..41d6e651422 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -38,6 +38,8 @@
@@ -28073,7 +28073,14 @@ index 88e7cae6699..2262a051f78 100644
      void renderColorPicker();                        // draw the Hue/Brightness field + preview + hints
      bool colorPickerHandleKey(int code, int value);  // confirm / cancel / saturation / hold-exit (press edges)
      void colorPickerTick();                          // per-frame cursor move from held d-pad / stick / hat
-@@ -2951,11 +3528,48 @@ private:
+@@ -2945,17 +3522,54 @@ private:
+     long   mShaderMetaDeadlineMs = 0;         // poll .shader_param_meta until this uptime (after a preset/type change)
+     std::string mShaderOptKey;                // discrete-option chooser: the prop key being edited
+     std::vector<std::pair<std::string,std::string>> mShaderOptVals;  // (value,label) for the open opt chooser
+-    int    mShaderPendingTypeSel = -1;        // kShaderTypes index awaiting the custom-shader disclaimer accept
++    int    mShaderPendingTypeSel = -1;        // gs_menu_type index awaiting the custom-shader disclaimer accept
+     bool   mShaderDisclaimerArm = false;      // open the custom-shader disclaimer dialog on the next frame
+     void   openShaderDisclaimer();            // confirm dialog shown before switching to a custom shader
      void shaderApplyParamLive(int idx);       // write mShaderParams[idx] live (prop or .shader_params)
      void shaderResetActive();                 // reset the active shader's params to defaults
      void buildShaderSubmenu(Ps3Level& out);          // top-level GammaShader submenu (dynamic by type)
@@ -157139,7 +157146,7 @@ index 00000000000..cb4a854fe28
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/shade/GlobalShaderModel.h b/frameworks/base/cmds/gammaos-nano/shade/GlobalShaderModel.h
 new file mode 100644
-index 00000000000..3da7956c48d
+index 00000000000..7d00df743bc
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/shade/GlobalShaderModel.h
 @@ -0,0 +1,492 @@
@@ -157551,8 +157558,8 @@ index 00000000000..3da7956c48d
 + * becomes (max - min) / 100, then 0.01 if that is not above 0 either; the decimals follow the step
 + * (0 from 1, 1 from 0.1, 2 from 0.01, else 3), as Nano's Parameters rows always did. */
 +static inline int gs_param_meta_parse(const char* line, size_t len, gs_param_meta* out) {
-+    const char* f[6];
-+    size_t flen[6];
++    const char* f[6] = {NULL, NULL, NULL, NULL, NULL, NULL};
++    size_t flen[6] = {0, 0, 0, 0, 0, 0};
 +    size_t pos = 0, start = 0;
 +    int n = 0, ok;
 +    char num[64];

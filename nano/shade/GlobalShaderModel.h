@@ -406,8 +406,8 @@ static inline size_t gs_copy_field_(char* dst, size_t cap, const char* src, size
  * becomes (max - min) / 100, then 0.01 if that is not above 0 either; the decimals follow the step
  * (0 from 1, 1 from 0.1, 2 from 0.01, else 3), as Nano's Parameters rows always did. */
 static inline int gs_param_meta_parse(const char* line, size_t len, gs_param_meta* out) {
-    const char* f[6];
-    size_t flen[6];
+    const char* f[6] = {NULL, NULL, NULL, NULL, NULL, NULL};
+    size_t flen[6] = {0, 0, 0, 0, 0, 0};
     size_t pos = 0, start = 0;
     int n = 0, ok;
     char num[64];

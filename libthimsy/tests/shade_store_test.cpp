@@ -15,10 +15,10 @@
 #include "test_util.h"
 #include "thimsy/config.h"
 
-extern "C" {
+// C headers with their own extern "C" guards (a C library header inside an extern "C" block can
+// break libstdc++'s overloads).
 #include "thimsy/shade_core.h"
 #include "thimsy/shade_store.h"
-}
 
 using thimsy::ConfigStore;
 using thimsy_test::ScratchDir;
