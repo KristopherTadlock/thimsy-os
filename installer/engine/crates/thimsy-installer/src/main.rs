@@ -137,13 +137,10 @@ enum Cmd {
         #[arg(long)]
         cards: Option<PathBuf>,
     },
-    /// List the drives a Thimsy Linux card can be written to.
+    /// List the SD cards Thimsy Linux can be written to.
     Drives {
         #[arg(long)]
         watch: bool,
-        /// Also list external drives on other buses.
-        #[arg(long)]
-        all: bool,
         /// Check each drive against this Thimsy Linux device's card.
         #[arg(long)]
         device: Option<String>,
@@ -409,12 +406,10 @@ fn main() {
         Cmd::LinuxCatalog { cards } => cli::Command::LinuxCatalog { cards },
         Cmd::Drives {
             watch,
-            all,
             device,
             cards,
         } => cli::Command::Drives {
             watch,
-            all,
             device,
             cards,
         },

@@ -1279,10 +1279,10 @@ fn confirmed_drive(
     needs: Needs,
 ) -> Result<(RawDisk, drives::Drive)> {
     let disks = host.disks()?;
-    let Some(raw) = disks.into_iter().find(|r| r.path == opts.drive) else {
+    let Some(raw) = disks.iter().find(|r| r.path == opts.drive).cloned() else {
         return Err(changed(format!("{} isn't connected", opts.drive)));
     };
-    let Some(drive) = drives::describe(host, &raw, true, Some(needs)) else {
+    let Some(drive) = drives::describe(host, &raw, &disks, Some(needs)) else {
         return Err(changed(format!(
             "{} isn't a drive Thimsy Installer writes cards to",
             opts.drive
@@ -1296,6 +1296,10 @@ fn confirmed_drive(
     }
     match drive.refused {
         Some("read_only") => return Err(protected(&opts.drive)),
+        Some("no_card") => return Err(changed(format!("{} has no card in it", opts.drive))),
+        Some("not_responding") => {
+            return Err(changed(format!("{} isn't answering", opts.drive)))
+        }
         Some(_) => {
             return Err(EngineError::new(
                 Code::DriveTooSmall,

@@ -1,14 +1,31 @@
 //! The drives a Thimsy Linux card can be written to: which ones are offered,
 //! how each is described, the fingerprint the user's confirmation is bound
 //! to, and the handle the card writer writes through (plan 8.5,
-//! linux-cfw-flow 5.2).
+//! linux-cfw-flow 5.2, docs/sd-card-detection.md).
 //!
-//! The rules are applied here, never in the app: system, virtual and
-//! internal disks (every SATA, ATA, NVMe, SAS, SCSI, RAID or PCIe disk among
-//! them) are never listed (not even with "Show all"); read-only and
-//! too-small drives are listed but refused; USB disks, drives on other buses,
-//! drives over 512 GB and drives with NTFS, APFS, HFS+, ext4 or BitLocker
-//! volumes need a typed confirmation.
+//! Only SD cards are targets (OA-61): a card in a built-in SD slot or in a
+//! USB card reader. The drive layers report evidence ([`RawDisk`]); the
+//! rules that decide are here, never in the app or a drive layer:
+//!
+//! - `sd`: the host says the SD protocol, the disk is in an SD slot, behind
+//!   a PCI card reader or a reader driver, or it is a USB reader known by
+//!   its id, by a second slot, by an empty slot or by its name. Offered.
+//! - `maybe`: a USB device with removable media that can't be told apart
+//!   either way (many readers name themselves "Mass Storage Device" or
+//!   even "USB Flash Disk"). Listed with a note; its Write needs the
+//!   card's size typed. Never hidden: a possible card is always listed.
+//! - Never listed: system and virtual disks, eMMC, every disk on SATA, ATA,
+//!   NVMe, SAS, SCSI, RAID, PCIe, Thunderbolt, FireWire or another bus
+//!   without SD evidence, and USB devices that clearly say they are a disk
+//!   (a SATA or NVMe bridge, spinning, "SSD" or "HDD" in the name, or a
+//!   medium that can't be taken out) or a flash drive (by id or brand
+//!   name) with no sign of a reader.
+//!
+//! A slot with no card is listed (`no_card`), so the user sees the reader
+//! was found; a device that didn't answer is listed with the reason
+//! (`not_responding`), never dropped. Both are refused, as read-only and
+//! too-small cards are. Cards over 512 GB and cards with NTFS, APFS, HFS+,
+//! ext4 or BitLocker volumes need the typed confirmation too.
 //!
 //! A Thimsy games drive is reported (with a device) when a partition at the
 //! device's games start is exFAT, and also on a disk with no partition
@@ -22,21 +39,36 @@
 //! linux-cfw-flow 5.4 and 5.6), so on a real host listing and writing fail
 //! with `unsupported_host`. Test builds read fake drives backed by regular
 //! files instead (`THIMSY_TEST_DRIVES`, under the `test-hooks` feature, and
-//! per-thread hooks in unit tests).
+//! per-thread hooks in unit tests). [`Prober`] is what every drive layer
+//! probes its devices with, so one hung device never holds up the others.
 
 use crate::error::{Code, EngineError};
 use crate::events::Reporter;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Drives above this need the typed confirmation (plan 8.5's guess).
 pub const LARGE_BYTES: u64 = 512_000_000_000;
 /// Filesystems whose presence needs the typed confirmation.
 pub const FOREIGN_FILESYSTEMS: [&str; 6] =
     ["ntfs", "apfs", "hfs+", "hfsplus", "ext4", "bitlocker"];
+
+/// How long one device may take to answer before it is listed as not
+/// responding.
+pub const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+/// `drives --watch` lists again at least this often: the fallback for a
+/// change the host's events miss (a card put into a reader that was already
+/// plugged in raises no device event on Windows).
+pub const POLL: Duration = Duration::from_secs(2);
+/// After a change event, the watch waits until the host has been quiet
+/// this long (one plug-in brings the device, each slot, then its volumes).
+pub const SETTLE: Duration = Duration::from_millis(400);
 
 /// The bus a disk is on, as its host reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,6 +111,178 @@ impl Bus {
     }
 }
 
+/// Whether the host got an answer from the device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Probe {
+    #[default]
+    Ok,
+    /// It didn't answer within [`PROBE_TIMEOUT`].
+    Timeout,
+    /// It answered with an error.
+    Error,
+}
+
+impl Probe {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Probe::Ok => "ok",
+            Probe::Timeout => "timeout",
+            Probe::Error => "error",
+        }
+    }
+}
+
+/// The USB device a disk sits behind, from the disk's ancestors.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UsbId {
+    /// Four hex digits each ("0bda", "0158"), either case.
+    pub vid: String,
+    pub pid: String,
+    /// The USB mass storage interface: every slot (LUN) of one reader has
+    /// the same one, and no other device has it.
+    #[serde(default)]
+    pub interface: String,
+    #[serde(default)]
+    pub serial: String,
+}
+
+impl UsbId {
+    /// `vid:pid` in lower case ("0bda:0158").
+    pub fn id(&self) -> String {
+        format!("{}:{}", self.vid, self.pid).to_ascii_lowercase()
+    }
+}
+
+/// The PCI device a disk sits behind: the controller nearest the disk, not
+/// a bridge or root port above it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PciId {
+    /// Four hex digits each ("10ec", "525a"), either case.
+    pub vendor: String,
+    pub device: String,
+    /// Class and subclass, at least four hex digits ("0805" is an SD host
+    /// controller, "ff00" Realtek's own readers), or empty.
+    #[serde(default)]
+    pub class: String,
+}
+
+/// Realtek's PCIe card readers (Linux `rtsx_pcr.c`): class ff00, so the SD
+/// host class doesn't find them.
+const REALTEK_PCI_READERS: &[&str] = &[
+    "5209", "5227", "5228", "5229", "522a", "5249", "524a", "525a", "5260", "5261", "5264",
+    "5286", "5287", "5289",
+];
+
+/// Other PCI card readers by vendor:device: Genesys GL9750/GL9755, JMicron
+/// JMB38x/JMB39x card functions, O2Micro/BayHub and Ricoh SD hosts, Alcor
+/// AU6601/AU6621/AU6625. Most of them also say class 0805; the list is for
+/// those whose driver reports another class. Only card functions: the same
+/// vendors make SATA (JMicron 197b:236x) and FireWire (Ricoh 1180:e832,
+/// O2Micro 1217:00f7) controllers, which must never count.
+const OTHER_PCI_READERS: &[&str] = &[
+    "17a0:9750", "17a0:9755", "197b:2381", "197b:2382", "197b:2383", "197b:2384", "197b:2391",
+    "197b:2392", "1217:8520", "1217:8620", "1217:8621", "1180:e822", "1180:e823", "1aea:6601",
+    "1aea:6621", "1aea:6625",
+];
+
+impl PciId {
+    /// An SD host controller (class 0805) or a known card reader.
+    pub fn is_reader(&self) -> bool {
+        let class = self.class.to_ascii_lowercase();
+        let vendor = self.vendor.to_ascii_lowercase();
+        let device = self.device.to_ascii_lowercase();
+        class.starts_with("0805")
+            || (vendor == "10ec" && REALTEK_PCI_READERS.contains(&device.as_str()))
+            || OTHER_PCI_READERS.contains(&format!("{vendor}:{device}").as_str())
+    }
+}
+
+/// Windows enumerators of card readers' own drivers (Rufus `GetDevices`,
+/// Raspberry Pi Imager's `drivelist_windows.cpp`): the first part of the
+/// device instance ID of the disk or of an ancestor below its USB or PCI
+/// device. Both spellings of Realtek's USB one are in use.
+const READER_ENUMERATORS: &[&str] = &[
+    "SD", "PCISTOR", "RTSOR", "RTSPER", "RTSUER", "RTUSER", "CMIUCR", "EUCR", "JMCR", "JMCF",
+    "RIMMPTSK", "RIMSPTSK", "RISD", "RIXDPTSK", "TI21SONY", "ESD7SK", "ESM7SK", "O2MD", "O2SD",
+    "VIACR", "GLREADER", "BHT",
+];
+
+/// Linux and macOS drivers that only ever drive card readers: the USB
+/// storage sub-drivers for readers (`drivers/usb/storage/Makefile`; not
+/// `ums-cypress`, `ums-isd200` or `ums-onetouch`, which are ATA bridges and
+/// disks), Realtek's reader drivers, the SD host drivers, and macOS's
+/// built-in SDXC slot.
+const READER_DRIVERS: &[&str] = &[
+    "ums-realtek", "ums-eneub6250", "ums-alauda", "ums-datafab", "ums-jumpshot", "ums-sddr09",
+    "ums-sddr55", "ums-usbat", "rtsx_usb", "rtsx_usb_sdmmc", "rtsx_pci", "rtsx_pci_sdmmc",
+    "rts5208", "sdhci", "sdhci-pci", "sdhci-acpi", "applesdxc",
+];
+
+/// USB card readers by vendor:product (usb.ids, udisks' 80-udisks2.rules):
+/// Realtek, Genesys, Alcor, Transcend, Apple's built-in readers, Kingston,
+/// SanDisk ImageMate and MobileMate, Lexar, Super Top, Gembird, SMSC, ITE,
+/// Silicon Motion and Belkin. Not every id of these vendors: the same
+/// vendors make flash drives and disk bridges (Genesys 05e3:070a and
+/// 05e3:070f are flash drives, 05e3:0718 a SATA bridge).
+const READER_USB_IDS: &[&str] = &[
+    "0bda:0103", "0bda:0109", "0bda:0111", "0bda:0115", "0bda:0116", "0bda:0119", "0bda:0129",
+    "0bda:0138", "0bda:0139", "0bda:0140", "0bda:0151", "0bda:0153", "0bda:0158", "0bda:0159",
+    "0bda:0184", "0bda:0186", "0bda:0301", "0bda:0307", "0bda:0316", "0bda:0326",
+    "05e3:0703", "05e3:0704", "05e3:0705", "05e3:0706", "05e3:0707", "05e3:0708", "05e3:0709",
+    "05e3:070e", "05e3:0710", "05e3:0711", "05e3:0715", "05e3:0716", "05e3:0717", "05e3:0722",
+    "05e3:0723", "05e3:0726", "05e3:0727", "05e3:0732", "05e3:0736", "05e3:0738", "05e3:0741",
+    "05e3:0743", "05e3:0748", "05e3:0749", "05e3:0751", "05e3:0752", "05e3:0760", "05e3:0927",
+    "058f:6232", "058f:6331", "058f:6332", "058f:6335", "058f:6360", "058f:6361", "058f:6362",
+    "058f:6364", "058f:6366", "058f:6377", "058f:9330", "058f:9360", "058f:9361", "058f:9368",
+    "8564:4000", "05ac:8403", "05ac:8404", "05ac:8406", "0951:1606",
+    "0781:a7c1", "0781:a7e8", "0781:b2b3", "0781:b2b5", "0781:b4b5", "0781:b6b7", "0781:cfc9",
+    "0781:8888", "0781:8889", "0781:8919", "0781:8989", "0781:9219", "0781:9393", "0781:9919",
+    "0781:9999",
+    "05dc:b018", "05dc:b047", "05dc:b049", "05dc:b051", "05dc:b054",
+    "14cd:1212", "14cd:121c", "14cd:121f", "14cd:123a", "14cd:125c", "14cd:127b", "14cd:168a",
+    "14cd:6700", "14cd:6900", "14cd:8123", "14cd:8125",
+    "1908:0226", "0424:20fc", "0424:2228", "0424:223a", "0424:4060", "0424:4063", "0424:4064",
+    "048d:1336", "048d:1345", "090c:1132", "090c:6000", "090c:6200", "050d:0248",
+    "0bda:0177",
+];
+
+/// USB SATA and NVMe bridges (disks, never cards): JMicron, ASMedia,
+/// Realtek's RTL9210, Genesys, Super Top and others.
+const BRIDGE_USB_IDS: &[&str] = &[
+    "152d:0539", "152d:0562", "152d:0567", "152d:0578", "152d:0583", "152d:2338", "174c:1153",
+    "174c:5106", "174c:5136", "174c:55aa", "0bda:9210", "2537:1068", "05e3:0718", "05e3:0719",
+    "05e3:0731",
+];
+
+/// USB flash drives by vendor:product: SanDisk Cruzer Blade, Cruzer Fit,
+/// Cruzer Glide, Ultra, Ultra Fit and Extreme, Alcor's flash drives and
+/// Kingston DataTravelers.
+const FLASH_USB_IDS: &[&str] = &[
+    "0781:5567", "0781:5571", "0781:5575", "0781:5580", "0781:5581", "0781:5583", "058f:6387",
+    "058f:9380", "058f:9381", "0951:1642", "0951:1643", "0951:1665", "0951:1666",
+];
+
+/// Words in a USB device's vendor and model that only card readers use
+/// (Rufus `str_adjust`, udisks' `*Reader*SD*`).
+const READER_NAMES: &[&str] = &[
+    "card reader", "cardreader", "card-reader", "card_reader", "multi-card", "multicard",
+    "multiple card", "sd/mmc", "sd card", "sd-card", "sdcard", "microsd", "micro sd", "sdxc",
+    "sdhc", "usd card", "compact flash", "xd-picture", "sm/xd", "ms/ms-pro", "memory stick",
+    "o2micro", "bayhub", "imagemate", "mobilemate",
+];
+
+/// Words that only disks use.
+const DISK_NAMES: &[&str] = &["ssd", "hdd", "sata", "nvme", "hard disk", "hard drive"];
+
+/// Brand names that only flash drives use. Not "Flash Disk" or "USB Disk":
+/// nameless readers call themselves that too.
+const FLASH_NAMES: &[&str] = &[
+    "cruzer", "datatraveler", "jetflash", "pen drive", "pendrive", "thumb drive",
+];
+
 /// A partition the host reports on a disk.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -91,7 +295,9 @@ pub struct RawPartition {
     pub label: Option<String>,
 }
 
-/// What a host reports about one whole disk.
+/// What a host reports about one whole disk: what it is, and the evidence
+/// [`classify`] decides by. Where each field comes from on each host is in
+/// docs/sd-card-detection.md.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RawDisk {
@@ -106,20 +312,70 @@ pub struct RawDisk {
     pub model: String,
     #[serde(default)]
     pub serial: String,
+    /// 0 when there is no card in the slot.
     pub bytes: u64,
     #[serde(default = "default_sector")]
     pub sector_bytes: u32,
     #[serde(default)]
     pub read_only: bool,
-    /// The medium can be taken out (a card in a reader, a USB stick).
+    /// The medium can be taken out (the SCSI removable bit). A card reader
+    /// always says so; meaningless when there is no medium.
     #[serde(default)]
     pub removable_media: bool,
-    /// The device can be plugged in and out (USB, a hot-plug port).
+    /// A medium is in: false for a reader's empty slot (then `bytes` is 0
+    /// and there are no partitions).
+    #[serde(default = "yes")]
+    pub media: bool,
+    /// Whether the device answered; when it didn't, the fields it would
+    /// have given are left at their defaults.
     #[serde(default)]
-    pub hotplug: bool,
-    /// The host says it is a card reader (its slot, or a USB reader).
+    pub probe: Probe,
+    /// Why it didn't answer, in a few words.
     #[serde(default)]
-    pub card_reader: bool,
+    pub problem: String,
+    /// The host says the SD protocol (Windows `BusTypeSd`, macOS "Secure
+    /// Digital").
+    #[serde(default)]
+    pub sd_proto: bool,
+    /// A Linux mmcblk device's card type: `SD`, `SDcombo`, `MMC`, `SDIO`,
+    /// or empty.
+    #[serde(default)]
+    pub mmc_type: String,
+    /// Soldered-on eMMC (Linux type `MMC`, its boot and RPMB areas, Windows
+    /// `BusTypeMmc`): the computer's own storage.
+    #[serde(default)]
+    pub emmc: bool,
+    /// The USB device the disk sits behind.
+    #[serde(default)]
+    pub usb: Option<UsbId>,
+    /// Run by USB Attached SCSI.
+    #[serde(default)]
+    pub uas: bool,
+    /// The PCI controller the disk sits behind.
+    #[serde(default)]
+    pub pci: Option<PciId>,
+    /// Windows: the enumerator of the disk's own device or of the reader's
+    /// device below its USB or PCI device (`RTSPER`, `SD`, `USBSTOR`).
+    #[serde(default)]
+    pub enumerator: String,
+    /// Linux and macOS: the driver of the reader's USB interface or PCI
+    /// device (`usb-storage`, `uas`, `ums-realtek`, `rtsx_pci`).
+    #[serde(default)]
+    pub driver: String,
+    /// udisks says a thumb drive (`ID_DRIVE_THUMB`).
+    #[serde(default)]
+    pub thumb: bool,
+    /// Spinning media.
+    #[serde(default)]
+    pub rotational: bool,
+    /// The slot's key, the same whatever card is in it: Windows the disk's
+    /// device instance ID, Linux its sysfs device path, macOS its IOService
+    /// path.
+    #[serde(default)]
+    pub slot: String,
+    /// Which slot of its reader (the SCSI LUN), when it has several.
+    #[serde(default)]
+    pub lun: Option<u32>,
     /// Holds the running system, its boot files, swap or a page file.
     #[serde(default)]
     pub system: bool,
@@ -148,6 +404,54 @@ fn default_sector() -> u32 {
     512
 }
 
+fn yes() -> bool {
+    true
+}
+
+impl RawDisk {
+    /// A disk with a medium in it that answered, on `bus`, and nothing else
+    /// known: what drive layers and tests fill in from.
+    pub fn new(path: impl Into<String>, bus: Bus, bytes: u64) -> RawDisk {
+        RawDisk {
+            path: path.into(),
+            bus,
+            vendor: String::new(),
+            model: String::new(),
+            serial: String::new(),
+            bytes,
+            sector_bytes: 512,
+            read_only: false,
+            removable_media: false,
+            media: true,
+            probe: Probe::Ok,
+            problem: String::new(),
+            sd_proto: false,
+            mmc_type: String::new(),
+            emmc: false,
+            usb: None,
+            uas: false,
+            pci: None,
+            enumerator: String::new(),
+            driver: String::new(),
+            thumb: false,
+            rotational: false,
+            slot: String::new(),
+            lun: None,
+            system: false,
+            virtual_disk: false,
+            table_id: String::new(),
+            partitions: Vec::new(),
+            mounted: Vec::new(),
+            file: None,
+        }
+    }
+
+    /// The device answered, so its fields mean what they say.
+    pub fn answered(&self) -> bool {
+        self.probe == Probe::Ok
+    }
+}
+
 /// A games drive found on a disk at the device's games start.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Library {
@@ -161,12 +465,26 @@ pub struct Library {
 pub struct Drive {
     pub id: String,
     pub path: String,
-    /// `card`, `usb_flash`, `usb_disk` or `other`.
+    /// `sd` or `maybe`.
     pub kind: &'static str,
+    /// What showed an `sd` drive is a card: `sd_protocol`, `sd_slot`,
+    /// `pci_reader`, `reader_driver`, `usb_id`, `multi_slot`, `empty_slot`
+    /// or `name`. Null for `maybe`.
+    pub reader: Option<&'static str>,
     pub bus: &'static str,
     pub vendor: String,
     pub model: String,
     pub serial: String,
+    /// `vid:pid` of the USB device it sits behind.
+    pub usb_id: Option<String>,
+    pub slot: String,
+    pub lun: Option<u32>,
+    /// A card is in it.
+    pub media: bool,
+    /// `ok`, `timeout` or `error`.
+    pub probe: &'static str,
+    /// Why it didn't answer, when it didn't.
+    pub problem: Option<String>,
     pub bytes: u64,
     pub sector_bytes: u32,
     pub read_only: bool,
@@ -177,9 +495,9 @@ pub struct Drive {
     pub library: Option<Library>,
     /// `plain` or `typed`.
     pub confirm: &'static str,
-    /// `usb_disk`, `other_bus`, `large` or `filesystems`, when typed.
+    /// `unsure`, `large` or `filesystems`, when typed.
     pub confirm_reason: Option<&'static str>,
-    /// `read_only` or `too_small`.
+    /// `not_responding`, `no_card`, `read_only` or `too_small`.
     pub refused: Option<&'static str>,
     pub fingerprint: String,
 }
@@ -226,37 +544,106 @@ pub fn reported_table(raw: &RawDisk) -> crate::gpt::Summary {
     }
 }
 
-/// Whether the disk is the computer's own: any disk on SATA, ATA, NVMe, SAS,
-/// SCSI, RAID or PCIe, whatever its flags say (Windows reports the internal
-/// disks on SATA ports with hot-plug turned on as hot-pluggable), and a disk
-/// on any other bus but SD or MMC with neither removable media nor a
-/// hot-plug device. An internal SD or MMC slot is a card reader, not an
-/// internal disk. This leaves eSATA and Thunderbolt NVMe enclosures out too:
-/// they report the same buses as internal disks.
-pub fn internal(raw: &RawDisk) -> bool {
-    match raw.bus {
-        Bus::Sata | Bus::Ata | Bus::Nvme | Bus::Sas | Bus::Scsi | Bus::Raid | Bus::Pcie => true,
-        Bus::Sd | Bus::Mmc => false,
-        _ => !raw.removable_media && !raw.hotplug,
-    }
+/// What [`identify`] decided about a disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// An SD card's slot, and what showed it.
+    Sd(&'static str),
+    /// A USB device that may hold a card: listed, with the typed
+    /// confirmation.
+    Maybe,
+    /// Not a card: never listed.
+    Never,
 }
 
-/// The drive as listed, or None when it is never listed: a system,
-/// virtual or internal disk, or (without `all`) a drive on another bus.
-pub fn classify(raw: &RawDisk, all: bool, needs: Option<Needs>) -> Option<Drive> {
-    if raw.system || raw.virtual_disk || raw.bus == Bus::Virtual || internal(raw) {
-        return None;
+/// Whether `raw` is an SD card's slot, by the rules of the module's docs.
+/// `listing` is every disk of the same listing (`raw` may be among them):
+/// a second disk under the same USB interface is a second slot of one
+/// reader. Nothing here depends on earlier listings, so the fresh listing
+/// `card-write` checks against decides the same.
+pub fn identify(raw: &RawDisk, listing: &[RawDisk]) -> Verdict {
+    if raw.system || raw.virtual_disk || raw.bus == Bus::Virtual {
+        return Verdict::Never;
     }
-    let kind = match raw.bus {
-        Bus::Sd | Bus::Mmc => "card",
-        Bus::Usb if raw.removable_media && raw.card_reader => "card",
-        Bus::Usb if raw.removable_media => "usb_flash",
-        Bus::Usb => "usb_disk",
-        _ => "other",
+    // eMMC is soldered on: the computer's own storage, on SD hosts too.
+    let mmc = raw.mmc_type.to_ascii_lowercase();
+    if raw.emmc || mmc == "mmc" || mmc == "sdio" {
+        return Verdict::Never;
+    }
+    // Firm: the host says SD, or the disk sits behind a reader.
+    if raw.sd_proto || mmc == "sd" || mmc == "sdcombo" {
+        return Verdict::Sd("sd_protocol");
+    }
+    if matches!(raw.bus, Bus::Sd | Bus::Mmc) {
+        return Verdict::Sd("sd_slot");
+    }
+    if raw.pci.as_ref().is_some_and(PciId::is_reader) {
+        return Verdict::Sd("pci_reader");
+    }
+    let enumerator = raw.enumerator.to_ascii_uppercase();
+    let driver = raw.driver.to_ascii_lowercase();
+    if READER_ENUMERATORS.contains(&enumerator.as_str())
+        || READER_DRIVERS.contains(&driver.as_str())
+    {
+        return Verdict::Sd("reader_driver");
+    }
+    // Every other bus: internal disks, eSATA, Thunderbolt and FireWire.
+    if raw.bus != Bus::Usb && raw.usb.is_none() {
+        return Verdict::Never;
+    }
+    // USB. Strong: the reader's id, a second slot, an empty slot.
+    let id = raw.usb.as_ref().map(UsbId::id);
+    let id = id.as_deref();
+    if id.is_some_and(|i| READER_USB_IDS.contains(&i)) {
+        return Verdict::Sd("usb_id");
+    }
+    let interface = raw
+        .usb
+        .as_ref()
+        .map(|u| u.interface.as_str())
+        .filter(|i| !i.is_empty());
+    if let Some(interface) = interface {
+        let sibling = listing.iter().any(|d| {
+            d.path != raw.path && d.usb.as_ref().is_some_and(|u| u.interface == interface)
+        });
+        if sibling {
+            return Verdict::Sd("multi_slot");
+        }
+    }
+    // A flash drive always has its medium.
+    if raw.answered() && !raw.media {
+        return Verdict::Sd("empty_slot");
+    }
+    let name = format!("{} {}", raw.vendor, raw.model).to_ascii_lowercase();
+    if READER_NAMES.iter().any(|n| name.contains(n))
+        || (name.contains("reader") && name.contains("sd"))
+    {
+        return Verdict::Sd("name");
+    }
+    // With no sign of a reader: a disk or a flash drive that says so.
+    let disk = id.is_some_and(|i| BRIDGE_USB_IDS.contains(&i))
+        || raw.rotational
+        || DISK_NAMES.iter().any(|n| name.contains(n));
+    let flash = id.is_some_and(|i| FLASH_USB_IDS.contains(&i))
+        || raw.thumb
+        || FLASH_NAMES.iter().any(|n| name.contains(n));
+    // A card can always be taken out of its reader.
+    let fixed = raw.answered() && !raw.removable_media;
+    if disk || flash || fixed {
+        return Verdict::Never;
+    }
+    Verdict::Maybe
+}
+
+/// The drive as listed, or None when it is never listed ([`identify`]).
+pub fn classify(raw: &RawDisk, listing: &[RawDisk], needs: Option<Needs>) -> Option<Drive> {
+    let (kind, reader) = match identify(raw, listing) {
+        Verdict::Sd(how) => ("sd", Some(how)),
+        Verdict::Maybe => ("maybe", None),
+        Verdict::Never => return None,
     };
-    if kind == "other" && !all {
-        return None;
-    }
+    // A card that answered: only then are its size and volumes known.
+    let card = raw.answered() && raw.media;
     let filesystems: Vec<String> = {
         let mut v: Vec<String> = raw
             .partitions
@@ -273,28 +660,40 @@ pub fn classify(raw: &RawDisk, all: bool, needs: Option<Needs>) -> Option<Drive>
         .filter_map(|p| p.label.clone())
         .filter(|l| !l.is_empty())
         .collect();
-    let confirm_reason = if kind == "usb_disk" {
-        Some("usb_disk")
-    } else if kind == "other" {
-        Some("other_bus")
-    } else if raw.bytes > LARGE_BYTES {
+    let confirm_reason = if kind == "maybe" {
+        Some("unsure")
+    } else if card && raw.bytes > LARGE_BYTES {
         Some("large")
-    } else if filesystems
-        .iter()
-        .any(|f| FOREIGN_FILESYSTEMS.contains(&f.as_str()))
+    } else if card
+        && filesystems
+            .iter()
+            .any(|f| FOREIGN_FILESYSTEMS.contains(&f.as_str()))
     {
         Some("filesystems")
     } else {
         None
     };
-    let refused = if raw.read_only {
+    let refused = if !raw.answered() {
+        Some("not_responding")
+    } else if !raw.media {
+        Some("no_card")
+    } else if raw.read_only {
         Some("read_only")
     } else if needs.is_some_and(|n| raw.bytes < n.min_bytes) {
         Some("too_small")
     } else {
         None
     };
-    let library = needs.and_then(|n| {
+    let problem = match raw.probe {
+        Probe::Ok => None,
+        _ if !raw.problem.is_empty() => Some(raw.problem.clone()),
+        Probe::Timeout => Some(format!(
+            "it didn't answer within {} seconds",
+            PROBE_TIMEOUT.as_secs()
+        )),
+        Probe::Error => Some("it answered with an error".to_string()),
+    };
+    let library = needs.filter(|_| card).and_then(|n| {
         raw.partitions
             .iter()
             .find(|p| {
@@ -313,10 +712,17 @@ pub fn classify(raw: &RawDisk, all: bool, needs: Option<Needs>) -> Option<Drive>
         id: crate::util::sha256_hex(raw.path.as_bytes())[..16].to_string(),
         path: raw.path.clone(),
         kind,
+        reader,
         bus: raw.bus.as_str(),
         vendor: raw.vendor.clone(),
         model: raw.model.clone(),
         serial: raw.serial.clone(),
+        usb_id: raw.usb.as_ref().map(UsbId::id),
+        slot: raw.slot.clone(),
+        lun: raw.lun,
+        media: raw.media,
+        probe: raw.probe.as_str(),
+        problem,
         bytes: raw.bytes,
         sector_bytes: raw.sector_bytes,
         read_only: raw.read_only,
@@ -351,18 +757,19 @@ pub fn library_in(t: &mut dyn Target, games_start: u64) -> Option<Library> {
     }
 }
 
-/// [`classify`], and for a disk with no partition table (with `needs`) the
+/// [`classify`], and for a card with no partition table (with `needs`) the
 /// games drive the host finds at the games start
 /// ([`DriveHost::library_without_table`]).
 pub fn describe(
     host: &dyn DriveHost,
     raw: &RawDisk,
-    all: bool,
+    listing: &[RawDisk],
     needs: Option<Needs>,
 ) -> Option<Drive> {
-    let mut d = classify(raw, all, needs)?;
+    let mut d = classify(raw, listing, needs)?;
     if let Some(n) = needs {
-        if d.library.is_none() && raw.table_id.is_empty() {
+        let card = raw.answered() && raw.media;
+        if card && d.library.is_none() && raw.table_id.is_empty() {
             d.library = host.library_without_table(raw, n.games_start);
         }
     }
@@ -370,14 +777,137 @@ pub fn describe(
 }
 
 /// The drives to offer, sorted by path.
-pub fn list(host: &dyn DriveHost, all: bool, needs: Option<Needs>) -> Result<Vec<Drive>> {
-    let mut out: Vec<Drive> = host
-        .disks()?
+pub fn list(host: &dyn DriveHost, needs: Option<Needs>) -> Result<Vec<Drive>> {
+    let disks = host.disks()?;
+    let mut out: Vec<Drive> = disks
         .iter()
-        .filter_map(|r| describe(host, r, all, needs))
+        .filter_map(|r| describe(host, r, &disks, needs))
         .collect();
     out.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(out)
+}
+
+/// `drives --watch`: a listing now, then again after every change the host
+/// reports (once it has settled) and at least every [`POLL`]; each is given
+/// to `out` only when it differs from the last. Ends when `out` returns
+/// false, or with the error when a listing fails (the host can't list its
+/// drives at all: one device that fails is a row of its own).
+pub fn watch(
+    host: &dyn DriveHost,
+    needs: Option<Needs>,
+    out: &mut dyn FnMut(&[Drive]) -> bool,
+) -> Result<()> {
+    let mut last: Option<Vec<Drive>> = None;
+    loop {
+        let seen = list(host, needs)?;
+        if last.as_ref() != Some(&seen) {
+            if !out(&seen) {
+                return Ok(());
+            }
+            last = Some(seen);
+        }
+        if host.wait_for_change(POLL) {
+            // A few more events may follow; a host that never goes quiet
+            // still gets listed.
+            for _ in 0..10 {
+                if !host.wait_for_change(SETTLE) {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// The set of slots whose probe still runs, shared with the probe threads.
+type Busy = Arc<Mutex<HashSet<String>>>;
+
+/// Takes a slot out of [`Busy`] when its probe thread ends, also when the
+/// probe panics.
+struct Release(Busy, String);
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.1);
+    }
+}
+
+/// How every drive layer asks its devices for their details: each device in
+/// its own thread, all at once, so one hung device (a sick card, a reader
+/// that never answers) never hides the others or holds up the listing.
+/// Kept for the life of the drive layer: a probe that is still running
+/// isn't started again.
+#[derive(Default)]
+pub struct Prober {
+    busy: Busy,
+}
+
+impl Prober {
+    pub fn new() -> Prober {
+        Prober::default()
+    }
+
+    /// `probe` for each of `slots` (each with its slot key), waiting at
+    /// most `limit` (counted from the start, as they all run together). A
+    /// slot whose probe hasn't ended gives `late` (a [`RawDisk`] with
+    /// [`Probe::Timeout`], from what the host knew without asking the
+    /// device) and is left running; while it runs, the slot gives `late`
+    /// at once. In the order of `slots`.
+    pub fn run<S, F, L>(
+        &self,
+        slots: Vec<(String, S)>,
+        limit: Duration,
+        probe: F,
+        late: L,
+    ) -> Vec<RawDisk>
+    where
+        S: Clone + Send + 'static,
+        F: Fn(S) -> RawDisk + Send + Sync + 'static,
+        L: Fn(&S) -> RawDisk,
+    {
+        let start = Instant::now();
+        let probe = Arc::new(probe);
+        let (tx, rx) = mpsc::channel::<(usize, RawDisk)>();
+        let mut done: Vec<Option<RawDisk>> = vec![None; slots.len()];
+        let mut waiting = 0;
+        for (i, (key, slot)) in slots.iter().enumerate() {
+            let fresh = self
+                .busy
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(key.clone());
+            if !fresh {
+                done[i] = Some(late(slot));
+                continue;
+            }
+            let release = Release(Arc::clone(&self.busy), key.clone());
+            let (tx, probe, slot) = (tx.clone(), Arc::clone(&probe), slot.clone());
+            waiting += 1;
+            std::thread::spawn(move || {
+                let raw = (*probe)(slot);
+                // Free first: the next run may start as soon as this is in.
+                drop(release);
+                let _ = tx.send((i, raw));
+            });
+        }
+        drop(tx);
+        while waiting > 0 {
+            let left = limit.saturating_sub(start.elapsed());
+            match rx.recv_timeout(left) {
+                Ok((i, raw)) => {
+                    done[i] = Some(raw);
+                    waiting -= 1;
+                }
+                Err(_) => break,
+            }
+        }
+        done.into_iter()
+            .zip(&slots)
+            .map(|(raw, (_, slot))| raw.unwrap_or_else(|| late(slot)))
+            .collect()
+    }
 }
 
 /// A card opened for exclusive raw access: what the card writer writes
@@ -505,8 +1035,9 @@ pub trait DriveHost {
     ///
     /// The process that holds the handle applies the rules again from what
     /// the handle reports (linux-cfw-flow 5.4 step 3, 5.6): it refuses a
-    /// system, virtual or internal disk (`drive_changed`) before it returns
-    /// the target. The card writer then checks [`Target::read_only`] and
+    /// disk that [`identify`] says is no card, an empty slot and a system
+    /// or virtual disk (`drive_changed`) before it returns the target. The
+    /// card writer then checks [`Target::read_only`] and
     /// computes the fingerprint (which covers the size and the partition
     /// table) from the handle.
     fn open(&self, raw: &RawDisk, rep: &Reporter) -> Result<Box<dyn Target>>;
@@ -516,6 +1047,16 @@ pub trait DriveHost {
     /// for its table already. None when there is none, or the disk can't be
     /// read so.
     fn library_without_table(&self, raw: &RawDisk, games_start: u64) -> Option<Library>;
+    /// Waits until the host reports that a disk came, went or changed (a
+    /// card put in or taken out), or `timeout` passes; true for a change.
+    /// Drive layers wait on their host's events (Windows
+    /// `CM_Register_Notification`, macOS DiskArbitration, Linux UDisks2
+    /// signals); without events it just waits, and the watch's poll finds
+    /// the change.
+    fn wait_for_change(&self, timeout: Duration) -> bool {
+        std::thread::sleep(timeout);
+        false
+    }
 }
 
 /// This computer's drives.
@@ -587,11 +1128,12 @@ pub fn ask_permission(rep: &Reporter) {
 }
 
 /// Fake drives backed by files: their partition table and offsets read from
-/// the file, so a fingerprint after a write matches the file's contents.
+/// the file, so a fingerprint after a write matches the file's contents. An
+/// empty slot or a device that doesn't answer is reported as given.
 pub fn fake_disks(list: Vec<RawDisk>) -> Result<Vec<RawDisk>> {
     let mut out = Vec::new();
     for mut r in list {
-        if let Some(path) = r.file.clone() {
+        if let Some(path) = r.file.clone().filter(|_| r.answered() && r.media) {
             let mut t = FileTarget::open(&path, r.bytes, r.sector_bytes as u64)?;
             let ss = r.sector_bytes as u64;
             let summary = crate::gpt::summary(&mut |o, b| t.read_at(o, b), ss, r.bytes)?;

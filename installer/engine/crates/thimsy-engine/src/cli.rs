@@ -82,10 +82,9 @@ pub enum Command {
         /// A cards file instead of the bundled one.
         cards: Option<PathBuf>,
     },
-    /// The drives a card can be written to.
+    /// The SD cards Thimsy Linux can be written to.
     Drives {
         watch: bool,
-        all: bool,
         /// Refuse drives too small for this device's card, and find its
         /// games drive.
         device: Option<String>,
@@ -394,7 +393,6 @@ fn dispatch(
         }
         Command::Drives {
             watch,
-            all,
             device,
             cards,
         } => {
@@ -410,17 +408,14 @@ fn dispatch(
                 }
                 None => None,
             };
-            let mut last = None;
-            loop {
-                let seen = drives::list(&drives::System, all, needs)?;
-                if last.as_ref() != Some(&seen) {
+            if watch {
+                drives::watch(&drives::System, needs, &mut |seen: &[drives::Drive]| {
                     out(json!({"type": "drives", "drives": seen}));
-                    last = Some(seen);
-                }
-                if !watch {
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(1000));
+                    true
+                })?;
+            } else {
+                let seen = drives::list(&drives::System, needs)?;
+                out(json!({"type": "drives", "drives": seen}));
             }
         }
         Command::CardPlan {

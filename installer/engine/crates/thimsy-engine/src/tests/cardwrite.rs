@@ -212,14 +212,16 @@ fn a_handle_that_says_read_only_is_refused_before_any_write() {
 fn a_typed_drive_needs_its_size_confirmed() {
     let b = build();
     let card = blank_card(b.dir.path(), "card.img", CARD_BYTES);
-    // A USB disk: typed.
+    // A USB device that may be a card reader: typed.
     let mut raw = disk(&card, CARD_BYTES);
     raw.bus = crate::drives::Bus::Usb;
-    raw.removable_media = false;
-    raw.card_reader = false;
+    raw.vendor = "Generic".into();
+    raw.model = "Mass Storage Device".into();
     let host = Host::new(vec![raw]);
     let drive = listed(&host, &host.disks[0], &b.cards);
+    assert_eq!(drive.kind, "maybe");
     assert_eq!(drive.confirm, "typed");
+    assert_eq!(drive.confirm_reason, Some("unsure"));
     let gb = crate::drives::whole_gb(CARD_BYTES);
     let (rep, _) = reporter();
     let mut opts = write_opts(&drive, LibraryChoice::Unset);
@@ -237,6 +239,27 @@ fn a_typed_drive_needs_its_size_confirmed() {
     opts.confirm_size = Some(gb);
     cardwrite::write(&b.cards, &opts, &host, &rep).unwrap();
     assert!(table_of(&card).is_some());
+}
+
+#[test]
+fn an_empty_slot_or_a_device_that_doesnt_answer_is_never_written() {
+    let b = build();
+    let card = blank_card(b.dir.path(), "card.img", CARD_BYTES);
+    let (rep, _) = reporter();
+    let mut no_card = disk(&card, CARD_BYTES);
+    no_card.media = false;
+    no_card.bytes = 0;
+    let mut hung = disk(&card, CARD_BYTES);
+    hung.probe = crate::drives::Probe::Timeout;
+    for (raw, refused) in [(no_card, "no_card"), (hung, "not_responding")] {
+        let host = Host::new(vec![raw]);
+        let drive = listed(&host, &host.disks[0], &b.cards);
+        assert_eq!(drive.refused, Some(refused));
+        let err = cardwrite::write(&b.cards, &write_opts(&drive, LibraryChoice::Unset), &host, &rep)
+            .unwrap_err();
+        assert_eq!(code_of(&err).0, Code::DriveChanged, "{refused}");
+        assert_eq!(*host.opened.borrow(), 0);
+    }
 }
 
 #[test]

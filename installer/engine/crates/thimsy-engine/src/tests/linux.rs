@@ -192,27 +192,17 @@ pub fn blank_card(dir: &Path, name: &str, bytes: u64) -> PathBuf {
 /// tests running at once never share a drive lock.
 pub fn disk(file: &Path, bytes: u64) -> RawDisk {
     let id = &sha256_hex(file.to_string_lossy().as_bytes())[..12];
+    let path = format!(
+        "/dev/fake-{id}-{}",
+        file.file_name().unwrap().to_string_lossy()
+    );
     RawDisk {
-        path: format!(
-            "/dev/fake-{id}-{}",
-            file.file_name().unwrap().to_string_lossy()
-        ),
-        bus: Bus::Sd,
         vendor: "Generic".into(),
         model: "SD card".into(),
         serial: "0001".into(),
-        bytes,
-        sector_bytes: 512,
-        read_only: false,
         removable_media: true,
-        hotplug: true,
-        card_reader: true,
-        system: false,
-        virtual_disk: false,
-        table_id: String::new(),
-        partitions: Vec::new(),
-        mounted: Vec::new(),
         file: Some(file.to_path_buf()),
+        ..RawDisk::new(path, Bus::Sd, bytes)
     }
 }
 
@@ -411,7 +401,7 @@ pub fn listed(host: &Host, raw: &RawDisk, cards: &Cards) -> drives::Drive {
         min_bytes: d.card.as_ref().unwrap().min_bytes,
         games_start: cards.layout_of(d).unwrap().games_start,
     };
-    drives::list(host, true, Some(needs))
+    drives::list(host, Some(needs))
         .unwrap()
         .into_iter()
         .find(|x| x.path == raw.path)
