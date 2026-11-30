@@ -801,7 +801,7 @@ pub fn watch(
     loop {
         let seen = list(host, needs)?;
         if last.as_ref() != Some(&seen) {
-            if !out(&seen) {
+            if !out(seen.as_slice()) {
                 return Ok(());
             }
             last = Some(seen);
