@@ -265,6 +265,7 @@ One entry per file the device's card holds:
   "path": "rtw88/rtw8821c_fw.bin",
   "purpose": "wifi",
   "driver": null,
+  "comment": "mediatek",
   "load": "file",
   "scope": "device",
   "declared_by": ["rtw88_8821c"],
@@ -281,6 +282,12 @@ One entry per file the device's card holds:
   `panel`, `regdb`, `licence`, `other`. From the `.dat` file's `# DRIVER`
   comment where it maps, else from the path's top folder, else `other`, and
   overridable.
+- `driver` and `comment`: the nearest `#` line above the pattern that named
+  the file is kept as `comment`. It is also the `driver` only when it looks
+  like a Kconfig symbol (`RTW_88`, `DRM_MSM`: capitals, digits and single
+  underscores); else `driver` is null. `any.dat`'s comments are section
+  labels (`aarch64`, `mediatek`, `Panthor GPU firmware`), so its files have
+  no driver. The cards file carries `driver`, not `comment`.
 - `load`: `file` (the kernel loads it from the filesystem at run time: the
   installer writes it) or `builtin` (in `CONFIG_EXTRA_FIRMWARE`: the image
   build puts it in the kernel; section 6.3).
@@ -372,8 +379,8 @@ adapter firmware") for now. A pack can be on by default.
 linux/generated/<family>/firmware.json   importer output, format 2 (5.1); family level
 linux/generated/<family>/catalog.json    importer output (products), as now
 linux/catalog/families.json              hand: per family: wave, default status and
-                                          reason, layout, info size, variant questions,
-                                          default boot facts
+                                          reason, board_check_enforced, layout, info
+                                          size, variant questions, default boot facts
 linux/catalog/devices/<id>.json          hand, optional: per device overrides (4.6)
 linux/catalog/catalog.json               tools/catalog.py build: the merged catalog,
                                           committed, deterministic, no hashes
@@ -394,8 +401,9 @@ the network, after the images are built:
    and `sha256`, and check that every URL of an entry gives the same bytes.
    Read `declared_by` from the built modules.
 2. Build `thimsy-linux-<release>-firmware-fixes.tar` from the `thimsy-release`
-   entries (members by path, fixed mtime and owner, sorted), and record each
-   member's hash.
+   entries (each member named by its sha256, so the installer finds a file's
+   member by the file's hash; fixed mtime and owner, sorted), and record each
+   path's member.
 3. **Add each installable device's card parts** (D13), the inputs genimage
    used: `idbloader` (raw), `uboot`, `boot`, `root`, `data`. Each part is
    published as `thimsy-linux-<release>-<part>-<sha256 prefix>.zst` with its
@@ -405,11 +413,13 @@ the network, after the images are built:
    files when GitHub's 2 GiB limit needs them (plan 8.2). The `info` entry is
    not a part: the engine makes it (6.1.1).
 4. Add the family's **layout**, read from `board/<family>/genimage.cfg` by
-   the same reader `gpt_check.py` uses: the image size, each raw region and
-   GPT entry (name, type GUID, offset, size, which part fills it), the info
-   entry's offset and size, the games start, and the release's pinned GUIDs
-   for each device (OA-9; used only by the parity check below, never written
-   to a user's card).
+   the same reader `gpt_check.py` uses: the image size, the games start, the
+   raw regions outside the table and the table's entries in order (name, type
+   GUID, offset, size, which part fills it; `info` has no part, the installer
+   makes it), and the info volume's label and README template. Each device's
+   `card` gets the release's pinned GUIDs (OA-9; used only by the parity
+   check below and `card-assemble --pinned-guids`, never written to a user's
+   card) and the info volume's name-based serial.
 5. **Parity check.** For each device, the parts placed by the layout, with
    the pinned GUIDs and an info FAT without firmware, must give genimage's
    image byte for byte. Until the engine's assembler exists, `catalog.py`
@@ -419,11 +429,19 @@ the network, after the images are built:
    and compares sha256s. This is D13's "checked partition by partition
    against genimage's output".
 6. Write `thimsy-linux-<release>-cards.json` (format 1, schema
-   `cards.schema.json`): the catalog's devices with the locked fields, the
-   parts, the layouts, `release`, `manifest_version` (raised on every lock of
-   the same release, so a firmware-only fix can be published without new
-   parts), `min_installer`, the ROCKNIX tag and commit and the linux-firmware
-   tag. Also its minisign signature, `.minisig`, once the release key exists
+   `cards.schema.json`) in the shape the installer reads (the installer's
+   `docs/engine-protocol.md`, "The cards file (format 1)", and `linuxcat.rs`,
+   which refuses unknown fields): the catalog's devices with the locked
+   fields (`card` with its parts by sha256, pinned GUIDs and info serial;
+   firmware with `bytes`, `sha256`, `urls`, a fixes-tar file's member in
+   `source.member`), the parts as a list, the layouts, `release`,
+   `manifest_version` (raised on every lock of the same release, so a
+   firmware-only fix can be published without new parts), `min_installer`,
+   `source_date_epoch`, and `sources` (the ROCKNIX tag and commit and the
+   linux-firmware tag). The catalog's `installable` and `blockers` are not in
+   it: the installer decides from status, level, card and `board_id`, and
+   only locked devices have a card. The catalog's `imported` level is `none`
+   there. Also its minisign signature, `.minisig`, once the release key exists
    (open question 1).
 7. Publish the same file, unversioned, as `thimsy-linux-cards.json` (with its
    `.minisig`) on one fixed release tag, `linux-cards`, whose two assets each
@@ -472,9 +490,19 @@ explicit `"firmware": []` with a note; no two paths of one device differ only
 by case (the FAT is case insensitive); every path is relative, has no `..`,
 no backslash and no character FAT refuses (`" * : < > ? \ |`), and no
 component longer than 255; and the device's `file` entries plus its default
-packs fit the family's info partition by the FAT spec's own count (6.1.1).
-Its `--sizes FILE` input is the lock's byte counts when known, else the sizes
-measured in section 3.
+packs fit the family's info partition by the FAT spec's own count (6.1.1);
+a `link_to` entry's target is on the same card. Its `--sizes FILE` input is
+the lock's byte counts when known, else the sizes measured in section 3.
+`lock` counts the fit again with the bytes it fetched and fails when the
+default firmware does not fit.
+
+No device is installable until its family's board check is enforced
+(`board_check_enforced` in `families.json`, false for every family now):
+under the owner's rule that a Linux card boots only on a perfect device
+match, a card must not be offered while nothing stops it on the wrong
+device. A family turns it on once U-Boot's check (section 7) or Nano's
+power-off on `/run/thimsy/wrong-board` acts for it; `check` refuses an
+installable device of a family that has it off.
 
 ### 4.6 Overrides
 
@@ -604,8 +632,13 @@ THIMSY-INFO (FAT16)
   reason holds). D60firstboot already computes the games start from the last
   entry, so only its comments and the docs change.
 - **FAT16** when the partition is 16 MiB or more, FAT12 below. At 128 MiB the
-  clusters are 4 KiB (32,768 clusters; 2 KiB would pass FAT16's cluster
-  limit), so the slack of about 300 files is about 0.6 MiB.
+  clusters are 4 KiB (32,731 clusters), so the slack of about 300 files is
+  about 0.6 MiB. The rule is the installer's `fatpack.rs`: the smallest
+  power-of-two cluster that gives a FAT16 of 4,101 to 32,768 clusters (a
+  FAT12 of 16 to 4,068). Microsoft's table would take 2 KiB (65,399
+  clusters, also valid FAT16), but both writers must make the same bytes, so
+  one rule holds for both: `card_image.py`'s 1 MiB FAT12 (512-byte clusters)
+  is that rule's answer, and `tools/catalog.py`'s fit count uses it too.
 - `firmware/` and `firmware.json` carry the hidden and system attributes, so a
   PC shows only the README before the first boot.
 - **Android and PCs see one drive, as before.** Before the first boot, info is
@@ -628,6 +661,15 @@ THIMSY-INFO (FAT16)
 }
 ```
 
+It is written as one line, keys sorted, no spaces. The init scripts read it
+with shell builtins that take the first match of a key (`thimsy_json_str`
+and `thimsy_json_num` in `lib.sh`), so format 1 also fixes this: the keys
+`device`, `format`, `release`, `manifest_version` and `written_by` are only
+at the top level; `path`, `sha256`, `bytes` and `source` are only in the
+`files` entries, each with `path` before `sha256`; `packs` is a list of pack
+ids (strings). No other nested object is allowed. A later format that needs
+one is a new format number.
+
 #### 6.1.1 One FAT spec, two writers
 
 The info FAT is not edited: it is made whole, from the README, the firmware
@@ -642,7 +684,10 @@ bytes), when a long name is written and how short names are made (one fixed
 rule, numbered in sorted order), cluster allocation (a pre-order walk, each
 file contiguous), every time stamp (the release's `SOURCE_DATE_EPOCH`), the
 attributes, and zeros everywhere else in the partition. `firmware.json` is
-written with sorted keys and no spaces, so it is the same bytes too.
+written with sorted keys and no spaces, so it is the same bytes too. FAT has
+no symbolic links: a `link_to` entry is written into the FAT as a copy of its
+target's bytes, under its own path (it has its target's `bytes` and `sha256`
+in the cards file).
 
 A golden fixture, `linux/tests/fixtures/fwpack/` (a small cards file, a few
 firmware files, and the expected `info.vfat` with its sha256, with and
@@ -799,6 +844,18 @@ Where the check runs:
   the ARC-D's route has no mainline U-Boot, the owner decides in Phase 0
   whether the ARC-S DTB turns the eMMC controller on (it probes nothing on an
   ARC-S) or the case is accepted and stated.
+
+- **The eMMC appears late.** The RK3566's eMMC host probes asynchronously,
+  so a device that has one may not show it yet when `S04board` runs. When
+  the card's device has an eMMC and none is seen, `S04board` looks again for
+  up to 2 s (`THIMSY_EMMC_WAIT_CS`, shell builtins only, `linux/docs/init.md`)
+  before it calls the board wrong.
+- **Perfect match (owner, 2026-11-29).** Today the Linux check only writes
+  its result: `ok`, `wrong` or `unchecked` (no reading, no IIO device). Once
+  the check is enforced, `unchecked` on a device with a known `board_id`
+  counts as a mismatch, the same as `wrong`, because a card may start only on
+  a perfect match. Until Nano acts on the result, `unchecked` stays a
+  warning, and no device is installable (4.5: `board_check_enforced`).
 
 The ADC scale in Linux is assumed to match U-Boot's (both raw 10-bit
 readings; a guess). Phase 0 reads the value on the ARC-D and the ARC-S, in
@@ -1016,4 +1073,5 @@ Three readings differ from this file and are noted in E.7.1: the patch's
 `.txt` files are not in WHENCE, so `copy-firmware.sh` may not copy them in
 ROCKNIX's own build; SM8750's `FIRMWARE` is empty though `extra-firmware`
 has an SM8750 folder; and a 128 MiB FAT16 takes 2 KiB clusters by Microsoft's
-table (6.1 says 4 KiB). The FAT spec decides the last one.
+table. The last one is settled: the installer's `fatpack.rs` rule gives 4 KiB
+(6.1), and `catalog.py` uses that rule.

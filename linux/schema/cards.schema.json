@@ -2,139 +2,228 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://thimsy.invalid/schema/cards.schema.json",
   "title": "Thimsy Linux cards file (thimsy-linux-<release>-cards.json), format 1",
-  "description": "The one file the Thimsy installer reads to make a Linux card (docs/linux/DEVICE-CATALOG.md 4.5; installer docs/linux-cfw-flow.md 4). Written by tools/catalog.py export from linux/catalog/catalog.json and the release's lock. Every byte it names is pinned by sha256. Checked with the draft-07 subset devicejson.py implements; the installer's linuxcat.rs adds the cross-field checks.",
+  "description": "The one file the Thimsy installer reads to make a Linux card (docs/linux/DEVICE-CATALOG.md 4.5). Written by tools/catalog.py export from linux/catalog/catalog.json and the release's lock. The shape is the installer's: installer/docs/engine-protocol.md, 'The cards file (format 1)', read by installer/engine/crates/thimsy-engine/src/linuxcat.rs, which refuses unknown fields everywhere. A field is required here when linuxcat.rs has no default for it; null is allowed only where linuxcat.rs reads an Option. Checked with the draft-07 subset devicejson.py implements; linuxcat.rs adds the cross-field checks (layout order and alignment, parts fitting their places, link targets, the info FAT fit, variants).",
   "type": "object",
-  "required": ["kind", "format", "release", "manifest_version", "min_installer", "rocknix", "fixes_tar",
-               "layouts", "parts", "questions", "devices"],
+  "required": ["kind", "format", "release", "manifest_version", "source_date_epoch", "layouts", "devices"],
   "additionalProperties": false,
   "properties": {
     "kind": {"const": "thimsy-linux-cards"},
     "format": {"const": 1},
-    "release": {"type": "string", "pattern": "^[0-9A-Za-z][0-9A-Za-z.+-]*$"},
-    "manifest_version": {"type": "integer", "minimum": 1},
-    "min_installer": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+"},
-    "rocknix": {
-      "type": "object", "required": ["tag", "commit"], "additionalProperties": false,
-      "properties": {"tag": {"type": "string"}, "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"}}
-    },
-    "fixes_tar": {
-      "anyOf": [
-        {"type": "null"},
-        {"type": "object", "required": ["url", "bytes", "sha256"], "additionalProperties": false,
-         "properties": {"url": {"$ref": "#/definitions/url"}, "bytes": {"type": "integer", "minimum": 0},
-                        "sha256": {"$ref": "#/definitions/sha256"}}}
-      ]
-    },
+    "release": {"type": "string", "minLength": 1},
+    "manifest_version": {"$ref": "#/definitions/u64"},
+    "min_installer": {"anyOf": [{"type": "null"}, {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+"}]},
+    "source_date_epoch": {"$ref": "#/definitions/u64"},
+    "sources": {"type": "object", "additionalProperties": {"type": "string"}},
+    "fixes": {"anyOf": [{"type": "null"}, {"$ref": "#/definitions/remote"}]},
     "layouts": {"type": "object", "additionalProperties": {"$ref": "#/definitions/layout"}},
-    "parts": {
-      "type": "object",
-      "propertyNames": {"$ref": "#/definitions/sha256"},
-      "additionalProperties": {"$ref": "#/definitions/part"}
-    },
-    "questions": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "object"}}},
+    "parts": {"type": "array", "items": {"$ref": "#/definitions/part"}},
+    "questions": {"type": "object", "additionalProperties": {"type": "array", "items": {"$ref": "#/definitions/question"}}},
     "devices": {"type": "array", "items": {"$ref": "#/definitions/device"}}
   },
   "definitions": {
+    "u64": {"type": "integer", "minimum": 0},
+    "u32": {"type": "integer", "minimum": 0, "maximum": 4294967295},
     "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "url": {"type": "string", "pattern": "^(https://|file://)\\S+$"},
-    "guid": {"type": "string", "pattern": "^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$"},
-    "part": {
+    "name": {"type": "string", "pattern": "^[^/\\\\:*?\"<>|\\u0000-\\u001f]{1,255}$"},
+    "guid": {"type": "string", "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"},
+    "part_name": {"type": "string", "enum": ["idbloader", "uboot", "boot", "root", "data"]},
+    "string_or_null": {"type": ["string", "null"]},
+    "remote": {
+      "description": "linuxcat.rs Remote: a release file pinned by size and sha256.",
       "type": "object",
-      "required": ["name", "file", "url", "bytes", "sha256", "zst_bytes", "zst_sha256", "bmap", "bmap_url",
-                   "bmap_sha256"],
+      "required": ["file", "bytes", "sha256"],
       "additionalProperties": false,
       "properties": {
-        "name": {"type": "string", "enum": ["idbloader", "uboot", "boot", "root", "data"]},
-        "file": {"type": "string", "pattern": "^[A-Za-z0-9._+-]+\\.zst$"},
-        "url": {"$ref": "#/definitions/url"},
-        "bytes": {"type": "integer", "minimum": 1},
+        "file": {"$ref": "#/definitions/name"},
+        "bytes": {"$ref": "#/definitions/u64"},
         "sha256": {"$ref": "#/definitions/sha256"},
-        "zst_bytes": {"type": "integer", "minimum": 1},
-        "zst_sha256": {"$ref": "#/definitions/sha256"},
-        "bmap": {"type": "string", "pattern": "^[A-Za-z0-9._+-]+\\.bmap$"},
-        "bmap_url": {"$ref": "#/definitions/url"},
-        "bmap_sha256": {"$ref": "#/definitions/sha256"}
+        "urls": {"type": "array", "items": {"$ref": "#/definitions/url"}}
+      }
+    },
+    "part": {
+      "description": "linuxcat.rs Part: a zstd-compressed raw image (bytes and sha256 are the compressed file's) and its bmap.",
+      "type": "object",
+      "required": ["name", "file", "bytes", "sha256", "image_bytes", "image_sha256", "bmap"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"$ref": "#/definitions/part_name"},
+        "file": {"$ref": "#/definitions/name"},
+        "bytes": {"$ref": "#/definitions/u64"},
+        "sha256": {"$ref": "#/definitions/sha256"},
+        "image_bytes": {"$ref": "#/definitions/u64"},
+        "image_sha256": {"$ref": "#/definitions/sha256"},
+        "urls": {"type": "array", "items": {"$ref": "#/definitions/url"}},
+        "bmap": {"$ref": "#/definitions/remote"}
       }
     },
     "layout": {
+      "description": "linuxcat.rs Layout: the raw regions outside the table, the table's entries in order, the games start and the info volume.",
       "type": "object",
-      "required": ["image_bytes", "sector_bytes", "regions", "info", "games", "pinned_guids"],
+      "required": ["image_bytes", "games_start", "entries", "info"],
       "additionalProperties": false,
       "properties": {
-        "image_bytes": {"type": "integer", "minimum": 1},
-        "sector_bytes": {"const": 512},
-        "regions": {"type": "array", "minItems": 1, "items": {
-          "type": "object", "required": ["name", "offset", "size", "index", "type", "part"],
-          "additionalProperties": false,
+        "image_bytes": {"$ref": "#/definitions/u64"},
+        "games_start": {"$ref": "#/definitions/u64"},
+        "regions": {"type": "array", "items": {
+          "type": "object", "required": ["name", "offset", "bytes", "part"], "additionalProperties": false,
           "properties": {
             "name": {"type": "string"},
-            "offset": {"type": "integer", "minimum": 0},
-            "size": {"type": "integer", "minimum": 1},
-            "index": {"type": ["integer", "null"], "minimum": 1, "maximum": 128},
-            "type": {"anyOf": [{"type": "null"}, {"$ref": "#/definitions/guid"}]},
-            "part": {"anyOf": [{"type": "null"}, {"type": "string", "enum": ["idbloader", "uboot", "boot", "root", "data"]}]}
+            "offset": {"$ref": "#/definitions/u64"},
+            "bytes": {"$ref": "#/definitions/u64"},
+            "part": {"$ref": "#/definitions/part_name"}
+          }}},
+        "entries": {"type": "array", "minItems": 1, "items": {
+          "type": "object", "required": ["name", "type_guid", "offset", "bytes"], "additionalProperties": false,
+          "properties": {
+            "name": {"type": "string", "minLength": 1},
+            "type_guid": {"$ref": "#/definitions/guid"},
+            "offset": {"$ref": "#/definitions/u64"},
+            "bytes": {"$ref": "#/definitions/u64"},
+            "part": {"anyOf": [{"type": "null"}, {"$ref": "#/definitions/part_name"}]}
           }}},
         "info": {
-          "type": "object", "required": ["index", "offset", "size", "fat", "label"], "additionalProperties": false,
-          "properties": {"index": {"type": "integer", "minimum": 1}, "offset": {"type": "integer"},
-                         "size": {"type": "integer", "minimum": 1}, "fat": {"type": "string", "enum": ["fat12", "fat16"]},
-                         "label": {"const": "THIMSY-INFO"}}
+          "type": "object", "required": ["label", "readme"], "additionalProperties": false,
+          "properties": {"label": {"type": "string", "minLength": 1}, "readme": {"type": "string"}}
+        }
+      }
+    },
+    "keys": {"type": "array", "items": {"type": "string", "enum": ["power", "volume_up", "volume_down", "function",
+                                                                    "home", "select", "start", "menu", "a", "b",
+                                                                    "x", "y", "l1", "r1"]}},
+    "boot": {
+      "description": "linuxcat.rs Boot.",
+      "type": "object",
+      "required": ["slots", "slot", "internal", "start", "back_to_internal", "first_boot_minutes"],
+      "additionalProperties": false,
+      "properties": {
+        "slots": {"$ref": "#/definitions/u32"},
+        "slot": {"$ref": "#/definitions/u32"},
+        "slot_label": {"$ref": "#/definitions/string_or_null"},
+        "internal": {"type": "string", "enum": ["android", "stock-linux", "none"]},
+        "start": {
+          "type": "object", "required": ["kind"], "additionalProperties": false,
+          "properties": {"kind": {"type": "string", "enum": ["none", "hold", "menu"]},
+                         "keys": {"$ref": "#/definitions/keys"},
+                         "item": {"$ref": "#/definitions/string_or_null"}}
         },
-        "games": {
-          "type": "object", "required": ["index", "start", "label"], "additionalProperties": false,
-          "properties": {"index": {"type": "integer", "minimum": 1, "maximum": 7}, "start": {"type": "integer"},
-                         "label": {"const": "THIMSY"}}
+        "back_to_internal": {
+          "type": "object", "required": ["kind"], "additionalProperties": false,
+          "properties": {"kind": {"type": "string", "enum": ["remove_card", "hold", "none"]},
+                         "keys": {"$ref": "#/definitions/keys"}}
         },
-        "pinned_guids": {"type": "object", "additionalProperties": {
-          "type": "object", "additionalProperties": {"$ref": "#/definitions/guid"}}}
+        "first_boot_minutes": {"$ref": "#/definitions/u32"},
+        "board_id": {}
+      }
+    },
+    "card": {
+      "description": "linuxcat.rs Card: parts maps a part name to the part's sha256 (its compressed file's).",
+      "type": "object",
+      "required": ["layout", "min_bytes", "recommended_bytes", "parts", "pinned_guids", "info_serial"],
+      "additionalProperties": false,
+      "properties": {
+        "layout": {"type": "string"},
+        "min_bytes": {"$ref": "#/definitions/u64"},
+        "recommended_bytes": {"$ref": "#/definitions/u64"},
+        "parts": {"type": "object", "propertyNames": {"$ref": "#/definitions/part_name"},
+                  "additionalProperties": {"$ref": "#/definitions/sha256"}},
+        "pinned_guids": {
+          "type": "object", "required": ["disk", "entries"], "additionalProperties": false,
+          "properties": {"disk": {"$ref": "#/definitions/guid"},
+                         "entries": {"type": "object", "additionalProperties": {"$ref": "#/definitions/guid"}}}
+        },
+        "info_serial": {"$ref": "#/definitions/u32"}
+      }
+    },
+    "source": {
+      "description": "linuxcat.rs FwSource. A thimsy-release file is the fixes tar's member 'member' (by default its sha256).",
+      "type": "object",
+      "required": ["kind"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"type": "string", "enum": ["linux-firmware", "rocknix", "rocknix-extra-firmware", "upstream",
+                                            "thimsy-release"]},
+        "tag": {"$ref": "#/definitions/string_or_null"},
+        "commit": {"$ref": "#/definitions/string_or_null"},
+        "repo": {"$ref": "#/definitions/string_or_null"},
+        "path": {"$ref": "#/definitions/string_or_null"},
+        "replaces": {"$ref": "#/definitions/string_or_null"},
+        "made_from": {"$ref": "#/definitions/string_or_null"},
+        "member": {"anyOf": [{"type": "null"}, {"$ref": "#/definitions/name"}]}
       }
     },
     "firmware": {
+      "description": "linuxcat.rs Firmware: a catalog entry (DEVICE-CATALOG.md 4.2) with its locked bytes, sha256 and urls. A link_to entry is written as a copy of its target's file.",
       "type": "object",
-      "required": ["path", "purpose", "bytes", "sha256", "urls", "source", "licence", "licence_files"],
+      "required": ["path", "purpose", "load", "scope", "source", "bytes", "sha256"],
       "additionalProperties": false,
       "properties": {
         "path": {"type": "string", "minLength": 1},
         "purpose": {"type": "string"},
-        "bytes": {"type": "integer", "minimum": 0},
-        "sha256": {"$ref": "#/definitions/sha256"},
-        "urls": {"type": "array", "items": {"$ref": "#/definitions/url"}},
-        "fixes_tar_member": {"type": "string"},
-        "source": {"type": "string"},
-        "licence": {"type": ["string", "null"]},
+        "driver": {"$ref": "#/definitions/string_or_null"},
+        "load": {"type": "string", "enum": ["file", "builtin"]},
+        "scope": {"type": "string", "enum": ["device", "pack"]},
+        "declared_by": {"type": "array", "items": {"type": "string"}},
+        "source": {"$ref": "#/definitions/source"},
+        "licence": {"$ref": "#/definitions/string_or_null"},
+        "licence_note": {"$ref": "#/definitions/string_or_null"},
         "licence_files": {"type": "array", "items": {"type": "string"}},
-        "link_to": {"type": "string"}
+        "origin": {"type": "array", "items": {"type": "string"}},
+        "link_to": {"$ref": "#/definitions/string_or_null"},
+        "bytes": {"$ref": "#/definitions/u64"},
+        "sha256": {"$ref": "#/definitions/sha256"},
+        "urls": {"type": "array", "items": {"$ref": "#/definitions/url"}}
+      }
+    },
+    "pack": {
+      "type": "object",
+      "required": ["id", "name", "firmware"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string"},
+        "name": {"type": "string"},
+        "default": {"type": "boolean"},
+        "firmware": {"type": "array", "items": {"$ref": "#/definitions/firmware"}}
+      }
+    },
+    "question": {
+      "type": "object",
+      "required": ["id", "answers"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "enum": ["ddr", "panel"]},
+        "answers": {"type": "array", "minItems": 2, "items": {
+          "type": "object", "required": ["value", "text", "how_to_tell"], "additionalProperties": false,
+          "properties": {"value": {"type": "string"}, "text": {"type": "string"}, "how_to_tell": {"type": "string"},
+                         "picture": {"anyOf": [{"type": "null"}, {"$ref": "#/definitions/remote"}]}}}}
       }
     },
     "device": {
+      "description": "linuxcat.rs Device. The installer offers a device when it is imported, its level is not none, and it has a card and boot facts with a board_id.",
       "type": "object",
-      "required": ["id", "family", "image", "dtb", "name", "maker", "status", "reason", "level", "wave",
-                   "variant_of", "variant", "card", "boot", "installable", "blockers", "parts", "firmware", "packs"],
+      "required": ["id", "family", "name", "maker", "status"],
       "additionalProperties": false,
       "properties": {
         "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
         "family": {"type": "string"},
-        "image": {"type": "string"},
-        "dtb": {"type": "string"},
+        "image": {"$ref": "#/definitions/string_or_null"},
+        "dtb": {"$ref": "#/definitions/string_or_null"},
+        "model": {"$ref": "#/definitions/string_or_null"},
         "name": {"type": "string"},
         "maker": {"type": "string"},
+        "soc": {"$ref": "#/definitions/string_or_null"},
         "status": {"type": "string", "enum": ["imported", "catalogued", "deferred"]},
-        "reason": {"type": ["string", "null"]},
-        "level": {"type": "string"},
-        "wave": {"type": "integer"},
-        "variant_of": {"type": ["string", "null"]},
+        "reason": {"$ref": "#/definitions/string_or_null"},
+        "level": {"type": "string", "enum": ["none", "built", "boots", "works", "certified"]},
+        "wave": {"anyOf": [{"type": "null"}, {"$ref": "#/definitions/u32"}]},
+        "variant_of": {"$ref": "#/definitions/string_or_null"},
         "variant": {"type": "object", "additionalProperties": {"type": "string"}},
-        "card": {"type": "object"},
-        "boot": {"type": "object"},
-        "installable": {"type": "boolean"},
-        "blockers": {"type": "array", "items": {"type": "string"}},
-        "parts": {"anyOf": [{"type": "null"},
-                            {"type": "object", "additionalProperties": {"$ref": "#/definitions/sha256"}}]},
-        "firmware": {"anyOf": [{"type": "null"}, {"type": "array", "items": {"$ref": "#/definitions/firmware"}}]},
-        "packs": {"type": "array", "items": {
-          "type": "object", "required": ["id", "name", "default", "firmware"], "additionalProperties": false,
-          "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "default": {"type": "boolean"},
-                         "firmware": {"type": "array", "items": {"$ref": "#/definitions/firmware"}}}}}
+        "card": {"anyOf": [{"type": "null"}, {"$ref": "#/definitions/card"}]},
+        "boot": {"anyOf": [{"type": "null"}, {"$ref": "#/definitions/boot"}]},
+        "firmware": {"type": "array", "items": {"$ref": "#/definitions/firmware"}},
+        "packs": {"type": "array", "items": {"$ref": "#/definitions/pack"}},
+        "builtin_firmware": {"type": "array"},
+        "notes": {"type": "object", "additionalProperties": {"type": "string"}}
       }
     }
   }

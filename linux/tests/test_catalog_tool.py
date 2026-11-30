@@ -101,6 +101,10 @@ def write_json(p: Path, obj) -> None:
     p.write_text(json.dumps(obj, indent=2) + "\n", encoding="utf-8")
 
 
+def cards_schema() -> dict:
+    return json.loads((LINUX / "schema" / "cards.schema.json").read_text(encoding="utf-8"))
+
+
 class FakeFetcher:
     def __init__(self, data: Dict[str, bytes]):
         self.data = data
@@ -134,6 +138,8 @@ class Synthetic:
         self.entries = entries if entries is not None else [
             fw_entry("rtw88/rtw8821c_fw.bin", OrderedDict([("kind", "linux-firmware"), ("tag", LF),
                                                            ("path", "rtw88/rtw8821c_fw.bin")])),
+            fw_entry("brcm/brcmfmac43430-sdio.bin", OrderedDict([("kind", "linux-firmware"), ("tag", LF),
+                                                                 ("path", "brcm/brcmfmac43430-sdio.bin")])),
             fw_entry("brcm/brcmfmac43430-sdio.board.bin", OrderedDict([("kind", "linux-firmware"), ("tag", LF),
                                                                        ("path", "brcm/brcmfmac43430-sdio.bin")]),
                      link_to="brcm/brcmfmac43430-sdio.bin"),
@@ -153,6 +159,9 @@ class Synthetic:
         write_json(self.linux / "generated" / "tst" / "firmware.json", OrderedDict([
             ("format", 2), ("family", "tst"), ("lists", []), ("fixes", []), ("entries", self.entries)]))
         (self.linux / "board" / "tst").mkdir(parents=True)
+        readme = self.linux / catalog.README_TEMPLATE
+        readme.parent.mkdir(parents=True)
+        shutil.copy(str(LINUX / catalog.README_TEMPLATE), str(readme))
         (self.linux / "board" / "tst" / "genimage.cfg").write_text(TST_CFG, encoding="utf-8")
         for d in self.DEVICES:
             write_json(self.linux / "board" / "tst" / "devices" / (d + ".json"),
@@ -160,9 +169,9 @@ class Synthetic:
         fams = json.loads((LINUX / "catalog" / "families.json").read_text(encoding="utf-8"),
                           object_pairs_hook=OrderedDict)
         fams["families"] = OrderedDict([("TST", OrderedDict([
-            ("soc", "Test SoC"), ("target_arch", "aarch64"), ("wave", 0), ("status", "catalogued"),
-            ("reason", "test"), ("layout", "board/tst/genimage.cfg"), ("info_mib", 1),
-            ("card", {"min_bytes": 1, "recommended_bytes": 2})]))])
+            ("soc", "Test SoC"), ("target_arch", "aarch64"), ("wave", 0), ("board_check_enforced", True),
+            ("status", "catalogued"), ("reason", "test"), ("layout", "board/tst/genimage.cfg"), ("info_mib", 1),
+            ("card", {"min_bytes": 64 * MIB, "recommended_bytes": 128 * MIB})]))])
         write_json(self.linux / "catalog" / "families.json", fams)
         for d in self.DEVICES:
             boot = OrderedDict([("slots", 1), ("slot", 1), ("slot_label", None), ("internal", "none"),
@@ -301,6 +310,7 @@ class CommittedCatalogTest(unittest.TestCase):
         self.assertFalse(d["installable"])
         self.assertTrue(any("unexpanded" in b for b in d["blockers"]))
         self.assertTrue(any("info partition" in b for b in d["blockers"]))
+        self.assertTrue(any("board check is not enforced" in b for b in d["blockers"]))
         self.assertEqual(d["boot"]["board_id"]["adc"]["value"], 183)
         self.assertTrue(d["boot"]["board_id"]["emmc"])
         self.assertFalse(self.by["anbernic-rg-arc-s"]["boot"]["board_id"]["emmc"])
@@ -308,7 +318,32 @@ class CommittedCatalogTest(unittest.TestCase):
     def test_unread_lists_say_so(self):
         d = self.by["anbernic-rg35xx-plus-ddr4"]
         self.assertIsNone(d["firmware"])
-        self.assertIn("not read", d["firmware_note"])
+        self.assertEqual(d["firmware_note"], "Firmware list not read yet: its own kernel-firmware.dat replaces the "
+                                             "package lists; that file was not read for this pass. The import will "
+                                             "list the files.")
+        for x in self.doc["devices"]:
+            if x["firmware"] is None:
+                self.assertTrue(x["firmware_note"].startswith("Firmware list not read yet: "), x["id"])
+                self.assertEqual(x["firmware_note"].count("The import will list the files."), 1, x["id"])
+                self.assertNotIn("The import lists", x["firmware_note"], x["id"])
+
+    def test_no_family_enforces_the_board_check_yet(self):
+        """A Linux card boots only on a perfect device match (owner): no device is installable
+        until its family's board check is enforced, and none is yet."""
+        for f in self.doc["families"]:
+            self.assertIs(f["board_check_enforced"], False, f["family"])
+        for d in self.doc["devices"]:
+            self.assertFalse(d["installable"], d["id"])
+            self.assertTrue(any("board check is not enforced" in b for b in d["blockers"]), d["id"])
+
+    def test_any_dat_comments_are_not_drivers(self):
+        """any.dat's comments are section labels ("aarch64", "mediatek"): kept as comment, never
+        taken for a driver."""
+        d = self.by["anbernic-rg-arc-d"]
+        brcm = next(e for e in d["firmware"] if e["path"] == "brcm/*")
+        self.assertIsNone(brcm["driver"])
+        self.assertEqual(brcm["comment"], "mediatek")
+        self.assertTrue(all(e["driver"] is None for e in d["firmware"]))
 
     def test_board_id_files(self):
         text = (LINUX / "board/rk3566/devices/anbernic-rg-arc-d.board-id").read_text(encoding="utf-8")
@@ -336,7 +371,7 @@ class CommittedCatalogTest(unittest.TestCase):
 # --- check rules --------------------------------------------------------------------------
 
 class CheckRulesTest(unittest.TestCase):
-    def check_with(self, firmware, info_mib=1, board=True) -> List[str]:
+    def check_with(self, firmware, info_mib=1, board=True, enforced=True) -> List[str]:
         doc = json.loads((LINUX / "catalog" / "catalog.json").read_text(encoding="utf-8"))
         d = next(x for x in doc["devices"] if x["id"] == "anbernic-rg-arc-d")
         d["firmware"] = firmware
@@ -346,6 +381,7 @@ class CheckRulesTest(unittest.TestCase):
             d["boot"]["board_id"] = None
         fam = next(f for f in doc["families"] if f["family"] == "rk3566")
         fam["info_mib"] = info_mib
+        fam["board_check_enforced"] = enforced
         problems, _w = catalog.check(LINUX, doc=doc)
         return problems
 
@@ -385,6 +421,16 @@ class CheckRulesTest(unittest.TestCase):
         p = self.check_with([self.entry("a.bin", bytes=1)], board=False)
         self.assertTrue(any("no board identity" in x for x in p), p)
 
+    def test_check_refuses_an_installable_device_of_a_family_not_enforcing_the_board_check(self):
+        p = self.check_with([self.entry("a.bin", bytes=1)], enforced=False)
+        self.assertIn("anbernic-rg-arc-d: installable, but the family's board check is not enforced", p)
+
+    def test_check_refuses_a_link_to_a_file_not_on_the_card(self):
+        p = self.check_with([self.entry("rtl_bt/a.bin", bytes=1, link_to="rtl_bt/b.bin")])
+        self.assertIn("anbernic-rg-arc-d: rtl_bt/a.bin links to rtl_bt/b.bin, which is not on the card", p)
+        self.assertEqual(self.check_with([self.entry("rtl_bt/a.bin", bytes=1, link_to="rtl_bt/b.bin"),
+                                          self.entry("rtl_bt/b.bin", bytes=1)]), [])
+
     def test_check_refuses_a_schema_breach(self):
         doc = json.loads((LINUX / "catalog" / "catalog.json").read_text(encoding="utf-8"))
         doc["devices"][0]["status"] = "maybe"
@@ -392,11 +438,17 @@ class CheckRulesTest(unittest.TestCase):
         self.assertTrue(problems and problems[0].startswith("schema:"))
 
     def test_fat_geometry(self):
-        self.assertEqual(catalog.fat_geometry(1 * MIB)["bits"], 12)
+        """The installer's fatpack.rs rule: the smallest cluster giving a FAT12 of 16 to 4,068
+        clusters or a FAT16 of 4,101 to 32,768."""
+        g = catalog.fat_geometry(1 * MIB)
+        self.assertEqual((g["bits"], g["cluster_bytes"]), (12, 512))   # card_image.py's 1 MiB FAT12
         g = catalog.fat_geometry(128 * MIB)
-        self.assertEqual(g["bits"], 16)
-        self.assertLessEqual(g["clusters"], 65524)
+        self.assertEqual((g["bits"], g["cluster_bytes"]), (16, 4096))  # 2 KiB would give 65,000-odd clusters
+        self.assertTrue(4101 <= g["clusters"] <= 32768, g)
         self.assertEqual(catalog.fat_geometry(16 * MIB)["bits"], 16)
+        self.assertEqual(catalog.fat_geometry(32 * MIB)["cluster_bytes"], 1024)
+        with self.assertRaises(catalog.CatalogError):
+            catalog.fat_geometry(1000)
 
 
 # --- build, lock, export on the synthetic family -----------------------------------------------
@@ -423,7 +475,7 @@ class SyntheticTest(unittest.TestCase):
         self.assertEqual(one["boot"]["first_boot_minutes"], 2)
         self.assertEqual(one["notes"], {"/boot": "test"})
         self.assertEqual([e["path"] for e in one["firmware"]],
-                         ["rtw88/rtw8821c_fw.bin", "brcm/brcmfmac43430-sdio.board.bin",
+                         ["rtw88/rtw8821c_fw.bin", "brcm/brcmfmac43430-sdio.bin", "brcm/brcmfmac43430-sdio.board.bin",
                           "brcm/brcmfmac43430-sdio.txt", "aw88166_acf.bin"])
         self.assertEqual(one["builtin_firmware"], ["regulatory.db"])
         self.assertTrue((self.s.linux / "board/tst/devices/tst-one.board-id").is_file())
@@ -439,6 +491,35 @@ class SyntheticTest(unittest.TestCase):
         self.assertNotIn("aw88166_acf.bin", [e["path"] for e in two["firmware"]])
         self.assertEqual(two["packs"][0]["id"], "usb-wifi")
         self.assertEqual(two["packs"][0]["firmware"][0]["scope"], "pack")
+
+    def test_no_device_installable_until_its_family_enforces_the_board_check(self):
+        fp = self.s.linux / "catalog" / "families.json"
+        fams = json.loads(fp.read_text(encoding="utf-8"), object_pairs_hook=OrderedDict)
+        fams["families"]["TST"]["board_check_enforced"] = False
+        write_json(fp, fams)
+        self.s.build()
+        doc = self.cat()
+        self.assertIs(doc["families"][0]["board_check_enforced"], False)
+        for d in doc["devices"]:
+            self.assertFalse(d["installable"])
+            self.assertIn("the family's board check is not enforced yet: a card must start only on its own "
+                          "device (DEVICE-CATALOG.md 7)", d["blockers"])
+        with self.assertRaises(catalog.CatalogError) as cm:
+            self.s.lock()
+        self.assertIn("no installable device", str(cm.exception))
+        del fams["families"]["TST"]["board_check_enforced"]
+        write_json(fp, fams)
+        with self.assertRaises(catalog.CatalogError) as cm:
+            catalog.build(self.s.linux)
+        self.assertIn("needs board_check_enforced", str(cm.exception))
+
+    def test_a_device_not_built_yet_is_not_installable(self):
+        p = self.s.linux / "board" / "tst" / "devices" / "tst-two.json"
+        write_json(p, {"id": "tst-two", "model": "Test Two", "status": "imported"})
+        self.s.build()
+        two = next(d for d in self.cat()["devices"] if d["id"] == "tst-two")
+        self.assertFalse(two["installable"])
+        self.assertIn("level imported: no build of it reported yet", two["blockers"])
 
     def test_unknown_override_key_stops(self):
         write_json(self.s.linux / "catalog" / "devices" / "tst-two.json", {"id": "tst-two", "colour": "red"})
@@ -485,17 +566,23 @@ class SyntheticTest(unittest.TestCase):
     def test_lock_publishes_parts_once_by_hash(self):
         lp, _ = self.s.lock()
         lk = json.loads(lp.read_text(encoding="utf-8"))
-        names = sorted(p["name"] for p in lk["parts"].values())
+        names = sorted(p["name"] for p in lk["parts"])
         # idbloader and uboot shared by both devices; boot, root and data per device
         self.assertEqual(names, ["boot", "boot", "data", "data", "idbloader", "root", "root", "uboot"])
         one, two = lk["devices"]["tst-one"]["parts"], lk["devices"]["tst-two"]["parts"]
         self.assertEqual(one["uboot"], two["uboot"])
         self.assertNotEqual(one["root"], two["root"])
         self.assertNotIn("info", one)
-        for p in lk["parts"].values():
-            self.assertTrue((self.s.out / p["file"]).is_file())
-            bm = (self.s.out / p["bmap"]).read_bytes()
-            self.assertEqual(hashlib.sha256(bm).hexdigest(), p["bmap_sha256"])
+        by_sha = {p["sha256"]: p for p in lk["parts"]}
+        self.assertEqual(len(by_sha), len(lk["parts"]))
+        self.assertEqual(by_sha[one["root"]]["name"], "root")
+        for p in lk["parts"]:
+            z = (self.s.out / p["file"]).read_bytes()
+            self.assertEqual((len(z), hashlib.sha256(z).hexdigest()), (p["bytes"], p["sha256"]))
+            raw = z[3 + 32:]                                   # the fake compressor's frame
+            self.assertEqual((len(raw), hashlib.sha256(raw).hexdigest()), (p["image_bytes"], p["image_sha256"]))
+            bm = (self.s.out / p["bmap"]["file"]).read_bytes()
+            self.assertEqual((len(bm), hashlib.sha256(bm).hexdigest()), (p["bmap"]["bytes"], p["bmap"]["sha256"]))
             self.assertIn(b'<bmap version="2.0">', bm)
 
     def test_parts_reproduce_genimage_image(self):
@@ -525,21 +612,25 @@ class SyntheticTest(unittest.TestCase):
         self.assertEqual(fw["rtw88/rtw8821c_fw.bin"]["declared_by"], ["rtw88_8821c"])
         self.assertEqual(fw["aw88166_acf.bin"]["declared_by"], [])
         self.assertIn("aw88166_acf.bin", fw)                   # undeclared files are kept
-        self.assertTrue(any("3 of 4 files declared by no built driver" in r for r in report), report)
+        self.assertTrue(any("4 of 5 files declared by no built driver" in r for r in report), report)
         self.assertTrue(any("rtl_bt/rtl8821cs_fw.bin" in r for r in report), report)
 
     def test_fixes_tar_is_deterministic(self):
         lp, _ = self.s.lock()
         lk = json.loads(lp.read_text(encoding="utf-8"))
         tar1 = (self.s.out / lk["fixes_tar"]["file"]).read_bytes()
-        self.assertEqual(lk["fixes_tar"]["members"], ["brcm/brcmfmac43430-sdio.txt"])
+        text = b"# fixture NVRAM\nboardtype=0x0726\nboardrev=0x1202\n"
+        member = hashlib.sha256(text).hexdigest()
+        # members are named by their sha256: the installer finds a file's member by its hash
+        self.assertEqual(lk["fixes_tar"]["members"], {"brcm/brcmfmac43430-sdio.txt": member})
         shutil.rmtree(str(self.s.out))
         self.s.lock()
         self.assertEqual((self.s.out / lk["fixes_tar"]["file"]).read_bytes(), tar1)
         with tarfile.open(fileobj=io.BytesIO(tar1)) as t:
-            m = t.getmember("brcm/brcmfmac43430-sdio.txt")
+            self.assertEqual(t.getnames(), [member])
+            m = t.getmember(member)
             self.assertEqual((m.mtime, m.uid, m.gid, m.mode), (1700000000, 0, 0, 0o644))
-            self.assertEqual(t.extractfile(m).read(), b"# fixture NVRAM\nboardtype=0x0726\nboardrev=0x1202\n")
+            self.assertEqual(t.extractfile(m).read(), text)
         self.assertEqual(catalog.fixes_tar({"b": b"2", "a": b"1"}, 5), catalog.fixes_tar({"a": b"1", "b": b"2"}, 5))
 
     def export(self) -> List[Path]:
@@ -555,23 +646,103 @@ class SyntheticTest(unittest.TestCase):
     def test_cards_json_matches_schema(self):
         versioned, _ = self.export()
         doc = json.loads(versioned.read_text(encoding="utf-8"))
-        schema = json.loads((LINUX / "schema" / "cards.schema.json").read_text(encoding="utf-8"))
-        self.assertEqual(catalog.devicejson.validate(doc, schema), [])
+        self.assertEqual(catalog.devicejson.validate(doc, cards_schema()), [])
         self.assertEqual(doc["kind"], "thimsy-linux-cards")
+        self.assertEqual(doc["source_date_epoch"], 1700000000)
+        self.assertEqual(doc["sources"], {"rocknix_tag": "20261101", "rocknix_commit": COMMIT,
+                                          "linux_firmware_tag": LF})
+
+    def test_cards_json_has_the_installers_shape(self):
+        """The shape linuxcat.rs reads (installer docs/engine-protocol.md, "The cards file")."""
+        versioned, _ = self.export()
+        doc = json.loads(versioned.read_text(encoding="utf-8"))
+        self.assertEqual(list(doc), ["kind", "format", "release", "manifest_version", "min_installer",
+                                     "source_date_epoch", "sources", "fixes", "layouts", "parts", "questions",
+                                     "devices"])
         one = next(d for d in doc["devices"] if d["id"] == "tst-one")
-        self.assertTrue(one["installable"])
-        self.assertEqual(sorted(one["parts"]), ["boot", "data", "idbloader", "root", "uboot"])
+        self.assertNotIn("installable", one)
+        self.assertNotIn("blockers", one)
+        self.assertEqual(one["level"], "built")
+        self.assertEqual(one["soc"], "Test SoC")
+        # parts: a list, each once; a card names its parts by the compressed file's sha256
+        parts = {p["sha256"]: p for p in doc["parts"]}
+        self.assertEqual(len(parts), len(doc["parts"]))
+        card = one["card"]
+        self.assertEqual(list(card), ["layout", "min_bytes", "recommended_bytes", "parts", "pinned_guids",
+                                      "info_serial"])
+        self.assertEqual(sorted(card["parts"]), ["boot", "data", "idbloader", "root", "uboot"])
+        root = parts[card["parts"]["root"]]
+        self.assertEqual(root["name"], "root")
+        self.assertEqual(root["urls"], ["https://example.invalid/releases/download/v0/" + root["file"]])
+        self.assertEqual(root["bmap"]["urls"], ["https://example.invalid/releases/download/v0/" + root["bmap"]["file"]])
+        self.assertEqual(card["pinned_guids"]["disk"], gpt_check.pinned_guid(RELEASE, "tst-one", "disk"))
+        self.assertEqual(sorted(card["pinned_guids"]["entries"]), ["boot", "data", "info", "root", "uboot"])
+        self.assertEqual(card["pinned_guids"]["entries"]["info"], gpt_check.pinned_guid(RELEASE, "tst-one", "part:info"))
+        self.assertEqual(card["info_serial"], catalog.card_image.volume_serial(RELEASE, "tst-one"))
+        # the layout: raw regions, the table's entries (info has no part), games, the info volume
+        lay = doc["layouts"]["tst"]
+        self.assertEqual(list(lay), ["image_bytes", "games_start", "regions", "entries", "info"])
+        self.assertEqual(lay["image_bytes"], 17 * MIB)
+        self.assertEqual(lay["games_start"], 18 * MIB)
+        self.assertEqual(lay["regions"], [{"name": "idbloader", "offset": 32 * 1024, "bytes": 8160 * 1024,
+                                           "part": "idbloader"}])
+        self.assertEqual([e["name"] for e in lay["entries"]], ["uboot", "boot", "root", "data", "info"])
+        info = lay["entries"][-1]
+        self.assertEqual(info, {"name": "info", "type_guid": "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7",
+                                "offset": 15 * MIB, "bytes": MIB})
+        self.assertEqual(lay["entries"][2]["part"], "root")
+        self.assertEqual(lay["info"]["label"], "THIMSY-INFO")
+        self.assertEqual(lay["info"]["readme"],
+                         (LINUX / catalog.README_TEMPLATE).read_text(encoding="utf-8"))
+        for ph in ("@MODEL@", "@VERSION@", "@DEVICE@"):
+            self.assertIn(ph, lay["info"]["readme"])
+        # firmware: a fixes-tar file names its member (its sha256) in source, and has no URL
         txt = next(f for f in one["firmware"] if f["path"] == "brcm/brcmfmac43430-sdio.txt")
         self.assertEqual(txt["urls"], [])
-        self.assertEqual(txt["fixes_tar_member"], "brcm/brcmfmac43430-sdio.txt")
-        lay = doc["layouts"]["tst"]
-        self.assertEqual(lay["info"], {"index": 5, "offset": 15 * MIB, "size": MIB, "fat": "fat12",
-                                       "label": "THIMSY-INFO"})
-        self.assertEqual(lay["games"]["start"], 18 * MIB)
-        self.assertEqual(lay["games"]["index"], 6)
-        self.assertEqual(lay["pinned_guids"]["tst-one"]["disk"], gpt_check.pinned_guid(RELEASE, "tst-one", "disk"))
-        part = doc["parts"][one["parts"]["root"]]
-        self.assertTrue(part["url"].startswith("https://example.invalid/releases/download/v0/thimsy-linux-"))
+        self.assertNotIn("fixes_tar_member", txt)
+        self.assertEqual(txt["source"], {"kind": "thimsy-release", "path": "brcm/brcmfmac43430-sdio.txt",
+                                         "made_from": PATCH, "member": txt["sha256"]})
+        self.assertEqual(doc["fixes"]["urls"], ["https://example.invalid/releases/download/v0/" + doc["fixes"]["file"]])
+        link = next(f for f in one["firmware"] if f["path"] == "brcm/brcmfmac43430-sdio.board.bin")
+        target = next(f for f in one["firmware"] if f["path"] == "brcm/brcmfmac43430-sdio.bin")
+        self.assertEqual(link["link_to"], target["path"])
+        self.assertEqual((link["bytes"], link["sha256"]), (target["bytes"], target["sha256"]))
+        rtw = one["firmware"][0]
+        self.assertEqual(list(rtw), ["path", "purpose", "driver", "load", "scope", "declared_by", "source",
+                                     "licence", "licence_files", "origin", "bytes", "sha256", "urls"])
+        self.assertEqual(rtw["source"], {"kind": "linux-firmware", "tag": LF, "path": "rtw88/rtw8821c_fw.bin"})
+        aw = next(f for f in one["firmware"] if f["path"] == "aw88166_acf.bin")
+        self.assertEqual(aw["source"]["commit"], "925dfb5efbe5d6c3ca654f81e3e1f367f8492777")
+        self.assertEqual(one["builtin_firmware"], [{"path": "regulatory.db"}])
+        self.assertEqual(one["boot"]["board_id"]["adc"]["value"], 100)
+
+    def test_cards_json_for_a_device_not_locked(self):
+        """A device the lock does not hold has no card, no firmware and no packs; the installer
+        does not offer it."""
+        p = self.s.linux / "catalog" / "devices" / "tst-two.json"
+        o = json.loads(p.read_text(encoding="utf-8"))
+        o["boot"]["board_id"] = None
+        write_json(p, o)
+        self.s.build()
+        versioned, _ = self.export()
+        doc = json.loads(versioned.read_text(encoding="utf-8"))
+        self.assertEqual(catalog.devicejson.validate(doc, cards_schema()), [])
+        two = next(d for d in doc["devices"] if d["id"] == "tst-two")
+        self.assertIsNone(two["card"])
+        self.assertEqual((two["firmware"], two["packs"]), ([], []))
+        self.assertIsNone(two["boot"]["board_id"])
+        self.assertEqual(sorted(doc["layouts"]), ["tst"])
+
+    def test_lock_fails_when_the_fetched_firmware_does_not_fit_the_info_fat(self):
+        big = b"x" * (2 * MIB)                  # the synthetic info FAT is 1 MiB
+        f = self.s.fetcher(**{u: big for u in lf_url("rtw88/rtw8821c_fw.bin")})
+        with self.assertRaises(catalog.CatalogError) as cm:
+            self.s.lock(f)
+        self.assertIn("tst-one: the firmware does not fit the 1048576-byte info FAT", str(cm.exception))
+        # the catalog's own check could not see it: the sizes were not known before the lock
+        self.assertEqual(catalog.check(self.s.linux)[0], [])
+        lp, report = self.s.lock()                              # the real sizes fit
+        self.assertTrue(any(r.startswith("tst-one: info FAT ") and "(512 bytes each)" in r for r in report), report)
 
     def test_cards_sample_golden(self):
         """fixtures/catalog/cards-sample.json: the synthetic family's cards file, the sample the
@@ -614,6 +785,35 @@ class SyntheticTest(unittest.TestCase):
         self.assertIn("<BlocksCount> 5 </BlocksCount>", text)
         field = text.split("<BmapFileChecksum> ")[1].split(" ")[0]
         self.assertEqual(hashlib.sha256(text.replace(field, "0" * 64).encode()).hexdigest(), field)
+
+
+class CardsSchemaTest(unittest.TestCase):
+    def test_cards_sample_validates_against_the_schema(self):
+        """fixtures/catalog/cards-sample.json (the sample the installer's tests copy) is a valid
+        cards file by schema/cards.schema.json."""
+        doc = json.loads((LINUX / "tests" / "fixtures" / "catalog" / "cards-sample.json").read_text(encoding="utf-8"))
+        self.assertEqual(catalog.devicejson.validate(doc, cards_schema()), [])
+        self.assertTrue(any(d.get("card") for d in doc["devices"]))
+
+    def test_schema_refuses_what_the_installer_refuses(self):
+        doc = json.loads((LINUX / "tests" / "fixtures" / "catalog" / "cards-sample.json").read_text(encoding="utf-8"))
+        schema = cards_schema()
+        bad = json.loads(json.dumps(doc))
+        bad["devices"][0]["installable"] = True                 # an unknown field
+        self.assertTrue(catalog.devicejson.validate(bad, schema))
+        bad = json.loads(json.dumps(doc))
+        bad["devices"][0]["level"] = "imported"                  # not one of the installer's levels
+        self.assertTrue(catalog.devicejson.validate(bad, schema))
+        bad = json.loads(json.dumps(doc))
+        fw = next(d for d in bad["devices"] if d["firmware"])["firmware"][0]
+        fw["fixes_tar_member"] = "x"                              # the member belongs in source
+        self.assertTrue(catalog.devicejson.validate(bad, schema))
+        bad = json.loads(json.dumps(doc))
+        bad["parts"] = {p["sha256"]: p for p in bad["parts"]}     # parts are a list
+        self.assertTrue(catalog.devicejson.validate(bad, schema))
+        bad = json.loads(json.dumps(doc))
+        del bad["source_date_epoch"]
+        self.assertTrue(catalog.devicejson.validate(bad, schema))
 
 
 class UrlsTest(unittest.TestCase):

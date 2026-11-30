@@ -19,16 +19,20 @@ docs/linux/DEVICE-CATALOG.md is the design. In short:
   hashes. It also writes board/<family>/devices/<id>.board-id, the board identity
   S04board checks (section 7). No network.
 * check: the schema and the rules of section 4.5 (FAT-safe paths, no case-only clashes,
-  the firmware fits the family's info FAT by the spec's count, status rules). --release
-  also refuses an imported device that is not installable. No network.
+  link targets on the card, the firmware fits the family's info FAT by the spec's count,
+  status rules, no installable device of a family whose board check is not enforced).
+  --release also refuses an imported device that is not installable. No network.
 * lock: at release time, with the network, after the images are built: every firmware
   file of every installable device fetched once by its URLs and pinned by size and
   sha256; the release's -firmware-fixes.tar; each device's card parts (D13) compressed
   with their bmap, named by hash, listed once; the parity check of the parts against
-  genimage's image. Writes thimsy-linux-<release>-lock.json and the assets.
+  genimage's image; each device's default firmware counted against its info FAT with the
+  fetched sizes. Writes thimsy-linux-<release>-lock.json and the assets.
 * export: the catalog and the lock make thimsy-linux-<release>-cards.json and the same
   bytes as thimsy-linux-cards.json (for the fixed linux-cards release tag), format 1,
-  schema/cards.schema.json. The installer reads only that file. No network.
+  schema/cards.schema.json, in the shape the installer's linuxcat.rs reads (installer
+  docs/engine-protocol.md, "The cards file (format 1)"). The installer reads only that
+  file. No network.
 
 Standard library only; Python 3.8+.
 """
@@ -53,6 +57,7 @@ LINUX = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "thimsy-import"))
 
+import card_image  # noqa: E402
 import gpt_check  # noqa: E402
 from thimsy_import import devicejson  # noqa: E402
 from thimsy_import import firmware as fwmod  # noqa: E402
@@ -63,6 +68,7 @@ INDEX = "generated/catalog-index.json"
 FAMILIES = "catalog/families.json"
 OVERRIDES = "catalog/devices"
 CATALOG = "catalog/catalog.json"
+README_TEMPLATE = "board/common/card-info/README.txt"
 MIB = 1024 * 1024
 FAT_BAD = set('"*:<>?\\|')
 PART_OF_IMAGE = OrderedDict([("idbloader.img", "idbloader"), ("u-boot.itb", "uboot"),
@@ -133,13 +139,16 @@ def _reading_firmware(fam: str, fam_cfg: dict, families: dict, rocknix_commit: s
     r = fam_cfg.get("firmware_reading") or {}
     note = r.get("note") or ""
     if r.get("patterns") != "any.dat":
-        return None, ("Firmware list not read: %s The import lists it." % note).strip()
+        if note:
+            return None, "Firmware list not read yet: %s%s The import will list the files." % (note[:1].lower(), note[1:])
+        return None, "Firmware list not read yet. The import will list the files."
     any_dat = families["any_dat"]
     out = []
-    for driver, pat in any_dat["lines"]:
+    for comment, pat in any_dat["lines"]:
         e = fwmod.Entry(pat, "file", OrderedDict([("kind", "linux-firmware"), ("tag", None), ("path", pat)]),
                         ["%s: %s (read on GitHub)" % (any_dat["path"], pat)])
-        e.driver = driver
+        e.comment = comment or None
+        e.driver = fwmod.dat_driver(comment)
         e.unexpanded = bool(re.search(r"[*?\[]", pat))
         e.licence_note = "not known until the import reads linux-firmware's WHENCE"
         out.append(e.to_json())
@@ -236,6 +245,9 @@ def build(linux: Path) -> Tuple["OrderedDict[str, bytes]", List[str]]:
         cfg = families["families"].get(FAM)
         if cfg is None:
             raise CatalogError("%s has no entry for %s" % (FAMILIES, FAM))
+        enforced = cfg.get("board_check_enforced")
+        if not isinstance(enforced, bool):
+            raise CatalogError("%s: %s needs board_check_enforced, true or false" % (FAMILIES, FAM))
         gen_fw_path = linux / "generated" / fam / "firmware.json"
         gen_fw = read_json(gen_fw_path) if gen_fw_path.is_file() else None
         gen_cat_path = linux / "generated" / fam / "catalog.json"
@@ -269,7 +281,8 @@ def build(linux: Path) -> Tuple["OrderedDict[str, bytes]", List[str]]:
                     ("answers", [OrderedDict([("value", v), ("text", a["text"]), ("how_to_tell", a["how_to_tell"]),
                                               ("picture", a["picture"])]) for v, a in q["answers"].items()])]))
         fdoc = OrderedDict([("family", fam), ("soc", cfg["soc"]), ("target_arch", cfg["target_arch"]),
-                            ("wave", cfg["wave"]), ("layout", cfg.get("layout")), ("info_mib", cfg.get("info_mib")),
+                            ("wave", cfg["wave"]), ("board_check_enforced", enforced),
+                            ("layout", cfg.get("layout")), ("info_mib", cfg.get("info_mib")),
                             ("questions", questions), ("firmware_source", fw_source), ("firmware_lists", lists)])
         meas = (cfg.get("firmware_reading") or {}).get("measured")
         if meas:
@@ -328,8 +341,13 @@ def build(linux: Path) -> Tuple["OrderedDict[str, bytes]", List[str]]:
             blockers = []
             if status != "imported":
                 blockers.append("status %s" % status)
+            if level in ("none", "imported"):
+                blockers.append("level %s: no build of it reported yet" % level)
             if boot.get("board_id") is None:
                 blockers.append("no board identity (DEVICE-CATALOG.md 7)")
+            if not enforced:
+                blockers.append("the family's board check is not enforced yet: a card must start only on "
+                                "its own device (DEVICE-CATALOG.md 7)")
             if fw is None:
                 blockers.append("firmware list not read")
             elif any(e.get("unexpanded") for e in fw):
@@ -422,24 +440,34 @@ def board_id_text(dev: dict) -> str:
 # --- the FAT count ------------------------------------------------------------------------
 
 def fat_geometry(part_bytes: int) -> Dict[str, int]:
-    """The info FAT's shape for a partition size (DEVICE-CATALOG.md 6.1, 6.1.1): FAT16 at
-    16 MiB and more, FAT12 below; 512-byte sectors, 1 reserved sector, two FATs, 512 root
-    entries; the smallest cluster that keeps the count inside the FAT type's limit."""
-    sectors = part_bytes // 512
+    """The info FAT's shape for a partition size (DEVICE-CATALOG.md 6.1, 6.1.1), by the rule
+    the installer's fatpack.rs uses: FAT16 from 16 MiB, FAT12 below; 512-byte sectors, 1
+    reserved sector, two FATs, 512 root entries; the smallest power-of-two cluster that gives
+    a FAT12 of 16 to 4,068 clusters or a FAT16 of 4,101 to 32,768 clusters (4 KiB clusters at
+    128 MiB). card_image.py's 1 MiB FAT12 (one sector a cluster) is this rule's answer too."""
+    if part_bytes % 512 or part_bytes // 512 < 64:
+        raise CatalogError("an info partition of %d bytes is not supported" % part_bytes)
+    total = part_bytes // 512
     bits = 16 if part_bytes >= 16 * MIB else 12
-    limit = 65524 if bits == 16 else 4084
     root_sectors = 512 * 32 // 512
+    low, high = (4085 + 16, 32768) if bits == 16 else (16, 4085 - 17)
     spc = 1
-    while True:
-        approx = sectors // spc
-        fat_sectors = ((approx + 2) * bits // 8 + 511) // 512
-        clusters = (sectors - 1 - 2 * fat_sectors - root_sectors) // spc
-        if clusters <= limit:
-            break
+    while spc <= 128:
+        fat_sectors = 1
+        while True:
+            used = 1 + 2 * fat_sectors + root_sectors
+            if used >= total:
+                clusters = 0
+                break
+            clusters = (total - used) // spc
+            need = (clusters + 2) * 2 if bits == 16 else ((clusters + 2) * 3 + 1) // 2
+            if (need + 511) // 512 <= fat_sectors:
+                break
+            fat_sectors += 1
+        if low <= clusters <= high:
+            return {"bits": bits, "cluster_bytes": spc * 512, "clusters": clusters, "root_entries": 512}
         spc *= 2
-        if spc > 128:
-            raise CatalogError("no FAT%d cluster size fits %d bytes" % (bits, part_bytes))
-    return {"bits": bits, "cluster_bytes": spc * 512, "clusters": clusters, "root_entries": 512}
+    raise CatalogError("no FAT%d cluster size fits %d bytes" % (bits, part_bytes))
 
 
 def _dir_entries(name: str) -> int:
@@ -553,6 +581,8 @@ def check(linux: Path, *, release: bool = False, sizes: Optional[Dict[str, Dict[
             problems.append("%s: %s needs a reason" % (did, d["status"]))
         if d["installable"] != (not d["blockers"]):
             problems.append("%s: installable does not match its blockers" % did)
+        if d["installable"] and not fam["board_check_enforced"]:
+            problems.append("%s: installable, but the family's board check is not enforced" % did)
         if d["variant_of"]:
             variants.setdefault((d["family"], d["variant_of"]), []).append(json.dumps(d["variant"], sort_keys=True))
         fw = d["firmware"]
@@ -573,6 +603,10 @@ def check(linux: Path, *, release: bool = False, sizes: Optional[Dict[str, Dict[
                 problems.append("%s: %r and %r differ only by case (the FAT is case insensitive)"
                                 % (did, lower[key], e["path"]))
             lower[key] = e["path"]
+        paths = {e["path"] for e in fw} | {e["path"] for p in d["packs"] for e in p["firmware"]}
+        for e in list(fw) + [e for p in d["packs"] for e in p["firmware"]]:
+            if e.get("link_to") and e["link_to"] not in paths:
+                problems.append("%s: %s links to %s, which is not on the card" % (did, e["path"], e["link_to"]))
         if d["installable"] or (release and d["status"] == "imported"):
             if fam["info_mib"]:
                 ok, how = pack_fits([e for e in fw if not e.get("unexpanded")], fam["info_mib"] * MIB,
@@ -833,7 +867,9 @@ def lock(linux: Path, release: str, images: Path, out: Path, fetcher, *, compres
     patches: Dict[str, str] = {}
     declared = read_modinfo(modinfo)
     dev_out: "OrderedDict[str, OrderedDict]" = OrderedDict()
-    parts: "OrderedDict[str, OrderedDict]" = OrderedDict()
+    parts: List["OrderedDict"] = []
+    parts_by_image: Dict[str, "OrderedDict"] = {}
+    lf_tags = set()
     fams = {f["family"]: f for f in cat["families"]}
     for d in devices:
         entries = list(d["firmware"]) + [e for p in d["packs"] for e in p["firmware"]]
@@ -841,6 +877,8 @@ def lock(linux: Path, release: str, images: Path, out: Path, fetcher, *, compres
         for e in entries:
             src = e["source"]
             key = source_key(src)
+            if src["kind"] == "linux-firmware" and src.get("tag"):
+                lf_tags.add(src["tag"])
             if key not in files:
                 if src["kind"] == "thimsy-release":
                     mf = e.get("made_from") or {}
@@ -872,9 +910,21 @@ def lock(linux: Path, release: str, images: Path, out: Path, fetcher, *, compres
             if missing:
                 report.append("%s: drivers declare %d file(s) the list lacks: %s"
                               % (d["id"], len(missing), ", ".join(missing[:10])))
-        # the card's parts
         fam = fams[d["family"]]
         layout = layout_info(linux, fam["layout"])
+        # the default firmware (the device's files and its default packs) fits the info FAT,
+        # counted with the bytes just fetched (a link_to entry is a copy of its target)
+        info = next((p for p in layout["partitions"] if p["name"] == "info"), None)
+        if info is None:
+            raise CatalogError("%s: the layout %s has no info partition" % (d["id"], fam["layout"]))
+        default = list(d["firmware"]) + [e for p in d["packs"] if p["default"] for e in p["firmware"]]
+        sizes = {e["path"]: files[source_key(e["source"])]["bytes"] for e in default}
+        ok, how = pack_fits([OrderedDict([("path", e["path"])]) for e in default], info["size"], sizes)
+        if not ok:
+            raise CatalogError("%s: the firmware does not fit the %d-byte info FAT (%s)"
+                               % (d["id"], info["size"], how))
+        report.append("%s: info FAT %s" % (d["id"], how))
+        # the card's parts
         cards = images / "cards" / d["id"]
         part_files: Dict[str, Path] = {}
         dparts: "OrderedDict[str, str]" = OrderedDict()
@@ -888,42 +938,51 @@ def lock(linux: Path, release: str, images: Path, out: Path, fetcher, *, compres
             part_files[p["name"]] = src
             raw = src.read_bytes()
             h = sha256(raw)
-            if h not in parts:
+            if h not in parts_by_image:
                 z = compress(raw)
                 bm = bmap(raw)
                 fname = "thimsy-linux-%s-%s-%s.zst" % (release, name, h[:12])
+                bname = fname[:-4] + ".bmap"
                 (out / fname).write_bytes(z)
-                (out / (fname[:-4] + ".bmap")).write_bytes(bm)
-                parts[h] = OrderedDict([("name", name), ("file", fname), ("bytes", len(raw)), ("sha256", h),
-                                        ("zst_bytes", len(z)), ("zst_sha256", sha256(z)),
-                                        ("bmap", fname[:-4] + ".bmap"), ("bmap_sha256", sha256(bm))])
-            elif parts[h]["name"] != name:
-                raise CatalogError("%s: the same bytes as part %s are used as %s" % (d["id"], parts[h]["name"], name))
-            dparts[name] = h
-        info = cards / INFO_IMAGE
+                (out / bname).write_bytes(bm)
+                rec = OrderedDict([("name", name), ("file", fname), ("bytes", len(z)), ("sha256", sha256(z)),
+                                   ("image_bytes", len(raw)), ("image_sha256", h),
+                                   ("bmap", OrderedDict([("file", bname), ("bytes", len(bm)),
+                                                         ("sha256", sha256(bm))]))])
+                parts_by_image[h] = rec
+                parts.append(rec)
+            elif parts_by_image[h]["name"] != name:
+                raise CatalogError("%s: the same bytes as part %s are used as %s"
+                                   % (d["id"], parts_by_image[h]["name"], name))
+            dparts[name] = parts_by_image[h]["sha256"]
+        info_img = cards / INFO_IMAGE
         img = images / ("thimsy-%s.img" % d["id"])
         if not img.is_file():
             raise CatalogError("%s: missing genimage's image %s" % (d["id"], img))
-        probs = parity(img, layout, part_files, info if info.is_file() else None, release, d["id"])
+        probs = parity(img, layout, part_files, info_img if info_img.is_file() else None, release, d["id"])
         if probs:
             raise CatalogError("%s: the parts do not give genimage's image:\n  %s" % (d["id"], "\n  ".join(probs)))
         dev_out[d["id"]] = OrderedDict([("parts", dparts), ("firmware", dfw)])
     tar_rec = None
     if fixes:
-        tar = fixes_tar(fixes, epoch)
+        # members named by their sha256: the installer finds a file's member by its hash
+        tar = fixes_tar({sha256(data): data for data in fixes.values()}, epoch)
         tname = "thimsy-linux-%s-firmware-fixes.tar" % release
         (out / tname).write_bytes(tar)
         tar_rec = OrderedDict([("file", tname), ("bytes", len(tar)), ("sha256", sha256(tar)),
-                               ("members", sorted(fixes))])
+                               ("members", OrderedDict((p, sha256(fixes[p])) for p in sorted(fixes)))])
     mv = 1
     if previous is not None and previous.is_file():
         prev = read_json(previous)
         if prev.get("release") == release:
             mv = int(prev.get("manifest_version", 0)) + 1
+    sources = OrderedDict([("rocknix_tag", cat["rocknix"]["tag"]), ("rocknix_commit", rcommit)])
+    if lf_tags:
+        sources["linux_firmware_tag"] = ", ".join(sorted(lf_tags))
     doc = OrderedDict([("format", 1), ("kind", "thimsy-linux-lock"), ("release", release),
-                       ("manifest_version", mv),
+                       ("manifest_version", mv), ("source_date_epoch", epoch),
                        ("catalog_sha256", sha256((linux / CATALOG).read_bytes())),
-                       ("rocknix", cat["rocknix"]), ("files", files), ("parts", parts),
+                       ("rocknix", cat["rocknix"]), ("sources", sources), ("files", files), ("parts", parts),
                        ("fixes_tar", tar_rec), ("devices", dev_out), ("report", report)])
     lp = out / ("thimsy-linux-%s-lock.json" % release)
     lp.write_text(jdump(doc), encoding="utf-8", newline="\n")
@@ -932,42 +991,89 @@ def lock(linux: Path, release: str, images: Path, out: Path, fetcher, *, compres
 
 # --- export ------------------------------------------------------------------------------------
 
-def layout_doc(lay: dict, devices: List[str], release: str) -> "OrderedDict":
+# The installer's levels (linuxcat.rs Level): "imported" is the catalog's own step before a
+# build, and the installer counts it as none.
+CARDS_LEVELS = {"none": "none", "imported": "none", "built": "built", "boots": "boots", "works": "works",
+                "certified": "certified"}
+
+
+def layout_doc(lay: dict, readme: str) -> "OrderedDict":
+    """A family's layout as the installer reads it (engine-protocol.md, the cards file):
+    the raw regions outside the table, the table's entries in order (info has no part: the
+    installer makes it), the games start and the info volume's label and README."""
     regions = []
-    info = None
-    last = None
-    n = 0
+    entries = []
     for p in lay["partitions"]:
-        r = OrderedDict([("name", p["name"]), ("offset", p["offset"]), ("size", p["size"])])
+        part = PART_OF_IMAGE.get(p["image"] or "")
         if p["in_table"]:
-            n += 1
-            r["index"] = n
-            r["type"] = p["type"]
+            e = OrderedDict([("name", p["name"]), ("type_guid", p["type"]), ("offset", p["offset"]),
+                             ("bytes", p["size"])])
+            if part is not None and p["name"] != "info":
+                e["part"] = part
+            entries.append(e)
+        elif part is None:
+            raise CatalogError("layout %s: the raw region %s has no part" % (lay["name"], p["name"]))
         else:
-            r["index"] = None
-            r["type"] = None
-        r["part"] = PART_OF_IMAGE.get(p["image"] or "")
-        if p["name"] == "info":
-            info = OrderedDict([("index", n), ("offset", p["offset"]), ("size", p["size"]),
-                                ("fat", "fat16" if p["size"] >= 16 * MIB else "fat12"),
-                                ("label", "THIMSY-INFO")])
-        regions.append(r)
-        if p["in_table"]:
-            last = p
-    if info is None or last is None:
+            regions.append(OrderedDict([("name", p["name"]), ("offset", p["offset"]), ("bytes", p["size"]),
+                                        ("part", part)]))
+    if not entries or not any(e["name"] == "info" for e in entries):
         raise CatalogError("layout %s has no info entry" % lay["name"])
-    end = last["offset"] + last["size"]
-    names = [p["name"] for p in lay["partitions"] if p["in_table"]]
-    return OrderedDict([("image_bytes", lay["size"]), ("sector_bytes", 512), ("regions", regions),
-                        ("info", info),
-                        ("games", OrderedDict([("index", n + 1), ("start", end + gpt_check.GAMES_GAP_MIB * MIB),
-                                               ("label", "THIMSY")])),
-                        ("pinned_guids", OrderedDict((d, gpt_check.pinned_guids(release, d, names))
-                                                     for d in devices))])
+    end = entries[-1]["offset"] + entries[-1]["bytes"]
+    return OrderedDict([("image_bytes", lay["size"]), ("games_start", end + gpt_check.GAMES_GAP_MIB * MIB),
+                        ("regions", regions), ("entries", entries),
+                        ("info", OrderedDict([("label", card_image.INFO_LABEL), ("readme", readme)]))])
+
+
+def made_from_text(mf: Optional[dict]) -> Optional[str]:
+    """The catalog's made_from as the installer's one string: the patch's path, or the fix."""
+    if not mf:
+        return None
+    if mf.get("patch"):
+        return mf["patch"]
+    if mf.get("fix"):
+        return " ".join(["fix", mf["fix"]] + ([mf["from"]] if mf.get("from") else []))
+    return "; ".join("%s %s" % (k, v) for k, v in mf.items())
+
+
+def cards_source(e: dict, rocknix: dict, member: Optional[str]) -> "OrderedDict":
+    """A firmware entry's source as the installer reads it (linuxcat.rs FwSource): kind,
+    tag or commit, repo, path, replaces, made_from, and the fixes tar's member."""
+    s = e["source"]
+    kind = s["kind"]
+    out = OrderedDict([("kind", kind)])
+    if kind == "linux-firmware":
+        out["tag"] = s.get("tag")
+    elif kind == "rocknix":
+        out["tag"] = rocknix["tag"]
+        out["commit"] = rocknix["commit"]
+    elif kind == "rocknix-extra-firmware":
+        out["commit"] = s["commit"]
+    elif kind == "upstream":
+        out["repo"] = s.get("repo")
+        out["commit"] = s.get("commit")
+    out["path"] = s["path"]
+    if e.get("replaces"):
+        out["replaces"] = e["replaces"]
+    mf = made_from_text(e.get("made_from"))
+    if mf:
+        out["made_from"] = mf
+    if kind == "thimsy-release":
+        out["member"] = member
+    return out
+
+
+def boot_doc(boot: dict) -> Optional["OrderedDict"]:
+    """The boot facts when every one the installer needs is known, else None."""
+    if any(boot.get(k) is None for k in ("slots", "slot", "internal", "start", "back_to_internal",
+                                          "first_boot_minutes")):
+        return None
+    return OrderedDict((k, boot[k]) for k in ("slots", "slot", "slot_label", "internal", "start",
+                                              "back_to_internal", "first_boot_minutes", "board_id"))
 
 
 def export(linux: Path, lock_path: Path, assets_url: str, out: Path, min_installer: str = "0.1.0") -> List[Path]:
-    """Write thimsy-linux-<release>-cards.json and thimsy-linux-cards.json (the same bytes)."""
+    """Write thimsy-linux-<release>-cards.json and thimsy-linux-cards.json (the same bytes), in
+    the shape the installer's linuxcat.rs reads (engine-protocol.md, "The cards file")."""
     if not re.match(r"^(https://|file://)\S+/$", assets_url):
         raise CatalogError("--assets-url must be an https:// (or test file://) URL ending in /")
     cat = read_json(linux / CATALOG)
@@ -976,63 +1082,101 @@ def export(linux: Path, lock_path: Path, assets_url: str, out: Path, min_install
         raise CatalogError("%s is not a format 1 lock" % lock_path)
     if lk["catalog_sha256"] != sha256((linux / CATALOG).read_bytes()):
         raise CatalogError("the catalog changed since the lock: lock again")
+    readme_path = linux / README_TEMPLATE
+    if not readme_path.is_file():
+        raise CatalogError("missing %s" % readme_path)
+    readme = readme_path.read_text(encoding="utf-8")
     release = lk["release"]
     fams = {f["family"]: f for f in cat["families"]}
-    by_fam: Dict[str, List[str]] = {}
-    for did in lk["devices"]:
-        d = next(x for x in cat["devices"] if x["id"] == did)
-        by_fam.setdefault(d["family"], []).append(did)
     layouts = OrderedDict()
-    for fam in sorted(by_fam):
-        layouts[fam] = layout_doc(layout_info(linux, fams[fam]["layout"]), by_fam[fam], release)
-    parts = OrderedDict()
-    for h, p in lk["parts"].items():
+    for fam in sorted({d["family"] for d in cat["devices"] if d["id"] in lk["devices"]}):
+        layouts[fam] = layout_doc(layout_info(linux, fams[fam]["layout"]), readme)
+    parts = []
+    for p in lk["parts"]:
         q = OrderedDict(p)
-        q["url"] = assets_url + p["file"]
-        q["bmap_url"] = assets_url + p["bmap"]
-        parts[h] = q
+        q["urls"] = [assets_url + p["file"]]
+        bm = OrderedDict(p["bmap"])
+        bm["urls"] = [assets_url + bm["file"]]
+        q["bmap"] = bm
+        parts.append(q)
     tar = lk.get("fixes_tar")
-    tar_url = (assets_url + tar["file"]) if tar else None
     devices = []
     for d in cat["devices"]:
-        dd = OrderedDict()
-        for k in ("id", "family", "image", "dtb", "name", "maker", "status", "reason", "level", "wave",
-                  "variant_of", "variant", "card", "boot"):
-            dd[k] = d[k]
         locked = lk["devices"].get(d["id"])
-        dd["installable"] = locked is not None
-        dd["blockers"] = d["blockers"] if locked is None else []
+        dd = OrderedDict()
+        for k in ("id", "family", "image", "dtb", "model", "name", "maker"):
+            dd[k] = d[k]
+        dd["soc"] = fams[d["family"]]["soc"]
+        dd["status"] = d["status"]
+        dd["reason"] = d["reason"]
+        dd["level"] = CARDS_LEVELS[d["level"]]
+        for k in ("wave", "variant_of", "variant"):
+            dd[k] = d[k]
+        dd["card"] = None
+        dd["boot"] = boot_doc(d["boot"])
+        dd["firmware"] = []
+        dd["packs"] = []
         if locked is not None:
-            dd["parts"] = locked["parts"]
+            lay = layouts[d["family"]]
+            if d["card"]["min_bytes"] <= lay["games_start"]:
+                raise CatalogError("%s: min_bytes %d leaves no room for games (they start at %d)"
+                                   % (d["id"], d["card"]["min_bytes"], lay["games_start"]))
+            if dd["boot"] is None:
+                raise CatalogError("%s: locked without all of its boot facts" % d["id"])
+            names = [e["name"] for e in lay["entries"]]
+            g = gpt_check.pinned_guids(release, d["id"], names)
+            dd["card"] = OrderedDict([("layout", d["family"]), ("min_bytes", d["card"]["min_bytes"]),
+                                      ("recommended_bytes", d["card"]["recommended_bytes"]),
+                                      ("parts", locked["parts"]),
+                                      ("pinned_guids", OrderedDict([("disk", g["disk"]),
+                                                                    ("entries", OrderedDict((n, g[n]) for n in names))])),
+                                      ("info_serial", card_image.volume_serial(release, d["id"]))])
 
             def locked_fw(e: dict) -> "OrderedDict":
-                rec = lk["files"][locked["firmware"][e["path"]]["source"]]
-                f = OrderedDict([("path", e["path"]), ("purpose", e["purpose"]), ("bytes", rec["bytes"]),
-                                 ("sha256", rec["sha256"]),
-                                 ("urls", [u for u in rec["urls"] if not u.startswith("fixes-tar:")])])
-                if e["source"]["kind"] == "thimsy-release":
-                    f["fixes_tar_member"] = e["source"]["path"]
-                f["source"] = ("%s %s" % (e["source"]["kind"], e["source"].get("tag") or e["source"].get("commit")
-                                          or "")).strip()
-                f["licence"] = e["licence"]
+                lf = locked["firmware"][e["path"]]
+                rec = lk["files"][lf["source"]]
+                member = tar["members"].get(e["source"]["path"]) if tar else None
+                if e["source"]["kind"] == "thimsy-release" and member is None:
+                    raise CatalogError("%s: %s is not in the fixes tar" % (d["id"], e["path"]))
+                f = OrderedDict([("path", e["path"]), ("purpose", e["purpose"]), ("driver", e.get("driver")),
+                                 ("load", e["load"]), ("scope", e["scope"]), ("declared_by", lf["declared_by"]),
+                                 ("source", cards_source(e, cat["rocknix"], member)), ("licence", e["licence"])])
+                if e.get("licence_note"):
+                    f["licence_note"] = e["licence_note"]
                 f["licence_files"] = e["licence_files"]
+                f["origin"] = e["origin"]
                 if e.get("link_to"):
                     f["link_to"] = e["link_to"]
+                f["bytes"] = rec["bytes"]
+                f["sha256"] = rec["sha256"]
+                f["urls"] = [u for u in rec["urls"] if not u.startswith("fixes-tar:")]
                 return f
             dd["firmware"] = [locked_fw(e) for e in d["firmware"]]
             dd["packs"] = [OrderedDict([("id", p["id"]), ("name", p["name"]), ("default", p["default"]),
                                         ("firmware", [locked_fw(x) for x in p["firmware"]])]) for p in d["packs"]]
-        else:
-            dd["parts"] = None
-            dd["firmware"] = None
-            dd["packs"] = []
+        dd["builtin_firmware"] = [OrderedDict([("path", p)]) for p in d["builtin_firmware"]]
+        dd["notes"] = d["notes"]
         devices.append(dd)
-    questions = OrderedDict((f["family"], f["questions"]) for f in cat["families"] if f["questions"])
+    questions = OrderedDict()
+    for f in cat["families"]:
+        if not f["questions"]:
+            continue
+        qs = []
+        for q in f["questions"]:
+            answers = []
+            for a in q["answers"]:
+                if a["picture"] is not None:
+                    raise CatalogError("%s: question %s: pictures are not in the cards file yet" % (f["family"], q["id"]))
+                answers.append(OrderedDict([("value", a["value"]), ("text", a["text"]),
+                                            ("how_to_tell", a["how_to_tell"]), ("picture", None)]))
+            qs.append(OrderedDict([("id", q["id"]), ("answers", answers)]))
+        questions[f["family"]] = qs
     doc = OrderedDict([("kind", "thimsy-linux-cards"), ("format", 1), ("release", release),
                        ("manifest_version", lk["manifest_version"]), ("min_installer", min_installer),
-                       ("rocknix", cat["rocknix"]),
-                       ("fixes_tar", None if not tar else OrderedDict([("url", tar_url), ("bytes", tar["bytes"]),
-                                                                       ("sha256", tar["sha256"])])),
+                       ("source_date_epoch", lk["source_date_epoch"]), ("sources", lk["sources"]),
+                       ("fixes", None if not tar else OrderedDict([("file", tar["file"]), ("bytes", tar["bytes"]),
+                                                                   ("sha256", tar["sha256"]),
+                                                                   ("urls", [assets_url + tar["file"]])])),
                        ("layouts", layouts), ("parts", parts), ("questions", questions), ("devices", devices)])
     errs = devicejson.validate(doc, read_json(linux / CARDS_SCHEMA))
     if errs:
