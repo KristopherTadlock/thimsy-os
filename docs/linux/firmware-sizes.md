@@ -5,22 +5,53 @@ Date: 2026-11-29. Measured from listings; nothing was built or run.
 The owner asked (2026-11-29): "We can use a 64 megabyte partition for the
 firmware, but let's research if there are firmware sizes that exceed 64
 megabytes. If there are, we could use different size firmware partitions for
-different devices."
+different devices." After the research, the owner decided (OA-61): "Use a
+right size approach for firmware in 32 MiB increments."
 
-**Answer.** One family goes over 64 MiB: SM8550, at 160.2 MiB. Every other
-family fits 64 MiB with everything ROCKNIX installs for it. No single device
-needs more than 42.9 MiB (the AYN Thor). The card layout is per family, so the
-size is set per family, not per device: **64 MiB for 13 families, 256 MiB for
-SM8550**. No family needs a different size for one of its devices. Two families
-have little room left at 64 MiB: RK3588 (1.9 MiB free) and SM8750 (4.3 MiB
-free). Whether to give them 128 MiB for growth is an open question for the
-owner (section 7).
+**Answer.** Each family's info partition is the smallest multiple of 32 MiB
+whose FAT holds the family's measured firmware list (section 1). That gives
+**32 MiB for H700, 192 MiB for SM8550 and 64 MiB for the other 12
+families**. SM8550's full list is 160.2 MiB of files, more than a 160 MiB FAT
+holds, so it takes 192 MiB. No single device needs more than 42.9 MiB (the AYN
+Thor), and the card layout is per family, so the size is set per family, not
+per device. RK3588 (1.3 MiB free) and SM8750 (4.0 MiB free) take the rule's
+64 MiB: the rule answers the earlier 128 MiB question.
 
-The chosen sizes are in `linux/catalog/families.json` (`info_mib`), with each
-family's measured totals (`firmware_measured`). `tools/catalog.py check`
-refuses a family whose measured list does not fit its info size.
+The sizes are in `linux/catalog/families.json` (`info_mib`, with
+`info_fixed`), with each family's measured totals (`firmware_measured`).
+`tools/catalog.py build` reports each family's right size and free space;
+`tools/catalog.py check` holds the rule.
 
-## 1. Method
+## 1. The rule
+
+- **The size.** The smallest multiple of 32 MiB, up to 256 MiB, whose FAT
+  (section 3) holds the list. `tools/catalog.py right_size_mib` computes it.
+- **What is counted** (`catalog.py info_use`, the count `pack_fits` and the
+  lock use too): `README.TXT` (4 KiB), `firmware.json` (200 bytes plus 220 a
+  name), the licence texts under `LICENCES/`, and every firmware file under
+  `firmware/`, each rounded up to whole clusters, with the folders' clusters
+  and their long-name entries.
+- **From the measured totals** while the list is not imported, or its sizes
+  are not known: the files' bytes in clusters, plus one cluster a file for the
+  slack and 64 clusters for the folders, as an upper bound. A measured total
+  leaves out the licence texts, so the count adds a bound for them: 20 texts,
+  80,000 bytes. The lists counted here name 1 to 13 licence texts each by the
+  importer's rule (at most 37,924 bytes, RK3588); an earlier count for S922X
+  found 14 texts, 63,379 bytes. Both fit the bound.
+- **From the list itself** once the import has expanded it and every size is
+  known (`catalog.py check --sizes`, or the sizes the lock fetches): file by
+  file. A family's size is then the largest its devices' default lists need.
+- **`info_fixed`.** False for every family now: no card has shipped, so the
+  size may still change, and `check` refuses an `info_mib` that is not the
+  right size. Set it to true when the family's first card ships: the games
+  partition starts right after info, and a later release written over a used
+  card must leave the old library where D60 finds it (DEVICE-CATALOG.md 6.1).
+  From then on the size is kept, and `check` refuses a list that outgrows it:
+  the list is then narrowed to per-device lists, or files move to packs
+  (DEVICE-CATALOG.md 4.3).
+- `check` also refuses an `info_mib` that is not a multiple of 32 MiB.
+
+## 2. Method
 
 For each family, the first-pass list (DEVICE-CATALOG.md 4.2): every file
 ROCKNIX installs for that family, after ROCKNIX's own fixes.
@@ -43,110 +74,130 @@ ROCKNIX installs for that family, after ROCKNIX's own fixes.
   the others), and `regulatory.db` with its signature (7,465 bytes).
 - The overlay adds a net 243,424 bytes for the `any.dat` families (6
   `rtl_bt/` files added, 2 replaced). ROCKNIX's one firmware patch adds 0
-  installed bytes (section 8).
-- FAT use counts each file rounded up to whole clusters, a directory's
-  clusters with its long-name entries, an estimate of the `LICENCES/` texts
-  (80 KB), `firmware.json` (200 bytes a file) and `README.TXT`.
+  installed bytes (section 7).
+- Each family's file list was also counted file by file, with the licence
+  texts WHENCE names for its files, by the same `catalog.py` functions, as a
+  check on the upper bound (the last free column in section 4).
 
-## 2. The FAT's shape
+## 3. The FAT's shape
 
 The info FAT follows the installer's `fatpack.rs` rule, which
 `tools/catalog.py fat_geometry` and `tools/card_image.py` use too
 (DEVICE-CATALOG.md 6.1): 512-byte sectors, 1 reserved sector, 2 FATs, 512
-root entries, and the smallest power-of-two cluster that gives a FAT16 of
-4,101 to 32,768 clusters.
+root entries, FAT16 from 16 MiB, and the smallest power-of-two cluster that
+gives a FAT16 of 4,101 to 32,768 clusters. The cluster doubles each time the
+count would pass 32,768.
 
-| Size | Cluster | Clusters | Data area |
-|---|---|---|---|
-| 64 MiB | 2 KiB | 32,695 | 63.86 MiB |
-| 128 MiB | 4 KiB | 32,731 | 127.86 MiB |
-| 256 MiB | 8 KiB | 32,749 | 255.86 MiB |
+| Size | Cluster | Clusters | Data area | Used by |
+|---|---|---|---|---|
+| 32 MiB | 1 KiB | 32,623 | 31.86 MiB | H700 |
+| 64 MiB | 2 KiB | 32,695 | 63.86 MiB | 12 families |
+| 96 MiB | 4 KiB | 24,547 | 95.89 MiB | none |
+| 128 MiB | 4 KiB | 32,731 | 127.86 MiB | none |
+| 160 MiB | 8 KiB | 20,467 | 159.90 MiB | none |
+| 192 MiB | 8 KiB | 24,561 | 191.88 MiB | SM8550 |
+| 256 MiB | 8 KiB | 32,749 | 255.85 MiB | none |
 
-A larger cluster wastes more per file: about 0.3 MiB for 300 files at 64 MiB
-(273,981 bytes on RK3566), about 1.4 MiB at 256 MiB.
+A larger cluster wastes more per file: about 0.3 MiB for 300 files at
+64 MiB (273,981 bytes on RK3566), about 0.5 MiB for SM8550's 133 files at
+192 MiB.
 
-## 3. Per family
+## 4. Per family
 
-Full list: files, bytes and MiB of everything ROCKNIX installs for the family.
-Used: MiB of the info FAT that list takes at each size; "no" means it does not
-fit. Largest device: the most one device of the family needs, as ROCKNIX's
-device trees and kernel configs show it, on a FAT with 2 KiB clusters.
+Files, bytes and MiB: everything ROCKNIX installs for the family. Used and
+free: the info FAT at the right size, by the rule's count from the measured
+totals (section 1). File by file: the free space when each file is counted on
+its own, with its licence texts. Largest device: the bytes of the files that
+one device loads, as its device tree and kernel config show, regulatory.db
+included, before cluster rounding (`largest_device.needed_bytes`).
 
-| Family | Files | Bytes | MiB | Used at 64 | Used at 128 | Used at 256 | Largest device | Info |
+| Family | Files | Bytes | MiB | Right size | Used | Free | File by file | Largest device |
 |---|---|---|---|---|---|---|---|---|
-| H700 | 15 | 210,118 | 0.20 | 0.31 | 0.35 | 0.42 | anbernic-rg35xx-plus, 0.20 MiB | 64 MiB |
-| RK3326 | 295 | 43,888,100 | 41.85 | 42.32 | 42.73 | 43.57 | rk3326-odroid-go2-v11, 0.12 MiB | 64 MiB |
-| RK3399 | 292 | 43,708,628 | 41.68 | 42.15 | 42.55 | 43.38 | anbernic-rg552, 0.02 MiB | 64 MiB |
-| RK3566 | 293 | 43,853,548 | 41.82 | 42.29 | 42.70 | 43.52 | anbernic-rg-ds-plus, 0.33 MiB | 64 MiB |
-| RK3576 | 292 | 43,708,628 | 41.68 | 42.15 | 42.55 | 43.38 | anbernic-rg-vita-pro, 1.63 MiB | 64 MiB |
-| RK3588 | 371 | 64,368,327 | 61.39 | 61.98 | 62.49 | 63.52 | retro-lite-cm5, 2.31 MiB | 64 MiB |
-| S922X | 292 | 43,708,628 | 41.68 | 42.15 | 42.55 | 43.38 | odroid-go-ultra, 0.08 MiB | 64 MiB |
-| SDM845 | 22 | 34,197,058 | 32.61 | 32.74 | 32.80 | 32.87 | ayn-odin-m0, 23.68 MiB | 64 MiB |
-| SM4450 | 20 | 48,966,700 | 46.70 | 46.82 | 46.88 | 46.98 | anbernic-rg55g1, 22.16 MiB | 64 MiB |
-| SM6115 | 40 | 50,665,671 | 48.32 | 48.48 | 48.57 | 48.76 | mangmi-air-x-mq66, 26.42 MiB | 64 MiB |
-| SM8250 | 20 | 50,837,310 | 48.48 | 48.61 | 48.67 | 48.77 | retroidpocket-rp5, 33.61 MiB | 64 MiB |
-| SM8550 | 133 | 167,933,203 | 160.15 | no (160.44) | no (160.61) | 160.97 | ayn-thor, 42.93 MiB | 256 MiB |
-| SM8650 | 29 | 42,911,408 | 40.92 | 41.06 | 41.12 | 41.25 | ayaneo-ps2, 37.27 MiB | 64 MiB |
-| SM8750 | 39 | 62,281,491 | 59.40 | 59.55 | 59.62 | 59.78 | ayn-odin3, 34.89 MiB | 64 MiB |
+| H700 | 15 | 210,118 | 0.20 | 32 MiB | 0.45 | 31.41 | 31.63 | anbernic-rg35xx-sp-v2-panel-ddr3, 0.19 MiB |
+| RK3326 | 295 | 43,888,100 | 41.85 | 64 MiB | 42.87 | 20.99 | 21.55 | odroid-go2-v11, 0.12 MiB |
+| RK3399 | 292 | 43,708,628 | 41.68 | 64 MiB | 42.69 | 21.17 | 21.73 | anbernic-rg552, 0.02 MiB |
+| RK3566 | 293 | 43,853,548 | 41.82 | 64 MiB | 42.83 | 21.03 | 21.59 | anbernic-rg-ds-plus, 0.33 MiB |
+| RK3576 | 292 | 43,708,628 | 41.68 | 64 MiB | 42.69 | 21.17 | 21.73 | anbernic-rg-vita-pro, 1.63 MiB |
+| RK3588 | 371 | 64,368,327 | 61.39 | 64 MiB | 62.56 | 1.29 | 1.89 | retro-lite-cm5, 2.31 MiB |
+| S922X | 292 | 43,708,628 | 41.68 | 64 MiB | 42.69 | 21.17 | 21.73 | odroid-go-ultra, 0.07 MiB |
+| SDM845 | 22 | 34,197,058 | 32.61 | 64 MiB | 33.03 | 30.82 | 31.17 | ayn-odin-m0, 23.65 MiB |
+| SM4450 | 20 | 48,966,700 | 46.70 | 64 MiB | 47.12 | 16.74 | 17.09 | anbernic-rg55g1, 22.10 MiB |
+| SM6115 | 40 | 50,665,671 | 48.32 | 64 MiB | 48.78 | 15.08 | 15.44 | mangmi-air-x-mq66, 26.34 MiB |
+| SM8250 | 20 | 50,837,310 | 48.48 | 64 MiB | 48.90 | 14.96 | 15.30 | retroidpocket-rp5, 33.58 MiB |
+| SM8550 | 133 | 167,933,203 | 160.15 | 192 MiB | 162.46 | 29.42 | 30.95 | ayn-thor, 42.90 MiB |
+| SM8650 | 29 | 42,911,408 | 40.92 | 64 MiB | 41.36 | 22.50 | 22.85 | ayaneo-ps2, 37.43 MiB |
+| SM8750 | 39 | 62,281,491 | 59.40 | 64 MiB | 59.85 | 4.00 | 4.37 | ayn-odin3, 34.86 MiB |
+
+The step below each right size is too small: 32 MiB misses the 64 MiB
+families by 1.0 MiB (SDM845) to 30.2 MiB (RK3588), and 160 MiB misses SM8550
+by 2.6 MiB.
 
 Notes on the rows:
 
 - **H700**: ROCKNIX builds all of it into the kernel (Wi-Fi, Bluetooth, the
-  panel files), so its info FAT carries almost nothing.
+  panel files), so its info FAT may carry none of it; counted on the FAT, it
+  still takes the smallest step.
 - **The `any.dat` families** (RK3326, RK3399, RK3566, RK3576, S922X) carry the
   same 42 MiB: USB adapter firmware, `brcm/*` and `rt*/*`. `rtw89/` alone is
-  24.8 MiB. RK3326 adds `esp8089-firmware`, RK3399 `RTL8188FU-firmware`,
-  RK3566 `extra-firmware`'s `aw88166_acf.bin` (144,920 bytes).
+  24.8 MiB. RK3326 adds `esp8089-firmware`; RK3566 adds `extra-firmware`'s
+  `aw88166_acf.bin` (144,920 bytes). RK3399's `RTL8188FU-firmware` adds no
+  bytes: it replaces linux-firmware's `rtlwifi/rtl8188fufw.bin` with a file of
+  the same size (21,020 bytes), so RK3399's totals equal RK3576's and S922X's.
 - **RK3588** carries about 19.7 MiB more than the other Rockchip families: the
   `iwlwifi-firmware` and `ibt-firmware` packages, a root copy of each
   `rtl_bt/*.bin` (ROCKNIX links them; a FAT has no links), and the
   `ap6256-firmware`, `ap6611s-firmware` and `g610-mali-csffw` packages.
+- **SDM845** is 1.0 MiB over 32 MiB. ROCKNIX builds 18.3 MiB of the AYN
+  Odin's files into its kernel, so a narrowed list may fit 32 MiB once the
+  family is imported; the rule then gives the smaller size, as long as no card
+  has shipped.
 - **SM8750** counts `extra-firmware`'s SM8750 folder, which ROCKNIX's own
   SM8750 image leaves out (`FIRMWARE=""` in its options). Its
   `kernel-firmware.dat` also loses its last line (`qcom/gen80000_aqe.fw`,
   25,044 bytes) because that line has no newline and `while read -r` drops
   it.
 
-## 4. The chosen sizes
+## 5. The chosen sizes
 
-- **64 MiB** for H700, RK3326, RK3399, RK3566, RK3576, RK3588, S922X, SDM845,
-  SM4450, SM6115, SM8250, SM8650 and SM8750. Each family's full list fits,
-  so the first pass (every device gets everything ROCKNIX installs for its
-  family) works unchanged.
-- **256 MiB** for SM8550. 128 MiB is too small for its full list (160.6 MiB
-  used at 4 KiB clusters); 256 MiB leaves 94.9 MiB free.
+- **32 MiB** for H700, **192 MiB** for SM8550, **64 MiB** for RK3326, RK3399,
+  RK3566, RK3576, RK3588, S922X, SDM845, SM4450, SM6115, SM8250, SM8650 and
+  SM8750. Each family's full list fits, so the first pass (every device gets
+  everything ROCKNIX installs for its family) works unchanged.
 - **One size per family.** The card layout (`board/<family>/genimage.cfg`,
   `card.conf`) is per family, and the largest single device in any family
-  needs 42.9 MiB, under 64 MiB. Per-device sizes would add layouts and
-  change no answer.
-- **Why not smaller.** The size is fixed once a family's first card ships: the
-  games partition starts right after info, and a later release written over a
-  used card must leave the old library where D60 finds it (DEVICE-CATALOG.md
-  6.1). So each size keeps room for newer linux-firmware tags: about 21 MiB
-  on the `any.dat` families, 15 MiB or more on the Qualcomm families but
-  SM8750.
-- **RK3566** moves from the planned 128 MiB to 64 MiB. No Linux card has
-  shipped, so the games start can still move: info is 2408 to 2472 MiB, the
-  image ends at 2473 MiB, games starts at 2474 MiB.
-  `board/rk3566/genimage.cfg` still has the 1 MiB FAT12; the layout change is
-  remaining work (DEVICE-CATALOG.md 6.5).
+  needs 42.9 MiB. Per-device sizes would add layouts and change no answer.
+- **No room for growth is added.** The rule takes the smallest step. The size
+  is fixed only when the family's first card ships (`info_fixed`, section 1);
+  until then a newer list moves it to the step the rule gives. After that, a
+  list that outgrows its size is narrowed to per-device lists or moved to
+  packs.
+- **RK3566** stays at 64 MiB. No Linux card has shipped, so the games start
+  can still move: info is 2408 to 2472 MiB, the image ends at 2473 MiB, games
+  starts at 2474 MiB. `board/rk3566/genimage.cfg` still has the 1 MiB FAT12;
+  the layout change is remaining work (DEVICE-CATALOG.md 6.5).
+- **Where this differs from the research before OA-61.** The research proposed
+  64 MiB for 13 families and 256 MiB for SM8550; OA-61's text names 160 MiB
+  for SM8550. By the rule's count, H700 takes 32 MiB, and SM8550 takes
+  192 MiB: its 167,933,203 bytes of files are more than a 160 MiB FAT's
+  159.90 MiB data area.
 
-## 5. SM8550
+## 6. SM8550
 
 SM8550's list is large because `extra-firmware`'s SM8550 folder holds a
 separate audio DSP image for each board. The four AYN `adsp.mbn` files are
 about 28 MB each (Thor 28,473,688 bytes; Odin 2 Mini and Odin 2 Portal
 28,379,480; Odin 2 28,330,328), and `qcom/sm8550/ayaneo/` is 35.8 MiB.
 Every device gets all of them in the first pass, but each device loads only
-its own. The largest single device, the AYN Thor, needs 42.93 MiB; the
-AYANEO devices need 35.9 MiB each.
+its own. The largest single device, the AYN Thor, loads 42.90 MiB; the
+AYANEO devices load about 35.8 MiB each.
 
-256 MiB keeps the first-pass rule. The other way, a smaller FAT with each
-board's DSP images in a pack (DEVICE-CATALOG.md 4.3), needs per-device
-testing first. SM8550 is wave 3 (OpenABL on internal storage), so nothing
-ships for it soon, and the size can be revisited before then.
+192 MiB keeps the first-pass rule, with 29.4 MiB free. With each board's DSP
+images in a pack or in per-device lists (DEVICE-CATALOG.md 4.3), 64 MiB would
+do; that needs per-device testing first. SM8550 is wave 3 (OpenABL on
+internal storage), so nothing ships for it soon, and the rule gives the new
+size if its list narrows before then.
 
-## 6. Broadcom: the two patch files
+## 7. Broadcom: the two patch files
 
 ROCKNIX's only `kernel-firmware` patch,
 `projects/ROCKNIX/packages/linux-firmware/kernel-firmware/patches/kernel-firmware-02-add-brcmfmac-43xxx-configs.patch`
@@ -160,24 +211,26 @@ Ace's AP6256 is a BCM43456, whose files come from `ap6256-firmware`.
 The importer now follows the same rule (DEVICE-CATALOG.md 5.1): a file a
 patch adds or changes counts as installed only when WHENCE, or the patch's own
 WHENCE lines, list it. The two files are left out and listed under
-`firmware.json`'s `patch_files_not_installed`. The table above leaves them out
+`firmware.json`'s `patch_files_not_installed`. The tables above leave them out
 too.
 
-## 7. Headroom on RK3588 and SM8750
+## 8. Headroom on RK3588 and SM8750
 
-- RK3588: 61.98 MiB used of 63.86, **1.9 MiB free**.
-- SM8750: 59.55 MiB used of 63.86, **4.3 MiB free**. That includes
-  `extra-firmware`'s SM8750 folder, which ROCKNIX's own image leaves out
-  today.
+- RK3588: 62.56 MiB used of 63.86, **1.3 MiB free** by the rule's count
+  (1.9 MiB counted file by file).
+- SM8750: 59.85 MiB used of 63.86, **4.0 MiB free** (4.4 MiB file by file).
+  That includes `extra-firmware`'s SM8750 folder, which ROCKNIX's own image
+  leaves out today.
 
-A newer linux-firmware tag can grow past that (`rtw89/` is 24.8 MiB in
-RK3588's list), and the size cannot change after the family's first card
-ships. Both families wait for later waves (RK3588 wave 4, SM8750 wave 3).
-Open owner question (DEVICE-CATALOG.md 9, question 11): give them 128 MiB
-now, or keep 64 MiB and decide when each family is imported, after measuring
-linux-firmware's growth across recent tags.
+The 128 MiB question (DEVICE-CATALOG.md 9, question 11) is closed by OA-61:
+both take the rule's 64 MiB. A newer linux-firmware tag can grow past that
+(`rtw89/` is 24.8 MiB in RK3588's list); until the family's first card ships
+the rule then gives the next step (96 MiB), and after it the list is narrowed or moved to
+packs. Both families wait for later waves (RK3588 wave 4, SM8750 wave 3).
+Measuring linux-firmware's growth across recent tags first is still to do
+(TODO.md).
 
-## 8. Gaps
+## 9. Gaps
 
 - **S922X: `meson/vdec/gxl_mpeg12.bin`.** The Meson video decoder
   (`CONFIG_VIDEO_MESON_VDEC=y`) asks for `g12a_vp9.bin`, `g12a_h264.bin` and
@@ -185,22 +238,21 @@ linux-firmware's growth across recent tags.
   (16,384 bytes, in linux-firmware `20260309`). To decide per device after
   testing (TODO.md).
 - **linux-firmware's growth per tag was not measured.** The free space above
-  is for tag `20260309` only. Measuring recent tags confirms the headroom,
-  most of all for RK3588 and SM8750 (TODO.md).
+  is for tag `20260309` only (TODO.md).
 - **Firmware asked for before `S00base` mounts info.** A built-in driver that
   asks for its file before `S00base` points the loader at the info FAT does
   not see it (DEVICE-CATALOG.md 6.2): for example SM4450's AW88166 amplifier
   driver, built in (`=y`), with its `aw88166_acf.bin`, and `regulatory.db`
   for a built-in `cfg80211`. ROCKNIX builds some of these files into the kernel
   (`CONFIG_EXTRA_FIRMWARE`, DEVICE-CATALOG.md 6.3); each case needs a test on
-  the device (TODO.md). The table counts them on the FAT, so it is an upper
+  the device (TODO.md). The tables count them on the FAT, so they are an upper
   bound.
 - **Qualcomm lists are read, not imported.** H700 and the Qualcomm families'
   figures come from reading their `kernel-firmware.dat` and the
   `extra-firmware` tree, not from a run of `thimsy-import`. The import is the
   authority when it runs.
 
-## 9. Sources
+## 10. Sources
 
 - ROCKNIX `distribution` at tag `20261101`:
   `projects/ROCKNIX/packages/linux-firmware/kernel-firmware/package.mk`
@@ -221,3 +273,4 @@ linux-firmware's growth across recent tags.
   (1,085 bytes).
 - The FAT rule: the installer's `installer/engine/crates/thimsy-engine/src/fatpack.rs`
   (branch `step/linux-cfw`) and `linux/tools/catalog.py` `fat_geometry`.
+- The decision: DECISIONS.md, OA-61.

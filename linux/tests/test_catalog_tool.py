@@ -38,7 +38,7 @@ COMMIT = "cefc14339a4ae18c02bb69888f27835e50664b60"
 RELEASE = "0.1.0-test1"
 MIB = 1024 * 1024
 TST_CFG = """image thimsy-tst.img {
-	size = 17M
+	size = 48M
 	hdimage {
 		partition-table-type = "gpt"
 	}
@@ -76,7 +76,7 @@ TST_CFG = """image thimsy-tst.img {
 		partition-type-uuid = "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7"
 		image = "info.vfat"
 		offset = 15M
-		size = 1M
+		size = 32M
 	}
 }
 """
@@ -170,7 +170,8 @@ class Synthetic:
                           object_pairs_hook=OrderedDict)
         fams["families"] = OrderedDict([("TST", OrderedDict([
             ("soc", "Test SoC"), ("target_arch", "aarch64"), ("wave", 0), ("board_check_enforced", True),
-            ("status", "catalogued"), ("reason", "test"), ("layout", "board/tst/genimage.cfg"), ("info_mib", 1),
+            ("status", "catalogued"), ("reason", "test"), ("layout", "board/tst/genimage.cfg"), ("info_mib", 32),
+            ("info_fixed", False),
             ("card", {"min_bytes": 64 * MIB, "recommended_bytes": 128 * MIB})]))])
         write_json(self.linux / "catalog" / "families.json", fams)
         for d in self.DEVICES:
@@ -213,12 +214,12 @@ class Synthetic:
             names = ["uboot", "boot", "root", "data", "info"]
             pinned = gpt_check.pinned_guids(RELEASE, dev, names)
             img = self.images / ("thimsy-%s.img" % dev)
-            layout = [(n, t, first, tg.MIB_S) for n, t, first in (
-                ("uboot", tg.RESERVED, 8 * 2048), ("boot", tg.RESERVED, 10 * 2048), ("root", tg.ROOT, 12 * 2048),
-                ("data", tg.HOME, 14 * 2048), ("info", tg.BASIC, 15 * 2048))]
+            layout = [(n, t, first, size * tg.MIB_S) for n, t, first, size in (
+                ("uboot", tg.RESERVED, 8 * 2048, 1), ("boot", tg.RESERVED, 10 * 2048, 1),
+                ("root", tg.ROOT, 12 * 2048, 1), ("data", tg.HOME, 14 * 2048, 1), ("info", tg.BASIC, 15 * 2048, 32))]
             offsets = {"u-boot.itb": 8, "boot.img": 10, "rootfs.erofs": 12, "data.ext4": 14, "info.vfat": 15}
             fs = {offsets[k] * 2048: v for k, v in parts.items() if k in offsets}
-            tg.write_image(str(img), layout, total=17 * 2048, idbloader=parts["idbloader.img"], fs=fs,
+            tg.write_image(str(img), layout, total=48 * 2048, idbloader=parts["idbloader.img"], fs=fs,
                            guids={n: pinned[n] for n in names}, disk=pinned["disk"])
             if corrupt == dev:
                 tg.patch(str(img), 12 * MIB + 2000, b"\xff")
@@ -369,31 +370,96 @@ class CommittedCatalogTest(unittest.TestCase):
         ok, how = catalog.pack_fits([], 32 * MIB, {}, bound=meas)
         self.assertFalse(ok, how)
 
-    def test_every_family_has_an_info_size_its_measured_list_fits(self):
-        """firmware-sizes.md: 64 MiB for every family but SM8550, whose 160 MiB list needs 256."""
+    def test_every_family_has_its_right_info_size(self):
+        """OA-61, firmware-sizes.md: the smallest 32 MiB step that holds the measured list.
+        H700 32 MiB, SM8550 192 (its 160.2 MiB list misses 160 by the cluster slack), the rest
+        64. No size is fixed yet: no card has shipped."""
         sizes = {f["family"]: f["info_mib"] for f in self.doc["families"]}
-        self.assertEqual(sizes, {f: (256 if f == "sm8550" else 64) for f in sizes})
+        self.assertEqual(sizes, {f: {"h700": 32, "sm8550": 192}.get(f, 64) for f in sizes})
         for f in self.doc["families"]:
             with self.subTest(family=f["family"]):
+                self.assertIs(f["info_fixed"], False)
+                self.assertEqual(catalog.right_size_mib(None, None, f["firmware_measured"]), f["info_mib"])
                 ok, how = catalog.pack_fits([], f["info_mib"] * MIB, {}, bound=f["firmware_measured"])
                 self.assertTrue(ok, how)
-        sm8550 = next(f for f in self.doc["families"] if f["family"] == "sm8550")["firmware_measured"]
-        self.assertFalse(catalog.pack_fits([], 128 * MIB, {}, bound=sm8550)[0])
+                if f["info_mib"] > 32:
+                    ok, how = catalog.pack_fits([], (f["info_mib"] - 32) * MIB, {}, bound=f["firmware_measured"])
+                    self.assertFalse(ok, how)
         rk3588 = next(f for f in self.doc["families"] if f["family"] == "rk3588")["firmware_measured"]
-        self.assertFalse(catalog.pack_fits([], 64 * MIB, {}, bound=dict(rk3588, bytes=rk3588["bytes"] + 2 * MIB))[0])
+        self.assertEqual(catalog.right_size_mib(None, None, dict(rk3588, bytes=rk3588["bytes"] + 2 * MIB)), 96)
+
+    def test_build_reports_each_familys_right_size(self):
+        _files, report = catalog.build(LINUX)
+        lines = {l.split(":")[0]: l for l in report}
+        self.assertEqual(len([f for f in self.doc["families"] if f["family"] in lines]), 14)
+        self.assertIn("sm8550: info_mib 192, right size 192 MiB from the measured list, 29.42 MiB free at that size",
+                      lines["sm8550"])
+        self.assertTrue(lines["h700"].startswith("h700: info_mib 32, right size 32 MiB"), lines["h700"])
+        self.assertNotIn("check refuses", "".join(report))
 
     def test_check_refuses_a_family_whose_measured_list_does_not_fit(self):
         doc = json.loads((LINUX / "catalog" / "catalog.json").read_text(encoding="utf-8"))
-        next(f for f in doc["families"] if f["family"] == "sm8550")["info_mib"] = 128
+        next(f for f in doc["families"] if f["family"] == "sm8550")["info_mib"] = 160
         problems, _w = catalog.check(LINUX, doc=doc)
         self.assertTrue(any(p.startswith("sm8550: the measured firmware (133 files, 167933203 bytes) does not "
-                                         "fit the 128 MiB info FAT") for p in problems), problems)
+                                         "fit the 160 MiB info FAT") and p.endswith("the right size is 192 MiB")
+                            for p in problems), problems)
+
+    def test_check_refuses_an_info_size_not_in_32_mib_steps(self):
+        doc = json.loads((LINUX / "catalog" / "catalog.json").read_text(encoding="utf-8"))
+        next(f for f in doc["families"] if f["family"] == "sm8550")["info_mib"] = 200
+        problems, _w = catalog.check(LINUX, doc=doc)
+        self.assertIn("sm8550: info_mib 200 is not a multiple of 32 MiB (OA-61)", problems)
+
+    def test_check_refuses_more_than_the_right_size_until_fixed(self):
+        """While info_fixed is false the size is the rule's; once true it is kept."""
+        doc = json.loads((LINUX / "catalog" / "catalog.json").read_text(encoding="utf-8"))
+        h700 = next(f for f in doc["families"] if f["family"] == "h700")
+        h700["info_mib"] = 64
+        problems, _w = catalog.check(LINUX, doc=doc)
+        self.assertIn("h700: info_mib is 64 MiB, the right size for the measured firmware (15 files, 210118 bytes) "
+                      "is 32 MiB; until info_fixed is true the size follows the rule (OA-61)", problems)
+        h700["info_fixed"] = True
+        self.assertEqual(catalog.check(LINUX, doc=doc)[0], [])
+
+    def test_check_refuses_a_fixed_size_the_list_outgrew(self):
+        doc = json.loads((LINUX / "catalog" / "catalog.json").read_text(encoding="utf-8"))
+        rk3588 = next(f for f in doc["families"] if f["family"] == "rk3588")
+        rk3588["info_fixed"] = True
+        self.assertEqual(catalog.check(LINUX, doc=doc)[0], [])
+        rk3588["firmware_measured"]["bytes"] += 2 * MIB          # a newer linux-firmware tag
+        problems, _w = catalog.check(LINUX, doc=doc)
+        self.assertTrue(any(p.startswith("rk3588: the measured firmware (371 files, 66465479 bytes) does not fit "
+                                         "the 64 MiB info FAT") and p.endswith(
+                                             "the right size is 96 MiB. The size is fixed: narrow it to per-device "
+                                             "lists or move files to packs") for p in problems), problems)
+        rk3588["info_fixed"] = False                            # not fixed: the rule moves it to 96
+        problems, _w = catalog.check(LINUX, doc=doc)
+        self.assertTrue(any(p.startswith("rk3588:") and p.endswith("the right size is 96 MiB") for p in problems),
+                        problems)
+
+    def test_check_counts_the_devices_lists_once_every_size_is_known(self):
+        """The real list replaces the measured total once the import has expanded it and every
+        size is known (check --sizes): here one device's list, the other devices dropped."""
+        doc = json.loads((LINUX / "catalog" / "catalog.json").read_text(encoding="utf-8"))
+        doc["devices"] = [d for d in doc["devices"] if d["family"] != "rk3566" or d["id"] == "anbernic-rg-arc-d"]
+        d = next(x for x in doc["devices"] if x["id"] == "anbernic-rg-arc-d")
+        d["firmware"] = [fw_entry("rtw88/rtw8821c_fw.bin", {"kind": "linux-firmware", "tag": LF,
+                                                            "path": "rtw88/rtw8821c_fw.bin"}, declared_by=[])]
+        lists = [[e for e in d["firmware"]]]
+        self.assertEqual(catalog.family_right_size(None, lists, {"rtw88/rtw8821c_fw.bin": 139472}),
+                         (32, "the devices' lists"))
+        self.assertEqual(catalog.family_right_size({"files": 293, "bytes": 43853548}, lists, {}),
+                         (64, "the measured list"))                # a size not known: the measured total
+        problems = catalog.check(LINUX, doc=doc, sizes={"rk3566": {"rtw88/rtw8821c_fw.bin": 139472}})[0]
+        self.assertIn("rk3566: info_mib is 64 MiB, the right size for the devices' lists is 32 MiB; until "
+                      "info_fixed is true the size follows the rule (OA-61)", problems)
 
 
 # --- check rules --------------------------------------------------------------------------
 
 class CheckRulesTest(unittest.TestCase):
-    def check_with(self, firmware, info_mib=1, board=True, enforced=True) -> List[str]:
+    def check_with(self, firmware, info_mib=32, board=True, enforced=True) -> List[str]:
         doc = json.loads((LINUX / "catalog" / "catalog.json").read_text(encoding="utf-8"))
         d = next(x for x in doc["devices"] if x["id"] == "anbernic-rg-arc-d")
         d["firmware"] = firmware
@@ -433,7 +499,7 @@ class CheckRulesTest(unittest.TestCase):
                 self.assertTrue(any("firmware path" in x for x in self.check_with([self.entry(bad)])))
 
     def test_check_refuses_too_large_for_info(self):
-        p = self.check_with([self.entry("big.bin", bytes=2 * MIB)])
+        p = self.check_with([self.entry("big.bin", bytes=33 * MIB)])
         self.assertTrue(any("does not fit" in x for x in p), p)
 
     def test_check_refuses_unexpanded_pattern(self):
@@ -475,6 +541,57 @@ class CheckRulesTest(unittest.TestCase):
         self.assertEqual(catalog.fat_geometry(32 * MIB)["cluster_bytes"], 1024)
         with self.assertRaises(catalog.CatalogError):
             catalog.fat_geometry(1000)
+
+    def test_fat_geometry_at_the_32_mib_steps(self):
+        """The sizes OA-61's rule gives or tests (docs/linux/firmware-sizes.md 2), by fatpack.rs's
+        rule: the cluster doubles when the count would pass 32,768."""
+        want = {32: (1024, 32623), 64: (2048, 32695), 96: (4096, 24547), 128: (4096, 32731),
+                160: (8192, 20467), 192: (8192, 24561), 256: (8192, 32749)}
+        for mib, (cluster, clusters) in want.items():
+            with self.subTest(mib=mib):
+                g = catalog.fat_geometry(mib * MIB)
+                self.assertEqual((g["bits"], g["cluster_bytes"], g["clusters"], g["root_entries"]),
+                                 (16, cluster, clusters, 512))
+
+    def test_right_size_steps(self):
+        """A measured list just under a step takes it; just over takes the next. The count
+        holds README.TXT, firmware.json, and for each total (the list's, the licence bound's) its
+        bytes, a cluster a file and 64 for folders."""
+        def fits(mib, files, nbytes):
+            return catalog.pack_fits([], mib * MIB, {}, bound={"files": files, "bytes": nbytes})[0]
+
+        for mib in (32, 64, 96, 160, 192):
+            with self.subTest(mib=mib):
+                g = catalog.fat_geometry(mib * MIB)
+                cb = g["cluster_bytes"]
+                # README.TXT, firmware.json (200 + 220 a name, 10 files and 20 licence texts) and the totals
+                fixed = (4096 + cb - 1) // cb + (200 + 220 * 30 + cb - 1) // cb
+                room = (g["clusters"] - fixed - (10 + 64) - (catalog.LICENCE_BOUND["files"] + 64)
+                        - catalog.LICENCE_BOUND["bytes"] // cb)
+                under = room * cb + cb - 1                     # the most bytes that fit
+                self.assertTrue(fits(mib, 10, under))
+                self.assertFalse(fits(mib, 10, under + 1))
+                self.assertEqual(catalog.right_size_mib(None, None, {"files": 10, "bytes": under}), mib)
+                self.assertEqual(catalog.right_size_mib(None, None, {"files": 10, "bytes": under + 1}), mib + 32)
+        self.assertIsNone(catalog.right_size_mib(None, None, None))
+        with self.assertRaises(catalog.CatalogError) as cm:
+            catalog.right_size_mib(None, None, {"files": 10, "bytes": 300 * MIB})
+        self.assertIn("narrow it to per-device lists or move files to packs", str(cm.exception))
+
+    def test_right_size_from_a_list(self):
+        """A list with every size known is counted file by file; a list with an unknown size
+        or an unexpanded pattern falls back to the measured total."""
+        meas = {"files": 2, "bytes": 40 * MIB}
+        known = [{"path": "a/x.bin", "bytes": 20 * MIB}, {"path": "b/y.bin", "bytes": 1000}]
+        self.assertEqual(catalog.right_size_mib(known, None, meas), 32)
+        self.assertEqual(catalog.right_size_mib([{"path": "a/x.bin"}], {"a/x.bin": 40 * MIB}, None), 64)
+        self.assertEqual(catalog.right_size_mib([{"path": "a/x.bin"}], {}, meas), 64)
+        self.assertEqual(catalog.right_size_mib([{"path": "rt*/*", "unexpanded": True}], {}, meas), 64)
+        self.assertIsNone(catalog.right_size_mib([{"path": "a/x.bin"}], {}, None))
+        self.assertEqual(catalog.right_size_mib([], None, meas), 32)    # nothing on the FAT but README
+        free = catalog.info_free_bytes(32, known)
+        g = catalog.fat_geometry(32 * MIB)
+        self.assertTrue(0 < free < g["clusters"] * g["cluster_bytes"] - 20 * MIB, free)
 
 
 # --- build, lock, export on the synthetic family -----------------------------------------------
@@ -538,6 +655,15 @@ class SyntheticTest(unittest.TestCase):
         with self.assertRaises(catalog.CatalogError) as cm:
             catalog.build(self.s.linux)
         self.assertIn("needs board_check_enforced", str(cm.exception))
+
+    def test_build_needs_info_fixed(self):
+        fp = self.s.linux / "catalog" / "families.json"
+        fams = json.loads(fp.read_text(encoding="utf-8"), object_pairs_hook=OrderedDict)
+        del fams["families"]["TST"]["info_fixed"]
+        write_json(fp, fams)
+        with self.assertRaises(catalog.CatalogError) as cm:
+            catalog.build(self.s.linux)
+        self.assertIn("TST needs info_fixed, true or false", str(cm.exception))
 
     def test_a_device_not_built_yet_is_not_installable(self):
         p = self.s.linux / "board" / "tst" / "devices" / "tst-two.json"
@@ -708,14 +834,14 @@ class SyntheticTest(unittest.TestCase):
         # the layout: raw regions, the table's entries (info has no part), games, the info volume
         lay = doc["layouts"]["tst"]
         self.assertEqual(list(lay), ["image_bytes", "games_start", "regions", "entries", "info"])
-        self.assertEqual(lay["image_bytes"], 17 * MIB)
-        self.assertEqual(lay["games_start"], 18 * MIB)
+        self.assertEqual(lay["image_bytes"], 48 * MIB)
+        self.assertEqual(lay["games_start"], 49 * MIB)
         self.assertEqual(lay["regions"], [{"name": "idbloader", "offset": 32 * 1024, "bytes": 8160 * 1024,
                                            "part": "idbloader"}])
         self.assertEqual([e["name"] for e in lay["entries"]], ["uboot", "boot", "root", "data", "info"])
         info = lay["entries"][-1]
         self.assertEqual(info, {"name": "info", "type_guid": "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7",
-                                "offset": 15 * MIB, "bytes": MIB})
+                                "offset": 15 * MIB, "bytes": 32 * MIB})
         self.assertEqual(lay["entries"][2]["part"], "root")
         self.assertEqual(lay["info"]["label"], "THIMSY-INFO")
         self.assertEqual(lay["info"]["readme"],
@@ -760,15 +886,15 @@ class SyntheticTest(unittest.TestCase):
         self.assertEqual(sorted(doc["layouts"]), ["tst"])
 
     def test_lock_fails_when_the_fetched_firmware_does_not_fit_the_info_fat(self):
-        big = b"x" * (2 * MIB)                  # the synthetic info FAT is 1 MiB
+        big = b"x" * (33 * MIB)                 # the synthetic info FAT is 32 MiB
         f = self.s.fetcher(**{u: big for u in lf_url("rtw88/rtw8821c_fw.bin")})
         with self.assertRaises(catalog.CatalogError) as cm:
             self.s.lock(f)
-        self.assertIn("tst-one: the firmware does not fit the 1048576-byte info FAT", str(cm.exception))
+        self.assertIn("tst-one: the firmware does not fit the 33554432-byte info FAT", str(cm.exception))
         # the catalog's own check could not see it: the sizes were not known before the lock
         self.assertEqual(catalog.check(self.s.linux)[0], [])
         lp, report = self.s.lock()                              # the real sizes fit
-        self.assertTrue(any(r.startswith("tst-one: info FAT ") and "(512 bytes each)" in r for r in report), report)
+        self.assertTrue(any(r.startswith("tst-one: info FAT ") and "(1024 bytes each)" in r for r in report), report)
 
     def test_cards_sample_golden(self):
         """fixtures/catalog/cards-sample.json: the synthetic family's cards file, the sample the
