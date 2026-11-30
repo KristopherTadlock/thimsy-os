@@ -61,6 +61,9 @@ DISPATCHER_TESTS = (
     "ControllerFocus_NanosHomeKeepsTheController", "ControllerFocus_PresentationAloneIsNoApp",
     "ControllerFocus_KeyUpGoesWhereItsDownWent", "ControllerFocus_StickIsCentredWhereItWas",
     "ControllerFocus_AppSwitchStaysOnTheMain", "ControllerFocus_FallbackBackGoesToTheHeldApp",
+    # review-ds round 2
+    "ControllerFocus_HeldKeyIsLetGoWhenDualScreenEnds", "ControllerFocus_StickIsCentredWhenDualScreenEnds",
+    "ControllerFocus_BackUpFollowsItsDownThroughASwap",
 )
 # External Display's Main Screen and Controller Focus (item dualscreen2): their rows, their
 # descriptions, Keep This Main Screen?, and what Nano says about a swap.
@@ -159,6 +162,22 @@ class Framework(Sections):
         self.assertRegex(d, r"target = it->second;\n\s*mGammaosKeyTargets\.erase\(it\);")
         self.assertIn("if (it != mGammaosStickTargets.end() && it->second != target) left = it->second;", d)
         self.assertIn("for (PointerCoords& coords : centre.pointerCoords) coords.clear();", d)
+        # No latch outlives dual screen mode: out of it, a held key is let go where it went down
+        # and a stick is centred there once; a device's reset drops its latches.
+        self.assertRegex(d, r"!mGammaosKeyTargets\.empty\(\) && gammaosSecondDisplay\(\) == ADISPLAY_ID_NONE\) \{\n"
+                            r"\s*if \(const auto it = mGammaosKeyTargets\.find\(gammaosKeyLatch\(args\.deviceId, "
+                            r"args\.keyCode\)\);\n\s*it != mGammaosKeyTargets\.end\(\)\) \{\n"
+                            r"\s*const int32_t held = it->second;\n\s*mGammaosKeyTargets\.erase\(it\);\n"
+                            r"\s*if \(args\.action == AKEY_EVENT_ACTION_UP && held != ADISPLAY_ID_NONE &&")
+        self.assertRegex(d, r"isFromSource\(args\.source, AINPUT_SOURCE_JOYSTICK\) && "
+                            r"!mGammaosStickTargets\.empty\(\) &&\n"
+                            r"\s*gammaosSecondDisplay\(\) == ADISPLAY_ID_NONE\) \{")
+        self.assertIn("if (int32_t(uint64_t(it->first) >> 32) == args.deviceId) {", d)
+        self.assertIn("mGammaosStickTargets.erase(args.deviceId);", d)
+        # Back keeps the display notifyKey gave it, whatever Controller Focus says by its dispatch.
+        self.assertRegex(d, r"keyEntry\.displayId == gammaosSecondDisplay\(\)\) \{\n"
+                            r"\s*displayId = keyEntry\.displayId;")
+        self.assertNotIn("keyEntry.displayId == gammaosControllerDisplay()", d)
         h = self.added(IF + "dispatcher/InputDispatcher.h")
         for member in ("std::unordered_map<int64_t, int32_t> mGammaosKeyTargets;",
                        "std::unordered_map<int32_t, int32_t> mGammaosStickTargets;", "bool mGammaosRouted = false;"):
@@ -240,22 +259,35 @@ class MainScreen(Sections):
         # The trial ends when dual screen mode or the monitor does; it is reverted after TRIAL_MS.
         self.assertIn("if (!dual && mGammaosMainTrial != null) {", ldm)
         self.assertIn("}, GammaosScreenArrangement.TRIAL_MS);", ldm)
-        # One swap at a time, SWAP_GAP_MS apart; refused for the plan's reasons.
-        self.assertIn("GammaosScreenArrangement.swapRefusal(dual, resolutionTrial,\n"
+        # One swap at a time, SWAP_GAP_MS apart; refused for the plan's reasons. The decisions are
+        # GammaosScreenArrangement's, which GammaosScreenArrangementCheck runs.
+        self.assertIn("final String reply = GammaosScreenArrangement.tryMainReply(mGammaosMainTrial != null,\n"
+                      "                mGammaosMainPublished, gammaosMainChangedLocked(), panel, resolutionTrial,\n"
                       "                presentation, gameRestarts, gammaosSinceSwapMs());", ldm)
+        sa = self.added(REL_SA)
+        self.assertIn("final String refusal = swapRefusal(dual, resolutionTrial, presentation, gameRestarts,", sa)
         # A change still to be applied (a revert within SWAP_GAP_MS) is busy, not "nothing to do".
-        self.assertIn('if (dual && gammaosMainChangedLocked()) return "error: busy";', ldm)
+        self.assertIn('if (dual && pending) return "error: busy";', sa)
         # The trial's seconds left after the swap, rounded down.
-        self.assertIn("+ Math.max(0, mGammaosMainTrialEnds - SystemClock.uptimeMillis()) / 1000", ldm)
+        self.assertIn('"trial panel " + GammaosScreenArrangement.trialSecondsLeft(\n'
+                      "                mGammaosMainTrialEnds, SystemClock.uptimeMillis())", ldm)
+        self.assertIn("return Math.max(0, endsMs - nowMs) / 1000;", sa)
+        self.assertIn("if (GammaosScreenArrangement.trialTimeoutApplies(generation,", ldm)
+        self.assertIn("final String refusal = GammaosScreenArrangement.keepRefusal(mGammaosMainTrial,", ldm)
+        self.assertIn("if (GammaosScreenArrangement.swapBackNow(gammaosMainChangedLocked(),", ldm)
+        # Every re-arrangement with a monitor in (a plug-in, entering dual screen mode) starts the
+        # gap too, not only a swap.
+        self.assertRegex(ldm, r'\+ ", mirroring: " \+ plan\.mirrored\);\n\s*if \(!monitors\.isEmpty\(\)\) \{\n'
+                              r"(?:\s*//[^\n]*\n)+\s*mGammaosLastSwapMs = SystemClock\.uptimeMillis\(\);\n\s*\}\n"
+                              r"\s*return true;")
         # The main screen is display 0's device; with the panel there only the monitor is second.
         self.assertIn("final boolean panelIs0 = device0 != null\n"
                       "                && !gammaosIsMonitor(device0.getDisplayDeviceInfoLocked());", ldm)
         self.assertIn("final boolean monitorSecond = panelIs0 && second != Display.INVALID_DISPLAY;", ldm)
-        self.assertIn("if (gammaosSinceSwapMs() >= GammaosScreenArrangement.SWAP_GAP_MS) {", ldm)
+        self.assertIn("if (GammaosScreenArrangement.swapSettled(gammaosSinceSwapMs())) {", ldm)
         # It publishes the main screen and the controller's display with the second screen.
         self.assertIn("SystemProperties.set(GammaosScreenArrangement.MAIN_NOW_PROP, main);", ldm)
         self.assertIn("SystemProperties.set(GammaosScreenArrangement.CONTROLLER_PROP,", ldm)
-        sa = self.added(REL_SA)
         for prop in ('MAIN_PROP = "persist.gammaos.display.main";', 'MAIN_NOW_PROP = "sys.gammaos.display.main_now";',
                      'CONTROLLER_FOCUS_PROP = "persist.gammaos.display.ctrl_focus";',
                      'CONTROLLER_PROP = "sys.gammaos.display.controller";'):
@@ -334,6 +366,12 @@ class MainScreen(Sections):
                       mon)
         self.assertIn('runDisplayCmd("gammaos-main", args, &out);', mon)
         self.assertIn("mainScreenCall(MSC_TRY, nanoscreen::mainTryArgs(panel, game));", mon)
+        # The game named: an emulator's, or an Android game (an app Android Games lists); a game
+        # Nano can't name is refused in Nano, never sent unnamed.
+        self.assertIn('if (property_get_bool("sys.gammaos.drastic_nano.session", false) || (romGame && !named)) {',
+                      mon)
+        self.assertIn("!androidGameFile(mOverlayPausedPkg, nullptr).empty();", mon)
+        self.assertIn("const std::string game = romGame || appGame ? mOverlayPausedPkg : std::string();", mon)
         self.assertIn('mainScreenCall(MSC_KEEP, "keep")', mon)
         self.assertIn('mPs3DlgTitle = "Keep This Main Screen?";', mon)
         self.assertIn("if (mainScreenDlgGuard()) return true;", mon)

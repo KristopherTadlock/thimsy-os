@@ -906,3 +906,29 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 - Added: inputflinger cases for Nano's home in front, a presentation alone, a key's up after a focus change, a stick centred, Recents on the main screen and a pad's B falling back to Back on the held screen.
 - Not added: a case for the `drop_input` clause, which is gone. A fit test for the Keep This Main Screen? dialog: Nano's dialogs shrink a long title to the panel and wrap the body, and test_text_fit has no model of the dialog (Keep This Resolution? has none either).
 - Checked here: the changed Java files compile against the build 43 services jar and the arrangement check passes; InputDispatcher.cpp, InputDispatcher_test.cpp, NanoMenuOverlay.cpp and NanoMenuMonitorMode.cpp pass the AOSP build's clang command (`-fsyntax-only`). Not run: inputflinger_tests (needs a build), and nothing on a Cube.
+
+## review-ds round 2: fixes from the second review of dualscreen2 (2026-11-30)
+
+### fix-ds-review2-1: an Android game is named, and a game Nano can't name is refused
+- Review findings: Nano named the game for system_server's check only for ROM launches, which are all emulators that say they are games. An Android game started from Android Games was never named, so one whose manifest doesn't say it is a game was swapped and restarted. And a ROM game whose package Nano could not resolve was sent unnamed too.
+- Chosen: Nano names the app in front when Android Games lists it, shown or hidden, and an app Nano started is in front. system_server's manifest check then refuses one without `CATEGORY_GAME` or `isGame`. This is D19's rule, manifest flag or launched as a game, with "listed in Android Games" for "launched from it": the same app opened from Applications is refused too. A game Nano can't name (an emulator's, with no package known) is refused in Nano with "Close the game to change the main screen".
+- Why: a refusal is the safe failure. A swap that restarts a game loses its progress.
+- Cost: an app in Android Games that is not really a game and doesn't say it is one can't be swapped while it runs. Close it first.
+- To change: `mainScreenChosen` (NanoMenuMonitorMode.cpp). Counting only shown entries: pass a `hidden` flag to `androidGameFile` and skip hidden ones.
+
+### fix-ds-review2-2: no Controller Focus latch outlives Dual Screen
+- Review finding: a key's latch was read and erased only in Dual Screen. A button held when Dual Screen ended kept its latch, and the next Dual Screen's first press of it went to the second screen's app, even with Controller Focus on Main Screen. A stick's latch sent a stray centred event the same way.
+- Chosen: outside Dual Screen a latched key's next event drops its latch; its up goes where its down went, so the app that got the down lets go. A latched stick is centred once on the screen it went to. A device's reset drops its latches. Nothing else changes outside Dual Screen: with no latch left, the check is skipped.
+- To change: `notifyKey`, `notifyMotion` and `notifyDeviceReset` (InputDispatcher.cpp).
+
+### fix-ds-review2-3: Back's display is kept through a swap
+- Review finding: the dispatcher checked Back's display against Controller Focus again when it dispatched it. A swap between Back's down and up (Bottom Screen, then the Cube's screen made main) sent the up to the main screen, and the second screen's app kept Back down.
+- Chosen: a controller's Back keeps the second screen when notifyKey gave it that display, whatever Controller Focus says by then.
+- To change: `getTargetDisplayId` (InputDispatcher.cpp).
+
+### fix-ds-review2-4: the 3 s gap starts at every change of the screens, and the trial is tested
+- Review finding: only a swap started the 3 s gap. Entering Dual Screen (the game moves) or a plug-in let a swap come at once, inside the screens' own mode change.
+- Chosen: every re-arrangement with a monitor in starts the gap: a swap, a plug-in, a mode switch. A pick inside it says "Wait a moment, then try again".
+- Also: the trial's decisions (what a try answers, its seconds, its timeout, its end, keep) are now pure functions in GammaosScreenArrangement, and GammaosScreenArrangementCheck runs their cases. TODO.md step 2 says "trial panel 14" (or less), as the reply is rounded down.
+- Not changed: the review's note that InputDispatcher reads two properties per controller event. It reads several per key already, and the dispatcher also builds for the host, where libbase's cached property reader does not exist. Not worth a host-only path for this build.
+- To change: the end of `gammaosArrangeLocked` (LogicalDisplayMapper.java); `SWAP_GAP_MS` (GammaosScreenArrangement.java).

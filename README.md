@@ -1951,9 +1951,10 @@ Nano's menus show on the Cube's screen.
     Main Screen) works for it. Apps open on the Cube's screen then; Open on
     Monitor and Open on Built-in Screen apply while the monitor is main.
   - A swap is refused while a game Nano started would restart on the new
-    screen (an Android game whose manifest doesn't say it is a game), while
-    the DS player runs, while an emulator shows its second screen (Azahar,
-    WatermelonDS), during Keep This Resolution?, and for 3 s after a swap.
+    screen (an app in Android Games whose manifest doesn't say it is a
+    game), while the DS player runs, while an emulator shows its second
+    screen (Azahar, WatermelonDS), during Keep This Resolution?, and for 3 s
+    after a swap, a plug-in or a switch to Dual Screen.
     Output Resolution is refused until the monitor is main again.
   - The choice is kept across reboots and plug-ins: with Built-in Screen
     kept, a monitor plugged in becomes the second screen, nothing moves, and
@@ -1969,7 +1970,8 @@ Nano's menus show on the Cube's screen.
   emulator's second screen alone is no app. Nano's home and menus always
   take the controller. Home and Recents stay with the main screen, and touch
   always goes to the screen you touch. A button or stick held while the
-  controller moves is let go in the app it was pressed in.
+  controller moves, or when Dual Screen ends, is let go in the app it was
+  pressed in.
 - **Keys:** the Anbernic button always opens the menu over the game, and Back
   goes to the game. Quick Menu > Second Screen App > Back goes back in the
   Cube's app; Close closes it.
