@@ -15,6 +15,20 @@
 # On a mismatch /run/thimsy/wrong-board holds the reason; Nano shows "This
 # card is for <model>" and powers off (C++, later). The ADC scale is assumed
 # to be U-Boot's, a raw 10-bit reading (guess, checked in Phase 0).
+#
+# The eMMC host probes asynchronously (RK3566), so a device that has one may
+# not show it yet when rcS runs. When the card's device has an eMMC and none
+# is seen, the check polls for it for up to THIMSY_EMMC_WAIT_CS hundredths of
+# a second (init.conf; 200, so 2 s). Builtins only: the clock is
+# /proc/uptime, read in the loop, because sleep is not allowed on the rcS
+# path; THIMSY_EMMC_WAIT_POLLS ends the loop if that clock does not move.
+#
+# The perfect-match rule (owner, 2026-11-29: a Linux card boots only on a
+# perfect device match) is planned like this: once the board check is
+# enforced (Nano acts on the result), "unchecked" on a device whose identity
+# is known (BOARD_ID_KNOWN=1) counts as a mismatch, the same as "wrong".
+# Until then "unchecked" is only a warning, and tools/catalog.py makes no
+# device installable before its family's board check is enforced.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 TAG=S04board
@@ -72,6 +86,57 @@ has_emmc() {
 	return 1
 }
 
+# uptime_cs: UPTIME_CS is the time since boot in hundredths of a second
+# (0 when /proc/uptime cannot be read).
+uptime_cs() {
+	thimsy_uptime
+	_s=${_up%%.*}
+	_f=${_up#*.}
+	[ "$_f" = "$_up" ] && _f=00
+	_f=${_f}00
+	_f=${_f%"${_f#??}"}
+	_f=${_f#0}
+	is_uint "$_s" || _s=0
+	is_uint "$_f" || _f=0
+	UPTIME_CS=$((_s * 100 + _f))
+}
+
+# cs_text N: CS_TEXT is N hundredths of a second as seconds ("2.05").
+cs_text() {
+	_c=$(($1 % 100))
+	[ "$_c" -lt 10 ] && _c=0$_c
+	CS_TEXT=$(($1 / 100)).$_c
+}
+
+# emmc_appears: has_emmc, polling for up to THIMSY_EMMC_WAIT_CS hundredths of
+# a second when there is none yet (the eMMC host probes asynchronously).
+emmc_appears() {
+	has_emmc && return 0
+	is_uint "$THIMSY_EMMC_WAIT_CS" || return 1
+	is_uint "$THIMSY_EMMC_WAIT_POLLS" || return 1
+	[ "$THIMSY_EMMC_WAIT_CS" -gt 0 ] || return 1
+	uptime_cs
+	_t0=$UPTIME_CS
+	_end=$((UPTIME_CS + THIMSY_EMMC_WAIT_CS))
+	cs_text "$THIMSY_EMMC_WAIT_CS"
+	thimsy_log $TAG "no eMMC yet: looking again for up to $CS_TEXT s"
+	_n=0
+	while [ "$_n" -lt "$THIMSY_EMMC_WAIT_POLLS" ]; do
+		_n=$((_n + 1))
+		if has_emmc; then
+			uptime_cs
+			cs_text $((UPTIME_CS - _t0))
+			thimsy_log $TAG "the eMMC appeared after $CS_TEXT s ($_n looks)"
+			return 0
+		fi
+		uptime_cs
+		[ "$UPTIME_CS" -lt "$_end" ] || break
+	done
+	cs_text $((UPTIME_CS - _t0))
+	thimsy_log $TAG "no eMMC after $CS_TEXT s ($_n looks)"
+	return 1
+}
+
 result() {
 	printf '%s\n' "$1" > "$R/run/thimsy/board-check"
 }
@@ -116,7 +181,7 @@ check_board() {
 	if [ -z "$wrong" ]; then
 		if [ "$BOARD_ID_EMMC" = 0 ] && has_emmc; then
 			wrong="this device has an eMMC, the card's device has none"
-		elif [ "$BOARD_ID_EMMC" = 1 ] && ! has_emmc; then
+		elif [ "$BOARD_ID_EMMC" = 1 ] && ! emmc_appears; then
 			wrong="no eMMC found, the card's device has one"
 		fi
 	fi

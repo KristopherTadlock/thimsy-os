@@ -61,6 +61,8 @@ THIMSY_FW_PATH_PARAM=/sys/module/firmware_class/parameters/path
 THIMSY_NTP_SERVERS="0.pool.ntp.org 1.pool.ntp.org 2.pool.ntp.org"
 THIMSY_SOUND_WAIT_S=5
 THIMSY_BT_WAIT_S=5
+THIMSY_EMMC_WAIT_CS=200
+THIMSY_EMMC_WAIT_POLLS=100000
 if [ -r "$R/etc/thimsy/init.conf" ]; then
 	. "$R/etc/thimsy/init.conf"
 fi
@@ -122,8 +124,9 @@ thimsy_lower_hex() {
 
 # thimsy_json_str LINE KEY: JSON_OUT is KEY's string value in LINE, one line of JSON
 # written with sorted keys and no spaces (the info FAT's firmware.json); the first KEY in
-# the line wins, so only top-level keys that sort before any nested one are read this way.
-# A value with an escaped quote is cut at it.
+# the line wins. firmware.json format 1 (docs/linux/DEVICE-CATALOG.md 6.1) has device,
+# release and manifest_version only at the top level and path and sha256 only in its file
+# entries, so those keys read right. A value with an escaped quote is cut at it.
 thimsy_json_str() {
 	JSON_OUT=
 	case $1 in

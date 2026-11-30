@@ -160,6 +160,28 @@ and are guesses until Phase 0 reads them on the devices; the ADC scale in
 Linux is assumed to be U-Boot's. U-Boot's own check in `boot.cmd` (the FIT's
 `/thimsy` node) is not written yet.
 
+The eMMC host probes asynchronously (RK3566), so on a device with an eMMC it
+may not be there yet when rcS runs. When the card's device has an eMMC and
+none is seen, `S04board` looks again in a loop for up to 2 s
+(`THIMSY_EMMC_WAIT_CS=200`, hundredths of a second, in `init.conf`) before it
+says "no eMMC found". The loop uses shell builtins only: `sleep` is not
+allowed on the rcS path, so its clock is `/proc/uptime`, read on each pass,
+and `THIMSY_EMMC_WAIT_POLLS` (100000) ends it if that clock does not move.
+The budget is spent only on that path: a device whose eMMC is already there,
+or a card for a device without one, does not wait. The log says how long it
+looked. A late eMMC on a card for a device without one is not waited for, so
+that case can pass here; U-Boot's check is the one that catches it.
+
+The perfect-match rule (owner, 2026-11-29: a Linux card boots only on a
+perfect device match), planned: once the board check is enforced (Nano
+acts on `/run/thimsy/wrong-board` and powers off, C++, later), `unchecked`
+on a device whose identity is known (`BOARD_ID_KNOWN=1`) counts as a
+mismatch, the same as `wrong`. Until then `unchecked` is only a warning in
+the log and the kernel log. `tools/catalog.py` keeps every device from being
+installable until its family's board check is enforced
+(`board_check_enforced` in `catalog/families.json`, false for every family
+now).
+
 `/dev/block/by-name` is never created (IMPLEMENTATION B.5): no script
 names it, `check_rcs.py` fails on a script that does, and
 `30-permissions.sh` fails the build if the root has it.

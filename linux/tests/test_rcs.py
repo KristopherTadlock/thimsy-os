@@ -798,11 +798,12 @@ class TestS00Base(WorldCase):
     PARAM = "sys/module/firmware_class/parameters/path"
 
     def pack(self, device: str = "anbernic-rg-arc-d", pack_device: str = "anbernic-rg-arc-d",
-             param: bool = True, folder: bool = True) -> None:
+             param: bool = True, folder: bool = True, files: Optional[Dict[str, bytes]] = None,
+             packs: Optional[List[str]] = None) -> None:
         write_device_json(self.w, device)
         if folder:
             (self.w.root / "run/thimsy/info/firmware").mkdir(parents=True, exist_ok=True)
-            self.w.write("run/thimsy/info/firmware.json", fw_json(pack_device, {}, 3))
+            self.w.write("run/thimsy/info/firmware.json", fw_json(pack_device, files or {}, 3, packs))
         if param:
             self.w.write(self.PARAM, "")
 
@@ -820,6 +821,18 @@ class TestS00Base(WorldCase):
         self.assertIn("firmware pack: anbernic-rg-arc-d 0.1.0-alpha1 (manifest 3) on mmcblk1p5",
                       self.w.boot_log())
         self.assertNoCallMentions("mmcblk0", "mmcblk2")
+
+    def test_manifest_with_files_and_packs_is_read_right(self) -> None:
+        """thimsy_json_str and thimsy_json_num take the first match of a key: format 1 has no
+        nested device, release or manifest_version, so files and packs before them change
+        nothing."""
+        self.pack(files={"rtw88/rtw8821c_fw.bin": b"x", "usb/release.bin": b"y"},
+                  packs=["usb-wifi", "release"])
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        self.assertEqual(self.w.read(self.PARAM), "/run/thimsy/info/firmware")
+        self.assertIn("firmware pack: anbernic-rg-arc-d 0.1.0-alpha1 (manifest 3) on mmcblk1p5",
+                      self.w.boot_log())
 
     def test_no_info_partition_warns_and_boots(self) -> None:
         self.pack()
@@ -884,12 +897,54 @@ def write_device_json(w: "World", device: str) -> None:
             '      {"id": "gpio-keys"}\n    ]\n  }\n}\n' % device)
 
 
-def fw_json(device: str, files: Dict[str, bytes], manifest: int) -> str:
-    """firmware.json as the installer writes it: one line, keys sorted, no spaces."""
+def fw_json(device: str, files: Dict[str, bytes], manifest: int, packs: Optional[List[str]] = None) -> str:
+    """firmware.json as the installer writes it: one line, keys sorted, no spaces
+    (DEVICE-CATALOG.md 6.1, format 1)."""
     entries = ",".join('{"bytes":%d,"path":"%s","sha256":"%s","source":"linux-firmware 20260309"}'
                        % (len(b), path, hashlib.sha256(b).hexdigest()) for path, b in sorted(files.items()))
-    return ('{"device":"%s","files":[%s],"format":1,"manifest_version":%d,"packs":[],'
-            '"release":"0.1.0-alpha1","written_by":"thimsy-installer test"}' % (device, entries, manifest))
+    return ('{"device":"%s","files":[%s],"format":1,"manifest_version":%d,"packs":%s,'
+            '"release":"0.1.0-alpha1","written_by":"thimsy-installer test"}'
+            % (device, entries, manifest, json.dumps(packs or [], separators=(",", ":"))))
+
+
+@needs_sh
+class TestJsonReaders(unittest.TestCase):
+    """lib.sh's thimsy_json_str and thimsy_json_num take the first match of a key. firmware.json
+    format 1 (DEVICE-CATALOG.md 6.1) has device, release and manifest_version only at the top
+    level and packs as a list of strings, so a full manifest reads right."""
+
+    def read(self, line: str, *keys: str) -> List[str]:
+        assert SH is not None
+        tmp = Path(tempfile.mkdtemp(prefix="rcs-json-"))
+        try:
+            # the line goes in the environment: Git for Windows' sh reworks an argument
+            # that starts with "{"
+            script = ('. "$1"; shift; line=$THIMSY_TEST_LINE; for k in "$@"; do '
+                      'case $k in manifest_version) thimsy_json_num "$line" "$k" ;; *) thimsy_json_str "$line" "$k" ;; esac '
+                      '|| JSON_OUT="<none>"; printf "%s\\n" "$JSON_OUT"; done')
+            lib = LINUX / check_rcs.LIB
+            r = subprocess.run(SH + ["-c", script, "sh", posix(lib)] + list(keys),
+                               env=dict(os.environ, THIMSY_ROOT=posix(tmp), THIMSY_TEST_LINE=line),
+                               stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr.decode(errors="replace"))
+            return r.stdout.decode().splitlines()
+        finally:
+            shutil.rmtree(str(tmp), ignore_errors=True)
+
+    def test_full_manifest_with_packs(self) -> None:
+        line = fw_json("anbernic-rg-arc-d", {"release/notes.bin": b"x", "rtw88/rtw8821c_fw.bin": b"y"}, 12,
+                       packs=["usb-wifi", "release"])
+        self.assertIn('"packs":["usb-wifi","release"]', line)
+        self.assertEqual(self.read(line, "device", "release", "manifest_version", "written_by"),
+                         ["anbernic-rg-arc-d", "0.1.0-alpha1", "12", "thimsy-installer test"])
+
+    def test_first_file_entry_is_the_first_path(self) -> None:
+        line = fw_json("d", {"a/one.bin": b"1", "b/two.bin": b"2"}, 1, packs=["usb-wifi"])
+        self.assertEqual(self.read(line, "path", "sha256"), ["a/one.bin", hashlib.sha256(b"1").hexdigest()])
+
+    def test_missing_key(self) -> None:
+        self.assertEqual(self.read('{"format":1}', "release", "manifest_version"), ["<none>", "<none>"])
 
 
 class TestFirmwarePackStatic(unittest.TestCase):
@@ -937,6 +992,26 @@ class TestS04Board(WorldCase):
         (self.w.root / "run/thimsy/boot").mkdir(parents=True, exist_ok=True)
         self.board(emmc=1)
         self.adc("device0", "fe720000.saradc", 190)
+        # The fake /proc/uptime does not move: a few looks end the eMMC wait.
+        self.conf("THIMSY_EMMC_WAIT_POLLS=3")
+
+    def conf(self, *lines: str) -> None:
+        conf = self.w.read("etc/thimsy/init.conf")
+        self.w.write("etc/thimsy/init.conf", conf + "".join(l + "\n" for l in lines))
+
+    def no_emmc(self) -> None:
+        """The eMMC's host has not probed yet: no mmcblk0 in /sys/class/block."""
+        shutil.rmtree(str(self.w.root / "sys/class/block/mmcblk0"))
+
+    def wait_for_log(self, text: str, proc: subprocess.Popen) -> None:
+        deadline = time.monotonic() + 60
+        while text not in self.w.boot_log():
+            if proc.poll() is not None or time.monotonic() > deadline:
+                proc.kill()
+                out, err = proc.communicate()
+                self.fail("no %r in the boot log\nstderr:\n%s\nboot.log:\n%s"
+                          % (text, err.decode(errors="replace"), self.w.boot_log()))
+            time.sleep(0.02)
 
     def board(self, emmc: int, text: Optional[str] = None) -> None:
         self.w.write("usr/share/thimsy/board-id", text if text is not None else BOARD_ID % emmc)
@@ -982,6 +1057,62 @@ class TestS04Board(WorldCase):
         fake.save_disk(self.w.root, d)
         fake.sync_kernel_view(self.w.root, "mmcblk0")
         self.assertEqual(self.result(), "wrong: no eMMC found, the card's device has one")
+
+    def test_late_emmc_is_waited_for(self) -> None:
+        """The eMMC host probes asynchronously: an eMMC that appears while S04board looks
+        is found, and the board is ok."""
+        self.conf("THIMSY_EMMC_WAIT_CS=100000", "THIMSY_EMMC_WAIT_POLLS=100000000")
+        self.no_emmc()
+        proc = self.w.popen(INITD + "/S04board", "start")
+        try:
+            self.wait_for_log("no eMMC yet: looking again for up to 1000.00 s", proc)
+            time.sleep(0.2)
+            self.assertIsNone(proc.poll())                # still looking
+            fake.sync_kernel_view(self.w.root, "mmcblk0")  # the host has probed
+            proc.communicate(timeout=60)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate()
+        self.assertEqual(proc.returncode, 0)
+        self.assertEqual(self.w.read("run/thimsy/board-check").strip(), "ok")
+        self.assertIsNone(self.wrong())
+        self.assertIn("the eMMC appeared after", self.w.boot_log())
+        self.assertEqual(self.w.calls(), [])           # builtins only: no program run
+
+    def test_emmc_wait_ends_on_the_clock(self) -> None:
+        """The wait is bounded by /proc/uptime: once the clock passes the budget it stops
+        and the board is wrong."""
+        self.conf("THIMSY_EMMC_WAIT_CS=50", "THIMSY_EMMC_WAIT_POLLS=100000000")
+        self.no_emmc()
+        proc = self.w.popen(INITD + "/S04board", "start")
+        try:
+            self.wait_for_log("no eMMC yet: looking again for up to 0.50 s", proc)
+            self.assertIsNone(proc.poll())                # the clock has not moved yet
+            self.w.write("proc/uptime", "1.74 0.50\n")   # 0.49 s later: still inside
+            time.sleep(0.2)
+            self.assertIsNone(proc.poll())
+            self.w.write("proc/uptime", "1.75 0.50\n")   # 0.50 s: the budget is spent
+            proc.communicate(timeout=60)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate()
+        self.assertEqual(self.w.read("run/thimsy/board-check").strip(), "wrong: no eMMC found, the card's device has one")
+        self.assertIn("no eMMC after 0.50 s", self.w.boot_log())
+
+    def test_emmc_wait_is_bounded_by_looks_and_skipped_when_present(self) -> None:
+        self.no_emmc()
+        self.assertEqual(self.result(), "wrong: no eMMC found, the card's device has one")
+        self.assertIn("no eMMC after 0.00 s (3 looks)", self.w.boot_log())
+        fake.sync_kernel_view(self.w.root, "mmcblk0")
+        (self.w.root / "run/thimsy/log/boot.log").unlink()
+        self.assertEqual(self.result(), "ok")
+        self.assertNotIn("no eMMC yet", self.w.boot_log())   # there at once: no wait
+        self.board(emmc=0)
+        self.no_emmc()
+        self.assertEqual(self.result(), "ok")               # a device without one: no wait
+        self.assertNotIn("no eMMC yet", self.w.boot_log())
 
     def test_iio_device_found_by_name(self) -> None:
         shutil.rmtree(str(self.w.root / "sys/bus/iio/devices"))
@@ -1062,6 +1193,18 @@ class TestD62(WorldCase):
         got = (self.w.root / "storage/.config/thimsy/firmware-check").read_text(encoding="utf-8")
         self.assertEqual(sorted(got.splitlines()), ["differs rtl_bt/rtl8821cs_fw.bin", "missing brcm/missing.bin"])
         self.assertIn("2 of 4 files missing or changed", self.w.boot_log())
+
+    def test_manifest_with_packs_is_keyed_and_checked(self) -> None:
+        """A non-empty packs list (pack ids, strings) between files and release: the key is still
+        the top-level release and manifest_version, and every file is still checked."""
+        self.w.write("run/thimsy/info/firmware.json",
+                     fw_json("anbernic-rg-arc-d", self.FILES, 7, packs=["usb-wifi"]))
+        self.w.run(self.D62, "start")
+        cfg = self.w.root / "storage/.config/thimsy"
+        self.assertEqual((cfg / "firmware-check").read_text(encoding="utf-8"), "ok\n")
+        self.assertEqual((cfg / "firmware-check.key").read_text(encoding="utf-8"), "0.1.0-alpha1 7\n")
+        self.assertEqual(self.hashes(), 3)
+        self.assertIn("firmware pack 0.1.0-alpha1 7: 3 files, all match", self.w.boot_log())
 
     def test_no_pack_is_quiet(self) -> None:
         (self.w.root / "run/thimsy/info/firmware.json").unlink()
