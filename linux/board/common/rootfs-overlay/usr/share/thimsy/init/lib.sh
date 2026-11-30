@@ -48,6 +48,7 @@ thimsy_tool DBUS_DAEMON dbus-daemon
 thimsy_tool DBUS_UUIDGEN dbus-uuidgen
 thimsy_tool BLUETOOTHD bluetoothd
 thimsy_tool FLOCK flock
+thimsy_tool SHA256SUM sha256sum
 
 # Tunables; /etc/thimsy/init.conf may override them.
 THIMSY_DATA_MOUNT_OPTS=noatime,nosuid,nodev
@@ -55,9 +56,13 @@ THIMSY_GAMES_NAME=games
 THIMSY_GAMES_LABEL=THIMSY
 THIMSY_GAMES_MIN_MIB=64
 THIMSY_INFO_NAME=info
+THIMSY_INFO_MOUNT=/run/thimsy/info
+THIMSY_FW_PATH_PARAM=/sys/module/firmware_class/parameters/path
 THIMSY_NTP_SERVERS="0.pool.ntp.org 1.pool.ntp.org 2.pool.ntp.org"
 THIMSY_SOUND_WAIT_S=5
 THIMSY_BT_WAIT_S=5
+THIMSY_EMMC_WAIT_CS=200
+THIMSY_EMMC_WAIT_POLLS=100000
 if [ -r "$R/etc/thimsy/init.conf" ]; then
 	. "$R/etc/thimsy/init.conf"
 fi
@@ -115,6 +120,58 @@ thimsy_lower_hex() {
 		esac
 		LOWER_OUT=$LOWER_OUT$_c
 	done
+}
+
+# thimsy_json_str LINE KEY: JSON_OUT is KEY's string value in LINE, one line of JSON
+# written with sorted keys and no spaces (the info FAT's firmware.json); the first KEY in
+# the line wins. firmware.json format 1 (docs/linux/DEVICE-CATALOG.md 6.1) has device,
+# release and manifest_version only at the top level and path and sha256 only in its file
+# entries, so those keys read right. A value with an escaped quote is cut at it.
+thimsy_json_str() {
+	JSON_OUT=
+	case $1 in
+	*"\"$2\":\""*) ;;
+	*) return 1 ;;
+	esac
+	_v=${1#*"\"$2\":\""}
+	JSON_OUT=${_v%%\"*}
+}
+
+# thimsy_json_num LINE KEY: JSON_OUT is KEY's whole number in LINE (as thimsy_json_str).
+thimsy_json_num() {
+	JSON_OUT=
+	case $1 in
+	*"\"$2\":"*) ;;
+	*) return 1 ;;
+	esac
+	_v=${1#*"\"$2\":"}
+	_v=${_v%%,*}
+	JSON_OUT=${_v%%\}*}
+	case $JSON_OUT in
+	'' | *[!0-9]*)
+		JSON_OUT=
+		return 1
+		;;
+	esac
+}
+
+# thimsy_device_id: DEVICE_ID is device.json's top-level "id" (the first "id" in the
+# file: tools/thimsy-import and the hand-written descriptors put it on the second line).
+thimsy_device_id() {
+	DEVICE_ID=
+	[ -r "$R/usr/share/thimsy/device.json" ] || return 1
+	while IFS= read -r _l; do
+		case $_l in
+		*'"id"'*:*)
+			_v=${_l#*'"id"'}
+			_v=${_v#*:}
+			_v=${_v#*'"'}
+			DEVICE_ID=${_v%%'"'*}
+			break
+			;;
+		esac
+	done < "$R/usr/share/thimsy/device.json"
+	[ -n "$DEVICE_ID" ]
 }
 
 # thimsy_partname DISK N: PARTNAME_OUT is the kernel's name of entry N.

@@ -1,65 +1,462 @@
-"""E.7: proprietary firmware is left out and reported (decision 24)."""
+"""E.7: firmware per family in ROCKNIX's order, every file kept, licences recorded
+(owner, 2026-11-29; docs/linux/DEVICE-CATALOG.md 4.2, 5.1, 8)."""
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import sys
 import unittest
+from collections import OrderedDict
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _common as c  # noqa: E402
 from thimsy_import import firmware  # noqa: E402
+from thimsy_import.linuxmk import LinuxMk  # noqa: E402
+from thimsy_import.rocknix import RocknixTree  # noqa: E402
+
+EXTRA = c.LINUX / "tests" / "fixtures" / "extra-firmware"
+KF = "projects/ROCKNIX/packages/linux-firmware/kernel-firmware"
 
 
-class FirmwareTest(unittest.TestCase):
-    def test_proprietary_excluded_and_reported(self):
-        with c.TempDir() as tmp:
-            code, out, err = c.run(tmp, "H700")
-            self.assertEqual(code, 0, err)
-            doc = json.loads((tmp / "generated/h700/firmware.json").read_text(encoding="utf-8"))
-            by = {(e["path"], e["builtin"]): e for e in doc["entries"]}
-            panel = by[("panels/anbernic,rg40xx-panel.panel", True)]
-            self.assertEqual(panel["decision"], "exclude")
-            self.assertTrue(panel["fetch_candidate"])
-            self.assertIsNone(panel["licence"])
-            self.assertIn("firmware: excluded kernel-firmware panels/anbernic,rg40xx-panel.panel [built in]", out)
-            rtw = by[("rtw88/rtw8821c_fw.bin", True)]
-            self.assertEqual(rtw["decision"], "ship")
-            self.assertIn("LICENCE.rtlwifi_firmware.txt", rtw["licence"])
-            frag = (tmp / "generated/h700/linux-firmware.fragment").read_text(encoding="utf-8")
-            self.assertIn('CONFIG_EXTRA_FIRMWARE="rtl_bt/rtl8821cs_config.bin rtl_bt/rtl8821cs_fw.bin '
-                          'rtw88/rtw8821c_fw.bin regulatory.db regulatory.db.p7s"', frag)
-            self.assertNotIn(".panel", frag)
+def fw(tmp: Path, family: str) -> dict:
+    return json.loads((tmp / "generated" / family.lower() / "firmware.json").read_text(encoding="utf-8"))
 
-    def test_extra_firmware_package_excluded(self):
+
+def by_path(doc: dict, load: str = "file") -> dict:
+    return {e["path"]: e for e in doc["entries"] if e["load"] == load}
+
+
+def whence() -> firmware.Whence:
+    return firmware.parse_whence((c.FIXTURE / "linux-firmware" / "WHENCE").read_text(encoding="utf-8"))
+
+
+def main_quiet(argv: list) -> int:
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        return c.cli.main(argv)
+
+
+class ListsTest(unittest.TestCase):
+    def test_rk3566_reads_only_any_dat(self):
         with c.TempDir() as tmp:
             code, out, err = c.run(tmp, "RK3566")
             self.assertEqual(code, 0, err)
-            doc = json.loads((tmp / "generated/rk3566/firmware.json").read_text(encoding="utf-8"))
-            ef = [e for e in doc["entries"] if e["package"] == "extra-firmware"]
-            self.assertEqual(len(ef), 1)
-            self.assertEqual(ef[0]["decision"], "exclude")
-            self.assertIn("firmware: excluded extra-firmware", out)
+            lists = fw(tmp, "RK3566")["lists"]
+            self.assertEqual([(l["path"], l["read"]) for l in lists], [
+                (KF + "/firmwares/any.dat", True),
+                (KF + "/firmwares/aarch64.dat", False),
+                ("projects/ROCKNIX/config/kernel-firmware-any.dat", False),
+                ("projects/ROCKNIX/config/kernel-firmware-aarch64.dat", False),
+                ("projects/ROCKNIX/devices/RK3566/config/kernel-firmware-any.dat", False),
+                ("projects/ROCKNIX/devices/RK3566/config/kernel-firmware-aarch64.dat", False)])
 
-    def test_without_whence_nothing_from_linux_firmware_ships(self):
-        whence = None
-        entries = firmware.collect("# RTW_88\nrtw88/rtw8821c_fw.bin\n", "x.dat", [], None, [], whence)
-        self.assertEqual([e.decision for e in entries], ["exclude"])
+    def test_lists_read_in_order_when_present(self):
+        with c.TempDir() as tmp:
+            src = c.copy_fixture(tmp)
+            (src / KF / "firmwares" / "aarch64.dat").write_text("mt7662.bin\n", encoding="utf-8")
+            for d in ("projects/ROCKNIX/config", "projects/ROCKNIX/devices/RK3566/config"):
+                (src / d).mkdir(parents=True, exist_ok=True)
+                (src / d / "kernel-firmware-any.dat").write_text("rtw88/*\n", encoding="utf-8")
+                (src / d / "kernel-firmware-aarch64.dat").write_text("ath3k-1.fw\n", encoding="utf-8")
+            out = tmp / "out"
+            code, _o, err = c.run(out, "RK3566", src)
+            self.assertEqual(code, 0, err)
+            doc = fw(out, "RK3566")
+            self.assertTrue(all(l["read"] for l in doc["lists"]))
+            self.assertEqual(doc["lists"][1]["path"], KF + "/firmwares/aarch64.dat")
+            origin = by_path(doc)["rtw88/rtw8821c_fw.bin"]["origin"]
+            self.assertEqual(origin, [KF + "/firmwares/any.dat: rt*/*",
+                                      "projects/ROCKNIX/config/kernel-firmware-any.dat: rtw88/*",
+                                      "projects/ROCKNIX/devices/RK3566/config/kernel-firmware-any.dat: rtw88/*"])
+
+    def test_device_dat_replaces_package_lists(self):
+        with c.TempDir() as tmp:
+            code, _o, err = c.run(tmp, "H700")
+            self.assertEqual(code, 0, err)
+            doc = fw(tmp, "H700")
+            self.assertEqual(doc["lists"][0]["path"], "projects/ROCKNIX/devices/H700/config/kernel-firmware.dat")
+            self.assertNotIn(KF + "/firmwares/any.dat", [l["path"] for l in doc["lists"]])
+            files = by_path(doc)
+            self.assertNotIn("ath3k-1.fw", files)          # any.dat's, not H700's
+            self.assertIn("rtw88/rtw8821c_fw.bin", files)
+
+    def test_find_file_path_order(self):
+        places = ["projects/ROCKNIX/devices/RK3566/packages/kernel-firmware",
+                  "projects/ROCKNIX/devices/RK3566",
+                  "projects/ROCKNIX/packages/kernel-firmware",
+                  "projects/ROCKNIX",
+                  "distributions/ROCKNIX/packages/kernel-firmware",
+                  "distributions/ROCKNIX",
+                  KF]
+        with c.TempDir() as tmp:
+            src = c.copy_fixture(tmp)
+            for p in places:
+                (src / p / "config").mkdir(parents=True, exist_ok=True)
+                (src / p / "config" / "kernel-firmware.dat").write_text("rtw88/*\n", encoding="utf-8")
+            tree = RocknixTree(str(src), "next", c.COMMIT)
+            kf = firmware.find_package(tree, "kernel-firmware")
+            self.assertEqual(tree.rel(kf), KF)
+            for p in places:
+                got = firmware.find_file_path(tree, "RK3566", "config/kernel-firmware.dat", "kernel-firmware", kf)
+                self.assertEqual(tree.rel(got), p + "/config/kernel-firmware.dat")
+                (src / p / "config" / "kernel-firmware.dat").unlink()
+            self.assertIsNone(firmware.find_file_path(tree, "RK3566", "config/kernel-firmware.dat",
+                                                      "kernel-firmware", kf))
+
+    def test_blanks_around_a_line_are_stripped_as_read_does(self):
+        self.assertEqual(firmware.parse_dat("# WIFI\n  brcm/*\n\n   \n#x\nrt*/*\n"),
+                         [("WIFI", "brcm/*"), ("x", "rt*/*")])
+
+    def test_only_a_kconfig_symbol_comment_is_a_driver(self):
+        for comment in ("RTW_88", "DRM_MSM", "RTL_8821CS", "BRCMFMAC"):
+            self.assertEqual(firmware.dat_driver(comment), comment)
+        for comment in ("aarch64", "mediatek", "Panthor GPU firmware", "Amlogic hwdec firmware", "Panels",
+                        "", None, "RTW 88", "_RTW", "RTW_", "rtw_88"):
+            self.assertIsNone(firmware.dat_driver(comment), comment)
+
+    def test_any_dat_section_labels_are_comments_not_drivers(self):
+        """any.dat's comments are section labels ("#aarch64", "#mediatek"); H700's
+        kernel-firmware.dat names Kconfig symbols ("#RTW_88") and labels ("#Panels")."""
+        with c.TempDir() as tmp:
+            for fam in ("RK3566", "H700"):
+                code, _o, err = c.run(tmp, fam)
+                self.assertEqual(code, 0, err)
+            rk = by_path(fw(tmp, "RK3566"))
+            self.assertEqual((rk["ath3k-1.fw"]["driver"], rk["ath3k-1.fw"]["comment"]), (None, "aarch64"))
+            self.assertEqual((rk["rtw88/rtw8821c_fw.bin"]["driver"], rk["rtw88/rtw8821c_fw.bin"]["comment"]),
+                             (None, "mediatek"))
+            self.assertTrue(all(e["driver"] is None for e in rk.values()))
+            h7 = by_path(fw(tmp, "H700"))
+            self.assertEqual((h7["rtw88/rtw8821c_fw.bin"]["driver"], h7["rtw88/rtw8821c_fw.bin"]["comment"]),
+                             ("RTW_88", "RTW_88"))
+            panels = [e for e in h7.values() if e["path"].endswith(".panel")]
+            self.assertTrue(panels)
+            self.assertTrue(all(e["driver"] is None and e["comment"] == "Panels" for e in panels))
+
+
+class ExpansionTest(unittest.TestCase):
+    def tree(self) -> firmware.CopiedTree:
+        return firmware.build_tree(whence(), "20260309", [], [])
+
+    def test_patterns_expand_against_whence(self):
+        t = self.tree()
+        files = sorted(f for m in t.glob("rt*/*") for f in t.walk(m))
+        self.assertEqual(files, ["rtl_bt/rtl8723ds_fw.bin", "rtl_bt/rtl8821cs_config.bin",
+                                 "rtl_bt/rtl8821cs_fw.bin", "rtl_bt/unknown_example.bin",
+                                 "rtw88/rtw8821c_fw.bin"])
+        self.assertEqual(t.glob("arm/mali*"), ["arm/mali"])
+        self.assertEqual(t.walk("arm/mali"), ["arm/mali/arch10.8/mali_csffw.bin"])
+        self.assertEqual(t.glob("mt7662*.bin"), ["mt7662.bin", "mt7662_rom_patch.bin"])
+        link = t.nodes["brcm/brcmfmac43430-sdio.anbernic,rg-arc-d.bin"]
+        self.assertEqual(link.link_to, "brcm/brcmfmac43430-sdio.bin")
+        self.assertEqual(link.source["path"], "brcm/brcmfmac43430-sdio.bin")
+
+    def test_glob_skips_dot_names_and_does_not_cross_slashes(self):
+        w = firmware.Whence()
+        for p in ("a/.hidden", "a/x/deep.bin", "a/top.bin"):
+            w.files[p] = "L"
+        t = firmware.build_tree(w, "t", [], [])
+        self.assertEqual(t.glob("a/*"), ["a/top.bin", "a/x"])
+        self.assertEqual(t.glob("a/*.bin"), ["a/top.bin"])
+        self.assertEqual(t.glob("a/.h*"), ["a/.hidden"])
+        self.assertEqual(t.walk("a/x"), ["a/x/deep.bin"])
+
+    def test_pattern_without_match_stops(self):
+        with c.TempDir() as tmp:
+            src = c.copy_fixture(tmp)
+            with open(str(src / KF / "firmwares" / "any.dat"), "a", encoding="utf-8") as f:
+                f.write("nosuch/*.bin\n")
+            code, _o, err = c.run(tmp / "out", "RK3566", src)
+            self.assertEqual(code, 2)
+            self.assertIn("Firmware pattern does not exist: nosuch/*.bin", err)
+
+    def test_overlay_replaces_upstream(self):
+        with c.TempDir() as tmp:
+            self.assertEqual(c.run(tmp, "RK3566")[0], 0)
+            e = by_path(fw(tmp, "RK3566"))["rtl_bt/rtl8821cs_config.bin"]
+            self.assertEqual(e["source"], {"kind": "rocknix",
+                                           "path": KF + "/extra-firmware/rtl_bt/rtl8821cs_config.bin"})
+            self.assertEqual(e["replaces"], "linux-firmware rtl_bt/rtl8821cs_config.bin")
+            self.assertIsNone(e["licence"])
+            self.assertIn("overlay", e["licence_note"])
+
+    def test_overlay_file_outside_the_lists_is_not_installed(self):
+        with c.TempDir() as tmp:
+            self.assertEqual(c.run(tmp, "RK3566")[0], 0)
+            self.assertFalse(any(p.startswith("panels/") for p in by_path(fw(tmp, "RK3566"))))
+
+    def test_patch_added_files_are_thimsy_release(self):
+        with c.TempDir() as tmp:
+            self.assertEqual(c.run(tmp, "RK3566")[0], 0)
+            e = by_path(fw(tmp, "RK3566"))["brcm/brcmfmac43430-sdio.txt"]
+            self.assertEqual(e["source"]["kind"], "thimsy-release")
+            self.assertEqual(e["made_from"], {
+                "patch": KF + "/patches/kernel-firmware-02-add-brcmfmac-43xxx-configs.patch", "change": "added"})
+            self.assertIn("WHENCE", e["note"])
+        text = (c.FIXTURE / KF / "patches" / "kernel-firmware-02-add-brcmfmac-43xxx-configs.patch").read_text(
+            encoding="utf-8")
+        self.assertEqual(firmware.patch_added_text(text, "brcm/brcmfmac43430-sdio.txt"),
+                         "# fixture NVRAM\nboardtype=0x0726\nboardrev=0x1202\n")
+
+    def test_binary_patch_stops(self):
+        with c.TempDir() as tmp:
+            src = c.copy_fixture(tmp)
+            (src / KF / "patches" / "kernel-firmware-03-bin.patch").write_text(
+                "diff --git a/brcm/brcmfmac43430-sdio.bin b/brcm/brcmfmac43430-sdio.bin\n"
+                "index 1111111..2222222 100644\nGIT binary patch\nliteral 4\nLcmZ?d00001\n",
+                encoding="utf-8")
+            code, _o, err = c.run(tmp / "out", "RK3566", src)
+            self.assertEqual(code, 2)
+            self.assertIn("changes the binary brcm/brcmfmac43430-sdio.bin", err)
+        for text, what in (("diff --git a/WHENCE b/WHENCE\n", "WHENCE"),
+                           ("diff --git a/x b/x\ndeleted file mode 100644\n", "deletes"),
+                           ("diff --git a/x b/y\n", "renames")):
+            with self.assertRaises(firmware.ImportError_) as cm:
+                firmware.patch_files(text, "p.patch")
+            self.assertIn(what, str(cm.exception))
+
+
+class PackagesTest(unittest.TestCase):
+    def test_extra_firmware_by_family(self):
+        with c.TempDir() as tmp:
+            code, _o, err = c.run(tmp, "RK3566", None, "--extra-firmware", str(EXTRA))
+            self.assertEqual(code, 0, err)
+            doc = fw(tmp, "RK3566")
+            e = by_path(doc)["aw88166_acf.bin"]
+            self.assertEqual(e["source"], {"kind": "rocknix-extra-firmware",
+                                           "commit": "925dfb5efbe5d6c3ca654f81e3e1f367f8492777",
+                                           "path": "RK3566/aw88166_acf.bin"})
+            self.assertEqual(e["licence"], "proprietary")
+            self.assertEqual(e["purpose"], "audio")
+            self.assertEqual(doc["packages"][0]["files"], 1)
+
+    def test_extra_firmware_unexpanded_without_its_checkout(self):
+        with c.TempDir() as tmp:
+            code, out, err = c.run(tmp, "RK3566")
+            self.assertEqual(code, 0, err)
+            e = [x for x in fw(tmp, "RK3566")["entries"] if x["source"]["kind"] == "rocknix-extra-firmware"]
+            self.assertEqual(len(e), 1)
+            self.assertTrue(e[0]["unexpanded"])
+            self.assertEqual(e[0]["source"]["path"], "RK3566/*")
+            self.assertIn("firmware: unexpanded rocknix-extra-firmware RK3566/*", out)
+
+    def test_unknown_extra_firmware_line_stops(self):
+        with self.assertRaises(firmware.ImportError_):
+            firmware.extra_firmware_dirs(["makeinstall_target() {", "  rsync -a RK3566/ x", "}"], "blk")
+
+
+class FixesTest(unittest.TestCase):
+    def installed(self) -> "OrderedDict[str, firmware.Node]":
+        t = firmware.build_tree(whence(), "20260309", [], [])
+        return OrderedDict((p, n.installed()) for p, n in t.nodes.items())
+
+    def facts(self, family="RK3566", arch="aarch64", **kw) -> dict:
+        d = {"family": family, "target_arch": arch, "kernel_config": {}, "firmware_packages": []}
+        d.update(kw)
+        return d
+
+    def fixes(self) -> list:
+        mk = (c.FIXTURE / KF / "package.mk").read_text(encoding="utf-8")
+        blk = LinuxMk(mk, "package.mk", require_case=False).function_block("makeinstall_target")
+        return firmware.read_fixes(blk.lines, blk.name)
+
+    def test_fixes_read_in_rocknix_order(self):
+        self.assertEqual([(f["kind"], f["when"]) for f in self.fixes()], [
+            ("remove", [{"target_arch": "x86_64", "not": True}]),
+            ("link_to", [{"family": "RK3588"}]),
+            ("move", [{"family": "SM8250"}]),
+            ("copy", [{"family": "SDM845"}])])
+
+    def test_pcie_removed_unless_x86_64(self):
+        fx = self.fixes()
+        files = self.installed()
+        applied = firmware.apply_fixes(files, fx, self.facts())
+        self.assertNotIn("brcm/brcmfmac4356-pcie.bin", files)
+        self.assertIn("brcm/brcmfmac43430-sdio.bin", files)
+        self.assertEqual([f["kind"] for f in applied], ["remove"])
+        files = self.installed()
+        self.assertEqual(firmware.apply_fixes(files, fx, self.facts("AMD64", "x86_64")), [])
+        self.assertIn("brcm/brcmfmac4356-pcie.bin", files)
+        with c.TempDir() as tmp:
+            self.assertEqual(c.run(tmp, "RK3566")[0], 0)
+            doc = fw(tmp, "RK3566")
+            self.assertEqual(doc["fixes"], [{"kind": "remove", "pattern": "brcm/*-pcie.*",
+                                             "when": [{"target_arch": "x86_64", "not": True}]}])
+            self.assertNotIn("brcm/brcmfmac4356-pcie.bin", by_path(doc))
+
+    def test_family_fixes(self):
+        fx = self.fixes()
+        files = self.installed()
+        firmware.apply_fixes(files, fx, self.facts("RK3588"))
+        self.assertEqual(files["rtl8821cs_fw"].link_to, "rtl_bt/rtl8821cs_fw.bin")
+        self.assertIn("rtl_bt/rtl8821cs_fw.bin", files)
+        files = self.installed()
+        firmware.apply_fixes(files, fx, self.facts("SM8250"))
+        self.assertIn("qcom/sm8250/adsp.mbn", files)
+        self.assertNotIn("qcom/sm8250/Thundercomm/RB5/adsp.mbn", files)
+        files = self.installed()
+        firmware.apply_fixes(files, fx, self.facts("SDM845"))
+        self.assertIn("qcom/sdm845/wlanmdsp.mbn", files)
+        self.assertIn("ath10k/WCN3990/hw1.0/wlanmdsp.mbn", files)
+
+    def test_remove_with_kernel_config_condition(self):
+        fx = [{"kind": "remove", "pattern": "brcm/brcmfmac43430*-sdio.*",
+               "when": [{"kernel_config": "CONFIG_BRCMFMAC_SDIO", "is_not": "y"}]}]
+        files = self.installed()
+        firmware.apply_fixes(files, fx, self.facts(kernel_config={"CONFIG_BRCMFMAC_SDIO": "y"}))
+        self.assertIn("brcm/brcmfmac43430-sdio.bin", files)
+        firmware.apply_fixes(files, fx, self.facts(kernel_config={"CONFIG_BRCMFMAC_SDIO": "m"}))
+        self.assertNotIn("brcm/brcmfmac43430-sdio.bin", files)
+        fx = [{"kind": "remove", "pattern": "ath3k-1.fw", "when": [{"firmware_package": "ibt-firmware"}]}]
+        files = self.installed()
+        firmware.apply_fixes(files, fx, self.facts())
+        self.assertIn("ath3k-1.fw", files)
+        firmware.apply_fixes(files, fx, self.facts(firmware_packages=["ibt-firmware"]))
+        self.assertNotIn("ath3k-1.fw", files)
+        with self.assertRaises(firmware.ImportError_):
+            firmware.condition_holds({"moon": "full"}, self.facts())
+
+    def test_cleanup_script_stops(self):
+        for place in ("projects/ROCKNIX/devices/RK3566", "projects/ROCKNIX", KF):
+            with self.subTest(place=place), c.TempDir() as tmp:
+                src = c.copy_fixture(tmp)
+                (src / place / "scripts").mkdir(parents=True, exist_ok=True)
+                (src / place / "scripts" / "cleanup.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+                code, _o, err = c.run(tmp / "out", "RK3566", src)
+                self.assertEqual(code, 3, err)
+                self.assertIn("cleanup.sh", err)
+
+    def test_unknown_post_processing_stops(self):
+        with self.assertRaises(firmware.ImportError_) as cm:
+            firmware.read_fixes(["makeinstall_target() {", "  rm -f ${FW_TARGET_DIR}/brcm/*.txt", "}"], "blk")
+        self.assertIn("port it by hand", str(cm.exception))
+        with self.assertRaises(firmware.ImportError_):
+            firmware.read_fixes(['  if [ "${TARGET_ARCH}" = "arm" ]; then'], "blk")
+
+
+class PolicyTest(unittest.TestCase):
+    def test_first_pass_scope_is_device(self):
+        with c.TempDir() as tmp:
+            self.assertEqual(c.run(tmp, "RK3566")[0], 0)
+            doc = fw(tmp, "RK3566")
+            self.assertTrue(all(e["scope"] == "device" for e in doc["entries"]))
+            self.assertNotIn("packs", doc)
+
+    def test_arc_d_default_card_has_its_wifi_and_bt(self):
+        with c.TempDir() as tmp:
+            self.assertEqual(c.run(tmp, "RK3566")[0], 0)
+            files = by_path(fw(tmp, "RK3566"))
+            for p in ("rtw88/rtw8821c_fw.bin", "rtl_bt/rtl8821cs_fw.bin", "rtl_bt/rtl8821cs_config.bin"):
+                self.assertIn(p, files)
+            self.assertEqual(files["rtw88/rtw8821c_fw.bin"]["purpose"], "wifi")
+            self.assertEqual(files["rtl_bt/rtl8821cs_fw.bin"]["purpose"], "bluetooth")
+
+    def test_licences_recorded_never_excluded(self):
+        with c.TempDir() as tmp:
+            code, out, err = c.run(tmp, "H700")
+            self.assertEqual(code, 0, err)
+            doc = fw(tmp, "H700")
+            self.assertNotIn("policy", doc)
+            for e in doc["entries"]:
+                for gone in ("decision", "reason", "fetch_candidate"):
+                    self.assertNotIn(gone, e)
+            panel = by_path(doc, "builtin")["panels/anbernic,rg40xx-panel.panel"]
+            self.assertIsNone(panel["licence"])
+            self.assertIn("no licence stated", panel["licence_note"])
+            rtw = by_path(doc, "builtin")["rtw88/rtw8821c_fw.bin"]
+            self.assertIn("LICENCE.rtlwifi_firmware.txt", rtw["licence"])
+            self.assertEqual(rtw["licence_files"], ["LICENCE.rtlwifi_firmware.txt"])
+            self.assertIn("LICENCES/LICENCE.rtlwifi_firmware.txt", by_path(doc))
+            frag = (tmp / "generated/h700/linux-firmware.fragment").read_text(encoding="utf-8")
+            self.assertIn('CONFIG_EXTRA_FIRMWARE="panels/anbernic,rg40xx-panel.panel '
+                          'panels/anbernic,rg40xx-v2-panel.panel rtl_bt/rtl8821cs_config.bin '
+                          'rtl_bt/rtl8821cs_fw.bin rtw88/rtw8821c_fw.bin regulatory.db regulatory.db.p7s"', frag)
+            self.assertNotIn("excluded", out)
+        with c.TempDir() as tmp:
+            self.assertEqual(c.run(tmp, "RK3566")[0], 0)
+            unk = by_path(fw(tmp, "RK3566"))["rtl_bt/unknown_example.bin"]
+            self.assertIsNone(unk["licence"])
+            self.assertIn("no usable licence", unk["licence_note"])
+
+    def test_without_whence_patterns_stay_unexpanded(self):
+        with c.TempDir() as tmp:
+            argv = ["--rocknix", str(c.FIXTURE), "--tag", "next", "--commit", c.COMMIT,
+                    "--family", "RK3566", "--out", str(tmp), "--fragment", "none", "-q"]
+            self.assertEqual(main_quiet(argv), 0)
+            doc = fw(tmp, "RK3566")
+            self.assertEqual(doc["linux_firmware"], {"tag": "20260309", "whence": "not given", "expanded": False})
+            pats = {e["path"]: e for e in doc["entries"] if e.get("unexpanded")}
+            self.assertIn("rt*/*", pats)
+            self.assertIn("brcm/*", pats)
+            self.assertNotIn("ath3k-1.fw", pats)     # no glob: a plain path, kept as it is
+            self.assertEqual(doc["fixes"][0]["kind"], "remove")
+
+    def test_linux_firmware_dir_reads_its_whence(self):
+        with c.TempDir() as tmp:
+            argv = ["--rocknix", str(c.FIXTURE), "--tag", "next", "--commit", c.COMMIT,
+                    "--family", "RK3566", "--out", str(tmp), "--fragment", "none", "-q",
+                    "--linux-firmware", str(c.FIXTURE / "linux-firmware")]
+            self.assertEqual(main_quiet(argv), 0)
+            self.assertTrue(fw(tmp, "RK3566")["linux_firmware"]["expanded"])
+            argv[-1] = str(tmp)
+            self.assertEqual(main_quiet(argv), 2)       # no WHENCE there
 
     def test_whence_parser(self):
-        text = (c.FIXTURE / "linux-firmware" / "WHENCE").read_text(encoding="utf-8")
-        w = firmware.parse_whence(text)
-        self.assertIn("rtl_bt/rtl8821cs_config.bin", w)
-        self.assertEqual(w["rtl_bt/unknown_example.bin"], "", "listed, but with no usable licence")
-        g = firmware.collect("rtl_bt/*\n", "x.dat", [], None, [], w)
-        self.assertEqual(g[0].decision, "exclude", "a glob reaching an unlicensed file is not shipped")
+        w = whence()
+        self.assertIn("rtl_bt/rtl8821cs_config.bin", w.files)
+        self.assertEqual(w.files["rtl_bt/unknown_example.bin"], "", "listed, but with no usable licence")
+        self.assertEqual(w.files["brcm/brcmfmac4356-pcie.bin"],
+                         "Redistributable. See LICENCE.broadcom_bcm43xx for details.")
+        self.assertIn("mt7662_rom_patch.bin", w.files)   # RawFile
+        self.assertEqual(firmware.licence_files("See LICENSE.QualcommAtheros_ar3k for details."),
+                         ["LICENSE.QualcommAtheros_ar3k"])
 
     def test_unknown_builtin_line_stops(self):
         lines = ['elif [ "${DEVICE}" = "X" ]; then',
                  "  cp $(get_build_dir kernel-firmware)/.copied-firmware/qcom/a/* ${PKG_BUILD}/external-firmware/"]
         with self.assertRaises(Exception):
             firmware.parse_builtin_block(lines, "blk")
+
+
+class GuardTest(unittest.TestCase):
+    def test_install_block_guard(self):
+        with c.TempDir() as tmp:
+            src = c.copy_fixture(tmp)
+            out = tmp / "out"
+            self.assertEqual(c.run(out, "RK3566", src)[0], 0)
+            guards = json.loads((out / "generated/rk3566/guards.json").read_text(encoding="utf-8"))
+            self.assertIn(KF + "/package.mk:makeinstall_target()", guards["blocks"])
+            self.assertIn(KF + "/package.mk:post_patch()", guards["blocks"])
+            mk = src / KF / "package.mk"
+            text = mk.read_text(encoding="utf-8")
+            mk.write_text(text.replace("  if [ ${DEVICE} = \"SM8250\" ]; then",
+                                       "  # a comment does not count\n  if [ ${DEVICE} = \"SM8350\" ]; then"),
+                          encoding="utf-8")
+            code, _o, err = c.run(out, "RK3566", src)
+            self.assertEqual(code, 3, err)
+            self.assertIn("makeinstall_target()", err)
+
+
+class ListOnlyTest(unittest.TestCase):
+    def test_list_only_writes_the_index(self):
+        with c.TempDir() as tmp:
+            argv = ["--rocknix", str(c.FIXTURE), "--tag", "next", "--commit", c.COMMIT, "--list-only",
+                    "--out", str(tmp), "-q"]
+            self.assertEqual(main_quiet(argv), 0)
+            before = (tmp / "generated/catalog-index.json").read_bytes()
+            self.assertEqual(main_quiet(argv + ["--check"]), 0)   # a second run finds no difference
+            self.assertEqual((tmp / "generated/catalog-index.json").read_bytes(), before)
+            doc = json.loads(before.decode("utf-8"))
+            self.assertEqual(sorted(os.listdir(str(tmp / "generated"))), ["catalog-index.json"])
+            fams = {f["family"]: f for f in doc["families"]}
+            self.assertEqual([e["id"] for e in fams["H700"]["entries"]],
+                             ["anbernic-rg40xx-h-ddr4", "anbernic-rg40xx-h-ddr3"])
+            self.assertEqual([e["id"] for e in fams["RK3566"]["entries"]],
+                             ["anbernic-rg-arc-d", "anbernic-rg-arc-s"])
+            self.assertEqual(fams["RK3566"]["entries"][0]["dtb"], "rockchip/rk3566-anbernic-rg-arc-d.dtb")
 
 
 if __name__ == "__main__":

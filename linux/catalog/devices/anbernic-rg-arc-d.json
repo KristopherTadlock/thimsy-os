@@ -1,0 +1,27 @@
+{
+  "id": "anbernic-rg-arc-d",
+  "wave": 0,
+  "boot": {
+    "slots": 2,
+    "slot": 1,
+    "slot_label": "TF1",
+    "internal": "android",
+    "start": {"kind": "none"},
+    "back_to_internal": {"kind": "remove_card"},
+    "first_boot_minutes": 3,
+    "board_id": {
+      "adc": {"iio": "fe720000.saradc", "channel": 1, "value": 183, "tolerance": 15},
+      "emmc": true,
+      "uboot_fdtfile": "rockchip/rk3566-anbernic-rg-arc-d.dtb",
+      "source": "mainline U-Boot's rgxx3-rk3566 board table, read on master 2026-11-29"
+    }
+  },
+  "firmware": {"add": [], "remove": [], "scope": {}, "replace": []},
+  "notes": {
+    "/boot/slot_label": "guess until Phase 0",
+    "/boot/start": "guess until Phase 0 proves the SD-only route (plan 8.6); one account says holding a key at power-on ignores the card on an RG353",
+    "/boot/back_to_internal": "guess until Phase 0",
+    "/boot/board_id": "guess until Phase 0: the ADC value and its scale, read on the device in U-Boot and in Linux; the IIO name is the RK3566 SARADC's node (fe720000), a guess",
+    "/firmware": "first pass: everything ROCKNIX installs for RK3566; no changes until a test on the device shows one"
+  }
+}

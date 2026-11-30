@@ -1,0 +1,215 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://thimsy.invalid/schema/catalog.schema.json",
+  "title": "Thimsy Linux device catalog (linux/catalog/catalog.json)",
+  "description": "Written by tools/catalog.py build (docs/linux/DEVICE-CATALOG.md 4). No hashes: tools/catalog.py lock adds bytes, sha256 and urls in the release's lock file. Checked with the draft-07 subset tools/thimsy-import/thimsy_import/devicejson.py implements.",
+  "type": "object",
+  "required": ["format", "kind", "rocknix", "families", "devices"],
+  "additionalProperties": false,
+  "properties": {
+    "format": {"const": 1},
+    "kind": {"const": "thimsy-linux-catalog"},
+    "about": {"type": "string"},
+    "rocknix": {
+      "type": "object",
+      "required": ["tag", "commit"],
+      "additionalProperties": false,
+      "properties": {"tag": {"type": "string"}, "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"}}
+    },
+    "families": {"type": "array", "items": {"$ref": "#/definitions/family"}},
+    "devices": {"type": "array", "items": {"$ref": "#/definitions/device"}}
+  },
+  "definitions": {
+    "keys": {
+      "type": "string",
+      "enum": ["power", "volume_up", "volume_down", "function", "home", "select", "start", "menu",
+               "a", "b", "x", "y", "l1", "r1"]
+    },
+    "start": {
+      "anyOf": [
+        {"type": "null"},
+        {"type": "object", "required": ["kind"], "additionalProperties": false,
+         "properties": {"kind": {"const": "none"}}},
+        {"type": "object", "required": ["kind", "keys"], "additionalProperties": false,
+         "properties": {"kind": {"const": "hold"},
+                        "keys": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/keys"}}}},
+        {"type": "object", "required": ["kind", "keys", "item"], "additionalProperties": false,
+         "properties": {"kind": {"const": "menu"},
+                        "keys": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/keys"}},
+                        "item": {"type": "string", "enum": ["sd"]}}}
+      ]
+    },
+    "back": {
+      "anyOf": [
+        {"type": "null"},
+        {"type": "object", "required": ["kind"], "additionalProperties": false,
+         "properties": {"kind": {"type": "string", "enum": ["remove_card", "none"]}}},
+        {"type": "object", "required": ["kind", "keys"], "additionalProperties": false,
+         "properties": {"kind": {"const": "hold"},
+                        "keys": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/keys"}}}}
+      ]
+    },
+    "board_id": {
+      "anyOf": [
+        {"type": "null"},
+        {"type": "object", "required": ["adc", "emmc", "uboot_fdtfile", "source"], "additionalProperties": false,
+         "properties": {
+           "adc": {"type": "object", "required": ["iio", "channel", "value", "tolerance"], "additionalProperties": false,
+                   "properties": {"iio": {"type": "string", "pattern": "^[A-Za-z0-9_.,@-]+$"},
+                                  "channel": {"type": "integer", "minimum": 0, "maximum": 15},
+                                  "value": {"type": "integer", "minimum": 0},
+                                  "tolerance": {"type": "integer", "minimum": 0}}},
+           "emmc": {"type": "boolean"},
+           "uboot_fdtfile": {"type": "string", "pattern": "^[a-z0-9_-]+/[A-Za-z0-9_.,-]+\\.dtb$"},
+           "source": {"type": "string"}}}
+      ]
+    },
+    "boot": {
+      "type": "object",
+      "required": ["slots", "slot", "slot_label", "internal", "start", "back_to_internal",
+                   "first_boot_minutes", "board_id"],
+      "additionalProperties": false,
+      "properties": {
+        "slots": {"type": ["integer", "null"], "minimum": 1},
+        "slot": {"type": ["integer", "null"], "minimum": 1},
+        "slot_label": {"type": ["string", "null"]},
+        "internal": {"anyOf": [{"type": "null"}, {"type": "string", "enum": ["android", "stock-linux", "none"]}]},
+        "start": {"$ref": "#/definitions/start"},
+        "back_to_internal": {"$ref": "#/definitions/back"},
+        "first_boot_minutes": {"type": "integer", "minimum": 1},
+        "board_id": {"$ref": "#/definitions/board_id"}
+      }
+    },
+    "source": {
+      "anyOf": [
+        {"type": "object", "required": ["kind", "tag", "path"], "additionalProperties": false,
+         "properties": {"kind": {"const": "linux-firmware"}, "tag": {"type": ["string", "null"]},
+                        "path": {"type": "string", "minLength": 1}}},
+        {"type": "object", "required": ["kind", "path"], "additionalProperties": false,
+         "properties": {"kind": {"const": "rocknix"}, "path": {"type": "string", "minLength": 1}}},
+        {"type": "object", "required": ["kind", "commit", "path"], "additionalProperties": false,
+         "properties": {"kind": {"const": "rocknix-extra-firmware"}, "commit": {"type": "string"},
+                        "path": {"type": "string", "minLength": 1}}},
+        {"type": "object", "required": ["kind", "package", "repo", "commit", "path"], "additionalProperties": false,
+         "properties": {"kind": {"const": "upstream"}, "package": {"type": "string"},
+                        "repo": {"type": ["string", "null"]}, "commit": {"type": ["string", "null"]},
+                        "path": {"type": "string", "minLength": 1}}},
+        {"type": "object", "required": ["kind", "path"], "additionalProperties": false,
+         "properties": {"kind": {"const": "thimsy-release"}, "path": {"type": "string", "minLength": 1}}}
+      ]
+    },
+    "firmware": {
+      "type": "object",
+      "required": ["path", "purpose", "load", "scope", "source", "licence", "licence_files", "origin", "declared_by"],
+      "additionalProperties": false,
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "purpose": {"type": "string", "enum": ["wifi", "bluetooth", "gpu", "video", "audio", "dsp", "modem",
+                                               "panel", "regdb", "licence", "other"]},
+        "driver": {"type": ["string", "null"]},
+        "comment": {"type": ["string", "null"]},
+        "load": {"type": "string", "enum": ["file", "builtin"]},
+        "scope": {"type": "string", "enum": ["device", "pack"]},
+        "source": {"$ref": "#/definitions/source"},
+        "licence": {"type": ["string", "null"]},
+        "licence_note": {"type": "string"},
+        "licence_files": {"type": "array", "items": {"type": "string"}},
+        "origin": {"type": "array", "items": {"type": "string"}},
+        "declared_by": {"type": "array", "items": {"type": "string"}},
+        "link_to": {"type": "string"},
+        "replaces": {"type": "string"},
+        "made_from": {"type": "object"},
+        "note": {"type": "string"},
+        "unexpanded": {"const": true},
+        "bytes": {"type": "integer", "minimum": 0}
+      }
+    },
+    "pack": {
+      "type": "object",
+      "required": ["id", "name", "default", "firmware"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "enum": ["usb-wifi"]},
+        "name": {"type": "string"},
+        "default": {"type": "boolean"},
+        "firmware": {"type": "array", "items": {"$ref": "#/definitions/firmware"}}
+      }
+    },
+    "question": {
+      "type": "object",
+      "required": ["id", "text", "answers"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "enum": ["ddr", "panel"]},
+        "text": {"type": "string"},
+        "answers": {"type": "array", "minItems": 2, "items": {
+          "type": "object", "required": ["value", "text", "how_to_tell", "picture"], "additionalProperties": false,
+          "properties": {"value": {"type": "string"}, "text": {"type": "string"}, "how_to_tell": {"type": "string"},
+                         "picture": {"anyOf": [{"type": "null"},
+                                               {"type": "object", "required": ["file", "sha256"],
+                                                "additionalProperties": false,
+                                                "properties": {"file": {"type": "string"},
+                                                               "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}}]}}}}
+      }
+    },
+    "family": {
+      "type": "object",
+      "required": ["family", "soc", "target_arch", "wave", "board_check_enforced", "layout", "info_mib", "questions",
+                   "firmware_source", "note"],
+      "additionalProperties": false,
+      "properties": {
+        "family": {"type": "string", "pattern": "^[a-z0-9]+$"},
+        "soc": {"type": "string"},
+        "target_arch": {"type": "string"},
+        "wave": {"type": "integer", "minimum": 0, "maximum": 9},
+        "board_check_enforced": {"type": "boolean"},
+        "layout": {"type": ["string", "null"]},
+        "info_mib": {"type": ["integer", "null"], "minimum": 1, "maximum": 256},
+        "questions": {"type": "array", "items": {"$ref": "#/definitions/question"}},
+        "firmware_source": {"type": "string", "enum": ["import", "reading", "none"]},
+        "firmware_lists": {"type": "array", "items": {"type": "string"}},
+        "firmware_measured": {"type": "object"},
+        "fixes": {"type": "array", "items": {"type": "object"}},
+        "note": {"type": ["string", "null"]}
+      }
+    },
+    "device": {
+      "type": "object",
+      "required": ["id", "family", "image", "dtb", "product", "model", "name", "maker", "status", "reason", "level",
+                   "wave", "variant_of", "variant", "card", "boot", "firmware", "firmware_note", "packs",
+                   "builtin_firmware", "installable", "blockers", "notes"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+        "family": {"type": "string", "pattern": "^[a-z0-9]+$"},
+        "image": {"type": "string"},
+        "dtb": {"type": "string", "pattern": "^([a-z0-9_-]+/)?[A-Za-z0-9_.,-]+\\.dtb$"},
+        "product": {"type": "string"},
+        "model": {"type": ["string", "null"]},
+        "name": {"type": "string", "minLength": 1},
+        "name_source": {"type": "string", "enum": ["model", "table", "override", "generated"]},
+        "maker": {"type": "string"},
+        "status": {"type": "string", "enum": ["imported", "catalogued", "deferred"]},
+        "reason": {"type": ["string", "null"]},
+        "level": {"type": "string", "enum": ["none", "imported", "built", "boots", "works", "certified"]},
+        "wave": {"type": "integer", "minimum": 0, "maximum": 9},
+        "variant_of": {"type": ["string", "null"]},
+        "variant": {"type": "object", "additionalProperties": {"type": "string"}},
+        "card": {
+          "type": "object", "required": ["layout", "min_bytes", "recommended_bytes"], "additionalProperties": false,
+          "properties": {"layout": {"type": ["string", "null"]},
+                         "min_bytes": {"type": "integer", "minimum": 0},
+                         "recommended_bytes": {"type": "integer", "minimum": 0}}
+        },
+        "boot": {"$ref": "#/definitions/boot"},
+        "firmware": {"anyOf": [{"type": "null"}, {"type": "array", "items": {"$ref": "#/definitions/firmware"}}]},
+        "firmware_note": {"type": ["string", "null"]},
+        "packs": {"type": "array", "items": {"$ref": "#/definitions/pack"}},
+        "builtin_firmware": {"type": "array", "items": {"type": "string"}},
+        "installable": {"type": "boolean"},
+        "blockers": {"type": "array", "items": {"type": "string"}},
+        "notes": {"type": "object", "additionalProperties": {"type": "string"}}
+      }
+    }
+  }
+}

@@ -12,10 +12,11 @@ design.
 linux/board/common/rootfs-overlay/
   etc/inittab                      BusyBox init's table
   etc/init.d/rcS                   sysinit: runs S[0-9][0-9]* in order
-  etc/init.d/S00base               mounts, the boot disk, /storage, the first-boot tree
+  etc/init.d/S00base               mounts, the boot disk, /storage, the firmware pack, the first-boot tree
   etc/init.d/S01props              thimsy-prop boot, then the device family
   etc/init.d/S02padd               thimsy-padd in the background
   etc/init.d/S03modules            the family's modules and its boot hook
+  etc/init.d/S04board              the board check: the card starts only on its own device
   etc/init.d/rcD                   the deferred runner: D[0-9][0-9]* start, or stop in reverse
   etc/init.d/deferred/D05family    the family's hook after the first frame
   etc/init.d/deferred/D10cards     coldplug: re-send "add" for block devices
@@ -26,6 +27,7 @@ linux/board/common/rootfs-overlay/
   etc/init.d/deferred/D40time      BusyBox ntpd
   etc/init.d/deferred/D50ssh       SSH: tcpsvd and dropbear (dev images; release: opt-in)
   etc/init.d/deferred/D60firstboot the games partition on the boot disk
+  etc/init.d/deferred/D62fwcheck   checks the firmware pack's files once per pack
   etc/init.d/rcK                   shutdown
   etc/thimsy/init.conf             tunables (shell assignments)
   usr/share/thimsy/init/lib.sh     the library every script sources
@@ -46,18 +48,18 @@ linux/tests/test_rcs.py            static and fake-root tests (rcs_fake_tool.py:
 
 ```
 kernel -> /init (FlipBase's: proc, sys, devtmpfs, splash) -> busybox init
-  ::sysinit:   rcS -> S00base, S01props, S02padd, S03modules     (synchronous)
+  ::sysinit:   rcS -> S00base, S01props, S02padd, S03modules, S04board  (synchronous)
   ::respawn:   /usr/libexec/thimsy/session  (thimsy-session: starts Nano at once)
                ... Nano sets sys.thimsy.nano.first_frame=1 ...
                session runs "rcD start" in the background:
                D05family, D10cards, D20sound, D30net, D35bluetooth, D40time, D50ssh,
-               D60firstboot
+               D60firstboot, D62fwcheck
   ::shutdown:  rcK
 ```
 
 `rcS` writes `thimsy: rcS done` to `/dev/kmsg` when it ends (the QEMU test's
 first marker, E.9). Each stage leaves a breadcrumb in `/run/thimsy/boot/`
-(`s00-mounts`, `s00-done`, `s01-done`, `s03-done`, `rcs-done`,
+(`s00-mounts`, `s00-done`, `s01-done`, `s03-done`, `s04-done`, `rcs-done`,
 `deferred-start`, `deferred-done`) holding `/proc/uptime` at that moment,
 read with shell builtins (no fork). The log is `/run/thimsy/log/boot.log`;
 warnings also go to `/dev/kmsg`.
@@ -70,13 +72,14 @@ warnings also go to `/dev/kmsg`.
 - the library uses builtins only (`read`, `printf`, `case`, `[`), and is
   sourced; family hooks are sourced too;
 - the forks are: one process per S script, the mounts (`/run`, `/tmp`,
-  `/dev/shm`, `/dev/pts`, `/storage`), one `mkdir -p`, `thimsy-prop boot`,
+  `/dev/shm`, `/dev/pts`, `/storage`, and `/run/thimsy/info` read-only with
+  one `mkdir -p` for it), one `mkdir -p`, `thimsy-prop boot`,
   `thimsy-padd &`; the first boot adds a few `mkdir`, `ln` and `chmod`;
 - `check_rcs.py` refuses, on the synchronous path (rcS, S*, lib.sh, family
   hooks), every program in its `FORBIDDEN_SYNC` list: network and time
   daemons, SSH, D-Bus, Bluetooth, `alsactl`, `sleep`, `mdev`/`udevadm`,
   `fsck`/`mkfs`/partitioning tools, `find`, `ldconfig`, `depmod`, `sync`,
-  `wait`. One exception is marked in place with `# rcs-allow:`: `e2fsck -p`
+  `wait`, `sha256sum` (the firmware pack's hashes are `D62fwcheck`'s). One exception is marked in place with `# rcs-allow:`: `e2fsck -p`
   on the data partition, run only when its mount has failed.
 
 ## The boot disk (decision I40)
@@ -108,6 +111,76 @@ never looked at. If the boot disk is an eMMC (`device/type` is `MMC`), none
 of its partitions is used. If there is no data partition, or it won't mount
 even after `e2fsck -p`, `/storage` is a tmpfs for this boot and a warning
 goes to the kernel log.
+
+### The firmware pack (docs/linux/DEVICE-CATALOG.md 6.1, 6.2)
+
+Right after `/storage`, and before `S03modules` loads any module, `S00base`
+finds the partition named `info` on the boot disk only (never on an eMMC or
+another card), mounts it at `/run/thimsy/info`
+(`vfat`, `ro,nosuid,nodev,noexec,utf8,shortname=mixed`, no check), and, when
+it has a `firmware/` folder, writes `/run/thimsy/info/firmware` (no newline)
+to `/sys/module/firmware_class/parameters/path`: the kernel then looks there
+first for every firmware file, and in `/lib/firmware` after it. A pack whose
+`firmware.json` (one line, keys sorted, written by the installer) names a
+`device` other than device.json's `id` is not used. A missing `info`, a failed
+mount, a missing folder or a kernel without the parameter is a warning, and
+the device boots without the pack: Wi-Fi and Bluetooth may not work then
+(a card written from an image without firmware; Nano says so, C++, later).
+The log line is `firmware pack: <device> <release> (manifest N) on <part>`;
+the files are counted and hashed later by `D62fwcheck`, which writes `ok`, or
+one `missing <path>` or `differs <path>` line per file, to
+`/storage/.config/thimsy/firmware-check`, once per pack (keyed by
+`firmware.json`'s `release` and `manifest_version` in `firmware-check.key`).
+A built-in driver that asks for a file before `S00base` runs does not see the
+pack (`CONFIG_EXTRA_FIRMWARE` is for that). The kernel options are in
+`kernel-critical.conf`'s `[all]`: `FAT_FS`, `VFAT_FS`, `NLS`,
+`NLS_CODEPAGE_437`, `NLS_ISO8859_1`, `NLS_UTF8`, `FW_LOADER`, and the
+conformance check holds the NLS of whatever `FAT_DEFAULT_IOCHARSET` a family
+sets. The 1 MiB info FAT of today's layout has no `firmware/` folder, so today
+every card boots without a pack; the 128 MiB FAT16 info of the catalog design
+is the next layout change.
+
+### The board check (DEVICE-CATALOG.md 7)
+
+`S04board` runs after `S03modules` (the SARADC driver can be a module). It
+reads `/usr/share/thimsy/board-id` (written by `tools/catalog.py build` from
+the catalog's `boot.board_id`, copied into each device's root by
+`post-image.d/10-erofs.sh`): the IIO device's name, the SARADC channel, its
+value and tolerance, and whether the device has an eMMC. It finds the IIO
+device under `/sys/bus/iio/devices` by its `name` file, never by its number,
+reads `in_voltage<channel>_raw`, and checks eMMC presence
+(`/sys/class/block/mmcblk*/device/type` is `MMC`). It never reads the device
+tree's model: the kernel always has the card's own DTB. Result in
+`/run/thimsy/board-check`: `ok`, `wrong: <reason>` (and
+`/run/thimsy/wrong-board` with "This card is for <model>: <reason>", which
+Nano shows before it powers off, C++, later), or `unchecked: <reason>` (no
+identity yet, no such IIO device, no reading). The ARC-D's and ARC-S's values
+(channel 1, 183 +/- 15, eMMC or none) come from mainline U-Boot's rgxx3 table
+and are guesses until Phase 0 reads them on the devices; the ADC scale in
+Linux is assumed to be U-Boot's. U-Boot's own check in `boot.cmd` (the FIT's
+`/thimsy` node) is not written yet.
+
+The eMMC host probes asynchronously (RK3566), so on a device with an eMMC it
+may not be there yet when rcS runs. When the card's device has an eMMC and
+none is seen, `S04board` looks again in a loop for up to 2 s
+(`THIMSY_EMMC_WAIT_CS=200`, hundredths of a second, in `init.conf`) before it
+says "no eMMC found". The loop uses shell builtins only: `sleep` is not
+allowed on the rcS path, so its clock is `/proc/uptime`, read on each pass,
+and `THIMSY_EMMC_WAIT_POLLS` (100000) ends it if that clock does not move.
+The budget is spent only on that path: a device whose eMMC is already there,
+or a card for a device without one, does not wait. The log says how long it
+looked. A late eMMC on a card for a device without one is not waited for, so
+that case can pass here; U-Boot's check is the one that catches it.
+
+The perfect-match rule (owner, 2026-11-29: a Linux card boots only on a
+perfect device match), planned: once the board check is enforced (Nano
+acts on `/run/thimsy/wrong-board` and powers off, C++, later), `unchecked`
+on a device whose identity is known (`BOARD_ID_KNOWN=1`) counts as a
+mismatch, the same as `wrong`. Until then `unchecked` is only a warning in
+the log and the kernel log. `tools/catalog.py` keeps every device from being
+installable until its family's board check is enforced
+(`board_check_enforced` in `catalog/families.json`, false for every family
+now).
 
 `/dev/block/by-name` is never created (IMPLEMENTATION B.5): no script
 names it, `check_rcs.py` fails on a script that does, and
@@ -208,6 +281,7 @@ from `device.json`'s `family` and `modules` (the latter space-separated;
 | `D40time` | `ntpd -n -p ...` in the background (it retries until the network is up) | `persist.thimsy.time.ntp=0` turns it off |
 | `D50ssh` | `tcpsvd -c 10 <::, or 0.0.0.0 without IPv6> 22 ssh-gate dropbear -i -r <host key on /storage>` in a background job; dev images by default, release images only when turned on; passwords and keys (below) | `persist.thimsy.ssh.enabled` (dev 1, release 0), `persist.thimsy.ssh.any_network` (0) |
 | `D60firstboot` | the games partition, below | |
+| `D62fwcheck` | the firmware pack's files against `firmware.json`, once per pack (The firmware pack, above) | |
 
 ## SSH (decision OA-3)
 

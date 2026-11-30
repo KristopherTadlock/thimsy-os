@@ -1,0 +1,1118 @@
+{
+  "format": 1,
+  "written_by": "thimsy-import --list-only",
+  "rocknix_tag": "20261101",
+  "rocknix_commit": "cefc14339a4ae18c02bb69888f27835e50664b60",
+  "source": "projects/ROCKNIX/config.xml",
+  "families": [
+    {
+      "family": "H700",
+      "dtb_prefix": "allwinner",
+      "images": [
+        {
+          "name": "DDR4",
+          "mkimage_options": [
+            "dtb",
+            "extlinux",
+            "uboot"
+          ],
+          "fdt": "dtb.img",
+          "fdt_type": "fdt",
+          "dtbs": [
+            "sun50i-h700-anbernic-rg35xx-plus",
+            "sun50i-h700-anbernic-rg35xx-plus-rev6-panel",
+            "sun50i-h700-anbernic-rg35xx-pro",
+            "sun50i-h700-anbernic-rg35xx-h",
+            "sun50i-h700-anbernic-rg35xx-h-rev6-panel",
+            "sun50i-h700-anbernic-rg35xx-sp",
+            "sun50i-h700-anbernic-rg35xx-sp-v2-panel",
+            "sun50i-h700-anbernic-rg35xx-2024",
+            "sun50i-h700-anbernic-rg35xx-2024-rev6-panel",
+            "sun50i-h700-anbernic-rg40xx-h",
+            "sun50i-h700-anbernic-rg40xx-h-v2-panel",
+            "sun50i-h700-anbernic-rg40xx-v",
+            "sun50i-h700-anbernic-rg40xx-v-v2-panel",
+            "sun50i-h700-anbernic-rgcubexx",
+            "sun50i-h700-anbernic-rg28xx",
+            "sun50i-h700-anbernic-rg34xx",
+            "sun50i-h700-anbernic-rg34xx-sp",
+            "sun50i-h700-anbernic-rg34xx-sp-v2-panel",
+            "sun50i-h700-anbernic-rg-sp"
+          ]
+        },
+        {
+          "name": "DDR3",
+          "mkimage_options": [
+            "dtb",
+            "extlinux",
+            "uboot"
+          ],
+          "fdt": "dtb.img",
+          "fdt_type": "fdt",
+          "fdt_overlays": "sun50i-h700-anbernic-rg35xx-2024-ddr3.dtbo",
+          "dtbs": [
+            "sun50i-h700-anbernic-rg35xx-plus",
+            "sun50i-h700-anbernic-rg35xx-plus-rev6-panel",
+            "sun50i-h700-anbernic-rg35xx-pro",
+            "sun50i-h700-anbernic-rg35xx-h",
+            "sun50i-h700-anbernic-rg35xx-h-rev6-panel",
+            "sun50i-h700-anbernic-rg35xx-sp",
+            "sun50i-h700-anbernic-rg35xx-sp-v2-panel",
+            "sun50i-h700-anbernic-rg35xx-2024",
+            "sun50i-h700-anbernic-rg35xx-2024-rev6-panel",
+            "sun50i-h700-anbernic-rg40xx-h",
+            "sun50i-h700-anbernic-rg40xx-h-v2-panel",
+            "sun50i-h700-anbernic-rg40xx-v",
+            "sun50i-h700-anbernic-rg40xx-v-v2-panel",
+            "sun50i-h700-anbernic-rgcubexx",
+            "sun50i-h700-anbernic-rg28xx",
+            "sun50i-h700-anbernic-rg34xx",
+            "sun50i-h700-anbernic-rg34xx-sp",
+            "sun50i-h700-anbernic-rg34xx-sp-v2-panel",
+            "sun50i-h700-anbernic-rg-sp"
+          ]
+        }
+      ],
+      "entries": [
+        {
+          "id": "anbernic-rg35xx-plus-ddr4",
+          "product": "anbernic-rg35xx-plus",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg35xx-plus.dtb",
+          "image": "DDR4"
+        },
+        {
+          "id": "anbernic-rg35xx-plus-rev6-panel-ddr4",
+          "product": "anbernic-rg35xx-plus-rev6-panel",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg35xx-plus-rev6-panel.dtb",
+          "image": "DDR4"
+        },
+        {
+          "id": "anbernic-rg35xx-pro-ddr4",
+          "product": "anbernic-rg35xx-pro",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg35xx-pro.dtb",
+          "image": "DDR4"
+        },
+        {
+          "id": "anbernic-rg35xx-h-ddr4",
+          "product": "anbernic-rg35xx-h",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg35xx-h.dtb",
+          "image": "DDR4"
+        },
+        {
+          "id": "anbernic-rg35xx-h-rev6-panel-ddr4",
+          "product": "anbernic-rg35xx-h-rev6-panel",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg35xx-h-rev6-panel.dtb",
+          "image": "DDR4"
+        },
+        {
+          "id": "anbernic-rg35xx-sp-ddr4",
+          "product": "anbernic-rg35xx-sp",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg35xx-sp.dtb",
+          "image": "DDR4"
+        },
+        {
+          "id": "anbernic-rg35xx-sp-v2-panel-ddr4",
+          "product": "anbernic-rg35xx-sp-v2-panel",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg35xx-sp-v2-panel.dtb",
+          "image": "DDR4"
+        },
+        {
+          "id": "anbernic-rg35xx-2024-ddr4",
+          "product": "anbernic-rg35xx-2024",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg35xx-2024.dtb",
+          "image": "DDR4"
+        },
+        {
+          "id": "anbernic-rg35xx-2024-rev6-panel-ddr4",
+          "product": "anbernic-rg35xx-2024-rev6-panel",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg35xx-2024-rev6-panel.dtb",
+          "image": "DDR4"
+        },
+        {
+          "id": "anbernic-rg40xx-h-ddr4",
+          "product": "anbernic-rg40xx-h",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg40xx-h.dtb",
+          "image": "DDR4"
+        },
+        {
+          "id": "anbernic-rg40xx-h-v2-panel-ddr4",
+          "product": "anbernic-rg40xx-h-v2-panel",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg40xx-h-v2-panel.dtb",
+          "image": "DDR4"
+        },
+        {
+          "id": "anbernic-rg40xx-v-ddr4",
+          "product": "anbernic-rg40xx-v",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg40xx-v.dtb",
+          "image": "DDR4"
+        },
+        {
+          "id": "anbernic-rg40xx-v-v2-panel-ddr4",
+          "product": "anbernic-rg40xx-v-v2-panel",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg40xx-v-v2-panel.dtb",
+          "image": "DDR4"
+        },
+        {
+          "id": "anbernic-rgcubexx-ddr4",
+          "product": "anbernic-rgcubexx",
+          "dtb": "allwinner/sun50i-h700-anbernic-rgcubexx.dtb",
+          "image": "DDR4"
+        },
+        {
+          "id": "anbernic-rg28xx-ddr4",
+          "product": "anbernic-rg28xx",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg28xx.dtb",
+          "image": "DDR4"
+        },
+        {
+          "id": "anbernic-rg34xx-ddr4",
+          "product": "anbernic-rg34xx",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg34xx.dtb",
+          "image": "DDR4"
+        },
+        {
+          "id": "anbernic-rg34xx-sp-ddr4",
+          "product": "anbernic-rg34xx-sp",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg34xx-sp.dtb",
+          "image": "DDR4"
+        },
+        {
+          "id": "anbernic-rg34xx-sp-v2-panel-ddr4",
+          "product": "anbernic-rg34xx-sp-v2-panel",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg34xx-sp-v2-panel.dtb",
+          "image": "DDR4"
+        },
+        {
+          "id": "anbernic-rg-sp-ddr4",
+          "product": "anbernic-rg-sp",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg-sp.dtb",
+          "image": "DDR4"
+        },
+        {
+          "id": "anbernic-rg35xx-plus-ddr3",
+          "product": "anbernic-rg35xx-plus",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg35xx-plus.dtb",
+          "image": "DDR3"
+        },
+        {
+          "id": "anbernic-rg35xx-plus-rev6-panel-ddr3",
+          "product": "anbernic-rg35xx-plus-rev6-panel",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg35xx-plus-rev6-panel.dtb",
+          "image": "DDR3"
+        },
+        {
+          "id": "anbernic-rg35xx-pro-ddr3",
+          "product": "anbernic-rg35xx-pro",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg35xx-pro.dtb",
+          "image": "DDR3"
+        },
+        {
+          "id": "anbernic-rg35xx-h-ddr3",
+          "product": "anbernic-rg35xx-h",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg35xx-h.dtb",
+          "image": "DDR3"
+        },
+        {
+          "id": "anbernic-rg35xx-h-rev6-panel-ddr3",
+          "product": "anbernic-rg35xx-h-rev6-panel",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg35xx-h-rev6-panel.dtb",
+          "image": "DDR3"
+        },
+        {
+          "id": "anbernic-rg35xx-sp-ddr3",
+          "product": "anbernic-rg35xx-sp",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg35xx-sp.dtb",
+          "image": "DDR3"
+        },
+        {
+          "id": "anbernic-rg35xx-sp-v2-panel-ddr3",
+          "product": "anbernic-rg35xx-sp-v2-panel",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg35xx-sp-v2-panel.dtb",
+          "image": "DDR3"
+        },
+        {
+          "id": "anbernic-rg35xx-2024-ddr3",
+          "product": "anbernic-rg35xx-2024",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg35xx-2024.dtb",
+          "image": "DDR3"
+        },
+        {
+          "id": "anbernic-rg35xx-2024-rev6-panel-ddr3",
+          "product": "anbernic-rg35xx-2024-rev6-panel",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg35xx-2024-rev6-panel.dtb",
+          "image": "DDR3"
+        },
+        {
+          "id": "anbernic-rg40xx-h-ddr3",
+          "product": "anbernic-rg40xx-h",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg40xx-h.dtb",
+          "image": "DDR3"
+        },
+        {
+          "id": "anbernic-rg40xx-h-v2-panel-ddr3",
+          "product": "anbernic-rg40xx-h-v2-panel",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg40xx-h-v2-panel.dtb",
+          "image": "DDR3"
+        },
+        {
+          "id": "anbernic-rg40xx-v-ddr3",
+          "product": "anbernic-rg40xx-v",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg40xx-v.dtb",
+          "image": "DDR3"
+        },
+        {
+          "id": "anbernic-rg40xx-v-v2-panel-ddr3",
+          "product": "anbernic-rg40xx-v-v2-panel",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg40xx-v-v2-panel.dtb",
+          "image": "DDR3"
+        },
+        {
+          "id": "anbernic-rgcubexx-ddr3",
+          "product": "anbernic-rgcubexx",
+          "dtb": "allwinner/sun50i-h700-anbernic-rgcubexx.dtb",
+          "image": "DDR3"
+        },
+        {
+          "id": "anbernic-rg28xx-ddr3",
+          "product": "anbernic-rg28xx",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg28xx.dtb",
+          "image": "DDR3"
+        },
+        {
+          "id": "anbernic-rg34xx-ddr3",
+          "product": "anbernic-rg34xx",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg34xx.dtb",
+          "image": "DDR3"
+        },
+        {
+          "id": "anbernic-rg34xx-sp-ddr3",
+          "product": "anbernic-rg34xx-sp",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg34xx-sp.dtb",
+          "image": "DDR3"
+        },
+        {
+          "id": "anbernic-rg34xx-sp-v2-panel-ddr3",
+          "product": "anbernic-rg34xx-sp-v2-panel",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg34xx-sp-v2-panel.dtb",
+          "image": "DDR3"
+        },
+        {
+          "id": "anbernic-rg-sp-ddr3",
+          "product": "anbernic-rg-sp",
+          "dtb": "allwinner/sun50i-h700-anbernic-rg-sp.dtb",
+          "image": "DDR3"
+        }
+      ]
+    },
+    {
+      "family": "RK3326",
+      "dtb_prefix": "rockchip",
+      "images": [
+        {
+          "name": "a",
+          "mkimage_options": [
+            "dtb",
+            "bootscr",
+            "extlinux",
+            "uboot"
+          ],
+          "fdt": "/",
+          "fdt_type": "fdtdir",
+          "dtbs": [
+            "rk3326-anbernic-rg351m",
+            "rk3326-anbernic-rg351v",
+            "rk3326-gameconsole-r33s",
+            "rk3326-gameconsole-r36s",
+            "rk3326-magicx-xu10",
+            "rk3326-odroid-go2",
+            "rk3326-odroid-go2-v11",
+            "rk3326-odroid-go3",
+            "rk3326-powkiddy-rgb10"
+          ]
+        },
+        {
+          "name": "b",
+          "mkimage_options": [
+            "dtb",
+            "bootscr",
+            "extlinux",
+            "uboot"
+          ],
+          "fdt": "/",
+          "fdt_type": "fdtdir",
+          "dtbs": [
+            "rk3326-powkiddy-rgb10x",
+            "rk3326-powkiddy-rgb20s",
+            "rk3326-magicx-xu10",
+            "rk3326-magicx-xu-mini-m",
+            "rk3326-gameconsole-eeclone",
+            "rk3326-batlexp-g350",
+            "rk3326s-gkd-pixel2"
+          ]
+        }
+      ],
+      "entries": [
+        {
+          "id": "anbernic-rg351m",
+          "product": "anbernic-rg351m",
+          "dtb": "rockchip/rk3326-anbernic-rg351m.dtb",
+          "image": "a"
+        },
+        {
+          "id": "anbernic-rg351v",
+          "product": "anbernic-rg351v",
+          "dtb": "rockchip/rk3326-anbernic-rg351v.dtb",
+          "image": "a"
+        },
+        {
+          "id": "gameconsole-r33s",
+          "product": "gameconsole-r33s",
+          "dtb": "rockchip/rk3326-gameconsole-r33s.dtb",
+          "image": "a"
+        },
+        {
+          "id": "gameconsole-r36s",
+          "product": "gameconsole-r36s",
+          "dtb": "rockchip/rk3326-gameconsole-r36s.dtb",
+          "image": "a"
+        },
+        {
+          "id": "magicx-xu10-a",
+          "product": "magicx-xu10",
+          "dtb": "rockchip/rk3326-magicx-xu10.dtb",
+          "image": "a"
+        },
+        {
+          "id": "odroid-go2",
+          "product": "odroid-go2",
+          "dtb": "rockchip/rk3326-odroid-go2.dtb",
+          "image": "a"
+        },
+        {
+          "id": "odroid-go2-v11",
+          "product": "odroid-go2-v11",
+          "dtb": "rockchip/rk3326-odroid-go2-v11.dtb",
+          "image": "a"
+        },
+        {
+          "id": "odroid-go3",
+          "product": "odroid-go3",
+          "dtb": "rockchip/rk3326-odroid-go3.dtb",
+          "image": "a"
+        },
+        {
+          "id": "powkiddy-rgb10",
+          "product": "powkiddy-rgb10",
+          "dtb": "rockchip/rk3326-powkiddy-rgb10.dtb",
+          "image": "a"
+        },
+        {
+          "id": "powkiddy-rgb10x",
+          "product": "powkiddy-rgb10x",
+          "dtb": "rockchip/rk3326-powkiddy-rgb10x.dtb",
+          "image": "b"
+        },
+        {
+          "id": "powkiddy-rgb20s",
+          "product": "powkiddy-rgb20s",
+          "dtb": "rockchip/rk3326-powkiddy-rgb20s.dtb",
+          "image": "b"
+        },
+        {
+          "id": "magicx-xu10-b",
+          "product": "magicx-xu10",
+          "dtb": "rockchip/rk3326-magicx-xu10.dtb",
+          "image": "b"
+        },
+        {
+          "id": "magicx-xu-mini-m",
+          "product": "magicx-xu-mini-m",
+          "dtb": "rockchip/rk3326-magicx-xu-mini-m.dtb",
+          "image": "b"
+        },
+        {
+          "id": "gameconsole-eeclone",
+          "product": "gameconsole-eeclone",
+          "dtb": "rockchip/rk3326-gameconsole-eeclone.dtb",
+          "image": "b"
+        },
+        {
+          "id": "batlexp-g350",
+          "product": "batlexp-g350",
+          "dtb": "rockchip/rk3326-batlexp-g350.dtb",
+          "image": "b"
+        },
+        {
+          "id": "gkd-pixel2",
+          "product": "gkd-pixel2",
+          "dtb": "rockchip/rk3326s-gkd-pixel2.dtb",
+          "image": "b"
+        }
+      ]
+    },
+    {
+      "family": "RK3399",
+      "dtb_prefix": "rockchip",
+      "images": [
+        {
+          "name": "",
+          "mkimage_options": [
+            "dtb",
+            "extlinux",
+            "uboot"
+          ],
+          "fdt": "device_trees/rk3399-anbernic-rg552.dtb",
+          "fdt_type": "fdt",
+          "dtbs": [
+            "rk3399-anbernic-rg552"
+          ]
+        }
+      ],
+      "entries": [
+        {
+          "id": "anbernic-rg552",
+          "product": "anbernic-rg552",
+          "dtb": "rockchip/rk3399-anbernic-rg552.dtb",
+          "image": ""
+        }
+      ]
+    },
+    {
+      "family": "RK3566",
+      "dtb_prefix": "rockchip",
+      "images": [
+        {
+          "name": "Generic",
+          "mkimage_options": [
+            "dtb",
+            "extlinux",
+            "uboot"
+          ],
+          "fdt": "device_trees",
+          "fdt_type": "fdtdir",
+          "dtbs": [
+            "rk3566-anbernic-rg-arc-d",
+            "rk3566-anbernic-rg-arc-s",
+            "rk3566-anbernic-rg353p",
+            "rk3566-anbernic-rg353ps",
+            "rk3566-anbernic-rg353v",
+            "rk3566-anbernic-rg353vs",
+            "rk3566-anbernic-rg503",
+            "rk3566-powkiddy-rgb10max3",
+            "rk3566-powkiddy-rgb20-pro",
+            "rk3566-powkiddy-rgb20sx",
+            "rk3566-powkiddy-rgb30",
+            "rk3566-powkiddy-rk2023"
+          ]
+        },
+        {
+          "name": "Specific",
+          "mkimage_options": [
+            "dtb",
+            "extlinux",
+            "uboot"
+          ],
+          "fdt": "device_trees/rk3566-powkiddy-x55.dtb",
+          "fdt_type": "fdt",
+          "dtbs": [
+            "rk3566-powkiddy-x55",
+            "rk3566-powkiddy-x35s",
+            "rk3568-anbernic-rg-ds",
+            "rk3568-anbernic-rg-ds-plus"
+          ]
+        }
+      ],
+      "entries": [
+        {
+          "id": "anbernic-rg-arc-d",
+          "product": "anbernic-rg-arc-d",
+          "dtb": "rockchip/rk3566-anbernic-rg-arc-d.dtb",
+          "image": "Generic"
+        },
+        {
+          "id": "anbernic-rg-arc-s",
+          "product": "anbernic-rg-arc-s",
+          "dtb": "rockchip/rk3566-anbernic-rg-arc-s.dtb",
+          "image": "Generic"
+        },
+        {
+          "id": "anbernic-rg353p",
+          "product": "anbernic-rg353p",
+          "dtb": "rockchip/rk3566-anbernic-rg353p.dtb",
+          "image": "Generic"
+        },
+        {
+          "id": "anbernic-rg353ps",
+          "product": "anbernic-rg353ps",
+          "dtb": "rockchip/rk3566-anbernic-rg353ps.dtb",
+          "image": "Generic"
+        },
+        {
+          "id": "anbernic-rg353v",
+          "product": "anbernic-rg353v",
+          "dtb": "rockchip/rk3566-anbernic-rg353v.dtb",
+          "image": "Generic"
+        },
+        {
+          "id": "anbernic-rg353vs",
+          "product": "anbernic-rg353vs",
+          "dtb": "rockchip/rk3566-anbernic-rg353vs.dtb",
+          "image": "Generic"
+        },
+        {
+          "id": "anbernic-rg503",
+          "product": "anbernic-rg503",
+          "dtb": "rockchip/rk3566-anbernic-rg503.dtb",
+          "image": "Generic"
+        },
+        {
+          "id": "powkiddy-rgb10max3",
+          "product": "powkiddy-rgb10max3",
+          "dtb": "rockchip/rk3566-powkiddy-rgb10max3.dtb",
+          "image": "Generic"
+        },
+        {
+          "id": "powkiddy-rgb20-pro",
+          "product": "powkiddy-rgb20-pro",
+          "dtb": "rockchip/rk3566-powkiddy-rgb20-pro.dtb",
+          "image": "Generic"
+        },
+        {
+          "id": "powkiddy-rgb20sx",
+          "product": "powkiddy-rgb20sx",
+          "dtb": "rockchip/rk3566-powkiddy-rgb20sx.dtb",
+          "image": "Generic"
+        },
+        {
+          "id": "powkiddy-rgb30",
+          "product": "powkiddy-rgb30",
+          "dtb": "rockchip/rk3566-powkiddy-rgb30.dtb",
+          "image": "Generic"
+        },
+        {
+          "id": "powkiddy-rk2023",
+          "product": "powkiddy-rk2023",
+          "dtb": "rockchip/rk3566-powkiddy-rk2023.dtb",
+          "image": "Generic"
+        },
+        {
+          "id": "powkiddy-x55",
+          "product": "powkiddy-x55",
+          "dtb": "rockchip/rk3566-powkiddy-x55.dtb",
+          "image": "Specific"
+        },
+        {
+          "id": "powkiddy-x35s",
+          "product": "powkiddy-x35s",
+          "dtb": "rockchip/rk3566-powkiddy-x35s.dtb",
+          "image": "Specific"
+        },
+        {
+          "id": "anbernic-rg-ds",
+          "product": "anbernic-rg-ds",
+          "dtb": "rockchip/rk3568-anbernic-rg-ds.dtb",
+          "image": "Specific"
+        },
+        {
+          "id": "anbernic-rg-ds-plus",
+          "product": "anbernic-rg-ds-plus",
+          "dtb": "rockchip/rk3568-anbernic-rg-ds-plus.dtb",
+          "image": "Specific"
+        }
+      ]
+    },
+    {
+      "family": "RK3576",
+      "dtb_prefix": "rockchip",
+      "images": [
+        {
+          "name": "",
+          "mkimage_options": [
+            "dtb",
+            "extlinux",
+            "uboot"
+          ],
+          "fdt": "device_trees/rk3576-anbernic-rg-vita-pro.dtb",
+          "fdt_type": "fdt",
+          "dtbs": [
+            "rk3576-anbernic-rg-vita-pro"
+          ]
+        }
+      ],
+      "entries": [
+        {
+          "id": "anbernic-rg-vita-pro",
+          "product": "anbernic-rg-vita-pro",
+          "dtb": "rockchip/rk3576-anbernic-rg-vita-pro.dtb",
+          "image": ""
+        }
+      ]
+    },
+    {
+      "family": "RK3588",
+      "dtb_prefix": "rockchip",
+      "images": [
+        {
+          "name": "",
+          "mkimage_options": [
+            "dtb",
+            "extlinux",
+            "uboot"
+          ],
+          "fdt": "device_trees/rk3588s-gameforce-ace.dtb",
+          "fdt_type": "fdt",
+          "dtbs": [
+            "rk3588s-gameforce-ace",
+            "rk3588s-retro-lite-cm5",
+            "rk3588s-retroled-cm5"
+          ]
+        }
+      ],
+      "entries": [
+        {
+          "id": "gameforce-ace",
+          "product": "gameforce-ace",
+          "dtb": "rockchip/rk3588s-gameforce-ace.dtb",
+          "image": ""
+        },
+        {
+          "id": "retro-lite-cm5",
+          "product": "retro-lite-cm5",
+          "dtb": "rockchip/rk3588s-retro-lite-cm5.dtb",
+          "image": ""
+        },
+        {
+          "id": "retroled-cm5",
+          "product": "retroled-cm5",
+          "dtb": "rockchip/rk3588s-retroled-cm5.dtb",
+          "image": ""
+        }
+      ]
+    },
+    {
+      "family": "S922X",
+      "dtb_prefix": "amlogic",
+      "images": [
+        {
+          "name": "",
+          "mkimage_options": [
+            "dtb",
+            "extlinux",
+            "uboot"
+          ],
+          "fdt_type": "fdtdir",
+          "dtbs": [
+            "meson-g12b-odroid-go-ultra",
+            "meson-g12b-powkiddy-rgb10-max-3-pro"
+          ]
+        }
+      ],
+      "entries": [
+        {
+          "id": "odroid-go-ultra",
+          "product": "odroid-go-ultra",
+          "dtb": "amlogic/meson-g12b-odroid-go-ultra.dtb",
+          "image": ""
+        },
+        {
+          "id": "powkiddy-rgb10-max-3-pro",
+          "product": "powkiddy-rgb10-max-3-pro",
+          "dtb": "amlogic/meson-g12b-powkiddy-rgb10-max-3-pro.dtb",
+          "image": ""
+        }
+      ]
+    },
+    {
+      "family": "SM4450",
+      "dtb_prefix": "qcom",
+      "images": [
+        {
+          "name": "",
+          "mkimage_options": [
+            "abl",
+            "bls",
+            "dtb"
+          ],
+          "dtbs": [
+            "sm4450-anbernic-rg55g1",
+            "sm4450-retroid-pocket-classic",
+            "sm4450-retroid-pocket-classic-revq",
+            "sm4450-retroid-pocket-classic-6-revq"
+          ]
+        }
+      ],
+      "entries": [
+        {
+          "id": "anbernic-rg55g1",
+          "product": "anbernic-rg55g1",
+          "dtb": "qcom/sm4450-anbernic-rg55g1.dtb",
+          "image": ""
+        },
+        {
+          "id": "retroid-pocket-classic",
+          "product": "retroid-pocket-classic",
+          "dtb": "qcom/sm4450-retroid-pocket-classic.dtb",
+          "image": ""
+        },
+        {
+          "id": "retroid-pocket-classic-revq",
+          "product": "retroid-pocket-classic-revq",
+          "dtb": "qcom/sm4450-retroid-pocket-classic-revq.dtb",
+          "image": ""
+        },
+        {
+          "id": "retroid-pocket-classic-6-revq",
+          "product": "retroid-pocket-classic-6-revq",
+          "dtb": "qcom/sm4450-retroid-pocket-classic-6-revq.dtb",
+          "image": ""
+        }
+      ]
+    },
+    {
+      "family": "SM6115",
+      "dtb_prefix": "qcom",
+      "images": [
+        {
+          "name": "",
+          "mkimage_options": [
+            "abl",
+            "bls",
+            "dtb"
+          ],
+          "dtbs": [
+            "sm6115-mangmi-air-x-mq66",
+            "sm6115-mangmi-air-x-mq66b",
+            "sm6115-mangmi-air-x-mq65",
+            "sm6115-mangmi-air-y",
+            "sm6125-retroid-pocket-duo-lite"
+          ]
+        }
+      ],
+      "entries": [
+        {
+          "id": "mangmi-air-x-mq66",
+          "product": "mangmi-air-x-mq66",
+          "dtb": "qcom/sm6115-mangmi-air-x-mq66.dtb",
+          "image": ""
+        },
+        {
+          "id": "mangmi-air-x-mq66b",
+          "product": "mangmi-air-x-mq66b",
+          "dtb": "qcom/sm6115-mangmi-air-x-mq66b.dtb",
+          "image": ""
+        },
+        {
+          "id": "mangmi-air-x-mq65",
+          "product": "mangmi-air-x-mq65",
+          "dtb": "qcom/sm6115-mangmi-air-x-mq65.dtb",
+          "image": ""
+        },
+        {
+          "id": "mangmi-air-y",
+          "product": "mangmi-air-y",
+          "dtb": "qcom/sm6115-mangmi-air-y.dtb",
+          "image": ""
+        },
+        {
+          "id": "retroid-pocket-duo-lite",
+          "product": "retroid-pocket-duo-lite",
+          "dtb": "qcom/sm6125-retroid-pocket-duo-lite.dtb",
+          "image": ""
+        }
+      ]
+    },
+    {
+      "family": "SM8250",
+      "dtb_prefix": "qcom",
+      "images": [
+        {
+          "name": "",
+          "mkimage_options": [
+            "abl",
+            "bls",
+            "dtb"
+          ],
+          "dtbs": [
+            "sm8250-retroidpocket-rp5",
+            "sm8250-retroidpocket-rp5-visionox",
+            "sm8250-retroidpocket-flip2",
+            "sm8250-retroidpocket-flip2-visionox",
+            "sm8250-retroidpocket-rpmini",
+            "sm8250-retroidpocket-rpminiv2",
+            "sm8250-ayn-thorlite",
+            "sm8250-mangmi-pocket-max",
+            "sm8250-mangmi-air-y-pro"
+          ]
+        }
+      ],
+      "entries": [
+        {
+          "id": "retroidpocket-rp5",
+          "product": "retroidpocket-rp5",
+          "dtb": "qcom/sm8250-retroidpocket-rp5.dtb",
+          "image": ""
+        },
+        {
+          "id": "retroidpocket-rp5-visionox",
+          "product": "retroidpocket-rp5-visionox",
+          "dtb": "qcom/sm8250-retroidpocket-rp5-visionox.dtb",
+          "image": ""
+        },
+        {
+          "id": "retroidpocket-flip2",
+          "product": "retroidpocket-flip2",
+          "dtb": "qcom/sm8250-retroidpocket-flip2.dtb",
+          "image": ""
+        },
+        {
+          "id": "retroidpocket-flip2-visionox",
+          "product": "retroidpocket-flip2-visionox",
+          "dtb": "qcom/sm8250-retroidpocket-flip2-visionox.dtb",
+          "image": ""
+        },
+        {
+          "id": "retroidpocket-rpmini",
+          "product": "retroidpocket-rpmini",
+          "dtb": "qcom/sm8250-retroidpocket-rpmini.dtb",
+          "image": ""
+        },
+        {
+          "id": "retroidpocket-rpminiv2",
+          "product": "retroidpocket-rpminiv2",
+          "dtb": "qcom/sm8250-retroidpocket-rpminiv2.dtb",
+          "image": ""
+        },
+        {
+          "id": "ayn-thorlite",
+          "product": "ayn-thorlite",
+          "dtb": "qcom/sm8250-ayn-thorlite.dtb",
+          "image": ""
+        },
+        {
+          "id": "mangmi-pocket-max",
+          "product": "mangmi-pocket-max",
+          "dtb": "qcom/sm8250-mangmi-pocket-max.dtb",
+          "image": ""
+        },
+        {
+          "id": "mangmi-air-y-pro",
+          "product": "mangmi-air-y-pro",
+          "dtb": "qcom/sm8250-mangmi-air-y-pro.dtb",
+          "image": ""
+        }
+      ]
+    },
+    {
+      "family": "SM8550",
+      "dtb_prefix": "qcom",
+      "images": [
+        {
+          "name": "",
+          "mkimage_options": [
+            "abl",
+            "bls",
+            "dtb"
+          ],
+          "dtbs": [
+            "qcs8550-ayn-odin2",
+            "qcs8550-ayn-odin2portal",
+            "qcs8550-ayn-odin2mini",
+            "qcs8550-ayn-thor",
+            "qcs8550-ayaneo-pocketace",
+            "qcs8550-ayaneo-pocketdmg",
+            "qcs8550-ayaneo-pocketevo",
+            "qcs8550-ayaneo-pocketds",
+            "qcs8550-ayaneo-pocketsmini",
+            "qcs8550-ayaneo-pockets2k",
+            "qcs8550-ayaneo-pockets1k",
+            "qcs8550-retroidpocket-rp6",
+            "qcs8550-retroidpocket-rp6-top-dpad",
+            "qcs8550-retroidpocket-rpnova"
+          ]
+        }
+      ],
+      "entries": [
+        {
+          "id": "ayn-odin2",
+          "product": "ayn-odin2",
+          "dtb": "qcom/qcs8550-ayn-odin2.dtb",
+          "image": ""
+        },
+        {
+          "id": "ayn-odin2portal",
+          "product": "ayn-odin2portal",
+          "dtb": "qcom/qcs8550-ayn-odin2portal.dtb",
+          "image": ""
+        },
+        {
+          "id": "ayn-odin2mini",
+          "product": "ayn-odin2mini",
+          "dtb": "qcom/qcs8550-ayn-odin2mini.dtb",
+          "image": ""
+        },
+        {
+          "id": "ayn-thor",
+          "product": "ayn-thor",
+          "dtb": "qcom/qcs8550-ayn-thor.dtb",
+          "image": ""
+        },
+        {
+          "id": "ayaneo-pocketace",
+          "product": "ayaneo-pocketace",
+          "dtb": "qcom/qcs8550-ayaneo-pocketace.dtb",
+          "image": ""
+        },
+        {
+          "id": "ayaneo-pocketdmg",
+          "product": "ayaneo-pocketdmg",
+          "dtb": "qcom/qcs8550-ayaneo-pocketdmg.dtb",
+          "image": ""
+        },
+        {
+          "id": "ayaneo-pocketevo",
+          "product": "ayaneo-pocketevo",
+          "dtb": "qcom/qcs8550-ayaneo-pocketevo.dtb",
+          "image": ""
+        },
+        {
+          "id": "ayaneo-pocketds",
+          "product": "ayaneo-pocketds",
+          "dtb": "qcom/qcs8550-ayaneo-pocketds.dtb",
+          "image": ""
+        },
+        {
+          "id": "ayaneo-pocketsmini",
+          "product": "ayaneo-pocketsmini",
+          "dtb": "qcom/qcs8550-ayaneo-pocketsmini.dtb",
+          "image": ""
+        },
+        {
+          "id": "ayaneo-pockets2k",
+          "product": "ayaneo-pockets2k",
+          "dtb": "qcom/qcs8550-ayaneo-pockets2k.dtb",
+          "image": ""
+        },
+        {
+          "id": "ayaneo-pockets1k",
+          "product": "ayaneo-pockets1k",
+          "dtb": "qcom/qcs8550-ayaneo-pockets1k.dtb",
+          "image": ""
+        },
+        {
+          "id": "retroidpocket-rp6",
+          "product": "retroidpocket-rp6",
+          "dtb": "qcom/qcs8550-retroidpocket-rp6.dtb",
+          "image": ""
+        },
+        {
+          "id": "retroidpocket-rp6-top-dpad",
+          "product": "retroidpocket-rp6-top-dpad",
+          "dtb": "qcom/qcs8550-retroidpocket-rp6-top-dpad.dtb",
+          "image": ""
+        },
+        {
+          "id": "retroidpocket-rpnova",
+          "product": "retroidpocket-rpnova",
+          "dtb": "qcom/qcs8550-retroidpocket-rpnova.dtb",
+          "image": ""
+        }
+      ]
+    },
+    {
+      "family": "SM8650",
+      "dtb_prefix": "qcom",
+      "images": [
+        {
+          "name": "",
+          "mkimage_options": [
+            "abl",
+            "bls",
+            "dtb"
+          ],
+          "dtbs": [
+            "sm8650-ayaneo-ps2",
+            "sm8650-konkr-pf"
+          ]
+        }
+      ],
+      "entries": [
+        {
+          "id": "ayaneo-ps2",
+          "product": "ayaneo-ps2",
+          "dtb": "qcom/sm8650-ayaneo-ps2.dtb",
+          "image": ""
+        },
+        {
+          "id": "konkr-pf",
+          "product": "konkr-pf",
+          "dtb": "qcom/sm8650-konkr-pf.dtb",
+          "image": ""
+        }
+      ]
+    },
+    {
+      "family": "SM8750",
+      "dtb_prefix": "qcom",
+      "images": [
+        {
+          "name": "",
+          "mkimage_options": [
+            "abl",
+            "bls",
+            "dtb"
+          ],
+          "dtbs": [
+            "cq8725s-ayn-odin3",
+            "sm8750-konkr-pf-elite"
+          ]
+        }
+      ],
+      "entries": [
+        {
+          "id": "ayn-odin3",
+          "product": "ayn-odin3",
+          "dtb": "qcom/cq8725s-ayn-odin3.dtb",
+          "image": ""
+        },
+        {
+          "id": "konkr-pf-elite",
+          "product": "konkr-pf-elite",
+          "dtb": "qcom/sm8750-konkr-pf-elite.dtb",
+          "image": ""
+        }
+      ]
+    },
+    {
+      "family": "SDM845",
+      "dtb_prefix": "qcom",
+      "images": [
+        {
+          "name": "",
+          "mkimage_options": [
+            "abl",
+            "bls",
+            "dtb"
+          ],
+          "dtbs": [
+            "sdm845-ayn-odin-m0",
+            "sdm845-ayn-odin-m2"
+          ]
+        }
+      ],
+      "entries": [
+        {
+          "id": "ayn-odin-m0",
+          "product": "ayn-odin-m0",
+          "dtb": "qcom/sdm845-ayn-odin-m0.dtb",
+          "image": ""
+        },
+        {
+          "id": "ayn-odin-m2",
+          "product": "ayn-odin-m2",
+          "dtb": "qcom/sdm845-ayn-odin-m2.dtb",
+          "image": ""
+        }
+      ]
+    }
+  ]
+}

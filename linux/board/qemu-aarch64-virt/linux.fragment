@@ -50,6 +50,18 @@ CONFIG_USER_NS=y
 CONFIG_SUSPEND=y
 CONFIG_PM_SLEEP=y
 
+# The info FAT's firmware pack (docs/linux/DEVICE-CATALOG.md 6.2): vfat with
+# the default I/O charset's NLS (iso8859-1) and utf8, and the firmware loader
+# whose path S00base sets. The QEMU disk carries no firmware, but the image
+# mounts info the same way on every family.
+CONFIG_FAT_FS=y
+CONFIG_VFAT_FS=y
+CONFIG_NLS=y
+CONFIG_NLS_CODEPAGE_437=y
+CONFIG_NLS_ISO8859_1=y
+CONFIG_NLS_UTF8=y
+CONFIG_FW_LOADER=y
+
 # Input: evdev for padd, uinput for the virtual pad it creates.
 CONFIG_INPUT_EVDEV=y
 CONFIG_INPUT_UINPUT=y

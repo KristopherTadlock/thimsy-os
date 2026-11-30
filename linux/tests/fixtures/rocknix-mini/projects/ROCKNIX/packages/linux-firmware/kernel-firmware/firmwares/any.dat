@@ -1,0 +1,8 @@
+#aarch64
+ath3k-1.fw
+#mediatek
+mt7662*.bin
+brcm/*
+rt*/*
+#Panthor GPU firmware
+arm/mali*

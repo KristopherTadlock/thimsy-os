@@ -1,0 +1,616 @@
+{
+  "kind": "thimsy-linux-cards",
+  "format": 1,
+  "release": "0.1.0-test1",
+  "manifest_version": 1,
+  "min_installer": "0.1.0",
+  "source_date_epoch": 1700000000,
+  "sources": {
+    "rocknix_tag": "20261101",
+    "rocknix_commit": "cefc14339a4ae18c02bb69888f27835e50664b60",
+    "linux_firmware_tag": "20260309"
+  },
+  "fixes": {
+    "file": "thimsy-linux-0.1.0-test1-firmware-fixes.tar",
+    "bytes": 10240,
+    "sha256": "6f988486d39a39bdff2e3e1f1dca311e15c0bcd9082b0e8a68694a3893b4b1b4",
+    "urls": [
+      "https://example.invalid/releases/download/v0/thimsy-linux-0.1.0-test1-firmware-fixes.tar"
+    ]
+  },
+  "layouts": {
+    "tst": {
+      "image_bytes": 17825792,
+      "games_start": 18874368,
+      "regions": [
+        {
+          "name": "idbloader",
+          "offset": 32768,
+          "bytes": 8355840,
+          "part": "idbloader"
+        }
+      ],
+      "entries": [
+        {
+          "name": "uboot",
+          "type_guid": "8DA63339-0007-60C0-C436-083AC8230908",
+          "offset": 8388608,
+          "bytes": 1048576,
+          "part": "uboot"
+        },
+        {
+          "name": "boot",
+          "type_guid": "8DA63339-0007-60C0-C436-083AC8230908",
+          "offset": 10485760,
+          "bytes": 1048576,
+          "part": "boot"
+        },
+        {
+          "name": "root",
+          "type_guid": "B921B045-1DF0-41C3-AF44-4C6F280D3FAE",
+          "offset": 12582912,
+          "bytes": 1048576,
+          "part": "root"
+        },
+        {
+          "name": "data",
+          "type_guid": "933AC7E1-2EB4-4F13-B844-0E14E2AEF915",
+          "offset": 14680064,
+          "bytes": 1048576,
+          "part": "data"
+        },
+        {
+          "name": "info",
+          "type_guid": "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7",
+          "offset": 15728640,
+          "bytes": 1048576
+        }
+      ],
+      "info": {
+        "label": "THIMSY-INFO",
+        "readme": "Thimsy OS Linux @VERSION@ for the @MODEL@\n=========================================\n\nThis memory card holds Thimsy OS, a Linux system for handheld game\nconsoles. This small drive only explains the card; Thimsy itself is in\npartitions that Windows, macOS and Android do not show.\n\nTo use it:\n\n1. Put the card in the @MODEL@ and switch it on.\n2. The first start makes the games partition, a drive called THIMSY that\n   fills the rest of the card. Put your games there, from the console or\n   from a computer. This small drive is hidden from then on.\n\nDo not format this card, and do not let Android \"set up\" this card or use\nit as internal storage: either erases Thimsy. If a computer or a phone\noffers to format the card, say no.\n\nTo start again, write the Thimsy image to the card again. A games\npartition that is already on the card is kept.\n\nDevice id: @DEVICE@\n"
+      }
+    }
+  },
+  "parts": [
+    {
+      "name": "idbloader",
+      "file": "thimsy-linux-0.1.0-test1-idbloader-63c0870568be.zst",
+      "bytes": 3039,
+      "sha256": "64f17a5a34d6e7073b9c7eaf8a033fb6c19103750f9bbec92c47ebab08fa0294",
+      "image_bytes": 3004,
+      "image_sha256": "63c0870568be1a90a2d93b87dcdfb416e8048dfd5b7259f2956d8c2a15ec6a3b",
+      "bmap": {
+        "file": "thimsy-linux-0.1.0-test1-idbloader-63c0870568be.bmap",
+        "bytes": 484,
+        "sha256": "1250503d55b70d7b1f1ae1c6366466595e1b01a3cdcce17bbd16942e405c340b",
+        "urls": [
+          "https://example.invalid/releases/download/v0/thimsy-linux-0.1.0-test1-idbloader-63c0870568be.bmap"
+        ]
+      },
+      "urls": [
+        "https://example.invalid/releases/download/v0/thimsy-linux-0.1.0-test1-idbloader-63c0870568be.zst"
+      ]
+    },
+    {
+      "name": "uboot",
+      "file": "thimsy-linux-0.1.0-test1-uboot-c1fbe1561243.zst",
+      "bytes": 9039,
+      "sha256": "c4c6c458fb4afc07d07abfbe6ae77755d9d5a0138550ff552f60f7e1f3164894",
+      "image_bytes": 9004,
+      "image_sha256": "c1fbe15612435f3ee95516376f0ee9fc30300aebc2f944c82ffbb022c1b8b02b",
+      "bmap": {
+        "file": "thimsy-linux-0.1.0-test1-uboot-c1fbe1561243.bmap",
+        "bytes": 486,
+        "sha256": "d0d42e287462566d39d971eea2c086ded70598497a6486ec99c6bb07823d479b",
+        "urls": [
+          "https://example.invalid/releases/download/v0/thimsy-linux-0.1.0-test1-uboot-c1fbe1561243.bmap"
+        ]
+      },
+      "urls": [
+        "https://example.invalid/releases/download/v0/thimsy-linux-0.1.0-test1-uboot-c1fbe1561243.zst"
+      ]
+    },
+    {
+      "name": "boot",
+      "file": "thimsy-linux-0.1.0-test1-boot-d4cb048d31ae.zst",
+      "bytes": 5047,
+      "sha256": "d349319da7fd3f3b4a6d7de7934bc66eb306a82e6e6a38618ee9e5e4ca7b771a",
+      "image_bytes": 5012,
+      "image_sha256": "d4cb048d31ae948637b28733f61a30a41c23ab3ac5d03fb08d467135ecfce870",
+      "bmap": {
+        "file": "thimsy-linux-0.1.0-test1-boot-d4cb048d31ae.bmap",
+        "bytes": 486,
+        "sha256": "245607bead9f9d531be73946b8c77fad5d237fc57c812ccbdb886384db2b2ba8",
+        "urls": [
+          "https://example.invalid/releases/download/v0/thimsy-linux-0.1.0-test1-boot-d4cb048d31ae.bmap"
+        ]
+      },
+      "urls": [
+        "https://example.invalid/releases/download/v0/thimsy-linux-0.1.0-test1-boot-d4cb048d31ae.zst"
+      ]
+    },
+    {
+      "name": "root",
+      "file": "thimsy-linux-0.1.0-test1-root-92da5d3f5ed6.zst",
+      "bytes": 300035,
+      "sha256": "743dc1dedc9265d8a1f0520963a479cf0b542d592e2112a32f054e373da5acf6",
+      "image_bytes": 300000,
+      "image_sha256": "92da5d3f5ed6286e2018751e22fe4012ba9340f579be520d08ce870813f34019",
+      "bmap": {
+        "file": "thimsy-linux-0.1.0-test1-root-92da5d3f5ed6.bmap",
+        "bytes": 491,
+        "sha256": "f2c63f8d28ea216c044bb5eee91dc2830f2c4aecf92025a502a3f272f76672fc",
+        "urls": [
+          "https://example.invalid/releases/download/v0/thimsy-linux-0.1.0-test1-root-92da5d3f5ed6.bmap"
+        ]
+      },
+      "urls": [
+        "https://example.invalid/releases/download/v0/thimsy-linux-0.1.0-test1-root-92da5d3f5ed6.zst"
+      ]
+    },
+    {
+      "name": "data",
+      "file": "thimsy-linux-0.1.0-test1-data-bb89990a8811.zst",
+      "bytes": 12435,
+      "sha256": "c50c453fde401d9229204be802c04b9323849e098323d99384663e9d2ac043af",
+      "image_bytes": 12400,
+      "image_sha256": "bb89990a88112a6cf4312c88a3b46290d2a3b3113b067c45e299fd6abd045d77",
+      "bmap": {
+        "file": "thimsy-linux-0.1.0-test1-data-bb89990a8811.bmap",
+        "bytes": 487,
+        "sha256": "64d8d52551d1f80ee90f5b977b4fe7bfa9c772f2c4b3acc0fba18498eb848d19",
+        "urls": [
+          "https://example.invalid/releases/download/v0/thimsy-linux-0.1.0-test1-data-bb89990a8811.bmap"
+        ]
+      },
+      "urls": [
+        "https://example.invalid/releases/download/v0/thimsy-linux-0.1.0-test1-data-bb89990a8811.zst"
+      ]
+    },
+    {
+      "name": "boot",
+      "file": "thimsy-linux-0.1.0-test1-boot-e88247f1a0dc.zst",
+      "bytes": 5047,
+      "sha256": "688141158346019af230c0c8c1ca15eec70516e7aa072ad5dd1e09b9353e7f98",
+      "image_bytes": 5012,
+      "image_sha256": "e88247f1a0dcd9d0c85bb7fabaab6a7c53066da6a926086af338deb9408a528a",
+      "bmap": {
+        "file": "thimsy-linux-0.1.0-test1-boot-e88247f1a0dc.bmap",
+        "bytes": 486,
+        "sha256": "8c6d7670ca741c1f5c0dee464539dcbdafecf40f9a1823f0f20027a316c0be2b",
+        "urls": [
+          "https://example.invalid/releases/download/v0/thimsy-linux-0.1.0-test1-boot-e88247f1a0dc.bmap"
+        ]
+      },
+      "urls": [
+        "https://example.invalid/releases/download/v0/thimsy-linux-0.1.0-test1-boot-e88247f1a0dc.zst"
+      ]
+    },
+    {
+      "name": "root",
+      "file": "thimsy-linux-0.1.0-test1-root-0bbba2548b4a.zst",
+      "bytes": 300035,
+      "sha256": "78f21857bece15bdfbd4871272e1e991b4ecafbdd8d6d0a4c2d5fff3368d4eb0",
+      "image_bytes": 300000,
+      "image_sha256": "0bbba2548b4ae352b4512e01deca7c1c37bd67a67ee0d437ff119e50023fc95c",
+      "bmap": {
+        "file": "thimsy-linux-0.1.0-test1-root-0bbba2548b4a.bmap",
+        "bytes": 491,
+        "sha256": "75389fc7761ad7f496fa96258336a5ab24636441be415b750f2a98f9e2415980",
+        "urls": [
+          "https://example.invalid/releases/download/v0/thimsy-linux-0.1.0-test1-root-0bbba2548b4a.bmap"
+        ]
+      },
+      "urls": [
+        "https://example.invalid/releases/download/v0/thimsy-linux-0.1.0-test1-root-0bbba2548b4a.zst"
+      ]
+    },
+    {
+      "name": "data",
+      "file": "thimsy-linux-0.1.0-test1-data-ddeabea19d2f.zst",
+      "bytes": 12435,
+      "sha256": "47e3021bb67c1356a5b27c9d04fdc8c2522efd921c9eec2eb4b351053cd241aa",
+      "image_bytes": 12400,
+      "image_sha256": "ddeabea19d2f9b10a7f33412dd4c891b369f469b03d70bbcdf7b49b44ff657de",
+      "bmap": {
+        "file": "thimsy-linux-0.1.0-test1-data-ddeabea19d2f.bmap",
+        "bytes": 487,
+        "sha256": "4e38a284e09bb98071ddd13b1bf8ded92b4a1f2ae36a098b561d2288b395a491",
+        "urls": [
+          "https://example.invalid/releases/download/v0/thimsy-linux-0.1.0-test1-data-ddeabea19d2f.bmap"
+        ]
+      },
+      "urls": [
+        "https://example.invalid/releases/download/v0/thimsy-linux-0.1.0-test1-data-ddeabea19d2f.zst"
+      ]
+    }
+  ],
+  "questions": {},
+  "devices": [
+    {
+      "id": "tst-one",
+      "family": "tst",
+      "image": "Generic",
+      "dtb": "rockchip/rk3566-tst-one.dtb",
+      "model": "Test One",
+      "name": "Test One",
+      "maker": "Tst",
+      "soc": "Test SoC",
+      "status": "imported",
+      "reason": null,
+      "level": "built",
+      "wave": 0,
+      "variant_of": null,
+      "variant": {},
+      "card": {
+        "layout": "tst",
+        "min_bytes": 67108864,
+        "recommended_bytes": 134217728,
+        "parts": {
+          "idbloader": "64f17a5a34d6e7073b9c7eaf8a033fb6c19103750f9bbec92c47ebab08fa0294",
+          "uboot": "c4c6c458fb4afc07d07abfbe6ae77755d9d5a0138550ff552f60f7e1f3164894",
+          "boot": "d349319da7fd3f3b4a6d7de7934bc66eb306a82e6e6a38618ee9e5e4ca7b771a",
+          "root": "743dc1dedc9265d8a1f0520963a479cf0b542d592e2112a32f054e373da5acf6",
+          "data": "c50c453fde401d9229204be802c04b9323849e098323d99384663e9d2ac043af"
+        },
+        "pinned_guids": {
+          "disk": "C6CC8782-573B-5AB9-A238-6C0A13DA7C24",
+          "entries": {
+            "uboot": "F963F29D-9C35-5B00-A23B-59A1DFC27FBF",
+            "boot": "B8D876C5-AA81-5F85-88A6-50E1390C33E4",
+            "root": "108A20FE-89F3-58BB-BCAF-A4F653250659",
+            "data": "AA89CD1A-FCD3-5B0F-8A4C-5D3FF103624A",
+            "info": "69087858-00BD-5DF5-9DF2-F14F7DA19F8C"
+          }
+        },
+        "info_serial": 1830383650
+      },
+      "boot": {
+        "slots": 1,
+        "slot": 1,
+        "slot_label": null,
+        "internal": "none",
+        "start": {
+          "kind": "none"
+        },
+        "back_to_internal": {
+          "kind": "none"
+        },
+        "first_boot_minutes": 2,
+        "board_id": {
+          "adc": {
+            "iio": "fe720000.saradc",
+            "channel": 1,
+            "value": 100,
+            "tolerance": 10
+          },
+          "emmc": true,
+          "uboot_fdtfile": "rockchip/rk3566-tst-one.dtb",
+          "source": "test"
+        }
+      },
+      "firmware": [
+        {
+          "path": "rtw88/rtw8821c_fw.bin",
+          "purpose": "wifi",
+          "driver": null,
+          "load": "file",
+          "scope": "device",
+          "declared_by": [],
+          "source": {
+            "kind": "linux-firmware",
+            "tag": "20260309",
+            "path": "rtw88/rtw8821c_fw.bin"
+          },
+          "licence": "Redistributable.",
+          "licence_files": [],
+          "origin": [
+            "test"
+          ],
+          "bytes": 17,
+          "sha256": "b804fb573411f16753bc036928663325f06390e026eb05250fd31b9780867e5f",
+          "urls": [
+            "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/rtw88/rtw8821c_fw.bin?h=20260309",
+            "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20260309/rtw88/rtw8821c_fw.bin"
+          ]
+        },
+        {
+          "path": "brcm/brcmfmac43430-sdio.bin",
+          "purpose": "wifi",
+          "driver": null,
+          "load": "file",
+          "scope": "device",
+          "declared_by": [],
+          "source": {
+            "kind": "linux-firmware",
+            "tag": "20260309",
+            "path": "brcm/brcmfmac43430-sdio.bin"
+          },
+          "licence": "Redistributable.",
+          "licence_files": [],
+          "origin": [
+            "test"
+          ],
+          "bytes": 15,
+          "sha256": "74d3baf76fae0e4972ecf9b28b1843508203f9bebe1271f48afada939ceaa062",
+          "urls": [
+            "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/brcm/brcmfmac43430-sdio.bin?h=20260309",
+            "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20260309/brcm/brcmfmac43430-sdio.bin"
+          ]
+        },
+        {
+          "path": "brcm/brcmfmac43430-sdio.board.bin",
+          "purpose": "wifi",
+          "driver": null,
+          "load": "file",
+          "scope": "device",
+          "declared_by": [],
+          "source": {
+            "kind": "linux-firmware",
+            "tag": "20260309",
+            "path": "brcm/brcmfmac43430-sdio.bin"
+          },
+          "licence": "Redistributable.",
+          "licence_files": [],
+          "origin": [
+            "test"
+          ],
+          "link_to": "brcm/brcmfmac43430-sdio.bin",
+          "bytes": 15,
+          "sha256": "74d3baf76fae0e4972ecf9b28b1843508203f9bebe1271f48afada939ceaa062",
+          "urls": [
+            "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/brcm/brcmfmac43430-sdio.bin?h=20260309",
+            "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20260309/brcm/brcmfmac43430-sdio.bin"
+          ]
+        },
+        {
+          "path": "brcm/brcmfmac43430-sdio.txt",
+          "purpose": "wifi",
+          "driver": null,
+          "load": "file",
+          "scope": "device",
+          "declared_by": [],
+          "source": {
+            "kind": "thimsy-release",
+            "path": "brcm/brcmfmac43430-sdio.txt",
+            "made_from": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/patches/kernel-firmware-02-add-brcmfmac-43xxx-configs.patch",
+            "member": "fb4689e5eed6eb2b5f116123cd63cbac4655c71f8670c208724d024928be95d4"
+          },
+          "licence": "Redistributable.",
+          "licence_files": [],
+          "origin": [
+            "test"
+          ],
+          "bytes": 49,
+          "sha256": "fb4689e5eed6eb2b5f116123cd63cbac4655c71f8670c208724d024928be95d4",
+          "urls": []
+        },
+        {
+          "path": "aw88166_acf.bin",
+          "purpose": "audio",
+          "driver": null,
+          "load": "file",
+          "scope": "device",
+          "declared_by": [],
+          "source": {
+            "kind": "rocknix-extra-firmware",
+            "commit": "925dfb5efbe5d6c3ca654f81e3e1f367f8492777",
+            "path": "RK3566/aw88166_acf.bin"
+          },
+          "licence": "proprietary",
+          "licence_files": [],
+          "origin": [
+            "test"
+          ],
+          "bytes": 7,
+          "sha256": "583c0c44b1e7e2705a69139ce4c0f196ed856985ede04175f30966d640d8420f",
+          "urls": [
+            "https://raw.githubusercontent.com/ROCKNIX/extra-firmware/925dfb5efbe5d6c3ca654f81e3e1f367f8492777/RK3566/aw88166_acf.bin"
+          ]
+        }
+      ],
+      "packs": [],
+      "builtin_firmware": [
+        {
+          "path": "regulatory.db"
+        }
+      ],
+      "notes": {
+        "/boot": "test"
+      }
+    },
+    {
+      "id": "tst-two",
+      "family": "tst",
+      "image": "Generic",
+      "dtb": "rockchip/rk3566-tst-two.dtb",
+      "model": "Test Two",
+      "name": "Test Two",
+      "maker": "Tst",
+      "soc": "Test SoC",
+      "status": "imported",
+      "reason": null,
+      "level": "built",
+      "wave": 0,
+      "variant_of": null,
+      "variant": {},
+      "card": {
+        "layout": "tst",
+        "min_bytes": 67108864,
+        "recommended_bytes": 134217728,
+        "parts": {
+          "idbloader": "64f17a5a34d6e7073b9c7eaf8a033fb6c19103750f9bbec92c47ebab08fa0294",
+          "uboot": "c4c6c458fb4afc07d07abfbe6ae77755d9d5a0138550ff552f60f7e1f3164894",
+          "boot": "688141158346019af230c0c8c1ca15eec70516e7aa072ad5dd1e09b9353e7f98",
+          "root": "78f21857bece15bdfbd4871272e1e991b4ecafbdd8d6d0a4c2d5fff3368d4eb0",
+          "data": "47e3021bb67c1356a5b27c9d04fdc8c2522efd921c9eec2eb4b351053cd241aa"
+        },
+        "pinned_guids": {
+          "disk": "995E5AFE-42D1-5930-B41D-B5B928E97212",
+          "entries": {
+            "uboot": "18755F97-722E-53C4-9C5B-B96D11B1D370",
+            "boot": "C57ADAD7-206F-588A-81F5-5692E29A01CE",
+            "root": "7DD77090-70B6-5AE4-862D-3F501893D81D",
+            "data": "4C787784-5913-5961-9A3D-009E2A170C49",
+            "info": "AD2765A3-C9C0-5BB4-A744-B2F0D18824AA"
+          }
+        },
+        "info_serial": 846294459
+      },
+      "boot": {
+        "slots": 1,
+        "slot": 1,
+        "slot_label": null,
+        "internal": "none",
+        "start": {
+          "kind": "none"
+        },
+        "back_to_internal": {
+          "kind": "none"
+        },
+        "first_boot_minutes": 2,
+        "board_id": {
+          "adc": {
+            "iio": "fe720000.saradc",
+            "channel": 1,
+            "value": 100,
+            "tolerance": 10
+          },
+          "emmc": false,
+          "uboot_fdtfile": "rockchip/rk3566-tst-two.dtb",
+          "source": "test"
+        }
+      },
+      "firmware": [
+        {
+          "path": "rtw88/rtw8821c_fw.bin",
+          "purpose": "wifi",
+          "driver": null,
+          "load": "file",
+          "scope": "device",
+          "declared_by": [],
+          "source": {
+            "kind": "linux-firmware",
+            "tag": "20260309",
+            "path": "rtw88/rtw8821c_fw.bin"
+          },
+          "licence": "Redistributable.",
+          "licence_files": [],
+          "origin": [
+            "test"
+          ],
+          "bytes": 17,
+          "sha256": "b804fb573411f16753bc036928663325f06390e026eb05250fd31b9780867e5f",
+          "urls": [
+            "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/rtw88/rtw8821c_fw.bin?h=20260309",
+            "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20260309/rtw88/rtw8821c_fw.bin"
+          ]
+        },
+        {
+          "path": "brcm/brcmfmac43430-sdio.bin",
+          "purpose": "wifi",
+          "driver": null,
+          "load": "file",
+          "scope": "device",
+          "declared_by": [],
+          "source": {
+            "kind": "linux-firmware",
+            "tag": "20260309",
+            "path": "brcm/brcmfmac43430-sdio.bin"
+          },
+          "licence": "Redistributable.",
+          "licence_files": [],
+          "origin": [
+            "test"
+          ],
+          "bytes": 15,
+          "sha256": "74d3baf76fae0e4972ecf9b28b1843508203f9bebe1271f48afada939ceaa062",
+          "urls": [
+            "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/brcm/brcmfmac43430-sdio.bin?h=20260309",
+            "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20260309/brcm/brcmfmac43430-sdio.bin"
+          ]
+        },
+        {
+          "path": "brcm/brcmfmac43430-sdio.board.bin",
+          "purpose": "wifi",
+          "driver": null,
+          "load": "file",
+          "scope": "device",
+          "declared_by": [],
+          "source": {
+            "kind": "linux-firmware",
+            "tag": "20260309",
+            "path": "brcm/brcmfmac43430-sdio.bin"
+          },
+          "licence": "Redistributable.",
+          "licence_files": [],
+          "origin": [
+            "test"
+          ],
+          "link_to": "brcm/brcmfmac43430-sdio.bin",
+          "bytes": 15,
+          "sha256": "74d3baf76fae0e4972ecf9b28b1843508203f9bebe1271f48afada939ceaa062",
+          "urls": [
+            "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/brcm/brcmfmac43430-sdio.bin?h=20260309",
+            "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20260309/brcm/brcmfmac43430-sdio.bin"
+          ]
+        },
+        {
+          "path": "brcm/brcmfmac43430-sdio.txt",
+          "purpose": "wifi",
+          "driver": null,
+          "load": "file",
+          "scope": "device",
+          "declared_by": [],
+          "source": {
+            "kind": "thimsy-release",
+            "path": "brcm/brcmfmac43430-sdio.txt",
+            "made_from": "projects/ROCKNIX/packages/linux-firmware/kernel-firmware/patches/kernel-firmware-02-add-brcmfmac-43xxx-configs.patch",
+            "member": "fb4689e5eed6eb2b5f116123cd63cbac4655c71f8670c208724d024928be95d4"
+          },
+          "licence": "Redistributable.",
+          "licence_files": [],
+          "origin": [
+            "test"
+          ],
+          "bytes": 49,
+          "sha256": "fb4689e5eed6eb2b5f116123cd63cbac4655c71f8670c208724d024928be95d4",
+          "urls": []
+        },
+        {
+          "path": "aw88166_acf.bin",
+          "purpose": "audio",
+          "driver": null,
+          "load": "file",
+          "scope": "device",
+          "declared_by": [],
+          "source": {
+            "kind": "rocknix-extra-firmware",
+            "commit": "925dfb5efbe5d6c3ca654f81e3e1f367f8492777",
+            "path": "RK3566/aw88166_acf.bin"
+          },
+          "licence": "proprietary",
+          "licence_files": [],
+          "origin": [
+            "test"
+          ],
+          "bytes": 7,
+          "sha256": "583c0c44b1e7e2705a69139ce4c0f196ed856985ede04175f30966d640d8420f",
+          "urls": [
+            "https://raw.githubusercontent.com/ROCKNIX/extra-firmware/925dfb5efbe5d6c3ca654f81e3e1f367f8492777/RK3566/aw88166_acf.bin"
+          ]
+        }
+      ],
+      "packs": [],
+      "builtin_firmware": [
+        {
+          "path": "regulatory.db"
+        }
+      ],
+      "notes": {
+        "/boot": "test"
+      }
+    }
+  ]
+}
