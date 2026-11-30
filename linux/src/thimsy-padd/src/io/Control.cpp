@@ -65,7 +65,7 @@ bool Control::swap() const {
     return v == "1" || v == "y" || v == "yes" || v == "true" || v == "on";
 }
 
-bool Control::gameRunning() const { return !store_->get("sys.thimsy.stage.pid").empty(); }
+bool Control::gameRunning() const { return !store_->get(thimsy::padd::kStagePidKey).empty(); }
 
 std::unique_ptr<TapServer> TapServer::create(const std::string& path, std::string* err) {
     std::unique_ptr<TapServer> t(new TapServer);

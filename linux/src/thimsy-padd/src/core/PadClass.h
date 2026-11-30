@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "core/PadSpec.h"
+#include "thimsy/padd_protocol.h"
 
 namespace padd {
 
@@ -78,6 +79,6 @@ int faceTagForExternal(const NodeInfo& node);
 // A mirror's phys (UI_SET_PHYS): "thimsy-padd/p<player>/<the pad's phys>", cut to 63 bytes, the
 // most Nano's EVIOCGPHYS buffer holds. Thimsy Gamepad's is "thimsy-padd/p1".
 std::string mirrorPhys(int player, const std::string& padPhys);
-constexpr const char* kPhysPrefix = "thimsy-padd/";
+using thimsy::padd::kPhysPrefix;  // thimsy/padd_protocol.h, which Nano on Linux compiles too
 
 }  // namespace padd

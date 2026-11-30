@@ -220,7 +220,6 @@ TEST_F(LinuxSettingsTest, KeysAnotherAndroidProcessActsOnAreUnsupported) {
         "persist.gammaos.gamepad.invert_left",       // the gammapad daemon (padd does not invert yet)
         "persist.gammaos.shader.enable",             // SurfaceFlinger's filters
         "persist.gammaos.rotate.enabled",            // WindowManager
-        "persist.gammaos.hotkeys.enabled",           // PhoneWindowManager and drastic-nano
         "persist.gammaos.rgb.effect",                // the RGB light service
         "ro.build.version.release",                  // read-only, and Android's version
     };
@@ -265,7 +264,8 @@ TEST_F(LinuxSettingsTest, ControlsSettingsAreThimsyPadds) {
         EXPECT_EQ(prop(key), "1") << key;
         EXPECT_EQ(settings->read(SettingSource::kProp, key, "def"), "1") << key;
     }
-    EXPECT_FALSE(settings->supports(SettingSource::kProp, "persist.gammaos.hotkeys.enabled"));  // no such key
+    // Universal Hotkeys is persist.gammaos.hotkeys.enable (HOTKEYS.md); ".enabled" is no key at all.
+    EXPECT_FALSE(settings->supports(SettingSource::kProp, "persist.gammaos.hotkeys.enabled"));
     EXPECT_FALSE(settings->supports(SettingSource::kSystem, "persist.gammaos.gamepad.abxy_swap"));
 }
 

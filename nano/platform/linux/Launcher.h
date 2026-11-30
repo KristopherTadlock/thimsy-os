@@ -68,6 +68,7 @@
 
 #include "ControlKeys.h"
 #include "NanoPlatform.h"
+#include "thimsy/padd_protocol.h"
 
 namespace nanolinux {
 namespace launcher {
@@ -112,10 +113,11 @@ std::string coreName(const std::string& corePath);
 //                                             would skip ABXY Swap, the hotkeys and menu blocking;
 //   SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0    SDL reads a Nintendo pad by position, not by its labels;
 //   SDL_GAMECONTROLLERCONFIG_FILE=<sdlMappings>   Thimsy Gamepad's mapping, which thimsy-padd writes
-//                                             from the pad's layout (linux/src/thimsy-padd Mappings.h).
+//                                             from the pad's layout (linux/src/thimsy-padd Mappings.h;
+//                                             the path is thimsy/padd_protocol.h's kSdlMappingPath).
 // Until the stage starts games (overlay.md 4.4), this launcher is where they start.
 std::vector<std::string> gameEnvironment(char* const* base,
-                                         const std::string& sdlMappings = "/run/thimsy/input/gamecontrollerdb.txt");
+                                         const std::string& sdlMappings = thimsy::padd::kSdlMappingPath);
 
 // The argv for `request`: for a core, {retroarch, "-L", <coreDir>/<name>_libretro.so, "--config",
 // <retroarchConfig>, rom} (rom left out when ""); for RetroArch's package (or ""), {retroarch,

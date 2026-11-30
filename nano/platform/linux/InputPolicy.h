@@ -53,15 +53,17 @@
 #include <vector>
 
 #include "NanoPlatform.h"
+#include "thimsy/padd_protocol.h"
 
 namespace nanolinux {
 namespace input {
 
-constexpr const char* kInterceptKey = "sys.thimsy.padd.intercept";
-constexpr const char* kDefaultTapPath = "/run/thimsy/padd-tap.sock";
-// padd's tap records beyond input events (linux/src/thimsy-padd/src/io/Control.h).
-constexpr uint16_t kTapPadRecord = 0xF6;
-constexpr uint16_t kTapSummonRecord = 0xF5;
+// padd's intercept key, tap socket and tap records beyond input events: the header thimsy-padd
+// compiles too (libthimsy's thimsy/padd_protocol.h).
+using thimsy::padd::kDefaultTapPath;
+using thimsy::padd::kInterceptKey;
+using thimsy::padd::kTapPadRecord;
+using thimsy::padd::kTapSummonRecord;
 
 struct Options {
     std::string tapPath = kDefaultTapPath;

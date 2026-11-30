@@ -27,6 +27,7 @@
 #include <string>
 
 #include "core/Merger.h"
+#include "thimsy/padd_protocol.h"
 
 namespace padd {
 
@@ -41,8 +42,9 @@ std::string sdlMapping(const Layout& l);
 // RetroArch's autoconfig file for Thimsy Gamepad with this layout (input_driver "udev").
 std::string retroarchAutoconfig(const Layout& l);
 
-constexpr const char* kInputDir = "/run/thimsy/input";
-constexpr const char* kSdlMappingFile = "gamecontrollerdb.txt";
-constexpr const char* kRetroarchAutoconfigFile = "autoconfig/udev/Thimsy Gamepad.cfg";
+// Where they go: thimsy/padd_protocol.h, whose kSdlMappingPath Nano's launcher gives every game.
+using thimsy::padd::kInputDir;
+using thimsy::padd::kRetroarchAutoconfigFile;
+using thimsy::padd::kSdlMappingFile;
 
 }  // namespace padd

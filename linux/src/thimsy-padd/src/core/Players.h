@@ -12,6 +12,8 @@
 #include <set>
 #include <string>
 
+#include "thimsy/padd_protocol.h"
+
 namespace padd {
 
 class Players {
@@ -34,8 +36,9 @@ class Players {
 // The value of sys.thimsy.padd.player.<N>: "<event node> <vendor>:<product> <name>" (vendor and
 // product as four hex digits; "-" for an unknown node), cut to the store's 91 bytes.
 std::string playerValue(const std::string& eventNode, int vendor, int product, const std::string& name);
-constexpr const char* kPlayerKeyPrefix = "sys.thimsy.padd.player.";
-// The most players padd publishes keys for; numbers above it still work, unpublished.
-constexpr int kMaxPublishedPlayers = 8;
+// kPlayerKeyPrefix, and kMaxPublishedPlayers, the most players padd publishes keys for (numbers
+// above it still work, unpublished): thimsy/padd_protocol.h.
+using thimsy::padd::kMaxPublishedPlayers;
+using thimsy::padd::kPlayerKeyPrefix;
 
 }  // namespace padd

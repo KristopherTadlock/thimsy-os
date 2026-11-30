@@ -28,6 +28,7 @@
 
 #include "core/Merger.h"
 #include "thimsy/config.h"
+#include "thimsy/padd_protocol.h"
 
 namespace thimsy {
 class Watcher;
@@ -35,18 +36,16 @@ class Watcher;
 
 namespace padd {
 
-constexpr const char* kInterceptKey = "sys.thimsy.padd.intercept";
-constexpr const char* kReadyKey = "sys.thimsy.padd.ready";
-constexpr const char* kDefaultTapPath = "/run/thimsy/padd-tap.sock";
-constexpr const char* kSwapKey = "persist.gammaos.gamepad.abxy_swap";
-constexpr const char* kDevicesKey = "persist.gammaos.gamepad.devices";
-// The keys and prefixes whose changes wake the loop.
-constexpr const char* kWatchedKeys[] = {
-    "sys.thimsy.padd.intercept", "persist.gammaos.gamepad.", "persist.gammaos.hotkeys.",
-    "sys.gammaos.bindings.",     "sys.thimsy.stage.",
-};
-constexpr uint16_t kTapPadRecord = 0xF6;
-constexpr uint16_t kTapSummonRecord = 0xF5;
+// The names and numbers Nano on Linux uses too: libthimsy's thimsy/padd_protocol.h, which both
+// compile. kWatchedKeys: the keys and prefixes whose changes wake the loop.
+using thimsy::padd::kDefaultTapPath;
+using thimsy::padd::kDevicesKey;
+using thimsy::padd::kInterceptKey;
+using thimsy::padd::kReadyKey;
+using thimsy::padd::kSwapKey;
+using thimsy::padd::kTapPadRecord;
+using thimsy::padd::kTapSummonRecord;
+using thimsy::padd::kWatchedKeys;
 
 class Control {
  public:

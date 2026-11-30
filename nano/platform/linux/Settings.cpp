@@ -33,6 +33,8 @@
 #include <cutils/properties.h>
 #include <log/log.h>
 
+#include "thimsy/padd_protocol.h"
+
 namespace nanolinux {
 namespace settings {
 
@@ -119,21 +121,9 @@ constexpr const char* kNanoPreferences[] = {
 // property store, read and written as is; padd watches them and applies a change at once. Sorted by
 // strcmp, for the binary search (settings_test checks it). The pad transforms (invert, sensitivity,
 // d-pad and analog swaps, mouse mode) stay out until padd applies them (FEATURE-GAPS C-2, C-6).
-constexpr const char* kPaddSettings[] = {
-    "persist.gammaos.gamepad.abxy_swap",
-    "persist.gammaos.gamepad.devices",
-    "persist.gammaos.hotkeys.buttonmap",
-    "persist.gammaos.hotkeys.combo",
-    "persist.gammaos.hotkeys.enable",
-    "persist.gammaos.hotkeys.fastforward",
-    "persist.gammaos.hotkeys.load",
-    "persist.gammaos.hotkeys.quit",
-    "persist.gammaos.hotkeys.quithold",
-    "persist.gammaos.hotkeys.rewind",
-    "persist.gammaos.hotkeys.save",
-    "persist.gammaos.hotkeys.startselect",
-    "sys.gammaos.bindings.enabled",
-};
+// The table is thimsy/padd_protocol.h's, which padd reads its settings by, so a key padd reads is
+// one Nano can write and the other way round.
+constexpr const auto& kPaddSettings = thimsy::padd::kPaddSettings;
 
 // Read-only system state a settings row shows and Linux provides: About Device > Device Name's
 // ro.product.model, which thimsy-prop boot writes from the device's description (libthimsy). Read
