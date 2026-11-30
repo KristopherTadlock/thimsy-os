@@ -336,6 +336,7 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
   - On the ARC-D (dev image), the checks in `video-decode.md`: Hantro probes; `ffmpeg -hwaccel v4l2request` on H.264 snap, 720p, 1080p, MPEG-2 and VP8 files with CPU load against software; 10-bit and 4K H.264 fall back; HEVC and VP9 play in software; NV12 import colours in Panfrost; no stall after many videos; `persist.thimsy.video.hwdec=off` works.
   - Non-root Nano (OA-27): `/dev/video*` and `/dev/media*` in the `video` group.
   - HEVC and VP9 in hardware when the imported kernel has the VDPU346 (Hewitt's series, not merged on 2026-11-30); each other family's decoder in its own kernel fragment at its import.
+- [ ] **Explore rotation on Linux and Android (OA-70, later):** portrait panels such as the ARC-D and ARC-S (480x640 mounted sideways), the RG28XX, OGA-class RK3326 devices and the Odroid Go Ultra; whether games and apps should see a landscape screen (the overlay hook reporting landscape, the display plane rotating where free, the hook rotating otherwise), forced rotation and the Screen Orientation and Force Orientation settings on both builds, the console and boot messages, and a portrait test list. Not presented to apps for now.
 - Linux v1 release: the Nano Quick Menu and the button map overlay over every running game, DraStic and the other standalones included (OA-66 A75, OA-68). The design is `docs/linux/overlay.md`:
   - `thimsy-stage`, a per-game wlroots compositor; the home stays bare KMS;
   - `nano --overlay` on a layer-shell surface;
