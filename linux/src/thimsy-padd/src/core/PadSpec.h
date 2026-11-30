@@ -49,11 +49,13 @@ struct NodeInfo {
 
 bool matches(const Match& m, const NodeInfo& node);
 
-// A node's capabilities (EVIOCGBIT for EV_KEY, EV_ABS with EVIOCGABS, EV_FF).
+// A node's capabilities (EVIOCGBIT for EV_KEY, EV_ABS with EVIOCGABS, EV_FF; EVIOCGPROP).
 struct SourceCaps {
     std::set<uint16_t> keys;
     std::map<uint16_t, AbsInfo> abs;
-    std::set<uint16_t> ff;  // FF_* bits
+    std::set<uint16_t> ff;     // FF_* bits
+    std::set<uint16_t> props;  // INPUT_PROP_* bits (a mirror copies them)
+    int ffEffectsMax = 0;      // EVIOCGEFFECTS (a mirror offers as many)
 };
 
 enum class Role { Buttons, Sticks, ButtonsSticks, Rumble };

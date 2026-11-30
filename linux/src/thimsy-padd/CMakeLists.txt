@@ -47,6 +47,11 @@ add_library(padd_core STATIC
     src/core/Merger.cpp
     src/core/Rumble.cpp
     src/core/Replay.cpp
+    src/core/PadClass.cpp
+    src/core/Players.cpp
+    src/core/Mirror.cpp
+    src/core/Chords.cpp
+    src/core/Mappings.cpp
     src/io/EvdevSource.cpp
     src/io/UinputSink.cpp
     src/io/Control.cpp
@@ -73,7 +78,8 @@ endif()
 if(THIMSY_BUILD_TESTS)
     enable_testing()
     set(_sanitize -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
-    set(_tests input_codes_test calibrate_test padspec_test merger_test rumble_test replay_test io_test)
+    set(_tests input_codes_test calibrate_test padspec_test merger_test rumble_test replay_test io_test
+               padclass_test mirror_test chords_test mappings_test)
     foreach(_t ${_tests})
         add_executable(${_t} tests/${_t}.cpp)
         target_include_directories(${_t} PRIVATE tests)

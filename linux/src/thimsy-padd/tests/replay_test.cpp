@@ -48,8 +48,9 @@ const std::string kArc = "device ../../../../board/rk3566/devices/anbernic-rg-ar
 
 TEST(Replay, GoldensMatch) {
     std::vector<std::string> names = traces();
-    // The F.2 set: the ARC's three sources, a rocknix-joypad single source, an external pad.
-    for (const char* want : {"arc-d", "rocknix-joypad", "external-pad", "qemu-virt"}) {
+    // The F.2 set: the ARC's three sources, a rocknix-joypad single source, an external pad
+    // mirrored (controls.md 4), and the hotkey layer (controls.md 6).
+    for (const char* want : {"arc-d", "rocknix-joypad", "external-pad", "qemu-virt", "chords"}) {
         EXPECT_TRUE(std::find(names.begin(), names.end(), want) != names.end()) << want;
     }
     for (const std::string& n : names) {
@@ -71,8 +72,8 @@ TEST(Replay, LabelsBindBySourceIdWithoutNodeLines) {
                                  "10 gpio-keys-control EV_SYN SYN_REPORT 0\n",
                              &err);
     EXPECT_EQ(err, "");
-    EXPECT_NE(got.find("bind gpio-keys-control -> gpio-keys-control\n10 pad EV_KEY BTN_SOUTH 1\n"
-                       "10 pad EV_SYN SYN_REPORT 0\n"),
+    EXPECT_NE(got.find("bind gpio-keys-control -> gpio-keys-control\n10 pad EV_MSC MSC_SERIAL 1\n"
+                       "10 pad EV_KEY BTN_SOUTH 1\n10 pad EV_SYN SYN_REPORT 0\n"),
               std::string::npos)
         << got;
 }
@@ -93,6 +94,12 @@ TEST(Replay, Errors) {
     EXPECT_EQ(err, "line 2: caps: unknown key 'BTN_NOPE'");
     replay(kArc + "node a phys=b\n", &err);
     EXPECT_EQ(err, "line 2: node: name= is needed");
+    replay(kArc + "caps x props 99\n", &err);
+    EXPECT_EQ(err, "line 2: caps: bad property '99'");
+    replay(kArc + "node a name=b virtual=2\n", &err);
+    EXPECT_EQ(err, "line 2: node: bad 'virtual=2'");
+    replay(kArc + "10 swap 2\n", &err);
+    EXPECT_EQ(err, "line 2: unknown statement 'swap'");
     replay("device ../../../../board/qemu-aarch64-virt/devices/qemu-virt.json\n10 ff play 0 1\n", &err);
     EXPECT_EQ(err, "line 2: ff: this pad has no rumble");
     replay("device nowhere.json\n", &err);
@@ -123,4 +130,27 @@ TEST(Replay, RumbleRunsOutAfterTheLastLine) {
     EXPECT_NE(got.find("10 vib pwm-vibrator on strong=0x0064 weak=0x00c8 for=40\n50 vib pwm-vibrator off\n"),
               std::string::npos)
         << got;
+}
+
+TEST(Replay, SettingsReachTheHotkeyLayer) {
+    std::string err;
+    // Universal Hotkeys off: function + R1 runs nothing, but R1 is still kept from the game.
+    std::string got = replay(kArc +
+                                 "10 game 1\n"
+                                 "20 set persist.gammaos.hotkeys.enable=0\n"
+                                 "30 adc-keys-home EV_KEY BTN_BACK 1\n"
+                                 "30 adc-keys-home EV_SYN SYN_REPORT 0\n"
+                                 "40 gpio-keys-control EV_KEY BTN_TR 1\n"
+                                 "40 gpio-keys-control EV_SYN SYN_REPORT 0\n"
+                                 "50 gpio-keys-control EV_KEY BTN_TR 0\n"
+                                 "50 gpio-keys-control EV_SYN SYN_REPORT 0\n"
+                                 "60 adc-keys-home EV_KEY BTN_BACK 0\n"
+                                 "60 adc-keys-home EV_SYN SYN_REPORT 0\n",
+                             &err);
+    EXPECT_EQ(err, "");
+    EXPECT_EQ(got.find("chord"), std::string::npos) << got;
+    EXPECT_EQ(got.find("30 pad"), std::string::npos) << got;  // the function button: withheld
+    EXPECT_EQ(got.find("40 pad"), std::string::npos) << got;  // R1: withheld
+    EXPECT_EQ(got.find("50 pad"), std::string::npos) << got;  // and their releases
+    EXPECT_EQ(got.find("60 pad"), std::string::npos) << got;
 }

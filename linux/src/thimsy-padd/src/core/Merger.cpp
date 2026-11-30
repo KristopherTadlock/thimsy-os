@@ -32,6 +32,20 @@ int inputSourceOf(const PadSpec& spec) {
 
 }  // namespace
 
+bool isFaceButton(uint16_t code) {
+    return code == BTN_SOUTH || code == BTN_EAST || code == BTN_NORTH || code == BTN_WEST;
+}
+
+uint16_t swappedFace(uint16_t code) {
+    switch (code) {
+        case BTN_SOUTH: return BTN_EAST;
+        case BTN_EAST: return BTN_SOUTH;
+        case BTN_NORTH: return BTN_WEST;
+        case BTN_WEST: return BTN_NORTH;
+        default: return code;
+    }
+}
+
 Layout computeLayout(const PadSpec& spec, const std::vector<std::optional<SourceCaps>>& caps) {
     Layout l;
     l.padAbs[ABS_X] = outRange(kStickMin, kStickMax);
@@ -158,7 +172,7 @@ std::vector<int32_t> Merger::desired() const {
                 down |= t.code == BTN_DPAD_DOWN;
                 left |= t.code == BTN_DPAD_LEFT;
                 right |= t.code == BTN_DPAD_RIGHT;
-            } else {
+            } else if (!(t.kind == TargetKind::PadKey && withheld_.count(t.code))) {
                 set(EV_KEY, t.code, 1);
             }
         }
@@ -173,7 +187,46 @@ std::vector<int32_t> Merger::desired() const {
         if (!a.raw) continue;
         set(EV_ABS, a.map.to, a.map.trigger ? scaleTrigger(a.range, *a.raw) : scaleStick(a.range, *a.raw));
     }
+    if (swap_) {
+        // Pairwise, and only where the pad has both buttons of a pair.
+        for (uint16_t a : {static_cast<uint16_t>(BTN_SOUTH), static_cast<uint16_t>(BTN_NORTH)}) {
+            auto ia = slotIndex_.find({EV_KEY, a});
+            auto ib = slotIndex_.find({EV_KEY, swappedFace(a)});
+            if (ia != slotIndex_.end() && ib != slotIndex_.end()) std::swap(v[ia->second], v[ib->second]);
+        }
+    }
     return v;
+}
+
+std::set<uint16_t> Merger::physicalKeys() const {
+    std::set<uint16_t> keys;
+    for (const Input& in : held_) {
+        for (const Target& t : routesOf(in)) {
+            if (t.kind == TargetKind::PadKey) keys.insert(t.code);
+        }
+    }
+    return keys;
+}
+
+void Merger::noteEdges() {
+    std::set<uint16_t> now = physicalKeys();
+    std::vector<KeyEdge> edges;
+    for (uint16_t c : physical_) {
+        if (!now.count(c)) edges.push_back({c, false});
+    }
+    for (uint16_t c : now) {
+        if (!physical_.count(c)) edges.push_back({c, true});
+    }
+    physical_ = std::move(now);
+    if (edges.empty()) return;
+    std::set<uint16_t> keep = hook_ ? hook_(edges) : std::set<uint16_t>{};
+    for (const KeyEdge& e : edges) {
+        if (!e.down) {
+            withheld_.erase(e.code);
+        } else if (keep.count(e.code)) {
+            withheld_.insert(e.code);
+        }
+    }
 }
 
 void Merger::emitTo(const std::vector<int32_t>& target, bool tap, std::vector<OutEvent>* out) {
@@ -184,6 +237,9 @@ void Merger::emitTo(const std::vector<int32_t>& target, bool tap, std::vector<Ou
         for (size_t i = 0; i < slots_.size(); ++i) {
             if (slots_[i].dev != dev || shown[i] == target[i]) continue;
             shown[i] = target[i];
+            if (faceTag_ != 0 && dev == Dev::Pad && slots_[i].type == EV_KEY && isFaceButton(slots_[i].code)) {
+                out->push_back({tap ? Dev::Tap : dev, EV_MSC, MSC_SERIAL, faceTag_});
+            }
             out->push_back({tap ? Dev::Tap : dev, slots_[i].type, slots_[i].code, target[i]});
             (dev == Dev::Pad ? padChanged : keysChanged) = true;
         }
@@ -193,7 +249,10 @@ void Merger::emitTo(const std::vector<int32_t>& target, bool tap, std::vector<Ou
     if (tap && (padChanged || keysChanged)) out->push_back({Dev::Tap, EV_SYN, SYN_REPORT, 0});
 }
 
-void Merger::flush(std::vector<OutEvent>* out) { emitTo(desired(), intercept_, out); }
+void Merger::flush(std::vector<OutEvent>* out) {
+    noteEdges();
+    emitTo(desired(), intercept_, out);
+}
 
 void Merger::suppressHeld() {
     for (const Input& in : held_) suppressed_.insert(in);
@@ -284,6 +343,17 @@ void Merger::setIntercept(bool on, std::vector<OutEvent>* out) {
     intercept_ = on;
     suppressHeld();
     flush(out);  // the stream taking over: axes where they are, held buttons not pressed
+}
+
+void Merger::setSwap(bool on, std::vector<OutEvent>* out) {
+    if (on == swap_) return;
+    swap_ = on;
+    flush(out);
+}
+
+void Merger::setFaceTag(int tag) {
+    faceTag_ = tag;
+    layout_.msc = tag != 0;
 }
 
 int32_t Merger::shown(uint16_t type, uint16_t code) const {

@@ -27,11 +27,13 @@ std::unique_ptr<Control> Control::create(const thimsy::ConfigStore::Roots& roots
     }
     int efd = c->eventFd_;
     // Runs on the store's watcher thread (other processes' writes) or on ours (own sets).
-    c->observer_ = c->store_->addObserver(kInterceptKey, [efd](std::string_view, std::string_view) {
-        uint64_t one = 1;
-        ssize_t n = write(efd, &one, sizeof one);
-        (void)n;
-    });
+    for (const char* key : kWatchedKeys) {
+        c->observers_.push_back(c->store_->addObserver(key, [efd](std::string_view, std::string_view) {
+            uint64_t one = 1;
+            ssize_t n = write(efd, &one, sizeof one);
+            (void)n;
+        }));
+    }
     bool ok = watcher ? c->store_->startWatching(std::move(watcher)) : c->store_->startWatching();
     if (!ok) {
         if (err) *err = "can't watch the config store";
@@ -43,7 +45,7 @@ std::unique_ptr<Control> Control::create(const thimsy::ConfigStore::Roots& roots
 Control::~Control() {
     if (store_) {
         store_->stopWatching();
-        if (observer_ >= 0) store_->removeObserver(observer_);
+        for (int o : observers_) store_->removeObserver(o);
     }
     if (eventFd_ >= 0) close(eventFd_);
 }
@@ -57,6 +59,13 @@ void Control::drain() {
 bool Control::intercept() const { return store_->get(kInterceptKey) == "1"; }
 
 void Control::setReady(bool ready) { store_->set(kReadyKey, ready ? "1" : ""); }
+
+bool Control::swap() const {
+    std::string v = store_->get(kSwapKey);
+    return v == "1" || v == "y" || v == "yes" || v == "true" || v == "on";
+}
+
+bool Control::gameRunning() const { return !store_->get("sys.thimsy.stage.pid").empty(); }
 
 std::unique_ptr<TapServer> TapServer::create(const std::string& path, std::string* err) {
     std::unique_ptr<TapServer> t(new TapServer);
@@ -103,24 +112,35 @@ void TapServer::acceptClients() {
     }
 }
 
-void TapServer::send(const std::vector<OutEvent>& events) {
+void TapServer::sendPacket(const std::vector<TapRecord>& batch) {
+    for (size_t i = 0; i < clients_.size();) {
+        ssize_t n = ::send(clients_[i], batch.data(), batch.size() * sizeof(TapRecord), MSG_DONTWAIT | MSG_NOSIGNAL);
+        if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+            close(clients_[i]);
+            clients_.erase(clients_.begin() + static_cast<long>(i));
+            continue;
+        }
+        ++i;
+    }
+}
+
+void TapServer::send(const std::vector<OutEvent>& events, int player) {
+    const TapRecord pad{kTapPadRecord, static_cast<uint16_t>(player), 0};
     std::vector<TapRecord> batch;
     for (const OutEvent& e : events) {
         if (e.dev != Dev::Tap) continue;
+        if (batch.empty()) batch.push_back(pad);
         batch.push_back(TapRecord{e.type, e.code, e.value});
         if (!(e.type == EV_SYN && e.code == SYN_REPORT)) continue;
-        for (size_t i = 0; i < clients_.size();) {
-            ssize_t n = ::send(clients_[i], batch.data(), batch.size() * sizeof(TapRecord),
-                               MSG_DONTWAIT | MSG_NOSIGNAL);
-            if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
-                close(clients_[i]);
-                clients_.erase(clients_.begin() + static_cast<long>(i));
-                continue;
-            }
-            ++i;
-        }
+        sendPacket(batch);
         batch.clear();
     }
+}
+
+void TapServer::sendSummon(int player, int which, int32_t seq) {
+    sendPacket({TapRecord{kTapPadRecord, static_cast<uint16_t>(player), 0},
+                TapRecord{kTapSummonRecord, static_cast<uint16_t>(which), seq},
+                TapRecord{EV_SYN, SYN_REPORT, 0}});
 }
 
 }  // namespace padd

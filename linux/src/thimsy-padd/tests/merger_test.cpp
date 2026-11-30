@@ -307,3 +307,72 @@ TEST(MergerPassThrough, NodeHatPassesThrough) {
     EXPECT_EQ(feed(m, 0, {{EV_ABS, ABS_HAT0X, -1}}), (Strings{"pad ABS_HAT0X -1", "pad SYN_REPORT 0"}));
     EXPECT_EQ(feed(m, 0, {{EV_ABS, ABS_HAT0X, 0}}), (Strings{"pad ABS_HAT0X 0", "pad SYN_REPORT 0"}));
 }
+
+// ABXY Swap, the face-button source tag and the hotkey layer's hook (docs/linux/controls.md 5, 6).
+
+TEST_F(MergerTest, TheTagGoesBeforeEveryFaceButton) {
+    m->setFaceTag(1);
+    EXPECT_TRUE(m->layout().msc);
+    EXPECT_EQ(feed(*m, kKeys, {{EV_KEY, BTN_EAST, 1}, {EV_KEY, BTN_TL, 1}}),
+              (Strings{"pad MSC_SERIAL 1", "pad BTN_SOUTH 1", "pad BTN_TL 1", "pad SYN_REPORT 0"}));
+    std::vector<OutEvent> out;
+    m->setIntercept(true, &out);  // the tap carries it too
+    EXPECT_EQ(padd_test::fmt(out), (Strings{"pad MSC_SERIAL 1", "pad BTN_SOUTH 0", "pad BTN_TL 0", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(*m, kKeys, {{EV_KEY, BTN_SOUTH, 1}}), (Strings{"tap MSC_SERIAL 1", "tap BTN_EAST 1", "tap SYN_REPORT 0"}));
+}
+
+TEST_F(MergerTest, NoTagByDefault) {
+    EXPECT_FALSE(m->layout().msc);
+    EXPECT_EQ(m->faceTag(), 0);
+}
+
+TEST_F(MergerTest, SwapExchangesBottomAndRight) {
+    std::vector<OutEvent> out;
+    m->setSwap(true, &out);
+    EXPECT_TRUE(out.empty());
+    // The ARC-like map: BTN_EAST is the bottom button (BTN_SOUTH out); swapped, it is BTN_EAST.
+    EXPECT_EQ(feed(*m, kKeys, {{EV_KEY, BTN_EAST, 1}}), (Strings{"pad BTN_EAST 1", "pad SYN_REPORT 0"}));
+    // Swap off while it is held: let go on the old code, pressed on the new one, in one batch.
+    out.clear();
+    m->setSwap(false, &out);
+    EXPECT_EQ(padd_test::fmt(out), (Strings{"pad BTN_SOUTH 1", "pad BTN_EAST 0", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(*m, kKeys, {{EV_KEY, BTN_EAST, 0}}), (Strings{"pad BTN_SOUTH 0", "pad SYN_REPORT 0"}));
+    EXPECT_FALSE(m->swap());
+}
+
+TEST_F(MergerTest, SwapNeedsBothButtonsOfAPair) {
+    // This pad has BTN_SOUTH and BTN_EAST but no BTN_NORTH or BTN_WEST: only the first pair swaps.
+    std::vector<OutEvent> out;
+    m->setSwap(true, &out);
+    EXPECT_EQ(feed(*m, kKeys, {{EV_KEY, BTN_SOUTH, 1}}), (Strings{"pad BTN_SOUTH 1", "pad SYN_REPORT 0"}));
+}
+
+TEST_F(MergerTest, TheHookSeesRemappedCodesAndWithholds) {
+    std::vector<KeyEdge> seen;
+    m->setKeyHook([&](const std::vector<KeyEdge>& edges) {
+        seen.insert(seen.end(), edges.begin(), edges.end());
+        std::set<uint16_t> keep;
+        for (const KeyEdge& e : edges) {
+            if (e.down && (e.code == BTN_MODE || e.code == BTN_TL)) keep.insert(e.code);
+        }
+        return keep;
+    });
+    // home's BTN_BACK is the pad's BTN_MODE: the hook sees BTN_MODE, and the pad shows nothing.
+    EXPECT_EQ(feed(*m, kHome, {{EV_KEY, BTN_BACK, 1}}), Strings{});
+    EXPECT_EQ(feed(*m, kKeys, {{EV_KEY, BTN_TL, 1}, {EV_KEY, BTN_EAST, 1}}),
+              (Strings{"pad BTN_SOUTH 1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(m->withheld(), (std::set<uint16_t>{BTN_TL, BTN_MODE}));
+    // The d-pad is the hat, not a key: the hook never sees it.
+    EXPECT_EQ(feed(*m, kKeys, {{EV_KEY, BTN_DPAD_UP, 1}}), (Strings{"pad ABS_HAT0Y -1", "pad SYN_REPORT 0"}));
+    // A withheld press's release is withheld too.
+    EXPECT_EQ(feed(*m, kKeys, {{EV_KEY, BTN_TL, 0}}), Strings{});
+    EXPECT_EQ(feed(*m, kHome, {{EV_KEY, BTN_BACK, 0}}), Strings{});
+    EXPECT_TRUE(m->withheld().empty());
+    // Intercept switches are no edges: the held BTN_SOUTH is not "let go" for the hook.
+    size_t before = seen.size();
+    std::vector<OutEvent> out;
+    m->setIntercept(true, &out);
+    EXPECT_EQ(seen.size(), before);
+    EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_MODE, true}, {BTN_SOUTH, true}, {BTN_TL, true}, {BTN_TL, false},
+                                          {BTN_MODE, false}}));
+}

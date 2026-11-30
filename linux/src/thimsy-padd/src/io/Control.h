@@ -9,11 +9,21 @@
 //     every client gets, while intercept is on, one packet per batch of the pad's events, each
 //     event 8 bytes (TapRecord), the batch ending with SYN_REPORT. Nano's menu reads it
 //     (G7-input); the game gets nothing meanwhile.
+//   - the settings the controls follow (docs/linux/controls.md): ABXY Swap, the hotkeys, Devices
+//     to Capture, Controller Bindings and whether a game's stage runs. Any change to them makes
+//     fd() readable too; the loop then reads them all again.
+//
+// Every tap batch starts with a pad record (TapRecord type kTapPadRecord, code the player number:
+// Thimsy Gamepad is 1, a mirror its own), so Nano reads each pad's face buttons by its print. A
+// summon (the hotkey layer's) is a batch of its own: the pad record, then type kTapSummonRecord
+// with code 1 (Quick Menu), 2 (Applications) or 3 (button map) and a sequence number as the
+// value (docs/linux/overlay.md 4.2), then SYN_REPORT.
 #pragma once
 
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "core/Merger.h"
@@ -28,6 +38,15 @@ namespace padd {
 constexpr const char* kInterceptKey = "sys.thimsy.padd.intercept";
 constexpr const char* kReadyKey = "sys.thimsy.padd.ready";
 constexpr const char* kDefaultTapPath = "/run/thimsy/padd-tap.sock";
+constexpr const char* kSwapKey = "persist.gammaos.gamepad.abxy_swap";
+constexpr const char* kDevicesKey = "persist.gammaos.gamepad.devices";
+// The keys and prefixes whose changes wake the loop.
+constexpr const char* kWatchedKeys[] = {
+    "sys.thimsy.padd.intercept", "persist.gammaos.gamepad.", "persist.gammaos.hotkeys.",
+    "sys.gammaos.bindings.",     "sys.thimsy.stage.",
+};
+constexpr uint16_t kTapPadRecord = 0xF6;
+constexpr uint16_t kTapSummonRecord = 0xF5;
 
 class Control {
  public:
@@ -43,12 +62,19 @@ class Control {
     void drain();
     bool intercept() const;
     void setReady(bool ready);
+    // ABXY Swap (persist.gammaos.gamepad.abxy_swap, Android's boolean values).
+    bool swap() const;
+    // A game's stage runs (sys.thimsy.stage.pid is set): the hotkey layer acts.
+    bool gameRunning() const;
+    // Any key: the hotkey layer's settings, and the keys padd publishes.
+    std::string get(std::string_view key, std::string_view def = {}) const { return store_->get(key, def); }
+    bool set(std::string_view key, std::string_view value) { return store_->set(key, value); }
 
  private:
     Control() = default;
     std::unique_ptr<thimsy::ConfigStore> store_;
     int eventFd_ = -1;
-    int observer_ = -1;
+    std::vector<int> observers_;
 };
 
 #pragma pack(push, 1)
@@ -70,13 +96,17 @@ class TapServer {
     int listenFd() const { return listenFd_; }
     // Accepts every pending client (non-blocking).
     void acceptClients();
-    // Sends the Dev::Tap events as packets, one per SYN_REPORT-ended batch. A client that is
-    // too slow misses the packet; a client that is gone is dropped.
-    void send(const std::vector<OutEvent>& events);
+    // Sends the Dev::Tap events as packets, one per SYN_REPORT-ended batch, each starting with
+    // the pad record for player. A client that is too slow misses the packet; a client that is
+    // gone is dropped.
+    void send(const std::vector<OutEvent>& events, int player = 1);
+    // A summon batch (see above).
+    void sendSummon(int player, int which, int32_t seq);
     size_t clients() const { return clients_.size(); }
 
  private:
     TapServer() = default;
+    void sendPacket(const std::vector<TapRecord>& batch);
     std::string path_;
     int listenFd_ = -1;
     std::vector<int> clients_;

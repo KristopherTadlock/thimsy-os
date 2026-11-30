@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+//
+// One external pad passed through to its own uinput device, the pad's mirror
+// (docs/linux/controls.md 4.2 and 4.8). Pure: no I/O, no clock. Written in Merger's style: the
+// pad's events are held until its SYN_REPORT, then the output is the difference between what the
+// mirror should now show and what it last showed (keys by code, then axes by code), and one
+// SYN_REPORT.
+//
+// The mirror has exactly the pad's keys and axes, with the pad's codes and ranges: each game's own
+// mapping for that pad (SDL's, RetroArch's autoconfig) turns them into positions, as it did when
+// the game read the pad itself. What padd adds is what every padd device gets:
+//   - ABXY Swap: BTN_SOUTH <-> BTN_EAST and BTN_NORTH <-> BTN_WEST on the output;
+//   - the face-button source tag (EV_MSC MSC_SERIAL) before each face button event;
+//   - the hotkey layer's withholding (KeyHook, as Merger's);
+//   - intercept: turning it on releases every held output and centres every axis in one batch,
+//     then the events go to the tap only; inputs held at either switch are suppressed until they
+//     are released (as Merger::setIntercept);
+//   - release on removal (drop), and a resync after SYN_DROPPED (needsSync, sync).
+// Autorepeat (value 2), EV_MSC (MSC_SCAN) and every other event type are dropped.
+#pragma once
+
+#include <climits>
+#include <cstdint>
+#include <map>
+#include <set>
+#include <utility>
+#include <vector>
+
+#include "core/Calibrate.h"
+#include "core/Merger.h"
+#include "core/PadSpec.h"
+
+namespace padd {
+
+// The value an axis of an external pad rests at, which intercept and removal return it to: 0 for
+// a hat (clamped into its range); the minimum for a trigger (ABS_GAS, ABS_BRAKE, and ABS_Z and
+// ABS_RZ when the pad has ABS_RX, as xpad and hid-playstation lay out their triggers); otherwise
+// the middle of the range, rounded up (128 for 0..255, 0 for -32768..32767).
+int32_t restValue(uint16_t code, const AbsInfo& a, const SourceCaps& caps);
+
+class Mirror {
+ public:
+    // caps: the pad's capabilities (EVIOCGBIT, EVIOCGABS); faceTag: core/PadClass.h's tag, 0 none.
+    Mirror(const SourceCaps& caps, int faceTag);
+
+    // One event from the pad (ev.source is not used). Output appears on its SYN_REPORT.
+    void process(const SourceEvent& ev, std::vector<OutEvent>* out);
+
+    // After SYN_DROPPED the pad's events are ignored up to its next SYN_REPORT; then needsSync()
+    // is true until sync() gives its whole state. Also used right after the mirror is created.
+    bool needsSync() const { return needsSync_; }
+    void sync(const std::set<uint16_t>& keysDown, const std::map<uint16_t, int32_t>& abs,
+              std::vector<OutEvent>* out);
+    // The pad went away: everything it held is released and its axes go to rest.
+    void drop(std::vector<OutEvent>* out);
+
+    void setIntercept(bool on, std::vector<OutEvent>* out);
+    bool intercept() const { return intercept_; }
+    void setSwap(bool on, std::vector<OutEvent>* out);
+    bool swap() const { return swap_; }
+    void setKeyHook(KeyHook hook) { hook_ = std::move(hook); }
+
+    const SourceCaps& caps() const { return caps_; }
+    int faceTag() const { return faceTag_; }
+    const std::set<uint16_t>& withheld() const { return withheld_; }
+    // The value the active stream last showed (tests); INT32_MIN for an input the pad lacks.
+    int32_t shown(uint16_t type, uint16_t code) const;
+
+ private:
+    struct Slot {
+        uint16_t type;
+        uint16_t code;
+        int32_t neutral;
+    };
+
+    void apply(const SourceEvent& ev);
+    std::vector<int32_t> neutral() const;
+    std::vector<int32_t> desired() const;
+    void noteEdges();
+    void flush(std::vector<OutEvent>* out);
+    void emitTo(const std::vector<int32_t>& target, bool tap, std::vector<OutEvent>* out);
+
+    SourceCaps caps_;
+    int faceTag_;
+    std::vector<Slot> slots_;
+    std::map<std::pair<uint16_t, uint16_t>, size_t> slotIndex_;  // (type, code) -> slot
+
+    std::set<uint16_t> held_;
+    std::set<uint16_t> suppressed_;
+    std::map<uint16_t, int32_t> abs_;  // the pad's axis values seen so far
+
+    std::vector<SourceEvent> pending_;
+    bool dropping_ = false;
+    bool needsSync_ = false;
+
+    bool intercept_ = false;
+    bool swap_ = false;
+    KeyHook hook_;
+    std::set<uint16_t> physical_;
+    std::set<uint16_t> withheld_;
+    std::vector<int32_t> shownLive_;
+    std::vector<int32_t> shownTap_;
+};
+
+}  // namespace padd

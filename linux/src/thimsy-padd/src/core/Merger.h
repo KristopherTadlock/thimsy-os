@@ -13,9 +13,20 @@
 // On either switch the inputs held at that moment are suppressed until they are released, so a
 // hotkey held while the menu opens never reaches the menu as a press, and a button held when it
 // closes never reaches the game; axes resume at their current position.
+//
+// The same rules as every other padd device (docs/linux/controls.md 5 and 6):
+//   - ABXY Swap (setSwap) exchanges BTN_SOUTH with BTN_EAST and BTN_NORTH with BTN_WEST on the
+//     output, pad and tap alike;
+//   - the face-button source tag (setFaceTag): EV_MSC MSC_SERIAL before every face button event,
+//     so Nano reads the pad by its print (nano/NanoAbxy.h);
+//   - the hotkey layer (setKeyHook) sees every key edge of the pad's buttons, after device.json's
+//     remap and before the swap, and may keep a press from the pad (withholding); a withheld
+//     press's release is withheld too. The d-pad is not a key here: it reaches games as the hat,
+//     as on Android, where PhoneWindowManager never sees it either.
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -35,6 +46,8 @@ struct SourceEvent {
     int64_t timeNs = 0;
 };
 
+// Pad: the device itself (Thimsy Gamepad, or a Mirror's own device); Keys: Thimsy Keys; Tap: the
+// intercept tap.
 enum class Dev : uint8_t { Pad, Keys, Tap };
 
 struct OutEvent {
@@ -55,7 +68,24 @@ struct Layout {
     std::map<uint16_t, AbsInfo> padAbs;  // min, max, fuzz, flat of each output axis
     std::set<uint16_t> keysKeys;
     bool ff = false;
+    bool msc = false;  // EV_MSC MSC_SERIAL: the face-button source tag (Merger::setFaceTag)
 };
+
+// A key of a padd device going down or up, before ABXY Swap and before withholding: the hotkey
+// layer's input (core/Chords.h).
+struct KeyEdge {
+    uint16_t code = 0;
+    bool down = false;
+    bool operator==(const KeyEdge& o) const { return code == o.code && down == o.down; }
+};
+// Called with one batch's key edges (releases first, then presses, each by code); returns the
+// codes among the presses to keep from the device. Their releases are then kept too.
+using KeyHook = std::function<std::set<uint16_t>(const std::vector<KeyEdge>& edges)>;
+
+// The face buttons ABXY Swap exchanges in pairs, and the source tag goes before.
+bool isFaceButton(uint16_t code);
+// code with ABXY Swap applied: SOUTH <-> EAST, NORTH <-> WEST; anything else unchanged.
+uint16_t swappedFace(uint16_t code);
 
 // The layout for a spec; caps[i] is source i's capabilities when known (pass-through uses them;
 // when unknown, the standard gamepad buttons and the hat).
@@ -85,6 +115,19 @@ class Merger {
     void setIntercept(bool on, std::vector<OutEvent>* out);
     bool intercept() const { return intercept_; }
 
+    // ABXY Swap. A change shows at once, in one batch: a face button held then is released on its
+    // old code and pressed on its new one, so nothing is ever released on the wrong code.
+    void setSwap(bool on, std::vector<OutEvent>* out);
+    bool swap() const { return swap_; }
+    // The face-button source tag (core/PadClass.h: 1 Nintendo print, 2 Xbox); 0 sends none. Sets
+    // layout().msc, so call it before the device is created.
+    void setFaceTag(int tag);
+    int faceTag() const { return faceTag_; }
+    // The hotkey layer's hook; none withholds nothing.
+    void setKeyHook(KeyHook hook) { hook_ = std::move(hook); }
+    // The pad keys withheld now (tests; a resync keeps them out).
+    const std::set<uint16_t>& withheld() const { return withheld_; }
+
     // The value the active stream last showed for an output (tests).
     int32_t shown(uint16_t type, uint16_t code) const;
 
@@ -109,6 +152,8 @@ class Merger {
     void flush(std::vector<OutEvent>* out);
     void emitTo(const std::vector<int32_t>& target, bool tap, std::vector<OutEvent>* out);
     void suppressHeld();
+    std::set<uint16_t> physicalKeys() const;
+    void noteEdges();
     std::vector<int32_t> neutral() const;
 
     PadSpec spec_;
@@ -131,6 +176,12 @@ class Merger {
     bool intercept_ = false;
     std::vector<int32_t> shownLive_;
     std::vector<int32_t> shownTap_;
+
+    bool swap_ = false;
+    int faceTag_ = 0;
+    KeyHook hook_;
+    std::set<uint16_t> physical_;  // pad key targets held, suppressed or not (the hook's view)
+    std::set<uint16_t> withheld_;  // pad key targets the hook keeps from the pad until released
 };
 
 }  // namespace padd
