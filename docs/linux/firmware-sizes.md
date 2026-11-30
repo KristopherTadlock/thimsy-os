@@ -85,14 +85,14 @@ space at the size by the count above:
 | RK3566 | anbernic-rg-arc-s, with the USB adapter pack | 67 | 4,928,933 | 4.70 | 32 MiB | 32 MiB | **64 MiB** | 58.64 |
 | RK3576 | anbernic-rg-vita-pro | 7 | 4,035,198 | 3.85 | 32 MiB | 32 MiB | **64 MiB** | 59.62 |
 | RK3588 | retro-lite-cm5 | 6 | 2,428,190 | 2.32 | 32 MiB | 32 MiB | **64 MiB** | 61.16 |
-| S922X | odroid-go-ultra, with the USB adapter pack | 67 | 4,925,508 | 4.70 | 32 MiB | 32 MiB | **64 MiB** | 58.64 |
+| S922X | odroid-go-ultra, with the USB adapter pack | 68 | 4,941,892 | 4.71 | 32 MiB | 32 MiB | **64 MiB** | 58.62 |
 | SDM845 | ayn-odin-m0 | 15 | 24,821,984 | 23.67 | 32 MiB | 32 MiB | **64 MiB** | 39.78 |
 | SM4450 | anbernic-rg55g1 | 14 | 23,199,691 | 22.12 | 32 MiB | 32 MiB | **64 MiB** | 41.33 |
 | SM6115 | mangmi-air-x-mq66 | 22 | 27,617,806 | 26.34 | 32 MiB | 32 MiB | **64 MiB** | 37.10 |
 | SM8250 | retroidpocket-rp5 | 14 | 35,216,094 | 33.58 | 64 MiB | 32 MiB | **96 MiB** | 61.59 |
 | SM8550 | ayn-thor | 24 | 44,980,626 | 42.90 | 64 MiB | 32 MiB | **96 MiB** | 52.23 |
 | SM8650 | ayaneo-ps2 | 25 | 39,251,525 | 37.43 | 64 MiB | 32 MiB | **96 MiB** | 57.69 |
-| SM8750 | ayn-odin3 | 19 | 36,527,122 | 34.83 | 64 MiB | 32 MiB | **96 MiB** | 60.31 |
+| SM8750 | ayn-odin3 | 20 | 36,552,166 | 34.86 | 64 MiB | 32 MiB | **96 MiB** | 60.29 |
 
 - **The default pack counted.** RK3326's eleven USB adapter products each
   carry `regulatory.db` and its signature (2 files, 7,465 bytes) and the USB
@@ -100,9 +100,16 @@ space at the size by the count above:
   the same size. The ARC-S carries its own list (5 files, 203,610 bytes) and
   the pack less `rtw88/rtw8821c_fw.bin` (139,472 bytes), which its list
   already holds: 62 files, 4,725,323 bytes. S922X's two devices carry their
-  own list (4 files, 60,713 bytes) and the whole pack. Without the pack those
-  families' largest lists are odroid-go2-v11 (0.12 MiB), anbernic-rg-ds-plus
-  (0.33 MiB) and odroid-go-ultra (0.06 MiB); the sizes are the same. H700's
+  own list (5 files, 77,097 bytes, with the Thimsy addition
+  `meson/vdec/gxl_mpeg12.bin`, section 9) and the whole pack. Without the
+  pack those families' largest lists are odroid-go2-v11 (0.12 MiB),
+  anbernic-rg-ds-plus (0.33 MiB) and odroid-go-ultra (0.07 MiB); the sizes
+  are the same.
+- **The Thimsy additions (OA-65)** are counted: S922X's
+  `meson/vdec/gxl_mpeg12.bin` (16,384 bytes) and SM8750's
+  `qcom/gen80000_aqe.fw` (25,044 bytes), both measured at linux-firmware
+  20261124. Neither changes a size: S922X stays at the 32 MiB step (64 MiB),
+  SM8750 at the 64 MiB step (96 MiB). H700's
   RG35XX 2024 with the pack (4 files, 147,632 bytes) is under the RG35XX SP's
   list.
 - **Against the expected sizes** (64 MiB for H700, the Rockchip and Amlogic
@@ -115,10 +122,12 @@ space at the size by the count above:
   on) leaves about 53.9 MiB free at 64 MiB on RK3326, RK3566 and S922X, and
   more on the other Rockchip families and H700 (`check`'s pack lines). The
   Snapdragon pools hold no USB adapter files.
-- **Inferred hardware** (DEVICE-CATALOG.md 4.8): if the RK3588 CM5 boards'
-  M.2 cards are not AX210s, they need other Intel files; all ten iwlwifi and
-  eight ibt files ROCKNIX ships are 17.4 MiB, which still fits the 32 MiB
-  step, so the size stays 64 MiB.
+- **Inferred hardware** (DEVICE-CATALOG.md 4.8): the RK3588 CM5 boards
+  carry the Intel AX210's files only (OA-65 item 7: one iwlwifi and two ibt
+  files), not every Intel card's. If a board's M.2 card turns out not to be
+  an AX210, it needs that card's own files instead; even all ten iwlwifi and
+  eight ibt files ROCKNIX ships (17.4 MiB) would fit the 32 MiB step, so the
+  size would stay 64 MiB.
 
 ## 2. Method
 
@@ -237,7 +246,8 @@ Notes on the rows:
   SM8750 image leaves out (`FIRMWARE=""` in its options). Its
   `kernel-firmware.dat` also loses its last line (`qcom/gen80000_aqe.fw`,
   25,044 bytes) because that line has no newline and `while read -r` drops
-  it.
+  it. Thimsy adds that file back from linux-firmware (OA-65 item 6, section
+  9).
 
 ## 5. The chosen sizes
 
@@ -301,16 +311,22 @@ too.
 Under OA-61 (the full list on every card) RK3588 had 1.3 MiB free at 64 MiB
 and SM8750 4.0 MiB. Under OA-62 and OA-63 each card carries only its own
 device's list: RK3588's largest is 2.32 MiB, with 61.2 MiB free at 64 MiB,
-and SM8750's is 34.83 MiB, with 60.3 MiB free at 96 MiB (section 1). The
+and SM8750's is 34.86 MiB, with 60.3 MiB free at 96 MiB (section 1). The
 128 MiB question (DEVICE-CATALOG.md 9, question 11) is closed.
 
 ## 9. Gaps
 
-- **S922X: `meson/vdec/gxl_mpeg12.bin`.** The Meson video decoder
-  (`CONFIG_VIDEO_MESON_VDEC=y`) asks for `g12a_vp9.bin`, `g12a_h264.bin` and
-  `gxl_mpeg12.bin`. `any.dat`'s `meson/vdec/g12a*.bin` misses the last one
-  (16,384 bytes, in linux-firmware `20260309`). To decide per device after
-  testing (TODO.md).
+- **S922X: `meson/vdec/gxl_mpeg12.bin`, added (OA-65 item 5).** The Meson
+  video decoder (`CONFIG_VIDEO_MESON_VDEC=y`) asks for `g12a_vp9.bin`,
+  `g12a_h264.bin` and `gxl_mpeg12.bin`. `any.dat`'s `meson/vdec/g12a*.bin`
+  misses the last one (16,384 bytes, in linux-firmware `20260309` and
+  `20261124`). Both S922X devices now carry it from linux-firmware as a
+  Thimsy addition (`families.json`'s `thimsy_additions`, DEVICE-CATALOG.md
+  4.8).
+- **SM8750: `qcom/gen80000_aqe.fw`, added (OA-65 item 6).** The Adreno 830
+  driver asks for it and ROCKNIX's install drops it (section 4). Both SM8750
+  devices' lists count it (25,044 bytes at `20261124`); the file reaches
+  their cards once the family's list is read.
 - **linux-firmware's growth per tag** was measured afterwards
   (firmware-growth.md); OA-62 and OA-63 answered its recommendation. The
   free space in sections 4 and 8 is for tag `20260309` only; section 1's is
@@ -349,14 +365,14 @@ as `rule_mib`, never applied) is replaced by OA-63 and gone from
 | RK3566 | anbernic-rg-ds-plus | 6 | 348,530 | 0.33 | 63 files, 4,864,795 bytes (4.64 MiB) |
 | RK3576 | anbernic-rg-vita-pro | 7 | 4,035,198 | 3.85 | 63 files, 4,864,795 bytes (4.64 MiB) |
 | RK3588 | retro-lite-cm5 | 6 | 2,428,190 | 2.32 | 63 files, 4,864,795 bytes (4.64 MiB) |
-| S922X | odroid-go-ultra | 4 | 60,713 | 0.06 | 63 files, 4,864,795 bytes (4.64 MiB) |
+| S922X | odroid-go-ultra | 5 | 77,097 | 0.07 | 63 files, 4,864,795 bytes (4.64 MiB) |
 | SDM845 | ayn-odin-m0 | 15 | 24,821,984 | 23.67 | none in the pool |
 | SM4450 | anbernic-rg55g1 | 14 | 23,199,691 | 22.12 | none in the pool |
 | SM6115 | mangmi-air-x-mq66 | 22 | 27,617,806 | 26.34 | none in the pool |
 | SM8250 | retroidpocket-rp5 | 14 | 35,216,094 | 33.58 | none in the pool |
 | SM8550 | ayn-thor | 24 | 44,980,626 | 42.90 | none in the pool |
 | SM8650 | ayaneo-ps2 | 25 | 39,251,525 | 37.43 | none in the pool |
-| SM8750 | ayn-odin3 | 19 | 36,527,122 | 34.83 | none in the pool |
+| SM8750 | ayn-odin3 | 20 | 36,552,166 | 34.86 | none in the pool |
 
 - **What grows.** Only in-place updates of a device's named files: from
   20260309 to 20261124 the largest lists grew by 0 to 40,184 bytes (RK3576's
@@ -423,8 +439,8 @@ Every product (DDR3 and DDR4 images share their numbers):
 | RK3588 | gameforce-ace | 7 | 819,753 | built-in | confirmed |
 | RK3588 | retro-lite-cm5 | 6 | 2,428,190 | built-in | inferred |
 | RK3588 | retroled-cm5 | 6 | 2,428,190 | built-in | inferred |
-| S922X | odroid-go-ultra | 4 | 60,713 | usb-adapter | confirmed |
-| S922X | powkiddy-rgb10-max-3-pro | 4 | 60,713 | usb-adapter | confirmed |
+| S922X | odroid-go-ultra | 5 | 77,097 | usb-adapter | confirmed |
+| S922X | powkiddy-rgb10-max-3-pro | 5 | 77,097 | usb-adapter | confirmed |
 | SDM845 | ayn-odin-m0 | 15 | 24,821,984 | built-in | confirmed |
 | SDM845 | ayn-odin-m2 | 15 | 24,821,984 | built-in | confirmed |
 | SM4450 | anbernic-rg55g1 | 14 | 23,199,691 | built-in | confirmed |
@@ -461,8 +477,8 @@ Every product (DDR3 and DDR4 images share their numbers):
 | SM8550 | retroidpocket-rpnova | 24 | 44,836,618 | built-in | confirmed |
 | SM8650 | ayaneo-ps2 | 25 | 39,251,525 | built-in | confirmed |
 | SM8650 | konkr-pf | 25 | 39,251,525 | built-in | confirmed |
-| SM8750 | ayn-odin3 | 19 | 36,527,122 | built-in | confirmed |
-| SM8750 | konkr-pf-elite | 18 | 33,608,186 | built-in | confirmed |
+| SM8750 | ayn-odin3 | 20 | 36,552,166 | built-in | confirmed |
+| SM8750 | konkr-pf-elite | 19 | 33,633,230 | built-in | confirmed |
 
 ## 10. Sources
 
