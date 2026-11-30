@@ -148,12 +148,13 @@ fn geometry_per_size() {
     assert_eq!(g.fat_sectors, 6);
     // The info sizes the 32 MiB steps give (the fork's
     // docs/linux/firmware-sizes.md): 32 MiB is the smallest step.
+    // OA-63 uses 64 and 96 MiB (geometry_at_96_mib).
     let g = fatpack::geometry(32 * MIB).unwrap();
     assert!(g.fat16);
     assert_eq!(g.cluster_bytes(), 1024);
     assert_eq!(g.fat_sectors, 128);
     assert_eq!(g.clusters, 32_623);
-    // RK3566's info.
+    // RK3566's info, and nine other families' (OA-63).
     let g = fatpack::geometry(64 * MIB).unwrap();
     assert!(g.fat16);
     assert_eq!(g.cluster_bytes(), 2048);
@@ -163,13 +164,14 @@ fn geometry_per_size() {
     assert!(g.fat16);
     assert_eq!(g.cluster_bytes(), 4096);
     assert!(g.clusters <= 32_768);
-    // 192 MiB: too many clusters at 4 KiB, so 8 KiB and a smaller FAT.
+    // 192 MiB (OA-61's SM8550 size, no family's now): too many clusters
+    // at 4 KiB, so 8 KiB and a smaller FAT.
     let g = fatpack::geometry(192 * MIB).unwrap();
     assert!(g.fat16);
     assert_eq!(g.cluster_bytes(), 8192);
     assert_eq!(g.fat_sectors, 96);
     assert_eq!(g.clusters, 24_561);
-    // SM8550's info.
+    // 256 MiB: the largest info size the catalog allows.
     let g = fatpack::geometry(256 * MIB).unwrap();
     assert!(g.fat16);
     assert_eq!(g.cluster_bytes(), 8192);
@@ -179,6 +181,62 @@ fn geometry_per_size() {
     assert!(g.fat16);
     assert_eq!(g.sectors_per_cluster, 1);
     assert!(fatpack::geometry(MIB + 1).is_err());
+}
+
+#[test]
+fn geometry_at_96_mib() {
+    // SM8250's, SM8550's, SM8650's and SM8750's info (OA-63), worked by
+    // hand: 196,608 sectors. 2 KiB clusters would give about 49,000, more
+    // than FAT16's 32,768, so 4 KiB (8 sectors). Each FAT is 96 sectors
+    // (24,549 entries of 2 bytes, 49,098 bytes; 95 sectors hold 48,640);
+    // 1 reserved sector, two FATs and 32 root sectors put the data at
+    // sector 225 (byte 115,200), and the 196,383 sectors left make 24,547
+    // clusters, 100,544,512 bytes. The fork's catalog.py fat_geometry gives
+    // the same (test_fat_geometry_at_96_mib).
+    let g = fatpack::geometry(96 * MIB).unwrap();
+    assert!(g.fat16);
+    assert_eq!(g.total_sectors, 196_608);
+    assert_eq!(g.sectors_per_cluster, 8);
+    assert_eq!(g.cluster_bytes(), 4096);
+    assert_eq!(g.root_sectors, 32);
+    assert_eq!(g.fat_sectors, 96);
+    assert_eq!(g.clusters, 24_547);
+    let data_start = 1 + 2 * g.fat_sectors + g.root_sectors;
+    assert_eq!(data_start, 225);
+    assert_eq!(
+        (g.total_sectors - data_start) / g.sectors_per_cluster,
+        g.clusters
+    );
+    assert_eq!((g.clusters + 2) * 2, 49_098);
+    assert!((g.clusters + 2) * 2 > 95 * 512);
+    assert_eq!(g.clusters * g.cluster_bytes(), 100_544_512);
+    // 2 KiB clusters: even with the largest FAT, about 49,000 clusters.
+    let at_2k = (g.total_sectors - 1 - 2 * 192 - g.root_sectors) / 4;
+    assert!(at_2k > 32_768);
+}
+
+#[test]
+fn a_96_mib_volume_reads_back() {
+    let fw = super::linux::pattern(10_000, 3);
+    let readme = b"README\r\n".to_vec();
+    let files = [
+        file("README.TXT", &readme, 0),
+        file("firmware/qcom/sm8550/adsp.mbn", &fw, 0),
+    ];
+    let img = fatpack::make(&spec(96 * MIB), &files, &[]).unwrap();
+    assert_eq!(img.len(), (96 * MIB) as usize);
+    // The boot sector: 8 sectors a cluster, 96-sector FATs, and the
+    // sector count in the 32-bit field (more than 65,535).
+    assert_eq!(img[13], 8);
+    assert_eq!(u16_at(&img, 19), 0);
+    assert_eq!(u16_at(&img, 22), 96);
+    assert_eq!(u32_at(&img, 32), 196_608);
+    assert_eq!(&img[54..62], b"FAT16   ");
+    let r = read_fat(&img);
+    assert_eq!(r.label, "THIMSY-INFO");
+    assert_eq!(r.files["README.TXT"].1, readme);
+    assert_eq!(r.files["firmware/qcom/sm8550/adsp.mbn"].1, fw);
+    assert_eq!(r.files.len(), 2);
 }
 
 #[test]

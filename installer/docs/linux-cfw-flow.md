@@ -714,7 +714,8 @@ firmware", `finish` "Finishing the card", `eject` "Ejecting the card"; with
    the end; folders that killed runs left, over a day old or of a process
    that has ended, are removed first), or the cache with `--keep-in`; then each is
    read into memory for `fatpack`. Peak memory is the firmware plus the
-   whole info volume (64 MiB on RK3566, 256 MiB at most: SM8550's), which
+   whole info volume (64 MiB on RK3566, 96 MiB at most: SM8250's,
+   SM8550's, SM8650's and SM8750's, by the fork's OA-63), which
    a computer that writes cards has to spare. Reading the files from disk
    while `fatpack` makes the volume would lower it, if a device's firmware
    ever grows that large.
