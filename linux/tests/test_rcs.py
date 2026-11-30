@@ -118,15 +118,18 @@ def _template() -> Path:
 
 
 INFO_FS = {"type": "vfat", "label": "THIMSY-INFO", "complete": True}
+# RK3566's info, the FAT that holds the firmware pack (board/rk3566/card.conf's CARD_INFO_MIB,
+# DEVICE-CATALOG.md 6.1). D60 does not depend on it: games starts from the last entry's end.
+INFO_SIZE = 64 * MIB
 
 
 def image_parts(uuid_prefix: str, pinned: bool = False) -> Dict[str, Dict[str, Any]]:
     """Entries 1 to 5 of the written image (IMPLEMENTATION E.6), with spares; info (entry 5,
-    OA-2) is basic data with its FAT. The GUIDs are version 4 (random, as the installer or
+    OA-2) is basic data with its FAT, RK3566's 64 MiB (INFO_SIZE). The GUIDs are version 4 (random, as the installer or
     D60 leaves them), or with pinned=True version 5, as the image carries them (OA-9)."""
     layout = [("uboot", 16 * MIB, 8 * MIB, RESERVED), ("boot", 0, 40 * MIB, RESERVED),
               ("root", 0, 1024 * MIB, LINUX_ROOT), ("data", 0, 256 * MIB, LINUX_HOME),
-              ("info", 0, 1 * MIB, BASICDATA)]
+              ("info", 0, INFO_SIZE, BASICDATA)]
     parts = {}
     pos = 0
     spare = {"uboot": 8 * MIB, "boot": 40 * MIB, "root": 1024 * MIB, "data": 0, "info": 0}
@@ -141,9 +144,9 @@ def image_parts(uuid_prefix: str, pinned: bool = False) -> Dict[str, Dict[str, A
 
 
 DATA_END = 16 * MIB + 8 * MIB + 8 * MIB + 40 * MIB + 40 * MIB + 1024 * MIB * 2 + 256 * MIB
-IMAGE_END = DATA_END + MIB   # the end of info, the image's last entry
-# The written image ends 1 MiB after info (genimage.cfg's size: 2410 MiB, its
-# backup GPT in the last 33 sectors) and games starts 2 MiB after info.
+IMAGE_END = DATA_END + INFO_SIZE   # the end of info, the image's last entry
+# The written image ends 1 MiB after info (rk3566/genimage.cfg's size: 2473 MiB, its
+# backup GPT in the last 33 sectors) and games starts 2 MiB after info (2474 MiB there).
 IMAGE_SECTORS = IMAGE_END + MIB
 GAMES_START = IMAGE_END + 2 * MIB
 
@@ -887,6 +890,18 @@ class TestS00Base(WorldCase):
         self.assertEqual(len(self.vfat_mounts()), 1)
         self.assertEqual(self.w.read(self.PARAM), "")
         self.assertIn("mmcblk1p5 has no firmware folder", self.w.boot_log())
+
+    def test_firmware_folder_without_manifest_is_no_pack(self) -> None:
+        """The image genimage writes: an empty, hidden firmware/ folder and no firmware.json
+        (docs/linux/info-fat.md 7). No pack, logged, not warned."""
+        self.pack()
+        (self.w.root / "run/thimsy/info/firmware.json").unlink()
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        self.assertEqual(len(self.vfat_mounts()), 1)
+        self.assertEqual(self.w.read(self.PARAM), "")
+        self.assertIn("mmcblk1p5 has no firmware.json: no firmware pack", self.w.boot_log())
+        self.assertNotIn("firmware.json", self.w.read("dev/kmsg"))   # a log line, not a warning
 
 
 def write_device_json(w: "World", device: str) -> None:

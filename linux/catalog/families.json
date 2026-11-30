@@ -158,7 +158,7 @@
       "layout": "board/rk3566/genimage.cfg",
       "info_mib": 64,
       "info_fixed": false,
-      "info_note": "64 MiB (OA-63): the largest device's list (anbernic-rg-arc-s, with the USB adapter pack, on by default, 4.70 MiB at linux-firmware 20261124) fits 32 MiB, plus 32 MiB of padding, with 58.6 MiB free. Games start at 2474 MiB, unchanged. board/rk3566/genimage.cfg still has the 1 MiB FAT12, so no RK3566 device is installable until the layout moves. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md).",
+      "info_note": "64 MiB (OA-63): the largest device's list (anbernic-rg-arc-s, with the USB adapter pack, on by default, 4.70 MiB at linux-firmware 20261124) fits 32 MiB, plus 32 MiB of padding, with 58.6 MiB free. Games start at 2474 MiB, unchanged. board/rk3566/genimage.cfg has it: info 2408 to 2472 MiB, a FAT16 with 2 KiB clusters (docs/linux/info-fat.md), the image ends at 2473 MiB (card.conf CARD_INFO_MIB=64). The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md).",
       "firmware_measured": {"files": 293, "bytes": 43853548, "linux_firmware_tag": "20260309", "rocknix_tag": "20261101",
                             "largest_device": {"device": "anbernic-rg-ds-plus", "needed_bytes": 341065},
                             "per_device": {"device": "anbernic-rg-arc-s", "files": 67, "bytes": 4928933, "linux_firmware_tag": "20261124", "default_packs": ["usb-adapters"],

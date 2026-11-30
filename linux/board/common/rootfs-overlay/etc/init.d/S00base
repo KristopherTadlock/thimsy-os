@@ -93,7 +93,10 @@ mount_storage() {
 # 6.2). Only the boot disk's info, never an eMMC's or another card's; mounted
 # read-only with no check, so a failure is a warning and the device boots
 # without the pack. A pack whose firmware.json names another device is not
-# used. Shell builtins only: the files' hashes are D62fwcheck's, later.
+# used, and a firmware/ folder with no firmware.json is no pack: the image
+# genimage writes has an empty one (docs/linux/info-fat.md), and the
+# installer writes the files and firmware.json together. Shell builtins
+# only: the files' hashes are D62fwcheck's, later.
 mount_info() {
 	INFO_PART=
 	[ -n "$BOOT_DISK" ] && [ "$BOOT_EMMC" = 0 ] || return 0
@@ -122,7 +125,8 @@ mount_info() {
 		thimsy_json_str "$_j" release && pack_rel=$JSON_OUT
 		thimsy_json_num "$_j" manifest_version && pack_mv=$JSON_OUT
 	else
-		thimsy_warn $TAG "$INFO_PART has a firmware folder but no firmware.json"
+		thimsy_log $TAG "$INFO_PART has no firmware.json: no firmware pack"
+		return 0
 	fi
 	thimsy_device_id || :
 	if [ -n "$pack_dev" ] && [ "$pack_dev" != "$DEVICE_ID" ]; then
