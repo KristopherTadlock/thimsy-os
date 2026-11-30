@@ -419,11 +419,13 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 - Bug report: new_bugs_2026-11-29.md 1a (Nano or the framework's MtpServer).
 - Chosen: Nano. The USB-C thread of the Nano process that holds the USB-C lock looks once a second (`mtpActivityTick`, NanoMenuMtp.cpp). While files move it holds the `nano_mtp` kernel wakelock, re-armed with a 60 s timeout, so it lapses on its own if Nano dies. It publishes `sys.gammaos.nano.mtp_active`. Nano already sets MTP up, so no framework change is needed, and the render loop parking in sleep does not stop the thread.
 - To change: `mtpActivityTick` in NanoMenuMtp.cpp. A framework version would take a wakelock in MtpServer's SendObject and GetObject paths instead.
+- Changed in review round 2 (fix-review2-1): the wakelock, `sys.gammaos.nano.mtp_active` and the clocks also hold while a stopped copy is watched for a stall, through to its reset.
 
 ### fix-mtp-2: what counts as a transfer, and for how long
 - Bug report: 1a ("only while the media module's /proc/<pid>/io changed in the last ~30 s").
 - Chosen: the MediaProvider module's rchar + wchar growing by 256 KiB/s or more, held until 20 s after the last such second. A cable left in with nothing moving still sleeps. The screen timeout counts again from the end of the transfer. If Nano cannot read `/proc/<pid>/io`, nothing counts as a transfer (as before the fix).
 - To change: `kActiveBytesPerSec` and `kActiveHoldMs` in NanoUsbGuard.h. To keep the Cube awake all the time a computer is connected, pass `up` as the activity in `mtpActivityTick`.
+- Changed in review round 1 (fix-review1-3): measured on MTP's own threads (MtpServer, AsyncIO work) from `/proc/<pid>/task/<tid>/io`; writes are their wchar; the state-D check covers only those threads.
 
 ### fix-mtp-3: the clocks with the screen off during a transfer
 - Bug report: 1a ("skip the powersave governor while it is held").
@@ -452,6 +454,7 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 - Bug report: new_bugs_2026-11-29.md 2 ("keep it on but debounce it").
 - Chosen: Wake on plug stays on. A window of 20 s. A plug-in wakes the screen only after the power was out for 20 s or more (or the first plug-in since boot). An unplug or an AC/USB type change wakes it only after the power was steady for 20 s or more. Any change inside the window is no user activity either, so a source that keeps flipping does not hold the screen on. The times count deep sleep, so a Cube that slept unplugged wakes when it is plugged in. `dumpsys power` shows `mGammaosPlugWake`, and logcat has "Plug change not waking" for each change that does not wake.
 - To change: `WINDOW_MS` in GammaosPlugWake.java (PowerManagerService's folder). To turn the screen wake off for every plug change, turn off Lineage's Wake on plug setting (`wake_when_plugged_or_unplugged` in LineageSettings.Global), or set `config_unplugTurnsOnScreen` to false in an overlay.
+- Changed in review round 2 (fix-review2-3): at 95 % or more, a source that comes back by itself within 5 minutes of switching off no longer wakes the screen again. One case is left: a source that stays off 5 minutes or longer at full charge still wakes the screen each time it comes back.
 
 ### fix-plugwake-2: a full battery, and an unplug with the screen off
 - Bug report: 2, causes 1 and 3.
@@ -525,6 +528,7 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 - Bug report: device evidence 2 (the copy stopped halfway with the link up; `svc usb setFunctions` none, then mtp, brought the Cube back without a replug).
 - Chosen: 25 s with no progress (`kStallMs`). Stuck means all of these: files moved (256 KiB/s or more), then the MTP host moved less than 64 KiB a second (the computer quiet); a storage file that the host has open for writing, written in the 15 s before the flow stopped, is still open at the same size; no thread of the host is in state D (waiting on the card or on its own FUSE daemon); and the kernel has less than 4 MiB to write back (Dirty + Writeback in /proc/meminfo). Any byte added to the file, or a thread in D, starts the 25 s again, so a slow card that still takes data is never reset. A closed file means the copy ended. Then one reset, and none until files move again, at most one per 2 minutes. Everything is read from /proc (`/proc/<pid>/io`, `task/*/stat`, `fd`, `fdinfo`, a stat of the open file). Only files below FUSE are looked at (`/mnt/media_rw`, `/data/media`, `/mnt/pass_through`): a stat through FUSE could wait on the stuck host itself. One false reset is possible: a copy ends just as another app (an emulator under the overlay) writes a file it keeps open through FUSE, and that file then stays the same size for 25 s. The computer then sees the Cube once more, with no copy running, so nothing is lost.
 - To change: `kStallMs`, `kStallQuietBytes`, `kStallFreshMs`, `kStallRetryMs` and `kPendingKb` in NanoUsbGuard.h, and `Stall::update` in NanoUsbGuard.cpp.
+- Changed in review round 1 (fix-review1-3): measured on MTP's own threads (MtpServer, AsyncIO work) from `/proc/<pid>/task/<tid>/io`; writes are their wchar; the state-D check covers only those threads.
 
 ### fix-nanousb-2: what the reset does, and copies from the Cube
 - Bug report: device evidence 2, fix (1).
@@ -535,6 +539,7 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 - Bug report: device evidence 2, fix (2) (the background scan thread every 32 s during the copy).
 - Chosen: the 30 s ROM rescan (and a rescan queued behind a running one), and the music, photo and video scans that wait for storage. A computer writing counts when the MTP host's `write_bytes` grows by 256 KiB/s or more, and until 30 s after the last such second (`kWriteHoldMs`), or while a stopped copy is being watched. A copy from the Cube does not pause them. The Rescan Games action, the first scan after boot and a scan already running are not held: the user asked for them, or they are already reading. `sys.gammaos.nano.mtp_writing` says it, for both Nano processes.
 - To change: `kWriteHoldMs` in NanoUsbGuard.h, and the `!mtpWritingNow()` checks in NanoMenu.cpp's render loop.
+- Changed in review round 1 (fix-review1-3): measured on MTP's own threads (MtpServer, AsyncIO work) from `/proc/<pid>/task/<tid>/io`; writes are their wchar; the state-D check covers only those threads.
 
 ### fix-nanousb-4: when Nano may set the USB functions
 - Bug report: device evidence 4 ("usb: applying mtp" at the dock attach, during the DR swap; "write UDC: No such device", adbd looping on FUNCTIONFS_BIND, `GammaosNet usb none` at 100 % CPU).
@@ -586,6 +591,7 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 - Not done: the hard interrupt handler and the encoder's enable and disable paths take no lock (dp_dock_findings.md B43-8).
 - Device test plan: TODO.md, "Build 43 owner bug fixes (2026-11-29)", the dptxpanic section (the dock with its charger first, pulled within 1 s, 20 times; then irqfix/NOTES.md's plug, sleep and replug steps).
 - To change: `IRQ_LOCK = False` in `scripts/sprd_drm.py` builds MOD-Y1-E and the plain module before fix F again (patch_release then pins `RELEASE_NOLOCK_SHA256`); REFRESH_MODES=1 needs fix F on (its pin `REFRESH_SHA256` is with it).
+- Checked in review round 2 (fix-review2-6): no kernel code waits for the PD side's lock under the dptx mutex, so the wait cannot deadlock. The PD side waits with its TCPM lock held, for at most a link training's timeouts.
 
 ## bootmonitor: booting with a monitor attached crash-looped system_server (known since test 42, 2026-11-29)
 
@@ -661,6 +667,7 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 - Chosen: Nano's centred message (showXmbMessage, 300 frames), one line each, in all 21 languages; tests/unit/test_text_fit.py checks they fit at 640x480, 720x720, 1280x720 and 480x640. The text says "the device", not "the Cube", because Nano runs on other devices too. A notice waits while a game launch is waiting (it would cancel it).
 - Where: the Nano process that watches the USB-C port shows it. In Nano's home it shows at once. With a game in front it shows the next time Nano draws its screen. Where no Nano process runs, there is no notice.
 - To change: the strings in `NanoMenu::showDockNotice` (NanoMenuMtp.cpp), their i18n entries and `DOCK_NOTICES` in test_text_fit.py.
+- Changed in review round 2 (fix-review2-4): a notice not shown yet is dropped when the dock is unplugged (5 s out), so it never shows after the dock is gone.
 
 ## easysmxrumble: EasySMX X05 rumble over USB (owner bug fixes, 2026-11-29)
 
@@ -712,6 +719,42 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 - Review finding: when Nano's requested app cannot be resolved (uninstalled while set), the new Nano-mode home fallback showed Nano but left the request set, so every later home request restarted Nano.
 - Chosen: in Nano mode the request is cleared first, as on the crash-loop path: `sys.gammaos.nano.app_launched` 0, `persist.gammaos.nano.qr_prepared` 0 (not while shutting down), the launch ROM, `launch_core`, `launch_intent` and `launch_app`. The next home request then finds no request and shows Nano without a restart.
 - To change: the block after "could not resolve" in `startHomeOnTaskDisplayArea` (RootWindowContainer.java).
+- Kept in review round 2 (fix-review2-5): Quick Resume is still cleared on any resolve failure.
 
 ### fix-review1-6: the log line for a plug change that does not wake
 - Chosen: at most one "Plug change not waking" line per 20 s (`GammaosPlugWake.WINDOW_MS`), with how many were not logged before it, so a charger that drops out every second at full charge does not fill the log.
+
+## review43fix round 2: fixes from the second review of the owner bug fixes (2026-11-30)
+
+### fix-review2-1: the Cube stays awake while a stopped copy is watched
+- Review finding: the `nano_mtp` wakelock held only while files moved, and that ends 20 s after the flow stops (`kActiveHoldMs`), before the stuck-transfer reset at 25 s (`kStallMs`). With the screen off the Cube could suspend in between. After a resume the watchdog starts over, finds the file too old and never resets, so the copy stayed stuck until a replug.
+- Chosen: MTP counts as in use while files move or while a stopped copy is watched (`usbguard::mtpInUse`). The wakelock, `sys.gammaos.nano.mtp_active` (the screen timeout) and the clocks all follow it, through to the reset or until the file closes. A stopped copy that never resets because the card stays busy (a thread in state D, or more than 4 MiB to write back) keeps the Cube awake while the cable is in, as a copy in progress would.
+- To change: `usbguard::mtpInUse` (NanoUsbGuard.h) and where `mtpActivityTick` (NanoMenuMtp.cpp) uses it. A gtest runs the whole stall and checks the hold through to the reset.
+
+### fix-review2-2: MTP's threads are read only near a link
+- Review finding: after the first MTP session, Nano read every thread of the media module (about 60 files) once a second for as long as it ran, also with the cable out and on battery.
+- Chosen: the threads are read while File Transfer is up, and for 10 s after the link was last up (`kLinkGraceMs`), so a link that comes back at once is still measured over the whole time. After that the host is forgotten and found again (at most every 5 s) when the link is back.
+- To change: `kLinkGraceMs` and `usbguard::readMtpThreads` in NanoUsbGuard.h.
+
+### fix-review2-3: a full battery, and a source that is off for longer than the window
+- Review finding: a power bank or dock that switches off for 20 s or more at a full battery's small current, then on again, still woke the screen each time it came back.
+- Chosen: at 95 % or more, a plug-in does not wake the screen when the unplug before it was also at 95 % or more, less than 5 minutes ago (`FULL_REPLUG_MS`), and a plug-in already woke the screen before that unplug. It is no user activity either, so a screen that is on still times out. The first plug-in since boot, a plug-in after 5 minutes out, and any plug-in below 95 % (now or at the unplug) wake it as before.
+- The cost: plugging a charger back in by hand within 5 minutes of pulling it at full charge does not light the screen. The power button does.
+- To change: `FULL_REPLUG_MS` in GammaosPlugWake.java. 0 turns this rule off.
+
+### fix-review2-4: a dock notice is dropped when the dock goes
+- Review finding: the notice waits for the render thread of the Nano process that watches the USB-C port. That loop parks during a DS session, so the notice could show minutes later, with no dock attached.
+- Chosen: when the dock has been out for 5 s (`kNoticeUnplugMs`, when the notice state clears), a notice not shown yet is dropped. A notice for a dock that is still attached still shows when Nano next draws, as before.
+- To change: the `mDockNotice.store(0)` line in `NanoMenu::noticeTick` (NanoMenuMtp.cpp).
+
+### fix-review2-5: Quick Resume after an app Nano cannot resolve (not changed)
+- Review finding: the round 1 fallback clears `persist.gammaos.nano.qr_prepared` and the launch ROM on any resolve failure, so a failure that would pass (an app being updated) loses Quick Resume.
+- Chosen: no change. Keeping `qr_prepared` at 1 would loop: Nano's start runs the Quick Resume path when it is 1 (NanoMenu.cpp), which asks for the same app again, and the fallback restarts Nano each time. With Nano's default `launch_app` (RetroArch, set at every menu build), `qr_prepared` 1 alone also lets a stray home request start RetroArch (the gate in `startHomeOnTaskDisplayArea`). A failure that passes is also unlikely here: the package manager is in system_server, the lookups match direct-boot-unaware apps, and a locked user takes the earlier "not yet unlocked" path. Only an update in progress at that moment remains, and it costs one boot's Quick Resume; the save states stay.
+- To change: the block after "could not resolve" in `startHomeOnTaskDisplayArea` (RootWindowContainer.java). A version that keeps Quick Resume would need a retry limit (for example once per boot) on both sides, Nano's start and the fallback.
+
+### fix-review2-6: fix F and the Type-C side's locks (checked, not changed)
+- Review finding (a check, not a defect): fix F makes pd_event's unplug path wait for the dptx mutex. If anything under that mutex waited for a lock pd_event's caller holds, a pull during link training would hang the Type-C side instead of panicking.
+- Checked with the AOSP llvm-objdump on the vendor_dlkm modules (sc27xx_pd, sprd_tcpm, sprd-drm, sprd_typec_displayport) and the live device tree: the DisplayPort extcon (id 44) is set by `sc27xx_pd_dp_altmode_notify`, which takes no lock itself; sprd_tcpm calls it from `sprd_tcpm_pd_rx_handler` (CMD_ATTENTION) with the TCPM port lock held; `sc27xx_pd_extcon_event` (its notifier on the Type-C extcon) sets it the same way. The off path already slept before fix F (glb->disable is clk_unprepare), so both callers may sleep. Under the dptx mutex the handler calls `extcon_set_state_sync` on its own extcon (id 40), which no kernel driver listens to (no device-tree node points at the dptx node), and `drm_helper_hpd_irq_event` (the DRM mode_config mutex). sprd-drm imports no Type-C, TCPM or PHY function. So nothing under the dptx mutex waits for the TCPM port lock, and there is no deadlock.
+- The cost, as before: while a pull waits for a training to give up, the TCPM handles no PD message for up to a few seconds. The dock is being unplugged then.
+- Device check added: TODO.md, "Review round 2 fixes", step 5 (no hung-task warning after the pulls, and the port still works).
+- To change: nothing; `IRQ_LOCK = False` in scripts/sprd_drm.py still builds the modules without fix F (fix-dptxpanic-1).

@@ -475,6 +475,14 @@ class UsbDockWiring(util.TestCase):
         self.assertIn("            dockTick();\n", mtp)
         self.assertIn('        property_set("sys.gammaos.nano.dowake", "1");\n', mtp)
         self.assertIn('writeSmallFile("/sys/power/wake_lock", "nano_dock 60000000000");', mtp)
+        # Review round 2: awake through a stall's reset, the threads read only near a link, and a
+        # dock notice not shown yet dropped at an unplug.
+        self.assertIn("    const bool inUse = usbguard::mtpInUse(active, mMtpStall.watching());\n", mtp)
+        self.assertIn('    if (inUse) writeSmallFile("/sys/power/wake_lock", "nano_mtp 60000000000");\n', mtp)
+        self.assertIn('    if (!inUse) writeSmallFile("/sys/power/wake_unlock", "nano_mtp");\n', mtp)
+        self.assertNotIn('if (active) writeSmallFile("/sys/power/wake_lock"', mtp)
+        self.assertIn("    if (!usbguard::readMtpThreads(up, mMtpLookUpMs, now)) mMtpLookPid = 0;\n", mtp)
+        self.assertIn("    else if (r.state.empty()) mDockNotice.store(0);\n", mtp)
         # The periodic ROM rescan and the library scans that wait for storage.
         self.assertIn("(now - mXmbSystems[0].lastScanTime) > 30000)) && !mtpWritingNow()) {", menu)
         for kind in ("music", "photo", "video"):
