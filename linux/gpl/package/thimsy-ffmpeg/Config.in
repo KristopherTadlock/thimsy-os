@@ -1,0 +1,30 @@
+config BR2_PACKAGE_THIMSY_FFMPEG
+	bool "thimsy-ffmpeg"
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	depends on !BR2_STATIC_LIBS
+	depends on BR2_PACKAGE_HAS_LIBUDEV
+	depends on !BR2_PACKAGE_FFMPEG # both install libavcodec
+	select BR2_PACKAGE_LIBDRM
+	help
+	  FFmpeg 9.0's libraries for Nano's video and music, an LGPL
+	  build cut down to the formats Nano plays, with the V4L2
+	  request API hwaccels (Jonas Karlman's series, as ROCKNIX
+	  carries it) for hardware video decoding on Rockchip's
+	  stateless decoders. Software decoding is the fallback.
+
+	  https://ffmpeg.org
+
+if BR2_PACKAGE_THIMSY_FFMPEG
+
+config BR2_PACKAGE_THIMSY_FFMPEG_TOOLS
+	bool "ffmpeg and ffprobe programs"
+	help
+	  The ffmpeg and ffprobe programs, with libavfilter and the
+	  few filters they need, for checking hardware decoding on
+	  a device. Development images only.
+
+endif
+
+comment "thimsy-ffmpeg needs a toolchain w/ threads, dynamic library, and libudev"
+	depends on !BR2_TOOLCHAIN_HAS_THREADS || BR2_STATIC_LIBS || \
+		!BR2_PACKAGE_HAS_LIBUDEV

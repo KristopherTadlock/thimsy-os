@@ -1,0 +1,80 @@
+# Hardware video decoding on Linux (OA-64, A59)
+
+Date: 2026-11-30. Status: written, not built and not tested on a device. The C++ is uncompiled (OA-36).
+
+Decision OA-64 (A59): the Linux build decodes video in hardware through the V4L2 request API, with software decoding only as the fallback. This note says what decodes in hardware on RK3566, which parts do it, and how the fallback works. The background research is `research/media-decode.md`.
+
+## What decodes in hardware on RK3566
+
+The RK3566 has two decoder blocks. Both are V4L2 *stateless* decoders: the kernel keeps no decoding state, and the player sends each frame's parsed headers with the data in a media request.
+
+| Codec | Block, driver | Today (mainline) | Largest size | Bit depth |
+|---|---|---|---|---|
+| H.264 | VDPU2, `hantro_vpu` | hardware | 1920x1088 | 8 |
+| MPEG-2 | VDPU2, `hantro_vpu` | hardware | 1920x1088 | 8 |
+| VP8 | VDPU2, `hantro_vpu` | hardware | 3840x2160 | 8 |
+| HEVC | VDPU346, `rkvdec` | **software**: the VDPU346 is not in mainline | (4K once it lands) | 8, 10 |
+| VP9 | VDPU346, `rkvdec` | **software**, as HEVC | (4K once it lands) | 8, 10 |
+| H.264 above 1080p | VDPU346, `rkvdec` | software | (4K once it lands) | 8 |
+| MPEG-4 Part 2, DivX, MJPEG | none | software | | |
+| AV1 | none | not played: the build has no software AV1 decoder | | |
+
+Sources, read 2026-11-30: mainline `rockchip_vpu_hw.c` (`rk3568_vpu_variant` uses `rockchip_vdpu2_dec_fmts`: H.264 and MPEG-2 to `FMT_FHD` 1920x1088, VP8 to `FMT_UHD` 3840x2160, at least 48x48); mainline `rkvdec.c` matches rk3288, rk3328, rk3399, rk3588 and rk3576 only. The VDPU346 is Christian Hewitt's series (v3, January 2026), still under review; it adds HEVC, H.264 and VP9 for RK3566 and RK3568.
+
+So today a game's video snap (usually H.264 in mp4, at most 640x480) and most theme videos decode in hardware. HEVC and VP9 files decode on the CPU until the imported kernel has the VDPU346 and its device-tree node; then they move to hardware with no change to Nano or FFmpeg.
+
+## The parts
+
+### Kernel: `linux/board/rk3566/linux.fragment`
+
+`CONFIG_VIDEO_HANTRO=y` and `CONFIG_VIDEO_HANTRO_ROCKCHIP=y` (ROCKNIX has Hantro as a module, and the image loads only the modules `device.json` names), `CONFIG_VIDEO_ROCKCHIP_VDEC=y` (binds once the kernel knows the VDPU346), the media core they need (`MEDIA_SUPPORT`, `MEDIA_PLATFORM_SUPPORT`, `MEDIA_CONTROLLER`, `VIDEO_DEV`, `V4L_MEM2MEM_DRIVERS`), `ROCKCHIP_IOMMU`, and the DMA-BUF system heap. There is no request-API option to set: `MEDIA_CONTROLLER_REQUEST_API` left Kconfig in 2021, and the request code is part of the media core. `kernel-critical.conf` holds the decoder options for RK3566, so `thimsy-import`'s conformance check fails an import that loses them. `test_defconfig.py` checks the fragment.
+
+### FFmpeg: `linux/gpl/package/thimsy-ffmpeg/`
+
+- FFmpeg 9.0, as ROCKNIX builds it. Buildroot's own `ffmpeg` (6.1.5) is too old for the request-API series and is never selected with it.
+- The patch: Jonas Karlman's V4L2 request API series, 13 patches (the `v4l2request` hwdevice, its media-device probe through libudev, the MPEG-2, H.264, HEVC, VP8, VP9 and AV1 hwaccels), as ROCKNIX carries it in one file, `packages/multimedia/ffmpeg/patches/v4l2-request/0001-v4l2-request.patch`, at ROCKNIX commit `1958e9c97f57e6873c31fbc3518d64843832d270`. The recipe downloads it at the first build (`THIMSY_FFMPEG_PATCH`); its hash goes into `thimsy-ffmpeg.hash` then. The same series is Karlman's branch `v4l2-request-n8.1` and FFmpeg's draft PR 20847, not merged upstream. Drop the patch when upstream FFmpeg has the hwaccels.
+- An LGPL 2.1+ build (no `--enable-gpl`, `--enable-nonfree` or `--enable-version3`), with `--enable-v4l2-request --enable-libudev --enable-libdrm`, the hwaccels for H.264, HEVC, VP8, VP9 and MPEG-2, and only the decoders, demuxers and parsers Nano's formats need. libudev is libudev-zero (the image has no udev daemon).
+- In every tier's userland. Dev images also get the `ffmpeg` and `ffprobe` programs (`BR2_PACKAGE_THIMSY_FFMPEG_TOOLS`), for the checks below.
+
+### Nano: `nano/platform/linux/media/`
+
+Nano plays video itself, inside its own GL scene, so there is no player such as mpv to configure. Nano links FFmpeg's libraries (OA-24), and these files decide and do the hardware part:
+
+| File | What it does |
+|---|---|
+| `HwDecode.{h,cpp}` | The policy: for each video, hardware (zero-copy or copied) or software, and the fallback counts. Host tests: `tests/hwdecode_test.cpp` |
+| `V4l2Probe.cpp` | Once per run, at the first video, the V4L2 decoders the kernel offers (`/dev/video0` to `63`): their stateless formats, sizes, and request support, logged |
+| `PrimeFrame.{h,cpp}` | A decoded frame's dma-bufs as EGL import attributes, with the colour space, range and chroma siting hints. Host tests: `tests/primeframe_test.cpp` |
+| `PrimeImport.{h,cpp}` | The import: one EGLImage per frame, bound to a `GL_TEXTURE_EXTERNAL_OES` texture, the texture type `NanoVideo` already draws on Android |
+| `HwDecodeFfmpeg.{h,cpp}` | FFmpeg glue: the shared `v4l2request` device, `get_format`, threads, `AVDRMFrameDescriptor` to `PrimeFrame`, the copy path. Built only with `NANO_MEDIA_FFMPEG` |
+
+## How a video is decoded, and the fallback
+
+1. Nano reads the stream's codec, size and bit depth, and asks the policy.
+2. The policy says **software** when `persist.thimsy.video.hwdec` is `off`, when no probed decoder lists the codec with the request API, when the stream is larger or smaller than the decoder takes, when its bit depth is more than the block decodes (8-bit for H.264, MPEG-2 and VP8; 10-bit for HEVC and VP9), or when hardware already failed for this codec in this run. Otherwise **hardware**.
+3. Hardware: the decoder gets the `v4l2request` device and a `get_format` that takes `DRM_PRIME`. FFmpeg finds the decoder itself through libudev. If the device cannot be made, or the hwaccel does not start (FFmpeg then asks `get_format` again and gets a software format), the video reopens in software and the policy counts a failed start. After 2 failed starts for one codec, that codec stays in software until Nano restarts.
+4. Each hardware frame is imported into GL with no copy. If the GPU refuses it, the frame is copied out instead (NV12 or P010 into the YUV textures), and every later video copies too.
+5. A decode error on the hardware path reopens the video in software from where it was. After 3 for one codec, that codec stays in software.
+
+The setting: `persist.thimsy.video.hwdec` is unset by default (hardware where possible). `off`, `0`, `false` or `no` makes every video decode in software, for testing or if a device misbehaves. It is read once, at the first video after Nano starts.
+
+## Not done yet
+
+- **The media back end (OA-24).** Nano's Linux media back end, the one that opens files with libavformat and calls these files, does not exist: `NANO_WITH_MEDIA=ON` is still refused, and nothing defines `NANO_MEDIA_FFMPEG`. When it lands, its CMake change links `thimsy-ffmpeg`'s libraries and defines `NANO_MEDIA_FFMPEG`, and it follows the open sequence in `HwDecodeFfmpeg.h`.
+- **The copy path's shader.** Copied frames are NV12 or P010 (two planes); Nano's YUV path takes three. It needs a two-plane shader (or `swscale` to yuv420p).
+- **Non-root Nano (OA-27).** Nano runs as root today. Below root it needs `/dev/video*` and `/dev/media*` in the `video` group, set by `thimsy-session` or the device table.
+- **Hashes.** The FFmpeg tarball, the patch and the licence files get their hashes at the first download.
+- **Other families.** Only RK3566's kernel fragment has the decoders. Each family adds its own (Cedrus on H700, Hantro and rkvdec on RK3326 and RK3399, and so on) when it is imported; FFmpeg and Nano need no change.
+
+## Checks on a device (TODO.md)
+
+On a dev image on the ARC-D:
+
+1. `dmesg | grep -i hantro` and `ls /dev/video* /dev/media*`: the Hantro decoder is there.
+2. Nano's log at the first video: the probe lists `/dev/videoN (hantro-vpu, rockchip,rk3568-vpu-dec)` with `S264`, `MG2S` and `VP8F`, and their sizes.
+3. `ffmpeg -hwaccel v4l2request -hwaccel_output_format drm_prime -i snap.mp4 -f null -` on an H.264 snap, a 720p and a 1080p H.264 file, an MPEG-2 file and a VP8 webm: it decodes with low CPU (`top`), and `-benchmark` against the same file without `-hwaccel`.
+4. A 10-bit H.264 file and a 4K H.264 file: Nano's log says software, and they play.
+5. HEVC and VP9 files: software today; they play at snap and theme sizes.
+6. Snaps and theme videos in Nano: colours right (NV12 import into Panfrost), no tearing, no stall after many videos in a row (the 32-buffer stall reported for the series), and memory flat over an hour of scrolling.
+7. `persist.thimsy.video.hwdec=off`, restart Nano: everything plays in software.
+8. Once the imported kernel has the VDPU346: HEVC and VP9 move to hardware, and 4K H.264 too.

@@ -461,6 +461,7 @@
     {"match": "persist.gammaos.nano.drastic_thread_trace", "class": "D", "note": "Developer knob (plan §1.9)."},
     {"match": "persist.gammaos.nano.video.chapter_precache", "class": "D", "note": "Developer knob (plan §1.9)."},
     {"match": "persist.thimsy.nano.fpslog", "class": "D", "note": "Developer knob (plan §1.9)."},
+    {"match": "persist.thimsy.video.hwdec", "class": "D", "type": "string", "note": "Linux hardware video decoding (OA-64, A59; docs/linux/video-decode.md): off, 0, false or no decodes every video in software; unset or anything else uses the V4L2 decoder where it can. Read once at the first video (platform/linux/media/HwDecode.cpp). A device knob for testing or a misbehaving device: a card never carries it."},
     {"match": "persist.gammaos.shader.", "class": "D", "note": "Key prefix, joined at run time to build the built-in shaders' parameters, from the GsParamDef tables (NanoMenuPS3Menu.cpp:11603). prefs.py lists those keys (RUNTIME_FAMILIES) and each has its own row."},
     {"match": "persist.gammaos.shader.blurfill.edge_px", "class": "A", "ini": "android.shader.blurfill.edge_px", "type": "float", "default": "160.0", "note": "Renderengine shader setting (plan §1.4); global_shader_extension_plan.md may make it portable to Linux later."},
     {"match": "persist.gammaos.shader.blurfill.feather_px", "class": "A", "ini": "android.shader.blurfill.feather_px", "type": "float", "default": "40.0", "note": "Renderengine shader setting (plan §1.4); global_shader_extension_plan.md may make it portable to Linux later."},

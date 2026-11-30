@@ -24,3 +24,6 @@ BR2_PACKAGE_GDB_SERVER=y
 BR2_PACKAGE_STRACE=y
 BR2_PACKAGE_EVTEST=y
 BR2_PACKAGE_LIBDRM_INSTALL_TESTS=y
+# ffmpeg and ffprobe, for the on-device hardware decoding checks
+# (docs/linux/video-decode.md).
+BR2_PACKAGE_THIMSY_FFMPEG_TOOLS=y

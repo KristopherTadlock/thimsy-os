@@ -171,6 +171,41 @@ class CommittedRecipes(unittest.TestCase):
         self.assertIn('source "$BR2_EXTERNAL_THIMSY_PATH/gpl/package/Config.in"', top)
         self.assertTrue((LINUX / "gpl" / "package" / "Config.in").is_file())
 
+    def test_ffmpeg_is_lgpl_with_the_request_api(self):
+        # OA-24 and OA-64 (A59; docs/linux/video-decode.md): an LGPL FFmpeg with the V4L2 request
+        # API hwaccels, from Karlman's series as ROCKNIX carries it, at a pinned ROCKNIX commit.
+        d = LINUX / "gpl" / "package" / "thimsy-ffmpeg"
+        recipe = lp.Recipe(d / "thimsy-ffmpeg.mk")
+        # The recipe's code, its comments left out.
+        text = "\n".join(l for l in (d / "thimsy-ffmpeg.mk").read_text(encoding="utf-8").splitlines()
+                         if not l.lstrip().startswith("#"))
+        self.assertEqual(recipe.vars["THIMSY_FFMPEG_LICENSE"], "LGPL-2.1+, libjpeg license")
+        for opt in ("--disable-gpl", "--disable-nonfree", "--disable-version3", "--enable-v4l2-request",
+                    "--enable-libudev", "--enable-libdrm", "--enable-protocol=file"):
+            self.assertIn(opt, text)
+        for bad in ("--enable-gpl", "--enable-nonfree", "--enable-version3", "--enable-rkmpp"):
+            self.assertNotIn(bad, text)
+        hwaccels = recipe.vars["THIMSY_FFMPEG_HWACCELS"].split()
+        for codec in ("h264", "hevc", "vp9"):
+            self.assertIn(codec + "_v4l2request", hwaccels)
+        self.assertIn("$(addprefix --enable-hwaccel=,$(THIMSY_FFMPEG_HWACCELS))", text)
+        for name in ("DECODERS", "DEMUXERS", "PARSERS", "HWACCELS"):
+            self.assertNotIn(",", recipe.vars["THIMSY_FFMPEG_" + name], name)
+        for dep in ("libdrm", "libudev"):
+            self.assertIn(dep, recipe.vars["THIMSY_FFMPEG_DEPENDENCIES"].split())
+        patch = recipe.vars["THIMSY_FFMPEG_PATCH"]
+        self.assertRegex(patch, r"^https://raw\.githubusercontent\.com/ROCKNIX/distribution/[0-9a-f]{40}/"
+                                r"packages/multimedia/ffmpeg/patches/v4l2-request/0001-v4l2-request\.patch$")
+        cfg = (d / "Config.in").read_text(encoding="utf-8")
+        self.assertIn("depends on !BR2_PACKAGE_FFMPEG", cfg)
+        self.assertIn("depends on BR2_PACKAGE_HAS_LIBUDEV", cfg)
+        self.assertIn("config BR2_PACKAGE_THIMSY_FFMPEG_TOOLS", cfg)
+        # Pending until the first download names the tarball and the patch.
+        self.assertTrue([w for w in self.report.pending if w.startswith("thimsy-ffmpeg:")])
+        hashes = (d / "thimsy-ffmpeg.hash").read_text(encoding="utf-8")
+        for f in ("ffmpeg-9.0.tar.xz", "0001-v4l2-request.patch", "LICENSE.md", "COPYING.LGPLv2.1"):
+            self.assertIn(f, hashes)
+
     def test_libretro_macro_is_included_first(self):
         mk = (LINUX / "external.mk").read_text(encoding="utf-8")
         self.assertLess(mk.index("package/libretro/libretro.mk"), mk.index("package/*/*.mk"))
