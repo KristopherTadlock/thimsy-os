@@ -3,12 +3,12 @@
 Builds gammapad's host unit tests (frameworks/native/services/gammapad/test/*_test.cpp, as
 patches/thimsy/0001-thimsy.patch ships them) with g++ against the GoogleTest stand-in
 (tests/fixtures/nano_gtest) and small stand-ins for android-base (tests/fixtures/gammapad):
-where a game's rumble goes (RumbleRoute.h), the single-instance guard (InstanceLock.h), and the
-face buttons through InputTransformer (every pad by position; ABXY Swap swaps every pad). Checks
+where a game's rumble goes (RumbleRoute.h), the single-instance guard (InstanceLock.h), the wake
+of a docked Cube asleep under an app (DockWake.h), and the face buttons through InputTransformer (every pad by position; ABXY Swap swaps every pad). Checks
 the daemon's changed files compile against the stand-ins when the AOSP tree holds what the patch
 leaves there, and reads the patch's sections for the wiring: the guard runs first in main, Auto's
-rumble follows the pad pressed last, the Vibration Device never resolves to gammapad's own pad,
-and the per-event logs are quiet. The README says what ABXY Swap does.
+rumble follows the pad pressed last, a press wakes a docked Cube when Nano arms it, the Vibration
+Device never resolves to gammapad's own pad, and the per-event logs are quiet. The README says what ABXY Swap does.
 """
 import os
 import shutil
@@ -26,13 +26,14 @@ STUBS = os.path.join(util.TESTS, "fixtures", "gammapad")
 PROGRAMS = {
     "rumble": (("RumbleRoute.h",), "test/RumbleRoute_test.cpp"),
     "instance": (("InstanceLock.h",), "test/InstanceLock_test.cpp"),
+    "dockwake": (("DockWake.h",), "test/DockWake_test.cpp"),
     "transformer": (("KeyLayoutParser.h", "InputTransformer.h", "InputTransformer.cpp"),
                     "test/InputTransformer_test.cpp"),
 }
 # The daemon's files this fix changes, compiled against the stand-ins (-fsyntax-only), with what
 # they include.
 DAEMON = ("main.cpp", "ForceFeedback.cpp", "GamepadManager.cpp")
-HEADERS = ("BrowserMode.h", "ForceFeedback.h", "GamepadManager.h", "InputTransformer.h", "InstanceLock.h",
+HEADERS = ("BrowserMode.h", "DockWake.h", "ForceFeedback.h", "GamepadManager.h", "InputTransformer.h", "InstanceLock.h",
            "KeyLayoutParser.h", "MouseMode.h", "RumbleRoute.h", "ScreenMapMode.h", "VirtualGamepad.h",
            "VirtualKeyboard.h", "VirtualMouse.h", "VirtualTouchscreen.h")
 
@@ -89,6 +90,10 @@ class HostTests(util.TestCase):
     def test_instance_lock(self):
         self.assertIn("TheFirstHoldsItAndASecondFindsItTaken", self.build_and_run("instance").stdout)
 
+    def test_dock_wake(self):
+        """Docked and asleep under an app (Nano's flag), a press asks for one wake per 2 s."""
+        self.assertIn("OneRequestPerGap", self.build_and_run("dockwake").stdout)
+
     def test_face_buttons(self):
         """An EasySMX X05 (Xbox layout, Generic.kl) by position with ABXY Swap off; the built-in pad
         swapped to position; ABXY Swap swapping every pad."""
@@ -134,6 +139,17 @@ class Sections(dual.Sections):
         # The first captured pad with rumble no longer takes every effect.
         self.assertNotIn("findPhysicalWithFF", ff)
         self.assertNotIn("findPhysicalWithFF", self.left(f"{GP}/ForceFeedback.h"))
+
+    def test_a_press_wakes_a_docked_cube(self):
+        """Review round 3: Android does not wake on a gamepad button, so gammapad asks Nano's wake on a
+        press while Nano's flag says docked and asleep outside its own sleep loop."""
+        manager = self.added(f"{GP}/GamepadManager.cpp")
+        self.assertIn("if (devIt->second.pad && isPadPress(ev)) dockWakeOnPress();", manager)
+        wake = dual.function(self.left(f"{GP}/GamepadManager.cpp"), "void GamepadManager::dockWakeOnPress(")
+        self.assertIn('strcmp(mDockWakeProp.Get(), "1") == 0', wake)
+        self.assertIn("if (!mDockWake.press(armed, nowMs)) return;", wake)
+        self.assertIn('android::base::SetProperty("sys.gammaos.nano.dowake", "1");', wake)
+        self.assertIn('mDockWakeProp{"sys.gammaos.nano.dockwake"}', self.left(f"{GP}/GamepadManager.h"))
 
     def test_the_vibration_device_is_never_gammapads_own_pad(self):
         resolve = dual.function(self.left(f"{GP}/ForceFeedback.cpp"), "static std::string resolveFFDevicePath(")

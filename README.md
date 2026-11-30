@@ -1753,9 +1753,9 @@ Settings > External Display), only one screen is on at a time: with a monitor
 plugged in, the monitor is Android's main display and drives everything (apps,
 games, Nano, the keyboard) and the Cube's screen is switched off; unplugged, the
 Cube's screen is the main display again and turns back on. A monitor connected
-at boot is meant to be the screen from the start, but booting with one
-attached can make the system restart over and over (known issues, below):
-unplug it at the monitor end before booting. Nothing is chosen or saved, so a monitor
+at boot is meant to be the screen from the start. Booting with one attached
+made the system restart over and over in test 42 (fixed in build 43, not yet
+tried on a Cube; see known issues, below). Nothing is chosen or saved, so a monitor
 unplugged without warning (or a flat battery) can't leave the Cube's screen at
 the monitor's size, as the old External as Primary mode could. A build before
 this one that left the screen resized is put right at the next boot without a

@@ -27013,7 +27013,7 @@ index dcd7bbaf475..8a1f487a825 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..e864d4d2e5a 100644
+index 88e7cae6699..54878227079 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -38,6 +38,8 @@
@@ -28931,7 +28931,7 @@ index 88e7cae6699..e864d4d2e5a 100644
      // Per-game title override (Rename / Edit Title). A user-typed name that overrides
      // the basename-minus-extension display name everywhere (columns / recents / search /
      // Info) AND becomes the scraper search query so a corrected title can match. Stored
-@@ -3392,38 +4400,84 @@ private:
+@@ -3392,38 +4400,85 @@ private:
      void openHelpPage();                    // Settings > User Guide: scrollable, themed help page
      void scrapeOneSystem(int sysIdx);      // Game Systems editor action
      // One ROM of work, fully snapshotted so the worker never touches mXmbSystems.
@@ -29041,10 +29041,11 @@ index 88e7cae6699..e864d4d2e5a 100644
 +    usbguard::DockWake mDockWake;
 +    int64_t mDockLookMs = 0;
 +    bool mDockHeld = false, mDockSeen = false;
++    int mDockPadWake = -1;                 // what sys.gammaos.nano.dockwake says (-1 not set by this process)
      // scrape worker state
      std::mutex mScrapeMutex;
      bool mScrapeRunning = false;           // worker alive
-@@ -3432,9 +4486,26 @@ private:
+@@ -3432,9 +4487,26 @@ private:
      bool mScrapeDoneFlag = false;          // worker finished -> show summary
      int  mScrapeDone = 0, mScrapeTotal = 0, mScrapeHits = 0, mScrapeFail = 0;
      std::string mScrapeStatus;             // "System / Game" current line (under mutex)
@@ -29072,7 +29073,7 @@ index 88e7cae6699..e864d4d2e5a 100644
      // Where scraped covers/fanart + index.json live. Default is internal storage; the Boxart
      // Folder setting (persist.gammaos.scraper.dir) moves it to any browsable folder, typically the
      // SD card. names.json (title overrides) always stays in the default internal dir.
-@@ -3444,11 +4515,16 @@ private:
+@@ -3444,11 +4516,16 @@ private:
      bool mScrapeDirAvail = true;           // the configured folder is reachable (external storage mounted)
      int64_t mScrapeDirPollMs = 0;          // availability probe throttle (once a second, uptime)
      std::string mScrapeMoveSrc, mScrapeMoveDst;   // relocation in flight: old/new folder ("" = none)
@@ -29089,7 +29090,7 @@ index 88e7cae6699..e864d4d2e5a 100644
      void scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEntry>> entries,
                                std::string src, std::string dst);
      void gsOpenClearArtConfirm();          // Game Systems editor: Clear Boxart confirm (theme key 49)
-@@ -3457,8 +4533,11 @@ private:
+@@ -3457,8 +4534,11 @@ private:
      // cartridge icon, freed when leaving the Game category and on sleep/occlusion.
      // ar = width/height. pixel = a PICO-8 cart label: 128x128 pixel art uploaded NEAREST, drawn at an
      // integer multiple of its size (cartPixelSize) so every cart pixel stays square.
@@ -29102,7 +29103,7 @@ index 88e7cae6699..e864d4d2e5a 100644
      bool mScrapeBoxartOn = false;        // per-frame cache of scraperBoxartEnabled()
      bool mNdsTileIcon = false;           // per-frame cache of persist.gammaos.nano.nds.tileicon (DS Icons On Tiles)
      // Data-loss guards: a loader sets its flag true when the on-disk file EXISTS but could not be
-@@ -3543,36 +4622,19 @@ private:
+@@ -3543,36 +4623,19 @@ private:
      // entry; open()/play() on first track play.
      NanoAudioPlayer mMusicPlayer;
  
@@ -29145,7 +29146,7 @@ index 88e7cae6699..e864d4d2e5a 100644
      NanoAudioPlayer mAmbiancePlayer;
      std::atomic<bool> mAmbiancePlaying{false};
      void ndsAmbianceTick(bool wantOnHome);   // per-frame: start/loop/stop the carousel ambiance
-@@ -3669,6 +4731,7 @@ private:
+@@ -3669,6 +4732,7 @@ private:
      // machine driving a dedicated headless decoder (never mVideoTest) one video at a time across
      // frames. Gated hard on "no live decoder" - the SoC has ONE HW video decoder (see wpVideoTick).
      void videoThumbTick();                                     // render thread, GL current: advance the auto-thumb machine one step
@@ -29153,7 +29154,7 @@ index 88e7cae6699..e864d4d2e5a 100644
      void videoThumbEnqueueMissing();                           // after a drain: queue every fresh video with no 'v' poster on disk
      void videoThumbAbandon();                                  // cancel + async-free the headless decoder + reset to IDLE (decoder contended)
      enum VidThumbState { VT_IDLE = 0, VT_OPENING, VT_WAIT_FRAME, VT_CLOSE };
-@@ -3908,6 +4971,8 @@ private:
+@@ -3908,6 +4972,8 @@ private:
      void drawAssCue(const VidCue& c, float W, float H, int prX, int prY,
                      float sx, float sy, bool scaledBorder, float et);   // positioned/coloured ASS cue
      std::vector<std::string> wrapTextToWidth(const std::string& s, float fs, float maxW);   // greedy word-wrap (keeps \n)
@@ -29162,7 +29163,7 @@ index 88e7cae6699..e864d4d2e5a 100644
      // ASS header + per-event parse (static: pure logic, no member state; access the private nested
      // VidCue/VidSubTrk/AssStyle types). parseAssHeader runs at track build (render thread);
      // parseAssEvent runs on the lazy-cue worker thread from a value-copied style snapshot.
-@@ -3981,7 +5046,6 @@ private:
+@@ -3981,7 +5047,6 @@ private:
      std::vector<std::string> mVidSubOpts;
      int   mVidSubSel = 0;
      bool  mVidPanelTouch = false;           // panel opened by a screen tap -> enlarge icons
@@ -29170,7 +29171,7 @@ index 88e7cae6699..e864d4d2e5a 100644
      // Debounced touch scrub: NanoAudioPlayer::seek() joins+restarts the decode thread
      // (heavy, blocking on the render thread), so a live drag that seeks every move
      // freezes the render heartbeat and trips the 8s watchdog. Instead the drag only
-@@ -4002,11 +5066,13 @@ private:
+@@ -4002,11 +5067,13 @@ private:
      void drawVideoPanel(float closeT);      // render the panel (closeT>=0 drives close anim)
      // Shared XMB-style media option dialog (video + photo option lists): a solid dark
      // rounded panel centred on screen with a title + touch-capable rows. One look/behaviour
@@ -29187,7 +29188,7 @@ index 88e7cae6699..e864d4d2e5a 100644
      GLuint vidIcon(int n);                  // load+cache a videoplayer icon (NanoMenuPS3Icons.cpp)
      float  vidIconAR(int n);                // cached aspect ratio (w/h)
      std::map<int, GLuint> mVidIconCache;
-@@ -4053,6 +5119,7 @@ private:
+@@ -4053,6 +5120,7 @@ private:
      bool  mVidSceneClosing = false;
      int   mVidSceneSel = 0;
      int   mVidSceneSelPrev = 0;
@@ -29195,7 +29196,7 @@ index 88e7cae6699..e864d4d2e5a 100644
      float mVidSceneAnimStart = -1.0f;       // open fade start
      float mVidSceneCloseStart = -1.0f;
      float mVidSceneFocusStart = -1.0f;      // selection-change ease start
-@@ -4111,6 +5178,7 @@ private:
+@@ -4111,6 +5179,7 @@ private:
      void mpNext();
      void mpPrev();
      void musicTick();                  // per-frame: auto-advance on EOS + fades
@@ -29203,7 +29204,7 @@ index 88e7cae6699..e864d4d2e5a 100644
      bool mpIsOpening() const;          // a track/station is loading (for the open spinner)
      float mMpOpenStartT = 0.0f;        // when the current open began (spinner delay + spin)
      bool mMpOpening = false;           // an OpenPlay was issued and audio has not started/failed yet.
-@@ -4159,10 +5227,6 @@ private:
+@@ -4159,10 +5228,6 @@ private:
      bool   mMpSeekPending = false;
      double mMpSeekTarget = 0.0;        // desired position (seconds) while scrubbing
      float  mMpSeekInputT = 0.0f;       // mEffectTime of the last scrub press
@@ -29214,7 +29215,7 @@ index 88e7cae6699..e864d4d2e5a 100644
      // Async audio-control worker: NanoAudio control ops (play/pause/stop/seek/open)
      // can block on the audio server / codec; running them on the render thread risks
      // a watchdog abort or a hang. The render thread enqueues a command (cheap) and a
-@@ -4441,6 +5505,7 @@ private:
+@@ -4441,6 +5506,7 @@ private:
      int  gsearchResultAtVisRow(int visRow) const;  // result index at a visual row, -1 for a header/oob
      void renderGlobalSearch();    // draw the overlay (returns nothing; caller gates on mGSearchActive)
      void gsearchTouch();          // DSi theme: tap a result row to select+activate, tap Back to cancel
@@ -29222,7 +29223,7 @@ index 88e7cae6699..e864d4d2e5a 100644
  
      // VIDEO (R4) - the HW decoder instance for the player. Lazily created in
      // openVideoPlayer, fully torn down in closeVideoPlayer/videoTick so an idle launcher
-@@ -4507,7 +5572,6 @@ private:
+@@ -4507,7 +5573,6 @@ private:
      int  mPhotoGridCursor = 0;
      int  mPhotoGridTop = 0;               // top visible row (scroll, kept in sync with the pixel scroll)
      float mPhotoGridScrollY = 0.0f;       // smooth pixel scroll (finger-driven; source of truth for the render)
@@ -29230,7 +29231,7 @@ index 88e7cae6699..e864d4d2e5a 100644
      std::string mPhotoGridTitle;
      float mPhotoGridAnim = 0.0f;          // open fade-in
      float mPhotoGridFocusStart = -1.0f;   // focus grow tween start
-@@ -4747,6 +5811,7 @@ private:
+@@ -4747,6 +5812,7 @@ private:
      void   ccPollBottomAppExit();          // watch the launched bottom app; clear + return to CC on exit
      void   ccEndBottomApp(bool stopApp);   // tear down bottom-app state (force-stop optional), restore drop_input
      bool   ccDrainBottomTouch();           // drain the BOTTOM digitizer; true if a touch-DOWN occurred this poll
@@ -29238,7 +29239,7 @@ index 88e7cae6699..e864d4d2e5a 100644
      bool   ccPollTopTapDown();             // drain the TOP digitizer (gt9xx-1); true if a touch-DOWN occurred
      // Controller-focus pin: point sys.gammaos.nano.focus.display at the panel that should own the gamepad.
      // The Control Center itself never takes focus (it is touch-only); the pin is the top panel whenever the
-@@ -4790,8 +5855,9 @@ private:
+@@ -4790,8 +5856,9 @@ private:
          int   w = -1, h = -1;         // panel size -> layout scale (resize forces a rebuild)
          uint8_t tile[8] = {0};        // per-tile ccActState() 0/1/2 (bg + icon colour + shape + perf label)
          int   wday = -1, mday = -1;   // clock date "MON 20"
@@ -29249,7 +29250,7 @@ index 88e7cae6699..e864d4d2e5a 100644
              for (int i = 0; i < 8; i++) if (tile[i] != o.tile[i]) return false;
              return true;
          }
-@@ -4804,7 +5870,8 @@ private:
+@@ -4804,7 +5871,8 @@ private:
      void   ccEnsureStaticCache();          // (re)bake the static layers when the signature changes
      void   ccFreeStaticCache();            // delete the FBO + texture (teardown / GPU failure)
      void  pspClockPollInput();
@@ -29259,7 +29260,7 @@ index 88e7cae6699..e864d4d2e5a 100644
      void  pspClockPollTilt(bool active);       // accel -> smoothed mPspTilt* parallax (gyro peek)
      float pspClockTextFade() const;            // smoothed XMB-text alpha multiplier (5.4)
      float pspClockChromeFade() const;          // whole-canvas backstop opacity (5.5, window 0.58..0.72)
-@@ -4915,6 +5982,9 @@ private:
+@@ -4915,6 +5983,9 @@ private:
      // it red) and beveled into a normal map for the XMB glass relight. Lazily built + cached.
      GLuint mHeartIconTex = 0, mHeartNmapTex = 0;
      void   ensureHeartIcon();               // build mHeartIconTex + mHeartNmapTex once
@@ -29269,7 +29270,7 @@ index 88e7cae6699..e864d4d2e5a 100644
      GLuint gpGlassNmap(bool round, float wpx, float hpx);    // cached bevel nmap for a gamepad-tester button shape
      // Resolve a system iconRef (builtin:/retroarch:/core:/file:) to a (colour
      // tex, glass bevel nmap) pair, cached by ref string. See NanoMenuPS3Icons.cpp.
-@@ -4935,11 +6005,14 @@ private:
+@@ -4935,11 +6006,14 @@ private:
          std::vector<std::string> activePaths;
          std::string activePath;
          bool valid;              // true if scan found at least one path
@@ -29284,7 +29285,7 @@ index 88e7cae6699..e864d4d2e5a 100644
      void bgScanThreadFunc();                  // the thread entry point
  
      // Settings column. Pinned as the leftmost XMB column at sentinel index -2.
-@@ -4998,7 +6071,6 @@ private:
+@@ -4998,7 +6072,6 @@ private:
      bool   mPs3WizActive = false;
      int    mPs3WizExit = 0;               // on close: +1 completed/forward, -1 cancelled/back (for the setup step)
      bool   mSetupNetWizSeen = false;      // setup-wizard tracking of the network step's wizard
@@ -29292,7 +29293,7 @@ index 88e7cae6699..e864d4d2e5a 100644
      int    mPs3WizId = 0;                 // current screen (WizScreen enum, file-local)
      std::vector<int> mPs3WizStack;        // back stack of screen ids
      int    mPs3WizSel = 0;                // chooser/list selection
-@@ -5008,6 +6080,8 @@ private:
+@@ -5008,6 +6081,8 @@ private:
      int    mPs3WizSlideDir = 1;           // +1 forward (enter from right), -1 back
      float  mPs3WizSlideStart = 0.0f;      // mEffectTime at the start of the slide
      float  mPs3WizScreenStart = 0.0f;     // mEffectTime when the current screen opened
@@ -29301,7 +29302,7 @@ index 88e7cae6699..e864d4d2e5a 100644
      int    mPs3WizTextField = 0;          // which value the open OSK is editing (WizField)
      std::string mPs3WizFieldError;        // inline validation message under the current text field (red)
      // Collected values (mirror web wizState.values):
-@@ -5029,8 +6103,7 @@ private:
+@@ -5029,8 +6104,7 @@ private:
                                          // a new OSK from inside the old OSK's callback)
      // Wizard lifecycle + render (NanoMenuPS3Menu.cpp).
      void startNetWizard();
@@ -29311,7 +29312,7 @@ index 88e7cae6699..e864d4d2e5a 100644
      void openInternetBrowser();
      void openInternetSearch();
      void openGoToUrl();                  // OSK prefilled https:// -> launch the typed URL
-@@ -5053,7 +6126,6 @@ private:
+@@ -5053,7 +6127,6 @@ private:
      void renderNdsNetWizardBody(float rx, float ry, float rw, float rh);
      void ndsWizTouch();                   // DSi wizard bottom-panel touch: tap rows / Yes-No / Back-OK-Search bar
      void renderMinimaNetWizardBody(float rx, float ry, float rw, float rh);   // Minima-styled Wi-Fi/BT wizard
@@ -29319,7 +29320,7 @@ index 88e7cae6699..e864d4d2e5a 100644
  
      // Bluetooth sub-screen state
      std::vector<BtDevEntry> mBtEntries;
-@@ -5086,6 +6158,7 @@ private:
+@@ -5086,6 +6159,7 @@ private:
      std::string mBtWizInPasskey;              // inbound passkey to display for confirmation
      std::atomic<bool> mBtWizRadioOn{true};    // cached real radio state (dumpsys enabled:)
      std::atomic<bool> mBtWizToggling{false};  // a radio enable/disable is settling
@@ -29327,7 +29328,7 @@ index 88e7cae6699..e864d4d2e5a 100644
      float mBtWizManageRefreshT = -999.0f;     // last live-refresh time while sitting on Manage
      void btWizToggleRadioAsync(bool on);      // enable/disable the radio + settle + refresh
  
-@@ -5168,6 +6241,7 @@ private:
+@@ -5168,6 +6242,7 @@ private:
      int   mTouchMinX = 0, mTouchMaxX = 0;   // digitizer X range (max<=min = unread)
      int   mTouchMinY = 0, mTouchMaxY = 0;   // digitizer Y range
      int   mTouchRawX = -1, mTouchRawY = -1; // last raw ABS_MT position (slot 0)
@@ -29335,7 +29336,7 @@ index 88e7cae6699..e864d4d2e5a 100644
      bool  mTouchDown = false, mTouchWasDown = false;
      // Mouse/keyboard support for the nano UI. The cursor is accumulated from EV_REL in
      // logical-pixel space and drawn on top each frame; a left click is routed through the
-@@ -5176,35 +6250,89 @@ private:
+@@ -5176,35 +6251,89 @@ private:
      bool    mCursorVisible = false;             // shown while recently moved/clicked
      int64_t mLastPointerMs = 0;                 // last pointer activity (auto-hide timer)
      bool    mTouchFromPointer = false;          // current touch frame is a mouse click, not a finger
@@ -29441,7 +29442,7 @@ index 88e7cae6699..e864d4d2e5a 100644
      std::vector<SearchResult> mSearchResults;
      int mSearchSelectedIndex;
      bool mSearchActive;        // Search results being displayed
-@@ -5229,7 +6357,11 @@ private:
+@@ -5229,7 +6358,11 @@ private:
      // font off EROFS every frame (a sustained decompress storm -> kernel OOM).
      // render() clears this at the top of each frame.
      bool mGlyphAtlasReset = false;
@@ -29453,7 +29454,7 @@ index 88e7cae6699..e864d4d2e5a 100644
      // Currently-set atlas MIN_FILTER (texture-object state). setGlyphAtlasAA()
      // flips this to GL_LINEAR_MIPMAP_NEAREST only around the home-XMB menu
      // content and back to GL_LINEAR everywhere else, skipping redundant GL sets.
-@@ -5400,6 +6532,33 @@ private:
+@@ -5400,6 +6533,33 @@ private:
                                    // globe on black until ready so the one-time texture
                                    // load spike isn't charged against the 360ms fade
      int mTzSelOnOpen = 0;         // mTzSelected when the globe opened (restore on cancel)
@@ -29487,7 +29488,7 @@ index 88e7cae6699..e864d4d2e5a 100644
      GLuint mPs3TzHeaderTex = 0;   // cached xmb_icon_022 colour texture (header glyph)
      // System Language picker (Settings -> System Settings -> System Language).
      bool mPs3LangActive = false;  // gates the XMB fullscreen language picker
-@@ -5425,6 +6584,136 @@ private:
+@@ -5425,6 +6585,136 @@ private:
      std::thread mSetupLogThread;
      std::mutex mSetupLogMutex;
      bool mSetupLogExitRequested;
@@ -37301,7 +37302,7 @@ index 00000000000..5bb860cc316
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
-index 8c9eff8851b..f468db2ce7f 100644
+index 8c9eff8851b..d505329c525 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
 @@ -1,30 +1,63 @@
@@ -37430,7 +37431,7 @@ index 8c9eff8851b..f468db2ce7f 100644
          std::string p = std::string("/config/usb_gadget/g1/configs/b.1/") + e->d_name;
          char tgt[256]; ssize_t n = readlink(p.c_str(), tgt, sizeof(tgt) - 1);
          if (n > 0) { tgt[n] = 0; if (strstr(tgt, "ffs.mtp")) { linked = true; break; } }
-@@ -98,6 +140,112 @@ int mtpMediaModulePid() {
+@@ -98,6 +140,115 @@ int mtpMediaModulePid() {
      return found;
  }
  
@@ -37504,7 +37505,10 @@ index 8c9eff8851b..f468db2ce7f 100644
 +
 +// The storage files the MTP host has open for writing (the file a computer sends goes there), below
 +// FUSE only (usbguard::isStoragePath): a stat of a FUSE file could wait on the stuck host itself.
-+// Read-only, from /proc: the fd links, their flags and the files' sizes and times.
++// The host is the media module, whose /storage is the storage below FUSE (its own mount namespace),
++// so its links read /storage/...; the link text is only a filter. The stat follows the fd link to
++// the open file itself and walks no path. Read-only, from /proc: the fd links, their flags and the
++// files' sizes and times.
 +std::vector<usbguard::OpenFile> mtpHostWriteFiles(int pid) {
 +    std::vector<usbguard::OpenFile> out;
 +    char dir[64];
@@ -37543,7 +37547,7 @@ index 8c9eff8851b..f468db2ce7f 100644
  // Pin (or restore) the media module's OOM priority. -1000 is OOM_SCORE_ADJ_MIN: neither the kernel
  // OOM killer nor lmkd will reap it. -700 is what the framework gives it (a persistent process).
  void mtpSetMediaModuleAdj(int pid, int adj) {
-@@ -108,183 +256,689 @@ void mtpSetMediaModuleAdj(int pid, int adj) {
+@@ -108,183 +259,699 @@ void mtpSetMediaModuleAdj(int pid, int adj) {
      writeSmallFile(p, v);
  }
  
@@ -37859,7 +37863,16 @@ index 8c9eff8851b..f468db2ce7f 100644
 -void NanoMenu::mtpTick() {
 -    if (!mMtpActive) return;
 +void NanoMenu::typecTick() {
-+    const int64_t now = mtpNowMs();
+     const int64_t now = mtpNowMs();
+-    if (now - mMtpLastPollMs < 250) return;
+-    mMtpLastPollMs = now;
+-    mMtpPollFrames++;   // 4 Hz counter, drives the spinner dots
+-    const bool on = mtpUsbOnline();
+-    if (on != mMtpUsbConnected) {
+-        mMtpUsbConnected = on;
+-        mDisplayDirty = true;
+-        if (on) mtpRejigAsync("cable connected");
+-        else { std::lock_guard<std::mutex> lk(mMtpMutex); mMtpStatus.clear(); }
 +    if (!mTypecBootDone) {   // not while the boot is still bringing USB up
 +        char bc[PROPERTY_VALUE_MAX] = {};
 +        property_get("sys.boot_completed", bc, "0");
@@ -38061,16 +38074,7 @@ index 8c9eff8851b..f468db2ce7f 100644
 +// resident overlay parks behind apps): cable edges at 4 Hz, a failed apply retried every 5 s, and
 +// for MTP the host watchdog every 3 s.
 +void NanoMenu::usbModeTick() {
-     const int64_t now = mtpNowMs();
--    if (now - mMtpLastPollMs < 250) return;
--    mMtpLastPollMs = now;
--    mMtpPollFrames++;   // 4 Hz counter, drives the spinner dots
--    const bool on = mtpUsbOnline();
--    if (on != mMtpUsbConnected) {
--        mMtpUsbConnected = on;
--        mDisplayDirty = true;
--        if (on) mtpRejigAsync("cable connected");
--        else { std::lock_guard<std::mutex> lk(mMtpMutex); mMtpStatus.clear(); }
++    const int64_t now = mtpNowMs();
 +    if (now - mUsbLastPollMs < 250) return;
 +    mUsbLastPollMs = now;
 +    // A dock notice from the USB-C thread (noticeTick); not over a game launch that is waiting.
@@ -38352,10 +38356,13 @@ index 8c9eff8851b..f468db2ce7f 100644
 +}
 +
 +// Docked and asleep (usbguard::holdDockAwake): the nano_dock wakelock keeps the SoC up on the dock's
-+// power, so a controller on the dock or the built-in pad wakes the Cube (Nano's sleep loop and
-+// Android both wake on a button then). Re-armed every look, so it lapses 60 s after a crash. A monitor
-+// or dock connected while Nano has the screen off wakes it (usbguard::DockWake): the home's own sleep
-+// loop sees it itself (enterDrmSleep); otherwise Android is woken, as the power button would.
++// power, so a controller on the dock or the built-in pad wakes the Cube. Re-armed every look, so it
++// lapses 60 s after a crash. In the home's own sleep loop (enterDrmSleep) Nano reads the buttons
++// itself. Anywhere else (asleep under an app) Android does not wake on a gamepad button, so Nano arms
++// gammapad's wake (usbguard::dockPadWake, sys.gammaos.nano.dockwake): gammapad, which reads every
++// pad, asks for sys.gammaos.nano.dowake on a button. A monitor or dock connected while Nano has the
++// screen off wakes it (usbguard::DockWake): the home's own sleep loop sees it itself (enterDrmSleep);
++// otherwise Android is woken, as the power button would.
 +// Once a second on the USB-C thread, by the process that holds its lock.
 +void NanoMenu::dockTick() {
 +    if (mTypecLockFd < 0) return;
@@ -38375,6 +38382,13 @@ index 8c9eff8851b..f468db2ce7f 100644
 +    } else if (mDockHeld) {
 +        writeSmallFile("/sys/power/wake_unlock", "nano_dock");
 +        mDockHeld = false;
++    }
++    // The first look clears a flag a Nano that ended left behind.
++    const bool padWake = usbguard::dockPadWake(mDockHeld, mInDrmSleep.load(std::memory_order_relaxed));
++    if (mDockPadWake != (padWake ? 1 : 0)) {
++        mDockPadWake = padWake ? 1 : 0;
++        property_set("sys.gammaos.nano.dockwake", padWake ? "1" : "0");
++        if (padWake) ALOGI("dock: asleep outside Nano's sleep loop; gammapad wakes the Cube on a button");
 +    }
 +    if (!mDockSeen) {   // the first look: what is there now was there before
 +        mDockSeen = true;
@@ -77687,10 +77701,10 @@ index 00000000000..ffb73b00d43
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.cpp b/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.cpp
 new file mode 100644
-index 00000000000..199ee0346ea
+index 00000000000..61fe0fdeafb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.cpp
-@@ -0,0 +1,326 @@
+@@ -0,0 +1,327 @@
 +// GammaOS Nano: the USB link to a computer, kept steady under a file transfer.
 +//
 +// Copies to the Cube over File Transfer (MTP) failed partway through. Three things in Nano could
@@ -77722,7 +77736,8 @@ index 00000000000..199ee0346ea
 +// - Docked, the Cube is the USB host and has no gadget. Nano set MTP up anyway, which failed and
 +//   kept adbd and the USB helper busy. DeviceRole lets it set functions only on a steady device port.
 +// - Asleep, the Cube stayed dark when a monitor or dock was plugged in. docked, DockWake and
-+//   dockWakeInput wake it for a connection, and for a controller while docked.
++//   dockWakeInput wake it for a connection, and for a controller while docked; under an app,
++//   dockPadWake lets gammapad wake it on a controller's button.
 +
 +#include "NanoUsbGuard.h"
 +
@@ -77973,7 +77988,7 @@ index 00000000000..199ee0346ea
 +}
 +
 +bool isStoragePath(const char* path) {
-+    for (const char* prefix : {"/mnt/media_rw/", "/data/media/", "/mnt/pass_through/"})
++    for (const char* prefix : {"/storage/", "/mnt/media_rw/", "/data/media/", "/mnt/pass_through/"})
 +        if (strncmp(path, prefix, strlen(prefix)) == 0) return true;
 +    return false;
 +}
@@ -78019,10 +78034,10 @@ index 00000000000..199ee0346ea
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.h b/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.h
 new file mode 100644
-index 00000000000..8f8a5277c40
+index 00000000000..8ba2174d335
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.h
-@@ -0,0 +1,258 @@
+@@ -0,0 +1,267 @@
 +// The USB link to a computer kept steady under a file transfer, and a dock (NanoUsbGuard.cpp has why).
 +#pragma once
 +
@@ -78219,8 +78234,10 @@ index 00000000000..8f8a5277c40
 +// Parsers for the watchdog's /proc reads. The state letter of a /proc/<pid>/task/<tid>/stat line
 +// (0 when garbled); what /proc/meminfo says is still to be written to storage (Dirty + Writeback,
 +// in kB, -1 when not there); and whether a path is on storage that MTP writes (the card, or the
-+// internal shared storage, below FUSE). FUSE paths (/storage, /mnt/user) are never read: a stat
-+// there could wait on the stuck host itself.
++// internal shared storage, below FUSE). The path is a link of the media module's open files, as its
++// own mount namespace names them: there /storage is the storage below FUSE (the pass-through view),
++// so /storage/emulated/0 and /storage/<card> count. The FUSE mount itself (/mnt/user) never does:
++// a stat there could wait on the stuck host itself.
 +char statState(const char* stat);
 +int64_t meminfoPendingKb(const char* meminfo);
 +bool isStoragePath(const char* path);
@@ -78258,6 +78275,13 @@ index 00000000000..8f8a5277c40
 +// the dock can wake it. On battery alone it sleeps as before.
 +inline bool holdDockAwake(bool isDocked, bool asleep, bool powered) {
 +    return isDocked && asleep && powered;
++}
++
++// Whether gammapad wakes the Cube on a pad's button (sys.gammaos.nano.dockwake): Nano holds the
++// nano_dock wakelock (holdDockAwake) and this process is not in its home's own sleep loop, which
++// reads the buttons itself. Under an app Android does not wake on a gamepad button.
++inline bool dockPadWake(bool dockHeld, bool inOwnSleep) {
++    return dockHeld && !inOwnSleep;
 +}
 +
 +// A monitor or dock connected while asleep wakes the Cube. sleep() at the start of the sleep, then
@@ -173171,10 +173195,10 @@ index 00000000000..32d938a99d7
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoUsbGuard_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoUsbGuard_test.cpp
 new file mode 100644
-index 00000000000..00a8f59a168
+index 00000000000..5ae5c4d40c8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoUsbGuard_test.cpp
-@@ -0,0 +1,561 @@
+@@ -0,0 +1,569 @@
 +#include <gtest/gtest.h>
 +
 +#include "NanoUsbGuard.h"
@@ -173651,9 +173675,12 @@ index 00000000000..00a8f59a168
 +    EXPECT_TRUE(usbguard::isStoragePath("/mnt/media_rw/1234-ABCD/Android Games/Bully.apk"));
 +    EXPECT_TRUE(usbguard::isStoragePath("/data/media/0/Download/a.zip"));
 +    EXPECT_TRUE(usbguard::isStoragePath("/mnt/pass_through/0/emulated/0/a.zip"));
-+    // FUSE (a stat could wait on the stuck host), the host's own databases, and the rest: never.
-+    EXPECT_FALSE(usbguard::isStoragePath("/storage/1234-ABCD/a.apk"));
++    // The media module's own names: /storage is below FUSE in its mount namespace.
++    EXPECT_TRUE(usbguard::isStoragePath("/storage/1234-ABCD/a.apk"));
++    EXPECT_TRUE(usbguard::isStoragePath("/storage/emulated/0/Download/a.zip"));
++    // The FUSE mount (a stat could wait on the stuck host), the host's own databases, and the rest: never.
 +    EXPECT_FALSE(usbguard::isStoragePath("/mnt/user/0/emulated/0/a.zip"));
++    EXPECT_FALSE(usbguard::isStoragePath("/storagex/a.zip"));
 +    EXPECT_FALSE(usbguard::isStoragePath("/data/user/0/com.android.providers.media.module/databases/external.db"));
 +    EXPECT_FALSE(usbguard::isStoragePath("socket:[1234]"));
 +}
@@ -173705,6 +173732,11 @@ index 00000000000..00a8f59a168
 +    EXPECT_FALSE(usbguard::holdDockAwake(true, true, false));
 +    EXPECT_FALSE(usbguard::holdDockAwake(true, false, true));
 +    EXPECT_FALSE(usbguard::holdDockAwake(false, true, true));
++    // gammapad wakes it on a button while the wakelock is held, outside Nano's own sleep loop.
++    EXPECT_TRUE(usbguard::dockPadWake(true, false));
++    EXPECT_FALSE(usbguard::dockPadWake(true, true));
++    EXPECT_FALSE(usbguard::dockPadWake(false, false));
++    EXPECT_FALSE(usbguard::dockPadWake(false, true));
 +    // A connection while asleep wakes it once; one that was there at the start of the sleep does not.
 +    usbguard::DockWake w;
 +    w.sleep(false);
@@ -187728,7 +187760,7 @@ index 00000000000..74a9944febe
 +} // namespace renderengine
 +} // namespace android
 diff --git a/frameworks/native/services/gammapad/Android.bp b/frameworks/native/services/gammapad/Android.bp
-index a164106f4c2..35752a52515 100644
+index a164106f4c2..33ee6842781 100644
 --- a/frameworks/native/services/gammapad/Android.bp
 +++ b/frameworks/native/services/gammapad/Android.bp
 @@ -11,6 +11,7 @@ cc_binary {
@@ -187745,7 +187777,7 @@ index a164106f4c2..35752a52515 100644
  }
 +
 +// Host unit tests (test/*_test.cpp): `atest --host gammapad_unit_tests`. The rumble route, the
-+// single-instance guard and the face buttons through InputTransformer.
++// single-instance guard, the docked wake and the face buttons through InputTransformer.
 +cc_test_host {
 +    name: "gammapad_unit_tests",
 +    srcs: [
@@ -188534,6 +188566,48 @@ index 00000000000..a91ce7e4ca5
 +};
 +
 +} // namespace gammapad
+diff --git a/frameworks/native/services/gammapad/DockWake.h b/frameworks/native/services/gammapad/DockWake.h
+new file mode 100644
+index 00000000000..c749bac3978
+--- /dev/null
++++ b/frameworks/native/services/gammapad/DockWake.h
+@@ -0,0 +1,36 @@
++#pragma once
++
++// A docked Cube asleep under an app wakes on a pad's button (the owner's rule: "when docked, any
++// controller input or the power button wakes it"). Pure, so its unit test runs on the host.
++//
++// Android does not wake on a gamepad button here: the external-device wake in inputflinger's
++// KeyboardInputMapper is off in this tree, and no key layout gives the pads' buttons WAKE. gammapad
++// reads every pad, so it asks Nano's wake instead (sys.gammaos.nano.dowake=1, which presses WAKEUP).
++// Nano arms it (sys.gammaos.nano.dockwake=1) while it keeps the SoC up on a dock with the screen off,
++// outside its home's own sleep loop, which reads the buttons itself (NanoMenuMtp.cpp, dockTick).
++
++#include <cstdint>
++
++namespace gammapad {
++
++constexpr int64_t kDockWakeGapMs = 2000;   // at most one wake request this often
++
++class DockWake {
++public:
++    // A press (isPadPress) at nowMs, with Nano's flag (armed). True when gammapad should ask for a
++    // wake now: armed, and no request in the last kDockWakeGapMs (a clock that went back counts as
++    // a gap).
++    bool press(bool armed, int64_t nowMs) {
++        if (!armed) return false;
++        if (sent_ && nowMs >= lastMs_ && nowMs - lastMs_ < kDockWakeGapMs) return false;
++        sent_ = true;
++        lastMs_ = nowMs;
++        return true;
++    }
++
++private:
++    bool sent_ = false;
++    int64_t lastMs_ = 0;
++};
++
++}  // namespace gammapad
 diff --git a/frameworks/native/services/gammapad/ForceFeedback.cpp b/frameworks/native/services/gammapad/ForceFeedback.cpp
 index ee13a103273..3b4ac512f3c 100644
 --- a/frameworks/native/services/gammapad/ForceFeedback.cpp
@@ -189039,7 +189113,7 @@ index 22c715c2d83..26cfbb4320e 100644
      std::unordered_map<int, VirtualEffect> mEffects;
  };
 diff --git a/frameworks/native/services/gammapad/GamepadManager.cpp b/frameworks/native/services/gammapad/GamepadManager.cpp
-index 77d0b8b9aa0..270712fd178 100644
+index 77d0b8b9aa0..3e61fbfe4de 100644
 --- a/frameworks/native/services/gammapad/GamepadManager.cpp
 +++ b/frameworks/native/services/gammapad/GamepadManager.cpp
 @@ -44,6 +44,7 @@ enum EpollTag : uint32_t {
@@ -189150,12 +189224,14 @@ index 77d0b8b9aa0..270712fd178 100644
      bool mouseActive = mMouseMode && mMouseMode->isActive();
      bool screenMapActive = mScreenMapMode && mScreenMapMode->isActive();
  
-@@ -1047,9 +1085,14 @@ void GamepadManager::handleInputEvent(int fd) {
+@@ -1047,9 +1085,16 @@ void GamepadManager::handleInputEvent(int fd) {
          }
          if (n != sizeof(ev)) break;
  
 +        // Auto's rumble follows the pad whose button was pressed last (RumbleRoute.h).
 +        if (devIt->second.pad && isPadPress(ev)) mForceFeedback->setLastPad(fd, devIt->second);
++        // Docked and asleep under an app, a button wakes the Cube (DockWake.h).
++        if (devIt->second.pad && isPadPress(ev)) dockWakeOnPress();
 +
          // SYN events: forward to virtual gamepad only when mouse mode is off
          if (ev.type == EV_SYN) {
@@ -189166,7 +189242,7 @@ index 77d0b8b9aa0..270712fd178 100644
                  // Consumed by mouse mode (combo or active)
              } else {
                  mVirtualGamepad->writeSyn();
-@@ -1062,11 +1105,14 @@ void GamepadManager::handleInputEvent(int fd) {
+@@ -1062,11 +1107,14 @@ void GamepadManager::handleInputEvent(int fd) {
          // Apply input transformation pipeline with per-device absinfo.
          // In mouse/screenmap mode, skip analog/DPAD conversions so the
          // mode gets clean stick and DPAD values separately.
@@ -189183,7 +189259,7 @@ index 77d0b8b9aa0..270712fd178 100644
                  // Event consumed by screen map mode
              } else if (mMouseMode && mMouseMode->processEvent(ev)) {
                  // Event consumed by mouse mode
-@@ -1074,7 +1120,7 @@ void GamepadManager::handleInputEvent(int fd) {
+@@ -1074,7 +1122,7 @@ void GamepadManager::handleInputEvent(int fd) {
                  // Update mouseActive flag in case mode just toggled
                  mouseActive = mMouseMode->isActive();
                  screenMapActive = mScreenMapMode && mScreenMapMode->isActive();
@@ -189192,7 +189268,7 @@ index 77d0b8b9aa0..270712fd178 100644
              } else {
                  mVirtualGamepad->writeEvent(ev);
              }
-@@ -1083,7 +1129,10 @@ void GamepadManager::handleInputEvent(int fd) {
+@@ -1083,7 +1131,10 @@ void GamepadManager::handleInputEvent(int fd) {
          // Write any extra events generated by axis-to-button
          const auto& extras = mTransformer->getExtraEvents();
          for (const auto& extra : extras) {
@@ -189204,7 +189280,7 @@ index 77d0b8b9aa0..270712fd178 100644
                  // consumed by screen map
              } else if (mMouseMode && mMouseMode->isActive()) {
                  mMouseMode->processEvent(extra);
-@@ -1104,6 +1153,20 @@ void GamepadManager::drainMouseFlushEvents() {
+@@ -1104,6 +1155,29 @@ void GamepadManager::drainMouseFlushEvents() {
      mMouseMode->clearFlushEvents();
  }
  
@@ -189213,6 +189289,15 @@ index 77d0b8b9aa0..270712fd178 100644
 +    if (mBrowserMode->update(bindings)) drainBrowserPadEvents();
 +    // The browser profile stands in for mouse mode while it runs.
 +    mMouseMode->setAllowed(bindings && !mBrowserMode->isActive());
++}
++
++void GamepadManager::dockWakeOnPress() {
++    const bool armed = strcmp(mDockWakeProp.Get(), "1") == 0;
++    const int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
++            std::chrono::steady_clock::now().time_since_epoch()).count();
++    if (!mDockWake.press(armed, nowMs)) return;
++    LOG(INFO) << "Docked and asleep: a controller's button wakes the Cube";
++    android::base::SetProperty("sys.gammaos.nano.dowake", "1");
 +}
 +
 +void GamepadManager::drainBrowserPadEvents() {
@@ -189225,7 +189310,7 @@ index 77d0b8b9aa0..270712fd178 100644
  void GamepadManager::handleInotifyEvent() {
      char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
      ssize_t len = read(mInotifyFd, buf, sizeof(buf));
-@@ -1199,14 +1262,14 @@ void GamepadManager::handleUinputEvent() {
+@@ -1199,14 +1273,14 @@ void GamepadManager::handleUinputEvent() {
          if (n != sizeof(ev)) break;
  
          if (ev.type == EV_UINPUT) {
@@ -189243,10 +189328,10 @@ index 77d0b8b9aa0..270712fd178 100644
          }
      }
 diff --git a/frameworks/native/services/gammapad/GamepadManager.h b/frameworks/native/services/gammapad/GamepadManager.h
-index 2e09a0836ee..2613fac0781 100644
+index 2e09a0836ee..8cb7242b2c8 100644
 --- a/frameworks/native/services/gammapad/GamepadManager.h
 +++ b/frameworks/native/services/gammapad/GamepadManager.h
-@@ -1,10 +1,13 @@
+@@ -1,10 +1,14 @@
  #pragma once
  
 +#include <android-base/properties.h>
@@ -189254,13 +189339,14 @@ index 2e09a0836ee..2613fac0781 100644
  #include "VirtualGamepad.h"
  #include "VirtualKeyboard.h"
  #include "InputTransformer.h"
++#include "DockWake.h"
  #include "ForceFeedback.h"
  #include "KeyLayoutParser.h"
 +#include "BrowserMode.h"
  #include "MouseMode.h"
  #include "ScreenMapMode.h"
  
-@@ -25,6 +28,11 @@ struct PhysicalDevice {
+@@ -25,6 +29,11 @@ struct PhysicalDevice {
      uint16_t vendor = 0;
      uint16_t product = 0;
      bool hasFF;
@@ -189272,7 +189358,7 @@ index 2e09a0836ee..2613fac0781 100644
      // Map virtual FF effect IDs -> physical effect IDs
      std::unordered_map<int, int> ffEffects;
      // Per-device axis info (scancode -> absinfo) for correct normalization
-@@ -74,6 +82,10 @@ private:
+@@ -74,6 +83,10 @@ private:
      void checkConfigChange();
      void checkForegroundApp();
      void drainMouseFlushEvents();
@@ -189283,9 +189369,14 @@ index 2e09a0836ee..2613fac0781 100644
  
      // Load per-app profiles (btn/combo remaps + action rules) from properties.
      void loadPerAppProfiles();
-@@ -159,6 +171,8 @@ private:
+@@ -158,7 +171,13 @@ private:
+     std::unique_ptr<VirtualKeyboard> mVirtualKeyboard;
      std::unique_ptr<InputTransformer> mTransformer;
      std::unique_ptr<ForceFeedback> mForceFeedback;
++    // Docked and asleep under an app: a pad's button wakes the Cube (DockWake.h).
++    DockWake mDockWake;
++    android::base::CachedProperty mDockWakeProp{"sys.gammaos.nano.dockwake"};
++    void dockWakeOnPress();
      std::unique_ptr<MouseMode> mMouseMode;
 +    std::unique_ptr<BrowserMode> mBrowserMode;
 +    android::base::CachedProperty mBindingsProp{"sys.gammaos.bindings.enabled"};
@@ -189440,10 +189531,10 @@ index 05dd74f923f..637d977f278 100644
      int mComboBtn2Code;
      int mComboHoldMs;
 diff --git a/frameworks/native/services/gammapad/README.md b/frameworks/native/services/gammapad/README.md
-index fff4b1f0569..7730207dd40 100644
+index fff4b1f0569..61a92295a2c 100644
 --- a/frameworks/native/services/gammapad/README.md
 +++ b/frameworks/native/services/gammapad/README.md
-@@ -58,14 +58,16 @@ Physical HID Controllers
+@@ -58,14 +58,17 @@ Physical HID Controllers
  
  | File | Description |
  |------|-------------|
@@ -189458,12 +189549,13 @@ index fff4b1f0569..7730207dd40 100644
 -| `Android.bp` | Build rule (`cc_binary`, links `libbase`, `liblog`) |
 +| `ForceFeedback.h/cpp` | Force feedback: each effect to the pad in use, the built-in motor (PWM vibration bridge) or the Vibration Device |
 +| `RumbleRoute.h` | Where an effect goes (pure; unit tested) |
-+| `test/*_test.cpp` | Host unit tests (`gammapad_unit_tests`): the rumble route, the instance lock, the face buttons |
++| `DockWake.h` | A button wakes a docked Cube asleep under an app (pure; unit tested) |
++| `test/*_test.cpp` | Host unit tests (`gammapad_unit_tests`): the rumble route, the instance lock, the docked wake, the face buttons |
 +| `Android.bp` | Build rules (`cc_binary`, links `libbase`, `liblog`; `cc_test_host`) |
  
  ### Settings UI (LineageParts)
  
-@@ -208,8 +210,9 @@ Example: `2:312:80:60:h` — when ABS_Z reaches 80%, emit BTN_TL2 press; release
+@@ -208,8 +211,9 @@ Example: `2:312:80:60:h` — when ABS_Z reaches 80%, emit BTN_TL2 press; release
  
  | Property | Type | Default | Description |
  |----------|------|---------|-------------|
@@ -189474,7 +189566,7 @@ index fff4b1f0569..7730207dd40 100644
  
  ## Event Processing Pipeline
  
-@@ -256,9 +259,17 @@ An `inotify` watch on `/dev/input/` detects device addition/removal. New devices
+@@ -256,9 +260,21 @@ An `inotify` watch on `/dev/input/` detects device addition/removal. New devices
  
  ## Force Feedback
  
@@ -189495,6 +189587,10 @@ index fff4b1f0569..7730207dd40 100644
  The virtual device always advertises `FF_RUMBLE` capability so apps can request vibration regardless of the physical controller's capabilities.
 +
 +Only one gammapad runs: the daemon holds the abstract socket name `gammapad_instance` (`InstanceLock.h`), and a second copy exits at once.
++
++### Waking a docked Cube
++
++Android does not wake on a gamepad button. Docked and asleep under an app, Nano sets `sys.gammaos.nano.dockwake` to 1 (it keeps the SoC up on the dock's power then). A button press or d-pad push on any pad then sets `sys.gammaos.nano.dowake` to 1, which wakes the Cube, at most once every 2 s (`DockWake.h`). In Nano's own sleep, Nano reads the buttons itself.
 diff --git a/frameworks/native/services/gammapad/RumbleRoute.h b/frameworks/native/services/gammapad/RumbleRoute.h
 new file mode 100644
 index 00000000000..33f26b3efef
@@ -189814,6 +189910,50 @@ index 2ff5b76127a..4a577430b36 100644
      LOG(INFO) << "GammaPad daemon starting";
  
      // Ensure mouse mode is off on daemon startup
+diff --git a/frameworks/native/services/gammapad/test/DockWake_test.cpp b/frameworks/native/services/gammapad/test/DockWake_test.cpp
+new file mode 100644
+index 00000000000..13bc550bd8e
+--- /dev/null
++++ b/frameworks/native/services/gammapad/test/DockWake_test.cpp
+@@ -0,0 +1,38 @@
++// A docked Cube asleep under an app wakes on a pad's button (DockWake.h).
++#include <gtest/gtest.h>
++
++#include "../DockWake.h"
++
++namespace gammapad {
++namespace {
++
++TEST(DockWake, NothingUnlessNanoArmsIt) {
++    DockWake w;
++    // Undocked, awake, on battery, or in Nano's own sleep (which reads the buttons itself).
++    EXPECT_FALSE(w.press(false, 1000));
++    EXPECT_FALSE(w.press(false, 5000));
++    // Armed: the first press asks for a wake.
++    EXPECT_TRUE(w.press(true, 6000));
++}
++
++TEST(DockWake, OneRequestPerGap) {
++    DockWake w;
++    EXPECT_TRUE(w.press(true, 10000));
++    // Presses right after it (the Cube still waking, Nano's flag not cleared yet): no more requests.
++    for (int64_t t = 10100; t < 10000 + kDockWakeGapMs; t += 100) EXPECT_FALSE(w.press(true, t)) << t;
++    // Asleep again later: the next press asks again.
++    EXPECT_TRUE(w.press(true, 10000 + kDockWakeGapMs));
++    EXPECT_FALSE(w.press(true, 10000 + kDockWakeGapMs + 1));
++    // Disarmed presses don't count toward the gap.
++    EXPECT_FALSE(w.press(false, 60000));
++    EXPECT_TRUE(w.press(true, 60001));
++}
++
++TEST(DockWake, AClockThatWentBackIsAGap) {
++    DockWake w;
++    EXPECT_TRUE(w.press(true, 50000));
++    EXPECT_TRUE(w.press(true, 1000));
++}
++
++}  // namespace
++}  // namespace gammapad
 diff --git a/frameworks/native/services/gammapad/test/InputTransformer_test.cpp b/frameworks/native/services/gammapad/test/InputTransformer_test.cpp
 new file mode 100644
 index 00000000000..028cebdc745

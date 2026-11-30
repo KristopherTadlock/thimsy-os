@@ -475,6 +475,10 @@ class UsbDockWiring(util.TestCase):
         self.assertIn("            dockTick();\n", mtp)
         self.assertIn('        property_set("sys.gammaos.nano.dowake", "1");\n', mtp)
         self.assertIn('writeSmallFile("/sys/power/wake_lock", "nano_dock 60000000000");', mtp)
+        # Review round 3: under an app, gammapad wakes it on a button while Nano holds nano_dock
+        # outside its own sleep loop (test_gammapad checks gammapad's side).
+        self.assertIn("usbguard::dockPadWake(mDockHeld, mInDrmSleep.load(std::memory_order_relaxed));", mtp)
+        self.assertIn('property_set("sys.gammaos.nano.dockwake", padWake ? "1" : "0");', mtp)
         # Review round 2: awake through a stall's reset, the threads read only near a link, and a
         # dock notice not shown yet dropped at an unplug.
         self.assertIn("    const bool inUse = usbguard::mtpInUse(active, mMtpStall.watching());\n", mtp)
