@@ -85,8 +85,18 @@ refused and `s2idle` stays. Nothing is needed after resume yet (`sleep-post`).
   without them.
 - ROCKNIX's RK3566 `linux.aarch64.conf` (branch `next`, 7.3.5, read
   2026-11-27) has `CONFIG_NAMESPACES=y` and `# CONFIG_USER_NS is not set`.
-  So `board/rk3566/linux.fragment` (Phase 2a, not written yet) must set
-  `CONFIG_USER_NS=y`.
+  So `board/rk3566/linux.fragment` sets `CONFIG_USER_NS=y`.
+
+## Video decoding
+
+- Hardware video decoding (decision OA-64, A59; `docs/linux/video-decode.md`):
+  `board/rk3566/linux.fragment` builds in the Hantro VDPU2 (`hantro_vpu`:
+  H.264 and MPEG-2 to 1920x1088, VP8 to 3840x2160) and `rkvdec`, which binds
+  only once the kernel has the VDPU346 (HEVC, VP9). Built in, not modules:
+  ROCKNIX has `CONFIG_VIDEO_HANTRO=m`, and nothing loads it here.
+- FFmpeg's v4l2-request hwaccel finds the decoder through libudev-zero, and
+  Nano probes `/dev/video*` once to decide whether to try (its log names the
+  node).
 
 ## Bluetooth notes
 

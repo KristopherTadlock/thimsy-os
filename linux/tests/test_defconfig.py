@@ -33,6 +33,34 @@ V1_CORES = ["fbneo", "mame2003_plus", "mamearcade", "stella", "prosystem", "a520
             "flycast"]
 
 
+def kconfig_values(path: Path) -> dict:
+    """CONFIG_X=value lines of a kernel fragment; "# CONFIG_X is not set" gives "n"."""
+    have = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        s = line.strip()
+        m = re.match(r"^# (CONFIG_\w+) is not set$", s)
+        if m:
+            have[m.group(1)] = "n"
+        elif s.startswith("CONFIG_"):
+            k, v = s.split("=", 1)
+            have[k] = v
+    return have
+
+
+def critical_options(section: str) -> dict:
+    """One section of tools/thimsy-import/kernel-critical.conf ("[all]", "[RK3566]", ...)."""
+    crit = LINUX / "tools" / "thimsy-import" / "kernel-critical.conf"
+    want, cur = {}, None
+    for line in crit.read_text(encoding="utf-8").splitlines():
+        s = line.strip()
+        if s.startswith("["):
+            cur = s
+        elif s and not s.startswith("#") and cur == section:
+            k, v = s.split("=", 1)
+            want[k] = v
+    return want
+
+
 def run_main(*args: str):
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -162,6 +190,41 @@ class CommittedTree(unittest.TestCase):
             with self.subTest(option=k):
                 self.assertEqual(have.get(k), v)
 
+    def test_rk3566_kernel_fragment_meets_kernel_critical(self):
+        # board/rk3566/linux.fragment states every [all] and [RK3566] option of
+        # kernel-critical.conf itself, so the conformance check holds whatever ROCKNIX's config
+        # has (the hardware video decoders of OA-64's A59 among them).
+        want = critical_options("[all]")
+        want.update(critical_options("[RK3566]"))
+        for opt in ("CONFIG_VIDEO_HANTRO", "CONFIG_VIDEO_HANTRO_ROCKCHIP", "CONFIG_VIDEO_ROCKCHIP_VDEC"):
+            self.assertEqual(want.get(opt), "y", opt)
+        have = kconfig_values(LINUX / "board" / "rk3566" / "linux.fragment")
+        for k, v in want.items():
+            with self.subTest(option=k):
+                self.assertEqual(have.get(k), v)
+
+    def test_rk3566_kernel_fragment_has_hardware_video_decode(self):
+        # OA-64, A59 (docs/linux/video-decode.md): the V4L2 stateless decoders built in, since the
+        # image loads only the modules device.json names; the media core (which carries the
+        # request API) and the m2m menu they depend on; the IOMMU the VPU sits behind; the
+        # DMA-BUF system heap.
+        frag = LINUX / "board" / "rk3566" / "linux.fragment"
+        have = kconfig_values(frag)
+        for opt in ("CONFIG_MEDIA_SUPPORT", "CONFIG_MEDIA_PLATFORM_SUPPORT", "CONFIG_MEDIA_CONTROLLER",
+                    "CONFIG_VIDEO_DEV", "CONFIG_V4L_MEM2MEM_DRIVERS", "CONFIG_VIDEO_HANTRO",
+                    "CONFIG_VIDEO_HANTRO_ROCKCHIP", "CONFIG_VIDEO_ROCKCHIP_VDEC", "CONFIG_ROCKCHIP_IOMMU",
+                    "CONFIG_DMABUF_HEAPS", "CONFIG_DMABUF_HEAPS_SYSTEM"):
+            with self.subTest(option=opt):
+                self.assertEqual(have.get(opt), "y")
+        # MEDIA_CONTROLLER_REQUEST_API left Kconfig in 2021: a line naming it would do nothing.
+        self.assertNotIn("CONFIG_MEDIA_CONTROLLER_REQUEST_API", frag.read_text(encoding="utf-8"))
+        # The fragment is the hardware pack's: hw-rk3566.fragment names it for Buildroot.
+        hw = self.tree.parse("hw-rk3566")
+        frags = [s.value for s in hw if s.symbol == "BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES"]
+        self.assertEqual(len(frags), 1)
+        self.assertIn("board/rk3566/linux.fragment", frags[0])
+        self.assertNotIn("board/rk3566/linux.fragment", self.tree.pending)
+
     def test_kernel_critical_has_vfat_nls_options(self):
         # DEVICE-CATALOG.md 6.2: the info FAT's firmware pack is mounted (vfat, utf8) before
         # any module loads; vfat also loads its default I/O charset's NLS (iso8859-1).
@@ -178,6 +241,20 @@ class CommittedTree(unittest.TestCase):
                     "CONFIG_NLS_ISO8859_1", "CONFIG_NLS_UTF8", "CONFIG_FW_LOADER"):
             with self.subTest(option=opt):
                 self.assertEqual(want.get(opt), "y")
+
+    def test_every_tier_has_ffmpeg_and_only_dev_has_its_programs(self):
+        # OA-24 and OA-64 (A59): every tier carries thimsy-ffmpeg (the request-API hwaccels find
+        # a decoder at run time; without one, software); Buildroot's ffmpeg never; the ffmpeg
+        # and ffprobe programs only on dev images, for the on-device checks.
+        tiers = [t for t in self.tree.targets.values() if t.kind == "tier"]
+        self.assertTrue(tiers)
+        for t in tiers:
+            m = self.merges[t.name]
+            with self.subTest(target=t.name):
+                self.assertTrue(m.is_y("BR2_PACKAGE_THIMSY_FFMPEG"))
+                self.assertFalse(m.is_y("BR2_PACKAGE_FFMPEG"))
+                self.assertTrue(m.is_y("BR2_PACKAGE_LIBUDEV_ZERO"))
+                self.assertEqual(m.is_y("BR2_PACKAGE_THIMSY_FFMPEG_TOOLS"), "dev" in t.fragments)
 
     def test_release_targets_are_their_dev_twins_with_release(self):
         for tier in ("v8_0", "v8_2"):
