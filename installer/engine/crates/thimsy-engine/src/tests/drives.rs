@@ -97,7 +97,11 @@ fn a_card_in_an_sd_slot_is_offered() {
 
 #[test]
 fn linux_mmc_cards_are_offered_and_emmc_never() {
-    for (ty, reader) in [("SD", Some("sd_protocol")), ("SDcombo", Some("sd_protocol")), ("", Some("sd_slot"))] {
+    for (ty, reader) in [
+        ("SD", Some("sd_protocol")),
+        ("SDcombo", Some("sd_protocol")),
+        ("", Some("sd_slot")),
+    ] {
         let mut r = raw(Bus::Mmc, false, 32 * GB);
         r.mmc_type = ty.into();
         assert_eq!(alone(&r, None).map(|d| d.reader), Some(reader), "{ty:?}");
@@ -141,11 +145,18 @@ fn a_built_in_pcie_reader_is_offered_whatever_bus_it_reports() {
         assert_eq!(d.confirm, "plain");
     }
     // A reader driver: Windows enumerators, Linux and macOS drivers.
-    for (enumerator, driver) in [("RTSPER", ""), ("o2sd", ""), ("SD", ""), ("", "rtsx_pci"), ("", "AppleSDXC")] {
+    for (enumerator, driver) in [
+        ("RTSPER", ""),
+        ("o2sd", ""),
+        ("SD", ""),
+        ("", "rtsx_pci"),
+        ("", "AppleSDXC"),
+    ] {
         let mut r = raw(Bus::Scsi, false, 32 * GB);
         r.enumerator = enumerator.into();
         r.driver = driver.into();
-        assert_eq!(alone(&r, None).unwrap().reader, Some("reader_driver"), "{enumerator}{driver}");
+        let d = alone(&r, None).unwrap();
+        assert_eq!(d.reader, Some("reader_driver"), "{enumerator}{driver}");
     }
     // The same vendors' other controllers are no readers: a disk on a
     // JMicron SATA port or a Ricoh FireWire port.
@@ -169,10 +180,17 @@ fn a_built_in_pcie_reader_is_offered_whatever_bus_it_reports() {
 fn a_usb_reader_that_is_identified_is_offered() {
     // By id: Genesys, Realtek, Transcend, Apple's built-in one, SanDisk
     // ImageMate. Upper case works as well.
-    for (vid, pid) in [("05e3", "0751"), ("0bda", "0158"), ("8564", "4000"), ("05AC", "8406"), ("0781", "b4b5")] {
+    for (vid, pid) in [
+        ("05e3", "0751"),
+        ("0bda", "0158"),
+        ("8564", "4000"),
+        ("05AC", "8406"),
+        ("0781", "b4b5"),
+    ] {
         let d = alone(&usb(vid, pid, "Generic", "Mass Storage Device"), None).unwrap();
         assert_eq!((d.kind, d.reader), ("sd", Some("usb_id")), "{vid}:{pid}");
-        assert_eq!(d.usb_id.as_deref(), Some(format!("{vid}:{pid}").to_ascii_lowercase().as_str()));
+        let id = format!("{vid}:{pid}").to_ascii_lowercase();
+        assert_eq!(d.usb_id, Some(id));
         assert_eq!(d.confirm, "plain");
     }
     // By name, even when it also says "Flash Disk".
@@ -218,6 +236,28 @@ fn a_usb_device_that_cant_be_told_is_listed_as_maybe() {
     let d = alone(&raw(Bus::Usb, true, 32 * GB), None).unwrap();
     assert_eq!(d.kind, "maybe");
     assert_eq!(d.usb_id, None);
+    // A medium the device calls fixed: some readers report their card so.
+    let mut r = usb("1234", "5678", "Generic", "Mass Storage Device");
+    r.removable_media = false;
+    assert_eq!(alone(&r, None).unwrap().kind, "maybe");
+    r.vendor = "WD".into();
+    r.model = "Elements 25A2".into();
+    assert_eq!(alone(&r, None).unwrap().kind, "maybe");
+}
+
+#[test]
+fn spinning_counts_only_when_the_device_says_so() {
+    // Linux's sysfs `queue/rotational` is 1 for nearly every USB device,
+    // readers and flash drives too, so no drive layer reports it: a
+    // nameless reader with its card in stays listed.
+    let mut r = usb("1234", "5678", "Generic", "Mass Storage Device");
+    for spinning in [None, Some(false)] {
+        r.spinning = spinning;
+        assert_eq!(alone(&r, None).unwrap().kind, "maybe", "{spinning:?}");
+    }
+    // A rotation rate the device itself reports: a disk.
+    r.spinning = Some(true);
+    assert!(alone(&r, None).is_none());
 }
 
 #[test]
@@ -257,7 +297,8 @@ fn a_multi_slot_reader_lists_every_slot_with_the_empty_ones_refused() {
         }
     }
     // A single-slot reader with no card: listed, so the user sees it.
-    let d = alone(&empty(usb("1234", "5678", "Generic", "Mass Storage Device")), Some(needs())).unwrap();
+    let reader = empty(usb("1234", "5678", "Generic", "Mass Storage Device"));
+    let d = alone(&reader, Some(needs())).unwrap();
     assert_eq!((d.kind, d.reader), ("sd", Some("empty_slot")));
     assert_eq!(d.refused, Some("no_card"));
     // An empty slot isn't too small, however small 0 is.
@@ -267,7 +308,50 @@ fn a_multi_slot_reader_lists_every_slot_with_the_empty_ones_refused() {
     let mut two = other.clone();
     two.path = "/dev/sdz".into();
     two.usb.as_mut().unwrap().interface = "usb-other".into();
-    assert_eq!(classify(&other, &[other.clone(), two], None).unwrap().kind, "maybe");
+    let listing = [other.clone(), two];
+    assert_eq!(classify(&other, &listing, None).unwrap().kind, "maybe");
+}
+
+/// Two disks of one USB device: two slots (LUNs) under one interface.
+fn two_luns(r: &RawDisk) -> Vec<RawDisk> {
+    (0..2)
+        .map(|lun| RawDisk {
+            path: format!("/dev/lun{lun}"),
+            lun: Some(lun),
+            ..r.clone()
+        })
+        .collect()
+}
+
+#[test]
+fn a_multi_bay_disk_dock_is_never_listed() {
+    // Each bay is a slot under one USB interface, as a reader's are: the
+    // bridge, a spinning disk or a disk's name says what it is first.
+    let mut spins = usb("1234", "5678", "Generic", "Mass Storage Device");
+    spins.spinning = Some(true);
+    for r in [
+        usb("152d", "0562", "JMicron", "Generic"),
+        usb("174c", "55aa", "ASMedia", "ASM1153E"),
+        usb("1234", "5678", "Generic", "External HDD"),
+        spins,
+    ] {
+        let what = format!("{} {}", r.vendor, r.model);
+        let listing = two_luns(&r);
+        for d in &listing {
+            assert!(classify(d, &listing, None).is_none(), "{what}");
+        }
+    }
+    // Two slots of a flash drive: listed, but only as unsure.
+    let listing = two_luns(&usb("0781", "5567", "SanDisk", "Cruzer Blade"));
+    for d in &listing {
+        assert_eq!(classify(d, &listing, None).unwrap().kind, "maybe");
+    }
+    // A name of both a reader and a disk: unsure, alone or not.
+    let both = usb("1234", "5678", "Generic", "SATA + SD Card Reader");
+    for listing in [vec![both.clone()], two_luns(&both)] {
+        let d = classify(&listing[0], &listing, None).unwrap();
+        assert_eq!(d.kind, "maybe");
+    }
 }
 
 #[test]
@@ -279,7 +363,8 @@ fn a_device_that_doesnt_answer_is_listed_with_the_reason() {
     assert_eq!(d.kind, "maybe");
     assert_eq!(d.probe, "timeout");
     assert_eq!(d.refused, Some("not_responding"));
-    assert_eq!(d.problem.as_deref(), Some("it didn't answer within 3 seconds"));
+    // The host gave no words: the app says why, from `probe`.
+    assert_eq!(d.problem, None);
     r.probe = Probe::Error;
     r.problem = "The device is not ready".into();
     let d = alone(&r, None).unwrap();
@@ -422,7 +507,7 @@ fn usb_flash_drives_that_say_so_are_never_listed() {
     let mut r = usb("1234", "5678", "Generic", "Mass Storage Device");
     r.thumb = true;
     assert!(alone(&r, None).is_none());
-    // A SanDisk Extreme that reports a fixed medium.
+    // A SanDisk Extreme that reports a fixed medium: known by its id.
     let mut r = usb("0781", "5580", "SanDisk", "Extreme");
     r.removable_media = false;
     assert!(alone(&r, None).is_none());
@@ -441,12 +526,9 @@ fn usb_disks_are_never_listed() {
     ] {
         assert!(alone(&r, None).is_none(), "{} {}", r.vendor, r.model);
     }
+    // A rotation rate the device itself reports.
     let mut r = usb("1234", "5678", "WD", "Elements 25A2");
-    r.rotational = true;
-    assert!(alone(&r, None).is_none());
-    // A medium that can't be taken out: a disk, not a card.
-    let mut r = usb("1234", "5678", "WD", "Elements 25A2");
-    r.removable_media = false;
+    r.spinning = Some(true);
     assert!(alone(&r, None).is_none());
 }
 
@@ -468,15 +550,26 @@ fn internal_and_other_bus_disks_are_never_listed() {
         Bus::Other,
     ] {
         for removable in [false, true] {
-            assert!(alone(&raw(bus, removable, 64 * GB), None).is_none(), "{bus:?} {removable}");
-            // Not even with a reader's name: only drivers and ids count off
-            // USB.
-            let mut r = raw(bus, removable, 64 * GB);
-            r.model = "SD Card Reader".into();
-            assert!(alone(&r, None).is_none(), "{bus:?} named");
-            // Nor empty.
-            assert!(alone(&empty(raw(bus, removable, 64 * GB)), None).is_none(), "{bus:?} empty");
+            let r = raw(bus, removable, 64 * GB);
+            let what = format!("{bus:?} {removable}");
+            assert!(alone(&r, None).is_none(), "{what}");
+            assert!(alone(&empty(r), None).is_none(), "{what} empty");
         }
+    }
+    // A built-in reader on a driver no table knows still names itself:
+    // listed as unsure, with its card in or empty.
+    for bus in [Bus::Scsi, Bus::Pcie, Bus::Other] {
+        let mut r = raw(bus, true, 64 * GB);
+        r.model = "SD Card Reader".into();
+        assert_eq!(alone(&r, None).map(|d| d.kind), Some("maybe"), "{bus:?}");
+        let d = alone(&empty(r.clone()), None).unwrap();
+        assert_eq!((d.kind, d.refused), ("maybe", Some("no_card")));
+        // Not with a fixed medium, nor with a disk's name too.
+        r.removable_media = false;
+        assert!(alone(&r, None).is_none(), "{bus:?} fixed");
+        r.removable_media = true;
+        r.model = "HDD and SD Card Reader".into();
+        assert!(alone(&r, None).is_none(), "{bus:?} disk");
     }
 }
 
@@ -597,7 +690,12 @@ fn raw_disks_read_from_json_with_their_defaults() {
     assert!(r.media);
     assert_eq!(r.probe, Probe::Timeout);
     // The removed fields are refused, as any unknown one.
-    for old in [r#""card_reader":true"#, r#""hotplug":true"#] {
+    // `rotational` was sysfs's, which says so for nearly every USB device.
+    for old in [
+        r#""card_reader":true"#,
+        r#""hotplug":true"#,
+        r#""rotational":true"#,
+    ] {
         let text = format!(r#"{{"path":"/dev/sdb","bus":"usb","bytes":5,{old}}}"#);
         assert!(serde_json::from_str::<RawDisk>(&text).is_err(), "{old}");
     }
@@ -672,15 +770,18 @@ fn a_card_with_no_table_shows_the_games_drive_its_exfat_still_holds() {
         })
     );
     // The fingerprint is a card's with no table: the games drive isn't in it.
-    assert_eq!(d.fingerprint, drives::fingerprint(&r, &crate::gpt::Summary::default()));
+    let no_table = drives::fingerprint(&r, &crate::gpt::Summary::default());
+    assert_eq!(d.fingerprint, no_table);
     // Without a device there is no games start to look at.
     assert_eq!(listed_alone(&r, None)[0].library, None);
     // An exFAT without its up-case table is no games drive.
     let half = blank_card(dir.path(), "half.img", bytes);
     used_card(&half, bytes, games, false);
     wipe_tables(&half, bytes);
-    assert_eq!(listed_alone(&disk(&half, bytes), Some(needs))[0].library, None);
+    let listed = listed_alone(&disk(&half, bytes), Some(needs));
+    assert_eq!(listed[0].library, None);
     // Nor is a blank card.
     let blank = blank_card(dir.path(), "blank.img", bytes);
-    assert_eq!(listed_alone(&disk(&blank, bytes), Some(needs))[0].library, None);
+    let listed = listed_alone(&disk(&blank, bytes), Some(needs));
+    assert_eq!(listed[0].library, None);
 }

@@ -10,16 +10,18 @@
 //! - `sd`: the host says the SD protocol, the disk is in an SD slot, behind
 //!   a PCI card reader or a reader driver, or it is a USB reader known by
 //!   its id, by a second slot, by an empty slot or by its name. Offered.
-//! - `maybe`: a USB device with removable media that can't be told apart
-//!   either way (many readers name themselves "Mass Storage Device" or
-//!   even "USB Flash Disk"). Listed with a note; its Write needs the
-//!   card's size typed. Never hidden: a possible card is always listed.
-//! - Never listed: system and virtual disks, eMMC, every disk on SATA, ATA,
-//!   NVMe, SAS, SCSI, RAID, PCIe, Thunderbolt, FireWire or another bus
-//!   without SD evidence, and USB devices that clearly say they are a disk
-//!   (a SATA or NVMe bridge, spinning, "SSD" or "HDD" in the name, or a
-//!   medium that can't be taken out) or a flash drive (by id or brand
-//!   name) with no sign of a reader.
+//! - `maybe`: a USB device that can't be told apart either way (many
+//!   readers name themselves "Mass Storage Device" or even "USB Flash
+//!   Disk", and some report their card as a fixed disk), one with signs
+//!   of both a reader and a disk or flash drive, and a disk on another bus
+//!   that names itself a card reader. Listed with a note; its Write needs
+//!   the card's size typed. Never hidden: a possible card is always listed.
+//! - Never listed: system and virtual disks, eMMC, every other disk on
+//!   SATA, ATA, NVMe, SAS, SCSI, RAID, PCIe, Thunderbolt, FireWire or
+//!   another bus without SD evidence, USB disks (a SATA or NVMe bridge, a
+//!   medium the device itself says spins, or "SSD" or "HDD" in the name
+//!   with no reader's name), and USB flash drives (by id, udisks' thumb
+//!   flag or brand name) with no sign of a reader.
 //!
 //! A slot with no card is listed (`no_card`), so the user sees the reader
 //! was found; a device that didn't answer is listed with the reason
@@ -56,8 +58,7 @@ use std::time::{Duration, Instant};
 /// Drives above this need the typed confirmation (plan 8.5's guess).
 pub const LARGE_BYTES: u64 = 512_000_000_000;
 /// Filesystems whose presence needs the typed confirmation.
-pub const FOREIGN_FILESYSTEMS: [&str; 6] =
-    ["ntfs", "apfs", "hfs+", "hfsplus", "ext4", "bitlocker"];
+pub const FOREIGN_FILESYSTEMS: &[&str] = &["ntfs", "apfs", "hfs+", "hfsplus", "ext4", "bitlocker"];
 
 /// How long one device may take to answer before it is listed as not
 /// responding.
@@ -171,6 +172,7 @@ pub struct PciId {
 
 /// Realtek's PCIe card readers (Linux `rtsx_pcr.c`): class ff00, so the SD
 /// host class doesn't find them.
+#[rustfmt::skip]
 const REALTEK_PCI_READERS: &[&str] = &[
     "5209", "5227", "5228", "5229", "522a", "5249", "524a", "525a", "5260", "5261", "5264",
     "5286", "5287", "5289",
@@ -182,6 +184,7 @@ const REALTEK_PCI_READERS: &[&str] = &[
 /// those whose driver reports another class. Only card functions: the same
 /// vendors make SATA (JMicron 197b:236x) and FireWire (Ricoh 1180:e832,
 /// O2Micro 1217:00f7) controllers, which must never count.
+#[rustfmt::skip]
 const OTHER_PCI_READERS: &[&str] = &[
     "17a0:9750", "17a0:9755", "197b:2381", "197b:2382", "197b:2383", "197b:2384", "197b:2391",
     "197b:2392", "1217:8520", "1217:8620", "1217:8621", "1180:e822", "1180:e823", "1aea:6601",
@@ -204,6 +207,7 @@ impl PciId {
 /// Raspberry Pi Imager's `drivelist_windows.cpp`): the first part of the
 /// device instance ID of the disk or of an ancestor below its USB or PCI
 /// device. Both spellings of Realtek's USB one are in use.
+#[rustfmt::skip]
 const READER_ENUMERATORS: &[&str] = &[
     "SD", "PCISTOR", "RTSOR", "RTSPER", "RTSUER", "RTUSER", "CMIUCR", "EUCR", "JMCR", "JMCF",
     "RIMMPTSK", "RIMSPTSK", "RISD", "RIXDPTSK", "TI21SONY", "ESD7SK", "ESM7SK", "O2MD", "O2SD",
@@ -215,6 +219,7 @@ const READER_ENUMERATORS: &[&str] = &[
 /// `ums-cypress`, `ums-isd200` or `ums-onetouch`, which are ATA bridges and
 /// disks), Realtek's reader drivers, the SD host drivers, and macOS's
 /// built-in SDXC slot.
+#[rustfmt::skip]
 const READER_DRIVERS: &[&str] = &[
     "ums-realtek", "ums-eneub6250", "ums-alauda", "ums-datafab", "ums-jumpshot", "ums-sddr09",
     "ums-sddr55", "ums-usbat", "rtsx_usb", "rtsx_usb_sdmmc", "rtsx_pci", "rtsx_pci_sdmmc",
@@ -227,6 +232,7 @@ const READER_DRIVERS: &[&str] = &[
 /// Silicon Motion and Belkin. Not every id of these vendors: the same
 /// vendors make flash drives and disk bridges (Genesys 05e3:070a and
 /// 05e3:070f are flash drives, 05e3:0718 a SATA bridge).
+#[rustfmt::skip]
 const READER_USB_IDS: &[&str] = &[
     "0bda:0103", "0bda:0109", "0bda:0111", "0bda:0115", "0bda:0116", "0bda:0119", "0bda:0129",
     "0bda:0138", "0bda:0139", "0bda:0140", "0bda:0151", "0bda:0153", "0bda:0158", "0bda:0159",
@@ -251,6 +257,7 @@ const READER_USB_IDS: &[&str] = &[
 
 /// USB SATA and NVMe bridges (disks, never cards): JMicron, ASMedia,
 /// Realtek's RTL9210, Genesys, Super Top and others.
+#[rustfmt::skip]
 const BRIDGE_USB_IDS: &[&str] = &[
     "152d:0539", "152d:0562", "152d:0567", "152d:0578", "152d:0583", "152d:2338", "174c:1153",
     "174c:5106", "174c:5136", "174c:55aa", "0bda:9210", "2537:1068", "05e3:0718", "05e3:0719",
@@ -260,6 +267,7 @@ const BRIDGE_USB_IDS: &[&str] = &[
 /// USB flash drives by vendor:product: SanDisk Cruzer Blade, Cruzer Fit,
 /// Cruzer Glide, Ultra, Ultra Fit and Extreme, Alcor's flash drives and
 /// Kingston DataTravelers.
+#[rustfmt::skip]
 const FLASH_USB_IDS: &[&str] = &[
     "0781:5567", "0781:5571", "0781:5575", "0781:5580", "0781:5581", "0781:5583", "058f:6387",
     "058f:9380", "058f:9381", "0951:1642", "0951:1643", "0951:1665", "0951:1666",
@@ -267,6 +275,7 @@ const FLASH_USB_IDS: &[&str] = &[
 
 /// Words in a USB device's vendor and model that only card readers use
 /// (Rufus `str_adjust`, udisks' `*Reader*SD*`).
+#[rustfmt::skip]
 const READER_NAMES: &[&str] = &[
     "card reader", "cardreader", "card-reader", "card_reader", "multi-card", "multicard",
     "multiple card", "sd/mmc", "sd card", "sd-card", "sdcard", "microsd", "micro sd", "sdxc",
@@ -279,6 +288,7 @@ const DISK_NAMES: &[&str] = &["ssd", "hdd", "sata", "nvme", "hard disk", "hard d
 
 /// Brand names that only flash drives use. Not "Flash Disk" or "USB Disk":
 /// nameless readers call themselves that too.
+#[rustfmt::skip]
 const FLASH_NAMES: &[&str] = &[
     "cruzer", "datatraveler", "jetflash", "pen drive", "pendrive", "thumb drive",
 ];
@@ -318,8 +328,9 @@ pub struct RawDisk {
     pub sector_bytes: u32,
     #[serde(default)]
     pub read_only: bool,
-    /// The medium can be taken out (the SCSI removable bit). A card reader
-    /// always says so; meaningless when there is no medium.
+    /// The medium can be taken out (the SCSI removable bit); meaningless
+    /// when there is no medium. Not proof either way on USB: some readers
+    /// report their card as a fixed disk, so on USB the rules never use it.
     #[serde(default)]
     pub removable_media: bool,
     /// A medium is in: false for a reader's empty slot (then `bytes` is 0
@@ -365,9 +376,16 @@ pub struct RawDisk {
     /// udisks says a thumb drive (`ID_DRIVE_THUMB`).
     #[serde(default)]
     pub thumb: bool,
-    /// Spinning media.
+    /// What the device itself reports of its medium's rotation: true for a
+    /// rotation rate above 1 rpm (ATA IDENTIFY word 217, SCSI VPD page B1,
+    /// udisks `RotationRate` above 0, Windows'
+    /// `StorageDeviceSeekPenaltyProperty` when it answers, macOS "Medium
+    /// Type" "Rotational"), false for a non-rotating one, None when it
+    /// doesn't say. Never Linux's sysfs `queue/rotational`: it stays 1 on
+    /// USB storage, readers and flash drives too, since the kernel doesn't
+    /// ask usb-storage devices for page B1.
     #[serde(default)]
-    pub rotational: bool,
+    pub spinning: Option<bool>,
     /// The slot's key, the same whatever card is in it: Windows the disk's
     /// device instance ID, Linux its sysfs device path, macOS its IOService
     /// path.
@@ -434,7 +452,7 @@ impl RawDisk {
             enumerator: String::new(),
             driver: String::new(),
             thumb: false,
-            rotational: false,
+            spinning: None,
             slot: String::new(),
             lun: None,
             system: false,
@@ -483,7 +501,9 @@ pub struct Drive {
     pub media: bool,
     /// `ok`, `timeout` or `error`.
     pub probe: &'static str,
-    /// Why it didn't answer, when it didn't.
+    /// Why it didn't answer, in the host's own words, when it gave any
+    /// (Windows' system message, in the system's language). The app shows
+    /// its own text from `probe`.
     pub problem: Option<String>,
     pub bytes: u64,
     pub sector_bytes: u32,
@@ -587,52 +607,64 @@ pub fn identify(raw: &RawDisk, listing: &[RawDisk]) -> Verdict {
     {
         return Verdict::Sd("reader_driver");
     }
-    // Every other bus: internal disks, eSATA, Thunderbolt and FireWire.
+    let name = format!("{} {}", raw.vendor, raw.model).to_ascii_lowercase();
+    let reader_name = READER_NAMES.iter().any(|n| name.contains(n))
+        || (name.contains("reader") && name.contains("sd"));
+    let disk_name = DISK_NAMES.iter().any(|n| name.contains(n));
+    // Every other bus: internal disks, eSATA, Thunderbolt and FireWire. A
+    // built-in reader on a driver no table knows still names itself, and
+    // its card can be taken out.
     if raw.bus != Bus::Usb && raw.usb.is_none() {
+        let takes_cards = raw.removable_media || !raw.media || !raw.answered();
+        if reader_name && !disk_name && takes_cards {
+            return Verdict::Maybe;
+        }
         return Verdict::Never;
     }
-    // USB. Strong: the reader's id, a second slot, an empty slot.
+    // USB. A disk's own hardware first: no card reader has a SATA or NVMe
+    // bridge, and none spins. Multi-bay docks have a slot per bay.
     let id = raw.usb.as_ref().map(UsbId::id);
     let id = id.as_deref();
+    if id.is_some_and(|i| BRIDGE_USB_IDS.contains(&i)) || raw.spinning == Some(true) {
+        return Verdict::Never;
+    }
     if id.is_some_and(|i| READER_USB_IDS.contains(&i)) {
         return Verdict::Sd("usb_id");
     }
+    // A disk's name, unless it names a reader too.
+    if disk_name && !reader_name {
+        return Verdict::Never;
+    }
+    let flash = id.is_some_and(|i| FLASH_USB_IDS.contains(&i))
+        || raw.thumb
+        || FLASH_NAMES.iter().any(|n| name.contains(n));
     let interface = raw
         .usb
         .as_ref()
         .map(|u| u.interface.as_str())
         .filter(|i| !i.is_empty());
-    if let Some(interface) = interface {
-        let sibling = listing.iter().any(|d| {
-            d.path != raw.path && d.usb.as_ref().is_some_and(|u| u.interface == interface)
-        });
-        if sibling {
-            return Verdict::Sd("multi_slot");
-        }
-    }
+    let sibling = interface.is_some_and(|mine| {
+        listing.iter().any(|d| {
+            d.path != raw.path && d.usb.as_ref().is_some_and(|u| u.interface == mine)
+        })
+    });
     // A flash drive always has its medium.
-    if raw.answered() && !raw.media {
-        return Verdict::Sd("empty_slot");
+    let empty = raw.answered() && !raw.media;
+    let signs = [
+        (sibling, "multi_slot"),
+        (empty, "empty_slot"),
+        (reader_name, "name"),
+    ];
+    let sign = signs.into_iter().find_map(|(seen, how)| seen.then_some(how));
+    match sign {
+        // A reader's sign, and a disk's or flash drive's too.
+        Some(_) if disk_name || flash => Verdict::Maybe,
+        Some(how) => Verdict::Sd(how),
+        None if flash => Verdict::Never,
+        // Nothing either way, a fixed medium included: some readers report
+        // their card so.
+        None => Verdict::Maybe,
     }
-    let name = format!("{} {}", raw.vendor, raw.model).to_ascii_lowercase();
-    if READER_NAMES.iter().any(|n| name.contains(n))
-        || (name.contains("reader") && name.contains("sd"))
-    {
-        return Verdict::Sd("name");
-    }
-    // With no sign of a reader: a disk or a flash drive that says so.
-    let disk = id.is_some_and(|i| BRIDGE_USB_IDS.contains(&i))
-        || raw.rotational
-        || DISK_NAMES.iter().any(|n| name.contains(n));
-    let flash = id.is_some_and(|i| FLASH_USB_IDS.contains(&i))
-        || raw.thumb
-        || FLASH_NAMES.iter().any(|n| name.contains(n));
-    // A card can always be taken out of its reader.
-    let fixed = raw.answered() && !raw.removable_media;
-    if disk || flash || fixed {
-        return Verdict::Never;
-    }
-    Verdict::Maybe
 }
 
 /// The drive as listed, or None when it is never listed ([`identify`]).
@@ -684,15 +716,9 @@ pub fn classify(raw: &RawDisk, listing: &[RawDisk], needs: Option<Needs>) -> Opt
     } else {
         None
     };
-    let problem = match raw.probe {
-        Probe::Ok => None,
-        _ if !raw.problem.is_empty() => Some(raw.problem.clone()),
-        Probe::Timeout => Some(format!(
-            "it didn't answer within {} seconds",
-            PROBE_TIMEOUT.as_secs()
-        )),
-        Probe::Error => Some("it answered with an error".to_string()),
-    };
+    // The host's own words, when it gave any; the app says the rest in the
+    // user's language, from `probe`.
+    let problem = (!raw.answered() && !raw.problem.is_empty()).then(|| raw.problem.clone());
     let library = needs.filter(|_| card).and_then(|n| {
         raw.partitions
             .iter()
@@ -1164,8 +1190,7 @@ fn test_disks() -> Option<Result<Vec<RawDisk>>> {
     #[cfg(feature = "test-hooks")]
     if let Ok(path) = std::env::var("THIMSY_TEST_DRIVES") {
         let read = || -> Result<Vec<RawDisk>> {
-            let text =
-                std::fs::read_to_string(&path).with_context(|| format!("reading {path}"))?;
+            let text = std::fs::read_to_string(&path).with_context(|| format!("reading {path}"))?;
             let list: Vec<RawDisk> = serde_json::from_str(&text).context("THIMSY_TEST_DRIVES")?;
             fake_disks(list)
         };
