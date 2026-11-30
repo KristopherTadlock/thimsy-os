@@ -16,6 +16,7 @@
 #include "NanoTsDescramble.h"
 #include "NanoHls.h"
 #include "NanoJson.h"
+#include "shade/GlobalShaderModel.h"   // the Global Shaders list (gs_menu_type), as the Quick Menu's
 
 #include <algorithm>
 #include <cstdint>
@@ -4257,12 +4258,10 @@ static const VidCp kVidCp[] = {
 };
 static const int kVidCpCount = (int)(sizeof(kVidCp) / sizeof(kVidCp[0]));
 
-// Global Shaders chooser (video panel "shader" action): the system-wide display shader, mirrors the XMB
-// Global Shaders list (kShaderTypes). Off clears persist.gammaos.shader.enable; any other sets the type +
-// enables it. Kept local to the video player so it needs no cross-file coupling.
-static const char* kVidShaderLabels[] = { "Off", "CRT", "LCD3x", "LCD", "Blur Fill", "4:3 Cropped", "8:7 Cropped", "Custom (Vulkan)", "Custom (GLSL)" };
-static const char* kVidShaderTypes[]  = { "",    "crt-simple", "lcd3x", "lcd-shader", "blur-fill", "4x3-cropped", "8x7-cropped", "custom-vk", "custom-gl" };
-static const int   kVidShaderCount = (int)(sizeof(kVidShaderLabels) / sizeof(kVidShaderLabels[0]));
+// Global Shaders chooser (video panel "shader" action): the system-wide display shader. The list is the
+// shared model's menu list (shade/GlobalShaderModel.h, gs_menu_type), the Quick Menu's. Off clears
+// persist.gammaos.shader.enable; any other sets the type + enables it.
+static const int   kVidShaderCount = GS_MENU_COUNT;
 static int vidCpDefault() {
     for (int i = 0; i < kVidCpCount; i++) if (!strcmp(kVidCp[i].act, "play")) return i;
     return 0;
@@ -4510,15 +4509,15 @@ void NanoMenu::vidSubBuild(int kind) {
             for (const auto& a : mVidAudTracks) mVidSubOpts.push_back(a.name);
             mVidSubSel = (mVidAudCur >= 0 && mVidAudCur < (int)mVidAudTracks.size()) ? mVidAudCur : 0; break;
         case 6: mVidSubLabel = "Global Shaders";  // system-wide display shader (persist.gammaos.shader.*)
-            for (const char* s : kVidShaderLabels) mVidSubOpts.push_back(trDyn(s));
-            {   // preselect the active shader (Off unless enabled AND the type matches a known entry)
+            for (int i = 0; i < kVidShaderCount; i++) mVidSubOpts.push_back(trDyn(gs_type_label(gs_menu_type(i))));
+            {   // preselect the active shader (Off unless enabled AND the type is in the list)
                 char en[PROPERTY_VALUE_MAX] = {0}, ty[PROPERTY_VALUE_MAX] = {0};
                 property_get("persist.gammaos.shader.enable", en, "0");
                 property_get("persist.gammaos.shader.type", ty, "");
+                const gs_type cur = gs_current_type(en, ty);
                 int idx = 0;
-                if (en[0] == '1' || !strcmp(en, "true"))
-                    for (int i = 1; i < kVidShaderCount; i++)
-                        if (!strcmp(ty, kVidShaderTypes[i])) { idx = i; break; }
+                for (int i = 1; i < kVidShaderCount; i++)
+                    if (gs_menu_type(i) == cur) { idx = i; break; }
                 mVidSubSel = idx;
             }
             break;
@@ -4591,9 +4590,9 @@ void NanoMenu::vidSubConfirm() {
         case 6:   // global display shader
             if (sel >= 0 && sel < kVidShaderCount) {
                 if (sel == 0) property_set("persist.gammaos.shader.enable", "0");
-                else { property_set("persist.gammaos.shader.type", kVidShaderTypes[sel]);
+                else { property_set("persist.gammaos.shader.type", gs_type_name(gs_menu_type(sel)));
                        property_set("persist.gammaos.shader.enable", "1"); }
-                mVidDispMode = std::string(trDyn("Shader: ")) + trDyn(kVidShaderLabels[sel]);
+                mVidDispMode = std::string(trDyn("Shader: ")) + trDyn(gs_type_label(gs_menu_type(sel)));
                 mVidDispModeUntil = mEffectTime + 1.8f;
             }
             mVidSubOpen = false; break;

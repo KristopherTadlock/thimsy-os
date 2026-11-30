@@ -1,0 +1,492 @@
+/* SPDX-License-Identifier: Apache-2.0 OR MIT
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * The global shaders' model, shared by Nano on both platforms and by Linux's shader runner
+ * (libthimsy-shade, which the plane hook links into games): the types and their aliases, the
+ * built-in parameters, how a stored value is parsed and clamped, the option lists, the parameter
+ * files of a custom preset and the status values. One copy, so the menu shows what the screen
+ * renders on Android and on Linux (OA-72, OA-73; docs/linux/global-shaders.md 6).
+ *
+ * The rules are the GammaOS base renderengine's, read from GammaOSNextDistribution-14 at
+ * 0bc531e2d64698316f28cedc8992ffa0e44f1a76 (frameworks/native/libs/renderengine/skia/
+ * SkiaRenderEngine.cpp's dispatch and skia/filters/Gamma*.cpp), the commit Thimsy's patch is built
+ * on. Each function names the base code it follows.
+ *
+ * C11 that also compiles as C++ (Nano includes it): header-only, static inline, no heap, no global
+ * state, no Android or Linux headers. The tables live inside the accessor functions so a file that
+ * includes this header and uses only part of it gets no unused-variable warning.
+ */
+#ifndef THIMSY_GLOBAL_SHADER_MODEL_H
+#define THIMSY_GLOBAL_SHADER_MODEL_H
+
+#include <float.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define GS_KEY_PREFIX "persist.gammaos.shader."
+#define GS_UNBOUNDED FLT_MAX
+
+/* ---- Types ------------------------------------------------------------------------------------ */
+
+/* GS_TYPE_OFF is never parsed from the type key: it is the master switch being off. */
+typedef enum {
+    GS_TYPE_OFF = 0,
+    GS_TYPE_CRT_SIMPLE,
+    GS_TYPE_LCD3X,
+    GS_TYPE_LCD,
+    GS_TYPE_BLUR_FILL,
+    GS_TYPE_4X3_CROPPED,
+    GS_TYPE_8X7_CROPPED,
+    GS_TYPE_CUSTOM_VK,
+    GS_TYPE_CUSTOM_GL,
+    GS_TYPE_CUSTOM_SKSL,
+    GS_TYPE_UNKNOWN,
+    GS_TYPE_COUNT
+} gs_type;
+
+typedef struct {
+    gs_type type;
+    const char* name;        /* the canonical value of persist.gammaos.shader.type, "" for Off */
+    const char* label;       /* the menu's label (English; Nano translates it) */
+    const char* aliases[3];  /* other values that select it, NULL-terminated */
+    unsigned char is_custom; /* a custom engine: its chain is a compiled preset */
+    unsigned char is_crop;   /* Android's surface types (4x3.exclude, 4x3.window) */
+    signed char menu_index;  /* its place in the menus' type list, -1 when not offered there */
+} gs_type_row;
+
+/* The rows, indexed by gs_type. The aliases are exactly what SkiaRenderEngine.cpp's dispatch sends
+ * to each filter: lcd_shader and lcdshader to the LCD shader, blurfill and blur_fill to Blur Fill.
+ * "lcd" is not one: the dispatch sends it to CRT Simple, which draws nothing for a type that is not
+ * crt-simple, so it is GS_TYPE_UNKNOWN. "custom" is the SkSL engine, which ShaderControl offers and
+ * Nano's lists do not. */
+static inline const gs_type_row* gs_type_rows(void) {
+    static const gs_type_row k[GS_TYPE_COUNT] = {
+        {GS_TYPE_OFF, "", "Off", {NULL, NULL, NULL}, 0, 0, 0},
+        {GS_TYPE_CRT_SIMPLE, "crt-simple", "CRT", {NULL, NULL, NULL}, 0, 0, 1},
+        {GS_TYPE_LCD3X, "lcd3x", "LCD3x", {NULL, NULL, NULL}, 0, 0, 2},
+        {GS_TYPE_LCD, "lcd-shader", "LCD", {"lcd_shader", "lcdshader", NULL}, 0, 0, 3},
+        {GS_TYPE_BLUR_FILL, "blur-fill", "Blur Fill", {"blurfill", "blur_fill", NULL}, 0, 0, 4},
+        {GS_TYPE_4X3_CROPPED, "4x3-cropped", "4:3 Cropped", {NULL, NULL, NULL}, 0, 1, 5},
+        {GS_TYPE_8X7_CROPPED, "8x7-cropped", "8:7 Cropped", {NULL, NULL, NULL}, 0, 1, 6},
+        {GS_TYPE_CUSTOM_VK, "custom-vk", "Custom (Vulkan)", {NULL, NULL, NULL}, 1, 0, 7},
+        {GS_TYPE_CUSTOM_GL, "custom-gl", "Custom (GLSL)", {NULL, NULL, NULL}, 1, 0, 8},
+        {GS_TYPE_CUSTOM_SKSL, "custom", "Custom (SkSL)", {NULL, NULL, NULL}, 1, 0, -1},
+        {GS_TYPE_UNKNOWN, "", "", {NULL, NULL, NULL}, 0, 0, -1},
+    };
+    return k;
+}
+
+/* The menus' type list (Nano's Global Shaders submenu and the video player's): Off first. */
+#define GS_MENU_COUNT 9
+
+static inline gs_type gs_menu_type(int index) {
+    const gs_type_row* rows = gs_type_rows();
+    int t;
+    for (t = 0; t < GS_TYPE_COUNT; t++)
+        if (rows[t].menu_index == index && index >= 0) return (gs_type)t;
+    return GS_TYPE_UNKNOWN;
+}
+
+static inline const gs_type_row* gs_type_row_get(gs_type t) {
+    if ((int)t < 0 || t >= GS_TYPE_COUNT) t = GS_TYPE_UNKNOWN;
+    return &gs_type_rows()[t];
+}
+
+/* The type a stored persist.gammaos.shader.type names. Unset and "" are crt-simple (the dispatch's
+ * GetProperty(..., "crt-simple") and its empty check); the aliases fold to their type; anything
+ * else is GS_TYPE_UNKNOWN, which draws no shader (the dispatch hands it to CRT Simple, which
+ * refuses it, and the fallback blit shows the plain picture). */
+static inline gs_type gs_type_parse(const char* text) {
+    const gs_type_row* rows = gs_type_rows();
+    int t, a;
+    if (text == NULL || text[0] == '\0') return GS_TYPE_CRT_SIMPLE;
+    for (t = GS_TYPE_CRT_SIMPLE; t < GS_TYPE_UNKNOWN; t++) {
+        if (strcmp(text, rows[t].name) == 0) return (gs_type)t;
+        for (a = 0; a < 3 && rows[t].aliases[a] != NULL; a++)
+            if (strcmp(text, rows[t].aliases[a]) == 0) return (gs_type)t;
+    }
+    return GS_TYPE_UNKNOWN;
+}
+
+/* The canonical name ("crt-simple", ..., "custom"), also the built-in bundle's folder name; "" for
+ * Off and unknown. */
+static inline const char* gs_type_name(gs_type t) { return gs_type_row_get(t)->name; }
+static inline const char* gs_type_label(gs_type t) { return gs_type_row_get(t)->label; }
+static inline int gs_type_is_custom(gs_type t) { return gs_type_row_get(t)->is_custom; }
+static inline int gs_type_is_crop(gs_type t) { return gs_type_row_get(t)->is_crop; }
+/* CRT Simple, LCD3x, LCD or Blur Fill: the types with parameters of their own. */
+static inline int gs_type_has_params(gs_type t) {
+    return t == GS_TYPE_CRT_SIMPLE || t == GS_TYPE_LCD3X || t == GS_TYPE_LCD || t == GS_TYPE_BLUR_FILL;
+}
+
+/* ---- Booleans --------------------------------------------------------------------------------- */
+
+/* A stored boolean as android::base::GetBoolProperty reads it, which every renderengine filter and
+ * SurfaceFlinger use for persist.gammaos.shader.enable and the switches: 1, y, yes, on, true are
+ * true; 0, n, no, off, false are false; anything else, NULL and "" give def. */
+static inline int gs_parse_bool(const char* text, int def) {
+    static const char* const kTrue[] = {"1", "y", "yes", "on", "true"};
+    static const char* const kFalse[] = {"0", "n", "no", "off", "false"};
+    int i;
+    if (text == NULL) return def;
+    for (i = 0; i < 5; i++) {
+        if (strcmp(text, kTrue[i]) == 0) return 1;
+        if (strcmp(text, kFalse[i]) == 0) return 0;
+    }
+    return def;
+}
+
+/* The shader that is on: GS_TYPE_OFF unless persist.gammaos.shader.enable is true, else the type. */
+static inline gs_type gs_current_type(const char* enable_text, const char* type_text) {
+    if (!gs_parse_bool(enable_text, 0)) return GS_TYPE_OFF;
+    return gs_type_parse(type_text);
+}
+
+/* ---- Numbers ---------------------------------------------------------------------------------- */
+
+/* Not NaN and not infinite, without <math.h>'s macros (they differ between C and C++). */
+static inline int gs_finite(float v) { return v == v && v - v == 0.0f; }
+
+/* strtof's reading of text, as the filters' atof (CRT Simple, LCD3x, LCD) and strtof (Blur Fill)
+ * read it in the C locale: leading space skipped, the longest number prefix taken, the rest
+ * ignored. 0 when no number starts the text (or it is not finite); *ok says which. */
+static inline float gs_parse_float(const char* text, int* ok) {
+    char* end = NULL;
+    float v;
+    *ok = 0;
+    if (text == NULL) return 0.0f;
+    v = strtof(text, &end);
+    if (end == text || !gs_finite(v)) return 0.0f;
+    *ok = 1;
+    return v;
+}
+
+static inline float gs_clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+/* ---- Built-in parameters ---------------------------------------------------------------------- */
+
+typedef enum { GS_BAD_ZERO = 0, GS_BAD_DEFAULT } gs_bad_text;
+
+#define GS_PARAM(id, ty, suffix, label, uniform, mn, mx, step, def, dec, lo, hi, bad, menu) GS_P_##id,
+typedef enum {
+#include "GlobalShaderParams.inc"
+    GS_PARAM_COUNT
+} gs_param_id;
+#undef GS_PARAM
+
+typedef struct {
+    gs_type type;
+    const char* suffix;  /* the key is persist.gammaos.shader.<suffix> */
+    const char* label;   /* the Parameters row's label (English) */
+    const char* uniform; /* the built-in bundle's uniform for it */
+    float min, max, step, def;
+    int decimals;
+    float lo, hi;        /* the renderengine's clamp */
+    gs_bad_text bad;
+    int in_menu;
+} gs_param_row;
+
+static inline const gs_param_row* gs_param_rows(void) {
+#define GS_PARAM(id, ty, suffix, label, uniform, mn, mx, step, def, dec, lo, hi, bad, menu) \
+    {ty, suffix, label, uniform, mn, mx, step, def, dec, lo, hi, bad, menu},
+    static const gs_param_row k[GS_PARAM_COUNT] = {
+#include "GlobalShaderParams.inc"
+    };
+#undef GS_PARAM
+    return k;
+}
+
+static inline const gs_param_row* gs_param_row_get(int id) {
+    if (id < 0 || id >= GS_PARAM_COUNT) return NULL;
+    return &gs_param_rows()[id];
+}
+
+/* The first row of type t, with *count set to how many follow it (its rows are contiguous); -1 and
+ * 0 for a type with none. */
+static inline int gs_param_first(gs_type t, int* count) {
+    const gs_param_row* rows = gs_param_rows();
+    int i, first = -1, n = 0;
+    for (i = 0; i < GS_PARAM_COUNT; i++) {
+        if (rows[i].type != t) continue;
+        if (first < 0) first = i;
+        n++;
+    }
+    if (count) *count = n;
+    return first;
+}
+
+/* The value a stored slider key has on screen. Unset and "" give the default (GetProperty's
+ * default). Text that starts with no number gives 0 for CRT Simple, LCD3x and LCD (their atof) and
+ * the default for Blur Fill (its strtof check); so "abc" and "0,5" give 0 and 0 there. Then the
+ * renderengine's clamp for that key. Nano shows this value, so its slider never disagrees with the
+ * picture. */
+static inline float gs_param_parse(const gs_param_row* r, const char* text) {
+    int ok;
+    float v;
+    if (r == NULL) return 0.0f;
+    if (text == NULL || text[0] == '\0') return r->def;
+    v = gs_parse_float(text, &ok);
+    if (!ok && r->bad == GS_BAD_DEFAULT) v = r->def;
+    return gs_clampf(v, r->lo, r->hi);
+}
+
+/* The text Nano stores for a value: printf's %.*f with the row's decimals (0 to 4). The return is
+ * snprintf's. */
+static inline int gs_format_value(float v, int decimals, char* out, size_t out_len) {
+    if (decimals < 0) decimals = 0;
+    if (decimals > 4) decimals = 4;
+    return snprintf(out, out_len, "%.*f", decimals, (double)v);
+}
+
+/* ---- Switches --------------------------------------------------------------------------------- */
+
+/* The boolean keys a built-in reads (GetBoolProperty, default false), none in the Quick Menu:
+ * half_res (the Settings tree) and shader.fast, which strips CRT Simple's cosmetics. */
+typedef struct {
+    gs_type type;
+    const char* suffix;
+    const char* uniform;
+} gs_switch_row;
+
+#define GS_SWITCH_COUNT 4
+
+static inline const gs_switch_row* gs_switch_rows(void) {
+    static const gs_switch_row k[GS_SWITCH_COUNT] = {
+        {GS_TYPE_CRT_SIMPLE, "crt-simple.half_res", "uHalfRes"},
+        {GS_TYPE_CRT_SIMPLE, "fast", "uFast"},
+        {GS_TYPE_LCD3X, "lcd3x.half_res", "uHalfRes"},
+        {GS_TYPE_LCD, "lcd.half_res", "uHalfRes"},
+    };
+    return k;
+}
+
+/* ---- Option lists ----------------------------------------------------------------------------- */
+
+typedef struct {
+    const char* value; /* what is stored */
+    const char* label; /* the chooser's label (English) */
+} gs_option;
+
+/* persist.gammaos.shader.custom.res_scale as the menus offer it. */
+static inline const gs_option* gs_res_scale_options(int* count) {
+    static const gs_option k[] = {{"auto", "Auto"}, {"full", "Full"}, {"1/2", "1/2"}, {"1/3", "1/3"},
+                                  {"1/4", "1/4"},   {"1/6", "1/6"},   {"1/8", "1/8"}};
+    *count = (int)(sizeof(k) / sizeof(k[0]));
+    return k;
+}
+
+/* persist.gammaos.shader.custom.scanline_density. */
+static inline const gs_option* gs_scanline_density_options(int* count) {
+    static const gs_option k[] = {{"auto", "Auto"}, {"fine", "Fine"}, {"coarse", "Coarse"}, {"off", "Off"}};
+    *count = (int)(sizeof(k) / sizeof(k[0]));
+    return k;
+}
+
+/* persist.gammaos.shader.blurfill.orientation. */
+static inline const gs_option* gs_blur_orientation_options(int* count) {
+    static const gs_option k[] = {{"auto", "Auto"}, {"vertical", "Vertical"}, {"horizontal", "Horizontal"}};
+    *count = (int)(sizeof(k) / sizeof(k[0]));
+    return k;
+}
+
+typedef enum { GS_ORIENT_AUTO = 0, GS_ORIENT_VERTICAL = 1, GS_ORIENT_HORIZONTAL = 2 } gs_orientation;
+
+/* GammaBlurFill.cpp: vertical, pillar and v force the left and right bands (pillarbox); horizontal,
+ * letterbox and h the top and bottom bands (letterbox); anything else, unset included, is auto. */
+static inline gs_orientation gs_blur_orientation_parse(const char* text) {
+    if (text == NULL) return GS_ORIENT_AUTO;
+    if (!strcmp(text, "vertical") || !strcmp(text, "pillar") || !strcmp(text, "v")) return GS_ORIENT_VERTICAL;
+    if (!strcmp(text, "horizontal") || !strcmp(text, "letterbox") || !strcmp(text, "h")) return GS_ORIENT_HORIZONTAL;
+    return GS_ORIENT_AUTO;
+}
+
+/* GammaGLSLShaderChain.cpp parseResScale: the base resolution as a fraction of the output.
+ * *is_auto is set for unset, "" and "auto" (the chain then picks per preset); "full" and anything
+ * not listed give 1. */
+static inline float gs_res_scale_parse(const char* text, int* is_auto) {
+    *is_auto = text == NULL || text[0] == '\0' || strcmp(text, "auto") == 0;
+    if (*is_auto) return 1.0f;
+    if (!strcmp(text, "3/4") || !strcmp(text, "0.75")) return 0.75f;
+    if (!strcmp(text, "1/2") || !strcmp(text, "0.5") || !strcmp(text, "0.50")) return 0.5f;
+    if (!strcmp(text, "1/3") || !strcmp(text, "0.33")) return 1.0f / 3.0f;
+    if (!strcmp(text, "1/4") || !strcmp(text, "0.25")) return 0.25f;
+    if (!strcmp(text, "1/5") || !strcmp(text, "0.2")) return 0.2f;
+    if (!strcmp(text, "1/6")) return 1.0f / 6.0f;
+    if (!strcmp(text, "1/8") || !strcmp(text, "0.125")) return 0.125f;
+    return 1.0f;
+}
+
+/* GammaGLSLShaderChain.cpp computeEffectHeight: the source height a low-resolution preset is told,
+ * so its scanlines keep a fixed period in output pixels (4.5 fine, 8 coarse, 6 otherwise), held to
+ * 64..384 lines; 0 for "off" (no decouple). */
+static inline int gs_effect_height(const char* density, int out_h) {
+    float period = 6.0f;
+    int h;
+    if (density != NULL && strcmp(density, "off") == 0) return 0;
+    if (density != NULL && strcmp(density, "fine") == 0) period = 4.5f;
+    if (density != NULL && strcmp(density, "coarse") == 0) period = 8.0f;
+    h = (int)((float)out_h / period + 0.5f);
+    return h < 64 ? 64 : (h > 384 ? 384 : h);
+}
+
+/* ---- Status ----------------------------------------------------------------------------------- */
+
+/* sys.gammaos.shader.status. GS_STATUS_OTHER is any other text, which Nano still flags. */
+typedef enum { GS_STATUS_OK = 0, GS_STATUS_PASSES, GS_STATUS_PARSE_FAIL, GS_STATUS_COMPILE_FAIL, GS_STATUS_OTHER } gs_status;
+
+/* "ok", "passes:<n>" (or "passes:<n>/<max>" as the GL chain writes it, when max > 0), "parse_fail",
+ * "compile_fail". Returns snprintf's value; GS_STATUS_OTHER writes "". */
+static inline int gs_status_format(gs_status s, int passes, int max, char* out, size_t out_len) {
+    switch (s) {
+        case GS_STATUS_OK: return snprintf(out, out_len, "ok");
+        case GS_STATUS_PASSES:
+            return max > 0 ? snprintf(out, out_len, "passes:%d/%d", passes, max)
+                           : snprintf(out, out_len, "passes:%d", passes);
+        case GS_STATUS_PARSE_FAIL: return snprintf(out, out_len, "parse_fail");
+        case GS_STATUS_COMPILE_FAIL: return snprintf(out, out_len, "compile_fail");
+        case GS_STATUS_OTHER:
+        default: return snprintf(out, out_len, "%s", "");
+    }
+}
+
+/* Unset, "" and "ok" are GS_STATUS_OK (Nano's property_get default is "ok"). */
+static inline gs_status gs_status_parse(const char* text) {
+    if (text == NULL || text[0] == '\0' || strcmp(text, "ok") == 0) return GS_STATUS_OK;
+    if (strncmp(text, "passes:", 7) == 0) return GS_STATUS_PASSES;
+    if (strcmp(text, "parse_fail") == 0) return GS_STATUS_PARSE_FAIL;
+    if (strcmp(text, "compile_fail") == 0) return GS_STATUS_COMPILE_FAIL;
+    return GS_STATUS_OTHER;
+}
+
+/* What the Custom Shader row says after the preset's name (English; Nano translates it); NULL for
+ * GS_STATUS_OK. */
+static inline const char* gs_status_reason(gs_status s) {
+    switch (s) {
+        case GS_STATUS_OK: return NULL;
+        case GS_STATUS_PASSES: return "Incompatible (too many passes)";
+        case GS_STATUS_PARSE_FAIL: return "Incompatible (invalid preset)";
+        case GS_STATUS_COMPILE_FAIL: return "Incompatible (unsupported)";
+        case GS_STATUS_OTHER:
+        default: return "Incompatible";
+    }
+}
+
+/* ---- A custom preset's parameter files (GammaShader/) ----------------------------------------- */
+
+#define GS_PARAM_META_FILE ".shader_param_meta"
+#define GS_PARAM_VALUES_FILE ".shader_params"
+#define GS_PARAM_ID_MAX 128
+#define GS_PARAM_DESC_MAX 256
+
+/* One line of .shader_param_meta: id|desc|initial|min|max|step, as the custom chains write it from
+ * a preset's #pragma parameter lines (the last field takes the rest of the line). */
+typedef struct {
+    char id[GS_PARAM_ID_MAX];
+    char desc[GS_PARAM_DESC_MAX];
+    float initial, min, max, step;
+    int decimals;
+} gs_param_meta;
+
+static inline size_t gs_copy_field_(char* dst, size_t cap, const char* src, size_t n) {
+    if (cap == 0) return 0;
+    if (n >= cap) n = cap - 1;
+    memcpy(dst, src, n);
+    dst[n] = '\0';
+    return n;
+}
+
+/* Parses one line (len bytes, no newline needed; a trailing \r is ignored). 0 for an empty line or
+ * one with fewer than six fields. Numbers are strtof's (0 for text). A step that is not above 0
+ * becomes (max - min) / 100, then 0.01 if that is not above 0 either; the decimals follow the step
+ * (0 from 1, 1 from 0.1, 2 from 0.01, else 3), as Nano's Parameters rows always did. */
+static inline int gs_param_meta_parse(const char* line, size_t len, gs_param_meta* out) {
+    const char* f[6];
+    size_t flen[6];
+    size_t pos = 0, start = 0;
+    int n = 0, ok;
+    char num[64];
+    if (len > 0 && line[len - 1] == '\r') len--;
+    if (len == 0) return 0;
+    while (n < 6) {
+        if (n == 5) {
+            f[n] = line + start;
+            flen[n] = len - start;
+            n++;
+            break;
+        }
+        while (pos < len && line[pos] != '|') pos++;
+        if (pos >= len) break;
+        f[n] = line + start;
+        flen[n] = pos - start;
+        n++;
+        pos++;
+        start = pos;
+    }
+    if (n < 6) return 0;
+    gs_copy_field_(out->id, sizeof(out->id), f[0], flen[0]);
+    gs_copy_field_(out->desc, sizeof(out->desc), f[1], flen[1]);
+    gs_copy_field_(num, sizeof(num), f[2], flen[2]);
+    out->initial = gs_parse_float(num, &ok);
+    gs_copy_field_(num, sizeof(num), f[3], flen[3]);
+    out->min = gs_parse_float(num, &ok);
+    gs_copy_field_(num, sizeof(num), f[4], flen[4]);
+    out->max = gs_parse_float(num, &ok);
+    gs_copy_field_(num, sizeof(num), f[5], flen[5]);
+    out->step = gs_parse_float(num, &ok);
+    if (out->step <= 0.0f) out->step = (out->max - out->min) / 100.0f;
+    if (out->step <= 0.0f) out->step = 0.01f;
+    out->decimals = out->step >= 1.0f ? 0 : (out->step >= 0.1f ? 1 : (out->step >= 0.01f ? 2 : 3));
+    return 1;
+}
+
+/* One id=value line of .shader_params for Nano to write: the value with the row's decimals and a
+ * newline. Returns snprintf's value. */
+static inline int gs_param_values_line(const char* id, float value, int decimals, char* out, size_t out_len) {
+    char num[48];
+    gs_format_value(value, decimals, num, sizeof(num));
+    return snprintf(out, out_len, "%s=%s\n", id, num);
+}
+
+/* Reads the next id=value line of .shader_params from text[*pos..len), as the custom chains read
+ * it (GammaGLSLShaderChain.cpp): spaces trimmed around the line, the id and the value, empty lines
+ * and lines starting with '#' or without '=' skipped, the value strtof's (0 for text) and never
+ * clamped: the chains use what the file says. Returns 1 with id and *value set, 0 at the end. */
+static inline int gs_param_values_next(const char* text, size_t len, size_t* pos, char* id, size_t id_len,
+                                       float* value) {
+    while (*pos < len) {
+        size_t s = *pos, e = *pos, eq, ks, ke, vs, ve;
+        char num[64];
+        int ok;
+        while (e < len && text[e] != '\n') e++;
+        *pos = e < len ? e + 1 : e;
+        while (s < e && (text[s] == ' ' || text[s] == '\t' || text[s] == '\r')) s++;
+        while (e > s && (text[e - 1] == ' ' || text[e - 1] == '\t' || text[e - 1] == '\r')) e--;
+        if (s == e || text[s] == '#') continue;
+        for (eq = s; eq < e && text[eq] != '='; eq++) {
+        }
+        if (eq == e) continue;
+        ks = s;
+        ke = eq;
+        while (ke > ks && (text[ke - 1] == ' ' || text[ke - 1] == '\t')) ke--;
+        vs = eq + 1;
+        ve = e;
+        while (vs < ve && (text[vs] == ' ' || text[vs] == '\t')) vs++;
+        gs_copy_field_(id, id_len, text + ks, ke - ks);
+        gs_copy_field_(num, sizeof(num), text + vs, ve - vs);
+        *value = gs_parse_float(num, &ok);
+        return 1;
+    }
+    return 0;
+}
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* THIMSY_GLOBAL_SHADER_MODEL_H */

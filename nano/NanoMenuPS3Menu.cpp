@@ -41,6 +41,7 @@
 #include "NanoMenuUtils.h" // setLaunchRomPath for the Applications launch
 #include "NanoLaunchCommit.h" // commitLaunch: the launch handshake's writes
 #include "NanoPlatform.h"     // nanoplat::get().has(): the Global Shaders rows (W26-shaders)
+#include "shade/GlobalShaderModel.h" // the global shaders' types, parameters, files and status (W26-shaders)
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuStrings.h" // NanoLocale/LocaleInfo + nanoGetLocale/SetLocale/ApplyLocaleToSystem (System Language picker)
 #include "NanoOtaCheck.h"  // nano::kOnlineOtaEnabled for the System Update dialog
@@ -76,6 +77,16 @@
 #include <png.h>
 
 #include <cutils/properties.h>
+
+// The shader that is on, by the shared model's rules (shade/GlobalShaderModel.h): GS_TYPE_OFF unless
+// persist.gammaos.shader.enable is true as SurfaceFlinger reads it.
+static gs_type gsCurType() {
+    char en[PROPERTY_VALUE_MAX] = {};
+    char ty[PROPERTY_VALUE_MAX] = {};
+    property_get("persist.gammaos.shader.enable", en, "0");
+    property_get("persist.gammaos.shader.type", ty, "");
+    return gs_current_type(en, ty);
+}
 #include <sys/system_properties.h>   // prop_info + __system_property_find for the app-info gen watch
 // __system_property_serial is exported by libc but declared only internally; forward
 // declare it (same as NanoMenu.cpp) so the dialog poll can detect a property change by
@@ -10610,18 +10621,14 @@ std::string NanoMenu::resolvePs3ItemValue(const Ps3Item& it) {
         std::string preset = readSettingValue(SettingSource::kProp, "persist.gammaos.shader.custom.preset", "");
         if (preset.empty()) return std::string("None");
         std::string base = preset.substr(preset.find_last_of('/') + 1);
-        const std::string curType = shaderCurType();
-        if (curType == "custom-gl" ||
-            (isCustomShaderType(curType) && nanoplat::get().has(nanoplat::Cap::ShaderStatusEveryCustomType))) {
+        const gs_type curType = gsCurType();
+        if (curType == GS_TYPE_CUSTOM_GL ||
+            (gs_type_is_custom(curType) && nanoplat::get().has(nanoplat::Cap::ShaderStatusEveryCustomType))) {
             char st[PROPERTY_VALUE_MAX] = {};
             property_get("sys.gammaos.shader.status", st, "ok");
-            if (st[0] && strcmp(st, "ok") != 0) {
-                const char* reason = "Incompatible";
-                if (!strncmp(st, "passes:", 7))       reason = "Incompatible (too many passes)";
-                else if (!strcmp(st, "parse_fail"))   reason = "Incompatible (invalid preset)";
-                else if (!strcmp(st, "compile_fail")) reason = "Incompatible (unsupported)";
-                return base + "  " + trDyn(reason);
-            }
+            // The status values and their reasons are the shared model's (shade/GlobalShaderModel.h).
+            const char* reason = gs_status_reason(gs_status_parse(st));
+            if (reason) return base + "  " + trDyn(reason);
         }
         return base;
     }
@@ -11501,54 +11508,14 @@ void NanoMenu::openPerformanceChooser() {
 // chooser or a slider - the user never types text.
 // ===========================================================================
 namespace {
-struct GsParamDef { const char* suffix; const char* label; float mn, mx, step, def; int dec; };
-// prop = persist.gammaos.shader.<suffix>. Ranges/steps/defaults mirror ShaderControl.
-const GsParamDef kCrtParams[] = {
-    {"crt-simple.scan_px",        "Scanline Size",      1.0f, 12.0f,  0.1f,   4.0f, 1},
-    {"crt-simple.scan_strength",  "Scanline Strength",  0.0f, 1.0f,   0.01f,  0.40f,2},
-    {"crt-simple.curv",           "Curvature",          0.0f, 0.1f,   0.001f, 0.03f,3},
-    {"crt-simple.vignette",       "Vignette",           0.0f, 0.4f,   0.004f, 0.01f,3},
-    {"crt-simple.edge_soft_px",   "Edge Softness",      0.0f, 32.0f,  0.1f,   4.0f, 1},
-    {"crt-simple.blur_intensity", "Blur Intensity",     0.0f, 1.0f,   0.01f,  0.0f, 2},
-};
-const GsParamDef kLcd3xParams[] = {
-    {"lcd3x.brighten_scanlines",  "Brighten Scanlines", 1.0f, 10.0f,  0.01f,  4.0f, 2},
-    {"lcd3x.brighten_lcd",        "Brighten LCD",       1.0f, 10.0f,  0.01f,  4.0f, 2},
-    {"lcd3x.grid_px_x",           "Grid Width",         1.0f, 32.0f,  0.1f,   4.0f, 1},
-    {"lcd3x.grid_px_y",           "Grid Height",        1.0f, 32.0f,  0.1f,   4.0f, 1},
-};
-const GsParamDef kLcdParams[] = {
-    {"lcd.response_time",         "Response Time",      0.0f, 0.78f,  0.01f,  0.0f, 2},
-    {"lcd.scan_strength",         "Scanline Strength",  0.0f, 1.0f,   0.01f,  0.20f,2},
-    {"lcd.subpixel_strength",     "Subpixel Strength",  0.0f, 1.0f,   0.01f,  0.40f,2},
-    {"lcd.gap_strength",          "Gap Strength",       0.0f, 1.0f,   0.01f,  0.10f,2},
-    {"lcd.gap_px",                "Gap Size",           0.0f, 0.45f,  0.01f,  0.05f,2},
-};
-const GsParamDef kBlurParams[] = {
-    {"blurfill.sigma",            "Blur Amount",        0.1f, 64.0f,  0.1f,   12.0f,1},
-    {"blurfill.blur_scale",       "Blur Scale",         0.25f,4.0f,   0.01f,  1.0f, 2},
-    {"blurfill.edge_px",          "Edge Width",         1.0f, 4096.0f,1.0f,   160.0f,0},
-    {"blurfill.feather_px",       "Feather",            0.0f, 1024.0f,1.0f,   40.0f,0},
-    {"blurfill.strength",         "Strength",           0.0f, 1.0f,   0.01f,  1.0f, 2},
-    {"blurfill.res_scale",        "Resolution",         0.1f, 1.0f,   0.01f,  0.5f, 2},
-    {"blurfill.luma_threshold",   "Luma Threshold",     0.0f, 0.3f,   0.001f, 0.06f,3},
-};
-struct GsType { const char* label; const char* type; };
-const GsType kShaderTypes[] = {
-    {"Off",             ""},
-    {"CRT",             "crt-simple"},
-    {"LCD3x",           "lcd3x"},
-    {"LCD",             "lcd-shader"},
-    {"Blur Fill",       "blur-fill"},
-    {"4:3 Cropped",     "4x3-cropped"},
-    {"8:7 Cropped",     "8x7-cropped"},
-    {"Custom (Vulkan)", "custom-vk"},
-    {"Custom (GLSL)",   "custom-gl"},
-};
-const int kNumShaderTypes = (int)(sizeof(kShaderTypes) / sizeof(kShaderTypes[0]));
+// The types, the built-in parameters, the option lists, the parameter files and the status values
+// are the shared model's (shade/GlobalShaderModel.h), which Linux's shader runner compiles too, so
+// this menu shows what the screen renders on both platforms (OA-72, OA-73). A menu row's index is a
+// gs_menu_type index (Off first).
+const int kNumShaderTypes = GS_MENU_COUNT;
 const char* kShaderMetaDir  = "/data/media/0/GammaShader";
-const char* kShaderMetaPath = "/data/media/0/GammaShader/.shader_param_meta";
-const char* kShaderValsPath = "/data/media/0/GammaShader/.shader_params";
+const char* kShaderMetaPath = "/data/media/0/GammaShader/" GS_PARAM_META_FILE;
+const char* kShaderValsPath = "/data/media/0/GammaShader/" GS_PARAM_VALUES_FILE;
 // Roots the custom-preset browser starts from. nano runs as root so it can read all
 // of these (including the RetroArch app-private library); SurfaceFlinger then loads
 // the chosen preset from the same path directly (it holds DAC_READ_SEARCH). The
@@ -11562,106 +11529,104 @@ const GsRoot kShaderRoots[] = {
     {"/data/media/0/RetroArch/config",                 "RetroArch Presets", true},
 };
 const int kNumShaderRoots = (int)(sizeof(kShaderRoots) / sizeof(kShaderRoots[0]));
-static const GsParamDef* gsBuiltinParams(const std::string& type, int& n) {
-    if (type == "crt-simple") { n = 6; return kCrtParams; }
-    if (type == "lcd3x")      { n = 4; return kLcd3xParams; }
-    if (type == "lcd-shader") { n = 5; return kLcdParams; }
-    if (type == "blur-fill")  { n = 7; return kBlurParams; }
-    n = 0; return nullptr;
+
+// An option chooser row's spec, "key|v1:l1,v2:l2,...|title", from one of the shared lists.
+std::string gsOptSpec(const char* key, const gs_option* opts, int n, const char* title) {
+    std::string spec = std::string(key) + "|";
+    for (int i = 0; i < n; i++) {
+        if (i) spec += ",";
+        spec += std::string(opts[i].value) + ":" + opts[i].label;
+    }
+    return spec + "|" + title;
+}
+
+std::string gsFormat(float v, int decimals) {
+    char buf[48];
+    gs_format_value(v, decimals, buf, sizeof(buf));
+    return buf;
 }
 } // namespace
 
+// The canonical name of the shader that is on, "" when it is off. A stored type the renderer does
+// not know is returned as stored, so the menu stars no row and offers nothing to configure.
 std::string NanoMenu::shaderCurType() {
-    char en[PROPERTY_VALUE_MAX]; property_get("persist.gammaos.shader.enable", en, "0");
-    bool on = (!strcmp(en, "1") || !strcmp(en, "true"));
-    if (!on) return "";
-    char ty[PROPERTY_VALUE_MAX]; property_get("persist.gammaos.shader.type", ty, "crt-simple");
-    // Canonicalize the few aliases SF accepts.
-    std::string t = ty;
-    if (t == "lcd_shader" || t == "lcdshader" || t == "lcd") t = "lcd-shader";
-    if (t == "blurfill" || t == "blur_fill") t = "blur-fill";
-    return t;
+    const gs_type t = gsCurType();
+    if (t == GS_TYPE_OFF) return "";
+    if (t == GS_TYPE_UNKNOWN) {
+        char ty[PROPERTY_VALUE_MAX] = {};
+        property_get("persist.gammaos.shader.type", ty, "");
+        return ty;
+    }
+    return gs_type_name(t);
 }
 
 std::string NanoMenu::shaderTypeLabel() {
     std::string t = shaderCurType();
     if (t.empty()) return "Off";
-    for (int i = 1; i < kNumShaderTypes; i++)
-        if (t == kShaderTypes[i].type) return kShaderTypes[i].label;
-    return t;
+    const gs_type g = gs_type_parse(t.c_str());
+    return g == GS_TYPE_UNKNOWN ? t : std::string(gs_type_label(g));
 }
 
 bool NanoMenu::isCustomShaderType(const std::string& t) {
-    return t == "custom" || t == "custom-vk" || t == "custom-gl";
+    return !t.empty() && gs_type_is_custom(gs_type_parse(t.c_str()));
 }
 
-// Populate mShaderParams for the active shader: builtin -> from the static tables
-// (current value read from the prop, default fallback); custom -> from the meta file.
+// Populate mShaderParams for the active shader: builtin -> the shared table's menu rows, each at the
+// value the screen shows (the renderengine's parse and clamp, gs_param_parse); custom -> from the
+// meta file.
 void NanoMenu::shaderLoadParams() {
     mShaderParams.clear();
-    std::string type = shaderCurType();
-    int n = 0; const GsParamDef* defs = gsBuiltinParams(type, n);
-    if (defs) {
-        for (int i = 0; i < n; i++) {
+    const gs_type type = gsCurType();
+    int n = 0;
+    const int first = gs_param_first(type, &n);
+    if (first >= 0) {
+        for (int i = first; i < first + n; i++) {
+            const gs_param_row* r = gs_param_row_get(i);
+            if (!r->in_menu) continue;
             ShaderParam p;
-            p.id = defs[i].suffix; p.label = defs[i].label;
-            p.mn = defs[i].mn; p.mx = defs[i].mx; p.step = defs[i].step; p.dec = defs[i].dec;
-            p.def = defs[i].def; p.isFile = false;
-            std::string key = std::string("persist.gammaos.shader.") + defs[i].suffix;
-            char buf[PROPERTY_VALUE_MAX]; property_get(key.c_str(), buf, "");
-            p.cur = buf[0] ? strtof(buf, nullptr) : defs[i].def;
-            if (p.cur < p.mn) p.cur = p.mn; if (p.cur > p.mx) p.cur = p.mx;
+            p.id = r->suffix; p.label = r->label;
+            p.mn = r->min; p.mx = r->max; p.step = r->step; p.dec = r->decimals;
+            p.def = r->def; p.isFile = false;
+            std::string key = std::string(GS_KEY_PREFIX) + r->suffix;
+            char buf[PROPERTY_VALUE_MAX] = {}; property_get(key.c_str(), buf, "");
+            p.cur = gs_param_parse(r, buf);
             mShaderParams.push_back(p);
         }
-    } else if (isCustomShaderType(type)) {
+    } else if (gs_type_is_custom(type)) {
         loadShaderParamMeta();
     }
 }
 
 // Read /data/media/0/GammaShader/.shader_param_meta (id|desc|initial|min|max|step),
-// then overlay any current overrides from .shader_params (id=value).
+// then overlay any current overrides from .shader_params (id=value), both by the shared readers.
 void NanoMenu::loadShaderParamMeta() {
     mShaderParams.clear();
     FILE* f = fopen(kShaderMetaPath, "r");
     if (!f) return;
     char line[1024];
     while (fgets(line, sizeof(line), f)) {
-        // strip newline
         char* nl = strchr(line, '\n'); if (nl) *nl = '\0';
-        if (line[0] == '\0') continue;
-        // split on '|' into up to 6 fields
-        std::vector<std::string> parts; parts.reserve(6);
-        const char* s = line; const char* p = s;
-        while (true) {
-            const char* bar = strchr(p, '|');
-            if (!bar || parts.size() == 5) { parts.push_back(std::string(p)); break; }
-            parts.push_back(std::string(p, bar - p)); p = bar + 1;
-        }
-        if (parts.size() < 6) continue;
+        gs_param_meta m;
+        if (!gs_param_meta_parse(line, strlen(line), &m)) continue;
         ShaderParam sp;
-        sp.id = parts[0]; sp.label = parts[1];
-        sp.def = strtof(parts[2].c_str(), nullptr);
-        sp.mn  = strtof(parts[3].c_str(), nullptr);
-        sp.mx  = strtof(parts[4].c_str(), nullptr);
-        sp.step = strtof(parts[5].c_str(), nullptr);
-        if (sp.step <= 0.0f) sp.step = (sp.mx - sp.mn) / 100.0f;
-        if (sp.step <= 0.0f) sp.step = 0.01f;
+        sp.id = m.id; sp.label = m.desc;
+        sp.def = m.initial; sp.mn = m.min; sp.mx = m.max; sp.step = m.step; sp.dec = m.decimals;
         sp.cur = sp.def; sp.isFile = true;
-        // decimals from the step magnitude
-        sp.dec = (sp.step >= 1.0f) ? 0 : (sp.step >= 0.1f ? 1 : (sp.step >= 0.01f ? 2 : 3));
         mShaderParams.push_back(sp);
     }
     fclose(f);
-    // Overlay current overrides.
+    // Overlay current overrides: the value the chains use, unclamped, as they read it.
     FILE* v = fopen(kShaderValsPath, "r");
     if (v) {
-        while (fgets(line, sizeof(line), v)) {
-            char* nl = strchr(line, '\n'); if (nl) *nl = '\0';
-            char* eq = strchr(line, '='); if (!eq) continue;
-            *eq = '\0'; std::string id = line; float val = strtof(eq + 1, nullptr);
-            for (auto& sp : mShaderParams) if (sp.id == id) { sp.cur = val; break; }
-        }
+        std::string text;
+        size_t got;
+        while ((got = fread(line, 1, sizeof(line), v)) > 0) text.append(line, got);
         fclose(v);
+        size_t pos = 0;
+        char id[GS_PARAM_ID_MAX];
+        float val = 0.0f;
+        while (gs_param_values_next(text.data(), text.size(), &pos, id, sizeof(id), &val))
+            for (auto& sp : mShaderParams) if (sp.id == id) { sp.cur = val; break; }
     }
 }
 
@@ -11671,8 +11636,12 @@ void NanoMenu::writeShaderParams() {
     std::string tmp = std::string(kShaderValsPath) + ".tmp";
     FILE* f = fopen(tmp.c_str(), "w");
     if (!f) return;
-    for (const auto& p : mShaderParams)
-        if (p.isFile) fprintf(f, "%s=%s\n", p.id.c_str(), ps3FormatNum(p.cur, p.dec).c_str());
+    for (const auto& p : mShaderParams) {
+        if (!p.isFile) continue;
+        char line[GS_PARAM_ID_MAX + 64];
+        gs_param_values_line(p.id.c_str(), p.cur, p.dec, line, sizeof(line));
+        fputs(line, f);
+    }
     fflush(f); fsync(fileno(f)); fclose(f);
     chmod(tmp.c_str(), 0666);
     rename(tmp.c_str(), kShaderValsPath);
@@ -11684,23 +11653,23 @@ void NanoMenu::shaderApplyParamLive(int idx) {
     if (p.isFile) {
         writeShaderParams();
     } else {
-        std::string key = std::string("persist.gammaos.shader.") + p.id;
-        property_set(key.c_str(), ps3FormatNum(p.cur, p.dec).c_str());
+        std::string key = std::string(GS_KEY_PREFIX) + p.id;
+        property_set(key.c_str(), gsFormat(p.cur, p.dec).c_str());
     }
     mDisplayDirty = true;
 }
 
 void NanoMenu::shaderApplyType(int sel) {
     if (sel < 0 || sel >= kNumShaderTypes) return;
-    const GsType& t = kShaderTypes[sel];
-    if (t.type[0] == '\0') {
+    const gs_type t = gs_menu_type(sel);
+    if (t == GS_TYPE_OFF) {
         property_set("persist.gammaos.shader.enable", "0");
     } else {
-        property_set("persist.gammaos.shader.type", t.type);
+        property_set("persist.gammaos.shader.type", gs_type_name(t));
         property_set("persist.gammaos.shader.enable", "1");
         // Entering a custom mode: arm the meta poll so the Parameters row can pick up
         // the dynamic params once SurfaceFlinger loads the preset and publishes them.
-        if (isCustomShaderType(t.type)) {
+        if (gs_type_is_custom(t)) {
             unlink(kShaderMetaPath);
             mShaderMetaDeadlineMs = (long)android::uptimeMillis() + 4000;
         }
@@ -11711,14 +11680,17 @@ void NanoMenu::shaderApplyType(int sel) {
 }
 
 void NanoMenu::shaderResetActive() {
-    std::string type = shaderCurType();
-    int n = 0; const GsParamDef* defs = gsBuiltinParams(type, n);
-    if (defs) {
-        for (int i = 0; i < n; i++) {
-            std::string key = std::string("persist.gammaos.shader.") + defs[i].suffix;
-            property_set(key.c_str(), ps3FormatNum(defs[i].def, defs[i].dec).c_str());
+    const gs_type type = gsCurType();
+    int n = 0;
+    const int first = gs_param_first(type, &n);
+    if (first >= 0) {
+        for (int i = first; i < first + n; i++) {
+            const gs_param_row* r = gs_param_row_get(i);
+            if (!r->in_menu) continue;   // a key no menu offers keeps its value
+            std::string key = std::string(GS_KEY_PREFIX) + r->suffix;
+            property_set(key.c_str(), gsFormat(r->def, r->decimals).c_str());
         }
-    } else if (isCustomShaderType(type)) {
+    } else if (gs_type_is_custom(type)) {
         // Clear the overrides file so native falls back to each param's initial value.
         FILE* f = fopen(kShaderValsPath, "w"); if (f) fclose(f);
     }
@@ -11806,32 +11778,33 @@ void NanoMenu::externalDisplayTick() {
 
 void NanoMenu::buildShaderSubmenu(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Global Shaders"; out.screenKind = 0;
-    std::string type = shaderCurType();
+    const gs_type type = gsCurType();
     // W26-shaders: a platform whose custom engines do not run yet offers neither the custom types
     // nor their rows (Cap::CustomShaders); a custom type stored on such a platform shows no rows.
     const bool customOffered = nanoplat::get().has(nanoplat::Cap::CustomShaders);
-    bool custom = isCustomShaderType(type);
+    const bool custom = gs_type_is_custom(type) != 0;
     auto act = [&](const char* label, int qa, const std::string& val, int icon) {
         Ps3Item it; it.label = label; it.kind = PS3_QUICK; it.a = qa;
         if (!val.empty()) it.value = val;
         it.iconTex = iconTexForIcon(icon); it.nmapTex = nmapForIcon(icon); it.iconR = it.iconG = it.iconB = 1.0f;
         out.items.push_back(it);
     };
-    // The shaders themselves, the selected one starred. b holds the kShaderTypes index, so a
+    // The shaders themselves, the selected one starred. b holds the gs_menu_type index, so a
     // skipped type does not shift the pick; sel is the row's own index.
     for (int i = 0; i < kNumShaderTypes; i++) {
-        const char* ty = kShaderTypes[i].type;
-        if (!customOffered && isCustomShaderType(ty)) continue;
-        std::string lbl = trDyn(kShaderTypes[i].label);
-        const bool on = (i == 0) ? type.empty() : type == ty;
+        const gs_type ty = gs_menu_type(i);
+        if (!customOffered && gs_type_is_custom(ty)) continue;
+        std::string lbl = trDyn(gs_type_label(ty));
+        const bool on = type == ty;
         if (on) lbl += "  \xE2\x98\x85";   // ★
         act(lbl.c_str(), QA_SHADER_PICK, on ? "Active" : "", 22);
         out.items.back().b = i;
         if (on) out.sel = (int)out.items.size() - 1;
     }
-    if (type.empty()) return;   // Off: nothing else to configure
+    if (type == GS_TYPE_OFF) return;   // Off: nothing else to configure
+    if (type == GS_TYPE_UNKNOWN) return;   // a type the renderer does not draw
     if (custom && !customOffered) return;   // a custom type this platform cannot run
-    if (type == "4x3-cropped" || type == "8x7-cropped") return;   // nothing to configure
+    if (gs_type_is_crop(type)) return;   // nothing to configure
     if (custom) {
         // Empty payload -> the browser opens at the RetroArch subfolder for this type;
         // the row's inline value (the current preset name) comes from resolvePs3ItemValue.
@@ -11840,14 +11813,17 @@ void NanoMenu::buildShaderSubmenu(Ps3Level& out) {
         // (~240 lines for CRT/LCD so scanlines/grids show, full for everything
         // else); "Full" always renders at full resolution; the fractions set an
         // explicit low base resolution (lower = coarser + faster).
+        int nOpts = 0;
+        const gs_option* opts = gs_res_scale_options(&nOpts);
         act("Resolution Scale", QA_SHADER_OPT_MENU,
-            std::string("persist.gammaos.shader.custom.res_scale|auto:Auto,full:Full,1/2:1/2,1/3:1/3,1/4:1/4,1/6:1/6,1/8:1/8|Resolution Scale"), 22);
+            gsOptSpec(GS_KEY_PREFIX "custom.res_scale", opts, nOpts, "Resolution Scale"), 22);
         // Scanline / effect density. Decoupled from Resolution Scale: this sets how
         // coarse the CRT scanlines / LCD grid look (a lower advertised source height)
         // while the content stays sharp at the Resolution Scale above. "Off" ties the
         // effect back to the base resolution.
+        opts = gs_scanline_density_options(&nOpts);
         act("Scanline Density", QA_SHADER_OPT_MENU,
-            std::string("persist.gammaos.shader.custom.scanline_density|auto:Auto,fine:Fine,coarse:Coarse,off:Off|Scanline Density"), 22);
+            gsOptSpec(GS_KEY_PREFIX "custom.scanline_density", opts, nOpts, "Scanline Density"), 22);
     }
     act("Parameters", QA_SHADER_PARAMS, std::string(), 22);
     // Also surface the reset at the top level so it is discoverable without
@@ -11860,8 +11836,8 @@ void NanoMenu::buildShaderSubmenu(Ps3Level& out) {
 void NanoMenu::buildShaderParamsSubmenu(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Parameters"; out.screenKind = 0;
     shaderLoadParams();
-    std::string type = shaderCurType();
-    if (isCustomShaderType(type) && mShaderParams.empty()) {
+    const gs_type type = gsCurType();
+    if (gs_type_is_custom(type) && mShaderParams.empty()) {
         // Meta not published yet (SF still loading, or no preset chosen).
         Ps3Item it; it.label = (readSettingValue(SettingSource::kProp,
             "persist.gammaos.shader.custom.preset", "").empty())
@@ -11879,9 +11855,11 @@ void NanoMenu::buildShaderParamsSubmenu(Ps3Level& out) {
         out.items.push_back(it);
     }
     // Blur Fill has a discrete orientation option in addition to its sliders.
-    if (type == "blur-fill") {
+    if (type == GS_TYPE_BLUR_FILL) {
         Ps3Item it; it.label = "Orientation"; it.kind = PS3_QUICK; it.a = QA_SHADER_OPT_MENU;
-        it.value = "persist.gammaos.shader.blurfill.orientation|auto:Auto,vertical:Vertical,horizontal:Horizontal|Orientation";
+        int nOpts = 0;
+        const gs_option* opts = gs_blur_orientation_options(&nOpts);
+        it.value = gsOptSpec(GS_KEY_PREFIX "blurfill.orientation", opts, nOpts, "Orientation");
         it.iconTex = iconTexForIcon(22); it.nmapTex = nmapForIcon(22); it.iconR = it.iconG = it.iconB = 1.0f;
         out.items.push_back(it);
     }
@@ -11913,13 +11891,14 @@ void NanoMenu::openShaderDisclaimer() {
     mPs3DlgActive = true; mPs3DlgAnim = 0.0f; mPs3DlgClosing = false; mPs3DlgBlurValid = false;
 }
 
-// Uses shader type SEL (a kShaderTypes index). Switching from Off or a built-in shader to a
+// Uses shader type SEL (a gs_menu_type index). Switching from Off or a built-in shader to a
 // custom one first shows a compatibility notice the user must accept; opening it is deferred a
 // frame so a closing dialog does not clobber it.
 void NanoMenu::shaderChooseType(int sel) {
     if (sel < 0 || sel >= kNumShaderTypes) return;
-    if (isCustomShaderType(kShaderTypes[sel].type) && !nanoplat::get().has(nanoplat::Cap::CustomShaders)) return;
-    if (isCustomShaderType(kShaderTypes[sel].type) && !isCustomShaderType(shaderCurType())) {
+    const bool custom = gs_type_is_custom(gs_menu_type(sel)) != 0;
+    if (custom && !nanoplat::get().has(nanoplat::Cap::CustomShaders)) return;
+    if (custom && !gs_type_is_custom(gsCurType())) {
         mShaderPendingTypeSel = sel;
         mShaderDisclaimerArm = true;
     } else {

@@ -425,7 +425,7 @@ int ccActState(int act, bool sleeping) {
                          if (!strcmp(v, "max"))       return 2;
                          return 0;
         case A_SPLITBRI: return property_get_int32("persist.gammaos.multidisplay.split_brightness", 0) ? 1 : 0;
-        case A_SHADER:   return property_get_int32("persist.gammaos.shader.enable", 0) ? 1 : 0;
+        case A_SHADER:   return property_get_bool("persist.gammaos.shader.enable", false) ? 1 : 0;
         case A_EQ:       return property_get_int32("persist.sys.gammaeq.enable", 0) ? 1 : 0;
         case A_MOUSE:    return property_get_int32("sys.gammaos.gamepad.mouse_active", 0) ? 1 : 0;
         case A_WIFI:     return sCc.wifiOn ? 1 : 0;
@@ -1652,7 +1652,8 @@ void NanoMenu::ccOnTap(float px, float py) {
                     break;
                 }
                 case A_SHADER: {
-                    int on = property_get_int32("persist.gammaos.shader.enable", 0);
+                    // GetBoolProperty's reading, as SurfaceFlinger and the Quick Menu read it.
+                    int on = property_get_bool("persist.gammaos.shader.enable", false);
                     property_set("persist.gammaos.shader.enable", on ? "0" : "1");
                     break;
                 }
