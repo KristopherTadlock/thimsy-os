@@ -58,7 +58,7 @@ Phases (§9):
 Decided on 2026-11-13 (the open questions in §10):
 
 - **Two chords.** Anbernic + the bottom button opens the map everywhere: over a game or app, and in Nano's own menus. Start + Select + the bottom button also opens it, but **only in Nano's own menus** (any theme, and the overlay raised as the launcher), never over a game, where it is a common in-game combination. `bmap::Trigger {kFunctionSouth, kStartSelectSouth}`, `bmap::Where {kNanoMenus, kOverGame}` and `bmap::triggerOpens(t, w)` hold the rule; unit-tested (`ButtonMapTrigger.*`).
-- **No pause.** Over a game the map is the Quick Menu's kind of overlay: it takes the game's input while it is up, and the game keeps running (`bmap::kPausesGame = false`, `kBlocksGameInput = true`). That includes drastic-nano.
+- **Pause (OA-71, 2026-11-30; replaces the 2026-11-13 "no pause").** Over a game the map is the Quick Menu's kind of overlay: it takes the game's input while it is up, and the game is paused, as under the Quick Menu (`bmap::kPausesGame = true`, `kBlocksGameInput = true`; the overlay's one hold, `nano/NanoOverlayPause.h`, HOTKEYS.md "The game pauses under the overlay"). drastic-nano, if it returns, would call `DrasticRunner::pauseToggle` from its own overlay.
 - **Gammapad is never turned on** by the map (`bmap::kTurnsOnGammapad = false`). In a browser with gammapad off the controls list is still shown, greyed, with one hint line saying what to turn on (§8).
 
 ### 1.1 Which keycode the bottom button sends
@@ -728,7 +728,7 @@ The frame is rendered at the scroll position. While moving (drag, fling), items 
   - Minima: card colours, rounded.
   - See `nano/NanoBiosUi.cpp:804-858`. The palette is passed into `NanoButtonMapArt` as part of the scene, so the CPU-drawn panel matches.
 - **Over a game.** The overlay layer is up with `drop_input=1`, so the game gets no input (`nano/NanoMenuOverlay.cpp:559-564`), the same as the Quick Menu.
-- **No pause (decided).** The map does not pause the game: the game keeps running under the scrim with its input dropped, exactly as under the Quick Menu (`overlayPauseApp` is gated off, `persist.gammaos.nano.overlay.pause`, `nano/NanoMenuOverlay.cpp:333-344`). drastic-nano does the same. `NanoPauseActivity` is not used.
+- **Pause (OA-71, replacing the decided "no pause").** The map pauses the game, as the Quick Menu does: `overlayShow` holds the game for the whole raise once the map has something to show (`overlaypause::kReasonMenu`), and `overlayHide` resumes it, through `nanoplat::GamePause` (`nano/platform/firmware/GamePause.cpp`: ShaderControl's `NanoPauseActivity` by default, RetroArch's command port where it answers). The setting is `persist.gammaos.nano.overlay.pause`, default on. Opened from the Quick Menu the map keeps the menu's pause.
 - **Picture.** The CPU renderer draws the whole panel once per open, and again on page / view / theme change, into an RGBA buffer. It is uploaded as one texture and drawn over a dim quad (`drawQuad(0,0,W,H,0,0,0,dimA)`). Nothing animates per frame except the fade-in, so the cost is one rasterisation, about 5-20 ms on the A55 at 720x720, done on open.
 - **Header.** Console name, then "emulator · core" (for example "SNES · RetroArch Snes9x"), then the pad in hand ("RG Cube" / "Xbox Wireless Controller"). Under the header there is a one-line source badge: "From your RetroArch settings" / "Default mapping" / "Per-game remap: <name>".
 - **Body.** The drawing with labels (§7.2), or the table.
@@ -997,7 +997,7 @@ Total: about 20-27 working days. Phases 1-2 can start before any device time and
 3. **Over each emulator:** RetroArch (Snes9x, mGBA, Genesis Plus GX 6-button, Beetle PSX analog, mupen64plus), PPSSPP, Dolphin GC and Wii, Azahar, WatermelonDS, Flycast, M64Plus FZ, ARMSX2, ScummVM, Vita3K, hakuX:
    - the right mapping and labels;
    - the game gets no input while the panel is up;
-   - the game keeps running under the panel; B, Start, the chord or a tap outside closes it;
+   - the game is paused under the panel (its audio stops) and resumes when it closes; B, Start, the chord or a tap outside closes it;
    - the game never saw the bottom button.
 4. **RetroArch, three ways:**
    - change a bind in RetroArch's menu, quit, reopen: the overlay follows;
@@ -1035,10 +1035,10 @@ Total: about 20-27 working days. Phases 1-2 can start before any device time and
 | Untrusted file contents (apps write them) | Parser crash in Nano | Readers are bounded (size caps as in `NanoEsdeTheme` limits), and fuzzed (`gammaos_nano_buttonmap_fuzzer`) |
 | Art licence or anchor gaps | Missing drawing | The table fallback is always complete. T5 counts strip rows, so gaps are visible |
 | Golden hashes depend on FreeType/nanosvg versions | Re-bless churn | Same policy as the boot logo; the contact sheet is reviewed by eye |
-| No pause over a game | Something moves in the game while the map is up | Decided by the user: the game keeps running with its input blocked, as under the Quick Menu |
+| The pause over a game (OA-71) | A game that misbehaves when paused through its lifecycle, or the RetroArch pause key's pause lost at the close (`lifecycle`) | The profile's `pause` driver (`none` for a misbehaving app); `retroarch_cmd` keeps RetroArch's own pause once its command port is allowed |
 
 **Open questions: answered by the user on 2026-11-13** (recorded in §1, §6.5, §7.1, §8)
-1. Pause? **No.** The map blocks the game's input and the game keeps running, also in drastic-nano.
+1. Pause? **No** (2026-11-13). **Revised by OA-71 (2026-11-30): yes, as the Quick Menu.** The map blocks the game's input and the game is paused while it is up.
 2. Browser with gammapad off? **The greyed list with the hint line.** Thimsy never turns gammapad on by itself.
 3. Start + Select + bottom? **Yes in Nano's own menus, not in a game.**
 
