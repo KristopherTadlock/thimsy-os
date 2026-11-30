@@ -108,6 +108,7 @@ card_init() {
 	CARDS=$BIN/cards
 	BOARD=
 	CARD_GPU_PACK=
+	CARD_INFO_MIB=
 	CARD_CFG=
 	if [ "$ROLE" = hw ]; then
 		[ -n "$FAMILY" ] || card_die "a hardware pack names its family (hw FAMILY or --family=FAMILY)"
