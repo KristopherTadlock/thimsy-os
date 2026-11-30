@@ -4,6 +4,8 @@ Date: 2026-11-25. Status: design only; nothing in it has been built or run, exce
 
 This is the design the next phases follow: the refactor of Nano for portability (plan Phase 1), the tests, the Android build chain's changes, and the Linux build (plan Phase 2), up to the point where a build would run. It follows `linux_handheld_plan.md` (the plan) and `docs/linux/DECISIONS.md`. Where it refines a decision there, it says so. Claims not checked against code or a source are marked *(guess)*.
 
+**Features Linux is missing.** [`FEATURE-GAPS.md`](FEATURE-GAPS.md) is the list of every Android feature the Linux build lacks, with its status, decision and plan (OA-66 A76). Any step that drops, defers, stubs or hides an Android feature on Linux (a file moved to `[firmware]` or `[dropped-linux]`, a `ShellGate` refusal, a store-only key, a `Cap` reported false) adds a row there in the same commit.
+
 Sources read for it: the plan (sections 0 to 17), `DECISIONS.md`, `android_launcher_plan.md` (sections 1 and Phase 0 results), the applied Nano tree at `work/android-launcher/upstream/frameworks/base/cmds/gammaos-nano` (its `Android.bp`, `NanoMenu.h`, `NanoMenuDrm.h`, `NanoDisplayTarget.h`, `NanoVideo.h`, `NanoMenuUtils.h`, `main.cpp`, `test/`), `tools/android-launcher/`, `tests/run.sh`, `tests/util.py`, `tests/unit/test_nano_units.py`, `tests/fixtures/nano_gtest/`, and `mods/`.
 
 ---
