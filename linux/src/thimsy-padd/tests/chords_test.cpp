@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Thimsy OS contributors
 //
 // The hotkey layer (core/Chords.h; docs/linux/controls.md 6, overlay.md 5.2 and 5.3), with a fake
-// clock. The cases follow HOTKEYS.md (build 43): what a chord does, what is kept from the game, the
-// holds, the hotkey combo and the settings. tests/traces/chords.trace runs the same layer through
-// Merger and a Mirror.
+// clock: what only padd has (several pads at once, withholding, the controller of each action, the
+// menu switching under a held button). The rules both builds share are held to Nano's cases in
+// shared_cases_test.cpp; tests/traces/chords.trace runs the same layer through the daemon's Router.
 #include "core/Chords.h"
 
 #include <linux/input.h>
@@ -132,7 +132,7 @@ TEST_F(ChordsTest, StartSelectAndTheButtonMap) {
 TEST_F(ChordsTest, TheButtonMapIsByPositionAndHotkeysAsGamesSeeThem) {
     ChordConfig c = chords.config();
     c.swap = true;
-    c.save = BTN_A;  // BUTTON_A: bottom without the swap, right with it, as Android's keycode
+    c.save = Phys::South;  // BUTTON_A: bottom without the swap, right with it, as Android's keycode
     chords.setConfig(c);
     key(kPad, BTN_MODE, true, 0);
     key(kPad, BTN_SOUTH, true, 100);  // the bottom button: the Button Map Button, whatever the swap
@@ -198,7 +198,7 @@ TEST_F(ChordsTest, AKeyHeldBeforeTheFunctionButtonPassesUntouched) {
 
 TEST_F(ChordsTest, TheQuitGameButton) {
     ChordConfig c = chords.config();
-    c.quitButton = BTN_NORTH;
+    c.quitButton = Phys::North;
     chords.setConfig(c);
     key(kPad, BTN_MODE, true, 0);
     key(kPad, BTN_NORTH, true, 100);
@@ -310,8 +310,7 @@ TEST_F(ChordsTest, TheComboIsNoChordAcrossPadsOrWithAnotherButtonHeld) {
 
 TEST_F(ChordsTest, AStickClickComboNeedsItsWindow) {
     ChordConfig c = chords.config();
-    c.combo[0] = BTN_THUMBL;
-    c.combo[1] = BTN_THUMBR;
+    ASSERT_TRUE(android::hkcombo::parse("BUTTON_THUMBL+BUTTON_THUMBR", &c.combo));
     chords.setConfig(c);
     key(kPad, BTN_THUMBL, true, 0);
     key(kPad, BTN_THUMBR, true, 500);  // past 200 ms: a sprint, then R3
@@ -335,32 +334,46 @@ TEST_F(ChordsTest, TheComboNeedsBindingsAndHotkeys) {
     EXPECT_TRUE(actions.empty());
 }
 
-TEST(ChordConfig, FromTheStore) {
+TEST_F(ChordsTest, AComboChangeDropsAnArmedChordAtOnce) {
+    key(kPad, BTN_START, true, 0);
+    key(kPad, BTN_SELECT, true, 10);
+    EXPECT_TRUE(chords.comboArmed());
+    EXPECT_EQ(chords.nextDeadlineNs(), 3010 * kMs);
+    ChordConfig c = chords.config();
+    ASSERT_TRUE(android::hkcombo::parse("BUTTON_THUMBL+BUTTON_THUMBR", &c.combo));
+    chords.setConfig(c);  // no key between: the old combo's hold must not fire
+    EXPECT_FALSE(chords.comboArmed());
+    EXPECT_EQ(chords.nextDeadlineNs(), -1);
+    tick(5000);
+    EXPECT_TRUE(actions.empty());
+}
+
+TEST_F(ChordsTest, APadGoingAwayWhileHoldingTheFunctionButtonIsNoTap) {
+    // The router forgets the controller before its mirror reports the releases (core/Router.h).
+    key(2, BTN_MODE, true, 0);
+    chords.controllerGone(2);
+    key(2, BTN_MODE, false, 500);  // the mirror's drop
+    tick(5000);
+    EXPECT_TRUE(actions.empty());
+    // The built-in pad's function button is a first press again.
+    key(kPad, BTN_MODE, true, 6000);
+    key(kPad, BTN_MODE, false, 6100);
+    EXPECT_EQ(actions, Strings{"summon 1 -1"});
+}
+
+// Which store key feeds which setting (the values' own rules are Nano's: hkcombo::resolve and
+// boolValue, NanoPadStandard.h's standardSettingButton, held to cases.json elsewhere).
+TEST(ChordConfig, EachStoreKeyReachesItsSetting) {
     std::map<std::string, std::string> p;
     auto prop = [&](const std::string& k) {
         auto it = p.find(k);
         return it == p.end() ? std::string() : it->second;
     };
-    ChordConfig d = chordConfigFrom(prop, BTN_MODE, true);
-    EXPECT_EQ(d.hotkey, BTN_MODE);
-    EXPECT_TRUE(d.hotkeysEnabled);
-    EXPECT_EQ(d.save, BTN_TR);
-    EXPECT_EQ(d.load, BTN_TL);
-    EXPECT_EQ(d.fastForward, BTN_TR2);
-    EXPECT_EQ(d.rewind, BTN_TL2);
-    EXPECT_EQ(d.quitButton, -1);
-    EXPECT_TRUE(d.quitHold);
-    EXPECT_EQ(d.buttonMap, BTN_SOUTH);
-    EXPECT_EQ(d.combo[0], BTN_START);
-    EXPECT_EQ(d.combo[1], BTN_SELECT);
-    EXPECT_TRUE(d.bindings);
-    EXPECT_FALSE(d.swap);
-
     p["persist.gammaos.hotkeys.enable"] = "0";
-    p["persist.gammaos.hotkeys.save"] = "KEYCODE_BUTTON_Y";
-    p["persist.gammaos.hotkeys.load"] = "DPAD_UP";      // a hat on padd's devices: none
-    p["persist.gammaos.hotkeys.rewind"] = "NONE";
-    p["persist.gammaos.hotkeys.fastforward"] = "bogus";  // unknown: the default
+    p["persist.gammaos.hotkeys.save"] = "BUTTON_L1";
+    p["persist.gammaos.hotkeys.load"] = "BUTTON_R1";
+    p["persist.gammaos.hotkeys.fastforward"] = "BUTTON_L2";
+    p["persist.gammaos.hotkeys.rewind"] = "BUTTON_R2";
     p["persist.gammaos.hotkeys.quit"] = "BUTTON_THUMBL";
     p["persist.gammaos.hotkeys.quithold"] = "false";
     p["persist.gammaos.hotkeys.buttonmap"] = "FACE_WEST";
@@ -368,46 +381,52 @@ TEST(ChordConfig, FromTheStore) {
     p["sys.gammaos.bindings.enabled"] = "0";
     p["persist.gammaos.gamepad.abxy_swap"] = "1";
     ChordConfig c = chordConfigFrom(prop, BTN_MODE, true);
+    EXPECT_EQ(c.hotkey, BTN_MODE);
     EXPECT_FALSE(c.hotkeysEnabled);
-    EXPECT_EQ(c.save, BTN_Y);
-    EXPECT_EQ(c.load, -1);
-    EXPECT_EQ(c.rewind, -1);
-    EXPECT_EQ(c.fastForward, BTN_TR2);
-    EXPECT_EQ(c.quitButton, BTN_THUMBL);
+    EXPECT_EQ(c.save, Phys::L1);
+    EXPECT_EQ(c.load, Phys::R1);
+    EXPECT_EQ(c.fastForward, Phys::L2);
+    EXPECT_EQ(c.rewind, Phys::R2);
+    EXPECT_EQ(c.quitButton, Phys::L3);
     EXPECT_FALSE(c.quitHold);
-    EXPECT_EQ(c.buttonMap, BTN_WEST);
-    EXPECT_EQ(c.combo[0], BTN_THUMBR);
-    EXPECT_EQ(c.combo[1], BTN_THUMBL);
+    EXPECT_EQ(c.buttonMap, Phys::West);
+    EXPECT_EQ(c.combo.value(), "BUTTON_THUMBL+BUTTON_THUMBR");
     EXPECT_FALSE(c.bindings);
     EXPECT_TRUE(c.swap);
-
-    // L3 + R3 on a pad without stick clicks is Start + Select, as on Android.
-    c = chordConfigFrom(prop, BTN_MODE, false);
-    EXPECT_EQ(c.combo[0], BTN_START);
-    p["persist.gammaos.hotkeys.combo"] = "NONE";
-    c = chordConfigFrom(prop, BTN_MODE, true);
-    EXPECT_EQ(c.combo[0], -1);
-    // Unset or bad: Start + Select Hotkeys decides (its Off still counts).
-    p["persist.gammaos.hotkeys.combo"] = "BUTTON_START";
+    // The legacy switch decides while the combo is unset, and stickClicks reaches resolve.
+    p.erase("persist.gammaos.hotkeys.combo");
     p["persist.gammaos.hotkeys.startselect"] = "0";
-    c = chordConfigFrom(prop, BTN_MODE, true);
-    EXPECT_EQ(c.combo[0], -1);
-    p.erase("persist.gammaos.hotkeys.startselect");
-    c = chordConfigFrom(prop, BTN_MODE, true);
-    EXPECT_EQ(c.combo[0], BTN_START);
-    EXPECT_EQ(c.combo[1], BTN_SELECT);
+    EXPECT_FALSE(chordConfigFrom(prop, BTN_MODE, true).combo.enabled);
+    p["persist.gammaos.hotkeys.combo"] = "BUTTON_THUMBL+BUTTON_THUMBR";
+    EXPECT_EQ(chordConfigFrom(prop, BTN_MODE, false).combo.value(), "BUTTON_START+BUTTON_SELECT");
+    // The protocol header's key is NanoHotkeyCombo.h's.
+    EXPECT_STREQ(thimsy::padd::kHotkeyComboKey, android::hkcombo::kProp);
+    EXPECT_STREQ(thimsy::padd::kHotkeyStartSelectKey, android::hkcombo::kLegacyProp);
 }
 
-TEST(ChordConfig, Names) {
-    EXPECT_EQ(hotkeyButtonCode("BUTTON_R1"), std::optional<int>(BTN_TR));
-    EXPECT_EQ(hotkeyButtonCode("KEYCODE_BUTTON_X"), std::optional<int>(BTN_X));
-    EXPECT_EQ(hotkeyButtonCode("NONE"), std::optional<int>(-1));
-    EXPECT_EQ(hotkeyButtonCode("DPAD_LEFT"), std::optional<int>(-1));
-    EXPECT_FALSE(hotkeyButtonCode("FACE_SOUTH").has_value());
-    EXPECT_EQ(buttonMapCode("FACE_SOUTH"), std::optional<int>(BTN_SOUTH));
-    EXPECT_EQ(buttonMapCode("BUTTON_L1"), std::optional<int>(BTN_TL));
-    EXPECT_FALSE(buttonMapCode("").has_value());
-    EXPECT_TRUE(propBool("on", false));
-    EXPECT_FALSE(propBool("n", true));
-    EXPECT_TRUE(propBool("", true));
+// controls.md test 37: a hotkey set to Y fires on the top button on every pad, as BUTTON_Y does on
+// Android. The Thimsy Gamepad sends the top button as BTN_NORTH (307, the code BTN_X has).
+TEST(ChordConfig, YIsTheTopButton) {
+    std::map<std::string, std::string> p = {{"persist.gammaos.hotkeys.save", "KEYCODE_BUTTON_Y"},
+                                            {"persist.gammaos.hotkeys.load", "BUTTON_X"},
+                                            {"persist.gammaos.hotkeys.rewind", "DPAD_UP"},
+                                            {"persist.gammaos.hotkeys.fastforward", "bogus"}};
+    auto prop = [&](const std::string& k) {
+        auto it = p.find(k);
+        return it == p.end() ? std::string() : it->second;
+    };
+    ChordConfig c = chordConfigFrom(prop, BTN_MODE, true);
+    EXPECT_EQ(c.save, Phys::North);
+    EXPECT_EQ(c.load, Phys::West);
+    EXPECT_EQ(c.rewind, Phys::kCount);       // the d-pad is a hat, never a key
+    EXPECT_EQ(c.fastForward, Phys::kCount);  // a name no button sends: none, as Nano's settingButton
+    Chords chords(c);
+    chords.setGameRunning(true);
+    std::vector<ChordAction> out;
+    chords.keys(Chords::kBuiltIn, {{BTN_MODE, true}}, 0, &out);
+    EXPECT_TRUE(chords.keys(Chords::kBuiltIn, {{BTN_WEST, true}}, 10 * kMs, &out).count(BTN_WEST));
+    chords.keys(Chords::kBuiltIn, {{BTN_NORTH, true}}, 20 * kMs, &out);
+    ASSERT_EQ(out.size(), 2u);
+    EXPECT_EQ(out[0].hotkey, "load_state");  // the left button: X
+    EXPECT_EQ(out[1].hotkey, "save_state");  // the top button: Y
 }

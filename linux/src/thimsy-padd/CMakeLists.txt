@@ -9,6 +9,11 @@
 # Buildroot's staging directory, where libthimsy's recipe installs it); the repository's
 # ../../../libthimsy when this is a checkout (Buildroot copies only this directory, and finds the
 # staged package first).
+#
+# Nano's shared rule headers (NanoHotkeyCombo.h, NanoDeviceKeysRules.h, NanoPadStandard.h and the
+# NanoButtonMap.h it includes: header only, OA-73) come from THIMSY_NANO_DIR, by default the
+# repository's ../../../nano; Buildroot's recipe unpacks those four from the nano tarball and points
+# THIMSY_NANO_DIR at them.
 cmake_minimum_required(VERSION 3.16)
 project(thimsy-padd VERSION 0.1.0 LANGUAGES CXX)
 
@@ -19,6 +24,13 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(THIMSY_BUILD_TESTS "Build thimsy-padd's unit tests (CTest)" OFF)
 option(THIMSY_PADD_INSTALL_REPLAY "Install padd-replay (a debugging tool) too" OFF)
 set(THIMSY_LIBTHIMSY_SOURCE_DIR "" CACHE PATH "libthimsy's source tree (empty: the installed package)")
+set(THIMSY_NANO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../nano" CACHE PATH
+    "Where Nano's shared rule headers are (NanoHotkeyCombo.h and the others)")
+foreach(_h NanoHotkeyCombo.h NanoDeviceKeysRules.h NanoPadStandard.h NanoButtonMap.h)
+    if(NOT EXISTS "${THIMSY_NANO_DIR}/${_h}")
+        message(FATAL_ERROR "thimsy-padd: ${THIMSY_NANO_DIR}/${_h} not found: set THIMSY_NANO_DIR")
+    endif()
+endforeach()
 
 find_package(Threads REQUIRED)
 
@@ -56,7 +68,7 @@ add_library(padd_core STATIC
     src/io/UinputSink.cpp
     src/io/Control.cpp
 )
-target_include_directories(padd_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(padd_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src ${THIMSY_NANO_DIR})
 target_compile_options(padd_core PRIVATE ${_warn})
 target_link_libraries(padd_core PUBLIC thimsy::thimsy Threads::Threads)
 
@@ -79,7 +91,7 @@ if(THIMSY_BUILD_TESTS)
     enable_testing()
     set(_sanitize -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
     set(_tests input_codes_test calibrate_test padspec_test merger_test rumble_test replay_test io_test
-               padclass_test mirror_test chords_test mappings_test)
+               padclass_test mirror_test chords_test mappings_test shared_cases_test)
     foreach(_t ${_tests})
         add_executable(${_t} tests/${_t}.cpp)
         target_include_directories(${_t} PRIVATE tests)
@@ -89,6 +101,6 @@ if(THIMSY_BUILD_TESTS)
         target_link_libraries(${_t} PRIVATE padd_core thimsy::gtest_standin)
         add_test(NAME ${_t} COMMAND ${_t})
         set_tests_properties(${_t} PROPERTIES ENVIRONMENT
-            "THIMSY_PADD_TRACES=${CMAKE_CURRENT_SOURCE_DIR}/tests/traces")
+            "THIMSY_PADD_TRACES=${CMAKE_CURRENT_SOURCE_DIR}/tests/traces;THIMSY_NANO_FIXTURES=${THIMSY_NANO_DIR}/test/fixtures")
     endforeach()
 endif()

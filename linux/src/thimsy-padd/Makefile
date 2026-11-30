@@ -9,7 +9,10 @@
 #   make clean
 #
 # Same rules as libthimsy/Makefile: out of tree (O, default ~/.cache/thimsy/thimsy-padd), libthimsy
-# compiled from ../../../libthimsy into O as well, a MemAvailable floor, compilers at nice 19 under a
+# compiled from ../../../libthimsy into O as well, Nano's shared rule headers from ../../../nano (NANO:
+# NanoHotkeyCombo.h, NanoDeviceKeysRules.h, NanoPadStandard.h and the NanoButtonMap.h it includes;
+# header only, nothing of Nano is compiled), and the cases both builds are held to from
+# NANO/test/fixtures (THIMSY_NANO_FIXTURES), a MemAvailable floor, compilers at nice 19 under a
 # 3 GiB address space limit, tests under setarch -R (GCC 9's ASan on WSL2) and a timeout. Run it as
 #   nice -n 19 make -C linux/src/thimsy-padd -j1 check
 
@@ -20,12 +23,13 @@ TEST_TIMEOUT ?= 120
 
 SRC := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 LIBTHIMSY ?= $(abspath $(SRC)/../../../libthimsy)
+NANO ?= $(abspath $(SRC)/../../../nano)
 CXX ?= g++
 AR ?= ar
 
 STD := -std=c++17
 WARN := -Wall -Wextra -Werror
-INC := -I$(SRC)/src -I$(LIBTHIMSY)/include
+INC := -I$(SRC)/src -I$(LIBTHIMSY)/include -I$(NANO)
 REL_FLAGS := -O2 -g
 ASAN_FLAGS := -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
 LIBS := -pthread
@@ -35,7 +39,7 @@ CORE_NAMES := core/InputCodes core/PadSpec core/Calibrate core/Merger core/Rumbl
 	core/PadClass core/Players core/Mirror core/Chords core/Mappings
 IO_NAMES := io/EvdevSource io/UinputSink io/Control
 TESTS := input_codes_test calibrate_test padspec_test merger_test rumble_test replay_test io_test \
-	padclass_test mirror_test chords_test mappings_test
+	padclass_test mirror_test chords_test mappings_test shared_cases_test
 
 TRACES := $(sort $(wildcard $(SRC)/tests/traces/*.trace))
 
@@ -45,7 +49,7 @@ padd_objs = $(CORE_NAMES:%=$(O)/$(1)/%.o) $(IO_NAMES:%=$(O)/$(1)/%.o)
 RUN = sh -c 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$$@"' run
 CC_RUN = $(RUN) prlimit --as=$(LIMIT_AS) -- nice -n 19
 TEST_RUN = $(RUN) setarch $$(uname -m) -R timeout $(TEST_TIMEOUT)
-TEST_ENV = THIMSY_PADD_TRACES=$(SRC)/tests/traces ASAN_OPTIONS=detect_leaks=1 \
+TEST_ENV = THIMSY_PADD_TRACES=$(SRC)/tests/traces THIMSY_NANO_FIXTURES=$(NANO)/test/fixtures ASAN_OPTIONS=detect_leaks=1 \
 	UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
 .PHONY: all check clean golden guard

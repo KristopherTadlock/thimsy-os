@@ -2,132 +2,51 @@
 // Copyright (c) 2026 Thimsy OS contributors
 #include "core/Chords.h"
 
-#include <algorithm>
+#include "NanoDeviceKeysRules.h"
 
 namespace padd {
-namespace {
 
-std::string_view withoutKeycodePrefix(std::string_view name) {
-    if (name.substr(0, 8) == "KEYCODE_") name.remove_prefix(8);
-    return name;
-}
-
-struct Named {
-    const char* name;
-    int code;
-};
-
-// Android keycode names (Generic.kl's codes) of the buttons padd's devices send as keys.
-const Named kButtons[] = {
-    {"BUTTON_A", BTN_A},          {"BUTTON_B", BTN_B},          {"BUTTON_X", BTN_X},
-    {"BUTTON_Y", BTN_Y},          {"BUTTON_L1", BTN_TL},        {"BUTTON_R1", BTN_TR},
-    {"BUTTON_L2", BTN_TL2},       {"BUTTON_R2", BTN_TR2},       {"BUTTON_THUMBL", BTN_THUMBL},
-    {"BUTTON_THUMBR", BTN_THUMBR}, {"BUTTON_START", BTN_START}, {"BUTTON_SELECT", BTN_SELECT},
-    {"BUTTON_MODE", BTN_MODE},
-};
-
-// The combo's possible buttons (NanoHotkeyCombo.h's kButtons): Start, Select, L3, R3.
-int comboButton(std::string_view name) {
-    name = withoutKeycodePrefix(name);
-    if (name == "BUTTON_START") return BTN_START;
-    if (name == "BUTTON_SELECT") return BTN_SELECT;
-    if (name == "BUTTON_THUMBL") return BTN_THUMBL;
-    if (name == "BUTTON_THUMBR") return BTN_THUMBR;
-    return -1;
-}
-
-bool isStickClick(int code) { return code == BTN_THUMBL || code == BTN_THUMBR; }
-
-}  // namespace
-
-bool propBool(std::string_view v, bool def) {
-    if (v == "0" || v == "n" || v == "no" || v == "false" || v == "off") return false;
-    if (v == "1" || v == "y" || v == "yes" || v == "true" || v == "on") return true;
-    return def;
-}
-
-std::optional<int> hotkeyButtonCode(std::string_view name) {
-    name = withoutKeycodePrefix(name);
-    if (name == "NONE") return -1;
-    if (name.substr(0, 5) == "DPAD_") return -1;  // a hat on padd's devices, never a key
-    for (const Named& b : kButtons) {
-        if (name == b.name) return b.code;
-    }
-    return std::nullopt;
-}
-
-std::optional<int> buttonMapCode(std::string_view name) {
-    if (name == "FACE_SOUTH") return BTN_SOUTH;
-    if (name == "FACE_EAST") return BTN_EAST;
-    if (name == "FACE_NORTH") return BTN_NORTH;
-    if (name == "FACE_WEST") return BTN_WEST;
-    return hotkeyButtonCode(name);
-}
+namespace devkeys = android::devkeys;
+namespace hkcombo = android::hkcombo;
+namespace bmap = android::bmap;
+namespace pp = thimsy::padd;
 
 ChordConfig chordConfigFrom(const std::function<std::string(const std::string&)>& prop, int hotkey,
                             bool stickClicks) {
     ChordConfig c;
     c.hotkey = hotkey;
-    c.hotkeysEnabled = propBool(prop("persist.gammaos.hotkeys.enable"), true);
-    auto button = [&](const char* key, int def) {
-        std::string v = prop(key);
-        std::optional<int> code = hotkeyButtonCode(v);
-        return v.empty() || !code ? def : *code;
+    c.hotkeysEnabled = hkcombo::boolValue(prop(pp::kHotkeysEnableKey), true);
+    auto button = [&](const char* key, Phys def) {
+        const std::string v = prop(key);
+        return v.empty() ? def : bmap::standardSettingButton(v);
     };
-    c.save = button("persist.gammaos.hotkeys.save", BTN_TR);
-    c.load = button("persist.gammaos.hotkeys.load", BTN_TL);
-    c.fastForward = button("persist.gammaos.hotkeys.fastforward", BTN_TR2);
-    c.rewind = button("persist.gammaos.hotkeys.rewind", BTN_TL2);
-    c.quitButton = button("persist.gammaos.hotkeys.quit", -1);
-    c.quitHold = propBool(prop("persist.gammaos.hotkeys.quithold"), true);
-    {
-        std::string v = prop("persist.gammaos.hotkeys.buttonmap");
-        std::optional<int> code = buttonMapCode(v);
-        c.buttonMap = v.empty() || !code ? BTN_SOUTH : *code;
-    }
-    // The combo, as NanoHotkeyCombo.h's resolve(): two different combo buttons joined by '+', or
-    // NONE; anything else falls back to Start + Select Hotkeys' On (Start + Select) or Off.
-    std::string combo = prop("persist.gammaos.hotkeys.combo");
-    size_t plus = combo.find('+');
-    int a = -1, b = -1;
-    bool parsed = false;
-    if (combo == "NONE") {
-        parsed = true;
-    } else if (plus != std::string::npos && combo.find('+', plus + 1) == std::string::npos) {
-        a = comboButton(std::string_view(combo).substr(0, plus));
-        b = comboButton(std::string_view(combo).substr(plus + 1));
-        parsed = a >= 0 && b >= 0 && a != b;
-    }
-    if (!parsed) {
-        bool on = propBool(prop("persist.gammaos.hotkeys.startselect"), true);
-        a = on ? BTN_START : -1;
-        b = on ? BTN_SELECT : -1;
-    } else if (a >= 0 && (isStickClick(a) || isStickClick(b)) && !stickClicks) {
-        a = BTN_START;
-        b = BTN_SELECT;
-    }
-    c.combo[0] = a;
-    c.combo[1] = b;
-    c.bindings = propBool(prop("sys.gammaos.bindings.enabled"), true);
-    c.swap = propBool(prop("persist.gammaos.gamepad.abxy_swap"), false);
+    c.save = button(pp::kHotkeySaveKey, Phys::R1);
+    c.load = button(pp::kHotkeyLoadKey, Phys::L1);
+    c.fastForward = button(pp::kHotkeyFastForwardKey, Phys::R2);
+    c.rewind = button(pp::kHotkeyRewindKey, Phys::L2);
+    c.quitButton = button(pp::kHotkeyQuitKey, Phys::kCount);
+    c.quitHold = hkcombo::boolValue(prop(pp::kHotkeyQuitHoldKey), true);
+    c.buttonMap = button(pp::kHotkeyButtonMapKey, Phys::South);
+    c.combo = hkcombo::resolve(prop(pp::kHotkeyComboKey), prop(pp::kHotkeyStartSelectKey), stickClicks);
+    c.bindings = hkcombo::boolValue(prop(pp::kBindingsKey), true);
+    c.swap = hkcombo::boolValue(prop(pp::kSwapKey), false);
     return c;
 }
 
 void Chords::setConfig(const ChordConfig& config) {
-    bool comboChanged = config.combo[0] != cfg_.combo[0] || config.combo[1] != cfg_.combo[1];
     cfg_ = config;
-    if (comboChanged) {
-        // A chord made with the old combo is dropped (NanoHotkeyCombo.h's step).
-        combo_ = ComboState();
-        comboHoldAt_ = -1;
-    }
+    // A chord made with another combo is dropped: hkcombo::step does it on the first key after the
+    // change; a key that is no combo button's, let go, does nothing else, so this does it now and
+    // the old combo's hold cannot fire meanwhile.
+    hkcombo::ChordKey none;
+    if (hkcombo::step(combo_, cfg_.combo, none) & hkcombo::kStopHold) comboHoldAt_ = -1;
 }
 
 void Chords::forget() {
     armed_ = false;
     chordUsed_ = false;
     holdAt_ = emergencyAt_ = quitButtonAt_ = comboHoldAt_ = -1;
-    combo_ = ComboState();
+    hkcombo::reset(combo_);
 }
 
 void Chords::setGameRunning(bool on) {
@@ -172,19 +91,16 @@ bool Chords::otherHeld(int controller, uint16_t code, const std::set<int>& excep
     return false;
 }
 
-int Chords::comboSlot(uint16_t code) const {
-    if (!comboEnabled()) return -1;
-    if (code == cfg_.combo[0]) return 0;
-    if (code == cfg_.combo[1]) return 1;
-    return -1;
+Phys Chords::seenAs(uint16_t code) const {
+    const Phys p = bmap::standardPhysOf(code);
+    return cfg_.swap ? bmap::swappedPhys(p) : p;
 }
 
-bool Chords::comboWindow() const { return isStickClick(cfg_.combo[0]) || isStickClick(cfg_.combo[1]); }
-
 bool Chords::isHotkeyButton(uint16_t code) const {
-    int game = cfg_.swap ? swappedFace(code) : code;
-    for (int b : {cfg_.save, cfg_.load, cfg_.fastForward, cfg_.rewind, cfg_.quitButton}) {
-        if (b >= 0 && b == game) return true;
+    const Phys game = seenAs(code);
+    if (game == Phys::kCount) return false;
+    for (Phys b : {cfg_.save, cfg_.load, cfg_.fastForward, cfg_.rewind, cfg_.quitButton}) {
+        if (b == game) return true;
     }
     return false;
 }
@@ -198,15 +114,16 @@ void Chords::summon(int which, int controller, std::vector<ChordAction>* out) {
 }
 
 void Chords::runHotkey(int controller, uint16_t code, int64_t now, std::vector<ChordAction>* out) {
-    // As games see the button: after ABXY Swap (Android matches the keycode gammapad gives).
-    int game = cfg_.swap ? swappedFace(code) : code;
+    // By the position games see (after ABXY Swap), as Android matches the keycode gammapad gives.
+    const Phys game = seenAs(code);
+    if (game == Phys::kCount) return;
     const struct {
-        int button;
+        Phys button;
         const char* action;
     } hot[] = {{cfg_.save, "save_state"}, {cfg_.load, "load_state"}, {cfg_.fastForward, "fast_forward"},
                {cfg_.rewind, "rewind"}};
     for (const auto& h : hot) {
-        if (h.button < 0 || h.button != game) continue;
+        if (h.button != game) continue;
         ChordAction a;
         a.kind = ChordAction::Kind::Hotkey;
         a.controller = controller;
@@ -214,11 +131,40 @@ void Chords::runHotkey(int controller, uint16_t code, int64_t now, std::vector<C
         out->push_back(a);
         return;
     }
-    if (cfg_.quitButton >= 0 && cfg_.quitButton == game) {
+    if (cfg_.quitButton == game) {
         quitButtonAt_ = now + kQuitButtonNs;
         quitButtonController_ = controller;
         quitButtonCode_ = code;
     }
+}
+
+bool Chords::comboKey(int controller, uint16_t code, bool down, int64_t now, std::vector<ChordAction>* out) {
+    // padd's (controller, code, held) state as hkcombo's key. padd hears every edge of every pad, so
+    // a press is always fresh and "held" is what the pads really hold; a release counts only from
+    // the controller its press came from (several pads at once).
+    hkcombo::ChordKey k;
+    k.slot = cfg_.combo.slotOfLinux(code);
+    if (!down && k.slot >= 0 && combo_.downDev[k.slot] != controller) k.slot = -1;
+    k.down = down;
+    k.fresh = down;
+    k.t = static_cast<long>(now / kMs);
+    k.dev = controller;
+    k.canArm = game_ && !shown_ && cfg_.hotkeysEnabled && cfg_.bindings;
+    std::set<int> except;
+    if (k.slot >= 0) except.insert(cfg_.combo.linuxCode(1 - k.slot));
+    k.otherHeld = otherHeld(controller, code, except);
+    for (int i = 0; i < 2; ++i) {
+        k.held[i] = i == k.slot ? down : heldOn(combo_.downDev[i], cfg_.combo.linuxCode(i));
+    }
+    k.hotkey = k.canArm && isHotkeyButton(code);
+    const unsigned act = hkcombo::step(combo_, cfg_.combo, k);
+    if (act & hkcombo::kStopHold) comboHoldAt_ = -1;
+    if ((act & hkcombo::kStartHold) && cfg_.quitHold) comboHoldAt_ = now + hkcombo::kHoldMs * kMs;
+    if (act & hkcombo::kHotkey) {
+        runHotkey(controller, code, now, out);
+        return true;
+    }
+    return false;
 }
 
 bool Chords::press(int controller, uint16_t code, int64_t now, std::vector<ChordAction>* out) {
@@ -236,9 +182,12 @@ bool Chords::press(int controller, uint16_t code, int64_t now, std::vector<Chord
             chordUsed_ = false;
             fnDownAt_ = now;
             fnController_ = controller;
-            bool canHold = !shown_ && cfg_.hotkeysEnabled && cfg_.quitHold;
-            holdAt_ = canHold && !others ? now + kHoldNs : -1;
-            emergencyAt_ = canHold ? -1 : now + kEmergencyNs;
+            // Held on its own: devkeys::functionHold (never Android's HOME here), with Hold to Quit
+            // on and the menu hidden; otherwise only the recovery hold gives the pad back.
+            const bool canHold = !shown_ && cfg_.quitHold &&
+                                 devkeys::functionHold(false, cfg_.hotkeysEnabled) == devkeys::FunctionHold::Quit;
+            holdAt_ = canHold && !others ? now + devkeys::kFunctionHoldMs * kMs : -1;
+            emergencyAt_ = canHold ? -1 : now + devkeys::kRecoveryHoldMs * kMs;
             comboHoldAt_ = -1;
         } else {
             chordUsed_ = true;  // a second function button: a chord of nothing
@@ -251,11 +200,12 @@ bool Chords::press(int controller, uint16_t code, int64_t now, std::vector<Chord
         chordUsed_ = true;
         holdAt_ = -1;  // any other key cancels the hold until the function button is let go
         if (shown_) return false;  // the menu gets it as a normal press
-        if (code == BTN_START) {
+        const Phys p = bmap::standardPhysOf(code);  // before the swap
+        if (p == Phys::Start) {
             summon(2, controller, out);
-        } else if (code == BTN_SELECT) {
+        } else if (p == Phys::Select) {
             // Android's global shader toggle: not on Linux (FEATURE-GAPS Q-15). Withheld.
-        } else if (cfg_.buttonMap >= 0 && code == cfg_.buttonMap) {
+        } else if (p != Phys::kCount && p == cfg_.buttonMap) {
             summon(3, controller, out);
         } else if (cfg_.hotkeysEnabled) {
             runHotkey(controller, code, now, out);
@@ -263,40 +213,8 @@ bool Chords::press(int controller, uint16_t code, int64_t now, std::vector<Chord
         return true;  // the game never sees half a chord
     }
 
-    // The hotkey combo (NanoHotkeyCombo.h's step), over a game with the menu hidden.
-    const bool canArm = !shown_ && cfg_.hotkeysEnabled && cfg_.bindings && comboEnabled();
-    const int slot = comboSlot(code);
-    if (slot >= 0) {
-        const int other = 1 - slot;
-        const bool otherDown = combo_.down[other];
-        combo_.down[slot] = true;
-        combo_.downAt[slot] = now;
-        combo_.dev[slot] = controller;
-        const bool otherPhys = heldOn(combo_.dev[other], cfg_.combo[other]);
-        if (combo_.armed && !otherPhys) combo_.armed = false;  // its key-ups went missing
-        if (combo_.armed) {
-            comboHoldAt_ = -1;  // pressed again before both were let go
-        } else if (otherDown && otherPhys && combo_.dev[other] == controller &&
-                   (!comboWindow() || now - combo_.downAt[other] <= kComboWindowNs) && canArm &&
-                   !otherHeld(controller, code, {cfg_.combo[other]})) {
-            combo_.armed = true;
-            combo_.armedAt = now;
-            comboHoldAt_ = cfg_.quitHold ? now + kHoldNs : -1;
-        }
-        return false;  // both still reach the game
-    }
-    if (combo_.armed) {
-        comboHoldAt_ = -1;  // any other key ends the hold
-        bool h0 = heldOn(combo_.dev[0], cfg_.combo[0]);
-        bool h1 = heldOn(combo_.dev[1], cfg_.combo[1]);
-        if (!h0 && !h1) {
-            combo_ = ComboState();
-        } else if (h0 && h1 && canArm && isHotkeyButton(code)) {
-            runHotkey(controller, code, now, out);
-            return true;
-        }
-    }
-    return false;
+    // The hotkey combo, over a game with the menu hidden: both buttons still reach the game.
+    return comboKey(controller, code, true, now, out);
 }
 
 void Chords::release(int controller, uint16_t code, int64_t now, std::vector<ChordAction>* out) {
@@ -307,19 +225,15 @@ void Chords::release(int controller, uint16_t code, int64_t now, std::vector<Cho
         if (it->second.empty()) held_.erase(it);
     }
     if (quitButtonAt_ >= 0 && controller == quitButtonController_ && code == quitButtonCode_) quitButtonAt_ = -1;
-    const int slot = comboSlot(code);
-    if (slot >= 0 && combo_.dev[slot] == controller) {
-        combo_.down[slot] = false;
-        if (combo_.armed) {
-            comboHoldAt_ = -1;
-            if (!combo_.down[0] && !combo_.down[1]) combo_.armed = false;
-        }
-    }
+    comboKey(controller, code, false, now, out);
     if (!wasFunction || functionHeld()) return;
-    // The last function button let go.
-    if ((game_ || shown_) && armed_ && !chordUsed_) {
-        int64_t limit = cfg_.hotkeysEnabled ? kHoldNs : kTapLimitOffNs;
-        if (now - fnDownAt_ < limit) summon(1, fnController_, out);
+    // The last function button let go: devkeys::functionRelease decides (never Android's HOME here).
+    if ((game_ || shown_) && armed_) {
+        const long heldMs = static_cast<long>((now - fnDownAt_) / kMs);
+        if (devkeys::functionRelease(false, cfg_.hotkeysEnabled, chordUsed_, heldMs) ==
+            devkeys::FunctionRelease::QuickMenu) {
+            summon(1, fnController_, out);
+        }
     }
     armed_ = false;
     chordUsed_ = false;
@@ -351,7 +265,7 @@ void Chords::controllerGone(int controller) {
     held_.erase(controller);
     if (quitButtonAt_ >= 0 && quitButtonController_ == controller) quitButtonAt_ = -1;
     for (int i = 0; i < 2; ++i) {
-        if (combo_.dev[i] == controller) combo_.down[i] = false;
+        if (combo_.downDev[i] == controller) combo_.down[i] = false;
     }
     if (combo_.armed && !combo_.down[0] && !combo_.down[1]) {
         combo_.armed = false;
@@ -390,11 +304,11 @@ void Chords::tick(int64_t nowNs, std::vector<ChordAction>* out) {
         out->push_back(a);
         chordUsed_ = true;
     }
-    if (due(&comboHoldAt_) && game_ && combo_.armed && heldOn(combo_.dev[0], cfg_.combo[0]) &&
-        heldOn(combo_.dev[1], cfg_.combo[1])) {
+    if (due(&comboHoldAt_) && game_ && combo_.armed && heldOn(combo_.downDev[0], cfg_.combo.linuxCode(0)) &&
+        heldOn(combo_.downDev[1], cfg_.combo.linuxCode(1))) {
         ChordAction a;
         a.kind = ChordAction::Kind::Quit;
-        a.controller = combo_.dev[0];
+        a.controller = combo_.downDev[0];
         out->push_back(a);
     }
 }
