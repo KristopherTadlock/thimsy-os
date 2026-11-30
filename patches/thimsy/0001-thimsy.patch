@@ -43973,7 +43973,7 @@ index a778ea7da0d..6a8c7d99089 100644
  // aspect bucket so the Test Controller / Calibration buttons get the identical glass
  // relight as the console icons (bevelFromRGBA), refracting the live XMB wave. round =
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
-index c6a8e9c9dc1..5e2cc678cb2 100644
+index c6a8e9c9dc1..861471db979 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
 @@ -25,6 +25,8 @@
@@ -44021,7 +44021,7 @@ index c6a8e9c9dc1..5e2cc678cb2 100644
 +    char en[PROPERTY_VALUE_MAX] = {};
 +    char ty[PROPERTY_VALUE_MAX] = {};
 +    property_get("persist.gammaos.shader.enable", en, "0");
-+    property_get("persist.gammaos.shader.type", ty, "");
++    property_get("persist.gammaos.shader.type", ty, "crt-simple");
 +    return gs_current_type(en, ty);
 +}
  #include <sys/system_properties.h>   // prop_info + __system_property_find for the app-info gen watch
@@ -47823,7 +47823,7 @@ index c6a8e9c9dc1..5e2cc678cb2 100644
 +        const gs_option* opts = gs_res_scale_options(&nOpts);
          act("Resolution Scale", QA_SHADER_OPT_MENU,
 -            std::string("persist.gammaos.shader.custom.res_scale|auto:Auto,full:Full,1/2:1/2,1/3:1/3,1/4:1/4,1/6:1/6,1/8:1/8|Resolution Scale"), 22);
-+            gsOptSpec(GS_KEY_PREFIX "custom.res_scale", opts, nOpts, "Resolution Scale"), 22);
++            gsOptSpec("persist.gammaos.shader.custom.res_scale", opts, nOpts, "Resolution Scale"), 22);
          // Scanline / effect density. Decoupled from Resolution Scale: this sets how
          // coarse the CRT scanlines / LCD grid look (a lower advertised source height)
          // while the content stays sharp at the Resolution Scale above. "Off" ties the
@@ -47831,7 +47831,7 @@ index c6a8e9c9dc1..5e2cc678cb2 100644
 +        opts = gs_scanline_density_options(&nOpts);
          act("Scanline Density", QA_SHADER_OPT_MENU,
 -            std::string("persist.gammaos.shader.custom.scanline_density|auto:Auto,fine:Fine,coarse:Coarse,off:Off|Scanline Density"), 22);
-+            gsOptSpec(GS_KEY_PREFIX "custom.scanline_density", opts, nOpts, "Scanline Density"), 22);
++            gsOptSpec("persist.gammaos.shader.custom.scanline_density", opts, nOpts, "Scanline Density"), 22);
      }
      act("Parameters", QA_SHADER_PARAMS, std::string(), 22);
      // Also surface the reset at the top level so it is discoverable without
@@ -47856,7 +47856,7 @@ index c6a8e9c9dc1..5e2cc678cb2 100644
 -        it.value = "persist.gammaos.shader.blurfill.orientation|auto:Auto,vertical:Vertical,horizontal:Horizontal|Orientation";
 +        int nOpts = 0;
 +        const gs_option* opts = gs_blur_orientation_options(&nOpts);
-+        it.value = gsOptSpec(GS_KEY_PREFIX "blurfill.orientation", opts, nOpts, "Orientation");
++        it.value = gsOptSpec("persist.gammaos.shader.blurfill.orientation", opts, nOpts, "Orientation");
          it.iconTex = iconTexForIcon(22); it.nmapTex = nmapForIcon(22); it.iconR = it.iconG = it.iconB = 1.0f;
          out.items.push_back(it);
      }

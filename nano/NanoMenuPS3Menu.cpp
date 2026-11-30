@@ -84,7 +84,7 @@ static gs_type gsCurType() {
     char en[PROPERTY_VALUE_MAX] = {};
     char ty[PROPERTY_VALUE_MAX] = {};
     property_get("persist.gammaos.shader.enable", en, "0");
-    property_get("persist.gammaos.shader.type", ty, "");
+    property_get("persist.gammaos.shader.type", ty, "crt-simple");
     return gs_current_type(en, ty);
 }
 #include <sys/system_properties.h>   // prop_info + __system_property_find for the app-info gen watch
@@ -11816,14 +11816,14 @@ void NanoMenu::buildShaderSubmenu(Ps3Level& out) {
         int nOpts = 0;
         const gs_option* opts = gs_res_scale_options(&nOpts);
         act("Resolution Scale", QA_SHADER_OPT_MENU,
-            gsOptSpec(GS_KEY_PREFIX "custom.res_scale", opts, nOpts, "Resolution Scale"), 22);
+            gsOptSpec("persist.gammaos.shader.custom.res_scale", opts, nOpts, "Resolution Scale"), 22);
         // Scanline / effect density. Decoupled from Resolution Scale: this sets how
         // coarse the CRT scanlines / LCD grid look (a lower advertised source height)
         // while the content stays sharp at the Resolution Scale above. "Off" ties the
         // effect back to the base resolution.
         opts = gs_scanline_density_options(&nOpts);
         act("Scanline Density", QA_SHADER_OPT_MENU,
-            gsOptSpec(GS_KEY_PREFIX "custom.scanline_density", opts, nOpts, "Scanline Density"), 22);
+            gsOptSpec("persist.gammaos.shader.custom.scanline_density", opts, nOpts, "Scanline Density"), 22);
     }
     act("Parameters", QA_SHADER_PARAMS, std::string(), 22);
     // Also surface the reset at the top level so it is discoverable without
@@ -11859,7 +11859,7 @@ void NanoMenu::buildShaderParamsSubmenu(Ps3Level& out) {
         Ps3Item it; it.label = "Orientation"; it.kind = PS3_QUICK; it.a = QA_SHADER_OPT_MENU;
         int nOpts = 0;
         const gs_option* opts = gs_blur_orientation_options(&nOpts);
-        it.value = gsOptSpec(GS_KEY_PREFIX "blurfill.orientation", opts, nOpts, "Orientation");
+        it.value = gsOptSpec("persist.gammaos.shader.blurfill.orientation", opts, nOpts, "Orientation");
         it.iconTex = iconTexForIcon(22); it.nmapTex = nmapForIcon(22); it.iconR = it.iconG = it.iconB = 1.0f;
         out.items.push_back(it);
     }

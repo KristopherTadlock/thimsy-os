@@ -85,10 +85,16 @@ class Prefs(unittest.TestCase):
         self.assertNotIn("sys.x", f)                                              # tests are left out
         self.assertIn("gammaos-nano.rc", f["persist.gammaos.nano.overlay"].files)  # an init script
         self.assertIn("persist.thimsy.dexopt_done", f)                            # a shell script
-        # A chooser spec, "key|options|title" (NanoMenuPS3Menu.cpp, QA_SHADER_OPT_MENU).
-        self.assertEqual(f["persist.gammaos.shader.custom.scanline_density"].ops, {"spec"})
-        self.assertIn("1/8", f["persist.gammaos.shader.custom.res_scale"].options[0])
+        # The shader choosers' keys (NanoMenuPS3Menu.cpp, QA_SHADER_OPT_MENU): their option lists are the
+        # shared model's (nano/shade/GlobalShaderModel.h), joined into the spec at run time.
+        self.assertIn("persist.gammaos.shader.custom.scanline_density", f)
+        self.assertIn("persist.gammaos.shader.custom.res_scale", f)
         self.assertIn("persist.gammaos.shader.blurfill.orientation", f)
+        # A chooser spec packed into one literal, "key|options|title", is still read as one.
+        packed = {}
+        scan_text('x = "persist.gammaos.test.k|a:A,b:B|Title";', "t.cpp", packed)
+        self.assertEqual(packed["persist.gammaos.test.k"].ops, {"spec"})
+        self.assertIn("b", packed["persist.gammaos.test.k"].options[0])
 
     def test_linux_components_outside_nano(self):
         f = self.found
@@ -108,7 +114,7 @@ class Prefs(unittest.TestCase):
         self.assertEqual(f.problems, [])
         built = {k for k, u in f.items() if "built" in u.ops}
         for k in ("persist.gammaos.shader.blurfill.blur_scale", "persist.gammaos.shader.blurfill.luma_threshold",
-                  "persist.gammaos.shader.crt-simple.curv",                       # GsParamDef tables
+                  "persist.gammaos.shader.crt-simple.curv",                       # GS_PARAM rows (shade/)
                   "persist.gammaos.hotkeys.save",                                 # kHot
                   "persist.gammaos.scraper.media.manual",                         # kExtraMedia
                   "persist.vendor.hue.aux",                                       # kField x main/aux

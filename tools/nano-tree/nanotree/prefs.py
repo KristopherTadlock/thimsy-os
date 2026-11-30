@@ -16,8 +16,9 @@ the host build's fake platform left out:
   `SettingSource::kProp` rows are property keys.
 
 Keys built at run time are found through RUNTIME_FAMILIES, which says how each family is built:
-- a key prefix joined to a field of a table (`"persist.gammaos.shader." + defs[i].suffix` over the
-  GsParamDef arrays): the scan reads the table's rows and lists each key;
+- a key prefix joined to a field of a table (`GS_KEY_PREFIX + r->suffix` over the shared shader
+  model's GS_PARAM rows, nano/shade/GlobalShaderParams.inc): the scan reads the table's rows and lists
+  each key;
 - a template whose prefix comes at run time (`"%sact%d_code"` with actScopePrefix()'s prefixes,
   `"%s_%d"` with the base keys passed to the chunked-list helpers): the scan lists each prefix with
   each template.
@@ -83,8 +84,9 @@ NON_PREF_NAMESPACES = tuple(ns + "." for ns in PROP_NAMESPACES if ns != "persist
 
 # Keys built at run time (see the module docstring). Each family names the file that builds the keys
 # and one way to list them:
-#   prefix + array/array_type + field [+ suffixes]: prefix + the string in column FIELD of each row of
-#     the array named ARRAY (or of every array of type ARRAY_TYPE) in FILE, then each of SUFFIXES;
+#   prefix + array/array_type/macro + field [+ suffixes]: prefix + the string in column FIELD of each row
+#     of the array named ARRAY (or of every array of type ARRAY_TYPE, or of every X-macro row MACRO(...))
+#     in FILE, then each of SUFFIXES;
 #     default_field: the column holding the key's default;
 #   templates + prefixes: each "%s..." literal in FILE starting with TEMPLATES, its %s replaced by
 #     each of PREFIXES (the part of a prefix before any "%" must be a key literal in FILE);
@@ -92,8 +94,8 @@ NON_PREF_NAMESPACES = tuple(ns + "." for ns in PROP_NAMESPACES if ns != "persist
 #     to the functions in BASES_FROM (a key literal, or a name given a key literal in the same file;
 #     PARAMS are the helpers' own parameter names, skipped).
 RUNTIME_FAMILIES = (
-    {"name": "shader parameters", "file": "NanoMenuPS3Menu.cpp", "prefix": "persist.gammaos.shader.",
-     "array_type": "GsParamDef", "field": 0},
+    {"name": "shader parameters", "file": "shade/GlobalShaderParams.inc", "prefix": "persist.gammaos.shader.",
+     "macro": "GS_PARAM", "field": 2},
     {"name": "hotkey buttons", "file": "NanoMenuButtonMap.cpp", "prefix": "persist.gammaos.hotkeys.",
      "array": "kHot", "field": 0, "default_field": 1},
     {"name": "scraper extra media", "file": "NanoScraper.cpp", "prefix": "persist.gammaos.scraper.media.",
@@ -579,6 +581,13 @@ def _array_items(toks: List[Tok], name: Optional[str], type_: Optional[str]) -> 
                 yield [it]
 
 
+def _macro_items(toks: List[Tok], macro: str) -> Iterator[List[List[Tok]]]:
+    """The fields of every X-macro row MACRO(...) in TOKS."""
+    for i, t in enumerate(toks):
+        if t.kind == "i" and t.text == macro and i + 1 < len(toks) and toks[i + 1].text == "(":
+            yield call_args(toks, i + 1, limit=200) or []
+
+
 def _string(field: List[Tok]) -> Optional[str]:
     return field[0].text if len(field) == 1 and field[0].kind == "s" else None
 
@@ -610,7 +619,9 @@ def expand_runtime(found: Found, ctx: Context, families=RUNTIME_FAMILIES) -> Non
             found.family_prefixes.add(fam["prefix"])
             if fam["prefix"] not in found:
                 found.problems.append("runtime family %r: no key literal %s in nano/" % (name, fam["prefix"]))
-            for row in _array_items(toks, fam.get("array"), fam.get("array_type")):
+            rows = (_macro_items(toks, fam["macro"]) if "macro" in fam
+                    else _array_items(toks, fam.get("array"), fam.get("array_type")))
+            for row in rows:
                 k = fam["field"]
                 v = _string(row[k]) if len(row) > k else None
                 if v is None:
@@ -618,7 +629,8 @@ def expand_runtime(found: Found, ctx: Context, families=RUNTIME_FAMILIES) -> Non
                 df = fam.get("default_field")
                 d = _string(row[df]) if df is not None and len(row) > df else None
                 for suf in fam.get("suffixes", ("",)):
-                    add(fam["prefix"] + v + suf, fam, "%s (%s)" % (rel, fam.get("array") or fam.get("array_type")), d)
+                    add(fam["prefix"] + v + suf, fam,
+                        "%s (%s)" % (rel, fam.get("array") or fam.get("array_type") or fam.get("macro")), d)
                     made += 1
         else:
             temps = {t: ln for t, ln in ctx.templates.get(rel, {}).items() if t.startswith(fam["templates"])}
