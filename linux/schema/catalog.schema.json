@@ -184,11 +184,13 @@
       }
     },
     "measured_device": {
-      "description": "OA-62: the family's largest device list measured at the newest linux-firmware tag known.",
+      "description": "OA-62, OA-63: the family's largest single device's list, with the packs that are on by default for it (default_packs), measured at the newest linux-firmware tag known. info_mib is the smallest 32 MiB step whose FAT holds it, plus 32 MiB of padding.",
       "type": "object",
-      "required": ["device", "files", "bytes", "linux_firmware_tag"],
+      "required": ["device", "files", "bytes", "linux_firmware_tag", "default_packs"],
       "properties": {"device": {"type": "string"}, "files": {"type": "integer", "minimum": 0},
-                     "bytes": {"type": "integer", "minimum": 0}, "linux_firmware_tag": {"type": "string"}}
+                     "bytes": {"type": "integer", "minimum": 0}, "linux_firmware_tag": {"type": "string"},
+                     "default_packs": {"type": "array", "items": {"type": "string"}},
+                     "note": {"type": "string"}}
     },
     "hardware": {
       "description": "OA-62: the device's components (catalog/components.json), its own files, its Wi-Fi, where the facts come from, and the kernel modules its components load.",

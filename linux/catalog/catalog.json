@@ -14,7 +14,7 @@
       "wave": 1,
       "board_check_enforced": false,
       "layout": null,
-      "info_mib": 32,
+      "info_mib": 64,
       "info_fixed": false,
       "questions": [
         {
@@ -69,8 +69,6 @@
         "bytes": 210118,
         "linux_firmware_tag": "20260309",
         "rocknix_tag": "20261101",
-        "info_used_mib": 0.45,
-        "info_free_mib": 31.41,
         "largest_device": {
           "device": "anbernic-rg35xx-sp-v2-panel-ddr3",
           "needed_bytes": 204442
@@ -80,7 +78,7 @@
           "files": 6,
           "bytes": 204442,
           "linux_firmware_tag": "20261124",
-          "rule_mib": 32
+          "default_packs": []
         },
         "packs": {
           "usb-adapters": {
@@ -103,7 +101,7 @@
           ]
         }
       ],
-      "note": "32 MiB, the smallest 32 MiB step that holds the full list (OA-61), with 31.4 MiB free. ROCKNIX builds all of it into the kernel, so the card may carry none of it. The size is fixed when the family's first card ships; a list that outgrows it after that is narrowed to per-device lists or moved to packs (docs/linux/firmware-sizes.md)."
+      "note": "64 MiB (OA-63): the largest device's list (anbernic-rg35xx-sp-v2-panel-ddr4, 0.19 MiB at linux-firmware 20261124) fits 32 MiB, plus 32 MiB of padding, with 63.3 MiB free. ROCKNIX builds all of it into the kernel, so the card may carry none of it. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md)."
     },
     {
       "family": "rk3326",
@@ -124,18 +122,19 @@
         "bytes": 43888100,
         "linux_firmware_tag": "20260309",
         "rocknix_tag": "20261101",
-        "info_used_mib": 42.87,
-        "info_free_mib": 20.99,
         "largest_device": {
           "device": "odroid-go2-v11",
           "needed_bytes": 126489
         },
         "per_device": {
-          "device": "odroid-go2-v11",
-          "files": 4,
-          "bytes": 126489,
+          "device": "gameconsole-r33s",
+          "files": 65,
+          "bytes": 4872260,
           "linux_firmware_tag": "20261124",
-          "rule_mib": 32
+          "default_packs": [
+            "usb-adapters"
+          ],
+          "note": "regulatory.db (2 files, 7,465 bytes) and the USB adapter pack (63 files, 4,864,795 bytes), on by default; the other USB adapter devices are the same size. The largest list without a pack is odroid-go2-v11's (4 files, 126,489 bytes)."
         },
         "packs": {
           "usb-adapters": {
@@ -158,7 +157,7 @@
           ]
         }
       ],
-      "note": "64 MiB, the smallest 32 MiB step that holds the full list (OA-61), with 21.0 MiB free. The size is fixed when the family's first card ships; a list that outgrows it after that is narrowed to per-device lists or moved to packs (docs/linux/firmware-sizes.md)."
+      "note": "64 MiB (OA-63): the largest device's list (gameconsole-r33s, regulatory.db and the USB adapter pack, on by default, 4.65 MiB at linux-firmware 20261124) fits 32 MiB, plus 32 MiB of padding, with 58.7 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md)."
     },
     {
       "family": "rk3399",
@@ -179,8 +178,6 @@
         "bytes": 43708628,
         "linux_firmware_tag": "20260309",
         "rocknix_tag": "20261101",
-        "info_used_mib": 42.69,
-        "info_free_mib": 21.17,
         "largest_device": {
           "device": "anbernic-rg552",
           "needed_bytes": 21020
@@ -190,7 +187,7 @@
           "files": 3,
           "bytes": 28485,
           "linux_firmware_tag": "20261124",
-          "rule_mib": 32
+          "default_packs": []
         },
         "packs": {
           "usb-adapters": {
@@ -213,7 +210,7 @@
           ]
         }
       ],
-      "note": "64 MiB, the smallest 32 MiB step that holds the full list (OA-61), with 21.2 MiB free. The size is fixed when the family's first card ships; a list that outgrows it after that is narrowed to per-device lists or moved to packs (docs/linux/firmware-sizes.md)."
+      "note": "64 MiB (OA-63): the largest device's list (anbernic-rg552, 0.03 MiB at linux-firmware 20261124) fits 32 MiB, plus 32 MiB of padding, with 63.5 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md)."
     },
     {
       "family": "rk3566",
@@ -234,18 +231,19 @@
         "bytes": 43853548,
         "linux_firmware_tag": "20260309",
         "rocknix_tag": "20261101",
-        "info_used_mib": 42.83,
-        "info_free_mib": 21.03,
         "largest_device": {
           "device": "anbernic-rg-ds-plus",
           "needed_bytes": 341065
         },
         "per_device": {
-          "device": "anbernic-rg-ds-plus",
-          "files": 6,
-          "bytes": 348530,
+          "device": "anbernic-rg-arc-s",
+          "files": 67,
+          "bytes": 4928933,
           "linux_firmware_tag": "20261124",
-          "rule_mib": 32
+          "default_packs": [
+            "usb-adapters"
+          ],
+          "note": "Its own list (5 files, 203,610 bytes) and the USB adapter pack, on by default, less rtw88/rtw8821c_fw.bin, which the list holds (62 files, 4,725,323 bytes). The largest list without a pack is anbernic-rg-ds-plus's (6 files, 348,530 bytes)."
         },
         "packs": {
           "usb-adapters": {
@@ -268,7 +266,7 @@
           ]
         }
       ],
-      "note": "64 MiB, the smallest 32 MiB step that holds the full list (OA-61), with 21.0 MiB free. board/rk3566/genimage.cfg still has the 1 MiB FAT12, so no RK3566 device is installable until the layout moves. The size is fixed when the family's first card ships; a list that outgrows it after that is narrowed to per-device lists or moved to packs (docs/linux/firmware-sizes.md)."
+      "note": "64 MiB (OA-63): the largest device's list (anbernic-rg-arc-s, with the USB adapter pack, on by default, 4.70 MiB at linux-firmware 20261124) fits 32 MiB, plus 32 MiB of padding, with 58.6 MiB free. Games start at 2474 MiB, unchanged. board/rk3566/genimage.cfg still has the 1 MiB FAT12, so no RK3566 device is installable until the layout moves. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md)."
     },
     {
       "family": "rk3576",
@@ -289,8 +287,6 @@
         "bytes": 43708628,
         "linux_firmware_tag": "20260309",
         "rocknix_tag": "20261101",
-        "info_used_mib": 42.69,
-        "info_free_mib": 21.17,
         "largest_device": {
           "device": "anbernic-rg-vita-pro",
           "needed_bytes": 1706373
@@ -300,7 +296,7 @@
           "files": 7,
           "bytes": 4035198,
           "linux_firmware_tag": "20261124",
-          "rule_mib": 32
+          "default_packs": []
         },
         "packs": {
           "usb-adapters": {
@@ -323,7 +319,7 @@
           ]
         }
       ],
-      "note": "64 MiB, the smallest 32 MiB step that holds the full list (OA-61), with 21.2 MiB free. The size is fixed when the family's first card ships; a list that outgrows it after that is narrowed to per-device lists or moved to packs (docs/linux/firmware-sizes.md)."
+      "note": "64 MiB (OA-63): the largest device's list (anbernic-rg-vita-pro, 3.85 MiB at linux-firmware 20261124) fits 32 MiB, plus 32 MiB of padding, with 59.6 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md)."
     },
     {
       "family": "rk3588",
@@ -344,8 +340,6 @@
         "bytes": 64368327,
         "linux_firmware_tag": "20260309",
         "rocknix_tag": "20261101",
-        "info_used_mib": 62.56,
-        "info_free_mib": 1.29,
         "largest_device": {
           "device": "retro-lite-cm5",
           "needed_bytes": 2420725
@@ -355,7 +349,7 @@
           "files": 6,
           "bytes": 2428190,
           "linux_firmware_tag": "20261124",
-          "rule_mib": 32
+          "default_packs": []
         },
         "packs": {
           "usb-adapters": {
@@ -389,7 +383,7 @@
           ]
         }
       ],
-      "note": "64 MiB, the smallest 32 MiB step that holds the full list (OA-61), with 1.3 MiB free. The size is fixed when the family's first card ships; a list that outgrows it after that is narrowed to per-device lists or moved to packs (docs/linux/firmware-sizes.md)."
+      "note": "64 MiB (OA-63): the largest device's list (retro-lite-cm5, 2.32 MiB at linux-firmware 20261124) fits 32 MiB, plus 32 MiB of padding, with 61.2 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md)."
     },
     {
       "family": "s922x",
@@ -410,18 +404,19 @@
         "bytes": 43708628,
         "linux_firmware_tag": "20260309",
         "rocknix_tag": "20261101",
-        "info_used_mib": 42.69,
-        "info_free_mib": 21.17,
         "largest_device": {
           "device": "odroid-go-ultra",
           "needed_bytes": 69632
         },
         "per_device": {
           "device": "odroid-go-ultra",
-          "files": 4,
-          "bytes": 60713,
+          "files": 67,
+          "bytes": 4925508,
           "linux_firmware_tag": "20261124",
-          "rule_mib": 32
+          "default_packs": [
+            "usb-adapters"
+          ],
+          "note": "Its own list (4 files, 60,713 bytes) and the USB adapter pack (63 files, 4,864,795 bytes), on by default; powkiddy-rgb10-max-3-pro is the same size."
         },
         "packs": {
           "usb-adapters": {
@@ -444,7 +439,7 @@
           ]
         }
       ],
-      "note": "64 MiB, the smallest 32 MiB step that holds the full list (OA-61), with 21.2 MiB free. The size is fixed when the family's first card ships; a list that outgrows it after that is narrowed to per-device lists or moved to packs (docs/linux/firmware-sizes.md)."
+      "note": "64 MiB (OA-63): the largest device's list (odroid-go-ultra, with the USB adapter pack, on by default, 4.70 MiB at linux-firmware 20261124) fits 32 MiB, plus 32 MiB of padding, with 58.6 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md)."
     },
     {
       "family": "sm4450",
@@ -465,8 +460,6 @@
         "bytes": 48966700,
         "linux_firmware_tag": "20260309",
         "rocknix_tag": "20261101",
-        "info_used_mib": 47.12,
-        "info_free_mib": 16.74,
         "largest_device": {
           "device": "anbernic-rg55g1",
           "needed_bytes": 23173279
@@ -476,7 +469,7 @@
           "files": 14,
           "bytes": 23199691,
           "linux_firmware_tag": "20261124",
-          "rule_mib": 64
+          "default_packs": []
         },
         "note": "ROCKNIX's full list for the family: its kernel-firmware.dat, extra-firmware's SM4450 folder and regulatory.db (docs/linux/firmware-sizes.md)."
       },
@@ -492,7 +485,7 @@
           ]
         }
       ],
-      "note": "64 MiB, the smallest 32 MiB step that holds the full list (OA-61), with 16.7 MiB free. The size is fixed when the family's first card ships; a list that outgrows it after that is narrowed to per-device lists or moved to packs (docs/linux/firmware-sizes.md)."
+      "note": "64 MiB (OA-63): the largest device's list (anbernic-rg55g1, 22.12 MiB at linux-firmware 20261124) fits 32 MiB, plus 32 MiB of padding, with 41.3 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md)."
     },
     {
       "family": "sm6115",
@@ -513,8 +506,6 @@
         "bytes": 50665671,
         "linux_firmware_tag": "20260309",
         "rocknix_tag": "20261101",
-        "info_used_mib": 48.78,
-        "info_free_mib": 15.08,
         "largest_device": {
           "device": "mangmi-air-x-mq66",
           "needed_bytes": 27617806
@@ -524,7 +515,7 @@
           "files": 22,
           "bytes": 27617806,
           "linux_firmware_tag": "20261124",
-          "rule_mib": 64
+          "default_packs": []
         },
         "note": "ROCKNIX's full list for the family: its kernel-firmware.dat, extra-firmware's SM6115 folder and regulatory.db (docs/linux/firmware-sizes.md)."
       },
@@ -540,7 +531,7 @@
           ]
         }
       ],
-      "note": "64 MiB, the smallest 32 MiB step that holds the full list (OA-61), with 15.1 MiB free. The size is fixed when the family's first card ships; a list that outgrows it after that is narrowed to per-device lists or moved to packs (docs/linux/firmware-sizes.md)."
+      "note": "64 MiB (OA-63): the largest device's list (mangmi-air-x-mq66, 26.34 MiB at linux-firmware 20261124) fits 32 MiB, plus 32 MiB of padding, with 37.1 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md)."
     },
     {
       "family": "sm8250",
@@ -549,7 +540,7 @@
       "wave": 3,
       "board_check_enforced": false,
       "layout": null,
-      "info_mib": 64,
+      "info_mib": 96,
       "info_fixed": false,
       "questions": [],
       "firmware_source": "none",
@@ -561,8 +552,6 @@
         "bytes": 50837310,
         "linux_firmware_tag": "20260309",
         "rocknix_tag": "20261101",
-        "info_used_mib": 48.9,
-        "info_free_mib": 14.96,
         "largest_device": {
           "device": "retroidpocket-rp5",
           "needed_bytes": 35216094
@@ -572,7 +561,7 @@
           "files": 14,
           "bytes": 35216094,
           "linux_firmware_tag": "20261124",
-          "rule_mib": 64
+          "default_packs": []
         },
         "note": "ROCKNIX's full list for the family: its kernel-firmware.dat, extra-firmware's SM8250 folder and regulatory.db (docs/linux/firmware-sizes.md)."
       },
@@ -598,7 +587,7 @@
           ]
         }
       ],
-      "note": "64 MiB, the smallest 32 MiB step that holds the full list (OA-61), with 15.0 MiB free. The size is fixed when the family's first card ships; a list that outgrows it after that is narrowed to per-device lists or moved to packs (docs/linux/firmware-sizes.md)."
+      "note": "96 MiB (OA-63): the largest device's list (retroidpocket-rp5, 33.58 MiB at linux-firmware 20261124) fits 64 MiB, plus 32 MiB of padding, with 61.6 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md)."
     },
     {
       "family": "sm8550",
@@ -607,7 +596,7 @@
       "wave": 3,
       "board_check_enforced": false,
       "layout": null,
-      "info_mib": 192,
+      "info_mib": 96,
       "info_fixed": false,
       "questions": [],
       "firmware_source": "none",
@@ -619,8 +608,6 @@
         "bytes": 167933203,
         "linux_firmware_tag": "20260309",
         "rocknix_tag": "20261101",
-        "info_used_mib": 162.46,
-        "info_free_mib": 29.42,
         "largest_device": {
           "device": "ayn-thor",
           "needed_bytes": 44980626
@@ -630,7 +617,7 @@
           "files": 24,
           "bytes": 44980626,
           "linux_firmware_tag": "20261124",
-          "rule_mib": 64
+          "default_packs": []
         },
         "note": "ROCKNIX's full list for the family: its kernel-firmware.dat, extra-firmware's SM8550 folder (per-board ADSP images) and regulatory.db (docs/linux/firmware-sizes.md)."
       },
@@ -646,7 +633,7 @@
           ]
         }
       ],
-      "note": "192 MiB, the smallest 32 MiB step that holds the full list (OA-61), with 29.4 MiB free. Most of the list is per-board ADSP images in extra-firmware's SM8550 folder; no one device needs more than 42.9 MiB (the AYN Thor). The size is fixed when the family's first card ships; a list that outgrows it after that is narrowed to per-device lists or moved to packs (docs/linux/firmware-sizes.md)."
+      "note": "96 MiB (OA-63): the largest device's list (ayn-thor, 42.90 MiB at linux-firmware 20261124) fits 64 MiB, plus 32 MiB of padding, with 52.2 MiB free. Each card carries only its own board's ADSP images (OA-62), not extra-firmware's whole SM8550 folder. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md)."
     },
     {
       "family": "sm8650",
@@ -655,7 +642,7 @@
       "wave": 3,
       "board_check_enforced": false,
       "layout": null,
-      "info_mib": 64,
+      "info_mib": 96,
       "info_fixed": false,
       "questions": [],
       "firmware_source": "none",
@@ -667,8 +654,6 @@
         "bytes": 42911408,
         "linux_firmware_tag": "20260309",
         "rocknix_tag": "20261101",
-        "info_used_mib": 41.36,
-        "info_free_mib": 22.5,
         "largest_device": {
           "device": "ayaneo-ps2",
           "needed_bytes": 39251205
@@ -678,7 +663,7 @@
           "files": 25,
           "bytes": 39251525,
           "linux_firmware_tag": "20261124",
-          "rule_mib": 64
+          "default_packs": []
         },
         "note": "ROCKNIX's full list for the family: its kernel-firmware.dat, extra-firmware's SM8650 folder and regulatory.db (docs/linux/firmware-sizes.md)."
       },
@@ -694,7 +679,7 @@
           ]
         }
       ],
-      "note": "64 MiB, the smallest 32 MiB step that holds the full list (OA-61), with 22.5 MiB free. The size is fixed when the family's first card ships; a list that outgrows it after that is narrowed to per-device lists or moved to packs (docs/linux/firmware-sizes.md)."
+      "note": "96 MiB (OA-63): the largest device's list (ayaneo-ps2, 37.43 MiB at linux-firmware 20261124) fits 64 MiB, plus 32 MiB of padding, with 57.7 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md)."
     },
     {
       "family": "sm8750",
@@ -703,7 +688,7 @@
       "wave": 3,
       "board_check_enforced": false,
       "layout": null,
-      "info_mib": 64,
+      "info_mib": 96,
       "info_fixed": false,
       "questions": [],
       "firmware_source": "none",
@@ -715,8 +700,6 @@
         "bytes": 62281491,
         "linux_firmware_tag": "20260309",
         "rocknix_tag": "20261101",
-        "info_used_mib": 59.85,
-        "info_free_mib": 4.0,
         "largest_device": {
           "device": "ayn-odin3",
           "needed_bytes": 36552166
@@ -726,7 +709,7 @@
           "files": 19,
           "bytes": 36527122,
           "linux_firmware_tag": "20261124",
-          "rule_mib": 64
+          "default_packs": []
         },
         "note": "ROCKNIX's full list for the family: its kernel-firmware.dat, regulatory.db and extra-firmware's SM8750 folder, which ROCKNIX's own image leaves out (FIRMWARE=\"\") (docs/linux/firmware-sizes.md)."
       },
@@ -742,7 +725,7 @@
           ]
         }
       ],
-      "note": "64 MiB, the smallest 32 MiB step that holds the full list (OA-61), with 4.0 MiB free. That counts extra-firmware's SM8750 folder, which ROCKNIX's own image leaves out. The size is fixed when the family's first card ships; a list that outgrows it after that is narrowed to per-device lists or moved to packs (docs/linux/firmware-sizes.md)."
+      "note": "96 MiB (OA-63): the largest device's list (ayn-odin3, 34.83 MiB at linux-firmware 20261124) fits 64 MiB, plus 32 MiB of padding, with 60.3 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md)."
     },
     {
       "family": "sdm845",
@@ -763,8 +746,6 @@
         "bytes": 34197058,
         "linux_firmware_tag": "20260309",
         "rocknix_tag": "20261101",
-        "info_used_mib": 33.03,
-        "info_free_mib": 30.82,
         "largest_device": {
           "device": "ayn-odin-m0",
           "needed_bytes": 24795572
@@ -774,7 +755,7 @@
           "files": 15,
           "bytes": 24821984,
           "linux_firmware_tag": "20261124",
-          "rule_mib": 64
+          "default_packs": []
         },
         "note": "ROCKNIX's full list for the family: its kernel-firmware.dat with the wlanmdsp.mbn copy, and regulatory.db (docs/linux/firmware-sizes.md)."
       },
@@ -800,7 +781,7 @@
           ]
         }
       ],
-      "note": "64 MiB, the smallest 32 MiB step that holds the full list (OA-61), with 30.8 MiB free. The size is fixed when the family's first card ships; a list that outgrows it after that is narrowed to per-device lists or moved to packs (docs/linux/firmware-sizes.md)."
+      "note": "64 MiB (OA-63): the largest device's list (ayn-odin-m0, 23.67 MiB at linux-firmware 20261124) fits 32 MiB, plus 32 MiB of padding, with 39.8 MiB free. The size is fixed when the family's first card ships; after that, a list that outgrows it moves files to packs (docs/linux/firmware-sizes.md)."
     }
   ],
   "devices": [
@@ -61804,7 +61785,7 @@
         ]
       },
       "firmware": null,
-      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): with the rest of the list, more than a 160 MiB info FAT holds, so this family's info FAT is 192 MiB (docs/linux/firmware-sizes.md). The import will list the files.",
+      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5, per-board ADSP images; each card carries only its own board's, OA-62). The import will list the files.",
       "packs": [],
       "builtin_firmware": [],
       "installable": false,
@@ -61884,7 +61865,7 @@
         ]
       },
       "firmware": null,
-      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): with the rest of the list, more than a 160 MiB info FAT holds, so this family's info FAT is 192 MiB (docs/linux/firmware-sizes.md). The import will list the files.",
+      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5, per-board ADSP images; each card carries only its own board's, OA-62). The import will list the files.",
       "packs": [],
       "builtin_firmware": [],
       "installable": false,
@@ -61964,7 +61945,7 @@
         ]
       },
       "firmware": null,
-      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): with the rest of the list, more than a 160 MiB info FAT holds, so this family's info FAT is 192 MiB (docs/linux/firmware-sizes.md). The import will list the files.",
+      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5, per-board ADSP images; each card carries only its own board's, OA-62). The import will list the files.",
       "packs": [],
       "builtin_firmware": [],
       "installable": false,
@@ -62044,7 +62025,7 @@
         ]
       },
       "firmware": null,
-      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): with the rest of the list, more than a 160 MiB info FAT holds, so this family's info FAT is 192 MiB (docs/linux/firmware-sizes.md). The import will list the files.",
+      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5, per-board ADSP images; each card carries only its own board's, OA-62). The import will list the files.",
       "packs": [],
       "builtin_firmware": [],
       "installable": false,
@@ -62118,7 +62099,7 @@
         ]
       },
       "firmware": null,
-      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): with the rest of the list, more than a 160 MiB info FAT holds, so this family's info FAT is 192 MiB (docs/linux/firmware-sizes.md). The import will list the files.",
+      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5, per-board ADSP images; each card carries only its own board's, OA-62). The import will list the files.",
       "packs": [],
       "builtin_firmware": [],
       "installable": false,
@@ -62192,7 +62173,7 @@
         ]
       },
       "firmware": null,
-      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): with the rest of the list, more than a 160 MiB info FAT holds, so this family's info FAT is 192 MiB (docs/linux/firmware-sizes.md). The import will list the files.",
+      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5, per-board ADSP images; each card carries only its own board's, OA-62). The import will list the files.",
       "packs": [],
       "builtin_firmware": [],
       "installable": false,
@@ -62266,7 +62247,7 @@
         ]
       },
       "firmware": null,
-      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): with the rest of the list, more than a 160 MiB info FAT holds, so this family's info FAT is 192 MiB (docs/linux/firmware-sizes.md). The import will list the files.",
+      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5, per-board ADSP images; each card carries only its own board's, OA-62). The import will list the files.",
       "packs": [],
       "builtin_firmware": [],
       "installable": false,
@@ -62340,7 +62321,7 @@
         ]
       },
       "firmware": null,
-      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): with the rest of the list, more than a 160 MiB info FAT holds, so this family's info FAT is 192 MiB (docs/linux/firmware-sizes.md). The import will list the files.",
+      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5, per-board ADSP images; each card carries only its own board's, OA-62). The import will list the files.",
       "packs": [],
       "builtin_firmware": [],
       "installable": false,
@@ -62414,7 +62395,7 @@
         ]
       },
       "firmware": null,
-      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): with the rest of the list, more than a 160 MiB info FAT holds, so this family's info FAT is 192 MiB (docs/linux/firmware-sizes.md). The import will list the files.",
+      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5, per-board ADSP images; each card carries only its own board's, OA-62). The import will list the files.",
       "packs": [],
       "builtin_firmware": [],
       "installable": false,
@@ -62488,7 +62469,7 @@
         ]
       },
       "firmware": null,
-      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): with the rest of the list, more than a 160 MiB info FAT holds, so this family's info FAT is 192 MiB (docs/linux/firmware-sizes.md). The import will list the files.",
+      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5, per-board ADSP images; each card carries only its own board's, OA-62). The import will list the files.",
       "packs": [],
       "builtin_firmware": [],
       "installable": false,
@@ -62562,7 +62543,7 @@
         ]
       },
       "firmware": null,
-      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): with the rest of the list, more than a 160 MiB info FAT holds, so this family's info FAT is 192 MiB (docs/linux/firmware-sizes.md). The import will list the files.",
+      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5, per-board ADSP images; each card carries only its own board's, OA-62). The import will list the files.",
       "packs": [],
       "builtin_firmware": [],
       "installable": false,
@@ -62642,7 +62623,7 @@
         ]
       },
       "firmware": null,
-      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): with the rest of the list, more than a 160 MiB info FAT holds, so this family's info FAT is 192 MiB (docs/linux/firmware-sizes.md). The import will list the files.",
+      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5, per-board ADSP images; each card carries only its own board's, OA-62). The import will list the files.",
       "packs": [],
       "builtin_firmware": [],
       "installable": false,
@@ -62722,7 +62703,7 @@
         ]
       },
       "firmware": null,
-      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): with the rest of the list, more than a 160 MiB info FAT holds, so this family's info FAT is 192 MiB (docs/linux/firmware-sizes.md). The import will list the files.",
+      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5, per-board ADSP images; each card carries only its own board's, OA-62). The import will list the files.",
       "packs": [],
       "builtin_firmware": [],
       "installable": false,
@@ -62802,7 +62783,7 @@
         ]
       },
       "firmware": null,
-      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5): with the rest of the list, more than a 160 MiB info FAT holds, so this family's info FAT is 192 MiB (docs/linux/firmware-sizes.md). The import will list the files.",
+      "firmware_note": "Firmware list not read yet: its own kernel-firmware.dat (not read for this pass) and extra-firmware's SM8550 folder (123 files, 167,450,216 bytes at 925dfb5, per-board ADSP images; each card carries only its own board's, OA-62). The import will list the files.",
       "packs": [],
       "builtin_firmware": [],
       "installable": false,
