@@ -267,6 +267,12 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
 - Phase 4: declarative button map readers. Phase 5: data-driven storage groups and a definition BIOS slot. Phase 6: pad provisioning and players (with controller_layout_plan.md phase 5). Phase 7: a signed community definition index.
 - **(decide)** D1-D10 in the plan's "Decisions for the user": profile vs separate definitions directory, community index, the All files access prop, fallback on uninstall, generic card storage, DuckStation's load and quit keys, 1.4.4 only or a 1.2 port, signer lineage, grants for imported definitions.
 
+## Kiosk Mode and Toddler Mode (owner, 2026-11-30)
+
+- [ ] **Kiosk Mode blocks every system change, on Android and Linux (OA-72).** While it is on, nothing about the system can be changed: Nano's settings and Toolbox, the Quick Menu's settings tiles, Wi-Fi and Bluetooth, storage moves, themes, installs and deletes. It also suppresses emulator windows and settings: RetroArch's own menu, the standalone emulators' settings screens and menus (PPSSPP, DraStic, Dolphin and the rest), and any hotkey that opens them, so a game can be played but nothing can be changed. Starting and closing games still works.
+- [ ] **Toddler Mode (nickname): Kiosk Mode that can only be turned off by editing a file.** No menu, button combination or PIN turns it off; only a change to a file on the device's storage does (from a PC over MTP or a card reader, or over SSH). Decide the file's name and place, what it holds, and how a change is noticed (at start or while running); document it in the user guide.
+- Both features follow the shared-code rule (OA-73): the policy lives in shared Nano code, with per-platform hooks only where a platform needs them, and tests for the policy.
+
 ## Android launcher
 
 ### Thimsy Home: Nano as an installable Android home app (android_launcher_plan.md): not started (user request, 2026-11-24)
