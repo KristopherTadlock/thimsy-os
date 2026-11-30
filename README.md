@@ -1081,6 +1081,15 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
   (phase 2). `REFRESH_MODES=0` keeps the release's module. Unset, the
   default, follows `REFRESH` (off). Nothing switches to these modes by itself yet; `cmd display
   gammaos-monitor-mode try 1920 1080 50` tries one.
+- `PR_SWAP=1` (with `SYSTEM_IMG` and `DOCK_FIX=1` only) adds the
+  power-role swap to the dock fix in dtbo (`--pr-swap` in
+  `scripts/patch_dtbo.py`, stage 1c of usb_c_dock_plan.md), and Nano then
+  asks a dock the Cube powers to power the Cube instead, once per plug-in
+  (USB-C docks, under External monitors). It has not run on an RG Cube
+  yet. The dtbo must be byte for byte the image `prswap_sha256` pins
+  (`5fd10900...`). The build is named
+  `..._v1.0a_PRSWAP.pac`, so it never replaces the release's. `PR_SWAP=0`,
+  the default, leaves it out.
 - `sudo` asks for its password once, at the start, and the build keeps it
   valid until it ends (it refreshes it every minute in the background). A
   build left unattended past a password prompt it can't answer, for example
@@ -1276,7 +1285,7 @@ THIMSY_RELEASE="test 41" scripts/build_144.sh
    any Docker build does, and writes `out/RG_Cube_Thimsy_OS_v1.0a.pac`. It
    refuses an `out/aosp/` built from another version of the patch.
    `THIMSY_RELEASE`, `THIMSY_COMMIT`, `DOCK_FIX`, `CHARGE_FIX`,
-   `COMPOSER_FIX`, `REFRESH_MODES`, `SKIP_TESTS`, `NEW_KEYSTORE`,
+   `COMPOSER_FIX`, `REFRESH_MODES`, `PR_SWAP`, `SKIP_TESTS`, `NEW_KEYSTORE`,
    `REFRESH_CORES` and `ALLOW_BUNDLED_CORES` pass through
    (`ESDE_APK` is for the 1.2 base only).
 
@@ -1982,6 +1991,21 @@ issues from test 42: a dock without its charger gives no picture (it needs
 about 3 A, more than the Cube supplies); and pulling the dock's charger and
 plugging it in again leaves the Cube as the source with no picture until the
 dock itself is unplugged and plugged in again.
+
+A test build made with `PR_SWAP=1` (Building above) tries to fix the charger
+added later. Its dtbo turns on the swap of power roles that Unisoc's USB-C
+driver has, and Nano asks a dock the Cube powers to power the Cube instead:
+once per plug-in, about 10 s after the dock is up, and not while a computer
+or adb over Wi-Fi is connected or the screen is off. A dock without its
+charger says no and nothing changes. Plugging the dock's charger in first is
+still the surest order. If the charger went in later and the Cube doesn't
+charge, unplug the dock from the Cube for 5 s and plug it in again (the
+charger still in). If the dock drops out after the request,
+Nano asks no more until the next restart. A picture already on the monitor
+may go off when the roles swap; unplug HDMI at the monitor end and plug it in
+again. This build has not run on a Cube. An Update with a build made without
+it writes the release's dtbo back to both slots, and Nano's part then stays
+off.
 
 Test 42 ships TH2 (`c87ece8c...`) exactly as it runs on an RG Cube: the
 dock fix of DK1 (`1b727faa...`, with fix A) and the charge temperature steps

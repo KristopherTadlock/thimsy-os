@@ -52,6 +52,16 @@
 # with a powered dock) with the thermal2 jeita tables. It also needs
 # fdtoverlay on PATH (the merge check). DOCK_FIX=0 keeps the stock dtbo.
 #
+# PR_SWAP=1 (with SYSTEM_IMG and DOCK_FIX=1 only; 0, the default, leaves it
+# out) adds use-pdhub-c2c on the PD controller to that dtbo (patch_dtbo.py
+# --pr-swap, usb_c_dock_plan.md stage 1c). It turns on the vendor's power-role
+# swap, so a dock that gets its charger while the Cube powers it can take the
+# source role, and Nano asks a powered dock for it once (NanoTypec.cpp, prswap).
+# It has never run on a Cube. The image must be byte for byte the one
+# patch_dtbo.py pins (prswap_sha256, 5fd10900). That build is named
+# ..._v1.0a_PRSWAP.pac, so it never replaces the release's. Installing a build
+# without it writes TH2 back to both dtbo slots, and Nano's part then stays off.
+#
 # CHARGE_FIX=1, the default with SYSTEM_IMG (0 without it: CM12 ran only with
 # the 1.4.4 system), patches the charger manager in vendor_dlkm
 # (scripts/sprd_cm.py's CM12, applied by scripts/patch_vendor_dlkm.py): an SDP
@@ -170,6 +180,21 @@ case "$DOCK_FIX" in
   # Before the long steps: refused unless a patched dtbo has been approved for the device.
   1) python3 -I "$ROOT/scripts/patch_dtbo.py" tested ;;
   *) echo "DOCK_FIX must be 0 or 1" >&2; exit 1 ;;
+esac
+# PR_SWAP=1: the power-role swap dtbo (patch_dtbo.py --pr-swap), never run on a Cube. Its own name,
+# as REFRESH_MODES=1's, so it never replaces the release's .pac.
+PR_SWAP="${PR_SWAP:-0}"
+case "$PR_SWAP" in
+  0) ;;
+  1)
+    [[ -n "${SYSTEM_IMG:-}" ]] || { echo "PR_SWAP=1 needs SYSTEM_IMG (Nano asks for the swap)" >&2; exit 1; }
+    [[ "$DOCK_FIX" == 1 ]] || { echo "PR_SWAP=1 needs DOCK_FIX=1" >&2; exit 1; }
+    python3 -I "$ROOT/scripts/patch_dtbo.py" tested --pr-swap
+    VARIANT+="_PRSWAP"
+    export THIMSY_BUILD_VERSION="Thimsy_OS_v$VERSION$VARIANT"
+    echo "PR_SWAP=1: the power-role swap dtbo, not the release's: $THIMSY_BUILD_VERSION" >&2
+    ;;
+  *) echo "PR_SWAP must be 0 or 1" >&2; exit 1 ;;
 esac
 # The charger and composer fixes ran on the RG Cube only with the 1.4.4 system, so they are
 # the default only with SYSTEM_IMG; a 1.2-base build gets them only when asked for (=1).
@@ -391,12 +416,15 @@ for slot in VENDORBOOT VENDORBOOT_B; do
 done
 rm -f "$vendor_boot"
 if [[ "$DOCK_FIX" == 1 ]]; then
-  # --tested: the approved image, TH2 (the dock fix and the thermal2 charge temperature steps).
+  # --tested: the approved image, TH2 (the dock fix and the thermal2 charge temperature steps);
+  # with PR_SWAP=1 the pinned image with the power-role swap on (--pr-swap).
   # Both slots get the same image; it stays the partition's size (8 MiB), as replace requires.
   # The check also merges it into the base DT of the vendor_boot this build ships (fdtoverlay).
   dtbo="$WORK/images/dtbo.img"
+  dtbo_opts=(--tested)
+  [[ "$PR_SWAP" == 1 ]] && dtbo_opts+=(--pr-swap)
   python3 -I "$ROOT/scripts/pactool.py" extract "$base_pac" DTBO "$dtbo"
-  python3 -I "$ROOT/scripts/patch_dtbo.py" patch --tested "$dtbo" "$dtbo.patched"
+  python3 -I "$ROOT/scripts/patch_dtbo.py" patch "${dtbo_opts[@]}" "$dtbo" "$dtbo.patched"
   python3 -I "$ROOT/scripts/patch_dtbo.py" check "$dtbo.patched" "$vendor_boot.patched"
   for slot in DTBO DTBO_B; do
     python3 -I "$ROOT/scripts/pactool.py" replace "$pac.partial" "$slot" "$dtbo.patched"

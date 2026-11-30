@@ -92,6 +92,9 @@ PARTITION = 1 << 20   # avbtool wants room for its own footer
 # (the same with the stock tables).
 TH2_SHA256 = "c87ece8c1133c9cf5ce39540333d3e186f73bc3a4d3579d25af878d2164e1e42"
 DK1_SHA256 = "1b727faa07a2c0926b3b50c3d574284ee11be99550ff77c8014da35872baa72f"
+# Build 43's PR_SWAP=1 image: TH2 with use-pdhub-c2c on the PD controller (`patch --tested --pr-swap`).
+# Pinned, not run on a Cube.
+PRSWAP_SHA256 = "5fd109003ea5f57d286717e08908fc10996dc85b7ac95b1632cbd7d2d6ab2010"
 
 
 def norm(t):
@@ -850,6 +853,110 @@ class Jeita(util.TestCase):
         self.assertIn("merge check: 4 phandle references resolve to their labels' nodes", proc.stdout)
 
 
+class PrSwap(util.TestCase):
+    """--pr-swap (build 43, PR_SWAP=1): use-pdhub-c2c on the PD controller and nothing else."""
+
+    def swapped(self, t=None):
+        return pd.patch_entry(fx.fdt(fx.overlay() if t is None else t), pr_swap=True)
+
+    def test_adds_only_the_pd_flag(self):
+        plain = parsed(pd.patch_entry(fx.fdt(fx.overlay()))[0])
+        blob, changes = self.swapped()
+        self.assertEqual(prop_diff(plain, parsed(blob)), [("/fragment@5/__overlay__", "use-pdhub-c2c")])
+        self.assertEqual(parsed(blob).find("/fragment@5/__overlay__").prop("use-pdhub-c2c"), b"")
+        self.assertEqual(changes[-1], ("/fragment@5/__overlay__", "use-pdhub-c2c", b""))
+        self.assertEqual(len(changes), 11)
+        # The core set's own flag (underscores) stays off the PD controller.
+        self.assertIsNone(parsed(blob).find("/fragment@5/__overlay__").prop("use_pdhub_c2c"))
+        # With thermal2 too: the two edits do not touch each other.
+        both = parsed(pd.patch_entry(fx.fdt(fx.overlay()), jeita="thermal2", pr_swap=True)[0])
+        th2 = parsed(pd.patch_entry(fx.fdt(fx.overlay()), jeita="thermal2")[0])
+        self.assertEqual(prop_diff(th2, both), [("/fragment@5/__overlay__", "use-pdhub-c2c")])
+
+    def test_on_a_patched_entry(self):
+        """Already patched (the core set and fix A in): only the flag is added; with it there already,
+        nothing changes. Without --pr-swap the flag is left as it is."""
+        blob, changes = self.swapped(patched())
+        self.assertEqual(changes, [("/fragment@5/__overlay__", "use-pdhub-c2c", b"")])
+        self.assertEqual(pd.patch_entry(blob, pr_swap=True), (blob, []))
+        self.assertEqual(pd.patch_entry(blob), (blob, []))
+        self.assertTrue(pd.pr_swap_of(parsed(blob)))
+        self.assertFalse(pd.pr_swap_of(parsed(fx.fdt(patched()))))
+
+    def test_other_values_refused(self):
+        t = fix_a(fx.patched_overlay(extra_pd=[("use-pdhub-c2c", fx.u32(1))]))
+        for call in (lambda: self.swapped(t), lambda: pd.check_entry(fx.fdt(t))):
+            with self.assertRaises(SystemExit) as e:
+                call()
+            self.assertIn("the pmic_pd overlay's use-pdhub-c2c is <0x00000001>, expected (true)", str(e.exception))
+
+    def test_needs_the_core_set(self):
+        """The flag alone is no patched entry: check still wants the core set and fix A."""
+        with self.assertRaises(SystemExit) as e:
+            pd.check_entry(fx.fdt(fx.overlay(extra_pd=[("use-pdhub-c2c", b"")])))
+        self.assertIn("not patched", str(e.exception))
+
+    def test_check(self):
+        blob = self.swapped()[0]
+        pd.check_entry(blob)
+        self.assertIn(("/fragment@5/__overlay__", "use-pdhub-c2c", b""), pd.expected_edits(parsed(blob)))
+        self.assertNotIn("use-pdhub-c2c", [e[1] for e in pd.expected_edits(parsed(fx.fdt(patched())))])
+        on = self.write("on.img", fx.cube_dtbo(blob))
+        proc = self.assertOk(util.run_script("patch_dtbo", "check", on))
+        self.assertIn("power-role swap on (use-pdhub-c2c on the PD controller; never run on a Cube)", proc.stdout)
+        off = self.write("off.img", fx.cube_dtbo(fx.fdt(patched())))
+        self.assertIn("power-role swap off", self.assertOk(util.run_script("patch_dtbo", "check", off)).stdout)
+        # check takes no --pr-swap: it reports what the image has.
+        self.assertFails(util.run_script("patch_dtbo", "check", "--pr-swap", on), "patch_dtbo.py patch")
+
+    def test_merge_check(self):
+        util.need(self, "fdtoverlay")
+        base = self.write("vendor_boot.img", fx.vendor_boot(fx.base_dt()))
+        image = self.write("dtbo.img", fx.cube_dtbo(self.swapped()[0]))
+        proc = self.assertOk(util.run_script("patch_dtbo", "check", image, base))
+        self.assertIn("/soc/aon/spi@400000/pmic@0/pd@e00 use-pdhub-c2c = (true)", proc.stdout)
+
+    def test_tested_command(self):
+        """`tested --pr-swap`: the RG Cube has a pinned image (TH2 plus the flag); none pinned is refused,
+        and plain `tested` does not need one."""
+        self.assertOk(util.run_script("patch_dtbo", "tested", "--pr-swap"))
+        self.assertEqual([d.prswap_sha256 for d in pd.DEVICES.values()], [PRSWAP_SHA256])
+        self.assertNotIn(PRSWAP_SHA256, pd.PATCHED_INPUTS)
+        unpinned = {k: d._replace(prswap_sha256="") for k, d in pd.DEVICES.items()}
+        with mock.patch.object(pd, "DEVICES", unpinned), \
+                mock.patch.object(sys, "argv", ["patch_dtbo.py", "tested", "--pr-swap"]), \
+                self.assertRaises(SystemExit) as e:
+            pd.main()
+        self.assertIn("no power-role swap dtbo is pinned for the RG Cube (PR_SWAP=0 leaves it out)", str(e.exception))
+        with mock.patch.object(pd, "DEVICES", unpinned), mock.patch.object(sys, "argv", ["patch_dtbo.py", "tested"]):
+            pd.main()
+
+    def test_nano_side_is_dormant_without_it(self):
+        """Nano's half (patches/thimsy/0001-thimsy.patch, NanoTypec swapStep, NanoMenuMtp swapTick) runs
+        only when the PD port's device tree node has the flag this patch adds, reads the rest from
+        sysfs and /proc, and writes nothing but the PD port's power_role, from swapTick alone; its
+        logic is tested in NanoTypec_test.cpp (test_nano_units.py)."""
+        from tests.unit import test_monitor_audio as monaudio
+        from tests.unit import test_screen_arrangement as arrangement
+        patch = util.slurp(arrangement.PATCH, text=True)
+        header = arrangement.new_file(patch, "frameworks/base/cmds/gammaos-nano/NanoTypec.h")
+        self.assertIn('constexpr const char* kSwapFlag = "%s";' % pd.PR_SWAP, header)
+        tick = monaudio.added(monaudio.sections(patch)["frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp"])
+        self.assertIn('return access((port + "/device/of_node/" + typec::kSwapFlag).c_str(), F_OK) == 0;', tick)
+        self.assertIn("    if (mSwapOn) swapTick(v, r.state, now);\n", tick)
+        self.assertEqual(tick.count("swapTick(v, r.state, now)"), 1)
+        # The only power_role write, on its own thread, after the state is set.
+        self.assertEqual(tick.count('"/power_role"'), 2)   # typecTick's read and swapTick's write
+        body = tick[tick.index("void NanoMenu::swapTick("):]
+        body = body[:body.index("\n}\n")]
+        self.assertIn('const std::string file = port + "/power_role";', body)
+        self.assertIn('if (write(fd, "sink", 4) != 4) err = errno;', body)
+        self.assertLess(body.index('property_set("sys.gammaos.nano.prswap"'), body.index("std::thread("))
+        self.assertLess(body.index("if (!r.ask) return;"), body.index("std::thread("))
+        for bad in ("/sys/kernel/debug", "dispc1", "port_type"):
+            self.assertNotIn(bad, body)
+
+
 class Footer(util.TestCase):
     def setUp(self):
         super().setUp()
@@ -916,10 +1023,10 @@ class Patch(util.TestCase):
         self.assertOk(util.run(cmd, env=dict(self.env, **env)))
         return path
 
-    def patch(self, tested=False, tested_sha256="", tested_jeita="thermal2", argv=None, **kw):
+    def patch(self, tested=False, tested_sha256="", tested_jeita="thermal2", argv=None, prswap_sha256="", **kw):
         """cmd_patch(), or main() with ARGV, with the device table knowing self.src (approved tables
-        TESTED_JEITA, thermal2 as the RG Cube's)."""
-        device = pd.Device("RG Cube", 2, 0x2100, "dtbo", PARTITION, tested_sha256, tested_jeita)
+        TESTED_JEITA, thermal2 as the RG Cube's; the pinned power-role swap image PRSWAP_SHA256)."""
+        device = pd.Device("RG Cube", 2, 0x2100, "dtbo", PARTITION, tested_sha256, tested_jeita, prswap_sha256)
         sha = hashlib.sha256(util.slurp(self.src)).hexdigest()
         out = io.StringIO()
         with mock.patch.dict(os.environ, self.env), mock.patch.object(pd, "DEVICES", {sha: device}), \
@@ -1117,6 +1224,45 @@ class Patch(util.TestCase):
             self.assertFalse(os.path.exists(self.dst))
         self.assertFails(util.run_script("patch_dtbo", "tested", "--jeita", "thermal2"), "patch_dtbo.py patch")
 
+    def test_pr_swap(self):
+        """--pr-swap: against the same image without it, only entry 2's PD controller gains
+        use-pdhub-c2c; the other entries and the footer's parameters are the same. With --tested the
+        result must be the pinned prswap_sha256, not tested_sha256."""
+        self.patch(jeita="thermal2")
+        approved = util.slurp(self.dst)
+        os.unlink(self.dst)
+        out = self.patch(argv=["patch", "--jeita", "thermal2", "--pr-swap", self.src, self.dst])
+        image = util.slurp(self.dst)
+        self.assertIn("/fragment@5/__overlay__ use-pdhub-c2c = (true)\n", out)
+        _, entries = pd.parse_table(image)
+        _, entries0 = pd.parse_table(approved)
+        for k in (0, 1):
+            self.assertEqual(pd.entry_blob(image, entries, k), pd.entry_blob(approved, entries0, k))
+        self.assertEqual(prop_diff(parsed(entry(approved)), parsed(entry(image))),
+                         [("/fragment@5/__overlay__", "use-pdhub-c2c")])
+        footer, footer0 = (json.loads(i[-4096:].rstrip(b"\0")) for i in (image, approved))
+        footer.pop("original")
+        footer0.pop("original")
+        self.assertEqual(footer, footer0)
+        self.assertIn("power-role swap on", self.assertOk(util.run_script("patch_dtbo", "check", self.dst)).stdout)
+        sha, sha0 = (hashlib.sha256(i).hexdigest() for i in (image, approved))
+        os.unlink(self.dst)
+        # --tested --pr-swap: the pinned image only; the approved one's sha256 is not enough.
+        with self.assertRaises(SystemExit) as e:
+            self.patch(tested=True, tested_sha256=sha0, pr_swap=True)
+        self.assertIn("(sha256 %s) is not the power-role swap image pinned for the RG Cube (none yet)" % sha,
+                      str(e.exception))
+        self.assertFalse(os.path.exists(self.dst))
+        with self.assertRaises(SystemExit) as e:
+            self.patch(tested=True, tested_sha256=sha0, prswap_sha256=sha0, pr_swap=True)
+        self.assertIn("is not the power-role swap image pinned for the RG Cube (%s)" % sha0, str(e.exception))
+        self.patch(argv=["patch", "--tested", "--pr-swap", self.src, self.dst], tested_sha256=sha0, prswap_sha256=sha)
+        self.assertEqual(util.slurp(self.dst), image)
+        os.unlink(self.dst)
+        # --tested alone still gives the approved image, whatever the pin.
+        self.patch(tested=True, tested_sha256=sha0, prswap_sha256=sha)
+        self.assertEqual(util.slurp(self.dst), approved)
+
     def test_patched_input(self):
         """An image the patch made that PATCHED_INPUTS lists: --jeita on it gives what --jeita on the stock
         image with the same offer gives; its offer stays, and another one is refused. --tested on the
@@ -1260,6 +1406,14 @@ class RealAvbtool(util.TestCase):
         self.assertEqual(hashlib.sha256(util.slurp(plain)).hexdigest(), DK1_SHA256)
         if os.path.isfile(dk1):
             self.assertEqual(util.slurp(plain), util.slurp(dk1))
+        # PR_SWAP=1's step: the pinned image, TH2 with use-pdhub-c2c on the PD controller only.
+        swap = self.path("prswap.img")
+        self.assertOk(util.run_script("patch_dtbo", "patch", "--tested", "--pr-swap", stock, swap,
+                                      env={"AVB_KEY": key}, path_prepend=path, timeout=300))
+        self.assertEqual(device.prswap_sha256, PRSWAP_SHA256)
+        self.assertEqual(hashlib.sha256(util.slurp(swap)).hexdigest(), PRSWAP_SHA256)
+        self.assertEqual(prop_diff(parsed(entry(util.slurp(dst))), parsed(entry(util.slurp(swap)))),
+                         [("/fragment@14/__overlay__", "use-pdhub-c2c")])
 
 
 class Build(util.TestCase):
@@ -1280,11 +1434,32 @@ class Build(util.TestCase):
         self.assertLess(step, text.index('scripts/pactool.py" fixcrc "$pac.partial"'))
         block = text[step:text.index("\nfi\n", step)]
         self.assertIn('pactool.py" extract "$base_pac" DTBO "$dtbo"', block)
-        self.assertIn('patch_dtbo.py" patch --tested "$dtbo" "$dtbo.patched"', block)
+        self.assertIn('  dtbo_opts=(--tested)\n  [[ "$PR_SWAP" == 1 ]] && dtbo_opts+=(--pr-swap)\n', block)
+        self.assertIn('patch_dtbo.py" patch "${dtbo_opts[@]}" "$dtbo" "$dtbo.patched"', block)
         self.assertIn('patch_dtbo.py" check "$dtbo.patched" "$vendor_boot.patched"', block)
         # The patched vendor_boot it checks against goes only after the step.
         self.assertGreater(text.index('rm -f "$vendor_boot.patched"'), step + len(block))
         self.assertIn("for slot in DTBO DTBO_B; do", block)
+
+    def test_pr_swap_switch(self):
+        """PR_SWAP: 0 by default; 1 only with SYSTEM_IMG and DOCK_FIX=1, refused early without a pinned
+        image, and named _PRSWAP so it never replaces the release's .pac; build_144.sh passes it on."""
+        text = util.slurp(os.path.join(util.SCRIPTS, "build.sh"), text=True)
+        self.assertIn('PR_SWAP="${PR_SWAP:-0}"\n', text)
+        start = text.index('PR_SWAP="${PR_SWAP:-0}"\n')
+        block = text[start:text.index("\nesac\n", start)]
+        self.assertGreater(start, text.index('DOCK_FIX="${DOCK_FIX:-1}"'))
+        self.assertLess(start, text.index("\nsudo -v\n"))
+        for line in ('echo "PR_SWAP=1 needs SYSTEM_IMG (Nano asks for the swap)" >&2; exit 1',
+                     '[[ "$DOCK_FIX" == 1 ]] || { echo "PR_SWAP=1 needs DOCK_FIX=1" >&2; exit 1; }',
+                     'python3 -I "$ROOT/scripts/patch_dtbo.py" tested --pr-swap\n', 'VARIANT+="_PRSWAP"\n',
+                     'export THIMSY_BUILD_VERSION="Thimsy_OS_v$VERSION$VARIANT"\n',
+                     '*) echo "PR_SWAP must be 0 or 1" >&2; exit 1 ;;'):
+            self.assertIn(line, block)
+        # The .pac's name comes after it.
+        self.assertGreater(text.index('pac="$OUT/RG_Cube_Thimsy_OS_v$VERSION$VARIANT.pac"'), start)
+        b144 = util.slurp(os.path.join(util.SCRIPTS, "build_144.sh"), text=True)
+        self.assertRegex(b144, r"for v in [A-Z_ ]* PR_SWAP [A-Z_ ]*; do")
 
     def test_all_modes_only_with_the_1_4_4_system(self):
         text = util.slurp(os.path.join(util.SCRIPTS, "build.sh"), text=True)

@@ -2,9 +2,9 @@
 """Patches the RG Cube's dtbo so a powered USB-C dock gives power in, picture and USB at the same time
 (usb_c_dock_plan.md, section 4a).
 
-  patch_dtbo.py patch [--tested] [--source-ma N [--allow-over-rating]] [--jeita thermal2] IN OUT
+  patch_dtbo.py patch [--tested] [--source-ma N [--allow-over-rating]] [--jeita thermal2] [--pr-swap] IN OUT
   patch_dtbo.py check [--allow-over-rating] IMAGE [VENDOR_BOOT]
-  patch_dtbo.py tested
+  patch_dtbo.py tested [--pr-swap]
 
 dtbo is an Android dt_table image of board overlays with an AVB hash footer. Only the device's own
 entry (DEVICES: the RG Cube's is entry 2, board "UMS9620 2H10") changes; the others stay byte-identical.
@@ -48,20 +48,27 @@ every other entry, stays as it is. thermal2 is the RG Cube's approved tables (te
 --tested applies it without --jeita; with --tested, --jeita may only name the approved tables.
 Without --tested and --jeita the tables stay stock (test 42 DK1, a test image now).
 
+--pr-swap (build 43, PR_SWAP=1 in build.sh, off by default) also adds use-pdhub-c2c to the PD
+controller (pmic_pd), stage 1c of usb_c_dock_plan.md: it turns on the vendor's power-role swap (sysfs
+power_role writes, the PMIC's swap steps, Try.SNK), so a dock that gets its charger while the Cube
+powers it can take the source role (dongle_power_in.md, section 4, candidate A). It has never run on
+a Cube. With --tested the result must be the device's prswap_sha256: the approved image plus that one
+flag, pinned so the build is reproducible, not tested on the device.
+
 `check` requires IMAGE (signed or not) to be patched, with no sink PDO above 5 V, no source PDO above
 5 V or 1 A (3 A with --allow-over-rating), and none of the fast-charging switches (FORBIDDEN). Its
 source PDO may be any the patch can make. Every jeita table in the entry must keep the charger
 manager's rules (jeita_problem()), and the DCP, UNKNOWN and CDP ones must all be stock or all be
-thermal2; it prints each table's bands, which variant is the approved one, and whether IMAGE is the
-approved image. With VENDOR_BOOT, and fdtoverlay on PATH, it also applies the entry to the base
-device tree in vendor_boot, as the bootloader does, and
+thermal2; it prints each table's bands, which variant is the approved one, whether the power-role
+swap is on, and whether IMAGE is the approved image. With VENDOR_BOOT, and fdtoverlay on PATH, it
+also applies the entry to the base device tree in vendor_boot, as the bootloader does, and
 checks the result has every edit at the nodes the plan names: the USB3 glue's extcon is
 <pmic_typec pmic_typec> (the base DT's phandle), the jeita tables are the entry's, and every other
 phandle the entry's __fixups__ name still resolves to its own label's node. Without fdtoverlay it
 says so and skips that part.
 
 `tested` fails unless every device has an approved image, so build.sh can refuse DOCK_FIX=1 before
-its long steps.
+its long steps; `tested --pr-swap` also fails unless every device has a pinned prswap_sha256.
 
 `patch` needs avbtool on PATH and AVB_KEY naming AOSP's testkey_rsa4096.pem.
 """
@@ -84,9 +91,11 @@ FDT_BEGIN_NODE, FDT_END_NODE, FDT_PROP, FDT_NOP, FDT_END = 1, 2, 3, 4, 9
 
 # dtbo_idx: the entry the bootloader applies (androidboot.dtbo_idx); board_id: that entry's id;
 # tested_sha256: the patched image approved for the device, empty until then (build.sh needs it);
-# tested_jeita: the JEITA variant `patch --tested` applies to it, None for stock tables.
+# tested_jeita: the JEITA variant `patch --tested` applies to it, None for stock tables;
+# prswap_sha256: what `patch --tested --pr-swap` must give (the approved image plus PR_SWAP), empty
+# when none is pinned.
 Device = collections.namedtuple("Device", "name dtbo_idx board_id partition partition_size tested_sha256 "
-                                "tested_jeita", defaults=(None,))
+                                "tested_jeita prswap_sha256", defaults=(None, ""))
 DEVICES = {
     # The RG Cube's stock dtbo: the GammaOS Next 1.2 PAC's DTBO and DTBO_B, and a stock Cube's dtbo_a.
     "ca5a55ff02e439a4e0ae069874c80d583dd2cdb967e69f64eb2036e273faafcc":
@@ -99,8 +108,11 @@ DEVICES = {
         # multi-function dock a picture, USB 3.0 at 5 Gbit/s, working USB devices and charging with
         # the Cube as data host and power sink (dp_dock_findings.md). (Test 40's image, without fix A,
         # was 94c0f3d4bb1fbbf518a0461db39908d02fd67e320e52c45ced540076d09c5536.)
+        # prswap_sha256: `patch --tested --pr-swap`, TH2 with use-pdhub-c2c on the PD controller
+        # (build 43, PR_SWAP=1). Pinned only; it has not run on a Cube.
         Device("RG Cube", 2, 0x2100, "dtbo", 8388608,
-               "c87ece8c1133c9cf5ce39540333d3e186f73bc3a4d3579d25af878d2164e1e42", "thermal2"),
+               "c87ece8c1133c9cf5ce39540333d3e186f73bc3a4d3579d25af878d2164e1e42", "thermal2",
+               "5fd109003ea5f57d286717e08908fc10996dc85b7ac95b1632cbd7d2d6ab2010"),
 }
 
 # Images `patch` made from a DEVICES image that it may patch again (--jeita on the image being
@@ -147,6 +159,11 @@ VBUS_SYMBOL = "vddvbus"
 # Dock fix A: the label whose overlay's extcon (VBUS cell 0, id cell 4) moves, and from/to which extcon.
 EXTCON_TARGET = "usb3"
 EXTCON_FROM, EXTCON_TO = "extcon_gpio", "pmic_typec"
+# Stage 1c (--pr-swap): the PD controller's own c2c flag, with hyphens (sc27xx_pd's probe reads it
+# with device_property_present and logs "use_pdhub_c2c = 1"). Without it the vendor's tcpm answers a
+# power_role write with "can't power role swap" and does nothing, and a dock's own PR_Swap is
+# accepted but the PMIC's half of the swap never runs (dongle_power_in.md, section 4).
+PR_SWAP = "use-pdhub-c2c"
 FORBIDDEN = ["sprd,support-fchg", "sprd,support-pd-pps", "sprd,support-sfcp"]
 MAX_SINK_MV = 5000
 # MAX_SOURCE_MA: the AW32257 OTG boost's rated output (1 A at 5.05 V).
@@ -715,14 +732,37 @@ def patch_overlay(root, source_ma=DEFAULT_SOURCE_MA):
     return changes
 
 
-def patch_entry(blob, source_ma=DEFAULT_SOURCE_MA, jeita=None):
-    """(BLOB patched, changes), with JEITA's tables when given; BLOB itself when it is already patched."""
+def pr_swap_of(root):
+    """True when the overlay ROOT's PD controller has PR_SWAP (--pr-swap), False when it has not; any
+    other value is refused."""
+    _, pd = overlay_of(root, PD_TARGET)
+    value = pd.prop(PR_SWAP)
+    if value not in (None, b""):
+        sys.exit("dtbo: the %s overlay's %s is %s, expected (true)" % (PD_TARGET, PR_SWAP, show(value)))
+    return value is not None
+
+
+def patch_pr_swap(root):
+    """Adds PR_SWAP to the overlay ROOT's PD controller, after its own properties. Returns the change
+    (path, property, new value); none when it is there already."""
+    if pr_swap_of(root):
+        return []
+    pd_frag, pd = overlay_of(root, PD_TARGET)
+    pd.set_prop(PR_SWAP, b"")
+    return [("/%s/__overlay__" % pd_frag.name, PR_SWAP, b"")]
+
+
+def patch_entry(blob, source_ma=DEFAULT_SOURCE_MA, jeita=None, pr_swap=False):
+    """(BLOB patched, changes), with JEITA's tables when given and PR_SWAP with PR_SWAP; BLOB itself
+    when it is already patched."""
     fdt = parse_fdt(blob, "dtbo entry")
     if build_fdt(fdt) != blob:
         sys.exit("dtbo entry: the FDT does not rebuild byte for byte")
     changes = patch_overlay(fdt.root, source_ma)
     if jeita is not None:
         changes += patch_jeita(fdt.root, jeita)
+    if pr_swap:
+        changes += patch_pr_swap(fdt.root)
     return (build_fdt(fdt) if changes else blob), changes
 
 
@@ -759,6 +799,7 @@ def check_entry(blob, allow_over_rating=False):
     if left:
         sys.exit("dtbo entry: not patched (%s %s)" % left[0][:2])
     check_jeita(fdt.root)
+    pr_swap_of(fdt.root)
     max_source_ma = OVER_RATING_MAX_MA if allow_over_rating else MAX_SOURCE_MA
     for path, node in fdt.root.walk():
         for name in FORBIDDEN:
@@ -911,6 +952,8 @@ def expected_edits(root):
         frag, _ = overlay_of(root, label)
         edits.append(("/%s/__overlay__" % frag.name, C2C, b""))
     edits.append(("/%s/__overlay__" % pd_frag.name, "vbus-supply", local_phandle(root, VBUS_SYMBOL)))
+    if pr_swap_of(root):
+        edits.append(("/%s/__overlay__" % pd_frag.name, PR_SWAP, b""))
     # Dock fix A: both cells resolve to EXTCON_TO's node; the merge check knows its phandle.
     frag, _ = overlay_of(root, EXTCON_TARGET)
     edits.append(("/%s/__overlay__" % frag.name, "extcon", None))
@@ -926,9 +969,10 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def cmd_patch(src, dst, tested, source_ma=None, allow_over_rating=False, jeita=None):
+def cmd_patch(src, dst, tested, source_ma=None, allow_over_rating=False, jeita=None, pr_swap=False):
     """Patches SRC into DST. SOURCE_MA None: DEFAULT_SOURCE_MA, or what an already patched SRC offers.
-    TESTED: the device's approved image, with its approved jeita tables (JEITA None or those)."""
+    TESTED: the device's approved image, with its approved jeita tables (JEITA None or those); with
+    PR_SWAP that image plus PR_SWAP, which must be the device's prswap_sha256."""
     if tested and (source_ma not in (None, DEFAULT_SOURCE_MA) or allow_over_rating):
         sys.exit("dtbo: --tested is the approved %d mA image only; a --source-ma or --allow-over-rating "
                  "image is a test image" % DEFAULT_SOURCE_MA)
@@ -967,7 +1011,7 @@ def cmd_patch(src, dst, tested, source_ma=None, allow_over_rating=False, jeita=N
         print("%s is %s, patched from the %s's stock dtbo" % (src, made, device.name))
     elif source_ma is None:
         source_ma = DEFAULT_SOURCE_MA
-    blob, changes = patch_entry(old, source_ma, jeita)
+    blob, changes = patch_entry(old, source_ma, jeita, pr_swap)
     new_raw = replace_entry(raw, device.dtbo_idx, blob)
     check_entry(blob, allow_over_rating)
     with tempfile.TemporaryDirectory() as tmp:
@@ -987,7 +1031,10 @@ def cmd_patch(src, dst, tested, source_ma=None, allow_over_rating=False, jeita=N
             result = f.read()
         if len(result) != device.partition_size or result[:len(new_raw)] != new_raw:
             sys.exit("dtbo: the signed image is not the patched one")
-        if tested and sha256(result) != device.tested_sha256:
+        if tested and pr_swap and sha256(result) != device.prswap_sha256:
+            sys.exit("dtbo: the result (sha256 %s) is not the power-role swap image pinned for the %s (%s)"
+                     % (sha256(result), device.name, device.prswap_sha256 or "none yet"))
+        if tested and not pr_swap and sha256(result) != device.tested_sha256:
             sys.exit("dtbo: the result (sha256 %s) is not the image approved for the %s (%s)"
                      % (sha256(result), device.name, device.tested_sha256 or "none yet"))
         shutil.copyfile(out, dst)
@@ -1013,16 +1060,21 @@ def cmd_check(image, vendor_boot=None, allow_over_rating=False):
         " (the approved tables)" if variant == approved else " (a test image; %s is approved)" % approved)))
     for line in jeita_report(fdt.root):
         print(line)
+    print("%s: power-role swap %s" % (image, "on (%s on the PD controller; never run on a Cube)" % PR_SWAP
+                                      if pr_swap_of(fdt.root) else "off"))
     if sha256(raw) == device.tested_sha256:
         print("%s: the image approved for the %s (sha256 %s)" % (image, device.name, device.tested_sha256))
+    if sha256(raw) == device.prswap_sha256:
+        print("%s: the power-role swap image pinned for the %s (sha256 %s)" % (image, device.name,
+                                                                             device.prswap_sha256))
     if vendor_boot and not merge_check(blob, vendor_boot):
         print("merge check skipped: no fdtoverlay on PATH")
 
 
 def main():
     args = sys.argv[1:]
-    flags = {"--tested", "--allow-over-rating"}
-    tested, allow = ("--tested" in args), ("--allow-over-rating" in args)
+    flags = {"--tested", "--allow-over-rating", "--pr-swap"}
+    tested, allow, pr_swap = ("--tested" in args), ("--allow-over-rating" in args), ("--pr-swap" in args)
     source_ma = jeita = None
     if "--source-ma" in args:
         at = args.index("--source-ma")
@@ -1038,14 +1090,18 @@ def main():
         args = args[:at] + args[at + 2:]
     args = [a for a in args if a not in flags]
     if len(args) == 3 and args[0] == "patch":
-        cmd_patch(args[1], args[2], tested, source_ma, allow, jeita)
-    elif len(args) in (2, 3) and args[0] == "check" and not tested and source_ma is None and jeita is None:
+        cmd_patch(args[1], args[2], tested, source_ma, allow, jeita, pr_swap)
+    elif len(args) in (2, 3) and args[0] == "check" and not tested and source_ma is None and jeita is None \
+            and not pr_swap:
         cmd_check(args[1], args[2] if len(args) == 3 else None, allow)
     elif args == ["tested"] and not tested and not allow and source_ma is None and jeita is None:
         untested = sorted(d.name for d in DEVICES.values() if not d.tested_sha256)
         if untested:
             sys.exit("no patched dtbo has been approved for the %s yet (DOCK_FIX=0 keeps the stock one)"
                      % ", ".join(untested))
+        unpinned = sorted(d.name for d in DEVICES.values() if not d.prswap_sha256)
+        if pr_swap and unpinned:
+            sys.exit("no power-role swap dtbo is pinned for the %s (PR_SWAP=0 leaves it out)" % ", ".join(unpinned))
     else:
         sys.exit(__doc__)
 

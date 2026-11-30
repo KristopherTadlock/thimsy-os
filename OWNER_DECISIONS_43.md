@@ -584,3 +584,36 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 - Not done: the hard interrupt handler and the encoder's enable and disable paths take no lock (dp_dock_findings.md B43-8).
 - Device test plan: TODO.md, "Build 43 owner bug fixes (2026-11-29)", the dptxpanic section (the dock with its charger first, pulled within 1 s, 20 times; then irqfix/NOTES.md's plug, sleep and replug steps).
 - To change: `IRQ_LOCK = False` in `scripts/sprd_drm.py` builds MOD-Y1-E and the plain module before fix F again (patch_release then pins `RELEASE_NOLOCK_SHA256`); REFRESH_MODES=1 needs fix F on (its pin `REFRESH_SHA256` is with it).
+
+## prswap: a charger plugged into a dock after the dock is on the Cube (owner bug fixes, 2026-11-29)
+
+### fix-prswap-1: the power-role swap is a build switch, off by default
+- Bug: a dock or dongle plugged into the Cube before its charger keeps taking power from the Cube, and the Cube never charges. So does a dock whose charger is pulled and plugged in again (dp_dock_findings.md D-12, D-43, "Dock charger replug"; out\dp-evidence\test43\dongle_power_in.md).
+- Found: the vendor's swap of power roles is off. The PD controller (pd@e00) has no `use-pdhub-c2c`, so a power_role write logs "can't power role swap" and does nothing, and a dock's own PR_Swap is accepted but the PMIC's half never runs (usb_c_dock_plan.md R3; DK1.kmsg "use_pdhub_c2c = 0").
+- Chosen: `scripts/patch_dtbo.py --pr-swap` adds that one flag to TH2's PD controller node (usb_c_dock_plan.md stage 1c), nothing else. `build.sh PR_SWAP=1` (with SYSTEM_IMG and DOCK_FIX=1) ships it as `..._v1.0a_PRSWAP.pac`. `PR_SWAP=0` is the default, so build 43's release dtbo is still TH2 (`c87ece8c`), as in test 42.
+- Why off: stage 1c has never run on a Cube. The flag changes every USB-C attach (Try.SNK, the PMIC's swap registers, the PD clock, another plug-in path in sc27xx_pd), and the dtbo is also used by recovery and off-mode charging, which run the stock modules. The code and the recorded evidence cannot show the PC cable, chargers, HDMI adapters, OTG devices, recovery and off-mode charging safe with it. The device matrix in TODO.md ("prswap") must pass first.
+- The pin: `prswap_sha256` is `5fd109003ea5f57d286717e08908fc10996dc85b7ac95b1632cbd7d2d6ab2010`. It was made from the stock dtbo (`ca5a55ff`) with AOSP's avbtool and test key, which give TH2 byte for byte. Against TH2 only entry 2's `/fragment@14/__overlay__ use-pdhub-c2c` differs, and `avbtool verify_image` passes. The merge check with fdtoverlay did not run here (no fdtoverlay in this WSL); the build's Docker image runs it.
+- To change: `PR_SWAP="${PR_SWAP:-0}"` in build.sh. To ship it by default after the matrix passes, make the PRSWAP image the device's `tested_sha256` in patch_dtbo.py, the way TH2 became it.
+- Rollback: an Update (ThimsyInstaller) with a build made with `PR_SWAP=0` writes TH2 to both dtbo slots. If the Cube does not boot or its port does not charge, a Full install from download mode (in ROM) of build 43 or test 42 does the same, and erases user data.
+
+### fix-prswap-2: Nano's part follows the device tree, not a build property
+- Chosen: Nano runs the swap only when the PD port's own device tree node has the flag (`/sys/class/typec/<port>/device/of_node/use-pdhub-c2c`, read-only). Without it Nano reads nothing more and writes nothing.
+- Why: the same system image can meet either dtbo (an Update of another build, the installer's rollback). The flag is what turns the kernel's swap on, so Nano's part is on exactly when the swap can work.
+- To change: `swapEnabled()` in NanoMenuMtp.cpp.
+
+### fix-prswap-3: one PR_Swap request, not a re-attach as a sink
+- Chosen: Nano writes `sink` to the PD port's power_role once, which sends one PR_Swap. A dock with its charger accepts and powers the Cube; the Cube stays its USB host. One without refuses or does not answer, and tcpm keeps the Cube the source with VBUS, the contract and the picture as they were (vendor source, `zte/sprd_tcpm.c:2142-2146`, `:4166-4173`; not seen on a Cube).
+- Why not a sink re-attach (port_type `sink`, then back): it goes through PORT_RESET, and the PMIC's `set_cc` and `start_drp_toggling` are stubs, so the port most likely stays blind until a replug (dongle_power_in.md section 4). A dock without its charger would then lose VBUS and its picture.
+- Not covered: a dock whose charger was pulled and plugged in again and that then answers no offer ("SRC_READY without a contract"). With no contract the kernel refuses a power_role write (-EIO), so Nano asks nothing. Unplugging the dock from the Cube and plugging it in again stays the way out. Whether Try.SNK (on with the flag) changes that case is a device test.
+- To change: the write in `NanoMenu::swapTick`.
+
+### fix-prswap-4: who is asked
+- Chosen: a partner whose id_header says USB hub (1) or alternate mode adapter (5), that the Cube has powered under a PD contract for 10 s, as the USB host, with the port dual role. The multi-function dock reports type 5 (DK1.kmsg "product_type 5").
+- Risk: bus-powered HDMI adapters also report 5, and are asked too. A compliant one refuses and nothing changes. One that accepts and then fails ends in a hard reset; Nano then asks no more until a restart (fix-prswap-5), and a replug brings the adapter back.
+- Not asked: phones and other peripherals (type 2), partners with no identity, a partner the monitor fix is trying (its flip, sink or kept states).
+- To change: `kHubType`, `kAmaType` and the condition at the end of `swapStep` (NanoTypec.cpp).
+
+### fix-prswap-5: when, and never in a loop
+- Chosen: once per plug-in, at most once every 5 minutes. Out for 5 s or more counts as an unplug (a hard reset re-attaches sooner). A dock that drops out after the request turns the swap off until the next restart. Not while a computer is on the USB link, nor while adb runs over the network (adbd restarts at each role change), nor with the screen off, nor in the first 30 s after Nano saw the boot complete. The state is `sys.gammaos.nano.prswap`.
+- The picture: Nano asks even when a monitor already shows a picture through the dock. An accepted swap may turn DisplayPort off (hpd 3 on the extcon change, inferred); unplugging HDMI at the monitor end and plugging it in again should bring it back. Charging was chosen over keeping the picture, because the Cube otherwise runs flat while docked.
+- To change: `kSwapAfterMs`, `kSwapWaitMs`, `kSwapQuietMs`, `kSwapUnplugMs`, `kBootQuietMs` in NanoTypec.h. To keep a picture that is up, add a DisplayPort check to `SwapView` and `swapStep`.
