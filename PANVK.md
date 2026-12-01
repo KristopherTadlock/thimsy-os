@@ -154,10 +154,20 @@ with all GPU work done. With MaliSX2, Halo 2 played without stalls, so
 PanVK is involved. These runs had the per-submit clean off.
 
 **Open: a lockup.** With the clean back on, Halo 2 on PanVK locked up the
-whole Cube (load average 16 to 17 just before, then a forced restart). The
-restart went through charger mode, which overwrote pstore, so nothing
-recorded the cause. A repeat needs logcat and `/proc/kmsg` streamed to the
-PC while playing.
+whole Cube once and needed a forced restart. The restart went through
+charger mode, which overwrote pstore, so nothing recorded the cause. (The
+load average of 16 to 17 seen just before means nothing: the Cube sits at
+about 18 when idle, from vendor kernel threads in D state.)
+
+A repeat with logcat and `dmesg -w` streamed to the PC: the clean on,
+videos hitched again, and Halo 2 got further. It still stalled twice and
+recovered: 7.3 s (`decoder waited ... on the guest's GPU interrupt
+handler`) and 13 s (`decoder waited 12757 ms for the flip (display)`).
+During both the GPU had finished everything (`GPU 2033/2033`), hakuX's
+render thread was idle, and its presents were not blocked. The kernel
+logged no GPU faults, resets or hung jobs. So the clean is not the cause;
+it changes how badly the stalls end. The link between PanVK and these
+stalls inside hakuX's flip and interrupt path is not known yet.
 
 ## Building
 
