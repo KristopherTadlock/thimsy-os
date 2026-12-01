@@ -1,7 +1,7 @@
 """sprd_drm.py's REFRESH switch (refresh_matching_plan.md phase 2): CEA 1080p50 (VIC 31) and
 1080p100 (VIC 64), each offered only when the monitor's EDID lists it (the LISTED gate: exactly
-1920x1080, from 50 to 50 Hz or from 100 to 100 Hz). Off by default: the release keeps MOD-Y1-E,
-and build.sh REFRESH_MODES=1 builds the test module REFRESH_SHA256 pins (not run on a Cube yet).
+1920x1080, from 50 to 50 Hz or from 100 to 100 Hz). Off by default: the release keeps its module
+(MOD-Y1-E with fix F), and build.sh REFRESH_MODES=1 builds the test module REFRESH_SHA256 pins (not run on a Cube yet).
 The gate code runs here on a model of the connector (tests/a64.py's text), fed with the modes DRM
 lists for the owner's two monitors' EDIDs.
 """
@@ -305,7 +305,7 @@ def get_modes(out, modes, y420=True):
 
 class Refresh(util.TestCase):
     def test_off_by_default(self):
-        """REFRESH is off, so every default variant is as before (MOD-Y1-E for all_modes); it needs
+        """REFRESH is off, so every default variant is as before (the release's for all_modes); it needs
         Y420 (and so all_modes), and without it nothing changes."""
         self.assertFalse(sprd_drm.REFRESH)
         self.assertEqual(sprd_drm.patches(True), sprd_drm.patches(True, refresh=False))
@@ -458,7 +458,7 @@ class Refresh(util.TestCase):
         result; recovery's (all_modes off) is the plain module whatever they say. build.sh sets it
         from REFRESH_MODES: unset by default (REFRESH decides), 0, or 1 only with SYSTEM_IMG; and
         build_144.sh passes REFRESH_MODES to Docker. So turning REFRESH on ships the module
-        REFRESH_SHA256 pins, and REFRESH_MODES=0 still gives MOD-Y1-E."""
+        REFRESH_SHA256 pins, and REFRESH_MODES=0 still gives the release's module."""
         text = util.slurp(util.SCRIPTS + "/build.sh", text=True)
         self.assertIn('REFRESH_MODES="${REFRESH_MODES:-}"\n', text)
         self.assertIn('  "") unset THIMSY_DP_REFRESH ;;\n'
@@ -512,7 +512,7 @@ class Refresh(util.TestCase):
                 self.assertIn("no longer gives the REFRESH test module", str(e.exception.code))
 
     def test_real_module(self):
-        """In the real module: REFRESH gives the pinned test module and the default stays MOD-Y1-E;
+        """In the real module: REFRESH gives the pinned test module and the default stays the release's;
         no relocation or alternative applies to a word it patches; the record cave is in
         dpu_flip.1626, reached only through its CFI slot, which only sharkl3's core ops use; and no
         branch or adr outside the two caves' functions goes into them."""

@@ -1,6 +1,8 @@
-"""Nano's USB-C role helper (NanoTypec), its monitor mode helper (NanoMonitorMode), its sync of
+"""Nano's USB-C role helper (NanoTypec), what keeps its USB link to a computer steady under a file
+transfer (NanoUsbGuard), its monitor mode helper (NanoMonitorMode), its sync of
 emulator settings with the card (NanoEmuSync), its line breaking (NanoTextWrap) and dual screen
-mode's screen choice (NanoScreenChoice, a header only), with their AOSP unit tests
+mode's screen choice (NanoScreenChoice, a header only) and display target (NanoDisplayTarget), with
+their AOSP unit tests
 (test/unit/*_test.cpp), built with g++ and run on the host against a small stand-in for GoogleTest
 (tests/fixtures/nano_gtest). So are the copy engine behind the microSD moves (NanoFileJob) with its
 end-to-end test (test/e2e), and where a move takes an emulator's files from (NanoAppFiles) with its
@@ -27,10 +29,12 @@ GTEST = os.path.join(util.TESTS, "fixtures", "nano_gtest")
 # Each program: the helper's sources and its test.
 PROGRAMS = {
     "typec": ("NanoTypec.h", "NanoTypec.cpp", "test/unit/NanoTypec_test.cpp"),
+    "usbguard": ("NanoUsbGuard.h", "NanoUsbGuard.cpp", "test/unit/NanoUsbGuard_test.cpp"),
     "monitor_mode": ("NanoMonitorMode.h", "NanoMonitorMode.cpp", "test/unit/NanoMonitorMode_test.cpp"),
     "emusync": ("NanoEmuSync.h", "NanoEmuSync.cpp", "test/unit/NanoEmuSync_test.cpp"),
     "textwrap": ("NanoTextWrap.h", "NanoTextWrap.cpp", "test/unit/NanoTextWrap_test.cpp"),
     "screenchoice": ("NanoScreenChoice.h", None, "test/unit/NanoScreenChoice_test.cpp"),
+    "displaytarget": ("NanoDisplayTarget.h", "NanoDisplayTarget.cpp", "test/unit/NanoDisplayTarget_test.cpp"),
 }
 # Programs of several sources: the helpers (as Soong builds Nano, -Wextra on top) and the test.
 # NanoBiosUtil needs the BIOS catalogue, which needs OpenSSL and zlib (the host's OpenSSL 3 calls
@@ -235,9 +239,41 @@ class HostTests(util.TestCase):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_typec(self):
+        """And the dock notices (item docknotice, build 43): a dock the Cube powers that sets up
+        DisplayPort but gives no picture, and one that lost its PD contract, each once per plug-in."""
         proc = self.build_and_run("typec")
         for name in ("Typec.LeavesDocksAlone", "Typec.ADockBackDuringTheTryEndsIt",
-                     "Typec.FindsThePdPortByWhatItCanDo", "Typec.PicksThePortThatNegotiates"):
+                     "Typec.FindsThePdPortByWhatItCanDo", "Typec.PicksThePortThatNegotiates",
+                     "Typec.ANewPartnerGetsTimeToEnumerateFirst", "Typec.AComputerWaitsForTheUsbMode",
+                     "Typec.TheUsbModeHoldsTheTryBack", "Typec.NothingIsTriedWhileAsleep",
+                     "Typec.AFullBatteryLeavesAChargerAlone", "Typec.SwapAsksAPoweredDockOnce",
+                     "Typec.SwapIsNotAskedOtherwise", "Typec.SwapEndsInTheRoles", "Typec.SwapOffUntilARestart",
+                     "Typec.SwapOncePerPlugInAndNotTooOften", "Typec.SwapNeverLoopsWithADockThatFails",
+                     "Typec.SwapReadsTheIdentityAndTheAdbLink", "Typec.NoticeReadsTheDisplayPortMode",
+                     "Typec.NoticeTheDockNeedsItsCharger",
+                     "Typec.NoticeNotShownOtherwise", "Typec.NoticeWaitsForTheScreen",
+                     "Typec.NoticePlugTheDockInAgain", "Typec.NoticeOncePerPlugIn"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_usbguard(self):
+        """MTP writes that failed partway (owner bug 1, build 43): a blip of the cable flag is no
+        unplug, the watchdog wants two checks and leaves a moving transfer alone, a transfer counts
+        as activity until 20 s after it, and the clocks stay up with the screen off meanwhile. And
+        (item nanousb): a copy to the Cube that stopped for good is reset once, never a slow card or
+        a finished copy; card scans wait while a computer writes; File Transfer is set up only on a
+        steady device port, never docked; a dock plugged in while asleep wakes the Cube, and a
+        controller's button wakes a docked one."""
+        proc = self.build_and_run("usbguard")
+        for name in ("UsbGuard.ABlipOfTheCableFlagIsNoUnplug", "UsbGuard.AComputerStillOnTheLinkIsNoUnplug",
+                     "UsbGuard.TheWatchdogWantsTwoChecks", "UsbGuard.TheWatchdogLeavesAMovingTransferAlone",
+                     "UsbGuard.ATransferIsActivity", "UsbGuard.ActivityEndsAtOnceWhenTheLinkGoes",
+                     "UsbGuard.TheClocksStayUpWhileMtpIsInUse", "UsbGuard.AStuckReceiveIsResetOnce",
+                     "UsbGuard.ASlowCardIsNoStall", "UsbGuard.AFinishedCopyIsNoStall",
+                     "UsbGuard.AStallNeedsTheLinkAndOneHost", "UsbGuard.AResetIsNotRepeatedSoon",
+                     "UsbGuard.CardScansWaitWhileAComputerWrites", "UsbGuard.OnlyMtpsThreadsCount",
+                     "UsbGuard.AppsStorageTrafficIsNoTransfer", "UsbGuard.ReadsTheProcFiles",
+                     "UsbGuard.FunctionsWaitForASteadyDevicePort", "UsbGuard.ADockWakesTheCube",
+                     "UsbGuard.AControllerWakesADockedCube"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_monitor_mode(self):
@@ -276,10 +312,24 @@ class HostTests(util.TestCase):
     def test_screen_choice(self):
         """Dual screen mode: Controller Screen is gone (only its old setting's name is left, cleared
         at boot), where an app opens, and Second Screen App > Back injects Back for the second
-        screen's display (dual_screen_43_plan.md 4.3, 4.4)."""
+        screen's display (dual_screen_43_plan.md 4.3, 4.4). External Display's Main Screen and
+        Controller Focus show only in Dual Screen with a monitor in, and what Main Screen asks
+        system_server and says back (item dualscreen2)."""
         proc = self.build_and_run("screenchoice")
         for name in ("ScreenChoice.ControllerScreenIsGone", "ScreenChoice.WhereAnAppOpens",
-                     "ScreenChoice.NoticeChangesEachTime", "ScreenChoice.BackNamesTheSecondScreen"):
+                     "ScreenChoice.NoticeChangesEachTime", "ScreenChoice.BackNamesTheSecondScreen",
+                     "ScreenChoice.DualScreenRowsNeedDualScreenAndAMonitor",
+                     "ScreenChoice.MainScreenAsksSystemServer", "ScreenChoice.RefusalsHaveTheirOwnWords",
+                     "ScreenChoice.ControllerFocusValues"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_display_target(self):
+        """The display Nano draws on (NanoDisplayTarget): a monitor as display 0 takes over, a second
+        screen is another panel, and with the panel as dual screen mode's main screen the monitor is
+        the second screen, where Nano draws nothing (item dualscreen2)."""
+        proc = self.build_and_run("displaytarget")
+        for name in ("DisplayTarget.DualScreenPanelBesideTheMonitor", "DisplayTarget.DualScreenPanelAsTheMainScreen",
+                     "DisplayTarget.DualScreenWaitsForThePanel"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_gtest_stand_in_reports_failures(self):
@@ -419,6 +469,48 @@ class MonitorModeDialogs(util.TestCase):
         # The prompt sets that title (openDualScreenPrompt), where the text shows it.
         if "void NanoMenu::openDualScreenPrompt(" in text or whole:
             self.assertIn(f"mPs3DlgTitle = {title};", text)
+
+
+class UsbDockWiring(util.TestCase):
+    def test_nano_uses_the_usbguard_helpers(self):
+        """Item nanousb (build 43): Nano's USB and sleep code calls the helpers test_usbguard runs.
+        The stuck-transfer watchdog sets the functions up again; the card scans wait for a computer's
+        writes; File Transfer waits for a steady device port, its worker stops when the port turns
+        host; and a docked or newly docked Cube wakes, from the USB-C thread and from Nano's own sleep."""
+        patch = util.slurp(PATCH, text=True)
+        mtp, menu, inp = (SdAdoptWiring.added(patch, rel) for rel in ("NanoMenuMtp.cpp", "NanoMenu.cpp",
+                                                                       "NanoMenuInput.cpp"))
+        self.assertIn("    if (mMtpStall.update(look, now)) {\n", mtp)
+        self.assertIn("            usbApplyAsync(usbModeProp());\n", mtp)
+        self.assertIn("        look.files = mtpHostWriteFiles(pid);\n", mtp)
+        self.assertIn('property_set("sys.gammaos.nano.mtp_writing", writing ? "1" : "0");', mtp)
+        self.assertIn("    const bool roleOk = mUsbRole.update(udc, host, now);\n", mtp)
+        self.assertIn("    if (!roleOk) return;\n", mtp)
+        self.assertIn("mUsbOnline && mUsbRoleOk && usbModeProp() == mode; attempt++) {", mtp)
+        self.assertIn("            mUsbRole.plugged();", mtp)
+        self.assertIn("            dockTick();\n", mtp)
+        self.assertIn('        property_set("sys.gammaos.nano.dowake", "1");\n', mtp)
+        self.assertIn('writeSmallFile("/sys/power/wake_lock", "nano_dock 60000000000");', mtp)
+        # Review round 3: under an app, gammapad wakes it on a button while Nano holds nano_dock
+        # outside its own sleep loop (test_gammapad checks gammapad's side).
+        self.assertIn("usbguard::dockPadWake(mDockHeld, mInDrmSleep.load(std::memory_order_relaxed));", mtp)
+        self.assertIn('property_set("sys.gammaos.nano.dockwake", padWake ? "1" : "0");', mtp)
+        # Review round 2: awake through a stall's reset, the threads read only near a link, and a
+        # dock notice not shown yet dropped at an unplug.
+        self.assertIn("    const bool inUse = usbguard::mtpInUse(active, mMtpStall.watching());\n", mtp)
+        self.assertIn('    if (inUse) writeSmallFile("/sys/power/wake_lock", "nano_mtp 60000000000");\n', mtp)
+        self.assertIn('    if (!inUse) writeSmallFile("/sys/power/wake_unlock", "nano_mtp");\n', mtp)
+        self.assertNotIn('if (active) writeSmallFile("/sys/power/wake_lock"', mtp)
+        self.assertIn("    if (!usbguard::readMtpThreads(up, mMtpLookUpMs, now)) mMtpLookPid = 0;\n", mtp)
+        self.assertIn("    else if (r.state.empty()) mDockNotice.store(0);\n", mtp)
+        # The periodic ROM rescan and the library scans that wait for storage.
+        self.assertIn("(now - mXmbSystems[0].lastScanTime) > 30000)) && !mtpWritingNow()) {", menu)
+        for kind in ("music", "photo", "video"):
+            self.assertIn(f"{kind}StorageReady() && !mtpWritingNow())\n", menu)
+        # Nano's own sleep: uevents with EPOLLWAKEUP, a dock connected, a button while docked.
+        self.assertIn("socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, NETLINK_KOBJECT_UEVENT)", inp)
+        self.assertIn("usbguard::dockWakeInput(wake.type, wake.code, wake.value, sleepDocked)", inp)
+        self.assertIn("            if (dockWake.update(sleepDocked)) {\n", inp)
 
 
 def section_new_side(patch, rel):

@@ -198,7 +198,10 @@ class CrashGuardWiring(util.TestCase):
         settle = block(dms, "    private void gammaosSettleApplyingLocked() {", "\n    }\n")
         self.assertIn("GammaosScreenArrangement.CLEAN_END_FILE", settle)
         self.assertIn("GammaosScreenArrangement.isCleanEnd(text)", settle)
-        self.assertIn("store.settle(cleanEnd)", settle)
+        # A clean end, or a crash known to be outside any mode, only clears the markers; another
+        # crash outside the display code keeps them a bounded number of times (test_boot_monitor.py).
+        # A power-button hold leaves no crash file, so it is neither.
+        self.assertIn("store.settle(cleanEnd || knownCrash, crash != null)", settle)
 
     def test_the_display_service_can_read_what_init_writes(self):
         # init's write builtin creates the file root:root 0600 (WriteFile's fixed mode), and
@@ -236,10 +239,13 @@ class CrashGuardWiring(util.TestCase):
 
     def test_markers_are_settled_before_any_monitor_connects(self):
         dms = self.post(REL_DISPLAY + "/DisplayManagerService.java")
-        # onStart: loadStableDisplayValuesLocked is called there only.
+        # onStart: loadStableDisplayValuesLocked is called there only. The framework-crash watch
+        # (bootmonitor) is set up between the two, also before any monitor connects.
         self.assertIn("            loadStableDisplayValuesLocked();\n"
                       "            gammaosSettleApplyingLocked();\n"
                       "        }\n"
+                      "        // GammaOS: before any monitor connects, so a crash after one does is seen.\n"
+                      "        gammaosWatchFrameworkCrash();\n"
                       "        mHandler.sendEmptyMessage(MSG_REGISTER_DEFAULT_DISPLAY_ADAPTERS);\n", dms)
 
     def test_new_modes_are_marked(self):

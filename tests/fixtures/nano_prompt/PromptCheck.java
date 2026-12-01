@@ -115,11 +115,14 @@ public final class PromptCheck {
             expect(NanoProcessGuard.refuses("com.android.systemui", true, extra), "SystemUI in Nano mode");
             expect(NanoProcessGuard.refuses("com.stevesoltys.seedvault", true, extra), "Seedvault listed");
             expect(!NanoProcessGuard.refuses("com.stevesoltys.seedvault", true, Set.of()), "Seedvault not listed");
+            expect(NanoProcessGuard.refuses("com.android.launcher3", true, extra), "Android's launcher listed");
             for (String p : new String[] {"com.android.settings", "android", "com.android.networkstack", "",
-                    null, "com.android.systemui.plugin", "com.android.systemuix"}) {
+                    null, "com.android.systemui.plugin", "com.android.systemuix", "com.android.launcher3.x",
+                    "org.es_de.frontend", "com.retroarch.aarch64"}) {
                 expect(!NanoProcessGuard.refuses(p, true, extra), "refused " + p);
             }
-            for (String p : new String[] {"com.android.systemui", "com.stevesoltys.seedvault"}) {
+            for (String p : new String[] {"com.android.systemui", "com.stevesoltys.seedvault",
+                    "com.android.launcher3"}) {
                 expect(!NanoProcessGuard.refuses(p, false, extra), "Android mode refused " + p);
             }
             expect(!NanoProcessGuard.refusesNow("com.android.systemui"), "refused before the mode is set");

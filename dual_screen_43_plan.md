@@ -120,7 +120,7 @@ For whoever runs adb; this plan ran nothing. Everything here only reads state.
 
 **Hazards (from the device history):**
 - Never read `/sys/class/display/dispc1/*`.
-- No `stop; start`, no reboot and no display-stack restart with a monitor attached. Booting with a monitor attached crash-loops system_server (AudioService NPE in `onAccessoryPlugMediaUnmute`, 158 restarts; not fixed in test 42: `dp_dock_findings.md:875`, `out/dp-evidence/test42/AUDIT.md` R4). Boot without the monitor; plug it in once Nano is up.
+- No `stop; start`, no reboot and no display-stack restart with a monitor attached. Booting with a monitor attached crash-loops system_server (AudioService NPE in `onAccessoryPlugMediaUnmute`, 158 restarts; not fixed in test 42: `dp_dock_findings.md:875`, `out/dp-evidence/test42/AUDIT.md` R4). Boot without the monitor; plug it in once Nano is up. *Update (build 43): fixed in build 43 (item bootmonitor), not tried on the Cube yet; keep booting without the monitor until TODO.md's bootmonitor steps pass.*
 - Unplug at the **monitor end**: pulling the adapter at the Cube's end has panicked it (`out/dp-evidence/test42/dk3/NOTES.md:90-93`, `dp_dock_findings.md`).
 - Nothing under dwc3 debugfs.
 - No tool that grabs evdev nodes (gammapad grabs and re-hides event3). `dumpsys input` lists the devices; `getevent` is not needed.
@@ -346,7 +346,7 @@ This is a framework rule, not a Nano policy, so nothing that forgets it can brea
 - Plug in with main = panel: the game stays on display 0 (the panel); the monitor appears as display N. Nothing moves.
 - Unplug with main = panel: only display N goes; its apps close (as today's panel app does). The game is untouched.
 - Plug in with main = monitor: today's behaviour (the game moves to the monitor).
-- Boot with a monitor and main = panel: the panel is display 0 from the start; the monitor comes up as N with the role id allocated then (5.2.2). This can't be tested until the boot crash loop with a monitor attached is fixed (3.3 hazards).
+- Boot with a monitor and main = panel: the panel is display 0 from the start; the monitor comes up as N with the role id allocated then (5.2.2). This can't be tested until the boot crash loop with a monitor attached is fixed (3.3 hazards). *Fixed in build 43, untested: try it after TODO.md's bootmonitor steps pass.*
 - **Leaving Dual while the Cube's screen is main.** Dual → Docked: the monitor becomes display 0 and LDN is removed, so whatever was on the monitor (LDN) closes (`REMOVE_MODE_DESTROY_CONTENT`), and the game on the panel moves to the monitor. Dual → Mirror likewise closes LDN's app. Recommended: Nano swaps back to main = monitor first (the monitor's app comes to the panel, then closes as today's panel app does when leaving Dual; the game stays on display 0 and lands on the monitor in Docked). The `persist` value stays `panel` for the next time Dual is chosen (D16) [I].
 
 ### 5.6 Running apps and risks of the swap
@@ -490,7 +490,7 @@ Phase 3 and 4 (start with `cmd display gammaos-main` before any UI):
 4. Repeat 2 with PPSSPP, Dolphin, Flycast, drastic-nano and two Android Games titles (one with the manifest game flag, one without). Azahar in a dual-screen layout: the swap is refused while its Presentation is shown.
 5. Sleep and wake with main = panel; brightness slider and Nano's backlight drive the Cube's screen.
 6. Unplug at the monitor end and replug with main = panel: nothing moves on the Cube's screen.
-7. **Deferred until the boot crash loop with a monitor attached is fixed:** reboot with main = panel and a monitor attached. Until then, reboot with main = panel and no monitor, then plug it in: the monitor comes up as the second screen.
+7. **Deferred until the boot crash loop with a monitor attached is fixed** (fixed in build 43, untested: after TODO.md's bootmonitor steps pass)**:** reboot with main = panel and a monitor attached. Until then, reboot with main = panel and no monitor, then plug it in: the monitor comes up as the second screen.
 8. The resolution trial on the monitor with main = panel: the prompt shows on the monitor; a swap is refused during it.
 9. Watch the pacing: no judder on the main screen's game after each swap (SurfaceFlinger pacesetter in `dumpsys SurfaceFlinger`).
 10. Switch Dual → Docked and Dual → Mirror with main = panel and a game running: the D16 behaviour, no crash.

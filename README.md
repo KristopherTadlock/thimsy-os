@@ -125,6 +125,32 @@ controller's printed A confirms in its menus (as in the DS player for
 DraStic, if DraStic is installed). gammapad tells Nano which layout each face
 button came from with an `EV_MSC`/`MSC_SERIAL` event before it.
 
+In short: with ABXY Swap off, every controller reaches apps and emulators by
+position. The bottom button is A, as on an Xbox controller, whatever letter is
+printed on it. So the same spot gives the same action on every pad, and on the
+Cube's own pad the printed letters differ from an Xbox pad's. With ABXY Swap
+on, A and B, and X and Y, trade places on every controller, in every app and
+emulator (hakuX too). There is no per-emulator exception.
+
+gammapad merges the controllers into one virtual controller that calls itself
+"Xbox Wireless Controller", vendor and product ID `045e:0b13` (Gamepad
+Settings > Controllers > Virtual Device Name). Apps see that name and ID, not
+the real pad's. An app that keeps a
+profile per controller model (RetroArch's autoconfig, hakuX's controller
+profiles) uses the same profile for it and for a real Xbox Wireless
+Controller. Android itself has no key layout for that ID on the Cube and
+reads the pad with its generic one (`Generic.kl`).
+
+Rumble goes to the controller in use: the one whose button was pressed last
+(Gamepad Settings > Vibration > Vibration Device on Auto-detect, the default).
+The Cube's own pad rumbles the Cube's motor. An external controller that can
+rumble gets the rumble itself. An external controller that cannot rumble gets
+none, and the Cube's motor stays off too. A Vibration Device chosen in that
+menu gets every rumble instead. Some controllers can't rumble on this kernel:
+a pad on USB that the kernel drives as a plain HID device (the EasySMX X05 in
+USB mode is one) has no rumble. The same EasySMX paired over Bluetooth in its
+Xbox mode can.
+
 ### Added emulators
 
 These standalone emulators are added and installed on first boot. Each is
@@ -173,6 +199,12 @@ release), which adds custom Vulkan drivers on Mali GPUs, with four fixes
   ([rfandango/hakuX#47](https://github.com/rfandango/hakuX/pull/47));
 - contiguous allocations no longer leak pages (SvC Chaos's gray screen)
   ([faux123/hakuX `7464936`](https://github.com/faux123/hakuX/commit/7464936119370dfa79f8b220d2b937ece811e7d1)).
+
+`tools/hakux/patches` also has a fix of Thimsy's own, for the next hakuX
+build (`thimsy2`, not built or mirrored yet): a game is no longer closed when
+the display changes under it. A monitor has its own density (284 dpi at
+1440p), and a new density made hakuX's game screen again, which ended the
+game (a game moved to a monitor, or a monitor's new mode).
 
 It is the release variant, built by `tools/hakux` (see "hakuX from source"),
 signed with this project's key and mirrored in this repo's `app-mirror-1`
@@ -1051,6 +1083,16 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
   Menu > Device shows "REFRESH" after the release. `REFRESH_MODES=0` keeps the
   release's module. Unset, the default, follows `REFRESH` (off). Nothing switches to these modes by itself yet; `cmd display
   gammaos-monitor-mode try 1920 1080 50` tries one.
+- `PR_SWAP=1` (with `SYSTEM_IMG` and `DOCK_FIX=1` only) adds the
+  power-role swap to the dock fix in dtbo (`--pr-swap` in
+  `scripts/patch_dtbo.py`, stage 1c of usb_c_dock_plan.md), and Nano then
+  asks a dock the Cube powers to power the Cube instead, once per plug-in
+  (USB-C docks, under External monitors). It has not run on an RG Cube
+  yet. The dtbo must be byte for byte the image `prswap_sha256` pins
+  (`5fd10900...`). The build is named
+  `..._v1.0a_PRSWAP.pac`, so it never replaces the release's, and Nano's
+  Quick Menu > Device shows "PRSWAP" after the release. `PR_SWAP=0`, the
+  default, leaves it out.
 - `sudo` asks for its password once, at the start, and the build keeps it
   valid until it ends (it refreshes it every minute in the background). A
   build left unattended past a password prompt it can't answer, for example
@@ -1099,10 +1141,11 @@ The tools it uses:
   when the monitor lists it, with 1080p60 the only preferred mode) and sets
   the display clock again on a mode change (External monitors, below);
   recovery's copy never does. Both copies get the rest: the interrupt guard,
-  the hot-plug fix and fix E. Each copy must be, byte for byte, the module
-  `RELEASE_SHA256` in `scripts/sprd_drm.py` pins (MOD-Y1-E, `6eefac58...`,
-  for `vendor_dlkm` with `SYSTEM_IMG`; the plain module, `c7e8c829...`, for
-  recovery and for `vendor_dlkm` without it), or the build stops.
+  the hot-plug fix, fix E and fix F. Each copy must be, byte for byte, the
+  module `RELEASE_SHA256` in `scripts/sprd_drm.py` pins (MOD-Y1-E with fix F,
+  `47ad1bd2...`, for `vendor_dlkm` with `SYSTEM_IMG`; the plain module,
+  `ffa6102f...`, for recovery and for `vendor_dlkm` without it), or the build
+  stops.
 - `scripts/sprd_cm.py` is the patch to the vendor charger manager
   (`sprd-charger-manager.ko`, Charging, below). `scripts/patch_vendor_dlkm.py`
   applies it (CM12: PDHUB and PD10W) to the `vendor_dlkm` copy, which boot
@@ -1245,7 +1288,7 @@ THIMSY_RELEASE="test 41" scripts/build_144.sh
    any Docker build does, and writes `out/RG_Cube_Thimsy_OS_v1.0a.pac`. It
    refuses an `out/aosp/` built from another version of the patch.
    `THIMSY_RELEASE`, `THIMSY_COMMIT`, `DOCK_FIX`, `CHARGE_FIX`,
-   `COMPOSER_FIX`, `REFRESH_MODES`, `SKIP_TESTS`, `NEW_KEYSTORE`,
+   `COMPOSER_FIX`, `REFRESH_MODES`, `PR_SWAP`, `SKIP_TESTS`, `NEW_KEYSTORE`,
    `REFRESH_CORES` and `ALLOW_BUNDLED_CORES` pass through
    (`ESDE_APK` is for the 1.2 base only).
 
@@ -1643,20 +1686,27 @@ The patched driver (`scripts/sprd_drm.py`):
   wake, once the picture is back (fix E); an unplug or plug meanwhile is
   taken then. Before, such a sleep made the interrupt fire endlessly (`irq
   76: nobody cared`), and hot-plug was dead until a reboot;
+- waits for DisplayPort's interrupt thread before it turns DisplayPort off
+  at an unplug (fix F, build 43). A dock pulled about a second after it was
+  plugged in, while the thread was still setting up the link, switched the
+  controller off under it, and the kernel panicked;
 - powers DisplayPort up when a dock's first hot-plug signal also carries an
   interrupt (IRQ_HPD). It took only a plain hot-plug signal before, so a
   dongle or dock that sent the two together never showed a picture;
 - treats a missing buffer as RGB instead of crashing.
 
-The build ships test 42's driver, MOD-Y1-E (`6eefac58...`). On an RG Cube
-the same driver without fix E (MOD-Y1) showed 4K at 60 Hz 4:2:0 with correct
-colours (T3, below), and with fix E a sleep and wake with a monitor attached
-at 1080p60 (eleven times), an unplug and a replug while asleep all came back
-right, with no interrupt storm. 4K at 30 Hz, 4K at 60 Hz, 1080p at 120 Hz
-and 1440p haven't been run again with fix E yet. Recovery gets its own copy
-without the extra modes (`c7e8c829...`: the interrupt guard, the hot-plug fix
-and fix E). It replaces test 41's recovery copy (`4c2b7eb7...`, before the
-guard and fix E) and hasn't run on an RG Cube yet.
+The build ships test 42's driver, MOD-Y1-E (`6eefac58...`), with fix F
+(`47ad1bd2...`). On an RG Cube the same driver without fix E (MOD-Y1) showed
+4K at 60 Hz 4:2:0 with correct colours (T3, below), and with fix E a sleep
+and wake with a monitor attached at 1080p60 (eleven times), an unplug and a
+replug while asleep all came back right, with no interrupt storm. 4K at 30
+Hz, 4K at 60 Hz, 1080p at 120 Hz and 1440p haven't been run again with fix
+E yet. Fix F hasn't run on an RG Cube yet (TODO.md, Build 43 owner bug
+fixes); `IRQ_LOCK = False` in `scripts/sprd_drm.py` builds MOD-Y1-E again.
+Recovery gets its own copy without the extra modes (`ffa6102f...`: the
+interrupt guard, the hot-plug fix, fix E and fix F). It replaces test 41's
+recovery copy (`4c2b7eb7...`, before the guard and fix E) and hasn't run on
+an RG Cube yet.
 
 **The vendor composer.** The composer fix (`scripts/sprd_hwc.py`,
 `COMPOSER_FIX=1`, Building above) patches the vendor's composer,
@@ -1705,9 +1755,9 @@ Settings > External Display), only one screen is on at a time: with a monitor
 plugged in, the monitor is Android's main display and drives everything (apps,
 games, Nano, the keyboard) and the Cube's screen is switched off; unplugged, the
 Cube's screen is the main display again and turns back on. A monitor connected
-at boot is meant to be the screen from the start, but booting with one
-attached can make the system restart over and over (known issues, below):
-unplug it at the monitor end before booting. Nothing is chosen or saved, so a monitor
+at boot is meant to be the screen from the start. Booting with one attached
+made the system restart over and over in test 42 (fixed in build 43, not yet
+tried on a Cube; see known issues, below). Nothing is chosen or saved, so a monitor
 unplugged without warning (or a flat battery) can't leave the Cube's screen at
 the monitor's size, as the old External as Primary mode could. A build before
 this one that left the screen resized is put right at the next boot without a
@@ -1765,6 +1815,13 @@ monitor isn't at the new mode within 3 s), so a monitor that shows nothing
 comes back without the Cube's screen, even if Nano stops. Android holds the
 mode, so neither an app nor a game's frame rate can switch the monitor to
 another one.
+- **Modes wider than 1920** (2560 x 1440, 4K30 and 4K60 (4:2:0)) run the
+  Cube's second display controller in bypass, where it shows one layer only.
+  So on such a monitor the GPU draws every window into one picture, in
+  Mirror, Docked and Dual Screen, for every app, from the frame the mode
+  starts. In test 42 a game with a second layer (hakuX's game over its own
+  window) hung the Cube at 1440p until it rebooted. 1920 x 1080 and lower
+  keep the display controller's own composition.
 - **Kept modes** are remembered per monitor model (the maker, product, year
   and name it reports; two monitors of the same model share one), and come
   back at the next connect unless the link no longer carries them (another
@@ -1774,6 +1831,10 @@ another one.
   Auto and forgets that mode, so a mode that crashes the Cube doesn't come
   back at every docked boot. Unplugging the monitor in that time keeps the
   mode, and so does a normal restart or power off (from Android, Nano or adb).
+  A crash of the audio service (test 42's crash at a docked boot) doesn't
+  count either: the Cube logs it and keeps the mode. Another crash of the
+  system outside the display code is let off twice in a row; a third in a
+  row drops the mode as above.
   Holding the power button to switch it off in that time counts as a crash
   too.
   The same holds for Auto at a monitor's own resolution: if the system
@@ -1788,7 +1849,8 @@ another one.
   blanks the monitor for a second or more.
 - **In Dual Screen** the monitor paces both screens, so modes below 50 Hz are
   not offered there, and a kept one is not used (Auto instead; it still
-  applies in Docked and Mirror).
+  applies in Docked and Mirror). With the Cube's screen as main screen the
+  Cube's screen paces instead.
 - **Not offered:** anything 3840 or more wide but TV 4K at 30 Hz and 4K at
   60 Hz 4:2:0 (the driver drops it: cinema 4096x2160, say); nothing smaller
   than 640x480.
@@ -1800,11 +1862,12 @@ another one.
   far. A mode that shows nothing reverts as above. Higher modes take more
   power and heat, and a rate above 60 Hz may make some emulators run fast or
   judder.
-- **Known issues (test 42):** booting with a monitor attached has made the
-  system restart over and over (system_server, an AudioService crash) on
-  1.4.4 builds, and it isn't fixed yet: unplug the monitor at the monitor end
-  before booting or rebooting, and plug it in once the home screen is up. At
-  4K 30 Hz, pop-ups, the on-screen keyboard and some game overlays may not
+- **Booting with a monitor attached** made the system restart over and over
+  in test 42 (system_server, an AudioService crash) on 1.4.4 builds. Build 43
+  fixes that crash, but the fix hasn't been tried on a Cube yet. If a docked
+  boot still restarts over and over, unplug the monitor at the monitor end
+  before booting or rebooting, and plug it in once the home screen is up.
+- **Known issues (test 42):** at 4K 30 Hz, pop-ups, the on-screen keyboard and some game overlays may not
   show (Nano's own menus and the Keep dialog do); 4K at 60 Hz doesn't have
   this problem.
 - `cmd display gammaos-monitor-mode list|try W H HZ|keep|revert|auto|forget`
@@ -1853,34 +1916,76 @@ On the 1.2 base (a build without `SYSTEM_IMG`) a monitor comes up at 1080p
 at 60 Hz as before, and there is no Output Resolution or Audio Output: Android's own
 framework has only the up to three modes the composer lists. Of all this,
 only the driver's changes above apply there (the link check, the width limit,
-the interrupt guard, the hot-plug fix and fix E, the plain module
-`c7e8c829...`, which hasn't run on an RG Cube with the 1.2 system). The
+the interrupt guard, the hot-plug fix, fix E and fix F, the plain module
+`ffa6102f...`, which hasn't run on an RG Cube with the 1.2 system). The
 composer fix (SLEEP; CT4K has no effect there) and the charging fix are left
 out by default; `COMPOSER_FIX=1` or `CHARGE_FIX=1` puts them in, a
 combination never run on an RG Cube.
 
-In Dual Screen mode both screens stay on. Games run on the monitor, and
-Nano's menus show on the Cube's screen.
+In Dual Screen mode both screens stay on. With the monitor as main screen
+(the default), games run on the monitor and Nano's menus show on the Cube's
+screen. Main Screen and Controller Focus (below) change that.
 - **Where apps open:** on the monitor, or on the Cube's screen while a game
   runs on the monitor. An app's options in Applications offer **Open on
   Monitor** and **Open on Built-in Screen**, and Nano remembers the choice for
   that app (Search opens it there too). The Quick Menu moves a running app to
   the other screen when nothing is open there, without restarting it (from
   the home Nano starts at boot, an app moving to the monitor starts again).
-- **Who gets the controller:** always the monitor, the main screen. The Cube's
-  screen is for touch: its app has its own focus and its keyboard shows there,
-  so you can use a browser there while the game keeps every button press. To
-  use that app with the controller, move it to the monitor (Quick Menu >
-  Second Screen App > Move to Main Screen). Anbernic + the **Switch Screen
-  Button** (Hotkeys, the top button by default) is kept for Swap Screens: for
-  now the monitor only glows at its edges, and Nano's menus say "Swap Screens
-  comes later".
+- **Who gets the controller:** the main screen (the monitor by default). The
+  other screen is for touch: its app has its own focus and its keyboard shows
+  there, so you can use a browser there while the game keeps every button
+  press. To use that app with the controller, move it to the main screen
+  (Quick Menu > Second Screen App > Move to Main Screen), or use Controller
+  Focus (below). Anbernic + the **Switch Screen Button** (Hotkeys, the top
+  button by default) is kept for Swap Screens: for now the main screen only
+  glows at its edges, and Nano's menus say "Swap Screens comes later". Main
+  Screen (below) swaps the screens from the menu.
+- **Main Screen** (Settings > Display Settings > External Display, and the
+  Quick Menu's copy; shown only in Dual Screen with a monitor in): **Monitor**
+  (the default) or **Built-in Screen**. The main screen is Android's display 0:
+  games, Nano's home and the controller are there. Built-in Screen swaps the
+  screens: the game moves to the Cube's screen without restarting, and the
+  app on the Cube's screen moves to the monitor. It runs as a trial: Keep This
+  Main Screen? shows on the Cube's screen, and after 15 s the monitor is the
+  main screen again unless you choose Keep. Monitor swaps back at once.
+  - With the Cube's screen main, Nano works there as on a handheld, with
+    touch. The monitor is the second screen: it shows only the app moved
+    there (black with none), has no touch and no mouse pointer, and Nano
+    draws nothing on it. Controller Focus > Top Screen drives its app with
+    the controller, and Quick Menu > Second Screen App (Back, Close, Move to
+    Main Screen) works for it. Apps open on the Cube's screen then; Open on
+    Monitor and Open on Built-in Screen apply while the monitor is main.
+  - A swap is refused while a game Nano started would restart on the new
+    screen (an app in Android Games whose manifest doesn't say it is a
+    game), while the DS player runs, while an emulator shows its second
+    screen (Azahar, WatermelonDS), during Keep This Resolution?, and for 3 s
+    after a swap, a plug-in or a switch to Dual Screen.
+    Output Resolution is refused until the monitor is main again.
+  - The choice is kept across reboots and plug-ins: with Built-in Screen
+    kept, a monitor plugged in becomes the second screen, nothing moves, and
+    Nano says "The built-in screen is the main screen". Leaving Dual Screen
+    or unplugging puts the game on display 0 as before (on the monitor in
+    Docked); the app on the monitor closes.
+- **Controller Focus** (same place, same rule): **Main Screen** (the
+  default, the rule above), **Top Screen** or **Bottom Screen**. Top is the
+  monitor and Bottom the Cube's screen, as in the DSi home's top and bottom
+  screens, whichever of them is main. While a game or app Nano started is in
+  front, the controller (pads, the built-in controls, keyboards) goes to the
+  app on the chosen screen. With no app there it goes to the main screen; an
+  emulator's second screen alone is no app. Nano's home and menus always
+  take the controller. Back (a pad's B or the Cube's Back button) goes to the
+  app that has the controller. Home and Recents stay with the main screen,
+  and touch always goes to the screen you touch. A button or stick held while the
+  controller moves, or when Dual Screen ends, is let go in the app it was
+  pressed in.
 - **Keys:** the Anbernic button always opens the menu over the game, and Back
-  goes to the game. Quick Menu > Second Screen App > Back goes back in the
+  goes to the game (with Controller Focus, to the app that has the
+  controller). Quick Menu > Second Screen App > Back goes back in the
   Cube's app; Close closes it.
-- **Unplugging:** the monitor's game or app comes back to the Cube's screen
-  with the controller. An app on the Cube's screen closes, so it doesn't land
-  over the game.
+- **Unplugging:** with the monitor as main screen, the monitor's game or app
+  comes back to the Cube's screen with the controller. An app on the Cube's
+  screen closes, so it doesn't land over the game. With the Cube's screen
+  main, nothing moves and the monitor's app closes (Main Screen above).
 
 Over USB-C, whichever side supplies power is the USB host, and only the host
 can start DisplayPort. A monitor's port is dual role like the Cube's: the first
@@ -1939,6 +2044,28 @@ issues from test 42: a dock without its charger gives no picture (it needs
 about 3 A, more than the Cube supplies); and pulling the dock's charger and
 plugging it in again leaves the Cube as the source with no picture until the
 dock itself is unplugged and plugged in again.
+
+Since build 43 Nano says what to do. When the Cube powers a dock that sets up
+DisplayPort but gives no picture within 15 s, Nano shows "The dock needs its
+own charger" (plug the charger into the dock first, then the dock into the
+Cube). When a dock the Cube powered loses its power contract while it stays
+plugged in, as after its charger is plugged in later, Nano shows "Plug the
+dock in again". Each shows once per plug-in.
+
+A test build made with `PR_SWAP=1` (Building above) tries to fix the charger
+added later. Its dtbo turns on the swap of power roles that Unisoc's USB-C
+driver has, and Nano asks a dock the Cube powers to power the Cube instead:
+once per plug-in, about 10 s after the dock is up, and not while a computer
+or adb over Wi-Fi is connected or the screen is off. A dock without its
+charger says no and nothing changes. Plugging the dock's charger in first is
+still the surest order. If the charger went in later and the Cube doesn't
+charge, unplug the dock from the Cube for 5 s and plug it in again (the
+charger still in). If the dock drops out after the request,
+Nano asks no more until the next restart. A picture already on the monitor
+may go off when the roles swap; unplug HDMI at the monitor end and plug it in
+again. This build has not run on a Cube. An Update with a build made without
+it writes the release's dtbo back to both slots, and Nano's part then stays
+off.
 
 Test 42 ships TH2 (`c87ece8c...`) exactly as it runs on an RG Cube: the
 dock fix of DK1 (`1b727faa...`, with fix A) and the charge temperature steps

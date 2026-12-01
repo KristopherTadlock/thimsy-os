@@ -516,7 +516,7 @@ Effort is working days, not counting device time. Every phase keeps the device h
 - Same unit and device test pattern as phase 2.
 
 ### Device test rules (every phase)
-- Boot with **no monitor attached**: booting with one crash-loops. Plug it in once Nano is up.
+- Boot with **no monitor attached**: booting with one crash-loops. Plug it in once Nano is up. *(Fixed in build 43, untested: keep this until TODO.md's bootmonitor steps pass.)*
 - Before any reboot or display restart: unplug **at the monitor end** and wait for `card0-DP-1` to read `disconnected`.
 - Never `stop; start` with a monitor attached.
 - Never read `/sys/class/display/dispc1/*`. Never touch dwc3 debugfs.

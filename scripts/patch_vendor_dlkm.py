@@ -5,8 +5,9 @@
   patch_vendor_dlkm.py [--load-leds] [--stock-charger] IN OUT
 
 Applies sprd_drm.py's patch to the copy the kernel loads at boot (sprd_drm.patch_release: the result
-must be, byte for byte, the module sprd_drm.RELEASE_SHA256 pins, MOD-Y1-E with THIMSY_DP_ALL_MODES=1
-as tested on the RG Cube in test 42, or the build stops; with THIMSY_DP_REFRESH=1 too, build.sh
+must be, byte for byte, the module sprd_drm.RELEASE_SHA256 pins, with THIMSY_DP_ALL_MODES=1 MOD-Y1-E
+as tested on the RG Cube in test 42 plus fix F (the unplug lock, build 43, not run on a Cube yet),
+or the build stops; with THIMSY_DP_REFRESH=1 too, build.sh
 REFRESH_MODES=1, the untested test module sprd_drm.REFRESH_SHA256 pins). vendor_dlkm is a compressed
 EROFS image, so it is rebuilt (erofs_image.py). vendor_dlkm has no verity.
 

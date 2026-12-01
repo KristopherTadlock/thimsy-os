@@ -1,0 +1,90 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thimsy OS
+Date: Sun, 29 Nov 2026 12:00:00 +0000
+Subject: [PATCH] android: keep the game on a change of the display
+
+A density change made NativeCoreActivity again: SDLActivity's onDestroy
+sends SDL_EVENT_QUIT, and the core's loop then ends its process
+(_exit(0) in app_main.c), so the game closed. A monitor gets its own
+density (on the RG Cube under Thimsy: 192 dpi on the panel, 213 at
+1080p, 284 at 1440p), so moving the game to a monitor, or a monitor's
+mode change while a game runs, ended the game.
+
+NativeCoreActivity and RelaunchActivity now handle density, fontScale,
+colorMode and navigation themselves too, as they did size and
+orientation: the surface takes the new size through SDL's
+surfaceChanged. NativeCoreActivity logs each change it keeps.
+---
+ android/app/src/main/AndroidManifest.xml            | 13 +++++++++----
+ .../java/com/rfandango/haku_x/NativeCoreActivity.kt | 12 ++++++++++++
+ 2 files changed, 21 insertions(+), 4 deletions(-)
+
+diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
+index ecef0f7..2418844 100644
+--- a/android/app/src/main/AndroidManifest.xml
++++ b/android/app/src/main/AndroidManifest.xml
+@@ -50,12 +50,13 @@
+ 
+     <!-- A title's quick reboot into another of its XBEs: the core starts
+          again in a new process once the old one is gone, the game's last
+-         frame on screen meanwhile. -->
++         frame on screen meanwhile. Its configChanges: the core's, below
++         (made again, it would start the core twice). -->
+     <activity
+       android:name=".RelaunchActivity"
+       android:theme="@style/Theme.HakuX.Game"
+       android:screenOrientation="sensorLandscape"
+-      android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
++      android:configChanges="density|fontScale|colorMode|navigation|keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+       android:excludeFromRecents="true"
+       android:noHistory="true"
+       android:exported="false" />
+@@ -65,12 +66,16 @@
+       android:name=".data.UpdateInstallReceiver"
+       android:exported="false" />
+ 
+-    <!-- The core: libhakuxcore.so on SDL3, in its own process. -->
++    <!-- The core: libhakuxcore.so on SDL3, in its own process. It is never
++         made again on a change of the display or the controllers (another
++         density, size or color mode: a move to a monitor, or a monitor's
++         new mode; a controller plugged in): the core's process ends with
++         the activity, and the game with it. -->
+     <activity
+       android:name=".NativeCoreActivity"
+       android:theme="@style/Theme.HakuX.Game"
+       android:screenOrientation="sensorLandscape"
+-      android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
++      android:configChanges="density|fontScale|colorMode|navigation|keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+       android:hardwareAccelerated="true"
+       android:process=":native"
+       android:exported="false">
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
+index 18598c4..bc52c10 100644
+--- a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
++++ b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
+@@ -3,6 +3,7 @@ package com.rfandango.haku_x
+ import android.app.AlertDialog
+ import android.content.Context
+ import android.content.Intent
++import android.content.res.Configuration
+ import android.graphics.Bitmap
+ import android.graphics.BitmapFactory
+ import android.graphics.Color
+@@ -472,6 +473,17 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+   /** SDL's window style stays full screen: its windowed start showed the status bar for a moment. */
+   override fun keepFullscreen() = true
+ 
++  /**
++   * A change of the display (another density or size: a move to a monitor,
++   * a monitor's new mode) keeps the game (the manifest's configChanges): the
++   * surface takes the new size (SDL's surfaceChanged). Logged, to tell such a
++   * change from what ends a game.
++   */
++  override fun onConfigurationChanged(newConfig: Configuration) {
++    super.onConfigurationChanged(newConfig)
++    Log.i(TAG, "configuration: ${newConfig.screenWidthDp}x${newConfig.screenHeightDp} dp at ${newConfig.densityDpi} dpi")
++  }
++
+   private fun hideSystemBars() {
+     if (Build.VERSION.SDK_INT >= 30) {
+       window.insetsController?.let {
