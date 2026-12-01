@@ -180,7 +180,7 @@ timed out in the session, so the gate alone does not explain stalls of 7 to
 13 s. Next: hakuX's counters for the same part of Halo 2 on MaliSX2 and on
 PanVK, side by side.
 
-**Video hitching, fixed (thimsy4, to test).** PanVK allocated every
+**Video hitching, fixed (thimsy4 and thimsy5, tested).** PanVK allocated every
 host-visible buffer from ION with `ION_FLAG_CACHED`, so the CPU's writes sat
 in its cache and v9 cleaned every such buffer before each submit. thimsy4
 allocates the HOST_COHERENT ones (no `WB_MMAP`) without `ION_FLAG_CACHED`:
@@ -188,6 +188,27 @@ ION maps them write-combined, CPU writes reach memory, and they leave the
 per-submit clean list. A `dsb st` before each submit drains the CPU's write
 buffers. The HOST_CACHED type keeps its flush and invalidate.
 `PANVK_KBASE_ION_UNCACHED=0` brings back the old behaviour.
+
+thimsy4 alone took submits from 190 to about 97 ms/s: PanVK still cleaned
+one imported buffer in full before every submit, hakuX's 64 MiB guest RAM
+(an AHB it imports). hakuX already cleans the pages the game dirtied
+(`dc cvac`, `hw/xbox/hle/mem/barrier.c`), and an imported buffer is the
+writer's to keep coherent. thimsy5 stops cleaning imported dma-bufs on JM
+(`PANVK_KBASE_IMPORT_SYNC_EXTERNAL=1` cleans them again).
+
+Halo 2 on the same Cube, one session each:
+
+| | thimsy3, clean on | thimsy4 | thimsy5 |
+|---|---|---|---|
+| hakuX submits, ms of every second | 80 to 190 | 63 to 158 | 3 to 14 |
+| report gate: waits, total time | 4,015, 34.9 s | | 145, 0.75 s |
+| report gate timeouts | 25 | | 0 |
+| fps in game / menus and video | 30 / hitching | 30 / small hitches | 30 / 46 to 60 |
+
+The slow submits also made Halo 2's visibility-test results late, which is
+what filled hakuX's report gate. With thimsy5 one short stall was left early
+in the session (1.6 s, the decoder waiting on the game's interrupt
+handler).
 
 ## Building
 
