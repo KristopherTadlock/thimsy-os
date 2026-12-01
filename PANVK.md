@@ -1,0 +1,161 @@
+# PanVK on the RG Cube
+
+PanVK is Mesa's open Vulkan driver for Mali GPUs. Thimsy ships the
+[panvk-kbase-android](https://github.com/zenithblue-oss/panvk-kbase-android/tree/panvk-kbase-v26.3.1)
+26.3.1 build. It talks to the vendor's `mali_kbase` kernel driver directly.
+
+Until build 43, no game ran with it on the RG Cube. This note says why, and
+what was changed. With the change, hakuX runs games with PanVK on the Cube
+(2026-12-01: about 60 fps, no GPU faults).
+
+## The device
+
+| | RG Cube |
+|---|---|
+| SoC | Unisoc UMS9620 (T820) |
+| GPU | Mali-G57 MC4, `gpu_id 0x90910010`, Valhall v9 (job manager) |
+| Kernel | 5.4.233 |
+| Kernel GPU driver | `mali_kbase` r40p0-01eac0, UK 11.36 (Arm's stock driver) |
+| gralloc | Arm's reference gralloc4, HIDL `mapper@4.0-impl-arm` only |
+| `/dev/mali0` | `crw-rw-rw-`, SELinux Permissive |
+
+Upstream Mesa builds PanVK only for Bifrost v6/v7 and CSF Valhall v10 and
+up. Valhall v9 (G57, G78) comes from the fork's `patches/jm-v9`. The fork
+tested v9 on MediaTek devices only (Lenovo TB336FU, MT6835, kbase UK 11.38
+with MediaTek changes; Pixel 6/6a in Firebase Test Lab).
+
+## What failed
+
+Captured on 2026-12-01: hakuX starting a game with PanVK 26.3.1 on a fresh
+Thimsy install. The game ran with sound and a black screen.
+
+PanVK itself started fine:
+
+```
+MESA: kbase: JM driver, uAPI version 11.36, page_size=4096
+MESA: kbase: stock JM atom layout (stride 72 refused), stride 56
+MESA: panvk: gpu_id 0x90910010 variant 0 arch v9 model Mali-G57 ...
+hakuX-hle-back: vk: device "Mali-G57 MC4" api 1.3.363 ...
+hakuX-hle-back: guest RAM imported zero-copy: 64 MiB ...
+```
+
+Every swapchain failed:
+
+```
+MESA: [P0A-V19-FULLPLANE] mapper load failed (1 candidate names, first=mediatek)
+MESA: [P0A-V19-FULLPLANE] complete metadata unavailable rc=-95; refusing guessed layout
+MESA: u_gralloc_get_buffer_basic_info failed
+vulkan: vkCreateImage w/ native buffer failed: 3294895293
+hakuX-hle-back: present: vkCreateSwapchainKHR 720x720: -1000072003
+```
+
+`-1000072003` is `VK_ERROR_INVALID_EXTERNAL_HANDLE`. It repeated about
+4,600 times in 30 seconds.
+
+## Why
+
+hakuX and Dolphin load a custom driver through adrenotools. The driver then
+sits under Android's own Vulkan loader. That loader makes the swapchain: it
+takes buffers from the window and hands each one to the driver as a
+`VkNativeBufferANDROID`. The driver must know each buffer's layout
+(linear or compressed, stride, offset).
+
+The fork reads the layout from the vendor's gralloc mapper. It can load the
+new stable-C mapper (`mapper.<name>.so`, vendor API 34 and up), which
+MediaTek devices have. The Cube's vendor image only has the older HIDL
+mapper. An app can't load that one, so the fork's `android/016` patch
+compiles that path out. With no mapper, the fork refuses to guess the
+layout, so every buffer fails. Guessing could be wrong: Arm's gralloc may
+compress buffers with AFBC.
+
+So the GPU was never the problem. Nothing reached the screen.
+
+Once the buffers worked, a second problem showed up: hakuX crashed in
+`vkAcquireNextImageKHR` (`vk_common_AcquireImageANDROID` →
+`vk_common_ImportSemaphoreFdKHR` → `vk_sync_create`, null pointer).
+Android's loader hands the driver each buffer's fence as a sync file, and
+wants one back after each frame. PanVK on kbase makes sync files through a
+CSF queue (the fork's `csf-v11/075`). The G57 is a job-manager GPU, which
+has no such queue, so PanVK turns sync file export off on v9. Mesa then
+offers no semaphore type for sync files at all, and the acquire used a null
+type. The fork's own tests never hit this: its apps load PanVK directly and
+use PanVK's own swapchain, not Android's.
+
+## The fix
+
+A clone of the fork, branch `thimsy/g57-arm-gralloc` (not pushed yet),
+patch `patches/arm-gralloc4/0001` (applied last by
+`scripts/prepare-rc5-tree.sh`). It changes `src/vulkan/runtime/vk_android.c`.
+
+**Buffer layout.** Arm's gralloc names, in two vendor properties, the usage
+bits that turn AFBC off:
+
+```
+ro.vendor.arm.gralloc.no_afbc_usage_flags = 0x20000000
+ro.vendor.arm.gralloc.no_afbc_usage_mask  = 0x60000000
+```
+
+1. When the device has no stable-C mapper (`mapper.<name>.so`), PanVK adds
+   these bits to the usage it reports. Android 14's loader takes the
+   swapchain's usage from the AHB usage query
+   (`VkAndroidHardwareBufferUsageANDROID`); older loaders use
+   `vkGetSwapchainGrallocUsage(2)ANDROID`. Both get the bits. The buffers
+   are then allocated uncompressed and linear.
+2. When the mapper path refuses a buffer, PanVK accepts it as linear at
+   offset 0 with the buffer's stride. It does so only if the buffer's usage
+   has the no-AFBC bits, the format is single-plane RGB, and the dma-buf is
+   large enough. Every other buffer is still refused.
+
+**Sync files.** Only when no sync type can export sync files:
+
+3. The acquire imports the window's fence directly, as the temporary
+   payload of the semaphore and fence. PanVK's sync type can import.
+4. The present waits on the CPU for the frame's GPU work, then gives the
+   compositor no fence (`-1`, ready). This costs some speed. A faster way is
+   kbase's own JM fence atoms (`BASE_JD_REQ_SOFT_FENCE_TRIGGER`).
+
+Devices with a stable-C mapper, or whose sync type exports sync files,
+behave as before.
+
+## Building
+
+The fork's scripts plus a Docker image (`docker/android-build/Dockerfile`
+in the fork clone: Ubuntu 24.04, LLVM 18, meson 1.6, NDK r27c):
+
+```
+docker build -t panvk-android-build docker/android-build
+docker run --rm -v <work>:/work -w /work/fork panvk-android-build \
+  sh -c 'MESA=/work/mesa scripts/build-android.sh --profile g57-v9-jm'
+```
+
+`<work>` holds `mesa` (Mesa `5a07217f` prepared by
+`scripts/prepare-rc5-tree.sh`) and `fork` (the fork clone). The first build
+takes about 6 minutes on the laptop; later ones rebuild only what changed.
+
+## Status
+
+- [x] Test driver built (`Mesa-PanVK-26.3.1-thimsy3.zip`)
+- [x] hakuX game shows a picture on the Cube: about 60 fps, no GPU faults
+- [ ] Picture checked for rendering errors over a longer play
+- [ ] Dolphin game shows a picture on the Cube (and really uses PanVK)
+- [ ] Game Driver slot (`org.thimsy.panvk`) tested with an app
+- [ ] Driver hosted where `mods/48-panvk.sh` and `mods/added-apps.txt` can
+      download it
+
+Test builds 1 and 2 are not worth keeping: build 1 still failed the
+swapchain (the loader read the usage from the AHB query), and build 2
+crashed in the acquire.
+
+## Dolphin
+
+Dolphin 2609-197 (commit 41799046) shows its GPU driver setting when
+`/dev/kgsl-3d0` or `/dev/mali0` exists, so it can load PanVK on the Cube.
+If the driver fails to load, Dolphin quietly uses the Mali driver. To see
+which driver a running game uses:
+
+```
+$p = adb shell pidof org.dolphinemu.dolphinemu; adb shell "su -c 'cat /proc/$p/maps'" | Select-String 'vulkan|panfrost|GPUDriver|mali'
+```
+
+A `libvulkan_panfrost` path means PanVK. Only `/vendor/...` Mali libraries
+means the fallback.
