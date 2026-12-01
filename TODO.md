@@ -512,6 +512,20 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
 - [ ] Phase 4: B3 stable card identity for emusync; Clean Up Missing ScummVM Games; title suggestions; RetroArch's ScummVM core listing folders too (D9), if chosen.
 - **(decide)** The plan's §18 D1-D9. First: may Nano add game entries to `scummvm.ini` (D1), and helper or table (D2).
 
+### Boxart scraper: no lookup for art already there (build 44): done, not tried on the Cube
+Owner bug from test 43: with Overwrite off, the scraper looked up every game, even one whose cover and fan art were already in the card's ES-DE folder. The scrape service now checks the cover and fan art on the card before it asks ScreenScraper or TheGamesDB, and asks only for what is missing. A game with everything makes no request; it counts as skipped, and its art goes into Nano's index, so the next scrape leaves it out at once. A game the service does not know waits 30 days. Overwrite, Scrape This Game, another service or a new title looks it up at once. Overwrite behaves as before. Decisions scrape44-1 to scrape44-6 in OWNER_DECISIONS_44.md. Host tests: `NanoScrapePlan_test.cpp` (test_scrape_plan in tests/unit/test_nano_units.py).
+
+Device steps. Keep ES-DE on the microSD card on, Overwrite off, Boxart and Fan Art on, extra media off unless a step says so, and a ScreenScraper account set. Note the account's requests today on screenscraper.fr before and after each step. `adb root` first. Nano's scrape index is `ES-DE/nano/index.json` on the card; the service's results are `/data/system/nano_scrape/results.jsonl`.
+- [ ] 1. Art already there: take a system whose games have covers and fan art in `ES-DE/downloaded_media/<system>/covers` and `fanart` that Nano never scraped (a card ES-DE scraped, adopted as it is). Scrape the system. Expect every such game counted as skipped, no hits and no failures, and the account's requests today unchanged (the scrape service still makes its one `ssuserInfos` request for the thread limit). `adb shell grep -c artonly /data/system/nano_scrape/results.jsonl` gives the number of games, and those lines have `"kept":3`.
+- [ ] 2. Scrape the same system again. Expect "All games already have art (enable Overwrite to refresh)." and no request. index.json lists the ES-DE folder's covers and fan art for those games.
+- [ ] 3. Only the cover there: for a game Nano never scraped, keep its cover and move its fan art out of `fanart`. Scrape its system. Expect one request for that game: the fan art is downloaded, and the cover file is unchanged (same date and size). Its results line has `"kept":1`.
+- [ ] 4. Extra media: turn on Manuals. A game from step 1 with no manual makes one request; one that has its manual makes none.
+- [ ] 5. A game the service does not know: put a file of random bytes named `zzz not a game.sfc` in the SNES folder and scrape SNES. Expect one failure, and the game's index.json entry has `nfwhen` and `"nfby": "screenscraper"`. Scrape SNES again: the game is left out (the total is one less, and no request is made for it).
+- [ ] 6. It is looked up again at once with Scrape This Game on it, with Overwrite on, after Rename / Edit Title, and with the system's scraper set to TheGamesDB (needs an API key). After the TheGamesDB lookup it waits again, with `"nfby": "thegamesdb"`.
+- [ ] 7. No "not found" without an answer: Wi-Fi off, add another unknown file and scrape. Expect a failure with the network error, and no `nfwhen` for that game. Wi-Fi on and scrape again: it is looked up.
+- [ ] 8. Overwrite on: every game is looked up and its cover and fan art downloaded again, as in test 43.
+- [ ] 9. Clear Boxart on the system from step 1: the ES-DE folder's covers and fan art stay (they were kept, not downloaded).
+
 ## Refresh matching for games
 
 ### Per-game monitor refresh rate (refresh_matching_plan.md): phases 1 and 2 code in build 43, not tried on the Cube (user request, 2026-11-27)

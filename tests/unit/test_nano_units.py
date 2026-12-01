@@ -1,8 +1,8 @@
 """Nano's USB-C role helper (NanoTypec), what keeps its USB link to a computer steady under a file
 transfer (NanoUsbGuard), its monitor mode helper (NanoMonitorMode), its sync of
 emulator settings with the card (NanoEmuSync), its line breaking (NanoTextWrap) and dual screen
-mode's screen choice (NanoScreenChoice, a header only) and display target (NanoDisplayTarget), with
-their AOSP unit tests
+mode's screen choice (NanoScreenChoice, a header only) and display target (NanoDisplayTarget), and
+what a boxart scrape asks the service for (NanoScrapePlan, a header only), with their AOSP unit tests
 (test/unit/*_test.cpp), built with g++ and run on the host against a small stand-in for GoogleTest
 (tests/fixtures/nano_gtest). So are the copy engine behind the microSD moves (NanoFileJob) with its
 end-to-end test (test/e2e), and where a move takes an emulator's files from (NanoAppFiles) with its
@@ -35,6 +35,7 @@ PROGRAMS = {
     "textwrap": ("NanoTextWrap.h", "NanoTextWrap.cpp", "test/unit/NanoTextWrap_test.cpp"),
     "screenchoice": ("NanoScreenChoice.h", None, "test/unit/NanoScreenChoice_test.cpp"),
     "displaytarget": ("NanoDisplayTarget.h", "NanoDisplayTarget.cpp", "test/unit/NanoDisplayTarget_test.cpp"),
+    "scrapeplan": ("NanoScrapePlan.h", None, "test/unit/NanoScrapePlan_test.cpp"),
 }
 # Programs of several sources: the helpers (as Soong builds Nano, -Wextra on top) and the test.
 # NanoBiosUtil needs the BIOS catalogue, which needs OpenSSL and zlib (the host's OpenSSL 3 calls
@@ -332,6 +333,19 @@ class HostTests(util.TestCase):
                      "DisplayTarget.DualScreenWaitsForThePanel"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
+    def test_scrape_plan(self):
+        """Boxart scraper (build 44): no lookup for a cover or fan art already at its ES-DE name with
+        Overwrite off, only for what is left; a game the service did not know (a real "not found")
+        waits 30 days unless Overwrite or Scrape This Game asks, or the service or search name
+        changed; Overwrite asks for everything as before."""
+        proc = self.build_and_run("scrapeplan")
+        for name in ("ScrapePlan.ArtAlreadyThereIsNotAskedFor", "ScrapePlan.OnlyThePartsTheScrapeWantsCount",
+                     "ScrapePlan.ExtraMediaStillMissingNeedsTheLookup", "ScrapePlan.OverwriteAsksForEverythingAsBefore",
+                     "ScrapePlan.AJobAskingForNothingGoesOnAsBefore", "ScrapePlan.OnlyARealNotFoundIsRemembered",
+                     "ScrapePlan.ANotFoundGameWaits30Days", "ScrapePlan.OverwriteAndScrapeThisGameAskAgain",
+                     "ScrapePlan.AnotherServiceOrSearchNameAsksAgain", "ScrapePlan.AClockSetBackAsksAgain"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
     def test_gtest_stand_in_reports_failures(self):
         gxx = shutil.which("g++")
         if not gxx:
@@ -511,6 +525,43 @@ class UsbDockWiring(util.TestCase):
         self.assertIn("socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, NETLINK_KOBJECT_UEVENT)", inp)
         self.assertIn("usbguard::dockWakeInput(wake.type, wake.code, wake.value, sleepDocked)", inp)
         self.assertIn("            if (dockWake.update(sleepDocked)) {\n", inp)
+
+
+class ScrapeSkipWiring(util.TestCase):
+    def test_the_scraper_uses_the_scrape_plan(self):
+        """Boxart scraper (build 44): the scrape service checks the cover and fan art on disk before
+        the lookup and makes no request when nothing is left, still reporting the art it kept; a
+        failed lookup reports only a real "not found", without the kept art; every home adds those
+        to the game's entry without wiping it, saves when the service did not know the game, and
+        leaves the game out for 30 days (not with Overwrite, not for Scrape This Game)."""
+        patch = util.slurp(PATCH, text=True)
+        worker, queue, scraper, home, header = (SdAdoptWiring.added(patch, rel) for rel in (
+            "NanoScrapeWorker.cpp", "NanoScrapeQueue.cpp", "NanoScraper.cpp", "NanoMenuScraper.cpp", "NanoMenu.h"))
+        self.assertIn("        const std::string haveBox = box ? existingArt(j.art.box, j.art.keep) : std::string();\n",
+                      worker)
+        self.assertIn("        const std::string haveFan = fan ? existingArt(j.art.fan, j.art.keep) : std::string();\n",
+                      worker)
+        self.assertIn("        const ScrapePlan plan = planScrape(j.art.keep, box, !haveBox.empty(), fan, !haveFan.empty(),\n",
+                      worker)
+        self.assertIn("        if (!plan.lookup) {   // it has everything the scrape wants: no request\n", worker)
+        self.assertLess(worker.index("if (!plan.lookup) {"), worker.index("w.r = scrapeRom("))
+        self.assertIn("            p.done++; p.skip++;\n", worker)
+        self.assertIn("                e.artOnly = true;\n", worker)
+        self.assertIn("        e.notFound = rememberNotFound(w.r.notFound, w.r.networkFail, cancelled());\n", worker)
+        self.assertIn("            if (e.notFound) {", worker)
+        self.assertIn("                a.artOnly = true;\n", worker)
+        self.assertIn("std::string existingArt(const std::string& to, bool keep) {\n", scraper)
+        self.assertNotIn("static std::string existingArt(", scraper)
+        self.assertIn('    if (r.artOnly) o.set("artonly") = njson::Value::makeBool(true);\n', queue)
+        self.assertIn('    r->notFound = o.getBool("nf");\n', queue)
+        self.assertIn("        long long notFoundAt = 0;\n", header)
+        self.assertIn('        e.notFoundAt = (long long)it.getInt("nfwhen", 0);\n', home)
+        self.assertIn('            o.set("nfwhen") = njson::Value::makeNumber((double)kv.second.notFoundAt);\n', home)
+        self.assertIn("                nanoscraper::notFoundWaits(overwrite, false, it->second.notFoundAt,\n", home)
+        self.assertIn("            if (e.artOnly) {\n", home)
+        self.assertIn("            e.artOnly = r.artOnly;\n", home)
+        # Only the full scrape checks it: Scrape This Game builds its job without it.
+        self.assertEqual(home.count("notFoundWaits("), 1)
 
 
 def section_new_side(patch, rel):
