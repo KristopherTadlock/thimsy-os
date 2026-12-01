@@ -5,7 +5,9 @@
 // number is nano/NanoPadMerge.h's PlayerPlan, the rule gammapad shares (OA-72, OA-73), which the
 // Router keeps: the built-in pad (Thimsy Gamepad) is player 1; with Merge Controllers on, the first
 // external controller is merged into it and is player 1 too; every other external pad takes the
-// lowest free number of 2 or more when it is added and keeps it until it goes. Pure.
+// lowest free number of 2 or more when it is added, and whenever the merged pad changes (merge turned
+// on or off, a promotion) the others are numbered 2 to N again with no gap ("the rest are players
+// 2 - N"). Pure.
 //
 // padd publishes the numbers: in each device's phys ("thimsy-padd/p<N>/...") and as
 // sys.thimsy.padd.player.<N> (playerValue), which the launch reads to pin RetroArch's ports, and the

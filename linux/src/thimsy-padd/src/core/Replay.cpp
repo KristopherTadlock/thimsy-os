@@ -106,13 +106,18 @@ class Replayer : public RouterHost {
     void mergedChanged(int id, bool on) override;
     void abandonPad(int id) override;
     void lights(int id, int player) override;
+    // The pad's state as the trace's events and sync lines left it (EVIOCGKEY and EVIOCGABS on the
+    // device): what a new mirror or the merge starts from.
+    bool padState(int id, std::set<uint16_t>* keys, std::map<uint16_t, int32_t>* abs) override;
 
  private:
-    // An external pad: its router id, its node.
+    // An external pad: its router id, its node, and what it holds now.
     struct MirrorRec {
         int id = -1;
         NodeInfo info;
         SourceCaps caps;
+        std::set<uint16_t> keys;
+        std::map<uint16_t, int32_t> abs;
     };
 
     bool header(const std::vector<std::string>& t, std::string* err);
@@ -195,6 +200,16 @@ void Replayer::mergedChanged(int id, bool on) {
 }
 
 void Replayer::abandonPad(int id) { out_ << stamp() << "abandon " << labelOf(id) << "\n"; }
+
+bool Replayer::padState(int id, std::set<uint16_t>* keys, std::map<uint16_t, int32_t>* abs) {
+    for (const auto& m : mirrors_) {
+        if (m.second.id != id) continue;
+        *keys = m.second.keys;
+        *abs = m.second.abs;
+        return true;
+    }
+    return false;
+}
 
 void Replayer::lights(int id, int player) {
     const std::string label = labelOf(id);
@@ -637,6 +652,8 @@ bool Replayer::timed(int64_t ms, const std::vector<std::string>& t, std::string*
         }
         auto mi = mirrors_.find(t[1]);
         if (mi != mirrors_.end()) {
+            mi->second.keys = keys;
+            for (const auto& a : abs) mi->second.abs[a.first] = a.second;
             router_->syncExternal(mi->second.id, keys, abs, ms * kMs);
         } else {
             int s = sourceOf(t[1], ms);
@@ -716,6 +733,10 @@ bool Replayer::timed(int64_t ms, const std::vector<std::string>& t, std::string*
         e.timeNs = ms * kMs;
         auto mi = mirrors_.find(t[0]);
         if (mi != mirrors_.end()) {
+            // The node's state moves with each event, as the kernel's does.
+            if (e.type == EV_KEY && e.value == 1) mi->second.keys.insert(e.code);
+            if (e.type == EV_KEY && e.value == 0) mi->second.keys.erase(e.code);
+            if (e.type == EV_ABS) mi->second.abs[e.code] = e.value;
             router_->externalEvent(mi->second.id, e, ms * kMs);
             if (router_->externalNeedsSync(mi->second.id)) out_ << ms << " needs-sync " << t[0] << "\n";
             return true;

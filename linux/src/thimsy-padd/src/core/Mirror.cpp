@@ -41,6 +41,7 @@ void Mirror::apply(const SourceEvent& ev) {
         } else if (ev.value == 0) {
             held_.erase(ev.code);
             suppressed_.erase(ev.code);
+            adopted_.erase(ev.code);
         }
         // 2 is autorepeat: the held state already says it.
     } else if (ev.type == EV_ABS) {
@@ -75,14 +76,19 @@ std::vector<int32_t> Mirror::desired() const {
 }
 
 void Mirror::noteEdges() {
+    // The hook's view: what is held, less what was held when the mirror took the pad (adopted_).
+    std::set<uint16_t> now;
+    for (uint16_t c : held_) {
+        if (!adopted_.count(c)) now.insert(c);
+    }
     std::vector<KeyEdge> edges;
     for (uint16_t c : physical_) {
-        if (!held_.count(c)) edges.push_back({c, false});
+        if (!now.count(c)) edges.push_back({c, false});
     }
-    for (uint16_t c : held_) {
+    for (uint16_t c : now) {
         if (!physical_.count(c)) edges.push_back({c, true});
     }
-    physical_ = held_;
+    physical_ = std::move(now);
     if (edges.empty()) return;
     std::set<uint16_t> keep = hook_ ? hook_(edges) : std::set<uint16_t>{};
     for (const KeyEdge& e : edges) {
@@ -138,13 +144,14 @@ void Mirror::process(const SourceEvent& ev, std::vector<OutEvent>* out) {
 }
 
 void Mirror::sync(const std::set<uint16_t>& keysDown, const std::map<uint16_t, int32_t>& abs,
-                  std::vector<OutEvent>* out) {
+                  std::vector<OutEvent>* out, bool adopt) {
     pending_.clear();
     dropping_ = false;
     needsSync_ = false;
     for (auto it = held_.begin(); it != held_.end();) {
         if (!keysDown.count(*it)) {
             suppressed_.erase(*it);
+            adopted_.erase(*it);
             it = held_.erase(it);
         } else {
             ++it;
@@ -156,6 +163,15 @@ void Mirror::sync(const std::set<uint16_t>& keysDown, const std::map<uint16_t, i
     for (const auto& a : abs) {
         if (caps_.abs.count(a.first)) abs_[a.first] = a.second;
     }
+    if (adopt) {
+        // The pad's place changed with these held (an unmerge, a renumber, the Merge Controllers row
+        // pressed on this pad): the device it left let them go, and they are no press here, to the
+        // game or the hotkey layer, until they are released and pressed again. Axes go on as they are.
+        for (uint16_t k : held_) {
+            suppressed_.insert(k);
+            adopted_.insert(k);
+        }
+    }
     flush(out);
 }
 
@@ -165,6 +181,7 @@ void Mirror::drop(std::vector<OutEvent>* out) {
     needsSync_ = false;
     held_.clear();
     suppressed_.clear();
+    adopted_.clear();
     abs_.clear();
     flush(out);
 }

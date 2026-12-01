@@ -361,6 +361,18 @@ TEST_F(ChordsTest, APadGoingAwayWhileHoldingTheFunctionButtonIsNoTap) {
     EXPECT_EQ(actions, Strings{"summon 1 -1"});
 }
 
+TEST_F(ChordsTest, TheMergedPadGoingWithTheFunctionButtonHeldIsNoTap) {
+    // The merged pad is part of the built-in controller (kPad); when it leaves, the router tells the
+    // hotkey layer which keys went with it (keysGone) instead of reporting them let go.
+    key(kPad, BTN_MODE, true, 0);
+    chords.keysGone(kPad, {BTN_MODE});
+    tick(5000);
+    EXPECT_TRUE(actions.empty());  // no hold to quit either
+    key(kPad, BTN_MODE, true, 6000);
+    key(kPad, BTN_MODE, false, 6100);
+    EXPECT_EQ(actions, Strings{"summon 1 -1"});  // a first press again, then a tap
+}
+
 // Which store key feeds which setting (the values' own rules are Nano's: hkcombo::resolve and
 // boolValue, NanoPadStandard.h's standardSettingButton, held to cases.json elsewhere).
 TEST(ChordConfig, EachStoreKeyReachesItsSetting) {

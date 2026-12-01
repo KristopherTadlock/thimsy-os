@@ -18,7 +18,9 @@
 //   - intercept: turning it on releases every held output and centres every axis in one batch,
 //     then the events go to the tap only; inputs held at either switch are suppressed until they
 //     are released (as Merger::setIntercept);
-//   - release on removal (drop), and a resync after SYN_DROPPED (needsSync, sync).
+//   - release on removal (drop), and a resync after SYN_DROPPED (needsSync, sync);
+//   - a key held when the mirror takes the pad (its first sync, adopt) is no press: suppressed until
+//     released, and unseen by the hotkey layer (a pad changing place is no press, controls.md 4.11).
 // Autorepeat (value 2), EV_MSC (MSC_SCAN) and every other event type are dropped.
 #pragma once
 
@@ -53,10 +55,12 @@ class Mirror {
     void process(const SourceEvent& ev, std::vector<OutEvent>* out);
 
     // After SYN_DROPPED the pad's events are ignored up to its next SYN_REPORT; then needsSync()
-    // is true until sync() gives its whole state. Also used right after the mirror is created.
+    // is true until sync() gives its whole state. Also used right after the mirror is created, with
+    // adopt: the keys held then are suppressed until released, as at an intercept switch, and the
+    // key hook never hears them (neither their press nor their release); axes go on as they are.
     bool needsSync() const { return needsSync_; }
     void sync(const std::set<uint16_t>& keysDown, const std::map<uint16_t, int32_t>& abs,
-              std::vector<OutEvent>* out);
+              std::vector<OutEvent>* out, bool adopt = false);
     // The pad went away: everything it held is released and its axes go to rest.
     void drop(std::vector<OutEvent>* out);
 
@@ -95,6 +99,7 @@ class Mirror {
 
     std::set<uint16_t> held_;
     std::set<uint16_t> suppressed_;
+    std::set<uint16_t> adopted_;  // held at the adopting sync: unseen by the hook until released
     std::map<uint16_t, int32_t> abs_;  // the pad's axis values seen so far
 
     std::vector<SourceEvent> pending_;

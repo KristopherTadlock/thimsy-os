@@ -150,13 +150,17 @@ class Merger {
     // needsSync() is true until syncSource() gives its whole state (EVIOCGKEY, EVIOCGABS).
     bool needsSync(int source) const;
     // Replaces the source's state: keysDown are the codes pressed, abs the axes' values. Also
-    // used when a node is (re)opened.
+    // used when a node is (re)opened. adopt: the source just took this place (the merged pad
+    // attached): the keys held now are suppressed until released, as at an intercept switch, and
+    // the key hook never hears them (neither their press nor their release); axes go on as they are.
     void syncSource(int source, const std::set<uint16_t>& keysDown,
-                    const std::map<uint16_t, int32_t>& abs, std::vector<OutEvent>* out);
+                    const std::map<uint16_t, int32_t>& abs, std::vector<OutEvent>* out, bool adopt = false);
     // Gives the axis ranges of a node opened after the merger was made.
     void attachSource(int source, const SourceCaps& caps);
-    // The node went away: everything it held is released, its axes return to rest.
-    void dropSource(int source, std::vector<OutEvent>* out);
+    // The node went away: everything it held is released, its axes return to rest. With gone, the
+    // key hook is not told of the pad keys this leaves unheld (a removal, not the player letting
+    // go): they are added to *gone instead, for the caller to tell the hotkey layer to forget.
+    void dropSource(int source, std::vector<OutEvent>* out, std::set<uint16_t>* gone = nullptr);
 
     // ---- Merge Controllers ----
 
@@ -172,7 +176,8 @@ class Merger {
         return attachMerged(caps, faceTag, android::bmap::PadCodes::Standard, out);
     }
     // The merged pad taken out: what it held is released, its axes return to rest, its routes go.
-    void detachMerged(std::vector<OutEvent>* out);
+    // gone: as dropSource's (the Router always passes it: the pad left, or it moves to its mirror).
+    void detachMerged(std::vector<OutEvent>* out, std::set<uint16_t>* gone = nullptr);
     bool hasMerged() const { return merged_; }
 
     void setIntercept(bool on, std::vector<OutEvent>* out);
@@ -248,6 +253,7 @@ class Merger {
 
     std::set<Input> held_;
     std::set<Input> suppressed_;
+    std::set<Input> adopted_;  // held when their source was adopted (syncSource's adopt): unseen by the hook
     std::map<uint16_t, int32_t> passHat_;  // ABS_HAT0X/Y passed through from passSource_
 
     std::vector<std::vector<SourceEvent>> pending_;

@@ -13,6 +13,14 @@
 #   - Undocked: Merge Controllers follows the handheld key (off by default), so the DualSense gets its
 #     own mirror again with the lowest free number, 3. The player turns it on handheld: merged again.
 #   - Docked again with merge already on: nothing moves. The player turns it off docked: unmerged.
+#   - A pad's state comes with it (the replay keeps each node's keys and axes, as EVIOCGKEY and
+#     EVIOCGABS give them): a new mirror starts with the DualSense's stick where it is.
+#   - The row turned on with the DualSense's bottom button held (the press that toggled it): its
+#     button is let go on its mirror and never pressed on Thimsy Gamepad, before or after it is let go.
+#   - "The rest are players 2 - N": with the DualSense player 2 and the 8BitDo pad (plugged in again)
+#     player 3, merge turned on merges the DualSense and the 8BitDo pad becomes player 2.
+#   - A game running, the merged DualSense unplugged with its guide (function) button held: no tap,
+#     so no Quick Menu; the 8BitDo pad is promoted.
 #   - Player LEDs (controls.md 4.12, OA-76 Q7): each time a pad's player changes, its own LEDs are
 #     asked to show it: the Xbox 360 pad's ring (xpad0) shows 1 while merged; the DualSense's player
 #     LEDs and lightbar show 2, then 1 once it is promoted, 3 undocked, 1 merged again, 3 unmerged; the
@@ -102,3 +110,22 @@ leds event11
 # Docked again: the docked key (unset: on) agrees, nothing moves. Then the row, docked: off.
 900 monitor 1
 910 set persist.gammaos.gamepad.merge.docked=0
+# The row, docked, turned on with the DualSense's bottom button held: let go on its mirror, not
+# pressed on Thimsy Gamepad, and its release there is nothing.
+1000 event9 EV_KEY BTN_SOUTH 1
+1000 event9 EV_SYN SYN_REPORT 0
+1010 set persist.gammaos.gamepad.merge.docked=1
+1020 event9 EV_KEY BTN_SOUTH 0
+1020 event9 EV_SYN SYN_REPORT 0
+# Docking with two pads: the 8BitDo pad unplugged, merge off (the DualSense player 2), the 8BitDo pad
+# plugged in again (player 3), merge on: the DualSense merges and the 8BitDo pad becomes player 2.
+1100 gone event11
+1110 set persist.gammaos.gamepad.merge.docked=0
+1120 plug event11
+1130 set persist.gammaos.gamepad.merge.docked=1
+# A game runs; the merged DualSense's guide button held (withheld: the function button), and the pad
+# unplugged: no summon. The 8BitDo pad is merged.
+1200 game 1
+1210 event9 EV_KEY BTN_MODE 1
+1210 event9 EV_SYN SYN_REPORT 0
+1300 gone event9

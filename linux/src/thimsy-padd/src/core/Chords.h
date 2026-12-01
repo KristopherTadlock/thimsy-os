@@ -146,6 +146,11 @@ class Chords {
     // The controller went away: forgets it. Call it before the device reports its releases (a
     // Mirror's drop), so they count as the pad going, not as keys let go.
     void controllerGone(int controller);
+    // Some of a controller's keys went without being let go (codes: the device's own): the merged pad
+    // left Thimsy Gamepad (unplugged, or moved to its own mirror) while the built-in controls stay.
+    // Forgets them as controllerGone forgets a whole controller: a function button among them is no
+    // tap, and a hold it started ends.
+    void keysGone(int controller, const std::set<uint16_t>& codes);
     // Moves time on: a hold that reached its time acts.
     void tick(int64_t nowNs, std::vector<ChordAction>* out);
     // The next time tick() can act; -1 when nothing is pending.

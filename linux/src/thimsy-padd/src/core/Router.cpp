@@ -229,11 +229,13 @@ void Router::startMirror(int id, int player) {
     std::vector<OutEvent> none;  // nothing is held yet: no output
     p.core->setSwap(storeSwap(), &none);
     p.core->setIntercept(storeIntercept(), &none);
+    // What the pad holds now: a button held as it came here (from Thimsy Gamepad, an old number, or
+    // the row pressed on this pad) is no press on its new mirror (adopt).
     std::set<uint16_t> keys;
     std::map<uint16_t, int32_t> abs;
     if (host_->padState(id, &keys, &abs)) {
         std::vector<OutEvent> out;
-        p.core->sync(keys, abs, &out);
+        p.core->sync(keys, abs, &out, /*adopt=*/true);
         if (!out.empty()) host_->mirrorEvents(player, out);
     }
 }
@@ -266,9 +268,13 @@ void Router::attachMergedNow(int id) {
     PadRec& p = pads_.at(id);
     std::vector<OutEvent> out;
     if (!merger_->attachMerged(p.caps, faceTagForExternal(p.info), padCodesOf(p.info), &out)) return;
+    // A button held as it came here (from its mirror: the dock, a promotion, the Merge Controllers
+    // row pressed on this pad) is no press on Thimsy Gamepad, nor to the hotkey layer (adopt).
     std::set<uint16_t> keys;
     std::map<uint16_t, int32_t> abs;
-    if (host_->padState(id, &keys, &abs)) merger_->syncSource(merger_->mergedSource(), keys, abs, &out);
+    if (host_->padState(id, &keys, &abs)) {
+        merger_->syncSource(merger_->mergedSource(), keys, abs, &out, /*adopt=*/true);
+    }
     if (!out.empty()) host_->padEvents(out);
 }
 
@@ -276,8 +282,14 @@ void Router::stopMerge(int id) {
     PadRec& p = pads_.at(id);
     p.merged = false;
     if (merger_ && merger_->hasMerged()) {
+        // What it held let go on Thimsy Gamepad, its axes at rest. The hotkey layer forgets the keys
+        // only it held rather than hearing them let go: the pad went (or moves to its mirror), the
+        // player did not let go (a function button held as it went is no tap), as stopMirror's
+        // controllerGone does for a mirror.
         std::vector<OutEvent> out;
-        merger_->detachMerged(&out);  // what it held let go on Thimsy Gamepad, its axes at rest
+        std::set<uint16_t> gone;
+        merger_->detachMerged(&out, &gone);
+        chords_.keysGone(Chords::kBuiltIn, gone);
         if (!out.empty()) host_->padEvents(out);
     }
     if (lastPressed_ == id) lastPressed_ = -1;
@@ -295,9 +307,9 @@ void Router::setMonitorConnected(bool connected, int64_t nowNs) {
 
 void Router::applyMerge() {
     docked_ = pm::docked(monitor_, host_->get(pp::kDisplayModeKey));
-    // The row's key for the state the device is in (nano/NanoPadMerge.h's mergeKeyFor).
-    const char* key = docked_ ? pp::kMergeDockedKey : pp::kMergeHandheldKey;
-    const bool on = pm::boolValue(host_->get(key), pm::mergeDefaultFor(docked_));
+    // The row's key for the state the device is in, and its default (nano/NanoPadMerge.h's mergeOn,
+    // as Nano's row and gammapad read it; the static_asserts above hold its keys to the protocol's).
+    const bool on = pm::mergeOn(docked_, [this](const std::string& k) { return host_->get(k); });
     if (on != plan_.merge()) applyChanges(plan_.setMerge(on));
 }
 

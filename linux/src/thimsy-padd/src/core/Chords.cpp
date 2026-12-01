@@ -317,6 +317,27 @@ void Chords::controllerGone(int controller) {
     }
 }
 
+void Chords::keysGone(int controller, const std::set<uint16_t>& codes) {
+    if (codes.empty()) return;
+    auto it = held_.find(controller);
+    for (uint16_t c : codes) {
+        const uint16_t s = standardCode(controller, c);
+        if (it != held_.end()) it->second.erase(s);
+        if (quitButtonAt_ >= 0 && quitButtonController_ == controller && quitButtonCode_ == s) quitButtonAt_ = -1;
+        const int slot = cfg_.combo.slotOfLinux(s);
+        if (slot >= 0 && combo_.downDev[slot] == controller) combo_.down[slot] = false;
+    }
+    if (it != held_.end() && it->second.empty()) held_.erase(it);
+    if (combo_.armed && !combo_.down[0] && !combo_.down[1]) {
+        combo_.armed = false;
+        comboHoldAt_ = -1;
+    }
+    if (!functionHeld()) {
+        armed_ = false;
+        holdAt_ = emergencyAt_ = -1;
+    }
+}
+
 void Chords::tick(int64_t nowNs, std::vector<ChordAction>* out) {
     auto due = [&](int64_t* at) {
         if (*at < 0 || nowNs < *at) return false;

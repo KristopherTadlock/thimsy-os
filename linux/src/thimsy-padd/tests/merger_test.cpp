@@ -6,6 +6,7 @@
 
 #include <map>
 #include <memory>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -562,4 +563,62 @@ TEST(MergeRoom, RoutesByEachFamilysPositions) {
     ASSERT_TRUE(m.attachMerged(xpadCaps(), 2, android::bmap::PadCodes::XInput, &out));
     EXPECT_EQ(feed(m, m.mergedSource(), {{EV_KEY, 307, 1}}),
               (Strings{"pad MSC_SERIAL 2", "pad BTN_WEST 1", "pad SYN_REPORT 0"}));
+}
+
+// A pad merged in with a button held (the dock, a promotion, or the Merge Controllers row pressed on
+// that pad): the button is no press on Thimsy Gamepad, to the game or to the hotkey layer, until it
+// is let go and pressed again. Its stick goes on where it is.
+TEST(MergeRoom, KeysHeldWhenThePadIsAdoptedAreNoPress) {
+    Merger m(spec(), caps(), true);
+    std::vector<KeyEdge> seen;
+    m.setKeyHook([&](const std::vector<KeyEdge>& edges) {
+        seen.insert(seen.end(), edges.begin(), edges.end());
+        return std::set<uint16_t>{};
+    });
+    std::vector<OutEvent> out;
+    ASSERT_TRUE(m.attachMerged(xpadCaps(), 2, &out));
+    const int x = m.mergedSource();
+    m.syncSource(x, {BTN_SOUTH, BTN_MODE}, {{ABS_RX, 32767}}, &out, /*adopt=*/true);
+    EXPECT_EQ(padd_test::fmt(out), (Strings{"pad ABS_RX 32767", "pad SYN_REPORT 0"}));
+    EXPECT_TRUE(seen.empty());
+    // Their releases are nothing either.
+    EXPECT_EQ(feed(m, x, {{EV_KEY, BTN_SOUTH, 0}, {EV_KEY, BTN_MODE, 0}}), Strings{});
+    EXPECT_TRUE(seen.empty());
+    // Pressed again: an ordinary press.
+    EXPECT_EQ(feed(m, x, {{EV_KEY, BTN_SOUTH, 1}}), (Strings{"pad BTN_SOUTH 1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_SOUTH, true}}));
+    // A plain resync (SYN_DROPPED) is no adoption: a key down there is pressed.
+    out.clear();
+    m.syncSource(x, {BTN_SOUTH, BTN_TL}, {{ABS_RX, 32767}}, &out);
+    EXPECT_EQ(padd_test::fmt(out), (Strings{"pad BTN_TL 1", "pad SYN_REPORT 0"}));
+}
+
+// The merged pad taken out with gone (the Router always passes it): its held keys are let go on
+// Thimsy Gamepad, but the hotkey layer hears no release (a function button held as the pad went is no
+// tap); they are reported for it to forget. A key the built-in pad still holds is not among them.
+TEST(MergeRoom, TakenOutQuietlyReportsTheKeysOnlyItHeld) {
+    Merger m(spec(), caps(), true);
+    std::vector<KeyEdge> seen;
+    m.setKeyHook([&](const std::vector<KeyEdge>& edges) {
+        seen.insert(seen.end(), edges.begin(), edges.end());
+        std::set<uint16_t> keep;
+        for (const KeyEdge& e : edges) {
+            if (e.down && e.code == BTN_MODE) keep.insert(BTN_MODE);
+        }
+        return keep;
+    });
+    std::vector<OutEvent> out;
+    ASSERT_TRUE(m.attachMerged(xpadCaps(), 2, &out));
+    const int x = m.mergedSource();
+    EXPECT_EQ(feed(m, x, {{EV_KEY, BTN_MODE, 1}, {EV_KEY, BTN_TL, 1}}), (Strings{"pad BTN_TL 1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, kKeys, {{EV_KEY, BTN_TL, 1}}), Strings{});  // the built-in L1 too (remapped to BTN_TL)
+    seen.clear();
+    out.clear();
+    std::set<uint16_t> gone;
+    m.detachMerged(&out, &gone);
+    EXPECT_FALSE(m.hasMerged());
+    EXPECT_EQ(gone, (std::set<uint16_t>{BTN_MODE}));  // BTN_TL is still the built-in pad's
+    EXPECT_TRUE(seen.empty());
+    EXPECT_TRUE(m.withheld().empty());
+    EXPECT_EQ(padd_test::fmt(out), Strings{});  // the built-in L1 holds BTN_TL; BTN_MODE was withheld
 }

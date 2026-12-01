@@ -18,14 +18,19 @@
 // its own player: its mirror, with the lowest free number of 2 or more. Docked (a monitor in Docked
 // mode), Merge Controllers is on unless the player turned it off: the first external controller
 // connected is merged into Thimsy Gamepad, so the built-in controls and that pad are player 1 together,
-// and every other pad keeps its own mirror and number. The merged pad feeds Thimsy Gamepad rather than
-// a mirror tagged player 1, because games must see one player-1 pad: RetroArch reserves one device per
-// port and an SDL single-player game reads one pad, Thimsy Gamepad never goes away (player 1 keeps
+// and every other pad keeps its own mirror: "the rest are players 2 - N", so whenever the merged pad
+// changes the others are numbered 2 to N again (a renumbered pad's mirror is made again with its new
+// number). A pad changing place with a button held (its mirror to Thimsy Gamepad, or back, or to a new
+// number) has it let go where it was and suppressed where it goes until it is released, unseen by the
+// hotkey layer: the Merge Controllers row pressed on that pad is one press. The merged pad feeds
+// Thimsy Gamepad rather than a mirror tagged player 1, because games must see one player-1 pad:
+// RetroArch reserves one device per port and an SDL single-player game reads one pad, Thimsy Gamepad
+// never goes away (player 1 keeps
 // its identity and mapping files, I13 and Q12), and gammapad merges into its one virtual pad the same
 // way. Its buttons reach Thimsy Gamepad by position (core/Merger.h's mergedRoutes) and its face
 // buttons carry the external tag; the hotkey layer reads it as the built-in controller, as Android
 // reads gammapad's one device. Whether merge is on is read on every settings change and every monitor
-// change: persist.gammaos.gamepad.merge.docked or .handheld, as the device is now.
+// change: persist.gammaos.gamepad.merge.docked or .handheld, as the device is now (padmerge::mergeOn).
 //
 // Settings are read from the store on applySettings (as Control does on the device): intercept
 // (sys.thimsy.padd.intercept is "1"), ABXY Swap, whether a game's stage runs, the hotkey layer's

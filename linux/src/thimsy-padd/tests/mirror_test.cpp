@@ -9,6 +9,8 @@
 #include <linux/input.h>
 
 #include <memory>
+#include <set>
+#include <vector>
 
 #include "gtest/gtest.h"
 #include "padd_test_util.h"
@@ -210,4 +212,32 @@ TEST(Mirror, SwapByPositionInThePadsOwnCodes) {
     Mirror x(ds4(), kTagXbox, android::bmap::PadCodes::XInput);
     x.setSwap(true, &out);
     EXPECT_EQ(feed(x, {{EV_KEY, BTN_NORTH, 1}}), (Strings{"pad MSC_SERIAL 2", "pad BTN_WEST 1", "pad SYN_REPORT 0"}));
+}
+
+// The mirror's first sync adopts the pad (core/Router.h: a pad unmerged, renumbered, or the Merge
+// Controllers row pressed on it): a button held then is no press on the mirror, nor to the hotkey
+// layer, until it is let go and pressed again. Its stick goes on where it is.
+TEST(Mirror, KeysHeldWhenThePadIsAdoptedAreNoPress) {
+    Mirror m(ds4(), kTagXbox);
+    std::vector<KeyEdge> seen;
+    m.setKeyHook([&](const std::vector<KeyEdge>& edges) {
+        seen.insert(seen.end(), edges.begin(), edges.end());
+        return std::set<uint16_t>{};
+    });
+    std::vector<OutEvent> out;
+    m.sync({BTN_SOUTH, BTN_MODE}, {{ABS_X, 200}}, &out, /*adopt=*/true);
+    EXPECT_EQ(padd_test::fmt(out), (Strings{"pad ABS_X 200", "pad SYN_REPORT 0"}));
+    EXPECT_TRUE(seen.empty());
+    EXPECT_EQ(feed(m, {{EV_KEY, BTN_SOUTH, 0}, {EV_KEY, BTN_MODE, 0}}), Strings{});
+    EXPECT_TRUE(seen.empty());
+    EXPECT_EQ(feed(m, {{EV_KEY, BTN_SOUTH, 1}}), (Strings{"pad MSC_SERIAL 2", "pad BTN_SOUTH 1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_SOUTH, true}}));
+    // Intercept turned on and off with an adopted key still held: still nothing when it goes.
+    Mirror n(ds4(), kTagXbox);
+    out.clear();
+    n.sync({BTN_TL}, {}, &out, /*adopt=*/true);
+    n.setIntercept(true, &out);
+    n.setIntercept(false, &out);
+    EXPECT_EQ(padd_test::fmt(out), Strings{});
+    EXPECT_EQ(feed(n, {{EV_KEY, BTN_TL, 0}}), Strings{});
 }

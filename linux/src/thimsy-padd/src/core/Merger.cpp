@@ -220,6 +220,7 @@ void Merger::apply(const SourceEvent& ev) {
         } else if (ev.value == 0) {
             held_.erase(in);
             suppressed_.erase(in);
+            adopted_.erase(in);
         }
         // 2 is autorepeat: the held state already says it.
     } else if (ev.type == EV_ABS) {
@@ -248,6 +249,7 @@ void Merger::apply(const SourceEvent& ev) {
                     t.down = false;
                     held_.erase(in);
                     suppressed_.erase(in);
+                    adopted_.erase(in);
                 }
             }
         }
@@ -318,6 +320,7 @@ std::vector<int32_t> Merger::desired(std::vector<int>* tags) const {
 std::set<uint16_t> Merger::physicalKeys() const {
     std::set<uint16_t> keys;
     for (const Input& in : held_) {
+        if (adopted_.count(in)) continue;  // held when its pad came: no press the hook hears
         for (const Target& t : routesOf(in)) {
             if (t.kind == TargetKind::PadKey) keys.insert(t.code);
         }
@@ -416,7 +419,7 @@ void Merger::process(const SourceEvent& ev, std::vector<OutEvent>* out) {
 bool Merger::needsSync(int source) const { return validSource(source) && needsSync_[source]; }
 
 void Merger::syncSource(int source, const std::set<uint16_t>& keysDown,
-                        const std::map<uint16_t, int32_t>& abs, std::vector<OutEvent>* out) {
+                        const std::map<uint16_t, int32_t>& abs, std::vector<OutEvent>* out, bool adopt) {
     if (!validSource(source)) return;
     if (source == mergedSource() && !merged_) return;
     pending_[source].clear();
@@ -425,6 +428,7 @@ void Merger::syncSource(int source, const std::set<uint16_t>& keysDown,
     for (auto it = held_.begin(); it != held_.end();) {
         if (it->first == source && !keysDown.count(it->second)) {
             suppressed_.erase(*it);
+            adopted_.erase(*it);
             it = held_.erase(it);
         } else {
             ++it;
@@ -439,6 +443,16 @@ void Merger::syncSource(int source, const std::set<uint16_t>& keysDown,
         if (routed(in)) held_.insert(in);
     }
     for (const auto& a : abs) apply({source, EV_ABS, a.first, a.second, 0});
+    if (adopt) {
+        // The pad's place changed with these held (a dock, a promotion, the Merge Controllers row
+        // pressed on this pad): the device it left let them go, and they are no press here, to the
+        // game or the hotkey layer, until they are released and pressed again. Axes go on as they are.
+        for (const Input& in : held_) {
+            if (in.first != source) continue;
+            suppressed_.insert(in);
+            adopted_.insert(in);
+        }
+    }
     flush(out);
 }
 
@@ -451,7 +465,7 @@ void Merger::attachSource(int source, const SourceCaps& caps) {
     }
 }
 
-void Merger::dropSource(int source, std::vector<OutEvent>* out) {
+void Merger::dropSource(int source, std::vector<OutEvent>* out, std::set<uint16_t>* gone) {
     if (!validSource(source)) return;
     pending_[source].clear();
     dropping_[source] = false;
@@ -459,6 +473,7 @@ void Merger::dropSource(int source, std::vector<OutEvent>* out) {
     for (auto it = held_.begin(); it != held_.end();) {
         if (it->first == source) {
             suppressed_.erase(*it);
+            adopted_.erase(*it);
             it = held_.erase(it);
         } else {
             ++it;
@@ -471,6 +486,17 @@ void Merger::dropSource(int source, std::vector<OutEvent>* out) {
     if (source == mergedSource()) {
         mergedHat_.clear();
         for (TriggerKey& t : triggerKeys_) t.down = false;
+    }
+    if (gone) {
+        // The source went, not its keys: the pad keys only it held leave the hook's view without a
+        // release edge (no tap of a function button held as its pad went), and are reported here.
+        const std::set<uint16_t> now = physicalKeys();
+        for (uint16_t c : physical_) {
+            if (now.count(c)) continue;
+            gone->insert(c);
+            withheld_.erase(c);
+        }
+        physical_ = now;
     }
     flush(out);
 }
@@ -510,10 +536,10 @@ bool Merger::attachMerged(const SourceCaps& caps, int faceTag, android::bmap::Pa
     return true;
 }
 
-void Merger::detachMerged(std::vector<OutEvent>* out) {
+void Merger::detachMerged(std::vector<OutEvent>* out, std::set<uint16_t>* gone) {
     if (!merged_) return;
     const int m = mergedSource();
-    dropSource(m, out);  // what it held let go, its axes at rest, while its routes still say where
+    dropSource(m, out, gone);  // what it held let go, its axes at rest, while its routes still say where
     for (auto it = buttonRoutes_.begin(); it != buttonRoutes_.end();) {
         it = it->first.first == m ? buttonRoutes_.erase(it) : std::next(it);
     }
