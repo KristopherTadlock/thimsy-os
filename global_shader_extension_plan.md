@@ -72,6 +72,8 @@ interface.
 
 ## 4. Proposed shader declaration
 
+> **Superseded in part by OA-74 (2026-11-30):** the pragma is `#pragma thimsy_target`, and an absent declaration now means `surface` (rule 4 is reversed); the current design for both builds is [`docs/linux/slang-global-shaders.md`](docs/linux/slang-global-shaders.md).
+
 The following syntax is proposed; it is not currently supported.
 
 For a surface effect:

@@ -1007,6 +1007,10 @@ The design is [`overlay.md`](overlay.md) section 2A. Phase O2.
 - A pure core (the per-family path picker, the demotion counter, the buffer-release bookkeeping, the pause gate used by both overlays, the solo-commit timer and the heartbeat watchdog; clock injected) and a thin shell (the interposers, dumb buffers and `ADDFB2`, the atomic request, the `overlay.sock` client, the GL quad for the fallback).
 - **Host tests:** the core against a fake KMS that records every call; integration against the host's `vkms` with overlay planes and a writeback connector.
 
+### F.3b `thimsy-shaderc` and slang presets (planned; Linux v1, first build)
+
+The design is [`slang-global-shaders.md`](slang-global-shaders.md) (OA-74), phases SL1 to SL4. It extends phase SH3 of `global-shaders.md`, which is on branch `step/w26-shaders`; add a pointer there when W26 merges.
+
 ---
 
 ## G. Work breakdown

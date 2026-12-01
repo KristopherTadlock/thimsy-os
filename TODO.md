@@ -35,15 +35,22 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
     - SkSL from `.slangp`: history and feedback are faked, and many shaders don't compile (CRT 26/116, LCD 36/80).
     - Vulkan `.slangp` (`custom-vk`): has history, feedback, LUTs and float/sRGB framebuffers, but waits on the CPU each frame.
     - GLES `.glslp` (`custom-gl`): up to 8 passes, no sRGB framebuffers, no history, no feedback.
+- **RetroArch slang presets as global shaders, with `#pragma thimsy_target` (OA-74): Linux v1, tackled at the first Linux build; design done, not implemented.**
+  - The design: [`docs/linux/slang-global-shaders.md`](docs/linux/slang-global-shaders.md). It covers both builds:
+    - one compiler (`thimsy-shaderc`) and one bundle format;
+    - Linux's runner in the hook, and Android's GLES chain reading bundles;
+    - the pragma, with **surface** as the default;
+    - parameters saved per preset, the status values, the tests, the phases (SL1-SL4 on Linux, SA0-SA3 in the AOSP windows), the parity table and the owner's questions Q1-Q10.
+  - The Android to-do lines below are folded into that design; each names its section there.
 - **To do:**
-  - Make RetroArch presets work fully: per-pass `scale_type`/scale, `filter_linear`, `wrap_mode`, `mipmap_input`, `float_framebuffer`, `srgb_framebuffer`, `alias`, `frame_count_mod`, LUTs, `OriginalHistory`/`PrevTexture` (history), `PassFeedback`, and parameters.
-  - One chain engine for both formats, with no pass limit.
-  - Remove the CPU syncs and readbacks (`vkWaitForFences`, `readPixels`) so a chain fits the composition frame without added latency.
-  - Run a chain on the game's own surface (the plan's `surface` target), not only on the whole composition, so the menus and overlays stay sharp. This needs per-surface render targets: their lifetime, resizing when the game's buffer changes, and composition-cache invalidation.
-  - Per-shader parameters in Nano's menu (the `#pragma parameter` values), saved per preset.
-  - Measure GPU cost and latency on the Cube's Mali-G57. Publish a compatibility list, as the README does today for the SkSL chain.
+  - Make RetroArch presets work fully (slang design sections 2 and 4): per-pass `scale_type`/scale, `filter_linear`, `wrap_mode`, `mipmap_input`, `float_framebuffer`, `srgb_framebuffer`, `alias`, `frame_count_mod`, LUTs, `OriginalHistory`/`PrevTexture` (history), `PassFeedback`, and parameters.
+  - One chain engine for both formats, with no pass limit (slang design sections 7.6, 8.3 and 8.6).
+  - Remove the CPU syncs and readbacks (`vkWaitForFences`, `readPixels`) so a chain fits the composition frame without added latency (slang design section 8.4).
+  - Run a chain on the game's own surface (the plan's `surface` target), not only on the whole composition, so the menus and overlays stay sharp. This needs per-surface render targets: their lifetime, resizing when the game's buffer changes, and composition-cache invalidation (slang design sections 8.2 and 8.5).
+  - Per-shader parameters in Nano's menu (the `#pragma parameter` values), saved per preset (slang design section 9).
+  - Measure GPU cost and latency on the Cube's Mali-G57. Publish a compatibility list, as the README does today for the SkSL chain (slang design section 14).
   - Fold in global_shader_extension_plan.md:
-    - `#pragma gammaos_target surface|composition` (§4);
+    - `#pragma thimsy_target surface|composition` (§4), renamed and with **surface** as the default by OA-74 (slang design section 3);
     - separate surface and composition slots (§5);
     - per-app profiles (§6);
     - touch remapped through the projection (§11);
