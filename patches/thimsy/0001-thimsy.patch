@@ -3285,10 +3285,10 @@ index a3436ab84fa..4b959033df0 100644
 +  changes brightness.
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAbxy.h b/frameworks/base/cmds/gammaos-nano/NanoAbxy.h
 new file mode 100644
-index 00000000000..ce481d21514
+index 00000000000..cbc781fce62
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAbxy.h
-@@ -0,0 +1,141 @@
+@@ -0,0 +1,241 @@
 +// gammapad gives apps the face buttons by position, as on an Xbox pad: a Nintendo-layout pad's (the
 +// built-in pad, which reports them by print) are swapped, and ABXY Swap
 +// (persist.gammaos.gamepad.abxy_swap) then swaps every pad's. Nano's menus and drastic-nano's overlay read
@@ -3299,15 +3299,39 @@ index 00000000000..ce481d21514
 +// On Linux thimsy-padd does the same on every device it makes (Thimsy Gamepad and each external pad's
 +// mirror, docs/linux/controls.md 5.4), all with a phys starting "thimsy-padd/"; no Android device has
 +// that phys, so nothing changes on Android.
++//
++// The codes first (OA-76 Q10, controls.md 5.4): drivers do not agree on the top and left buttons. xpad
++// and the Xbox Bluetooth pads send the left one as 307 and the top as 308, gamepad.rst's pads the other
++// way round (NanoPadStandard.h's code families). Every key read from a device is first turned into the
++// gamepad.rst code for its position (bmap::toStandard with the device's family: its phys, ids and
++// kernel driver, read once per open fd; on Linux's tap, the family padd sends in each pad record). So
++// after unswap the top button is BTN_NORTH and the left BTN_WEST on every pad, as Nano's menus, prompts
++// and pad model name them, and the bottom and right buttons are read by their print as before:
++//   - Swap off, an Xbox print (tag 2): as given. A Nintendo print (tag 1, the built-in pad): bottom and
++//     right exchanged back to the print (printed A confirms), top and left left at their positions.
++//   - Swap on: every pad's face buttons swapped back (bottom with right, top with left), so the print
++//     of a Nintendo pad is as given and an Xbox pad's is swapped back.
++// gammapad's virtual pad is the XInput family (Generic.kl reads it so), so the built-in pad reads as it
++// did on Android; an external pad gammapad passes through as its driver sends it is read with the
++// virtual pad's family until gammapad gives every pad in that family (TODO.md, the AOSP job).
 +#pragma once
 +
 +#include <atomic>
 +#include <cutils/properties.h>
++#include <limits.h>
 +#include <linux/input.h>
++#include <stdio.h>
 +#include <string.h>
 +#include <sys/ioctl.h>
++#include <sys/stat.h>
++#include <sys/sysmacros.h>
++#include <unistd.h>
++
++#include "NanoPadStandard.h"
 +
 +namespace nanoabxy {
++
++using PadCodes = android::bmap::PadCodes;
 +
 +inline int swapped(int code) {
 +    switch (code) {
@@ -3315,6 +3339,15 @@ index 00000000000..ce481d21514
 +        case BTN_B: return BTN_A;
 +        case BTN_X: return BTN_Y;
 +        case BTN_Y: return BTN_X;
++        default: return code;
++    }
++}
++
++// Bottom with right only (the pair a Nintendo print names the other way round from an Xbox print).
++inline int swappedAB(int code) {
++    switch (code) {
++        case BTN_A: return BTN_B;
++        case BTN_B: return BTN_A;
 +        default: return code;
 +    }
 +}
@@ -3339,6 +3372,7 @@ index 00000000000..ce481d21514
 +    std::atomic<bool> flip{false};       // the face button last decoded came from an Xbox-layout pad
 +    std::atomic<bool> gameSwap{false};   // ABXY Swap applies to the face button last decoded
 +    std::atomic<unsigned short> held[4] = {};
++    std::atomic<signed char> codes{-1};  // the device's code family (PadCodes); -1: not read yet
 +};
 +
 +inline FdState& stateOf(int fd) {
@@ -3356,24 +3390,77 @@ index 00000000000..ce481d21514
 +    }
 +}
 +
-+// Drops what fd's held face buttons were given: its events were discarded unread, or it is a newly
-+// opened device that may reuse a closed one's number.
++// Drops what fd's held face buttons were given, and its code family (read again at its next key): its
++// events were discarded unread, or it is a newly opened device that may reuse a closed one's number.
 +inline void forget(int fd) {
 +    if (fd < 0) return;
 +    for (auto& h : stateOf(fd).held) h.store(0, std::memory_order_relaxed);
++    stateOf(fd).codes.store(-1, std::memory_order_relaxed);
++}
++
++// The code family of fd (or of Linux's tap key) given by the caller: the tap's pad record, a test.
++inline void setCodes(int fd, PadCodes codes) {
++    if (fd < 0) return;
++    stateOf(fd).codes.store((signed char)codes, std::memory_order_relaxed);
++}
++
++// The family set for fd; Standard (codes as gamepad.rst says, unchanged) when none was.
++inline PadCodes storedCodes(int fd) {
++    const signed char c = fd >= 0 ? stateOf(fd).codes.load(std::memory_order_relaxed) : -1;
++    return c < 0 ? PadCodes::Standard : android::bmap::padCodesFromNumber(c);
++}
++
++// The kernel driver bound to an open event node's HID device or USB interface: the basename of
++// /sys/dev/char/<major>:<minor>/device/device/driver (the input device, then its parent); "" when it
++// cannot be read. Nano runs as root on Android and reads sysfs on Linux.
++inline void readDriver(int fd, char* out, size_t size) {
++    out[0] = '\0';
++    struct stat st;
++    if (fstat(fd, &st) != 0 || !S_ISCHR(st.st_mode)) return;
++    char path[96];
++    snprintf(path, sizeof(path), "/sys/dev/char/%u:%u/device/device/driver", major(st.st_rdev),
++             minor(st.st_rdev));
++    char link[PATH_MAX];
++    const ssize_t n = readlink(path, link, sizeof(link) - 1);
++    if (n <= 0) return;
++    link[n] = '\0';
++    const char* base = strrchr(link, '/');
++    snprintf(out, size, "%s", base ? base + 1 : link);
++}
++
++// An open device's code family, from its phys, ids and driver (bmap::padCodesFor).
++inline PadCodes readPadCodes(int fd) {
++    struct input_id id {};
++    if (fd < 0 || ioctl(fd, EVIOCGID, &id) < 0) return PadCodes::Standard;
++    char phys[64] = {};
++    if (ioctl(fd, EVIOCGPHYS(sizeof(phys) - 1), phys) < 0) phys[0] = '\0';
++    char driver[64];
++    readDriver(fd, driver, sizeof(driver));
++    return android::bmap::padCodesFor(id.bustype, id.vendor, id.product, driver, phys);
++}
++
++// fd's family, read once and kept until forget(fd).
++inline PadCodes codesOf(int fd) {
++    if (fd < 0) return PadCodes::Standard;
++    if (stateOf(fd).codes.load(std::memory_order_relaxed) < 0) setCodes(fd, readPadCodes(fd));
++    return storedCodes(fd);
 +}
 +
 +// unswap's work for a source whose pad check is isPad(fd) (an open device, or Linux's intercept tap,
 +// which has no fd to ask and whose every batch is from a thimsy-padd device: unswapTagged), with ABXY
-+// Swap read by swap() (swapOn; the host tests give their own, test/unit/NanoAbxy_test.cpp).
-+template <typename IsPad, typename SwapOn>
-+inline void unswapWith(int fd, input_event& ev, IsPad isPad, SwapOn swap) {
++// Swap read by swap() (swapOn; the host tests give their own, test/unit/NanoAbxy_test.cpp) and the
++// device's code family by codes(fd) (codesOf, storedCodes).
++template <typename IsPad, typename SwapOn, typename Codes>
++inline void unswapWith(int fd, input_event& ev, IsPad isPad, SwapOn swap, Codes codes) {
 +    if (fd < 0) return;
 +    if (ev.type == EV_MSC && ev.code == MSC_SERIAL && (ev.value == 1 || ev.value == 2)) {
 +        if (isPad(fd)) stateOf(fd).tag.store((unsigned char)ev.value, std::memory_order_relaxed);
 +        return;
 +    }
-+    const int i = ev.type == EV_KEY ? faceIndex(ev.code) : -1;
++    if (ev.type != EV_KEY) return;
++    // Every key at its gamepad.rst code first, so the top button is BTN_NORTH whatever the driver.
++    ev.code = (unsigned short)android::bmap::toStandard(codes(fd), ev.code);
++    const int i = faceIndex(ev.code);
 +    if (i < 0) return;
 +    FdState& st = stateOf(fd);
 +    const unsigned short given = ev.value == 1 ? 0 : st.held[i].load(std::memory_order_relaxed);
@@ -3388,7 +3475,10 @@ index 00000000000..ce481d21514
 +    if (isPad(fd)) {
 +        flip = st.tag.load(std::memory_order_relaxed) == 2;
 +        gameSwap = swap();
-+        if (!flip != gameSwap) ev.code = swapped(ev.code);
++        // Bottom and right: a Nintendo print back to its print, ABXY Swap undone (the pair's swap when
++        // exactly one of the two applies). Top and left: ABXY Swap undone; they stay at their positions.
++        const bool topLeft = i >= 2;
++        if (topLeft ? gameSwap : (!flip != gameSwap)) ev.code = swapped(ev.code);
 +    }
 +    st.flip.store(flip, std::memory_order_relaxed);
 +    st.gameSwap.store(gameSwap, std::memory_order_relaxed);
@@ -3397,18 +3487,26 @@ index 00000000000..ce481d21514
 +                         std::memory_order_relaxed);
 +}
 +
++// The same with the family set for fd (setCodes; Standard when none was): the host tests.
++template <typename IsPad, typename SwapOn>
++inline void unswapWith(int fd, input_event& ev, IsPad isPad, SwapOn swap) {
++    unswapWith(fd, ev, isPad, swap, storedCodes);
++}
++
 +template <typename IsPad>
 +inline void unswapAs(int fd, input_event& ev, IsPad isPad) {
-+    unswapWith(fd, ev, isPad, swapOn);
++    unswapWith(fd, ev, isPad, swapOn, storedCodes);
 +}
 +
 +// A face button read from fd, as its print names it. Every event read from the fd goes through here,
 +// so the source tags are seen in order. A release gets the code its press got, whatever its tag: the
-+// pads share the virtual pad's key state, and gammapad's own releases carry the last pad's tag.
-+inline void unswap(int fd, input_event& ev) { unswapAs(fd, ev, isGammapadPad); }
++// pads share the virtual pad's key state, and gammapad's own releases carry the last pad's tag. The
++// fd's code family is read at its first key (codesOf).
++inline void unswap(int fd, input_event& ev) { unswapWith(fd, ev, isGammapadPad, swapOn, codesOf); }
 +
 +// Linux's intercept tap (nano/platform/linux/InputPolicy.h): the events of one thimsy-padd device,
-+// keyed by tapKey(player) instead of an fd, so each pad's tags and held buttons are its own.
++// keyed by tapKey(player) instead of an fd, so each pad's tags, held buttons and code family (setCodes
++// from the pad record) are its own.
 +constexpr int kTapKeyBase = 1023;
 +inline int tapKey(int player) { return kTapKeyBase - (player > 0 && player < 64 ? player : 63); }
 +inline void unswapTagged(int key, input_event& ev) {
@@ -3417,9 +3515,11 @@ index 00000000000..ce481d21514
 +
 +// The face button code just decoded from fd by unswap, as the built-in pad's model names that
 +// position (bmap::padModel for the virtual pad): an Xbox-layout pad's bottom button arrives as BTN_A
-+// but sits where the built-in pad's BTN_B does.
++// but sits where the built-in pad's BTN_B does. Its top and left buttons are already the positions
++// the model names (BTN_NORTH and BTN_WEST), so only bottom and right move.
 +inline int modelCode(int fd, int code) {
-+    return fd >= 0 && faceIndex(code) >= 0 && stateOf(fd).flip.load(std::memory_order_relaxed) ? swapped(code) : code;
++    return fd >= 0 && faceIndex(code) >= 0 && stateOf(fd).flip.load(std::memory_order_relaxed) ? swappedAB(code)
++                                                                                               : code;
 +}
 +
 +// The face button a game gets for the code just decoded from fd: the position as the built-in pad's
@@ -68917,21 +69017,41 @@ index 00000000000..1462b3bffa4
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadStandard.h b/frameworks/base/cmds/gammaos-nano/NanoPadStandard.h
 new file mode 100644
-index 00000000000..88cad1cbfcc
+index 00000000000..52b5cbcf92e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPadStandard.h
-@@ -0,0 +1,89 @@
-+// A pad that follows the Linux gamepad convention (the kernel's gamepad.rst), by position: the evdev
-+// code it sends for each button and the Android keycode Android's key layouts give that button. One
-+// table, so the places that name a button by setting agree: standardPadSpec (NanoButtonMap.cpp)
-+// builds every pad with no device-table entry from it, and Linux's thimsy-padd resolves the hotkey and
-+// Button Map settings against its devices' keys with it (docs/linux/controls.md 6). A setting then
-+// names the same button in padd as in Nano's menus on Linux, and the same button as Android's
-+// keycode does on Android (the top one for BUTTON_Y). Header only and plain C++ (no kernel headers:
+@@ -0,0 +1,265 @@
++// A pad's buttons by position: the evdev code its kernel driver sends for each button and the Android
++// keycode Android's key layouts give that button. One table per code family, so the places that name
++// a button by setting agree: standardPadSpec (NanoButtonMap.cpp) builds every pad with no device-table
++// entry from the gamepad.rst table, Linux's thimsy-padd resolves the hotkey and Button Map settings
++// against its devices' keys with it (docs/linux/controls.md 6), and Nano (NanoAbxy.h) reads every
++// pad's codes as the gamepad.rst positions with it. A setting then names the same button in padd as
++// in Nano's menus on Linux, and the same button as Android's keycode does on Android (the top one for
++// BUTTON_Y), whatever driver the pad has (OA-76 Q10). Header only and plain C++ (no kernel headers:
 +// the codes are written as numbers, as NanoHotkeyCombo.h writes them).
++//
++// The families, each checked against the driver's source and Android 14's key layouts, which name
++// keycodes by position (nano/test/fixtures/padcodes/drivers.json; tools/nano-tree/tests/test_padcodes.py):
++//   - Standard: the kernel's Documentation/input/gamepad.rst. The top button is BTN_NORTH (307, the
++//     code BTN_X also has), the left BTN_WEST (308, BTN_Y). hid-playstation (DualSense, DualShock 4),
++//     hid-nintendo (Switch Pro, Joy-Con), hid-sony (DualShock 3), padd's Thimsy Gamepad and every pad
++//     not named below. AOSP's layouts for these pads (Vendor_054c_Product_0ce6.kl,
++//     Vendor_057e_Product_2009.kl) give 307 BUTTON_Y and 308 BUTTON_X.
++//   - XInput: xpad (every Xbox, Xbox 360 and third-party XInput pad over USB) and the Xbox pads over
++//     Bluetooth (hid-microsoft, which remaps no button, or hid-generic): BTN_A..BTN_Y by the Xbox
++//     print, so the left button (X) is 307 and the top (Y) 308, crossed against gamepad.rst. AOSP's
++//     Generic.kl and Vendor_045e_Product_028e.kl give 307 BUTTON_X and 308 BUTTON_Y; gammapad's virtual
++//     pad (045e:0b13, read through Generic.kl) is the same family. Some Bluetooth firmware sends View
++//     and Xbox as KEY_BACK (158) and KEY_HOMEPAGE (172) (Vendor_045e_Product_02fd.kl).
++//   - XboxBtLegacy: the Xbox One S pad's first Bluetooth firmware (045e:02e0, hid-generic), one code
++//     lower from the left button on: X 306, Y 307, LB 308, RB 309, View 310, Menu 311, the stick
++//     clicks 312 and 313, Xbox KEY_MENU (139) (Vendor_045e_Product_02e0.kl).
 +#pragma once
 +
++#include <cstdint>
 +#include <string>
++#include <string_view>
 +
 +#include "NanoButtonMap.h"
 +
@@ -68988,6 +69108,162 @@ index 00000000000..88cad1cbfcc
 +        case Phys::West: return Phys::North;
 +        default: return p;
 +    }
++}
++
++// ---- code families (OA-76 Q10) ----
++
++// Which codes a pad sends for its positions. The numbers are stable: thimsy-padd sends them to Nano in
++// the tap's pad record (thimsy/padd_protocol.h), 0 being the gamepad.rst default.
++enum class PadCodes : uint8_t { Standard = 0, XInput = 1, XboxBtLegacy = 2 };
++inline constexpr int kPadCodesCount = 3;
++
++struct FamilyButton {
++    Phys phys;
++    int evdev;  // what the pad sends; -1: no key (a trigger that is only an axis)
++    int alt;    // another code some firmware sends for it; -1: none
++};
++
++// In kStandardButtons' order, one row per position.
++inline constexpr FamilyButton kXInputButtons[] = {
++    {Phys::South, 304, -1}, {Phys::East, 305, -1}, {Phys::North, 308, -1}, {Phys::West, 307, -1},
++    {Phys::L1, 310, -1},    {Phys::R1, 311, -1},   {Phys::L2, 312, -1},    {Phys::R2, 313, -1},
++    {Phys::L3, 317, -1},    {Phys::R3, 318, -1},   {Phys::Start, 315, -1}, {Phys::Select, 314, 158},
++    {Phys::Home, 316, 172},
++};
++inline constexpr FamilyButton kXboxBtLegacyButtons[] = {
++    {Phys::South, 304, -1}, {Phys::East, 305, -1}, {Phys::North, 307, -1}, {Phys::West, 306, -1},
++    {Phys::L1, 308, -1},    {Phys::R1, 309, -1},   {Phys::L2, -1, -1},     {Phys::R2, -1, -1},
++    {Phys::L3, 312, -1},    {Phys::R3, 313, -1},   {Phys::Start, 311, -1}, {Phys::Select, 310, -1},
++    {Phys::Home, 139, -1},
++};
++inline constexpr int kFamilyButtonCount = 13;
++static_assert(sizeof(kStandardButtons) / sizeof(kStandardButtons[0]) == kFamilyButtonCount, "a row a position");
++static_assert(sizeof(kXInputButtons) / sizeof(kXInputButtons[0]) == kFamilyButtonCount, "a row a position");
++static_assert(sizeof(kXboxBtLegacyButtons) / sizeof(kXboxBtLegacyButtons[0]) == kFamilyButtonCount,
++              "a row a position");
++
++// Row i of a family's table (0 <= i < kFamilyButtonCount); Standard's is kStandardButtons'.
++inline FamilyButton familyButton(PadCodes codes, int i) {
++    switch (codes) {
++        case PadCodes::XInput: return kXInputButtons[i];
++        case PadCodes::XboxBtLegacy: return kXboxBtLegacyButtons[i];
++        case PadCodes::Standard: break;
++    }
++    return {kStandardButtons[i].phys, kStandardButtons[i].evdev, -1};
++}
++
++// The family a number names (the tap's pad record); Standard for any other number.
++inline PadCodes padCodesFromNumber(int n) {
++    if (n == (int)PadCodes::XInput) return PadCodes::XInput;
++    if (n == (int)PadCodes::XboxBtLegacy) return PadCodes::XboxBtLegacy;
++    return PadCodes::Standard;
++}
++
++// The token thimsy-padd puts in a mirror's phys for a family ("thimsy-padd/p<N>/<token>/<the pad's
++// phys>"); "" for Standard, whose mirrors carry none.
++inline const char* padCodesToken(PadCodes codes) {
++    switch (codes) {
++        case PadCodes::XInput: return "x";
++        case PadCodes::XboxBtLegacy: return "l";
++        case PadCodes::Standard: break;
++    }
++    return "";
++}
++
++// The family a device's phys says, when it says one: gammapad's virtual pad ("gammapad-virtual", which
++// Generic.kl reads as XInput) or a thimsy-padd device ("thimsy-padd/p<N>": Standard, or the family
++// whose token follows the number). False for any other phys.
++inline bool padCodesFromPhys(std::string_view phys, PadCodes* out) {
++    if (phys == "gammapad-virtual") {
++        *out = PadCodes::XInput;
++        return true;
++    }
++    constexpr std::string_view kPrefix = "thimsy-padd/p";
++    if (phys.substr(0, kPrefix.size()) != kPrefix) return false;
++    std::string_view rest = phys.substr(kPrefix.size());
++    size_t digits = 0;
++    while (digits < rest.size() && rest[digits] >= '0' && rest[digits] <= '9') ++digits;
++    if (digits == 0) return false;
++    rest = rest.substr(digits);
++    *out = PadCodes::Standard;
++    for (PadCodes c : {PadCodes::XInput, PadCodes::XboxBtLegacy}) {
++        const std::string_view tok = padCodesToken(c);
++        if (rest.size() > tok.size() && rest[0] == '/' && rest.substr(1, tok.size()) == tok &&
++            (rest.size() == tok.size() + 1 || rest[tok.size() + 1] == '/')) {
++            *out = c;
++        }
++    }
++    return true;
++}
++
++// A pad's family from what its node reports: bus (not used yet; kept so a rule can need it), vendor
++// and product (EVIOCGID), the kernel driver bound to its HID device or USB interface (the basename of
++// <the input device>/device/driver in sysfs; "" when unknown) and its phys (EVIOCGPHYS). In order:
++// a phys that names a family (padCodesFromPhys: padd's devices, gammapad's virtual pad); the driver
++// xpad (Xbox and third-party XInput pads over USB); 045e:02e0 (the Xbox One S pad's first Bluetooth
++// firmware); any other Microsoft pad (vendor 0x045e: hid-microsoft or hid-generic over Bluetooth, an
++// unknown driver) or a pad hid-microsoft drives (its driver name is "microsoft"); otherwise Standard
++// (hid-playstation, hid-nintendo, hid-sony, a built-in pad, anything unknown, whose codes are then read
++// as gamepad.rst says, as before).
++inline PadCodes padCodesFor(int bus, int vendor, int product, std::string_view driver, std::string_view phys) {
++    (void)bus;
++    PadCodes fromPhys = PadCodes::Standard;
++    if (padCodesFromPhys(phys, &fromPhys)) return fromPhys;
++    if (driver == "xpad") return PadCodes::XInput;
++    if (vendor == 0x045e && product == 0x02e0) return PadCodes::XboxBtLegacy;
++    if (vendor == 0x045e || driver == "microsoft") return PadCodes::XInput;
++    return PadCodes::Standard;
++}
++
++// The position a code is on a pad of the family (an alternative code too); kCount for any other code.
++inline Phys physOf(PadCodes codes, int evdev) {
++    if (evdev < 0) return Phys::kCount;
++    for (int i = 0; i < kFamilyButtonCount; ++i) {
++        const FamilyButton b = familyButton(codes, i);
++        if (b.evdev == evdev || b.alt == evdev) return b.phys;
++    }
++    return Phys::kCount;
++}
++
++// The code the family sends for a position (its main one); -1 for a position with no key.
++inline int evdevOf(PadCodes codes, Phys p) {
++    for (int i = 0; i < kFamilyButtonCount; ++i) {
++        const FamilyButton b = familyButton(codes, i);
++        if (b.phys == p) return b.evdev;
++    }
++    return -1;
++}
++
++// A face button of the family (bottom, right, top or left).
++inline bool isFaceCode(PadCodes codes, int evdev) {
++    const Phys p = physOf(codes, evdev);
++    return p == Phys::South || p == Phys::East || p == Phys::North || p == Phys::West;
++}
++
++// ABXY Swap on a pad of the family: a face code becomes the code of the position it swaps with
++// (bottom with right, top with left), so an Xbox One S pad on its first Bluetooth firmware swaps 306
++// with 307 and leaves 308 (its LB) alone; any other code is unchanged. On Standard and XInput pads it
++// is the same exchange, 304 with 305 and 307 with 308.
++inline int swappedCode(PadCodes codes, int evdev) {
++    if (!isFaceCode(codes, evdev)) return evdev;
++    const int to = evdevOf(codes, swappedPhys(physOf(codes, evdev)));
++    return to >= 0 ? to : evdev;
++}
++
++// A code of the family as a gamepad.rst pad sends that position: 307 from an xpad pad (its left
++// button) is 308 (BTN_WEST). With alts, an alternative code too (KEY_BACK becomes BTN_SELECT);
++// without, only the family's main codes change, so a key that means something off a pad (KEY_BACK in
++// Nano's menus) is left as sent. A code the family does not send is unchanged.
++inline int toStandard(PadCodes codes, int evdev, bool alts = false) {
++    if (codes == PadCodes::Standard || evdev < 0) return evdev;
++    for (int i = 0; i < kFamilyButtonCount; ++i) {
++        const FamilyButton b = familyButton(codes, i);
++        if (b.evdev == evdev || (alts && b.alt == evdev)) {
++            const int to = standardEvdevOf(b.phys);
++            return to >= 0 ? to : evdev;
++        }
++    }
++    return evdev;
 +}
 +
 +// The position a hotkey or Button Map setting names on a standard pad, as settingButton names it on
@@ -169556,6 +169832,164 @@ index 00000000000..7d7ca54bbb0
 +    {"name": "gamepad buttons and no stick or hat", "node": {"name": "Some Button Box", "phys": "usb-xhci-hcd.0.auto-1/input0", "bus": 3, "path": "/sys/devices/platform/usbhost/fcc00000.dwc3/xhci-hcd.0.auto/usb1/1-1/1-1:1.0/input/input7/event7", "keys": ["BTN_SOUTH", "BTN_EAST", "BTN_NORTH", "BTN_WEST", "BTN_TL", "BTN_TR", "BTN_SELECT", "BTN_START", "BTN_MODE", "BTN_THUMBL", "BTN_THUMBR"], "abs": []}, "want": "ignore", "reason": "no_stick_or_hat"}
 +  ]
 +}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/padcodes/drivers.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/padcodes/drivers.json
+new file mode 100644
+index 00000000000..67bf3e36b7a
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/padcodes/drivers.json
+@@ -0,0 +1,152 @@
++{
++  "_about": [
++    "Which evdev code each kernel driver sends for each button position, and which Android keycode AOSP 14's key layout gives that code (OA-76 Q10; docs/linux/controls.md 5.1).",
++    "nano/NanoPadStandard.h's code families are held to it: nano/test/unit/NanoPadStandard_test.cpp (padCodesFor, physOf, evdevOf, toStandard, swappedCode, the keycode column), thimsy-padd's tests/shared_cases_test.cpp (the hotkey layer and the mirror's swap on every row) and tools/nano-tree/tests/test_padcodes.py (the rows against the drivers' and SDL's own lines, vendored there).",
++    "A row: the node as it reports itself (bus, vendor, product as hex text, driver: the basename of <input device>/device/driver, phys), the family padCodesFor must give, codes: the code sent for each position (only the positions the pad has as keys), keys: every EV_KEY code the node declares (SDL numbers its buttons in that order, BTN_JOYSTICK and up first), kl: the AOSP 14 layout the pad gets on Android and the keycode it names for each code (kl_skip: positions whose keycode is not the position's, with why), sdl: the SDL_GameControllerDB fields for its Linux GUID (button numbers b<N> into keys), source: where the codes were read.",
++    "Positions are NanoButtonMap.h's Phys names. The keycode by position is BUTTON_A South, BUTTON_B East, BUTTON_Y North (the top), BUTTON_X West (the left)."
++  ],
++  "rows": [
++    {
++      "id": "xpad-xbox360",
++      "name": "Microsoft X-Box 360 pad",
++      "bus": 3, "vendor": "045e", "product": "028e", "driver": "xpad", "phys": "usb-xhci-hcd.0.auto-1/input0",
++      "family": "XInput",
++      "codes": {"South": 304, "East": 305, "West": 307, "North": 308, "L1": 310, "R1": 311, "Select": 314, "Start": 315, "Home": 316, "L3": 317, "R3": 318},
++      "keys": [304, 305, 307, 308, 310, 311, 314, 315, 316, 317, 318],
++      "kl": {"file": "Vendor_045e_Product_028e.kl", "keycodes": {"304": "BUTTON_A", "305": "BUTTON_B", "307": "BUTTON_X", "308": "BUTTON_Y", "310": "BUTTON_L1", "311": "BUTTON_R1", "314": "BUTTON_SELECT", "315": "BUTTON_START", "316": "BUTTON_MODE", "317": "BUTTON_THUMBL", "318": "BUTTON_THUMBR"}},
++      "sdl": {"guid": "030000005e0400008e02000014010000", "a": "b0", "b": "b1", "x": "b2", "y": "b3", "leftshoulder": "b4", "rightshoulder": "b5", "back": "b6", "start": "b7", "guide": "b8"},
++      "source": "drivers/input/joystick/xpad.c (torvalds/linux master): xpad_common_btn = {BTN_A, BTN_B, BTN_X, BTN_Y, ...}; xpad360_process_packet: BTN_X = data[3] & BIT(6), BTN_Y = data[3] & BIT(7); xpadone_process_packet the same on data[4]. BTN_X is 307 (BTN_NORTH), BTN_Y 308 (BTN_WEST): the Xbox print, against gamepad.rst."
++    },
++    {
++      "id": "xpad-third-party",
++      "name": "PowerA Xbox Series X Controller",
++      "bus": 3, "vendor": "20d6", "product": "2001", "driver": "xpad", "phys": "usb-xhci-hcd.0.auto-1/input0",
++      "family": "XInput",
++      "codes": {"South": 304, "East": 305, "West": 307, "North": 308, "L1": 310, "R1": 311, "Select": 314, "Start": 315, "Home": 316, "L3": 317, "R3": 318},
++      "keys": [304, 305, 307, 308, 310, 311, 314, 315, 316, 317, 318],
++      "source": "xpad.c: every pad it drives reports through the same xpad_common_btn; the driver, not the vendor, decides (padCodesFor's driver rule)."
++    },
++    {
++      "id": "xbox-ble-hid-generic",
++      "name": "Xbox Wireless Controller",
++      "bus": 5, "vendor": "045e", "product": "0b20", "driver": "hid-generic", "phys": "a0:b1:c2:d3:e4:f5",
++      "family": "XInput",
++      "codes": {"South": 304, "East": 305, "West": 307, "North": 308, "L1": 310, "R1": 311, "Select": 314, "Start": 315, "Home": 316, "L3": 317, "R3": 318},
++      "keys": [304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318],
++      "kl": {"file": "Generic.kl", "keycodes": {"304": "BUTTON_A", "305": "BUTTON_B", "307": "BUTTON_X", "308": "BUTTON_Y", "310": "BUTTON_L1", "311": "BUTTON_R1", "314": "BUTTON_SELECT", "315": "BUTTON_START", "316": "BUTTON_MODE", "317": "BUTTON_THUMBL", "318": "BUTTON_THUMBR"}},
++      "sdl": {"guid": "050000005e040000200b000013050000", "x": "b3", "y": "b4", "leftshoulder": "b6", "rightshoulder": "b7", "back": "b10", "start": "b11", "guide": "b12"},
++      "source": "drivers/hid/hid-microsoft.c: the Xbox Bluetooth pads (MODEL_1708, _1708_BLE, 1914, 1797, _1797_BLE, 8BitDo SN30 Pro+) get MS_QUIRK_FF only; ms_input_mapping remaps no gamepad button, so hid-input's usage order decides (button 1 BTN_SOUTH, 2 BTN_EAST, 3 BTN_C, 4 BTN_NORTH, 5 BTN_WEST...), as SDL's line shows (x is b3, 307). AOSP 14 has no 0b20 layout: Generic.kl."
++    },
++    {
++      "id": "xbox-bt-microsoft",
++      "name": "Xbox Wireless Controller",
++      "bus": 5, "vendor": "045e", "product": "0b13", "driver": "microsoft", "phys": "a0:b1:c2:d3:e4:f5",
++      "family": "XInput",
++      "codes": {"South": 304, "East": 305, "West": 307, "North": 308, "L1": 310, "R1": 311, "Select": 314, "Start": 315, "Home": 316, "L3": 317, "R3": 318},
++      "keys": [304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318],
++      "kl": {"file": "Generic.kl", "keycodes": {"304": "BUTTON_A", "305": "BUTTON_B", "307": "BUTTON_X", "308": "BUTTON_Y", "310": "BUTTON_L1", "311": "BUTTON_R1", "314": "BUTTON_SELECT", "315": "BUTTON_START", "316": "BUTTON_MODE", "317": "BUTTON_THUMBL", "318": "BUTTON_THUMBR"}},
++      "source": "drivers/hid/hid-microsoft.c, as the row above (driver name \"microsoft\"); AOSP 14 has no 0b13 layout: Generic.kl."
++    },
++    {
++      "id": "xbox-one-s-bt-02fd",
++      "name": "Xbox Wireless Controller",
++      "bus": 5, "vendor": "045e", "product": "02fd", "driver": "microsoft", "phys": "a0:b1:c2:d3:e4:f5",
++      "family": "XInput",
++      "codes": {"South": 304, "East": 305, "West": 307, "North": 308, "L1": 310, "R1": 311, "Start": 315, "L3": 317, "R3": 318, "Select": 158, "Home": 172},
++      "keys": [158, 172, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318],
++      "kl": {"file": "Vendor_045e_Product_02fd.kl", "keycodes": {"304": "BUTTON_A", "305": "BUTTON_B", "307": "BUTTON_X", "308": "BUTTON_Y", "310": "BUTTON_L1", "311": "BUTTON_R1", "317": "BUTTON_THUMBL", "318": "BUTTON_THUMBR", "158": "BUTTON_SELECT", "315": "BUTTON_START", "172": "BUTTON_MODE", "316": "BUTTON_MODE"}},
++      "sdl": {"guid": "050000005e040000fd02000003090000", "x": "b3", "y": "b4", "leftshoulder": "b6", "rightshoulder": "b7", "back": "b15", "start": "b11", "guide": "b16"},
++      "source": "Vendor_045e_Product_02fd.kl (AOSP 14): View is KEY_BACK (158), Xbox KEY_HOMEPAGE (172) on the original firmware, 316 on newer; NanoPadStandard.h keeps 158 and 172 as the XInput family's alternative codes."
++    },
++    {
++      "id": "xbox-one-s-bt-legacy",
++      "name": "Xbox Wireless Controller",
++      "bus": 5, "vendor": "045e", "product": "02e0", "driver": "hid-generic", "phys": "a0:b1:c2:d3:e4:f6",
++      "family": "XboxBtLegacy",
++      "codes": {"South": 304, "East": 305, "West": 306, "North": 307, "L1": 308, "R1": 309, "Select": 310, "Start": 311, "L3": 312, "R3": 313, "Home": 139},
++      "keys": [139, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313],
++      "kl": {"file": "Vendor_045e_Product_02e0.kl", "keycodes": {"306": "BUTTON_X", "304": "BUTTON_A", "305": "BUTTON_B", "307": "BUTTON_Y", "308": "BUTTON_L1", "309": "BUTTON_R1", "312": "BUTTON_THUMBL", "313": "BUTTON_THUMBR", "310": "BUTTON_SELECT", "311": "BUTTON_START", "139": "BUTTON_MODE"}},
++      "sdl": {"guid": "050000005e040000e002000003090000", "a": "b0", "b": "b1", "x": "b2", "y": "b3", "leftshoulder": "b4", "rightshoulder": "b5", "back": "b6", "start": "b7", "guide": "b10"},
++      "source": "Vendor_045e_Product_02e0.kl (AOSP 14): key 0x132 BUTTON_X ... key 0x8b BUTTON_MODE; the Xbox One S pad's first Bluetooth firmware through hid-generic, one code lower than xpad from the left button on."
++    },
++    {
++      "id": "hid-playstation-dualsense",
++      "name": "Sony Interactive Entertainment DualSense Wireless Controller",
++      "bus": 3, "vendor": "054c", "product": "0ce6", "driver": "playstation", "phys": "usb-xhci-hcd.0.auto-2/input0",
++      "family": "Standard",
++      "codes": {"South": 304, "East": 305, "North": 307, "West": 308, "L1": 310, "R1": 311, "L2": 312, "R2": 313, "Select": 314, "Start": 315, "Home": 316, "L3": 317, "R3": 318},
++      "keys": [304, 305, 307, 308, 310, 311, 312, 313, 314, 315, 316, 317, 318],
++      "kl": {"file": "Vendor_054c_Product_0ce6.kl", "keycodes": {"308": "BUTTON_X", "304": "BUTTON_A", "305": "BUTTON_B", "307": "BUTTON_Y", "310": "BUTTON_L1", "311": "BUTTON_R1", "312": "BUTTON_L2", "313": "BUTTON_R2", "317": "BUTTON_THUMBL", "318": "BUTTON_THUMBR", "314": "BUTTON_SELECT", "315": "BUTTON_START", "316": "BUTTON_MODE"}},
++      "sdl": {"guid": "030000004c050000e60c000011810000", "a": "b0", "b": "b1", "x": "b3", "y": "b2", "leftshoulder": "b4", "rightshoulder": "b5"},
++      "source": "drivers/hid/hid-playstation.c: ps_gamepad_buttons (BTN_WEST Square, BTN_NORTH Triangle, BTN_EAST Circle, BTN_SOUTH Cross), for the DualSense and the DualShock 4."
++    },
++    {
++      "id": "hid-playstation-ds4",
++      "name": "Sony Interactive Entertainment Wireless Controller",
++      "bus": 3, "vendor": "054c", "product": "05c4", "driver": "playstation", "phys": "usb-xhci-hcd.0.auto-2/input0",
++      "family": "Standard",
++      "codes": {"South": 304, "East": 305, "North": 307, "West": 308, "L1": 310, "R1": 311, "L2": 312, "R2": 313, "Select": 314, "Start": 315, "Home": 316, "L3": 317, "R3": 318},
++      "keys": [304, 305, 307, 308, 310, 311, 312, 313, 314, 315, 316, 317, 318],
++      "kl": {"file": "Vendor_054c_Product_05c4_Version_8111.kl", "keycodes": {"308": "BUTTON_X", "304": "BUTTON_A", "305": "BUTTON_B", "307": "BUTTON_Y", "310": "BUTTON_L1", "311": "BUTTON_R1", "312": "BUTTON_L2", "313": "BUTTON_R2", "317": "BUTTON_THUMBL", "318": "BUTTON_THUMBR", "314": "BUTTON_SELECT", "315": "BUTTON_START", "316": "BUTTON_MODE"}},
++      "sdl": {"guid": "030000004c050000c405000011810000", "a": "b0", "b": "b1", "x": "b3", "y": "b2", "leftshoulder": "b4", "rightshoulder": "b5"},
++      "source": "drivers/hid/hid-playstation.c (ps_gamepad_buttons), as the DualSense."
++    },
++    {
++      "id": "hid-nintendo-pro",
++      "name": "Nintendo Switch Pro Controller",
++      "bus": 3, "vendor": "057e", "product": "2009", "driver": "nintendo", "phys": "usb-xhci-hcd.0.auto-1/input0",
++      "family": "Standard",
++      "codes": {"South": 304, "East": 305, "North": 307, "West": 308, "L1": 310, "R1": 311, "L2": 312, "R2": 313, "Select": 314, "Start": 315, "Home": 316, "L3": 317, "R3": 318},
++      "keys": [304, 305, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318],
++      "kl": {"file": "Vendor_057e_Product_2009.kl", "keycodes": {"304": "BUTTON_A", "305": "BUTTON_B", "307": "BUTTON_Y", "308": "BUTTON_X", "310": "BUTTON_L1", "311": "BUTTON_R1", "312": "BUTTON_L2", "313": "BUTTON_R2", "317": "BUTTON_THUMBL", "318": "BUTTON_THUMBR", "314": "BUTTON_SELECT", "315": "BUTTON_START", "309": "BUTTON_MODE", "316": "HOME"}, "skip": {"Home": "the layout makes Home Android's HOME key and the capture button (309, BTN_Z) BUTTON_MODE"}},
++      "sdl": {"guid": "030000007e0500000920000011810000", "a": "b0", "b": "b1", "x": "b3", "y": "b2", "leftshoulder": "b5", "rightshoulder": "b6"},
++      "source": "drivers/hid/hid-nintendo.c: procon_button_mappings (A BTN_EAST, B BTN_SOUTH, X BTN_NORTH, Y BTN_WEST, capture BTN_Z); its layout's comments: 'Button labeled as \"X\" but should really product keycode \"Y\"'. Older kernels may differ (check C-5)."
++    },
++    {
++      "id": "hid-sony-ds3",
++      "name": "Sony PLAYSTATION(R)3 Controller",
++      "bus": 3, "vendor": "054c", "product": "0268", "driver": "sony", "phys": "usb-xhci-hcd.0.auto-1/input0",
++      "family": "Standard",
++      "codes": {"South": 304, "East": 305, "North": 307, "West": 308, "L1": 310, "R1": 311, "L2": 312, "R2": 313, "Select": 314, "Start": 315, "Home": 316, "L3": 317, "R3": 318},
++      "keys": [304, 305, 307, 308, 310, 311, 312, 313, 314, 315, 316, 317, 318, 544, 545, 546, 547],
++      "source": "drivers/hid/hid-sony.c: sixaxis_keymap ([0x0d] BTN_NORTH Triangle, [0x0e] BTN_EAST Circle, [0x0f] BTN_SOUTH Cross, [0x10] BTN_WEST Square, [0x11] BTN_MODE PS)."
++    },
++    {
++      "id": "thimsy-gamepad",
++      "name": "Thimsy Gamepad",
++      "bus": 6, "vendor": "5448", "product": "0001", "driver": "", "phys": "thimsy-padd/p1",
++      "family": "Standard",
++      "codes": {"South": 304, "East": 305, "North": 307, "West": 308, "L1": 310, "R1": 311, "L2": 312, "R2": 313, "Select": 314, "Start": 315, "Home": 316, "L3": 317, "R3": 318},
++      "keys": [304, 305, 307, 308, 310, 311, 312, 313, 314, 315, 316, 317, 318],
++      "source": "docs/linux/controls.md 5.1 (I13): padd's built-in pad keeps gamepad.rst; its SDL line maps BTN_NORTH to y and BTN_WEST to x (thimsy-padd's core/Mappings.cpp)."
++    },
++    {
++      "id": "padd-mirror-xinput",
++      "name": "Microsoft X-Box 360 pad",
++      "bus": 3, "vendor": "045e", "product": "028e", "driver": "", "phys": "thimsy-padd/p2/x/usb-xhci-hcd.0.auto-1/input0",
++      "family": "XInput",
++      "codes": {"South": 304, "East": 305, "West": 307, "North": 308, "L1": 310, "R1": 311, "Select": 314, "Start": 315, "Home": 316, "L3": 317, "R3": 318},
++      "keys": [304, 305, 307, 308, 310, 311, 314, 315, 316, 317, 318],
++      "source": "thimsy-padd's mirror keeps its pad's codes and says its family in its phys (core/PadClass.h's mirrorPhys); a uinput device has no driver."
++    },
++    {
++      "id": "padd-mirror-standard",
++      "name": "Sony Interactive Entertainment DualSense Wireless Controller",
++      "bus": 3, "vendor": "054c", "product": "0ce6", "driver": "", "phys": "thimsy-padd/p3/usb-xhci-hcd.0.auto-2/input0",
++      "family": "Standard",
++      "codes": {"South": 304, "East": 305, "North": 307, "West": 308, "L1": 310, "R1": 311, "L2": 312, "R2": 313, "Select": 314, "Start": 315, "Home": 316, "L3": 317, "R3": 318},
++      "keys": [304, 305, 307, 308, 310, 311, 312, 313, 314, 315, 316, 317, 318],
++      "source": "As above: a gamepad.rst pad's mirror carries no token."
++    },
++    {
++      "id": "gammapad-virtual",
++      "name": "Xbox Wireless Controller",
++      "bus": 6, "vendor": "045e", "product": "0b13", "driver": "", "phys": "gammapad-virtual",
++      "family": "XInput",
++      "codes": {"South": 304, "East": 305, "West": 307, "North": 308, "L1": 310, "R1": 311, "Select": 314, "Start": 315, "Home": 316, "L3": 317, "R3": 318},
++      "keys": [304, 305, 307, 308, 310, 311, 312, 313, 314, 315, 316, 317, 318],
++      "kl": {"file": "Generic.kl", "keycodes": {"304": "BUTTON_A", "305": "BUTTON_B", "307": "BUTTON_X", "308": "BUTTON_Y", "310": "BUTTON_L1", "311": "BUTTON_R1", "314": "BUTTON_SELECT", "315": "BUTTON_START", "316": "BUTTON_MODE", "317": "BUTTON_THUMBL", "318": "BUTTON_THUMBR"}},
++      "source": "gammapad's virtual pad (VirtualGamepad.cpp kPhysId) as 045e:0b13, which AOSP 14 reads through Generic.kl (307 BUTTON_X, the left button). gammapad swaps the built-in Nintendo-print pad to these positions and NanoAbxy.h's tag 1 swaps them back. Not seen on a device yet: check C-5A (getevent on the Cube)."
++    }
++  ]
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/padlights/cases.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/padlights/cases.json
 new file mode 100644
 index 00000000000..85deaab2321
@@ -171243,10 +171677,10 @@ index 00000000000..951c97497b6
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoAbxy_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAbxy_test.cpp
 new file mode 100644
-index 00000000000..86901663a0b
+index 00000000000..727b8a16977
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAbxy_test.cpp
-@@ -0,0 +1,145 @@
+@@ -0,0 +1,213 @@
 +// NanoAbxy.h: Nano reading each pad's face buttons by its print (A confirms), from gammapad's source
 +// tag on Android and thimsy-padd's on Linux (docs/linux/controls.md 5.4). Driven through unswapWith
 +// with a fake pad check and a fake ABXY Swap, so no device and no property is needed: both builds run
@@ -171294,30 +171728,87 @@ index 00000000000..86901663a0b
 +}  // namespace
 +
 +TEST(Abxy, TagAndSwapDecideTheCodeOnAPad) {
-+    // gammapad (and padd) give every pad's face buttons by position; Nano wants the print.
++    // gammapad (and padd) give every pad's face buttons by position; Nano wants the bottom and right
++    // ones by their print and the top and left ones at their gamepad.rst positions (BTN_NORTH top).
 +    struct Case {
-+        int tag;    // 0: no tag seen yet (taken as Nintendo)
++        PadCodes codes;  // the device's family: gammapad's virtual pad is XInput, padd's Standard
++        int tag;         // 0: no tag seen yet (taken as Nintendo)
 +        bool swap;
 +        int in, want;
 +    };
 +    const Case kCases[] = {
-+        {1, false, BTN_A, BTN_B},  // a Nintendo print: the bottom button is printed B
-+        {1, false, BTN_X, BTN_Y},
-+        {2, false, BTN_A, BTN_A},  // an Xbox print: as given
-+        {2, false, BTN_Y, BTN_Y},
-+        {1, true, BTN_A, BTN_A},   // ABXY Swap undoes the Nintendo flip
-+        {2, true, BTN_A, BTN_B},   // and flips an Xbox print
-+        {2, true, BTN_X, BTN_Y},
-+        {0, false, BTN_B, BTN_A},  // no tag yet: Nintendo
++        // gammapad's virtual pad (Generic.kl: 307 is the left button, 308 the top).
++        {PadCodes::XInput, 1, false, BTN_A, BTN_B},  // a Nintendo print: the bottom button is printed B
++        {PadCodes::XInput, 1, false, BTN_X, BTN_WEST},   // its left button (printed Y) is BTN_WEST
++        {PadCodes::XInput, 1, false, BTN_Y, BTN_NORTH},  // its top (printed X) BTN_NORTH, as before
++        {PadCodes::XInput, 2, false, BTN_A, BTN_A},  // an Xbox print: bottom and right as given
++        {PadCodes::XInput, 2, false, BTN_Y, BTN_NORTH},  // Y is the top: BTN_NORTH (OA-76 Q10)
++        {PadCodes::XInput, 2, false, BTN_X, BTN_WEST},   // X is the left: BTN_WEST
++        {PadCodes::XInput, 1, true, BTN_A, BTN_A},   // ABXY Swap undoes the Nintendo flip
++        {PadCodes::XInput, 2, true, BTN_A, BTN_B},   // and flips an Xbox print
++        {PadCodes::XInput, 2, true, BTN_X, BTN_NORTH},   // the top, sent at the left by the swap
++        {PadCodes::XInput, 0, false, BTN_B, BTN_A},  // no tag yet: Nintendo
++        // padd's Thimsy Gamepad and a gamepad.rst pad's mirror (Standard): top BTN_NORTH, left BTN_WEST.
++        {PadCodes::Standard, 1, false, BTN_EAST, BTN_SOUTH},   // the ARC's printed A (right): A
++        {PadCodes::Standard, 1, false, BTN_NORTH, BTN_NORTH},  // its printed X (top): the top
++        {PadCodes::Standard, 1, false, BTN_WEST, BTN_WEST},    // its printed Y (left): the left
++        {PadCodes::Standard, 1, true, BTN_WEST, BTN_NORTH},    // Swap on: the top, sent at the left
++        {PadCodes::Standard, 2, false, BTN_WEST, BTN_WEST},    // a DualSense's Square: the left
++        {PadCodes::Standard, 2, true, BTN_SOUTH, BTN_EAST},
 +    };
 +    int fd = 900;
 +    for (const Case& c : kCases) {
-+        SCOPED_TRACE(testing::Message() << "tag " << c.tag << " swap " << c.swap << " code " << c.in);
++        SCOPED_TRACE(testing::Message() << "codes " << (int)c.codes << " tag " << c.tag << " swap " << c.swap
++                                        << " code " << c.in);
 +        freshFd(++fd);
++        setCodes(fd, c.codes);
 +        if (c.tag) decode(fd, tag(c.tag), true, c.swap);
 +        EXPECT_EQ(decode(fd, key(c.in, 1), true, c.swap), c.want);
 +        EXPECT_EQ(decode(fd, key(c.in, 0), true, c.swap), c.want);  // the release, the same
 +    }
++}
++
++TEST(Abxy, EveryFamilyReadsTheTopAndLeftButtonsAtTheirPositions) {
++    // OA-76 Q10: the same physical button gives Nano the same code on every pad, tagged or raw.
++    struct Case {
++        PadCodes codes;
++        int top, left;  // what the driver sends for them
++    };
++    const Case kCases[] = {
++        {PadCodes::Standard, 307, 308},      // hid-playstation, hid-nintendo, hid-sony, Thimsy Gamepad
++        {PadCodes::XInput, 308, 307},        // xpad, the Xbox pads over Bluetooth
++        {PadCodes::XboxBtLegacy, 307, 306},  // 045e:02e0's first Bluetooth firmware
++    };
++    int fd = 960;
++    for (const Case& c : kCases) {
++        SCOPED_TRACE(testing::Message() << "codes " << (int)c.codes);
++        for (bool pad : {true, false}) {  // padd's mirror (tag 2), or a raw node (Android, gammapad off)
++            freshFd(++fd);
++            setCodes(fd, c.codes);
++            if (pad) decode(fd, tag(2), true, false);
++            EXPECT_EQ(decode(fd, key(c.top, 1), pad, false), BTN_NORTH);
++            EXPECT_EQ(decode(fd, key(c.top, 0), pad, false), BTN_NORTH);
++            EXPECT_EQ(decode(fd, key(c.left, 1), pad, false), BTN_WEST);
++            EXPECT_EQ(decode(fd, key(c.left, 0), pad, false), BTN_WEST);
++            EXPECT_EQ(modelCode(fd, BTN_WEST), BTN_WEST);  // the built-in pad's left (printed Y)
++        }
++    }
++    // The legacy pad's LB (308) is BTN_TL, not a face button; its Xbox button (KEY_MENU) is BTN_MODE.
++    const int legacy = freshFd(970);
++    setCodes(legacy, PadCodes::XboxBtLegacy);
++    EXPECT_EQ(decode(legacy, key(308, 1), false, false), BTN_TL);
++    EXPECT_EQ(decode(legacy, key(KEY_MENU, 1), false, false), BTN_MODE);
++    // An Xbox pad's KEY_BACK (some Bluetooth firmware's View) is left as sent: it means Back in menus.
++    const int ble = freshFd(971);
++    setCodes(ble, PadCodes::XInput);
++    EXPECT_EQ(decode(ble, key(KEY_BACK, 1), false, false), KEY_BACK);
++    // A device with no family set reads as Standard: unchanged (a keyboard, the Cube's raw built-in pad).
++    const int raw = freshFd(972);
++    EXPECT_EQ(decode(raw, key(BTN_X, 1), false, false), BTN_X);
++    // forget() drops the family with the held buttons: a new device on the same fd is read again.
++    setCodes(raw, PadCodes::XInput);
++    forget(raw);
++    EXPECT_EQ(storedCodes(raw), PadCodes::Standard);
 +}
 +
 +TEST(Abxy, AReleaseTakesItsPressesCode) {
@@ -171368,6 +171859,17 @@ index 00000000000..86901663a0b
 +    EXPECT_EQ(code2, BTN_B);
 +    EXPECT_EQ(modelCode(fd, code2), BTN_A);
 +    EXPECT_EQ(gameCode(fd, code2), BTN_B);
++    decode(fd, key(BTN_A, 0), true, true);
++    // An Xbox print's top button (Y) is BTN_NORTH already, where the built-in pad's top (printed X)
++    // is: the model leaves the top and left alone; the game gets it swapped with ABXY Swap.
++    const int top = decode(fd, key(BTN_NORTH, 1), true, false);
++    EXPECT_EQ(top, BTN_NORTH);
++    EXPECT_EQ(modelCode(fd, top), BTN_NORTH);
++    EXPECT_EQ(gameCode(fd, top), BTN_NORTH);
++    decode(fd, key(BTN_NORTH, 0), true, false);
++    const int top2 = decode(fd, key(BTN_WEST, 1), true, true);  // the top, sent at the left by the swap
++    EXPECT_EQ(top2, BTN_NORTH);
++    EXPECT_EQ(gameCode(fd, top2), BTN_WEST);
 +}
 +
 +TEST(Abxy, EachTapKeyKeepsItsOwnState) {
@@ -179962,6 +180464,180 @@ index 00000000000..86e64d0de45
 +    EXPECT_FALSE(nanomonitor::monitorConnectedIn(drm));   // the panel is no monitor
 +    writeText(drm + "/card0-HDMI-A-1/status", "connected\n");
 +    EXPECT_TRUE(nanomonitor::monitorConnectedIn(drm));
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadStandard_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadStandard_test.cpp
+new file mode 100644
+index 00000000000..fe4b242ac2b
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadStandard_test.cpp
+@@ -0,0 +1,168 @@
++// The code families (NanoPadStandard.h, OA-76 Q10) on the shared driver table
++// (test/fixtures/padcodes/drivers.json: each driver's code for each position, from the kernel driver's
++// source, with the keycode AOSP 14's layout gives it). thimsy-padd's shared_cases_test runs the same
++// rows through its hotkey layer and mirrors; tools/nano-tree/tests/test_padcodes.py holds the rows to
++// the drivers' and SDL's own lines. Plain C++ and NanoJson: also built and run on the host.
++
++#include <gtest/gtest.h>
++
++#include <cstdlib>
++#include <fstream>
++#include <sstream>
++#include <string>
++
++#include "NanoJson.h"
++#include "NanoPadStandard.h"
++#include "nano_test_util.h"
++
++using namespace android;
++using namespace android::bmap;
++
++namespace {
++
++njson::Value table() {
++    std::ifstream f(nanotest::fixture("padcodes/drivers.json"), std::ios::binary);
++    std::ostringstream s;
++    s << f.rdbuf();
++    njson::Value doc;
++    EXPECT_TRUE(njson::parse(s.str(), &doc));
++    return doc;
++}
++
++PadCodes familyNamed(const std::string& name) {
++    if (name == "XInput") return PadCodes::XInput;
++    if (name == "XboxBtLegacy") return PadCodes::XboxBtLegacy;
++    EXPECT_EQ(name, "Standard");
++    return PadCodes::Standard;
++}
++
++Phys physNamed(const std::string& name) {
++    static const std::pair<const char*, Phys> kNames[] = {
++        {"South", Phys::South}, {"East", Phys::East},   {"North", Phys::North}, {"West", Phys::West},
++        {"L1", Phys::L1},       {"R1", Phys::R1},       {"L2", Phys::L2},       {"R2", Phys::R2},
++        {"L3", Phys::L3},       {"R3", Phys::R3},       {"Start", Phys::Start}, {"Select", Phys::Select},
++        {"Home", Phys::Home}};
++    for (const auto& n : kNames)
++        if (name == n.first) return n.second;
++    ADD_FAILURE() << "no position " << name;
++    return Phys::kCount;
++}
++
++const StandardButton* standardOf(Phys p) {
++    for (const StandardButton& b : kStandardButtons)
++        if (b.phys == p) return &b;
++    return nullptr;
++}
++
++}  // namespace
++
++TEST(PadStandard, EveryDriverRowByPosition) {
++    const njson::Value doc = table();
++    const njson::Value* rows = doc.find("rows");
++    ASSERT_TRUE(rows && rows->isArray());
++    ASSERT_GE(rows->arr.size(), 10u);
++    for (const njson::Value& row : rows->arr) {
++        const std::string id = row.getString("id");
++        SCOPED_TRACE(id);
++        const int vendor = (int)strtol(row.getString("vendor").c_str(), nullptr, 16);
++        const int product = (int)strtol(row.getString("product").c_str(), nullptr, 16);
++        const PadCodes fam = familyNamed(row.getString("family"));
++        EXPECT_EQ(padCodesFor(row.getInt("bus"), vendor, product, row.getString("driver"), row.getString("phys")), fam);
++        const njson::Value* codes = row.find("codes");
++        ASSERT_TRUE(codes && codes->isObject());
++        const njson::Value* kl = row.find("kl");
++        const njson::Value* klCodes = kl ? kl->find("keycodes") : nullptr;
++        const njson::Value* klSkip = kl ? kl->find("skip") : nullptr;
++        for (const auto& c : codes->obj) {
++            const Phys p = physNamed(c.first);
++            const int code = c.second.asInt(-1);
++            SCOPED_TRACE(c.first);
++            // The family names that code at that position, and sends it for it (its main or its
++            // alternative code).
++            EXPECT_EQ(physOf(fam, code), p);
++            bool sends = evdevOf(fam, p) == code;
++            for (int i = 0; i < kFamilyButtonCount; ++i) {
++                const FamilyButton b = familyButton(fam, i);
++                if (b.phys == p && b.alt == code) sends = true;
++            }
++            EXPECT_TRUE(sends) << code;
++            // Read as gamepad.rst's code for the position (alternatives with alts only).
++            const int standard = standardEvdevOf(p);
++            EXPECT_EQ(toStandard(fam, code, /*alts=*/true), standard);
++            // ABXY Swap: a face button becomes the code of the position it swaps with, in the family.
++            if (p == Phys::South || p == Phys::East || p == Phys::North || p == Phys::West) {
++                EXPECT_TRUE(isFaceCode(fam, code));
++                EXPECT_EQ(physOf(fam, swappedCode(fam, code)), swappedPhys(p));
++            } else {
++                EXPECT_FALSE(isFaceCode(fam, code));
++                EXPECT_EQ(swappedCode(fam, code), code);
++            }
++            // Android's layout names the keycode by position: the one NanoPadStandard.h gives it.
++            if (klCodes && !(klSkip && klSkip->find(c.first))) {
++                const StandardButton* sb = standardOf(p);
++                ASSERT_NE(sb, nullptr);
++                EXPECT_EQ(klCodes->getString(std::to_string(code)), sb->name) << kl->getString("file");
++            }
++        }
++    }
++}
++
++TEST(PadStandard, TheFamiliesTopAndLeftButtons) {
++    // xpad: X (the left button) is 307, the code BTN_NORTH has; Y (the top) 308.
++    EXPECT_EQ(physOf(PadCodes::XInput, 307), Phys::West);
++    EXPECT_EQ(physOf(PadCodes::XInput, 308), Phys::North);
++    EXPECT_EQ(physOf(PadCodes::Standard, 307), Phys::North);
++    EXPECT_EQ(physOf(PadCodes::Standard, 308), Phys::West);
++    EXPECT_EQ(physOf(PadCodes::XboxBtLegacy, 306), Phys::West);
++    EXPECT_EQ(physOf(PadCodes::XboxBtLegacy, 308), Phys::L1);
++    EXPECT_EQ(physOf(PadCodes::Standard, 306), Phys::kCount);  // BTN_C: no position
++    EXPECT_EQ(toStandard(PadCodes::XInput, 307), 308);
++    EXPECT_EQ(toStandard(PadCodes::XInput, 308), 307);
++    EXPECT_EQ(toStandard(PadCodes::XboxBtLegacy, 306), 308);
++    EXPECT_EQ(toStandard(PadCodes::XboxBtLegacy, 308), 310);
++    // Alternative codes only when asked: KEY_BACK means Back in Nano's menus.
++    EXPECT_EQ(toStandard(PadCodes::XInput, 158), 158);
++    EXPECT_EQ(toStandard(PadCodes::XInput, 158, true), 314);
++    EXPECT_EQ(toStandard(PadCodes::XInput, 172, true), 316);
++    // Codes the family does not send are left as they are; Standard changes nothing.
++    EXPECT_EQ(toStandard(PadCodes::XInput, 306), 306);
++    for (int c = 0; c < 0x300; ++c) EXPECT_EQ(toStandard(PadCodes::Standard, c, true), c);
++    // ABXY Swap's codes: the same exchange on Standard and XInput; 306 with 307 on the legacy pad.
++    EXPECT_EQ(swappedCode(PadCodes::Standard, 307), 308);
++    EXPECT_EQ(swappedCode(PadCodes::XInput, 307), 308);
++    EXPECT_EQ(swappedCode(PadCodes::XboxBtLegacy, 306), 307);
++    EXPECT_EQ(swappedCode(PadCodes::XboxBtLegacy, 308), 308);
++    EXPECT_EQ(swappedCode(PadCodes::XboxBtLegacy, 304), 305);
++    // The legacy pad's triggers are axes only.
++    EXPECT_EQ(evdevOf(PadCodes::XboxBtLegacy, Phys::L2), -1);
++    // The old names stay gamepad.rst's.
++    EXPECT_EQ(standardPhysOf(307), physOf(PadCodes::Standard, 307));
++    EXPECT_EQ(standardEvdevOf(Phys::West), evdevOf(PadCodes::Standard, Phys::West));
++}
++
++TEST(PadStandard, FamiliesByNumberTokenAndPhys) {
++    for (PadCodes c : {PadCodes::Standard, PadCodes::XInput, PadCodes::XboxBtLegacy})
++        EXPECT_EQ(padCodesFromNumber((int)c), c);
++    EXPECT_EQ(padCodesFromNumber(7), PadCodes::Standard);
++    EXPECT_EQ(padCodesFromNumber(-1), PadCodes::Standard);
++    PadCodes c = PadCodes::Standard;
++    EXPECT_TRUE(padCodesFromPhys("gammapad-virtual", &c));
++    EXPECT_EQ(c, PadCodes::XInput);
++    EXPECT_TRUE(padCodesFromPhys("thimsy-padd/p1", &c));
++    EXPECT_EQ(c, PadCodes::Standard);
++    EXPECT_TRUE(padCodesFromPhys("thimsy-padd/p12/x/usb-1/input0", &c));
++    EXPECT_EQ(c, PadCodes::XInput);
++    EXPECT_TRUE(padCodesFromPhys("thimsy-padd/p4/l", &c));
++    EXPECT_EQ(c, PadCodes::XboxBtLegacy);
++    EXPECT_TRUE(padCodesFromPhys("thimsy-padd/p3/xhci/input0", &c));  // a phys that starts with x: no token
++    EXPECT_EQ(c, PadCodes::Standard);
++    EXPECT_FALSE(padCodesFromPhys("usb-xhci-hcd.0.auto-1/input0", &c));
++    EXPECT_FALSE(padCodesFromPhys("thimsy-padd/", &c));
++    EXPECT_FALSE(padCodesFromPhys("", &c));
++    // The phys wins over the ids and the driver.
++    EXPECT_EQ(padCodesFor(3, 0x045e, 0x028e, "xpad", "thimsy-padd/p2"), PadCodes::Standard);
++    EXPECT_EQ(padCodesFor(3, 0x054c, 0x0ce6, "", "thimsy-padd/p2/x/usb"), PadCodes::XInput);
++    EXPECT_STREQ(padCodesToken(PadCodes::Standard), "");
++    EXPECT_STREQ(padCodesToken(PadCodes::XInput), "x");
++    EXPECT_STREQ(padCodesToken(PadCodes::XboxBtLegacy), "l");
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaConfig_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaConfig_test.cpp
 new file mode 100644

@@ -45,30 +45,87 @@ int decode(int fd, input_event ev, bool pad, bool swap) {
 }  // namespace
 
 TEST(Abxy, TagAndSwapDecideTheCodeOnAPad) {
-    // gammapad (and padd) give every pad's face buttons by position; Nano wants the print.
+    // gammapad (and padd) give every pad's face buttons by position; Nano wants the bottom and right
+    // ones by their print and the top and left ones at their gamepad.rst positions (BTN_NORTH top).
     struct Case {
-        int tag;    // 0: no tag seen yet (taken as Nintendo)
+        PadCodes codes;  // the device's family: gammapad's virtual pad is XInput, padd's Standard
+        int tag;         // 0: no tag seen yet (taken as Nintendo)
         bool swap;
         int in, want;
     };
     const Case kCases[] = {
-        {1, false, BTN_A, BTN_B},  // a Nintendo print: the bottom button is printed B
-        {1, false, BTN_X, BTN_Y},
-        {2, false, BTN_A, BTN_A},  // an Xbox print: as given
-        {2, false, BTN_Y, BTN_Y},
-        {1, true, BTN_A, BTN_A},   // ABXY Swap undoes the Nintendo flip
-        {2, true, BTN_A, BTN_B},   // and flips an Xbox print
-        {2, true, BTN_X, BTN_Y},
-        {0, false, BTN_B, BTN_A},  // no tag yet: Nintendo
+        // gammapad's virtual pad (Generic.kl: 307 is the left button, 308 the top).
+        {PadCodes::XInput, 1, false, BTN_A, BTN_B},  // a Nintendo print: the bottom button is printed B
+        {PadCodes::XInput, 1, false, BTN_X, BTN_WEST},   // its left button (printed Y) is BTN_WEST
+        {PadCodes::XInput, 1, false, BTN_Y, BTN_NORTH},  // its top (printed X) BTN_NORTH, as before
+        {PadCodes::XInput, 2, false, BTN_A, BTN_A},  // an Xbox print: bottom and right as given
+        {PadCodes::XInput, 2, false, BTN_Y, BTN_NORTH},  // Y is the top: BTN_NORTH (OA-76 Q10)
+        {PadCodes::XInput, 2, false, BTN_X, BTN_WEST},   // X is the left: BTN_WEST
+        {PadCodes::XInput, 1, true, BTN_A, BTN_A},   // ABXY Swap undoes the Nintendo flip
+        {PadCodes::XInput, 2, true, BTN_A, BTN_B},   // and flips an Xbox print
+        {PadCodes::XInput, 2, true, BTN_X, BTN_NORTH},   // the top, sent at the left by the swap
+        {PadCodes::XInput, 0, false, BTN_B, BTN_A},  // no tag yet: Nintendo
+        // padd's Thimsy Gamepad and a gamepad.rst pad's mirror (Standard): top BTN_NORTH, left BTN_WEST.
+        {PadCodes::Standard, 1, false, BTN_EAST, BTN_SOUTH},   // the ARC's printed A (right): A
+        {PadCodes::Standard, 1, false, BTN_NORTH, BTN_NORTH},  // its printed X (top): the top
+        {PadCodes::Standard, 1, false, BTN_WEST, BTN_WEST},    // its printed Y (left): the left
+        {PadCodes::Standard, 1, true, BTN_WEST, BTN_NORTH},    // Swap on: the top, sent at the left
+        {PadCodes::Standard, 2, false, BTN_WEST, BTN_WEST},    // a DualSense's Square: the left
+        {PadCodes::Standard, 2, true, BTN_SOUTH, BTN_EAST},
     };
     int fd = 900;
     for (const Case& c : kCases) {
-        SCOPED_TRACE(testing::Message() << "tag " << c.tag << " swap " << c.swap << " code " << c.in);
+        SCOPED_TRACE(testing::Message() << "codes " << (int)c.codes << " tag " << c.tag << " swap " << c.swap
+                                        << " code " << c.in);
         freshFd(++fd);
+        setCodes(fd, c.codes);
         if (c.tag) decode(fd, tag(c.tag), true, c.swap);
         EXPECT_EQ(decode(fd, key(c.in, 1), true, c.swap), c.want);
         EXPECT_EQ(decode(fd, key(c.in, 0), true, c.swap), c.want);  // the release, the same
     }
+}
+
+TEST(Abxy, EveryFamilyReadsTheTopAndLeftButtonsAtTheirPositions) {
+    // OA-76 Q10: the same physical button gives Nano the same code on every pad, tagged or raw.
+    struct Case {
+        PadCodes codes;
+        int top, left;  // what the driver sends for them
+    };
+    const Case kCases[] = {
+        {PadCodes::Standard, 307, 308},      // hid-playstation, hid-nintendo, hid-sony, Thimsy Gamepad
+        {PadCodes::XInput, 308, 307},        // xpad, the Xbox pads over Bluetooth
+        {PadCodes::XboxBtLegacy, 307, 306},  // 045e:02e0's first Bluetooth firmware
+    };
+    int fd = 960;
+    for (const Case& c : kCases) {
+        SCOPED_TRACE(testing::Message() << "codes " << (int)c.codes);
+        for (bool pad : {true, false}) {  // padd's mirror (tag 2), or a raw node (Android, gammapad off)
+            freshFd(++fd);
+            setCodes(fd, c.codes);
+            if (pad) decode(fd, tag(2), true, false);
+            EXPECT_EQ(decode(fd, key(c.top, 1), pad, false), BTN_NORTH);
+            EXPECT_EQ(decode(fd, key(c.top, 0), pad, false), BTN_NORTH);
+            EXPECT_EQ(decode(fd, key(c.left, 1), pad, false), BTN_WEST);
+            EXPECT_EQ(decode(fd, key(c.left, 0), pad, false), BTN_WEST);
+            EXPECT_EQ(modelCode(fd, BTN_WEST), BTN_WEST);  // the built-in pad's left (printed Y)
+        }
+    }
+    // The legacy pad's LB (308) is BTN_TL, not a face button; its Xbox button (KEY_MENU) is BTN_MODE.
+    const int legacy = freshFd(970);
+    setCodes(legacy, PadCodes::XboxBtLegacy);
+    EXPECT_EQ(decode(legacy, key(308, 1), false, false), BTN_TL);
+    EXPECT_EQ(decode(legacy, key(KEY_MENU, 1), false, false), BTN_MODE);
+    // An Xbox pad's KEY_BACK (some Bluetooth firmware's View) is left as sent: it means Back in menus.
+    const int ble = freshFd(971);
+    setCodes(ble, PadCodes::XInput);
+    EXPECT_EQ(decode(ble, key(KEY_BACK, 1), false, false), KEY_BACK);
+    // A device with no family set reads as Standard: unchanged (a keyboard, the Cube's raw built-in pad).
+    const int raw = freshFd(972);
+    EXPECT_EQ(decode(raw, key(BTN_X, 1), false, false), BTN_X);
+    // forget() drops the family with the held buttons: a new device on the same fd is read again.
+    setCodes(raw, PadCodes::XInput);
+    forget(raw);
+    EXPECT_EQ(storedCodes(raw), PadCodes::Standard);
 }
 
 TEST(Abxy, AReleaseTakesItsPressesCode) {
@@ -119,6 +176,17 @@ TEST(Abxy, ModelAndGameCodes) {
     EXPECT_EQ(code2, BTN_B);
     EXPECT_EQ(modelCode(fd, code2), BTN_A);
     EXPECT_EQ(gameCode(fd, code2), BTN_B);
+    decode(fd, key(BTN_A, 0), true, true);
+    // An Xbox print's top button (Y) is BTN_NORTH already, where the built-in pad's top (printed X)
+    // is: the model leaves the top and left alone; the game gets it swapped with ABXY Swap.
+    const int top = decode(fd, key(BTN_NORTH, 1), true, false);
+    EXPECT_EQ(top, BTN_NORTH);
+    EXPECT_EQ(modelCode(fd, top), BTN_NORTH);
+    EXPECT_EQ(gameCode(fd, top), BTN_NORTH);
+    decode(fd, key(BTN_NORTH, 0), true, false);
+    const int top2 = decode(fd, key(BTN_WEST, 1), true, true);  // the top, sent at the left by the swap
+    EXPECT_EQ(top2, BTN_NORTH);
+    EXPECT_EQ(gameCode(fd, top2), BTN_WEST);
 }
 
 TEST(Abxy, EachTapKeyKeepsItsOwnState) {

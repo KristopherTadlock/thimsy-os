@@ -1,14 +1,34 @@
-// A pad that follows the Linux gamepad convention (the kernel's gamepad.rst), by position: the evdev
-// code it sends for each button and the Android keycode Android's key layouts give that button. One
-// table, so the places that name a button by setting agree: standardPadSpec (NanoButtonMap.cpp)
-// builds every pad with no device-table entry from it, and Linux's thimsy-padd resolves the hotkey and
-// Button Map settings against its devices' keys with it (docs/linux/controls.md 6). A setting then
-// names the same button in padd as in Nano's menus on Linux, and the same button as Android's
-// keycode does on Android (the top one for BUTTON_Y). Header only and plain C++ (no kernel headers:
+// A pad's buttons by position: the evdev code its kernel driver sends for each button and the Android
+// keycode Android's key layouts give that button. One table per code family, so the places that name
+// a button by setting agree: standardPadSpec (NanoButtonMap.cpp) builds every pad with no device-table
+// entry from the gamepad.rst table, Linux's thimsy-padd resolves the hotkey and Button Map settings
+// against its devices' keys with it (docs/linux/controls.md 6), and Nano (NanoAbxy.h) reads every
+// pad's codes as the gamepad.rst positions with it. A setting then names the same button in padd as
+// in Nano's menus on Linux, and the same button as Android's keycode does on Android (the top one for
+// BUTTON_Y), whatever driver the pad has (OA-76 Q10). Header only and plain C++ (no kernel headers:
 // the codes are written as numbers, as NanoHotkeyCombo.h writes them).
+//
+// The families, each checked against the driver's source and Android 14's key layouts, which name
+// keycodes by position (nano/test/fixtures/padcodes/drivers.json; tools/nano-tree/tests/test_padcodes.py):
+//   - Standard: the kernel's Documentation/input/gamepad.rst. The top button is BTN_NORTH (307, the
+//     code BTN_X also has), the left BTN_WEST (308, BTN_Y). hid-playstation (DualSense, DualShock 4),
+//     hid-nintendo (Switch Pro, Joy-Con), hid-sony (DualShock 3), padd's Thimsy Gamepad and every pad
+//     not named below. AOSP's layouts for these pads (Vendor_054c_Product_0ce6.kl,
+//     Vendor_057e_Product_2009.kl) give 307 BUTTON_Y and 308 BUTTON_X.
+//   - XInput: xpad (every Xbox, Xbox 360 and third-party XInput pad over USB) and the Xbox pads over
+//     Bluetooth (hid-microsoft, which remaps no button, or hid-generic): BTN_A..BTN_Y by the Xbox
+//     print, so the left button (X) is 307 and the top (Y) 308, crossed against gamepad.rst. AOSP's
+//     Generic.kl and Vendor_045e_Product_028e.kl give 307 BUTTON_X and 308 BUTTON_Y; gammapad's virtual
+//     pad (045e:0b13, read through Generic.kl) is the same family. Some Bluetooth firmware sends View
+//     and Xbox as KEY_BACK (158) and KEY_HOMEPAGE (172) (Vendor_045e_Product_02fd.kl).
+//   - XboxBtLegacy: the Xbox One S pad's first Bluetooth firmware (045e:02e0, hid-generic), one code
+//     lower from the left button on: X 306, Y 307, LB 308, RB 309, View 310, Menu 311, the stick
+//     clicks 312 and 313, Xbox KEY_MENU (139) (Vendor_045e_Product_02e0.kl).
 #pragma once
 
+#include <cstdint>
 #include <string>
+#include <string_view>
 
 #include "NanoButtonMap.h"
 
@@ -65,6 +85,162 @@ inline Phys swappedPhys(Phys p) {
         case Phys::West: return Phys::North;
         default: return p;
     }
+}
+
+// ---- code families (OA-76 Q10) ----
+
+// Which codes a pad sends for its positions. The numbers are stable: thimsy-padd sends them to Nano in
+// the tap's pad record (thimsy/padd_protocol.h), 0 being the gamepad.rst default.
+enum class PadCodes : uint8_t { Standard = 0, XInput = 1, XboxBtLegacy = 2 };
+inline constexpr int kPadCodesCount = 3;
+
+struct FamilyButton {
+    Phys phys;
+    int evdev;  // what the pad sends; -1: no key (a trigger that is only an axis)
+    int alt;    // another code some firmware sends for it; -1: none
+};
+
+// In kStandardButtons' order, one row per position.
+inline constexpr FamilyButton kXInputButtons[] = {
+    {Phys::South, 304, -1}, {Phys::East, 305, -1}, {Phys::North, 308, -1}, {Phys::West, 307, -1},
+    {Phys::L1, 310, -1},    {Phys::R1, 311, -1},   {Phys::L2, 312, -1},    {Phys::R2, 313, -1},
+    {Phys::L3, 317, -1},    {Phys::R3, 318, -1},   {Phys::Start, 315, -1}, {Phys::Select, 314, 158},
+    {Phys::Home, 316, 172},
+};
+inline constexpr FamilyButton kXboxBtLegacyButtons[] = {
+    {Phys::South, 304, -1}, {Phys::East, 305, -1}, {Phys::North, 307, -1}, {Phys::West, 306, -1},
+    {Phys::L1, 308, -1},    {Phys::R1, 309, -1},   {Phys::L2, -1, -1},     {Phys::R2, -1, -1},
+    {Phys::L3, 312, -1},    {Phys::R3, 313, -1},   {Phys::Start, 311, -1}, {Phys::Select, 310, -1},
+    {Phys::Home, 139, -1},
+};
+inline constexpr int kFamilyButtonCount = 13;
+static_assert(sizeof(kStandardButtons) / sizeof(kStandardButtons[0]) == kFamilyButtonCount, "a row a position");
+static_assert(sizeof(kXInputButtons) / sizeof(kXInputButtons[0]) == kFamilyButtonCount, "a row a position");
+static_assert(sizeof(kXboxBtLegacyButtons) / sizeof(kXboxBtLegacyButtons[0]) == kFamilyButtonCount,
+              "a row a position");
+
+// Row i of a family's table (0 <= i < kFamilyButtonCount); Standard's is kStandardButtons'.
+inline FamilyButton familyButton(PadCodes codes, int i) {
+    switch (codes) {
+        case PadCodes::XInput: return kXInputButtons[i];
+        case PadCodes::XboxBtLegacy: return kXboxBtLegacyButtons[i];
+        case PadCodes::Standard: break;
+    }
+    return {kStandardButtons[i].phys, kStandardButtons[i].evdev, -1};
+}
+
+// The family a number names (the tap's pad record); Standard for any other number.
+inline PadCodes padCodesFromNumber(int n) {
+    if (n == (int)PadCodes::XInput) return PadCodes::XInput;
+    if (n == (int)PadCodes::XboxBtLegacy) return PadCodes::XboxBtLegacy;
+    return PadCodes::Standard;
+}
+
+// The token thimsy-padd puts in a mirror's phys for a family ("thimsy-padd/p<N>/<token>/<the pad's
+// phys>"); "" for Standard, whose mirrors carry none.
+inline const char* padCodesToken(PadCodes codes) {
+    switch (codes) {
+        case PadCodes::XInput: return "x";
+        case PadCodes::XboxBtLegacy: return "l";
+        case PadCodes::Standard: break;
+    }
+    return "";
+}
+
+// The family a device's phys says, when it says one: gammapad's virtual pad ("gammapad-virtual", which
+// Generic.kl reads as XInput) or a thimsy-padd device ("thimsy-padd/p<N>": Standard, or the family
+// whose token follows the number). False for any other phys.
+inline bool padCodesFromPhys(std::string_view phys, PadCodes* out) {
+    if (phys == "gammapad-virtual") {
+        *out = PadCodes::XInput;
+        return true;
+    }
+    constexpr std::string_view kPrefix = "thimsy-padd/p";
+    if (phys.substr(0, kPrefix.size()) != kPrefix) return false;
+    std::string_view rest = phys.substr(kPrefix.size());
+    size_t digits = 0;
+    while (digits < rest.size() && rest[digits] >= '0' && rest[digits] <= '9') ++digits;
+    if (digits == 0) return false;
+    rest = rest.substr(digits);
+    *out = PadCodes::Standard;
+    for (PadCodes c : {PadCodes::XInput, PadCodes::XboxBtLegacy}) {
+        const std::string_view tok = padCodesToken(c);
+        if (rest.size() > tok.size() && rest[0] == '/' && rest.substr(1, tok.size()) == tok &&
+            (rest.size() == tok.size() + 1 || rest[tok.size() + 1] == '/')) {
+            *out = c;
+        }
+    }
+    return true;
+}
+
+// A pad's family from what its node reports: bus (not used yet; kept so a rule can need it), vendor
+// and product (EVIOCGID), the kernel driver bound to its HID device or USB interface (the basename of
+// <the input device>/device/driver in sysfs; "" when unknown) and its phys (EVIOCGPHYS). In order:
+// a phys that names a family (padCodesFromPhys: padd's devices, gammapad's virtual pad); the driver
+// xpad (Xbox and third-party XInput pads over USB); 045e:02e0 (the Xbox One S pad's first Bluetooth
+// firmware); any other Microsoft pad (vendor 0x045e: hid-microsoft or hid-generic over Bluetooth, an
+// unknown driver) or a pad hid-microsoft drives (its driver name is "microsoft"); otherwise Standard
+// (hid-playstation, hid-nintendo, hid-sony, a built-in pad, anything unknown, whose codes are then read
+// as gamepad.rst says, as before).
+inline PadCodes padCodesFor(int bus, int vendor, int product, std::string_view driver, std::string_view phys) {
+    (void)bus;
+    PadCodes fromPhys = PadCodes::Standard;
+    if (padCodesFromPhys(phys, &fromPhys)) return fromPhys;
+    if (driver == "xpad") return PadCodes::XInput;
+    if (vendor == 0x045e && product == 0x02e0) return PadCodes::XboxBtLegacy;
+    if (vendor == 0x045e || driver == "microsoft") return PadCodes::XInput;
+    return PadCodes::Standard;
+}
+
+// The position a code is on a pad of the family (an alternative code too); kCount for any other code.
+inline Phys physOf(PadCodes codes, int evdev) {
+    if (evdev < 0) return Phys::kCount;
+    for (int i = 0; i < kFamilyButtonCount; ++i) {
+        const FamilyButton b = familyButton(codes, i);
+        if (b.evdev == evdev || b.alt == evdev) return b.phys;
+    }
+    return Phys::kCount;
+}
+
+// The code the family sends for a position (its main one); -1 for a position with no key.
+inline int evdevOf(PadCodes codes, Phys p) {
+    for (int i = 0; i < kFamilyButtonCount; ++i) {
+        const FamilyButton b = familyButton(codes, i);
+        if (b.phys == p) return b.evdev;
+    }
+    return -1;
+}
+
+// A face button of the family (bottom, right, top or left).
+inline bool isFaceCode(PadCodes codes, int evdev) {
+    const Phys p = physOf(codes, evdev);
+    return p == Phys::South || p == Phys::East || p == Phys::North || p == Phys::West;
+}
+
+// ABXY Swap on a pad of the family: a face code becomes the code of the position it swaps with
+// (bottom with right, top with left), so an Xbox One S pad on its first Bluetooth firmware swaps 306
+// with 307 and leaves 308 (its LB) alone; any other code is unchanged. On Standard and XInput pads it
+// is the same exchange, 304 with 305 and 307 with 308.
+inline int swappedCode(PadCodes codes, int evdev) {
+    if (!isFaceCode(codes, evdev)) return evdev;
+    const int to = evdevOf(codes, swappedPhys(physOf(codes, evdev)));
+    return to >= 0 ? to : evdev;
+}
+
+// A code of the family as a gamepad.rst pad sends that position: 307 from an xpad pad (its left
+// button) is 308 (BTN_WEST). With alts, an alternative code too (KEY_BACK becomes BTN_SELECT);
+// without, only the family's main codes change, so a key that means something off a pad (KEY_BACK in
+// Nano's menus) is left as sent. A code the family does not send is unchanged.
+inline int toStandard(PadCodes codes, int evdev, bool alts = false) {
+    if (codes == PadCodes::Standard || evdev < 0) return evdev;
+    for (int i = 0; i < kFamilyButtonCount; ++i) {
+        const FamilyButton b = familyButton(codes, i);
+        if (b.evdev == evdev || (alts && b.alt == evdev)) {
+            const int to = standardEvdevOf(b.phys);
+            return to >= 0 ? to : evdev;
+        }
+    }
+    return evdev;
 }
 
 // The position a hotkey or Button Map setting names on a standard pad, as settingButton names it on

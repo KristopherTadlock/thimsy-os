@@ -1,0 +1,152 @@
+{
+  "_about": [
+    "Which evdev code each kernel driver sends for each button position, and which Android keycode AOSP 14's key layout gives that code (OA-76 Q10; docs/linux/controls.md 5.1).",
+    "nano/NanoPadStandard.h's code families are held to it: nano/test/unit/NanoPadStandard_test.cpp (padCodesFor, physOf, evdevOf, toStandard, swappedCode, the keycode column), thimsy-padd's tests/shared_cases_test.cpp (the hotkey layer and the mirror's swap on every row) and tools/nano-tree/tests/test_padcodes.py (the rows against the drivers' and SDL's own lines, vendored there).",
+    "A row: the node as it reports itself (bus, vendor, product as hex text, driver: the basename of <input device>/device/driver, phys), the family padCodesFor must give, codes: the code sent for each position (only the positions the pad has as keys), keys: every EV_KEY code the node declares (SDL numbers its buttons in that order, BTN_JOYSTICK and up first), kl: the AOSP 14 layout the pad gets on Android and the keycode it names for each code (kl_skip: positions whose keycode is not the position's, with why), sdl: the SDL_GameControllerDB fields for its Linux GUID (button numbers b<N> into keys), source: where the codes were read.",
+    "Positions are NanoButtonMap.h's Phys names. The keycode by position is BUTTON_A South, BUTTON_B East, BUTTON_Y North (the top), BUTTON_X West (the left)."
+  ],
+  "rows": [
+    {
+      "id": "xpad-xbox360",
+      "name": "Microsoft X-Box 360 pad",
+      "bus": 3, "vendor": "045e", "product": "028e", "driver": "xpad", "phys": "usb-xhci-hcd.0.auto-1/input0",
+      "family": "XInput",
+      "codes": {"South": 304, "East": 305, "West": 307, "North": 308, "L1": 310, "R1": 311, "Select": 314, "Start": 315, "Home": 316, "L3": 317, "R3": 318},
+      "keys": [304, 305, 307, 308, 310, 311, 314, 315, 316, 317, 318],
+      "kl": {"file": "Vendor_045e_Product_028e.kl", "keycodes": {"304": "BUTTON_A", "305": "BUTTON_B", "307": "BUTTON_X", "308": "BUTTON_Y", "310": "BUTTON_L1", "311": "BUTTON_R1", "314": "BUTTON_SELECT", "315": "BUTTON_START", "316": "BUTTON_MODE", "317": "BUTTON_THUMBL", "318": "BUTTON_THUMBR"}},
+      "sdl": {"guid": "030000005e0400008e02000014010000", "a": "b0", "b": "b1", "x": "b2", "y": "b3", "leftshoulder": "b4", "rightshoulder": "b5", "back": "b6", "start": "b7", "guide": "b8"},
+      "source": "drivers/input/joystick/xpad.c (torvalds/linux master): xpad_common_btn = {BTN_A, BTN_B, BTN_X, BTN_Y, ...}; xpad360_process_packet: BTN_X = data[3] & BIT(6), BTN_Y = data[3] & BIT(7); xpadone_process_packet the same on data[4]. BTN_X is 307 (BTN_NORTH), BTN_Y 308 (BTN_WEST): the Xbox print, against gamepad.rst."
+    },
+    {
+      "id": "xpad-third-party",
+      "name": "PowerA Xbox Series X Controller",
+      "bus": 3, "vendor": "20d6", "product": "2001", "driver": "xpad", "phys": "usb-xhci-hcd.0.auto-1/input0",
+      "family": "XInput",
+      "codes": {"South": 304, "East": 305, "West": 307, "North": 308, "L1": 310, "R1": 311, "Select": 314, "Start": 315, "Home": 316, "L3": 317, "R3": 318},
+      "keys": [304, 305, 307, 308, 310, 311, 314, 315, 316, 317, 318],
+      "source": "xpad.c: every pad it drives reports through the same xpad_common_btn; the driver, not the vendor, decides (padCodesFor's driver rule)."
+    },
+    {
+      "id": "xbox-ble-hid-generic",
+      "name": "Xbox Wireless Controller",
+      "bus": 5, "vendor": "045e", "product": "0b20", "driver": "hid-generic", "phys": "a0:b1:c2:d3:e4:f5",
+      "family": "XInput",
+      "codes": {"South": 304, "East": 305, "West": 307, "North": 308, "L1": 310, "R1": 311, "Select": 314, "Start": 315, "Home": 316, "L3": 317, "R3": 318},
+      "keys": [304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318],
+      "kl": {"file": "Generic.kl", "keycodes": {"304": "BUTTON_A", "305": "BUTTON_B", "307": "BUTTON_X", "308": "BUTTON_Y", "310": "BUTTON_L1", "311": "BUTTON_R1", "314": "BUTTON_SELECT", "315": "BUTTON_START", "316": "BUTTON_MODE", "317": "BUTTON_THUMBL", "318": "BUTTON_THUMBR"}},
+      "sdl": {"guid": "050000005e040000200b000013050000", "x": "b3", "y": "b4", "leftshoulder": "b6", "rightshoulder": "b7", "back": "b10", "start": "b11", "guide": "b12"},
+      "source": "drivers/hid/hid-microsoft.c: the Xbox Bluetooth pads (MODEL_1708, _1708_BLE, 1914, 1797, _1797_BLE, 8BitDo SN30 Pro+) get MS_QUIRK_FF only; ms_input_mapping remaps no gamepad button, so hid-input's usage order decides (button 1 BTN_SOUTH, 2 BTN_EAST, 3 BTN_C, 4 BTN_NORTH, 5 BTN_WEST...), as SDL's line shows (x is b3, 307). AOSP 14 has no 0b20 layout: Generic.kl."
+    },
+    {
+      "id": "xbox-bt-microsoft",
+      "name": "Xbox Wireless Controller",
+      "bus": 5, "vendor": "045e", "product": "0b13", "driver": "microsoft", "phys": "a0:b1:c2:d3:e4:f5",
+      "family": "XInput",
+      "codes": {"South": 304, "East": 305, "West": 307, "North": 308, "L1": 310, "R1": 311, "Select": 314, "Start": 315, "Home": 316, "L3": 317, "R3": 318},
+      "keys": [304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318],
+      "kl": {"file": "Generic.kl", "keycodes": {"304": "BUTTON_A", "305": "BUTTON_B", "307": "BUTTON_X", "308": "BUTTON_Y", "310": "BUTTON_L1", "311": "BUTTON_R1", "314": "BUTTON_SELECT", "315": "BUTTON_START", "316": "BUTTON_MODE", "317": "BUTTON_THUMBL", "318": "BUTTON_THUMBR"}},
+      "source": "drivers/hid/hid-microsoft.c, as the row above (driver name \"microsoft\"); AOSP 14 has no 0b13 layout: Generic.kl."
+    },
+    {
+      "id": "xbox-one-s-bt-02fd",
+      "name": "Xbox Wireless Controller",
+      "bus": 5, "vendor": "045e", "product": "02fd", "driver": "microsoft", "phys": "a0:b1:c2:d3:e4:f5",
+      "family": "XInput",
+      "codes": {"South": 304, "East": 305, "West": 307, "North": 308, "L1": 310, "R1": 311, "Start": 315, "L3": 317, "R3": 318, "Select": 158, "Home": 172},
+      "keys": [158, 172, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318],
+      "kl": {"file": "Vendor_045e_Product_02fd.kl", "keycodes": {"304": "BUTTON_A", "305": "BUTTON_B", "307": "BUTTON_X", "308": "BUTTON_Y", "310": "BUTTON_L1", "311": "BUTTON_R1", "317": "BUTTON_THUMBL", "318": "BUTTON_THUMBR", "158": "BUTTON_SELECT", "315": "BUTTON_START", "172": "BUTTON_MODE", "316": "BUTTON_MODE"}},
+      "sdl": {"guid": "050000005e040000fd02000003090000", "x": "b3", "y": "b4", "leftshoulder": "b6", "rightshoulder": "b7", "back": "b15", "start": "b11", "guide": "b16"},
+      "source": "Vendor_045e_Product_02fd.kl (AOSP 14): View is KEY_BACK (158), Xbox KEY_HOMEPAGE (172) on the original firmware, 316 on newer; NanoPadStandard.h keeps 158 and 172 as the XInput family's alternative codes."
+    },
+    {
+      "id": "xbox-one-s-bt-legacy",
+      "name": "Xbox Wireless Controller",
+      "bus": 5, "vendor": "045e", "product": "02e0", "driver": "hid-generic", "phys": "a0:b1:c2:d3:e4:f6",
+      "family": "XboxBtLegacy",
+      "codes": {"South": 304, "East": 305, "West": 306, "North": 307, "L1": 308, "R1": 309, "Select": 310, "Start": 311, "L3": 312, "R3": 313, "Home": 139},
+      "keys": [139, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313],
+      "kl": {"file": "Vendor_045e_Product_02e0.kl", "keycodes": {"306": "BUTTON_X", "304": "BUTTON_A", "305": "BUTTON_B", "307": "BUTTON_Y", "308": "BUTTON_L1", "309": "BUTTON_R1", "312": "BUTTON_THUMBL", "313": "BUTTON_THUMBR", "310": "BUTTON_SELECT", "311": "BUTTON_START", "139": "BUTTON_MODE"}},
+      "sdl": {"guid": "050000005e040000e002000003090000", "a": "b0", "b": "b1", "x": "b2", "y": "b3", "leftshoulder": "b4", "rightshoulder": "b5", "back": "b6", "start": "b7", "guide": "b10"},
+      "source": "Vendor_045e_Product_02e0.kl (AOSP 14): key 0x132 BUTTON_X ... key 0x8b BUTTON_MODE; the Xbox One S pad's first Bluetooth firmware through hid-generic, one code lower than xpad from the left button on."
+    },
+    {
+      "id": "hid-playstation-dualsense",
+      "name": "Sony Interactive Entertainment DualSense Wireless Controller",
+      "bus": 3, "vendor": "054c", "product": "0ce6", "driver": "playstation", "phys": "usb-xhci-hcd.0.auto-2/input0",
+      "family": "Standard",
+      "codes": {"South": 304, "East": 305, "North": 307, "West": 308, "L1": 310, "R1": 311, "L2": 312, "R2": 313, "Select": 314, "Start": 315, "Home": 316, "L3": 317, "R3": 318},
+      "keys": [304, 305, 307, 308, 310, 311, 312, 313, 314, 315, 316, 317, 318],
+      "kl": {"file": "Vendor_054c_Product_0ce6.kl", "keycodes": {"308": "BUTTON_X", "304": "BUTTON_A", "305": "BUTTON_B", "307": "BUTTON_Y", "310": "BUTTON_L1", "311": "BUTTON_R1", "312": "BUTTON_L2", "313": "BUTTON_R2", "317": "BUTTON_THUMBL", "318": "BUTTON_THUMBR", "314": "BUTTON_SELECT", "315": "BUTTON_START", "316": "BUTTON_MODE"}},
+      "sdl": {"guid": "030000004c050000e60c000011810000", "a": "b0", "b": "b1", "x": "b3", "y": "b2", "leftshoulder": "b4", "rightshoulder": "b5"},
+      "source": "drivers/hid/hid-playstation.c: ps_gamepad_buttons (BTN_WEST Square, BTN_NORTH Triangle, BTN_EAST Circle, BTN_SOUTH Cross), for the DualSense and the DualShock 4."
+    },
+    {
+      "id": "hid-playstation-ds4",
+      "name": "Sony Interactive Entertainment Wireless Controller",
+      "bus": 3, "vendor": "054c", "product": "05c4", "driver": "playstation", "phys": "usb-xhci-hcd.0.auto-2/input0",
+      "family": "Standard",
+      "codes": {"South": 304, "East": 305, "North": 307, "West": 308, "L1": 310, "R1": 311, "L2": 312, "R2": 313, "Select": 314, "Start": 315, "Home": 316, "L3": 317, "R3": 318},
+      "keys": [304, 305, 307, 308, 310, 311, 312, 313, 314, 315, 316, 317, 318],
+      "kl": {"file": "Vendor_054c_Product_05c4_Version_8111.kl", "keycodes": {"308": "BUTTON_X", "304": "BUTTON_A", "305": "BUTTON_B", "307": "BUTTON_Y", "310": "BUTTON_L1", "311": "BUTTON_R1", "312": "BUTTON_L2", "313": "BUTTON_R2", "317": "BUTTON_THUMBL", "318": "BUTTON_THUMBR", "314": "BUTTON_SELECT", "315": "BUTTON_START", "316": "BUTTON_MODE"}},
+      "sdl": {"guid": "030000004c050000c405000011810000", "a": "b0", "b": "b1", "x": "b3", "y": "b2", "leftshoulder": "b4", "rightshoulder": "b5"},
+      "source": "drivers/hid/hid-playstation.c (ps_gamepad_buttons), as the DualSense."
+    },
+    {
+      "id": "hid-nintendo-pro",
+      "name": "Nintendo Switch Pro Controller",
+      "bus": 3, "vendor": "057e", "product": "2009", "driver": "nintendo", "phys": "usb-xhci-hcd.0.auto-1/input0",
+      "family": "Standard",
+      "codes": {"South": 304, "East": 305, "North": 307, "West": 308, "L1": 310, "R1": 311, "L2": 312, "R2": 313, "Select": 314, "Start": 315, "Home": 316, "L3": 317, "R3": 318},
+      "keys": [304, 305, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318],
+      "kl": {"file": "Vendor_057e_Product_2009.kl", "keycodes": {"304": "BUTTON_A", "305": "BUTTON_B", "307": "BUTTON_Y", "308": "BUTTON_X", "310": "BUTTON_L1", "311": "BUTTON_R1", "312": "BUTTON_L2", "313": "BUTTON_R2", "317": "BUTTON_THUMBL", "318": "BUTTON_THUMBR", "314": "BUTTON_SELECT", "315": "BUTTON_START", "309": "BUTTON_MODE", "316": "HOME"}, "skip": {"Home": "the layout makes Home Android's HOME key and the capture button (309, BTN_Z) BUTTON_MODE"}},
+      "sdl": {"guid": "030000007e0500000920000011810000", "a": "b0", "b": "b1", "x": "b3", "y": "b2", "leftshoulder": "b5", "rightshoulder": "b6"},
+      "source": "drivers/hid/hid-nintendo.c: procon_button_mappings (A BTN_EAST, B BTN_SOUTH, X BTN_NORTH, Y BTN_WEST, capture BTN_Z); its layout's comments: 'Button labeled as \"X\" but should really product keycode \"Y\"'. Older kernels may differ (check C-5)."
+    },
+    {
+      "id": "hid-sony-ds3",
+      "name": "Sony PLAYSTATION(R)3 Controller",
+      "bus": 3, "vendor": "054c", "product": "0268", "driver": "sony", "phys": "usb-xhci-hcd.0.auto-1/input0",
+      "family": "Standard",
+      "codes": {"South": 304, "East": 305, "North": 307, "West": 308, "L1": 310, "R1": 311, "L2": 312, "R2": 313, "Select": 314, "Start": 315, "Home": 316, "L3": 317, "R3": 318},
+      "keys": [304, 305, 307, 308, 310, 311, 312, 313, 314, 315, 316, 317, 318, 544, 545, 546, 547],
+      "source": "drivers/hid/hid-sony.c: sixaxis_keymap ([0x0d] BTN_NORTH Triangle, [0x0e] BTN_EAST Circle, [0x0f] BTN_SOUTH Cross, [0x10] BTN_WEST Square, [0x11] BTN_MODE PS)."
+    },
+    {
+      "id": "thimsy-gamepad",
+      "name": "Thimsy Gamepad",
+      "bus": 6, "vendor": "5448", "product": "0001", "driver": "", "phys": "thimsy-padd/p1",
+      "family": "Standard",
+      "codes": {"South": 304, "East": 305, "North": 307, "West": 308, "L1": 310, "R1": 311, "L2": 312, "R2": 313, "Select": 314, "Start": 315, "Home": 316, "L3": 317, "R3": 318},
+      "keys": [304, 305, 307, 308, 310, 311, 312, 313, 314, 315, 316, 317, 318],
+      "source": "docs/linux/controls.md 5.1 (I13): padd's built-in pad keeps gamepad.rst; its SDL line maps BTN_NORTH to y and BTN_WEST to x (thimsy-padd's core/Mappings.cpp)."
+    },
+    {
+      "id": "padd-mirror-xinput",
+      "name": "Microsoft X-Box 360 pad",
+      "bus": 3, "vendor": "045e", "product": "028e", "driver": "", "phys": "thimsy-padd/p2/x/usb-xhci-hcd.0.auto-1/input0",
+      "family": "XInput",
+      "codes": {"South": 304, "East": 305, "West": 307, "North": 308, "L1": 310, "R1": 311, "Select": 314, "Start": 315, "Home": 316, "L3": 317, "R3": 318},
+      "keys": [304, 305, 307, 308, 310, 311, 314, 315, 316, 317, 318],
+      "source": "thimsy-padd's mirror keeps its pad's codes and says its family in its phys (core/PadClass.h's mirrorPhys); a uinput device has no driver."
+    },
+    {
+      "id": "padd-mirror-standard",
+      "name": "Sony Interactive Entertainment DualSense Wireless Controller",
+      "bus": 3, "vendor": "054c", "product": "0ce6", "driver": "", "phys": "thimsy-padd/p3/usb-xhci-hcd.0.auto-2/input0",
+      "family": "Standard",
+      "codes": {"South": 304, "East": 305, "North": 307, "West": 308, "L1": 310, "R1": 311, "L2": 312, "R2": 313, "Select": 314, "Start": 315, "Home": 316, "L3": 317, "R3": 318},
+      "keys": [304, 305, 307, 308, 310, 311, 312, 313, 314, 315, 316, 317, 318],
+      "source": "As above: a gamepad.rst pad's mirror carries no token."
+    },
+    {
+      "id": "gammapad-virtual",
+      "name": "Xbox Wireless Controller",
+      "bus": 6, "vendor": "045e", "product": "0b13", "driver": "", "phys": "gammapad-virtual",
+      "family": "XInput",
+      "codes": {"South": 304, "East": 305, "West": 307, "North": 308, "L1": 310, "R1": 311, "Select": 314, "Start": 315, "Home": 316, "L3": 317, "R3": 318},
+      "keys": [304, 305, 307, 308, 310, 311, 312, 313, 314, 315, 316, 317, 318],
+      "kl": {"file": "Generic.kl", "keycodes": {"304": "BUTTON_A", "305": "BUTTON_B", "307": "BUTTON_X", "308": "BUTTON_Y", "310": "BUTTON_L1", "311": "BUTTON_R1", "314": "BUTTON_SELECT", "315": "BUTTON_START", "316": "BUTTON_MODE", "317": "BUTTON_THUMBL", "318": "BUTTON_THUMBR"}},
+      "source": "gammapad's virtual pad (VirtualGamepad.cpp kPhysId) as 045e:0b13, which AOSP 14 reads through Generic.kl (307 BUTTON_X, the left button). gammapad swaps the built-in Nintendo-print pad to these positions and NanoAbxy.h's tag 1 swaps them back. Not seen on a device yet: check C-5A (getevent on the Cube)."
+    }
+  ]
+}

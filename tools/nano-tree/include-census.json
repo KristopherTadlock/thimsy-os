@@ -101,6 +101,7 @@
   },
   "NanoAbxy.h": {
    "includes": [
+    "nano:NanoPadStandard.h",
     "shim:compat/include/cutils/properties.h"
    ]
   },
@@ -3432,6 +3433,14 @@
     "nano:test/unit/nano_test_util.h"
    ]
   },
+  "test/unit/NanoPadStandard_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoJson.h",
+    "nano:NanoPadStandard.h",
+    "nano:test/unit/nano_test_util.h"
+   ]
+  },
   "test/unit/NanoRaConfig_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -6232,6 +6241,12 @@
    "needs": {}
   },
   "test/unit/NanoPadMerge_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoPadStandard_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
