@@ -295,7 +295,7 @@ takes about 6 minutes on the laptop; later ones rebuild only what changed.
 - [x] Test driver built (`Mesa-PanVK-26.3.1-thimsy8.zip`, all fixes)
 - [x] hakuX game shows a picture on the Cube: about 60 fps, no GPU faults
 - [ ] Picture checked for rendering errors over a longer play
-- [ ] Dolphin game shows a picture on the Cube (and really uses PanVK)
+- [x] Dolphin loads PanVK (thimsy8: its GPU driver setting, swapchain `LINEAR`, the sync fallbacks active). F-Zero GX renders wrongly there on every driver (PanVK, MaliSX2, Mali), so that is Dolphin 2609-197 or the game, not PanVK.
 - [ ] Game Driver slot (`org.thimsy.panvk`) tested with an app
 - [ ] Driver hosted where `mods/48-panvk.sh` and `mods/added-apps.txt` can
       download it
