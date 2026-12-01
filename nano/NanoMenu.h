@@ -1167,7 +1167,14 @@ private:
     // place every exit lets the game go. Blocks unless the answer is kNone or kResume
     // (overlaypause::releaseBlocks). Any thread.
     static void overlayPauseRelease(overlaypause::Release r);
+    // Called with the same answer just before the exit stops the game (its force-stop, the stage's
+    // `close` on Linux): GamePause::stopping when overlaypause::releaseStopsFirst, so a gated game can
+    // read the stop's QUIT or SIGTERM. Returns at once. Any thread.
+    static void overlayPauseStopping(overlaypause::Release r);
     overlaypause::Hold mGameHold;     // render thread
+    // Whether the game Nano holds is RetroArch: written by the render thread with mGameHold, read by
+    // the microSD move's worker when it stops RetroArch, so it sees a hold that began after the job.
+    std::atomic<bool> mGameHeldRetroArch{false};
     // Freeze App Under Clock: holds the over-app game for overlaypause::kReasonClock (freeze=true)
     // while the slide clock is open, and lets it go (freeze=false). Async.
     void pspClockFreezeApp(bool freeze);
@@ -3747,7 +3754,6 @@ private:
     std::string mFileJobBackupRoot;                        // where they are
     std::vector<int> mFileJobFailedGroups;                 // groups whose relocation failed (kept as they were)
     std::vector<std::string> mFileJobStopPkgs;             // closed before the job's files are copied
-    std::string mFileJobHeldPkg;                           // the game paused under the overlay at the job's start
     bool mFileJobCommitted = false;                        // a move past its copy: no cancelling it now (under mScrapeMutex)
     bool mFileJobIncomplete = false;   // a move whose backup or deletion stopped part way (under mScrapeMutex)
     bool fileJobRelocate(int group);                       // worker: point a group's program at the copy

@@ -450,11 +450,19 @@ class GamePause {
     // lets the exit key Nano sends next reach the game, and returns once it can, whether or not the
     // overlay is still up (firmware: the pause activity finished and the game back in front; Linux:
     // the hook's gate opened, and no `resume`, so RetroArch gets no PAUSE_TOGGLE back); without, it
-    // clears its pause after the game has gone (Linux: the gate opened at once). Blocks until that is
-    // done (a few seconds at most on the firmware), so call it off the render thread; a power-off
-    // (prepareShutdown) may call it there, since it blocks that thread for seconds anyway while the
-    // game saves.
+    // clears its pause after the game has gone, the exit having called stopping() before its stop
+    // (Linux: the gate is already open, so nothing is left). Blocks until that is done (a few seconds
+    // at most on the firmware), so call it off the render thread; a power-off (prepareShutdown) may
+    // call it there, since it blocks that thread for seconds anyway while the game saves.
     virtual void abandon(bool exitKey) = 0;
+
+    // Any thread; returns at once. The game is about to be stopped while paused, without an exit key
+    // (overlaypause::releaseStopsFirst: before the force-stop, which on Linux becomes the stage's
+    // graceful `close`), and abandon(false) follows once it has gone. Linux opens the hook's gate
+    // here, with no `resume`, so the game reads the close's QUIT or SIGTERM and saves on exit rather
+    // than being SIGKILLed at the gate. The firmware does nothing: its force-stop is a hard kill, and
+    // finishing the pause activity first would bring the game back to the front for its last moments.
+    virtual void stopping() = 0;
 
     // The game is kept running while another app starts over it (Keep Running in Background, a
     // foreground service): its pause is undone as a menu close undoes it (RetroArch's PAUSE_TOGGLE

@@ -94,8 +94,7 @@ using overlaypause::PauseWorker;
 using overlaypause::RaStatus;
 using overlaypause::Recovery;
 using overlaypause::Request;
-
-constexpr const char* kPauseActivity = "com.gammaos.shadercontrol/.NanoPauseActivity";
+using overlaypause::kPauseActivity;   // shared, so the overlay's foreground resolve never takes it for the game
 // The respawn record (overlaypause::PauseRecord), written before the worker acts, so a later overlay
 // process undoes it (recover()) if this one dies while it holds the game.
 constexpr const char* kPausedMarker = "/data/local/tmp/.nano_overlay_paused";
@@ -253,6 +252,8 @@ class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Driv
     void pause(const std::string& package) override { post(request(Kind::kPause, package, false, false)); }
     void resume() override { post(request(Kind::kResume, std::string(), false, false)); }
     void abandon(bool exitKey) override { postAndWait(request(Kind::kAbandon, std::string(), exitKey, false)); }
+    // A force-stop is a hard kill: nothing to let through first; abandon(false) after it clears the pause.
+    void stopping() override {}
     void resumeKept() override { postAndWait(request(Kind::kAbandon, std::string(), false, true)); }
     void recover() override { post(request(Kind::kRecover, std::string(), false, false)); }
 

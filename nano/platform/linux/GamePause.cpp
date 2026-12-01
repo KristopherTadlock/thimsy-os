@@ -114,7 +114,8 @@ void LinuxGamePause::abandon(bool) {
     std::lock_guard<std::mutex> lock(mu_);
     if (!paused_) return;
     gate(false);       // the exit key, QUIT or SIGTERM must reach the game; no `resume` (GamePause.h)
-    paused_ = false;   // the stage drops reason `menu` with the game's `close`
+    paused_ = false;   // the stage drops reason `menu` with the game's `close`; an abandon(false) after
+                       // stopping finds nothing left
 }
 
 bool LinuxGamePause::paused() const {

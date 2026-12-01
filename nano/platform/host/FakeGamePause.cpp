@@ -38,6 +38,7 @@ class FakeGamePause : public nanoplat::GamePause {
     void abandon(bool exitKey) override {
         event("pause", std::string("\"op\":\"abandon\",\"exit_key\":") + (exitKey ? "true" : "false"));
     }
+    void stopping() override { event("pause", "\"op\":\"stopping\""); }
     void resumeKept() override { event("pause", "\"op\":\"resume_kept\""); }
     void recover() override { event("pause", "\"op\":\"recover\""); }
 };

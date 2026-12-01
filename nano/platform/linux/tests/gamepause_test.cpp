@@ -157,6 +157,23 @@ TEST_F(GamePauseTest, CloseGameOpensTheGateAndSendsNoResume) {
     }
 }
 
+TEST_F(GamePauseTest, AStopWithoutAnExitKeyOpensTheGateBeforeTheClose) {
+    // Close Current App to Nano's home, Kill All, a plain app closed under a launch: stopping comes
+    // before the stage's close, so the game reads its QUIT or SIGTERM and saves rather than being
+    // SIGKILLed at the gate; abandon(false) after the close finds nothing left and sends nothing.
+    Stage stage(stagePath);
+    ASSERT_TRUE(stage.ok());
+    Wire wire(stage);
+    std::unique_ptr<LinuxGamePause> p = make(wire.gate());
+    p->pause("retroarch");
+    p->stopping();
+    EXPECT_FALSE(p->paused());
+    EXPECT_EQ(wire.events(), (std::vector<std::string>{"stage pause", "pause on", "pause off"}));
+    p->abandon(false);
+    p->resume();
+    EXPECT_EQ(wire.events(), (std::vector<std::string>{"stage pause", "pause on", "pause off"}));
+}
+
 TEST_F(GamePauseTest, AGameKeptRunningIsResumed) {
     // Keep Running in Background under a launch from the overlay: the gate opens and the stage hands
     // RetroArch its PAUSE_TOGGLE back, unlike Close Game.

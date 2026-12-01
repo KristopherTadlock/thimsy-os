@@ -317,17 +317,29 @@ std::string NanoMenu::overlayResolveForegroundPkg() {
     // Resolve the top resumed package via ActivityManager (binder, works from
     // nano's restricted namespace). Returns a validated real 3rd-party-looking
     // package, or empty if there is nothing we should act on.
-    char pkg[256] = {};
+    // The whole component ("package/class") is read, so the pause activity can be told apart below.
+    char comp[384] = {};
     FILE* f = popen("dumpsys activity activities 2>/dev/null | "
                     "grep -m1 ResumedActivity | "
-                    "sed -nE 's#.* ([a-zA-Z0-9_.]+)/[^ }]+.*#\\1#p'", "r");
+                    "sed -nE 's#.* ([a-zA-Z0-9_.]+/[^ }]+).*#\\1#p'", "r");
     if (f) {
-        if (fgets(pkg, sizeof(pkg), f)) {
-            size_t n = strlen(pkg);
-            while (n > 0 && (pkg[n-1] == '\n' || pkg[n-1] == '\r' || pkg[n-1] == ' '))
-                pkg[--n] = '\0';
+        if (fgets(comp, sizeof(comp), f)) {
+            size_t n = strlen(comp);
+            while (n > 0 && (comp[n-1] == '\n' || comp[n-1] == '\r' || comp[n-1] == ' '))
+                comp[--n] = '\0';
         }
         pclose(f);
+    }
+    // ShaderControl's pause activity is never the app under the overlay (NanoOverlayPause.h): it is in
+    // front while the game is paused, and still for a moment after a close while the platform's worker
+    // finishes it, so a raise in that moment would otherwise pause, close or keep ShaderControl in the
+    // game's place. As no app, overlayShow falls back to the launch's package.
+    if (overlaypause::isPauseActivity(comp)) return std::string();
+    char pkg[256] = {};
+    {
+        const char* slash = strchr(comp, '/');
+        const size_t n = slash ? static_cast<size_t>(slash - comp) : strlen(comp);
+        if (n < sizeof(pkg)) memcpy(pkg, comp, n);
     }
     // Never target the system; require a real package name with a dot. Do NOT
     // filter the whole "gammaos" namespace: the overlay is a separate --overlay
@@ -352,15 +364,22 @@ void NanoMenu::overlayGameHold(unsigned reasons, bool on) {
     const overlaypause::Op op = on ? mGameHold.add(reasons) : mGameHold.remove(reasons);
     if (op == overlaypause::Op::kPause) {
         ALOGI("overlay: pausing %s (reasons %#x)", mOverlayPausedPkg.c_str(), mGameHold.reasons());
+        mGameHeldRetroArch = mOverlayPausedPkg.find("retroarch") != std::string::npos;
         nanoplat::get().pause->pause(mOverlayPausedPkg);
     } else if (op == overlaypause::Op::kResume) {
         ALOGI("overlay: resuming the game");
+        mGameHeldRetroArch = false;
         nanoplat::get().pause->resume();
     }
 }
 
 bool NanoMenu::overlayGameRelease() {
+    mGameHeldRetroArch = false;
     return mGameHold.close() == overlaypause::Op::kAbandon;
+}
+
+void NanoMenu::overlayPauseStopping(overlaypause::Release r) {
+    if (overlaypause::releaseStopsFirst(r)) nanoplat::get().pause->stopping();
 }
 
 void NanoMenu::overlayPauseRelease(overlaypause::Release r) {
@@ -1103,16 +1122,20 @@ void NanoMenu::overlayQuitToHome(bool keepApp) {
                     ALOGI("overlay: quit %s -> overlay launcher (foreground service running, kept alive)", p.c_str());
                     return;
                 }
+                // An app closed paused: let through to its stop first (Linux: the gate opens, so it
+                // reads the stage's close), and cleared once it has gone, never resumed first. (A
+                // game's was let go before its ESC above.)
+                const overlaypause::Release release =
+                    isGame ? overlaypause::Release::kNone : overlaypause::releaseCall(held, false, false, false);
                 if (overlaySignalPackage(p.c_str(), 0) > 0) {
+                    overlayPauseStopping(release);
                     char c[320];
                     snprintf(c, sizeof(c), "am force-stop %s 2>/dev/null",
                              overlayShq(p).c_str());
                     system(c);
                     ALOGI("overlay: quit %s ignored ESC, force-stopped", p.c_str());
                 }
-                // An app closed paused: the pause is cleared once it has gone, never resumed first.
-                // (A game's was let go before its ESC above.)
-                if (!isGame) overlayPauseRelease(overlaypause::releaseCall(held, false, false, false));
+                overlayPauseRelease(release);
                 ALOGI("overlay: quit %s -> overlay launcher", p.c_str());
             }).detach();
         }
@@ -1125,21 +1148,22 @@ void NanoMenu::overlayQuitToHome(bool keepApp) {
         keepAlive = true;
         ALOGI("overlay: quit %s with a foreground service running, keeping it alive", pkg.c_str());
     }
+    // No exit key on this branch, a game included: let through to its stop first (Linux: the gate
+    // opens, so it reads the stage's close and saves), then force-stopped (the stage's close on
+    // Linux), cleared once it has gone, off the render thread; kept alive: a plain resume.
+    const overlaypause::Release release = overlaypause::releaseCall(held, keepAlive, false, false);
     if (!pkg.empty() && !keepAlive) {
+        overlayPauseStopping(release);
         char cmd[320];
         snprintf(cmd, sizeof(cmd), "am force-stop %s 2>/dev/null",
                  overlayShq(pkg).c_str());
         system(cmd);
         ALOGI("overlay: quit -> force-stopped %s, returning to home XMB", pkg.c_str());
     }
-    {
-        // Force-stopped: cleared once it has gone, off the render thread; kept alive: a plain resume.
-        const overlaypause::Release release = overlaypause::releaseCall(held, keepAlive, false, false);
-        if (overlaypause::releaseBlocks(release))
-            std::thread([release]() { overlayPauseRelease(release); }).detach();
-        else
-            overlayPauseRelease(release);
-    }
+    if (overlaypause::releaseBlocks(release))
+        std::thread([release]() { overlayPauseRelease(release); }).detach();
+    else
+        overlayPauseRelease(release);
     property_set("sys.gammaos.nano.show_overlay", "0");
     if (keepAlive) {
         // The app is left alive, so the framework's app-death-triggered home restart never fires.
@@ -1214,6 +1238,7 @@ void NanoMenu::quickKillApps(bool includeForeground, overlaypause::Release relea
     std::string fg = includeForeground ? std::string()
                    : (!mOverlayPausedPkg.empty() ? mOverlayPausedPkg : overlayResolveForegroundPkg());
     std::thread([includeForeground, fg, release]() {
+        overlayPauseStopping(release);   // Kill All: the gated game reads its stop (Linux)
         std::string list = overlayShellCapture("pm list packages -3 2>/dev/null");
         size_t pos = 0;
         int killed = 0;
@@ -1329,11 +1354,13 @@ void NanoMenu::overlayCloseRunningApp(const std::string& old, const std::string&
         // Do NOT force-stop a "Keep Running in Background" app when switching away from it -
         // it must stay alive so re-selecting it later resumes warm. Same for an app running a
         // foreground service (see overlayHasForegroundService).
+        const overlaypause::Release release = overlaypause::releaseCall(held, false, false, true);
+        overlayPauseStopping(release);   // let through to its stop (Linux: the gate opens)
         char c[320];
         snprintf(c, sizeof(c), "am force-stop %s 2>/dev/null",
                  overlayShq(old).c_str());
         system(c);
-        overlayPauseRelease(overlaypause::releaseCall(held, false, false, true));   // cleared once it has gone
+        overlayPauseRelease(release);   // cleared once it has gone
     } else {
         // Kept running (Keep Running in Background, a foreground service): resumed as a menu close
         // resumes it, RetroArch's PAUSE_TOGGLE included, so Nano never leaves it paused in the

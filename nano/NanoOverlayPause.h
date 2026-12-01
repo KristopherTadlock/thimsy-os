@@ -120,8 +120,8 @@ enum class Release {
     kAbandonAfterGone,  // closed without a key (force-stopped): GamePause::abandon(false), after it
 };
 
-// held: Hold::close() returned kAbandon (or, off the render thread, the hold was read as paused when
-// the job started). keptRunning: the app stays alive (Keep Running in Background, a foreground
+// held: Hold::close() returned kAbandon (or, off the render thread, the microSD move's RetroArch stop
+// read NanoMenu's mGameHeldRetroArch at that moment). keptRunning: the app stays alive (Keep Running in Background, a foreground
 // service). exitKey: it is asked to quit through its exit key (RetroArch's and DraStic's Esc).
 // nextAppStarts: another app is started over it right after (a launch from the overlay, drastic-nano).
 //
@@ -140,7 +140,37 @@ inline bool releaseBlocks(Release r) {
     return r == Release::kResumeKept || r == Release::kAbandonExitKey || r == Release::kAbandonAfterGone;
 }
 
+// Whether the exit calls GamePause::stopping before its stop (the force-stop on Android, the stage's
+// `close` on Linux): an app closed without its exit key. A gated game on Linux could not read the
+// close's QUIT or SIGTERM until abandon(false) after it, and would lose its save-on-exit to the
+// close's SIGKILL; stopping opens the gate first and returns at once (NanoPlatform.h). The firmware's
+// stopping does nothing, since its force-stop is a hard kill.
+inline bool releaseStopsFirst(Release r) {
+    return r == Release::kAbandonAfterGone;
+}
+
 // ---- Android's drivers (platform/firmware/GamePause.cpp; Linux has the hook's gate instead) ----
+
+// ShaderControl's pause activity (Driver::kLifecycle below): singleInstance, in its own task, so
+// while it is in front the ResumedActivity is this component and not the game. It is never the app
+// under the overlay: NanoMenuOverlay.cpp's foreground resolve treats it as no app, so a raise while
+// a resume is still finishing it falls back to the launch's package rather than pausing, closing or
+// keeping ShaderControl in the game's place. Matched by component, so ShaderControl's own UI can
+// still be the foreground app.
+constexpr const char* kPauseActivityPackage = "com.gammaos.shadercontrol";
+constexpr const char* kPauseActivity = "com.gammaos.shadercontrol/.NanoPauseActivity";
+
+// `component` ("package/class", as dumpsys prints it, with the class short or in full) is the pause
+// activity.
+inline bool isPauseActivity(const std::string& component) {
+    const std::string pkg = kPauseActivityPackage;
+    if (component.size() <= pkg.size() || component.compare(0, pkg.size(), pkg) != 0 ||
+        component[pkg.size()] != '/') {
+        return false;
+    }
+    const std::string cls = component.substr(pkg.size() + 1);
+    return cls == ".NanoPauseActivity" || cls == pkg + ".NanoPauseActivity";
+}
 
 // How the Android build pauses a game: the "pause" object of its hotkey profile (mods/hotkeys/*.json,
 // HOTKEYS.md), {"driver": ..., "fallback": ...}.

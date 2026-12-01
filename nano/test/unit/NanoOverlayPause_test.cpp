@@ -184,6 +184,28 @@ TEST(OverlayPauseRelease, OnlyAPlainResumeReturnsAtOnce) {
     EXPECT_TRUE(releaseBlocks(Release::kAbandonAfterGone));
 }
 
+TEST(OverlayPauseRelease, OnlyAStopWithoutAnExitKeyIsLetThroughFirst) {
+    // GamePause::stopping before the force-stop (Linux: the stage's close), so a gated game reads its
+    // QUIT or SIGTERM; an exit key's abandon already comes before the key.
+    EXPECT_FALSE(releaseStopsFirst(Release::kNone));
+    EXPECT_FALSE(releaseStopsFirst(Release::kResume));
+    EXPECT_FALSE(releaseStopsFirst(Release::kResumeKept));
+    EXPECT_FALSE(releaseStopsFirst(Release::kAbandonExitKey));
+    EXPECT_TRUE(releaseStopsFirst(Release::kAbandonAfterGone));
+}
+
+// ---- Android: the pause activity is never the app under the overlay ----
+
+TEST(OverlayPauseActivity, ThePauseActivityIsToldApartFromShaderControlsOwnUi) {
+    EXPECT_TRUE(isPauseActivity(kPauseActivity));
+    EXPECT_TRUE(isPauseActivity("com.gammaos.shadercontrol/com.gammaos.shadercontrol.NanoPauseActivity"));
+    EXPECT_FALSE(isPauseActivity("com.gammaos.shadercontrol/.MainActivity"));   // its own UI is an app
+    EXPECT_FALSE(isPauseActivity("com.gammaos.shadercontrol"));
+    EXPECT_FALSE(isPauseActivity("com.gammaos.shadercontrolx/.NanoPauseActivity"));
+    EXPECT_FALSE(isPauseActivity("com.retroarch.aarch64/com.retroarch.browser.retroactivity.RetroActivityFuture"));
+    EXPECT_FALSE(isPauseActivity(""));
+}
+
 // ---- Android: the profile lookup ----
 
 namespace {

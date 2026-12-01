@@ -28,15 +28,17 @@
 //
 // pause: the stage's `pause`, then `pause on` (RetroArch stops its audio cleanly before its loop is
 // gated). resume, and resumeKept (the game kept running under the next app): `pause off` first, then
-// `resume` (2A.5: the gate is lifted before the game is sent anything). abandon, with or without the
-// exit key: `pause off` and no `resume`, so the game reads the exit key, QUIT or SIGTERM that follows
-// and RetroArch gets no PAUSE_TOGGLE back (it quits paused). It returns once `pause off` is sent: the
-// hook acts on it before the game's next swap returns, and a key sent meanwhile waits in the game's
-// input queue. This matters where shared code abandons with the overlay still up (a launch over the
-// game, the overlay-home Close Game, the microSD move's RetroArch stop); the hook's own lift at
-// `hide` (2A.6) covers only the exits that hide first. The stage's `close` later drops reason `menu`
-// with the game. recover sends nothing: when an overlay dies, the stage's heartbeat watchdog removes
-// reason `menu` and the hook lifts its gate (overlay.md section 8, guard 2).
+// `resume` (2A.5: the gate is lifted before the game is sent anything). abandon(true), before the
+// exit key, and stopping, before a stop without one (the stage's `close`, which sends QUIT or
+// SIGTERM and then waits): `pause off` and no `resume`, so the game reads the key, QUIT or SIGTERM
+// and RetroArch gets no PAUSE_TOGGLE back (it quits paused). Both return once `pause off` is sent:
+// the hook acts on it before the game's next swap returns, and a key sent meanwhile waits in the
+// game's input queue. abandon(false), after such a stop, finds nothing left (stopping opened the
+// gate) and sends nothing. This matters where shared code lets go with the overlay still up (a
+// launch over the game, the overlay-home Close Game, Kill All, the microSD move's RetroArch stop);
+// the hook's own lift at `hide` (2A.6) covers only the exits that hide first. The stage's `close`
+// later drops reason `menu` with the game. recover sends nothing: when an overlay dies, the stage's
+// heartbeat watchdog removes reason `menu` and the hook lifts its gate (overlay.md section 8, guard 2).
 //
 // Every verb goes out without waiting, from the caller's thread (the render thread), so a busy stage
 // never stalls a frame: a stage connect or send that would wait (its backlog is full) drops the
@@ -73,6 +75,7 @@ class LinuxGamePause : public nanoplat::GamePause {
     void pause(const std::string& package) override;
     void resume() override;
     void abandon(bool exitKey) override;
+    void stopping() override { abandon(false); }   // the same `pause off`, before the stop rather than after
     void resumeKept() override { resume(); }
     void recover() override {}
 

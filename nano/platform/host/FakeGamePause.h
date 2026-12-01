@@ -15,7 +15,8 @@
  */
 
 // The host's nanoplat::GamePause (W28-android-pause). There is no game on the host: each call is told
-// to the runner as {"ev":"pause","op":"pause"|"resume"|"abandon"|"resume_kept"|"recover",...}.
+// to the runner as {"ev":"pause","op":"pause"|"resume"|"abandon"|"stopping"|"resume_kept"|
+// "recover",...}.
 //
 // TODO(overlay.md O2/O5): nothing reads these events yet. nano-headless leaves out the --overlay
 // instance (main_headless.cpp), so no host scenario can summon the overlay, close it or run Close
