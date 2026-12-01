@@ -169,6 +169,26 @@ logged no GPU faults, resets or hung jobs. So the clean is not the cause;
 it changes how badly the stalls end. The link between PanVK and these
 stalls inside hakuX's flip and interrupt path is not known yet.
 
+A backtrace of every hakuX thread during a stall (`debuggerd -b`): the
+emulated CPU was in hakuX's report gate (`rpt_access`,
+`hw/xbox/hle/mem/barrier.c`), waiting for a visibility test's result; the
+decoder waited at a trap for the game's interrupt handler; the render
+thread was idle; only hakuX's timeline watcher was inside PanVK, in an
+ordinary `poll()` for a job's completion. hakuX already sends unsent tests
+to the GPU when its decoder stalls (`hle_pbd_idle`), and only 25 gate waits
+timed out in the session, so the gate alone does not explain stalls of 7 to
+13 s. Next: hakuX's counters for the same part of Halo 2 on MaliSX2 and on
+PanVK, side by side.
+
+**Video hitching, fixed (thimsy4, to test).** PanVK allocated every
+host-visible buffer from ION with `ION_FLAG_CACHED`, so the CPU's writes sat
+in its cache and v9 cleaned every such buffer before each submit. thimsy4
+allocates the HOST_COHERENT ones (no `WB_MMAP`) without `ION_FLAG_CACHED`:
+ION maps them write-combined, CPU writes reach memory, and they leave the
+per-submit clean list. A `dsb st` before each submit drains the CPU's write
+buffers. The HOST_CACHED type keeps its flush and invalidate.
+`PANVK_KBASE_ION_UNCACHED=0` brings back the old behaviour.
+
 ## Building
 
 The fork's scripts plus a Docker image (`docker/android-build/Dockerfile`
