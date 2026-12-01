@@ -117,6 +117,33 @@ ro.vendor.arm.gralloc.no_afbc_usage_mask  = 0x60000000
 Devices with a stable-C mapper, or whose sync type exports sync files,
 behave as before.
 
+## Performance
+
+**Per-submit cache clean.** On v9, PanVK cleans the CPU cache of every
+host-visible buffer before each GPU submit (`PANVK_KBASE_IMPORT_SYNC`, on
+by default for v9; the GPU is not IO-coherent). The cost grows with buffer
+size. In hakuX's video scenes it took 180 to 195 ms of every second
+(`present: ... the presenter's submits held it 193.1 ms/s`), and videos
+hitched. With the clean off (`adb shell setprop
+debug.mesa.panvk.kbase.import.sync 0`, then restart the game), submits took
+2.6 ms/s, and videos played smoothly with a correct picture. That test does
+not prove the clean is never needed: a game whose CPU writes sit in the
+cache could show stale data. A real fix should clean only buffers the CPU
+wrote, or map those buffers uncached.
+
+**GPU time.** In a heavier scene, hakuX ran at about 22 fps with frames
+late at the GPU (`GPU late: done 53 ms after the write`). Arm's own driver
+does no better there: the same spot with MaliSX2 0.6.1 (Arm r44p1 repacked)
+ran at 21.3 fps.
+
+| Same spot, hakuX | fps | waits for GPU passes |
+|---|---|---|
+| PanVK thimsy3 (clean off) | 21.3 to 22.9 | 300 to 350 ms/s |
+| MaliSX2 (Arm r44p1) | 21.3 | 340 to 380 ms/s |
+
+So in that scene the G57 itself is the limit, and PanVK keeps up with Arm's
+driver.
+
 ## Building
 
 The fork's scripts plus a Docker image (`docker/android-build/Dockerfile`
