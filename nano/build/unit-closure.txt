@@ -33,6 +33,7 @@ NanoMonitorMode_test	NanoMonitorMode.cpp	-
 NanoNdsBanner_test	NanoNdsBanner.cpp	zlib.h
 NanoOtaVersion_test	-	-
 NanoOverlayRaise_test	-	-
+NanoPadLights_test	NanoJson.cpp	-
 NanoPadMerge_test	NanoJson.cpp	-
 NanoRaConfig_test	NanoJson.cpp NanoBiosCatalog.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoRaConfig.cpp NanoHotkeys.cpp	openssl/md5.h openssl/sha.h zlib.h
 NanoRumbleRoute_test	-	-

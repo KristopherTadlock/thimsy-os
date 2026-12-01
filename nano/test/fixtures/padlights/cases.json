@@ -1,0 +1,218 @@
+{
+  "note": "Player LEDs and lightbars (nano/NanoPadLights.h; docs/linux/controls.md 4.12; OA-76 Q7): which writes show a player number on each driver's LEDs, and where a pad's LEDs are looked for. Nano's NanoPadLights_test runs it on the header, tools/nano-tree/tests/test_padlights.py checks it against the drivers' own tables (in the kernels' form) and against the header's tables, and gammapad's host test can once it lights pads. drivers: one leds/ directory's names as the kernel names them (source: where that comes from), the bar classifyLeds finds (none, ps5, nintendo, ps3), and for each player number the writes ledWrites gives, in order, as led/file=value. search: an event node's real sysfs path and the directories ledSearchDirs gives, nearest first.",
+  "drivers": [
+    {
+      "name": "Xbox 360 wired pad (045e:028e)",
+      "driver": "xpad",
+      "source": "https://github.com/torvalds/linux/blob/master/drivers/input/joystick/xpad.c (xpad_led_probe registers xpad%d on the USB device; xpad_send_led_command: 6 to 9 light quadrant 1 to 4)",
+      "leds": ["xpad0"],
+      "bar": "none",
+      "writes": [
+        [1, ["xpad0/brightness=6"]],
+        [2, ["xpad0/brightness=7"]],
+        [3, ["xpad0/brightness=8"]],
+        [4, ["xpad0/brightness=9"]],
+        [5, ["xpad0/brightness=6"]],
+        [8, ["xpad0/brightness=9"]]
+      ]
+    },
+    {
+      "name": "Xbox 360 wireless receiver, two pads on (045e:0719)",
+      "driver": "xpad",
+      "source": "https://github.com/torvalds/linux/blob/master/drivers/input/joystick/xpad.c (every pad's LED on the receiver's one USB device; which LED is which pad is not in sysfs)",
+      "leds": ["xpad1", "xpad2"],
+      "bar": "none",
+      "writes": [
+        [1, []],
+        [2, []]
+      ]
+    },
+    {
+      "name": "Xbox One or Series pad (xpad, 045e:0b12) or over Bluetooth (hid-microsoft, 045e:0b13)",
+      "driver": "xpad, hid-microsoft",
+      "source": "https://github.com/torvalds/linux/blob/master/drivers/input/joystick/xpad.c (xpad_led_probe returns for anything but XTYPE_XBOX360 and XTYPE_XBOX360W); hid/hid-microsoft.c (no LEDs)",
+      "leds": [],
+      "bar": "none",
+      "writes": [
+        [1, []],
+        [2, []]
+      ]
+    },
+    {
+      "name": "DualSense (hid-playstation, 054c:0ce6)",
+      "driver": "hid-playstation",
+      "source": "https://github.com/torvalds/linux/blob/master/drivers/hid/hid-playstation.c (player_leds_info, dualsense_set_player_leds' player_ids, ps_lightbar_register; colours: dualshock4_set_default_lightbar_colors' player_colors)",
+      "leds": ["input12:rgb:indicator", "input12:white:player-1", "input12:white:player-2", "input12:white:player-3", "input12:white:player-4", "input12:white:player-5"],
+      "bar": "ps5",
+      "writes": [
+        [1, ["input12:white:player-1/brightness=0", "input12:white:player-2/brightness=0", "input12:white:player-3/brightness=1", "input12:white:player-4/brightness=0", "input12:white:player-5/brightness=0", "input12:rgb:indicator/multi_intensity=0 0 64", "input12:rgb:indicator/brightness=255"]],
+        [2, ["input12:white:player-1/brightness=0", "input12:white:player-2/brightness=1", "input12:white:player-3/brightness=0", "input12:white:player-4/brightness=1", "input12:white:player-5/brightness=0", "input12:rgb:indicator/multi_intensity=64 0 0", "input12:rgb:indicator/brightness=255"]],
+        [3, ["input12:white:player-1/brightness=1", "input12:white:player-2/brightness=0", "input12:white:player-3/brightness=1", "input12:white:player-4/brightness=0", "input12:white:player-5/brightness=1", "input12:rgb:indicator/multi_intensity=0 64 0", "input12:rgb:indicator/brightness=255"]],
+        [4, ["input12:white:player-1/brightness=1", "input12:white:player-2/brightness=1", "input12:white:player-3/brightness=0", "input12:white:player-4/brightness=1", "input12:white:player-5/brightness=1", "input12:rgb:indicator/multi_intensity=32 0 32", "input12:rgb:indicator/brightness=255"]],
+        [5, ["input12:white:player-1/brightness=1", "input12:white:player-2/brightness=1", "input12:white:player-3/brightness=1", "input12:white:player-4/brightness=1", "input12:white:player-5/brightness=1", "input12:rgb:indicator/multi_intensity=0 0 64", "input12:rgb:indicator/brightness=255"]],
+        [6, ["input12:white:player-1/brightness=0", "input12:white:player-2/brightness=0", "input12:white:player-3/brightness=1", "input12:white:player-4/brightness=0", "input12:white:player-5/brightness=0", "input12:rgb:indicator/multi_intensity=64 0 0", "input12:rgb:indicator/brightness=255"]],
+        [9, ["input12:white:player-1/brightness=1", "input12:white:player-2/brightness=1", "input12:white:player-3/brightness=0", "input12:white:player-4/brightness=1", "input12:white:player-5/brightness=1", "input12:rgb:indicator/multi_intensity=0 0 64", "input12:rgb:indicator/brightness=255"]]
+      ]
+    },
+    {
+      "name": "DualShock 4 (hid-playstation, 054c:09cc)",
+      "driver": "hid-playstation",
+      "source": "https://github.com/torvalds/linux/blob/master/drivers/hid/hid-playstation.c (lightbar_leds_info: <input dev>:red, :green, :blue, :global; player_colors)",
+      "leds": ["input14:blue", "input14:global", "input14:green", "input14:red"],
+      "bar": "none",
+      "writes": [
+        [1, ["input14:red/brightness=0", "input14:green/brightness=0", "input14:blue/brightness=64", "input14:global/brightness=1"]],
+        [2, ["input14:red/brightness=64", "input14:green/brightness=0", "input14:blue/brightness=0", "input14:global/brightness=1"]],
+        [3, ["input14:red/brightness=0", "input14:green/brightness=64", "input14:blue/brightness=0", "input14:global/brightness=1"]],
+        [4, ["input14:red/brightness=32", "input14:green/brightness=0", "input14:blue/brightness=32", "input14:global/brightness=1"]],
+        [5, ["input14:red/brightness=0", "input14:green/brightness=0", "input14:blue/brightness=64", "input14:global/brightness=1"]]
+      ]
+    },
+    {
+      "name": "DualShock 4 on a kernel before 5.12 (hid-sony, 054c:05c4; the Cube's 5.4)",
+      "driver": "hid-sony",
+      "source": "https://github.com/torvalds/linux/blob/v5.4/drivers/hid/hid-sony.c (sony_leds_init: the DualShock 4's %s:%s red, green, blue, global on the HID device)",
+      "leds": ["0005:054C:05C4.0002:blue", "0005:054C:05C4.0002:global", "0005:054C:05C4.0002:green", "0005:054C:05C4.0002:red"],
+      "bar": "none",
+      "writes": [
+        [1, ["0005:054C:05C4.0002:red/brightness=0", "0005:054C:05C4.0002:green/brightness=0", "0005:054C:05C4.0002:blue/brightness=64", "0005:054C:05C4.0002:global/brightness=1"]],
+        [2, ["0005:054C:05C4.0002:red/brightness=64", "0005:054C:05C4.0002:green/brightness=0", "0005:054C:05C4.0002:blue/brightness=0", "0005:054C:05C4.0002:global/brightness=1"]]
+      ]
+    },
+    {
+      "name": "PlayStation Move (hid-sony, 054c:03d5): a lightbar with no switch",
+      "driver": "hid-sony",
+      "source": "https://github.com/torvalds/linux/blob/master/drivers/hid/hid-sony.c (MOTION_CONTROLLER: three LEDs named by colour)",
+      "leds": ["0005:054C:03D5.0006:blue", "0005:054C:03D5.0006:green", "0005:054C:03D5.0006:red"],
+      "bar": "none",
+      "writes": [
+        [2, ["0005:054C:03D5.0006:red/brightness=64", "0005:054C:03D5.0006:green/brightness=0", "0005:054C:03D5.0006:blue/brightness=0"]]
+      ]
+    },
+    {
+      "name": "Switch Pro Controller (hid-nintendo, 057e:2009): four player LEDs and the home LED",
+      "driver": "hid-nintendo",
+      "source": "https://github.com/torvalds/linux/blob/master/drivers/hid/hid-nintendo.c (joycon_leds_create: %s:green:player-1 to 4 and the home LED %s:blue:player-5; joycon_player_led_patterns)",
+      "leds": ["0005:057E:2009.0003:blue:player-5", "0005:057E:2009.0003:green:player-1", "0005:057E:2009.0003:green:player-2", "0005:057E:2009.0003:green:player-3", "0005:057E:2009.0003:green:player-4"],
+      "bar": "nintendo",
+      "writes": [
+        [1, ["0005:057E:2009.0003:green:player-1/brightness=1", "0005:057E:2009.0003:green:player-2/brightness=0", "0005:057E:2009.0003:green:player-3/brightness=0", "0005:057E:2009.0003:green:player-4/brightness=0"]],
+        [2, ["0005:057E:2009.0003:green:player-1/brightness=1", "0005:057E:2009.0003:green:player-2/brightness=1", "0005:057E:2009.0003:green:player-3/brightness=0", "0005:057E:2009.0003:green:player-4/brightness=0"]],
+        [3, ["0005:057E:2009.0003:green:player-1/brightness=1", "0005:057E:2009.0003:green:player-2/brightness=1", "0005:057E:2009.0003:green:player-3/brightness=1", "0005:057E:2009.0003:green:player-4/brightness=0"]],
+        [4, ["0005:057E:2009.0003:green:player-1/brightness=1", "0005:057E:2009.0003:green:player-2/brightness=1", "0005:057E:2009.0003:green:player-3/brightness=1", "0005:057E:2009.0003:green:player-4/brightness=1"]],
+        [5, ["0005:057E:2009.0003:green:player-1/brightness=1", "0005:057E:2009.0003:green:player-2/brightness=0", "0005:057E:2009.0003:green:player-3/brightness=0", "0005:057E:2009.0003:green:player-4/brightness=1"]],
+        [6, ["0005:057E:2009.0003:green:player-1/brightness=1", "0005:057E:2009.0003:green:player-2/brightness=0", "0005:057E:2009.0003:green:player-3/brightness=1", "0005:057E:2009.0003:green:player-4/brightness=0"]],
+        [7, ["0005:057E:2009.0003:green:player-1/brightness=1", "0005:057E:2009.0003:green:player-2/brightness=0", "0005:057E:2009.0003:green:player-3/brightness=1", "0005:057E:2009.0003:green:player-4/brightness=1"]],
+        [8, ["0005:057E:2009.0003:green:player-1/brightness=0", "0005:057E:2009.0003:green:player-2/brightness=1", "0005:057E:2009.0003:green:player-3/brightness=1", "0005:057E:2009.0003:green:player-4/brightness=0"]],
+        [9, ["0005:057E:2009.0003:green:player-1/brightness=1", "0005:057E:2009.0003:green:player-2/brightness=0", "0005:057E:2009.0003:green:player-3/brightness=0", "0005:057E:2009.0003:green:player-4/brightness=0"]]
+      ]
+    },
+    {
+      "name": "Left Joy-Con (hid-nintendo, 057e:2006): no home LED",
+      "driver": "hid-nintendo",
+      "source": "https://github.com/torvalds/linux/blob/master/drivers/hid/hid-nintendo.c (joycon_leds_create)",
+      "leds": ["0005:057E:2006.0004:green:player-1", "0005:057E:2006.0004:green:player-2", "0005:057E:2006.0004:green:player-3", "0005:057E:2006.0004:green:player-4"],
+      "bar": "nintendo",
+      "writes": [
+        [2, ["0005:057E:2006.0004:green:player-1/brightness=1", "0005:057E:2006.0004:green:player-2/brightness=1", "0005:057E:2006.0004:green:player-3/brightness=0", "0005:057E:2006.0004:green:player-4/brightness=0"]]
+      ]
+    },
+    {
+      "name": "Switch 2 pad (hid-nintendo): the LEDs on the input device",
+      "driver": "hid-nintendo",
+      "source": "https://github.com/torvalds/linux/blob/master/drivers/hid/hid-nintendo.c (the Switch 2 pad's LEDs registered on &input->dev, named from dev_name(&input->dev))",
+      "leds": ["input30:green:player-1", "input30:green:player-2", "input30:green:player-3", "input30:green:player-4"],
+      "bar": "nintendo",
+      "writes": [
+        [3, ["input30:green:player-1/brightness=1", "input30:green:player-2/brightness=1", "input30:green:player-3/brightness=1", "input30:green:player-4/brightness=0"]]
+      ]
+    },
+    {
+      "name": "DualShock 3 (hid-sony, 054c:0268)",
+      "driver": "hid-sony",
+      "source": "https://github.com/torvalds/linux/blob/master/drivers/hid/hid-sony.c (sony_leds_init: %s::sony%d; sixaxis_set_leds_from_id's sixaxis_leds)",
+      "leds": ["0003:054C:0268.0005::sony1", "0003:054C:0268.0005::sony2", "0003:054C:0268.0005::sony3", "0003:054C:0268.0005::sony4"],
+      "bar": "ps3",
+      "writes": [
+        [1, ["0003:054C:0268.0005::sony1/brightness=1", "0003:054C:0268.0005::sony2/brightness=0", "0003:054C:0268.0005::sony3/brightness=0", "0003:054C:0268.0005::sony4/brightness=0"]],
+        [2, ["0003:054C:0268.0005::sony1/brightness=0", "0003:054C:0268.0005::sony2/brightness=1", "0003:054C:0268.0005::sony3/brightness=0", "0003:054C:0268.0005::sony4/brightness=0"]],
+        [3, ["0003:054C:0268.0005::sony1/brightness=0", "0003:054C:0268.0005::sony2/brightness=0", "0003:054C:0268.0005::sony3/brightness=1", "0003:054C:0268.0005::sony4/brightness=0"]],
+        [4, ["0003:054C:0268.0005::sony1/brightness=0", "0003:054C:0268.0005::sony2/brightness=0", "0003:054C:0268.0005::sony3/brightness=0", "0003:054C:0268.0005::sony4/brightness=1"]],
+        [5, ["0003:054C:0268.0005::sony1/brightness=1", "0003:054C:0268.0005::sony2/brightness=0", "0003:054C:0268.0005::sony3/brightness=0", "0003:054C:0268.0005::sony4/brightness=1"]],
+        [6, ["0003:054C:0268.0005::sony1/brightness=0", "0003:054C:0268.0005::sony2/brightness=1", "0003:054C:0268.0005::sony3/brightness=0", "0003:054C:0268.0005::sony4/brightness=1"]],
+        [7, ["0003:054C:0268.0005::sony1/brightness=0", "0003:054C:0268.0005::sony2/brightness=0", "0003:054C:0268.0005::sony3/brightness=1", "0003:054C:0268.0005::sony4/brightness=1"]],
+        [8, ["0003:054C:0268.0005::sony1/brightness=1", "0003:054C:0268.0005::sony2/brightness=0", "0003:054C:0268.0005::sony3/brightness=1", "0003:054C:0268.0005::sony4/brightness=1"]],
+        [9, ["0003:054C:0268.0005::sony1/brightness=0", "0003:054C:0268.0005::sony2/brightness=1", "0003:054C:0268.0005::sony3/brightness=1", "0003:054C:0268.0005::sony4/brightness=1"]],
+        [10, ["0003:054C:0268.0005::sony1/brightness=1", "0003:054C:0268.0005::sony2/brightness=1", "0003:054C:0268.0005::sony3/brightness=1", "0003:054C:0268.0005::sony4/brightness=1"]],
+        [11, ["0003:054C:0268.0005::sony1/brightness=1", "0003:054C:0268.0005::sony2/brightness=0", "0003:054C:0268.0005::sony3/brightness=0", "0003:054C:0268.0005::sony4/brightness=0"]]
+      ]
+    },
+    {
+      "name": "PlayStation Navigation controller (hid-sony, 054c:042f): one LED, no player bar",
+      "driver": "hid-sony",
+      "source": "https://github.com/torvalds/linux/blob/master/drivers/hid/hid-sony.c (NAVIGATION_CONTROLLER: led_count 1)",
+      "leds": ["0005:054C:042F.0007::sony1"],
+      "bar": "none",
+      "writes": [
+        [2, []]
+      ]
+    },
+    {
+      "name": "An input device's own keyboard LEDs (input-leds): not a pad's",
+      "driver": "input-leds",
+      "source": "https://github.com/torvalds/linux/blob/master/drivers/input/input-leds.c (%s::%s from the input device's name)",
+      "leds": ["input5::capslock", "input5::numlock", "input5::scrolllock"],
+      "bar": "none",
+      "writes": [
+        [2, []]
+      ]
+    },
+    {
+      "name": "Player 0 (no number) writes nothing",
+      "driver": "xpad",
+      "source": "the rule",
+      "leds": ["xpad0"],
+      "bar": "none",
+      "writes": [
+        [0, []]
+      ]
+    }
+  ],
+  "search": [
+    {
+      "path": "/sys/devices/platform/fc800000.usb/usb1/1-1/1-1:1.0/input/input7/event7",
+      "note": "xpad: up to the USB device",
+      "dirs": ["/sys/devices/platform/fc800000.usb/usb1/1-1/1-1:1.0/input/input7", "/sys/devices/platform/fc800000.usb/usb1/1-1/1-1:1.0/input", "/sys/devices/platform/fc800000.usb/usb1/1-1/1-1:1.0", "/sys/devices/platform/fc800000.usb/usb1/1-1"]
+    },
+    {
+      "path": "/sys/devices/platform/fc800000.usb/usb1/1-1/1-1.4/1-1.4:1.3/0003:054C:0CE6.0004/input/input12/event12",
+      "note": "USB HID: up to the HID device",
+      "dirs": ["/sys/devices/platform/fc800000.usb/usb1/1-1/1-1.4/1-1.4:1.3/0003:054C:0CE6.0004/input/input12", "/sys/devices/platform/fc800000.usb/usb1/1-1/1-1.4/1-1.4:1.3/0003:054C:0CE6.0004/input", "/sys/devices/platform/fc800000.usb/usb1/1-1/1-1.4/1-1.4:1.3/0003:054C:0CE6.0004"]
+    },
+    {
+      "path": "/sys/devices/platform/fe650000.serial/serial1/serial1-0/bluetooth/hci0/hci0:256/0005:057E:2009.0003/input/input20/event20/",
+      "note": "Bluetooth HID, with a trailing slash",
+      "dirs": ["/sys/devices/platform/fe650000.serial/serial1/serial1-0/bluetooth/hci0/hci0:256/0005:057E:2009.0003/input/input20", "/sys/devices/platform/fe650000.serial/serial1/serial1-0/bluetooth/hci0/hci0:256/0005:057E:2009.0003/input", "/sys/devices/platform/fe650000.serial/serial1/serial1-0/bluetooth/hci0/hci0:256/0005:057E:2009.0003"]
+    },
+    {
+      "path": "/sys/devices/virtual/misc/uhid/0005:045E:0B13.0001/input/input20/event11",
+      "note": "Bluetooth LE through uhid",
+      "dirs": ["/sys/devices/virtual/misc/uhid/0005:045E:0B13.0001/input/input20", "/sys/devices/virtual/misc/uhid/0005:045E:0B13.0001/input", "/sys/devices/virtual/misc/uhid/0005:045E:0B13.0001"]
+    },
+    {
+      "path": "/sys/devices/platform/gpio-keys-control/input/input2/event2",
+      "note": "no pad device above it: stops at /sys/devices",
+      "dirs": ["/sys/devices/platform/gpio-keys-control/input/input2", "/sys/devices/platform/gpio-keys-control/input", "/sys/devices/platform/gpio-keys-control", "/sys/devices/platform"]
+    },
+    {
+      "path": "/a/b/c/d/e/f/g/h/i/event1",
+      "note": "never more than six",
+      "dirs": ["/a/b/c/d/e/f/g/h/i", "/a/b/c/d/e/f/g/h", "/a/b/c/d/e/f/g", "/a/b/c/d/e/f", "/a/b/c/d/e", "/a/b/c/d"]
+    },
+    {
+      "path": "event3",
+      "note": "not a path",
+      "dirs": []
+    }
+  ]
+}

@@ -3413,6 +3413,15 @@
     "nano:NanoOverlayRaise.h"
    ]
   },
+  "test/unit/NanoPadLights_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoJson.h",
+    "nano:NanoPadLights.h",
+    "nano:test/unit/nano_test_fs.h",
+    "nano:test/unit/nano_test_util.h"
+   ]
+  },
   "test/unit/NanoPadMerge_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -6211,6 +6220,12 @@
    "needs": {}
   },
   "test/unit/NanoOverlayRaise_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoPadLights_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

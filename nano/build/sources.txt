@@ -347,6 +347,7 @@ test/unit/NanoMonitorMode_test.cpp
 test/unit/NanoNdsBanner_test.cpp
 test/unit/NanoOtaVersion_test.cpp
 test/unit/NanoOverlayRaise_test.cpp
+test/unit/NanoPadLights_test.cpp
 test/unit/NanoPadMerge_test.cpp
 test/unit/NanoRaConfig_test.cpp
 test/unit/NanoRumbleRoute_test.cpp
