@@ -234,6 +234,16 @@ pipeline, less on later runs. Switches: `PANVK_GPL=1` (GPL on),
 `.eds3`, `.m5`. Halo 2's remaining small hitches are mostly the game flipping
 late (`guest flipped ... after its vblank`); not yet compared with MaliSX2.
 
+**Not PanVK: Fable's long first load.** Fable (`4d5300d1`) paused for 40 s
+and more after its intro, on PanVK and on MaliSX2 alike, with the GPU idle
+and the game creating files in hakuX's hard-disk cache (`Partition3`). Game
+Settings > Move Emulator Files to microSD had moved hakuX's `native` folder
+(hard disk, save states, caches) to the card: exFAT mounted `dirsync`,
+reached through FUSE, 94% full. Writes there are slow, and Xbox games fill
+the cache partitions (X/Y/Z, `Partition3` to `5`) on first boot. A fresh
+install without the move keeps the hard disk on internal storage and does
+not pause.
+
 The fork patch is now one file, `patches/arm-gralloc4/0001-anbernic-rg-cube-mali-g57.patch`
 (commit `e53394b1`), made against the series tip; it covers all five fixes.
 
