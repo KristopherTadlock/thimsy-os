@@ -246,6 +246,14 @@ not pause. The cache is on the card on purpose, so it is shared (other
 installs and devices reuse it); the slow fill is a first-boot cost, not a
 driver fault.
 
+Later Fable hung for minutes after frame ~70 with the hard disk on the card,
+on PanVK and on MaliSX2 alike, also on a fresh disk (`debug.hakux.hdd`),
+with no card I/O at all during the hang. With the hard disk on internal
+storage it boots and runs at 30 fps. So it is a file behaviour of hakuX's
+disk on exFAT through FUSE (last step before the hang: Fable sets
+`graphics.big`'s size, writes it, reopens it), not PanVK. Followed up in the
+microSD research.
+
 The fork patch is now one file, `patches/arm-gralloc4/0001-anbernic-rg-cube-mali-g57.patch`
 (commit `e53394b1`), made against the series tip; it covers all five fixes.
 
