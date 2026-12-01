@@ -348,6 +348,24 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
   - DP-A (with variant (a), or with DP-D), phase 3, after phase 1; Nano's DP retry (4e.5) needs it.
   - Phase 6 dock matrix, phase 7 other T820 devices (D8), the Wi-Fi drops (dock plan §11), and the open questions Q1-Q13.
 
+### 1440p from the EDID (build 44 test): done, not tried on the Cube (owner request, 2026-12-01)
+- **Goal:** only one 2560 x 1440 option, with the timing the monitor's EDID lists. The table's 2560x1440 at 59.93 Hz (297 MHz) gave a picture on the KTC H27S17 but none on the Dell AW3423DW.
+- **Done (code and host tests):** `scripts/sprd_drm.py` `EDID1440` (on): a 2560x1440 at 59 to 61 Hz that the EDID lists, at most 297 MHz, is the one 2560x1440 mode; else the table's, as before. Both monitors list 2560x1440 at 59.95 Hz (241.5 MHz), so both get that. vendor_dlkm's `sprd-drm.ko` is `807b35cb...` (`RELEASE_SHA256`). `EDID_1440=0` at build time gives build 43's module (`47ad1bd2...`, the table's timing). display_modes_plan.md section 10; OWNER_DECISIONS_44.md edid1440-1 to 6; `tests/unit/test_sprd_drm_edid1440.py`.
+- **Risk:** 241.5 MHz runs the pixel PLL at 2173.5 MHz. No rate but 2673 MHz has ever given a picture, so both monitors may stay black at 2560 x 1440, and the H27S17 may lose the 1440p it has today.
+- **Device test** (each vendor_dlkm write needs the owner's approval; read it back and check the sha256). Never read `/sys/class/display/dispc1/*` or `/sys/kernel/debug/*dwc3*/mode`.
+  - [ ] 1. Flash the build. `adb shell su -c 'sha256sum /vendor_dlkm/lib/modules/sprd-drm.ko'` gives `807b35cb96f1264de0e036aaf24f5a7423cc9442027121f5abfa8465282ecf4e`.
+  - [ ] 2. adb over wireless debugging, since the USB-C port holds the dock: Developer options > Wireless debugging on, then `adb pair IP:PAIRPORT` with the code it shows, and `adb connect IP:PORT`.
+  - [ ] 3. Before Auto can switch a monitor to 2560 x 1440 at its connect: plug in each monitor once and choose 1920 x 1080 in Output Resolution, then Keep. (A kept choice wins over Auto. Without it, Auto runs the native 2560 x 1440 at every connect, and a black picture there stays black until another resolution is chosen by hand.) Note `adb shell su -c cat /data/system/gammaos_monitor_modes.txt`.
+  - [ ] 4. Start a log: `adb shell su -c 'dmesg -w' > dmesg-<monitor>.txt` (in a second window), and `adb logcat -b all > logcat-<monitor>.txt`.
+  - [ ] 5. The H27S17 first (it works today), then the Dell, each through the same dock or adapter. Plug it in. `adb shell cmd display gammaos-monitor-mode list` shows one 2560x1440 mode, at 60 Hz. `adb shell su -c dmesg | grep 'sprd_dpu_mode_valid.*2560x1440'` shows only `241500 2560 2608 2640 2720 1440 1443 1448 1481 0x60 0x9` lines, and no `297000 2560`.
+  - [ ] 6. `adb shell cmd display gammaos-monitor-mode try 2560 1440 60`. This is a 15 s trial: without `keep` it goes back to 1920 x 1080. Watch the monitor. Pass: a picture within about 3 s, and the monitor's own info screen says 2560 x 1440 at 60 Hz. Then `adb shell cmd display gammaos-monitor-mode keep` and hold 5 minutes: no HOT_UNPLUG, sound plays.
+  - [ ] 7. In the dmesg log, for the switch: `bypass_mode` and `switch to 2560 x 1440`; `use default DPI_CLK_SRC` and `DPI_CLK_SRC = 297000000` (the pixel PLL input); `pixelclock is 241500000`; a `tu = ` line; no `pixelpll clk rate failed`, no `dpi clk rate failed`, no `dpu1 underflow`, no `layer count error`; no `DPTX_HPDSTS_HOT_UNPLUG` in the 15 s. A HOT_UNPLUG 5 to 10 s after the switch, with no picture, is how test 41's 2173.5 MHz failure looked.
+  - [ ] 8. If it passed: sleep and wake once with the monitor at 2560 x 1440; unplug and replug. Then Forget Monitor Resolutions, unplug and replug: Auto picks 2560 x 1440 (native on the H27S17, the 16:9 crop of 3440 x 1440 on the Dell), with a picture.
+  - [ ] 9. If no picture on the H27S17: build with `EDID_1440=0` (or write build 43's vendor_dlkm, `47ad1bd2...`) and check the H27S17 has its 1440p back. The Dell then has no working 1440p either way; the next step would be a pixel PLL retune (dp_modes_feasibility.md E3).
+  - [ ] 10. A 1080p monitor and the Hisense TV: the same modes as build 43 (no 2560x1440), and 1080p60 at the connect.
+  - [ ] 11. Save the logs, `cmd display gammaos-monitor-mode list`, `/sys/class/drm/card0-DP-1/modes` and `/sys/class/drm/card0-DP-1/edid` in `out/dp-evidence/test44/edid1440/<monitor>/`.
+- **(decide)** After the test: keep EDID1440 on for the release, or ship `EDID1440 = False` (edid1440-3, edid1440-4).
+
 ## Packaging
 
 ### Device profiles (device_profiles_plan.md): not started

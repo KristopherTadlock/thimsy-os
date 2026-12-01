@@ -27,21 +27,29 @@
 # mkbootimg.py) and AVB_KEY naming AOSP's testkey_rsa4096.pem.
 # With SYSTEM_IMG (all_modes) the copy in vendor_dlkm is test 42's
 # MOD-Y1-E (sprd_drm.py's defaults: 4K at 30 Hz and 4K at 60 Hz 4:2:0 when the
-# monitor lists them, and fix E) with fix F, the unplug lock (47ad1bd2;
-# IRQ_LOCK = False in sprd_drm.py gives MOD-Y1-E, 6eefac58, again). Recovery's
+# monitor lists them, and fix E) with fix F, the unplug lock, and EDID1440,
+# the monitor's own 2560x1440 timing (807b35cb; EDID_1440=0 gives build 43's
+# 47ad1bd2, and IRQ_LOCK = False in sprd_drm.py with it MOD-Y1-E, 6eefac58,
+# again). Recovery's
 # copy (and vendor_dlkm's without SYSTEM_IMG) is the plain module, which never
 # has the extra modes. Each result
 # must be byte for byte the module sprd_drm.py pins (RELEASE_SHA256; with
 # REFRESH_MODES=1, vendor_dlkm's is held to REFRESH_SHA256), or the build stops.
 #
 # REFRESH_MODES=1 (with SYSTEM_IMG only) puts the DisplayPort driver's test
-# module in vendor_dlkm instead of the release's (47ad1bd2): that one with CEA
-# 1080p50 and 1080p100 (sprd_drm.py's REFRESH_SHA256, f9a237f2;
+# module in vendor_dlkm instead of the release's (807b35cb): that one with CEA
+# 1080p50 and 1080p100 (sprd_drm.py's REFRESH_SHA256, 2c721449;
 # refresh_matching_plan.md phase 2), not run on a Cube yet. That build is named
 # ..._v1.0a_REFRESH.pac, with that version in Settings and REFRESH after the
 # release in Nano's Quick Menu > Device and System Information ("Thimsy 1.0a
 # test 43 REFRESH"), so it never replaces the release's. REFRESH_MODES=0 keeps
 # the release's; unset, the default, follows sprd_drm.py's REFRESH, which is off.
+#
+# EDID_1440=0 (with SYSTEM_IMG) gives vendor_dlkm build 43's module (47ad1bd2;
+# f9a237f2 with REFRESH_MODES=1): the 2560x1440 mode at the mode table's own
+# timing (59.93 Hz, 297 MHz). Unset, the default, follows sprd_drm.py's
+# EDID1440 (on for the build 44 test): a 2560x1440 at about 60 Hz the
+# monitor's EDID lists, when the Cube can drive it, else the table's timing.
 #
 # DOCK_FIX=1, the default, patches the board overlay in dtbo (DTBO and DTBO_B)
 # so a powered USB-C dock can charge the RG Cube and drive its HDMI and USB at
@@ -180,6 +188,21 @@ r = sys.argv[2]; sys.exit(0 if r == "1" or (r == "" and sprd_drm.REFRESH) else 1
 print(sprd_drm.REFRESH_SHA256[:8])' "$ROOT/scripts")"
   echo "REFRESH_MODES=1: the DisplayPort test module ($refresh_sha), not the release's: $THIMSY_BUILD_VERSION" >&2
 fi
+# EDID_1440=0 gives the DisplayPort driver's 2560x1440 the mode table's own timing again (59.93 Hz,
+# 297 MHz: build 43's module, sprd_drm.py's TABLE1440_SHA256). 1 keeps a 2560x1440 at about 60 Hz
+# that the monitor's EDID lists instead, when the Cube can drive it (sprd_drm.py's EDID1440,
+# display_modes_plan.md section 10; not run on a Cube yet). Unset, the default, follows EDID1440,
+# which is on for the build 44 test. Without SYSTEM_IMG (no mode table) it changes nothing.
+EDID_1440="${EDID_1440:-}"
+case "$EDID_1440" in
+  "") unset THIMSY_DP_EDID1440 ;;
+  0) export THIMSY_DP_EDID1440=0 ;;
+  1)
+    [[ -n "${SYSTEM_IMG:-}" ]] || { echo "EDID_1440=1 needs SYSTEM_IMG" >&2; exit 1; }
+    export THIMSY_DP_EDID1440=1
+    ;;
+  *) echo "EDID_1440 must be 0 or 1" >&2; exit 1 ;;
+esac
 DOCK_FIX="${DOCK_FIX:-1}"
 case "$DOCK_FIX" in
   0) ;;

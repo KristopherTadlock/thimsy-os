@@ -32,13 +32,15 @@ sprd_dp_connector_get_modes and _mode_valid (MODES_PATCHES, all_modes only):
         mode at least 1920x1080 at 24 Hz or more, or there is no EDID;
       CEA 1080p120 (297 MHz), when it lists exactly 1920x1080 at 119 Hz or more;
       2560x1440 at 59.93 Hz (297 MHz, through bypass; with WIDE only), when it
-        lists exactly 2560x1440 at 59 Hz or more;
+        lists exactly 2560x1440 at 59 Hz or more; with EDID1440 (on), the
+        EDID's own 2560x1440 at 59 to 61 Hz instead, when it lists one at 297
+        MHz or less, so there is always one 2560x1440 (EDID1440 below);
       CEA 3840x2160 at 30 Hz (297 MHz, through bypass; with UHD only), when it
         lists exactly 3840x2160 at 29 Hz or more;
       CEA 3840x2160 at 60 Hz as YCbCr 4:2:0 (594 MHz; with Y420 only), when it
         lists exactly 3840x2160 at 59 Hz or more and takes 4:2:0 for VIC 97.
     Every one of them runs the pixel PLL at 2673 MHz, the only rate that has
-    given a picture. get_modes adds them after the EDID's modes (without an
+    given a picture (an EDID1440 2560x1440 may not: 241.5 MHz gives 2173.5 MHz). get_modes adds them after the EDID's modes (without an
     EDID, 720p60 and 1080p60 alone) and clears every mode's picture aspect
     ratio, so a CEA mode the EDID lists too merges with the table's. mode_valid
     keeps only a mode whose timings and flags are exactly one of the table's,
@@ -138,6 +140,9 @@ MOD-Y1-E (sha256 6eefac58...): 3840x2160 at 30 Hz (UHD) and at 60 Hz as YCbCr
 the unplug lock to every variant (RELEASE_SHA256: 47ad1bd2... with all_modes,
 ffa6102f... without; neither has run on a Cube yet). Every other variant takes
 explicit arguments.
+EDID1440 (on in the build 44 test; THIMSY_DP_EDID1440=0, build.sh EDID_1440=0, turns it off)
+keeps the EDID's own 2560x1440 instead of the table's (RELEASE_SHA256[True] 807b35cb...; off,
+TABLE1440_SHA256 47ad1bd2..., build 43's). It has not run on a Cube.
 REFRESH (off by default; THIMSY_DP_REFRESH=1, build.sh REFRESH_MODES=1) adds CEA
 1080p50 and 1080p100 for a monitor whose EDID lists them: a test module
 (REFRESH_SHA256) that has not run on a Cube (refresh_matching_plan.md phase 2).
@@ -149,13 +154,17 @@ import sys
 
 MODULE_SHA256 = "4d60c3c021bdd779cd55502b73fbe849eb2e773f7b9671dbd843444d8ce5f932"
 # The modules the release build may write (patch_release), by all_modes. True: test 42's
-# MOD-Y1-E with fix F (build 43, the dock-pull panic), vendor_dlkm's with SYSTEM_IMG. False: the
-# plain module (HPD, the IRQ guard, fix E and fix F), recovery's (vendor_boot) and vendor_dlkm's
-# without SYSTEM_IMG. Neither has run on a Cube yet: fix F changes 15 words of each.
+# MOD-Y1-E with fix F (build 43, the dock-pull panic) and EDID1440 (build 44 test: the EDID's own
+# 2560x1440), vendor_dlkm's with SYSTEM_IMG. False: the plain module (HPD, the IRQ guard, fix E and
+# fix F), recovery's (vendor_boot) and vendor_dlkm's without SYSTEM_IMG. Neither has run on a Cube
+# yet: fix F changes 15 words of each, EDID1440 64 more words of the first.
 RELEASE_SHA256 = {
-    True: "47ad1bd2a3b43483278be1da1edb7075824f5470976b734b797eb51494efc20e",
+    True: "807b35cb96f1264de0e036aaf24f5a7423cc9442027121f5abfa8465282ecf4e",
     False: "ffa6102f671fc91bd6391e6752ab687a8ce2fc0b964ac7f214b348295f34730c",
 }
+# The release's all_modes module with EDID1440 off (build.sh EDID_1440=0): build 43's module, the
+# table's 2560x1440 at 59.93 Hz (MOD-Y1-E with fix F). Without all_modes EDID1440 changes nothing.
+TABLE1440_SHA256 = "47ad1bd2a3b43483278be1da1edb7075824f5470976b734b797eb51494efc20e"
 # The same without fix F (IRQ_LOCK = False), the pins up to build 42. True: test 42's MOD-Y1-E, the
 # module on the RG Cube in test 42 (out/dp-evidence/test42/irqfix/NOTES.md). False: the plain module
 # before fix F, which replaced test 41's recovery module (4c2b7eb7..., before the IRQ guard and fix
@@ -165,9 +174,11 @@ RELEASE_NOLOCK_SHA256 = {
     False: "c7e8c8295939b6a91904239186778af2e5ed266d385807bb1be1d9c633162ea2",
 }
 # The test module build.sh REFRESH_MODES=1 writes instead of the release's: the release's with
-# REFRESH (1080p50 and 1080p100, refresh_matching_plan.md phase 2), fix F included (8d85f3fc
-# without it). It has not run on a Cube.
-REFRESH_SHA256 = "f9a237f27c6371f3d37b22282a9938f6224fa564586b2732e9b92f19639c00b0"
+# REFRESH (1080p50 and 1080p100, refresh_matching_plan.md phase 2), fix F and EDID1440 included
+# (f9a237f2, REFRESH_TABLE1440_SHA256, with EDID_1440=0; 8d85f3fc without fix F either). It has not
+# run on a Cube.
+REFRESH_SHA256 = "2c72144952620437b621d250e7258ff83bd4edfc66706ab19d6b8468b413f83c"
+REFRESH_TABLE1440_SHA256 = "f9a237f27c6371f3d37b22282a9938f6224fa564586b2732e9b92f19639c00b0"
 TEXT_OFFSET = 0x30000   # .text in the module file
 NOP = 0xd503201f
 
@@ -1153,9 +1164,130 @@ REFRESH_WORDS = [
     (0x2497c, 1, 0x528000cc, 0x5280010c),   # mov w12, #6 -> #8 (MODE_FILTER)
 ]
 
+# EDID1440: one 2560x1440 mode, its timing from the EDID (owner, 2026-12-01; display_modes_plan.md
+# section 10). The table's 2560x1440 at 59.93 Hz (297 MHz, htotal 3346) gave a picture on the KTC
+# H27S17, but none on a Dell AW3423DW, which lists 2560x1440 at 59.95 Hz CVT-RB (241.5 MHz, htotal
+# 2720) and seems to take only a timing it lists. Now, when the EDID lists a 2560x1440 mode at 59 to
+# 61 Hz (rounded as DRM's vrefresh) that the 1440p bypass path can drive, that mode is the one
+# 2560x1440 the connector keeps, and the table's record is not added; else the record is added as
+# before. Exactly one 2560x1440 mode either way.
+#
+# "Can drive": the pixel clock is at most 297 MHz (bypass halves it, and the pixel PLL's formula,
+# 9 * floor(297 / p) * p with p = clock / 2, needs p <= 148.5 MHz); the flags are sync polarities
+# only (no interlace, double scan, composite sync or 3D); hsync_start, hsync_end and htotal are even
+# (bypass and the DPTX's dual pixel mode take two pixels per clock). The link check (0x8db8) still
+# drops it when the trained link can't carry it, as it drops the table's 297 MHz timing. The first
+# such mode on the connector's list wins: the EDID's detailed timings come first, its preferred one
+# before the rest. A clock that doesn't divide 297 MHz (241.5 MHz: p = 120.75 MHz, pixel PLL
+# 2173.5 MHz) has never run in bypass; outside bypass such rates (2493 and 2173.5 MHz) gave no
+# signal in test 41 (finding 4). 3440x1440 is not added: it needs about 320 MHz.
+#
+# - GET_MODES's "add it" (0x20364, every record whose gate opens) goes to EDID1440_PICK first. For
+#   the 2560x1440 record (x21 = 0x22890) with an EDID it walks the connector's list for that mode;
+#   if it finds one, it sets bit 0 of its type (DRM_MODE_TYPE_BUILTIN, which nothing in kernel 5.4
+#   sets) and its vrefresh, and skips the record. Anything else is added as before. DRM's merge of
+#   equal probed modes (drm_connector_list_update) keeps the bit: it copies the mode into a stale
+#   one, or ORs the types, or ORs them before it copies a preferred one.
+# - MODE_FILTER's "not in the table" (0x249dc, b 0x8dd8) goes to EDID1440_MARK: a mode with that
+#   bit, 2560x1440 and at most 297 MHz again, gets type 0x60 (driver and user-defined, as the
+#   table's 1440p; the bit is gone) and goes on to the link and width checks; any other is
+#   MODE_CLOCK_HIGH as before.
+#
+# Caves: dpu_flip.1514 (0x20c60-0x20d1b, around its relocation at 0x20cb4, which stays and is
+# jumped over) and dpu_dpi_init.1513 (0x20b74-0x20bb3, between its readl alternative at 0x20b70 and
+# its first relocation at 0x20bcc). Both are sharkl5's display controller functions
+# (dpu_lite_r2p0_core_ops, like GET_MODES's dpu_init.1506), reached only through their CFI slots
+# (0x3f2f4, 0x3f490). x9-x17 are free at 0x20364 (it loads x0 and x9-x10 itself) and x13-x14 at
+# MODE_FILTER's end; w10 is the clock there. On (the default) only with all_modes and WIDE.
+# EDID1440 = False, or build.sh EDID_1440=0, gives the table's timing again (build 43's module,
+# TABLE1440_SHA256).
+EDID1440 = True   # the EDID's 2560x1440 at about 60 Hz when it lists one the Cube can drive
+EDID1440_PICK = [
+    (0x20c60, [0xf800865e, 0xa9bd7bfd, 0xf9000bf5, 0xa9024ff4, 0x910003fd, 0x12001c48, 0x2a0203f5,
+               0xaa0103f4, 0xaa0003f3, 0x7100091f, 0xb9016c1f, 0x540000c3, 0xb9416a68, 0x7100051f,
+               0x5400006b, 0x52800028, 0xb9016268, 0x3940b268, 0x7100091f, 0x54000061, 0xaa1303e0],
+              [0x1000e189,              # adr  x9, 0x22890         (the 2560x1440 record)
+               0xeb0902bf,              # cmp  x21, x9
+               0x54000561,              # b.ne 0x20d14             (another record: add it)
+               0xb4000554,              # cbz  x20, 0x20d14        (no EDID: add it)
+               0xb4000537,              # cbz  x23, 0x20d14        (no list head yet: add it)
+               0xf94002ec,              # ldr  x12, [x23]          (the first mode)
+               0xeb17019f,              # 0x20c78: cmp x12, x23
+               0x540004c0,              # b.eq 0x20d14             (back at the head: none, add the record)
+               0xb9403d8d,              # ldr  w13, [x12, #60]     (hdisplay)
+               0x712801bf,              # cmp  w13, #0xa00
+               0x54000421,              # b.ne 0x20d0c             (not 2560 wide: next)
+               0xb940518d,              # ldr  w13, [x12, #80]     (vdisplay)
+               0x711681bf,              # cmp  w13, #0x5a0
+               0x540003c1,              # b.ne 0x20d0c             (not 1440 high: next)
+               0xb940658d,              # ldr  w13, [x12, #100]    (flags)
+               0x53047dad,              # lsr  w13, w13, #4
+               0x3500036d,              # cbnz w13, 0x20d0c        (more than sync polarities: next)
+               0x2948398d,              # ldp  w13, w14, [x12, #64] (hsync_start, hsync_end)
+               0x2a0e01ad,              # orr  w13, w13, w14
+               0xb940498e,              # ldr  w14, [x12, #72]     (htotal)
+               0x14000002]),            # b    0x20cb8             (over the relocation at 0x20cb4)
+    (0x20cb8, [0xf9400269, 0x2a1f03e8, 0x72001ebf, 0x9100b129, 0xb9000128, 0xf9400269, 0x91010129,
+               0xb9000128, 0xf9400269, 0x9101c129, 0xb9000128, 0xf9400269, 0x91028129, 0xb9000128,
+               0xf9400269, 0x91034129, 0xb9000128, 0xf9400269, 0x91040129, 0xb9000128, 0xf9400269,
+               0x9104c129, 0xb9000128, 0xf9400269, 0x91058129],
+              [0x2a0e01ad,              # orr  w13, w13, w14
+               0x3700028d,              # tbnz w13, #0, 0x20d0c    (an odd horizontal value: next)
+               0xb940398d,              # ldr  w13, [x12, #56]     (clock, kHz)
+               0x5291050f,              # mov  w15, #0x8828
+               0x72a0008f,              # movk w15, #0x4, lsl #16  (297000)
+               0x6b0f01bf,              # cmp  w13, w15
+               0x540001e8,              # b.hi 0x20d0c             (above 297 MHz: next)
+               0xb9405d8f,              # ldr  w15, [x12, #92]     (vtotal)
+               0x1b0f7dce,              # mul  w14, w14, w15
+               0x52807d0f,              # mov  w15, #1000
+               0x1b0f7dad,              # mul  w13, w13, w15
+               0x0b4e05ad,              # add  w13, w13, w14, lsr #1
+               0x1ace09ad,              # udiv w13, w13, w14       (Hz, rounded; by 0 gives 0)
+               0x5100edaf,              # sub  w15, w13, #59
+               0x710009ff,              # cmp  w15, #2
+               0x540000c8,              # b.hi 0x20d0c             (not 59 to 61 Hz: next)
+               0xb940358f,              # ldr  w15, [x12, #52]     (type)
+               0x320001ef,              # orr  w15, w15, #0x1      (the EDID's 1440p: BUILTIN)
+               0xb900358f,              # str  w15, [x12, #52]
+               0xb900b58d,              # str  w13, [x12, #180]    (vrefresh)
+               0x17fffdba,              # b    0x203f0             (the next record; this one not added)
+               0xf940018c,              # 0x20d0c: ldr x12, [x12]  (next)
+               0x17ffffda,              # b    0x20c78
+               0xf9400260,              # 0x20d14: ldr x0, [x19]   (0x20364's word)
+               0x17fffd94]),            # b    0x20368             (add the record, as before)
+]
+EDID1440_MARK = (0x20b74,
+                 [0xf9400269, 0x120f7908, 0x9107c129, 0xb9000128, 0x29482269, 0xf940026a, 0xb9403e6b,
+                  0x2a092108, 0x9107d149, 0x2a0b5108, 0xb9000128, 0x294a2269, 0xb9404e6a, 0xf940026b,
+                  0x2a092108, 0x2a0a5108],
+                 [0xb940366d,           # ldr  w13, [x19, #52]     (type)
+                  0x360001cd,           # tbz  w13, #0, 0x20bb0    (not GET_MODES's pick: drop it)
+                  0xb9403e6d,           # ldr  w13, [x19, #60]     (hdisplay)
+                  0x712801bf,           # cmp  w13, #0xa00
+                  0x54000161,           # b.ne 0x20bb0
+                  0xb940526d,           # ldr  w13, [x19, #80]     (vdisplay)
+                  0x711681bf,           # cmp  w13, #0x5a0
+                  0x54000101,           # b.ne 0x20bb0
+                  0x5291050d,           # mov  w13, #0x8828
+                  0x72a0008d,           # movk w13, #0x4, lsl #16  (297000)
+                  0x6b0d015f,           # cmp  w10, w13            (w10: the clock, kHz)
+                  0x54000088,           # b.hi 0x20bb0
+                  0x52800c0d,           # mov  w13, #0x60          (driver and user-defined; BUILTIN gone)
+                  0xb900366d,           # str  w13, [x19, #52]
+                  0x17ffa083,           # b    0x8db8              (the link and width checks)
+                  0x17ffa08a])          # 0x20bb0: b 0x8dd8        (MODE_CLOCK_HIGH)
+EDID1440_PATCHES = EDID1440_PICK + [EDID1440_MARK]
+# (address of the patch, index of the word, the word without EDID1440 and with it); no other swap
+# touches these two words.
+EDID1440_WORDS = [
+    (0x202b4, 44, 0xf9400260, 0x1400023f),  # ldr x0, [x19] -> b 0x20c60 (GET_MODES: "add it")
+    (0x2497c, 24, 0x17ff90ff, 0x17fff066),  # b 0x8dd8 -> b 0x20b74 (MODE_FILTER: not in the table)
+]
+
 
 def patches(all_modes, wide=None, wide_mp=None, uhd=None, y420=None, y420_guard=None,
-            irq_mask=None, refresh=None, irq_lock=None):
+            irq_mask=None, refresh=None, irq_lock=None, edid1440=None):
     """Every (address, original words, patched words), in address order.
 
     wide, wide_mp, uhd and y420 default to WIDE, WIDE_MP, UHD and Y420; wide needs all_modes,
@@ -1164,8 +1296,10 @@ def patches(all_modes, wide=None, wide_mp=None, uhd=None, y420=None, y420_guard=
     untested variant. irq_mask defaults to IRQ_MASK (fix E, in every variant); False gives test
     42's modules up to MOD-Y1. refresh defaults to REFRESH (False); True adds 1080p50 and
     1080p100 (an untested test module) and needs y420. irq_lock defaults to IRQ_LOCK (fix F, in
-    every variant); False gives the modules before it. So patches(True) is MOD-Y1-E with fix F,
-    patches(False) recovery's."""
+    every variant); False gives the modules before it. edid1440 defaults to EDID1440 (on) and needs
+    wide: the EDID's own 2560x1440 at about 60 Hz instead of the table's, when the EDID lists one;
+    False gives the table's timing (build 43's modules). So patches(True) is MOD-Y1-E with fix F and
+    EDID1440, patches(False) recovery's."""
     y420_guard = Y420_GUARDED if y420_guard is None else y420_guard
     wide = WIDE if wide is None else wide
     wide_mp = WIDE_MP if wide_mp is None else wide_mp
@@ -1177,6 +1311,8 @@ def patches(all_modes, wide=None, wide_mp=None, uhd=None, y420=None, y420_guard=
     refresh = REFRESH if refresh is None else refresh
     refresh = bool(refresh and y420)
     irq_lock = IRQ_LOCK if irq_lock is None else irq_lock
+    edid1440 = EDID1440 if edid1440 is None else edid1440
+    edid1440 = bool(edid1440 and all_modes and wide)
     table = PATCHES + HPD_PATCHES + IRQ_GUARD_PATCHES
     if irq_mask:
         table = [t for t in table if t[0] != IRQ_MASK_OFF[0]] + IRQ_MASK_PATCHES
@@ -1185,7 +1321,7 @@ def patches(all_modes, wide=None, wide_mp=None, uhd=None, y420=None, y420_guard=
     if all_modes:
         table = table + ALL_MODES_PATCHES
         if wide:
-            table = table + WIDE_PATCHES
+            table = table + WIDE_PATCHES + (EDID1440_PATCHES if edid1440 else [])
             if wide_mp:
                 table = [t for t in table if t[0] != 0x90f4] + WIDE_MP_PATCHES
                 if uhd:
@@ -1198,7 +1334,7 @@ def patches(all_modes, wide=None, wide_mp=None, uhd=None, y420=None, y420_guard=
     if all_modes:
         swaps = swaps + (ALL_MODES_WORDS + ([] if wide else NREC_WORDS) + (UHD_WORDS if uhd else [])
                  + (Y420_WORDS if y420 else []) + (Y420_GUARD_WORDS if y420 and y420_guard else [])
-                 + (REFRESH_WORDS if refresh else []))
+                 + (REFRESH_WORDS if refresh else []) + (EDID1440_WORDS if edid1440 else []))
     out = []
     for addr, old, new in sorted(table):
         for site, index, without, with_ in swaps:
@@ -1212,14 +1348,14 @@ def patches(all_modes, wide=None, wide_mp=None, uhd=None, y420=None, y420_guard=
 
 
 def patch_module(ko, all_modes=None, wide=None, wide_mp=None, uhd=None, y420=None,
-                 y420_guard=None, irq_mask=None, refresh=None, irq_lock=None):
+                 y420_guard=None, irq_mask=None, refresh=None, irq_lock=None, edid1440=None):
     if all_modes is None:
         all_modes = os.environ.get("THIMSY_DP_ALL_MODES") == "1"
     if hashlib.sha256(ko).hexdigest() != MODULE_SHA256:
         sys.exit("sprd-drm.ko is not the 1.2 module this patch is for")
     ko = bytearray(ko)
     for addr, old, new in patches(all_modes, wide, wide_mp, uhd, y420, y420_guard, irq_mask,
-                                  refresh, irq_lock):
+                                  refresh, irq_lock, edid1440):
         off = TEXT_OFFSET + addr
         n = len(old)
         if list(struct.unpack_from("<%dI" % n, ko, off)) != old:
@@ -1228,7 +1364,7 @@ def patch_module(ko, all_modes=None, wide=None, wide_mp=None, uhd=None, y420=Non
     return bytes(ko)
 
 
-def patch_release(ko, all_modes=None, refresh=None):
+def patch_release(ko, all_modes=None, refresh=None, edid1440=None):
     """The release build's patch: patch_module with the defaults (all_modes from
     THIMSY_DP_ALL_MODES when None), the stock module in (MODULE_SHA256), and out exactly the
     module RELEASE_SHA256 pins for all_modes (RELEASE_NOLOCK_SHA256 with IRQ_LOCK off); else exit.
@@ -1236,18 +1372,30 @@ def patch_release(ko, all_modes=None, refresh=None):
     refresh (when None: THIMSY_DP_REFRESH, 1 or 0 from build.sh REFRESH_MODES, else REFRESH) adds
     REFRESH with all_modes, and the result must then be the module REFRESH_SHA256 pins (with fix
     F: REFRESH with IRQ_LOCK off has no pin and stops); without all_modes (recovery) it changes
-    nothing."""
+    nothing. edid1440 (when None: THIMSY_DP_EDID1440, 1 or 0 from build.sh EDID_1440, else
+    EDID1440) picks the EDID's 2560x1440 with all_modes; off, the result must be TABLE1440_SHA256's
+    module (REFRESH_TABLE1440_SHA256's with refresh; with IRQ_LOCK off, RELEASE_NOLOCK_SHA256's,
+    and EDID1440 with IRQ_LOCK off has no pin and stops)."""
     if all_modes is None:
         all_modes = os.environ.get("THIMSY_DP_ALL_MODES") == "1"
     if refresh is None:
         env = os.environ.get("THIMSY_DP_REFRESH", "")
         refresh = REFRESH if env == "" else env == "1"
+    if edid1440 is None:
+        env = os.environ.get("THIMSY_DP_EDID1440", "")
+        edid1440 = EDID1440 if env == "" else env == "1"
     refresh = bool(refresh and all_modes)
-    out = patch_module(ko, bool(all_modes), refresh=refresh)
+    edid1440 = bool(edid1440 and all_modes)
+    out = patch_module(ko, bool(all_modes), refresh=refresh, edid1440=edid1440)
     pins = RELEASE_SHA256 if IRQ_LOCK else RELEASE_NOLOCK_SHA256
-    want = REFRESH_SHA256 if refresh else pins[bool(all_modes)]
+    if refresh:
+        want = REFRESH_SHA256 if edid1440 else REFRESH_TABLE1440_SHA256
+    elif all_modes and not edid1440 and IRQ_LOCK:
+        want = TABLE1440_SHA256
+    else:
+        want = pins[bool(all_modes)]
     if hashlib.sha256(out).hexdigest() != want:
         what = "the REFRESH test module" if refresh else "the release's module"
-        sys.exit("sprd-drm.ko: the patch (all_modes=%s) no longer gives %s %s..."
-                 % (bool(all_modes), what, want[:8]))
+        sys.exit("sprd-drm.ko: the patch (all_modes=%s, edid1440=%s) no longer gives %s %s..."
+                 % (bool(all_modes), edid1440, what, want[:8]))
     return out

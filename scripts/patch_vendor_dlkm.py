@@ -6,9 +6,11 @@
 
 Applies sprd_drm.py's patch to the copy the kernel loads at boot (sprd_drm.patch_release: the result
 must be, byte for byte, the module sprd_drm.RELEASE_SHA256 pins, with THIMSY_DP_ALL_MODES=1 MOD-Y1-E
-as tested on the RG Cube in test 42 plus fix F (the unplug lock, build 43, not run on a Cube yet),
-or the build stops; with THIMSY_DP_REFRESH=1 too, build.sh
-REFRESH_MODES=1, the untested test module sprd_drm.REFRESH_SHA256 pins). vendor_dlkm is a compressed
+as tested on the RG Cube in test 42 plus fix F (the unplug lock, build 43) and EDID1440 (the
+monitor's own 2560x1440, build 44 test), neither run on a Cube yet, or the build stops; with
+THIMSY_DP_EDID1440=0, build.sh EDID_1440=0, build 43's module sprd_drm.TABLE1440_SHA256 pins; with
+THIMSY_DP_REFRESH=1 too, build.sh REFRESH_MODES=1, the untested test module sprd_drm.REFRESH_SHA256
+pins, or REFRESH_TABLE1440_SHA256 with EDID_1440=0). vendor_dlkm is a compressed
 EROFS image, so it is rebuilt (erofs_image.py). vendor_dlkm has no verity.
 
 The charger manager gets sprd_cm.py's CM12 (PDHUB and PD10W): an SDP behind a USB PD hub or AMA

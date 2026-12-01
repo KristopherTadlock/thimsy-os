@@ -445,11 +445,12 @@ class SprdDrm(util.TestCase):
     """The patch without the 4K switches: UHD and Y420 are pinned off here, so "the default" in
     these tests is MOD-M's family. The shipped default (UHD and Y420 on) is SprdDrmUhdY420's.
     Fix F (IRQ_LOCK) is pinned off too, so these are the modules test 42 built; SprdDrmIrqLock
-    tests fix F on top of them."""
+    tests fix F on top of them. EDID1440 (build 44 test) is pinned off as well;
+    test_sprd_drm_edid1440.py tests it."""
 
     def setUp(self):
         super().setUp()
-        pin = mock.patch.multiple(sprd_drm, UHD=False, Y420=False, IRQ_LOCK=False)
+        pin = mock.patch.multiple(sprd_drm, UHD=False, Y420=False, IRQ_LOCK=False, EDID1440=False)
         pin.start()
         self.addCleanup(pin.stop)
 
@@ -1785,12 +1786,13 @@ UHD_Y420_ADRS = {0x24a30: 0x228e0, 0x24a3c: 0x249e0, 0x24a44: 0x228e0, 0x24a50: 
 
 
 class SprdDrmUhdY420(util.TestCase):
-    """The 4K30 (UHD) and 4K60 YCbCr 4:2:0 (Y420) switches. Fix F (IRQ_LOCK) is pinned off here, so
-    the default is test 42's MOD-Y1-E; the release's pins (with fix F) are SprdDrmIrqLock's."""
+    """The 4K30 (UHD) and 4K60 YCbCr 4:2:0 (Y420) switches. Fix F (IRQ_LOCK) and EDID1440 are pinned
+    off here, so the default is test 42's MOD-Y1-E; the release's pins (with fix F) are
+    SprdDrmIrqLock's, EDID1440's test_sprd_drm_edid1440.py's."""
 
     def setUp(self):
         super().setUp()
-        pin = mock.patch.object(sprd_drm, "IRQ_LOCK", False)
+        pin = mock.patch.multiple(sprd_drm, IRQ_LOCK=False, EDID1440=False)
         pin.start()
         self.addCleanup(pin.stop)
         # The release's module whatever the caller's THIMSY_DP_REFRESH (build.sh REFRESH_MODES) is.
@@ -1957,8 +1959,10 @@ IRQ_LOCK_DISASSEMBLY = {
 }
 IRQ_LOCK_SITES = set(IRQ_LOCK_DISASSEMBLY) | {0x8a94}
 IRQ_LOCK_CAVES = [(0x328d4, 0x328f4), (0x32a10, 0x32a24)]
-# The release's modules with fix F: all_modes (MOD-Y1-E with fix F) and recovery's plain one.
+# The release's modules with fix F: all_modes (MOD-Y1-E with fix F, build 43's) and recovery's plain one.
 RELEASE_F_SHA256 = "47ad1bd2a3b43483278be1da1edb7075824f5470976b734b797eb51494efc20e"
+# MOD-Y1-E with fix F and EDID1440 (the monitor's own 2560x1440, build 44 test): the all_modes default.
+RELEASE_EDID1440_SHA256 = "807b35cb96f1264de0e036aaf24f5a7423cc9442027121f5abfa8465282ecf4e"
 PLAIN_F_SHA256 = "ffa6102f671fc91bd6391e6752ab687a8ce2fc0b964ac7f214b348295f34730c"
 # What a fake module's bl words at 0x37528 and 0x37924 call in the model (+4 MB and -32 KB away).
 MUTEX_LOCK, MUTEX_UNLOCK = 0x37528 + 0x400000, 0x37924 - 0x8000
@@ -2137,7 +2141,8 @@ class SprdDrmIrqLock(util.TestCase):
         MOD-Y1-E and the plain one). The wiring is checked on a stand-in module, so a fresh clone
         without the stock one checks it too (the fake module can't hold UHD and Y420's overlapping
         sites, so they are off here)."""
-        self.assertEqual(sprd_drm.RELEASE_SHA256, {True: RELEASE_F_SHA256, False: PLAIN_F_SHA256})
+        self.assertEqual(sprd_drm.RELEASE_SHA256, {True: RELEASE_EDID1440_SHA256, False: PLAIN_F_SHA256})
+        self.assertEqual(sprd_drm.TABLE1440_SHA256, RELEASE_F_SHA256)
         self.assertEqual(sprd_drm.RELEASE_NOLOCK_SHA256, {True: Y420_NOGUARD_SHA256, False: PLAIN_SHA256})
         self.assertIn("out = {MODULE: patch_release, ",
                       util.slurp(os.path.join(util.ROOT, "scripts", "patch_vendor_dlkm.py"), text=True))
@@ -2145,13 +2150,16 @@ class SprdDrmIrqLock(util.TestCase):
                       util.slurp(os.path.join(util.ROOT, "scripts", "patch_vendor_boot.py"), text=True))
         ko, sha = fake_module()
         never = {True: "1" * 64, False: "1" * 64}
-        with mock.patch.multiple(sprd_drm, MODULE_SHA256=sha, UHD=False, Y420=False):
+        # EDID1440 is off here too (its caves aren't in the stand-in); with it off and fix F on, the
+        # all_modes pin is TABLE1440_SHA256 (test_sprd_drm_edid1440.py checks the wiring with it on).
+        with mock.patch.multiple(sprd_drm, MODULE_SHA256=sha, UHD=False, Y420=False, EDID1440=False):
             for lock in (True, False):
                 name, other = ("RELEASE_SHA256", "RELEASE_NOLOCK_SHA256")[::1 if lock else -1]
                 for all_modes in (True, False):
                     out = sprd_drm.patch_module(ko, all_modes, irq_lock=lock)
                     pins = {all_modes: hashlib.sha256(out).hexdigest(), not all_modes: "0" * 64}
-                    with mock.patch.multiple(sprd_drm, IRQ_LOCK=lock, **{name: pins, other: never}):
+                    table = {"TABLE1440_SHA256": pins[True] if lock else "1" * 64}
+                    with mock.patch.multiple(sprd_drm, IRQ_LOCK=lock, **{name: pins, other: never}, **table):
                         self.assertEqual(sprd_drm.patch_release(ko, all_modes), out)
                         env = {"THIMSY_DP_ALL_MODES": "1" if all_modes else "0"}
                         with mock.patch.dict(os.environ, env):
@@ -2169,18 +2177,28 @@ class SprdDrmIrqLock(util.TestCase):
         (patch_vendor_boot.py, all_modes=False) and vendor_dlkm without SYSTEM_IMG get the plain
         module with fix F. Neither has run on a Cube. With IRQ_LOCK = False they are MOD-Y1-E (the
         module test 42 passed on the RG Cube, out/dp-evidence/test42/irqfix/NOTES.md) and the plain
-        module before fix F; REFRESH has a pin only with fix F."""
+        module before fix F; REFRESH has a pin only with fix F. EDID1440 (on, the build 44 test) adds the
+        monitor's own 2560x1440 to vendor_dlkm's; EDID_1440=0 (THIMSY_DP_EDID1440=0) gives build 43's
+        MOD-Y1-E with fix F, and only that has a pin without fix F."""
         ko = self.stock()
+        os.environ.pop("THIMSY_DP_EDID1440", None)
         with mock.patch.dict(os.environ, {"THIMSY_DP_ALL_MODES": "1"}):
-            self.assertEqual(hashlib.sha256(sprd_drm.patch_module(ko)).hexdigest(), RELEASE_F_SHA256)
-            self.assertEqual(hashlib.sha256(sprd_drm.patch_release(ko)).hexdigest(), RELEASE_F_SHA256)
+            self.assertEqual(hashlib.sha256(sprd_drm.patch_module(ko)).hexdigest(), RELEASE_EDID1440_SHA256)
+            self.assertEqual(hashlib.sha256(sprd_drm.patch_release(ko)).hexdigest(), RELEASE_EDID1440_SHA256)
             self.assertEqual(hashlib.sha256(sprd_drm.patch_release(ko, all_modes=False)).hexdigest(), PLAIN_F_SHA256)
-            with mock.patch.object(sprd_drm, "IRQ_LOCK", False):
-                self.assertEqual(hashlib.sha256(sprd_drm.patch_release(ko)).hexdigest(), Y420_NOGUARD_SHA256)
-                self.assertEqual(hashlib.sha256(sprd_drm.patch_release(ko, all_modes=False)).hexdigest(),
-                                 PLAIN_SHA256)
-                with self.assertRaises(SystemExit):
-                    sprd_drm.patch_release(ko, refresh=True)
+            with mock.patch.dict(os.environ, {"THIMSY_DP_EDID1440": "0"}):
+                self.assertEqual(hashlib.sha256(sprd_drm.patch_module(ko, edid1440=False)).hexdigest(), RELEASE_F_SHA256)
+                self.assertEqual(hashlib.sha256(sprd_drm.patch_release(ko)).hexdigest(), RELEASE_F_SHA256)
+                self.assertEqual(hashlib.sha256(sprd_drm.patch_release(ko, refresh=True)).hexdigest(),
+                                 sprd_drm.REFRESH_TABLE1440_SHA256)
+                with mock.patch.object(sprd_drm, "IRQ_LOCK", False):
+                    self.assertEqual(hashlib.sha256(sprd_drm.patch_release(ko)).hexdigest(), Y420_NOGUARD_SHA256)
+                    self.assertEqual(hashlib.sha256(sprd_drm.patch_release(ko, all_modes=False)).hexdigest(),
+                                     PLAIN_SHA256)
+                    with self.assertRaises(SystemExit):
+                        sprd_drm.patch_release(ko, refresh=True)
+            with mock.patch.object(sprd_drm, "IRQ_LOCK", False), self.assertRaises(SystemExit):
+                sprd_drm.patch_release(ko)
             self.assertEqual(hashlib.sha256(sprd_drm.patch_release(ko, refresh=True)).hexdigest(),
                              sprd_drm.REFRESH_SHA256)
         with mock.patch.dict(os.environ, {"THIMSY_DP_ALL_MODES": "0"}):

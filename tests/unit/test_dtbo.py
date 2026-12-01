@@ -1462,7 +1462,7 @@ class Build(util.TestCase):
         # The .pac's name comes after it.
         self.assertGreater(text.index('pac="$OUT/RG_Cube_Thimsy_OS_v$VERSION$VARIANT.pac"'), start)
         b144 = util.slurp(os.path.join(util.SCRIPTS, "build_144.sh"), text=True)
-        self.assertRegex(b144, r"for v in [A-Z_ ]* PR_SWAP [A-Z_ ]*; do")
+        self.assertRegex(b144, r"for v in [A-Z_0-9 ]* PR_SWAP [A-Z_0-9 ]*; do")
 
     def test_all_modes_only_with_the_1_4_4_system(self):
         text = util.slurp(os.path.join(util.SCRIPTS, "build.sh"), text=True)
