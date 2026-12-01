@@ -1,13 +1,15 @@
 # RetroArch slang presets as global shaders, on Android and Linux
 
-Date: 2026-11-30, revised the same day after review. Status: **design only. Linux v1, tackled at the first Linux build (OA-74); not implemented, and no code is written for it** (OA-36: code is written now and compiled at the build window, but OA-74 asks for the design alone). Nothing here has been built or run. A claim not checked against a cited source is marked *(unverified)*.
+Date: 2026-11-30, revised the same day after review, and again for the owner's Parameters sub-menu (OA-74, section 9). Status: **design only. Linux v1, tackled at the first Linux build (OA-74); not implemented, and no code is written for it** (OA-36: code is written now and compiled at the build window, but OA-74 asks for the design alone). Nothing here has been built or run. A claim not checked against a cited source is marked *(unverified)*.
 
 ## In brief
 
-- **What it does.** Any RetroArch `.slangp` preset (and a legacy `.glslp`) can be chosen as the global shader on Android and on Linux. A preset draws on the game's own picture by default (`surface`). One line in its source, `#pragma thimsy_target composition`, makes it draw over the whole screen instead.
+- **What it does.** Any RetroArch `.slangp` preset (and a legacy `.glslp`) can be chosen as the global shader on Android and on Linux. A preset draws on the game's own picture by default (`surface`). One line in its source, `#pragma thimsy_target composition`, makes it draw over the whole screen instead. So does the preset key `thimsy_target = "composition"`.
+- **The Parameters sub-menu (OA-74).** Global Shaders > Parameters gets, for the custom preset that is on, an **Apply To** row with two options, **Just Games** (surface) and **Whole Screen** (composition), and one slider per `#pragma parameter`. Both are saved per preset in Nano's own override file, never in the preset or shader files. Reset to Defaults returns both to the preset's own. A change is a runtime input: nothing recompiles (section 9).
+- **Order of precedence for the target:** the menu's choice, then the preset key, then the pragma, then `surface` (3.6).
 - **How.** One compiler, `thimsy-shaderc`, turns a preset into a cached **bundle**: GLSL ES source per pass, plus a manifest that says how to bind and size everything. SPIR-V exists only inside the compiler, so no device needs Vulkan. The runners on both builds only draw what the bundle says.
-- **Where the shared code lives.** `nano/shaderc/` (the compiler), `nano/shade/ShadeBundle.h` (the bundle parser), `nano/shade/ShadeChainPlan.h` (the per-frame plan: pass sizes, formats, history and feedback, uniform values), the GL runner itself in `nano/shade/gl/` where Android can compile it (5.6), and the compile launch policy in `nano/shade/` with only spawning behind `nanoplat` (4.10). Each build keeps only its import and hand-back: the overlay hook on Linux, RenderEngine on Android.
-- **Phases.** Linux SL1 to SL4 at the first Linux build (Linux v1, OA-70 and OA-74). Android SA0 to SA3 in the AOSP windows after it. Section 13.
+- **Where the shared code lives.** `nano/shaderc/` (the compiler), `nano/shade/ShadeBundle.h` (the bundle parser), `nano/shade/ShadeChainPlan.h` (the per-frame plan: pass sizes, formats, history and feedback, uniform values), the GL runner itself in `nano/shade/gl/` where Android can compile it (5.6), and the compile launch policy in `nano/shade/` with only spawning behind `nanoplat` (4.10). The target precedence and the per-preset override file are in `nano/shade/GlobalShaderModel.h`, and the Parameters sub-menu is in shared Nano (9.9). Each build keeps only its import and hand-back: the overlay hook on Linux, RenderEngine on Android.
+- **Phases.** Linux SL1 to SL4 at the first Linux build (Linux v1, OA-70 and OA-74); the Parameters sub-menu comes in SL3. Android SA0 to SA3 in the AOSP windows after it; the sub-menu's Apply To row comes in SA1. Section 13.
 - **Status.** Design only. Not implemented, no code written (OA-74).
 
 **Decisions the owner is asked to make** (section 17, each with a recommendation):
@@ -18,30 +20,39 @@ Date: 2026-11-30, revised the same day after review. Status: **design only. Linu
 - Q5: one Custom row;
 - Q6: border wrap by default;
 - Q7: the shader packs in the image;
-- Q8: parameters saved per preset;
+- Q8: **answered by OA-74** (parameters saved per preset, with Reset; section 9);
 - Q9: no content wildcards in v1;
 - Q10: one set of property names;
-- Q11: a preset-level `thimsy_target` key (a proposal beyond what was discussed);
+- Q11: **answered by OA-74** for the preset-level `thimsy_target` key (3.3); its `thimsy_builtin` part is still open;
 - Q12: what a surface preset does on Nano's home;
-- Q13: integer lowering, so GLES 2 games get custom presets.
+- Q13: integer lowering, so GLES 2 games get custom presets;
+- Q14: which built-in types get the Apply To row (9.8).
 
 **Citation keys.**
 - `P:N` is line N of `patches/thimsy/0001-thimsy.patch` on `linux` at `e431ccd`.
 - `RE:` is GammaOS's base renderengine at `https://raw.githubusercontent.com/TheGammaSqueeze/GammaOSNextDistribution-14/0bc531e2d64698316f28cedc8992ffa0e44f1a76/frameworks/native/libs/renderengine/skia/` (`filters/` for the `Gamma*` engines). `SF:` is `frameworks/native/services/surfaceflinger/` at the same commit.
-- `GS:` is `docs/linux/global-shaders.md` and `SHADE:` is `linux/src/libthimsy-shade/`, both on branch `step/w26-shaders` at `f28c533`. They are not on `linux` yet; this document's references to them hold once W26 merges.
+- `GS:` is `docs/linux/global-shaders.md`, `SHADE:` is `linux/src/libthimsy-shade/`, `PS3:` is `nano/NanoMenuPS3Menu.cpp` and `GSM:` is `nano/shade/GlobalShaderModel.h`, all on branch `step/w26-shaders` at `f28c533`. They are not on `linux` yet; this document's references to them hold once W26 merges.
+- `DECISIONS.md` line numbers are on `linux` at `68596c6`.
 - `PLAN:` is `global_shader_extension_plan.md`. `RA:` is RetroArch at tag `v1.22.2` (`https://raw.githubusercontent.com/libretro/RetroArch/v1.22.2/`). `SLANG:` is `https://raw.githubusercontent.com/libretro/slang-shaders/master/README.md`.
 
 ---
 
 ## 0. The requirement and the rules it sits under
 
-- **OA-74** (`DECISIONS.md`:1453-1458). The owner: "Create a design document for supporting RetroArch slang filters in Android and Linux with the Pragma directive that we discussed. Add it to the to-do list. Note that this is for the V1 Linux build. Let's go ahead and tackle it on the first build, but don't implement it." The shape agreed, as recorded there:
+- **OA-74** (`DECISIONS.md`:1453-1462). The owner: "Create a design document for supporting RetroArch slang filters in Android and Linux with the Pragma directive that we discussed. Add it to the to-do list. Note that this is for the V1 Linux build. Let's go ahead and tackle it on the first build, but don't implement it." The shape agreed, as recorded there:
   - one preset format, RetroArch `.slangp`, with `.glslp` still read;
   - one shared compiler, `thimsy-shaderc`, which goes through SPIR-V internally and writes GLSL ES, so no device needs Vulkan, and caches a **bundle**;
   - thin runners: Linux's `libthimsy-shade` in the hook, and Android's GLES chain reading the same bundles, with SkSL output only where an Android device's SurfaceFlinger draws with Vulkan;
   - `#pragma thimsy_target surface|composition`, read by the compiler, recorded in the bundle and honoured on both builds.
 - **OA-74, the default and the name.** A preset with **no pragma draws on the game's surface**; `#pragma thimsy_target composition` is needed to draw over the whole screen. This reverses PLAN section 4 rule 4 on both builds. The pragma is `thimsy_target`. No code reads a `gammaos_target` pragma today, so no old name is kept as an alias.
 - **OA-74, the paths.** Android already has both paths: `GammaShaderMode` Off/Surface/Composition (P:184372-184402) and the per-layer `ThimsySurfaceFilter`. Today the shader type picks the path (4:3 and 8:7 Cropped draw on the surface, every other type on the composition). The pragma generalises that choice from per-type to per-preset.
+- **OA-74, the Parameters sub-menu** (`DECISIONS.md`:1459-1462). The owner: "add to the design the ability to toggle the pragma directive for a shader that's turned on between surface and composite without writing to the shader file. Also the ability to add values to the input parameters of the shader. This would exist in a sub-menu of global shaders under a name that makes sense, like parameters." And: "the user will see option just games, and the other option will be whole screen." Recorded:
+  - a **Parameters** sub-menu under Global Shaders, on both builds, for the shader that is on;
+  - a target row with two options, **Just Games** (surface) and **Whole Screen** (composition). It starts at what the preset declares (Just Games when nothing). A change is saved per preset as an override, never written to the shader or preset files. Reset returns it to the preset's own target;
+  - a value row per `#pragma parameter` input, saved per preset, with Reset to the preset's own values;
+  - **precedence for the target:** the menu's choice, then the preset key, then the pragma, then surface.
+
+  This answers Q8 and Q11 (the `thimsy_target` key), and section 9 designs it.
 - **OA-70:** every global shader and every global-shader feature is in Linux v1.
 - **OA-72:** same behaviour on both builds. An exception is allowed only where a platform truly cannot do it, and it is recorded in `FEATURE-GAPS.md`.
 - **OA-73:** shared code through `nano/` and `nanoplat`. Tests only where they are effective.
@@ -58,8 +69,8 @@ Date: 2026-11-30, revised the same day after review. Status: **design only. Linu
 1. **Any RetroArch slang preset runs as a global shader on both builds**, with every preset feature RetroArch 1.22.2 has for GL: scale types, filters, wrap modes, mipmaps, float, sRGB and the `#pragma format` targets, aliases, `frame_count_mod`, LUTs, `OriginalHistory#`, `PassOutput#`, `PassFeedback#`, `#pragma parameter`, `#reference` and parameter overrides.
 2. **One compiler and one bundle format**, in shared code. Their output is byte-identical on both builds for the same inputs, because both builds compile shaderc and its glslang and SPIRV-Cross from the same pinned sources with the same flags (4.1).
 3. **Thin runners.** A runner binds what the bundle tells it to bind. It never parses a preset, never reflects a shader and never compiles from slang. The per-frame logic (sizes, formats, history, feedback, uniform values, budget) is one shared planner (5.6), so the two builds cannot drift.
-4. **The pragma chooses the target per preset.** `surface` is the default. The choice is known before composition strategy is selected (PLAN section 5).
-5. **The same parameter UI in Nano on both builds,** with values saved per preset.
+4. **The pragma chooses the target per preset.** `surface` is the default. The preset key and the menu can override it (3.6). The choice is known before composition strategy is selected (PLAN section 5).
+5. **The same Parameters sub-menu in Nano on both builds,** with the target and the values saved per preset, and never written to the preset's files (9).
 6. **No CPU sync, readback or Vulkan requirement** in any runner's frame path.
 7. **The built-in types become presets later,** with proof that they look the same.
 
@@ -102,7 +113,7 @@ The format is chosen by extension, case-insensitively, as RetroArch does (`video
 - `textures`, a semicolon list, with each LUT's `<id>`, `<id>_linear`, `<id>_mipmap` and `<id>_wrap_mode`;
 - `feedback_pass`, which is read; *(unverified: what RetroArch's runtime does with it; recorded, not used)*;
 - `hdr_mode`, which is ignored;
-- **`thimsy_target`**, Thimsy's own key, **proposed** (section 3.3, question Q11);
+- **`thimsy_target`**, Thimsy's own key, accepted by OA-74 (section 3.3);
 - **`thimsy_builtin`**, Thimsy's own key for the shipped built-ins only, **proposed** (section 11.1).
 
 **Parameter values.** Every `#pragma parameter` id is looked up as a preset key, which is how current RetroArch reads them (`video_shader_load_current_parameter_values`). An old `parameters = "a;b"` list line is accepted and changes nothing.
@@ -150,9 +161,9 @@ ws           := " " | "\t"
 
 These replace PLAN section 4 "Parsing rules" for both builds; the numbers match the plan's.
 
-1. **Metadata, read by the compiler only.** `thimsy-shaderc` reads the pragma in the same text pass that resolves `#include` and `#pragma include_optional`. That pass runs before the source is split by `#pragma stage`, so a declaration on a shared line counts for both stages. Runners never see the pragma: they read the bundle's `target` line (5.2).
+1. **Metadata, read by the compiler only.** `thimsy-shaderc` reads the pragma in the same text pass that resolves `#include` and `#pragma include_optional`. That pass runs before the source is split by `#pragma stage`, so a declaration on a shared line counts for both stages. Runners never see the pragma. The bundle's `target` line (5.2) records the preset's own target; the runners draw to the **effective** target, which Nano publishes with the bundle key (3.6, 4.11).
 2. **Stripped, with the line kept.** The line is replaced by spaces up to its newline before the source reaches glslang or the GLSL ES emitter, so compiler line numbers stay right. RetroArch's legacy GLSL backend does the same with `#pragma parameter` (`gl_glsl_strip_parameter_pragmas`, `RA: gfx/drivers_shader/shader_glsl.c`).
-3. **Stored as one value per preset:** `surface` or `composition`, with where it came from (`pragma`, `preset` or `default`).
+3. **Stored as one value per preset:** `surface` or `composition`, with where it came from (`preset`, `pragma` or `default`). The menu's override adds a fourth origin, `menu`, at run time only; it is never in the bundle (3.6).
 4. **Absent everywhere means `surface`** (OA-74; this reverses the plan's rule 4).
 5. **Unknown values and contradictions are load errors** (`parse_fail`) with a clear reason.
 6. **One target per preset.** Every declaration in every pass, and in every file those passes include, must give the same value. A pass without one inherits it. If two passes disagree, the result is `parse_fail` with the reason `thimsy_target: <file>:<line> says composition, <file>:<line> says surface`.
@@ -160,15 +171,16 @@ These replace PLAN section 4 "Parsing rules" for both builds; the numbers match 
 8. **Read once per compile and cached in the bundle.** A change to any source file changes the cache key (4.9), so the target is never stale.
 9. **The same rules apply to `.glslp`.** The pragma is read from each `.glsl` file the same way.
 
-### 3.3 The preset key (a proposal, question Q11)
+### 3.3 The preset key (OA-74; was question Q11)
 
-This key goes beyond what was discussed and agreed: the agreed shape has the pragma alone. It is written here as a proposal so the owner can accept or drop it. Without it, rules 3 and 6 of 3.2 lose the `preset` origin and everything else stands.
+OA-74's order of precedence names the preset key, so the key is part of the design. It was proposed as Q11; that question is answered.
 
 `thimsy_target = "surface"` or `thimsy_target = "composition"` may appear in a `.slangp` or `.glslp` file, with the quotes optional as in RetroArch's config syntax.
 
 - **In a `#reference` chain,** the outermost file's value is the preset's value, as with a parameter override.
-- **If the preset key and the source both declare a target,** they must agree. Otherwise the result is `parse_fail`. A shader that says it needs the whole screen cannot be overridden into a surface shader by a preset.
-- **Why the key exists.** It lets a user run a pragma-less upstream preset over the whole screen without editing its sources. The user writes a small preset with `#reference "crt-geom.slangp"` and `thimsy_target = "composition"`. This is the main way to get composition for presets from `libretro/slang-shaders`, since none of them carry the pragma.
+- **If the preset key and the source both declare a target, the key wins** (OA-74: the preset key comes before the pragma). This is a change from the first draft, which made a disagreement `parse_fail`. shaderc writes a `warning:` line to the status file naming both (4.11), so the user can see why a preset does not draw where its source says. A bad key value (`Surface`, an unknown word) is still `parse_fail`.
+- **Pass disagreements are still errors.** Rule 6 of 3.2 is about the sources: two passes that declare different pragmas are `parse_fail` even when a preset key would override both, because the sources contradict each other.
+- **Why the key exists.** It lets a user run a pragma-less upstream preset over the whole screen as a file that can be shared, without editing its sources. The user writes a small preset with `#reference "crt-geom.slangp"` and `thimsy_target = "composition"`. For a choice on one device only, the menu's Whole Screen option (9.3) does the same with no file at all.
 
 ### 3.4 What the two values mean
 
@@ -188,6 +200,21 @@ This key goes beyond what was discussed and agreed: the agreed shape has the pra
 - **The preset key.** RetroArch ignores preset keys it does not know *(unverified: whether it logs a warning)*.
 - **Not checked:** whether glslang warns about the pragma *(unverified)*. Thimsy strips it before glslang sees it, so it does not matter here.
 - **Name clashes.** No other host was found using a `thimsy_target` pragma.
+
+### 3.6 Order of precedence (OA-74)
+
+The effective target is the first of these that is set:
+
+| Order | Source | Where it is read | Who resolves it |
+|---|---|---|---|
+| 1 | the menu's choice: Just Games or Whole Screen (9.3) | Nano's per-preset override file (9.6) | Nano, through the shared model (9.9) |
+| 2 | the preset key `thimsy_target` (3.3) | the `.slangp` or `.glslp`, outermost file of a `#reference` chain | shaderc |
+| 3 | the pragma `#pragma thimsy_target` (3.1) | the sources and their includes | shaderc |
+| 4 | `surface` (OA-74) | — | shaderc |
+
+- **Two steps, one rule.** shaderc resolves orders 2 to 4 and writes the result in the bundle as the preset's own target (`target` and `target-from`, 5.2). Nano applies order 1 on top and publishes the effective target with the bundle key (4.11). Both steps call one shared function, `gs_target_resolve()` (9.9), so the order is written once.
+- **The preset's own target** is what orders 2 to 4 give. It is what the Apply To row shows when no override is saved, and what Reset to Defaults returns to (9.5).
+- **The origin** of the effective target (`menu`, `preset`, `pragma` or `default`) is kept for diagnostics: Nano's log line when it publishes, and the bundle's `target-from` for orders 2 to 4.
 
 ---
 
@@ -425,7 +452,7 @@ These limits replace the format-1 limits (32 passes, 128 parameters, 16 LUTs, hi
 **Writing.**
 - shaderc writes the bundle into `<cache>/<key>.tmp-<pid>/`, then renames it to `<cache>/<key>/`. The rename makes the bundle appear atomically; a runner never sees a partial bundle.
 - **A concurrent compile of the same preset.** If the rename fails with `EEXIST` or `ENOTEMPTY`, another shaderc has already published the same key, which by construction holds the same bundle. shaderc treats that as success and deletes its temporary directory.
-- shaderc writes `.shader_param_meta` **first**, before compiling anything, as `GS:236` plans. So the parameter list shows even while a long compile runs.
+- shaderc writes `.shader_param_meta` and `.shader_target` **first**, before compiling anything, as `GS:236` plans for the meta. So the Parameters sub-menu's rows show even while a long compile runs.
 
 **The key.** The cache directory name is the first 32 hex digits (128 bits) of `sha256(shaderc version, bundle format number, flags, the canonical path and contents of every file read)`. 32 digits keep the published property inside Android's 92-byte property value limit (4.11). The key includes paths, because includes, `#reference` and wildcards resolve against them and the bundle's `source` and `deps` lines name them. So **two presets at different paths never share a bundle,** even with identical contents. That costs a little cache space and keeps the key simple.
 
@@ -435,17 +462,17 @@ These limits replace the format-1 limits (32 passes, 128 parameters, 16 LUTs, hi
 - the launcher (4.10) looks up the index, then reuses the bundle when every `deps` line still matches. On any change it reruns shaderc, which hashes the contents.
 - **Coarse timestamps.** FAT keeps mtime to 2 s, so an edit within 2 s of the compile could keep the same size and mtime. As git does for its index, a `deps` line whose mtime is within 2 s of the bundle's own creation time counts as unproven, and the launcher reruns shaderc for it (a rerun whose hash matches only rewrites `deps`).
 
-**What is not in the key.** Parameter values (they apply live as uniforms), the panel and the GPU (the bundle carries every variant).
+**What is not in the key.** Parameter values (they apply live as uniforms), the menu's target override, the panel and the GPU (the bundle carries every variant). shaderc never reads Nano's per-preset override file (9.6), so nothing the Parameters sub-menu saves can change a key or start a compile. Nothing shaderc emits depends on the target either: the target only changes what the runner binds to `Original` and the viewport, and how big the output is (3.4), all at run time. So one bundle serves both targets.
 
 **Where the cache lives.**
 - Linux: `/storage/.cache/thimsy/shaders/` (`GS:237`'s path; *unverified as final*). It is written only by shaderc's user (4.10) and read by the hook inside games.
-- Android: **`/data/misc/thimsy/shaders/`**, owned by shaderc's own uid (4.10), mode 0750, readable by SurfaceFlinger's group and by Nano, and writable by nothing else. The cache is not put in `/data/media/0/GammaShader/`: anything there can be rewritten by any app with all-files storage access, and SurfaceFlinger parses the manifest and passes the GLSL to the driver's compiler. (Parsing `.glslp` from `/sdcard` has that exposure today; the bundle design should not make it the main input.) Only the user-facing files stay in `GammaShader`: `.shader_param_meta`, `.shader_params`, `.shader_error` and the saved values (9.2). *(Unverified: the SELinux file context and the `surfaceflinger` read rule for `/data/misc/thimsy`; a build-window item.)*
+- Android: **`/data/misc/thimsy/shaders/`**, owned by shaderc's own uid (4.10), mode 0750, readable by SurfaceFlinger's group and by Nano, and writable by nothing else. The cache is not put in `/data/media/0/GammaShader/`: anything there can be rewritten by any app with all-files storage access, and SurfaceFlinger parses the manifest and passes the GLSL to the driver's compiler. (Parsing `.glslp` from `/sdcard` has that exposure today; the bundle design should not make it the main input.) Only the user-facing files stay in `GammaShader`: `.shader_param_meta`, `.shader_target`, `.shader_params`, `.shader_error` and the per-preset override files (9.6). *(Unverified: the SELinux file context and the `surfaceflinger` read rule for `/data/misc/thimsy`; a build-window item.)*
 
 **Eviction.** The eight most recently used bundles are kept (`GS:237`'s guess). Use is stamped in an `atime` file, because SD cards are mounted `noatime` *(unverified)*. Index entries that name an evicted key are removed with it. Built-in bundles live in the image and are never evicted.
 
 ### 4.10 Where it runs, sandboxing and memory
 
-**One launch policy, in shared code (OA-73).** When to compile, the index and `deps` check (4.9), eviction, the timeouts, and the mapping from shaderc's exit and status file to the published properties and Nano's texts live once, in `nano/shade/ShadeCompile.h` beside `GlobalShaderModel.h`, and Nano runs them on both builds. The moments are the same on both: a preset picked, a custom type enabled, boot with one already set, and a `deps` mismatch found on enable. Only **spawning and sandboxing** sit behind a `nanoplat` call (`spawnShaderCompiler()`), because that is what differs. This replaces `GS:238`'s plan that `thimsy-session` decides when to compile on Linux.
+**One launch policy, in shared code (OA-73).** When to compile, the index and `deps` check (4.9), eviction, the timeouts, and the mapping from shaderc's exit and status file to the published properties and Nano's texts live once, in `nano/shade/ShadeCompile.h` beside `GlobalShaderModel.h`, and Nano runs them on both builds. The moments are the same on both: a preset picked, a custom type enabled, boot with one already set, and a `deps` mismatch found on enable. A target change on the Apply To row is not one of them: the policy only republishes the published value with the new target, and spawns nothing (9.7). Only **spawning and sandboxing** sit behind a `nanoplat` call (`spawnShaderCompiler()`), because that is what differs. This replaces `GS:238`'s plan that `thimsy-session` decides when to compile on Linux.
 
 | | Linux (`nanoplat` asks `thimsy-session`) | Android (`nanoplat` starts an init service) |
 |---|---|---|
@@ -467,9 +494,10 @@ The launcher then publishes:
 
 | Property (both builds; question Q10) | Value |
 |---|---|
-| `sys.thimsy.shader.bundle` | `<target>:<key>`, for example `surface:3f2a…` (32 hex digits), or empty on failure. The target and the key travel in **one value,** so a reader never pairs one bundle's target with another's key, and SurfaceFlinger learns the target without reading a file (8.2). The runners know their cache directory and build the path from the key. The value stays under Android's 92-byte limit. Already planned for Linux (`GS:238`, as a path); new on Android |
+| `sys.thimsy.shader.bundle` | `<target>:<key>`, for example `surface:3f2a…` (32 hex digits), or empty on failure. `<target>` is the **effective** target: the menu's override when one is saved, else the bundle's own (3.6). The target and the key travel in **one value,** so a reader never pairs one bundle's target with another's key, and SurfaceFlinger learns the target without reading a file (8.2). A change on the Apply To row republishes this value with the same key and runs no compile (9.7). The runners know their cache directory and build the path from the key. The value stays under Android's 92-byte limit. Already planned for Linux (`GS:238`, as a path); new on Android |
 | `sys.thimsy.shader.compile` | `compiling`, `ok`, `parse_fail` or `compile_fail` |
 | `GammaShader/.shader_error` | the status file's message lines, which Nano shows (10) |
+| `GammaShader/.shader_target` | one line, `<target> <origin>`, the preset's own target from orders 2 to 4 of 3.6. shaderc writes it with `.shader_param_meta`, after the text pass and before compiling, so the Apply To row appears with the value rows (9.3) |
 
 The runners keep publishing their own result (`ok`, `passes:<n>[/<max>]`, `compile_fail` for a driver link error, `unsupported`): `sys.gammaos.shader.status` on Android (`RE:filters/GammaGLSLShaderChain.cpp`:50-56), and the hook's status on Linux (`GS:357-375`).
 
@@ -498,14 +526,14 @@ Format 2 extends the format-1 manifest that `libthimsy-shade` already parses (`S
 | Item | Meaning |
 |---|---|
 | `thimsy-bundle 2` | **The first line.** A manifest without it is format 1, which is today's built-in bundles. A runner that does not know the number refuses the bundle with `unsupported`, reason `bundle format <n>`, not `parse_fail` |
-| `target surface\|composition` | Required in format 2 (section 3) |
-| `target-from pragma\|preset\|default` | For Nano's info row and for diagnostics |
+| `target surface\|composition` | Required in format 2. The preset's **own** target, orders 2 to 4 of 3.6. The runners do not draw to it directly: they draw to the effective target published with the key (4.11), which is this value unless the menu overrides it |
+| `target-from preset\|pragma\|default` | For Nano's info row and for diagnostics |
 | `needs es100\|es300\|es310` | As in format 1 (4.7) |
 | `geometry quad01` | The slang vertex contract (5.4). Format-1 bundles keep the runner's big triangle |
 | `preamble bare` | The source contract (4.5.1 step 5): the runner prepends only `#version`, the stage define and `#line 1`. Required in format 2; format 1 keeps the `TS_*` preamble |
 | `pass <i> <stem> scale=<x>,<y> filter=linear\|nearest\|unspec wrap=border\|edge\|repeat\|mirror mipmap=0\|1 format=<fmt> [alias=<name>] [mod=<n>] [final-logical] variants=<es100,es300,es310,sksl,spirv>` | Format 1's pass line with: `filter=unspec`; `wrap=edge` (format 1's `clamp`, which is still read); the `original` scale type; the formats in 4.5.3 (`rgba8`, `srgb8`, `rgba16f`, `rgba32f`, `rgb10a2`, `r8`, `rg8`, `r16f`, `rg16f`, `r32f`, `rg32f` and the integer formats); and `variants` |
 | `bind <pass> <glsl-name> <kind>[:<index or name>] [vec2]` | The bind table (5.3) |
-| `param <id> file:<id> <default> <min> <max> <step>` | Format 1's line. `<default>` is the preset's override if it has one, else the pragma's initial value. The description goes in `param_meta` |
+| `param <id> file:<id> <default> <min> <max> <step>` | Format 1's line. `<default>` is the preset's override if it has one, else the pragma's initial value: the preset's own value, which Reset to Defaults returns to (9.5). The same value is the `initial` field of `.shader_param_meta`. The description goes in `param_meta` |
 | `builtin <type>` | As in format 1: parameters bound from the shared model by type. Built-in presets use it, from the proposed `thimsy_builtin` key (11.1) |
 | `lut <name> <file> <w> <h> <filter> <wrap> <mipmap>` | As in format 1 |
 | `history <depth>` | The highest `OriginalHistory#` read |
@@ -635,7 +663,7 @@ History and feedback are already in the format-1 runner's design (`GS:194-198`);
 - **The hook change this needs.** It tracks `SRC_X/Y/W/H` and `CRTC_X/Y/W/H` on the primary plane in atomic commits (and `drmModeSetPlane`, which is not interposed today). For surface it allocates its scanout buffer at the `CRTC` size; for composition on a plane-scaled game, at the mode size. It rewrites `SRC` and `CRTC` to match.
 - **Cost.** Composition on a plane-scaled game adds the first scaling step, a single cheap pass, and runs the chain at the mode's size. It runs only while a composition preset is on (OA-69 Q12).
 - **Families whose primary plane cannot scale.** S922X's OSD1 must fill the CRTC and cannot downscale (`overlay.md`:327-342). There a game cannot present a smaller rectangle at all, so the two targets give the same image.
-- **What differs from Android.** On Linux the menu is on its own plane under either target, and there are no other layers (status bar, toasts). So for a game that scales to the panel itself, the two targets give the same image on Linux. For a plane-scaled game they differ, as on Android. The bundle's target is honoured in every case, and is also read:
+- **What differs from Android.** On Linux the menu is on its own plane under either target, and there are no other layers (status bar, toasts). So for a game that scales to the panel itself, the two targets give the same image on Linux. For a plane-scaled game they differ, as on Android. The effective target (3.6) is honoured in every case; a change from the menu reaches the hook as described in 9.7. It is also read:
   - for the status row;
   - over Nano's home: a composition preset shades Nano's whole frame; what a surface preset does there is question Q12 (the home has no game surface).
 
@@ -693,10 +721,10 @@ The format-1 budget stays (`SHADE:` and `libthimsy-plane/src/shell/shade_pass.c`
 `gammaShaderMode()` reads only the type today (P:184372-184402). It becomes:
 - **Off** when `enable` is off;
 - **Surface** for `4x3-cropped` and `8x7-cropped`;
-- **for a custom type:** the bundle's `target`. If no bundle is published yet, the mode is **Off**, never a guess, so a surface preset is never drawn over the composition (PLAN section 5);
+- **for a custom type:** the effective target in `sys.thimsy.shader.bundle` (the menu's override, else the bundle's own; 3.6). If no bundle is published yet, the mode is **Off**, never a guess, so a surface preset is never drawn over the composition (PLAN section 5);
 - **Composition** for the other built-ins, until they are presets (11).
 
-**Where SurfaceFlinger gets the target.** From the value of `sys.thimsy.shader.bundle` alone, `<target>:<key>` (4.11). SurfaceFlinger's main thread reads **no file** during composition: the launcher put the target in the property, in the same value as the key, so the two cannot race. Today SurfaceFlinger already re-reads its shader properties every frame (`gammaShaderMode` calls `GetProperty`), so a cached property-serial check is cheaper still. A target change, like a type change, requests a new composition and invalidates the cached composition requests (PLAN sections 5 and 11). `LayerSettings` equality (P:184313-184321) gains the bundle generation and the parameter generation.
+**Where SurfaceFlinger gets the target.** From the value of `sys.thimsy.shader.bundle` alone, `<target>:<key>` (4.11). SurfaceFlinger's main thread reads **no file** during composition: the launcher put the target in the property, in the same value as the key, so the two cannot race. Today SurfaceFlinger already re-reads its shader properties every frame (`gammaShaderMode` calls `GetProperty`), so a cached property-serial check is cheaper still. A target change, like a type change, requests a new composition and invalidates the cached composition requests (PLAN sections 5 and 11). That includes a change from the Apply To row, which republishes the property with the same key and the other target (9.7): `gammaShaderMode()` then flips between Surface and Composition, and the existing paths take over, with no new switch. `LayerSettings` equality (P:184313-184321) gains the bundle generation and the parameter generation.
 
 ### 8.3 Composition target: the GLES chain reads bundles
 
@@ -760,29 +788,124 @@ The `custom-vk` path in `chooseRenderEngineType` stops forcing Vulkan. "One rele
 
 ---
 
-## 9. The parameters UI, shared with Nano
+## 9. The Parameters sub-menu, shared with Nano (OA-74)
 
-### 9.1 Files (the contract is unchanged)
+OA-74 asks for two things in a sub-menu of Global Shaders, on both builds, for the shader that is on: switching the target between surface and composition without writing to the shader file, and setting the values of the shader's `#pragma parameter` inputs. Both are saved per preset. This section answers Q8 (save per preset, with Reset) and folds it in.
 
-- **`.shader_param_meta`:** lines of `id|desc|initial|min|max|step`, written by shaderc first (4.9), as `GS:236` plans. On Android it was SurfaceFlinger's job until now (`RE:filters/GammaGLSLShaderChain.cpp`:1579-1605). The GL chain forced `overscale`'s minimum to -3; that special case is dropped, because the bundle carries the preset's own range *(a small Android behaviour change)*.
-- **`.shader_params`:** lines of `id=value`, written by Nano by atomic rename and read by the runner:
+### 9.1 Files
+
+- **`.shader_param_meta` (contract unchanged):** lines of `id|desc|initial|min|max|step`, written by shaderc first (4.9), as `GS:236` plans. `initial` is the preset's own value: the preset file's override if it has one, else the pragma's initial value (5.2, `param`). On Android it was SurfaceFlinger's job until now (`RE:filters/GammaGLSLShaderChain.cpp`:1579-1605). The GL chain forced `overscale`'s minimum to -3; that special case is dropped, because the bundle carries the preset's own range *(a small Android behaviour change)*.
+- **`.shader_target` (new):** one line, `<target> <origin>`, for example `surface default`. It is the preset's own target (orders 2 to 4 of 3.6), written by shaderc with the meta (4.11). It is separate from the meta so the meta's six-field lines stay as every reader expects them.
+- **`.shader_params` (contract unchanged):** lines of `id=value`, written by Nano by atomic rename and read by the runner:
   - Linux: by inotify on the directory (`GS:236`);
   - Android: by mtime, as the GL chain does today (`RE:filters/GammaGLSLShaderChain.cpp`:1828-1864).
 
-  Values apply live as uniforms on both builds. The runner no longer truncates `.shader_params` on a new preset; Nano owns the file (9.2).
+  Values apply live as uniforms on both builds. The runner no longer truncates `.shader_params` on a new preset; Nano owns the file (9.6).
+- **`.params/<name>.ovr` (new):** the per-preset override file (9.6), written and read by Nano only.
 
-### 9.2 Saved per preset (the to-do in `TODO.md`)
+All of them live in `GammaShader/`, which is `/data/media/0/GammaShader` on both builds; on Linux it resolves through the path links (`GS:239`).
 
-- **Where values are saved.** Nano keeps each preset's values in `GammaShader/.params/<sha1 of the preset's canonical path>.params`, in the same `id=value` form. Only values that differ from the default are written.
-- **On picking a preset,** Nano writes that preset's saved values (or none) into `.shader_params` before it launches the compile. So the runner adopts the bundle and the values together.
-- **Reset to Defaults** deletes the preset's file and empties `.shader_params`.
-- **The code is shared.** These rules go in `nano/shade/GlobalShaderModel.h` beside the existing meta and params parsers (`GS:193`), so both builds run the same code.
+### 9.2 Where it sits
 
-### 9.3 Sliders
+- **Global Shaders today** (`buildShaderSubmenu`, `PS3:11779-11834`): the types, with the active one starred; for a custom type, Custom Shader (the browser), Resolution Scale and Scanline Density; then **Parameters** (`QA_SHADER_PARAMS`) and Reset to Defaults. Off, an unknown type and the two cropped types show no Parameters row.
+- **Parameters today** (`buildShaderParamsSubmenu`, `PS3:11836-11869`): one row per parameter (a built-in's from the shared table, a custom preset's from `.shader_param_meta`), Blur Fill's Orientation row, and Reset to Defaults. With no preset chosen it shows "Select a custom shader first"; before the meta arrives, "Loading parameters...".
+- **The owner's sub-menu is this one.** It keeps its name, Parameters, and its place. No new level is added. For a custom preset its rows become, in order:
+  1. **Apply To**, with Just Games or Whole Screen (9.3);
+  2. one row per `#pragma parameter` (9.4);
+  3. **Reset to Defaults** (9.5).
+- **For a built-in type** the rows are unchanged, and there is no Apply To row in v1 (9.8, question Q14).
+- **When the Apply To row shows.** Only when `.shader_target` exists for the current preset. Only shaderc writes it, so the row appears on a build as soon as that build runs bundles, and never on Android's old engines (before SA1), which could not honour it. No new `nanoplat` capability is needed. Nano removes `.shader_target` with the meta when a preset is picked (9.6), so a stale file never shows another preset's target.
 
-The Parameters menu (`GS:288`, `GS:322`) shows one slider per meta line: the description, the value, and the range and step from the meta. It is unchanged, except that:
-- values persist per preset;
-- a preset with more than 64 parameters gets paged rows *(unverified: whether Nano's menu pages long lists today)*.
+### 9.3 The Apply To row (the target)
+
+- **The label is "Apply To".** The owner named the two options; the row's name is this design's choice and can change.
+- **The options, in this order:** **Just Games** (`surface`) and **Whole Screen** (`composition`), the owner's words.
+- **The chooser.** The row opens the side-panel option chooser the other option rows use (`openShaderOptChooser`, `PS3:11936-11966`). The target is not a property, so the row's spec uses a pseudo-key, `@target`, as the type row already uses `@type` (`PS3:11916`, `11951`). A choice applies when it is confirmed, not while the cursor moves: on Android each switch changes the composition path, and flipping it at every cursor step would be wasted work and flicker. Cancel leaves the target as it was.
+- **Its value.** The row shows the effective target's label. It starts at the menu's saved choice for this preset if there is one, else the preset's own target from `.shader_target`: Just Games when the preset declares nothing (OA-74).
+- **A change** is saved in the preset's override file (9.6) and republished to the runner (9.7). Nothing is written to the preset or its shaders. Choosing the preset's own target removes the override, so the row then follows the preset again.
+- **Localisation.** Nano's translations are English-keyed JSON, one file per language in `nano/ps3xmb/i18n/` (21 files today; `NanoI18n.h`), looked up with `trDyn`. The new keys are **"Apply To"**, **"Just Games"** and **"Whole Screen"**. They are added to all 21 files in the commit that adds the row. The status texts in section 10 reuse "Just Games" and "Whole Screen", so no other new key is needed for the target. *(Unverified: whether any check fails when a language file lacks a key; without one, a missing entry shows the English text.)*
+
+### 9.4 The value rows
+
+- **One row per meta line,** in the meta's order: the order of the `#pragma parameter` lines, each owned by the first pass that declares it (4.4).
+- **The label** is the parameter's description. **The value** is the current value with the meta's decimals: `ps3FormatNum` on the row, and `gs_format_value` (`%.*f`, `GSM:241-245`) in `.shader_params` (`gs_param_values_line`, `GSM:450-455`), with the same decimals, so the row and the file agree.
+- **The slider** is today's (`openShaderParamSlider`, `PS3:11970-11981`). Its minimum, maximum and step come from the meta. A step at or below 0 becomes (max - min) / 100, then 0.01 if that is not above 0. The decimals follow the step: 0 from a step of 1, 1 from 0.1, 2 from 0.01, else 3 (`gs_param_meta_parse`, `GSM:403-446`). The slider opens at the current value.
+- **Live, as today.** Each step rewrites `.shader_params`, so the picture changes while the slider moves (`shaderApplyParamLive`, `PS3:11650-11660`). Cancel restores the value the slider opened with.
+- **Saved on confirm.** Confirming writes the preset's override file (9.6). It is not written at every step, so a drag does not rewrite a second file each step on an SD card.
+- **A saved value outside the meta's range** (the preset was edited since) is shown as saved, and the slider clamps it on its first move. The runner uses the value the file gives, unclamped, as today (`gs_param_values_next`, `GSM:460-490`).
+- **More than 64 parameters** get paged rows *(unverified: whether Nano's menu pages long lists today)*.
+- **Built-in rows** keep their `persist.gammaos.shader.<type>.*` keys, which are already saved per type.
+
+### 9.5 Reset to Defaults
+
+- **The two Reset rows do the same thing:** the one at the bottom of Parameters and the copy at the top level of Global Shaders (`PS3:11828-11833`). For a custom preset, Reset:
+  1. deletes the preset's override file;
+  2. empties `.shader_params`, so every value returns to the meta's `initial`, the preset's own value;
+  3. republishes `sys.thimsy.shader.bundle` with the preset's own target (9.7) if an override had changed it.
+- The rows then show the preset's own values and target.
+- **Resolution Scale and Scanline Density** keep their values, as today.
+- **For a built-in,** Reset is unchanged: each menu key goes back to the table default (`shaderResetActive`, `PS3:11682-11700`).
+
+### 9.6 Saved per preset: the override file (was question Q8)
+
+- **Where.** `GammaShader/.params/<name>.ovr`. `<name>` is the first 32 hex digits of the sha256 of the preset's canonical path: the same name the cache index uses (4.9), from the same shared function. The first draft named the file by a sha1; one hash is simpler.
+- **The canonical path** is the `realpath` of the path in `persist.gammaos.shader.custom.preset`, after Android's `/sdcard` mapping (4.2) and, on Linux, the path links.
+- **The format.** Text, one item per line, written by atomic rename:
+
+  ```
+  thimsy-overrides 1
+  preset /data/media/0/GammaShader/crt/crt-geom.slangp
+  target composition
+  param CURVATURE 0.50
+  param SCANLINE_WEIGHT 2.0
+  ```
+
+  - `preset` is the canonical path. It is checked on read; a file whose path does not match (a copied file, or a hash collision) counts as no overrides.
+  - `target` appears only when the user chose a target other than the preset's own.
+  - `param` lines appear only for values that differ from the preset's own, compared as text at the meta's decimals, so float noise never writes a line.
+  - Unknown lines are skipped, so a later version can add items. A file whose first line is not `thimsy-overrides 1` counts as no overrides.
+  - When nothing is left to save, the file is deleted.
+- **Never in the preset or shader files.** Nano writes only this file and `.shader_params`. shaderc never reads the override file (4.9).
+- **It survives a cache rebuild.** It is outside the cache (`/data/misc/thimsy/shaders/` on Android, `/storage/.cache/thimsy/shaders/` on Linux; 4.9), so eviction, a new shaderc version or a deleted cache leave it alone. It is keyed by path, not contents, so it also survives an edit of the preset. A parameter the edited preset no longer declares is ignored, and dropped at the next write.
+- **Moving or renaming the preset** gives it a new path, and so no overrides. That is accepted.
+- **On picking a preset** (`shaderSelectPreset`, `PS3:12092-12110`). Today Nano unlinks `.shader_param_meta` and `.shader_params`, so one preset's values do not leak into another. Now Nano unlinks the meta and `.shader_target`, writes `.shader_params` from the new preset's `param` lines (empty when it has none), and then starts the compile. The runner adopts the bundle and its values together, and nothing leaks.
+- **At boot** with a custom preset on, the launch policy reads the override file before it publishes the bundle (4.10, 9.7).
+- **Migration.** On the first start of this version, `.shader_params` holds the current preset's values. Nano writes them into that preset's override file once, so nothing the user set is lost.
+- **Exposure on Android.** `GammaShader` is in shared storage, which any app with all-files access can write. The override file holds a target word and numbers; Nano reads it with the strict shared parser, and a bad file counts as no overrides. The target it can set is one of two values. The values reach the runner through `.shader_params`, as today. So the file adds no new exposure.
+
+### 9.7 How a change reaches the runner, without recompiling
+
+**Both are run-time inputs, not compile inputs.** The values are uniforms (`bind ... param:<id>`, 5.3), and the target only changes what the runner binds to `Original` and the viewport, and the output size (3.4). Neither is in the cache key, and shaderc reads neither (4.9). So one bundle serves every value and both targets, and no change from this sub-menu runs shaderc.
+
+| Change | Nano does | Linux | Android |
+|---|---|---|---|
+| **A value** | rewrites `.shader_params` at each slider step (atomic rename); writes the override file on confirm | the hook sees `.shader_params` change through inotify on `GammaShader/` (`GS:236`, `GS:275`) and sets the uniform at the next flip | the runner sees the new mtime (`RE:filters/GammaGLSLShaderChain.cpp`:1828-1864) and sets the uniform |
+| **The target** | writes the override file, then republishes `sys.thimsy.shader.bundle` as `<new target>:<same key>` through the shared launch policy (4.10, 4.11) | the hook sees the `sys.*` key change through inotify on the store (`GS:275`). At the next flip it re-plans for the new target: the `SRC`/`CRTC` handling and the scanout buffer's size (7.2) | SurfaceFlinger reads the property each frame (8.2). `gammaShaderMode()` flips between `Surface` and `Composition`, and the existing paths do the rest: for Surface, the game layer is marked through `thimsySurfaceFilterTarget` and the display is no longer forced to client composition (8.5); for Composition, the scratch post-pass turns on (`gammaCompositionShaderOn`, P:187018-187051) |
+
+- **What a target change resets.** History, feedback, the pass targets and `FrameCount` start again, because `Original` and the viewport now mean something else. The values are kept.
+- **What it does not redo.** The bundle is not reloaded. On Android, `ThimsyBundleChain` keeps its linked programs per bundle key; only the per-output state is rebuilt for the new target (8.3). On Linux, the runner's programs stay linked; only the sizes are re-planned (5.6).
+- **How fast.** Within a frame or two of the confirm. Check SL-1 measures it.
+- **The design supports this.** The bundle does not depend on the target (4.9); the target travels with the key in one value (4.11); both runners already draw both targets (7.2, 8.3, 8.5). The additions are Nano republishing on a menu change, and each runner treating a new target with the same key as a re-plan, not a new bundle.
+
+### 9.8 Built-in types (question Q14)
+
+- **Today the type chooses the target.** On Android, CRT Simple, LCD3x, LCD and Blur Fill draw on the composition, and 4:3 and 8:7 Cropped on the surface (8.2).
+- **Recommended: in v1, the Apply To row is for custom presets only.**
+  - CRT Simple, LCD3x and LCD get the row when they become presets in SA3 (11). They are then bundles, and the row works as for any preset, with the built-in preset's path as the override file's key. Until then, Android's built-ins are SkSL engines that run only in the composition post-pass. Making them draw on a surface would need a second engine path that SA3 removes anyway.
+  - Blur Fill never gets it: it fills the bars around the game, and the surface target has no bars.
+  - The cropped types never get it: their target is part of their geometry (8.5 step 4; PLAN section 7), and Global Shaders shows them no Parameters row today.
+- This is question Q14.
+
+### 9.9 The shared code (OA-73)
+
+- **`nano/shade/GlobalShaderModel.h`,** header-only C11 that also compiles as C++, beside the existing meta and values parsers (`GSM:380-490`):
+  - `gs_target` (`surface`, `composition`), with its parse and name functions, and `gs_target_options()`, the two options and their labels, like `gs_res_scale_options()` (`GSM:277`);
+  - `gs_target_resolve()`: the order of 3.6. It takes the menu value, the preset key and the pragma, each optional, and returns the target and its origin. shaderc calls it with no menu value. Nano calls it with the menu value and the bundle's own target in the slot its `target-from` names. One function, so the order is written once;
+  - the `.shader_target` line's parser and formatter;
+  - the override file's parser and formatter, the rule for which lines are written, and its name from the path (the hash shared with the cache index).
+- **`nano/shade/ShadeCompile.h`,** the launch policy (4.10): it publishes `<effective target>:<key>` after a compile, at boot, and when the menu changes the target.
+- **shaderc** writes `.shader_target` with the model's formatter.
+- **Shared Nano** (`NanoMenuPS3Menu.cpp`, compiled by both builds): `buildShaderParamsSubmenu` with the Apply To row, the `@target` chooser, the slider's confirm writing the override file, `shaderResetActive` and `shaderSelectPreset`. The only per-build step is the property write, Nano's `property_set`, which both builds already provide.
 
 ---
 
@@ -792,15 +915,15 @@ These extend the shared `gs_status` (`nano/shade/GlobalShaderModel.h`:340-375 on
 
 | Value | Set by | Nano's Custom Shader row |
 |---|---|---|
-| `ok` | runner | the preset's name, and the target as "on the game" or "on the whole screen" |
-| `ok`, surface target, no game running (new) | Nano, from the bundle's target while its home is shown (no game running) | the preset's name and "Applies when a game runs", the same on both builds, so a surface preset picked from the home does not look broken |
+| `ok` | runner | the preset's name, and the effective target as "Just Games" or "Whole Screen", the Apply To row's own labels (9.3) |
+| `ok`, surface target, no game running (new) | Nano, from the effective target while its home is shown (no game running) | the preset's name and "Applies when a game runs", the same on both builds, so a surface preset picked from the home does not look broken |
 | `compiling` (new) | launcher, in `sys.thimsy.shader.compile` | "Preparing..." |
 | `passes:<n>` or `passes:<n>/<max>` | runner (budget) | "Incompatible (too many passes)" |
-| `parse_fail` | shaderc (preset, includes, pragma) | "Incompatible (invalid preset)", plus the first line of `.shader_error` |
+| `parse_fail` | shaderc (preset, includes, pragma, a bad `thimsy_target` key value) | "Incompatible (invalid preset)", plus the first line of `.shader_error` |
 | `compile_fail` | shaderc (glslang, SPIRV-Cross) or runner (driver link) | "Incompatible (unsupported)", plus the first line of `.shader_error` |
 | `unsupported` (new) | runner: no variant for this context (4.7), no route for a Vulkan RenderEngine (4.8), an unknown bundle format | "Incompatible (this device)" |
 
-**Which status Nano shows.** Nano shows the compile status while it is not `ok`, and the runner's status after that. With this change both builds publish a status for every custom type, which closes `GS:432` divergence 9 and question Q8 there (`GS:454-456`).
+**Which status Nano shows.** Nano shows the compile status while it is not `ok`, and the runner's status after that. With this change both builds publish a status for every custom type, which closes `GS:432` divergence 9 and that document's own question Q8 (`GS:454-456`; not this document's Q8).
 
 ---
 
@@ -813,10 +936,11 @@ These extend the shared `gs_status` (`nano/shade/GlobalShaderModel.h`:340-375 on
   - Android: `/system/etc/thimsy/shaders/<type>/` *(unverified path)*.
 
   They are compiled into format-2 bundles **on the Linux host build** and the bundles are checked in under `nano/shade/builtin/`, so the device never compiles them and both images ship the same bytes. AOSP copies them into the image; it needs no host glslang or SPIRV-Cross (GammaOS's `libglslang_ra` and `libspirv_cross_ra` are `vendor_available` only, not `host_supported`; `GH external/glslang/Android.bp`, `external/spirv-cross/Android.bp`:17-19). A host test recompiles the presets with the pinned shaderc and fails if the result is not byte-identical to the checked-in bundles. The alternative, building shaderc's own libraries `host_supported` on AOSP (4.1) and compiling there, stays open if checking in generated files is unwanted.
-- **Their parameters** stay the existing `persist.gammaos.shader.<type>.*` keys. Each preset carries `thimsy_builtin = "<type>"`, which shaderc writes as `builtin <type>`, and the runner binds the parameters from the shared model, as format 1 does (`SHADE:include/thimsy/shade_core.h`:201-203). So Nano's rows are unchanged. **`thimsy_builtin` is a proposal** beyond what was discussed (Q11 covers it with `thimsy_target`). shaderc accepts it only for presets under the image's built-in directory, so a user preset cannot claim a built-in's parameters.
+- **Their parameters** stay the existing `persist.gammaos.shader.<type>.*` keys. Each preset carries `thimsy_builtin = "<type>"`, which shaderc writes as `builtin <type>`, and the runner binds the parameters from the shared model, as format 1 does (`SHADE:include/thimsy/shade_core.h`:201-203). So Nano's rows are unchanged. **`thimsy_builtin` is a proposal** beyond what was discussed: it is the open part of Q11, whose `thimsy_target` part OA-74 answered. shaderc accepts it only for presets under the image's built-in directory, so a user preset cannot claim a built-in's parameters.
 - **4:3 and 8:7 Cropped** stay a geometry policy (`gammaCropProjection` and the layer's on-screen rectangle; PLAN section 7) plus one surface pass. The pass becomes a `.slang` sharp-bilinear preset with the default target. The projection is not something a preset can express, because it moves where the layer appears.
 - **One engine.** Once proven (11.2), Android's SkSL built-ins (`GammaCrtSimple` and the rest) and Linux's format-1 bundles retire. Both builds then run the same bundles.
 - **When.** Not in the first Linux build. Linux v1 keeps the format-1 built-ins W26 delivers, which already give every built-in on Linux (OA-70). Both builds convert together in SA3 (13), after 11.2's proof.
+- **The Apply To row** comes to CRT Simple, LCD3x and LCD with that conversion, if Q14 is accepted (9.8).
 
 ### 11.2 How to prove they look the same
 
@@ -832,16 +956,20 @@ Each test is here because it catches a failure that matters, at a cost that pays
 
 | # | Test | Where | Why it is effective |
 |---|---|---|---|
-| 12.1 | **Pragma and preset-key rules:** a table of about 40 cases. Each grammar line, case errors, comments, an unknown value, a missing value, a declaration in a shared line, in an include, in an `#ifdef`, two passes agreeing, two disagreeing, preset key alone, preset key against source, `#reference` override order, `.glslp`, and the default when absent | host. shaderc's preprocessing and pragma reader is a pure function over an in-memory map of path to text (file reading is a separate step), so the table feeds it files directly, with no mocks | pure logic with many edge cases; a wrong default or a missed contradiction would route a preset to the wrong path on every device |
+| 12.1 | **Pragma and preset-key rules:** a table of about 40 cases. Each grammar line, case errors, comments, an unknown value, a missing value, a declaration in a shared line, in an include, in an `#ifdef`, two passes agreeing, two disagreeing, preset key alone, preset key against source (the key wins, with a warning), a bad key value, `#reference` override order, `.glslp`, and the default when absent | host. shaderc's preprocessing and pragma reader is a pure function over an in-memory map of path to text (file reading is a separate step), so the table feeds it files directly, with no mocks | pure logic with many edge cases; a wrong default or a missed contradiction would route a preset to the wrong path on every device |
 | 12.2 | **Corpus compile:** shaderc over every `.slangp` of `libretro/slang-shaders` at a pinned commit. The result per preset (ok, or the failure class, and whether every pass has an ES 1.00 variant) is compared with a committed expectation list. The ES 1.00 count is the coverage figure 4.7 asks for. The oracle for the list is librashader's preprocess and reflection run over the same commit: what it accepts, shaderc must accept too, or have a listed reason *(unverified: that librashader's CLI runs reflection standalone)* | host | real inputs at scale (about 1650 presets) catch include, `#reference`, wildcard, semantic and limit bugs that hand-written fixtures miss. A regression shows up as a diff |
 | 12.3 | **Manifest round trip and fuzzing:** shaderc's writer against `ShadeBundle.h`'s parser for every item; a libFuzzer target over the parser | host | the parser runs inside SurfaceFlinger and inside games on files from user storage, so a crash there is the worst failure. Fuzzing is cheap |
 | 12.4 | **Pixel tests on llvmpipe** (EGL surfaceless, GLES 3): about 20 corpus presets chosen to cover each feature: history (motion blur), feedback, LUTs, aliases, `mipmap_input`, float, sRGB, `absolute` and `original` scales, `frame_count_mod`, `fragcoord`, `.glslp`, a composition-target preset, and a rotated input (a 90 degree transform). Each is run by the shared GL runner and planner (5.6), the code both builds run, on fixed input frames, including replayed runs that must not advance state (8.3), and compared with RetroArch 1.22.2's glcore output for the same frames on the same llvmpipe (headless RetroArch with `--max-frames` and a screenshot) *(unverified: that RetroArch's headless screenshot path works on llvmpipe; librashader's GL runtime is the second oracle)*. Plus the built-in equivalence in 11.2 | host | proves the bind table, the vertex contract, the y orientation and the filter and wrap rules against the reference implementation, the questions marked *unverified* in 4 and 5 |
 | 12.5 | **Device checks with reference captures** (section 13). The runner's debug dump (`debug.thimsy.shader.dump`) writes the chain's output for frame N; it is compared with 12.4's llvmpipe output for the same bundle and input | devices | catches driver differences (precision, formats, border clamp) that no host test sees. Run once per family and GPU, not per change |
+| 12.6 | **Target precedence table:** every combination of the menu (none, Just Games, Whole Screen), the preset key (none, surface, composition) and the pragma (none, surface, composition), 27 rows, each with the expected effective target and origin. Each row runs the file sources through shaderc's reader (as 12.1 does) and then `gs_target_resolve()` with the menu value, as Nano does | host | the order is the owner's rule (OA-74) and decides where every preset draws. A slip, such as the pragma beating the key, would be silent on every device. The table is the rule written down, and it is small |
+| 12.7 | **Override file round trip:** format, then parse, gives the same target and values; plus a missing file, a wrong first line, a `preset` path that does not match, unknown lines, a value equal to the preset's own (not written), an empty set (the file is deleted), an id the preset no longer declares, and the one-time migration from `.shader_params` | host, against `GlobalShaderModel.h` directly | the file is the only place the user's choices live; a parse slip loses them silently, and the file sits in storage other apps can write, so bad input must mean "no overrides", never a crash |
+| 12.8 | **Host scenario for the Parameters sub-menu,** a new `nano/test/host/scenarios/global_shader_parameters.jsonl` beside `global_shaders.jsonl`. It boots with a custom preset on and a fixture bundle, meta and `.shader_target` (`surface default`) in place; opens Quick Menu > Global Shaders > Parameters; picks Whole Screen, then expects `sys.thimsy.shader.bundle` to go from `surface:<key>` to `composition:<key>` with the same key, `sys.thimsy.shader.compile` unchanged (no compile), the override file holding `target composition`, and the preset's bytes unchanged; steps a slider and expects `.shader_params` and, on confirm, the override file; picks another preset and back, and expects the values and target to return; then Reset to Defaults, and expects no override file, an empty `.shader_params` and `surface:<key>` again | host (the scenario runner Nano's other scenarios use) | it drives the real shared menu code through its rows, and checks the three promises OA-74 makes: no file of the preset is written, the choice is saved per preset, and Reset returns to the preset's own. Its key sequence is a first guess until the first run's captures, as the other Global Shaders scenarios' are (`TODO(G10)`). The runner checks `persist.*` keys (`expect_persist`) and what the shade runner reads (`expect_shader`) today; this scenario also needs a `sys.*` value and a file's text in the jail, so two expectation kinds are added with it if the runner lacks them *(unverified)* |
 
 **Not written,** because they would only restate code or mock the thing under test:
 - unit tests of the GL runners against a mocked GL;
 - golden bundle text produced by shaderc and compared with itself. The format-compatibility check between shaderc and `ShadeBundle.h` is 12.3's round trip; the built-in bundles' byte-identity test (11.1) checks a shipped artifact, not the code;
-- tests of SurfaceFlinger's routing in isolation.
+- tests of SurfaceFlinger's routing in isolation;
+- a unit test of the Apply To chooser or the slider dialog alone: 12.8 drives them through the real menu.
 
 **The Android runner** is covered by 12.3 (the shared parser), by 12.4, which runs the same shared runner and planner Android compiles (5.6), and by device checks for the adapter (import, transforms, per-output state, captures). If the build-window check in 5.6 forces a separate C++ runner on Android, 12.4 also runs that runner on llvmpipe through a host build of its GL code *(unverified that it builds outside AOSP; a plain GLES file should)*.
 
@@ -857,9 +985,9 @@ These extend `GS:376-400`'s SH3 and replace its slang details.
 
 | Phase | Work | Done when |
 |---|---|---|
-| **SL1** | `nano/shaderc/` (preprocess, pragma, `#reference`, semantics, glslang and SPIRV-Cross built with exceptions, the ES 3.10 retry, LUT decode, cache and index, status); `nano/shade/ShadeBundle.h` format 2, moved from `manifest.c`; Buildroot recipes for glslang and SPIRV-Cross; tests 12.1 to 12.3 | the corpus list is committed and passes; the fuzzer has run for one hour clean |
+| **SL1** | `nano/shaderc/` (preprocess, pragma, `#reference`, semantics, glslang and SPIRV-Cross built with exceptions, the ES 3.10 retry, LUT decode, cache and index, status, `.shader_target`); `nano/shade/ShadeBundle.h` format 2, moved from `manifest.c`; `gs_target_resolve()` in `GlobalShaderModel.h` (3.6); Buildroot recipes for glslang and SPIRV-Cross; tests 12.1 to 12.3 and 12.6 | the corpus list is committed and passes; the fuzzer has run for one hour clean |
 | **SL2** | the GL runner moved to `nano/shade/gl/` with format 2: bind table, bare preamble, `quad01`, the formats and their fallbacks, border wrap, `original` scale, the new limits; `nano/shade/ShadeChainPlan.h` (5.6); the hook's `SRC`/`CRTC` handling for both targets (7.2); test 12.4 | the pixel tests pass on llvmpipe |
-| **SL3** | the shared launch policy `nano/shade/ShadeCompile.h` and the Linux `nanoplat` spawn through `thimsy-session` (sandbox, limits, properties); Nano: one Custom row, the target info, per-preset parameters, the new status values; `Cap::CustomShaders` true | the host scenario with a custom preset passes; the overlay over a game shows the parameters |
+| **SL3** | the shared launch policy `nano/shade/ShadeCompile.h` and the Linux `nanoplat` spawn through `thimsy-session` (sandbox, limits, properties); Nano: one Custom row, the target info, the new status values; **the Parameters sub-menu** (9): the Apply To row, the value rows saved per preset, Reset, the override file and its migration, the three new localisation keys in every language file; the override file in `GlobalShaderModel.h`; tests 12.7 and 12.8; `Cap::CustomShaders` true | the host scenario with a custom preset passes, and 12.8 passes; the overlay over a game shows the parameters, and Apply To switches a plane-scaled game between the targets without a compile |
 | **SL4** | device checks (13, below) on the ARC, then each family with O6 | the checks pass, and the compatibility list is published |
 
 **The built-ins on Linux.** Linux v1 keeps W26's format-1 built-ins (CRT Simple, LCD3x, LCD, Blur Fill and the cropped types), which meet OA-70 on their own. They become presets with SA3, on both builds at once, after 11.2's proof.
@@ -869,7 +997,7 @@ These extend `GS:376-400`'s SH3 and replace its slang details.
 | Phase | Work | Window |
 |---|---|---|
 | **SA0** | per-device RenderEngine check: `getprop sys.gammaos.renderengine.active`, `sys.gammaos.renderengine.vk_ok`, `persist.gammaos.renderengine.backend`, `debug.renderengine.backend` on the RG Cube (Mali-G57), a T618 device, Helio G99, a Dimensity and a Snapdragon device, with each type set; any persisted `skiavk` counts as Vulkan (4.8) | no build needed; before SA1 |
-| **SA1** | `thimsy-shaderc` as an AOSP `cc_binary` with its own glslang and SPIRV-Cross (4.1), run as the `thimsy_shaderc` init service in its memory cgroup (4.10); the shared launch policy with the Android `nanoplat` spawn; the property carries the target (8.2); `ThimsyBundleChain` around the shared runner (5.6) for composition (8.3), with per-output state, the frame rules and the capture rule; the **surface runner** (8.5, multi-pass, transforms undone, excluded from flattening); `custom-vk` stops forcing Vulkan; status for every custom type | the first AOSP window after the first Linux build. Composition and surface ship together (question Q1) |
+| **SA1** | `thimsy-shaderc` as an AOSP `cc_binary` with its own glslang and SPIRV-Cross (4.1), run as the `thimsy_shaderc` init service in its memory cgroup (4.10); the shared launch policy with the Android `nanoplat` spawn; the property carries the effective target (8.2), and a target change on the same key re-plans without reloading (9.7); **the Parameters sub-menu's Apply To row** goes live on Android here, since `.shader_target` first appears with shaderc (9.2); `ThimsyBundleChain` around the shared runner (5.6) for composition (8.3), with per-output state, the frame rules and the capture rule; the **surface runner** (8.5, multi-pass, transforms undone, excluded from flattening); `custom-vk` stops forcing Vulkan; status for every custom type | the first AOSP window after the first Linux build. Composition and surface ship together (question Q1) |
 | **SA2** | Vulkan RenderEngine support by 4.8's route, **only if SA0 found a device that needs it** | the next window |
 | **SA3** | built-ins as presets on both builds (11), after 11.2's proof; the old engines retire (8.6; the Vulkan chain only after SA0, and after SA2 where SA0 found a device) | the window after SA1 has shipped for one release |
 
@@ -879,13 +1007,13 @@ These extend `GS:402-418`.
 
 | Check | What | Pass |
 |---|---|---|
-| **SL-1** target routing | On the Cube: a pragma-less preset, the same preset with `#pragma thimsy_target composition`, and with the preset key if Q11 accepts it, each with the Quick Menu open. Then, with a history or feedback preset (motion blur) on each target: a screenshot, Nano's frozen frame, `screenrecord`, and the status bar animating over a paused game. Then the same on a portrait-native panel (a 1080x1920 Snapdragon device) | surface leaves the menu and status bar unshaded and does not force display client composition (`dumpsys SurfaceFlinger`); composition shades the whole screen. Captures show what the panel shows; `FrameCount`, history and feedback advance only with new game frames (a paused game's motion blur stays still); no target is resized each frame. On the portrait panel, scanlines run along the game's own rows on both targets. On Linux, a game that scales to the panel itself gives the same image on both targets |
+| **SL-1** target routing | On the Cube: a pragma-less preset, the same preset with `#pragma thimsy_target composition`, the same preset with the preset key `thimsy_target = "composition"` over a `surface` pragma, and the pragma-less preset switched to Whole Screen and back on the Apply To row, each with the Quick Menu open. Then, with a history or feedback preset (motion blur) on each target: a screenshot, Nano's frozen frame, `screenrecord`, and the status bar animating over a paused game. Then the same on a portrait-native panel (a 1080x1920 Snapdragon device) | surface leaves the menu and status bar unshaded and does not force display client composition (`dumpsys SurfaceFlinger`); composition shades the whole screen. Captures show what the panel shows; `FrameCount`, history and feedback advance only with new game frames (a paused game's motion blur stays still); no target is resized each frame. On the portrait panel, scanlines run along the game's own rows on both targets. On Linux, a game that scales to the panel itself gives the same image on both targets. The key beats the pragma. An Apply To switch takes effect within two frames, with no `compiling` status and no change to the preset's files |
 | **SL-2** features | 12.4's preset list, captured through the debug dump on the Cube (Mali-G57), the ARC (G52), an H700 (G31), a portrait-panel device (the ARC-D on Linux, the Snapdragon device on Android), and a GPU without `OES_texture_float_linear` if one exists among them (the fallbacks of 4.5.3) | within 12.4's tolerance of the llvmpipe output; the fallback notes appear in the status |
 | **SL-3** both targets on a scaled plane | An SDL3 test game with a window smaller than the mode (Linux), first with a surface preset, then with a composition preset (a bezel or whole-screen curvature preset) | surface: the shader sees the `SRC` rectangle at its native size and fills the `CRTC` rectangle. Composition: the shader sees the picture scaled into the `CRTC` rectangle of a mode-sized image, and its output fills the whole mode, bars included |
 | **SL-4** compile time | a 1-pass, a 6-pass and a 30-pass preset, cold and cached, on an A35 (RK3326), an A53 (H700) and the Cube | cold under 10 s for 6 passes on an A53 *(target guess)*; cached adoption without a dropped game frame |
 | **SL-5** cost | see section 14 | within the targets |
 | **SL-6** status | a broken preset, a contradictory pragma, a preset over the budget, an ES 3-only bundle in a GLES 2 game (Linux S2) | the right status and text on both builds |
-| **SL-7** parameters and frames | change sliders on preset A, switch to B and back; on Android, also with a screenshot and a status-bar change between frames | A's values return; the change shows within one frame; `FrameCount` advances once per game frame |
+| **SL-7** parameters and frames | change sliders and Apply To on preset A, switch to B and back, then reboot; clear the shader cache and pick A again; Reset to Defaults on A; on Android, also with a screenshot and a status-bar change between frames | A's values and target return after the switch, the reboot and the cache clear; Reset gives the preset's own values and target; the change shows within one frame; `FrameCount` advances once per game frame |
 | **SL-8** memory | shaderc on `crt-royale` on a 1 GB H700 device (Linux) and on the smallest-RAM Android device (the init service's memory cgroup) | shaderc starts under its limit (the allocator's start-up is not refused), stays within it or reports `out of memory`, and the game is unharmed |
 
 ---
@@ -917,6 +1045,9 @@ The last column lists **proposed** exceptions only. None is added to `FEATURE-GA
 |---|---|---|---|
 | `.slangp` and `.glslp` presets, every preset feature | bundles | bundles | — |
 | `#pragma thimsy_target`; surface by default | honoured | honoured. For a plane-scaled game the targets differ as on Android (surface: native size; composition: the whole mode, bars included). For a game that scales to the panel itself they give the same image, since Linux has no other layers (7.2) | — (no other layers on Linux is not a missing feature) |
+| The preset key `thimsy_target`, and the order of precedence (3.6) | honoured, with the same shared `gs_target_resolve()` | honoured, with the same function | — |
+| Parameters sub-menu: Apply To row (Just Games / Whole Screen), saved per preset, never in the preset's files | from SA1 (the row needs `.shader_target`, which only shaderc writes) | from SL3 | — (same behaviour once each build runs bundles; the row is hidden, not different, before SA1) |
+| Apply To for the built-in types | no, in v1 (Q14) | no, in v1 (Q14) | — |
 | Quick Menu under a composition preset | shaded (today) | unshaded | **proposed,** unless Q2 picks parity |
 | Compiler | `thimsy-shaderc`, launched by the shared policy in Nano (an init service) | `thimsy-shaderc`, launched by the shared policy in Nano (through `thimsy-session`) | — |
 | Vulkan RenderEngine devices (including a persisted `skiavk`) | by 4.8's route if SA0 finds a device | never needed | **proposed,** only if SA0 finds one |
@@ -925,7 +1056,7 @@ The last column lists **proposed** exceptions only. None is added to `FEATURE-GA
 | History, feedback, LUTs, float and sRGB | real | real | — (closes `GS:427` divergence 4) |
 | Pass limit | memory budget | memory budget | — (closes `GS:433` divergence 10) |
 | Status for every custom type | yes | yes | — (closes `GS:432` divergence 9) |
-| Parameters saved per preset | yes | yes | — |
+| Parameter values saved per preset in the override file, with Reset to the preset's own (9.6) | yes, from the first Android build that carries the shared Nano change, SA1 at the latest (it works with the old engines too, which read `.shader_params`) | yes, from SL3 | — |
 | Native-size rendering | the emulator's own surface size | not in the first build (7.3): RetroArch and SDL2 games present at the mode size, so a surface preset sees a scaled picture | **proposed,** until Q3's option ships |
 | Custom shader on Nano's home | composition shades the home; a surface preset shows "Applies when a game runs" | the same (Q12) | — |
 | Captures and recompositions | never advance the chain; captures show the last shaded output (8.3) | not applicable: no capture path through the chain | — |
@@ -937,7 +1068,8 @@ The last column lists **proposed** exceptions only. None is added to `FEATURE-GA
 
 | Risk | Effect | Mitigation |
 |---|---|---|
-| Existing Android custom presets change meaning: pragma-less now means surface | users' presets stop shading the menu and other layers; a preset that relies on the whole screen (a bezel) looks wrong | the owner chose this (OA-74); the preset key (3.3, if Q11 accepts it) is a one-line fix, otherwise one pragma line in the source; the release notes say so; question Q1 |
+| Existing Android custom presets change meaning: pragma-less now means surface | users' presets stop shading the menu and other layers; a preset that relies on the whole screen (a bezel) looks wrong | the owner chose this (OA-74); the fix needs no file edit: Whole Screen on the Parameters sub-menu's Apply To row (9.3), saved for that preset. A preset to share can carry the preset key (3.3) instead. The release notes say so; question Q1 |
+| A user's override file is lost or misread | the user's target and values silently return to the preset's own | one strict shared parser, the round-trip test (12.7), atomic writes, and a one-time migration from `.shader_params` (9.6) |
 | SPIRV-Cross GLSL ES output differs from RetroArch's in ways the corpus compile does not show | wrong pictures that compile | the pixel tests against RetroArch (12.4) and the device dumps |
 | The per-stage `TPV`/`TPF`/`TUV`/`TUF` renames or plain-uniform emission behave differently in the pinned SPIRV-Cross *(unverified)* | the bind table misses names; `compile_fail` | settled in SL1 and SL2 against the corpus and the pixel tests; the fallback is `flatten_buffer_block`, as RetroArch does, or a real UBO with `glBindBufferBase` |
 | shaderc's own exception-enabled glslang and SPIRV-Cross differ in output from GammaOS's `_ra` builds | Android presets that worked in the old engines change | the same pinned sources (4.1); the old engines stay selectable for comparison for one release (8.6) |
@@ -968,25 +1100,29 @@ The last column lists **proposed** exceptions only. None is added to `FEATURE-GA
    - *Recommended: border where the GPU has it,* as the slang spec and RetroArch's Vulkan driver do, which is what Android RetroArch users see today, *edge elsewhere,* with the difference listed per GPU.
 7. **Q7. Shader packs** are `GS:446-447` Q4: ship `slang-shaders` (and `glsl-shaders`) in the image data.
    - *Recommended as there,* sized first. The corpus commit pinned for 12.2 is the one shipped.
-8. **Q8. Saving parameters.**
-   - *Recommended: automatically per preset* (9.2), with Reset to Defaults per preset. Saving a user preset file (a `.slangp` with `#reference` and overrides) is later.
+8. **Q8. Saving parameters. Answered by OA-74.**
+   - The owner's answer: values are saved per preset, with Reset to the preset's own values, and the target is saved the same way. Folded into section 9 (9.4 to 9.6). Saving a user preset file (a `.slangp` with `#reference` and overrides) stays later; the override file is Nano's own and is never a preset.
 9. **Q9. Content wildcards (`$CORE$`, `$GAME$`, `$CONTENT-DIR$`).**
    - *Recommended: not in v1.* A global shader has no single core or game while Nano's home shows. Revisit with per-app profiles (PLAN section 6).
 10. **Q10. One set of property names on both builds** (`sys.thimsy.shader.bundle`, `sys.thimsy.shader.compile`).
     - *Recommended: yes.* Android needs a `property_contexts` entry for `sys.thimsy.` *(unverified whether one exists)*.
-11. **Q11. Allow a preset-level `thimsy_target` key, so upstream presets can run on the whole screen without editing their sources?** It goes beyond what was discussed (the pragma alone). The same question covers `thimsy_builtin` (11.1), which only the shipped built-ins use.
-    - *Recommended: yes, for both.* None of the roughly 1650 upstream presets carries the pragma, so without the key a user who wants one over the whole screen must edit every source file of it. The key is one line in a small wrapper preset (`#reference` plus the key), it must agree with any pragma in the sources (3.3), and stock RetroArch ignores it.
+11. **Q11. A preset-level `thimsy_target` key. Answered by OA-74** for `thimsy_target`.
+    - The owner's order of precedence names the key, after the menu and before the pragma (3.6). So the key exists, and it **wins** over the pragma, where the first draft made a disagreement an error (3.3). Folded into 2.1, 3.3 and 3.6.
+    - **Still open: `thimsy_builtin`** (11.1), which only the shipped built-ins use. *Recommended: yes.* It lets a built-in preset bind its parameters from the existing `persist.gammaos.shader.<type>.*` keys, so Nano's rows stay as they are. shaderc accepts it only under the image's built-in directory. It is needed only at SA3.
 12. **Q12. What does a surface preset do on Nano's home?** The home has no game surface.
     - *Recommended: nothing, with the status text "Applies when a game runs" (10), the same on both builds.* A composition preset shades the home's whole frame. The alternative, treating the home as its own surface, would shade Nano's menus, which a surface preset is meant to leave alone.
 13. **Q13. Integer lowering for GLSL ES 1.00?** Almost every slang preset declares `uint` members, so almost none gets an ES 1.00 variant (4.7). That matters only in GLES 2 contexts: Linux games that fall back to path S2, and any Android device found running a GLES 2 RenderEngine or a Vulkan one (4.8).
     - *Recommended: not in the first build.* Add it later if the device checks find GLES 2 games on path S2 that users run with custom presets, or if SA0 finds a device that needs it. Until then the GLES 2 case is a proposed `FEATURE-GAPS.md` exception (15).
+14. **Q14. Do the built-in types get the Apply To row?** OA-74 gives the row to "the shader that's turned on", and the built-ins are shaders too.
+    - *Recommended: custom presets only in v1* (9.8). CRT Simple, LCD3x and LCD get the row when they become presets in SA3, because then they are bundles and the row works unchanged. Blur Fill never: it fills the bars, which the surface target has none of. The cropped types never: their target is part of their geometry. The alternative, a surface path for Android's SkSL built-ins now, is work that SA3 throws away.
+    - A smaller point with it: the row's name, **Apply To**, is this design's choice; the owner named only the options.
 
 ---
 
 ## 18. Sources
 
 **Decisions and plans.**
-- `docs/linux/DECISIONS.md`:1440-1458 (OA-70 to OA-74), on `linux` at `e431ccd`.
+- `docs/linux/DECISIONS.md`:1440-1462 (OA-70 to OA-74), on `linux` at `68596c6`.
 - `global_shader_extension_plan.md` sections 4, 5, 7 and 9 to 14.
 - `TODO.md`:29-51.
 - `multi_device_plan.md`:39-68.
@@ -1010,7 +1146,10 @@ The last column lists **proposed** exceptions only. None is added to `FEATURE-GA
 - `src/gl/runner.c`:168-263, 282-382, 680-752, 769-868.
 - `linux/src/libthimsy-plane/src/shell/shade_pass.c`:65-80, 203-362, 553-726.
 - `interpose.c`:193-443.
-- `nano/shade/GlobalShaderModel.h`:35-121, 338-460.
+- `nano/shade/GlobalShaderModel.h`:35-121, 241-245, 277, 338-490.
+- `nano/NanoMenuPS3Menu.cpp`: 1279-1281 (the `QA_SHADER_*` actions), 11577-11700 (loading, writing and resetting parameters), 11779-11869 (`buildShaderSubmenu`, `buildShaderParamsSubmenu`), 11911-11981 (the option chooser and the slider), 12092-12110 (`shaderSelectPreset`).
+- `nano/NanoI18n.h` and `nano/ps3xmb/i18n/*.json` (21 English-keyed language files).
+- `nano/test/host/scenarios/global_shaders.jsonl` (`expect_persist`, `expect_shader`).
 
 **Nano on `linux`.** `nano/NanoMenuSettingsTree.cpp`:308-309 (the RenderEngine Backend row).
 
