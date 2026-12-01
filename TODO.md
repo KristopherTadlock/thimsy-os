@@ -144,6 +144,19 @@ The owner: docked, the pads merge; "only the first controller is player 1 along 
 - **Owner to confirm (recorded in controls.md 4.11):** the next controller is promoted when the merged one disconnects; Dual Screen and Mirror count as handheld; two keys, one per dock state, with `persist.gammaos.gamepad.merge` retired; Thimsy Gamepad always declares a right stick and FF_RUMBLE, and a merged pad's analog triggers are keys at half travel on devices without trigger axes.
 - Translations of the new Merge Controllers description (21 languages).
 
+### Player LEDs and lightbars (OA-76 Q7; docs/linux/controls.md 4.12): Linux written, gammapad after the AOSP job
+The owner: "7 do that now", with Merge Controllers' numbering (the built-in controls and the first controller are player 1, the rest 2 to N). Written, not compiled (OA-36): `nano/NanoPadLights.h` (each driver's own pattern, the PS4 lightbar colours, the search for a pad's `leds/`, the writes; android-surface, flagged for cherry-pick to nano-144), its cases `nano/test/fixtures/padlights/cases.json`, and thimsy-padd lighting every external pad whenever its player changes. Nano writes no LEDs: one writer per build.
+- **AOSP job, gammapad** (AOSP 14 lights nothing itself: EventHub's controller `EV_LED`s need `.kl` `led` lines no pad has, `PeripheralController` never composes a player-id light from `player-N` names, and nothing but an app's LightsManager request sets one):
+  - include `nano/NanoPadLights.h`; for every gamepad node, captured or not, call `padlights::showPlayer(padlights::eventSysPath("/sys", "eventN"), player)` with the `PlayerPlan` number (the merged pad 1), on every plan change (arrival, removal, promotion, merge on or off) and once more about 1 s later; log a failed write once per pad;
+  - run `nano/test/fixtures/padlights/cases.json` in gammapad's host test;
+  - SELinux: gammapad's domain writes `/sys/devices/.../leds/*/brightness` and `multi_intensity` (check the labels: `sysfs_leds` or plain `sysfs`) and reads the `leds/` directories and `/sys/class/input` links; add the allow rules if gammapad is not permissive;
+  - confirm in `frameworks/base` that InputManagerService sets no pad's player id by itself (only an app session's LightsManager request), so gammapad's write is the only one.
+- **AOSP job, choice not taken:** a `frameworks/native` EventHub patch lighting pads from `controllerNumber` (it would number the merged pair as two players).
+- **With Controller Enable off (the default)** nothing lights pads on Android, as nothing merges: the same Q2 catch-up (gammapad on by default).
+- **Device checks:** `controls.md` C-12 on each Linux family's kernel and on Android after the AOSP job: the LED names `cases.json` lists, the numbers after hot-plug, promotion and both toggles, the driver's own probe-time pattern never winning (the 1 s rewrite is a guess), an Xbox One pad showing nothing, pads on an Xbox 360 wireless receiver.
+- **Kernel options per family (controls.md 7.4):** `LEDS_CLASS`, `LEDS_CLASS_MULTICOLOR`, `JOYSTICK_XPAD_LEDS`, `HID_PLAYSTATION`, `HID_NINTENDO`, `HID_SONY` on each ROCKNIX family's config; `JOYSTICK_XPAD_LEDS` on the Android device kernels (the Cube's 5.4).
+- **Owner to confirm (recorded in controls.md 4.12):** gammapad as Android's one writer (not an EventHub patch); the DualSense's lightbar takes the PS4's player colours; two or more pads on an Xbox 360 wireless receiver keep the driver's quadrant.
+
 ### Button map overlay (button_map_overlay_plan.md): phases 1-5 done
 - Phase 6:
   - pad drawings (`rg_cube`, `xbox`, `playstation`, `switch_pro`, `generic`);

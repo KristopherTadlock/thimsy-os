@@ -26,12 +26,12 @@ The Linux build compiles almost all of Nano's menus (the `[core]` set), so most 
 | 2. ES-DE home and library (A78) | 25 | 19 | 1 | 2 | 3 |
 | 3. Themes and the home look | 10 | 6 | 1 | 1 | 2 |
 | 4. Settings menus | 31 | 6 | 1 | 9 | 15 |
-| 5. Controllers and hotkeys | 10 | 6 | 1 | 0 | 3 |
+| 5. Controllers and hotkeys | 11 | 7 | 1 | 0 | 3 |
 | 6. Display | 7 | 2 | 2 | 0 | 3 |
 | 7. Media apps | 5 | 0 | 4 | 0 | 1 |
 | 8. Network, storage and sharing | 9 | 4 | 3 | 0 | 2 |
 | 9. System, power and updates | 10 | 6 | 0 | 0 | 4 |
-| **Total** | **128** | **59** | **18** | **13** | **38** |
+| **Total** | **129** | **60** | **18** | **13** | **38** |
 
 Area 10 (Linux-only additions, not gaps) is listed for completeness and not counted.
 
@@ -268,6 +268,7 @@ These are recorded here only; `DECISIONS.md` is not edited by this list.
 | C-8 | Button Map Button and Switch Screen Button | Chords for the button map overlay and dual-screen switching. | Function + the Button Map Button, matched by position on any pad, is summon 3 with `bmap_dev` naming that pad (`controls.md` P-18); written, not compiled. The Switch Screen Button is dual-screen only (no Linux v1 device). | **In v1** (the button map chord); Switch Screen n/a | OA-68; OA-69 Q14 | `controls.md` P-18, P-24; `overlay.md` 9.2 | PS3:2808-2873 |
 | C-9 | Brightness and shader chords (Anbernic + Volume, Anbernic + Select) | Brightness and global shader toggle from any app. | Neither chord acts yet: padd's hotkey layer (`controls.md` 6; written, not compiled) keeps Function + Select from the game and does nothing with it, and the volume keys are the session's. | **In v1** (OA-70 for the shader chord; OA-69 Q14 for both) | OA-70; OA-69 Q14 (controls identical on Android and Linux) | Shader chord: `global-shaders.md` 8 (padd flips `persist.gammaos.shader.enable` while a game runs, also while the menu is shown; Nano's own chord on the home; Back + Select on Back-fallback devices). Brightness chord: `overlay.md` 5.2 (padd publishes the function button's state, the session reads it), moved to v1 there with this row; `controls.md` P-22, P-23. | HOTKEYS.md:27-28, 66, 87, 383-387; `overlay.md` 5.2; `docs/linux/global-shaders.md` |
 | C-10 | Button Prompts, OK Button; pad matching (`device-keys.json`, `pads.json`, face labels) | Prompt glyphs and confirm button; pads matched by property and id. | Prompts and OK Button are Nano-only prefs. Linux matching from `device.json`; the ARC has face layout `saturn`. padd tags every face button (1 for a Nintendo print, 2 otherwise) and gives every device it makes a `thimsy-padd/` phys, so `NanoAbxy` reads every pad by its print and printed A confirms on the ARC (`controls.md` 5.4); written, not compiled. | **In v1** | W7-PREFS-1; D23; I13; OA-69 Q14 | `controller_layout_plan.md` Phase 1; PLAN:543; `controls.md` 5 | PS3:9862-9864; `nano/NanoMenuSettingsTree.cpp`:527-546; PLAN:522-543; `controller_layout_plan.md`:346; `nano/NanoAbxy.h` |
+| C-11 | Player LEDs and lightbars on external pads (an Xbox 360 pad's ring, a DualSense's player LEDs and lightbar, a DualShock 4's lightbar, a Switch pad's and a DualShock 3's player LEDs) | Each driver's own count at probe time: AOSP 14 sets none from its controller numbers, and its player-id lights never form for `player-N` names; only an app's LightsManager request changes them. | Added for OA-76 Q7 (written, not compiled): padd lights each external pad with its player number whenever it changes (the merged pad 1, the rest 2 to N), through sysfs with the shared `nano/NanoPadLights.h`, and once more a second later. Pads whose drivers expose no LEDs (Xbox One and Series) and two or more pads on an Xbox 360 wireless receiver keep the driver's. On Android gammapad is to do the same after the AOSP job (TODO.md); with gammapad off nothing does. | **In v1** | OA-76 Q7 | `controls.md` P-45, 4.12, check C-12 | `nano/NanoPadLights.h`; `nano/test/fixtures/padlights/cases.json`; kernel `xpad.c`, `hid-playstation.c`, `hid-nintendo.c`, `hid-sony.c`; AOSP 14 `EventHub.cpp`, `PeripheralController.cpp` |
 
 ## 6. Display
 
