@@ -1983,6 +1983,14 @@ screen. Main Screen and Controller Focus (below) change that.
   goes to the game (with Controller Focus, to the app that has the
   controller). Quick Menu > Second Screen App > Back goes back in the
   Cube's app; Close closes it.
+- **Switching over a game:** a switch to Dual Screen (from Docked, Mirror or
+  the Cube's screen alone) and a monitor plugged in during Dual Screen no
+  longer close the game. From Docked it keeps running on the monitor with its
+  controller. A game that moves to the other screen gets that screen's size;
+  one that can't change size starts again, as before. The Cube's screen comes
+  on with Nano's menus. It takes about 0.7 s to come on, and the monitor's picture
+  holds for that time. If a game closes while the Quick Menu is open, Back
+  stays on Nano's home instead of showing the game's last frame.
 - **Unplugging:** with the monitor as main screen, the monitor's game or app
   comes back to the Cube's screen with the controller. An app on the Cube's
   screen closes, so it doesn't land over the game. With the Cube's screen

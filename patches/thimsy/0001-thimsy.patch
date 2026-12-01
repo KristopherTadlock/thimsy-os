@@ -39802,7 +39802,7 @@ index 3f568ae08a5..376253abcc6 100644
      // Set the trigger LAST (after the theme/package/autoinstall props above are set): an init rule
      // (on property:sys.gammaos.ota.prestage=1) starts gammaos-ota while nano is still alive. The
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
-index afbd4bb49c5..1eee64988ce 100644
+index afbd4bb49c5..52d79080622 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 @@ -40,10 +40,19 @@
@@ -40253,7 +40253,31 @@ index afbd4bb49c5..1eee64988ce 100644
          // Also hide the secondary (bottom) surface, atomically with the primary, so the DSi
          // in-game overlay's opaque RGBX bottom panel never covers the resumed game's bottom
          // screen. The render-loop toggle also hides it (show_overlay=0), this is the belt.
-@@ -925,7 +1055,7 @@ void NanoMenu::overlayApplyPresentMode() {
+@@ -869,6 +999,23 @@ void NanoMenu::overlayResume() {
+         ALOGI("overlay: resume ignored (launcher mode, nothing to return to)");
+         return;
+     }
++    // The app behind the scrim is gone: it stopped while the menu was up. The framework clears
++    // app_launched when it cleans an exited app up and raises this overlay as the launcher, which is
++    // already up. Dismissing would leave the screen on the app's last frame with nothing to take
++    // input (test 43: a game closed under the Quick Menu, dualswitch-2). Become the launcher, as
++    // Quit does (overlayQuitToHome). A PSP clock summon may have no app behind it by design.
++    if (mOverlayShown && !mOverlayWallpaper && !mPspClockStandalone &&
++        property_get_bool("persist.gammaos.nano.overlay_home", false) &&
++        !property_get_bool("sys.gammaos.nano.app_launched", false)) {
++        mOverlayPausedPkg.clear();
++        unlink(kOverlayFrozenMarker);
++        mOverlayWallpaper = true;
++        overlayApplyPresentMode();
++        property_set("sys.gammaos.nano.overlay_wallpaper", "0");
++        esdeReturnHome();
++        ALOGI("overlay: resume -> the app behind is gone, staying as the launcher");
++        return;
++    }
+     // Back / power at the XMB top level: dismiss the overlay and let the running
+     // app take input again.
+     property_set("sys.gammaos.nano.show_overlay", "0");
+@@ -925,7 +1072,7 @@ void NanoMenu::overlayApplyPresentMode() {
          property_set("sys.gammaos.nano.fixedperf", "1");
  }
  
@@ -40262,7 +40286,7 @@ index afbd4bb49c5..1eee64988ce 100644
      // Quit the running app. The app is being killed so we must NOT thaw-then-resume
      // it: clear the paused state + marker first so overlayHide's thaw is a no-op.
      std::string pkg = mOverlayPausedPkg;
-@@ -937,7 +1067,7 @@ void NanoMenu::overlayQuitToHome() {
+@@ -937,7 +1084,7 @@ void NanoMenu::overlayQuitToHome() {
      // Per-app "Keep Running in Background": leave the app alive when exiting to the menu so it can
      // resume warm. We still return to the launcher (raise the overlay wallpaper / hide to the DRM
      // home), we just skip the ESC/force-stop below. Explicit Kill All / Kill Background still stop it.
@@ -40271,7 +40295,7 @@ index afbd4bb49c5..1eee64988ce 100644
  
      if (property_get_bool("persist.gammaos.nano.overlay_home", false)) {
          // Overlay-home: quit == return to the overlay launcher. Keep the overlay
-@@ -953,6 +1083,7 @@ void NanoMenu::overlayQuitToHome() {
+@@ -953,6 +1100,7 @@ void NanoMenu::overlayQuitToHome() {
          // the wave juddered (~34fps presented at a 59fps render loop).
          overlayApplyPresentMode();
          property_set("sys.gammaos.nano.app_launched", "0");
@@ -40279,7 +40303,7 @@ index afbd4bb49c5..1eee64988ce 100644
          if (keepAlive) {
              ALOGI("overlay: quit %s -> overlay launcher (kept alive in background)", pkg.c_str());
          } else if (!pkg.empty()) {
-@@ -1019,13 +1150,7 @@ void NanoMenu::overlayQuitToHome() {
+@@ -1019,13 +1167,7 @@ void NanoMenu::overlayQuitToHome() {
  // Single-quote a string for safe interpolation into a /bin/sh command line.
  // Handles embedded apostrophes (ROM names like "Marvel's ...") via '\'' splicing.
  static std::string overlayShq(const std::string& s) {
@@ -40294,7 +40318,7 @@ index afbd4bb49c5..1eee64988ce 100644
  }
  
  // True while the package runs a foreground service: an FTP or SMB server (MiXplorer), a
-@@ -1117,106 +1242,19 @@ void NanoMenu::overlayKillAll() {
+@@ -1117,106 +1259,19 @@ void NanoMenu::overlayKillAll() {
      property_set("persist.gammaos.nano.qr_core", "");
      mOverlayPausedPkg.clear();
      unlink(kOverlayFrozenMarker);
@@ -40408,7 +40432,7 @@ index afbd4bb49c5..1eee64988ce 100644
          (old.find("retroarch") != std::string::npos ||
           old.find("drastic") != std::string::npos);
      if (oldIsGame) {
-@@ -1277,6 +1315,8 @@ void NanoMenu::overlayCloseRunningApp(const std::string& old) {
+@@ -1277,6 +1332,8 @@ void NanoMenu::overlayCloseRunningApp(const std::string& old) {
  }
  
  void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& amCmd) {
@@ -40417,7 +40441,7 @@ index afbd4bb49c5..1eee64988ce 100644
      // NOTE: no "pkg == mOverlayPausedPkg -> resume" shortcut here. A single
      // emulator package (com.retroarch.aarch64) hosts MANY games, so selecting a
      // different ROM of the running emulator MUST relaunch with the new ROM, not
-@@ -1291,13 +1331,18 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
+@@ -1291,13 +1348,18 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
      // new app once it resumes (so the user never sees the dying app or a black
      // frame). Armed synchronously before the worker thread starts.
      mOverlayLaunchPending = true;
@@ -40437,7 +40461,7 @@ index afbd4bb49c5..1eee64988ce 100644
          // Guard the whole exit+launch transition: RootWindowContainer skips ALL of
          // its startHome handling while killing=1, so force-stopping the old app
          // cannot make it falsely detect the (not-yet-registered) new app as
-@@ -1305,7 +1350,8 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
+@@ -1305,7 +1367,8 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
          // uses. Cleared only once the new app is actually the resumed activity.
          property_set("sys.gammaos.nano.killing", "1");
  
@@ -40447,7 +40471,7 @@ index afbd4bb49c5..1eee64988ce 100644
          // Track for the framework: RootWindowContainer raises the overlay launcher
          // when this app exits, and PhoneWindowManager's back-long-press exit fires
          // (both gated on app_launched=1).
-@@ -1352,15 +1398,8 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
+@@ -1352,15 +1415,8 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
              if (sp != std::string::npos && finalCmd.find("--display") == std::string::npos
                      && !dualstackHas(pkg) && !primaryScreenHas(pkg) && primaryPort > 0)
                  finalCmd.insert(sp + 8, " --display " + std::to_string(td));
@@ -40465,7 +40489,7 @@ index afbd4bb49c5..1eee64988ce 100644
              system(finalCmd.c_str());
          }
          ALOGI("overlay: launched %s", pkg.c_str());
-@@ -1378,6 +1417,8 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
+@@ -1378,6 +1434,8 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
  
  bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
      if (pkg.empty()) return false;
@@ -40474,7 +40498,7 @@ index afbd4bb49c5..1eee64988ce 100644
      // Selecting the app that is ALREADY running = just resume it (one app per
      // package, unlike emulators). Games never take this path (see overlayLaunchGame).
      if (pkg == mOverlayPausedPkg) {
-@@ -1389,6 +1430,11 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
+@@ -1389,6 +1447,11 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
          // existing task to the front WARM. Clear mOverlayPausedPkg first so overlayLaunchCommand does
          // NOT force-stop the very process we kept alive (which would cold-restart it).
          mOverlayPausedPkg.clear();
@@ -40486,7 +40510,7 @@ index afbd4bb49c5..1eee64988ce 100644
      }
      // Plain app (Applications submenu): start its LAUNCHER activity. Resolve the
      // component and start it with `am start` rather than `monkey` - monkey cannot take
-@@ -1407,11 +1453,11 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
+@@ -1407,11 +1470,11 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
  // In-game (overlay) URL launch: start the chosen browser directly ON the URL with an
  // explicit ACTION_VIEW intent, instead of the plain LAUNCHER start overlayLaunchPackage
  // does (which would drop the URL and open the browser on its home page). Works for any
@@ -40500,7 +40524,7 @@ index afbd4bb49c5..1eee64988ce 100644
      std::string cmd = "am start -a android.intent.action.VIEW -d " + overlayShq(url);
      if (!comp.empty()) cmd += " -n " + overlayShq(comp);
      else               cmd += " " + overlayShq(pkg);
-@@ -1420,14 +1466,16 @@ bool NanoMenu::overlayLaunchUrl(const std::string& pkg, const std::string& comp,
+@@ -1420,14 +1483,16 @@ bool NanoMenu::overlayLaunchUrl(const std::string& pkg, const std::string& comp,
      return true;
  }
  
@@ -40518,7 +40542,7 @@ index afbd4bb49c5..1eee64988ce 100644
  //   we   raise the overlay (drop_input=1) in OSK-only mode, prefilled
  //   commit -> write <filesDir>/nano_osk_out.txt, setprop osk_done ok:<id>, dismiss
  //   cancel -> setprop osk_done cancel:<id>, dismiss
-@@ -1455,8 +1503,50 @@ void NanoMenu::oskPublishLive() {
+@@ -1455,8 +1520,50 @@ void NanoMenu::oskPublishLive() {
      property_set("sys.gammaos.nano.osk_gen", v);
  }
  
@@ -40569,7 +40593,7 @@ index afbd4bb49c5..1eee64988ce 100644
          // A commit clears mOskOverApp inside its callback below; reaching here with
          // it still set once the OSK has fully closed means the user backed out.
          if (!mOskActive && !mOsk.closing) {
-@@ -1466,6 +1556,7 @@ void NanoMenu::overlayOskPoll() {
+@@ -1466,6 +1573,7 @@ void NanoMenu::overlayOskPoll() {
              mOskAppReqId.clear();
              property_set("sys.gammaos.nano.osk_gen", "");
              if (!dir.empty()) unlink((dir + "/nano_osk_live.txt").c_str());
@@ -40577,7 +40601,7 @@ index afbd4bb49c5..1eee64988ce 100644
              property_set("sys.gammaos.nano.osk_done", ("cancel:" + id).c_str());
              property_set("sys.gammaos.nano.show_overlay", "0");
              overlayHide();
-@@ -1475,16 +1566,44 @@ void NanoMenu::overlayOskPoll() {
+@@ -1475,16 +1583,44 @@ void NanoMenu::overlayOskPoll() {
          }
          return;   // one OSK session at a time
      }
@@ -40626,7 +40650,7 @@ index afbd4bb49c5..1eee64988ce 100644
      mOskAppDir = dir;
      mOskAppReqId = req;
  
-@@ -1496,9 +1615,12 @@ void NanoMenu::overlayOskPoll() {
+@@ -1496,9 +1632,12 @@ void NanoMenu::overlayOskPoll() {
              char buf[8192]; size_t n;
              while ((n = fread(buf, 1, sizeof buf, f)) > 0) pre.append(buf, n);
              fclose(f);
@@ -40639,7 +40663,7 @@ index afbd4bb49c5..1eee64988ce 100644
  
      mOskOverApp = true;
      if (!mOverlayShown) {
-@@ -1507,10 +1629,12 @@ void NanoMenu::overlayOskPoll() {
+@@ -1507,10 +1646,12 @@ void NanoMenu::overlayOskPoll() {
      }
      std::string id = mOskAppReqId;
      std::string outDir = mOskAppDir;
@@ -40653,7 +40677,7 @@ index afbd4bb49c5..1eee64988ce 100644
          mOskOverApp = false;
          mOskAppReqId.clear();
          property_set("sys.gammaos.nano.osk_gen", "");
-@@ -1530,6 +1654,7 @@ void NanoMenu::overlayOskPoll() {
+@@ -1530,6 +1671,7 @@ void NanoMenu::overlayOskPoll() {
  }
  
  void NanoMenu::overlayPoll() {
@@ -40661,7 +40685,7 @@ index afbd4bb49c5..1eee64988ce 100644
      overlayOskPoll();
      // Deferred dismiss after launching another app from the overlay: hold the
      // overlay layer up (it occludes the dying old app / black) until the new app
-@@ -1610,6 +1735,39 @@ void NanoMenu::overlayPoll() {
+@@ -1610,6 +1752,39 @@ void NanoMenu::overlayPoll() {
      bool want = (v[0] == '1' && v[1] == '\0');
      if (want && !mOverlayShown) {
          overlayShow();   // snaps to the Quick Menu by default in scrim-over-app mode
@@ -40701,7 +40725,7 @@ index afbd4bb49c5..1eee64988ce 100644
      } else if (!want && mOverlayShown) {
          // Do NOT lower the overlay while a standalone clock summon is still retracting:
          // let drawPspClock's teardown clear show_overlay once the clock reaches reveal 0,
-@@ -1627,6 +1785,8 @@ void NanoMenu::overlayPoll() {
+@@ -1627,6 +1802,8 @@ void NanoMenu::overlayPoll() {
  }
  
  void NanoMenu::overlayLaunchGame() {
@@ -40710,7 +40734,7 @@ index afbd4bb49c5..1eee64988ce 100644
      // Launch the currently selected XMB game/ROM from the overlay by building the
      // SAME activity intent the home-mode launchXmbGame() hands the framework, but
      // starting it directly with `am start` (no DRM-exit handshake, which must never
-@@ -1634,7 +1794,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1634,7 +1811,7 @@ void NanoMenu::overlayLaunchGame() {
      // RetroArch gets the libretro extras (direct FUSE ROM path, no DE-cache shuffle
      // since the system is fully up). overlayLaunchCommand() handles the clean exit
      // of any running game first.
@@ -40719,7 +40743,7 @@ index afbd4bb49c5..1eee64988ce 100644
      bool standalone;
      bool fromRecent = false;
      if (mXmbSystemIndex == -1) {                  // Recently Played
-@@ -1643,16 +1803,29 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1643,16 +1820,29 @@ void NanoMenu::overlayLaunchGame() {
          romPath = re.romPath; romDir = re.romDir; coreSo = re.coreSo;
          launchPkg = re.launchPkg; launchIntent = re.launchIntent; standalone = re.standalone;
          romName = re.displayName; fromRecent = true;
@@ -40750,7 +40774,7 @@ index afbd4bb49c5..1eee64988ce 100644
      // Same check as the home launcher: a game whose file is gone (deleted, or its card is not
      // mounted) must say so instead of replacing the running app with an emulator that then dies.
      if (!romLaunchExists(romPath)) {
-@@ -1683,7 +1856,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1683,7 +1873,7 @@ void NanoMenu::overlayLaunchGame() {
      property_get("persist.gammaos.nano.drastic_nano", dnGate, "0");
      char dnBackend[PROPERTY_VALUE_MAX] = {};
      property_get("persist.gammaos.drastic_nano.backend", dnBackend, "auto");
@@ -40759,7 +40783,7 @@ index afbd4bb49c5..1eee64988ce 100644
          setDrasticNanoRomPath(romPath);
          // Keep Quick Resume's boot preview in sync with the game launched here. The
          // preview shows qr_game_name and, when storage is slow to mount, falls back
-@@ -1709,7 +1882,9 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1709,7 +1899,9 @@ void NanoMenu::overlayLaunchGame() {
              property_set("sys.gammaos.nano.cache_ready", "0");
              property_set("sys.gammaos.nano.cache_op", "populate_drastic");
          }
@@ -40770,7 +40794,7 @@ index afbd4bb49c5..1eee64988ce 100644
              // SurfaceFlinger mode: launch the DrasticSf host activity through the
              // SAME overlay launch path as any other app (overlayLaunchCommand).
              // That is what dismisses the XMB onto the new app (overlayPoll), sets
-@@ -1729,29 +1904,12 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1729,29 +1921,12 @@ void NanoMenu::overlayLaunchGame() {
          // owns the panel now. Clear the QR prime so the home comes back plain.
          // The dual-display RG DS uses this DRM path, unchanged.
          //
@@ -40802,7 +40826,7 @@ index afbd4bb49c5..1eee64988ce 100644
          // The app the overlay is sitting over (a RetroArch game, say) must be gone
          // before drastic-nano takes DRM master: left running it keeps rendering and
          // holding the GPU and CPU under the DS session, and SurfaceFlinger keeps
-@@ -1766,7 +1924,8 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1766,7 +1941,8 @@ void NanoMenu::overlayLaunchGame() {
                  // overlay never recorded it; the framework's launch_app is the running app.
                  char la[PROPERTY_VALUE_MAX] = {};
                  property_get("sys.gammaos.nano.launch_app", la, "");
@@ -40812,7 +40836,7 @@ index afbd4bb49c5..1eee64988ce 100644
              }
              mOverlayPausedPkg.clear();
              unlink(kOverlayFrozenMarker);
-@@ -1800,15 +1959,20 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1800,15 +1976,20 @@ void NanoMenu::overlayLaunchGame() {
      std::string pkg, cmd;
      if (standalone) {
          pkg = launchPkg;
@@ -40840,7 +40864,7 @@ index afbd4bb49c5..1eee64988ce 100644
      } else {
          pkg = "com.retroarch.aarch64";
          std::string rom = romPath;                   // direct FUSE path for RetroArch
-@@ -1833,7 +1997,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1833,7 +2014,7 @@ void NanoMenu::overlayLaunchGame() {
                " -a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
                " --activity-clear-task --activity-clear-top"
                " --es ROM " + overlayShq(rom) +
@@ -40849,7 +40873,7 @@ index afbd4bb49c5..1eee64988ce 100644
                " --es DATADIR " + overlayShq(dataDir) +
                " --es SDCARD " + overlayShq(std::string("/storage/emulated/0")) +
                " --es EXTERNAL " + overlayShq(ext);
-@@ -1848,6 +2012,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1848,6 +2029,7 @@ void NanoMenu::overlayLaunchGame() {
      // list the next time it is opened. mXmbSystemIndex/mXmbGameIndex still hold the
      // selected entry. For a re-launch from Recently Played itself, move it to front.
      if (mXmbSystemIndex == -1) {
@@ -40857,7 +40881,7 @@ index afbd4bb49c5..1eee64988ce 100644
          if (mXmbGameIndex > 0 && mXmbGameIndex < (int)mXmbRecent.size()) {
              XmbRecentEntry moved = mXmbRecent[mXmbGameIndex];
              mXmbRecent.erase(mXmbRecent.begin() + mXmbGameIndex);
-@@ -1857,6 +2022,10 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1857,6 +2039,10 @@ void NanoMenu::overlayLaunchGame() {
      } else {
          addXmbRecent(mXmbSystemIndex, mXmbGameIndex);
      }
@@ -40868,7 +40892,7 @@ index afbd4bb49c5..1eee64988ce 100644
      // Quick Resume prime for the overlay-launched game, mirroring the home XMB
      // launch (launchXmbGame). On the Brick the resident overlay IS the home after
      // the first game, so every launch after that comes through here -- and without
-@@ -2020,6 +2189,11 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2020,6 +2206,11 @@ void NanoMenu::overlayUpdateSurfaceSize() {
          // and the overlay goes blank/upside-down (the "overlay over the app is blank at 90" bug).
          renderSelfRot = (physical - (int)state.orientation) & 3;
      }
@@ -40880,7 +40904,7 @@ index afbd4bb49c5..1eee64988ce 100644
      // Turn nano's own rendering to match, compensating for any SurfaceFlinger display transform.
      nanoSetOverlayRenderRotation(renderSelfRot);
      // Instrumentation for the seamless-rotation work: log only on a change so the sequence during a
-@@ -2040,8 +2214,14 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2040,8 +2231,14 @@ void NanoMenu::overlayUpdateSurfaceSize() {
      const int lw = (int)state.layerStackSpaceRect.getWidth();
      const int lh = (int)state.layerStackSpaceRect.getHeight();
      if (lw <= 0 || lh <= 0) return;
@@ -40897,7 +40921,7 @@ index afbd4bb49c5..1eee64988ce 100644
      // We must land a producer buffer of the NEW size so SurfaceFlinger composites
      // us over the whole rotated display. setBuffersDimensions alone is not enough:
      // the GLES driver caches the window geometry at eglCreateWindowSurface time and
-@@ -2090,12 +2270,12 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2090,12 +2287,12 @@ void NanoMenu::overlayUpdateSurfaceSize() {
          ns = eglCreateWindowSurface(mDisplay, config, mFlingerSurface.get(), nullptr);
          if (ns == EGL_NO_SURFACE) {
              ALOGE("nano overlay: fallback surface create failed (0x%x)", eglGetError());
@@ -40912,7 +40936,7 @@ index afbd4bb49c5..1eee64988ce 100644
      }
      eglMakeCurrent(mDisplay, ns, ns, mContext);
      // Overlay pacing is swap-interval 0 (the threadLoop top-up sleep drives frames),
-@@ -2111,6 +2291,571 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2111,6 +2308,571 @@ void NanoMenu::overlayUpdateSurfaceSize() {
            lw, lh, qw, qh, prevW, prevH);
      mWidth = qw; mHeight = qh;
      mDisplayDirty = true;
@@ -187820,7 +187844,7 @@ index 00000000000..b50b92cce0f
 +    }
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java b/frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java
-index 2d1141f2ad2..442c6bfeef5 100644
+index 2d1141f2ad2..009cee53cd7 100644
 --- a/frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java
 +++ b/frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java
 @@ -613,21 +613,42 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
@@ -187909,7 +187933,92 @@ index 2d1141f2ad2..442c6bfeef5 100644
      boolean startHomeOnDisplay(int userId, String reason, int displayId) {
          return startHomeOnDisplay(userId, reason, displayId, false /* allowInstrumenting */,
                  false /* fromHomeKey */);
-@@ -2282,7 +2315,21 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -1638,6 +1671,7 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+ 
+     boolean startHomeOnDisplay(int userId, String reason, int displayId, boolean allowInstrumenting,
+             boolean fromHomeKey) {
++        final int requestedDisplayId = displayId;
+         // Fallback to top focused display or default display if the displayId is invalid.
+         if (displayId == INVALID_DISPLAY) {
+             final Task rootTask = getTopDisplayFocusedRootTask();
+@@ -1648,11 +1682,19 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+         // in minimal boot. Callers like UserController.finishUserUnlocked() pass
+         // DEFAULT_DISPLAY unconditionally, which would otherwise skip the secondary
+         // display entirely when persist.gammaos.nano.primary_display selects it.
++        // Only those starts, a start for no display in particular and a Home press move
++        // (gammaosRedirectsHomeStart). A start for another display stays there, and
++        // startHomeOnTaskDisplayArea skips that display's task display area: Dual Screen's
++        // second screen being added ("displayAdded", at a switch to Dual Screen, a swap of
++        // the main screen or a plug-in) or a screen of startHomeOnAllDisplays at boot.
++        // Moved, it ran the nano target's exit path, which force-stopped the game on the
++        // main screen (test 43: Docked -> Dual Screen over hakuX, dualswitch-1).
+         if (SystemProperties.getBoolean("sys.gammaos.minimal_boot", false)) {
+             final String nanoApp = SystemProperties.get(
+                     "sys.gammaos.nano.launch_app", "com.retroarch.aarch64");
+             final int nanoTarget = getNanoTargetDisplayId(nanoApp);
+-            if (nanoTarget != displayId && getDisplayContent(nanoTarget) != null) {
++            if (gammaosRedirectsHomeStart(requestedDisplayId, displayId, nanoTarget, fromHomeKey)
++                    && getDisplayContent(nanoTarget) != null) {
+                 Slog.i(TAG, "GammaOS Nano: redirecting startHomeOnDisplay from "
+                         + displayId + " to nano target " + nanoTarget);
+                 displayId = nanoTarget;
+@@ -1666,6 +1708,32 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+                 false /* initValue */);
+     }
+ 
++    /**
++     * GammaOS Nano: whether a home start goes to the nano target display instead of DISPLAY_ID (the
++     * display REQUESTED_DISPLAY_ID resolved to): a start for the default display (callers pass it
++     * whatever the target is), one for no display in particular, and a Home press. A start for
++     * another display, such as a screen being added, stays on it.
++     */
++    static boolean gammaosRedirectsHomeStart(int requestedDisplayId, int displayId, int nanoTarget,
++            boolean fromHomeKey) {
++        if (displayId == nanoTarget) return false;
++        return fromHomeKey || requestedDisplayId == INVALID_DISPLAY
++                || displayId == DEFAULT_DISPLAY;
++    }
++
++    /**
++     * GammaOS Nano: pending_exit, armed by any BACK press during a game (PhoneWindowManager), marks
++     * the next home start on the nano target as the game's exit. A start while the game is still the
++     * top running activity there, with no new game asked for, is no exit: nothing finished. TOP is
++     * null for a Home press, which still exits.
++     */
++    static boolean gammaosNanoAppStillOnTop(@Nullable ActivityRecord top, String launchApp,
++            String pendingRom) {
++        return top != null && !top.finishing && launchApp != null && !launchApp.isEmpty()
++                && launchApp.equals(top.packageName)
++                && (pendingRom == null || pendingRom.isEmpty());
++    }
++
+     /**
+      * This starts home activity on display areas that can have system decorations based on
+      * displayId - default display area always uses primary home component.
+@@ -1808,12 +1876,22 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+                 // the launch path below can read and use launch_intent.
+                 String pendingIntent = android.os.SystemProperties.get(
+                         "sys.gammaos.nano.launch_intent", "");
++                // GammaOS Nano: the game still on top is no exit (dualswitch-1). The flag
++                // stays for the exit that follows.
++                final ActivityRecord nanoTop = fromHomeKey ? null
++                        : taskDisplayArea.topRunningActivity();
+                 if ("file".equals(pendingIntent)) {
+                     Slog.i(TAG, "GammaOS Nano: pending_exit set but new launch "
+                             + "pending, skipping cleanup");
+                     android.os.SystemProperties.set(
+                             "sys.gammaos.nano.pending_exit", "0");
+                     // Fall through to the launch path
++                } else if (gammaosNanoAppStillOnTop(nanoTop, android.os.SystemProperties.get(
++                        "sys.gammaos.nano.launch_app", ""), getNanoLaunchRom())) {
++                    Slog.i(TAG, "GammaOS Nano: pending_exit set but " + nanoTop
++                            + " still runs on display " + taskDisplayArea.getDisplayId()
++                            + " (" + reason + "), not an exit");
++                    return true;
+                 } else {
+                     Slog.i(TAG, "GammaOS Nano: pending_exit set, immediate cleanup");
+                     // GammaOS: force-stop the package to kill any orphan
+@@ -2282,7 +2360,21 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
                      String dataDir = appInfo.dataDir; // /data/user/0/com.retroarch.aarch64
                      String sdcard = "/storage/emulated/0";
                      String extDir = sdcard + "/Android/data/" + nanoApp + "/files";
@@ -187932,7 +188041,7 @@ index 2d1141f2ad2..442c6bfeef5 100644
                      // Check if nano menu requested a specific game launch
                      String launchRom = getNanoLaunchRom();
                      String launchCore = android.os.SystemProperties.get(
-@@ -2557,31 +2604,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -2557,31 +2649,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
                          return true;
                      }
  
@@ -187964,7 +188073,7 @@ index 2d1141f2ad2..442c6bfeef5 100644
                      homeIntent.putExtra(
                              com.android.server.policy.WindowManagerPolicy.EXTRA_START_REASON,
                              reason);
-@@ -2618,6 +2640,20 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -2618,6 +2685,20 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
              // Remove overlay if launch failed
              hideNanoBlankOverlay();
              Slog.w(TAG, "GammaOS Nano: could not resolve " + nanoApp + ", falling back to home");
@@ -187985,7 +188094,7 @@ index 2d1141f2ad2..442c6bfeef5 100644
              // When the nano target isn't the default TDA (user moved nano to a
              // non-primary display), falling through would try SecondaryDisplayLauncher
              // which crash-loops in minimal boot. Just return false — the system will
-@@ -2633,6 +2669,18 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -2633,6 +2714,18 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
              return false;
          }
  
@@ -188004,7 +188113,7 @@ index 2d1141f2ad2..442c6bfeef5 100644
          if (taskDisplayArea == getDefaultTaskDisplayArea()
                  || mWmService.shouldPlacePrimaryHomeOnDisplay(
                          taskDisplayArea.getDisplayId(), userId)) {
-@@ -3015,13 +3063,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -3015,13 +3108,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
          }
          return INVALID_DISPLAY;
      }
@@ -188018,7 +188127,7 @@ index 2d1141f2ad2..442c6bfeef5 100644
  
      /**
       * Check if the display area is valid for secondary home activity.
-@@ -3038,16 +3079,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -3038,16 +3124,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
          }
  
          final int displayId = taskDisplayArea.getDisplayId();
@@ -195249,7 +195358,7 @@ index 50ba9bff3fd..3ff8f36e717 100644
  
      bool supportsCompositionStrategyPrediction() const override { return false; }
 diff --git a/frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp b/frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp
-index ec930abfc68..d4cfcf635ac 100644
+index ec930abfc68..5de7d87e109 100644
 --- a/frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp
 +++ b/frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp
 @@ -76,6 +76,7 @@
@@ -195432,7 +195541,40 @@ index ec930abfc68..d4cfcf635ac 100644
          refreshArgs.devOptForceClientComposition = true;
      }
  
-@@ -4953,6 +5019,7 @@ void SurfaceFlinger::processDisplayAdded(const wp<IBinder>& displayToken,
+@@ -4179,10 +4245,28 @@ void SurfaceFlinger::onCompositionPresented(PhysicalDisplayId pacesetterId,
+     // but that should be okay since CompositorTiming has snapping logic.
+     const TimePoint compositeTime =
+             TimePoint::fromNs(mCompositionEngine->getLastFrameRefreshTimestamp());
+-    const Duration presentLatency =
+-            getHwComposer().hasCapability(Capability::PRESENT_FENCE_IS_NOT_RELIABLE)
+-            ? Duration::zero()
+-            : mPresentLatencyTracker.trackPendingFrame(compositeTime, pacesetterPresentFenceTime);
++    // GammaOS: the vendor composer presents a display with nothing on it ("No job to commit") and
++    // gives no present fence: the monitor as dual screen mode's main screen while Nano's menu is on
++    // the panel and no game shows (test 43, dualswitch-3), or a game's first frames. Such a frame has
++    // no present time, so the latency tracker doesn't get it: it logged "Invalid present fence" for
++    // each one, about 1700 a minute. The frame is composed and paced as any other. One line says when
++    // the pacesetter has had nothing to present for a while, and one when it presents again.
++    Duration presentLatency = Duration::zero();
++    if (!getHwComposer().hasCapability(Capability::PRESENT_FENCE_IS_NOT_RELIABLE)) {
++        constexpr uint32_t kGammaUnfencedLog = 60;
++        if (pacesetterPresentFenceTime->isValid()) {
++            if (mGammaUnfencedFrames >= kGammaUnfencedLog) {
++                ALOGI("GammaOS: display %s presents again after %u frames with nothing to present",
++                      to_string(pacesetterId).c_str(), mGammaUnfencedFrames);
++            }
++            mGammaUnfencedFrames = 0;
++            presentLatency =
++                    mPresentLatencyTracker.trackPendingFrame(compositeTime, pacesetterPresentFenceTime);
++        } else if (mGammaUnfencedFrames < UINT32_MAX && ++mGammaUnfencedFrames == kGammaUnfencedLog) {
++            ALOGI("GammaOS: display %s has had nothing to present for %u frames (no present fence)",
++                  to_string(pacesetterId).c_str(), kGammaUnfencedLog);
++        }
++    }
+ 
+     const auto schedule = mScheduler->getVsyncSchedule();
+     const TimePoint vsyncDeadline = schedule->vsyncDeadlineAfter(presentTime);
+@@ -4953,6 +5037,7 @@ void SurfaceFlinger::processDisplayAdded(const wp<IBinder>& displayToken,
      // so we must not lock it again here.
      if (const auto& physical = state.physical) {
          updateDisplayDelayLocked(physical->id);
@@ -195440,7 +195582,7 @@ index ec930abfc68..d4cfcf635ac 100644
      }
  
      // For an external display, loadDisplayModes already attempted to select the same mode
-@@ -4986,11 +5053,31 @@ void SurfaceFlinger::processDisplayRemoved(const wp<IBinder>& displayToken) {
+@@ -4986,11 +5071,31 @@ void SurfaceFlinger::processDisplayRemoved(const wp<IBinder>& displayToken) {
              releaseVirtualDisplay(display->getVirtualId());
          } else {
              mScheduler->unregisterDisplay(display->getPhysicalId());
@@ -195473,7 +195615,7 @@ index ec930abfc68..d4cfcf635ac 100644
      // GammaOS: drop any delay tracking for this physical display.
      // processDisplayRemoved is called with mStateLock held (REQUIRES(mStateLock)),
      // so do not acquire the lock again here.
-@@ -5065,7 +5152,7 @@ void SurfaceFlinger::processDisplayChanged(const wp<IBinder>& displayToken,
+@@ -5065,7 +5170,7 @@ void SurfaceFlinger::processDisplayChanged(const wp<IBinder>& displayToken,
              // GammaOS: when display orientation changes, skip HWC presentDisplay for
              // a few frames to prevent vendor hwcomposer blitter crashes
              // (MTK BliterNode::invalidate) during the transition.
@@ -195482,7 +195624,7 @@ index ec930abfc68..d4cfcf635ac 100644
                  const int kSkipFrames = 5;
                  display->getCompositionDisplay()->editState().skipHwcPresentFrames = kSkipFrames;
                  ALOGI("Display orientation changed (%d -> %d), skipping %d HWC present frames",
-@@ -5132,6 +5219,49 @@ void SurfaceFlinger::processDisplayChangesLocked() {
+@@ -5132,6 +5237,49 @@ void SurfaceFlinger::processDisplayChangesLocked() {
      }
  
      mDrawingState.displays = mCurrentState.displays;
@@ -195532,7 +195674,7 @@ index ec930abfc68..d4cfcf635ac 100644
  }
  
  void SurfaceFlinger::commitTransactionsLocked(uint32_t transactionFlags) {
-@@ -5378,9 +5508,193 @@ void SurfaceFlinger::updateCursorAsync() {
+@@ -5378,9 +5526,193 @@ void SurfaceFlinger::updateCursorAsync() {
  }
  
  void SurfaceFlinger::requestHardwareVsync(PhysicalDisplayId displayId, bool enable) {
@@ -195726,7 +195868,7 @@ index ec930abfc68..d4cfcf635ac 100644
  void SurfaceFlinger::requestDisplayModes(std::vector<display::DisplayModeRequest> modeRequests) {
      if (mBootStage != BootStage::FINISHED) {
          ALOGV("Currently in the boot stage, skipping display mode changes");
-@@ -6587,10 +6901,12 @@ uint32_t SurfaceFlinger::setDisplayStateLocked(const DisplayState& s) {
+@@ -6587,10 +6919,12 @@ uint32_t SurfaceFlinger::setDisplayStateLocked(const DisplayState& s) {
              // to prevent vendor hwcomposer blitter crashes (MTK BliterNode::invalidate)
              // during the transition. Must happen here (transaction receive) rather than
              // in processDisplayChanged (transaction commit) to win the race.
@@ -195743,7 +195885,15 @@ index ec930abfc68..d4cfcf635ac 100644
              state.orientation = s.orientation;
              flags |= eDisplayTransactionNeeded;
          }
-@@ -7398,6 +7714,12 @@ void SurfaceFlinger::setPowerModeInternal(const sp<DisplayDevice>& display, hal:
+@@ -7393,11 +7727,19 @@ void SurfaceFlinger::setPowerModeInternal(const sp<DisplayDevice>& display, hal:
+ 
+     const auto activeDisplay = getDisplayDeviceLocked(mActiveDisplayId);
+ 
++    // GammaOS: not for the panel beside an active monitor, which Docked switches off and Dual Screen
++    // on while the monitor stays active, by design. The warning is for a foldable's two panels.
+     ALOGW_IF(display != activeDisplay && isInternalDisplay && activeDisplay &&
+-                     activeDisplay->isPoweredOn(),
++                     activeDisplay->isPoweredOn() && !gammaIsMonitor(activeDisplay->getPhysicalId()),
               "Trying to change power mode on inactive display without powering off active display");
  
      display->setPowerMode(mode);
@@ -195756,7 +195906,7 @@ index ec930abfc68..d4cfcf635ac 100644
  
      const auto activeMode = display->refreshRateSelector().getActiveMode().modePtr;
      if (currentMode == hal::PowerMode::OFF) {
-@@ -7410,8 +7732,26 @@ void SurfaceFlinger::setPowerModeInternal(const sp<DisplayDevice>& display, hal:
+@@ -7410,8 +7752,26 @@ void SurfaceFlinger::setPowerModeInternal(const sp<DisplayDevice>& display, hal:
          // activated every time it is powered on.
          //
          // TODO(b/255635821): Remove the concept of active display.
@@ -195785,7 +195935,7 @@ index ec930abfc68..d4cfcf635ac 100644
          }
  
          if (displayId == mActiveDisplayId) {
-@@ -7428,6 +7768,14 @@ void SurfaceFlinger::setPowerModeInternal(const sp<DisplayDevice>& display, hal:
+@@ -7428,6 +7788,14 @@ void SurfaceFlinger::setPowerModeInternal(const sp<DisplayDevice>& display, hal:
          }
  
          getHwComposer().setPowerMode(displayId, mode);
@@ -195800,7 +195950,7 @@ index ec930abfc68..d4cfcf635ac 100644
          // GammaOS: Enable vsync + composition for ALL powered-on displays, not just
          // the active one. On dual-DSI devices (RG DS RK3568) the follower display
          // stays on synthetic vsync without this, blocking HWC present for 20+ seconds.
-@@ -10376,22 +10724,144 @@ sp<DisplayDevice> SurfaceFlinger::getActivatableDisplay() const {
+@@ -10376,22 +10744,144 @@ sp<DisplayDevice> SurfaceFlinger::getActivatableDisplay() const {
  
      // TODO(b/255635821): Choose the pacesetter display, considering both internal and external
      // displays. For now, pick the other internal display, assuming a dual-display foldable.
@@ -195948,7 +196098,7 @@ index ec930abfc68..d4cfcf635ac 100644
  
      if (inactiveDisplayPtr) {
          inactiveDisplayPtr->getCompositionDisplay()->setLayerCachingTexturePoolEnabled(false);
-@@ -10426,10 +10896,16 @@ void SurfaceFlinger::onActiveDisplayChangedLocked(const DisplayDevice* inactiveD
+@@ -10426,10 +10916,16 @@ void SurfaceFlinger::onActiveDisplayChangedLocked(const DisplayDevice* inactiveD
      // those devices both panels run at the same refresh rate, so swapping
      // pacesetter/follower roles is harmless even if the user is currently in
      // normal Android rather than nano.
@@ -195966,7 +196116,7 @@ index ec930abfc68..d4cfcf635ac 100644
              pacesetterId.getPort() != static_cast<uint8_t>(nanoPort)) {
          for (const auto& [id, physical] : mPhysicalDisplays) {
              (void)physical;
-@@ -10728,10 +11204,135 @@ void SurfaceFlinger::moveSnapshotsFromCompositionArgs(
+@@ -10728,10 +11224,135 @@ void SurfaceFlinger::moveSnapshotsFromCompositionArgs(
      }
  }
  
@@ -196102,7 +196252,7 @@ index ec930abfc68..d4cfcf635ac 100644
          nsecs_t currentTime = systemTime();
          mLayerSnapshotBuilder.forEachVisibleSnapshot(
                  [&](std::unique_ptr<frontend::LayerSnapshot>& snapshot) {
-@@ -10756,6 +11357,9 @@ std::vector<std::pair<Layer*, LayerFE*>> SurfaceFlinger::moveSnapshotsToComposit
+@@ -10756,6 +11377,9 @@ std::vector<std::pair<Layer*, LayerFE*>> SurfaceFlinger::moveSnapshotsToComposit
                      refreshArgs.layers.push_back(layerFE);
                      layers.emplace_back(legacyLayer.get(), layerFE.get());
                  });
@@ -196113,7 +196263,7 @@ index ec930abfc68..d4cfcf635ac 100644
      if (mLegacyFrontEndEnabled && !mLayerLifecycleManagerEnabled) {
          auto moveSnapshots = [&layers, &refreshArgs, cursorOnly](Layer* layer) {
 diff --git a/frameworks/native/services/surfaceflinger/SurfaceFlinger.h b/frameworks/native/services/surfaceflinger/SurfaceFlinger.h
-index 57e9ca12be2..611f2a3b7d3 100644
+index 57e9ca12be2..4d9e887225b 100644
 --- a/frameworks/native/services/surfaceflinger/SurfaceFlinger.h
 +++ b/frameworks/native/services/surfaceflinger/SurfaceFlinger.h
 @@ -57,6 +57,7 @@
@@ -196193,6 +196343,15 @@ index 57e9ca12be2..611f2a3b7d3 100644
              REQUIRES(mStateLock, kMainThreadContext);
  
      void onActiveDisplaySizeChanged(const DisplayDevice&);
+@@ -1436,6 +1469,8 @@ private:
+     std::unique_ptr<scheduler::Scheduler> mScheduler;
+ 
+     scheduler::PresentLatencyTracker mPresentLatencyTracker GUARDED_BY(kMainThreadContext);
++    // GammaOS: frames in a row the pacesetter presented with no present fence (nothing on it).
++    uint32_t mGammaUnfencedFrames GUARDED_BY(kMainThreadContext) = 0;
+ 
+     bool mLumaSampling = true;
+     sp<RegionSamplingThread> mRegionSamplingThread;
 diff --git a/gammaos/apps.list b/gammaos/apps.list
 index 59b3932de07..832c54288ba 100644
 --- a/gammaos/apps.list
