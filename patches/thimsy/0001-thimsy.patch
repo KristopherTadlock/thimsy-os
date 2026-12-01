@@ -55885,7 +55885,7 @@ index b0e278f3bc0..40865474e87 100644
      // Perf probe (throttled ~1/s): while the SetupWizard runs, report render() CPU cost so we can
      // see nano's per-frame contribution during setup.sh provisioning and confirm the dual-screen
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
-index bc837715d76..c39ccf53121 100644
+index bc837715d76..0f3982b2790 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
 @@ -18,20 +18,28 @@
@@ -56620,7 +56620,7 @@ index bc837715d76..c39ccf53121 100644
  nanoscraper::Engine NanoMenu::scraperEngineFor(int sysIdx, const nanoscraper::Credentials& cred) {
      (void)cred;
      std::string eng;
-@@ -1084,16 +1346,19 @@ nanoscraper::Engine NanoMenu::scraperEngineFor(int sysIdx, const nanoscraper::Cr
+@@ -1084,16 +1346,27 @@ nanoscraper::Engine NanoMenu::scraperEngineFor(int sysIdx, const nanoscraper::Cr
  // launches the worker.
  // ---------------------------------------------------------------------------
  void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
@@ -56638,10 +56638,18 @@ index bc837715d76..c39ccf53121 100644
      bool anyConfigured = false;     // at least one system had a usable engine + creds
 +    bool needSsDev = false;         // a ScreenScraper system was skipped for no developer credentials
 +    bool needTgdb = false;          // a TheGamesDB system was skipped for no API key
++    // Overwrite off: every system's ES-DE gamelist is queued first, so they are read side by side on
++    // the gamelist worker (again only once one changes); each system below waits for its own.
++    if (!overwrite)
++        for (int sysIdx : sysIdxs) {
++            if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size() || !mXmbSystems[sysIdx].enabled) continue;
++            esdeEnsureGamelistLoaded(sysIdx, kGlNow);
++            mRenderHeartbeat.fetch_add(1, std::memory_order_relaxed);   // a large library takes a while
++        }
      for (int sysIdx : sysIdxs) {
          if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) continue;
          const XmbSystem& s = mXmbSystems[sysIdx];
-@@ -1105,41 +1370,71 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
+@@ -1105,41 +1378,75 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
          bool haveCreds = (eng == nanoscraper::ENGINE_SCREENSCRAPER)
                               ? (!cred.ssDevId.empty() && !cred.ssDevPw.empty())
                               : !cred.tgdbKey.empty();
@@ -56653,9 +56661,13 @@ index bc837715d76..c39ccf53121 100644
 +        const std::string engName = eng == nanoscraper::ENGINE_THEGAMESDB ? "thegamesdb" : "screenscraper";
 +        const int engPlat = eng == nanoscraper::ENGINE_THEGAMESDB ? plat.tgdb : plat.ss;
 +        const long long now = (long long)time(nullptr);
-+        // Overwrite off: the system's ES-DE gamelist is read first (on the gamelist worker, again
-+        // only once it changes), so a game ES-DE already described is not looked up for its metadata.
-+        if (!overwrite) esdeEnsureGamelistLoaded(sysIdx, kGlWait);
++        // Overwrite off: the system's ES-DE gamelist is read first, so a game ES-DE already described
++        // is not looked up for its metadata. The render thread waits for it: the watchdog is told
++        // between systems.
++        if (!overwrite) {
++            esdeEnsureGamelistLoaded(sysIdx, kGlWait);
++            mRenderHeartbeat.fetch_add(1, std::memory_order_relaxed);
++        }
 +        auto hasMeta = [](const ScrapeEntry& e) {
 +            return nanoscraper::hasMetadata(e.synopsis, e.genre, e.players, e.rating, e.releaseDate, e.developer,
 +                                            e.publisher);
@@ -56729,7 +56741,7 @@ index bc837715d76..c39ccf53121 100644
  
      if (!scraperDirAvailable() || mScrapeIndexLoadErr) {
          // The boxart folder (SD card) is not mounted, or its index could not be read: downloading
-@@ -1147,22 +1442,49 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
+@@ -1147,22 +1454,49 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
          mScrapeError = scraperDirAvailable() ? trDyn("The boxart index could not be read.")
                                               : trDyn("Boxart folder is not available. Insert the SD card or pick another folder.");
          mScrapeTotal = 0;
@@ -56787,7 +56799,7 @@ index bc837715d76..c39ccf53121 100644
  }
  
  void NanoMenu::scrapeAllSystems() {
-@@ -1184,7 +1506,7 @@ void NanoMenu::scrapeOneSystem(int sysIdx) {
+@@ -1184,7 +1518,7 @@ void NanoMenu::scrapeOneSystem(int sysIdx) {
  // existing worker + progress modal.
  // ---------------------------------------------------------------------------
  void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOverride) {
@@ -56796,7 +56808,7 @@ index bc837715d76..c39ccf53121 100644
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
      scraperEnsureLoaded();
      mkdir(mScrapeCacheDir.c_str(), 0700);
-@@ -1197,6 +1519,7 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1197,6 +1531,7 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
  
      std::vector<ScrapeJob> jobs;
      bool anyConfigured = false;
@@ -56804,7 +56816,7 @@ index bc837715d76..c39ccf53121 100644
      if (s.enabled) {
          nanoscraper::Credentials cred = scraperCredsFor(sysIdx);
          nanoscraper::Engine eng = scraperEngineFor(sysIdx, cred);
-@@ -1204,6 +1527,8 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1204,6 +1539,8 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
              bool haveCreds = (eng == nanoscraper::ENGINE_SCREENSCRAPER)
                                   ? (!cred.ssDevId.empty() && !cred.ssDevPw.empty())
                                   : !cred.tgdbKey.empty();
@@ -56813,7 +56825,7 @@ index bc837715d76..c39ccf53121 100644
              if (haveCreds) {
                  anyConfigured = true;
                  nanoscraper::PlatformIds plat =
-@@ -1211,6 +1536,10 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1211,6 +1548,10 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
                  const std::string& rom = s.roms[romIdx];
                  ScrapeJob j;
                  j.romPath = rom;
@@ -56824,7 +56836,7 @@ index bc837715d76..c39ccf53121 100644
                  j.displayName = (romIdx < (int)s.displayNames.size()) ? s.displayNames[romIdx] : rom;
                  j.sysName = s.name;
                  // A one-off custom search name (user typed it for this scrape only) wins over the
-@@ -1218,86 +1547,34 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1218,86 +1559,34 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
                  if (!queryOverride.empty()) j.queryName = queryOverride;
                  else if (const std::string* ov = romNameOverrideFor(rom)) j.queryName = *ov;
                  j.engine = (int)eng;
@@ -56921,7 +56933,7 @@ index bc837715d76..c39ccf53121 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -1305,14 +1582,24 @@ void NanoMenu::scrapeThreadFunc(std::vector<ScrapeJob> jobs) {
+@@ -1305,14 +1594,24 @@ void NanoMenu::scrapeThreadFunc(std::vector<ScrapeJob> jobs) {
  // frame from the main loop; cheap when idle.
  // ---------------------------------------------------------------------------
  void NanoMenu::scraperDrainResults() {
@@ -56948,7 +56960,7 @@ index bc837715d76..c39ccf53121 100644
          // Relocation worker finished (or was cancelled part-way; every moved file already has its
          // new path in `pending`, unmoved ones keep the old absolute path, so the manifest stays
          // correct either way). Switch the live folder, persist it, write the manifest there and
-@@ -1337,16 +1624,79 @@ void NanoMenu::scraperDrainResults() {
+@@ -1337,16 +1636,81 @@ void NanoMenu::scraperDrainResults() {
          mDisplayDirty = true;
      }
      if (!pending.empty()) {
@@ -56998,6 +57010,8 @@ index bc837715d76..c39ccf53121 100644
 +            e.extrasOnly = false;
 +            e.extrasCheckedAt = e.extrasTried ? e.when : 0;
 +            if (it != mScrapeIndex.end()) {   // a cover or fan art that failed this time keeps the old one
++                e.scraper = nanoscraper::resultScraper(it->second.scraper, !it->second.box.empty(), !e.box.empty(),
++                                                       e.scraper);
 +                if (e.box.empty()) { e.box = it->second.box; e.artKept |= it->second.artKept & 1; }
 +                if (e.fan.empty()) { e.fan = it->second.fan; e.artKept |= it->second.artKept & 2; }
 +            }
@@ -57031,7 +57045,7 @@ index bc837715d76..c39ccf53121 100644
      if (done) {
          // Worker finished: keep the summary on screen, the modal closes on B/enter.
          mDisplayDirty = true;
-@@ -1354,10 +1704,439 @@ void NanoMenu::scraperDrainResults() {
+@@ -1354,10 +1718,439 @@ void NanoMenu::scraperDrainResults() {
  }
  
  void NanoMenu::scraperCancel() {
@@ -57471,7 +57485,7 @@ index bc837715d76..c39ccf53121 100644
  // ---------------------------------------------------------------------------
  // Progress / result modal. Centered panel over a dim backdrop. While running it
  // shows the live count + current game; when done a summary. Dismissed by the
-@@ -1368,11 +2147,12 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1368,11 +2161,12 @@ void NanoMenu::renderScrapeProgress() {
      const float W = (float)mWidth, H = (float)mHeight;
      float sf = fminf(W / 1080.0f, H / 720.0f); if (sf < 0.5f) sf = 0.5f;
  
@@ -57486,7 +57500,7 @@ index bc837715d76..c39ccf53121 100644
      }
  
      // Theme the modal chrome to match the active home instead of always showing the XMB-style
-@@ -1420,19 +2200,36 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1420,19 +2214,36 @@ void NanoMenu::renderScrapeProgress() {
          float w = measureText(s, scale);
          drawText(s, cx - w * 0.5f, y, scale, r, g, b, a);
      };
@@ -57525,7 +57539,7 @@ index bc837715d76..c39ccf53121 100644
          } else {
              snprintf(line, sizeof(line),
                       hits == 1 ? trDyn("Done. %d game with art, %d not found.")
-@@ -1440,9 +2237,14 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1440,9 +2251,14 @@ void NanoMenu::renderScrapeProgress() {
                       hits, fail);
              centered(line, py + ph * 0.50f, 1.15f * sf, t1R, t1G, t1B, 1.0f);
          }
@@ -57541,7 +57555,7 @@ index bc837715d76..c39ccf53121 100644
          centered(line, py + ph * 0.42f, 1.3f * sf, t1R, t1G, t1B, 1.0f);
          // progress bar (accent fill on a dim track), in the theme accent
          const float barW = pw * 0.72f, barH = 6.0f * sf;
-@@ -1450,14 +2252,29 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1450,14 +2266,29 @@ void NanoMenu::renderScrapeProgress() {
          drawRoundedRect(barX, barY, barW, barH, barH * 0.5f, t2R, t2G, t2B, 0.28f);
          float frac = (total > 0) ? (float)done / (float)total : 0.0f;
          if (frac > 0.0f) drawRoundedRect(barX, barY, barW * frac, barH, barH * 0.5f, accR, accG, accB, 1.0f);
@@ -66885,10 +66899,10 @@ index 00000000000..4015b0f5ec3
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScrapePlan.h b/frameworks/base/cmds/gammaos-nano/NanoScrapePlan.h
 new file mode 100644
-index 00000000000..06bbdc0f38f
+index 00000000000..feb74ed2fb1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScrapePlan.h
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,172 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -67040,6 +67054,23 @@ index 00000000000..06bbdc0f38f
 +                         const std::string& gotFan, int gotKept) {
 +    if (!gotBox.empty()) { *box = gotBox; *kept = (*kept & ~1) | (gotKept & 1); }
 +    if (!gotFan.empty()) { *fan = gotFan; *kept = (*kept & ~2) | (gotKept & 2); }
++}
++
++// A lookup that failed (a "not found", an error) for a game whose wanted cover and fan art were all
++// at their ES-DE names (fetchBox and fetchFan false: only the metadata or extra media were asked):
++// that kept art joins the index, as it would with no lookup (the kept bits it adds). Not when a
++// cover or fan art was still to fetch: listed in the index, the game would be left out and the
++// missing one never fetched.
++inline int keptArtAfterFailure(bool fetchBox, bool fetchFan, int kept) {
++    return fetchBox || fetchFan ? 0 : kept & 3;
++}
++
++// The scraper a lookup's full result leaves in the game's entry. A cover picked by hand (Set
++// Boxart: "manual") stays one when the result brought no cover, so it keeps its place in the ES-DE
++// theme and over a PICO-8 cart: only the title and metadata join it.
++inline std::string resultScraper(const std::string& oldScraper, bool oldHasBox, bool resultHasBox,
++                                 const std::string& got) {
++    return oldScraper == "manual" && oldHasBox && !resultHasBox ? oldScraper : got;
 +}
 +
 +}  // namespace nanoscraper
@@ -67809,10 +67840,10 @@ index 00000000000..32b3d9dda4c
 +#endif // GAMMAOS_NANO_SCRAPE_QUEUE_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScrapeWorker.cpp b/frameworks/base/cmds/gammaos-nano/NanoScrapeWorker.cpp
 new file mode 100644
-index 00000000000..f8158d9ff9e
+index 00000000000..575a3f398dd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScrapeWorker.cpp
-@@ -0,0 +1,486 @@
+@@ -0,0 +1,492 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -68067,15 +68098,21 @@ index 00000000000..f8158d9ff9e
 +        } else {
 +            if (!stopped) p.fail++;
 +            // A service that did not know the game is remembered: every home notes it in the game's
-+            // entry. Not the art kept above: listed in the index, the game would be left out once it
-+            // waited, and the part still missing never fetched.
++            // entry. The art kept above joins it only when no cover or fan art was left to fetch
++            // (keptArtAfterFailure), as it would with no lookup.
 +            const Result e = resultFor(i, w);
-+            if (e.notFound) {
++            const int kept = keptArtAfterFailure(w.box, w.fan, r.kept);
++            if (e.notFound || kept) {
 +                Result a;
 +                a.rom = e.rom; a.when = e.when;
-+                a.scraper = e.scraper; a.notFound = true;
-+                a.query = e.query; a.plat = e.plat; a.file = e.file;
-+                a.extrasTried = e.extrasTried; a.extrasMissing = e.extrasMissing;
++                if (e.notFound) {
++                    a.scraper = e.scraper; a.notFound = true;
++                    a.query = e.query; a.plat = e.plat; a.file = e.file;
++                    a.extrasTried = e.extrasTried; a.extrasMissing = e.extrasMissing;
++                }
++                if (kept & 1) a.box = r.boxFile;
++                if (kept & 2) a.fan = r.fanFile;
++                a.kept = kept;
 +                a.artOnly = true;
 +                append(a);
 +            }
@@ -171939,10 +171976,10 @@ index 00000000000..97048ae1289
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp
 new file mode 100644
-index 00000000000..dc41061fc9b
+index 00000000000..f0e97575fcd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp
-@@ -0,0 +1,278 @@
+@@ -0,0 +1,302 @@
 +// What a scrape asks the service for, and which games wait (NanoScrapePlan.h): no request for art
 +// already there when the game's metadata is there too, a lookup for the metadata alone when it is
 +// missing, and a game the service did not know waits 30 days unless Overwrite or Scrape This Game
@@ -172220,6 +172257,30 @@ index 00000000000..dc41061fc9b
 +    EXPECT_TRUE(lookedUp("thegamesdb"));
 +    EXPECT_FALSE(lookedUp(""));         // only kept art, or a "not found"
 +    EXPECT_FALSE(lookedUp("manual"));   // a cover picked by hand
++}
++
++TEST(ScrapePlan, KeptArtJoinsAfterAFailedMetadataLookup) {
++    // Cover and fan art kept, only the metadata asked: a "not found" still adds both to the index.
++    EXPECT_EQ(keptArtAfterFailure(false, false, 3), 3);
++    EXPECT_EQ(keptArtAfterFailure(false, false, 1), 1);   // Fan Art off: the cover alone
++    EXPECT_EQ(keptArtAfterFailure(false, false, 0), 0);   // nothing kept: nothing to add
++    // A cover or fan art still to fetch: the kept one stays out, or the game would be left out.
++    EXPECT_EQ(keptArtAfterFailure(false, true, 1), 0);
++    EXPECT_EQ(keptArtAfterFailure(true, false, 2), 0);
++    // Only the cover and fan art bits.
++    EXPECT_EQ(keptArtAfterFailure(false, false, 7), 3);
++}
++
++TEST(ScrapePlan, AHandPickedCoverStaysManual) {
++    // A lookup for the metadata of a game whose cover was picked by hand: the cover stays manual.
++    EXPECT_EQ(resultScraper("manual", true, false, "screenscraper"), std::string("manual"));
++    EXPECT_EQ(resultScraper("manual", true, false, "thegamesdb"), std::string("manual"));
++    // A result with a cover (Overwrite) replaces it, and so the scraper too.
++    EXPECT_EQ(resultScraper("manual", true, true, "screenscraper"), std::string("screenscraper"));
++    // No hand-picked cover there: the service's name, as before.
++    EXPECT_EQ(resultScraper("manual", false, false, "screenscraper"), std::string("screenscraper"));
++    EXPECT_EQ(resultScraper("", true, false, "thegamesdb"), std::string("thegamesdb"));
++    EXPECT_EQ(resultScraper("thegamesdb", true, false, "screenscraper"), std::string("screenscraper"));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoScreenChoice_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScreenChoice_test.cpp
 new file mode 100644

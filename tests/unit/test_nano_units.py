@@ -339,7 +339,8 @@ class HostTests(util.TestCase):
         its ES-DE gamelist) is looked up for it, keeping its art; a game the service did not know (a
         real "not found") waits 30 days unless Overwrite or Scrape This Game asks, or the service,
         search name, platform or ROM file changed; a match clears the note; kept art joins an entry
-        without wiping it; Overwrite asks for everything as before."""
+        without wiping it, also after a failed lookup for the metadata alone; a hand-picked cover
+        stays manual; Overwrite asks for everything as before."""
         proc = self.build_and_run("scrapeplan")
         for name in ("ScrapePlan.ArtAlreadyThereIsNotAskedFor", "ScrapePlan.OnlyThePartsTheScrapeWantsCount",
                      "ScrapePlan.ExtraMediaStillMissingNeedsTheLookup", "ScrapePlan.OverwriteAsksForEverythingAsBefore",
@@ -349,7 +350,8 @@ class HostTests(util.TestCase):
                      "ScrapePlan.AClockSetBackAsksAgain", "ScrapePlan.AMatchClearsTheNotFoundNote",
                      "ScrapePlan.KeptArtJoinsTheEntry", "ScrapePlan.AGameWithoutMetadataIsLookedUp",
                      "ScrapePlan.OverwriteIgnoresMissingMetadata", "ScrapePlan.WhatCountsAsMetadata",
-                     "ScrapePlan.MetadataCountsWhereverItIs"):
+                     "ScrapePlan.MetadataCountsWhereverItIs", "ScrapePlan.KeptArtJoinsAfterAFailedMetadataLookup",
+                     "ScrapePlan.AHandPickedCoverStaysManual"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertNotIn("FAILED", proc.stdout)
 
@@ -545,7 +547,8 @@ class ScrapeSkipWiring(util.TestCase):
         TheGamesDB error code or a ScreenScraper reply without "response" is a failure. An Android
         Games helper icon is no kept cover. An SD move writes no empty gamelist entry. A game whose
         metadata is in neither Nano's index nor its ES-DE gamelist (read first) goes in the job as
-        needMeta and is looked up for it, keeping its art."""
+        needMeta and is looked up for it, keeping its art (a hand-picked cover stays manual); a failed
+        lookup for it still adds the kept art."""
         patch = util.slurp(PATCH, text=True)
         worker, queue, scraper, home, header, sdmove = (SdAdoptWiring.added(patch, rel) for rel in (
             "NanoScrapeWorker.cpp", "NanoScrapeQueue.cpp", "NanoScraper.cpp", "NanoMenuScraper.cpp", "NanoMenu.h",
@@ -570,7 +573,19 @@ class ScrapeSkipWiring(util.TestCase):
                       scraper)
         self.assertIn("    if (!wantBox && !wantFan && (!extras || extras->empty())) { r.matched = true; return r; }\n",
                       scraper)
-        self.assertIn("        if (!overwrite) esdeEnsureGamelistLoaded(sysIdx, kGlWait);\n", home)
+        # Every system's gamelist is queued first, then each is waited for, the watchdog told between.
+        self.assertIn("            esdeEnsureGamelistLoaded(sysIdx, kGlNow);\n"
+                      "            mRenderHeartbeat.fetch_add(1, std::memory_order_relaxed);", home)
+        self.assertIn("        if (!overwrite) {\n"
+                      "            esdeEnsureGamelistLoaded(sysIdx, kGlWait);\n"
+                      "            mRenderHeartbeat.fetch_add(1, std::memory_order_relaxed);\n"
+                      "        }\n", home)
+        self.assertLess(home.index("esdeEnsureGamelistLoaded(sysIdx, kGlNow);"),
+                        home.index("esdeEnsureGamelistLoaded(sysIdx, kGlWait);"))
+        # A hand-picked cover stays manual when a lookup brings only its metadata.
+        self.assertIn("                e.scraper = nanoscraper::resultScraper(it->second.scraper, !it->second.box.empty(), "
+                      "!e.box.empty(),\n", home)
+        self.assertLess(home.index("nanoscraper::resultScraper("), home.index("esdeGamelistPushScrape(p.first, e);"))
         self.assertIn("            j.needMeta = nanoscraper::metadataMissing(overwrite, wantBox || wantFan || !j.extras.empty(),\n"
                       "                                                      se && nanoscraper::lookedUp(se->scraper), se && hasMeta(*se),\n"
                       "                                                      gl != mEsdeGamelistMeta.end() && hasMeta(gl->second));\n",
@@ -584,8 +599,15 @@ class ScrapeSkipWiring(util.TestCase):
         self.assertIn("            p.done++; p.skip++;\n", worker)
         self.assertIn("                e.artOnly = true;\n", worker)
         self.assertIn("        e.notFound = rememberNotFound(w.r.notFound, w.r.networkFail, cancelled());\n", worker)
-        self.assertIn("            if (e.notFound) {", worker)
-        self.assertIn("                a.artOnly = true;\n", worker)
+        # A failed lookup adds the kept art when no cover or fan art was left to fetch.
+        self.assertIn("            const int kept = keptArtAfterFailure(w.box, w.fan, r.kept);\n"
+                      "            if (e.notFound || kept) {\n", worker)
+        self.assertIn("                if (e.notFound) {\n"
+                      "                    a.scraper = e.scraper; a.notFound = true;\n", worker)
+        self.assertIn("                if (kept & 1) a.box = r.boxFile;\n"
+                      "                if (kept & 2) a.fan = r.fanFile;\n"
+                      "                a.kept = kept;\n"
+                      "                a.artOnly = true;\n", worker)
         self.assertIn("std::string existingArt(const std::string& to, bool keep) {\n", scraper)
         self.assertNotIn("static std::string existingArt(", scraper)
         self.assertIn('    if (r.artOnly) o.set("artonly") = njson::Value::makeBool(true);\n', queue)
