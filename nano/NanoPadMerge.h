@@ -17,10 +17,21 @@
 //     (pads already there when the daemon starts count in their node order; a pad that reconnects is
 //     a new arrival). When it goes, the next one in connection order becomes the merged one and gives
 //     its own number back (promotion).
-//   - Every other controller keeps the number it took when it arrived (the lowest free, 2 or more)
-//     until it goes; numbers are never reshuffled. Merge turned off gives the merged controller the
-//     lowest free number then; merge turned on merges the earliest connected controller, whose number
-//     is then free.
+//   - "The rest are players 2 - N": whenever the merged controller changes (merge turned on or off,
+//     or a promotion), the other controllers are numbered again 2 to N with no gap, in the order of
+//     their numbers (player 3 becomes 2 when 2 is merged; renumber). Merge turned on merges the
+//     earliest connected controller and closes the gap its number leaves; merge turned off closes the
+//     gaps, then gives the controller that was merged the next number (N + 1).
+//   - A controller that arrives takes the lowest free number, 2 or more. A controller that is not the
+//     merged one going away only frees its number: the others keep theirs until the merged controller
+//     next changes, and the next controller to arrive fills the gap. (Whether a plain unplug should
+//     close the gap at once, renumbering the players after it mid-game, is for the owner to confirm:
+//     docs/linux/controls.md 4.11.)
+//   - A renumbered controller is an Unmirror of its old number then a Mirror of its new one, so the
+//     caller recreates its own device (padd: its mirror, with the number in its phys; gammapad, after
+//     the AOSP job: EventHub adds the pad's device again, so its lowest-free number follows). The
+//     changes come lowest new number first, and numbers only move down, so a Mirror's number is always
+//     free when it comes.
 // persist.gammaos.gamepad.merge (the old Merge Controllers row, which gammapad only logged) is retired
 // and read by nothing: a value left there from an older build must not count.
 #pragma once
@@ -30,6 +41,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace android {
@@ -123,7 +135,10 @@ class PlayerPlan {
         if (merged_ && *merged_ == id) {
             merged_.reset();
             out.push_back({Change::Kind::Unmerge, id, kBuiltIn});
-            if (merge_) promote(&out);
+            if (merge_) {
+                promote(&out);
+                renumber(&out);
+            }
             return out;
         }
         auto it = number_.find(id);
@@ -134,17 +149,20 @@ class PlayerPlan {
         return out;
     }
 
-    // Merge Controllers turned on or off (the dock state changed, or the player's row).
+    // Merge Controllers turned on or off (the dock state changed, or the player's row). Either way the
+    // other pads are numbered 2 to N again (renumber).
     std::vector<Change> setMerge(bool on) {
         std::vector<Change> out;
         if (on == merge_) return out;
         merge_ = on;
         if (on) {
             promote(&out);
+            renumber(&out);
         } else if (merged_) {
             const int id = *merged_;
             merged_.reset();
             out.push_back({Change::Kind::Unmerge, id, kBuiltIn});
+            renumber(&out);
             const int n = lowestFree();
             number_[id] = n;
             out.push_back({Change::Kind::Mirror, id, n});
@@ -175,6 +193,24 @@ class PlayerPlan {
         }
         merged_ = id;
         out->push_back({Change::Kind::Merge, id, kBuiltIn});
+    }
+
+    // The unmerged pads numbered 2 to N again, in the order of their numbers: each one whose number
+    // changes is an Unmirror of the old and a Mirror of the new, lowest new number first.
+    void renumber(std::vector<Change>* out) {
+        std::vector<std::pair<int, int>> byNumber;  // (number, id)
+        for (const auto& p : number_) byNumber.push_back({p.second, p.first});
+        std::sort(byNumber.begin(), byNumber.end());
+        int next = kBuiltIn + 1;
+        for (const auto& p : byNumber) {
+            const int id = p.second;
+            if (p.first != next) {
+                out->push_back({Change::Kind::Unmirror, id, p.first});
+                number_[id] = next;
+                out->push_back({Change::Kind::Mirror, id, next});
+            }
+            ++next;
+        }
     }
 
     bool merge_ = false;

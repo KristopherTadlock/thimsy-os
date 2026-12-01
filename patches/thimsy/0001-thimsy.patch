@@ -68824,10 +68824,10 @@ index 00000000000..7233ae2b7e1
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadMerge.h b/frameworks/base/cmds/gammaos-nano/NanoPadMerge.h
 new file mode 100644
-index 00000000000..1462b3bffa4
+index 00000000000..df6b4991fc2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPadMerge.h
-@@ -0,0 +1,187 @@
+@@ -0,0 +1,223 @@
 +// Merge Controllers (docs/linux/controls.md 4.7 and 4.11; the owner's OA-76 Q1): which pads are
 +// player 1, and which player every other pad is. Header only and plain C++, so Nano (the Settings
 +// and Quick Menu rows), thimsy-padd on Linux and gammapad on Android share one rule (OA-72, OA-73),
@@ -68847,10 +68847,21 @@ index 00000000000..1462b3bffa4
 +//     (pads already there when the daemon starts count in their node order; a pad that reconnects is
 +//     a new arrival). When it goes, the next one in connection order becomes the merged one and gives
 +//     its own number back (promotion).
-+//   - Every other controller keeps the number it took when it arrived (the lowest free, 2 or more)
-+//     until it goes; numbers are never reshuffled. Merge turned off gives the merged controller the
-+//     lowest free number then; merge turned on merges the earliest connected controller, whose number
-+//     is then free.
++//   - "The rest are players 2 - N": whenever the merged controller changes (merge turned on or off,
++//     or a promotion), the other controllers are numbered again 2 to N with no gap, in the order of
++//     their numbers (player 3 becomes 2 when 2 is merged; renumber). Merge turned on merges the
++//     earliest connected controller and closes the gap its number leaves; merge turned off closes the
++//     gaps, then gives the controller that was merged the next number (N + 1).
++//   - A controller that arrives takes the lowest free number, 2 or more. A controller that is not the
++//     merged one going away only frees its number: the others keep theirs until the merged controller
++//     next changes, and the next controller to arrive fills the gap. (Whether a plain unplug should
++//     close the gap at once, renumbering the players after it mid-game, is for the owner to confirm:
++//     docs/linux/controls.md 4.11.)
++//   - A renumbered controller is an Unmirror of its old number then a Mirror of its new one, so the
++//     caller recreates its own device (padd: its mirror, with the number in its phys; gammapad, after
++//     the AOSP job: EventHub adds the pad's device again, so its lowest-free number follows). The
++//     changes come lowest new number first, and numbers only move down, so a Mirror's number is always
++//     free when it comes.
 +// persist.gammaos.gamepad.merge (the old Merge Controllers row, which gammapad only logged) is retired
 +// and read by nothing: a value left there from an older build must not count.
 +#pragma once
@@ -68860,6 +68871,7 @@ index 00000000000..1462b3bffa4
 +#include <optional>
 +#include <string>
 +#include <string_view>
++#include <utility>
 +#include <vector>
 +
 +namespace android {
@@ -68953,7 +68965,10 @@ index 00000000000..1462b3bffa4
 +        if (merged_ && *merged_ == id) {
 +            merged_.reset();
 +            out.push_back({Change::Kind::Unmerge, id, kBuiltIn});
-+            if (merge_) promote(&out);
++            if (merge_) {
++                promote(&out);
++                renumber(&out);
++            }
 +            return out;
 +        }
 +        auto it = number_.find(id);
@@ -68964,17 +68979,20 @@ index 00000000000..1462b3bffa4
 +        return out;
 +    }
 +
-+    // Merge Controllers turned on or off (the dock state changed, or the player's row).
++    // Merge Controllers turned on or off (the dock state changed, or the player's row). Either way the
++    // other pads are numbered 2 to N again (renumber).
 +    std::vector<Change> setMerge(bool on) {
 +        std::vector<Change> out;
 +        if (on == merge_) return out;
 +        merge_ = on;
 +        if (on) {
 +            promote(&out);
++            renumber(&out);
 +        } else if (merged_) {
 +            const int id = *merged_;
 +            merged_.reset();
 +            out.push_back({Change::Kind::Unmerge, id, kBuiltIn});
++            renumber(&out);
 +            const int n = lowestFree();
 +            number_[id] = n;
 +            out.push_back({Change::Kind::Mirror, id, n});
@@ -69005,6 +69023,24 @@ index 00000000000..1462b3bffa4
 +        }
 +        merged_ = id;
 +        out->push_back({Change::Kind::Merge, id, kBuiltIn});
++    }
++
++    // The unmerged pads numbered 2 to N again, in the order of their numbers: each one whose number
++    // changes is an Unmirror of the old and a Mirror of the new, lowest new number first.
++    void renumber(std::vector<Change>* out) {
++        std::vector<std::pair<int, int>> byNumber;  // (number, id)
++        for (const auto& p : number_) byNumber.push_back({p.second, p.first});
++        std::sort(byNumber.begin(), byNumber.end());
++        int next = kBuiltIn + 1;
++        for (const auto& p : byNumber) {
++            const int id = p.second;
++            if (p.first != next) {
++                out->push_back({Change::Kind::Unmirror, id, p.first});
++                number_[id] = next;
++                out->push_back({Change::Kind::Mirror, id, next});
++            }
++            ++next;
++        }
 +    }
 +
 +    bool merge_ = false;
@@ -170216,12 +170252,12 @@ index 00000000000..85deaab2321
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/players/cases.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/players/cases.json
 new file mode 100644
-index 00000000000..f42ae28a8a5
+index 00000000000..e82701c4782
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/players/cases.json
-@@ -0,0 +1,104 @@
+@@ -0,0 +1,114 @@
 +{
-+  "note": "Player numbers and Merge Controllers (NanoPadMerge.h's PlayerPlan; docs/linux/controls.md 4.7 and 4.11; OA-76 Q1): the built-in pad is player 1; with merge on, the first external controller (the earliest connected of those connected now) is merged into player 1 and every other one keeps its own number, the lowest free of 2 or more when it came; with merge off, every external controller has its own number. Nano's NanoPadMerge_test runs this table on the header, thimsy-padd's shared_cases_test through its Router (the mirrors and the merge it asks of the daemon, the player keys it publishes), and gammapad's host test can once its capture decision uses the header. A case starts with merge off and no external pad. A step: do arrive or leave with an id (the caller's handle for a pad), or do merge with on (Merge Controllers turned on or off: the dock state or the row). want: the changes in order, [kind, id, player] with kind mirror (its own player), unmirror, merge (fed into player 1) or unmerge. players: every connected pad afterwards, earliest first, [id, player] (1 for the merged one). merged: the merged pad's id, or -1.",
++  "note": "Player numbers and Merge Controllers (NanoPadMerge.h's PlayerPlan; docs/linux/controls.md 4.7 and 4.11; OA-76 Q1): the built-in pad is player 1; with merge on, the first external controller (the earliest connected of those connected now) is merged into player 1 and every other one has its own number, the lowest free of 2 or more when it came; with merge off, every external controller has its own number. \"The rest are players 2 - N\": whenever the merged controller changes (merge turned on or off, a promotion), the others are numbered 2 to N again with no gap, in the order of their numbers (a renumbered pad: unmirror its old number, then mirror its new one, lowest new number first); merge turned off then gives the controller that was merged the next number. A plain unplug of another controller only frees its number, which the next arrival fills. Nano's NanoPadMerge_test runs this table on the header, thimsy-padd's shared_cases_test through its Router (the mirrors and the merge it asks of the daemon, the player keys it publishes), and gammapad's host test can once its capture decision uses the header. A case starts with merge off and no external pad. A step: do arrive or leave with an id (the caller's handle for a pad), or do merge with on (Merge Controllers turned on or off: the dock state or the row). want: the changes in order, [kind, id, player] with kind mirror (its own player), unmirror, merge (fed into player 1) or unmerge. players: every connected pad afterwards, earliest first, [id, player] (1 for the merged one). merged: the merged pad's id, or -1.",
 +  "cases": [
 +    {"name": "handheld: every pad its own player, the lowest free number", "steps": [
 +      {"do": "arrive", "id": 10, "want": [["mirror", 10, 2]], "players": [[10, 2]], "merged": -1},
@@ -170235,15 +170271,15 @@ index 00000000000..f42ae28a8a5
 +      {"do": "arrive", "id": 11, "want": [["mirror", 11, 2]], "players": [[10, 1], [11, 2]], "merged": 10},
 +      {"do": "arrive", "id": 12, "want": [["mirror", 12, 3]], "players": [[10, 1], [11, 2], [12, 3]], "merged": 10}
 +    ]},
-+    {"name": "the merged controller unplugged: the next in connection order is merged and gives its number back", "steps": [
++    {"name": "the merged controller unplugged: the next in connection order is merged, the rest close up to 2 - N", "steps": [
 +      {"do": "merge", "on": true, "want": [], "players": [], "merged": -1},
 +      {"do": "arrive", "id": 10, "want": [["merge", 10, 1]], "players": [[10, 1]], "merged": 10},
 +      {"do": "arrive", "id": 11, "want": [["mirror", 11, 2]], "players": [[10, 1], [11, 2]], "merged": 10},
 +      {"do": "arrive", "id": 12, "want": [["mirror", 12, 3]], "players": [[10, 1], [11, 2], [12, 3]], "merged": 10},
-+      {"do": "leave", "id": 10, "want": [["unmerge", 10, 1], ["unmirror", 11, 2], ["merge", 11, 1]], "players": [[11, 1], [12, 3]], "merged": 11},
-+      {"do": "arrive", "id": 13, "want": [["mirror", 13, 2]], "players": [[11, 1], [12, 3], [13, 2]], "merged": 11}
++      {"do": "leave", "id": 10, "want": [["unmerge", 10, 1], ["unmirror", 11, 2], ["merge", 11, 1], ["unmirror", 12, 3], ["mirror", 12, 2]], "players": [[11, 1], [12, 2]], "merged": 11},
++      {"do": "arrive", "id": 13, "want": [["mirror", 13, 3]], "players": [[11, 1], [12, 2], [13, 3]], "merged": 11}
 +    ]},
-+    {"name": "another controller unplugged while merged: only its number is freed", "steps": [
++    {"name": "another controller unplugged while merged: only its number is freed, the next arrival fills it", "steps": [
 +      {"do": "merge", "on": true, "want": [], "players": [], "merged": -1},
 +      {"do": "arrive", "id": 10, "want": [["merge", 10, 1]], "players": [[10, 1]], "merged": 10},
 +      {"do": "arrive", "id": 11, "want": [["mirror", 11, 2]], "players": [[10, 1], [11, 2]], "merged": 10},
@@ -170251,11 +170287,11 @@ index 00000000000..f42ae28a8a5
 +      {"do": "leave", "id": 11, "want": [["unmirror", 11, 2]], "players": [[10, 1], [12, 3]], "merged": 10},
 +      {"do": "arrive", "id": 13, "want": [["mirror", 13, 2]], "players": [[10, 1], [12, 3], [13, 2]], "merged": 10}
 +    ]},
-+    {"name": "merge turned on with pads connected: the earliest merges, the others keep their numbers", "steps": [
++    {"name": "merge turned on with pads connected (docking with two pads): the earliest merges, the other becomes player 2", "steps": [
 +      {"do": "arrive", "id": 10, "want": [["mirror", 10, 2]], "players": [[10, 2]], "merged": -1},
 +      {"do": "arrive", "id": 11, "want": [["mirror", 11, 3]], "players": [[10, 2], [11, 3]], "merged": -1},
-+      {"do": "merge", "on": true, "want": [["unmirror", 10, 2], ["merge", 10, 1]], "players": [[10, 1], [11, 3]], "merged": 10},
-+      {"do": "arrive", "id": 12, "want": [["mirror", 12, 2]], "players": [[10, 1], [11, 3], [12, 2]], "merged": 10}
++      {"do": "merge", "on": true, "want": [["unmirror", 10, 2], ["merge", 10, 1], ["unmirror", 11, 3], ["mirror", 11, 2]], "players": [[10, 1], [11, 2]], "merged": 10},
++      {"do": "arrive", "id": 12, "want": [["mirror", 12, 3]], "players": [[10, 1], [11, 2], [12, 3]], "merged": 10}
 +    ]},
 +    {"name": "merge turned off: the merged controller takes the lowest free number", "steps": [
 +      {"do": "merge", "on": true, "want": [], "players": [], "merged": -1},
@@ -170269,7 +170305,17 @@ index 00000000000..f42ae28a8a5
 +      {"do": "arrive", "id": 10, "want": [["merge", 10, 1]], "players": [[10, 1]], "merged": 10},
 +      {"do": "merge", "on": false, "want": [["unmerge", 10, 1], ["mirror", 10, 2]], "players": [[10, 2]], "merged": -1},
 +      {"do": "arrive", "id": 11, "want": [["mirror", 11, 3]], "players": [[10, 2], [11, 3]], "merged": -1},
-+      {"do": "merge", "on": true, "want": [["unmirror", 10, 2], ["merge", 10, 1]], "players": [[10, 1], [11, 3]], "merged": 10}
++      {"do": "merge", "on": true, "want": [["unmirror", 10, 2], ["merge", 10, 1], ["unmirror", 11, 3], ["mirror", 11, 2]], "players": [[10, 1], [11, 2]], "merged": 10}
++    ]},
++    {"name": "gaps left by unplugs close when the merged controller changes", "steps": [
++      {"do": "arrive", "id": 10, "want": [["mirror", 10, 2]], "players": [[10, 2]], "merged": -1},
++      {"do": "arrive", "id": 11, "want": [["mirror", 11, 3]], "players": [[10, 2], [11, 3]], "merged": -1},
++      {"do": "arrive", "id": 12, "want": [["mirror", 12, 4]], "players": [[10, 2], [11, 3], [12, 4]], "merged": -1},
++      {"do": "arrive", "id": 13, "want": [["mirror", 13, 5]], "players": [[10, 2], [11, 3], [12, 4], [13, 5]], "merged": -1},
++      {"do": "leave", "id": 11, "want": [["unmirror", 11, 3]], "players": [[10, 2], [12, 4], [13, 5]], "merged": -1},
++      {"do": "merge", "on": true, "want": [["unmirror", 10, 2], ["merge", 10, 1], ["unmirror", 12, 4], ["mirror", 12, 2], ["unmirror", 13, 5], ["mirror", 13, 3]], "players": [[10, 1], [12, 2], [13, 3]], "merged": 10},
++      {"do": "leave", "id": 12, "want": [["unmirror", 12, 2]], "players": [[10, 1], [13, 3]], "merged": 10},
++      {"do": "merge", "on": false, "want": [["unmerge", 10, 1], ["unmirror", 13, 3], ["mirror", 13, 2], ["mirror", 10, 3]], "players": [[10, 3], [13, 2]], "merged": -1}
 +    ]},
 +    {"name": "a controller that reconnects is a new arrival", "steps": [
 +      {"do": "merge", "on": true, "want": [], "players": [], "merged": -1},
@@ -170301,8 +170347,8 @@ index 00000000000..f42ae28a8a5
 +      {"do": "arrive", "id": 7, "want": [["mirror", 7, 7]], "players": [[1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6], [7, 7]], "merged": 1},
 +      {"do": "arrive", "id": 8, "want": [["mirror", 8, 8]], "players": [[1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6], [7, 7], [8, 8]], "merged": 1},
 +      {"do": "arrive", "id": 9, "want": [["mirror", 9, 9]], "players": [[1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6], [7, 7], [8, 8], [9, 9]], "merged": 1},
-+      {"do": "leave", "id": 1, "want": [["unmerge", 1, 1], ["unmirror", 2, 2], ["merge", 2, 1]], "players": [[2, 1], [3, 3], [4, 4], [5, 5], [6, 6], [7, 7], [8, 8], [9, 9]], "merged": 2},
-+      {"do": "arrive", "id": 10, "want": [["mirror", 10, 2]], "players": [[2, 1], [3, 3], [4, 4], [5, 5], [6, 6], [7, 7], [8, 8], [9, 9], [10, 2]], "merged": 2}
++      {"do": "leave", "id": 1, "want": [["unmerge", 1, 1], ["unmirror", 2, 2], ["merge", 2, 1], ["unmirror", 3, 3], ["mirror", 3, 2], ["unmirror", 4, 4], ["mirror", 4, 3], ["unmirror", 5, 5], ["mirror", 5, 4], ["unmirror", 6, 6], ["mirror", 6, 5], ["unmirror", 7, 7], ["mirror", 7, 6], ["unmirror", 8, 8], ["mirror", 8, 7], ["unmirror", 9, 9], ["mirror", 9, 8]], "players": [[2, 1], [3, 2], [4, 3], [5, 4], [6, 5], [7, 6], [8, 7], [9, 8]], "merged": 2},
++      {"do": "arrive", "id": 10, "want": [["mirror", 10, 9]], "players": [[2, 1], [3, 2], [4, 3], [5, 4], [6, 5], [7, 6], [8, 7], [9, 8], [10, 9]], "merged": 2}
 +    ]}
 +  ],
 +  "docked": [
@@ -180467,7 +180513,7 @@ index 00000000000..86e64d0de45
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadStandard_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadStandard_test.cpp
 new file mode 100644
-index 00000000000..fe4b242ac2b
+index 00000000000..711944aeb3d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadStandard_test.cpp
 @@ -0,0 +1,168 @@
@@ -180493,7 +180539,7 @@ index 00000000000..fe4b242ac2b
 +
 +namespace {
 +
-+njson::Value table() {
++njson::Value driverTable() {
 +    std::ifstream f(nanotest::fixture("padcodes/drivers.json"), std::ios::binary);
 +    std::ostringstream s;
 +    s << f.rdbuf();
@@ -180530,7 +180576,7 @@ index 00000000000..fe4b242ac2b
 +}  // namespace
 +
 +TEST(PadStandard, EveryDriverRowByPosition) {
-+    const njson::Value doc = table();
++    const njson::Value doc = driverTable();
 +    const njson::Value* rows = doc.find("rows");
 +    ASSERT_TRUE(rows && rows->isArray());
 +    ASSERT_GE(rows->arr.size(), 10u);

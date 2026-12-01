@@ -1,5 +1,5 @@
 {
-  "note": "Player numbers and Merge Controllers (NanoPadMerge.h's PlayerPlan; docs/linux/controls.md 4.7 and 4.11; OA-76 Q1): the built-in pad is player 1; with merge on, the first external controller (the earliest connected of those connected now) is merged into player 1 and every other one keeps its own number, the lowest free of 2 or more when it came; with merge off, every external controller has its own number. Nano's NanoPadMerge_test runs this table on the header, thimsy-padd's shared_cases_test through its Router (the mirrors and the merge it asks of the daemon, the player keys it publishes), and gammapad's host test can once its capture decision uses the header. A case starts with merge off and no external pad. A step: do arrive or leave with an id (the caller's handle for a pad), or do merge with on (Merge Controllers turned on or off: the dock state or the row). want: the changes in order, [kind, id, player] with kind mirror (its own player), unmirror, merge (fed into player 1) or unmerge. players: every connected pad afterwards, earliest first, [id, player] (1 for the merged one). merged: the merged pad's id, or -1.",
+  "note": "Player numbers and Merge Controllers (NanoPadMerge.h's PlayerPlan; docs/linux/controls.md 4.7 and 4.11; OA-76 Q1): the built-in pad is player 1; with merge on, the first external controller (the earliest connected of those connected now) is merged into player 1 and every other one has its own number, the lowest free of 2 or more when it came; with merge off, every external controller has its own number. \"The rest are players 2 - N\": whenever the merged controller changes (merge turned on or off, a promotion), the others are numbered 2 to N again with no gap, in the order of their numbers (a renumbered pad: unmirror its old number, then mirror its new one, lowest new number first); merge turned off then gives the controller that was merged the next number. A plain unplug of another controller only frees its number, which the next arrival fills. Nano's NanoPadMerge_test runs this table on the header, thimsy-padd's shared_cases_test through its Router (the mirrors and the merge it asks of the daemon, the player keys it publishes), and gammapad's host test can once its capture decision uses the header. A case starts with merge off and no external pad. A step: do arrive or leave with an id (the caller's handle for a pad), or do merge with on (Merge Controllers turned on or off: the dock state or the row). want: the changes in order, [kind, id, player] with kind mirror (its own player), unmirror, merge (fed into player 1) or unmerge. players: every connected pad afterwards, earliest first, [id, player] (1 for the merged one). merged: the merged pad's id, or -1.",
   "cases": [
     {"name": "handheld: every pad its own player, the lowest free number", "steps": [
       {"do": "arrive", "id": 10, "want": [["mirror", 10, 2]], "players": [[10, 2]], "merged": -1},
@@ -13,15 +13,15 @@
       {"do": "arrive", "id": 11, "want": [["mirror", 11, 2]], "players": [[10, 1], [11, 2]], "merged": 10},
       {"do": "arrive", "id": 12, "want": [["mirror", 12, 3]], "players": [[10, 1], [11, 2], [12, 3]], "merged": 10}
     ]},
-    {"name": "the merged controller unplugged: the next in connection order is merged and gives its number back", "steps": [
+    {"name": "the merged controller unplugged: the next in connection order is merged, the rest close up to 2 - N", "steps": [
       {"do": "merge", "on": true, "want": [], "players": [], "merged": -1},
       {"do": "arrive", "id": 10, "want": [["merge", 10, 1]], "players": [[10, 1]], "merged": 10},
       {"do": "arrive", "id": 11, "want": [["mirror", 11, 2]], "players": [[10, 1], [11, 2]], "merged": 10},
       {"do": "arrive", "id": 12, "want": [["mirror", 12, 3]], "players": [[10, 1], [11, 2], [12, 3]], "merged": 10},
-      {"do": "leave", "id": 10, "want": [["unmerge", 10, 1], ["unmirror", 11, 2], ["merge", 11, 1]], "players": [[11, 1], [12, 3]], "merged": 11},
-      {"do": "arrive", "id": 13, "want": [["mirror", 13, 2]], "players": [[11, 1], [12, 3], [13, 2]], "merged": 11}
+      {"do": "leave", "id": 10, "want": [["unmerge", 10, 1], ["unmirror", 11, 2], ["merge", 11, 1], ["unmirror", 12, 3], ["mirror", 12, 2]], "players": [[11, 1], [12, 2]], "merged": 11},
+      {"do": "arrive", "id": 13, "want": [["mirror", 13, 3]], "players": [[11, 1], [12, 2], [13, 3]], "merged": 11}
     ]},
-    {"name": "another controller unplugged while merged: only its number is freed", "steps": [
+    {"name": "another controller unplugged while merged: only its number is freed, the next arrival fills it", "steps": [
       {"do": "merge", "on": true, "want": [], "players": [], "merged": -1},
       {"do": "arrive", "id": 10, "want": [["merge", 10, 1]], "players": [[10, 1]], "merged": 10},
       {"do": "arrive", "id": 11, "want": [["mirror", 11, 2]], "players": [[10, 1], [11, 2]], "merged": 10},
@@ -29,11 +29,11 @@
       {"do": "leave", "id": 11, "want": [["unmirror", 11, 2]], "players": [[10, 1], [12, 3]], "merged": 10},
       {"do": "arrive", "id": 13, "want": [["mirror", 13, 2]], "players": [[10, 1], [12, 3], [13, 2]], "merged": 10}
     ]},
-    {"name": "merge turned on with pads connected: the earliest merges, the others keep their numbers", "steps": [
+    {"name": "merge turned on with pads connected (docking with two pads): the earliest merges, the other becomes player 2", "steps": [
       {"do": "arrive", "id": 10, "want": [["mirror", 10, 2]], "players": [[10, 2]], "merged": -1},
       {"do": "arrive", "id": 11, "want": [["mirror", 11, 3]], "players": [[10, 2], [11, 3]], "merged": -1},
-      {"do": "merge", "on": true, "want": [["unmirror", 10, 2], ["merge", 10, 1]], "players": [[10, 1], [11, 3]], "merged": 10},
-      {"do": "arrive", "id": 12, "want": [["mirror", 12, 2]], "players": [[10, 1], [11, 3], [12, 2]], "merged": 10}
+      {"do": "merge", "on": true, "want": [["unmirror", 10, 2], ["merge", 10, 1], ["unmirror", 11, 3], ["mirror", 11, 2]], "players": [[10, 1], [11, 2]], "merged": 10},
+      {"do": "arrive", "id": 12, "want": [["mirror", 12, 3]], "players": [[10, 1], [11, 2], [12, 3]], "merged": 10}
     ]},
     {"name": "merge turned off: the merged controller takes the lowest free number", "steps": [
       {"do": "merge", "on": true, "want": [], "players": [], "merged": -1},
@@ -47,7 +47,17 @@
       {"do": "arrive", "id": 10, "want": [["merge", 10, 1]], "players": [[10, 1]], "merged": 10},
       {"do": "merge", "on": false, "want": [["unmerge", 10, 1], ["mirror", 10, 2]], "players": [[10, 2]], "merged": -1},
       {"do": "arrive", "id": 11, "want": [["mirror", 11, 3]], "players": [[10, 2], [11, 3]], "merged": -1},
-      {"do": "merge", "on": true, "want": [["unmirror", 10, 2], ["merge", 10, 1]], "players": [[10, 1], [11, 3]], "merged": 10}
+      {"do": "merge", "on": true, "want": [["unmirror", 10, 2], ["merge", 10, 1], ["unmirror", 11, 3], ["mirror", 11, 2]], "players": [[10, 1], [11, 2]], "merged": 10}
+    ]},
+    {"name": "gaps left by unplugs close when the merged controller changes", "steps": [
+      {"do": "arrive", "id": 10, "want": [["mirror", 10, 2]], "players": [[10, 2]], "merged": -1},
+      {"do": "arrive", "id": 11, "want": [["mirror", 11, 3]], "players": [[10, 2], [11, 3]], "merged": -1},
+      {"do": "arrive", "id": 12, "want": [["mirror", 12, 4]], "players": [[10, 2], [11, 3], [12, 4]], "merged": -1},
+      {"do": "arrive", "id": 13, "want": [["mirror", 13, 5]], "players": [[10, 2], [11, 3], [12, 4], [13, 5]], "merged": -1},
+      {"do": "leave", "id": 11, "want": [["unmirror", 11, 3]], "players": [[10, 2], [12, 4], [13, 5]], "merged": -1},
+      {"do": "merge", "on": true, "want": [["unmirror", 10, 2], ["merge", 10, 1], ["unmirror", 12, 4], ["mirror", 12, 2], ["unmirror", 13, 5], ["mirror", 13, 3]], "players": [[10, 1], [12, 2], [13, 3]], "merged": 10},
+      {"do": "leave", "id": 12, "want": [["unmirror", 12, 2]], "players": [[10, 1], [13, 3]], "merged": 10},
+      {"do": "merge", "on": false, "want": [["unmerge", 10, 1], ["unmirror", 13, 3], ["mirror", 13, 2], ["mirror", 10, 3]], "players": [[10, 3], [13, 2]], "merged": -1}
     ]},
     {"name": "a controller that reconnects is a new arrival", "steps": [
       {"do": "merge", "on": true, "want": [], "players": [], "merged": -1},
@@ -79,8 +89,8 @@
       {"do": "arrive", "id": 7, "want": [["mirror", 7, 7]], "players": [[1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6], [7, 7]], "merged": 1},
       {"do": "arrive", "id": 8, "want": [["mirror", 8, 8]], "players": [[1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6], [7, 7], [8, 8]], "merged": 1},
       {"do": "arrive", "id": 9, "want": [["mirror", 9, 9]], "players": [[1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6], [7, 7], [8, 8], [9, 9]], "merged": 1},
-      {"do": "leave", "id": 1, "want": [["unmerge", 1, 1], ["unmirror", 2, 2], ["merge", 2, 1]], "players": [[2, 1], [3, 3], [4, 4], [5, 5], [6, 6], [7, 7], [8, 8], [9, 9]], "merged": 2},
-      {"do": "arrive", "id": 10, "want": [["mirror", 10, 2]], "players": [[2, 1], [3, 3], [4, 4], [5, 5], [6, 6], [7, 7], [8, 8], [9, 9], [10, 2]], "merged": 2}
+      {"do": "leave", "id": 1, "want": [["unmerge", 1, 1], ["unmirror", 2, 2], ["merge", 2, 1], ["unmirror", 3, 3], ["mirror", 3, 2], ["unmirror", 4, 4], ["mirror", 4, 3], ["unmirror", 5, 5], ["mirror", 5, 4], ["unmirror", 6, 6], ["mirror", 6, 5], ["unmirror", 7, 7], ["mirror", 7, 6], ["unmirror", 8, 8], ["mirror", 8, 7], ["unmirror", 9, 9], ["mirror", 9, 8]], "players": [[2, 1], [3, 2], [4, 3], [5, 4], [6, 5], [7, 6], [8, 7], [9, 8]], "merged": 2},
+      {"do": "arrive", "id": 10, "want": [["mirror", 10, 9]], "players": [[2, 1], [3, 2], [4, 3], [5, 4], [6, 5], [7, 6], [8, 7], [9, 8], [10, 9]], "merged": 2}
     ]}
   ],
   "docked": [
