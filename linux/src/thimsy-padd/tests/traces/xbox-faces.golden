@@ -1,0 +1,99 @@
+bind event2 -> gpio-keys-control
+bind event3 -> adc-keys-home
+setup pad name="Thimsy Gamepad" bus=0x06 vendor=0x5448 product=0x0001 version=1
+setup pad phys="thimsy-padd/p1"
+setup pad keys BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_TL BTN_TR BTN_TL2 BTN_TR2 BTN_SELECT BTN_START BTN_MODE BTN_THUMBL BTN_THUMBR
+setup pad abs ABS_X -32768 32767
+setup pad abs ABS_Y -32768 32767
+setup pad abs ABS_RX -32768 32767
+setup pad abs ABS_RY -32768 32767
+setup pad abs ABS_HAT0X -1 1
+setup pad abs ABS_HAT0Y -1 1
+setup pad msc MSC_SERIAL tag=1
+setup pad ff FF_RUMBLE FF_GAIN effects=16
+set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
+mirror event7 -> p2
+setup p2 name="Microsoft X-Box 360 pad" bus=0x03 vendor=0x045e product=0x028e version=276
+setup p2 phys="thimsy-padd/p2/x/usb-xhci-hcd.0.auto-1/input0"
+setup p2 keys BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_TL BTN_TR BTN_SELECT BTN_START BTN_MODE BTN_THUMBL BTN_THUMBR
+setup p2 abs ABS_X -32768 32767 rest=0
+setup p2 abs ABS_Y -32768 32767 rest=0
+setup p2 abs ABS_Z 0 255 rest=0
+setup p2 abs ABS_RX -32768 32767 rest=0
+setup p2 abs ABS_RY -32768 32767 rest=0
+setup p2 abs ABS_RZ 0 255 rest=0
+setup p2 abs ABS_HAT0X -1 1 rest=0
+setup p2 abs ABS_HAT0Y -1 1 rest=0
+setup p2 msc MSC_SERIAL tag=2
+setup p2 ff FF_RUMBLE effects=16
+set sys.thimsy.padd.player.2="- 045e:028e Microsoft X-Box 360 pad"
+mirror event9 -> p3
+setup p3 name="Sony Interactive Entertainment DualSense Wireless Controller" bus=0x03 vendor=0x054c product=0x0ce6 version=33041
+setup p3 phys="thimsy-padd/p3/usb-xhci-hcd.0.auto-2/input0"
+setup p3 keys BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_TL BTN_TR BTN_TL2 BTN_TR2 BTN_SELECT BTN_START BTN_MODE BTN_THUMBL BTN_THUMBR
+setup p3 abs ABS_X 0 255 rest=128
+setup p3 abs ABS_Y 0 255 rest=128
+setup p3 abs ABS_Z 0 255 rest=0
+setup p3 abs ABS_RX 0 255 rest=128
+setup p3 abs ABS_RY 0 255 rest=128
+setup p3 abs ABS_RZ 0 255 rest=0
+setup p3 abs ABS_HAT0X -1 1 rest=0
+setup p3 abs ABS_HAT0Y -1 1 rest=0
+setup p3 msc MSC_SERIAL tag=2
+setup p3 ff FF_RUMBLE effects=16
+set sys.thimsy.padd.player.3="- 054c:0ce6 Sony Interactive Entertainment DualSense Wireless Controller"
+mirror event11 -> p4
+setup p4 name="Xbox Wireless Controller" bus=0x05 vendor=0x045e product=0x02e0 version=2307
+setup p4 phys="thimsy-padd/p4/l/a0:b1:c2:d3:e4:f6"
+setup p4 keys KEY_MENU BTN_SOUTH BTN_EAST BTN_C BTN_NORTH BTN_WEST BTN_Z BTN_TL BTN_TR BTN_TL2 BTN_TR2
+setup p4 abs ABS_X 0 65535 rest=32768
+setup p4 abs ABS_Y 0 65535 rest=32768
+setup p4 abs ABS_HAT0X -1 1 rest=0
+setup p4 abs ABS_HAT0Y -1 1 rest=0
+setup p4 msc MSC_SERIAL tag=2
+set sys.thimsy.padd.player.4="- 045e:02e0 Xbox Wireless Controller"
+100 swap on
+200 p2 EV_MSC MSC_SERIAL 2
+200 p2 EV_KEY BTN_WEST 1
+200 p2 EV_SYN SYN_REPORT 0
+210 p2 EV_MSC MSC_SERIAL 2
+210 p2 EV_KEY BTN_WEST 0
+210 p2 EV_SYN SYN_REPORT 0
+300 p3 EV_MSC MSC_SERIAL 2
+300 p3 EV_KEY BTN_NORTH 1
+300 p3 EV_SYN SYN_REPORT 0
+310 p3 EV_MSC MSC_SERIAL 2
+310 p3 EV_KEY BTN_NORTH 0
+310 p3 EV_SYN SYN_REPORT 0
+400 p4 EV_KEY BTN_WEST 1
+400 p4 EV_SYN SYN_REPORT 0
+410 p4 EV_KEY BTN_WEST 0
+410 p4 EV_SYN SYN_REPORT 0
+420 p4 EV_MSC MSC_SERIAL 2
+420 p4 EV_KEY BTN_NORTH 1
+420 p4 EV_SYN SYN_REPORT 0
+430 p4 EV_MSC MSC_SERIAL 2
+430 p4 EV_KEY BTN_NORTH 0
+430 p4 EV_SYN SYN_REPORT 0
+500 swap off
+600 game on
+710 chord summon 3 player 2
+710 set sys.gammaos.nano.bmap_dev="045e:028e::Microsoft X-Box 360 pad"
+710 set sys.gammaos.nano.qs_summon="3"
+710 set sys.gammaos.nano.show_overlay="1"
+710 tap summon 3 player 2 seq 1
+730 chord hotkey save_state player 2
+750 chord summon 3 player 3
+750 set sys.gammaos.nano.bmap_dev="054c:0ce6::Sony Interactive Entertainment DualSense Wireless Controller"
+750 set sys.gammaos.nano.qs_summon="3"
+750 set sys.gammaos.nano.show_overlay="1"
+750 tap summon 3 player 3 seq 2
+770 chord summon 3 player 4
+770 set sys.gammaos.nano.bmap_dev="045e:02e0::Xbox Wireless Controller"
+770 set sys.gammaos.nano.qs_summon="3"
+770 set sys.gammaos.nano.show_overlay="1"
+770 tap summon 3 player 4 seq 3
+950 chord summon 1 player 4
+950 set sys.gammaos.nano.qs_summon="1"
+950 set sys.gammaos.nano.show_overlay="1"
+950 tap summon 1 player 4 seq 4

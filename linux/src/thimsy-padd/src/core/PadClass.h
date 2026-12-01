@@ -24,6 +24,7 @@
 #include <string_view>
 #include <vector>
 
+#include "NanoPadStandard.h"
 #include "core/PadSpec.h"
 #include "thimsy/padd_protocol.h"
 
@@ -84,9 +85,19 @@ int faceTagFor(const PadSpec& spec);
 // gammapad changes with it, so both builds take it from one table.
 int faceTagForExternal(const NodeInfo& node);
 
+// Which codes a pad sends for its positions (OA-76 Q10): nano/NanoPadStandard.h's padCodesFor on what
+// its node reports (bus, ids, driver, phys). xpad and the Xbox Bluetooth pads are XInput (the left
+// button 307, the top 308), 045e:02e0 XboxBtLegacy, every other pad gamepad.rst's Standard. The
+// mirror's ABXY Swap and tag (core/Mirror.h), the hotkey layer's positions (core/Chords.h) and a
+// merged pad's routes (core/Merger.h) follow it; Nano learns it from the mirror's phys and the tap.
+using PadCodes = android::bmap::PadCodes;
+PadCodes padCodesOf(const NodeInfo& node);
+
 // A mirror's phys (UI_SET_PHYS): "thimsy-padd/p<player>/<the pad's phys>", cut to 63 bytes, the
-// most Nano's EVIOCGPHYS buffer holds. Thimsy Gamepad's is "thimsy-padd/p1".
-std::string mirrorPhys(int player, const std::string& padPhys);
+// most Nano's EVIOCGPHYS buffer holds; a pad of another code family than gamepad.rst's carries its
+// token after the number ("thimsy-padd/p2/x/<the pad's phys>": padCodesToken), which Nano reads with
+// padCodesFromPhys. Thimsy Gamepad's is "thimsy-padd/p1".
+std::string mirrorPhys(int player, const std::string& padPhys, PadCodes codes = PadCodes::Standard);
 using thimsy::padd::kPhysPrefix;  // thimsy/padd_protocol.h, which Nano on Linux compiles too
 
 }  // namespace padd

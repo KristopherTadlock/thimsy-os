@@ -50,6 +50,7 @@ struct NodeEntry {
 std::vector<NodeEntry> listNodes(const std::string& sysDir);
 
 // Reads a node's identity and capabilities from an open evdev fd. False if the ioctls fail.
+// Also the node's driver (NodeInfo::driver), from sysfs by the node's device number.
 bool queryNode(int fd, NodeInfo* info, SourceCaps* caps);
 
 class EvdevSource {

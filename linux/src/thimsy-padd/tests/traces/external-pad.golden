@@ -19,7 +19,7 @@ setup pad ff FF_RUMBLE FF_GAIN effects=16
 set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 mirror event7 -> p2
 setup p2 name="Microsoft X-Box 360 pad" bus=0x03 vendor=0x045e product=0x028e version=276
-setup p2 phys="thimsy-padd/p2/usb-xhci-hcd.0.auto-1/input0"
+setup p2 phys="thimsy-padd/p2/x/usb-xhci-hcd.0.auto-1/input0"
 setup p2 keys BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_TL BTN_TR BTN_SELECT BTN_START BTN_MODE BTN_THUMBL BTN_THUMBR
 setup p2 abs ABS_X -32768 32767 rest=0
 setup p2 abs ABS_Y -32768 32767 rest=0
@@ -35,8 +35,8 @@ led event7 -> p2: xpad0/brightness="7"
 set sys.thimsy.padd.player.2="- 045e:028e Microsoft X-Box 360 pad"
 mirror event11 -> p3
 setup p3 name="Xbox Wireless Controller" bus=0x05 vendor=0x045e product=0x0b13 version=1303
-setup p3 phys="thimsy-padd/p3/a0:b1:c2:d3:e4:f5"
-setup p3 keys BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_TL BTN_TR BTN_SELECT BTN_START BTN_MODE BTN_THUMBL BTN_THUMBR
+setup p3 phys="thimsy-padd/p3/x/a0:b1:c2:d3:e4:f5"
+setup p3 keys BTN_SOUTH BTN_EAST BTN_C BTN_NORTH BTN_WEST BTN_Z BTN_TL BTN_TR BTN_TL2 BTN_TR2 BTN_SELECT BTN_START BTN_MODE BTN_THUMBL BTN_THUMBR
 setup p3 abs ABS_X 0 65535 rest=32768
 setup p3 abs ABS_Y 0 65535 rest=32768
 setup p3 abs ABS_Z 0 65535 rest=32768

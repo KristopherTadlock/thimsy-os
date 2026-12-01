@@ -10,8 +10,10 @@
 // The mirror has exactly the pad's keys and axes, with the pad's codes and ranges: each game's own
 // mapping for that pad (SDL's, RetroArch's autoconfig) turns them into positions, as it did when
 // the game read the pad itself. What padd adds is what every padd device gets:
-//   - ABXY Swap: BTN_SOUTH <-> BTN_EAST and BTN_NORTH <-> BTN_WEST on the output;
-//   - the face-button source tag (EV_MSC MSC_SERIAL) before each face button event;
+//   - ABXY Swap by position on the output: bottom with right, top with left, in the pad's own codes
+//     (its code family, core/PadClass.h's padCodesOf: 304 <-> 305 and 307 <-> 308 on gamepad.rst and
+//     xpad pads alike; 306 <-> 307 on an Xbox One S pad's first Bluetooth firmware, whose 308 is LB);
+//   - the face-button source tag (EV_MSC MSC_SERIAL) before each face button event (of its family);
 //   - the hotkey layer's withholding (KeyHook, as Merger's);
 //   - intercept: turning it on releases every held output and centres every axis in one batch,
 //     then the events go to the tap only; inputs held at either switch are suppressed until they
@@ -27,6 +29,7 @@
 #include <utility>
 #include <vector>
 
+#include "NanoPadStandard.h"
 #include "core/Calibrate.h"
 #include "core/Merger.h"
 #include "core/PadSpec.h"
@@ -41,8 +44,10 @@ int32_t restValue(uint16_t code, const AbsInfo& a, const SourceCaps& caps);
 
 class Mirror {
  public:
-    // caps: the pad's capabilities (EVIOCGBIT, EVIOCGABS); faceTag: core/PadClass.h's tag, 0 none.
-    Mirror(const SourceCaps& caps, int faceTag);
+    // caps: the pad's capabilities (EVIOCGBIT, EVIOCGABS); faceTag: core/PadClass.h's tag, 0 none;
+    // codes: the pad's code family (core/PadClass.h's padCodesOf).
+    Mirror(const SourceCaps& caps, int faceTag,
+           android::bmap::PadCodes codes = android::bmap::PadCodes::Standard);
 
     // One event from the pad (ev.source is not used). Output appears on its SYN_REPORT.
     void process(const SourceEvent& ev, std::vector<OutEvent>* out);
@@ -63,6 +68,7 @@ class Mirror {
 
     const SourceCaps& caps() const { return caps_; }
     int faceTag() const { return faceTag_; }
+    android::bmap::PadCodes codes() const { return codes_; }
     const std::set<uint16_t>& withheld() const { return withheld_; }
     // The value the active stream last showed (tests); INT32_MIN for an input the pad lacks.
     int32_t shown(uint16_t type, uint16_t code) const;
@@ -83,6 +89,7 @@ class Mirror {
 
     SourceCaps caps_;
     int faceTag_;
+    android::bmap::PadCodes codes_;
     std::vector<Slot> slots_;
     std::map<std::pair<uint16_t, uint16_t>, size_t> slotIndex_;  // (type, code) -> slot
 

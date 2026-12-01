@@ -151,8 +151,9 @@ class Router {
 
     // A pad the host has grabbed (id: its handle, 0 or more). Merge Controllers places it: its own
     // player (the host makes its mirror: createMirror; the mirror's core takes the face tag
-    // core/PadClass.h's faceTagForExternal gives, the key hook, ABXY Swap and intercept as the store
-    // has them), or merged into Thimsy Gamepad. The players are published.
+    // core/PadClass.h's faceTagForExternal gives, its code family (padCodesOf) for its swap, its tag
+    // and the hotkey layer, the key hook, ABXY Swap and intercept as the store has them), or merged
+    // into Thimsy Gamepad by position. The players are published.
     void padArrived(int id, const NodeInfo& info, const SourceCaps& caps, int64_t nowNs);
     // One of its events, to its mirror or to Thimsy Gamepad.
     void externalEvent(int id, const SourceEvent& e, int64_t nowNs);

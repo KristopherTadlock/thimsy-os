@@ -527,3 +527,39 @@ TEST(MergeRoom, TheMergedStickWinsOffRest) {
     EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_X, -32768}}), (Strings{"pad ABS_X -32768", "pad SYN_REPORT 0"}));
     EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_X, 0}}), (Strings{"pad ABS_X 32767", "pad SYN_REPORT 0"}));
 }
+
+// OA-76 Q10: a merged pad reaches Thimsy Gamepad by position through its code family. xpad's X (the
+// left button, 307) is BTN_WEST there, its Y (308) BTN_NORTH; the Xbox One S pad's first Bluetooth
+// firmware's X (306) BTN_WEST, Y (307) BTN_NORTH, LB (308) BTN_TL, RB (309) BTN_TR, View (310)
+// BTN_SELECT, Menu (311) BTN_START, the stick clicks (312, 313) BTN_THUMBL and BTN_THUMBR and its Xbox
+// button (KEY_MENU) BTN_MODE.
+TEST(MergeRoom, RoutesByEachFamilysPositions) {
+    Merger room(spec(), caps(), true);
+    const MergedRoutes x = mergedRoutes(xpadCaps(), room.layout(), 4, android::bmap::PadCodes::XInput);
+    std::map<uint16_t, Target> xb(x.buttons.begin(), x.buttons.end());
+    EXPECT_EQ(xb[BTN_SOUTH], (Target{TargetKind::PadKey, BTN_SOUTH}));
+    EXPECT_EQ(xb[307], (Target{TargetKind::PadKey, BTN_WEST}));
+    EXPECT_EQ(xb[308], (Target{TargetKind::PadKey, BTN_NORTH}));
+    EXPECT_EQ(xb[BTN_MODE], (Target{TargetKind::PadKey, BTN_MODE}));
+    SourceCaps legacy;
+    legacy.keys = {KEY_MENU, BTN_SOUTH, BTN_EAST, BTN_C, BTN_NORTH, BTN_WEST, BTN_Z, BTN_TL, BTN_TR, BTN_TL2, BTN_TR2};
+    const MergedRoutes l = mergedRoutes(legacy, room.layout(), 4, android::bmap::PadCodes::XboxBtLegacy);
+    std::map<uint16_t, Target> lb(l.buttons.begin(), l.buttons.end());
+    EXPECT_EQ(lb.size(), 11u);  // every one of its keys has a place
+    EXPECT_EQ(lb[BTN_C], (Target{TargetKind::PadKey, BTN_WEST}));
+    EXPECT_EQ(lb[BTN_NORTH], (Target{TargetKind::PadKey, BTN_NORTH}));
+    EXPECT_EQ(lb[BTN_WEST], (Target{TargetKind::PadKey, BTN_TL}));
+    EXPECT_EQ(lb[BTN_Z], (Target{TargetKind::PadKey, BTN_TR}));
+    EXPECT_EQ(lb[BTN_TL], (Target{TargetKind::PadKey, BTN_SELECT}));
+    EXPECT_EQ(lb[BTN_TR], (Target{TargetKind::PadKey, BTN_START}));
+    EXPECT_EQ(lb[BTN_TL2], (Target{TargetKind::PadKey, BTN_THUMBL}));
+    EXPECT_EQ(lb[BTN_TR2], (Target{TargetKind::PadKey, BTN_THUMBR}));
+    EXPECT_EQ(lb[KEY_MENU], (Target{TargetKind::PadKey, BTN_MODE}));
+    // Attached so, an xpad pad's X reaches the pad as BTN_WEST, with its tag.
+    Merger m(spec(), caps(), true);
+    m.setFaceTag(1);
+    std::vector<OutEvent> out;
+    ASSERT_TRUE(m.attachMerged(xpadCaps(), 2, android::bmap::PadCodes::XInput, &out));
+    EXPECT_EQ(feed(m, m.mergedSource(), {{EV_KEY, 307, 1}}),
+              (Strings{"pad MSC_SERIAL 2", "pad BTN_WEST 1", "pad SYN_REPORT 0"}));
+}

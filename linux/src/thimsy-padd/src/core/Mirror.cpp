@@ -17,7 +17,8 @@ int32_t restValue(uint16_t code, const AbsInfo& a, const SourceCaps& caps) {
     return static_cast<int32_t>(sum >= 0 ? sum / 2 : -((-sum + 1) / 2));  // floor(sum / 2)
 }
 
-Mirror::Mirror(const SourceCaps& caps, int faceTag) : caps_(caps), faceTag_(faceTag) {
+Mirror::Mirror(const SourceCaps& caps, int faceTag, android::bmap::PadCodes codes)
+    : caps_(caps), faceTag_(faceTag), codes_(codes) {
     for (uint16_t k : caps_.keys) slots_.push_back({EV_KEY, k, 0});
     for (const auto& a : caps_.abs) slots_.push_back({EV_ABS, a.first, restValue(a.first, a.second, caps_)});
     for (size_t i = 0; i < slots_.size(); ++i) slotIndex_[{slots_[i].type, slots_[i].code}] = i;
@@ -59,9 +60,14 @@ std::vector<int32_t> Mirror::desired() const {
         if (it != slotIndex_.end()) v[it->second] = a.second;
     }
     if (swap_) {
-        for (uint16_t a : {static_cast<uint16_t>(BTN_SOUTH), static_cast<uint16_t>(BTN_NORTH)}) {
-            auto ia = slotIndex_.find({EV_KEY, a});
-            auto ib = slotIndex_.find({EV_KEY, swappedFace(a)});
+        // By position, in the pad's codes: bottom with right, top with left.
+        namespace bmap = android::bmap;
+        for (bmap::Phys p : {bmap::Phys::South, bmap::Phys::North}) {
+            const int a = bmap::evdevOf(codes_, p);
+            const int b = bmap::evdevOf(codes_, bmap::swappedPhys(p));
+            if (a < 0 || b < 0) continue;
+            auto ia = slotIndex_.find({EV_KEY, static_cast<uint16_t>(a)});
+            auto ib = slotIndex_.find({EV_KEY, static_cast<uint16_t>(b)});
             if (ia != slotIndex_.end() && ib != slotIndex_.end()) std::swap(v[ia->second], v[ib->second]);
         }
     }
@@ -95,7 +101,7 @@ void Mirror::emitTo(const std::vector<int32_t>& target, bool tap, std::vector<Ou
     for (size_t i = 0; i < slots_.size(); ++i) {
         if (shown[i] == target[i]) continue;
         shown[i] = target[i];
-        if (faceTag_ != 0 && slots_[i].type == EV_KEY && isFaceButton(slots_[i].code)) {
+        if (faceTag_ != 0 && slots_[i].type == EV_KEY && android::bmap::isFaceCode(codes_, slots_[i].code)) {
             out->push_back({dev, EV_MSC, MSC_SERIAL, faceTag_});
         }
         out->push_back({dev, slots_[i].type, slots_[i].code, target[i]});

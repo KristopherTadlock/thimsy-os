@@ -221,7 +221,10 @@ void Router::startMirror(int id, int player) {
     }
     p.player = player;
     p.eventNode = eventNode;
-    p.core.reset(new Mirror(p.caps, faceTagForExternal(p.info)));
+    // Its code family (OA-76 Q10): its swap and tag by position, and the hotkey layer's positions.
+    const PadCodes codes = padCodesOf(p.info);
+    chords_.setControllerCodes(player, codes);
+    p.core.reset(new Mirror(p.caps, faceTagForExternal(p.info), codes));
     p.core->setKeyHook(hookFor(player));
     std::vector<OutEvent> none;  // nothing is held yet: no output
     p.core->setSwap(storeSwap(), &none);
@@ -262,7 +265,7 @@ void Router::startMerge(int id) {
 void Router::attachMergedNow(int id) {
     PadRec& p = pads_.at(id);
     std::vector<OutEvent> out;
-    if (!merger_->attachMerged(p.caps, faceTagForExternal(p.info), &out)) return;
+    if (!merger_->attachMerged(p.caps, faceTagForExternal(p.info), padCodesOf(p.info), &out)) return;
     std::set<uint16_t> keys;
     std::map<uint16_t, int32_t> abs;
     if (host_->padState(id, &keys, &abs)) merger_->syncSource(merger_->mergedSource(), keys, abs, &out);

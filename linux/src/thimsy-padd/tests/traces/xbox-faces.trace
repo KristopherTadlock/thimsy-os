@@ -1,0 +1,100 @@
+# Code families (docs/linux/controls.md 5.1, OA-76 Q10; nano/NanoPadStandard.h): drivers send the top and
+# left buttons on different codes. xpad (and the Xbox Bluetooth pads) send the left button X as 307 and
+# the top Y as 308, gamepad.rst's pads (hid-playstation's DualSense) the other way round, and the Xbox
+# One S pad's first Bluetooth firmware (045e:02e0, hid-generic) one code lower: X 306, Y 307, LB 308.
+# A mirror keeps the driver's codes for games, and its family goes into its phys ("x" XInput, "l" the
+# legacy pad) for Nano. Each family decides:
+#   - ABXY Swap by position: on every pad the bottom swaps with the right and the top with the left, in
+#     its own codes, so the legacy pad's 306 and 307 swap and its LB (308) is left alone and untagged;
+#   - the hotkey layer's positions: the Button Map Button set to FACE_WEST (the left button) is the
+#     Xbox pad's X (307), the DualSense's Square (308) and the legacy pad's X (306); a hotkey set to
+#     BUTTON_Y is the Xbox pad's top button (308), as Android's key layouts name them;
+#   - the legacy pad's Xbox button (KEY_MENU) is its function button: tapped, the Quick Menu.
+# The RG ARC-D handheld (Merge Controllers off): each pad is its own player.
+device ../../../../board/rk3566/devices/anbernic-rg-arc-d.json
+node event2 name="gpio-keys-control" phys="gpio-keys/input0" bus=0x19
+caps event2 keys BTN_SOUTH BTN_EAST BTN_C BTN_NORTH BTN_WEST BTN_Z BTN_TL BTN_TR BTN_TL2 BTN_TR2 BTN_SELECT BTN_START BTN_DPAD_UP BTN_DPAD_DOWN BTN_DPAD_LEFT BTN_DPAD_RIGHT
+node event3 name="adc-keys-home" phys="adc-keys/input0" bus=0x19
+caps event3 keys BTN_BACK
+node event7 name="Microsoft X-Box 360 pad" phys="usb-xhci-hcd.0.auto-1/input0" bus=0x03 vendor=0x045e product=0x028e version=0x0114 driver=xpad
+caps event7 keys BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_TL BTN_TR BTN_SELECT BTN_START BTN_MODE BTN_THUMBL BTN_THUMBR
+caps event7 abs ABS_X -32768 32767 16 128
+caps event7 abs ABS_Y -32768 32767 16 128
+caps event7 abs ABS_Z 0 255
+caps event7 abs ABS_RX -32768 32767 16 128
+caps event7 abs ABS_RY -32768 32767 16 128
+caps event7 abs ABS_RZ 0 255
+caps event7 abs ABS_HAT0X -1 1
+caps event7 abs ABS_HAT0Y -1 1
+caps event7 ff FF_RUMBLE
+node event9 name="Sony Interactive Entertainment DualSense Wireless Controller" phys="usb-xhci-hcd.0.auto-2/input0" bus=0x03 vendor=0x054c product=0x0ce6 version=0x8111 driver=playstation
+caps event9 keys BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_TL BTN_TR BTN_TL2 BTN_TR2 BTN_SELECT BTN_START BTN_MODE BTN_THUMBL BTN_THUMBR
+caps event9 abs ABS_X 0 255
+caps event9 abs ABS_Y 0 255
+caps event9 abs ABS_Z 0 255
+caps event9 abs ABS_RX 0 255
+caps event9 abs ABS_RY 0 255
+caps event9 abs ABS_RZ 0 255
+caps event9 abs ABS_HAT0X -1 1
+caps event9 abs ABS_HAT0Y -1 1
+caps event9 ff FF_RUMBLE
+# The legacy pad's keys as hid-generic gives them (AOSP's Vendor_045e_Product_02e0.kl; SDL's
+# 050000005e040000e002000003090000 line: x:b2 y:b3 guide:b10): 304 to 313 and KEY_MENU.
+node event11 name="Xbox Wireless Controller" phys="a0:b1:c2:d3:e4:f6" bus=0x05 vendor=0x045e product=0x02e0 version=0x0903 driver=hid-generic
+caps event11 keys KEY_MENU BTN_SOUTH BTN_EAST BTN_C BTN_NORTH BTN_WEST BTN_Z BTN_TL BTN_TR BTN_TL2 BTN_TR2
+caps event11 abs ABS_X 0 65535
+caps event11 abs ABS_Y 0 65535
+caps event11 abs ABS_HAT0X -1 1
+caps event11 abs ABS_HAT0Y -1 1
+100 swap 1
+# The Xbox pad's X (the left button, 307) with Swap on: it reaches games as the top button's code (308).
+200 event7 EV_KEY BTN_NORTH 1
+200 event7 EV_SYN SYN_REPORT 0
+210 event7 EV_KEY BTN_NORTH 0
+210 event7 EV_SYN SYN_REPORT 0
+# The DualSense's Square (the left button, 308): as the top button's code (307).
+300 event9 EV_KEY BTN_WEST 1
+300 event9 EV_SYN SYN_REPORT 0
+310 event9 EV_KEY BTN_WEST 0
+310 event9 EV_SYN SYN_REPORT 0
+# The legacy pad's LB (308, which the code names print as BTN_WEST): no face button, passed as sent,
+# with no tag. Its X (the left button, 306, BTN_C): as its top button's code (307).
+400 event11 EV_KEY BTN_WEST 1
+400 event11 EV_SYN SYN_REPORT 0
+410 event11 EV_KEY BTN_WEST 0
+410 event11 EV_SYN SYN_REPORT 0
+420 event11 EV_KEY BTN_C 1
+420 event11 EV_SYN SYN_REPORT 0
+430 event11 EV_KEY BTN_C 0
+430 event11 EV_SYN SYN_REPORT 0
+500 swap 0
+600 game 1
+610 set persist.gammaos.hotkeys.buttonmap=FACE_WEST
+620 set persist.gammaos.hotkeys.save=BUTTON_Y
+# The function button held, then each pad's left button: the button map, from that pad's player.
+700 event3 EV_KEY BTN_BACK 1
+700 event3 EV_SYN SYN_REPORT 0
+710 event7 EV_KEY BTN_NORTH 1
+710 event7 EV_SYN SYN_REPORT 0
+720 event7 EV_KEY BTN_NORTH 0
+720 event7 EV_SYN SYN_REPORT 0
+# The Xbox pad's Y (the top button, 308): save state (the hotkey set to BUTTON_Y), not the button map.
+730 event7 EV_KEY BTN_WEST 1
+730 event7 EV_SYN SYN_REPORT 0
+740 event7 EV_KEY BTN_WEST 0
+740 event7 EV_SYN SYN_REPORT 0
+750 event9 EV_KEY BTN_WEST 1
+750 event9 EV_SYN SYN_REPORT 0
+760 event9 EV_KEY BTN_WEST 0
+760 event9 EV_SYN SYN_REPORT 0
+770 event11 EV_KEY BTN_C 1
+770 event11 EV_SYN SYN_REPORT 0
+780 event11 EV_KEY BTN_C 0
+780 event11 EV_SYN SYN_REPORT 0
+800 event3 EV_KEY BTN_BACK 0
+800 event3 EV_SYN SYN_REPORT 0
+# The legacy pad's Xbox button (KEY_MENU) tapped: the Quick Menu for player 4, kept from the game.
+900 event11 EV_KEY KEY_MENU 1
+900 event11 EV_SYN SYN_REPORT 0
+950 event11 EV_KEY KEY_MENU 0
+950 event11 EV_SYN SYN_REPORT 0

@@ -117,8 +117,14 @@ int faceTagFor(const PadSpec& spec) {
 
 int faceTagForExternal(const NodeInfo&) { return kTagXbox; }
 
-std::string mirrorPhys(int player, const std::string& padPhys) {
+PadCodes padCodesOf(const NodeInfo& node) {
+    return android::bmap::padCodesFor(node.bus, node.vendor, node.product, node.driver, node.phys);
+}
+
+std::string mirrorPhys(int player, const std::string& padPhys, PadCodes codes) {
     std::string p = std::string(kPhysPrefix) + "p" + std::to_string(player);
+    const std::string token = android::bmap::padCodesToken(codes);
+    if (!token.empty()) p += "/" + token;
     if (!padPhys.empty()) p += "/" + padPhys;
     if (p.size() > 63) p.resize(63);
     return p;

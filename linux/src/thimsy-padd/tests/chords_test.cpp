@@ -430,3 +430,49 @@ TEST(ChordConfig, YIsTheTopButton) {
     EXPECT_EQ(out[0].hotkey, "load_state");  // the left button: X
     EXPECT_EQ(out[1].hotkey, "save_state");  // the top button: Y
 }
+
+// OA-76 Q10: each controller's keys by its pad's code family. xpad sends X (the left button) as 307
+// and Y (the top) as 308; a gamepad.rst pad (a DualSense) Square as 308 and Triangle as 307. The
+// Button Map Button set to FACE_WEST is the left button on both, and a hotkey set to BUTTON_Y the top.
+TEST_F(ChordsTest, EachPadsButtonsByItsCodeFamily) {
+    chords.setControllerCodes(2, android::bmap::PadCodes::XInput);
+    ChordConfig c = chords.config();
+    c.buttonMap = Phys::West;
+    c.save = Phys::North;
+    chords.setConfig(c);
+    key(kPad, BTN_MODE, true, 0);
+    EXPECT_TRUE(key(2, 307, true, 100));  // the Xbox pad's X: the button map
+    key(2, 307, false, 150);
+    EXPECT_TRUE(key(2, 308, true, 200));  // its Y: save state
+    key(2, 308, false, 250);
+    key(kPad, BTN_MODE, false, 300);
+    key(kPad, BTN_MODE, true, 400);
+    EXPECT_TRUE(key(3, 308, true, 500));  // the DualSense's Square: the button map
+    key(3, 308, false, 550);
+    EXPECT_TRUE(key(3, 307, true, 600));  // its Triangle: save state
+    key(3, 307, false, 650);
+    key(kPad, BTN_MODE, false, 700);
+    EXPECT_EQ(actions, (Strings{"summon 3 2", "hotkey save_state 2", "summon 3 3", "hotkey save_state 3"}));
+}
+
+// The Xbox One S pad's first Bluetooth firmware (045e:02e0): its Xbox button is KEY_MENU, its function
+// button; its LB is 308, L1 (load state by default), not the left face button. Withheld in its own
+// codes. Gone, its family is forgotten: a gamepad.rst pad taking its number reads 308 as the left.
+TEST_F(ChordsTest, TheLegacyXboxBluetoothPad) {
+    chords.setControllerCodes(4, android::bmap::PadCodes::XboxBtLegacy);
+    EXPECT_TRUE(key(4, KEY_MENU, true, 0));
+    EXPECT_TRUE(key(4, 308, true, 100));
+    key(4, 308, false, 150);
+    key(4, KEY_MENU, false, 200);
+    EXPECT_TRUE(key(4, KEY_MENU, true, 300));
+    EXPECT_FALSE(key(4, KEY_MENU, false, 400));  // tapped: the Quick Menu
+    chords.controllerGone(4);
+    ChordConfig c = chords.config();
+    c.buttonMap = Phys::West;
+    chords.setConfig(c);
+    key(kPad, BTN_MODE, true, 500);
+    key(4, 308, true, 600);
+    key(4, 308, false, 650);
+    key(kPad, BTN_MODE, false, 700);
+    EXPECT_EQ(actions, (Strings{"hotkey load_state 4", "summon 1 4", "summon 3 4"}));
+}

@@ -41,10 +41,13 @@ struct Match {
     int bus = -1, vendor = -1, product = -1;
 };
 
-// What EVIOCGNAME, EVIOCGPHYS, EVIOCGUNIQ and EVIOCGID report.
+// What EVIOCGNAME, EVIOCGPHYS, EVIOCGUNIQ and EVIOCGID report, and the kernel driver bound to the
+// node's HID device or USB interface (sysfs; "" unknown), which decides its code family
+// (core/PadClass.h's padCodesOf, OA-76 Q10).
 struct NodeInfo {
     std::string name, phys, uniq;
     int bus = 0, vendor = 0, product = 0, version = 0;
+    std::string driver;
 };
 
 bool matches(const Match& m, const NodeInfo& node);

@@ -39,6 +39,22 @@ std::string trimmed(std::string s) {
 
 int eventNumber(const std::string& event) { return std::atoi(event.c_str() + 5); }
 
+// The driver bound to an open event node's HID device or USB interface: the basename of
+// /sys/dev/char/<major>:<minor>/device/device/driver (the input device, then its parent: xpad binds
+// the USB interface, hid-microsoft and hid-playstation the HID device); "" when it cannot be read.
+std::string driverOf(int fd) {
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISCHR(st.st_mode)) return "";
+    char path[96];
+    snprintf(path, sizeof path, "/sys/dev/char/%u:%u/device/device/driver", major(st.st_rdev), minor(st.st_rdev));
+    char link[PATH_MAX];
+    ssize_t n = readlink(path, link, sizeof link - 1);
+    if (n <= 0) return "";
+    link[n] = '\0';
+    const char* base = strrchr(link, '/');
+    return base ? base + 1 : link;
+}
+
 std::string ioctlString(int fd, unsigned long req) {
     char buf[256];
     memset(buf, 0, sizeof buf);
@@ -105,6 +121,7 @@ bool queryNode(int fd, NodeInfo* info, SourceCaps* caps) {
     info->vendor = id.vendor;
     info->product = id.product;
     info->version = id.version;
+    info->driver = driverOf(fd);
 
     unsigned long evBits[longsFor(EV_CNT)] = {};
     if (ioctl(fd, EVIOCGBIT(0, sizeof evBits), evBits) < 0) return false;

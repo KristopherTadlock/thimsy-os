@@ -278,6 +278,8 @@ bool Replayer::header(const std::vector<std::string>& t, std::string* err) {
                 n.phys = v;
             } else if (k == "uniq") {
                 n.uniq = v;
+            } else if (k == "driver") {
+                n.driver = v;
             } else if ((k == "bus" || k == "vendor" || k == "product" || k == "version") && parseInt(v, &num)) {
                 (k == "bus" ? n.bus : k == "vendor" ? n.vendor : k == "product" ? n.product : n.version) =
                     static_cast<int>(num);
@@ -461,7 +463,7 @@ void Replayer::printMirrorSetup(const MirrorRec& m, int player) {
     const std::string dev = stamp() + "setup p" + std::to_string(player);
     out_ << dev << " name=\"" << m.info.name << "\" bus=" << hex(m.info.bus, 2) << " vendor=" << hex(m.info.vendor, 4)
          << " product=" << hex(m.info.product, 4) << " version=" << m.info.version << "\n";
-    out_ << dev << " phys=\"" << mirrorPhys(player, m.info.phys) << "\"\n";
+    out_ << dev << " phys=\"" << mirrorPhys(player, m.info.phys, padCodesOf(m.info)) << "\"\n";
     out_ << dev << " keys";
     for (uint16_t k : m.caps.keys) out_ << " " << eventCodeName(EV_KEY, k);
     out_ << "\n";

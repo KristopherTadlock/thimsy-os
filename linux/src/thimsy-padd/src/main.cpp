@@ -596,7 +596,7 @@ void Daemon::emitMirror(size_t i, const std::vector<OutEvent>& evs) {
     if (evs.empty()) return;
     MirrorSlot& m = *mirrors_[i];
     if (!m.sink->write(evs, Dev::Pad)) say("%s's mirror: write: %s", m.event.c_str(), strerror(errno));
-    if (tap_) tap_->send(evs, m.player);
+    if (tap_) tap_->send(evs, m.player, static_cast<int>(padCodesOf(m.src->info())));
 }
 
 void Daemon::closeMirror(size_t i, const char* why, bool restore) {

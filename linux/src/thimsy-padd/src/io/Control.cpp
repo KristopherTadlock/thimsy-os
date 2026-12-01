@@ -124,8 +124,8 @@ void TapServer::sendPacket(const std::vector<TapRecord>& batch) {
     }
 }
 
-void TapServer::send(const std::vector<OutEvent>& events, int player) {
-    const TapRecord pad{kTapPadRecord, static_cast<uint16_t>(player), 0};
+void TapServer::send(const std::vector<OutEvent>& events, int player, int codes) {
+    const TapRecord pad{kTapPadRecord, static_cast<uint16_t>(player), codes};
     std::vector<TapRecord> batch;
     for (const OutEvent& e : events) {
         if (e.dev != Dev::Tap) continue;

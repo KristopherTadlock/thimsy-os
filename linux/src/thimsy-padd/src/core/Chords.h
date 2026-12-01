@@ -13,7 +13,10 @@
 //     kWindowMs), as Nano, drastic-nano and PhoneWindowManager run it;
 //   - which button a hotkey or Button Map setting names: nano/NanoPadStandard.h, the table Nano's
 //     standardPadSpec is built from, so a setting is matched by position on every pad (BUTTON_Y is
-//     the top button, as Android's keycode is; controls.md test 37).
+//     the top button, as Android's keycode is; controls.md test 37). Each controller's keys are first
+//     read as the gamepad.rst code of their position through its code family (setControllerCodes,
+//     OA-76 Q10): an xpad pad's left button (307) is BTN_WEST here, its top (308) BTN_NORTH, as
+//     Android's key layouts name them BUTTON_X and BUTTON_Y.
 // What is Linux's alone stays here: which device a key came from (the controller), withholding
 // through the devices' KeyHook, the deadlines (the daemon's timer), and the rules Android keeps in
 // ThimsyHotkeyController (function + Start, the Button Map Button, the Quit Game Button's 1 s),
@@ -125,6 +128,10 @@ class Chords {
 
     // A combo change drops a chord made with the old one (hkcombo::step's rule, applied at once).
     void setConfig(const ChordConfig& config);
+    // Which codes a controller's pad sends for its positions (core/PadClass.h's padCodesOf for a
+    // mirror's pad). Unset, and kBuiltIn (Thimsy Gamepad, whose merged pad Merger already gives by
+    // position): gamepad.rst's. Set it before the controller's first keys; controllerGone forgets it.
+    void setControllerCodes(int controller, android::bmap::PadCodes codes);
     const ChordConfig& config() const { return cfg_; }
     // A game runs (the stage's pid is set). A change forgets every chord and timer.
     void setGameRunning(bool on);
@@ -172,7 +179,12 @@ class Chords {
     bool press(int controller, uint16_t code, int64_t now, std::vector<ChordAction>* out);
     void release(int controller, uint16_t code, int64_t now, std::vector<ChordAction>* out);
 
+    // A controller's key as the gamepad.rst code of its position (alternative codes too: an Xbox
+    // Bluetooth pad's KEY_HOMEPAGE is BTN_MODE, its function button).
+    uint16_t standardCode(int controller, uint16_t code) const;
+
     ChordConfig cfg_;
+    std::map<int, android::bmap::PadCodes> codes_;  // controller -> its code family (Standard unset)
     bool game_ = false;
     bool shown_ = false;
     std::map<int, std::set<uint16_t>> held_;  // controller -> keys physically held

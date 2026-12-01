@@ -16,7 +16,9 @@
 //   combo_other_buttons  the pad buttons (Android keycodes) whose being held keeps the combo from
 //                      arming: each held, then the combo pressed
 //   chords            the rules Android keeps in ThimsyHotkeyController, by position
-// And Merge Controllers and player numbers: nano/test/fixtures/players/cases.json through the Router.
+// And Merge Controllers and player numbers: nano/test/fixtures/players/cases.json through the Router;
+// and the drivers' code families (OA-76 Q10): nano/test/fixtures/padcodes/drivers.json through the
+// hotkey layer and the mirror.
 // Cases about an Android HOME function key, repeats or key-ups that went missing are Android's
 // alone: padd has no HOME key, and hears every edge of every pad. They are counted, not run.
 #include <linux/input.h>
@@ -30,6 +32,9 @@
 
 #include "NanoDeviceKeysRules.h"
 #include "core/Chords.h"
+#include "core/InputCodes.h"
+#include "core/Mirror.h"
+#include "core/PadClass.h"
 #include "core/PadSpec.h"
 #include "core/Players.h"
 #include "core/Router.h"
@@ -557,4 +562,110 @@ TEST(SharedCases, DockedAndTheMergeKeys) {
         ++run;
     }
     EXPECT_GE(run, 14);
+}
+
+// ---- code families (OA-76 Q10): nano/test/fixtures/padcodes/drivers.json ----
+
+namespace {
+
+const Value& drivers() {
+    static Value doc;
+    static bool loaded = false;
+    if (!loaded) {
+        loaded = true;
+        std::string text, err;
+        if (!thimsy::readFile(fixturesDir() + "/padcodes/drivers.json", &text) || !thimsy::json::parse(text, &doc, &err)) {
+            doc = Value();
+        }
+    }
+    return doc;
+}
+
+Phys positionNamed(const std::string& name) {
+    static const std::map<std::string, Phys> kNames = {
+        {"South", Phys::South}, {"East", Phys::East},   {"North", Phys::North}, {"West", Phys::West},
+        {"L1", Phys::L1},       {"R1", Phys::R1},       {"L2", Phys::L2},       {"R2", Phys::R2},
+        {"L3", Phys::L3},       {"R3", Phys::R3},       {"Start", Phys::Start}, {"Select", Phys::Select},
+        {"Home", Phys::Home}};
+    auto it = kNames.find(name);
+    return it == kNames.end() ? Phys::kCount : it->second;
+}
+
+}  // namespace
+
+// Every driver row through padd: its node's family (core/PadClass.h's padCodesOf), the hotkey layer
+// finding each of its buttons at its position (the Button Map Button set to that position, the Home
+// button its function button), and its mirror's ABXY Swap moving each face button to the code of the
+// position it swaps with, in its own codes.
+TEST(SharedCases, EveryDriversButtonsByPosition) {
+    ASSERT_TRUE(drivers().isObject()) << fixturesDir() << "/padcodes/drivers.json";
+    int rows = 0;
+    for (const Value& row : drivers()["rows"].elements()) {
+        const std::string id = row["id"].asString();
+        SCOPED_TRACE(id);
+        NodeInfo n;
+        n.name = row["name"].asString();
+        n.bus = static_cast<int>(row["bus"].asInt());
+        n.vendor = static_cast<int>(strtol(row["vendor"].asString().c_str(), nullptr, 16));
+        n.product = static_cast<int>(strtol(row["product"].asString().c_str(), nullptr, 16));
+        n.driver = row["driver"].asString();
+        n.phys = row["phys"].asString();
+        const std::string family = row["family"].asString();
+        const PadCodes fam = padCodesOf(n);
+        EXPECT_EQ(fam, family == "XInput"         ? PadCodes::XInput
+                       : family == "XboxBtLegacy" ? PadCodes::XboxBtLegacy
+                                                  : PadCodes::Standard);
+        std::map<Phys, uint16_t> codes;
+        for (const auto& m : row["codes"].members()) {
+            const Phys p = positionNamed(m.key);
+            ASSERT_NE(p, Phys::kCount) << m.key;
+            codes[p] = static_cast<uint16_t>(m.value.asInt());
+        }
+        // The hotkey layer, the pad as player 2.
+        for (const auto& c : codes) {
+            if (c.first == Phys::Start || c.first == Phys::Select) continue;  // their own chords
+            SCOPED_TRACE(static_cast<int>(c.first));
+            ChordConfig cfg = withFunction();
+            cfg.buttonMap = c.first;
+            Chords chords(cfg);
+            chords.setGameRunning(true);
+            chords.setControllerCodes(2, fam);
+            std::vector<ChordAction> out;
+            if (c.first == Phys::Home) {  // its function button: tapped, the Quick Menu
+                EXPECT_TRUE(chords.keys(2, {{c.second, true}}, 0, &out).count(c.second));
+                chords.keys(2, {{c.second, false}}, 100 * kMs, &out);
+                EXPECT_TRUE(has(out, ChordAction::Kind::Summon, 1));
+                continue;
+            }
+            chords.keys(kPad, {{BTN_MODE, true}}, 0, &out);
+            EXPECT_TRUE(chords.keys(2, {{c.second, true}}, 10 * kMs, &out).count(c.second));
+            ASSERT_EQ(out.size(), 1u);
+            EXPECT_EQ(fmt(out[0]), "summon 3");
+            EXPECT_EQ(out[0].controller, 2);
+        }
+        // Its mirror under ABXY Swap.
+        SourceCaps caps;
+        for (const Value& k : row["keys"].elements()) caps.keys.insert(static_cast<uint16_t>(k.asInt()));
+        for (Phys p : {Phys::South, Phys::East, Phys::North, Phys::West}) {
+            const Phys to = android::bmap::swappedPhys(p);
+            if (!codes.count(p) || !codes.count(to)) continue;
+            Mirror m(caps, kTagXbox, fam);
+            std::vector<OutEvent> out;
+            m.setSwap(true, &out);
+            SourceEvent e;
+            e.type = EV_KEY;
+            e.code = codes[p];
+            e.value = 1;
+            m.process(e, &out);
+            e.type = EV_SYN;
+            e.code = SYN_REPORT;
+            e.value = 0;
+            m.process(e, &out);
+            EXPECT_EQ(padd_test::fmt(out),
+                      (padd_test::Strings{"pad MSC_SERIAL 2", "pad " + eventCodeName(EV_KEY, codes[to]) + " 1",
+                                          "pad SYN_REPORT 0"}));
+        }
+        ++rows;
+    }
+    EXPECT_GE(rows, 10);
 }

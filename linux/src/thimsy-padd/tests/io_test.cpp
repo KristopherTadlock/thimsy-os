@@ -571,12 +571,14 @@ TEST(Io, TapSendsOnePacketPerBatch) {
     ASSERT_EQ(n, 24);
     EXPECT_EQ(r[1].code, ABS_HAT0Y);
     EXPECT_EQ(r[1].value, -1);
-    // A mirror's batch names its player; a summon is a batch of its own.
-    t->send({{Dev::Tap, EV_KEY, BTN_EAST, 1}, {Dev::Tap, EV_SYN, SYN_REPORT, 0}}, 3);
+    // A mirror's batch names its player and its pad's code family (an xpad pad's: 1, XInput); a
+    // summon is a batch of its own.
+    t->send({{Dev::Tap, EV_KEY, BTN_EAST, 1}, {Dev::Tap, EV_SYN, SYN_REPORT, 0}}, 3, 1);
     n = recv(c, r, sizeof r, 0);
     ASSERT_EQ(n, 24);
     EXPECT_EQ(r[0].type, kTapPadRecord);
     EXPECT_EQ(r[0].code, 3);
+    EXPECT_EQ(r[0].value, 1);
     t->sendSummon(2, 3, 41);
     n = recv(c, r, sizeof r, 0);
     ASSERT_EQ(n, 24);

@@ -25,7 +25,8 @@ inline constexpr const char* kReadyKey = "sys.thimsy.padd.ready";
 // The tap's SOCK_SEQPACKET socket.
 inline constexpr const char* kDefaultTapPath = "/run/thimsy/padd-tap.sock";
 // Tap records beyond input events, both above EV_MAX (0x1f): a batch's pad record (code: the
-// player number) and a summon (code: 1 Quick Menu, 2 Applications, 3 button map; value: a
+// player number; value: the pad's code family, nano/NanoPadStandard.h's PadCodes, 0 gamepad.rst) and
+// a summon (code: 1 Quick Menu, 2 Applications, 3 button map; value: a
 // sequence number; overlay.md 4.2).
 inline constexpr uint16_t kTapPadRecord = 0xF6;
 inline constexpr uint16_t kTapSummonRecord = 0xF5;

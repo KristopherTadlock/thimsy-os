@@ -10,8 +10,11 @@
 //
 //   device PATH                         device.json, relative to the trace's directory
 //   node LABEL name="..." [phys="..."] [uniq="..."] [bus=N] [vendor=N] [product=N] [version=N]
-//             [virtual=1] [path=...] [late=1]
-//                                       a node as EVIOCGNAME and friends report it; virtual=1: its
+//             [driver=NAME] [virtual=1] [path=...] [late=1]
+//                                       a node as EVIOCGNAME and friends report it; driver=: the
+//                                       kernel driver sysfs names for it (xpad, playstation,
+//                                       microsoft...), which with its ids gives its code family
+//                                       (core/PadClass.h's padCodesOf); virtual=1: its
 //                                       sysfs device is uinput's; path=: its real sysfs path, which
 //                                       decides that (isUinputPath: /devices/virtual/input/ is
 //                                       uinput, /devices/virtual/misc/uhid/ a Bluetooth LE pad);

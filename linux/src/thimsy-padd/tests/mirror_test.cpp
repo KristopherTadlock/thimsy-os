@@ -184,3 +184,30 @@ TEST(Mirror, TheHookWithholdsAPressAndItsRelease) {
     feed(m, {{EV_KEY, BTN_SOUTH, 1}});
     EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_TL, true}, {BTN_MODE, true}, {BTN_MODE, false}, {BTN_SOUTH, true}}));
 }
+
+// OA-76 Q10: ABXY Swap by position in each pad's own codes (nano/NanoPadStandard.h's families). An
+// Xbox One S pad on its first Bluetooth firmware (045e:02e0) sends X (the left button) as 306, Y (the
+// top) as 307 and LB as 308: its 306 and 307 swap, and its LB is no face button, passed untagged.
+TEST(Mirror, SwapByPositionInThePadsOwnCodes) {
+    SourceCaps legacy;
+    legacy.keys = {KEY_MENU, BTN_SOUTH, BTN_EAST, BTN_C, BTN_NORTH, BTN_WEST, BTN_Z, BTN_TL, BTN_TR};
+    Mirror m(legacy, kTagXbox, android::bmap::PadCodes::XboxBtLegacy);
+    EXPECT_EQ(m.codes(), android::bmap::PadCodes::XboxBtLegacy);
+    std::vector<OutEvent> out;
+    m.setSwap(true, &out);
+    EXPECT_TRUE(out.empty());
+    EXPECT_EQ(feed(m, {{EV_KEY, BTN_WEST, 1}}), (Strings{"pad BTN_WEST 1", "pad SYN_REPORT 0"}));  // its LB
+    EXPECT_EQ(feed(m, {{EV_KEY, BTN_WEST, 0}}), (Strings{"pad BTN_WEST 0", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, {{EV_KEY, BTN_C, 1}}), (Strings{"pad MSC_SERIAL 2", "pad BTN_NORTH 1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, {{EV_KEY, BTN_C, 0}}), (Strings{"pad MSC_SERIAL 2", "pad BTN_NORTH 0", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, {{EV_KEY, BTN_SOUTH, 1}}), (Strings{"pad MSC_SERIAL 2", "pad BTN_EAST 1", "pad SYN_REPORT 0"}));
+    // Swap off with A held: let go on the swapped code and pressed on its own, in one batch.
+    out.clear();
+    m.setSwap(false, &out);
+    EXPECT_EQ(padd_test::fmt(out), (Strings{"pad MSC_SERIAL 2", "pad BTN_SOUTH 1", "pad MSC_SERIAL 2", "pad BTN_EAST 0",
+                                            "pad SYN_REPORT 0"}));
+    // An xpad pad (XInput: X is 307, Y 308) swaps the same codes as a gamepad.rst pad.
+    Mirror x(ds4(), kTagXbox, android::bmap::PadCodes::XInput);
+    x.setSwap(true, &out);
+    EXPECT_EQ(feed(x, {{EV_KEY, BTN_NORTH, 1}}), (Strings{"pad MSC_SERIAL 2", "pad BTN_WEST 1", "pad SYN_REPORT 0"}));
+}

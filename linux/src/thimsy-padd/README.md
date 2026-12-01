@@ -9,8 +9,14 @@ Q14). Design: `docs/linux/IMPLEMENTATION.md` F.2, decisions D23, I12, I13. Insta
 
 What it does for every pad, the built-in one and each mirror alike:
 
-- **ABXY Swap** (`persist.gammaos.gamepad.abxy_swap`): `BTN_SOUTH` <-> `BTN_EAST` and
-  `BTN_NORTH` <-> `BTN_WEST` on the output, live (test 37).
+- **ABXY Swap** (`persist.gammaos.gamepad.abxy_swap`): bottom <-> right and top <-> left on the
+  output, live (test 37), in each pad's own codes (`BTN_SOUTH` <-> `BTN_EAST` and `BTN_NORTH` <->
+  `BTN_WEST` on most pads).
+- **Code families** (OA-76 Q10, `nano/NanoPadStandard.h`): drivers send the top and left buttons on
+  different codes (xpad's X, the left button, is 307, `gamepad.rst`'s top). Each pad's family comes
+  from its driver (sysfs), ids or phys, and the swap, the tag, the hotkey layer and a merged pad's
+  routes read its buttons through it. A mirror's phys carries its family (`thimsy-padd/p2/x/...`) and
+  the tap's pad record its number, so Nano reads it the same way.
 - **The face-button source tag**: `EV_MSC MSC_SERIAL` (1 Nintendo print, 2 Xbox) before every face
   button, and a phys starting `thimsy-padd/`, so Nano's `NanoAbxy` reads each pad by its print.
 - **The hotkey layer** while a game's stage runs (`sys.thimsy.stage.pid`): the function button

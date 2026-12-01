@@ -43,6 +43,7 @@
 #include <utility>
 #include <vector>
 
+#include "NanoPadStandard.h"
 #include "core/Calibrate.h"
 #include "core/PadSpec.h"
 
@@ -113,11 +114,12 @@ constexpr int32_t kTriggerRelease = 96;
 constexpr uint16_t kTriggerKeyBase = 0x300;
 
 // How a merged external pad reaches Thimsy Gamepad, by position. Pure.
-//   - keys: each of the pad's EV_KEY codes the layout has goes to the same code (the kernel's
-//     gamepad.rst positions; the per-driver X/Y table of OA-76 Q10 corrects xpad pads here once it
-//     is in nano/NanoPadStandard.h); BTN_DPAD_* go to the hat; KEY_BACK and KEY_HOMEPAGE (an Xbox
-//     Bluetooth pad's View and Xbox buttons on some firmware, AOSP's 02fd layout) go to BTN_SELECT
-//     and BTN_MODE; anything else (BTN_C, BTN_Z, extra paddles) goes nowhere;
+//   - keys: each of the pad's buttons goes to the gamepad.rst code of its position, by the pad's code
+//     family (nano/NanoPadStandard.h, OA-76 Q10): an xpad pad's left button (307) to BTN_WEST, its
+//     top (308) to BTN_NORTH; an Xbox One S pad's first Bluetooth firmware's 306 to BTN_WEST and 308
+//     (its LB) to BTN_TL; an alternative code too (an Xbox Bluetooth pad's KEY_BACK and KEY_HOMEPAGE,
+//     AOSP's 02fd layout, to BTN_SELECT and BTN_MODE, on any pad); BTN_DPAD_* go to the hat; anything
+//     else (BTN_C, BTN_Z, extra paddles) goes nowhere;
 //   - sticks: ABS_X and ABS_Y to the left stick; ABS_RX and ABS_RY to the right, or ABS_Z and ABS_RZ
 //     when the pad has no ABS_RX (hid-microsoft's Bluetooth Xbox layout);
 //   - triggers: ABS_Z and ABS_RZ when the pad has ABS_RX (xpad, hid-playstation), else ABS_BRAKE
@@ -131,7 +133,8 @@ struct MergedRoutes {
     std::vector<std::pair<uint16_t, uint16_t>> triggerKeys;  // the pad's ABS_ trigger -> a pad key
     bool hat = false;
 };
-MergedRoutes mergedRoutes(const SourceCaps& caps, const Layout& layout, int source);
+MergedRoutes mergedRoutes(const SourceCaps& caps, const Layout& layout, int source,
+                          android::bmap::PadCodes codes = android::bmap::PadCodes::Standard);
 
 class Merger {
  public:
@@ -161,9 +164,13 @@ class Merger {
     // room.
     int mergedSource() const { return mergeRoom_ ? static_cast<int>(spec_.sources.size()) : -1; }
     // An external pad merged in (a pad merged before is let go first): its routes come from
-    // mergedRoutes; faceTag goes before its face buttons (core/PadClass.h's faceTagForExternal).
-    // Nothing is output until its state comes (syncSource) or its events. False without merge room.
-    bool attachMerged(const SourceCaps& caps, int faceTag, std::vector<OutEvent>* out);
+    // mergedRoutes with its code family (core/PadClass.h's padCodesOf); faceTag goes before its face
+    // buttons (core/PadClass.h's faceTagForExternal). Nothing is output until its state comes
+    // (syncSource) or its events. False without merge room.
+    bool attachMerged(const SourceCaps& caps, int faceTag, android::bmap::PadCodes codes, std::vector<OutEvent>* out);
+    bool attachMerged(const SourceCaps& caps, int faceTag, std::vector<OutEvent>* out) {
+        return attachMerged(caps, faceTag, android::bmap::PadCodes::Standard, out);
+    }
     // The merged pad taken out: what it held is released, its axes return to rest, its routes go.
     void detachMerged(std::vector<OutEvent>* out);
     bool hasMerged() const { return merged_; }

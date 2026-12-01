@@ -92,15 +92,20 @@ Layout computeLayout(const PadSpec& spec, const std::vector<std::optional<Source
     return l;
 }
 
-MergedRoutes mergedRoutes(const SourceCaps& caps, const Layout& layout, int source) {
+MergedRoutes mergedRoutes(const SourceCaps& caps, const Layout& layout, int source, android::bmap::PadCodes codes) {
+    namespace bmap = android::bmap;
     MergedRoutes r;
     for (uint16_t k : caps.keys) {
         if (k >= BTN_DPAD_UP && k <= BTN_DPAD_RIGHT) {
             r.buttons.push_back({k, Target{TargetKind::Hat, k}});
             continue;
         }
+        // By position (OA-76 Q10): the gamepad.rst code of the button's place on this pad.
         uint16_t to = k;
-        if (k == KEY_BACK) to = BTN_SELECT;
+        const bmap::Phys p = bmap::physOf(codes, k);
+        const int standard = p == bmap::Phys::kCount ? -1 : bmap::standardEvdevOf(p);
+        if (standard >= 0) to = static_cast<uint16_t>(standard);
+        else if (k == KEY_BACK) to = BTN_SELECT;
         else if (k == KEY_HOMEPAGE) to = BTN_MODE;
         if (layout.padKeys.count(to)) r.buttons.push_back({k, Target{TargetKind::PadKey, to}});
     }
@@ -470,11 +475,12 @@ void Merger::dropSource(int source, std::vector<OutEvent>* out) {
     flush(out);
 }
 
-bool Merger::attachMerged(const SourceCaps& caps, int faceTag, std::vector<OutEvent>* out) {
+bool Merger::attachMerged(const SourceCaps& caps, int faceTag, android::bmap::PadCodes codes,
+                          std::vector<OutEvent>* out) {
     if (!mergeRoom_) return false;
     if (merged_) detachMerged(out);
     const int m = mergedSource();
-    const MergedRoutes r = mergedRoutes(caps, layout_, m);
+    const MergedRoutes r = mergedRoutes(caps, layout_, m, codes);
     for (const auto& b : r.buttons) buttonRoutes_[{m, b.first}].push_back(b.second);
     for (const AxisMap& a : r.axes) {
         Axis ax;

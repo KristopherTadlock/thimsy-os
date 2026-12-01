@@ -49,10 +49,10 @@ const std::string kArc = "device ../../../../board/rk3566/devices/anbernic-rg-ar
 TEST(Replay, GoldensMatch) {
     std::vector<std::string> names = traces();
     // The F.2 set: the ARC's three sources, a rocknix-joypad single source, an external pad
-    // mirrored (controls.md 4), the hotkey layer (controls.md 6), a pad unplugged mid-chord and Merge
-    // Controllers (controls.md 4.11).
-    for (const char* want :
-         {"arc-d", "rocknix-joypad", "external-pad", "qemu-virt", "chords", "chords-unplug", "merge-docked"}) {
+    // mirrored (controls.md 4), the hotkey layer (controls.md 6), a pad unplugged mid-chord, Merge
+    // Controllers (controls.md 4.11) and the drivers' code families (controls.md 5.1, OA-76 Q10).
+    for (const char* want : {"arc-d", "rocknix-joypad", "external-pad", "qemu-virt", "chords", "chords-unplug",
+                             "merge-docked", "xbox-faces"}) {
         EXPECT_TRUE(std::find(names.begin(), names.end(), want) != names.end()) << want;
     }
     for (const std::string& n : names) {
