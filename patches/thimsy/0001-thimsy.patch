@@ -160871,10 +160871,10 @@ index 00000000000..8bfb31190a6
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/java/GammaosScreenArrangementCheck.java b/frameworks/base/cmds/gammaos-nano/test/java/GammaosScreenArrangementCheck.java
 new file mode 100644
-index 00000000000..b460dc8963f
+index 00000000000..e48fdf75547
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/java/GammaosScreenArrangementCheck.java
-@@ -0,0 +1,1087 @@
+@@ -0,0 +1,1107 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -161794,6 +161794,26 @@ index 00000000000..b460dc8963f
 +        check("power held, dropped", "[00ff]", heldBoot.settle(
 +                GammaosScreenArrangement.isCleanEnd("power_hold=1"), false).toString());
 +        check("power held, mode and native step dropped", "nonative 00ff\n", heldBoot.format());
++        // A hold while system_server was down after a crash outside the display code, before its
++        // next start took FRAMEWORK_CRASH_FILE: that crash's rule applies, as
++        // DisplayManagerService's settle(cleanEnd || knownCrash, crash != null) gives it. The
++        // audio crash keeps the mode; another counts as one of the CRASH_KEEPS.
++        final GammaosScreenArrangement.MonitorModes heldAudio =
++                GammaosScreenArrangement.MonitorModes.parse("mode 00ff 2560x1440@60\n"
++                        + "applying 00ff\n");
++        check("power held after the audio crash, kept", "[]", heldAudio.settle(
++                GammaosScreenArrangement.isCleanEnd("power_hold=1")
++                        || GammaosScreenArrangement.knownCrash(brokerCrash), true).toString());
++        check("power held after the audio crash, nothing counted", "mode 00ff 2560x1440@60\n",
++                heldAudio.format());
++        final GammaosScreenArrangement.MonitorModes heldOther =
++                GammaosScreenArrangement.MonitorModes.parse("mode 00ff 2560x1440@60\n"
++                        + "applying 00ff\n");
++        check("power held after another crash, kept", "[]", heldOther.settle(
++                GammaosScreenArrangement.isCleanEnd("power_hold=1")
++                        || GammaosScreenArrangement.knownCrash(layoutCrash), true).toString());
++        check("power held after another crash, counted",
++                "mode 00ff 2560x1440@60\ncrashkeep 00ff 1\n", heldOther.format());
 +
 +        // The marker goes APPLYING_MS after the stored mode is first active with no trial.
 +        final long ms = GammaosScreenArrangement.APPLYING_MS;
@@ -178478,10 +178498,10 @@ index 00000000000..1b6c62ea458
 +    }
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java b/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java
-index d5eb63c8fb6..e8c5146f33b 100644
+index d5eb63c8fb6..f0f53ef1f29 100644
 --- a/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java
 +++ b/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java
-@@ -353,331 +353,799 @@ public final class DisplayManagerService extends SystemService {
+@@ -353,331 +353,801 @@ public final class DisplayManagerService extends SystemService {
      private final SparseArray<DisplayPowerControllerInterface> mDisplayPowerControllers =
              new SparseArray<>();
  
@@ -178758,7 +178778,9 @@ index d5eb63c8fb6..e8c5146f33b 100644
 +     * but a monitor's at most GammaosScreenArrangement.CRASH_KEEPS starts in a row. After any
 +     * other end (a panic, a hang the watchdog reset, the power button held to shut down, another
 +     * system_server restart) each marked monitor's stored mode is dropped and its Auto skips the
-+     * native step from then on, so it runs at the Auto of the builds before.
++     * native step from then on, so it runs at the Auto of the builds before. The crash file wins
++     * over a power-button hold: a hold while system_server was down after a Java exception
++     * outside the display code, before this start took the file, is settled by that crash's rule.
 +     */
 +    @GuardedBy("mSyncRoot")
 +    private void gammaosSettleApplyingLocked() {
@@ -179537,7 +179559,7 @@ index d5eb63c8fb6..e8c5146f33b 100644
      }
  
      /**
-@@ -801,6 +1269,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -801,6 +1271,9 @@ public final class DisplayManagerService extends SystemService {
      // A map from LogicalDisplay ID to display power state.
      @GuardedBy("mSyncRoot")
      private final SparseIntArray mDisplayStates = new SparseIntArray();
@@ -179547,7 +179569,7 @@ index d5eb63c8fb6..e8c5146f33b 100644
  
      // A map from LogicalDisplay ID to display brightness.
      @GuardedBy("mSyncRoot")
-@@ -964,6 +1435,8 @@ public final class DisplayManagerService extends SystemService {
+@@ -964,6 +1437,8 @@ public final class DisplayManagerService extends SystemService {
          mHandler = new DisplayManagerHandler(DisplayThread.get().getLooper());
          mUiHandler = UiThread.getHandler();
          mDisplayDeviceRepo = new DisplayDeviceRepository(mSyncRoot, mPersistentDataStore);
@@ -179556,7 +179578,7 @@ index d5eb63c8fb6..e8c5146f33b 100644
          mLogicalDisplayMapper = new LogicalDisplayMapper(mContext,
                  foldSettingProvider,
                  mDisplayDeviceRepo, new LogicalDisplayListener(), mSyncRoot, mHandler, mFlags);
-@@ -1040,7 +1513,10 @@ public final class DisplayManagerService extends SystemService {
+@@ -1040,7 +1515,10 @@ public final class DisplayManagerService extends SystemService {
          synchronized (mSyncRoot) {
              mPersistentDataStore.loadIfNeeded();
              loadStableDisplayValuesLocked();
@@ -179567,7 +179589,7 @@ index d5eb63c8fb6..e8c5146f33b 100644
          mHandler.sendEmptyMessage(MSG_REGISTER_DEFAULT_DISPLAY_ADAPTERS);
  
          // If there was a runtime restart then we may have stale caches left around, so we need to
-@@ -1087,6 +1563,7 @@ public final class DisplayManagerService extends SystemService {
+@@ -1087,6 +1565,7 @@ public final class DisplayManagerService extends SystemService {
              mLogicalDisplayMapper.onBootCompleted();
              mDisplayNotificationManager.onBootCompleted();
              mExternalDisplayPolicy.onBootCompleted();
@@ -179575,7 +179597,7 @@ index d5eb63c8fb6..e8c5146f33b 100644
          }
      }
  
-@@ -1364,7 +1841,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -1364,7 +1843,9 @@ public final class DisplayManagerService extends SystemService {
                  // If the display is disabled, any request other than turning it off should fail.
                  return;
              }
@@ -179586,7 +179608,7 @@ index d5eb63c8fb6..e8c5146f33b 100644
              if (Trace.isTagEnabled(Trace.TRACE_TAG_POWER)) {
                  Trace.asyncTraceForTrackEnd(Trace.TRACE_TAG_POWER,
                          "requestDisplayStateInternal:" + displayId, displayId);
-@@ -1493,7 +1972,7 @@ public final class DisplayManagerService extends SystemService {
+@@ -1493,7 +1974,7 @@ public final class DisplayManagerService extends SystemService {
          mUserPreferredMode = isResolutionAndRefreshRateValid(mode) ? mode : null;
          if (mUserPreferredMode != null) {
              mDisplayDeviceRepo.forEachLocked((DisplayDevice device) -> {
@@ -179595,7 +179617,7 @@ index d5eb63c8fb6..e8c5146f33b 100644
              });
          } else {
              mLogicalDisplayMapper.forEachLocked((LogicalDisplay display) -> {
-@@ -2389,47 +2868,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -2389,47 +2870,9 @@ public final class DisplayManagerService extends SystemService {
  
      @GuardedBy("mSyncRoot")
      private void handleLogicalDisplayDisconnectedLocked(LogicalDisplay display) {
@@ -179645,7 +179667,7 @@ index d5eb63c8fb6..e8c5146f33b 100644
          }
          releaseDisplayAndEmitEvent(display, DisplayManagerGlobal.EVENT_DISPLAY_DISCONNECTED);
          mExternalDisplayPolicy.handleLogicalDisplayDisconnectedLocked(display);
-@@ -2450,7 +2891,7 @@ public final class DisplayManagerService extends SystemService {
+@@ -2450,7 +2893,7 @@ public final class DisplayManagerService extends SystemService {
              recordTopInsetLocked(display);
          }
          if (mUserPreferredMode != null) {
@@ -179654,7 +179676,7 @@ index d5eb63c8fb6..e8c5146f33b 100644
          } else {
              configurePreferredDisplayModeLocked(display);
          }
-@@ -2523,81 +2964,14 @@ public final class DisplayManagerService extends SystemService {
+@@ -2523,81 +2966,14 @@ public final class DisplayManagerService extends SystemService {
  
          sendDisplayEventIfEnabledLocked(display, DisplayManagerGlobal.EVENT_DISPLAY_ADDED);
  
@@ -179743,7 +179765,7 @@ index d5eb63c8fb6..e8c5146f33b 100644
          updateLogicalDisplayState(display);
  
          mExternalDisplayPolicy.handleLogicalDisplayAddedLocked(display);
-@@ -2676,95 +3050,37 @@ public final class DisplayManagerService extends SystemService {
+@@ -2676,95 +3052,37 @@ public final class DisplayManagerService extends SystemService {
      private void handleLogicalDisplayRemovedLocked(@NonNull LogicalDisplay display) {
          // With display management, the display is removed when disabled, and it might still exist.
          // Resources must only be released when the disconnected signal is received.
@@ -179855,7 +179877,7 @@ index d5eb63c8fb6..e8c5146f33b 100644
      }
  
      private void releaseDisplayAndEmitEvent(LogicalDisplay display, int event) {
-@@ -2800,9 +3116,25 @@ public final class DisplayManagerService extends SystemService {
+@@ -2800,9 +3118,25 @@ public final class DisplayManagerService extends SystemService {
  
          updateLogicalDisplayState(display);
  
@@ -179881,7 +179903,7 @@ index d5eb63c8fb6..e8c5146f33b 100644
          }
          mHandler.sendEmptyMessage(MSG_LOAD_BRIGHTNESS_CONFIGURATIONS);
      }
-@@ -2841,7 +3173,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -2841,7 +3175,9 @@ public final class DisplayManagerService extends SystemService {
              if (display == null) {
                  return null;
              }
@@ -179892,7 +179914,7 @@ index d5eb63c8fb6..e8c5146f33b 100644
              final int state = mDisplayStates.get(displayId);
  
              // Only send a request for display state if display state has already been initialized.
-@@ -2857,6 +3191,22 @@ public final class DisplayManagerService extends SystemService {
+@@ -2857,6 +3193,22 @@ public final class DisplayManagerService extends SystemService {
          return null;
      }
  
@@ -179915,7 +179937,7 @@ index d5eb63c8fb6..e8c5146f33b 100644
      private void configureColorModeLocked(LogicalDisplay display, DisplayDevice device) {
          if (display.getPrimaryDisplayDeviceLocked() == device) {
              int colorMode = mPersistentDataStore.getColorMode(device);
-@@ -2873,6 +3223,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -2873,6 +3225,9 @@ public final class DisplayManagerService extends SystemService {
  
      private void configurePreferredDisplayModeLocked(LogicalDisplay display) {
          final DisplayDevice device = display.getPrimaryDisplayDeviceLocked();
@@ -179925,7 +179947,7 @@ index d5eb63c8fb6..e8c5146f33b 100644
          final Point userPreferredResolution =
                  mPersistentDataStore.getUserPreferredResolution(device);
          final float refreshRate = mPersistentDataStore.getUserPreferredRefreshRate(device);
-@@ -3610,6 +3963,10 @@ public final class DisplayManagerService extends SystemService {
+@@ -3610,6 +3965,10 @@ public final class DisplayManagerService extends SystemService {
                      + device.getDisplayDeviceInfoLocked());
              return;
          }
@@ -179936,7 +179958,7 @@ index d5eb63c8fb6..e8c5146f33b 100644
          display.configureDisplayLocked(t, device, info.state == Display.STATE_OFF);
          final Optional<Integer> viewportType = getViewportType(info);
          if (viewportType.isPresent()) {
-@@ -3617,6 +3974,44 @@ public final class DisplayManagerService extends SystemService {
+@@ -3617,6 +3976,44 @@ public final class DisplayManagerService extends SystemService {
          }
      }
  
@@ -179981,7 +180003,7 @@ index d5eb63c8fb6..e8c5146f33b 100644
      /**
       * Get internal or external viewport. Create it if does not currently exist.
       * @param viewportType - either INTERNAL or EXTERNAL
-@@ -5609,7 +6004,9 @@ public final class DisplayManagerService extends SystemService {
+@@ -5609,7 +6006,9 @@ public final class DisplayManagerService extends SystemService {
                  // WindowManager, return an invalid display id. This is to ensure we don't
                  // accidentally select the display id to mirror based on DM logic and instead allow
                  // the caller to specify what area to mirror.
@@ -180272,10 +180294,10 @@ index 00000000000..b0bc71a583b
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/display/GammaosScreenArrangement.java b/frameworks/base/services/core/java/com/android/server/display/GammaosScreenArrangement.java
 new file mode 100644
-index 00000000000..11f69f4bd55
+index 00000000000..43ac064b10b
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/display/GammaosScreenArrangement.java
-@@ -0,0 +1,1037 @@
+@@ -0,0 +1,1039 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -180960,7 +180982,9 @@ index 00000000000..11f69f4bd55
 +     * on the stack is still dropped, at the next one. After any other end (a panic, a hang, the
 +     * power button held to get out of one, a framework restart) before then: the monitor's stored
 +     * mode is dropped and its Auto skips the native step from then on (noNative), so it comes up
-+     * at the Auto of the builds before.
++     * at the Auto of the builds before. A power-button hold while system_server was down after
++     * a Java crash outside the display code (before its next start took FRAMEWORK_CRASH_FILE)
++     * leaves that crash's line, so that crash's rule applies to it, not the hold's.
 +     */
 +    static final class MonitorModes {
 +        final TreeMap<String, MonitorMode> modes = new TreeMap<>();

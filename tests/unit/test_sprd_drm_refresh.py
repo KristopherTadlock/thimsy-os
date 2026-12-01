@@ -590,6 +590,8 @@ class Refresh(util.TestCase):
         for text in (plan, readme):
             self.assertIn("REFRESH_MODES=1", text)
         self.assertRegex(plan, re.compile(r"Phase 2.*REFRESH_SHA256", re.S))
+        # The device step's sha256 is the module REFRESH_SHA256 pins now (with fix F).
+        self.assertIn("sha256 `%s`" % sprd_drm.REFRESH_SHA256, plan)
 
 
 if __name__ == "__main__":

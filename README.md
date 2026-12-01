@@ -1835,8 +1835,9 @@ another one.
   count either: the Cube logs it and keeps the mode. Another crash of the
   system outside the display code is let off twice in a row; a third in a
   row drops the mode as above.
-  Holding the power button to switch it off in that time counts as a crash
-  too.
+  Holding the power button to switch it off in that time drops the mode at
+  once, as a hang does, unless the system had just crashed outside the
+  display code: then that crash's rule applies.
   The same holds for Auto at a monitor's own resolution: if the system
   crashes before that mode has been on for 20 s, that monitor's Auto uses
   the mode nearest 1080p at 60 Hz from then on (Forget Monitor Resolutions
