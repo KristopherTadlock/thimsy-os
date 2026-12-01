@@ -254,8 +254,26 @@ disk on exFAT through FUSE (last step before the hang: Fable sets
 `graphics.big`'s size, writes it, reopens it), not PanVK. Followed up in the
 microSD research.
 
+**Fable slow and freezing, fixed (thimsy8).** With the hard disk on internal
+storage, Fable ran at 13 to 25 fps on PanVK and froze after about 30 s (the
+game's CPU spinning, nothing for the GPU). It runs thousands of visibility
+tests a second, each one a GPU occlusion query, and hakuX's report gate gave
+up on 88 results in one run. hakuX's live switches `debug.hakux.visoff=1`
+and `debug.hakux.visall=1` (no GPU queries) brought it to its 30 fps cap.
+The cause: on v9, `vkCmdEndQuery` closed the current batch, splitting the
+render pass at every query end (fragment job, tile writeback and reload).
+The fork already defers query ends on Bifrost v6/v7 (jm-v7 100, plus jm-v7
+088 for `vkCmdBeginQuery`); thimsy8 turns both on for v9, with up to 256
+deferred ends per batch.
+
+| Fable on PanVK | thimsy7 | thimsy8 |
+|---|---|---|
+| fps | 13 to 25 | 30, a few dips to 26 |
+| report gate | 3.8 s waiting, 88 timeouts | 0.77 s, 9 timeouts |
+| freeze | after ~30 s | none in 2,400+ frames (568k visibility tests) |
+
 The fork patch is now one file, `patches/arm-gralloc4/0001-anbernic-rg-cube-mali-g57.patch`
-(commit `e53394b1`), made against the series tip; it covers all five fixes.
+(commit `529e2c2b`), made against the series tip; it covers all six fixes.
 
 ## Building
 
@@ -274,7 +292,7 @@ takes about 6 minutes on the laptop; later ones rebuild only what changed.
 
 ## Status
 
-- [x] Test driver built (`Mesa-PanVK-26.3.1-thimsy7.zip`, all fixes)
+- [x] Test driver built (`Mesa-PanVK-26.3.1-thimsy8.zip`, all fixes)
 - [x] hakuX game shows a picture on the Cube: about 60 fps, no GPU faults
 - [ ] Picture checked for rendering errors over a longer play
 - [ ] Dolphin game shows a picture on the Cube (and really uses PanVK)
