@@ -1,0 +1,6 @@
+# CRT Simple (global-shaders.md 5.2): GammaOS's GammaCrtSimple, one pass in panel pixels.
+# builtin binds crt-simple's rows from the shared model (nano/shade/GlobalShaderParams.inc): the six
+# sliders, crt-simple.half_res and shader.fast. Every read is nearest, as Android's.
+needs es100
+builtin crt-simple
+pass 0 crt.glsl scale=viewport:1 filter=nearest wrap=clamp

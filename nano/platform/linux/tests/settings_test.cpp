@@ -23,7 +23,10 @@
 #include "Capabilities.h"
 #include "Settings.h"
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include <memory>
 #include <string>
@@ -218,7 +221,8 @@ TEST_F(LinuxSettingsTest, KeysAnotherAndroidProcessActsOnAreUnsupported) {
         "persist.gammaos.nano.screencal.top.red",    // the RK356x display controller and composer
         "persist.gammaos.nano.mode_quick_settings",  // PhoneWindowManager
         "persist.gammaos.gamepad.invert_left",       // the gammapad daemon (padd does not invert yet)
-        "persist.gammaos.shader.enable",             // SurfaceFlinger's filters
+        "persist.gammaos.shader.enable",             // SurfaceFlinger's filters (Linux's runner is not
+                                                     // shipped here: GlobalShaderKeysOnceShipped)
         "persist.gammaos.rotate.enabled",            // WindowManager
         "persist.gammaos.rgb.effect",                // the RGB light service
         "ro.build.version.release",                  // read-only, and Android's version
@@ -230,6 +234,40 @@ TEST_F(LinuxSettingsTest, KeysAnotherAndroidProcessActsOnAreUnsupported) {
     }
     // No gamepad config_version bump either: the firmware's hook is the firmware's.
     EXPECT_EQ(prop("persist.gammaos.gamepad.config_version"), "<unset>");
+}
+
+// W26-shaders: once the image ships the global shaders' plane hook and built-in bundles, the shader
+// runner acts on persist.gammaos.shader.*, so the Settings tree's shader rows and Toolbox > CRT
+// Shader keep and apply them, as Cap::GlobalShaders offers them (docs/linux/global-shaders.md 6, 7).
+TEST_F(LinuxSettingsTest, GlobalShaderKeysOnceShipped) {
+    const std::string lib = dir / "libthimsy-plane.so";
+    const std::string builtin = dir / "builtin";
+    FILE* f = fopen(lib.c_str(), "w");
+    ASSERT_TRUE(f != nullptr);
+    fclose(f);
+    ASSERT_EQ(mkdir(builtin.c_str(), 0700), 0);
+    ASSERT_EQ(mkdir((builtin + "/crt-simple").c_str(), 0700), 0);
+    f = fopen((builtin + "/crt-simple/manifest").c_str(), "w");
+    ASSERT_TRUE(f != nullptr);
+    fclose(f);
+    setenv("THIMSY_PLANE_LIB", lib.c_str(), 1);
+    setenv("THIMSY_SHADERS_DIR", builtin.c_str(), 1);
+    std::unique_ptr<nanoplat::Settings> shipped = nanolinux::settings::create(&radios);
+    unsetenv("THIMSY_PLANE_LIB");
+    unsetenv("THIMSY_SHADERS_DIR");
+    ASSERT_TRUE(shipped != nullptr);
+    for (const char* key : {"persist.gammaos.shader.enable", "persist.gammaos.shader.type",
+                            "persist.gammaos.shader.crt-simple.curv", "persist.gammaos.shader.blurfill.orientation"}) {
+        EXPECT_TRUE(shipped->supports(SettingSource::kProp, key)) << key;
+        EXPECT_FALSE(settings->supports(SettingSource::kProp, key)) << key;   // not shipped
+    }
+    EXPECT_TRUE(shipped->write(SettingSource::kProp, "persist.gammaos.shader.type", "lcd3x"));
+    EXPECT_EQ(prop("persist.gammaos.shader.type"), "lcd3x");   // in the store, as the runner reads it
+    EXPECT_EQ(shipped->read(SettingSource::kProp, "persist.gammaos.shader.type", ""), "lcd3x");
+    // The prefix alone is no key, and other Android-consumed families stay unsupported.
+    EXPECT_FALSE(shipped->supports(SettingSource::kProp, "persist.gammaos.shader."));
+    EXPECT_FALSE(shipped->supports(SettingSource::kProp, "persist.gammaos.rgb.effect"));
+    EXPECT_FALSE(shipped->supports(SettingSource::kSystem, "persist.gammaos.shader.enable"));
 }
 
 TEST_F(LinuxSettingsTest, DeviceNameIsReadNotWritten) {
@@ -300,10 +338,24 @@ TEST(LinuxSettingsTable, IsSortedUniqueAndNanosOwn) {
 }
 
 TEST(LinuxCapabilities, ClaimsNothingLinuxDoesNotImplement) {
+    // W26-shaders: no plane hook and no built-in bundles here, so the global shaders are not shipped
+    // (linuxplatform_test covers them shipped).
+    setenv("THIMSY_PLANE_LIB", "/nonexistent/libthimsy-plane.so", 1);
+    setenv("THIMSY_SHADERS_DIR", "/nonexistent/builtin", 1);
     std::unique_ptr<nanoplat::Capabilities> caps = nanolinux::caps::create();
+    unsetenv("THIMSY_PLANE_LIB");
+    unsetenv("THIMSY_SHADERS_DIR");
     ASSERT_TRUE(caps != nullptr);
-    for (int i = 0; i < static_cast<int>(nanoplat::Cap::Count); ++i)
-        EXPECT_FALSE(caps->has(static_cast<nanoplat::Cap>(i))) << "Cap " << i;
+    for (int i = 0; i < static_cast<int>(nanoplat::Cap::Count); ++i) {
+        const nanoplat::Cap cap = static_cast<nanoplat::Cap>(i);
+        // Not a feature but how Linux's shader runner behaves: it publishes the status for every
+        // custom type (W26-shaders).
+        if (cap == nanoplat::Cap::ShaderStatusEveryCustomType) continue;
+        EXPECT_FALSE(caps->has(cap)) << "Cap " << i;
+    }
+    EXPECT_TRUE(caps->has(nanoplat::Cap::ShaderStatusEveryCustomType));
+    EXPECT_FALSE(caps->has(nanoplat::Cap::GlobalShaders));
+    EXPECT_FALSE(caps->has(nanoplat::Cap::CustomShaders));   // SH3
     EXPECT_FALSE(caps->has(nanoplat::Cap::FactoryReset));
     EXPECT_FALSE(caps->has(nanoplat::Cap::RebootRecovery));
     EXPECT_FALSE(caps->has(nanoplat::Cap::OtaUpdate));   // OA-16

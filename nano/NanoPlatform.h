@@ -474,11 +474,13 @@ class Boot {
 // What the platform can do, by intent, for features that are not settings (docs/linux/
 // ARCHITECTURE-AUDIT.md R3 and R4): the menus ask Platform::has() and hide what the platform has
 // not implemented, so it is never attempted. The firmware's answers true for every capability
-// (Android does all of these today; platform/firmware/Capabilities.cpp). Linux's answers true only
-// for what it really implements (platform/linux/Capabilities.cpp); the host's answers from its
-// config, true unless the config turns a capability off (platform/host/FakeCapabilities.cpp). Any
-// thread; never blocks. Adding a capability: append it before Count, and give each platform's
-// answer (Linux's switch has no default, so the compiler asks for it).
+// (Android does all of these today) except ShaderStatusEveryCustomType, which says how Android's
+// shaders behave rather than what it can do (platform/firmware/Capabilities.cpp). Linux's answers
+// true only for what it really implements (platform/linux/Capabilities.cpp); the host's answers as
+// the firmware's unless its config answers otherwise, so a scenario can run with either platform's
+// (platform/host/FakeCapabilities.cpp). Any thread; never blocks. Adding a capability: append it
+// before Count, and give each platform's answer (Linux's switch has no default, so the compiler
+// asks for it).
 enum class Cap {
     OverlayApps,         // the overlay home: Nano drawn over a running app, with its app controls
     DualStack,           // two panels driven as one stacked display
@@ -500,6 +502,22 @@ enum class Cap {
     Notifications,       // the system's notifications, shown in Nano
     ArchiveBrowsing,     // games inside .zip and .7z in the file explorer (OA-16)
     ManualViewer,        // PDF and comic-archive manuals (OA-16)
+    // W26-shaders (OA-70, OA-73). The global shaders run (docs/linux/global-shaders.md 7): the
+    // Quick Menu's Global Shaders row and the Settings tree's shader categories are offered. The
+    // firmware: always (SurfaceFlinger runs them). Linux: once the image ships the shader runner
+    // and the plane hook that runs it inside games.
+    GlobalShaders,
+    // sys.gammaos.shader.status speaks for every custom engine, so the Custom Shader row shows it
+    // for each. The firmware: no, only its GL chain publishes the status (custom-gl). Linux: yes,
+    // the one runner publishes it for every custom type.
+    ShaderStatusEveryCustomType,
+    // The custom engines run (custom-vk, custom-gl and the SkSL custom): the Global Shaders menu
+    // offers Custom (Vulkan) and Custom (GLSL) with their preset browser, Resolution Scale, Scanline
+    // Density and Parameters rows, and the Settings tree its Custom Preset and Custom Res Scale rows.
+    // The firmware: always. Linux: once thimsy-shaderc and the session's compile runner ship (phase
+    // SH3); until then those rows would only store values nothing reads (OA-4 R3/R4), so they are
+    // hidden.
+    CustomShaders,
     Count                // not a capability: how many there are
 };
 

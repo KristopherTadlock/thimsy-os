@@ -18,6 +18,11 @@
 // installs it, with NanoPlatform.cpp's install() and get(). The display's KMS binding
 // (display/DisplayKms.cpp) needs NanoMenuDrm.cpp, so this program defines createKms() itself.
 
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <memory>
 #include <string>
 
@@ -135,6 +140,48 @@ TEST(LinuxPlatform, HasEveryService) {
 TEST(LinuxPlatform, HasIsFalseWithoutCapabilities) {
     nanoplat::Platform bare;   // no caps set
     EXPECT_FALSE(bare.has(nanoplat::Cap::Mtp));
+}
+
+// W26-shaders: the Global Shaders rows are offered once the image ships the plane hook and the
+// built-in bundles (docs/linux/global-shaders.md 7); the shader status covers every custom type.
+TEST(LinuxPlatform, GlobalShadersFollowWhatTheImageShips) {
+    char dir[] = "/tmp/linuxplatform_test.XXXXXX";
+    ASSERT_TRUE(mkdtemp(dir) != nullptr);
+    const std::string base = dir;
+    const std::string lib = base + "/libthimsy-plane.so";
+    const std::string builtin = base + "/builtin";
+    setenv("THIMSY_PLANE_LIB", lib.c_str(), 1);
+    setenv("THIMSY_SHADERS_DIR", builtin.c_str(), 1);
+    {
+        std::unique_ptr<nanoplat::Platform> p = nanoplat::createPlatform(nanoplat::PlatformArgs());
+        ASSERT_TRUE(p != nullptr);
+        EXPECT_FALSE(p->has(nanoplat::Cap::GlobalShaders));  // neither is there
+        EXPECT_TRUE(p->has(nanoplat::Cap::ShaderStatusEveryCustomType));
+    }
+    FILE* f = fopen(lib.c_str(), "w");
+    ASSERT_TRUE(f != nullptr);
+    fclose(f);
+    {
+        std::unique_ptr<nanoplat::Platform> p = nanoplat::createPlatform(nanoplat::PlatformArgs());
+        EXPECT_FALSE(p->has(nanoplat::Cap::GlobalShaders));  // the hook without the bundles
+    }
+    ASSERT_EQ(mkdir(builtin.c_str(), 0700), 0);
+    ASSERT_EQ(mkdir((builtin + "/crt-simple").c_str(), 0700), 0);
+    f = fopen((builtin + "/crt-simple/manifest").c_str(), "w");
+    ASSERT_TRUE(f != nullptr);
+    fclose(f);
+    {
+        std::unique_ptr<nanoplat::Platform> p = nanoplat::createPlatform(nanoplat::PlatformArgs());
+        EXPECT_TRUE(p->has(nanoplat::Cap::GlobalShaders));
+        EXPECT_FALSE(p->has(nanoplat::Cap::CustomShaders));  // no shaderc or compile runner yet (SH3)
+    }
+    unlink((builtin + "/crt-simple/manifest").c_str());
+    rmdir((builtin + "/crt-simple").c_str());
+    rmdir(builtin.c_str());
+    unlink(lib.c_str());
+    rmdir(dir);
+    unsetenv("THIMSY_PLANE_LIB");
+    unsetenv("THIMSY_SHADERS_DIR");
 }
 
 }  // namespace

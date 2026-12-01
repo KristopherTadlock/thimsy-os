@@ -16,8 +16,10 @@
 
 // The firmware's nanoplat::Capabilities (NanoPlatform.h; docs/linux/ARCHITECTURE-AUDIT.md step 3):
 // Android does every one of them today, so each answer is true and gating a menu entry on has()
-// changes nothing on Android. Whether a feature applies to the device (a second panel, a slide) is
-// the device's question, asked where it was asked before.
+// changes nothing on Android. The one false answer, ShaderStatusEveryCustomType, describes how
+// Android's shaders behave (only the GL chain publishes sys.gammaos.shader.status), so the Custom
+// Shader row stays as it was (W26-shaders). Whether a feature applies to the device (a second
+// panel, a slide) is the device's question, asked where it was asked before.
 
 #include <memory>
 
@@ -30,7 +32,12 @@ namespace {
 
 class FirmwareCapabilities : public nanoplat::Capabilities {
  public:
-    bool has(nanoplat::Cap) const override { return true; }
+    bool has(nanoplat::Cap cap) const override {
+        // Only the GL chain publishes sys.gammaos.shader.status (docs/linux/FEATURE-GAPS.md).
+        // SurfaceFlinger runs every global shader (GlobalShaders) and the Vulkan, GLSL and SkSL
+        // engines run (CustomShaders): true, as every other capability.
+        return cap != nanoplat::Cap::ShaderStatusEveryCustomType;
+    }
 };
 
 }  // namespace

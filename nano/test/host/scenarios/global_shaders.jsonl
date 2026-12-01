@@ -1,0 +1,47 @@
+# Global Shaders, Nano to the runner (docs/linux/global-shaders.md 6, OA-72): what Nano's Quick Menu >
+# Global Shaders writes is what libthimsy-shade's runner reads. Pick CRT, step Scanline Size up twice
+# in Parameters, then Reset to Defaults; after each, persist.props holds Nano's text and
+# thimsy-shade-settings (THIMSY_SHADE_SETTINGS) reads the same type and value from the jail's store.
+# The host answers the Caps as the firmware does (the default), so the custom types are listed.
+# TODO(G10): the key sequence is a first guess at the Quick Menu's layout (the function button, then
+# the Global Shaders row, then the rows of buildShaderSubmenu); fix it from the first run's captures.
+{"boot": {"props": {"persist.gammaos.nano.theme": "xmb", "persist.gammaos.nano.grab_input": "1"}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"press": "MODE", "note": "the function button alone opens the Quick Menu on its release"}
+{"wait_ms": 500}
+{"press": "DPAD_DOWN", "note": "TODO(G10): to the Global Shaders row"}
+{"wait_ms": 300}
+{"press": "A"}
+{"wait_ms": 400}
+{"press": "DPAD_DOWN", "note": "from Off (selected while no shader is on) to CRT"}
+{"wait_ms": 300}
+{"press": "A"}
+{"expect_persist": {"key": "persist.gammaos.shader.type", "equals": "crt-simple"}, "within_ms": 5000}
+{"expect_persist": {"key": "persist.gammaos.shader.enable", "equals": "1"}, "within_ms": 5000}
+{"expect_shader": {"enabled": true, "type": "crt-simple", "params": {"crt-simple.scan_px": 4.0}}}
+{"press": "DPAD_DOWN", "note": "CRT is starred and selected; eight more rows to Parameters: LCD3x .. Custom (GLSL)"}
+{"press": "DPAD_DOWN"}
+{"press": "DPAD_DOWN"}
+{"press": "DPAD_DOWN"}
+{"press": "DPAD_DOWN"}
+{"press": "DPAD_DOWN"}
+{"press": "DPAD_DOWN"}
+{"press": "DPAD_DOWN"}
+{"wait_ms": 300}
+{"press": "A", "note": "Parameters"}
+{"wait_ms": 400}
+{"press": "A", "note": "Scanline Size, the first row: its slider"}
+{"wait_ms": 300}
+{"press": "DPAD_RIGHT", "note": "one step of 0.1"}
+{"wait_ms": 200}
+{"press": "DPAD_RIGHT"}
+{"wait_ms": 200}
+{"press": "A", "note": "keep the value"}
+{"expect_persist": {"key": "persist.gammaos.shader.crt-simple.scan_px", "equals": "4.2"}, "within_ms": 5000, "note": "gs_format_value's text with the row's one decimal"}
+{"expect_shader": {"type": "crt-simple", "params": {"crt-simple.scan_px": 4.2}}, "note": "the runner reads the value Nano shows"}
+{"press": "DPAD_UP", "note": "Reset to Defaults is the last row of Parameters (the list wraps)"}
+{"wait_ms": 300}
+{"press": "A"}
+{"expect_persist": {"key": "persist.gammaos.shader.crt-simple.scan_px", "equals": "4.0"}, "within_ms": 5000}
+{"expect_shader": {"type": "crt-simple", "params": {"crt-simple.scan_px": 4.0, "crt-simple.scan_strength": 0.4}}}
+{"quit": true, "within_ms": 10000}

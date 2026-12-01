@@ -1,0 +1,6 @@
+# LCD (global-shaders.md 5.2): GammaOS's GammaLcdShader, one pass in panel pixels.
+# builtin binds lcd-shader's rows from the shared model: the five sliders, lcd.scan_phase and
+# lcd.half_res. No history: Android's previous frame is always the current one (lcd.glsl's header).
+needs es100
+builtin lcd-shader
+pass 0 lcd.glsl scale=viewport:1 filter=nearest wrap=clamp

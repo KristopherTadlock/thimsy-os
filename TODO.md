@@ -49,6 +49,13 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
     - touch remapped through the projection (§11);
     - geometry test image and cost measurement (§13).
   - The plan's status line ("not implemented") is stale and should be updated.
+- **Linux (OA-70, 2026-11-30): every global shader and its features in Linux v1.** Designed in `docs/linux/global-shaders.md`, not built:
+  - the overlay hook inside each game shows a shaded copy of the game's frame at its own flip, only while a shader is on (no compositor, OA-69 Q12); the shader computes in the picture's orientation, so scanlines follow the game on portrait panels, which keep drawing in panel orientation;
+  - one GLES runner (`libthimsy-shade`) for the built-ins and for custom `.glslp` and `.slangp` presets, which `thimsy-shaderc` compiles (Custom (Vulkan) and Custom (SkSL) included, as GLSL ES); same keys and values as Android;
+  - the Quick Menu's Global Shaders rows over a game act live behind the scrim; the menu itself stays unshaded on its plane; the home is shaded by Nano itself;
+  - padd's function + Select toggle, also while the menu is shown;
+  - first: copy GammaOS's base renderengine shader files into the fork (phase SH0, after the AOSP job), because the built-ins' bodies are not in any Windows-side tree;
+  - **(decide)** the owner questions in its section 15: the menu unshaded, the cropped types' size on panels other than 720x720, the home shaded, the shader packs (with FEATURE-GAPS question 38), a crash guard for presets.
 
 ## Storage
 
@@ -353,10 +360,12 @@ To merge into the per-device entry when step/w10-oa55's TODO.md lands.
   - On the ARC-D (dev image), the checks in `video-decode.md`: Hantro probes; `ffmpeg -hwaccel v4l2request` on H.264 snap, 720p, 1080p, MPEG-2 and VP8 files with CPU load against software; 10-bit and 4K H.264 fall back; HEVC and VP9 play in software; NV12 import colours in Panfrost; no stall after many videos; `persist.thimsy.video.hwdec=off` works.
   - Non-root Nano (OA-27): `/dev/video*` and `/dev/media*` in the `video` group.
   - HEVC and VP9 in hardware when the imported kernel has the VDPU346 (Hewitt's series, not merged on 2026-11-30); each other family's decoder in its own kernel fragment at its import.
-- Linux v1 release: the Nano Quick Menu and the button map overlay over every running game, DraStic and the other standalones included (OA-66 A75, OA-68). The design is `docs/linux/overlay.md`:
-  - `thimsy-stage`, a per-game wlroots compositor; the home stays bare KMS;
-  - `nano --overlay` on a layer-shell surface;
-  - padd's hotkey layer and router;
+- [ ] **Explore rotation on Linux and Android (OA-70, later):** portrait panels such as the ARC-D and ARC-S (480x640 mounted sideways), the RG28XX, OGA-class RK3326 devices and the Odroid Go Ultra; whether games and apps should see a landscape screen (the overlay hook reporting landscape, the display plane rotating where free, the hook rotating otherwise), forced rotation and the Screen Orientation and Force Orientation settings on both builds, the console and boot messages, and a portrait test list. Not presented to apps for now.
+- [ ] **Explore escaping a game that holds the screen (owner, 2026-11-30; overlay.md question 15, later):** thimsy-session opens the DRM device and hands the game a dup of that file, so the session (root) can drop the game's master from its own copy without the game's help and give the screen to Nano (as logind and libseat do); a CPU-drawn recovery screen ("The game stopped responding": Close Game, Restart) for a hung GPU; and drawing the whole overlay on the CPU (Mesa llvmpipe running Nano's GLES code unchanged, about 30-40 MB, or a separate 2D path) as a fallback or as the Quick Menu default while the game is paused. Measure on RK3326 and H700: Quick Menu frame rate, CPU use, and the game's frame loss under the button map. Not in the overlay design for now; v1 keeps OA-17's forced reboot as the last resort.
+- Linux v1 release: the Nano Quick Menu and the button map overlay over every running game, DraStic and the other standalones included (OA-66 A75, OA-68). The design is `docs/linux/overlay.md` (revised for OA-69 Q12):
+  - each game keeps D4's hand-off and flips its own frames, rotated in its own final pass; `thimsy-stage` is a per-game supervisor, not a compositor; the home stays bare KMS;
+  - `nano --overlay` draws the menu into buffers that the hook inside the game (`libthimsy-plane`) puts on a spare display plane in the game's own flip, so the hidden overlay adds no GPU work per frame;
+  - padd's hotkey layer and router; games the hook cannot reach keep the emulator's own menu, recorded per game;
   - the controls identical on Android and Linux (OA-69 Q14, `docs/linux/controls.md`). *Written, not compiled (2026-11-30, step W24-controls):* external pads mirrored through padd, ABXY Swap and the face-button tag on every pad, the hotkey layer (no router), menu blocking and force feedback on every pad, player numbers, generated SDL and RetroArch mappings, the tap's pad records in Nano, the SDL environment for games, Settings rows for the padd keys. Still to do:
     - compile when builds resume; `make golden` and review against the hand-worked goldens;
     - device checks C-1 to C-11 (`controls.md` 8);
@@ -364,10 +373,9 @@ To merge into the per-device entry when step/w10-oa55's TODO.md lands.
     - drop the session's MODE + Start quit combo when the stage lands (`controls.md` 11.3);
     - the owner's answers to `controls.md` questions Q1 to Q12;
     - the Android follow-ups of `controls.md` section 9, after the AOSP job;
-  - a `display: kms` fallback for games that cannot run under Wayland, cached per game (per port) only after the `kms` retry has worked and the failure was Wayland-specific;
   - every launch started by `thimsy-session` (the game forked with `uinput` only for ports, OA-45), one cgroup per launch;
-  - pre-rotated client buffers or Cluster0 rotation on portrait panels, so the hidden overlay costs no composite;
-  - its phases O0 to O5 on the ARC, with Phase 0 checks S0 to S9 (S3a and S3b, the rotated-scanout checks, moved into Phase 0).
+  - its phases O0 to O5 on the ARC, with Phase 0 checks Z0 to Z10 and S2, S5 to S8.
+  - The global shaders, through the same hook (OA-70; `docs/linux/global-shaders.md`, phases SH0 to SH5).
 
   Also in v1: the same ES-DE features as Nano on Android (A78), RetroArch hotkeys (its own menu) and Close Current App, scraper, BIOS manager, File Explorer, setup wizard, update file, PPSSPP and ScummVM recipes, the ARC's HDMI in Docked mode (Nano and games on the TV, panel off; mirroring later), 3 s on the reference unit.
 - Phase 5: ~~Nano's Quick Menu through an in-process libretro host and padd's intercept mode; a DRM-lease spike for standalones; button map overlay~~ *(superseded 2026-11-30: the Quick Menu and the button map over a game are v1 by OA-66 A75 and OA-68, designed in `docs/linux/overlay.md`, phases O0 to O5)*. What stays after v1 is `overlay.md`'s O6 and O7:

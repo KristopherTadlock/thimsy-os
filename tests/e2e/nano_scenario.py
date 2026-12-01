@@ -54,11 +54,53 @@ SANITIZER_MARKERS = ("ERROR: AddressSanitizer", "ERROR: LeakSanitizer", "WARNING
                      "runtime error:", "SUMMARY: AddressSanitizer", "SUMMARY: UndefinedBehaviorSanitizer")
 
 STEPS = ("boot", "expect", "expect_prop", "expect_persist", "expect_file", "expect_launch", "expect_no_shell",
+         "expect_shader",
          "press", "frames", "barrier", "capture", "wait_ms", "set_prop", "child_exit", "quit")
 MODIFIERS = ("within_ms", "hold_ms", "device", "note")
 BOOT_FIELDS = ("props", "devices", "display", "shell", "barrier", "files", "record_props", "volumes",
-               "emulators")
+               "emulators", "caps")
+# NanoPlatform.h's Caps as a scenario sets them (HostConfig.h "caps", by their enumerator names): the
+# firmware's unless given (FakeCapabilities.h). The shader Caps (W26-shaders) are the ones a scenario
+# sets today.
+CAP_FIELDS = ("GlobalShaders", "ShaderStatusEveryCustomType", "CustomShaders")
+# Linux's shader answers today (platform/linux/Capabilities.cpp, with the shader hook and bundles
+# shipped); the other Caps keep the host's defaults.
+LINUX_CAPS = {"GlobalShaders": True, "ShaderStatusEveryCustomType": True, "CustomShaders": False}
 EXPECT_FIELDS = ("present_count_at_least", "prop", "event", "exited")
+# expect_shader: what libthimsy-shade's runner reads from the jail's store, through its
+# thimsy-shade-settings tool (THIMSY_SHADE_SETTINGS; make -C linux/src/libthimsy-shade tools).
+SHADER_FIELDS = ("enabled", "type", "params", "orientation")
+SHADE_SETTINGS_ENV = "THIMSY_SHADE_SETTINGS"
+
+
+def parse_shade_settings(text: str) -> Dict[str, str]:
+    """thimsy-shade-settings' key=value lines."""
+    out: Dict[str, str] = {}
+    for line in text.splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            out[k.strip()] = v.strip()
+    return out
+
+
+def shader_matches(got: Dict[str, str], want: Dict[str, Any]) -> bool:
+    """Whether thimsy-shade-settings' output holds an expect_shader step's values."""
+    if "enabled" in want and got.get("enabled") != ("1" if want["enabled"] else "0"):
+        return False
+    if "type" in want and got.get("type") != want["type"]:
+        return False
+    if "orientation" in want and got.get("orientation") != want["orientation"]:
+        return False
+    for suffix, value in want.get("params", {}).items():
+        text = got.get("param." + suffix)
+        if text is None:
+            return False
+        try:
+            if not abs(float(text) - float(value)) <= 1e-4 * (1.0 + abs(float(value))):
+                return False
+        except ValueError:
+            return False
+    return True
 
 
 class ScenarioError(ValueError):
@@ -175,6 +217,12 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
                 not all(isinstance(emus.get(k, []), list) for k in ("cores", "apps", "defaults")):
             raise ScenarioError("%s: boot.emulators takes the lists cores, apps and defaults (FakeEmulators.h)"
                                 % where)
+        caps = v.get("caps", {})
+        if caps == "linux":
+            caps = LINUX_CAPS
+        if not isinstance(caps, dict) or set(caps) - set(CAP_FIELDS) or \
+                not all(isinstance(x, bool) for x in caps.values()):
+            raise ScenarioError("%s: boot.caps is \"linux\" or maps %s to true or false" % (where, ", ".join(CAP_FIELDS)))
     elif kind == "expect":
         if not isinstance(v, dict) or not v or set(v) - set(EXPECT_FIELDS):
             raise ScenarioError("%s: expect takes %s" % (where, ", ".join(EXPECT_FIELDS)))
@@ -186,6 +234,12 @@ def _validate(kind: str, step: Dict[str, Any], where: str, first: bool) -> None:
         _check_prop_cond(v, where)
         if kind == "expect_persist" and not v["key"].startswith("persist."):
             raise ScenarioError("%s: expect_persist is for persist.* keys" % where)
+    elif kind == "expect_shader":
+        if not isinstance(v, dict) or not v or set(v) - set(SHADER_FIELDS) or \
+                ("params" in v and (not isinstance(v["params"], dict) or
+                                    not all(isinstance(x, (int, float)) and not isinstance(x, bool)
+                                            for x in v["params"].values()))):
+            raise ScenarioError("%s: expect_shader takes %s (params: {key suffix: number})" % (where, ", ".join(SHADER_FIELDS)))
     elif kind == "expect_file":
         if not isinstance(v, dict) or not str(v.get("path", "")).startswith("/") or \
                 set(v) - {"path", "contains", "equals", "exists"}:
@@ -258,6 +312,11 @@ def host_config(boot: Dict[str, Any]) -> Dict[str, Any]:
     }
     if "emulators" in boot:   # absent: no core and no app runs (FakeEmulators.h)
         cfg["emulators"] = boot["emulators"]
+    caps = boot.get("caps", {})
+    if caps == "linux":
+        caps = LINUX_CAPS
+    if caps:
+        cfg["caps"] = dict(caps)
     return cfg
 
 
@@ -476,6 +535,9 @@ class HeadlessRun:
                           self.within(step), "%s %s in persist.props" % (where, json.dumps(v)))
         elif kind == "expect_file":
             self.wait_for(lambda: self._file_holds(v), self.within(step), "%s %s" % (where, json.dumps(v)))
+        elif kind == "expect_shader":
+            self.wait_for(lambda: shader_matches(self.shader_settings(), v), self.within(step),
+                          "%s %s (the runner reads %s)" % (where, json.dumps(v), json.dumps(self.shader_settings())))
         elif kind == "expect_launch":
             self.wait_for(lambda: self._launched(v), self.within(step),
                           "%s launch %s (launches %s; handshake now %s)" % (
@@ -508,6 +570,18 @@ class HeadlessRun:
             self.fifos.control("quit")
             self.wait_for(lambda: not self.running(), self.within(step), "%s nano-headless to exit" % where)
             self.check_exits()
+
+    def shader_settings(self) -> Dict[str, str]:
+        """The settings libthimsy-shade's runner reads from the jail's store (thimsy-shade-settings)."""
+        tool = os.environ.get(SHADE_SETTINGS_ENV, "")
+        if not tool:
+            raise ScenarioFailure("%s is not set: build libthimsy-shade's thimsy-shade-settings "
+                                  "(make -C linux/src/libthimsy-shade tools) and name it there" % SHADE_SETTINGS_ENV)
+        r = subprocess.run([tool, "--persist", self.layout.path(PERSIST_FILE), "--run-dir", self.layout.path(RUN_DIR)],
+                           capture_output=True, text=True, timeout=30)
+        if r.returncode != 0:
+            raise ScenarioFailure("thimsy-shade-settings failed (%d): %s" % (r.returncode, r.stderr.strip()))
+        return parse_shade_settings(r.stdout)
 
     def _expect(self, v: Dict[str, Any]) -> bool:
         if "present_count_at_least" in v and self.presents() < v["present_count_at_least"]:

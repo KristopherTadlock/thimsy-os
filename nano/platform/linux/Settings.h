@@ -22,7 +22,10 @@
 //   property store (persist.props), read and written as is. So is a key of the controls settings
 //   thimsy-padd acts on (Settings.cpp's kPaddSettings: ABXY Swap, Devices to Capture, the hotkeys,
 //   Controller Bindings; docs/linux/controls.md), which gammapad and PhoneWindowManager read on
-//   Android. Every other property is unsupported:
+//   Android. So are the global shader settings (persist.gammaos.shader.*, the shared model's
+//   GS_KEY_PREFIX; docs/linux/global-shaders.md 6), which SurfaceFlinger reads on Android and the
+//   shader runner in libthimsy-plane on Linux, once the image ships it (caps::globalShadersShipped,
+//   read when create() makes the settings; W26-shaders). Every other property is unsupported:
 //   the ones another Android process acts on (class 1b: SurfaceFlinger, WindowManager, the gammapad
 //   daemon, LiveDisplay, the Rockchip composer), the read-only system ones (ro.*), and any key not
 //   in the table, a new upstream row included. The exception: the read-only system state a row shows

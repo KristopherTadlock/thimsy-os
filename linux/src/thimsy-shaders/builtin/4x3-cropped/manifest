@@ -1,0 +1,4 @@
+# 4:3 Cropped (global-shaders.md 4.4). No parameters (Nano's Global Shaders submenu offers none).
+# The runner fills uDst, uDisplayToTexel, uScale and uTexClamp from ts_crop_uniforms_make.
+needs es100
+pass 0 crop.glsl scale=viewport:1 filter=linear wrap=clamp

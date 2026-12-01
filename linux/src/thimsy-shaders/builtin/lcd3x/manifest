@@ -1,0 +1,5 @@
+# LCD3x (global-shaders.md 5.2): GammaOS's GammaLcd3x, one pass in panel pixels.
+# builtin binds lcd3x's rows from the shared model: the four sliders and lcd3x.half_res. Nearest.
+needs es100
+builtin lcd3x
+pass 0 lcd3x.glsl scale=viewport:1 filter=nearest wrap=clamp

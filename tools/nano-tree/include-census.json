@@ -1047,6 +1047,7 @@
     "nano:NanoScraper.h",
     "nano:NanoScreenCal.h",
     "nano:NanoVideo.h",
+    "nano:shade/GlobalShaderModel.h",
     "nano:stb_image.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/sys/system_properties.h",
@@ -1318,6 +1319,7 @@
     "nano:NanoMenuPS3.h",
     "nano:NanoTsDescramble.h",
     "nano:NanoVideo.h",
+    "nano:shade/GlobalShaderModel.h",
     "shim:compat/include/android/log.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/SystemClock.h",
@@ -2254,7 +2256,9 @@
   "platform/linux/Settings.cpp": {
    "includes": [
     "libthimsy:thimsy/padd_protocol.h",
+    "nano:platform/linux/Capabilities.h",
     "nano:platform/linux/Settings.h",
+    "nano:shade/GlobalShaderModel.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
@@ -2933,6 +2937,11 @@
    "includes": [
     "nano:rcheevos/include/rc_hash.h",
     "nano:rcheevos/src/rhash/md5.h"
+   ]
+  },
+  "shade/GlobalShaderModel.h": {
+   "includes": [
+    "nano:shade/GlobalShaderParams.inc"
    ]
   },
   "stb_image.h": {

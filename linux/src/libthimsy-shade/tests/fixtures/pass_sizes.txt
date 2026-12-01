@@ -1,0 +1,8 @@
+# Each one-pass built-in bundle's target size (ts_pass_sizes), logical orientation. Read by
+# tests/core_test.c with the manifests in linux/src/thimsy-shaders/builtin. Blur Fill's sizes are
+# checked by rule there (test_blur_fill_sizes), not restated from its manifest here.
+#
+#   <bundle> <original w> <original h> <viewport w> <viewport h> [<param uniform>=<value> ...] -> <w>x<h> ...
+crt-simple 640 480 640 480 -> 640x480
+4x3-cropped 720 720 720 720 -> 720x720
+lcd-shader 640 480 640 480 -> 640x480

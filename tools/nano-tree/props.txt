@@ -529,6 +529,7 @@ persist.gammaos.shader.crt-simple.scan_strength
 persist.gammaos.shader.crt-simple.vignette
 persist.gammaos.shader.custom.preset
 persist.gammaos.shader.custom.res_scale
+persist.gammaos.shader.custom.scanline_density
 persist.gammaos.shader.enable
 persist.gammaos.shader.lcd.gap_px
 persist.gammaos.shader.lcd.gap_strength

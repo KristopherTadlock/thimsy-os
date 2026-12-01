@@ -44,7 +44,10 @@
 //                              "bonded": false, "connected": false, "cod": 0, "in_range": true}]},
 //                                                        the Wi-Fi and Bluetooth (FakeNetwork.h)
 //    "caps": {"FactoryReset": false},                    capabilities answered (FakeCapabilities.h);
-//                                                        every one not named is true
+//                                                        every one not named answers as the
+//                                                        firmware's; Linux's shader answers are
+//                                                        {"GlobalShaders": true, "CustomShaders": false,
+//                                                         "ShaderStatusEveryCustomType": true}
 //    "settings": {"unsupported": ["global", "secure:location_mode"],
 //                 "values": {"system:screen_off_timeout": "300000"}},
 //                                                        the settings stores (FakeSettings.h)

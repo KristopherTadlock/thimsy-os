@@ -33,6 +33,8 @@
 #include <cutils/properties.h>
 #include <log/log.h>
 
+#include "Capabilities.h"   // globalShadersShipped (W26-shaders)
+#include "shade/GlobalShaderModel.h"   // GS_KEY_PREFIX: the global shader settings (W26-shaders)
 #include "thimsy/padd_protocol.h"
 
 namespace nanolinux {
@@ -125,6 +127,15 @@ constexpr const char* kNanoPreferences[] = {
 // one Nano can write and the other way round.
 constexpr const auto& kPaddSettings = thimsy::padd::kPaddSettings;
 
+// The global shader settings (docs/linux/global-shaders.md 6): every key under the shared model's
+// GS_KEY_PREFIX, persist.gammaos.shader.*. On Android SurfaceFlinger reads them; on Linux the shader
+// runner inside libthimsy-plane does, so they are supported once the image ships it (the answer
+// Cap::GlobalShaders gives, read once when the settings are made). Until then they stay unsupported,
+// as every key another Android process acts on (OA-4 R3/R4). Kept in the property store, as is.
+bool isGlobalShaderKey(const std::string& key) {
+    return key.compare(0, sizeof(GS_KEY_PREFIX) - 1, GS_KEY_PREFIX) == 0 && key.size() > sizeof(GS_KEY_PREFIX) - 1;
+}
+
 // Read-only system state a settings row shows and Linux provides: About Device > Device Name's
 // ro.product.model, which thimsy-prop boot writes from the device's description (libthimsy). Read
 // through the store; a write is refused. The other About rows name what Linux does not have
@@ -205,26 +216,30 @@ const char* sourceName(SettingSource source) {
     return "?";
 }
 
-// The property (source, key) is kept in, or "" when Linux does not support it.
-std::string storeKeyFor(SettingSource source, const std::string& key) {
+// The property (source, key) is kept in, or "" when Linux does not support it. `shaders`: the image
+// ships the global shaders' runner (W26-shaders).
+std::string storeKeyFor(SettingSource source, const std::string& key, bool shaders) {
     if (key.empty()) return "";
     if (source == SettingSource::kProp)
-        return (isNanoPreference(key) || isPaddSetting(key) || isReadOnlySetting(source, key)) ? key
-                                                                                               : std::string();
+        return (isNanoPreference(key) || isPaddSetting(key) || isReadOnlySetting(source, key) ||
+                (shaders && isGlobalShaderKey(key)))
+                       ? key
+                       : std::string();
     return nativeStoreKey(source, key);
 }
 
 class LinuxSettings : public nanoplat::Settings {
  public:
-    explicit LinuxSettings(nanoplat::SystemActions* radios) : radios_(radios) {}
+    explicit LinuxSettings(nanoplat::SystemActions* radios)
+        : radios_(radios), shaders_(nanolinux::caps::globalShadersShipped()) {}
 
     bool supports(SettingSource source, const std::string& key) const override {
-        return radio(source, key) != nullptr || !storeKeyFor(source, key).empty();
+        return radio(source, key) != nullptr || !storeKeyFor(source, key, shaders_).empty();
     }
 
     std::string read(SettingSource source, const std::string& key, const std::string& def) override {
         if (const RadioSetting* r = radio(source, key)) return propIs(r->switchKey, "1") ? "1" : "0";
-        const std::string store = storeKeyFor(source, key);
+        const std::string store = storeKeyFor(source, key, shaders_);
         if (store.empty()) return def;
         char buf[PROPERTY_VALUE_MAX] = {};
         property_get(store.c_str(), buf, def.c_str());
@@ -237,7 +252,7 @@ class LinuxSettings : public nanoplat::Settings {
             return false;
         }
         if (const RadioSetting* r = radio(source, key)) return switchRadio(*r, value);
-        const std::string store = storeKeyFor(source, key);
+        const std::string store = storeKeyFor(source, key, shaders_);
         if (store.empty()) {
             refusedOnce(source, key, "is not supported on Linux");
             return false;
@@ -290,6 +305,7 @@ class LinuxSettings : public nanoplat::Settings {
     }
 
     nanoplat::SystemActions* const radios_;  // the platform's; may be null (then no radio is supported)
+    const bool shaders_;  // the image ships the global shaders' runner: their keys are supported (W26-shaders)
     std::mutex mu_;
     std::set<std::string> refused_;  // guarded by mu_: the settings already logged
 };

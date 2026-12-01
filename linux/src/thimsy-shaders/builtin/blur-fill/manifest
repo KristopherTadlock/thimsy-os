@@ -1,0 +1,10 @@
+# Blur Fill (global-shaders.md 4.5, 5.2): GammaOS's GammaBlurFill. Pass 0 resamples the frame into
+# the blur buffer at blurfill.res_scale; passes 1 and 2 blur it (sigma times blur_scale, in the
+# buffer's pixels); pass 3 fills the dark pixels of the edge bands from it. builtin binds blur-fill's
+# seven sliders and blurfill.orientation from the shared model. Every read is bilinear, as Android's.
+needs es100
+builtin blur-fill
+pass 0 down.glsl scale=viewport:@uResScale filter=linear wrap=clamp
+pass 1 blur_h.glsl scale=source:1 filter=linear wrap=clamp
+pass 2 blur_v.glsl scale=source:1 filter=linear wrap=clamp
+pass 3 composite.glsl scale=viewport:1 filter=linear wrap=clamp

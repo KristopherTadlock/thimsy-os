@@ -19,15 +19,34 @@
 
 #include "Capabilities.h"
 
+#include <stdlib.h>
+#include <unistd.h>
+
 #include <memory>
+#include <string>
 
 namespace nanolinux {
 namespace caps {
+
+// What the image ships for the global shaders (docs/linux/global-shaders.md 5.1, 12): the plane hook
+// that runs them inside games, and the built-in bundles it runs. THIMSY_PLANE_LIB and
+// THIMSY_SHADERS_DIR point elsewhere for tests, as the hook itself reads THIMSY_SHADERS_DIR.
+bool globalShadersShipped() {
+    const char* lib = getenv("THIMSY_PLANE_LIB");
+    const char* dir = getenv("THIMSY_SHADERS_DIR");
+    const std::string hook = lib && *lib ? lib : "/usr/lib/thimsy/libthimsy-plane.so";
+    const std::string builtin = std::string(dir && *dir ? dir : "/usr/share/thimsy/shaders/builtin") +
+                                "/crt-simple/manifest";
+    return access(hook.c_str(), R_OK) == 0 && access(builtin.c_str(), R_OK) == 0;
+}
 
 namespace {
 
 class LinuxCapabilities : public nanoplat::Capabilities {
  public:
+    // Read once: what the image ships does not change while Nano runs.
+    const bool shadersShipped = globalShadersShipped();
+
     bool has(nanoplat::Cap cap) const override {
         using nanoplat::Cap;
         switch (cap) {
@@ -56,6 +75,18 @@ class LinuxCapabilities : public nanoplat::Capabilities {
         case Cap::CpuProfiles:         // the family hooks do not act on fixedperf yet
         case Cap::ArchiveBrowsing:     // NANO_WITH_ARCHIVE is off on Linux until OA-16's libraries
         case Cap::ManualViewer:        // NANO_WITH_PDF likewise
+            return false;
+        // The global shaders (W26-shaders, OA-70). Hidden rather than store-only until the runner
+        // and the hook ship (OA-4 R3/R4).
+        case Cap::GlobalShaders:
+            return shadersShipped;
+        // The runner publishes sys.gammaos.shader.status for every custom type.
+        case Cap::ShaderStatusEveryCustomType:
+            return true;
+        // No custom preset runs until thimsy-shaderc and the session's compile runner ship
+        // (global-shaders.md 5.3, phase SH3): nothing publishes sys.thimsy.shader.bundle, so the
+        // hook refuses every custom type. Their rows stay hidden until then (OA-4 R3/R4).
+        case Cap::CustomShaders:
             return false;
         case Cap::Count:
             return false;

@@ -180,15 +180,27 @@ TEST(SettingSpec, StoresAndKeys) {
     EXPECT_STREQ(settingStoreName(SettingSource::kSecure), "secure");
 }
 
-TEST(FakeCapabilities, TrueUnlessAnswered) {
+TEST(FakeCapabilities, FirmwaresUnlessAnswered) {
     std::unique_ptr<nanoplat::Capabilities> all = createFakeCapabilities(CapAnswers());
-    for (int i = 0; i < static_cast<int>(Cap::Count); ++i) EXPECT_TRUE(all->has(static_cast<Cap>(i))) << i;
+    std::unique_ptr<nanoplat::Capabilities> firmware = nanofirmware::createCapabilities();
+    for (int i = 0; i < static_cast<int>(Cap::Count); ++i)
+        EXPECT_EQ(all->has(static_cast<Cap>(i)), firmware->has(static_cast<Cap>(i))) << i;
+    EXPECT_TRUE(all->has(Cap::GlobalShaders));   // W26-shaders: the firmware's answers
+    EXPECT_FALSE(all->has(Cap::ShaderStatusEveryCustomType));
+    EXPECT_TRUE(all->has(Cap::CustomShaders));
     EXPECT_FALSE(all->has(Cap::Count));
     CapAnswers answers = {{Cap::FactoryReset, false}, {Cap::Mtp, false}, {Cap::Mtp, true}};
     std::unique_ptr<nanoplat::Capabilities> some = createFakeCapabilities(answers);
     EXPECT_FALSE(some->has(Cap::FactoryReset));
     EXPECT_TRUE(some->has(Cap::Mtp));   // the later answer wins
     EXPECT_TRUE(some->has(Cap::RebootRecovery));
+    // Linux's shader answers, as a scenario's "caps": "linux" sets them.
+    CapAnswers linuxShaders = {{Cap::GlobalShaders, true}, {Cap::ShaderStatusEveryCustomType, true},
+                              {Cap::CustomShaders, false}};
+    std::unique_ptr<nanoplat::Capabilities> lx = createFakeCapabilities(linuxShaders);
+    EXPECT_TRUE(lx->has(Cap::GlobalShaders));
+    EXPECT_TRUE(lx->has(Cap::ShaderStatusEveryCustomType));
+    EXPECT_FALSE(lx->has(Cap::CustomShaders));
 }
 
 TEST(FakeCapabilities, EveryCapabilityHasAName) {
@@ -217,7 +229,12 @@ TEST(PlatformHas, AsksTheCapabilities) {
 
 TEST(FirmwareCapabilities, AndroidHasThemAll) {
     std::unique_ptr<nanoplat::Capabilities> caps = nanofirmware::createCapabilities();
-    for (int i = 0; i < static_cast<int>(Cap::Count); ++i) EXPECT_TRUE(caps->has(static_cast<Cap>(i))) << i;
+    for (int i = 0; i < static_cast<int>(Cap::Count); ++i) {
+        const Cap cap = static_cast<Cap>(i);
+        // W26-shaders: not a feature but how Android's shaders behave; only the GL chain publishes
+        // sys.gammaos.shader.status, so the firmware answers false.
+        EXPECT_EQ(caps->has(cap), cap != Cap::ShaderStatusEveryCustomType) << i;
+    }
 }
 
 TEST_F(SettingsTest, FirmwareSupportsEveryKeyAndKeepsPropertiesAsIs) {

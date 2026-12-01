@@ -1,0 +1,40 @@
+# Logical space and the panel (shade_core.h). Read by tests/core_test.c and
+# linux/tests/test_global_shaders.py.
+#
+#   size <rotation> <panel w> <panel h> -> <logical w> <logical h>
+#   l2p <rotation> <logical w> <logical h> <x> <y> -> <panel x> <panel y>
+#   uv <rotation> <panel w> <panel h> <logical x> <logical y> -> <u> <v>
+#   final <rotation> <panel w> <panel h> <y_up> <target x> <target y> -> <logical x> <logical y>
+#   shader <panel degrees> <plane degrees> -> <rotation>
+#
+# The panel buffer is the picture turned clockwise by the rotation.
+
+size 0 640 480 -> 640 480
+size 90 480 640 -> 640 480
+size 180 640 480 -> 640 480
+size 270 480 640 -> 640 480
+
+l2p 0 640 480 10 20 -> 10 20
+# Turned clockwise: the picture's top-left corner is the panel's top-right corner.
+l2p 90 640 480 0 0 -> 480 0
+l2p 90 640 480 10 20 -> 460 10
+l2p 180 640 480 10 20 -> 630 460
+# Turned counter-clockwise: the top-left corner is the panel's bottom-left corner.
+l2p 270 640 480 0 0 -> 0 640
+l2p 270 640 480 10 20 -> 20 630
+
+uv 0 640 480 320 240 -> 0.5 0.5
+uv 90 480 640 10 20 -> 0.9583333 0.015625
+uv 270 480 640 10 20 -> 0.0416667 0.984375
+
+final 0 640 480 0 10 20 -> 10 20
+final 90 480 640 0 460 10 -> 10 20
+final 90 480 640 1 460 630 -> 10 20
+final 270 480 640 0 20 630 -> 10 20
+final 0 640 480 1 10 460 -> 10 20
+
+shader 90 0 -> 90
+shader 90 90 -> 0
+shader 270 90 -> 180
+shader 0 270 -> 90
+shader 45 0 -> -1

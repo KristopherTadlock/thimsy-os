@@ -15,10 +15,11 @@
  */
 
 // The Linux nanoplat::Capabilities (NanoPlatform.h; docs/linux/ARCHITECTURE-AUDIT.md step 3, R3).
-// A capability is true only once Linux implements it natively; today none of the listed ones is, so
-// every answer is false and the menus hide them (Capabilities.cpp says why for each). Never an
-// Android action attempted on Linux: the hidden entries are the ones that would have been refused
-// by the shell gate or stored with no effect.
+// A capability is true only once Linux implements it natively, and the menus hide the rest
+// (Capabilities.cpp says why for each). Never an Android action attempted on Linux: the hidden
+// entries are the ones that would have been refused by the shell gate or stored with no effect.
+// The global shaders (W26-shaders) are true once the image ships their runner and plane hook, read
+// when create() makes the object: what the image ships does not change while Nano runs.
 #pragma once
 
 #include <memory>
@@ -29,6 +30,12 @@ namespace nanolinux {
 namespace caps {
 
 std::unique_ptr<nanoplat::Capabilities> create();
+
+// Whether the image ships the global shaders' plane hook and built-in bundles (docs/linux/
+// global-shaders.md 5.1, 12), which Cap::GlobalShaders and the settings dispatcher's shader keys
+// follow (W26-shaders). THIMSY_PLANE_LIB and THIMSY_SHADERS_DIR point elsewhere for tests. Touches
+// the filesystem: callers read it once.
+bool globalShadersShipped();
 
 }  // namespace caps
 }  // namespace nanolinux

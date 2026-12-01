@@ -141,6 +141,13 @@ class ScenarioFormat(util.TestCase):
             '{"boot": {"volumes": [{"kind": "sd"}]}}',
             '{"boot": {"emulators": {"cores": "snes9x_libretro_android.so"}}}',
             '{"boot": {"emulators": {"games": []}}}',
+            '{"boot": {"caps": "android"}}',
+            '{"boot": {}}\n{"expect_shader": {}}',
+            '{"boot": {}}\n{"expect_shader": {"type": "crt-simple", "shade": 1}}',
+            '{"boot": {}}\n{"expect_shader": {"params": {"crt-simple.scan_px": "4"}}}',
+            '{"boot": {"caps": {"GlobalShaders": 1}}}',
+            '{"boot": {"caps": {"global_shaders": true}}}',   # Caps go by their enumerator names
+            '{"boot": {"caps": {"shaders": true}}}',
         ]
         for text in bad:
             with self.assertRaises(ScenarioError, msg=text):
@@ -181,6 +188,27 @@ class ScenarioFormat(util.TestCase):
             {"system": "snes", "core": "snes9x_libretro_android.so", "package": "", "intent": ""}]}
         boot = nano_scenario.parse(json.dumps({"boot": {"emulators": emus}}))[0]["boot"]
         self.assertEqual(nano_scenario.host_config(boot)["emulators"], emus)
+        # The Caps: the firmware's (no member) unless the scenario sets them; "linux" is Linux's.
+        self.assertNotIn("caps", nano_scenario.host_config({}))
+        boot = nano_scenario.parse('{"boot": {"caps": "linux"}}')[0]["boot"]
+        self.assertEqual(nano_scenario.host_config(boot)["caps"],
+                         {"GlobalShaders": True, "ShaderStatusEveryCustomType": True, "CustomShaders": False})
+        boot = nano_scenario.parse('{"boot": {"caps": {"CustomShaders": false}}}')[0]["boot"]
+        self.assertEqual(nano_scenario.host_config(boot)["caps"], {"CustomShaders": False})
+
+    def test_shader_settings(self):
+        """expect_shader against thimsy-shade-settings' output (libthimsy-shade/tools)."""
+        out = nano_scenario.parse_shade_settings(
+            "enabled=1\ntype=crt-simple\nparam.crt-simple.scan_px=4.2\nparam.crt-simple.curv=0\norientation=auto\n")
+        self.assertTrue(nano_scenario.shader_matches(out, {"enabled": True, "type": "crt-simple"}))
+        self.assertTrue(nano_scenario.shader_matches(out, {"params": {"crt-simple.scan_px": 4.2,
+                                                                      "crt-simple.curv": 0}}))
+        self.assertFalse(nano_scenario.shader_matches(out, {"params": {"crt-simple.scan_px": 4.1}}))
+        self.assertFalse(nano_scenario.shader_matches(out, {"params": {"lcd.gap_px": 0.05}}), "a missing key")
+        self.assertFalse(nano_scenario.shader_matches(out, {"enabled": False}))
+        self.assertFalse(nano_scenario.shader_matches(out, {"type": "lcd-shader"}))
+        steps = nano_scenario.parse('{"boot": {}}\n{"expect_shader": {"type": "off"}}')
+        self.assertEqual(steps[1]["_kind"], "expect_shader")
 
     def test_match_value(self):
         self.assertTrue(nano_scenario.match_value("abc", {"equals": "abc"}))

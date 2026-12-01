@@ -54,6 +54,26 @@ TEST(HostConfig, Defaults) {
     EXPECT_EQ(c.recordProps[0], "");
 }
 
+// W26-shaders: a scenario boots with Linux's shader answers ("caps": "linux" in nano_scenario.py).
+TEST(HostConfig, CapsAsLinuxAnswersThem) {
+    HostConfig c;
+    std::string err;
+    ASSERT_TRUE(parseHostConfig(R"({"caps": {"GlobalShaders": true, "ShaderStatusEveryCustomType": true,
+                                             "CustomShaders": false}})",
+                                &c, &err))
+        << err;
+    ASSERT_EQ(c.caps.size(), 3u);
+    EXPECT_TRUE(c.caps[0].first == nanoplat::Cap::GlobalShaders);
+    EXPECT_TRUE(c.caps[0].second);
+    EXPECT_TRUE(c.caps[1].first == nanoplat::Cap::ShaderStatusEveryCustomType);
+    EXPECT_TRUE(c.caps[1].second);
+    EXPECT_TRUE(c.caps[2].first == nanoplat::Cap::CustomShaders);
+    EXPECT_FALSE(c.caps[2].second);
+    ASSERT_TRUE(parseHostConfig(R"({"caps": {"GlobalShaders": false}})", &c, &err)) << err;
+    ASSERT_EQ(c.caps.size(), 1u);
+    EXPECT_FALSE(c.caps[0].second);
+}
+
 TEST(HostConfig, Full) {
     const char* text = R"({
       "events": "/run/e.jsonl", "control": "/run/ctl", "persist_file": "/p/persist.props",
@@ -113,6 +133,8 @@ TEST(HostConfig, Errors) {
         "{\"caps\": {\"Count\": false}}", "{\"settings\": {\"unsupported\": [\"registry\"]}}",
         "{\"settings\": {\"unsupported\": [\"global:\"]}}", "{\"settings\": {\"values\": {\"prop:x\": \"1\"}}}",
         "{\"settings\": {\"values\": {\"global:x\": 1}}}", "{\"settings\": {\"other\": 1}}",
+        // W26-shaders: the shader Caps by their enumerator names, as booleans
+        "{\"caps\": {\"global_shaders\": true}}", "{\"caps\": {\"CustomShaders\": 1}}",
     };
     for (const char* t : bad) {
         HostConfig c;
@@ -178,6 +200,9 @@ TEST(HostPlatform, CreateWiresTheChannel) {
     EXPECT_TRUE(p->boot->nanoOwnsBootScreen());
     ASSERT_TRUE(p->caps != nullptr);  // W6-caps: the defaults, every capability and setting
     EXPECT_TRUE(p->has(nanoplat::Cap::FactoryReset));
+    EXPECT_TRUE(p->has(nanoplat::Cap::GlobalShaders));  // W26-shaders: the firmware's answers
+    EXPECT_FALSE(p->has(nanoplat::Cap::ShaderStatusEveryCustomType));
+    EXPECT_TRUE(p->has(nanoplat::Cap::CustomShaders));
     ASSERT_TRUE(p->settings != nullptr);
     EXPECT_TRUE(p->settings->supports(nanoplat::SettingSource::kGlobal, "airplane_mode_on"));
     ASSERT_TRUE(p->emulators != nullptr);  // W8-EMU: the config's scripted emulators

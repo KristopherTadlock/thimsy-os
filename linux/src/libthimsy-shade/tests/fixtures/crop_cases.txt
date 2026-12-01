@@ -1,0 +1,52 @@
+# The crop projection and the sharp bilinear kernel's inputs (shade_core.h ts_crop_projection,
+# ts_crop_uniforms_make). Read by tests/core_test.c, by tests/android_crop_test.cpp (the proj android
+# rows, against Android's own gammaCropProjection taken from patches/thimsy/0001-thimsy.patch) and by
+# linux/tests/test_global_shaders.py. Each row's comment says how its numbers follow from the
+# filters README's rules, not from the code under test.
+#
+#   proj <crop> <size> <picture w> <picture h> <display w> <display h> -> <game x> <game y> <game w> <game h> <width> <height>
+#   proj ... -> none
+#   unif <crop> <size> <pw> <ph> <dw> <dh> -> <dst x0> <y0> <x1> <y1> | <m0> <m1> <m2> <m3> <m4> <m5> | <scale x> <y> | <clamp x0> <y0> <x1> <y1>
+#   unif ... -> none
+#
+# crop: 4x3 or 8x7. size: android (gammaCropProjection's fixed sizes) or output (question Q2's rule).
+
+# Android's own cases (the filters README): a 4:3 picture whole, 800x600 below 1080 rows.
+proj 4x3 android 640 480 720 720 -> 0 0 640 480 800 600
+# The RG Cube's whole 720x720 frame: its largest centred 4:3 area.
+proj 4x3 android 720 720 720 720 -> 0 90 720 540 800 600
+# 1080p: 1600x1200, a 16:9 frame's centred 4:3 area.
+proj 4x3 android 1920 1080 1920 1080 -> 240 0 1440 1080 1600 1200
+# 8:7 takes a raw 256x224 SNES frame whole (within 5% of 8:7), 800x720.
+proj 8x7 android 256 224 720 720 -> 0 0 256 224 800 720
+proj 8x7 android 1920 1080 1920 1080 -> 240 0 1440 1080 1200 1080
+# Within 5% of 4:3 counts as 4:3 (a 4% wider picture).
+proj 4x3 android 666 480 720 720 -> 0 0 666 480 800 600
+# The output rule gives Android's sizes on 720x720 and at 1080p, and 10/9 of 640x480 there.
+proj 4x3 output 720 720 720 720 -> 0 90 720 540 800 600
+proj 4x3 output 1920 1080 1920 1080 -> 240 0 1440 1080 1600 1200
+proj 8x7 output 1920 1080 1920 1080 -> 240 0 1440 1080 1200 1080
+proj 4x3 output 640 480 640 480 -> 0 0 640 480 711.1111 533.3333
+# 10% wider than 4:3, outside the 5% tolerance: its largest centred 4:3 area, 640x480 at x = 32.
+proj 4x3 android 704 480 720 720 -> 32 0 640 480 800 600
+# The output rule on a 854x480 panel: its largest 4:3 area is 640x480, times 10/9.
+proj 4x3 output 640 480 854 480 -> 0 0 640 480 711.1111 533.3333
+proj 4x3 android 0 480 720 720 -> none
+proj 4x3 android 640 480 0 720 -> none
+
+# The kernel's inputs. A 640x480 picture on a 720x720 display: projected 800x600, centred, 40
+# projected pixels cut each side, 60 black rows above and below.
+unif 4x3 android 640 480 720 720 -> 0 60 720 660 | 0.8 0 32 0 0.8 -48 | 1.25 1.25 | 0.5 0.5 639.5 479.5
+# On a 640x480 panel Android's constants zoom 1.25 and cut 80 columns and 60 rows each side (Q2).
+unif 4x3 android 640 480 640 480 -> 0 0 640 480 | 0.8 0 64 0 0.8 48 | 1.25 1.25 | 0.5 0.5 639.5 479.5
+# 1080p: 160 black columns each side, 60 rows cut top and bottom.
+unif 4x3 android 1920 1080 1920 1080 -> 160 0 1760 1080 | 0.9 0 96 0 0.9 54 | 1.1111111 1.1111111 | 240.5 0.5 1679.5 1079.5
+# The 704x480 picture: the 640x480 area from x = 32, projected 800x600 centred (texel = 0.8 x + 64).
+unif 4x3 android 704 480 720 720 -> 0 60 720 660 | 0.8 0 64 0 0.8 -48 | 1.25 1.25 | 32.5 0.5 671.5 479.5
+# 8:7: the SNES frame whole, 800x720 on 720x720: 40 columns cut each side, every row used, and the
+# texel steps differ per axis (256/800 and 224/720).
+unif 8x7 android 256 224 720 720 -> 0 0 720 720 | 0.32 0 12.8 0 0.3111111 0 | 3.125 3.2142857 | 0.5 0.5 255.5 223.5
+# The output rule on a 854x480 panel: 711.1x533.3 centred, so 71.4 black columns each side and
+# 26.7 rows cut top and bottom (texel = 0.9 x - 64.3, 0.9 y + 24).
+unif 4x3 output 640 480 854 480 -> 71.444444 0 782.55556 480 | 0.9 0 -64.3 0 0.9 24 | 1.1111111 1.1111111 | 0.5 0.5 639.5 479.5
+unif 4x3 android 0 0 720 720 -> none

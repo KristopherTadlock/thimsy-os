@@ -30,7 +30,9 @@ constexpr int kCapCount = static_cast<int>(nanoplat::Cap::Count);
 class FakeCapabilities : public nanoplat::Capabilities {
  public:
     explicit FakeCapabilities(const CapAnswers& answers) {
+        // The firmware's answers (platform/firmware/Capabilities.cpp).
         for (bool& a : answers_) a = true;
+        answers_[static_cast<int>(nanoplat::Cap::ShaderStatusEveryCustomType)] = false;
         for (const auto& a : answers) {
             const int i = static_cast<int>(a.first);
             if (i >= 0 && i < kCapCount) answers_[i] = a.second;
@@ -75,6 +77,9 @@ const char* capName(nanoplat::Cap cap) {
     case Cap::Notifications: return "Notifications";
     case Cap::ArchiveBrowsing: return "ArchiveBrowsing";
     case Cap::ManualViewer: return "ManualViewer";
+    case Cap::GlobalShaders: return "GlobalShaders";
+    case Cap::ShaderStatusEveryCustomType: return "ShaderStatusEveryCustomType";
+    case Cap::CustomShaders: return "CustomShaders";
     case Cap::Count: return "";
     }
     return "";
