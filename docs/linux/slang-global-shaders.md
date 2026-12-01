@@ -15,7 +15,7 @@ Date: 2026-11-30, revised the same day after review, and again for the owner's P
 **Decisions the owner is asked to make** (section 17, each with a recommendation):
 - Q1: ship Android's composition and surface runners together;
 - Q2: leave Nano's Quick Menu unshaded under composition on Android, as on Linux;
-- Q3: native-size rendering on Linux (later, per app);
+- Q3: **answered by OA-75**: shaders see the finished frame only; native resolution is not pursued (7.3);
 - Q4: glslang and SPIRV-Cross, not rslc;
 - Q5: one Custom row;
 - Q6: border wrap by default;
@@ -658,7 +658,7 @@ History and feedback are already in the format-1 runner's design (`GS:194-198`);
 |---|---|---|---|
 | A mode-sized buffer, no plane scaling, picture and bars drawn by the game | RetroArch 1.22.2 `drm_ctx` (mode-sized GBM surface, `drmModeSetCrtc` and `drmModePageFlip`, no plane API; `RA: gfx/drivers_context/drm_ctx.c`:527-545, 829-913); SDL2 2.32.10 KMSDRM (`SDL_kmsdrmvideo.c`:1150-1169) | `Original` = the whole frame, viewport = the whole frame | **the same image as surface,** because the game already scaled to the panel itself. This is Android's RetroArch window case (`GS:158-172`) |
 | A mode-sized buffer of which only the top-left `SRC` rectangle is used, scaled by the plane to `CRTC` | SDL3 3.4.12 atomic with a window smaller than the mode (`SDL_kmsdrmvideo.c`:1736-1752) | `Original` = the `SRC` rectangle at its native size; viewport = the `CRTC` rectangle's size. The hook writes a `CRTC`-sized scanout buffer and commits `SRC` = that whole buffer at the game's `CRTC`, so the shader does the scaling | `Original` = the picture as the display would show it: a first step scales `SRC` into the `CRTC` rectangle of a **mode-sized** image, with the plane's filter (linear), and black bars around it. Viewport = the whole mode. The hook writes a mode-sized scanout buffer and commits it full screen (`SRC` = the whole buffer, `CRTC` = the whole mode). Scanline density and curvature then follow the panel, and a bezel or whole-screen curvature preset covers the bars, as on Android |
-| A buffer smaller than the mode, plane-scaled | Thimsy's own SDL3 or RetroArch with native-size rendering (7.3), any game using `drmModeSetPlane` | as above | as above |
+| A buffer smaller than the mode, plane-scaled | any game using `drmModeSetPlane` with a smaller buffer | as above | as above |
 
 - **The hook change this needs.** It tracks `SRC_X/Y/W/H` and `CRTC_X/Y/W/H` on the primary plane in atomic commits (and `drmModeSetPlane`, which is not interposed today). For surface it allocates its scanout buffer at the `CRTC` size; for composition on a plane-scaled game, at the mode size. It rewrites `SRC` and `CRTC` to match.
 - **Cost.** Composition on a plane-scaled game adds the first scaling step, a single cheap pass, and runs the chain at the mode's size. It runs only while a composition preset is on (OA-69 Q12).
@@ -667,15 +667,12 @@ History and feedback are already in the format-1 runner's design (`GS:194-198`);
   - for the status row;
   - over Nano's home: a composition preset shades Nano's whole frame; what a surface preset does there is question Q12 (the home has no game surface).
 
-### 7.3 Native-size rendering (optional, not in the first build)
+### 7.3 Native resolution: not pursued (OA-75 Q3)
 
-- **Why it would matter.** On Android a standalone emulator's surface may be smaller than the screen *(unverified per emulator)*, so a surface preset sees the game's native picture. On Linux, RetroArch and SDL2 games always present at the mode size, so a surface preset sees an already-scaled picture.
-- **How it would work.** Thimsy's SDL3 and a patched RetroArch `drm_ctx` would allocate the GBM surface at the render size and present it with an atomic commit: `SRC` = the render size, `CRTC` = the aspect-fit rectangle. A surface preset would then get the game's native picture, as on Android.
-- **Costs and limits:**
-  - RetroArch's own menu and OSD would render at that size;
-  - it needs plane scaling (not S922X);
-  - it changes two packages Thimsy otherwise carries unpatched.
-- Question Q3 recommends leaving it out of the first build and offering it later as a per-app option.
+- **The rule, on both builds:** a global shader sees the finished frame the game hands over, at whatever size the game presents it, and nothing more. The owner: "Shaders can only see the finished frame and that will have to do."
+- On Android, a surface preset sees the game's submitted buffer; on Linux, the frame the game presents (7.2). Where an emulator happens to present a smaller-than-screen buffer, that is what the shader gets; Thimsy does not try to make emulators present at native size.
+- **Not done, after research (2026-11-30):** native-size rendering through patched SDL3 or RetroArch; offering fake small display modes in the hook; RetroArch's CRT SwitchRes caught by the hook; handing presets to RetroArch's own shader system; detecting a pixel grid. No Windows tool (ShaderGlass, Magpie, Lossless Scaling, ReShade, Special K) detects native resolution either; they see the window or back buffer and fall back to a manual pixel size.
+- **What stays:** the runner follows the size of each frame it receives and rebuilds its targets when that size changes (5.6), so a game that changes resolution mid-play is handled as a size change.
 
 ### 7.4 Rotation
 
@@ -1039,7 +1036,7 @@ These are targets *(guesses until SL-5 measures them)*, measured as `GS:328-347`
 
 ## 15. Parity: Android against Linux
 
-The last column lists **proposed** exceptions only. None is added to `FEATURE-GAPS.md` yet: each depends on an owner answer (Q2, Q3, Q12, Q13) or on SA0, and is added there, or dropped, when that is settled. `FEATURE-GAPS.md` row Q-15 still says "Not planned", although OA-70 put global shaders in Linux v1; that row's update belongs with OA-70's own follow-up, and it should then point at this design.
+The last column lists **proposed** exceptions only. None is added to `FEATURE-GAPS.md` yet: each depends on an owner answer (Q2, Q12, Q13) or on SA0, and is added there, or dropped, when that is settled. `FEATURE-GAPS.md` row Q-15 still says "Not planned", although OA-70 put global shaders in Linux v1; that row's update belongs with OA-70's own follow-up, and it should then point at this design.
 
 | Feature | Android | Linux | Proposed exception for `FEATURE-GAPS.md` |
 |---|---|---|---|
@@ -1057,7 +1054,7 @@ The last column lists **proposed** exceptions only. None is added to `FEATURE-GA
 | Pass limit | memory budget | memory budget | — (closes `GS:433` divergence 10) |
 | Status for every custom type | yes | yes | — (closes `GS:432` divergence 9) |
 | Parameter values saved per preset in the override file, with Reset to the preset's own (9.6) | yes, from the first Android build that carries the shared Nano change, SA1 at the latest (it works with the old engines too, which read `.shader_params`) | yes, from SL3 | — |
-| Native-size rendering | the emulator's own surface size | not in the first build (7.3): RetroArch and SDL2 games present at the mode size, so a surface preset sees a scaled picture | **proposed,** until Q3's option ships |
+| What a surface preset sees | the emulator's submitted buffer, at the size it chose | the frame the game presents, at the size it chose | none: the same rule on both builds, the finished frame (OA-75 Q3, 7.3) |
 | Custom shader on Nano's home | composition shades the home; a surface preset shows "Applies when a game runs" | the same (Q12) | — |
 | Captures and recompositions | never advance the chain; captures show the last shaded output (8.3) | not applicable: no capture path through the chain | — |
 | Mirror replay, protected layers | handled | not applicable | already listed (`GS:430`, divergence 7) |
@@ -1090,8 +1087,8 @@ The last column lists **proposed** exceptions only. None is added to `FEATURE-GA
    - *Recommended: ship both in one AOSP window (SA1), multi-pass surface included.* The alternative is a temporary rule "absent means composition on Android until the surface runner ships", which breaks OA-72 for a release.
 2. **Q2. Should Android's composition target leave Nano's Quick Menu and button map unshaded, as Linux does?**
    - *Recommended: yes, for parity* (`GS:440-442` Q1). RenderEngine draws Nano's overlay layers after the post-pass. That is a small change in the same dispatch, and it makes "composition" mean "everything but Thimsy's own menus" on both builds.
-3. **Q3. Native-size rendering on Linux.** Should RetroArch and Thimsy's SDL3 present at the game's native size and let the plane scale, so a surface preset sees the native picture, as on Android?
-   - *Recommended: not in the first build. Later, a per-app option in Thimsy's SDL3 and RetroArch's `drm_ctx`* (7.3). Until then, the difference is a proposed `FEATURE-GAPS.md` exception (15).
+3. **Q3. Native-size rendering. Answered by OA-75: not pursued.**
+   - The owner: "Shaders can only see the finished frame and that will have to do." No native-size rendering, fake modes, SwitchRes capture or hand-off to RetroArch's shaders, on either build (7.3). The proposed FEATURE-GAPS exception for it is dropped.
 4. **Q4. glslang and SPIRV-Cross, or rslc?**
    - *Recommended: glslang and SPIRV-Cross for v1.* They are what GammaOS's tree and RetroArch 1.22.2 use. Revisit rslc when a RetroArch release ships it and its GLSL ES output is measured on the corpus. It would make shaderc C and drop two recipes.
 5. **Q5. One Custom row.**
