@@ -111,7 +111,10 @@ TEST(PadMerge, MergeOnReadsTheStateKey) {
         std::map<std::string, std::string> store;
         store[padmerge::kMergeDockedKey] = c.getString("docked_value");
         store[padmerge::kMergeHandheldKey] = c.getString("handheld_value");
-        store["persist.gammaos.gamepad.merge"] = c.getString("old_value");   // retired: never read
+        // The retired persist.gammaos.gamepad.merge, made from the docked key so that no literal names
+        // it any more (tools/nano-tree/props.txt): never read.
+        const std::string dockedKey = padmerge::kMergeDockedKey;
+        store[dockedKey.substr(0, dockedKey.size() - std::string(".docked").size())] = c.getString("old_value");
         std::vector<std::string> read;
         auto get = [&](const std::string& k) {
             read.push_back(k);

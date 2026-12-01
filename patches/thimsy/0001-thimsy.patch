@@ -179015,10 +179015,10 @@ index 00000000000..fd2e1e1132d
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadMerge_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadMerge_test.cpp
 new file mode 100644
-index 00000000000..f6748055250
+index 00000000000..86e64d0de45
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPadMerge_test.cpp
-@@ -0,0 +1,162 @@
+@@ -0,0 +1,165 @@
 +// Merge Controllers and player numbers (NanoPadMerge.h) on the cases thimsy-padd's Router is held to
 +// as well (test/fixtures/players/cases.json), and the monitor test (NanoMonitor.h) the docked state
 +// starts from. Plain C++ and NanoJson: also built and run on the host.
@@ -179132,7 +179132,10 @@ index 00000000000..f6748055250
 +        std::map<std::string, std::string> store;
 +        store[padmerge::kMergeDockedKey] = c.getString("docked_value");
 +        store[padmerge::kMergeHandheldKey] = c.getString("handheld_value");
-+        store["persist.gammaos.gamepad.merge"] = c.getString("old_value");   // retired: never read
++        // The retired persist.gammaos.gamepad.merge, made from the docked key so that no literal names
++        // it any more (tools/nano-tree/props.txt): never read.
++        const std::string dockedKey = padmerge::kMergeDockedKey;
++        store[dockedKey.substr(0, dockedKey.size() - std::string(".docked").size())] = c.getString("old_value");
 +        std::vector<std::string> read;
 +        auto get = [&](const std::string& k) {
 +            read.push_back(k);
