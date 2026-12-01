@@ -148,7 +148,16 @@ driver.
 first frame on one start: the GPU idle with all work done, the emulated CPU
 calling `NtYieldExecution` about 51,000 times a second. The next start
 stalled for 7 seconds the same way (`vCPU starved`), then ran at a steady
-30 fps. No driver errors either time. Not yet tried with MaliSX2.
+30 fps. No driver errors either time. Later in the same run it stalled
+again mid-game: the decoder waited on the game's GPU interrupt handler,
+with all GPU work done. With MaliSX2, Halo 2 played without stalls, so
+PanVK is involved. These runs had the per-submit clean off.
+
+**Open: a lockup.** With the clean back on, Halo 2 on PanVK locked up the
+whole Cube (load average 16 to 17 just before, then a forced restart). The
+restart went through charger mode, which overwrote pstore, so nothing
+recorded the cause. A repeat needs logcat and `/proc/kmsg` streamed to the
+PC while playing.
 
 ## Building
 
