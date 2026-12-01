@@ -144,6 +144,12 @@ ran at 21.3 fps.
 So in that scene the G57 itself is the limit, and PanVK keeps up with Arm's
 driver.
 
+**Open: a stall at game start.** Halo 2 (title `4d530064`) hung after its
+first frame on one start: the GPU idle with all work done, the emulated CPU
+calling `NtYieldExecution` about 51,000 times a second. The next start
+stalled for 7 seconds the same way (`vCPU starved`), then ran at a steady
+30 fps. No driver errors either time. Not yet tried with MaliSX2.
+
 ## Building
 
 The fork's scripts plus a Docker image (`docker/android-build/Dockerfile`
