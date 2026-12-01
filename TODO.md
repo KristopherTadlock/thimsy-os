@@ -521,7 +521,7 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
 - [ ] Phase 1: the vsync watchdog fix (plan §5.5): a 10 s grace, re-arm and vsync toggle after every monitor mode change and connect, first-vsync timing in the log. The same item as "Display plan Step 3's SurfaceFlinger part" in Displays; one fix closes both. **Code done in build 43** (`GammaVsyncWatch.h`, the grace on a power-on too, decision refresh-P1; `tests/unit/test_surfaceflinger_vsync.py`).
   - [x] Code (build 43), a switch to a new size counted as a mode switch too.
   - [ ] Device test (plan §8, Phase 1, steps 1-5).
-- [ ] Phase 2: kernel 1080p50 (VIC 31) and 1080p100 (VIC 64) records, a highest-rate field in the EDID gate (LISTED), code space; `test_vendor_patches.py`. vendor_dlkm write needs the owner's approval. **Code done in build 43** as a test module only: `REFRESH_MODES=1` (SYSTEM_IMG builds) writes `sprd_drm.py`'s `REFRESH_SHA256` module (`8d85f3fc...`); the default keeps MOD-Y1-E. Tests in `tests/unit/test_sprd_drm_refresh.py`.
+- [ ] Phase 2: kernel 1080p50 (VIC 31) and 1080p100 (VIC 64) records, a highest-rate field in the EDID gate (LISTED), code space; `test_vendor_patches.py`. vendor_dlkm write needs the owner's approval. **Code done in build 43** as a test module only: `REFRESH_MODES=1` (SYSTEM_IMG builds) writes `sprd_drm.py`'s `REFRESH_SHA256` module (`f9a237f2...`, with fix F); the default keeps the release's module (MOD-Y1-E with fix F). Tests in `tests/unit/test_sprd_drm_refresh.py`.
   - [x] Code (build 43): the test module, off by default (refresh-D3).
   - [ ] Device test (plan §8, Phase 2, steps 1-7), with the owner's approval for each vendor_dlkm write.
   - [ ] The owner's call on shipping it (`REFRESH = True` in `sprd_drm.py`).
