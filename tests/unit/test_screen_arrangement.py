@@ -8,6 +8,7 @@ is in (a tree synced to an older patch would otherwise test the old code and pas
 """
 import hashlib
 import os
+import re
 import shutil
 import tempfile
 
@@ -16,7 +17,7 @@ from tests import util
 REL_DISPLAY = "frameworks/base/services/core/java/com/android/server/display"
 REL_CHECK = "frameworks/base/cmds/gammaos-nano/test/java/GammaosScreenArrangementCheck.java"
 PATCH = os.path.join(util.ROOT, "patches", "thimsy", "0001-thimsy.patch")
-SOURCES = (REL_DISPLAY + "/GammaosScreenArrangement.java", REL_CHECK)
+SOURCES = (REL_DISPLAY + "/GammaosScreenArrangement.java", REL_DISPLAY + "/GammaosEdid.java", REL_CHECK)
 
 
 def new_file(patch, rel):
@@ -140,3 +141,130 @@ class ScreenArrangement(util.TestCase):
         finally:
             util.AOSP = old_aosp
             util.rmtree(tree)
+
+
+def section_post(patch, rel):
+    """REL's section of PATCH as it reads after the patch: its + and context lines without their
+    first column, hunk by hunk (a hunk starts a new line), or None when PATCH has no section for REL."""
+    lines, inside, found = [], False, False
+    for line in patch.split("\n"):
+        if line.startswith("diff --git "):
+            if inside:
+                break
+            inside = found = line == f"diff --git a/{rel} b/{rel}"
+        elif inside and not line.startswith(("+++", "---")) and line[:1] in ("+", " "):
+            lines.append(line[1:])
+        elif inside and line.startswith("@@ "):
+            lines.append("")
+    return "\n".join(lines) + "\n" if found else None
+
+
+def block(text, start, end):
+    """TEXT from START up to the first END after it."""
+    at = text.index(start)
+    return text[at:text.index(end, at)]
+
+
+class CrashGuardWiring(util.TestCase):
+    """The monitor-mode crash guard's halves that no Java check sees: init's shutdown trigger writes
+    CLEAN_END_FILE with the power-hold mark the display service reads; every power-button hold marks
+    its shutdown first; system_server settles the markers before any monitor connects; and the
+    changes that apply a new mode mark it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.patch = util.slurp(PATCH, text=True)
+        cls.arrangement = new_file(cls.patch, REL_DISPLAY + "/GammaosScreenArrangement.java")
+
+    def constant(self, name):
+        m = re.search(r'static final String %s = "([^"]*)";' % name, self.arrangement)
+        self.assertIsNotNone(m, name)
+        return m.group(1)
+
+    def post(self, rel):
+        text = section_post(self.patch, rel)
+        self.assertIsNotNone(text, f"the patch has no section for {rel}")
+        return text
+
+    def test_init_writes_what_the_display_service_reads(self):
+        name, clean, prop = (self.constant(n) for n in ("CLEAN_END_FILE", "CLEAN_END_TEXT", "POWER_HOLD_PROP"))
+        self.assertEqual(clean, "power_hold=0")
+        self.assertEqual(prop, "sys.gammaos.power_hold")
+        init = self.post("system/core/rootdir/init.rc")
+        # The default (no hold) is the clean text; a hold's 1 is not.
+        self.assertIn(f"\non shutdown\n    write /data/system/{name} power_hold=${{{prop}:-0}}\n", init)
+        self.assertIn("static boolean isCleanEnd(String text)", self.arrangement)
+        dms = self.post(REL_DISPLAY + "/DisplayManagerService.java")
+        settle = block(dms, "    private void gammaosSettleApplyingLocked() {", "\n    }\n")
+        self.assertIn("GammaosScreenArrangement.CLEAN_END_FILE", settle)
+        self.assertIn("GammaosScreenArrangement.isCleanEnd(text)", settle)
+        # A clean end, or a crash known to be outside any mode, only clears the markers; another
+        # crash outside the display code keeps them a bounded number of times (test_boot_monitor.py).
+        # A power-button hold leaves no crash file, so it is neither.
+        self.assertIn("store.settle(cleanEnd || knownCrash, crash != null)", settle)
+
+    def test_the_display_service_can_read_what_init_writes(self):
+        # init's write builtin creates the file root:root 0600 (WriteFile's fixed mode), and
+        # system_server runs as uid system with no DAC capability: right after the write, the same
+        # trigger hands the file to system, or every clean end reads as a crash.
+        name = self.constant("CLEAN_END_FILE")
+        init = self.post("system/core/rootdir/init.rc")
+        path = f"/data/system/{name}"
+        trigger = block(init, "\non shutdown\n", "\n\n")
+        lines = [l.strip() for l in trigger.splitlines() if l.strip()]
+        write = next(i for i, l in enumerate(lines) if l.startswith(f"write {path} "))
+        self.assertEqual(lines[write + 1], f"chown system system {path}")
+        self.assertEqual(lines[write + 2], f"chmod 0600 {path}")
+        # Nothing else in the patch's init.rc touches it (a later chown or chmod to root would undo it).
+        self.assertEqual(init.count(path), 3)
+        # A file it cannot read is named as such (an AccessDeniedException), and still counts as a crash.
+        dms = self.post(REL_DISPLAY + "/DisplayManagerService.java")
+        settle = block(dms, "    private void gammaosSettleApplyingLocked() {", "\n    }\n")
+        self.assertLess(settle.index("catch (java.nio.file.AccessDeniedException e)"),
+                        settle.index("catch (java.io.IOException | RuntimeException e)"))
+
+    def test_every_power_hold_marks_its_shutdown(self):
+        pwm = block(self.post("frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java"),
+                    "private final Runnable mNanoPowerOff = () -> {", "\n    };\n")
+        self.assertLess(pwm.index('SystemProperties.set("sys.gammaos.power_hold", "1");'),
+                        pwm.index("mWindowManagerFuncs.shutdown("))
+        nano = block(self.post("frameworks/base/cmds/gammaos-nano/NanoMenuInput.cpp"),
+                     "void NanoMenu::powerHoldTick() {", "\n}\n")
+        self.assertLess(nano.index('property_set("sys.gammaos.power_hold", "1");'),
+                        nano.index('prepareShutdown("shutdown");'))
+        watch = new_file(self.patch, "frameworks/base/cmds/gammaos-nano/powerwatch/nano_powerwatch.cpp")
+        self.assertLess(watch.index('SetProperty("sys.gammaos.power_hold", "1");'),
+                        watch.index('SetProperty("sys.powerctl", "shutdown,powerkey");'))
+        self.assertEqual(watch.count('SetProperty("sys.powerctl"'), 1)
+
+    def test_markers_are_settled_before_any_monitor_connects(self):
+        dms = self.post(REL_DISPLAY + "/DisplayManagerService.java")
+        # onStart: loadStableDisplayValuesLocked is called there only. The framework-crash watch
+        # (bootmonitor) is set up between the two, also before any monitor connects.
+        self.assertIn("            loadStableDisplayValuesLocked();\n"
+                      "            gammaosSettleApplyingLocked();\n"
+                      "        }\n"
+                      "        // GammaOS: before any monitor connects, so a crash after one does is seen.\n"
+                      "        gammaosWatchFrameworkCrash();\n"
+                      "        mHandler.sendEmptyMessage(MSG_REGISTER_DEFAULT_DISPLAY_ADAPTERS);\n", dms)
+
+    def test_new_modes_are_marked(self):
+        dms = self.post(REL_DISPLAY + "/DisplayManagerService.java")
+        forget = block(dms, "    String gammaosForgetMonitorModes() {", "\n    }\n")
+        self.assertIn("gammaosMarkApplyingLocked(device);", forget)
+        auto = block(dms, "    String gammaosAutoMonitorMode() {", "\n    }\n")
+        self.assertIn("gammaosMarkApplyingLocked(device);", auto)
+        connected = block(dms, "    private void gammaosMonitorConnectedLocked(DisplayDevice device) {", "\n    }\n")
+        self.assertIn("gammaosMarkApplyingLocked(device);", connected)
+        listener = block(dms, "private final class GammaosMonitorListener", "\n    }\n")
+        changed = block(listener, "public void onDisplayDeviceChangedLocked(DisplayDevice device, int diff) {",
+                        "\n        }\n")
+        self.assertIn("gammaosHeldChangedLocked(device);", changed)
+        held = block(dms, "    private void gammaosHeldChangedLocked(DisplayDevice device) {", "\n    }\n")
+        self.assertIn("gammaosMarkApplyingLocked(device);", held)
+
+    def test_section_post(self):
+        patch = ("diff --git a/x/B.java b/x/B.java\nindex 2222222..3333333 100644\n"
+                 "--- a/x/B.java\n+++ b/x/B.java\n@@ -1,2 +1,2 @@\n keep\n-a\n+b\n@@ -9 +9 @@\n-c\n+d\n")
+        self.assertEqual(section_post(patch, "x/B.java"), "\nkeep\nb\n\nd\n")
+        self.assertIsNone(section_post(patch, "x/C.java"))

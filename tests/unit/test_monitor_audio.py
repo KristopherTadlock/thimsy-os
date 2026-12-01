@@ -101,10 +101,11 @@ class MonitorAudio(util.TestCase):
         # Off by default: the monitor keeps the sound, as before.
         self.assertEqual(m.group(2), monitor)
         self.assertEqual(m.group(3), f"{monitor}:Monitor,{speakers}:Built-in Speakers")
-        # The row is in the External Display list, after Controller Screen.
+        # The row is in the External Display list, after the monitor's Output Resolution rows
+        # (Controller Screen, which was between them, is gone: dual_screen_43_plan.md 4.3).
         body = menu[menu.index("void NanoMenu::buildExternalDisplaySubmenu("):]
         body = body[:body.index("\n}\n")]
-        self.assertRegex(body, r'gpLeaf\(out, "Controller Screen".*\n(.*\n)?\s*gpLeaf\(out, '
+        self.assertRegex(body, r'monitorModeRows\(out, QA_MONITOR_MODE, false\);\n\s*gpLeaf\(out, '
                                r'"Audio Output", nullptr, \d+\);\n\s*out\.items\.back\(\)\.desc = "')
         # A rebuilt list keeps the cursor on Audio Output, not on the first row that isn't a mode.
         self.assertIn("it.kind != PS3_QUICK && it.label == keepLabel", menu)

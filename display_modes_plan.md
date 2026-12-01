@@ -185,7 +185,7 @@ For each mode:
 7. Revert paths: let the 15 s timer run out; press B; unplug during a trial; reboot during a trial (must come back at Auto); `forget`.
 8. Re-plug three times and plug into a different dock: the stored mode comes back, or Auto if the new link can't carry it (Step 1A check). Re-plug from an HBR2 hub to an HBR-only adapter: the list shrinks to what HBR carries (`Link training succeeded rate=1`).
 9. After each mode switch and revert, the monitor keeps hardware vsync: no `GammaOS: no composer vsync from monitor` in logcat.
-10. Boot docked with a kept mode: it comes back. Then restart the framework (`adb shell stop; adb shell start`) within 20 s of a connect: the applying marker must make the next connect use Auto and drop the stored mode. Unplug and re-plug within 20 s of a connect: the stored mode must come back. Boot docked with a kept mode and check `/data/system/gammaos_monitor_modes.txt` has no `applying` line 20 s after the monitor shows its mode.
+10. Boot docked with a kept mode (only once the boot-with-monitor crash loop is known fixed): it comes back. The guard against a mode that crashes the Cube is tested as auto_native_resolution_plan.md's step 10 describes: a crash, or the power button held to shut down, within 20 s of a connect leaves the applying marker, and the next system_server start drops the stored mode (the monitor comes up at Auto). Never test it with `adb shell stop`/`start`: that has hung the Cube. Unplug and re-plug within 20 s of a connect: the stored mode must come back. Boot docked with a kept mode and check `/data/system/gammaos_monitor_modes.txt` has no `applying` line 20 s after the monitor shows its mode.
 
 Per-mode specifics:
 - **1440p60:** pixelpll at 2173.5 MHz (CVT-RB); full range.
@@ -200,6 +200,7 @@ Taken for test 40: `usb_c_dock_plan.md` section 12.
 1. Expose modes in the kernel (Step 1B, one word in `sprd_drm.py`) rather than patching the vendor composer in vendor_a? Recommended: kernel.
 2. Add the link-bandwidth check (Step 1A)? With 1000 or 970 (audio headroom)?
 3. Auto: stay at 1080p60 in the first build (stage 1) and move to "native at about 60 Hz" only after device tests, or change the default now?
+   Answered: stage 1 in test 42; build 43 moves Auto to the native resolution (auto_native_resolution_plan.md).
 4. 4K30: show it in the first build (relying on confirm-and-revert), or hide 3840x2160 until RGB bypass has been seen working? Hide DCI 4096x2160 always, or allow it when it is the monitor's native mode?
 5. 1440p60 at a non-2673 MHz pixelpll rate: ship if it works on one monitor, or wait for more?
 6. Remember the mode per monitor only, or per monitor and per display mode (Docked / Dual Screen / Mirror)?

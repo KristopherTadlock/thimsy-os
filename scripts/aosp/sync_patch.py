@@ -77,6 +77,20 @@ def plan(tree, base, patch):
     fd, index = tempfile.mkstemp(prefix="thimsy-index-")
     os.close(fd)
     os.unlink(index)  # git read-tree makes it
+    try:
+        return plan_index(tree, base, patch, index)
+    except BaseException:
+        # A patch that does not apply (or any other failure) leaves no index behind in the temp
+        # folder: the AOSP tree's is tens of megabytes.
+        try:
+            os.unlink(index)
+        except FileNotFoundError:
+            pass
+        raise
+
+
+def plan_index(tree, base, patch, index):
+    """plan()'s work, in the temporary index INDEX."""
     git(tree, "read-tree", base, index=index)
     git(tree, "apply", "--cached", "--whitespace=nowarn", os.path.abspath(patch), index=index)
 

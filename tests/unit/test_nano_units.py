@@ -1,6 +1,15 @@
-"""Nano's USB-C role helper (NanoTypec), its monitor mode helper (NanoMonitorMode) and its sync of
-emulator settings with the card (NanoEmuSync), with their AOSP unit tests (test/unit/*_test.cpp),
-built with g++ and run on the host against a small stand-in for GoogleTest (tests/fixtures/nano_gtest).
+"""Nano's USB-C role helper (NanoTypec), what keeps its USB link to a computer steady under a file
+transfer (NanoUsbGuard), its monitor mode helper (NanoMonitorMode), its sync of
+emulator settings with the card (NanoEmuSync), its line breaking (NanoTextWrap) and dual screen
+mode's screen choice (NanoScreenChoice, a header only) and display target (NanoDisplayTarget), with
+their AOSP unit tests
+(test/unit/*_test.cpp), built with g++ and run on the host against a small stand-in for GoogleTest
+(tests/fixtures/nano_gtest). So are the copy engine behind the microSD moves (NanoFileJob) with its
+end-to-end test (test/e2e), and where a move takes an emulator's files from (NanoAppFiles) with its
+unit test, built with tests/fixtures/nano_filejob's stand-ins for Android's log, ids, translations
+and NanoScraper.h. And a card's ES-DE folder used whatever the moves do (NanoSdAdopt), with its unit
+test and NanoJson, and Nano mode's pop-ups (NanoPrompt) with theirs, and the hotkey combo
+(NanoHotkeyCombo.h) with its test and the devkeys cases.
 The sources are the files patches/thimsy/0001-thimsy.patch creates, what the release ships (an AOSP
 tree's copy only where it is exactly the patch's result).
 And nothing in the patch or the mods touches the
@@ -20,8 +29,38 @@ GTEST = os.path.join(util.TESTS, "fixtures", "nano_gtest")
 # Each program: the helper's sources and its test.
 PROGRAMS = {
     "typec": ("NanoTypec.h", "NanoTypec.cpp", "test/unit/NanoTypec_test.cpp"),
+    "usbguard": ("NanoUsbGuard.h", "NanoUsbGuard.cpp", "test/unit/NanoUsbGuard_test.cpp"),
     "monitor_mode": ("NanoMonitorMode.h", "NanoMonitorMode.cpp", "test/unit/NanoMonitorMode_test.cpp"),
     "emusync": ("NanoEmuSync.h", "NanoEmuSync.cpp", "test/unit/NanoEmuSync_test.cpp"),
+    "textwrap": ("NanoTextWrap.h", "NanoTextWrap.cpp", "test/unit/NanoTextWrap_test.cpp"),
+    "screenchoice": ("NanoScreenChoice.h", None, "test/unit/NanoScreenChoice_test.cpp"),
+    "displaytarget": ("NanoDisplayTarget.h", "NanoDisplayTarget.cpp", "test/unit/NanoDisplayTarget_test.cpp"),
+}
+# Programs of several sources: the helpers (as Soong builds Nano, -Wextra on top) and the test.
+# NanoBiosUtil needs the BIOS catalogue, which needs OpenSSL and zlib (the host's OpenSSL 3 calls
+# the SHA1_* functions BoringSSL keeps deprecated).
+FILEJOB_STUBS = os.path.join(util.TESTS, "fixtures", "nano_filejob", "stubs")
+ENGINE_HEADERS = ("NanoAppFiles.h", "NanoBiosUtil.h", "NanoBiosCatalog.h", "NanoFileJob.h", "test/unit/nano_test_fs.h",
+                  "test/unit/nano_test_util.h")
+ENGINE_HELPERS = ("NanoAppFiles.cpp", "NanoBiosUtil.cpp", "NanoBiosCatalog.cpp")
+# Linked into those programs: a sync() that flushes nothing. A global sync() on a build host (a WSL
+# VM's 9P and FUSE mounts) can wait for good on a drive that never answers, and a test stuck in it
+# can't be killed (the copy engine's own flush goes through Hooks::syncAll, which its test sets).
+NO_SYNC = os.path.join(util.TESTS, "fixtures", "nano_filejob", "nosync.cpp")
+MULTI = {
+    "filejob": (ENGINE_HELPERS + ("NanoFileJob.cpp",), "test/e2e/NanoFileJob_e2e_test.cpp"),
+    "appfiles": (ENGINE_HELPERS, "test/unit/NanoAppFiles_test.cpp"),
+}
+# Programs of several sources that need only the C++ library: their headers, helpers and test.
+PLAIN = {
+    "sdadopt": (("NanoJson.h", "NanoSdAdopt.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
+                ("NanoJson.cpp", "NanoSdAdopt.cpp"), "test/unit/NanoSdAdopt_test.cpp"),
+    "prompt": (("NanoJson.h", "NanoTextWrap.h", "NanoPrompt.h"), ("NanoJson.cpp", "NanoTextWrap.cpp", "NanoPrompt.cpp"),
+               "test/unit/NanoPrompt_test.cpp"),
+    # The hotkey combo (NanoHotkeyCombo.h, a header only), on the cases PhoneWindowManager's resolver
+    # is held to (test/fixtures/devkeys/cases.json, written where nano_test_util.h finds it).
+    "hotkeycombo": (("NanoJson.h", "NanoHotkeyCombo.h", "test/unit/nano_test_util.h",
+                     "test/fixtures/devkeys/cases.json"), ("NanoJson.cpp",), "test/unit/NanoHotkeyCombo_test.cpp"),
 }
 # dwc3's debugfs mode file (/sys/kernel/debug/25100000.dwc3/mode): a read while the controller is
 # runtime-suspended panics the kernel (usb_c_dock_plan.md R6), and a write races its state machine.
@@ -34,6 +73,20 @@ def nano_sources(rels, patch_text):
     return [arrangement.shipped_text(patch_text, f"{NANO}/{rel}") for rel in rels]
 
 
+def sources_or_skip(case, rels, patch_text):
+    """nano_sources, for a test that builds them. A file the patch does not create, with no AOSP tree
+    that has it (a GammaOS file the patch only changes, such as NanoJson.cpp, in a checkout without
+    the tree: the PAC build's test gate in Docker), skips the test; a tree whose copy is not what the
+    patch leaves there (synced to another patch, or edited) fails it."""
+    texts = nano_sources(rels, patch_text)
+    for rel, text in zip(rels, texts):
+        if text is None:
+            if not os.path.isfile(os.path.join(util.AOSP, NANO, rel)):
+                case.skipTest(f"the patch only changes {rel}, and there is no AOSP tree with it at {util.AOSP}")
+            case.fail(f"the AOSP tree's {rel} is not what the patch leaves there (a tree synced to another patch?)")
+    return texts
+
+
 class HostTests(util.TestCase):
     def build_and_run(self, name):
         gxx = shutil.which("g++")
@@ -43,20 +96,23 @@ class HostTests(util.TestCase):
         work = tempfile.mkdtemp(prefix="thimsy-nano-")
         try:
             files = []
-            for rel, text in zip(PROGRAMS[name], nano_sources(PROGRAMS[name], patch)):
-                self.assertIsNotNone(text, f"neither the AOSP tree nor the patch has {rel}")
+            rels = [rel for rel in PROGRAMS[name] if rel]
+            for rel, text in zip(rels, sources_or_skip(self, rels, patch)):
                 dest = os.path.join(work, rel)
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
                 with open(dest, "w", encoding="utf-8") as f:
                     f.write(text)
                 files.append(dest)
             exe = os.path.join(work, name)
-            # The helper as Soong builds Nano (-Wall -Werror), with -Wextra on top; the test as the
-            # unit test module builds it.
-            self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-c", files[1],
-                                    "-o", exe + ".o"], timeout=300))
+            objs = []
+            if len(files) == 3:
+                # The helper as Soong builds Nano (-Wall -Werror), with -Wextra on top; the test as the
+                # unit test module builds it. A header-only helper comes with its test.
+                self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-c", files[1],
+                                        "-o", exe + ".o"], timeout=300))
+                objs.append(exe + ".o")
             self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror", "-I", GTEST, "-I", work,
-                                    files[2], exe + ".o", "-o", exe], timeout=300))
+                                    files[-1]] + objs + ["-o", exe], timeout=300))
             proc = self.assertOk(util.run([exe]))
             self.assertRegex(proc.stdout, r"\n\d+ tests, 0 failed\n$")
             self.assertNotIn("FAILED", proc.stdout)
@@ -64,10 +120,160 @@ class HostTests(util.TestCase):
         finally:
             util.rmtree(work)
 
+    def build_and_run_multi(self, name):
+        if not all(os.path.isfile(f"/usr/include/{h}") for h in ("openssl/sha.h", "openssl/md5.h", "zlib.h")):
+            self.skipTest("OpenSSL's or zlib's headers aren't installed")
+        helpers, test = MULTI[name]
+        return self.build_and_run_sources(name, ENGINE_HEADERS, helpers, test, ["-lcrypto", "-lz"])
+
+    def build_and_run_plain(self, name):
+        headers, helpers, test = PLAIN[name]
+        return self.build_and_run_sources(name, headers, helpers, test, [])
+
+    def build_and_run_sources(self, name, headers, helpers, test, libs):
+        gxx = shutil.which("g++")
+        if not gxx:
+            self.skipTest("g++ isn't on PATH")
+        rels = list(headers) + list(helpers) + [test]
+        work = tempfile.mkdtemp(prefix="thimsy-nano-")
+        try:
+            for rel, text in zip(rels, sources_or_skip(self, rels, util.slurp(PATCH, text=True))):
+                dest = os.path.join(work, rel)
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                with open(dest, "w", encoding="utf-8") as f:
+                    f.write(text)
+            objs = []
+            for rel in helpers:
+                obj = os.path.join(work, os.path.basename(rel) + ".o")
+                extra = ["-Wno-deprecated-declarations"] if rel == "NanoBiosCatalog.cpp" else []
+                self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Wextra", "-Werror"] + extra
+                                       + ["-I", FILEJOB_STUBS, "-c", os.path.join(work, rel), "-o", obj], timeout=300))
+                objs.append(obj)
+            exe = os.path.join(work, name)
+            self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror", "-I", GTEST, "-I", FILEJOB_STUBS, "-I", work,
+                                    "-I", os.path.join(work, "test", "unit"), os.path.join(work, test), NO_SYNC] + objs
+                                   + libs + ["-pthread", "-o", exe], timeout=300))
+            proc = self.assertOk(util.run([exe], timeout=300))
+            self.assertRegex(proc.stdout, r"\n\d+ tests, 0 failed\n$")
+            self.assertNotIn("FAILED", proc.stdout)
+            return proc
+        finally:
+            util.rmtree(work)
+
+    def test_filejob(self):
+        """The copy engine end to end (all of test/e2e/NanoFileJob_e2e_test.cpp). Move Emulator Files
+        (groupsApart): an emulator with no room, a folder that cannot be read, a file that does not
+        copy or a setting that cannot be changed is left as it was and the others move, each named
+        with why; games are left out and not counted; the room check counts only what is copied.
+        The owner's card of test 42: Azahar's folder is the card's 3DS games folder, so it is on the
+        card already and the move leaves it as it was; Azahar on internal storage moves only its own
+        folders. A card that fills up part way, no emulator that copies, and a folder that is missing."""
+        proc = self.build_and_run_multi("filejob")
+        for name in ("FileJob.MoveKeepsTheCardsCopyAndBacksUpTheOriginal", "FileJob.SpaceCheckStopsBeforeAnythingIsCopied",
+                     "EmuMove.NoRoomForOneEmulatorMovesTheOthers", "EmuMove.TheNextEmulatorStillGetsTheRoomOneLeft",
+                     "EmuMove.WithoutGroupsApartNoRoomStillStopsEverything", "EmuMove.NoRoomForAnyLeavesEverythingAsItWas",
+                     "EmuMove.AnUnreadableEmulatorFolderLeavesTheOthersToMove",
+                     "EmuMove.AFileThatDoesNotCopyLeavesOnlyItsEmulator",
+                     "EmuMove.AnEmulatorThatCannotBePointedAtTheCardKeepsItsFiles", "EmuMove.GamesAreLeftOutAndNotCounted",
+                     "EmuMove.AzaharsFolderOnTheCardIsLeftThere", "EmuMove.AzaharMovesOnlyItsOwnFolders",
+                     "EmuMove.TheCardFillingUpPartWayKeepsWhatDidNotCopy",
+                     "EmuMove.NoEmulatorThatCopiesLeavesEverythingAsItWas", "EmuMove.AMissingFolderIsNamedAsMissing",
+                     "EmuMove.AnEmulatorLeftOutMakesNoFoldersOnTheCard"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_appfiles(self):
+        """Where a move takes an emulator's files from (all of test/unit/NanoAppFiles_test.cpp): the
+        volume of every spelling of a folder (/storage/<id>, /mnt/media_rw/<id>, a folder picked through
+        Android), a card id in any case, whether a folder is on the card a move goes to (left there) or
+        in its emulator_config (moved before), Azahar's own folders and each emulator's game extensions."""
+        proc = self.build_and_run_multi("appfiles")
+        for name in ("SdSourceRoot.AcceptsEverySpellingOfSharedStorageAndCards", "SdVolume.EverySpellingOfACard",
+                     "SdVolume.SameVolume", "SdVolume.AFakeRootsCard", "SdCardPlace.AFolderOnTheCardIsLeftThere",
+                     "SdCardPlace.AFakeRootsCard", "AzaharMove.OnlyItsOwnFolders",
+                     "AzaharMove.GameExtensions"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_sdadopt(self):
+        """A card's ES-DE folder used whatever the moves do (all of test/unit/NanoSdAdopt_test.cpp): a
+        damaged file is set aside beside itself (index.json.damaged-<date>), never over another; Nano's
+        item files merge with the card's, the card's entries winning; a damaged index is set aside and
+        started again, one only unread (the card going out) is kept. Keep ES-DE on the microSD card
+        waits for its card, is done once (or each time the card comes back after a failed move), and
+        setup and the home use the card's folder as it is when their move does not go through; a
+        cancel is never tried again. A device set up before build 43 takes its card's folder as it is.
+        The owner's card of test 42 (damaged index, empty names, the Roms systems): build 43 takes it
+        by itself, nothing moved, and nothing on it is written over. A safety copy (WatermelonDS's
+        layouts.json.bak) never goes over an earlier one that holds something else."""
+        proc = self.build_and_run_plain("sdadopt")
+        for name in ("SdAdopt.SetAsideNameIsBesideTheFile", "SdAdopt.SetAsideKeepsTheBytesAndNeverWritesOverAFile",
+                     "SdAdopt.SetAsideLeavesWhatIsNotAFile", "SdAdopt.SetAsideIfSameLeavesAFileWrittenSince",
+                     "SdAdopt.MergeKeepsTheCardsEntries", "SdAdopt.ADamagedCardCopyIsNotMerged", "SdAdopt.IndexVerdict",
+                     "SdAdopt.SetupUsesTheCardsFolderWhenItsMoveFails", "SdAdopt.TheChoiceWaitsForItsCard",
+                     "SdAdopt.ADeviceSetUpBeforeTakesOnlyACardOfNanosStore",
+                     "SdAdopt.AHomeMoveThatDoesNotGoThroughUsesTheCardsFolder", "SdAdopt.OwnersCardOfTest42",
+                     "SdAdopt.AMoveThatFailsIsTriedAgainWhenTheCardComesBack",
+                     "SdAdopt.KeepNameNeverWritesOverAnEarlierCopy"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_prompt(self):
+        """Nano mode's pop-ups (all of test/unit/NanoPrompt_test.cpp): the request and its checks, the
+        replies, Allow only by a fresh press after arming with focus starting on Deny, B and timeouts
+        deny, and the layout at 640x480 with the longest values (nano_systemui_plan.md 5.2.5)."""
+        proc = self.build_and_run_plain("prompt")
+        for name in ("Prompt.RefusesABadRequest", "Prompt.UntrustedTextIsCleanedAndCut",
+                     "Prompt.AllowNeedsAPressAndReleaseAfterArming", "Prompt.BAndDenyAnswerAtOnce",
+                     "Prompt.TouchNeedsPressAndLiftAfterArming", "Prompt.ArmingAndExpiry",
+                     "Prompt.LayoutFits640x480WithLongestValues", "Prompt.LongValuesAreCutFirst",
+                     "Prompt.RepliesFitTheProperty", "Prompt.OnlyANanoProcessOwnsThePopUps"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_hotkey_combo(self):
+        """The hotkey combo (all of test/unit/NanoHotkeyCombo_test.cpp, hotkey_combo_plan.md): what the
+        setting and the old Start + Select Hotkeys switch resolve to, L3 + R3 only with stick clicks;
+        the chord over a game (both buttons from one controller, L3 + R3 within 200 ms, hotkeys, the
+        hold, a lost key-up, a combo that changed); and RetroArch's menu combo, moved off L3 + R3 and
+        put back only where Nano moved it."""
+        proc = self.build_and_run_plain("hotkeycombo")
+        for name in ("HotkeyCombo.ResolveSharedCases", "HotkeyCombo.ButtonsAndSlots", "HotkeyCombo.ChordSharedCases",
+                     "HotkeyCombo.ResetKeepsThePair", "HotkeyCombo.RetroArchMenuComboSharedCases"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
     def test_typec(self):
+        """And the dock notices (item docknotice, build 43): a dock the Cube powers that sets up
+        DisplayPort but gives no picture, and one that lost its PD contract, each once per plug-in."""
         proc = self.build_and_run("typec")
         for name in ("Typec.LeavesDocksAlone", "Typec.ADockBackDuringTheTryEndsIt",
-                     "Typec.FindsThePdPortByWhatItCanDo", "Typec.PicksThePortThatNegotiates"):
+                     "Typec.FindsThePdPortByWhatItCanDo", "Typec.PicksThePortThatNegotiates",
+                     "Typec.ANewPartnerGetsTimeToEnumerateFirst", "Typec.AComputerWaitsForTheUsbMode",
+                     "Typec.TheUsbModeHoldsTheTryBack", "Typec.NothingIsTriedWhileAsleep",
+                     "Typec.AFullBatteryLeavesAChargerAlone", "Typec.SwapAsksAPoweredDockOnce",
+                     "Typec.SwapIsNotAskedOtherwise", "Typec.SwapEndsInTheRoles", "Typec.SwapOffUntilARestart",
+                     "Typec.SwapOncePerPlugInAndNotTooOften", "Typec.SwapNeverLoopsWithADockThatFails",
+                     "Typec.SwapReadsTheIdentityAndTheAdbLink", "Typec.NoticeReadsTheDisplayPortMode",
+                     "Typec.NoticeTheDockNeedsItsCharger",
+                     "Typec.NoticeNotShownOtherwise", "Typec.NoticeWaitsForTheScreen",
+                     "Typec.NoticePlugTheDockInAgain", "Typec.NoticeOncePerPlugIn"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_usbguard(self):
+        """MTP writes that failed partway (owner bug 1, build 43): a blip of the cable flag is no
+        unplug, the watchdog wants two checks and leaves a moving transfer alone, a transfer counts
+        as activity until 20 s after it, and the clocks stay up with the screen off meanwhile. And
+        (item nanousb): a copy to the Cube that stopped for good is reset once, never a slow card or
+        a finished copy; card scans wait while a computer writes; File Transfer is set up only on a
+        steady device port, never docked; a dock plugged in while asleep wakes the Cube, and a
+        controller's button wakes a docked one."""
+        proc = self.build_and_run("usbguard")
+        for name in ("UsbGuard.ABlipOfTheCableFlagIsNoUnplug", "UsbGuard.AComputerStillOnTheLinkIsNoUnplug",
+                     "UsbGuard.TheWatchdogWantsTwoChecks", "UsbGuard.TheWatchdogLeavesAMovingTransferAlone",
+                     "UsbGuard.ATransferIsActivity", "UsbGuard.ActivityEndsAtOnceWhenTheLinkGoes",
+                     "UsbGuard.TheClocksStayUpWhileMtpIsInUse", "UsbGuard.AStuckReceiveIsResetOnce",
+                     "UsbGuard.ASlowCardIsNoStall", "UsbGuard.AFinishedCopyIsNoStall",
+                     "UsbGuard.AStallNeedsTheLinkAndOneHost", "UsbGuard.AResetIsNotRepeatedSoon",
+                     "UsbGuard.CardScansWaitWhileAComputerWrites", "UsbGuard.OnlyMtpsThreadsCount",
+                     "UsbGuard.AppsStorageTrafficIsNoTransfer", "UsbGuard.ReadsTheProcFiles",
+                     "UsbGuard.FunctionsWaitForASteadyDevicePort", "UsbGuard.ADockWakesTheCube",
+                     "UsbGuard.AControllerWakesADockedCube"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_monitor_mode(self):
@@ -77,13 +283,53 @@ class HostTests(util.TestCase):
     def test_emusync(self):
         """Emulator settings kept on the card: the Cube's 36-character card id is a volume id and is
         repointed, and a card win on scummvm.ini keeps the games only ScummVM's copy has (with their
-        comments), but not those of a copy another card's sync wrote."""
+        comments), but not those of a copy another card's sync wrote. WatermelonDS's layouts are
+        kept too (not its backgrounds), and a card copy older than WatermelonDS's keeps the layouts
+        only WatermelonDS has (merged by id); one that is not a JSON list never empties
+        WatermelonDS's."""
         proc = self.build_and_run("emusync")
         for name in ("EmuSync.VolumeIds", "EmuSync.TheCubesCardIdIsRepointed", "EmuSync.OnlyScummvmIniMergesGames",
                      "EmuSync.ACardWinKeepsTheGamesOnlyScummvmHas", "EmuSync.MergedGamesKeepTheCardsLineEnds",
                      "EmuSync.CommentsGoWithTheSectionBelowThem", "EmuSync.OnlyThisDevicesScummvmCopyKeepsItsGames",
                      "EmuSync.MergedGamesTheCardMissedGoThereNextTime",
-                     "EmuSync.SettingsNamingACardThatIsOutNameThisOne"):
+                     "EmuSync.SettingsNamingACardThatIsOutNameThisOne",
+                     "EmuSync.WatermelonDsLayoutsAreKept",
+                     "EmuSync.ACardOlderThanTheAppKeepsTheAppsLayouts",
+                     "EmuSync.MergeByIdReadsTheListAsJson", "EmuSync.OnlyThisDevicesLayoutsAreKept",
+                     "EmuSync.ABrokenCardCopyNeverEmptiesTheAppsLayouts"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_textwrap(self):
+        """Descriptions in Chinese, Japanese and Thai break without spaces (kinsoku rules, never inside
+        a Thai cluster or next to a leading or following vowel), the "..." cut, and up to 6 lines on a
+        portrait screen with room for them."""
+        proc = self.build_and_run("textwrap")
+        for name in ("TextWrap.ChineseAndJapaneseBreakBetweenCharacters", "TextWrap.KinsokuRules",
+                     "TextWrap.ThaiWiderThanALineBreaksOutsideClusters", "TextWrap.ClipCutsTheLastLineWithAnEllipsis",
+                     "TextWrap.DescriptionLinesOnPortraitScreens"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_screen_choice(self):
+        """Dual screen mode: Controller Screen is gone (only its old setting's name is left, cleared
+        at boot), where an app opens, and Second Screen App > Back injects Back for the second
+        screen's display (dual_screen_43_plan.md 4.3, 4.4). External Display's Main Screen and
+        Controller Focus show only in Dual Screen with a monitor in, and what Main Screen asks
+        system_server and says back (item dualscreen2)."""
+        proc = self.build_and_run("screenchoice")
+        for name in ("ScreenChoice.ControllerScreenIsGone", "ScreenChoice.WhereAnAppOpens",
+                     "ScreenChoice.NoticeChangesEachTime", "ScreenChoice.BackNamesTheSecondScreen",
+                     "ScreenChoice.DualScreenRowsNeedDualScreenAndAMonitor",
+                     "ScreenChoice.MainScreenAsksSystemServer", "ScreenChoice.RefusalsHaveTheirOwnWords",
+                     "ScreenChoice.ControllerFocusValues"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_display_target(self):
+        """The display Nano draws on (NanoDisplayTarget): a monitor as display 0 takes over, a second
+        screen is another panel, and with the panel as dual screen mode's main screen the monitor is
+        the second screen, where Nano draws nothing (item dualscreen2)."""
+        proc = self.build_and_run("displaytarget")
+        for name in ("DisplayTarget.DualScreenPanelBesideTheMonitor", "DisplayTarget.DualScreenPanelAsTheMainScreen",
+                     "DisplayTarget.DualScreenWaitsForThePanel"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_gtest_stand_in_reports_failures(self):
@@ -130,6 +376,66 @@ class Dwc3Debugfs(util.TestCase):
             self.assertNotRegex(text, DWC3_DEBUGFS)
 
 
+class SdAdoptWiring(util.TestCase):
+    @staticmethod
+    def body(text, signature):
+        start = text.index(signature)
+        return text[start:text.index("\n}\n", start)]
+
+    def test_the_cards_esde_folder_is_used_whatever_the_moves_do(self):
+        """The ES-DE move sets aside a damaged card copy (Nano's item files, a gamelist) instead of
+        stopping, and stops on one it cannot read at all (read twice first), keeping it; setup and the
+        home use the card's folder as it is when their move does not go through; the home does Keep
+        ES-DE on the microSD card before the emulator adoption, whatever that did; setup records its
+        choice; a damaged scrape index is set aside at a load and a new one saved, one the other
+        process set aside first is read again, and one that cannot be opened is never saved over;
+        and NanoSdAdopt is built into Nano and its unit tests."""
+        patch = util.slurp(PATCH, text=True)
+        move, bios = nano_sources(["NanoSdMove.cpp", "NanoBiosUi.cpp"], patch)
+        # The files the patch changes rather than creates: what it adds to them.
+        scraper, wizard, bp = (self.added(patch, rel) for rel in ("NanoMenuScraper.cpp", "NanoMenuSetupWizard.cpp",
+                                                                   "Android.bp"))
+        self.assertNotIn("on the card cannot be read; nothing moved", move)
+        esde = self.body(move, "void NanoMenu::esdeMoveStart()")
+        self.assertIn("sdadopt::mergeItems(", esde)
+        self.assertEqual(esde.count("sdadopt::setAside("), 2)   # a gamelist, an item file: read whole, damaged
+        self.assertEqual(esde.count("sdReadFileTwice(card + \"/\" + rel"), 3)
+        self.assertIn("if (cardHas && !sdLoadXmlTwice(doc, there)) {", esde)
+        self.assertNotIn("Act::Want", move)
+        sdtick = self.body(move, "bool NanoMenu::esdeSdTick()")
+        self.assertIn("if (act == sdadopt::Act::UseAsIs || !sdHasFiles(kEsdeInternal, {})) {", sdtick)
+        self.assertIn("    esdeHomeMoveEnd(false);\n", sdtick)
+        tick = self.body(move, "void NanoMenu::emuSdTick()")
+        self.assertLess(tick.index("if (esdeSdTick()) return;"), tick.index("if (!emuSdMode())"))
+        self.assertLess(tick.index("if (mEmuSdAdoptStalled) return;"), tick.index("if (esdeSdTick()) return;"))
+        self.assertIn('property_set(kEmuSdAdoptFailedProp, "")', tick)   # tried again when the card comes back
+        finish = self.body(move, "void NanoMenu::sdMoveFinish(")
+        self.assertLess(finish.index("if (esdeRetry)"), finish.index("feInfoDialog(\"ES-DE Moved\""))
+        # A home move that does not go through: the card's folder as it is, before any other line.
+        failed = finish[finish.index("if (cancelled || !committed) {   // the card got back"):]
+        self.assertLess(failed.index("esdeHomeMoveEnd(cancelled);"), failed.index("if (!summary.empty())"))
+        self.assertIn("esdeUseCard(sd + \"/ES-DE\");", self.body(move, "void NanoMenu::esdeHomeMoveEnd(bool cancelled)"))
+        self.assertEqual(self.body(bios, "void NanoMenu::setupSdMoveTick()").count("esdeSetupAfterMove();"), 2)
+        self.assertIn("if (mSetupStep == SETUP_INSTALLING) esdeSdWant(std::string());", wizard)
+        self.assertIn("else if (mSetupStep == SETUP_SDCARD) esdeSdWant(mSetupSdEsde ? sdCardRoot() : std::string());",
+                      wizard)
+        self.assertIn("if (sdadopt::setAsideIfSame(indexPath, st, time(nullptr), &aside)) {", scraper)
+        self.assertIn("                saveScrapeIndex();\n", scraper)
+        self.assertIn("                loadScrapeIndex(true);\n", scraper)
+        self.assertIn("    if (fd < 0 && errno != ENOENT) {\n", scraper)
+        self.assertEqual(bp.count('"NanoSdAdopt.cpp"'), 2)
+
+    @staticmethod
+    def added(patch, rel):
+        """The lines PATCH adds to Nano's file REL, joined."""
+        head = f"diff --git a/{NANO}/{rel} b/{NANO}/{rel}\n"
+        start = patch.index(head)
+        end = patch.find("\ndiff --git ", start + len(head))
+        section = patch[start:end if end >= 0 else len(patch)]
+        return "".join(line[1:] + "\n" for line in section.split("\n")
+                       if line.startswith("+") and not line.startswith("+++"))
+
+
 class MonitorModeDialogs(util.TestCase):
     def test_dialogs_clear_the_dual_screen_flag(self):
         """Output Resolution and Keep This Resolution? clear the Dual-Screen App prompt's
@@ -163,6 +469,48 @@ class MonitorModeDialogs(util.TestCase):
         # The prompt sets that title (openDualScreenPrompt), where the text shows it.
         if "void NanoMenu::openDualScreenPrompt(" in text or whole:
             self.assertIn(f"mPs3DlgTitle = {title};", text)
+
+
+class UsbDockWiring(util.TestCase):
+    def test_nano_uses_the_usbguard_helpers(self):
+        """Item nanousb (build 43): Nano's USB and sleep code calls the helpers test_usbguard runs.
+        The stuck-transfer watchdog sets the functions up again; the card scans wait for a computer's
+        writes; File Transfer waits for a steady device port, its worker stops when the port turns
+        host; and a docked or newly docked Cube wakes, from the USB-C thread and from Nano's own sleep."""
+        patch = util.slurp(PATCH, text=True)
+        mtp, menu, inp = (SdAdoptWiring.added(patch, rel) for rel in ("NanoMenuMtp.cpp", "NanoMenu.cpp",
+                                                                       "NanoMenuInput.cpp"))
+        self.assertIn("    if (mMtpStall.update(look, now)) {\n", mtp)
+        self.assertIn("            usbApplyAsync(usbModeProp());\n", mtp)
+        self.assertIn("        look.files = mtpHostWriteFiles(pid);\n", mtp)
+        self.assertIn('property_set("sys.gammaos.nano.mtp_writing", writing ? "1" : "0");', mtp)
+        self.assertIn("    const bool roleOk = mUsbRole.update(udc, host, now);\n", mtp)
+        self.assertIn("    if (!roleOk) return;\n", mtp)
+        self.assertIn("mUsbOnline && mUsbRoleOk && usbModeProp() == mode; attempt++) {", mtp)
+        self.assertIn("            mUsbRole.plugged();", mtp)
+        self.assertIn("            dockTick();\n", mtp)
+        self.assertIn('        property_set("sys.gammaos.nano.dowake", "1");\n', mtp)
+        self.assertIn('writeSmallFile("/sys/power/wake_lock", "nano_dock 60000000000");', mtp)
+        # Review round 3: under an app, gammapad wakes it on a button while Nano holds nano_dock
+        # outside its own sleep loop (test_gammapad checks gammapad's side).
+        self.assertIn("usbguard::dockPadWake(mDockHeld, mInDrmSleep.load(std::memory_order_relaxed));", mtp)
+        self.assertIn('property_set("sys.gammaos.nano.dockwake", padWake ? "1" : "0");', mtp)
+        # Review round 2: awake through a stall's reset, the threads read only near a link, and a
+        # dock notice not shown yet dropped at an unplug.
+        self.assertIn("    const bool inUse = usbguard::mtpInUse(active, mMtpStall.watching());\n", mtp)
+        self.assertIn('    if (inUse) writeSmallFile("/sys/power/wake_lock", "nano_mtp 60000000000");\n', mtp)
+        self.assertIn('    if (!inUse) writeSmallFile("/sys/power/wake_unlock", "nano_mtp");\n', mtp)
+        self.assertNotIn('if (active) writeSmallFile("/sys/power/wake_lock"', mtp)
+        self.assertIn("    if (!usbguard::readMtpThreads(up, mMtpLookUpMs, now)) mMtpLookPid = 0;\n", mtp)
+        self.assertIn("    else if (r.state.empty()) mDockNotice.store(0);\n", mtp)
+        # The periodic ROM rescan and the library scans that wait for storage.
+        self.assertIn("(now - mXmbSystems[0].lastScanTime) > 30000)) && !mtpWritingNow()) {", menu)
+        for kind in ("music", "photo", "video"):
+            self.assertIn(f"{kind}StorageReady() && !mtpWritingNow())\n", menu)
+        # Nano's own sleep: uevents with EPOLLWAKEUP, a dock connected, a button while docked.
+        self.assertIn("socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, NETLINK_KOBJECT_UEVENT)", inp)
+        self.assertIn("usbguard::dockWakeInput(wake.type, wake.code, wake.value, sleepDocked)", inp)
+        self.assertIn("            if (dockWake.update(sleepDocked)) {\n", inp)
 
 
 def section_new_side(patch, rel):

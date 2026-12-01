@@ -66,8 +66,8 @@ class SyncPatchTest(unittest.TestCase):
             f.write(git(clone, "diff", "--cached", "--binary", self.base))
         return out
 
-    def sync(self, patch):
-        return util.run(["python3", "-I", SCRIPT, self.repo, self.base, patch])
+    def sync(self, patch, env=None):
+        return util.run(["python3", "-I", SCRIPT, self.repo, self.base, patch], env=env)
 
     def age(self, *names):
         """Gives NAMES an old time, so a rewrite shows up."""
@@ -168,10 +168,14 @@ class SyncPatchTest(unittest.TestCase):
         with open(bad, "w", newline="\n") as f:
             f.write("diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-nope\n+x\n")
         self.write("a.txt", "edited\n")
-        r = self.sync(bad)
+        temp = os.path.join(self.tmp, "temp")
+        os.makedirs(temp)
+        r = self.sync(bad, env={"TMPDIR": temp})
         self.assertEqual(r.returncode, 1)
         self.assertIn("git apply", r.stderr)
         self.assertEqual(self.read("a.txt"), "edited\n")
+        # The temporary index goes too (one was left in /tmp at every failed sync).
+        self.assertEqual(os.listdir(temp), [])
 
 
 if __name__ == "__main__":
