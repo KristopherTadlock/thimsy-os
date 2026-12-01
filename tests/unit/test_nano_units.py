@@ -335,10 +335,11 @@ class HostTests(util.TestCase):
 
     def test_scrape_plan(self):
         """Boxart scraper (build 44): no lookup for a cover or fan art already at its ES-DE name with
-        Overwrite off, only for what is left; a game the service did not know (a real "not found")
-        waits 30 days unless Overwrite or Scrape This Game asks, or the service, search name,
-        platform or ROM file changed; a match clears the note; kept art joins an entry without
-        wiping it; Overwrite asks for everything as before."""
+        Overwrite off, only for what is left; a game whose metadata is missing (in Nano's index and
+        its ES-DE gamelist) is looked up for it, keeping its art; a game the service did not know (a
+        real "not found") waits 30 days unless Overwrite or Scrape This Game asks, or the service,
+        search name, platform or ROM file changed; a match clears the note; kept art joins an entry
+        without wiping it; Overwrite asks for everything as before."""
         proc = self.build_and_run("scrapeplan")
         for name in ("ScrapePlan.ArtAlreadyThereIsNotAskedFor", "ScrapePlan.OnlyThePartsTheScrapeWantsCount",
                      "ScrapePlan.ExtraMediaStillMissingNeedsTheLookup", "ScrapePlan.OverwriteAsksForEverythingAsBefore",
@@ -346,8 +347,11 @@ class HostTests(util.TestCase):
                      "ScrapePlan.ANotFoundGameWaits30Days", "ScrapePlan.OverwriteAndScrapeThisGameAskAgain",
                      "ScrapePlan.AnotherServiceOrSearchNameAsksAgain", "ScrapePlan.AnotherPlatformOrFileAsksAgain",
                      "ScrapePlan.AClockSetBackAsksAgain", "ScrapePlan.AMatchClearsTheNotFoundNote",
-                     "ScrapePlan.KeptArtJoinsTheEntry"):
+                     "ScrapePlan.KeptArtJoinsTheEntry", "ScrapePlan.AGameWithoutMetadataIsLookedUp",
+                     "ScrapePlan.OverwriteIgnoresMissingMetadata", "ScrapePlan.WhatCountsAsMetadata",
+                     "ScrapePlan.MetadataCountsWhereverItIs"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+        self.assertNotIn("FAILED", proc.stdout)
 
     def test_gtest_stand_in_reports_failures(self):
         gxx = shutil.which("g++")
@@ -539,7 +543,9 @@ class ScrapeSkipWiring(util.TestCase):
         it was asked (search name, platform, ROM file), and leaves the game out for 30 days (not
         with Overwrite, not for Scrape This Game). Only a real answer counts as "not found": a
         TheGamesDB error code or a ScreenScraper reply without "response" is a failure. An Android
-        Games helper icon is no kept cover. An SD move writes no empty gamelist entry."""
+        Games helper icon is no kept cover. An SD move writes no empty gamelist entry. A game whose
+        metadata is in neither Nano's index nor its ES-DE gamelist (read first) goes in the job as
+        needMeta and is looked up for it, keeping its art."""
         patch = util.slurp(PATCH, text=True)
         worker, queue, scraper, home, header, sdmove = (SdAdoptWiring.added(patch, rel) for rel in (
             "NanoScrapeWorker.cpp", "NanoScrapeQueue.cpp", "NanoScraper.cpp", "NanoMenuScraper.cpp", "NanoMenu.h",
@@ -548,10 +554,33 @@ class ScrapeSkipWiring(util.TestCase):
                       worker)
         self.assertIn("        const std::string haveFan = fan ? existingArt(j.art.fan, j.art.keep) : std::string();\n",
                       worker)
-        self.assertIn("        const ScrapePlan plan = planScrape(j.art.keep, box, !haveBox.empty(), fan, !haveFan.empty(),\n",
+        self.assertIn("        const ScrapePlan plan = planScrape(j.art.keep, box, !haveBox.empty(), fan, !haveFan.empty(),\n"
+                      "                                           !j.extras.empty(), w.extras.size(), j.needMeta);\n",
                       worker)
-        self.assertIn("        if (!plan.lookup) {   // it has everything the scrape wants: no request\n", worker)
+        self.assertIn("        if (!plan.lookup) {   // it has its art, extra media and metadata: no request\n", worker)
         self.assertLess(worker.index("if (!plan.lookup) {"), worker.index("w.r = scrapeRom("))
+        # A game without metadata (scrape44-9): looked up for it, its art kept, a full result.
+        self.assertIn("        w.extrasOnly = !box && !fan && !j.extras.empty() && !j.needMeta;\n", worker)
+        self.assertIn("j.queryName, &w.extras, cancelled, j.art, plan.meta);\n", worker)
+        self.assertIn("        if (w.r.matched) w.r.ok = !w.r.boxFile.empty() || !w.r.fanFile.empty() || plan.meta;\n",
+                      worker)
+        self.assertIn('        if (j.needMeta) o.set("needMeta") = njson::Value::makeBool(true);\n', queue)
+        self.assertIn('        j.needMeta = o.getBool("needMeta", false);\n', queue)
+        self.assertIn("    if (engine == ENGINE_OFF || (!wantBox && !wantFan && !metaOnly && (!extras || extras->empty()))) {\n",
+                      scraper)
+        self.assertIn("    if (!wantBox && !wantFan && (!extras || extras->empty())) { r.matched = true; return r; }\n",
+                      scraper)
+        self.assertIn("        if (!overwrite) esdeEnsureGamelistLoaded(sysIdx, kGlWait);\n", home)
+        self.assertIn("            j.needMeta = nanoscraper::metadataMissing(overwrite, wantBox || wantFan || !j.extras.empty(),\n"
+                      "                                                      se && nanoscraper::lookedUp(se->scraper), se && hasMeta(*se),\n"
+                      "                                                      gl != mEsdeGamelistMeta.end() && hasMeta(gl->second));\n",
+                      home)
+        self.assertIn("                    if (j.extras.empty() && !j.needMeta) continue;   // already have art and metadata\n",
+                      home)
+        self.assertLess(home.index("esdeEnsureGamelistLoaded(sysIdx, kGlWait);"), home.index("j.needMeta = "))
+        self.assertLess(home.index("j.needMeta = "), home.index("if (j.extras.empty() && !j.needMeta) continue;"))
+        # Only the full scrape sets it: Scrape This Game always looks the game up.
+        self.assertEqual(home.count("j.needMeta = "), 1)
         self.assertIn("            p.done++; p.skip++;\n", worker)
         self.assertIn("                e.artOnly = true;\n", worker)
         self.assertIn("        e.notFound = rememberNotFound(w.r.notFound, w.r.networkFail, cancelled());\n", worker)

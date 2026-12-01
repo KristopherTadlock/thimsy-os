@@ -501,8 +501,10 @@ It also changes Nano:
   without a user account, or when the limit cannot be read, and for
   TheGamesDB, the scraper makes one request at a time. With Overwrite off, a
   game that already has its cover, fan art and every extra medium the scrape
-  wants in the ES-DE media folder is not looked up, so it uses none of the
-  account's daily requests. A game the service does not know waits 30 days
+  wants in the ES-DE media folder, and its description or other metadata in
+  Nano's index or the ES-DE gamelist, is not looked up, so it uses none of the
+  account's daily requests. A game whose metadata is missing is looked up for
+  it and keeps the art it has. A game the service does not know waits 30 days
   before it is looked up again; Overwrite, another service, a new title, a new
   platform for its system, another file at its name or Scrape This Game looks
   it up at once.

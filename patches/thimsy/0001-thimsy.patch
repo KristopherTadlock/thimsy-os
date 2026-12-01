@@ -55885,7 +55885,7 @@ index b0e278f3bc0..40865474e87 100644
      // Perf probe (throttled ~1/s): while the SetupWizard runs, report render() CPU cost so we can
      // see nano's per-frame contribution during setup.sh provisioning and confirm the dual-screen
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
-index bc837715d76..8840dc0ddd0 100644
+index bc837715d76..c39ccf53121 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
 @@ -18,20 +18,28 @@
@@ -56641,7 +56641,7 @@ index bc837715d76..8840dc0ddd0 100644
      for (int sysIdx : sysIdxs) {
          if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) continue;
          const XmbSystem& s = mXmbSystems[sysIdx];
-@@ -1105,41 +1370,57 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
+@@ -1105,41 +1370,71 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
          bool haveCreds = (eng == nanoscraper::ENGINE_SCREENSCRAPER)
                               ? (!cred.ssDevId.empty() && !cred.ssDevPw.empty())
                               : !cred.tgdbKey.empty();
@@ -56653,6 +56653,13 @@ index bc837715d76..8840dc0ddd0 100644
 +        const std::string engName = eng == nanoscraper::ENGINE_THEGAMESDB ? "thegamesdb" : "screenscraper";
 +        const int engPlat = eng == nanoscraper::ENGINE_THEGAMESDB ? plat.tgdb : plat.ss;
 +        const long long now = (long long)time(nullptr);
++        // Overwrite off: the system's ES-DE gamelist is read first (on the gamelist worker, again
++        // only once it changes), so a game ES-DE already described is not looked up for its metadata.
++        if (!overwrite) esdeEnsureGamelistLoaded(sysIdx, kGlWait);
++        auto hasMeta = [](const ScrapeEntry& e) {
++            return nanoscraper::hasMetadata(e.synopsis, e.genre, e.players, e.rating, e.releaseDate, e.developer,
++                                            e.publisher);
++        };
          for (size_t i = 0; i < s.roms.size(); i++) {
              const std::string& rom = s.roms[i];
 -            if (!overwrite) {
@@ -56675,10 +56682,17 @@ index bc837715d76..8840dc0ddd0 100644
              j.romPath = rom;
 +            j.engine = (int)eng;
 +            scrapeJobAddExtras(sysIdx, j, extraTypes, overwrite, false);
++            // The game's metadata wherever it is: Nano's index entry, or its ES-DE gamelist entry
++            // (scrape44-9). Missing, the service looks it up even with all its art there.
++            const ScrapeEntry* se = it != mScrapeIndex.end() ? &it->second : nullptr;
++            auto gl = mEsdeGamelistMeta.find(rom);
++            j.needMeta = nanoscraper::metadataMissing(overwrite, wantBox || wantFan || !j.extras.empty(),
++                                                      se && nanoscraper::lookedUp(se->scraper), se && hasMeta(*se),
++                                                      gl != mEsdeGamelistMeta.end() && hasMeta(gl->second));
 +            if (!overwrite) {
-+                if (it != mScrapeIndex.end() && (!it->second.box.empty() || !it->second.fan.empty())) {
-+                    if (j.extras.empty()) continue;   // already have art
-+                    j.wantBox = j.wantFan = false;     // the worker fetches only the missing extra media
++                if (se && (!se->box.empty() || !se->fan.empty())) {
++                    if (j.extras.empty() && !j.needMeta) continue;   // already have art and metadata
++                    j.wantBox = j.wantFan = false;     // the worker fetches only the missing extra media and metadata
 +                }
 +            }
 +            esdeArtDest(rom, sysIdx, &j.art);
@@ -56715,7 +56729,7 @@ index bc837715d76..8840dc0ddd0 100644
  
      if (!scraperDirAvailable() || mScrapeIndexLoadErr) {
          // The boxart folder (SD card) is not mounted, or its index could not be read: downloading
-@@ -1147,22 +1428,49 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
+@@ -1147,22 +1442,49 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
          mScrapeError = scraperDirAvailable() ? trDyn("The boxart index could not be read.")
                                               : trDyn("Boxart folder is not available. Insert the SD card or pick another folder.");
          mScrapeTotal = 0;
@@ -56773,7 +56787,7 @@ index bc837715d76..8840dc0ddd0 100644
  }
  
  void NanoMenu::scrapeAllSystems() {
-@@ -1184,7 +1492,7 @@ void NanoMenu::scrapeOneSystem(int sysIdx) {
+@@ -1184,7 +1506,7 @@ void NanoMenu::scrapeOneSystem(int sysIdx) {
  // existing worker + progress modal.
  // ---------------------------------------------------------------------------
  void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOverride) {
@@ -56782,7 +56796,7 @@ index bc837715d76..8840dc0ddd0 100644
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
      scraperEnsureLoaded();
      mkdir(mScrapeCacheDir.c_str(), 0700);
-@@ -1197,6 +1505,7 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1197,6 +1519,7 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
  
      std::vector<ScrapeJob> jobs;
      bool anyConfigured = false;
@@ -56790,7 +56804,7 @@ index bc837715d76..8840dc0ddd0 100644
      if (s.enabled) {
          nanoscraper::Credentials cred = scraperCredsFor(sysIdx);
          nanoscraper::Engine eng = scraperEngineFor(sysIdx, cred);
-@@ -1204,6 +1513,8 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1204,6 +1527,8 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
              bool haveCreds = (eng == nanoscraper::ENGINE_SCREENSCRAPER)
                                   ? (!cred.ssDevId.empty() && !cred.ssDevPw.empty())
                                   : !cred.tgdbKey.empty();
@@ -56799,7 +56813,7 @@ index bc837715d76..8840dc0ddd0 100644
              if (haveCreds) {
                  anyConfigured = true;
                  nanoscraper::PlatformIds plat =
-@@ -1211,6 +1522,10 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1211,6 +1536,10 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
                  const std::string& rom = s.roms[romIdx];
                  ScrapeJob j;
                  j.romPath = rom;
@@ -56810,7 +56824,7 @@ index bc837715d76..8840dc0ddd0 100644
                  j.displayName = (romIdx < (int)s.displayNames.size()) ? s.displayNames[romIdx] : rom;
                  j.sysName = s.name;
                  // A one-off custom search name (user typed it for this scrape only) wins over the
-@@ -1218,86 +1533,34 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1218,86 +1547,34 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
                  if (!queryOverride.empty()) j.queryName = queryOverride;
                  else if (const std::string* ov = romNameOverrideFor(rom)) j.queryName = *ov;
                  j.engine = (int)eng;
@@ -56907,7 +56921,7 @@ index bc837715d76..8840dc0ddd0 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -1305,14 +1568,24 @@ void NanoMenu::scrapeThreadFunc(std::vector<ScrapeJob> jobs) {
+@@ -1305,14 +1582,24 @@ void NanoMenu::scrapeThreadFunc(std::vector<ScrapeJob> jobs) {
  // frame from the main loop; cheap when idle.
  // ---------------------------------------------------------------------------
  void NanoMenu::scraperDrainResults() {
@@ -56934,7 +56948,7 @@ index bc837715d76..8840dc0ddd0 100644
          // Relocation worker finished (or was cancelled part-way; every moved file already has its
          // new path in `pending`, unmoved ones keep the old absolute path, so the manifest stays
          // correct either way). Switch the live folder, persist it, write the manifest there and
-@@ -1337,16 +1610,79 @@ void NanoMenu::scraperDrainResults() {
+@@ -1337,16 +1624,79 @@ void NanoMenu::scraperDrainResults() {
          mDisplayDirty = true;
      }
      if (!pending.empty()) {
@@ -57017,7 +57031,7 @@ index bc837715d76..8840dc0ddd0 100644
      if (done) {
          // Worker finished: keep the summary on screen, the modal closes on B/enter.
          mDisplayDirty = true;
-@@ -1354,10 +1690,439 @@ void NanoMenu::scraperDrainResults() {
+@@ -1354,10 +1704,439 @@ void NanoMenu::scraperDrainResults() {
  }
  
  void NanoMenu::scraperCancel() {
@@ -57457,7 +57471,7 @@ index bc837715d76..8840dc0ddd0 100644
  // ---------------------------------------------------------------------------
  // Progress / result modal. Centered panel over a dim backdrop. While running it
  // shows the live count + current game; when done a summary. Dismissed by the
-@@ -1368,11 +2133,12 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1368,11 +2147,12 @@ void NanoMenu::renderScrapeProgress() {
      const float W = (float)mWidth, H = (float)mHeight;
      float sf = fminf(W / 1080.0f, H / 720.0f); if (sf < 0.5f) sf = 0.5f;
  
@@ -57472,7 +57486,7 @@ index bc837715d76..8840dc0ddd0 100644
      }
  
      // Theme the modal chrome to match the active home instead of always showing the XMB-style
-@@ -1420,19 +2186,36 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1420,19 +2200,36 @@ void NanoMenu::renderScrapeProgress() {
          float w = measureText(s, scale);
          drawText(s, cx - w * 0.5f, y, scale, r, g, b, a);
      };
@@ -57511,7 +57525,7 @@ index bc837715d76..8840dc0ddd0 100644
          } else {
              snprintf(line, sizeof(line),
                       hits == 1 ? trDyn("Done. %d game with art, %d not found.")
-@@ -1440,9 +2223,14 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1440,9 +2237,14 @@ void NanoMenu::renderScrapeProgress() {
                       hits, fail);
              centered(line, py + ph * 0.50f, 1.15f * sf, t1R, t1G, t1B, 1.0f);
          }
@@ -57527,7 +57541,7 @@ index bc837715d76..8840dc0ddd0 100644
          centered(line, py + ph * 0.42f, 1.3f * sf, t1R, t1G, t1B, 1.0f);
          // progress bar (accent fill on a dim track), in the theme accent
          const float barW = pw * 0.72f, barH = 6.0f * sf;
-@@ -1450,14 +2238,29 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1450,14 +2252,29 @@ void NanoMenu::renderScrapeProgress() {
          drawRoundedRect(barX, barY, barW, barH, barH * 0.5f, t2R, t2G, t2B, 0.28f);
          float frac = (total > 0) ? (float)done / (float)total : 0.0f;
          if (frac > 0.0f) drawRoundedRect(barX, barY, barW * frac, barH, barH * 0.5f, accR, accG, accB, 1.0f);
@@ -66871,10 +66885,10 @@ index 00000000000..4015b0f5ec3
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScrapePlan.h b/frameworks/base/cmds/gammaos-nano/NanoScrapePlan.h
 new file mode 100644
-index 00000000000..50480b366e6
+index 00000000000..06bbdc0f38f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScrapePlan.h
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,155 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -66893,8 +66907,8 @@ index 00000000000..50480b366e6
 +
 +// What a scrape asks a service for (NanoScrapeWorker.cpp), and which games a home leaves out of a
 +// scrape (NanoMenuScraper.cpp). Each lookup costs a request of the account's daily quota, so a game
-+// that already has what the scrape wants is not looked up, and a game the service did not know
-+// waits before it is asked about again.
++// that already has what the scrape wants (its art and its metadata) is not looked up, and a game the
++// service did not know waits before it is asked about again.
 +#pragma once
 +
 +#include <cstddef>
@@ -66909,21 +66923,69 @@ index 00000000000..50480b366e6
 +struct ScrapePlan {
 +    bool box = false;      // fetch the cover
 +    bool fan = false;      // fetch the fan art
++    bool meta = false;     // the lookup is for the title and metadata, with no art to fetch (scrapeRom's metaOnly)
 +    bool lookup = false;   // ask the service at all
 +};
 +
 +// keep: Overwrite is off (ArtDest::keep), so a picture already at the game's ES-DE name is its own.
 +// wantBox / wantFan: the job asks for the cover / fan art; haveBox / haveFan: a picture is at its
 +// name (any image type). wantExtras: the job asks for extra media; extrasLeft: how many of those are
-+// not there yet. A job with nothing left to fetch makes no request. A job that asks for nothing
-+// goes on as before (scrapeRom answers that scraping is off, without a request).
++// not there yet. needMeta: the game has no metadata yet (QueueJob::needMeta, metadataMissing). A job
++// with nothing left to fetch and its metadata there makes no request. One whose metadata is missing
++// is looked up, also with all its art there: that art stays, nothing is downloaded for it. A job
++// that asks for nothing goes on as before (scrapeRom answers that scraping is off, without a
++// request). With Overwrite on, needMeta changes nothing.
 +inline ScrapePlan planScrape(bool keep, bool wantBox, bool haveBox, bool wantFan, bool haveFan,
-+                             bool wantExtras, size_t extrasLeft) {
++                             bool wantExtras, size_t extrasLeft, bool needMeta) {
 +    ScrapePlan p;
 +    p.box = wantBox && !(keep && haveBox);
 +    p.fan = wantFan && !(keep && haveFan);
-+    p.lookup = p.box || p.fan || extrasLeft > 0 || !(wantBox || wantFan || wantExtras);
++    const bool meta = keep && needMeta;
++    p.meta = meta && !p.box && !p.fan;
++    p.lookup = p.box || p.fan || extrasLeft > 0 || meta || !(wantBox || wantFan || wantExtras);
 +    return p;
++}
++
++// What counts as a game's metadata (scrape44-9). A value ES-DE writes for "not set" ("unknown", a
++// rating of 0) is no value.
++inline bool metaValue(const std::string& v) {
++    if (v.empty()) return false;
++    bool zero = true;
++    for (char c : v) zero = zero && (c == '0' || c == '.');
++    if (zero) return false;
++    static const char kUnknown[] = "unknown";
++    if (v.size() != sizeof(kUnknown) - 1) return true;
++    for (size_t i = 0; i < v.size(); i++) {
++        const char c = v[i] >= 'A' && v[i] <= 'Z' ? (char)(v[i] - 'A' + 'a') : v[i];
++        if (c != kUnknown[i]) return true;
++    }
++    return false;
++}
++
++// The text a scrape writes besides the title, as one place holds it (Nano's index entry, or the
++// game's entry in its ES-DE gamelist). Any one of them is metadata. The title alone is not: a
++// Rename, or the play counts Nano and ES-DE keep, write a gamelist entry with a name and nothing
++// a lookup would give.
++inline bool hasMetadata(const std::string& desc, const std::string& genre, const std::string& players,
++                        const std::string& rating, const std::string& date, const std::string& developer,
++                        const std::string& publisher) {
++    return metaValue(desc) || metaValue(genre) || metaValue(players) || metaValue(rating) ||
++           metaValue(date) || metaValue(developer) || metaValue(publisher);
++}
++
++// An index entry a lookup wrote (its scraper is a service). The service described the game as far
++// as it could, also when it had no text. Not an entry with only kept art or a "not found" (no
++// scraper), nor a cover picked by hand ("manual").
++inline bool lookedUp(const std::string& scraper) {
++    return scraper == "screenscraper" || scraper == "thegamesdb";
++}
++
++// A home asks the service for a game's metadata (QueueJob::needMeta) when Overwrite is off, the
++// scrape asks for something (Boxart, Fan Art or an extra medium), and no place describes the game:
++// no lookup wrote its index entry, and neither that entry nor its ES-DE gamelist entry has metadata.
++inline bool metadataMissing(bool overwrite, bool asksSomething, bool indexLookedUp, bool indexHasMeta,
++                            bool gamelistHasMeta) {
++    return !overwrite && asksSomething && !indexLookedUp && !indexHasMeta && !gamelistHasMeta;
 +}
 +
 +// The answer to remember: the service said it does not know the game. Not a network, quota or
@@ -66984,10 +67046,10 @@ index 00000000000..50480b366e6
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScrapeQueue.cpp b/frameworks/base/cmds/gammaos-nano/NanoScrapeQueue.cpp
 new file mode 100644
-index 00000000000..97d0622c8a8
+index 00000000000..e026f3ed0e7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScrapeQueue.cpp
-@@ -0,0 +1,574 @@
+@@ -0,0 +1,576 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -67298,6 +67360,7 @@ index 00000000000..97d0622c8a8
 +        o.set("tgdb") = njson::Value::makeNumber(j.plat.tgdb);
 +        o.set("box") = njson::Value::makeBool(j.wantBox);
 +        o.set("fan") = njson::Value::makeBool(j.wantFan);
++        if (j.needMeta) o.set("needMeta") = njson::Value::makeBool(true);
 +        njson::Value extras = njson::Value::makeArray();
 +        for (const auto& x : j.extras) {
 +            njson::Value e = njson::Value::makeObject();
@@ -67343,6 +67406,7 @@ index 00000000000..97d0622c8a8
 +        j.plat.tgdb = o.getInt("tgdb", -1);
 +        j.wantBox = o.getBool("box", true);
 +        j.wantFan = o.getBool("fan", true);
++        j.needMeta = o.getBool("needMeta", false);
 +        if (const njson::Value* extras = o.find("extras"); extras && extras->isArray()) {
 +            for (const auto& e : extras->arr) {
 +                const int type = e.getInt("type", -1);
@@ -67564,10 +67628,10 @@ index 00000000000..97d0622c8a8
 +} // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScrapeQueue.h b/frameworks/base/cmds/gammaos-nano/NanoScrapeQueue.h
 new file mode 100644
-index 00000000000..94a0a521682
+index 00000000000..32b3d9dda4c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScrapeQueue.h
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,175 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -67624,6 +67688,9 @@ index 00000000000..94a0a521682
 +    std::string ssUser, ssPass, tgdbKey;
 +    PlatformIds plat;
 +    bool wantBox = true, wantFan = true;   // false: the game has art; fetch only missing extras
++    // Overwrite off and no metadata for the game in Nano's index or its ES-DE gamelist
++    // (metadataMissing): it is looked up even when its art and extra media are all there.
++    bool needMeta = false;
 +    std::vector<ExtraMediaJob> extras;     // type and stem
 +    // A copy of an extra already counts under haveDirs[i] + <subdir>/ + haveNames[k] (none: overwrite).
 +    std::vector<std::string> haveDirs, haveNames;
@@ -67742,10 +67809,10 @@ index 00000000000..94a0a521682
 +#endif // GAMMAOS_NANO_SCRAPE_QUEUE_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScrapeWorker.cpp b/frameworks/base/cmds/gammaos-nano/NanoScrapeWorker.cpp
 new file mode 100644
-index 00000000000..bfaeee4dc2a
+index 00000000000..f8158d9ff9e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScrapeWorker.cpp
-@@ -0,0 +1,484 @@
+@@ -0,0 +1,486 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -68031,15 +68098,16 @@ index 00000000000..bfaeee4dc2a
 +        for (const auto& x : j.extras)
 +            if (!extraMediaPresent(j, x.type)) w.extras.push_back(x);
 +        const bool box = wantBox && j.wantBox, fan = wantFan && j.wantFan;
-+        w.extrasOnly = !box && !fan && !j.extras.empty();
++        // A game without metadata (needMeta) gets the title and metadata too: not an extras-only result.
++        w.extrasOnly = !box && !fan && !j.extras.empty() && !j.needMeta;
 +        // With Overwrite off, a cover or fan art already at its ES-DE name (ES-DE's own, or one the
 +        // index does not list) is the game's: checked before the lookup, as scrapeRom would after it.
 +        const std::string haveBox = box ? existingArt(j.art.box, j.art.keep) : std::string();
 +        const std::string haveFan = fan ? existingArt(j.art.fan, j.art.keep) : std::string();
 +        const ScrapePlan plan = planScrape(j.art.keep, box, !haveBox.empty(), fan, !haveFan.empty(),
-+                                           !j.extras.empty(), w.extras.size());
++                                           !j.extras.empty(), w.extras.size(), j.needMeta);
 +        w.box = plan.box; w.fan = plan.fan;
-+        if (!plan.lookup) {   // it has everything the scrape wants: no request
++        if (!plan.lookup) {   // it has its art, extra media and metadata: no request
 +            std::lock_guard<std::mutex> lk(m);
 +            p.done++; p.skip++;
 +            changed = true;
@@ -68056,11 +68124,12 @@ index 00000000000..bfaeee4dc2a
 +            return;
 +        }
 +        w.r = scrapeRom((Engine)j.engine, creds[i], j.romPath, j.displayName, j.plat, w.box, w.fan,
-+                        q.cacheDir, std::to_string(i), j.queryName, &w.extras, cancelled, j.art);
++                        q.cacheDir, std::to_string(i), j.queryName, &w.extras, cancelled, j.art, plan.meta);
 +        // The pictures found above count as scrapeRom counts one it finds there (ScrapeOutcome::kept).
 +        if (!haveBox.empty()) { w.r.boxFile = haveBox; w.r.kept |= 1; }
 +        if (!haveFan.empty()) { w.r.fanFile = haveFan; w.r.kept |= 2; }
-+        if (w.r.matched) w.r.ok = !w.r.boxFile.empty() || !w.r.fanFile.empty();
++        // A lookup for the metadata alone is done once the service knew the game.
++        if (w.r.matched) w.r.ok = !w.r.boxFile.empty() || !w.r.fanFile.empty() || plan.meta;
 +        // What the service did not have, to not ask again for a while (a quota or server error
 +        // page tells nothing, nor does a cancelled lookup).
 +        if ((w.r.matched || w.r.notFound) && !w.r.networkFail && !cancelled())
@@ -68231,7 +68300,7 @@ index 00000000000..bfaeee4dc2a
 +    return 0;
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScraper.cpp b/frameworks/base/cmds/gammaos-nano/NanoScraper.cpp
-index f80b74c26f9..7be96f4e0d4 100644
+index f80b74c26f9..54e76bcc77e 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoScraper.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScraper.cpp
 @@ -13,8 +13,10 @@
@@ -68906,7 +68975,7 @@ index f80b74c26f9..7be96f4e0d4 100644
  
      int gameId = -1;
      // Prefer a game on the requested platform; otherwise the first result.
-@@ -662,7 +990,7 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -662,12 +990,14 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
      r.rating = gsel->getString("rating");
      r.releaseDate = gsel->getString("release_date");
      if (r.releaseDate.size() > 10) r.releaseDate = r.releaseDate.substr(0, 10);
@@ -68915,7 +68984,14 @@ index f80b74c26f9..7be96f4e0d4 100644
      r.genre     = firstResName(gsel, "genres",     gTgdbRes.genre);
      r.developer = firstResName(gsel, "developers", gTgdbRes.developer);
      r.publisher = firstResName(gsel, "publishers", gTgdbRes.publisher);
-@@ -675,7 +1003,7 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+     htmlUnescape(r.synopsis); htmlUnescape(r.rating);
+     htmlUnescape(r.genre); htmlUnescape(r.developer); htmlUnescape(r.publisher);
++    // A lookup for the metadata alone (scrapeRom's metaOnly): no images request.
++    if (!wantBox && !wantFan && (!extras || extras->empty())) { r.matched = true; return r; }
+ 
+     // 2) Images -> boxart + fanart filenames. es-de fetches all image types and
+     // filters client-side (no filter[type]) so screenshot/titlescreen remain as
+@@ -675,7 +1005,7 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
      std::vector<std::pair<std::string, std::string>> q2 = {
          {"apikey", cred.tgdbKey}, {"games_id", std::to_string(gameId)},
      };
@@ -68924,7 +69000,7 @@ index f80b74c26f9..7be96f4e0d4 100644
          r.networkFail = true; r.error = trDyn("TheGamesDB images request failed"); return r;
      }
      std::string body2 = readFile(resp, 2 * 1024 * 1024);
-@@ -698,6 +1026,7 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -698,6 +1028,7 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
          if (byId && byId->isArray()) arr = byId;
          else if (!images->obj.empty() && images->obj[0].second.isArray()) arr = &images->obj[0].second;
      }
@@ -68932,7 +69008,7 @@ index f80b74c26f9..7be96f4e0d4 100644
      if (base.empty() || !arr) { r.error = "No media"; return r; }
  
      auto findImg = [&](const char* type, const char* sidePref) -> std::string {
-@@ -712,11 +1041,12 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -712,11 +1043,12 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
          return anyType;
      };
  
@@ -68947,7 +69023,7 @@ index f80b74c26f9..7be96f4e0d4 100644
          if (!looksLikeImage(tmp)) { unlink(tmp.c_str()); return false; }
          if (rename(tmp.c_str(), destFinal.c_str()) != 0) { unlink(tmp.c_str()); return false; }
          return true;
-@@ -724,30 +1054,91 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -724,30 +1056,91 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
  
      if (wantBox) {
          std::string u = findImg("boxart", "front");
@@ -69032,8 +69108,8 @@ index f80b74c26f9..7be96f4e0d4 100644
 -    if (engine == ENGINE_OFF || (!wantBox && !wantFan)) {
 +                        std::vector<ExtraMediaJob>* extras,
 +                        const std::function<bool()>& cancelled,
-+                        const ArtDest& dest) {
-+    if (engine == ENGINE_OFF || (!wantBox && !wantFan && (!extras || extras->empty()))) {
++                        const ArtDest& dest, bool metaOnly) {
++    if (engine == ENGINE_OFF || (!wantBox && !wantFan && !metaOnly && (!extras || extras->empty()))) {
          ScrapeOutcome r; r.error = "Scraping disabled"; return r;
      }
      if (engine == ENGINE_THEGAMESDB)
@@ -69047,7 +69123,7 @@ index f80b74c26f9..7be96f4e0d4 100644
  
  } // namespace nanoscraper
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScraper.h b/frameworks/base/cmds/gammaos-nano/NanoScraper.h
-index 7b4e9412c26..f35282e4ea2 100644
+index 7b4e9412c26..717fa4fec1f 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoScraper.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScraper.h
 @@ -13,18 +13,20 @@
@@ -69114,7 +69190,7 @@ index 7b4e9412c26..f35282e4ea2 100644
      bool networkFail = false;   // could not reach / authenticate the API
      bool credMissing = false;   // required credentials are not configured
      std::string title;          // matched game title (best effort)
-@@ -83,16 +114,53 @@ struct ScrapeOutcome {
+@@ -83,16 +114,55 @@ struct ScrapeOutcome {
  };
  
  // Scrape one ROM. Writes "<key>.box.png" / "<key>.fan.jpg" into cacheDir (key =
@@ -69126,6 +69202,8 @@ index 7b4e9412c26..f35282e4ea2 100644
  // is used as the search query (a user title override) instead of the ROM filename;
 -// empty = query by filename as before. curlPath = curl binary.
 +// empty = query by filename as before.
++// metaOnly: with no art and no extra medium asked for, the game is still looked up, for its title
++// and metadata (ScrapePlan::meta); TheGamesDB then skips its images request.
 +// Where the cover and fan art go ("" = cacheDir/<cacheKey>.box.png / .fan.jpg): the ES-DE folder's
 +// covers/ and fanart/ when Nano keeps its data there.
 +struct ArtDest {
@@ -69154,7 +69232,7 @@ index 7b4e9412c26..f35282e4ea2 100644
 -                        const char* curlPath = "/system/bin/curl");
 +                        std::vector<ExtraMediaJob>* extras = nullptr,
 +                        const std::function<bool()>& cancelled = nullptr,
-+                        const ArtDest& dest = ArtDest());
++                        const ArtDest& dest = ArtDest(), bool metaOnly = false);
 +
 +// Download an extra medium scrapeRom found to its stem + extension, checking it is the kind of file
 +// it should be (if not, offered is cleared). A copy saved earlier under another extension is removed.
@@ -69171,7 +69249,7 @@ index 7b4e9412c26..f35282e4ea2 100644
  
  // Stable 64-bit FNV-1a hex key for a rom path (cache filename stem).
  std::string cacheKey(const std::string& romPath);
-@@ -102,6 +170,11 @@ std::string cacheKey(const std::string& romPath);
+@@ -102,6 +172,11 @@ std::string cacheKey(const std::string& romPath);
  // calls this when it finishes so nothing is held at idle. Idempotent.
  void freeTgdbResources();
  
@@ -171861,13 +171939,14 @@ index 00000000000..97048ae1289
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp
 new file mode 100644
-index 00000000000..47457420f7e
+index 00000000000..dc41061fc9b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp
-@@ -0,0 +1,191 @@
+@@ -0,0 +1,278 @@
 +// What a scrape asks the service for, and which games wait (NanoScrapePlan.h): no request for art
-+// already there, and a game the service did not know waits 30 days unless Overwrite or Scrape This
-+// Game asks.
++// already there when the game's metadata is there too, a lookup for the metadata alone when it is
++// missing, and a game the service did not know waits 30 days unless Overwrite or Scrape This Game
++// asks.
 +
 +#include <gtest/gtest.h>
 +
@@ -171895,22 +171974,22 @@ index 00000000000..47457420f7e
 +
 +TEST(ScrapePlan, ArtAlreadyThereIsNotAskedFor) {
 +    // Cover and fan art both at their ES-DE names, no extra media asked for: no request.
-+    ScrapePlan p = planScrape(true, true, true, true, true, false, 0);
++    ScrapePlan p = planScrape(true, true, true, true, true, false, 0, false);
 +    EXPECT_FALSE(p.box);
 +    EXPECT_FALSE(p.fan);
 +    EXPECT_FALSE(p.lookup);
 +    // Only the cover is there: the lookup fetches the fan art alone.
-+    p = planScrape(true, true, true, true, false, false, 0);
++    p = planScrape(true, true, true, true, false, false, 0, false);
 +    EXPECT_FALSE(p.box);
 +    EXPECT_TRUE(p.fan);
 +    EXPECT_TRUE(p.lookup);
 +    // Only the fan art is there.
-+    p = planScrape(true, true, false, true, true, false, 0);
++    p = planScrape(true, true, false, true, true, false, 0, false);
 +    EXPECT_TRUE(p.box);
 +    EXPECT_FALSE(p.fan);
 +    EXPECT_TRUE(p.lookup);
 +    // Neither is there: both, as before.
-+    p = planScrape(true, true, false, true, false, false, 0);
++    p = planScrape(true, true, false, true, false, false, 0, false);
 +    EXPECT_TRUE(p.box);
 +    EXPECT_TRUE(p.fan);
 +    EXPECT_TRUE(p.lookup);
@@ -171918,13 +171997,13 @@ index 00000000000..47457420f7e
 +
 +TEST(ScrapePlan, OnlyThePartsTheScrapeWantsCount) {
 +    // Fan art off: a cover there is all it wants.
-+    ScrapePlan p = planScrape(true, true, true, false, false, false, 0);
++    ScrapePlan p = planScrape(true, true, true, false, false, false, 0, false);
 +    EXPECT_FALSE(p.lookup);
 +    // Boxart off: a fan art there is all it wants.
-+    p = planScrape(true, false, false, true, true, false, 0);
++    p = planScrape(true, false, false, true, true, false, 0, false);
 +    EXPECT_FALSE(p.lookup);
 +    // Fan art off, the cover missing: the cover alone.
-+    p = planScrape(true, true, false, false, true, false, 0);
++    p = planScrape(true, true, false, false, true, false, 0, false);
 +    EXPECT_TRUE(p.box);
 +    EXPECT_FALSE(p.fan);
 +    EXPECT_TRUE(p.lookup);
@@ -171932,37 +172011,37 @@ index 00000000000..47457420f7e
 +
 +TEST(ScrapePlan, ExtraMediaStillMissingNeedsTheLookup) {
 +    // Art there, a manual missing: the lookup goes on for the manual, without the art.
-+    ScrapePlan p = planScrape(true, true, true, true, true, true, 1);
++    ScrapePlan p = planScrape(true, true, true, true, true, true, 1, false);
 +    EXPECT_FALSE(p.box);
 +    EXPECT_FALSE(p.fan);
 +    EXPECT_TRUE(p.lookup);
 +    // Art there and every extra medium too: no request.
-+    p = planScrape(true, true, true, true, true, true, 0);
++    p = planScrape(true, true, true, true, true, true, 0, false);
 +    EXPECT_FALSE(p.lookup);
 +    // A game whose art the index lists (cover and fan art not asked for): extras alone, as before.
-+    p = planScrape(true, false, false, false, false, true, 2);
++    p = planScrape(true, false, false, false, false, true, 2, false);
 +    EXPECT_TRUE(p.lookup);
-+    p = planScrape(true, false, false, false, false, true, 0);
++    p = planScrape(true, false, false, false, false, true, 0, false);
 +    EXPECT_FALSE(p.lookup);
 +}
 +
 +TEST(ScrapePlan, OverwriteAsksForEverythingAsBefore) {
 +    for (bool haveBox : {false, true})
 +        for (bool haveFan : {false, true}) {
-+            const ScrapePlan p = planScrape(false, true, haveBox, true, haveFan, false, 0);
++            const ScrapePlan p = planScrape(false, true, haveBox, true, haveFan, false, 0, false);
 +            EXPECT_TRUE(p.box);
 +            EXPECT_TRUE(p.fan);
 +            EXPECT_TRUE(p.lookup);
 +        }
-+    const ScrapePlan p = planScrape(false, true, true, false, false, true, 0);
++    const ScrapePlan p = planScrape(false, true, true, false, false, true, 0, false);
 +    EXPECT_TRUE(p.box);
 +    EXPECT_TRUE(p.lookup);
 +}
 +
 +TEST(ScrapePlan, AJobAskingForNothingGoesOnAsBefore) {
 +    // scrapeRom answers it without a request ("Scraping disabled").
-+    EXPECT_TRUE(planScrape(true, false, false, false, false, false, 0).lookup);
-+    EXPECT_TRUE(planScrape(false, false, false, false, false, false, 0).lookup);
++    EXPECT_TRUE(planScrape(true, false, false, false, false, false, 0, false).lookup);
++    EXPECT_TRUE(planScrape(false, false, false, false, false, false, 0, false).lookup);
 +}
 +
 +TEST(ScrapePlan, OnlyARealNotFoundIsRemembered) {
@@ -172055,6 +172134,92 @@ index 00000000000..47457420f7e
 +    EXPECT_EQ(box, std::string("/c/covers/a.png"));
 +    EXPECT_EQ(fan, std::string("/c/fanart/a.jpg"));
 +    EXPECT_EQ(kept, 3);
++}
++
++TEST(ScrapePlan, AGameWithoutMetadataIsLookedUp) {
++    // Cover and fan art there, the metadata missing: a lookup for the metadata alone, no download.
++    ScrapePlan p = planScrape(true, true, true, true, true, false, 0, true);
++    EXPECT_FALSE(p.box);
++    EXPECT_FALSE(p.fan);
++    EXPECT_TRUE(p.meta);
++    EXPECT_TRUE(p.lookup);
++    // The same with its metadata there: no request.
++    p = planScrape(true, true, true, true, true, false, 0, false);
++    EXPECT_FALSE(p.meta);
++    EXPECT_FALSE(p.lookup);
++    // Art the index lists (cover and fan art not asked for), no extra media: the metadata alone.
++    p = planScrape(true, false, false, false, false, false, 0, true);
++    EXPECT_FALSE(p.box);
++    EXPECT_FALSE(p.fan);
++    EXPECT_TRUE(p.meta);
++    EXPECT_TRUE(p.lookup);
++    // Every extra medium there too: still looked up for the metadata.
++    p = planScrape(true, false, false, false, false, true, 0, true);
++    EXPECT_TRUE(p.meta);
++    EXPECT_TRUE(p.lookup);
++    // A part still missing: the lookup fetches it and brings the metadata as any lookup does.
++    p = planScrape(true, true, true, true, false, false, 0, true);
++    EXPECT_FALSE(p.box);
++    EXPECT_TRUE(p.fan);
++    EXPECT_FALSE(p.meta);
++    EXPECT_TRUE(p.lookup);
++    p = planScrape(true, true, true, true, true, true, 1, true);
++    EXPECT_FALSE(p.box);
++    EXPECT_FALSE(p.fan);
++    EXPECT_TRUE(p.meta);
++    EXPECT_TRUE(p.lookup);
++}
++
++TEST(ScrapePlan, OverwriteIgnoresMissingMetadata) {
++    // Overwrite asks for everything as before; needMeta adds nothing.
++    for (bool needMeta : {false, true}) {
++        ScrapePlan p = planScrape(false, true, true, true, true, false, 0, needMeta);
++        EXPECT_TRUE(p.box);
++        EXPECT_TRUE(p.fan);
++        EXPECT_FALSE(p.meta);
++        EXPECT_TRUE(p.lookup);
++        p = planScrape(false, false, false, false, false, false, 0, needMeta);
++        EXPECT_FALSE(p.meta);
++        EXPECT_TRUE(p.lookup);   // asks for nothing: scrapeRom answers it without a request
++    }
++    EXPECT_FALSE(metadataMissing(true, true, false, false, false));
++}
++
++TEST(ScrapePlan, WhatCountsAsMetadata) {
++    EXPECT_FALSE(metaValue(""));
++    EXPECT_FALSE(metaValue("unknown"));   // ES-DE's "not set" for genre, players, developer, publisher
++    EXPECT_FALSE(metaValue("Unknown"));
++    EXPECT_FALSE(metaValue("0"));         // ES-DE's "not set" rating
++    EXPECT_FALSE(metaValue("0.0"));
++    EXPECT_TRUE(metaValue("0.8"));
++    EXPECT_TRUE(metaValue("1-2"));
++    EXPECT_TRUE(metaValue("Unknown Soldier"));
++    EXPECT_TRUE(metaValue("A platform game."));
++    const std::string none;
++    // No field at all (only a title, which is not passed): missing.
++    EXPECT_FALSE(hasMetadata(none, none, none, none, none, none, none));
++    EXPECT_FALSE(hasMetadata(none, "unknown", "unknown", "0", none, "unknown", "unknown"));
++    // Any one field is metadata.
++    EXPECT_TRUE(hasMetadata("A platform game.", none, none, none, none, none, none));
++    EXPECT_TRUE(hasMetadata(none, "Platform", none, none, none, none, none));
++    EXPECT_TRUE(hasMetadata(none, none, "1", none, none, none, none));
++    EXPECT_TRUE(hasMetadata(none, none, none, "16/20", none, none, none));
++    EXPECT_TRUE(hasMetadata(none, none, none, none, "1991-11-21", none, none));
++    EXPECT_TRUE(hasMetadata(none, none, none, none, none, "Nintendo EAD", none));
++    EXPECT_TRUE(hasMetadata(none, none, none, none, none, none, "Nintendo"));
++}
++
++TEST(ScrapePlan, MetadataCountsWhereverItIs) {
++    // Overwrite off, the scrape asks for something.
++    EXPECT_TRUE(metadataMissing(false, true, false, false, false));    // nowhere
++    EXPECT_FALSE(metadataMissing(false, true, false, true, false));    // in Nano's index entry
++    EXPECT_FALSE(metadataMissing(false, true, false, false, true));    // in the ES-DE gamelist (adopted as it is)
++    EXPECT_FALSE(metadataMissing(false, true, true, false, false));    // a lookup wrote the entry, with no text
++    EXPECT_FALSE(metadataMissing(false, false, false, false, false));  // Boxart, Fan Art and extra media off
++    EXPECT_TRUE(lookedUp("screenscraper"));
++    EXPECT_TRUE(lookedUp("thegamesdb"));
++    EXPECT_FALSE(lookedUp(""));         // only kept art, or a "not found"
++    EXPECT_FALSE(lookedUp("manual"));   // a cover picked by hand
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoScreenChoice_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScreenChoice_test.cpp
 new file mode 100644
