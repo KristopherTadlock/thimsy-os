@@ -336,14 +336,17 @@ class HostTests(util.TestCase):
     def test_scrape_plan(self):
         """Boxart scraper (build 44): no lookup for a cover or fan art already at its ES-DE name with
         Overwrite off, only for what is left; a game the service did not know (a real "not found")
-        waits 30 days unless Overwrite or Scrape This Game asks, or the service or search name
-        changed; Overwrite asks for everything as before."""
+        waits 30 days unless Overwrite or Scrape This Game asks, or the service, search name,
+        platform or ROM file changed; a match clears the note; kept art joins an entry without
+        wiping it; Overwrite asks for everything as before."""
         proc = self.build_and_run("scrapeplan")
         for name in ("ScrapePlan.ArtAlreadyThereIsNotAskedFor", "ScrapePlan.OnlyThePartsTheScrapeWantsCount",
                      "ScrapePlan.ExtraMediaStillMissingNeedsTheLookup", "ScrapePlan.OverwriteAsksForEverythingAsBefore",
                      "ScrapePlan.AJobAskingForNothingGoesOnAsBefore", "ScrapePlan.OnlyARealNotFoundIsRemembered",
                      "ScrapePlan.ANotFoundGameWaits30Days", "ScrapePlan.OverwriteAndScrapeThisGameAskAgain",
-                     "ScrapePlan.AnotherServiceOrSearchNameAsksAgain", "ScrapePlan.AClockSetBackAsksAgain"):
+                     "ScrapePlan.AnotherServiceOrSearchNameAsksAgain", "ScrapePlan.AnotherPlatformOrFileAsksAgain",
+                     "ScrapePlan.AClockSetBackAsksAgain", "ScrapePlan.AMatchClearsTheNotFoundNote",
+                     "ScrapePlan.KeptArtJoinsTheEntry"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_gtest_stand_in_reports_failures(self):
@@ -532,11 +535,15 @@ class ScrapeSkipWiring(util.TestCase):
         """Boxart scraper (build 44): the scrape service checks the cover and fan art on disk before
         the lookup and makes no request when nothing is left, still reporting the art it kept; a
         failed lookup reports only a real "not found", without the kept art; every home adds those
-        to the game's entry without wiping it, saves when the service did not know the game, and
-        leaves the game out for 30 days (not with Overwrite, not for Scrape This Game)."""
+        to the game's entry without wiping it, saves when the service did not know the game and how
+        it was asked (search name, platform, ROM file), and leaves the game out for 30 days (not
+        with Overwrite, not for Scrape This Game). Only a real answer counts as "not found": a
+        TheGamesDB error code or a ScreenScraper reply without "response" is a failure. An Android
+        Games helper icon is no kept cover. An SD move writes no empty gamelist entry."""
         patch = util.slurp(PATCH, text=True)
-        worker, queue, scraper, home, header = (SdAdoptWiring.added(patch, rel) for rel in (
-            "NanoScrapeWorker.cpp", "NanoScrapeQueue.cpp", "NanoScraper.cpp", "NanoMenuScraper.cpp", "NanoMenu.h"))
+        worker, queue, scraper, home, header, sdmove = (SdAdoptWiring.added(patch, rel) for rel in (
+            "NanoScrapeWorker.cpp", "NanoScrapeQueue.cpp", "NanoScraper.cpp", "NanoMenuScraper.cpp", "NanoMenu.h",
+            "NanoSdMove.cpp"))
         self.assertIn("        const std::string haveBox = box ? existingArt(j.art.box, j.art.keep) : std::string();\n",
                       worker)
         self.assertIn("        const std::string haveFan = fan ? existingArt(j.art.fan, j.art.keep) : std::string();\n",
@@ -554,14 +561,38 @@ class ScrapeSkipWiring(util.TestCase):
         self.assertNotIn("static std::string existingArt(", scraper)
         self.assertIn('    if (r.artOnly) o.set("artonly") = njson::Value::makeBool(true);\n', queue)
         self.assertIn('    r->notFound = o.getBool("nf");\n', queue)
-        self.assertIn("        long long notFoundAt = 0;\n", header)
-        self.assertIn('        e.notFoundAt = (long long)it.getInt("nfwhen", 0);\n', home)
-        self.assertIn('            o.set("nfwhen") = njson::Value::makeNumber((double)kv.second.notFoundAt);\n', home)
-        self.assertIn("                nanoscraper::notFoundWaits(overwrite, false, it->second.notFoundAt,\n", home)
+        self.assertIn('    r->plat = o.getInt("nfplat");\n', queue)
+        self.assertIn('    r->file = o.getString("nffile");\n', queue)
+        self.assertIn('    r->matched = o.getBool("matched");\n', queue)
+        self.assertIn("            e.plat = jobs[i].engine == (int)ENGINE_THEGAMESDB ? jobs[i].plat.tgdb : jobs[i].plat.ss;\n",
+                      worker)
+        self.assertIn("            e.file = romStamp(jobs[i].romPath);\n", worker)
+        self.assertIn("        e.matched = w.r.matched;\n", worker)
+        self.assertIn("        nanoscraper::NotFoundNote notFound;\n", header)
+        self.assertIn('        e.notFound.at = (long long)it.getInt("nfwhen", 0);\n', home)
+        self.assertIn('        e.notFound.ask.plat = it.getInt("nfplat", 0);\n', home)
+        self.assertIn('        e.notFound.ask.file = it.getString("nffile");\n', home)
+        self.assertIn('            o.set("nfwhen") = njson::Value::makeNumber((double)kv.second.notFound.at);\n', home)
+        self.assertIn('            if (a.plat) o.set("nfplat") = njson::Value::makeNumber((double)a.plat);\n', home)
+        self.assertIn("                ask.plat = engPlat;\n", home)
+        self.assertIn("                ask.file = nanoscraper::romStamp(rom);\n", home)
+        self.assertIn("                if (nanoscraper::notFoundWaits(overwrite, false, it->second.notFound, ask, now)) continue;\n",
+                      home)
         self.assertIn("            if (e.artOnly) {\n", home)
+        self.assertIn("                nanoscraper::mergeKeptArt(&o.box, &o.fan, &o.artKept, e.box, e.fan, e.artKept);\n", home)
+        self.assertIn("                nanoscraper::noteLookup(&o.notFound, e.notFound, e.matched);\n", home)
         self.assertIn("            e.artOnly = r.artOnly;\n", home)
+        self.assertIn("            e.matched = r.matched;\n", home)
         # Only the full scrape checks it: Scrape This Game builds its job without it.
         self.assertEqual(home.count("notFoundWaits("), 1)
+        # Only a real answer is "not found".
+        self.assertIn('        if (code != 200) { r.networkFail = true; r.error = trDyn("TheGamesDB: bad response"); return r; }\n',
+                      scraper)
+        self.assertIn('    if (!root.isObject() || !root.find("response") || !root.find("response")->isObject()) {\n',
+                      scraper)
+        self.assertIn("        if (access((stem + e).c_str(), R_OK) == 0 && !isAndroidGamesIcon(stem + e)) return stem + e;\n",
+                      scraper)
+        self.assertIn("        if (Game* g = at(kv.first)) g->se = &e;\n", sdmove)
 
 
 def section_new_side(patch, rel):
