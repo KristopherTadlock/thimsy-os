@@ -10,9 +10,9 @@
 #
 # Same rules as libthimsy/Makefile: out of tree (O, default ~/.cache/thimsy/thimsy-padd), libthimsy
 # compiled from ../../../libthimsy into O as well, Nano's shared rule headers from ../../../nano (NANO:
-# NanoHotkeyCombo.h, NanoDeviceKeysRules.h, NanoPadStandard.h and the NanoButtonMap.h it includes;
-# header only, nothing of Nano is compiled), and the cases both builds are held to from
-# NANO/test/fixtures (THIMSY_NANO_FIXTURES), a MemAvailable floor, compilers at nice 19 under a
+# NanoHotkeyCombo.h, NanoDeviceKeysRules.h, NanoPadStandard.h and the NanoButtonMap.h it includes,
+# NanoPadMerge.h, NanoMonitor.h and NanoRumbleRoute.h; header only, nothing of Nano is compiled),
+# and the cases both builds are held to from NANO/test/fixtures (THIMSY_NANO_FIXTURES), a MemAvailable floor, compilers at nice 19 under a
 # 3 GiB address space limit, tests under setarch -R (GCC 9's ASan on WSL2) and a timeout. Run it as
 #   nice -n 19 make -C linux/src/thimsy-padd -j1 check
 

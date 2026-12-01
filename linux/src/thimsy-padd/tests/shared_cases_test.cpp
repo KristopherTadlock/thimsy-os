@@ -16,18 +16,23 @@
 //   combo_other_buttons  the pad buttons (Android keycodes) whose being held keeps the combo from
 //                      arming: each held, then the combo pressed
 //   chords            the rules Android keeps in ThimsyHotkeyController, by position
+// And Merge Controllers and player numbers: nano/test/fixtures/players/cases.json through the Router.
 // Cases about an Android HOME function key, repeats or key-ups that went missing are Android's
 // alone: padd has no HOME key, and hears every edge of every pad. They are counted, not run.
 #include <linux/input.h>
 #include <stdlib.h>
 
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
 
 #include "NanoDeviceKeysRules.h"
 #include "core/Chords.h"
+#include "core/PadSpec.h"
+#include "core/Players.h"
+#include "core/Router.h"
 #include "gtest/gtest.h"
 #include "padd_test_util.h"
 #include "thimsy/atomic_file.h"
@@ -379,4 +384,153 @@ TEST(SharedCases, Chords) {
         ++run;
     }
     EXPECT_GE(run, 20);
+}
+
+// ---- players and Merge Controllers: nano/test/fixtures/players/cases.json ----
+//
+// The cases Nano's NanoPadMerge_test runs on nano/NanoPadMerge.h, here through the daemon's Router:
+// the mirrors it asks the host to make and take away, the pads it merges into Thimsy Gamepad, the
+// numbers it gives and the keys it publishes. A case's "merge" step is the player's row, handheld
+// (persist.gammaos.gamepad.merge.handheld), applied as a store change wakes the daemon.
+
+namespace {
+
+const Value& players() {
+    static Value doc;
+    static bool loaded = false;
+    if (!loaded) {
+        loaded = true;
+        std::string text, err;
+        if (!thimsy::readFile(fixturesDir() + "/players/cases.json", &text) || !thimsy::json::parse(text, &doc, &err)) {
+            doc = Value();
+        }
+    }
+    return doc;
+}
+
+class PlanHost : public RouterHost {
+ public:
+    std::vector<std::string> calls;
+    std::map<std::string, std::string> store;
+
+    void padEvents(const std::vector<OutEvent>&) override {}
+    void mirrorEvents(int, const std::vector<OutEvent>&) override {}
+    std::string get(const std::string& key) override {
+        auto it = store.find(key);
+        return it == store.end() ? std::string() : it->second;
+    }
+    void set(const std::string& key, const std::string& value) override { store[key] = value; }
+    void summonTap(int, int, int32_t) override {}
+    bool createMirror(int id, int player, std::string* eventNode) override {
+        calls.push_back("mirror " + std::to_string(id) + " " + std::to_string(player));
+        *eventNode = "event" + std::to_string(id);
+        return true;
+    }
+    void destroyMirror(int id, int player) override {
+        calls.push_back("unmirror " + std::to_string(id) + " " + std::to_string(player));
+    }
+    void mergedChanged(int id, bool on) override {
+        calls.push_back(std::string(on ? "merge " : "unmerge ") + std::to_string(id) + " 1");
+    }
+};
+
+NodeInfo padNode(int id) {
+    NodeInfo n;
+    n.name = "Pad " + std::to_string(id);
+    n.bus = BUS_USB;
+    n.vendor = 0x1234;
+    n.product = id;
+    return n;
+}
+
+PadSpec arcSpec() {
+    PadSpec s;
+    std::string err;
+    EXPECT_TRUE(loadPadSpec(padd_test::linuxDir() + "/board/rk3566/devices/anbernic-rg-arc-d.json", &s, &err)) << err;
+    return s;
+}
+
+}  // namespace
+
+TEST(SharedCases, PlayersThroughTheRouter) {
+    ASSERT_TRUE(players().isObject()) << fixturesDir() << "/players/cases.json";
+    int steps = 0;
+    for (const Value& c : players()["cases"].elements()) {
+        const std::string name = c["name"].asString();
+        PlanHost host;
+        Router router(arcSpec(), &host);
+        router.setMonitorConnected(false, 0);  // handheld: merge off, as every case starts
+        router.attachPad(std::vector<std::optional<SourceCaps>>(router.spec().sources.size()));
+        router.padReady("event1", 0);
+        SourceCaps caps;
+        caps.keys = {BTN_SOUTH, BTN_EAST};
+        int n = 0;
+        for (const Value& st : c["steps"].elements()) {
+            SCOPED_TRACE(name + ", step " + std::to_string(n++));
+            host.calls.clear();
+            const std::string what = st["do"].asString();
+            const int id = static_cast<int>(st["id"].asInt(-1));
+            if (what == "arrive") {
+                router.padArrived(id, padNode(id), caps, 0);
+            } else if (what == "leave") {
+                router.padLeft(id, 0);
+            } else if (what == "merge") {
+                host.store[thimsy::padd::kMergeHandheldKey] = st["on"].asBool() ? "1" : "0";
+                router.applySettings(0);
+            } else {
+                ADD_FAILURE() << "unknown step " << what;
+            }
+            std::vector<std::string> want;
+            for (const Value& w : st["want"].elements()) {
+                want.push_back(w[0].asString() + " " + std::to_string(w[1].asInt()) + " " + std::to_string(w[2].asInt()));
+            }
+            EXPECT_EQ(host.calls, want);
+            // Every connected pad's player, and what the router published for it.
+            std::set<int> mirrored;
+            for (const Value& p : st["players"].elements()) {
+                const int pid = static_cast<int>(p[0].asInt());
+                const int player = static_cast<int>(p[1].asInt());
+                EXPECT_EQ(router.playerOf(pid), player) << "pad " << pid;
+                if (player == Players::kBuiltIn) continue;
+                mirrored.insert(player);
+                if (player <= kMaxPublishedPlayers) {
+                    EXPECT_EQ(host.get(kPlayerKeyPrefix + std::to_string(player)),
+                              playerValue("event" + std::to_string(pid), 0x1234, pid, "Pad " + std::to_string(pid)));
+                }
+            }
+            for (int k = 2; k <= kMaxPublishedPlayers; ++k) {
+                if (!mirrored.count(k)) EXPECT_EQ(host.get(kPlayerKeyPrefix + std::to_string(k)), "") << k;
+            }
+            const int merged = static_cast<int>(st["merged"].asInt(-1));
+            EXPECT_EQ(router.mergedPad() ? *router.mergedPad() : -1, merged);
+            EXPECT_EQ(host.get(thimsy::padd::kMergedKey),
+                      merged < 0 ? std::string()
+                                 : playerValue("", 0x1234, merged, "Pad " + std::to_string(merged)));
+            ++steps;
+        }
+    }
+    EXPECT_GE(steps, 40);
+}
+
+TEST(SharedCases, DockedAndTheMergeKeys) {
+    int run = 0;
+    for (const Value& c : players()["docked"].elements()) {
+        PlanHost host;
+        host.store[thimsy::padd::kDisplayModeKey] = c["mode"].asString();
+        Router router(arcSpec(), &host);
+        router.setMonitorConnected(c["monitor"].asBool(), 0);
+        EXPECT_EQ(router.docked(), c["want"].asBool()) << c["monitor"].asBool() << " " << c["mode"].asString();
+        ++run;
+    }
+    for (const Value& c : players()["merge_on"].elements()) {
+        PlanHost host;
+        host.store[thimsy::padd::kMergeDockedKey] = c["docked_value"].asString();
+        host.store[thimsy::padd::kMergeHandheldKey] = c["handheld_value"].asString();
+        host.store["persist.gammaos.gamepad.merge"] = c["old_value"].asString();  // retired: never read
+        Router router(arcSpec(), &host);
+        router.setMonitorConnected(c["docked"].asBool(), 0);
+        EXPECT_EQ(router.merging(), c["want"].asBool()) << c["key"].asString();
+        ++run;
+    }
+    EXPECT_GE(run, 14);
 }

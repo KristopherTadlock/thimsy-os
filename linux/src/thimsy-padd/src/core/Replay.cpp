@@ -100,11 +100,15 @@ class Replayer : public RouterHost {
         out_ << stamp() << "tap summon " << which << " player " << player << " seq " << seq << "\n";
     }
     void chord(const ChordAction& a, int player) override;
+    bool createMirror(int id, int player, std::string* eventNode) override;
+    void destroyMirror(int id, int player) override;
+    void mergedChanged(int id, bool on) override;
+    void abandonPad(int id) override;
 
  private:
-    // An external pad: its node and its player number.
+    // An external pad: its router id, its node.
     struct MirrorRec {
-        int player = 0;
+        int id = -1;
         NodeInfo info;
         SourceCaps caps;
     };
@@ -113,10 +117,14 @@ class Replayer : public RouterHost {
     bool start(std::string* err);
     bool timed(int64_t ms, const std::vector<std::string>& t, std::string* err);
     int sourceOf(const std::string& label, int64_t ms);
+    // An external node classified; true when it is an external pad (recorded in mirrors_ with its id).
+    bool classify(const std::string& label, const NodeInfo& info, const SourceCaps& caps, const std::string& why);
+    // The label of an external pad's id; "" when none.
+    std::string labelOf(int id) const;
     void print(int64_t ms, const std::vector<OutEvent>& evs);
     void printMirror(int64_t ms, int player, const std::vector<OutEvent>& evs);
     void printVib(int64_t ms, const std::vector<VibCommand>& cmds);
-    void printMirrorSetup(const MirrorRec& m);
+    void printMirrorSetup(const MirrorRec& m, int player);
     void drainRumble(int64_t uptoMs);
     void drainChords(int64_t uptoMs);
     // A store write to a watched key wakes the daemon's loop, which applies the settings again;
@@ -133,6 +141,9 @@ class Replayer : public RouterHost {
     std::vector<std::pair<std::string, NodeInfo>> nodes_;
     std::map<std::string, SourceCaps> caps_;
     std::set<std::string> virtual_;  // labels with virtual=1, or a path= that isUinputPath
+    std::set<std::string> late_;     // labels with late=1: not there until a plug line
+    bool monitorAtStart_ = false;
+    int nextId_ = 0;
 
     bool started_ = false;
     bool timed_ = false;
@@ -145,7 +156,7 @@ class Replayer : public RouterHost {
     int64_t lastMs_ = 0;
     int64_t curMs_ = 0;
 
-    std::map<std::string, MirrorRec> mirrors_;  // label -> mirror
+    std::map<std::string, MirrorRec> mirrors_;  // label -> an external pad, mirrored or merged
     std::map<std::string, std::string> store_;  // the config store
     bool dirty_ = false;
 };
@@ -155,6 +166,32 @@ void Replayer::set(const std::string& key, const std::string& value) {
     store_[key] = value;
     if (watched(key)) dirty_ = true;
 }
+
+std::string Replayer::labelOf(int id) const {
+    for (const auto& m : mirrors_) {
+        if (m.second.id == id) return m.first;
+    }
+    return "";
+}
+
+bool Replayer::createMirror(int id, int player, std::string* eventNode) {
+    const std::string label = labelOf(id);
+    if (label.empty()) return false;
+    eventNode->clear();  // no event node in a replay: "-"
+    out_ << stamp() << "mirror " << label << " -> p" << player << "\n";
+    printMirrorSetup(mirrors_.at(label), player);
+    return true;
+}
+
+void Replayer::destroyMirror(int id, int player) {
+    out_ << stamp() << "unmirror " << labelOf(id) << " (p" << player << ")\n";
+}
+
+void Replayer::mergedChanged(int id, bool on) {
+    out_ << stamp() << (on ? "merge " : "unmerge ") << labelOf(id) << (on ? " -> p1" : "") << "\n";
+}
+
+void Replayer::abandonPad(int id) { out_ << stamp() << "abandon " << labelOf(id) << "\n"; }
 
 void Replayer::chord(const ChordAction& a, int player) {
     out_ << stamp() << "chord ";
@@ -231,6 +268,8 @@ bool Replayer::header(const std::vector<std::string>& t, std::string* err) {
                 if (v == "1") virtual_.insert(t[1]);
             } else if (k == "path" && !v.empty()) {
                 if (isUinputPath(v)) virtual_.insert(t[1]);
+            } else if (k == "late" && (v == "1" || v == "0")) {
+                if (v == "1") late_.insert(t[1]);
             } else {
                 *err = "node: bad '" + t[i] + "'";
                 return false;
@@ -241,6 +280,10 @@ bool Replayer::header(const std::vector<std::string>& t, std::string* err) {
             return false;
         }
         nodes_.push_back({t[1], n});
+        return true;
+    }
+    if (t[0] == "monitor" && t.size() == 2 && (t[1] == "1" || t[1] == "0")) {
+        monitorAtStart_ = t[1] == "1";
         return true;
     }
     if (t[0] == "caps" && t.size() >= 3) {
@@ -304,7 +347,9 @@ bool Replayer::start(std::string* err) {
     for (const std::string& w : warnings) out_ << "# warning: " << w << "\n";
     taken_.assign(spec_.sources.size(), false);
     std::vector<std::optional<SourceCaps>> caps(spec_.sources.size());
+    std::vector<std::string> externals;  // in node order, as the daemon finds them
     for (const auto& n : nodes_) {
+        if (late_.count(n.first)) continue;
         auto c = caps_.find(n.first);
         SourceCaps sc = c == caps_.end() ? SourceCaps{} : c->second;
         std::string why;
@@ -316,30 +361,7 @@ bool Replayer::start(std::string* err) {
             out_ << "bind " << n.first << " -> " << spec_.sources[s].id << "\n";
             continue;
         }
-        // Not a source: an external pad, or left alone (controls.md 4.1).
-        NodeClassInput in;
-        in.name = n.second.name;
-        in.phys = n.second.phys;
-        in.bus = n.second.bus;
-        in.isVirtual = virtual_.count(n.first) > 0;
-        in.keys = sc.keys;
-        for (const auto& a : sc.abs) in.abs.insert(a.first);
-        if (!in.keys.empty()) in.ev.insert(EV_KEY);
-        if (!in.abs.empty()) in.ev.insert(EV_ABS);
-        in.props = sc.props;
-        Classified cls = classifyNode(in, {});
-        if (cls.cls != NodeClass::External) {
-            out_ << "ignore " << n.first << ": " << why << "; " << cls.why << "\n";
-            ignored_.insert(n.first);
-            continue;
-        }
-        if (!router_) router_.reset(new Router(spec_, this));
-        MirrorRec m;
-        m.player = router_->reservePlayer();
-        m.info = n.second;
-        m.caps = sc;
-        out_ << "mirror " << n.first << " -> p" << m.player << "\n";
-        mirrors_[n.first] = std::move(m);
+        if (classify(n.first, n.second, sc, why)) externals.push_back(n.first);
     }
     // Labels with caps but no node line are sources by id.
     for (const auto& c : caps_) {
@@ -347,7 +369,9 @@ bool Replayer::start(std::string* err) {
         int s = spec_.sourceIndex(c.first);
         if (s >= 0 && !taken_[s]) caps[s] = c.second;
     }
-    if (!router_) router_.reset(new Router(spec_, this));
+    router_.reset(new Router(spec_, this));
+    // Docked or not before any pad is placed, as the daemon reads the monitor before its first scan.
+    router_->setMonitorConnected(monitorAtStart_, 0);
     const Layout& l = router_->attachPad(caps);
     rumble_ = Rumble();
 
@@ -374,24 +398,49 @@ bool Replayer::start(std::string* err) {
         for (uint16_t k : l.keysKeys) out_ << " " << eventCodeName(EV_KEY, k);
         out_ << "\n";
     }
-    // As the daemon: the pad stands (settings applied, players published), then each mirror, in
-    // player order, once its device stands. No event node in a replay: "-".
+    // As the daemon: the pad stands (settings applied, players published), then each external pad
+    // is placed in node order: its mirror once its device stands, or merged. No event node in a
+    // replay: "-".
     router_->padReady("", 0);
-    std::map<int, const MirrorRec*> byPlayer;
-    for (const auto& m : mirrors_) byPlayer[m.second.player] = &m.second;
-    for (const auto& p : byPlayer) {
-        printMirrorSetup(*p.second);
-        router_->addMirror(p.first, p.second->info, p.second->caps, "", 0);
+    for (const std::string& label : externals) {
+        const MirrorRec& m = mirrors_.at(label);
+        router_->padArrived(m.id, m.info, m.caps, 0);
     }
     settle();
     return true;
 }
 
-void Replayer::printMirrorSetup(const MirrorRec& m) {
-    const std::string dev = "setup p" + std::to_string(m.player);
+bool Replayer::classify(const std::string& label, const NodeInfo& info, const SourceCaps& sc, const std::string& why) {
+    // Not a source: an external pad, or left alone (controls.md 4.1).
+    NodeClassInput in;
+    in.name = info.name;
+    in.phys = info.phys;
+    in.bus = info.bus;
+    in.isVirtual = virtual_.count(label) > 0;
+    in.keys = sc.keys;
+    for (const auto& a : sc.abs) in.abs.insert(a.first);
+    if (!in.keys.empty()) in.ev.insert(EV_KEY);
+    if (!in.abs.empty()) in.ev.insert(EV_ABS);
+    in.props = sc.props;
+    Classified cls = classifyNode(in, {});
+    if (cls.cls != NodeClass::External) {
+        out_ << stamp() << "ignore " << label << ": " << why << "; " << cls.why << "\n";
+        ignored_.insert(label);
+        return false;
+    }
+    MirrorRec m;
+    m.id = nextId_++;
+    m.info = info;
+    m.caps = sc;
+    mirrors_[label] = std::move(m);
+    return true;
+}
+
+void Replayer::printMirrorSetup(const MirrorRec& m, int player) {
+    const std::string dev = stamp() + "setup p" + std::to_string(player);
     out_ << dev << " name=\"" << m.info.name << "\" bus=" << hex(m.info.bus, 2) << " vendor=" << hex(m.info.vendor, 4)
          << " product=" << hex(m.info.product, 4) << " version=" << m.info.version << "\n";
-    out_ << dev << " phys=\"" << mirrorPhys(m.player, m.info.phys) << "\"\n";
+    out_ << dev << " phys=\"" << mirrorPhys(player, m.info.phys) << "\"\n";
     out_ << dev << " keys";
     for (uint16_t k : m.caps.keys) out_ << " " << eventCodeName(EV_KEY, k);
     out_ << "\n";
@@ -448,7 +497,25 @@ void Replayer::printMirror(int64_t ms, int player, const std::vector<OutEvent>& 
 }
 
 void Replayer::printVib(int64_t ms, const std::vector<VibCommand>& cmds) {
-    std::string src = spec_.rumbleSource >= 0 ? spec_.sources[spec_.rumbleSource].id : "-";
+    if (cmds.empty()) return;
+    // Where it goes (core/Router.h's rumbleTarget). A device found by name: the rumble source's node,
+    // or an external pad's with FF_RUMBLE.
+    const std::string motorLabel = spec_.rumbleSource >= 0 ? spec_.sources[spec_.rumbleSource].id : "";
+    auto found = [&](const std::string& name) {
+        for (const auto& n : nodes_) {
+            if (n.second.name != name) continue;
+            auto b = bound_.find(n.first);
+            if (b != bound_.end() && b->second == spec_.rumbleSource) return true;
+            auto m = mirrors_.find(n.first);
+            if (m != mirrors_.end() && m->second.caps.ff.count(FF_RUMBLE)) return true;
+        }
+        return false;
+    };
+    const Router::RumbleTarget t = router_->rumbleTarget(found);
+    std::string src = spec_.rumbleSource >= 0 ? motorLabel : "-";
+    if (t.kind == Router::RumbleTarget::Kind::Merged) src = "merged:" + labelOf(t.id);
+    else if (t.kind == Router::RumbleTarget::Kind::Direct) src = "direct:" + t.name;
+    else if (t.kind == Router::RumbleTarget::Kind::None) src = "none";
     for (const VibCommand& c : cmds) {
         if (c.on) {
             out_ << ms << " vib " << src << " on strong=" << hex(c.strong, 4) << " weak=" << hex(c.weak, 4)
@@ -483,6 +550,29 @@ bool Replayer::timed(int64_t ms, const std::vector<std::string>& t, std::string*
     if (t.empty()) {
         *err = "nothing after the time";
         return false;
+    }
+    if (t[0] == "monitor" && t.size() == 2 && (t[1] == "1" || t[1] == "0")) {
+        const bool on = t[1] == "1";
+        out_ << ms << " monitor " << (on ? "on" : "off") << "\n";
+        router_->setMonitorConnected(on, ms * kMs);
+        return true;
+    }
+    if (t[0] == "plug" && t.size() == 2) {
+        if (!late_.count(t[1]) || mirrors_.count(t[1]) || ignored_.count(t[1])) {
+            *err = "plug: '" + t[1] + "' is no late node, or it came already";
+            return false;
+        }
+        for (const auto& n : nodes_) {
+            if (n.first != t[1]) continue;
+            auto c = caps_.find(n.first);
+            const SourceCaps sc = c == caps_.end() ? SourceCaps{} : c->second;
+            out_ << ms << " plug " << t[1] << "\n";
+            if (classify(n.first, n.second, sc, "matches no source")) {
+                const MirrorRec& m = mirrors_.at(n.first);
+                router_->padArrived(m.id, m.info, m.caps, ms * kMs);
+            }
+        }
+        return true;
     }
     if ((t[0] == "intercept" || t[0] == "swap" || t[0] == "game") && t.size() == 2 && (t[1] == "1" || t[1] == "0")) {
         bool on = t[1] == "1";
@@ -524,7 +614,7 @@ bool Replayer::timed(int64_t ms, const std::vector<std::string>& t, std::string*
         }
         auto mi = mirrors_.find(t[1]);
         if (mi != mirrors_.end()) {
-            router_->syncMirror(mi->second.player, keys, abs, ms * kMs);
+            router_->syncExternal(mi->second.id, keys, abs, ms * kMs);
         } else {
             int s = sourceOf(t[1], ms);
             if (s >= 0) router_->syncSource(s, keys, abs, ms * kMs);
@@ -534,10 +624,10 @@ bool Replayer::timed(int64_t ms, const std::vector<std::string>& t, std::string*
     if (t[0] == "gone" && t.size() == 2) {
         auto mi = mirrors_.find(t[1]);
         if (mi != mirrors_.end()) {
-            int player = mi->second.player;
-            router_->removeMirror(player, ms * kMs);
-            out_ << ms << " unmirror " << t[1] << " (p" << player << ")\n";
-            mirrors_.erase(mi);
+            // Its mirror goes (an unmirror line) or its merge ends (an unmerge line), and the next pad
+            // may be merged. A late node may be plugged in again: a new arrival, as on the device.
+            router_->padLeft(mi->second.id, ms * kMs);
+            mirrors_.erase(t[1]);
             return true;
         }
         int s = sourceOf(t[1], ms);
@@ -551,10 +641,7 @@ bool Replayer::timed(int64_t ms, const std::vector<std::string>& t, std::string*
         return true;
     }
     if (t[0] == "ff" && t.size() >= 3) {
-        if (spec_.rumbleSource < 0) {
-            *err = "ff: this pad has no rumble";
-            return false;
-        }
+        // Thimsy Gamepad always has FF_RUMBLE (room for a merged pad's rumble; core/Merger.h).
         std::vector<int64_t> n;
         for (size_t i = 2; i < t.size(); ++i) {
             int64_t v;
@@ -606,9 +693,13 @@ bool Replayer::timed(int64_t ms, const std::vector<std::string>& t, std::string*
         e.timeNs = ms * kMs;
         auto mi = mirrors_.find(t[0]);
         if (mi != mirrors_.end()) {
-            router_->mirrorEvent(mi->second.player, e, ms * kMs);
-            if (router_->mirrorNeedsSync(mi->second.player)) out_ << ms << " needs-sync " << t[0] << "\n";
+            router_->externalEvent(mi->second.id, e, ms * kMs);
+            if (router_->externalNeedsSync(mi->second.id)) out_ << ms << " needs-sync " << t[0] << "\n";
             return true;
+        }
+        if (late_.count(t[0]) && !ignored_.count(t[0])) {
+            *err = "'" + t[0] + "' has not been plugged in";
+            return false;
         }
         int s = sourceOf(t[0], ms);
         if (s >= 0) {

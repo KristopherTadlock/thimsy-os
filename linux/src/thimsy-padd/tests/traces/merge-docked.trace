@@ -1,0 +1,97 @@
+# Merge Controllers (docs/linux/controls.md 4.11, OA-76 Q1; nano/NanoPadMerge.h): the RG ARC-D docked,
+# with an Xbox 360 pad and a DualSense connected at start and an 8BitDo pad plugged in later.
+#   - Docked, the first external controller (the Xbox pad, the first node) is merged into Thimsy
+#     Gamepad: it and the built-in controls are player 1 together. Its buttons reach the pad by position
+#     with the external tag (2), the built-in pad's with its own (1); its right stick lands on the
+#     merge room's ABS_RX, and its analog left trigger is BTN_TL2 past half travel (the ARC has no
+#     trigger axis). The DualSense keeps its own mirror as player 2.
+#   - A game's rumble on Thimsy Gamepad goes to the pad of player 1 pressed last: the Xbox pad.
+#   - The merged pad unplugged with its trigger and stick held: they are let go on Thimsy Gamepad, and
+#     the next pad in connection order (the DualSense) is merged and gives player 2 back. ABXY Swap
+#     reaches it there.
+#   - The 8BitDo pad plugged in takes the lowest free number, 2.
+#   - Undocked: Merge Controllers follows the handheld key (off by default), so the DualSense gets its
+#     own mirror again with the lowest free number, 3. The player turns it on handheld: merged again.
+#   - Docked again with merge already on: nothing moves. The player turns it off docked: unmerged.
+device ../../../../board/rk3566/devices/anbernic-rg-arc-d.json
+monitor 1
+node event2 name="gpio-keys-control" phys="gpio-keys/input0" bus=0x19
+caps event2 keys BTN_SOUTH BTN_EAST BTN_C BTN_NORTH BTN_WEST BTN_Z BTN_TL BTN_TR BTN_TL2 BTN_TR2 BTN_SELECT BTN_START BTN_DPAD_UP BTN_DPAD_DOWN BTN_DPAD_LEFT BTN_DPAD_RIGHT
+node event3 name="adc-keys-home" phys="adc-keys/input0" bus=0x19
+caps event3 keys BTN_BACK
+node event4 name="pwm-vibrator" bus=0x19
+caps event4 ff FF_RUMBLE
+node event7 name="Microsoft X-Box 360 pad" phys="usb-xhci-hcd.0.auto-1/input0" bus=0x03 vendor=0x045e product=0x028e version=0x0114
+caps event7 keys BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_TL BTN_TR BTN_SELECT BTN_START BTN_MODE BTN_THUMBL BTN_THUMBR
+caps event7 abs ABS_X -32768 32767 16 128
+caps event7 abs ABS_Y -32768 32767 16 128
+caps event7 abs ABS_Z 0 255
+caps event7 abs ABS_RX -32768 32767 16 128
+caps event7 abs ABS_RY -32768 32767 16 128
+caps event7 abs ABS_RZ 0 255
+caps event7 abs ABS_HAT0X -1 1
+caps event7 abs ABS_HAT0Y -1 1
+caps event7 ff FF_RUMBLE
+node event9 name="Sony Interactive Entertainment DualSense Wireless Controller" phys="usb-xhci-hcd.0.auto-2/input0" bus=0x03 vendor=0x054c product=0x0ce6 version=0x8111
+caps event9 keys BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_TL BTN_TR BTN_TL2 BTN_TR2 BTN_SELECT BTN_START BTN_MODE BTN_THUMBL BTN_THUMBR
+caps event9 abs ABS_X 0 255
+caps event9 abs ABS_Y 0 255
+caps event9 abs ABS_Z 0 255
+caps event9 abs ABS_RX 0 255
+caps event9 abs ABS_RY 0 255
+caps event9 abs ABS_RZ 0 255
+caps event9 abs ABS_HAT0X -1 1
+caps event9 abs ABS_HAT0Y -1 1
+caps event9 ff FF_RUMBLE
+node event11 name="8BitDo Pro 2" phys="usb-xhci-hcd.0.auto-1/input0" bus=0x03 vendor=0x2dc8 product=0x6006 version=0x0111 late=1
+caps event11 keys BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_TL BTN_TR BTN_SELECT BTN_START BTN_MODE
+caps event11 abs ABS_X 0 255 0 15
+caps event11 abs ABS_Y 0 255 0 15
+caps event11 abs ABS_HAT0X -1 1
+caps event11 abs ABS_HAT0Y -1 1
+# The merged Xbox pad's bottom button: Thimsy Gamepad's BTN_SOUTH, tagged 2 (an Xbox print).
+100 event7 EV_KEY BTN_SOUTH 1
+100 event7 EV_SYN SYN_REPORT 0
+110 event7 EV_KEY BTN_SOUTH 0
+110 event7 EV_SYN SYN_REPORT 0
+# The built-in A (the kernel's BTN_SOUTH, the pad's BTN_EAST), tagged 1 (the ARC's Nintendo print).
+120 event2 EV_KEY BTN_SOUTH 1
+120 event2 EV_SYN SYN_REPORT 0
+130 event2 EV_KEY BTN_SOUTH 0
+130 event2 EV_SYN SYN_REPORT 0
+# The Xbox pad's right stick and analog left trigger, held.
+140 event7 EV_ABS ABS_RX 32767
+140 event7 EV_ABS ABS_Z 255
+140 event7 EV_SYN SYN_REPORT 0
+# The DualSense is player 2, on its own mirror.
+150 event9 EV_KEY BTN_SOUTH 1
+150 event9 EV_SYN SYN_REPORT 0
+160 event9 EV_KEY BTN_SOUTH 0
+160 event9 EV_SYN SYN_REPORT 0
+# The Xbox pad pressed last of player 1's pads: a game's rumble goes to it, and ends by itself at 400.
+190 event7 EV_KEY BTN_TR 1
+190 event7 EV_SYN SYN_REPORT 0
+195 event7 EV_KEY BTN_TR 0
+195 event7 EV_SYN SYN_REPORT 0
+200 ff upload 0 0x8000 0x2000 200
+200 ff play 0 1
+# The merged pad unplugged with its stick and trigger held: let go on Thimsy Gamepad; the DualSense
+# gives player 2 back and is merged.
+500 gone event7
+510 event9 EV_KEY BTN_EAST 1
+510 event9 EV_ABS ABS_X 255
+510 event9 EV_SYN SYN_REPORT 0
+520 swap 1
+530 swap 0
+540 event9 EV_KEY BTN_EAST 0
+540 event9 EV_ABS ABS_X 127
+540 event9 EV_SYN SYN_REPORT 0
+# A third pad while docked: the lowest free number.
+600 plug event11
+# Undocked: the handheld key (unset: off), so the DualSense is its own player again, 3.
+700 monitor 0
+# The player's Merge Controllers row, handheld: on. The earliest connected pad merges again.
+800 set persist.gammaos.gamepad.merge.handheld=1
+# Docked again: the docked key (unset: on) agrees, nothing moves. Then the row, docked: off.
+900 monitor 1
+910 set persist.gammaos.gamepad.merge.docked=0

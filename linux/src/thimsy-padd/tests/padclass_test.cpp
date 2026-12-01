@@ -160,19 +160,9 @@ TEST(PadClass, MirrorPhys) {
     EXPECT_EQ(p.compare(0, 15, "thimsy-padd/p2/"), 0);
 }
 
-TEST(Players, BuiltInIsOneAndExternalPadsTakeTheLowestFree) {
-    Players p;
-    EXPECT_TRUE(p.taken(Players::kBuiltIn));
-    EXPECT_EQ(p.take(), 2);
-    EXPECT_EQ(p.take(), 3);
-    EXPECT_EQ(p.take(), 4);
-    p.give(3);
-    EXPECT_FALSE(p.taken(3));
-    EXPECT_EQ(p.take(), 3);  // the lowest free number, as Android's InputReader gives
-    p.give(Players::kBuiltIn);
-    EXPECT_TRUE(p.taken(Players::kBuiltIn));  // the built-in pad keeps 1
-    EXPECT_EQ(p.all(), (std::set<int>{1, 2, 3, 4}));
-}
+// Who has which number is nano/NanoPadMerge.h's PlayerPlan, which shared_cases_test holds the Router to
+// with nano/test/fixtures/players/cases.json.
+TEST(Players, BuiltInIsOne) { EXPECT_EQ(Players::kBuiltIn, 1); }
 
 TEST(Players, Value) {
     EXPECT_EQ(playerValue("event12", 0x045e, 0x028e, "Microsoft X-Box 360 pad"),

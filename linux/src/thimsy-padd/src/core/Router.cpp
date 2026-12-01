@@ -5,14 +5,26 @@
 #include <linux/input.h>
 
 #include <cstdio>
+#include <string_view>
 #include <utility>
 
+#include "NanoRumbleRoute.h"
 #include "core/PadClass.h"
 #include "thimsy/padd_protocol.h"
 
 namespace padd {
 
 namespace pp = thimsy::padd;
+namespace pm = android::padmerge;
+
+// The keys padd reads by thimsy/padd_protocol.h's names are the ones Nano's rows and gammapad use
+// (nano/NanoPadMerge.h, nano/NanoRumbleRoute.h).
+static_assert(std::string_view(pp::kMergeDockedKey) == pm::kMergeDockedKey, "Merge Controllers (docked)");
+static_assert(std::string_view(pp::kMergeHandheldKey) == pm::kMergeHandheldKey, "Merge Controllers (handheld)");
+static_assert(std::string_view(pp::kDisplayModeKey) == pm::kDisplayModeKey, "the display mode");
+static_assert(std::string_view(pp::kVibrationDeviceKey) == android::rumbleroute::kVibrationDeviceKey,
+              "the Vibration Device");
+static_assert(pm::PlayerPlan::kBuiltIn == Players::kBuiltIn, "the built-in pad is player 1");
 
 Router::Router(PadSpec spec, RouterHost* host) : spec_(std::move(spec)), host_(host) {}
 
@@ -26,14 +38,13 @@ bool Router::storeSwap() { return android::hkcombo::boolValue(host_->get(pp::kSw
 
 bool Router::storeIntercept() { return host_->get(pp::kInterceptKey) == "1"; }
 
-bool Router::stickClicks() const {
-    if (!merger_) return false;
-    const std::set<uint16_t>& k = merger_->layout().padKeys;
-    return k.count(BTN_THUMBL) && k.count(BTN_THUMBR);
-}
+// The device's own pad has L3 and R3 (the Hotkey Combo's rule): its layout without the room for a
+// merged pad, which declares them on every device.
+bool Router::stickClicks() const { return builtInKeys_.count(BTN_THUMBL) && builtInKeys_.count(BTN_THUMBR); }
 
 const Layout& Router::attachPad(const std::vector<std::optional<SourceCaps>>& caps) {
-    merger_.reset(new Merger(spec_, caps));
+    builtInKeys_ = computeLayout(spec_, caps).padKeys;
+    merger_.reset(new Merger(spec_, caps, /*mergeRoom=*/true));
     merger_->setFaceTag(faceTagFor(spec_));
     merger_->setKeyHook(hookFor(Chords::kBuiltIn));
     return merger_->layout();
@@ -43,7 +54,11 @@ void Router::padReady(const std::string& eventNode, int64_t nowNs) {
     padReady_ = true;
     padEventNode_ = eventNode;
     applySettings(nowNs);  // the hotkey layer's settings, now that the pad's layout is known
+    // A pad Merge Controllers merged while Thimsy Gamepad was not there yet.
+    const std::optional<int> m = plan_.merged();
+    if (m && merger_ && !merger_->hasMerged()) attachMergedNow(*m);
     publishPlayers();
+    runActions();
 }
 
 void Router::attachSource(int source, const SourceCaps& caps) {
@@ -53,6 +68,7 @@ void Router::attachSource(int source, const SourceCaps& caps) {
 void Router::padEvent(const SourceEvent& e, int64_t nowNs) {
     if (!merger_) return;
     now_ = nowNs;
+    if (android::rumbleroute::isPadPress(e.type, e.code, e.value)) lastPressed_ = kBuiltInPress;
     std::vector<OutEvent> out;
     merger_->process(e, &out);
     if (!out.empty()) host_->padEvents(out);
@@ -80,66 +96,238 @@ void Router::dropSource(int source, int64_t nowNs) {
     runActions();
 }
 
-void Router::addMirror(int player, const NodeInfo& info, const SourceCaps& caps, const std::string& eventNode,
-                       int64_t nowNs) {
+// ---- external pads ----
+
+void Router::padArrived(int id, const NodeInfo& info, const SourceCaps& caps, int64_t nowNs) {
+    if (id < 0 || pads_.count(id)) return;
     now_ = nowNs;
-    MirrorRec& m = mirrors_[player];
-    m.info = info;
-    m.eventNode = eventNode;
-    m.core.reset(new Mirror(caps, faceTagForExternal(info)));
-    m.core->setKeyHook(hookFor(player));
-    std::vector<OutEvent> none;  // nothing is held yet: no output
-    m.core->setSwap(storeSwap(), &none);
-    m.core->setIntercept(storeIntercept(), &none);
+    PadRec& p = pads_[id];
+    p.info = info;
+    p.caps = caps;
+    applyChanges(plan_.arrive(id));
+    runActions();
+}
+
+void Router::externalEvent(int id, const SourceEvent& e, int64_t nowNs) {
+    auto it = pads_.find(id);
+    if (it == pads_.end()) return;
+    PadRec& p = it->second;
+    now_ = nowNs;
+    std::vector<OutEvent> out;
+    if (p.merged) {
+        if (android::rumbleroute::isPadPress(e.type, e.code, e.value)) lastPressed_ = id;
+        if (merger_ && merger_->hasMerged()) {
+            SourceEvent m = e;
+            m.source = merger_->mergedSource();
+            merger_->process(m, &out);
+            if (!out.empty()) host_->padEvents(out);
+        }
+    } else if (p.core) {
+        p.core->process(e, &out);
+        if (!out.empty()) host_->mirrorEvents(p.player, out);
+    }
+    runActions();
+}
+
+bool Router::externalNeedsSync(int id) const {
+    auto it = pads_.find(id);
+    if (it == pads_.end()) return false;
+    if (it->second.merged) return merger_ && merger_->hasMerged() && merger_->needsSync(merger_->mergedSource());
+    return it->second.core && it->second.core->needsSync();
+}
+
+void Router::syncExternal(int id, const std::set<uint16_t>& keys, const std::map<uint16_t, int32_t>& abs,
+                          int64_t nowNs) {
+    auto it = pads_.find(id);
+    if (it == pads_.end()) return;
+    PadRec& p = it->second;
+    now_ = nowNs;
+    std::vector<OutEvent> out;
+    if (p.merged) {
+        if (merger_ && merger_->hasMerged()) {
+            merger_->syncSource(merger_->mergedSource(), keys, abs, &out);
+            if (!out.empty()) host_->padEvents(out);
+        }
+    } else if (p.core) {
+        p.core->sync(keys, abs, &out);
+        if (!out.empty()) host_->mirrorEvents(p.player, out);
+    }
+    runActions();
+}
+
+void Router::padLeft(int id, int64_t nowNs) {
+    if (!pads_.count(id)) return;
+    now_ = nowNs;
+    // Its mirror or its merge ends (what it held let go first), and the next pad is merged if it was
+    // the merged one.
+    applyChanges(plan_.leave(id));
+    pads_.erase(id);
+    if (lastPressed_ == id) lastPressed_ = -1;
+    publishPlayers();
+    runActions();
+}
+
+bool Router::isMerged(int id) const {
+    auto it = pads_.find(id);
+    return it != pads_.end() && it->second.merged;
+}
+
+const Router::PadRec* Router::mirrorRec(int player) const {
+    for (const auto& p : pads_) {
+        if (p.second.core && p.second.player == player) return &p.second;
+    }
+    return nullptr;
+}
+
+const Mirror* Router::mirror(int player) const {
+    const PadRec* p = mirrorRec(player);
+    return p ? p->core.get() : nullptr;
+}
+
+void Router::applyChanges(const std::vector<Change>& changes) {
+    for (const Change& c : changes) {
+        if (!pads_.count(c.id)) continue;  // forgotten (its mirror failed) earlier in this list
+        switch (c.kind) {
+            case Change::Kind::Mirror: startMirror(c.id, c.player); break;
+            case Change::Kind::Unmirror: stopMirror(c.id); break;
+            case Change::Kind::Merge: startMerge(c.id); break;
+            case Change::Kind::Unmerge: stopMerge(c.id); break;
+        }
+    }
     publishPlayers();
 }
 
-void Router::mirrorEvent(int player, const SourceEvent& e, int64_t nowNs) {
-    auto it = mirrors_.find(player);
-    if (it == mirrors_.end()) return;
-    now_ = nowNs;
-    std::vector<OutEvent> out;
-    it->second.core->process(e, &out);
-    if (!out.empty()) host_->mirrorEvents(player, out);
-    runActions();
+void Router::startMirror(int id, int player) {
+    PadRec& p = pads_.at(id);
+    std::string eventNode;
+    if (!host_->createMirror(id, player, &eventNode)) {
+        // Left to games unmirrored by the host; its number goes back (no mirror to take away).
+        plan_.leave(id);
+        pads_.erase(id);
+        host_->abandonPad(id);
+        return;
+    }
+    p.player = player;
+    p.eventNode = eventNode;
+    p.core.reset(new Mirror(p.caps, faceTagForExternal(p.info)));
+    p.core->setKeyHook(hookFor(player));
+    std::vector<OutEvent> none;  // nothing is held yet: no output
+    p.core->setSwap(storeSwap(), &none);
+    p.core->setIntercept(storeIntercept(), &none);
+    std::set<uint16_t> keys;
+    std::map<uint16_t, int32_t> abs;
+    if (host_->padState(id, &keys, &abs)) {
+        std::vector<OutEvent> out;
+        p.core->sync(keys, abs, &out);
+        if (!out.empty()) host_->mirrorEvents(player, out);
+    }
 }
 
-bool Router::mirrorNeedsSync(int player) const {
-    auto it = mirrors_.find(player);
-    return it != mirrors_.end() && it->second.core->needsSync();
-}
-
-void Router::syncMirror(int player, const std::set<uint16_t>& keys, const std::map<uint16_t, int32_t>& abs,
-                        int64_t nowNs) {
-    auto it = mirrors_.find(player);
-    if (it == mirrors_.end()) return;
-    now_ = nowNs;
-    std::vector<OutEvent> out;
-    it->second.core->sync(keys, abs, &out);
-    if (!out.empty()) host_->mirrorEvents(player, out);
-    runActions();
-}
-
-void Router::removeMirror(int player, int64_t nowNs) {
-    auto it = mirrors_.find(player);
-    if (it == mirrors_.end()) return;
-    now_ = nowNs;
+void Router::stopMirror(int id) {
+    PadRec& p = pads_.at(id);
+    if (!p.core) return;
+    const int player = p.player;
     // The hotkey layer forgets the pad first: the releases drop() reports through the key hook are
     // a removal, not the player letting go (a function button held when the pad went is no tap).
     chords_.controllerGone(player);
     std::vector<OutEvent> out;
-    it->second.core->drop(&out);  // the game sees every held button let go before the pad goes
+    p.core->drop(&out);  // the game sees every held button let go before the mirror goes
     if (!out.empty()) host_->mirrorEvents(player, out);
-    mirrors_.erase(it);
-    players_.give(player);
-    publishPlayers();
+    p.core.reset();
+    host_->destroyMirror(id, player);
+    p.player = 0;
+    p.eventNode.clear();
+}
+
+void Router::startMerge(int id) {
+    PadRec& p = pads_.at(id);
+    p.merged = true;
+    host_->mergedChanged(id, true);
+    // Before Thimsy Gamepad stands, padReady attaches it.
+    if (merger_ && padReady_) attachMergedNow(id);
+}
+
+void Router::attachMergedNow(int id) {
+    PadRec& p = pads_.at(id);
+    std::vector<OutEvent> out;
+    if (!merger_->attachMerged(p.caps, faceTagForExternal(p.info), &out)) return;
+    std::set<uint16_t> keys;
+    std::map<uint16_t, int32_t> abs;
+    if (host_->padState(id, &keys, &abs)) merger_->syncSource(merger_->mergedSource(), keys, abs, &out);
+    if (!out.empty()) host_->padEvents(out);
+}
+
+void Router::stopMerge(int id) {
+    PadRec& p = pads_.at(id);
+    p.merged = false;
+    if (merger_ && merger_->hasMerged()) {
+        std::vector<OutEvent> out;
+        merger_->detachMerged(&out);  // what it held let go on Thimsy Gamepad, its axes at rest
+        if (!out.empty()) host_->padEvents(out);
+    }
+    if (lastPressed_ == id) lastPressed_ = -1;
+    host_->mergedChanged(id, false);
+}
+
+// ---- Merge Controllers ----
+
+void Router::setMonitorConnected(bool connected, int64_t nowNs) {
+    now_ = nowNs;
+    monitor_ = connected;
+    applyMerge();
     runActions();
 }
 
-const Mirror* Router::mirror(int player) const {
-    auto it = mirrors_.find(player);
-    return it == mirrors_.end() ? nullptr : it->second.core.get();
+void Router::applyMerge() {
+    docked_ = pm::docked(monitor_, host_->get(pp::kDisplayModeKey));
+    // The row's key for the state the device is in (nano/NanoPadMerge.h's mergeKeyFor).
+    const char* key = docked_ ? pp::kMergeDockedKey : pp::kMergeHandheldKey;
+    const bool on = pm::boolValue(host_->get(key), pm::mergeDefaultFor(docked_));
+    if (on != plan_.merge()) applyChanges(plan_.setMerge(on));
 }
+
+// ---- rumble ----
+
+Router::RumbleTarget Router::rumbleTarget(const std::function<bool(const std::string&)>& found) const {
+    namespace rr = android::rumbleroute;
+    std::vector<rr::Pad> pads;
+    rr::Pad builtIn;
+    builtIn.id = kBuiltInPress;
+    builtIn.name = kPadName;
+    builtIn.builtIn = true;
+    builtIn.hasFF = true;
+    pads.push_back(builtIn);
+    const std::optional<int> m = plan_.merged();
+    if (m) {
+        auto it = pads_.find(*m);
+        if (it != pads_.end() && it->second.merged) {
+            rr::Pad p;
+            p.id = *m;
+            p.name = it->second.info.name;
+            p.hasFF = it->second.caps.ff.count(FF_RUMBLE) > 0;
+            pads.push_back(p);
+        }
+    }
+    const std::string device = host_->get(pp::kVibrationDeviceKey);
+    const bool direct = !device.empty() && found && found(device);
+    const rr::Route r = rr::choose(pads, lastPressed_, device, direct);
+    RumbleTarget t;
+    switch (r.kind) {
+        case rr::Route::kPad:
+            t.kind = RumbleTarget::Kind::Merged;
+            t.id = r.id;
+            break;
+        case rr::Route::kDirect:
+            t.kind = RumbleTarget::Kind::Direct;
+            t.name = device;
+            break;
+        case rr::Route::kBuiltIn: t.kind = RumbleTarget::Kind::BuiltIn; break;
+        case rr::Route::kNone: t.kind = RumbleTarget::Kind::None; break;
+    }
+    return t;
+}
+
+// ---- settings and time ----
 
 void Router::applySettings(int64_t nowNs) {
     now_ = nowNs;
@@ -159,12 +347,16 @@ void Router::applySettings(int64_t nowNs) {
         merger_->setSwap(swap, &out);
         if (!out.empty()) host_->padEvents(out);
     }
-    for (auto& m : mirrors_) {
+    for (auto& p : pads_) {
+        if (!p.second.core) continue;
         std::vector<OutEvent> out;
-        m.second.core->setIntercept(on, &out);
-        m.second.core->setSwap(swap, &out);
-        if (!out.empty()) host_->mirrorEvents(m.first, out);
+        p.second.core->setIntercept(on, &out);
+        p.second.core->setSwap(swap, &out);
+        if (!out.empty()) host_->mirrorEvents(p.second.player, out);
     }
+    // Merge Controllers (its key, or the display mode, may have changed): a new mirror or merge
+    // takes the intercept and swap just applied.
+    applyMerge();
     runActions();
 }
 
@@ -180,9 +372,9 @@ std::string Router::padIdentity(int player) const {
         std::snprintf(ids, sizeof ids, "%04x:%04x", static_cast<unsigned>(kVendor), static_cast<unsigned>(kPadProduct));
         return std::string(ids) + "::" + kPadName;
     }
-    auto it = mirrors_.find(player);
-    if (it == mirrors_.end()) return "";
-    const NodeInfo& n = it->second.info;
+    const PadRec* p = mirrorRec(player);
+    if (!p) return "";
+    const NodeInfo& n = p->info;
     std::snprintf(ids, sizeof ids, "%04x:%04x", static_cast<unsigned>(n.vendor & 0xffff),
                   static_cast<unsigned>(n.product & 0xffff));
     return std::string(ids) + "::" + n.name;
@@ -225,14 +417,19 @@ void Router::publishPlayers(bool clear) {
         if (!clear && n == Players::kBuiltIn && padReady_) {
             v = playerValue(padEventNode_, kVendor, kPadProduct, kPadName);
         }
-        auto it = mirrors_.find(n);
-        if (!clear && it != mirrors_.end()) {
-            const NodeInfo& info = it->second.info;
-            v = playerValue(it->second.eventNode, info.vendor, info.product, info.name);
-        }
+        const PadRec* p = clear ? nullptr : mirrorRec(n);
+        if (p) v = playerValue(p->eventNode, p->info.vendor, p->info.product, p->info.name);
         const std::string key = std::string(kPlayerKeyPrefix) + std::to_string(n);
         if (host_->get(key) != v) host_->set(key, v);
     }
+    // The pad merged into player 1 (no node of its own: "-").
+    std::string merged;
+    const std::optional<int> m = plan_.merged();
+    if (!clear && m && pads_.count(*m)) {
+        const NodeInfo& n = pads_.at(*m).info;
+        merged = playerValue("", n.vendor, n.product, n.name);
+    }
+    if (host_->get(pp::kMergedKey) != merged) host_->set(pp::kMergedKey, merged);
 }
 
 }  // namespace padd

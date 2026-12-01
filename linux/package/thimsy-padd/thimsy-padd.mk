@@ -27,7 +27,8 @@ THIMSY_PADD_CONF_OPTS = -DTHIMSY_BUILD_TESTS=OFF -DTHIMSY_NANO_DIR=$(@D)/nano-sh
 # as Android's), header only. They come from the nano tarball linux/build.sh
 # writes (the same git archive thimsy-nano builds from), so nothing untracked
 # reaches the image. nano/LICENSE comes with them, for legal-info.
-THIMSY_PADD_NANO_HEADERS = NanoHotkeyCombo.h NanoDeviceKeysRules.h NanoPadStandard.h NanoButtonMap.h
+THIMSY_PADD_NANO_HEADERS = NanoHotkeyCombo.h NanoDeviceKeysRules.h NanoPadStandard.h NanoButtonMap.h \
+	NanoPadMerge.h NanoMonitor.h NanoRumbleRoute.h
 define THIMSY_PADD_NANO_HEADERS_UNPACK
 	mkdir -p $(@D)/nano-shared
 	$(TAR) -xzf $(or $(THIMSY_SRC_DIR),$(DL_DIR)/thimsy-src)/nano-$(THIMSY_GIT_SHA).tar.gz \

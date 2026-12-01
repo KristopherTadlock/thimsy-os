@@ -23,6 +23,16 @@
 //     remap and before the swap, and may keep a press from the pad (withholding); a withheld
 //     press's release is withheld too. The d-pad is not a key here: it reaches games as the hat,
 //     as on Android, where PhoneWindowManager never sees it either.
+//
+// Merge Controllers (docs/linux/controls.md 4.11, OA-76 Q1; nano/NanoPadMerge.h): with merge room
+// (the daemon's merger always has it), one external pad can be fed into the pad as one more source,
+// mergedSource(), the index after device.json's sources. Its buttons, sticks, triggers and hat go
+// to Thimsy Gamepad's by position (mergedRoutes), so a game sees one player-1 pad driven by both the
+// built-in controls and that pad, as gammapad merges them into its one virtual pad on Android. Its
+// face buttons carry the external tag (2) and the built-in pad's carry its own, as gammapad's
+// VirtualGamepad tags each source. Because uinput cannot add capabilities later, merge room makes
+// the pad declare the standard set from the start (computeLayout): every gamepad button, both
+// sticks, the hat and FF_RUMBLE.
 #pragma once
 
 #include <cstdint>
@@ -88,12 +98,45 @@ bool isFaceButton(uint16_t code);
 uint16_t swappedFace(uint16_t code);
 
 // The layout for a spec; caps[i] is source i's capabilities when known (pass-through uses them;
-// when unknown, the standard gamepad buttons and the hat).
-Layout computeLayout(const PadSpec& spec, const std::vector<std::optional<SourceCaps>>& caps);
+// when unknown, the standard gamepad buttons and the hat). mergeRoom: also the standard buttons
+// (BTN_SOUTH to BTN_THUMBR), the left and right sticks, the hat and FF_RUMBLE, whatever the device
+// has, so a merged external pad has somewhere to go.
+Layout computeLayout(const PadSpec& spec, const std::vector<std::optional<SourceCaps>>& caps,
+                     bool mergeRoom = false);
+
+// An analog trigger of a merged pad on a layout with no analog trigger axis: a key, pressed at
+// kTriggerPress of the travel and let go below kTriggerRelease (out of kTriggerMax).
+constexpr int32_t kTriggerPress = 128;
+constexpr int32_t kTriggerRelease = 96;
+// The input code standing for such a trigger's key (kTriggerKeyBase + its ABS_ code): above KEY_MAX,
+// so it is never a real key.
+constexpr uint16_t kTriggerKeyBase = 0x300;
+
+// How a merged external pad reaches Thimsy Gamepad, by position. Pure.
+//   - keys: each of the pad's EV_KEY codes the layout has goes to the same code (the kernel's
+//     gamepad.rst positions; the per-driver X/Y table of OA-76 Q10 corrects xpad pads here once it
+//     is in nano/NanoPadStandard.h); BTN_DPAD_* go to the hat; KEY_BACK and KEY_HOMEPAGE (an Xbox
+//     Bluetooth pad's View and Xbox buttons on some firmware, AOSP's 02fd layout) go to BTN_SELECT
+//     and BTN_MODE; anything else (BTN_C, BTN_Z, extra paddles) goes nowhere;
+//   - sticks: ABS_X and ABS_Y to the left stick; ABS_RX and ABS_RY to the right, or ABS_Z and ABS_RZ
+//     when the pad has no ABS_RX (hid-microsoft's Bluetooth Xbox layout);
+//   - triggers: ABS_Z and ABS_RZ when the pad has ABS_RX (xpad, hid-playstation), else ABS_BRAKE
+//     (left) and ABS_GAS (right), to the layout's ABS_Z and ABS_RZ when it has them, else to the
+//     BTN_TL2 and BTN_TR2 keys (kTriggerPress);
+//   - the hat: ABS_HAT0X and ABS_HAT0Y.
+// source: the merged source's index, written into each AxisMap.
+struct MergedRoutes {
+    std::vector<std::pair<uint16_t, Target>> buttons;
+    std::vector<AxisMap> axes;
+    std::vector<std::pair<uint16_t, uint16_t>> triggerKeys;  // the pad's ABS_ trigger -> a pad key
+    bool hat = false;
+};
+MergedRoutes mergedRoutes(const SourceCaps& caps, const Layout& layout, int source);
 
 class Merger {
  public:
-    Merger(const PadSpec& spec, const std::vector<std::optional<SourceCaps>>& caps);
+    // mergeRoom: the layout has room for a merged external pad, and attachMerged works.
+    Merger(const PadSpec& spec, const std::vector<std::optional<SourceCaps>>& caps, bool mergeRoom = false);
 
     const Layout& layout() const { return layout_; }
 
@@ -111,6 +154,19 @@ class Merger {
     void attachSource(int source, const SourceCaps& caps);
     // The node went away: everything it held is released, its axes return to rest.
     void dropSource(int source, std::vector<OutEvent>* out);
+
+    // ---- Merge Controllers ----
+
+    // The merged pad's source index (process, syncSource and dropSource take it), -1 without merge
+    // room.
+    int mergedSource() const { return mergeRoom_ ? static_cast<int>(spec_.sources.size()) : -1; }
+    // An external pad merged in (a pad merged before is let go first): its routes come from
+    // mergedRoutes; faceTag goes before its face buttons (core/PadClass.h's faceTagForExternal).
+    // Nothing is output until its state comes (syncSource) or its events. False without merge room.
+    bool attachMerged(const SourceCaps& caps, int faceTag, std::vector<OutEvent>* out);
+    // The merged pad taken out: what it held is released, its axes return to rest, its routes go.
+    void detachMerged(std::vector<OutEvent>* out);
+    bool hasMerged() const { return merged_; }
 
     void setIntercept(bool on, std::vector<OutEvent>* out);
     bool intercept() const { return intercept_; }
@@ -145,12 +201,23 @@ class Merger {
     };
     using Input = std::pair<int, uint16_t>;  // source, code
 
+    struct TriggerKey {
+        uint16_t abs = 0;  // the merged pad's ABS_ trigger
+        AxisRange range;
+        bool down = false;
+    };
+
     void apply(const SourceEvent& ev);
     bool routed(const Input& in) const;
     std::vector<Target> routesOf(const Input& in) const;
-    std::vector<int32_t> desired() const;
+    // What the pad should show now; tags, when given: the source tag each face button slot that is
+    // pressed carries (0: the pad's own).
+    std::vector<int32_t> desired(std::vector<int>* tags = nullptr) const;
     void flush(std::vector<OutEvent>* out);
-    void emitTo(const std::vector<int32_t>& target, bool tap, std::vector<OutEvent>* out);
+    void emitTo(const std::vector<int32_t>& target, const std::vector<int>* tags, bool tap,
+                std::vector<OutEvent>* out);
+    void rebuildAxisRoutes();
+    bool validSource(int source) const { return source >= 0 && source < sourceCount_; }
     void suppressHeld();
     std::set<uint16_t> physicalKeys() const;
     void noteEdges();
@@ -164,6 +231,13 @@ class Merger {
     std::vector<Axis> axes_;
     std::map<std::pair<int, uint16_t>, std::vector<size_t>> axisRoutes_;  // (source, ABS_) -> axes_
     int passSource_ = -1;  // the kernel-joypad source when passing through
+    bool mergeRoom_ = false;
+    int sourceCount_ = 0;  // device.json's sources, plus the merged pad's slot with merge room
+    bool merged_ = false;
+    int mergedTag_ = 0;
+    std::map<uint16_t, int32_t> mergedHat_;  // the merged pad's ABS_HAT0X/Y
+    bool mergedHatRouted_ = false;
+    std::vector<TriggerKey> triggerKeys_;  // the merged pad's analog triggers played as keys
 
     std::set<Input> held_;
     std::set<Input> suppressed_;
@@ -176,6 +250,9 @@ class Merger {
     bool intercept_ = false;
     std::vector<int32_t> shownLive_;
     std::vector<int32_t> shownTap_;
+    // The tag each face button slot went down with, per stream, so its release carries the same.
+    std::vector<int> pressTagLive_;
+    std::vector<int> pressTagTap_;
 
     bool swap_ = false;
     int faceTag_ = 0;

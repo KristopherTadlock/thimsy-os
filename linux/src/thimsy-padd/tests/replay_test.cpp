@@ -49,8 +49,10 @@ const std::string kArc = "device ../../../../board/rk3566/devices/anbernic-rg-ar
 TEST(Replay, GoldensMatch) {
     std::vector<std::string> names = traces();
     // The F.2 set: the ARC's three sources, a rocknix-joypad single source, an external pad
-    // mirrored (controls.md 4), the hotkey layer (controls.md 6) and a pad unplugged mid-chord.
-    for (const char* want : {"arc-d", "rocknix-joypad", "external-pad", "qemu-virt", "chords", "chords-unplug"}) {
+    // mirrored (controls.md 4), the hotkey layer (controls.md 6), a pad unplugged mid-chord and Merge
+    // Controllers (controls.md 4.11).
+    for (const char* want :
+         {"arc-d", "rocknix-joypad", "external-pad", "qemu-virt", "chords", "chords-unplug", "merge-docked"}) {
         EXPECT_TRUE(std::find(names.begin(), names.end(), want) != names.end()) << want;
     }
     for (const std::string& n : names) {
@@ -100,8 +102,14 @@ TEST(Replay, Errors) {
     EXPECT_EQ(err, "line 2: node: bad 'virtual=2'");
     replay(kArc + "10 swap 2\n", &err);
     EXPECT_EQ(err, "line 2: unknown statement 'swap'");
-    replay("device ../../../../board/qemu-aarch64-virt/devices/qemu-virt.json\n10 ff play 0 1\n", &err);
-    EXPECT_EQ(err, "line 2: ff: this pad has no rumble");
+    replay(kArc + "node a name=b late=2\n", &err);
+    EXPECT_EQ(err, "line 2: node: bad 'late=2'");
+    replay(kArc + "10 plug gpio-keys-control\n", &err);
+    EXPECT_EQ(err, "line 2: plug: 'gpio-keys-control' is no late node, or it came already");
+    replay(kArc + "node p name=Pad late=1\ncaps p keys BTN_SOUTH\n10 p EV_KEY BTN_SOUTH 1\n", &err);
+    EXPECT_EQ(err, "line 4: 'p' has not been plugged in");
+    replay(kArc + "10 monitor 2\n", &err);
+    EXPECT_EQ(err, "line 2: unknown statement 'monitor'");
     replay("device nowhere.json\n", &err);
     EXPECT_NE(err.find("nowhere.json: can't read"), std::string::npos) << err;
 }
@@ -121,6 +129,19 @@ TEST(Replay, QuotedNamesAndComments) {
     EXPECT_EQ(err, "");
     EXPECT_NE(got.find("bind kbd -> virtio-keyboard\n"), std::string::npos) << got;
     EXPECT_NE(got.find("5 pad EV_KEY BTN_SOUTH 1\n"), std::string::npos) << got;
+}
+
+// Thimsy Gamepad always has FF_RUMBLE (room for a merged pad's, core/Merger.h): on a device without a
+// motor its rumble goes nowhere until a pad is merged.
+TEST(Replay, APadWithoutAMotorStillTakesRumble) {
+    std::string err;
+    std::string got =
+            replay("device ../../../../board/qemu-aarch64-virt/devices/qemu-virt.json\n10 ff upload 0 100 0 20\n"
+                   "10 ff play 0 1\n",
+                   &err);
+    EXPECT_EQ(err, "");
+    EXPECT_NE(got.find("setup pad ff FF_RUMBLE FF_GAIN effects=16\n"), std::string::npos) << got;
+    EXPECT_NE(got.find("10 vib - on strong=0x0064 weak=0x0000 for=20\n30 vib - off\n"), std::string::npos) << got;
 }
 
 TEST(Replay, RumbleRunsOutAfterTheLastLine) {
@@ -179,6 +200,83 @@ TEST(Replay, AMirrorsButtonMapSummonNamesItsPad) {
               std::string::npos)
         << got;
     EXPECT_EQ(got.find("30 p2"), std::string::npos) << got;  // the chord never reaches the game
+}
+
+const std::string kXbox =
+        "node xbox name=\"Xbox Wireless Controller\" bus=0x05 vendor=0x045e product=0x0b13\n"
+        "caps xbox keys BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_TL BTN_TR BTN_SELECT BTN_START BTN_MODE\n"
+        "caps xbox abs ABS_X 0 65535\n"
+        "caps xbox abs ABS_Y 0 65535\n"
+        "caps xbox abs ABS_Z 0 65535\n"
+        "caps xbox abs ABS_RZ 0 65535\n"
+        "caps xbox abs ABS_GAS 0 1023\n"
+        "caps xbox abs ABS_BRAKE 0 1023\n"
+        "caps xbox ff FF_RUMBLE\n";
+
+// Handheld, Merge Controllers is off unless the player's row turned it on; a monitor in Dual Screen
+// or Mirror mode is not docked (nano/NanoPadMerge.h).
+TEST(Replay, MergeFollowsTheDockStateAndItsKeys) {
+    std::string err;
+    std::string got = replay(kArc + kXbox, &err);
+    EXPECT_EQ(err, "");
+    EXPECT_NE(got.find("mirror xbox -> p2\n"), std::string::npos) << got;
+    got = replay(kArc + "monitor 1\n" + kXbox, &err);
+    EXPECT_NE(got.find("merge xbox -> p1\n"), std::string::npos) << got;
+    EXPECT_NE(got.find("set sys.thimsy.padd.merged=\"- 045e:0b13 Xbox Wireless Controller\"\n"), std::string::npos)
+            << got;
+    EXPECT_EQ(got.find("setup p2"), std::string::npos) << got;
+    got = replay(kArc + "monitor 1\n" + kXbox + "10 set persist.gammaos.display.mode=dual\n", &err);
+    EXPECT_NE(got.find("10 unmerge xbox\n10 mirror xbox -> p2\n"), std::string::npos) << got;
+    got = replay(kArc + kXbox + "10 set persist.gammaos.gamepad.merge.handheld=1\n", &err);
+    EXPECT_NE(got.find("10 unmirror xbox (p2)\n10 merge xbox -> p1\n"), std::string::npos) << got;
+}
+
+// The merged pad is player 1's controller to the hotkey layer, as gammapad's one device is on
+// Android: its function button summons as player 1 and the button map names Thimsy Gamepad. Its
+// Bluetooth layout's right stick (ABS_Z, ABS_RZ) is the pad's right stick, its analog triggers
+// (ABS_BRAKE, ABS_GAS) BTN_TL2 and BTN_TR2 past half travel.
+TEST(Replay, TheMergedPadIsPlayerOne) {
+    std::string err;
+    std::string got = replay(kArc + "monitor 1\n" + kXbox +
+                                     "10 game 1\n"
+                                     "20 xbox EV_KEY BTN_MODE 1\n"
+                                     "20 xbox EV_SYN SYN_REPORT 0\n"
+                                     "30 xbox EV_KEY BTN_SOUTH 1\n"
+                                     "30 xbox EV_SYN SYN_REPORT 0\n"
+                                     "40 xbox EV_KEY BTN_SOUTH 0\n"
+                                     "40 xbox EV_KEY BTN_MODE 0\n"
+                                     "40 xbox EV_SYN SYN_REPORT 0\n"
+                                     "50 xbox EV_ABS ABS_Z 65535\n"
+                                     "50 xbox EV_ABS ABS_GAS 1023\n"
+                                     "50 xbox EV_SYN SYN_REPORT 0\n",
+                             &err);
+    EXPECT_EQ(err, "");
+    EXPECT_NE(got.find("30 chord summon 3 player 1\n"
+                       "30 set sys.gammaos.nano.bmap_dev=\"5448:0001::Thimsy Gamepad\"\n"),
+              std::string::npos)
+            << got;
+    EXPECT_NE(got.find("50 pad EV_KEY BTN_TR2 1\n50 pad EV_ABS ABS_RX 32767\n50 pad EV_SYN SYN_REPORT 0\n"),
+              std::string::npos)
+            << got;
+}
+
+// The Vibration Device names the merged pad: its rumble goes there whatever was pressed last.
+TEST(Replay, TheVibrationDeviceWins) {
+    std::string err;
+    std::string got = replay(kArc + "monitor 1\n" + kXbox +
+                                     "5 set persist.gammaos.gamepad.ff_vibrate_device=\"Xbox Wireless Controller\"\n"
+                                     "10 ff upload 0 100 0 20\n10 ff play 0 1\n",
+                             &err);
+    EXPECT_EQ(err, "");
+    EXPECT_NE(got.find("10 vib merged:xbox on strong=0x0064 weak=0x0000 for=20\n"), std::string::npos) << got;
+    // Named after the motor's node: the built-in motor (the direct path).
+    got = replay(kArc + "node event4 name=pwm-vibrator\ncaps event4 ff FF_RUMBLE\nmonitor 1\n" + kXbox +
+                         "5 xbox EV_KEY BTN_SOUTH 1\n5 xbox EV_SYN SYN_REPORT 0\n"
+                         "6 set persist.gammaos.gamepad.ff_vibrate_device=pwm-vibrator\n"
+                         "10 ff upload 0 100 0 20\n10 ff play 0 1\n",
+                 &err);
+    EXPECT_EQ(err, "");
+    EXPECT_NE(got.find("10 vib direct:pwm-vibrator on"), std::string::npos) << got;
 }
 
 // A store write to a key padd watches applies every setting again, as the daemon's store wakes

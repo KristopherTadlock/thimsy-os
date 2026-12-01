@@ -39,6 +39,9 @@ inline constexpr const char* kPhysPrefix = "thimsy-padd/";
 // reads to pin RetroArch's ports; padd publishes players 1 to kMaxPublishedPlayers.
 inline constexpr const char* kPlayerKeyPrefix = "sys.thimsy.padd.player.";
 inline constexpr int kMaxPublishedPlayers = 8;
+// sys.thimsy.padd.merged: the external pad merged into Thimsy Gamepad (Merge Controllers on, the
+// first controller connected), in sys.thimsy.padd.player.<N>'s form; empty when none is.
+inline constexpr const char* kMergedKey = "sys.thimsy.padd.merged";
 
 // ---- the mappings padd writes for games (padd's core/Mappings.h, Nano's Launcher.h) ----
 
@@ -63,6 +66,15 @@ inline constexpr const char* kHotkeyButtonMapKey = "persist.gammaos.hotkeys.butt
 inline constexpr const char* kHotkeyComboKey = "persist.gammaos.hotkeys.combo";        // NanoHotkeyCombo.h kProp
 inline constexpr const char* kHotkeyStartSelectKey = "persist.gammaos.hotkeys.startselect";  // its kLegacyProp
 inline constexpr const char* kBindingsKey = "sys.gammaos.bindings.enabled";            // Controller Bindings
+// Merge Controllers, one key per dock state (Nano's NanoPadMerge.h, which padd's Router checks these
+// against at compile time): "1" merges the first external controller into player 1.
+inline constexpr const char* kMergeDockedKey = "persist.gammaos.gamepad.merge.docked";
+inline constexpr const char* kMergeHandheldKey = "persist.gammaos.gamepad.merge.handheld";
+// The Vibration Device (Nano's NanoRumbleRoute.h): where player 1's rumble goes with a pad merged.
+inline constexpr const char* kVibrationDeviceKey = "persist.gammaos.gamepad.ff_vibrate_device";
+// The external display mode ("docked", "dual", "mirror"): with a monitor connected, merging follows
+// the docked key only in Docked mode (NanoPadMerge.h's docked()).
+inline constexpr const char* kDisplayModeKey = "persist.gammaos.display.mode";
 // A game's stage runs (its pid is set): the hotkey layer acts over a game.
 inline constexpr const char* kStagePidKey = "sys.thimsy.stage.pid";
 
@@ -71,6 +83,9 @@ inline constexpr const char* kStagePidKey = "sys.thimsy.stage.pid";
 inline constexpr const char* kPaddSettings[] = {
     kSwapKey,
     kDevicesKey,
+    kVibrationDeviceKey,
+    kMergeDockedKey,
+    kMergeHandheldKey,
     kHotkeyButtonMapKey,
     kHotkeyComboKey,
     kHotkeysEnableKey,
@@ -85,10 +100,10 @@ inline constexpr const char* kPaddSettings[] = {
 };
 
 // The keys, and the prefixes ending in '.', whose changes wake padd's loop: every kPaddSettings key,
-// intercept and the stage.
+// intercept, the stage and the display mode (whether the device counts as docked).
 inline constexpr const char* kWatchedKeys[] = {
     kInterceptKey, "persist.gammaos.gamepad.", "persist.gammaos.hotkeys.", "sys.gammaos.bindings.",
-    "sys.thimsy.stage.",
+    "sys.thimsy.stage.", kDisplayModeKey,
 };
 
 // ---- what padd writes for Nano's overlay (Android's keys, so overlayPoll reads them unchanged) ----
