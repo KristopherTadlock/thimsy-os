@@ -285,9 +285,9 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     // restore: the pad is still there (a read error, not its removal): its node is put back and it
     // is mirrored again after kRetryNs.
     void closeMirror(size_t i, const char* why, bool restore = false);
-    // Lets the pad's node go (closing it ends the grab), its node put back if padd hid it; with
-    // retry, padd takes it again after kRetryNs.
-    void releaseSlot(size_t i, bool retry);
+    // Lets the pad's node go (closing it ends the grab). putBack: the pad is still there, so its
+    // node is put back if padd hid it; retry: padd takes it again after kRetryNs.
+    void releaseSlot(size_t i, bool putBack, bool retry);
     // The monitor (Merge Controllers follows docked): read /sys/class/drm, at start and on a DRM
     // uevent (or every kDockPollNs without uevents).
     void openUevents();
@@ -333,6 +333,9 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     std::vector<std::unique_ptr<MirrorSlot>> mirrors_;  // index = the epoll tag's
     std::map<std::string, size_t> mirrorEvents_;        // eventN -> mirrors_ index
     std::map<std::string, int64_t> retryAt_;            // eventN -> when it may be mirrored again
+    // eventN -> its sysfs path: a pad whose mirror could not be made (abandonPad), left to games until
+    // it goes (a new connection has a new inputN in its path).
+    std::map<std::string, std::string> abandoned_;
     std::string devicesToCapture_;
 
     // The pads, the hotkey layer and the store writes (controls.md 4 to 6). Declared last: it calls
@@ -402,7 +405,8 @@ void Daemon::scan() {
     paths.devInputDir = opt_.devInputDir;
     paths.privateDir = opt_.privateDir;
     const std::vector<std::string> capture = parseDeviceList(devicesToCapture_);
-    for (const NodeEntry& n : listNodes(opt_.sysDir)) {
+    const std::vector<NodeEntry> listed = listNodes(opt_.sysDir);
+    for (const NodeEntry& n : listed) {
         if (openEvents_.count(n.event) || mirrorEvents_.count(n.event)) continue;
         // device.json's sources first, by a cheap match on the sysfs name.
         bool candidate = false;
@@ -419,9 +423,18 @@ void Daemon::scan() {
             }
             continue;
         }
-        // Its mirror failed a moment ago: the rescan timer retries it.
+        // Its node failed a moment ago: the rescan timer retries it.
         if (retryAt_.count(n.event)) continue;
+        // Its mirror could not be made: left to games while it stays connected.
+        auto ab = abandoned_.find(n.event);
+        if (ab != abandoned_.end() && ab->second == n.sysPath) continue;
         openMirror(n, paths);
+    }
+    // A pad left to games that went (or whose node number another device took) is forgotten.
+    for (auto it = abandoned_.begin(); it != abandoned_.end();) {
+        bool there = false;
+        for (const NodeEntry& n : listed) there = there || (n.event == it->first && n.sysPath == it->second);
+        it = there ? std::next(it) : abandoned_.erase(it);
     }
     if (!router_.merger()) {
         bool all = true;
@@ -513,6 +526,9 @@ void Daemon::destroyMirror(int id, int player) {
     MirrorSlot* m = slot(id);
     if (!m || !m->sink) return;
     say("%s: player %d's mirror goes", m->event.c_str(), player);
+    // The pad stays open (merged or renumbered): what a game uploaded through the mirror is stopped
+    // and erased, so a rumble playing now (an endless one too) does not run on and no slot leaks.
+    m->src->ffEraseAll();
     epoll_ctl(ep_, EPOLL_CTL_DEL, m->sink->fd(), nullptr);
     m->sink.reset();  // UI_DEV_DESTROY: games see the device go
     m->player = 0;
@@ -524,16 +540,25 @@ void Daemon::mergedChanged(int id, bool on) {
     say("%s (%s): %s", m->event.c_str(), m->src->info().name.c_str(),
         on ? "merged into Thimsy Gamepad as player 1" : "no longer merged");
     m->player = on ? Players::kBuiltIn : 0;
-    if (!on && rumbleLast_ == m->src.get()) {
-        // Its rumble stops with the merge.
-        m->src->rumble(VibCommand{});
-        rumbleLast_ = nullptr;
-        rumbleOn_ = false;
+    if (!on) {
+        // Its rumble stops with the merge, and the effect Thimsy Gamepad's rumble uploaded to it is
+        // erased before games get a mirror of it again.
+        m->src->ffEraseAll();
+        if (rumbleLast_ == m->src.get()) {
+            rumbleLast_ = nullptr;
+            rumbleOn_ = false;
+        }
     }
 }
 
 void Daemon::abandonPad(int id) {
-    if (slot(id)) releaseSlot(static_cast<size_t>(id), true);
+    MirrorSlot* m = slot(id);
+    if (!m) return;
+    // Left to games, its node back if padd hid it, and not taken again while it stays connected: a
+    // uinput that keeps failing must not make padd grab and let go of the pad every kRetryNs, nor
+    // log createMirror's line each time (it is logged once per connection).
+    abandoned_[m->event] = m->sysPath;
+    releaseSlot(static_cast<size_t>(id), /*putBack=*/true, /*retry=*/false);
 }
 
 void Daemon::lights(int id, int player) {
@@ -610,25 +635,26 @@ void Daemon::closeMirror(size_t i, const char* why, bool restore) {
     // forgets it, its mirror goes (destroyMirror), its number is free, the next pad is merged if it
     // was the merged one, the players are published again.
     router_.padLeft(static_cast<int>(i), nowNs());
-    if (mirrors_[i]) releaseSlot(i, restore);
+    if (mirrors_[i]) releaseSlot(i, restore, restore);
 }
 
-void Daemon::releaseSlot(size_t i, bool retry) {
+void Daemon::releaseSlot(size_t i, bool putBack, bool retry) {
     MirrorSlot& m = *mirrors_[i];
     const HiddenNode node = m.node;
-    const bool putBack = retry && m.hidden;
+    const bool restore = putBack && m.hidden;
     epoll_ctl(ep_, EPOLL_CTL_DEL, m.src->fd(), nullptr);
     if (m.sink) epoll_ctl(ep_, EPOLL_CTL_DEL, m.sink->fd(), nullptr);
     mirrorEvents_.erase(m.event);
     mirrors_[i].reset();  // UI_DEV_DESTROY if a mirror was left; closing its node ends the grab
     rejected_.clear();
-    if (!retry) return;
     // The pad is still there: games get its node back at once (nothing rescans until the next
-    // inotify wake otherwise), and padd takes it again after kRetryNs (the rescan timer; the
-    // inotify wake the node's return makes skips it until then).
-    if (putBack && !restoreNode(opt_.sysDir, opt_.devInputDir, node)) {
+    // inotify wake otherwise). With retry, padd takes it again after kRetryNs (the rescan timer; the
+    // inotify wake the node's return makes skips it until then); an abandoned pad is skipped by
+    // scan for as long as it stays (abandoned_).
+    if (restore && !restoreNode(opt_.sysDir, opt_.devInputDir, node)) {
         say("%s: its node was not put back (gone, or mknod failed)", node.event.c_str());
     }
+    if (!retry) return;
     retryAt_[node.event] = nowNs() + kRetryNs;
     armRescan();
 }

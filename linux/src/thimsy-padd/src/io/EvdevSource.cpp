@@ -349,6 +349,19 @@ void EvdevSource::ffStopAll() {
     for (const auto& m : ffIds_) ffWrite(static_cast<uint16_t>(m.second), 0);
 }
 
+void EvdevSource::ffEraseAll() {
+    for (const auto& m : ffIds_) {
+        ffWrite(static_cast<uint16_t>(m.second), 0);
+        ioctl(fd_, EVIOCRMFF, m.second);
+    }
+    ffIds_.clear();
+    if (ffId_ >= 0) {
+        rumble(VibCommand{});
+        ioctl(fd_, EVIOCRMFF, ffId_);
+        ffId_ = -1;
+    }
+}
+
 std::unique_ptr<NodeWatch> NodeWatch::create(const std::string& devInputDir) {
     int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     if (fd < 0) return nullptr;

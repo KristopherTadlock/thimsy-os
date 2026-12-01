@@ -97,6 +97,9 @@ class EvdevSource {
     bool ffWrite(uint16_t code, int32_t value);
     // Stops every effect the mirror uploaded (intercept on); they stay uploaded.
     void ffStopAll();
+    // Stops and erases every effect on the node: the mirror's (its mirror goes while the pad stays:
+    // merged, renumbered) and rumble()'s own (the pad leaves the merge for a mirror of its own).
+    void ffEraseAll();
 
  private:
     EvdevSource(int fd, std::string path) : fd_(fd), path_(std::move(path)) {}
