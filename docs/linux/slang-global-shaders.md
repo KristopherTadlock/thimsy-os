@@ -619,7 +619,7 @@ All three are one engine. Nano shows one row (question Q5).
 
 ### 6.3 New properties
 
-Section 4.11 lists them: `sys.thimsy.shader.bundle`, `sys.thimsy.shader.compile` and `GammaShader/.shader_error`.
+Section 4.11 lists most of them: `sys.thimsy.shader.bundle`, `sys.thimsy.shader.compile`, `GammaShader/.shader_error` and `GammaShader/.shader_target` (also 9.1). The Parameters sub-menu adds the per-preset override file `GammaShader/.params/<name>.ovr` (9.1, 9.6).
 
 ---
 
@@ -884,7 +884,7 @@ All of them live in `GammaShader/`, which is `/data/media/0/GammaShader` on both
 
 - **What a target change resets.** History, feedback, the pass targets and `FrameCount` start again, because `Original` and the viewport now mean something else. The values are kept.
 - **What it does not redo.** The bundle is not reloaded. On Android, `ThimsyBundleChain` keeps its linked programs per bundle key; only the per-output state is rebuilt for the new target (8.3). On Linux, the runner's programs stay linked; only the sizes are re-planned (5.6).
-- **How fast.** Within a frame or two of the confirm. Check SL-1 measures it.
+- **How fast.** A value shows within one frame of the slider step. An Apply To switch shows within two frames of the confirm. Check SL-1 measures the switch, and SL-7 both.
 - **The design supports this.** The bundle does not depend on the target (4.9); the target travels with the key in one value (4.11); both runners already draw both targets (7.2, 8.3, 8.5). The additions are Nano republishing on a menu change, and each runner treating a new target with the same key as a re-plan, not a new bundle.
 
 ### 9.8 Built-in types (question Q14)
@@ -1013,7 +1013,7 @@ These extend `GS:402-418`.
 | **SL-4** compile time | a 1-pass, a 6-pass and a 30-pass preset, cold and cached, on an A35 (RK3326), an A53 (H700) and the Cube | cold under 10 s for 6 passes on an A53 *(target guess)*; cached adoption without a dropped game frame |
 | **SL-5** cost | see section 14 | within the targets |
 | **SL-6** status | a broken preset, a contradictory pragma, a preset over the budget, an ES 3-only bundle in a GLES 2 game (Linux S2) | the right status and text on both builds |
-| **SL-7** parameters and frames | change sliders and Apply To on preset A, switch to B and back, then reboot; clear the shader cache and pick A again; Reset to Defaults on A; on Android, also with a screenshot and a status-bar change between frames | A's values and target return after the switch, the reboot and the cache clear; Reset gives the preset's own values and target; the change shows within one frame; `FrameCount` advances once per game frame |
+| **SL-7** parameters and frames | change sliders and Apply To on preset A, switch to B and back, then reboot; clear the shader cache and pick A again; Reset to Defaults on A; on Android, also with a screenshot and a status-bar change between frames | A's values and target return after the switch, the reboot and the cache clear; Reset gives the preset's own values and target; a value change shows within one frame and an Apply To switch within two; `FrameCount` advances once per game frame |
 | **SL-8** memory | shaderc on `crt-royale` on a 1 GB H700 device (Linux) and on the smallest-RAM Android device (the init service's memory cgroup) | shaderc starts under its limit (the allocator's start-up is not refused), stays within it or reports `out of memory`, and the game is unharmed |
 
 ---

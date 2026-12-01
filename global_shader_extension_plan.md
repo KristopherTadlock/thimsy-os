@@ -433,7 +433,10 @@ additional OS input/window integration beyond a RenderEngine filter.
 - Add further standalone-emulator profiles.
 - Extend backend/preset compatibility where needed.
 - Add independently selected composition and surface effect slots.
-- Evaluate multipass surface effects with explicit cost reporting.
+- Evaluate multipass surface effects with explicit cost reporting. (Superseded:
+  custom surface presets are multi-pass from the start, slang design sections
+  8.5 and 13. The single-pass scaler stays only for the 4:3 and 8:7 Cropped
+  built-ins.)
 
 ## 13. Verification and acceptance criteria
 
@@ -442,7 +445,9 @@ were performed to create this document.
 
 ### Metadata and routing
 
-- Absent target preserves existing composition behavior.
+- An absent target means surface (OA-74; this plan first said composition).
+- The menu's choice beats the preset key, and the key beats the pragma (slang
+  design section 3.6).
 - Explicit targets select the expected stage.
 - Conflicting/unknown declarations produce a useful error and ordinary rendering.
 - Shared source/stage/include handling preserves the metadata.
@@ -513,12 +518,17 @@ cost/latency are recorded with their practical limits.
 
 - Use `#pragma thimsy_target surface|composition` as loader metadata.
 - Default presets to `surface` (OA-74 reversed this plan's `composition`
-  default). The preset key, then Nano's Parameters sub-menu, can override it
-  per preset (slang design sections 3.6 and 9).
+  default). Nano's Parameters sub-menu, then the preset key, can override it
+  per preset (precedence: menu, preset key, pragma, surface; slang design
+  sections 3.6 and 9).
 - Target one selected game surface rather than every layer owned by the app.
 - Keep the requested projection and content bounds in a per-app OS profile.
 - Start with a direct single-pass scaler and explicit capability checks.
 - Treat arbitrary multipass preset compatibility as a later feature.
+- Superseded for custom presets: custom surface presets are multi-pass from
+  the start, because OA-74 makes surface the default (slang design sections
+  8.5 and 13). The single-pass sharp-bilinear scaler stays only for the 4:3
+  and 8:7 Cropped built-ins.
 - Preserve the exact horizontal crop: 40 projected pixels on each side.
 - Access the emulator's submitted surface without requiring emulator changes.
 
