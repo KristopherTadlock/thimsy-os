@@ -117,7 +117,7 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
 - A tester who saved ABXY Swap on in test 36 or earlier gets the swapped layout now (the saved value's meaning flipped).
 - **(decide)** SeedlessDS's default map has DS A on BUTTON_A (the bottom button), WatermelonDS and drastic-nano on the right button (controller_layout_plan.md §1.7).
 - A pad read directly (Controller Enable off, or a pad gammapad doesn't merge) keeps its print in the DS player and Nano's Quick Resume players.
-- Phase 1: layout table (`families.json`, `face_layout`), per-device normalisers, the Xbox North/West and Switch Pro model fixes.
+- Phase 1: layout table (`families.json`, `face_layout`), per-device normalisers, the Xbox North/West and Switch Pro model fixes (the Xbox North/West fix: OA-76 Q10's code families below).
 - Phase 2:
   - prompts follow the primary pad's printed labels;
   - a "Menus & Players" section: Merge Controllers, Primary Controller, Button Prompts.
@@ -156,6 +156,19 @@ The owner: "7 do that now", with Merge Controllers' numbering (the built-in cont
 - **Device checks:** `controls.md` C-12 on each Linux family's kernel and on Android after the AOSP job: the LED names `cases.json` lists, the numbers after hot-plug, promotion and both toggles, the driver's own probe-time pattern never winning (the 1 s rewrite is a guess), an Xbox One pad showing nothing, pads on an Xbox 360 wireless receiver.
 - **Kernel options per family (controls.md 7.4):** `LEDS_CLASS`, `LEDS_CLASS_MULTICOLOR`, `JOYSTICK_XPAD_LEDS`, `HID_PLAYSTATION`, `HID_NINTENDO`, `HID_SONY` on each ROCKNIX family's config; `JOYSTICK_XPAD_LEDS` on the Android device kernels (the Cube's 5.4).
 - **Owner to confirm (recorded in controls.md 4.12):** gammapad as Android's one writer (not an EventHub patch); the DualSense's lightbar takes the PS4's player colours; two or more pads on an Xbox 360 wireless receiver keep the driver's quadrant.
+
+### Xbox pads' X and Y by position (OA-76 Q10; docs/linux/controls.md 5.1, 5.4, 11.6): Nano and Linux written, gammapad after the AOSP job
+The owner: "10 yes fix it": the X/Y cross of Xbox pads fixed in the shared button table per driver, for the Button Map Button, the X and Y hotkeys and Nano's menus, on both builds. Written, not compiled (OA-36): code families in `nano/NanoPadStandard.h` (`gamepad.rst`'s Standard; XInput for xpad and the Xbox Bluetooth pads, left button 307, top 308; the Xbox One S pad's first Bluetooth firmware, 045e:02e0), read from the drivers' source and AOSP 14's layouts into `nano/test/fixtures/padcodes/drivers.json`; `nano/NanoAbxy.h` reads every device through its family on both builds (android-surface, flagged for cherry-pick to nano-144); thimsy-padd's hotkey layer, mirrors' swap and tag and merged pad use it on Linux.
+- **AOSP job, gammapad (lives outside nano/; the fork has only its diffs):**
+  - include `nano/NanoPadStandard.h`; for each captured external pad take its family once (`bmap::padCodesFor` on its bus, ids, sysfs driver `/sys/class/input/eventN/device/device/driver` and phys) and write each of its keys to the virtual pad as the XInput code of its position (`bmap::evdevOf(PadCodes::XInput, bmap::physOf(family, code))`, alternative codes too), before the per-source swap, so a DualSense's Square, a Switch Pro's Y and a DualShock 3's Square reach apps as `BUTTON_X` through `Generic.kl` (today 308 gives `BUTTON_Y`: crossed) and Nano reads them right; the built-in pad keeps its by-print handling;
+  - an Xbox One S on its first Bluetooth firmware (045e:02e0) through gammapad: its 306 becomes 307 and its 308 (LB) 310, so the per-source ABXY swap no longer exchanges its Y with its LB;
+  - run `nano/test/fixtures/padcodes/drivers.json` in gammapad's host test (each row's codes through the translation give the XInput code of the row's position);
+  - check that `ThimsyDeviceKeys.buttonMapKeycode` and the hotkeys need nothing: they match Android keycodes, which the vendor layouts already give by position (with gammapad off) and the translation gives through the virtual pad.
+- **AOSP job, check C-5A** (`controls.md` 8): `getevent -l` on the Cube with Controller Enable on: the virtual pad sends the built-in pad's left button as 307 and its top as 308 (`drivers.json`'s `gammapad-virtual` row, which `NanoAbxy`'s tag 1 and `padCodesFor`'s phys rule assume). If not, that row and the rule change before the cherry-pick to nano-144.
+- **Android before the AOSP job:** with gammapad on, Nano now reads an Xbox pad right and a DualSense crossed, as Android apps read them through `Generic.kl`; with gammapad off every pad is right in Nano.
+- **Device checks:** `controls.md` C-5 on each Linux family's kernel and on the Cube (each pad's codes and driver name against `drivers.json`; the Button Map Button set to `FACE_WEST` and a hotkey set to Y on an Xbox 360 pad, an Xbox One/Series pad over USB and Bluetooth, a DualSense, a Switch Pro and a DualShock 3, Swap off and on, in Nano's menus and over a game).
+- `controller_layout_plan.md` section 1 item 3 (AOSP's Switch Pro layout "by label") is out of date: AOSP 14's `Vendor_057e_Product_2009.kl` maps by position.
+- **Not covered:** the button-map overlay's `bmap_dev` (`vid:pid::name`) names no driver, so a third-party XInput pad (not vendor 045e) is drawn with the `gamepad.rst` model's labels.
 
 ### Button map overlay (button_map_overlay_plan.md): phases 1-5 done
 - Phase 6:
