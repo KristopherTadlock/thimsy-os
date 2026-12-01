@@ -2,9 +2,9 @@
 # run, the custom engines do not yet (Cap::CustomShaders false until SH3), and the status speaks for
 # every custom type. So the type list is Off, CRT, LCD3x, LCD, Blur Fill, 4:3 Cropped and 8:7 Cropped:
 # Custom (Vulkan) and Custom (GLSL) are absent, and a row's index is not shifted by them.
-# Booted on Blur Fill: its star row is selected and choosing it keeps Blur Fill. Seven rows below CRT
-# is Parameters on Linux (Custom (Vulkan)'s place on the firmware): choosing it opens Parameters, and
-# the type stays Blur Fill rather than arming a custom type.
+# Booted on Blur Fill: its star row is selected and choosing it keeps Blur Fill. Three rows below Blur
+# Fill (six below CRT) is Parameters on Linux, Custom (Vulkan)'s row on the firmware: choosing it opens
+# Parameters, and the type stays Blur Fill rather than arming a custom type.
 # TODO(G10): the key sequence to the Global Shaders row is a first guess (see global_shaders.jsonl).
 {"boot": {"caps": "linux", "props": {"persist.gammaos.nano.theme": "xmb", "persist.gammaos.nano.grab_input": "1", "persist.gammaos.shader.enable": "1", "persist.gammaos.shader.type": "blur-fill"}}}
 {"expect": {"present_count_at_least": 5}, "within_ms": 30000}
@@ -18,10 +18,10 @@
 {"press": "A", "note": "the selected row is Blur Fill's (the star row)"}
 {"wait_ms": 400}
 {"expect_persist": {"key": "persist.gammaos.shader.type", "equals": "blur-fill"}, "within_ms": 5000}
-{"press": "DPAD_UP", "note": "to 8:7 Cropped, the last type row on Linux: Blur Fill is row 4, so two down"}
+{"press": "DPAD_UP", "note": "one up, to LCD (row 3): Blur Fill is row 4"}
 {"press": "DPAD_DOWN"}
 {"press": "DPAD_DOWN"}
-{"press": "DPAD_DOWN"}
+{"press": "DPAD_DOWN", "note": "to 8:7 Cropped (row 6), the last type row on Linux: two down from Blur Fill"}
 {"wait_ms": 300}
 {"press": "DPAD_DOWN", "note": "past 8:7 Cropped: on Linux the next row is Parameters, not Custom (Vulkan)"}
 {"wait_ms": 300}

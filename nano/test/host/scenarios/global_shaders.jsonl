@@ -37,7 +37,7 @@
 {"press": "DPAD_RIGHT"}
 {"wait_ms": 200}
 {"press": "A", "note": "keep the value"}
-{"expect_persist": {"key": "persist.gammaos.shader.crt-simple.scan_px", "equals": "4.2"}, "within_ms": 5000, "note": "ps3FormatNum's text with the row's one decimal"}
+{"expect_persist": {"key": "persist.gammaos.shader.crt-simple.scan_px", "equals": "4.2"}, "within_ms": 5000, "note": "gs_format_value's text with the row's one decimal"}
 {"expect_shader": {"type": "crt-simple", "params": {"crt-simple.scan_px": 4.2}}, "note": "the runner reads the value Nano shows"}
 {"press": "DPAD_UP", "note": "Reset to Defaults is the last row of Parameters (the list wraps)"}
 {"wait_ms": 300}
