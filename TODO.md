@@ -35,15 +35,23 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
     - SkSL from `.slangp`: history and feedback are faked, and many shaders don't compile (CRT 26/116, LCD 36/80).
     - Vulkan `.slangp` (`custom-vk`): has history, feedback, LUTs and float/sRGB framebuffers, but waits on the CPU each frame.
     - GLES `.glslp` (`custom-gl`): up to 8 passes, no sRGB framebuffers, no history, no feedback.
+- **RetroArch slang presets as global shaders, with `#pragma thimsy_target` (OA-74): Linux v1, tackled at the first Linux build; design done, not implemented.**
+  - The design: [`docs/linux/slang-global-shaders.md`](docs/linux/slang-global-shaders.md). It covers both builds:
+    - one compiler (`thimsy-shaderc`, with its own exception-enabled glslang and SPIRV-Cross on both builds) and one bundle format;
+    - one shared GL runner and per-frame planner in `nano/shade/`, with only the import and hand-back per build (the hook on Linux, RenderEngine on Android), and one shared compile launch policy;
+    - the pragma, with **surface** as the default; on Linux, composition covers the whole mode (bars included) for a plane-scaled game;
+    - the **Parameters sub-menu** under Global Shaders, on both builds (OA-74; slang design section 9): an Apply To row with **Just Games** (surface) or **Whole Screen** (composition), and a slider per `#pragma parameter`. Both are saved per preset in Nano's override file, never in the preset or shader files, and Reset returns both to the preset's own. Target precedence: the menu, then the preset key, then the pragma, then surface. A change is a runtime input and never recompiles. The pragma generalises Android's existing per-type choice (`GammaShaderMode` Off/Surface/Composition, `ThimsySurfaceFilter`) to per preset (slang design sections 8.2 and 8.5). Linux in SL3; the Apply To row on Android in SA1;
+    - the status values, the tests, the phases (SL1-SL4 on Linux, SA0-SA3 in the AOSP windows), the parity table with its proposed `FEATURE-GAPS.md` exceptions, and the owner's questions (Q8 and the `thimsy_target` part of Q11 answered by OA-74; the rest of Q1-Q14 open).
+  - The Android to-do lines below are folded into that design; each names its section there.
 - **To do:**
-  - Make RetroArch presets work fully: per-pass `scale_type`/scale, `filter_linear`, `wrap_mode`, `mipmap_input`, `float_framebuffer`, `srgb_framebuffer`, `alias`, `frame_count_mod`, LUTs, `OriginalHistory`/`PrevTexture` (history), `PassFeedback`, and parameters.
-  - One chain engine for both formats, with no pass limit.
-  - Remove the CPU syncs and readbacks (`vkWaitForFences`, `readPixels`) so a chain fits the composition frame without added latency.
-  - Run a chain on the game's own surface (the plan's `surface` target), not only on the whole composition, so the menus and overlays stay sharp. This needs per-surface render targets: their lifetime, resizing when the game's buffer changes, and composition-cache invalidation.
-  - Per-shader parameters in Nano's menu (the `#pragma parameter` values), saved per preset.
-  - Measure GPU cost and latency on the Cube's Mali-G57. Publish a compatibility list, as the README does today for the SkSL chain.
+  - Make RetroArch presets work fully (slang design sections 2 and 4): per-pass `scale_type`/scale, `filter_linear`, `wrap_mode`, `mipmap_input`, `float_framebuffer`, `srgb_framebuffer`, `alias`, `frame_count_mod`, LUTs, `OriginalHistory`/`PrevTexture` (history), `PassFeedback`, and parameters.
+  - One chain engine for both formats, with no pass limit (slang design sections 7.6, 8.3 and 8.6).
+  - Remove the CPU syncs and readbacks (`vkWaitForFences`, `readPixels`) so a chain fits the composition frame without added latency (slang design section 8.4).
+  - Run a chain on the game's own surface (the plan's `surface` target), not only on the whole composition, so the menus and overlays stay sharp. This needs per-surface render targets: their lifetime, resizing when the game's buffer changes, and composition-cache invalidation (slang design sections 8.2 and 8.5).
+  - Per-shader parameters in Nano's Parameters sub-menu (the `#pragma parameter` values) and the Apply To target row, both saved per preset (slang design section 9).
+  - Measure GPU cost and latency on the Cube's Mali-G57. Publish a compatibility list, as the README does today for the SkSL chain (slang design section 14).
   - Fold in global_shader_extension_plan.md:
-    - `#pragma gammaos_target surface|composition` (§4);
+    - `#pragma thimsy_target surface|composition` (§4), renamed and with **surface** as the default by OA-74 (slang design section 3);
     - separate surface and composition slots (§5);
     - per-app profiles (§6);
     - touch remapped through the projection (§11);
@@ -371,6 +379,8 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
   - its phases O0 to O5 on the ARC, with Phase 0 checks S0 to S9 (S3a and S3b, the rotated-scanout checks, moved into Phase 0).
 
   Also in v1: the same ES-DE features as Nano on Android (A78), RetroArch hotkeys (its own menu) and Close Current App, scraper, BIOS manager, File Explorer, setup wizard, update file, PPSSPP and ScummVM recipes, the ARC's HDMI in Docked mode (Nano and games on the TV, panel off; mirroring later), 3 s on the reference unit.
+
+  Also in v1, tackled at the first build: the global shaders (OA-70), including RetroArch slang presets with `#pragma thimsy_target` (OA-74). See the OA-74 item under "Global shaders" above and [`docs/linux/slang-global-shaders.md`](docs/linux/slang-global-shaders.md).
 - Phase 5: ~~Nano's Quick Menu through an in-process libretro host and padd's intercept mode; a DRM-lease spike for standalones; button map overlay~~ *(superseded 2026-11-30: the Quick Menu and the button map over a game are v1 by OA-66 A75 and OA-68, designed in `docs/linux/overlay.md`, phases O0 to O5)*. What stays after v1 is `overlay.md`'s O6 and O7:
   - the H700 and RK3326 checks;
   - plane offload of the menu (`wlr_output_layer` or libliftoff, the lease design's spikes S1a to S1c);
