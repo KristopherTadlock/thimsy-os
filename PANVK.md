@@ -242,7 +242,9 @@ Settings > Move Emulator Files to microSD had moved hakuX's `native` folder
 reached through FUSE, 94% full. Writes there are slow, and Xbox games fill
 the cache partitions (X/Y/Z, `Partition3` to `5`) on first boot. A fresh
 install without the move keeps the hard disk on internal storage and does
-not pause.
+not pause. The cache is on the card on purpose, so it is shared (other
+installs and devices reuse it); the slow fill is a first-boot cost, not a
+driver fault.
 
 The fork patch is now one file, `patches/arm-gralloc4/0001-anbernic-rg-cube-mali-g57.patch`
 (commit `e53394b1`), made against the series tip; it covers all five fixes.
