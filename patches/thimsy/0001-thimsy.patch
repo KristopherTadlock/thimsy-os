@@ -43336,7 +43336,7 @@ index d1b72700c49..e4210134101 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
-index b3221c1d5d6..53c7fd499c2 100644
+index b3221c1d5d6..b33f053c289 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
 @@ -14,22 +14,43 @@
@@ -43678,7 +43678,7 @@ index b3221c1d5d6..53c7fd499c2 100644
      saveSystemsConfig();
      // Pop the browser, refresh the scan-folders screen + the Game category.
      if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDERBROWSE) mPs3Stack.pop_back();
-@@ -626,10 +741,490 @@ void NanoMenu::drasticCheatsFolderSelect(const std::string& path) {
+@@ -626,10 +741,503 @@ void NanoMenu::drasticCheatsFolderSelect(const std::string& path) {
      drasticFolderSelect("persist.gammaos.drastic.cheats_dir", "DraStic cheats folder", path);
  }
  
@@ -43822,12 +43822,25 @@ index b3221c1d5d6..53c7fd499c2 100644
 +            // which finds nothing of its own left to undo after the abandon (firmware: the worker
 +            // holds nothing; Linux: no pause outstanding) and sends nothing.
 +            // Whether RetroArch is held is read now, not when the job started: the overlay can be
-+            // raised over it during the count before this step (mGameHeldRetroArch, set with the hold).
-+            overlayPauseRelease(overlaypause::releaseCall(mGameHeldRetroArch.load(), false, true, false));
++            // raised over it during the count before this step (mGameHeldRetroArch, set with the hold),
++            // and again on every tick of the wait below.
++            bool held = mGameHeldRetroArch.load();
++            overlayPauseRelease(overlaypause::releaseCall(held, false, true, false));
 +            property_set("sys.gammaos.nano.drop_input", "0");
 +            property_set("sys.gammaos.nano.overlay_esc", "1");
 +            for (int i = 0; i < 50 && isRetroArchRunning(); i++) {
-+                if (i == 10 || i == 25) property_set("sys.gammaos.nano.overlay_esc", "1");
++                // The overlay can also be raised over RetroArch while it quits, and its hold pauses it
++                // again (lifecycle: the pause activity takes its focus; Linux: the gate closes), which
++                // would end in the force-stop below without its save. Whenever it is held it is let
++                // through again; an abandon with nothing held is a no-op on both platforms, and the
++                // flag is set before the pause call, so a repeat on the next tick covers a pause that
++                // lands just after this one. A hold that began since the last tick gets its ESC again,
++                // with input let through again first (the raise set drop_input).
++                const bool heldNow = mGameHeldRetroArch.load();
++                if (heldNow) overlayPauseRelease(overlaypause::releaseCall(true, false, true, false));
++                if (heldNow && !held) property_set("sys.gammaos.nano.drop_input", "0");
++                if ((heldNow && !held) || i == 10 || i == 25) property_set("sys.gammaos.nano.overlay_esc", "1");
++                held = heldNow;
 +                usleep(100000);
 +            }
 +            if (isRetroArchRunning()) system("am force-stop com.retroarch.aarch64 >/dev/null 2>&1");
@@ -44170,7 +44183,7 @@ index b3221c1d5d6..53c7fd499c2 100644
          ALOGI("ps3menu: %s reset to default", what);
      } else {
          std::string p = path;
-@@ -637,11 +1232,11 @@ void NanoMenu::drasticFolderSelect(const char* prop, const char* what, const std
+@@ -637,11 +1245,11 @@ void NanoMenu::drasticFolderSelect(const char* prop, const char* what, const std
          struct stat st = {};
          if (stat(p.c_str(), &st) != 0) ::mkdir(p.c_str(), 0775);
          if (stat(p.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || access(p.c_str(), W_OK) != 0) {

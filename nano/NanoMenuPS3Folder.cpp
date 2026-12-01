@@ -881,12 +881,25 @@ void NanoMenu::fileCopyThreadFunc(std::vector<FileCopyPair> pairs) {
             // which finds nothing of its own left to undo after the abandon (firmware: the worker
             // holds nothing; Linux: no pause outstanding) and sends nothing.
             // Whether RetroArch is held is read now, not when the job started: the overlay can be
-            // raised over it during the count before this step (mGameHeldRetroArch, set with the hold).
-            overlayPauseRelease(overlaypause::releaseCall(mGameHeldRetroArch.load(), false, true, false));
+            // raised over it during the count before this step (mGameHeldRetroArch, set with the hold),
+            // and again on every tick of the wait below.
+            bool held = mGameHeldRetroArch.load();
+            overlayPauseRelease(overlaypause::releaseCall(held, false, true, false));
             property_set("sys.gammaos.nano.drop_input", "0");
             property_set("sys.gammaos.nano.overlay_esc", "1");
             for (int i = 0; i < 50 && isRetroArchRunning(); i++) {
-                if (i == 10 || i == 25) property_set("sys.gammaos.nano.overlay_esc", "1");
+                // The overlay can also be raised over RetroArch while it quits, and its hold pauses it
+                // again (lifecycle: the pause activity takes its focus; Linux: the gate closes), which
+                // would end in the force-stop below without its save. Whenever it is held it is let
+                // through again; an abandon with nothing held is a no-op on both platforms, and the
+                // flag is set before the pause call, so a repeat on the next tick covers a pause that
+                // lands just after this one. A hold that began since the last tick gets its ESC again,
+                // with input let through again first (the raise set drop_input).
+                const bool heldNow = mGameHeldRetroArch.load();
+                if (heldNow) overlayPauseRelease(overlaypause::releaseCall(true, false, true, false));
+                if (heldNow && !held) property_set("sys.gammaos.nano.drop_input", "0");
+                if ((heldNow && !held) || i == 10 || i == 25) property_set("sys.gammaos.nano.overlay_esc", "1");
+                held = heldNow;
                 usleep(100000);
             }
             if (isRetroArchRunning()) system("am force-stop com.retroarch.aarch64 >/dev/null 2>&1");
