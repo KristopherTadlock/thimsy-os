@@ -10,7 +10,10 @@
  * - A test pattern with a white top-left marker through CRT Simple, LCD3x, LCD and Blur Fill at
  *   rotations 0, 90, 180 and 270 (path S1: a y-down framebuffer object the size of the panel): the
  *   marker stays where ts_logical_to_panel puts the picture's (0, 0), which at 90 is the panel's
- *   top-right, and the opposite corner stays dark.
+ *   top-right, and the opposite corner stays dark. The marker cannot see CRT Simple's scan angle.
+ * - CRT Simple's scanlines (every other panel line black on a uniform grey picture) at rotations 0
+ *   and 90: they alternate along the panel's rows at 0 and along its columns at 90 (uScanAngleDeg),
+ *   horizontal to the user both times.
  * - 4:3 Cropped, a 640x480 picture into 720x720: rows 0-59 and 660-719 black, the centre the
  *   source's colour there, and a 1-texel hard edge spread over at most 2 display pixels (the sharp
  *   bilinear kernel). 8:7 Cropped with 256x224 into 720x720: the full height used.
@@ -293,6 +296,74 @@ static void test_rotations(const ts_gl_caps* caps) {
     }
 }
 
+/* ---- CRT Simple's scanlines stay horizontal to the user -------------------------------------- */
+
+/* The marker above cannot see uScanAngleDeg: at its defaults one scanline band covers the marker
+ * pixel at every angle. Here every other panel line is black (scan_px 2, scan_strength 1, no
+ * cosmetics, no blur) on a uniform grey picture, so the bands' direction is the only thing that
+ * varies. At 0 the coordinate is the panel row (Android's defaultScanAngleDeg 0): the bands alternate
+ * down the panel's rows. At 90 it is turned by (-sin, cos) to run along the panel's columns, which
+ * are the user's rows on a panel turned a quarter. A runner that sent 0 at 90, or a port that
+ * dropped the turn, puts the bands along the panel's rows at 90 and fails. */
+static void test_crt_scan_direction(const ts_gl_caps* caps) {
+    static const int kRot[] = {0, 90};
+    ts_bundle* b = load_builtin("crt-simple");
+    char err[1024] = "";
+    ts_chain* chain;
+    float values[TS_MAX_PARAMS];
+    ts_store st;
+    int r;
+    if (b == NULL) return;
+    chain = ts_chain_create(b, caps, NULL, err, sizeof(err));
+    CHECK(chain != NULL, "crt-simple: %s", err);
+    if (chain == NULL) {
+        ts_bundle_free(b);
+        return;
+    }
+    ts_store_clear(&st);
+    ts_store_set(&st, "persist.gammaos.shader.fast", "1");
+    ts_store_set(&st, "persist.gammaos.shader.crt-simple.scan_px", "2");
+    ts_store_set(&st, "persist.gammaos.shader.crt-simple.scan_strength", "1");
+    ts_store_set(&st, "persist.gammaos.shader.crt-simple.blur_intensity", "0");
+    ts_param_values_from_store(ts_chain_manifest(chain), &st, values);
+    for (r = 0; r < 2; r++) {
+        const int rot = kRot[r];
+        const int pw = rot == 90 ? PIC_H : PIC_W; /* the panel buffer of a PIC_W x PIC_H picture */
+        const int ph = rot == 90 ? PIC_W : PIC_H;
+        const int x = pw / 2, y = ph / 2;
+        unsigned char* px = (unsigned char*)malloc((size_t)pw * (size_t)ph * 4);
+        unsigned char at[4] = {0}, down[4] = {0}, right[4] = {0};
+        unsigned char* across; /* the neighbour across the bands */
+        unsigned char* along;  /* the neighbour along the same band */
+        GLuint src;
+        fbo_target t;
+        ts_frame f;
+        ts_run_result rr;
+        if (px == NULL) break;
+        memset(px, 200, (size_t)pw * (size_t)ph * 4);
+        src = texture_rgba(pw, ph, px);
+        free(px);
+        CHECK(fbo_make(&t, pw, ph), "a %dx%d target", pw, ph);
+        f = frame_for(src, pw, ph, rot, t.fbo, values);
+        rr = ts_chain_run(chain, &f);
+        CHECK(rr == TS_RUN_OK, "crt-simple scanlines at %d: run gave %d", rot, (int)rr);
+        fbo_pixel(&t, x, y, at);
+        fbo_pixel(&t, x, y + 1, down);  /* one panel row down */
+        fbo_pixel(&t, x + 1, y, right); /* one panel column right */
+        across = rot == 90 ? right : down;
+        along = rot == 90 ? down : right;
+        CHECK((max3(at) < 40 && max3(across) > 150) || (max3(at) > 150 && max3(across) < 40),
+              "crt-simple at %d: the bands do not alternate along the panel's %s (%d then %d)", rot,
+              rot == 90 ? "columns" : "rows", max3(at), max3(across));
+        CHECK(same_rgb(at, along, 8), "crt-simple at %d: the band changes along the panel's %s (%d then %d): the "
+              "scanlines are not horizontal to the user", rot, rot == 90 ? "rows" : "columns", max3(at), max3(along));
+        fbo_free(&t);
+        glDeleteTextures(1, &src);
+    }
+    ts_chain_destroy(chain);
+    ts_bundle_free(b);
+}
+
 /* ---- 4:3 Cropped and 8:7 Cropped -------------------------------------------------------------- */
 
 static void test_crops(const ts_gl_caps* caps) {
@@ -537,6 +608,7 @@ int main(void) {
     ts_gl_caps_query(&caps);
     test_builtins_compile(&caps);
     test_rotations(&caps);
+    test_crt_scan_direction(&caps);
     test_crops(&caps);
     test_blur_fill_letterbox(&caps);
     test_budget(&caps);
