@@ -12,10 +12,10 @@
     "execv": 2,
     "fork": 2,
     "popen": 24,
-    "system": 71
+    "system": 70
   },
   "android_tool_literals": {
-    "total": 138
+    "total": 137
   },
   "android_includes": {
     "total": 106

@@ -40,22 +40,7 @@
 
 #include "NanoFrameFlag.h"
 
-namespace android {
-// GammaOS: a std::thread started from the SCHED_FIFO 80 / nice -20 render thread
-// inherits that policy, priority and nice, and so does every process it then
-// popen()s or system()s: a "settings get" child ran at FIFO 80 and its
-// system_server binder thread at nice -20, above every other system_server
-// thread. Under the nano startup load that stalled system_server for tens of
-// seconds (measured on the RG DS Plus), and the render thread waiting on such a
-// child tripped its own watchdog. Call this first in any helper thread that is
-// not itself latency critical.
-static inline void nanoThreadNormalPriority() {
-    sched_param sp = {};
-    sp.sched_priority = 0;
-    pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp);
-    setpriority(PRIO_PROCESS, (int)syscall(SYS_gettid), 0);
-}
-} // namespace android
+#include "NanoThreadPriority.h"   // nanoThreadNormalPriority
 
 #include "NanoMenuSettingsTree.h"
 #include "NanoOsk.h"
@@ -74,6 +59,7 @@ static inline void nanoThreadNormalPriority() {
 #include "NanoBiosWorker.h"  // BIOS installer worker state
 #include "NanoFileJob.h"     // copy engine (folder copies, microSD moves)
 #include "NanoMonitorMode.h" // a monitor's output modes (External Display > Output Resolution)
+#include "NanoOverlayPause.h" // the game's pause under the overlays (OA-69 Q4, OA-71)
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -1063,9 +1049,8 @@ private:
     // (overlayQuitToHome's quit-to-launcher switch).
     void overlayApplyPresentMode();
     // Resolve the current foreground (resumed) package via ActivityManager, with
-    // the same "real 3rd-party app" validation overlayPauseApp applies. Empty if
-    // none. Populated on every overlayShow() so quit/launch always have a target
-    // regardless of whether the pause feature is enabled.
+    // a "real 3rd-party app" validation. Empty if none. Populated on every
+    // overlayShow() so quit/launch always have a target, and the pause one.
     std::string overlayResolveForegroundPkg();
     // GammaOS Nano orientation control. orientationTick() runs on the ~0.5s
     // cadence in both the home and overlay processes; it computes a single
@@ -1203,16 +1188,31 @@ private:
     std::map<std::string,std::string> mAppOrient; // package -> orientation override
     bool mAppOrientLoaded = false;
     int64_t mAppOrientStamp = -1;                 // nano_app_orient.json mtime (cross-process reload)
-    // Freeze/thaw the foreground app while the overlay is up (SIGSTOP/SIGCONT of
-    // its process group), so gameplay + audio pause and its GPU/CPU is freed -
-    // the real PS3 in-game XMB pauses the title. Gated by
-    // persist.gammaos.nano.overlay.pause (default on); the frozen window keeps
-    // its last frame for SurfaceFlinger to blur.
-    void overlayPauseApp(bool pause);
-    // Freeze App Under Clock: SIGSTOP (freeze=true) / SIGCONT (freeze=false) the over-app game in
-    // place while the slide clock is open, via the crash-safe overlaySignalPackage. Async.
+    // The game's pause under the overlays (OA-69 Q4, OA-71, OA-72; NanoOverlayPause.h). Render
+    // thread. overlayGameHold adds (on) or removes the reasons (overlaypause::kReason*, a mask) and
+    // asks the platform (nanoplat::GamePause) to pause mOverlayPausedPkg when the first arrives and to
+    // resume it when the last leaves. overlayGameRelease: the game is leaving the overlay (quit, kill,
+    // a launch over it, a power-off); every reason is dropped without a resume, and it returns true
+    // when Nano held the game, so the caller then asks the platform to abandon the pause (Close Game:
+    // not resumed first) or, for an app kept running, to resume it.
+    void overlayGameHold(unsigned reasons, bool on);
+    bool overlayGameRelease();
+    // Carries out overlaypause::releaseCall's answer on the platform (nanoplat::GamePause): the one
+    // place every exit lets the game go. Blocks unless the answer is kNone or kResume
+    // (overlaypause::releaseBlocks). Any thread.
+    static void overlayPauseRelease(overlaypause::Release r);
+    // Called with the same answer just before the exit stops the game (its force-stop, the stage's
+    // `close` on Linux): GamePause::stopping when overlaypause::releaseStopsFirst, so a gated game can
+    // read the stop's QUIT or SIGTERM. Returns at once. Any thread.
+    static void overlayPauseStopping(overlaypause::Release r);
+    overlaypause::Hold mGameHold;     // render thread
+    // Whether the game Nano holds is RetroArch: written by the render thread with mGameHold, read by
+    // the microSD move's worker when it stops RetroArch, so it sees a hold that began after the job.
+    std::atomic<bool> mGameHeldRetroArch{false};
+    // Freeze App Under Clock: holds the over-app game for overlaypause::kReasonClock (freeze=true)
+    // while the slide clock is open, and lets it go (freeze=false). Async.
     void pspClockFreezeApp(bool freeze);
-    std::string mOverlayPausedPkg;    // package frozen on show, thawed on hide
+    std::string mOverlayPausedPkg;    // the app under the overlay: the target of quit, launch and the pause
     // Overlay XMB actions (NanoMenuOverlay.cpp), invoked from the PS3 input
     // handlers when mOverlayMode. Resume = dismiss + thaw the running app; quit =
     // force-stop it and fall back to the home XMB; launch = force-stop the
@@ -1231,7 +1231,10 @@ private:
     // exit+launch on a detached thread so the overlay keeps animating; overlayPoll
     // dismisses onto the new app once it resumes.
     void overlayLaunchCommand(const std::string& pkg, const std::string& amCmd);
-    void overlayCloseRunningApp(const std::string& old, const std::string& next = "");   // ESC + wait / force-stop the app under the overlay
+    // held: overlayGameRelease() said Nano had paused `old`; its pause is abandoned around the exit,
+    // or, for an app kept running (Keep Running in Background, a foreground service), resumed and
+    // waited for (GamePause::resumeKept) before the next app starts.
+    void overlayCloseRunningApp(const std::string& old, const std::string& next = "", bool held = false);   // ESC + wait / force-stop the app under the overlay
     // Launch the currently selected XMB game/ROM from the overlay (resolves the
     // emulator package for the selected system/recent entry, then reuses
     // overlayLaunchPackage). Routed from ps3XmbSelect's PS3_ROM/PS3_RECENT cases
@@ -3641,7 +3644,7 @@ private:
     std::string shaderTypeLabel();                    // friendly label of the active shader for the menu row
     void shaderRebuildOpenLevel();                    // rebuild the open GammaShader/Params level in place (keep cursor)
     void shaderMetaTick();                            // per-frame: pick up custom .shader_param_meta once SF publishes it
-    void quickKillApps(bool includeForeground);
+    void quickKillApps(bool includeForeground, overlaypause::Release release = overlaypause::Release::kNone);   // release: the game's pause, let go after the sweep
     void overlayKillAll();   // Quick Menu Kill All Apps (overlay): hard-stop every app incl the game, no relaunch
     void buildRecentSubmenu(Ps3Level& out);
     void buildAppSubmenu(Ps3Level& out);

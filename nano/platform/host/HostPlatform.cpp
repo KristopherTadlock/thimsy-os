@@ -48,6 +48,7 @@
 #include "FakeInput.h"  // G7-input
 #include "FakeNetwork.h"  // G7-net
 #include "FakeEmulators.h"  // W8-EMU
+#include "FakeGamePause.h"  // W28-android-pause
 #include "HostConfig.h"
 #include "NanoPlatform.h"
 #include "FakeAudio.h"  // G7-audio
@@ -172,5 +173,6 @@ std::unique_ptr<nanoplat::Platform> nanoplat::createPlatform(const PlatformArgs&
     platform->settings = std::move(settings);   // W6-caps: the config's "settings"; tables in memory, Linux's
                                                 // native system settings also as properties
     platform->emulators = std::move(emulators);   // W8-EMU: the config's scripted emulators
+    platform->pause = createFakeGamePause();  // W28-android-pause
     return platform;
 }

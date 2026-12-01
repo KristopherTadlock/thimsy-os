@@ -1,0 +1,52 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// The host's fake game pause (FakeGamePause.h).
+
+#define LOG_TAG "NanoHost"
+
+#include "FakeGamePause.h"
+
+#include <memory>
+#include <string>
+
+#include "HostControl.h"
+
+namespace nanohost {
+
+namespace {
+
+class FakeGamePause : public nanoplat::GamePause {
+ public:
+    void pause(const std::string& package) override {
+        event("pause", "\"op\":\"pause\",\"package\":" + jsonQuote(package));
+    }
+    void resume() override { event("pause", "\"op\":\"resume\""); }
+    void abandon(bool exitKey) override {
+        event("pause", std::string("\"op\":\"abandon\",\"exit_key\":") + (exitKey ? "true" : "false"));
+    }
+    void stopping() override { event("pause", "\"op\":\"stopping\""); }
+    void resumeKept() override { event("pause", "\"op\":\"resume_kept\""); }
+    void recover() override { event("pause", "\"op\":\"recover\""); }
+};
+
+}  // namespace
+
+std::unique_ptr<nanoplat::GamePause> createFakeGamePause() {
+    return std::unique_ptr<nanoplat::GamePause>(new FakeGamePause);
+}
+
+}  // namespace nanohost

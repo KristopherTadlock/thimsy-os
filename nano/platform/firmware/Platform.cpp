@@ -32,6 +32,7 @@
 #include "Capabilities.h"  // W6-caps
 #include "Settings.h"  // W6-caps
 #include "Emulators.h"  // W8-EMU
+#include "GamePause.h"  // W28-android-pause
 
 namespace nanofirmware {
 std::unique_ptr<nanoplat::Audio> makeAudio();  // platform/firmware/Audio.cpp (G7-audio)
@@ -52,5 +53,6 @@ std::unique_ptr<nanoplat::Platform> nanoplat::createPlatform(const PlatformArgs&
     platform->caps = nanofirmware::createCapabilities();  // W6-caps
     platform->settings = nanofirmware::createSettings();  // W6-caps
     platform->emulators = firmware::makeEmulators();  // W8-EMU
+    platform->pause = nanofirmware::createGamePause();  // W28-android-pause
     return platform;
 }

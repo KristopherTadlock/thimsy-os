@@ -3,6 +3,7 @@
   "name": "RetroArch",
   "packages": ["com.retroarch.aarch64", "com.retroarch", "com.retroarch.ra32"],
   "note": "Rewind works where the core supports it and Rewind is turned on in RetroArch's settings.",
+  "pause": {"driver": "retroarch_cmd", "fallback": "lifecycle"},
   "actions": {
     "save_state": {"driver": "key", "key": "F2"},
     "load_state": {"driver": "key", "key": "F4"},

@@ -134,7 +134,7 @@ These rows follow `HOTKEYS.md` and PhoneWindowManager. `overlay.md` 5.2 has the 
 | P-36 | Inputs held across the open or close | `drop_fence_ns` drops events up to the close | Merger suppresses held inputs until they are released | The same on every pad | Mirror |
 | P-37 | The menu reads every pad | Nano reads raw evdev, through `NanoAbxy` | The tap carries Thimsy Gamepad only. `pollInput` does not read it (G7-input) | Every pad, by print | Tap batches start with a pad record. Nano keeps `NanoAbxy` state per pad (5.4, 7.2) |
 | P-38 | Rumble while the menu is open | Not stopped *(guess: nothing in the B43 patch stops it)* | Not stopped (`main.cpp`:349-358); `Rumble.h`:56 intends to stop it | Stopped at the summon on both platforms (question Q3) | `Rumble::stopAll` and a stop of every mirror's playing effects at intercept on |
-| P-39 | The game paused under the Quick Menu | Paused by default (OA-69 Q4, an Android change) | n/a | Paused. The button map does not pause | The stage's freezer (`overlay.md` 4.4). No input change |
+| P-39 | The game paused under the Quick Menu and the button map | Paused by default (OA-69 Q4, OA-71, OA-72: written in Nano, W28-android-pause, uncompiled) | n/a | Paused under both overlays (OA-71 replaces "the button map does not pause") | The stage's `pause` and the hook's gate, through `nanoplat::GamePause` and the shared hold (`overlay.md` 2A.5, 2A.8). No input change |
 
 ### 3.5 Rumble
 

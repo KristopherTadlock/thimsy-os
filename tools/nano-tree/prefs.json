@@ -160,7 +160,7 @@
     {"match": "persist.gammaos.nano.pspclock.tilt", "class": "D", "note": "Clock renderer developer knob (plan §1.3)."},
     {"match": "persist.gammaos.nano.overlay.dim", "class": "P", "ini": "overlay.dim", "type": "float", "default": "0.90", "note": "In-game overlay dimming, 0 to 1."},
     {"match": "persist.gammaos.nano.overlay.wave", "class": "P", "ini": "overlay.wave", "type": "bool", "default": "1", "encoding": "1/0", "note": "See portable_settings_plan.md §1."},
-    {"match": "persist.gammaos.nano.overlay.pause", "class": "P", "ini": "overlay.pause", "type": "bool", "default": "0", "encoding": "1/0", "note": "See portable_settings_plan.md §1."},
+    {"match": "persist.gammaos.nano.overlay.pause", "class": "P", "ini": "overlay.pause", "type": "bool", "default": "1", "encoding": "1/0", "note": "Pause the game under the Quick Menu and the button map (OA-69 Q4, OA-71, OA-72); the same key on Android and Linux (nano/NanoOverlayPause.h kSettingKey). Default on since W28-android-pause; it was the never-called SIGSTOP switch before. See portable_settings_plan.md §1."},
     {"match": "persist.gammaos.nano.overlay_home", "class": "D", "note": "Developer switch (plan §1.3)."},
     {"match": "persist.gammaos.nano.overlay", "class": "D", "note": "Overlay mode on minimal-boot devices: gammaos-nano.rc sets it to 1 when unset (:96-97) and starts the overlay on it (:121, :145). A device boot mode, not a pref."},
     {"match": "persist.gammaos.nano.overlay.opaque_wallpaper", "class": "D", "note": "Renderer developer knob with no settings row."},

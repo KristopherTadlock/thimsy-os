@@ -174,6 +174,8 @@ platform/firmware/Capabilities.cpp
 platform/firmware/Settings.cpp
 # platform/firmware/Emulators.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Emulators.cpp
+# platform/firmware/GamePause.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/GamePause.cpp
 # NanoMenuDrmBuffers.cpp: the AHardwareBuffer render-target back end (G9a); Linux links platform/linux/display/DrmBuffersGbm.cpp instead
 NanoMenuDrmBuffers.cpp
 # NanoMenuRgbFollow.cpp: reaches GammaRgbProcess.h (a header outside Nano's folder (upstream.json siblings): v1 has neither Shares nor RGB follow on Linux)
@@ -235,6 +237,7 @@ platform/linux/Boot.cpp
 platform/linux/Capabilities.cpp
 platform/linux/ControlKeys.cpp
 platform/linux/Emulators.cpp
+platform/linux/GamePause.cpp
 platform/linux/Launcher.cpp
 platform/linux/InputPolicy.cpp
 platform/linux/LinuxPlatform.cpp
@@ -270,6 +273,7 @@ platform/host/FakeAudio.cpp
 platform/host/FakeBoot.cpp
 platform/host/FakeCapabilities.cpp
 platform/host/FakeEvdev.cpp
+platform/host/FakeGamePause.cpp
 platform/host/FakeLauncher.cpp
 platform/host/FakeNetwork.cpp
 platform/host/FakeVolumes.cpp
@@ -346,8 +350,10 @@ test/unit/NanoMenuUtils_test.cpp
 test/unit/NanoMonitorMode_test.cpp
 test/unit/NanoNdsBanner_test.cpp
 test/unit/NanoOtaVersion_test.cpp
+test/unit/NanoOverlayPause_test.cpp
 test/unit/NanoOverlayRaise_test.cpp
 test/unit/NanoRaConfig_test.cpp
+test/unit/NanoRetroArchCmd_test.cpp
 test/unit/NanoScreenChoice_test.cpp
 test/unit/NanoScummvmList_test.cpp
 test/unit/NanoStorageUse_test.cpp

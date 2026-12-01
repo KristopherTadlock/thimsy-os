@@ -194,9 +194,10 @@ enum class Where : uint8_t {
 // Decided 2026-11-13: Anbernic + bottom works everywhere; Start + Select + bottom only in Nano's
 // menus (in a game it is a common in-game combination).
 bool triggerOpens(Trigger t, Where w);
-// The map over a game is the Quick Menu's kind of overlay: it blocks the game's input and the game
-// keeps running. Gammapad is never turned on for it.
-constexpr bool kPausesGame = false;
+// The map over a game is the Quick Menu's kind of overlay: it blocks the game's input and, as the
+// Quick Menu does, pauses the game (OA-71; the overlay's one hold, NanoOverlayPause.h). Gammapad is
+// never turned on for it.
+constexpr bool kPausesGame = true;
 constexpr bool kBlocksGameInput = true;
 constexpr bool kTurnsOnGammapad = false;
 
@@ -314,7 +315,7 @@ std::string knownSystem(const Catalog& cat, const std::string& systemId);
 // The core's own id for a system (one of cm.systems, by the same aliases); "" when it plays none.
 std::string coreSystem(const CoreMap& cm, const std::string& systemId);
 std::string coreFromSo(const std::string& soPath);   // ".../snes9x_libretro_android.so" -> "snes9x"
-bool packageMatches(const std::string& entry, const std::string& pkg);   // gammapad's rule
+bool packageMatches(const std::string& entry, const std::string& pkg);   // gammapad's rule (NanoPackageMatch.h)
 bool isBrowserPackage(const std::string& list, const std::string& pkg);
 std::string defaultSystemFor(const std::string& emulator);   // ppsspp -> psp ...
 // RetroArch's content_history.lpl: its newest entry. False when malformed or empty.

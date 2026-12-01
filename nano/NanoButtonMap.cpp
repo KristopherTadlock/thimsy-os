@@ -28,6 +28,7 @@
 
 #include "NanoButtonMapReaders.h"
 #include "NanoJson.h"
+#include "NanoPackageMatch.h"
 #include "NanoPadStandard.h"
 #include "NanoSystemsHeal.h"
 
@@ -709,8 +710,7 @@ std::string coreFromSo(const std::string& soPath) {
 }
 
 bool packageMatches(const std::string& entry, const std::string& pkg) {
-    if (!entry.empty() && entry.back() == '*') return pkg.compare(0, entry.size() - 1, entry, 0, entry.size() - 1) == 0;
-    return !entry.empty() && entry == pkg;
+    return nanopkg::packageMatches(entry, pkg);   // the one copy, shared with the game pause
 }
 
 bool isBrowserPackage(const std::string& list, const std::string& pkg) {

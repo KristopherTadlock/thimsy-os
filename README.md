@@ -302,7 +302,8 @@ It also changes Nano:
   **System Information** shows the Thimsy release (Thimsy 1.0a).
 - **Anbernic button:** opens the Quick Menu when it is released, on the home
   screen and over a running game (pressing it again, or B, goes back to the
-  game). The RG Cube reports it as F10. **Toolbox → Anbernic Button Opens Quick
+  game). Over a game the game is paused while the Quick Menu is up, by default
+  ([HOTKEYS.md](HOTKEYS.md#the-game-pauses-under-the-overlay)). The RG Cube reports it as F10. **Toolbox → Anbernic Button Opens Quick
   Menu** gives the button back to games. On other handhelds the menus name the
   button as it is printed there, such as Mode, Home or Menu, or Back where Back
   doubles as it ([HOTKEYS.md, Devices](HOTKEYS.md#devices)).
@@ -879,8 +880,10 @@ then the hotkeys (the universal chords and the emulator's own).
   [browser controls](#144-base-and-the-nano-home), greyed with a line saying
   what to turn on when Controller Enable or Controller Bindings is off (the map
   never turns gammapad on).
-- **The game keeps running** under the map, with its input held back as under
-  the Quick Menu; the map never pauses it.
+- **The game is paused** under the map, with its input held back, as under
+  the Quick Menu, and resumes when the map closes; opened from the Quick Menu
+  it stays paused until the menu closes too
+  ([HOTKEYS.md](HOTKEYS.md#the-game-pauses-under-the-overlay)).
 - **Reading it:** the labels are the printed names of the pad in hand (on the
   RG Cube A right, B bottom, X top, Y left), whatever **ABXY Swap** says.
   The map reads each emulator's own binding files

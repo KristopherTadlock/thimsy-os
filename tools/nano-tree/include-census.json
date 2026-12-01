@@ -263,6 +263,7 @@
     "nano:NanoButtonMap.h",
     "nano:NanoButtonMapReaders.h",
     "nano:NanoJson.h",
+    "nano:NanoPackageMatch.h",
     "nano:NanoPadStandard.h",
     "nano:NanoSystemsHeal.h"
    ]
@@ -549,10 +550,12 @@
     "nano:NanoMonitorMode.h",
     "nano:NanoNdsBanner.h",
     "nano:NanoOsk.h",
+    "nano:NanoOverlayPause.h",
     "nano:NanoScrapeQueue.h",
     "nano:NanoScraper.h",
     "nano:NanoSyncthing.h",
     "nano:NanoSystemsHeal.h",
+    "nano:NanoThreadPriority.h",
     "nano:NanoTouch.h",
     "nano:NanoTsDemux.h",
     "shim:compat/include/sys/system_properties.h",
@@ -870,7 +873,9 @@
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuPS3Bg.h",
     "nano:NanoMenuUtils.h",
+    "nano:NanoOverlayPause.h",
     "nano:NanoOverlayRaise.h",
+    "nano:NanoPlatform.h",
     "nano:NanoScreenChoice.h",
     "nano:NanoSdMove.h",
     "shim:compat/include/cutils/properties.h",
@@ -1409,6 +1414,12 @@
     "shim:compat/include/android/log.h"
    ]
   },
+  "NanoOverlayPause.h": {
+   "includes": [
+    "nano:NanoPackageMatch.h",
+    "nano:NanoRetroArchCmd.h"
+   ]
+  },
   "NanoPadStandard.h": {
    "includes": [
     "nano:NanoButtonMap.h"
@@ -1817,6 +1828,23 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/firmware/GamePause.cpp": {
+   "includes": [
+    "nano:NanoHotkeys.h",
+    "nano:NanoJson.h",
+    "nano:NanoOverlayPause.h",
+    "nano:NanoPlatform.h",
+    "nano:NanoThreadPriority.h",
+    "nano:platform/firmware/GamePause.h",
+    "shim:compat/include/utils/Log.h",
+    "shim:compat/include/utils/SystemClock.h"
+   ]
+  },
+  "platform/firmware/GamePause.h": {
+   "includes": [
+    "nano:NanoPlatform.h"
+   ]
+  },
   "platform/firmware/InputPolicy.cpp": {
    "includes": [
     "nano:NanoPlatform.h",
@@ -1864,6 +1892,7 @@
     "nano:platform/firmware/Capabilities.h",
     "nano:platform/firmware/Display.h",
     "nano:platform/firmware/Emulators.h",
+    "nano:platform/firmware/GamePause.h",
     "nano:platform/firmware/InputPolicy.h",
     "nano:platform/firmware/Launcher.h",
     "nano:platform/firmware/Network.h",
@@ -2012,6 +2041,17 @@
     "nano:platform/host/FakeEvdev.h"
    ]
   },
+  "platform/host/FakeGamePause.cpp": {
+   "includes": [
+    "nano:platform/host/FakeGamePause.h",
+    "nano:platform/host/HostControl.h"
+   ]
+  },
+  "platform/host/FakeGamePause.h": {
+   "includes": [
+    "nano:NanoPlatform.h"
+   ]
+  },
   "platform/host/FakeInput.cpp": {
    "includes": [
     "nano:platform/host/FakeInput.h",
@@ -2116,6 +2156,7 @@
     "nano:platform/host/FakeCapabilities.h",
     "nano:platform/host/FakeDisplay.h",
     "nano:platform/host/FakeEmulators.h",
+    "nano:platform/host/FakeGamePause.h",
     "nano:platform/host/FakeInput.h",
     "nano:platform/host/FakeLauncher.h",
     "nano:platform/host/FakeNetwork.h",
@@ -2192,6 +2233,17 @@
     "nano:platform/linux/Launcher.h"
    ]
   },
+  "platform/linux/GamePause.cpp": {
+   "includes": [
+    "nano:platform/linux/GamePause.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/linux/GamePause.h": {
+   "includes": [
+    "nano:NanoPlatform.h"
+   ]
+  },
   "platform/linux/InputPolicy.cpp": {
    "includes": [
     "nano:NanoAbxy.h",
@@ -2230,6 +2282,7 @@
     "nano:platform/linux/Boot.h",
     "nano:platform/linux/Capabilities.h",
     "nano:platform/linux/Emulators.h",
+    "nano:platform/linux/GamePause.h",
     "nano:platform/linux/InputPolicy.h",
     "nano:platform/linux/Launcher.h",
     "nano:platform/linux/Power.h",
@@ -2485,6 +2538,12 @@
     "missing:Emulators.h",
     "missing:compat_test_util.h",
     "nano:NanoPlatform.h"
+   ]
+  },
+  "platform/linux/tests/gamepause_test.cpp": {
+   "includes": [
+    "missing:GamePause.h",
+    "missing:compat_test_util.h"
    ]
   },
   "platform/linux/tests/hwdecode_test.cpp": {
@@ -3402,6 +3461,12 @@
     "nano:NanoOtaCheck.h"
    ]
   },
+  "test/unit/NanoOverlayPause_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoOverlayPause.h"
+   ]
+  },
   "test/unit/NanoOverlayRaise_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -3416,6 +3481,12 @@
     "nano:NanoRaConfig.h",
     "nano:test/unit/nano_test_fs.h",
     "nano:test/unit/nano_test_util.h"
+   ]
+  },
+  "test/unit/NanoRetroArchCmd_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoRetroArchCmd.h"
    ]
   },
   "test/unit/NanoScreenChoice_test.cpp": {
@@ -5675,6 +5746,12 @@
    ],
    "needs": {}
   },
+  "platform/firmware/GamePause.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/InputPolicy.cpp": {
    "modules": [
     "gammaos-nano"
@@ -6189,6 +6266,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoOverlayPause_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoOverlayRaise_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -6196,6 +6279,12 @@
    "needs": {}
   },
   "test/unit/NanoRaConfig_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoRetroArchCmd_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
@@ -6377,6 +6466,7 @@
    "platform/firmware/Capabilities.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Settings.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Emulators.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/GamePause.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "NanoMenuDrmBuffers.cpp": "the AHardwareBuffer render-target back end (G9a); Linux links platform/linux/display/DrmBuffersGbm.cpp instead",
    "NanoMenuRgbFollow.cpp": "reaches GammaRgbProcess.h (a header outside Nano's folder (upstream.json siblings): v1 has neither Shares nor RGB follow on Linux)",
    "NanoMenuShares.cpp": "reaches share_config.h (a header outside Nano's folder (upstream.json siblings): v1 has neither Shares nor RGB follow on Linux)",

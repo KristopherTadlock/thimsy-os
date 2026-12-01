@@ -19,8 +19,9 @@
 //
 // Declared when used, not ahead: this header holds only the platform object and how it is made,
 // installed and reached. Each interface (Display, Launcher, Audio, Volumes, Power, SystemActions,
-// InputPolicy, Network, Boot, Capabilities with the Cap set, Settings, and Emulators) is declared by
-// the step that moves the code behind it, in the same commit as the move, sized to that code.
+// InputPolicy, Network, Boot, Capabilities with the Cap set, Settings, Emulators, and GamePause) is
+// declared by the step that moves the code behind it, in the same commit as the move, sized to that
+// code.
 //
 // Who may use it. drastic-nano, gammaos-nano-scrape, the host tests and the other binaries built
 // from Nano's files never call install(). No file they compile may include this header or name
@@ -594,6 +595,55 @@ class Emulators {
     virtual bool shippedLabelPicks() = 0;
 };
 // --- end Emulators -------------------------------------------------------------------------------
+// --- GamePause (W28-android-pause) ---------------------------------------------------------------
+// Pauses the game under Nano's overlays and undoes it (OA-69 Q4, OA-71, OA-72). Shared code decides
+// when (overlaypause::Hold in NanoOverlayPause.h, kept by NanoMenuOverlay.cpp); the platform decides
+// how, and which call each exit makes is overlaypause::releaseCall's. The firmware's runs the driver
+// the game's hotkey profile names: ShaderControl's NanoPauseActivity, RetroArch's command port or
+// SIGSTOP (platform/firmware/GamePause.cpp). Linux's asks the stage for reason `menu` on stage.sock
+// (RetroArch's PAUSE_TOGGLE) and closes the plane hook's gate (docs/linux/overlay.md 2A.5 and section
+// 6; platform/linux/GamePause.cpp). The host's records each call (platform/host/FakeGamePause.cpp).
+// Every call is safe when nothing is paused.
+class GamePause {
+ public:
+    virtual ~GamePause() = default;
+
+    // Any thread; returns at once, and the platform carries the requests out in order on its own
+    // thread. pause: pause `package`, the app under the overlay. resume: undo the pause it made, as
+    // a menu close does (a game the player had paused stays paused where the driver can tell).
+    virtual void pause(const std::string& package) = 0;
+    virtual void resume() = 0;
+
+    // The game is closing while paused (Close Current App, Kill All, a launch over it, a power-off,
+    // the microSD move's RetroArch stop). It is not resumed first: with exitKey, the platform only
+    // lets the exit key Nano sends next reach the game, and returns once it can, whether or not the
+    // overlay is still up (firmware: the pause activity finished and the game back in front; Linux:
+    // the hook's gate opened, and no `resume`, so RetroArch gets no PAUSE_TOGGLE back); without, it
+    // clears its pause after the game has gone, the exit having called stopping() before its stop
+    // (Linux: the gate is already open, so nothing is left). Blocks until that is done (a few seconds
+    // at most on the firmware), so call it off the render thread; a power-off (prepareShutdown) may
+    // call it there, since it blocks that thread for seconds anyway while the game saves.
+    virtual void abandon(bool exitKey) = 0;
+
+    // Any thread; returns at once. The game is about to be stopped while paused, without an exit key
+    // (overlaypause::releaseStopsFirst: before the force-stop, which on Linux becomes the stage's
+    // graceful `close`), and abandon(false) follows once it has gone. Linux opens the hook's gate
+    // here, with no `resume`, so the game reads the close's QUIT or SIGTERM and saves on exit rather
+    // than being SIGKILLed at the gate. The firmware does nothing: its force-stop is a hard kill, and
+    // finishing the pause activity first would bring the game back to the front for its last moments.
+    virtual void stopping() = 0;
+
+    // The game is kept running while another app starts over it (Keep Running in Background, a
+    // foreground service): its pause is undone as a menu close undoes it (RetroArch's PAUSE_TOGGLE
+    // is sent back), and the call blocks until it is (the pause activity gone, the game back in
+    // front), so the pause never lands on the next app. A few seconds at most; off the render thread.
+    virtual void resumeKept() = 0;
+
+    // Once, when the overlay starts: undo a pause that an earlier overlay process left behind (it
+    // crashed or was stopped while it held a game).
+    virtual void recover() = 0;
+};
+// --- end GamePause -------------------------------------------------------------------------------
 
 // The platform's services, one member per G7 area. Each platform library derives from it to keep
 // its own state, and its createPlatform() sets every member, so call sites use them untested.
@@ -613,6 +663,7 @@ struct Platform {
     std::unique_ptr<Capabilities> caps;  // W6-caps: never null once createPlatform() returns
     std::unique_ptr<Settings> settings;  // W6-caps: never null once createPlatform() returns
     std::unique_ptr<Emulators> emulators;  // W8-EMU: never null once createPlatform() returns
+    std::unique_ptr<GamePause> pause;  // W28-android-pause: never null once createPlatform() returns
 };
 
 struct PlatformArgs {

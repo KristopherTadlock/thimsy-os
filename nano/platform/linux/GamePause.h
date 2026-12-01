@@ -1,0 +1,102 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// The Linux nanoplat::GamePause (W28-android-pause; docs/linux/overlay.md 2A.5, 2A.8, 4.4, 5.5 and
+// section 6). Two things hold the game, and this class drives both, so the gate follows the pause
+// and not the overlay layer's show and hide:
+//   - the stage, the only owner of the game's run state: `pause` and `resume` on stage.sock
+//     (SOCK_SEQPACKET, $THIMSY_STAGE_SOCK or /run/thimsy/stage.sock) add and remove reason `menu`,
+//     which is RetroArch's PAUSE_TOGGLE after GET_STATUS, so a game the player paused stays paused;
+//   - the plane hook's gate in the game: `pause on` and `pause off` on the overlay's own connection
+//     to the hook (overlay.sock, 2A.3), through the Gate the overlay layer gives (setGate;
+//     nanoplat::OverlayLayer's plane-hook implementation, overlay.md section 10, O2 and O5).
+// Neither the stage nor the overlay layer is written yet, so today the stage verbs find no socket and
+// are logged, and with no Gate set the gate's verbs are logged too.
+//
+// pause: the stage's `pause`, then `pause on` (RetroArch stops its audio cleanly before its loop is
+// gated). resume, and resumeKept (the game kept running under the next app): `pause off` first, then
+// `resume` (2A.5: the gate is lifted before the game is sent anything). abandon(true), before the
+// exit key, and stopping, before a stop without one (the stage's `close`, which sends QUIT or
+// SIGTERM and then waits): `pause off` and no `resume`, so the game reads the key, QUIT or SIGTERM
+// and RetroArch gets no PAUSE_TOGGLE back (it quits paused). Both return once `pause off` is sent:
+// the hook acts on it before the game's next swap returns, and a key sent meanwhile waits in the
+// game's input queue. abandon(false), after such a stop, finds nothing left (stopping opened the
+// gate) and sends nothing. This matters where shared code lets go with the overlay still up (a
+// launch over the game, the overlay-home Close Game, Kill All, the microSD move's RetroArch stop);
+// the hook's own lift at `hide` (2A.6) covers only the exits that hide first. The stage's `close`
+// later drops reason `menu` with the game. recover sends nothing: when an overlay dies, the stage's
+// heartbeat watchdog removes reason `menu` and the hook lifts its gate (overlay.md section 8, guard 2).
+//
+// Every verb goes out without waiting, from the caller's thread (the render thread), so a busy stage
+// never stalls a frame: a stage connect or send that would wait (its backlog is full) drops the
+// request with a log line, and the game keeps running, ungated, as it does with no stage at all. The
+// gate is closed only after the stage took the `pause`, so pause and resume stay paired.
+#pragma once
+
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+
+#include "NanoPlatform.h"
+
+namespace nanolinux {
+namespace gamepause {
+
+constexpr const char* kDefaultStagePath = "/run/thimsy/stage.sock";
+constexpr const char* kStageEnv = "THIMSY_STAGE_SOCK";
+
+// Sends `pause on` (true) or `pause off` (false) to the hook in the game; false when it could not.
+// Called with the class's lock held, so it must not wait and must not call back into the class.
+using Gate = std::function<bool(bool on)>;
+
+struct Options {
+    std::string stagePath;   // "" = $THIMSY_STAGE_SOCK, else kDefaultStagePath
+    Gate gate;               // none until the overlay layer sets one (setGate)
+};
+
+class LinuxGamePause : public nanoplat::GamePause {
+ public:
+    explicit LinuxGamePause(Options options);
+
+    void pause(const std::string& package) override;
+    void resume() override;
+    void abandon(bool exitKey) override;
+    void stopping() override { abandon(false); }   // the same `pause off`, before the stop rather than after
+    void resumeKept() override { resume(); }
+    void recover() override {}
+
+    // The overlay layer's connection to the hook (O5); an empty Gate takes it away.
+    void setGate(Gate gate);
+
+    // Whether a `pause` the stage took is outstanding, with the gate closed (for tests).
+    bool paused() const;
+
+ private:
+    bool send(const char* verb);   // one packet on a fresh non-blocking connection; false when the
+                                   // stage is absent or would make the caller wait
+    void gate(bool on);            // mu_ held
+
+    const std::string stagePath_;
+    mutable std::mutex mu_;
+    Gate gate_;             // guarded by mu_
+    bool paused_ = false;   // guarded by mu_
+};
+
+std::unique_ptr<LinuxGamePause> create(Options options = Options());
+
+}  // namespace gamepause
+}  // namespace nanolinux
