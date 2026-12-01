@@ -72,8 +72,8 @@ BUILD43_BLOBS = {
 # Build 44 changes SurfaceFlinger again: a frame with no present fence is not tracked, and no power
 # mode warning for the panel beside a monitor (tests/unit/test_dual_switch.py, item dualswitch).
 BUILD44_BLOBS = {
-    SF + "SurfaceFlinger.cpp": "5de7d87e10968af7587bb1a82790700dda045d43",
-    SF + "SurfaceFlinger.h": "4d9e887225b19432e52093e11c20bae52e54beaf",
+    SF + "SurfaceFlinger.cpp": "bc392149a7426107a6a6fbf77d93a1f55077800a",
+    SF + "SurfaceFlinger.h": "1da0b0dc6dc64e4a9784d8fe661c215ebd92f67c",
 }
 BLOBS = {**T3_BLOBS, **BUILD43_BLOBS, **BUILD44_BLOBS}
 NEW_FILES = (CE + "include/compositionengine/ThimsyYuv420.h",

@@ -19,18 +19,35 @@ REL_SF = dual.REL_SF
 REL_SF_H = "frameworks/native/services/surfaceflinger/SurfaceFlinger.h"
 REL_OVERLAY = dual.NANO + "NanoMenuOverlay.cpp"
 
-# The home-start decisions with stand-ins for what they read: the display ids and ActivityRecord.
+# The home-start decisions with stand-ins for what they read: the display ids, ActivityRecord and Task.
 HARNESS = """
 import java.lang.annotation.*;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Predicate;
 
 @Retention(RetentionPolicy.SOURCE) @interface Nullable {}
+
+class Task {
+    final List<ActivityRecord> activities = new ArrayList<>();   // top to bottom
+    ActivityRecord getActivity(Predicate<ActivityRecord> callback) {
+        for (ActivityRecord r : activities) {
+            if (callback.test(r)) return r;
+        }
+        return null;
+    }
+}
 
 class ActivityRecord {
     final String packageName;
     final boolean finishing;
+    Task task;
     ActivityRecord(String packageName, boolean finishing) {
         this.packageName = packageName;
         this.finishing = finishing;
+    }
+    Task getTask() {
+        return task;
     }
 }
 
@@ -38,6 +55,16 @@ public class DualSwitchCheck {
     static final int INVALID_DISPLAY = -1;
     static final int DEFAULT_DISPLAY = 0;
     static int failures = 0;
+
+    /** A task holding ACTIVITIES, top first; returns the top one. */
+    static ActivityRecord task(ActivityRecord... activities) {
+        Task t = new Task();
+        for (ActivityRecord r : activities) {
+            r.task = t;
+            t.activities.add(r);
+        }
+        return activities[0];
+    }
 
     static void check(String name, boolean got, boolean want) {
         if (got != want) {
@@ -79,6 +106,22 @@ public class DualSwitchCheck {
         check("no launched app", gammaosNanoAppStillOnTop(game, "", ""), false);
         check("no launch_app read", gammaosNanoAppStillOnTop(game, null, ""), false);
         check("new game asked for", gammaosNanoAppStillOnTop(game, "com.rfandango.haku_x", "/sdcard/x.iso"),
+                false);
+        // An activity the game opened in its own task (a file picker) is on top: the game still runs.
+        check("picker in the game's task", gammaosNanoAppStillOnTop(task(
+                new ActivityRecord("com.android.documentsui", false),
+                new ActivityRecord("com.rfandango.haku_x", false)), "com.rfandango.haku_x", ""), true);
+        // The same with the game finishing under it: the exit runs.
+        check("picker over a finishing game", gammaosNanoAppStillOnTop(task(
+                new ActivityRecord("com.android.documentsui", false),
+                new ActivityRecord("com.rfandango.haku_x", true)), "com.rfandango.haku_x", ""), false);
+        // Another app in its own task on top (the game's task below it): as before, the exit runs.
+        check("other app's own task on top", gammaosNanoAppStillOnTop(task(
+                new ActivityRecord("com.gammaos.shadercontrol", false)), "com.rfandango.haku_x", ""), false);
+        // The picker case with a new game asked for: as before.
+        check("picker, new game asked for", gammaosNanoAppStillOnTop(task(
+                new ActivityRecord("com.android.documentsui", false),
+                new ActivityRecord("com.rfandango.haku_x", false)), "com.rfandango.haku_x", "/sdcard/x.iso"),
                 false);
         System.out.println(failures == 0 ? "all passed" : failures + " failed");
         System.exit(failures == 0 ? 0 : 1);
@@ -134,7 +177,7 @@ class HomeStarts(Sections):
     def test_pending_exit_needs_the_game_gone_or_a_home_press(self):
         rwc = self.rwc()
         start = rwc.index('"sys.gammaos.nano.launch_intent", "");\n'
-                          '                // GammaOS Nano: the game still on top is no exit')
+                          '                // GammaOS Nano: the game still in the top task is no exit')
         part = rwc[start:rwc.index('Slog.i(TAG, "GammaOS Nano: pending_exit set, immediate cleanup");', start)]
         # A Home press passes no top; otherwise the target's top running activity.
         self.assertIn("final ActivityRecord nanoTop = fromHomeKey ? null\n"
@@ -145,6 +188,7 @@ class HomeStarts(Sections):
                                r"android\.os\.SystemProperties\.get\(\n"
                                r'\s*"sys\.gammaos\.nano\.launch_app", ""\), getNanoLaunchRom\(\)\)\) \{\n'
                                r"(?:\s*[^\n]*\n){3}\s*return true;\n\s*\} else \{\n\s*$")
+        self.assertIn('"GammaOS Nano: pending_exit set but the game runs on display "', part)
         # The flag is left armed for the exit that follows: the guard sets no property.
         guard = part[part.index("} else if (gammaosNanoAppStillOnTop("):]
         self.assertNotIn("SystemProperties.set(", guard)
@@ -180,9 +224,11 @@ class SurfaceFlinger(Sections):
         # The tracker gets only valid fences; a run of unfenced frames is logged once, and its end once.
         self.assertEqual(sf.count("mPresentLatencyTracker.trackPendingFrame("), 1)
         self.assertRegex(sf, r"TimePoint::fromNs\(mCompositionEngine->getLastFrameRefreshTimestamp\(\)\);\n"
-                             r"(?:\s*//[^\n]*\n){6}\s*Duration presentLatency = Duration::zero\(\);\n"
+                             r"(?:\s*//[^\n]*\n){8}\s*Duration presentLatency = Duration::zero\(\);\n"
                              r"\s*if \(!getHwComposer\(\)\.hasCapability\(Capability::PRESENT_FENCE_IS_NOT_RELIABLE\)\) \{\n"
                              r"\s*constexpr uint32_t kGammaUnfencedLog = (\d+);\n"
+                             r"\s*if \(mGammaUnfencedDisplay != pacesetterId\) \{[^\n]*\n"
+                             r"\s*mGammaUnfencedDisplay = pacesetterId;\n\s*mGammaUnfencedFrames = 0;\n\s*\}\n"
                              r"\s*if \(pacesetterPresentFenceTime->isValid\(\)\) \{\n(?:\s*[^\n]*\n){4}"
                              r"\s*mGammaUnfencedFrames = 0;\n\s*presentLatency =\n"
                              r"\s*mPresentLatencyTracker\.trackPendingFrame\(compositeTime, "
@@ -193,7 +239,10 @@ class SurfaceFlinger(Sections):
         # More than a game's first frames (13 at test 43), at most a second at 120 Hz.
         self.assertGreater(n, 13)
         self.assertLessEqual(n, 120)
-        self.assertIn("uint32_t mGammaUnfencedFrames GUARDED_BY(kMainThreadContext) = 0;", self.left(REL_SF_H))
+        h = self.left(REL_SF_H)
+        self.assertIn("uint32_t mGammaUnfencedFrames GUARDED_BY(kMainThreadContext) = 0;", h)
+        # The count starts again for a new pacesetter, so "presents again" names the right display.
+        self.assertIn("std::optional<PhysicalDisplayId> mGammaUnfencedDisplay GUARDED_BY(kMainThreadContext);", h)
 
     def test_no_power_mode_warning_for_the_panel_beside_a_monitor(self):
         self.assertIn("activeDisplay->isPoweredOn() && !gammaIsMonitor(activeDisplay->getPhysicalId()),\n"

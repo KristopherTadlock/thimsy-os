@@ -1989,8 +1989,11 @@ screen. Main Screen and Controller Focus (below) change that.
   controller. A game that moves to the other screen gets that screen's size;
   one that can't change size starts again, as before. The Cube's screen comes
   on with Nano's menus. It takes about 0.7 s to come on, and the monitor's picture
-  holds for that time. If a game closes while the Quick Menu is open, Back
-  stays on Nano's home instead of showing the game's last frame.
+  holds for that time. Switching back to Docked holds it for about 0.4 s. If
+  a game closes while the Quick Menu is open, Back stays on Nano's home
+  instead of showing the game's last frame. At 120 Hz the monitor still
+  paces both screens; whether 120 Hz or 60 Hz is smoother in Dual Screen is
+  not known yet (TODO.md, Dual Screen switch over a game, step 10).
 - **Unplugging:** with the monitor as main screen, the monitor's game or app
   comes back to the Cube's screen with the controller. An app on the Cube's
   screen closes, so it doesn't land over the game. With the Cube's screen

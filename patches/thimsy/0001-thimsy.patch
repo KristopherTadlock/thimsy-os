@@ -187844,7 +187844,7 @@ index 00000000000..b50b92cce0f
 +    }
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java b/frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java
-index 2d1141f2ad2..009cee53cd7 100644
+index 2d1141f2ad2..e60d88128f3 100644
 --- a/frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java
 +++ b/frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java
 @@ -613,21 +613,42 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
@@ -187962,7 +187962,7 @@ index 2d1141f2ad2..009cee53cd7 100644
                  Slog.i(TAG, "GammaOS Nano: redirecting startHomeOnDisplay from "
                          + displayId + " to nano target " + nanoTarget);
                  displayId = nanoTarget;
-@@ -1666,6 +1708,32 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -1666,6 +1708,38 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
                  false /* initValue */);
      }
  
@@ -187981,26 +187981,32 @@ index 2d1141f2ad2..009cee53cd7 100644
 +
 +    /**
 +     * GammaOS Nano: pending_exit, armed by any BACK press during a game (PhoneWindowManager), marks
-+     * the next home start on the nano target as the game's exit. A start while the game is still the
-+     * top running activity there, with no new game asked for, is no exit: nothing finished. TOP is
-+     * null for a Home press, which still exits.
++     * the next home start on the nano target as the game's exit. A start while the game is still in
++     * the top running task there, with no new game asked for, is no exit: nothing finished. The
++     * game's task counts, not only TOP: an activity the game opened in its own task (a file picker,
++     * a permission prompt) can be above it. TOP is null for a Home press, which still exits.
 +     */
 +    static boolean gammaosNanoAppStillOnTop(@Nullable ActivityRecord top, String launchApp,
 +            String pendingRom) {
-+        return top != null && !top.finishing && launchApp != null && !launchApp.isEmpty()
-+                && launchApp.equals(top.packageName)
-+                && (pendingRom == null || pendingRom.isEmpty());
++        if (top == null || launchApp == null || launchApp.isEmpty()
++                || (pendingRom != null && !pendingRom.isEmpty())) {
++            return false;
++        }
++        if (!top.finishing && launchApp.equals(top.packageName)) return true;
++        final Task task = top.getTask();
++        return task != null
++                && task.getActivity(r -> !r.finishing && launchApp.equals(r.packageName)) != null;
 +    }
 +
      /**
       * This starts home activity on display areas that can have system decorations based on
       * displayId - default display area always uses primary home component.
-@@ -1808,12 +1876,22 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -1808,12 +1882,22 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
                  // the launch path below can read and use launch_intent.
                  String pendingIntent = android.os.SystemProperties.get(
                          "sys.gammaos.nano.launch_intent", "");
-+                // GammaOS Nano: the game still on top is no exit (dualswitch-1). The flag
-+                // stays for the exit that follows.
++                // GammaOS Nano: the game still in the top task is no exit (dualswitch-1). The
++                // flag stays for the exit that follows.
 +                final ActivityRecord nanoTop = fromHomeKey ? null
 +                        : taskDisplayArea.topRunningActivity();
                  if ("file".equals(pendingIntent)) {
@@ -188011,14 +188017,14 @@ index 2d1141f2ad2..009cee53cd7 100644
                      // Fall through to the launch path
 +                } else if (gammaosNanoAppStillOnTop(nanoTop, android.os.SystemProperties.get(
 +                        "sys.gammaos.nano.launch_app", ""), getNanoLaunchRom())) {
-+                    Slog.i(TAG, "GammaOS Nano: pending_exit set but " + nanoTop
-+                            + " still runs on display " + taskDisplayArea.getDisplayId()
-+                            + " (" + reason + "), not an exit");
++                    Slog.i(TAG, "GammaOS Nano: pending_exit set but the game runs on display "
++                            + taskDisplayArea.getDisplayId() + " (top " + nanoTop + ", "
++                            + reason + "), not an exit");
 +                    return true;
                  } else {
                      Slog.i(TAG, "GammaOS Nano: pending_exit set, immediate cleanup");
                      // GammaOS: force-stop the package to kill any orphan
-@@ -2282,7 +2360,21 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -2282,7 +2366,21 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
                      String dataDir = appInfo.dataDir; // /data/user/0/com.retroarch.aarch64
                      String sdcard = "/storage/emulated/0";
                      String extDir = sdcard + "/Android/data/" + nanoApp + "/files";
@@ -188041,7 +188047,7 @@ index 2d1141f2ad2..009cee53cd7 100644
                      // Check if nano menu requested a specific game launch
                      String launchRom = getNanoLaunchRom();
                      String launchCore = android.os.SystemProperties.get(
-@@ -2557,31 +2649,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -2557,31 +2655,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
                          return true;
                      }
  
@@ -188073,7 +188079,7 @@ index 2d1141f2ad2..009cee53cd7 100644
                      homeIntent.putExtra(
                              com.android.server.policy.WindowManagerPolicy.EXTRA_START_REASON,
                              reason);
-@@ -2618,6 +2685,20 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -2618,6 +2691,20 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
              // Remove overlay if launch failed
              hideNanoBlankOverlay();
              Slog.w(TAG, "GammaOS Nano: could not resolve " + nanoApp + ", falling back to home");
@@ -188094,7 +188100,7 @@ index 2d1141f2ad2..009cee53cd7 100644
              // When the nano target isn't the default TDA (user moved nano to a
              // non-primary display), falling through would try SecondaryDisplayLauncher
              // which crash-loops in minimal boot. Just return false — the system will
-@@ -2633,6 +2714,18 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -2633,6 +2720,18 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
              return false;
          }
  
@@ -188113,7 +188119,7 @@ index 2d1141f2ad2..009cee53cd7 100644
          if (taskDisplayArea == getDefaultTaskDisplayArea()
                  || mWmService.shouldPlacePrimaryHomeOnDisplay(
                          taskDisplayArea.getDisplayId(), userId)) {
-@@ -3015,13 +3108,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -3015,13 +3114,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
          }
          return INVALID_DISPLAY;
      }
@@ -188127,7 +188133,7 @@ index 2d1141f2ad2..009cee53cd7 100644
  
      /**
       * Check if the display area is valid for secondary home activity.
-@@ -3038,16 +3124,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -3038,16 +3130,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
          }
  
          final int displayId = taskDisplayArea.getDisplayId();
@@ -195358,7 +195364,7 @@ index 50ba9bff3fd..3ff8f36e717 100644
  
      bool supportsCompositionStrategyPrediction() const override { return false; }
 diff --git a/frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp b/frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp
-index ec930abfc68..5de7d87e109 100644
+index ec930abfc68..bc392149a74 100644
 --- a/frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp
 +++ b/frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp
 @@ -76,6 +76,7 @@
@@ -195541,7 +195547,7 @@ index ec930abfc68..5de7d87e109 100644
          refreshArgs.devOptForceClientComposition = true;
      }
  
-@@ -4179,10 +4245,28 @@ void SurfaceFlinger::onCompositionPresented(PhysicalDisplayId pacesetterId,
+@@ -4179,10 +4245,34 @@ void SurfaceFlinger::onCompositionPresented(PhysicalDisplayId pacesetterId,
      // but that should be okay since CompositorTiming has snapping logic.
      const TimePoint compositeTime =
              TimePoint::fromNs(mCompositionEngine->getLastFrameRefreshTimestamp());
@@ -195554,10 +195560,16 @@ index ec930abfc68..5de7d87e109 100644
 +    // the panel and no game shows (test 43, dualswitch-3), or a game's first frames. Such a frame has
 +    // no present time, so the latency tracker doesn't get it: it logged "Invalid present fence" for
 +    // each one, about 1700 a minute. The frame is composed and paced as any other. One line says when
-+    // the pacesetter has had nothing to present for a while, and one when it presents again.
++    // the pacesetter has had nothing to present for a while, and one when it presents again. Such a
++    // frame gives no present latency: CompositorTiming snaps to its ideal one, as for a composer whose
++    // fences aren't reliable.
 +    Duration presentLatency = Duration::zero();
 +    if (!getHwComposer().hasCapability(Capability::PRESENT_FENCE_IS_NOT_RELIABLE)) {
 +        constexpr uint32_t kGammaUnfencedLog = 60;
++        if (mGammaUnfencedDisplay != pacesetterId) {   // a new pacesetter (a plug-in, an unplug)
++            mGammaUnfencedDisplay = pacesetterId;
++            mGammaUnfencedFrames = 0;
++        }
 +        if (pacesetterPresentFenceTime->isValid()) {
 +            if (mGammaUnfencedFrames >= kGammaUnfencedLog) {
 +                ALOGI("GammaOS: display %s presents again after %u frames with nothing to present",
@@ -195574,7 +195586,7 @@ index ec930abfc68..5de7d87e109 100644
  
      const auto schedule = mScheduler->getVsyncSchedule();
      const TimePoint vsyncDeadline = schedule->vsyncDeadlineAfter(presentTime);
-@@ -4953,6 +5037,7 @@ void SurfaceFlinger::processDisplayAdded(const wp<IBinder>& displayToken,
+@@ -4953,6 +5043,7 @@ void SurfaceFlinger::processDisplayAdded(const wp<IBinder>& displayToken,
      // so we must not lock it again here.
      if (const auto& physical = state.physical) {
          updateDisplayDelayLocked(physical->id);
@@ -195582,7 +195594,7 @@ index ec930abfc68..5de7d87e109 100644
      }
  
      // For an external display, loadDisplayModes already attempted to select the same mode
-@@ -4986,11 +5071,31 @@ void SurfaceFlinger::processDisplayRemoved(const wp<IBinder>& displayToken) {
+@@ -4986,11 +5077,31 @@ void SurfaceFlinger::processDisplayRemoved(const wp<IBinder>& displayToken) {
              releaseVirtualDisplay(display->getVirtualId());
          } else {
              mScheduler->unregisterDisplay(display->getPhysicalId());
@@ -195615,7 +195627,7 @@ index ec930abfc68..5de7d87e109 100644
      // GammaOS: drop any delay tracking for this physical display.
      // processDisplayRemoved is called with mStateLock held (REQUIRES(mStateLock)),
      // so do not acquire the lock again here.
-@@ -5065,7 +5170,7 @@ void SurfaceFlinger::processDisplayChanged(const wp<IBinder>& displayToken,
+@@ -5065,7 +5176,7 @@ void SurfaceFlinger::processDisplayChanged(const wp<IBinder>& displayToken,
              // GammaOS: when display orientation changes, skip HWC presentDisplay for
              // a few frames to prevent vendor hwcomposer blitter crashes
              // (MTK BliterNode::invalidate) during the transition.
@@ -195624,7 +195636,7 @@ index ec930abfc68..5de7d87e109 100644
                  const int kSkipFrames = 5;
                  display->getCompositionDisplay()->editState().skipHwcPresentFrames = kSkipFrames;
                  ALOGI("Display orientation changed (%d -> %d), skipping %d HWC present frames",
-@@ -5132,6 +5237,49 @@ void SurfaceFlinger::processDisplayChangesLocked() {
+@@ -5132,6 +5243,49 @@ void SurfaceFlinger::processDisplayChangesLocked() {
      }
  
      mDrawingState.displays = mCurrentState.displays;
@@ -195674,7 +195686,7 @@ index ec930abfc68..5de7d87e109 100644
  }
  
  void SurfaceFlinger::commitTransactionsLocked(uint32_t transactionFlags) {
-@@ -5378,9 +5526,193 @@ void SurfaceFlinger::updateCursorAsync() {
+@@ -5378,9 +5532,193 @@ void SurfaceFlinger::updateCursorAsync() {
  }
  
  void SurfaceFlinger::requestHardwareVsync(PhysicalDisplayId displayId, bool enable) {
@@ -195868,7 +195880,7 @@ index ec930abfc68..5de7d87e109 100644
  void SurfaceFlinger::requestDisplayModes(std::vector<display::DisplayModeRequest> modeRequests) {
      if (mBootStage != BootStage::FINISHED) {
          ALOGV("Currently in the boot stage, skipping display mode changes");
-@@ -6587,10 +6919,12 @@ uint32_t SurfaceFlinger::setDisplayStateLocked(const DisplayState& s) {
+@@ -6587,10 +6925,12 @@ uint32_t SurfaceFlinger::setDisplayStateLocked(const DisplayState& s) {
              // to prevent vendor hwcomposer blitter crashes (MTK BliterNode::invalidate)
              // during the transition. Must happen here (transaction receive) rather than
              // in processDisplayChanged (transaction commit) to win the race.
@@ -195885,7 +195897,7 @@ index ec930abfc68..5de7d87e109 100644
              state.orientation = s.orientation;
              flags |= eDisplayTransactionNeeded;
          }
-@@ -7393,11 +7727,19 @@ void SurfaceFlinger::setPowerModeInternal(const sp<DisplayDevice>& display, hal:
+@@ -7393,11 +7733,19 @@ void SurfaceFlinger::setPowerModeInternal(const sp<DisplayDevice>& display, hal:
  
      const auto activeDisplay = getDisplayDeviceLocked(mActiveDisplayId);
  
@@ -195906,7 +195918,7 @@ index ec930abfc68..5de7d87e109 100644
  
      const auto activeMode = display->refreshRateSelector().getActiveMode().modePtr;
      if (currentMode == hal::PowerMode::OFF) {
-@@ -7410,8 +7752,26 @@ void SurfaceFlinger::setPowerModeInternal(const sp<DisplayDevice>& display, hal:
+@@ -7410,8 +7758,26 @@ void SurfaceFlinger::setPowerModeInternal(const sp<DisplayDevice>& display, hal:
          // activated every time it is powered on.
          //
          // TODO(b/255635821): Remove the concept of active display.
@@ -195935,7 +195947,7 @@ index ec930abfc68..5de7d87e109 100644
          }
  
          if (displayId == mActiveDisplayId) {
-@@ -7428,6 +7788,14 @@ void SurfaceFlinger::setPowerModeInternal(const sp<DisplayDevice>& display, hal:
+@@ -7428,6 +7794,14 @@ void SurfaceFlinger::setPowerModeInternal(const sp<DisplayDevice>& display, hal:
          }
  
          getHwComposer().setPowerMode(displayId, mode);
@@ -195950,7 +195962,7 @@ index ec930abfc68..5de7d87e109 100644
          // GammaOS: Enable vsync + composition for ALL powered-on displays, not just
          // the active one. On dual-DSI devices (RG DS RK3568) the follower display
          // stays on synthetic vsync without this, blocking HWC present for 20+ seconds.
-@@ -10376,22 +10744,144 @@ sp<DisplayDevice> SurfaceFlinger::getActivatableDisplay() const {
+@@ -10376,22 +10750,144 @@ sp<DisplayDevice> SurfaceFlinger::getActivatableDisplay() const {
  
      // TODO(b/255635821): Choose the pacesetter display, considering both internal and external
      // displays. For now, pick the other internal display, assuming a dual-display foldable.
@@ -196098,7 +196110,7 @@ index ec930abfc68..5de7d87e109 100644
  
      if (inactiveDisplayPtr) {
          inactiveDisplayPtr->getCompositionDisplay()->setLayerCachingTexturePoolEnabled(false);
-@@ -10426,10 +10916,16 @@ void SurfaceFlinger::onActiveDisplayChangedLocked(const DisplayDevice* inactiveD
+@@ -10426,10 +10922,16 @@ void SurfaceFlinger::onActiveDisplayChangedLocked(const DisplayDevice* inactiveD
      // those devices both panels run at the same refresh rate, so swapping
      // pacesetter/follower roles is harmless even if the user is currently in
      // normal Android rather than nano.
@@ -196116,7 +196128,7 @@ index ec930abfc68..5de7d87e109 100644
              pacesetterId.getPort() != static_cast<uint8_t>(nanoPort)) {
          for (const auto& [id, physical] : mPhysicalDisplays) {
              (void)physical;
-@@ -10728,10 +11224,135 @@ void SurfaceFlinger::moveSnapshotsFromCompositionArgs(
+@@ -10728,10 +11230,135 @@ void SurfaceFlinger::moveSnapshotsFromCompositionArgs(
      }
  }
  
@@ -196252,7 +196264,7 @@ index ec930abfc68..5de7d87e109 100644
          nsecs_t currentTime = systemTime();
          mLayerSnapshotBuilder.forEachVisibleSnapshot(
                  [&](std::unique_ptr<frontend::LayerSnapshot>& snapshot) {
-@@ -10756,6 +11377,9 @@ std::vector<std::pair<Layer*, LayerFE*>> SurfaceFlinger::moveSnapshotsToComposit
+@@ -10756,6 +11383,9 @@ std::vector<std::pair<Layer*, LayerFE*>> SurfaceFlinger::moveSnapshotsToComposit
                      refreshArgs.layers.push_back(layerFE);
                      layers.emplace_back(legacyLayer.get(), layerFE.get());
                  });
@@ -196263,7 +196275,7 @@ index ec930abfc68..5de7d87e109 100644
      if (mLegacyFrontEndEnabled && !mLayerLifecycleManagerEnabled) {
          auto moveSnapshots = [&layers, &refreshArgs, cursorOnly](Layer* layer) {
 diff --git a/frameworks/native/services/surfaceflinger/SurfaceFlinger.h b/frameworks/native/services/surfaceflinger/SurfaceFlinger.h
-index 57e9ca12be2..4d9e887225b 100644
+index 57e9ca12be2..1da0b0dc6dc 100644
 --- a/frameworks/native/services/surfaceflinger/SurfaceFlinger.h
 +++ b/frameworks/native/services/surfaceflinger/SurfaceFlinger.h
 @@ -57,6 +57,7 @@
@@ -196343,12 +196355,14 @@ index 57e9ca12be2..4d9e887225b 100644
              REQUIRES(mStateLock, kMainThreadContext);
  
      void onActiveDisplaySizeChanged(const DisplayDevice&);
-@@ -1436,6 +1469,8 @@ private:
+@@ -1436,6 +1469,10 @@ private:
      std::unique_ptr<scheduler::Scheduler> mScheduler;
  
      scheduler::PresentLatencyTracker mPresentLatencyTracker GUARDED_BY(kMainThreadContext);
-+    // GammaOS: frames in a row the pacesetter presented with no present fence (nothing on it).
++    // GammaOS: frames in a row the pacesetter presented with no present fence (nothing on it), and
++    // the pacesetter they were counted for.
 +    uint32_t mGammaUnfencedFrames GUARDED_BY(kMainThreadContext) = 0;
++    std::optional<PhysicalDisplayId> mGammaUnfencedDisplay GUARDED_BY(kMainThreadContext);
  
      bool mLumaSampling = true;
      sp<RegionSamplingThread> mRegionSamplingThread;
