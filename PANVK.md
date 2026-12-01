@@ -210,6 +210,33 @@ what filled hakuX's report gate. With thimsy5 one short stall was left early
 in the session (1.6 s, the decoder waiting on the game's interrupt
 handler).
 
+**Hitching from GPL, fixed (thimsy7).** With thimsy5, Conker (`4d530051`)
+still hitched, while MaliSX2 did not, with equal submit time and MaliSX2
+keeping hakuX waiting on the GPU longer. The difference was what each
+driver offers: PanVK `gpl=1 eds3=1 m5=1`, MaliSX2 `gpl=0 eds3=0 m5=0`. With
+GPL (`VK_EXT_graphics_pipeline_library`) hakuX links pipelines on its
+render thread, counting on fast linking; on v9 PanVK's link is not fast,
+so the render thread stalled, frames came late and the game waited.
+
+| hakuX, after boot | GPL on (thimsy5) | GPL off (thimsy6/7) |
+|---|---|---|
+| Conker: stalls | 10 | 0 |
+| Conker: `UI missed` frames | 10 | 2 |
+| Conker: fps | 50 to 60 with dips | steady 60 |
+| Halo 2: frame-200 interrupt stall | 1.6 s | 0.55 s |
+| Doom 3 (`4d5300d1`) | "a ton of hitching" | 60 fps after the first pipeline builds |
+
+thimsy7 offers no GPL on v9 by default; hakuX then builds whole pipelines in
+the background, as it does on Arm's driver, and caches them
+(`hle_pipeline_cache`), so a game hitches the first time it meets a new
+pipeline, less on later runs. Switches: `PANVK_GPL=1` (GPL on),
+`PANVK_EDS3=0`, `PANVK_M5=0`; on Android also `debug.mesa.panvk.gpl`,
+`.eds3`, `.m5`. Halo 2's remaining small hitches are mostly the game flipping
+late (`guest flipped ... after its vblank`); not yet compared with MaliSX2.
+
+The fork patch is now one file, `patches/arm-gralloc4/0001-anbernic-rg-cube-mali-g57.patch`
+(commit `e53394b1`), made against the series tip; it covers all five fixes.
+
 ## Building
 
 The fork's scripts plus a Docker image (`docker/android-build/Dockerfile`
@@ -227,7 +254,7 @@ takes about 6 minutes on the laptop; later ones rebuild only what changed.
 
 ## Status
 
-- [x] Test driver built (`Mesa-PanVK-26.3.1-thimsy3.zip`)
+- [x] Test driver built (`Mesa-PanVK-26.3.1-thimsy7.zip`, all fixes)
 - [x] hakuX game shows a picture on the Cube: about 60 fps, no GPU faults
 - [ ] Picture checked for rendering errors over a longer play
 - [ ] Dolphin game shows a picture on the Cube (and really uses PanVK)
