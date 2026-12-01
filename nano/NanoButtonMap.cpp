@@ -1241,7 +1241,6 @@ GamepadState gamepadStateFrom(const std::function<std::string(const std::string&
     g.pid = num("persist.gammaos.gamepad.device_pid", 0x0b13);
     const std::string n = prop("persist.gammaos.gamepad.device_name");
     if (!n.empty()) g.name = n;
-    g.merge = num("persist.gammaos.gamepad.merge", 1) != 0;
     g.hideSource = num("persist.gammaos.gamepad.hide_source", 1) != 0;
     return g;
 }

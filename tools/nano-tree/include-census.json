@@ -349,6 +349,7 @@
   "NanoDisplayTargetSf.h": {
    "includes": [
     "nano:NanoDisplayTarget.h",
+    "nano:NanoMonitor.h",
     "shim:compat/include/cutils/properties.h",
     "stub:compat/stubs/include/gui/SurfaceComposerClient.h",
     "stub:compat/stubs/include/ui/DisplayState.h",
@@ -1042,7 +1043,9 @@
     "nano:NanoMenuShaders.h",
     "nano:NanoMenuStrings.h",
     "nano:NanoMenuUtils.h",
+    "nano:NanoMonitor.h",
     "nano:NanoOtaCheck.h",
+    "nano:NanoPadMerge.h",
     "nano:NanoPlatform.h",
     "nano:NanoScraper.h",
     "nano:NanoScreenCal.h",
@@ -1203,6 +1206,8 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuSettingsTree.h",
     "nano:NanoMenuStrings.h",
+    "nano:NanoMonitor.h",
+    "nano:NanoPadMerge.h",
     "nano:NanoPlatform.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
@@ -3408,6 +3413,16 @@
     "nano:NanoOverlayRaise.h"
    ]
   },
+  "test/unit/NanoPadMerge_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoJson.h",
+    "nano:NanoMonitor.h",
+    "nano:NanoPadMerge.h",
+    "nano:test/unit/nano_test_fs.h",
+    "nano:test/unit/nano_test_util.h"
+   ]
+  },
   "test/unit/NanoRaConfig_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -3416,6 +3431,12 @@
     "nano:NanoRaConfig.h",
     "nano:test/unit/nano_test_fs.h",
     "nano:test/unit/nano_test_util.h"
+   ]
+  },
+  "test/unit/NanoRumbleRoute_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoRumbleRoute.h"
    ]
   },
   "test/unit/NanoScreenChoice_test.cpp": {
@@ -6195,7 +6216,19 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoPadMerge_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoRaConfig_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoRumbleRoute_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
