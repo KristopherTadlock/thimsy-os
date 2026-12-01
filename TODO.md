@@ -124,12 +124,25 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
 - §11: migrate `abxy_swap`, `face_swap`, `face_glyphs` and the hotkeys.
 - Phase 3: drastic-nano and the in-process runners use position-based roles.
 - Phase 4: PhoneWindowManager tracks the primary controller; hotkeys by `FACE_*`.
-- Phase 5: Merge Controllers actually merges (`persist.gammaos.gamepad.merge` is only logged today), and per-emulator positional provisioning.
+- Phase 5: Merge Controllers actually merges (now OA-76 Q1: see Merge Controllers below; `persist.gammaos.gamepad.merge` is retired), and per-emulator positional provisioning.
 - Phase 6: gammapad reads `_Version_` and `/product` keylayouts (a DS4 is scrambled today); per-source swap (done for the built-in pad in test 37).
 - Phase 7 (optional): Identify Controller.
 - README and HOTKEYS wording; the §13 device checklist.
 - **(decide)** Q11 (other handhelds' layouts), and the §15 defaults "chosen pending objection".
 - **Pending from the user:** RetroArch buttons with Controller Enable off reported wrong; waiting on the adb output (keylayout in use, `retroarch.cfg` binds, remaps).
+
+### Merge Controllers (OA-76 Q1; docs/linux/controls.md 4.11): Nano and Linux written, gammapad after the AOSP job
+The owner: docked, the pads merge; "only the first controller is player 1 along with the built in controls. The rest are players 2 - N"; a toggle in the controller section of the menu and in the Quick Menu. Written, not compiled (OA-36): `nano/NanoPadMerge.h` (keys, docked, `PlayerPlan`), `nano/NanoMonitor.h`, `nano/NanoRumbleRoute.h`, the Merge Controllers row in Gamepad Settings > Controllers, Quick Menu > Controller and the Settings tree on both builds (android-surface, flagged for cherry-pick to nano-144), and thimsy-padd's merge into Thimsy Gamepad on Linux.
+- **AOSP job, gammapad (lives outside nano/; the fork has only its diffs):**
+  - read `persist.gammaos.gamepad.merge.docked` (unset: on) and `persist.gammaos.gamepad.merge.handheld` (unset: off) through `NanoPadMerge.h`'s `mergeOn`, with docked from `NanoMonitor.h`'s `monitorConnected()` and `persist.gammaos.display.mode` (`padmerge::docked`); re-read on the property change and on a DRM hotplug; stop reading and logging `persist.gammaos.gamepad.merge`;
+  - keep a `padmerge::PlayerPlan` keyed by the captured fds: capture and merge into the virtual pad only the built-in pad (484b:1101) and the plan's merged pad; leave every other pad uncaptured and unhidden, so EventHub gives it its own controller number, lowest free (the same rule); on `Unmerge` release the pad (ungrab, unhide) and on `Merge` capture the next one (promotion, merge turned on);
+  - run `nano/test/fixtures/players/cases.json` in gammapad's host test against its capture decisions;
+  - include `nano/NanoRumbleRoute.h` in place of its own `RumbleRoute.h` (the same rule on pad ids; its test cases move with it);
+  - the merged pad's face buttons tagged 2 and the built-in pad's by its print, as today.
+- **AOSP job, checks:** EventHub's controller numbers when gammapad hides and unhides a node (a hidden node frees its number; a released pad gets the lowest free), so Android apps' player numbers match the plan; with Controller Enable off (the default) nothing merges, so the docked default needs gammapad on (recommend on by default, OA-76 Q2's catch-up).
+- **Device checks:** `controls.md` C-13 (docked merge, promotion, undock, both toggles, a two-player RetroArch game, an SDL single-player game, rumble) and C-11 restated (the Hotkey Combo across the merged pair arms, as on Android).
+- **Owner to confirm (recorded in controls.md 4.11):** the next controller is promoted when the merged one disconnects; Dual Screen and Mirror count as handheld; two keys, one per dock state, with `persist.gammaos.gamepad.merge` retired; Thimsy Gamepad always declares a right stick and FF_RUMBLE, and a merged pad's analog triggers are keys at half travel on devices without trigger axes.
+- Translations of the new Merge Controllers description (21 languages).
 
 ### Button map overlay (button_map_overlay_plan.md): phases 1-5 done
 - Phase 6:

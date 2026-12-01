@@ -56,6 +56,7 @@ Section 4 is the design asked for here: external pads through padd.
 - **Force feedback goes to the pad the game addresses.** A mirror's effects are uploaded to its own pad. `Thimsy Gamepad`'s effects go to the built-in vibrator, as today.
 - **Motion and touchpads are passed through untouched.** A pad's motion-sensor and touchpad nodes are left alone.
 - **Player order follows Android's controller numbering.** The built-in pad is player 1. An external pad takes the lowest free number when it connects and gives it back when it goes. padd publishes the numbers, and the launch pins them in RetroArch.
+- **Docked, the pads merge (OA-76 Q1, section 4.11).** With Merge Controllers on (by default while a monitor is connected in Docked mode), the first external controller connected is fed into `Thimsy Gamepad`, so it and the built-in controls are player 1 together, and every further controller keeps its own mirror and number, 2 to N. A Merge Controllers toggle in Gamepad Settings > Controllers and in Quick Menu > Controller changes it either way, kept separately for docked and handheld play.
 - **Keyboards and mice are left alone.** padd never opens them, so they reach the game, the stage and Nano as today.
 
 ## 2. Terms
@@ -142,7 +143,7 @@ These rows follow `HOTKEYS.md` and PhoneWindowManager. `overlay.md` 5.2 has the 
 |---|---|---|---|---|---|
 | P-40 | A game rumbling the built-in pad | The virtual pad always has FF_RUMBLE. The route goes to the Vibration Device if one is set, else to the last pad pressed, else to the handheld motor (`RumbleRoute.h`:75-109) | FF_RUMBLE on Thimsy Gamepad goes to `pwm-vibrator` (`Rumble.cpp`; `main.cpp`:266-274) | The built-in motor | Unchanged |
 | P-41 | A game rumbling an external pad | gammapad on: the route above sends it to the last pad pressed if that pad has FF_RUMBLE. Off: straight to the pad | Straight to the pad's kernel node | Straight to that pad: the game addresses the pad it reads | Force-feedback pass-through on the mirror (4.4) |
-| P-42 | Vibration rows (PWM Enable, Intensity, Vibration Device) | Built-in motor only | No Nano setting drives padd (C-5) | The same rows for the built-in motor | **Later** (C-5). The Vibration Device row does not apply, because each pad rumbles itself (question Q1) |
+| P-42 | Vibration rows (PWM Enable, Intensity, Vibration Device) | Built-in motor; with pads merged, gammapad routes the virtual pad's rumble: the Vibration Device if set, else the pad pressed last (`RumbleRoute.h`) | No Nano setting drives padd (C-5) | The same rows; with a pad merged into player 1, the same route | **Vibration Device in v1 (OA-76 Q1; written, not compiled):** with a pad merged (4.11), `Thimsy Gamepad`'s rumble follows gammapad's rule, shared as `nano/NanoRumbleRoute.h`: the Vibration Device if it names the merged pad or another device padd has open (the motor's node, an unmerged pad), else player 1's pad pressed last (the built-in pad means the motor; the merged pad its own `FF_RUMBLE`, or nothing). Settings supports the key. PWM Enable and Intensity: **later** (C-5). An unmerged pad still rumbles itself through its mirror (P-41) |
 
 ### 3.6 Motion, touchpads, LEDs and battery
 
@@ -166,8 +167,8 @@ These rows follow `HOTKEYS.md` and PhoneWindowManager. `overlay.md` 5.2 has the 
 
 | # | Behaviour | Android | Linux today | Target | How Linux gets there |
 |---|---|---|---|---|---|
-| P-51 | Player numbers | gammapad on: one merged pad, so player 1 only. Off: InputReader numbers controllers, the lowest free number to each device as it is added, so the built-in pad present at boot is 1 *(AOSP InputReader `mControllerNumbers`; not in the patch)* | Nothing assigns them; enumeration order decides *(not checked on a device)* | Android's numbering with gammapad off: built-in 1, then the lowest free | padd numbers its devices and publishes them. The launch pins the numbers in RetroArch (4.7) |
-| P-52 | Merge Controllers | Read and logged only; gammapad always merges (base) | n/a | **Question Q1** | — |
+| P-51 | Player numbers | gammapad on: one merged pad, so player 1 only. Off: InputReader numbers controllers, the lowest free number to each device as it is added, so the built-in pad present at boot is 1 *(AOSP InputReader `mControllerNumbers`; not in the patch)* | Nothing assigns them; enumeration order decides *(not checked on a device)* | OA-76 Q1: built-in 1; with Merge Controllers on, the first external controller is player 1 with it; every other pad its own number, the lowest free of 2 or more | padd numbers its devices by `nano/NanoPadMerge.h`'s `PlayerPlan` and publishes them. The launch pins the numbers in RetroArch (4.7, 4.11). Android: gammapad follows the same plan after the AOSP job (`TODO.md`) |
+| P-52 | Merge Controllers | Read and logged only; gammapad always merges every pad it captures (base) | n/a | **OA-76 Q1:** docked, merged by default; handheld, each pad its own player; one toggle in Gamepad Settings > Controllers and Quick Menu > Controller, kept per dock state | Section 4.11. Written, not compiled: the rows on both builds, padd's merge into `Thimsy Gamepad`; gammapad's side is an AOSP job item |
 | P-53 | Nano's DS player and Quick Resume players | Raw evdev through `NanoAbxy`, so an external pad with gammapad off is read by label (`TODO.md`:157) | Out of Linux v1 (A75) | By position | Mirrors carry tags, so `gameCode` is right on every pad |
 
 ### 3.9 Nano's home and what emulators see
@@ -294,7 +295,7 @@ A pad's extra nodes are left alone: not grabbed, hidden or mirrored. Games read 
 - **What the launch does with it.**
   - Nano's launcher (later, the stage's spawn) writes RetroArch's per-port device reservation from the list *(guess: `input_playerN_reserved_device` and `input_playerN_device_reservation_type` exist in RetroArch 1.22.2; check C-7)*. Without a reservation, RetroArch's udev driver numbers pads in enumeration order.
   - SDL standalones number pads in their enumeration order *(guess: libudev-zero's order)*. Most single-player games read the first pad.
-- **The single-player problem.** A user holding only an external pad, with the built-in pad also present, is player 2. On Android with gammapad on they are player 1, because everything merges. Question Q1 asks which the owner wants.
+- **The single-player problem, answered (OA-76 Q1).** A user holding only an external pad, with the built-in pad also present, is player 2 while handheld. Docked, Merge Controllers is on by default and the first external controller is player 1 with the built-in controls (4.11); the toggle turns it on handheld too. The rule is `nano/NanoPadMerge.h`'s `PlayerPlan`, which padd's Router keeps and gammapad is to keep: every pad keeps the number it took on arrival; only the merged pad's place changes hands.
 
 ### 4.8 Menu blocking on every pad
 
@@ -325,6 +326,45 @@ This replaces `overlay.md` 5.4's external-pad plan, which wrote a release into t
 - **Per event batch:** one `read` and one `write` per pad, in a root process that is already awake for the built-in pad.
 - **No GPU, and no copies** beyond the events themselves.
 - **Latency:** padd adds one hop on the path from the pad to the game *(guess: well under 1 ms; check C-6)*.
+
+### 4.11 Merge Controllers (OA-76 Q1)
+
+The owner: "If docked we need to merge. Put a toggle in the controller section of the menu and quick menu", and "only the first controller is player 1 along with the built in controls. The rest are players 2 - N." Written 2026-11-30 on `step/w30-controls-answers`, not compiled (OA-36).
+
+**The rule** (`nano/NanoPadMerge.h`, header only, plain C++; the same on both builds, OA-72 and OA-73):
+
+- **Merge Controllers on:** the built-in controls and the **first external controller** together are player 1. Both drive player 1's one pad. Every further controller is its own player, 2 to N.
+- **Merge Controllers off:** the built-in pad is player 1, and each external controller is its own player from 2.
+- **The first controller** is the external controller, among those connected now, that was connected earliest. Pads present when the daemon starts count in their node order, and a pad that reconnects is a new arrival.
+- **When the merged controller goes,** the next external controller in connection order becomes the merged one and gives its own number back. *Recommendation, for the owner to confirm:* the alternative, leaving player 1 to the built-in controls until the switch is turned again, would make a second docked player hunt for the toggle every time the first pad's battery dies.
+- **Numbers are never reshuffled.** Every other pad keeps the lowest free number of 2 or more that it took when it arrived, until it goes. Merge turned off gives the merged pad the lowest free number then; merge turned on merges the earliest connected pad, whose number is then free.
+- The cases are a shared table, `nano/test/fixtures/players/cases.json`, run by Nano's `NanoPadMerge_test`, by padd's `shared_cases_test` through its Router, and by `tools/nano-tree/tests/test_controls_linux.py` against the rule written out once more in Python (so the table is checked before any build runs). gammapad's host test can run it once its capture uses the header.
+
+**Docked** is a monitor connected (an HDMI or DisplayPort connector under `/sys/class/drm` reporting `connected`, `nano/NanoMonitor.h`) with the display mode `persist.gammaos.display.mode` at Docked. Any value but `dual` and `mirror` counts as Docked, as system_server reads it. *Recommendation, for the owner to confirm:* Dual Screen and Mirror keep the built-in screen in use, so they count as handheld. Linux v1 has only HDMI Docked (FEATURE-GAPS D-2), where the mode key is unset.
+
+**The setting model (recommended and built; for the owner to confirm).** Two keys, one per dock state:
+
+| Key | Unset means | Read when |
+|---|---|---|
+| `persist.gammaos.gamepad.merge.docked` | On | Docked |
+| `persist.gammaos.gamepad.merge.handheld` | Off | Handheld |
+
+- **One row,** "Merge Controllers", in Gamepad Settings > Controllers, in Quick Menu > Controller (new, after ABXY Swap), and in the Settings tree's Gamepad category. It shows the value in effect for the state the device is in now, and a change is written to that state's key. So the player's choice is kept for docked and for handheld play separately, the defaults are the owner's (per-pad handheld, merged docked), and the toggle changes it either way.
+- The row's binding names the docked key, which decides whether a platform supports the row (W6-caps); `isMergeRow` in `NanoMenuPS3Menu.cpp` and `settingNodeKey` in `NanoMenuSettingsTree.cpp` read and write the dock state's key. The value is read live, the connectors at most once a second, so a monitor plugged in changes the row as the menu is open.
+- **`persist.gammaos.gamepad.merge` is retired.** The old row's key did nothing (gammapad only logged it), and a value left by an older build must not count, so nothing reads it any more. `GamepadState::merge` in `NanoButtonMap.h`, which nothing read, is gone.
+- *Not chosen:* one key with `auto`, `on` and `off`. It needs a three-way row, and a player who turns merging off while docked would also lose the handheld default.
+
+**Linux (thimsy-padd).** *Decision: the merged pad feeds `Thimsy Gamepad`.* Mirroring it with both devices tagged player 1 is rejected, because games must see one player-1 pad. Two devices break RetroArch's one-device-per-port reservation and SDL single-player games, which read one pad. `Thimsy Gamepad` never goes away, so player 1 keeps a stable identity and its mapping files (I13, Q12), and this is how gammapad merges into its one virtual pad. How:
+
+- **`Router`** keeps the `PlayerPlan`. It decides each external pad's place on arrival (`padArrived`), on removal (`padLeft`), on every settings change (the merge keys, the display mode) and on every monitor change (`setMonitorConnected`). It asks the daemon through `RouterHost` to make a mirror (`createMirror`, whose phys carries the number), to take one away (`destroyMirror`), and tells it when a pad is merged or no longer is (`mergedChanged`). A pad merged before `Thimsy Gamepad` stands is attached once it does. `sys.thimsy.padd.merged` names the merged pad (`playerValue`'s form).
+- **`Merger`** has room for one merged pad: one more source (`mergedSource()`, after `device.json`'s). `mergedRoutes` sends its buttons by position (the kernel's `gamepad.rst` codes until OA-76 Q10's per-driver table lands in `NanoPadStandard.h`), the d-pad buttons to the hat, `KEY_BACK` and `KEY_HOMEPAGE` to Select and Mode, both sticks (an Xbox Bluetooth layout's `ABS_Z`/`ABS_RZ` right stick too), its hat, and its analog triggers to the pad's trigger axes, or to `BTN_TL2`/`BTN_TR2` past half travel where `device.json` gives none (with hysteresis). While the merged stick rests, the built-in stick drives a shared output. Its face buttons carry the external tag (2) and the built-in pad's their own, as gammapad's `VirtualGamepad` tags each source. Detaching it lets go of what it held.
+- **Merge room.** uinput cannot add capabilities once a device stands, so `Thimsy Gamepad` always declares every standard button (`BTN_SOUTH` to `BTN_THUMBR`), both sticks, the hat and `FF_RUMBLE`, whatever the device has. Its SDL line and RetroArch autoconfig name them (the goldens' setup lines changed). *Not checked:* whether a game minds an idle right stick on a stickless handheld, and whether analog triggers should become `ABS_Z`/`ABS_RZ` rather than keys at half travel (keys lose travel for racing games); both are the owner's to weigh with check C-13.
+- **The hotkey layer** reads the merged pad as the built-in controller (`Chords::kBuiltIn`), as Android reads gammapad's one device. So Start on one and Select on the other arm the Hotkey Combo while merged (check C-11 is restated for this), and a summon from the merged pad is player 1's (`bmap_dev` names `Thimsy Gamepad`).
+- **Rumble** (P-42): `Router::rumbleTarget` applies `nano/NanoRumbleRoute.h`, and the daemon sends `Rumble`'s commands to the motor's node, the merged pad's node (one `FF_RUMBLE` effect, `EvdevSource::rumble`) or the device the Vibration Device names, stopping the last one when the route moves. Rumble still stops when the menu opens (P-38).
+- **Docked input:** padd reads `/sys/class/drm` at start, before its first scan, so a pad present at boot goes straight to its place, and again on every kernel `drm` uevent (a `NETLINK_KOBJECT_UEVENT` socket; no udev on the image). Without the socket it reads it every 2 s. The display mode is a watched key.
+- The goldens: `merge-docked` (docked at start with an Xbox pad and a DualSense, the merged pad's tag, stick and trigger, rumble to the merged pad, the merged pad unplugged while held and the DualSense promoted, a pad plugged in late, undock, the toggle handheld and docked); the replay gains `monitor`, `plug` and `late=1`, and prints `merge`, `unmerge`, `mirror` and `unmirror` where the Router asks for them.
+
+**Android (Nano now; gammapad after the AOSP job).** The rows and the shared headers are android-surface changes on both builds now, flagged for cherry-pick to nano-144. gammapad's side lives outside `nano/` and the fork carries it only as diffs, so it is a list of precise items in `TODO.md` (Controllers, Merge Controllers): read the two keys and the dock state through the headers; capture and merge only the built-in pad and the plan's merged pad, and leave the others uncaptured so EventHub numbers them lowest-free (the same rule); release a pad when merge goes off and capture the next one on promotion; take `NanoRumbleRoute.h` in place of its own `RumbleRoute.h`; stop logging the old key. Until then Android still merges every captured pad, and with Controller Enable off (the default) nothing merges (section 9).
 
 ---
 
@@ -484,7 +524,8 @@ Drop `KeyMachine`'s quit combo and the Thimsy Gamepad reader once Chords quits. 
 | C-8 | Ports' own devices: gptokeyb, and a port that makes a virtual pad | Not taken by padd. The port works |
 | C-9 | SDL face mapping: Thimsy Gamepad and a Switch Pro in an SDL game, with the shipped SDL2 (or sdl2-compat) | Bottom is `a` on both. ABXY Swap swaps both |
 | C-10 | Blocking: hold A and the left stick on an external pad, summon, release under the menu, then close | The game sees A released and the stick centred within one frame of the summon. Nothing is pressed after the close |
-| C-11 | Chords across pads: function on the built-in pad + R1 on an external pad; Start + Select split over two pads | The first saves. The second does not arm the combo |
+| C-11 | Chords across pads: function on the built-in pad + R1 on an external pad; Start + Select split over two pads | The first saves. The second does not arm the combo while the pads are separate players; with the external pad merged into player 1 (4.11) it does, as on Android, where gammapad's virtual pad is one device |
+| C-13 | Merge Controllers (4.11): the ARC docked on HDMI with an Xbox pad and a DualSense, then undocked; the toggle in both menus; a RetroArch two-player game and an SDL single-player game | Docked: the Xbox pad and the built-in controls both move player 1, and the DualSense is player 2 (`sys.thimsy.padd.player.2`, RetroArch's port 2). Unplugging the Xbox pad makes the DualSense player 1. Undocked: three players. Each toggle shows the dock state's value and its change lasts across a restart. The merged pad's right stick and triggers work in the SDL game, and a stickless device's idle right stick upsets no game tried. Rumble reaches the pad pressed last |
 
 ---
 
@@ -497,7 +538,7 @@ The owner's rule (test 37) is the target. Where Android today misses it, Linux f
 | With Controller Enable off (the default), ABXY Swap does nothing and each pad uses its own `.kl` | Swap applies to every pad, always | Apply Swap with gammapad off too, or turn gammapad on by default |
 | With gammapad on, only 484b:1101 counts as a Nintendo pad. A Switch Pro is read by its labels, and a DS4 is scrambled because the `_Version_` `.kl` is not looked up (`controller_layout_plan.md`:105-106) | Every pad by position (5.2) | gammapad's `KeyLayoutParser` and its Nintendo list (`TODO.md`:151, 163) |
 | A button held at the summon is not explicitly released (`drop_input` drops it before it is queued) | Released and centred (P-35) | Release and centre on raise |
-| No player 2 while gammapad runs | Separate players (P-51) | Question Q1 decides which way both platforms go |
+| No player 2 while gammapad runs: every captured pad merges | Merge Controllers (OA-76 Q1, 4.11): docked, the first external controller merges and the rest are players 2 to N; handheld, separate players | gammapad merges only the plan's first controller, by the same header and keys (`TODO.md`, after the AOSP job) |
 | Rumble keeps running under the Quick Menu *(guess)* | Stopped at the summon (P-38) | Stop on raise (question Q3) |
 | The DS and Quick Resume players read an external pad by its labels with gammapad off | Mirrors are tagged, so `gameCode` gives positions | Follows the first row's fix |
 
@@ -505,7 +546,7 @@ The owner's rule (test 37) is the target. Where Android today misses it, Linux f
 
 ## 10. Open questions, with recommendations
 
-1. **Q1. Player 1 when the user plays only on an external pad.**
+1. **Q1. Player 1 when the user plays only on an external pad.** *Answered by OA-76 (2026-11-30): docked, the pads merge (the first external controller is player 1 with the built-in controls, the rest 2 to N); handheld, each pad is its own player; a Merge Controllers toggle in Settings and the Quick Menu. Built as section 4.11 describes.*
    - The problem: per-pad devices make it player 2 behind the built-in pad. On Android with gammapad on, every pad is player 1.
    - The options:
      - (a) per-pad, built-in pad first. This is the brief's design and Android with gammapad off;
@@ -585,6 +626,19 @@ Tests, in padd's own style: `padclass_test` (the shared node table), `mirror_tes
 9. **A mirror's positions follow `gamepad.rst`** (P-12, Q10): `FACE_NORTH` and `FACE_WEST`, and hotkeys set to X or Y, are crossed on xpad pads until C-5 gives each driver's codes to the shared `NanoPadStandard.h`. On the built-in pad and on pads that follow `gamepad.rst` (hid-playstation) they pick the position their names say; a hotkey set to Y is the top button, as on Android.
 10. **The 10 s emergency hold also works with the menu shown and no game** (intercept left on after the stage ended, an overlay crash), as Android's recovery hold works whenever `drop_input` is set (HOTKEYS.md step 4). With the menu shown and no game, the function button follows section 6's "menu shown" rules; with the menu hidden and no game, nothing is withheld.
 11. **Not built:** the libudev-zero hide list (Q11: only if C-2 fails), the kernel options per family (7.4), the pad transforms (P-48, C-2), motion-node mirroring (Q6), LEDs (Q7), the dock wake (Q9), `SDL_JOYSTICK_HIDAPI=0` in the stage's spawn (no stage yet; the launcher sets it), and the Android follow-ups of section 9.
+
+### 11.4 Merge Controllers (step W30-controls, OA-76 Q1)
+
+Written 2026-11-30 on `step/w30-controls-answers`, not compiled (OA-36); section 4.11 is the design.
+
+- **Shared (`nano/`, android-surface):** `NanoPadMerge.h` (the keys, `docked`, `mergeKeyFor`, `mergeOn`, `PlayerPlan`), `NanoMonitor.h` (the connector test, which `NanoDisplayTargetSf.h`'s `monitorConnected` now uses), `NanoRumbleRoute.h` (gammapad's rumble rule on pad ids); the Merge Controllers row in Gamepad Settings > Controllers, Quick Menu > Controller and the Settings tree, over the two keys; its new description; `GamepadState::merge` dropped. Tests: `NanoPadMerge_test` (with the monitor reader on a fake `/sys/class/drm`), `NanoRumbleRoute_test`, and the shared fixture `test/fixtures/players/cases.json`.
+- **libthimsy:** `padd_protocol.h` gains `kMergeDockedKey`, `kMergeHandheldKey`, `kVibrationDeviceKey` (all three in `kPaddSettings`, so Linux supports the rows), `kDisplayModeKey` (watched) and `kMergedKey`.
+- **thimsy-padd:** `Merger` (merge room, `mergedRoutes`, `attachMerged`, `detachMerged`, per-source tags, trigger keys); `Router` (the plan, the RouterHost calls, `setMonitorConnected`, `rumbleTarget`; `Players` keeps only `kBuiltIn` and `playerValue`); `main.cpp` (a pad slot with or without a mirror, the uevent socket, rumble routing); `Replay` (`monitor`, `plug`, `late=1`). Tests: `merger_test`'s merge room cases, `replay_test`'s merge cases, `shared_cases_test` running the players fixture through the Router, the `merge-docked` golden, and the other goldens' setup lines.
+- **Where it departs or stops short:**
+  1. The merged pad's face buttons follow the kernel's codes, so an xpad pad's X and Y cross on `Thimsy Gamepad` until OA-76 Q10's per-driver table is in `NanoPadStandard.h` (`mergedRoutes` is the one place to change).
+  2. The merged pad's function button held when it is unplugged reaches the hotkey layer as a release of the built-in controller's, which can count as a tap (a mirror's removal is forgotten first; the built-in controller cannot be). Rare; noted for check C-13.
+  3. The Settings and Quick Menu descriptions are English only; the translations still carry the old text's key.
+  4. Android merges as before until gammapad's items in `TODO.md` are done.
 
 ---
 
