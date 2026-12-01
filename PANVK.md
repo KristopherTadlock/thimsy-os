@@ -224,7 +224,7 @@ so the render thread stalled, frames came late and the game waited.
 | Conker: `UI missed` frames | 10 | 2 |
 | Conker: fps | 50 to 60 with dips | steady 60 |
 | Halo 2: frame-200 interrupt stall | 1.6 s | 0.55 s |
-| Doom 3 (`4d5300d1`) | "a ton of hitching" | 60 fps after the first pipeline builds |
+| Doom 3 (`41560020`) | | 60 fps in menus, 30 in game; 6 short stalls, 2 at boot |
 
 thimsy7 offers no GPL on v9 by default; hakuX then builds whole pipelines in
 the background, as it does on Arm's driver, and caches them
