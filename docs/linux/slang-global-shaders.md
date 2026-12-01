@@ -1,6 +1,29 @@
 # RetroArch slang presets as global shaders, on Android and Linux
 
-Date: 2026-11-30. Status: **design only. Linux v1, tackled at the first Linux build (OA-74); not implemented, and no code is written for it** (OA-36: code is written now and compiled at the build window, but OA-74 asks for the design alone). Nothing here has been built or run. A claim not checked against a cited source is marked *(unverified)*.
+Date: 2026-11-30, revised the same day after review. Status: **design only. Linux v1, tackled at the first Linux build (OA-74); not implemented, and no code is written for it** (OA-36: code is written now and compiled at the build window, but OA-74 asks for the design alone). Nothing here has been built or run. A claim not checked against a cited source is marked *(unverified)*.
+
+## In brief
+
+- **What it does.** Any RetroArch `.slangp` preset (and a legacy `.glslp`) can be chosen as the global shader on Android and on Linux. A preset draws on the game's own picture by default (`surface`). One line in its source, `#pragma thimsy_target composition`, makes it draw over the whole screen instead.
+- **How.** One compiler, `thimsy-shaderc`, turns a preset into a cached **bundle**: GLSL ES source per pass, plus a manifest that says how to bind and size everything. SPIR-V exists only inside the compiler, so no device needs Vulkan. The runners on both builds only draw what the bundle says.
+- **Where the shared code lives.** `nano/shaderc/` (the compiler), `nano/shade/ShadeBundle.h` (the bundle parser), `nano/shade/ShadeChainPlan.h` (the per-frame plan: pass sizes, formats, history and feedback, uniform values), the GL runner itself in `nano/shade/gl/` where Android can compile it (5.6), and the compile launch policy in `nano/shade/` with only spawning behind `nanoplat` (4.10). Each build keeps only its import and hand-back: the overlay hook on Linux, RenderEngine on Android.
+- **Phases.** Linux SL1 to SL4 at the first Linux build (Linux v1, OA-70 and OA-74). Android SA0 to SA3 in the AOSP windows after it. Section 13.
+- **Status.** Design only. Not implemented, no code written (OA-74).
+
+**Decisions the owner is asked to make** (section 17, each with a recommendation):
+- Q1: ship Android's composition and surface runners together;
+- Q2: leave Nano's Quick Menu unshaded under composition on Android, as on Linux;
+- Q3: native-size rendering on Linux (later, per app);
+- Q4: glslang and SPIRV-Cross, not rslc;
+- Q5: one Custom row;
+- Q6: border wrap by default;
+- Q7: the shader packs in the image;
+- Q8: parameters saved per preset;
+- Q9: no content wildcards in v1;
+- Q10: one set of property names;
+- Q11: a preset-level `thimsy_target` key (a proposal beyond what was discussed);
+- Q12: what a surface preset does on Nano's home;
+- Q13: integer lowering, so GLES 2 games get custom presets.
 
 **Citation keys.**
 - `P:N` is line N of `patches/thimsy/0001-thimsy.patch` on `linux` at `e431ccd`.
@@ -24,7 +47,7 @@ Date: 2026-11-30. Status: **design only. Linux v1, tackled at the first Linux bu
 - **OA-73:** shared code through `nano/` and `nanoplat`. Tests only where they are effective.
 - **OA-69 Q12:** no compositor in the Linux frame path, and no per-frame GPU work unless a feature the user turned on needs it.
 
-> **A note on the task text.** The workflow's task text gave the default as `composition` and the name as `gammaos_target`. Both are superseded by OA-74's later entries (`bbc53e5`, `3da4bab`). This document follows OA-74: the default is **surface** and the name is **`thimsy_target`**.
+> The earlier discussion used `gammaos_target` and a composition default; OA-74 changed both. This document uses `thimsy_target` with a **surface** default.
 
 ---
 
@@ -33,8 +56,8 @@ Date: 2026-11-30. Status: **design only. Linux v1, tackled at the first Linux bu
 ### Goals
 
 1. **Any RetroArch slang preset runs as a global shader on both builds**, with every preset feature RetroArch 1.22.2 has for GL: scale types, filters, wrap modes, mipmaps, float, sRGB and the `#pragma format` targets, aliases, `frame_count_mod`, LUTs, `OriginalHistory#`, `PassOutput#`, `PassFeedback#`, `#pragma parameter`, `#reference` and parameter overrides.
-2. **One compiler and one bundle format**, in shared code. Their output is byte-identical on both builds for the same inputs and versions.
-3. **Thin runners.** A runner binds what the bundle tells it to bind. It never parses a preset, never reflects a shader and never compiles from slang.
+2. **One compiler and one bundle format**, in shared code. Their output is byte-identical on both builds for the same inputs, because both builds compile shaderc and its glslang and SPIRV-Cross from the same pinned sources with the same flags (4.1).
+3. **Thin runners.** A runner binds what the bundle tells it to bind. It never parses a preset, never reflects a shader and never compiles from slang. The per-frame logic (sizes, formats, history, feedback, uniform values, budget) is one shared planner (5.6), so the two builds cannot drift.
 4. **The pragma chooses the target per preset.** `surface` is the default. The choice is known before composition strategy is selected (PLAN section 5).
 5. **The same parameter UI in Nano on both builds,** with values saved per preset.
 6. **No CPU sync, readback or Vulkan requirement** in any runner's frame path.
@@ -79,7 +102,8 @@ The format is chosen by extension, case-insensitively, as RetroArch does (`video
 - `textures`, a semicolon list, with each LUT's `<id>`, `<id>_linear`, `<id>_mipmap` and `<id>_wrap_mode`;
 - `feedback_pass`, which is read; *(unverified: what RetroArch's runtime does with it; recorded, not used)*;
 - `hdr_mode`, which is ignored;
-- **`thimsy_target`**, Thimsy's own key (section 3.3).
+- **`thimsy_target`**, Thimsy's own key, **proposed** (section 3.3, question Q11);
+- **`thimsy_builtin`**, Thimsy's own key for the shipped built-ins only, **proposed** (section 11.1).
 
 **Parameter values.** Every `#pragma parameter` id is looked up as a preset key, which is how current RetroArch reads them (`video_shader_load_current_parameter_values`). An old `parameters = "a;b"` list line is accepted and changes nothing.
 
@@ -133,10 +157,12 @@ These replace PLAN section 4 "Parsing rules" for both builds; the numbers match 
 5. **Unknown values and contradictions are load errors** (`parse_fail`) with a clear reason.
 6. **One target per preset.** Every declaration in every pass, and in every file those passes include, must give the same value. A pass without one inherits it. If two passes disagree, the result is `parse_fail` with the reason `thimsy_target: <file>:<line> says composition, <file>:<line> says surface`.
 7. **Conditionals are not evaluated.** Includes and pragmas inside `#if`/`#ifdef` are still processed, as RetroArch's include pass does (`https://docs.libretro.com/development/shader/slang-shaders/`). So a declaration inside a conditional still counts. Preset authors are told not to put one there.
-8. **Read once per compile and cached in the bundle.** A change to any source file changes the cache key (6.6), so the target is never stale.
+8. **Read once per compile and cached in the bundle.** A change to any source file changes the cache key (4.9), so the target is never stale.
 9. **The same rules apply to `.glslp`.** The pragma is read from each `.glsl` file the same way.
 
-### 3.3 The preset key
+### 3.3 The preset key (a proposal, question Q11)
+
+This key goes beyond what was discussed and agreed: the agreed shape has the pragma alone. It is written here as a proposal so the owner can accept or drop it. Without it, rules 3 and 6 of 3.2 lose the `preset` origin and everything else stands.
 
 `thimsy_target = "surface"` or `thimsy_target = "composition"` may appear in a `.slangp` or `.glslp` file, with the quotes optional as in RetroArch's config syntax.
 
@@ -148,15 +174,15 @@ These replace PLAN section 4 "Parsing rules" for both builds; the numbers match 
 
 | | `surface` (the default) | `composition` |
 |---|---|---|
-| **Input (`Original`)** | the game's submitted image at the size it submitted (on Linux, the plane's source rectangle; 7.2) | the image the user sees of the game: on Android the composed display, on Linux the game's whole frame as the display shows it |
-| **Output (`viewport`, `FinalViewportSize`)** | the rectangle where that image appears on the screen | the whole output (Android: the display's output surface; Linux: the game's frame on its plane) |
+| **Input (`Original`)** | the game's submitted image at the size it submitted, in the game's logical orientation (on Linux, the plane's source rectangle, 7.2; on Android, the layer's buffer with its crop and transform undone, 8.5) | the image the user sees: on Android the composed display; on Linux the game's whole frame as the display shows it, at the mode's size, with the bars around a plane-scaled picture included (7.2) |
+| **Output (`viewport`, `FinalViewportSize`)** | the rectangle where that image appears on the screen | the whole output (Android: the display's output surface; Linux: the whole mode, committed full screen) |
 | **Nano's Quick Menu and button map** | not shaded, on both builds | Android: shaded today (question Q2); Linux: not shaded, because the menu is on its own plane |
 | **Other Android layers (status bar, toasts, other apps)** | not shaded | shaded |
 | **Android composition cost** | forces client composition for the game's layer only (P:186872) | forces client composition of the whole display (`gammaCompositionShaderOn`, P:187018-187051) |
 
 ### 3.5 Compatibility with other hosts
 
-- **RetroArch.** A `.slang` file carrying the pragma still runs in stock RetroArch. Its `glslang_build_stage_source` drops only `#pragma stage`, `name` and `format`, and passes any other pragma to glslang (`https://raw.githubusercontent.com/libretro/RetroArch/master/gfx/drivers_shader/glslang_util.c`).
+- **RetroArch.** A `.slang` file carrying the pragma still runs in stock RetroArch. Its `glslang_build_stage_source` drops only `#pragma stage`, `name` and `format`, and passes any other pragma (`parameter` included) to glslang, which ignores it (`RA: gfx/drivers_shader/glslang_util_cxx.cpp`:40-90).
 - **GLSL.** The GLSL ES 3.00 specification (section 3.4) says an unrecognised pragma is ignored, and only the `STDGL` prefix is reserved.
 - **librashader** skips any pragma it does not know (`https://raw.githubusercontent.com/SnowflakePowered/librashader/master/librashader-preprocess/src/pragma.rs`).
 - **The preset key.** RetroArch ignores preset keys it does not know *(unverified: whether it logs a warning)*.
@@ -172,15 +198,19 @@ These replace PLAN section 4 "Parsing rules" for both builds; the numbers match 
 - **What it is:** a command-line program, C++17, licensed MIT, that turns one preset into one bundle. glslang and SPIRV-Cross are in C++, so this is the I12 split `GS:463` already records.
 - **Where its source lives:** `nano/shaderc/`, shared between the builds (OA-73). It is built as:
   - **Linux:** a Buildroot package in the BR2_EXTERNAL tree, installed as `/usr/bin/thimsy-shaderc`.
-  - **Android:** an AOSP `cc_binary` named `thimsy-shaderc`, installed as `/system/bin/thimsy-shaderc`. It links GammaOS's `libglslang_ra` and `libspirv_cross_ra`. Both are `vendor_available` static libraries in the GammaOS tree "from RetroArch deps" (`GH external/glslang/Android.bp:1-111`, `external/spirv-cross/Android.bp:1-53`), and `librenderengine` already links them (`GH frameworks/native/libs/renderengine/Android.bp:46-54, 117-120`). How an AOSP module reaches the shared `nano/` sources is the same question Nano's own AOSP build already answers *(unverified for a `cc_binary` outside Nano's module; a build-window check)*.
+  - **Android:** an AOSP `cc_binary` named `thimsy-shaderc`, installed as `/system/bin/thimsy-shaderc`, and run as an init service (4.10). How an AOSP module reaches the shared `nano/` sources is the same question Nano's own AOSP build already answers *(unverified for a `cc_binary` outside Nano's module; a build-window check)*.
+- **shaderc builds its own glslang and SPIRV-Cross; it does not reuse GammaOS's libraries.** GammaOS's `libspirv_cross_ra` is itself built with `-fno-exceptions -fno-rtti -DSPIRV_CROSS_EXCEPTIONS_TO_ASSERTIONS` (`GH external/spirv-cross/Android.bp`:21-32), and `librenderengine` repeats the define (`renderengine/Android.bp`:137). In that build every SPIRV-Cross refusal is an `abort()`, not an exception. shaderc must catch refusals: the ES 1.00 attempt (4.7), the retry at ES 3.10, and the slang semantic checks. Linked against `libspirv_cross_ra`, shaderc would abort on nearly every preset, since ES 1.00 is refused for almost every pass (4.7). So:
+  - shaderc's glslang and SPIRV-Cross are static libraries of its own (`libthimsy_glslang`, `libthimsy_spirv_cross` on AOSP; the two Buildroot recipes below on Linux), built from **the same pinned sources** with **the same flags** on both builds: exceptions and RTTI on, and no `SPIRV_CROSS_EXCEPTIONS_TO_ASSERTIONS`;
+  - the AOSP modules are `host_supported`, so the same code also builds on the host (11.1, 12);
+  - the pin is the commits GammaOS's `external/glslang` and `external/spirv-cross` carry, so shaderc's output matches what GammaOS's own engines saw *(unverified: those commits are not recorded in GammaOS's Android.bp; read at the build window)*. If they cannot be identified, both builds pin to the commits RetroArch 1.22.2's `deps/` carries.
+  - `libglslang_ra` and `libspirv_cross_ra` stay as they are for `librenderengine` until the Vulkan chain retires (8.6).
 - **Why not inside SurfaceFlinger** (the opposite of today's Vulkan chain, which compiles there on the composition frame, `RE:filters/GammaVulkanShaderChain.cpp:1474-1501`):
-  - `librenderengine` builds SPIRV-Cross with `SPIRV_CROSS_EXCEPTIONS_TO_ASSERTIONS`, so any SPIRV-Cross error on a bad preset calls `abort()` and kills SurfaceFlinger (`GH external/spirv-cross/spirv_cross_error_handling.hpp:42-60`; `renderengine/Android.bp:137`).
-  - A compile also stalls composition.
-  - In a separate process, a crash or a hang only fails that bundle.
-- **The same versions on both builds.** The Linux recipes pin glslang and SPIRV-Cross to the commits GammaOS's `external/` carries, so both builds emit the same GLSL *(unverified: those commits are not recorded in GammaOS's Android.bp; read at the build window)*.
+  - inside `librenderengine` every SPIRV-Cross refusal on a bad preset calls `abort()` and kills SurfaceFlinger (above; `GH external/spirv-cross/spirv_cross_error_handling.hpp:42-60`);
+  - a compile also stalls composition;
+  - in a separate process, a crash or a hang only fails that bundle.
 - **Buildroot needs two new recipes.** Buildroot 2026.08.2 (the fork's pin, `linux/build.sh:60-62`) has no target `glslang`, `spirv-cross` or `shaderc` package; neither does master. It has `spirv-tools` and a host-only `python-glslang` (`https://raw.githubusercontent.com/buildroot/buildroot/2026.08.2/package/python-glslang/python-glslang.mk`). So two recipes are needed:
-  - `glslang`: target CMake, built like `python-glslang` but with the optimizer off (`ENABLE_OPT=OFF`), so `spirv-tools` is not needed *(unverified option name for the pinned glslang)*;
-  - `spirv-cross`: static, without its command-line tool.
+  - `glslang`: target CMake, built like `python-glslang` but with the optimizer off (`ENABLE_OPT=OFF`), so `spirv-tools` is not needed, with exceptions on (upstream's default) *(unverified option name for the pinned glslang)*;
+  - `spirv-cross`: static, without its command-line tool, with exceptions on and without `SPIRV_CROSS_EXCEPTIONS_TO_ASSERTIONS` (upstream's default, and the same flags as the AOSP module above).
 
   These correct `GS:388`'s guess that Buildroot has glslang.
 - **The rejected alternative, rslc.** RetroArch master has `rslc`, a C89 slang compiler with an MIT-style licence that emits GLSL ES directly. Its corpus census compiles 1631 of 1653 presets to SPIR-V (`https://raw.githubusercontent.com/libretro/RetroArch/master/samples/gfx/rslc_corpus/census.md`). It is in no RetroArch release (v1.22.2 lacks it), and its GLSL ES coverage is not reported. Question Q4 asks whether to revisit it.
@@ -192,8 +222,8 @@ thimsy-shaderc --preset <path> --cache <dir> --meta <GammaShader>/.shader_param_
                [--sksl] [--panel <w>x<h>] [--max-mem <MB>] [--status <file>]
 ```
 
-- **The preset:** the path in `persist.gammaos.shader.custom.preset`, unchanged on both builds. Android maps `/sdcard/` and `/storage/emulated/0/` to `/data/media/0/` (`RE:filters/GammaGLSLShaderChain.cpp:89-100`). Linux resolves Android paths through the path links (`GS:239`).
-- **`--sksl`:** also emit SkSL (4.8). Only Android passes it, and only when that device needs it.
+- **The preset:** the path in `persist.gammaos.shader.custom.preset`, unchanged on both builds. Android maps `/sdcard/` and `/storage/emulated/0/` to `/data/media/0/` (`RE:filters/GammaGLSLShaderChain.cpp:89-100`). Linux resolves Android paths through the path links (`GS:239`). As an Android init service (4.10), shaderc runs with `--preset-from-property` and reads the property itself, since init passes no per-start arguments.
+- **`--sksl`, `--spirv`:** also emit SkSL or SPIR-V for a Vulkan RenderEngine (4.8). Only Android passes them, and only when SA0 found that the device needs them and SA2 built that route.
 - **`--panel`:** the panel size, for the orientation wildcards only. A bundle does not depend on any size.
 - **What it never takes:** GPU capabilities. A bundle carries every GLSL ES variant it can (4.7), and each runner picks one at load. So one cached bundle serves a game's context, Nano's home and an HDMI output alike.
 
@@ -221,42 +251,46 @@ A path that resolves outside them is refused with `parse_fail`, reason `<path>: 
 | Pragma | Where | What shaderc does |
 |---|---|---|
 | `#pragma stage vertex\|fragment` | `.slang` | Splits the stages. Lines before the first `stage` are shared by both stages |
-| `#pragma name <id>`, `#pragma alias <id>` (synonym) | `.slang`, at most one per file | The pass alias. A preset's `aliasN` wins *(unverified: RetroArch's precedence)* |
+| `#pragma name <id>` | `.slang`, at most one per file | The pass alias. A preset's `aliasN` wins, as in RetroArch (`RA: gfx/drivers_shader/slang_process.cpp`:436-437, `shader_gl3.cpp`:2597-2602). RetroArch 1.22.2 has no `#pragma alias`, so shaderc does not read one; it is an unknown pragma like any other |
 | `#pragma format <VK format>` | `.slang`, at most one per file | The pass's target format (4.5.3). Absent means `R8G8B8A8_UNORM` |
 | `#pragma parameter ID "desc" initial min max [step]` | both formats | One parameter. A duplicate is allowed only if it is identical; the first pass that declares a parameter owns it; the limit is 1024, as in RetroArch since 1.9.7 (`RA: CHANGES.md`). Written to `.shader_param_meta` (9.1) |
 | `#pragma include_optional "file"` | `.slang` | An `#include` that may be missing (RetroArch 1.20.0) |
 | `#pragma thimsy_target surface\|composition` | both formats | Section 3. Stripped |
 | Any other pragma | both formats | Passed to the compiler unchanged, as RetroArch does |
 
-`stage`, `name`, `format` and `parameter` lines are removed from each stage's text, as RetroArch removes them.
+`stage`, `name` and `format` lines are removed from each stage's text, as RetroArch removes them (`RA: gfx/drivers_shader/glslang_util_cxx.cpp`:40-90). RetroArch leaves `#pragma parameter` lines in and glslang ignores them. shaderc blanks them as well (replaced by spaces, so line numbers hold), only so the text it hands glslang is the same whatever glslang's pragma handling; the result is the same.
 
 ### 4.5 Slang to GLSL ES
 
 #### 4.5.1 Per pass
 
-1. **glslang compiles each stage to SPIR-V,** with Vulkan rules and `EShMsgSpvRules | EShMsgVulkanRules`, as RetroArch's slang path does *(unverified: the exact message flags in `RA: gfx/drivers_shader/glslang_util.cpp`)*. After `#version`, shaderc defines `_HAS_ORIGINALASPECT_UNIFORMS` and `_HAS_FRAMETIME_UNIFORMS`, as RetroArch 1.22.2 does. It also enables `GL_GOOGLE_cpp_style_line_directive`.
+1. **glslang compiles each stage to SPIR-V,** with Vulkan rules and `EShMsgDefault | EShMsgVulkanRules | EShMsgSpvRules`, as RetroArch's slang path does (`RA: gfx/drivers_shader/glslang.cpp`:427). After `#version`, shaderc defines `_HAS_ORIGINALASPECT_UNIFORMS` and `_HAS_FRAMETIME_UNIFORMS`, as RetroArch 1.22.2 does. It also enables `GL_GOOGLE_cpp_style_line_directive`.
 2. **SPIRV-Cross reflects the SPIR-V, and every resource is checked against slang's rules** (`SLANG:`):
    - at most one UBO and one push-constant block, the push block at most 128 bytes;
    - all resources in set 0;
    - `sampler2D` in the fragment stage only;
    - no SSBOs, images or atomics.
 
-   Every UBO or push member and every sampler must map to a known semantic (4.5.2) or to a parameter. Otherwise the result is `compile_fail`, reason `<pass>: unknown uniform <name>`, as RetroArch rejects it. Member types must match their semantic: `MVP` a `mat4`, the counters `uint`, `FrameDirection` an `int`, sizes `vec4`, and no arrays (`validate_shape_for_semantic`, `RA: gfx/drivers_shader/slang_process.cpp`).
+   Every UBO or push member and every sampler must map to a known semantic (4.5.2) or to a parameter. Otherwise the result is `compile_fail`, reason `<pass>: unknown uniform <name>`, as RetroArch rejects it. Member types must match their semantic: `MVP` a `mat4`; `FrameCount`, `Rotation`, `FrameTimeDelta` and the subframe counters `uint`; `FrameDirection` an `int`; `OriginalFPS` and the aspects `float`; sizes `vec4`; and no arrays (`validate_type_for_semantic`, `RA: gfx/drivers_shader/slang_reflection.cpp`:235-286).
+
+   The same reflection also records, per pass, what rules out GLSL ES 1.00: `uint` anywhere (a declared `uint FrameCount` counts even if unused, because glslang keeps unused block members), `textureSize`, `texelFetch`, bit operations, integer outputs and integer targets. A pass with any of these never gets an ES 1.00 attempt (4.7).
 3. **SPIRV-Cross emits GLSL ES** (`CompilerGLSL`), with the settings RetroArch's GL core driver uses on GLES 3 (`RA: gfx/drivers_shader/shader_gl3.cpp`:142-246, 317-334):
    - `es = true` and `version` 300 (or 310, or 100; 4.7);
    - default float and int precision `highp` in both stages;
    - `enable_420pack_extension = false`, so binding layouts are stripped.
 
-   On top of RetroArch's settings, shaderc sets `emit_uniform_buffer_as_plain_uniforms = true` and leaves `emit_push_constant_as_uniform_buffer = false`. Every member then becomes a plain uniform the runner sets with `glUniform*`. This matches what `libthimsy-shade` does today (`SHADE:src/gl/runner.c`:282-382, 685-706) and avoids UBO buffers.
-4. **Stable names.** SPIRV-Cross is told the names to emit *(unverified: these renames reproduce what RetroArch does, not checked line for line against SPIRV-Cross's output)*:
-   - The push block's instance is renamed `TP` and the UBO's `TU`. The plain uniforms are then `TP.<member>` and `TU.<member>` as the driver reports them, and the bind table (5.3) names them exactly, so runners never guess.
+   On top of RetroArch's settings, shaderc sets `emit_uniform_buffer_as_plain_uniforms = true` and leaves `emit_push_constant_as_uniform_buffer = false`. Every member then becomes a plain uniform the runner sets with `glUniform*`. This matches what `libthimsy-shade` does today (`SHADE:src/gl/runner.c`:282-382, 685-706) and avoids UBO buffers. **This is a Thimsy choice, not RetroArch's:** RetroArch's GL core keeps real UBOs, or flattens a block into a `vec4` array with `flatten_buffer_block` (`RA: gfx/drivers_shader/shader_gl3.cpp`:172-257).
+4. **Stable names, chosen by Thimsy.** SPIRV-Cross is told the names to emit. RetroArch's GL core also renames, but with its own names (`RARCH_ATTRIBUTE_<location>`, `RARCH_VARYING_<location>`, `RARCH_PUSH_VERTEX` and `RARCH_PUSH_FRAGMENT`, `RARCH_UBO_VERTEX` and `RARCH_UBO_FRAGMENT`, `RARCH_TEXTURE_<binding>`; `shader_gl3.cpp`:172-257). Thimsy's names:
+   - **Per stage.** The push block's instance is `TPV` in the vertex stage and `TPF` in the fragment stage; the UBO's is `TUV` and `TUF`. The plain uniforms are then `TPV.<member>`, `TPF.<member>` and so on, as the driver reports them. A member both stages use gets two bind lines (5.3), and the runner sets both. One shared name in both stages would make them one uniform, which GLSL ES 3.00 allows only if both stages declare it identically, precision included, and that is not guaranteed for two separately compiled stages.
    - Vertex inputs are renamed by location: `Position` at 0 and `TexCoord` at 1, the names the runner binds.
-   - Varyings are renamed `TV<location>` in both stages. GLSL ES 3.00 links varyings by name, and the two stages are compiled separately; RetroArch renames them to `RARCH_VARYING_<location>` for the same reason.
+   - Varyings are renamed `TV<location>` in both stages. GLSL ES 3.00 links varyings by name, and the two stages are compiled separately; RetroArch renames them by location for the same reason.
+   - Samplers keep their slang names, which the bind table lists.
+   - **The gate.** The pixel tests against RetroArch (12.4) decide whether plain uniforms hold for the corpus. If they do not, the fallback is `flatten_buffer_block`, as RetroArch does, with the bind table giving each member's array offset.
 5. **The two stages are merged into one file per variant,** `pass<i>.es300.glsl`:
    - each stage's `#version` line is removed;
    - the vertex text is wrapped in `#if defined(VERTEX)` and the fragment text in `#elif defined(FRAGMENT)`.
 
-   That is the runner's existing source contract: it prepends `#version`, the stage define and precision (`SHADE:src/gl/runner.c`:168-190, 204-263). The runner's compatibility macros (`TS_ATTR` and the rest) are not used by SPIRV-Cross output, and they do no harm.
+   **A separate, bare preamble for format 2.** The format-1 preamble (`SHADE:src/gl/runner.c`:168-190) declares `out vec4 ts_FragColor;` and its own precision lines for ES 3.00 fragment shaders. SPIRV-Cross's ES 3.00 fragment output declares its own `layout(location = 0) out highp vec4 FragColor;`. GLSL ES 3.00 (section 4.3.8.2) requires every output to have a location once there is more than one, so the format-1 preamble would make every format-2 pass fail to compile or link on a strict driver, and an integer output (`uvec4`, `ivec4`) makes it worse. So a format-2 pass gets only `#version`, the stage define (`#define VERTEX 1` or `#define FRAGMENT 1`) and `#line 1`: no `TS_*` macros, no outputs and no precision lines. Each pass's text is self-sufficient: SPIRV-Cross emits its own precision and outputs, and for a `.glslp` pass shaderc adds a default precision when the source declares none. The bundle records this with the `preamble bare` item (5.2), so the runner cannot apply the wrong one.
 6. **`gl_FragCoord` in the last pass** sets `fragcoord-last` (`GS:145-155`). slang discourages `gl_FragCoord` (`SLANG:`), but some presets use it.
 
 #### 4.5.2 Semantics: names, types and what each runner binds
@@ -304,7 +338,7 @@ The bind table records the vec2 form, so the runner sets two components.
 - **`filter_linearN`** sets how pass N samples its inputs, as in RetroArch. Today's Vulkan chain applies it off by one (`RE:filters/GammaVulkanShaderChain.cpp`:1960-1965, 1072). Unset means `unspec`, which the runner resolves to linear *(unverified: RetroArch glcore's rule for an unset filter; the corpus pixel test, 12.4, settles it)*.
 - **Scale.** A pass with no scale keys gets `source:1`, and the last pass `viewport:1` (the existing manifest default, `SHADE:include/thimsy/shade_core.h`:197-200; *unverified that it matches RetroArch for every pass*). `original` is a fourth scale type, which the format-1 runner lacks.
 - **`wrap_modeN`:** `clamp_to_border` (the slang default, transparent black), `clamp_to_edge`, `repeat` or `mirrored_repeat`. Border needs GLES 3.2 or `EXT_texture_border_clamp` / `OES_texture_border_clamp`. Without either, the runner uses edge and notes it in the status reason. RetroArch's own GLES path always uses edge (`RA: gfx/drivers_shader/shader_gl3.cpp`). The choice is question Q6.
-- **`mipmap_inputN`:** the runner calls `glGenerateMipmap` on the pass's input and samples it with the mipmap minification filter.
+- **`mipmap_inputN`:** the runner calls `glGenerateMipmap` on the pass's input and samples it with the mipmap minification filter. `glGenerateMipmap` needs a level-0 format that is both colour-renderable and texture-filterable, or it raises `INVALID_OPERATION` (the GLES 3.0 specification's rule for `GenerateMipmap`).
 - **Target formats.** `#pragma format` and the preset's framebuffer flags map to GLES internal formats; the preset flags win where they apply:
 
 | Source | GLES internal format | Needs |
@@ -318,7 +352,16 @@ The bind table records the vec2 form, so the runner sets two components.
 | `R16_SFLOAT`, `R16G16_SFLOAT` | `R16F`, `RG16F` | as RGBA16F |
 | the `*_UINT` and `*_SINT` formats | `R8UI` and the like | ES 3.00, with integer outputs in the shader |
 
-  A float or sRGB target the driver cannot render falls back to RGBA8 with a status note, as `GS:366` plans. An integer target it cannot render is `compile_fail`.
+  **Capability fallbacks.** Each is decided once at load by the shared planner (5.6) from the context's capabilities, and each adds a note to the status reason, the same text on both builds:
+
+| Missing capability | Effect without a fallback | Fallback |
+|---|---|---|
+| rendering to a float or sRGB format | incomplete framebuffer | RGBA8, as `GS:366` plans |
+| `OES_texture_float_linear`, for linear filtering of `RGBA32F`, `R32F`, `RG32F` (a pass's input, a feedback or a history read) | the texture is incomplete and samples black | nearest filtering for that input |
+| a format that is colour-renderable and filterable, for `mipmap_input` on that input (for example a 32-bit float target without `OES_texture_float_linear`) | `glGenerateMipmap` raises `INVALID_OPERATION` | no mipmaps for that input: plain linear (or nearest, by the row above) |
+| rendering to an integer format | — | none: `compile_fail` |
+
+  Integer formats are never filterable in GLES, so a preset that asks for linear filtering of an integer target gets nearest, as on any GL driver.
 
 #### 4.5.4 LUTs
 
@@ -331,19 +374,24 @@ The bind table records the vec2 form, so the runner sets two components.
 
 | Feature | Handling |
 |---|---|
-| A uniform name that maps to no semantic | `compile_fail`, as RetroArch |
+| A uniform name that maps to no semantic, in a `.slang` pass | `compile_fail`, as RetroArch's slang path |
+| A uniform name that maps to no legacy name, in a `.glsl` pass | left unset, with a warning in `.shader_error`, as RetroArch's legacy GLSL path leaves an unknown uniform unset (it only looks up the names it knows, `RA: gfx/drivers_shader/shader_glsl.c`:197-230). The bind line is `bind <pass> <name> unset`, so the runner does not treat it as a mismatch (5.3) |
 | HDR and sensor semantics from master | bound to 0 (`zero`) |
-| More than 64 passes | `parse_fail` *(unverified: RetroArch's `GFX_MAX_SHADERS`; today's Vulkan chain allows 64, `RE:filters/GammaVulkanShaderChain.cpp:121-250`)* |
-| More than 64 LUTs | `parse_fail` *(unverified: `GFX_MAX_TEXTURES`)* |
-| `OriginalHistory` deeper than 32 | `parse_fail`. No preset in the corpus is known to go deeper *(unverified)* |
+| More than 64 passes | `parse_fail`, as RetroArch's `GFX_MAX_SHADERS` 64 (`RA: gfx/video_shader_parse.h`:30); today's Vulkan chain also allows 64 (`RE:filters/GammaVulkanShaderChain.cpp:121-250`) |
+| More than 64 LUTs | `parse_fail`, as `GFX_MAX_TEXTURES` 64 (`video_shader_parse.h`:34) |
+| `OriginalHistory` deeper than 32 | `parse_fail`. RetroArch allows 128 (`GFX_MAX_FRAME_HISTORY`, `video_shader_parse.h`:42); 32 keeps the ring inside the memory budget, and no preset in the corpus is known to go deeper *(unverified; the corpus compile, 12.2, lists any that do)* |
 | A chain bigger than the device's memory budget | the runner refuses it with `passes:<n>` (7.6) |
 
 These limits replace the format-1 limits (32 passes, 128 parameters, 16 LUTs, history 16; `SHADE:include/thimsy/shade_core.h`:215-218).
 
 ### 4.7 GLSL ES 1.00 or 3.00, and per-GPU selection
 
-- **3.00 always.** shaderc emits ES 3.00 for every `.slang` pass. If SPIRV-Cross needs 3.10 (an ES 3.1 built-in), it emits 3.10 instead and the pass is marked `es310`.
-- **1.00 when it can.** shaderc then tries ES 1.00 for the same pass. SPIRV-Cross refuses unsigned integers on legacy targets (`https://fuchsia.googlesource.com/third_party/spirv-cross/+/3a8335eee078e3a5c06db8603c89f4f121ec5cfa%5E1..3a8335eee078e3a5c06db8603c89f4f121ec5cfa/`). slang requires `uint` for `FrameCount`, `Rotation`, `FrameTimeDelta` and the subframe counters. ES 1.00 also lacks `textureSize`, `texelFetch`, bit operations and integer targets. So the 1.00 variant is emitted only when SPIRV-Cross accepts the pass. No integer-lowering pass is written in v1.
+- **3.00 always.** shaderc emits ES 3.00 for every `.slang` pass. SPIRV-Cross does not raise the version by itself when a pass needs ES 3.1 (an ES 3.1 built-in such as `textureGather`): it throws, for example "textureGather requires ESSL 310." (`GH external/spirv-cross/spirv_glsl.cpp`:7157-7170). shaderc catches that and retries the pass at version 310; the pass is then marked `es310`. Any other refusal is `compile_fail`.
+- **1.00 only when reflection allows it.** shaderc tries ES 1.00 only for a pass whose reflection found nothing ES 1.00 lacks (4.5.1 step 2), so legacy code generation is never started on a pass that cannot pass. If SPIRV-Cross still refuses (for example "Unsigned integers are not supported on legacy targets.", `spirv_glsl.cpp`:5055, 7812, 14617), the refusal is caught and the pass simply has no 1.00 variant.
+- **What that means in practice: almost no preset gets a 1.00 variant.** RetroArch requires `uint` for `FrameCount`, `Rotation`, `FrameTimeDelta` and the subframe counters (`RA: gfx/drivers_shader/slang_reflection.cpp`:235-286). Even libretro's `stock.slang` declares `uint FrameCount` in its push block, and glslang keeps unused block members, so the declaration alone rules out ES 1.00. The expected coverage of the 1.00 variant is a small minority of the corpus *(unverified figure; the corpus compile, 12.2, reports the count of presets whose every pass has a 1.00 variant)*. Consequences:
+  - GLES 2 contexts (a GLES 2 game that falls back to Linux path S2, `GS:107-115`) run almost no custom presets. The built-ins are unaffected: they stay format 1 in v1 (13).
+  - The SkSL path (4.8), if built from the 1.00 variant, would also run almost nothing.
+- **Integer lowering (question Q13).** A shaderc step could rewrite the `uint` semantic members and their uses to `int` or `float`, in the source before glslang or in the SPIR-V, so that ES 1.00 (and SkSL from it) covers ordinary presets. It is not in the first build: no known Thimsy device runs a GLES 2 RenderEngine, and on Linux only GLES 2 games on path S2 need it. Q13 asks whether to add it later.
 - **The bundle's `needs` line** is the lowest version every pass has a variant for: `es100` only when every pass has a 1.00 variant.
 - **Per GPU, at load.** Each runner picks the highest variant its context supports: 3.10 if the context is ES 3.1 or later, else 3.00, else 1.00. If none fits, the status is `unsupported`, reason `needs GLES 3.0`. Who can run what:
 
@@ -354,62 +402,72 @@ These limits replace the format-1 limits (32 passes, 128 parameters, 16 LUTs, hi
 
 - **`.glslp` sources** get the version they ask for: `#version 100`, or `300 es` for 130 to 329, as RetroArch's legacy GLES path maps them (`RA: gfx/drivers_shader/shader_glsl.c`).
 
-### 4.8 SkSL output, and when it is needed
+### 4.8 Vulkan RenderEngine devices: SkSL or SPIR-V, only if needed
 
 - **When it is needed.** Android's GLES chain works only when Skia's RenderEngine runs on GL. On Vulkan it cannot get a GL texture and falls back to a plain blit (`RE:filters/GammaGLSLShaderChain.cpp`:1653-1657). A device needs SkSL only if its RenderEngine draws with Vulkan for a reason other than `custom-vk`. SurfaceFlinger chooses the backend once, at start (`SF:SurfaceFlinger.cpp`:930-1005), from:
   - `debug.renderengine.backend`;
   - then `persist.gammaos.renderengine.backend`;
   - then `custom-vk` (which forces Vulkan);
-  - then the read-only `vulkan_renderengine` flag.
-- **No Thimsy device is known to need it.** Thimsy's patch sets none of these per device (a grep of P finds no `renderengine.backend`). Section 8.4 stops `custom-vk` from forcing Vulkan, so the expected answer is: none.
-- **The per-device check (phase SA0, section 13)** reads two properties SurfaceFlinger already publishes: `sys.gammaos.renderengine.active` (`vk` or `gl`) and `sys.gammaos.renderengine.vk_ok` (P:184626-184643).
-- **What shaderc emits with `--sksl`** (Nano passes it only when `active` is `vk`):
-  - Per pass, the ES 1.00 variant rewritten into an SkSL runtime-effect shader: `half4 main(float2 coord)`, `texture2D(s, uv)` becomes `s.eval(uv * <s>Size.xy)`, the varyings are computed from `coord`, and the uniforms are declared as `uniform`.
-  - SkSL runtime effects follow GLSL ES 1.00's rules (constant loop bounds, no `uint`) *(unverified for the Skia in this AOSP tree)*. So only passes that have an ES 1.00 variant get SkSL, and the bundle's `sksl` lines list them.
-  - A chain with any pass lacking SkSL is `unsupported` on such a device.
-- **SkSL is not built until a device needs it.** If the check finds none, `--sksl` and the SkSL runner are not built, and `GammaCustomShader` (the text-rewriting SkSL engine) is retired with the other old engines (8.6).
+  - then the read-only `vulkan_renderengine` flag (FlagManager).
+- **Vulkan can be chosen for reasons other than `custom-vk`.** `persist.gammaos.renderengine.backend` is a persistent override any user can set: Nano shows it as Settings > RenderEngine Backend (`nano/NanoMenuSettingsTree.cpp`:308-309), and the GammaShader menu's preferred-backend star is driven by `vk_ok` (comment at `SF:SurfaceFlinger.cpp`:688-694). Any persisted `skiavk` or `skiavkthreaded` selects Vulkan on any device that can run it. The read-only `vulkan_renderengine` flag can too.
+- **No Thimsy device is known to need it by default.** Thimsy's patch sets none of these per device (a grep of P finds no `renderengine.backend`). Section 8.4 stops `custom-vk` from forcing Vulkan, so the expected answer is: none, unless the user persisted `skiavk`.
+- **The per-device check (phase SA0, section 13)** reads the properties SurfaceFlinger already publishes: `sys.gammaos.renderengine.vk_ok` and `sys.gammaos.renderengine.active` (`vk` or `gl`), set once in `SurfaceFlinger::run()` (`SF:SurfaceFlinger.cpp`:687-700), with `active` refreshed per frame while a shader is on (P:184626-184643). It also reads `persist.gammaos.renderengine.backend`, `debug.renderengine.backend` and the flag. Both SA0 and the runtime treat any persisted `skiavk` value as a Vulkan RenderEngine.
+- **When a bundle preset is chosen on a Vulkan RenderEngine** because of the persisted override, Nano shows the conflict on the Custom Shader row ("Needs the GL RenderEngine: Settings > RenderEngine Backend"), and does not change the user's setting itself *(a choice; the alternative, resetting the property when a bundle preset is picked, needs a SurfaceFlinger restart and overrides the user)*.
+- **The SkSL route, if SA0 finds a device that needs it.** SkSL generated from the ES 1.00 variant would run almost no corpus presets, because almost no pass has a 1.00 variant (4.7). So a 1.00-based SkSL path is not designed. If SA0 finds such a device, phase SA2 picks one of these, in this order:
+  1. **SkSL from the ES 3.00 variant,** using Skia's private ES3 runtime-effect option, which platform code can use *(unverified: that the Skia in this AOSP tree has the option and that RenderEngine can reach it; checked in SA2)*. The per-pass shader is `half4 main(float2 coord)`; each input is a child shader. A pass's `filter_linear`, `wrap_mode` and `mipmap_input` map onto how the child is made: `SkImage::makeShader` with the tile mode (`kClamp` for edge, `kDecal` for border, `kRepeat`, `kMirror`) and `SkSamplingOptions` (`SkFilterMode::kLinear` or `kNearest`, with `SkMipmapMode::kLinear` when `mipmap_input` is set and the image has mipmaps). Sampling is then `s.eval(uv * <s>Size.xy)`.
+  2. **Integer lowering** (Q13), then SkSL from the 1.00 variant.
+  3. **A Vulkan runner fed from SPIR-V stored in the bundle** (`pass<i>.vert.spv` and `pass<i>.frag.spv`, written only with `--spirv`), for Vulkan RenderEngine devices. That is the only case where a device would use Vulkan for shaders.
+  A chain with any pass that the chosen route cannot express is `unsupported` on such a device.
+- **SkSL is not built until a device needs it.** If SA0 finds none, `--sksl` and the SkSL runner are not built, and `GammaCustomShader` (the text-rewriting SkSL engine) is retired with the other old engines (8.6). `GammaVulkanShaderChain` retires only after SA0 has run (8.6).
 
 ### 4.9 Writing the bundle, and the cache
 
 **Writing.**
 - shaderc writes the bundle into `<cache>/<key>.tmp-<pid>/`, then renames it to `<cache>/<key>/`. The rename makes the bundle appear atomically; a runner never sees a partial bundle.
+- **A concurrent compile of the same preset.** If the rename fails with `EEXIST` or `ENOTEMPTY`, another shaderc has already published the same key, which by construction holds the same bundle. shaderc treats that as success and deletes its temporary directory.
 - shaderc writes `.shader_param_meta` **first**, before compiling anything, as `GS:236` plans. So the parameter list shows even while a long compile runs.
 
-**The key.** The cache directory name is `sha256(shaderc version, bundle format number, flags, the canonical path and contents of every file read)`, in hex.
+**The key.** The cache directory name is the first 32 hex digits (128 bits) of `sha256(shaderc version, bundle format number, flags, the canonical path and contents of every file read)`. 32 digits keep the published property inside Android's 92-byte property value limit (4.11). The key includes paths, because includes, `#reference` and wildcards resolve against them and the bundle's `source` and `deps` lines name them. So **two presets at different paths never share a bundle,** even with identical contents. That costs a little cache space and keeps the key simple.
 
-**Reuse without hashing.** Hashing every file on each check is slow on SD cards. So a bundle also carries `deps`, one line per file read: path, size, and mtime in nanoseconds. The launcher (6.6) reuses a bundle when every `deps` line still matches. On any change it reruns shaderc, which hashes the contents. The bundle's directory name is the content key, so two presets with the same content share one bundle.
+**Finding a bundle without hashing.** Hashing every file on each check is slow on SD cards. So:
+- the cache keeps an **index**, `<cache>/index/<first 32 hex digits of sha256 of the preset's canonical path>`, a one-line file naming the preset's current key. shaderc rewrites it by atomic rename after each publish;
+- a bundle carries `deps`, one line per file read: path, size, mtime in nanoseconds, and ctime in nanoseconds;
+- the launcher (4.10) looks up the index, then reuses the bundle when every `deps` line still matches. On any change it reruns shaderc, which hashes the contents.
+- **Coarse timestamps.** FAT keeps mtime to 2 s, so an edit within 2 s of the compile could keep the same size and mtime. As git does for its index, a `deps` line whose mtime is within 2 s of the bundle's own creation time counts as unproven, and the launcher reruns shaderc for it (a rerun whose hash matches only rewrites `deps`).
 
 **What is not in the key.** Parameter values (they apply live as uniforms), the panel and the GPU (the bundle carries every variant).
 
 **Where the cache lives.**
-- Linux: `/storage/.cache/thimsy/shaders/` (`GS:237`'s path; *unverified as final*).
-- Android: `/data/media/0/GammaShader/.cache/`. SurfaceFlinger already reads and writes `GammaShader` (it writes `.shader_param_meta` there, `RE:filters/GammaGLSLShaderChain.cpp`:1579-1605). *(Unverified: the exact SELinux rules for SurfaceFlinger reading a subfolder Nano created; a build-window check, with `/data/misc/thimsy/shaders` as the fallback.)*
+- Linux: `/storage/.cache/thimsy/shaders/` (`GS:237`'s path; *unverified as final*). It is written only by shaderc's user (4.10) and read by the hook inside games.
+- Android: **`/data/misc/thimsy/shaders/`**, owned by shaderc's own uid (4.10), mode 0750, readable by SurfaceFlinger's group and by Nano, and writable by nothing else. The cache is not put in `/data/media/0/GammaShader/`: anything there can be rewritten by any app with all-files storage access, and SurfaceFlinger parses the manifest and passes the GLSL to the driver's compiler. (Parsing `.glslp` from `/sdcard` has that exposure today; the bundle design should not make it the main input.) Only the user-facing files stay in `GammaShader`: `.shader_param_meta`, `.shader_params`, `.shader_error` and the saved values (9.2). *(Unverified: the SELinux file context and the `surfaceflinger` read rule for `/data/misc/thimsy`; a build-window item.)*
 
-**Eviction.** The eight most recently used bundles are kept (`GS:237`'s guess). Use is stamped in an `atime` file, because SD cards are mounted `noatime` *(unverified)*. Built-in bundles live in the image and are never evicted.
+**Eviction.** The eight most recently used bundles are kept (`GS:237`'s guess). Use is stamped in an `atime` file, because SD cards are mounted `noatime` *(unverified)*. Index entries that name an evicted key are removed with it. Built-in bundles live in the image and are never evicted.
 
 ### 4.10 Where it runs, sandboxing and memory
 
-| | Linux | Android |
+**One launch policy, in shared code (OA-73).** When to compile, the index and `deps` check (4.9), eviction, the timeouts, and the mapping from shaderc's exit and status file to the published properties and Nano's texts live once, in `nano/shade/ShadeCompile.h` beside `GlobalShaderModel.h`, and Nano runs them on both builds. The moments are the same on both: a preset picked, a custom type enabled, boot with one already set, and a `deps` mismatch found on enable. Only **spawning and sandboxing** sit behind a `nanoplat` call (`spawnShaderCompiler()`), because that is what differs. This replaces `GS:238`'s plan that `thimsy-session` decides when to compile on Linux.
+
+| | Linux (`nanoplat` asks `thimsy-session`) | Android (`nanoplat` starts an init service) |
 |---|---|---|
-| **Launched by** | `thimsy-session`, when a custom type is on and no fresh bundle exists (`GS:238`) | Nano (which runs as root, `SF:SurfaceFlinger.cpp`:9059-9063), at the same moments: preset picked, custom type enabled, boot with one already set, and a `deps` mismatch found on enable |
-| **Runs as** | user `nano` | Nano forks and execs it, then drops to `media_rw` (uid 1023) with no capabilities *(unverified: that Nano's SELinux domain allows the exec and the uid change; a dedicated init service with its own domain is the fallback)* |
-| **Memory** | its own cgroup with `memory.max` at 256 MB on devices with more than 1.5 GiB of RAM and 128 MB at or below *(guesses; measured in check SL-8)* | `RLIMIT_AS` at the same figures |
+| **Spawned by** | `thimsy-session`, which owns the cgroups, on Nano's request | init, as the service `thimsy_shaderc` (`oneshot`, `disabled`), which Nano starts with `ctl.start`. The service reads the preset from `persist.gammaos.shader.custom.preset` itself, so no argument has to pass through init *(unverified: that Nano's SELinux domain may set `ctl.start` for it; a build-window item)* |
+| **Runs as** | user `nano`, no capabilities | its own uid, an OEM AID from `config.fs` (in 2900-2999), with the supplementary group `media_rw` so it can read the shader folders and write the user-facing files in `GammaShader`; its own SELinux domain; no capabilities *(unverified: the AID and domain; build-window items)* |
+| **Memory** | its own cgroup, `memory.max` at 256 MB on devices with more than 1.5 GiB of RAM and 128 MB at or below *(guesses; measured in check SL-8)* | its own memory cgroup, through the service's `memcg.limit_in_bytes` option, at the same figures (cgroup v2 `memory.max`, or the v1 `/dev/memcg` limit, whichever the kernel has) *(unverified per kernel)*. **Not `RLIMIT_AS` or `RLIMIT_DATA`:** on 64-bit Android, bionic's Scudo allocator reserves several GB of `PROT_NONE` address space for its primary regions at the first `malloc`, which `RLIMIT_AS` counts, so a 128 or 256 MB limit would make allocator start-up fail before any compile *(the Android allocator's general behaviour; not checked against this tree's Scudo configuration)*. If the kernel has no memory cgroup, the fallback is an RSS watch: the launcher reads `/proc/<pid>/status` once a second and kills the process over the limit |
 | **Time** | 60 s of wall time, then killed | the same |
-| **Priority** | `nice 10`; `SCHED_IDLE` while a game runs | `nice 10` |
+| **Priority** | `nice 10`; `SCHED_IDLE` while a game runs | `nice 10`, through the service's `priority` option |
 | **Output limit** | 64 MB per bundle (LUTs dominate) | the same |
-| **Files** | reads only the allowed roots (4.3); writes only the cache directory and the meta file | the same |
+| **Files** | reads only the allowed roots (4.3); writes only the cache and the user-facing files | the same |
 
 The game, the runner and SurfaceFlinger never wait for shaderc. The runner keeps the previous chain, or none, until the bundle is published (`GS:428`, divergence 5).
 
 ### 4.11 Error reporting
 
-shaderc writes a status file (`--status`). Its first line is one of `ok`, `parse_fail` or `compile_fail`. Up to 4 KB of `<file>:<line>: <message>` lines follow, with paths relative to the preset's directory. On Android a SPIRV-Cross abort prints its message before `abort()`, so the launcher captures stderr too. A process killed by its limits becomes `compile_fail` with the reason `out of memory` or `timed out`.
+shaderc writes a status file (`--status`). Its first line is one of `ok`, `parse_fail` or `compile_fail`. Up to 4 KB of `<file>:<line>: <message>` lines follow, with paths relative to the preset's directory. Every glslang and SPIRV-Cross refusal is an exception that shaderc catches and writes there (4.1), on both builds. Warnings (an unknown `.glsl` uniform, a capability fallback known at compile time) follow the first line too, prefixed `warning:`. A process that dies anyway (a crash, or killed by its limits) becomes `compile_fail` with the reason `crashed`, `out of memory` or `timed out`; the launcher captures stderr for it.
 
 The launcher then publishes:
 
 | Property (both builds; question Q10) | Value |
 |---|---|
-| `sys.thimsy.shader.bundle` | the bundle's path, or empty on failure. Already planned for Linux (`GS:238`); new on Android, where SurfaceFlinger reads it (8.2) |
+| `sys.thimsy.shader.bundle` | `<target>:<key>`, for example `surface:3f2a…` (32 hex digits), or empty on failure. The target and the key travel in **one value,** so a reader never pairs one bundle's target with another's key, and SurfaceFlinger learns the target without reading a file (8.2). The runners know their cache directory and build the path from the key. The value stays under Android's 92-byte limit. Already planned for Linux (`GS:238`, as a path); new on Android |
 | `sys.thimsy.shader.compile` | `compiling`, `ok`, `parse_fail` or `compile_fail` |
 | `GammaShader/.shader_error` | the status file's message lines, which Nano shows (10) |
 
@@ -427,7 +485,8 @@ The runners keep publishing their own result (`ok`, `passes:<n>[/<max>]`, `compi
   deps                  path size mtime_ns, one line per file read
   pass0.es300.glsl      one file per pass and variant, both stages behind VERTEX / FRAGMENT
   pass0.es100.glsl      only when that variant compiled
-  pass0.sksl            only with --sksl
+  pass0.sksl            only with --sksl (4.8)
+  pass0.vert.spv, pass0.frag.spv   only with --spirv (4.8)
   lut-<name>.rgba       raw RGBA8, top row first
   param_meta            a copy of the .shader_param_meta written for this preset
 ```
@@ -443,10 +502,11 @@ Format 2 extends the format-1 manifest that `libthimsy-shade` already parses (`S
 | `target-from pragma\|preset\|default` | For Nano's info row and for diagnostics |
 | `needs es100\|es300\|es310` | As in format 1 (4.7) |
 | `geometry quad01` | The slang vertex contract (5.4). Format-1 bundles keep the runner's big triangle |
-| `pass <i> <stem> scale=<x>,<y> filter=linear\|nearest\|unspec wrap=border\|edge\|repeat\|mirror mipmap=0\|1 format=<fmt> [alias=<name>] [mod=<n>] [final-logical] variants=<es100,es300,es310,sksl>` | Format 1's pass line with: `filter=unspec`; `wrap=edge` (format 1's `clamp`, which is still read); the `original` scale type; the formats in 4.5.3 (`rgba8`, `srgb8`, `rgba16f`, `rgba32f`, `rgb10a2`, `r8`, `rg8`, `r16f`, `rg16f`, `r32f`, `rg32f` and the integer formats); and `variants` |
+| `preamble bare` | The source contract (4.5.1 step 5): the runner prepends only `#version`, the stage define and `#line 1`. Required in format 2; format 1 keeps the `TS_*` preamble |
+| `pass <i> <stem> scale=<x>,<y> filter=linear\|nearest\|unspec wrap=border\|edge\|repeat\|mirror mipmap=0\|1 format=<fmt> [alias=<name>] [mod=<n>] [final-logical] variants=<es100,es300,es310,sksl,spirv>` | Format 1's pass line with: `filter=unspec`; `wrap=edge` (format 1's `clamp`, which is still read); the `original` scale type; the formats in 4.5.3 (`rgba8`, `srgb8`, `rgba16f`, `rgba32f`, `rgb10a2`, `r8`, `rg8`, `r16f`, `rg16f`, `r32f`, `rg32f` and the integer formats); and `variants` |
 | `bind <pass> <glsl-name> <kind>[:<index or name>] [vec2]` | The bind table (5.3) |
 | `param <id> file:<id> <default> <min> <max> <step>` | Format 1's line. `<default>` is the preset's override if it has one, else the pragma's initial value. The description goes in `param_meta` |
-| `builtin <type>` | As in format 1: parameters bound from the shared model by type. Built-in presets use it (11) |
+| `builtin <type>` | As in format 1: parameters bound from the shared model by type. Built-in presets use it, from the proposed `thimsy_builtin` key (11.1) |
 | `lut <name> <file> <w> <h> <filter> <wrap> <mipmap>` | As in format 1 |
 | `history <depth>` | The highest `OriginalHistory#` read |
 | `feedback <pass>` | One line per pass whose feedback is read |
@@ -461,18 +521,21 @@ Within a format the parser stays strict: an unknown item is refused (`SHADE:src/
 Format 1 binds by plain uniform names that the runner knows (`SHADE:src/gl/runner.c`:282-382). Format 2 lists every active uniform and sampler of every pass, with the name the driver will report and what to put in it. For example:
 
 ```
-bind 0 TP.SourceSize source-size
-bind 0 TU.MVP mvp
+bind 0 TUV.MVP mvp
+bind 0 TPV.SourceSize source-size
+bind 0 TPF.SourceSize source-size
 bind 0 Source source
-bind 2 TP.PassOutputSize1 pass-output-size:1
+bind 2 TPF.PassOutputSize1 pass-output-size:1
 bind 2 crt_glow pass-output:1
-bind 3 TP.BLOOM_STRENGTH param:BLOOM_STRENGTH
+bind 3 TPF.BLOOM_STRENGTH param:BLOOM_STRENGTH
 bind 3 shadowMask lut:shadowMask
 ```
 
-- **Why.** Only shaderc has the reflection, so semantics are resolved once, in shared code. The two runners (C11 in the hook, C++ in SurfaceFlinger) then need no slang knowledge and cannot disagree about a name. This is the "thin runner" OA-74 asks for.
+A member that both stages read has one line per stage (4.5.1 step 4).
+
+- **Why.** Only shaderc has the reflection, so semantics are resolved once, in shared code. The runners then need no slang knowledge and cannot disagree about a name. This is the "thin runner" OA-74 asks for.
 - **A name the driver does not report** (optimised out) is skipped silently.
-- **A name the driver reports that is not in the table** is a driver or shaderc mismatch. It gets `compile_fail`, reason `unbound uniform <name>`.
+- **A name the driver reports that is not in the table** is a driver or shaderc mismatch. It gets `compile_fail`, reason `unbound uniform <name>`. The exception is a `.glsl` pass's unknown uniform, which shaderc lists as `unset` (4.6): the runner leaves it at the driver's default, as RetroArch does.
 
 ### 5.4 The vertex contract (`geometry quad01`)
 
@@ -486,10 +549,25 @@ bind 3 shadowMask lut:shadowMask
 - **Where it goes.** The format-1 parser lives only in `linux/src/libthimsy-shade/src/core/manifest.c`. It moves to `nano/shade/ShadeBundle.h`: header-only C11 that also compiles as C++, licensed Apache-2.0 OR MIT, like `nano/shade/GlobalShaderModel.h` (`GS:193`). It is extended to format 2.
 - **Who includes it:**
   - `libthimsy-shade` (the Linux hook and Nano's home);
-  - Android's `librenderengine` (the GLES bundle runner and the target read in 8.2);
+  - Android's `librenderengine` (the bundle runner, 8.3);
   - Nano on both builds (the info row);
   - shaderc's writer, which uses its item tables so writer and parser cannot drift.
 - **Not checked:** how `frameworks/native` includes a file from `nano/` *(unverified; the same mechanism as Thimsy's other patch-carried files, settled at the build window)*.
+
+### 5.6 One shared planner, and one GL runner where it can be (OA-73)
+
+The bind table removes slang knowledge from the runners, but a chain still needs logic every frame. Written twice, once per build, it would drift, and the pixel tests (12.4) would cover only one copy. So it is shared.
+
+**The planner, `nano/shade/ShadeChainPlan.h`.** Header-only C11 that also compiles as C++, beside `ShadeBundle.h`, with no GL calls and no I/O. Its inputs are the parsed bundle, the input and viewport sizes, the logical orientation, and the GL capabilities (version, the extensions in 4.5.3 and 4.7). It returns:
+- **at load:** the variant per pass (4.7); each pass's format after the capability fallbacks (4.5.3) and the status notes they add; the memory budget verdict (7.6), from the device's RAM figure passed in;
+- **per size change:** each pass's size for the four scale types, `original` included, and the history and feedback allocations;
+- **per frame:** the history ring and feedback indices; whether this frame advances state (8.3, the frame rules); and the value of every bind kind: `FrameCount` with `frame_count_mod`, `OriginalAspect`, `OriginalFPS` and `FrameTimeDelta` from the frame times passed in, `MVP`, the sizes, and the texture each sampler gets.
+
+**The GL runner, `nano/shade/gl/`.** `libthimsy-shade`'s GL runner (`SHADE:src/gl/runner.c`) is MIT-licensed C11 that uses only `GLES3/gl3.h` and `GLES2/gl2ext.h` on the current context, with no EGL (its includes, lines 14-24). Nothing found stops it from compiling into `librenderengine` as well: RenderEngine already makes raw GL calls on Skia's context and resets Skia's state after them (`RE:filters/GammaGLSLShaderChain.cpp`, `grContext->resetContext()`). So the runner moves to `nano/shade/gl/` and both builds compile it. What each build keeps is only the import and the hand-back:
+- **Linux:** the hook's EGLImage import and scanout hand-back (`libthimsy-plane/src/shell/shade_pass.c`), and Nano's home;
+- **Android:** `ThimsyBundleChain`, a thin C++ adapter: the Skia texture import (with the OES copy), the per-output state (8.3), `BorrowTextureFrom`, and the Skia state reset.
+
+*Build-window checks, recorded as OA-73 asks:* that this tree's `libGLESv2` exports the ES 3 entry points `librenderengine` would then call (*unverified*), and how `frameworks/native` compiles a C file from `nano/` (the same question as 5.5). If either fails, the reason is recorded in the commit and Android keeps a C++ runner that makes the same GL calls, still driven by the shared planner.
 
 ---
 
@@ -527,37 +605,39 @@ Section 4.11 lists them: `sys.thimsy.shader.bundle`, `sys.thimsy.shader.compile`
 3. The result goes into one of three scanout buffers.
 4. The hook substitutes that buffer's fb id in the game's flip (`SHADE:` and `libthimsy-plane/src/shell/shade_pass.c`:203-362, 553-726).
 
-Nano's home uses the same runner (`GS:129-131`). Format 2 adds to the runner:
-- the bind table;
+Nano's home uses the same runner (`GS:129-131`). Format 2 adds to the runner, which moves to `nano/shade/gl/` and is driven by the shared planner (5.6):
+- the bind table and the bare preamble;
 - `geometry quad01`;
 - the `original` scale type;
-- the extra formats;
+- the extra formats and their fallbacks;
 - border wrap;
 - the new limits.
 
-History and feedback are already in the format-1 runner's design (`GS:194-198`).
+History and feedback are already in the format-1 runner's design (`GS:194-198`); their indices now come from the planner.
 
 ### 7.2 Composition and surface on Linux
 
 **What the hook sees today.**
 - The hook tracks only `FB_ID` and `rotation` in atomic requests (`libthimsy-plane/src/shell/interpose.c`:276-307, 346-443).
 - It shades the whole submitted buffer at buffer size and puts the result back in the same plane. If the game asked the plane to scale, the plane then scales the shaded image.
-- So the hook already gives **surface** semantics. It cannot give composition for a plane-scaled game, and it ignores a source rectangle smaller than the buffer.
+- So the hook already gives **surface** semantics for games that do not use plane scaling. It cannot give composition for a plane-scaled game, and it ignores a source rectangle smaller than the buffer.
+
+**What the two targets mean on Linux,** as discussed and recorded in OA-74: composition is the game's whole frame as the display shows it; surface is the game's frame at the size it submitted. They differ exactly when the plane does the scaling.
 
 **How games present** (from their source at Thimsy's pinned versions):
 
 | Game presents | Examples | `surface` | `composition` |
 |---|---|---|---|
-| A mode-sized buffer, no plane scaling, picture and bars drawn by the game | RetroArch 1.22.2 `drm_ctx` (mode-sized GBM surface, `drmModeSetCrtc` and `drmModePageFlip`, no plane API; `RA: gfx/drivers_context/drm_ctx.c`:527-545, 829-913); SDL2 2.32.10 KMSDRM (`SDL_kmsdrmvideo.c`:1150-1169) | `Original` = the whole frame, viewport = the whole frame | **the same image.** This is Android's RetroArch window case (`GS:158-172`) |
-| A mode-sized buffer of which only the top-left `SRC` rectangle is used, scaled by the plane to `CRTC` | SDL3 3.4.12 atomic with a window smaller than the mode (`SDL_kmsdrmvideo.c`:1736-1752) | `Original` = the `SRC` rectangle at its size; viewport = the `CRTC` rectangle's size; the hook writes a `CRTC`-sized scanout buffer and commits `SRC` = that whole buffer, so the shader does the scaling | the same as surface, because the game's plane is the whole picture the user sees of the game; bars outside `CRTC` are black on the CRTC |
+| A mode-sized buffer, no plane scaling, picture and bars drawn by the game | RetroArch 1.22.2 `drm_ctx` (mode-sized GBM surface, `drmModeSetCrtc` and `drmModePageFlip`, no plane API; `RA: gfx/drivers_context/drm_ctx.c`:527-545, 829-913); SDL2 2.32.10 KMSDRM (`SDL_kmsdrmvideo.c`:1150-1169) | `Original` = the whole frame, viewport = the whole frame | **the same image as surface,** because the game already scaled to the panel itself. This is Android's RetroArch window case (`GS:158-172`) |
+| A mode-sized buffer of which only the top-left `SRC` rectangle is used, scaled by the plane to `CRTC` | SDL3 3.4.12 atomic with a window smaller than the mode (`SDL_kmsdrmvideo.c`:1736-1752) | `Original` = the `SRC` rectangle at its native size; viewport = the `CRTC` rectangle's size. The hook writes a `CRTC`-sized scanout buffer and commits `SRC` = that whole buffer at the game's `CRTC`, so the shader does the scaling | `Original` = the picture as the display would show it: a first step scales `SRC` into the `CRTC` rectangle of a **mode-sized** image, with the plane's filter (linear), and black bars around it. Viewport = the whole mode. The hook writes a mode-sized scanout buffer and commits it full screen (`SRC` = the whole buffer, `CRTC` = the whole mode). Scanline density and curvature then follow the panel, and a bezel or whole-screen curvature preset covers the bars, as on Android |
 | A buffer smaller than the mode, plane-scaled | Thimsy's own SDL3 or RetroArch with native-size rendering (7.3), any game using `drmModeSetPlane` | as above | as above |
 
-- **The hook change this needs.** It tracks `SRC_X/Y/W/H` and `CRTC_X/Y/W/H` on the primary plane in atomic commits (and `drmModeSetPlane`, which is not interposed today). It allocates its scanout buffer at the `CRTC` size, not the buffer size, and rewrites `SRC` to cover it.
-- **Families whose primary plane cannot scale.** S922X's OSD1 must fill the CRTC and cannot downscale (`overlay.md`:327-342). There a game cannot present a smaller rectangle at all, so nothing changes.
-- **On Linux the two targets differ only in what sits around the game.** On Android that is the menu, other layers and the status bar. On Linux the menu is on its own plane either way, and no other layers exist. So **on Linux the two targets give the same image for every game**, and the pragma's visible effect is on Android. The bundle still records the target, and the Linux runner reads it:
+- **The hook change this needs.** It tracks `SRC_X/Y/W/H` and `CRTC_X/Y/W/H` on the primary plane in atomic commits (and `drmModeSetPlane`, which is not interposed today). For surface it allocates its scanout buffer at the `CRTC` size; for composition on a plane-scaled game, at the mode size. It rewrites `SRC` and `CRTC` to match.
+- **Cost.** Composition on a plane-scaled game adds the first scaling step, a single cheap pass, and runs the chain at the mode's size. It runs only while a composition preset is on (OA-69 Q12).
+- **Families whose primary plane cannot scale.** S922X's OSD1 must fill the CRTC and cannot downscale (`overlay.md`:327-342). There a game cannot present a smaller rectangle at all, so the two targets give the same image.
+- **What differs from Android.** On Linux the menu is on its own plane under either target, and there are no other layers (status bar, toasts). So for a game that scales to the panel itself, the two targets give the same image on Linux. For a plane-scaled game they differ, as on Android. The bundle's target is honoured in every case, and is also read:
   - for the status row;
-  - so that a future native-size path (7.3) or a second slot (PLAN section 5) behaves as specified;
-  - so that a composition preset over Nano's home shades Nano's whole frame, while a surface preset there does nothing *(a decision, question Q3: the home has no game surface)*.
+  - over Nano's home: a composition preset shades Nano's whole frame; what a surface preset does there is question Q12 (the home has no game surface).
 
 ### 7.3 Native-size rendering (optional, not in the first build)
 
@@ -579,12 +659,13 @@ Unchanged from `GS:145-155`:
 
 ### 7.5 Frames and timing
 
-- The chain runs once per game present. `FrameCount`, history and feedback advance per present, as on Android, where a game alone recomposes at its own rate (`GS:426`, divergence 3).
+- The rule is the same on both builds (the planner's, 5.6): **state advances only on new content.** `FrameCount`, history and feedback advance once per new game frame, never per run of the chain.
+- On Linux the chain runs once per game present, and every present is new content, so every run advances. Nothing else runs the chain: there is no screenshot or virtual-display path through the hook. On Android the chain also runs for captures and recompositions, which do not advance it (8.3).
 - `OriginalFPS` and `FrameTimeDelta` come from the hook's clock at each present.
 
 ### 7.6 Budget
 
-The format-1 budget stays (`SHADE:` and `libthimsy-plane/src/shell/shade_pass.c`:65-80): a custom chain's targets may total 32 MB of RGBA8 on devices with at most 1.5 GiB of RAM, and 128 MB above that *(guesses until SH-10)*.
+The format-1 budget stays (`SHADE:` and `libthimsy-plane/src/shell/shade_pass.c`:65-80), computed by the shared planner on both builds (5.6) from the RAM figure each build reads (`/proc/meminfo` on both): a custom chain's targets may total 32 MB of RGBA8 on devices with at most 1.5 GiB of RAM, and 128 MB above that *(guesses until SH-10)*.
 - **What counts:** history ring entries and feedback copies count at their real size, and float targets at their real bytes per pixel.
 - **Over the budget:** `passes:<n>` and no shader.
 
@@ -615,19 +696,30 @@ The format-1 budget stays (`SHADE:` and `libthimsy-plane/src/shell/shade_pass.c`
 - **for a custom type:** the bundle's `target`. If no bundle is published yet, the mode is **Off**, never a guess, so a surface preset is never drawn over the composition (PLAN section 5);
 - **Composition** for the other built-ins, until they are presets (11).
 
-**Where SurfaceFlinger gets the target.** It reads `sys.thimsy.shader.bundle` on a property change. Today it already re-reads its shader properties every frame (`gammaShaderMode` calls `GetProperty`), so a cached generation check is cheaper. It parses only the manifest's first three lines through `ShadeBundle.h` and caches the target with the bundle path. A target change, like a type change, requests a new composition and invalidates the cached composition requests (PLAN sections 5 and 11). `LayerSettings` equality (P:184313-184321) gains the bundle generation and the parameter generation.
+**Where SurfaceFlinger gets the target.** From the value of `sys.thimsy.shader.bundle` alone, `<target>:<key>` (4.11). SurfaceFlinger's main thread reads **no file** during composition: the launcher put the target in the property, in the same value as the key, so the two cannot race. Today SurfaceFlinger already re-reads its shader properties every frame (`gammaShaderMode` calls `GetProperty`), so a cached property-serial check is cheaper still. A target change, like a type change, requests a new composition and invalidates the cached composition requests (PLAN sections 5 and 11). `LayerSettings` equality (P:184313-184321) gains the bundle generation and the parameter generation.
 
 ### 8.3 Composition target: the GLES chain reads bundles
 
-`GammaGLSLShaderChain` becomes `ThimsyBundleChain` (GL). These change:
+`GammaGLSLShaderChain` becomes `ThimsyBundleChain`: the thin adapter around the shared GL runner and planner (5.6). These change:
 - **Loading:** it reads the bundle through `ShadeBundle.h`, not the `.glslp`. It drops its own preset parser and its `#pragma parameter` `sscanf` (`RE:filters/GammaGLSLShaderChain.cpp`:149-302, 583-624).
 - **Binding:** by the bind table, with vec4 sizes and slang names, in place of the legacy `Texture`, `PassNTexture` and vec2 sizes (`RE:filters/GammaGLSLShaderChain.cpp`:1145-1331).
-- **New:** history (a ring of copies of `Original`, filled at the end of each frame) and feedback (each pass keeps two targets and swaps them each frame), as RetroArch's GL core does (`RA: gfx/drivers_shader/shader_gl3.cpp`). Neither advances on the mirror replay.
+- **New:** history (a ring of copies of `Original`) and feedback (each pass keeps two targets and swaps them), as RetroArch's GL core does (`RA: gfx/drivers_shader/shader_gl3.cpp`), advanced only by the frame rules below.
 - **New:** sRGB and the other target formats, per-pass and per-LUT wrap (it always clamps to edge today), `mipmap_input`, `geometry quad01`, the `original` scale type.
-- **The pass limit** of 8 goes, replaced by the memory budget (7.6), with the same figures, from `/proc/meminfo`.
+- **The pass limit** of 8 goes, replaced by the memory budget (7.6), computed by the shared planner.
 - **Kept:** the import path, the OES copy, orientation, `res_scale` and `scanline_density`, alpha forced to 1, `BorrowTextureFrom`, the skip below 480x320, and the wait for `sys.boot_completed`.
-- **Program linking** happens when a new bundle is adopted. The old chain keeps drawing until every pass of the new one is linked, linking at most one pass per frame, so no composition frame stalls on a whole chain *(unverified: driver link times on Mali-G57)*. A shared EGL context on a loader thread would remove even that, but RenderEngine's threading makes it a later option.
 - **`sys.gammaos.shader.status`** keeps its values (section 10).
+
+**Chain runs are not game frames.** Today the GL chain increments one global `sFrameCount` on every `apply()` (`RE:filters/GammaGLSLShaderChain.cpp`:580, 1612). But `drawLayersInternal`'s post-pass also runs for screenshots, `screenrecord` and virtual displays (the chain's own comment, `GammaGLSLShaderChain.cpp`:1695-1700), and Nano's frozen-frame capture for the Quick Menu is one of these (root may screenshot, `SF:SurfaceFlinger.cpp`:9055-9063). It also runs on recompositions that other layers cause (the status bar, Nano's overlay animating). With real history and feedback, each of these would advance `FrameCount`, history and feedback, and a target of another size (a landscape screenshot, a `screenrecord` display) would resize or reset them every frame. So, for both targets:
+- **Per-output state.** History, feedback, pass targets and `FrameCount` are kept per output, keyed by display id and output size; for the surface target also by layer id (8.5). One output's runs never touch another's state.
+- **Advance only on new content.** Surface: when the game layer's buffer `frameNumber` changes. Composition: when the output composes a new frame, that is, a `drawLayers` call for the physical display whose layer stack or any layer's buffer changed since the last one. Any other run draws in replay mode: the same passes, with the previous state and no advance. The mirror replay (`gammaShaderReplay`) is one such case.
+- **Captures and virtual displays** (screenshots, Nano's frozen frame, `screenrecord`, virtual displays) never run the chain against the physical display's state. **The rule:** a capture of a physical display draws that display's last shaded output, scaled to the capture, so a screenshot and Nano's frozen frame show what the user saw; a virtual display or a capture with no shaded output yet is drawn unshaded. This is the same on both builds, since Linux has no capture path through the chain (7.5).
+- **No flattening of a surface-filter layer.** The planner's flattener does not exclude client-composited layers (its cost function counts them, `SF:CompositionEngine/src/planner/Flattener.cpp`:215-236). With layer caching on, a `CachedSet` render would run the surface chain for the cached set. The layer marked `thimsySurfaceFilter` is excluded from flattening *(unverified: whether layer caching is on for Thimsy's devices; the exclusion is cheap either way)*.
+
+**Adopting a new bundle without stalling composition.**
+- **Files are read off the RenderEngine thread.** A loader thread reads and decodes the manifest, the pass sources and the LUTs (up to 64 MB, 4.10), and `.shader_params`. RenderEngine only uploads and links.
+- **LUTs upload in slices:** at most a fixed byte count per frame with `glTexSubImage2D` *(4 MB per frame, a guess until SL-4)*.
+- **Program linking:** at most one pass per frame. A large pass can still take a long time to link on some drivers (hundreds of ms on Mali is possible *(unverified)*), so linked programs are cached with `glGetProgramBinary` (core in ES 3.0), keyed by bundle key, pass, variant, `GL_RENDERER` and `GL_VERSION`. A cached program loads in a fraction of a link. The shared runner takes a cache directory from each build: `/data/misc/thimsy/programs/` on Android, owned by SurfaceFlinger, and `/storage/.cache/thimsy/programs/` on Linux.
+- The old chain keeps drawing until every pass of the new one is ready. A shared EGL context on the loader thread, which would take even the link off the frame, is a later option, because of RenderEngine's threading.
 
 ### 8.4 Removing CPU syncs and readbacks
 
@@ -636,30 +728,31 @@ Most are gone already; the rest go with the engines that hold them:
 | Where | Today | With bundles |
 |---|---|---|
 | GLES chain | `flushAndSubmit(GrSyncCpu::kYes)` removed by Thimsy; only `FlushAndSubmit(srcSurface)` is left (P:184712-184720) | kept as is, with no CPU wait |
-| Vulkan chain | it waits for the previous frame's fence (pipelined by Thimsy, P:184813-184911); compile, pipeline creation and LUT upload with `vkQueueWaitIdle` run synchronously inside `apply()` (`RE:filters/GammaVulkanShaderChain.cpp`:1454-1666) | the engine is retired (8.6): `custom-vk` runs on the GLES bundle runner, and the RenderEngine stays on GL |
+| Vulkan chain | it waits for the previous frame's fence (pipelined by Thimsy, P:184813-184911); compile, pipeline creation and LUT upload with `vkQueueWaitIdle` run synchronously inside `apply()` (`RE:filters/GammaVulkanShaderChain.cpp`:1454-1666) | the engine is retired after SA0 (8.6): `custom-vk` runs on the GLES bundle runner, and the RenderEngine stays on GL |
 | SkSL engine | recompiles when a parameter changes (parameters are inlined as constants) | retired; SkSL bundles (4.8) take parameters as uniforms |
 | Readbacks | none in the GL chain | none. A debug dump for device checks (12.5) reads back only while `debug.thimsy.shader.dump` is set |
 
 ### 8.5 Surface target: built from the 4:3 crop path
 
 1. **Marking.** `thimsySurfaceFilterTarget` is gated on `gammaShaderMode() == Surface`, not on `gammaSurfaceCrop()`. The rest stays the same: the launched app from `sys.gammaos.nano.launch_app`, the exclusion list, and the layer pick (the SurfaceView first, the window for RetroArch, opaque, then largest; secure and protected layers skipped).
-2. **Drawing a custom surface preset.** For the marked layer, RenderEngine runs `ThimsyBundleChain` with:
-   - `Original` = the layer's buffer image at its buffer size, cropped by the layer's source crop *(unverified: whether `texMatrix` carries a crop for SurfaceViews; checked on the Cube)*;
-   - viewport = the layer's display frame on this output.
+2. **Drawing a custom surface preset, in the game's logical orientation** (as 7.4 does on Linux). The layer's image reaches the screen through two transforms: the buffer transform (rotation or flip in `item.textureTransform`, which RenderEngine folds into the image matrix, `RE:SkiaRenderEngine.cpp`:1031-1046) and the panel's install rotation, which the composition chain explicitly undoes (`orientIdx` and `kDihedral`, `RE:filters/GammaGLSLShaderChain.cpp`:1686-1705). Without undoing both, a scanline preset on a portrait-native panel (the 1080x1920 Snapdragon row in 14) would draw along the wrong axis. For the marked layer, RenderEngine runs `ThimsyBundleChain` with:
+   - `Original` = the layer's buffer image, cropped by the layer's source crop and **derotated and unflipped into the game's upright picture** by the inverse of the layer's full transform (buffer transform, then the display's install orientation) *(unverified: whether `texMatrix` carries a crop for SurfaceViews; checked on the Cube)*;
+   - viewport = the layer's display frame on this output, in the same logical orientation (width and height swapped under a 90 or 270 degree transform);
+   - `Rotation` = 0, as on Linux.
 
-   The chain renders into a per-layer offscreen target. The layer is then drawn from that image with an identity mapping over its display frame, in place of the buffer's image shader (`RE:SkiaRenderEngine.cpp`:994-1055).
-3. **The per-layer targets** are kept per layer id and output. They are resized when the buffer size or display frame changes, and freed when the layer leaves the output or the preset changes. They count against the budget (7.6).
+   The chain renders into a per-layer offscreen target in logical orientation. The last pass's result is then drawn over the layer's display frame with the forward transform, in place of the buffer's image shader (`RE:SkiaRenderEngine.cpp`:994-1055). With an identity transform both steps are no-ops. The derotation is the planner's (5.6), shared with Linux.
+3. **The per-layer targets** are kept per layer id and output, with the per-output state of 8.3, and advance only when the layer's buffer `frameNumber` changes. They are resized when the buffer size, the transform or the display frame changes, and freed when the layer leaves the output or the preset changes. They count against the budget (7.6).
 4. **The cropped built-ins** keep `ThimsySurfaceScaler` and `gammaCropProjection` until they are presets (11).
 5. **No global scratch surface or post-pass** while only a surface preset is on (PLAN section 5). The display is not forced to client composition (`gammaCompositionShaderOn` is false).
 6. **Protected and secure layers** are drawn unshaded, as today.
-7. **Mirror replay** draws the same shaded result without advancing the chain.
+7. **Mirror replay, captures and virtual displays** follow 8.3's rule: the last shaded result, without advancing the chain.
 
 **Multi-pass from the start.** The discussed phasing had single-pass surface first. But with OA-74's default, every upstream preset without the pragma is a surface preset, and most are multi-pass. So Android's surface runner must run multi-pass chains in the first Android window, or every existing custom preset stops working there (question Q1). On the GL backend the per-layer path above is the same chain with a different input and output, so it costs no more design.
 
 ### 8.6 What retires
 
 The bundle runner replaces three engines once it has run for one release beside them:
-- `GammaVulkanShaderChain`, whose history and feedback are reflected but never filled, contrary to `TODO.md`:36 (`RE:filters/GammaVulkanShaderChain.cpp`:731-744, 1396-1427, 1808-1846);
+- `GammaVulkanShaderChain`, whose history and feedback are reflected but never filled, contrary to `TODO.md`:36 (`RE:filters/GammaVulkanShaderChain.cpp`:731-744, 1396-1427, 1808-1846). **It retires only after SA0 has run.** If SA0 finds a device whose RenderEngine must run on Vulkan, that device's custom presets would otherwise go from working to `unsupported`; the Vulkan chain then stays for it until SA2's route (4.8) covers it;
 - `GammaCustomShader` (SkSL), which fakes history and feedback;
 - the `.glslp` parser in `GammaGLSLShaderChain`.
 
@@ -700,11 +793,12 @@ These extend the shared `gs_status` (`nano/shade/GlobalShaderModel.h`:340-375 on
 | Value | Set by | Nano's Custom Shader row |
 |---|---|---|
 | `ok` | runner | the preset's name, and the target as "on the game" or "on the whole screen" |
+| `ok`, surface target, no game running (new) | Nano, from the bundle's target while its home is shown (no game running) | the preset's name and "Applies when a game runs", the same on both builds, so a surface preset picked from the home does not look broken |
 | `compiling` (new) | launcher, in `sys.thimsy.shader.compile` | "Preparing..." |
 | `passes:<n>` or `passes:<n>/<max>` | runner (budget) | "Incompatible (too many passes)" |
 | `parse_fail` | shaderc (preset, includes, pragma) | "Incompatible (invalid preset)", plus the first line of `.shader_error` |
 | `compile_fail` | shaderc (glslang, SPIRV-Cross) or runner (driver link) | "Incompatible (unsupported)", plus the first line of `.shader_error` |
-| `unsupported` (new) | runner: no variant for this context (4.7), no SkSL on a Vulkan RenderEngine (4.8), an unknown bundle format | "Incompatible (this device)" |
+| `unsupported` (new) | runner: no variant for this context (4.7), no route for a Vulkan RenderEngine (4.8), an unknown bundle format | "Incompatible (this device)" |
 
 **Which status Nano shows.** Nano shows the compile status while it is not `ok`, and the runner's status after that. With this change both builds publish a status for every custom type, which closes `GS:432` divergence 9 and question Q8 there (`GS:454-456`).
 
@@ -718,10 +812,11 @@ These extend the shared `gs_status` (`nano/shade/GlobalShaderModel.h`:340-375 on
   - Linux: `thimsy-shaders`, `/usr/share/thimsy/shaders/builtin/<type>/`;
   - Android: `/system/etc/thimsy/shaders/<type>/` *(unverified path)*.
 
-  They are compiled at image build time by host shaderc into format-2 bundles, so the device never compiles them.
-- **Their parameters** stay the existing `persist.gammaos.shader.<type>.*` keys. Each preset carries `thimsy_builtin = "<type>"`, which shaderc writes as `builtin <type>`, and the runner binds the parameters from the shared model, as format 1 does (`SHADE:include/thimsy/shade_core.h`:201-203). So Nano's rows are unchanged.
+  They are compiled into format-2 bundles **on the Linux host build** and the bundles are checked in under `nano/shade/builtin/`, so the device never compiles them and both images ship the same bytes. AOSP copies them into the image; it needs no host glslang or SPIRV-Cross (GammaOS's `libglslang_ra` and `libspirv_cross_ra` are `vendor_available` only, not `host_supported`; `GH external/glslang/Android.bp`, `external/spirv-cross/Android.bp`:17-19). A host test recompiles the presets with the pinned shaderc and fails if the result is not byte-identical to the checked-in bundles. The alternative, building shaderc's own libraries `host_supported` on AOSP (4.1) and compiling there, stays open if checking in generated files is unwanted.
+- **Their parameters** stay the existing `persist.gammaos.shader.<type>.*` keys. Each preset carries `thimsy_builtin = "<type>"`, which shaderc writes as `builtin <type>`, and the runner binds the parameters from the shared model, as format 1 does (`SHADE:include/thimsy/shade_core.h`:201-203). So Nano's rows are unchanged. **`thimsy_builtin` is a proposal** beyond what was discussed (Q11 covers it with `thimsy_target`). shaderc accepts it only for presets under the image's built-in directory, so a user preset cannot claim a built-in's parameters.
 - **4:3 and 8:7 Cropped** stay a geometry policy (`gammaCropProjection` and the layer's on-screen rectangle; PLAN section 7) plus one surface pass. The pass becomes a `.slang` sharp-bilinear preset with the default target. The projection is not something a preset can express, because it moves where the layer appears.
 - **One engine.** Once proven (11.2), Android's SkSL built-ins (`GammaCrtSimple` and the rest) and Linux's format-1 bundles retire. Both builds then run the same bundles.
+- **When.** Not in the first Linux build. Linux v1 keeps the format-1 built-ins W26 delivers, which already give every built-in on Linux (OA-70). Both builds convert together in SA3 (13), after 11.2's proof.
 
 ### 11.2 How to prove they look the same
 
@@ -737,18 +832,18 @@ Each test is here because it catches a failure that matters, at a cost that pays
 
 | # | Test | Where | Why it is effective |
 |---|---|---|---|
-| 12.1 | **Pragma and preset-key rules:** a table of about 40 cases. Each grammar line, case errors, comments, an unknown value, a missing value, a declaration in a shared line, in an include, in an `#ifdef`, two passes agreeing, two disagreeing, preset key alone, preset key against source, `#reference` override order, `.glslp`, and the default when absent | host, shaderc's preprocessing as a library | pure logic with many edge cases; a wrong default or a missed contradiction would route a preset to the wrong path on every device |
-| 12.2 | **Corpus compile:** shaderc over every `.slangp` of `libretro/slang-shaders` at a pinned commit. The result per preset (ok, or the failure class) is compared with a committed expectation list. The oracle for the list is librashader's preprocess and reflection run over the same commit: what it accepts, shaderc must accept too, or have a listed reason *(unverified: that librashader's CLI runs reflection standalone)* | host | real inputs at scale (about 1650 presets) catch include, `#reference`, wildcard, semantic and limit bugs that hand-written fixtures miss. A regression shows up as a diff |
+| 12.1 | **Pragma and preset-key rules:** a table of about 40 cases. Each grammar line, case errors, comments, an unknown value, a missing value, a declaration in a shared line, in an include, in an `#ifdef`, two passes agreeing, two disagreeing, preset key alone, preset key against source, `#reference` override order, `.glslp`, and the default when absent | host. shaderc's preprocessing and pragma reader is a pure function over an in-memory map of path to text (file reading is a separate step), so the table feeds it files directly, with no mocks | pure logic with many edge cases; a wrong default or a missed contradiction would route a preset to the wrong path on every device |
+| 12.2 | **Corpus compile:** shaderc over every `.slangp` of `libretro/slang-shaders` at a pinned commit. The result per preset (ok, or the failure class, and whether every pass has an ES 1.00 variant) is compared with a committed expectation list. The ES 1.00 count is the coverage figure 4.7 asks for. The oracle for the list is librashader's preprocess and reflection run over the same commit: what it accepts, shaderc must accept too, or have a listed reason *(unverified: that librashader's CLI runs reflection standalone)* | host | real inputs at scale (about 1650 presets) catch include, `#reference`, wildcard, semantic and limit bugs that hand-written fixtures miss. A regression shows up as a diff |
 | 12.3 | **Manifest round trip and fuzzing:** shaderc's writer against `ShadeBundle.h`'s parser for every item; a libFuzzer target over the parser | host | the parser runs inside SurfaceFlinger and inside games on files from user storage, so a crash there is the worst failure. Fuzzing is cheap |
-| 12.4 | **Pixel tests on llvmpipe** (EGL surfaceless, GLES 3): about 20 corpus presets chosen to cover each feature: history (motion blur), feedback, LUTs, aliases, `mipmap_input`, float, sRGB, `absolute` and `original` scales, `frame_count_mod`, `fragcoord`, `.glslp`, and a composition-target preset. Each is run by `libthimsy-shade` on fixed input frames and compared with RetroArch 1.22.2's glcore output for the same frames on the same llvmpipe (headless RetroArch with `--max-frames` and a screenshot) *(unverified: that RetroArch's headless screenshot path works on llvmpipe; librashader's GL runtime is the second oracle)*. Plus the built-in equivalence in 11.2 | host | proves the bind table, the vertex contract, the y orientation and the filter and wrap rules against the reference implementation, the questions marked *unverified* in 4 and 5 |
+| 12.4 | **Pixel tests on llvmpipe** (EGL surfaceless, GLES 3): about 20 corpus presets chosen to cover each feature: history (motion blur), feedback, LUTs, aliases, `mipmap_input`, float, sRGB, `absolute` and `original` scales, `frame_count_mod`, `fragcoord`, `.glslp`, a composition-target preset, and a rotated input (a 90 degree transform). Each is run by the shared GL runner and planner (5.6), the code both builds run, on fixed input frames, including replayed runs that must not advance state (8.3), and compared with RetroArch 1.22.2's glcore output for the same frames on the same llvmpipe (headless RetroArch with `--max-frames` and a screenshot) *(unverified: that RetroArch's headless screenshot path works on llvmpipe; librashader's GL runtime is the second oracle)*. Plus the built-in equivalence in 11.2 | host | proves the bind table, the vertex contract, the y orientation and the filter and wrap rules against the reference implementation, the questions marked *unverified* in 4 and 5 |
 | 12.5 | **Device checks with reference captures** (section 13). The runner's debug dump (`debug.thimsy.shader.dump`) writes the chain's output for frame N; it is compared with 12.4's llvmpipe output for the same bundle and input | devices | catches driver differences (precision, formats, border clamp) that no host test sees. Run once per family and GPU, not per change |
 
 **Not written,** because they would only restate code or mock the thing under test:
 - unit tests of the GL runners against a mocked GL;
-- golden bundle text produced by the same shaderc with no oracle, beyond a handful kept as change detectors;
+- golden bundle text produced by shaderc and compared with itself. The format-compatibility check between shaderc and `ShadeBundle.h` is 12.3's round trip; the built-in bundles' byte-identity test (11.1) checks a shipped artifact, not the code;
 - tests of SurfaceFlinger's routing in isolation.
 
-The Android runner is covered by 12.3 (the shared parser), by 12.4 for the shared semantics, and by device checks.
+**The Android runner** is covered by 12.3 (the shared parser), by 12.4, which runs the same shared runner and planner Android compiles (5.6), and by device checks for the adapter (import, transforms, per-output state, captures). If the build-window check in 5.6 forces a separate C++ runner on Android, 12.4 also runs that runner on llvmpipe through a host build of its GL code *(unverified that it builds outside AOSP; a plain GLES file should)*.
 
 ---
 
@@ -758,21 +853,25 @@ The Android runner is covered by 12.3 (the shared parser), by 12.4 for the share
 
 These extend `GS:376-400`'s SH3 and replace its slang details.
 
+**Surface is multi-pass from the start, on both builds.** The discussed phasing had single-pass surface first. With OA-74's surface default, every upstream preset without the pragma is a surface preset, and most are multi-pass, so a single-pass surface runner would leave most presets unusable (8.5, Q1). On Linux the surface target is the hook's existing path, so it costs nothing extra.
+
 | Phase | Work | Done when |
 |---|---|---|
-| **SL1** | `nano/shaderc/` (preprocess, pragma, `#reference`, semantics, glslang and SPIRV-Cross, LUT decode, cache, status); `nano/shade/ShadeBundle.h` format 2, moved from `manifest.c`; Buildroot recipes for glslang and SPIRV-Cross; tests 12.1 to 12.3 | the corpus list is committed and passes; the fuzzer has run for one hour clean |
-| **SL2** | `libthimsy-shade` format 2: bind table, `quad01`, the formats, border wrap, `original` scale, the new limits; the hook's `SRC`/`CRTC` handling for surface (7.2); test 12.4 | the pixel tests pass on llvmpipe |
-| **SL3** | `thimsy-session` launches shaderc (sandbox, limits, properties); Nano: one Custom row, the target info, per-preset parameters, the new status values; `Cap::CustomShaders` true | the host scenario with a custom preset passes; the overlay over a game shows the parameters |
+| **SL1** | `nano/shaderc/` (preprocess, pragma, `#reference`, semantics, glslang and SPIRV-Cross built with exceptions, the ES 3.10 retry, LUT decode, cache and index, status); `nano/shade/ShadeBundle.h` format 2, moved from `manifest.c`; Buildroot recipes for glslang and SPIRV-Cross; tests 12.1 to 12.3 | the corpus list is committed and passes; the fuzzer has run for one hour clean |
+| **SL2** | the GL runner moved to `nano/shade/gl/` with format 2: bind table, bare preamble, `quad01`, the formats and their fallbacks, border wrap, `original` scale, the new limits; `nano/shade/ShadeChainPlan.h` (5.6); the hook's `SRC`/`CRTC` handling for both targets (7.2); test 12.4 | the pixel tests pass on llvmpipe |
+| **SL3** | the shared launch policy `nano/shade/ShadeCompile.h` and the Linux `nanoplat` spawn through `thimsy-session` (sandbox, limits, properties); Nano: one Custom row, the target info, per-preset parameters, the new status values; `Cap::CustomShaders` true | the host scenario with a custom preset passes; the overlay over a game shows the parameters |
 | **SL4** | device checks (13, below) on the ARC, then each family with O6 | the checks pass, and the compatibility list is published |
+
+**The built-ins on Linux.** Linux v1 keeps W26's format-1 built-ins (CRT Simple, LCD3x, LCD, Blur Fill and the cropped types), which meet OA-70 on their own. They become presets with SA3, on both builds at once, after 11.2's proof.
 
 ### Android: AOSP windows
 
 | Phase | Work | Window |
 |---|---|---|
-| **SA0** | per-device RenderEngine check: `getprop sys.gammaos.renderengine.active`, `sys.gammaos.renderengine.vk_ok`, `debug.renderengine.backend` on the RG Cube (Mali-G57), a T618 device, Helio G99, a Dimensity and a Snapdragon device, with each type set | no build needed; before SA1 |
-| **SA1** | `thimsy-shaderc` as an AOSP `cc_binary`; Nano launches it and publishes the bundle; SurfaceFlinger reads the target (8.2); `ThimsyBundleChain` for composition (8.3); the **surface runner** (8.5, multi-pass); `custom-vk` stops forcing Vulkan; status for every custom type | the first AOSP window after the first Linux build. Composition and surface ship together (question Q1) |
-| **SA2** | SkSL output and runner, **only if SA0 found a device that needs it** | the next window |
-| **SA3** | built-ins as presets on both builds (11), after 11.2's proof; the old engines retire (8.6) | the window after SA1 has shipped for one release |
+| **SA0** | per-device RenderEngine check: `getprop sys.gammaos.renderengine.active`, `sys.gammaos.renderengine.vk_ok`, `persist.gammaos.renderengine.backend`, `debug.renderengine.backend` on the RG Cube (Mali-G57), a T618 device, Helio G99, a Dimensity and a Snapdragon device, with each type set; any persisted `skiavk` counts as Vulkan (4.8) | no build needed; before SA1 |
+| **SA1** | `thimsy-shaderc` as an AOSP `cc_binary` with its own glslang and SPIRV-Cross (4.1), run as the `thimsy_shaderc` init service in its memory cgroup (4.10); the shared launch policy with the Android `nanoplat` spawn; the property carries the target (8.2); `ThimsyBundleChain` around the shared runner (5.6) for composition (8.3), with per-output state, the frame rules and the capture rule; the **surface runner** (8.5, multi-pass, transforms undone, excluded from flattening); `custom-vk` stops forcing Vulkan; status for every custom type | the first AOSP window after the first Linux build. Composition and surface ship together (question Q1) |
+| **SA2** | Vulkan RenderEngine support by 4.8's route, **only if SA0 found a device that needs it** | the next window |
+| **SA3** | built-ins as presets on both builds (11), after 11.2's proof; the old engines retire (8.6; the Vulkan chain only after SA0, and after SA2 where SA0 found a device) | the window after SA1 has shipped for one release |
 
 ### Device checks
 
@@ -780,14 +879,14 @@ These extend `GS:402-418`.
 
 | Check | What | Pass |
 |---|---|---|
-| **SL-1** target routing | On the Cube: a pragma-less preset, the same preset with `#pragma thimsy_target composition`, and with the preset key, each with the Quick Menu open | surface leaves the menu and status bar unshaded and does not force display client composition (`dumpsys SurfaceFlinger`); composition shades the whole screen. On Linux both give the same game image |
-| **SL-2** features | 12.4's preset list, captured through the debug dump on the Cube (Mali-G57), the ARC (G52), an H700 (G31) | within 12.4's tolerance of the llvmpipe output |
-| **SL-3** surface on a scaled plane | An SDL3 test game with a window smaller than the mode (Linux) | the shader sees the `SRC` rectangle at its size and fills the `CRTC` rectangle |
+| **SL-1** target routing | On the Cube: a pragma-less preset, the same preset with `#pragma thimsy_target composition`, and with the preset key if Q11 accepts it, each with the Quick Menu open. Then, with a history or feedback preset (motion blur) on each target: a screenshot, Nano's frozen frame, `screenrecord`, and the status bar animating over a paused game. Then the same on a portrait-native panel (a 1080x1920 Snapdragon device) | surface leaves the menu and status bar unshaded and does not force display client composition (`dumpsys SurfaceFlinger`); composition shades the whole screen. Captures show what the panel shows; `FrameCount`, history and feedback advance only with new game frames (a paused game's motion blur stays still); no target is resized each frame. On the portrait panel, scanlines run along the game's own rows on both targets. On Linux, a game that scales to the panel itself gives the same image on both targets |
+| **SL-2** features | 12.4's preset list, captured through the debug dump on the Cube (Mali-G57), the ARC (G52), an H700 (G31), a portrait-panel device (the ARC-D on Linux, the Snapdragon device on Android), and a GPU without `OES_texture_float_linear` if one exists among them (the fallbacks of 4.5.3) | within 12.4's tolerance of the llvmpipe output; the fallback notes appear in the status |
+| **SL-3** both targets on a scaled plane | An SDL3 test game with a window smaller than the mode (Linux), first with a surface preset, then with a composition preset (a bezel or whole-screen curvature preset) | surface: the shader sees the `SRC` rectangle at its native size and fills the `CRTC` rectangle. Composition: the shader sees the picture scaled into the `CRTC` rectangle of a mode-sized image, and its output fills the whole mode, bars included |
 | **SL-4** compile time | a 1-pass, a 6-pass and a 30-pass preset, cold and cached, on an A35 (RK3326), an A53 (H700) and the Cube | cold under 10 s for 6 passes on an A53 *(target guess)*; cached adoption without a dropped game frame |
 | **SL-5** cost | see section 14 | within the targets |
 | **SL-6** status | a broken preset, a contradictory pragma, a preset over the budget, an ES 3-only bundle in a GLES 2 game (Linux S2) | the right status and text on both builds |
-| **SL-7** parameters | change sliders on preset A, switch to B and back | A's values return; the change shows within one frame |
-| **SL-8** memory | shaderc on `crt-royale` on a 1 GB H700 device | within its limit, or `out of memory` reported, and the game unharmed |
+| **SL-7** parameters and frames | change sliders on preset A, switch to B and back; on Android, also with a screenshot and a status-bar change between frames | A's values return; the change shows within one frame; `FrameCount` advances once per game frame |
+| **SL-8** memory | shaderc on `crt-royale` on a 1 GB H700 device (Linux) and on the smallest-RAM Android device (the init service's memory cgroup) | shaderc starts under its limit (the allocator's start-up is not refused), stays within it or reports `out of memory`, and the game is unharmed |
 
 ---
 
@@ -812,21 +911,24 @@ These are targets *(guesses until SL-5 measures them)*, measured as `GS:328-347`
 
 ## 15. Parity: Android against Linux
 
-| Feature | Android | Linux | Exception for `FEATURE-GAPS.md` |
+The last column lists **proposed** exceptions only. None is added to `FEATURE-GAPS.md` yet: each depends on an owner answer (Q2, Q3, Q12, Q13) or on SA0, and is added there, or dropped, when that is settled. `FEATURE-GAPS.md` row Q-15 still says "Not planned", although OA-70 put global shaders in Linux v1; that row's update belongs with OA-70's own follow-up, and it should then point at this design.
+
+| Feature | Android | Linux | Proposed exception for `FEATURE-GAPS.md` |
 |---|---|---|---|
 | `.slangp` and `.glslp` presets, every preset feature | bundles | bundles | — |
-| `#pragma thimsy_target` and the preset key; surface by default | honoured | honoured, but both targets give the same game image (7.2) | **yes:** the pragma's visible difference exists only on Android, because Linux has no other layers and the menu is on its own plane |
-| Quick Menu under a composition preset | shaded (today) | unshaded | **yes,** unless question Q2 picks parity |
-| Compiler | `thimsy-shaderc`, run by Nano | `thimsy-shaderc`, run by `thimsy-session` | — |
-| Vulkan RenderEngine devices | SkSL output if any exist (4.8) | never needed | yes, if SA0 finds one |
-| GLES 2 contexts | ES 1.00 bundles only | the same (path S2) | — |
+| `#pragma thimsy_target`; surface by default | honoured | honoured. For a plane-scaled game the targets differ as on Android (surface: native size; composition: the whole mode, bars included). For a game that scales to the panel itself they give the same image, since Linux has no other layers (7.2) | — (no other layers on Linux is not a missing feature) |
+| Quick Menu under a composition preset | shaded (today) | unshaded | **proposed,** unless Q2 picks parity |
+| Compiler | `thimsy-shaderc`, launched by the shared policy in Nano (an init service) | `thimsy-shaderc`, launched by the shared policy in Nano (through `thimsy-session`) | — |
+| Vulkan RenderEngine devices (including a persisted `skiavk`) | by 4.8's route if SA0 finds a device | never needed | **proposed,** only if SA0 finds one |
+| GLES 2 contexts | ES 1.00 bundles only; no known device | ES 1.00 bundles only, for games that fall back to path S2: almost no custom preset (4.7) | **proposed** for Linux path S2, until Q13's integer lowering |
 | Border wrap | where the GPU has it | where the GPU has it | per GPU, in the compatibility list |
 | History, feedback, LUTs, float and sRGB | real | real | — (closes `GS:427` divergence 4) |
 | Pass limit | memory budget | memory budget | — (closes `GS:433` divergence 10) |
 | Status for every custom type | yes | yes | — (closes `GS:432` divergence 9) |
 | Parameters saved per preset | yes | yes | — |
-| Native-size rendering | the emulator's own surface size | not in the first build (7.3) | **yes,** until question Q3's option ships |
-| Custom shader on Nano's home | composition shades the home; surface has no game layer | the same (question Q3) | — |
+| Native-size rendering | the emulator's own surface size | not in the first build (7.3): RetroArch and SDL2 games present at the mode size, so a surface preset sees a scaled picture | **proposed,** until Q3's option ships |
+| Custom shader on Nano's home | composition shades the home; a surface preset shows "Applies when a game runs" | the same (Q12) | — |
+| Captures and recompositions | never advance the chain; captures show the last shaded output (8.3) | not applicable: no capture path through the chain | — |
 | Mirror replay, protected layers | handled | not applicable | already listed (`GS:430`, divergence 7) |
 
 ---
@@ -835,14 +937,16 @@ These are targets *(guesses until SL-5 measures them)*, measured as `GS:328-347`
 
 | Risk | Effect | Mitigation |
 |---|---|---|
-| Existing Android custom presets change meaning: pragma-less now means surface | users' presets stop shading the menu and other layers; a preset that relies on the whole screen (a bezel) looks wrong | the owner chose this (OA-74); the preset key (3.3) is a one-line fix; the release notes say so; question Q1 |
+| Existing Android custom presets change meaning: pragma-less now means surface | users' presets stop shading the menu and other layers; a preset that relies on the whole screen (a bezel) looks wrong | the owner chose this (OA-74); the preset key (3.3, if Q11 accepts it) is a one-line fix, otherwise one pragma line in the source; the release notes say so; question Q1 |
 | SPIRV-Cross GLSL ES output differs from RetroArch's in ways the corpus compile does not show | wrong pictures that compile | the pixel tests against RetroArch (12.4) and the device dumps |
-| The `TP.`/`TU.` renames or plain-uniform emission behave differently in the pinned SPIRV-Cross *(unverified)* | the bind table misses names; `compile_fail` | settled in SL1 against the corpus; the fallback is a real UBO with `glBindBufferBase`, as RetroArch does |
+| The per-stage `TPV`/`TPF`/`TUV`/`TUF` renames or plain-uniform emission behave differently in the pinned SPIRV-Cross *(unverified)* | the bind table misses names; `compile_fail` | settled in SL1 and SL2 against the corpus and the pixel tests; the fallback is `flatten_buffer_block`, as RetroArch does, or a real UBO with `glBindBufferBase` |
+| shaderc's own exception-enabled glslang and SPIRV-Cross differ in output from GammaOS's `_ra` builds | Android presets that worked in the old engines change | the same pinned sources (4.1); the old engines stay selectable for comparison for one release (8.6) |
 | glslang on 1 GB devices runs out of memory on large presets | `compile_fail` | limits (4.10); a heavy preset can be compiled once on a bigger device and the cache copied *(later)* |
-| SELinux on Android blocks the exec, the uid drop or SurfaceFlinger's read of the cache *(unverified)* | no bundles on Android | an init service with its own domain, and `/data/misc/thimsy` |
+| SELinux on Android blocks the init service, its AID or domain, the memory cgroup option, or SurfaceFlinger's read of `/data/misc/thimsy` *(unverified)* | no bundles on Android | build-window items in SA1; the policy is Thimsy's own, in the patch |
+| Integer-free presets are rare (4.7) | GLES 2 games on Linux path S2 get almost no custom preset | Q13 |
 | How `frameworks/native` includes `nano/shade/ShadeBundle.h` *(unverified)* | a copy instead of shared code | the patch tooling generates the copy and a test checks it is byte-identical (OA-73: the stated reason) |
 | Buildroot recipes for glslang and SPIRV-Cross take longer than expected | SL1 slips | they are standard CMake packages; the host build is the same code |
-| Program link stalls on Mali | a dropped composition frame when adopting a chain | one pass per frame (8.3) |
+| Program link stalls on Mali | a dropped composition frame when adopting a chain | one pass per frame, program binaries cached, files read off the RenderEngine thread (8.3) |
 | The surface runner's per-layer targets leak on layer churn | memory growth in SurfaceFlinger | freed on layer removal and preset change; budget-counted; an SL-1 soak |
 | The `SRC`/`CRTC` tracking in the hook breaks a game that the pass-through handled | a black or wrong picture | the refusal fallback re-issues the game's call (`GS:368`); SL-3 |
 
@@ -854,9 +958,8 @@ These are targets *(guesses until SL-5 measures them)*, measured as `GS:328-347`
    - *Recommended: ship both in one AOSP window (SA1), multi-pass surface included.* The alternative is a temporary rule "absent means composition on Android until the surface runner ships", which breaks OA-72 for a release.
 2. **Q2. Should Android's composition target leave Nano's Quick Menu and button map unshaded, as Linux does?**
    - *Recommended: yes, for parity* (`GS:440-442` Q1). RenderEngine draws Nano's overlay layers after the post-pass. That is a small change in the same dispatch, and it makes "composition" mean "everything but Thimsy's own menus" on both builds.
-3. **Q3. Native-size rendering on Linux, and custom presets on the home.**
-   - *Recommended: not in the first build. Later, a per-app option in Thimsy's SDL3 and RetroArch's `drm_ctx`* (7.3).
-   - *On the home:* a composition preset shades Nano's frame and a surface preset does nothing, as on Android, where the home has no emulator surface.
+3. **Q3. Native-size rendering on Linux.** Should RetroArch and Thimsy's SDL3 present at the game's native size and let the plane scale, so a surface preset sees the native picture, as on Android?
+   - *Recommended: not in the first build. Later, a per-app option in Thimsy's SDL3 and RetroArch's `drm_ctx`* (7.3). Until then, the difference is a proposed `FEATURE-GAPS.md` exception (15).
 4. **Q4. glslang and SPIRV-Cross, or rslc?**
    - *Recommended: glslang and SPIRV-Cross for v1.* They are what GammaOS's tree and RetroArch 1.22.2 use. Revisit rslc when a RetroArch release ships it and its GLSL ES output is measured on the corpus. It would make shaderc C and drop two recipes.
 5. **Q5. One Custom row.**
@@ -871,6 +974,12 @@ These are targets *(guesses until SL-5 measures them)*, measured as `GS:328-347`
    - *Recommended: not in v1.* A global shader has no single core or game while Nano's home shows. Revisit with per-app profiles (PLAN section 6).
 10. **Q10. One set of property names on both builds** (`sys.thimsy.shader.bundle`, `sys.thimsy.shader.compile`).
     - *Recommended: yes.* Android needs a `property_contexts` entry for `sys.thimsy.` *(unverified whether one exists)*.
+11. **Q11. Allow a preset-level `thimsy_target` key, so upstream presets can run on the whole screen without editing their sources?** It goes beyond what was discussed (the pragma alone). The same question covers `thimsy_builtin` (11.1), which only the shipped built-ins use.
+    - *Recommended: yes, for both.* None of the roughly 1650 upstream presets carries the pragma, so without the key a user who wants one over the whole screen must edit every source file of it. The key is one line in a small wrapper preset (`#reference` plus the key), it must agree with any pragma in the sources (3.3), and stock RetroArch ignores it.
+12. **Q12. What does a surface preset do on Nano's home?** The home has no game surface.
+    - *Recommended: nothing, with the status text "Applies when a game runs" (10), the same on both builds.* A composition preset shades the home's whole frame. The alternative, treating the home as its own surface, would shade Nano's menus, which a surface preset is meant to leave alone.
+13. **Q13. Integer lowering for GLSL ES 1.00?** Almost every slang preset declares `uint` members, so almost none gets an ES 1.00 variant (4.7). That matters only in GLES 2 contexts: Linux games that fall back to path S2, and any Android device found running a GLES 2 RenderEngine or a Vulkan one (4.8).
+    - *Recommended: not in the first build.* Add it later if the device checks find GLES 2 games on path S2 that users run with custom presets, or if SA0 finds a device that needs it. Until then the GLES 2 case is a proposed `FEATURE-GAPS.md` exception (15).
 
 ---
 
@@ -903,15 +1012,18 @@ These are targets *(guesses until SL-5 measures them)*, measured as `GS:328-347`
 - `interpose.c`:193-443.
 - `nano/shade/GlobalShaderModel.h`:35-121, 338-460.
 
+**Nano on `linux`.** `nano/NanoMenuSettingsTree.cpp`:308-309 (the RenderEngine Backend row).
+
 **GammaOS base, commit `0bc531e2d64698316f28cedc8992ffa0e44f1a76`.**
 - `frameworks/native/libs/renderengine/skia/SkiaRenderEngine.cpp`, `SkiaGLRenderEngine.cpp`, `SkiaVkRenderEngine.cpp`.
 - `skia/filters/GammaGLSLShaderChain.cpp`, `GammaVulkanShaderChain.cpp`, `GammaCustomShader.cpp`, `README.md`.
 - `renderengine/Android.bp`.
-- `services/surfaceflinger/SurfaceFlinger.cpp`, `CompositionEngine/src/planner/Planner.cpp`, `common/FlagManager.cpp`, `surfaceflinger_flags.aconfig`.
-- `external/glslang/Android.bp`, `external/spirv-cross/Android.bp`, `external/spirv-cross/spirv_cross_error_handling.hpp`.
+- `services/surfaceflinger/SurfaceFlinger.cpp`, `CompositionEngine/src/planner/Planner.cpp` and `Flattener.cpp`, `common/FlagManager.cpp`, `surfaceflinger_flags.aconfig`.
+- `external/glslang/Android.bp`, `external/spirv-cross/Android.bp`, `external/spirv-cross/spirv_cross_error_handling.hpp`, `external/spirv-cross/spirv_glsl.cpp`.
 
 **RetroArch.** `https://raw.githubusercontent.com/libretro/RetroArch/v1.22.2/`:
-- `gfx/drivers_shader/shader_gl3.cpp`, `slang_process.cpp`, `shader_glsl.c`;
+- `gfx/drivers_shader/shader_gl3.cpp`, `slang_process.cpp`, `slang_reflection.cpp`, `glslang.cpp`, `glslang_util_cxx.cpp`, `shader_glsl.c`;
+- `gfx/video_shader_parse.h`;
 - `gfx/drivers/gl3.c`;
 - `gfx/drivers_context/drm_ctx.c`;
 - `qb/config.params.sh`, `qb/config.libs.sh`.
@@ -921,7 +1033,7 @@ From `master`:
 - `libretro-common/include/gfx/shaders/rslc.h`, `samples/gfx/rslc_corpus/census.md`.
 
 **Slang.**
-- `https://raw.githubusercontent.com/libretro/slang-shaders/master/README.md`.
+- `https://raw.githubusercontent.com/libretro/slang-shaders/master/README.md` and `stock.slang`.
 - `https://docs.libretro.com/development/shader/slang-shaders/`.
 - `https://docs.libretro.com/development/shader/glsl-shaders/`.
 

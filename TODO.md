@@ -37,10 +37,10 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
     - GLES `.glslp` (`custom-gl`): up to 8 passes, no sRGB framebuffers, no history, no feedback.
 - **RetroArch slang presets as global shaders, with `#pragma thimsy_target` (OA-74): Linux v1, tackled at the first Linux build; design done, not implemented.**
   - The design: [`docs/linux/slang-global-shaders.md`](docs/linux/slang-global-shaders.md). It covers both builds:
-    - one compiler (`thimsy-shaderc`) and one bundle format;
-    - Linux's runner in the hook, and Android's GLES chain reading bundles;
-    - the pragma, with **surface** as the default;
-    - parameters saved per preset, the status values, the tests, the phases (SL1-SL4 on Linux, SA0-SA3 in the AOSP windows), the parity table and the owner's questions Q1-Q10.
+    - one compiler (`thimsy-shaderc`, with its own exception-enabled glslang and SPIRV-Cross on both builds) and one bundle format;
+    - one shared GL runner and per-frame planner in `nano/shade/`, with only the import and hand-back per build (the hook on Linux, RenderEngine on Android), and one shared compile launch policy;
+    - the pragma, with **surface** as the default; on Linux, composition covers the whole mode (bars included) for a plane-scaled game;
+    - parameters saved per preset, the status values, the tests, the phases (SL1-SL4 on Linux, SA0-SA3 in the AOSP windows), the parity table with its proposed `FEATURE-GAPS.md` exceptions, and the owner's questions Q1-Q13.
   - The Android to-do lines below are folded into that design; each names its section there.
 - **To do:**
   - Make RetroArch presets work fully (slang design sections 2 and 4): per-pass `scale_type`/scale, `filter_linear`, `wrap_mode`, `mipmap_input`, `float_framebuffer`, `srgb_framebuffer`, `alias`, `frame_count_mod`, LUTs, `OriginalHistory`/`PrevTexture` (history), `PassFeedback`, and parameters.
@@ -378,6 +378,8 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
   - its phases O0 to O5 on the ARC, with Phase 0 checks S0 to S9 (S3a and S3b, the rotated-scanout checks, moved into Phase 0).
 
   Also in v1: the same ES-DE features as Nano on Android (A78), RetroArch hotkeys (its own menu) and Close Current App, scraper, BIOS manager, File Explorer, setup wizard, update file, PPSSPP and ScummVM recipes, the ARC's HDMI in Docked mode (Nano and games on the TV, panel off; mirroring later), 3 s on the reference unit.
+
+  Also in v1, tackled at the first build: the global shaders (OA-70), including RetroArch slang presets with `#pragma thimsy_target` (OA-74). See the OA-74 item under "Global shaders" above and [`docs/linux/slang-global-shaders.md`](docs/linux/slang-global-shaders.md).
 - Phase 5: ~~Nano's Quick Menu through an in-process libretro host and padd's intercept mode; a DRM-lease spike for standalones; button map overlay~~ *(superseded 2026-11-30: the Quick Menu and the button map over a game are v1 by OA-66 A75 and OA-68, designed in `docs/linux/overlay.md`, phases O0 to O5)*. What stays after v1 is `overlay.md`'s O6 and O7:
   - the H700 and RK3326 checks;
   - plane offload of the menu (`wlr_output_layer` or libliftoff, the lease design's spikes S1a to S1c);
