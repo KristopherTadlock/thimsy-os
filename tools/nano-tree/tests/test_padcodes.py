@@ -334,29 +334,34 @@ class PadCodesTest(unittest.TestCase):
         self.assertEqual(by_id["xpad-xbox360"]["codes"]["North"], by_id["hid-playstation-dualsense"]["codes"]["West"])
 
     def test_padd_and_nano_read_by_family(self):
-        chords = read(os.path.join(PADD, "src", "core", "Chords.cpp"))
-        self.assertIn("toStandard(it->second, code, /*alts=*/true)", chords)
-        mirror = read(os.path.join(PADD, "src", "core", "Mirror.cpp"))
-        self.assertIn("bmap::evdevOf(codes_, p)", mirror)
-        self.assertIn("isFaceCode(codes_, slots_[i].code)", mirror)
-        merger = read(os.path.join(PADD, "src", "core", "Merger.cpp"))
-        self.assertIn("bmap::physOf(codes, k)", merger)
-        router = read(os.path.join(PADD, "src", "core", "Router.cpp"))
-        self.assertIn("chords_.setControllerCodes(player, codes)", router)
-        self.assertIn("padCodesOf(p.info), &out", router)
-        main = read(os.path.join(PADD, "src", "main.cpp"))
-        self.assertIn("padCodesOf(m.src->info())", main)
-        sink = read(os.path.join(PADD, "src", "io", "UinputSink.cpp"))
-        self.assertIn("mirrorPhys(player, info.phys, padCodesOf(info))", sink)
-        policy = read(os.path.join(NANO, "platform", "linux", "InputPolicy.cpp"))
-        self.assertIn("padCodesFromNumber(value)", policy)
-        abxy = read(ABXY)
-        self.assertIn('#include "NanoPadStandard.h"', abxy)
-        self.assertIn("toStandard(codes(fd), ev.code)", abxy)
-        self.assertIn("unswapWith(fd, ev, isGammapadPad, swapOn, codesOf)", abxy)
-        # The tap's pad record names the families by their numbers.
+        # Each reader goes through the shared family tables (by name, so a harmless refactor of the
+        # call around them does not fail this): padd's hotkey layer, mirror, merger, router, daemon
+        # and uinput phys; Nano's Linux input policy and NanoAbxy.
+        uses = {
+            os.path.join(PADD, "src", "core", "Chords.cpp"): [r"\btoStandard\("],
+            os.path.join(PADD, "src", "core", "Mirror.cpp"): [r"\bevdevOf\(codes_", r"\bisFaceCode\(codes_"],
+            os.path.join(PADD, "src", "core", "Merger.cpp"): [r"\bphysOf\(codes"],
+            os.path.join(PADD, "src", "core", "Router.cpp"): [r"\bsetControllerCodes\(", r"\bpadCodesOf\("],
+            os.path.join(PADD, "src", "main.cpp"): [r"\bpadCodesOf\("],
+            os.path.join(PADD, "src", "io", "UinputSink.cpp"): [r"\bmirrorPhys\([^;]*\bpadCodesOf\("],
+            os.path.join(NANO, "platform", "linux", "InputPolicy.cpp"): [r"\bpadCodesFromNumber\("],
+            ABXY: [r'#include "NanoPadStandard\.h"', r"\btoStandard\(", r"\bunswapWith\("],
+        }
+        for path, patterns in uses.items():
+            text = read(path)
+            for pattern in patterns:
+                self.assertRegex(text, pattern, os.path.relpath(path, ROOT))
+        # The tap's pad record carries a family as its number: the enum's values are 0 to n - 1, in the
+        # order the record documents, and kPadCodesCount is n.
         header = read(HEADER)
-        self.assertIn("enum class PadCodes : uint8_t { Standard = 0, XInput = 1, XboxBtLegacy = 2 };", header)
+        enum = re.search(r"enum class PadCodes : uint8_t \{([^}]*)\};", header)
+        self.assertIsNotNone(enum)
+        values = [tuple(x.strip() for x in m.split("=")) for m in enum.group(1).split(",") if m.strip()]
+        self.assertEqual([name for name, _ in values], ["Standard", "XInput", "XboxBtLegacy"])
+        self.assertEqual([int(v) for _, v in values], list(range(len(values))))
+        count = re.search(r"kPadCodesCount = (\d+);", header)
+        self.assertIsNotNone(count)
+        self.assertEqual(int(count.group(1)), len(values))
 
 
 if __name__ == "__main__":
