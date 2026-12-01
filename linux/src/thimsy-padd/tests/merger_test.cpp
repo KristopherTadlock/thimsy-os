@@ -4,7 +4,11 @@
 
 #include <linux/input.h>
 
+#include <map>
 #include <memory>
+#include <set>
+#include <utility>
+#include <vector>
 
 #include "gtest/gtest.h"
 #include "padd_test_util.h"
@@ -375,4 +379,246 @@ TEST_F(MergerTest, TheHookSeesRemappedCodesAndWithholds) {
     EXPECT_EQ(seen.size(), before);
     EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_MODE, true}, {BTN_SOUTH, true}, {BTN_TL, true}, {BTN_TL, false},
                                           {BTN_MODE, false}}));
+}
+
+// Merge Controllers (docs/linux/controls.md 4.11, OA-76 Q1): room for a merged external pad, and the
+// pad merged in by position.
+
+namespace {
+
+AbsInfo range(int32_t min, int32_t max, int32_t flat = 0) {
+    AbsInfo a;
+    a.min = min;
+    a.max = max;
+    a.flat = flat;
+    return a;
+}
+
+// An Xbox 360 pad through xpad.
+SourceCaps xpadCaps() {
+    SourceCaps c;
+    c.keys = {BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST, BTN_TL, BTN_TR, BTN_SELECT, BTN_START, BTN_MODE,
+              BTN_THUMBL, BTN_THUMBR};
+    for (uint16_t a : {ABS_X, ABS_Y, ABS_RX, ABS_RY}) c.abs[a] = range(-32768, 32767, 128);
+    c.abs[ABS_Z] = range(0, 255);
+    c.abs[ABS_RZ] = range(0, 255);
+    c.abs[ABS_HAT0X] = range(-1, 1);
+    c.abs[ABS_HAT0Y] = range(-1, 1);
+    c.ff = {FF_RUMBLE};
+    return c;
+}
+
+}  // namespace
+
+TEST(MergeRoom, TheLayoutHasTheStandardSetFromTheStart) {
+    Merger plain(spec(), caps());
+    Merger room(spec(), caps(), true);
+    EXPECT_EQ(plain.mergedSource(), -1);
+    EXPECT_EQ(room.mergedSource(), 4);  // after device.json's four sources
+    for (uint16_t k : {BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST, BTN_TL, BTN_TR, BTN_TL2, BTN_TR2, BTN_SELECT,
+                       BTN_START, BTN_MODE, BTN_THUMBL, BTN_THUMBR}) {
+        EXPECT_TRUE(room.layout().padKeys.count(k)) << k;
+    }
+    for (uint16_t a : {ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_HAT0X, ABS_HAT0Y}) {
+        EXPECT_TRUE(room.layout().padAbs.count(a)) << a;
+    }
+    EXPECT_FALSE(room.layout().padAbs.count(ABS_RZ));  // device.json's trigger axes only
+    EXPECT_TRUE(room.layout().ff);
+    EXPECT_FALSE(plain.layout().padAbs.count(ABS_RX));
+    EXPECT_EQ(room.layout().keysKeys, plain.layout().keysKeys);
+    std::vector<OutEvent> out;
+    EXPECT_FALSE(plain.attachMerged(xpadCaps(), 2, &out));
+    EXPECT_FALSE(plain.hasMerged());
+}
+
+TEST(MergeRoom, RoutesForTheBluetoothXboxLayout) {
+    Merger room(spec(), caps(), true);
+    SourceCaps bt;
+    bt.keys = {BTN_SOUTH, BTN_C, KEY_BACK, KEY_HOMEPAGE, BTN_DPAD_UP};
+    for (uint16_t a : {ABS_X, ABS_Y, ABS_Z, ABS_RZ}) bt.abs[a] = range(0, 65535);
+    bt.abs[ABS_GAS] = range(0, 1023);
+    bt.abs[ABS_BRAKE] = range(0, 1023);
+    bt.abs[ABS_HAT0X] = range(-1, 1);
+    bt.abs[ABS_HAT0Y] = range(-1, 1);
+    const MergedRoutes r = mergedRoutes(bt, room.layout(), 4);
+    std::map<uint16_t, Target> buttons(r.buttons.begin(), r.buttons.end());
+    EXPECT_EQ(buttons.size(), 4u);  // BTN_C goes nowhere
+    EXPECT_EQ(buttons[BTN_SOUTH], (Target{TargetKind::PadKey, BTN_SOUTH}));
+    EXPECT_EQ(buttons[KEY_BACK], (Target{TargetKind::PadKey, BTN_SELECT}));
+    EXPECT_EQ(buttons[KEY_HOMEPAGE], (Target{TargetKind::PadKey, BTN_MODE}));
+    EXPECT_EQ(buttons[BTN_DPAD_UP], (Target{TargetKind::Hat, BTN_DPAD_UP}));
+    std::map<uint16_t, std::pair<uint16_t, bool>> axes;  // from -> (to, trigger)
+    for (const AxisMap& a : r.axes) {
+        EXPECT_EQ(a.source, 4);
+        axes[a.code] = {a.to, a.trigger};
+    }
+    EXPECT_EQ(axes.size(), 5u);
+    EXPECT_EQ(axes[ABS_X], std::make_pair(static_cast<uint16_t>(ABS_X), false));
+    EXPECT_EQ(axes[ABS_Y], std::make_pair(static_cast<uint16_t>(ABS_Y), false));
+    EXPECT_EQ(axes[ABS_Z], std::make_pair(static_cast<uint16_t>(ABS_RX), false));   // its right stick
+    EXPECT_EQ(axes[ABS_RZ], std::make_pair(static_cast<uint16_t>(ABS_RY), false));
+    EXPECT_EQ(axes[ABS_BRAKE], std::make_pair(static_cast<uint16_t>(ABS_Z), true));  // its left trigger
+    // Its right trigger: no ABS_RZ on this pad, so BTN_TR2 past half travel.
+    EXPECT_EQ(r.triggerKeys, (std::vector<std::pair<uint16_t, uint16_t>>{{ABS_GAS, BTN_TR2}}));
+    EXPECT_TRUE(r.hat);
+}
+
+TEST(MergeRoom, TheMergedPadByPositionWithItsOwnTag) {
+    Merger m(spec(), caps(), true);
+    m.setFaceTag(1);
+    std::vector<OutEvent> out;
+    ASSERT_TRUE(m.attachMerged(xpadCaps(), 2, &out));
+    EXPECT_TRUE(out.empty());  // nothing held yet
+    const int x = m.mergedSource();
+    EXPECT_EQ(feed(m, x, {{EV_KEY, BTN_SOUTH, 1}}), (Strings{"pad MSC_SERIAL 2", "pad BTN_SOUTH 1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, x, {{EV_KEY, BTN_SOUTH, 0}}), (Strings{"pad MSC_SERIAL 2", "pad BTN_SOUTH 0", "pad SYN_REPORT 0"}));
+    // The built-in pad's own bottom button (its BTN_EAST) keeps its tag.
+    EXPECT_EQ(feed(m, kKeys, {{EV_KEY, BTN_EAST, 1}}), (Strings{"pad MSC_SERIAL 1", "pad BTN_SOUTH 1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, kKeys, {{EV_KEY, BTN_EAST, 0}}), (Strings{"pad MSC_SERIAL 1", "pad BTN_SOUTH 0", "pad SYN_REPORT 0"}));
+    // Its right stick, its left trigger on device.json's trigger axis, its right trigger as BTN_TR2,
+    // its hat.
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RX, 32767}, {EV_ABS, ABS_Z, 255}, {EV_ABS, ABS_RZ, 255}, {EV_ABS, ABS_HAT0Y, -1}}),
+              (Strings{"pad BTN_TR2 1", "pad ABS_Z 255", "pad ABS_RX 32767", "pad ABS_HAT0Y -1", "pad SYN_REPORT 0"}));
+    // Taken out: everything it held is let go and its axes are at rest; its events go nowhere after.
+    out.clear();
+    m.detachMerged(&out);
+    EXPECT_EQ(padd_test::fmt(out),
+              (Strings{"pad BTN_TR2 0", "pad ABS_Z 0", "pad ABS_RX 0", "pad ABS_HAT0Y 0", "pad SYN_REPORT 0"}));
+    EXPECT_FALSE(m.hasMerged());
+    EXPECT_EQ(feed(m, x, {{EV_KEY, BTN_SOUTH, 1}}), Strings{});
+}
+
+TEST(MergeRoom, SwapCarriesTheMergedPadsTag) {
+    Merger m(spec(), caps(), true);
+    m.setFaceTag(1);
+    std::vector<OutEvent> out;
+    ASSERT_TRUE(m.attachMerged(xpadCaps(), 2, &out));
+    const int x = m.mergedSource();
+    EXPECT_EQ(feed(m, x, {{EV_KEY, BTN_SOUTH, 1}}), (Strings{"pad MSC_SERIAL 2", "pad BTN_SOUTH 1", "pad SYN_REPORT 0"}));
+    m.setSwap(true, &out);
+    EXPECT_EQ(padd_test::fmt(out),
+              (Strings{"pad MSC_SERIAL 2", "pad BTN_SOUTH 0", "pad MSC_SERIAL 2", "pad BTN_EAST 1", "pad SYN_REPORT 0"}));
+}
+
+TEST(MergeRoom, ATriggerKeyHasHysteresis) {
+    Merger m(spec(), caps(), true);
+    std::vector<OutEvent> out;
+    ASSERT_TRUE(m.attachMerged(xpadCaps(), 2, &out));
+    const int x = m.mergedSource();
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RZ, 200}}), (Strings{"pad BTN_TR2 1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RZ, 100}}), Strings{});  // above kTriggerRelease: still down
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RZ, 50}}), (Strings{"pad BTN_TR2 0", "pad SYN_REPORT 0"}));
+    // A resync with the trigger pulled presses it again; with it at rest, lets it go.
+    m.syncSource(x, {}, {{ABS_RZ, 255}}, &out);
+    out.clear();
+    m.syncSource(x, {}, {{ABS_RZ, 0}}, &out);
+    EXPECT_EQ(padd_test::fmt(out), (Strings{"pad BTN_TR2 0", "pad SYN_REPORT 0"}));
+}
+
+// The merged pad's stick and the device's own: the built-in stick drives the output while the merged
+// one rests, the merged one while it is pushed.
+TEST(MergeRoom, TheMergedStickWinsOffRest) {
+    Merger m(spec(), caps(), true);
+    std::vector<OutEvent> out;
+    ASSERT_TRUE(m.attachMerged(xpadCaps(), 2, &out));
+    const int x = m.mergedSource();
+    // The built-in stick (0..4000, deadzone 100) pushed fully right.
+    EXPECT_EQ(feed(m, kSticks, {{EV_ABS, ABS_X, 4000}}), (Strings{"pad ABS_X 32767", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_X, 0}}), Strings{});  // the merged stick at rest
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_X, -32768}}), (Strings{"pad ABS_X -32768", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_X, 0}}), (Strings{"pad ABS_X 32767", "pad SYN_REPORT 0"}));
+}
+
+// OA-76 Q10: a merged pad reaches Thimsy Gamepad by position through its code family. xpad's X (the
+// left button, 307) is BTN_WEST there, its Y (308) BTN_NORTH; the Xbox One S pad's first Bluetooth
+// firmware's X (306) BTN_WEST, Y (307) BTN_NORTH, LB (308) BTN_TL, RB (309) BTN_TR, View (310)
+// BTN_SELECT, Menu (311) BTN_START, the stick clicks (312, 313) BTN_THUMBL and BTN_THUMBR and its Xbox
+// button (KEY_MENU) BTN_MODE.
+TEST(MergeRoom, RoutesByEachFamilysPositions) {
+    Merger room(spec(), caps(), true);
+    const MergedRoutes x = mergedRoutes(xpadCaps(), room.layout(), 4, android::bmap::PadCodes::XInput);
+    std::map<uint16_t, Target> xb(x.buttons.begin(), x.buttons.end());
+    EXPECT_EQ(xb[BTN_SOUTH], (Target{TargetKind::PadKey, BTN_SOUTH}));
+    EXPECT_EQ(xb[307], (Target{TargetKind::PadKey, BTN_WEST}));
+    EXPECT_EQ(xb[308], (Target{TargetKind::PadKey, BTN_NORTH}));
+    EXPECT_EQ(xb[BTN_MODE], (Target{TargetKind::PadKey, BTN_MODE}));
+    SourceCaps legacy;
+    legacy.keys = {KEY_MENU, BTN_SOUTH, BTN_EAST, BTN_C, BTN_NORTH, BTN_WEST, BTN_Z, BTN_TL, BTN_TR, BTN_TL2, BTN_TR2};
+    const MergedRoutes l = mergedRoutes(legacy, room.layout(), 4, android::bmap::PadCodes::XboxBtLegacy);
+    std::map<uint16_t, Target> lb(l.buttons.begin(), l.buttons.end());
+    EXPECT_EQ(lb.size(), 11u);  // every one of its keys has a place
+    EXPECT_EQ(lb[BTN_C], (Target{TargetKind::PadKey, BTN_WEST}));
+    EXPECT_EQ(lb[BTN_NORTH], (Target{TargetKind::PadKey, BTN_NORTH}));
+    EXPECT_EQ(lb[BTN_WEST], (Target{TargetKind::PadKey, BTN_TL}));
+    EXPECT_EQ(lb[BTN_Z], (Target{TargetKind::PadKey, BTN_TR}));
+    EXPECT_EQ(lb[BTN_TL], (Target{TargetKind::PadKey, BTN_SELECT}));
+    EXPECT_EQ(lb[BTN_TR], (Target{TargetKind::PadKey, BTN_START}));
+    EXPECT_EQ(lb[BTN_TL2], (Target{TargetKind::PadKey, BTN_THUMBL}));
+    EXPECT_EQ(lb[BTN_TR2], (Target{TargetKind::PadKey, BTN_THUMBR}));
+    EXPECT_EQ(lb[KEY_MENU], (Target{TargetKind::PadKey, BTN_MODE}));
+    // Attached so, an xpad pad's X reaches the pad as BTN_WEST, with its tag.
+    Merger m(spec(), caps(), true);
+    m.setFaceTag(1);
+    std::vector<OutEvent> out;
+    ASSERT_TRUE(m.attachMerged(xpadCaps(), 2, android::bmap::PadCodes::XInput, &out));
+    EXPECT_EQ(feed(m, m.mergedSource(), {{EV_KEY, 307, 1}}),
+              (Strings{"pad MSC_SERIAL 2", "pad BTN_WEST 1", "pad SYN_REPORT 0"}));
+}
+
+// A pad merged in with a button held (the dock, a promotion, or the Merge Controllers row pressed on
+// that pad): the button is no press on Thimsy Gamepad, to the game or to the hotkey layer, until it
+// is let go and pressed again. Its stick goes on where it is.
+TEST(MergeRoom, KeysHeldWhenThePadIsAdoptedAreNoPress) {
+    Merger m(spec(), caps(), true);
+    std::vector<KeyEdge> seen;
+    m.setKeyHook([&](const std::vector<KeyEdge>& edges) {
+        seen.insert(seen.end(), edges.begin(), edges.end());
+        return std::set<uint16_t>{};
+    });
+    std::vector<OutEvent> out;
+    ASSERT_TRUE(m.attachMerged(xpadCaps(), 2, &out));
+    const int x = m.mergedSource();
+    m.syncSource(x, {BTN_SOUTH, BTN_MODE}, {{ABS_RX, 32767}}, &out, /*adopt=*/true);
+    EXPECT_EQ(padd_test::fmt(out), (Strings{"pad ABS_RX 32767", "pad SYN_REPORT 0"}));
+    EXPECT_TRUE(seen.empty());
+    // Their releases are nothing either.
+    EXPECT_EQ(feed(m, x, {{EV_KEY, BTN_SOUTH, 0}, {EV_KEY, BTN_MODE, 0}}), Strings{});
+    EXPECT_TRUE(seen.empty());
+    // Pressed again: an ordinary press.
+    EXPECT_EQ(feed(m, x, {{EV_KEY, BTN_SOUTH, 1}}), (Strings{"pad BTN_SOUTH 1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_SOUTH, true}}));
+    // A plain resync (SYN_DROPPED) is no adoption: a key down there is pressed.
+    out.clear();
+    m.syncSource(x, {BTN_SOUTH, BTN_TL}, {{ABS_RX, 32767}}, &out);
+    EXPECT_EQ(padd_test::fmt(out), (Strings{"pad BTN_TL 1", "pad SYN_REPORT 0"}));
+}
+
+// The merged pad taken out with gone (the Router always passes it): its held keys are let go on
+// Thimsy Gamepad, but the hotkey layer hears no release (a function button held as the pad went is no
+// tap); they are reported for it to forget. A key the built-in pad still holds is not among them.
+TEST(MergeRoom, TakenOutQuietlyReportsTheKeysOnlyItHeld) {
+    Merger m(spec(), caps(), true);
+    std::vector<KeyEdge> seen;
+    m.setKeyHook([&](const std::vector<KeyEdge>& edges) {
+        seen.insert(seen.end(), edges.begin(), edges.end());
+        std::set<uint16_t> keep;
+        for (const KeyEdge& e : edges) {
+            if (e.down && e.code == BTN_MODE) keep.insert(BTN_MODE);
+        }
+        return keep;
+    });
+    std::vector<OutEvent> out;
+    ASSERT_TRUE(m.attachMerged(xpadCaps(), 2, &out));
+    const int x = m.mergedSource();
+    EXPECT_EQ(feed(m, x, {{EV_KEY, BTN_MODE, 1}, {EV_KEY, BTN_TL, 1}}), (Strings{"pad BTN_TL 1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, kKeys, {{EV_KEY, BTN_TL, 1}}), Strings{});  // the built-in L1 too (remapped to BTN_TL)
+    seen.clear();
+    out.clear();
+    std::set<uint16_t> gone;
+    m.detachMerged(&out, &gone);
+    EXPECT_FALSE(m.hasMerged());
+    EXPECT_EQ(gone, (std::set<uint16_t>{BTN_MODE}));  // BTN_TL is still the built-in pad's
+    EXPECT_TRUE(seen.empty());
+    EXPECT_TRUE(m.withheld().empty());
+    EXPECT_EQ(padd_test::fmt(out), Strings{});  // the built-in L1 holds BTN_TL; BTN_MODE was withheld
 }

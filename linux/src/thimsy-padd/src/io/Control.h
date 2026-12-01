@@ -14,7 +14,10 @@
 //     fd() readable too; the loop then reads them all again.
 //
 // Every tap batch starts with a pad record (TapRecord type kTapPadRecord, code the player number:
-// Thimsy Gamepad is 1, a mirror its own), so Nano reads each pad's face buttons by its print. A
+// Thimsy Gamepad is 1, a mirror its own; value the pad's code family, nano/NanoPadStandard.h's
+// PadCodes: 0 for Thimsy Gamepad and gamepad.rst pads, 1 for an xpad or Xbox Bluetooth pad's mirror,
+// 2 for 045e:02e0's), so Nano reads each pad's face buttons by its print and its top and left
+// buttons at their positions (OA-76 Q10). A
 // summon (the hotkey layer's) is a batch of its own: the pad record, then type kTapSummonRecord
 // with code 1 (Quick Menu), 2 (Applications) or 3 (button map) and a sequence number as the
 // value (docs/linux/overlay.md 4.2), then SYN_REPORT.
@@ -96,9 +99,9 @@ class TapServer {
     // Accepts every pending client (non-blocking).
     void acceptClients();
     // Sends the Dev::Tap events as packets, one per SYN_REPORT-ended batch, each starting with
-    // the pad record for player. A client that is too slow misses the packet; a client that is
-    // gone is dropped.
-    void send(const std::vector<OutEvent>& events, int player = 1);
+    // the pad record for player, with codes (the device's PadCodes number) as its value. A client
+    // that is too slow misses the packet; a client that is gone is dropped.
+    void send(const std::vector<OutEvent>& events, int player = 1, int codes = 0);
     // A summon batch (see above).
     void sendSummon(int player, int which, int32_t seq);
     size_t clients() const { return clients_.size(); }

@@ -1,0 +1,368 @@
+"""The drivers' button codes by position (docs/linux/controls.md 5.1; the owner's OA-76 Q10), checked
+before any build runs the C++.
+
+nano/NanoPadStandard.h holds one table of codes per family (gamepad.rst's Standard, xpad's XInput, the
+Xbox One S pad's first Bluetooth firmware) and padCodesFor, which picks a pad's family. thimsy-padd's
+hotkey layer, mirrors and merged pad, and Nano's NanoAbxy.h, read every pad's top and left buttons by
+it. Its shared rows, nano/test/fixtures/padcodes/drivers.json, are run by Nano's NanoPadStandard_test
+and padd's shared_cases_test. This file checks what those cannot while builds are paused (OA-36):
+
+- every row's codes are its driver's, written here in the drivers' own form (xpad_common_btn and the
+  packet bits, hid-playstation's ps_gamepad_buttons, hid-nintendo's procon mappings, hid-sony's
+  sixaxis_keymap), and the keycodes AOSP 14's key layouts give those codes (the layouts' own lines);
+- every row's SDL fields resolve, through SDL's Linux button numbering, to the codes the row gives
+  (SDL_GameControllerDB's lines for those GUIDs, read 2026-12-01);
+- the header's tables and padCodesFor say what the rows say (the rule written out once more here);
+- padd and Nano use the families where they read codes (the mirror's swap, the hotkey layer, the
+  merged pad, the tap's pad record, NanoAbxy's reading).
+
+Fork-only: it never gates an Android build. Run with
+
+  python3 -m unittest discover -s tools/nano-tree/tests -t tools/nano-tree/tests -p test_padcodes.py
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import unittest
+
+TOOL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(TOOL_DIR))
+NANO = os.path.join(ROOT, "nano")
+PADD = os.path.join(ROOT, "linux", "src", "thimsy-padd")
+HEADER = os.path.join(NANO, "NanoPadStandard.h")
+ABXY = os.path.join(NANO, "NanoAbxy.h")
+ROWS = os.path.join(NANO, "test", "fixtures", "padcodes", "drivers.json")
+
+
+def read(path):
+    with open(path, "r", encoding="utf-8") as fh:
+        return fh.read()
+
+
+# linux/input-event-codes.h.
+CODES = {
+    "BTN_A": 0x130, "BTN_SOUTH": 0x130, "BTN_B": 0x131, "BTN_EAST": 0x131, "BTN_C": 0x132,
+    "BTN_X": 0x133, "BTN_NORTH": 0x133, "BTN_Y": 0x134, "BTN_WEST": 0x134, "BTN_Z": 0x135,
+    "BTN_TL": 0x136, "BTN_TR": 0x137, "BTN_TL2": 0x138, "BTN_TR2": 0x139, "BTN_SELECT": 0x13a,
+    "BTN_START": 0x13b, "BTN_MODE": 0x13c, "BTN_THUMBL": 0x13d, "BTN_THUMBR": 0x13e,
+    "KEY_MENU": 139, "KEY_BACK": 158, "KEY_HOMEPAGE": 172,
+}
+
+# Each print's letters by position (the pads' own faces).
+XBOX_PRINT = {"A": "South", "B": "East", "X": "West", "Y": "North"}
+PLAYSTATION_PRINT = {"Cross": "South", "Circle": "East", "Square": "West", "Triangle": "North"}
+NINTENDO_PRINT = {"B": "South", "A": "East", "Y": "West", "X": "North"}
+
+# The drivers (torvalds/linux master, read 2026-12-01), in their own form: which code each printed
+# face button gets.
+# xpad.c: xpad_common_btn = {BTN_A, BTN_B, BTN_X, BTN_Y, ...}; xpad360_process_packet
+# "input_report_key(dev, BTN_X, data[3] & BIT(6))" for the X button, BTN_Y for Y.
+KERNEL_XPAD = {"A": "BTN_A", "B": "BTN_B", "X": "BTN_X", "Y": "BTN_Y"}
+# hid-playstation.c: ps_gamepad_buttons (DualSense, DualShock 4).
+KERNEL_PLAYSTATION = {"Cross": "BTN_SOUTH", "Circle": "BTN_EAST", "Square": "BTN_WEST", "Triangle": "BTN_NORTH"}
+# hid-nintendo.c: procon_button_mappings.
+KERNEL_NINTENDO = {"A": "BTN_EAST", "B": "BTN_SOUTH", "X": "BTN_NORTH", "Y": "BTN_WEST"}
+# hid-sony.c: sixaxis_keymap [0x0d] to [0x10].
+KERNEL_SONY = {"Triangle": "BTN_NORTH", "Circle": "BTN_EAST", "Cross": "BTN_SOUTH", "Square": "BTN_WEST"}
+
+DRIVER_FACES = {
+    "xpad": (KERNEL_XPAD, XBOX_PRINT),
+    "playstation": (KERNEL_PLAYSTATION, PLAYSTATION_PRINT),
+    "nintendo": (KERNEL_NINTENDO, NINTENDO_PRINT),
+    "sony": (KERNEL_SONY, PLAYSTATION_PRINT),
+}
+
+# AOSP 14's key layouts (platform/frameworks/base, android14-release, data/keyboards), their key lines.
+KL = {
+    "Generic.kl": """
+key 304   BUTTON_A
+key 305   BUTTON_B
+key 306   BUTTON_C
+key 307   BUTTON_X
+key 308   BUTTON_Y
+key 309   BUTTON_Z
+key 310   BUTTON_L1
+key 311   BUTTON_R1
+key 312   BUTTON_L2
+key 313   BUTTON_R2
+key 314   BUTTON_SELECT
+key 315   BUTTON_START
+key 316   BUTTON_MODE
+key 317   BUTTON_THUMBL
+key 318   BUTTON_THUMBR
+""",
+    "Vendor_045e_Product_028e.kl": """
+key 304   BUTTON_A
+key 305   BUTTON_B
+key 307   BUTTON_X
+key 308   BUTTON_Y
+key 310   BUTTON_L1
+key 311   BUTTON_R1
+key 317   BUTTON_THUMBL
+key 318   BUTTON_THUMBR
+key 314   BUTTON_SELECT
+key 316   BUTTON_MODE
+key 315   BUTTON_START
+""",
+    "Vendor_045e_Product_02fd.kl": """
+key 304   BUTTON_A
+key 305   BUTTON_B
+key 307   BUTTON_X
+key 308   BUTTON_Y
+key 310   BUTTON_L1
+key 311   BUTTON_R1
+key 317   BUTTON_THUMBL
+key 318   BUTTON_THUMBR
+key 158   BUTTON_SELECT
+key 315   BUTTON_START
+key 172   BUTTON_MODE
+key 316   BUTTON_MODE
+""",
+    "Vendor_045e_Product_02e0.kl": """
+key 0x132    BUTTON_X
+key 0x130    BUTTON_A
+key 0x131    BUTTON_B
+key 0x133    BUTTON_Y
+key 0x134    BUTTON_L1
+key 0x135    BUTTON_R1
+key 0x138    BUTTON_THUMBL
+key 0x139    BUTTON_THUMBR
+key 0x136    BUTTON_SELECT
+key 0x137    BUTTON_START
+key 0x8b    BUTTON_MODE
+""",
+    "Vendor_054c_Product_0ce6.kl": """
+key 0x134   BUTTON_X
+key 0x130   BUTTON_A
+key 0x131   BUTTON_B
+key 0x133   BUTTON_Y
+key 0x136   BUTTON_L1
+key 0x137   BUTTON_R1
+key 0x138   BUTTON_L2
+key 0x139   BUTTON_R2
+key 0x13d   BUTTON_THUMBL
+key 0x13e   BUTTON_THUMBR
+key 0x13a   BUTTON_SELECT
+key 0x13b   BUTTON_START
+key 0x13c   BUTTON_MODE
+""",
+    "Vendor_054c_Product_05c4_Version_8111.kl": """
+key 0x134   BUTTON_X
+key 0x130   BUTTON_A
+key 0x131   BUTTON_B
+key 0x133   BUTTON_Y
+key 0x136   BUTTON_L1
+key 0x137   BUTTON_R1
+key 0x138   BUTTON_L2
+key 0x139   BUTTON_R2
+key 0x13d   BUTTON_THUMBL
+key 0x13e   BUTTON_THUMBR
+key 0x13a   BUTTON_SELECT
+key 0x13b   BUTTON_START
+key 0x13c   BUTTON_MODE
+""",
+    "Vendor_057e_Product_2009.kl": """
+key 0x130    BUTTON_A
+key 0x131    BUTTON_B
+key 0x133    BUTTON_Y
+key 0x134    BUTTON_X
+key 0x136    BUTTON_L1
+key 0x137    BUTTON_R1
+key 0x138    BUTTON_L2
+key 0x139    BUTTON_R2
+key 0x13d    BUTTON_THUMBL
+key 0x13e    BUTTON_THUMBR
+key 0x13a    BUTTON_SELECT
+key 0x13b    BUTTON_START
+key 0x135    BUTTON_MODE
+key 0x13c    HOME
+""",
+}
+
+# SDL_GameControllerDB (gamecontrollerdb.txt, platform:Linux), the fields for these GUIDs.
+SDL = {
+    "030000005e0400008e02000014010000": {"a": "b0", "b": "b1", "x": "b2", "y": "b3", "leftshoulder": "b4",
+                                         "rightshoulder": "b5", "back": "b6", "start": "b7", "guide": "b8"},
+    "050000005e040000200b000013050000": {"x": "b3", "y": "b4", "leftshoulder": "b6", "rightshoulder": "b7",
+                                         "back": "b10", "start": "b11", "guide": "b12"},
+    "050000005e040000fd02000003090000": {"x": "b3", "y": "b4", "leftshoulder": "b6", "rightshoulder": "b7",
+                                         "back": "b15", "start": "b11", "guide": "b16"},
+    "050000005e040000e002000003090000": {"a": "b0", "b": "b1", "x": "b2", "y": "b3", "leftshoulder": "b4",
+                                         "rightshoulder": "b5", "back": "b6", "start": "b7", "guide": "b10"},
+    "030000004c050000e60c000011810000": {"a": "b0", "b": "b1", "x": "b3", "y": "b2", "leftshoulder": "b4",
+                                         "rightshoulder": "b5"},
+    "030000004c050000c405000011810000": {"a": "b0", "b": "b1", "x": "b3", "y": "b2", "leftshoulder": "b4",
+                                         "rightshoulder": "b5"},
+    "030000007e0500000920000011810000": {"a": "b0", "b": "b1", "x": "b3", "y": "b2", "leftshoulder": "b5",
+                                         "rightshoulder": "b6"},
+}
+SDL_FIELD_POSITION = {"a": "South", "b": "East", "x": "West", "y": "North", "leftshoulder": "L1",
+                      "rightshoulder": "R1", "back": "Select", "start": "Start", "guide": "Home"}
+
+# The keycode by position (NanoPadStandard.h's kStandardButtons' names).
+POSITION_KEYCODE = {"South": "BUTTON_A", "East": "BUTTON_B", "North": "BUTTON_Y", "West": "BUTTON_X",
+                    "L1": "BUTTON_L1", "R1": "BUTTON_R1", "L2": "BUTTON_L2", "R2": "BUTTON_R2",
+                    "L3": "BUTTON_THUMBL", "R3": "BUTTON_THUMBR", "Start": "BUTTON_START",
+                    "Select": "BUTTON_SELECT", "Home": "BUTTON_MODE"}
+
+
+def kl_lines(name):
+    out = {}
+    for line in KL[name].strip().splitlines():
+        parts = line.split()
+        out[int(parts[1], 0)] = parts[2]
+    return out
+
+
+def sdl_order(keys):
+    """SDL's Linux joystick numbers its buttons BTN_JOYSTICK (0x120) to KEY_MAX first, then 0 up."""
+    keys = sorted(keys)
+    return [k for k in keys if k >= 0x120] + [k for k in keys if k < 0x120]
+
+
+def header_tables():
+    text = read(HEADER)
+    tables = {}
+    std = re.search(r"kStandardButtons\[\] = \{(.*?)\n\};", text, re.S).group(1)
+    tables["Standard"] = {m.group(1): (int(m.group(2)), -1)
+                          for m in re.finditer(r"\{Phys::(\w+), (\d+), akey::\w+, \"\w+\", (?:true|false)\}", std)}
+    for fam, name in (("XInput", "kXInputButtons"), ("XboxBtLegacy", "kXboxBtLegacyButtons")):
+        body = re.search(name + r"\[\] = \{(.*?)\n\};", text, re.S).group(1)
+        tables[fam] = {m.group(1): (int(m.group(2)), int(m.group(3)))
+                       for m in re.finditer(r"\{Phys::(\w+), (-?\d+), (-?\d+)\}", body)}
+    return tables
+
+
+def pad_codes_for(vendor, product, driver, phys):
+    """padCodesFor, written out once more."""
+    if phys == "gammapad-virtual":
+        return "XInput"
+    m = re.match(r"thimsy-padd/p\d+(/(.*))?$", phys)
+    if m:
+        rest = m.group(2) or ""
+        tok = rest.split("/", 1)[0]
+        return {"x": "XInput", "l": "XboxBtLegacy"}.get(tok, "Standard")
+    if driver == "xpad":
+        return "XInput"
+    if vendor == 0x045E and product == 0x02E0:
+        return "XboxBtLegacy"
+    if vendor == 0x045E or driver == "microsoft":
+        return "XInput"
+    return "Standard"
+
+
+class PadCodesTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.doc = json.loads(read(ROWS))
+        cls.rows = cls.doc["rows"]
+        cls.tables = header_tables()
+
+    def test_header_tables_have_every_position(self):
+        for fam, table in self.tables.items():
+            self.assertEqual(set(table), set(POSITION_KEYCODE), fam)
+        std = self.tables["Standard"]
+        self.assertEqual(std["North"][0], CODES["BTN_NORTH"])
+        self.assertEqual(std["West"][0], CODES["BTN_WEST"])
+        self.assertEqual(self.tables["XInput"]["West"][0], CODES["BTN_X"])  # 307: xpad's X
+        self.assertEqual(self.tables["XInput"]["North"][0], CODES["BTN_Y"])
+
+    def test_rows_follow_their_drivers(self):
+        checked = 0
+        for row in self.rows:
+            faces = DRIVER_FACES.get(row["driver"])
+            if not faces:
+                continue
+            kernel, prints = faces
+            for letter, code_name in kernel.items():
+                pos = prints[letter]
+                self.assertEqual(row["codes"][pos], CODES[code_name], (row["id"], letter))
+            checked += 1
+        self.assertGreaterEqual(checked, 5)
+
+    def test_rows_keycodes_are_the_layouts(self):
+        checked = 0
+        for row in self.rows:
+            kl = row.get("kl")
+            if not kl:
+                continue
+            lines = kl_lines(kl["file"])
+            self.assertEqual({int(k): v for k, v in kl["keycodes"].items()},
+                             {c: lines[c] for c in map(int, kl["keycodes"])}, row["id"])
+            skip = kl.get("skip", {})
+            for pos, code in row["codes"].items():
+                if pos in skip:
+                    continue
+                self.assertEqual(lines.get(code), POSITION_KEYCODE[pos], (row["id"], pos, code, kl["file"]))
+            checked += 1
+        self.assertGreaterEqual(checked, 7)
+
+    def test_rows_sdl_fields_resolve_to_their_codes(self):
+        checked = 0
+        for row in self.rows:
+            sdl = row.get("sdl")
+            if not sdl:
+                continue
+            guid = sdl["guid"]
+            self.assertIn(guid, SDL, row["id"])
+            fields = {k: v for k, v in sdl.items() if k != "guid"}
+            self.assertEqual(fields, SDL[guid], row["id"])
+            order = sdl_order(row["keys"])
+            for field, button in fields.items():
+                pos = SDL_FIELD_POSITION[field]
+                index = int(button[1:])
+                self.assertEqual(order[index], row["codes"][pos], (row["id"], field))
+            checked += 1
+        self.assertGreaterEqual(checked, 6)
+
+    def test_rows_and_header_agree(self):
+        for row in self.rows:
+            fam = row["family"]
+            got = pad_codes_for(int(row["vendor"], 16), int(row["product"], 16), row["driver"], row["phys"])
+            self.assertEqual(got, fam, row["id"])
+            table = self.tables[fam]
+            for pos, code in row["codes"].items():
+                self.assertIn(code, table[pos], (row["id"], pos))
+                self.assertTrue(set(row["codes"].values()) <= set(row["keys"]), row["id"])
+
+    def test_the_crossed_pair(self):
+        # The cross OA-76 Q10 fixes: the same code is a different position on xpad and gamepad.rst pads.
+        by_id = {r["id"]: r for r in self.rows}
+        self.assertEqual(by_id["xpad-xbox360"]["codes"]["West"], by_id["hid-playstation-dualsense"]["codes"]["North"])
+        self.assertEqual(by_id["xpad-xbox360"]["codes"]["North"], by_id["hid-playstation-dualsense"]["codes"]["West"])
+
+    def test_padd_and_nano_read_by_family(self):
+        # Each reader goes through the shared family tables (by name, so a harmless refactor of the
+        # call around them does not fail this): padd's hotkey layer, mirror, merger, router, daemon
+        # and uinput phys; Nano's Linux input policy and NanoAbxy.
+        uses = {
+            os.path.join(PADD, "src", "core", "Chords.cpp"): [r"\btoStandard\("],
+            os.path.join(PADD, "src", "core", "Mirror.cpp"): [r"\bevdevOf\(codes_", r"\bisFaceCode\(codes_"],
+            os.path.join(PADD, "src", "core", "Merger.cpp"): [r"\bphysOf\(codes"],
+            os.path.join(PADD, "src", "core", "Router.cpp"): [r"\bsetControllerCodes\(", r"\bpadCodesOf\("],
+            os.path.join(PADD, "src", "main.cpp"): [r"\bpadCodesOf\("],
+            os.path.join(PADD, "src", "io", "UinputSink.cpp"): [r"\bmirrorPhys\([^;]*\bpadCodesOf\("],
+            os.path.join(NANO, "platform", "linux", "InputPolicy.cpp"): [r"\bpadCodesFromNumber\("],
+            ABXY: [r'#include "NanoPadStandard\.h"', r"\btoStandard\(", r"\bunswapWith\("],
+        }
+        for path, patterns in uses.items():
+            text = read(path)
+            for pattern in patterns:
+                self.assertRegex(text, pattern, os.path.relpath(path, ROOT))
+        # The tap's pad record carries a family as its number: the enum's values are 0 to n - 1, in the
+        # order the record documents, and kPadCodesCount is n.
+        header = read(HEADER)
+        enum = re.search(r"enum class PadCodes : uint8_t \{([^}]*)\};", header)
+        self.assertIsNotNone(enum)
+        values = [tuple(x.strip() for x in m.split("=")) for m in enum.group(1).split(",") if m.strip()]
+        self.assertEqual([name for name, _ in values], ["Standard", "XInput", "XboxBtLegacy"])
+        self.assertEqual([int(v) for _, v in values], list(range(len(values))))
+        count = re.search(r"kPadCodesCount = (\d+);", header)
+        self.assertIsNotNone(count)
+        self.assertEqual(int(count.group(1)), len(values))
+
+
+if __name__ == "__main__":
+    unittest.main()

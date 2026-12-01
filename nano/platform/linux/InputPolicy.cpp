@@ -165,6 +165,10 @@ size_t LinuxInputPolicy::readTap(std::vector<struct input_event>* out, std::vect
             memcpy(&value, &buf[off + 4], sizeof value);
             if (type == kTapPadRecord) {
                 player = code;
+                // Its value is the pad's code family (nano/NanoPadStandard.h's PadCodes; 0, gamepad.rst,
+                // from an older padd too), so its top and left buttons read at their positions.
+                if (player > 0)
+                    nanoabxy::setCodes(nanoabxy::tapKey(player), android::bmap::padCodesFromNumber(value));
                 continue;
             }
             struct input_event ev;

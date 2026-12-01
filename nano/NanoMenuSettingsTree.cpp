@@ -35,6 +35,8 @@
 #include "NanoMenuStrings.h"
 #include "NanoI18n.h"
 #include "NanoPlatform.h"   // the settings dispatcher's stores and the capabilities (W6-caps, W26-shaders)
+#include "NanoMonitor.h"
+#include "NanoPadMerge.h"   // Merge Controllers: one row over the docked and the handheld key
 
 namespace android {
 
@@ -542,8 +544,10 @@ void NanoMenu::buildSettingsTree() {
         // never matches =1 and fails GetIntProperty), like the transform toggles below.
         b.toggle("gp_enable", "Enable",
                  SettingSource::kProp, "persist.gammaos.gamepad.enable", "0");
+        // Merge Controllers (NanoPadMerge.h, OA-76 Q1): the docked key here; the value is read from
+        // and written to the key of the state the device is in (settingNodeKey).
         b.toggle("gp_merge", "Merge Controllers",
-                 SettingSource::kProp, "persist.gammaos.gamepad.merge", "1");
+                 SettingSource::kProp, padmerge::kMergeDockedKey, "1");
         b.toggle("gp_hide_source", "Hide Source Device",
                  SettingSource::kProp, "persist.gammaos.gamepad.hide_source", "1");
         b.text("gp_devices", "Device Paths",
@@ -932,6 +936,19 @@ bool ps3BindingSupported(const Ps3SettingBinding* b) {
     return b == nullptr || settingSupported(b->source, b->key);
 }
 
+// The key a node's value lives in, and its default: its own, except Merge Controllers', which is
+// the docked or the handheld key as the device is now (NanoPadMerge.h; the PS3 row does the same).
+static std::string settingNodeKey(const SettingNode& n, std::string* def) {
+    if (n.key != padmerge::kMergeDockedKey) {
+        if (def) *def = n.defaultVal;
+        return n.key;
+    }
+    const bool docked = padmerge::docked(nanomonitor::monitorConnected(),
+                                         readSettingValue(SettingSource::kProp, padmerge::kDisplayModeKey, "docked"));
+    if (def) *def = padmerge::mergeDefaultText(docked);
+    return padmerge::mergeKeyFor(docked);
+}
+
 void NanoMenu::startSettingsValueRefresh() {
     std::vector<int> visible = mSettingsTreeVisible;
     std::vector<SettingNode> nodes = mSettingsNodes;
@@ -943,7 +960,9 @@ void NanoMenu::startSettingsValueRefresh() {
             if (n.source == SettingSource::kNone) continue;
             if (n.type == SettingNodeType::kCategory) continue;
             if (!settingSupported(n.source, n.key)) continue;   // hidden: shows its default (W6-caps)
-            cache[idx] = readSettingValue(n.source, n.key, n.defaultVal);
+            std::string def;
+            const std::string key = settingNodeKey(n, &def);
+            cache[idx] = readSettingValue(n.source, key, def);
         }
         {
             std::lock_guard<std::mutex> lk(mSettingsValueMutex);
@@ -974,7 +993,7 @@ void NanoMenu::settingsToggleValue(int nodeIdx) {
     } else {
         newVal = isOn ? "0" : "1";
     }
-    writeSettingValue(n.source, n.key, newVal);
+    writeSettingValue(n.source, settingNodeKey(n, nullptr), newVal);
     {
         std::lock_guard<std::mutex> lk(mSettingsValueMutex);
         mSettingsValueCache[nodeIdx] = newVal;

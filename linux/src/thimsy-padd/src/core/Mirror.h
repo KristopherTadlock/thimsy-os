@@ -10,13 +10,17 @@
 // The mirror has exactly the pad's keys and axes, with the pad's codes and ranges: each game's own
 // mapping for that pad (SDL's, RetroArch's autoconfig) turns them into positions, as it did when
 // the game read the pad itself. What padd adds is what every padd device gets:
-//   - ABXY Swap: BTN_SOUTH <-> BTN_EAST and BTN_NORTH <-> BTN_WEST on the output;
-//   - the face-button source tag (EV_MSC MSC_SERIAL) before each face button event;
+//   - ABXY Swap by position on the output: bottom with right, top with left, in the pad's own codes
+//     (its code family, core/PadClass.h's padCodesOf: 304 <-> 305 and 307 <-> 308 on gamepad.rst and
+//     xpad pads alike; 306 <-> 307 on an Xbox One S pad's first Bluetooth firmware, whose 308 is LB);
+//   - the face-button source tag (EV_MSC MSC_SERIAL) before each face button event (of its family);
 //   - the hotkey layer's withholding (KeyHook, as Merger's);
 //   - intercept: turning it on releases every held output and centres every axis in one batch,
 //     then the events go to the tap only; inputs held at either switch are suppressed until they
 //     are released (as Merger::setIntercept);
-//   - release on removal (drop), and a resync after SYN_DROPPED (needsSync, sync).
+//   - release on removal (drop), and a resync after SYN_DROPPED (needsSync, sync);
+//   - a key held when the mirror takes the pad (its first sync, adopt) is no press: suppressed until
+//     released, and unseen by the hotkey layer (a pad changing place is no press, controls.md 4.11).
 // Autorepeat (value 2), EV_MSC (MSC_SCAN) and every other event type are dropped.
 #pragma once
 
@@ -27,6 +31,7 @@
 #include <utility>
 #include <vector>
 
+#include "NanoPadStandard.h"
 #include "core/Calibrate.h"
 #include "core/Merger.h"
 #include "core/PadSpec.h"
@@ -41,17 +46,21 @@ int32_t restValue(uint16_t code, const AbsInfo& a, const SourceCaps& caps);
 
 class Mirror {
  public:
-    // caps: the pad's capabilities (EVIOCGBIT, EVIOCGABS); faceTag: core/PadClass.h's tag, 0 none.
-    Mirror(const SourceCaps& caps, int faceTag);
+    // caps: the pad's capabilities (EVIOCGBIT, EVIOCGABS); faceTag: core/PadClass.h's tag, 0 none;
+    // codes: the pad's code family (core/PadClass.h's padCodesOf).
+    Mirror(const SourceCaps& caps, int faceTag,
+           android::bmap::PadCodes codes = android::bmap::PadCodes::Standard);
 
     // One event from the pad (ev.source is not used). Output appears on its SYN_REPORT.
     void process(const SourceEvent& ev, std::vector<OutEvent>* out);
 
     // After SYN_DROPPED the pad's events are ignored up to its next SYN_REPORT; then needsSync()
-    // is true until sync() gives its whole state. Also used right after the mirror is created.
+    // is true until sync() gives its whole state. Also used right after the mirror is created, with
+    // adopt: the keys held then are suppressed until released, as at an intercept switch, and the
+    // key hook never hears them (neither their press nor their release); axes go on as they are.
     bool needsSync() const { return needsSync_; }
     void sync(const std::set<uint16_t>& keysDown, const std::map<uint16_t, int32_t>& abs,
-              std::vector<OutEvent>* out);
+              std::vector<OutEvent>* out, bool adopt = false);
     // The pad went away: everything it held is released and its axes go to rest.
     void drop(std::vector<OutEvent>* out);
 
@@ -63,6 +72,7 @@ class Mirror {
 
     const SourceCaps& caps() const { return caps_; }
     int faceTag() const { return faceTag_; }
+    android::bmap::PadCodes codes() const { return codes_; }
     const std::set<uint16_t>& withheld() const { return withheld_; }
     // The value the active stream last showed (tests); INT32_MIN for an input the pad lacks.
     int32_t shown(uint16_t type, uint16_t code) const;
@@ -83,11 +93,13 @@ class Mirror {
 
     SourceCaps caps_;
     int faceTag_;
+    android::bmap::PadCodes codes_;
     std::vector<Slot> slots_;
     std::map<std::pair<uint16_t, uint16_t>, size_t> slotIndex_;  // (type, code) -> slot
 
     std::set<uint16_t> held_;
     std::set<uint16_t> suppressed_;
+    std::set<uint16_t> adopted_;  // held at the adopting sync: unseen by the hook until released
     std::map<uint16_t, int32_t> abs_;  // the pad's axis values seen so far
 
     std::vector<SourceEvent> pending_;

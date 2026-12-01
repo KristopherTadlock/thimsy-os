@@ -171,7 +171,8 @@ persist.gammaos.gamepad.global_sensitivity
 persist.gammaos.gamepad.hide_source
 persist.gammaos.gamepad.invert_left
 persist.gammaos.gamepad.invert_right
-persist.gammaos.gamepad.merge
+persist.gammaos.gamepad.merge.docked
+persist.gammaos.gamepad.merge.handheld
 persist.gammaos.gamepad.mouse_boost
 persist.gammaos.gamepad.mouse_dpad_speed
 persist.gammaos.gamepad.mouse_scroll_speed

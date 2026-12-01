@@ -42,6 +42,17 @@ void Chords::setConfig(const ChordConfig& config) {
     if (hkcombo::step(combo_, cfg_.combo, none) & hkcombo::kStopHold) comboHoldAt_ = -1;
 }
 
+void Chords::setControllerCodes(int controller, bmap::PadCodes codes) {
+    if (codes == bmap::PadCodes::Standard) codes_.erase(controller);
+    else codes_[controller] = codes;
+}
+
+uint16_t Chords::standardCode(int controller, uint16_t code) const {
+    auto it = codes_.find(controller);
+    if (it == codes_.end()) return code;
+    return static_cast<uint16_t>(bmap::toStandard(it->second, code, /*alts=*/true));
+}
+
 void Chords::forget() {
     armed_ = false;
     chordUsed_ = false;
@@ -269,29 +280,54 @@ std::set<uint16_t> Chords::keys(int controller, const std::vector<KeyEdge>& edge
                                 std::vector<ChordAction>* out) {
     tick(nowNs, out);
     std::set<uint16_t> keep;
+    // Every rule below reads gamepad.rst codes; what to keep is said in the device's own codes.
     for (const KeyEdge& e : edges) {
-        if (!e.down) release(controller, e.code, nowNs, out);
+        if (!e.down) release(controller, standardCode(controller, e.code), nowNs, out);
     }
     // Presses: function buttons first, so a chord pressed in one report still counts.
-    std::vector<uint16_t> presses;
+    std::vector<std::pair<uint16_t, uint16_t>> presses;  // (the device's code, its gamepad.rst code)
     for (const KeyEdge& e : edges) {
-        if (e.down && isFunction(controller, e.code)) presses.push_back(e.code);
+        const uint16_t s = standardCode(controller, e.code);
+        if (e.down && isFunction(controller, s)) presses.push_back({e.code, s});
     }
     for (const KeyEdge& e : edges) {
-        if (e.down && !isFunction(controller, e.code)) presses.push_back(e.code);
+        const uint16_t s = standardCode(controller, e.code);
+        if (e.down && !isFunction(controller, s)) presses.push_back({e.code, s});
     }
-    for (uint16_t code : presses) {
-        if (press(controller, code, nowNs, out)) keep.insert(code);
+    for (const auto& p : presses) {
+        if (press(controller, p.second, nowNs, out)) keep.insert(p.first);
     }
     return keep;
 }
 
 void Chords::controllerGone(int controller) {
     held_.erase(controller);
+    codes_.erase(controller);
     if (quitButtonAt_ >= 0 && quitButtonController_ == controller) quitButtonAt_ = -1;
     for (int i = 0; i < 2; ++i) {
         if (combo_.downDev[i] == controller) combo_.down[i] = false;
     }
+    if (combo_.armed && !combo_.down[0] && !combo_.down[1]) {
+        combo_.armed = false;
+        comboHoldAt_ = -1;
+    }
+    if (!functionHeld()) {
+        armed_ = false;
+        holdAt_ = emergencyAt_ = -1;
+    }
+}
+
+void Chords::keysGone(int controller, const std::set<uint16_t>& codes) {
+    if (codes.empty()) return;
+    auto it = held_.find(controller);
+    for (uint16_t c : codes) {
+        const uint16_t s = standardCode(controller, c);
+        if (it != held_.end()) it->second.erase(s);
+        if (quitButtonAt_ >= 0 && quitButtonController_ == controller && quitButtonCode_ == s) quitButtonAt_ = -1;
+        const int slot = cfg_.combo.slotOfLinux(s);
+        if (slot >= 0 && combo_.downDev[slot] == controller) combo_.down[slot] = false;
+    }
+    if (it != held_.end() && it->second.empty()) held_.erase(it);
     if (combo_.armed && !combo_.down[0] && !combo_.down[1]) {
         combo_.armed = false;
         comboHoldAt_ = -1;

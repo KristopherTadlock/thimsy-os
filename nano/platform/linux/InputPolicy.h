@@ -31,9 +31,10 @@
 // While silenced, the menu's input from every pad arrives only on the tap (docs/linux/controls.md
 // 4.8: thimsy-padd silences Thimsy Gamepad and every external pad's mirror): readTap() turns its
 // packets into struct input_event records, as Nano's evdev loop reads them. Each packet starts with
-// a pad record (type kTapPadRecord, code the player number: 1 is the built-in pad), which readTap
-// consumes: it reads the packet's face buttons by their print through nano/NanoAbxy.h with that
-// pad's own state (unswapTagged), as Nano's evdev loop reads each device, and says which player each
+// a pad record (type kTapPadRecord, code the player number: 1 is the built-in pad; value the pad's
+// code family, nano/NanoPadStandard.h's PadCodes), which readTap consumes: it reads the packet's face
+// buttons by their print, and its top and left buttons at their positions, through nano/NanoAbxy.h
+// with that pad's own state and family (setCodes, unswapTagged), as Nano's evdev loop reads each device, and says which player each
 // event came from. A summon record (type kTapSummonRecord, overlay.md 4.2) is passed through as an
 // event of that type for the overlay's summon handler. Reading the tap in
 // that loop is not done yet: it needs an edit to NanoMenuInput.cpp's pollInput outside the grab

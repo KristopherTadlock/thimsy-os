@@ -300,3 +300,25 @@ TEST_F(InputPolicyTest, PadRecordsNameThePlayerAndReadItsPrint) {
     EXPECT_EQ(evs[1].code, BTN_A);
     EXPECT_EQ(evs[1].value, 0);
 }
+
+TEST_F(InputPolicyTest, PadRecordsCarryEachPadsCodeFamily) {
+    // OA-76 Q10: the pad record's value is the pad's code family (NanoPadStandard.h's PadCodes). The
+    // ARC's top button (printed X, BTN_NORTH: Standard, 0) and an Xbox pad's (Y, 308 from xpad:
+    // XInput, 1) both read as BTN_NORTH; the Xbox pad's left button (X, 307) as BTN_WEST.
+    property_set("persist.gammaos.gamepad.abxy_swap", "0");
+    nanoabxy::forget(nanoabxy::tapKey(1));
+    nanoabxy::forget(nanoabxy::tapKey(2));
+    Tap tap(tapPath);
+    ASSERT_TRUE(tap.ok());
+    std::unique_ptr<LinuxInputPolicy> p = make();
+    p->silenceGamePad(true);
+    ASSERT_TRUE(tap.accept());
+    ASSERT_TRUE(tap.send({{kTapPadRecord, 1, 0}, {EV_MSC, MSC_SERIAL, 1}, {EV_KEY, BTN_NORTH, 1}, {EV_SYN, SYN_REPORT, 0}}));
+    ASSERT_TRUE(tap.send({{kTapPadRecord, 2, 1}, {EV_MSC, MSC_SERIAL, 2}, {EV_KEY, 308, 1}, {EV_SYN, SYN_REPORT, 0}}));
+    ASSERT_TRUE(tap.send({{kTapPadRecord, 2, 1}, {EV_MSC, MSC_SERIAL, 2}, {EV_KEY, 307, 1}, {EV_SYN, SYN_REPORT, 0}}));
+    std::vector<struct input_event> evs;
+    ASSERT_EQ(p->readTap(&evs), 9u);
+    EXPECT_EQ(evs[1].code, BTN_NORTH);
+    EXPECT_EQ(evs[4].code, BTN_NORTH);
+    EXPECT_EQ(evs[7].code, BTN_WEST);
+}

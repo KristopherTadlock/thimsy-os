@@ -46,7 +46,7 @@ uint16_t swappedFace(uint16_t code) {
     }
 }
 
-Layout computeLayout(const PadSpec& spec, const std::vector<std::optional<SourceCaps>>& caps) {
+Layout computeLayout(const PadSpec& spec, const std::vector<std::optional<SourceCaps>>& caps, bool mergeRoom) {
     Layout l;
     l.padAbs[ABS_X] = outRange(kStickMin, kStickMax);
     l.padAbs[ABS_Y] = outRange(kStickMin, kStickMax);
@@ -70,19 +70,87 @@ Layout computeLayout(const PadSpec& spec, const std::vector<std::optional<Source
             hat = true;
         }
     }
-    if (hat) {
-        l.padAbs[ABS_HAT0X] = outRange(kHatMin, kHatMax);
-        l.padAbs[ABS_HAT0Y] = outRange(kHatMin, kHatMax);
-    }
     for (const AxisMap& a : spec.axes) {
         l.padAbs[a.to] = a.trigger ? outRange(kTriggerMin, kTriggerMax) : outRange(kStickMin, kStickMax);
     }
     l.ff = spec.rumbleSource >= 0;
+    if (mergeRoom) {
+        // Room for a merged external pad (Merge Controllers): uinput cannot add capabilities once the
+        // device stands, so the pad has the standard set from the start, as gammapad's virtual pad
+        // has. An analog trigger of the merged pad becomes TL2/TR2 at half travel unless device.json
+        // gives the pad trigger axes (mergedRoutes).
+        for (uint16_t k : kStandardButtons) l.padKeys.insert(k);
+        if (!l.padAbs.count(ABS_RX)) l.padAbs[ABS_RX] = outRange(kStickMin, kStickMax);
+        if (!l.padAbs.count(ABS_RY)) l.padAbs[ABS_RY] = outRange(kStickMin, kStickMax);
+        hat = true;
+        l.ff = true;
+    }
+    if (hat) {
+        l.padAbs[ABS_HAT0X] = outRange(kHatMin, kHatMax);
+        l.padAbs[ABS_HAT0Y] = outRange(kHatMin, kHatMax);
+    }
     return l;
 }
 
-Merger::Merger(const PadSpec& spec, const std::vector<std::optional<SourceCaps>>& caps)
-    : spec_(spec), layout_(computeLayout(spec, caps)) {
+MergedRoutes mergedRoutes(const SourceCaps& caps, const Layout& layout, int source, android::bmap::PadCodes codes) {
+    namespace bmap = android::bmap;
+    MergedRoutes r;
+    for (uint16_t k : caps.keys) {
+        if (k >= BTN_DPAD_UP && k <= BTN_DPAD_RIGHT) {
+            r.buttons.push_back({k, Target{TargetKind::Hat, k}});
+            continue;
+        }
+        // By position (OA-76 Q10): the gamepad.rst code of the button's place on this pad.
+        uint16_t to = k;
+        const bmap::Phys p = bmap::physOf(codes, k);
+        const int standard = p == bmap::Phys::kCount ? -1 : bmap::standardEvdevOf(p);
+        if (standard >= 0) to = static_cast<uint16_t>(standard);
+        else if (k == KEY_BACK) to = BTN_SELECT;
+        else if (k == KEY_HOMEPAGE) to = BTN_MODE;
+        if (layout.padKeys.count(to)) r.buttons.push_back({k, Target{TargetKind::PadKey, to}});
+    }
+    auto stick = [&](uint16_t from, uint16_t to) {
+        if (!caps.abs.count(from) || !layout.padAbs.count(to)) return;
+        AxisMap a;
+        a.source = source;
+        a.code = from;
+        a.to = to;
+        r.axes.push_back(a);
+    };
+    stick(ABS_X, ABS_X);
+    stick(ABS_Y, ABS_Y);
+    const bool rightStickRxRy = caps.abs.count(ABS_RX) > 0;
+    if (rightStickRxRy) {
+        stick(ABS_RX, ABS_RX);
+        stick(ABS_RY, ABS_RY);
+    } else if (caps.abs.count(ABS_Z) && caps.abs.count(ABS_RZ)) {
+        stick(ABS_Z, ABS_RX);
+        stick(ABS_RZ, ABS_RY);
+    }
+    // The triggers: left, then right.
+    const uint16_t left = rightStickRxRy ? ABS_Z : ABS_BRAKE;
+    const uint16_t right = rightStickRxRy ? ABS_RZ : ABS_GAS;
+    auto trigger = [&](uint16_t from, uint16_t axisTo, uint16_t keyTo) {
+        if (!caps.abs.count(from)) return;
+        if (layout.padAbs.count(axisTo)) {
+            AxisMap a;
+            a.source = source;
+            a.code = from;
+            a.to = axisTo;
+            a.trigger = true;
+            r.axes.push_back(a);
+        } else if (layout.padKeys.count(keyTo)) {
+            r.triggerKeys.push_back({from, keyTo});
+        }
+    };
+    trigger(left, ABS_Z, BTN_TL2);
+    trigger(right, ABS_RZ, BTN_TR2);
+    r.hat = caps.abs.count(ABS_HAT0X) && caps.abs.count(ABS_HAT0Y) && layout.padAbs.count(ABS_HAT0X);
+    return r;
+}
+
+Merger::Merger(const PadSpec& spec, const std::vector<std::optional<SourceCaps>>& caps, bool mergeRoom)
+    : spec_(spec), layout_(computeLayout(spec, caps, mergeRoom)) {
     for (uint16_t k : layout_.padKeys) slots_.push_back({Dev::Pad, EV_KEY, k, 0});
     for (const auto& a : layout_.padAbs) {
         int32_t rest = isTriggerOut(a.first) ? kTriggerMin : 0;
@@ -101,16 +169,25 @@ Merger::Merger(const PadSpec& spec, const std::vector<std::optional<SourceCaps>>
             if (it != caps[a.source]->abs.end()) node = &it->second;
         }
         ax.range = resolveRange(a.cal, node, a.invert, a.trigger);
-        axisRoutes_[{a.source, a.code}].push_back(axes_.size());
         axes_.push_back(ax);
     }
+    rebuildAxisRoutes();
     if (spec_.passThrough) passSource_ = inputSourceOf(spec_);
 
-    pending_.resize(spec_.sources.size());
-    dropping_.assign(spec_.sources.size(), false);
-    needsSync_.assign(spec_.sources.size(), false);
+    mergeRoom_ = mergeRoom;
+    sourceCount_ = static_cast<int>(spec_.sources.size()) + (mergeRoom ? 1 : 0);
+    pending_.resize(sourceCount_);
+    dropping_.assign(sourceCount_, false);
+    needsSync_.assign(sourceCount_, false);
     shownLive_ = neutral();
     shownTap_ = neutral();
+    pressTagLive_.assign(slots_.size(), 0);
+    pressTagTap_.assign(slots_.size(), 0);
+}
+
+void Merger::rebuildAxisRoutes() {
+    axisRoutes_.clear();
+    for (size_t i = 0; i < axes_.size(); ++i) axisRoutes_[{axes_[i].map.source, axes_[i].map.code}].push_back(i);
 }
 
 std::vector<int32_t> Merger::neutral() const {
@@ -143,6 +220,7 @@ void Merger::apply(const SourceEvent& ev) {
         } else if (ev.value == 0) {
             held_.erase(in);
             suppressed_.erase(in);
+            adopted_.erase(in);
         }
         // 2 is autorepeat: the held state already says it.
     } else if (ev.type == EV_ABS) {
@@ -154,11 +232,33 @@ void Merger::apply(const SourceEvent& ev) {
             slotIndex_.count({EV_ABS, ev.code})) {
             passHat_[ev.code] = std::max(-1, std::min(1, ev.value));
         }
+        if (merged_ && ev.source == mergedSource()) {
+            if (mergedHatRouted_ && (ev.code == ABS_HAT0X || ev.code == ABS_HAT0Y)) {
+                mergedHat_[ev.code] = std::max(-1, std::min(1, ev.value));
+            }
+            // An analog trigger played as a key: a press at kTriggerPress, a release below
+            // kTriggerRelease, held and suppressed like any button (its input code is above KEY_MAX).
+            for (TriggerKey& t : triggerKeys_) {
+                if (t.abs != ev.code) continue;
+                const int32_t v = scaleTrigger(t.range, ev.value);
+                const Input in{ev.source, static_cast<uint16_t>(kTriggerKeyBase + t.abs)};
+                if (!t.down && v >= kTriggerPress) {
+                    t.down = true;
+                    held_.insert(in);
+                } else if (t.down && v < kTriggerRelease) {
+                    t.down = false;
+                    held_.erase(in);
+                    suppressed_.erase(in);
+                    adopted_.erase(in);
+                }
+            }
+        }
     }
 }
 
-std::vector<int32_t> Merger::desired() const {
+std::vector<int32_t> Merger::desired(std::vector<int>* tags) const {
     std::vector<int32_t> v = neutral();
+    if (tags) tags->assign(slots_.size(), 0);
     auto set = [&](uint16_t type, uint16_t code, int32_t value) {
         auto it = slotIndex_.find({type, code});
         if (it != slotIndex_.end()) v[it->second] = value;
@@ -174,6 +274,14 @@ std::vector<int32_t> Merger::desired() const {
                 right |= t.code == BTN_DPAD_RIGHT;
             } else if (!(t.kind == TargetKind::PadKey && withheld_.count(t.code))) {
                 set(EV_KEY, t.code, 1);
+                // The face button's tag: the merged pad's own, unless a built-in source holds the same
+                // button too (held_ is ordered by source, and the merged pad's index is the last).
+                if (tags && t.kind == TargetKind::PadKey && isFaceButton(t.code)) {
+                    auto it = slotIndex_.find({EV_KEY, t.code});
+                    if (it != slotIndex_.end() && (*tags)[it->second] == 0) {
+                        (*tags)[it->second] = in.first == mergedSource() ? mergedTag_ : faceTag_;
+                    }
+                }
             }
         }
     }
@@ -181,18 +289,29 @@ std::vector<int32_t> Merger::desired() const {
     int32_t hy = (down ? 1 : 0) - (up ? 1 : 0);
     if (hx == 0 && passHat_.count(ABS_HAT0X)) hx = passHat_.at(ABS_HAT0X);
     if (hy == 0 && passHat_.count(ABS_HAT0Y)) hy = passHat_.at(ABS_HAT0Y);
+    if (hx == 0 && mergedHat_.count(ABS_HAT0X)) hx = mergedHat_.at(ABS_HAT0X);
+    if (hy == 0 && mergedHat_.count(ABS_HAT0Y)) hy = mergedHat_.at(ABS_HAT0Y);
     set(EV_ABS, ABS_HAT0X, hx);
     set(EV_ABS, ABS_HAT0Y, hy);
+    // Axes in their order: the built-in pad's (device.json's) come first, so where the merged pad
+    // drives the same output it wins while it is off its rest, and the built-in stick otherwise.
     for (const Axis& a : axes_) {
         if (!a.raw) continue;
-        set(EV_ABS, a.map.to, a.map.trigger ? scaleTrigger(a.range, *a.raw) : scaleStick(a.range, *a.raw));
+        const int32_t out = a.map.trigger ? scaleTrigger(a.range, *a.raw) : scaleStick(a.range, *a.raw);
+        auto it = slotIndex_.find({EV_ABS, a.map.to});
+        if (it == slotIndex_.end()) continue;
+        if (a.map.source == mergedSource() && out == slots_[it->second].neutral) continue;
+        v[it->second] = out;
     }
     if (swap_) {
         // Pairwise, and only where the pad has both buttons of a pair.
         for (uint16_t a : {static_cast<uint16_t>(BTN_SOUTH), static_cast<uint16_t>(BTN_NORTH)}) {
             auto ia = slotIndex_.find({EV_KEY, a});
             auto ib = slotIndex_.find({EV_KEY, swappedFace(a)});
-            if (ia != slotIndex_.end() && ib != slotIndex_.end()) std::swap(v[ia->second], v[ib->second]);
+            if (ia != slotIndex_.end() && ib != slotIndex_.end()) {
+                std::swap(v[ia->second], v[ib->second]);
+                if (tags) std::swap((*tags)[ia->second], (*tags)[ib->second]);
+            }
         }
     }
     return v;
@@ -201,6 +320,7 @@ std::vector<int32_t> Merger::desired() const {
 std::set<uint16_t> Merger::physicalKeys() const {
     std::set<uint16_t> keys;
     for (const Input& in : held_) {
+        if (adopted_.count(in)) continue;  // held when its pad came: no press the hook hears
         for (const Target& t : routesOf(in)) {
             if (t.kind == TargetKind::PadKey) keys.insert(t.code);
         }
@@ -229,8 +349,10 @@ void Merger::noteEdges() {
     }
 }
 
-void Merger::emitTo(const std::vector<int32_t>& target, bool tap, std::vector<OutEvent>* out) {
+void Merger::emitTo(const std::vector<int32_t>& target, const std::vector<int>* tags, bool tap,
+                    std::vector<OutEvent>* out) {
     std::vector<int32_t>& shown = tap ? shownTap_ : shownLive_;
+    std::vector<int>& pressTag = tap ? pressTagTap_ : pressTagLive_;
     bool padChanged = false, keysChanged = false;
     // Pad slots come before keyboard slots, so one pass keeps each device's events together.
     for (Dev dev : {Dev::Pad, Dev::Keys}) {
@@ -238,7 +360,16 @@ void Merger::emitTo(const std::vector<int32_t>& target, bool tap, std::vector<Ou
             if (slots_[i].dev != dev || shown[i] == target[i]) continue;
             shown[i] = target[i];
             if (faceTag_ != 0 && dev == Dev::Pad && slots_[i].type == EV_KEY && isFaceButton(slots_[i].code)) {
-                out->push_back({tap ? Dev::Tap : dev, EV_MSC, MSC_SERIAL, faceTag_});
+                // A press carries its source's tag; its release the tag it went down with.
+                int tag = faceTag_;
+                if (target[i] != 0) {
+                    if (tags && (*tags)[i] != 0) tag = (*tags)[i];
+                    pressTag[i] = tag;
+                } else if (pressTag[i] != 0) {
+                    tag = pressTag[i];
+                    pressTag[i] = 0;
+                }
+                out->push_back({tap ? Dev::Tap : dev, EV_MSC, MSC_SERIAL, tag});
             }
             out->push_back({tap ? Dev::Tap : dev, slots_[i].type, slots_[i].code, target[i]});
             (dev == Dev::Pad ? padChanged : keysChanged) = true;
@@ -251,7 +382,9 @@ void Merger::emitTo(const std::vector<int32_t>& target, bool tap, std::vector<Ou
 
 void Merger::flush(std::vector<OutEvent>* out) {
     noteEdges();
-    emitTo(desired(), intercept_, out);
+    std::vector<int> tags;
+    const std::vector<int32_t> target = desired(&tags);
+    emitTo(target, &tags, intercept_, out);
 }
 
 void Merger::suppressHeld() {
@@ -259,7 +392,8 @@ void Merger::suppressHeld() {
 }
 
 void Merger::process(const SourceEvent& ev, std::vector<OutEvent>* out) {
-    if (ev.source < 0 || ev.source >= static_cast<int>(spec_.sources.size())) return;
+    if (!validSource(ev.source)) return;
+    if (ev.source == mergedSource() && !merged_) return;
     size_t s = static_cast<size_t>(ev.source);
     if (ev.type == EV_SYN && ev.code == SYN_DROPPED) {
         pending_[s].clear();
@@ -282,29 +416,43 @@ void Merger::process(const SourceEvent& ev, std::vector<OutEvent>* out) {
     if (ev.type == EV_KEY || ev.type == EV_ABS) pending_[s].push_back(ev);
 }
 
-bool Merger::needsSync(int source) const {
-    return source >= 0 && source < static_cast<int>(needsSync_.size()) && needsSync_[source];
-}
+bool Merger::needsSync(int source) const { return validSource(source) && needsSync_[source]; }
 
 void Merger::syncSource(int source, const std::set<uint16_t>& keysDown,
-                        const std::map<uint16_t, int32_t>& abs, std::vector<OutEvent>* out) {
-    if (source < 0 || source >= static_cast<int>(spec_.sources.size())) return;
+                        const std::map<uint16_t, int32_t>& abs, std::vector<OutEvent>* out, bool adopt) {
+    if (!validSource(source)) return;
+    if (source == mergedSource() && !merged_) return;
     pending_[source].clear();
     dropping_[source] = false;
     needsSync_[source] = false;
     for (auto it = held_.begin(); it != held_.end();) {
         if (it->first == source && !keysDown.count(it->second)) {
             suppressed_.erase(*it);
+            adopted_.erase(*it);
             it = held_.erase(it);
         } else {
             ++it;
         }
+    }
+    if (source == mergedSource()) {
+        // The triggers' keys were let go above; the axes' values below press them again.
+        for (TriggerKey& t : triggerKeys_) t.down = false;
     }
     for (uint16_t code : keysDown) {
         Input in{source, code};
         if (routed(in)) held_.insert(in);
     }
     for (const auto& a : abs) apply({source, EV_ABS, a.first, a.second, 0});
+    if (adopt) {
+        // The pad's place changed with these held (a dock, a promotion, the Merge Controllers row
+        // pressed on this pad): the device it left let them go, and they are no press here, to the
+        // game or the hotkey layer, until they are released and pressed again. Axes go on as they are.
+        for (const Input& in : held_) {
+            if (in.first != source) continue;
+            suppressed_.insert(in);
+            adopted_.insert(in);
+        }
+    }
     flush(out);
 }
 
@@ -317,14 +465,15 @@ void Merger::attachSource(int source, const SourceCaps& caps) {
     }
 }
 
-void Merger::dropSource(int source, std::vector<OutEvent>* out) {
-    if (source < 0 || source >= static_cast<int>(spec_.sources.size())) return;
+void Merger::dropSource(int source, std::vector<OutEvent>* out, std::set<uint16_t>* gone) {
+    if (!validSource(source)) return;
     pending_[source].clear();
     dropping_[source] = false;
     needsSync_[source] = false;
     for (auto it = held_.begin(); it != held_.end();) {
         if (it->first == source) {
             suppressed_.erase(*it);
+            adopted_.erase(*it);
             it = held_.erase(it);
         } else {
             ++it;
@@ -334,12 +483,78 @@ void Merger::dropSource(int source, std::vector<OutEvent>* out) {
         if (a.map.source == source) a.raw.reset();
     }
     if (source == passSource_) passHat_.clear();
+    if (source == mergedSource()) {
+        mergedHat_.clear();
+        for (TriggerKey& t : triggerKeys_) t.down = false;
+    }
+    if (gone) {
+        // The source went, not its keys: the pad keys only it held leave the hook's view without a
+        // release edge (no tap of a function button held as its pad went), and are reported here.
+        const std::set<uint16_t> now = physicalKeys();
+        for (uint16_t c : physical_) {
+            if (now.count(c)) continue;
+            gone->insert(c);
+            withheld_.erase(c);
+        }
+        physical_ = now;
+    }
     flush(out);
+}
+
+bool Merger::attachMerged(const SourceCaps& caps, int faceTag, android::bmap::PadCodes codes,
+                          std::vector<OutEvent>* out) {
+    if (!mergeRoom_) return false;
+    if (merged_) detachMerged(out);
+    const int m = mergedSource();
+    const MergedRoutes r = mergedRoutes(caps, layout_, m, codes);
+    for (const auto& b : r.buttons) buttonRoutes_[{m, b.first}].push_back(b.second);
+    for (const AxisMap& a : r.axes) {
+        Axis ax;
+        ax.map = a;
+        auto it = caps.abs.find(a.code);
+        ax.range = resolveRange(a.cal, it == caps.abs.end() ? nullptr : &it->second, a.invert, a.trigger);
+        axes_.push_back(ax);
+    }
+    rebuildAxisRoutes();
+    triggerKeys_.clear();
+    for (const auto& t : r.triggerKeys) {
+        TriggerKey k;
+        k.abs = t.first;
+        auto it = caps.abs.find(t.first);
+        k.range = resolveRange(Calibration{}, it == caps.abs.end() ? nullptr : &it->second, false, true);
+        triggerKeys_.push_back(k);
+        buttonRoutes_[{m, static_cast<uint16_t>(kTriggerKeyBase + t.first)}].push_back(
+                Target{TargetKind::PadKey, t.second});
+    }
+    mergedHatRouted_ = r.hat;
+    mergedHat_.clear();
+    mergedTag_ = faceTag;
+    merged_ = true;
+    pending_[m].clear();
+    dropping_[m] = false;
+    needsSync_[m] = false;
+    return true;
+}
+
+void Merger::detachMerged(std::vector<OutEvent>* out, std::set<uint16_t>* gone) {
+    if (!merged_) return;
+    const int m = mergedSource();
+    dropSource(m, out, gone);  // what it held let go, its axes at rest, while its routes still say where
+    for (auto it = buttonRoutes_.begin(); it != buttonRoutes_.end();) {
+        it = it->first.first == m ? buttonRoutes_.erase(it) : std::next(it);
+    }
+    axes_.erase(std::remove_if(axes_.begin(), axes_.end(), [m](const Axis& a) { return a.map.source == m; }),
+                axes_.end());
+    rebuildAxisRoutes();
+    triggerKeys_.clear();
+    mergedHatRouted_ = false;
+    mergedHat_.clear();
+    merged_ = false;
 }
 
 void Merger::setIntercept(bool on, std::vector<OutEvent>* out) {
     if (on == intercept_) return;
-    emitTo(neutral(), intercept_, out);  // the stream being left: all released, centred
+    emitTo(neutral(), nullptr, intercept_, out);  // the stream being left: all released, centred
     intercept_ = on;
     suppressHeld();
     flush(out);  // the stream taking over: axes where they are, held buttons not pressed

@@ -10,14 +10,23 @@
 //
 //   device PATH                         device.json, relative to the trace's directory
 //   node LABEL name="..." [phys="..."] [uniq="..."] [bus=N] [vendor=N] [product=N] [version=N]
-//             [virtual=1] [path=...]    a node as EVIOCGNAME and friends report it; virtual=1: its
+//             [driver=NAME] [virtual=1] [path=...] [late=1]
+//                                       a node as EVIOCGNAME and friends report it; driver=: the
+//                                       kernel driver sysfs names for it (xpad, playstation,
+//                                       microsoft...), which with its ids gives its code family
+//                                       (core/PadClass.h's padCodesOf); virtual=1: its
 //                                       sysfs device is uinput's; path=: its real sysfs path, which
 //                                       decides that (isUinputPath: /devices/virtual/input/ is
-//                                       uinput, /devices/virtual/misc/uhid/ a Bluetooth LE pad)
+//                                       uinput, /devices/virtual/misc/uhid/ a Bluetooth LE pad);
+//                                       late=1: not there at start, it comes with a plug line
+//   monitor 1|0                         a monitor connected at start (default 0): with the display
+//                                       mode, docked (Merge Controllers, nano/NanoPadMerge.h)
 //   caps LABEL keys CODE...             its EV_KEY codes
 //   caps LABEL abs CODE MIN MAX [FUZZ FLAT]
 //   caps LABEL ff FF_RUMBLE
 //   caps LABEL props N...               its INPUT_PROP_* bits, by number
+//   leds LABEL [NAME...]                the LED class names in the leds/ directory the daemon finds
+//                                       above the node (as the kernel names them; none: an empty list)
 //   <ms> LABEL TYPE CODE VALUE          an event from a node (names or numbers)
 //   <ms> intercept 1|0                  sys.thimsy.padd.intercept "1" or "" in the store
 //   <ms> swap 1|0                       ABXY Swap (persist.gammaos.gamepad.abxy_swap) in the store
@@ -27,28 +36,40 @@
 //                                       change wakes the daemon.
 //   <ms> sync LABEL [CODE...] [ABS_CODE=VALUE...]   the node's whole state (after SYN_DROPPED)
 //   <ms> gone LABEL                     the node went away (unplugged, or its read failed)
+//   <ms> plug LABEL                     a late node comes (hot-plug): an external pad is placed
+//   <ms> monitor 1|0                    a monitor connected or disconnected (a DRM hotplug)
 //   <ms> ff upload ID STRONG WEAK LENGTH_MS [DELAY_MS]
 //   <ms> ff play ID COUNT | ff stop ID | ff erase ID | ff gain GAIN
 //
 // Header statements come before the first timed one. Then each node is matched against the
 // pad's sources (pickSource); a LABEL with no node line that equals a source id is that source.
-// A node that is no source is classified (core/PadClass.h): an external pad gets a mirror with the
-// router's lowest free player number, anything else is ignored. Output lines:
+// A node that is no source is classified (core/PadClass.h): an external pad is placed by the
+// router once Thimsy Gamepad stands (in node order): its mirror with the lowest free player number,
+// or merged into Thimsy Gamepad (Merge Controllers); anything else is ignored. Output lines:
 //
-//   setup ...                           the virtual devices padd would create (pad, keys, p<N>)
+//   [<ms>] setup ...                    the virtual devices padd would create (pad, keys, p<N>)
 //   [<ms>] bind LABEL -> SOURCE | [<ms>] ignore LABEL: why  (with <ms> when first seen in an event)
-//   mirror LABEL -> p<N>                an external pad and its mirror's player number
+//   [<ms>] mirror LABEL -> p<N>         an external pad gets its mirror, with that player number
+//   [<ms>] merge LABEL -> p1            an external pad is merged into Thimsy Gamepad (player 1)
+//   <ms> unmerge LABEL                  it no longer is (gone, undocked, the switch off)
 //   <ms> pad|keys|tap TYPE CODE VALUE   events on the virtual devices or the intercept tap
 //   <ms> p<N>|p<N>-tap TYPE CODE VALUE  events on a mirror, or on the tap from it
-//   <ms> unmirror LABEL (p<N>)          a mirrored pad went away; its number is free again
+//   <ms> unmirror LABEL (p<N>)          a pad's mirror goes (the pad went away, or it is merged)
+//   [<ms>] led LABEL -> p<N>: LED/FILE="VALUE"; ... | none
+//                                       the pad's LEDs asked to show its player (its number changed),
+//                                       the writes nano/NanoPadLights.h gives for its leds line; only
+//                                       for a node with a leds line
+//   <ms> abandon LABEL                  a pad whose mirror could not be made is let go
 //   <ms> chord summon S|hotkey NAME|quit|emergency player N   what the hotkey layer did
 //   [<ms>] set KEY="VALUE"              a store write: the summon keys Nano's overlay reads, the
 //                                       quit request, intercept cleared, sys.thimsy.padd.player.<N>
 //                                       (no event node in a replay: "-"); a write to a watched key
 //                                       applies the settings again once the statement is done
 //   <ms> tap summon S player N seq Q    the tap's summon record
-//   <ms> vib SOURCE on strong=S weak=W for=MS | <ms> vib SOURCE off
-//   <ms> intercept on|off | <ms> swap on|off | <ms> game on|off
+//   <ms> vib TARGET on strong=S weak=W for=MS | <ms> vib TARGET off
+//                                       TARGET: the rumble source's id (the built-in motor; "-"
+//                                       without one), merged:LABEL, direct:NAME or none
+//   <ms> intercept on|off | <ms> swap on|off | <ms> game on|off | <ms> monitor on|off
 #pragma once
 
 #include <iosfwd>

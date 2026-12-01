@@ -1,36 +1,27 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Thimsy OS contributors
 //
-// Player numbers for padd's devices (docs/linux/controls.md 4.7), as Android's InputReader numbers
-// controllers with gammapad off: the built-in pad (Thimsy Gamepad) is player 1, and each external
-// pad takes the lowest free number when it is added and gives it back when it goes. Pure.
+// Player numbers for padd's devices (docs/linux/controls.md 4.7 and 4.11). Which pad has which
+// number is nano/NanoPadMerge.h's PlayerPlan, the rule gammapad shares (OA-72, OA-73), which the
+// Router keeps: the built-in pad (Thimsy Gamepad) is player 1; with Merge Controllers on, the first
+// external controller is merged into it and is player 1 too; every other external pad takes the
+// lowest free number of 2 or more when it is added, and whenever the merged pad changes (merge turned
+// on or off, a promotion) the others are numbered 2 to N again with no gap ("the rest are players
+// 2 - N"). Pure.
 //
 // padd publishes the numbers: in each device's phys ("thimsy-padd/p<N>/...") and as
-// sys.thimsy.padd.player.<N> (playerValue), which the launch reads to pin RetroArch's ports.
+// sys.thimsy.padd.player.<N> (playerValue), which the launch reads to pin RetroArch's ports, and the
+// merged pad as sys.thimsy.padd.merged.
 #pragma once
 
-#include <set>
 #include <string>
 
 #include "thimsy/padd_protocol.h"
 
 namespace padd {
 
-class Players {
- public:
-    static constexpr int kBuiltIn = 1;
-
-    Players() { taken_.insert(kBuiltIn); }
-
-    // The lowest free number (2 or more: 1 is the built-in pad's).
-    int take();
-    // Gives a number back; the built-in pad's is kept.
-    void give(int player);
-    bool taken(int player) const { return taken_.count(player) > 0; }
-    const std::set<int>& all() const { return taken_; }
-
- private:
-    std::set<int> taken_;
+struct Players {
+    static constexpr int kBuiltIn = 1;  // Thimsy Gamepad, and the merged pad
 };
 
 // The value of sys.thimsy.padd.player.<N>: "<event node> <vendor>:<product> <name>" (vendor and

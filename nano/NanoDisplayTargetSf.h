@@ -30,28 +30,14 @@
 #include <vector>
 
 #include "NanoDisplayTarget.h"
+#include "NanoMonitor.h"
 
 namespace android {
 namespace nanodisplay {
 
-// A DisplayPort or HDMI connector reports a monitor connected.
-inline bool monitorConnected() {
-    DIR* d = opendir("/sys/class/drm");
-    if (!d) return false;
-    bool found = false;
-    while (struct dirent* e = readdir(d)) {
-        const std::string name = e->d_name;
-        if (name.find("-DP-") == std::string::npos && name.find("-HDMI-") == std::string::npos) continue;
-        char status[16] = {0};
-        if (FILE* f = fopen(("/sys/class/drm/" + name + "/status").c_str(), "r")) {
-            if (fgets(status, sizeof(status), f) == nullptr) status[0] = 0;
-            fclose(f);
-        }
-        if (std::string(status).rfind("connected", 0) == 0) { found = true; break; }
-    }
-    closedir(d);
-    return found;
-}
+// A DisplayPort or HDMI connector reports a monitor connected (NanoMonitor.h, which thimsy-padd on
+// Linux and the Merge Controllers row use too).
+inline bool monitorConnected() { return nanomonitor::monitorConnected(); }
 
 // A device with two panels: Nano draws on a chosen port, or the dual-stack screens are on.
 inline bool twoPanels() {

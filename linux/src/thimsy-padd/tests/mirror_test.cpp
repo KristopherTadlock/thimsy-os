@@ -9,6 +9,8 @@
 #include <linux/input.h>
 
 #include <memory>
+#include <set>
+#include <vector>
 
 #include "gtest/gtest.h"
 #include "padd_test_util.h"
@@ -183,4 +185,59 @@ TEST(Mirror, TheHookWithholdsAPressAndItsRelease) {
     m.setSwap(true, &out);
     feed(m, {{EV_KEY, BTN_SOUTH, 1}});
     EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_TL, true}, {BTN_MODE, true}, {BTN_MODE, false}, {BTN_SOUTH, true}}));
+}
+
+// OA-76 Q10: ABXY Swap by position in each pad's own codes (nano/NanoPadStandard.h's families). An
+// Xbox One S pad on its first Bluetooth firmware (045e:02e0) sends X (the left button) as 306, Y (the
+// top) as 307 and LB as 308: its 306 and 307 swap, and its LB is no face button, passed untagged.
+TEST(Mirror, SwapByPositionInThePadsOwnCodes) {
+    SourceCaps legacy;
+    legacy.keys = {KEY_MENU, BTN_SOUTH, BTN_EAST, BTN_C, BTN_NORTH, BTN_WEST, BTN_Z, BTN_TL, BTN_TR};
+    Mirror m(legacy, kTagXbox, android::bmap::PadCodes::XboxBtLegacy);
+    EXPECT_EQ(m.codes(), android::bmap::PadCodes::XboxBtLegacy);
+    std::vector<OutEvent> out;
+    m.setSwap(true, &out);
+    EXPECT_TRUE(out.empty());
+    EXPECT_EQ(feed(m, {{EV_KEY, BTN_WEST, 1}}), (Strings{"pad BTN_WEST 1", "pad SYN_REPORT 0"}));  // its LB
+    EXPECT_EQ(feed(m, {{EV_KEY, BTN_WEST, 0}}), (Strings{"pad BTN_WEST 0", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, {{EV_KEY, BTN_C, 1}}), (Strings{"pad MSC_SERIAL 2", "pad BTN_NORTH 1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, {{EV_KEY, BTN_C, 0}}), (Strings{"pad MSC_SERIAL 2", "pad BTN_NORTH 0", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, {{EV_KEY, BTN_SOUTH, 1}}), (Strings{"pad MSC_SERIAL 2", "pad BTN_EAST 1", "pad SYN_REPORT 0"}));
+    // Swap off with A held: let go on the swapped code and pressed on its own, in one batch.
+    out.clear();
+    m.setSwap(false, &out);
+    EXPECT_EQ(padd_test::fmt(out), (Strings{"pad MSC_SERIAL 2", "pad BTN_SOUTH 1", "pad MSC_SERIAL 2", "pad BTN_EAST 0",
+                                            "pad SYN_REPORT 0"}));
+    // An xpad pad (XInput: X is 307, Y 308) swaps the same codes as a gamepad.rst pad.
+    Mirror x(ds4(), kTagXbox, android::bmap::PadCodes::XInput);
+    x.setSwap(true, &out);
+    EXPECT_EQ(feed(x, {{EV_KEY, BTN_NORTH, 1}}), (Strings{"pad MSC_SERIAL 2", "pad BTN_WEST 1", "pad SYN_REPORT 0"}));
+}
+
+// The mirror's first sync adopts the pad (core/Router.h: a pad unmerged, renumbered, or the Merge
+// Controllers row pressed on it): a button held then is no press on the mirror, nor to the hotkey
+// layer, until it is let go and pressed again. Its stick goes on where it is.
+TEST(Mirror, KeysHeldWhenThePadIsAdoptedAreNoPress) {
+    Mirror m(ds4(), kTagXbox);
+    std::vector<KeyEdge> seen;
+    m.setKeyHook([&](const std::vector<KeyEdge>& edges) {
+        seen.insert(seen.end(), edges.begin(), edges.end());
+        return std::set<uint16_t>{};
+    });
+    std::vector<OutEvent> out;
+    m.sync({BTN_SOUTH, BTN_MODE}, {{ABS_X, 200}}, &out, /*adopt=*/true);
+    EXPECT_EQ(padd_test::fmt(out), (Strings{"pad ABS_X 200", "pad SYN_REPORT 0"}));
+    EXPECT_TRUE(seen.empty());
+    EXPECT_EQ(feed(m, {{EV_KEY, BTN_SOUTH, 0}, {EV_KEY, BTN_MODE, 0}}), Strings{});
+    EXPECT_TRUE(seen.empty());
+    EXPECT_EQ(feed(m, {{EV_KEY, BTN_SOUTH, 1}}), (Strings{"pad MSC_SERIAL 2", "pad BTN_SOUTH 1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_SOUTH, true}}));
+    // Intercept turned on and off with an adopted key still held: still nothing when it goes.
+    Mirror n(ds4(), kTagXbox);
+    out.clear();
+    n.sync({BTN_TL}, {}, &out, /*adopt=*/true);
+    n.setIntercept(true, &out);
+    n.setIntercept(false, &out);
+    EXPECT_EQ(padd_test::fmt(out), Strings{});
+    EXPECT_EQ(feed(n, {{EV_KEY, BTN_TL, 0}}), Strings{});
 }

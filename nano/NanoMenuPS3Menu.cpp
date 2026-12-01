@@ -95,6 +95,8 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include <utils/Log.h>
 
 #include "NanoButtonMap.h"
+#include "NanoMonitor.h"
+#include "NanoPadMerge.h"
 
 namespace android {
 
@@ -2039,6 +2041,10 @@ void NanoMenu::buildQuickDeviceSubmenu(Ps3Level& out) {
 static const char* const kAbxySwapDesc =
     "With Controller Enable on, games get every controller's face buttons by position: the bottom button is A, as on an Xbox controller. ABXY Swap swaps A with B and X with Y on every controller. The menus still take the printed A to confirm.";
 
+// Merge Controllers (NanoPadMerge.h); NanoMenuPS3Data.h's Gamepad Settings row says the same.
+static const char* const kMergeControllersDesc =
+    "On: the built-in controls and the first controller connected play together as player 1, and other controllers are players 2 and up. Off: every controller is its own player. On by itself while docked; a change here is kept for docked or handheld play.";
+
 // Quick Menu > Controller.
 void NanoMenu::buildQuickControllerSubmenu(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Controller";
@@ -2046,6 +2052,9 @@ void NanoMenu::buildQuickControllerSubmenu(Ps3Level& out) {
                   fnText("Off: the controller reaches apps as a plain gamepad, with no browser controls or "
                          "Start + Select hotkeys. The %s button still works. On again after a restart.").c_str());
     quickLeafItem(out.items, "ABXY Swap",          nullptr, 5, "abxy", kAbxySwapDesc);
+    // The owner's Merge Controllers toggle (OA-76 Q1), as in Gamepad Settings > Controllers. "merge"
+    // is the spec persist.gammaos.qs.blacklist would name it by (no Quick Settings tile has it).
+    quickLeafItem(out.items, "Merge Controllers",  nullptr, 5, "merge", kMergeControllersDesc);
     quickLeafItem(out.items, "DPAD/Analog Swap",   nullptr, 5, "dpadAnalogToggle");
     quickLeafItem(out.items, "Global Sensitivity", nullptr, 5, "analogsensitivity");
     quickLeafItem(out.items, "Invert Left Stick",  nullptr, 5, "analogaxis");
@@ -9895,7 +9904,10 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     // matches the init =1 trigger, so the daemon would never start. (Matches the
     // transform toggles below, which were already fixed to 0/1.)
     {"Controller Enable", SettingSource::kProp, "persist.gammaos.gamepad.enable", "0", "0:Off,1:On"},
-    {"Merge Controllers", SettingSource::kProp, "persist.gammaos.gamepad.merge", "1", "0:Off,1:On"},
+    // Merge Controllers (NanoPadMerge.h, OA-76 Q1): one row over two keys, docked and handheld. The
+    // key here is the docked one, which says whether the platform supports the row; the value is
+    // read from and written to the key of the state the device is in (isMergeRow below).
+    {"Merge Controllers", SettingSource::kProp, padmerge::kMergeDockedKey, "1", "0:Off,1:On"},
     {"Hide Source Device", SettingSource::kProp, "persist.gammaos.gamepad.hide_source", "1", "0:Off,1:On"},
     // Gamepad transform props are read by the gammapad daemon via GetIntProperty,
     // so they MUST be stored as 0/1 (a "true"/"false" string parses to 0 = Off and
@@ -10443,10 +10455,35 @@ void NanoMenu::eqPreviewTick() {
     tryStartEqPreviewAsync();
 }
 
+// Docked, for the Merge Controllers row (NanoPadMerge.h): a monitor connected (NanoMonitor.h) in
+// Docked mode. The row's value is drawn every frame, so the connectors are read at most once a
+// second; fresh reads them now (a write).
+static bool mergeRowDocked(bool fresh = false) {
+    static std::atomic<int64_t> lastMs{-1};
+    static std::atomic<bool> last{false};
+    const int64_t now = uptimeMillis();
+    if (fresh || lastMs.load() < 0 || now - lastMs.load() >= 1000) {
+        last = padmerge::docked(nanomonitor::monitorConnected(),
+                                readSettingValue(SettingSource::kProp, padmerge::kDisplayModeKey, "docked"));
+        lastMs = now;
+    }
+    return last.load();
+}
+
+// The Merge Controllers row: one binding over the docked and the handheld key. Its value is the one
+// in effect now, and a change is kept for the state the device is in (the owner, OA-76 Q1: merged
+// when docked; the player's toggle changes it either way).
+static bool isMergeRow(const Ps3SettingBinding* b) { return b && !strcmp(b->label, "Merge Controllers"); }
+static const char* mergeRowKey(bool fresh = false) { return padmerge::mergeKeyFor(mergeRowDocked(fresh)); }
+
 // Cached current value for a binding. Read once per leaf (a settings get / prop
 // read) then served from mPs3BindCache so the per-frame drawList stays cheap;
 // updated on commit.
 std::string NanoMenu::ps3BoundValue(const Ps3SettingBinding* b) {
+    if (isMergeRow(b)) {   // never cached: the dock state picks the key
+        const bool docked = mergeRowDocked();
+        return readSettingValue(b->source, padmerge::mergeKeyFor(docked), padmerge::mergeDefaultText(docked));
+    }
     auto it = mPs3BindCache.find(b->label);
     if (it != mPs3BindCache.end()) return it->second;
     std::string v = readSettingValue(b->source, b->key, b->def);
@@ -12718,7 +12755,8 @@ void NanoMenu::closePs3Dialog(bool apply) {
                 if (mPs3DlgSel >= 0 && mPs3DlgSel < (int)opts.size()) {
                     const std::string v = opts[mPs3DlgSel].value;
                     hotkeyTakeButton(b, v);
-                    writeSettingValue(b->source, b->key, v);
+                    // Merge Controllers: the key of the dock state the device is in now (isMergeRow).
+                    writeSettingValue(b->source, isMergeRow(b) ? mergeRowKey(true) : b->key, v);
                     esdeStoreSettingChanged(b->key);   // one ES-DE has too goes to its es_settings.xml
                     mPs3BindCache[b->label] = v;
                     for (const auto& o : kPs3Bindings)   // other rows on the same setting (DPAD/Analog Swap)

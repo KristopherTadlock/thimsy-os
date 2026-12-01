@@ -9,8 +9,14 @@ Q14). Design: `docs/linux/IMPLEMENTATION.md` F.2, decisions D23, I12, I13. Insta
 
 What it does for every pad, the built-in one and each mirror alike:
 
-- **ABXY Swap** (`persist.gammaos.gamepad.abxy_swap`): `BTN_SOUTH` <-> `BTN_EAST` and
-  `BTN_NORTH` <-> `BTN_WEST` on the output, live (test 37).
+- **ABXY Swap** (`persist.gammaos.gamepad.abxy_swap`): bottom <-> right and top <-> left on the
+  output, live (test 37), in each pad's own codes (`BTN_SOUTH` <-> `BTN_EAST` and `BTN_NORTH` <->
+  `BTN_WEST` on most pads).
+- **Code families** (OA-76 Q10, `nano/NanoPadStandard.h`): drivers send the top and left buttons on
+  different codes (xpad's X, the left button, is 307, `gamepad.rst`'s top). Each pad's family comes
+  from its driver (sysfs), ids or phys, and the swap, the tag, the hotkey layer and a merged pad's
+  routes read its buttons through it. A mirror's phys carries its family (`thimsy-padd/p2/x/...`) and
+  the tap's pad record its number, so Nano reads it the same way.
 - **The face-button source tag**: `EV_MSC MSC_SERIAL` (1 Nintendo print, 2 Xbox) before every face
   button, and a phys starting `thimsy-padd/`, so Nano's `NanoAbxy` reads each pad by its print.
 - **The hotkey layer** while a game's stage runs (`sys.thimsy.stage.pid`): the function button
@@ -24,6 +30,19 @@ What it does for every pad, the built-in one and each mirror alike:
   own pad. Rumble stops when intercept goes on.
 - **Players**: Thimsy Gamepad is 1, each external pad the lowest free number
   (`sys.thimsy.padd.player.<N>`).
+- **Merge Controllers** (`docs/linux/controls.md` 4.11, OA-76 Q1): docked (a monitor in Docked mode)
+  by default, or by the player's toggle, the first external controller is fed into Thimsy Gamepad by
+  position instead of a mirror, so it and the built-in controls are player 1; the rest keep their
+  mirrors and numbers. Nano's `NanoPadMerge.h` decides it (the same on Android); padd reads the merge
+  keys, the display mode and `/sys/class/drm` (at start and on DRM uevents). Thimsy Gamepad always
+  declares the standard buttons, both sticks and FF_RUMBLE, so a merged pad fits; its rumble goes
+  where `NanoRumbleRoute.h` says (the Vibration Device, else player 1's pad pressed last).
+- **Player LEDs** (`docs/linux/controls.md` 4.12, OA-76 Q7): whenever an external pad's player
+  changes, padd writes its number to the pad's own LEDs through sysfs (an Xbox 360 pad's ring, a
+  DualSense's player LEDs and lightbar, a DualShock 4's lightbar, a Switch pad's and a DualShock 3's
+  player LEDs), and once more a second later. The merged pad shows 1. Nano's `NanoPadLights.h` has the
+  patterns, the search and the writes (gammapad is to use the same on Android); a pad with none is
+  left alone.
 - **Mappings**: `/run/thimsy/input/gamecontrollerdb.txt` (SDL) and
   `/run/thimsy/input/autoconfig/udev/Thimsy Gamepad.cfg` (RetroArch), made from the pad's layout.
 
@@ -37,7 +56,8 @@ Source layout:
   `Mappings`, `Replay` (the trace runner, which drives the Router), `InputCodes` (names, generated
   by `tools/gen-input-codes.py` from `linux/input-event-codes.h`).
 - The hotkey rules are Nano's own (OA-73): `NanoHotkeyCombo.h`, `NanoDeviceKeysRules.h` and
-  `NanoPadStandard.h` from `../../../nano` (`NANO` in the Makefile, `THIMSY_NANO_DIR` in CMake),
+  `NanoPadStandard.h`, Merge Controllers' `NanoPadMerge.h`, `NanoMonitor.h` and
+  `NanoRumbleRoute.h`, and the player LEDs' `NanoPadLights.h`, from `../../../nano` (`NANO` in the Makefile, `THIMSY_NANO_DIR` in CMake),
   header only. The names and numbers padd shares with Nano on Linux are libthimsy's
   `thimsy/padd_protocol.h`.
 - `src/io/` is the Linux side: `EvdevSource` (sysfs scan with the classifier's inputs, open,

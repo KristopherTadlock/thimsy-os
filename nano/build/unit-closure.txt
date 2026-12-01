@@ -6,7 +6,7 @@
 #   the headers outside nano/, the shims and the system that it reaches, and @<folder> for an asset
 #   folder its test names (the base's files: NANO_DATA), space-separated, or -
 # check-unit-0 builds the programs that need no header; check-unit probes the others' headers.
-NanoAbxy_test	-	-
+NanoAbxy_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoSystemsHeal.cpp	openssl/md5.h openssl/sha.h zlib.h
 NanoAppFiles_test	NanoBiosCatalog.cpp NanoAppFiles.cpp NanoBiosUtil.cpp	openssl/md5.h openssl/sha.h zlib.h
 NanoBidi_test	NanoBidi.cpp	-
 NanoBiosCatalog_test	NanoBiosCatalog.cpp	openssl/md5.h openssl/sha.h zlib.h
@@ -34,8 +34,12 @@ NanoNdsBanner_test	NanoNdsBanner.cpp	zlib.h
 NanoOtaVersion_test	-	-
 NanoOverlayPause_test	-	-
 NanoOverlayRaise_test	-	-
+NanoPadLights_test	NanoJson.cpp	-
+NanoPadMerge_test	NanoJson.cpp	-
+NanoPadStandard_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoSystemsHeal.cpp	openssl/md5.h openssl/sha.h zlib.h
 NanoRaConfig_test	NanoJson.cpp NanoBiosCatalog.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoRaConfig.cpp NanoHotkeys.cpp	openssl/md5.h openssl/sha.h zlib.h
 NanoRetroArchCmd_test	-	-
+NanoRumbleRoute_test	-	-
 NanoScreenChoice_test	-	-
 NanoScummvmList_test	NanoScummvmList.cpp	-
 NanoStorageUse_test	-	-

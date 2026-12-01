@@ -86,7 +86,7 @@ DeviceSetup mirrorSetup(const NodeInfo& info, const SourceCaps& caps, int player
     s.vendor = static_cast<uint16_t>(info.vendor);
     s.product = static_cast<uint16_t>(info.product);
     s.version = static_cast<uint16_t>(info.version);
-    s.phys = mirrorPhys(player, info.phys);
+    s.phys = mirrorPhys(player, info.phys, padCodesOf(info));
     s.keys = caps.keys;
     for (const auto& a : caps.abs) {
         AbsInfo x = a.second;

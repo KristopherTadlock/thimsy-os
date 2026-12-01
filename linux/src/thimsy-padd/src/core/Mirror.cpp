@@ -17,7 +17,8 @@ int32_t restValue(uint16_t code, const AbsInfo& a, const SourceCaps& caps) {
     return static_cast<int32_t>(sum >= 0 ? sum / 2 : -((-sum + 1) / 2));  // floor(sum / 2)
 }
 
-Mirror::Mirror(const SourceCaps& caps, int faceTag) : caps_(caps), faceTag_(faceTag) {
+Mirror::Mirror(const SourceCaps& caps, int faceTag, android::bmap::PadCodes codes)
+    : caps_(caps), faceTag_(faceTag), codes_(codes) {
     for (uint16_t k : caps_.keys) slots_.push_back({EV_KEY, k, 0});
     for (const auto& a : caps_.abs) slots_.push_back({EV_ABS, a.first, restValue(a.first, a.second, caps_)});
     for (size_t i = 0; i < slots_.size(); ++i) slotIndex_[{slots_[i].type, slots_[i].code}] = i;
@@ -40,6 +41,7 @@ void Mirror::apply(const SourceEvent& ev) {
         } else if (ev.value == 0) {
             held_.erase(ev.code);
             suppressed_.erase(ev.code);
+            adopted_.erase(ev.code);
         }
         // 2 is autorepeat: the held state already says it.
     } else if (ev.type == EV_ABS) {
@@ -59,9 +61,14 @@ std::vector<int32_t> Mirror::desired() const {
         if (it != slotIndex_.end()) v[it->second] = a.second;
     }
     if (swap_) {
-        for (uint16_t a : {static_cast<uint16_t>(BTN_SOUTH), static_cast<uint16_t>(BTN_NORTH)}) {
-            auto ia = slotIndex_.find({EV_KEY, a});
-            auto ib = slotIndex_.find({EV_KEY, swappedFace(a)});
+        // By position, in the pad's codes: bottom with right, top with left.
+        namespace bmap = android::bmap;
+        for (bmap::Phys p : {bmap::Phys::South, bmap::Phys::North}) {
+            const int a = bmap::evdevOf(codes_, p);
+            const int b = bmap::evdevOf(codes_, bmap::swappedPhys(p));
+            if (a < 0 || b < 0) continue;
+            auto ia = slotIndex_.find({EV_KEY, static_cast<uint16_t>(a)});
+            auto ib = slotIndex_.find({EV_KEY, static_cast<uint16_t>(b)});
             if (ia != slotIndex_.end() && ib != slotIndex_.end()) std::swap(v[ia->second], v[ib->second]);
         }
     }
@@ -69,14 +76,19 @@ std::vector<int32_t> Mirror::desired() const {
 }
 
 void Mirror::noteEdges() {
+    // The hook's view: what is held, less what was held when the mirror took the pad (adopted_).
+    std::set<uint16_t> now;
+    for (uint16_t c : held_) {
+        if (!adopted_.count(c)) now.insert(c);
+    }
     std::vector<KeyEdge> edges;
     for (uint16_t c : physical_) {
-        if (!held_.count(c)) edges.push_back({c, false});
+        if (!now.count(c)) edges.push_back({c, false});
     }
-    for (uint16_t c : held_) {
+    for (uint16_t c : now) {
         if (!physical_.count(c)) edges.push_back({c, true});
     }
-    physical_ = held_;
+    physical_ = std::move(now);
     if (edges.empty()) return;
     std::set<uint16_t> keep = hook_ ? hook_(edges) : std::set<uint16_t>{};
     for (const KeyEdge& e : edges) {
@@ -95,7 +107,7 @@ void Mirror::emitTo(const std::vector<int32_t>& target, bool tap, std::vector<Ou
     for (size_t i = 0; i < slots_.size(); ++i) {
         if (shown[i] == target[i]) continue;
         shown[i] = target[i];
-        if (faceTag_ != 0 && slots_[i].type == EV_KEY && isFaceButton(slots_[i].code)) {
+        if (faceTag_ != 0 && slots_[i].type == EV_KEY && android::bmap::isFaceCode(codes_, slots_[i].code)) {
             out->push_back({dev, EV_MSC, MSC_SERIAL, faceTag_});
         }
         out->push_back({dev, slots_[i].type, slots_[i].code, target[i]});
@@ -132,13 +144,14 @@ void Mirror::process(const SourceEvent& ev, std::vector<OutEvent>* out) {
 }
 
 void Mirror::sync(const std::set<uint16_t>& keysDown, const std::map<uint16_t, int32_t>& abs,
-                  std::vector<OutEvent>* out) {
+                  std::vector<OutEvent>* out, bool adopt) {
     pending_.clear();
     dropping_ = false;
     needsSync_ = false;
     for (auto it = held_.begin(); it != held_.end();) {
         if (!keysDown.count(*it)) {
             suppressed_.erase(*it);
+            adopted_.erase(*it);
             it = held_.erase(it);
         } else {
             ++it;
@@ -150,6 +163,15 @@ void Mirror::sync(const std::set<uint16_t>& keysDown, const std::map<uint16_t, i
     for (const auto& a : abs) {
         if (caps_.abs.count(a.first)) abs_[a.first] = a.second;
     }
+    if (adopt) {
+        // The pad's place changed with these held (an unmerge, a renumber, the Merge Controllers row
+        // pressed on this pad): the device it left let them go, and they are no press here, to the
+        // game or the hotkey layer, until they are released and pressed again. Axes go on as they are.
+        for (uint16_t k : held_) {
+            suppressed_.insert(k);
+            adopted_.insert(k);
+        }
+    }
     flush(out);
 }
 
@@ -159,6 +181,7 @@ void Mirror::drop(std::vector<OutEvent>* out) {
     needsSync_ = false;
     held_.clear();
     suppressed_.clear();
+    adopted_.clear();
     abs_.clear();
     flush(out);
 }

@@ -41,12 +41,16 @@ struct NodeEntry {
     // device/phys, device/id/bustype, device/capabilities/{ev,key,abs}, device/properties, and
     // whether the node's real path is a uinput device's (isUinputPath, core/PadClass.h).
     NodeClassInput cls;
+    // The node's real sysfs path (/sys/devices/.../inputN/eventM; "" when realpath failed), from which
+    // its pad's LEDs are found (nano/NanoPadLights.h).
+    std::string sysPath;
 };
 
 // Lists <sysDir>/class/input/event*; sorted by number.
 std::vector<NodeEntry> listNodes(const std::string& sysDir);
 
 // Reads a node's identity and capabilities from an open evdev fd. False if the ioctls fail.
+// Also the node's driver (NodeInfo::driver), from sysfs by the node's device number.
 bool queryNode(int fd, NodeInfo* info, SourceCaps* caps);
 
 class EvdevSource {
@@ -93,6 +97,9 @@ class EvdevSource {
     bool ffWrite(uint16_t code, int32_t value);
     // Stops every effect the mirror uploaded (intercept on); they stay uploaded.
     void ffStopAll();
+    // Stops and erases every effect on the node: the mirror's (its mirror goes while the pad stays:
+    // merged, renumbered) and rumble()'s own (the pad leaves the merge for a mirror of its own).
+    void ffEraseAll();
 
  private:
     EvdevSource(int fd, std::string path) : fd_(fd), path_(std::move(path)) {}
