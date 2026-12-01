@@ -40,6 +40,7 @@
 #include <vector>
 
 #include "NanoMonitor.h"
+#include "NanoPadLights.h"
 #include "core/Chords.h"
 #include "core/Mappings.h"
 #include "core/Merger.h"
@@ -133,6 +134,7 @@ enum Kind : uint32_t {
     kRescanTimer,
     kUevent,
     kDockTimer,
+    kLedTimer,
 };
 uint64_t tag(Kind k, uint32_t i = 0) { return (static_cast<uint64_t>(k) << 32) | i; }
 
@@ -173,6 +175,11 @@ bool restoreNode(const std::string& sysDir, const std::string& devInputDir, cons
 // How often the monitor's connectors are read again when the kernel's uevents cannot be heard.
 constexpr int64_t kDockPollNs = 2000 * 1000000LL;
 
+// A pad's LEDs are written again this long after padd lit them (controls.md 4.12): a driver registers
+// its LEDs after the input device padd sees appear (hid-playstation, hid-nintendo), and sets its own
+// number at probe time, which could otherwise land after padd's. *(guess: 1 s is enough; check C-12)*
+constexpr int64_t kLedAgainNs = 1000 * 1000000LL;
+
 // One external pad: its node, grabbed and hidden, and its mirror (controls.md 4.2), or no mirror
 // while it is merged into Thimsy Gamepad (4.11). Its index in Daemon::mirrors_ is its id for the
 // Router. A game's force feedback on the mirror is passed to the pad (4.4).
@@ -181,6 +188,10 @@ struct MirrorSlot : UinputSink::FfPassHandler {
     HiddenNode node;      // its /dev/input node as it was, for restoreNode
     bool hidden = false;  // padd unlinked it (or an earlier padd had)
     int player = 0;       // its mirror's number; 1 while merged; 0 before either
+    std::string sysPath;  // its node's real sysfs path, from which its LEDs are found
+    int lit = 0;          // the player its LEDs show (Router's lights), 0 before
+    int64_t ledAgainAt = 0;  // when its LEDs are written once more (kLedAgainNs), 0 none
+    bool ledFailed = false;  // a failed LED write was reported (once per pad)
     std::unique_ptr<EvdevSource> src;
     std::unique_ptr<UinputSink> sink;  // its mirror; none while merged
 
@@ -238,6 +249,7 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
         return m && m->src->currentState(keys, abs);
     }
     void abandonPad(int id) override;
+    void lights(int id, int player) override;
     std::string get(const std::string& key) override { return control_ ? control_->get(key) : std::string(); }
     void set(const std::string& key, const std::string& value) override {
         if (control_) control_->set(key, value);
@@ -281,6 +293,11 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     void openUevents();
     void readUevents();
     void checkMonitor();
+    // Writes a pad's LEDs for the player it is (nano/NanoPadLights.h through its sysfs path), and the
+    // timer that writes them once more.
+    void showLights(MirrorSlot& m);
+    void armLedTimer();
+    void ledTimer();
     // Where Thimsy Gamepad's rumble goes now (core/Router.h's rumbleTarget), and that device's node.
     EvdevSource* rumbleNode(const Router::RumbleTarget& t);
     void armRescan();
@@ -307,7 +324,7 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     std::unique_ptr<TapServer> tap_;
     std::unique_ptr<NodeWatch> watch_;
     int ep_ = -1, sig_ = -1, waitTimer_ = -1, rumbleTimer_ = -1, chordTimer_ = -1, rescanTimer_ = -1;
-    int uevent_ = -1, dockTimer_ = -1;
+    int uevent_ = -1, dockTimer_ = -1, ledTimer_ = -1;
     bool monitor_ = false;
     EvdevSource* rumbleLast_ = nullptr;  // the node the last rumble command went to
     bool rumbleOn_ = false;              // and whether it left the motor running
@@ -435,6 +452,7 @@ void Daemon::openMirror(const NodeEntry& n, const EvdevSource::Paths& paths) {
     m->node.event = n.event;
     m->node.major = n.major;
     m->node.minor = n.minor;
+    m->sysPath = n.sysPath;
     m->src = std::move(s);
 
     size_t i = 0;
@@ -516,6 +534,54 @@ void Daemon::mergedChanged(int id, bool on) {
 
 void Daemon::abandonPad(int id) {
     if (slot(id)) releaseSlot(static_cast<size_t>(id), true);
+}
+
+void Daemon::lights(int id, int player) {
+    MirrorSlot* m = slot(id);
+    if (!m) return;
+    m->lit = player;
+    showLights(*m);
+    m->ledAgainAt = nowNs() + kLedAgainNs;
+    armLedTimer();
+}
+
+void Daemon::showLights(MirrorSlot& m) {
+    if (m.sysPath.empty() || m.lit <= 0) return;
+    int failed = 0;
+    std::string where;
+    const std::vector<android::padlights::LedWrite> w =
+            android::padlights::showPlayer(m.sysPath, m.lit, &failed, &where);
+    if (w.empty()) {
+        if (opt_.verbose) say("%s: no player LEDs padd knows", m.event.c_str());
+        return;
+    }
+    if (failed > 0) {
+        if (!m.ledFailed) {
+            say("%s: player LEDs: %d of %zu writes failed (first: %s)", m.event.c_str(), failed, w.size(),
+                where.c_str());
+        }
+        m.ledFailed = true;
+        return;
+    }
+    if (opt_.verbose) say("%s: its LEDs show player %d", m.event.c_str(), m.lit);
+}
+
+void Daemon::armLedTimer() {
+    int64_t next = -1;
+    for (const auto& m : mirrors_) {
+        if (m && m->ledAgainAt > 0 && (next < 0 || m->ledAgainAt < next)) next = m->ledAgainAt;
+    }
+    armTimer(ledTimer_, next);
+}
+
+void Daemon::ledTimer() {
+    const int64_t now = nowNs();
+    for (auto& m : mirrors_) {
+        if (!m || m->ledAgainAt <= 0 || m->ledAgainAt > now) continue;
+        m->ledAgainAt = 0;
+        showLights(*m);
+    }
+    armLedTimer();
 }
 
 void Daemon::syncMirror(size_t i) {
@@ -768,8 +834,9 @@ int Daemon::run() {
     chordTimer_ = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
     rescanTimer_ = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
     dockTimer_ = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+    ledTimer_ = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
     if (ep_ < 0 || sig_ < 0 || waitTimer_ < 0 || rumbleTimer_ < 0 || chordTimer_ < 0 || rescanTimer_ < 0 ||
-        dockTimer_ < 0) {
+        dockTimer_ < 0 || ledTimer_ < 0) {
         say("setup: %s", strerror(errno));
         return 1;
     }
@@ -779,6 +846,7 @@ int Daemon::run() {
     add(chordTimer_, tag(kChordTimer));
     add(rescanTimer_, tag(kRescanTimer));
     add(dockTimer_, tag(kDockTimer));
+    add(ledTimer_, tag(kLedTimer));
 
     std::string err;
     control_ = Control::create(thimsy::ConfigStore::defaultRoots(), nullptr, &err);
@@ -863,6 +931,11 @@ int Daemon::run() {
                     while (read(dockTimer_, &ticks, sizeof ticks) > 0) {
                     }
                     checkMonitor();
+                    break;
+                case kLedTimer:
+                    while (read(ledTimer_, &ticks, sizeof ticks) > 0) {
+                    }
+                    ledTimer();
                     break;
                 case kWatch:
                     if (watch_->drain()) scan();

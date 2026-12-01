@@ -14,6 +14,7 @@
 #include <set>
 #include <vector>
 
+#include "NanoPadLights.h"
 #include "core/Chords.h"
 #include "core/InputCodes.h"
 #include "core/Merger.h"
@@ -104,6 +105,7 @@ class Replayer : public RouterHost {
     void destroyMirror(int id, int player) override;
     void mergedChanged(int id, bool on) override;
     void abandonPad(int id) override;
+    void lights(int id, int player) override;
 
  private:
     // An external pad: its router id, its node.
@@ -142,6 +144,7 @@ class Replayer : public RouterHost {
     std::map<std::string, SourceCaps> caps_;
     std::set<std::string> virtual_;  // labels with virtual=1, or a path= that isUinputPath
     std::set<std::string> late_;     // labels with late=1: not there until a plug line
+    std::map<std::string, std::vector<std::string>> leds_;  // label -> its leds line's LED names
     bool monitorAtStart_ = false;
     int nextId_ = 0;
 
@@ -192,6 +195,20 @@ void Replayer::mergedChanged(int id, bool on) {
 }
 
 void Replayer::abandonPad(int id) { out_ << stamp() << "abandon " << labelOf(id) << "\n"; }
+
+void Replayer::lights(int id, int player) {
+    const std::string label = labelOf(id);
+    auto it = leds_.find(label);
+    if (it == leds_.end()) return;  // no leds line: not printed
+    namespace pl = android::padlights;
+    const std::vector<pl::LedWrite> w = pl::ledWrites(pl::classifyLeds(it->second), player);
+    out_ << stamp() << "led " << label << " -> p" << player << ":";
+    if (w.empty()) out_ << " none";
+    for (size_t i = 0; i < w.size(); ++i) {
+        out_ << (i ? "; " : " ") << w[i].led << "/" << w[i].file << "=\"" << w[i].value << "\"";
+    }
+    out_ << "\n";
+}
 
 void Replayer::chord(const ChordAction& a, int player) {
     out_ << stamp() << "chord ";
@@ -284,6 +301,10 @@ bool Replayer::header(const std::vector<std::string>& t, std::string* err) {
     }
     if (t[0] == "monitor" && t.size() == 2 && (t[1] == "1" || t[1] == "0")) {
         monitorAtStart_ = t[1] == "1";
+        return true;
+    }
+    if (t[0] == "leds" && t.size() >= 2) {
+        leds_[t[1]] = std::vector<std::string>(t.begin() + 2, t.end());
         return true;
     }
     if (t[0] == "caps" && t.size() >= 3) {

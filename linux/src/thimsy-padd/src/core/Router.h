@@ -43,6 +43,11 @@
 // sys.thimsy.padd.player.<N> (core/Players.h's playerValue) is written for every published player
 // whose value changed: Thimsy Gamepad's once it is ready, each mirror's while it stands; and
 // sys.thimsy.padd.merged for the merged pad.
+//
+// Player LEDs and lightbars (controls.md 4.12; OA-76 Q7): whenever an external pad's player changes
+// (it came, it was merged or unmerged, it was promoted, Merge Controllers was turned), the host is
+// asked to show the new number on the pad's own LEDs (RouterHost::lights; the daemon writes them with
+// nano/NanoPadLights.h, as gammapad is to on Android). The merged pad shows 1, every other its own.
 #pragma once
 
 #include <cstdint>
@@ -98,6 +103,13 @@ class RouterHost {
     }
     // A pad whose mirror could not be made, which the router has forgotten: let it go.
     virtual void abandonPad(int id) { (void)id; }
+    // The pad's player changed (it came, merged, unmerged or was promoted): show player on its LEDs
+    // (1 while merged). Once per change, after the change's mirrors and merges and before the players
+    // are published.
+    virtual void lights(int id, int player) {
+        (void)id;
+        (void)player;
+    }
     // What the hotkey layer did, for the log; player: the controller's player number.
     virtual void chord(const ChordAction& a, int player) {
         (void)a;
@@ -204,6 +216,7 @@ class Router {
         bool merged = false;  // fed into Thimsy Gamepad
         std::unique_ptr<Mirror> core;
         std::string eventNode;
+        int lit = 0;  // the player its LEDs were last asked to show (0: none yet)
     };
     // lastPressed_ for the built-in pad (an external pad's id is 0 or more).
     static constexpr int kBuiltInPress = -2;
@@ -214,6 +227,8 @@ class Router {
     bool stickClicks() const;
     void runActions();
     void publishPlayers(bool clear = false);
+    // Asks the host to light every pad whose player is not the one its LEDs show.
+    void showPlayers();
     void applyMerge();
     void applyChanges(const std::vector<Change>& changes);
     void startMirror(int id, int player);

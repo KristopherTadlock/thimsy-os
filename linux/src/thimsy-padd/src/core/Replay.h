@@ -22,6 +22,8 @@
 //   caps LABEL abs CODE MIN MAX [FUZZ FLAT]
 //   caps LABEL ff FF_RUMBLE
 //   caps LABEL props N...               its INPUT_PROP_* bits, by number
+//   leds LABEL [NAME...]                the LED class names in the leds/ directory the daemon finds
+//                                       above the node (as the kernel names them; none: an empty list)
 //   <ms> LABEL TYPE CODE VALUE          an event from a node (names or numbers)
 //   <ms> intercept 1|0                  sys.thimsy.padd.intercept "1" or "" in the store
 //   <ms> swap 1|0                       ABXY Swap (persist.gammaos.gamepad.abxy_swap) in the store
@@ -50,6 +52,10 @@
 //   <ms> pad|keys|tap TYPE CODE VALUE   events on the virtual devices or the intercept tap
 //   <ms> p<N>|p<N>-tap TYPE CODE VALUE  events on a mirror, or on the tap from it
 //   <ms> unmirror LABEL (p<N>)          a pad's mirror goes (the pad went away, or it is merged)
+//   [<ms>] led LABEL -> p<N>: LED/FILE="VALUE"; ... | none
+//                                       the pad's LEDs asked to show its player (its number changed),
+//                                       the writes nano/NanoPadLights.h gives for its leds line; only
+//                                       for a node with a leds line
 //   <ms> abandon LABEL                  a pad whose mirror could not be made is let go
 //   <ms> chord summon S|hotkey NAME|quit|emergency player N   what the hotkey layer did
 //   [<ms>] set KEY="VALUE"              a store write: the summon keys Nano's overlay reads, the

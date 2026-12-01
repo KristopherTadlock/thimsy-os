@@ -391,7 +391,9 @@ TEST(SharedCases, Chords) {
 // The cases Nano's NanoPadMerge_test runs on nano/NanoPadMerge.h, here through the daemon's Router:
 // the mirrors it asks the host to make and take away, the pads it merges into Thimsy Gamepad, the
 // numbers it gives and the keys it publishes. A case's "merge" step is the player's row, handheld
-// (persist.gammaos.gamepad.merge.handheld), applied as a store change wakes the daemon.
+// (persist.gammaos.gamepad.merge.handheld), applied as a store change wakes the daemon. And the
+// player LEDs (controls.md 4.12): after every step each connected pad's LEDs were last asked to show
+// its player, and only the pads whose player changed were asked.
 
 namespace {
 
@@ -412,6 +414,8 @@ class PlanHost : public RouterHost {
  public:
     std::vector<std::string> calls;
     std::map<std::string, std::string> store;
+    std::map<int, int> lit;  // pad id -> the player its LEDs were last asked to show
+    int lightCalls = 0;
 
     void padEvents(const std::vector<OutEvent>&) override {}
     void mirrorEvents(int, const std::vector<OutEvent>&) override {}
@@ -431,6 +435,10 @@ class PlanHost : public RouterHost {
     }
     void mergedChanged(int id, bool on) override {
         calls.push_back(std::string(on ? "merge " : "unmerge ") + std::to_string(id) + " 1");
+    }
+    void lights(int id, int player) override {
+        lit[id] = player;
+        ++lightCalls;
     }
 };
 
@@ -465,9 +473,11 @@ TEST(SharedCases, PlayersThroughTheRouter) {
         SourceCaps caps;
         caps.keys = {BTN_SOUTH, BTN_EAST};
         int n = 0;
+        std::map<int, int> before;  // pad id -> its player before the step
         for (const Value& st : c["steps"].elements()) {
             SCOPED_TRACE(name + ", step " + std::to_string(n++));
             host.calls.clear();
+            host.lightCalls = 0;
             const std::string what = st["do"].asString();
             const int id = static_cast<int>(st["id"].asInt(-1));
             if (what == "arrive") {
@@ -487,10 +497,17 @@ TEST(SharedCases, PlayersThroughTheRouter) {
             EXPECT_EQ(host.calls, want);
             // Every connected pad's player, and what the router published for it.
             std::set<int> mirrored;
+            std::map<int, int> now;
+            int changed = 0;
             for (const Value& p : st["players"].elements()) {
                 const int pid = static_cast<int>(p[0].asInt());
                 const int player = static_cast<int>(p[1].asInt());
                 EXPECT_EQ(router.playerOf(pid), player) << "pad " << pid;
+                // Its LEDs show its player, merged (1) or its own number.
+                EXPECT_EQ(host.lit.count(pid) ? host.lit[pid] : 0, player) << "pad " << pid << "'s LEDs";
+                now[pid] = player;
+                auto was = before.find(pid);
+                if (was == before.end() || was->second != player) ++changed;
                 if (player == Players::kBuiltIn) continue;
                 mirrored.insert(player);
                 if (player <= kMaxPublishedPlayers) {
@@ -501,6 +518,13 @@ TEST(SharedCases, PlayersThroughTheRouter) {
             for (int k = 2; k <= kMaxPublishedPlayers; ++k) {
                 if (!mirrored.count(k)) EXPECT_EQ(host.get(kPlayerKeyPrefix + std::to_string(k)), "") << k;
             }
+            // Only the pads whose player changed were lit (a pad gone is not).
+            EXPECT_EQ(host.lightCalls, changed);
+            // A pad that left and comes back is a new arrival: its LEDs are asked again.
+            for (const auto& b : before) {
+                if (!now.count(b.first)) host.lit.erase(b.first);
+            }
+            before = now;
             const int merged = static_cast<int>(st["merged"].asInt(-1));
             EXPECT_EQ(router.mergedPad() ? *router.mergedPad() : -1, merged);
             EXPECT_EQ(host.get(thimsy::padd::kMergedKey),

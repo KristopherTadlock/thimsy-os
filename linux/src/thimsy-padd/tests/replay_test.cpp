@@ -231,6 +231,25 @@ TEST(Replay, MergeFollowsTheDockStateAndItsKeys) {
     EXPECT_NE(got.find("10 unmirror xbox (p2)\n10 merge xbox -> p1\n"), std::string::npos) << got;
 }
 
+// Player LEDs (controls.md 4.12): the pad's LEDs are asked to show its player whenever it changes,
+// after its mirror or merge and before the players are published; merged, it shows 1. A leds line with
+// no names (an Xbox One pad) prints none; a node with no leds line prints nothing.
+TEST(Replay, LedsFollowThePlayer) {
+    std::string err;
+    std::string got = replay(kArc + kXbox + "leds xbox xpad0\n" + "10 set persist.gammaos.gamepad.merge.handheld=1\n" +
+                                     "20 set persist.gammaos.gamepad.merge.handheld=0\n",
+                             &err);
+    EXPECT_EQ(err, "");
+    EXPECT_NE(got.find("led xbox -> p2: xpad0/brightness=\"7\"\nset sys.thimsy.padd.player.2="), std::string::npos)
+            << got;
+    EXPECT_NE(got.find("10 merge xbox -> p1\n10 led xbox -> p1: xpad0/brightness=\"6\"\n"), std::string::npos) << got;
+    EXPECT_NE(got.find("20 led xbox -> p2: xpad0/brightness=\"7\"\n"), std::string::npos) << got;
+    got = replay(kArc + kXbox + "leds xbox\n", &err);
+    EXPECT_NE(got.find("led xbox -> p2: none\n"), std::string::npos) << got;
+    got = replay(kArc + kXbox, &err);
+    EXPECT_EQ(got.find("led xbox"), std::string::npos) << got;
+}
+
 // The merged pad is player 1's controller to the hotkey layer, as gammapad's one device is on
 // Android: its function button summons as player 1 and the button map names Thimsy Gamepad. Its
 // Bluetooth layout's right stick (ABS_Z, ABS_RZ) is the pad's right stick, its analog triggers

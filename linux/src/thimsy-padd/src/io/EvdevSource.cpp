@@ -82,7 +82,10 @@ std::vector<NodeEntry> listNodes(const std::string& sysDir) {
         // /sys/devices/virtual/input/, uhid's (Bluetooth LE pads) under
         // /sys/devices/virtual/misc/uhid/, which are real pads (core/PadClass.h).
         char real[PATH_MAX];
-        if (realpath((dir + "/" + name).c_str(), real)) n.cls.isVirtual = isUinputPath(real);
+        if (realpath((dir + "/" + name).c_str(), real)) {
+            n.cls.isVirtual = isUinputPath(real);
+            n.sysPath = real;
+        }
         out.push_back(n);
     }
     closedir(d);

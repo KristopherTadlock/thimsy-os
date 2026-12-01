@@ -31,6 +31,7 @@ setup p2 abs ABS_HAT0X -1 1 rest=0
 setup p2 abs ABS_HAT0Y -1 1 rest=0
 setup p2 msc MSC_SERIAL tag=2
 setup p2 ff FF_RUMBLE effects=16
+led event7 -> p2: xpad0/brightness="7"
 set sys.thimsy.padd.player.2="- 045e:028e Microsoft X-Box 360 pad"
 mirror event11 -> p3
 setup p3 name="Xbox Wireless Controller" bus=0x05 vendor=0x045e product=0x0b13 version=1303
@@ -46,6 +47,7 @@ setup p3 abs ABS_HAT0X -1 1 rest=0
 setup p3 abs ABS_HAT0Y -1 1 rest=0
 setup p3 msc MSC_SERIAL tag=2
 setup p3 ff FF_RUMBLE effects=16
+led event11 -> p3: none
 set sys.thimsy.padd.player.3="- 045e:0b13 Xbox Wireless Controller"
 100 p2 EV_MSC MSC_SERIAL 2
 100 p2 EV_KEY BTN_SOUTH 1

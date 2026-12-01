@@ -14,6 +14,7 @@ setup pad msc MSC_SERIAL tag=1
 setup pad ff FF_RUMBLE FF_GAIN effects=16
 set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 merge event7 -> p1
+led event7 -> p1: xpad0/brightness="6"
 set sys.thimsy.padd.merged="- 045e:028e Microsoft X-Box 360 pad"
 mirror event9 -> p2
 setup p2 name="Sony Interactive Entertainment DualSense Wireless Controller" bus=0x03 vendor=0x054c product=0x0ce6 version=33041
@@ -29,6 +30,7 @@ setup p2 abs ABS_HAT0X -1 1 rest=0
 setup p2 abs ABS_HAT0Y -1 1 rest=0
 setup p2 msc MSC_SERIAL tag=2
 setup p2 ff FF_RUMBLE effects=16
+led event9 -> p2: input9:white:player-1/brightness="0"; input9:white:player-2/brightness="1"; input9:white:player-3/brightness="0"; input9:white:player-4/brightness="1"; input9:white:player-5/brightness="0"; input9:rgb:indicator/multi_intensity="64 0 0"; input9:rgb:indicator/brightness="255"
 set sys.thimsy.padd.player.2="- 054c:0ce6 Sony Interactive Entertainment DualSense Wireless Controller"
 100 pad EV_MSC MSC_SERIAL 2
 100 pad EV_KEY BTN_SOUTH 1
@@ -63,6 +65,7 @@ set sys.thimsy.padd.player.2="- 054c:0ce6 Sony Interactive Entertainment DualSen
 500 unmerge event7
 500 unmirror event9 (p2)
 500 merge event9 -> p1
+500 led event9 -> p1: input9:white:player-1/brightness="0"; input9:white:player-2/brightness="0"; input9:white:player-3/brightness="1"; input9:white:player-4/brightness="0"; input9:white:player-5/brightness="0"; input9:rgb:indicator/multi_intensity="0 0 64"; input9:rgb:indicator/brightness="255"
 500 set sys.thimsy.padd.player.2=""
 500 set sys.thimsy.padd.merged="- 054c:0ce6 Sony Interactive Entertainment DualSense Wireless Controller"
 510 pad EV_MSC MSC_SERIAL 2
@@ -95,6 +98,7 @@ set sys.thimsy.padd.player.2="- 054c:0ce6 Sony Interactive Entertainment DualSen
 600 setup p2 abs ABS_HAT0X -1 1 rest=0
 600 setup p2 abs ABS_HAT0Y -1 1 rest=0
 600 setup p2 msc MSC_SERIAL tag=2
+600 led event11 -> p2: none
 600 set sys.thimsy.padd.player.2="- 2dc8:6006 8BitDo Pro 2"
 700 monitor off
 700 unmerge event9
@@ -112,10 +116,12 @@ set sys.thimsy.padd.player.2="- 054c:0ce6 Sony Interactive Entertainment DualSen
 700 setup p3 abs ABS_HAT0Y -1 1 rest=0
 700 setup p3 msc MSC_SERIAL tag=2
 700 setup p3 ff FF_RUMBLE effects=16
+700 led event9 -> p3: input9:white:player-1/brightness="1"; input9:white:player-2/brightness="0"; input9:white:player-3/brightness="1"; input9:white:player-4/brightness="0"; input9:white:player-5/brightness="1"; input9:rgb:indicator/multi_intensity="0 64 0"; input9:rgb:indicator/brightness="255"
 700 set sys.thimsy.padd.player.3="- 054c:0ce6 Sony Interactive Entertainment DualSense Wireless Controller"
 700 set sys.thimsy.padd.merged=""
 800 unmirror event9 (p3)
 800 merge event9 -> p1
+800 led event9 -> p1: input9:white:player-1/brightness="0"; input9:white:player-2/brightness="0"; input9:white:player-3/brightness="1"; input9:white:player-4/brightness="0"; input9:white:player-5/brightness="0"; input9:rgb:indicator/multi_intensity="0 0 64"; input9:rgb:indicator/brightness="255"
 800 set sys.thimsy.padd.player.3=""
 800 set sys.thimsy.padd.merged="- 054c:0ce6 Sony Interactive Entertainment DualSense Wireless Controller"
 900 monitor on
@@ -134,5 +140,6 @@ set sys.thimsy.padd.player.2="- 054c:0ce6 Sony Interactive Entertainment DualSen
 910 setup p3 abs ABS_HAT0Y -1 1 rest=0
 910 setup p3 msc MSC_SERIAL tag=2
 910 setup p3 ff FF_RUMBLE effects=16
+910 led event9 -> p3: input9:white:player-1/brightness="1"; input9:white:player-2/brightness="0"; input9:white:player-3/brightness="1"; input9:white:player-4/brightness="0"; input9:white:player-5/brightness="1"; input9:rgb:indicator/multi_intensity="0 64 0"; input9:rgb:indicator/brightness="255"
 910 set sys.thimsy.padd.player.3="- 054c:0ce6 Sony Interactive Entertainment DualSense Wireless Controller"
 910 set sys.thimsy.padd.merged=""

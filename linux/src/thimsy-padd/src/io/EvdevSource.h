@@ -41,6 +41,9 @@ struct NodeEntry {
     // device/phys, device/id/bustype, device/capabilities/{ev,key,abs}, device/properties, and
     // whether the node's real path is a uinput device's (isUinputPath, core/PadClass.h).
     NodeClassInput cls;
+    // The node's real sysfs path (/sys/devices/.../inputN/eventM; "" when realpath failed), from which
+    // its pad's LEDs are found (nano/NanoPadLights.h).
+    std::string sysPath;
 };
 
 // Lists <sysDir>/class/input/event*; sorted by number.

@@ -194,7 +194,19 @@ void Router::applyChanges(const std::vector<Change>& changes) {
             case Change::Kind::Unmerge: stopMerge(c.id); break;
         }
     }
+    showPlayers();
     publishPlayers();
+}
+
+void Router::showPlayers() {
+    // In id order, so a replay prints the same lines every run. A pad that is leaving is still in
+    // pads_ here, but no longer in the plan (player 0): nothing is shown for it.
+    for (auto& p : pads_) {
+        const int player = plan_.playerOf(p.first);
+        if (player <= 0 || player == p.second.lit) continue;
+        p.second.lit = player;
+        host_->lights(p.first, player);
+    }
 }
 
 void Router::startMirror(int id, int player) {
