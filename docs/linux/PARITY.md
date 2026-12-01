@@ -146,5 +146,6 @@ Compiled 2026-11-30 on `step/w28-android-pause` (`e31f97f`); the pause rows (PA-
 Each was fixed in its own document once the branches met on `linux-next`:
 
 - `controls.md` P-39 said "The button map does not pause" and "The stage's freezer"; OA-71 pauses under the map, and `overlay.md` 2A.5 uses the hook's gate, not the freezer. Fixed at the merge of `step/w28-android-pause`.
-- `controls.md` P-22 and P-28's target, and `overlay.md` 5.1 divergence 4 and 5.2's Hotkey + Select row, said the shader chord does nothing on Linux; OA-70 puts it in v1. Fixed by the merge of `step/w26-shaders`.
+- `controls.md` P-22 and P-28's target, and `overlay.md` 5.1 divergence 4 and 5.2's Hotkey + Select row, said the shader chord does nothing on Linux; OA-70 puts it in v1. P-22 and the `overlay.md` rows were fixed by the merge of `step/w26-shaders`; P-28's target was fixed after the merge of `step/w28-android-pause`.
+- `global-shaders.md` 8 said padd's hotkey layer is "not on this branch"; it is on `linux-next` since W24, with the chord still withheld. Fixed after the merge of `step/w28-android-pause`.
 - FEATURE-GAPS Q-15 said "Not planned"; it is In v1 (OA-70), partly written on `linux-next` since the merge of `step/w26-shaders`.
