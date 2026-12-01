@@ -39,17 +39,20 @@ sprd_dp_connector_get_modes and _mode_valid (MODES_PATCHES, all_modes only):
         lists exactly 3840x2160 at 29 Hz or more;
       CEA 3840x2160 at 60 Hz as YCbCr 4:2:0 (594 MHz; with Y420 only), when it
         lists exactly 3840x2160 at 59 Hz or more and takes 4:2:0 for VIC 97.
-    Every one of them runs the pixel PLL at 2673 MHz, the only rate that has
-    given a picture (an EDID1440 2560x1440 may not: 241.5 MHz gives 2173.5 MHz). get_modes adds them after the EDID's modes (without an
-    EDID, 720p60 and 1080p60 alone) and clears every mode's picture aspect
-    ratio, so a CEA mode the EDID lists too merges with the table's. mode_valid
-    keeps only a mode whose timings and flags are exactly one of the table's,
-    gives it the table's refresh rate and type (driver and user-defined, and
-    preferred for 1080p60 only), then runs the link and width checks; any
-    other mode is dropped. So a monitor that lists 1080p or more starts in CEA
-    1080p60, and the composer lists only modes that can work. This is for the 1.4.4 base only, whose
-    framework holds a monitor at the mode the user chose. An EDID override
-    can open or close a gate but no longer bring in a timing of its own.
+    Every table timing runs the pixel PLL at 2673 MHz, the only rate that has
+    given a picture; an EDID1440 2560x1440 may not (241.5 MHz gives 2173.5
+    MHz). get_modes adds them after the EDID's modes (without an EDID, 720p60
+    and 1080p60 alone) and clears every mode's picture aspect ratio, so a CEA
+    mode the EDID lists too merges with the table's. mode_valid keeps a mode
+    whose timings and flags are exactly one of the table's, and with EDID1440
+    the one EDID 2560x1440 get_modes marked; it gives a kept mode the table's
+    type (driver and user-defined, and preferred for 1080p60 only) and a
+    table mode the table's refresh rate, then runs the link and width checks;
+    any other mode is dropped. So a monitor that lists 1080p or more starts in
+    CEA 1080p60, and the composer lists only modes that can work. This is for
+    the 1.4.4 base only, whose framework holds a monitor at the mode the user
+    chose. An EDID override can open or close a gate, and with EDID1440 bring
+    in its own 2560x1440 at about 60 Hz; no other timing of its own.
   - it replaces the safe-start patch (fix C), which started a monitor without
     CEA 1080p60 in its own best 1080p60 at or below 148.5 MHz; on real
     monitors that picked modes the pixel PLL can't make (138.5 MHz, negative
@@ -137,12 +140,13 @@ never gets it (patch_vendor_boot.py). With all_modes the defaults (WIDE, WIDE_MP
 UHD, Y420 and IRQ_MASK on, Y420_GUARDED off) without fix F give test 42's
 MOD-Y1-E (sha256 6eefac58...): 3840x2160 at 30 Hz (UHD) and at 60 Hz as YCbCr
 4:2:0 (Y420) when the monitor lists them, with fix E. Fix F (IRQ_LOCK, on) adds
-the unplug lock to every variant (RELEASE_SHA256: 47ad1bd2... with all_modes,
-ffa6102f... without; neither has run on a Cube yet). Every other variant takes
-explicit arguments.
-EDID1440 (on in the build 44 test; THIMSY_DP_EDID1440=0, build.sh EDID_1440=0, turns it off)
-keeps the EDID's own 2560x1440 instead of the table's (RELEASE_SHA256[True] 807b35cb...; off,
-TABLE1440_SHA256 47ad1bd2..., build 43's). It has not run on a Cube.
+the unplug lock to every variant (47ad1bd2... with all_modes and EDID1440 off,
+TABLE1440_SHA256; RELEASE_SHA256[False] ffa6102f... without all_modes; neither
+has run on a Cube yet). Every other variant takes explicit arguments.
+EDID1440 (on in the build 44 test; THIMSY_DP_EDID1440=0, build.sh EDID_1440=0,
+turns it off) keeps the EDID's own 2560x1440 instead of the table's
+(RELEASE_SHA256[True] 807b35cb...; off, TABLE1440_SHA256 47ad1bd2..., build
+43's). It has not run on a Cube.
 REFRESH (off by default; THIMSY_DP_REFRESH=1, build.sh REFRESH_MODES=1) adds CEA
 1080p50 and 1080p100 for a monitor whose EDID lists them: a test module
 (REFRESH_SHA256) that has not run on a Cube (refresh_matching_plan.md phase 2).
@@ -1172,15 +1176,20 @@ REFRESH_WORDS = [
 # 2560x1440 the connector keeps, and the table's record is not added; else the record is added as
 # before. Exactly one 2560x1440 mode either way.
 #
-# "Can drive": the pixel clock is at most 297 MHz (bypass halves it, and the pixel PLL's formula,
-# 9 * floor(297 / p) * p with p = clock / 2, needs p <= 148.5 MHz); the flags are sync polarities
+# "Can drive": the pixel clock is at most 297 MHz. Above that, Y420's output step (0x90f0) sends
+# any bypass mode above 299008 kHz as YCbCr 4:2:0, and without Y420 mode_valid's cap (0x8cdc,
+# 299008 kHz) drops it; 297 MHz is the most an RGB 2560x1440 has run at. (The pixel PLL's formula,
+# 9 * floor(297 / p) * p with p = clock / 2 in bypass, takes p up to 297 MHz, so it is not the
+# limit; 4K60 4:2:0 runs at p = 297 MHz.) The flags are sync polarities
 # only (no interlace, double scan, composite sync or 3D); hsync_start, hsync_end and htotal are even
 # (bypass and the DPTX's dual pixel mode take two pixels per clock). The link check (0x8db8) still
 # drops it when the trained link can't carry it, as it drops the table's 297 MHz timing. The first
 # such mode on the connector's list wins: the EDID's detailed timings come first, its preferred one
 # before the rest. A clock that doesn't divide 297 MHz (241.5 MHz: p = 120.75 MHz, pixel PLL
-# 2173.5 MHz) has never run in bypass; outside bypass such rates (2493 and 2173.5 MHz) gave no
-# signal in test 41 (finding 4). 3440x1440 is not added: it needs about 320 MHz.
+# 2173.5 MHz) has never run in bypass. Outside bypass 2173.5 MHz gave no signal in test 41, but
+# only at 2560 wide in normal mode, which failed at 297 MHz too (finding 4); 2493 MHz was never set
+# (dp_dock_findings.md R-01). No rate but 2673 MHz has given a picture. 3440x1440 is not added: it
+# needs about 320 MHz, and 3440 is a width bypass has never run.
 #
 # - GET_MODES's "add it" (0x20364, every record whose gate opens) goes to EDID1440_PICK first. For
 #   the 2560x1440 record (x21 = 0x22890) with an EDID it walks the connector's list for that mode;
@@ -1364,6 +1373,30 @@ def patch_module(ko, all_modes=None, wide=None, wide_mp=None, uhd=None, y420=Non
     return bytes(ko)
 
 
+def release_choice(all_modes=None, refresh=None, edid1440=None):
+    """What patch_release builds: (all_modes, refresh, edid1440, the sha256 the result must have),
+    each None taken from the environment as patch_release says. build.sh prints the pin from it."""
+    if all_modes is None:
+        all_modes = os.environ.get("THIMSY_DP_ALL_MODES") == "1"
+    if refresh is None:
+        env = os.environ.get("THIMSY_DP_REFRESH", "")
+        refresh = REFRESH if env == "" else env == "1"
+    if edid1440 is None:
+        env = os.environ.get("THIMSY_DP_EDID1440", "")
+        edid1440 = EDID1440 if env == "" else env == "1"
+    all_modes = bool(all_modes)
+    refresh = bool(refresh and all_modes)
+    edid1440 = bool(edid1440 and all_modes)
+    pins = RELEASE_SHA256 if IRQ_LOCK else RELEASE_NOLOCK_SHA256
+    if refresh:
+        want = REFRESH_SHA256 if edid1440 else REFRESH_TABLE1440_SHA256
+    elif all_modes and not edid1440 and IRQ_LOCK:
+        want = TABLE1440_SHA256
+    else:
+        want = pins[all_modes]
+    return all_modes, refresh, edid1440, want
+
+
 def patch_release(ko, all_modes=None, refresh=None, edid1440=None):
     """The release build's patch: patch_module with the defaults (all_modes from
     THIMSY_DP_ALL_MODES when None), the stock module in (MODULE_SHA256), and out exactly the
@@ -1376,24 +1409,8 @@ def patch_release(ko, all_modes=None, refresh=None, edid1440=None):
     EDID1440) picks the EDID's 2560x1440 with all_modes; off, the result must be TABLE1440_SHA256's
     module (REFRESH_TABLE1440_SHA256's with refresh; with IRQ_LOCK off, RELEASE_NOLOCK_SHA256's,
     and EDID1440 with IRQ_LOCK off has no pin and stops)."""
-    if all_modes is None:
-        all_modes = os.environ.get("THIMSY_DP_ALL_MODES") == "1"
-    if refresh is None:
-        env = os.environ.get("THIMSY_DP_REFRESH", "")
-        refresh = REFRESH if env == "" else env == "1"
-    if edid1440 is None:
-        env = os.environ.get("THIMSY_DP_EDID1440", "")
-        edid1440 = EDID1440 if env == "" else env == "1"
-    refresh = bool(refresh and all_modes)
-    edid1440 = bool(edid1440 and all_modes)
-    out = patch_module(ko, bool(all_modes), refresh=refresh, edid1440=edid1440)
-    pins = RELEASE_SHA256 if IRQ_LOCK else RELEASE_NOLOCK_SHA256
-    if refresh:
-        want = REFRESH_SHA256 if edid1440 else REFRESH_TABLE1440_SHA256
-    elif all_modes and not edid1440 and IRQ_LOCK:
-        want = TABLE1440_SHA256
-    else:
-        want = pins[bool(all_modes)]
+    all_modes, refresh, edid1440, want = release_choice(all_modes, refresh, edid1440)
+    out = patch_module(ko, all_modes, refresh=refresh, edid1440=edid1440)
     if hashlib.sha256(out).hexdigest() != want:
         what = "the REFRESH test module" if refresh else "the release's module"
         sys.exit("sprd-drm.ko: the patch (all_modes=%s, edid1440=%s) no longer gives %s %s..."

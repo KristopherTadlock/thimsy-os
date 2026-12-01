@@ -310,6 +310,14 @@ def get_modes(out, modes, y420=True):
 
 
 class Refresh(util.TestCase):
+    def setUp(self):
+        super().setUp()
+        # The pins below whatever the caller's THIMSY_DP_EDID1440 (build.sh EDID_1440) is.
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("THIMSY_DP_EDID1440", None)
+
     def test_off_by_default(self):
         """REFRESH is off, so every default variant is as before (the release's for all_modes); it needs
         Y420 (and so all_modes), and without it nothing changes."""

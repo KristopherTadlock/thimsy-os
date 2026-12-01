@@ -50,6 +50,10 @@
 # timing (59.93 Hz, 297 MHz). Unset, the default, follows sprd_drm.py's
 # EDID1440 (on for the build 44 test): a 2560x1440 at about 60 Hz the
 # monitor's EDID lists, when the Cube can drive it, else the table's timing.
+# That module has not run on a Cube, so its build is named
+# ..._v1.0a_EDID1440.pac, with EDID1440 after the release name in Settings and
+# Nano's Quick Menu, as REFRESH_MODES=1's is. The log names the module the
+# build must write (both switches decide it).
 #
 # DOCK_FIX=1, the default, patches the board overlay in dtbo (DTBO and DTBO_B)
 # so a powered USB-C dock can charge the RG Cube and drive its HDMI and USB at
@@ -174,20 +178,6 @@ case "$REFRESH_MODES" in
     ;;
   *) echo "REFRESH_MODES must be 0 or 1" >&2; exit 1 ;;
 esac
-# Firmware with the test module gets its own name and version, so it never replaces the release's
-# .pac in out/: "_REFRESH" after the version in the .pac's name, the PAC's product version and
-# Settings (THIMSY_BUILD_VERSION, ro.lineage.version), and "REFRESH" after the release name Nano's
-# Quick Menu > Device and System Information show (THIMSY_RELEASE, ro.thimsy.release: "Thimsy 1.0a
-# test 43 REFRESH"). Unset REFRESH_MODES follows sprd_drm.py's REFRESH.
-if [[ -n "${SYSTEM_IMG:-}" ]] && python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import sprd_drm
-r = sys.argv[2]; sys.exit(0 if r == "1" or (r == "" and sprd_drm.REFRESH) else 1)' "$ROOT/scripts" "$REFRESH_MODES"; then
-  VARIANT+="_REFRESH"
-  export THIMSY_BUILD_VERSION="Thimsy_OS_v$VERSION$VARIANT"
-  export THIMSY_RELEASE="${THIMSY_RELEASE:+$THIMSY_RELEASE }REFRESH"
-  refresh_sha="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import sprd_drm
-print(sprd_drm.REFRESH_SHA256[:8])' "$ROOT/scripts")"
-  echo "REFRESH_MODES=1: the DisplayPort test module ($refresh_sha), not the release's: $THIMSY_BUILD_VERSION" >&2
-fi
 # EDID_1440=0 gives the DisplayPort driver's 2560x1440 the mode table's own timing again (59.93 Hz,
 # 297 MHz: build 43's module, sprd_drm.py's TABLE1440_SHA256). 1 keeps a 2560x1440 at about 60 Hz
 # that the monitor's EDID lists instead, when the Cube can drive it (sprd_drm.py's EDID1440,
@@ -203,6 +193,31 @@ case "$EDID_1440" in
     ;;
   *) echo "EDID_1440 must be 0 or 1" >&2; exit 1 ;;
 esac
+# Firmware with the test module gets its own name and version, so it never replaces the release's
+# .pac in out/: "_REFRESH" after the version in the .pac's name, the PAC's product version and
+# Settings (THIMSY_BUILD_VERSION, ro.lineage.version), and "REFRESH" after the release name Nano's
+# Quick Menu > Device and System Information show (THIMSY_RELEASE, ro.thimsy.release: "Thimsy 1.0a
+# test 43 REFRESH"). Unset REFRESH_MODES follows sprd_drm.py's REFRESH.
+if [[ -n "${SYSTEM_IMG:-}" ]] && python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import sprd_drm
+r = sys.argv[2]; sys.exit(0 if r == "1" or (r == "" and sprd_drm.REFRESH) else 1)' "$ROOT/scripts" "$REFRESH_MODES"; then
+  VARIANT+="_REFRESH"
+  export THIMSY_BUILD_VERSION="Thimsy_OS_v$VERSION$VARIANT"
+  export THIMSY_RELEASE="${THIMSY_RELEASE:+$THIMSY_RELEASE }REFRESH"
+fi
+# EDID1440's module has not run on a Cube, so its firmware is named the same way: "_EDID1440" and
+# "EDID1440" (OWNER_DECISIONS_44.md edid1440-3). An EDID_1440=0 build keeps the release's name.
+if [[ -n "${SYSTEM_IMG:-}" ]] && python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import sprd_drm
+e = sys.argv[2]; sys.exit(0 if e == "1" or (e == "" and sprd_drm.EDID1440) else 1)' "$ROOT/scripts" "$EDID_1440"; then
+  VARIANT+="_EDID1440"
+  export THIMSY_BUILD_VERSION="Thimsy_OS_v$VERSION$VARIANT"
+  export THIMSY_RELEASE="${THIMSY_RELEASE:+$THIMSY_RELEASE }EDID1440"
+fi
+# The vendor_dlkm module the build must write, from both switches (sprd_drm.release_choice).
+if [[ -n "${SYSTEM_IMG:-}" ]]; then
+  dp_sha="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import sprd_drm
+print(sprd_drm.release_choice(True)[3][:8])' "$ROOT/scripts")"
+  echo "DisplayPort driver in vendor_dlkm: $dp_sha (REFRESH_MODES=${REFRESH_MODES:-default}, EDID_1440=${EDID_1440:-default}): $THIMSY_BUILD_VERSION" >&2
+fi
 DOCK_FIX="${DOCK_FIX:-1}"
 case "$DOCK_FIX" in
   0) ;;

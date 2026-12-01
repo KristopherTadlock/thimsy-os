@@ -1795,11 +1795,13 @@ class SprdDrmUhdY420(util.TestCase):
         pin = mock.patch.multiple(sprd_drm, IRQ_LOCK=False, EDID1440=False)
         pin.start()
         self.addCleanup(pin.stop)
-        # The release's module whatever the caller's THIMSY_DP_REFRESH (build.sh REFRESH_MODES) is.
+        # The release's module whatever the caller's THIMSY_DP_REFRESH and THIMSY_DP_EDID1440 (build.sh
+        # REFRESH_MODES and EDID_1440) are.
         env = mock.patch.dict(os.environ)
         env.start()
         self.addCleanup(env.stop)
         os.environ.pop("THIMSY_DP_REFRESH", None)
+        os.environ.pop("THIMSY_DP_EDID1440", None)
 
     def stock(self):
         path = os.path.join(util.ROOT, "out", ".dock", "work", "dpmodes-kernel", "sprd-drm.orig.ko")
@@ -1978,6 +1980,7 @@ class SprdDrmIrqLock(util.TestCase):
         env.start()
         self.addCleanup(env.stop)
         os.environ.pop("THIMSY_DP_REFRESH", None)
+        os.environ.pop("THIMSY_DP_EDID1440", None)
 
     def stock(self):
         path = os.path.join(util.ROOT, "out", ".dock", "work", "dpmodes-kernel", "sprd-drm.orig.ko")

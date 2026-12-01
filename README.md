@@ -1089,8 +1089,11 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
   default, follows `EDID1440`, which is on for the build 44 test
   (`807b35cb...`): a 2560x1440 at 59 to 61 Hz that the monitor's EDID lists is
   used instead, when the Cube can drive it. It has not run on an RG Cube yet
-  (TODO.md, 1440p from the EDID (build 44 test)). With `REFRESH_MODES=1` the
-  pins are `REFRESH_SHA256` and `REFRESH_TABLE1440_SHA256`.
+  (TODO.md, 1440p from the EDID (build 44 test)), so that build is named
+  `..._EDID1440.pac`, with EDID1440 after the release name, as a
+  `REFRESH_MODES=1` build is; an `EDID_1440=0` build keeps the release's name.
+  With `REFRESH_MODES=1` the pins are `REFRESH_SHA256` and
+  `REFRESH_TABLE1440_SHA256`. The build log names the module it must write.
 - `PR_SWAP=1` (with `SYSTEM_IMG` and `DOCK_FIX=1` only) adds the
   power-role swap to the dock fix in dtbo (`--pr-swap` in
   `scripts/patch_dtbo.py`, stage 1c of usb_c_dock_plan.md), and Nano then
@@ -1668,16 +1671,18 @@ The patched driver (`scripts/sprd_drm.py`):
   monitor lists, each only when the monitor lists something like it: TV
   720p60 (always), TV 1080p60 (when it lists 1080p or more at any rate, or
   has no EDID), TV 1080p120, one 2560x1440 at about 60 Hz, TV 4K at 30 Hz
-  and TV 4K at 60 Hz as YCbCr 4:2:0. Every one of them but the 2560x1440 runs
-  the pixel clock at the one rate that has given a picture, and a monitor's
+  and TV 4K at 60 Hz as YCbCr 4:2:0. Every table timing runs the pixel clock
+  at the one rate that has given a picture (a 2560x1440 from the EDID may
+  not, below), and a monitor's
   own timings (its reduced-blanking 1080p at 138.5 MHz, say) are dropped.
   The 2560x1440 (EDID1440, the build 44 test): when the monitor lists a
   2560x1440 at 59 to 61 Hz that the Cube can drive (at most 297 MHz), that
   timing is the one 2560x1440 mode, so the monitor gets the timing it asked
   for; else the table's own 2560x1440 at 59.93 Hz (297 MHz), as before. The
   KTC H27S17 showed a picture at the table's timing and a Dell AW3423DW
-  didn't; both list 2560x1440 at 59.95 Hz (241.5 MHz), whose pixel clock
-  rate has never run on a Cube (display_modes_plan.md section 10).
+  didn't; both list 2560x1440 at 59.95 Hz (241.5 MHz), whose pixel PLL
+  rate has never given a picture on a Cube (display_modes_plan.md section
+  10).
   `EDID_1440=0` at build time keeps the table's timing. So a monitor that
   lists 1080p or more starts at TV 1080p60, the mode Auto holds it at, and
   nothing changes its mode while it connects. This replaces test 41's start
@@ -1794,10 +1799,12 @@ at one refresh rate, with no separate refresh rate setting: Auto, then those
 of **4K60 (4:2:0)**, **4K30**, **2560 x 1440**, **1080p 120Hz**,
 **1920 x 1080** and **1280 x 720** that the monitor and the driver offer, in
 that order (2560 x 1440, 1920 x 1080 and 1280 x 720 at 60 Hz; a rate within
-1 Hz counts, so 59.94 Hz is 60). There is only ever one 2560 x 1440: the
+1 Hz counts, so 59.94 Hz is 60). The driver offers only one 2560 x 1440: the
 monitor's own timing when its EDID lists one the Cube can drive (59.95 Hz on
 the KTC H27S17 and the Dell AW3423DW), else the driver's 59.93 Hz; Android
-sees both as 60 Hz, so Auto and a kept choice are the same either way. In Dual Screen 4K30 isn't listed (below). Auto, the default, runs the
+sees both as 60 Hz, so Auto and a kept choice are the same either way. (Auto's
+row names what Auto runs, so on a 1440p monitor it reads "Auto (2560 x
+1440)" above the "2560 x 1440 (native)" entry.) In Dual Screen 4K30 isn't listed (below). Auto, the default, runs the
 monitor at its own resolution: the size of the first detailed timing in its
 EDID (read from `/sys/class/drm/card0-DP-1/edid` when it connects, and used
 only when the EDID's maker and product code are the monitor's), at the rate

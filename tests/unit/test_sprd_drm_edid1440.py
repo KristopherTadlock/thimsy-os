@@ -386,6 +386,34 @@ class Edid1440(util.TestCase):
                         got(True)
                     self.assertIn("edid1440=True) no longer gives the release's module", str(e.exception.code))
 
+    def test_build_name_and_log(self):
+        """EDID1440's module has not run on a Cube, so build.sh names its build as REFRESH_MODES=1's:
+        "_EDID1440" in the .pac's name and version, "EDID1440" after the release name; EDID_1440=0
+        keeps the release's. Both switches are read before the build names the module it must write,
+        and that name is release_choice's, the pin patch_release holds the module to."""
+        text = util.slurp(util.SCRIPTS + "/build.sh", text=True)
+        edid = text.index('EDID_1440="${EDID_1440:-}"')
+        refresh = text.index('REFRESH_MODES="${REFRESH_MODES:-}"')
+        named = text.index('  VARIANT+="_EDID1440"\n  export THIMSY_BUILD_VERSION="Thimsy_OS_v$VERSION$VARIANT"\n'
+                           '  export THIMSY_RELEASE="${THIMSY_RELEASE:+$THIMSY_RELEASE }EDID1440"\n')
+        self.assertIn('e = sys.argv[2]; sys.exit(0 if e == "1" or (e == "" and sprd_drm.EDID1440) else 1)\' '
+                      '"$ROOT/scripts" "$EDID_1440"; then\n', text)
+        log = text.index("print(sprd_drm.release_choice(True)[3][:8])")
+        self.assertLess(max(edid, refresh), text.index('  VARIANT+="_REFRESH"'))
+        self.assertLess(text.index('  VARIANT+="_REFRESH"'), named)
+        self.assertLess(named, log)
+        self.assertLess(log, text.index('pac="$OUT/RG_Cube_Thimsy_OS_v$VERSION$VARIANT.pac"'))
+        self.assertNotIn("REFRESH_SHA256[:8]", text)
+        env = {k: v for k, v in os.environ.items() if k not in ("THIMSY_DP_REFRESH", "THIMSY_DP_EDID1440")}
+        for refresh_env, edid_env, want in (("", "", sprd_drm.RELEASE_SHA256[True]),
+                                            ("", "0", sprd_drm.TABLE1440_SHA256),
+                                            ("1", "", sprd_drm.REFRESH_SHA256),
+                                            ("1", "0", sprd_drm.REFRESH_TABLE1440_SHA256)):
+            with mock.patch.dict(os.environ, {**env, "THIMSY_DP_REFRESH": refresh_env,
+                                              "THIMSY_DP_EDID1440": edid_env}, clear=True):
+                self.assertEqual(sprd_drm.release_choice(True)[3], want)
+                self.assertEqual(sprd_drm.release_choice(False)[3], sprd_drm.RELEASE_SHA256[False])
+
     def test_real_module(self):
         """In the real module: the pins; the original words; no relocation or alternative (each over its
         own length) on a patched word; the caves in dpu_flip.1514 and dpu_dpi_init.1513, each reached
