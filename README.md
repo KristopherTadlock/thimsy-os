@@ -1033,6 +1033,30 @@ then the hotkeys (the universal chords and the emulator's own).
   never in a per-game or folder `.opt`; it records that in
   `/data/system/nano_pads_owned.json`, so turning the option off again in
   RetroArch (Quick Menu → Core Options) stays off.
+- **Arcade panels (build 44).** The map draws each arcade game on its own
+  panel: a stick with one to six buttons, the Neo Geo row, twin sticks, a
+  spinner, a trackball, a light gun, a wheel with pedals and a gear lever, or a
+  flight stick with its throttle; mahjong and gambling games get the table.
+  Under the badge it says what the game needs ("4-way stick", "Spinner: left
+  stick", "Aim: right stick", "Needs a keyboard"), how to insert a coin
+  ("Insert a coin with Select, then press Start", with the pad's own button
+  names), and, with a second pad connected, that each pad is its own player.
+  Over FinalBurn Neo the hotkeys show its service menu (its Diagnostic Input
+  option, Hold Start by default). MAME's own input settings (changed in MAME's
+  menu, `saves/MAME/mame/cfg/<game>.cfg`) are read and shown ("MAME input
+  settings: sf2.cfg"); MAME 2003-Plus's own settings file is not.
+- **Thimsy's arcade remaps (build 44).** Just before it starts RetroArch with
+  an arcade core, Nano writes a small remap file for the games the cores lay
+  out differently, so a game plays the same under both: FinalBurn Neo's Neo
+  Geo games get the NEOGEO mini pad (A Y, B B, C X, D A), MAME's Samurai
+  Shodown and Last Blade sets the same, MAME 2003-Plus's fighters its 6-Button
+  layout and its Mortal Kombat and Neo Geo games MAME's layouts. It never writes
+  over a remap of yours (game, folder or core), removes its own file once you
+  save a folder or core remap, never touches a file you saved over, and writes
+  nothing while RetroArch runs. The map says "Thimsy's layout for this game"
+  or "From your remap file". **Gamepad Settings → Buttons → Neo Geo Layout**
+  (NEOGEO mini or Classic) picks the Neo Geo layout; **Game Options → Arcade
+  Layout** (Auto, Core default, Fight pad) picks it per game.
 
 ### Pack-in games
 
