@@ -302,7 +302,8 @@ class HostTests(util.TestCase):
         for name in ("ButtonMapRead.MoveLinksLeadOnlyToTheCardsEmulatorFolders",
                      "ButtonMapRead.EveryReaderTextIsTranslatable", "ButtonMapReaders.EmptyAndJunkRoots",
                      "ButtonMapArcade.MameSf2ProfilesOnAndOff", "ButtonMapArcade.MameCfgOverTheLayout",
-                     "ButtonMapArcade.ThimsysNamesInEachCore"):
+                     "ButtonMapArcade.ThimsysNamesInEachCore", "ButtonMapArcade.MameDefaultCfgButtonTheGameLacks",
+                     "ButtonMapArcade.DeviceTypeFromAnOverride"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertGreaterEqual(int(re.search(r"\n(\d+) tests, 0 failed\n$", proc.stdout).group(1)), 60)
 
@@ -394,7 +395,11 @@ class HostTests(util.TestCase):
                      "ArcadeRemap.WritesOnceAndKeeps", "ArcadeRemap.NeverOverThePlayersFiles",
                      "ArcadeRemap.OwnedGameFileGoesWhenThePlayersAppears", "ArcadeRemap.HashMismatchLeavesTheFile",
                      "ArcadeRemap.NeoGeoLayoutSetting", "ArcadeRemap.NothingWhileRetroArchRunsOrRemapsAreOff",
-                     "ArcadeRemap.ArcadeLayoutChoice", "ArcadeRemap.ResetRemovesOnlyOwnedFiles"):
+                     "ArcadeRemap.ArcadeLayoutChoice", "ArcadeRemap.ResetRemovesOnlyOwnedFiles",
+                     # review44 round 3: the record follows the remap folder to the card, the player's
+                     # device type wins over an Auto one, written once RetroArch has closed
+                     "ArcadeRemap.RecordFollowsTheRemapFolder", "ArcadeRemap.PlayersDeviceTypeWins",
+                     "ArcadeRemap.WrittenOnceRetroArchHasClosed"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_mame_profiles_once(self):
@@ -848,6 +853,16 @@ class UsbDockWiring(util.TestCase):
             self.assertNotIn(word, body)
         for v in "01":
             self.assertIn(f"on property:sys.gammaos.nano.adb_usb_pause={v}\n    setprop sys.usb.adb.disabled {v}\n", rc)
+        # Review44 round 3: a Nano that stops (the home exits at a game, a crash) leaves no pause
+        # behind, whichever of the two held the USB-C lock; the holder says it again if the other's stop
+        # cleared it while the port is still the host.
+        kept_rc = section_new_side(patch, f"{NANO}/gammaos-nano.rc") + "\n"
+        for svc in ("gammaos-nano", "gammaos-nano-overlay"):
+            hook = kept_rc[kept_rc.index(f"on property:init.svc.{svc}=stopped\n"):]
+            hook = hook[:hook.index("\n\n")]
+            self.assertIn("    setprop sys.gammaos.nano.adb_usb_pause 0", hook)
+        self.assertIn('        if (!paused || property_get_bool("sys.gammaos.nano.adb_usb_pause", false)) return;\n'
+                      '        property_set("sys.gammaos.nano.adb_usb_pause", "1");\n', body)
         # adbd waits on that property (packages/modules/adb/daemon/usb.cpp), where an AOSP tree is here.
         usb = os.path.join(util.AOSP, "packages/modules/adb/daemon/usb.cpp")
         if os.path.isfile(usb):
@@ -993,6 +1008,48 @@ class ScrapeSkipWiring(util.TestCase):
         self.assertIn("    capabilities DAC_OVERRIDE DAC_READ_SEARCH BLOCK_SUSPEND\n", service)
 
 
+class ArcadeRemapWiring(util.TestCase):
+    """Review44 round 3: Thimsy's arcade remap stands down while RetroArch runs (NanoArcadeRemap.h,
+    ArcadeRemap.WrittenOnceRetroArchHasClosed), so a launch from the in-game overlay runs it in
+    overlayLaunchCommand's worker after the app under the overlay is closed, not before (a switch from
+    one RetroArch game to an arcade game always found RetroArch running); a queued launch keeps the
+    game; and both Quick Resume handoffs run it before RetroArch starts."""
+
+    def test_the_overlay_runs_it_after_closing_the_game(self):
+        patch = util.slurp(PATCH, text=True)
+        overlay = section_new_side(patch, f"{NANO}/NanoMenuOverlay.cpp")
+        added = SdAdoptWiring.added(patch, "NanoMenuOverlay.cpp")
+        self.assertEqual(added.count("nanohotkeys::arcadeRemap("), 1)
+        self.assertNotIn("nanohotkeys::arcadeRemap(coreSo, romPath)", overlay)
+        worker = overlay[overlay.index("    std::thread([this, old, pkg, amCmd, dualMonitor, arcadeCore, arcadeRom]() {"):]
+        close = worker.index("        overlayCloseRunningApp(old, pkg);\n")
+        remap = worker.index("        if (!arcadeCore.empty()) nanohotkeys::arcadeRemap(arcadeCore, arcadeRom);\n"
+                             "        emuSettingsSyncLaunch(pkg);")
+        self.assertLess(close, remap)
+        self.assertIn("    overlayLaunchCommand(pkg, cmd, true, arcade ? coreSo : std::string(), arcade ? romPath : std::string());\n",
+                      added)
+        self.assertIn("    const bool arcade = !standalone && !coreSo.empty();\n", added)
+        # Queued behind a move of emulator files, the launch keeps its game.
+        self.assertIn("mLaunchQueued = queue ? QueuedLaunch{pkg, amCmd, game, arcadeCore, arcadeRom} : QueuedLaunch();", added)
+        self.assertIn("    overlayLaunchCommand(q.pkg, q.cmd, q.game, q.arcadeCore, q.arcadeRom);\n",
+                      SdAdoptWiring.added(patch, "NanoSdMove.cpp"))
+        self.assertIn("    struct QueuedLaunch { std::string pkg, cmd; bool game = false; std::string arcadeCore, arcadeRom; };\n",
+                      SdAdoptWiring.added(patch, "NanoMenu.h"))
+
+    def test_quick_resume_runs_it_before_both_handoffs(self):
+        patch = util.slurp(PATCH, text=True)
+        menu = section_new_side(patch, f"{NANO}/NanoMenu.cpp")
+        self.assertEqual(SdAdoptWiring.added(patch, "NanoMenu.cpp").count(
+            "if (isRaConfigVolumeReady()) nanohotkeys::arcadeRemap(qrCore, qrRom);"), 2)
+        native = menu.index("if (isRaConfigVolumeReady()) nanohotkeys::arcadeRemap(qrCore, qrRom);\n"
+                            "                                            handoffFade = true;")
+        self.assertLess(menu.rindex("retroarchConfigFile();", 0, native), native)
+        self.assertIn("                        retroarchConfigFile();\n"
+                      "                        // Thimsy's arcade remap before RetroArch starts, as in the native handoff.\n"
+                      "                        if (isRaConfigVolumeReady()) nanohotkeys::arcadeRemap(qrCore, qrRom);\n"
+                      '                        property_set("sys.gammaos.nano.handoff_fired", "1");\n', menu)
+
+
 class MoveGateWiring(util.TestCase):
     """Item sdmovegate (build 44). Test 43: after hakuX was closed, the overlay's look for new emulator
     files moved 726 MB of hakuX's files with nothing on screen, and every overlay launch, Android
@@ -1008,15 +1065,18 @@ class MoveGateWiring(util.TestCase):
         move, = nano_sources(["NanoSdMove.cpp"], patch)
         self.assertNotIn("if (biosWorkerBusy() || emuSdAdopting() || emuMoveRunning()) { showLaunchBusyToast(); return; }",
                          section_new_side(patch, f"{NANO}/NanoMenuOverlay.cpp"))
-        self.assertIn("void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& amCmd, bool game) {\n"
+        self.assertIn("void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& amCmd, bool game,\n"
+                      "                                    const std::string& arcadeCore, const std::string& arcadeRom) {\n"
                       "    // A BIOS install runs: emulators are being written.\n"
                       "    if (biosWorkerBusy()) { showLaunchBusyToast(); return; }\n", overlay)
         self.assertIn("    if (overlayLaunchWaits(pkg, game)) {\n"
                       "        const bool queue = emuQuietMoveRunning() || !(emuSdAdopting() || emuMoveRunning());\n"
-                      "        mLaunchQueued = queue ? QueuedLaunch{pkg, amCmd, game} : QueuedLaunch();\n", overlay)
+                      "        mLaunchQueued = queue ? QueuedLaunch{pkg, amCmd, game, arcadeCore, arcadeRom} : QueuedLaunch();\n",
+                      overlay)
         self.assertIn("    if (biosWorkerBusy() || ((emuSdAdopting() || emuMoveRunning()) && !emuQuietMoveRunning())) {\n",
                       overlay)
-        self.assertIn("    overlayLaunchCommand(pkg, cmd, true);\n", overlay)
+        self.assertIn("    overlayLaunchCommand(pkg, cmd, true, arcade ? coreSo : std::string(), arcade ? romPath : std::string());\n",
+                      overlay)
         self.assertIn('"--activity-clear-task 2>/dev/null", true);\n', overlay)
         self.assertIn("        if (emuSdAdopting() || emuMoveRunning() || emuCardWaiting() || dockArrangeWaiting()) {\n"
                       "            mLaunchQueued = QueuedLaunch();   // an older queued launch is not this one\n"
@@ -1083,7 +1143,7 @@ class MoveGateWiring(util.TestCase):
         self.assertIn('trDyn("The microSD card is slow: %s of %s moved.")', tick)
         self.assertIn("    if (mEmuWaitShown || biosWorkerBusy() || overlayLaunchWaits(mLaunchQueued.pkg, mLaunchQueued.game)) "
                       "return;\n", tick)
-        self.assertTrue(tick.endswith("\n    overlayLaunchCommand(q.pkg, q.cmd, q.game);"))
+        self.assertTrue(tick.endswith("\n    overlayLaunchCommand(q.pkg, q.cmd, q.game, q.arcadeCore, q.arcadeRom);"))
         self.assertIn("    emuSdTick();\n    emuMoveWaitTick();", scraper)
         self.assertIn("        if (copying && bytesTotal > 0) frac = ", scraper)
         self.assertIn("            centered(mEmuWaitNote.c_str(), py + ph * 0.79f, 0.85f * sf, t1R, t1G, t1B, 1.0f);\n", scraper)

@@ -443,8 +443,10 @@ It also changes Nano:
   timeout counts again from the moment they end
   (`GammaosNanoScreenPin` in PowerManagerService). Music lets the screen
   sleep. A slide close and a Power press still sleep at once. Docked and in
-  Dual Screen every screen dims and sleeps together, on the same timeout
-  (`NanoIdlePolicy.h`). Before test 44 the menu never slept.
+  Dual Screen every screen sleeps together, on the same timeout
+  (`NanoIdlePolicy.h`), but only the Cube's own screen dims first: a monitor
+  has no backlight Nano can lower, so it goes from its full picture straight
+  to black at the timeout (a known gap). Before test 44 the menu never slept.
 - **Setup's time zone step:** with an internet connection, the clock is set
   from the internet and the time zone is looked up from the connection's IP
   address (ipapi.co, or ip-api.com if that fails) and selected on the globe,
@@ -1175,11 +1177,17 @@ then the hotkeys (the universal chords and the emulator's own).
   Geo games get the NEOGEO mini pad (A Y, B B, C X, D A), MAME's Samurai
   Shodown and Last Blade sets the same, MAME 2003-Plus's fighters its 6-Button
   layout and its Neo Geo games MAME's layout (its Mortal Kombat games already
-  play like MAME's). It never writes over a remap of yours (game, folder or
-  core), removes its own file once you save a folder or core remap, never
-  touches a file you changed, and writes nothing while RetroArch runs.
+  play like MAME's). It runs before every RetroArch launch from Nano: the
+  menu, the recent list, the in-game menu (once the game it was opened over
+  has closed) and Quick Resume at boot. It never writes over a remap of
+  yours (game, folder or core), removes its own file once you save a folder
+  or core remap, never touches a file you changed, and writes nothing while
+  RetroArch runs. A device type you set yourself (in RetroArch's settings or
+  a core, folder or game override) wins over Thimsy's FinalBurn Neo and MAME
+  2003-Plus device types; Fight pad, which you pick in Nano, is still written.
   RetroArch saves the remap in use again whenever a game closes; that copy,
-  with nothing of yours changed, is still Thimsy's. The map says "Thimsy's
+  with nothing of yours changed, is still Thimsy's, also after Move Emulator
+  Files takes RetroArch's folder to the microSD card and back. The map says "Thimsy's
   layout for this game" or "From your remap file". **Gamepad Settings →
   Buttons → Neo Geo Layout** (NEOGEO mini or Classic) picks the Neo Geo
   layout; **Game Options → Arcade Layout** picks it per game: Auto, Core
@@ -1338,6 +1346,15 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
   those cached files fails once a core is rebuilt there, until the lock is
   refreshed. `ALLOW_BUNDLED_CORES=1` lets a core that can't be downloaded as
   pinned keep the base image's copy instead of failing.
+- The Button Map's arcade tables (`mods/buttonmap-arcade`) are checked
+  against the arcade cores the build ships (`scripts/check_arcade_tables.py`
+  from `mods/10-update-emulators.sh`, on the 1.4.4 base, which installs
+  them): a table made for another core zip than the lock pins, or for
+  another `.so` size, fails the build. After `REFRESH_CORES=1` (or
+  `scripts/refresh_cores.sh`, which lists them) regenerate the tables that
+  changed with `tools/arcade-inputs`, or build with `ALLOW_STALE=1`, which
+  ships them with a warning. An arcade core kept from the base under
+  `ALLOW_BUNDLED_CORES=1` is never the lock's build: its size only warns.
 - The Android Games helper is signed with `work/cache/nano/android-games.keystore`.
   When it is missing the build stops; `NEW_KEYSTORE=1` creates a new key,
   which devices with the old one won't take as an update.
@@ -1518,8 +1535,9 @@ THIMSY_RELEASE="test 41" scripts/build_144.sh
    any Docker build does, and writes `out/RG_Cube_Thimsy_OS_v1.0a.pac`. It
    refuses an `out/aosp/` built from another version of the patch.
    `THIMSY_RELEASE`, `THIMSY_COMMIT`, `DOCK_FIX`, `CHARGE_FIX`,
-   `COMPOSER_FIX`, `REFRESH_MODES`, `PR_SWAP`, `SKIP_TESTS`, `NEW_KEYSTORE`,
-   `REFRESH_CORES` and `ALLOW_BUNDLED_CORES` pass through
+   `COMPOSER_FIX`, `REFRESH_MODES`, `EDID_1440`, `PR_SWAP`, `SKIP_TESTS`,
+   `NEW_KEYSTORE`, `REFRESH_CORES`, `ALLOW_BUNDLED_CORES` and `ALLOW_STALE`
+   pass through
    (`ESDE_APK` is for the 1.2 base only).
 
 `--system-only` stops after step 2 and `--pac-only` starts at step 3. The

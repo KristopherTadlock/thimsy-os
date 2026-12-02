@@ -23,7 +23,7 @@
 set -euo pipefail
 
 # Bump when wrap.cpp or the Nano files it takes change, so each build has its own file name.
-THIMSY_BUILD=1
+THIMSY_BUILD=2
 API=24
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"

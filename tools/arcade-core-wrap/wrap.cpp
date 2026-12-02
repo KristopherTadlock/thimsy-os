@@ -320,7 +320,7 @@ std::unique_ptr<List> namesFor(const retro_game_info* info, std::string* why) {
             std::string text;
             arc::MameCfgButtons buttons;
             if (readSmall(folder + system + ".cfg", arc::kMaxMameCfg, &text) && arc::parseMameCfg(text, system, &buttons))
-                arc::applyMameCfg(buttons, &p1);
+                arc::applyMameCfg(buttons, &p1, game.buttons);   // only the game's own buttons
         }
     }
     const std::map<std::string, std::string> names1 = arc::retroPadNames(game, p1);

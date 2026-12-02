@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """The drift guard of the Button Map's arcade tables (arcade_controls_plan.md §9).
 
-usage: check_arcade_tables.py LOCK TABLE_DIR [--cores DIR] [--shipped CORE,...] [--remind OLD_LOCK]
+usage: check_arcade_tables.py LOCK TABLE_DIR [--cores DIR] [--shipped CORE,...] [--kept CORE,...] [--remind OLD_LOCK]
 
 Each table in TABLE_DIR (mods/buttonmap-arcade/*.tsv) names its core (#core) and the core zip it was
 made from (#lockSha256, and the unzipped .so's #soSize and #soSha256). A table is stale when the lock
 ships another zip for its core: its button positions and names may no longer be the core's. With
 --cores (the folder the build unzipped the cores into), the .so the image ships must also have the
 header's size (and SHA-256, when the header has one). --shipped limits the check to the cores the
-image ships (a core the image does not ship has nothing to drift from).
+image ships (a core the image does not ship has nothing to drift from). --kept names the cores the
+build kept from the base image because the pinned zip could not be downloaded (ALLOW_BUNDLED_CORES=1):
+the base's own build, never the lock's, so its size or SHA-256 only warns.
 
 Exits 1 on a stale table, unless ALLOW_STALE=1 is set: then it only warns. With --remind OLD_LOCK it
 never fails: it lists the arcade cores whose lock line changed between OLD_LOCK and LOCK, with the
@@ -69,8 +71,9 @@ def tables(folder):
     return sorted(os.path.join(folder, n) for n in os.listdir(folder) if n.endswith(".tsv"))
 
 
-def problems(lock_path, table_dir, cores_dir=None, shipped=None):
-    """[message] for every stale table."""
+def problems(lock_path, table_dir, cores_dir=None, shipped=None, kept=None, warnings=None):
+    """[message] for every stale table. A kept core's .so (the base's, --kept) that is not the table's
+    goes to `warnings` (a list) instead."""
     lock = read_lock(lock_path)
     out = []
     for path in tables(table_dir):
@@ -96,15 +99,20 @@ def problems(lock_path, table_dir, cores_dir=None, shipped=None):
             if not os.path.isfile(so):
                 out.append("%s: %s is not in %s" % (name, os.path.basename(so), cores_dir))
                 continue
+            so_out = out
+            if kept and core in kept:
+                so_out = warnings if warnings is not None else []
             size = str(os.path.getsize(so))
             if h.get("soSize") != size:
-                out.append("%s says the .so is %s bytes, the shipped one is %s" % (name, h.get("soSize"), size))
+                so_out.append("%s says the .so is %s bytes, the shipped one is %s%s"
+                              % (name, h.get("soSize"), size, " (the base's, kept: ALLOW_BUNDLED_CORES)"
+                                 if so_out is not out else ""))
             want = h.get("soSha256", "-")
             if want != "-":
                 with open(so, "rb") as f:
                     got = hashlib.sha256(f.read()).hexdigest()
                 if got != want:
-                    out.append("%s: the shipped .so's SHA-256 is %s, the table says %s" % (name, got, want))
+                    so_out.append("%s: the shipped .so's SHA-256 is %s, the table says %s" % (name, got, want))
     return out
 
 
@@ -140,7 +148,7 @@ def remind(old_lock, new_lock, table_dir):
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     opts = {}
-    for flag in ("--cores", "--shipped", "--remind"):
+    for flag in ("--cores", "--shipped", "--kept", "--remind"):
         if flag in args:
             i = args.index(flag)
             opts[flag] = args[i + 1]
@@ -153,11 +161,15 @@ def main(argv=None):
             print("arcade tables: " + msg)
         return 0
     shipped = set(opts["--shipped"].split(",")) if "--shipped" in opts else None
-    found = problems(lock, table_dir, opts.get("--cores"), shipped)
+    kept = set(c for c in opts.get("--kept", "").split(",") if c)
+    warned = []
+    found = problems(lock, table_dir, opts.get("--cores"), shipped, kept, warned)
+    for msg in warned:
+        print("arcade tables: warning: " + msg, file=sys.stderr)
     for msg in found:
         print("arcade tables: " + msg, file=sys.stderr)
     if not found:
-        print("arcade tables match the shipped cores")
+        print("arcade tables match the shipped cores" + (" (but for the kept cores above)" if warned else ""))
         return 0
     if os.environ.get("ALLOW_STALE") == "1":
         print("arcade tables: stale, shipped anyway (ALLOW_STALE=1)", file=sys.stderr)

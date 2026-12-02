@@ -108,6 +108,7 @@ fetch_locked() {
 }
 
 updated=0
+kept_cores=()   # arcade or not: the cores kept from the base under ALLOW_BUNDLED_CORES (download failed)
 for core in "${wanted[@]}"; do
   so="$cores_dir/$core"
   if [[ "$(awk -v f="$core.zip" '$1 == f { print $2 }' "$LOCK")" == bundled ]]; then
@@ -121,6 +122,7 @@ for core in "${wanted[@]}"; do
       exit 1
     fi
     echo "WARNING: kept bundled ${core%_libretro_android.so} (download failed)" >&2
+    kept_cores+=("${core%_libretro_android.so}")
     continue
   fi
   unzip -p "$work/cores/$core.zip" "$core" >"$work/cores/$core"
@@ -131,11 +133,16 @@ echo "shipping ${#wanted[@]} RetroArch cores, $updated updated to the $(sed -n '
 
 # The drift guard (arcade_controls_plan.md §9): the Button Map's arcade tables (mods/buttonmap-arcade)
 # hold each shipped arcade core's button positions and names for the core zip they were made from.
-# A table whose #lockSha256 is not the lock's, or whose #soSize (#soSha256) is not the shipped .so's,
-# fails the build; ALLOW_STALE=1 ships it anyway, with a warning.
-shipped_cores="$(printf '%s\n' "${wanted[@]}" | sed 's/_libretro_android\.so$//' | paste -sd, -)"
-python3 -I "$MODS/../scripts/check_arcade_tables.py" "$LOCK" "$MODS/buttonmap-arcade" \
-  --cores "$cores_dir" --shipped "$shipped_cores"
+# A table whose #lockSha256 is not the lock's (REFRESH_CORES=1 rewrites the lock: regenerate the tables),
+# or whose #soSize (#soSha256) is not the shipped .so's, fails the build; ALLOW_STALE=1 ships it
+# anyway, with a warning. A core kept from the base under ALLOW_BUNDLED_CORES (--kept) is the base's
+# own build, not the lock's: its size only warns. Only the Nano base installs the tables (mod 51).
+if is_nano_base "$SYSTEM"; then
+  shipped_cores="$(printf '%s\n' "${wanted[@]}" | sed 's/_libretro_android\.so$//' | paste -sd, -)"
+  kept_list="$(printf '%s\n' ${kept_cores[@]+"${kept_cores[@]}"} | paste -sd, -)"
+  python3 -I "$MODS/../scripts/check_arcade_tables.py" "$LOCK" "$MODS/buttonmap-arcade" \
+    --cores "$cores_dir" --shipped "$shipped_cores" --kept "$kept_list"
+fi
 
 # RetroArch's Quick Menu > Controls shows the running core's own button names (FinalBurn Neo's and
 # MAME 2003-Plus's; libretro MAME sends "A", "B" ... for every game, arcade_controls_plan.md §15.3)

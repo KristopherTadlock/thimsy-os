@@ -133,8 +133,12 @@ Three changes, in `patches/thimsy/0001-thimsy.patch`:
 3. **Nano's links name the card's own mount.** Dolphin's moved folders and
    hakuX's `native` folder link to `/mnt/media_rw/<id>/emulator_config/...`
    when the card allows it (`sdDirectOk` in `NanoSdMove.cpp`: the card root
-   has group 1015 with rwx for the group, and SELinux is not enforcing).
-   Otherwise they link to `/storage/<id>/...` as before.
+   has group 1015 with rwx for the group, and SELinux is not enforcing) and
+   the package holds the card groups: system_server publishes its decision
+   as `sys.gammaos.card_groups.<package>` = 1 (review44 round 2, rr2-2;
+   `emusync::linkFormFor`, `sdLinkTarget(path, package)`). A package without
+   them (another signature, rr1-16), or before the decision is published,
+   gets `/storage/<id>/...` as before.
    - Move Emulator Files makes new links that way (`addLinked`).
    - Every settings sync for the card puts existing links in the form the
      card allows (`emuCardLinksForm`). That covers links an older build
@@ -159,9 +163,10 @@ Read on the Cube (build 43) before the change:
 
 - No file on the device has group 1015, so the new group opens nothing else.
   Group 1077 is only on `/mnt/media_rw`.
-- MediaProvider (the FUSE daemon and MTP host) has groups 1015, 1023 and
-  1077. It keeps full access to the card, so MTP file transfer and media
-  scanning work as before.
+- MediaProvider (the FUSE daemon) has groups 1015, 1023 and 1077. It keeps
+  full access to the card, so media scanning works as before. MTP runs in
+  `android.process.media` (mtpproc-1, mtpfreeze-5), which has 1015 and 1077
+  (below), so MTP file transfer works as before too.
 - `com.android.externalstorage` (the Files app's provider) and
   `android.process.media` have 1015 and 1077. They gain direct card access.
   They could already reach all of the card through FUSE.
@@ -188,11 +193,16 @@ Notes:
   attributes and pages with no time limit, and nothing told it of the
   direct writes, so after one read through FUSE a file kept its old size,
   pages and names until the card was mounted again (review44 round 1). Since
-  then the daemon caches nothing under a card's `emulator_config`
-  (`IsThimsyCardEmulatorPath` in FuseDaemon.cpp: entries and attributes time
-  out at once, reads go to the card), and a card file whose inode changed
-  (replaced past FUSE, by MTP or an emulator) gets a new node on its next
-  lookup. With FUSE passthrough on, reads already went to the card.
+  then the daemon keeps no entries or attributes under a card's
+  `emulator_config` (`IsThimsyCardEmulatorPath` in FuseDaemon.cpp: they time
+  out at once), and a card file whose inode changed (replaced past FUSE, by
+  MTP or an emulator) gets a new node on its next lookup. Since review44
+  round 2 (rr2-5) an open there is page-cached within the open with
+  `keep_cache` 0, so the kernel drops the file's old pages at every open and
+  still reads ahead; only opens under `emulator_config/dolphin/` and
+  `emulator_config/hakux/` use direct I/O (`ThimsyCardNeedsDirectIo`), since
+  those are written past FUSE while a FUSE reader may hold them open. With
+  FUSE passthrough on, reads already went to the card.
 - SELinux has no rule letting apps into `/mnt/media_rw/<id>`, so on a
   device that enforces it Nano keeps `/storage` links. The Cube runs
   permissive.

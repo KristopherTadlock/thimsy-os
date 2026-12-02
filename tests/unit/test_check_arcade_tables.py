@@ -66,6 +66,22 @@ class Guard(util.TestCase):
         self.write("cores/thimsy-real/mamearcade_libretro_android.so", SO + b"x")
         self.assertFails(self.run_guard(), "the shipped one is %d" % (len(SO) + 1))
 
+    def test_a_core_kept_from_the_base_only_warns(self):
+        """ALLOW_BUNDLED_CORES=1 keeps the base's copy of a core whose pinned zip could not be downloaded
+        (mods/10-update-emulators.sh passes it as --kept): that .so is never the lock's build, so its size
+        warns and the build goes on. A stale lock line still fails."""
+        self.write("cores/mamearcade_libretro_android.so", SO + b"base")
+        self.assertFails(self.run_guard(), "the shipped one is %d" % (len(SO) + 4))
+        proc = self.assertOk(self.run_guard("--kept", "mamearcade"))
+        self.assertIn("arcade tables: warning: mame.tsv says the .so is %d bytes" % len(SO), proc.stderr)
+        self.assertIn("ALLOW_BUNDLED_CORES", proc.stderr)
+        self.assertFails(self.run_guard("--kept", ""), "the shipped one is")
+        self.write("tables/mame.tsv", table("mamearcade", "c" * 64, len(SO)))
+        self.assertFails(self.run_guard("--kept", "mamearcade"), "mame.tsv was made for mamearcade")
+        warned = []
+        self.assertEqual(["mame.tsv was made for mamearcade %s, but the lock ships %s" % ("c" * 64, "b" * 64)],
+                         cat.problems(self.lock, self.tables, self.cores, None, {"mamearcade"}, warned))
+
     def test_a_core_the_image_does_not_ship_is_not_checked(self):
         self.write("tables/mame.tsv", table("mamearcade", "c" * 64, len(SO)))
         self.assertOk(self.run_guard("--shipped", "fbneo,snes9x"))
@@ -114,7 +130,14 @@ class Guard(util.TestCase):
     def test_the_build_and_the_refresh_call_it(self):
         build = util.slurp(os.path.join(util.MODS, "10-update-emulators.sh"), text=True)
         self.assertIn('scripts/check_arcade_tables.py" "$LOCK" "$MODS/buttonmap-arcade"', build)
-        self.assertIn('--cores "$cores_dir" --shipped "$shipped_cores"', build)
+        self.assertIn('--cores "$cores_dir" --shipped "$shipped_cores" --kept "$kept_list"', build)
+        self.assertIn('    kept_cores+=("${core%_libretro_android.so}")\n', build)
+        # Only the Nano base installs the tables (mods/51-buttonmap-arcade.sh).
+        guard = build[build.index("# The drift guard"):]
+        self.assertLess(guard.index("if is_nano_base \"$SYSTEM\"; then"), guard.index("check_arcade_tables.py"))
+        # build_144.sh hands ALLOW_STALE, the guard's escape, to the Docker build.
+        b144 = util.slurp(os.path.join(util.SCRIPTS, "build_144.sh"), text=True)
+        self.assertIn(" ALLOW_BUNDLED_CORES ALLOW_STALE; do", b144)
         # After the cores are in place, before the payload is repacked.
         self.assertLess(build.index("check_arcade_tables.py"), build.index("tar_to_payload"))
         self.assertGreater(build.index("check_arcade_tables.py"), build.index('install -m 600 "$work/cores/$core" "$so"'))
