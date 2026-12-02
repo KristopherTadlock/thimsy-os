@@ -56,8 +56,9 @@ class Guard(util.TestCase):
         self.assertOk(self.run_guard())
 
     def test_behind_the_names_wrapper_the_real_core_is_checked(self):
-        """10-update-emulators.sh moves libretro MAME to cores/thimsy-real/ behind Thimsy's names
-        wrapper: the guard checks that file, not the small wrapper under the core's name."""
+        """Should Thimsy's MAME names wrapper be installed (tools/arcade-core-wrap: a documented option the
+        image does not ship), the core it loads is in cores/thimsy-real/: the guard checks that file, not
+        the small wrapper under the core's name."""
         self.write("cores/mamearcade_libretro_android.so", b"wrapper")
         self.assertFails(self.run_guard(), "the shipped one is 7")
         self.write("cores/thimsy-real/mamearcade_libretro_android.so", SO)

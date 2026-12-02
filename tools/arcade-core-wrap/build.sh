@@ -14,7 +14,7 @@
 #                                                    files, mame.tsv for the test, the licence); its
 #                                                    own build.sh builds from it, in both modes
 #   mamearcade-names-thimsy<N>-build-manifest.json   the inputs' and outputs' hashes, the NDK
-# mods/10-update-emulators.sh pins the .so by SHA-256 (ARCADE_WRAP_*).
+# Not shipped (owner, 2026-12-02): no Thimsy build installs or pins the .so (README.md).
 #
 # Never beside an AOSP build (the build host's rule: no compiles beside one; WSL distros and Docker
 # Desktop share one VM). aosp_guard.sh looks in this shell's distro and, through wsl.exe, in every

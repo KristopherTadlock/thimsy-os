@@ -1072,18 +1072,13 @@ then the hotkeys (the universal chords and the emulator's own).
   from 54. A game whose emulators name none of its buttons
   (every Neo Geo game, the Konami beat-em-ups, most shoot-em-ups) still shows
   "Button 1" ...: no source Thimsy may ship names them.
-- **MAME's button names in RetroArch (build 44, not in the image yet).**
-  RetroArch's Quick Menu → Controls names each button only by what the core
-  says, and the MAME core says "A", "B", "X" for every game. A small
-  Thimsy-built core (`tools/arcade-core-wrap`) installed under MAME's name
-  loads the unchanged MAME core from `cores/thimsy-real/` and tells RetroArch
-  the game's names, the same as the map's (in English), for the core's button
-  profile setting and MAME's own input settings; RetroArch's core lock keeps
-  Update Installed Cores from replacing it. It ships once its device build is
-  pinned in `mods/10-update-emulators.sh`; until then the build warns and
-  ships MAME as before. FinalBurn Neo and MAME 2003-Plus already name their
-  buttons in RetroArch (MAME 2003-Plus with its own names, which can differ
-  from the map's; for the Street Fighter names the two agree).
+- **RetroArch's Controls menu (build 44).** RetroArch's Quick Menu → Controls
+  shows each button's name as the running core reports it: FinalBurn Neo's
+  and MAME 2003-Plus's own names (MAME 2003-Plus's can differ from the map's;
+  for the Street Fighter names the two agree), and for MAME "A", "B", "X" for
+  every game. The game's names are on the Button Map. A Thimsy-built wrapper
+  core that would give RetroArch the map's names for MAME is kept in
+  `tools/arcade-core-wrap` as an option; the image does not ship it.
 
 ### Pack-in games
 

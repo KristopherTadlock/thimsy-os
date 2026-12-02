@@ -176,16 +176,6 @@ The Button Map overlay's arcade tables (mods/buttonmap-arcade, installed in
   Neo's license, whose full text is LICENSE.fbneo.txt beside the table and
   is reproduced below.
 
-The MAME names wrapper core (tools/arcade-core-wrap; installed as
-RetroArch's cores/mamearcade_libretro_android.so, with the unmodified libretro
-MAME core in cores/thimsy-real/) is this project's code under the Apache
-License 2.0, built with Nano's NanoButtonMapArcade.cpp from
-patches/thimsy/0001-thimsy.patch. It runs in the same process as libretro MAME
-(GPL-2.0-or-later); Apache-2.0 code may be combined with GPLv3-or-later code,
-and its complete source (the -source.tar.xz beside the binary in this
-repository's app-mirror-1 release) is published with it. It declares only the
-libretro API's types (libretro.h) and contains no RetroArch or MAME code.
-
 FinalBurn Neo (the fbneo RetroArch core the image ships, and fbneo.tsv above)
 is used under the following license, included verbatim:
 

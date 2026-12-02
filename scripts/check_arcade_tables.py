@@ -74,7 +74,8 @@ def problems(lock_path, table_dir, cores_dir=None, shipped=None):
             continue
         if cores_dir:
             so = os.path.join(cores_dir, core + "_libretro_android.so")
-            # Behind Thimsy's MAME names wrapper (10-update-emulators.sh): the core it loads.
+            # Behind Thimsy's MAME names wrapper, should one be installed (tools/arcade-core-wrap, a
+            # documented option the image does not ship): the core it loads.
             real = os.path.join(cores_dir, "thimsy-real", core + "_libretro_android.so")
             if os.path.isfile(real):
                 so = real

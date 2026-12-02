@@ -1,5 +1,12 @@
 # MAME names wrapper core
 
+**Not shipped.** The owner chose overlay names only (2026-12-02, `arcade_controls_plan.md` §13 and
+§15.3): the image ships the unmodified libretro MAME core, RetroArch's Quick Menu > Controls shows
+what that core reports ("A", "B" ...), and the build has no step for this wrapper. The source, its
+tests and its Docker build stay here as a documented option; nothing below happens in a Thimsy build.
+The wrapper reads only `mame.tsv`'s own names: FinalBurn Neo's names that the overlay shows for some
+Capcom sets under MAME (`names=fbneo:SET`, plan §15.6) would need it to read `fbneo.tsv` too.
+
 RetroArch's **Quick Menu > Controls** shows, next to each button, the name the running core gives it
 (`RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS`). Nothing else can name a button: remap files hold numbers
 only, and no option, `retroarch.cfg` key or core info file carries the text. libretro MAME sends one
@@ -41,8 +48,7 @@ writes `out/arcade-wrap/mamearcade-names-thimsy<N>.so` (built twice and compared
 `-source.tar.xz` (this folder, the two Nano files from `patches/thimsy/0001-thimsy.patch`,
 `mame.tsv` for the host test, the licence; its own `build.sh` builds from it in both modes, taking
 the Nano files it carries when there is no patch) and `-build-manifest.json` (the hashes, the NDK).
-Upload the three to the `app-mirror-1` release and put the `.so`'s SHA-256 in `ARCADE_WRAP_SHA256`
-in `mods/10-update-emulators.sh`. Bump `THIMSY_BUILD` (and `ARCADE_WRAP_NAME`) when `wrap.cpp` or
+Nothing is uploaded or pinned while the wrapper is not shipped. Bump `THIMSY_BUILD` when `wrap.cpp` or
 the Nano files change.
 
 Never while an AOSP build runs: every WSL distro and Docker Desktop share one VM. `aosp_guard.sh`
@@ -54,14 +60,15 @@ same holds for `tests/run.sh slow` in Docker, which otherwise skips the host tes
 
 `tests/run.sh slow -k arcade_core_wrap` runs `build.sh test` (g++).
 
-## Installing
+## Installing (not done by the build)
 
-`mods/10-update-emulators.sh`, after the arcade tables' drift guard: moves the locked core to
-`cores/thimsy-real/` (mode 600, byte for byte the lock's), puts the wrapper under its name and adds
-`cores/mamearcade_libretro_android.lck`, RetroArch's own core lock, so **Update Installed Cores**
-skips it (`task_core_updater.c` at v1.22.2) and cannot put the bare core back over the wrapper. Until
-`ARCADE_WRAP_SHA256` is set the build ships the bare core with a warning; `REQUIRE_ARCADE_WRAP=1`
-fails instead.
+To use it, a build step would move the locked core to `cores/thimsy-real/` (mode 600, byte for
+byte the lock's), put the wrapper under its name and add `cores/mamearcade_libretro_android.lck`,
+RetroArch's own core lock, so **Update Installed Cores** skips it (`task_core_updater.c` at
+v1.22.2) and cannot put the bare core back over the wrapper. Such a step was in
+`mods/10-update-emulators.sh` from commit 97c8f10 until the owner's answer; it was removed, with
+its pin (`ARCADE_WRAP_SHA256`) and the warning about it. `scripts/check_arcade_tables.py` and Nano's
+`installedArcadeCore` still look behind a wrapper when one is there.
 
 ## Licence
 
