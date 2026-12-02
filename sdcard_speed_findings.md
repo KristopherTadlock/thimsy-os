@@ -104,41 +104,134 @@ Test: hakuX's uid 10094 with the extra groups `media_rw` (1023) and
 | Through FUSE `/storage/<id>/emulator_config` | 309 ms | 522 ms |
 | Direct, again | 5.4 ms | 7.7 ms |
 
-The design, two changes:
+### Why not media_rw
 
-1. **system_server gives Thimsy's emulators the two groups.** When it starts
-   a process of a package on Thimsy's emulator list (`PACK_IN_EMULATORS`,
-   already in `NanoPermGrantBridge.java` and `ThimsyStorageDenylist.java`),
-   it adds the supplementary gids `media_rw` and `external_storage`
-   (`ProcessList` builds a process's gids). Only those emulators get direct
-   card access; other apps keep FUSE and scoped storage.
-2. **Nano's links point at the direct path.** Move Emulator Files to
-   microSD (`NanoSdMove.cpp` `emuMoveStart`, `NanoFileJob.cpp`
-   `linkFolder`) links to `/mnt/media_rw/<id>/emulator_config/...` instead of
-   `/storage/<id>/...`. `emuRepointAbsent` moves existing links over. The
-   code that parses these paths (`NanoEmuSync.cpp`, `NanoButtonMapReaders`,
-   `NanoHotkeys`, `NanoAppFiles`, `NanoBiosCatalog`, the setup wizard) must
-   accept both forms.
+The test above used group `media_rw`. That group also opens internal
+storage below FUSE (`/data/media/0`, mode `media_rw` 0770), including every
+other app's `Android/data`. With the Cube's permissive SELinux an emulator
+could read all of it. So the owner chose version B: the card gets its own
+group.
+
+### Version B (built)
+
+Three changes, in `patches/thimsy/0001-thimsy.patch`:
+
+1. **vold mounts a card's files with group `sdcard_rw` (1015).**
+   `system/vold/model/PublicVolume.cpp`: exFAT, NTFS and FAT volumes that
+   apps can see are mounted `gid=1015`, mode 0770, instead of `gid=1023`
+   (`media_rw`). ext4, f2fs and iso9660 are unchanged. A card that apps
+   cannot see keeps `external_storage`.
+2. **system_server gives the shipped emulators `sdcard_rw` and
+   `external_storage` (1077).** `ProcessList.startProcessLocked` adds them
+   for a package on `PACK_IN_EMULATORS` (`NanoPermGrantBridge.isPackInEmulator`).
+   `external_storage` opens `/mnt/media_rw` (`root:external_storage` 0750).
+   Never `media_rw`.
+3. **Nano's links name the card's own mount.** Dolphin's moved folders and
+   hakuX's `native` folder link to `/mnt/media_rw/<id>/emulator_config/...`
+   when the card allows it (`sdDirectOk` in `NanoSdMove.cpp`: the card root
+   has group 1015 with rwx for the group, and SELinux is not enforcing).
+   Otherwise they link to `/storage/<id>/...` as before.
+   - Move Emulator Files makes new links that way (`addLinked`).
+   - Every settings sync for the card puts existing links in the form the
+     card allows (`emuCardLinksForm`). That covers links an older build
+     made, and runs before an emulator starts.
+   - A card that replaces another (`emuRepointAbsent`) handles both forms.
+   - The link readers accept both forms: `NanoButtonMapReaders`
+     `cardEmulatorFolder` and `NanoHotkeys` `isCardEmulatorFolder` check a
+     `/mnt/media_rw/<id>` path as its `/storage/<id>` form. `NanoEmuSync`
+     has the helpers (`cardVolume`, `storageForm`, `linkForm`).
+   - `NanoAppFiles` already reads both forms.
+
+Only the two link groups use the direct path: Dolphin and hakuX. The other
+emulators keep their folder settings at `/storage/<id>/emulator_config`,
+through FUSE.
+
+### Checks: who else uses the card
+
+Read on the Cube (build 43) before the change:
+
+- No file on the device has group 1015, so the new group opens nothing else.
+  Group 1077 is only on `/mnt/media_rw`.
+- MediaProvider (the FUSE daemon and MTP host) has groups 1015, 1023 and
+  1077. It keeps full access to the card, so MTP file transfer and media
+  scanning work as before.
+- `com.android.externalstorage` (the Files app's provider) and
+  `android.process.media` have 1015 and 1077. They gain direct card access.
+  They could already reach all of the card through FUSE.
+- vold and Nano run as root.
+- Apps with "All files access" get 1077. Apps in Android's "Android
+  folder writable" mount mode (the downloads provider, MTP) get 1015.
+  An app with both could write the card directly, including the card's
+  `Android/data`. That is little more than "All files access" already gives.
 
 Notes:
 
-- The data stays where it is on the card, shared as before.
+- The data stays where it is on the card, in the same format. Another
+  device or install sees the same files.
 - Files written through the direct path are the same on the card (exFAT
   has one owner and mode for all files). MediaProvider does not see them
-  until it next scans; emulator data does not need that.
-- With SELinux enforcing, apps would also need rules to search
-  `mnt_media_rw_file` and use the card's exFAT files. The Cube runs
+  until it next scans; Dolphin's screenshots show in a gallery only then.
+- SELinux has no rule letting apps into `/mnt/media_rw/<id>`, so on a
+  device that enforces it Nano keeps `/storage` links. The Cube runs
   permissive.
 - An emulator's own folder picker still shows `/storage/<id>`; only the
-  links and paths Nano sets use the direct path.
+  links Nano makes use the direct path.
+- A build before this one cannot use the direct links (the emulators lack
+  the group there). Going back to an older build means running Move
+  Emulator Files to microSD again.
+- Emulators in a second Android user get gid 1015, not that user's
+  `sdcard_rw`. Thimsy has one user.
 - The Linux build has no FUSE layer, so this is Android-only.
+
+### Tests
+
+- Host unit tests (`tests/run.sh`, `test_nano_units`): `EmuSync.CardPathForms`
+  and `EmuSync.ALinkToACardThatIsOutInEitherForm`, new. All pass.
+- `NanoButtonMapReaders_test` (an AOSP host test, built by hand with the
+  repo's gtest stand-in): `MoveLinksLeadOnlyToTheCardsEmulatorFolders` now
+  also follows a link to the card's own mount and refuses its bad forms.
+  46 tests pass.
+- The patch applies to BASE (`git apply --check`), and applied to BASE it
+  gives exactly the edited files.
+- Not compiled yet: `NanoSdMove.cpp`, `ProcessList.java`,
+  `NanoPermGrantBridge.java`, `PublicVolume.cpp`. They need the AOSP build.
+
+### Device steps (after a build with this change)
+
+Read-only first:
+
+1. `adb shell su -c 'ls -ld /mnt/media_rw/*'` shows the card as
+   `root sdcard_rw` (1015), mode `drwxrwx---`.
+2. Start hakuX. `grep Groups /proc/<pid>/status` lists 1015 and 1077, and
+   not 1023. Do the same for Dolphin.
+3. `ls -l /data/data/com.rfandango.haku_x/files/native` and Dolphin's
+   `Config` link point at `/mnt/media_rw/<id>/emulator_config/...` (Nano
+   changes them at the first sync after boot or before the game starts).
+4. `ls /proc/<hakuX pid>/root/mnt/media_rw/<id>/emulator_config/hakux`
+   works (the mount is in the app's namespace).
+
+Then use:
+
+5. Fable with its hard disk on the card: boots, plays, saves, while
+   something else writes to the card (an MTP copy from a computer).
+6. Dolphin: a save state, a screenshot, a settings change; all show in
+   `emulator_config/dolphin` on the card.
+7. MTP: copy a large file to the card and back, browse
+   `emulator_config`, delete a test file.
+8. The Files app: browse the card, copy a file onto it.
+9. A gallery or music app still finds media on the card (MediaProvider).
+10. RetroArch, PPSSPP, Azahar: start a game, save, load (they still go
+    through `/storage`).
+11. Pull and re-insert the card: the links still work after it mounts.
+12. Button map and hotkey settings for a Dolphin game still read and
+    write (they follow the links).
 
 ## Other options
 
 Ordered by expected effect. None moves the data off the card.
 
-1. The direct path above. A broader variant: vold mounts the card for group
-   `everybody` instead of `media_rw`, so every app can use the direct path.
+1. The direct path above (version B). A broader variant: vold mounts the
+   card for group `everybody`, so every app can use the direct path.
    Simpler, but it opens the whole card to every app, past Thimsy's
    MediaProvider denylist.
 2. **A hakuX patch.** Keep interrupts and timers running while a slow host
@@ -157,10 +250,9 @@ Ordered by expected effect. None moves the data off the card.
 
 ## Not done
 
-- The direct-path fix is designed and its effect measured (a uid with the
-  two groups, by hand), but not built: it needs the system_server and Nano
-  changes and an AOSP build. Fable's boot with the hard disk on the card
-  through the direct path is the test after that.
+- Version B is in the patch but not built or tried on the Cube. Its effect
+  was measured by hand (a uid with the extra groups). The device steps
+  above are the test after an AOSP build.
 - `.nomedia` does not help (tested).
 - The command queue and card cache (kernel 5.4, vendor kernel) are not
   changeable from the system image.

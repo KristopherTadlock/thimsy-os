@@ -14446,10 +14446,10 @@ index 00000000000..db8725254fc
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..e7c3664dd69
+index 00000000000..671a310352d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
-@@ -0,0 +1,1943 @@
+@@ -0,0 +1,1946 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -14758,12 +14758,15 @@ index 00000000000..e7c3664dd69
 +
 +namespace {
 +
-+// Where Move Emulator Files to microSD puts an emulator's folders: /storage/<card>/emulator_config/...
++// Where Move Emulator Files to microSD puts an emulator's folders: /storage/<card>/emulator_config/...,
++// or the same on the card's own mount, /mnt/media_rw/<card>/emulator_config/... (GAMMAOS (Thimsy):
++// Nano's links name that when the emulators can write there, sdcard_speed_findings.md).
 +bool cardEmulatorFolder(const std::string& p) {
 +    if (p.empty() || p[0] != '/' || !nanobios::safePath(p) || rawPath(p).empty()) return false;
 +    const std::vector<std::string> parts = split(p.substr(1), '/', 64);
 +    if (parts.size() < 4) return false;
-+    for (const auto& part : parts) if (part.empty()) return false;
++    for (const auto& part : parts) if (part.empty() || part == "." || part == "..") return false;
++    if (parts[0] == "mnt" && parts[1] == "media_rw") return cardEmulatorFolder("/storage" + p.substr(13));
 +    return parts[0] == "storage" && parts[1] != "emulated" && parts[1] != "self" && parts[2] == "emulator_config";
 +}
 +
@@ -17546,10 +17549,10 @@ index 00000000000..67e40b60d64
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp
 new file mode 100644
-index 00000000000..fe200fb19f7
+index 00000000000..f8f21a4b504
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp
-@@ -0,0 +1,428 @@
+@@ -0,0 +1,458 @@
 +// GammaOS Nano: emulator settings in app-private folders, kept in step with the microSD card.
 +//
 +// Move Emulator Files to microSD points each emulator at its folder on the card where it has a
@@ -17702,6 +17705,36 @@ index 00000000000..fe200fb19f7
 +    for (size_t i = 0; i < s.size(); i++)
 +        if ((form && form[i] == '-') ? s[i] != '-' : !isHex(s[i])) return false;
 +    return true;
++}
++
++// The card's id and the rest of path when path starts with prefix and a volume id.
++static bool cardSplit(const std::string& path, const std::string& prefix, std::string* id, std::string* rest) {
++    if (path.compare(0, prefix.size(), prefix) != 0) return false;
++    const size_t end = path.find('/', prefix.size());
++    const std::string vol = path.substr(prefix.size(), end == std::string::npos ? std::string::npos : end - prefix.size());
++    if (!isVolumeId(vol)) return false;
++    *id = vol;
++    *rest = end == std::string::npos ? std::string() : path.substr(end);
++    return true;
++}
++
++static const char kStorageDir[] = "/storage/", kMediaRwDir[] = "/mnt/media_rw/";
++
++std::string cardVolume(const std::string& path) {
++    std::string id, rest;
++    return cardSplit(path, kStorageDir, &id, &rest) || cardSplit(path, kMediaRwDir, &id, &rest) ? id : std::string();
++}
++
++std::string storageForm(const std::string& path) {
++    std::string id, rest;
++    return cardSplit(path, kMediaRwDir, &id, &rest) ? kStorageDir + id + rest : path;
++}
++
++std::string linkForm(const std::string& path, bool direct) {
++    const std::string s = storageForm(path);
++    std::string id, rest;
++    if (!direct || !cardSplit(s, kStorageDir, &id, &rest)) return s;
++    return kMediaRwDir + id + rest;
 +}
 +
 +std::string repoint(const std::string& text, const std::string& id, const std::function<bool(const std::string&)>& absent) {
@@ -17980,10 +18013,10 @@ index 00000000000..fe200fb19f7
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuSync.h b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.h
 new file mode 100644
-index 00000000000..87ae6de7e49
+index 00000000000..b1a7d445cad
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.h
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,127 @@
 +// The emulator settings that live in an app's private folder (Android preferences, button maps,
 +// ScummVM's scummvm.ini, Vita3K's config.yml, WatermelonDS's layouts, RetroArch's controller
 +// profiles), kept in step with a copy on the microSD card (NanoEmuSync.cpp has why and how). No
@@ -18016,6 +18049,18 @@ index 00000000000..87ae6de7e49
 +
 +std::string appPath(const Item& it);                              // where the app keeps it
 +std::string cardPath(const std::string& card, const Item& it);    // <card>/emulator_config/<emu>/app[/external]/<rel>
++
++// A card path in its two forms. Apps see a card at /storage/<id> (through MediaProvider's FUSE);
++// its own mount is /mnt/media_rw/<id>. GAMMAOS (Thimsy): Nano's links to a card's emulator_config
++// name the card's own mount when the shipped emulators can write there (vold gives a card's files
++// group sdcard_rw, ProcessList gives the emulators that group): a file create through FUSE waits
++// seconds while the card writes, on the card's own mount a few ms (sdcard_speed_findings.md).
++// The card's id in either form ("" for any other path).
++std::string cardVolume(const std::string& path);
++// path in its /storage/<id> form (one on the card's own mount moved there); any other path as it is.
++std::string storageForm(const std::string& path);
++// A card path on the card's own mount when direct, else in its /storage form; any other path as it is.
++std::string linkForm(const std::string& path, bool direct);
 +
 +// A file the sync never copies: an editor's or SharedPreferences' leftovers, libraries' own preferences.
 +bool skipFile(const std::string& name);
@@ -23832,10 +23877,10 @@ index 00000000000..739b3d0d14b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..bd1f17aa84c
+index 00000000000..3ef7c5acd46
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,705 @@
+@@ -0,0 +1,708 @@
 +#include "NanoHotkeys.h"
 +#include "NanoAppFiles.h"
 +#include "NanoDeviceKeys.h"
@@ -24483,6 +24528,9 @@ index 00000000000..bd1f17aa84c
 +    }
 +    if (path.empty() || path[0] != '/' || parts.size() < 4) return false;
 +    for (const auto& part : parts) if (part.empty() || part == "." || part == "..") return false;
++    // GAMMAOS (Thimsy): the card's own mount, which Nano's links name when the emulators can write
++    // there (sdcard_speed_findings.md).
++    if (parts[0] == "mnt" && parts[1] == "media_rw") return isCardEmulatorFolder("/storage" + path.substr(13));
 +    return parts[0] == "storage" && parts[1] != "emulated" && parts[1] != "self" && parts[2] == "emulator_config";
 +}
 +
@@ -24543,10 +24591,10 @@ index 00000000000..bd1f17aa84c
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
 new file mode 100644
-index 00000000000..167303bb331
+index 00000000000..9f9cbd521f5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,60 @@
 +// Universal hotkeys (HOTKEYS.md in the project): the emulator profiles PhoneWindowManager's
 +// ThimsyHotkeyController reads. Nano lists them in Settings and applies their "provision" rules, which
 +// bind the keys a profile sends in the emulator's own settings files.
@@ -24598,7 +24646,8 @@ index 00000000000..167303bb331
 +// `allowed` accepts that place; never through any other link. "" when the path holds a link that is
 +// not allowed (or a chain longer than a few links).
 +std::string throughMoveLinks(const std::string& path, const std::function<bool(const std::string&)>& allowed);
-+// A folder Move Emulator Files made: <volume>/emulator_config/<emulator>/... on a card or drive.
++// A folder Move Emulator Files made: <volume>/emulator_config/<emulator>/... on a card or drive, as
++// /storage/<volume> or the card's own mount /mnt/media_rw/<volume>.
 +bool isCardEmulatorFolder(const std::string& path);
 +
 +// One provision rule on the settings file at `path`.
@@ -69709,10 +69758,10 @@ index 00000000000..a57e0a10a3d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
 new file mode 100644
-index 00000000000..7820a1b7d79
+index 00000000000..5dc511117c8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
-@@ -0,0 +1,3134 @@
+@@ -0,0 +1,3186 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -70155,6 +70204,37 @@ index 00000000000..7820a1b7d79
 +    char sys[64], real[PATH_MAX];
 +    snprintf(sys, sizeof sys, "/sys/dev/block/%u:%u", major(st.st_dev), minor(st.st_dev));
 +    return realpath(sys, real) != nullptr && strstr(real, "/mmc") != nullptr;
++}
++
++// GAMMAOS (Thimsy): the card's own mount (/mnt/media_rw/<id>) is open to the shipped emulators: vold
++// gives a card's files group sdcard_rw (exFAT, FAT, NTFS; mode 0770), and ProcessList gives the
++// emulators that group and external_storage (which opens /mnt/media_rw). Nano's links to the card's
++// emulator_config then name the card's own mount: a file create through MediaProvider's FUSE waits
++// seconds while the card writes (hakuX's hard disk hangs the game), there a few ms. A card that is
++// not (ext4, f2fs: files of their own owners; a build before this) keeps links to /storage/<id>.
++// SELinux has no rule letting apps into the card's own mount: a device that enforces it (the Cube
++// boots permissive) keeps links to /storage/<id> too. See sdcard_speed_findings.md.
++static constexpr gid_t kSdcardRwGid = 1015;   // AID_SDCARD_RW
++static bool sdSelinuxEnforcing() {
++    char c = '1';   // unreadable: taken as enforcing
++    const int fd = open("/sys/fs/selinux/enforce", O_RDONLY | O_CLOEXEC);
++    if (fd >= 0) {
++        if (read(fd, &c, 1) != 1) c = '1';
++        close(fd);
++    }
++    return c != '0';
++}
++static bool sdDirectOk(const std::string& id) {
++    struct stat st;
++    return emusync::isVolumeId(id) && stat(("/mnt/media_rw/" + id).c_str(), &st) == 0 && S_ISDIR(st.st_mode)
++           && st.st_gid == kSdcardRwGid && (st.st_mode & 0070) == 0070 && !sdSelinuxEnforcing();
++}
++
++// What a link to a card folder names (path in either form): the card's own mount when sdDirectOk,
++// else /storage/<id>. Any other path as it is.
++static std::string sdLinkTarget(const std::string& path) {
++    const std::string id = emusync::cardVolume(path);
++    return id.empty() ? path : emusync::linkForm(path, sdDirectOk(id));
 +}
 +
 +// The microSD card: the first removable volume Nano can write to, as apps see it (/storage/XXXX-XXXX),
@@ -71308,6 +71388,8 @@ index 00000000000..7820a1b7d79
 +
 +    // No setting for these folders: each is moved, and a link to the card takes its place (linkTo).
 +    // Android/data is the storage's own folder to apps here (no FUSE in between), so they follow it.
++    // The link names the card's own mount when the emulators can write there (sdLinkTarget); the
++    // copy goes to the same folder by /storage.
 +    // A folder an earlier move set aside but did not empty (<folder>.nanomove: stopped part way) goes to
 +    // the card too, after the folder itself, so the newer files win and its clashes go to the backup.
 +    auto addLinked = [&](const std::string& from, const std::string& to, const std::string& bak, int group) {
@@ -71316,7 +71398,7 @@ index 00000000000..7820a1b7d79
 +        const bool there = lstat(from.c_str(), &ls) == 0;
 +        if (!there || S_ISDIR(ls.st_mode)) {   // a folder, or none yet (the link makes it); a link: moved before
 +            FileCopyPair p{from, to};
-+            p.move = true; p.backup = bak; p.group = group; p.linkTo = to;
++            p.move = true; p.backup = bak; p.group = group; p.linkTo = sdLinkTarget(to);
 +            pairs.push_back(p);
 +            any = true;
 +        }
@@ -71452,6 +71534,7 @@ index 00000000000..7820a1b7d79
 +
 +static void emuRepointAbsent(const std::string& card, const std::function<bool(const std::string&)>& installed,
 +                             std::set<std::pair<std::string, std::pair<std::string, std::string>>>* grants);
++static void emuCardLinksForm(const std::string& id);
 +
 +// The settings sync for a card on a thread of its own (a first sync can copy many files);
 +// mEmuSyncRunning until it is done. adopt: a card adopted, what names a card that is out first.
@@ -71656,6 +71739,7 @@ index 00000000000..7820a1b7d79
 +    }
 +    if (adopt) emuRepointAbsent(card, installed, &grants);
 +    const std::string cardId = card.substr(card.find_last_of('/') + 1);
++    emuCardLinksForm(cardId);   // before the emulator starts: its links name the card as it allows
 +    const uint64_t cardTag = emusync::hash(cardId);
 +    char appWinsCard[PROPERTY_VALUE_MAX] = {};
 +    property_get(kEmuSdAppWinsProp, appWinsCard, "");
@@ -71936,6 +72020,50 @@ index 00000000000..7820a1b7d79
 +    return restoredFiles;
 +}
 +
++// Dolphin's and hakuX's folders that are links to the card (the move makes them) pointed at to(their
++// target), when that is in card id's emulator_config (in either form, sdLinkTarget). Their folders
++// are the apps' own: nothing through a link in them, and only a link into this card's emulator_config
++// is made. The new link takes the old one's place in one rename.
++static void emuCardLinks(const std::string& id, const std::function<std::string(const std::string&)>& to) {
++    struct LinkDir { std::string appRoot, dir; };
++    std::vector<std::pair<LinkDir, std::string>> links;   // folder, link name
++    const LinkDir dolphin{"/data/media/0/Android/data/org.dolphinemu.dolphinemu", kDolphinUserDir};
++    for (const char* part : {"Config", "GameSettings", "StateSaves", "GC", "Wii", "Load", "ResourcePacks", "ScreenShots", "GBA"})
++        links.push_back({dolphin, part});
++    const std::string hakux = kHakuxNative;
++    links.push_back({{"/data/data/com.rfandango.haku_x", hakux.substr(0, hakux.find_last_of('/'))}, hakux.substr(hakux.find_last_of('/') + 1)});
++    const std::string under = "/storage/" + id + "/emulator_config/";
++    for (const auto& l : links) {
++        const std::string path = l.first.dir + "/" + l.second;
++        if (!sdAppPathSafe(l.first.appRoot, path)) continue;
++        const int dfd = open(l.first.dir.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
++        if (dfd < 0) continue;
++        struct DirEnd { int fd; ~DirEnd() { close(fd); } } dirEnd{dfd};
++        char buf[PATH_MAX];
++        const ssize_t len = readlinkat(dfd, l.second.c_str(), buf, sizeof buf - 1);
++        if (len <= 0) continue;
++        buf[len] = 0;
++        const std::string n = to(buf);
++        const std::string ns = emusync::storageForm(n);
++        if (n == buf || ns.compare(0, under.size(), under) != 0 || n.find("/.") != std::string::npos) continue;
++        struct stat pst;
++        if (fstat(dfd, &pst) != 0) continue;
++        sdMkdirs(ns);
++        struct stat tst;
++        if (stat(n.c_str(), &tst) != 0 || !S_ISDIR(tst.st_mode)) continue;   // not there that way: left as it is
++        const std::string tmp = l.second + ".nanolink";
++        unlinkat(dfd, tmp.c_str(), 0);
++        if (symlinkat(n.c_str(), dfd, tmp.c_str()) != 0 || renameat(dfd, tmp.c_str(), dfd, l.second.c_str()) != 0) {
++            unlinkat(dfd, tmp.c_str(), 0);
++            continue;
++        }
++        if (fchownat(dfd, l.second.c_str(), pst.st_uid, pst.st_gid, AT_SYMLINK_NOFOLLOW) != 0)
++            ALOGW("emusync: chown %s failed", path.c_str());
++        runArgv({"/system/bin/restorecon", path}, nullptr, 15000);
++        ALOGI("emusync: %s now links to %s", path.c_str(), n.c_str());
++    }
++}
++
 +// A card adopted (or setup): what names the emulator_config folder of a card that is not in (a copy
 +// of the card with another id, the card this one replaced) names this card's instead, before the move
 +// looks at where each emulator keeps its files. The emulators' settings in their folders, Nano's own
@@ -71997,42 +72125,15 @@ index 00000000000..7820a1b7d79
 +        closedir(d);
 +    };
 +    walk(card + "/emulator_config", 0);
-+    // Dolphin's and hakuX's folders are links to the card. Their folders are the apps' own: nothing
-+    // through a link in them, and only a link into this card's emulator_config is made.
-+    struct LinkDir { std::string appRoot, dir; };
-+    std::vector<std::pair<LinkDir, std::string>> links;   // folder, link name
-+    const LinkDir dolphin{"/data/media/0/Android/data/org.dolphinemu.dolphinemu", kDolphinUserDir};
-+    for (const char* part : {"Config", "GameSettings", "StateSaves", "GC", "Wii", "Load", "ResourcePacks", "ScreenShots", "GBA"})
-+        links.push_back({dolphin, part});
-+    const std::string hakux = kHakuxNative;
-+    links.push_back({{"/data/data/com.rfandango.haku_x", hakux.substr(0, hakux.find_last_of('/'))}, hakux.substr(hakux.find_last_of('/') + 1)});
-+    const std::string under = "/storage/" + id + "/emulator_config/";
-+    for (const auto& l : links) {
-+        const std::string path = l.first.dir + "/" + l.second;
-+        if (!sdAppPathSafe(l.first.appRoot, path)) continue;
-+        const int dfd = open(l.first.dir.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-+        if (dfd < 0) continue;
-+        struct DirEnd { int fd; ~DirEnd() { close(fd); } } dirEnd{dfd};
-+        char buf[PATH_MAX];
-+        const ssize_t len = readlinkat(dfd, l.second.c_str(), buf, sizeof buf - 1);
-+        if (len <= 0) continue;
-+        buf[len] = 0;
-+        const std::string n = emusync::repoint(buf, id, sdVolumeAbsent);
-+        if (n == buf || n.compare(0, under.size(), under) != 0 || n.find("/.") != std::string::npos) continue;
-+        struct stat pst;
-+        if (fstat(dfd, &pst) != 0) continue;
-+        sdMkdirs(n);
-+        const std::string tmp = l.second + ".nanolink";
-+        unlinkat(dfd, tmp.c_str(), 0);
-+        if (symlinkat(n.c_str(), dfd, tmp.c_str()) != 0 || renameat(dfd, tmp.c_str(), dfd, l.second.c_str()) != 0) {
-+            unlinkat(dfd, tmp.c_str(), 0);
-+            continue;
-+        }
-+        if (fchownat(dfd, l.second.c_str(), pst.st_uid, pst.st_gid, AT_SYMLINK_NOFOLLOW) != 0)
-+            ALOGW("emusync: chown %s failed", path.c_str());
-+        runArgv({"/system/bin/restorecon", path}, nullptr, 15000);
-+        ALOGI("emusync: %s now links to %s", path.c_str(), n.c_str());
-+    }
++    // The links to a card that is not in name this one (and its own mount when it allows it).
++    emuCardLinks(id, [&](const std::string& t) { return sdLinkTarget(emusync::repoint(t, id, sdVolumeAbsent)); });
++}
++
++// The links in Dolphin's and hakuX's folders to this card name it as it allows (sdLinkTarget): its own
++// mount, or /storage/<id> (a card whose files the emulators cannot write there). A build before this
++// made /storage ones.
++static void emuCardLinksForm(const std::string& id) {
++    if (emusync::isVolumeId(id)) emuCardLinks(id, sdLinkTarget);
 +}
 +
 +// A move of emulator files running in this Nano or the other (it holds kEmuMoveLock).
@@ -164075,10 +164176,10 @@ index 00000000000..35f7d6c0a71
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..cde540fa148
+index 00000000000..7127db96d5f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,1235 @@
+@@ -0,0 +1,1250 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -164884,6 +164985,21 @@ index 00000000000..cde540fa148
 +                            "/storage/1234-ABCD/emulator_config/../other/Config", "../../../../secret",
 +                            "/storage/self/primary/emulator_config/a/Config", "/storage/odd_vol/emulator_config/a/Config",
 +                            "/storage/1234-ABCD/emulator_config"}) {
++        SCOPED_TRACE(bad);
++        ASSERT_TRUE(linkTo(bad));
++        EXPECT_EQ("", throughMoveLinks(e, dev));
++        EXPECT_FALSE(readMovedAppFile(e, dev, &out));
++    }
++    // GAMMAOS (Thimsy): the card's own mount, which Nano's links name when the emulators can write
++    // there, is the same card folder; held to the same rule.
++    ASSERT_TRUE(linkTo("/mnt/media_rw/1234-ABCD/emulator_config/a/Config"));
++    EXPECT_EQ("/mnt/media_rw/1234-ABCD/emulator_config/a/Config/x.ini", throughMoveLinks(e, dev));
++    ASSERT_TRUE(readMovedAppFile(e, dev, &out));
++    EXPECT_EQ("card", cfgValue(out, "k"));
++    for (const char* bad : {"/mnt/media_rw/1234-ABCD/other/Config", "/mnt/media_rw/1234-ABCD/emulator_config",
++                            "/mnt/media_rw/1234-ABCD/emulator_config/../other/Config",
++                            "/mnt/media_rw/odd_vol/emulator_config/a/Config", "/mnt/media_rw/emulated/emulator_config/a",
++                            "/mnt/media_rw", "/mnt/media_rwx/1234-ABCD/emulator_config/a/Config"}) {
 +        SCOPED_TRACE(bad);
 +        ASSERT_TRUE(linkTo(bad));
 +        EXPECT_EQ("", throughMoveLinks(e, dev));
@@ -166957,10 +167073,10 @@ index 00000000000..89145b9c27c
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp
 new file mode 100644
-index 00000000000..c8e9773050e
+index 00000000000..f8c27e9b7a7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp
-@@ -0,0 +1,400 @@
+@@ -0,0 +1,440 @@
 +#include <gtest/gtest.h>
 +
 +#include <algorithm>
@@ -167022,6 +167138,46 @@ index 00000000000..c8e9773050e
 +                      "/storage/1234-ABCD/emulator_config/scummvm/app/files/scummvm.ini");
 +        }
 +    }
++}
++
++// GAMMAOS (Thimsy): Nano's links to a card name its own mount when the emulators can write there.
++TEST(EmuSync, CardPathForms) {
++    const std::string id = "00000000-0000-0000-0000-000000000001";   // the Cube's card
++    EXPECT_EQ(id, emusync::cardVolume("/storage/" + id + "/emulator_config/hakux/native"));
++    EXPECT_EQ(id, emusync::cardVolume("/mnt/media_rw/" + id + "/emulator_config/hakux/native"));
++    EXPECT_EQ("1A2B-3C4D", emusync::cardVolume("/storage/1A2B-3C4D"));
++    EXPECT_EQ("", emusync::cardVolume("/storage/emulated/0/emulator_config"));
++    EXPECT_EQ("", emusync::cardVolume("/storage/self/primary"));
++    EXPECT_EQ("", emusync::cardVolume("/mnt/media_rw/odd_vol/emulator_config"));
++    EXPECT_EQ("", emusync::cardVolume("/data/media/0/emulator_config"));
++    EXPECT_EQ("", emusync::cardVolume("/storage/1A2B-3C4Dx/emulator_config"));
++
++    EXPECT_EQ("/storage/1A2B-3C4D/emulator_config/dolphin/GC",
++              emusync::storageForm("/mnt/media_rw/1A2B-3C4D/emulator_config/dolphin/GC"));
++    EXPECT_EQ("/storage/1A2B-3C4D", emusync::storageForm("/mnt/media_rw/1A2B-3C4D"));
++    EXPECT_EQ("/storage/1A2B-3C4D/x", emusync::storageForm("/storage/1A2B-3C4D/x"));
++    EXPECT_EQ("/mnt/media_rw/odd_vol/x", emusync::storageForm("/mnt/media_rw/odd_vol/x"));
++    EXPECT_EQ("/data/media/0/x", emusync::storageForm("/data/media/0/x"));
++
++    EXPECT_EQ("/mnt/media_rw/1A2B-3C4D/emulator_config/hakux/native",
++              emusync::linkForm("/storage/1A2B-3C4D/emulator_config/hakux/native", true));
++    EXPECT_EQ("/mnt/media_rw/1A2B-3C4D/emulator_config/hakux/native",
++              emusync::linkForm("/mnt/media_rw/1A2B-3C4D/emulator_config/hakux/native", true));
++    EXPECT_EQ("/storage/1A2B-3C4D/emulator_config/hakux/native",
++              emusync::linkForm("/mnt/media_rw/1A2B-3C4D/emulator_config/hakux/native", false));
++    EXPECT_EQ("/storage/1A2B-3C4D/emulator_config/hakux/native",
++              emusync::linkForm("/storage/1A2B-3C4D/emulator_config/hakux/native", false));
++    EXPECT_EQ("/storage/emulated/0/x", emusync::linkForm("/storage/emulated/0/x", true));   // internal storage: as it is
++    EXPECT_EQ("/data/data/a/x", emusync::linkForm("/data/data/a/x", true));
++}
++
++// A link to the card's own mount of a card that is out names this card's own mount.
++TEST(EmuSync, ALinkToACardThatIsOutInEitherForm) {
++    auto absent = [](const std::string& v) { return v == "AAAA-1111"; };
++    EXPECT_EQ("/mnt/media_rw/BBBB-2222/emulator_config/hakux/native",
++              emusync::repoint("/mnt/media_rw/AAAA-1111/emulator_config/hakux/native", "BBBB-2222", absent));
++    EXPECT_EQ("/storage/BBBB-2222/emulator_config/hakux/native",
++              emusync::repoint("/storage/AAAA-1111/emulator_config/hakux/native", "BBBB-2222", absent));
 +}
 +
 +TEST(EmuSync, EveryShippedEmulatorKeepsItsAppSettings) {
@@ -178135,10 +178291,31 @@ index 12bdc19672b..3727e4d4508 100644
  
      private String checkContentProviderAssociation(ProcessRecord callingApp, int callingUid,
 diff --git a/frameworks/base/services/core/java/com/android/server/am/ProcessList.java b/frameworks/base/services/core/java/com/android/server/am/ProcessList.java
-index 9d8431149cf..66972f9c5fa 100644
+index 9d8431149cf..1d2475c2260 100644
 --- a/frameworks/base/services/core/java/com/android/server/am/ProcessList.java
 +++ b/frameworks/base/services/core/java/com/android/server/am/ProcessList.java
-@@ -2574,6 +2574,20 @@ public final class ProcessList {
+@@ -1865,6 +1865,20 @@ public final class ProcessList {
+                 }
+ 
+                 gids = computeGidsForProcess(mountExternal, uid, permGids, externalStorageAccess);
++                // GAMMAOS (Thimsy): the shipped emulators write their emulator_config folder on a
++                // card straight to the card's mount, not through MediaProvider's FUSE, whose file
++                // creates stall for seconds while the card writes. vold mounts a card with group
++                // sdcard_rw; external_storage opens /mnt/media_rw. Never media_rw, which opens
++                // internal storage. See sdcard_speed_findings.md.
++                if (com.android.server.gammaos.NanoPermGrantBridge.isPackInEmulator(
++                        app.info.packageName)) {
++                    if (!ArrayUtils.contains(gids, Process.SDCARD_RW_GID)) {
++                        gids = ArrayUtils.appendInt(gids, Process.SDCARD_RW_GID);
++                    }
++                    if (!ArrayUtils.contains(gids, Process.EXTERNAL_STORAGE_GID)) {
++                        gids = ArrayUtils.appendInt(gids, Process.EXTERNAL_STORAGE_GID);
++                    }
++                }
+             }
+             app.setMountMode(mountExternal);
+             checkSlow(startUptime, "startProcess: building args");
+@@ -2574,6 +2588,20 @@ public final class ProcessList {
              int zygotePolicyFlags, boolean allowWhileBooting, boolean isolated, int isolatedUid,
              boolean isSdkSandbox, int sdkSandboxUid, String sdkSandboxClientAppPackage,
              String abiOverride, String entryPoint, String[] entryPointArgs, Runnable crashHandler) {
@@ -182482,7 +182659,7 @@ index b91d1046e25..0939d2f77b3 100644
                      Slog.w(TAG, "unknown cmd verb: " + verb);
              }
 diff --git a/frameworks/base/services/core/java/com/android/server/gammaos/NanoPermGrantBridge.java b/frameworks/base/services/core/java/com/android/server/gammaos/NanoPermGrantBridge.java
-index 1b40fe50ca4..99da89c622d 100644
+index 1b40fe50ca4..95b3f875669 100644
 --- a/frameworks/base/services/core/java/com/android/server/gammaos/NanoPermGrantBridge.java
 +++ b/frameworks/base/services/core/java/com/android/server/gammaos/NanoPermGrantBridge.java
 @@ -15,7 +15,7 @@
@@ -182524,11 +182701,22 @@ index 1b40fe50ca4..99da89c622d 100644
  
      // Runtime permissions we auto-grant when an app declares them. Mirrors the STORAGE and
      // MICROPHONE groups in DefaultPermissionGrantPolicy. READ/WRITE_EXTERNAL_STORAGE are
-@@ -262,13 +281,20 @@ public final class NanoPermGrantBridge {
+@@ -261,14 +280,32 @@ public final class NanoPermGrantBridge {
+         }
      }
  
-     /**
--     * Built-in RetroArch package unioned with the chunked prop
++    // GAMMAOS (Thimsy): one of the emulators Thimsy ships. ProcessList gives these the groups
++    // that open a card's direct mount (/mnt/media_rw/<id>), where Nano links their
++    // emulator_config folder. See sdcard_speed_findings.md.
++    public static boolean isPackInEmulator(String pkg) {
++        if (pkg == null) return false;
++        for (String p : PACK_IN_EMULATORS) {
++            if (p.equals(pkg)) return true;
++        }
++        return false;
++    }
++
++    /**
 +     * GAMMAOS (Thimsy): the packages this bridge grants All files access to, which the storage
 +     * denylist therefore never exempts.
 +     */
@@ -182536,7 +182724,8 @@ index 1b40fe50ca4..99da89c622d 100644
 +        return readMesAllowlist();
 +    }
 +
-+    /**
+     /**
+-     * Built-in RetroArch package unioned with the chunked prop
 +     * The shipped emulators unioned with the chunked prop
       * persist.gammaos.perm.mestorage (base + _0.._4), parsed like the QS blacklist reader
 -     * so a value can exceed PROP_VALUE_MAX. Empty prop => just the RetroArch default.
@@ -203470,3 +203659,38 @@ index 4624bdbe327..7debde6f1a2 100644
  # Access devices.
  allow system_server device:dir r_dir_perms;
  allow system_server mdns_socket:sock_file rw_file_perms;
+diff --git a/system/vold/model/PublicVolume.cpp b/system/vold/model/PublicVolume.cpp
+index 8613d216777..049d3ccebb4 100644
+--- a/system/vold/model/PublicVolume.cpp
++++ b/system/vold/model/PublicVolume.cpp
+@@ -192,9 +192,16 @@ status_t PublicVolume::doMount() {
+         return -EIO;
+     }
+ 
++    // GAMMAOS (Thimsy): a visible card's files belong to group sdcard_rw, not media_rw, so the
++    // shipped emulators (given sdcard_rw and external_storage by ProcessList) can write their
++    // emulator_config folder straight to the card at /mnt/media_rw/<id>. Under write load a file
++    // create through MediaProvider's FUSE takes up to 6.5 s; straight on the card it takes ~6 ms.
++    // The FUSE daemon also holds sdcard_rw. media_rw stays off emulators: it opens the internal
++    // storage behind FUSE (/data/media). See sdcard_speed_findings.md.
++    const gid_t visibleGid = AID_SDCARD_RW;
+     if (mFsType == "exfat") {
+         ret = exfat::Mount(mDevPath, mRawPath, AID_ROOT,
+-                 (isVisible ? AID_MEDIA_RW : AID_EXTERNAL_STORAGE), 0007);
++                 (isVisible ? visibleGid : AID_EXTERNAL_STORAGE), 0007);
+     } else if (mFsType == "ext4") {
+         ret = ext4::Mount(mDevPath, mRawPath, false, false, true, mMntOpts,
+                 false, true);
+@@ -204,10 +211,10 @@ status_t PublicVolume::doMount() {
+         ret = iso9660::Mount(mDevPath, mRawPath, AID_MEDIA_RW, AID_MEDIA_RW);
+     } else if (mFsType == "ntfs") {
+         ret = ntfs::Mount(mDevPath, mRawPath, AID_ROOT,
+-                 (isVisible ? AID_MEDIA_RW : AID_EXTERNAL_STORAGE), 0007);
++                 (isVisible ? visibleGid : AID_EXTERNAL_STORAGE), 0007);
+     } else if (mFsType == "vfat") {
+         ret = vfat::Mount(mDevPath, mRawPath, false, false, false, AID_ROOT,
+-                (isVisible ? AID_MEDIA_RW : AID_EXTERNAL_STORAGE), 0007, true);
++                (isVisible ? visibleGid : AID_EXTERNAL_STORAGE), 0007, true);
+     } else {
+         ret = ::mount(mDevPath.c_str(), mRawPath.c_str(), mFsType.c_str(), 0, NULL);
+     }

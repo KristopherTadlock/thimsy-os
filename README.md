@@ -671,7 +671,13 @@ It also changes Nano:
   `StateSaves`, `GC`, `Wii`, `Load`, `ResourcePacks`, `ScreenShots`, `GBA`) and hakuX (its `native` folder: hard disk, save
   states, caches) have no setting for these folders, so each moved folder is
   replaced by a link to the card; apps reach `Android/data` and their own
-  folder directly here, not through FUSE, so they follow it. GammaOS's
+  folder directly here, not through FUSE, so they follow it. The links name
+  the card's own mount (`/mnt/media_rw/<card>`), not `/storage/<card>`:
+  Thimsy mounts a card's files with group `sdcard_rw`, and only the shipped
+  emulators get that group. Through Android's FUSE layer a new file can wait
+  seconds while the card writes, and hakuX's game hangs. On the card's own
+  mount it takes a few milliseconds. A card that is not FAT, exFAT or NTFS,
+  or a device that enforces SELinux, keeps links to `/storage/<card>`. GammaOS's
   RetroArch config keeps saves, save states and screenshots next to the ROMs
   (`savefiles_in_content_dir` and the like; anything already in RetroArch's own
   `saves` or `states` folder moves with that folder), and WatermelonDS keeps
