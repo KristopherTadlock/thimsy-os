@@ -2,27 +2,42 @@
 """Writes an arcade core's per-game table for the Button Map overlay (arcade_controls_plan.md §7.1).
 
 usage: merge.py CORE SRC_DIR OUT [--lock LOCK] [--cores DIR]
+       merge.py crosscheck MAME_TSV FBNEO_TSV [REPORT]
+       merge.py terms OUT TABLE...
 
-CORE     mamearcade or mame2003_plus (fbneo comes with phase 2's harness)
-SRC_DIR  what fetch_sources.sh fetched (work/arcade-inputs)
-OUT      the table (mods/buttonmap-arcade/mame.tsv, mame2003_plus.tsv)
+CORE     mamearcade, mame2003_plus or fbneo
+SRC_DIR  what fetch_sources.sh fetched (work/arcade-inputs): mame/, mame2003p/, mamesrc/ (MAME's
+         drivers, for the button names), and fbneo_dump.txt (fbneo/build_fbneo_dump.sh)
+OUT      the table (mods/buttonmap-arcade/mame.tsv, mame2003_plus.tsv, fbneo.tsv)
 LOCK     mods/retroarch-cores.lock (default: beside this repo's mods/)
 DIR      a folder holding the core's locked .so.zip (the build's cache): its hash must be the
          lock's, and the unzipped .so's size and SHA-256 go in the header. Without it the size is
          pins.txt's and #soSha256 is "-".
 
+crosscheck compares the MAME names (mame_portnames.py) with FinalBurn Neo's for the sets both tables
+have and prints the agreement; with REPORT it also writes every disagreement there. A test output
+only: it never ships. terms counts the labels of the tables and writes the vocabulary Nano translates
+(ps3xmb/buttonmap/arcade_terms.txt in the patch; every term must be in uiStrings()).
+
 The table: UTF-8, LF, one game per line, sorted by set name (bytes), so Nano finds a line by binary
 search and keeps nothing in memory. Lines starting "#" come first ("#" sorts below every set name):
   #core #lockSha256 #soSize #soSha256 #upstream #mame #generator #licence  one value each
   #columns  the game line's columns
-  #layout NAME IDS  game button k -> RetroPad id (b a y x l r l2 r2 l3 r3, "-" none), comma-separated
+  #layout NAME ENTRIES  game button k -> RetroPad id (b a y x l r l2 r2 l3 r3, "-" none), comma-
+            separated, then "pad=text" for a pad that does something with no game button number
+            (FinalBurn Neo's macros "3x Punch", "AB"; an input such as the Neo Geo's Select)
 A game line: set, parent ("-" none), class, players, ways, buttons, layout, labels, extras, tab-
 separated; trailing empty fields are left out. buttons is "N" (the highest button index, so 1..N are
 the game's buttons) or "~N" (a count: the positions are not known). layout is "on:NAME;off:NAME"
-for mamearcade (button profiles on / off) and "dev" for mame2003_plus (its device tables, named by
-device id). A clone whose fields all equal its parent's line is "set<TAB>=parent".
+for mamearcade (button profiles on / off), "dev" for mame2003_plus (its device tables, named by
+device id) and "c:NAME;m:NAME;6:NAME" for fbneo (Classic 5, Modern 517, 6-Button Panel 261).
+labels is game button k's name at k ("|"-separated, "" generic). extras is ";"-separated: "pad=text"
+(MAME's pedals on R2 / L2), "l_x=text" ... "r_y=text" (an analog axis: FinalBurn Neo's twin stick
+fire on the right stick, a steering wheel), "keyboard" (mahjong and the like). A clone whose fields
+all equal its parent's line is "set<TAB>=parent".
 """
 import argparse
+import collections
 import hashlib
 import io
 import os
@@ -35,22 +50,45 @@ sys.path.insert(0, HERE)
 
 import mame2003p  # noqa: E402
 import mame_listxml  # noqa: E402
+import mame_portnames  # noqa: E402
 import mame_profiles  # noqa: E402
 
-GENERATOR = "tools/arcade-inputs/merge.py 1"
+GENERATOR = "tools/arcade-inputs/merge.py 2"
 COLUMNS = ("set", "parent", "class", "players", "ways", "buttons", "layout", "labels", "extras")
 KNOWN_LAYOUTS = {
     "b,a,y,x,l,r": "std", "y,x,l,b,a,r": "sf6", "y,b,x,a,l,r": "neo", "y,x,b,a,l,r": "fourb",
     "y,x,a,b,l,r": "fourc", "y,l,x,b,a,r": "mk",
 }
 LICENCES = {
-    "mamearcade": "GPL-2.0-or-later (parts BSD-3-Clause): derived from MAME 0.289 -listxml and libretro/mame "
-                  "input_retro.cpp; see NOTICE",
+    "mamearcade": "GPL-2.0-or-later (parts BSD-3-Clause): derived from MAME 0.289 -listxml, MAME 0.289's driver "
+                  "INPUT_PORTS button names and libretro/mame input_retro.cpp; see NOTICE",
     "mame2003_plus": "MAME 2003-Plus data (the MAME 0.78 licence, non-commercial): button counts from controls.c, "
                      "device tables from mame2003.c, classes from metadata/mame2003-plus.xml; numbers only, "
-                     "no names or prose (decisions D5, D6); see NOTICE",
+                     "no names or prose from it (decisions D5, D6); button names from MAME 0.289's drivers "
+                     "(GPL-2.0-or-later) by set name; see NOTICE",
+    "fbneo": "FinalBurn Neo licence (non-commercial, no donations; see LICENSE.fbneo.txt beside this file and "
+             "NOTICE): derived from FinalBurn Neo's driver input lists and libretro input code; classes and "
+             "stick ways from MAME 0.289 -listxml (GPL-2.0-or-later) by set name",
 }
-FILES = {"mamearcade": "mame.tsv", "mame2003_plus": "mame2003_plus.tsv"}
+FILES = {"mamearcade": "mame.tsv", "mame2003_plus": "mame2003_plus.tsv", "fbneo": "fbneo.tsv"}
+PAD_ORDER = ("b", "a", "y", "x", "l", "r", "l2", "r2", "l3", "r3")
+# RetroArch's RETRO_DEVICE_ID_JOYPAD_* (libretro.h) -> the table's names. 2-7 (Select = Coin, Start,
+# the d-pad) are the same for every game and stay out.
+FB_PAD = {0: "b", 1: "y", 8: "a", 9: "x", 10: "l", 11: "r", 12: "l2", 13: "r2", 14: "l3", 15: "r3"}
+FB_DEVICES = (("c", "5"), ("m", "517"), ("6", "261"))
+FB_NEOGEO, FB_NEOCD = 0x05010000, 0x05030000
+FB_BOARDROM = 0x08
+# FinalBurn Neo's console hardware (burn.h HARDWARE_PREFIX_*): Mega Drive, Game Gear, PC Engine,
+# Master System, SG-1000, ColecoVision, MSX, Spectrum, NES, FDS, NGP, Channel F, SNES, Astrocade
+# home, GBA, Atari 2600. And the console sets' name prefixes, in case a code moves.
+FB_CONSOLES = {0x0c, 0x12, 0x17, 0x18, 0x19, 0x1a, 0x1c, 0x1d, 0x1e, 0x1f, 0x20, 0x21, 0x22, 0x24, 0x25, 0x26}
+FB_CONSOLE_SETS = re.compile(r"^(md|pce|tg|sgx|sms|gg|sg1k|cv|msx|spec|nes|fds|snes|ngp|chf|gba|a2600|astro)_")
+# The vocabulary Nano translates whatever the counts say (arcade_controls_plan.md §7.8).
+VOCAB = ("Coin", "Start", "Service", "Test", "Weak Punch", "Medium Punch", "Strong Punch", "Weak Kick",
+         "Medium Kick", "Strong Kick", "Jab", "Punch", "Kick", "Jump", "Shot", "Fire", "Bomb", "Attack", "Special",
+         "Guard", "Block", "Run", "Accelerate", "Brake", "Gear", "Trigger", "Reload", "Pedal", "Spinner",
+         "Trackball", "Steering wheel", "Stick")
+TERM_MIN_COUNT = 100
 
 
 class MergeError(ValueError):
@@ -91,7 +129,7 @@ def so_from_zip(cores_dir, core, lock):
 
 
 def layout_names(layouts):
-    """{ids string: name} with the known names first, then p1, p2 ... in first-seen order."""
+    """{entries string: name} with the known names first, then p1, p2 ... in first-seen order."""
     names, n = {}, 0
     for ids in layouts:
         if ids in names:
@@ -105,7 +143,20 @@ def layout_names(layouts):
     return names
 
 
-def mame_rows(listxml, flt_text, input_retro):
+def safe_text(text, cap=40):
+    """A label as the table can hold it: no field, list or entry separators, spaces collapsed."""
+    text = re.sub(r"[\t|;,=\r\n]", " ", text or "")
+    return " ".join(text.split())[:cap].strip()
+
+
+def labels_field(labels):
+    labels = [safe_text(x) for x in labels]
+    return "|".join(labels) if any(labels) else ""
+
+
+def mame_rows(listxml, flt_text, input_retro, portnames=None):
+    """mamearcade's rows. With portnames (mame_portnames.scan), button names and button positions
+    for the sets whose ports agree with -listxml, and MAME's pedals as extras."""
     games, build = mame_listxml.scan(listxml, flt_text)
     profiles = mame_profiles.parse(input_retro)
     extra = mame_profiles.FIXED_EXTRA
@@ -116,25 +167,220 @@ def mame_rows(listxml, flt_text, input_retro):
     for name, g in games.items():
         on = ",".join(mame_profiles.profile_for(profiles, name, g["profileParent"],
                                                 mame_listxml.source_base(g["source"])) + extra)
-        rows[name] = {"parent": g["parent"], "class": g["class"], "players": str(g["players"]),
-                      "ways": str(g["ways"]), "buttons": g["buttons"],
-                      "layout": "on:%s;off:%s" % (names[on], names[off])}
+        row = {"parent": g["parent"], "class": g["class"], "players": str(g["players"]),
+               "ways": str(g["ways"]), "buttons": g["buttons"],
+               "layout": "on:%s;off:%s" % (names[on], names[off])}
+        if portnames is not None and name in portnames:
+            apply_portnames(row, portnames[name], pedals=True)
+        rows[name] = row
     layouts = sorted((n, ids) for ids, n in names.items())
     version = re.match(r"[0-9.]+", build or "")
     return rows, layouts, version.group(0) if version else "-"
 
 
-def mame2003_rows(controls_c, mame2003_c, xml_path):
+def apply_portnames(row, pn, pedals):
+    """Names and positions from MAME's ports, only where they agree with the button count the row
+    has (-listxml's highest index or count, or controls.c's highest button): else generic."""
+    b = row["buttons"]
+    known = not b.startswith("~")
+    n = int(b.lstrip("~") or 0)
+    if known and pn["highest"] == n and n > 0:
+        row["labels"] = labels_field(pn["labels"])
+    elif not known and n > 0 and pn["count"] == n:
+        row["buttons"] = str(pn["highest"])
+        row["labels"] = labels_field(pn["labels"])
+    if pedals:
+        ex = []
+        if "IPT_PEDAL" in pn["pedals"]:
+            ex.append("r2=" + (safe_text(pn["pedals"]["IPT_PEDAL"]) or "Accelerate"))
+        if "IPT_PEDAL2" in pn["pedals"]:
+            ex.append("l2=" + (safe_text(pn["pedals"]["IPT_PEDAL2"]) or "Brake"))
+        if ex:
+            row["extras"] = ";".join(ex)
+
+
+def mame2003_rows(controls_c, mame2003_c, xml_path, portnames=None, mismatches=None):
+    """mame2003_plus's rows. Names (D5) come from MAME 0.289's ports by the same set name, only for a
+    set whose button count is controls.c's (mismatches gets the others)."""
     tables, games = mame2003p.scan(controls_c, mame2003_c, xml_path)
     rows = {}
     for name, g in games.items():
         buttons = g["buttons"]
         if not g["fromControls"] and g["class"] not in ("stick", "neogeo", "twinstick") and buttons != "0":
             buttons = "~" + buttons
-        rows[name] = {"parent": g["parent"], "class": g["class"], "players": str(g["players"]),
-                      "ways": str(g["ways"]), "buttons": buttons, "layout": "dev"}
+        row = {"parent": g["parent"], "class": g["class"], "players": str(g["players"]),
+               "ways": str(g["ways"]), "buttons": buttons, "layout": "dev"}
+        if portnames is not None and name in portnames:
+            before = row["buttons"]
+            apply_portnames(row, portnames[name], pedals=False)
+            if mismatches is not None and not row.get("labels") and any(portnames[name]["labels"]):
+                mismatches.append((name, before, portnames[name]["highest"], portnames[name]["count"]))
+        rows[name] = row
     layouts = [(str(dev), ",".join(ids)) for dev, ids in sorted(tables.items())]
     return rows, layouts, "0.78"
+
+
+# ---- FinalBurn Neo, from fbneo_dump.cpp's output ----
+
+def read_dump(path):
+    """(GIT_VERSION, [driver]) from the harness output; a driver whose records are incomplete is an error."""
+    version, drivers, cur = None, [], None
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            p = line.rstrip("\n").split("\t")
+            kind = p[0]
+            if kind == "V":
+                version = p[1]
+            elif kind == "S":
+                if cur is not None:
+                    raise MergeError("driver %s has no end record" % cur["set"])
+                cur = {"set": p[1], "parent": "" if p[2] == "-" else p[2], "hw": int(p[3], 16),
+                       "flags": int(p[4], 16), "players": int(p[5]), "inputs": {}, "macros": {},
+                       "desc": collections.defaultdict(list)}
+            elif kind == "I" and cur is not None:
+                cur["inputs"][int(p[1])] = (int(p[2]), p[3], "\t".join(p[4:]))
+            elif kind == "M" and cur is not None:
+                cur["macros"][int(p[1])] = "\t".join(p[2:])
+            elif kind == "D" and cur is not None:
+                cur["desc"][p[1]].append((int(p[3]), int(p[4]), int(p[5]), p[6], "\t".join(p[7:])))
+            elif kind == "E":
+                if cur is None or cur["set"] != p[1]:
+                    raise MergeError("stray end record %r" % line)
+                drivers.append(cur)
+                cur = None
+    if version is None or cur is not None:
+        raise MergeError("%s is not a complete fbneo_dump.cpp output" % path)
+    return version, drivers
+
+
+def fb_is_console(d):
+    return ((d["hw"] >> 24) & 0x7f) in FB_CONSOLES or (d["hw"] & 0x7fff0000) == FB_NEOCD or \
+        bool(FB_CONSOLE_SETS.match(d["set"]))
+
+
+GENERIC_FB = re.compile(r"(?i)^(?:(?:button|fire|btn|shot)\s*(?:\d+|[a-z])|button)$")
+FB_NOISE = re.compile(r"(?i)\b(?:start|coin|not in use|unused|unknown|alt\. input|fake|dip)\b|^P[2-9]|^\dP\b")
+
+
+def fb_label(name):
+    """An input's name as the panel shows it: "P1 " stripped, "" for a generic numbered name."""
+    name = re.sub(r"^P\d\s+", "", name or "").strip()
+    return "" if GENERIC_FB.match(name) else safe_text(name)
+
+
+def fb_macro_text(name):
+    return safe_text(re.sub(r"^(?:P\d\s+)?(?:Buttons?\s+)?", "", name or ""))
+
+
+def fb_player1(info, name):
+    if re.match(r"^p[2-9]\b", info) or re.match(r"^P[2-9]\b", name):
+        return False
+    return info.startswith("p1 ") or name.startswith("P1 ") or info.startswith(("mouse ", "mah "))
+
+
+def fbneo_row(d, mame_games):
+    fires = {}
+    for idx in sorted(d["inputs"]):
+        _, info, name = d["inputs"][idx]
+        m = re.fullmatch(r"(?:p1 fire|mouse button) (\d+)", info)
+        if m and fb_player1(info, name) and int(m.group(1)) not in fires:
+            fires[int(m.group(1))] = idx
+    by_idx = {idx: k for k, idx in fires.items()}
+    n = max(fires) if fires else 0
+    labels = [fb_label(d["inputs"][fires[k]][2]) if k in fires else "" for k in range(1, n + 1)]
+    layouts = {}
+    for key, dev in FB_DEVICES:
+        ids, macros = ["-"] * n, {}
+        for device, _, id_, ref, text in d["desc"].get(dev, []):
+            if device != 1 or id_ not in FB_PAD:
+                continue
+            pad = FB_PAD[id_]
+            if ref.startswith("I") and int(ref[1:]) in d["inputs"]:
+                idx = int(ref[1:])
+                if idx in by_idx:
+                    k = by_idx[idx]
+                    if ids[k - 1] == "-":
+                        ids[k - 1] = pad
+                else:
+                    # An input with no button number (Neo Geo's Select, Rotate Left ...); a generic
+                    # name ("Button B") or a placeholder says nothing, and leaves the pad empty.
+                    _, info, name = d["inputs"][idx]
+                    if fb_player1(info, name) and not FB_NOISE.search(name):
+                        macros.setdefault(pad, fb_label(name))
+            elif ref.startswith("M") and int(ref[1:]) in d["macros"]:
+                mname = d["macros"][int(ref[1:])]
+                if not re.match(r"^P[2-9]\b", mname):
+                    macros.setdefault(pad, fb_macro_text(mname))
+            elif not FB_NOISE.search(text):
+                macros.setdefault(pad, fb_label(text))
+        macros = {p: t for p, t in macros.items() if t}
+        layouts[key] = ",".join(ids + ["%s=%s" % (p, macros[p]) for p in PAD_ORDER if p in macros])
+    extras, keyboard = [], False
+    for device, index, id_, ref, text in d["desc"].get("5", []):
+        if device == 3:
+            keyboard = True
+        elif device == 5 and index in (0, 1) and id_ in (0, 1) and "(Fake" not in text:
+            key = ("l_" if index == 0 else "r_") + ("x" if id_ == 0 else "y")
+            if not any(e.startswith(key + "=") for e in extras) and safe_text(text):
+                extras.append("%s=%s" % (key, safe_text(text)))
+    extras.sort()
+    if keyboard:
+        extras.append("keyboard")
+    names = " ".join(v[2] for v in d["inputs"].values())
+    mg = mame_games.get(d["set"]) or mame_games.get(d["parent"]) or {}
+    if (d["hw"] & 0x7fff0000) == FB_NEOGEO:
+        cls = "neogeo"
+    elif keyboard:
+        cls = "mahjong"
+    elif re.search(r"\bGun\s*[XY]\b|\bLightgun\b", names, re.I):
+        cls = "lightgun"
+    elif any(e.startswith("r_") for e in extras):
+        cls = "twinstick"
+    elif mg.get("class") not in (None, "stick", "buttons", "neogeo"):
+        cls = mg["class"]
+    elif re.search(r"\b(steering|wheel|accelerat)", names, re.I):
+        cls = "driving"
+    elif re.search(r"\b(dial|paddle|spinner)\b", names, re.I):
+        cls = "dial"
+    elif re.search(r"\btrack\s*ball\b", names, re.I):
+        cls = "trackball"
+    elif any(v[1].startswith("p1 up") or v[1].startswith("p1 left") for v in d["inputs"].values()):
+        cls = "stick"
+    else:
+        cls = "buttons"
+    return {"parent": d["parent"], "class": cls, "players": str(d["players"]),
+            "ways": str(mg["ways"]) if mg.get("ways") else "", "buttons": str(n),
+            "layouts": layouts, "labels": labels_field(labels), "extras": ";".join(extras)}
+
+
+def fbneo_rows(dump_path, mame_games=None):
+    """fbneo's rows from the harness output; mame_games ({set: listxml game}) gives classes and ways."""
+    version, drivers = read_dump(dump_path)
+    # A BIOS's name is never a game, even where another driver shares it (FinalBurn Neo has two
+    # "neogeo" drivers); and FinalBurn Neo runs the first driver of a name, so only that one counts.
+    bioses = {d["set"] for d in drivers if d["flags"] & FB_BOARDROM}
+    first = {}
+    for d in drivers:
+        first.setdefault(d["set"], d)
+    rows, seen = {}, []
+    for d in sorted(first.values(), key=lambda d: d["set"].encode()):
+        if fb_is_console(d) or d["set"] in bioses:
+            continue
+        if not re.fullmatch(r"[a-z0-9_]{1,64}", d["set"]):
+            continue
+        row = fbneo_row(d, mame_games or {})
+        seen.extend(row["layouts"][k] for k, _ in FB_DEVICES)
+        rows[d["set"]] = row
+    names = layout_names(seen)
+    for row in rows.values():
+        lay = row.pop("layouts")
+        row["layout"] = ";".join("%s:%s" % (k, names[lay[k]]) for k, _ in FB_DEVICES)
+    known = set(rows)
+    for row in rows.values():
+        if row["parent"] and row["parent"] not in known:
+            row["parent"] = ""
+    layouts = sorted((n, ids) for ids, n in names.items())
+    return rows, layouts, version
 
 
 def fields(row):
@@ -158,6 +404,8 @@ def render(core, rows, layouts, header):
         lines.append("#%s\t%s" % (key, value))
     lines.append("#columns\t" + "\t".join(COLUMNS))
     for name, ids in layouts:
+        if len(ids.split(",")) > 32 or len(name) > 32:
+            raise MergeError("layout %s is too long for Nano's reader" % name)
         lines.append("#layout\t%s\t%s" % (name, ids))
     for name in sorted(rows, key=lambda s: s.encode()):
         row = rows[name]
@@ -166,11 +414,151 @@ def render(core, rows, layouts, header):
         if parent and parent in rows and not rows[parent].get("parent") and fields(rows[parent]) == mine:
             lines.append("%s\t=%s" % (name, parent))
         else:
-            lines.append("\t".join([name, parent or "-"] + mine))
+            line = "\t".join([name, parent or "-"] + mine)
+            if len(line.encode()) > 1000:
+                raise MergeError("the line of %s is too long for Nano's reader" % name)
+            lines.append(line)
     return "\n".join(lines) + "\n"
 
 
+# ---- reading tables back (crosscheck, terms) ----
+
+def read_table(path):
+    """(layouts, {set: fields}) with =parent lines resolved one step."""
+    layouts, rows = {}, {}
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            p = line.rstrip("\n").split("\t")
+            if p[0] == "#layout":
+                layouts[p[1]] = p[2].split(",")
+            elif not p[0].startswith("#"):
+                rows[p[0]] = p[1:]
+    for name, f in rows.items():
+        if f and f[0].startswith("="):
+            rows[name] = [f[0][1:]] + rows.get(f[0][1:], ["-"])[1:]
+    return layouts, rows
+
+
+def table_labels(fields_):
+    return fields_[6].split("|") if len(fields_) > 6 and fields_[6] else []
+
+
+STOP = {"button", "p1", "the", "a", "of", "1", "2", "3", "4", "5", "6"}
+
+
+def words(label):
+    return {w for w in re.findall(r"[a-z0-9]+", label.lower()) if w not in STOP}
+
+
+def crosscheck(mame_tsv, fbneo_tsv):
+    """{"sets", "sameCount", "buttons", "agree", "lines"}: the sets with names in both tables, how many
+    have the same number of buttons, and the named buttons whose names agree (equal, or a word in
+    common: "Jab Punch" and "Weak Punch")."""
+    _, mame = read_table(mame_tsv)
+    _, fb = read_table(fbneo_tsv)
+    out = {"sets": 0, "sameCount": 0, "buttons": 0, "agree": 0, "named": 0, "anywhere": 0, "lines": []}
+    same = lambda a, b: a.lower() == b.lower() or bool(words(a) & words(b))  # noqa: E731
+    for name in sorted(set(mame) & set(fb)):
+        ml, fl = table_labels(mame[name]), table_labels(fb[name])
+        if not any(ml) or not any(fl):
+            continue
+        out["sets"] += 1
+        if len(ml) == len(fl):
+            out["sameCount"] += 1
+        else:
+            out["lines"].append("%s\tcount\tMAME %d\tFBNeo %d" % (name, len(ml), len(fl)))
+        for k, (a, b) in enumerate(zip(ml, fl), 1):
+            if not a or not b:
+                continue
+            out["buttons"] += 1
+            if same(a, b):
+                out["agree"] += 1
+            else:
+                out["lines"].append("%s\tbutton %d\tMAME %s\tFBNeo %s" % (name, k, a, b))
+        # The emulators may number a game's buttons differently (FBNeo's Defender: Fire, Smart Bomb,
+        # Hyperspace, Thrust; MAME's: Fire, Thrust, Smart Bomb, Hyperspace): a MAME name FBNeo also has
+        # for the game, at any position, is still a right name.
+        for a in ml:
+            if a:
+                out["named"] += 1
+                out["anywhere"] += any(b and same(a, b) for b in fl)
+    return out
+
+
+def term_counts(paths):
+    """How often each label, macro and extra text appears in the tables (each game line once)."""
+    counts = collections.Counter()
+    for path in paths:
+        layouts, rows = read_table(path)
+        lay_count = collections.Counter()
+        for f in rows.values():
+            for x in set(table_labels(f)):
+                if x:
+                    counts[x] += 1
+            if len(f) > 7:
+                for e in f[7].split(";"):
+                    if "=" in e:
+                        counts[e.split("=", 1)[1]] += 1
+            if len(f) > 5:
+                for part in f[5].split(";"):
+                    lay_count[part.split(":")[-1]] += 1
+        for name, entries in layouts.items():
+            for e in entries:
+                if "=" in e:
+                    counts[e.split("=", 1)[1]] += lay_count.get(name, 0)
+    return counts
+
+
+def terms(paths, minimum=TERM_MIN_COUNT):
+    """The frequent labels and the fixed vocabulary; printed letters ("AB", "BCD") stay as they are."""
+    counts = term_counts(paths)
+    frequent = {t for t, c in counts.items() if c >= minimum and not re.fullmatch(r"[A-Z0-9]{1,4}", t)}
+    return sorted(frequent | set(VOCAB), key=lambda t: (t.lower(), t))
+
+
+def write_terms(out, paths):
+    lines = ["# The arcade labels Nano translates (arcade_controls_plan.md §7.8): tools/arcade-inputs/merge.py",
+             "# terms writes the labels used by %d or more games in the arcade tables, and a fixed vocabulary." % TERM_MIN_COUNT,
+             "# Each must be in NanoButtonMap.cpp uiStrings() and in every ps3xmb/i18n file (ButtonMapStrings test)."]
+    text = "\n".join(lines + terms(paths)) + "\n"
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    return text
+
+
+def mame_games_for_classes(src):
+    path = os.path.join(src, "mame", "mame0289lx.zip")
+    if not os.path.isfile(path):
+        raise MergeError("%s is missing (fetch_sources.sh)" % path)
+    with open(os.path.join(src, "mame", "arcade.flt"), encoding="utf-8") as f:
+        games, _ = mame_listxml.scan(path, f.read())
+    return games
+
+
+def portnames_for(src):
+    root = os.path.join(src, "mamesrc")
+    if not os.path.isdir(os.path.join(root, "src", "mame")):
+        raise MergeError("%s is missing (fetch_sources.sh)" % root)
+    return mame_portnames.scan(root)
+
+
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv and argv[0] == "crosscheck":
+        res = crosscheck(argv[1], argv[2])
+        if len(argv) > 3:
+            with open(argv[3], "w", encoding="utf-8", newline="\n") as f:
+                f.write("\n".join(res["lines"]) + "\n")
+        print("sets with names in both: %d; same button count: %d (%.1f%%); buttons named in both: %d, same name "
+              "at the same position: %d (%.1f%%); MAME names also in FBNeo's list for the game: %d of %d (%.1f%%)"
+              % (res["sets"], res["sameCount"], 100.0 * res["sameCount"] / max(1, res["sets"]), res["buttons"],
+                 res["agree"], 100.0 * res["agree"] / max(1, res["buttons"]), res["anywhere"], res["named"],
+                 100.0 * res["anywhere"] / max(1, res["named"])))
+        return res
+    if argv and argv[0] == "terms":
+        text = write_terms(argv[1], argv[2:])
+        print("%s: %d terms" % (argv[1], len([x for x in text.splitlines() if not x.startswith("#")])))
+        return None
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("core", choices=sorted(FILES))
     ap.add_argument("src")
@@ -189,14 +577,24 @@ def main(argv=None):
             flt = f.read()
         with open(os.path.join(src, "input_retro.cpp"), encoding="utf-8", errors="replace") as f:
             input_retro = f.read()
-        rows, layouts, version = mame_rows(os.path.join(src, "mame0289lx.zip"), flt, input_retro)
-    else:
+        rows, layouts, version = mame_rows(os.path.join(src, "mame0289lx.zip"), flt, input_retro,
+                                           portnames_for(a.src))
+    elif a.core == "mame2003_plus":
         src = os.path.join(a.src, "mame2003p")
         with open(os.path.join(src, "controls.c"), encoding="latin-1") as f:
             controls_c = f.read()
         with open(os.path.join(src, "mame2003.c"), encoding="latin-1") as f:
             mame2003_c = f.read()
-        rows, layouts, version = mame2003_rows(controls_c, mame2003_c, os.path.join(src, "mame2003-plus.xml"))
+        mismatches = []
+        rows, layouts, version = mame2003_rows(controls_c, mame2003_c, os.path.join(src, "mame2003-plus.xml"),
+                                               portnames_for(a.src), mismatches)
+        print("%d sets whose MAME 0.289 button count differs from controls.c: generic names" % len(mismatches))
+    else:
+        dump = os.path.join(a.src, "fbneo_dump.txt")
+        rows, layouts, git = fbneo_rows(dump, mame_games_for_classes(a.src))
+        if not pins["commit"].startswith(git[3:]) or not git.startswith("GIT"):
+            raise MergeError("the dump is of %s, pins.txt says %s" % (git, pins["commit"]))
+        version = "0.289"
     header = {"core": a.core, "lockSha256": lock, "soSize": size, "soSha256": so_sha,
               "upstream": "%s %s" % (pins["repo"], pins["commit"]), "mame": version, "generator": GENERATOR,
               "licence": LICENCES[a.core]}
@@ -204,6 +602,7 @@ def main(argv=None):
     with open(a.out, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     print("%s: %d games, %d bytes" % (a.out, len(rows), len(text.encode())))
+    return None
 
 
 if __name__ == "__main__":

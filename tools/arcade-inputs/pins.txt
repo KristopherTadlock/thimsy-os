@@ -11,3 +11,5 @@ mamearcade      libretro/mame                    5f5a07748ce5c239c4118463ce8e647
 # cached zip was out of reach). src/controls.c, src/mame2003/mame2003.c and metadata/mame2003-plus.xml
 # are the same in every commit from 2026-11-11 to 2026-11-30, so the table is the same for any of them.
 mame2003_plus   libretro/mame2003-plus-libretro  8ea5991d48c2bd03a89ba24dcd5d3110fa05f7ba  44301760
+# fbneo: library_version "... GIT85c8923" in the 2026-11-27 nightly (libretro/FBNeo).
+fbneo           libretro/FBNeo                   85c89235d5358aa3282d78d837e7682f77dee82f  76151456
