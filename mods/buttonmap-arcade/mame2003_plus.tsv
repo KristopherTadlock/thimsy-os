@@ -1,0 +1,6035 @@
+#core	mame2003_plus
+#lockSha256	cebbaf4a1d2b4f3c69632ceb17f7edfffaef07ed437ad12943b17d5e993b05b0
+#soSize	44301760
+#soSha256	-
+#upstream	libretro/mame2003-plus-libretro 8ea5991d48c2bd03a89ba24dcd5d3110fa05f7ba
+#mame	0.78
+#generator	tools/arcade-inputs/merge.py 1
+#licence	MAME 2003-Plus data (the MAME 0.78 licence, non-commercial): button counts from controls.c, device tables from mame2003.c, classes from metadata/mame2003-plus.xml; numbers only, no names or prose (decisions D5, D6); see NOTICE
+#columns	set	parent	class	players	ways	buttons	layout	labels	extras
+#layout	1	b,a,y,x,l,r,l2,r2,l3,r3
+#layout	257	y,x,r,b,a,r2,l,l2,l3,r3
+#layout	513	y,x,l,b,a,l2,r,r2,l3,r3
+#layout	769	y,x,l,b,a,r,l2,r2,l3,r3
+005	-	stick	2	4	1	dev
+119	-	stick	2	8	1	dev
+1941	-	stick	2	8	2	dev
+1941j	=1941
+1942	-	stick	2	8	2	dev
+1942a	=1942
+1942b	=1942
+1943	-	stick	2	8	2	dev
+1943j	=1943
+1943kai	-	stick	2	8	2	dev
+1943mii	-	stick	2	8	2	dev
+1944	-	stick	2	8	2	dev
+1944j	=1944
+1944u	=1944
+1945kiii	-	stick	2	8	4	dev
+19xx	-	stick	2	8	2	dev
+19xxa	=19xx
+19xxar1	=19xx
+19xxb	=19xx
+19xxh	=19xx
+19xxj	=19xx
+19xxjr1	=19xx
+19xxjr2	=19xx
+19xxu	=19xx
+1on1gov	-	stick	4	8	5	dev
+2020bb	-	neogeo	2	8	4	dev
+2020bbh	=2020bb
+280zzzap	-	dial	1	0	~2	dev
+3countb	-	neogeo	2	8	4	dev
+3in1semi	-	stick	2	8	3	dev
+3kokushi	-	stick	2	8	2	dev
+3on3dunk	-	stick	4	8	4	dev
+3stooges	-	stick	3	8	1	dev
+3wonders	-	stick	2	8	3	dev
+3wonderu	=3wonders
+40love	-	stick	2	4	4	dev
+4dwarrio	-	stick	2	8	2	dev
+4enraya	-	stick	2	8	2	dev
+4in1	-	stick	2	8	1	dev
+4in1boot	-	stick	2	8	3	dev
+600	=turtles
+64streej	=64street
+64street	-	stick	2	8	2	dev
+720	-	dial	1	0	2	dev
+720g	=720
+720gr1	=720
+720r1	=720
+720r2	=720
+720r3	=720
+7jigen	-	none	1	0	0	dev
+7toitsu	=mgakuen
+800fath	=mariner
+800fatha	=mariner
+88games	-	buttons	4	0	3	dev
+8ball	-	stick	2	8	2	dev
+8ball1	=8ball
+8ballact	-	stick	2	8	1	dev
+8ballat2	=8ballact
+8bpm	8ballact	stick	2	4	2	dev
+99lstwar	=sonofphx
+99lstwra	=sonofphx
+9ballsh2	=coolpool
+9ballsh3	=coolpool
+9ballsht	=coolpool
+a51mxr3k	=area51mx
+aafb	-	stick	4	8	1	dev
+aafbb	=aafb
+aafbc	=aafb
+aafbd2p	aafb	stick	2	8	1	dev
+abaseb	-	trackball	2	0	1	dev
+abaseb2	=abaseb
+abcop	-	dial	1	0	~3	dev
+aburner	=aburner2
+aburner2	-	analog	1	0	3	dev
+ace	-	stick	2	8	1	dev
+acedrive	-	dial	1	0	~4	dev
+acitya	bwcasino	buttons	1	0	~6	dev
+acrobatm	-	stick	2	8	2	dev
+actfanc1	=actfancr
+actfancj	=actfancr
+actfancr	-	stick	2	8	2	dev
+actionhw	-	stick	2	8	3	dev
+adcanoe	-	stick	2	8	2	dev
+adillor	-	trackball	1	0	0	dev
+adillorj	=adillor
+aeroboto	=formatz
+aerofgt	-	stick	2	8	2	dev
+aerofgtb	=aerofgt
+aerofgtc	=aerofgt
+aerofgts	-	stick	2	8	2	dev
+aerofgtsg	-	stick	2	8	2	dev
+aerofgtst	=aerofgts
+afighter	-	stick	2	8	3	dev
+afightera	=afighter
+agallet	-	stick	2	8	3	dev
+ainferno	-	analog	2	0	~7	dev
+airattck	-	stick	2	8	2	dev
+airattcka	=airattck
+airbustj	=airbustr
+airbustr	-	stick	2	8	2	dev
+airco22b	-	analog	1	0	~2	dev
+aircombj	-	analog	2	0	~6	dev
+aircombu	=aircombj
+airduel	-	stick	2	8	4	dev
+airraid	=cshooter
+airwlkrs	-	stick	4	8	3	dev
+airwolf	-	stick	2	8	2	dev
+ajax	-	stick	2	8	3	dev
+ajaxj	=ajax
+akatana	-	stick	2	8	4	dev
+akiss	-	none	1	0	0	dev
+akissa	=akiss
+akkaarrh	-	trackball	1	0	~3	dev
+akkanvdr	=spcinv95
+aladmdb	-	stick	1	8	3	dev
+alcon	=slapfigh
+alexkidd	-	stick	2	8	3	dev
+alexkidd1	=alexkidd
+alibaba	-	stick	2	4	1	dev
+alibabab	=alibaba
+alien3	-	lightgun	2	0	2	dev
+alienar	-	stick	2	8	2	dev
+alienaru	-	stick	2	8	2	dev
+alieninv	=invaders
+aliens	-	stick	2	8	2	dev
+aliens2	=aliens
+aliensj	=aliens
+aliensu	=aliens
+aliensya	=aliensyn
+aliensyb	=aliensyn
+aliensyj	=aliensyn
+aliensyn	-	stick	2	8	1	dev
+aligator	-	stick	2	8	3	dev
+aligatun	=aligator
+alleymas	-	analog	1	0	2	dev
+alphaho	-	stick	2	4	1	dev
+alpham2	-	neogeo	2	8	4	dev
+alphaona	mhavoc	dial	1	0	2	dev
+alphaone	mhavoc	dial	1	0	2	dev
+alphaxz	=m660
+alpine	-	stick	2	8	1	dev
+alpinea	=alpine
+alpinerc	=alpinerd
+alpinerd	-	analog	2	0	3	dev
+alpinerjc	=alpinerd
+alpines	-	analog	2	0	0	dev
+alpinr2a	=alpinr2b
+alpinr2b	-	analog	2	0	0	dev
+altbeas2	=altbeast
+altbeast	-	stick	2	8	3	dev
+amatelas	=amazon
+amazon	-	stick	2	8	2	dev
+ambush	-	stick	2	8	2	dev
+ambusht	=ambush
+amerdart	-	buttons	3	0	1	dev
+amidar	-	stick	2	4	1	dev
+amidaro	=amidar
+amidars	=amidar
+amidaru	=amidar
+amigo	=amidar
+amspdwy	-	dial	2	0	1	dev
+amspdwya	=amspdwy
+androdun	-	neogeo	2	8	4	dev
+andromed	-	stick	2	8	1	dev
+angelkds	-	twinstick	2	8	0	dev
+anpanman	-	buttons	3	0	~10	dev
+anpanmana	=anpanman
+anteater	-	stick	2	8	1	dev
+aodk	-	neogeo	2	8	4	dev
+aof	-	neogeo	2	8	4	dev
+aof2	-	neogeo	2	8	4	dev
+aof3	-	neogeo	2	8	4	dev
+apb	-	dial	1	0	2	dev
+apb1	=apb
+apb2	=apb
+apb3	=apb
+apb4	=apb
+apb5	=apb
+apb6	=apb
+apbf	=apb
+apbg	=apb
+aponow	=rescue
+apparel	-	none	1	0	0	dev
+appoooh	-	stick	2	8	3	dev
+aquajack	-	dial	1	0	4	dev
+aquajckj	=aquajack
+aquajet	-	analog	1	0	0	dev
+aquario	-	stick	2	8	3	dev
+aquarium	-	stick	2	8	2	dev
+aquarush	-	stick	2	8	6	dev
+arabfgt	-	stick	4	8	2	dev
+arabiamj	=arabianm
+arabiamu	=arabianm
+arabian	-	stick	2	8	1	dev
+arabiana	=arabian
+arabianm	-	stick	4	8	4	dev
+arbalest	-	stick	2	8	2	dev
+arcadecl	-	trackball	2	0	3	dev
+arcadia	=nyny
+archriv2	=archrivl
+archrivl	-	stick	2	8	2	dev
+area51	-	lightgun	2	0	1	dev
+area51mx	-	lightgun	2	0	1	dev
+area88	=unsquad
+arescue	-	analog	1	0	~2	dev
+argus	-	stick	2	8	2	dev
+argusg	-	trackball	2	0	~2	dev
+arkangc	=arkanoid
+arkanoid	-	dial	2	0	1	dev
+arkarea	-	stick	2	8	2	dev
+arkatayt	=arkanoid
+arkatour	=arkanoid
+arkbl2	=arkanoid
+arkbl3	=arkanoid
+arkbloc2	=arkanoid
+arkblock	=arkanoid
+arknid2j	=arknoid2
+arknid2u	=arknoid2
+arknoid2	-	dial	2	0	1	dev
+arknoidj	=arkanoid
+arknoidu	=arkanoid
+arknoiuo	=arkanoid
+arkretrn	-	stick	4	8	4	dev
+arlingtn	-	stick	1	8	4	dev
+armedf	-	stick	2	8	3	dev
+armora	-	stick	2	8	2	dev
+armorap	=armora
+armorar	=armora
+armorca2	=armorcar
+armorcar	-	stick	2	4	2	dev
+armwar	-	stick	3	8	3	dev
+armwara	=armwar
+armwarar1	=armwar
+armwarb	=armwar
+armwarr1	=armwar
+armwaru	=armwar
+armwaru1	=armwar
+armwrest	-	stick	1	4	1	dev
+ashnojoe	=scessjoe
+ashura	-	stick	2	8	2	dev
+ashurau	=ashura
+aso	-	stick	2	8	3	dev
+assault	-	stick	2	8	1	dev
+assaultj	=assault
+assaultp	=assault
+astdelu1	=astdelux
+astdelux	-	stick	2	8	3	dev
+asterix	-	stick	2	8	2	dev
+asterock	asteroid	stick	1	8	3	dev
+asteroi1	=asteroid
+asteroib	asteroid	stick	1	8	3	dev
+asteroid	-	stick	2	8	3	dev
+astinvad	-	stick	2	8	1	dev
+astorm	-	stick	2	8	3	dev
+astorm3	astorm	stick	3	8	3	dev
+astorm3d	astorm	stick	3	8	3	dev
+astormbl	astorm	stick	3	8	3	dev
+astormj	=astorm
+astormjd	=astorm
+astormu	astorm	stick	3	8	3	dev
+astormud	astorm	stick	3	8	3	dev
+astrass	-	stick	2	8	6	dev
+astrob	-	stick	2	8	2	dev
+astrob1	=astrob
+astrob2	=astrob
+astrof	-	stick	2	8	1	dev
+astrof2	=astrof
+astrof3	=astrof
+astrofl	=transfrm
+astropal	-	stick	1	8	3	dev
+astrxeaa	=asterix
+astrxeac	=asterix
+astyanax	-	stick	2	8	3	dev
+asuka	-	stick	2	8	2	dev
+asurabld	-	stick	2	8	3	dev
+asurabus	-	stick	2	8	3	dev
+asurabusj	=asurabus
+asurabusja	=asurabus
+asurabusjr	asurabus	stick	2	8	4	dev
+asylum	-	stick	3	8	2	dev
+atarifb	-	trackball	2	0	1	dev
+atarifb1	=atarifb
+atarifb4	atarifb	trackball	4	0	1	dev
+ataxx	-	trackball	2	0	1	dev
+ataxxa	=ataxx
+ataxxj	=ataxx
+atehate	-	buttons	2	0	4	dev
+atetckt2	atetris	stick	2	8	1	dev
+atetcktl	atetris	stick	2	8	1	dev
+atetris	-	stick	2	4	1	dev
+atetrisa	=atetris
+atetrisb	=atetris
+athena	-	stick	2	8	2	dev
+atlantis	-	stick	2	8	2	dev
+atlants2	=atlantis
+atomboy	=wilytowr
+atomicp	-	stick	2	8	2	dev
+atompunk	=bbmanw
+aurail	-	stick	2	8	3	dev
+aurail1	=aurail
+aurail1d	=aurail
+aurailj	=aurail
+aurailjd	=aurail
+av2mj1bb	-	none	1	0	0	dev
+av2mj2rg	-	none	1	0	0	dev
+avalnche	-	dial	1	0	1	dev
+avenger2	=avengers
+avengers	-	stick	2	8	4	dev
+avengrgs	-	stick	2	8	4	dev
+avengrgsj	=avengrgs
+avsp	-	stick	3	8	3	dev
+avspa	=avsp
+avsph	=avsp
+avspirit	-	stick	2	8	2	dev
+avspj	=avsp
+avspu	=avsp
+aztarac	-	dial	1	0	2	dev
+azurian	-	stick	2	8	1	dev
+b2b	-	neogeo	2	8	4	dev
+backfire	-	dial	2	0	~6	dev
+backfirt	-	stick	2	8	2	dev
+baddudes	-	stick	2	8	2	dev
+badlands	-	dial	2	0	2	dev
+bagman	-	stick	2	4	1	dev
+bagmanmc	bagman	stick	2	8	1	dev
+bagmans	=bagman
+bagmans2	=bagman
+bagnard	=bagman
+bakatono	-	neogeo	2	8	4	dev
+bakubaku	-	stick	2	8	6	dev
+bakubrkr	-	stick	2	8	2	dev
+bakuhatu	=mjgottsu
+bakutotu	-	stick	2	8	3	dev
+balcube	-	stick	2	8	1	dev
+ballbomb	-	stick	2	8	1	dev
+ballbros	-	stick	2	8	3	dev
+balonfgt	-	stick	4	8	2	dev
+baluba	-	stick	2	8	1	dev
+bananadr	-	none	1	0	0	dev
+bandido	sheriff	twinstick	1	8	1	dev
+bang	-	lightgun	2	0	1	dev
+bangball	-	stick	2	8	1	dev
+bangbead	-	neogeo	2	8	4	dev
+bangj	=bang
+bankp	-	stick	2	8	3	dev
+baraduka	=baraduke
+baraduke	-	stick	2	8	1	dev
+barek2ch	-	stick	2	8	3	dev
+barek2mb	-	stick	2	8	3	dev
+barek3mb	-	stick	2	8	3	dev
+barek3mba	=barek3mb
+barekch	-	stick	2	8	6	dev
+barricad	-	stick	4	8	0	dev
+barrier	-	stick	2	4	3	dev
+baryon	-	stick	2	8	3	dev
+basebal2	-	analog	2	0	~6	dev
+batcir	-	stick	4	8	2	dev
+batcira	=batcir
+batcirj	=batcir
+batlball	=senkyu
+batlballa	=senkyu
+batlballe	=senkyu
+batlballo	=senkyu
+batlballpt	=senkyu
+batlballu	=senkyu
+batman	-	stick	1	8	2	dev
+batman2	=phoenix
+batmanfr	-	stick	2	8	6	dev
+batrider	-	stick	2	8	3	dev
+batridra	=batrider
+batridrk	=batrider
+batsugun	-	stick	2	8	2	dev
+batsuguna	=batsugun
+batsugunb	=batsugun
+batsugunc	=batsugun
+batsugunsp	=batsugun
+battlan2	=battlane
+battlan3	=battlane
+battlane	-	stick	2	8	2	dev
+battlcry	-	stick	2	8	3	dev
+battleg	-	stick	2	8	3	dev
+battlega	=battleg
+battlegb	=battleg
+battlera	-	stick	2	8	3	dev
+battles	=xevious
+battlex	-	stick	2	8	1	dev
+battlntj	=battlnts
+battlnts	-	stick	2	8	1	dev
+battroad	-	stick	2	8	2	dev
+batwings	=bwing
+bayrouta	=bayroute
+bayroute	-	stick	2	8	2	dev
+bayrtbl1	=bayroute
+bayrtbl2	=bayroute
+bbakradu	=bbakraid
+bbakraid	-	stick	2	8	3	dev
+bballs	-	stick	2	8	2	dev
+bbbxing	-	stick	2	8	5	dev
+bbmanw	-	stick	4	4	2	dev
+bbmanwj	=bbmanw
+bbonk	-	stick	2	8	0	dev
+bbprot	-	stick	2	8	6	dev
+bbros	=pang
+bbusters	-	lightgun	3	0	2	dev
+bchopper	-	stick	2	8	4	dev
+bcrusher	=kncljoe
+bcruzm12	-	stick	2	8	1	dev
+bcstry	-	stick	2	8	3	dev
+bcstrya	=bcstry
+beaminv	-	dial	2	0	1	dev
+beastf	suprglob	stick	2	4	2	dev
+beastfp	suprglob	stick	2	4	2	dev
+beastrzr	-	stick	2	8	3	dev
+beastrzra	=beastrzr
+beastrzrb	=beastrzr
+beathead	-	stick	2	8	2	dev
+beezer	-	trackball	1	0	0	dev
+beezer1	=beezer
+bel	-	analog	2	0	2	dev
+benberob	-	stick	2	8	2	dev
+berabohm	-	stick	2	8	4	dev
+beraboho	=berabohm
+berlwall	-	stick	2	8	3	dev
+berlwalt	=berlwall
+bermudaa	=bermudat
+bermudao	=bermudat
+bermudat	-	dial	2	0	2	dev
+berzerk	-	stick	2	8	1	dev
+berzerk1	=berzerk
+bigbang	=tdragon2
+bigbucks	-	stick	2	4	0	dev
+bigevglf	-	trackball	2	0	2	dev
+bigfghtr	=skyrobo
+bigfight	-	stick	4	8	3	dev
+bigkarnk	-	stick	2	8	2	dev
+bigprowr	-	stick	2	8	2	dev
+bigrun	-	analog	1	0	5	dev
+bigstrik	-	stick	2	8	3	dev
+bigstrkb	=bigstrik
+bigtwin	-	stick	2	8	1	dev
+bijokkog	-	none	1	0	0	dev
+bijokkoy	-	none	1	0	0	dev
+billiard	=hustler
+bioatack	-	stick	2	8	1	dev
+biofreak	-	stick	2	8	6	dev
+biohzdmb	-	stick	2	8	3	dev
+biomtoy	-	stick	2	8	2	dev
+bionicc	-	stick	2	8	2	dev
+bionicc2	=bionicc
+bioship	-	stick	2	8	2	dev
+birdtry	-	dial	2	0	2	dev
+bishi	-	buttons	3	0	~3	dev
+bjourney	-	neogeo	2	8	4	dev
+bjtwin	-	stick	2	8	2	dev
+bk3ssrmb	-	stick	2	8	3	dev
+bking	-	trackball	2	0	0	dev
+bking2	-	trackball	2	0	0	dev
+bking3	-	trackball	2	0	0	dev
+bkrtmaq	-	buttons	4	0	4	dev
+bktigerb	=blktiger
+bladestl	-	trackball	2	0	3	dev
+bladstle	=bladestl
+blandia	-	stick	2	8	3	dev
+blandiap	=blandia
+blasted	-	stick	2	8	1	dev
+blaster	-	analog	1	0	3	dev
+blastkit	=blaster
+blasto	-	stick	2	4	1	dev
+blastoff	-	stick	2	8	3	dev
+blazeon	-	stick	2	8	2	dev
+blazer	-	stick	2	8	3	dev
+blazstar	-	neogeo	2	8	4	dev
+blckgalb	=blockgal
+blckout2	=blockout
+blckoutj	=blockout
+bldwolf	=battlera
+bldyroar	=beastrzr
+bldyror2	-	stick	2	8	4	dev
+bldyror2a	=bldyror2
+bldyror2j	=bldyror2
+bldyror2u	=bldyror2
+blitz	-	analog	4	0	3	dev
+blitz2k	-	analog	4	0	~3	dev
+blitz99	-	analog	4	0	~3	dev
+blitz99a	=blitz99
+blkbustr	=mrjong
+blkdrgon	=blktiger
+blkdrgonb	=blktiger
+blkhearj	=blkheart
+blkheart	-	stick	2	8	2	dev
+blkhole	-	stick	2	8	1	dev
+blkpnthr	-	stick	2	8	2	dev
+blktiger	-	stick	2	8	2	dev
+blmbycar	-	analog	2	0	~2	dev
+blmbycau	=blmbycar
+block	-	stick	2	8	1	dev
+blocka	block	dial	2	0	~1	dev
+blockade	-	stick	2	4	0	dev
+blockbl	block	dial	2	0	~1	dev
+blockcar	-	stick	2	8	2	dev
+blocken	-	stick	2	8	3	dev
+blockgal	-	dial	2	0	~1	dev
+blockhl	-	stick	2	8	3	dev
+blockj	block	dial	2	0	~1	dev
+blockout	-	stick	2	8	4	dev
+bloodbro	-	stick	2	8	3	dev
+bloods11	=bloodstm
+bloods21	=bloodstm
+bloods22	=bloodstm
+bloodstm	-	stick	2	8	5	dev
+bloodwar	-	stick	2	8	4	dev
+bloxeed	-	stick	2	8	1	dev
+bloxeeda	=bloxeed
+bloxeedc	=bloxeed
+bloxeedd	=bloxeed
+bloxeedu	=bloxeed
+blsthead	=blstroid
+blstroi2	=blstroid
+blstroi3	=blstroid
+blstroid	-	dial	2	0	3	dev
+blstroig	=blstroid
+blswhstl	-	stick	2	8	2	dev
+bluehawk	-	stick	2	8	3	dev
+bluehawn	=bluehawk
+blueprnj	=blueprnt
+blueprnt	-	stick	2	8	1	dev
+blueshrk	-	dial	1	0	0	dev
+blzntrnd	-	stick	4	8	4	dev
+bm1stmix	-	buttons	2	0	5	dev
+bm2ndmix	-	buttons	2	0	5	dev
+bm2ndmxa	=bm2ndmix
+bm4thmix	-	buttons	2	0	5	dev
+bmaster	-	stick	2	8	2	dev
+bmcompmx	-	buttons	2	0	5	dev
+bmcorerm	-	buttons	2	0	5	dev
+bmdct	-	buttons	2	0	5	dev
+bnglngby	-	stick	2	8	2	dev
+bnj	=brubber
+bnzabros	-	stick	2	8	3	dev
+boblbobl	=bublbobl
+bodyslam	-	stick	2	8	3	dev
+bogeyman	-	stick	2	8	2	dev
+boggy84	-	stick	1	8	2	dev
+bombbee	-	dial	2	0	~1	dev
+bombjac2	=bombjack
+bombjack	-	stick	2	8	1	dev
+bombkick	-	stick	2	8	3	dev
+bombrman	dynablst	stick	2	4	2	dev
+bonkadv	-	stick	2	8	4	dev
+bonzeadu	=bonzeadv
+bonzeadv	-	stick	2	8	2	dev
+boogwing	-	stick	2	8	2	dev
+boogwinga	=boogwing
+boomrang	-	stick	2	8	2	dev
+bootcamp	combasc	trackball	2	0	~2	dev
+boothill	-	dial	2	0	1	dev
+borench	-	stick	2	8	2	dev
+borencha	=borench
+borenchj	=borench
+borntofi	-	trackball	2	0	~2	dev
+bosco	-	stick	2	8	1	dev
+boscomd	=bosco
+boscomdo	=bosco
+boscoo	=bosco
+boscoo2	=bosco
+botanic	-	stick	2	4	1	dev
+botanicf	=botanic
+bottom9	-	stick	2	8	2	dev
+bottom9n	=bottom9
+bouldash	-	stick	2	8	0	dev
+bouldshj	=bouldash
+bounty	-	stick	2	8	2	dev
+bowler	-	trackball	1	0	2	dev
+bowlrama	-	trackball	2	0	~2	dev
+boxer	-	dial	2	0	0	dev
+boxingb	-	dial	2	0	2	dev
+boxyboy	-	stick	2	8	3	dev
+bradley	-	analog	1	0	10	dev
+brain	-	stick	2	8	2	dev
+brapboys	-	stick	3	8	2	dev
+brapboysj	=brapboys
+brdrlinb	-	stick	1	8	1	dev
+breakers	-	neogeo	2	8	4	dev
+breakrev	=breakers
+breywood	=shackled
+brickyrd	=barricad
+brickzn	-	trackball	2	0	~2	dev
+brickzn3	=brickzn
+brival	-	stick	2	8	6	dev
+brix	=zzyzzyxx
+brkthru	-	stick	2	8	2	dev
+brkthruj	=brkthru
+bronx	=cyclshtg
+brubber	-	stick	2	8	1	dev
+brutforc	-	stick	3	8	2	dev
+brvblade	-	stick	2	8	3	dev
+brvbladea	=brvblade
+brvbladeg	-	stick	2	8	3	dev
+brvbladej	=brvblade
+brvbladeu	=brvblade
+bshark	-	analog	1	0	1	dev
+bsharkj	=bshark
+bsharkjjs	bshark	stick	1	8	1	dev
+bsktball	-	trackball	2	0	1	dev
+bssoccer	-	stick	4	8	3	dev
+bstars	-	neogeo	2	8	4	dev
+bstars2	-	neogeo	2	8	4	dev
+btime	-	stick	2	4	1	dev
+btime2	=btime
+btimem	=btime
+btlecity	-	stick	2	8	2	dev
+btlfield	=timesold
+btlkroad	-	stick	2	8	6	dev
+btoads	-	stick	3	8	2	dev
+bubblem	-	stick	4	8	4	dev
+bubblemj	=bubblem
+bubbles	-	stick	1	8	0	dev
+bubblesp	=bubbles
+bubblesr	=bubbles
+bubbobr1	=bublbobl
+bubl2000	-	stick	2	8	2	dev
+bublbob1	=bublbobl
+bublbob2	-	stick	4	8	4	dev
+bublbob2p	=bublbob2
+bublbobl	-	stick	2	8	2	dev
+bublboblp	=bublbobl
+bublboblu	=bublbobl
+bublbobr	=bublbobl
+bublbust	=pbobble
+bublcave	=bublbobl
+bubsympe	=bublbob2
+bubsymph	=bublbob2
+bubsympu	=bublbob2
+buccanra	=buccanrs
+buccanrs	-	stick	2	8	2	dev
+buckrog	-	stick	1	8	3	dev
+buckrogn	=buckrog
+bucky	-	stick	4	8	3	dev
+buckyua	=bucky
+buggyboy	-	dial	1	0	~3	dev
+buggyboyb	=buggyboy
+buggyboyjr	=buggyboy
+buggychl	-	dial	1	0	2	dev
+buggycht	=buggychl
+bulletd	-	twinstick	3	8	0	dev
+bullfgt	-	stick	2	8	2	dev
+bullfgtr	-	stick	2	8	3	dev
+buraiken	=avengers
+burglarx	-	stick	2	8	3	dev
+burnforc	-	stick	2	8	3	dev
+burningf	-	neogeo	2	8	4	dev
+burningh	=burningf
+butasan	-	stick	2	8	2	dev
+bwcasino	-	buttons	2	0	~6	dev
+bwidow	-	twinstick	1	8	0	dev
+bwing	-	stick	2	8	2	dev
+bwings	=bwing
+bzone	-	stick	1	8	1	dev
+bzone2	=bzone
+bzonec	=bzone
+cabal	-	stick	2	8	2	dev
+cabala	=cabal
+cabalbl	=cabal
+cabalus	cabal	trackball	2	0	2	dev
+cabalus2	cabal	trackball	2	0	2	dev
+cabaret	-	stick	2	8	4	dev
+cachat	-	stick	2	8	2	dev
+cadanglr	-	analog	2	0	~2	dev
+cadash	-	stick	2	8	2	dev
+cadashf	=cadash
+cadashi	=cadash
+cadashj	=cadash
+cadashu	=cadash
+cairblad	-	stick	2	8	3	dev
+calibr50	-	dial	2	0	2	dev
+calipso	-	stick	2	8	1	dev
+calorie	-	stick	2	4	2	dev
+calorieb	=calorie
+calspeed	-	dial	2	0	~5	dev
+cameltrj	=cameltry
+cameltry	-	dial	2	0	1	dev
+camltrua	=cameltry
+candance	=osman
+cannball	-	stick	2	8	3	dev
+cannonb	-	stick	2	4	1	dev
+canyon	-	buttons	2	0	1	dev
+canyonp	=canyon
+capbowl	-	trackball	2	0	2	dev
+capbowl2	=capbowl
+capitol	=pleiads
+captainbarrel	-	neogeo	2	8	4	dev
+captaven	-	stick	4	8	2	dev
+captavna	=captaven
+captavne	=captaven
+captavnj	=captaven
+captavnu	=captaven
+captavuu	=captaven
+captcomj	=captcomm
+captcomm	-	stick	4	8	2	dev
+captcomu	=captcomm
+caractn	=brubber
+carjmbre	-	stick	2	4	1	dev
+carnevil	-	lightgun	2	0	2	dev
+carnival	-	stick	1	8	1	dev
+carnvckt	carnival	stick	2	8	1	dev
+carpolo	-	dial	4	0	~3	dev
+castfant	-	analog	2	0	~2	dev
+catapult	-	stick	1	8	2	dev
+catch22	=combat
+cavelon	-	stick	2	8	2	dev
+cavenger	-	stick	2	8	2	dev
+cawing	-	stick	2	8	2	dev
+cawingj	=cawing
+cawingu	=cawing
+cbaj	-	stick	1	8	3	dev
+cbajbl	=cbaj
+cbasebal	-	stick	2	8	3	dev
+cbdash	-	analog	2	0	~2	dev
+cbnj	=cburnrub
+cbombers	-	analog	1	0	~5	dev
+cbombersj	-	analog	1	0	~5	dev
+cbombersp	-	analog	1	0	~5	dev
+cbtime	-	analog	2	0	~2	dev
+cburnrb2	=cburnrub
+cburnrub	-	analog	2	0	~2	dev
+cbuster	-	stick	2	8	3	dev
+cbusterj	=cbuster
+cbusterw	=cbuster
+ccasino	-	none	1	0	0	dev
+ccastle2	=ccastles
+ccastle3	=ccastles
+ccastlej	ccastles	stick	2	8	1	dev
+ccastles	-	trackball	2	0	1	dev
+ccboot	=cclimber
+ccboot2	=cclimber
+cchasm	-	dial	1	0	3	dev
+cchasm1	=cchasm
+cclimber	-	twinstick	2	8	0	dev
+cclimbr2	-	twinstick	2	8	0	dev
+cclimbrj	=cclimber
+cdiscon1	-	analog	2	0	~2	dev
+cencourt	passsht	stick	4	8	4	dev
+centipb2	=centiped
+centipd2	=centiped
+centipdb	=centiped
+centiped	-	trackball	2	0	1	dev
+centtime	centiped	trackball	1	0	1	dev
+cerberus	-	dial	2	0	~2	dev
+cexplore	-	analog	2	0	~2	dev
+cfghtice	-	analog	2	0	~2	dev
+cfishing	=cadanglr
+cflyball	-	analog	2	0	~2	dev
+cgangpzj	=cgangpzl
+cgangpzl	-	stick	4	8	3	dev
+cgraplop	-	analog	2	0	~2	dev
+cgraplp2	=cgraplop
+chainrec	-	stick	2	8	3	dev
+chaknpop	-	stick	2	8	2	dev
+challeng	-	stick	2	8	3	dev
+chameleo	-	stick	2	4	1	dev
+champbas	-	stick	2	8	3	dev
+champbb2	-	stick	2	8	4	dev
+champbbj	=champbas
+champbja	=champbas
+champwr	-	stick	2	8	2	dev
+champwrj	=champwr
+champwru	=champwr
+changes	-	stick	2	8	0	dev
+chaoshea	-	stick	2	8	3	dev
+chaosheaj	=chaoshea
+charlien	-	stick	2	8	3	dev
+chasehq	-	stick	1	8	4	dev
+chasehqj	=chasehq
+chboxing	-	stick	2	8	2	dev
+checkmaj	=checkman
+checkman	-	stick	2	8	2	dev
+checkmat	-	stick	4	8	0	dev
+cheekyms	-	stick	2	8	1	dev
+cheesech	-	stick	2	8	3	dev
+chelnov	-	stick	2	8	3	dev
+chelnovj	=chelnov
+chelnovu	=chelnov
+cheyenne	-	lightgun	1	0	1	dev
+chikij	=mtwins
+chiller	-	lightgun	1	0	1	dev
+chimerab	-	stick	2	8	2	dev
+chinagat	-	stick	2	8	3	dev
+chinatwn	-	stick	2	8	2	dev
+chinher2	=chinhero
+chinhero	-	stick	2	4	4	dev
+chinmoku	-	none	1	0	0	dev
+chocovdr	-	stick	2	8	6	dev
+chokchok	-	stick	2	8	3	dev
+choko	-	stick	1	8	3	dev
+choplift	-	stick	2	8	2	dev
+chopliftbl	=choplift
+chopliftu	=choplift
+chopper	-	stick	2	8	2	dev
+choppera	=chopper
+chopperb	=chopper
+chqflag	-	analog	1	0	~3	dev
+chqflagj	=chqflag
+chukatai	-	stick	2	8	2	dev
+chukataj	=chukatai
+chukatau	=chukatai
+chwrestl	-	stick	2	8	2	dev
+chwy	-	analog	2	0	~2	dev
+circus	-	dial	1	0	0	dev
+circusc	-	stick	2	8	1	dev
+circusc2	=circusc
+circuscc	=circusc
+circusce	=circusc
+cischeat	-	analog	1	0	5	dev
+citybmrj	=citybomb
+citybomb	-	stick	2	8	3	dev
+citycon	-	stick	2	8	2	dev
+citycona	=citycon
+citylove	-	none	1	0	0	dev
+ckong	-	stick	2	4	1	dev
+ckonga	=ckong
+ckongalc	=ckong
+ckongjeu	=ckong
+ckongo	=ckong
+ckongs	=ckong
+clapapa	-	analog	2	0	~2	dev
+clapapa2	=clapapa
+claypign	-	lightgun	1	0	~1	dev
+clayshoo	-	analog	2	0	~4	dev
+clbowl	=capbowl
+cleopatr	-	stick	4	8	4	dev
+cloak	-	twinstick	1	8	1	dev
+cloakfr	=cloak
+cloakgr	=cloak
+cloaksp	=cloak
+clocknch	-	analog	2	0	~2	dev
+cloud9	-	trackball	1	0	~2	dev
+clowns	-	dial	1	0	0	dev
+clowns1	=clowns
+clshroad	-	stick	2	8	2	dev
+cltchitr	-	stick	2	8	3	dev
+cltchitrd	=cltchitr
+cltchitrj	=cltchitr
+cltchitrjd	=cltchitr
+club90s	-	none	1	0	0	dev
+club90sa	=club90s
+cluckypo	-	analog	2	0	~2	dev
+cluclu	-	stick	2	8	2	dev
+cmanhat	-	analog	2	0	~2	dev
+cmehyou	-	none	1	0	0	dev
+cmissnx	-	analog	2	0	~2	dev
+cnights2	=cnightst
+cnightst	-	analog	2	0	~2	dev
+cninja	-	stick	2	8	2	dev
+cninja0	=cninja
+cninjau	=cninja
+cobracmj	=cobracom
+cobracom	-	stick	2	8	2	dev
+colmns97	-	stick	2	8	6	dev
+colony7	-	stick	1	8	3	dev
+colony7a	=colony7
+column2j	=columns2
+columns	-	stick	2	8	1	dev
+columns2	-	stick	2	8	1	dev
+columnsj	=columns
+columnsu	=columns
+combasc	-	stick	2	8	2	dev
+combascb	=combasc
+combascj	combasc	trackball	2	0	~2	dev
+combasct	combasc	trackball	2	0	~2	dev
+combat	-	lightgun	1	0	1	dev
+combh	-	stick	2	8	3	dev
+commandj	=commando
+commando	-	stick	2	8	2	dev
+commandu	=commando
+commandw	-	stick	4	8	4	dev
+commsega	-	stick	2	4	2	dev
+comotion	-	stick	4	4	0	dev
+compglfo	=compgolf
+compgolf	-	stick	2	8	2	dev
+complexx	-	twinstick	1	8	1	dev
+condor	=phoenix
+congo	-	stick	2	4	1	dev
+contcirc	-	stick	1	8	8	dev
+contcrcu	=contcirc
+contra	-	stick	2	8	2	dev
+contrab	=contra
+contraj	=contra
+contrajb	=contra
+cookbib	-	stick	2	8	2	dev
+cookbib2	-	stick	2	8	3	dev
+cookbib3	-	stick	2	8	3	dev
+cookrace	=btime
+coolpool	-	stick	2	8	4	dev
+coozumou	-	analog	2	0	~2	dev
+cop01	-	stick	2	8	2	dev
+cop01a	=cop01
+copsnrob	-	stick	4	4	2	dev
+cosmccop	-	stick	2	8	4	dev
+cosmica	-	stick	2	8	1	dev
+cosmica2	=cosmica
+cosmicg	-	stick	2	8	1	dev
+cosmicm2	-	stick	2	8	1	dev
+cosmicmo	-	stick	2	8	1	dev
+cosmo	-	stick	2	8	1	dev
+cosmogng	-	stick	2	8	3	dev
+cosmognj	=cosmogng
+cosmos	-	stick	2	8	2	dev
+cotton	-	stick	2	8	3	dev
+cotton2	-	stick	2	8	6	dev
+cotton2e	=cotton2
+cottonbm	-	stick	2	8	6	dev
+cottonbme	=cottonbm
+cottond	=cotton
+cottong	=locomotn
+cottonj	=cotton
+cottonja	=cotton
+cottonjad	=cotton
+cottonjd	=cotton
+cottonu	=cotton
+cottonud	=cotton
+countrb2	=countrun
+countrnb	=countrun
+countrun	-	dial	2	0	~2	dev
+countrunb3	=countrun
+countryc	fitegolf	trackball	1	0	~2	dev
+cppicf	-	analog	2	0	~2	dev
+cppicf2	=cppicf
+cprobowl	-	analog	2	0	~2	dev
+cprogolf	-	analog	2	0	~2	dev
+cprosocc	-	analog	2	0	~2	dev
+cptennis	-	analog	2	0	~2	dev
+cracksht	-	lightgun	1	0	1	dev
+crash	-	stick	1	4	1	dev
+crater	-	stick	1	8	3	dev
+crazyblk	=mrjong
+crazycop	=gbusters
+crbalon2	=crbaloon
+crbaloon	-	stick	2	8	1	dev
+crgolf	-	analog	2	0	6	dev
+crgolfa	=crgolf
+crgolfb	=crgolf
+crgolfc	=crgolf
+crimec	-	stick	2	8	2	dev
+crimecj	=crimec
+crimecu	=crimec
+crimfght	-	stick	4	8	2	dev
+crimfgt2	crimfght	stick	2	8	2	dev
+crimfgtj	crimfght	stick	2	8	2	dev
+critcrsh	-	lightgun	2	0	~6	dev
+crkdown	-	stick	2	8	3	dev
+croquis	=logicpro
+crospang	-	stick	2	4	2	dev
+crossbow	-	lightgun	1	0	1	dev
+crshrac2	=crshrace
+crshrace	-	stick	3	8	3	dev
+crswd2bl	-	neogeo	2	8	4	dev
+crsword	-	neogeo	2	8	4	dev
+cruisin	=citycon
+crush	-	stick	2	4	0	dev
+crush2	=crush
+crush3	=crush
+crusnu21	=crusnusa
+crusnu40	=crusnusa
+crusnusa	-	dial	2	0	~6	dev
+crusnw13	=crusnwld
+crusnw20	=crusnwld
+crusnwld	-	dial	2	0	~6	dev
+cryptklr	-	lightgun	3	0	2	dev
+crystal2	-	none	1	0	0	dev
+crystalg	-	none	1	0	0	dev
+crzrally	-	stick	2	8	2	dev
+csclub	-	stick	2	8	3	dev
+csclub1	=csclub
+cscluba	=csclub
+csclubh	=csclub
+csclubj	=csclub
+csclubjy	=csclub
+cscrtry	-	analog	2	0	~2	dev
+cscrtry2	=cscrtry
+csdtenis	-	analog	2	0	~2	dev
+cshift	-	buttons	1	0	2	dev
+cshooter	-	stick	2	8	2	dev
+cshootre	=cshooter
+csilver	-	stick	2	8	2	dev
+cskater	-	analog	2	0	~2	dev
+cspring1	=csprint
+csprins1	=csprint
+csprint	-	dial	2	0	0	dev
+csprint1	=csprint
+csprint2	=csprint
+csprintf	=csprint
+csprintg	=csprint
+csprints	=csprint
+cstlevna	-	stick	2	8	2	dev
+csuperas	-	analog	2	0	~2	dev
+csweetht	=cdiscon1
+ct2k3sp	=kof2001
+cterrani	-	analog	2	0	~2	dev
+cthd2003	=kof2001
+ctisland	-	analog	2	0	~2	dev
+ctislnd2	=ctisland
+ctislnd3	=ctisland
+ctomaday	-	neogeo	2	8	4	dev
+ctornado	-	analog	2	0	~2	dev
+ctribe	-	stick	3	8	2	dev
+ctribeb	=ctribe
+ctsttape	-	analog	2	0	~2	dev
+cubybop	-	stick	2	8	2	dev
+cuebrckj	=cuebrick
+cuebrick	-	stick	2	8	3	dev
+cupfinal	=scfinals
+cupsoc	-	stick	4	8	2	dev
+cupsoc2	=cupsoc
+cupsocbl	cupsoc	stick	4	8	3	dev
+curvebal	-	buttons	2	0	2	dev
+cutefght	-	stick	2	8	3	dev
+cutieq	-	dial	2	0	~1	dev
+cworld	-	buttons	2	0	~4	dev
+cworld2j	-	buttons	2	0	~4	dev
+cybattlr	-	stick	2	8	2	dev
+cyberb21	cyberbal	stick	2	8	1	dev
+cyberb22	cyberbal	stick	2	8	1	dev
+cyberb23	cyberbal	stick	2	8	1	dev
+cyberb2p	cyberbal	stick	2	8	1	dev
+cyberba2	=cyberbal
+cyberbal	-	stick	4	8	1	dev
+cyberbap	=cyberbal
+cyberbt	=cyberbal
+cyberbt1	=cyberbal
+cyberlip	-	neogeo	2	8	4	dev
+cyborgforce	-	neogeo	2	8	4	dev
+cybots	-	stick	2	8	4	dev
+cybotsj	=cybots
+cybotsu	=cybots
+cybrcomm	-	analog	2	0	~3	dev
+cybrcycc	-	dial	1	0	0	dev
+cybrcyccj	=cybrcycc
+cybsled	-	analog	1	0	4	dev
+cyclshtg	-	lightgun	1	0	~1	dev
+cyclwarr	-	stick	4	8	3	dev
+cyvern	-	dial	4	0	~5	dev
+czeroize	-	analog	2	0	~2	dev
+dadandrn	=mmaulers
+daikaiju	-	stick	2	8	2	dev
+daimakai	=ghouls
+daimakaiknight	=ghouls
+daimakaimaiden	=ghouls
+daioh	-	stick	2	8	6	dev
+dairesya	=ironhors
+daisenpu	=twinhawk
+daiskiss	-	stick	4	8	3	dev
+daitorid	-	stick	2	8	1	dev
+daiyogen	-	none	1	0	0	dev
+dakkochn	-	stick	2	8	2	dev
+danceyes	-	stick	4	8	3	dev
+danceyesj	=danceyes
+danceyesu	=danceyes
+danchih	-	stick	2	8	6	dev
+danchiq	-	stick	2	8	6	dev
+dangar	-	stick	2	8	3	dev
+dangar2	=dangar
+dangarb	=dangar
+dangerex	-	stick	2	8	3	dev
+dangerz	-	trackball	1	0	2	dev
+dangseed	-	stick	2	8	3	dev
+dankuga	=kaiserkn
+daraku	-	stick	2	8	4	dev
+darius	-	stick	2	8	2	dev
+darius2	-	stick	2	8	3	dev
+darius2d	=darius2
+dariuse	=darius
+dariusg	-	stick	4	8	4	dev
+dariusgj	=dariusg
+dariusgu	=dariusg
+dariusgx	=dariusg
+dariusj	=darius
+dariuso	=darius
+darkadv	devilw	stick	3	8	3	dev
+darkedge	-	stick	2	8	5	dev
+darkmist	-	stick	2	8	2	dev
+darkplnt	-	dial	1	0	3	dev
+darksea1	=darkseal
+darkseaj	=darkseal
+darkseal	-	stick	2	8	2	dev
+darksel2	=wizdfire
+darktowr	-	stick	2	8	3	dev
+darkwar	-	stick	2	8	2	dev
+darwin	-	stick	2	8	2	dev
+dassaul4	=thndzone
+dassault	=thndzone
+daytona	-	dial	1	0	~6	dev
+daytona93	=daytona
+daytonagtx	=daytona
+daytonam	=daytona
+daytonas	=daytona
+daytonase	=daytona
+daytonat	=daytona
+daytonata	=daytona
+dazzler	-	stick	2	8	2	dev
+dblaxle	-	stick	1	8	6	dev
+dbldyn	=dynduke
+dblewing	-	stick	2	8	3	dev
+dblewingb	=dblewing
+dblplay	-	analog	2	0	~6	dev
+dbreed	-	stick	2	8	2	dev
+dbz	-	stick	2	8	4	dev
+dbz2	-	stick	2	8	4	dev
+dbzvrvs	-	stick	2	8	4	dev
+dcclub	-	buttons	1	0	~4	dev
+dcon	-	stick	2	8	2	dev
+dday	-	dial	1	0	~1	dev
+ddayc	dday	dial	1	0	~2	dev
+ddcrew	-	stick	3	8	3	dev
+ddcrew1	ddcrew	stick	4	8	3	dev
+ddcrew1d	ddcrew	stick	4	8	3	dev
+ddcrew2	ddcrew	stick	2	8	3	dev
+ddcrew2d	ddcrew	stick	2	8	3	dev
+ddcrewd	=ddcrew
+ddcrewj	ddcrew	stick	4	8	3	dev
+ddcrewj2	ddcrew	stick	2	8	3	dev
+ddcrewj2d	ddcrew	stick	2	8	3	dev
+ddcrewjd	ddcrew	stick	4	8	3	dev
+ddcrewu	ddcrew	stick	4	8	3	dev
+ddcrewud	ddcrew	stick	4	8	3	dev
+ddenlovr	-	stick	2	8	3	dev
+ddonpach	-	stick	2	8	3	dev
+ddonpacha	=ddonpach
+ddonpchj	=ddonpach
+ddp2	-	stick	4	8	4	dev
+ddp2100	=ddp2
+ddp2100c	=ddp2
+ddp2100hk	=ddp2
+ddp2100j	=ddp2
+ddp2100k	=ddp2
+ddp2100t	=ddp2
+ddp2101	=ddp2
+ddp2101c	=ddp2
+ddp2101hk	=ddp2
+ddp2101j	=ddp2
+ddp2101k	=ddp2
+ddp2101t	=ddp2
+ddp2c	=ddp2
+ddp2hk	=ddp2
+ddp2j	=ddp2
+ddp2k	=ddp2
+ddp2t	=ddp2
+ddp3	-	stick	4	8	4	dev
+ddp3a	=ddp3
+ddp3b	=ddp3
+ddp3blk	=ddp3
+ddpdfk	-	stick	2	8	4	dev
+ddpdfk10	=ddpdfk
+ddpsdoj	-	stick	2	8	4	dev
+ddragn2u	=ddragon2
+ddrago3b	=ddragon3
+ddragon	-	stick	2	8	3	dev
+ddragon2	-	stick	2	8	3	dev
+ddragon3	-	stick	3	8	3	dev
+ddragon3j	=ddragon3
+ddragonb	=ddragon
+ddragonu	=ddragon
+ddragonw	=ddragon
+ddream95	=hoops96
+ddribble	-	stick	2	8	3	dev
+ddsom	-	stick	4	8	4	dev
+ddsoma	=ddsom
+ddsomar1	=ddsom
+ddsomb	=ddsom
+ddsomh	=ddsom
+ddsomj	=ddsom
+ddsomjr1	=ddsom
+ddsomjr2	=ddsom
+ddsomr1	=ddsom
+ddsomr2	=ddsom
+ddsomr3	=ddsom
+ddsomu	=ddsom
+ddsomur1	=ddsom
+ddtod	-	stick	4	8	4	dev
+ddtoda	=ddtod
+ddtodar1	=ddtod
+ddtodh	=ddtod
+ddtodhr1	=ddtod
+ddtodhr2	=ddtod
+ddtodj	=ddtod
+ddtodjr1	=ddtod
+ddtodjr2	=ddtod
+ddtodr1	=ddtod
+ddtodu	=ddtod
+ddtodur1	=ddtod
+ddungeon	-	stick	2	8	3	dev
+dduxbl	-	stick	2	8	3	dev
+deadang	-	stick	2	8	2	dev
+deadconj	=deadconx
+deadconx	-	stick	4	8	2	dev
+deadeye	-	analog	1	0	~1	dev
+dealer	-	buttons	1	0	~8	dev
+deathbrd	=mutantf
+deathsml	-	stick	2	8	4	dev
+decathlt	-	stick	2	8	6	dev
+deerhunt	-	lightgun	1	0	~2	dev
+deerhunta	=deerhunt
+deerhuntb	=deerhunt
+defcmnd	=defender
+defence	=defender
+defender	-	stick	1	8	5	dev
+defendg	=defender
+defendw	=defender
+defense	=sdi
+defndjeu	=defender
+deltrace	=omegrace
+deluxe5	-	stick	2	8	2	dev
+demoderb	-	dial	4	0	2	dev
+demoderm	=demoderb
+demon	-	stick	2	8	3	dev
+demoneye	-	stick	2	8	1	dev
+demonwl1	=demonwld
+demonwld	-	stick	2	8	3	dev
+denjinmk	-	stick	4	8	3	dev
+depthch	-	stick	1	8	2	dev
+depthv1	=depthch
+deroon	-	stick	2	8	4	dev
+deroon2	=deroon
+desert	-	analog	1	0	~6	dev
+desertbr	-	stick	3	8	3	dev
+desertbrd	=desertbr
+desertbrj	=desertbr
+desertbrjd	=desertbr
+desertgu	-	lightgun	1	0	1	dev
+desertwr	-	stick	2	8	5	dev
+desterth	=lrescue
+destroyr	-	buttons	1	0	2	dev
+detatwin	=blswhstl
+devilfsg	devilfsh	stick	2	4	1	dev
+devilfsh	-	stick	2	8	1	dev
+devilw	-	stick	2	8	3	dev
+devstor2	=devstors
+devstor3	=devstors
+devstors	-	stick	2	8	2	dev
+devzone	-	stick	2	8	1	dev
+devzone2	=devzone
+dfeveron	-	stick	2	8	3	dev
+dfjail	-	stick	2	8	3	dev
+dfkbl	-	stick	2	8	4	dev
+dharma	-	stick	2	8	1	dev
+diamond	-	stick	1	4	1	dev
+dicegame	-	stick	2	8	2	dev
+diehard	-	stick	2	8	6	dev
+dietgo	-	stick	2	8	3	dev
+dietgoe	=dietgo
+dietgoj	=dietgo
+dietgou	=dietgo
+digdug	-	stick	2	4	1	dev
+digdug2	-	stick	2	4	2	dev
+digdug2o	=digdug2
+digduga1	=digdug
+digdugat	=digdug
+digdugb	=digdug
+digger	-	stick	1	4	2	dev
+diggerc	-	stick	2	8	2	dev
+dimahoo	-	stick	2	8	2	dev
+dimahoou	=dimahoo
+dingo	-	stick	2	8	1	dev
+dino	-	stick	3	8	2	dev
+dinoj	=dino
+dinorex	-	stick	2	8	3	dev
+dinorexj	=dinorex
+dinorexu	=dinorex
+dinou	=dino
+dirtdash	-	dial	1	0	~4	dev
+dirtdasha	=dirtdash
+dirtdashb	=dirtdash
+dirtdashj	=dirtdash
+dirtfoxj	-	dial	1	0	0	dev
+disco	-	stick	2	4	1	dev
+discof	=disco
+diverboy	-	stick	2	8	2	dev
+djboy	-	stick	2	8	3	dev
+djboyj	=djboy
+dkchrmx	=dkong
+dkgenm72	=hharry
+dkgensan	=hharry
+dkngjnrb	=dkongjr
+dkngjnrj	=dkongjr
+dkong	-	stick	2	4	1	dev
+dkong3	-	stick	2	4	1	dev
+dkong3b	=dkong3
+dkong3j	=dkong3
+dkongjo	=dkong
+dkongjo1	=dkong
+dkongjp	=dkong
+dkongjr	-	stick	2	4	1	dev
+dkongjrb	=dkongjr
+dkongjrj	=dkongjr
+dkongjrm	=dkongjr
+dkongo	=dkong
+dkongpe	=dkong
+dkongx	=dkong
+dkremix	=dkong
+dleague	-	stick	2	8	3	dev
+dmnfrnt	-	stick	4	8	4	dev
+dmnfrnt102	=dmnfrnt
+dmnfrnt103	=dmnfrnt
+dmnfrntpcb	=dmnfrnt
+dnmtdeka	=diehard
+doa	-	stick	2	8	3	dev
+doaa	=doa
+doaab	=doa
+doaae	=doa
+doab	=doa
+doapp	-	stick	2	8	3	dev
+doappk	=doapp
+docastl2	=docastle
+docastle	-	stick	2	4	1	dev
+docastlo	=docastle
+dockman	-	stick	2	8	1	dev
+dodgem	-	stick	1	4	1	dev
+dodgeman	-	stick	2	8	2	dev
+dogfgt	-	stick	2	8	3	dev
+dogfgtj	=dogfgt
+dogfight	-	stick	2	8	1	dev
+dogosoke	=victroad
+dogosokj	victroad	stick	2	8	2	dev
+dogpatch	-	analog	2	0	~2	dev
+dogyuun	-	stick	2	8	3	dev
+dogyuuna	=dogyuun
+dogyuunb	=dogyuun
+dogyuunt	=dogyuun
+dogyuunto	=dogyuun
+dokaben	-	stick	2	8	2	dev
+dokidoki	-	stick	2	8	2	dev
+dokyusei	-	none	1	0	0	dev
+dokyusp	-	none	1	0	0	dev
+dolmen	-	stick	2	8	2	dev
+domino	-	stick	2	8	1	dev
+dominos	-	stick	2	4	0	dev
+dommy	-	stick	2	4	1	dev
+dondenmj	-	none	1	0	0	dev
+dondokdj	=dondokod
+dondokdu	=dondokod
+dondokod	-	stick	2	8	2	dev
+donpachi	-	stick	2	8	3	dev
+donpachj	=donpachi
+donpachk	=donpachi
+dorachan	-	stick	2	8	1	dev
+dorodon	-	stick	2	4	2	dev
+dorodon2	=dorodon
+dorunru2	=dorunrun
+dorunruc	=dorunrun
+dorunrun	-	stick	2	4	1	dev
+dotriku2	=dotrikun
+dotrikun	-	stick	1	8	2	dev
+dotriman	=dotrikun
+dotron	-	trackball	1	0	4	dev
+dotrona	=dotron
+dotrone	=dotron
+doubled1	-	neogeo	2	8	4	dev
+doubled1a	=doubled1
+doubled1b	=doubled1
+doubled1c	=doubled1
+doubled1d	=doubled1
+doubled1e	=doubled1
+doubledr	-	neogeo	2	8	4	dev
+douni	=docastle
+dowild	-	stick	2	4	1	dev
+downtowj	=downtown
+downtown	-	dial	2	0	2	dev
+dplay	=einnings
+dragnblz	-	stick	2	8	3	dev
+dragngun	-	lightgun	2	0	2	dev
+dragoona	-	stick	2	8	6	dev
+dragoonj	=dragoona
+dragrace	-	buttons	2	0	5	dev
+dragwld2	-	stick	4	8	4	dev
+drakton	-	stick	2	4	1	dev
+dreamwld	-	stick	2	8	3	dev
+dremshpr	-	stick	2	4	1	dev
+drgnbowl	-	stick	2	8	3	dev
+drgnbstr	-	stick	2	4	2	dev
+drgninja	=baddudes
+drgnmst	-	stick	2	8	7	dev
+drgnunit	-	stick	2	8	3	dev
+drgnwrld	-	stick	2	8	3	dev
+drgpunch	-	stick	2	8	3	dev
+dribling	-	twinstick	2	8	2	dev
+driblino	=dribling
+drifto94	-	stick	2	8	2	dev
+driftout	-	dial	2	0	~2	dev
+drius2do	=darius2
+drivedge	-	stick	3	8	10	dev
+driveout	=driftout
+drivfrcg	=drivfrcp
+drivfrcp	-	stick	1	8	2	dev
+drmario	-	stick	2	8	2	dev
+drmicro	-	stick	2	4	1	dev
+drtoppel	-	stick	2	8	2	dev
+drtopplj	=drtoppel
+drtopplu	=drtoppel
+dsaber	-	stick	2	8	3	dev
+dsaberj	=dsaber
+dsccr94j	=dsoccr94
+dsmbl	-	stick	2	8	4	dev
+dsoccr94	-	stick	4	8	2	dev
+dspirit	-	stick	2	8	3	dev
+dspirito	=dspirit
+dstlk	-	stick	2	8	6	dev
+dstlka	=dstlk
+dstlkh	=dstlk
+dstlku	=dstlk
+dstlkur1	=dstlk
+duckhunt	-	lightgun	1	0	2	dev
+dumpmtmt	=bodyslam
+dungenmu	=dungeonm
+dungeonm	-	stick	4	8	4	dev
+dunkmnia	-	stick	4	8	3	dev
+dunkmniajc	=dunkmnia
+dunkshot	-	trackball	4	0	~2	dev
+dunkshota	=dunkshot
+dunkshoto	=dunkshot
+dw	-	stick	2	8	3	dev
+dw2001	-	stick	4	8	4	dev
+dwj	=dw
+dwpc	-	stick	4	8	4	dev
+dwpc101j	=dwpc
+dyger	-	stick	1	8	3	dev
+dygera	=dyger
+dynabb	-	stick	2	8	2	dev
+dynabb97	-	stick	2	8	2	dev
+dynablsb	dynablst	stick	2	4	2	dev
+dynablst	-	stick	4	4	2	dev
+dynagear	-	stick	2	8	3	dev
+dynamcop	-	stick	2	8	3	dev
+dynamcopb	=dynamcop
+dynamcopc	=dynamcop
+dynamski	-	stick	2	8	2	dev
+dyndeka2	=dynamcop
+dyndeka2b	=dynamcop
+dynduke	-	stick	2	8	3	dev
+dynobop	-	dial	2	0	~3	dev
+dzigzag	=digdug
+eagle	=mooncrst
+eagle2	=mooncrst
+eaglshot	-	trackball	2	0	~2	dev
+eaglshta	=eaglshot
+earthinv	=invaders
+earthjkr	-	stick	2	8	2	dev
+ebases	-	trackball	2	0	~1	dev
+ecofghtr	-	stick	2	8	3	dev
+ecofghtra	=ecofghtr
+ecofghtrh	=ecofghtr
+ecofghtru	=ecofghtr
+ecofghtru1	=ecofghtr
+edf	-	stick	2	8	2	dev
+edfu	=edf
+edrandy	-	stick	2	8	2	dev
+edrandy1	=edrandy
+edrandyj	=edrandy
+eeekk	-	stick	1	8	2	dev
+eggor	-	stick	2	4	1	dev
+eggs	=scregg
+eggventr	-	lightgun	2	0	1	dev
+eggvntdx	=eggventr
+ehrgeiz	-	stick	2	8	6	dev
+ehrgeizja	=ehrgeiz
+ehrgeizua	=ehrgeiz
+eightfrc	-	stick	2	8	2	dev
+eightman	-	neogeo	2	8	4	dev
+einnings	-	stick	2	8	3	dev
+ejihon	-	stick	2	8	6	dev
+elandore	-	stick	2	8	6	dev
+elecyoy2	=elecyoyo
+elecyoyo	-	stick	2	4	0	dev
+elevatob	=elevator
+elevator	-	stick	2	4	2	dev
+elim2	-	stick	2	8	2	dev
+elim2a	=elim2
+elim4	elim2	stick	4	8	2	dev
+elvact2u	=elvactr
+elvactr	-	stick	4	8	4	dev
+elvactrj	=elvactr
+embargo	-	dial	4	0	~1	dev
+emeralda	-	stick	4	8	3	dev
+emerldaa	=emeralda
+empcity	-	stick	2	8	2	dev
+empcityj	=empcity
+endurob2	=enduror
+endurobl	=enduror
+enduror	-	analog	1	0	0	dev
+enduror1	=enduror
+enduror1d	=enduror
+endurora	=enduror
+endurorb	=enduror
+endurord	=enduror
+enforce	-	stick	1	8	2	dev
+enigma2	-	stick	2	8	2	dev
+enigma2a	=enigma2
+eprom	-	analog	2	0	3	dev
+eprom2	=eprom
+equites	-	stick	2	8	3	dev
+equitess	=equites
+esb	-	analog	1	0	4	dev
+esckids	-	stick	4	8	2	dev
+esckidsj	esckids	stick	2	8	2	dev
+espgal	-	stick	4	8	4	dev
+espgal2	-	stick	2	8	4	dev
+espgal2a	=espgal2
+espgal2b	=espgal2
+espial	-	stick	2	8	1	dev
+espiale	=espial
+esprade	-	stick	2	8	3	dev
+espradej	=esprade
+espradeo	=esprade
+eswat	-	stick	2	8	3	dev
+eswatbl	=eswat
+eto	-	stick	2	8	2	dev
+euroch92	=footchmp
+evilston	-	stick	2	4	2	dev
+excitbkj	=excitebk
+excitebk	-	stick	2	8	2	dev
+excthour	=matmania
+exctscc2	=exctsccr
+exctscca	=exctsccr
+exctsccb	=exctsccr
+exctsccr	-	stick	2	8	2	dev
+exedexes	-	stick	2	8	2	dev
+exerion	-	stick	2	8	2	dev
+exerionb	=exerion
+exeriont	=exerion
+exerizrb	=skyfox
+exodus	=redufo
+explorer	scramble	stick	1	8	2	dev
+exprraid	-	stick	2	8	2	dev
+extdwnhl	-	stick	2	8	1	dev
+exterm	-	dial	2	0	2	dev
+extrmatn	-	stick	2	8	2	dev
+exvania	-	stick	4	8	3	dev
+exzisus	-	stick	2	8	2	dev
+eyes	-	stick	2	4	1	dev
+eyes2	=eyes
+f1dream	-	stick	2	8	2	dev
+f1dreamb	=f1dream
+f1en	-	analog	1	0	2	dev
+f1gp	-	stick	1	8	2	dev
+f1gp2	-	stick	1	8	3	dev
+f1gpstar	-	analog	1	0	4	dev
+f1gpstr2	-	analog	1	0	~4	dev
+f1lap	-	analog	1	0	~3	dev
+f1lapj	=f1lap
+f1superb	-	analog	1	0	~2	dev
+fa	=fghtatck
+faceoff	-	stick	4	8	1	dev
+falcon	=phoenix
+fantasia	-	stick	2	8	1	dev
+fantasy	-	stick	2	8	0	dev
+fantasyj	=fantasy
+fantazia	=mooncrst
+fantjour	=gokuparo
+fantland	-	stick	2	8	2	dev
+fantsia2	-	stick	2	8	1	dev
+fantsy95	-	stick	2	8	1	dev
+fantzn2	-	stick	1	8	2	dev
+fantzn2x	-	stick	2	8	3	dev
+fantzone	-	stick	2	8	3	dev
+fantzono	=fantzone
+farwest	=ironhors
+fastfred	=flyboy
+fastlane	-	stick	2	8	2	dev
+fatfursa	=fatfursp
+fatfursp	-	neogeo	2	8	4	dev
+fatfury1	-	neogeo	2	8	4	dev
+fatfury2	-	neogeo	2	8	4	dev
+fatfury3	-	neogeo	2	8	4	dev
+fax	-	buttons	2	0	4	dev
+fbfrenzy	-	neogeo	2	8	4	dev
+fcombat	-	stick	2	8	2	dev
+feversos	=dfeveron
+ffantasa	=hippodrm
+ffantasy	=hippodrm
+ffight	-	stick	2	8	3	dev
+ffightae	ffight	stick	3	8	3	dev
+ffightj	=ffight
+ffightj1	=ffight
+ffightu	=ffight
+ffreveng	-	stick	2	8	6	dev
+fghtatck	-	stick	4	8	2	dev
+fghthist	-	stick	2	8	6	dev
+fghthista	=fghthist
+fghthistj	=fghthist
+fghthistu	=fghthist
+fgtlayer	-	stick	2	8	6	dev
+fgtlayerja	=fgtlayer
+fhawk	-	stick	2	8	2	dev
+fhawkj	=fhawk
+fhboxers	-	stick	2	8	6	dev
+fieldday	-	buttons	4	0	~3	dev
+fightfev	-	neogeo	2	8	4	dev
+fightfva	=fightfev
+fightrol	-	stick	2	8	2	dev
+finalap2	-	dial	1	0	1	dev
+finalap3	-	dial	1	0	~1	dev
+finalapc	=finallap
+finalapd	=finallap
+finalb	-	stick	2	8	3	dev
+finalbj	=finalb
+finalbny	=vanilla
+finalizb	=finalizr
+finalizr	-	stick	2	8	2	dev
+finallap	-	dial	1	0	~1	dev
+finalp2j	=finalap2
+finalp3a	=finalap3
+finalttr	-	stick	2	8	3	dev
+findlove	-	stick	2	8	6	dev
+findout	-	buttons	1	0	~5	dev
+finehour	-	stick	2	8	3	dev
+finlapjb	=finallap
+finlapjc	=finallap
+finlarch	=smleague
+firebarr	-	stick	2	8	2	dev
+firebatl	-	stick	2	8	2	dev
+firehawk	-	stick	2	8	2	dev
+fireone	-	dial	2	0	~2	dev
+fireshrk	-	stick	2	8	2	dev
+firetpbl	=firetrap
+firetrap	-	twinstick	2	4	1	dev
+firetrk	-	dial	2	0	3	dev
+fitegol2	=fitegolf
+fitegolf	-	stick	2	8	2	dev
+fitfight	-	stick	2	8	3	dev
+fitter	=roundup
+fixeight	-	stick	3	8	3	dev
+fixeighta	=fixeight
+fixeightat	=fixeight
+fixeightbl	fixeight	stick	3	8	2	dev
+fixeighth	=fixeight
+fixeightht	=fixeight
+fixeightj	=fixeight
+fixeightjt	=fixeight
+fixeightk	=fixeight
+fixeightkt	=fixeight
+fixeightt	=fixeight
+fixeighttw	=fixeight
+fixeighttwt	=fixeight
+fixeightu	=fixeight
+fixeightut	=fixeight
+fjbuster	=shogwarr
+flagrall	-	stick	1	8	2	dev
+flamegun	-	stick	2	8	3	dev
+flamegung	-	stick	2	8	3	dev
+flamegunj	=flamegun
+flashgal	-	stick	2	8	2	dev
+flicky	-	stick	2	8	1	dev
+flickyo	=flicky
+flipmaze	-	stick	2	8	3	dev
+flipshot	-	neogeo	2	8	4	dev
+flkatck	=mx5000
+flower	-	stick	2	8	3	dev
+flowerbl	=flower
+flstory	-	stick	2	8	2	dev
+flstoryj	=flstory
+flyball	-	analog	2	0	~1	dev
+flyboy	-	stick	2	8	1	dev
+flyboyb	=flyboy
+flytiger	-	stick	2	8	2	dev
+fncywld	-	stick	2	8	3	dev
+fnkyfish	-	stick	2	8	1	dev
+foodf	-	analog	2	0	1	dev
+foodf2	=foodf
+foodfc	=foodf
+footchmp	-	stick	4	8	2	dev
+forgottn	-	dial	2	0	1	dev
+formatz	-	stick	2	8	2	dev
+fourtrax	-	dial	1	0	~1	dev
+fpoint	-	stick	2	8	3	dev
+fpointbj	=fpoint
+fpointbl	=fpoint
+freekckb	=freekick
+freekick	-	dial	2	0	~2	dev
+freeze	-	stick	1	8	2	dev
+frenzy	-	stick	2	8	1	dev
+friskyt	-	stick	2	8	0	dev
+friskyta	=friskyt
+frogg	=frogger
+frogger	-	stick	2	4	0	dev
+froggers	=frogger
+froggrmc	=frogger
+frogs	-	stick	1	4	2	dev
+frogseg1	=frogger
+frogseg2	=frogger
+fromanc2	-	none	1	0	0	dev
+fromanc4	-	none	1	0	0	dev
+fromance	-	none	1	0	0	dev
+fromancr	-	none	1	0	0	dev
+frontlin	-	twinstick	2	8	2	dev
+fround	-	stick	2	8	3	dev
+froundl	=fround
+fshark	-	stick	2	8	2	dev
+fsharkbt	=fshark
+fspiderb	-	stick	2	8	2	dev
+fstarfrc	-	stick	2	8	2	dev
+ftimpact	=ftimpcta
+ftimpactg	-	stick	2	8	3	dev
+ftimpactj	=ftimpcta
+ftimpactu	=ftimpcta
+ftimpcta	-	stick	2	8	3	dev
+ftsoccer	-	dial	4	0	~2	dev
+fullthrl	=topspeed
+funkybee	-	stick	2	8	1	dev
+funkyjet	-	stick	2	8	2	dev
+funnymou	-	stick	2	8	1	dev
+funybubl	-	stick	2	8	1	dev
+futari10	=futari15
+futari15	-	stick	2	8	4	dev
+futari15a	=futari15
+futaribl	-	stick	2	8	4	dev
+futariblj	=futaribl
+futspy	-	stick	2	8	2	dev
+fvipers	-	stick	2	8	3	dev
+fvipersa	=fvipers
+fvipersb	=fvipers
+g13knd	-	lightgun	1	0	~3	dev
+ga2	-	stick	4	8	3	dev
+ga2j	=ga2
+gaia	-	stick	2	8	4	dev
+gaialast	-	stick	2	8	3	dev
+gaiapols	-	stick	4	8	3	dev
+gaiden	=shadoww
+gakupara	-	buttons	2	0	~4	dev
+gakusai	-	none	1	0	0	dev
+gakusai2	-	none	1	0	0	dev
+gal10ren	-	none	1	0	0	dev
+galactic	-	stick	2	8	1	dev
+galag88b	=galaga88
+galag88j	=galaga88
+galaga	-	stick	2	8	1	dev
+galaga3	=gaplus
+galaga3a	=gaplus
+galaga3m	=gaplus
+galaga88	-	stick	2	8	3	dev
+galagamf	=galaga
+galagamk	=galaga
+galagamw	=galaga
+galagao	=galaga
+galap1	=galaxian
+galap4	=galaxian
+galapx	=galaxian
+galaxiaj	=galaxian
+galaxian	-	stick	2	8	1	dev
+galaxyfg	-	neogeo	2	8	4	dev
+galaxygn	-	stick	2	8	2	dev
+galhustl	-	stick	2	8	3	dev
+galivan	-	stick	2	8	3	dev
+galivan2	=galivan
+galkaika	-	none	1	0	0	dev
+galkoku	-	none	1	0	0	dev
+gallag	=galaga
+gallop	=cosmccop
+galmedes	-	stick	2	8	2	dev
+galmidw	=galaxian
+galmidwo	=galaxian
+galpandx	-	dial	4	0	~5	dev
+galpani2	-	stick	2	8	1	dev
+galpani4	-	dial	4	0	~5	dev
+galpanib	=galpanic
+galpanic	-	stick	2	4	1	dev
+galpanis	-	dial	4	0	~5	dev
+galpans2	-	dial	4	0	~5	dev
+galspnbl	-	buttons	1	0	~4	dev
+galturbo	=galaxian
+galxwar2	=galxwars
+galxwars	-	stick	2	8	1	dev
+galxwart	=galxwars
+gametngk	-	stick	2	8	5	dev
+gamshara	-	stick	2	8	3	dev
+gamsharao	=gamshara
+gangonta	=prtytime
+gangwarb	=gangwars
+gangwars	-	stick	2	8	3	dev
+ganryu	-	neogeo	2	8	4	dev
+gaplus	-	stick	2	8	1	dev
+gaplusa	=gaplus
+gapluso	=gaplus
+gardia	-	stick	2	8	2	dev
+gardiab	=gardia
+garou	-	neogeo	2	8	4	dev
+garouo	=garou
+garoup	=garou
+garuka	=devstors
+garyoret	-	stick	2	8	2	dev
+gatedom1	=darkseal
+gatedoom	=darkseal
+gatsbee	=galaga
+gaun22p1	=gaunt2
+gaun22pg	=gaunt2
+gaun2pg1	=gauntlet
+gaun2pj2	=gauntlet
+gaun2pr3	=gauntlet
+gaunt2	-	stick	4	8	2	dev
+gaunt22p	=gaunt2
+gaunt2g	=gaunt2
+gaunt2p	=gauntlet
+gaunt2pg	=gauntlet
+gaunt2pj	=gauntlet
+gauntg	=gauntlet
+gauntgr3	=gauntlet
+gauntgr6	=gauntlet
+gauntgr8	=gauntlet
+gauntj	=gauntlet
+gauntj12	=gauntlet
+gauntlet	-	stick	4	8	2	dev
+gauntr1	=gauntlet
+gauntr2	=gauntlet
+gauntr4	=gauntlet
+gauntr5	=gauntlet
+gauntr7	=gauntlet
+gauntr9	=gauntlet
+gaunts	=gauntlet
+gaxeduel	-	stick	2	8	6	dev
+gberet	-	stick	2	8	2	dev
+gberetb	=gberet
+gblchmp	=kaiserkn
+gbusters	-	stick	2	8	2	dev
+gcpinbal	-	buttons	1	0	~8	dev
+gdarius	=gdarius2
+gdarius2	-	stick	2	8	3	dev
+gdariusg	-	stick	2	8	3	dev
+gdariusj	=gdarius2
+gdariusu	=gdarius2
+gdfs	-	lightgun	2	0	~3	dev
+geebee	-	dial	1	0	1	dev
+geebeeg	=geebee
+gekiretu	-	buttons	2	0	~4	dev
+gekirido	-	stick	4	8	4	dev
+gemini	-	stick	2	8	2	dev
+genix	-	stick	2	8	3	dev
+genpeitd	-	stick	2	8	2	dev
+gensitou	=prehisle
+geostorm	=gunforc2
+getstar	-	stick	2	8	2	dev
+getstarb	=getstar
+getstarj	=getstar
+gfire2	-	stick	2	8	2	dev
+gghost	-	trackball	2	0	~2	dev
+ggreats2	=opengolf
+gground	-	stick	2	8	2	dev
+ghlpanic	-	lightgun	2	0	~1	dev
+ghostb	-	stick	3	8	2	dev
+ghostb3	=ghostb
+ghostlop	-	neogeo	2	8	4	dev
+ghouls	-	stick	2	4	2	dev
+ghoulsknight	=ghouls
+ghoulsmaiden	=ghouls
+ghoulsu	=ghouls
+ghoulsuknight	ghoulsu	stick	2	4	2	dev
+ghoulsumaiden	ghoulsu	stick	2	4	2	dev
+ghox	-	dial	2	0	~2	dev
+ghoxj	=ghox
+ghunter	deadang	trackball	2	0	2	dev
+gigandes	-	stick	2	8	3	dev
+gigasb	-	dial	2	0	~2	dev
+gigasm2b	-	dial	2	0	~2	dev
+gigawing	-	stick	2	8	2	dev
+gigawinga	=gigawing
+gigawingb	=gigawing
+gigawingh	=gigawing
+gigawingj	=gigawing
+gijoe	-	stick	4	8	2	dev
+gijoej	=gijoe
+gijoeu	=gijoe
+gimeabrk	-	trackball	1	0	~1	dev
+ginganin	-	stick	2	8	2	dev
+ginkun	-	stick	2	8	2	dev
+gionbana	-	none	1	0	0	dev
+gjspace	-	stick	2	8	3	dev
+gladiatr	-	stick	2	8	3	dev
+gladmort	-	neogeo	2	8	4	dev
+glass	-	stick	2	8	3	dev
+glasskr	=glass
+glfgreat	-	stick	4	8	4	dev
+glfgretj	=glfgreat
+glpracr	-	stick	1	8	2	dev
+glpracr2	-	stick	2	8	2	dev
+glpracr2j	=glpracr2
+glpracr2l	=glpracr2
+glpracr3	-	stick	2	8	2	dev
+glpracr3j	=glpracr3
+glpracrj	=glpracr
+gmahou	=dimahoo
+gmgalax	-	stick	2	8	1	dev
+gmissile	-	stick	2	8	1	dev
+gnbarich	-	stick	2	8	3	dev
+gng	-	stick	2	4	2	dev
+gnga	=gng
+gngaenh	=gng
+gngbenh	=gng
+gngcenh	=gng
+gngenh	=gng
+gngknight	=gng
+gngknighta	=gng
+gngknightaenh	=gng
+gngknightb	=gng
+gngknightbenh	=gng
+gngknightc	=gng
+gngknightcenh	=gng
+gngknightenh	=gng
+gngknightt	=gng
+gngknighttenh	=gng
+gngmaiden	=gng
+gngmaidena	=gng
+gngmaidenaenh	=gng
+gngmaidenb	=gng
+gngmaidenbenh	=gng
+gngmaidenc	=gng
+gngmaidencenh	=gng
+gngmaidenenh	=gng
+gngmaident	=gng
+gngmaidentenh	=gng
+gngprincess	=gng
+gngprincessa	=gng
+gngprincessaenh	=gng
+gngprincessb	=gng
+gngprincessbenh	=gng
+gngprincessc	=gng
+gngprincesscenh	=gng
+gngprincessenh	=gng
+gngprincesst	=gng
+gngprincesstenh	=gng
+gngt	=gng
+gngtenh	=gng
+goal92	cupsoc	stick	4	8	3	dev
+goalx3	-	neogeo	2	8	4	dev
+gobyrc	-	dial	1	0	0	dev
+godzilla	-	stick	4	8	2	dev
+gogomile	-	stick	2	8	1	dev
+gogomilj	=gogomile
+goindol	-	dial	2	0	~2	dev
+goindolj	=goindol
+goindolu	=goindol
+gokuparo	-	stick	4	8	3	dev
+goldbug	-	stick	2	8	2	dev
+goldmedb	=goldmedl
+goldmedl	-	buttons	4	0	3	dev
+goldnabl	=goldnaxe
+goldnaxa	=goldnaxe
+goldnaxb	=goldnaxe
+goldnaxc	=goldnaxe
+goldnaxe	-	stick	2	8	3	dev
+goldnaxj	=goldnaxe
+golgo13	-	lightgun	1	0	3	dev
+gollygho	-	lightgun	2	0	1	dev
+gomoku	-	stick	2	8	1	dev
+gondo	-	dial	2	0	2	dev
+goonies	-	stick	2	8	2	dev
+gorf	-	stick	2	8	1	dev
+gorfpgm1	=gorf
+gorkans	=mrtnt
+gotcha	-	buttons	3	0	~3	dev
+gotya	=thehand
+gowcaizr	-	neogeo	2	8	4	dev
+gpgolf	-	stick	1	8	1	dev
+gpilots	-	neogeo	2	8	4	dev
+gradius	=nemesis
+gradius2	=vulcan
+gradius3	-	stick	2	8	3	dev
+gratia	-	stick	2	8	5	dev
+gratiaa	=gratia
+gravitar	-	stick	1	8	3	dev
+gravitr2	=gravitar
+gravp	=gravitar
+grchamp	-	dial	1	0	0	dev
+grdforce	-	stick	2	8	6	dev
+grdians	-	stick	2	8	3	dev
+grdius2a	=vulcan
+grdius2b	=vulcan
+grdius3a	=gradius3
+grdius3e	=gradius3
+grdnstrm	-	stick	2	8	2	dev
+greatgun	-	lightgun	2	0	1	dev
+greenber	-	stick	2	8	1	dev
+grescue	=lrescue
+gridiron	-	trackball	2	0	1	dev
+gridlee	-	trackball	2	0	1	dev
+grindstm	-	stick	2	8	2	dev
+grindstma	=grindstm
+grndtour	-	stick	2	8	4	dev
+grobda	-	stick	2	8	2	dev
+grobda2	=grobda
+grobda3	=grobda
+groovef	-	stick	2	8	6	dev
+groundfx	-	analog	2	0	~3	dev
+growl	-	stick	4	8	3	dev
+growlu	=growl
+grudge	-	dial	3	0	~4	dev
+gryzor	=contra
+gseeker	-	stick	4	8	4	dev
+gseekerj	=gseeker
+gseekeru	=gseeker
+gslgr94u	-	stick	2	8	3	dev
+gstrik2	-	stick	2	8	3	dev
+gstriker	-	stick	2	8	4	dev
+gsword	-	stick	2	8	3	dev
+gt2k	-	trackball	2	0	2	dev
+gt3d	-	trackball	2	0	2	dev
+gt97	-	trackball	2	0	2	dev
+gt98	-	trackball	2	0	2	dev
+gt99	-	trackball	2	0	2	dev
+gtclassc	-	trackball	2	0	~2	dev
+gteikob2	=uniwars
+gteikokb	=uniwars
+gteikoku	=uniwars
+gtg	-	stick	2	8	1	dev
+gtg2	-	trackball	2	0	2	dev
+gtg2j	gtg2	stick	2	8	2	dev
+gtg2t	=gtg2
+gtmr	-	analog	2	0	1	dev
+gtmr2	-	dial	2	0	2	dev
+gtmre	=gtmr
+gtmrusa	=gtmr
+guardian	-	stick	3	8	5	dev
+guiness	=strnskil
+gulfstr2	=gulfstrm
+gulfstrm	-	stick	2	8	3	dev
+gulfwar2	-	stick	2	8	2	dev
+gulunpa	-	stick	2	8	2	dev
+gumbo	-	stick	2	8	2	dev
+gunbalina	=ptblank3
+gunbarl	=ptblank2
+gunbarla	=ptblank2
+gunbird	-	stick	2	8	2	dev
+gunbird2	-	stick	2	8	3	dev
+gunbirdj	=gunbird
+gunbirdk	=gunbird
+gunblade	-	analog	2	0	~1	dev
+gunbulet	=ptblank
+gunbustr	-	lightgun	2	0	2	dev
+gundamex	-	stick	2	8	4	dev
+gundeala	=gundealr
+gundealr	-	stick	2	4	2	dev
+gundealt	=gundealr
+gundhara	-	stick	2	8	3	dev
+gundl94	-	stick	2	8	3	dev
+gunfight	-	dial	2	0	~1	dev
+gunforc2	-	stick	2	8	2	dev
+gunforce	-	stick	2	8	2	dev
+gunforcj	=gunforce
+gunforcu	=gunforce
+gunfronj	=gunfront
+gunfront	-	stick	2	8	2	dev
+gunhohki	=mysticri
+gunlock	-	stick	4	8	4	dev
+gunmast	-	stick	2	8	3	dev
+gunnail	-	stick	2	8	2	dev
+gunnailp	=gunnail
+gunsmoka	=gunsmoke
+gunsmoke	-	stick	2	8	3	dev
+gunsmokj	=gunsmoke
+gunsmoku	=gunsmoke
+gururin	-	neogeo	2	8	4	dev
+gussun	=riskchal
+gutangtn	=locomotn
+guts	-	analog	2	0	~3	dev
+gutsn	-	dial	4	0	~5	dev
+guwange	-	stick	2	8	3	dev
+guwanges	=guwange
+guzzler	-	stick	2	4	1	dev
+gwar	-	dial	2	0	2	dev
+gwara	=gwar
+gwarb	gwar	stick	2	8	2	dev
+gwarj	=gwar
+gwarrior	-	stick	2	8	3	dev
+gypsyjug	-	analog	1	0	~1	dev
+gyrodine	-	stick	2	8	2	dev
+gyruss	-	stick	2	8	1	dev
+gyrussce	=gyruss
+hachamf	-	stick	2	8	2	dev
+hachamfb	=hachamf
+hachoo	-	stick	2	8	2	dev
+hal21	-	stick	2	8	2	dev
+hal21j	=hal21
+halleycj	=halleys
+halleys	-	stick	2	8	2	dev
+halleysc	=halleys
+hamaway	-	stick	2	8	3	dev
+hanaawas	-	buttons	1	0	~10	dev
+hanagumi	-	stick	2	8	6	dev
+hanakanz	-	stick	2	8	3	dev
+hanamai	-	none	1	0	0	dev
+hanamomo	-	none	1	0	0	dev
+hanaoji	-	none	1	0	0	dev
+hanaroku	-	buttons	1	0	~10	dev
+hangly	=puckman
+hangly2	=puckman
+hangly3	=puckman
+hangon	-	analog	1	0	0	dev
+hangonjr	-	analog	1	0	0	dev
+hangzo	-	stick	2	8	3	dev
+happy6	-	stick	4	8	4	dev
+happy6100cn	=happy6
+happy6100hk	=happy6
+happy6101	=happy6
+harddrb5	=harddriv
+harddrb6	=harddriv
+harddrc1	harddriv	dial	3	0	~5	dev
+harddrcb	harddriv	dial	3	0	~5	dev
+harddrcg	harddriv	dial	3	0	~5	dev
+harddrg4	=harddriv
+harddriv	-	dial	3	0	0	dev
+harddrj6	=harddriv
+harddrv1	=harddriv
+harddrv2	=harddriv
+harddrv3	=harddriv
+harddrvb	=harddriv
+harddrvc	harddriv	dial	3	0	~5	dev
+harddrvg	=harddriv
+harddrvj	=harddriv
+harddunj	=harddunk
+harddunk	-	stick	6	8	4	dev
+hardhat	-	stick	1	4	1	dev
+hardhea2	-	stick	2	8	2	dev
+hardhead	-	stick	2	8	2	dev
+hardhedb	=hardhead
+hardyard	-	stick	4	8	2	dev
+hardyd10	=hardyard
+hasamu	-	stick	2	8	2	dev
+hatena	-	buttons	2	0	4	dev
+hatris	-	stick	2	8	3	dev
+hattrick	-	stick	2	8	1	dev
+hayaosi2	-	buttons	3	0	~5	dev
+hayaosi3	-	buttons	3	0	~5	dev
+hayaosi3a	=hayaosi3
+hbarrel	-	dial	2	0	2	dev
+hbarrelw	=hbarrel
+hcastle	-	stick	2	8	2	dev
+hcastlej	=hcastle
+hcastleo	=hcastle
+hcastljo	=hcastle
+hcrash	-	analog	1	0	~3	dev
+hcrashc	=hcrash
+hdrivaip	=hdrivair
+hdrivair	-	dial	1	0	~6	dev
+headon	-	stick	1	4	1	dev
+headon2	-	stick	1	4	1	dev
+headonb	=headon
+headonch	-	stick	2	8	1	dev
+heartatk	-	stick	2	8	2	dev
+heatbrl	-	stick	4	8	2	dev
+heatbrlo	=heatbrl
+heatbrlu	=heatbrl
+heberpop	-	stick	2	8	2	dev
+hedpanic	-	stick	2	8	2	dev
+hedpanicf	=hedpanic
+hedpanico	=hedpanic
+heiankyo	-	stick	2	4	2	dev
+helifira	=helifire
+helifire	-	stick	2	8	1	dev
+hellfir1	=hellfire
+hellfire	-	stick	2	8	2	dev
+herbiedk	=huncholy
+hero	-	stick	2	8	2	dev
+herodk	=hero
+herodku	=hero
+hexa	-	stick	1	4	2	dev
+hexion	-	stick	2	8	2	dev
+hgkairak	-	buttons	1	0	~2	dev
+hharry	-	stick	2	8	4	dev
+hharryu	=hharry
+higemaru	-	stick	2	4	1	dev
+highspla	=highsplt
+highsplt	-	stick	2	8	1	dev
+hiimpact	-	stick	4	8	1	dev
+hippodrm	-	stick	2	8	2	dev
+hiryuken	=shangkid
+hishouza	=fshark
+histryma	-	stick	2	8	6	dev
+hitice	-	stick	4	8	2	dev
+hitme	-	buttons	4	0	3	dev
+hitnmis2	=hitnmiss
+hitnmiss	-	lightgun	1	0	~1	dev
+hmcompm2	-	buttons	2	0	~7	dev
+hmcompmx	=bmcompmx
+hnayayoi	-	none	1	0	0	dev
+hnfubuki	=hnayayoi
+hnkochou	=hanamai
+hnoridur	-	none	1	0	0	dev
+hoccer	-	stick	2	8	1	dev
+hoccer2	=hoccer
+hogalley	-	lightgun	1	0	1	dev
+holeland	-	stick	2	8	2	dev
+holo	-	stick	2	8	2	dev
+homerun	-	stick	1	8	1	dev
+homo	=goindol
+hook	-	stick	4	8	2	dev
+hookj	=hook
+hooku	=hook
+hoops96	-	stick	2	8	4	dev
+hopmappy	-	stick	2	8	1	dev
+hopprobo	-	stick	2	8	1	dev
+horekid	-	stick	2	8	3	dev
+horekidb	=horekid
+horizon	-	stick	2	8	2	dev
+horshoes	-	trackball	1	0	2	dev
+hotchase	-	analog	1	0	~3	dev
+hotd	-	lightgun	2	0	~1	dev
+hotdebut	-	buttons	4	0	~4	dev
+hotdo	=hotd
+hotdogst	-	stick	2	8	3	dev
+hotgmck	-	buttons	1	0	~2	dev
+hotgmck3	-	buttons	1	0	~2	dev
+hotpinbl	-	buttons	1	0	~4	dev
+hotrod	-	dial	3	0	0	dev
+hotshock	-	stick	1	8	1	dev
+hotsmash	-	dial	2	0	0	dev
+hourouki	-	none	1	0	0	dev
+housemn2	-	none	1	0	0	dev
+housemnq	-	none	1	0	0	dev
+hpolym84	=hyperspt
+hpuncher	=fround
+hpyagu98	-	stick	2	8	3	dev
+hrdtimes	-	stick	2	8	3	dev
+hsf2	-	stick	2	8	6	dev
+hsf2a	=hsf2
+hsf2j	=hsf2
+hsf2j1	=hsf2
+hstenn10	=hstennis
+hstennis	-	stick	2	8	2	dev
+htchctch	-	stick	2	8	2	dev
+hthero	=footchmp
+hthero93	=scfinals
+hthero95	=pwrgoal
+hthro95u	=pwrgoal
+hunchbak	-	stick	2	8	2	dev
+hunchbkd	hunchbak	stick	2	8	1	dev
+hunchbks	=hunchbak
+huncholy	-	stick	2	8	2	dev
+hustle	-	stick	2	4	0	dev
+hustler	-	stick	2	8	1	dev
+hustlerb	=hustler
+hvnsgate	-	stick	2	8	3	dev
+hvoltage	-	stick	2	8	2	dev
+hvymetal	-	stick	2	8	2	dev
+hvysmsh	-	stick	2	8	6	dev
+hvysmsha	=hvysmsh
+hvysmshj	=hvysmsh
+hvyunit	-	stick	2	8	2	dev
+hvyunitj	=hvyunit
+hvyunitjo	=hvyunit
+hvyunitu	=hvyunit
+hwchamp	-	dial	1	0	~6	dev
+hwrace	-	stick	2	8	2	dev
+hydra	-	analog	1	0	~6	dev
+hydrap	=hydra
+hydrap2	=hydra
+hyhoo	-	none	1	0	0	dev
+hyhoo2	-	none	1	0	0	dev
+hyouban	=galkoku
+hypernoid	-	neogeo	2	8	4	dev
+hyperpac	-	stick	2	8	3	dev
+hyperpcb	=hyperpac
+hyperspt	-	buttons	4	0	3	dev
+hyprdelj	=hyprduel
+hyprduel	-	stick	2	8	3	dev
+hypreac2	-	stick	2	8	3	dev
+hypreact	-	stick	1	8	0	dev
+hyprolyb	=trackfld
+hyprolym	=trackfld
+hypsptsp	=88games
+ibara	-	stick	2	8	4	dev
+ibarablk	-	stick	2	8	4	dev
+ibarablka	=ibarablk
+ibarao	=ibara
+iceclimb	-	stick	2	8	2	dev
+iceclmbj	=iceclimb
+iceclmrj	-	stick	4	8	2	dev
+ichir	-	stick	2	8	1	dev
+ichirbl	=ichir
+ichirj	=ichir
+ichirjbl	=ichir
+ichirk	=ichir
+idhimitu	-	none	1	0	0	dev
+idolmj	-	none	1	0	0	dev
+idsoccer	-	twinstick	2	8	2	dev
+iemoto	-	none	1	0	0	dev
+iganinju	=kazan
+igmo	-	stick	1	8	2	dev
+ikari	-	dial	2	0	2	dev
+ikari3	-	dial	2	0	3	dev
+ikari3nr	=ikari3
+ikarijp	=ikari
+ikarijpb	ikari	twinstick	2	8	2	dev
+ikki	-	stick	2	8	1	dev
+imago	-	stick	2	8	1	dev
+imagoa	imago	stick	1	8	1	dev
+imekura	-	none	1	0	0	dev
+imgfight	-	stick	2	8	4	dev
+imsorry	-	stick	2	8	2	dev
+imsorryj	=imsorry
+inca	=maya
+indianbt	-	stick	2	8	1	dev
+indy500	-	dial	1	0	~4	dev
+indy500d	=indy500
+indy500to	=indy500
+indyheat	-	dial	3	0	1	dev
+indytem2	=indytemp
+indytem3	=indytemp
+indytem4	=indytemp
+indytemd	=indytemp
+indytemp	-	stick	1	8	1	dev
+inferno	-	twinstick	2	8	1	dev
+insector	-	stick	2	8	2	dev
+insectx	-	stick	2	8	2	dev
+intcup94	=scfinals
+inthunt	-	stick	2	8	2	dev
+inthuntu	=inthunt
+intrepi2	=intrepid
+intrepid	-	stick	2	8	1	dev
+introdon	-	stick	2	8	6	dev
+inufuku	-	stick	4	8	4	dev
+invad2ct	-	stick	2	8	1	dev
+invaddlx	=invadpt2
+invaderl	=invaders
+invaders	-	stick	2	8	1	dev
+invadpt2	-	stick	2	8	1	dev
+invasioa	=invasion
+invasiob	=invasion
+invasion	-	stick	2	8	1	dev
+invds	-	stick	1	8	3	dev
+invho2	-	stick	1	4	1	dev
+invinco	-	stick	1	8	1	dev
+invrvnga	=invrvnge
+invrvnge	-	stick	2	8	1	dev
+inyourfa	-	stick	2	8	3	dev
+ipminvad	-	stick	2	8	1	dev
+iqblock	-	stick	2	8	4	dev
+irobot	-	analog	1	0	2	dev
+ironclad	-	neogeo	2	8	4	dev
+ironhors	-	stick	2	4	3	dev
+irrmaze	-	trackball	2	0	4	dev
+ixion	-	stick	1	8	1	dev
+jack	-	stick	2	8	2	dev
+jack2	=jack
+jack3	=jack
+jackal	-	stick	2	8	2	dev
+jackalj	=jackal
+jackrab2	=jackrabt
+jackrabs	=jackrabt
+jackrabt	-	stick	2	8	1	dev
+jailbrek	-	stick	2	8	2	dev
+jajamaru	-	stick	2	8	2	dev
+jammin	-	buttons	1	0	~9	dev
+janjans1	-	none	1	0	0	dev
+janshin	-	neogeo	2	8	4	dev
+jcross	-	stick	2	8	2	dev
+jdredd	-	lightgun	2	0	~2	dev
+jdreddb	=jdredd
+jdreddp	-	stick	3	8	4	dev
+jedi	-	analog	1	0	3	dev
+jgakuen	=rvschool
+jgakuen1	=rvschool
+jigkmgri	=bonzeadv
+jingling	=puckpkmn
+jitsupro	-	stick	2	8	3	dev
+jjack	-	stick	2	4	2	dev
+jjparad2	-	dial	4	0	~5	dev
+jjparads	-	dial	4	0	~5	dev
+jjsquawk	-	stick	2	8	2	dev
+jleague	=svf
+joemac	=cninja
+joemacr	-	stick	2	8	3	dev
+joemacra	=joemacr
+jogakuen	-	none	1	0	0	dev
+jojo	-	stick	2	8	6	dev
+jojoa	=jojo
+jojoar1	=jojo
+jojoar2	=jojo
+jojoba	-	stick	2	8	6	dev
+jojobajr1	=jojoba
+jojobajr2	=jojoba
+jojoban	=jojoba
+jojobaner1	=jojoba
+jojobaner2	=jojoba
+jojobanr1	=jojoba
+jojobanr2	=jojoba
+jojobar1	=jojoba
+jojobar2	=jojoba
+jojoj	=jojo
+jojojr1	=jojo
+jojojr2	=jojo
+jojon	=jojo
+jojonr1	=jojo
+jojonr2	=jojo
+jojor1	=jojo
+jojor2	=jojo
+jojou	=jojo
+jojour1	=jojo
+jojour2	=jojo
+jollyjgr	-	stick	2	4	0	dev
+josvolly	-	stick	2	8	2	dev
+journey	-	stick	2	8	1	dev
+joust	-	stick	2	8	1	dev
+joust2	-	stick	2	8	2	dev
+joustr	=joust
+joustwr	=joust
+joyfulr	-	twinstick	2	8	0	dev
+joyjoy	-	neogeo	2	8	4	dev
+joyman	=puckman
+jpark	-	lightgun	2	0	1	dev
+jparkmb	-	stick	1	8	3	dev
+jrpacman	-	stick	2	4	0	dev
+jrpacmnf	=jrpacman
+jsk	-	none	1	0	0	dev
+jspecter	=invaders
+jspectr2	=invaders
+jumpbug	-	stick	2	8	1	dev
+jumpbugb	=jumpbug
+jumpcoas	-	stick	2	8	1	dev
+jumping	rainbow	stick	1	8	2	dev
+jumpkids	-	stick	2	8	2	dev
+jumpkun	-	stick	1	4	2	dev
+jumpshot	-	stick	2	8	1	dev
+jungleh	=junglek
+junglek	-	stick	2	8	1	dev
+jungler	-	stick	2	4	1	dev
+junglers	=jungler
+junglhbr	=junglek
+junglkj2	=junglek
+junofrst	-	stick	2	8	3	dev
+junofstg	=junofrst
+jyangoku	-	stick	1	8	2	dev
+jyuohki	=altbeast
+jzth	-	stick	2	8	3	dev
+kabukikl	-	neogeo	2	8	4	dev
+kabukiz	-	stick	2	8	2	dev
+kabukizj	=kabukiz
+kageki	-	stick	2	8	2	dev
+kagekij	=kageki
+kaguya	-	none	1	0	0	dev
+kaiserkj	=kaiserkn
+kaiserkn	-	dial	2	0	~6	dev
+kaitei	-	stick	2	8	1	dev
+kaiteids	=inthunt
+kaitein	-	stick	1	8	1	dev
+kaiunqz	-	buttons	2	0	~4	dev
+kamenrid	-	stick	2	8	2	dev
+kamikaze	=astinvad
+kamikcab	-	stick	2	8	2	dev
+kanatuen	-	none	1	0	0	dev
+kangaroa	=kangaroo
+kangarob	=kangaroo
+kangaroo	-	stick	2	8	1	dev
+kaos	-	stick	2	8	3	dev
+karatblu	=karatblz
+karatblz	-	stick	4	8	4	dev
+karatedo	=kchamp
+karatevs	=kchamp
+karatour	-	stick	2	8	2	dev
+karianx	-	stick	2	4	3	dev
+karnov	-	stick	2	8	3	dev
+karnovj	=karnov
+karnovr	-	neogeo	2	8	4	dev
+kartduel	-	dial	1	0	~3	dev
+kartduelja	=kartduel
+kazan	-	stick	2	8	2	dev
+kbash	-	stick	2	8	3	dev
+kbash2	-	stick	2	8	3	dev
+kbashk	=kbash
+kbashp	=kbash
+kchamp	-	twinstick	2	4	0	dev
+kchampvs	=kchamp
+keithlcy	-	buttons	2	0	~4	dev
+kengo	-	stick	2	8	4	dev
+ket	-	stick	4	8	4	dev
+keta	=ket
+ketb	=ket
+ketikd	=ket
+kf10thep	=kof2002
+kf2k2mp	=kof2002
+kf2k2mp2	=kof2002
+kf2k2pla	=kof2002
+kf2k2pls	=kof2002
+kf2k3bl	=kof2003
+kf2k3bla	=kof2003
+kf2k3pcb	-	neogeo	2	8	4	dev
+kf2k3pl	=kof2003
+kf2k3upl	=kof2003
+kf2k5uni	=kof2002
+kick	-	dial	1	0	1	dev
+kicka	kick	dial	2	0	1	dev
+kicker	-	stick	2	4	2	dev
+kickgoal	-	stick	2	8	3	dev
+kicknrun	-	stick	2	8	2	dev
+kickoff	-	stick	2	8	2	dev
+kickridr	-	stick	2	8	2	dev
+kidniki	-	stick	2	8	2	dev
+kikaioh	=techromn
+kikcubic	-	stick	2	4	2	dev
+kikikai	-	stick	2	8	2	dev
+kikstart	-	stick	2	8	4	dev
+killbld	-	stick	4	8	4	dev
+killbldp	-	stick	4	8	4	dev
+killcom	-	stick	2	8	4	dev
+kingbalj	=kingball
+kingball	-	stick	2	8	1	dev
+kingdmgp	=shippumd
+kingofb	-	stick	2	8	2	dev
+kinst	-	stick	2	8	6	dev
+kinst13	=kinst
+kinst14	=kinst
+kinst2	-	stick	2	8	6	dev
+kinst210	=kinst2
+kinst211	=kinst2
+kinst213	=kinst2
+kinstp	=kinst
+kirameki	-	stick	4	8	4	dev
+kirarast	-	none	1	0	0	dev
+kirarasta	=kirarast
+kittenk	-	stick	2	8	2	dev
+kiwame	-	none	1	0	0	dev
+kiwames	-	stick	2	8	6	dev
+kizuna	-	neogeo	2	8	4	dev
+klax	-	stick	2	8	1	dev
+klax2	=klax
+klax3	=klax
+klaxd	=klax
+klaxj	=klax
+klaxp1	=klax
+klaxp2	=klax
+knckhead	-	stick	4	8	3	dev
+knckhedj	=knckhead
+kncljoe	-	stick	2	8	2	dev
+kncljoea	=kncljoe
+kngtmare	-	twinstick	1	8	2	dev
+knights	-	stick	3	8	2	dev
+knightsch	-	neogeo	2	8	4	dev
+knightsj	=knights
+knightsu	=knights
+knockout	=triplep
+knockoutb	=triplep
+knockoutc	=triplep
+knpuzzle	-	stick	2	8	6	dev
+kod	-	stick	3	8	2	dev
+kodb	=kod
+kodj	=kod
+kodu	=kod
+kodure	-	stick	2	8	3	dev
+kof10th	=kof2002
+kof2000	-	neogeo	2	8	4	dev
+kof2000n	=kof2000
+kof2001	-	neogeo	2	8	4	dev
+kof2001h	=kof2001
+kof2002	-	neogeo	2	8	4	dev
+kof2003	-	neogeo	2	8	4	dev
+kof2003d	=kof2003
+kof2k4se	=kof2002
+kof94	-	neogeo	2	8	4	dev
+kof95	-	neogeo	2	8	4	dev
+kof95a	=kof95
+kof96	-	neogeo	2	8	4	dev
+kof96h	=kof96
+kof97	-	neogeo	2	8	4	dev
+kof97a	=kof97
+kof97pls	=kof97
+kof98	-	neogeo	2	8	4	dev
+kof98k	=kof98
+kof98n	=kof98
+kof99	-	neogeo	2	8	4	dev
+kof99a	=kof99
+kof99e	=kof99
+kof99n	=kof99
+kof99p	=kof99
+kog	=kof97
+koikois2	-	stick	2	8	3	dev
+koinomp	-	none	1	0	0	dev
+kollon	-	stick	2	8	3	dev
+kollonc	=kollon
+konami88	=88games
+konamigt	-	dial	1	0	3	dev
+konotako	-	stick	2	8	2	dev
+kopunch	-	stick	2	4	4	dev
+korinai	-	none	1	0	0	dev
+korosuke	=crush
+koshien	-	stick	2	8	3	dev
+kotm	-	neogeo	2	8	4	dev
+kotm2	-	neogeo	2	8	4	dev
+kotmh	=kotm
+kouyakyu	-	stick	2	8	3	dev
+kov	-	stick	4	8	4	dev
+kov115	=kov
+kov2	-	stick	4	8	4	dev
+kov2100	=kov2
+kov2101	=kov2
+kov2102	=kov2
+kov21022	=kov2
+kov2103	=kov2
+kov2104	=kov2
+kov2106	=kov2
+kov2p	-	stick	4	8	4	dev
+kov2p200	=kov2p
+kov2p202	=kov2p
+kov2p203	=kov2p
+kov2p204	=kov2p
+kovplus	=kov
+kovsh	-	stick	4	8	4	dev
+kovsh100	=kovsh
+kovsh101	=kovsh
+kovsh102	=kovsh
+kovsh103	=kovsh
+kram	-	stick	2	8	2	dev
+kram2	=kram
+kram3	=kram
+kroozr	-	dial	1	0	2	dev
+krull	-	twinstick	1	8	0	dev
+krzybowl	-	trackball	2	0	~3	dev
+ktiger	=twincobr
+ktiger2	=tcobra2
+ktiger2p	=twincobr
+kuhga	=vaportra
+kungfub	=kungfum
+kungfub2	=kungfum
+kungfud	=kungfum
+kungfum	-	stick	2	8	2	dev
+kungfut	-	stick	2	8	3	dev
+kuniokub	=renegade
+kuniokun	=renegade
+kurikina	=kurikint
+kurikinj	=kurikint
+kurikint	-	stick	2	8	2	dev
+kurikinu	=kurikint
+kyros	-	stick	2	8	2	dev
+kyrosj	=kyros
+kyukaidk	-	stick	2	8	3	dev
+kyukaido	=kyukaidk
+kyustrkr	-	stick	2	8	3	dev
+labyrunk	=tricktrp
+labyrunr	=tricktrp
+ladybug	-	stick	2	4	0	dev
+ladybugb	=ladybug
+ladybugg	ladybug	stick	2	8	0	dev
+ladyfrog	-	stick	1	4	1	dev
+ladygolf	-	stick	2	8	2	dev
+ladykill	-	stick	2	8	2	dev
+lagunar	-	dial	1	0	1	dev
+landmakr	-	stick	4	8	4	dev
+landmkrp	=landmakr
+laser	=spclaser
+lasso	-	stick	2	4	2	dev
+lastblad	-	neogeo	2	8	4	dev
+lastbld2	-	neogeo	2	8	4	dev
+lastblda	=lastblad
+lastbrnx	-	stick	2	8	3	dev
+lastbrnxj	=lastbrnx
+lastbrnxu	=lastbrnx
+lastday	-	stick	2	8	2	dev
+lastdaya	=lastday
+lastduel	-	stick	2	8	2	dev
+lastfero	=lastfort
+lastfort	-	stick	2	8	1	dev
+lasthope	-	neogeo	2	8	4	dev
+lastmisn	-	stick	2	8	3	dev
+lastmsnj	=lastmisn
+lastmsno	=lastmisn
+lazercmd	-	stick	2	8	2	dev
+lbgrande	-	stick	2	8	6	dev
+lbowling	-	neogeo	2	8	4	dev
+ldrun	-	stick	2	8	2	dev
+ldrun2	-	stick	2	8	2	dev
+ldrun3	-	stick	2	8	2	dev
+ldrun3jp	=ldrun3
+ldrun4	-	stick	2	8	2	dev
+ldruna	=ldrun
+le2	-	lightgun	4	0	~3	dev
+le2u	=le2
+leaguemn	=nbbatman
+leds2011	-	stick	2	8	3	dev
+ledstorm	=madgear
+legend	-	stick	2	8	2	dev
+legendos	-	neogeo	2	8	4	dev
+legion	-	stick	2	8	3	dev
+legionna	-	stick	2	8	2	dev
+legionnu	=legionna
+legiono	=legion
+legofair	=chopper
+lemmings	-	trackball	2	0	~2	dev
+lemnangl	-	none	1	0	0	dev
+leprechn	-	stick	2	8	0	dev
+lethalen	-	lightgun	2	0	1	dev
+lethalj	-	lightgun	2	0	1	dev
+lethalth	-	stick	2	8	2	dev
+levers	-	stick	2	8	0	dev
+lghost	-	lightgun	3	0	2	dev
+lghostd	=lghost
+lghostj	=lghost
+lghostu	=lghost
+lghostud	=lghost
+lgtnfght	-	stick	2	8	3	dev
+liberat2	=liberatr
+liberatb	=liberate
+liberate	-	stick	2	8	2	dev
+liberatr	-	trackball	2	0	2	dev
+liblrabl	-	twinstick	2	8	1	dev
+lifefrce	=salamand
+lifefrcj	=salamand
+lightbr	=dungeonm
+liquidk	-	stick	2	8	2	dev
+liquidku	=liquidk
+lizwiz	-	stick	2	8	1	dev
+lkage	-	stick	2	8	2	dev
+lkageb	=lkage
+lkageb2	=lkage
+lkageb3	=lkage
+llander	-	dial	1	0	1	dev
+llander1	llander	stick	1	8	1	dev
+lnc	-	stick	2	4	1	dev
+lockload	-	lightgun	2	0	~2	dev
+locomotn	-	stick	2	4	1	dev
+loderdfa	=loderndf
+loderndf	-	stick	4	8	3	dev
+loffire	-	lightgun	2	0	~2	dev
+logger	-	stick	2	8	2	dev
+logicpr2	-	stick	2	4	3	dev
+logicpro	-	stick	2	4	3	dev
+loht	-	stick	2	8	4	dev
+lomakai	-	stick	2	8	2	dev
+looper	=changes
+looping	-	stick	2	8	2	dev
+loopinga	=looping
+lordofk	=astyanax
+losttmbh	=losttomb
+losttomb	-	twinstick	1	8	1	dev
+lostwrld	=forgottn
+lotlot	-	stick	2	8	2	dev
+lottofun	-	stick	1	8	0	dev
+lpadv	-	stick	2	8	3	dev
+lrescue	-	stick	2	8	1	dev
+lresort	-	neogeo	2	8	4	dev
+lsasquad	-	stick	2	8	2	dev
+lstduela	=lastduel
+lstduelb	=lastduel
+ltcasino	-	buttons	1	0	~8	dev
+luckywld	-	dial	2	0	~1	dev
+lunarba1	=gravitar
+lunarbat	=gravitar
+lupin3	-	stick	2	4	1	dev
+lvgirl94	-	stick	2	4	3	dev
+lwings	-	stick	2	8	2	dev
+lwings2	=lwings
+lwingsjp	=lwings
+m4	-	stick	2	8	2	dev
+m660	-	stick	2	8	2	dev
+m660b	=m660
+m660j	=m660
+m79amb	-	dial	2	0	~2	dev
+mace	-	stick	2	8	4	dev
+macea	=mace
+mach3	-	stick	1	8	2	dev
+machbrkr	-	stick	2	8	3	dev
+machomou	-	stick	2	8	1	dev
+machridj	=machridr
+machridr	-	stick	2	8	2	dev
+macross	-	stick	2	8	2	dev
+macross2	-	stick	2	8	2	dev
+macrossp	-	stick	2	8	4	dev
+madalien	-	stick	2	8	1	dev
+madball	-	stick	2	8	2	dev
+madballn	=madball
+madcrash	-	stick	2	8	2	dev
+maddonna	-	stick	2	8	2	dev
+maddonnb	=maddonna
+madgear	-	stick	2	8	3	dev
+madgearj	=madgear
+madmotor	-	stick	2	8	2	dev
+madshark	-	stick	2	8	2	dev
+magdrop	=chainrec
+magdrop2	-	neogeo	2	8	4	dev
+magdrop3	-	neogeo	2	8	4	dev
+magdropp	=chainrec
+magicbub	-	stick	2	8	1	dev
+magipur	-	stick	2	8	3	dev
+magix	-	stick	2	8	2	dev
+maglord	-	neogeo	2	8	4	dev
+maglordh	=maglord
+magmax	-	stick	2	8	2	dev
+magspot	-	stick	2	8	1	dev
+magspot2	-	stick	2	8	1	dev
+magworm	=centiped
+mahjngoh	-	stick	1	8	3	dev
+mahmajn	-	none	1	0	0	dev
+mahmajn2	-	none	1	0	0	dev
+mahoudai	-	stick	2	8	2	dev
+mahretsu	-	neogeo	2	8	4	dev
+maiko	-	none	1	0	0	dev
+mainev2p	mainevt	stick	2	8	2	dev
+mainevt	-	stick	4	8	2	dev
+mainevto	=mainevt
+mainsnk	-	stick	2	8	1	dev
+majest12	=ssi
+majs101b	-	none	1	0	0	dev
+majtitl2	-	stick	4	8	2	dev
+majtitle	-	stick	2	8	4	dev
+majuu	=devilw
+makaiden	=lomakai
+makaimuc	=gng
+makaimug	=gng
+makaimur	=gng
+makaimurbenh	=gng
+makaimurcenh	=gng
+makaimurenh	=gng
+makaimurgenh	=gng
+maketrax	=crush
+maketrxb	=crush
+makknight	=gng
+makknightb	=gng
+makknightbenh	=gng
+makknightc	=gng
+makknightcenh	=gng
+makknightenh	=gng
+makknightg	=gng
+makknightgenh	=gng
+makmaiden	=gng
+makmaidenb	=gng
+makmaidenbenh	=gng
+makmaidenc	=gng
+makmaidencenh	=gng
+makmaidenenh	=gng
+makmaideng	=gng
+makmaidengenh	=gng
+makprincess	=gng
+makprincessb	=gng
+makprincessbenh	=gng
+makprincessc	=gng
+makprincesscenh	=gng
+makprincessenh	=gng
+makprincessg	=gng
+makprincessgenh	=gng
+makyosen	=gondo
+malzak	-	stick	1	8	1	dev
+manhatan	=jailbrek
+maniach	-	stick	2	8	2	dev
+maniach2	=maniach
+maniacsp	maniacsq	stick	2	8	2	dev
+maniacsq	-	stick	2	8	1	dev
+manxtt	-	dial	1	0	~2	dev
+manxttc	=manxtt
+manxttdx	=manxtt
+manybloc	-	stick	2	8	2	dev
+mappy	-	stick	2	8	1	dev
+mappyj	=mappy
+marble	-	trackball	2	0	0	dev
+marble2	=marble
+marble3	=marble
+marble4	=marble
+marblmd2	-	stick	3	8	1	dev
+marineb	-	stick	2	8	1	dev
+marinedt	-	trackball	2	0	~1	dev
+mariner	-	stick	2	8	2	dev
+mario	-	stick	2	8	1	dev
+marioe	=mario
+mariof	=mario
+marioj	=mario
+markham	-	stick	2	8	2	dev
+mars	-	twinstick	2	8	0	dev
+martmast	-	stick	4	8	4	dev
+martmast102c	=martmast
+martmast103c	=martmast
+martmast104c	=martmast
+maruchan	-	stick	2	8	6	dev
+marukin	-	none	1	0	0	dev
+marukodq	-	neogeo	2	8	4	dev
+marvins	-	stick	2	8	1	dev
+marvland	-	stick	2	8	3	dev
+marvlanj	=marvland
+masao	=mario
+masterw	-	stick	2	8	2	dev
+mastfury	-	stick	2	8	7	dev
+mastkin	-	stick	1	8	2	dev
+matchit	=sichuan2
+matchit2	-	stick	2	8	3	dev
+matmania	-	stick	2	8	2	dev
+matrim	-	neogeo	2	8	4	dev
+mausuke	-	stick	2	8	6	dev
+mawasunda	-	analog	2	0	0	dev
+maxf_102	=maxforce
+maxforce	-	lightgun	2	0	1	dev
+maxrpm	-	dial	2	0	2	dev
+maya	-	stick	2	8	3	dev
+mayday	-	stick	1	8	3	dev
+maydaya	=mayday
+maydayb	=mayday
+mayhem	-	stick	2	8	3	dev
+mayumi	-	none	1	0	0	dev
+maze	-	stick	2	8	0	dev
+mazeinv	-	analog	2	0	~2	dev
+mazerbla	-	lightgun	2	0	~1	dev
+mazinger	-	stick	2	8	3	dev
+mblkjack	=hitme
+mbomberj	=slammast
+mbombrd	=slammast
+mbombrdj	=slammast
+mbrush	=crush
+mcatadv	-	stick	2	8	3	dev
+mcatadvj	=mcatadv
+mchampdx	-	stick	2	8	2	dev
+mchampdxa	=mchampdx
+mcnpshnt	-	none	1	0	0	dev
+mcontest	-	none	1	0	0	dev
+mdhorse	-	buttons	2	0	~4	dev
+mechatt	-	lightgun	2	0	2	dev
+medlanes	-	stick	1	8	2	dev
+megab	-	stick	2	8	2	dev
+megabj	=megab
+megadon	-	stick	1	8	2	dev
+megaforc	=starforc
+megaman	-	stick	2	8	3	dev
+megaman2	-	stick	2	8	3	dev
+megaman2a	=megaman2
+megaman2h	=megaman2
+megatack	-	stick	2	8	1	dev
+megaznik	=megazone
+megazone	-	stick	2	8	1	dev
+megrescu	-	dial	2	0	~2	dev
+meikyuh	=ghostb
+meosism	-	stick	1	8	5	dev
+mercs	-	stick	3	8	2	dev
+mercsj	=mercs
+mercsu	=mercs
+mercsua	=mercs
+mermaid	-	stick	2	8	1	dev
+metafox	-	stick	2	8	2	dev
+metalb	-	stick	2	8	3	dev
+metalbj	=metalb
+metamrph	-	stick	4	8	2	dev
+metamrpj	=metamrph
+meteor	spcforce	stick	1	8	2	dev
+metlclsh	-	stick	2	8	2	dev
+metlhawk	-	analog	2	0	~2	dev
+metmqstr	-	stick	2	8	4	dev
+metrocra	=metrocrs
+metrocrs	-	stick	2	8	1	dev
+mexico86	=kicknrun
+mfjump	-	stick	2	8	3	dev
+mfunclub	-	none	1	0	0	dev
+mgakuen	-	none	1	0	0	dev
+mgakuen2	-	none	1	0	0	dev
+mgcldate	=mgcldtex
+mgcldtex	-	stick	2	8	3	dev
+mgcrystj	=mgcrystl
+mgcrystl	-	stick	2	8	2	dev
+mgmen89	-	none	1	0	0	dev
+mhavoc	-	dial	2	0	2	dev
+mhavoc2	=mhavoc
+mhavocp	=mhavoc
+mhavocrv	=mhavoc
+mhgaiden	-	none	1	0	0	dev
+mia	-	stick	2	8	3	dev
+mia2	=mia
+miaj	=mia
+micrombc	-	buttons	2	0	~6	dev
+midres	-	dial	2	0	2	dev
+midresbj	=midres
+midresj	=midres
+midresu	=midres
+miexchng	-	neogeo	2	8	4	dev
+mightguy	-	stick	2	8	2	dev
+mightybj	-	stick	2	8	2	dev
+mikie	-	stick	2	4	2	dev
+mikiehs	=mikie
+mikiej	=mikie
+milliped	-	trackball	2	0	1	dev
+millpac	=centiped
+mimonkey	-	stick	2	8	2	dev
+mimonsco	=mimonkey
+mimonscr	=mimonkey
+minasan	-	neogeo	2	8	4	dev
+minefld	-	twinstick	1	8	1	dev
+mineswpr	-	stick	2	4	0	dev
+minferno	-	stick	2	8	1	dev
+minigol2	=minigolf
+minigolf	-	trackball	1	0	1	dev
+minivadr	-	stick	1	8	1	dev
+mirax	-	stick	2	8	1	dev
+miraxa	=mirax
+mirninja	-	stick	2	8	3	dev
+missb2	=bublbobl
+missile	-	trackball	2	0	3	dev
+missile2	=missile
+missw96	-	stick	2	8	1	dev
+mizubaku	=liquidk
+mj4simai	-	none	1	0	0	dev
+mjanbari	-	none	1	0	0	dev
+mjangels	-	none	1	0	0	dev
+mjcamera	-	none	1	0	0	dev
+mjclinic	-	none	1	0	0	dev
+mjderngr	-	none	1	0	0	dev
+mjdialq2	-	none	1	0	0	dev
+mjdiplob	-	none	1	0	0	dev
+mjegolf	-	none	1	0	0	dev
+mjfocus	-	none	1	0	0	dev
+mjfocusm	=mjfocus
+mjfriday	-	none	1	0	0	dev
+mjgottsu	-	none	1	0	0	dev
+mjhokite	-	none	1	0	0	dev
+mjifb	-	none	1	0	0	dev
+mjikaga	-	none	1	0	0	dev
+mjkinjas	-	none	1	0	0	dev
+mjkjidai	-	buttons	2	0	~4	dev
+mjkoiura	-	none	1	0	0	dev
+mjkojink	-	none	1	0	0	dev
+mjlaman	-	none	1	0	0	dev
+mjleague	-	trackball	2	0	~4	dev
+mjlstory	-	none	1	0	0	dev
+mjnanpaa	=mjnanpas
+mjnanpas	-	none	1	0	0	dev
+mjnanpau	=mjnanpas
+mjnatsu	-	none	1	0	0	dev
+mjnquesb	=mjnquest
+mjnquest	-	none	1	0	0	dev
+mjsikakb	=mjsikaku
+mjsikaku	-	none	1	0	0	dev
+mjsister	-	none	1	0	0	dev
+mjuraden	-	none	1	0	0	dev
+mjyougo	-	none	1	0	0	dev
+mjyuugi	-	none	1	0	0	dev
+mjyuugia	=mjyuugi
+mk	-	stick	2	8	6	dev
+mk2	-	stick	2	8	6	dev
+mk2chal	=mk2
+mk2p	=mk2
+mk2r14	=mk2
+mk2r21	=mk2
+mk2r32	=mk2
+mk2r42	=mk2
+mk2r91	=mk2
+mk3	-	stick	2	8	6	dev
+mk3mdb	-	stick	2	8	6	dev
+mk3r10	=mk3
+mk3r20	=mk3
+mkeibaou	-	none	1	0	0	dev
+mkla1	=mk
+mkla2	=mk
+mkla3	=mk
+mkla4	=mk
+mkprot9	=mk
+mkr4	=mk
+mladyhtr	-	none	1	0	0	dev
+mmancp2u	=megaman
+mmancp2ur1	=megaman
+mmancp2ur2	=megaman
+mmatrix	-	stick	2	8	2	dev
+mmatrixa	=mmatrix
+mmatrixj	=mmatrix
+mmaulers	-	stick	4	8	3	dev
+mmaze	-	stick	2	8	3	dev
+mmcamera	=mjcamera
+mmehyou	-	none	1	0	0	dev
+mmonkey	-	stick	2	4	1	dev
+mmpanic	-	none	1	0	0	dev
+mmpork	-	stick	2	8	4	dev
+mnchmobl	=joyfulr
+mnight	-	stick	2	8	2	dev
+moegonta	=ladykill
+mofflott	-	stick	2	8	2	dev
+moguchan	-	stick	2	8	1	dev
+mogura	-	stick	4	8	3	dev
+mole	-	buttons	2	0	9	dev
+momoko	-	stick	2	4	2	dev
+monkeyd	=ckong
+monsterb	-	stick	2	4	1	dev
+montecar	-	dial	1	0	6	dev
+monymony	-	stick	2	8	1	dev
+moo	-	stick	4	8	2	dev
+moobl	=moo
+moonal2	-	stick	2	8	1	dev
+moonal2b	=moonal2
+moonaln	=galaxian
+moonbase	=invadpt2
+mooncrgx	=mooncrst
+mooncrs2	=mooncrst
+mooncrsa	=mooncrst
+mooncrsb	=mooncrst
+mooncrsg	=mooncrst
+mooncrst	-	stick	2	8	1	dev
+mooncrsu	=mooncrst
+moonqsr	-	stick	2	8	1	dev
+moonwar	-	dial	2	0	3	dev
+moonwara	=moonwar
+moonwlkb	=mwalk
+mooua	=moo
+moremore	-	stick	2	8	3	dev
+moremorp	-	stick	2	8	3	dev
+mortalr	-	stick	2	8	3	dev
+mosaic	-	stick	2	8	2	dev
+mosaica	=mosaic
+mosyougi	-	neogeo	2	8	4	dev
+motofren	-	analog	1	0	~3	dev
+motorace	=travrusa
+motoraid	-	dial	1	0	~2	dev
+motoraiddx	=motoraid
+motos	-	stick	2	8	2	dev
+mouja	-	stick	2	8	3	dev
+mouser	-	stick	2	8	1	dev
+mouserc	=mouser
+mp_addams	-	stick	2	8	3	dev
+mp_bio	-	stick	2	8	3	dev
+mp_col3	-	stick	2	8	3	dev
+mp_gaxe2	-	stick	2	8	3	dev
+mp_gaxe2a	=mp_gaxe2
+mp_gslam	-	stick	2	8	3	dev
+mp_gunhe	-	stick	2	8	3	dev
+mp_mazin	-	stick	2	8	3	dev
+mp_shnb3	-	stick	2	8	3	dev
+mp_soni2	-	stick	2	8	3	dev
+mp_sonic	-	stick	2	8	3	dev
+mp_sor2	-	stick	2	8	3	dev
+mp_twcup	-	stick	2	8	3	dev
+mpang	-	stick	2	8	1	dev
+mpanga	=mpang
+mpangj	=mpang
+mpangr1	=mpang
+mpangu	=mpang
+mpatrol	-	stick	2	8	2	dev
+mpatrolw	=mpatrol
+mplanets	-	stick	1	8	1	dev
+mplanuk	=mplanets
+mrdo	-	stick	2	4	1	dev
+mrdofix	=mrdo
+mrdot	=mrdo
+mrdoy	=mrdo
+mrdrillr	-	stick	2	4	1	dev
+mrdrillrja2	=mrdrillr
+mrdrilr2	-	stick	2	4	6	dev
+mrdrilr2j	=mrdrilr2
+mrdrilr2u	=mrdrilr2
+mrdrilrg	-	stick	2	4	6	dev
+mrdu	=mrdo
+mrflea	-	stick	1	4	1	dev
+mrgoemon	-	stick	2	4	2	dev
+mrheli	=bchopper
+mrjong	-	stick	2	4	1	dev
+mrkougar	-	stick	2	8	1	dev
+mrkougb	=mrkougar
+mrkougr2	=mrkougar
+mrlo	=mrdo
+mrokumei	-	none	1	0	0	dev
+mrsdyna	-	stick	2	4	1	dev
+mrtnt	-	stick	2	4	1	dev
+mrviking	-	stick	2	8	2	dev
+mrvikngj	=mrviking
+mschamp	=mspacman
+mscoutm	-	none	1	0	0	dev
+msgogo	-	stick	2	8	2	dev
+msgunda1	=msgundam
+msgundam	-	stick	2	8	2	dev
+msh	-	stick	2	8	6	dev
+msha	=msh
+mshb	=msh
+mshbr1	=msh
+mshh	=msh
+mshj	=msh
+mshjr1	=msh
+mshu	=msh
+mshuttle	-	stick	2	8	1	dev
+mshuttlj	=mshuttle
+mshvsf	-	stick	2	8	6	dev
+mshvsfa	=mshvsf
+mshvsfa1	=mshvsf
+mshvsfb	=mshvsf
+mshvsfb1	=mshvsf
+mshvsfh	=mshvsf
+mshvsfj	=mshvsf
+mshvsfj1	=mshvsf
+mshvsfj2	=mshvsf
+mshvsfu	=mshvsf
+mshvsfu1	=mshvsf
+msisaac	-	stick	2	8	2	dev
+msjiken	-	stick	1	4	2	dev
+mslider	-	stick	2	8	3	dev
+mslug	-	neogeo	2	8	4	dev
+mslug2	-	neogeo	2	8	4	dev
+mslug2t	=mslug2
+mslug3	-	neogeo	2	8	4	dev
+mslug3n	=mslug3
+mslug4	-	neogeo	2	8	4	dev
+mslug5	-	neogeo	2	8	4	dev
+mslugx	-	neogeo	2	8	4	dev
+mspacmab	=mspacman
+mspacman	-	stick	2	4	0	dev
+mspacmat	=mspacman
+mspacmnf	=mspacman
+mspacpls	=mspacman
+mspactwin	-	stick	2	4	0	dev
+mstadium	=bottom9
+mstworld	-	stick	2	8	3	dev
+msword	-	stick	2	8	2	dev
+mswordj	=msword
+mswordr1	=msword
+mswordu	=msword
+mt_aftrb	-	stick	2	8	3	dev
+mt_astro	-	stick	2	8	3	dev
+mt_bbros	-	stick	2	8	3	dev
+mt_beast	-	stick	2	8	3	dev
+mt_eswat	-	stick	2	8	3	dev
+mt_fshrk	-	stick	2	8	3	dev
+mt_gaxe	-	stick	2	8	3	dev
+mt_gaxe2	-	stick	2	8	3	dev
+mt_ggolf	-	stick	2	8	3	dev
+mt_gng	-	stick	2	8	3	dev
+mt_gsocr	-	stick	2	8	3	dev
+mt_kcham	-	stick	2	8	3	dev
+mt_lastb	-	stick	2	8	3	dev
+mt_mwalk	-	stick	2	8	3	dev
+mt_mystd	-	stick	2	8	3	dev
+mt_parlg	-	stick	2	8	3	dev
+mt_revsh	-	stick	2	8	3	dev
+mt_shar2	-	stick	2	8	3	dev
+mt_shnbi	-	stick	2	8	3	dev
+mt_smgp	-	stick	2	8	3	dev
+mt_sonic	-	stick	2	8	3	dev
+mt_stbld	-	stick	2	8	3	dev
+mt_tetri	-	stick	2	8	3	dev
+mt_tfor2	-	stick	2	8	3	dev
+mt_tgolf	-	stick	2	8	3	dev
+mt_tlbba	-	stick	2	8	3	dev
+mt_wcsoc	-	stick	2	8	3	dev
+mtlchamp	-	stick	4	8	3	dev
+mtlchmpj	=mtlchamp
+mtrap	-	stick	1	4	4	dev
+mtrap3	=mtrap
+mtrap4	=mtrap
+mtwins	-	stick	2	8	3	dev
+mugsmash	-	stick	2	8	3	dev
+multchmp	-	stick	2	8	2	dev
+multchmpk	=multchmp
+mushisam	-	stick	2	8	4	dev
+mushisama	=mushisam
+mushisamb	=mushisam
+mushitam	-	stick	2	8	4	dev
+mushitama	=mushitam
+mustache	-	stick	2	8	2	dev
+mustang	-	stick	2	8	2	dev
+mustangb	=mustang
+mustangs	=mustang
+mutantf	-	stick	2	8	2	dev
+mutantfa	=mutantf
+mutnat	-	neogeo	2	8	4	dev
+mvsc	-	stick	2	8	6	dev
+mvsca	=mvsc
+mvscar1	=mvsc
+mvscb	=mvsc
+mvsch	=mvsc
+mvscj	=mvsc
+mvscjr1	=mvsc
+mvscjsing	=mvsc
+mvscr1	=mvsc
+mvscu	=mvsc
+mvscur1	=mvsc
+mwalk	-	stick	3	8	2	dev
+mwalkd	=mwalk
+mwalkj	=mwalk
+mwalkjd	=mwalk
+mwalku	=mwalk
+mwalkud	=mwalk
+mwarr	-	stick	2	8	3	dev
+mx5000	-	stick	2	8	2	dev
+myangel	-	buttons	2	0	~4	dev
+myangel2	-	buttons	2	0	~4	dev
+myangel3	-	buttons	2	0	~4	dev
+myfairld	-	stick	2	8	6	dev
+myhero	-	stick	2	8	2	dev
+myherok	=myhero
+myqbert	=qbert
+mysticm	-	stick	1	8	1	dev
+mysticri	-	stick	2	8	2	dev
+myststno	=mystston
+mystston	-	stick	2	4	2	dev
+mystwarr	-	stick	4	8	3	dev
+mystwaru	=mystwarr
+nam1975	-	neogeo	2	8	4	dev
+namcoc74	-	dial	1	0	~3	dev
+nametune	-	buttons	2	0	4	dev
+naname	-	stick	2	8	1	dev
+narc	-	stick	2	8	4	dev
+narc3	=narc
+nastar	-	stick	2	8	2	dev
+nastarw	=nastar
+natodef	-	stick	2	4	1	dev
+natodefa	=natodef
+natsuiro	=mjnatsu
+naughtya	=naughtyb
+naughtyb	-	stick	1	4	1	dev
+naughtyc	=naughtyb
+navalone	-	stick	1	8	1	dev
+nbahangt	-	stick	4	8	3	dev
+nbajam	-	stick	4	8	3	dev
+nbajamex	-	stick	4	8	4	dev
+nbajamexa	=nbajamex
+nbajamr2	=nbajam
+nbajamt1	=nbajamte
+nbajamt2	=nbajamte
+nbajamt3	=nbajamte
+nbajamte	-	stick	4	8	3	dev
+nbajamtr	=nbajamte
+nbamht	=nbahangt
+nbamht1	=nbahangt
+nbbatman	-	stick	4	8	2	dev
+ncombat	-	neogeo	2	8	4	dev
+ncommand	-	neogeo	2	8	4	dev
+ncv1	-	stick	2	8	2	dev
+ncv1j	=ncv1
+ncv1j2	=ncv1
+ncv2	-	stick	2	8	2	dev
+ncv2j	=ncv2
+nebulbee	=galaga
+nebulray	-	stick	2	8	3	dev
+nebulryj	=nebulray
+neckneck	-	buttons	1	0	6	dev
+nekkyoku	-	none	1	0	0	dev
+nemesis	-	stick	2	8	3	dev
+nemesuk	=nemesis
+nemo	-	stick	2	8	2	dev
+nemoj	=nemo
+neobattl	-	stick	2	8	1	dev
+neobombe	-	neogeo	2	8	4	dev
+neocup98	-	neogeo	2	8	4	dev
+neodrift	-	neogeo	2	8	4	dev
+neomrdo	-	neogeo	2	8	4	dev
+netmerc	-	analog	1	0	~3	dev
+nettoqc	-	buttons	2	0	~4	dev
+netwars	-	stick	2	4	1	dev
+newfant	-	stick	2	8	1	dev
+newpuc2	=puckman
+newpuc2b	=puckman
+newpuckx	=puckman
+news	-	stick	1	8	2	dev
+newsin7	-	stick	2	8	1	dev
+ngpgal	-	none	1	0	0	dev
+nibbler	-	stick	2	8	0	dev
+nibblera	=nibbler
+nightrai	-	stick	2	8	3	dev
+nightstr	-	analog	1	0	~2	dev
+ninclown	-	stick	2	8	3	dev
+ninjak	-	stick	4	8	2	dev
+ninjak2a	=ninjakd2
+ninjak2b	=ninjakd2
+ninjakd2	-	stick	2	8	2	dev
+ninjakj	=ninjak
+ninjakun	-	stick	2	8	2	dev
+ninjamas	-	neogeo	2	8	4	dev
+ninjaw	-	stick	2	8	2	dev
+ninjawj	=ninjaw
+ninjemak	-	stick	2	8	3	dev
+nitd	-	neogeo	2	8	4	dev
+nitedrvr	-	dial	2	0	~4	dev
+nitrobal	-	stick	3	8	2	dev
+niyanpai	-	stick	2	8	2	dev
+nkdodgeb	=spdodgeb
+nmaster	=metmqstr
+nmouse	-	stick	2	4	0	dev
+nmouseb	=nmouse
+nmsengen	-	none	1	0	0	dev
+noboranb	-	stick	2	8	2	dev
+nomnlnd	-	stick	2	8	1	dev
+nomnlndg	=nomnlnd
+nost	-	stick	2	8	1	dev
+nostj	=nost
+nostk	=nost
+nouryoku	-	stick	2	8	2	dev
+nov2001u	=nova2001
+nova2001	-	stick	2	8	2	dev
+nprinces	=seganinj
+nprincsb	=seganinj
+nprincso	=seganinj
+nprincsu	=seganinj
+nrallyx	-	stick	2	4	1	dev
+nslasher	-	stick	3	8	3	dev
+nslasherj	=nslasher
+nslashers	=nslasher
+nslasheru	=nslasher
+nspirit	-	stick	2	8	4	dev
+nspiritj	=nspirit
+nstocker	-	lightgun	2	0	~1	dev
+ntopstar	-	none	1	0	0	dev
+numanath	-	stick	4	8	3	dev
+numanatj	=numanath
+nunchaku	-	stick	2	8	2	dev
+nwarr	-	stick	2	8	6	dev
+nwarra	=nwarr
+nwarrb	=nwarr
+nwarrh	=nwarr
+nwarru	=nwarr
+nyanpani	=kittenk
+nycaptor	-	lightgun	1	0	~1	dev
+nyny	-	stick	2	8	1	dev
+nynyg	=nyny
+nzeroteam	zeroteam	stick	2	8	3	dev
+nzeroteama	zeroteam	stick	2	8	3	dev
+nzeroteamb	zeroteam	stick	2	8	3	dev
+offroad	-	dial	3	0	1	dev
+offroadc	-	dial	2	0	~6	dev
+offroadt	-	dial	3	0	1	dev
+offtwalc	=offtwall
+offtwall	-	dial	3	0	~4	dev
+ogonsiro	=gladiatr
+ohbakyuun	=ghlpanic
+ohmygod	-	stick	2	8	1	dev
+oigas	=gigasb
+oisipuzl	-	stick	2	8	2	dev
+ojanko2	-	none	1	0	0	dev
+ojankoc	-	none	1	0	0	dev
+ojankohs	-	none	1	0	0	dev
+ojankoy	-	none	1	0	0	dev
+ojousan	-	none	1	0	0	dev
+olds	-	stick	4	8	4	dev
+olds103t	=olds
+olibochu	-	stick	2	4	0	dev
+olysoc92	=cupsoc
+omega	=theend
+omegaf	-	stick	2	8	2	dev
+omegafs	=omegaf
+omegrace	-	dial	2	0	2	dev
+oneshot	-	lightgun	2	0	1	dev
+onna34ra	=onna34ro
+onna34ro	-	stick	2	8	2	dev
+ooparts	-	stick	2	8	3	dev
+opaopa	-	stick	2	8	2	dev
+opaopan	=opaopa
+opengolf	-	analog	4	0	~3	dev
+openice	-	stick	4	8	3	dev
+opwolf	-	lightgun	1	0	2	dev
+opwolf3	-	lightgun	2	0	2	dev
+opwolf3u	=opwolf3
+opwolfb	=opwolf
+orangec	-	none	1	0	0	dev
+orbit	-	stick	2	8	3	dev
+orbitron	-	stick	2	8	1	dev
+ordyne	-	stick	2	8	3	dev
+orlegend	-	stick	4	8	4	dev
+orlegndc	=orlegend
+orlegnde	=orlegend
+orunners	-	analog	2	0	~5	dev
+oscar	-	stick	2	8	3	dev
+oscarj	=oscar
+oscarj0	=oscar
+oscarj1	=oscar
+osman	-	stick	2	8	3	dev
+otatidai	-	none	1	0	0	dev
+otenamhf	-	stick	2	8	3	dev
+otenamih	-	stick	2	8	3	dev
+otenki	-	stick	2	8	3	dev
+othellos	-	stick	2	8	6	dev
+othldrby	-	stick	2	8	3	dev
+othunder	-	lightgun	2	0	2	dev
+othundu	=othunder
+otonano	-	none	1	0	0	dev
+otwalls	-	dial	2	0	0	dev
+outfxesj	=outfxies
+outfxies	-	stick	2	8	3	dev
+outline	=radarzon
+outrun	-	analog	1	0	1	dev
+outruna	=outrun
+outrunb	=outrun
+outzone	-	stick	2	8	3	dev
+outzonea	=outzone
+overdriv	-	dial	1	0	3	dev
+overrev	-	dial	1	0	~4	dev
+overrevb	=overrev
+overrevba	=overrev
+overtop	-	neogeo	2	8	4	dev
+ozmawar2	=ozmawars
+ozmawars	-	stick	2	8	1	dev
+ozon1	-	stick	2	8	1	dev
+p47	-	stick	2	8	2	dev
+p47aces	-	stick	2	8	5	dev
+p47acesa	=p47aces
+p47j	=p47
+pacapp	-	buttons	2	0	~4	dev
+pacapp2	-	buttons	2	0	~4	dev
+pacappsp	-	buttons	2	0	~4	dev
+pacgal	=mspacman
+pacheart	=puckman
+pachiten	-	none	1	0	0	dev
+packbang	-	stick	2	8	3	dev
+pacland	-	stick	2	8	1	dev
+pacland2	=pacland
+pacland3	=pacland
+paclandm	=pacland
+pacman	=puckman
+pacmanbl	=puckman
+pacmanf	=puckman
+pacmania	-	stick	2	8	3	dev
+pacmanij	=pacmania
+pacmod	=puckman
+pacnchmp	=pacnpal
+pacnpal	-	stick	2	4	1	dev
+pacnpal2	=pacnpal
+pacplus	-	stick	2	4	0	dev
+paddle2	=arkanoid
+paddlema	-	stick	4	8	1	dev
+paintrlr	=crush
+pairs	-	stick	2	8	1	dev
+pairsa	=pairs
+pairsten	-	stick	1	4	1	dev
+palamed	-	stick	2	8	2	dev
+pandoras	-	stick	2	8	1	dev
+pang	-	stick	2	8	2	dev
+pang3	-	stick	2	8	3	dev
+pang3j	=pang3
+pangb	=pang
+pangpomm	=pangpoms
+pangpoms	-	stick	2	8	2	dev
+panic	-	stick	2	4	2	dev
+panic2	=panic
+panic3	=panic
+panicbom	-	neogeo	2	8	4	dev
+panicger	=panic
+panich	=panic
+panicstr	-	dial	4	0	~5	dev
+panikuru	-	stick	2	8	6	dev
+paperboy	-	analog	1	0	2	dev
+paperbr1	=paperboy
+paperbr2	=paperboy
+paradise	-	stick	2	8	1	dev
+parodisj	=parodius
+parodius	-	stick	2	8	3	dev
+pass	-	stick	2	8	2	dev
+passht4b	passsht	stick	4	8	4	dev
+passsht	-	stick	2	8	4	dev
+passshtb	=passsht
+passshtjd	passsht	stick	4	8	4	dev
+pastelgl	-	none	1	0	0	dev
+patimono	-	none	1	0	0	dev
+patocar	-	trackball	2	0	~6	dev
+pbactio2	=pbaction
+pbaction	-	buttons	2	0	4	dev
+pballoon	-	stick	2	8	1	dev
+pbancho	-	stick	2	8	1	dev
+pbillian	-	dial	2	0	~3	dev
+pbillrd	-	stick	2	8	2	dev
+pbillrds	=pbillrd
+pblbeach	-	stick	2	8	6	dev
+pbobbl2j	=pbobble2
+pbobbl2n	-	neogeo	2	8	4	dev
+pbobbl2u	=pbobble2
+pbobbl2x	=pbobble2
+pbobbl3j	=pbobble3
+pbobbl3u	=pbobble3
+pbobbl4j	=pbobble4
+pbobbl4u	=pbobble4
+pbobble	-	stick	4	8	1	dev
+pbobble2	-	stick	4	8	4	dev
+pbobble3	-	stick	4	8	4	dev
+pbobble4	-	stick	4	8	4	dev
+pbobblen	-	neogeo	2	8	4	dev
+pbobblna	=pbobblen
+pc_1942	-	stick	2	8	2	dev
+pc_bball	-	stick	2	8	2	dev
+pc_bfght	-	stick	2	8	2	dev
+pc_bstar	-	stick	2	8	2	dev
+pc_cntra	-	stick	2	8	2	dev
+pc_cshwk	-	stick	2	8	2	dev
+pc_cvnia	-	stick	2	8	2	dev
+pc_dbldr	-	stick	2	8	2	dev
+pc_ddrgn	-	stick	2	8	2	dev
+pc_drmro	-	stick	2	8	2	dev
+pc_duckh	-	lightgun	2	0	2	dev
+pc_ebike	-	stick	2	8	2	dev
+pc_ftqst	-	stick	2	8	2	dev
+pc_gntlt	-	stick	2	8	2	dev
+pc_golf	-	stick	2	8	2	dev
+pc_goons	-	stick	2	8	2	dev
+pc_grdue	=pc_grdus
+pc_grdus	-	stick	2	8	2	dev
+pc_hgaly	-	lightgun	2	0	2	dev
+pc_kngfu	-	stick	2	8	2	dev
+pc_mario	-	stick	2	8	2	dev
+pc_miket	-	stick	2	8	2	dev
+pc_mman3	-	stick	2	8	2	dev
+pc_moglf	-	stick	2	8	2	dev
+pc_mtoid	-	stick	2	8	2	dev
+pc_ngai2	-	stick	2	8	2	dev
+pc_ngai3	-	stick	2	8	2	dev
+pc_ngaid	-	stick	2	8	2	dev
+pc_pinbt	-	stick	2	8	2	dev
+pc_pwbld	-	stick	2	8	2	dev
+pc_pwrst	-	stick	2	8	2	dev
+pc_radr2	-	stick	2	8	2	dev
+pc_radrc	-	stick	2	8	2	dev
+pc_rcpam	-	stick	2	8	2	dev
+pc_rkats	-	stick	2	8	2	dev
+pc_rnatk	-	stick	2	8	2	dev
+pc_rrngr	-	stick	2	8	2	dev
+pc_rygar	-	stick	2	8	2	dev
+pc_sjetm	-	stick	2	8	2	dev
+pc_smb	-	stick	2	8	2	dev
+pc_smb2	-	stick	2	8	2	dev
+pc_smb3	-	stick	2	8	2	dev
+pc_suprc	-	stick	2	8	2	dev
+pc_tbowl	-	stick	2	8	2	dev
+pc_tenis	-	stick	2	8	2	dev
+pc_tkfld	-	stick	2	8	2	dev
+pc_tmnt	-	stick	2	8	2	dev
+pc_tmnt2	-	stick	2	8	2	dev
+pc_trjan	-	stick	2	8	2	dev
+pc_vball	-	stick	2	8	2	dev
+pc_wcup	-	stick	2	8	2	dev
+pc_wgnmn	-	lightgun	2	0	2	dev
+pc_ynoid	-	stick	2	8	2	dev
+pcktgal	-	stick	2	8	2	dev
+pcktgal2	=pcktgal
+pcktgalb	=pcktgal
+pclub	=pclubjv2
+pclubj	-	stick	1	8	2	dev
+pclubjv2	-	stick	1	8	2	dev
+pclubjv3	-	stick	1	8	2	dev
+pclubjv4	-	stick	1	8	2	dev
+pclubjv5	-	stick	1	8	2	dev
+peekaboo	-	dial	2	0	~4	dev
+peepshow	=mjfocus
+peggle	-	stick	1	8	0	dev
+pegglet	peggle	dial	1	0	0	dev
+penbros	-	stick	2	8	3	dev
+pengo	-	stick	2	4	1	dev
+pengoa	=pengo
+pengob	=pengo
+pengoc	=pengo
+pengoj	=pengo
+pengoja	=pengo
+pengojb	=pengo
+pengojbl	=pengo
+penky	-	stick	2	8	1	dev
+penta	=pengo
+pepper2	-	stick	1	4	0	dev
+percuss	-	stick	2	8	2	dev
+perestro	-	stick	2	4	1	dev
+perfrman	-	stick	2	8	2	dev
+perfrmau	=perfrman
+pestplce	mario	stick	2	4	1	dev
+peterpak	-	stick	1	8	2	dev
+pettanp	-	stick	2	4	1	dev
+pfghtj	=sgemf
+pgear	=armwar
+pgearr1	=armwar
+pgoal	-	neogeo	2	8	4	dev
+phantasm	=avspirit
+phantom2	-	stick	1	8	1	dev
+phantoma	=spectar
+phelios	-	stick	2	8	3	dev
+phoenix	-	stick	2	8	2	dev
+phoenix3	=phoenix
+phoenixa	=phoenix
+phoenixc	=phoenix
+phoenixt	=phoenix
+photoy2k	-	stick	4	8	4	dev
+photoy2k102j	=photoy2k
+photoy2k103j	=photoy2k
+photoy2k104	=photoy2k
+phozon	-	stick	2	8	1	dev
+pickin	-	stick	2	8	1	dev
+pignewt	-	stick	2	4	1	dev
+pignewta	pignewt	stick	1	4	1	dev
+pigout	-	stick	3	8	2	dev
+pigouta	=pigout
+pigskin	-	stick	2	8	3	dev
+pinbo	-	stick	2	8	2	dev
+pinbos	=pinbo
+pingpong	-	stick	2	8	2	dev
+pinkswts	-	stick	2	8	4	dev
+pinkswtsa	=pinkswts
+pinkswtsb	=pinkswts
+pinkswtssc	=pinkswts
+pinkswtsx	=pinkswts
+pipedrm	-	stick	2	8	2	dev
+pipedrmj	=pipedrm
+pipibibi	=pipibibs
+pipibibs	-	stick	2	8	2	dev
+piranha	=puckman
+piranhah	=puckman
+piranhao	=puckman
+pirates	-	stick	2	8	3	dev
+piratetr	-	stick	2	8	0	dev
+piratpet	=junglek
+pisces	-	stick	2	8	1	dev
+piscesb	=pisces
+pistoldm	-	stick	2	8	3	dev
+pitfall2	-	stick	2	8	1	dev
+pitfallu	=pitfall2
+pitfigh3	=pitfight
+pitfighb	=pitfight
+pitfighj	pitfight	stick	2	8	3	dev
+pitfight	-	stick	3	8	3	dev
+pitnrun	-	stick	1	8	2	dev
+pkladiel	=pkladies
+pkladies	-	none	1	0	0	dev
+pktgaldj	=pktgaldx
+pktgaldx	-	stick	2	8	3	dev
+pkunwar	-	stick	2	8	1	dev
+pkunwarj	=pkunwar
+platoon	-	stick	2	8	2	dev
+playball	-	stick	1	8	0	dev
+plctr13b	=policetr
+plegends	-	stick	2	8	4	dev
+pleiadbl	=pleiads
+pleiadce	=pleiads
+pleiads	-	stick	2	8	2	dev
+plgirls	-	stick	2	8	2	dev
+plgirls2	-	stick	2	8	2	dev
+plotting	-	stick	2	8	1	dev
+plsmaswd	-	stick	2	8	4	dev
+plsmaswda	=plsmaswd
+pltkids	-	stick	2	8	2	dev
+pltkidsa	=pltkids
+plumppop	-	dial	2	0	~2	dev
+plusalph	-	stick	2	8	2	dev
+plygonet	-	stick	2	8	3	dev
+pnickj	-	stick	2	8	3	dev
+pnyaa	-	neogeo	2	8	4	dev
+pocketrc	-	dial	1	0	~2	dev
+poitto	-	stick	2	8	1	dev
+polaris	-	stick	2	8	1	dev
+polarisa	=polaris
+polepos	-	dial	1	0	1	dev
+polepos2	-	dial	1	0	1	dev
+polepos2a	=polepos2
+polepos2b	=polepos2
+poleposa1	=polepos
+poleposa1n	=polepos
+poleposa2	=polepos
+poleposj	=polepos
+policeto	=policetr
+policetr	-	lightgun	2	0	1	dev
+pollux	-	stick	2	8	3	dev
+polluxa	=pollux
+polyplay	-	stick	1	8	1	dev
+pompingw	=pang
+ponchin	-	none	1	0	0	dev
+ponchina	=ponchin
+ponpoko	-	stick	2	8	1	dev
+ponpokov	=ponpoko
+poolshrk	-	analog	2	0	0	dev
+pootan	=pooyan
+pooyan	-	stick	2	8	1	dev
+pooyans	=pooyan
+popbounc	-	dial	2	0	4	dev
+popeye	-	stick	2	4	1	dev
+popeyebl	=popeye
+popeyef	=popeye
+popeyeu	=popeye
+popflama	=popflame
+popflamb	=popflame
+popflame	-	stick	1	4	1	dev
+popnpop	-	stick	4	8	4	dev
+popnpopj	=popnpop
+popnpopu	=popnpop
+popper	-	stick	2	8	1	dev
+porky	-	stick	2	8	2	dev
+portman	=dockman
+portrait	-	stick	1	4	2	dev
+potogold	=leprechn
+potopoto	-	stick	2	8	1	dev
+poundfor	-	trackball	2	0	~2	dev
+poundfou	=poundfor
+pow	-	stick	2	8	3	dev
+powerbal	-	stick	2	8	2	dev
+powerdrv	-	buttons	3	0	4	dev
+powerina	=powerins
+powerins	-	stick	2	8	4	dev
+powj	=pow
+powrplay	-	stick	2	8	3	dev
+pprobe	-	stick	2	8	2	dev
+ppspeed	=polepos
+prehisle	-	stick	2	8	3	dev
+prehislu	=prehisle
+preisle2	-	neogeo	2	8	4	dev
+prikura	-	stick	2	8	6	dev
+primella	=gundl94
+primglex	-	stick	2	8	4	dev
+primrag2	-	stick	2	8	6	dev
+primraga	=primrage
+primrage	-	stick	2	8	3	dev
+prmrsocj	=prmrsocr
+prmrsocr	-	stick	2	8	2	dev
+prmtmfgo	=trstar
+prmtmfgt	=trstar
+profpac	-	stick	2	8	3	dev
+progear	-	stick	2	8	3	dev
+progeara	=progear
+progearj	=progear
+progress	-	stick	1	8	3	dev
+propcycl	-	analog	1	0	0	dev
+propcyclj	=propcycl
+prosoccr	-	stick	2	8	2	dev
+prosport	-	stick	2	8	2	dev
+prtytime	-	stick	2	8	3	dev
+psailor1	-	none	1	0	0	dev
+psailor2	-	none	1	0	0	dev
+psoldier	=ssoldier
+pspikes	-	stick	2	8	3	dev
+pspikes2	-	neogeo	2	8	4	dev
+pspikesk	=pspikes
+pstadium	-	none	1	0	0	dev
+psurge	-	stick	2	8	1	dev
+psychic5	-	stick	2	8	2	dev
+psychos	-	stick	2	8	2	dev
+psychosj	=psychos
+psyforce	-	stick	2	8	3	dev
+psyforcej	=psyforce
+psyforcex	=psyforce
+psyvaria	-	stick	2	8	3	dev
+psyvarij	=psyvaria
+psyvarrv	-	stick	2	8	3	dev
+ptblank	-	lightgun	2	0	1	dev
+ptblank2	-	lightgun	2	0	~1	dev
+ptblank2a	=ptblank2
+ptblank2b	=ptblank2
+ptblank2c	=ptblank2
+ptblank2ua	=ptblank2
+ptblank3	-	lightgun	2	0	~1	dev
+pturn	-	stick	2	8	3	dev
+pubball	-	trackball	2	0	~5	dev
+puchicar	-	stick	4	8	4	dev
+puckman	-	stick	2	4	0	dev
+puckmana	=puckman
+puckmod	=puckman
+puckpkmn	-	stick	2	8	1	dev
+puckpkmnb	=puckpkmn
+pulirula	-	stick	2	8	3	dev
+pulirulj	=pulirula
+pulsar	-	stick	1	4	1	dev
+pulstar	-	neogeo	2	8	4	dev
+punchout	-	stick	1	4	3	dev
+punisher	-	stick	2	8	2	dev
+punishrj	=punisher
+punishru	=punisher
+punkshot	-	stick	4	8	2	dev
+punksht2	punkshot	stick	2	8	2	dev
+punkshtj	punkshot	stick	2	8	2	dev
+pururun	-	stick	2	8	2	dev
+pushman	-	stick	2	8	3	dev
+puyo	-	stick	2	8	1	dev
+puyobl	=puyo
+puyoj	=puyo
+puyoja	=puyo
+puyopuy2	-	stick	2	8	2	dev
+puyosun	-	stick	2	8	6	dev
+puyosune	=puyosun
+puzlclub	-	stick	2	8	3	dev
+puzldama	-	stick	4	8	3	dev
+puzloopj	=puzzloop
+puzloopu	=puzzloop
+puzlstar	-	stick	4	8	4	dev
+puzzldpr	=puzzledp
+puzzledp	-	neogeo	2	8	4	dev
+puzzli	-	stick	2	8	2	dev
+puzzli2	-	stick	4	8	4	dev
+puzzli2s	=puzzli2
+puzzloop	-	dial	4	0	~5	dev
+puzznic	-	stick	2	8	2	dev
+pwheelsj	=dblaxle
+pwrgoal	-	stick	4	8	4	dev
+pwrinst2	-	stick	2	8	4	dev
+py2k2	-	stick	4	8	4	dev
+pyros	=wardner
+pzlbowl	-	stick	2	8	3	dev
+pzlbreak	-	stick	2	8	3	dev
+pzloop2	-	stick	2	8	6	dev
+pzloop2j	=pzloop2
+pzloop2jr1	=pzloop2
+qad	-	buttons	2	0	4	dev
+qadj	=qad
+qbert	-	stick	2	4	0	dev
+qbertjp	=qbert
+qbertqub	-	stick	1	4	0	dev
+qberttst	=qbert
+qcrayon	-	buttons	2	0	~5	dev
+qcrayon2	-	stick	2	8	1	dev
+qgakumon	-	buttons	2	0	~5	dev
+qgh	-	stick	2	8	2	dev
+qix	-	stick	2	4	2	dev
+qix2	=qix
+qixa	=qix
+qixb	=qix
+qjinsei	-	buttons	2	0	~5	dev
+qmhayaku	-	none	1	0	0	dev
+qndream	-	buttons	2	0	4	dev
+qrouka	-	stick	2	8	2	dev
+qsangoku	-	buttons	2	0	~4	dev
+qsww	-	stick	2	8	3	dev
+qtheater	-	stick	4	8	4	dev
+qtono1	-	buttons	2	0	~4	dev
+qtono2	-	buttons	2	0	~4	dev
+qtorimon	-	buttons	2	0	~4	dev
+quantum	-	trackball	1	0	0	dev
+quantum1	=quantum
+quantump	=quantum
+quarterb	-	analog	2	0	2	dev
+quartet	-	stick	4	8	2	dev
+quartet2	quartet	stick	2	8	2	dev
+quartetj	=quartet
+quarth	=blockhl
+quartrba	=quarterb
+quartt2j	quartet	stick	2	8	2	dev
+quester	-	dial	2	0	~1	dev
+quickshts	=targeth
+quiz18k	-	stick	2	8	3	dev
+quiz365	-	stick	2	8	3	dev
+quizchq	-	buttons	2	0	~4	dev
+quizchql	=quizchq
+quizdai2	-	neogeo	2	8	4	dev
+quizdais	-	neogeo	2	8	4	dev
+quizdna	-	buttons	2	0	~4	dev
+quizf1	-	stick	2	8	4	dev
+quizhq	-	buttons	2	0	~5	dev
+quizhuhu	-	stick	4	8	4	dev
+quizkof	-	neogeo	2	8	4	dev
+quizmeku	-	stick	2	8	2	dev
+quizmoon	-	stick	2	8	4	dev
+quizpani	-	buttons	2	0	~4	dev
+quiztou	-	buttons	4	0	~4	dev
+quiztvqq	-	buttons	2	0	~4	dev
+qwak	-	stick	1	8	1	dev
+qzchikyu	-	buttons	2	0	~5	dev
+qzkklgy2	-	buttons	2	0	~4	dev
+qzkklogy	-	buttons	2	0	~4	dev
+qzquest	-	buttons	2	0	~5	dev
+qzshowby	-	buttons	4	0	~4	dev
+r2dtank	-	stick	2	8	1	dev
+r2dx_v33	-	stick	2	8	3	dev
+r2dx_v33_r2	=r2dx_v33
+rabbit	-	stick	2	8	4	dev
+rabiolep	-	stick	2	8	2	dev
+racedcb4	racedriv	dial	3	0	~5	dev
+racedcg4	racedriv	dial	3	0	~5	dev
+racedrb1	=racedriv
+racedrb4	=racedriv
+racedrc1	racedriv	dial	3	0	~5	dev
+racedrc2	racedriv	dial	3	0	~5	dev
+racedrc4	racedriv	dial	3	0	~5	dev
+racedrcb	racedriv	dial	3	0	~5	dev
+racedrcg	racedriv	dial	3	0	~5	dev
+racedrg1	=racedriv
+racedrg4	=racedriv
+racedriv	-	dial	3	0	0	dev
+racedrv1	=racedriv
+racedrv2	=racedriv
+racedrv3	=racedriv
+racedrv4	=racedriv
+racedrvb	=racedriv
+racedrvc	racedriv	dial	3	0	~5	dev
+racedrvg	=racedriv
+rachero	-	dial	1	0	~9	dev
+racinfrc	-	analog	4	0	~3	dev
+racingb	-	stick	1	8	5	dev
+rackemup	=thehustl
+radarscp	-	stick	2	4	1	dev
+radarscp1	=radarscp
+radarscpc	=radarscp
+radarzn1	=radarzon
+radarznt	=radarzon
+radarzon	-	stick	2	8	2	dev
+radm	-	analog	1	0	~3	dev
+radr	-	analog	1	0	~2	dev
+radrad	-	stick	2	8	1	dev
+raflesia	-	stick	2	8	2	dev
+ragnagrd	-	neogeo	2	8	4	dev
+ragtime	=boogwing
+ragtimea	=boogwing
+raiden	-	stick	2	8	2	dev
+raiden2	-	stick	2	8	2	dev
+raiden2au	=raiden2
+raiden2dx	=raiden2
+raiden2e	=raiden2
+raiden2ea	=raiden2
+raiden2eg	=raiden2
+raiden2es	=raiden2
+raiden2eu	=raiden2
+raiden2eua	=raiden2
+raiden2eub	=raiden2
+raiden2eup	=raiden2
+raiden2f	=raiden2
+raiden2g	=raiden2
+raiden2gb	=raiden2
+raiden2hk	=raiden2
+raiden2i	=raiden2
+raiden2j	=raiden2
+raiden2k	=raiden2
+raiden2nl	=raiden2
+raiden2sw	=raiden2
+raiden2u	=raiden2
+raidena	=raiden
+raidendx	-	stick	2	8	3	dev
+raidendxa1	=raidendx
+raidendxa2	=raidendx
+raidendxch	=raidendx
+raidendxg	=raidendx
+raidendxj	=raidendx
+raidendxja	=raidendx
+raidendxk	=raidendx
+raidendxnl	=raidendx
+raidendxpt	=raidendx
+raidendxu	=raidendx
+raidenk	=raiden
+raident	=raiden
+raiders5	-	stick	2	4	1	dev
+raidrs5t	=raiders5
+raiga	=stratof
+raimais	-	stick	2	8	2	dev
+rainbow	-	stick	2	8	2	dev
+rainbowe	=rainbow
+rainbowo	=rainbow
+rallybik	-	stick	2	8	2	dev
+rallys	=spectar
+rallyx	-	stick	2	4	1	dev
+rallyxm	=rallyx
+rambo3	-	stick	2	8	2	dev
+rambo3a	rambo3	trackball	2	0	~2	dev
+rambo3ae	rambo3	trackball	2	0	~2	dev
+rampage	-	stick	3	4	2	dev
+rampage2	=rampage
+rampart	-	trackball	3	0	2	dev
+rampartj	rampart	stick	2	8	2	dev
+ramprt2p	rampart	stick	3	8	2	dev
+raphero	-	stick	2	8	3	dev
+rastan	-	stick	2	8	2	dev
+rastanu	=rastan
+rastanu2	=rastan
+rastsag2	=nastar
+rastsaga	=rastan
+raverace	-	dial	1	0	~4	dev
+raveracej	=raverace
+raveraceja	=raverace
+raycris	-	stick	2	8	3	dev
+raycrisj	=raycris
+rayforce	=gunlock
+rayforcj	=gunlock
+raystorm	-	stick	2	8	2	dev
+raystormg	-	stick	2	8	2	dev
+raystormj	=raystorm
+raystormo	=raystorm
+raystormu	=raystorm
+razmataz	-	dial	2	0	~1	dev
+rbff1	-	neogeo	2	8	4	dev
+rbff2	-	neogeo	2	8	4	dev
+rbff2a	=rbff2
+rbffspec	-	neogeo	2	8	4	dev
+rbibb	-	stick	2	8	2	dev
+rbibba	=rbibb
+rbtapper	=tapper
+rcdego	=gobyrc
+rchase2	-	analog	2	0	~1	dev
+rchase2a	=rchase2
+rdaction	=ninjakd2
+rdft	-	stick	2	8	3	dev
+rdft2	-	stick	2	8	2	dev
+rdft22kc	=rdft2
+rdft2a	=rdft2
+rdft2aa	=rdft2
+rdft2it	=rdft2
+rdft2j	=rdft2
+rdft2ja	=rdft2
+rdft2jb	=rdft2
+rdft2jc	=rdft2
+rdft2s	=rdft2
+rdft2t	=rdft2
+rdft2u	=rdft2
+rdft2us	=rdft2
+rdfta	=rdft
+rdftadi	=rdft
+rdftadia	=rdft
+rdftam	=rdft
+rdftau	=rdft
+rdftauge	=rdft
+rdftgb	=rdft
+rdftgr	=rdft
+rdftit	=rdft
+rdftj	=rdft
+rdftja	=rdft
+rdftjb	=rdft
+rdfts	=rdft
+rdftu	=rdft
+rdftua	=rdft
+reactor	-	trackball	1	0	2	dev
+realbrk	-	stick	2	8	2	dev
+recalh	-	stick	4	8	4	dev
+recordbr	-	buttons	2	0	~4	dev
+redalert	-	stick	2	8	1	dev
+redbaron	-	analog	1	0	~1	dev
+redclash	-	stick	2	8	1	dev
+redclask	=redclash
+redearth	-	stick	2	8	6	dev
+redearthn	=redearth
+redearthnr1	=redearth
+redearthr1	=redearth
+redhawk	=stagger1
+redlin2p	-	dial	2	0	0	dev
+redrobin	-	stick	1	8	2	dev
+redufo	-	stick	2	8	1	dev
+regulus	-	stick	2	8	2	dev
+reguluso	=regulus
+regulusu	=regulus
+reikaids	-	stick	2	4	3	dev
+relief	-	stick	2	8	3	dev
+relief2	=relief
+renaiclb	-	none	1	0	0	dev
+renegade	-	stick	2	8	3	dev
+renegadeb	=renegade
+repulse	=sonofphx
+rescraid	-	twinstick	1	8	1	dev
+rescrdsa	=rescraid
+rescue	-	twinstick	1	8	1	dev
+retofin1	=retofinv
+retofin2	=retofinv
+retofinv	-	stick	2	8	1	dev
+revenger	=revngr84
+revngr84	-	stick	2	4	2	dev
+revx	-	lightgun	3	0	2	dev
+rezon	-	stick	2	8	3	dev
+rf2	=konamigt
+rfjet	-	stick	2	8	2	dev
+rfjet2kc	=rfjet
+rfjeta	=rfjet
+rfjetj	=rfjet
+rfjets	=rfjet
+rfjetsa	=rfjet
+rfjett	=rfjet
+rfjetu	=rfjet
+ribbit	-	stick	2	8	0	dev
+ribbitj	=ribbit
+ridefgtj	=ridingf
+ridefgtu	=ridingf
+ridgera2	-	dial	1	0	~3	dev
+ridgera28	=ridgera2
+ridgera2j	=ridgera2
+ridgera2ja	=ridgera2
+ridgerac	-	dial	1	0	~3	dev
+ridgeraca	=ridgerac
+ridgeracb	=ridgerac
+ridgeracc	=ridgerac
+ridgeracj	=ridgerac
+ridhero	-	neogeo	2	8	4	dev
+ridheroh	=ridhero
+ridingf	-	stick	4	8	4	dev
+ridleofp	-	dial	2	0	~2	dev
+rimrck12	=rimrockn
+rimrck16	=rimrockn
+rimrck20	=rimrockn
+rimrockn	-	stick	4	8	2	dev
+ringdest	-	stick	2	8	6	dev
+ringdesta	=ringdest
+ringdestb	=ringdest
+ringdesth	=ringdest
+ringfgt	=vsgongf
+ringfgt2	=vsgongf
+ringkin2	=kingofb
+ringkin3	=kingofb
+ringking	=kingofb
+ringohja	mainevt	stick	2	8	2	dev
+ringrage	-	stick	4	8	4	dev
+ringragj	=ringrage
+ringragu	=ringrage
+riot	-	stick	2	8	3	dev
+riotcity	-	stick	2	8	3	dev
+ripcord	-	dial	1	0	~2	dev
+ripoff	-	stick	2	8	2	dev
+riskchal	-	stick	2	8	2	dev
+rjammer	-	stick	2	8	3	dev
+rmancp2j	=megaman
+rmhaihai	-	none	1	0	0	dev
+rmhaihib	=rmhaihai
+rmhaijin	-	none	1	0	0	dev
+rmhaisei	-	none	1	0	0	dev
+rmpgwt	-	stick	3	8	3	dev
+rmpgwt11	=rmpgwt
+roadblc1	=roadblst
+roadblcg	=roadblst
+roadblg1	=roadblst
+roadblg2	=roadblst
+roadbls1	=roadblst
+roadbls2	=roadblst
+roadbls3	=roadblst
+roadblsc	=roadblst
+roadblsg	=roadblst
+roadblst	-	dial	1	0	2	dev
+roadf	-	stick	2	8	2	dev
+roadf2	=roadf
+roadriot	-	analog	1	0	~3	dev
+roadrun1	=roadrunn
+roadrun2	=roadrunn
+roadrunn	-	analog	1	0	3	dev
+robby	-	stick	2	4	1	dev
+roboarmy	-	neogeo	2	8	4	dev
+robocop	-	stick	2	8	2	dev
+robocop2	-	stick	2	8	3	dev
+robocopb	=robocop
+robocopj	=robocop
+robocopu	=robocop
+robocopw	=robocop
+robocp2j	=robocop2
+robocp2u	=robocop2
+robocpu0	=robocop
+robokid	-	stick	2	8	2	dev
+robokidj	=robokid
+robotbwl	-	stick	1	8	2	dev
+robotron	-	twinstick	1	8	0	dev
+robotryo	=robotron
+rockclim	-	twinstick	1	8	0	dev
+rockman2j	=megaman2
+rockmanj	=megaman
+rockn	-	stick	1	8	2	dev
+rockn2	-	stick	1	8	2	dev
+rockn3	-	stick	1	8	2	dev
+rockn4	-	stick	1	8	2	dev
+rockna	=rockn
+rockrage	-	stick	2	8	2	dev
+rockragj	=rockrage
+rocnrope	-	stick	2	4	2	dev
+rocnropk	=rocnrope
+rodland	-	stick	2	8	2	dev
+rodlandj	=rodland
+rodlndjb	=rodland
+rohga	-	stick	2	8	3	dev
+rohgah	=rohga
+rohgau	=rohga
+roishtar	-	twinstick	1	8	2	dev
+rolcrush	-	stick	2	8	3	dev
+roldfrga	=roldfrog
+roldfrog	-	stick	2	8	3	dev
+rollace	=fightrol
+rollace2	=fightrol
+rollerg	-	stick	2	8	2	dev
+rollergj	=rollerg
+rollingc	-	stick	2	8	1	dev
+rompers	-	stick	2	8	3	dev
+romperso	=rompers
+rongrong	-	stick	2	8	3	dev
+rotaryf	-	stick	2	8	1	dev
+rotd	-	neogeo	2	8	4	dev
+rougien	-	stick	2	8	1	dev
+roundup	-	stick	2	8	1	dev
+roundup5	-	analog	2	0	~4	dev
+route16	-	stick	2	4	1	dev
+route16a	=route16
+route16b	=route16
+routex	=route16
+royalmah	-	none	1	0	0	dev
+rpatrolb	-	stick	2	8	1	dev
+rpunch	=rabiolep
+rranger	-	stick	2	8	2	dev
+rrreveng	-	dial	2	0	~5	dev
+rrrevenp	=rrreveng
+rsgun	-	stick	2	8	6	dev
+rshark	-	stick	2	8	4	dev
+rthun2	-	stick	2	8	3	dev
+rthun2j	=rthun2
+rthunder	-	stick	2	4	2	dev
+rthundro	=rthunder
+rtype	-	stick	2	8	2	dev
+rtype2	-	stick	2	8	4	dev
+rtype2j	=rtype2
+rtypelej	=rtypeleo
+rtypeleo	-	stick	2	8	2	dev
+rtypepj	=rtype
+rtypeu	=rtype
+rugrats	=wiping
+rumba	-	stick	2	8	2	dev
+runark	=growl
+runaway	-	buttons	1	0	3	dev
+rundeep	=thedeep
+rungun	-	stick	4	8	3	dev
+rungun2	-	stick	4	8	3	dev
+rungunu	=rungun
+rushatck	=gberet
+rushcrsh	=srumbler
+rushhero	-	stick	4	8	3	dev
+rvschool	-	stick	2	8	4	dev
+rvschoola	=rvschool
+rvschoolu	=rvschool
+rygar	-	stick	2	8	2	dev
+rygar2	=rygar
+rygarj	=rygar
+ryorioh	-	buttons	2	0	~4	dev
+ryouran	-	dial	4	0	~5	dev
+ryujin	-	stick	2	8	3	dev
+ryukendn	=shadoww
+s1945	-	stick	2	8	2	dev
+s1945ii	-	stick	2	8	2	dev
+s1945iii	-	stick	2	8	3	dev
+s1945j	=s1945
+s1945jn	=s1945
+s1945p	-	neogeo	2	8	4	dev
+sabotenb	-	stick	2	8	2	dev
+sabotnba	=sabotenb
+sadari	-	stick	2	8	3	dev
+safari	-	stick	1	8	3	dev
+safarir	-	stick	1	8	1	dev
+safarirj	=safarir
+sailormn	-	stick	2	8	3	dev
+sailormo	=sailormn
+sailorwr	=sailorws
+sailorws	-	none	1	0	0	dev
+saiyugb1	=chinagat
+saiyugb2	=chinagat
+saiyugou	=chinagat
+salamand	-	stick	2	8	2	dev
+salamanj	=salamand
+salmndr2	-	stick	4	8	3	dev
+samesam2	=fireshrk
+samesame	=fireshrk
+samsh5sp	-	neogeo	2	8	4	dev
+samsho	-	neogeo	2	8	4	dev
+samsho2	-	neogeo	2	8	4	dev
+samsho3	-	neogeo	2	8	4	dev
+samsho4	-	neogeo	2	8	4	dev
+samsho5	-	neogeo	2	8	4	dev
+samurai	-	stick	1	4	1	dev
+samuraia	-	stick	2	8	3	dev
+sandor	-	stick	2	8	6	dev
+sandscrp	-	stick	2	8	2	dev
+sanjeon	=sasissu
+sarge	-	stick	2	8	2	dev
+sarukani	=vblokbrk
+sasissu	-	stick	2	8	6	dev
+sasuke	-	stick	2	8	1	dev
+satansat	-	stick	2	8	2	dev
+saturn	-	stick	2	8	2	dev
+saurnfrnt	=strkforc
+sauro	-	stick	2	8	2	dev
+savagere	-	neogeo	2	8	4	dev
+savgbees	=exedexes
+sbagman	-	stick	2	4	1	dev
+sbagmans	=sbagman
+sbasebal	-	stick	2	8	3	dev
+sbasketb	-	stick	2	8	3	dev
+sbasketo	=sbasketb
+sbasketu	=sbasketb
+sbbros	=spang
+sbdk	superbik	stick	2	8	1	dev
+sbishi	-	buttons	2	0	~3	dev
+sbishik	sbishi	buttons	3	0	~3	dev
+sbm	-	stick	2	8	4	dev
+sboblbob	=bublbobl
+sbomberb	-	stick	2	8	2	dev
+sbowling	-	trackball	2	0	0	dev
+sbrkout	-	dial	1	0	4	dev
+sbubsm	-	stick	2	8	2	dev
+sbugger	-	none	1	0	0	dev
+scandal	-	none	1	0	0	dev
+scandalm	=scandal
+scessjoe	-	stick	2	4	2	dev
+scfinals	-	stick	4	8	4	dev
+schamp	-	stick	2	8	3	dev
+schaser	-	stick	2	4	1	dev
+schasrcv	=schaser
+sci	-	stick	1	8	6	dev
+scia	=sci
+scion	-	stick	2	8	2	dev
+scionc	=scion
+sciu	=sci
+scobra	-	stick	2	8	2	dev
+scobrab	=scobra
+scobras	=scobra
+scobrase	=scobra
+scontra	-	stick	2	8	2	dev
+scontraj	=scontra
+scorpnmc	-	stick	2	8	2	dev
+scramblb	=scramble
+scramble	-	stick	2	8	2	dev
+scrambls	=scramble
+scregg	-	stick	2	4	1	dev
+screwloo	-	twinstick	1	8	2	dev
+scross	-	analog	2	0	~4	dev
+scrossa	=scross
+scrossu	=scross
+sctionza	=sectionz
+scudhamm	-	dial	1	0	~4	dev
+sdfight	-	stick	2	8	3	dev
+sdgndmps	-	stick	2	8	2	dev
+sdgndmrb	-	stick	4	8	2	dev
+sdi	-	trackball	2	0	1	dev
+sdib	=sdi
+sdioj	=sdi
+sdodgeb	-	neogeo	2	8	4	dev
+sdtennis	-	stick	2	8	1	dev
+sdungeon	-	twinstick	2	8	0	dev
+seabass	-	stick	2	8	6	dev
+searchar	-	dial	2	0	2	dev
+seawolf	-	dial	1	0	1	dev
+seawolf2	-	dial	2	0	1	dev
+secolove	-	none	1	0	0	dev
+secretab	=slyspy
+secretag	=slyspy
+sectionz	-	stick	2	8	2	dev
+sectrzon	=seicross
+seganinj	-	stick	2	8	3	dev
+seganinu	=seganinj
+segawski	-	analog	1	0	~5	dev
+seicross	-	stick	2	8	1	dev
+seiha	-	none	1	0	0	dev
+seiham	=seiha
+selfeena	-	stick	2	8	3	dev
+sengekij	=sengekis
+sengekis	-	dial	4	0	~5	dev
+sengokh	=sengoku
+sengokmj	-	none	1	0	0	dev
+sengoku	-	neogeo	2	8	4	dev
+sengoku2	-	neogeo	2	8	4	dev
+sengoku3	-	neogeo	2	8	4	dev
+senjyo	-	stick	2	8	1	dev
+senknow	-	dial	4	0	~5	dev
+senkyu	-	stick	2	8	3	dev
+senkyua	=senkyu
+sentetst	-	trackball	1	0	~1	dev
+sercharu	=searchar
+sexyparo	-	stick	4	8	3	dev
+sexyparoa	=sexyparo
+sf1	-	stick	2	8	6	dev
+sf1jp	=sf1
+sf1p	=sf1
+sf1us	=sf1
+sf2	-	stick	2	8	6	dev
+sf2accp2	=sf2ce
+sf2ce	-	stick	2	8	6	dev
+sf2cej	=sf2ce
+sf2ceua	=sf2ce
+sf2ceub	=sf2ce
+sf2ceuc	=sf2ce
+sf2eb	=sf2
+sf2j	=sf2
+sf2ja	=sf2
+sf2jc	=sf2
+sf2koryu	=sf2ce
+sf2m1	=sf2ce
+sf2m2	=sf2ce
+sf2m3	=sf2ce
+sf2m4	=sf2ce
+sf2m5	=sf2ce
+sf2m6	=sf2ce
+sf2m7	=sf2ce
+sf2mix	=sf2ce
+sf2rb	=sf2ce
+sf2rb2	=sf2ce
+sf2red	=sf2ce
+sf2t	=sf2ce
+sf2tj	=sf2ce
+sf2ua	=sf2
+sf2ub	=sf2
+sf2ud	=sf2
+sf2ue	=sf2
+sf2uf	=sf2
+sf2ui	=sf2
+sf2uk	=sf2
+sf2v004	=sf2ce
+sf2yyc	=sf2ce
+sfa	-	stick	2	8	6	dev
+sfa2	-	stick	2	8	6	dev
+sfa2u	=sfa2
+sfa2ur1	=sfa2
+sfa3	-	stick	2	8	6	dev
+sfa3b	=sfa3
+sfa3h	=sfa3
+sfa3hr1	=sfa3
+sfa3u	=sfa3
+sfa3ur1	=sfa3
+sfa3us	=sfa3
+sfar1	=sfa
+sfar2	=sfa
+sfar3	=sfa
+sfau	=sfa
+sfchamp	-	stick	2	8	3	dev
+sfchampj	=sfchamp
+sfchampo	=sfchamp
+sfchampu	=sfchamp
+sfex	-	stick	2	8	6	dev
+sfex2	-	stick	2	8	6	dev
+sfex2a	=sfex2
+sfex2h	=sfex2
+sfex2j	=sfex2
+sfex2p	-	stick	2	8	6	dev
+sfex2pa	=sfex2p
+sfex2ph	=sfex2p
+sfex2pj	=sfex2p
+sfex2pu	=sfex2p
+sfex2u	=sfex2
+sfex2u1	=sfex2
+sfexa	=sfex
+sfexj	=sfex
+sfexp	-	stick	2	8	6	dev
+sfexpj	=sfexp
+sfexpj1	=sfexp
+sfexpu1	=sfexp
+sfexu	=sfex
+sfight	=schamp
+sfiii	-	stick	2	8	6	dev
+sfiii2	-	stick	2	8	6	dev
+sfiii2a	=sfiii2
+sfiii2h	=sfiii2
+sfiii2j	=sfiii2
+sfiii2n	=sfiii2
+sfiii3	-	stick	2	8	6	dev
+sfiii3j	=sfiii3
+sfiii3jr1	=sfiii3
+sfiii3n	=sfiii3
+sfiii3na	=sfiii3
+sfiii3nar1	=sfiii3
+sfiii3nr1	=sfiii3
+sfiii3r1	=sfiii3
+sfiii3u	=sfiii3
+sfiii3ur1	=sfiii3
+sfiii3ws	=sfiii3
+sfiii4n	=sfiii3
+sfiiia	=sfiii
+sfiiih	=sfiii
+sfiiij	=sfiii
+sfiiin	=sfiii
+sfiiina	=sfiii
+sfiiiu	=sfiii
+sfish2	-	stick	2	8	6	dev
+sfish2j	=sfish2
+sflush	-	dial	1	0	0	dev
+sfootbal	-	analog	2	0	~1	dev
+sformula	=tail2nos
+sfposeid	-	stick	2	8	2	dev
+sfrush	-	dial	2	0	10	dev
+sfrushrk	-	dial	2	0	~10	dev
+sftm	-	stick	2	8	6	dev
+sftm110	=sftm
+sftm111	=sftm
+sftmj	=sftm
+sfx	-	stick	2	8	2	dev
+sfz2a	=sfa2
+sfz2al	-	stick	2	8	6	dev
+sfz2alb	=sfz2al
+sfz2alh	=sfz2al
+sfz2alj	=sfz2al
+sfz2alr1	=sfz2al
+sfz2b	=sfa2
+sfz2br1	=sfa2
+sfz2h	=sfa2
+sfz2j	=sfa2
+sfz2jr1	=sfa2
+sfz2n	=sfa2
+sfz3a	=sfa3
+sfz3ar1	=sfa3
+sfz3j	=sfa3
+sfz3jr1	=sfa3
+sfz3jr2	=sfa3
+sfz3mix	=sfa3
+sfza	=sfa
+sfzar1	=sfa
+sfzb	=sfa
+sfzbr1	=sfa
+sfzh	=sfa
+sfzhr1	=sfa
+sfzj	=sfa
+sfzjr1	=sfa
+sfzjr2	=sfa
+sgemf	-	stick	2	8	3	dev
+sgemfa	=sgemf
+sgemfh	=sgemf
+sgladiat	-	stick	2	8	2	dev
+sgmast	-	stick	2	8	3	dev
+sgt24h	-	dial	1	0	~3	dev
+sgunner	-	lightgun	2	0	2	dev
+sgunner2	-	lightgun	2	0	2	dev
+sgunnr2j	=sgunner2
+shackled	-	stick	2	8	2	dev
+shadfrce	-	stick	2	8	6	dev
+shadowld	-	stick	2	8	3	dev
+shadoww	-	stick	2	8	3	dev
+shadowwa	=shadoww
+shangha2	-	stick	2	8	3	dev
+shangha3	-	stick	2	8	2	dev
+shanghai	-	stick	2	8	3	dev
+shanghss	-	stick	2	8	3	dev
+shangkid	-	stick	2	8	2	dev
+shangon	-	dial	1	0	~4	dev
+shangon1	=shangon
+shangon2	=shangon
+shangon3	=shangon
+shangon3d	=shangon
+shangonle	=shangon
+shangonrb	shangon	dial	1	0	~1	dev
+shangonrb2	shangon	dial	1	0	~1	dev
+shangtou	-	stick	2	8	3	dev
+shanhigw	-	stick	2	8	6	dev
+shaolins	=kicker
+sharkatt	-	stick	2	8	2	dev
+sharrier	-	analog	2	0	3	dev
+shdancbl	=shdancer
+shdancer	-	stick	2	8	3	dev
+shdancer1	=shdancer
+shdancerj	=shdancer
+sheriff	-	twinstick	2	8	1	dev
+shienryu	-	stick	2	8	6	dev
+shikigam	-	stick	2	8	3	dev
+shikigama	=shikigam
+shimpacp	=shimpact
+shimpact	-	stick	4	8	1	dev
+shinobi	-	stick	2	8	3	dev
+shinobia	=shinobi
+shinobib	=shinobi
+shinobl	=shinobi
+shippumd	-	stick	2	8	2	dev
+shiryu2	=strider2
+shisen	=sichuan2
+shisen2	=matchit2
+shngmtkb	-	stick	2	8	3	dev
+shngmtkbg	-	stick	2	8	3	dev
+shocking	-	stick	2	8	1	dev
+shocktr2	-	neogeo	2	8	4	dev
+shocktra	=shocktro
+shocktro	-	neogeo	2	8	4	dev
+shogwarr	-	stick	2	8	4	dev
+shollow	-	stick	2	8	2	dev
+shollow2	=shollow
+shootbul	-	trackball	1	0	0	dev
+shootgal	-	lightgun	1	0	~1	dev
+shootoub	=shootout
+shootouj	=shootout
+shootout	-	stick	2	8	2	dev
+shougi	-	stick	2	8	4	dev
+shougi2	=shougi
+showdown	-	lightgun	1	0	~1	dev
+shrike	-	analog	1	0	~5	dev
+shtngmst	-	lightgun	1	0	~1	dev
+shtrider	-	stick	2	8	2	dev
+shuffle	-	trackball	1	0	1	dev
+shufshot	-	trackball	2	0	2	dev
+shuifeng	-	stick	2	8	3	dev
+shuuz	-	trackball	1	0	~2	dev
+shuuz2	=shuuz
+sia2650	-	stick	1	4	1	dev
+sianniv	-	stick	2	8	3	dev
+sichuan2	-	stick	2	8	3	dev
+sichuana	=sichuan2
+sicv	=invaders
+sidearjp	=sidearms
+sidearmr	=sidearms
+sidearms	-	stick	2	8	3	dev
+sidepckt	-	stick	2	8	2	dev
+sidepctb	=sidepckt
+sidepctj	=sidepckt
+sidetrac	-	stick	1	4	1	dev
+silentd	-	stick	4	8	3	dev
+silentdj	=silentd
+silkroad	-	stick	2	8	3	dev
+silkworm	-	stick	2	8	3	dev
+silkwrm2	=silkworm
+silvland	=rpatrolb
+simps2pa	=simpsons
+simps2pj	simpsons	stick	2	8	2	dev
+simpsn2p	simpsons	stick	2	8	2	dev
+simpsons	-	stick	4	8	2	dev
+sindbadm	-	stick	2	4	1	dev
+sinista1	=sinistar
+sinista2	=sinistar
+sinistar	-	analog	1	0	2	dev
+sinvasn	=commando
+sinvasnb	=commando
+sinvemag	=invaders
+sinvzen	invaders	stick	1	8	1	dev
+sisv	=invaders
+sisv2	=invaders
+sitv	=invaders
+sjryuko	sdi	stick	2	8	1	dev
+skingam2	=majtitl2
+skingame	=majtitl2
+skisuprg	-	analog	1	0	~5	dev
+skullfng	-	stick	2	8	4	dev
+skullfngj	=skullfng
+skullxb1	=skullxbo
+skullxb2	=skullxbo
+skullxb3	=skullxbo
+skullxb4	=skullxbo
+skullxbo	-	stick	2	8	2	dev
+skyadvnj	=skyadvnt
+skyadvnt	-	stick	2	8	2	dev
+skyadvnu	=skyadvnt
+skyalert	-	stick	2	8	2	dev
+skyarmy	-	stick	2	8	2	dev
+skybase	-	stick	2	8	2	dev
+skybump	-	stick	2	8	2	dev
+skychal	-	trackball	2	0	~6	dev
+skychut	-	stick	2	8	1	dev
+skydiver	-	stick	2	8	2	dev
+skyfox	-	stick	1	8	2	dev
+skykid	-	stick	2	8	2	dev
+skykidd	=skykid
+skykiddo	=skykiddx
+skykiddx	-	stick	2	8	2	dev
+skykido	=skykid
+skylancr	-	stick	2	8	1	dev
+skyraid	-	analog	1	0	~7	dev
+skyraidr	=uniwars
+skyrobo	-	stick	2	8	3	dev
+skyshark	=fshark
+skyskipr	-	stick	2	8	2	dev
+skysmash	-	stick	2	8	2	dev
+skysoldr	-	stick	2	8	2	dev
+skytargt	-	analog	1	0	~3	dev
+skywolf	=airwolf
+skywolf2	=airwolf
+slamdnk2	=rungun2
+slammast	-	stick	4	8	3	dev
+slammasu	=slammast
+slapbtjp	=slapfigh
+slapbtuk	=slapfigh
+slapfigh	-	stick	2	8	2	dev
+slapshot	-	stick	2	8	3	dev
+slapshtr	-	stick	1	8	2	dev
+sliksh17	=slikshot
+slikshot	-	dial	2	0	3	dev
+slipstrh	=slipstrm
+slipstrm	-	analog	1	0	~1	dev
+slither	-	trackball	2	0	2	dev
+slithera	=slither
+slmdunkj	=rungun
+slyspy	-	stick	2	8	2	dev
+slyspy2	=slyspy
+smashtv	-	twinstick	2	8	0	dev
+smashtv4	=smashtv
+smashtv5	=smashtv
+smashtv6	=smashtv
+smbomb	=ringdest
+smbombr1	=ringdest
+smgolf	-	stick	2	8	2	dev
+smgolfb	=smgolf
+smgolfj	=smgolf
+smgp	-	dial	1	0	2	dev
+smleague	-	stick	2	8	6	dev
+smooncrs	mooncrst	stick	1	8	1	dev
+snakepit	-	trackball	1	0	~1	dev
+snakjack	-	trackball	1	0	1	dev
+snapjack	-	stick	2	8	0	dev
+snapper	-	stick	1	8	3	dev
+sncwgltd	=aerofgts
+sngkace	=samuraia
+snowbalt	=snowboar
+snowboar	-	stick	2	8	3	dev
+snowbro2	-	stick	4	8	2	dev
+snowbro3	-	stick	2	8	3	dev
+snowbroa	=snowbros
+snowbrob	=snowbros
+snowbroj	=snowbros
+snowbros	-	stick	2	8	2	dev
+socbrawl	-	neogeo	2	8	4	dev
+soccer	-	trackball	4	0	~2	dev
+soccerss	-	stick	4	8	3	dev
+sokonuke	-	stick	2	8	1	dev
+sokyugrt	-	stick	2	8	6	dev
+solarfox	-	stick	2	4	2	dev
+solarq	-	stick	1	8	4	dev
+solarwar	=xsleena
+soldamj	-	stick	2	8	2	dev
+soldivid	-	stick	2	8	3	dev
+solfight	=ozmawars
+solfigtr	-	stick	2	8	3	dev
+solomon	-	stick	2	8	2	dev
+solvalou	-	analog	1	0	~4	dev
+songjang	-	stick	2	8	3	dev
+sonic	-	trackball	3	0	~1	dev
+sonic2mb	-	stick	1	8	3	dev
+sonic3mb	-	stick	1	8	3	dev
+sonicbom	-	stick	2	8	3	dev
+soniccar	-	twinstick	1	8	4	dev
+sonicfgt	-	stick	1	8	3	dev
+sonicfgtj	=sonicfgt
+sonicp	=sonic
+sonicpop	-	buttons	3	0	~10	dev
+sonicwi	=aerofgt
+sonicwi2	-	neogeo	2	8	4	dev
+sonicwi3	-	neogeo	2	8	4	dev
+sonofphx	-	stick	2	8	2	dev
+sonson	-	stick	2	8	1	dev
+sonsonj	=sonson
+sos	-	dial	1	0	~1	dev
+sotsugyo	-	stick	2	8	3	dev
+soukobdx	=boxyboy
+soulclbr	-	stick	2	8	6	dev
+soulclbrab	=soulclbr
+soulclbrac	=soulclbr
+soulclbrja2	=soulclbr
+soulclbrjb	=soulclbr
+soulclbrjc	=soulclbr
+soulclbrub	=soulclbr
+soulclbruc	=soulclbr
+souledge	-	stick	2	8	4	dev
+souledgea	=souledge
+souledgeja	=souledge
+souledgeua	=souledge
+souledgeuc	=souledge
+soutenry	-	stick	2	8	3	dev
+spacbatt	=uniwars
+spacbeam	-	stick	2	8	1	dev
+spacduel	-	stick	2	8	3	dev
+spaceat2	invaders	stick	1	8	1	dev
+spaceatt	=invaders
+spacebrd	=spacefb
+spacecho	=speakres
+spacecr	-	stick	2	8	2	dev
+spacedem	=spacefb
+spacedx	-	stick	4	8	1	dev
+spacedxj	=spacedx
+spacedxo	=spacedx
+spacefb	-	stick	2	8	2	dev
+spacefbb	=spacefb
+spacefbg	=spacefb
+spacefev	-	stick	2	8	1	dev
+spacefevo	=spacefev
+spacefrt	-	stick	2	8	2	dev
+spacegun	-	lightgun	2	0	3	dev
+spaceint	-	stick	2	8	1	dev
+spacelnc	-	stick	2	8	1	dev
+spaceod	-	stick	2	8	2	dev
+spaceph	ozmawars	stick	1	8	1	dev
+spaceplt	=timeplt
+spaceskr	-	stick	2	8	2	dev
+spacetrk	-	stick	1	8	2	dev
+spacewar	-	stick	2	8	3	dev
+spacewr3	=invaders
+spacezap	-	stick	2	4	1	dev
+spacfura	=spacfury
+spacfury	-	stick	2	8	2	dev
+spacmiss	=galactic
+spang	-	stick	2	8	2	dev
+sparkman	-	stick	2	8	3	dev
+sparkz	-	stick	2	8	3	dev
+spartanx	=kungfum
+spatter	-	stick	2	8	2	dev
+spbactn	-	buttons	1	0	3	dev
+spbactnj	=spbactn
+spceking	=invaders
+spcenctr	-	analog	1	0	~1	dev
+spcewarl	spclaser	stick	2	8	1	dev
+spcewars	=invaders
+spcforc2	spcforce	stick	1	8	2	dev
+spcforce	-	stick	2	8	2	dev
+spcfrcii	-	stick	2	8	2	dev
+spcinv95	-	stick	4	8	4	dev
+spcinvdj	=spacedx
+spcking2	-	stick	2	8	1	dev
+spclaser	-	stick	1	8	1	dev
+spclforc	-	stick	2	8	2	dev
+spclorda	=spclords
+spclords	-	analog	2	0	~4	dev
+spcnv95u	=spcinv95
+spcpostn	-	stick	2	8	2	dev
+spdball	-	trackball	2	0	~1	dev
+spdcoin	-	stick	1	8	0	dev
+spdodgeb	-	stick	2	8	2	dev
+speakres	-	stick	2	8	1	dev
+spec2k	-	stick	2	8	2	dev
+spectar	-	stick	1	4	1	dev
+spectar1	=spectar
+speedatk	-	stick	2	8	5	dev
+speedbal	-	buttons	2	0	~4	dev
+speedfrk	-	stick	2	8	0	dev
+speedspn	-	stick	2	8	3	dev
+spelnkrj	=spelunkr
+spelunk2	-	stick	2	8	2	dev
+spelunkr	-	stick	2	8	2	dev
+spf2enh	spf2t	stick	2	8	4	dev
+spf2ng	-	neogeo	2	8	4	dev
+spf2t	-	stick	2	8	2	dev
+spf2ta	=spf2t
+spf2th	=spf2t
+spf2tu	=spf2t
+spf2xj	=spf2t
+spf2xpri	=spf2t
+spiders	-	stick	1	8	1	dev
+spiders2	=spiders
+spidey	-	stick	4	8	2	dev
+spideyj	=spidey
+spiero	=dorunrun
+spiker	-	trackball	2	0	~1	dev
+spinlbrj	=spinlbrk
+spinlbrk	-	stick	2	8	3	dev
+spinlbru	=spinlbrk
+spinmast	-	neogeo	2	8	4	dev
+splash	-	stick	2	8	2	dev
+splat	-	twinstick	2	8	0	dev
+splatter	-	stick	2	8	3	dev
+splndrbt	-	stick	2	8	2	dev
+spnchotj	=spnchout
+spnchout	-	stick	1	4	3	dev
+spool3	=pcktgal
+spool3i	=pcktgal
+sprcros2	-	stick	2	8	2	dev
+springer	-	stick	2	8	1	dev
+sprint1	-	dial	1	0	5	dev
+sprint2	sprint1	dial	2	0	5	dev
+sprint2a	sprint1	dial	2	0	5	dev
+sprint4	-	dial	4	0	~5	dev
+sprint4a	=sprint4
+sprint8	-	dial	8	0	~2	dev
+sprint8a	=sprint8
+sprtmtch	=drgpunch
+sptrekct	spacetrk	stick	2	8	2	dev
+spuzbobl	-	stick	2	8	3	dev
+spuzboblj	=spuzbobl
+spy	-	stick	2	8	2	dev
+spyhnt2a	=spyhunt2
+spyhunt	-	dial	1	0	~6	dev
+spyhunt2	-	dial	2	0	~7	dev
+spyu	=spy
+sqbert	-	stick	2	4	0	dev
+sqixbl	=superqix
+squash	-	stick	2	8	2	dev
+sraider	-	stick	2	8	1	dev
+srallyc	-	dial	1	0	~3	dev
+srallycb	=srallyc
+srallycc	=srallyc
+srallycdx	=srallyc
+srallycdxa	=srallyc
+sranger	=rranger
+srangerb	=rranger
+srangerw	=rranger
+srdarwin	-	stick	2	8	2	dev
+srdarwnj	=srdarwin
+srdmissn	-	stick	2	8	2	dev
+srmdb	-	stick	2	8	2	dev
+srmp2	-	none	1	0	0	dev
+srmp3	-	none	1	0	0	dev
+srmp4	-	none	1	0	0	dev
+srmp4o	=srmp4
+srmp7	-	none	1	0	0	dev
+srssf2mb	-	stick	2	8	3	dev
+srumbler	-	stick	2	8	2	dev
+srumblr2	=srumbler
+ssanchan	=spatter
+sscandal	=myhero
+ssf2	-	stick	2	8	6	dev
+ssf2a	=ssf2
+ssf2ar1	=ssf2
+ssf2h	=ssf2
+ssf2j	=ssf2
+ssf2jr1	=ssf2
+ssf2jr2	=ssf2
+ssf2mdb	-	stick	2	8	6	dev
+ssf2r1	=ssf2
+ssf2t	-	stick	2	8	6	dev
+ssf2ta	=ssf2t
+ssf2tb	=ssf2
+ssf2tba	=ssf2
+ssf2tbh	=ssf2
+ssf2tbj	=ssf2
+ssf2tbj1	=ssf2
+ssf2tbr1	=ssf2
+ssf2tbu	=ssf2
+ssf2th	=ssf2t
+ssf2tu	=ssf2t
+ssf2tur1	=ssf2t
+ssf2u	=ssf2
+ssf2us2	=ssf2
+ssf2xj	=ssf2t
+ssf2xjr1	=ssf2t
+ssf2xjr1r	=ssf2t
+sshangha	-	stick	2	8	3	dev
+sshanghb	=sshangha
+sshooter	-	lightgun	2	0	1	dev
+sshot137	=shufshot
+ssi	-	stick	2	8	2	dev
+ssideki	-	neogeo	2	8	4	dev
+ssideki2	-	neogeo	2	8	4	dev
+ssideki3	-	neogeo	2	8	4	dev
+ssideki4	-	neogeo	2	8	4	dev
+sslam	-	stick	4	8	3	dev
+sslama	=sslam
+ssmissin	-	stick	2	8	2	dev
+ssoldier	-	stick	2	8	6	dev
+ssonicbr	-	stick	2	8	1	dev
+ssozumo	-	stick	2	8	2	dev
+sspacaho	-	stick	2	4	2	dev
+sspacat2	=sspaceat
+sspacatc	=sspaceat
+sspaceat	-	stick	2	8	1	dev
+sspeedr	-	dial	1	0	1	dev
+sspirits	-	stick	2	8	3	dev
+sspring1	=ssprint
+ssprint	-	dial	3	0	0	dev
+ssprint1	=ssprint
+ssprint3	=ssprint
+ssprintf	=ssprint
+ssprintg	=ssprint
+ssprints	=ssprint
+ssrdrabd	ssriders	stick	2	8	2	dev
+ssrdrebc	ssriders	stick	2	8	2	dev
+ssrdrebd	ssriders	stick	2	8	2	dev
+ssrdrjbd	ssriders	stick	2	8	2	dev
+ssrdruac	=ssriders
+ssrdrubc	ssriders	stick	2	8	2	dev
+ssrdruda	=ssriders
+ssriders	-	stick	4	8	2	dev
+ssrj	-	dial	1	0	~2	dev
+sss	-	stick	2	8	6	dev
+sstingry	-	stick	2	8	2	dev
+sstrangr	-	stick	2	8	1	dev
+sstrike	-	dial	2	0	2	dev
+sstriker	=mahoudai
+sstrngr2	-	stick	2	8	1	dev
+stactics	-	stick	1	8	7	dev
+stadhero	-	stick	2	8	3	dev
+stagger1	-	stick	2	8	2	dev
+stakwin	-	neogeo	2	8	4	dev
+stakwin2	-	neogeo	2	8	4	dev
+starblad	-	analog	1	0	~4	dev
+starcas	-	stick	1	8	2	dev
+starcas1	=starcas
+starcase	=starcas
+starcasp	=starcas
+starcrus	-	stick	2	8	3	dev
+starfigh	-	stick	2	8	2	dev
+starfir2	-	analog	2	0	~1	dev
+starfira	=starfire
+starfire	-	analog	2	0	~1	dev
+starforc	-	stick	2	8	1	dev
+starfore	=starforc
+stargate	-	stick	1	8	6	dev
+starglad	-	stick	2	8	4	dev
+stargladj	=starglad
+stargld2	=plsmaswd
+stargrds	-	twinstick	3	8	0	dev
+starhawk	-	stick	2	8	4	dev
+starjack	-	stick	2	8	2	dev
+starjacs	=starjack
+starlstr	-	stick	2	8	2	dev
+starshp1	-	analog	1	0	~3	dev
+starshpp	=starshp1
+starswep	-	stick	4	8	3	dev
+starswepj	=starswep
+startrek	-	dial	1	0	4	dev
+startrgn	-	buttons	1	0	~1	dev
+starw	=galxwars
+starwar1	=starwars
+starwars	-	analog	1	0	4	dev
+statriv2	-	buttons	1	0	4	dev
+stcc	-	dial	1	0	~4	dev
+stcca	=stcc
+stccb	=stcc
+stcco	=stcc
+stdragon	-	stick	2	8	2	dev
+steelta1	=steeltal
+steeltag	=steeltal
+steeltal	-	analog	2	0	~4	dev
+steeltap	=steeltal
+steelwkr	-	stick	2	8	2	dev
+stellcas	=starcas
+stfight	=empcity
+stg	-	stick	2	8	3	dev
+stinger	-	stick	2	8	2	dev
+stinger2	=stinger
+stkclmns	-	stick	2	8	2	dev
+stkclmnsj	=stkclmns
+stlforce	-	stick	2	8	3	dev
+stmblade	-	stick	2	8	2	dev
+stocker	-	dial	1	0	1	dev
+stoffy	-	stick	2	8	3	dev
+stompin	-	twinstick	1	8	8	dev
+stoneage	=cninja
+stoneba2	=stonebal
+stonebal	-	stick	4	8	3	dev
+storming	=lsasquad
+strahl	-	stick	2	8	2	dev
+strahla	=strahl
+stratab	-	trackball	2	0	2	dev
+stratab1	=stratab
+stratgys	=stratgyx
+stratgyx	-	stick	2	8	3	dev
+stratof	-	stick	2	8	2	dev
+stratvox	=speakres
+streakng	-	stick	2	4	0	dev
+streets1	=streetsm
+streetsj	=streetsm
+streetsm	-	stick	2	8	3	dev
+streetsw	=streetsm
+strhoop	-	neogeo	2	8	4	dev
+strider	-	stick	2	8	2	dev
+strider2	-	stick	1	8	3	dev
+strider2a	=strider2
+strider2u	=strider2
+striderj	=strider
+stridrja	=strider
+stridrua	=strider
+strkforc	-	stick	2	8	3	dev
+strkzone	-	analog	2	0	~6	dev
+strnskil	-	stick	2	8	2	dev
+strtheat	-	stick	2	4	4	dev
+strvmstr	-	buttons	1	0	~4	dev
+stunrn2e	=stunrun
+stunrn3e	=stunrun
+stunrun	-	analog	1	0	2	dev
+stunrun0	=stunrun
+stunrun2	=stunrun
+stunrun3	=stunrun
+stunrun4	=stunrun
+stunrun5	=stunrun
+stunrune	=stunrun
+stunrunj	=stunrun
+stunrunp	=stunrun
+subhunt	=depthch
+subroc3d	-	stick	1	8	1	dev
+subs	-	dial	2	0	1	dev
+sucasino	-	stick	2	8	1	dev
+suchie2	-	none	1	0	0	dev
+suchie2o	=suchie2
+suikoenb	-	stick	2	8	6	dev
+sundance	-	buttons	2	0	~10	dev
+sunsetbl	=ssriders
+supbtime	-	stick	2	8	2	dev
+supbtimj	=supbtime
+supdrapo	-	buttons	2	0	~10	dev
+superbik	-	stick	2	8	2	dev
+superbon	-	stick	1	8	2	dev
+superbug	-	dial	1	0	~7	dev
+superchs	-	stick	2	8	6	dev
+superg	=galaxian
+superinv	=invaders
+superman	-	stick	2	8	2	dev
+superpac	-	stick	2	4	1	dev
+superpcm	=superpac
+superqix	-	stick	2	4	1	dev
+superspy	-	neogeo	2	8	4	dev
+supertnk	-	stick	2	8	1	dev
+supertr2	-	buttons	1	0	~4	dev
+superx	-	stick	2	8	4	dev
+superxm	=superx
+supgoal	-	trackball	2	0	~6	dev
+suprglob	-	stick	1	8	2	dev
+suprloco	-	stick	2	8	2	dev
+suprmatk	=missile
+suprmous	=funnymou
+suprmrio	-	stick	2	8	2	dev
+suprridr	-	stick	1	8	2	dev
+suprslam	-	stick	2	8	4	dev
+suprtrio	-	stick	2	8	3	dev
+supxevs	-	stick	2	8	2	dev
+surpratk	-	stick	2	8	2	dev
+survarts	-	stick	2	8	6	dev
+survival	-	stick	2	8	1	dev
+sutapper	=tapper
+suzuk8h2	-	analog	1	0	0	dev
+suzuk8hj	=suzuka8h
+suzuka8h	-	analog	1	0	0	dev
+suzume	-	none	1	0	0	dev
+svc	-	neogeo	2	8	4	dev
+svcboot	=svc
+svcpcb	-	neogeo	2	8	4	dev
+svcplus	=svc
+svcplusa	=svc
+svcsplus	=svc
+svf	-	stick	2	8	3	dev
+svg	-	stick	4	8	4	dev
+svghk	=svg
+svgpcb	=svg
+svgtw	=svg
+svolley	-	stick	2	8	2	dev
+svolleyk	=svolley
+svolleyu	=svolley
+svolly91	=pspikes
+svs	=svf
+swa	-	analog	2	0	~3	dev
+swaj	=swa
+swarm	=galaxian
+swat	-	stick	2	4	2	dev
+swatpolc	-	stick	2	8	3	dev
+swcourt	-	stick	4	8	3	dev
+swimmer	-	stick	2	8	1	dev
+swimmera	=swimmer
+swimmerb	=swimmer
+sws2000	-	stick	2	8	6	dev
+sws92	-	stick	2	8	3	dev
+sws92g	=sws92
+sws93	-	stick	2	8	3	dev
+sws95	-	stick	2	8	3	dev
+sws96	-	stick	2	8	3	dev
+sws97	-	stick	2	8	3	dev
+sws98	-	stick	2	8	6	dev
+sws99	-	stick	2	8	6	dev
+sxevious	=xevious
+sxyreact	-	dial	1	0	~2	dev
+syvalion	-	trackball	2	0	~1	dev
+szaxxon	-	stick	2	8	1	dev
+tacscan	-	dial	1	0	~2	dev
+tactcan2	=tactcian
+tactcian	-	stick	2	4	2	dev
+tagteam	=bigprowr
+tail2nos	-	stick	1	8	2	dev
+tailg	-	analog	1	0	2	dev
+tangtang	-	stick	2	8	2	dev
+tankbatt	-	stick	2	4	1	dev
+tankbust	-	stick	1	8	2	dev
+tankfrce	-	stick	2	8	3	dev
+tankfrcj	=tankfrce
+tantr	-	stick	2	8	1	dev
+tantrbl	=tantr
+tantrbl2	=tantr
+tantrbl3	=tantr
+tantrbl4	=tantr
+tantrkor	=tantr
+taotaida	=taotaido
+taotaido	-	stick	2	8	2	dev
+tapper	-	stick	2	4	1	dev
+tappera	=tapper
+targ	-	stick	1	4	1	dev
+targc	=targ
+targeth	-	lightgun	2	0	~2	dev
+tatacot	=critcrsh
+tattass	-	stick	2	8	6	dev
+tattassa	=tattass
+taxidrvr	-	stick	2	4	2	dev
+tazmani2	=tazmania
+tazmania	-	stick	2	8	2	dev
+tblkkuzu	-	stick	2	8	3	dev
+tblkkuzug	-	stick	2	8	3	dev
+tbowl	-	stick	4	8	2	dev
+tbowlj	=tbowl
+tbyahhoo	-	stick	4	8	3	dev
+tceptor	-	analog	1	0	~4	dev
+tceptor2	=tceptor
+tcobra2	-	stick	4	8	4	dev
+tcobra2u	=tcobra2
+tdfever	-	dial	4	0	2	dev
+tdfever2	=tdfever
+tdfeverj	=tdfever
+tdragon	-	stick	2	8	2	dev
+tdragon2	-	stick	2	8	3	dev
+tdragonb	=tdragon
+teamqb	-	stick	4	8	1	dev
+teamqb2	=teamqb
+techbowl	-	trackball	2	0	~6	dev
+techromn	-	stick	2	8	4	dev
+techromna	=techromn
+techromnu	=techromn
+teddybb	-	stick	2	8	2	dev
+teddybbo	=teddybb
+teedoff	-	trackball	2	0	~1	dev
+teetert	-	dial	1	0	~1	dev
+tehkanwc	-	stick	2	8	1	dev
+tekipaki	-	stick	2	8	2	dev
+tekken	-	stick	2	8	4	dev
+tekken2	-	stick	2	8	4	dev
+tekken2a	=tekken2
+tekken2b	=tekken2
+tekken2jb	=tekken2
+tekken2jc	=tekken2
+tekken2ua	=tekken2
+tekken2ub	=tekken2
+tekken2ud	=tekken2
+tekken3	-	stick	2	8	4	dev
+tekken3a	=tekken3
+tekken3b	=tekken3
+tekken3c	=tekken3
+tekken3d	=tekken3
+tekken3ja	=tekken3
+tekken3jd	=tekken3
+tekken3je1	=tekken3
+tekken3ua	=tekken3
+tekken3ud	=tekken3
+tekkenac	=tekken
+tekkenb	=tekken
+tekkenjb	=tekken
+tektagt	-	stick	2	8	6	dev
+tektagtc1a	=tektagt
+tektagtja3	=tektagt
+tektagtjb	=tektagt
+tektagtjc1	=tektagt
+tektagtub	=tektagt
+tektagtuc1	=tektagt
+teljan	-	dial	4	0	~5	dev
+telmahjn	-	stick	1	4	2	dev
+tempest	-	dial	2	0	2	dev
+tempest1	=tempest
+tempest2	=tempest
+tempest3	=tempest
+temptube	=tempest
+tengai	-	stick	2	8	3	dev
+tenkomor	-	stick	2	8	6	dev
+tenkomorja1	=tenkomor
+teot	-	neogeo	2	8	4	dev
+teplus2j	=tetrisp2
+term2	-	lightgun	2	0	2	dev
+term2la1	=term2
+term2la2	=term2
+terracra	=terracre
+terracrb	=terracre
+terracre	-	stick	2	8	2	dev
+terraf	-	stick	2	8	2	dev
+terrafu	=terraf
+tetris	-	stick	2	8	1	dev
+tetrisa	=tetris
+tetrisbl	=tetris
+tetrisp	-	stick	2	8	2	dev
+tetrisp2	-	stick	2	8	3	dev
+tetrisse	-	stick	2	8	2	dev
+tetrist	=tetris
+tfrceac	-	stick	2	8	3	dev
+tfrceacb	=tfrceac
+tfrceacj	=tfrceac
+tfrceacjpb	=tfrceac
+tgm2	-	stick	2	8	3	dev
+tgm2p	=tgm2
+tgmj	-	stick	2	4	3	dev
+tgtball	-	stick	2	8	2	dev
+tgtballa	=tgtball
+tharierj	=tharrier
+tharrier	-	stick	2	8	3	dev
+thedeep	-	stick	2	8	2	dev
+theend	-	stick	2	8	1	dev
+theends	=theend
+theglad	-	stick	4	8	4	dev
+theglad100	=theglad
+theglad101	=theglad
+theglad104	=theglad
+thegladpcb	=theglad
+thegladpcba	=theglad
+theglob	=suprglob
+theglob2	=suprglob
+theglob3	=suprglob
+theglobp	suprglob	stick	2	4	2	dev
+thehand	-	stick	2	8	3	dev
+thehustj	=thehustl
+thehustl	-	stick	2	8	2	dev
+themj	-	none	1	0	0	dev
+thepit	-	stick	2	8	1	dev
+theroes	-	stick	2	8	4	dev
+thetogyu	=bullfgt
+thief	-	stick	2	4	0	dev
+thndblst	=lethalth
+thnderxj	=thunderx
+thndfoxj	=thundfox
+thndfoxu	=thundfox
+thndrbld	-	analog	1	0	2	dev
+thndrbld1	=thndrbld
+thndrx2	-	stick	2	8	2	dev
+thndrx2a	=thndrx2
+thndzone	-	stick	4	8	2	dev
+thoop	-	stick	2	8	2	dev
+thoop2	-	stick	2	8	3	dev
+thunderj	-	stick	2	8	2	dev
+thunderl	-	stick	2	8	2	dev
+thunderx	-	stick	2	8	2	dev
+thundfox	-	stick	2	8	3	dev
+thunt	=sandor
+tickee	-	lightgun	2	0	1	dev
+tigerh	-	stick	2	8	2	dev
+tigerh2	=tigerh
+tigerhb1	=tigerh
+tigerhb2	=tigerh
+tigerhj	=tigerh
+tigeroad	-	stick	2	8	2	dev
+timber	-	stick	2	4	2	dev
+timecris	-	lightgun	1	0	2	dev
+timecrisa	=timecris
+timecrisj	=timecris
+timek131	=timekill
+timekill	-	stick	2	8	5	dev
+timelimt	-	stick	1	4	1	dev
+timeplt	-	stick	2	8	1	dev
+timepltc	=timeplt
+timesol1	=timesold
+timesold	-	dial	2	0	2	dev
+timetunl	-	stick	2	8	1	dev
+timscanr	-	stick	2	8	3	dev
+tinklpit	-	stick	4	8	3	dev
+tinstar	-	twinstick	2	8	1	dev
+tinv2650	=sia2650
+tiptop	=congo
+titlef	-	twinstick	2	8	0	dev
+tkdensha	=tkdensho
+tkdensho	-	stick	2	8	4	dev
+tkmmpzdm	-	stick	4	8	3	dev
+tknight	=wildfang
+tkoboxng	-	stick	2	8	2	dev
+tmek	-	analog	2	0	~3	dev
+tmekprot	=tmek
+tmht	=tmnt
+tmht2p	tmnt	stick	2	8	2	dev
+tmmjprd	-	stick	2	8	4	dev
+tmnt	-	stick	4	8	2	dev
+tmnt2	-	stick	4	8	2	dev
+tmnt22p	tmnt2	stick	2	8	2	dev
+tmnt2a	=tmnt2
+tmnt2pj	tmnt	stick	2	8	2	dev
+tmnt2po	tmnt	stick	2	8	2	dev
+tmntj	=tmnt
+tmntu	=tmnt
+tndrcade	-	stick	2	8	2	dev
+tndrcadj	=tndrcade
+tnexspce	-	stick	2	8	2	dev
+tnk3	-	dial	2	0	2	dev
+tnk3b	=tnk3
+tnk3j	=tnk3
+tnzs	-	stick	2	8	2	dev
+tnzs2	=tnzs
+tnzsb	=tnzs
+todruaga	-	stick	2	4	1	dev
+todruago	=todruaga
+toffy	-	stick	2	8	3	dev
+toggle	-	stick	2	8	1	dev
+toki	-	stick	2	8	2	dev
+tokia	=toki
+tokib	=toki
+tokij	=toki
+tokimbsj	=tokyogal
+tokio	-	stick	2	8	2	dev
+tokiob	=tokio
+tokisens	-	stick	2	8	2	dev
+tokiu	=toki
+tokkae	-	stick	4	8	3	dev
+tokyogal	-	none	1	0	0	dev
+tokyowar	-	dial	1	0	~2	dev
+tokyowarj	=tokyowar
+tomahaw5	=tomahawk
+tomahawk	-	stick	1	4	1	dev
+tondemo	-	stick	1	8	3	dev
+tontonb	-	none	1	0	0	dev
+toobin	-	buttons	2	0	5	dev
+toobin1	=toobin
+toobin2	=toobin
+toobin2e	=toobin
+toobine	=toobin
+toobing	=toobin
+topdrive	-	stick	2	8	3	dev
+topgun	-	stick	2	8	2	dev
+topgunbl	jackal	dial	2	0	2	dev
+topgunr	=jackal
+tophuntr	-	neogeo	2	8	4	dev
+topland	-	analog	2	0	~4	dev
+toppyrap	-	stick	2	8	3	dev
+topracer	=polepos
+topracera	=polepos
+toprollr	-	stick	2	8	1	dev
+topsecex	-	trackball	1	0	~8	dev
+topsecrt	=bionicc
+topshoot	-	buttons	1	0	~4	dev
+topskatr	-	analog	1	0	~4	dev
+topskatrj	=topskatr
+topskatru	=topskatr
+topskatruo	=topskatr
+topspedu	=topspeed
+topspeed	-	stick	1	8	4	dev
+toramich	=tigeroad
+toratora	-	stick	1	8	1	dev
+toride2g	-	stick	2	8	1	dev
+tornbase	-	stick	2	8	3	dev
+torus	-	stick	2	8	2	dev
+toryumon	-	stick	2	8	3	dev
+totcarn	-	twinstick	2	8	0	dev
+totcarnp	=totcarn
+toto	-	stick	2	8	3	dev
+touchgo	-	stick	4	8	3	dev
+touchgok	=touchgo
+toukon3	-	stick	2	8	6	dev
+tourtab2	=tourtabl
+tourtabl	-	dial	4	0	~1	dev
+toutrun	-	analog	1	0	2	dev
+toutrun3	=toutrun
+toypop	-	stick	2	4	1	dev
+tp2m32	=tetrisp2
+tp84	-	stick	2	8	2	dev
+tp84a	=tp84
+tpgolf	-	neogeo	2	8	4	dev
+trackflc	=trackfld
+trackfld	-	buttons	4	0	3	dev
+trally	-	neogeo	2	8	4	dev
+tranqgun	-	stick	2	4	1	dev
+transfrm	-	stick	1	8	2	dev
+travrusa	-	stick	2	8	2	dev
+trckydoc	-	stick	2	8	2	dev
+treahunt	=jack
+tricktrp	-	stick	2	8	2	dev
+trigon	=lgtnfght
+triothep	-	stick	2	8	3	dev
+triplep	-	stick	2	4	1	dev
+triplepa	=triplep
+triplew1	-	none	1	0	0	dev
+triplew2	-	none	1	0	0	dev
+triplfun	=oisipuzl
+triplhnt	-	lightgun	1	0	1	dev
+tripool	-	stick	2	8	5	dev
+tripoola	=tripool
+trisport	-	trackball	1	0	2	dev
+triviabb	-	stick	1	8	2	dev
+triviag1	-	stick	1	8	2	dev
+triviag2	-	stick	1	8	2	dev
+triviasp	-	stick	1	8	2	dev
+triviayp	-	stick	1	8	2	dev
+trivquiz	-	buttons	1	0	~4	dev
+troangel	-	stick	2	8	2	dev
+trog	-	stick	4	8	1	dev
+trog3	=trog
+trogp	=trog
+trogpa6	=trog
+trojan	-	stick	2	8	2	dev
+trojanj	=trojan
+trojanr	=trojan
+tron	-	dial	2	0	1	dev
+tron2	=tron
+tronfp	=tron
+trophyh	-	lightgun	2	0	~2	dev
+trstar	-	stick	4	8	4	dev
+trstarj	=trstar
+trstaro	=trstar
+trstaroj	=trstar
+truco	-	stick	1	8	1	dev
+truxton	-	stick	2	8	2	dev
+truxton2	-	stick	2	8	4	dev
+tryout	-	stick	2	4	2	dev
+ts2	-	stick	2	8	6	dev
+ts2j	=ts2
+ts2ja	=ts2
+ts2u	=ts2
+ts2ua	=ts2
+tsamura2	=tsamurai
+tsamurai	-	stick	2	4	2	dev
+tshingen	-	stick	2	8	3	dev
+tshingna	=tshingen
+tshoot	-	lightgun	1	0	3	dev
+tst_galx	=galaxian
+tst_invd	=invaders
+tstrike	-	stick	2	8	3	dev
+ttmahjng	-	none	1	0	0	dev
+tturf	-	stick	2	8	3	dev
+tturfbl	=tturf
+tturfu	=tturf
+tubeit	=cachat
+tubep	-	stick	2	8	1	dev
+tugboat	-	stick	1	8	1	dev
+tumblep	-	stick	2	8	2	dev
+tumblep2	=tumblep
+tumblepb	=tumblep
+tumblepj	=tumblep
+tunhunt	-	analog	1	0	2	dev
+tunhuntc	=tunhunt
+turbo	-	dial	1	0	3	dev
+turboa	=turbo
+turbob	=turbo
+turbofrc	-	stick	3	8	1	dev
+turbotag	-	dial	1	0	~6	dev
+turfmast	-	neogeo	2	8	4	dev
+turkhunt	-	lightgun	1	0	~2	dev
+turpin	turtles	stick	2	4	1	dev
+turtles	-	stick	2	8	1	dev
+turtship	-	stick	2	8	3	dev
+tutankhm	-	stick	2	4	3	dev
+tutankst	=tutankhm
+twcup98	-	stick	2	8	6	dev
+twcupmil	-	stick	2	8	3	dev
+twinactn	-	stick	2	8	2	dev
+twinbee	-	stick	2	8	2	dev
+twincobr	-	stick	2	8	2	dev
+twincobu	=twincobr
+twineag2	-	stick	2	8	3	dev
+twineagl	-	stick	2	8	2	dev
+twinhawk	-	stick	2	8	3	dev
+twinhwku	=twinhawk
+twinkle	-	stick	2	8	3	dev
+twinktmb	-	stick	1	8	3	dev
+twinqix	-	stick	4	8	4	dev
+twinspri	-	neogeo	2	8	4	dev
+twinsqua	-	dial	2	0	~1	dev
+twocrude	=cbuster
+twotiger	-	dial	2	0	3	dev
+twotigra	twotiger	analog	2	0	3	dev
+tws96	-	neogeo	2	8	4	dev
+tx1	-	dial	1	0	~3	dev
+tx1jb	=tx1
+tx1jc	=tx1
+tylz	-	stick	1	8	1	dev
+typhoon	=ajax
+uballoon	-	stick	2	8	2	dev
+uccops	-	stick	3	8	2	dev
+uccopsar	=uccops
+uccopsj	=uccops
+uchuuai	-	none	1	0	0	dev
+uecology	=ecofghtr
+ufosensb	=ufosensi
+ufosensi	-	stick	2	8	3	dev
+ultennis	-	stick	2	8	3	dev
+ultraman	-	stick	2	8	3	dev
+ultramhm	-	none	1	0	0	dev
+ultratnk	-	twinstick	2	8	1	dev
+ultrax	-	stick	2	8	3	dev
+umanclub	-	stick	2	8	2	dev
+umk3	=mk3
+umk3p	=mk3
+umk3r11	=mk3
+undoukai	=fieldday
+undrfire	-	lightgun	2	0	2	dev
+undrfirj	=undrfire
+undrfiru	=undrfire
+uniwars	-	stick	2	8	1	dev
+unsquad	-	stick	2	8	2	dev
+untoucha	-	none	1	0	0	dev
+uopoko	-	stick	2	8	3	dev
+upndown	-	stick	2	8	1	dev
+upndownu	=upndown
+usagi	-	none	1	0	0	dev
+usclssic	-	trackball	1	0	1	dev
+usg185	-	buttons	1	0	~7	dev
+usg252	-	buttons	1	0	~7	dev
+usg32	-	buttons	1	0	~7	dev
+usg82	=usg83
+usg83	-	buttons	1	0	~7	dev
+usg83x	=usg83
+usvsthem	-	stick	1	8	3	dev
+utoukond	-	stick	2	8	3	dev
+valkyrie	-	stick	2	8	3	dev
+valtric	-	stick	2	8	2	dev
+vampj	=dstlk
+vampja	=dstlk
+vampjr1	=dstlk
+vandyjal	=vandyke
+vandyke	-	stick	2	8	2	dev
+vangrd2	-	stick	2	8	2	dev
+vangrdce	=vanguard
+vanguard	-	stick	2	8	4	dev
+vanilla	-	none	1	0	0	dev
+vanvan	-	stick	2	4	1	dev
+vanvank	=vanvan
+vaportra	-	stick	2	8	2	dev
+vaportru	=vaportra
+varth	-	stick	2	8	2	dev
+varthj	=varth
+varthu	=varth
+vasara	-	stick	2	8	2	dev
+vasara2	-	stick	2	8	2	dev
+vasara2a	=vasara2
+vastar	-	stick	2	8	2	dev
+vastar2	=vastar
+vautour	=phoenix
+vball	-	stick	4	8	2	dev
+vball2pj	vball	stick	2	8	2	dev
+vblokbrk	-	dial	4	0	~5	dev
+vbowl	-	trackball	2	0	~3	dev
+vbowlj	=vbowl
+vcircle	-	stick	2	8	6	dev
+vcop	-	lightgun	2	0	~1	dev
+vcop2	-	lightgun	2	0	~1	dev
+vcopa	=vcop
+vendet2p	vendetta	stick	2	8	2	dev
+vendetao	=vendetta
+vendetas	vendetta	stick	2	8	2	dev
+vendetta	-	stick	4	8	2	dev
+vendettj	vendetta	stick	2	8	2	dev
+vendtaso	vendetta	stick	2	8	2	dev
+venture	-	stick	1	8	1	dev
+venture2	=venture
+venture4	=venture
+venus	=gyruss
+vf	-	stick	2	8	3	dev
+vf2	-	stick	2	8	3	dev
+vf2a	=vf2
+vf2b	=vf2
+vf2o	=vf2
+vfive	=grindstm
+vfkids	-	stick	2	8	6	dev
+vformula	=vr
+vfremix	-	stick	2	8	6	dev
+vgoalsca	=vgoalsoc
+vgoalsoc	-	stick	2	8	4	dev
+vhunt2	-	stick	2	8	6	dev
+vhunt2r1	=vhunt2
+vhuntj	=nwarr
+vhuntjr1	=nwarr
+vhuntjr1s	=nwarr
+vhuntjr2	=nwarr
+victlap	-	dial	1	0	~4	dev
+victlapa	=victlap
+victlapj	=victlap
+victnine	-	stick	2	8	6	dev
+victorba	=victory
+victory	-	dial	1	0	4	dev
+victroad	-	dial	2	0	2	dev
+videopin	-	buttons	1	0	3	dev
+viewpoin	-	neogeo	2	8	4	dev
+vigilant	-	stick	2	8	2	dev
+vigilntj	=vigilant
+vigilntu	=vigilant
+vimana	-	stick	2	8	3	dev
+vimana1	=vimana
+vimanan	=vimana
+vindc2r1	=vindctr2
+vindc2r2	=vindctr2
+vindctr2	-	stick	2	8	4	dev
+vindice3	=vindictr
+vindice4	=vindictr
+vindict1	=vindictr
+vindict2	=vindictr
+vindict4	=vindictr
+vindicte	=vindictr
+vindictg	=vindictr
+vindictr	-	stick	2	8	4	dev
+viofight	-	stick	2	8	3	dev
+viostorm	-	stick	4	8	3	dev
+viostrma	=viostorm
+viostrmj	=viostorm
+viostrmu	=viostorm
+vipclub	=orangec
+viper	-	trackball	1	0	2	dev
+viprp1	-	stick	2	8	3	dev
+viprp1h	=viprp1
+viprp1hk	=viprp1
+viprp1j	=viprp1
+viprp1k	=viprp1
+viprp1oj	=viprp1
+viprp1ot	=viprp1
+viprp1pt	=viprp1
+viprp1s	=viprp1
+viprp1t	=viprp1
+viprp1u	=viprp1
+viprp1ua	=viprp1
+vitaminc	-	none	1	0	0	dev
+vmahjong	-	stick	2	8	6	dev
+vmetal	-	stick	2	8	3	dev
+volfied	-	stick	2	8	1	dev
+volfiedj	=volfied
+volfiedu	=volfied
+von	-	twinstick	1	8	4	dev
+vonj	=von
+vonu	=von
+vpool	=hustler
+vr	-	dial	1	0	~8	dev
+vsav	-	stick	2	8	6	dev
+vsav2	-	stick	2	8	6	dev
+vsava	=vsav
+vsavb	=vsav
+vsavh	=vsav
+vsavj	=vsav
+vsavu	=vsav
+vsbbalja	=vsbball
+vsbbaljb	=vsbball
+vsbball	-	stick	4	8	2	dev
+vsbballj	=vsbball
+vsfdf	-	lightgun	1	0	2	dev
+vsgongf	-	stick	2	4	2	dev
+vsgradus	-	stick	2	8	2	dev
+vsgshoe	-	lightgun	1	0	1	dev
+vshoot	-	stick	2	8	3	dev
+vsmahjng	-	stick	4	8	2	dev
+vsnetscr	-	stick	4	8	3	dev
+vspinbal	-	stick	2	8	2	dev
+vspinblj	=vspinbal
+vsskykid	-	stick	2	8	2	dev
+vsslalom	-	stick	2	8	1	dev
+vssoccer	-	stick	2	8	2	dev
+vstennis	-	stick	4	8	2	dev
+vstetris	-	stick	2	8	2	dev
+vstriker	-	stick	2	8	3	dev
+vstrikero	=vstriker
+vsyard	=yard
+vsyard2	=yard
+vulcan	-	stick	2	8	3	dev
+vulgus	-	stick	2	8	2	dev
+vulgus2	=vulgus
+vulgusj	=vulgus
+wacko	-	trackball	2	0	0	dev
+wakuwak7	-	neogeo	2	8	4	dev
+wallc	-	dial	1	0	~2	dev
+wallst	-	stick	2	8	2	dev
+wanted	-	stick	2	8	1	dev
+wardner	-	stick	2	8	4	dev
+wardnerj	=wardner
+wargods	-	stick	2	8	6	dev
+warlords	-	dial	4	0	1	dev
+warofbug	-	stick	2	8	1	dev
+warpwar2	=warpwarp
+warpwarp	-	stick	2	4	1	dev
+warpwarr	=warpwarp
+warrior	-	stick	2	8	1	dev
+warriorb	-	stick	2	8	4	dev
+warzard	=redearth
+warzardr1	=redearth
+wasafari	-	stick	2	8	6	dev
+waterski	-	stick	2	8	2	dev
+waverunr	-	analog	1	0	~1	dev
+wb3	-	stick	2	8	3	dev
+wb3a	=wb3
+wb3bl	=wb3
+wbdeluxe	=wboy
+wbeachvl	-	stick	4	8	3	dev
+wbml	-	stick	2	8	2	dev
+wbmlb	=wbml
+wbmljb	=wbml
+wbmljo	=wbml
+wbmlvc	=wbml
+wboy	-	stick	2	8	2	dev
+wboy2	=wboy
+wboy2u	=wboy
+wboy3	=wboy
+wboyo	=wboy
+wboyu	=wboy
+wc90	-	stick	2	8	2	dev
+wc90a	=wc90
+wc90b	=wc90
+wc90t	=wc90
+wcbowl	-	trackball	2	0	2	dev
+wcbwl12	=wcbowl
+wcbwl161	=wcbowl
+wcbwl165	=wcbowl
+wcvol95	-	stick	2	8	6	dev
+wcvol95x	=wcvol95
+wecleman	-	analog	1	0	4	dev
+welltris	-	stick	2	8	2	dev
+weststry	=bloodbro
+wexpresb	=exprraid
+wexpresc	=exprraid
+wexpress	=exprraid
+wfortuna	=wfortune
+wfortune	-	dial	3	0	1	dev
+wg3dh	-	stick	4	8	4	dev
+wg3dhfe	=wg3dh
+wgp	-	analog	2	0	~7	dev
+wgp2	=wgp
+wgpj	=wgp
+wgpjoy	wgp	stick	1	8	2	dev
+wgpjoya	wgp	stick	1	8	2	dev
+wh1	-	neogeo	2	8	4	dev
+wh1h	=wh1
+wh2	-	neogeo	2	8	4	dev
+wh2j	-	neogeo	2	8	4	dev
+wheelrun	-	dial	2	0	~1	dev
+whizquiz	-	buttons	4	0	~4	dev
+whizz	-	stick	2	8	2	dev
+whodunit	-	lightgun	1	0	1	dev
+whoopee	=pipibibs
+whp	-	neogeo	2	8	4	dev
+wildfang	-	stick	2	8	3	dev
+willow	-	stick	2	8	2	dev
+willowj	=willow
+willowje	=willow
+wilytowr	-	stick	2	8	1	dev
+wingforc	-	stick	2	8	2	dev
+wingwar	-	analog	1	0	~7	dev
+wingwar360	wingwar	analog	1	0	~3	dev
+wingwarj	=wingwar
+wingwaru	=wingwar
+winrun91	-	analog	1	0	~4	dev
+winspike	-	stick	4	8	3	dev
+wintbob	=snowbros
+winterht	-	stick	2	8	6	dev
+wiping	-	stick	2	4	1	dev
+wiseguy	=yamyam
+wits	-	stick	4	8	2	dev
+wiz	-	stick	2	8	2	dev
+wizdfire	-	stick	2	8	2	dev
+wizt	=wiz
+wizwarz	-	stick	1	8	1	dev
+wjammers	-	neogeo	2	8	4	dev
+wldcourt	-	stick	2	8	3	dev
+wmatch	-	twinstick	2	8	1	dev
+wndrmomo	-	stick	2	4	2	dev
+wndrplnt	-	stick	2	8	3	dev
+wof	-	stick	3	8	2	dev
+wofa	=wof
+wofj	=wof
+wofu	=wof
+wolffang	=rohga
+wolfpack	-	dial	1	0	1	dev
+wonder3	=3wonders
+woodpeca	=woodpeck
+woodpeck	-	stick	2	4	1	dev
+worldc94	-	stick	2	8	4	dev
+worldwar	=bermudat
+wotw	-	stick	1	8	2	dev
+wow	-	stick	2	8	1	dev
+wpksoc	-	stick	2	8	2	dev
+wpksocv2	-	stick	1	8	0	dev
+wrally	-	stick	2	8	2	dev
+wrally2	-	stick	2	8	2	dev
+wrallya	=wrally
+wrecking	-	stick	4	8	2	dev
+wrestwar	-	stick	2	8	3	dev
+wrofaero	-	stick	2	8	3	dev
+ws	-	stick	2	8	3	dev
+ws89	=ws
+ws90	=ws
+wschamp	-	lightgun	2	0	~2	dev
+wschampa	=wschamp
+wseries	-	analog	2	0	3	dev
+wsf	-	stick	4	8	2	dev
+wtennis	-	stick	2	8	1	dev
+wwallyj	-	trackball	2	0	~1	dev
+wwallyja	=wwallyj
+wwallyja3p	wwallyj	trackball	3	0	~1	dev
+wwallyjad	=wwallyj
+wwallyjd	=wwallyj
+wwanpanm	-	stick	1	8	3	dev
+wwanpanmo	=wwanpanm
+wwester1	=wwestern
+wwestern	-	twinstick	2	8	2	dev
+wwfmania	-	stick	2	8	5	dev
+wwfsstar	-	stick	2	8	2	dev
+wwfwfest	-	stick	4	8	2	dev
+wwfwfsta	=wwfwfest
+wwfwfstj	=wwfwfest
+wwjgtin	-	stick	2	4	2	dev
+wwjumbo	-	stick	1	8	2	dev
+wwmarine	-	stick	1	8	3	dev
+wwpajero	-	stick	2	8	3	dev
+xday2	-	buttons	4	0	~3	dev
+xeno	-	neogeo	2	8	4	dev
+xenophob	-	stick	3	8	3	dev
+xevi3dg	-	stick	4	8	3	dev
+xevi3dga	=xevi3dg
+xevi3dgj	=xevi3dg
+xevios	=xevious
+xevious	-	stick	2	8	2	dev
+xeviousa	=xevious
+xeviousb	=xevious
+xeviousc	=xevious
+xexex	-	stick	2	8	2	dev
+xexexj	=xexex
+xiistag	-	stick	2	8	3	dev
+xmcota	-	stick	2	8	6	dev
+xmcotaa	=xmcota
+xmcotaar1	=xmcota
+xmcotaar2	=xmcota
+xmcotab	=xmcota
+xmcotah	=xmcota
+xmcotahr1	=xmcota
+xmcotaj	=xmcota
+xmcotaj1	=xmcota
+xmcotaj2	=xmcota
+xmcotaj3	=xmcota
+xmcotajr	=xmcota
+xmcotar1	=xmcota
+xmcotau	=xmcota
+xmen	-	stick	4	8	3	dev
+xmen2p	xmen	stick	2	8	3	dev
+xmen2pj	xmen	stick	2	8	3	dev
+xmen6p	xmen	stick	6	8	3	dev
+xmen6pu	xmen	stick	6	8	3	dev
+xmultipl	-	stick	2	8	4	dev
+xmvsf	-	stick	2	8	6	dev
+xmvsfa	=xmvsf
+xmvsfar1	=xmvsf
+xmvsfar2	=xmvsf
+xmvsfar3	=xmvsf
+xmvsfb	=xmvsf
+xmvsfh	=xmvsf
+xmvsfj	=xmvsf
+xmvsfjr1	=xmvsf
+xmvsfjr2	=xmvsf
+xmvsfjr3	=xmvsf
+xmvsfr1	=xmvsf
+xmvsfu	=xmvsf
+xmvsfur1	=xmvsf
+xmvsfur2	=xmvsf
+xorworld	-	stick	2	8	2	dev
+xsleena	-	stick	2	8	2	dev
+xsleenab	=xsleena
+xxmissio	-	stick	2	8	2	dev
+xybots	-	stick	2	8	3	dev
+xybots0	=xybots
+xybots1	=xybots
+xybotsf	=xybots
+xybotsg	=xybots
+xyonix	-	stick	2	8	2	dev
+yamagchi	-	stick	2	8	2	dev
+yamato	-	stick	2	8	2	dev
+yamato2	=yamato
+yamyam	-	stick	2	4	2	dev
+yanchamr	=kidniki
+yankeedo	=mrdo
+yard	-	stick	2	8	2	dev
+yarunara	-	none	1	0	0	dev
+yesnoj	-	buttons	2	0	2	dev
+yiear	-	stick	2	8	2	dev
+yiear2	=yiear
+yokaidko	=shadowld
+yosakdoa	=yosakdon
+yosakdon	-	stick	2	8	1	dev
+youjyudn	-	stick	2	8	2	dev
+youkaidk	=shadowld
+youma	=ninjemak
+yuyugogo	-	buttons	2	0	5	dev
+zaryavos	-	stick	2	8	1	dev
+zarzon	=satansat
+zaviga	-	stick	2	8	2	dev
+zavigaj	=zaviga
+zaxxon	-	stick	2	8	1	dev
+zaxxon2	=zaxxon
+zaxxonb	=zaxxon
+zedblade	-	neogeo	2	8	4	dev
+zektor	-	dial	1	0	~2	dev
+zerogun	-	stick	2	8	2	dev
+zeroguna	=zerogun
+zerogunaj	=zerogun
+zerogunj	=zerogun
+zerohour	-	stick	2	8	1	dev
+zeropnt	-	lightgun	2	0	1	dev
+zeropnt2	-	lightgun	2	0	1	dev
+zeropnta	=zeropnt
+zeroteam	-	stick	4	8	3	dev
+zeroteama	=zeroteam
+zeroteamb	=zeroteam
+zeroteamc	=zeroteam
+zeroteamd	=zeroteam
+zeroteame	=zeroteam
+zeroteams	=zeroteam
+zeroteamsr	=zeroteam
+zerotime	=galaxian
+zerotm2k	=zeroteam
+zerowing	-	stick	2	8	2	dev
+zerozone	-	stick	2	4	1	dev
+zigzag	-	stick	2	4	1	dev
+zigzag2	=zigzag
+zingzip	-	stick	2	8	2	dev
+zintrckb	-	neogeo	2	8	4	dev
+znpwfv	-	stick	2	8	6	dev
+znpwfve	=znpwfv
+znpwfvt	=znpwfv
+zoar	-	stick	2	8	3	dev
+zodiack	-	stick	2	8	1	dev
+zokuoten	-	stick	2	8	3	dev
+zokuotena	=zokuoten
+zombraid	-	lightgun	2	0	2	dev
+zookeep	-	stick	2	4	1	dev
+zookeep2	=zookeep
+zookeep3	=zookeep
+zooo	-	stick	2	8	3	dev
+zunkyou	-	stick	2	8	2	dev
+zupapa	-	neogeo	2	8	4	dev
+zwackery	-	dial	1	0	4	dev
+zzyzzyx2	=zzyzzyxx
+zzyzzyxx	-	stick	2	8	1	dev
