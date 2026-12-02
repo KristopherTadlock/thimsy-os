@@ -21,10 +21,11 @@ PACKAGE=org.thimsy.panvk
 # panvk-kbase-android 26.3.1 with Thimsy's fixes for the RG Cube (test build
 # 8, PANVK.md): one library for Bifrost and Valhall Mali GPUs. The stock 26.3.1
 # library fails the Cube's swapchains. It is the library in added-apps.txt's
-# Mesa-PanVK-26.3.1-thimsy8.zip. MIT (Mesa); its kbase UAPI headers are
-# GPL-2.0 WITH Linux-syscall-note. The license texts
+# Mesa-PanVK-26.3.1-thimsy8.zip, the release's only download. MIT (Mesa); its
+# kbase UAPI headers are GPL-2.0 WITH Linux-syscall-note. The license texts
 # (tools/panvk-driver/licenses) go to /system/etc/Mesa-PanVK-licenses.
-URL=https://github.com/KristopherTadlock/panvk-kbase-android/releases/download/panvk-kbase-v26.3.1-thimsy8/libvulkan_panfrost-android-aarch64.so
+ZIP_URL=https://github.com/KristopherTadlock/panvk-kbase-android/releases/download/panvk-kbase-v26.3.1-thimsy8/Mesa-PanVK-26.3.1-thimsy8.zip
+ZIP_SHA256=f1a80789b87baf9a5d7cab81eaba5361321d45cc04b0274f25cd6e00e6704aec
 SHA256=2139e04f1a0a05403de2aa8b8d98571b1ed9a31f0fff1ba42b8931a91589690f
 DRIVER="$cache/libvulkan_panfrost-26.3.1-thimsy8.so"
 source "$(dirname "$0")/../scripts/modlib.sh"
@@ -42,8 +43,15 @@ if ! is_nano_base "$SYSTEM"; then
   exit 0
 fi
 mkdir -p "$cache"
-[[ -f "$DRIVER" ]] || { curl -fsSL --retry 3 -o "$DRIVER.partial" "$URL" && mv "$DRIVER.partial" "$DRIVER"; } ||
-  { echo "download failed: $URL" >&2; exit 1; }
+if [[ ! -f "$DRIVER" ]]; then
+  zip="$cache/Mesa-PanVK-26.3.1-thimsy8.zip"
+  [[ -f "$zip" ]] || { curl -fsSL --retry 3 -o "$zip.partial" "$ZIP_URL" && mv "$zip.partial" "$zip"; } ||
+    { echo "download failed: $ZIP_URL" >&2; exit 1; }
+  echo "$ZIP_SHA256  $zip" | sha256sum -c --quiet ||
+    { rm -f "$zip"; echo "checksum mismatch: $zip (deleted from the cache)" >&2; exit 1; }
+  unzip -p "$zip" libvulkan_panfrost.so >"$DRIVER.partial" && mv "$DRIVER.partial" "$DRIVER"
+  rm -f "$zip"
+fi
 echo "$SHA256  $DRIVER" | sha256sum -c --quiet ||
   { rm -f "$DRIVER"; echo "checksum mismatch: $DRIVER (deleted from the cache)" >&2; exit 1; }
 

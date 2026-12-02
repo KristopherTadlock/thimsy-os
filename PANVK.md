@@ -305,13 +305,13 @@ takes about 6 minutes on the laptop; later ones rebuild only what changed.
 
 ### Shipping
 
-The build downloads two release assets of tag `panvk-kbase-v26.3.1-thimsy8`
-in the fork `KristopherTadlock/panvk-kbase-android`:
-
-- `Mesa-PanVK-26.3.1-thimsy8.zip`, sha256
-  `f1a80789b87baf9a5d7cab81eaba5361321d45cc04b0274f25cd6e00e6704aec`
-- `libvulkan_panfrost-android-aarch64.so`, the library in that zip, sha256
-  `2139e04f1a0a05403de2aa8b8d98571b1ed9a31f0fff1ba42b8931a91589690f`
+The build downloads `Mesa-PanVK-26.3.1-thimsy8.zip` (sha256
+`f1a80789b87baf9a5d7cab81eaba5361321d45cc04b0274f25cd6e00e6704aec`), the
+only asset of release `panvk-kbase-v26.3.1-thimsy8` in the fork
+`KristopherTadlock/panvk-kbase-android`. `mods/added-apps.txt` copies it to
+`/sdcard/GPU Drivers`; `mods/48-panvk.sh` takes its `libvulkan_panfrost.so`
+(sha256 `2139e04f1a0a05403de2aa8b8d98571b1ed9a31f0fff1ba42b8931a91589690f`)
+for the Game Driver package.
 
 The tag is commit `529e2c2b` on the fork's branch `thimsy/g57-arm-gralloc`:
 the five Thimsy commits on panvk-kbase-android 26.3.1. They add
