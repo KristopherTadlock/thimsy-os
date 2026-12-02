@@ -3,7 +3,8 @@ The SurfaceFlinger files patches/thimsy/0001-thimsy.patch makes must be, byte fo
 test 42's T3 ran (surfaceflinger 65438efb..., 4K60 with correct colours on the RG Cube), but for
 build 43's monitor vsync watchdog grace, one-layer rule for a monitor in bypass and fence fd fix in
 the converter (BUILD43_BLOBS, tests/unit/test_surfaceflinger_vsync.py, test_surfaceflinger_bypass.py
-and test_nano_mode_stability.py).
+and test_nano_mode_stability.py), and build 44's present fence handling (BUILD44_BLOBS,
+test_dual_switch.py).
 The code keeps it off unless ro.gammaos.display.y420 is set, which mods/52-monitor-4k.sh does, with
 ro.gammaos.display.uhd, the property system_server lists 3840-wide modes by.
 """
@@ -68,7 +69,13 @@ BUILD43_BLOBS = {
     SF + "SurfaceFlinger.cpp": "d4cfcf635ac17836469f3f887390f1784117be30",
     SF + "SurfaceFlinger.h": "611f2a3b7d3a3ef48c93c0b2377b613a6400ee49",
 }
-BLOBS = {**T3_BLOBS, **BUILD43_BLOBS}
+# Build 44 changes SurfaceFlinger again: a frame with no present fence is not tracked, and no power
+# mode warning for the panel beside a monitor (tests/unit/test_dual_switch.py, item dualswitch).
+BUILD44_BLOBS = {
+    SF + "SurfaceFlinger.cpp": "bc392149a7426107a6a6fbf77d93a1f55077800a",
+    SF + "SurfaceFlinger.h": "1da0b0dc6dc64e4a9784d8fe661c215ebd92f67c",
+}
+BLOBS = {**T3_BLOBS, **BUILD43_BLOBS, **BUILD44_BLOBS}
 NEW_FILES = (CE + "include/compositionengine/ThimsyYuv420.h",
              CE + "include/compositionengine/impl/ThimsyYuv420Converter.h",
              CE + "src/ThimsyYuv420Converter.cpp", SF + "GammaDpuBypass.h", SF + "GammaVsyncWatch.h")
