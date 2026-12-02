@@ -196271,6 +196271,142 @@ index 00000000000..758fb6c86b1
 +}
 +
 +}  // namespace android::gammadpu
+diff --git a/frameworks/native/services/surfaceflinger/GammaMonitorWatch.h b/frameworks/native/services/surfaceflinger/GammaMonitorWatch.h
+new file mode 100644
+index 00000000000..f18c3ef8e25
+--- /dev/null
++++ b/frameworks/native/services/surfaceflinger/GammaMonitorWatch.h
+@@ -0,0 +1,130 @@
++/*
++ * GammaOS: what SurfaceFlinger does for a monitor that shows nothing new, kept apart from
++ * SurfaceFlinger so a host test can run it (thimsy-os tests/unit/test_surfaceflinger_monitor.py).
++ *
++ * The backdrop. The vendor composer commits nothing for a display with no layers ("No job to
++ * commit"), so the monitor keeps showing its last frame: the monitor as dual screen mode's second
++ * screen with no app on it, or a monitor whose game closed while Nano's layer was hidden (test 43).
++ * After kEmptyHold with nothing on it, SurfaceFlinger gives it one black layer, under everything,
++ * until something shows there again. A game's start leaves the monitor empty for about a second
++ * (test 43: 64 frames at 60 Hz); that frame stays, as before.
++ *
++ * The recovery. A monitor that SurfaceFlinger has switched on can still show nothing: the composer
++ * refuses every frame (no present fence for kRefusedFrames frames that had a layer), a frame it took
++ * never reaches the screen (its present fence still unsignalled after kPendingTooLong and
++ * kPendingFrames more frames: a composer whose fence only signals once the next frame replaces it
++ * is not taken for that while nothing changes), or its vsync stopped (gammavsync's Broken) while
++ * its frames don't reach the screen either. Test 43 once left the monitor black after Dual Screen to
++ * Docked, until the dock was plugged in again. SurfaceFlinger then switches the monitor off and on
++ * at the composer, as a sleep and a wake do, at most kMaxTries times kRetry apart. kHealthy of
++ * frames that reach the screen gives it its tries back.
++ */
++#pragma once
++
++#include <cstdint>
++
++namespace android::gammamonitor {
++
++using Nsecs = int64_t;
++
++constexpr Nsecs kEmptyHold = 2'000'000'000;
++constexpr uint32_t kRefusedFrames = 120;
++constexpr Nsecs kPendingTooLong = 2'000'000'000;
++constexpr uint32_t kPendingFrames = 30;
++constexpr Nsecs kRetry = 10'000'000'000;
++constexpr int kMaxTries = 2;
++constexpr Nsecs kHealthy = 5'000'000'000;
++
++// A monitor's black backdrop.
++struct Backdrop {
++    Nsecs emptySince = 0;   // the first composed frame with nothing on it, 0 while it shows something
++    bool shown = false;     // in the layers SurfaceFlinger composes
++};
++
++// After a composed frame. ELIGIBLE: a monitor switched on, enabled, not mirroring the panel.
++// OTHER_LAYERS: the layers it showed besides the backdrop. Returns true when the backdrop goes, so
++// SurfaceFlinger rebuilds the layer stacks.
++inline bool onComposed(Backdrop& b, Nsecs now, bool eligible, uint32_t otherLayers) {
++    if (!eligible || otherLayers > 0) {
++        b.emptySince = 0;
++        if (!b.shown) return false;
++        b.shown = false;
++        return true;
++    }
++    if (b.emptySince == 0) b.emptySince = now;
++    return false;
++}
++
++// Before a frame: whether the backdrop comes in now (then SurfaceFlinger rebuilds the layer stacks).
++inline bool due(const Backdrop& b, Nsecs now) {
++    return !b.shown && b.emptySince != 0 && now - b.emptySince >= kEmptyHold;
++}
++
++// Why a monitor is switched off and on.
++enum class Stall {
++    Refused,    // no present fence for kRefusedFrames frames with a layer
++    NoVblank,   // a present fence still unsignalled after kPendingTooLong and kPendingFrames
++    NoVsync,    // its hardware vsync was given up on, and its frames don't reach the screen
++};
++
++inline const char* name(Stall stall) {
++    switch (stall) {
++        case Stall::Refused: return "the composer presents nothing";
++        case Stall::NoVblank: return "a frame never reached the screen";
++        case Stall::NoVsync: return "no vsync";
++    }
++    return "?";
++}
++
++struct Recovery {
++    uint32_t refused = 0;     // frames in a row with a layer and no present fence
++    Nsecs healthySince = 0;   // since when presented frames reach the screen, 0 if not
++    Nsecs lastTry = 0;
++    int tries = 0;
++};
++
++// A frame presented on the monitor. HAS_LAYERS: it had a layer. FENCED: the composer gave a present
++// fence. Returns true when the composer has refused kRefusedFrames frames in a row.
++inline bool onPresented(Recovery& r, bool hasLayers, bool fenced) {
++    if (!hasLayers || fenced) {
++        r.refused = 0;
++        return false;
++    }
++    if (r.refused < kRefusedFrames) ++r.refused;
++    return r.refused >= kRefusedFrames;
++}
++
++// A present fence signalled at NOW: frames reach the screen.
++inline void onSignalled(Recovery& r, Nsecs now) {
++    if (r.healthySince == 0) {
++        r.healthySince = now;
++    } else if (now - r.healthySince >= kHealthy) {
++        r.tries = 0;
++    }
++}
++
++// A present fence presented at SINCE (0 for none held), not signalled at NOW, with FRAMES_AFTER
++// frames presented after it.
++inline bool pendingTooLong(Nsecs now, Nsecs since, uint32_t framesAfter) {
++    return since != 0 && now - since >= kPendingTooLong && framesAfter >= kPendingFrames;
++}
++
++// Its vsync was given up on (gammavsync's Broken): a stall only if its frames don't reach the
++// screen either: a present fence still unsignalled kPendingTooLong after its frame (PENDING_SINCE, 0
++// for none; SurfaceFlinger may hold later frames back behind it), or a run of refused frames. A
++// monitor whose frames reach the screen is paced from predicted vsync, as before.
++inline bool vsyncStallShowsNothing(Nsecs now, Nsecs pendingSince, uint32_t refused) {
++    return (pendingSince != 0 && now - pendingSince >= kPendingTooLong) || refused >= kRefusedFrames;
++}
++
++// A stall at NOW: whether to switch the monitor off and on now. Counts the try.
++inline bool tryRecover(Recovery& r, Nsecs now) {
++    r.healthySince = 0;
++    if (r.tries >= kMaxTries || (r.lastTry != 0 && now - r.lastTry < kRetry)) return false;
++    ++r.tries;
++    r.lastTry = now;
++    r.refused = 0;
++    return true;
++}
++
++}  // namespace android::gammamonitor
 diff --git a/frameworks/native/services/surfaceflinger/GammaVsyncWatch.h b/frameworks/native/services/surfaceflinger/GammaVsyncWatch.h
 new file mode 100644
 index 00000000000..dca7110e8ea
@@ -196398,7 +196534,7 @@ index 50ba9bff3fd..3ff8f36e717 100644
  
      bool supportsCompositionStrategyPrediction() const override { return false; }
 diff --git a/frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp b/frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp
-index ec930abfc68..bc392149a74 100644
+index ec930abfc68..976320b09ad 100644
 --- a/frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp
 +++ b/frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp
 @@ -76,6 +76,7 @@
@@ -196518,16 +196654,17 @@ index ec930abfc68..bc392149a74 100644
      mScheduler->forceNextResync();
  }
  
-@@ -2723,6 +2769,8 @@ bool SurfaceFlinger::commit(PhysicalDisplayId pacesetterId,
+@@ -2723,6 +2769,9 @@ bool SurfaceFlinger::commit(PhysicalDisplayId pacesetterId,
      const VsyncId vsyncId = pacesetterFrameTarget.vsyncId();
      ATRACE_NAME(ftl::Concat(__func__, ' ', ftl::to_underlying(vsyncId)).c_str());
  
 +    gammaCheckMonitorVsync();
++    gammaCheckMonitorFrames();
 +
      // GammaOS: realtime refresh lock (persist.gammaos.refresh.lock).
      // When enabled, we keep the pipeline hot and avoid content-based downshifts.
      const bool gammaRefreshLockEnabled =
-@@ -3052,8 +3100,7 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
+@@ -3052,8 +3101,7 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
      // Guarded by: persist.gammaos.rgb.sample.pre_fx (default: true)
      // --------------------------------------------------------------------
      {
@@ -196537,7 +196674,7 @@ index ec930abfc68..bc392149a74 100644
          const bool bfiEnabled =
                  android::base::GetBoolProperty("persist.gammaos.bfi.enable", false);
          const bool preFxOK =
-@@ -3155,6 +3202,25 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
+@@ -3155,6 +3203,25 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
          if (!skipOutput) {
              ftl::FakeGuard guard(mStateLock);
              if (const auto display = getCompositionDisplayLocked(id)) {
@@ -196563,7 +196700,15 @@ index ec930abfc68..bc392149a74 100644
                  refreshArgs.outputs.push_back(display);
              }
          }
-@@ -3500,7 +3566,7 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
+@@ -3438,6 +3505,7 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
+     refreshArgs.outputColorSetting = mDisplayColorSetting;
+     refreshArgs.forceOutputColorMode = mForceColorMode;
+ 
++    gammaPrepareBackdrops(refreshArgs);
+     refreshArgs.updatingOutputGeometryThisFrame = mVisibleRegionsDirty;
+     // GammaOS: if a parity-flip nudge was armed above, force one-frame full damage
+     // so the sub-BFI/CRT state is guaranteed to apply on this refresh, even if idle.
+@@ -3500,7 +3568,7 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
      }
  
      // GammaOS: if post-processing shader is enabled, force GPU composition
@@ -196572,7 +196717,7 @@ index ec930abfc68..bc392149a74 100644
          refreshArgs.devOptForceClientComposition = true;
      }
      
-@@ -3835,7 +3901,7 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
+@@ -3835,7 +3903,7 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
      sPrevCtmActive = ctmActiveNow;
  
      // GammaOS: if post-processing shader is enabled, force GPU composition
@@ -196581,7 +196726,35 @@ index ec930abfc68..bc392149a74 100644
          refreshArgs.devOptForceClientComposition = true;
      }
  
-@@ -4179,10 +4245,34 @@ void SurfaceFlinger::onCompositionPresented(PhysicalDisplayId pacesetterId,
+@@ -3859,6 +3927,7 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
+ 
+     constexpr bool kCursorOnly = false;
+     const auto layers = moveSnapshotsToCompositionArgs(refreshArgs, kCursorOnly);
++    gammaAddBackdrops(refreshArgs);
+ 
+     if (mLayerLifecycleManagerEnabled && !mVisibleRegionsDirty) {
+         for (const auto& [token, display] : FTL_FAKE_GUARD(mStateLock, mDisplays)) {
+@@ -3884,6 +3953,7 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
+ 
+     mCompositionEngine->present(refreshArgs);
+     moveSnapshotsFromCompositionArgs(refreshArgs, layers);
++    gammaAfterBackdrops();
+ 
+     for (auto [layer, layerFE] : layers) {
+         CompositionResult compositionResult{layerFE->stealCompositionResult()};
+@@ -4139,8 +4209,9 @@ void SurfaceFlinger::onCompositionPresented(PhysicalDisplayId pacesetterId,
+             mTransactionCallbackInvoker.addPresentFence(presentFence);
+         }
+ 
+-        if (auto fenceTime = targeter->setPresentFence(std::move(presentFence));
+-            fenceTime->isValid()) {
++        auto fenceTime = targeter->setPresentFence(std::move(presentFence));
++        gammaWatchPresent(id, fenceTime);   // GammaOS: a monitor that shows nothing
++        if (fenceTime->isValid()) {
+             presentFences.try_emplace(id, std::move(fenceTime));
+         }
+ 
+@@ -4179,10 +4250,34 @@ void SurfaceFlinger::onCompositionPresented(PhysicalDisplayId pacesetterId,
      // but that should be okay since CompositorTiming has snapping logic.
      const TimePoint compositeTime =
              TimePoint::fromNs(mCompositionEngine->getLastFrameRefreshTimestamp());
@@ -196620,7 +196793,7 @@ index ec930abfc68..bc392149a74 100644
  
      const auto schedule = mScheduler->getVsyncSchedule();
      const TimePoint vsyncDeadline = schedule->vsyncDeadlineAfter(presentTime);
-@@ -4953,6 +5043,7 @@ void SurfaceFlinger::processDisplayAdded(const wp<IBinder>& displayToken,
+@@ -4953,6 +5048,7 @@ void SurfaceFlinger::processDisplayAdded(const wp<IBinder>& displayToken,
      // so we must not lock it again here.
      if (const auto& physical = state.physical) {
          updateDisplayDelayLocked(physical->id);
@@ -196628,7 +196801,7 @@ index ec930abfc68..bc392149a74 100644
      }
  
      // For an external display, loadDisplayModes already attempted to select the same mode
-@@ -4986,11 +5077,31 @@ void SurfaceFlinger::processDisplayRemoved(const wp<IBinder>& displayToken) {
+@@ -4986,11 +5082,31 @@ void SurfaceFlinger::processDisplayRemoved(const wp<IBinder>& displayToken) {
              releaseVirtualDisplay(display->getVirtualId());
          } else {
              mScheduler->unregisterDisplay(display->getPhysicalId());
@@ -196661,7 +196834,7 @@ index ec930abfc68..bc392149a74 100644
      // GammaOS: drop any delay tracking for this physical display.
      // processDisplayRemoved is called with mStateLock held (REQUIRES(mStateLock)),
      // so do not acquire the lock again here.
-@@ -5065,7 +5176,7 @@ void SurfaceFlinger::processDisplayChanged(const wp<IBinder>& displayToken,
+@@ -5065,7 +5181,7 @@ void SurfaceFlinger::processDisplayChanged(const wp<IBinder>& displayToken,
              // GammaOS: when display orientation changes, skip HWC presentDisplay for
              // a few frames to prevent vendor hwcomposer blitter crashes
              // (MTK BliterNode::invalidate) during the transition.
@@ -196670,7 +196843,7 @@ index ec930abfc68..bc392149a74 100644
                  const int kSkipFrames = 5;
                  display->getCompositionDisplay()->editState().skipHwcPresentFrames = kSkipFrames;
                  ALOGI("Display orientation changed (%d -> %d), skipping %d HWC present frames",
-@@ -5132,6 +5243,49 @@ void SurfaceFlinger::processDisplayChangesLocked() {
+@@ -5132,6 +5248,49 @@ void SurfaceFlinger::processDisplayChangesLocked() {
      }
  
      mDrawingState.displays = mCurrentState.displays;
@@ -196720,7 +196893,7 @@ index ec930abfc68..bc392149a74 100644
  }
  
  void SurfaceFlinger::commitTransactionsLocked(uint32_t transactionFlags) {
-@@ -5378,9 +5532,193 @@ void SurfaceFlinger::updateCursorAsync() {
+@@ -5378,9 +5537,423 @@ void SurfaceFlinger::updateCursorAsync() {
  }
  
  void SurfaceFlinger::requestHardwareVsync(PhysicalDisplayId displayId, bool enable) {
@@ -196775,7 +196948,7 @@ index ec930abfc68..bc392149a74 100644
 +            }
 +        }
 +    }
-+    std::vector<PhysicalDisplayId> candidates, held, toggles;
++    std::vector<PhysicalDisplayId> candidates, held, toggles, recover;
 +    std::vector<std::pair<PhysicalDisplayId, gammavsync::Grace>> firsts;   // graces a vsync ended
 +    {
 +        std::lock_guard lock(mGammaVsyncMutex);
@@ -196853,6 +197026,18 @@ index ec930abfc68..bc392149a74 100644
 +                const auto last = mGammaLastHwVsyncHwc.find(*hwcId);
 +                if (last != mGammaLastHwVsyncHwc.end() && now - last->second < kStale) continue;
 +            }
++            // GammaOS: a monitor whose frames don't reach the screen either is first switched off
++            // and on, which gives it a new grace (GammaMonitorWatch.h).
++            auto& watch = mGammaMonitors[id];
++            const nsecs_t pendingSince = watch.pendingFence &&
++                            watch.pendingFence->getSignalTime() == Fence::SIGNAL_TIME_PENDING
++                    ? watch.pendingAt
++                    : 0;
++            if (gammamonitor::vsyncStallShowsNothing(now, pendingSince, watch.recovery.refused) &&
++                gammamonitor::tryRecover(watch.recovery, now)) {
++                recover.push_back(id);
++                continue;
++            }
 +            mGammaVsyncBroken.insert(id);
 +            mGammaVsyncEnabledAt.erase(id);
 +            mGammaVsyncGrace.erase(id);
@@ -196865,6 +197050,9 @@ index ec930abfc68..bc392149a74 100644
 +        schedule.getTracker().setDisplayModePtr(ftl::as_non_null(mode));
 +        schedule.getController().onDisplayModeChanged(ftl::as_non_null(mode), /*force=*/false);
 +        mScheduler->modulateVsync(id, &VsyncModulator::onRefreshRateChangeCompleted);
++    }
++    for (const auto id : recover) {
++        gammaRecoverMonitor(id, gammamonitor::Stall::NoVsync);
 +    }
 +}
 +
@@ -196911,10 +197099,225 @@ index ec930abfc68..bc392149a74 100644
 +    getHwComposer().setVsyncEnabled(id, hal::Vsync::ENABLE);
 +}
 +
++// GammaOS: before a frame, a monitor that has had nothing on it for kEmptyHold gets its black
++// backdrop (GammaMonitorWatch.h), and the layer stacks are rebuilt for a backdrop that comes or goes.
++void SurfaceFlinger::gammaPrepareBackdrops(
++        const compositionengine::CompositionRefreshArgs& refreshArgs) {
++    const nsecs_t now = systemTime();
++    for (const auto& output : refreshArgs.outputs) {
++        const auto displayId = output->getDisplayId();
++        const auto id = displayId ? PhysicalDisplayId::tryCast(*displayId) : std::nullopt;
++        if (!id) continue;
++        const auto it = mGammaMonitors.find(*id);
++        if (it == mGammaMonitors.end() || !gammamonitor::due(it->second.backdrop, now)) continue;
++        it->second.backdrop.shown = true;
++        mGammaBackdropDirty = true;
++        ALOGI("GammaOS: nothing on monitor %s for %" PRId64 " ms; it shows black",
++              to_string(*id).c_str(), ns2ms(now - it->second.backdrop.emptySince));
++    }
++    if (mGammaBackdropDirty) {
++        mGammaBackdropDirty = false;
++        mVisibleRegionsDirty = true;
++    }
++}
++
++// GammaOS: the backdrops shown go under every other layer: an opaque layer over the whole monitor
++// hides one, so the composer never gets it beside an app.
++void SurfaceFlinger::gammaAddBackdrops(compositionengine::CompositionRefreshArgs& refreshArgs) {
++    for (auto& [id, monitor] : mGammaMonitors) {
++        if (!monitor.backdrop.shown) continue;
++        const auto device = FTL_FAKE_GUARD(mStateLock, getDisplayDeviceLocked(id));
++        if (!device) continue;
++        if (!monitor.backdropFE) {
++            monitor.backdropFE = sp<LayerFE>::make("GammaOS black backdrop");
++            monitor.backdropFE->mSnapshot = std::make_unique<frontend::LayerSnapshot>();
++        }
++        auto& s = *monitor.backdropFE->mSnapshot;
++        const FloatRect bounds = device->getLayerStackSpaceRect().toFloatRect();
++        const bool fresh = s.name.empty() || !(s.geomLayerBounds == bounds) ||
++                !(s.outputFilter.layerStack == device->getLayerStack());
++        s.name = "GammaOS black backdrop";
++        s.debugName = s.name;
++        s.sequence = -static_cast<int32_t>(id.value & 0xff) - 2;   // no layer's
++        s.uniqueSequence = 0xffffff00u | static_cast<uint32_t>(id.value & 0xff);
++        s.outputFilter.layerStack = device->getLayerStack();
++        s.outputFilter.toInternalDisplay = false;
++        s.isVisible = true;
++        s.isOpaque = true;
++        s.contentOpaque = true;
++        s.alpha = 1.f;
++        s.color.r = 0.0f;
++        s.color.g = 0.0f;
++        s.color.b = 0.0f;
++        s.color.a = 1.0f;
++        s.compositionType = aidl::android::hardware::graphics::composer3::Composition::SOLID_COLOR;
++        s.blendMode = hal::BlendMode::NONE;
++        s.dataspace = ui::Dataspace::V0_SRGB;
++        s.geomLayerTransform = ui::Transform();
++        s.geomInverseLayerTransform = ui::Transform();
++        s.geomLayerBounds = bounds;
++        s.transformedBounds = bounds;
++        s.colorTransformIsIdentity = true;
++        s.contentDirty = fresh;
++        refreshArgs.layers.insert(refreshArgs.layers.begin(), monitor.backdropFE);
++    }
++}
++
++// GammaOS: after a frame, what each monitor showed: a backdrop goes once something else shows, and
++// a monitor that just became empty is looked at again once kEmptyHold has passed.
++void SurfaceFlinger::gammaAfterBackdrops() {
++    const nsecs_t now = systemTime();
++    ftl::FakeGuard guard(mStateLock);
++    for (const auto& [token, device] : mDisplays) {
++        const auto idOpt = PhysicalDisplayId::tryCast(device->getId());
++        if (idOpt && gammaIsMonitor(*idOpt)) mGammaMonitors.try_emplace(*idOpt);
++    }
++    bool rebuild = false;
++    for (auto it = mGammaMonitors.begin(); it != mGammaMonitors.end();) {
++        auto& monitor = it->second;
++        if (monitor.backdropFE) {
++            // A colour: its release fences have no buffer to release.
++            CompositionResult released{monitor.backdropFE->stealCompositionResult()};
++        }
++        const auto device = getDisplayDeviceLocked(it->first);
++        if (!device) {   // unplugged
++            rebuild |= monitor.backdrop.shown;
++            it = mGammaMonitors.erase(it);
++            continue;
++        }
++        const auto display = getCompositionDisplayLocked(it->first);
++        const bool eligible = display && device->getPowerMode() == hal::PowerMode::ON &&
++                display->getState().isEnabled && !gammaIsMirror(*device) &&
++                device->getLayerStack() != ui::INVALID_LAYER_STACK;
++        const compositionengine::LayerFE* backdrop = monitor.backdropFE.get();
++        uint32_t others = 0;
++        if (display) {
++            for (const auto* layer : display->getOutputLayersOrderedByZ()) {
++                if (&layer->getLayerFE() != backdrop) ++others;
++            }
++        }
++        const bool wasEmpty = monitor.backdrop.emptySince != 0;
++        if (gammamonitor::onComposed(monitor.backdrop, now, eligible, others)) rebuild = true;
++        if (!wasEmpty && monitor.backdrop.emptySince != 0) {
++            (void)mScheduler->scheduleDelayed([this]() FTL_FAKE_GUARD(kMainThreadContext) {
++                scheduleComposite(FrameHint::kNone);
++            }, gammamonitor::kEmptyHold + ms2ns(20));
++        }
++        ++it;
++    }
++    if (rebuild) {
++        mGammaBackdropDirty = true;
++        scheduleComposite(FrameHint::kNone);
++    }
++}
++
++// GammaOS: a frame presented on a monitor (GammaMonitorWatch.h): the composer refusing frames that
++// have a layer, and the oldest present fence not signalled yet, which gammaCheckMonitorFrames
++// watches.
++void SurfaceFlinger::gammaWatchPresent(PhysicalDisplayId id,
++                                       const std::shared_ptr<FenceTime>& fence) {
++    if (getHwComposer().hasCapability(Capability::PRESENT_FENCE_IS_NOT_RELIABLE)) return;
++    ftl::FakeGuard guard(mStateLock);
++    const auto device = getDisplayDeviceLocked(id);
++    if (!device || !gammaIsMonitor(id)) return;
++    auto& monitor = mGammaMonitors[id];
++    if (device->getPowerMode() != hal::PowerMode::ON) {
++        monitor.recovery.refused = 0;
++        monitor.pendingFence.reset();
++        monitor.pendingAt = 0;
++        return;
++    }
++    const auto display = getCompositionDisplayLocked(id);
++    const bool hasLayers =
++            display && display->getState().isEnabled && display->getOutputLayerCount() > 0;
++    if (gammamonitor::onPresented(monitor.recovery, hasLayers, fence->isValid())) {
++        monitor.refused = true;
++    }
++    if (monitor.pendingFence) {
++        if (hasLayers && monitor.framesAfter < UINT32_MAX) ++monitor.framesAfter;
++    } else if (fence->isValid()) {
++        monitor.pendingFence = fence;
++        monitor.pendingAt = systemTime();
++        monitor.framesAfter = 0;
++    }
++}
++
++// GammaOS: each frame, a monitor whose composer refuses its frames, or whose frames never reach the
++// screen, is switched off and on (gammaRecoverMonitor), at most kMaxTries times kRetry apart. Not
++// while it waits for its first vsync after a mode switch, a connect or a power-on: it retrains and
++// shows nothing for a few seconds then (GammaVsyncWatch.h).
++void SurfaceFlinger::gammaCheckMonitorFrames() {
++    if (mGammaMonitors.empty()) return;
++    const nsecs_t now = systemTime();
++    std::vector<std::pair<PhysicalDisplayId, gammamonitor::Stall>> stalls;
++    for (auto& [id, monitor] : mGammaMonitors) {
++        std::optional<gammamonitor::Stall> stall;
++        if (monitor.refused) {
++            monitor.refused = false;
++            stall = gammamonitor::Stall::Refused;
++        }
++        if (monitor.pendingFence) {
++            const nsecs_t signalTime = monitor.pendingFence->getSignalTime();
++            if (signalTime != Fence::SIGNAL_TIME_PENDING) {
++                if (signalTime != Fence::SIGNAL_TIME_INVALID) {
++                    gammamonitor::onSignalled(monitor.recovery, now);
++                }
++                monitor.pendingFence.reset();
++                monitor.pendingAt = 0;
++            } else if (gammamonitor::pendingTooLong(now, monitor.pendingAt, monitor.framesAfter)) {
++                stall = gammamonitor::Stall::NoVblank;
++                monitor.pendingFence.reset();   // the next one is watched afresh
++                monitor.pendingAt = 0;
++            }
++        }
++        if (!stall) continue;
++        {
++            std::lock_guard lock(mGammaVsyncMutex);
++            if (mGammaVsyncGrace.count(id)) continue;   // retraining after a switch or a power-on
++        }
++        if (gammamonitor::tryRecover(monitor.recovery, now)) stalls.emplace_back(id, *stall);
++    }
++    for (const auto& [id, stall] : stalls) {
++        gammaRecoverMonitor(id, stall);
++    }
++}
++
++// GammaOS: a monitor switched on that shows nothing is switched off and on at the composer, as a
++// sleep and a wake do (the composer fix's SLEEP: the display controller stops and starts again with
++// its clocks set up, as at a plug-in). The display stays on for Android. A monitor unplugged
++// meanwhile is left to the composer, which refuses a power mode for it.
++void SurfaceFlinger::gammaRecoverMonitor(PhysicalDisplayId id, gammamonitor::Stall stall) {
++    Mutex::Autolock lock(mStateLock);
++    const auto display = getDisplayDeviceLocked(id);
++    if (!display || display->getPowerMode() != hal::PowerMode::ON || !gammaIsMonitor(id)) return;
++    auto& monitor = mGammaMonitors[id];
++    ALOGW("GammaOS: monitor %s shows nothing (%s); switching it off and on (%d of %d)",
++          to_string(id).c_str(), gammamonitor::name(stall), monitor.recovery.tries,
++          gammamonitor::kMaxTries);
++    getHwComposer().setPowerMode(id, hal::PowerMode::OFF);   // its vsync goes off at the composer
++    getHwComposer().setPowerMode(id, hal::PowerMode::ON);
++    monitor.refused = false;
++    monitor.pendingFence.reset();
++    monitor.pendingAt = 0;
++    {
++        std::lock_guard gammaLock(mGammaVsyncMutex);
++        mGammaVsyncBroken.erase(id);
++        mGammaVsyncEnabledAt.erase(id);
++    }
++    gammaStartVsyncGrace(id, /*switched=*/false);
++    const bool enable = mScheduler->getVsyncSchedule(id)->getPendingHardwareVsyncState();
++    requestHardwareVsync(id, enable);
++    const auto activeMode = display->refreshRateSelector().getActiveMode().modePtr;
++    constexpr bool kAllowToEnable = true;
++    mScheduler->resyncToHardwareVsync(id, kAllowToEnable, activeMode.get());
++    mVisibleRegionsDirty = true;
++    scheduleComposite(FrameHint::kActive);
++}
++
  void SurfaceFlinger::requestDisplayModes(std::vector<display::DisplayModeRequest> modeRequests) {
      if (mBootStage != BootStage::FINISHED) {
          ALOGV("Currently in the boot stage, skipping display mode changes");
-@@ -6587,10 +6925,12 @@ uint32_t SurfaceFlinger::setDisplayStateLocked(const DisplayState& s) {
+@@ -6587,10 +7160,12 @@ uint32_t SurfaceFlinger::setDisplayStateLocked(const DisplayState& s) {
              // to prevent vendor hwcomposer blitter crashes (MTK BliterNode::invalidate)
              // during the transition. Must happen here (transaction receive) rather than
              // in processDisplayChanged (transaction commit) to win the race.
@@ -196931,7 +197334,7 @@ index ec930abfc68..bc392149a74 100644
              state.orientation = s.orientation;
              flags |= eDisplayTransactionNeeded;
          }
-@@ -7393,11 +7733,19 @@ void SurfaceFlinger::setPowerModeInternal(const sp<DisplayDevice>& display, hal:
+@@ -7393,11 +7968,19 @@ void SurfaceFlinger::setPowerModeInternal(const sp<DisplayDevice>& display, hal:
  
      const auto activeDisplay = getDisplayDeviceLocked(mActiveDisplayId);
  
@@ -196952,7 +197355,7 @@ index ec930abfc68..bc392149a74 100644
  
      const auto activeMode = display->refreshRateSelector().getActiveMode().modePtr;
      if (currentMode == hal::PowerMode::OFF) {
-@@ -7410,8 +7758,26 @@ void SurfaceFlinger::setPowerModeInternal(const sp<DisplayDevice>& display, hal:
+@@ -7410,8 +7993,26 @@ void SurfaceFlinger::setPowerModeInternal(const sp<DisplayDevice>& display, hal:
          // activated every time it is powered on.
          //
          // TODO(b/255635821): Remove the concept of active display.
@@ -196981,7 +197384,7 @@ index ec930abfc68..bc392149a74 100644
          }
  
          if (displayId == mActiveDisplayId) {
-@@ -7428,6 +7794,14 @@ void SurfaceFlinger::setPowerModeInternal(const sp<DisplayDevice>& display, hal:
+@@ -7428,6 +8029,14 @@ void SurfaceFlinger::setPowerModeInternal(const sp<DisplayDevice>& display, hal:
          }
  
          getHwComposer().setPowerMode(displayId, mode);
@@ -196996,7 +197399,17 @@ index ec930abfc68..bc392149a74 100644
          // GammaOS: Enable vsync + composition for ALL powered-on displays, not just
          // the active one. On dual-DSI devices (RG DS RK3568) the follower display
          // stays on synthetic vsync without this, blocking HWC present for 20+ seconds.
-@@ -10376,22 +10750,144 @@ sp<DisplayDevice> SurfaceFlinger::getActivatableDisplay() const {
+@@ -7488,6 +8097,9 @@ void SurfaceFlinger::setPowerModeInternal(const sp<DisplayDevice>& display, hal:
+ 
+         mVisibleRegionsDirty = true;
+         // from this point on, SF will stop drawing on this display
++        // GammaOS: the panel switched off beside a monitor (Dual Screen to Docked): the monitor gets
++        // a frame now, so one that shows nothing is noticed (gammaCheckMonitorFrames).
++        if (isInternalDisplay) scheduleComposite(FrameHint::kNone);
+     } else if (mode == hal::PowerMode::DOZE || mode == hal::PowerMode::ON) {
+         // Update display while dozing
+         getHwComposer().setPowerMode(displayId, mode);
+@@ -10376,22 +10988,144 @@ sp<DisplayDevice> SurfaceFlinger::getActivatableDisplay() const {
  
      // TODO(b/255635821): Choose the pacesetter display, considering both internal and external
      // displays. For now, pick the other internal display, assuming a dual-display foldable.
@@ -197144,7 +197557,7 @@ index ec930abfc68..bc392149a74 100644
  
      if (inactiveDisplayPtr) {
          inactiveDisplayPtr->getCompositionDisplay()->setLayerCachingTexturePoolEnabled(false);
-@@ -10426,10 +10922,16 @@ void SurfaceFlinger::onActiveDisplayChangedLocked(const DisplayDevice* inactiveD
+@@ -10426,10 +11160,16 @@ void SurfaceFlinger::onActiveDisplayChangedLocked(const DisplayDevice* inactiveD
      // those devices both panels run at the same refresh rate, so swapping
      // pacesetter/follower roles is harmless even if the user is currently in
      // normal Android rather than nano.
@@ -197162,7 +197575,7 @@ index ec930abfc68..bc392149a74 100644
              pacesetterId.getPort() != static_cast<uint8_t>(nanoPort)) {
          for (const auto& [id, physical] : mPhysicalDisplays) {
              (void)physical;
-@@ -10728,10 +11230,135 @@ void SurfaceFlinger::moveSnapshotsFromCompositionArgs(
+@@ -10728,10 +11468,135 @@ void SurfaceFlinger::moveSnapshotsFromCompositionArgs(
      }
  }
  
@@ -197298,7 +197711,7 @@ index ec930abfc68..bc392149a74 100644
          nsecs_t currentTime = systemTime();
          mLayerSnapshotBuilder.forEachVisibleSnapshot(
                  [&](std::unique_ptr<frontend::LayerSnapshot>& snapshot) {
-@@ -10756,6 +11383,9 @@ std::vector<std::pair<Layer*, LayerFE*>> SurfaceFlinger::moveSnapshotsToComposit
+@@ -10756,6 +11621,9 @@ std::vector<std::pair<Layer*, LayerFE*>> SurfaceFlinger::moveSnapshotsToComposit
                      refreshArgs.layers.push_back(layerFE);
                      layers.emplace_back(legacyLayer.get(), layerFE.get());
                  });
@@ -197309,7 +197722,7 @@ index ec930abfc68..bc392149a74 100644
      if (mLegacyFrontEndEnabled && !mLayerLifecycleManagerEnabled) {
          auto moveSnapshots = [&layers, &refreshArgs, cursorOnly](Layer* layer) {
 diff --git a/frameworks/native/services/surfaceflinger/SurfaceFlinger.h b/frameworks/native/services/surfaceflinger/SurfaceFlinger.h
-index 57e9ca12be2..1da0b0dc6dc 100644
+index 57e9ca12be2..33bcfb08650 100644
 --- a/frameworks/native/services/surfaceflinger/SurfaceFlinger.h
 +++ b/frameworks/native/services/surfaceflinger/SurfaceFlinger.h
 @@ -57,6 +57,7 @@
@@ -197320,17 +197733,18 @@ index 57e9ca12be2..1da0b0dc6dc 100644
  #include <scheduler/Fps.h>
  #include <scheduler/PresentLatencyTracker.h>
  #include <scheduler/Time.h>
-@@ -113,7 +114,9 @@
+@@ -113,7 +114,10 @@
  #include <aidl/android/hardware/graphics/common/DisplayHotplugEvent.h>
  #include <aidl/android/hardware/graphics/composer3/RefreshRateChangedDebugData.h>
  #include "Client.h"
 +#include "GammaDpuBypass.h"
++#include "GammaMonitorWatch.h"
  #include "GammaRgbSampler.h"
 +#include "GammaVsyncWatch.h"
  #include <utils/Timers.h>
  
  using namespace android::surfaceflinger;
-@@ -700,7 +703,7 @@ private:
+@@ -700,7 +704,7 @@ private:
      void sample() override;
  
      // ISchedulerCallback overrides:
@@ -197339,7 +197753,7 @@ index 57e9ca12be2..1da0b0dc6dc 100644
      void requestDisplayModes(std::vector<display::DisplayModeRequest>) override;
      void kernelTimerChanged(bool expired) override;
      void triggerOnFrameRateOverridesChanged() override;
-@@ -746,7 +749,7 @@ private:
+@@ -746,7 +750,7 @@ private:
  
      // TODO(b/241285191): Replace DisplayDevice with DisplayModeRequest, and move to Scheduler.
      void dropModeRequest(const sp<DisplayDevice>&) REQUIRES(mStateLock);
@@ -197348,7 +197762,7 @@ index 57e9ca12be2..1da0b0dc6dc 100644
  
      // Called on the main thread in response to setPowerMode()
      void setPowerModeInternal(const sp<DisplayDevice>& display, hal::PowerMode mode)
-@@ -1118,9 +1121,39 @@ private:
+@@ -1118,9 +1122,62 @@ private:
  
      // Returns a display other than `mActiveDisplayId` that can be activated, if any.
      sp<DisplayDevice> getActivatableDisplay() const REQUIRES(mStateLock, kMainThreadContext);
@@ -197381,6 +197795,29 @@ index 57e9ca12be2..1da0b0dc6dc 100644
 +    std::unordered_map<hal::HWDisplayId, nsecs_t> mGammaLastHwVsyncHwc GUARDED_BY(mGammaVsyncMutex);
 +    std::unordered_set<hal::HWDisplayId> mGammaVsyncIdleHwc GUARDED_BY(mGammaVsyncMutex);
 +    nsecs_t mGammaVsyncHeldAt = 0;   // main thread: when the broken monitors were last held off
++    // GammaOS: a monitor that shows nothing new (GammaMonitorWatch.h): one black layer while nothing
++    // is on it, and switched off and on at the composer when the composer shows nothing at all.
++    struct GammaMonitor {
++        sp<LayerFE> backdropFE;   // made the first time it shows
++        gammamonitor::Backdrop backdrop;
++        gammamonitor::Recovery recovery;
++        bool refused = false;                      // the composer refused kRefusedFrames frames
++        std::shared_ptr<FenceTime> pendingFence;   // the oldest present fence not signalled yet
++        nsecs_t pendingAt = 0;                     // when it was presented
++        uint32_t framesAfter = 0;                  // frames presented after it
++    };
++    std::unordered_map<PhysicalDisplayId, GammaMonitor> mGammaMonitors GUARDED_BY(kMainThreadContext);
++    bool mGammaBackdropDirty GUARDED_BY(kMainThreadContext) = false;   // rebuild the layer stacks
++    void gammaPrepareBackdrops(const compositionengine::CompositionRefreshArgs&)
++            REQUIRES(kMainThreadContext);
++    void gammaAddBackdrops(compositionengine::CompositionRefreshArgs&) REQUIRES(kMainThreadContext);
++    void gammaAfterBackdrops() REQUIRES(kMainThreadContext);
++    void gammaWatchPresent(PhysicalDisplayId, const std::shared_ptr<FenceTime>&)
++            REQUIRES(kMainThreadContext);
++    void gammaCheckMonitorFrames() REQUIRES(kMainThreadContext)
++            EXCLUDES(mStateLock, mGammaVsyncMutex);
++    void gammaRecoverMonitor(PhysicalDisplayId, gammamonitor::Stall) REQUIRES(kMainThreadContext)
++            EXCLUDES(mStateLock, mGammaVsyncMutex);
  
      void onActiveDisplayChangedLocked(const DisplayDevice* inactiveDisplayPtr,
 -                                      const DisplayDevice& activeDisplay)
@@ -197389,7 +197826,7 @@ index 57e9ca12be2..1da0b0dc6dc 100644
              REQUIRES(mStateLock, kMainThreadContext);
  
      void onActiveDisplaySizeChanged(const DisplayDevice&);
-@@ -1436,6 +1469,10 @@ private:
+@@ -1436,6 +1493,10 @@ private:
      std::unique_ptr<scheduler::Scheduler> mScheduler;
  
      scheduler::PresentLatencyTracker mPresentLatencyTracker GUARDED_BY(kMainThreadContext);

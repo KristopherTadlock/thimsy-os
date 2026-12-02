@@ -70,15 +70,19 @@ BUILD43_BLOBS = {
     SF + "SurfaceFlinger.h": "611f2a3b7d3a3ef48c93c0b2377b613a6400ee49",
 }
 # Build 44 changes SurfaceFlinger again: a frame with no present fence is not tracked, and no power
-# mode warning for the panel beside a monitor (tests/unit/test_dual_switch.py, item dualswitch).
+# mode warning for the panel beside a monitor (tests/unit/test_dual_switch.py, item dualswitch). An
+# empty monitor gets a black layer, and a monitor that shows nothing is switched off and on at the
+# composer (GammaMonitorWatch.h, tests/unit/test_surfaceflinger_monitor.py, item dualscreens).
 BUILD44_BLOBS = {
-    SF + "SurfaceFlinger.cpp": "bc392149a7426107a6a6fbf77d93a1f55077800a",
-    SF + "SurfaceFlinger.h": "1da0b0dc6dc64e4a9784d8fe661c215ebd92f67c",
+    SF + "GammaMonitorWatch.h": "f18c3ef8e25b87d858a22c6b38803df86779c7f2",
+    SF + "SurfaceFlinger.cpp": "976320b09ad63421927579c58f12c50508f97f5d",
+    SF + "SurfaceFlinger.h": "33bcfb0865060ca85f75617fe2b25c641c728882",
 }
 BLOBS = {**T3_BLOBS, **BUILD43_BLOBS, **BUILD44_BLOBS}
 NEW_FILES = (CE + "include/compositionengine/ThimsyYuv420.h",
              CE + "include/compositionengine/impl/ThimsyYuv420Converter.h",
-             CE + "src/ThimsyYuv420Converter.cpp", SF + "GammaDpuBypass.h", SF + "GammaVsyncWatch.h")
+             CE + "src/ThimsyYuv420Converter.cpp", SF + "GammaDpuBypass.h", SF + "GammaVsyncWatch.h",
+             SF + "GammaMonitorWatch.h")
 REL_ARRANGEMENT = "frameworks/base/services/core/java/com/android/server/display/GammaosScreenArrangement.java"
 
 

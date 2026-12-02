@@ -169,6 +169,47 @@ Owner report from test 43: in Dual Screen, touch on the Cube's screen did nothin
 - Targeted tests pass: test_ime_owner 5, with test_dual_screen, test_dual_switch, test_screen_arrangement and test_sync_patch (50 in all). The quick suite ran 644 tests: all passed (61 skipped).
 - Not run: nothing on a Cube (TODO.md), and no Android framework test (atest) in the AOSP tree.
 
+## dualscreens: a monitor that keeps a frozen frame or stays black (TODO.md, "Dual Screen display fixes (build 44)")
+
+Owner report from test 43: (1) in Dual Screen with Main Screen = Built-in Screen, the monitor (then the second screen) kept showing a frozen last image until Main Screen went back to the monitor. (2) Once, Dual Screen to Docked left the monitor black until the dock was plugged in again.
+
+### dualscreens-1: why the monitor froze (bug 1)
+- Cause: the vendor composer commits nothing for a display with no layers. It returns "No job to commit" (ERR_NO_JOB) and gives no present fence, so the display controller keeps scanning out the last frame. With the Cube's screen main, Nano draws nothing on the monitor by design (fix-dualscreen2-5: "the monitor shows only the Android app there, black without one"), and no secondary home starts there (dualswitch-1). With no app on the monitor it had no layer at all, so it kept the main screen's last frame from before the swap.
+- Checked in the composer's code (`SprdExternalDisplayDevice::commit` in `hwcomposer.unisoc.so`, from out/.dock/work/dpmodes-composer/hwc.dis): it refuses a frame when its layer count is 0 ("No Job to commit, totalLayerCount") or when the display is blanked (its power mode OFF). The count is the frame's layers, not the client target, so a client target alone would not help.
+- The same happens elsewhere: a game that closed while Nano's monitor layer was hidden (test 43, dualswitch-2), and the first second of a game's start (test 43: 64 frames at 60 Hz).
+
+### dualscreens-2: an empty monitor gets one black layer after 2 s
+- Chosen: SurfaceFlinger gives a monitor that has had no layer for 2 s one opaque black colour layer, under all other layers of its layer stack. It goes as soon as anything else shows there. An opaque app over the whole monitor hides it, so the composer never gets it beside an app (no extra layer on the display controller). This is the "black without one" of fix-dualscreen2-5.
+- Why 2 s: a game's start leaves the monitor empty for about 1 s. Its last frame stays for that time, as before, so a game start shows no black flash.
+- Only a monitor that is switched on, enabled and not mirroring the panel. The panel is unchanged: Nano owns it, and while its layer is hidden over a game the panel keeps Nano's last frame, as in test 43.
+- Not chosen: a Nano surface on the monitor as the second screen (fix-dualscreen2-5 left it out because of multi-layer composition on DPU1, and Nano's second-screen surfaces are made for a 720x720 panel); a black layer from WindowManager (it would sit in the same layer stack as Nano's root layers on the panel, and miss the moments between a swap and WindowManager's own update).
+- To change: `kEmptyHold` in GammaMonitorWatch.h; `gammaPrepareBackdrops`, `gammaAddBackdrops` and `gammaAfterBackdrops` in SurfaceFlinger.cpp.
+
+### dualscreens-3: what the captures show about Dual Screen to Docked (bug 2)
+- The captures (lockup cap-*-131930, logcat-130413) do not contain the black monitor. They contain four switches between Dual Screen and Docked (13:02:10, 13:02:52, 13:22:27, 13:22:32). At each one the panel is switched off or on ("Setting power mode 0/2 on display 0", 400 to 670 ms in the composer). The bursts of "No job to commit" around 13:20:00, 13:22:26 and 13:22:32 came from the panel, which had no layer while Nano moved its menu: no "Invalid present fence" came with them, so the pacesetter (the monitor) presented normally. The run after 13:02:53 came from the monitor, empty once hakuX was gone (dualswitch-3). The DisplayPort driver logged nothing at the switches, and the monitor kept its mode (no setDesiredMode).
+- "Trying to change power mode on inactive display" is the stock foldable warning for the panel beside the active monitor. It is harmless and no longer logged since dualswitch-3.
+- Three ways a switch can leave the monitor with no new frame, from the code: (a) the composer refuses every frame because it thinks the monitor is blanked (its blank flag), (b) the display controller takes frames but never shows them (no vblank, so the present fences never signal; the panel's power-off also turns PIXELPLL off, which every DP mode runs from: dp_modes_feasibility.md, though tests A1 and B4 saw no effect), (c) its vsync stops (gammaCheckMonitorVsync then paced it from predicted vsync until it was unplugged). Only a replug cleared each of them, as in the report.
+- Not found: which of them happened in test 43.
+
+### dualscreens-4: a monitor that shows nothing is switched off and on
+- Chosen: SurfaceFlinger switches a monitor off and on at the composer, as a sleep and a wake do, when (a) the composer gave no present fence for 120 frames in a row that had a layer, (b) a present fence is still unsignalled 2 s after its frame, with 30 more frames presented after it, or (c) its vsync watchdog would give its vsync up while its frames don't reach the screen either (a present fence pending 2 s, with no later frames needed, since SurfaceFlinger may hold them back behind it, or the run of refused frames). A monitor whose vsync stops but whose frames reach the screen is paced from predicted vsync, as before. With the composer fix's SLEEP, off and on stops and restarts DPU1 with its clocks set up, as at a plug-in; off and on clears the composer's blank flag either way. Android's power state is not touched. A new vsync grace starts, vsync is asked for again, and the monitor gets a full frame.
+- At most 2 tries, 10 s apart. 5 s of frames that reach the screen give the tries back. Not during a vsync grace (the first seconds after a mode change, a plug-in or a power-on), when a monitor retrains and shows nothing for a moment. A composer that signals a fence only when the next frame replaces it is not taken for (b) while nothing changes (the 30 frames).
+- The panel's power-off (Dual Screen to Docked) now also asks for a frame at once, so a monitor that shows nothing is noticed on the next frame, not at the next input.
+- The composer refuses a power mode for a monitor it has seen unplugged (`mInit` false), so a try during an unplug does nothing there.
+- Other choice: only log it. Then a black monitor still needs a replug.
+- To change: the constants in GammaMonitorWatch.h (`kMaxTries` 0 turns the recovery off); `gammaWatchPresent`, `gammaCheckMonitorFrames`, `gammaRecoverMonitor` and the `recover` list in `gammaCheckMonitorVsync` (SurfaceFlinger.cpp).
+
+### dualscreens-5: not changed
+- The panel showing Nano's last frame while its layer is hidden over a game (dualscreens-2).
+- The kernel: whether the panel's VPU power domain turning PIXELPLL off can stop DPU1 is still open (dp_dock_findings.md R-04, Q-04). A driver change (DPU1 holding the PLL) needs a device test first.
+- Moving the composer's power calls off SurfaceFlinger's main thread (dualswitch-4).
+
+### dualscreens-6: what was checked here
+- SurfaceFlinger.cpp passes the AOSP build's own clang command (`-fsyntax-only`, with `-Wthread-safety -Wconversion -Werror`), with the same 10 old warnings and no new one. The patch applies to the base with `git apply --cached` and gives the intended tree; only SurfaceFlinger.cpp, SurfaceFlinger.h and the new GammaMonitorWatch.h differ.
+- tests/unit/test_surfaceflinger_monitor.py runs GammaMonitorWatch.h on the host (13 cases: the 2 s hold through a game start, black for an empty monitor, the backdrop going, no backdrop off or mirroring, refused frames, the pending fence needing time and later frames, a stopped vsync alone being no stall, the tries and their reset) and checks the wiring in the patch. test_surfaceflinger_yuv420.py has the new blobs; test_surfaceflinger_vsync.py and test_surfaceflinger_bypass.py follow the new call and include.
+- Targeted tests pass: test_surfaceflinger_monitor 10, test_surfaceflinger_vsync 4, test_surfaceflinger_yuv420 5, test_surfaceflinger_bypass 6, test_dual_switch 7, test_dual_screen 24, test_screen_arrangement 10, test_sync_patch 4, test_ime_owner 5. The quick suite ran 654 tests: all passed (61 skipped).
+- Not run: nothing on a Cube (TODO.md), and no SurfaceFlinger build or atest in the AOSP tree.
+
 ## merge: the build 44 merge (scrape-skip, edid1440, dualswitch on nano-144 6e8b2f3)
 
 ### merge-1: an EDID_1440=0 build has no marker either

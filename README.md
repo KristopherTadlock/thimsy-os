@@ -2043,6 +2043,17 @@ screen. Main Screen and Controller Focus (below) change that.
   instead of showing the game's last frame. At 120 Hz the monitor still
   paces both screens; whether 120 Hz or 60 Hz is smoother in Dual Screen is
   not known yet (TODO.md, Dual Screen switch over a game, step 10).
+- **A monitor with nothing on it** turns black after 2 s. Before, it kept its
+  last frame: with the Cube's screen main and no app on the monitor, or when
+  a game closed while Nano's menu was on the Cube's screen. A game's start
+  still keeps the last frame for its first second.
+- **A monitor that shows nothing at all** (the composer refuses its frames,
+  or its frames never reach the screen) is switched off and on, as a sleep
+  and a wake do. This happens at most twice, 10 s apart, and
+  not in the first seconds after a mode change, a plug-in or a power-on.
+  Test 43 once left the monitor black after Dual Screen to Docked until the
+  dock was plugged in again. The log says "GammaOS: monitor ... shows
+  nothing".
 - **Unplugging:** with the monitor as main screen, the monitor's game or app
   comes back to the Cube's screen with the controller. An app on the Cube's
   screen closes, so it doesn't land over the game. With the Cube's screen
