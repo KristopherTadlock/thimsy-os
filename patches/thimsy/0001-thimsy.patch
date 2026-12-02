@@ -36965,10 +36965,10 @@ index 38089f122b6..6624ca35a6f 100644
  
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMonitorMode.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMonitorMode.cpp
 new file mode 100644
-index 00000000000..110dc746b03
+index 00000000000..2e59fb0c5d9
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuMonitorMode.cpp
-@@ -0,0 +1,658 @@
+@@ -0,0 +1,664 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -37270,13 +37270,18 @@ index 00000000000..110dc746b03
 +// mode that is no entry's (1080p at 50 Hz, kept with an earlier build's Refresh Rate) is a choice of
 +// its own in its place, so X on the mode the monitor runs at changes nothing. Auto's row names what
 +// Auto runs the monitor at, and the entry at the monitor's own resolution (from its EDID, as
-+// system_server's list reports it) says "(native)". The cursor starts on
-+// what the monitor runs at (on Auto when that is Auto); moving it changes nothing (a switch blanks
-+// the monitor for a second or more).
++// system_server's list reports it) says "(native)". A mode is listed once: the entry Auto runs at is
++// left out, as Auto's row names it (monmode::withoutAuto; on a 1440p monitor "Auto (2560 x 1440)",
++// no "2560 x 1440 (native)" below it). The cursor starts on
++// what the monitor runs at (on Auto when that is Auto, or a kept mode that is Auto's); moving it
++// changes nothing (a switch blanks the monitor for a second or more).
 +void NanoMenu::monitorModeChooser(const monmode::List& list) {
 +    const std::vector<monmode::Mode> modes = monmode::offered(list.modes, externalDisplayMode() == "dual");
 +    const monmode::Mode cur = list.held.valid() ? list.held : list.active;
-+    mMonModeChoices = monmode::entryChoices(modes, list.why != "auto" ? cur : monmode::Mode());
++    const std::vector<monmode::Mode> all = monmode::entryChoices(modes, list.why != "auto" ? cur : monmode::Mode());
++    int native = -1;
++    mMonModeChoices = monmode::withoutAuto(all, list.autoMode,
++                                           monmode::nativeIndex(all, list.nativeWidth, list.nativeHeight), &native);
 +    mMonModeHeld = cur;
 +    mMonModeHeldWhy = list.why;
 +    mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
@@ -37292,7 +37297,6 @@ index 00000000000..110dc746b03
 +    else
 +        mPs3DlgOptions.push_back("Auto");
 +    mPs3DlgSwatch.push_back(-1);
-+    const int native = monmode::nativeIndex(mMonModeChoices, list.nativeWidth, list.nativeHeight);
 +    for (size_t i = 0; i < mMonModeChoices.size(); i++) {
 +        const std::string label = modeLabel(mMonModeChoices[i]);
 +        mPs3DlgOptions.push_back((int)i == native ? nativeWords(label) : label);
@@ -37318,6 +37322,8 @@ index 00000000000..110dc746b03
 +        return;
 +    }
 +    if (sel == 0) {   // Auto: what system_server picks, so no trial
++        // A kept mode that is Auto's is listed only as Auto: this drops it from the store, and the
++        // monitor stays at that mode.
 +        if (mMonModeHeldWhy != "auto") monitorModeCall(MMC_AUTO, "auto");
 +        return;
 +    }
@@ -64017,10 +64023,10 @@ index a0824b29e6e..ad452c1382d 100644
      }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMonitorMode.cpp b/frameworks/base/cmds/gammaos-nano/NanoMonitorMode.cpp
 new file mode 100644
-index 00000000000..c4ad66e2831
+index 00000000000..d9fb461349b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMonitorMode.cpp
-@@ -0,0 +1,245 @@
+@@ -0,0 +1,256 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -64260,6 +64266,17 @@ index 00000000000..c4ad66e2831
 +    return best;
 +}
 +
++std::vector<Mode> withoutAuto(const std::vector<Mode>& choices, const Mode& autoMode, int native, int* nativeOut) {
++    std::vector<Mode> out;
++    *nativeOut = -1;
++    for (size_t i = 0; i < choices.size(); i++) {
++        if (sameMode(choices[i], autoMode)) continue;
++        if ((int)i == native) *nativeOut = (int)out.size();
++        out.push_back(choices[i]);
++    }
++    return out;
++}
++
 +std::string sizeText(const Mode& m) {
 +    return std::to_string(m.width) + " x " + std::to_string(m.height);
 +}
@@ -64268,10 +64285,10 @@ index 00000000000..c4ad66e2831
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMonitorMode.h b/frameworks/base/cmds/gammaos-nano/NanoMonitorMode.h
 new file mode 100644
-index 00000000000..11bc3ad3ccb
+index 00000000000..386bebd3b1d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMonitorMode.h
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,117 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -64378,6 +64395,12 @@ index 00000000000..11bc3ad3ccb
 +// with the rate nearest 60 Hz, the first of two as near; -1 when none has that size or the size is
 +// unknown (0). One mark only, so a 4K TV marks 4K60 (4:2:0), not 4K30 as well.
 +int nativeIndex(const std::vector<Mode>& choices, int width, int height);
++
++// Output Resolution's choices below Auto: choices without those at Auto's mode (sameMode as
++// autoMode; autoMode invalid keeps them all). Auto's row names that mode ("Auto (2560 x 1440)"), so
++// no size is listed twice. native is nativeIndex's mark in choices; *nativeOut gets its index in the
++// result, -1 when that choice was Auto's (the mark then goes nowhere: Auto runs the native size).
++std::vector<Mode> withoutAuto(const std::vector<Mode>& choices, const Mode& autoMode, int native, int* nativeOut);
 +
 +std::string sizeText(const Mode& m);   // "2560 x 1440"
 +
@@ -170400,10 +170423,10 @@ index 00000000000..da9a2ffc7ae
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoMonitorMode_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMonitorMode_test.cpp
 new file mode 100644
-index 00000000000..ebf4e13ec49
+index 00000000000..b4cc721dcf2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMonitorMode_test.cpp
-@@ -0,0 +1,253 @@
+@@ -0,0 +1,300 @@
 +#include <gtest/gtest.h>
 +
 +#include "NanoMonitorMode.h"
@@ -170656,6 +170679,53 @@ index 00000000000..ebf4e13ec49
 +    EXPECT_EQ(monmode::nativeIndex({mode("3840x2160@30"), mode("3840x2160@60")}, 3840, 2160), 1);
 +    EXPECT_EQ(monmode::nativeIndex({mode("1920x1080@60"), mode("1920x1080@59.94")}, 1920, 1080), 0);   // the first
 +    EXPECT_EQ(monmode::nativeIndex({}, 1920, 1080), -1);
++}
++
++// res1440row (build 44): Auto's row names the mode Auto runs at, so that entry is not listed again.
++TEST(MonitorMode, ListsAutosModeOnce) {
++    const monmode::Mode none;
++    int native = 99;
++    // A 1440p monitor: "Auto (2560 x 1440)", then 1920 x 1080 and 1280 x 720; the native entry was
++    // Auto's, so no row says "(native)".
++    const auto qhd = monmode::entryChoices({mode("2560x1440@60"), mode("1920x1080@60"), mode("1280x720@60")}, none);
++    ASSERT_EQ(monmode::nativeIndex(qhd, 2560, 1440), 0);
++    EXPECT_EQ(texts(monmode::withoutAuto(qhd, mode("2560x1440@60"), 0, &native)),
++              (std::vector<std::string>{"1920x1080@60", "1280x720@60"}));
++    EXPECT_EQ(native, -1);
++    // Auto within half a hertz of the entry is the same mode.
++    EXPECT_EQ(texts(monmode::withoutAuto(qhd, mode("2560x1440@59.95"), 0, &native)),
++              (std::vector<std::string>{"1920x1080@60", "1280x720@60"}));
++    // A 4K TV: Auto runs 1080p60, so 1920 x 1080 goes; 4K30 keeps "(native)" (this list has no 4K60).
++    monmode::List l;
++    ASSERT_TRUE(monmode::parseList(kList, &l));
++    const auto tv = monmode::entryChoices(l.modes, none);   // 4K30, 1440p, 1080p120, 1080p, 720p
++    EXPECT_EQ(texts(monmode::withoutAuto(tv, l.autoMode, 0, &native)),
++              (std::vector<std::string>{"3840x2160@30", "2560x1440@60", "1920x1080@120", "1280x720@60"}));
++    EXPECT_EQ(native, 0);
++    // A mark after Auto's entry moves up one.
++    monmode::withoutAuto(tv, mode("2560x1440@60"), 4, &native);
++    EXPECT_EQ(native, 3);
++    // A 1080p 120 Hz monitor: Auto runs 1080p60; the mark does not move to 1080p 120Hz.
++    const auto fast = monmode::entryChoices({mode("1920x1080@120"), mode("1920x1080@60")}, none);
++    ASSERT_EQ(monmode::nativeIndex(fast, 1920, 1080), 1);
++    EXPECT_EQ(texts(monmode::withoutAuto(fast, mode("1920x1080@60"), 1, &native)),
++              (std::vector<std::string>{"1920x1080@120"}));
++    EXPECT_EQ(native, -1);
++    // No Auto mode (an older framework), or one not offered (below 50 Hz in Dual Screen): all stay.
++    EXPECT_EQ(texts(monmode::withoutAuto(tv, none, 2, &native)), texts(tv));
++    EXPECT_EQ(native, 2);
++    EXPECT_EQ(texts(monmode::withoutAuto(tv, mode("1920x1080@24"), -1, &native)), texts(tv));
++    EXPECT_EQ(native, -1);
++    // A kept mode that is Auto's is left out too: the cursor starts on Auto (indexOf finds none).
++    const auto kept = monmode::entryChoices(l.modes, l.held);   // held 2560x1440@60 user
++    const auto rows = monmode::withoutAuto(kept, mode("2560x1440@60"), -1, &native);
++    EXPECT_EQ(monmode::indexOf(rows, l.held, false), -1);
++    // A kept mode that is no entry's and is Auto's (1080p at 50 Hz): listed once, as Auto.
++    const auto odd = monmode::entryChoices(l.modes, mode("1920x1080@50"));
++    EXPECT_EQ(monmode::indexOf(odd, mode("1920x1080@50"), false), 4);
++    EXPECT_EQ(monmode::indexOf(monmode::withoutAuto(odd, mode("1920x1080@50"), -1, &native), mode("1920x1080@50"), false),
++              -1);
++    EXPECT_TRUE(monmode::withoutAuto({}, mode("1920x1080@60"), -1, &native).empty());
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoNdsBanner_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoNdsBanner_test.cpp
 new file mode 100644

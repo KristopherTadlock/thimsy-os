@@ -60,7 +60,8 @@ the Cube yet (see "Build 43" at the end). It changes the test 42 rule "Auto is 1
     `monitorMode` passes it on. A trial and a stored mode still win.
   - `cmd display gammaos-monitor-mode list` prints `native WxH` (the cropped size) or `native none`.
   - Nano: Output Resolution marks the entry at that size "(native)" (`monmode::nativeIndex`: one entry, the one nearest 60 Hz),
-    and its description says the new rule. Auto's row already named what Auto picks.
+    and its description says the new rule. Auto's row already named what Auto picks. Build 44 (res1440row) lists that
+    entry only as Auto's row, so the mark shows only when Auto runs another size (a 4K TV's 4K60 (4:2:0)).
   - SELinux: `allow system_server sysfs:file r_file_perms;` in `private/system_server.te`. It goes against AOSP's
     `sysfs:file` neverallow for core domains; the build ignores neverallows (OWNER_DECISIONS_43.md, autores-7).
   - A guard (review): an Auto mode the native step picked gets the applying marker a stored mode gets. The markers left
@@ -93,10 +94,11 @@ the Cube yet (see "Build 43" at the end). It changes the test 42 rule "Auto is 1
      (on a permissive boot a denial would still be logged, with `permissive=1`).
   2. KTC H27S17, after Forget Monitor Resolutions: logcat has `GammaOS: the monitor's EDID preferred mode is 2560x1440@59.95...`;
      `cmd display gammaos-monitor-mode list` shows `native 2560x1440` and `held 2560x1440@60 auto`; the picture is 1440p60.
-     Output Resolution shows "Auto (2560 x 1440)" and "2560 x 1440 (native)".
+     Output Resolution shows "Auto (2560 x 1440)" and no other 2560 x 1440 row (build 44, res1440row: each mode once).
   3. Hisense 6Series65: `native 3840x2160`, `held 1920x1080@60 auto`; "4K60 (4:2:0) (native)" is listed. Choose 4K60 (4:2:0),
      Keep, unplug and plug in again: it stays at 4K60. Forget Monitor Resolutions: back to 1920 x 1080.
-  4. A 1080p monitor: Auto 1920 x 1080 at 60 Hz, "1920 x 1080 (native)". A 1080p monitor faster than 60 Hz: still 60 Hz.
+  4. A 1080p monitor: Auto 1920 x 1080 at 60 Hz, "Auto (1920 x 1080)" with no other 1920 x 1080 row (build 44). A 1080p
+     monitor faster than 60 Hz: still 60 Hz.
   5. On the H27S17 choose 1920 x 1080 and Keep; unplug and plug in again: `held 1920x1080@60 user`.
   6. Dual Screen with each monitor: the same Auto picks; nothing under 50 Hz is listed.
   7. An ultrawide, if one is at hand: Auto 2560 x 1440 (3440 x 1440) or 1920 x 1080 (2560 x 1080), at 60 Hz, with bars or stretched.

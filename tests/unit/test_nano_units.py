@@ -280,6 +280,7 @@ class HostTests(util.TestCase):
     def test_monitor_mode(self):
         proc = self.build_and_run("monitor_mode")
         self.assertIn("[       OK ] MonitorMode.ReadsTheList\n", proc.stdout)
+        self.assertIn("[       OK ] MonitorMode.ListsAutosModeOnce\n", proc.stdout)
 
     def test_emusync(self):
         """Emulator settings kept on the card: the Cube's 36-character card id is a volume id and is
@@ -471,6 +472,23 @@ class MonitorModeDialogs(util.TestCase):
             body = text[start:text.index("\n}\n", start)]
             reset = body.index("mPs3DlgDualScreen = false; mPs3DlgDualScreenPkg.clear();")
             self.assertLess(reset, body.index("mPs3DlgActive = true;"), name)
+
+    def test_auto_mode_listed_once(self):
+        """Item res1440row (build 44): Output Resolution lists each mode once. The entry Auto runs at is
+        left out below Auto's row, which names it ("Auto (2560 x 1440)"), and the "(native)" mark is
+        taken from the whole list, so it never moves to another rate at the native size. The choices
+        X picks from are the rows shown."""
+        text, = nano_sources(["NanoMenuMonitorMode.cpp"], util.slurp(PATCH, text=True))
+        self.assertIsNotNone(text)
+        start = text.index("void NanoMenu::monitorModeChooser(")
+        body = text[start:text.index("\n}\n", start)]
+        self.assertIn("    mMonModeChoices = monmode::withoutAuto(all, list.autoMode,\n"
+                      "                                           monmode::nativeIndex(all, list.nativeWidth, "
+                      "list.nativeHeight), &native);\n", body)
+        self.assertIn("mPs3DlgOptions.push_back(autoWords(modeLabel(list.autoMode)));", body)
+        self.assertIn("mPs3DlgOptions.push_back((int)i == native ? nativeWords(label) : label);", body)
+        self.assertNotIn("nativeIndex(mMonModeChoices", body)
+        self.assertLess(body.index("withoutAuto("), body.index("for (size_t i = 0; i < mMonModeChoices.size(); i++)"))
 
     def test_x_and_o_answer_only_the_prompt(self):
         """Other dialogs close the Dual-Screen App prompt without clearing its flag too (a power hold,

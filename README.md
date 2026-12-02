@@ -1810,14 +1810,17 @@ that order (2560 x 1440, 1920 x 1080 and 1280 x 720 at 60 Hz; a rate within
 1 Hz counts, so 59.94 Hz is 60). The driver offers only one 2560 x 1440: the
 monitor's own timing when its EDID lists one the Cube can drive (59.95 Hz on
 the KTC H27S17 and the Dell AW3423DW), else the driver's 59.93 Hz; Android
-sees both as 60 Hz, so Auto and a kept choice are the same either way. (Auto's
-row names what Auto runs, so on a 1440p monitor it reads "Auto (2560 x
-1440)" above the "2560 x 1440 (native)" entry.) In Dual Screen 4K30 isn't listed (below). Auto, the default, runs the
+sees both as 60 Hz, so Auto and a kept choice are the same either way. Each
+mode is listed once: Auto's row names what Auto runs, and that entry is not
+listed again, so a 1440p monitor shows "Auto (2560 x 1440)" and no other
+2560 x 1440 row. In Dual Screen 4K30 isn't listed (below). Auto, the default, runs the
 monitor at its own resolution: the size of the first detailed timing in its
 EDID (read from `/sys/class/drm/card0-DP-1/edid` when it connects, and used
 only when the EDID's maker and product code are the monitor's), at the rate
 nearest 60 Hz that the Cube offers at that size, 50 Hz or more. Auto's row
-names what Auto picks, and the entry at that size says "(native)". A native
+names what Auto picks. When Auto does not run the monitor's own size (a 4K
+TV, below), the entry at that size says "(native)". A kept mode that is
+Auto's shows as Auto; choosing Auto there forgets it and keeps the picture. A native
 4K monitor or TV (3840 or 4096 x 2160) gets 1920 x 1080 at 60 Hz instead: it
 scales evenly into 4K and games keep their speed; 4K60 (4:2:0) and 4K30 stay
 in the list. A panel wider than 16:9 counts as 16:9 at its own height:

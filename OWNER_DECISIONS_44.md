@@ -86,7 +86,7 @@ Where a fix, a request or a plan left a decision open, build 44 uses the option 
 
 ### edid1440-6: nothing changes in Android, the composer or Nano
 - Chosen: no change. The driver gives the mode vrefresh 60 and the composer reports that integer, so Android sees 2560x1440 at 60 Hz either way. Auto, the kept mode per monitor (`2560x1440@60`), Output Resolution's one 2560 x 1440 entry and the single-layer rule for modes wider than 1920 behave as before.
-- Please check: the driver already gave the Dell only one 2560x1440 mode; this change picks its timing. Output Resolution still shows two rows that name 1440p on a 1440p monitor: "Auto (2560 x 1440)" and "2560 x 1440 (native)". If those two rows were what "a single 1440p option" meant, that needs a Nano change too (for example, no size in Auto's row when it is the native entry's). Not made here.
+- Please check: the driver already gave the Dell only one 2560x1440 mode; this change picks its timing. Output Resolution still shows two rows that name 1440p on a 1440p monitor: "Auto (2560 x 1440)" and "2560 x 1440 (native)". If those two rows were what "a single 1440p option" meant, that needs a Nano change too (for example, no size in Auto's row when it is the native entry's). Not made here. Answered: the owner wants one row; done as item res1440row (res1440row-1 to 4).
 - To change: nothing to change unless the composer's exact-rate patch (refresh_matching_plan.md phase 7) is applied; then Android would see 59.95 Hz, which still counts as 60 within 1 Hz.
 
 ## dualswitch: switching to Dual Screen over a game (TODO.md, "Dual Screen switch over a game (build 44)")
@@ -209,6 +209,30 @@ Owner report from test 43: (1) in Dual Screen with Main Screen = Built-in Screen
 - tests/unit/test_surfaceflinger_monitor.py runs GammaMonitorWatch.h on the host (13 cases: the 2 s hold through a game start, black for an empty monitor, the backdrop going, no backdrop off or mirroring, refused frames, the pending fence needing time and later frames, a stopped vsync alone being no stall, the tries and their reset) and checks the wiring in the patch. test_surfaceflinger_yuv420.py has the new blobs; test_surfaceflinger_vsync.py and test_surfaceflinger_bypass.py follow the new call and include.
 - Targeted tests pass: test_surfaceflinger_monitor 10, test_surfaceflinger_vsync 4, test_surfaceflinger_yuv420 5, test_surfaceflinger_bypass 6, test_dual_switch 7, test_dual_screen 24, test_screen_arrangement 10, test_sync_patch 4, test_ime_owner 5. The quick suite ran 654 tests: all passed (61 skipped).
 - Not run: nothing on a Cube (TODO.md), and no SurfaceFlinger build or atest in the AOSP tree.
+
+## res1440row: each mode once in Output Resolution (TODO.md, "Output Resolution: each mode once (build 44)")
+
+Owner request (2026-12-01): "Only a single 1440p option should be shown." On a 1440p monitor Output Resolution listed "Auto (2560 x 1440)" and "2560 x 1440 (native)" (edid1440-6).
+
+### res1440row-1: the entry Auto runs at goes into Auto's row
+- Chosen: Auto stays the first row and still names what Auto runs ("Auto (2560 x 1440)"). The entry at that mode (the same size, within 0.5 Hz) is left out below it. So a 1440p monitor lists "Auto (2560 x 1440)", 1920 x 1080 and 1280 x 720, and a 4K TV lists "Auto (1920 x 1080)" with no separate 1920 x 1080. This holds for every mode, not only 1440p. When Auto's mode is not offered (an older framework without the `auto` line, or a rate Dual Screen hides), nothing is left out, as before.
+- Other choice: keep both rows, with Auto's row reading just "Auto" when its mode is listed. Then two rows still lead to 1440p, and Auto's row no longer says what it runs.
+- To change: `monmode::withoutAuto` (NanoMonitorMode.cpp) and its call in `monitorModeChooser` (NanoMenuMonitorMode.cpp).
+
+### res1440row-2: the "(native)" mark
+- Chosen: the mark is still worked out on the whole list (autores-5), then follows its entry. When that entry is Auto's, no row says "(native)": Auto's description already says it uses the monitor's own resolution. The mark never moves to another rate at the native size, so a 1080p 120 Hz monitor does not get "1080p 120Hz (native)". A 4K TV keeps "4K60 (4:2:0) (native)".
+- Other choice: "Auto (2560 x 1440) (native)". It is longer and would need a new fit check in 21 languages.
+- To change: the `native` argument of `monmode::withoutAuto`.
+
+### res1440row-3: a kept mode that is Auto's
+- Chosen: a mode kept per monitor that is the same as Auto's (a `2560x1440@60` kept in tests 42 or 43) is listed only as Auto, and the cursor starts on Auto. X on Auto then sends `auto` as before: system_server drops the kept mode, and the monitor stays at the same mode. So a mode the same as Auto's can no longer be kept from Nano; it only matters if Auto's pick changes later (for example after a crash turns the native step off, autores guard). The External Display row still shows a kept mode without "Auto", as before, until Auto is chosen.
+- The mode store, the 15 s trial, Keep and Revert, Auto and Forget Monitor Resolutions in system_server are unchanged. `cmd display gammaos-monitor-mode try` can still keep any offered mode.
+- Other choice: X on Auto with a kept mode that is Auto's does nothing. Then the kept mode could only be cleared with Forget Monitor Resolutions.
+- To change: the `sel == 0` branch of `monitorModeChosen`.
+
+### res1440row-4: no new text
+- The rows use the strings they had ("Auto (%s)", "%s (native)", the entry labels), so no translation changed and the fit checks in tests/unit/test_text_fit.py still cover them.
+- Checked here: NanoMenuMonitorMode.cpp and NanoMonitorMode.cpp pass Nano's AOSP clang `-fsyntax-only` with no error or warning. The new gtest `MonitorMode.ListsAutosModeOnce` (NanoMonitorMode_test.cpp) runs on the host through tests/unit/test_nano_units.py, which also checks the chooser's wiring. Not run on a Cube (TODO.md).
 
 ## merge: the build 44 merge (scrape-skip, edid1440, dualswitch on nano-144 6e8b2f3)
 
