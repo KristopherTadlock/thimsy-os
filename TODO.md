@@ -435,6 +435,17 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
 - [ ] Optional: option 4 (SeedlessDS layout per mode at launch, opt-in); option 5 (upstream requests: proportional variant fallback, "Built-in Screen" prefix match).
 - **(decide)** The plan's §8 D3-D9 (D1 and D2 taken as recommended in build 43, D6 left for the owner's buttons). First: D4 (ship reference layouts).
 
+### Dolphin from source (owner report from build 43): test APK built, not tried on the Cube
+- **Why:** in build 43 Dolphin misbehaves, for example F-Zero GX draws wrongly on every GPU driver and on both renderers. Thimsy ships upstream's 2609-197 (`41799046d`). `tools/dolphin` builds master at `c241bf33a` (2609-332), which also lets Dolphin load custom Vulkan drivers on Mali (README "Dolphin from source").
+- [x] The test APK: `out/dolphin/dolphin-2609-332-c241bf3-thimsy1-debug.apk`, Dolphin's debug build type. It installs as `org.dolphinemu.dolphinemu.debug` ("Dolphin Debug") beside Thimsy's Dolphin; the installed Dolphin and its data are not touched.
+- [ ] On the device, A/B:
+  - Install it from the PC: `adb install -r out/dolphin/dolphin-2609-332-c241bf3-thimsy1-debug.apk` (sha256 `55c947fdf3c9fd2a5f83b69eb91f81f8d3349b8e651421da98009c2dfb527c40`). It shows in the app drawer as "Dolphin Debug".
+  - Give it the games folder and the same settings as the shipped Dolphin: renderer, GPU driver, resolution, the controller. It starts with Dolphin's defaults, not Thimsy's, and Nano does not launch it.
+  - Run the same game on both, first F-Zero GX, on Vulkan and on OpenGL, and on each GPU driver (Mali, PanVK, and in Dolphin Debug a custom driver from `/sdcard/GPU Drivers/`).
+  - Note for each run: the app, renderer and driver, whether it draws right, the speed (Dolphin's FPS and speed overlay), and any crash. A `logcat` of a wrong or crashing run helps.
+  - When done, uninstall it: `adb uninstall org.dolphinemu.dolphinemu.debug`. This deletes only Dolphin Debug's data.
+- [ ] If the new build fixes it: patches if needed, the release variant signed with Thimsy's key, the mirror, and Dolphin's line in `mods/added-apps.txt` (README "Dolphin from source", steps 1 to 3). **(decide)** An APK with Thimsy's key can't update the installed Dolphin (signed with Dolphin's key): ship it anyway (it replaces Dolphin on a Full install) or wait for an upstream build with the fix?
+
 ## Android launcher
 
 ### Thimsy Home: Nano as an installable Android home app (android_launcher_plan.md): not started (user request, 2026-11-24)

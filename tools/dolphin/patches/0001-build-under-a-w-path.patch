@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thimsy OS
+Date: Tue, 1 Dec 2026 12:00:00 +0000
+Subject: [PATCH] CMake: build in a folder whose path starts with /w
+
+dolphin_disable_warnings drops each compile option that starts with
+"/W", "/w", "-W" or "-w". Externals/implot passes
+"-include <its folder>/implot_isnan_fix.h" in a generator expression,
+which CMake keeps as two list items, the second "<path>>". When the
+source folder's path starts with /w (for example /workspaces/... in a
+Docker or Dev Container build), that item was taken for a warning flag
+and dropped, so clang got the broken "$<1:-include" and the build
+stopped.
+
+A warning flag has no further "/" after its first character, so a path
+is kept. Builds elsewhere get the same compile options as before.
+---
+ CMake/DolphinDisableWarnings.cmake | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/CMake/DolphinDisableWarnings.cmake b/CMake/DolphinDisableWarnings.cmake
+index 72539ef10d..cab58e6b06 100644
+--- a/CMake/DolphinDisableWarnings.cmake
++++ b/CMake/DolphinDisableWarnings.cmake
+@@ -2,8 +2,10 @@ function(dolphin_disable_warnings target)
+   get_target_property(target_flags ${target} COMPILE_OPTIONS)
+   set(new_flags)
+   foreach(flag IN LISTS target_flags)
+-    # all warning flags start with "/W" or "/w" or "-W" or "-w"
+-    if (NOT flag MATCHES "^[-/][Ww]")
++    # all warning flags start with "/W" or "/w" or "-W" or "-w", and have no
++    # further "/": a path such as "/workspaces/..." (the second half of a
++    # generator expression, as in Externals/implot) is no flag
++    if (NOT flag MATCHES "^[-/][Ww][^/]*$")
+       list(APPEND new_flags "${flag}")
+     endif()
+   endforeach()
+--
+2.43.0
+

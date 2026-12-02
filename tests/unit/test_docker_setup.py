@@ -1,5 +1,5 @@
-"""The Docker setup (compose.yaml, .devcontainer/, tools/hakux/Dockerfile) agrees with itself, the
-README and what scripts/build.sh needs. Static checks: no Docker needed."""
+"""The Docker setup (compose.yaml, .devcontainer/, tools/hakux/Dockerfile, tools/dolphin/Dockerfile)
+agrees with itself, the README and what scripts/build.sh needs. Static checks: no Docker needed."""
 import json
 import os
 import re
@@ -32,20 +32,25 @@ class DockerSetup(util.TestCase):
 
     def test_services(self):
         text = compose()
-        self.assertEqual(re.findall(r"^    build: (\S+)$", text, re.M), [".devcontainer", "tools/hakux"])
-        self.assertEqual(text.count('entrypoint: ["bash", ".devcontainer/as-owner.sh"]'), 2)
+        self.assertEqual(re.findall(r"^    build: (\S+)$", text, re.M), [".devcontainer", "tools/hakux", "tools/dolphin"])
+        self.assertEqual(text.count('entrypoint: ["bash", ".devcontainer/as-owner.sh"]'), 3)
         self.assertEqual(devcontainer()["build"]["dockerfile"], "Dockerfile")
         self.assertIn("--privileged", devcontainer()["runArgs"])
-        # The build loop-mounts images; hakux, unprivileged, needs SELinux labels off to read the checkout.
-        build, hakux = text.split("\n  hakux:\n")
+        # The build loop-mounts images; hakux and dolphin, unprivileged, need SELinux labels off to read
+        # the checkout.
+        build, rest = text.split("\n  hakux:\n")
+        hakux, dolphin = rest.split("\n  dolphin:\n")
         self.assertIn("\n    privileged: true\n", build)
-        self.assertIn('\n    security_opt: ["label=disable"]\n', hakux)
+        for service in (hakux, dolphin):
+            self.assertNotIn("privileged: true", service)
+            self.assertIn('\n    security_opt: ["label=disable"]\n', service)
         # docker stop gives the build time to clean up.
-        self.assertRegex(build, r"\n    stop_grace_period: \d+m\n")
-        self.assertRegex(hakux, r"\n    stop_grace_period: \d+m\n")
+        for service in (build, hakux, dolphin):
+            self.assertRegex(service, r"\n    stop_grace_period: \d+m\n")
 
     def test_images(self):
-        for path in (os.path.join(DEV, "Dockerfile"), os.path.join(util.ROOT, "tools", "hakux", "Dockerfile")):
+        for path in (os.path.join(DEV, "Dockerfile"), os.path.join(util.ROOT, "tools", "hakux", "Dockerfile"),
+                     os.path.join(util.ROOT, "tools", "dolphin", "Dockerfile")):
             text = util.slurp(path, text=True)
             # Google's Android tools are x86-64 only.
             self.assertRegex(text, r"(?m)^FROM --platform=linux/amd64 ubuntu:\d+\.\d+$", path)
