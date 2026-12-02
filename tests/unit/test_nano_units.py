@@ -2,7 +2,8 @@
 transfer (NanoUsbGuard), its monitor mode helper (NanoMonitorMode), its sync of
 emulator settings with the card (NanoEmuSync), its line breaking (NanoTextWrap) and dual screen
 mode's screen choice (NanoScreenChoice, a header only) and display target (NanoDisplayTarget), and
-what a boxart scrape asks the service for (NanoScrapePlan, a header only), with their AOSP unit tests
+what a boxart scrape asks the service for (NanoScrapePlan, a header only), and what waits while
+emulator files move to the microSD card (NanoMoveGate, a header only), with their AOSP unit tests
 (test/unit/*_test.cpp), built with g++ and run on the host against a small stand-in for GoogleTest
 (tests/fixtures/nano_gtest). So are the copy engine behind the microSD moves (NanoFileJob) with its
 end-to-end test (test/e2e), and where a move takes an emulator's files from (NanoAppFiles) with its
@@ -36,6 +37,7 @@ PROGRAMS = {
     "screenchoice": ("NanoScreenChoice.h", None, "test/unit/NanoScreenChoice_test.cpp"),
     "displaytarget": ("NanoDisplayTarget.h", "NanoDisplayTarget.cpp", "test/unit/NanoDisplayTarget_test.cpp"),
     "scrapeplan": ("NanoScrapePlan.h", None, "test/unit/NanoScrapePlan_test.cpp"),
+    "movegate": ("NanoMoveGate.h", None, "test/unit/NanoMoveGate_test.cpp"),
 }
 # Programs of several sources: the helpers (as Soong builds Nano, -Wextra on top) and the test.
 # NanoBiosUtil needs the BIOS catalogue, which needs OpenSSL and zlib (the host's OpenSSL 3 calls
@@ -168,7 +170,9 @@ class HostTests(util.TestCase):
         with why; games are left out and not counted; the room check counts only what is copied.
         The owner's card of test 42: Azahar's folder is the card's 3DS games folder, so it is on the
         card already and the move leaves it as it was; Azahar on internal storage moves only its own
-        folders. A card that fills up part way, no emulator that copies, and a folder that is missing."""
+        folders. A card that fills up part way, no emulator that copies, and a folder that is missing.
+        Item sdmovegate: the bytes the modal shows end at the total, and a big file counts as it is
+        written (a slow card is seen before its one file ends)."""
         proc = self.build_and_run_multi("filejob")
         for name in ("FileJob.MoveKeepsTheCardsCopyAndBacksUpTheOriginal", "FileJob.SpaceCheckStopsBeforeAnythingIsCopied",
                      "EmuMove.NoRoomForOneEmulatorMovesTheOthers", "EmuMove.TheNextEmulatorStillGetsTheRoomOneLeft",
@@ -179,7 +183,8 @@ class HostTests(util.TestCase):
                      "EmuMove.AzaharsFolderOnTheCardIsLeftThere", "EmuMove.AzaharMovesOnlyItsOwnFolders",
                      "EmuMove.TheCardFillingUpPartWayKeepsWhatDidNotCopy",
                      "EmuMove.NoEmulatorThatCopiesLeavesEverythingAsItWas", "EmuMove.AMissingFolderIsNamedAsMissing",
-                     "EmuMove.AnEmulatorLeftOutMakesNoFoldersOnTheCard"):
+                     "EmuMove.AnEmulatorLeftOutMakesNoFoldersOnTheCard", "FileJob.MoveCountsItsBytes",
+                     "FileJob.ABigFilesBytesCountAsTheyAreWritten"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_appfiles(self):
@@ -363,6 +368,22 @@ class HostTests(util.TestCase):
                      "ScrapePlan.TheScrapeServiceStaysAwake"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertNotIn("FAILED", proc.stdout)
+
+    def test_move_gate(self):
+        """Item sdmovegate (build 44), all of test/unit/NanoMoveGate_test.cpp: while emulator files move,
+        Android Settings, browsers and plain apps start; only the emulators whose files this Nano moves
+        wait (every emulator for the other Nano's move or a sync), and a game for any move. The look
+        after a game moves up to 64 MB silently and offers the rest. A launch waiting 30 s with nothing
+        moved, or that move past 2 minutes, counts as a slow card. A launch waits up to 15 s, once, for
+        the card emulator files are kept on to mount."""
+        proc = self.build_and_run("movegate")
+        for name in ("MoveGate.SettingsAndPlainAppsNeverWait", "MoveGate.OnlyTheEmulatorsWhoseFilesMoveWait",
+                     "MoveGate.GamesWaitForAnyMove", "MoveGate.NothingWaitsWithoutAMove", "MoveGate.EveryEmulatorIsKnown",
+                     "MoveGate.ABigQuietMoveIsOffered", "MoveGate.SmallGroupsMoveWhileTheTotalFits",
+                     "MoveGate.AStalledMoveIsSlowOnlyWhileALaunchWaits", "MoveGate.ALongQuietMoveIsSlowEvenWhileItMoves",
+                     "MoveGate.ALaunchWaitsForTheCardToMount", "MoveGate.TheCardWaitEndsAfter15Seconds",
+                     "MoveGate.NoCardExpectedNoWait"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_gtest_stand_in_reports_failures(self):
         gxx = shutil.which("g++")
@@ -755,6 +776,138 @@ class ScrapeSkipWiring(util.TestCase):
         self.assertIn("            if (finished) break;\n            stayAwake(&awakeMs);\n", reporter)
         service = rc[rc.index("service gammaos-nano-scrape "):rc.index("on property:sys.gammaos.nano.scrape_run=*")]
         self.assertIn("    capabilities DAC_OVERRIDE DAC_READ_SEARCH BLOCK_SUSPEND\n", service)
+
+
+class MoveGateWiring(util.TestCase):
+    """Item sdmovegate (build 44). Test 43: after hakuX was closed, the overlay's look for new emulator
+    files moved 726 MB of hakuX's files with nothing on screen, and every overlay launch, Android
+    Settings too, was refused with "Emulator files are moving..." for the 51 s it ran."""
+
+    def test_only_what_the_move_touches_waits(self):
+        """The overlay's launch primitive asks nanomovegate::launchWaits (through overlayLaunchWaits)
+        instead of refusing everything while emulator files move; a game passes game=true (any move);
+        the look after a game's move and the card queue the launch (mLaunchQueued); the DRM hand-off,
+        which ends the process, never runs under a move."""
+        patch = util.slurp(PATCH, text=True)
+        overlay = SdAdoptWiring.added(patch, "NanoMenuOverlay.cpp")
+        move, = nano_sources(["NanoSdMove.cpp"], patch)
+        self.assertNotIn("if (biosWorkerBusy() || emuSdAdopting() || emuMoveRunning()) { showLaunchBusyToast(); return; }",
+                         section_new_side(patch, f"{NANO}/NanoMenuOverlay.cpp"))
+        self.assertIn("void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& amCmd, bool game) {\n"
+                      "    // A BIOS install runs: emulators are being written.\n"
+                      "    if (biosWorkerBusy()) { showLaunchBusyToast(); return; }\n", overlay)
+        self.assertIn("    if (overlayLaunchWaits(pkg, game)) {\n"
+                      "        const bool queue = emuQuietMoveRunning() || !(emuSdAdopting() || emuMoveRunning());\n"
+                      "        mLaunchQueued = queue ? QueuedLaunch{pkg, amCmd, game} : QueuedLaunch();\n", overlay)
+        self.assertIn("    if (biosWorkerBusy() || ((emuSdAdopting() || emuMoveRunning()) && !emuQuietMoveRunning())) {\n",
+                      overlay)
+        self.assertIn("    overlayLaunchCommand(pkg, cmd, true);\n", overlay)
+        self.assertIn('"--activity-clear-task 2>/dev/null", true);\n', overlay)
+        self.assertIn("        if (emuSdAdopting() || emuMoveRunning() || emuCardWaiting()) {\n"
+                      "            mLaunchQueued = QueuedLaunch();   // an older queued launch is not this one\n"
+                      "            showLaunchBusyToast();\n", overlay)
+        waits = SdAdoptWiring.body(move, "bool NanoMenu::overlayLaunchWaits(")
+        self.assertIn("    const bool own = mFileJobKind == 4;\n", waits)
+        self.assertIn("    const bool other = !own && (emuSdAdopting() || emuMoveRunning());\n", waits)
+        self.assertIn("    if (nanomovegate::launchWaits(pkg, game, own, mEmuMovingPkgs, other)) return true;\n", waits)
+        # The packages that wait for this Nano's move: the ones it stops, kept until the move ends (the
+        # copy thread takes mFileJobStopPkgs for itself when it starts).
+        start = SdAdoptWiring.body(move, "void NanoMenu::emuMoveStart()")
+        self.assertLess(start.index("    mEmuMovingPkgs = mFileJobStopPkgs;\n"),
+                        start.index('fileCopyStart(4, "Move Emulator Files to microSD", std::move(pairs))'))
+        finish = SdAdoptWiring.body(move, "void NanoMenu::sdMoveFinish(")
+        self.assertIn("    if (kind == 4) mEmuMovingPkgs.clear();", finish)
+        # Android Settings from the overlay goes through the narrowed check only.
+        menu = section_new_side(patch, f"{NANO}/NanoMenuPS3Menu.cpp")
+        settings = menu[menu.index("void NanoMenu::launchAndroidSettings() {"):]
+        settings = settings[:settings.index("if (!isLaunchReady())")]
+        self.assertNotIn("emuSdAdopting", settings)
+        self.assertNotIn("emuMoveRunning", settings)
+
+    def test_every_emulator_whose_files_move_is_known(self):
+        """nanomovegate::emulatorPkgs names every package NanoSdMove.cpp's moves (kGroupPkg) and
+        NanoEmuSync.cpp's syncs touch."""
+        patch = util.slurp(PATCH, text=True)
+        gate, move, sync = nano_sources(["NanoMoveGate.h", "NanoSdMove.cpp", "NanoEmuSync.cpp"], patch)
+        known = set(re.findall(r'"([a-z0-9_]+(?:\.[a-z0-9_]+)+)"',
+                               gate[gate.index("emulatorPkgs()"):gate.index("isEmulatorPkg")]))
+        consts = dict(re.findall(r'static const char\* const (k\w+Pkg) = "([^"]+)";', move))
+        table = move[move.index("static const std::pair<int, const char*> kGroupPkg[] = {"):]
+        table = table[:table.index("};")]
+        pkgs = set()
+        for ref in re.findall(r"\{kGroup\w+, ([^}]+)\}", table):
+            ref = ref.strip()
+            pkgs.add(ref.strip('"') if ref.startswith('"') else consts[ref])
+        items = sync[sync.index("const std::vector<Item>& items() {"):]
+        items = items[:items.index("return kItems;")]
+        pkgs |= set(re.findall(r'\{"[a-z0-9]+", "([a-z0-9_]+(?:\.[a-z0-9_]+)+)"', items))
+        self.assertGreaterEqual(len(pkgs), 13)
+        self.assertEqual(sorted(pkgs - known), [])
+        self.assertIn("com.gammaos.drasticsf", known)   # the DS emulator's host
+
+    def test_the_wait_shows_the_move(self):
+        """A launch that hits the look after a game's move shows its progress (the copy modal, Circle
+        stops it) with what starts after it, never the "try again" toast alone; the modal's bar goes by
+        bytes; the tick after emuSdTick watches it for a slow card, closes it when it ends and starts
+        the queued launch; a queued launch stays through Back while that modal is up."""
+        patch = util.slurp(PATCH, text=True)
+        system, scraper, folder = (SdAdoptWiring.added(patch, rel) for rel in (
+            "NanoMenuSystem.cpp", "NanoMenuScraper.cpp", "NanoMenuPS3Folder.cpp"))
+        move, = nano_sources(["NanoSdMove.cpp"], patch)
+        self.assertLess(system.index("    if (emuQuietMoveRunning()) {"),
+                        system.index("    if (emuSdAdopting()) {   // seconds"))
+        self.assertIn("        emuMoveWaitShow();\n        return;\n", system)
+        self.assertIn("    if (!mEmuWaitShown) mLaunchQueued = QueuedLaunch();\n", system)
+        show = SdAdoptWiring.body(move, "void NanoMenu::emuMoveWaitShow()")
+        for line in ("    mScrapeProgActive = true;\n", "    mEmuWaitShown = true;\n", "    mLaunchPending = false;",
+                     'trDyn("Try again once the move ends.")', 'trDyn("Your game starts once the move ends.")',
+                     'trDyn("%s starts once the move ends.")'):
+            self.assertIn(line, show)
+        tick = SdAdoptWiring.body(move, "void NanoMenu::emuMoveWaitTick()")
+        self.assertIn("        if (mEmuMoveWatch.slow(mEmuWaitShown, now)) {\n", tick)
+        self.assertIn('trDyn("The microSD card is slow: %s of %s moved.")', tick)
+        self.assertIn("    if (mEmuWaitShown || biosWorkerBusy() || overlayLaunchWaits(mLaunchQueued.pkg, mLaunchQueued.game)) "
+                      "return;\n", tick)
+        self.assertTrue(tick.endswith("\n    overlayLaunchCommand(q.pkg, q.cmd, q.game);"))
+        self.assertIn("    emuSdTick();\n    emuMoveWaitTick();", scraper)
+        self.assertIn("        if (copying && bytesTotal > 0) frac = ", scraper)
+        self.assertIn("            centered(mEmuWaitNote.c_str(), py + ph * 0.79f, 0.85f * sf, t1R, t1G, t1B, 1.0f);\n", scraper)
+        self.assertIn("            centered(mEmuSlowNote.c_str(), py + ph * 0.29f, 0.85f * sf, accR, accG, accB, 1.0f);\n",
+                      scraper)
+        self.assertEqual(folder.count("mScrapeBytesTotal = c.bytesTotal; mScrapeBytesDone = c.bytesDone;"), 2)
+
+    def test_a_big_move_after_a_game_is_offered(self):
+        """The look after a game moves only what fits nanomovegate::kQuietMoveMaxBytes and offers the
+        rest once a boot (sys.gammaos.nano.emu_sd_offered), naming the menu item, before its pairs are
+        trimmed to what it keeps; each folder it looks at is logged."""
+        patch = util.slurp(PATCH, text=True)
+        move, = nano_sources(["NanoSdMove.cpp"], patch)
+        start = SdAdoptWiring.body(move, "void NanoMenu::emuMoveStart()")
+        quiet = start[start.index("    if (mSdMoveQuiet) {"):start.index("    if (pairs.empty()) {")]
+        self.assertIn('static const char* const kEmuSdOfferedProp = "sys.gammaos.nano.emu_sd_offered";', move)
+        self.assertIn("        nanomovegate::quietGroupsKept(groupBytes, cap, &offered);\n", quiet)
+        self.assertIn("            property_set(kEmuSdOfferedProp, offeredList.c_str());\n", quiet)
+        self.assertIn('            showXmbMessage(line1, trDyn("Move them with Game Settings > Move Emulator Files to microSD."), '
+                      '480);\n', quiet)
+        self.assertIn('trDyn("%s: %s of new files")', quiet)
+        self.assertIn('ALOGI("sdmove: after a game: group %d: %s is %s, %s%llu bytes"', quiet)
+        self.assertLess(quiet.index("quietGroupsKept("), quiet.index("pairs.erase(std::remove_if("))
+        self.assertEqual(start.count("nanomovegate::quietGroupsKept("), 1)
+
+    def test_launches_wait_for_the_card(self):
+        """A launch waits for the card emulator files are kept on to mount (isLaunchReady's condition 7,
+        the toast "Waiting for the microSD card..."), up to 15 s once (nanomovegate::CardWait), and only
+        while a removable volume is there."""
+        patch = util.slurp(PATCH, text=True)
+        system = SdAdoptWiring.added(patch, "NanoMenuSystem.cpp")
+        move, = nano_sources(["NanoSdMove.cpp"], patch)
+        self.assertIn("    // storage this checks), or a launch waited 15 s for it (emuCardWaiting).\n"
+                      "    if (emuCardWaiting()) return false;\n", system)
+        self.assertIn('        mBusyLine1 = trDyn("Waiting for the microSD card...");\n', system)
+        card = SdAdoptWiring.body(move, "bool NanoMenu::emuCardWaiting() const")
+        self.assertIn('ready = isDir("/storage/" + card + "/emulator_config")', card)
+        self.assertIn("        if (!ready) expected = sdPublicVolumeThere();", card)
+        self.assertIn("    const bool waits = mEmuCardWait.waits(expected, ready, (int64_t)uptimeMillis());\n", card)
 
 
 def section_new_side(patch, rel):

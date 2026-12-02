@@ -335,6 +335,53 @@ Owner request (2026-12-01): "Only a single 1440p option should be shown." On a 1
 - No user-visible text changed: only log lines.
 - Not run: the AOSP unit test module and anything on a Cube (TODO.md).
 
+## sdmovegate: launches while emulator files move to the card (TODO.md, "Card-move launch block (build 44)")
+
+### sdmovegate-1: only what the move touches waits, in the menu over a game
+- Test 43 finding: after hakuX was closed, the overlay's look after a game moved 726 MB of hakuX's `files/native` to the card for 51 s. Nothing showed it, and every launch from the overlay was refused with "Emulator files are moving to the microSD card. Try again when it finishes.", Android Settings too.
+- Chosen: the overlay's launch primitive (`overlayLaunchCommand`) asks `nanomovegate::launchWaits` (NanoMoveGate.h). This Nano's move: only the packages whose files it moves wait. That is its stop list, kept as `mEmuMovingPkgs` until the move ends, and the DS host when the built-in DS emulator's folder moves. The other Nano's move, or a card's settings sync: every emulator waits, because Nano cannot tell which ones the other moves. Android Settings, browsers and plain apps start.
+- A game waits for any move, as before (`overlayLaunchGame`, game=true).
+- An emulator this move leaves alone starts as an app. Its card sync at the start is skipped while the move holds the lock. It was kept in step every 10 s before, so the risk is small.
+- The home (not the overlay) is unchanged. A launch there ends the Nano process, which would stop the move part way. `isLaunchReady` keeps its conditions 5 and 6.
+- To change: `launchWaits` and `emulatorPkgs` in NanoMoveGate.h, `overlayLaunchWaits` in NanoSdMove.cpp.
+
+### sdmovegate-2: the wait shows the move, and the launch starts after it
+- Chosen: a launch that waits on the look after a game's move opens the copy modal with the move's progress. A line under it says what comes next: "<app> starts once the move ends." or "Your game starts once the move ends.". In the home, and for the DS DRM hand-off, it says "Try again once the move ends.". Those are not queued: the home's re-fire could land on another item.
+- The overlay launch is kept as its package and `am start` command (`mLaunchQueued`). `emuMoveWaitTick` starts it once nothing holds it. A newer launch replaces it, and one that starts at once drops it.
+- Circle in the modal stops the move, as for any copy. The card gets back what it had, and the look does not try again this boot (`sys.gammaos.nano.emu_sd_failed` "all"). The queued launch then starts. Chosen over "Circle cancels the launch" so a slow card has a quick way out.
+- The d-pad does not drop a queued launch while that modal is up. Back with the card toast (sdmovegate-5) does.
+- Only the look after a game's move queues. A card's adoption, a move from the menu and the other Nano's move are said as before.
+- The copy modal's bar now goes by bytes for every folder copy and move, so a big file moves it too (NanoFileJob counts the bytes it writes).
+
+### sdmovegate-3: a slow card
+- Chosen: the card counts as slow when a launch has waited 30 s with no bytes moved, or when the look after a game's move has run 2 minutes. Then the modal (opened if it was not up) says "The microSD card is slow: X of Y moved.". Its Circle hint stops the move.
+- The bytes come from NanoFileJob: `Counters::bytesTotal` and `bytesDone`. `copyFd` adds what it writes as it writes. Files not copied (already there, merged, failed) count whole once counted, so the count ends at the total.
+- To change: `kStallMs` and `kQuietSlowMs` in NanoMoveGate.h.
+
+### sdmovegate-4: no silent big move after a game
+- Chosen: the look after a game moves an emulator's new files silently only while the total stays at or under 64 MB (`kQuietMoveMaxBytes`), the emulators in the move's order. The others are offered once a boot (`sys.gammaos.nano.emu_sd_offered`). An 8 s message says "hakuX: 726.3 MB of new files" and "Move them with Game Settings > Move Emulator Files to microSD.".
+- Cost: those files stay on internal storage until the owner moves them, or the next boot offers again.
+- The size is counted on the render thread, as the look's other checks are, and stops past 64 MB. An offered emulator is counted in full once a boot, for the number in the message.
+- Each folder the look checks is logged: its path, whether it is a link or a folder, its bytes and its group. This is to find why hakuX's `native` was a folder again.
+- To change: `kQuietMoveMaxBytes`, `quietGroupsKept`, and the quiet block of `emuMoveStart`.
+
+### sdmovegate-5: launches wait for the card to mount
+- Chosen: with emulator files kept on a card (`persist.gammaos.nano.emu_sd` 1 and an adopted card id), a launch waits until `/storage/<card>/emulator_config` is there, or the card is mounted without that folder. It waits 15 s at most, once per Nano process.
+- It waits only while a removable volume is there (`/dev/block/vold/public:*`). With no card in there is no wait. If that folder cannot be read (an enforcing build), there is no wait either.
+- The overlay: emulators and games only, queued, with "Waiting for the microSD card..." and "Your game will launch shortly". The home: `isLaunchReady` condition 7. It has no package there, so it holds every home launch, but only during that wait.
+- After 15 s launches go on as before, and the log says so. A card taken out later is the owner's choice and is not waited for.
+- This is hardening. Test 43's boot set `ext_storage_ready` 7.7 s before the card mounted, but hakuX did not start before the mount.
+
+### sdmovegate-6: not changed here
+- Why hakuX's `native` was a folder again is still open. sdmovegate-4's log lines and TODO step 8 say what to look for. If hakuX replaces the link, the fix belongs in hakuX, or in a relink before its launch.
+- Linux: the rules are in NanoMoveGate.h with no Android code, so the Linux build uses the same header when it gets the card move.
+
+### sdmovegate-checks: what was checked here
+- Host tests: NanoMoveGate_test.cpp (12 tests, new) runs as test_move_gate. NanoFileJob_e2e_test.cpp has 2 new tests (`MoveCountsItsBytes`, `ABigFilesBytesCountAsTheyAreWritten`) in test_filejob. MoveGateWiring (5 tests) checks the calls. MoveGateText (2 tests) checks the 7 new strings in 21 languages and that they fit at 640x480, 720x720, 1280x720 and 480x640.
+- NanoFileJob.cpp, NanoMenuOverlay.cpp, NanoMenuPS3Folder.cpp, NanoMenuScraper.cpp, NanoMenuSystem.cpp and NanoSdMove.cpp pass Nano's AOSP clang command (`-fsyntax-only`) with no error or warning. NanoMenu.cpp has only its 3 old warnings. NanoMoveGate_test.cpp passes with `-Wall -Wextra -Werror`, the e2e test with `-Wall -Werror`.
+- i18n_check.py: only its old failure ("panel" in NanoMenuMonitorMode.cpp), not from this item.
+- Not run: the AOSP unit test module and anything on a Cube (TODO.md).
+
 ## merge: the build 44 merge (scrape-skip, edid1440, dualswitch on nano-144 6e8b2f3)
 
 ### merge-1: an EDID_1440=0 build has no marker either

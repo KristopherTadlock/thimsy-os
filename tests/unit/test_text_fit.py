@@ -585,3 +585,76 @@ class DockNotice(util.TestCase):
                     if px > g["room"]:
                         bad.append(f"{lang} {w}x{h} {a!r} / {b!r}: {px} px of {g['room']:.0f}")
         self.assertEqual(bad, [])
+
+
+# Item sdmovegate (build 44): what Nano says while emulator files move to the microSD card. The lines
+# of the copy modal (renderScrapeProgress) when a launch waits on the look after a game's move, the
+# notice offering a big move (showXmbMessage), and the toast while a launch waits for the card.
+REL_SDMOVE = NANO + "/NanoSdMove.cpp"
+REL_SYSTEM = NANO + "/NanoMenuSystem.cpp"
+MOVE_NOTES = ("%s starts once the move ends.", "Your game starts once the move ends.", "Try again once the move ends.",
+              "The microSD card is slow: %s of %s moved.")
+MOVE_OFFER = ("%s: %s of new files", "Move them with Game Settings > Move Emulator Files to microSD.")
+CARD_WAIT = "Waiting for the microSD card..."
+# The widest fillings: an app's label, nanofilejob::sizeText's longest form, the emulators of one offer.
+MOVE_FILL = {MOVE_NOTES[0]: ("RetroArch",), MOVE_NOTES[3]: ("999.99 MB", "999.99 MB"),
+             MOVE_OFFER[0]: ("hakuX, Dolphin", "999.99 MB")}
+
+
+def modal_geometry(w, h):
+    """renderScrapeProgress's small lines (0.85 of the scale): their em, and the panel's room as its
+    status line has (0.9 of the panel, 0.62 of the screen)."""
+    sf = max(0.5, min(w / 1080.0, h / 720.0))
+    return dict(em=16 * 0.85 * sf, room=w * 0.62 * 0.9)
+
+
+def filled(fmt, args):
+    for a in args:
+        fmt = fmt.replace("%s", a, 1)
+    return fmt
+
+
+class MoveGateText(util.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.sections = monaudio.sections(util.slurp(PATCH, text=True))
+        paths = [os.path.join(util.AOSP, rel) for rel in FONTS]
+        cls.chain = [Font(p) for p in paths] if all(map(os.path.isfile, paths)) else None
+
+    def texts(self, key):
+        return [("en", key)] + sorted((lang, t) for lang, t in translations(self.sections, key).items() if t)
+
+    def test_nano_says_them_in_every_language(self):
+        said = literals(monaudio.added(self.sections[REL_SDMOVE])) + literals(monaudio.added(self.sections[REL_SYSTEM]))
+        conv = re.compile(r"%(?:[0-9]+\$)?[sd]")
+        for key in MOVE_NOTES + MOVE_OFFER + (CARD_WAIT,):
+            self.assertIn(key, said)
+            found = translations(self.sections, key)
+            self.assertEqual(len(found), 21, key)
+            for lang, text in found.items():
+                self.assertTrue(text and text.strip(), f"{lang}: {key!r} is not translated")
+                self.assertNotEqual(text, key, f"{lang}: {key!r} is English")
+                self.assertEqual(conv.findall(text), conv.findall(key), (lang, key))
+                self.assertEqual(text.count("%"), key.count("%"), (lang, key))
+
+    def test_they_fit(self):
+        """The modal's lines fit its panel, the offer's two lines and the card toast fit the message
+        box, at 640x480, 720x720, 1280x720 and 480x640."""
+        if self.chain is None:
+            self.skipTest("the device fonts aren't in the AOSP tree ($AOSP)")
+        bad = []
+        for w, h in SCREENS + (PORTRAIT,):
+            g = modal_geometry(w, h)
+            for key in MOVE_NOTES:
+                for lang, text in self.texts(key):
+                    px = width(self.chain, filled(text, MOVE_FILL.get(key, ())), g["em"])
+                    if px > g["room"]:
+                        bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {g['room']:.0f}")
+            m = message_geometry(w, h)
+            for key, em in ((MOVE_OFFER[0], "em1"), (MOVE_OFFER[1], "em2"), (CARD_WAIT, "em1")):
+                for lang, text in self.texts(key):
+                    px = width(self.chain, filled(text, MOVE_FILL.get(key, ())), m[em])
+                    if px > m["room"]:
+                        bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {m['room']:.0f}")
+        self.maxDiff = None
+        self.assertEqual(bad, [])

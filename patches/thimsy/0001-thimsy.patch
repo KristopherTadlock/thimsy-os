@@ -21457,10 +21457,10 @@ index 812afc70f7b..c31d15827c8 100644
  };
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp b/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp
 new file mode 100644
-index 00000000000..beb40745692
+index 00000000000..fb9961b55d0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp
-@@ -0,0 +1,1110 @@
+@@ -0,0 +1,1126 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -21795,6 +21795,7 @@ index 00000000000..beb40745692
 +        }
 +        off += rd;
 +        total += (uint64_t)rd;
++        if (io && io->copied) io->copied->fetch_add((uint64_t)rd, std::memory_order_relaxed);
 +    }
 +    // A full card or a write error often shows only when the data is flushed. Each file flushed alone
 +    // would flush a card's cache once per file: the caller flushes the whole filesystem once instead
@@ -21881,7 +21882,7 @@ index 00000000000..beb40745692
 +    // to an incomplete copy; an optional source that does not exist (an unused default folder) is
 +    // simply skipped. Each source is walked by descriptor from its real folder, links never followed.
 +    // result: 0 copied, 1 already there (a different file), 2 failed, 3 merged, 4 already there (the same)
-+    struct Item { size_t pair; std::string rel; int result = -1; int err = 0; bool created = false; };
++    struct Item { size_t pair; std::string rel; int result = -1; int err = 0; bool created = false; uint64_t size = 0; };
 +    std::vector<Item> items;
 +    std::vector<std::pair<size_t, std::string>> emptyDirs;   // recreated at the destination
 +    std::vector<std::pair<size_t, std::string>> junk;        // a move's leftover temporary files
@@ -21927,7 +21928,7 @@ index 00000000000..beb40745692
 +                walk(pi, child, r);
 +                close(child);
 +            } else if (S_ISREG(st.st_mode)) {
-+                if (!skipExt(pi, e->d_name)) items.push_back({pi, r});
++                if (!skipExt(pi, e->d_name)) items.push_back({pi, r, -1, 0, false, (uint64_t)st.st_size});
 +            } else if (S_ISLNK(st.st_mode) && pairs[pi].move) {
 +                bad(pi);   // would be lost: nothing moves
 +            }
@@ -21976,7 +21977,8 @@ index 00000000000..beb40745692
 +                walk(i, fd, std::string());
 +                close(fd);
 +            } else if (S_ISREG(st.st_mode)) {
-+                if (!skipExt(i, nameOf(real).c_str())) items.push_back({i, std::string()});   // a single file
++                if (!skipExt(i, nameOf(real).c_str()))   // a single file
++                    items.push_back({i, std::string(), -1, 0, false, (uint64_t)st.st_size});
 +            }
 +        }
 +    };
@@ -22183,6 +22185,8 @@ index 00000000000..beb40745692
 +        if (h.groupsApart) dropGroups(unreadableGroups());
 +    }
 +    c.total = (int)items.size();
++    c.bytesTotal = 0;
++    for (const auto& it : items) c.bytesTotal += it.size;
 +    if (missingRequired > 0) {
 +        c.fail += missingRequired;
 +        c.error = trDyn("The current folder is missing. Is the SD card in?");
@@ -22246,6 +22250,13 @@ index 00000000000..beb40745692
 +        it.result = result;
 +        it.err = err;
 +    };
++    // The bytes done: what the copy threads wrote (their io's copied), and the files not copied
++    // (already there, merged or failed) whole once they are counted. Never past bytesTotal.
++    std::atomic<uint64_t> copiedBytes{0};
++    uint64_t passedBytes = 0;
++    auto bytesNow = [&]() {
++        return std::min<uint64_t>(c.bytesTotal, copiedBytes.load(std::memory_order_relaxed) + passedBytes);
++    };
 +    // Counted on this thread in the job's order, whatever order the copies end in, so the counts and
 +    // the error are the same at any thread count. true: the destination is full (the copy stops).
 +    auto count = [&](const Item& it) {
@@ -22255,6 +22266,8 @@ index 00000000000..beb40745692
 +        else if (it.result == 1) c.skip++;
 +        else if (it.result == 2) { c.fail++; if (c.error.empty()) c.error = trDyn("Some files could not be copied."); }
 +        if (full) c.error = trDyn("The destination is full. The copy stopped.");
++        if (it.result != 0) passedBytes += it.size;
++        c.bytesDone = bytesNow();
 +        report();
 +        return full;
 +    };
@@ -22278,6 +22291,7 @@ index 00000000000..beb40745692
 +        if (h.io.write) w.write = [&h](int fd, const void* b, size_t len) { return h.io.write(fd, b, len); };
 +        if (h.io.fsync) w.fsync = [&h](int fd) { return h.io.fsync(fd); };
 +        if (h.io.syncfs) w.syncfs = [&h](int fd) { return h.io.syncfs(fd); };
++        w.copied = &copiedBytes;
 +    }
 +    std::atomic<size_t> next{0};
 +    std::atomic<bool> halt{false};   // cancelled or a full destination: no new file is started
@@ -22319,6 +22333,8 @@ index 00000000000..beb40745692
 +            for (; counted < ready && !stopped; counted++) stopped = count(items[counted]);
 +            if (stopped || counted == n) break;
 +            if (cancelled()) { stopped = true; break; }
++            // A big file's bytes as it copies (looked at about every 100 ms).
++            if (const uint64_t b = bytesNow(); b != c.bytesDone) { c.bytesDone = b; report(); }
 +            const Item& cur = items[counted];   // the file being copied that the count waits on
 +            if (!isMerged(cur)) {
 +                const std::string name = cur.rel.empty() ? nameOf(join(srcReal[cur.pair], cur.rel)) : cur.rel;
@@ -22573,10 +22589,10 @@ index 00000000000..beb40745692
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFileJob.h b/frameworks/base/cmds/gammaos-nano/NanoFileJob.h
 new file mode 100644
-index 00000000000..327891b58eb
+index 00000000000..cc9d5e1e1d2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFileJob.h
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,159 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -22602,6 +22618,7 @@ index 00000000000..327891b58eb
 +#include <sys/statvfs.h>
 +#include <sys/types.h>
 +
++#include <atomic>
 +#include <functional>
 +#include <string>
 +#include <vector>
@@ -22636,8 +22653,14 @@ index 00000000000..327891b58eb
 +// checked again before the internal copy is deleted.
 +struct Conflict { std::string backup, dst; bool sameJob = false; int64_t dstSize = -1; };
 +
-+// What the modal shows.
-+struct Counters { int total = 0, done = 0, hits = 0, skip = 0, fail = 0; std::string error, status; };
++// What the modal shows. bytesTotal: the files to copy; bytesDone: what was written of them so far, with
++// the ones not copied (already there, merged or failed) counted whole once counted, so it reaches
++// bytesTotal at the end. A big file moves bytesDone while it copies.
++struct Counters {
++    int total = 0, done = 0, hits = 0, skip = 0, fail = 0;
++    std::string error, status;
++    uint64_t bytesTotal = 0, bytesDone = 0;
++};
 +
 +// Stand-ins for the system calls a file copy makes, for tests (the real ones when empty).
 +struct CopyIo {
@@ -22646,6 +22669,8 @@ index 00000000000..327891b58eb
 +    std::function<int(int fd)> syncfs;
 +    // A destination that refused renameat2(RENAME_NOREPLACE) once: the fallback from then on.
 +    mutable bool noReplaceUnsupported = false;
++    // Set: copyFd adds the bytes it writes, as it writes them (run() sets it for its copy threads).
++    std::atomic<uint64_t>* copied = nullptr;
 +};
 +
 +// Files run() copies at once. Small files cost mostly their opens, creates and closes, which overlap;
@@ -27041,7 +27066,7 @@ index dcd7bbaf475..6919bee9a55 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..c149b3103d2 100644
+index 88e7cae6699..e9758833ba4 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -38,6 +38,8 @@
@@ -27053,7 +27078,7 @@ index 88e7cae6699..c149b3103d2 100644
  namespace android {
  // GammaOS: a std::thread started from the SCHED_FIFO 80 / nice -20 render thread
  // inherits that policy, priority and nice, and so does every process it then
-@@ -57,17 +59,30 @@ static inline void nanoThreadNormalPriority() {
+@@ -57,17 +59,31 @@ static inline void nanoThreadNormalPriority() {
  
  #include "NanoMenuSettingsTree.h"
  #include "NanoOsk.h"
@@ -27072,6 +27097,7 @@ index 88e7cae6699..c149b3103d2 100644
 +#include "NanoArchive.h"     // File Explorer archive browse / extract / compress
 +#include "NanoBiosWorker.h"  // BIOS installer worker state
 +#include "NanoFileJob.h"     // copy engine (folder copies, microSD moves)
++#include "NanoMoveGate.h"    // what waits while emulator files move
 +#include "NanoMonitorMode.h" // a monitor's output modes (External Display > Output Resolution)
 +#include "NanoPrompt.h"      // Nano mode's pop-ups: the request, the press rule, the layout
 +#include "NanoHotkeyCombo.h" // the hotkey combo (Start + Select by default)
@@ -27084,7 +27110,7 @@ index 88e7cae6699..c149b3103d2 100644
  #include <utils/Thread.h>
  #include <binder/IBinder.h>
  
-@@ -79,6 +94,7 @@ static inline void nanoThreadNormalPriority() {
+@@ -79,6 +95,7 @@ static inline void nanoThreadNormalPriority() {
  class NanoVideo;   // global; HW video decoder (NanoVideo.h). Forward-declared to keep gui/ headers out of NanoMenu.h.
  class NanoDvbSub;  // global; DVB bitmap subtitle decoder (NanoDvbSub.h).
  typedef struct AMediaFormat AMediaFormat;   // NDK media format (kept opaque here; pointer member only).
@@ -27092,7 +27118,7 @@ index 88e7cae6699..c149b3103d2 100644
  
  namespace android {
  
-@@ -86,6 +102,11 @@ class Surface;
+@@ -86,6 +103,11 @@ class Surface;
  class SurfaceComposerClient;
  class SurfaceControl;
  class GraphicBuffer;
@@ -27104,7 +27130,7 @@ index 88e7cae6699..c149b3103d2 100644
  
  // Release/restore the Bluetooth bluesleep LPM wakelock around the framework-owned
  // (overlay / SurfaceFlinger) screen-off path so a held bluesleep does not block
-@@ -203,6 +224,8 @@ public:
+@@ -203,6 +225,8 @@ public:
          int type = 0;            // 0 = rawpath, 1 = safuri
          std::string value;       // raw absolute path, or content:// tree URI
          std::string rawHint;     // resolved raw mount for a safuri (optional)
@@ -27113,7 +27139,7 @@ index 88e7cae6699..c149b3103d2 100644
      };
  
      // Launch routing discriminator (persisted as launchType in the config).
-@@ -241,6 +264,7 @@ public:
+@@ -241,6 +265,7 @@ public:
          bool scanned = false;
          bool pathExists = false;
          int64_t lastScanTime = 0; // elapsedRealtime() of last scan - for periodic rescan
@@ -27121,7 +27147,7 @@ index 88e7cae6699..c149b3103d2 100644
          // Boxart/cover scraper per-system overrides (empty = inherit the global
          // Settings). scraperOverride: ""=default, "screenscraper", "thegamesdb",
          // "off". scrapeUser/scrapePass override the ScreenScraper account; scrapeKey
-@@ -276,6 +300,9 @@ public:
+@@ -276,6 +301,9 @@ public:
      struct XmbCollection {
          std::string name;
          std::vector<std::string> roms;   // full ROM paths
@@ -27131,7 +27157,7 @@ index 88e7cae6699..c149b3103d2 100644
      };
  
      enum MenuState {
-@@ -291,9 +318,13 @@ public:
+@@ -291,9 +319,13 @@ public:
      enum SetupWizardStep {
          SETUP_WELCOME = 0,
          SETUP_LANGUAGE,
@@ -27146,7 +27172,7 @@ index 88e7cae6699..c149b3103d2 100644
          SETUP_FINISH,
          SETUP_STEP_COUNT,
      };
-@@ -342,7 +373,7 @@ private:
+@@ -342,7 +374,7 @@ private:
      void openInputDevices();
      void checkInputHotplug();
      void pollInput();
@@ -27155,7 +27181,7 @@ index 88e7cae6699..c149b3103d2 100644
      // DRM-direct sleep: blank panels + backlights, drive PowerManager
      // suspend, block until a wake (power press or lid open), then
      // re-commit the modeset and restore. Shared by the power short-press
-@@ -360,6 +391,7 @@ private:
+@@ -360,6 +392,7 @@ private:
      // re-apply the user's persisted performance mode on wake (NanoMenu.cpp).
      void nanoApplyPerfClock(const char* mode);   // run /vendor/bin/setclock_<mode>.sh (validated)
      void nanoRestorePerfClock();                 // re-apply persist.gammaos.performance_mode
@@ -27163,7 +27189,7 @@ index 88e7cae6699..c149b3103d2 100644
      void handleUp();
      void handleDown();
      void handleLeft();
-@@ -383,7 +415,7 @@ private:
+@@ -383,7 +416,7 @@ private:
      // curated by the framework (SystemServer.writeNanoBrowserCache -> ACTION_VIEW https
      // handlers) and written to /data/system/nano_browsers.txt as "pkg|Label|component".
      // component is the flattened ACTION_VIEW activity (pkg/Activity) so launchUrl can
@@ -27172,7 +27198,7 @@ index 88e7cae6699..c149b3103d2 100644
      struct BrowserEntry {
          std::string packageName;
          std::string label;
-@@ -430,13 +462,34 @@ private:
+@@ -430,13 +463,34 @@ private:
      // writes it; saveSystemsConfig serializes mXmbSystems back atomically.
      bool loadSystemsConfig();
      void seedSystemsConfig();
@@ -27208,7 +27234,7 @@ index 88e7cae6699..c149b3103d2 100644
      // Home category order + visibility (/data/system/nano_categories.json, DE
      // storage). Each entry is a stable kPs3DataCats id ("settings","photo",...)
      // paired with its shown/hidden flag. buildPs3Cats iterates this instead of
-@@ -484,6 +537,15 @@ private:
+@@ -484,6 +538,15 @@ private:
      bool scanOneSystemAsync(int sysIdx);
      void renderXmb();
      void launchXmbGame();
@@ -27224,7 +27250,7 @@ index 88e7cae6699..c149b3103d2 100644
      void loadXmbRecent();
      void saveXmbRecent();
      void addXmbRecent(int sysIdx, int gameIdx);
-@@ -499,6 +561,11 @@ private:
+@@ -499,6 +562,11 @@ private:
      bool romParentDirReachable(const std::string& romPath);  // true if the file's folder is stat-able
      void recentRemoveAt(int idx);     // drop one Recently Played row (a live stat proved it is gone)
      void showRomMissingMsg(const std::string& displayName);
@@ -27236,7 +27262,7 @@ index 88e7cae6699..c149b3103d2 100644
      // Pre-launch emulator guard (ES-DE style, checked lazily at launch). coreSoExists stats the
      // RetroArch core .so; packageInstalled scans /data/system/packages.list for a standalone package.
      // Both fail OPEN (return true) if the check itself cannot be performed, so a transient FS state
-@@ -531,44 +598,51 @@ private:
+@@ -531,44 +599,51 @@ private:
      void oskSetLanguage(const char* code, const char* region); // layout + IME
      void oskMoveCursor(NavDir dir); // geometric nearest-in-direction focus move
      void oskActivateKey(const OskKey& key); // dispatch a grid key (A on key)
@@ -27321,7 +27347,7 @@ index 88e7cae6699..c149b3103d2 100644
      void oskAPress();               // A pressed while OSK active
      void oskARelease();             // A released while OSK active
      void oskTick();                 // per-frame: long-press popup + animation clock
-@@ -585,6 +659,11 @@ private:
+@@ -585,6 +660,11 @@ private:
      void oskCaretLeft();
      void oskCaretRight();
      OskBox oskLayoutBox();          // compute the aspect-aware keyboard box
@@ -27333,7 +27359,7 @@ index 88e7cae6699..c149b3103d2 100644
      const OskKeyboard* oskCurrentKb() const; // current page's keyboard table
  
      // Settings column (WiFi + Bluetooth). The Settings entry lives as an
-@@ -623,8 +702,7 @@ private:
+@@ -623,8 +703,7 @@ private:
      void wifiManageMove(int dir);        // -1 up / +1 down through the option rows
      void wifiManageActivate();           // run the selected option
      void wifiManageClose();
@@ -27343,7 +27369,7 @@ index 88e7cae6699..c149b3103d2 100644
      void renderWifiManage();            // themed overlay (XMB dark panel / DSi glossy card)
      // Watch a connect attempt and surface a clear "wrong password" result instead
      // of an endless silent retry. Runs on a detached thread. On a wrong-password
-@@ -699,6 +777,7 @@ private:
+@@ -699,6 +778,7 @@ private:
      void renderSetupWelcome();
      void renderSetupWifiStep();
      void renderSetupTimezone();
@@ -27351,7 +27377,7 @@ index 88e7cae6699..c149b3103d2 100644
      void renderSetupInstalling();
      void renderSetupFinish();
      void renderSetupProgressDots();
-@@ -709,6 +788,12 @@ private:
+@@ -709,6 +789,12 @@ private:
      void handleSetupStart();
      void advanceSetupStep();
      void goBackSetupStep();
@@ -27364,7 +27390,7 @@ index 88e7cae6699..c149b3103d2 100644
      void updateSetupTransition();
      void buildTimezoneList();
      void startSetupScript();
-@@ -812,6 +897,12 @@ private:
+@@ -812,6 +898,12 @@ private:
      // Rendering
      void initShaders();
      void initFonts();
@@ -27377,7 +27403,7 @@ index 88e7cae6699..c149b3103d2 100644
      // Rasterize (if needed) and return the glyph cached at rasterPx device px.
      // Mono glyphs are rendered at that exact size (crisp, evenly hinted, no
      // fractional bitmap scaling); color emoji use their fixed strike normalized
-@@ -825,6 +916,7 @@ private:
+@@ -825,6 +917,7 @@ private:
      // setup wizard and legacy menus. Filter is texture-object state, so one call
      // per region covers every drawText within it.
      void setGlyphAtlasAA(bool on);
@@ -27385,7 +27411,7 @@ index 88e7cae6699..c149b3103d2 100644
      void drawText(const char* str, float px, float py, float scale,
                    float r, float g, float b, float a, int preferFace = -1);
      float measureText(const char* str, float scale, int preferFace = -1);
-@@ -878,7 +970,7 @@ private:
+@@ -878,7 +971,7 @@ private:
                                        // rebuilt by overlayGpuUnpark on the next raise
      GLuint mParkedCatTex[7] = {};     // category icon handles at park time, so overlayGpuUnpark can point
                                        // the open levels that copied them at the reloaded icons
@@ -27394,7 +27420,7 @@ index 88e7cae6699..c149b3103d2 100644
      // because the framework leanback IME (~130MB) gets OOM-killed on this 1GB device
      // under a heavy WebView. We raise the overlay in an OSK-only mode and hand the
      // typed text back via a file + the sys.gammaos.nano.osk_done prop.
-@@ -914,16 +1006,26 @@ private:
+@@ -914,16 +1007,26 @@ private:
      // accumulates toward 1 for opaque chrome - otherwise GL_SRC_ALPHA
      // UNDER-accumulates alpha and SurfaceFlinger bleeds the live app through
      // "white" text/icons. The home DRM path keeps the plain straight blend.
@@ -27422,7 +27448,7 @@ index 88e7cae6699..c149b3103d2 100644
      void overlayPageOutSelf();        // push this process's anonymous pages to zram (parked overlay)
      static void nanoDropReclaimableCaches();   // free the kernel dentry/inode caches (app launch hand-off)
      // Apply the mode-dependent presentation state (layer opaque flag + EGL swap
-@@ -982,6 +1084,86 @@ private:
+@@ -982,6 +1085,86 @@ private:
      // screen" for it; "Don't ask again" adds it to persist.gammaos.nano.dualscreen_dismissed.
      void openDualScreenPrompt(const std::string& pkg);
      void pollDualScreenDetect();
@@ -27509,7 +27535,7 @@ index 88e7cae6699..c149b3103d2 100644
      // True on a physical dual-screen device (e.g. RG DS): physical display count > 1, cached.
      bool hasSecondaryDisplay();
      std::string mLastOrientToken;                 // last force_orientation we wrote
-@@ -1003,7 +1185,7 @@ private:
+@@ -1003,7 +1186,7 @@ private:
      // force-stop it and fall back to the home XMB; launch = force-stop the
      // current app and start a new package (the running one is replaced).
      void overlayResume();
@@ -27518,16 +27544,19 @@ index 88e7cae6699..c149b3103d2 100644
      bool overlayLaunchPackage(const std::string& pkg);
      // In-game URL launch: start the chosen browser on the URL via ACTION_VIEW.
      bool overlayLaunchUrl(const std::string& pkg, const std::string& comp,
-@@ -1016,7 +1198,7 @@ private:
+@@ -1015,8 +1198,9 @@ private:
+     // detects the new app's exit and raises the overlay launcher again. Runs the
      // exit+launch on a detached thread so the overlay keeps animating; overlayPoll
      // dismisses onto the new app once it resumes.
-     void overlayLaunchCommand(const std::string& pkg, const std::string& amCmd);
+-    void overlayLaunchCommand(const std::string& pkg, const std::string& amCmd);
 -    void overlayCloseRunningApp(const std::string& old);   // ESC + wait / force-stop the app under the overlay
++    // game: a game, which waits for any move of emulator files (overlayLaunchWaits).
++    void overlayLaunchCommand(const std::string& pkg, const std::string& amCmd, bool game = false);
 +    void overlayCloseRunningApp(const std::string& old, const std::string& next = "");   // ESC + wait / force-stop the app under the overlay
      // Launch the currently selected XMB game/ROM from the overlay (resolves the
      // emulator package for the selected system/recent entry, then reuses
      // overlayLaunchPackage). Routed from ps3XmbSelect's PS3_ROM/PS3_RECENT cases
-@@ -1134,7 +1316,21 @@ private:
+@@ -1134,7 +1318,21 @@ private:
      std::string mTitle;
      std::string mSubtitle;
      std::string mFooter;
@@ -27550,7 +27579,7 @@ index 88e7cae6699..c149b3103d2 100644
  
      // Input device fds
      std::vector<int> mInputFds;
-@@ -1208,7 +1404,7 @@ private:
+@@ -1208,7 +1406,7 @@ private:
      float mCpVal = 1.0f;           // 0..1
      const Ps3SettingBinding* mCpBinding = nullptr;  // colour prop to write on confirm (mode 0)
      std::string mCpTitle;          // header label (the colour row name)
@@ -27559,7 +27588,7 @@ index 88e7cae6699..c149b3103d2 100644
      // Calibration wizard (port of LineageParts GamepadCalibrationDialogFragment).
      // Steps: 0 centre, 1 left-stick range, 2 right-stick range, 3 triggers,
      // 4 deadzone, 5 sensitivity, 6 done.
-@@ -1228,6 +1424,7 @@ private:
+@@ -1228,6 +1426,7 @@ private:
      // accelerating cadence while a direction is held, so users don't
      // have to tap repeatedly to scroll long lists.
      NavDir  mNavHeldDir      = NavDir::None;
@@ -27567,7 +27596,7 @@ index 88e7cae6699..c149b3103d2 100644
      int64_t mNavHeldStartMs  = 0; // when the current direction was pressed
      int64_t mNavLastRepeatMs = 0; // when we last fired a repeat (or initial fire)
      int     mNavRepeatCount  = 0; // repeat fires so far, used for acceleration
-@@ -1236,13 +1433,15 @@ private:
+@@ -1236,13 +1435,15 @@ private:
      // direction press, or a scripted nav injection). The PS3 XMB idle frame-
      // rate drop in threadLoop only engages a full minute after this stamp.
      int64_t mLastInputMs = 0;
@@ -27585,7 +27614,7 @@ index 88e7cae6699..c149b3103d2 100644
      int mBrightness;
      int mMaxBrightness;
      bool mShowBrightnessBar;
-@@ -1276,6 +1475,10 @@ private:
+@@ -1276,6 +1477,10 @@ private:
      std::string mWifiSsid;         // connected SSID, empty otherwise
      BtLevel mBtLevel;
      int mBtConnectedCount;         // bonded AND currently connected devices
@@ -27596,7 +27625,7 @@ index 88e7cae6699..c149b3103d2 100644
      bool mNetPollInitialised;      // first poll landed, safe to draw
      // Worker thread handles for the net poller. Started from the ctor
      // after mSession is wired up; joined from the dtor.
-@@ -1332,10 +1535,13 @@ private:
+@@ -1332,10 +1537,13 @@ private:
      // game (NextUI-style). A flat list of full ROM paths, persisted one-per-line to
      // /data/system/nano_favorites.txt. Shown as its own "Favorites" entry under Game when non-empty.
      std::vector<std::string> mXmbFavorites;
@@ -27610,7 +27639,7 @@ index 88e7cae6699..c149b3103d2 100644
      // buildFavoritesSubmenu takes Ps3Level& so it is declared with the other builders below.
      // Hidden games: games taken out of every game list without deleting the file. Keyed by
      // hiddenKey (the same game reached through /data/media/0, /storage/emulated/0 or /sdcard is
-@@ -1347,8 +1553,15 @@ private:
+@@ -1347,8 +1555,15 @@ private:
      bool loadHiddenGames();                            // true when the set changed
      void saveHiddenGames();
      static std::string hiddenKey(const std::string& romPath);
@@ -27626,7 +27655,7 @@ index 88e7cae6699..c149b3103d2 100644
      void unhideGame(const std::string& key);           // persists, rescans so it returns
      bool dropHiddenRecents();                          // true when Recently Played lost an entry
      void refreshListsAfterHide();                      // re-filter systems + rebuild open levels
-@@ -1398,6 +1611,8 @@ private:
+@@ -1398,6 +1613,8 @@ private:
          PS3_GS_AUTOADD,   // "Auto-add Systems from Folder..." row (ES-DE style bulk import)
          PS3_GS_EMUROW,    // an emulator/core row in the emulator picker (a = catalog index)
          PS3_GS_EMU_CUSTOM,// "Custom..." row in the emulator picker (type a core/package by hand)
@@ -27635,7 +27664,7 @@ index 88e7cae6699..c149b3103d2 100644
          PS3_GS_SCANSRC,   // a configured scan-folder row (a = scanSources index; Y removes it)
          PS3_GS_DEFFOLDER,     // an active default scan folder (Y removes it; payloadStr = alias)
          PS3_GS_DEFFOLDER_OFF, // a removed default scan folder (Y restores it; payloadStr = alias)
-@@ -1461,7 +1676,7 @@ private:
+@@ -1461,7 +1678,7 @@ private:
                          CAT_ORDER = 20, ITEM_HIDE = 21,
                          ST_ROOT = 22, ST_FOLDERS = 23, ST_FOLDER = 24, ST_DEVICES = 25, ST_DEVICE = 26,
                          ST_PENDING = 27, ST_OPTIONS = 28, ST_LOG = 29, ST_SHARE = 30, ST_IGNORES = 31,
@@ -27644,7 +27673,7 @@ index 88e7cae6699..c149b3103d2 100644
      struct Ps3Item {
          std::string label;
          std::string desc;
-@@ -1513,6 +1728,7 @@ private:
+@@ -1513,6 +1730,7 @@ private:
                                   // lets a track/file's option menu there offer Remove from Playlist + Reorder.
          std::string itemHideCatId;  // the category id an ITEM_HIDE editor level is editing (set by
                                      // buildCatItemVisibilityList); lets itemHideToggle rebuild it in place.
@@ -27652,7 +27681,7 @@ index 88e7cae6699..c149b3103d2 100644
      };
      bool mPs3Xmb = false;         // persist.gammaos.nano.ps3xmb
      bool mNdsTheme = false;       // persist.gammaos.nano.ndstheme (DSi System Menu theme, takes priority)
-@@ -1577,6 +1793,57 @@ private:
+@@ -1577,6 +1795,57 @@ private:
      nanoesde::Theme mEsdeDoc;                     // parsed theme for the selected set
      bool mEsdeLoaded = false;                     // latched after the first load attempt
      std::string mEsdeSetName;                     // active theme-set directory name
@@ -27710,7 +27739,7 @@ index 88e7cae6699..c149b3103d2 100644
      // User theme folder watcher: users drop a theme under kEsdeSdcardDir (/sdcard/ES-DE/themes/<name>)
      // and the picker picks it up live. esdeSdcardThemesTick() polls the folder mtime/size (and, when
      // the active set lives there, its theme.xml/capabilities.xml) every ~1.5s and, on a change,
-@@ -1587,14 +1854,24 @@ private:
+@@ -1587,14 +1856,24 @@ private:
      std::string mEsdeRepSysTheme;                 // representative system.theme folder used at load
                                                    // (swapped per carousel item for per-system logos)
      int  mEsdeLoadedSysIdx = -1;                  // system the per-system theme data is resolved for
@@ -27736,7 +27765,7 @@ index 88e7cae6699..c149b3103d2 100644
      void esdeReloadForSystem(int sysIdx);         // re-parse per-system data (systeminfo/colours) on
                                                    // a settled system change (XML only, no GL reload)
      int  mEsdeSysSel = 0;                         // selected system (system view)
-@@ -1676,6 +1953,150 @@ private:
+@@ -1676,6 +1955,150 @@ private:
          bool installed = false;
      };
      bool         mEsdeMenuActive = false;         // menu open
@@ -27887,7 +27916,7 @@ index 88e7cae6699..c149b3103d2 100644
      bool         mEsdeMenuClosing = false;        // fade-out in progress
      float        mEsdeMenuAnim = 0.0f;            // 0..1 open ease
      EsdeMenuPage mEsdeMenuPage = ESDE_PG_ROOT;
-@@ -1694,6 +2115,7 @@ private:
+@@ -1694,6 +2117,7 @@ private:
      void esdeMenuCycle(int dir);
      void esdeMenuSelect();
      void esdeMenuBack();
@@ -27895,7 +27924,7 @@ index 88e7cae6699..c149b3103d2 100644
      void esdeMenuApplyOption(const char* prop, const std::string& value);
      // From the ES-DE start menu's "Nano Settings" row: close the ES-DE menu and open a chooser that
      // reaches the Quick Menu and the full Settings tree (the menus the XMB/DSi/Minima carousels expose
-@@ -1722,7 +2144,9 @@ private:
+@@ -1722,7 +2146,9 @@ private:
      std::map<std::string, GLuint> mEsdeTexCache;  // theme image path -> GL texture
      // ES-DE SVG logo rasterization (nanosvg): rasterized textures keyed by "path@WxH",
      // aspect-fit into the requested box. Freed with mEsdeTexCache on theme-set reload.
@@ -27906,7 +27935,7 @@ index 88e7cae6699..c149b3103d2 100644
      std::map<std::string, EsdeSvg> mEsdeSvgCache;
      EsdeSvg esdeRasterSvg(const std::string& path, int boxW, int boxH);
      // Resolve ${system.theme}/${system.name}/${system.fullName} in a raw theme path to a
-@@ -1735,6 +2159,26 @@ private:
+@@ -1735,6 +2161,26 @@ private:
      // are owned by mEsdeTexCache, mEsdePngDims holds only sizes (cleared on reload).
      EsdeSvg esdeArtTex(const std::string& path, int boxW, int boxH);
      std::map<std::string, std::pair<int, int>> mEsdePngDims;
@@ -27933,7 +27962,7 @@ index 88e7cae6699..c149b3103d2 100644
      // ES-DE animation element (animated GIF). Every frame is decoded once via AImageDecoder's
      // frame API into its own texture, downscaled to bound memory on A133-class parts, with each
      // frame's on-screen duration; the render branch advances by wall clock. Lottie (.json) is not
-@@ -1757,6 +2201,13 @@ private:
+@@ -1757,6 +2203,13 @@ private:
      void ensureEsdeTheme();
      void esdeSdcardThemesTick();                  // watch /sdcard/ES-DE/themes for user-dropped themes
      void esdeRebuildSysList();
@@ -27947,7 +27976,7 @@ index 88e7cae6699..c149b3103d2 100644
      // ES-DE variant triggers (ViewController per-system scan): a system with no matching game
      // media renders with the selected variant's <override useVariant> instead of the variant
      // itself. nano keeps one scraped image per game (the box, reused for the video element), so
-@@ -1778,9 +2229,28 @@ private:
+@@ -1778,9 +2231,28 @@ private:
      const nanoesde::Element* mEsdeHelpPrimary = nullptr;  // its view primary (icon selection)
      bool mEsdeHelpGamelist = false;                       // cached view flag for the deferred draw
      void esdeDrawSystemStatus(const nanoesde::Element* e);
@@ -27976,7 +28005,7 @@ index 88e7cae6699..c149b3103d2 100644
      bool mPs3BottomClock = false; // persist.gammaos.nano.ps3xmb.bottomclock (PSP clock on the bottom panel, dual-screen XMB)
      // Half Resolution (XMB theme only, three INDEPENDENT Theme Settings toggles). Each renders only its
      // subsystem at half resolution and sharp-linear upscales it; the rest stays full-res. Perf for weak
-@@ -1795,12 +2265,9 @@ private:
+@@ -1795,12 +2267,9 @@ private:
      bool mClockHalfActive = false;
      bool mControlCenterEnabled = false; // persist.gammaos.nano.ps3xmb.controlcenter (bottom-screen dashboard over a single-screen app)
      // Bottom-panel PSP clock reveal (own scalar, independent of the F12 summon mPspClockReveal).
@@ -27991,7 +28020,7 @@ index 88e7cae6699..c149b3103d2 100644
      // Bottom clock's OWN second-hand comet trail (persistent, accumulates across frames). The F12
      // summon's mPspTrail is save/restored inside renderPspClockSecondary and must never accumulate
      // the bottom clock's history, so the bottom clock keeps its own; advanced every frame (even the
-@@ -1826,10 +2293,41 @@ private:
+@@ -1826,10 +2295,41 @@ private:
      void renderMinimaSidePanel(float rx, float ry, float rw, float rh); // option menu / list+slider choosers, Minima style
      void renderMinimaDialog(float rx, float ry, float rw, float rh);    // confirm / message dialog, Minima style
      void renderMinimaInfoPage(float rx, float ry, float rw, float rh);  // game/app Information page (cover+metadata+paged synopsis)
@@ -28037,7 +28066,7 @@ index 88e7cae6699..c149b3103d2 100644
      void minimaAccent(float& r, float& g, float& b) const;          // accent RGB from the shared Colour setting
      NdsPal ndsTopPal() const;                                       // ndsPal() with the mint canvas + teal text recoloured to a non-Original accent
      bool   ndsEffectActive() const { return mNdsTheme && mCurrentEffect != 0; }   // a Background Effect replaces the DSi wallpaper/field
-@@ -1854,10 +2352,6 @@ private:
+@@ -1854,10 +2354,6 @@ private:
                                         // level transition, marquee); cleared by the loop before each render
      float   mMinimaSelAnim   = 0.0f;   // eased selected-row index (pill glide, ~3-frame linear)
      float   mMinimaScroll    = 0.0f;   // eased list scroll top (in rows)
@@ -28048,7 +28077,7 @@ index 88e7cae6699..c149b3103d2 100644
  
      bool    mListWrapSnap    = false;  // set by ndsNavHoriz on a wrap-around jump; the Minima list +
                                         // DSi submenu snap their scroll to the new end (no glide-through)
-@@ -1882,6 +2376,16 @@ private:
+@@ -1882,6 +2378,16 @@ private:
      void ndsTouchFrame();         // DSi carousel touch: tap a tile / L-R button, drag to scroll (bottom panel)
      void ndsSubmenuTouch();       // DSi submenu list touch: tap a row to enter, tap Back to pop
      void ndsPickerTouch();        // DSi picker list touch (Time Zone / System Language): tap a row to pick
@@ -28065,7 +28094,7 @@ index 88e7cae6699..c149b3103d2 100644
      // DSi single/dual screen handling. mNdsStackMode is the persist.gammaos.nano.ndstheme.stack
      // request: 0=auto (stack on a single-screen device, dual on a two-panel device), 1=force
      // stacked, 2=force off (carousel-only on a single screen). mNdsStack is the EFFECTIVE value
-@@ -1912,26 +2416,27 @@ private:
+@@ -1912,26 +2418,27 @@ private:
      bool  ndsPlayerActive() const;         // a media player is up -> show the XMB player, not the carousel
      bool  ndsDlgIsSidePanel() const;       // the active dialog is a chooser/slider (list) vs a confirm (buttons)
      void  ndsSaveReturnPath();             // persist the nav path (cat + stack sels) before a launch-exit
@@ -28107,7 +28136,7 @@ index 88e7cae6699..c149b3103d2 100644
      void  ndsSfxPreload(int which);        // decode a DSi clip ahead of its first trigger (idle)
      void  ndsRestoreReturnPath();          // on the fresh return process, drill back to the launched card
      float mNdsCamera = 3.0f;      // carousel scroll position (slot units, fractional while sliding)
-@@ -1942,7 +2447,7 @@ private:
+@@ -1942,7 +2449,7 @@ private:
      // then a 0.85/frame momentum fling on release, then snaps (main.js menuTouch*).
      bool  mNdsTouchMoved = false;
      float mNdsTouchDownX = 0.0f, mNdsTouchDownY = 0.0f;  // DS-space touch-down point
@@ -28116,7 +28145,7 @@ index 88e7cae6699..c149b3103d2 100644
      float mNdsDragDownCam = 0.0f; // camera at drag start (carousel finger-follow anchor)
      float mNdsDragLastCam = 0.0f; // camera last move (for release velocity)
      float mNdsFlingVel = 0.0f;    // active momentum fling velocity (slot units/frame), 0 = idle
-@@ -2009,8 +2514,12 @@ private:
+@@ -2009,8 +2516,12 @@ private:
      // groove with a glossy favColor-blue up/down arrow button at each end and a glossy blue thumb
      // with a white grip. cx/offY/scale reconstruct the caller's DS->device mapping; trackTopDS..
      // trackBotDS is the full bar span in DS-y; thumbFrac = visible fraction, scrollFrac = 0..1 pos.
@@ -28130,7 +28159,7 @@ index 88e7cae6699..c149b3103d2 100644
      float  mNdsSubScroll = 0.0f;  // submenu list scroll offset (rows), smoothed toward the selection
      // DSi enter/back screen transition (settings.js press/fadeOut/hold/fadeIn): the new screen
      // fades in from black on every submenu enter or Back, masking the instant stack switch.
-@@ -2064,30 +2573,30 @@ private:
+@@ -2064,30 +2575,30 @@ private:
      float mPs3UiScale = 1.0f;     // persist.gammaos.nano.ps3xmb.uiscale (menu zoom)
      float mUserFontScale = 1.0f;  // user Font Size (persist.gammaos.nano.fontscale mirror of System font_scale)
      void  refreshUserFontScale(); // cheap per-frame prop read -> ps3::gFontScale (all themes)
@@ -28185,7 +28214,7 @@ index 88e7cae6699..c149b3103d2 100644
      // ---- PS3 Settings dialogs + Theme Settings (NanoMenuPS3Menu.cpp) ----
      // action='dialog' DATA leaves open either a side-panel chooser (Theme
      // Settings: Theme/Colour/Background/Font/Day-Night) or a fullscreen message
-@@ -2156,6 +2665,8 @@ private:
+@@ -2156,6 +2667,8 @@ private:
      bool otaInBrowse() const;               // true while the OTA package browser (list) is up (DSi list-style)
      bool otaInProgress() const;             // true on a non-interactive OTA progress screen (checking/downloading/reading/preparing) - suppress confirm buttons + footer hints
      bool otaInBrowseConfirm() const;        // true on the storage-media "Install this package?" confirm
@@ -28194,7 +28223,7 @@ index 88e7cae6699..c149b3103d2 100644
      void otaSleepGuardTick();
      void otaScreenOffTick();                // screen off during an update: wake it again               // per-frame: hold the nano_ota wakelock while otaInProgress()
      bool        mOtaWakeLockHeld = false;   // render thread only
-@@ -2296,6 +2807,7 @@ private:
+@@ -2296,6 +2809,7 @@ private:
      struct VidPending { bool isStream = false; std::string file; std::string url; int w = 0, h = 0;
                          int resumeChoice = -1; double resumeSec = 0.0; int vidIdx = 0; };
      VidPending mVidPending;                         // params captured at vidBeginOpen, applied on adopt
@@ -28202,7 +28231,7 @@ index 88e7cae6699..c149b3103d2 100644
      void   vidBeginOpen(const VidPending& p);       // render: GL alloc + spawn the open worker
      bool   vidOpenTitleRun();                       // worker: blocking title open (reads mVidPending)
      bool   vidOpenStreamRun();                      // worker: blocking IPTV stream open
-@@ -2427,9 +2939,28 @@ private:
+@@ -2427,9 +2941,28 @@ private:
      std::atomic<bool> mEsdeBgVideoOpenDone{false};
      std::atomic<bool> mEsdeBgVideoOpenOk{false};
      bool   mEsdeBgVideoAdopted = false;
@@ -28233,7 +28262,7 @@ index 88e7cae6699..c149b3103d2 100644
      // Live hover preview in the Video Wallpaper picker: decode the currently-focused video and draw it
      // into its grid cell. Only ONE decoder runs at a time (the single HW decoder), so the tick stops the
      // video wallpaper while previewing and lets wpVideoTick re-adopt it on leaving the picker. Mirrors
-@@ -2463,14 +2994,12 @@ private:
+@@ -2463,14 +2996,12 @@ private:
      void   openWallpaperPicker(int target);       // Theme Settings -> the Photos album grid in wallpaper-pick mode
      void   wallpaperApplyPick(const std::string& file);  // write the chosen file to the target prop + reload + live
      void   clearWallpaper();                      // clear the active theme's wallpaper (both screens) + wave back on
@@ -28252,7 +28281,7 @@ index 88e7cae6699..c149b3103d2 100644
      void   boxartApplyPick(const std::string& srcFile);  // copy the picked image into the cover cache + refresh
      void   resetBoxart(const std::string& romPath);      // remove a game's custom cover from the cache + manifest
      // Date and Time settings (functional). Date Format / Time Format are nano-
-@@ -2486,9 +3015,9 @@ private:
+@@ -2486,9 +3017,9 @@ private:
      // a minute (or format) boundary, so rebuild the snprintf set only when the key
      // changes. measureText stays live (cheap, keeps the right-anchor correct under
      // resize/orientation with no extra invalidation).
@@ -28264,7 +28293,7 @@ index 88e7cae6699..c149b3103d2 100644
      // Last-drawn XMB clock/status bar rect (device px), captured by drawPs3Clock so the confirmation
      // toast (drawPhotoBanner) can render as a matching open-right bar directly below it. mPs3ClockBarT
      // is mEffectTime of the capture (staleness guard; the toast only mirrors a fresh clock bar).
-@@ -2529,13 +3058,13 @@ private:
+@@ -2529,13 +3060,13 @@ private:
                          bool sel, bool leftAlign, float ap, float baseScale,
                          bool translate = true);   // translate=false keeps native
                                                    // names verbatim (language list)
@@ -28282,7 +28311,7 @@ index 88e7cae6699..c149b3103d2 100644
      // Draw one themed face-button badge centred on (gcx,yDev): a letter (A/B/X/Y)
      // in the default theme, or a PlayStation glyph (cross/ring/square/triangle)
      // in the PlayStation theme. role: 0 = Confirm, 1 = Cancel, 2 = Square,
-@@ -2580,14 +3109,6 @@ private:
+@@ -2580,14 +3111,6 @@ private:
      // Early-returns when a is tiny, so dark wallpapers (low mPs3ShadowAlpha) skip it.
      void   drawTextStroke(const char* s, float x, float y, float scale, float a);
      void   drawIconStroke(unsigned int tex, float x, float y, float w, float h, float a);
@@ -28297,7 +28326,7 @@ index 88e7cae6699..c149b3103d2 100644
      std::vector<Ps3Cat> mPs3Cats;
      std::vector<Ps3Level> mPs3Stack;   // empty = at category top level
      int mPs3CatIdx = -1;
-@@ -2616,7 +3137,7 @@ private:
+@@ -2616,7 +3139,7 @@ private:
      float mPs3AnimItem = 0.0f;
      float mPs3ItemAnimFrom = 0.0f;     // animated position when the step started
      float mPs3ItemAnimStart = -1.0f;   // mEffectTime at the step start (<0 = snap)
@@ -28306,7 +28335,7 @@ index 88e7cae6699..c149b3103d2 100644
      float mPs3ActivePad = 118.0f;      // eased active-item pad (virtual px) -> ps3::gActivePad, grows to fit the subtitle's actual line count
      float mPs3SubAnim = 0.0f;        // 0 = top level, 1 = in submenu (collapse factor)
      int   mPs3SubDir = 0;            // +1 entering, -1 exiting
-@@ -2670,8 +3191,9 @@ private:
+@@ -2670,8 +3193,9 @@ private:
      // rotation, so the user can exit the clock but keep the device rotated. Released short, it
      // springs back. Tracks the touch-down point + peak travel, the live drag, and the smoothed
      // spring/fling follower that is added to mPspLensCy so the clock moves as one rigid body.
@@ -28317,7 +28346,7 @@ index 88e7cae6699..c149b3103d2 100644
      float mPspSwipeOffset = 0.0f;     // smoothed follower actually added to the clock Y (spring/fling)
      float mPspSwipeVel = 0.0f;        // px/frame velocity for the spring + fling
      bool  mPspSwipeDragging = false;  // finger down and driving the drag
-@@ -2808,16 +3330,67 @@ private:
+@@ -2808,16 +3332,67 @@ private:
      // Quick Menu (nano legacy global actions): the Power submenu builder, the
      // performance-mode side-panel chooser, and the kill-apps backend.
      void buildQuickPowerSubmenu(Ps3Level& out);
@@ -28391,7 +28420,7 @@ index 88e7cae6699..c149b3103d2 100644
      void buildGamepadSubmenu(Ps3Level& out);         // top-level Gamepad Settings section list
      // Gamepad Settings sub-sections (grouped for readability) + shared row helpers.
      void gpLeaf(Ps3Level& out, const char* label, const char* bindLabel, int icon);
-@@ -2829,6 +3402,57 @@ private:
+@@ -2829,6 +3404,57 @@ private:
      void buildGpRumble(Ps3Level& out);
      void buildGpMapping(Ps3Level& out);
      void buildGpTouch(Ps3Level& out);
@@ -28449,7 +28478,7 @@ index 88e7cae6699..c149b3103d2 100644
      void gamepadTestOpen();                          // enter the live controller test screen
      void gamepadCalibOpen();                         // enter the analog calibration wizard
      void gpCaptureEvent(int fd, int type, int code, int value); // mirror a raw event -> maps
-@@ -2839,7 +3463,7 @@ private:
+@@ -2839,7 +3465,7 @@ private:
      void gpDialogHeader(const char* title, int iconIdx, float ap); // icon + title + top/bottom dividers
      float gpAxisNorm(int absCode);                   // latest axis value normalised to [-1,1]
      // Full-screen HSV colour picker (all themes) - see the mCp* state block above.
@@ -28458,7 +28487,7 @@ index 88e7cae6699..c149b3103d2 100644
      void renderColorPicker();                        // draw the Hue/Brightness field + preview + hints
      bool colorPickerHandleKey(int code, int value);  // confirm / cancel / saturation / hold-exit (press edges)
      void colorPickerTick();                          // per-frame cursor move from held d-pad / stick / hat
-@@ -2951,11 +3575,77 @@ private:
+@@ -2951,11 +3577,77 @@ private:
      void shaderApplyParamLive(int idx);       // write mShaderParams[idx] live (prop or .shader_params)
      void shaderResetActive();                 // reset the active shader's params to defaults
      void buildShaderSubmenu(Ps3Level& out);          // top-level GammaShader submenu (dynamic by type)
@@ -28537,7 +28566,7 @@ index 88e7cae6699..c149b3103d2 100644
      void openShaderOptChooser(const std::string& spec); // discrete-option chooser (key|opts|title)
      std::string shaderOptCurrentLabel(const std::string& spec); // display label of a shader-opt row's current value
      void openShaderParamSlider(int idx);             // live slider for mShaderParams[idx]
-@@ -2965,7 +3655,6 @@ private:
+@@ -2965,7 +3657,6 @@ private:
      void writeShaderParams();                         // rewrite .shader_params from mShaderParams (custom)
      std::string shaderCurType();                      // active shader type ("" when disabled)
      bool isCustomShaderType(const std::string& t);    // true for custom/custom-vk/custom-gl
@@ -28545,7 +28574,7 @@ index 88e7cae6699..c149b3103d2 100644
      std::string shaderTypeLabel();                    // friendly label of the active shader for the menu row
      void shaderRebuildOpenLevel();                    // rebuild the open GammaShader/Params level in place (keep cursor)
      void shaderMetaTick();                            // per-frame: pick up custom .shader_param_meta once SF publishes it
-@@ -2999,6 +3688,8 @@ private:
+@@ -2999,6 +3690,8 @@ private:
      bool resetSystemToBuiltinDefaults(int sysIdx);  // restore a built-in's config from kXmbSystemDefs
      int mGsEditIdx = -1;   // mXmbSystems index currently open in the editor (for chooser/OSK writeback)
      int mGsRemoveSrcIdx = -1;  // scan-source index awaiting a remove-confirm (dialog theme key 45)
@@ -28554,7 +28583,7 @@ index 88e7cae6699..c149b3103d2 100644
      float mGsTintOrigR = 1.0f, mGsTintOrigG = 1.0f, mGsTintOrigB = 1.0f;  // exact tint at chooser open (cancel restore)
      int  ps3TopScreenKind() const { return mPs3Stack.empty() ? 0 : mPs3Stack.back().screenKind; }
  
-@@ -3038,10 +3729,44 @@ private:
+@@ -3038,10 +3731,44 @@ private:
      void loadEmuCatalog();                     // parse the bundled Daijishou JSONs once
      void buildEmulatorPicker(Ps3Level& out);   // build the filtered emulator list screen
      void gsOpenEmulatorPicker();               // open the emulator chooser for mGsEditIdx
@@ -28599,7 +28628,7 @@ index 88e7cae6699..c149b3103d2 100644
  
      // ---- Add / remove custom systems ----
      void gsAddSystem();                        // "Add New System" -> emulator picker in add mode
-@@ -3051,13 +3776,17 @@ private:
+@@ -3051,13 +3778,17 @@ private:
      // holds a ROM as a system + scan source in one pass. Shows an "Added N systems" summary.
      // The blocking folder probe runs on a detached worker (a slow NAS/FTP root must never freeze the
      // render thread and trip the watchdog); the render thread applies the results in gsAutoAddTick().
@@ -28618,7 +28647,7 @@ index 88e7cae6699..c149b3103d2 100644
      void gsRemoveSystem(int sysIdx);           // remove a custom system + its caches
      void gsOpenRemoveConfirm(int sysIdx);      // Cancel / Remove confirm chooser
  
-@@ -3073,6 +3802,93 @@ private:
+@@ -3073,6 +3804,93 @@ private:
      std::vector<std::string> mountedShareNames() const;
      void gsFolderSelect(const std::string& path); // add a folder as a rawpath scan source
      void drasticDataFolderSelect(const std::string& path); // #90: set persist.gammaos.drastic.data_dir (folder-picker target 5)
@@ -28712,7 +28741,7 @@ index 88e7cae6699..c149b3103d2 100644
      void drasticCheatsFolderSelect(const std::string& path); // persist.gammaos.drastic.cheats_dir (folder-picker target 8)
      void drasticPerfRestoreCheck();            // put back the global performance mode a per-game one parked
      void mouseModeHomeGuard();                 // gammapad mouse mode off whenever the home is the foreground
-@@ -3081,8 +3897,17 @@ private:
+@@ -3081,8 +3899,17 @@ private:
      void gsRemoveScanSource(int srcIdx);       // drop a scan source from the edited system
      void gsDisableDefaultFolder(const std::string& alias);  // remove a default scan folder (alias) from the edited system
      void gsEnableDefaultFolder(const std::string& alias);   // restore a previously-removed default scan folder
@@ -28730,7 +28759,7 @@ index 88e7cae6699..c149b3103d2 100644
  
      // ======================= File Explorer (Settings > File Explorer) =======================
      // A controller-first file manager that reuses the folder-picker navigation (opendir/readdir,
-@@ -3106,8 +3931,32 @@ private:
+@@ -3106,8 +3933,32 @@ private:
      // Async copy/move/delete: the worker holds its OWN shared_ptr to this result block and touches
      // ONLY the block + value-captured paths (never `this`), so a teardown mid-op cannot use-after-free.
      // feTick polls done and reaps. One op at a time (mFeOp non-null = busy).
@@ -28764,7 +28793,7 @@ index 88e7cae6699..c149b3103d2 100644
      void feOpen();                              // open the explorer at storage roots (from the Settings leaf)
      void buildFileBrowser(const std::string& path, Ps3Level& out);  // list dirs + files at path
      void feRefresh();                           // rebuild the current top level in place after an op
-@@ -3251,7 +4100,7 @@ private:
+@@ -3251,7 +4102,7 @@ private:
          std::string m3uPath;              // non-empty: derived from this .m3u (regenerated on scan);
                                            // empty: user-created (preserved across scans)
      };
@@ -28773,7 +28802,7 @@ index 88e7cae6699..c149b3103d2 100644
      std::vector<std::string> mMusicFolders;
      std::vector<MusicTrack>  mMusicTracks;
      std::vector<MusicPlaylist> mMusicPlaylists;
-@@ -3303,13 +4152,28 @@ private:
+@@ -3303,13 +4154,28 @@ private:
          // altemulator string enables the altemulator badge when non-empty.
          bool favorite = false, completed = false, kidgame = false, broken = false;
          std::string controller, altemulator;
@@ -28803,7 +28832,7 @@ index 88e7cae6699..c149b3103d2 100644
      void saveScrapeIndex();
      const ScrapeEntry* scrapeEntryFor(const std::string& romPath);
      const ScrapeEntry* scrapeIndexLookup(const std::string& romPath);   // the manifest entry alone (no cart art)
-@@ -3332,9 +4196,189 @@ private:
+@@ -3332,9 +4198,189 @@ private:
      // scrape store which can differ (e.g. a timezone-shifted release date). Loaded lazily per system
      // and merged with the scrape store's cover paths; absent gamelist.xml -> falls back to the store.
      std::unordered_map<std::string, ScrapeEntry> mEsdeGamelistMeta;  // full romPath -> gamelist metadata
@@ -28995,7 +29024,7 @@ index 88e7cae6699..c149b3103d2 100644
      // Per-game title override (Rename / Edit Title). A user-typed name that overrides
      // the basename-minus-extension display name everywhere (columns / recents / search /
      // Info) AND becomes the scraper search query so a corrected title can match. Stored
-@@ -3392,38 +4436,93 @@ private:
+@@ -3392,38 +4438,93 @@ private:
      void openHelpPage();                    // Settings > User Guide: scrollable, themed help page
      void scrapeOneSystem(int sysIdx);      // Game Systems editor action
      // One ROM of work, fully snapshotted so the worker never touches mXmbSystems.
@@ -29117,9 +29146,11 @@ index 88e7cae6699..c149b3103d2 100644
      // scrape worker state
      std::mutex mScrapeMutex;
      bool mScrapeRunning = false;           // worker alive
-@@ -3432,9 +4531,26 @@ private:
+@@ -3431,10 +4532,28 @@ private:
+     bool mScrapeProgActive = false;        // modal shown
      bool mScrapeDoneFlag = false;          // worker finished -> show summary
      int  mScrapeDone = 0, mScrapeTotal = 0, mScrapeHits = 0, mScrapeFail = 0;
++    uint64_t mScrapeBytesDone = 0, mScrapeBytesTotal = 0;   // a folder copy's or move's bytes (under mutex)
      std::string mScrapeStatus;             // "System / Game" current line (under mutex)
 +    std::string mScrapeWhat;               // the art downloading now ("Manual"), "" between files
 +    double mScrapeBps = 0.0;               // download speed of all worker threads, bytes per second
@@ -29145,7 +29176,7 @@ index 88e7cae6699..c149b3103d2 100644
      // Where scraped covers/fanart + index.json live. Default is internal storage; the Boxart
      // Folder setting (persist.gammaos.scraper.dir) moves it to any browsable folder, typically the
      // SD card. names.json (title overrides) always stays in the default internal dir.
-@@ -3444,11 +4560,16 @@ private:
+@@ -3444,11 +4563,16 @@ private:
      bool mScrapeDirAvail = true;           // the configured folder is reachable (external storage mounted)
      int64_t mScrapeDirPollMs = 0;          // availability probe throttle (once a second, uptime)
      std::string mScrapeMoveSrc, mScrapeMoveDst;   // relocation in flight: old/new folder ("" = none)
@@ -29162,7 +29193,7 @@ index 88e7cae6699..c149b3103d2 100644
      void scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEntry>> entries,
                                std::string src, std::string dst);
      void gsOpenClearArtConfirm();          // Game Systems editor: Clear Boxart confirm (theme key 49)
-@@ -3457,8 +4578,11 @@ private:
+@@ -3457,8 +4581,11 @@ private:
      // cartridge icon, freed when leaving the Game category and on sleep/occlusion.
      // ar = width/height. pixel = a PICO-8 cart label: 128x128 pixel art uploaded NEAREST, drawn at an
      // integer multiple of its size (cartPixelSize) so every cart pixel stays square.
@@ -29175,7 +29206,7 @@ index 88e7cae6699..c149b3103d2 100644
      bool mScrapeBoxartOn = false;        // per-frame cache of scraperBoxartEnabled()
      bool mNdsTileIcon = false;           // per-frame cache of persist.gammaos.nano.nds.tileicon (DS Icons On Tiles)
      // Data-loss guards: a loader sets its flag true when the on-disk file EXISTS but could not be
-@@ -3543,36 +4667,19 @@ private:
+@@ -3543,36 +4670,19 @@ private:
      // entry; open()/play() on first track play.
      NanoAudioPlayer mMusicPlayer;
  
@@ -29218,7 +29249,7 @@ index 88e7cae6699..c149b3103d2 100644
      NanoAudioPlayer mAmbiancePlayer;
      std::atomic<bool> mAmbiancePlaying{false};
      void ndsAmbianceTick(bool wantOnHome);   // per-frame: start/loop/stop the carousel ambiance
-@@ -3669,6 +4776,7 @@ private:
+@@ -3669,6 +4779,7 @@ private:
      // machine driving a dedicated headless decoder (never mVideoTest) one video at a time across
      // frames. Gated hard on "no live decoder" - the SoC has ONE HW video decoder (see wpVideoTick).
      void videoThumbTick();                                     // render thread, GL current: advance the auto-thumb machine one step
@@ -29226,7 +29257,7 @@ index 88e7cae6699..c149b3103d2 100644
      void videoThumbEnqueueMissing();                           // after a drain: queue every fresh video with no 'v' poster on disk
      void videoThumbAbandon();                                  // cancel + async-free the headless decoder + reset to IDLE (decoder contended)
      enum VidThumbState { VT_IDLE = 0, VT_OPENING, VT_WAIT_FRAME, VT_CLOSE };
-@@ -3908,6 +5016,8 @@ private:
+@@ -3908,6 +5019,8 @@ private:
      void drawAssCue(const VidCue& c, float W, float H, int prX, int prY,
                      float sx, float sy, bool scaledBorder, float et);   // positioned/coloured ASS cue
      std::vector<std::string> wrapTextToWidth(const std::string& s, float fs, float maxW);   // greedy word-wrap (keeps \n)
@@ -29235,7 +29266,7 @@ index 88e7cae6699..c149b3103d2 100644
      // ASS header + per-event parse (static: pure logic, no member state; access the private nested
      // VidCue/VidSubTrk/AssStyle types). parseAssHeader runs at track build (render thread);
      // parseAssEvent runs on the lazy-cue worker thread from a value-copied style snapshot.
-@@ -3981,7 +5091,6 @@ private:
+@@ -3981,7 +5094,6 @@ private:
      std::vector<std::string> mVidSubOpts;
      int   mVidSubSel = 0;
      bool  mVidPanelTouch = false;           // panel opened by a screen tap -> enlarge icons
@@ -29243,7 +29274,7 @@ index 88e7cae6699..c149b3103d2 100644
      // Debounced touch scrub: NanoAudioPlayer::seek() joins+restarts the decode thread
      // (heavy, blocking on the render thread), so a live drag that seeks every move
      // freezes the render heartbeat and trips the 8s watchdog. Instead the drag only
-@@ -4002,11 +5111,13 @@ private:
+@@ -4002,11 +5114,13 @@ private:
      void drawVideoPanel(float closeT);      // render the panel (closeT>=0 drives close anim)
      // Shared XMB-style media option dialog (video + photo option lists): a solid dark
      // rounded panel centred on screen with a title + touch-capable rows. One look/behaviour
@@ -29260,7 +29291,7 @@ index 88e7cae6699..c149b3103d2 100644
      GLuint vidIcon(int n);                  // load+cache a videoplayer icon (NanoMenuPS3Icons.cpp)
      float  vidIconAR(int n);                // cached aspect ratio (w/h)
      std::map<int, GLuint> mVidIconCache;
-@@ -4053,6 +5164,7 @@ private:
+@@ -4053,6 +5167,7 @@ private:
      bool  mVidSceneClosing = false;
      int   mVidSceneSel = 0;
      int   mVidSceneSelPrev = 0;
@@ -29268,7 +29299,7 @@ index 88e7cae6699..c149b3103d2 100644
      float mVidSceneAnimStart = -1.0f;       // open fade start
      float mVidSceneCloseStart = -1.0f;
      float mVidSceneFocusStart = -1.0f;      // selection-change ease start
-@@ -4111,6 +5223,7 @@ private:
+@@ -4111,6 +5226,7 @@ private:
      void mpNext();
      void mpPrev();
      void musicTick();                  // per-frame: auto-advance on EOS + fades
@@ -29276,7 +29307,7 @@ index 88e7cae6699..c149b3103d2 100644
      bool mpIsOpening() const;          // a track/station is loading (for the open spinner)
      float mMpOpenStartT = 0.0f;        // when the current open began (spinner delay + spin)
      bool mMpOpening = false;           // an OpenPlay was issued and audio has not started/failed yet.
-@@ -4159,10 +5272,6 @@ private:
+@@ -4159,10 +5275,6 @@ private:
      bool   mMpSeekPending = false;
      double mMpSeekTarget = 0.0;        // desired position (seconds) while scrubbing
      float  mMpSeekInputT = 0.0f;       // mEffectTime of the last scrub press
@@ -29287,7 +29318,7 @@ index 88e7cae6699..c149b3103d2 100644
      // Async audio-control worker: NanoAudio control ops (play/pause/stop/seek/open)
      // can block on the audio server / codec; running them on the render thread risks
      // a watchdog abort or a hang. The render thread enqueues a command (cheap) and a
-@@ -4441,6 +5550,7 @@ private:
+@@ -4441,6 +5553,7 @@ private:
      int  gsearchResultAtVisRow(int visRow) const;  // result index at a visual row, -1 for a header/oob
      void renderGlobalSearch();    // draw the overlay (returns nothing; caller gates on mGSearchActive)
      void gsearchTouch();          // DSi theme: tap a result row to select+activate, tap Back to cancel
@@ -29295,7 +29326,7 @@ index 88e7cae6699..c149b3103d2 100644
  
      // VIDEO (R4) - the HW decoder instance for the player. Lazily created in
      // openVideoPlayer, fully torn down in closeVideoPlayer/videoTick so an idle launcher
-@@ -4507,7 +5617,6 @@ private:
+@@ -4507,7 +5620,6 @@ private:
      int  mPhotoGridCursor = 0;
      int  mPhotoGridTop = 0;               // top visible row (scroll, kept in sync with the pixel scroll)
      float mPhotoGridScrollY = 0.0f;       // smooth pixel scroll (finger-driven; source of truth for the render)
@@ -29303,7 +29334,7 @@ index 88e7cae6699..c149b3103d2 100644
      std::string mPhotoGridTitle;
      float mPhotoGridAnim = 0.0f;          // open fade-in
      float mPhotoGridFocusStart = -1.0f;   // focus grow tween start
-@@ -4747,6 +5856,7 @@ private:
+@@ -4747,6 +5859,7 @@ private:
      void   ccPollBottomAppExit();          // watch the launched bottom app; clear + return to CC on exit
      void   ccEndBottomApp(bool stopApp);   // tear down bottom-app state (force-stop optional), restore drop_input
      bool   ccDrainBottomTouch();           // drain the BOTTOM digitizer; true if a touch-DOWN occurred this poll
@@ -29311,7 +29342,7 @@ index 88e7cae6699..c149b3103d2 100644
      bool   ccPollTopTapDown();             // drain the TOP digitizer (gt9xx-1); true if a touch-DOWN occurred
      // Controller-focus pin: point sys.gammaos.nano.focus.display at the panel that should own the gamepad.
      // The Control Center itself never takes focus (it is touch-only); the pin is the top panel whenever the
-@@ -4790,8 +5900,9 @@ private:
+@@ -4790,8 +5903,9 @@ private:
          int   w = -1, h = -1;         // panel size -> layout scale (resize forces a rebuild)
          uint8_t tile[8] = {0};        // per-tile ccActState() 0/1/2 (bg + icon colour + shape + perf label)
          int   wday = -1, mday = -1;   // clock date "MON 20"
@@ -29322,7 +29353,7 @@ index 88e7cae6699..c149b3103d2 100644
              for (int i = 0; i < 8; i++) if (tile[i] != o.tile[i]) return false;
              return true;
          }
-@@ -4804,7 +5915,8 @@ private:
+@@ -4804,7 +5918,8 @@ private:
      void   ccEnsureStaticCache();          // (re)bake the static layers when the signature changes
      void   ccFreeStaticCache();            // delete the FBO + texture (teardown / GPU failure)
      void  pspClockPollInput();
@@ -29332,7 +29363,7 @@ index 88e7cae6699..c149b3103d2 100644
      void  pspClockPollTilt(bool active);       // accel -> smoothed mPspTilt* parallax (gyro peek)
      float pspClockTextFade() const;            // smoothed XMB-text alpha multiplier (5.4)
      float pspClockChromeFade() const;          // whole-canvas backstop opacity (5.5, window 0.58..0.72)
-@@ -4915,6 +6027,9 @@ private:
+@@ -4915,6 +6030,9 @@ private:
      // it red) and beveled into a normal map for the XMB glass relight. Lazily built + cached.
      GLuint mHeartIconTex = 0, mHeartNmapTex = 0;
      void   ensureHeartIcon();               // build mHeartIconTex + mHeartNmapTex once
@@ -29342,7 +29373,7 @@ index 88e7cae6699..c149b3103d2 100644
      GLuint gpGlassNmap(bool round, float wpx, float hpx);    // cached bevel nmap for a gamepad-tester button shape
      // Resolve a system iconRef (builtin:/retroarch:/core:/file:) to a (colour
      // tex, glass bevel nmap) pair, cached by ref string. See NanoMenuPS3Icons.cpp.
-@@ -4935,11 +6050,14 @@ private:
+@@ -4935,11 +6053,14 @@ private:
          std::vector<std::string> activePaths;
          std::string activePath;
          bool valid;              // true if scan found at least one path
@@ -29357,7 +29388,7 @@ index 88e7cae6699..c149b3103d2 100644
      void bgScanThreadFunc();                  // the thread entry point
  
      // Settings column. Pinned as the leftmost XMB column at sentinel index -2.
-@@ -4998,7 +6116,6 @@ private:
+@@ -4998,7 +6119,6 @@ private:
      bool   mPs3WizActive = false;
      int    mPs3WizExit = 0;               // on close: +1 completed/forward, -1 cancelled/back (for the setup step)
      bool   mSetupNetWizSeen = false;      // setup-wizard tracking of the network step's wizard
@@ -29365,7 +29396,7 @@ index 88e7cae6699..c149b3103d2 100644
      int    mPs3WizId = 0;                 // current screen (WizScreen enum, file-local)
      std::vector<int> mPs3WizStack;        // back stack of screen ids
      int    mPs3WizSel = 0;                // chooser/list selection
-@@ -5008,6 +6125,8 @@ private:
+@@ -5008,6 +6128,8 @@ private:
      int    mPs3WizSlideDir = 1;           // +1 forward (enter from right), -1 back
      float  mPs3WizSlideStart = 0.0f;      // mEffectTime at the start of the slide
      float  mPs3WizScreenStart = 0.0f;     // mEffectTime when the current screen opened
@@ -29374,7 +29405,7 @@ index 88e7cae6699..c149b3103d2 100644
      int    mPs3WizTextField = 0;          // which value the open OSK is editing (WizField)
      std::string mPs3WizFieldError;        // inline validation message under the current text field (red)
      // Collected values (mirror web wizState.values):
-@@ -5029,8 +6148,7 @@ private:
+@@ -5029,8 +6151,7 @@ private:
                                          // a new OSK from inside the old OSK's callback)
      // Wizard lifecycle + render (NanoMenuPS3Menu.cpp).
      void startNetWizard();
@@ -29384,7 +29415,7 @@ index 88e7cae6699..c149b3103d2 100644
      void openInternetBrowser();
      void openInternetSearch();
      void openGoToUrl();                  // OSK prefilled https:// -> launch the typed URL
-@@ -5053,7 +6171,6 @@ private:
+@@ -5053,7 +6174,6 @@ private:
      void renderNdsNetWizardBody(float rx, float ry, float rw, float rh);
      void ndsWizTouch();                   // DSi wizard bottom-panel touch: tap rows / Yes-No / Back-OK-Search bar
      void renderMinimaNetWizardBody(float rx, float ry, float rw, float rh);   // Minima-styled Wi-Fi/BT wizard
@@ -29392,7 +29423,7 @@ index 88e7cae6699..c149b3103d2 100644
  
      // Bluetooth sub-screen state
      std::vector<BtDevEntry> mBtEntries;
-@@ -5086,6 +6203,7 @@ private:
+@@ -5086,6 +6206,7 @@ private:
      std::string mBtWizInPasskey;              // inbound passkey to display for confirmation
      std::atomic<bool> mBtWizRadioOn{true};    // cached real radio state (dumpsys enabled:)
      std::atomic<bool> mBtWizToggling{false};  // a radio enable/disable is settling
@@ -29400,7 +29431,7 @@ index 88e7cae6699..c149b3103d2 100644
      float mBtWizManageRefreshT = -999.0f;     // last live-refresh time while sitting on Manage
      void btWizToggleRadioAsync(bool on);      // enable/disable the radio + settle + refresh
  
-@@ -5168,6 +6286,7 @@ private:
+@@ -5168,6 +6289,7 @@ private:
      int   mTouchMinX = 0, mTouchMaxX = 0;   // digitizer X range (max<=min = unread)
      int   mTouchMinY = 0, mTouchMaxY = 0;   // digitizer Y range
      int   mTouchRawX = -1, mTouchRawY = -1; // last raw ABS_MT position (slot 0)
@@ -29408,7 +29439,7 @@ index 88e7cae6699..c149b3103d2 100644
      bool  mTouchDown = false, mTouchWasDown = false;
      // Mouse/keyboard support for the nano UI. The cursor is accumulated from EV_REL in
      // logical-pixel space and drawn on top each frame; a left click is routed through the
-@@ -5176,35 +6295,89 @@ private:
+@@ -5176,35 +6298,89 @@ private:
      bool    mCursorVisible = false;             // shown while recently moved/clicked
      int64_t mLastPointerMs = 0;                 // last pointer activity (auto-hide timer)
      bool    mTouchFromPointer = false;          // current touch frame is a mouse click, not a finger
@@ -29514,7 +29545,7 @@ index 88e7cae6699..c149b3103d2 100644
      std::vector<SearchResult> mSearchResults;
      int mSearchSelectedIndex;
      bool mSearchActive;        // Search results being displayed
-@@ -5229,7 +6402,11 @@ private:
+@@ -5229,7 +6405,11 @@ private:
      // font off EROFS every frame (a sustained decompress storm -> kernel OOM).
      // render() clears this at the top of each frame.
      bool mGlyphAtlasReset = false;
@@ -29526,7 +29557,7 @@ index 88e7cae6699..c149b3103d2 100644
      // Currently-set atlas MIN_FILTER (texture-object state). setGlyphAtlasAA()
      // flips this to GL_LINEAR_MIPMAP_NEAREST only around the home-XMB menu
      // content and back to GL_LINEAR everywhere else, skipping redundant GL sets.
-@@ -5400,6 +6577,33 @@ private:
+@@ -5400,6 +6580,33 @@ private:
                                    // globe on black until ready so the one-time texture
                                    // load spike isn't charged against the 360ms fade
      int mTzSelOnOpen = 0;         // mTzSelected when the globe opened (restore on cancel)
@@ -29560,7 +29591,7 @@ index 88e7cae6699..c149b3103d2 100644
      GLuint mPs3TzHeaderTex = 0;   // cached xmb_icon_022 colour texture (header glyph)
      // System Language picker (Settings -> System Settings -> System Language).
      bool mPs3LangActive = false;  // gates the XMB fullscreen language picker
-@@ -5425,6 +6629,136 @@ private:
+@@ -5425,6 +6632,152 @@ private:
      std::thread mSetupLogThread;
      std::mutex mSetupLogMutex;
      bool mSetupLogExitRequested;
@@ -29694,6 +29725,22 @@ index 88e7cae6699..c149b3103d2 100644
 +    bool mEmuSdAdoptStalled = false;   // the adoption waits on a scrape, a BIOS install or setup
 +    std::string mEmuSdAdoptingId;      // the card the adoption's move is for (kEmuSdCardProp once done)
 +    int mEmuSdLockFd = -1;
++    // What waits while emulator files move (NanoMoveGate.h; NanoSdMove.cpp). An overlay launch waits
++    // only for a move that touches it, a game for any; after a game's move (or for the card to
++    // mount) it is queued and starts by itself once nothing holds it.
++    std::vector<std::string> mEmuMovingPkgs;   // the packages whose files this Nano's move moves (until it ends)
++    struct QueuedLaunch { std::string pkg, cmd; bool game = false; };
++    QueuedLaunch mLaunchQueued;                // the overlay launch waiting (emuMoveWaitTick starts it)
++    bool mEmuWaitShown = false;                // the look after a game's move shows its progress (a launch waited, or slow)
++    std::string mEmuWaitNote, mEmuSlowNote;    // that modal's lines: what starts after it, and the slow card
++    nanomovegate::MoveWatch mEmuMoveWatch;
++    mutable nanomovegate::CardWait mEmuCardWait;
++    mutable bool mEmuCardWaitLogged = false;
++    bool emuQuietMoveRunning() const { return mFileJobKind == 4 && mSdMoveQuietJob; }   // the look after a game's move
++    bool overlayLaunchWaits(const std::string& pkg, bool game);
++    bool emuCardWaiting() const;               // the card emulator files are kept on is still mounting
++    void emuMoveWaitShow();                    // a launch hit the look after a game's move: its progress shows
++    void emuMoveWaitTick();                    // every frame: the slow card, the modal closed, the queued launch
  };
  
  } // namespace android
@@ -40021,7 +40068,7 @@ index 3f568ae08a5..376253abcc6 100644
      // Set the trigger LAST (after the theme/package/autoinstall props above are set): an init rule
      // (on property:sys.gammaos.ota.prestage=1) starts gammaos-ota while nano is still alive. The
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
-index afbd4bb49c5..52d79080622 100644
+index afbd4bb49c5..f9e6c79f60f 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 @@ -40,10 +40,19 @@
@@ -40651,16 +40698,30 @@ index afbd4bb49c5..52d79080622 100644
          (old.find("retroarch") != std::string::npos ||
           old.find("drastic") != std::string::npos);
      if (oldIsGame) {
-@@ -1277,6 +1332,8 @@ void NanoMenu::overlayCloseRunningApp(const std::string& old) {
+@@ -1276,7 +1331,21 @@ void NanoMenu::overlayCloseRunningApp(const std::string& old) {
+     }
  }
  
- void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& amCmd) {
-+    // A BIOS install runs, or a card is adopted: emulators are being written.
-+    if (biosWorkerBusy() || emuSdAdopting() || emuMoveRunning()) { showLaunchBusyToast(); return; }
+-void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& amCmd) {
++void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& amCmd, bool game) {
++    // A BIOS install runs: emulators are being written.
++    if (biosWorkerBusy()) { showLaunchBusyToast(); return; }
++    // Emulator files move, a card is adopted, or the card they are kept on is still mounting: only
++    // what that touches waits (overlayLaunchWaits), so Android Settings, a browser or a plain app
++    // starts. Waiting on the look after a game's move, or on the card, the launch is queued and
++    // starts by itself (emuMoveWaitTick); the other waits are said, as before.
++    if (overlayLaunchWaits(pkg, game)) {
++        const bool queue = emuQuietMoveRunning() || !(emuSdAdopting() || emuMoveRunning());
++        mLaunchQueued = queue ? QueuedLaunch{pkg, amCmd, game} : QueuedLaunch();
++        ALOGI("overlay: %s waits for emulator files%s", pkg.c_str(), queue ? " (queued)" : "");
++        showLaunchBusyToast();
++        return;
++    }
++    mLaunchQueued = QueuedLaunch();
      // NOTE: no "pkg == mOverlayPausedPkg -> resume" shortcut here. A single
      // emulator package (com.retroarch.aarch64) hosts MANY games, so selecting a
      // different ROM of the running emulator MUST relaunch with the new ROM, not
-@@ -1291,13 +1348,18 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
+@@ -1291,13 +1360,18 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
      // new app once it resumes (so the user never sees the dying app or a black
      // frame). Armed synchronously before the worker thread starts.
      mOverlayLaunchPending = true;
@@ -40680,7 +40741,7 @@ index afbd4bb49c5..52d79080622 100644
          // Guard the whole exit+launch transition: RootWindowContainer skips ALL of
          // its startHome handling while killing=1, so force-stopping the old app
          // cannot make it falsely detect the (not-yet-registered) new app as
-@@ -1305,7 +1367,8 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
+@@ -1305,7 +1379,8 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
          // uses. Cleared only once the new app is actually the resumed activity.
          property_set("sys.gammaos.nano.killing", "1");
  
@@ -40690,7 +40751,7 @@ index afbd4bb49c5..52d79080622 100644
          // Track for the framework: RootWindowContainer raises the overlay launcher
          // when this app exits, and PhoneWindowManager's back-long-press exit fires
          // (both gated on app_launched=1).
-@@ -1352,15 +1415,8 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
+@@ -1352,15 +1427,8 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
              if (sp != std::string::npos && finalCmd.find("--display") == std::string::npos
                      && !dualstackHas(pkg) && !primaryScreenHas(pkg) && primaryPort > 0)
                  finalCmd.insert(sp + 8, " --display " + std::to_string(td));
@@ -40708,7 +40769,7 @@ index afbd4bb49c5..52d79080622 100644
              system(finalCmd.c_str());
          }
          ALOGI("overlay: launched %s", pkg.c_str());
-@@ -1378,6 +1434,8 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
+@@ -1378,6 +1446,8 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
  
  bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
      if (pkg.empty()) return false;
@@ -40717,7 +40778,7 @@ index afbd4bb49c5..52d79080622 100644
      // Selecting the app that is ALREADY running = just resume it (one app per
      // package, unlike emulators). Games never take this path (see overlayLaunchGame).
      if (pkg == mOverlayPausedPkg) {
-@@ -1389,6 +1447,11 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
+@@ -1389,6 +1459,11 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
          // existing task to the front WARM. Clear mOverlayPausedPkg first so overlayLaunchCommand does
          // NOT force-stop the very process we kept alive (which would cold-restart it).
          mOverlayPausedPkg.clear();
@@ -40729,7 +40790,7 @@ index afbd4bb49c5..52d79080622 100644
      }
      // Plain app (Applications submenu): start its LAUNCHER activity. Resolve the
      // component and start it with `am start` rather than `monkey` - monkey cannot take
-@@ -1407,11 +1470,11 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
+@@ -1407,11 +1482,11 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
  // In-game (overlay) URL launch: start the chosen browser directly ON the URL with an
  // explicit ACTION_VIEW intent, instead of the plain LAUNCHER start overlayLaunchPackage
  // does (which would drop the URL and open the browser on its home page). Works for any
@@ -40743,7 +40804,7 @@ index afbd4bb49c5..52d79080622 100644
      std::string cmd = "am start -a android.intent.action.VIEW -d " + overlayShq(url);
      if (!comp.empty()) cmd += " -n " + overlayShq(comp);
      else               cmd += " " + overlayShq(pkg);
-@@ -1420,14 +1483,16 @@ bool NanoMenu::overlayLaunchUrl(const std::string& pkg, const std::string& comp,
+@@ -1420,14 +1495,16 @@ bool NanoMenu::overlayLaunchUrl(const std::string& pkg, const std::string& comp,
      return true;
  }
  
@@ -40761,7 +40822,7 @@ index afbd4bb49c5..52d79080622 100644
  //   we   raise the overlay (drop_input=1) in OSK-only mode, prefilled
  //   commit -> write <filesDir>/nano_osk_out.txt, setprop osk_done ok:<id>, dismiss
  //   cancel -> setprop osk_done cancel:<id>, dismiss
-@@ -1455,8 +1520,50 @@ void NanoMenu::oskPublishLive() {
+@@ -1455,8 +1532,50 @@ void NanoMenu::oskPublishLive() {
      property_set("sys.gammaos.nano.osk_gen", v);
  }
  
@@ -40812,7 +40873,7 @@ index afbd4bb49c5..52d79080622 100644
          // A commit clears mOskOverApp inside its callback below; reaching here with
          // it still set once the OSK has fully closed means the user backed out.
          if (!mOskActive && !mOsk.closing) {
-@@ -1466,6 +1573,7 @@ void NanoMenu::overlayOskPoll() {
+@@ -1466,6 +1585,7 @@ void NanoMenu::overlayOskPoll() {
              mOskAppReqId.clear();
              property_set("sys.gammaos.nano.osk_gen", "");
              if (!dir.empty()) unlink((dir + "/nano_osk_live.txt").c_str());
@@ -40820,7 +40881,7 @@ index afbd4bb49c5..52d79080622 100644
              property_set("sys.gammaos.nano.osk_done", ("cancel:" + id).c_str());
              property_set("sys.gammaos.nano.show_overlay", "0");
              overlayHide();
-@@ -1475,16 +1583,44 @@ void NanoMenu::overlayOskPoll() {
+@@ -1475,16 +1595,44 @@ void NanoMenu::overlayOskPoll() {
          }
          return;   // one OSK session at a time
      }
@@ -40869,7 +40930,7 @@ index afbd4bb49c5..52d79080622 100644
      mOskAppDir = dir;
      mOskAppReqId = req;
  
-@@ -1496,9 +1632,12 @@ void NanoMenu::overlayOskPoll() {
+@@ -1496,9 +1644,12 @@ void NanoMenu::overlayOskPoll() {
              char buf[8192]; size_t n;
              while ((n = fread(buf, 1, sizeof buf, f)) > 0) pre.append(buf, n);
              fclose(f);
@@ -40882,7 +40943,7 @@ index afbd4bb49c5..52d79080622 100644
  
      mOskOverApp = true;
      if (!mOverlayShown) {
-@@ -1507,10 +1646,12 @@ void NanoMenu::overlayOskPoll() {
+@@ -1507,10 +1658,12 @@ void NanoMenu::overlayOskPoll() {
      }
      std::string id = mOskAppReqId;
      std::string outDir = mOskAppDir;
@@ -40896,7 +40957,7 @@ index afbd4bb49c5..52d79080622 100644
          mOskOverApp = false;
          mOskAppReqId.clear();
          property_set("sys.gammaos.nano.osk_gen", "");
-@@ -1530,6 +1671,7 @@ void NanoMenu::overlayOskPoll() {
+@@ -1530,6 +1683,7 @@ void NanoMenu::overlayOskPoll() {
  }
  
  void NanoMenu::overlayPoll() {
@@ -40904,7 +40965,7 @@ index afbd4bb49c5..52d79080622 100644
      overlayOskPoll();
      // Deferred dismiss after launching another app from the overlay: hold the
      // overlay layer up (it occludes the dying old app / black) until the new app
-@@ -1610,6 +1752,39 @@ void NanoMenu::overlayPoll() {
+@@ -1610,6 +1764,39 @@ void NanoMenu::overlayPoll() {
      bool want = (v[0] == '1' && v[1] == '\0');
      if (want && !mOverlayShown) {
          overlayShow();   // snaps to the Quick Menu by default in scrim-over-app mode
@@ -40944,16 +41005,21 @@ index afbd4bb49c5..52d79080622 100644
      } else if (!want && mOverlayShown) {
          // Do NOT lower the overlay while a standalone clock summon is still retracting:
          // let drawPspClock's teardown clear show_overlay once the clock reaches reveal 0,
-@@ -1627,6 +1802,8 @@ void NanoMenu::overlayPoll() {
+@@ -1627,6 +1814,13 @@ void NanoMenu::overlayPoll() {
  }
  
  void NanoMenu::overlayLaunchGame() {
 +    // A BIOS install runs, or a card is adopted or emulator files move: emulators are being written.
-+    if (biosWorkerBusy() || emuSdAdopting() || emuMoveRunning()) { showLaunchBusyToast(); return; }
++    // The look after a game's move is the exception: the game waits for it, queued, with the move's
++    // progress on screen (overlayLaunchCommand).
++    if (biosWorkerBusy() || ((emuSdAdopting() || emuMoveRunning()) && !emuQuietMoveRunning())) {
++        showLaunchBusyToast();
++        return;
++    }
      // Launch the currently selected XMB game/ROM from the overlay by building the
      // SAME activity intent the home-mode launchXmbGame() hands the framework, but
      // starting it directly with `am start` (no DRM-exit handshake, which must never
-@@ -1634,7 +1811,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1634,7 +1828,7 @@ void NanoMenu::overlayLaunchGame() {
      // RetroArch gets the libretro extras (direct FUSE ROM path, no DE-cache shuffle
      // since the system is fully up). overlayLaunchCommand() handles the clean exit
      // of any running game first.
@@ -40962,7 +41028,7 @@ index afbd4bb49c5..52d79080622 100644
      bool standalone;
      bool fromRecent = false;
      if (mXmbSystemIndex == -1) {                  // Recently Played
-@@ -1643,16 +1820,29 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1643,16 +1837,29 @@ void NanoMenu::overlayLaunchGame() {
          romPath = re.romPath; romDir = re.romDir; coreSo = re.coreSo;
          launchPkg = re.launchPkg; launchIntent = re.launchIntent; standalone = re.standalone;
          romName = re.displayName; fromRecent = true;
@@ -40993,7 +41059,7 @@ index afbd4bb49c5..52d79080622 100644
      // Same check as the home launcher: a game whose file is gone (deleted, or its card is not
      // mounted) must say so instead of replacing the running app with an emulator that then dies.
      if (!romLaunchExists(romPath)) {
-@@ -1683,7 +1873,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1683,7 +1890,7 @@ void NanoMenu::overlayLaunchGame() {
      property_get("persist.gammaos.nano.drastic_nano", dnGate, "0");
      char dnBackend[PROPERTY_VALUE_MAX] = {};
      property_get("persist.gammaos.drastic_nano.backend", dnBackend, "auto");
@@ -41002,7 +41068,7 @@ index afbd4bb49c5..52d79080622 100644
          setDrasticNanoRomPath(romPath);
          // Keep Quick Resume's boot preview in sync with the game launched here. The
          // preview shows qr_game_name and, when storage is slow to mount, falls back
-@@ -1709,7 +1899,9 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1709,7 +1916,9 @@ void NanoMenu::overlayLaunchGame() {
              property_set("sys.gammaos.nano.cache_ready", "0");
              property_set("sys.gammaos.nano.cache_op", "populate_drastic");
          }
@@ -41013,7 +41079,22 @@ index afbd4bb49c5..52d79080622 100644
              // SurfaceFlinger mode: launch the DrasticSf host activity through the
              // SAME overlay launch path as any other app (overlayLaunchCommand).
              // That is what dismisses the XMB onto the new app (overlayPoll), sets
-@@ -1729,29 +1921,12 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1722,36 +1931,26 @@ void NanoMenu::overlayLaunchGame() {
+             overlayLaunchCommand("com.gammaos.drasticsf",
+                 "am start -W -n com.gammaos.drasticsf/.DrasticSfActivity "
+                 "-a android.intent.action.MAIN -c android.intent.category.LAUNCHER "
+-                "--activity-clear-task 2>/dev/null");
++                "--activity-clear-task 2>/dev/null", true);
++            return;
++        }
++        // The hand-off ends this process: never under a move of emulator files (it would stop part
++        // way) or while the card they are kept on is still mounting. Only said: nothing queues it.
++        if (emuSdAdopting() || emuMoveRunning() || emuCardWaiting()) {
++            mLaunchQueued = QueuedLaunch();   // an older queued launch is not this one
++            showLaunchBusyToast();
+             return;
+         }
+         // DRM mode: do not let the overlay respawn after we exit -- drastic-nano
          // owns the panel now. Clear the QR prime so the home comes back plain.
          // The dual-display RG DS uses this DRM path, unchanged.
          //
@@ -41045,7 +41126,7 @@ index afbd4bb49c5..52d79080622 100644
          // The app the overlay is sitting over (a RetroArch game, say) must be gone
          // before drastic-nano takes DRM master: left running it keeps rendering and
          // holding the GPU and CPU under the DS session, and SurfaceFlinger keeps
-@@ -1766,7 +1941,8 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1766,7 +1965,8 @@ void NanoMenu::overlayLaunchGame() {
                  // overlay never recorded it; the framework's launch_app is the running app.
                  char la[PROPERTY_VALUE_MAX] = {};
                  property_get("sys.gammaos.nano.launch_app", la, "");
@@ -41055,7 +41136,7 @@ index afbd4bb49c5..52d79080622 100644
              }
              mOverlayPausedPkg.clear();
              unlink(kOverlayFrozenMarker);
-@@ -1800,15 +1976,20 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1800,15 +2000,20 @@ void NanoMenu::overlayLaunchGame() {
      std::string pkg, cmd;
      if (standalone) {
          pkg = launchPkg;
@@ -41083,7 +41164,7 @@ index afbd4bb49c5..52d79080622 100644
      } else {
          pkg = "com.retroarch.aarch64";
          std::string rom = romPath;                   // direct FUSE path for RetroArch
-@@ -1833,7 +2014,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1833,7 +2038,7 @@ void NanoMenu::overlayLaunchGame() {
                " -a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
                " --activity-clear-task --activity-clear-top"
                " --es ROM " + overlayShq(rom) +
@@ -41092,7 +41173,7 @@ index afbd4bb49c5..52d79080622 100644
                " --es DATADIR " + overlayShq(dataDir) +
                " --es SDCARD " + overlayShq(std::string("/storage/emulated/0")) +
                " --es EXTERNAL " + overlayShq(ext);
-@@ -1848,6 +2029,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1848,6 +2053,7 @@ void NanoMenu::overlayLaunchGame() {
      // list the next time it is opened. mXmbSystemIndex/mXmbGameIndex still hold the
      // selected entry. For a re-launch from Recently Played itself, move it to front.
      if (mXmbSystemIndex == -1) {
@@ -41100,7 +41181,7 @@ index afbd4bb49c5..52d79080622 100644
          if (mXmbGameIndex > 0 && mXmbGameIndex < (int)mXmbRecent.size()) {
              XmbRecentEntry moved = mXmbRecent[mXmbGameIndex];
              mXmbRecent.erase(mXmbRecent.begin() + mXmbGameIndex);
-@@ -1857,6 +2039,10 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1857,6 +2063,10 @@ void NanoMenu::overlayLaunchGame() {
      } else {
          addXmbRecent(mXmbSystemIndex, mXmbGameIndex);
      }
@@ -41111,7 +41192,16 @@ index afbd4bb49c5..52d79080622 100644
      // Quick Resume prime for the overlay-launched game, mirroring the home XMB
      // launch (launchXmbGame). On the Brick the resident overlay IS the home after
      // the first game, so every launch after that comes through here -- and without
-@@ -2020,6 +2206,11 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -1901,7 +2111,7 @@ void NanoMenu::overlayLaunchGame() {
+ 
+     ALOGI("overlay: launch game pkg=%s standalone=%d rom=%s",
+           pkg.c_str(), standalone ? 1 : 0, romPath.c_str());
+-    overlayLaunchCommand(pkg, cmd);
++    overlayLaunchCommand(pkg, cmd, true);
+ }
+ 
+ // ===================== Orientation control =====================
+@@ -2020,6 +2230,11 @@ void NanoMenu::overlayUpdateSurfaceSize() {
          // and the overlay goes blank/upside-down (the "overlay over the app is blank at 90" bug).
          renderSelfRot = (physical - (int)state.orientation) & 3;
      }
@@ -41123,7 +41213,7 @@ index afbd4bb49c5..52d79080622 100644
      // Turn nano's own rendering to match, compensating for any SurfaceFlinger display transform.
      nanoSetOverlayRenderRotation(renderSelfRot);
      // Instrumentation for the seamless-rotation work: log only on a change so the sequence during a
-@@ -2040,8 +2231,14 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2040,8 +2255,14 @@ void NanoMenu::overlayUpdateSurfaceSize() {
      const int lw = (int)state.layerStackSpaceRect.getWidth();
      const int lh = (int)state.layerStackSpaceRect.getHeight();
      if (lw <= 0 || lh <= 0) return;
@@ -41140,7 +41230,7 @@ index afbd4bb49c5..52d79080622 100644
      // We must land a producer buffer of the NEW size so SurfaceFlinger composites
      // us over the whole rotated display. setBuffersDimensions alone is not enough:
      // the GLES driver caches the window geometry at eglCreateWindowSurface time and
-@@ -2090,12 +2287,12 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2090,12 +2311,12 @@ void NanoMenu::overlayUpdateSurfaceSize() {
          ns = eglCreateWindowSurface(mDisplay, config, mFlingerSurface.get(), nullptr);
          if (ns == EGL_NO_SURFACE) {
              ALOGE("nano overlay: fallback surface create failed (0x%x)", eglGetError());
@@ -41155,7 +41245,7 @@ index afbd4bb49c5..52d79080622 100644
      }
      eglMakeCurrent(mDisplay, ns, ns, mContext);
      // Overlay pacing is swap-interval 0 (the threadLoop top-up sleep drives frames),
-@@ -2111,6 +2308,571 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2111,6 +2332,571 @@ void NanoMenu::overlayUpdateSurfaceSize() {
            lw, lh, qw, qh, prevW, prevH);
      mWidth = qw; mHeight = qh;
      mDisplayDirty = true;
@@ -43803,7 +43893,7 @@ index d1b72700c49..e4210134101 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
-index b3221c1d5d6..99528939c3f 100644
+index b3221c1d5d6..492dd5ee392 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
 @@ -14,22 +14,43 @@
@@ -44154,7 +44244,7 @@ index b3221c1d5d6..99528939c3f 100644
      saveSystemsConfig();
      // Pop the browser, refresh the scan-folders screen + the Game category.
      if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDERBROWSE) mPs3Stack.pop_back();
-@@ -626,10 +745,482 @@ void NanoMenu::drasticCheatsFolderSelect(const std::string& path) {
+@@ -626,10 +745,485 @@ void NanoMenu::drasticCheatsFolderSelect(const std::string& path) {
      drasticFolderSelect("persist.gammaos.drastic.cheats_dir", "DraStic cheats folder", path);
  }
  
@@ -44262,6 +44352,7 @@ index b3221c1d5d6..99528939c3f 100644
 +    mScrapeStatus = trDyn("Counting files...");
 +    mScrapeDone = 0; mScrapeHits = 0; mScrapeFail = 0; mScrapeSkip = 0;
 +    mScrapeTotal = 0;
++    mScrapeBytesDone = mScrapeBytesTotal = 0;
 +    mScrapeRunning = true;
 +    std::thread(&NanoMenu::fileCopyThreadFunc, this, std::move(pairs)).detach();
 +    mDisplayDirty = true;
@@ -44277,6 +44368,7 @@ index b3221c1d5d6..99528939c3f 100644
 +    h.progress = [this](const nanofilejob::Counters& c) {
 +        std::lock_guard<std::mutex> lk(mScrapeMutex);
 +        mScrapeTotal = c.total; mScrapeDone = c.done; mScrapeHits = c.hits; mScrapeSkip = c.skip; mScrapeFail = c.fail;
++        mScrapeBytesTotal = c.bytesTotal; mScrapeBytesDone = c.bytesDone;
 +        mScrapeError = c.error;
 +        if (!c.status.empty()) mScrapeStatus = c.status;
 +    };
@@ -44310,6 +44402,7 @@ index b3221c1d5d6..99528939c3f 100644
 +    std::lock_guard<std::mutex> lk(mScrapeMutex);
 +    const nanofilejob::Counters& c = r.counters;
 +    mScrapeTotal = c.total; mScrapeDone = c.done; mScrapeHits = c.hits; mScrapeSkip = c.skip; mScrapeFail = c.fail;
++    mScrapeBytesTotal = c.bytesTotal; mScrapeBytesDone = c.bytesDone;
 +    mScrapeError = c.error;
 +    mFileJobConflicts = std::move(r.conflicts);
 +    mFileJobFailedGroups = std::move(r.failedGroups);
@@ -44638,7 +44731,7 @@ index b3221c1d5d6..99528939c3f 100644
          ALOGI("ps3menu: %s reset to default", what);
      } else {
          std::string p = path;
-@@ -637,11 +1228,11 @@ void NanoMenu::drasticFolderSelect(const char* prop, const char* what, const std
+@@ -637,11 +1231,11 @@ void NanoMenu::drasticFolderSelect(const char* prop, const char* what, const std
          struct stat st = {};
          if (stat(p.c_str(), &st) != 0) ::mkdir(p.c_str(), 0775);
          if (stat(p.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || access(p.c_str(), W_OK) != 0) {
@@ -56122,7 +56215,7 @@ index b0e278f3bc0..40865474e87 100644
      // Perf probe (throttled ~1/s): while the SetupWizard runs, report render() CPU cost so we can
      // see nano's per-frame contribution during setup.sh provisioning and confirm the dual-screen
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
-index bc837715d76..8d1ffa4b552 100644
+index bc837715d76..2f1306baf8b 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
 @@ -18,20 +18,28 @@
@@ -57172,7 +57265,7 @@ index bc837715d76..8d1ffa4b552 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -1305,14 +1596,24 @@ void NanoMenu::scrapeThreadFunc(std::vector<ScrapeJob> jobs) {
+@@ -1305,14 +1596,25 @@ void NanoMenu::scrapeThreadFunc(std::vector<ScrapeJob> jobs) {
  // frame from the main loop; cheap when idle.
  // ---------------------------------------------------------------------------
  void NanoMenu::scraperDrainResults() {
@@ -57180,6 +57273,7 @@ index bc837715d76..8d1ffa4b552 100644
 +    biosStartupTick();
 +    esdeGamelistTick();
 +    emuSdTick();
++    emuMoveWaitTick();   // after it: a move it just started is watched at once
 +    scraperBgPoll(false);
      std::vector<std::pair<std::string, ScrapeEntry>> pending;
 -    bool done = false;
@@ -57199,7 +57293,7 @@ index bc837715d76..8d1ffa4b552 100644
          // Relocation worker finished (or was cancelled part-way; every moved file already has its
          // new path in `pending`, unmoved ones keep the old absolute path, so the manifest stays
          // correct either way). Switch the live folder, persist it, write the manifest there and
-@@ -1337,16 +1638,81 @@ void NanoMenu::scraperDrainResults() {
+@@ -1337,16 +1639,81 @@ void NanoMenu::scraperDrainResults() {
          mDisplayDirty = true;
      }
      if (!pending.empty()) {
@@ -57284,7 +57378,7 @@ index bc837715d76..8d1ffa4b552 100644
      if (done) {
          // Worker finished: keep the summary on screen, the modal closes on B/enter.
          mDisplayDirty = true;
-@@ -1354,10 +1720,439 @@ void NanoMenu::scraperDrainResults() {
+@@ -1354,10 +1721,439 @@ void NanoMenu::scraperDrainResults() {
  }
  
  void NanoMenu::scraperCancel() {
@@ -57724,22 +57818,24 @@ index bc837715d76..8d1ffa4b552 100644
  // ---------------------------------------------------------------------------
  // Progress / result modal. Centered panel over a dim backdrop. While running it
  // shows the live count + current game; when done a summary. Dismissed by the
-@@ -1368,11 +2163,12 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1368,11 +2164,14 @@ void NanoMenu::renderScrapeProgress() {
      const float W = (float)mWidth, H = (float)mHeight;
      float sf = fminf(W / 1080.0f, H / 720.0f); if (sf < 0.5f) sf = 0.5f;
  
 -    int done, total, hits, fail; bool running; std::string status, err;
 +    int done, total, hits, fail, skip; bool running; std::string status, err, what; double bps;
++    uint64_t bytesDone, bytesTotal;
      {
          std::lock_guard<std::mutex> lk(mScrapeMutex);
 -        done = mScrapeDone; total = mScrapeTotal; hits = mScrapeHits; fail = mScrapeFail;
 +        done = mScrapeDone; total = mScrapeTotal; hits = mScrapeHits; fail = mScrapeFail; skip = mScrapeSkip;
          running = mScrapeRunning; status = mScrapeStatus; err = mScrapeError;
 +        what = mScrapeWhat; bps = mScrapeBps;
++        bytesDone = mScrapeBytesDone; bytesTotal = mScrapeBytesTotal;
      }
  
      // Theme the modal chrome to match the active home instead of always showing the XMB-style
-@@ -1420,19 +2216,36 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1420,19 +2219,36 @@ void NanoMenu::renderScrapeProgress() {
          float w = measureText(s, scale);
          drawText(s, cx - w * 0.5f, y, scale, r, g, b, a);
      };
@@ -57778,7 +57874,7 @@ index bc837715d76..8d1ffa4b552 100644
          } else {
              snprintf(line, sizeof(line),
                       hits == 1 ? trDyn("Done. %d game with art, %d not found.")
-@@ -1440,9 +2253,14 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1440,24 +2256,52 @@ void NanoMenu::renderScrapeProgress() {
                       hits, fail);
              centered(line, py + ph * 0.50f, 1.15f * sf, t1R, t1G, t1B, 1.0f);
          }
@@ -57794,9 +57890,11 @@ index bc837715d76..8d1ffa4b552 100644
          centered(line, py + ph * 0.42f, 1.3f * sf, t1R, t1G, t1B, 1.0f);
          // progress bar (accent fill on a dim track), in the theme accent
          const float barW = pw * 0.72f, barH = 6.0f * sf;
-@@ -1450,14 +2268,29 @@ void NanoMenu::renderScrapeProgress() {
+         const float barX = cx - barW * 0.5f, barY = py + ph * 0.56f;
          drawRoundedRect(barX, barY, barW, barH, barH * 0.5f, t2R, t2G, t2B, 0.28f);
          float frac = (total > 0) ? (float)done / (float)total : 0.0f;
++        // A copy's bar by bytes: a big file (an emulator's hard disk) moves it too.
++        if (copying && bytesTotal > 0) frac = (float)((double)std::min(bytesDone, bytesTotal) / (double)bytesTotal);
          if (frac > 0.0f) drawRoundedRect(barX, barY, barW * frac, barH, barH * 0.5f, accR, accG, accB, 1.0f);
 -        // current game (clipped)
 +        // current game (clipped), and under it the art downloading and its speed
@@ -57819,6 +57917,12 @@ index bc837715d76..8d1ffa4b552 100644
 +        if (mScrapeBusyNote)
 +            centered(trDyn("Clearing boxart has to wait until this scrape finishes."),
 +                     py + ph * 0.29f, 0.85f * sf, t2R, t2G, t2B, 1.0f);
++        // The look after a game's move, shown because a launch waits on it or it is slow
++        // (emuMoveWaitShow, emuMoveWaitTick): what starts after it, and the slow card.
++        if (copying && !mEmuWaitNote.empty())
++            centered(mEmuWaitNote.c_str(), py + ph * 0.79f, 0.85f * sf, t1R, t1G, t1B, 1.0f);
++        if (copying && !mEmuSlowNote.empty())
++            centered(mEmuSlowNote.c_str(), py + ph * 0.29f, 0.85f * sf, accR, accG, accB, 1.0f);
 +        const char* hint = mBgScrapeRun.empty() ? trDyn("Press Circle to cancel")
 +                                                : trDyn("Circle: keep scraping in the background   Square: cancel");
 +        centered(themeButtonText(hint).c_str(), py + ph * 0.91f, 0.9f * sf, t2R, t2G, t2B, 0.9f);
@@ -59893,7 +59997,7 @@ index c35725069eb..5d829fe8413 100644
      mPs3DlgOptions.push_back(trDyn("Cancel")); mPs3DlgSwatch.push_back(-1);
      mPs3DlgOptions.push_back(trDyn(action)); mPs3DlgSwatch.push_back(-1);
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSystem.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSystem.cpp
-index 2a527c2ab64..1f72499962c 100644
+index 2a527c2ab64..0f797437d4b 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSystem.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSystem.cpp
 @@ -49,6 +49,7 @@
@@ -59947,7 +60051,7 @@ index 2a527c2ab64..1f72499962c 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -409,6 +436,14 @@ bool NanoMenu::isLaunchReady() const {
+@@ -409,6 +436,17 @@ bool NanoMenu::isLaunchReady() const {
      struct stat st;
      if (stat("/storage/emulated/0/Android", &st) != 0 || !S_ISDIR(st.st_mode))
          return false;
@@ -59959,10 +60063,13 @@ index 2a527c2ab64..1f72499962c 100644
 +    if (emuSdAdopting()) return false;
 +    // Condition 6: no emulator files moving, in this Nano or the other.
 +    if (emuMoveRunning()) return false;
++    // Condition 7: the card emulator files are kept on has mounted (it mounts seconds after the
++    // storage this checks), or a launch waited 15 s for it (emuCardWaiting).
++    if (emuCardWaiting()) return false;
      return true;
  }
  
-@@ -416,6 +451,28 @@ void NanoMenu::showLaunchBusyToast() {
+@@ -416,6 +454,39 @@ void NanoMenu::showLaunchBusyToast() {
      mBusyLine1.clear(); mBusyLine2.clear();   // fall back to the default "Booting up..." wording
      mShowLaunchBusy = true;
      mLaunchBusyTimer = 180; // ~3s at 60fps
@@ -59977,6 +60084,10 @@ index 2a527c2ab64..1f72499962c 100644
 +        mLaunchPending = false;
 +        return;
 +    }
++    if (emuQuietMoveRunning()) {   // the look after a game moves new files: its progress, with Circle to stop it
++        emuMoveWaitShow();
++        return;
++    }
 +    if (emuSdAdopting()) {   // seconds at most for the settings; the launch waits for it
 +        mLaunchPending = mFileJobKind != 4;
 +        mBusyLine1 = mLaunchPending ? trDyn("Getting emulator settings from the microSD card...")
@@ -59988,10 +60099,27 @@ index 2a527c2ab64..1f72499962c 100644
 +        mLaunchPending = false;
 +        return;
 +    }
++    if (emuCardWaiting()) {   // seconds at most: the overlay's launch is queued (mLaunchQueued), the home's re-fires
++        mBusyLine1 = trDyn("Waiting for the microSD card...");
++        mBusyLine2 = trDyn("Your game will launch shortly");
++        mLaunchPending = !(mOverlayMode && !mLaunchQueued.pkg.empty());
++        if (!mLaunchPending) mLaunchBusyTimer = (int)(nanomovegate::kCardWaitMs / 1000) * 60;
++        return;
++    }
      mLaunchPending = true;
  }
  
-@@ -841,6 +898,7 @@ static bool procCmdlineContains(const char* needle) {
+@@ -433,6 +504,9 @@ void NanoMenu::showXmbMessage(const std::string& line1, const std::string& line2
+ }
+ 
+ void NanoMenu::cancelPendingLaunch() {
++    // An overlay launch queued for the card goes too; one waiting on a move whose progress is up
++    // stays (Circle stops the move there, and the launch then starts).
++    if (!mEmuWaitShown) mLaunchQueued = QueuedLaunch();
+     mLaunchPending = false;
+     mShowLaunchBusy = false;
+     mLaunchBusyTimer = 0;
+@@ -841,6 +915,7 @@ static bool procCmdlineContains(const char* needle) {
  }
  
  void NanoMenu::prepareShutdown(const char* action) {
@@ -64614,6 +64742,150 @@ index 00000000000..386bebd3b1d
 +std::string sizeText(const Mode& m);   // "2560 x 1440"
 +
 +}  // namespace monmode
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoMoveGate.h b/frameworks/base/cmds/gammaos-nano/NanoMoveGate.h
+new file mode 100644
+index 00000000000..8f1adccbefe
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoMoveGate.h
+@@ -0,0 +1,138 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// What waits while emulator files move to the microSD card, and for how long (NanoSdMove.cpp,
++// NanoMenuOverlay.cpp). Test 43: after a game, the overlay's look for new emulator files moved
++// 726 MB of hakuX's files without a word, and every launch from the overlay, Android Settings too,
++// was refused until it ended. Now only what the move touches waits, the wait shows the move, a big
++// move is offered instead of run silently, and a launch waits for the card emulator files are kept
++// on to mount. No Android code here: the same rules on every build, and host tests.
++#pragma once
++
++#include <stdint.h>
++
++#include <algorithm>
++#include <string>
++#include <utility>
++#include <vector>
++
++namespace android {
++namespace nanomovegate {
++
++// The look after a game moves an emulator's new files silently only up to this much. More is
++// offered (Game Settings > Move Emulator Files to microSD): that look is for an emulator's first
++// settings, not a hard disk image.
++constexpr uint64_t kQuietMoveMaxBytes = 64ull << 20;
++// A launch waiting on a move: the card counts as slow after this long with nothing moved.
++constexpr int64_t kStallMs = 30000;
++// A move the look after a game started counts as slow after this long, launch or not.
++constexpr int64_t kQuietSlowMs = 120000;
++// A launch waits this long at most for the card emulator files are kept on to mount.
++constexpr int64_t kCardWaitMs = 15000;
++
++// The packages whose files a move of emulator files or a settings sync touches: the emulators of
++// NanoSdMove.cpp's kGroupPkg and NanoEmuSync.cpp's items, and the DS emulator's host activity.
++inline const std::vector<std::string>& emulatorPkgs() {
++    static const std::vector<std::string> kPkgs = {
++        "com.retroarch.aarch64", "org.ppsspp.ppsspp", "com.flycast.emulator", "com.dsemu.drastic",
++        "org.mupen64plusae.v3.fzurita", "com.armsx2", "org.scummvm.scummvm", "org.vita3k.emulator",
++        "org.dolphinemu.dolphinemu", "org.azahar_emu.azahar", "com.rfandango.haku_x", "com.seedlessds.app",
++        "me.magnum.melondualds", "com.gammaos.drasticsf"};
++    return kPkgs;
++}
++
++inline bool isEmulatorPkg(const std::string& pkg) {
++    const auto& all = emulatorPkgs();
++    return std::find(all.begin(), all.end(), pkg) != all.end();
++}
++
++// Whether a launch from the overlay waits for emulator files.
++//   game:      a game (its emulator reads its files and its settings sync at the start): waits for
++//              any move or sync, as before.
++//   ownMove:   this Nano's move of emulator files runs; moving: the packages whose files it moves.
++//   otherBusy: the other Nano's move, or a card's settings sync.
++// Anything else (Android Settings, a browser, a plain app) starts at once.
++inline bool launchWaits(const std::string& pkg, bool game, bool ownMove, const std::vector<std::string>& moving,
++                        bool otherBusy) {
++    if (!ownMove && !otherBusy) return false;
++    if (game) return true;
++    if (ownMove && std::find(moving.begin(), moving.end(), pkg) != moving.end()) return true;
++    return otherBusy && isEmulatorPkg(pkg);
++}
++
++// The groups the look after a game moves silently: each group (its bytes, in the move's order) while
++// the total stays at or under cap. The others go to *offered, in order.
++inline std::vector<int> quietGroupsKept(const std::vector<std::pair<int, uint64_t>>& groupBytes, uint64_t cap,
++                                        std::vector<int>* offered) {
++    std::vector<int> kept;
++    uint64_t total = 0;
++    for (const auto& gb : groupBytes) {
++        if (gb.second <= cap && total + gb.second <= cap) {
++            kept.push_back(gb.first);
++            total += gb.second;
++        } else if (offered) {
++            offered->push_back(gb.first);
++        }
++    }
++    return kept;
++}
++
++// A move's progress, watched for a slow card.
++class MoveWatch {
++public:
++    void start(int64_t nowMs) { startMs_ = lastMs_ = nowMs; done_ = 0; on_ = true; }
++    void stop() { on_ = false; }
++    bool on() const { return on_; }
++    void progress(uint64_t done, int64_t nowMs) {
++        if (!on_) start(nowMs);
++        if (done != done_) { done_ = done; lastMs_ = nowMs; }
++    }
++    // A launch waits and nothing moved for kStallMs, or the move has run kQuietSlowMs.
++    bool slow(bool launchWaiting, int64_t nowMs) const {
++        if (!on_) return false;
++        return (launchWaiting && nowMs - lastMs_ >= kStallMs) || nowMs - startMs_ >= kQuietSlowMs;
++    }
++
++private:
++    bool on_ = false;
++    int64_t startMs_ = 0, lastMs_ = 0;
++    uint64_t done_ = 0;
++};
++
++// A launch waiting for the card emulator files are kept on to mount: it mounts seconds after the
++// system says storage is ready. Once the card was there, or a launch waited kCardWaitMs for it, this
++// Nano does not wait again (a card taken out is the user's choice).
++class CardWait {
++public:
++    // expected: emulator files are kept on a card and a removable volume is there; ready: that card
++    // is mounted. Returns whether the launch waits.
++    bool waits(bool expected, bool ready, int64_t nowMs) {
++        if (over_ || !expected) return false;
++        if (ready) { over_ = true; return false; }
++        if (startMs_ < 0) startMs_ = nowMs;
++        if (nowMs - startMs_ < kCardWaitMs) return true;
++        over_ = timedOut_ = true;
++        return false;
++    }
++    bool timedOut() const { return timedOut_; }
++
++private:
++    bool over_ = false, timedOut_ = false;
++    int64_t startMs_ = -1;
++};
++
++}  // namespace nanomovegate
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOsk.cpp b/frameworks/base/cmds/gammaos-nano/NanoOsk.cpp
 index 0963bba9cbb..3f81035962a 100644
@@ -70420,10 +70692,10 @@ index 00000000000..a57e0a10a3d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
 new file mode 100644
-index 00000000000..2c208be74a0
+index 00000000000..30bf6a3a6b9
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
-@@ -0,0 +1,3141 @@
+@@ -0,0 +1,3349 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -70529,6 +70801,8 @@ index 00000000000..2c208be74a0
 +static const char* const kEmuSdAdoptFailedProp = "sys.gammaos.nano.emu_sd_adopt_failed";
 +// The emulator groups the look after a game failed to move this boot ("1,4"), "all" when its move failed.
 +static const char* const kEmuSdFailedProp = "sys.gammaos.nano.emu_sd_failed";
++// The groups whose new files the look after a game offered instead of moving (too big), this boot ("12").
++static const char* const kEmuSdOfferedProp = "sys.gammaos.nano.emu_sd_offered";
 +// A card adopted with Keep This Device's: its files never synced go to the card until all have been.
 +static const char* const kEmuSdAppWinsProp = "persist.gammaos.nano.emu_sd_appwins";
 +// Held (exclusive) by a move of emulator files, shared by a settings sync: never both at once.
@@ -70835,6 +71109,36 @@ index 00000000000..2c208be74a0
 +    }
 +    closedir(d);
 +    return any;
++}
++
++// The bytes of the regular files under path as a move copies them: not the folders skipDirs names
++// (relative paths), nor files with an extension of skipExts. Counting stops once past cap.
++static uint64_t sdTreeBytes(const std::string& path, const std::vector<std::string>& skipDirs,
++                            const std::vector<std::string>& skipExts, uint64_t cap,
++                            const std::string& rel = std::string(), int depth = 0) {
++    struct stat st;
++    if ((depth == 0 ? stat(path.c_str(), &st) : lstat(path.c_str(), &st)) != 0) return 0;
++    if (S_ISREG(st.st_mode)) {
++        const size_t dot = path.find_last_of('.'), sl = path.find_last_of('/');
++        if (dot != std::string::npos && (sl == std::string::npos || dot > sl + 1))
++            for (const auto& x : skipExts)
++                if (strcasecmp(path.c_str() + dot + 1, x.c_str()) == 0) return 0;
++        return (uint64_t)st.st_size;
++    }
++    if (!S_ISDIR(st.st_mode) || depth > 16) return 0;
++    if (!rel.empty() && std::find(skipDirs.begin(), skipDirs.end(), rel) != skipDirs.end()) return 0;
++    DIR* d = opendir(path.c_str());
++    if (!d) return 0;
++    uint64_t total = 0;
++    while (total <= cap) {
++        dirent* e = readdir(d);
++        if (!e) break;
++        const std::string n = e->d_name;
++        if (n == "." || n == "..") continue;
++        total += sdTreeBytes(path + "/" + n, skipDirs, skipExts, cap - total, rel.empty() ? n : rel + "/" + n, depth + 1);
++    }
++    closedir(d);
++    return total;
 +}
 +
 +// What a move says: a banner, or in setup (mSdMoveAuto) a line for its page.
@@ -72095,6 +72399,52 @@ index 00000000000..2c208be74a0
 +            if (p.group >= 0 && sdHasFiles(p.src, p.skipDirs)
 +                && failed.find("," + std::to_string(p.group) + ",") == std::string::npos)
 +                keep.insert(p.group);
++        // Not a big move without a word (test 43: 726 MB of hakuX's files took 51 s, and launches were
++        // refused all that time with nothing on screen). The groups past nanomovegate's cap are
++        // offered once this boot instead (Game Settings > Move Emulator Files to microSD); the
++        // others move. Each folder is logged, to see why one is a folder again.
++        char offeredProp[PROPERTY_VALUE_MAX] = {};
++        property_get(kEmuSdOfferedProp, offeredProp, "");
++        std::string offeredList = offeredProp;
++        auto wasOffered = [&](int g) {
++            return ("," + offeredList + ",").find("," + std::to_string(g) + ",") != std::string::npos;
++        };
++        const uint64_t cap = nanomovegate::kQuietMoveMaxBytes;
++        std::vector<std::pair<int, uint64_t>> groupBytes;   // in the move's order
++        for (const auto& p : pairs) {
++            if (!keep.count(p.group)) continue;
++            if (wasOffered(p.group)) { keep.erase(p.group); continue; }
++            struct stat ls;
++            const bool there = lstat(p.src.c_str(), &ls) == 0;
++            const uint64_t b = sdTreeBytes(p.src, p.skipDirs, p.skipExts, cap);
++            ALOGI("sdmove: after a game: group %d: %s is %s, %s%llu bytes", p.group, p.src.c_str(),
++                  !there ? "not there" : S_ISLNK(ls.st_mode) ? "a link" : S_ISDIR(ls.st_mode) ? "a folder" : "a file",
++                  b > cap ? "over " : "", (unsigned long long)std::min(b, cap));
++            auto it = std::find_if(groupBytes.begin(), groupBytes.end(),
++                                   [&](const std::pair<int, uint64_t>& gb) { return gb.first == p.group; });
++            if (it == groupBytes.end()) groupBytes.emplace_back(p.group, b);
++            else it->second = std::min(cap + 1, it->second + b);
++        }
++        std::vector<int> offered;
++        nanomovegate::quietGroupsKept(groupBytes, cap, &offered);
++        if (!offered.empty()) {
++            uint64_t bytes = 0;
++            std::string names;
++            for (int g : offered) {
++                keep.erase(g);
++                offeredList += (offeredList.empty() ? "" : ",") + std::to_string(g);
++                if (names.find(groupName(g)) == std::string::npos)
++                    names += (names.empty() ? "" : ", ") + std::string(groupName(g));
++                for (const auto& p : pairs)   // its whole size, for the notice (once a boot)
++                    if (p.group == g) bytes += sdTreeBytes(p.src, p.skipDirs, p.skipExts, UINT64_MAX / 2);
++            }
++            property_set(kEmuSdOfferedProp, offeredList.c_str());
++            ALOGW("sdmove: after a game: %s has %llu bytes of new files: offered, not moved", names.c_str(),
++                  (unsigned long long)bytes);
++            char line1[256];
++            snprintf(line1, sizeof(line1), trDyn("%s: %s of new files"), names.c_str(), nanofilejob::sizeText(bytes).c_str());
++            showXmbMessage(line1, trDyn("Move them with Game Settings > Move Emulator Files to microSD."), 480);
++        }
 +        for (const auto& gp : kGroupPkg) {
 +            if (keep.count(gp.first)) continue;
 +            mFileJobStopPkgs.erase(std::remove(mFileJobStopPkgs.begin(), mFileJobStopPkgs.end(), std::string(gp.second)),
@@ -72140,10 +72490,16 @@ index 00000000000..2c208be74a0
 +        return;
 +    }
 +    mFileJobBackupRoot = backup;
++    // What waits for this move from the overlay (overlayLaunchWaits): the programs whose files move,
++    // and the DS emulator's host with the built-in DS emulator's folder.
++    mEmuMovingPkgs = mFileJobStopPkgs;
++    if (std::any_of(pairs.begin(), pairs.end(), [](const FileCopyPair& p) { return p.group == kGroupDrasticNano; }))
++        mEmuMovingPkgs.push_back("com.gammaos.drasticsf");
 +    if (!fileCopyStart(4, "Move Emulator Files to microSD", std::move(pairs))) {
 +        mEmuMoveRefused = true;
 +        close(moveFd);
 +        mFileJobStopPkgs.clear();
++        mEmuMovingPkgs.clear();
 +        mSdMoveRaIncluded = false;
 +    } else {
 +        if (mEmuMoveLockFd >= 0) close(mEmuMoveLockFd);
@@ -72753,6 +73109,129 @@ index 00000000000..2c208be74a0
 +    }
 +}
 +
++// ---------------------------------------------------------------------------
++// What waits while emulator files move (NanoMoveGate.h). Test 43: after a game the look for new
++// emulator files moved 726 MB of hakuX's files with nothing on screen, and every overlay launch,
++// Android Settings too, was refused for the 51 s it ran.
++// ---------------------------------------------------------------------------
++
++// An overlay launch waits: for a move that touches it (a game for any move or sync), or for the card
++// emulator files are kept on to mount (an emulator or a game).
++bool NanoMenu::overlayLaunchWaits(const std::string& pkg, bool game) {
++    const bool own = mFileJobKind == 4;
++    const bool other = !own && (emuSdAdopting() || emuMoveRunning());
++    if (nanomovegate::launchWaits(pkg, game, own, mEmuMovingPkgs, other)) return true;
++    return (game || nanomovegate::isEmulatorPkg(pkg)) && emuCardWaiting();
++}
++
++// A removable volume is there (vold made it when the card went in, before it mounts).
++static bool sdPublicVolumeThere() {
++    DIR* d = opendir("/dev/block/vold");
++    if (!d) return false;
++    bool any = false;
++    while (dirent* e = readdir(d))
++        if (strncmp(e->d_name, "public:", 7) == 0) { any = true; break; }
++    closedir(d);
++    return any;
++}
++
++// The card emulator files are kept on is still mounting: a launch waits for it, 15 s at most, once
++// (nanomovegate::CardWait). The system says storage is ready seconds before a card mounts (test 43:
++// 7.7 s), and an emulator started then finds the links to its folders on the card broken.
++bool NanoMenu::emuCardWaiting() const {
++    char mode[PROPERTY_VALUE_MAX] = {}, id[PROPERTY_VALUE_MAX] = {};
++    property_get(kEmuSdProp, mode, "");
++    property_get(kEmuSdCardProp, id, "");
++    const std::string card = id;
++    bool expected = mode[0] == '1' && !card.empty() && card.find('/') == std::string::npos && card[0] != '.';
++    bool ready = false;
++    if (expected) {
++        auto isDir = [](const std::string& p) { struct stat st; return stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode); };
++        // Its emulator folder reachable, or the card mounted without one (nothing on it to wait for).
++        ready = isDir("/storage/" + card + "/emulator_config")
++                || (isDir("/mnt/media_rw/" + card) && isDir("/storage/" + card)
++                    && !isDir("/mnt/media_rw/" + card + "/emulator_config"));
++        if (!ready) expected = sdPublicVolumeThere();   // no card in: nothing to wait for
++    }
++    const bool waits = mEmuCardWait.waits(expected, ready, (int64_t)uptimeMillis());
++    if (!waits && mEmuCardWait.timedOut() && !mEmuCardWaitLogged) {
++        mEmuCardWaitLogged = true;
++        ALOGW("sdmove: the card %s did not mount in %lld s; launches go on", card.c_str(),
++              (long long)(nanomovegate::kCardWaitMs / 1000));
++    }
++    return waits;
++}
++
++// A launch hit the look after a game's move: its progress shows, with what starts once it ends.
++// Circle stops it there (scraperCancel: the card gets back what it had, and the look does not try
++// again this boot); a queued launch then starts.
++void NanoMenu::emuMoveWaitShow() {
++    mShowLaunchBusy = false;   // the modal says it
++    mLaunchPending = false;    // never the home's re-fire: it could land on another item
++    mScrapeProgActive = true;
++    mEmuWaitShown = true;
++    if (!mOverlayMode || mLaunchQueued.pkg.empty()) {
++        mEmuWaitNote = trDyn("Try again once the move ends.");
++    } else if (mLaunchQueued.game) {
++        mEmuWaitNote = trDyn("Your game starts once the move ends.");
++    } else {
++        char buf[256];
++        snprintf(buf, sizeof(buf), trDyn("%s starts once the move ends."), actionAppLabel(mLaunchQueued.pkg).c_str());
++        mEmuWaitNote = buf;
++    }
++    ALOGI("sdmove: a launch waits for the move after a game (%s)",
++          mLaunchQueued.pkg.empty() ? "not queued" : mLaunchQueued.pkg.c_str());
++    mDisplayDirty = true;
++}
++
++// Every frame: the look after a game's move watched for a slow card (a launch waiting 30 s with
++// nothing moved, or the move past 2 minutes: shown, so Circle can stop it), its progress closed once
++// it ended (what it did is in the log), and a queued overlay launch started once nothing holds it.
++void NanoMenu::emuMoveWaitTick() {
++    const int64_t now = (int64_t)uptimeMillis();
++    if (emuQuietMoveRunning()) {
++        uint64_t done, total;
++        {
++            std::lock_guard<std::mutex> lk(mScrapeMutex);
++            done = mScrapeBytesDone; total = mScrapeBytesTotal;
++        }
++        mEmuMoveWatch.progress(done, now);
++        if (mEmuMoveWatch.slow(mEmuWaitShown, now)) {
++            if (!mEmuWaitShown) {
++                mScrapeProgActive = true;
++                mEmuWaitShown = true;
++            }
++            char buf[256];
++            snprintf(buf, sizeof(buf), trDyn("The microSD card is slow: %s of %s moved."),
++                     nanofilejob::sizeText(done).c_str(), nanofilejob::sizeText(total).c_str());
++            if (mEmuSlowNote != buf) {
++                if (mEmuSlowNote.empty())
++                    ALOGW("sdmove: the move after a game is slow: %llu of %llu bytes", (unsigned long long)done,
++                          (unsigned long long)total);
++                mEmuSlowNote = buf;
++                mDisplayDirty = true;
++            }
++        }
++    } else {
++        mEmuMoveWatch.stop();
++        if (mEmuWaitShown && mFileJobKind == 0) {
++            mEmuWaitShown = false;
++            mScrapeProgActive = false;
++            mEmuWaitNote.clear();
++            mEmuSlowNote.clear();
++            mDisplayDirty = true;
++        }
++    }
++    if (mLaunchQueued.pkg.empty()) return;
++    if (!mOverlayMode) { mLaunchQueued = QueuedLaunch(); return; }
++    if (mEmuWaitShown || biosWorkerBusy() || overlayLaunchWaits(mLaunchQueued.pkg, mLaunchQueued.game)) return;
++    const QueuedLaunch q = mLaunchQueued;
++    mLaunchQueued = QueuedLaunch();
++    mShowLaunchBusy = false;
++    ALOGI("overlay: %s starts now (it waited for emulator files)", q.pkg.c_str());
++    overlayLaunchCommand(q.pkg, q.cmd, q.game);
++}
++
 +// A move of emulator files running in this Nano or the other (it holds kEmuMoveLock).
 +bool emuMoveRunning() {
 +    const int fd = open(kEmuMoveLock, O_RDONLY | O_CLOEXEC);
@@ -73261,6 +73740,7 @@ index 00000000000..2c208be74a0
 +        }
 +    } adoptEnd{this};
 +    if (kind == 4 && mEmuMoveLockFd >= 0) { close(mEmuMoveLockFd); mEmuMoveLockFd = -1; }   // syncs may run again
++    if (kind == 4) mEmuMovingPkgs.clear();   // nothing waits for it now
 +    const bool esdeRetry = kind == 3 && mEsdeSdRetry;   // started by esdeSdTick
 +    if (kind == 3) mEsdeSdRetry = false;
 +    const bool committed = mFileJobCommitted;   // past its copy: the programs use the card now
@@ -97577,7 +98057,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..3bce0baab41 100644
+index 41460c4134e..2d8377dcc57 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -22,6 +22,7 @@
@@ -97842,7 +98322,7 @@ index 41460c4134e..3bce0baab41 100644
   "1 day": "يوم واحد",
   "1 hour": "ساعة واحدة",
   "Accept folders this device offers without asking.": "قبول المجلدات التي يعرضها هذا الجهاز دون سؤال.",
-@@ -1899,5 +1905,1835 @@
+@@ -1899,5 +1905,1842 @@
   "save states": "حالات حفظ",
   "file": "ملف",
   "files": "ملفات",
@@ -99677,14 +100157,21 @@ index 41460c4134e..3bce0baab41 100644
 + "Wait a moment, then try again": "انتظر قليلاً ثم حاول مرة أخرى",
 + "The main screen could not be changed": "تعذر تغيير الشاشة الرئيسية",
 + "The built-in screen is the main screen": "الشاشة المدمجة هي الشاشة الرئيسية",
-+ "Make the monitor the main screen first": "اجعل الشاشة الخارجية رئيسية أولاً"
++ "Make the monitor the main screen first": "اجعل الشاشة الخارجية رئيسية أولاً",
++ "%s starts once the move ends.": "سيبدأ %s عند انتهاء النقل.",
++ "Your game starts once the move ends.": "ستبدأ لعبتك عند انتهاء النقل.",
++ "Try again once the move ends.": "حاول مرة أخرى عند انتهاء النقل.",
++ "The microSD card is slow: %s of %s moved.": "بطاقة microSD بطيئة: تم نقل %s من %s.",
++ "%s: %s of new files": "%s: %s ملفات جديدة",
++ "Move them with Game Settings > Move Emulator Files to microSD.": "انقلها من إعدادات اللعبة > نقل ملفات المحاكي إلى microSD.",
++ "Waiting for the microSD card...": "في انتظار بطاقة microSD..."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..4c49b4a57e5
+index 00000000000..59f04b7ab7f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,3739 @@
+@@ -0,0 +1,3746 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (På pause)",
@@ -103422,10 +103909,17 @@ index 00000000000..4c49b4a57e5
 + "Wait a moment, then try again": "Vent lidt, og prøv igen",
 + "The main screen could not be changed": "Hovedskærmen kunne ikke skiftes",
 + "The built-in screen is the main screen": "Den indbyggede skærm er hovedskærm",
-+ "Make the monitor the main screen first": "Gør først skærmen til hovedskærm"
++ "Make the monitor the main screen first": "Gør først skærmen til hovedskærm",
++ "%s starts once the move ends.": "%s starter, når flytningen er færdig.",
++ "Your game starts once the move ends.": "Dit spil starter, når flytningen er færdig.",
++ "Try again once the move ends.": "Prøv igen, når flytningen er færdig.",
++ "The microSD card is slow: %s of %s moved.": "microSD-kortet er langsomt: %s af %s flyttet.",
++ "%s: %s of new files": "%s: %s nye filer",
++ "Move them with Game Settings > Move Emulator Files to microSD.": "Flyt dem med Spilindstillinger > Flyt emulatorfiler til microSD.",
++ "Waiting for the microSD card...": "Venter på microSD-kortet..."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..3021e614f2f 100644
+index 807f860d69d..9c5fb221b00 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -22,6 +22,7 @@
@@ -103690,7 +104184,7 @@ index 807f860d69d..3021e614f2f 100644
   "1 day": "1 Tag",
   "1 hour": "1 Stunde",
   "Accept folders this device offers without asking.": "Von diesem Gerät angebotene Ordner ohne Nachfrage annehmen.",
-@@ -1897,5 +1903,1837 @@
+@@ -1897,5 +1903,1844 @@
   "save states": "Spielstände",
   "file": "Datei",
   "files": "Dateien",
@@ -105527,14 +106021,21 @@ index 807f860d69d..3021e614f2f 100644
 + "Wait a moment, then try again": "Kurz warten, dann erneut versuchen",
 + "The main screen could not be changed": "Hauptbildschirm nicht geändert",
 + "The built-in screen is the main screen": "Eingebauter Bildschirm ist Hauptbildschirm",
-+ "Make the monitor the main screen first": "Erst Monitor zum Hauptbildschirm machen"
++ "Make the monitor the main screen first": "Erst Monitor zum Hauptbildschirm machen",
++ "%s starts once the move ends.": "%s startet, sobald das Verschieben endet.",
++ "Your game starts once the move ends.": "Dein Spiel startet, sobald das Verschieben endet.",
++ "Try again once the move ends.": "Versuche es erneut, wenn das Verschieben endet.",
++ "The microSD card is slow: %s of %s moved.": "Die microSD-Karte ist langsam: %s von %s verschoben.",
++ "%s: %s of new files": "%s: %s neue Dateien",
++ "Move them with Game Settings > Move Emulator Files to microSD.": "Unter Spieleinstellungen > Emulator-Dateien auf microSD verschieben.",
++ "Waiting for the microSD card...": "Warte auf die microSD-Karte..."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..ad2db70c273
+index 00000000000..cbb30c3523d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,3739 @@
+@@ -0,0 +1,3746 @@
 +{
 + "   (Live)": "   (Ζωντανά)",
 + "   (Paused)": "   (Σε παύση)",
@@ -109272,10 +109773,17 @@ index 00000000000..ad2db70c273
 + "Wait a moment, then try again": "Περιμένετε λίγο και δοκιμάστε ξανά",
 + "The main screen could not be changed": "Η κύρια οθόνη δεν άλλαξε",
 + "The built-in screen is the main screen": "Κύρια οθόνη είναι η ενσωματωμένη",
-+ "Make the monitor the main screen first": "Κάντε πρώτα κύρια την εξωτερική οθόνη"
++ "Make the monitor the main screen first": "Κάντε πρώτα κύρια την εξωτερική οθόνη",
++ "%s starts once the move ends.": "Το %s ξεκινά μόλις τελειώσει η μετακίνηση.",
++ "Your game starts once the move ends.": "Το παιχνίδι σας ξεκινά μόλις τελειώσει η μετακίνηση.",
++ "Try again once the move ends.": "Δοκιμάστε ξανά μόλις τελειώσει η μετακίνηση.",
++ "The microSD card is slow: %s of %s moved.": "Η κάρτα microSD είναι αργή: μετακινήθηκαν %s από %s.",
++ "%s: %s of new files": "%s: %s νέα αρχεία",
++ "Move them with Game Settings > Move Emulator Files to microSD.": "Από Ρυθμίσεις παιχνιδιών > Μετακίνηση αρχείων εξομοιωτή στην microSD.",
++ "Waiting for the microSD card...": "Αναμονή για την κάρτα microSD..."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..548498dea06 100644
+index 8735fdbe40f..3d157d85478 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -22,6 +22,7 @@
@@ -109540,7 +110048,7 @@ index 8735fdbe40f..548498dea06 100644
   "1 day": "1 día",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceptar sin preguntar las carpetas que ofrezca este dispositivo.",
-@@ -1911,5 +1917,1823 @@
+@@ -1911,5 +1917,1830 @@
   "save states": "estados",
   "file": "archivo",
   "files": "archivos",
@@ -111363,14 +111871,21 @@ index 8735fdbe40f..548498dea06 100644
 + "Wait a moment, then try again": "Espere un momento e inténtelo de nuevo",
 + "The main screen could not be changed": "No se pudo cambiar la pantalla principal",
 + "The built-in screen is the main screen": "La pantalla integrada es la principal",
-+ "Make the monitor the main screen first": "Haga antes del monitor la principal"
++ "Make the monitor the main screen first": "Haga antes del monitor la principal",
++ "%s starts once the move ends.": "%s se abrirá cuando termine el traslado.",
++ "Your game starts once the move ends.": "Tu juego empezará cuando termine el traslado.",
++ "Try again once the move ends.": "Inténtalo de nuevo cuando termine el traslado.",
++ "The microSD card is slow: %s of %s moved.": "La tarjeta microSD es lenta: %s de %s movidos.",
++ "%s: %s of new files": "%s: %s por mover",
++ "Move them with Game Settings > Move Emulator Files to microSD.": "Configuración de juegos > Mover archivos de emuladores a microSD.",
++ "Waiting for the microSD card...": "Esperando a la tarjeta microSD..."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..6333a52760d
+index 00000000000..4074d7d9703
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,3739 @@
+@@ -0,0 +1,3746 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Tauolla)",
@@ -115108,10 +115623,17 @@ index 00000000000..6333a52760d
 + "Wait a moment, then try again": "Odota hetki ja yritä uudelleen",
 + "The main screen could not be changed": "Päänäyttöä ei voitu vaihtaa",
 + "The built-in screen is the main screen": "Laitteen näyttö on päänäyttö",
-+ "Make the monitor the main screen first": "Tee ensin näytöstä päänäyttö"
++ "Make the monitor the main screen first": "Tee ensin näytöstä päänäyttö",
++ "%s starts once the move ends.": "%s käynnistyy, kun siirto päättyy.",
++ "Your game starts once the move ends.": "Pelisi käynnistyy, kun siirto päättyy.",
++ "Try again once the move ends.": "Yritä uudelleen, kun siirto päättyy.",
++ "The microSD card is slow: %s of %s moved.": "microSD-kortti on hidas: %s / %s siirretty.",
++ "%s: %s of new files": "%s: %s uusia tiedostoja",
++ "Move them with Game Settings > Move Emulator Files to microSD.": "Siirrä ne: Peliasetukset > Siirrä emulaattoritiedostot microSD-kortille.",
++ "Waiting for the microSD card...": "Odotetaan microSD-korttia..."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..93843565621 100644
+index 0ced4d0cba7..ad17a305b33 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -22,6 +22,7 @@
@@ -115378,7 +115900,7 @@ index 0ced4d0cba7..93843565621 100644
   "1 day": "1 jour",
   "1 hour": "1 heure",
   "Accept folders this device offers without asking.": "Accepter sans demander les dossiers proposés par cet appareil.",
-@@ -1897,5 +1903,1837 @@
+@@ -1897,5 +1903,1844 @@
   "save states": "états",
   "file": "fichier",
   "files": "fichiers",
@@ -117215,14 +117737,21 @@ index 0ced4d0cba7..93843565621 100644
 + "Wait a moment, then try again": "Patientez un peu, puis réessayez",
 + "The main screen could not be changed": "L'écran principal n'a pas pu changer",
 + "The built-in screen is the main screen": "L'écran intégré est l'écran principal",
-+ "Make the monitor the main screen first": "Faites d'abord du moniteur l'écran principal"
++ "Make the monitor the main screen first": "Faites d'abord du moniteur l'écran principal",
++ "%s starts once the move ends.": "%s démarre à la fin du déplacement.",
++ "Your game starts once the move ends.": "Votre jeu démarre à la fin du déplacement.",
++ "Try again once the move ends.": "Réessayez à la fin du déplacement.",
++ "The microSD card is slow: %s of %s moved.": "La carte microSD est lente : %s sur %s déplacés.",
++ "%s: %s of new files": "%s : %s à déplacer",
++ "Move them with Game Settings > Move Emulator Files to microSD.": "Paramètres de jeu > Déplacer les fichiers des émulateurs vers la microSD.",
++ "Waiting for the microSD card...": "En attente de la carte microSD..."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..aa58d34c428
+index 00000000000..2d6462983c6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,3739 @@
+@@ -0,0 +1,3746 @@
 +{
 + "   (Live)": "   (חי)",
 + "   (Paused)": "   (מושהה)",
@@ -120960,10 +121489,17 @@ index 00000000000..aa58d34c428
 + "Wait a moment, then try again": "המתן רגע ונסה שוב",
 + "The main screen could not be changed": "לא ניתן לשנות את המסך הראשי",
 + "The built-in screen is the main screen": "המסך המובנה הוא המסך הראשי",
-+ "Make the monitor the main screen first": "הפוך קודם את הצג למסך הראשי"
++ "Make the monitor the main screen first": "הפוך קודם את הצג למסך הראשי",
++ "%s starts once the move ends.": "%s יופעל כשההעברה תסתיים.",
++ "Your game starts once the move ends.": "המשחק שלך יופעל כשההעברה תסתיים.",
++ "Try again once the move ends.": "נסה שוב כשההעברה תסתיים.",
++ "The microSD card is slow: %s of %s moved.": "כרטיס ה-microSD איטי: הועברו %s מתוך %s.",
++ "%s: %s of new files": "%s: %s של קבצים חדשים",
++ "Move them with Game Settings > Move Emulator Files to microSD.": "העבר אותם דרך הגדרות משחק > העבר את קובצי האמולטור ל-microSD.",
++ "Waiting for the microSD card...": "ממתין לכרטיס ה-microSD..."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..136ca0608ed 100644
+index fabc43cd0d8..eff54f83034 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -22,6 +22,7 @@
@@ -121228,7 +121764,7 @@ index fabc43cd0d8..136ca0608ed 100644
   "1 day": "1 giorno",
   "1 hour": "1 ora",
   "Accept folders this device offers without asking.": "Accetta senza chiedere le cartelle offerte da questo dispositivo.",
-@@ -1904,5 +1910,1830 @@
+@@ -1904,5 +1910,1837 @@
   "save states": "stati",
   "file": "file",
   "files": "file",
@@ -123058,10 +123594,17 @@ index fabc43cd0d8..136ca0608ed 100644
 + "Wait a moment, then try again": "Attendi un attimo e riprova",
 + "The main screen could not be changed": "Impossibile cambiare lo schermo principale",
 + "The built-in screen is the main screen": "Lo schermo integrato è il principale",
-+ "Make the monitor the main screen first": "Rendi prima principale il monitor"
++ "Make the monitor the main screen first": "Rendi prima principale il monitor",
++ "%s starts once the move ends.": "%s si avvia al termine dello spostamento.",
++ "Your game starts once the move ends.": "Il gioco si avvia al termine dello spostamento.",
++ "Try again once the move ends.": "Riprova al termine dello spostamento.",
++ "The microSD card is slow: %s of %s moved.": "La scheda microSD è lenta: %s di %s spostati.",
++ "%s: %s of new files": "%s: %s di file nuovi",
++ "Move them with Game Settings > Move Emulator Files to microSD.": "Spostali con Impostazioni Gioco > Sposta file degli emulatori su microSD.",
++ "Waiting for the microSD card...": "In attesa della scheda microSD..."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..eb5a3ad13b0 100644
+index 727476b8ab2..354e809a44f 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -22,6 +22,7 @@
@@ -123326,7 +123869,7 @@ index 727476b8ab2..eb5a3ad13b0 100644
   "1 day": "1日",
   "1 hour": "1時間",
   "Accept folders this device offers without asking.": "このデバイスが提供するフォルダーを確認なしで受け入れます。",
-@@ -1897,5 +1903,1837 @@
+@@ -1897,5 +1903,1844 @@
   "save states": "ステート",
   "file": "ファイル",
   "files": "ファイル",
@@ -125163,10 +125706,17 @@ index 727476b8ab2..eb5a3ad13b0 100644
 + "Wait a moment, then try again": "しばらく待ってからもう一度お試しください",
 + "The main screen could not be changed": "メイン画面を変更できませんでした",
 + "The built-in screen is the main screen": "内蔵画面がメイン画面です",
-+ "Make the monitor the main screen first": "先にモニターをメイン画面にしてください"
++ "Make the monitor the main screen first": "先にモニターをメイン画面にしてください",
++ "%s starts once the move ends.": "移動が終わると %s が起動します。",
++ "Your game starts once the move ends.": "移動が終わるとゲームが起動します。",
++ "Try again once the move ends.": "移動が終わってからもう一度お試しください。",
++ "The microSD card is slow: %s of %s moved.": "microSD カードが遅いです: %s / %s 移動済み。",
++ "%s: %s of new files": "%s: 新しいファイル %s",
++ "Move them with Game Settings > Move Emulator Files to microSD.": "ゲーム設定 > エミュレーターのファイルを microSD に移動 で移動できます。",
++ "Waiting for the microSD card...": "microSD カードを待っています..."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..f5492c951ae 100644
+index 88e9a1716f1..7c79747649c 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -22,6 +22,7 @@
@@ -125431,7 +125981,7 @@ index 88e9a1716f1..f5492c951ae 100644
   "1 day": "1일",
   "1 hour": "1시간",
   "Accept folders this device offers without asking.": "이 기기가 제공하는 폴더를 묻지 않고 수락합니다.",
-@@ -1897,5 +1903,1837 @@
+@@ -1897,5 +1903,1844 @@
   "save states": "상태 저장",
   "file": "파일",
   "files": "파일",
@@ -127268,14 +127818,21 @@ index 88e9a1716f1..f5492c951ae 100644
 + "Wait a moment, then try again": "잠시 후 다시 시도하세요",
 + "The main screen could not be changed": "메인 화면을 바꿀 수 없습니다",
 + "The built-in screen is the main screen": "내장 화면이 메인 화면입니다",
-+ "Make the monitor the main screen first": "먼저 모니터를 메인 화면으로 하세요"
++ "Make the monitor the main screen first": "먼저 모니터를 메인 화면으로 하세요",
++ "%s starts once the move ends.": "이동이 끝나면 %s이(가) 시작됩니다.",
++ "Your game starts once the move ends.": "이동이 끝나면 게임이 시작됩니다.",
++ "Try again once the move ends.": "이동이 끝나면 다시 시도하세요.",
++ "The microSD card is slow: %s of %s moved.": "microSD 카드가 느립니다: %s / %s 이동됨.",
++ "%s: %s of new files": "%s: 새 파일 %s",
++ "Move them with Game Settings > Move Emulator Files to microSD.": "게임 설정 > 에뮬레이터 파일을 microSD로 이동에서 옮기세요.",
++ "Waiting for the microSD card...": "microSD 카드를 기다리는 중..."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..be909e223c8
+index 00000000000..f82f06ad9cb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,3739 @@
+@@ -0,0 +1,3746 @@
 +{
 + "   (Live)": "   (live)",
 + "   (Paused)": "   (pauset)",
@@ -131013,10 +131570,17 @@ index 00000000000..be909e223c8
 + "Wait a moment, then try again": "Vent litt, og prøv igjen",
 + "The main screen could not be changed": "Hovedskjermen kunne ikke byttes",
 + "The built-in screen is the main screen": "Den innebygde skjermen er hovedskjerm",
-+ "Make the monitor the main screen first": "Gjør først skjermen til hovedskjerm"
++ "Make the monitor the main screen first": "Gjør først skjermen til hovedskjerm",
++ "%s starts once the move ends.": "%s starter når flyttingen er ferdig.",
++ "Your game starts once the move ends.": "Spillet starter når flyttingen er ferdig.",
++ "Try again once the move ends.": "Prøv igjen når flyttingen er ferdig.",
++ "The microSD card is slow: %s of %s moved.": "microSD-kortet er tregt: %s av %s flyttet.",
++ "%s: %s of new files": "%s: %s nye filer",
++ "Move them with Game Settings > Move Emulator Files to microSD.": "Flytt dem med Spillinnstillinger > Flytt emulatorfiler til microSD.",
++ "Waiting for the microSD card...": "Venter på microSD-kortet..."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..56f9064732b 100644
+index 4b29a41811b..887297252e5 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -22,6 +22,7 @@
@@ -131281,7 +131845,7 @@ index 4b29a41811b..56f9064732b 100644
   "1 day": "1 dag",
   "1 hour": "1 uur",
   "Accept folders this device offers without asking.": "Mappen die dit apparaat aanbiedt zonder te vragen accepteren.",
-@@ -1897,5 +1903,1837 @@
+@@ -1897,5 +1903,1844 @@
   "save states": "savestates",
   "file": "bestand",
   "files": "bestanden",
@@ -133118,10 +133682,17 @@ index 4b29a41811b..56f9064732b 100644
 + "Wait a moment, then try again": "Wacht even en probeer het opnieuw",
 + "The main screen could not be changed": "Hoofdscherm kon niet worden gewijzigd",
 + "The built-in screen is the main screen": "Het ingebouwde scherm is het hoofdscherm",
-+ "Make the monitor the main screen first": "Maak eerst de monitor het hoofdscherm"
++ "Make the monitor the main screen first": "Maak eerst de monitor het hoofdscherm",
++ "%s starts once the move ends.": "%s start zodra het verplaatsen klaar is.",
++ "Your game starts once the move ends.": "Je game start zodra het verplaatsen klaar is.",
++ "Try again once the move ends.": "Probeer het opnieuw als het verplaatsen klaar is.",
++ "The microSD card is slow: %s of %s moved.": "De microSD-kaart is traag: %s van %s verplaatst.",
++ "%s: %s of new files": "%s: %s nieuwe data",
++ "Move them with Game Settings > Move Emulator Files to microSD.": "In Game-instellingen > Emulatorbestanden naar microSD verplaatsen.",
++ "Waiting for the microSD card...": "Wachten op de microSD-kaart..."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..8259c103f33 100644
+index 15afaff1086..542852aa607 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -22,6 +22,7 @@
@@ -133390,7 +133961,7 @@ index 15afaff1086..8259c103f33 100644
   "1 day": "1 dzień",
   "1 hour": "1 godzina",
   "Accept folders this device offers without asking.": "Akceptuj foldery oferowane przez to urządzenie bez pytania.",
-@@ -1897,5 +1903,1837 @@
+@@ -1897,5 +1903,1844 @@
   "save states": "stanów gry",
   "file": "plik",
   "files": "plików",
@@ -135227,10 +135798,17 @@ index 15afaff1086..8259c103f33 100644
 + "Wait a moment, then try again": "Odczekaj chwilę i spróbuj ponownie",
 + "The main screen could not be changed": "Nie można zmienić ekranu głównego",
 + "The built-in screen is the main screen": "Ekran wbudowany jest ekranem głównym",
-+ "Make the monitor the main screen first": "Najpierw ustaw monitor jako główny"
++ "Make the monitor the main screen first": "Najpierw ustaw monitor jako główny",
++ "%s starts once the move ends.": "%s uruchomi się po zakończeniu przenoszenia.",
++ "Your game starts once the move ends.": "Gra uruchomi się po zakończeniu przenoszenia.",
++ "Try again once the move ends.": "Spróbuj ponownie po zakończeniu przenoszenia.",
++ "The microSD card is slow: %s of %s moved.": "Karta microSD jest wolna: przeniesiono %s z %s.",
++ "%s: %s of new files": "%s: %s nowych plików",
++ "Move them with Game Settings > Move Emulator Files to microSD.": "Przenieś je w Ustawienia gry > Przenieś pliki emulatorów na microSD.",
++ "Waiting for the microSD card...": "Czekanie na kartę microSD..."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..ecf4cc4d757 100644
+index 319c4a507b1..cf0ec3e56d3 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -22,6 +22,7 @@
@@ -135495,7 +136073,7 @@ index 319c4a507b1..ecf4cc4d757 100644
   "1 day": "1 dia",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceitar sem perguntar as pastas que este dispositivo oferecer.",
-@@ -1897,5 +1903,1837 @@
+@@ -1897,5 +1903,1844 @@
   "save states": "estados",
   "file": "arquivo",
   "files": "arquivos",
@@ -137332,10 +137910,17 @@ index 319c4a507b1..ecf4cc4d757 100644
 + "Wait a moment, then try again": "Aguarde um pouco e tente de novo",
 + "The main screen could not be changed": "Não foi possível mudar a tela principal",
 + "The built-in screen is the main screen": "A tela integrada é a principal",
-+ "Make the monitor the main screen first": "Torne antes o monitor a tela principal"
++ "Make the monitor the main screen first": "Torne antes o monitor a tela principal",
++ "%s starts once the move ends.": "%s abre quando a transferência terminar.",
++ "Your game starts once the move ends.": "O jogo começa quando a transferência terminar.",
++ "Try again once the move ends.": "Tente novamente quando a transferência terminar.",
++ "The microSD card is slow: %s of %s moved.": "O cartão microSD está lento: %s de %s movidos.",
++ "%s: %s of new files": "%s: %s por mover",
++ "Move them with Game Settings > Move Emulator Files to microSD.": "Definições de Jogo > Mover ficheiros dos emuladores para o microSD.",
++ "Waiting for the microSD card...": "A aguardar o cartão microSD..."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..e578b8f1921 100644
+index 82805fed7da..b914afcdf15 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -22,6 +22,7 @@
@@ -137600,7 +138185,7 @@ index 82805fed7da..e578b8f1921 100644
   "1 day": "1 день",
   "1 hour": "1 час",
   "Accept folders this device offers without asking.": "Принимать папки, предлагаемые этим устройством, без подтверждения.",
-@@ -1897,5 +1903,1837 @@
+@@ -1897,5 +1903,1844 @@
   "save states": "состояний",
   "file": "файл",
   "files": "файлов",
@@ -139437,14 +140022,21 @@ index 82805fed7da..e578b8f1921 100644
 + "Wait a moment, then try again": "Подождите немного и повторите",
 + "The main screen could not be changed": "Не удалось сменить главный экран",
 + "The built-in screen is the main screen": "Встроенный экран — главный",
-+ "Make the monitor the main screen first": "Сначала сделайте монитор главным"
++ "Make the monitor the main screen first": "Сначала сделайте монитор главным",
++ "%s starts once the move ends.": "%s запустится, когда перемещение закончится.",
++ "Your game starts once the move ends.": "Игра запустится, когда перемещение закончится.",
++ "Try again once the move ends.": "Повторите попытку, когда перемещение закончится.",
++ "The microSD card is slow: %s of %s moved.": "Карта microSD медленная: перемещено %s из %s.",
++ "%s: %s of new files": "%s: новые файлы, %s",
++ "Move them with Game Settings > Move Emulator Files to microSD.": "Параметры игр > Переместить файлы эмуляторов на microSD.",
++ "Waiting for the microSD card...": "Ожидание карты microSD..."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..e6a7030dd42
+index 00000000000..455eb826644
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,3739 @@
+@@ -0,0 +1,3746 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Pausad)",
@@ -143182,14 +143774,21 @@ index 00000000000..e6a7030dd42
 + "Wait a moment, then try again": "Vänta en stund och försök igen",
 + "The main screen could not be changed": "Huvudskärmen kunde inte bytas",
 + "The built-in screen is the main screen": "Den inbyggda skärmen är huvudskärm",
-+ "Make the monitor the main screen first": "Gör först bildskärmen till huvudskärm"
++ "Make the monitor the main screen first": "Gör först bildskärmen till huvudskärm",
++ "%s starts once the move ends.": "%s startar när flytten är klar.",
++ "Your game starts once the move ends.": "Spelet startar när flytten är klar.",
++ "Try again once the move ends.": "Försök igen när flytten är klar.",
++ "The microSD card is slow: %s of %s moved.": "microSD-kortet är långsamt: %s av %s flyttat.",
++ "%s: %s of new files": "%s: %s nya filer",
++ "Move them with Game Settings > Move Emulator Files to microSD.": "Flytta dem med Spelinställningar > Flytta emulatorfiler till microSD.",
++ "Waiting for the microSD card...": "Väntar på microSD-kortet..."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..6206bf4ca9c
+index 00000000000..79ea374f671
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,3739 @@
+@@ -0,0 +1,3746 @@
 +{
 + "   (Live)": "   (สด)",
 + "   (Paused)": "   (หยุดชั่วคราว)",
@@ -146927,10 +147526,17 @@ index 00000000000..6206bf4ca9c
 + "Wait a moment, then try again": "รอสักครู่แล้วลองอีกครั้ง",
 + "The main screen could not be changed": "เปลี่ยนหน้าจอหลักไม่ได้",
 + "The built-in screen is the main screen": "หน้าจอในตัวเป็นหน้าจอหลัก",
-+ "Make the monitor the main screen first": "ตั้งจอภาพเป็นหน้าจอหลักก่อน"
++ "Make the monitor the main screen first": "ตั้งจอภาพเป็นหน้าจอหลักก่อน",
++ "%s starts once the move ends.": "%s จะเริ่มเมื่อย้ายเสร็จ",
++ "Your game starts once the move ends.": "เกมจะเริ่มเมื่อย้ายเสร็จ",
++ "Try again once the move ends.": "ลองอีกครั้งเมื่อย้ายเสร็จ",
++ "The microSD card is slow: %s of %s moved.": "การ์ด microSD ช้า: ย้ายแล้ว %s จาก %s",
++ "%s: %s of new files": "%s: ไฟล์ใหม่ %s",
++ "Move them with Game Settings > Move Emulator Files to microSD.": "ย้ายได้ที่ การตั้งค่าเกม > ย้ายไฟล์อีมูเลเตอร์ไปยัง microSD",
++ "Waiting for the microSD card...": "กำลังรอการ์ด microSD..."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..d6ca34787fb 100644
+index 858e735ad3e..5e35da038e9 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -22,6 +22,7 @@
@@ -147195,7 +147801,7 @@ index 858e735ad3e..d6ca34787fb 100644
   "1 day": "1 gün",
   "1 hour": "1 saat",
   "Accept folders this device offers without asking.": "Bu cihazın sunduğu klasörleri sormadan kabul et.",
-@@ -1897,5 +1903,1837 @@
+@@ -1897,5 +1903,1844 @@
   "save states": "durum kaydı",
   "file": "dosya",
   "files": "dosya",
@@ -149032,10 +149638,17 @@ index 858e735ad3e..d6ca34787fb 100644
 + "Wait a moment, then try again": "Biraz bekleyip yeniden deneyin",
 + "The main screen could not be changed": "Ana ekran değiştirilemedi",
 + "The built-in screen is the main screen": "Ana ekran dahili ekran",
-+ "Make the monitor the main screen first": "Önce monitörü ana ekran yapın"
++ "Make the monitor the main screen first": "Önce monitörü ana ekran yapın",
++ "%s starts once the move ends.": "Taşıma bitince %s açılır.",
++ "Your game starts once the move ends.": "Taşıma bitince oyununuz başlar.",
++ "Try again once the move ends.": "Taşıma bitince tekrar deneyin.",
++ "The microSD card is slow: %s of %s moved.": "microSD kart yavaş: %s / %s taşındı.",
++ "%s: %s of new files": "%s: %s yeni dosya",
++ "Move them with Game Settings > Move Emulator Files to microSD.": "Oyun Ayarları > Emülatör Dosyalarını microSD'ye Taşı ile taşıyın.",
++ "Waiting for the microSD card...": "microSD kart bekleniyor..."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..534b1931b67 100644
+index cfdda019e0b..6271eb07640 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -22,6 +22,7 @@
@@ -149301,7 +149914,7 @@ index cfdda019e0b..534b1931b67 100644
   "1 day": "1 天",
   "1 hour": "1 小时",
   "Accept folders this device offers without asking.": "不经询问直接接受此设备提供的文件夹。",
-@@ -1913,5 +1919,1821 @@
+@@ -1913,5 +1919,1828 @@
   "save states": "个即时存档",
   "file": "个文件",
   "files": "个文件",
@@ -151122,10 +151735,17 @@ index cfdda019e0b..534b1931b67 100644
 + "Wait a moment, then try again": "请稍候再试",
 + "The main screen could not be changed": "无法更改主屏幕",
 + "The built-in screen is the main screen": "内置屏幕是主屏幕",
-+ "Make the monitor the main screen first": "请先将显示器设为主屏幕"
++ "Make the monitor the main screen first": "请先将显示器设为主屏幕",
++ "%s starts once the move ends.": "移动结束后将启动 %s。",
++ "Your game starts once the move ends.": "移动结束后将启动游戏。",
++ "Try again once the move ends.": "移动结束后再试一次。",
++ "The microSD card is slow: %s of %s moved.": "microSD卡速度慢：已移动 %s / %s。",
++ "%s: %s of new files": "%s：%s 新文件",
++ "Move them with Game Settings > Move Emulator Files to microSD.": "可在 游戏设置 > 将模拟器文件移至microSD 中移动。",
++ "Waiting for the microSD card...": "正在等待microSD卡..."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..65f0e5121ea 100644
+index dfca5685285..2b16c1ddc8b 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -22,6 +22,7 @@
@@ -151391,7 +152011,7 @@ index dfca5685285..65f0e5121ea 100644
   "1 day": "1 天",
   "1 hour": "1 小時",
   "Accept folders this device offers without asking.": "不經詢問直接接受此裝置提供的資料夾。",
-@@ -1913,5 +1919,1821 @@
+@@ -1913,5 +1919,1828 @@
   "save states": "個即時存檔",
   "file": "個檔案",
   "files": "個檔案",
@@ -153212,7 +153832,14 @@ index dfca5685285..65f0e5121ea 100644
 + "Wait a moment, then try again": "請稍候再試",
 + "The main screen could not be changed": "無法變更主螢幕",
 + "The built-in screen is the main screen": "內建螢幕是主螢幕",
-+ "Make the monitor the main screen first": "請先將顯示器設為主螢幕"
++ "Make the monitor the main screen first": "請先將顯示器設為主螢幕",
++ "%s starts once the move ends.": "移動結束後將啟動 %s。",
++ "Your game starts once the move ends.": "移動結束後將啟動遊戲。",
++ "Try again once the move ends.": "移動結束後再試一次。",
++ "The microSD card is slow: %s of %s moved.": "microSD 卡速度慢：已移動 %s / %s。",
++ "%s: %s of new files": "%s：%s 新檔案",
++ "Move them with Game Settings > Move Emulator Files to microSD.": "可在 遊戲設定 > 將模擬器檔案移至 microSD 中移動。",
++ "Waiting for the microSD card...": "正在等待 microSD 卡..."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/seedrng/nano_seedrng.cpp b/frameworks/base/cmds/gammaos-nano/seedrng/nano_seedrng.cpp
 new file mode 100644
@@ -156756,10 +157383,10 @@ index 00000000000..bec7e9c56ba
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
 new file mode 100644
-index 00000000000..d73472a602c
+index 00000000000..bf58d134264
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
-@@ -0,0 +1,1300 @@
+@@ -0,0 +1,1344 @@
 +// The copy engine end to end on a scratch tree: folder copies and microSD moves (nanofilejob::run)
 +// and the File Explorer's copy / move / delete. `m gammaos_nano_filejob_tests`.
 +
@@ -156915,6 +157542,50 @@ index 00000000000..d73472a602c
 +  EXPECT_EQ(6, r.conflicts[0].dstSize);
 +  EXPECT_EQ(std::string(10000, 'b'), get(card + "/sub/b.sav"));
 +  EXPECT_FALSE(exists(src));   // emptied and pruned
++}
++
++// The bytes the modal shows (Move Emulator Files' bar, and the slow card's notice): every file the
++// job takes counts, the ones already there whole, and the count ends at the total.
++TEST_F(FileJob, MoveCountsItsBytes) {
++  put(card + "/a.sav", "card's");
++  uint64_t last = 0;
++  bool backwards = false;
++  Hooks h = testHooks();
++  h.relocate = [](int) { return true; };
++  h.progress = [&](const Counters& c) {
++    if (c.bytesDone < last) backwards = true;
++    last = c.bytesDone;
++    EXPECT_LE(c.bytesDone, c.bytesTotal);
++  };
++  const Result r = run({movePair()}, h);
++  EXPECT_TRUE(r.committed);
++  EXPECT_EQ(4u + 10000u + 4u, r.counters.bytesTotal);   // a.sav (on the card already), b.sav, c.cfg
++  EXPECT_EQ(r.counters.bytesTotal, r.counters.bytesDone);
++  EXPECT_FALSE(backwards);
++}
++
++// A big file moves the count while it copies: a slow card is seen before its one file ends.
++TEST_F(FileJob, ABigFilesBytesCountAsTheyAreWritten) {
++  const size_t big = 4u << 20;   // 16 writes of 256 KB
++  put(src + "/hdd.img", std::string(big, 'h'));
++  const uint64_t total = 4u + 10000u + 4u + big;
++  std::atomic<int> writes{0};
++  bool partWay = false;
++  Hooks h = testHooks();
++  h.relocate = [](int) { return true; };
++  h.io.write = [&](int fd, const void* b, size_t n) {
++    if (n >= (256u << 10)) { writes++; usleep(40000); }   // a slow card: about 0.6 s for the big file
++    return ::write(fd, b, n);
++  };
++  h.progress = [&](const Counters& c) {
++    if (c.bytesTotal == total && c.bytesDone > 10008u && c.bytesDone < total) partWay = true;
++  };
++  const Result r = run({movePair()}, h);
++  EXPECT_TRUE(r.committed);
++  EXPECT_GE(writes.load(), 16);
++  EXPECT_EQ(total, r.counters.bytesTotal);
++  EXPECT_EQ(total, r.counters.bytesDone);
++  EXPECT_TRUE(partWay);
 +}
 +
 +TEST_F(FileJob, ReplaceOlderOnlyReplacesWithANewerFile) {
@@ -171211,6 +171882,146 @@ index 00000000000..b4cc721dcf2
 +    EXPECT_EQ(monmode::indexOf(monmode::withoutAuto(odd, mode("1920x1080@50"), -1, &native), mode("1920x1080@50"), false),
 +              -1);
 +    EXPECT_TRUE(monmode::withoutAuto({}, mode("1920x1080@60"), -1, &native).empty());
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoMoveGate_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMoveGate_test.cpp
+new file mode 100644
+index 00000000000..a7e30db4c23
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMoveGate_test.cpp
+@@ -0,0 +1,134 @@
++// What waits while emulator files move to the microSD card (NanoMoveGate.h): only what the move
++// touches, a slow card noticed, a big move offered instead of run silently, and a launch waiting
++// for the card to mount. Test 43: Android Settings was refused for the 51 s a silent move of
++// hakuX's 726 MB ran.
++
++#include <gtest/gtest.h>
++
++#include "NanoMoveGate.h"
++
++using namespace android::nanomovegate;
++
++namespace {
++const char* const kSettings = "com.android.settings";
++const char* const kHakux = "com.rfandango.haku_x";
++const char* const kRetroArch = "com.retroarch.aarch64";
++const std::vector<std::string> kMovingHakux = {kHakux};
++constexpr uint64_t kMB = 1ull << 20;
++}  // namespace
++
++TEST(MoveGate, SettingsAndPlainAppsNeverWait) {
++    // The owner's case: this Nano moves hakuX's files.
++    EXPECT_FALSE(launchWaits(kSettings, false, true, kMovingHakux, false));
++    EXPECT_FALSE(launchWaits("org.mozilla.firefox", false, true, kMovingHakux, false));
++    // The other Nano's move, or a sync: still not an emulator.
++    EXPECT_FALSE(launchWaits(kSettings, false, false, {}, true));
++    EXPECT_FALSE(launchWaits("com.android.tv.settings", false, true, kMovingHakux, true));
++}
++
++TEST(MoveGate, OnlyTheEmulatorsWhoseFilesMoveWait) {
++    EXPECT_TRUE(launchWaits(kHakux, false, true, kMovingHakux, false));
++    // An emulator this move leaves alone starts.
++    EXPECT_FALSE(launchWaits(kRetroArch, false, true, kMovingHakux, false));
++    // The other Nano's move or a sync: every emulator waits (which it moves is not known here).
++    EXPECT_TRUE(launchWaits(kRetroArch, false, false, {}, true));
++    EXPECT_TRUE(launchWaits("com.gammaos.drasticsf", false, false, {}, true));
++    EXPECT_TRUE(launchWaits("me.magnum.melondualds", false, false, {}, true));
++}
++
++TEST(MoveGate, GamesWaitForAnyMove) {
++    EXPECT_TRUE(launchWaits(kRetroArch, true, true, kMovingHakux, false));
++    EXPECT_TRUE(launchWaits(kRetroArch, true, false, {}, true));
++}
++
++TEST(MoveGate, NothingWaitsWithoutAMove) {
++    EXPECT_FALSE(launchWaits(kHakux, true, false, kMovingHakux, false));
++    EXPECT_FALSE(launchWaits(kHakux, false, false, {}, false));
++}
++
++TEST(MoveGate, EveryEmulatorIsKnown) {
++    for (const char* pkg : {"com.retroarch.aarch64", "org.ppsspp.ppsspp", "com.flycast.emulator", "com.dsemu.drastic",
++                            "org.mupen64plusae.v3.fzurita", "com.armsx2", "org.scummvm.scummvm", "org.vita3k.emulator",
++                            "org.dolphinemu.dolphinemu", "org.azahar_emu.azahar", "com.rfandango.haku_x",
++                            "com.seedlessds.app", "me.magnum.melondualds", "com.gammaos.drasticsf"})
++        EXPECT_TRUE(isEmulatorPkg(pkg)) << pkg;
++    EXPECT_FALSE(isEmulatorPkg(kSettings));
++    EXPECT_FALSE(isEmulatorPkg(""));
++}
++
++TEST(MoveGate, ABigQuietMoveIsOffered) {
++    // hakuX's 726 MB: offered, not moved.
++    std::vector<int> offered;
++    EXPECT_TRUE(quietGroupsKept({{12, 726 * kMB}}, kQuietMoveMaxBytes, &offered).empty());
++    EXPECT_EQ(std::vector<int>({12}), offered);
++    // A first run's settings move silently.
++    offered.clear();
++    EXPECT_EQ(std::vector<int>({2}), quietGroupsKept({{2, 3 * kMB}}, kQuietMoveMaxBytes, &offered));
++    EXPECT_TRUE(offered.empty());
++}
++
++TEST(MoveGate, SmallGroupsMoveWhileTheTotalFits) {
++    std::vector<int> offered;
++    const auto kept = quietGroupsKept({{0, 40 * kMB}, {12, 726 * kMB}, {2, 20 * kMB}, {10, 10 * kMB}},
++                                      kQuietMoveMaxBytes, &offered);
++    EXPECT_EQ(std::vector<int>({0, 2}), kept);   // 60 MB; Dolphin's 10 MB more would pass 64 MB
++    EXPECT_EQ(std::vector<int>({12, 10}), offered);
++    // Exactly the cap still moves.
++    offered.clear();
++    EXPECT_EQ(std::vector<int>({1}), quietGroupsKept({{1, kQuietMoveMaxBytes}}, kQuietMoveMaxBytes, &offered));
++    EXPECT_TRUE(quietGroupsKept({{3, kQuietMoveMaxBytes + 1}}, kQuietMoveMaxBytes, nullptr).empty());
++}
++
++TEST(MoveGate, AStalledMoveIsSlowOnlyWhileALaunchWaits) {
++    MoveWatch w;
++    EXPECT_FALSE(w.slow(true, 0));   // not started
++    w.start(1000);
++    w.progress(5 * kMB, 2000);
++    EXPECT_FALSE(w.slow(true, 2000 + kStallMs - 1));
++    EXPECT_TRUE(w.slow(true, 2000 + kStallMs));
++    EXPECT_FALSE(w.slow(false, 2000 + kStallMs));   // nobody waits: not yet
++    // Bytes moving again: not slow.
++    w.progress(6 * kMB, 40000);
++    EXPECT_FALSE(w.slow(true, 40000 + kStallMs - 1));
++    // The same count is no progress.
++    w.progress(6 * kMB, 50000);
++    EXPECT_TRUE(w.slow(true, 40000 + kStallMs));
++}
++
++TEST(MoveGate, ALongQuietMoveIsSlowEvenWhileItMoves) {
++    MoveWatch w;
++    w.start(0);
++    for (int64_t t = 1000; t < kQuietSlowMs; t += 1000) {
++        w.progress((uint64_t)t * 1000, t);
++        EXPECT_FALSE(w.slow(false, t));
++    }
++    w.progress(999 * kMB, kQuietSlowMs);
++    EXPECT_TRUE(w.slow(false, kQuietSlowMs));
++    w.stop();
++    EXPECT_FALSE(w.slow(true, kQuietSlowMs * 2));
++}
++
++TEST(MoveGate, ALaunchWaitsForTheCardToMount) {
++    CardWait c;
++    EXPECT_TRUE(c.waits(true, false, 5000));
++    EXPECT_TRUE(c.waits(true, false, 5000 + kCardWaitMs - 1));
++    EXPECT_FALSE(c.waits(true, true, 5000 + kCardWaitMs - 1));   // mounted
++    EXPECT_FALSE(c.timedOut());
++    EXPECT_FALSE(c.waits(true, false, 30000));   // seen once: a card taken out later is not waited for
++}
++
++TEST(MoveGate, TheCardWaitEndsAfter15Seconds) {
++    CardWait c;
++    EXPECT_TRUE(c.waits(true, false, 0));
++    EXPECT_FALSE(c.waits(true, false, kCardWaitMs));
++    EXPECT_TRUE(c.timedOut());
++    EXPECT_FALSE(c.waits(true, false, kCardWaitMs + 1));   // never again in this Nano
++}
++
++TEST(MoveGate, NoCardExpectedNoWait) {
++    CardWait c;
++    EXPECT_FALSE(c.waits(false, false, 0));
++    // Expected later (a removable volume appeared): the wait starts then.
++    EXPECT_TRUE(c.waits(true, false, 100000));
++    EXPECT_FALSE(c.waits(true, true, 100001));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoNdsBanner_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoNdsBanner_test.cpp
 new file mode 100644

@@ -731,9 +731,16 @@ It also changes Nano:
   setup, with the move's progress on screen; games wait until it is done. The
   card adopted before is only kept in step. After each game, an emulator that
   ran for the first time and made its files on internal storage has them
-  moved to the card and is pointed there too, without a notice; a file that
+  moved to the card and is pointed there too, without a notice, up to 64 MB in
+  all; an emulator with more new files is named in a notice once a boot, and
+  Move Emulator Files to microSD moves them. A file that
   clashes with the card's keeps its backup, and what fails is not tried again
-  until the next boot, nor is a card whose adoption failed. A new, empty card
+  until the next boot, nor is a card whose adoption failed. While that move
+  runs, only what it touches waits: Android Settings, browsers and other apps
+  start from the menu over a game, and an emulator whose files move, or a
+  game, shows the move's progress and starts when it ends (Circle stops the
+  move). A card slower than it should be is named on that screen. A launch
+  right after a boot waits up to 15 s for the card to mount. A new, empty card
   gets this device's files. A card with emulator files that this device never
   synced, while it keeps its own with another card or its emulators already
   have settings, asks first: use the card's, keep this device's and copy them
