@@ -760,8 +760,10 @@ It also changes Nano:
   folder directly here, not through FUSE, so they follow it. The links name
   the card's own mount (`/mnt/media_rw/<card>`), not `/storage/<card>`:
   Thimsy mounts a card's files with group `sdcard_rw`, and ProcessList gives
-  that group to the emulators Nano knows by package name, DraStic included when
-  you install it yourself (Nano's `PACK_IN_EMULATORS`). Other processes hold it
+  that group only to the emulators Thimsy ships and installs, and only while
+  the installed app is signed like the APK Thimsy ships for it: an app
+  installed under one of their names with another key, or DraStic if you
+  install it yourself, goes through FUSE instead. Other processes hold it
   too: the MTP process, MediaProvider, the external storage provider and, as
   on stock Android, apps allowed to write `Android` folders;
   `sdcard_speed_findings.md` lists them. Through Android's FUSE layer a new file can wait
@@ -2327,10 +2329,10 @@ the picture comes (the first notice) or the power contract is back (the
 second). In Docked mode with a monitor the Cube's screen turns on for it, as in
 Mirror mode, and goes off again when it closes; a game started just after
 waits a moment (at most 3 s) for the screens to be arranged again, so it opens
-on the monitor. The notice holds no screen: the screen timeout and Power turn
-the screen off as usual, and the notice is still there after the wake. A press
-while the screen is off, the press that wakes it included, never closes it:
-only one at least 0.6 s after it is seen again.
+on the monitor. The notice holds no screen (owner decision): the screen
+timeout and Power turn the screen off as usual, and the notice is still there
+after the wake. A press while the screen is off, the press that wakes it
+included, never closes it: only one at least 0.6 s after it is seen again.
 
 A test build made with `PR_SWAP=1` (Building above) tries to fix the charger
 added later. Its dtbo turns on the swap of power roles that Unisoc's USB-C

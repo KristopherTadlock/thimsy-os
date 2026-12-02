@@ -123,7 +123,11 @@ Three changes, in `patches/thimsy/0001-thimsy.patch`:
    cannot see keeps `external_storage`.
 2. **system_server gives the shipped emulators `sdcard_rw` and
    `external_storage` (1077).** `ProcessList.startProcessLocked` adds them
-   for a package on `PACK_IN_EMULATORS` (`NanoPermGrantBridge.isPackInEmulator`).
+   for an emulator Thimsy ships (`NanoCardGroups.CARD_EMULATORS`) that setup
+   installs from the system image (`/system/etc/gammaos/apps.list`) and that
+   is signed like that APK (`NanoPermGrantBridge.getsCardGroups`; owner
+   decision rr1-16, "Only installed shipped apps"). A package name alone is
+   not enough, and DraStic, not shipped, gets neither group.
    `external_storage` opens `/mnt/media_rw` (`root:external_storage` 0750).
    Never `media_rw`.
 3. **Nano's links name the card's own mount.** Dolphin's moved folders and
