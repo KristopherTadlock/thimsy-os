@@ -282,25 +282,59 @@ Owner request (2026-12-01): "Only a single 1440p option should be shown." On a 1
 
 ### mtpproc-4: the watchdog keeps its by-name check
 - Chosen: the USB watchdog counts the host as alive when `mtpFindHost` finds one, by endpoints or by name, as before (the module is always running). It does not require the endpoints. Otherwise a charger typed as a computer's port (MtpService is not started without a configured link) would make it set File Transfer up again every few seconds.
-- Effect: if `android.process.media` dies while the module runs, the watchdog does not notice, as in build 43. The next plug-in starts it again (its USB_STATE broadcast).
+- Effect: if `android.process.media` dies while the module runs, the watchdog does not notice, as in build 43. While a computer has MTP set up, the mtpfreeze binding (`BIND_AUTO_CREATE`) has Android start MtpService again; otherwise the next plug-in starts it (its USB_STATE broadcast).
 - To change: pass `mtpHost.byEndpoints` instead of `pid > 0` to `mUsbWatch.check` in `usbModeTick`, only while the gadget is configured.
 
 ### mtpproc-5: the OOM pin goes to the host, and the old value comes back
 - Chosen: the apply worker and the watchdog pin the host found (`mtpPinHost`) at oom_score_adj -1000. A host pinned before that is no longer the host gets the value it had before the pin, if it is still at -1000. Before, it always got -700, which is right for the module (persistent) but not for `android.process.media`. When the value before the pin is unknown (a Nano that ended pinned it), -700 is used, as before.
-- Note: the framework writes oom_score_adj again on its next update, so the pin is best effort, as it was for the module.
+- Note: the framework writes oom_score_adj again on its next update, so the pin is best effort, as it was for the module. With mtpfreeze's binding that value is 100 while a computer has MTP set up, which is what keeps the host from the freezer and the low memory killer (mtpfreeze-5).
 - To change: `mtpPinHost` in NanoMenuMtp.cpp.
 
 ### mtpproc-6: a frozen MTP host is logged, not fixed here
 - Found in the test 43 capture (scratchpad mtptest2/stall/freezer.txt): `android.process.media` (pid 2172) was frozen by Android's app freezer, its MtpServer thread in `do_freezer_trap`, about 3 hours after MTP was set up. A frozen host answers nothing, so the computer sees the Cube hang.
 - Cause: com.android.mtp is `android:persistent="true"`, but in Nano mode `startPersistentApps` skips every persistent app but the network stack (`sys.gammaos.minimal_boot`). The process is then started for the Downloads provider or for MtpReceiver, as a plain app process. MtpService is a plain started service, so after about 30 minutes the process counts as cached and is frozen.
 - What this item does: a copy that a freeze stops is still reset by the stall watchdog (setting the functions again sends USB_STATE; Android should thaw the process to deliver it, not checked on a Cube). A freeze while no copy runs is not reset. The log now says "frozen by Android" in the host and stall lines (`mtpHostFrozen`, read-only).
-- Not done (an owner choice, RAM against MTP): let com.android.mtp start as persistent in Nano mode too, as the network stack is (`ActivityManagerService.startPersistentApps`). That keeps `android.process.media` (about 120 MB RSS here) running from boot, never frozen. Another way is a framework hook that marks the process persistent only while the MTP function is up.
+- Not done here: the fix for the freeze itself. mtpfreeze does it: UsbDeviceManager keeps MtpService bound while a computer has MTP or PTP set up (mtpfreeze-1), rather than com.android.mtp started as persistent in Nano mode (that keeps `android.process.media`, about 120 MB RSS here, running from boot).
 
 ### mtpproc-checks: what was checked here
 - Host tests: NanoUsbGuard_test.cpp has 30 tests now, 4 new (`TheMtpHostHasTheEndpointsOpen`, `TheMtpHostIsLookedForSparingly`, `TheMtpAppsProcessIsMeasured`, `StallFilesAreLookedAtBelowFuse`), run by test_usbguard. The wiring check `test_nano_finds_the_mtp_host` (tests/unit/test_nano_units.py) checks the calls.
 - NanoMenuMtp.cpp, NanoUsbGuard.cpp and NanoMenuOverlay.cpp (NanoMenu.h) pass Nano's AOSP clang command (`-fsyntax-only`) with no error or warning.
 - No user-visible text changed: only log lines.
 - Not run: the AOSP unit test module and anything on a Cube (TODO.md).
+
+## mtpfreeze: the MTP host stays bound while a computer uses MTP (TODO.md, "MTP stopping about an hour in, USB adb going with it (build 44)")
+
+Test 43 finding (2026-12-01): about 74 minutes after MTP came up, Windows could no longer browse the Cube and adb over USB went "(no serial number) offline". Android's app freezer had frozen `android.process.media`, the process that runs com.android.mtp's MtpServer (mtpproc-6). MtpReceiver starts MtpService with a plain startService(), which keeps its process important for only 30 minutes (OomAdjuster `MAX_SERVICE_INACTIVITY`), and Nano's minimal boot skips the persistent apps GammaOS counted on. UsbDeviceManager now keeps MtpService bound from system_server while a computer has MTP or PTP configured (`MtpHostKeep` in services/usb).
+
+### mtpfreeze-1: a binding from system_server
+- Chosen: UsbDeviceManager's UsbHandler binds MtpService as the current user, from the first statement of `updateUsbStateBroadcastIfNeeded`, while configured with MTP or PTP, and unbinds when unplugged or the mode changes.
+- Other choices: the persistent gate in ActivityManagerService (that would keep `android.process.media`, about 120 MB, resident from boot), or a foreground service in MtpService (that needs a notification and runs into Android 14's rules on starting one from the background).
+- To change: `updateMtpHostKeep`, `keepMtpHost` and `releaseMtpHost` in UsbDeviceManager.java.
+
+### mtpfreeze-2: the binding's flags
+- Chosen: `BIND_AUTO_CREATE | BIND_FOREGROUND_SERVICE` only, so the process sits at adj 100 (foreground bound service), well below the freezer's cutoff (900) and the low memory killer's. A bind also unfreezes a process that was frozen.
+- Never: `BIND_IMPORTANT` (a persistent adj), `BIND_WAIVE_PRIORITY`, `BIND_ALLOW_OOM_MANAGEMENT` or `BIND_NOT_VISIBLE`.
+- To change: `bindMtpHost` in UsbDeviceManager.java.
+
+### mtpfreeze-3: the binding follows MtpReceiver's own start and stop rule
+- Chosen: kept when configured with MTP or PTP, released when unplugged or neither is set, left alone in between (as while the computer is suspended), so MtpService runs exactly while it is bound (`MtpHostKeep.decide`). A bind that fails (an image without com.android.mtp, other GammaOS devices) is logged once per session and not retried in it. A binding that dies (the package replaced or force-stopped) is made again while MTP is up.
+- The session is MtpReceiver's, so it can outlast the user's file transfer: with USB debugging off, charging only (Nano's `usb none`) is still MTP to Android (UsbDeviceManager passes `getAppliedFunctions(FUNCTION_NONE)`, which is `getChargingFunctions()`, MTP with the data locked), and MtpReceiver still starts MtpService there, a server with no storage that the computer still talks to. So the binding stays until the cable comes out. That costs the process's memory and nothing else (no wakelock, sleep unchanged).
+- Kept on purpose: releasing on `USB_DATA_UNLOCKED` instead would let the freezer take an MtpServer that still answers the gadget.
+- To change: `MtpHostKeep.decide` and `MtpHostKeep.step` in services/usb.
+
+### mtpfreeze-4: nothing else changes
+- Chosen: no change to the freezer, to MTP's FunctionFS code or to Nano. No wakelock is taken, so a cable left in still lets the Cube sleep (fix-mtp-2). The EP0 question (TODO.md) waits for a USB trace.
+
+### mtpfreeze-5: Nano's MTP host and the binding are the same process (the merge with mtpproc)
+- Checked at the merge: the binding keeps com.android.mtp's MtpService, which runs in `android.process.media` (its manifest's `android:process`). Nano's host is the process with the MTP endpoints open, else `android.process.media` by name (mtpproc-1). So Nano's watchdog, its stall and writing checks and the binding all mean the same process, and Nano needed no change.
+- Nano's -1000 oom_score_adj pin (mtpproc-5) stays. It is written only when the apply worker runs or the host changes, not on a timer, so it does not flap with ActivityManager, which writes 100 at its next adj update while bound. On Android the binding is what keeps the host; the pin is only the best effort it was before. The TODO step that reads oom_score_adj accepts either value.
+- Nano's comments and log lines already name com.android.mtp in `android.process.media` (mtpproc), so the notes mtpfreeze made about them were done there.
+- To change: drop the pin on Android (`mtpPinHost` in NanoMenuMtp.cpp) once a Cube test shows the binding alone holds.
+
+### mtpfreeze-checks: what was checked here
+- MtpHostKeepCheck (host check, the command in Nano's test/README.md) and tests/unit/test_mtp_host_keep.py: the check, the added UsbHandler code run against stand-ins (order, failed bind, binding died, user switch, ten cycles), the hook's place, the flags, no wakelock.
+- At the merge: MtpHostKeep.java and UsbDeviceManager.java compile with javac against the built framework jars; NanoMenuMtp.cpp passes Nano's AOSP clang command (`-fsyntax-only`).
+- Not run: AOSP's `UsbTests:UsbHandlerTest` and anything on a Cube (TODO.md).
 
 ## docknotice2: the dock notice stays on the Cube's own screen (TODO.md, "Dock notice on the Cube's screen (build 44)")
 
