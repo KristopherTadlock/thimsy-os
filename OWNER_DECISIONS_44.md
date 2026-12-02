@@ -287,7 +287,7 @@ Owner request (2026-12-01): "Only a single 1440p option should be shown." On a 1
 
 ### mtpproc-5: the OOM pin goes to the host, and the old value comes back
 - Chosen: the apply worker and the watchdog pin the host found (`mtpPinHost`) at oom_score_adj -1000. A host pinned before that is no longer the host gets the value it had before the pin, if it is still at -1000. Before, it always got -700, which is right for the module (persistent) but not for `android.process.media`. When the value before the pin is unknown (a Nano that ended pinned it), -700 is used, as before.
-- Note: the framework writes oom_score_adj again on its next update, so the pin is best effort, as it was for the module. With mtpfreeze's binding that value is 100 while a computer has MTP set up, which is what keeps the host from the freezer and the low memory killer (mtpfreeze-5).
+- Note (corrected in review44 round 1, rr1-17): ActivityManager writes oom_score_adj again only when the adj it computes changes (OomAdjuster: `curAdj != setAdj`), so a -1000 written after the binding settled normally stays. The pin keeps only the kernel's OOM killer off the host: lmkd picks its victims from the adj ActivityManager registered with it (LMK_PROCPRIO, 100 while mtpfreeze's binding holds the host), not from `/proc/<pid>/oom_score_adj`. The binding is what keeps the host from the freezer and from lmkd (mtpfreeze-5).
 - To change: `mtpPinHost` in NanoMenuMtp.cpp.
 
 ### mtpproc-6: a frozen MTP host is logged, not fixed here
@@ -327,7 +327,7 @@ Test 43 finding (2026-12-01): about 74 minutes after MTP came up, Windows could 
 
 ### mtpfreeze-5: Nano's MTP host and the binding are the same process (the merge with mtpproc)
 - Checked at the merge: the binding keeps com.android.mtp's MtpService, which runs in `android.process.media` (its manifest's `android:process`). Nano's host is the process with the MTP endpoints open, else `android.process.media` by name (mtpproc-1). So Nano's watchdog, its stall and writing checks and the binding all mean the same process, and Nano needed no change.
-- Nano's -1000 oom_score_adj pin (mtpproc-5) stays. It is written only when the apply worker runs or the host changes, not on a timer, so it does not flap with ActivityManager, which writes 100 at its next adj update while bound. On Android the binding is what keeps the host; the pin is only the best effort it was before. The TODO step that reads oom_score_adj accepts either value.
+- Nano's -1000 oom_score_adj pin (mtpproc-5) stays. It is written only when the apply worker runs or the host changes, not on a timer. Corrected in review44 round 1 (rr1-17): ActivityManager rewrites the file only when its computed adj changes, so the -1000 normally stays while the binding holds; it guards against the kernel's OOM killer only, since lmkd uses the adj ActivityManager registered (100 while bound). On Android the binding is what keeps the host from lmkd and the freezer. The TODO step that reads oom_score_adj expects -1000 and accepts 100 after an adj change.
 - Nano's comments and log lines already name com.android.mtp in `android.process.media` (mtpproc), so the notes mtpfreeze made about them were done there.
 - To change: drop the pin on Android (`mtpPinHost` in NanoMenuMtp.cpp) once a Cube test shows the binding alone holds.
 
@@ -364,7 +364,8 @@ Test 43 finding: "The dock needs its own charger" showed for only about 5 s (300
 ### docknotice2-1: the notice stays until it is closed or no longer true
 - Chosen: a notice stays on screen until one of these: Cross, Circle or Back is pressed, the screen is tapped, the dock is out for 5 s, or the dock powers the Cube (the Cube is the sink). "The dock needs its own charger" also goes when the picture comes (a DisplayPort connector is connected). "Plug the dock in again" also goes when the PD contract it lost is back, the Cube still the source. It does not go when the picture comes, since it is about the lost contract.
 - A third line says how to close it: "Press Cross or Circle to close" (already translated in all 21 languages; with letter buttons it reads "Press A or B to close").
-- While it shows it takes every key but power and volume, and the touch, so nothing behind it moves. A press or a tap counts only 0.6 s after it shows, so a press already on its way does not close it unseen.
+- While it shows it takes every key but power and volume, and the touch, so nothing behind it moves. A press or a tap counts only 0.6 s after it shows, so a press already on its way does not close it unseen. Since review44 round 1 (rr1-3) it takes them from the moment it is up at the home, drawn yet or not, and a press counts only 0.6 s after its first frame with the screen on: a screen turned off (Power, the screen timeout) makes it unseen again, so the press that wakes the Cube never closes it.
+- The notice holds no screen (rr1-15): the screen timeout and Power turn the screen off as usual (in Docked mode the panel lit for it too), and the notice is still up after the wake. Whether it should hold the screen on is an owner question (rr1-15, decide).
 - Why 5 s: it is the unplug that ends a plug-in (fix-docknotice-1, `kNoticeUnplugMs`). A dock that drops out and comes back sooner (a hard reset, a slow re-attach) keeps its notice. With a shorter time it went, and it could not show again in that plug-in. So a pulled dock's notice goes 5 s later. A replug with the charger in clears it once the Cube is the sink, the picture comes or the contract is back. The previous draft of this item had 1.5 s; the review changed it.
 - Each notice still shows once per plug-in (`sys.gammaos.nano.docknotice` keeps that it was shown). A closed notice does not come back until an unplug of 5 s.
 - To change: `kNoticeGoneMs` (now `kNoticeUnplugMs`) and `noticeHolds` in NanoTypec.h/.cpp; `kDockNoticeArmMs`, `dockNoticeKey` and `dockNoticeTouchFrame` in NanoMenuMtp.cpp.
@@ -479,13 +480,14 @@ With hakuX's hard disk on the card, Fable hung on its first boot. While the card
 - Not chosen: giving the emulators media_rw, which also opens internal storage below FUSE (`/data/media/0`), every other app's `Android/data` included. Nor a card mounted for group everybody (every app on the raw card).
 - To change: `visibleGid` in system/vold/model/PublicVolume.cpp.
 
-### sdcardspeed-2: only the shipped emulators get sdcard_rw and external_storage
+### sdcardspeed-2: only the emulators Nano knows get sdcard_rw and external_storage from ProcessList
 - Chosen: `ProcessList.startProcessLocked` adds both groups for a package on `PACK_IN_EMULATORS` (`NanoPermGrantBridge.isPackInEmulator`). external_storage opens `/mnt/media_rw` (`root:external_storage` 0750). Never media_rw.
+- Corrected in review44 round 1 (rr1-16): the list is by package name and includes `com.dsemu.drastic`, which Thimsy does not ship, so DraStic gets the groups when the user installs it (and so would any app installed under a listed name). Other processes hold sdcard_rw too, as sdcard_speed_findings.md ("Checks: who else uses the card") lists: the MTP process, MediaProvider, com.android.externalstorage, apps in the Android-folder-writable mount mode, Syncthing (sdcardspeed-4), and Nano and its scrape service. The README said "only the shipped emulators" and now lists them. Granting only to system or signature-matched packages is an owner question (rr1-16, decide).
 - Known: nothing filters paths on the card's own mount. These emulators can reach the whole card there, including other apps' `Android/data` on the card and a "Nano Backup" folder on the card, which MediaProvider's storage denylist (ThimsyStorageDenylist) refuses them through FUSE. Internal storage keeps the denylist. sdcard_speed_findings.md ("Checks: who else uses the card") weighs this against the All files access they already have.
 - To change: the `isPackInEmulator` block in ProcessList.java.
 
 ### sdcardspeed-3: Nano's links name the card's own mount when the card allows it
-- Chosen: Dolphin's moved folders and hakuX's `native` folder link to `/mnt/media_rw/<id>/emulator_config/...` when the card root has group 1015 with group rwx and SELinux is not enforcing (`sdDirectOk` in NanoSdMove.cpp). Otherwise they link to `/storage/<id>/...` as before. Move Emulator Files makes new links that way (`addLinked`, the look after a game included). Every settings sync for the card puts existing links in the form the card allows before an emulator starts (`emuCardLinksForm`). The link readers (`cardEmulatorFolder`, `isCardEmulatorFolder`) take both forms. The other emulators keep `/storage/<id>/emulator_config` in their settings.
+- Chosen: Dolphin's moved folders and hakuX's `native` folder link to `/mnt/media_rw/<id>/emulator_config/...` when the card root has group 1015 with group rwx and SELinux is not enforcing (`sdDirectOk` in NanoSdMove.cpp). Otherwise they link to `/storage/<id>/...` as before. Move Emulator Files makes new links that way (`addLinked`, the look after a game included). Every settings sync for the card puts existing links in the form the card allows before an emulator starts (`emuCardLinksForm`), except while a move of emulator files holds the move lock: the start-of-launch sync is then skipped (sdmovegate-1), so an emulator the move leaves alone starts with its links as they were, normally in the slower `/storage` form; a link in the direct form after `sdDirectOk` turned false would fail until the next sync (review44 round 1, rr1-21). The link readers (`cardEmulatorFolder`, `isCardEmulatorFolder`) take both forms. The other emulators keep `/storage/<id>/emulator_config` in their settings.
 - To change: `sdDirectOk` and `sdLinkTarget` in NanoSdMove.cpp.
 
 ### sdcardspeed-4 (the build 44 merge): Syncthing keeps the card
@@ -496,12 +498,13 @@ With hakuX's hard disk on the card, Fable hung on its first boot. While the card
 
 ### sdcardspeed-5 (the build 44 merge): the other card branches
 - mtpdata: the visible card is now group sdcard_rw with mask 0007, which `android.process.media` holds, so MTP's access check passes and MTP uses `/mnt/media_rw/<card>` (mtpdata-1 settled).
-- sdmovegate: NanoSdMove.cpp was the only AOSP file both sides changed, and it merged with no conflict. The quiet move after a game goes through `addLinked`, so its links take the direct form too. The card wait before a launch (sdmovegate-5) still waits for `/storage/<card>/emulator_config`. That comes after the raw mount the direct links need, so it covers them.
+- sdmovegate: NanoSdMove.cpp was the only AOSP file both sides changed, and it merged with no conflict. The quiet move after a game goes through `addLinked`, so its links take the direct form too. The card wait before a launch (sdmovegate-5) waits for `/storage/<card>/emulator_config`, which comes after the raw mount the direct links need. Corrected in review44 round 1 (rr1-5): its second branch, "mounted with no emulator_config", took vold's empty mount point during the card's check for the mount, so the direct links could dangle; it now requires `/mnt/media_rw/<card>` to be a mount (its own device) for either branch.
 - biosfix (merged after this one): its `throughMoveLinks` and `isCardMoveFolder` already take both `/storage/<card>/emulator_config` and `/mnt/media_rw/<card>/emulator_config`, so it needs no change for the direct links (biosfix-4).
 
 ### sdcardspeed-checks: what was checked here
 - The branch's host tests: `EmuSync.CardPathForms` and `EmuSync.ALinkToACardThatIsOutInEitherForm` (NanoEmuSync_test.cpp), and `MoveLinksLeadOnlyToTheCardsEmulatorFolders` in NanoButtonMapReaders_test.cpp, which now follows a link to the card's own mount.
 - At the merge: `git apply --cached` of the merged patch on BASE gives exactly the merged tree. ProcessList.java and NanoPermGrantBridge.java compile with javac against the built jars (with libcore's core-oj in java.base for `FileDescriptor.getInt$`, which the tree before the merge needs too). NanoSdMove.cpp, NanoEmuSync.cpp, NanoHotkeys.cpp and NanoButtonMapReaders.cpp pass Nano's AOSP clang command (`-fsyntax-only`) with no error or warning. PublicVolume.cpp passes clang `-fsyntax-only` with Nano's device flags and vold's include dirs (not vold's exact flags), with no error or warning.
+- Since review44 round 1 (rr1-20) tests/unit/test_nano_units.py `test_button_map_readers` builds and runs NanoButtonMapReaders_test on the host, its catalogue and fixtures taken from the patch with git apply.
 - Not run: an AOSP build and anything on a Cube (TODO.md).
 
 ## biosfix: the BIOS installer's GameCube IPL, Dolphin's moved GC folder and Sys note, hakuX's dashboard (owner report from test 43; TODO.md, "BIOS installer: GameCube IPL and fonts, Dolphin's moved GC folder, hakuX's dashboard")
@@ -519,9 +522,14 @@ The branch's own open questions stay in TODO.md as "(decide)" items: biosfix-1 (
 - To change: nothing to choose here.
 
 ### biosfix-checks: what was checked here
-- The branch's host tests pass: `test_nano_units.test_bios_installer` (the worker e2e, catalogue and BiosUtil programs), `test_emusync`, `EmuSyncLocalKeys` and `test_gtest_stand_in_reports_failures`. So do the new tests above. With the gtest stand-in's new `SCOPED_TRACE`, NanoButtonMapReaders_test (sdcard-speed's, not run by any repo test) builds by hand with no stub and passes 46 of 46.
+- The branch's host tests pass: `test_nano_units.test_bios_installer` (the worker e2e, catalogue and BiosUtil programs), `test_emusync`, `EmuSyncLocalKeys` and `test_gtest_stand_in_reports_failures`. So do the new tests above. With the gtest stand-in's new `SCOPED_TRACE`, NanoButtonMapReaders_test (sdcard-speed's) builds by hand with no stub and passes 46 of 46; since review44 round 1 (rr1-20) `test_nano_units.test_button_map_readers` runs it.
 - At the merge: `git apply --cached` of the merged patch on BASE gives exactly the merged tree. NanoSdMove.cpp, NanoEmuSync.cpp, NanoBiosWorker.cpp, NanoBiosUtil.cpp, NanoBiosCatalog.cpp and NanoBiosInstall.cpp pass Nano's AOSP clang command (`-fsyntax-only`) with no error or warning. No Java file changed.
 - Not run: an AOSP build and anything on a Cube (TODO.md).
+
+### biosfix-6 (review44 round 1): Linux parity
+- The Linux build has the BIOS manager in v1 (linux_handheld_plan.md, "BIOS manager (by SHA-1)"), built from the same Nano sources. To carry at the next sync of the Linux branch with nano-144, as shared catalogue and report code: the GameCube IPL recognised by its content (not only a Redump hash), MPAL IPLs filed under GC/USA and GC/JAP, unknown contents named in the report, and the font report (NanoBiosCatalog.cpp/.h, NanoBiosUtil.cpp/.h, NanoBiosWorker.cpp and their tests, unchanged).
+- Android only, not carried: Dolphin's moved GC folder in either link form (biosfix-4: the links in `Android/data` that Move Emulator Files makes), Dolphin's Sys note in the card's settings sync (biosfix-5), and hakuX's dashboard (an Android emulator).
+- To check at that sync: that the Linux emulators' BIOS folders the catalogue names still match (Dolphin's on Linux keeps its own GC folder).
 
 ## menusleep: the screen timeout on Nano's menu (owner decision 2026-12-01; TODO.md, "The menu's screen timeout (build 44)")
 
@@ -530,6 +538,7 @@ Test 43 found that the Cube's menu never slept: `dumpsys power` showed a screen 
 ### fix-sto-1: the menu dims and sleeps on the normal timeout
 - Chosen: the overlay home and the cold-boot home drawn through SurfaceFlinger follow Screen timeout (Dual Screen's Control Center keeps its own timer for the bottom panel), with Android's dim (7 s, at most a fifth of the timeout). A press while the screen is dimmed brightens it, and the press also acts in the menu, as it does in Android. InputDispatcher reports a press it drops for Nano at most once a second per kind (button, touch, other), to every display group (`GammaosDroppedActivity.h`). A key's release, a stick resting off centre (under half its travel), a trigger under half, SLEEP and WAKEUP, and the keys that pass the drop (Back, Mode, F10, Home, Power, the volume keys, the slide key) are not reported, the last because they reach the policy anyway. A slide close and a short Power press still sleep at once. Neither ever depended on the pin.
 - To change: put a `"sys.gammaos.nano.menu_active"` or a `show_overlay && !app_launched` pin back in `GammaosNanoScreenPin.reason`. To report fewer presses, raise `DroppedActivityThrottle::kIntervalNs` or `kStickDeflection` in GammaosDroppedActivity.h.
+- Corrected in review44 round 1 (rr1-1): the cold-boot home drawn through SurfaceFlinger does not follow Android's timeout any more. It draws on a bare layer with drop_input 0, so the dispatcher drops and reports nothing and its d-pad (a hat on the Cube), stick and touch never reached PowerManagerService: the menu dimmed and slept in use. Every home now runs Nano's own timer (with the same dim) and pins the panel through `sys.gammaos.nano.own_timeout`; only the resident overlay follows Android's timeout as above. A stick or trigger now counts when it moves from where it rests (rr1-11).
 
 ### fix-sto-2 (owner question): docked, a monitor and Dual Screen use the handheld's timeout
 - Chosen for now: one timeout for every screen. The dispatcher reports activity to every display group (`ADISPLAY_ID_NONE`), so the panel and the monitor dim and sleep together. A controller (gammapad DockWake, fix-review3-1) or Power wakes them, as before. Charging on a dock does not hold the screen on (`def_stay_on_while_plugged_in=false`).
@@ -545,8 +554,8 @@ Test 43 found that the Cube's menu never slept: `dumpsys power` showed a screen 
 - Chosen: a file copy over MTP (`mtp_active`), a scrape or folder copy, a system update being checked, downloaded, prepared or copied, and a video in Nano's player keep the screen on (`sys.gammaos.nano.screen_hold` for the home, `sys.gammaos.nano.overlay.screen_hold` for the overlay; `NanoIdlePolicy.h` `holdScreen`). The timeout counts again from their end, consistent with fix-mtp-2. A launch in flight and a Power press being timed do not hold it, because the press that started them is activity already. They still pause Nano's own timer where Nano runs it. A hold cannot outlive its instance: each instance clears its own at start, when it parks behind an app and when the overlay hides, and init clears it when the service stops.
 - To change: `holdScreen` and `pauseTimer` in NanoIdlePolicy.h.
 
-### fix-sto-5: a DRM home, a grab-input home and Linux keep Nano's own timer, now with the dim
-- Chosen: where Android does not drive the panel or does not see the pad (a home that draws through DRM, such as the RG DS: `drm_active`; a home that grabs every input device: `grab_input`), PowerManagerService pins the panel and Nano runs the timeout itself, as before. That case replaces `menu_active` for the RG DS. Nano now dims first, using the same rule as Android (`dimLevel`: at least 10 lower, at most 26 of 255, never off), and any input brightens it before the sleep. The sleep is the power button's (`enterDrmSleep`). Nano's own timer no longer asks a home drawn through SurfaceFlinger to sleep (`dosleep`), because Android runs that one, so two timers no longer race there.
+### fix-sto-5: a DRM home, a grab-input home and Linux keep Nano's own timer, now with the dim (every home since review44 round 1, rr1-1)
+- Chosen: where Android does not drive the panel or does not see the pad (a home that draws through DRM, such as the RG DS: `drm_active`; a home that grabs every input device: `grab_input`), PowerManagerService pins the panel and Nano runs the timeout itself, as before. That case replaces `menu_active` for the RG DS. Nano now dims first, using the same rule as Android (`dimLevel`: at least 10 lower, at most 26 of 255, never off), and any input brightens it before the sleep. The sleep is the power button's (`enterDrmSleep`). Nano's own timer no longer asks a home drawn through SurfaceFlinger to sleep (`dosleep`), because Android runs that one, so two timers no longer race there. Superseded in review44 round 1 (rr1-1, rr1-14): every home runs Nano's timer and asks a SurfaceFlinger home's sleep through `dosleep` again; the pin is `sys.gammaos.nano.own_timeout` (set by the home while in front, cleared parked, at start and by init), which replaces the `grab_input` pin, so two timers still do not race.
 - To change: `ownsTimeout`, `dimLeadMs` and `dimLevel` in NanoIdlePolicy.h.
 
 ### fix-sto-6: Linux parity (to carry at the next sync of the Linux branch with nano-144)
@@ -558,8 +567,8 @@ Test 43 found that the Cube's menu never slept: `dumpsys power` showed a screen 
 - Open on Linux, not changed here: the Screen Timeout row reads a fixed 60000 ms, because ShellGate refuses `settings` (FEATURE-GAPS S-19). Owner choice: a ConfigStore key (portable-settings phase 6), or hide the row until then.
 
 ### fix-sto-7 (review): a direction held to scroll holds the screen
-- Found in review: on the overlay home Android hears of a held direction once. A held d-pad key brings no repeats there, because EventHub turns the kernel's autorepeat off and the dispatcher repeats only a key it queues, and a dropped key is never queued. A held hat or a stick held still sends no more events. Nano scrolls on with its own repeat, so holding Down through a long list for longer than the timeout minus the dim (12 s at 15 s) dimmed the screen mid-scroll and then slept it. The SurfaceFlinger home (the dispatcher repeats the queued key) and a DRM home (each of Nano's repeats is input to its timer) were not affected.
-- Chosen: Nano counts a held direction as a hold (`MenuState::navHeld` in NanoIdlePolicy.h `holdScreen`, set in `idleSleepTick` while `tickNavRepeat` steps it: `mNavHeldDir` set, no launch release awaited, no `mNavRepeatHold`). It goes out through the same `screen_hold` prop as the busy states, so PowerManagerService keeps the screen bright while it is held and counts the full timeout from the hold's end, seen within its 10 s recheck (`GammaosNanoScreenPin.fell`). A press after the release reports at once, as before. Where Nano runs the timer, the hold pauses it and the timer counts from the release, the same as before. The dispatcher was left alone: tracking held keys there needs a timer on its looper, and Nano already knows which hold is a scroll. GammaosDroppedActivity.h no longer says repeats reach it.
+- Found in review: on the overlay home Android hears of a held direction once. A held d-pad key brings no repeats there, because EventHub turns the kernel's autorepeat off and the dispatcher repeats only a key it queues, and a dropped key is never queued. A held hat or a stick held still sends no more events. Nano scrolls on with its own repeat, so holding Down through a long list for longer than the timeout minus the dim (12 s at 15 s) dimmed the screen mid-scroll and then slept it. A DRM home (each of Nano's repeats is input to its timer) was not affected. Corrected in review44 round 1 (rr1-1): the cold-boot SurfaceFlinger home was affected too, worse (its hat, stick and touch reached Android not at all); every home now runs Nano's timer, where each repeat is input.
+- Chosen: Nano counts a held direction as a hold (`MenuState::navHeld` in NanoIdlePolicy.h `holdScreen`, set in `idleSleepTick` once `tickNavRepeat` steps it: `mNavHeldDir` set, at least one repeat (`mNavRepeatCount > 0`, since review44 round 1, rr1-12: a tap set the prop on and off for nothing), no launch release awaited, no `mNavRepeatHold`). It goes out through the same `screen_hold` prop as the busy states, so PowerManagerService keeps the screen bright while it is held and counts the full timeout from the hold's end, seen within its 10 s recheck (`GammaosNanoScreenPin.fell`). A press after the release reports at once, as before. Where Nano runs the timer, the hold pauses it and the timer counts from the release, the same as before. The dispatcher was left alone: tracking held keys there needs a timer on its looper, and Nano already knows which hold is a scroll. GammaosDroppedActivity.h no longer says repeats reach it.
 - Linux (fix-sto-6): NanoIdlePolicy.h is copied unchanged, so set `st.navHeld` in Linux's `idleSleepTick` too. Linux's timer already counted each repeat, so nothing changes there.
 - To change: drop `s.navHeld` from `holdScreen`. A direction stuck down (a broken d-pad, a stick resting past Nano's nav threshold) holds the screen as long as it scrolls, as it already did on a DRM home and on Linux.
 
@@ -587,8 +596,104 @@ Test 43 found that the Cube's menu never slept: `dumpsys power` showed a screen 
 - Chosen: the docs say so, and nothing in the build changes. Dolphin starts on the system Mali driver, as before. ARMSX2 keeps MaliSX2 pre-selected (45-armsx2-malisx2.sh). Neither driver has run in Dolphin on a Cube, so a default would be a guess.
 - Other choice: pre-install MaliSX2 in Dolphin and select it, as for ARMSX2. That needs Dolphin's driver folder and setting written at first boot, and a device test first (TODO.md steps 2 and 3).
 - To change: a mod like 45-armsx2-malisx2.sh for Dolphin, after the device test.
+- Corrected in review44 round 1 (rr1-6): the shipped PanVK package is the unmodified 26.3.1 release build, which shows no picture on the Cube, imported in Dolphin or hakuX or as the Game Driver: the Android swapchain needs a gralloc mapper (the Cube has only a HIDL one, so every `VkNativeBufferANDROID` is refused) and a sync_file export JM kbase lacks (`vkAcquireImageANDROID` crashes); games play sound over a black screen. Only the patched thimsy3 build works (separate PanVK work). The README, added-apps.txt and the TODO step now say so, and the TODO's PanVK step expects the failure. "It runs on the RG Cube's own kernel driver" (from build 43) is gone. Shipping the patched build, or no PanVK, is decided with that work.
 - Checked here: Dolphin's commit 41799046 (2609-197) is 69 commits after a8fc326a6 on GitHub. tests/unit/test_data_lint.py `test_dolphin_loads_custom_drivers_on_mali` fails when the Dolphin pin changes to a build not checked for it, or when a doc says Dolphin loads custom drivers on Adreno only.
 
 ### docs44-2: the merged docs were read again
 - OWNER_DECISIONS_44.md: edid1440-3 no longer repeats merge-1, and imeloop-5 says usbhostloop fixed the UDC retries.
 - TODO.md: the Dual Screen known gaps and dual_screen_43_plan.md's step 5 point at the build 44 keyboard and black-monitor fixes. The three build 44 USB, MTP and card-move sections moved from "Build 43 owner bug fixes" to a new "Build 44 owner bug fixes" section. Their text did not change.
+
+## review44 round 1: fixes of build 44's first review (TODO.md, "Review round 1 fixes (build 44, 2026-12-02)" and the steps it names)
+
+Twenty-one confirmed findings on test44 (HEAD 30d26e9). The patch was edited with a temporary git index, so it still applies to BASE 0bc531e2 byte for byte. Two findings need the owner and are marked (decide). Nothing here ran on a Cube.
+
+### rr1-1: every home runs Nano's own timer again (high)
+- Found: build 44 left a SurfaceFlinger home that grabs nothing to PowerManagerService, but the RG Cube's cold-boot home (`nanoForceSfPath`, every boot until the first launch) draws on a bare SurfaceFlinger layer with drop_input 0. With no window, its d-pad (a hat: Vendor_484b_Product_1101.kl), stick and touch motion reached neither the dispatcher's dropped-input report nor PhoneWindowManager's key poke. Only face, shoulder and Start/Select key-downs counted, so the menu dimmed and slept in use.
+- Chosen: the reviewer's third option, build 43's arrangement with a clearer pin. `nanoidle::ownsTimeout(overlayMode)` is true for every home, which reads every input device itself. The home publishes `sys.gammaos.nano.own_timeout` (`publishOwnTimeout`, `nanoidle::pinsForOwnTimer`: not while an app is on the panel in Dual Screen, where Android's timeout counts that app's input), and `GammaosNanoScreenPin` pins the panel for it. The home clears it at start and when it parks behind an app, and init clears it when the service stops (gammaos-nano.rc). A SurfaceFlinger home asks for the sleep through `dosleep` again. The resident overlay still follows Android's timeout (fix-sto-1).
+- Not chosen: drop_input=1 on the cold-boot home (Android's own dialogs over the home would get no input, and the first launch's hand-off waits on a FOCUS entry), or Nano calling PowerManager's userActivity (no native binder call for it in the tree; a raw transaction would be fragile).
+- To change: `ownsTimeout` and `pinsForOwnTimer` in NanoIdlePolicy.h; `OWN_TIMEOUT` in GammaosNanoScreenPin.PINS.
+
+### rr1-2: a launch waits for the screens after a dock notice
+- Found: LogicalDisplayMapper applies `panel_notice` at its next 1 s mode watch, while Nano and SurfaceFlinger acted on it at once. A game started right after a close (or a launch that gave the panel back) could open on the 720x720 panel and then be resized onto the monitor, and SurfaceFlinger composed the monitor for the wrong arrangement in between.
+- Chosen: LogicalDisplayMapper publishes what it applied, `sys.gammaos.display.arranged` (`GammaosScreenArrangement.ARRANGED_PROP`, `arrangedName`: docked, dual or mirror while a monitor is in, empty with none), after every layout update and each mode watch that saw a change. SurfaceFlinger's `gammaMirrorArranged` reads it, the asks only until it has published one. Nano holds a launch while the ask and the arrangement disagree (`dockArrangeWaiting`, `nanodisplay::arrangedAsAsked`: isLaunchReady's condition 8, the overlay's `overlayLaunchWaits` for any launch, the drastic-nano path), 3 s at most each time (`kArrangeWaitMs`), with "Please wait..." and the launch queued. A launch the overlay queued now also gives the panel back (`dockNoticeHome`). Mode switches are waited for the same way.
+- Not done: poking the mode watch at once (it still polls each second).
+- To change: `kArrangeWaitMs` and `arrangedAsAsked` in NanoDisplayTarget.h/.cpp; `dockArrangeWaiting` in NanoMenuMtp.cpp.
+
+### rr1-3: the press that wakes the Cube never closes a dock notice
+- Chosen: the notice takes the keys and the touch from the moment it is up at the home, drawn yet or not (`dockNoticeShowing`). A press closes it only once `dockNoticeArmed`: its first frame drawn with the screen on, at least `kDockNoticeArmMs` (0.6 s) before. With the screen off (`sys.screen.state` off or Nano's `screenoff`) it is unseen again (`mDockNoticeShownMs` back to 0, in `dockNoticeTick` and at a press), and `renderDockNotice` stamps the first frame after the wake.
+- To change: `dockNoticeArmed` in NanoMenuMtp.cpp.
+
+### rr1-4: MediaProvider does not cache a card's emulator_config
+- Chosen: in FuseDaemon.cpp (a new section of the patch), `fuse::ShouldNotCache` is true first of all for a path on a non-primary volume whose first component is `emulator_config`, case-insensitive (`IsThimsyCardEmulatorPath`): entry timeout 0 and direct I/O (no page cache) there. Its attributes time out at once too (`AttrTimeout`: `make_node_entry`, `pf_getattr`, `pf_setattr`). Other paths keep AOSP's caching.
+- Known: the writeback cache keeps the kernel's own i_size for an inode it already has; with the attribute timeout at 0 `stat` gets the card's size and direct reads are not cut at the old one, and a replaced file gets a new inode (rr1-8). With FUSE passthrough on, reads already went to the card.
+- Not done: scanning `dolphin/ScreenShots` after a game.
+- To change: `IsThimsyCardEmulatorPath` in FuseDaemon.cpp.
+
+### rr1-5: the card wait needs the card's own mount
+- Chosen: `emuCardWaiting` counts the card as mounted only when `/mnt/media_rw/<card>` is on a device of its own (`sdRawMounted`: its st_dev differs from `/mnt/media_rw`'s), for both branches. vold prepares that directory, and `/storage/<card>`, before its check, so a root Nano saw them during fsck and the launch went ahead with the direct links dangling. sdcardspeed-5 corrected.
+- To change: `sdRawMounted` in NanoSdMove.cpp.
+
+### rr1-6: the docs no longer send owners to the shipped PanVK in Dolphin
+- See docs44-1. README, mods/added-apps.txt and TODO step 3 of "Dolphin with MaliSX2 and PanVK (build 44)" say the shipped 26.3.1 shows no picture on the Cube and mark PanVK experimental.
+
+### rr1-7: a tap on a standard IME's keys keeps the IME owner
+- Chosen: `WindowManagerService.gammaosImeTouch(displayId, x, y)` (DisplayContent's listener passes the ACTION_DOWN's position) ignores a touch inside the touchable region of that display's visible IME window (`mInputMethodWindow.getTouchableRegion`). With Main Screen = Built-in Screen a monitor app's keyboard is on display 0 (FALLBACK_DISPLAY), and each key tapped moved the owner to the game there. Nano's own keyboard was not affected (drop_input).
+- To change: the hit test in `gammaosImeTouch`.
+
+### rr1-8: a card file replaced past FUSE gets a new node
+- Chosen: the reviewer's "better" fix. In `make_node_entry`, on a non-primary volume, a regular file whose node's lower inode (`node::GetBackingIno`, a new getter in node-inl.h) differs from the one just looked up is marked deleted and a new node is made. Whoever has the old file open keeps it; the next lookup gets a new kernel inode, so the old size and pages are not handed back. This covers MTP's direct writes and the emulators'. MediaProvider's MTP-only dentry invalidation stays. README's MTP paragraph says so; commit 4ca697c's message stays as it was (history is not rewritten).
+- Known: on FAT, a lower inode number can change when the lower inode is evicted and read again; the node is then replaced for nothing, at the cost of a lookup.
+- To change: the block after `LookupChildByName` in `make_node_entry`.
+
+### rr1-9: a failed folder delete answers the host first
+- Chosen: `MtpDatabase.endDeleteObject` runs the scan of what is left on one background thread that ends when idle (`mThimsyScanExecutor`), in order, instead of on the MtpServer thread before PARTIAL_DELETION.
+- To change: `endDeleteObject` in MtpDatabase.java.
+
+### rr1-10: only a microSD card is waited for
+- Chosen: `expected` needs a vold `public:<major>,<minor>` volume whose disk sits under an MMC host (`sdSlotVolumeThere`, the sysfs check `sdIsSlot` uses). A USB drive with the card out no longer holds every launch 15 s.
+- To change: `sdSlotVolumeThere` in NanoSdMove.cpp.
+
+### rr1-11: a stick or trigger counts when it moves, not where it rests
+- Chosen: `gammaos::StickBaseline` (GammaosDroppedActivity.h) keeps each pad's rest, per device id: the sticks and the named triggers at 0, Z and RZ where they were first seen, then wherever they last counted. The dispatcher classifies a joystick's axes as moved from there, so a pad with analog triggers on Z/RZ resting at -1.0 (no vendor layout, Generic.kl) no longer reports every event, and drift past the flat does not either. RX/RY are read too. A trigger released, or a stick back at the centre, counts as a move, which only matters within the once-a-second throttle. New gtests: `ATriggerOnZRestingAtMinusOneIsNoPush`, `ARightStickOnRxRyCounts`, `TheBaselineIsPerPad`.
+- To change: `StickBaseline::moved` (and `kStickDeflection`).
+
+### rr1-12: navHeld only once the repeat has started
+- Chosen: `st.navHeld` needs `mNavRepeatCount > 0`, so a tap no longer sets `screen_hold` on and off. fix-sto-7 updated.
+
+### rr1-13: a scrape and the screen timeout
+- Chosen: README and NanoScrapePlan.h's comment say the screen timeout does not turn the screen off during a scrape (Nano holds it), and that the scrape goes on when Power or the lid turns it off.
+
+### rr1-14: grab_input no longer pins the overlay
+- Chosen: the `persist.gammaos.nano.grab_input` pin is gone; the home's runtime `own_timeout` (rr1-1) replaces it, so with grab_input set the overlay as home follows Android's timeout. GammaosNanoScreenPin's javadoc is current.
+
+### rr1-15 (decide): should a dock notice hold the screen on?
+- Today: no. The screen timeout and Power turn the screen off with a notice up (in Docked mode the panel lit for it too); the notice is there after the wake, and the wake press cannot close it (rr1-3). docknotice2-1, README and TODO step 1 now say so, and the step names the timeout to use (4 minutes).
+- Other choice: hold the screen while a notice shows at the home (add `dockNoticeShowing()` to `MenuState` and `holdScreen`). Cheap, and the notice is rare and important; but a Cube left docked with a notice up then never sleeps until it is closed or the dock goes.
+- To change: a `dockNotice` field in NanoIdlePolicy.h's MenuState, in `holdScreen`.
+
+### rr1-16 (decide): who gets sdcard_rw from ProcessList
+- Today: any package installed under a name on `PACK_IN_EMULATORS`, DraStic (not shipped) included; sdcardspeed-2 and the README now say who holds the group.
+- Other choices: grant only to a listed package that is a system app or matches a known signature; or drop names Thimsy does not ship (DraStic would then go through FUSE).
+- To change: the `isPackInEmulator` block in ProcessList.java.
+
+### rr1-17: what the -1000 pin does
+- mtpfreeze-5, mtpproc-5, NanoMenuMtp.cpp's two comments and TODO's MTP host step 1 corrected: ActivityManager rewrites the value only when its computed adj changes, the -1000 normally stays, and it guards against the kernel's OOM killer only (lmkd uses the registered adj, 100 while bound).
+
+### rr1-18: the build 43 dock notice pointers
+- fix-docknotice-4 and fix-review2-4 in OWNER_DECISIONS_43.md say docknotice2 supersedes them, with the new names. TODO.md's "Dock notice on the Cube's screen (build 44)" moved under "Build 44 owner bug fixes", and the build 43 docknotice item says which of its steps it overrides (1 and 8).
+
+### rr1-19: biosfix's Linux note
+- biosfix-6 added.
+
+### rr1-20: the direct-form link readers are tested by the repo
+- `test_nano_units.test_button_map_readers` builds NanoButtonMapReaders_test with g++ (its catalogue and fixture trees, one binary, taken from the patch with git apply; the ES-DE tables from the AOSP tree) and runs all of it, `MoveLinksLeadOnlyToTheCardsEmulatorFolders` included, with a bare `/mnt/media_rw/<id>` and a `../` escape added. NanoRaConfig_test's `isCardEmulatorFolder` cases gained the `/mnt/media_rw/<id>/emulator_config/...` form (AOSP module only).
+
+### rr1-21: sdcardspeed-3's exception
+- sdcardspeed-3 and sdcard_speed_findings.md now say the start-of-launch sync is skipped while a move holds the lock (sdmovegate-1). Code unchanged.
+
+### rr1-checks: what was checked here
+- `git apply --cached` of the edited patch on BASE gives exactly the edited tree (942 sections, FuseDaemon.cpp and node-inl.h new).
+- javac against the built jars: GammaosScreenArrangement, LogicalDisplayMapper, GammaosNanoScreenPin, DisplayContent and WindowManagerService (with GammaosImeOwner and InputMethodManagerInternal from the edited tree, the built jars being older), and MtpDatabase with MtpStorageManager and MtpStorage (framework-media stubs, an UnsupportedAppUsage stand-in). GammaosScreenArrangementCheck and GammaosNanoScreenPinCheck pass.
+- clang `-fsyntax-only` with the AOSP commands: NanoMenu.cpp (its 3 old warnings), NanoMenuInput, NanoMenuMtp, NanoMenuOverlay, NanoMenuSystem, NanoSdMove and NanoDisplayTarget with none; SurfaceFlinger.cpp (its old warnings only), InputDispatcher.cpp with none; FuseDaemon.cpp with libfuse_jni's command, one warning in BASE code.
+- Host: the GammaosDroppedActivity, NanoIdlePolicy, NanoDisplayTarget and NanoButtonMapReaders gtests; the targeted tests and the quick suite (THIMSY_TEST_MODE=quick).
+- Not run: an AOSP build, the AOSP test modules, and anything on a Cube.

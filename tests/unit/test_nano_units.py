@@ -62,6 +62,17 @@ MULTI = {
 }
 # Headers a MULTI program needs beyond ENGINE_HEADERS (the real NanoI18n.h, not the stand-in).
 MULTI_HEADERS = {"biosworker": ("NanoBiosWorker.h", "NanoI18n.h", "NanoJson.h")}
+# The button map's per-emulator readers (gammaos_nano_unit_tests' NanoButtonMapReaders_test, run here
+# since review44 round 1): its helpers and headers (the ES-DE tables are the AOSP tree's, which the
+# patch leaves alone), and the data it reads, which the patch creates (the catalogue and the
+# fixture trees, one of them binary), taken with git apply.
+READERS_HELPERS = ENGINE_HELPERS + ("NanoButtonMap.cpp", "NanoButtonMapReaders.cpp", "NanoJson.cpp",
+                                    "NanoSystemsHeal.cpp", "NanoEsdeSystemName.cpp")
+READERS_HEADERS = ("NanoAppFiles.h", "NanoBiosCatalog.h", "NanoBiosUtil.h", "NanoButtonMap.h",
+                   "NanoButtonMapReaders.h", "NanoEsdeSystemName.h", "NanoHotkeyCombo.h", "NanoJson.h",
+                   "NanoSystemsHeal.h", "NanoEsdeEmulators.inc", "NanoEsdeSystemNames.inc",
+                   "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h")
+READERS_DATA = ("ps3xmb/controllers", "ps3xmb/buttonmap", "test/fixtures/buttonmap")
 # Programs of several sources that need only the C++ library: their headers, helpers and test.
 PLAIN = {
     "sdadopt": (("NanoJson.h", "NanoSdAdopt.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
@@ -142,10 +153,16 @@ class HostTests(util.TestCase):
         headers, helpers, test = PLAIN[name]
         return self.build_and_run_sources(name, headers, helpers, test, [])
 
-    def build_and_run_sources(self, name, headers, helpers, test, libs):
+    def build_and_run_sources(self, name, headers, helpers, test, libs, data=(), deprecated=()):
+        """The program NAME of HEADERS, HELPERS and TEST, linked with LIBS. DATA: folders of Nano's
+        that the patch creates, put in place with git apply (binary files too), the test reading
+        them as its fixtures (NANO_TEST_FIXTURES). DEPRECATED: sources that call OpenSSL functions
+        OpenSSL 3 deprecates (BoringSSL keeps them), built with that warning off."""
         gxx = shutil.which("g++")
         if not gxx:
             self.skipTest("g++ isn't on PATH")
+        if data and not shutil.which("git"):
+            self.skipTest("git isn't on PATH")
         rels = list(headers) + list(helpers) + [test]
         work = tempfile.mkdtemp(prefix="thimsy-nano-")
         try:
@@ -154,18 +171,31 @@ class HostTests(util.TestCase):
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
                 with open(dest, "w", encoding="utf-8") as f:
                     f.write(text)
+            env = None
+            if data:
+                tree = os.path.join(work, "data")
+                os.makedirs(tree)
+                self.assertOk(util.run(["git", "apply", "--whitespace=nowarn"]
+                                       + [f"--include={NANO}/{d}/*" for d in data] + [PATCH], cwd=tree, timeout=300))
+                nano = os.path.join(tree, NANO)
+                for d in data:
+                    self.assertTrue(os.listdir(os.path.join(nano, d)), d)
+                env = dict(os.environ, NANO_TEST_FIXTURES=os.path.join(nano, "test", "fixtures"))
             objs = []
             for rel in helpers:
                 obj = os.path.join(work, os.path.basename(rel) + ".o")
-                extra = ["-Wno-deprecated-declarations"] if rel == "NanoBiosCatalog.cpp" else []
+                extra = (["-Wno-deprecated-declarations"]
+                         if rel == "NanoBiosCatalog.cpp" or rel in deprecated else [])
                 self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Wextra", "-Werror"] + extra
                                        + ["-I", FILEJOB_STUBS, "-c", os.path.join(work, rel), "-o", obj], timeout=300))
                 objs.append(obj)
             exe = os.path.join(work, name)
-            self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror", "-I", GTEST, "-I", FILEJOB_STUBS, "-I", work,
-                                    "-I", os.path.join(work, "test", "unit"), os.path.join(work, test), NO_SYNC] + objs
+            extra = ["-Wno-deprecated-declarations"] if test in deprecated else []
+            self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror"] + extra
+                                   + ["-I", GTEST, "-I", FILEJOB_STUBS, "-I", work,
+                                      "-I", os.path.join(work, "test", "unit"), os.path.join(work, test), NO_SYNC] + objs
                                    + libs + ["-pthread", "-o", exe], timeout=300))
-            proc = self.assertOk(util.run([exe], timeout=300))
+            proc = self.assertOk(util.run([exe], env=env, timeout=300))
             self.assertRegex(proc.stdout, r"\n\d+ tests, 0 failed\n$")
             self.assertNotIn("FAILED", proc.stdout)
             return proc
@@ -233,6 +263,24 @@ class HostTests(util.TestCase):
         proc = self.build_and_run_multi("biosutil")
         for name in ("BiosUtil.CardMoveFolder", "BiosUtil.ThroughMoveLinks", "BiosUtil.WriteNewNeverReplaces"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_button_map_readers(self):
+        """The button map's per-emulator readers (all of test/unit/NanoButtonMapReaders_test.cpp, which
+        only Soong's unit test module built before review44 round 1) on the fixture trees, the move
+        links to the card's emulator folders in both forms included: /storage/<id>/emulator_config and
+        the card's own mount, /mnt/media_rw/<id>/emulator_config, which sdcard-speed's links name, and
+        never anything else (MoveLinksLeadOnlyToTheCardsEmulatorFolders)."""
+        if not all(os.path.isfile(f"/usr/include/{h}") for h in ("openssl/sha.h", "openssl/md5.h", "zlib.h")):
+            self.skipTest("OpenSSL's or zlib's headers aren't installed")
+        proc = self.build_and_run_sources("readers", READERS_HEADERS, READERS_HELPERS,
+                                          "test/unit/NanoButtonMapReaders_test.cpp", ["-lcrypto", "-lz"],
+                                          data=READERS_DATA,
+                                          deprecated=("NanoButtonMapReaders.cpp",
+                                                      "test/unit/NanoButtonMapReaders_test.cpp"))
+        for name in ("ButtonMapRead.MoveLinksLeadOnlyToTheCardsEmulatorFolders",
+                     "ButtonMapRead.EveryReaderTextIsTranslatable", "ButtonMapReaders.EmptyAndJunkRoots"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+        self.assertGreaterEqual(int(re.search(r"\n(\d+) tests, 0 failed\n$", proc.stdout).group(1)), 40)
 
     def test_appfiles(self):
         """Where a move takes an emulator's files from (all of test/unit/NanoAppFiles_test.cpp): the
@@ -397,7 +445,8 @@ class HostTests(util.TestCase):
         monitor, and keeps asking until the notice goes."""
         proc = self.build_and_run("displaytarget")
         for name in ("DisplayTarget.DualScreenPanelBesideTheMonitor", "DisplayTarget.DualScreenPanelAsTheMainScreen",
-                     "DisplayTarget.DualScreenWaitsForThePanel", "DisplayTarget.PanelForADockNotice"):
+                     "DisplayTarget.DualScreenWaitsForThePanel", "DisplayTarget.PanelForADockNotice",
+                     "DisplayTarget.ALaunchWaitsForTheArrangement"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_scrape_plan(self):
@@ -888,7 +937,7 @@ class MoveGateWiring(util.TestCase):
                       overlay)
         self.assertIn("    overlayLaunchCommand(pkg, cmd, true);\n", overlay)
         self.assertIn('"--activity-clear-task 2>/dev/null", true);\n', overlay)
-        self.assertIn("        if (emuSdAdopting() || emuMoveRunning() || emuCardWaiting()) {\n"
+        self.assertIn("        if (emuSdAdopting() || emuMoveRunning() || emuCardWaiting() || dockArrangeWaiting()) {\n"
                       "            mLaunchQueued = QueuedLaunch();   // an older queued launch is not this one\n"
                       "            showLaunchBusyToast();\n", overlay)
         waits = SdAdoptWiring.body(move, "bool NanoMenu::overlayLaunchWaits(")
@@ -990,9 +1039,23 @@ class MoveGateWiring(util.TestCase):
                       "    if (emuCardWaiting()) return false;\n", system)
         self.assertIn('        mBusyLine1 = trDyn("Waiting for the microSD card...");\n', system)
         card = SdAdoptWiring.body(move, "bool NanoMenu::emuCardWaiting() const")
-        self.assertIn('ready = isDir("/storage/" + card + "/emulator_config")', card)
-        self.assertIn("        if (!ready) expected = sdPublicVolumeThere();", card)
+        self.assertIn('ready = raw && (isDir("/storage/" + card + "/emulator_config")', card)
+        self.assertIn("        if (!ready) expected = sdSlotVolumeThere();", card)
         self.assertIn("    const bool waits = mEmuCardWait.waits(expected, ready, (int64_t)uptimeMillis());\n", card)
+        # review44 round 1: the card counts only once its own mount point is a mount (vold prepares
+        # the empty directory before its check), and only a microSD card's volume is waited for (a USB
+        # drive with the card out held every launch for 15 s).
+        self.assertIn("        const bool raw = sdRawMounted(card);\n", card)
+        raw = SdAdoptWiring.body(move, "static bool sdRawMounted(const std::string& card)")
+        self.assertIn('stat("/mnt/media_rw", &parent) == 0 && dir.st_dev != parent.st_dev', raw)
+        slot = SdAdoptWiring.body(move, "static bool sdSlotVolumeThere()")
+        self.assertIn('sscanf(e->d_name, "public:%u,%u", &maj, &min) != 2', slot)
+        self.assertIn('strstr(real, "/mmc") != nullptr', slot)
+        self.assertNotIn("sdPublicVolumeThere", move)
+        # And a launch waits for the screens to be arranged again after a dock notice (condition 8).
+        self.assertIn("    if (dockArrangeWaiting()) return false;\n", system)
+        self.assertIn("    return dockArrangeWaiting();", SdAdoptWiring.body(
+            move, "bool NanoMenu::overlayLaunchWaits(const std::string& pkg, bool game)"))
 
 
 def section_new_side(patch, rel):

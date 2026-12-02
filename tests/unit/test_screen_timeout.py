@@ -7,8 +7,9 @@ slept). Settings > Display > Screen timeout now runs on the menu, with its dim:
 - PowerManagerService pins the panel only for a game, a DS game, a video, the setup wizard, Nano
   busy (screen_hold) and a home that runs its own timer, looks again every 10 s while pinned, and
   restarts the timeout when a pin ends (GammaosNanoScreenPin, its Java check run on the host);
-- Nano tells it when it is busy and times a DRM or grab-input home itself, with the same dim
-  (NanoIdlePolicy.h, its gtest built here).
+- Nano tells it when it is busy and times every home itself, with the same dim, saying so in
+  sys.gammaos.nano.own_timeout (NanoIdlePolicy.h, its gtest built here): the framework never sees
+  a home's d-pad, stick or touch motion (review44 round 1: the RG Cube's cold-boot home dimmed in use).
 
 Every source is what patches/thimsy/0001-thimsy.patch creates; the wiring is read from its
 sections.
@@ -123,7 +124,10 @@ class ScreenTimeout(util.TestCase):
                      "KeysThatPassTheGateAreNotReportedTwice", "AHatCountsAStickOnlyWhenPushed",
                      "ATriggerCountsWhenPulled", "ATouchIsTouchActivity", "AMouseOrTouchpadIsOtherActivity",
                      "TheThrottleReportsOnceASecond", "APressAfterAPauseReportsAtOnce", "KindsAreThrottledApart",
-                     "TheThrottleIgnoresOtherKindsAndTimeGoingBack"):
+                     "TheThrottleIgnoresOtherKindsAndTimeGoingBack",
+                     # review44 round 1: a trigger on Z/RZ resting at -1.0 is no push; RX/RY count.
+                     "ATriggerOnZRestingAtMinusOneIsNoPush", "ARightStickOnRxRyCounts",
+                     "TheBaselineIsPerPad"):
             self.assertIn("[       OK ] GammaosDroppedActivity." + name + "\n", proc.stdout)
 
     def test_idle_policy_gtest(self):
@@ -134,7 +138,7 @@ class ScreenTimeout(util.TestCase):
                                   "test/unit/NanoIdlePolicy_test.cpp")
         for name in ("AnIdleMenuHoldsNothing", "BusyStatesHoldTheScreen", "AHeldDirectionHoldsTheScreen",
                      "OtherStatesOnlyPauseNanosTimer",
-                     "WhoRunsTheTimer", "TheSettingsNever", "TheDimMatchesPowerManager", "FifteenSeconds",
+                     "WhoRunsTheTimer", "AHomeThatRunsTheTimerPinsThePanel", "TheSettingsNever", "TheDimMatchesPowerManager", "FifteenSeconds",
                      "FourMinutes", "ThirtyMinutes", "NeverStaysAwake", "InputWhileDimmedBrightensIt",
                      "TheDimLevelIsLowerButNeverOff"):
             self.assertIn("[       OK ] IdlePolicy." + name + "\n", proc.stdout)
@@ -151,10 +155,14 @@ class ScreenTimeout(util.TestCase):
         pin = self.new(REL_PIN)
         pins = re.search(r"static final String\[\] PINS = \{(.*?)\};", pin, re.S).group(1)
         self.assertEqual([p.strip() for p in pins.split(",") if p.strip()],
-                         ["GRAB_INPUT", "DRM_ACTIVE", "APP_LAUNCHED", "MEDIA_PLAYING", "DRASTIC_SESSION",
+                         ["OWN_TIMEOUT", "DRM_ACTIVE", "APP_LAUNCHED", "MEDIA_PLAYING", "DRASTIC_SESSION",
                           "SETUP_ACTIVE", "SCREEN_HOLD", "OVERLAY_SCREEN_HOLD"])
-        for prop in ("sys.gammaos.nano.menu_active", "sys.gammaos.nano.show_overlay"):
+        for prop in ("sys.gammaos.nano.menu_active", "sys.gammaos.nano.show_overlay",
+                     "persist.gammaos.nano.grab_input"):
             self.assertNotIn(f'"{prop}"', pin)
+        # review44 round 1: the home that times itself pins (not grab_input, which pinned the
+        # overlay too).
+        self.assertIn('static final String OWN_TIMEOUT = "sys.gammaos.nano.own_timeout";', pin)
         removed = self.removed(REL_PMS)
         self.assertIn('if ("1".equals(SystemProperties.get("sys.gammaos.nano.menu_active", "0"))) return true;', removed)
         self.assertIn('if ("1".equals(SystemProperties.get("sys.gammaos.nano.show_overlay", "0"))', removed)
@@ -232,13 +240,20 @@ class ScreenTimeout(util.TestCase):
         self.assertLess(tick.index("publishScreenHold(nanoidle::holdScreen(st));"), tick.index("return;"))
         # A direction held to scroll holds the screen: the dispatcher reports only its first press
         # (no repeats for a dropped key, nothing more from a held hat or stick).
-        held = "st.navHeld = mNavHeldDir != NavDir::None && !mWaitForRelease && !mNavRepeatHold;"
+        # Only once the repeat has started (review44 round 1: a tap set screen_hold on and off).
+        held = ("st.navHeld = mNavHeldDir != NavDir::None && mNavRepeatCount > 0 && !mWaitForRelease "
+                "&& !mNavRepeatHold;")
         self.assertLess(tick.index(held), tick.index("publishScreenHold(nanoidle::holdScreen(st));"))
         hold = arrangement.block(self.new(REL_POLICY), "inline bool holdScreen", "\n}\n")
         self.assertIn("s.navHeld", hold)
         self.assertNotIn("if (mOverlayMode) return;", tick)
-        self.assertIn("if (!nanoidle::ownsTimeout(mOverlayMode, sDrmActive, sGrab)) {", tick)
+        # Every home times itself and says so; the resident overlay leaves it to PowerManagerService.
+        self.assertIn("const bool owns = nanoidle::ownsTimeout(mOverlayMode);\n"
+                      "    publishOwnTimeout(nanoidle::pinsForOwnTimer(owns, st));\n"
+                      "    if (!owns) {", tick)
+        self.assertLess(tick.index("st.panelApp = "), tick.index("publishOwnTimeout("))
         self.assertLess(tick.index("ownsTimeout"), tick.index("if (mInDrmSleep.load("))
+        self.assertNotIn("grab_input", tick)
         # Every state of the old 'unfocused' list still pauses Nano's timer.
         for state in ("st.scrapeRunning = mScrapeRunning;", "st.otaInProgress = otaInProgress();",
                       "st.otaCopying = otaCopying();",
@@ -263,9 +278,9 @@ class ScreenTimeout(util.TestCase):
         self.assertIn("case nanoidle::Phase::Dim:\n            idleDim();", tick)
         self.assertIn("case nanoidle::Phase::Awake:\n            idleUndim();", tick)
         self.assertIn("enterDrmSleep();", tick)
-        # A SurfaceFlinger home no longer asks for a sleep itself: only one that grabs input does.
+        # A home drawn through SurfaceFlinger asks the framework for the sleep (KEYCODE_SLEEP).
         self.assertEqual(1, tick.count('property_set("sys.gammaos.nano.dosleep", "1");'))
-        self.assertIn("A home drawn through SurfaceFlinger that grabs every input device", tick)
+        self.assertIn("A home drawn through SurfaceFlinger, grabbing input or not", tick)
 
     def test_screen_hold_is_never_left_behind(self):
         post = self.post(REL_INPUT)
@@ -276,16 +291,24 @@ class ScreenTimeout(util.TestCase):
         self.assertEqual(2, menu.count("publishScreenHold(false);"))   # readyToRun, and parked behind an app
         self.assertIn("publishScreenHold(false);", self.added(REL_OVERLAY))   # overlayHide
         rc = self.added(REL_RC)
-        self.assertIn("on property:init.svc.gammaos-nano=stopped\n    setprop sys.gammaos.nano.screen_hold 0", rc)
+        self.assertIn("on property:init.svc.gammaos-nano=stopped\n    setprop sys.gammaos.nano.screen_hold 0\n"
+                      "    setprop sys.gammaos.nano.own_timeout 0\n", rc)
+        # The home's own_timeout: set on a change, never by the overlay, cleared at start and parked.
+        own = arrangement.block(post, "void NanoMenu::publishOwnTimeout(bool own) {", "\n}\n")
+        self.assertIn("if (mOverlayMode) return;", own)
+        self.assertIn('property_set("sys.gammaos.nano.own_timeout", own ? "1" : "0");', own)
+        self.assertEqual(2, menu.count("publishOwnTimeout(false);"))   # readyToRun, and parked behind an app
         self.assertIn("on property:init.svc.gammaos-nano-overlay=stopped\n"
                       "    setprop sys.gammaos.nano.overlay.screen_hold 0", rc)
         # The props Nano writes are the ones PowerManagerService reads.
         pin = self.new(REL_PIN)
-        for prop in ("sys.gammaos.nano.screen_hold", "sys.gammaos.nano.overlay.screen_hold"):
+        for prop in ("sys.gammaos.nano.screen_hold", "sys.gammaos.nano.overlay.screen_hold",
+                     "sys.gammaos.nano.own_timeout"):
             self.assertIn(f'"{prop}"', pin)
         h = self.added(REL_MENU_H)
         for decl in ("bool                 mIdleDimmed = false;", "void idleDim();", "void idleUndim();",
-                     "void publishScreenHold(bool hold);"):
+                     "void publishScreenHold(bool hold);", "void publishOwnTimeout(bool own);",
+                     "int8_t               mOwnTimeoutPublished = -1;"):
             self.assertIn(decl, h)
 
     def test_a_dock_notice_ends_a_held_direction(self):

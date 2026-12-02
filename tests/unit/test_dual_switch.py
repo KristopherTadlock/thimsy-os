@@ -247,10 +247,13 @@ class SurfaceFlinger(Sections):
     def test_a_dock_notice_on_the_panel_is_arranged_as_mirror_mode(self):
         # Item docknotice2 (build 44): docked, Nano asks for the panel to show a dock notice on.
         # system_server then arranges the screens as in mirror mode (LogicalDisplayMapper, through
-        # GammaosScreenArrangement.arrangedMode), and SurfaceFlinger reads the ask the same way: the
+        # GammaosScreenArrangement.arrangedMode), and SurfaceFlinger follows what it applied
+        # (sys.gammaos.display.arranged, review44 round 1), the asks only before it published one: the
         # panel takes the active display back, and a monitor still on shows the panel's frame.
         sf = self.left(REL_SF)
         self.assertIn('static bool gammaMirrorArranged() {\n'
+                      '    const std::string arranged = base::GetProperty("sys.gammaos.display.arranged"s, ""s);\n'
+                      '    if (!arranged.empty()) return arranged == "mirror";\n'
                       '    const std::string mode = base::GetProperty("persist.gammaos.display.mode"s, ""s);\n'
                       '    return mode == "mirror" ||\n'
                       '            (mode != "dual" && base::GetProperty("sys.gammaos.display.panel_notice"s, ""s) == "1");\n'
@@ -262,10 +265,16 @@ class SurfaceFlinger(Sections):
         ldm = self.left(dual.REL_LDM)
         self.assertEqual(ldm.count("gammaosModeValue()"), 3)   # the arrange, the mode watch, the method
         self.assertIn('GammaosScreenArrangement.PANEL_NOTICE_PROP, ""));', ldm)
+        # LogicalDisplayMapper publishes what it applied, after every layout update and mode watch.
+        self.assertIn("SystemProperties.set(GammaosScreenArrangement.ARRANGED_PROP, arranged);", ldm)
+        self.assertIn("                    // What is applied now (ARRANGED_PROP), also when nothing had to move.\n"
+                      "                    gammaosPublishSecondLocked();\n", ldm)
         java = self.left(dual.SERVER + "display/GammaosScreenArrangement.java")
         self.assertIn('static final String PANEL_NOTICE_PROP = "sys.gammaos.display.panel_notice";', java)
+        self.assertIn('static final String ARRANGED_PROP = "sys.gammaos.display.arranged";', java)
         nano = self.left("frameworks/base/cmds/gammaos-nano/NanoDisplayTarget.h")
         self.assertIn('constexpr const char* kPanelNoticeProp = "sys.gammaos.display.panel_notice";', nano)
+        self.assertIn('constexpr const char* kArrangedProp = "sys.gammaos.display.arranged";', nano)
 
     def test_no_power_mode_warning_for_the_panel_beside_a_monitor(self):
         self.assertIn("activeDisplay->isPoweredOn() && !gammaIsMonitor(activeDisplay->getPhysicalId()),\n"

@@ -74,10 +74,11 @@ BUILD43_BLOBS = {
 # empty monitor gets a black layer, and a monitor that shows nothing is switched off and on at the
 # composer (GammaMonitorWatch.h, tests/unit/test_surfaceflinger_monitor.py, item dualscreens). Docked
 # with a dock notice on the panel counts as mirror mode (gammaMirrorArranged, tests/unit/
-# test_dual_switch.py, item docknotice2).
+# test_dual_switch.py, item docknotice2), as LogicalDisplayMapper has applied it
+# (sys.gammaos.display.arranged, review44 round 1).
 BUILD44_BLOBS = {
     SF + "GammaMonitorWatch.h": "f18c3ef8e25b87d858a22c6b38803df86779c7f2",
-    SF + "SurfaceFlinger.cpp": "88ad0aec0a8e498503c17e20997fca494032652b",
+    SF + "SurfaceFlinger.cpp": "0e635d327faa3df19739cdc2803f8b3f835a3c00",
     SF + "SurfaceFlinger.h": "33bcfb0865060ca85f75617fe2b25c641c728882",
 }
 BLOBS = {**T3_BLOBS, **BUILD43_BLOBS, **BUILD44_BLOBS}

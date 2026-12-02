@@ -683,6 +683,7 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 - Where: the Nano process that watches the USB-C port shows it. In Nano's home it shows at once. With a game in front it shows the next time Nano draws its screen. Where no Nano process runs, there is no notice.
 - To change: the strings in `NanoMenu::showDockNotice` (NanoMenuMtp.cpp), their i18n entries and `DOCK_NOTICES` in test_text_fit.py.
 - Changed in review round 2 (fix-review2-4): a notice not shown yet is dropped when the dock is unplugged (5 s out), so it never shows after the dock is gone.
+- Superseded by docknotice2 (build 44, OWNER_DECISIONS_44.md): the notice is no longer a 300-frame `showXmbMessage`. `NanoMenu::showDockNotice` is gone: `noticeTick` sets `typec::kNoticeUpProp` (`sys.gammaos.nano.docknotice_up`), `dockNoticeTick` follows it, and `renderDockNotice` (NanoMenuMtp.cpp) draws it until it is closed or no longer true (`typec::noticeHolds`). The strings are in `renderDockNotice`.
 
 ## easysmxrumble: EasySMX X05 rumble over USB (owner bug fixes, 2026-11-29)
 
@@ -837,6 +838,7 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 - Review finding: the notice waits for the render thread of the Nano process that watches the USB-C port. That loop parks during a DS session, so the notice could show minutes later, with no dock attached.
 - Chosen: when the dock has been out for 5 s (`kNoticeUnplugMs`, when the notice state clears), a notice not shown yet is dropped. A notice for a dock that is still attached still shows when Nano next draws, as before.
 - To change: the `mDockNotice.store(0)` line in `NanoMenu::noticeTick` (NanoMenuMtp.cpp).
+- Superseded by docknotice2 (build 44, OWNER_DECISIONS_44.md): the `mDockNotice` atomic is gone. The notice to show is `typec::kNoticeUpProp`, which `noticeTick` clears when `typec::noticeHolds` says the notice is no longer true (the dock out 5 s among them), and `dockNoticeTick` follows it.
 
 ### fix-review2-5: Quick Resume after an app Nano cannot resolve (not changed)
 - Review finding: the round 1 fallback clears `persist.gammaos.nano.qr_prepared` and the launch ROM on any resolve failure, so a failure that would pass (an app being updated) loses Quick Resume.

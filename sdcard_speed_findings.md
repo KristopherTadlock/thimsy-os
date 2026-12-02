@@ -134,7 +134,10 @@ Three changes, in `patches/thimsy/0001-thimsy.patch`:
    - Move Emulator Files makes new links that way (`addLinked`).
    - Every settings sync for the card puts existing links in the form the
      card allows (`emuCardLinksForm`). That covers links an older build
-     made, and runs before an emulator starts.
+     made, and runs before an emulator starts, except while a move of
+     emulator files holds the move lock: the start-of-launch sync is then
+     skipped (sdmovegate-1), and an emulator the move leaves alone starts
+     with its links as they were (review44 round 1).
    - A card that replaces another (`emuRepointAbsent`) handles both forms.
    - The link readers accept both forms: `NanoButtonMapReaders`
      `cardEmulatorFolder` and `NanoHotkeys` `isCardEmulatorFolder` check a
@@ -175,6 +178,17 @@ Notes:
 - Files written through the direct path are the same on the card (exFAT
   has one owner and mode for all files). MediaProvider does not see them
   until it next scans; Dolphin's screenshots show in a gallery only then.
+- Readers through FUSE (`/storage/<id>`: Files, ExternalStorageProvider,
+  backup apps, MTP with `persist.gammaos.mtp.direct=0`) did not see them
+  either: MediaProvider's FUSE daemon kept a card path's entries,
+  attributes and pages with no time limit, and nothing told it of the
+  direct writes, so after one read through FUSE a file kept its old size,
+  pages and names until the card was mounted again (review44 round 1). Since
+  then the daemon caches nothing under a card's `emulator_config`
+  (`IsThimsyCardEmulatorPath` in FuseDaemon.cpp: entries and attributes time
+  out at once, reads go to the card), and a card file whose inode changed
+  (replaced past FUSE, by MTP or an emulator) gets a new node on its next
+  lookup. With FUSE passthrough on, reads already went to the card.
 - SELinux has no rule letting apps into `/mnt/media_rw/<id>`, so on a
   device that enforces it Nano keeps `/storage` links. The Cube runs
   permissive.

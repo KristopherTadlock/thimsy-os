@@ -101,7 +101,11 @@ card wrote, and Windows then stopped the copy for good. The MTP process already
 has the card's group `sdcard_rw`; when the card is not mounted that way (or
 access is refused), MTP uses `/storage/<card>` as before. Internal storage
 stays on FUSE. MediaStore still gets every file MTP adds, renames, moves or
-deletes, under its `/storage` path. `adb shell setprop persist.gammaos.mtp.direct
+deletes, under its `/storage` path, and apps reading the card through
+`/storage` see those changes at once; a file MTP replaces while an app still
+has the old one open reaches the next reader as the new file, since review44
+round 1 (MediaProvider's FUSE daemon makes a new node for a card file whose
+inode changed). `adb shell setprop persist.gammaos.mtp.direct
 false` and a replug go back to FUSE for the card. Files of 4 GiB or more copied
 to the device arrive at their exact size (the stock code appended up to 3 MiB
 of stale data to them). mtp_transfer_findings.md has the details.
@@ -190,9 +194,11 @@ until you pick one.
 Dolphin loads custom drivers on Mali GPUs since upstream commit
 [`a8fc326a6`](https://github.com/dolphin-emu/dolphin/commit/a8fc326a6b0e9945919b174aed09a9639b5b10a0)
 ("Vulkan: Allow custom drivers on Mali devices", 2026-10-28). The 2609-197
-build Thimsy ships has it, so Dolphin can load MaliSX2 and PanVK from
-`/sdcard/GPU Drivers/` on the RG Cube. The stable 2609a and 2609b releases
-don't have it: they load custom drivers on Adreno GPUs only.
+build Thimsy ships has it, so Dolphin can load MaliSX2 from
+`/sdcard/GPU Drivers/` on the RG Cube. It can load the PanVK package there
+too, but that package shows no picture on the RG Cube (see below). The stable
+2609a and 2609b releases don't have it: they load custom drivers on Adreno
+GPUs only.
 
 [PanVK](https://github.com/zenithblue-oss/panvk-kbase-android/tree/panvk-kbase-v26.3.1)
 26.3.1 (Mesa 26.3.0-devel, git 795ca7ff3e), Mesa's open Vulkan 1.4 driver for
@@ -204,8 +210,14 @@ Settings > System > Developer options > Graphics Driver Preferences pick the
 app and choose **Game Driver** (or **Enable for all apps**). Apps built into
 the system image always keep the Mali driver. A copy of its driver package is
 in `/sdcard/GPU Drivers/` for hakuX, Dolphin and other emulators that import
-one. It runs on the RG Cube's own kernel driver. A game can run better or
-worse than on the Mali driver; switch the app back to **Default** the same way.
+one. **On the RG Cube this release build shows no picture**, imported or as
+the Game Driver: games play sound over a black screen. Its Android swapchain
+needs a gralloc mapper the Cube does not have (only a HIDL one: every
+`VkNativeBufferANDROID` is refused) and a sync_file export the Cube's Mali
+(JM kbase) kernel driver lacks (`vkAcquireImageANDROID` crashes). A patched
+build works and is not shipped yet. Treat PanVK as experimental and keep the
+Mali driver on the Cube. Where it works, a game can run better or worse than
+on the Mali driver; switch the app back to **Default** the same way.
 
 hakuX is built from its source at commit `a7cdb5a` (newer than its 1.3.0
 release), which adds custom Vulkan drivers on Mali GPUs, with four fixes
@@ -407,21 +419,25 @@ It also changes Nano:
   (4 minutes on the Cube by default): left alone, the screen dims about 7
   seconds before the timeout and then sleeps, and a press while it is dimmed
   brightens it again. Navigating never dims it, holding a direction to scroll
-  a long list included. The pad presses Nano reads count as activity for
-  Android even while its menu hides them from the game behind (InputDispatcher
-  reports them, at most once a second; `GammaosDroppedActivity.h`), and Nano
-  holds the screen on while a direction is held (Android sees only its first
-  press). The screen stays on, whatever the timeout, in a
+  a long list included. Nano's home (the cold-boot home included) runs this
+  timer itself, since it reads every button, d-pad, stick and touch itself and
+  Android sees none of its d-pad, stick or touch; Android's own timeout waits
+  for it (`sys.gammaos.nano.own_timeout`). The resident overlay leaves the
+  timeout to Android: the pad input Nano reads counts as activity for Android
+  even while its menu hides it from the game behind (InputDispatcher reports
+  it, at most once a second; `GammaosDroppedActivity.h`; a stick or trigger
+  counts when it moves, so a pad whose triggers rest at -1 does not keep the
+  screen on), and Nano holds the screen on while a direction is held to
+  scroll (Android sees only its first press). The screen stays on, whatever
+  the timeout, in a
   game or app Nano started, a DS game, a video in Nano's player, the setup
   wizard, and while Nano is busy with a file copy over USB (MTP), a scrape, a
   folder copy, a move of emulator files to the card or a system update; the
   timeout counts again from the moment they end
   (`GammaosNanoScreenPin` in PowerManagerService). Music lets the screen
   sleep. A slide close and a Power press still sleep at once. Docked and in
-  Dual Screen every screen dims and sleeps together, on the same timeout. A
-  home that draws through DRM (the RG DS) or grabs every input device runs
-  the same timer itself, with the same dim (`NanoIdlePolicy.h`). Before test
-  44 the menu never slept.
+  Dual Screen every screen dims and sleeps together, on the same timeout
+  (`NanoIdlePolicy.h`). Before test 44 the menu never slept.
 - **Setup's time zone step:** with an internet connection, the clock is set
   from the internet and the time zone is looked up from the connection's IP
   address (ipapi.co, or ip-api.com if that fails) and selected on the globe,
@@ -560,9 +576,9 @@ It also changes Nano:
   platform for its system, another file at its name or Scrape This Game looks
   it up at once.
   Extra media the service did not have also waits 24 hours. Both waits
-  were 30 days before. A scrape keeps the Cube awake until it ends, so it
-  goes on when the screen goes off: by the power button, the lid or the
-  screen timeout.
+  were 30 days before. The screen timeout does not turn the screen off
+  during a scrape (Nano holds it on). A scrape keeps the Cube awake until it
+  ends, so it goes on when the power button or the lid turns the screen off.
 - **4:3 Cropped** is a new global shader (Nano's Global Shaders, the video
   player's shader choice and the ShaderControl app). It works on the picture a
   standalone emulator draws, not on the whole screen, whatever it shows: turn
@@ -736,10 +752,16 @@ It also changes Nano:
   replaced by a link to the card; apps reach `Android/data` and their own
   folder directly here, not through FUSE, so they follow it. The links name
   the card's own mount (`/mnt/media_rw/<card>`), not `/storage/<card>`:
-  Thimsy mounts a card's files with group `sdcard_rw`, and only the shipped
-  emulators get that group. Through Android's FUSE layer a new file can wait
+  Thimsy mounts a card's files with group `sdcard_rw`, and ProcessList gives
+  that group to the emulators Nano knows by package name, DraStic included when
+  you install it yourself (Nano's `PACK_IN_EMULATORS`). Other processes hold it
+  too: the MTP process, MediaProvider, the external storage provider and, as
+  on stock Android, apps allowed to write `Android` folders;
+  `sdcard_speed_findings.md` lists them. Through Android's FUSE layer a new file can wait
   seconds while the card writes, and hakuX's game hangs. On the card's own
-  mount it takes a few milliseconds. A card that is not FAT, exFAT or NTFS,
+  mount it takes a few milliseconds. MediaProvider does not cache the
+  emulators' folder (`emulator_config`) on a card, so Files and other apps
+  reading it through `/storage` see what the emulators wrote there. A card that is not FAT, exFAT or NTFS,
   or a device that enforces SELinux, keeps links to `/storage/<card>`. GammaOS's
   RetroArch config keeps saves, save states and screenshots next to the ROMs
   (`savefiles_in_content_dir` and the like; anything already in RetroArch's own
@@ -2209,7 +2231,12 @@ the Cube's own screen until you close it with Cross, Circle, Back or a tap, or
 until it is no longer true: the dock is out for 5 s, the dock powers the Cube,
 the picture comes (the first notice) or the power contract is back (the
 second). In Docked mode with a monitor the Cube's screen turns on for it, as in
-Mirror mode, and goes off again when it closes.
+Mirror mode, and goes off again when it closes; a game started just after
+waits a moment (at most 3 s) for the screens to be arranged again, so it opens
+on the monitor. The notice holds no screen: the screen timeout and Power turn
+the screen off as usual, and the notice is still there after the wake. A press
+while the screen is off, the press that wakes it included, never closes it:
+only one at least 0.6 s after it is seen again.
 
 A test build made with `PR_SWAP=1` (Building above) tries to fix the charger
 added later. Its dtbo turns on the swap of power roles that Unisoc's USB-C

@@ -292,12 +292,18 @@ class Wiring(dual.Sections):
     def test_a_touch_and_controller_focus_move_the_owner(self):
         dc = self.left(REL_DC)
         self.assertIn("if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {\n"
-                      "            mWmService.gammaosImeTouch(getDisplayId());", dc)
+                      "            mWmService.gammaosImeTouch(getDisplayId(), event.getX(), event.getY());", dc)
         self.assertIn("registerPointerEventListener(mGammaosImeTouchListener);", dc)
         wms = self.left(REL_WMS)
-        touch = method(wms, "    void gammaosImeTouch(int displayId) {")
+        touch = method(wms, "    void gammaosImeTouch(int displayId, float x, float y) {")
         self.assertIn("GammaosImeOwner.touchMatters(mGammaosImeDual, mGammaosImeOwner, displayId)", touch)
-        self.assertIn('mH.post(() -> gammaosImeUserAction(displayId, "touch"));', touch)
+        self.assertIn('gammaosImeUserAction(displayId, "touch");', touch)
+        # review44 round 1: a tap on the keys of an IME drawn there for the other screen's app (a
+        # monitor app's keyboard on display 0, FALLBACK_DISPLAY) is typing, not a move.
+        self.assertIn("final WindowState ime = dc != null ? dc.mInputMethodWindow : null;", touch)
+        self.assertIn("ime.getTouchableRegion(touchable);", touch)
+        self.assertIn("if (touchable.contains((int) x, (int) y)) return;", touch)
+        self.assertLess(touch.index("if (touchable.contains"), touch.index("gammaosImeUserAction(displayId"))
         self.assertRegex(wms, r'final String cv = SystemProperties\.get\("sys\.gammaos\.display\.controller", ""\);\n'
                               r"\s*if \(!cv\.equals\(mLastGammaosController\)\) \{\n(?:\s*[^\n]*\n){3}"
                               r"\s*gammaosImeUserAction\(GammaosImeOwner\.controllerDisplay\(cv,\n"
