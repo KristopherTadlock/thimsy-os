@@ -302,6 +302,39 @@ Owner request (2026-12-01): "Only a single 1440p option should be shown." On a 1
 - No user-visible text changed: only log lines.
 - Not run: the AOSP unit test module and anything on a Cube (TODO.md).
 
+## usbhostloop: no USB gadget loop while docked (TODO.md, "USB host loop while docked (build 44)")
+
+### usbhostloop-1: adbd's USB side waits; the USB mode is not set to none
+- Test 43 finding: docked, adbd logged "timed out while waiting for FUNCTIONFS_BIND, trying again" every second, and init set the whole gadget up again each time (`sys.usb.config` mtp,adb), 120 times in 2 minutes. Cause: adbd opens its USB function and waits 1 s for the gadget to bind it, then opens it again. Each open sets `sys.usb.ffs.ready` to 1, which runs init's mtp,adb actions (init.usb.configfs.rc and the vendor's init.ums9620_2h10.usb.rc). With the Cube the USB host there is no gadget controller, so the UDC write fails ("No such device") and the bind never comes.
+- Chosen: while the port has no gadget, Nano sets `sys.gammaos.nano.adb_usb_pause` to 1, and gammaos-nano.rc copies it to `sys.usb.adb.disabled`. That is AOSP's own switch for a device that acts as USB host. adbd checks it each time it opens its USB function and waits until it is 0 (packages/modules/adb/daemon/usb.cpp logs "pausing USB due to sys.usb.adb.disabled"). adbd keeps running, so adb over Wi-Fi keeps its connection.
+- Not chosen: setting the USB functions to none. The `sys.usb.config=none` action in init.usb.configfs.rc runs `stop adbd`. That ends adb over Wi-Fi, and nothing starts adbd again until the functions include adb again. The AOSP switch is the equivalent that keeps adbd up.
+- The user's USB mode (`sys.usb.config`, `persist.sys.usb.config`) is never changed, so there is nothing to put back. When the port is a device again, adbd goes on within about 1 s: one more wait times out, and its next open makes init bind the gadget. Nano sets File Transfer up again 3 s later, as before (`usbguard::DeviceRole`).
+- Why through init: Nano runs in the bootanim domain, which may set `sys.gammaos.*` but has no rule for `sys.usb.*`. The Cube boots permissive, so a direct set would work there, but not on an enforcing build.
+- To change: `AdbUsbPause` and `kAdbPauseMs` in NanoUsbGuard.h/.cpp, `adbUsbTick` in NanoMenuMtp.cpp, and the two `sys.gammaos.nano.adb_usb_pause` actions at the end of gammaos-nano.rc. Without those two actions it is off.
+
+### usbhostloop-2: when it waits and when it goes on
+- Chosen: "no gadget" is the test DeviceRole already uses: a USB PD port with a partner in the host data role, or no gadget controller in /sys/class/udc. It waits once that has held for 2 s (`kAdbPauseMs`), because a dock attaches as a device and swaps roles a moment later. It goes on at once when the port has its gadget again, so a computer plugged in next finds adb.
+- Covered: a dock or hub on the PD port, and a plain OTG adapter (the gadget controller goes away). Waiting costs nothing there: adbd could not bind with no gadget anyway.
+
+### usbhostloop-3: who sets it, and when
+- Chosen: Nano's USB-C thread sets it, in the process that holds that thread's lock (as for the dock wakelock and MTP's activity), twice a second. Only that process writes, and only on a change. Its first look always writes, so a Nano that ended with 1 set is put right by the next one.
+- Cost: the lock is taken only once the boot completes. A Cube that boots docked still loops until then.
+- Cost: if Nano stops with 1 set and no Nano runs after it, adbd's USB side keeps waiting until Nano starts again or the Cube restarts. adb over Wi-Fi keeps working. File Transfer should keep working too (only adbd reads the switch), not tried.
+- To change: the `adbUsbTick()` call in the loop in `typecStart`.
+
+### usbhostloop-4: not changed here
+- adbd still restarts at some USB role changes (dp_dock_findings.md S-29). This item adds no restart and does not remove one.
+- With USB debugging off and Wi-Fi debugging on, the same switch applies: docked, adbd's USB side waits there too. Undocked, nothing changes.
+- Nano's usbguard logic is unchanged: the cable debounce, the MTP watchdog and DeviceRole still read the same files and decide as before.
+- Linux (Thimsy Base) has no adbd or Android init, so there is nothing to share there.
+
+### usbhostloop-checks: what was checked here
+- Host tests: NanoUsbGuard_test.cpp has 31 tests now, 1 new (`AdbsUsbSideWaitsWhileDocked`), run by test_usbguard. The wiring check `test_adbds_usb_side_waits_while_docked` (tests/unit/test_nano_units.py) checks the call, the property, the two init actions, and adbd's property name in the AOSP tree.
+- Checked in the AOSP tree: adbd's `kPropertyUsbDisabled` check (usb.cpp), init.usb.rc's copy of `vendor.sys.usb.adb.disabled` (a vendor value would win over Nano's; not looked for on the Cube), and `stop adbd` in init.usb.configfs.rc's none action.
+- NanoMenuMtp.cpp, NanoUsbGuard.cpp, NanoMenuOverlay.cpp (NanoMenu.h) and NanoUsbGuard_test.cpp pass Nano's AOSP clang command (`-fsyntax-only`, `-Wall -Werror`) with no error or warning.
+- No user-visible text changed: only log lines.
+- Not run: the AOSP unit test module and anything on a Cube (TODO.md).
+
 ## merge: the build 44 merge (scrape-skip, edid1440, dualswitch on nano-144 6e8b2f3)
 
 ### merge-1: an EDID_1440=0 build has no marker either

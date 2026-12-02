@@ -266,7 +266,8 @@ class HostTests(util.TestCase):
         controller's button wakes a docked one. And (item mtpproc, build 44): the MTP host is the
         process with the MTP function's endpoints open (android.process.media on the Cube), else
         that process or the media module by name; Downloads traffic there is no transfer; and the
-        stall's file checks look below FUSE."""
+        stall's file checks look below FUSE. And (item usbhostloop, build 44): adbd's USB side waits
+        while the port has no gadget, and goes on at once when it is a device again."""
         proc = self.build_and_run("usbguard")
         for name in ("UsbGuard.ABlipOfTheCableFlagIsNoUnplug", "UsbGuard.AComputerStillOnTheLinkIsNoUnplug",
                      "UsbGuard.TheWatchdogWantsTwoChecks", "UsbGuard.TheWatchdogLeavesAMovingTransferAlone",
@@ -279,7 +280,7 @@ class HostTests(util.TestCase):
                      "UsbGuard.FunctionsWaitForASteadyDevicePort", "UsbGuard.ADockWakesTheCube",
                      "UsbGuard.AControllerWakesADockedCube", "UsbGuard.TheMtpHostHasTheEndpointsOpen",
                      "UsbGuard.TheMtpHostIsLookedForSparingly", "UsbGuard.TheMtpAppsProcessIsMeasured",
-                     "UsbGuard.StallFilesAreLookedAtBelowFuse"):
+                     "UsbGuard.StallFilesAreLookedAtBelowFuse", "UsbGuard.AdbsUsbSideWaitsWhileDocked"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_monitor_mode(self):
@@ -588,6 +589,33 @@ class UsbDockWiring(util.TestCase):
         body = body[:body.index("\n}\n")]
         self.assertNotIn("writeSmallFile", body)
         self.assertNotIn("property_set", body)
+
+    def test_adbds_usb_side_waits_while_docked(self):
+        """Item usbhostloop (build 44): docked, adbd opened its USB function every second and init set
+        the whole gadget up again each time. While the USB-C port has no gadget, Nano's USB-C thread
+        sets sys.gammaos.nano.adb_usb_pause (usbguard::AdbUsbPause, test_usbguard) and init copies it to
+        sys.usb.adb.disabled, which makes adbd wait at its next open of the function. Nano never sets
+        the functions to none for it: init.usb.configfs.rc then stops adbd, and adb over Wi-Fi with it."""
+        patch = util.slurp(PATCH, text=True)
+        mtp, rc = (SdAdoptWiring.added(patch, rel) for rel in ("NanoMenuMtp.cpp", "gammaos-nano.rc"))
+        self.assertIn("            dockTick();\n            adbUsbTick();\n            usleep(500 * 1000);\n", mtp)
+        kept = section_new_side(patch, f"{NANO}/NanoMenuMtp.cpp") + "\n"
+        body = kept[kept.index("void NanoMenu::adbUsbTick() {"):]
+        body = body[:body.index("\n}\n")]
+        # One process says it (the USB-C lock's holder), and its first look always does.
+        self.assertIn("    if (mTypecLockFd < 0) return;\n", body)
+        self.assertIn("    const bool noGadget = typecHostPartner() || !udcPresent();\n", body)
+        self.assertIn("    if (first) mAdbUsbPause.reset(noGadget, now);\n", body)
+        self.assertIn("mAdbUsbPause.update(noGadget, now);\n", body)
+        self.assertIn('    property_set("sys.gammaos.nano.adb_usb_pause", paused ? "1" : "0");\n', body)
+        for word in ("system(", "gammaos-net", "sys.usb.config", "ctl.", "usbApplyAsync"):
+            self.assertNotIn(word, body)
+        for v in "01":
+            self.assertIn(f"on property:sys.gammaos.nano.adb_usb_pause={v}\n    setprop sys.usb.adb.disabled {v}\n", rc)
+        # adbd waits on that property (packages/modules/adb/daemon/usb.cpp), where an AOSP tree is here.
+        usb = os.path.join(util.AOSP, "packages/modules/adb/daemon/usb.cpp")
+        if os.path.isfile(usb):
+            self.assertIn('kPropertyUsbDisabled = "sys.usb.adb.disabled";', util.slurp(usb, text=True))
 
 
 class ScrapeSkipWiring(util.TestCase):
