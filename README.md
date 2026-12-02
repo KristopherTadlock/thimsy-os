@@ -391,6 +391,25 @@ It also changes Nano:
   and Nano: held 12 seconds with no shutdown started, it asks init for one, and
   a shutdown still running a minute later is ended by powering off from the
   kernel. Only the power chip's own long-press cut-off covers a frozen kernel.
+- **Screen timeout:** Nano's menus follow Settings > Display > Screen timeout
+  (4 minutes on the Cube by default): left alone, the screen dims about 7
+  seconds before the timeout and then sleeps, and a press while it is dimmed
+  brightens it again. Navigating never dims it, holding a direction to scroll
+  a long list included. The pad presses Nano reads count as activity for
+  Android even while its menu hides them from the game behind (InputDispatcher
+  reports them, at most once a second; `GammaosDroppedActivity.h`), and Nano
+  holds the screen on while a direction is held (Android sees only its first
+  press). The screen stays on, whatever the timeout, in a
+  game or app Nano started, a DS game, a video in Nano's player, the setup
+  wizard, and while Nano is busy with a file copy over USB (MTP), a scrape, a
+  folder copy, a move of emulator files to the card or a system update; the
+  timeout counts again from the moment they end
+  (`GammaosNanoScreenPin` in PowerManagerService). Music lets the screen
+  sleep. A slide close and a Power press still sleep at once. Docked and in
+  Dual Screen every screen dims and sleeps together, on the same timeout. A
+  home that draws through DRM (the RG DS) or grabs every input device runs
+  the same timer itself, with the same dim (`NanoIdlePolicy.h`). Before test
+  44 the menu never slept.
 - **Setup's time zone step:** with an internet connection, the clock is set
   from the internet and the time zone is looked up from the connection's IP
   address (ipapi.co, or ip-api.com if that fails) and selected on the globe,
@@ -1473,8 +1492,9 @@ the images they use. The ext4 tests need `mke2fs`, `debugfs`, `dumpe2fs` and
 need user namespaces. Nano's host unit tests for the USB-C port and the
 monitor's modes are built from the patch with `g++`
 (`tests/unit/test_nano_units.py`, with a small stand-in for GoogleTest), and
-the display arrangement's Java check from the patch with `javac`. Tests skip
-when what they need is missing.
+the display arrangement's Java check from the patch with `javac`. The menu's
+screen timeout (`tests/unit/test_screen_timeout.py`) builds its two host gtests
+and its Java check the same way. Tests skip when what they need is missing.
 
 ### Boot time
 
