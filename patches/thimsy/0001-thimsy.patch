@@ -27041,7 +27041,7 @@ index dcd7bbaf475..6919bee9a55 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..30863b610ec 100644
+index 88e7cae6699..ee2c9fc7abc 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -38,6 +38,8 @@
@@ -28995,7 +28995,7 @@ index 88e7cae6699..30863b610ec 100644
      // Per-game title override (Rename / Edit Title). A user-typed name that overrides
      // the basename-minus-extension display name everywhere (columns / recents / search /
      // Info) AND becomes the scraper search query so a corrected title can match. Stored
-@@ -3392,38 +4436,85 @@ private:
+@@ -3392,38 +4436,90 @@ private:
      void openHelpPage();                    // Settings > User Guide: scrollable, themed help page
      void scrapeOneSystem(int sysIdx);      // Game Systems editor action
      // One ROM of work, fully snapshotted so the worker never touches mXmbSystems.
@@ -29075,7 +29075,9 @@ index 88e7cae6699..30863b610ec 100644
 +    void usbApplyAsync(const std::string& mode);
 +    std::atomic<bool> mUsbApplying{false};    // apply worker running
 +    std::atomic<bool> mUsbOnline{false};      // cable present (power_supply usb online)
-+    std::atomic<int>  mMtpMediaPid{0};        // pinned MediaProvider module pid (0 = none)
++    std::atomic<int>  mMtpMediaPid{0};        // the pinned MTP host's pid (0 = none)
++    std::atomic<int>  mMtpMediaAdj{-700};     // its oom_score_adj before the pin, given back when it stops being the host
++    void mtpPinHost(int pid);                 // pin the MTP host (0 none), hand the one before back
 +    std::atomic<int64_t> mUsbLastApplyMs{0};  // last apply attempt, 0 = apply at the next tick
 +    std::atomic<int>  mUsbPlugGen{0};         // bumps on every plug change
 +    bool mUsbSeen = false;                 // the first tick has read the cable state
@@ -29084,10 +29086,13 @@ index 88e7cae6699..30863b610ec 100644
 +    usbguard::Cable mUsbCable;             // the cable flag, debounced
 +    usbguard::Watchdog mUsbWatch;          // the MTP watchdog's checks in a row
 +    void mtpActivityTick();                // MTP in use: wakelock, screen timeout, clocks (on the USB-C thread)
-+    usbguard::MtpCount mMtpCount;          // MTP's own threads' bytes (not the FUSE daemon's in the same process)
++    usbguard::MtpCount mMtpCount;          // MTP's own threads' bytes (not the other work's in the same process)
 +    usbguard::Activity mMtpActivity;
-+    int64_t mMtpLookMs = 0, mMtpLookFindMs = 0;   // pacing of mtpActivityTick and its /proc scan
++    int64_t mMtpLookMs = 0;                // pacing of mtpActivityTick
++    usbguard::HostSearch mMtpHostSearch;   // when it looks for the MTP host in /proc
 +    int mMtpLookPid = 0;                   // the MTP host it measures (0 none)
++    std::string mMtpLookName;              // that host's process name when it was found
++    bool mMtpLookByEndpoints = false;      // that host has the MTP function's endpoints open
 +    int64_t mMtpLookUpMs = 0;              // the last look that saw File Transfer up (0 never)
 +    int mMtpActiveShown = -1;              // what sys.gammaos.nano.mtp_active says (-1 not set by this process)
 +    usbguard::Stall mMtpStall;             // a transfer to the Cube that stopped for good: the functions set up again
@@ -29109,7 +29114,7 @@ index 88e7cae6699..30863b610ec 100644
      // scrape worker state
      std::mutex mScrapeMutex;
      bool mScrapeRunning = false;           // worker alive
-@@ -3432,9 +4523,26 @@ private:
+@@ -3432,9 +4528,26 @@ private:
      bool mScrapeDoneFlag = false;          // worker finished -> show summary
      int  mScrapeDone = 0, mScrapeTotal = 0, mScrapeHits = 0, mScrapeFail = 0;
      std::string mScrapeStatus;             // "System / Game" current line (under mutex)
@@ -29137,7 +29142,7 @@ index 88e7cae6699..30863b610ec 100644
      // Where scraped covers/fanart + index.json live. Default is internal storage; the Boxart
      // Folder setting (persist.gammaos.scraper.dir) moves it to any browsable folder, typically the
      // SD card. names.json (title overrides) always stays in the default internal dir.
-@@ -3444,11 +4552,16 @@ private:
+@@ -3444,11 +4557,16 @@ private:
      bool mScrapeDirAvail = true;           // the configured folder is reachable (external storage mounted)
      int64_t mScrapeDirPollMs = 0;          // availability probe throttle (once a second, uptime)
      std::string mScrapeMoveSrc, mScrapeMoveDst;   // relocation in flight: old/new folder ("" = none)
@@ -29154,7 +29159,7 @@ index 88e7cae6699..30863b610ec 100644
      void scrapeMoveThreadFunc(std::vector<std::pair<std::string, ScrapeEntry>> entries,
                                std::string src, std::string dst);
      void gsOpenClearArtConfirm();          // Game Systems editor: Clear Boxart confirm (theme key 49)
-@@ -3457,8 +4570,11 @@ private:
+@@ -3457,8 +4575,11 @@ private:
      // cartridge icon, freed when leaving the Game category and on sleep/occlusion.
      // ar = width/height. pixel = a PICO-8 cart label: 128x128 pixel art uploaded NEAREST, drawn at an
      // integer multiple of its size (cartPixelSize) so every cart pixel stays square.
@@ -29167,7 +29172,7 @@ index 88e7cae6699..30863b610ec 100644
      bool mScrapeBoxartOn = false;        // per-frame cache of scraperBoxartEnabled()
      bool mNdsTileIcon = false;           // per-frame cache of persist.gammaos.nano.nds.tileicon (DS Icons On Tiles)
      // Data-loss guards: a loader sets its flag true when the on-disk file EXISTS but could not be
-@@ -3543,36 +4659,19 @@ private:
+@@ -3543,36 +4664,19 @@ private:
      // entry; open()/play() on first track play.
      NanoAudioPlayer mMusicPlayer;
  
@@ -29210,7 +29215,7 @@ index 88e7cae6699..30863b610ec 100644
      NanoAudioPlayer mAmbiancePlayer;
      std::atomic<bool> mAmbiancePlaying{false};
      void ndsAmbianceTick(bool wantOnHome);   // per-frame: start/loop/stop the carousel ambiance
-@@ -3669,6 +4768,7 @@ private:
+@@ -3669,6 +4773,7 @@ private:
      // machine driving a dedicated headless decoder (never mVideoTest) one video at a time across
      // frames. Gated hard on "no live decoder" - the SoC has ONE HW video decoder (see wpVideoTick).
      void videoThumbTick();                                     // render thread, GL current: advance the auto-thumb machine one step
@@ -29218,7 +29223,7 @@ index 88e7cae6699..30863b610ec 100644
      void videoThumbEnqueueMissing();                           // after a drain: queue every fresh video with no 'v' poster on disk
      void videoThumbAbandon();                                  // cancel + async-free the headless decoder + reset to IDLE (decoder contended)
      enum VidThumbState { VT_IDLE = 0, VT_OPENING, VT_WAIT_FRAME, VT_CLOSE };
-@@ -3908,6 +5008,8 @@ private:
+@@ -3908,6 +5013,8 @@ private:
      void drawAssCue(const VidCue& c, float W, float H, int prX, int prY,
                      float sx, float sy, bool scaledBorder, float et);   // positioned/coloured ASS cue
      std::vector<std::string> wrapTextToWidth(const std::string& s, float fs, float maxW);   // greedy word-wrap (keeps \n)
@@ -29227,7 +29232,7 @@ index 88e7cae6699..30863b610ec 100644
      // ASS header + per-event parse (static: pure logic, no member state; access the private nested
      // VidCue/VidSubTrk/AssStyle types). parseAssHeader runs at track build (render thread);
      // parseAssEvent runs on the lazy-cue worker thread from a value-copied style snapshot.
-@@ -3981,7 +5083,6 @@ private:
+@@ -3981,7 +5088,6 @@ private:
      std::vector<std::string> mVidSubOpts;
      int   mVidSubSel = 0;
      bool  mVidPanelTouch = false;           // panel opened by a screen tap -> enlarge icons
@@ -29235,7 +29240,7 @@ index 88e7cae6699..30863b610ec 100644
      // Debounced touch scrub: NanoAudioPlayer::seek() joins+restarts the decode thread
      // (heavy, blocking on the render thread), so a live drag that seeks every move
      // freezes the render heartbeat and trips the 8s watchdog. Instead the drag only
-@@ -4002,11 +5103,13 @@ private:
+@@ -4002,11 +5108,13 @@ private:
      void drawVideoPanel(float closeT);      // render the panel (closeT>=0 drives close anim)
      // Shared XMB-style media option dialog (video + photo option lists): a solid dark
      // rounded panel centred on screen with a title + touch-capable rows. One look/behaviour
@@ -29252,7 +29257,7 @@ index 88e7cae6699..30863b610ec 100644
      GLuint vidIcon(int n);                  // load+cache a videoplayer icon (NanoMenuPS3Icons.cpp)
      float  vidIconAR(int n);                // cached aspect ratio (w/h)
      std::map<int, GLuint> mVidIconCache;
-@@ -4053,6 +5156,7 @@ private:
+@@ -4053,6 +5161,7 @@ private:
      bool  mVidSceneClosing = false;
      int   mVidSceneSel = 0;
      int   mVidSceneSelPrev = 0;
@@ -29260,7 +29265,7 @@ index 88e7cae6699..30863b610ec 100644
      float mVidSceneAnimStart = -1.0f;       // open fade start
      float mVidSceneCloseStart = -1.0f;
      float mVidSceneFocusStart = -1.0f;      // selection-change ease start
-@@ -4111,6 +5215,7 @@ private:
+@@ -4111,6 +5220,7 @@ private:
      void mpNext();
      void mpPrev();
      void musicTick();                  // per-frame: auto-advance on EOS + fades
@@ -29268,7 +29273,7 @@ index 88e7cae6699..30863b610ec 100644
      bool mpIsOpening() const;          // a track/station is loading (for the open spinner)
      float mMpOpenStartT = 0.0f;        // when the current open began (spinner delay + spin)
      bool mMpOpening = false;           // an OpenPlay was issued and audio has not started/failed yet.
-@@ -4159,10 +5264,6 @@ private:
+@@ -4159,10 +5269,6 @@ private:
      bool   mMpSeekPending = false;
      double mMpSeekTarget = 0.0;        // desired position (seconds) while scrubbing
      float  mMpSeekInputT = 0.0f;       // mEffectTime of the last scrub press
@@ -29279,7 +29284,7 @@ index 88e7cae6699..30863b610ec 100644
      // Async audio-control worker: NanoAudio control ops (play/pause/stop/seek/open)
      // can block on the audio server / codec; running them on the render thread risks
      // a watchdog abort or a hang. The render thread enqueues a command (cheap) and a
-@@ -4441,6 +5542,7 @@ private:
+@@ -4441,6 +5547,7 @@ private:
      int  gsearchResultAtVisRow(int visRow) const;  // result index at a visual row, -1 for a header/oob
      void renderGlobalSearch();    // draw the overlay (returns nothing; caller gates on mGSearchActive)
      void gsearchTouch();          // DSi theme: tap a result row to select+activate, tap Back to cancel
@@ -29287,7 +29292,7 @@ index 88e7cae6699..30863b610ec 100644
  
      // VIDEO (R4) - the HW decoder instance for the player. Lazily created in
      // openVideoPlayer, fully torn down in closeVideoPlayer/videoTick so an idle launcher
-@@ -4507,7 +5609,6 @@ private:
+@@ -4507,7 +5614,6 @@ private:
      int  mPhotoGridCursor = 0;
      int  mPhotoGridTop = 0;               // top visible row (scroll, kept in sync with the pixel scroll)
      float mPhotoGridScrollY = 0.0f;       // smooth pixel scroll (finger-driven; source of truth for the render)
@@ -29295,7 +29300,7 @@ index 88e7cae6699..30863b610ec 100644
      std::string mPhotoGridTitle;
      float mPhotoGridAnim = 0.0f;          // open fade-in
      float mPhotoGridFocusStart = -1.0f;   // focus grow tween start
-@@ -4747,6 +5848,7 @@ private:
+@@ -4747,6 +5853,7 @@ private:
      void   ccPollBottomAppExit();          // watch the launched bottom app; clear + return to CC on exit
      void   ccEndBottomApp(bool stopApp);   // tear down bottom-app state (force-stop optional), restore drop_input
      bool   ccDrainBottomTouch();           // drain the BOTTOM digitizer; true if a touch-DOWN occurred this poll
@@ -29303,7 +29308,7 @@ index 88e7cae6699..30863b610ec 100644
      bool   ccPollTopTapDown();             // drain the TOP digitizer (gt9xx-1); true if a touch-DOWN occurred
      // Controller-focus pin: point sys.gammaos.nano.focus.display at the panel that should own the gamepad.
      // The Control Center itself never takes focus (it is touch-only); the pin is the top panel whenever the
-@@ -4790,8 +5892,9 @@ private:
+@@ -4790,8 +5897,9 @@ private:
          int   w = -1, h = -1;         // panel size -> layout scale (resize forces a rebuild)
          uint8_t tile[8] = {0};        // per-tile ccActState() 0/1/2 (bg + icon colour + shape + perf label)
          int   wday = -1, mday = -1;   // clock date "MON 20"
@@ -29314,7 +29319,7 @@ index 88e7cae6699..30863b610ec 100644
              for (int i = 0; i < 8; i++) if (tile[i] != o.tile[i]) return false;
              return true;
          }
-@@ -4804,7 +5907,8 @@ private:
+@@ -4804,7 +5912,8 @@ private:
      void   ccEnsureStaticCache();          // (re)bake the static layers when the signature changes
      void   ccFreeStaticCache();            // delete the FBO + texture (teardown / GPU failure)
      void  pspClockPollInput();
@@ -29324,7 +29329,7 @@ index 88e7cae6699..30863b610ec 100644
      void  pspClockPollTilt(bool active);       // accel -> smoothed mPspTilt* parallax (gyro peek)
      float pspClockTextFade() const;            // smoothed XMB-text alpha multiplier (5.4)
      float pspClockChromeFade() const;          // whole-canvas backstop opacity (5.5, window 0.58..0.72)
-@@ -4915,6 +6019,9 @@ private:
+@@ -4915,6 +6024,9 @@ private:
      // it red) and beveled into a normal map for the XMB glass relight. Lazily built + cached.
      GLuint mHeartIconTex = 0, mHeartNmapTex = 0;
      void   ensureHeartIcon();               // build mHeartIconTex + mHeartNmapTex once
@@ -29334,7 +29339,7 @@ index 88e7cae6699..30863b610ec 100644
      GLuint gpGlassNmap(bool round, float wpx, float hpx);    // cached bevel nmap for a gamepad-tester button shape
      // Resolve a system iconRef (builtin:/retroarch:/core:/file:) to a (colour
      // tex, glass bevel nmap) pair, cached by ref string. See NanoMenuPS3Icons.cpp.
-@@ -4935,11 +6042,14 @@ private:
+@@ -4935,11 +6047,14 @@ private:
          std::vector<std::string> activePaths;
          std::string activePath;
          bool valid;              // true if scan found at least one path
@@ -29349,7 +29354,7 @@ index 88e7cae6699..30863b610ec 100644
      void bgScanThreadFunc();                  // the thread entry point
  
      // Settings column. Pinned as the leftmost XMB column at sentinel index -2.
-@@ -4998,7 +6108,6 @@ private:
+@@ -4998,7 +6113,6 @@ private:
      bool   mPs3WizActive = false;
      int    mPs3WizExit = 0;               // on close: +1 completed/forward, -1 cancelled/back (for the setup step)
      bool   mSetupNetWizSeen = false;      // setup-wizard tracking of the network step's wizard
@@ -29357,7 +29362,7 @@ index 88e7cae6699..30863b610ec 100644
      int    mPs3WizId = 0;                 // current screen (WizScreen enum, file-local)
      std::vector<int> mPs3WizStack;        // back stack of screen ids
      int    mPs3WizSel = 0;                // chooser/list selection
-@@ -5008,6 +6117,8 @@ private:
+@@ -5008,6 +6122,8 @@ private:
      int    mPs3WizSlideDir = 1;           // +1 forward (enter from right), -1 back
      float  mPs3WizSlideStart = 0.0f;      // mEffectTime at the start of the slide
      float  mPs3WizScreenStart = 0.0f;     // mEffectTime when the current screen opened
@@ -29366,7 +29371,7 @@ index 88e7cae6699..30863b610ec 100644
      int    mPs3WizTextField = 0;          // which value the open OSK is editing (WizField)
      std::string mPs3WizFieldError;        // inline validation message under the current text field (red)
      // Collected values (mirror web wizState.values):
-@@ -5029,8 +6140,7 @@ private:
+@@ -5029,8 +6145,7 @@ private:
                                          // a new OSK from inside the old OSK's callback)
      // Wizard lifecycle + render (NanoMenuPS3Menu.cpp).
      void startNetWizard();
@@ -29376,7 +29381,7 @@ index 88e7cae6699..30863b610ec 100644
      void openInternetBrowser();
      void openInternetSearch();
      void openGoToUrl();                  // OSK prefilled https:// -> launch the typed URL
-@@ -5053,7 +6163,6 @@ private:
+@@ -5053,7 +6168,6 @@ private:
      void renderNdsNetWizardBody(float rx, float ry, float rw, float rh);
      void ndsWizTouch();                   // DSi wizard bottom-panel touch: tap rows / Yes-No / Back-OK-Search bar
      void renderMinimaNetWizardBody(float rx, float ry, float rw, float rh);   // Minima-styled Wi-Fi/BT wizard
@@ -29384,7 +29389,7 @@ index 88e7cae6699..30863b610ec 100644
  
      // Bluetooth sub-screen state
      std::vector<BtDevEntry> mBtEntries;
-@@ -5086,6 +6195,7 @@ private:
+@@ -5086,6 +6200,7 @@ private:
      std::string mBtWizInPasskey;              // inbound passkey to display for confirmation
      std::atomic<bool> mBtWizRadioOn{true};    // cached real radio state (dumpsys enabled:)
      std::atomic<bool> mBtWizToggling{false};  // a radio enable/disable is settling
@@ -29392,7 +29397,7 @@ index 88e7cae6699..30863b610ec 100644
      float mBtWizManageRefreshT = -999.0f;     // last live-refresh time while sitting on Manage
      void btWizToggleRadioAsync(bool on);      // enable/disable the radio + settle + refresh
  
-@@ -5168,6 +6278,7 @@ private:
+@@ -5168,6 +6283,7 @@ private:
      int   mTouchMinX = 0, mTouchMaxX = 0;   // digitizer X range (max<=min = unread)
      int   mTouchMinY = 0, mTouchMaxY = 0;   // digitizer Y range
      int   mTouchRawX = -1, mTouchRawY = -1; // last raw ABS_MT position (slot 0)
@@ -29400,7 +29405,7 @@ index 88e7cae6699..30863b610ec 100644
      bool  mTouchDown = false, mTouchWasDown = false;
      // Mouse/keyboard support for the nano UI. The cursor is accumulated from EV_REL in
      // logical-pixel space and drawn on top each frame; a left click is routed through the
-@@ -5176,35 +6287,89 @@ private:
+@@ -5176,35 +6292,89 @@ private:
      bool    mCursorVisible = false;             // shown while recently moved/clicked
      int64_t mLastPointerMs = 0;                 // last pointer activity (auto-hide timer)
      bool    mTouchFromPointer = false;          // current touch frame is a mouse click, not a finger
@@ -29506,7 +29511,7 @@ index 88e7cae6699..30863b610ec 100644
      std::vector<SearchResult> mSearchResults;
      int mSearchSelectedIndex;
      bool mSearchActive;        // Search results being displayed
-@@ -5229,7 +6394,11 @@ private:
+@@ -5229,7 +6399,11 @@ private:
      // font off EROFS every frame (a sustained decompress storm -> kernel OOM).
      // render() clears this at the top of each frame.
      bool mGlyphAtlasReset = false;
@@ -29518,7 +29523,7 @@ index 88e7cae6699..30863b610ec 100644
      // Currently-set atlas MIN_FILTER (texture-object state). setGlyphAtlasAA()
      // flips this to GL_LINEAR_MIPMAP_NEAREST only around the home-XMB menu
      // content and back to GL_LINEAR everywhere else, skipping redundant GL sets.
-@@ -5400,6 +6569,33 @@ private:
+@@ -5400,6 +6574,33 @@ private:
                                    // globe on black until ready so the one-time texture
                                    // load spike isn't charged against the 360ms fade
      int mTzSelOnOpen = 0;         // mTzSelected when the globe opened (restore on cancel)
@@ -29552,7 +29557,7 @@ index 88e7cae6699..30863b610ec 100644
      GLuint mPs3TzHeaderTex = 0;   // cached xmb_icon_022 colour texture (header glyph)
      // System Language picker (Settings -> System Settings -> System Language).
      bool mPs3LangActive = false;  // gates the XMB fullscreen language picker
-@@ -5425,6 +6621,136 @@ private:
+@@ -5425,6 +6626,136 @@ private:
      std::thread mSetupLogThread;
      std::mutex mSetupLogMutex;
      bool mSetupLogExitRequested;
@@ -37634,10 +37639,10 @@ index 00000000000..2e59fb0c5d9
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
-index 8c9eff8851b..d505329c525 100644
+index 8c9eff8851b..51577cc5252 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
-@@ -1,30 +1,63 @@
+@@ -1,30 +1,64 @@
 -// GammaOS Nano: the "MTP active" screen.
 +// GammaOS Nano: the USB mode, kept up in the background. Thimsy always uses File Transfer (MTP); the
 +// mode setters stay for the other modes the code supports (usbModeProp picks the mode).
@@ -37663,10 +37668,11 @@ index 8c9eff8851b..d505329c525 100644
 +// File Transfer is applied as a "rejig" (functions none, then mtp). A plain switch to mtp links the
 +// function but does not reliably start MtpService (measured on the RG DS Plus: the function appeared,
 +// the service count stayed 0); the none -> mtp toggle re-fires the USB_STATE broadcast that makes
-+// MediaProvider's MtpReceiver start MtpService, and it does so even when the media module process was
-+// reaped earlier (the broadcast re-launches it). After each rejig the media module process is pinned
-+// at oom_score_adj -1000 so the low memory killer never reaps it while MTP is on, and a watchdog
-+// re-rejigs if the process or the function disappears anyway.
++// MtpReceiver start MtpService, and it does so even when the host process was reaped earlier (the
++// broadcast re-launches it). The host is the process that runs MtpServer: on the RG Cube the MTP
++// app's, android.process.media; on other builds the MediaProvider module (usbguard::pickMtpHost).
++// After each rejig the host is pinned at oom_score_adj -1000 so the low memory killer never reaps
++// it while MTP is on, and a watchdog re-rejigs if the process or the function disappears anyway.
  //
  // USB presence is read from /sys/class/power_supply/usb/online; sys.usb.state is empty on this
 -// device so it is never used for that.
@@ -37714,7 +37720,7 @@ index 8c9eff8851b..d505329c525 100644
  
  namespace android {
  
-@@ -52,29 +85,38 @@ bool writeSmallFile(const char* path, const char* val) {
+@@ -52,29 +86,38 @@ bool writeSmallFile(const char* path, const char* val) {
      return n == (ssize_t)strlen(val);
  }
  
@@ -37763,17 +37769,137 @@ index 8c9eff8851b..d505329c525 100644
          std::string p = std::string("/config/usb_gadget/g1/configs/b.1/") + e->d_name;
          char tgt[256]; ssize_t n = readlink(p.c_str(), tgt, sizeof(tgt) - 1);
          if (n > 0) { tgt[n] = 0; if (strstr(tgt, "ffs.mtp")) { linked = true; break; } }
-@@ -98,6 +140,115 @@ int mtpMediaModulePid() {
-     return found;
+@@ -83,24 +126,230 @@ bool mtpFunctionLinked() {
+     return linked;
  }
  
-+// The process is the MediaProvider module.
-+bool mtpIsMediaModule(int pid) {
-+    if (pid <= 0) return false;
+-// pid of the MediaProvider module process that hosts MtpService, 0 when it is not running.
+-int mtpMediaModulePid() {
+-    DIR* d = opendir("/proc"); if (!d) return 0;
+-    int found = 0;
++// The name a process runs under (the first string of /proc/<pid>/cmdline) into buf; false when the
++// process is gone or has none (a kernel thread).
++bool procName(int pid, char* buf, size_t size) {
++    if (pid <= 0 || size < 2) return false;
 +    char p[64]; snprintf(p, sizeof p, "/proc/%d/cmdline", pid);
 +    int fd = open(p, O_RDONLY | O_CLOEXEC); if (fd < 0) return false;
-+    char buf[128] = {}; ssize_t n = read(fd, buf, sizeof(buf) - 1); close(fd);
-+    return n > 0 && strcmp(buf, "com.android.providers.media.module") == 0;
++    ssize_t n = read(fd, buf, size - 1); close(fd);
++    if (n <= 0) return false;
++    buf[n] = 0;
++    return true;
++}
++
++// The process has one of the MTP function's data endpoints open (usbguard::isMtpEndpoint). Read-only:
++// the links of its open files.
++bool mtpHoldsEndpoints(int pid) {
++    char dir[64]; snprintf(dir, sizeof dir, "/proc/%d/fd", pid);
++    DIR* d = opendir(dir); if (!d) return false;
++    bool holds = false;
++    char p[96], tgt[256];
++    while (dirent* e = holds ? nullptr : readdir(d)) {
++        if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
++        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
++        const ssize_t n = readlink(p, tgt, sizeof(tgt) - 1);
++        if (n <= 0) continue;
++        tgt[n] = 0;
++        if (usbguard::isMtpEndpoint(tgt)) holds = true;
++    }
++    closedir(d);
++    return holds;
++}
++
++// The process that runs MTP's server (usbguard::pickMtpHost), 0 none. byEndpoints: it has the MTP
++// function's endpoints open (else it stands in by its name: MtpServer has not opened them yet).
++struct MtpHost {
++    int pid = 0;
++    bool byEndpoints = false;
++    std::string name;
++};
++
++// One look for the MTP host: the processes with a host's name, and whether each has the endpoints
++// open. With scanAll, when none of those has them, every other process's open files are read until
++// one has (*scanned then). A scan of /proc's names, and the open files of a few processes; with
++// scanAll a few thousand links at most.
++MtpHost mtpFindHost(bool scanAll, bool* scanned) {
++    *scanned = false;
++    MtpHost h;
++    DIR* d = opendir("/proc");
++    if (!d) return h;
++    std::vector<usbguard::HostCandidate> found;
++    std::vector<int> others;
++    char name[128];
++    const int self = getpid();
+     while (dirent* e = readdir(d)) {
+         if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+-        std::string p = std::string("/proc/") + e->d_name + "/cmdline";
+-        int fd = open(p.c_str(), O_RDONLY | O_CLOEXEC); if (fd < 0) continue;
+-        char buf[128] = {}; ssize_t n = read(fd, buf, sizeof(buf) - 1); close(fd);
+-        if (n > 0 && strcmp(buf, "com.android.providers.media.module") == 0) { found = atoi(e->d_name); break; }
++        const int pid = atoi(e->d_name);
++        if (!procName(pid, name, sizeof name)) continue;
++        if (strcmp(name, usbguard::kMtpAppProcess) == 0 || strcmp(name, usbguard::kMediaModuleProcess) == 0) {
++            usbguard::HostCandidate c;
++            c.pid = pid;
++            c.name = name;
++            c.endpoints = mtpHoldsEndpoints(pid);
++            found.push_back(c);
++        } else if (scanAll && pid != self) {
++            others.push_back(pid);
++        }
+     }
+     closedir(d);
+-    return found;
++    bool any = false;
++    for (const usbguard::HostCandidate& c : found) any = any || c.endpoints;
++    if (scanAll && !any) {
++        *scanned = true;
++        for (const int pid : others) {
++            if (!mtpHoldsEndpoints(pid)) continue;
++            usbguard::HostCandidate c;
++            c.pid = pid;
++            c.endpoints = true;
++            if (procName(pid, name, sizeof name)) c.name = name;
++            found.push_back(c);
++            break;
++        }
++    }
++    h.pid = usbguard::pickMtpHost(found);
++    for (const usbguard::HostCandidate& c : found)
++        if (c.pid == h.pid) {
++            h.byEndpoints = c.endpoints;
++            h.name = c.name;
++        }
++    return h;
+ }
+ 
+-// Pin (or restore) the media module's OOM priority. -1000 is OOM_SCORE_ADJ_MIN: neither the kernel
+-// OOM killer nor lmkd will reap it. -700 is what the framework gives it (a persistent process).
+-void mtpSetMediaModuleAdj(int pid, int adj) {
++// The MTP host found by name only, without the full scan (the apply worker and the watchdog).
++MtpHost mtpFindHost() {
++    bool scanned = false;
++    return mtpFindHost(false, &scanned);
++}
++
++// The process still runs under the name it had when it was found as the host (not ended, its pid
++// not used again by another process).
++bool mtpSameHost(int pid, const std::string& name) {
++    char now[128];
++    return pid > 0 && procName(pid, now, sizeof now) && name == now;
++}
++
++// Android's app freezer froze the process (its cgroup's cgroup.freeze is 1). A frozen MTP host
++// answers nothing until it is thawed. Read-only, for the log.
++bool mtpHostFrozen(int pid) {
++    char p[64], buf[512];
++    snprintf(p, sizeof p, "/proc/%d/cgroup", pid);
++    int fd = open(p, O_RDONLY | O_CLOEXEC); if (fd < 0) return false;
++    ssize_t n = read(fd, buf, sizeof(buf) - 1); close(fd);
++    if (n <= 0) return false;
++    buf[n] = 0;
++    const std::string path = usbguard::cgroupV2Path(buf);
++    std::string v;
++    return !path.empty() && readSmallFile(("/sys/fs/cgroup" + path + "/cgroup.freeze").c_str(), v) && v == "1";
 +}
 +
 +// A whole small /proc file (a stat line, meminfo) into buf; false when unreadable.
@@ -37791,7 +37917,7 @@ index 8c9eff8851b..d505329c525 100644
 +    return got > 0;
 +}
 +
-+// MTP's threads in the host process (usbguard::isMtpThread; the FUSE daemon's and the others are
++// MTP's threads in the host process (usbguard::isMtpThread; the threads of the other work there are
 +// skipped after their name), with their counts from /proc/<pid>/task/<tid>/io, and whether one of
 +// them waits on storage (state D: a write the card has not taken yet, a FUSE request). False when the
 +// task list is unreadable.
@@ -37835,12 +37961,13 @@ index 8c9eff8851b..d505329c525 100644
 +    return readProcFile("/proc/meminfo", mem, sizeof mem) && usbguard::meminfoPendingKb(mem) >= usbguard::kPendingKb;
 +}
 +
-+// The storage files the MTP host has open for writing (the file a computer sends goes there), below
-+// FUSE only (usbguard::isStoragePath): a stat of a FUSE file could wait on the stuck host itself.
-+// The host is the media module, whose /storage is the storage below FUSE (its own mount namespace),
-+// so its links read /storage/...; the link text is only a filter. The stat follows the fd link to
-+// the open file itself and walks no path. Read-only, from /proc: the fd links, their flags and the
-+// files' sizes and times.
++// The storage files the MTP host has open for writing (the file a computer sends goes there), looked
++// at below FUSE only (usbguard::storageLookPath): a stat of a FUSE file could wait on a stuck FUSE
++// daemon. The MTP app's process (android.process.media) has FUSE at /storage, so a /storage/... link
++// is looked at by its path below FUSE (/data/media/<user>/..., /mnt/media_rw/<volume>/...), the same
++// file the MediaProvider module's /storage names. A link that is below FUSE already is looked at
++// through the fd link, which walks no path. Read-only, from /proc: the fd links, their flags, and
++// the files' sizes and times.
 +std::vector<usbguard::OpenFile> mtpHostWriteFiles(int pid) {
 +    std::vector<usbguard::OpenFile> out;
 +    char dir[64];
@@ -37851,20 +37978,21 @@ index 8c9eff8851b..d505329c525 100644
 +    clock_gettime(CLOCK_REALTIME, &wall);
 +    const int64_t nowMs = (int64_t)wall.tv_sec * 1000 + wall.tv_nsec / 1000000;
 +    char p[96], tgt[512], info[512];
++    std::string lower;
 +    while (dirent* e = readdir(d)) {
 +        if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
 +        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
 +        const ssize_t n = readlink(p, tgt, sizeof(tgt) - 1);
-+        if (n <= 0) continue;
++        if (n <= 0 || n >= (ssize_t)sizeof(tgt) - 1) continue;   // none, or cut short
 +        tgt[n] = 0;
-+        if (!usbguard::isStoragePath(tgt)) continue;
++        if (!usbguard::storageLookPath(tgt, lower)) continue;
 +        char ip[96];
 +        snprintf(ip, sizeof ip, "/proc/%d/fdinfo/%s", pid, e->d_name);
 +        if (!readProcFile(ip, info, sizeof info)) continue;
 +        const char* fl = strstr(info, "flags:");
 +        if (!fl || (strtol(fl + 6, nullptr, 8) & O_ACCMODE) == O_RDONLY) continue;
 +        struct stat st;
-+        if (stat(p, &st) != 0 || !S_ISREG(st.st_mode)) continue;
++        if (stat(lower.empty() ? p : lower.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
 +        usbguard::OpenFile f;
 +        f.key = ((uint64_t)st.st_dev << 40) ^ (uint64_t)st.st_ino;
 +        f.size = st.st_size;
@@ -37876,13 +38004,32 @@ index 8c9eff8851b..d505329c525 100644
 +    return out;
 +}
 +
- // Pin (or restore) the media module's OOM priority. -1000 is OOM_SCORE_ADJ_MIN: neither the kernel
- // OOM killer nor lmkd will reap it. -700 is what the framework gives it (a persistent process).
- void mtpSetMediaModuleAdj(int pid, int adj) {
-@@ -108,183 +259,699 @@ void mtpSetMediaModuleAdj(int pid, int adj) {
++// Pin (or restore) the MTP host's OOM priority. -1000 is OOM_SCORE_ADJ_MIN: neither the kernel OOM
++// killer nor lmkd will reap it. NanoMenu::mtpPinHost keeps the value it had before.
++constexpr int kPinnedAdj = -1000;
++constexpr int kPersistentAdj = -700;   // what the framework gives a persistent process
++void mtpSetHostAdj(int pid, int adj) {
+     if (pid <= 0) return;
+     char p[64], v[16];
+     snprintf(p, sizeof p, "/proc/%d/oom_score_adj", pid);
+@@ -108,183 +357,745 @@ void mtpSetMediaModuleAdj(int pid, int adj) {
      writeSmallFile(p, v);
  }
  
++// The process's OOM priority now; false when unreadable.
++bool mtpHostAdj(int pid, int* adj) {
++    if (pid <= 0) return false;
++    char p[64];
++    snprintf(p, sizeof p, "/proc/%d/oom_score_adj", pid);
++    std::string v;
++    if (!readSmallFile(p, v) || v.empty()) return false;
++    char* end = nullptr;
++    const long a = strtol(v.c_str(), &end, 10);
++    if (!end || *end) return false;
++    *adj = (int)a;
++    return true;
++}
++
 +// File Transfer whenever a computer is connected. Thimsy has no USB Settings row, so a mode stored by
 +// an older build (persist.gammaos.nano.usb_mode) is not kept.
 +std::string usbModeProp() {
@@ -37976,8 +38123,8 @@ index 8c9eff8851b..d505329c525 100644
 +    ALOGI("usb: applying %s", mode.c_str());
 +    const int plugGen = mUsbPlugGen;
 +    std::thread([this, mode, plugGen] {
-+        const int prevPid = mMtpMediaPid.exchange(0);
 +        bool ok = true;
++        int hostPid = 0;
 +        if (mode == "mtp") {
 +            ok = false;
 +            // Not once the port turns USB host (a dock swapping roles): there is no gadget to set up.
@@ -37987,14 +38134,13 @@ index 8c9eff8851b..d505329c525 100644
 +                (void)system("gammaos-net usb none 2>/dev/null");
 +                usleep(1500 * 1000);
 +                (void)system("gammaos-net usb mtp 2>/dev/null");
-+                // The gadget re-enumerates and MediaProvider's receiver launches MtpService; give it
-+                // up to ~10 s, polling for both the linked function and a live host process.
++                // The gadget re-enumerates and MtpReceiver launches MtpService; give it up to ~10 s,
++                // polling for both the linked function and a live host process (mtpFindHost).
 +                for (int i = 0; i < 40 && mUsbOnline && mUsbRoleOk; i++) {
 +                    usleep(250 * 1000);
-+                    const int pid = mtpMediaModulePid();
++                    const int pid = mtpFindHost().pid;
 +                    if (pid > 0 && mtpFunctionLinked()) {
-+                        mtpSetMediaModuleAdj(pid, -1000);
-+                        mMtpMediaPid = pid; ok = true; break;
++                        hostPid = pid; ok = true; break;
 +                    }
                  }
 +                if (!ok) ALOGW("usb: mtp attempt %d did not bring MTP up", attempt + 1);
@@ -38004,56 +38150,35 @@ index 8c9eff8851b..d505329c525 100644
 +            ok = system(("gammaos-net usb " + mode + " 2>/dev/null").c_str()) == 0;
 +        } else {
 +            ok = false;
-         }
--        {
--            std::lock_guard<std::mutex> lk(mMtpMutex);
--            if (ok) { mMtpStatus = trDyn("MTP is active"); mMtpFailed = false; }
--            else    { mMtpStatus = trDyn("MTP could not be started"); mMtpFailed = true; }
-+        // Hand a host this pinned back to the framework's own priority once MTP no longer needs it,
-+        // but only if it is still the one alive at -1000 (a restarted host is already the
-+        // framework's to manage).
-+        if (prevPid > 0 && prevPid != mMtpMediaPid) {
-+            char p[64]; snprintf(p, sizeof p, "/proc/%d/oom_score_adj", prevPid);
-+            std::string cur; if (readSmallFile(p, cur) && cur == "-1000") mtpSetMediaModuleAdj(prevPid, -700);
-         }
--        mMtpLastRejigMs = mtpNowMs();
--        mMtpRejigging = false;
--        mDisplayDirty = true;
++        }
++        // The host pinned while MTP is up; one pinned before and no longer the host is handed back.
++        mtpPinHost(hostPid);
 +        // Only a mode that took, and only for the connection it was applied on: an unplug while this
 +        // ran reset the gadget again.
 +        if (ok && plugGen == mUsbPlugGen) property_set("sys.gammaos.nano.usb_applied", mode.c_str());
 +        mUsbLastApplyMs = mtpNowMs();
 +        mUsbApplying = false;
 +        ALOGI("usb: %s %s", mode.c_str(), ok ? "applied" : "could not be applied");
-     }).detach();
- }
- 
--void NanoMenu::openMtpScreen() {
--    if (mMtpActive) return;
--    mMtpActive = true;
--    mMtpUsbConnected = mtpUsbOnline();
--    mMtpPollFrames = 0;
--    mMtpMediaPid = 0;
--    { std::lock_guard<std::mutex> lk(mMtpMutex); mMtpStatus.clear(); mMtpFailed = false; }
--    cancelPendingLaunch();
--    mDisplayDirty = true;
--    mtpRejigAsync("screen opened");
--}
--
--// Back / B: the only way out. Stops the transfer (charge-only), lets the host be reaped again.
--void NanoMenu::closeMtpScreen() {
--    if (!mMtpActive) return;
--    mMtpActive = false;
--    mMtpGen++;                       // a worker still polling stops caring
--    const int pid = mMtpMediaPid; mMtpMediaPid = 0; mMtpMissCount = 0;
--    std::thread([pid] {
--        (void)system("gammaos-net usb none 2>/dev/null");
--        // Hand the host back to the framework's own priority, but only the process this screen
--        // pinned and only if it is still the one alive at -1000 (a restarted host is already the
--        // framework's to manage).
--        if (pid > 0) {
--            char p[64]; snprintf(p, sizeof p, "/proc/%d/oom_score_adj", pid);
--            std::string cur; if (readSmallFile(p, cur) && cur == "-1000") mtpSetMediaModuleAdj(pid, -700);
++    }).detach();
++}
++
++// Pin the MTP host at -1000 (pid 0: no host). A host pinned before that is no longer the host gets
++// back the priority it had before the pin, but only while it is still at -1000 (a restarted host is
++// already the framework's to manage). The apply worker and the watchdog call it, never at once (the
++// watchdog waits while a mode is applied).
++void NanoMenu::mtpPinHost(int pid) {
++    const int prev = mMtpMediaPid.load();
++    int adj = 0;
++    if (prev > 0 && prev != pid && mtpHostAdj(prev, &adj) && adj == kPinnedAdj)
++        mtpSetHostAdj(prev, mMtpMediaAdj.load());
++    if (pid > 0) {
++        // The value before the pin; not known when it is pinned already (a Nano that ended pinned it).
++        if (pid != prev) mMtpMediaAdj = mtpHostAdj(pid, &adj) && adj != kPinnedAdj ? adj : kPersistentAdj;
++        mtpSetHostAdj(pid, kPinnedAdj);
++    }
++    mMtpMediaPid = pid;
++}
++
 +// The USB-C port's power role for a monitor (NanoTypec.cpp), checked twice a second by whichever
 +// Nano process holds the lock, so the home and the overlay never both write the port. The state is
 +// in sys.gammaos.nano.typec, so the process that takes the lock over carries on with it.
@@ -38135,7 +38260,11 @@ index 8c9eff8851b..d505329c525 100644
 +            const std::string n = e->d_name;
 +            if (n[0] == '.' || n.compare(0, 3, "usb") == 0 || n.find(':') != std::string::npos) continue;
 +            if (readSmallFile(("/sys/bus/usb/devices/" + n + "/bDeviceClass").c_str(), s) && s == "09") hub = true;
-+        }
+         }
+-        {
+-            std::lock_guard<std::mutex> lk(mMtpMutex);
+-            if (ok) { mMtpStatus = trDyn("MTP is active"); mMtpFailed = false; }
+-            else    { mMtpStatus = trDyn("MTP could not be started"); mMtpFailed = true; }
 +        closedir(d);
 +    }
 +    return hub;
@@ -38184,27 +38313,40 @@ index 8c9eff8851b..d505329c525 100644
 +            dockTick();
 +            usleep(500 * 1000);
          }
+-        mMtpLastRejigMs = mtpNowMs();
+-        mMtpRejigging = false;
+-        mDisplayDirty = true;
      }).detach();
--    showXmbMessage(trDyn("USB: Charge Only"), trDyn("File transfer is switched off"), 240);
--    mDisplayDirty = true;
  }
  
--// Called from the main loop every iteration while the screen is up (NOT from the render pass:
--// the home idles at 10 fps and the DSi theme can skip render() entirely when idle, so this is
--// paced on the wall clock): cable edge detection at 4 Hz and the service watchdog every 3 s.
--void NanoMenu::mtpTick() {
+-void NanoMenu::openMtpScreen() {
+-    if (mMtpActive) return;
+-    mMtpActive = true;
+-    mMtpUsbConnected = mtpUsbOnline();
+-    mMtpPollFrames = 0;
+-    mMtpMediaPid = 0;
+-    { std::lock_guard<std::mutex> lk(mMtpMutex); mMtpStatus.clear(); mMtpFailed = false; }
+-    cancelPendingLaunch();
+-    mDisplayDirty = true;
+-    mtpRejigAsync("screen opened");
+-}
+-
+-// Back / B: the only way out. Stops the transfer (charge-only), lets the host be reaped again.
+-void NanoMenu::closeMtpScreen() {
 -    if (!mMtpActive) return;
+-    mMtpActive = false;
+-    mMtpGen++;                       // a worker still polling stops caring
+-    const int pid = mMtpMediaPid; mMtpMediaPid = 0; mMtpMissCount = 0;
+-    std::thread([pid] {
+-        (void)system("gammaos-net usb none 2>/dev/null");
+-        // Hand the host back to the framework's own priority, but only the process this screen
+-        // pinned and only if it is still the one alive at -1000 (a restarted host is already the
+-        // framework's to manage).
+-        if (pid > 0) {
+-            char p[64]; snprintf(p, sizeof p, "/proc/%d/oom_score_adj", pid);
+-            std::string cur; if (readSmallFile(p, cur) && cur == "-1000") mtpSetMediaModuleAdj(pid, -700);
 +void NanoMenu::typecTick() {
-     const int64_t now = mtpNowMs();
--    if (now - mMtpLastPollMs < 250) return;
--    mMtpLastPollMs = now;
--    mMtpPollFrames++;   // 4 Hz counter, drives the spinner dots
--    const bool on = mtpUsbOnline();
--    if (on != mMtpUsbConnected) {
--        mMtpUsbConnected = on;
--        mDisplayDirty = true;
--        if (on) mtpRejigAsync("cable connected");
--        else { std::lock_guard<std::mutex> lk(mMtpMutex); mMtpStatus.clear(); }
++    const int64_t now = mtpNowMs();
 +    if (!mTypecBootDone) {   // not while the boot is still bringing USB up
 +        char bc[PROPERTY_VALUE_MAX] = {};
 +        property_get("sys.boot_completed", bc, "0");
@@ -38292,7 +38434,7 @@ index 8c9eff8851b..d505329c525 100644
 +        if (!writeSmallFile((port + "/port_type").c_str(), r.write)) {
 +            ALOGW("typec: port_type dual not written; trying again");
 +            return;
-+        }
+         }
 +        writeSmallFile("/sys/power/wake_unlock", "nano_typec");
 +    }
 +    if (r.log) ALOGI("typec: %s (%s)", r.log, mTypecPort.c_str());
@@ -38348,9 +38490,16 @@ index 8c9eff8851b..d505329c525 100644
 +        }
 +        if (err) ALOGW("prswap: power_role sink: %s", strerror(err));
 +        else ALOGI("prswap: power_role sink written");
-+    }).detach();
-+}
-+
+     }).detach();
+-    showXmbMessage(trDyn("USB: Charge Only"), trDyn("File transfer is switched off"), 240);
+-    mDisplayDirty = true;
+ }
+ 
+-// Called from the main loop every iteration while the screen is up (NOT from the render pass:
+-// the home idles at 10 fps and the DSi theme can skip render() entirely when idle, so this is
+-// paced on the wall clock): cable edge detection at 4 Hz and the service watchdog every 3 s.
+-void NanoMenu::mtpTick() {
+-    if (!mMtpActive) return;
 +// The dock notices (NanoTypec.cpp, noticeStep): why a dock gives no picture, in plain words. Read-only:
 +// the typec class, the DRM connectors and the USB devices. The state is in sys.gammaos.nano.docknotice,
 +// so each notice shows once per plug-in even when another Nano process takes over; the render thread
@@ -38406,7 +38555,17 @@ index 8c9eff8851b..d505329c525 100644
 +// resident overlay parks behind apps): cable edges at 4 Hz, a failed apply retried every 5 s, and
 +// for MTP the host watchdog every 3 s.
 +void NanoMenu::usbModeTick() {
-+    const int64_t now = mtpNowMs();
+     const int64_t now = mtpNowMs();
+-    if (now - mMtpLastPollMs < 250) return;
+-    mMtpLastPollMs = now;
+-    mMtpPollFrames++;   // 4 Hz counter, drives the spinner dots
+-    const bool on = mtpUsbOnline();
+-    if (on != mMtpUsbConnected) {
+-        mMtpUsbConnected = on;
+-        mDisplayDirty = true;
+-        if (on) mtpRejigAsync("cable connected");
+-        else { std::lock_guard<std::mutex> lk(mMtpMutex); mMtpStatus.clear(); }
+-        return;
 +    if (now - mUsbLastPollMs < 250) return;
 +    mUsbLastPollMs = now;
 +    // A dock notice from the USB-C thread (noticeTick); not over a game launch that is waiting.
@@ -38422,54 +38581,6 @@ index 8c9eff8851b..d505329c525 100644
 +            && !(mtpUsbOnline() && defaultServiceManager()->checkService(String16("usb")) != nullptr))
 +            return;
 +        mUsbBootDone = true;
-+    }
-+    const bool raw = mtpUsbOnline();
-+    // The gadget is set up only on a port that has been a USB device for a while (usbguard::
-+    // DeviceRole): never docked, where the Cube is the host and has no gadget, nor in a role swap.
-+    // Sampled even while a mode is applied, so the worker stops when the port turns host.
-+    const bool udc = udcPresent(), host = typecHostPartner();
-+    const bool roleOk = mUsbRole.update(udc, host, now);
-+    mUsbRoleOk = roleOk;
-+    if ((host || !udc) != mUsbNoGadget) {
-+        mUsbNoGadget = host || !udc;
-+        if (mUsbNoGadget) ALOGI("usb: the USB-C port is %s; File Transfer waits", host ? "a USB host (docked)" : "without a gadget");
-+    }
-+    // Applying a mode switches the gadget off and on, which can briefly read as an unplug: cable
-+    // edges wait until it is done (a real unplug is still there to see then).
-+    if (mUsbApplying && mUsbSeen) return;
-+    if (!mUsbSeen) {
-+        mUsbSeen = true;   // this process's first look: the cable was already there, or not
-+        mUsbCable.reset(raw, now);
-+        mUsbOnline = raw;
-+    } else {
-+        // A plug change counts once it holds, and an unplug only with no computer left on the link:
-+        // a blip of the flag must not reset the gadget under a transfer.
-+        const bool on = mUsbCable.update(raw, !raw && udcStateIs({"configured", "suspended"}), now);
-+        if (on != mUsbOnline) {
-+            ALOGI("usb: cable %s", on ? "in" : "out");
-+            mUsbOnline = on;
-+            mUsbPlugGen++;
-+            mUsbLastApplyMs = 0;
-+            mUsbWatch.reset();
-+            mUsbRole.plugged();   // a dock attaches as a device and swaps a moment later
-+            property_set("sys.gammaos.nano.usb_applied", "");   // the gadget is reset on every plug change
-+        }
-+    }
-+    // Nothing is applied while an edge may be coming: it would reset the gadget for a cable that
-+    // is going, or under a transfer that a blip did not end.
-+    if (!mUsbOnline || mUsbApplying || mUsbCable.settling()) return;
-+    if (!roleOk) return;
-+    if (mUsbRole.takeBackFromHost()) {
-+        // The port was the host (or had no gadget) and is a device again: its functions went with it.
-+        ALOGI("usb: the USB-C port is a USB device again");
-+        property_set("sys.gammaos.nano.usb_applied", "");
-+        mUsbLastApplyMs = 0;
-+        mUsbWatch.reset();
-+    }
-+    const std::string mode = usbModeProp();
-+    if (mode != usbAppliedProp()) {
-+        if (mUsbLastApplyMs == 0 || now - mUsbLastApplyMs > 5000) { mUsbWatch.reset(); usbApplyAsync(mode); }
-         return;
      }
 -    // Watchdog: connected, idle, and the host process or the function has gone (reaped under
 -    // memory pressure, or the gadget reset) -> force it back. Rate limited so a host that keeps
@@ -38485,26 +38596,8 @@ index 8c9eff8851b..d505329c525 100644
 -        } else if (!mtpFunctionLinked()) { mMtpMissCount = 0; mtpRejigAsync("function unlinked"); }
 -        else if (pid != mMtpMediaPid) {
 -            mMtpMissCount = 0;
-+    // Watchdog: the host process or the function has gone (reaped under memory pressure, or the
-+    // gadget reset) -> force it back. Rate limited so a host that keeps failing does not thrash the
-+    // gadget. Android restarts the persistent host on its own within about a second, and the link is
-+    // briefly missing while Android sets its own functions again: the gadget is forced only when the
-+    // next check sees the same, and never for the link while files are moving (usbguard::Watchdog).
-+    if (mode != "mtp" || now - mUsbLastWatchMs < 3000 || now - mUsbLastApplyMs <= 6000) return;
-+    mUsbLastWatchMs = now;
-+    const int pid = mtpMediaModulePid();
-+    const bool moving = property_get_bool("sys.gammaos.nano.mtp_active", false);
-+    switch (mUsbWatch.check(pid > 0, pid > 0 && mtpFunctionLinked(), moving)) {
-+    case usbguard::Watch::Apply:
-+        ALOGI("usb: mtp %s on two checks; setting it up again", pid > 0 ? "function unlinked" : "host missing");
-+        usbApplyAsync(mode);
-+        break;
-+    case usbguard::Watch::Wait:
-+        break;
-+    case usbguard::Watch::Ok:
-+        if (pid != mMtpMediaPid) {
-             // The system restarted the host on its own (persistent process): pin the new one.
-             mtpSetMediaModuleAdj(pid, -1000); mMtpMediaPid = pid;
+-            // The system restarted the host on its own (persistent process): pin the new one.
+-            mtpSetMediaModuleAdj(pid, -1000); mMtpMediaPid = pid;
 -            ALOGI("mtp: host restarted as pid %d, pinned", pid);
 -        } else mMtpMissCount = 0;
 -    }
@@ -38545,7 +38638,25 @@ index 8c9eff8851b..d505329c525 100644
 -        drawRoundedRect(px, py + 3.0f * sf, pw, ph, rad, 0.0f, 0.0f, 0.0f, 0.35f);
 -        drawRoundedRect(px, py, pw, ph, rad, panR, panG, panB, panA);
 -        drawRoundedRect(px, py, pw, 3.0f * sf, rad, accR, accG, accB, 0.95f);
--    } else {
++    const bool raw = mtpUsbOnline();
++    // The gadget is set up only on a port that has been a USB device for a while (usbguard::
++    // DeviceRole): never docked, where the Cube is the host and has no gadget, nor in a role swap.
++    // Sampled even while a mode is applied, so the worker stops when the port turns host.
++    const bool udc = udcPresent(), host = typecHostPartner();
++    const bool roleOk = mUsbRole.update(udc, host, now);
++    mUsbRoleOk = roleOk;
++    if ((host || !udc) != mUsbNoGadget) {
++        mUsbNoGadget = host || !udc;
++        if (mUsbNoGadget) ALOGI("usb: the USB-C port is %s; File Transfer waits", host ? "a USB host (docked)" : "without a gadget");
++    }
++    // Applying a mode switches the gadget off and on, which can briefly read as an unplug: cable
++    // edges wait until it is done (a real unplug is still there to see then).
++    if (mUsbApplying && mUsbSeen) return;
++    if (!mUsbSeen) {
++        mUsbSeen = true;   // this process's first look: the cable was already there, or not
++        mUsbCable.reset(raw, now);
++        mUsbOnline = raw;
+     } else {
 -        drawQuad(px, py, pw, ph, panR, panG, panB, panA);
 -        drawQuad(px, py, pw, 3.0f * sf, accR, accG, accB, 0.9f);
 -    }
@@ -38565,7 +38676,17 @@ index 8c9eff8851b..d505329c525 100644
 -        if (busy) {   // animate the trailing dots (the status text carries its own "...": replace them)
 -            while (!line.empty() && line.back() == '.') line.pop_back();
 -            line += std::string(1 + (mMtpPollFrames / 2) % 3, '.');
-+            ALOGI("usb: mtp host restarted as pid %d, pinned", pid);
++        // A plug change counts once it holds, and an unplug only with no computer left on the link:
++        // a blip of the flag must not reset the gadget under a transfer.
++        const bool on = mUsbCable.update(raw, !raw && udcStateIs({"configured", "suspended"}), now);
++        if (on != mUsbOnline) {
++            ALOGI("usb: cable %s", on ? "in" : "out");
++            mUsbOnline = on;
++            mUsbPlugGen++;
++            mUsbLastApplyMs = 0;
++            mUsbWatch.reset();
++            mUsbRole.plugged();   // a dock attaches as a device and swaps a moment later
++            property_set("sys.gammaos.nano.usb_applied", "");   // the gadget is reset on every plug change
          }
 -        centered(line.c_str(), py + ph * 0.46f, 1.2f * sf, t1R, t1G, t1B, 1.0f);
 -        centered(failed ? trDyn("Reconnect the cable to try again")
@@ -38575,6 +38696,50 @@ index 8c9eff8851b..d505329c525 100644
 -        centered(trDyn("USB Disconnected"), py + ph * 0.18f, 1.7f * sf, accR, accG, accB, 1.0f);
 -        centered(trDyn("Connect a USB cable to a computer"), py + ph * 0.46f, 1.2f * sf, t1R, t1G, t1B, 1.0f);
 -        centered(trDyn("MTP starts again as soon as it is plugged in"), py + ph * 0.62f, 0.95f * sf, t2R, t2G, t2B, 1.0f);
+     }
+-    centered(themeButtonText(trDyn("Press Circle to stop MTP")).c_str(), py + ph * 0.86f, 0.9f * sf, t2R, t2G, t2B, 0.9f);
++    // Nothing is applied while an edge may be coming: it would reset the gadget for a cable that
++    // is going, or under a transfer that a blip did not end.
++    if (!mUsbOnline || mUsbApplying || mUsbCable.settling()) return;
++    if (!roleOk) return;
++    if (mUsbRole.takeBackFromHost()) {
++        // The port was the host (or had no gadget) and is a device again: its functions went with it.
++        ALOGI("usb: the USB-C port is a USB device again");
++        property_set("sys.gammaos.nano.usb_applied", "");
++        mUsbLastApplyMs = 0;
++        mUsbWatch.reset();
++    }
++    const std::string mode = usbModeProp();
++    if (mode != usbAppliedProp()) {
++        if (mUsbLastApplyMs == 0 || now - mUsbLastApplyMs > 5000) { mUsbWatch.reset(); usbApplyAsync(mode); }
++        return;
++    }
++    // Watchdog: the host process or the function has gone (reaped under memory pressure, or the
++    // gadget reset) -> force it back. Rate limited so a host that keeps failing does not thrash the
++    // gadget. Android restarts the persistent host on its own within about a second, and the link is
++    // briefly missing while Android sets its own functions again: the gadget is forced only when the
++    // next check sees the same, and never for the link while files are moving (usbguard::Watchdog).
++    if (mode != "mtp" || now - mUsbLastWatchMs < 3000 || now - mUsbLastApplyMs <= 6000) return;
++    mUsbLastWatchMs = now;
++    // The host by its endpoints, or by its name until MtpServer opens them (mtpFindHost). The
++    // MediaProvider module stands in when nothing else does, as before build 44.
++    const MtpHost mtpHost = mtpFindHost();
++    const int pid = mtpHost.pid;
++    const bool moving = property_get_bool("sys.gammaos.nano.mtp_active", false);
++    switch (mUsbWatch.check(pid > 0, pid > 0 && mtpFunctionLinked(), moving)) {
++    case usbguard::Watch::Apply:
++        ALOGI("usb: mtp %s on two checks; setting it up again", pid > 0 ? "function unlinked" : "host missing");
++        usbApplyAsync(mode);
++        break;
++    case usbguard::Watch::Wait:
++        break;
++    case usbguard::Watch::Ok:
++        if (pid != mMtpMediaPid) {
++            // The system restarted the host, or MtpServer now runs in another process: pin that one.
++            mtpPinHost(pid);
++            ALOGI("usb: mtp host is pid %d (%s, %s), pinned", pid, mtpHost.name.c_str(),
++                  mtpHost.byEndpoints ? "its MTP endpoints open" : "by its name");
++        }
 +        break;
 +    }
 +}
@@ -38596,16 +38761,31 @@ index 8c9eff8851b..d505329c525 100644
 +    // The host is kept while the link is down for a moment, so a link back at the next look is
 +    // measured at once; once it has been gone longer, its threads are not read (usbguard::readMtpThreads).
 +    if (!usbguard::readMtpThreads(up, mMtpLookUpMs, now)) mMtpLookPid = 0;
-+    if (up && !mtpIsMediaModule(mMtpLookPid)) {
++    // The host (usbguard::HostSearch): kept while it is the same process; one found only by its name
++    // is looked for again every 5 s, so the measure moves to the process that opens the endpoints.
++    if (mMtpLookPid > 0 && !mtpSameHost(mMtpLookPid, mMtpLookName)) {
++        ALOGI("usb: mtp host pid %d ended", mMtpLookPid);
 +        mMtpLookPid = 0;
-+        if (mMtpLookFindMs == 0 || now - mMtpLookFindMs >= 5000) {
-+            mMtpLookFindMs = now;   // a scan of /proc, at most every 5 s
-+            mMtpLookPid = mtpMediaModulePid();
-+        }
 +    }
++    if (up && mMtpHostSearch.due(mMtpLookPid > 0, mMtpLookByEndpoints, now)) {
++        const bool scanAll = mMtpHostSearch.scanDue(now);
++        bool scanned = false;
++        const MtpHost host = mtpFindHost(scanAll, &scanned);
++        mMtpHostSearch.looked(scanned, now);
++        if (host.pid != mMtpLookPid || host.byEndpoints != mMtpLookByEndpoints) {
++            if (host.pid > 0)
++                ALOGI("usb: mtp host is pid %d (%s, %s)%s", host.pid, host.name.c_str(),
++                      host.byEndpoints ? "its MTP endpoints open" : "by its name",
++                      mtpHostFrozen(host.pid) ? ", frozen by Android" : "");
++        }
++        mMtpLookPid = host.pid;
++        mMtpLookName = host.name;
++        mMtpLookByEndpoints = host.byEndpoints;
++    }
++    if (mMtpLookPid <= 0) mMtpLookByEndpoints = false;
 +    const int pid = mMtpLookPid;
-+    // MTP's own threads only (usbguard::MtpCount): the same process serves every app's storage
-+    // through FUSE, and that traffic is no transfer.
++    // MTP's own threads only (usbguard::MtpCount): the same process runs other work (the Downloads
++    // provider, or the FUSE daemon that serves every app's storage), and that traffic is no transfer.
 +    std::vector<usbguard::ThreadIo> threads;
 +    bool threadWaiting = false;
 +    const bool threadsRead = pid > 0 && mtpThreads(pid, threads, &threadWaiting);
@@ -38625,15 +38805,17 @@ index 8c9eff8851b..d505329c525 100644
 +    }
 +    const bool wasWatching = mMtpStall.watching();
 +    if (mMtpStall.update(look, now)) {
++        // Whether Android's app freezer froze the host says why it stopped (only for the log).
++        const char* frozen = mtpHostFrozen(pid) ? "frozen by Android" : "not frozen";
 +        if (mUsbOnline && mUsbRoleOk) {
-+            ALOGW("usb: mtp transfer stuck (no progress for %lld s, the computer quiet); setting File Transfer up again",
-+                  (long long)(usbguard::kStallMs / 1000));
++            ALOGW("usb: mtp transfer stuck (no progress for %lld s, the computer quiet, host pid %d %s); setting File Transfer up again",
++                  (long long)(usbguard::kStallMs / 1000), pid, frozen);
 +            usbApplyAsync(usbModeProp());
 +        } else {
-+            ALOGW("usb: mtp transfer stuck, but no computer is seen here; not set up again");
++            ALOGW("usb: mtp transfer stuck (host pid %d %s), but no computer is seen here; not set up again", pid, frozen);
 +        }
 +    } else if (mMtpStall.watching() && !wasWatching) {
-+        ALOGI("usb: mtp transfer stopped with a file half received; watching it");
++        ALOGI("usb: mtp transfer stopped with a file half received (host pid %d); watching it", pid);
 +    }
 +    // Awake while files move and while a stopped transfer is watched, through to its reset
 +    // (usbguard::mtpInUse).
@@ -38730,8 +38912,7 @@ index 8c9eff8851b..d505329c525 100644
 +    if (mDockWake.update(isDocked) && nanoAsleep && !mInDrmSleep.load(std::memory_order_relaxed)) {
 +        ALOGI("dock: a monitor or dock connected while asleep; waking");
 +        property_set("sys.gammaos.nano.dowake", "1");
-     }
--    centered(themeButtonText(trDyn("Press Circle to stop MTP")).c_str(), py + ph * 0.86f, 0.9f * sf, t2R, t2G, t2B, 0.9f);
++    }
  }
  
  } // namespace android
@@ -78628,10 +78809,10 @@ index 00000000000..ffb73b00d43
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.cpp b/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.cpp
 new file mode 100644
-index 00000000000..61fe0fdeafb
+index 00000000000..940fb0093fb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.cpp
-@@ -0,0 +1,327 @@
+@@ -0,0 +1,409 @@
 +// GammaOS Nano: the USB link to a computer, kept steady under a file transfer.
 +//
 +// Copies to the Cube over File Transfer (MTP) failed partway through. Three things in Nano could
@@ -78639,8 +78820,8 @@ index 00000000000..61fe0fdeafb
 +//
 +// - The Cube went to sleep. Nobody touches the Cube during a long copy, so the screen timeout fired,
 +//   the CPU dropped to the powersave governor and PowerManager suspended the SoC. Activity says when
-+//   a computer is moving files, from MTP's own threads' byte counts (MtpCount: the same process is
-+//   also the FUSE daemon, whose app traffic must not count). While it is, the screen timeout
++//   a computer is moving files, from MTP's own threads' byte counts (MtpCount: the same process
++//   runs other work, whose traffic must not count). While it is, the screen timeout
 +//   waits, the clocks stay up and Nano holds a wakelock (NanoMenuMtp.cpp). It ends 20 s after the
 +//   last transfer, so a cable left in can still sleep.
 +// - Nano reset the gadget. A single sample of the charger's online flag at 0 read as an unplug, and
@@ -78665,6 +78846,12 @@ index 00000000000..61fe0fdeafb
 +// - Asleep, the Cube stayed dark when a monitor or dock was plugged in. docked, DockWake and
 +//   dockWakeInput wake it for a connection, and for a controller while docked; under an app,
 +//   dockPadWake lets gammapad wake it on a controller's button.
++//
++// Test 43 found that all of this watched the wrong process (build 44, item mtpproc). It looked for
++// MTP in the MediaProvider module, but on the Cube MTP runs in android.process.media (the MTP app's
++// process), so a copy never kept the Cube awake. pickMtpHost finds the process that has the MTP
++// function's endpoints open, and storageLookPath keeps the stall's file checks below FUSE, which
++// that process's /storage is not.
 +
 +#include "NanoUsbGuard.h"
 +
@@ -78718,6 +78905,47 @@ index 00000000000..61fe0fdeafb
 +    }
 +    unlinked_ = 0;
 +    return Watch::Ok;
++}
++
++bool isMtpEndpoint(const char* link) {
++    if (!link) return false;
++    if (strcmp(link, "/dev/mtp_usb") == 0) return true;
++    static const char kFfs[] = "/dev/usb-ffs/mtp/ep";
++    const size_t n = sizeof(kFfs) - 1;
++    if (strncmp(link, kFfs, n) != 0) return false;
++    const char* num = link + n;
++    if (*num < '0' || *num > '9') return false;
++    char* end = nullptr;
++    const long ep = strtol(num, &end, 10);
++    return end && *end == 0 && ep >= 1;   // ep0 is the control endpoint, which system_server holds too
++}
++
++int pickMtpHost(const std::vector<HostCandidate>& candidates) {
++    int best = 0, bestRank = 0;
++    for (const HostCandidate& c : candidates) {
++        if (c.pid <= 0) continue;
++        const int named = c.name == kMtpAppProcess ? 2 : c.name == kMediaModuleProcess ? 1 : 0;
++        const int rank = (c.endpoints ? 4 : 0) + named;   // a process of no known name counts only with the endpoints
++        if (rank > bestRank) {
++            best = c.pid;
++            bestRank = rank;
++        }
++    }
++    return best;
++}
++
++bool HostSearch::due(bool known, bool byEndpoints, int64_t nowMs) const {
++    if (known && byEndpoints) return false;
++    return findMs_ == 0 || nowMs < findMs_ || nowMs - findMs_ >= kHostFindMs;
++}
++
++bool HostSearch::scanDue(int64_t nowMs) const {
++    return scanMs_ == 0 || nowMs < scanMs_ || nowMs - scanMs_ >= kHostScanMs;
++}
++
++void HostSearch::looked(bool scanned, int64_t nowMs) {
++    findMs_ = nowMs;
++    if (scanned) scanMs_ = nowMs;
 +}
 +
 +bool isMtpThread(const char* comm) {
@@ -78920,6 +79148,41 @@ index 00000000000..61fe0fdeafb
 +    return false;
 +}
 +
++bool storageLookPath(const char* link, std::string& lower) {
++    lower.clear();
++    if (!link || !isStoragePath(link)) return false;
++    static const char kStorage[] = "/storage/";
++    const size_t n = sizeof(kStorage) - 1;
++    if (strncmp(link, kStorage, n) != 0) return true;   // below FUSE already: the fd link itself
++    const char* volume = link + n;
++    const char* slash = strchr(volume, '/');
++    if (!slash || slash == volume || !slash[1]) return false;
++    const std::string name(volume, slash - volume);
++    const char* rest = slash + 1;
++    if (name == "emulated") {   // /storage/emulated/<user>/<file>
++        const char* userEnd = strchr(rest, '/');
++        if (!userEnd || userEnd == rest || !userEnd[1]) return false;
++        for (const char* c = rest; c < userEnd; c++)
++            if (*c < '0' || *c > '9') return false;
++        lower = std::string("/data/media/") + rest;
++        return true;
++    }
++    if (name == "self" || name == "." || name == "..") return false;
++    lower = "/mnt/media_rw/" + name + "/" + rest;
++    return true;
++}
++
++std::string cgroupV2Path(const char* cgroupFile) {
++    for (const char* at = cgroupFile; at && *at;) {
++        const char* end = strchr(at, '\n');
++        const size_t len = end ? (size_t)(end - at) : strlen(at);
++        if (len > 3 && strncmp(at, "0::/", 4) == 0) return std::string(at + 3, len - 3);
++        if (!end) break;
++        at = end + 1;
++    }
++    return std::string();
++}
++
 +bool DeviceRole::update(bool udc, bool host, int64_t nowMs) {
 +    const bool gap = seen_ && (nowMs - lastMs_ > kGapMs || nowMs < lastMs_);
 +    seen_ = true;
@@ -78961,10 +79224,10 @@ index 00000000000..61fe0fdeafb
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.h b/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.h
 new file mode 100644
-index 00000000000..8ba2174d335
+index 00000000000..4569557be9d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.h
-@@ -0,0 +1,267 @@
+@@ -0,0 +1,327 @@
 +// The USB link to a computer kept steady under a file transfer, and a dock (NanoUsbGuard.cpp has why).
 +#pragma once
 +
@@ -79005,8 +79268,8 @@ index 00000000000..8ba2174d335
 +enum class Watch { Ok, Wait, Apply };
 +class Watchdog {
 +public:
-+    // hostAlive: the MediaProvider module runs; linked: the MTP function is in the gadget's
-+    // configuration; active: files are moving (Activity), which proves MTP works.
++    // hostAlive: an MTP host process runs (pickMtpHost found one); linked: the MTP function is in
++    // the gadget's configuration; active: files are moving (Activity), which proves MTP works.
 +    Watch check(bool hostAlive, bool linked, bool active);
 +    void reset() { missing_ = unlinked_ = 0; }
 +
@@ -79014,11 +79277,58 @@ index 00000000000..8ba2174d335
 +    int missing_ = 0, unlinked_ = 0;
 +};
 +
-+// The MTP host's process (the MediaProvider module) is also the FUSE daemon, which serves every app's
-+// reads and writes of shared storage, so the process's own byte counts are not MTP's. MTP's data
-+// moves on two threads there: MtpServer (MtpServer.java's thread, and the event threads it starts)
-+// and the "AsyncIO work" thread it starts for each file (PosixAsyncIO.cpp), which reads and writes
-+// the file. The USB side goes through kernel AIO, which no count shows. Only these threads count.
++// The process that runs MTP's server (the MTP host). On the RG Cube (Android 14) it is the MTP app,
++// com.android.mtp, which runs in android.process.media with the Downloads provider. Older builds and
++// other devices ran it in the MediaProvider module. The host is the process that has the MTP
++// function's data endpoints open (isMtpEndpoint); before MtpServer opens them, the process names
++// below stand in, android.process.media first.
++constexpr const char* kMtpAppProcess = "android.process.media";
++constexpr const char* kMediaModuleProcess = "com.android.providers.media.module";
++
++// A link of a process's open file (/proc/<pid>/fd/*) is one of the MTP function's data endpoints:
++// FunctionFS's bulk and interrupt endpoints (/dev/usb-ffs/mtp/ep1 and up), or the kernel MTP
++// function's device (/dev/mtp_usb). Not ep0: system_server keeps FunctionFS's control endpoint open
++// itself (it writes the descriptors) and hands MtpServer a copy.
++bool isMtpEndpoint(const char* link);
++
++// A process that may host MTP: its pid, its name (the first string of /proc/<pid>/cmdline) and
++// whether it has the MTP function's endpoints open.
++struct HostCandidate {
++    int pid = 0;
++    std::string name;
++    bool endpoints = false;
++};
++
++// The MTP host among the candidates: the process with the endpoints open (a named one first), else
++// android.process.media, else the MediaProvider module. 0 when none of them.
++int pickMtpHost(const std::vector<HostCandidate>& candidates);
++
++constexpr int64_t kHostFindMs = 5000;    // the MTP host is looked for at most this often
++constexpr int64_t kHostScanMs = 30000;   // every process's open files are read at most this often
++
++// When mtpActivityTick looks for the MTP host. A host found by its endpoints is kept while it is
++// the same process. One found only by its name (MtpServer has not opened the endpoints yet) is
++// kept too, but looked for again every kHostFindMs, so the measure moves to the process that opens
++// them. A look reads the named processes' open files; every process's only when none of those has
++// the endpoints, and at most every kHostScanMs.
++class HostSearch {
++public:
++    // known: a host is kept (the same process as found); byEndpoints: it was found by its endpoints.
++    bool due(bool known, bool byEndpoints, int64_t nowMs) const;
++    bool scanDue(int64_t nowMs) const;              // that look may read every process's open files
++    void looked(bool scanned, int64_t nowMs);       // a look was made (scanned: every process's)
++    void reset() { findMs_ = scanMs_ = 0; }
++
++private:
++    int64_t findMs_ = 0, scanMs_ = 0;
++};
++
++// The MTP host's process also runs other work: the Downloads provider in android.process.media,
++// the FUSE daemon (every app's reads and writes of shared storage) in the MediaProvider module. So
++// the process's own byte counts are not MTP's. MTP's data moves on two threads there: MtpServer
++// (MtpServer.java's thread, and the event threads it starts, which keep its name) and the
++// "AsyncIO work" thread it starts for each file (PosixAsyncIO.cpp), which reads and writes the file.
++// The USB side goes through kernel AIO, which no count shows. Only these threads count.
 +bool isMtpThread(const char* comm);
 +
 +// One look at a thread of the MTP host: its id, name (/proc/<pid>/task/<tid>/comm) and counts
@@ -79092,8 +79402,8 @@ index 00000000000..8ba2174d335
 +    int64_t bytes = -1;            // MTP's count (MtpCount::moved, -1 unreadable)
 +    bool detail = false;           // pendingIo and files were read (Stall::needsDetail asked for them)
 +    bool pendingIo = false;        // an MTP thread waits on storage (state D), or the kernel still writes back
-+    std::vector<OpenFile> files;   // the storage files the host has open for writing (the FUSE daemon's
-+                                   // too: only the ones open when MTP's flow stopped are watched)
++    std::vector<OpenFile> files;   // the storage files the host has open for writing (the other work's
++                                   // in its process too: only the ones open when MTP's flow stopped are watched)
 +};
 +
 +// A transfer to the Cube that stopped and never ends. On the RG Cube the MTP host sometimes stops
@@ -79161,13 +79471,26 @@ index 00000000000..8ba2174d335
 +// Parsers for the watchdog's /proc reads. The state letter of a /proc/<pid>/task/<tid>/stat line
 +// (0 when garbled); what /proc/meminfo says is still to be written to storage (Dirty + Writeback,
 +// in kB, -1 when not there); and whether a path is on storage that MTP writes (the card, or the
-+// internal shared storage, below FUSE). The path is a link of the media module's open files, as its
-+// own mount namespace names them: there /storage is the storage below FUSE (the pass-through view),
-+// so /storage/emulated/0 and /storage/<card> count. The FUSE mount itself (/mnt/user) never does:
-+// a stat there could wait on the stuck host itself.
++// internal shared storage). The path is a link of the MTP host's open files, as its own mount
++// namespace names them, so /storage/emulated/0 and /storage/<card> count. The FUSE mount by its
++// other names (/mnt/user, /mnt/androidwritable) never does.
 +char statState(const char* stat);
 +int64_t meminfoPendingKb(const char* meminfo);
 +bool isStoragePath(const char* path);
++
++// Where Nano looks at a storage file the MTP host has open (link: its fd link). In the MTP app's
++// process (android.process.media) /storage is the FUSE mount, and a stat through FUSE could wait on a
++// stuck FUSE daemon for good. So a /storage path is looked at below FUSE, by its path there:
++// /storage/emulated/<user>/... in /data/media/<user>/..., /storage/<volume>/... in
++// /mnt/media_rw/<volume>/... (the same file in the MediaProvider module, whose /storage is already
++// below FUSE). A path that is below FUSE already (/mnt/media_rw, /data/media, /mnt/pass_through)
++// is looked at through the fd link itself: lower is set empty. False when the link is not a file
++// on storage (isStoragePath) or a /storage path names no file below a volume.
++bool storageLookPath(const char* link, std::string& lower);
++
++// The cgroup v2 path of a process, from its /proc/<pid>/cgroup ("0::/uid_10029/pid_2172"); empty
++// when there is none. Its cgroup.freeze says whether Android's app freezer froze the process.
++std::string cgroupV2Path(const char* cgroupFile);
 +
 +constexpr int64_t kDeviceSteadyMs = 3000;   // the port a USB device this long: File Transfer may be set up
 +
@@ -175020,10 +175343,10 @@ index 00000000000..32d938a99d7
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoUsbGuard_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoUsbGuard_test.cpp
 new file mode 100644
-index 00000000000..5ae5c4d40c8
+index 00000000000..24ccb292297
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoUsbGuard_test.cpp
-@@ -0,0 +1,569 @@
+@@ -0,0 +1,706 @@
 +#include <gtest/gtest.h>
 +
 +#include "NanoUsbGuard.h"
@@ -175508,6 +175831,143 @@ index 00000000000..5ae5c4d40c8
 +    EXPECT_FALSE(usbguard::isStoragePath("/storagex/a.zip"));
 +    EXPECT_FALSE(usbguard::isStoragePath("/data/user/0/com.android.providers.media.module/databases/external.db"));
 +    EXPECT_FALSE(usbguard::isStoragePath("socket:[1234]"));
++}
++
++namespace {
++
++usbguard::HostCandidate candidate(int pid, const char* name, bool endpoints) {
++    usbguard::HostCandidate c;
++    c.pid = pid;
++    c.name = name;
++    c.endpoints = endpoints;
++    return c;
++}
++
++}  // namespace
++
++TEST(UsbGuard, TheMtpHostHasTheEndpointsOpen) {
++    // FunctionFS's data endpoints and the kernel MTP function's device are MtpServer's.
++    EXPECT_TRUE(usbguard::isMtpEndpoint("/dev/usb-ffs/mtp/ep1"));
++    EXPECT_TRUE(usbguard::isMtpEndpoint("/dev/usb-ffs/mtp/ep2"));
++    EXPECT_TRUE(usbguard::isMtpEndpoint("/dev/usb-ffs/mtp/ep3"));
++    EXPECT_TRUE(usbguard::isMtpEndpoint("/dev/mtp_usb"));
++    // ep0 is the control endpoint, which system_server keeps open too; adb's and PTP's are not MTP.
++    EXPECT_FALSE(usbguard::isMtpEndpoint("/dev/usb-ffs/mtp/ep0"));
++    EXPECT_FALSE(usbguard::isMtpEndpoint("/dev/usb-ffs/adb/ep1"));
++    EXPECT_FALSE(usbguard::isMtpEndpoint("/dev/usb-ffs/ptp/ep1"));
++    EXPECT_FALSE(usbguard::isMtpEndpoint("/dev/usb-ffs/mtp/ep"));
++    EXPECT_FALSE(usbguard::isMtpEndpoint("/dev/usb-ffs/mtp/ep1 (deleted)"));
++    EXPECT_FALSE(usbguard::isMtpEndpoint("/dev/mtp_usb2"));
++    EXPECT_FALSE(usbguard::isMtpEndpoint("/storage/emulated/0/a.zip"));
++    EXPECT_FALSE(usbguard::isMtpEndpoint(""));
++    EXPECT_FALSE(usbguard::isMtpEndpoint(nullptr));
++    // The RG Cube in test 43: the module runs (the FUSE daemon) without the endpoints, MtpServer runs
++    // in android.process.media with them open. Its process is the host, whatever the order.
++    EXPECT_EQ(usbguard::pickMtpHost({candidate(1909, usbguard::kMediaModuleProcess, false),
++                                     candidate(2172, usbguard::kMtpAppProcess, true)}), 2172);
++    EXPECT_EQ(usbguard::pickMtpHost({candidate(2172, usbguard::kMtpAppProcess, true),
++                                     candidate(1909, usbguard::kMediaModuleProcess, false)}), 2172);
++    // A build whose module runs MtpServer: the module.
++    EXPECT_EQ(usbguard::pickMtpHost({candidate(2172, usbguard::kMtpAppProcess, false),
++                                     candidate(1909, usbguard::kMediaModuleProcess, true)}), 1909);
++    // Before MtpServer opens them: android.process.media, else the module.
++    EXPECT_EQ(usbguard::pickMtpHost({candidate(1909, usbguard::kMediaModuleProcess, false),
++                                     candidate(2172, usbguard::kMtpAppProcess, false)}), 2172);
++    EXPECT_EQ(usbguard::pickMtpHost({candidate(1909, usbguard::kMediaModuleProcess, false)}), 1909);
++    // A process of another name counts only with the endpoints open (another device's MTP app).
++    EXPECT_EQ(usbguard::pickMtpHost({candidate(2172, usbguard::kMtpAppProcess, false),
++                                     candidate(3001, "com.vendor.mtp", true)}), 3001);
++    EXPECT_EQ(usbguard::pickMtpHost({candidate(3001, "system_server", false)}), 0);
++    EXPECT_EQ(usbguard::pickMtpHost({}), 0);
++    EXPECT_EQ(usbguard::pickMtpHost({candidate(0, usbguard::kMtpAppProcess, true)}), 0);
++}
++
++TEST(UsbGuard, TheMtpHostIsLookedForSparingly) {
++    usbguard::HostSearch s;
++    // None known: the first look at once, with every process's open files.
++    EXPECT_TRUE(s.due(false, false, 1000));
++    EXPECT_TRUE(s.scanDue(1000));
++    s.looked(true, 1000);
++    // None found: again after kHostFindMs, the full scan only after kHostScanMs.
++    EXPECT_FALSE(s.due(false, false, 1000 + usbguard::kHostFindMs - 1));
++    EXPECT_TRUE(s.due(false, false, 1000 + usbguard::kHostFindMs));
++    EXPECT_FALSE(s.scanDue(1000 + usbguard::kHostFindMs));
++    s.looked(false, 1000 + usbguard::kHostFindMs);
++    EXPECT_TRUE(s.scanDue(1000 + usbguard::kHostScanMs));
++    // Found by its name only: looked for again every kHostFindMs, so the measure moves to the
++    // process that opens the endpoints.
++    s.looked(false, 40000);
++    EXPECT_FALSE(s.due(true, false, 42000));
++    EXPECT_TRUE(s.due(true, false, 40000 + usbguard::kHostFindMs));
++    // Found by its endpoints: kept, not looked for again.
++    EXPECT_FALSE(s.due(true, true, 40000 + usbguard::kHostFindMs));
++    EXPECT_FALSE(s.due(true, true, 10 * 60 * 1000));
++    // A clock that went back looks at once.
++    EXPECT_TRUE(s.due(false, false, 500));
++    EXPECT_TRUE(s.scanDue(500));
++    s.reset();
++    EXPECT_TRUE(s.due(true, false, 40001));
++}
++
++TEST(UsbGuard, TheMtpAppsProcessIsMeasured) {
++    // android.process.media also runs the Downloads provider. Its threads' traffic is no transfer;
++    // MtpServer's and its AsyncIO worker's is, and holds the card scans while it writes.
++    usbguard::MtpCount c;
++    usbguard::Activity a;
++    usbguard::Writing w;
++    int64_t dl = 0, mtp = 0;
++    for (int64_t t = 0; t <= 10000; t += 1000) {
++        dl += 8 * kMiB;
++        c.update(2172, true, {threadIo(3572, "MtpServer", 5000, 300), threadIo(2201, "Thread-12", dl, dl)});
++        EXPECT_FALSE(a.update(true, 2172, c.moved(), t)) << t;
++        EXPECT_FALSE(w.update(true, 2172, c.written(), false, t)) << t;
++    }
++    for (int64_t t = 11000; t <= 20000; t += 1000) {
++        mtp += 6 * kMiB;
++        c.update(2172, true, {threadIo(3572, "MtpServer", 5000, 300), threadIo(3600, "AsyncIO work", 0, mtp)});
++        EXPECT_TRUE(a.update(true, 2172, c.moved(), t)) << t;
++        EXPECT_TRUE(w.update(true, 2172, c.written(), false, t)) << t;
++    }
++}
++
++TEST(UsbGuard, StallFilesAreLookedAtBelowFuse) {
++    std::string lower;
++    // android.process.media's /storage is FUSE: looked at by the path below it.
++    EXPECT_TRUE(usbguard::storageLookPath("/storage/emulated/0/Download/a.zip", lower));
++    EXPECT_EQ(lower, "/data/media/0/Download/a.zip");
++    EXPECT_TRUE(usbguard::storageLookPath("/storage/emulated/10/Roms/b c.iso", lower));
++    EXPECT_EQ(lower, "/data/media/10/Roms/b c.iso");
++    EXPECT_TRUE(usbguard::storageLookPath("/storage/1234-ABCD/Roms/psx/a.chd", lower));
++    EXPECT_EQ(lower, "/mnt/media_rw/1234-ABCD/Roms/psx/a.chd");
++    EXPECT_TRUE(usbguard::storageLookPath("/storage/00000000-0000-0000-0000-000000000001/a.zip", lower));
++    EXPECT_EQ(lower, "/mnt/media_rw/00000000-0000-0000-0000-000000000001/a.zip");
++    // Below FUSE already: through the fd link itself.
++    EXPECT_TRUE(usbguard::storageLookPath("/mnt/media_rw/1234-ABCD/a.zip", lower));
++    EXPECT_EQ(lower, "");
++    EXPECT_TRUE(usbguard::storageLookPath("/data/media/0/a.zip", lower));
++    EXPECT_EQ(lower, "");
++    EXPECT_TRUE(usbguard::storageLookPath("/mnt/pass_through/0/emulated/0/a.zip", lower));
++    EXPECT_EQ(lower, "");
++    // No file below a volume, a user that is no number, and what is not storage: none.
++    EXPECT_FALSE(usbguard::storageLookPath("/storage/emulated/0", lower));
++    EXPECT_FALSE(usbguard::storageLookPath("/storage/emulated/0/", lower));
++    EXPECT_FALSE(usbguard::storageLookPath("/storage/emulated/obb/a", lower));
++    EXPECT_FALSE(usbguard::storageLookPath("/storage/self/primary/a.zip", lower));
++    EXPECT_FALSE(usbguard::storageLookPath("/storage/1234-ABCD", lower));
++    EXPECT_FALSE(usbguard::storageLookPath("/storage//a.zip", lower));
++    EXPECT_FALSE(usbguard::storageLookPath("/mnt/user/0/emulated/0/a.zip", lower));
++    EXPECT_FALSE(usbguard::storageLookPath("/mnt/androidwritable/0/emulated/0/a.zip", lower));
++    EXPECT_FALSE(usbguard::storageLookPath("/dev/usb-ffs/mtp/ep1", lower));
++    EXPECT_FALSE(usbguard::storageLookPath(nullptr, lower));
++    EXPECT_EQ(lower, "");
++    // The freezer's cgroup, for the log (test 43: android.process.media frozen, MtpServer in it).
++    EXPECT_EQ(usbguard::cgroupV2Path("4:memory:/\n3:cpuset:/background\n0::/uid_10029/pid_2172\n"),
++              "/uid_10029/pid_2172");
++    EXPECT_EQ(usbguard::cgroupV2Path("0::/uid_10029/pid_2172"), "/uid_10029/pid_2172");
++    EXPECT_EQ(usbguard::cgroupV2Path("4:memory:/\n"), "");
++    EXPECT_EQ(usbguard::cgroupV2Path("10::/x\n"), "");
++    EXPECT_EQ(usbguard::cgroupV2Path(""), "");
++    EXPECT_EQ(usbguard::cgroupV2Path(nullptr), "");
 +}
 +
 +TEST(UsbGuard, FunctionsWaitForASteadyDevicePort) {

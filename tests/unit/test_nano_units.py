@@ -263,7 +263,10 @@ class HostTests(util.TestCase):
         (item nanousb): a copy to the Cube that stopped for good is reset once, never a slow card or
         a finished copy; card scans wait while a computer writes; File Transfer is set up only on a
         steady device port, never docked; a dock plugged in while asleep wakes the Cube, and a
-        controller's button wakes a docked one."""
+        controller's button wakes a docked one. And (item mtpproc, build 44): the MTP host is the
+        process with the MTP function's endpoints open (android.process.media on the Cube), else
+        that process or the media module by name; Downloads traffic there is no transfer; and the
+        stall's file checks look below FUSE."""
         proc = self.build_and_run("usbguard")
         for name in ("UsbGuard.ABlipOfTheCableFlagIsNoUnplug", "UsbGuard.AComputerStillOnTheLinkIsNoUnplug",
                      "UsbGuard.TheWatchdogWantsTwoChecks", "UsbGuard.TheWatchdogLeavesAMovingTransferAlone",
@@ -274,7 +277,9 @@ class HostTests(util.TestCase):
                      "UsbGuard.CardScansWaitWhileAComputerWrites", "UsbGuard.OnlyMtpsThreadsCount",
                      "UsbGuard.AppsStorageTrafficIsNoTransfer", "UsbGuard.ReadsTheProcFiles",
                      "UsbGuard.FunctionsWaitForASteadyDevicePort", "UsbGuard.ADockWakesTheCube",
-                     "UsbGuard.AControllerWakesADockedCube"):
+                     "UsbGuard.AControllerWakesADockedCube", "UsbGuard.TheMtpHostHasTheEndpointsOpen",
+                     "UsbGuard.TheMtpHostIsLookedForSparingly", "UsbGuard.TheMtpAppsProcessIsMeasured",
+                     "UsbGuard.StallFilesAreLookedAtBelowFuse"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_monitor_mode(self):
@@ -554,6 +559,35 @@ class UsbDockWiring(util.TestCase):
         self.assertIn("socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, NETLINK_KOBJECT_UEVENT)", inp)
         self.assertIn("usbguard::dockWakeInput(wake.type, wake.code, wake.value, sleepDocked)", inp)
         self.assertIn("            if (dockWake.update(sleepDocked)) {\n", inp)
+
+    def test_nano_finds_the_mtp_host(self):
+        """Item mtpproc (build 44): on the Cube MTP runs in android.process.media, not in the media
+        module, so Nano finds the host by the MTP endpoints it has open (usbguard::pickMtpHost) in the
+        apply worker, the watchdog and the activity looks, pins that process, and looks at the
+        stall's files below FUSE (usbguard::storageLookPath)."""
+        patch = util.slurp(PATCH, text=True)
+        mtp = SdAdoptWiring.added(patch, "NanoMenuMtp.cpp")
+        kept = section_new_side(patch, f"{NANO}/NanoMenuMtp.cpp")
+        for gone in ("mtpMediaModulePid", "mtpIsMediaModule", "mtpSetMediaModuleAdj",
+                     '"com.android.providers.media.module"'):
+            self.assertNotIn(gone, kept)
+        self.assertIn("        if (usbguard::isMtpEndpoint(tgt)) holds = true;\n", mtp)
+        self.assertIn("    h.pid = usbguard::pickMtpHost(found);\n", mtp)
+        self.assertIn("                    const int pid = mtpFindHost().pid;\n", mtp)
+        self.assertIn("        mtpPinHost(hostPid);\n", mtp)
+        self.assertIn("    const MtpHost mtpHost = mtpFindHost();\n", mtp)
+        self.assertIn("            mtpPinHost(pid);\n", mtp)
+        self.assertIn("    if (up && mMtpHostSearch.due(mMtpLookPid > 0, mMtpLookByEndpoints, now)) {\n", mtp)
+        self.assertIn("        const MtpHost host = mtpFindHost(scanAll, &scanned);\n", mtp)
+        self.assertIn("    if (mMtpLookPid > 0 && !mtpSameHost(mMtpLookPid, mMtpLookName)) {\n", mtp)
+        self.assertIn("        if (!usbguard::storageLookPath(tgt, lower)) continue;\n", mtp)
+        self.assertIn("        if (stat(lower.empty() ? p : lower.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;\n",
+                      mtp)
+        # The host search reads /proc only: it writes nothing.
+        body = mtp[mtp.index("MtpHost mtpFindHost(bool scanAll, bool* scanned) {"):]
+        body = body[:body.index("\n}\n")]
+        self.assertNotIn("writeSmallFile", body)
+        self.assertNotIn("property_set", body)
 
 
 class ScrapeSkipWiring(util.TestCase):

@@ -260,6 +260,48 @@ Owner request (2026-12-01): "Only a single 1440p option should be shown." On a 1
 - NanoScrapeWorker.cpp and NanoMenuScraper.cpp pass Nano's AOSP clang command (`-fsyntax-only`) with `-Wall -Werror -Wunused -Wunreachable-code`, and NanoScrapePlan_test.cpp with `-Wall -Wextra -Werror`.
 - Not run: the AOSP unit test module and anything on a Cube (TODO.md).
 
+## mtpproc: Nano watches the process that runs MTP (TODO.md, "MTP host process (build 44)")
+
+### mtpproc-1: how Nano finds the MTP host
+- Test 43 finding: Nano looked for MTP's threads in `com.android.providers.media.module`. On the Cube MTP runs in `android.process.media` (logcat's MtpServer and MtpDatabase lines come from that pid). So `sys.gammaos.nano.mtp_active` never turned on and `nano_mtp` was never held. In Thimsy, com.android.mtp runs in `android.process.media` with the Downloads provider.
+- Chosen: the host is the process that has the MTP function's data endpoints open: `/dev/usb-ffs/mtp/ep1` and up (FunctionFS, as on the Cube), or `/dev/mtp_usb` (the kernel MTP function). `ep0` does not count: system_server opens it itself (`openControl` in com_android_server_UsbDeviceManager.cpp) and hands MtpService a copy. Before MtpServer opens the endpoints, `android.process.media` stands in by its name, then the module. A process of another name counts only with the endpoints open, so another device's MTP app is found too (`usbguard::pickMtpHost`).
+- Cost: each look reads `/proc/*/cmdline` (as before) and the open files of the two named processes. Every process's open files are read only when neither has the endpoints, and at most every 30 s (`kHostScanMs`). A host found by its endpoints is kept while the same process runs; one found by name is looked for again every 5 s (`kHostFindMs`, `usbguard::HostSearch`).
+- The log names the host: "usb: mtp host is pid N (android.process.media, its MTP endpoints open)".
+- To change: `pickMtpHost`, `isMtpEndpoint` and the constants in NanoUsbGuard.h; `mtpFindHost` in NanoMenuMtp.cpp.
+
+### mtpproc-2: the thread filter stays MtpServer and "AsyncIO work"
+- Checked in the sources: MtpServer.java names its thread "MtpServer"; MtpFfsHandle's event threads keep that name; PosixAsyncIO.cpp names its worker "AsyncIO work". These are the same in `android.process.media`. The Downloads provider's threads there are left out, as the FUSE daemon's were in the module (new gtest `TheMtpAppsProcessIsMeasured`).
+- Not covered: a device with the kernel MTP function (`/dev/mtp_usb`) writes received files from a kernel thread, which no thread of the host counts. The host is still found there, but a copy to the device may not count as activity. The Cube uses FunctionFS (`vendor.usb.use_ffs_mtp=1`).
+- To change: `isMtpThread` in NanoUsbGuard.cpp.
+
+### mtpproc-3: the stall's file checks look below FUSE
+- Found while checking the stall logic against `android.process.media`: in that process `/storage` is the FUSE mount, not the storage below it as in the module. A stat through the fd link would go through FUSE, and could wait for good on a stuck FUSE daemon, which would stop Nano's USB-C thread.
+- Chosen: a `/storage/emulated/<user>/...` link is looked at as `/data/media/<user>/...`, and `/storage/<volume>/...` as `/mnt/media_rw/<volume>/...` (`usbguard::storageLookPath`, the same mapping as FakeJNI.cpp). It is the same file in both processes, so the module case is unchanged. Links already below FUSE are still looked at through the fd link. Nano runs as root in the permissive bootanim domain, so it can stat those paths.
+- The rest of the stall and writing logic works on the host's pid and MTP's thread counts, so it needed no change. An MTP thread waiting on FUSE shows state D, which already counts as progress.
+- To change: `storageLookPath` in NanoUsbGuard.cpp, `mtpHostWriteFiles` in NanoMenuMtp.cpp.
+
+### mtpproc-4: the watchdog keeps its by-name check
+- Chosen: the USB watchdog counts the host as alive when `mtpFindHost` finds one, by endpoints or by name, as before (the module is always running). It does not require the endpoints. Otherwise a charger typed as a computer's port (MtpService is not started without a configured link) would make it set File Transfer up again every few seconds.
+- Effect: if `android.process.media` dies while the module runs, the watchdog does not notice, as in build 43. The next plug-in starts it again (its USB_STATE broadcast).
+- To change: pass `mtpHost.byEndpoints` instead of `pid > 0` to `mUsbWatch.check` in `usbModeTick`, only while the gadget is configured.
+
+### mtpproc-5: the OOM pin goes to the host, and the old value comes back
+- Chosen: the apply worker and the watchdog pin the host found (`mtpPinHost`) at oom_score_adj -1000. A host pinned before that is no longer the host gets the value it had before the pin, if it is still at -1000. Before, it always got -700, which is right for the module (persistent) but not for `android.process.media`. When the value before the pin is unknown (a Nano that ended pinned it), -700 is used, as before.
+- Note: the framework writes oom_score_adj again on its next update, so the pin is best effort, as it was for the module.
+- To change: `mtpPinHost` in NanoMenuMtp.cpp.
+
+### mtpproc-6: a frozen MTP host is logged, not fixed here
+- Found in the test 43 capture (scratchpad mtptest2/stall/freezer.txt): `android.process.media` (pid 2172) was frozen by Android's app freezer, its MtpServer thread in `do_freezer_trap`, about 3 hours after MTP was set up. A frozen host answers nothing, so the computer sees the Cube hang.
+- Cause: com.android.mtp is `android:persistent="true"`, but in Nano mode `startPersistentApps` skips every persistent app but the network stack (`sys.gammaos.minimal_boot`). The process is then started for the Downloads provider or for MtpReceiver, as a plain app process. MtpService is a plain started service, so after about 30 minutes the process counts as cached and is frozen.
+- What this item does: a copy that a freeze stops is still reset by the stall watchdog (setting the functions again sends USB_STATE; Android should thaw the process to deliver it, not checked on a Cube). A freeze while no copy runs is not reset. The log now says "frozen by Android" in the host and stall lines (`mtpHostFrozen`, read-only).
+- Not done (an owner choice, RAM against MTP): let com.android.mtp start as persistent in Nano mode too, as the network stack is (`ActivityManagerService.startPersistentApps`). That keeps `android.process.media` (about 120 MB RSS here) running from boot, never frozen. Another way is a framework hook that marks the process persistent only while the MTP function is up.
+
+### mtpproc-checks: what was checked here
+- Host tests: NanoUsbGuard_test.cpp has 30 tests now, 4 new (`TheMtpHostHasTheEndpointsOpen`, `TheMtpHostIsLookedForSparingly`, `TheMtpAppsProcessIsMeasured`, `StallFilesAreLookedAtBelowFuse`), run by test_usbguard. The wiring check `test_nano_finds_the_mtp_host` (tests/unit/test_nano_units.py) checks the calls.
+- NanoMenuMtp.cpp, NanoUsbGuard.cpp and NanoMenuOverlay.cpp (NanoMenu.h) pass Nano's AOSP clang command (`-fsyntax-only`) with no error or warning.
+- No user-visible text changed: only log lines.
+- Not run: the AOSP unit test module and anything on a Cube (TODO.md).
+
 ## merge: the build 44 merge (scrape-skip, edid1440, dualswitch on nano-144 6e8b2f3)
 
 ### merge-1: an EDID_1440=0 build has no marker either
