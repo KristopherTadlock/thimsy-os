@@ -161997,10 +161997,10 @@ index 00000000000..e48fdf75547
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/java/MtpHostKeepCheck.java b/frameworks/base/cmds/gammaos-nano/test/java/MtpHostKeepCheck.java
 new file mode 100644
-index 00000000000..1c756356cdf
+index 00000000000..d11ff13adf3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/java/MtpHostKeepCheck.java
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,158 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -162061,10 +162061,14 @@ index 00000000000..1c756356cdf
 +        check("connected, MTP, not configured yet", Decision.NOTHING,
 +                MtpHostKeep.decide(true, false, true));
 +        check("unplugged with MTP set", Decision.RELEASE, MtpHostKeep.decide(false, false, true));
-+        check("configured, charging only, ADB or RNDIS", Decision.RELEASE,
++        check("configured, charging only with USB debugging on (ADB), or RNDIS", Decision.RELEASE,
 +                MtpHostKeep.decide(true, true, false));
 +        check("connected, charging only", Decision.RELEASE, MtpHostKeep.decide(true, false, false));
 +        check("unplugged", Decision.RELEASE, MtpHostKeep.decide(false, false, false));
++        // Charging only with USB debugging off is MTP to Android (getChargingFunctions, the data
++        // locked), and MtpReceiver still starts MtpService: kept until the cable comes out.
++        check("configured, charging only with USB debugging off (MTP, locked)", Decision.KEEP,
++                MtpHostKeep.decide(true, true, true));
 +
 +        // The binding follows MtpReceiver's start and stop, in all eight states, so MtpService
 +        // runs exactly while it is bound: never bound with no session, never stopped while bound.
@@ -162117,13 +162121,13 @@ index 00000000000..1c756356cdf
 +        // no binding once it is over.
 +        boolean[][] states = {
 +            // connected, configured, mtpOrPtp
-+            {true, false, false},  // cable in, charging functions
++            {true, false, false},  // cable in, charging functions (ADB: USB debugging on)
 +            {true, false, true},   // MTP set, not configured yet
 +            {true, true, true},    // configured: bind
 +            {true, true, true},    // the same state again (a repeated update)
 +            {true, false, true},   // the computer suspends: keep
 +            {true, true, true},    // resumes
-+            {false, false, false}, // stall reset: 'usb none' unbinds
++            {false, false, false}, // stall reset: the gadget goes down ('usb none'): unbind
 +            {true, true, true},    // mtp again: bind
 +            {false, false, true},  // unplugged
 +        };
@@ -188465,10 +188469,10 @@ index a58ef30a45b..8bbc4f30b4c 100644
                          android.net.Uri.parse(scheme + "://example.com"));
 diff --git a/frameworks/base/services/usb/java/com/android/server/usb/MtpHostKeep.java b/frameworks/base/services/usb/java/com/android/server/usb/MtpHostKeep.java
 new file mode 100644
-index 00000000000..138c1931704
+index 00000000000..0ed6442d674
 --- /dev/null
 +++ b/frameworks/base/services/usb/java/com/android/server/usb/MtpHostKeep.java
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,101 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -188499,6 +188503,15 @@ index 00000000000..138c1931704
 + * with it (adb over USB "offline", no serial). GammaOS made com.android.mtp persistent for this, but
 + * Nano's minimal boot skips persistent apps. A binding from system_server holds the process at a
 + * visible adj for as long as the session is up, and only then.
++ *
++ * <p>The session is MtpReceiver's: it lasts while Android serves MTP or PTP on a configured cable,
++ * which can outlast the user's file transfer. With USB debugging off, charging only (Nano's 'usb
++ * none') is MTP to Android: UsbDeviceManager passes getAppliedFunctions(FUNCTION_NONE), which is
++ * getChargingFunctions(), MTP with the data locked. MtpReceiver still starts MtpService there (a
++ * server with no storage that the computer still talks to), so the binding stays until the cable
++ * comes out. It costs the process's memory and nothing else (no wakelock; the device still sleeps).
++ * That is on purpose: following USB_DATA_UNLOCKED instead would let the freezer take an MtpServer
++ * that is still answering the gadget, the hang this fixes.
 + *
 + * <p>{@link #decide} follows MtpReceiver.handleUsbState row for row: MtpService runs exactly while
 + * it is bound. {@link #step} turns that into what to do with the binding.

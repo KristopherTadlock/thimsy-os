@@ -325,7 +325,9 @@ fixes GammaOS Nano bugs:
   `android.process.media`), whose started service counts for only 30 minutes
   and which Nano's minimal boot no longer runs as persistent. Android's USB
   service now keeps MtpService bound while a computer has MTP or PTP set up,
-  and lets it go when the cable comes out or the mode changes (no wakelock);
+  and lets it go when the cable comes out or the mode changes (no wakelock).
+  With USB debugging off, charging only is still MTP to Android (with the
+  files locked), so there it stays bound until the cable comes out;
 - on the first boot, games could not be started from ES-DE's game lists until
   another app had been opened or the console restarted: ES-DE's launch did not
   clear a leftover search, as the XMB's launches do, so it looked for the game

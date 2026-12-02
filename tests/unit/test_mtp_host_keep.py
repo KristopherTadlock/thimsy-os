@@ -220,8 +220,9 @@ public final class MtpHostHarness {
         h.update(true, false, mtp);  // the computer suspends
         h.update(true, true, ptp);   // PTP instead
         check("no second bind in the session", "", take(c));
-        // Charging only: released, and nothing left bound.
-        h.update(true, true, UsbManager.FUNCTION_NONE);
+        // Charging only with USB debugging on (getAppliedFunctions(NONE) is ADB): released, and
+        // nothing left bound.
+        h.update(true, true, UsbManager.FUNCTION_ADB);
         check("charging only", "unbind last", take(c));
         check("released log", "I MTP host released", logs());
         check("nothing bound", 0, c.live.size());
@@ -231,6 +232,20 @@ public final class MtpHostHarness {
         h.update(true, true, mtp);
         h.update(false, false, mtp);
         check("replug and unplug", bind0 + "; unbind last", take(c));
+        logs();
+
+        // Charging only with USB debugging off ('usb none'): getAppliedFunctions(NONE) is
+        // getChargingFunctions(), MTP alone with the data locked, and MtpReceiver still starts
+        // MtpService. The binding stays (no unbind, no second bind) until the cable comes out.
+        final long chargingNoAdb = UsbManager.FUNCTION_MTP;
+        h.update(true, true, UsbManager.FUNCTION_MTP);
+        h.update(true, true, chargingNoAdb);
+        h.update(true, false, chargingNoAdb);
+        h.update(true, true, chargingNoAdb);
+        check("charging only, USB debugging off", bind0, take(c));
+        check("still bound", 1, c.live.size());
+        h.update(false, false, chargingNoAdb);
+        check("cable out after charging only", "unbind last", take(c));
         logs();
 
         // Ten plug cycles leave nothing bound.
