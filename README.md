@@ -1418,8 +1418,12 @@ only patch is a build fix: Dolphin's CMake dropped a compile option when
 the source path starts with `/w`, as `/workspaces` does. The app's code is
 upstream's. The patch is applied without a commit, so the app's
 versionName stays `2609-332`, but the emulator's own version (About, logs)
-reads `2609-332-dirty`. Each run deletes the last run's files in
-`out/dolphin/` and writes:
+reads `2609-332-dirty`. The script copies Dolphin's `Data/Sys` into the
+app's assets before Gradle runs (Dolphin's CMake does it only while it
+configures, after Gradle has merged the assets on a clean checkout, so the
+first build, `thimsy1`, had no Sys folder and its GameCube games no fonts),
+and its check fails an APK without `assets/Sys`. Each run deletes the last
+run's files in `out/dolphin/` and writes:
 
 - `dolphin-<version>-<commit>-thimsy<N>-debug.apk`: Dolphin's own debug build
   type. It installs as `org.dolphinemu.dolphinemu.debug` ("Dolphin Debug"),

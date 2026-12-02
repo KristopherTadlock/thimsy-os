@@ -47,8 +47,9 @@ DOLPHIN_REPO=https://github.com/dolphin-emu/dolphin.git
 # master on 2026-12-01 (2609-332, committed 2026-11-29). It has a8fc326a6
 # "Vulkan: Allow custom drivers on Mali devices".
 DOLPHIN_COMMIT=c241bf33a3fcb8d675e05b45fca3cf0293fe373a
-# Bump when the patch set changes, so each build has its own file name.
-THIMSY_BUILD=1
+# Bump when the patch set (or what the build puts in the APK) changes, so each
+# build has its own file name. 2: the APK carries Dolphin's Sys folder.
+THIMSY_BUILD=2
 # Submodules only Windows builds use (Qt, FFmpeg binaries, WIL): not fetched.
 SKIP_SUBMODULES=(Externals/Qt Externals/FFmpeg-bin Externals/wil)
 
@@ -153,6 +154,19 @@ rm -rf "$stage"
 echo "== app ($VARIANT)"
 # Gradle's SDK, and CMake at the version the image installs.
 printf 'sdk.dir=%s\ncmake.dir=%s\n' "$ANDROID_HOME" "$ANDROID_CMAKE" > "$SRC/Source/Android/local.properties"
+# Dolphin's Sys folder (the GameCube fonts, game settings, shaders) goes into
+# the APK's assets/Sys, which the app unpacks to its files/Sys. Dolphin's own
+# build copies it there only while CMake configures
+# (Source/Android/jni/CMakeLists.txt), and Gradle, on the clean checkout this
+# script makes (git clean above), merges the assets before that: the first
+# 2609-332 test build had no assets at all, so its GameCube games had no
+# fonts ("Trying to access Windows-1252 fonts but they are not loaded"). The
+# same copy, done here first; CMake's own later copy is the same.
+assets="$SRC/Source/Android/app/src/main/assets"
+rm -rf "$assets/Sys"
+mkdir -p "$assets"
+cp -r "$SRC/Data/Sys" "$assets/"
+rm -rf "$assets/Sys/Themes"   # not used on Android (CMakeLists.txt removes it too)
 task="assemble${VARIANT^}"
 (cd "$SRC/Source/Android" && ./gradlew --no-daemon --console=plain --warning-mode=none \
     -I "$HERE/thimsy.init.gradle" ":app:$task")
@@ -193,6 +207,18 @@ grep -q "versionName='$want_version'" "$WORK/badging.txt" \
   || { echo "the APK's versionName is not $want_version:" >&2; head -n 1 "$WORK/badging.txt" >&2; exit 1; }
 grep -qx "native-code: 'arm64-v8a'" "$WORK/badging.txt" \
   || { echo "the APK has native code for more than arm64-v8a:" >&2; grep native-code "$WORK/badging.txt" >&2; exit 1; }
+# Dolphin's Sys folder, as Data/Sys has it: without it GameCube games have no
+# fonts and Dolphin no game settings (see "== app").
+unzip -Z1 "$apk" > "$WORK/apk-files.txt"
+for want in assets/Sys/GC/font_western.bin assets/Sys/GC/font_japanese.bin assets/Sys/GC/dsp_rom.bin \
+            assets/Sys/GC/dsp_coef.bin; do
+  grep -qx "$want" "$WORK/apk-files.txt" || { echo "the APK has no $want (Dolphin's Sys folder is missing)" >&2; exit 1; }
+done
+# (aapt's default ignore list leaves out hidden files and backups; Data/Sys has none.)
+want_sys="$(cd "$SRC/Data" && find Sys -path Sys/Themes -prune -o -type f ! -name '.*' ! -name '*~' -print | wc -l)"
+have_sys="$(grep -c '^assets/Sys/' "$WORK/apk-files.txt" || true)"
+[[ "$have_sys" -eq "$want_sys" ]] \
+  || { echo "the APK has $have_sys files under assets/Sys, Data/Sys has $want_sys (Themes aside)" >&2; exit 1; }
 
 echo "== manifest"
 DOLPHIN_NAME="$name" python3 "$HERE/manifest.py" "$OUT/$name-build-manifest.json" "$SRC" "$HERE" "$OUT" \
