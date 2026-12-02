@@ -184,7 +184,9 @@ don't have it: they load custom drivers on Adreno GPUs only.
 
 [PanVK](https://github.com/zenithblue-oss/panvk-kbase-android/tree/panvk-kbase-v26.3.1)
 26.3.1 (Mesa 26.3.0-devel, git 795ca7ff3e), Mesa's open Vulkan 1.4 driver for
-Mali GPUs (MIT; license texts in `/system/etc/Mesa-PanVK-licenses`), is, on the
+Mali GPUs (MIT; license texts in `/system/etc/Mesa-PanVK-licenses`), with
+[Thimsy's fixes for the RG Cube](https://github.com/KristopherTadlock/panvk-kbase-android/tree/panvk-kbase-v26.3.1-thimsy8)
+(test build 8; [PANVK.md](PANVK.md) explains them), is, on the
 1.4.4 base, an alternate Vulkan driver for any app, through Android's updatable
 graphics driver. Apps
 keep the Mali driver until you switch them: enable Developer options, then in

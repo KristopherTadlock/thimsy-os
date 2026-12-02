@@ -297,8 +297,27 @@ takes about 6 minutes on the laptop; later ones rebuild only what changed.
 - [ ] Picture checked for rendering errors over a longer play
 - [x] Dolphin loads PanVK (thimsy8: its GPU driver setting, swapchain `LINEAR`, the sync fallbacks active). F-Zero GX renders wrongly there on every driver (PanVK, MaliSX2, Mali), so that is Dolphin 2609-197 or the game, not PanVK.
 - [ ] Game Driver slot (`org.thimsy.panvk`) tested with an app
-- [ ] Driver hosted where `mods/48-panvk.sh` and `mods/added-apps.txt` can
-      download it
+- [x] Build 44 ships thimsy8: `mods/added-apps.txt` (the zip) and
+      `mods/48-panvk.sh` (its library, for the Game Driver slot)
+- [ ] thimsy8 published as a release of the owner's fork of
+      panvk-kbase-android (tag `panvk-kbase-v26.3.1-thimsy8`), where the
+      build downloads it. Until then the build finds it only in its cache.
+
+### Shipping
+
+The build downloads two release assets of tag `panvk-kbase-v26.3.1-thimsy8`
+in the fork `KristopherTadlock/panvk-kbase-android`:
+
+- `Mesa-PanVK-26.3.1-thimsy8.zip`, sha256
+  `f1a80789b87baf9a5d7cab81eaba5361321d45cc04b0274f25cd6e00e6704aec`
+- `libvulkan_panfrost-android-aarch64.so`, the library in that zip, sha256
+  `2139e04f1a0a05403de2aa8b8d98571b1ed9a31f0fff1ba42b8931a91589690f`
+
+The tag is commit `529e2c2b` on the fork's branch `thimsy/g57-arm-gralloc`:
+the five Thimsy commits on panvk-kbase-android 26.3.1. They add
+`patches/arm-gralloc4/0001-anbernic-rg-cube-mali-g57.patch`, which
+`scripts/prepare-rc5-tree.sh` applies after the series, and the Docker image
+in Building.
 
 Test builds 1 and 2 are not worth keeping: build 1 still failed the
 swapchain (the loader read the usage from the AHB query), and build 2

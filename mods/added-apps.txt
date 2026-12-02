@@ -52,8 +52,10 @@ apk  ShatteredPD-v4.0.2-Android.apk  name=Shattered Pixel Dungeon  package=com.s
 # Dolphin 2609-197 can import it.
 file  malisx2-0.6.1.zip  dest=GPU Drivers  url=https://github.com/bmdhacks/malisx2/releases/download/v0.6.1/malisx2-0.6.1-9fbc7da290.zip  sha256=1fbdb5dee1217d0f97190a60844f83c4504567c8c6bc6399b5a8843840e99206  source=https://github.com/bmdhacks/malisx2/tree/v0.6.1
 
-# PanVK (Mesa 26.3.0-devel, panvk-kbase-android 26.3.1), a full Vulkan 1.4
-# driver for Mali GPUs, as a driver package
-# for emulators that import one (hakuX, Dolphin). MIT (Mesa). 48-panvk.sh also makes it
-# the system's alternate driver for any app.
-file  Mesa-PanVK-26.3.1.zip  dest=GPU Drivers  url=https://github.com/zenithblue-oss/panvk-kbase-android/releases/download/panvk-kbase-v26.3.1/Mesa-PanVK-Android-v26.3.1-795ca7ff-adrenotools.zip  sha256=7e2e9987bbebefb06f52b2570e61e6208503d4d3a10a395b97aea9b6e1fad9e4  source=https://github.com/zenithblue-oss/panvk-kbase-android/tree/panvk-kbase-v26.3.1
+# PanVK (Mesa 26.3.0-devel, panvk-kbase-android 26.3.1 with Thimsy's RG Cube
+# fixes, test build 8), a full Vulkan 1.4 driver for Mali GPUs, as a driver
+# package for emulators that import one (hakuX, Dolphin). The stock 26.3.1
+# shows no picture on the Cube; PANVK.md says why and what thimsy8 changes.
+# MIT (Mesa). 48-panvk.sh also makes it the system's alternate driver for any
+# app.
+file  Mesa-PanVK-26.3.1-thimsy8.zip  dest=GPU Drivers  url=https://github.com/KristopherTadlock/panvk-kbase-android/releases/download/panvk-kbase-v26.3.1-thimsy8/Mesa-PanVK-26.3.1-thimsy8.zip  sha256=f1a80789b87baf9a5d7cab81eaba5361321d45cc04b0274f25cd6e00e6704aec  source=https://github.com/KristopherTadlock/panvk-kbase-android/tree/panvk-kbase-v26.3.1-thimsy8

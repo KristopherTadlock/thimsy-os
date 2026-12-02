@@ -18,13 +18,15 @@ cache="$(realpath -m "$2")/panvk"
 PROP="$SYSTEM/build.prop"
 PACKAGE=org.thimsy.panvk
 # PanVK from Mesa 26.3.0-devel (git 795ca7ff3e), packaged by
-# panvk-kbase-android 26.3.1: one library for Bifrost and Valhall Mali GPUs,
-# the RG Cube's Mali-G57 among them. MIT (Mesa); its kbase UAPI headers are
+# panvk-kbase-android 26.3.1 with Thimsy's fixes for the RG Cube (test build
+# 8, PANVK.md): one library for Bifrost and Valhall Mali GPUs. The stock 26.3.1
+# library fails the Cube's swapchains. It is the library in added-apps.txt's
+# Mesa-PanVK-26.3.1-thimsy8.zip. MIT (Mesa); its kbase UAPI headers are
 # GPL-2.0 WITH Linux-syscall-note. The license texts
 # (tools/panvk-driver/licenses) go to /system/etc/Mesa-PanVK-licenses.
-URL=https://github.com/zenithblue-oss/panvk-kbase-android/releases/download/panvk-kbase-v26.3.1/libvulkan_panfrost-android-aarch64.so
-SHA256=62c2b3f98ca987d5ab50b6f01e2d2c1c5b3ee995fe93666aa5da9415f65c3348
-DRIVER="$cache/libvulkan_panfrost-26.3.1.so"
+URL=https://github.com/KristopherTadlock/panvk-kbase-android/releases/download/panvk-kbase-v26.3.1-thimsy8/libvulkan_panfrost-android-aarch64.so
+SHA256=2139e04f1a0a05403de2aa8b8d98571b1ed9a31f0fff1ba42b8931a91589690f
+DRIVER="$cache/libvulkan_panfrost-26.3.1-thimsy8.so"
 source "$(dirname "$0")/../scripts/modlib.sh"
 
 # The license texts on both bases: 40-added-apps.sh puts the driver package in
@@ -56,4 +58,4 @@ sed -i -e '/^ro\.gfx\.driver\.0=/d' "$cache/build.prop"
 echo "ro.gfx.driver.0=$PACKAGE" >>"$cache/build.prop"
 write_through "$cache/build.prop" "$PROP"
 rm -f "$cache/build.prop"
-echo "PanVK (panvk-kbase-android 26.3.1) is the updatable Vulkan driver ($PACKAGE)"
+echo "PanVK (panvk-kbase-android 26.3.1-thimsy8) is the updatable Vulkan driver ($PACKAGE)"

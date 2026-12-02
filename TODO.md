@@ -505,7 +505,7 @@ Owner request (2026-12-01): "Only a single 1440p option should be shown." On a 1
 The README said Dolphin loads custom drivers only on Adreno GPUs. Dolphin 2609-197, the build Thimsy ships (since 2026-11-09), has upstream a8fc326a6 ("Vulkan: Allow custom drivers on Mali devices"): it offers custom drivers when `/dev/mali0` exists, as on the Cube. The README, the mod comments and device_profiles_plan.md now say Dolphin can import MaliSX2 and PanVK from `/sdcard/GPU Drivers/`. Nothing in the build changed. Decision docs44-1 in OWNER_DECISIONS_44.md.
 - [ ] 1. Open Dolphin's settings, Graphics. A GPU Driver entry is there. If it is not, send `adb shell ls -l /dev/mali0` and `adb logcat -d | grep -i dolphin`.
 - [ ] 2. MaliSX2: in GPU Driver, install `/sdcard/GPU Drivers/malisx2-0.6.1.zip` and pick it. Video backend Vulkan. Play a GameCube game and a Wii game 5 minutes each. Note the speed (Dolphin's FPS counter), graphics errors and crashes, against the system driver in the same spots.
-- [ ] 3. PanVK: the same with `/sdcard/GPU Drivers/Mesa-PanVK-26.3.1.zip`. If the game does not start or Dolphin closes, send `adb logcat -d > dolphin-panvk.txt`.
+- [ ] 3. PanVK: the same with `/sdcard/GPU Drivers/Mesa-PanVK-26.3.1-thimsy8.zip`. If the game does not start or Dolphin closes, send `adb logcat -d > dolphin-panvk.txt`.
 - [ ] 4. Back to the system driver in GPU Driver: the games run as before.
 
 ## Android launcher
