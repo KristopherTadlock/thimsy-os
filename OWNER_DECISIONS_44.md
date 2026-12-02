@@ -336,6 +336,26 @@ Test 43 finding (2026-12-01): about 74 minutes after MTP came up, Windows could 
 - At the merge: MtpHostKeep.java and UsbDeviceManager.java compile with javac against the built framework jars; NanoMenuMtp.cpp passes Nano's AOSP clang command (`-fsyntax-only`).
 - Not run: AOSP's `UsbTests:UsbHandlerTest` and anything on a Cube (TODO.md).
 
+## mtpdata: MTP on the card's own mount, and exact sizes over 4 GiB (TODO.md, "MTP direct access to the card, and exact sizes over 4 GiB (build 44)"; mtp_transfer_findings.md)
+
+The design is in mtp_transfer_findings.md. These are the points the build 44 merge settled.
+
+### mtpdata-1: merged before sdcard-speed; MTP stays on FUSE until the card is mounted sdcard_rw
+- mtpdata assumes the card mounted with group sdcard_rw (1015) and mask 0007, which sdcard-speed's vold change makes. test44 takes mtpdata after mtpfreeze and before sdcard-speed, so for one merge the stock mount (root:media_rw 0770, group 1023) is in.
+- Checked: `MtpStorage.chooseFilePath` uses `/mnt/media_rw/<card>` only when `persist.gammaos.mtp.direct` is not false and `Os.stat` and `Os.access(R_OK | W_OK | X_OK)` on it succeed. `android.process.media` holds 1015 and 1077, not 1023, so on the stock mount `access` fails with EACCES and MTP keeps `/storage/<card>`. `toMediaStorePath` is then the identity, `renameInMediaStore` does nothing and the extra scans after a failed send or delete are skipped (`isDirectPath` false), which is build 43's behaviour. Internal storage is never direct.
+- So nothing depends on the order: without sdcard-speed MTP works as in build 43, with it MTP goes direct. sdcard-speed's merge must keep the visible card's group at sdcard_rw (not media_rw) for MTP to go direct.
+- To change: `chooseFilePath` in MtpStorage.java; the kill switch `persist.gammaos.mtp.direct`.
+
+### mtpdata-2: Nano's MTP host checks see the card's own mount (the merge with mtpproc and mtpfreeze)
+- Checked at the merge: mtpdata changes only MtpStorage, MtpStorageManager, MtpDatabase, MtpPropertyGroup, MtpFfsCompatHandle and MediaProvider, none of which test44 had changed since nano-144. It runs in the same process as before (`android.process.media`), which mtpfreeze's binding keeps and Nano's host search finds (mtpproc-1, mtpfreeze-5).
+- Nano's stall and writing checks list the host's storage fds with `usbguard::isStoragePath`, which takes `/mnt/media_rw/...` as well as `/storage/...`, and look at a link already below FUSE through the fd link itself (mtpproc-3). A file MTP writes on the card's own mount still counts, so `mtp_writing`, the card-scan wait and the stall reset work there; Nano needed no change.
+- mtp_transfer_findings.md's note that Nano's watchdog read the media module was written before mtpproc; it now says what build 44 does.
+- To change: `isStoragePath` and `storageLookPath` in NanoUsbGuard.cpp.
+
+### mtpdata-checks: what was checked here
+- At the merge: the 3-way patch merge had no AOSP file changed on both sides, and `git apply --cached` of the merged patch on BASE gives exactly the merged tree. MtpStorage.java, MtpStorageManager.java, MtpDatabase.java, MtpPropertyGroup.java and MediaProvider.java compile with javac against the built jars (no error), and so does MtpStorageManagerTest.java against those classes. MtpFfsCompatHandle.cpp, MtpFfsHandle.cpp and MtpFfsHandle_test.cpp pass clang `-fsyntax-only` with libmtp's defines and includes (Nano's device flags otherwise), with no error or warning. The MTP host tests (test_mtp_host_keep, test_nano_units) and the full quick suite pass; the branch added no host tests of its own.
+- Not run: AOSP's MtpTests (MtpStorageManagerTest), mtp_ffs_handle_test and anything on a Cube (TODO.md).
+
 ## docknotice2: the dock notice stays on the Cube's own screen (TODO.md, "Dock notice on the Cube's screen (build 44)")
 
 Test 43 finding: "The dock needs its own charger" showed for only about 5 s (300 frames of the launch message). In Docked mode it could also be drawn on the monitor that had no picture, so the owner never saw it.
