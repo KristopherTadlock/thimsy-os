@@ -244,6 +244,29 @@ class SurfaceFlinger(Sections):
         # The count starts again for a new pacesetter, so "presents again" names the right display.
         self.assertIn("std::optional<PhysicalDisplayId> mGammaUnfencedDisplay GUARDED_BY(kMainThreadContext);", h)
 
+    def test_a_dock_notice_on_the_panel_is_arranged_as_mirror_mode(self):
+        # Item docknotice2 (build 44): docked, Nano asks for the panel to show a dock notice on.
+        # system_server then arranges the screens as in mirror mode (LogicalDisplayMapper, through
+        # GammaosScreenArrangement.arrangedMode), and SurfaceFlinger reads the ask the same way: the
+        # panel takes the active display back, and a monitor still on shows the panel's frame.
+        sf = self.left(REL_SF)
+        self.assertIn('static bool gammaMirrorArranged() {\n'
+                      '    const std::string mode = base::GetProperty("persist.gammaos.display.mode"s, ""s);\n'
+                      '    return mode == "mirror" ||\n'
+                      '            (mode != "dual" && base::GetProperty("sys.gammaos.display.panel_notice"s, ""s) == "1");\n'
+                      '}', sf)
+        self.assertNotIn('GetProperty("persist.gammaos.display.mode"s, ""s) == "mirror"', sf)
+        self.assertNotIn('GetProperty("persist.gammaos.display.mode"s, ""s) != "mirror"', sf)
+        self.assertIn("    if (gammaMirrorArranged()) return false;\n", sf)   # no monitor pacesetter
+        self.assertIn("!gammaIsMonitor(*idOpt) || !gammaMirrorArranged()) {", sf)   # the mirror's frame
+        ldm = self.left(dual.REL_LDM)
+        self.assertEqual(ldm.count("gammaosModeValue()"), 3)   # the arrange, the mode watch, the method
+        self.assertIn('GammaosScreenArrangement.PANEL_NOTICE_PROP, ""));', ldm)
+        java = self.left(dual.SERVER + "display/GammaosScreenArrangement.java")
+        self.assertIn('static final String PANEL_NOTICE_PROP = "sys.gammaos.display.panel_notice";', java)
+        nano = self.left("frameworks/base/cmds/gammaos-nano/NanoDisplayTarget.h")
+        self.assertIn('constexpr const char* kPanelNoticeProp = "sys.gammaos.display.panel_notice";', nano)
+
     def test_no_power_mode_warning_for_the_panel_beside_a_monitor(self):
         self.assertIn("activeDisplay->isPoweredOn() && !gammaIsMonitor(activeDisplay->getPhysicalId()),\n"
                       '             "Trying to change power mode on inactive display without powering off '
@@ -254,6 +277,6 @@ class SurfaceFlinger(Sections):
         # active display (the pacesetter) unless the monitor is off, gone, or mirror mode takes it back.
         sf = self.added(REL_SF)
         self.assertIn('display->getLayerStack() == activeDisplay->getLayerStack() &&\n'
-                      '                base::GetProperty("persist.gammaos.display.mode"s, ""s) == "mirror";', sf)
+                      '                gammaMirrorArranged();', sf)
         self.assertIn("(!activeDisplay || !activeDisplay->isPoweredOn() || mGammaActiveDisplayRemoved ||\n"
                       "             gammaTakeOver || gammaTakeBack)) {", sf)

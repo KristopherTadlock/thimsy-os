@@ -2144,7 +2144,12 @@ DisplayPort but gives no picture within 15 s, Nano shows "The dock needs its
 own charger" (plug the charger into the dock first, then the dock into the
 Cube). When a dock the Cube powered loses its power contract while it stays
 plugged in, as after its charger is plugged in later, Nano shows "Plug the
-dock in again". Each shows once per plug-in.
+dock in again". Each shows once per plug-in. Since build 44 a notice stays on
+the Cube's own screen until you close it with Cross, Circle, Back or a tap, or
+until it is no longer true: the dock is out for 5 s, the dock powers the Cube,
+the picture comes (the first notice) or the power contract is back (the
+second). In Docked mode with a monitor the Cube's screen turns on for it, as in
+Mirror mode, and goes off again when it closes.
 
 A test build made with `PR_SWAP=1` (Building above) tries to fix the charger
 added later. Its dtbo turns on the swap of power roles that Unisoc's USB-C

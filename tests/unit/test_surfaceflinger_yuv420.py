@@ -72,10 +72,12 @@ BUILD43_BLOBS = {
 # Build 44 changes SurfaceFlinger again: a frame with no present fence is not tracked, and no power
 # mode warning for the panel beside a monitor (tests/unit/test_dual_switch.py, item dualswitch). An
 # empty monitor gets a black layer, and a monitor that shows nothing is switched off and on at the
-# composer (GammaMonitorWatch.h, tests/unit/test_surfaceflinger_monitor.py, item dualscreens).
+# composer (GammaMonitorWatch.h, tests/unit/test_surfaceflinger_monitor.py, item dualscreens). Docked
+# with a dock notice on the panel counts as mirror mode (gammaMirrorArranged, tests/unit/
+# test_dual_switch.py, item docknotice2).
 BUILD44_BLOBS = {
     SF + "GammaMonitorWatch.h": "f18c3ef8e25b87d858a22c6b38803df86779c7f2",
-    SF + "SurfaceFlinger.cpp": "976320b09ad63421927579c58f12c50508f97f5d",
+    SF + "SurfaceFlinger.cpp": "88ad0aec0a8e498503c17e20997fca494032652b",
     SF + "SurfaceFlinger.h": "33bcfb0865060ca85f75617fe2b25c641c728882",
 }
 BLOBS = {**T3_BLOBS, **BUILD43_BLOBS, **BUILD44_BLOBS}

@@ -5,8 +5,8 @@ at 480x640, in every language with the widest function button name and combo, no
 box. The toast "Games get <the combo>" fits the XMB clock bar without scrolling. So do dual screen mode's Switch Screen Button description and its notice
 "Swap Screens comes later" (dual_screen_43_plan.md 4.3), and Output Resolution's description, its
 "(native)" entry and its Auto row (auto_native_resolution_plan.md; the choices in the PS3 side panel).
-And the dock notices (item docknotice, NanoMenuMtp.cpp's showDockNotice) fit the centred message box
-on one line each, in every language. So do External Display's Main Screen and Controller Focus
+And the dock notices (item docknotice, NanoMenuMtp.cpp's renderDockNotice) fit the centred message box
+on one line each, in every language, with the line that says how to close them (item docknotice2). So do External Display's Main Screen and Controller Focus
 (item dualscreen2): their descriptions in 4 lines, their choices in the side panel, and what Nano says
 about the main screen in the message box.
 
@@ -79,12 +79,15 @@ AUTO_PICKS = ("2560 x 1440", "1920 x 1080")   # what Auto runs a monitor at unde
 AT, HZ = "%s at %s", "%s Hz"
 AUTO_RATE_PICKS = (("2560 x 1440", "50"), ("1920 x 1080", "50"))
 CHOICE_FLOOR = 0.6
-# The dock notices (item docknotice): showXmbMessage's two lines each, in NanoMenuMtp.cpp's showDockNotice.
+# The dock notices (item docknotice): two lines each, in NanoMenuMtp.cpp's renderDockNotice, the first at
+# the launch message's large size and the second at its small size. Since build 44 (item docknotice2) a
+# third line at the small size says how to close it (themeButtonText keeps or shortens Cross and Circle).
 REL_MTP = NANO + "/NanoMenuMtp.cpp"
 DOCK_NOTICES = (("The dock needs its own charger",
                  "Plug the charger into the dock first, then the dock into the device"),
                 ("Plug the dock in again",
                  "Unplug the dock, then plug it in again with the charger in the dock"))
+DOCK_HINT = "Press Cross or Circle to close"
 OLD = ("Off: the controller reaches apps as a plain gamepad, with no browser controls or Start + Select "
        "hotkeys. The %s button still works. On again after a restart.",
        "On: in a game, Start + Select works like the %s button for hotkeys (Start + Select + R1 saves), and "
@@ -551,6 +554,28 @@ class MainScreen(util.TestCase):
         self.assertEqual(bad, [])
 
 
+def shipped_translations(sections, key):
+    """{language: the translation of KEY as the release ships it} for each i18n file the patch
+    changes, for a key BASE may have already (one Nano had before): the patch's line where it adds
+    one; None where it drops the key; else BASE's, from the AOSP tree's copy of the file (the patch
+    leaves that line alone, so a tree synced to this patch or to BASE has it). {} when the tree has
+    no i18n files."""
+    out = translations(sections, key)
+    needle = json.dumps(key, ensure_ascii=False) + ":"
+    for rel, lines in sections.items():
+        lang = rel[len(REL_I18N):-5]
+        if not (rel.startswith(REL_I18N) and rel.endswith(".json")) or out.get(lang) is not None:
+            continue
+        if any(line.startswith("-") and needle in line for line in lines):
+            continue   # dropped
+        path = os.path.join(util.AOSP, rel)
+        if not os.path.isfile(path):
+            return {}
+        with open(path, encoding="utf-8") as f:
+            out[lang] = json.load(f).get(key)
+    return out
+
+
 class DockNotice(util.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -558,12 +583,19 @@ class DockNotice(util.TestCase):
         paths = [os.path.join(util.AOSP, rel) for rel in FONTS]
         cls.chain = [Font(p) for p in paths] if all(map(os.path.isfile, paths)) else None
 
+    def hint_translations(self):
+        """The close line is one Nano had before (the BIOS dialog, the scraper): BASE translates it."""
+        found = shipped_translations(self.sections, DOCK_HINT)
+        if not found:
+            self.skipTest("the AOSP tree ($AOSP) has no Nano i18n files")
+        return found
+
     def test_nano_shows_them_translated(self):
         added = literals(monaudio.added(self.sections[REL_MTP]))
-        for pair in DOCK_NOTICES:
+        for pair in DOCK_NOTICES + ((DOCK_HINT,),):
             for key in pair:
                 self.assertIn(key, added)
-                found = translations(self.sections, key)
+                found = self.hint_translations() if key == DOCK_HINT else translations(self.sections, key)
                 self.assertEqual(len(found), 21)
                 for lang, text in found.items():
                     self.assertTrue(text and text.strip(), f"{lang}: {key!r} is not translated")
@@ -584,6 +616,10 @@ class DockNotice(util.TestCase):
                     px = max(width(self.chain, a, g["em1"]), width(self.chain, b, g["em2"]))
                     if px > g["room"]:
                         bad.append(f"{lang} {w}x{h} {a!r} / {b!r}: {px} px of {g['room']:.0f}")
+            for lang, text in [("en", DOCK_HINT)] + sorted(self.hint_translations().items()):
+                px = width(self.chain, text, g["em2"])
+                if px > g["room"]:
+                    bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {g['room']:.0f}")
         self.assertEqual(bad, [])
 
 

@@ -302,6 +302,39 @@ Owner request (2026-12-01): "Only a single 1440p option should be shown." On a 1
 - No user-visible text changed: only log lines.
 - Not run: the AOSP unit test module and anything on a Cube (TODO.md).
 
+## docknotice2: the dock notice stays on the Cube's own screen (TODO.md, "Dock notice on the Cube's screen (build 44)")
+
+Test 43 finding: "The dock needs its own charger" showed for only about 5 s (300 frames of the launch message). In Docked mode it could also be drawn on the monitor that had no picture, so the owner never saw it.
+
+### docknotice2-1: the notice stays until it is closed or no longer true
+- Chosen: a notice stays on screen until one of these: Cross, Circle or Back is pressed, the screen is tapped, the dock is out for 5 s, or the dock powers the Cube (the Cube is the sink). "The dock needs its own charger" also goes when the picture comes (a DisplayPort connector is connected). "Plug the dock in again" also goes when the PD contract it lost is back, the Cube still the source. It does not go when the picture comes, since it is about the lost contract.
+- A third line says how to close it: "Press Cross or Circle to close" (already translated in all 21 languages; with letter buttons it reads "Press A or B to close").
+- While it shows it takes every key but power and volume, and the touch, so nothing behind it moves. A press or a tap counts only 0.6 s after it shows, so a press already on its way does not close it unseen.
+- Why 5 s: it is the unplug that ends a plug-in (fix-docknotice-1, `kNoticeUnplugMs`). A dock that drops out and comes back sooner (a hard reset, a slow re-attach) keeps its notice. With a shorter time it went, and it could not show again in that plug-in. So a pulled dock's notice goes 5 s later. A replug with the charger in clears it once the Cube is the sink, the picture comes or the contract is back. The previous draft of this item had 1.5 s; the review changed it.
+- Each notice still shows once per plug-in (`sys.gammaos.nano.docknotice` keeps that it was shown). A closed notice does not come back until an unplug of 5 s.
+- To change: `kNoticeGoneMs` (now `kNoticeUnplugMs`) and `noticeHolds` in NanoTypec.h/.cpp; `kDockNoticeArmMs`, `dockNoticeKey` and `dockNoticeTouchFrame` in NanoMenuMtp.cpp.
+
+### docknotice2-2: where it is kept, and who draws it
+- Chosen: the notice on screen is in its own property, `sys.gammaos.nano.docknotice_up` ("1" the charger notice, "2" plug in again, "" none). The USB-C thread (whichever Nano process holds the typec lock) sets it and clears it when it is no longer true. The home clears it when it is closed.
+- It is drawn only while Nano's home is in front: no game or app (`sys.gammaos.nano.app_launched`), no DS session, no launch waiting, not the setup wizard or the boot screen. The overlay draws it only while it is raised as the home. Behind a game it waits, and shows when the home comes back.
+- Before: an atomic in the process that held the typec lock, shown by that process only, which could be the overlay parked behind a game. Then the 5 s ran out unseen.
+- Not chosen: raising the overlay over a game for it. The game keeps the monitor, and a notice over a game is easy to close by mistake.
+- To change: `dockNoticeHome` in NanoMenuMtp.cpp.
+
+### docknotice2-3: the Cube's screen is turned on for it in Docked mode
+- Chosen: in Docked mode with Nano's home on a monitor (the panel off), Nano sets `sys.gammaos.display.panel_notice` to 1 while the notice shows. system_server then arranges the screens as Mirror mode does (`GammaosScreenArrangement.arrangedMode`): the panel is on and is display 0, so Nano's home and the notice move to it, and the monitor shows the same picture if it can. SurfaceFlinger reads the ask the same way (`gammaMirrorArranged`): the panel takes the active display back, as in Mirror mode, and the monitor shows the panel's frame. Without that, SurfaceFlinger would still treat the screens as Docked and keep the monitor as the pacesetter beside a lit panel, a state no mode has. When the notice goes, Nano clears the property and the screens go back to Docked within about 1 s (LogicalDisplayMapper's mode watch). `persist.gammaos.display.mode` is not changed, so Settings and the Quick Settings tile still say Docked.
+- Dual Screen: the notice counts as a menu, so Nano's UI moves to the Cube's screen for it (`uiOnPanel`). Mirror mode and Docked with no monitor: the panel is Nano's screen already.
+- Any Nano process gives the same answer, as each reads the ask back from the property (`nanodisplay::panelForNotice`). A property left by a Nano that stopped is cleared by the next one.
+- Why mirror's layout: it is the existing switch from Docked to Mirror in Settings, the one way the panel is lit with the home on it. DisplayManager and SurfaceFlinger take the steps of a switch to Mirror; only what starts it is new.
+- The risk: the switch resizes display 0, as a mode switch in Settings does. It only happens at the home, never over a game or an app. With the dock's picture still up (the plug-in-again case can have one), the monitor shows the Cube's screen until the notice is closed.
+- Other choice: never light the panel, and draw on the monitor only. That is what failed in test 43.
+- To change: `panelForNotice` in NanoDisplayTarget.cpp, `dockNoticeTick` in NanoMenuMtp.cpp, `PANEL_NOTICE_PROP` and `arrangedMode` in GammaosScreenArrangement.java, `gammaosModeValue` in LogicalDisplayMapper.java, `gammaMirrorArranged` in SurfaceFlinger.cpp.
+
+### docknotice2-checks: what was checked here
+- Compile checks: clang `-fsyntax-only` with the AOSP build's flags on NanoMenuMtp, NanoMenuInput, NanoMenuRender, NanoMenuOverlay, NanoMenu, NanoDisplayTarget, NanoTypec and SurfaceFlinger.cpp (no new warnings); javac on LogicalDisplayMapper.java and GammaosScreenArrangement.java against the built jars, and GammaosScreenArrangementCheck run.
+- Host tests: Nano's unit tests (Typec.NoticeStaysWhileTrue, Typec.NoticeLastsUntilTheDockChanges, DisplayTarget.PanelForADockNotice and the rest), test_text_fit (the close line in all 21 languages at 640x480, 720x720, 1280x720 and 480x640), test_dual_switch (the ask read the same way in SurfaceFlinger, LogicalDisplayMapper and Nano), test_screen_arrangement, test_dual_screen, test_surfaceflinger_monitor, then the full quick suite: 668 tests passed, 61 skipped. test_surfaceflinger_yuv420 pins SurfaceFlinger.cpp's new blob.
+- Not run: anything on a Cube (TODO.md), and no AOSP build. Not covered: the Linux (Thimsy Base) side; it has no dock notice yet.
+
 ## usbhostloop: no USB gadget loop while docked (TODO.md, "USB host loop while docked (build 44)")
 
 ### usbhostloop-1: adbd's USB side waits; the USB mode is not set to none

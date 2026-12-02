@@ -246,7 +246,10 @@ class HostTests(util.TestCase):
 
     def test_typec(self):
         """And the dock notices (item docknotice, build 43): a dock the Cube powers that sets up
-        DisplayPort but gives no picture, and one that lost its PD contract, each once per plug-in."""
+        DisplayPort but gives no picture, and one that lost its PD contract, each once per plug-in.
+        Since build 44 (item docknotice2) a notice stays on screen while it is true: until the dock is
+        out for as long as an unplug takes (5 s), the dock powers the Cube, the picture comes (the
+        charger notice) or the PD contract is back (the plug-in-again notice)."""
         proc = self.build_and_run("typec")
         for name in ("Typec.LeavesDocksAlone", "Typec.ADockBackDuringTheTryEndsIt",
                      "Typec.FindsThePdPortByWhatItCanDo", "Typec.PicksThePortThatNegotiates",
@@ -258,7 +261,8 @@ class HostTests(util.TestCase):
                      "Typec.SwapReadsTheIdentityAndTheAdbLink", "Typec.NoticeReadsTheDisplayPortMode",
                      "Typec.NoticeTheDockNeedsItsCharger",
                      "Typec.NoticeNotShownOtherwise", "Typec.NoticeWaitsForTheScreen",
-                     "Typec.NoticePlugTheDockInAgain", "Typec.NoticeOncePerPlugIn"):
+                     "Typec.NoticePlugTheDockInAgain", "Typec.NoticeOncePerPlugIn",
+                     "Typec.NoticeStaysWhileTrue", "Typec.NoticeLastsUntilTheDockChanges"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_usbguard(self):
@@ -339,10 +343,12 @@ class HostTests(util.TestCase):
     def test_display_target(self):
         """The display Nano draws on (NanoDisplayTarget): a monitor as display 0 takes over, a second
         screen is another panel, and with the panel as dual screen mode's main screen the monitor is
-        the second screen, where Nano draws nothing (item dualscreen2)."""
+        the second screen, where Nano draws nothing (item dualscreen2). And (item docknotice2, build
+        44) Nano asks for the panel for a dock notice only docked, at the home, with its target a
+        monitor, and keeps asking until the notice goes."""
         proc = self.build_and_run("displaytarget")
         for name in ("DisplayTarget.DualScreenPanelBesideTheMonitor", "DisplayTarget.DualScreenPanelAsTheMainScreen",
-                     "DisplayTarget.DualScreenWaitsForThePanel"):
+                     "DisplayTarget.DualScreenWaitsForThePanel", "DisplayTarget.PanelForADockNotice"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_scrape_plan(self):
@@ -572,7 +578,9 @@ class UsbDockWiring(util.TestCase):
         self.assertIn('    if (!inUse) writeSmallFile("/sys/power/wake_unlock", "nano_mtp");\n', mtp)
         self.assertNotIn('if (active) writeSmallFile("/sys/power/wake_lock"', mtp)
         self.assertIn("    if (!usbguard::readMtpThreads(up, mMtpLookUpMs, now)) mMtpLookPid = 0;\n", mtp)
-        self.assertIn("    else if (r.state.empty()) mDockNotice.store(0);\n", mtp)
+        # Since build 44 (item docknotice2) the notice on screen goes once it is no longer true, the
+        # dock gone among those reasons.
+        self.assertIn("    } else if (shown && !typec::noticeHolds(shown, w, now, mTypecUnpluggedMs)) {\n", mtp)
         # The periodic ROM rescan and the library scans that wait for storage.
         self.assertIn("(now - mXmbSystems[0].lastScanTime) > 30000)) && !mtpWritingNow()) {", menu)
         for kind in ("music", "photo", "video"):
