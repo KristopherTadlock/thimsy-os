@@ -44,7 +44,7 @@ PROGRAMS = {
 # the SHA1_* functions BoringSSL keeps deprecated).
 FILEJOB_STUBS = os.path.join(util.TESTS, "fixtures", "nano_filejob", "stubs")
 ENGINE_HEADERS = ("NanoAppFiles.h", "NanoBiosUtil.h", "NanoBiosCatalog.h", "NanoFileJob.h", "test/unit/nano_test_fs.h",
-                  "test/unit/nano_test_util.h")
+                  "test/unit/nano_test_util.h", "test/unit/nano_test_zip.h")
 ENGINE_HELPERS = ("NanoAppFiles.cpp", "NanoBiosUtil.cpp", "NanoBiosCatalog.cpp")
 # Linked into those programs: a sync() that flushes nothing. A global sync() on a build host (a WSL
 # VM's 9P and FUSE mounts) can wait for good on a drive that never answers, and a test stuck in it
@@ -53,7 +53,15 @@ NO_SYNC = os.path.join(util.TESTS, "fixtures", "nano_filejob", "nosync.cpp")
 MULTI = {
     "filejob": (ENGINE_HELPERS + ("NanoFileJob.cpp",), "test/e2e/NanoFileJob_e2e_test.cpp"),
     "appfiles": (ENGINE_HELPERS, "test/unit/NanoAppFiles_test.cpp"),
+    # The BIOS installer: its catalogue and matchers, its path helpers, and its worker end to end
+    # (gammaos_nano_bios_e2e_tests: with Nano's own translations and JSON, as Soong builds it).
+    "bioscatalog": (ENGINE_HELPERS, "test/unit/NanoBiosCatalog_test.cpp"),
+    "biosutil": (ENGINE_HELPERS, "test/unit/NanoBiosUtil_test.cpp"),
+    "biosworker": (ENGINE_HELPERS + ("NanoBiosWorker.cpp", "NanoI18n.cpp", "NanoJson.cpp"),
+                   "test/e2e/NanoBiosWorker_e2e_test.cpp"),
 }
+# Headers a MULTI program needs beyond ENGINE_HEADERS (the real NanoI18n.h, not the stand-in).
+MULTI_HEADERS = {"biosworker": ("NanoBiosWorker.h", "NanoI18n.h", "NanoJson.h")}
 # Programs of several sources that need only the C++ library: their headers, helpers and test.
 PLAIN = {
     "sdadopt": (("NanoJson.h", "NanoSdAdopt.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
@@ -127,7 +135,8 @@ class HostTests(util.TestCase):
         if not all(os.path.isfile(f"/usr/include/{h}") for h in ("openssl/sha.h", "openssl/md5.h", "zlib.h")):
             self.skipTest("OpenSSL's or zlib's headers aren't installed")
         helpers, test = MULTI[name]
-        return self.build_and_run_sources(name, ENGINE_HEADERS, helpers, test, ["-lcrypto", "-lz"])
+        return self.build_and_run_sources(name, ENGINE_HEADERS + MULTI_HEADERS.get(name, ()), helpers, test,
+                                          ["-lcrypto", "-lz"])
 
     def build_and_run_plain(self, name):
         headers, helpers, test = PLAIN[name]
@@ -185,6 +194,44 @@ class HostTests(util.TestCase):
                      "EmuMove.NoEmulatorThatCopiesLeavesEverythingAsItWas", "EmuMove.AMissingFolderIsNamedAsMissing",
                      "EmuMove.AnEmulatorLeftOutMakesNoFoldersOnTheCard", "FileJob.MoveCountsItsBytes",
                      "FileJob.ABigFilesBytesCountAsTheyAreWritten"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_bios_installer(self):
+        """The BIOS installer (all of test/e2e/NanoBiosWorker_e2e_test.cpp, NanoBiosCatalog_test.cpp and
+        NanoBiosUtil_test.cpp). Test 43's findings: a GameCube IPL Redump never verified is recognised by
+        its header and goes to the region folders Dolphin reads (Brazil's MPAL one is NTSC to Dolphin);
+        Dolphin's files/GC, a link to the card after Move Emulator Files to microSD (to /storage/<card>
+        or, since sdcard-speed, to the card's own mount), gets its files on the card (none with the card
+        out); a file with a known name and size but unknown contents, and
+        loose GameCube font files, are named in the report; a known good IPL in place is not called
+        unverified, and an unknown Brazil (MPAL) one goes to the NTSC folders; hakuX's dashboard, from a
+        zip or a folder (the chosen folder itself too), goes to its emulated C: drive only when that has
+        none (names merged in any case), from a folder only its own parts, its xboxdash.xbe last and
+        only after all its other files; a lone xboxdash.xbe (in a zip too) or an HDD image is said, and
+        Xbox files with no dashboard say what hakuX takes as one. A PS2 BIOS's companion is not also
+        counted as unrecognised."""
+        proc = self.build_and_run_multi("biosworker")
+        for name in ("BiosE2e.FilesLandWhereEachEmulatorReadsThem", "BiosE2e.XboxDumpsUnderXemuNamesLandInHakuX",
+                     "BiosE2e.ManifestRecordsWhatWentWhereAndReinstallPutsItBack",
+                     "GcXboxE2e.AnyGameCubeIplIsRecognisedByItsHeader", "GcXboxE2e.APalIplGoesToEurOnly",
+                     "GcXboxE2e.DolphinsMovedGcFolderGetsItsFilesOnTheCard",
+                     "GcXboxE2e.AMovedGcFolderWithTheCardOutInstallsNothing",
+                     "GcXboxE2e.DolphinsDirectGcLinkGetsItsFilesOnTheCard",
+                     "GcXboxE2e.ADirectGcLinkWithTheCardOutInstallsNothing",
+                     "GcXboxE2e.AKnownNameWithUnknownContentsIsSaid", "GcXboxE2e.DashboardZipGoesToHakuXsCDrive",
+                     "GcXboxE2e.DashboardFolderAndWhatIsNotOne", "GcXboxE2e.DashboardLooseInTheChosenFolderTakesOnlyItsOwnParts",
+                     "GcXboxE2e.ADashboardZipWithNoDataFolderIsSaid",
+                     "GcXboxE2e.APartlyInstalledDashboardHasNoXbeAndIsNotCalledInstalled",
+                     "GcXboxE2e.AKnownIplInPlaceIsNotCalledUnverified", "GcXboxE2e.AnUnknownMpalIplGoesToTheNtscFolders",
+                     "GcXboxE2e.XboxFilesWithoutADashboardSaySo"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+        proc = self.build_and_run_multi("bioscatalog")
+        for name in ("BiosCatalog.FilesAreConsistent", "BiosCatalog.GameCubeIplsGoWhereDolphinTakesThem",
+                     "BiosCatalog.XboxDashboardGoesToHakuXsCDrive", "BiosMatchers.GcIplHeader", "BiosMatchers.GcIplCheck",
+                     "BiosMatchers.ZipDashboard", "BiosMatchers.ZipMemberRead", "BiosMatchers.HashFile"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+        proc = self.build_and_run_multi("biosutil")
+        for name in ("BiosUtil.CardMoveFolder", "BiosUtil.ThroughMoveLinks", "BiosUtil.WriteNewNeverReplaces"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_appfiles(self):
@@ -313,7 +360,9 @@ class HostTests(util.TestCase):
                      "EmuSync.WatermelonDsLayoutsAreKept",
                      "EmuSync.ACardOlderThanTheAppKeepsTheAppsLayouts",
                      "EmuSync.MergeByIdReadsTheListAsJson", "EmuSync.OnlyThisDevicesLayoutsAreKept",
-                     "EmuSync.ABrokenCardCopyNeverEmptiesTheAppsLayouts"):
+                     "EmuSync.ABrokenCardCopyNeverEmptiesTheAppsLayouts",
+                     "EmuSync.DolphinsSysVersionNeverComesFromTheCard", "EmuSync.DolphinKeepsItsOwnSysVersionThroughASync",
+                     "EmuSync.ASysVersionWithNoSysFolderIsStale"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_textwrap(self):
@@ -398,7 +447,9 @@ class HostTests(util.TestCase):
         src = self.write("t.cpp", '#include <gtest/gtest.h>\n'
                          'TEST(A, Passes) { EXPECT_EQ(1, 1); ASSERT_TRUE(true) << "x"; }\n'
                          'TEST(A, Fails) { ASSERT_EQ(1, 2) << "one"; EXPECT_TRUE(false); }\n'
-                         'TEST(A, Expects) { EXPECT_STREQ("a", "b"); EXPECT_STREQ(nullptr, nullptr); }\n')
+                         'TEST(A, Expects) { EXPECT_STREQ("a", "b"); EXPECT_STREQ(nullptr, nullptr); }\n'
+                         'TEST(A, Traced) { for (int i = 0; i < 2; i++) { SCOPED_TRACE(i); if (i) EXPECT_EQ(i, 0); '
+                         'else EXPECT_EQ(i, 0); } }\n')
         self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror", "-I", GTEST, src, "-o",
                                 self.path("t")], timeout=300))
         proc = util.run([self.path("t")])
@@ -406,7 +457,10 @@ class HostTests(util.TestCase):
         self.assertIn("[       OK ] A.Passes\n", proc.stdout)
         self.assertIn("[  FAILED  ] A.Fails\n", proc.stdout)
         self.assertIn("[  FAILED  ] A.Expects\n", proc.stdout)
-        self.assertIn("3 tests, 2 failed", proc.stdout)
+        self.assertIn("[  FAILED  ] A.Traced\n", proc.stdout)
+        self.assertIn("4 tests, 3 failed", proc.stdout)
+        self.assertEqual(proc.stderr.count("  trace: "), 1)   # the failed check's, while its trace lasts
+        self.assertIn(": 1\n", proc.stderr)
         self.assertIn("one", proc.stderr)
         self.assertNotIn("!(false)", proc.stderr)   # the ASSERT returned before it
         self.assertEqual(proc.stderr.count("streq"), 1)
@@ -494,6 +548,29 @@ class SdAdoptWiring(util.TestCase):
         return "".join(line[1:] + "\n" for line in section.split("\n")
                        if line.startswith("+") and not line.startswith("+++"))
 
+
+class EmuSyncLocalKeys(util.TestCase):
+    def test_a_card_copy_never_brings_dolphins_sys_version(self):
+        """Test 43: a card copy of Dolphin's preferences carried sysDirectoryVersion into a fresh Dolphin,
+        which then had no Sys folder (no GameCube fonts). The sync drops a stale one from the app's copy
+        before it compares anything (never in a running app), takes the card's copy into the app
+        without it (keeping the app's own while its Sys folder is there, so an intact Dolphin does not
+        unpack Sys again after every sync), and compares a never-synced pair without it."""
+        move = nano_sources(["NanoSdMove.cpp"], util.slurp(PATCH, text=True))[0]
+        start = move.index("for (const auto& it : emusync::items()) {")
+        loop = move[start:move.index("// An app folder made again counts as this card's", start)]
+        self.assertLess(loop.index("emusync::staleLocalKey(it.pkg, rel, ta,"), loop.index("struct File {"))
+        repair = loop[loop.index("if (!emusync::hasLocalKeys(it.pkg, rel)) continue;"):loop.index("struct File {")]
+        self.assertIn("if (sdPkgRunning(it.pkg) || !sdAppPathSafe(appRoot, a)) continue;", repair)
+        self.assertIn("nanobios::appFileWrite(a, emusync::dropLocalKeys(it.pkg, rel, ta), run)", repair)
+        self.assertIn("std::string t = emusync::dropLocalKeys(it.pkg, rel, emusync::repoint(cardText, cardId, sdVolumeAbsent));",
+                      loop)
+        self.assertIn("emusync::dropLocalKeys(it.pkg, rel, ta)\n                        == emusync::dropLocalKeys(it.pkg, rel, "
+                      "emusync::repoint(cardText, cardId, sdVolumeAbsent))", loop)
+        self.assertNotIn("ta == emusync::repoint(", loop)
+        into = loop[loop.index("std::string t = emusync::dropLocalKeys(it.pkg, rel, emusync::repoint("):]
+        keep = into.index("t = emusync::keepLocalKeys(it.pkg, rel, t, appNow);")
+        self.assertLess(into.index("!emusync::staleLocalKey(it.pkg, rel, appNow,"), keep)
 
 class MonitorModeDialogs(util.TestCase):
     def test_dialogs_clear_the_dual_screen_flag(self):

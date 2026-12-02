@@ -1,5 +1,5 @@
 // The part of GoogleTest that Nano's host tests use (TEST, TEST_F with a ::testing::Test fixture,
-// EXPECT_* and ASSERT_*, GTEST_SKIP, a message streamed after a check), so tests/unit/test_nano_units.py
+// EXPECT_* and ASSERT_*, GTEST_SKIP, SCOPED_TRACE, a message streamed after a check), so tests/unit/test_nano_units.py
 // can build and run them with plain g++. Main is defined here too: include this from one file per
 // program.
 #pragma once
@@ -45,6 +45,23 @@ private:
     std::ostringstream text_;
 };
 
+// SCOPED_TRACE: what a failed check prints after it while the scope lasts.
+inline std::vector<std::string>& traces() {
+    static std::vector<std::string> t;
+    return t;
+}
+struct ScopedTrace {
+    template <class T>
+    ScopedTrace(const char* file, int line, const T& what) {
+        std::ostringstream s;
+        s << file << ":" << line << ": " << what;
+        traces().push_back(s.str());
+    }
+    ~ScopedTrace() { traces().pop_back(); }
+    ScopedTrace(const ScopedTrace&) = delete;
+    ScopedTrace& operator=(const ScopedTrace&) = delete;
+};
+
 // Reports a failed check; returns void, so an ASSERT can "return helper = Message() << ...".
 struct AssertHelper {
     const char* file;
@@ -53,6 +70,7 @@ struct AssertHelper {
     void operator=(const Message& m) const {
         failures()++;
         std::cerr << file << ":" << line << ": check failed: " << what << " " << m.str() << "\n";
+        for (const auto& t : traces()) std::cerr << "  trace: " << t << "\n";
     }
 };
 
@@ -97,9 +115,13 @@ protected:
 
 #define GTEST_SKIP() return ::testing::SkipHelper() = ::testing::Message()
 
-#define GTEST_SHIM_CHECK_(cond, text, onFail) \
-    if (cond) {                               \
-    } else                                    \
+#define GTEST_SHIM_CAT2_(a, b) a##b
+#define GTEST_SHIM_CAT_(a, b) GTEST_SHIM_CAT2_(a, b)
+#define SCOPED_TRACE(what) ::testing::ScopedTrace GTEST_SHIM_CAT_(gtest_trace_, __LINE__)(__FILE__, __LINE__, (what))
+
+// A loop that runs once when the check fails, so an "if (x) EXPECT_...;" around it has no dangling else.
+#define GTEST_SHIM_CHECK_(cond, text, onFail)                                \
+    for (bool gtest_shim_ok_ = !!(cond); !gtest_shim_ok_; gtest_shim_ok_ = true) \
         onFail ::testing::AssertHelper{__FILE__, __LINE__, text} = ::testing::Message()
 
 #define EXPECT_TRUE(c) GTEST_SHIM_CHECK_(!!(c), #c, )

@@ -497,11 +497,30 @@ With hakuX's hard disk on the card, Fable hung on its first boot. While the card
 ### sdcardspeed-5 (the build 44 merge): the other card branches
 - mtpdata: the visible card is now group sdcard_rw with mask 0007, which `android.process.media` holds, so MTP's access check passes and MTP uses `/mnt/media_rw/<card>` (mtpdata-1 settled).
 - sdmovegate: NanoSdMove.cpp was the only AOSP file both sides changed, and it merged with no conflict. The quiet move after a game goes through `addLinked`, so its links take the direct form too. The card wait before a launch (sdmovegate-5) still waits for `/storage/<card>/emulator_config`. That comes after the raw mount the direct links need, so it covers them.
-- biosfix (not merged yet): its `throughMoveLinks` and `isCardMoveFolder` already take both `/storage/<card>/emulator_config` and `/mnt/media_rw/<card>/emulator_config`, so it needs no change for the direct links.
+- biosfix (merged after this one): its `throughMoveLinks` and `isCardMoveFolder` already take both `/storage/<card>/emulator_config` and `/mnt/media_rw/<card>/emulator_config`, so it needs no change for the direct links (biosfix-4).
 
 ### sdcardspeed-checks: what was checked here
 - The branch's host tests: `EmuSync.CardPathForms` and `EmuSync.ALinkToACardThatIsOutInEitherForm` (NanoEmuSync_test.cpp), and `MoveLinksLeadOnlyToTheCardsEmulatorFolders` in NanoButtonMapReaders_test.cpp, which now follows a link to the card's own mount.
 - At the merge: `git apply --cached` of the merged patch on BASE gives exactly the merged tree. ProcessList.java and NanoPermGrantBridge.java compile with javac against the built jars (with libcore's core-oj in java.base for `FileDescriptor.getInt$`, which the tree before the merge needs too). NanoSdMove.cpp, NanoEmuSync.cpp, NanoHotkeys.cpp and NanoButtonMapReaders.cpp pass Nano's AOSP clang command (`-fsyntax-only`) with no error or warning. PublicVolume.cpp passes clang `-fsyntax-only` with Nano's device flags and vold's include dirs (not vold's exact flags), with no error or warning.
+- Not run: an AOSP build and anything on a Cube (TODO.md).
+
+## biosfix: the BIOS installer's GameCube IPL, Dolphin's moved GC folder and Sys note, hakuX's dashboard (owner report from test 43; TODO.md, "BIOS installer: GameCube IPL and fonts, Dolphin's moved GC folder, hakuX's dashboard")
+
+The branch's own open questions stay in TODO.md as "(decide)" items: biosfix-1 (installing IPLs Redump never verified), biosfix-2 (an xemu hard disk image as the dashboard) and biosfix-3 (font files reported, not installed). The entries below are what its merge into build 44 settled.
+
+### biosfix-4 (the build 44 merge): Dolphin's and hakuX's moved folders in either link form
+- Found at the merge: since sdcard-speed (sdcardspeed-3), Dolphin's `files/GC` and hakuX's `files/native` link to `/mnt/media_rw/<card>/emulator_config/...` when the card allows it, else to `/storage/<card>/...`. The BIOS installer resolves such a link with `nanobios::throughMoveLinks` before its safety check. `isCardMoveFolder` takes both forms, and `rawView` leaves a `/mnt/media_rw` path as it is, so both forms give the same raw card folder. The IPL, the DSP ROMs and hakuX's C: drive files go there. With the card out, either form gives "Dolphin has no folder set up yet". The installer works on the raw folder, so when `emuCardLinksForm` rewrites a link from one form to the other, the installer's targets and `installed.json` stay the same.
+- Changed at the merge: no code. The comments in NanoBiosUtil.h and NanoBiosWorker.cpp now name both forms. New tests: `BiosUtil.ThroughMoveLinks` also checks the direct form of Dolphin's GC link, and `GcXboxE2e.DolphinsDirectGcLinkGetsItsFilesOnTheCard` and `GcXboxE2e.ADirectGcLinkWithTheCardOutInstallsNothing` run the worker with it.
+- To change: `isCardMoveFolder` and `throughMoveLinks` in NanoBiosUtil.cpp.
+
+### biosfix-5 (the build 44 merge): Dolphin's Sys note and the card's settings sync
+- NanoSdMove.cpp (sdmovegate and sdcard-speed on one side, biosfix on the other) and NanoEmuSync.cpp/.h (sdcard-speed, biosfix) merged with no conflict. biosfix's code is in the per-app settings sync: the stale `sysDirectoryVersion` is dropped before the files are compared, a never-synced pair is compared without local keys, and `keepLocalKeys` runs on a card copy going into the app. It works on the text after `emusync::repoint`. sdcard-speed's `cardVolume`, `storageForm` and `linkForm` are used only for links (`sdLinkTarget`, `emuCardLinks`), never for settings text, so the two changes do not meet.
+- The 21 translation files conflicted only because both sides added strings at the end: sdmovegate's and sdcard-speed's on one side, biosfix's on the other. Both sets are kept, ours first. Every key of both sides is there once.
+- To change: nothing to choose here.
+
+### biosfix-checks: what was checked here
+- The branch's host tests pass: `test_nano_units.test_bios_installer` (the worker e2e, catalogue and BiosUtil programs), `test_emusync`, `EmuSyncLocalKeys` and `test_gtest_stand_in_reports_failures`. So do the new tests above. With the gtest stand-in's new `SCOPED_TRACE`, NanoButtonMapReaders_test (sdcard-speed's, not run by any repo test) builds by hand with no stub and passes 46 of 46.
+- At the merge: `git apply --cached` of the merged patch on BASE gives exactly the merged tree. NanoSdMove.cpp, NanoEmuSync.cpp, NanoBiosWorker.cpp, NanoBiosUtil.cpp, NanoBiosCatalog.cpp and NanoBiosInstall.cpp pass Nano's AOSP clang command (`-fsyntax-only`) with no error or warning. No Java file changed.
 - Not run: an AOSP build and anything on a Cube (TODO.md).
 
 ## menusleep: the screen timeout on Nano's menu (owner decision 2026-12-01; TODO.md, "The menu's screen timeout (build 44)")
