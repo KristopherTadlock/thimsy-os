@@ -152465,10 +152465,10 @@ index 00000000000..cb4a854fe28
 +    return 2;
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/README.md b/frameworks/base/cmds/gammaos-nano/test/README.md
-index b7a812e4485..9db5a958d27 100644
+index b7a812e4485..0cfa4f56529 100644
 --- a/frameworks/base/cmds/gammaos-nano/test/README.md
 +++ b/frameworks/base/cmds/gammaos-nano/test/README.md
-@@ -1,13 +1,151 @@
+@@ -1,13 +1,164 @@
 -# nano ES-DE parser host test
 +# Nano host tests
  
@@ -152587,6 +152587,19 @@ index b7a812e4485..9db5a958d27 100644
 +
 +Thimsy's `tests/unit/test_plug_wake.py` runs it too.
 +
++The MTP host binding (`services/usb/java/com/android/server/usb/MtpHostKeep.java`: when
++UsbDeviceManager keeps com.android.mtp's MtpService bound, so ActivityManager's freezer never
++freezes the process that serves a computer) runs the same way, from `frameworks/base`:
++
++```sh
++mkdir -p /tmp/mtphostkeep && javac -d /tmp/mtphostkeep \
++  services/usb/java/com/android/server/usb/MtpHostKeep.java \
++  cmds/gammaos-nano/test/java/MtpHostKeepCheck.java && java -cp /tmp/mtphostkeep \
++  com.android.server.usb.MtpHostKeepCheck
++```
++
++Thimsy's `tests/unit/test_mtp_host_keep.py` runs it too.
++
 +A fuzzer: `m gammaos_nano_json_fuzzer`, then run
 +`out/host/linux-x86/fuzz/x86_64/gammaos_nano_json_fuzzer/gammaos_nano_json_fuzzer -max_total_time=60`.
 +
@@ -152626,7 +152639,7 @@ index b7a812e4485..9db5a958d27 100644
  
  ```sh
  c++ -std=c++17 -DESDE_HOST_TEST \
-@@ -22,27 +160,11 @@ c++ -std=c++17 -DESDE_HOST_TEST \
+@@ -22,27 +173,11 @@ c++ -std=c++17 -DESDE_HOST_TEST \
  /tmp/esde_parser_check <themeDir> [system] [variant] [colorScheme] [aspect] [screenAspect]
  ```
  
@@ -161980,6 +161993,166 @@ index 00000000000..e48fdf75547
 +        final GammaosScreenArrangement.OldModes m =
 +                GammaosScreenArrangement.oldModes(props, panelIsDisplay0);
 +        return m.clear + " " + m.clearForcedSize;
++    }
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/java/MtpHostKeepCheck.java b/frameworks/base/cmds/gammaos-nano/test/java/MtpHostKeepCheck.java
+new file mode 100644
+index 00000000000..1c756356cdf
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/java/MtpHostKeepCheck.java
+@@ -0,0 +1,154 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.server.usb;
++
++import com.android.server.usb.MtpHostKeep.Decision;
++import com.android.server.usb.MtpHostKeep.Step;
++
++/**
++ * The MTP host binding (MtpHostKeep.java): UsbDeviceManager keeps com.android.mtp's MtpService
++ * bound exactly while MtpReceiver keeps it started, and binds again for a new user
++ * (test/README.md has the command). Exits 1 on a failure.
++ */
++public final class MtpHostKeepCheck {
++    private static final int USER_0 = 0;
++    private static final int USER_10 = 10;
++    /** UserHandle.USER_NULL, what UsbDeviceManager keeps while nothing is bound. */
++    private static final int USER_NULL = -10000;
++
++    private static int sFailures;
++
++    private static void check(String what, Object expected, Object actual) {
++        if (!String.valueOf(expected).equals(String.valueOf(actual))) {
++            System.out.println("FAIL " + what + ": expected " + expected + ", got " + actual);
++            sFailures++;
++        }
++    }
++
++    /**
++     * MtpReceiver.handleUsbState (packages/services/Mtp), written out again: 1 when it starts
++     * MtpService, -1 when it stops it, 0 when it does neither.
++     */
++    private static int receiver(boolean connected, boolean configured, boolean mtpOrPtp) {
++        if (configured && mtpOrPtp) {
++            return 1;
++        } else if (!connected || !mtpOrPtp) {
++            return -1;
++        }
++        return 0;
++    }
++
++    public static void main(String[] args) {
++        // The USB states the Cube goes through.
++        check("configured, MTP", Decision.KEEP, MtpHostKeep.decide(true, true, true));
++        check("connected, MTP, not configured yet", Decision.NOTHING,
++                MtpHostKeep.decide(true, false, true));
++        check("unplugged with MTP set", Decision.RELEASE, MtpHostKeep.decide(false, false, true));
++        check("configured, charging only, ADB or RNDIS", Decision.RELEASE,
++                MtpHostKeep.decide(true, true, false));
++        check("connected, charging only", Decision.RELEASE, MtpHostKeep.decide(true, false, false));
++        check("unplugged", Decision.RELEASE, MtpHostKeep.decide(false, false, false));
++
++        // The binding follows MtpReceiver's start and stop, in all eight states, so MtpService
++        // runs exactly while it is bound: never bound with no session, never stopped while bound.
++        for (int i = 0; i < 8; i++) {
++            boolean connected = (i & 1) != 0;
++            boolean configured = (i & 2) != 0;
++            boolean mtpOrPtp = (i & 4) != 0;
++            int r = receiver(connected, configured, mtpOrPtp);
++            Decision want = r > 0 ? Decision.KEEP : r < 0 ? Decision.RELEASE : Decision.NOTHING;
++            check("as MtpReceiver: connected=" + connected + " configured=" + configured
++                    + " mtpOrPtp=" + mtpOrPtp, want,
++                    MtpHostKeep.decide(connected, configured, mtpOrPtp));
++        }
++
++        // What to do with the binding.
++        final int N = USER_NULL;
++        check("unbound, keep", Step.BIND, MtpHostKeep.step(false, N, Decision.KEEP, USER_0, N));
++        check("bound, keep, same user", Step.NONE,
++                MtpHostKeep.step(true, USER_0, Decision.KEEP, USER_0, N));
++        check("bound, keep, user switched", Step.REBIND,
++                MtpHostKeep.step(true, USER_0, Decision.KEEP, USER_10, N));
++        check("bound, release", Step.UNBIND,
++                MtpHostKeep.step(true, USER_0, Decision.RELEASE, USER_0, N));
++        check("bound, release, user switched", Step.UNBIND,
++                MtpHostKeep.step(true, USER_0, Decision.RELEASE, USER_10, N));
++        check("unbound, release", Step.NONE,
++                MtpHostKeep.step(false, N, Decision.RELEASE, USER_0, N));
++        check("bound, nothing", Step.NONE,
++                MtpHostKeep.step(true, USER_0, Decision.NOTHING, USER_0, N));
++        check("bound, nothing, user switched", Step.NONE,
++                MtpHostKeep.step(true, USER_0, Decision.NOTHING, USER_10, N));
++        check("unbound, nothing", Step.NONE,
++                MtpHostKeep.step(false, N, Decision.NOTHING, USER_0, N));
++
++        // A bind that failed (no com.android.mtp on the image) is not tried again in the session,
++        // for that user; another user still gets a try.
++        check("unbound, keep, failed before", Step.NONE,
++                MtpHostKeep.step(false, N, Decision.KEEP, USER_0, USER_0));
++        check("unbound, keep, failed for another user", Step.BIND,
++                MtpHostKeep.step(false, N, Decision.KEEP, USER_10, USER_0));
++        check("bound for another user, keep, failed for this one", Step.UNBIND,
++                MtpHostKeep.step(true, USER_0, Decision.KEEP, USER_10, USER_10));
++        check("bound, keep, same user, failed before", Step.NONE,
++                MtpHostKeep.step(true, USER_0, Decision.KEEP, USER_0, USER_0));
++        check("bound, release, failed before", Step.UNBIND,
++                MtpHostKeep.step(true, USER_0, Decision.RELEASE, USER_0, USER_0));
++
++        // A session as UsbDeviceManager sees it: plug in, MTP comes up, the host suspends and
++        // resumes, Nano's stall reset ('usb none', then mtp), unplug. One bind per session, and
++        // no binding once it is over.
++        boolean[][] states = {
++            // connected, configured, mtpOrPtp
++            {true, false, false},  // cable in, charging functions
++            {true, false, true},   // MTP set, not configured yet
++            {true, true, true},    // configured: bind
++            {true, true, true},    // the same state again (a repeated update)
++            {true, false, true},   // the computer suspends: keep
++            {true, true, true},    // resumes
++            {false, false, false}, // stall reset: 'usb none' unbinds
++            {true, true, true},    // mtp again: bind
++            {false, false, true},  // unplugged
++        };
++        String[] want = {"NONE", "NONE", "BIND", "NONE", "NONE", "NONE", "UNBIND", "BIND", "UNBIND"};
++        boolean bound = false;
++        int boundUser = USER_NULL;
++        int binds = 0;
++        for (int i = 0; i < states.length; i++) {
++            Step s = MtpHostKeep.step(bound, boundUser,
++                    MtpHostKeep.decide(states[i][0], states[i][1], states[i][2]), USER_0,
++                    USER_NULL);
++            check("session step " + i, want[i], s);
++            if (s == Step.BIND || s == Step.REBIND) {
++                bound = true;
++                boundUser = USER_0;
++                binds++;
++            } else if (s == Step.UNBIND) {
++                bound = false;
++                boundUser = USER_NULL;
++            }
++        }
++        check("binds in the session", 2, binds);
++        check("bound after the unplug", false, bound);
++
++        if (sFailures > 0) {
++            System.out.println("MtpHostKeepCheck: " + sFailures + " failed");
++            System.exit(1);
++        }
++        System.out.println("MtpHostKeepCheck: all passed");
 +    }
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/java/NanoRetroArchConfigCheck.java b/frameworks/base/cmds/gammaos-nano/test/java/NanoRetroArchConfigCheck.java
@@ -188290,6 +188463,298 @@ index a58ef30a45b..8bbc4f30b4c 100644
              for (String scheme : new String[] {"https", "http"}) {
                  Intent probe = new Intent(Intent.ACTION_VIEW,
                          android.net.Uri.parse(scheme + "://example.com"));
+diff --git a/frameworks/base/services/usb/java/com/android/server/usb/MtpHostKeep.java b/frameworks/base/services/usb/java/com/android/server/usb/MtpHostKeep.java
+new file mode 100644
+index 00000000000..138c1931704
+--- /dev/null
++++ b/frameworks/base/services/usb/java/com/android/server/usb/MtpHostKeep.java
+@@ -0,0 +1,92 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.server.usb;
++
++/**
++ * Thimsy: when UsbDeviceManager keeps the MTP host (com.android.mtp's MtpService, in the shared
++ * process android.process.media) bound, so the process is never frozen while a computer uses MTP or
++ * PTP.
++ *
++ * <p>MtpReceiver starts MtpService with a plain startService(). A started service counts for its
++ * process only for 30 minutes after its last start (OomAdjuster, MAX_SERVICE_INACTIVITY); after that
++ * the process drops to a cached adj and ActivityManager's freezer freezes it on its next oom-adj
++ * pass. A frozen MtpServer stops answering the computer, and on FunctionFS the whole gadget can go
++ * with it (adb over USB "offline", no serial). GammaOS made com.android.mtp persistent for this, but
++ * Nano's minimal boot skips persistent apps. A binding from system_server holds the process at a
++ * visible adj for as long as the session is up, and only then.
++ *
++ * <p>{@link #decide} follows MtpReceiver.handleUsbState row for row: MtpService runs exactly while
++ * it is bound. {@link #step} turns that into what to do with the binding.
++ *
++ * <p>Pure, so it runs on the host: cmds/gammaos-nano/test/java/MtpHostKeepCheck.java.
++ */
++final class MtpHostKeep {
++    /** What the USB state asks for the MTP host. */
++    enum Decision {
++        /** Configured with MTP or PTP: MtpReceiver starts MtpService; keep it bound. */
++        KEEP,
++        /** Disconnected, or neither MTP nor PTP: MtpReceiver stops MtpService; let it go. */
++        RELEASE,
++        /** Connected with MTP or PTP but not configured (yet, or the host suspended): no change. */
++        NOTHING
++    }
++
++    /** What to do with the binding. */
++    enum Step {
++        BIND,
++        UNBIND,
++        /** Bound for another user: unbind, then bind for the current one. */
++        REBIND,
++        NONE
++    }
++
++    private MtpHostKeep() {
++    }
++
++    static Decision decide(boolean connected, boolean configured, boolean mtpOrPtp) {
++        if (configured && mtpOrPtp) {
++            return Decision.KEEP;
++        }
++        if (!connected || !mtpOrPtp) {
++            return Decision.RELEASE;
++        }
++        return Decision.NOTHING;
++    }
++
++    /**
++     * What to do with the binding. FAILED_USER is the user whose bind failed in this session (an
++     * image without com.android.mtp), or any other value: it is not tried again until the session
++     * ends, so the log has one failure per session rather than one per USB state update.
++     */
++    static Step step(boolean bound, int boundUser, Decision decision, int currentUser,
++            int failedUser) {
++        switch (decision) {
++            case KEEP:
++                if (!bound) {
++                    return failedUser == currentUser ? Step.NONE : Step.BIND;
++                }
++                if (boundUser == currentUser) {
++                    return Step.NONE;
++                }
++                return failedUser == currentUser ? Step.UNBIND : Step.REBIND;
++            case RELEASE:
++                return bound ? Step.UNBIND : Step.NONE;
++            default:
++                return Step.NONE;
++        }
++    }
++}
+diff --git a/frameworks/base/services/usb/java/com/android/server/usb/UsbDeviceManager.java b/frameworks/base/services/usb/java/com/android/server/usb/UsbDeviceManager.java
+index b71e5e7feb7..b99acfc6b1f 100644
+--- a/frameworks/base/services/usb/java/com/android/server/usb/UsbDeviceManager.java
++++ b/frameworks/base/services/usb/java/com/android/server/usb/UsbDeviceManager.java
+@@ -37,6 +37,7 @@ import android.content.ContentResolver;
+ import android.content.Context;
+ import android.content.Intent;
+ import android.content.IntentFilter;
++import android.content.ServiceConnection;
+ import android.content.SharedPreferences;
+ import android.content.pm.PackageManager;
+ import android.content.res.Resources;
+@@ -64,6 +65,7 @@ import android.os.Environment;
+ import android.os.FileUtils;
+ import android.os.Handler;
+ import android.os.HwBinder;
++import android.os.IBinder;
+ import android.os.Looper;
+ import android.os.Message;
+ import android.os.ParcelFileDescriptor;
+@@ -572,6 +574,29 @@ public class UsbDeviceManager implements ActivityTaskManagerInternal.ScreenObser
+         private int mMidiCard;
+         private int mMidiDevice;
+ 
++        /**
++         * Thimsy: the MTP host, com.android.mtp's MtpService, kept bound while a computer uses MTP
++         * or PTP (updateMtpHostKeep). The fields are touched only on this handler's looper.
++         */
++        static final ComponentName MTP_SERVICE =
++                new ComponentName("com.android.mtp", "com.android.mtp.MtpService");
++        /**
++         * A plain binding from system_server: the process gets a visible adj (100) and a foreground
++         * bound state, well below the freezer's cutoff and the low memory killer's. Never
++         * BIND_WAIVE_PRIORITY, BIND_ALLOW_OOM_MANAGEMENT or BIND_NOT_VISIBLE (those let the 30
++         * minute decay or the cached state back in), and no BIND_IMPORTANT (a persistent adj is
++         * more than this needs).
++         */
++        static final int MTP_HOST_BIND_FLAGS =
++                Context.BIND_AUTO_CREATE | Context.BIND_FOREGROUND_SERVICE;
++        private ServiceConnection mMtpHostConn;
++        private int mMtpHostUser = UserHandle.USER_NULL;
++        /** The user whose bind failed in this session; not tried again until it ends. */
++        private int mMtpHostFailedUser = UserHandle.USER_NULL;
++        private boolean mMtpLastConnected;
++        private boolean mMtpLastConfigured;
++        private boolean mMtpLastWanted;
++
+         /**
+          * mAccessoryConnectionStartTime record the timing of start_accessory
+          * mSendStringCount count the number of receiving uevent send_string
+@@ -912,6 +937,11 @@ public class UsbDeviceManager implements ActivityTaskManagerInternal.ScreenObser
+         }
+ 
+         protected void updateUsbStateBroadcastIfNeeded(long functions) {
++            // Thimsy: before the broadcast and its "no change" return, so MtpReceiver's
++            // startService finds the binding there and its stopService comes after the unbind.
++            updateMtpHostKeep(mConnected, mConfigured,
++                    (functions & (UsbManager.FUNCTION_MTP | UsbManager.FUNCTION_PTP)) != 0);
++
+             // send a sticky broadcast containing current USB state
+             Intent intent = new Intent(UsbManager.ACTION_USB_STATE);
+             intent.addFlags(Intent.FLAG_RECEIVER_REPLACE_PENDING
+@@ -948,6 +978,131 @@ public class UsbDeviceManager implements ActivityTaskManagerInternal.ScreenObser
+             sEventLogger.enqueue(new EventLogger.StringEvent("USB intent: " + intent));
+         }
+ 
++        /**
++         * Thimsy: keeps the MTP host bound while a computer uses MTP or PTP, so the process that
++         * runs MtpServer (android.process.media) is never frozen under it.
++         *
++         * MtpReceiver starts MtpService with a plain startService(), which keeps its process
++         * important for only 30 minutes after the start (OomAdjuster, MAX_SERVICE_INACTIVITY;
++         * file transfers don't count). After that the process drops to a cached adj, and on the
++         * next oom-adj pass ActivityManager's freezer freezes it: the computer can no longer
++         * browse the device, and on FunctionFS the MTP interface's unanswered control requests can
++         * take the whole gadget with them (adb over USB "offline", no serial). GammaOS made
++         * com.android.mtp persistent for this, but Nano's minimal boot skips persistent apps
++         * (ActivityManagerService), so the process is an ordinary one there.
++         *
++         * The binding follows MtpReceiver's start and stop (MtpHostKeep.decide), holds the process
++         * at a visible adj only while the session is up, unfreezes it if it was frozen, and takes
++         * no wakelock: a cable left in still lets the device sleep.
++         */
++        private void updateMtpHostKeep(boolean connected, boolean configured, boolean mtpOrPtp) {
++            mMtpLastConnected = connected;
++            mMtpLastConfigured = configured;
++            mMtpLastWanted = mtpOrPtp;
++            final MtpHostKeep.Decision decision =
++                    MtpHostKeep.decide(connected, configured, mtpOrPtp);
++            if (decision == MtpHostKeep.Decision.RELEASE) {
++                mMtpHostFailedUser = UserHandle.USER_NULL; // the session is over
++            }
++            switch (MtpHostKeep.step(mMtpHostConn != null, mMtpHostUser, decision, mCurrentUser,
++                    mMtpHostFailedUser)) {
++                case BIND:
++                    keepMtpHost();
++                    break;
++                case UNBIND:
++                    releaseMtpHost();
++                    break;
++                case REBIND:
++                    releaseMtpHost();
++                    keepMtpHost();
++                    break;
++                default:
++                    break;
++            }
++        }
++
++        private void keepMtpHost() {
++            final MtpHostConnection conn = new MtpHostConnection();
++            final int user = mCurrentUser;
++            mMtpHostConn = conn;
++            mMtpHostUser = user;
++            boolean bound = false;
++            try {
++                bound = bindMtpHost(conn, user);
++            } catch (SecurityException e) {
++                Slog.w(TAG, "MTP host bind refused", e);
++            }
++            if (!bound) {
++                // A failed bind can still leave a record behind, so unbind. One try per session,
++                // no retry loop: an image without com.android.mtp logs this once per session.
++                unbindMtpHost(conn);
++                mMtpHostConn = null;
++                mMtpHostUser = UserHandle.USER_NULL;
++                mMtpHostFailedUser = user;
++                Slog.w(TAG, "MTP host bind failed (" + MTP_SERVICE.flattenToShortString()
++                        + ", user " + user + ")");
++                return;
++            }
++            Slog.i(TAG, "MTP host kept (MtpService bound, user " + user + ")");
++        }
++
++        private void releaseMtpHost() {
++            final ServiceConnection conn = mMtpHostConn;
++            mMtpHostConn = null;
++            mMtpHostUser = UserHandle.USER_NULL;
++            if (conn != null) {
++                unbindMtpHost(conn);
++                Slog.i(TAG, "MTP host released");
++            }
++        }
++
++        /** Binds the MTP host for USER; callbacks come on this handler. Overridden in tests. */
++        protected boolean bindMtpHost(ServiceConnection conn, int user) {
++            return mContext.bindServiceAsUser(new Intent().setComponent(MTP_SERVICE), conn,
++                    MTP_HOST_BIND_FLAGS, this, UserHandle.of(user));
++        }
++
++        /** Undoes bindMtpHost. Overridden in tests. */
++        protected void unbindMtpHost(ServiceConnection conn) {
++            try {
++                mContext.unbindService(conn);
++            } catch (IllegalArgumentException e) {
++                // Not bound (a bind that failed early): nothing to undo.
++            }
++        }
++
++        private final class MtpHostConnection implements ServiceConnection {
++            @Override
++            public void onServiceConnected(ComponentName name, IBinder service) {
++                if (DEBUG) Slog.d(TAG, "MTP host connected: " + name);
++            }
++
++            @Override
++            public void onServiceDisconnected(ComponentName name) {
++                // The process died; BIND_AUTO_CREATE has ActivityManager start the service again
++                // and keeps the binding.
++                if (DEBUG) Slog.d(TAG, "MTP host disconnected: " + name);
++            }
++
++            @Override
++            public void onBindingDied(ComponentName name) {
++                // The package was replaced or force-stopped: this binding is gone for good. Drop
++                // it, and bind again if the session is still up.
++                if (this != mMtpHostConn) {
++                    return;
++                }
++                Slog.i(TAG, "MTP host binding died; binding again if MTP is still up");
++                releaseMtpHost();
++                updateMtpHostKeep(mMtpLastConnected, mMtpLastConfigured, mMtpLastWanted);
++            }
++
++            @Override
++            public void onNullBinding(ComponentName name) {
++                // MtpService returns a Binder from onBind; a null one would still keep the binding.
++                Slog.w(TAG, "MTP host gave a null binding: " + name);
++            }
++        }
++
+         private void updateUsbFunctions() {
+             updateMidiFunction();
+         }
 diff --git a/frameworks/base/services/usb/java/com/android/server/usb/UsbUserPermissionManager.java b/frameworks/base/services/usb/java/com/android/server/usb/UsbUserPermissionManager.java
 index f39cb3934d9..bac3fd5f8d0 100644
 --- a/frameworks/base/services/usb/java/com/android/server/usb/UsbUserPermissionManager.java

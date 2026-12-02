@@ -319,6 +319,13 @@ fixes GammaOS Nano bugs:
   take away a favourite imported from ES-DE's game lists;
 - Nano's File Transfer (MTP) only worked while a full-screen "MTP Active"
   screen stayed open;
+- File Transfer (MTP) stopped answering about an hour after a computer
+  connected, and adb over USB went offline with it: Android's app freezer
+  froze the process that serves MTP (com.android.mtp's MtpService, in
+  `android.process.media`), whose started service counts for only 30 minutes
+  and which Nano's minimal boot no longer runs as persistent. Android's USB
+  service now keeps MtpService bound while a computer has MTP or PTP set up,
+  and lets it go when the cable comes out or the mode changes (no wakelock);
 - on the first boot, games could not be started from ES-DE's game lists until
   another app had been opened or the console restarted: ES-DE's launch did not
   clear a leftover search, as the XMB's launches do, so it looked for the game
@@ -380,7 +387,9 @@ It also changes Nano:
   to confirm or change. A US time zone defaults to MM/DD/YYYY dates and the
   12-hour clock; elsewhere the defaults stay DD/MM/YYYY and 24-hour.
 - **USB:** File Transfer (MTP) is applied each time a computer is connected,
-  from boot onwards, and kept up while it stays connected.
+  from boot onwards, and kept up while it stays connected. Android keeps the
+  process that serves it from being frozen for as long as the computer has it
+  set up.
 - **ES-DE theme:**
   - **Settings Theme** (Theme Settings) gives the settings screens the Minima
     theme's look while the game menus keep ES-DE's.
