@@ -67,10 +67,22 @@ MediaStore and FUSE stay right:
   `/storage` path (`MtpStorageManager.toMediaStorePath`,
   `MtpObject.getMediaStorePath`), so rows and the ids Windows holds are the
   same as before.
+- Renames and moves within the card: through FUSE, `renameForFuse` moved
+  each file's row to its new path, keeping its id (favorites, playlist
+  entries, URIs apps hold) before MTP's scans of both paths. On the card's
+  own mount MediaProvider isn't told, and those scans would delete every row
+  under the old path and add new ones (new ids, metadata read again). MTP
+  now calls MediaProvider's `thimsy_mtp_renamed` (MTP callers only) after
+  the rename, which moves the rows as `renameUncheckedForFuse` does; the
+  scans then find the files unchanged. Moves between storages stay a copy
+  and a delete, with new rows, as before.
 - FUSE caches entries with the longest timeout. After MTP deletes, renames or
   replaces a file on the card's own mount, an app could see the old entry.
   MediaProvider now drops FUSE's entry for each path MTP asks it to scan
-  (`getResultForScanFile`, MTP callers only). New files need nothing.
+  (`getResultForScanFile`, MTP callers only). New files need nothing. A
+  failed or cancelled send (the partial file is unlinked) and a failed
+  folder delete (part of it may be gone) now ask for a scan too, so their
+  entries and rows go as well.
 - MTP's inotify watches on the card's own mount also see files that apps and
   the emulators (sdcard-speed's direct links) write, which on FUSE they missed.
 - Ejecting the card is as before: vold kills processes with files open on the

@@ -409,22 +409,23 @@ index d2b342c7e56..1f94c4596d2 100644
              return -1;
          }
 diff --git a/frameworks/av/media/mtp/tests/MtpFfsHandleTest/MtpFfsHandle_test.cpp b/frameworks/av/media/mtp/tests/MtpFfsHandleTest/MtpFfsHandle_test.cpp
-index c9c9e62749f..d4d6d5c0f2f 100644
+index c9c9e62749f..c677a06335c 100644
 --- a/frameworks/av/media/mtp/tests/MtpFfsHandleTest/MtpFfsHandle_test.cpp
 +++ b/frameworks/av/media/mtp/tests/MtpFfsHandleTest/MtpFfsHandle_test.cpp
-@@ -22,7 +22,11 @@
+@@ -22,7 +22,12 @@
  #include <memory>
  #include <random>
  #include <string>
 +#include <sys/socket.h>
 +#include <sys/stat.h>
++#include <sys/time.h>
 +#include <thread>
  #include <unistd.h>
 +#include <vector>
  #include <log/log.h>
  
  #include "MtpDescriptors.h"
-@@ -90,11 +94,115 @@ protected:
+@@ -90,11 +95,123 @@ protected:
      ~MtpFfsHandleTest() {
          handle->close();
      }
@@ -432,12 +433,17 @@ index c9c9e62749f..d4d6d5c0f2f 100644
 +    // Thimsy: replaces the bulk-out pipe with a SOCK_SEQPACKET socket pair, so
 +    // the host side sends USB transfer pieces as records: a read takes at most
 +    // one record, a short record ends the transfer and an empty record is a
-+    // zero-length packet, as on FunctionFS.
++    // zero-length packet, as on FunctionFS. Both ends time out after 10 s, so a
++    // handle that stops reading early, or waits for a record that never comes,
++    // fails the test instead of hanging it.
 +    void useRecordBulkOut() {
 +        int fd[2];
 +        ASSERT_EQ(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, fd), 0);
 +        bulk_out.reset(fd[1]);
 +        handle->mBulkOut.reset(fd[0]);
++        struct timeval timeout = {10, 0};
++        ASSERT_EQ(setsockopt(fd[1], SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)), 0);
++        ASSERT_EQ(setsockopt(fd[0], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)), 0);
 +    }
  };
  
@@ -465,18 +471,21 @@ index c9c9e62749f..d4d6d5c0f2f 100644
 +
 +    // The host's data phase: PIECE-sized records, a zero-length packet when the
 +    // data ends on a packet boundary, then one more record that belongs to the
-+    // next transfer and must be left unread.
++    // next transfer and must be left unread. A send that times out (the handle
++    // stopped reading) ends the host early.
 +    void startHost() {
 +        int fd = this->bulk_out;
 +        host = std::thread([this, fd] {
 +            size_t sent = 0;
 +            while (sent < data.size()) {
 +                size_t n = std::min(static_cast<size_t>(PIECE), data.size() - sent);
-+                if (send(fd, data.data() + sent, n, 0) != static_cast<ssize_t>(n)) return;
++                if (send(fd, data.data() + sent, n, MSG_NOSIGNAL) != static_cast<ssize_t>(n)) {
++                    return;
++                }
 +                sent += n;
 +            }
-+            if (data.size() % 512 == 0) (void)send(fd, data.data(), 0, 0);
-+            (void)send(fd, "N", 1, 0);
++            if (data.size() % 512 == 0) (void)send(fd, data.data(), 0, MSG_NOSIGNAL);
++            (void)send(fd, "N", 1, MSG_NOSIGNAL);
 +        });
 +    }
 +
@@ -176279,14 +176288,32 @@ index 370c4aa2c06..264342f5186 100644
  key 318   BUTTON_THUMBR
  
 diff --git a/frameworks/base/media/java/android/mtp/MtpDatabase.java b/frameworks/base/media/java/android/mtp/MtpDatabase.java
-index 20d711cf4c5..773d67ef4fb 100755
+index 20d711cf4c5..a5ff4a5bfde 100755
 --- a/frameworks/base/media/java/android/mtp/MtpDatabase.java
 +++ b/frameworks/base/media/java/android/mtp/MtpDatabase.java
-@@ -439,13 +439,14 @@ public class MtpDatabase implements AutoCloseable {
+@@ -111,6 +111,12 @@ public class MtpDatabase implements AutoCloseable {
+     private static final String PATH_WHERE = Files.FileColumns.DATA + "=?";
+     private static final String NO_MEDIA = ".nomedia";
+ 
++    // Thimsy: MediaProvider call that moves MediaStore rows after a rename or move on an SD
++    // card's or USB drive's own mount (MediaProvider's THIMSY_MTP_RENAMED_CALL; arg is the old
++    // /storage path, THIMSY_EXTRA_NEW_PATH the new one).
++    private static final String THIMSY_MTP_RENAMED_CALL = "thimsy_mtp_renamed";
++    private static final String THIMSY_EXTRA_NEW_PATH = "thimsy_new_path";
++
+     static {
+         System.loadLibrary("media_jni");
+     }
+@@ -439,13 +445,19 @@ public class MtpDatabase implements AutoCloseable {
          }
          // Add the new file to MediaProvider
          if (succeeded) {
 -            updateMediaStore(mContext, obj.getPath().toFile());
++            updateMediaStore(obj.getPath());
++        } else if (isDirectPath(obj.getPath())) {
++            // Thimsy: MtpServer unlinked the partial file on the card's own mount, past FUSE.
++            // The scan finds no file; asking for it drops the entry FUSE may have cached for
++            // the partial file (MediaProvider's getResultForScanFile) and any row it got.
 +            updateMediaStore(obj.getPath());
          }
      }
@@ -176299,29 +176326,35 @@ index 20d711cf4c5..773d67ef4fb 100755
      }
  
      @VisibleForNative
-@@ -588,8 +589,8 @@ public class MtpDatabase implements AutoCloseable {
+@@ -588,8 +600,9 @@ public class MtpDatabase implements AutoCloseable {
              return MtpConstants.RESPONSE_GENERAL_ERROR;
          }
  
 -        updateMediaStore(mContext, oldPath.toFile());
 -        updateMediaStore(mContext, newPath.toFile());
++        renameInMediaStore(oldPath, newPath);
 +        updateMediaStore(oldPath);
 +        updateMediaStore(newPath);
          return MtpConstants.RESPONSE_OK;
      }
  
-@@ -626,8 +627,8 @@ public class MtpDatabase implements AutoCloseable {
+@@ -626,8 +639,13 @@ public class MtpDatabase implements AutoCloseable {
          Path path = newParentObj.getPath().resolve(name);
          Path oldPath = oldParentObj.getPath().resolve(name);
  
 -        updateMediaStore(mContext, oldPath.toFile());
 -        updateMediaStore(mContext, path.toFile());
++        // Thimsy: a move within a storage is a rename (MtpServer::doMoveObject); between
++        // storages it is a copy and a delete, and the scans below re-add the rows.
++        if (oldStorage == newStorage) {
++            renameInMediaStore(oldPath, path);
++        }
 +        updateMediaStore(oldPath);
 +        updateMediaStore(path);
      }
  
      @VisibleForNative
-@@ -651,17 +652,21 @@ public class MtpDatabase implements AutoCloseable {
+@@ -651,17 +669,55 @@ public class MtpDatabase implements AutoCloseable {
              return;
          }
  
@@ -176345,10 +176378,44 @@ index 20d711cf4c5..773d67ef4fb 100755
          } else {
 -            MediaStore.scanFile(resolver, file);
 +            MediaStore.scanFile(resolver, mediaFile);
++        }
++    }
++
++    /**
++     * Thimsy: true when path is on a storage MTP uses at its own mount (an SD card or USB
++     * drive, MtpStorage#getPath), where MTP's changes don't pass through FUSE.
++     */
++    private boolean isDirectPath(@NonNull Path path) {
++        final String ioPath = path.toString();
++        return !mManager.toMediaStorePath(ioPath).equals(ioPath);
++    }
++
++    /**
++     * Thimsy: after MTP renamed or moved oldPath to newPath within a storage it uses at its own
++     * mount, asks MediaProvider to move the rows the way a rename through FUSE does, before the
++     * scans of both paths. Otherwise the scan of the old path deletes every row under it and
++     * the scan of the new path adds them again: new ids, lost favorites and playlist entries,
++     * and each file's metadata read again. Through FUSE (internal storage) renameForFuse has
++     * already moved them.
++     */
++    private void renameInMediaStore(@NonNull Path oldPath, @NonNull Path newPath) {
++        if (!isDirectPath(oldPath) || !isDirectPath(newPath)) {
++            return;
++        }
++        final String oldMediaPath = mManager.toMediaStorePath(oldPath.toString());
++        final String newMediaPath = mManager.toMediaStorePath(newPath.toString());
++        final Bundle extras = new Bundle();
++        extras.putString(THIMSY_EXTRA_NEW_PATH, newMediaPath);
++        try {
++            mMediaProvider.call(THIMSY_MTP_RENAMED_CALL, oldMediaPath, extras);
++        } catch (Exception e) {
++            // The scans still leave MediaStore right, only with new rows.
++            Log.w(TAG, "MediaProvider didn't move rows from " + oldMediaPath + " to "
++                    + newMediaPath, e);
          }
      }
  
-@@ -790,6 +795,7 @@ public class MtpDatabase implements AutoCloseable {
+@@ -790,6 +846,7 @@ public class MtpDatabase implements AutoCloseable {
  
      @VisibleForNative
      private int openFilePath(String path, boolean transcode) {
@@ -176356,8 +176423,19 @@ index 20d711cf4c5..773d67ef4fb 100755
          Uri uri = MediaStore.scanFile(mContext.getContentResolver(), new File(path));
          if (uri == null) {
              Log.i(TAG, "Failed to obtain URI for openFile with transcode support: " + path);
-@@ -961,8 +967,10 @@ public class MtpDatabase implements AutoCloseable {
+@@ -957,12 +1014,20 @@ public class MtpDatabase implements AutoCloseable {
+         }
+         if (!mManager.endRemoveObject(obj, success))
+             Log.e(TAG, "Failed to end remove object");
+-        if (success)
++        if (success) {
              deleteFromMedia(obj, obj.getPath(), obj.isDir());
++        } else if (isDirectPath(obj.getPath())) {
++            // Thimsy: part of a folder may be gone, deleted past FUSE. Scanning what is left
++            // removes the rows of what went, and drops the folder's FUSE entry with the cached
++            // entries under it.
++            updateMediaStore(obj.getPath());
++        }
      }
  
 -    private void deleteFromMedia(MtpStorageManager.MtpObject obj, Path path, boolean isDir) {
@@ -176368,7 +176446,7 @@ index 20d711cf4c5..773d67ef4fb 100755
          try {
              // Delete the object(s) from MediaProvider, but ignore errors.
              if (isDir) {
-@@ -979,7 +987,7 @@ public class MtpDatabase implements AutoCloseable {
+@@ -979,7 +1044,7 @@ public class MtpDatabase implements AutoCloseable {
              if (mMediaProvider.delete(objectsUri, PATH_WHERE, whereArgs) == 0) {
                  Log.i(TAG, "MediaProvider didn't delete " + path);
              }
@@ -200711,7 +200789,7 @@ index 59571e978b8..31f00c08555 100644
  // to keep the legacy database schema working while also building
  // against "system_current"
 diff --git a/packages/providers/MediaProvider/src/com/android/providers/media/MediaProvider.java b/packages/providers/MediaProvider/src/com/android/providers/media/MediaProvider.java
-index 0fe633ca92a..9d8f6ad1d01 100644
+index 0fe633ca92a..b56271b669a 100644
 --- a/packages/providers/MediaProvider/src/com/android/providers/media/MediaProvider.java
 +++ b/packages/providers/MediaProvider/src/com/android/providers/media/MediaProvider.java
 @@ -233,6 +233,7 @@ import android.os.Parcelable;
@@ -200902,7 +200980,17 @@ index 0fe633ca92a..9d8f6ad1d01 100644
          return qb;
      }
  
-@@ -6873,6 +6968,10 @@ public class MediaProvider extends ContentProvider {
+@@ -6679,6 +6774,9 @@ public class MediaProvider extends ContentProvider {
+             case MediaStore.SCAN_FILE_CALL: {
+                 return getResultForScanFile(arg);
+             }
++            case THIMSY_MTP_RENAMED_CALL: {
++                return getResultForThimsyMtpRenamed(arg, extras);
++            }
+             case MediaStore.SCAN_VOLUME_CALL: {
+                 return getResultForScanVolume(arg);
+             }
+@@ -6873,6 +6971,10 @@ public class MediaProvider extends ContentProvider {
  
      @NotNull
      private Bundle getResultForScanFile(String arg) {
@@ -200913,7 +201001,7 @@ index 0fe633ca92a..9d8f6ad1d01 100644
          final LocalCallingIdentity token = clearLocalCallingIdentity();
          final CallingIdentity providerToken = clearCallingIdentity();
  
-@@ -6886,6 +6985,9 @@ public class MediaProvider extends ContentProvider {
+@@ -6886,6 +6988,9 @@ public class MediaProvider extends ContentProvider {
                  file = null;
              }
  
@@ -200923,7 +201011,105 @@ index 0fe633ca92a..9d8f6ad1d01 100644
              uri = file != null ? scanFile(file, REASON_DEMAND) : null;
          } finally {
              restoreCallingIdentity(providerToken);
-@@ -7013,6 +7115,24 @@ public class MediaProvider extends ContentProvider {
+@@ -6899,6 +7004,97 @@ public class MediaProvider extends ContentProvider {
+         return res;
+     }
+ 
++    // GAMMAOS (Thimsy): MTP renamed or moved a file or folder on an SD card's or USB drive's own
++    // mount (android.mtp.MtpDatabase#renameInMediaStore). arg is the old /storage path,
++    // THIMSY_EXTRA_NEW_PATH the new one.
++    private static final String THIMSY_MTP_RENAMED_CALL = "thimsy_mtp_renamed";
++    private static final String THIMSY_EXTRA_NEW_PATH = "thimsy_new_path";
++
++    /**
++     * GAMMAOS (Thimsy): MTP's renames and moves on an SD card or USB drive don't pass through
++     * FUSE (android.mtp.MtpStorage), so renameForFuse doesn't move their rows. This moves them,
++     * after the rename, as renameUncheckedForFuse does: each file's row keeps its id, and with
++     * it favorites, playlist entries and the URIs apps hold. Folder rows are left to the scans
++     * of both paths that MTP asks for next (as scanRenamedDirectoryForFuse does), which then
++     * find the files' rows unchanged.
++     */
++    private Bundle getResultForThimsyMtpRenamed(String arg, Bundle extras) {
++        if (!isCallingIdentityMtp()) {
++            throw new SecurityException("Only MTP reports its renames");
++        }
++        final String newArg = extras != null ? extras.getString(THIMSY_EXTRA_NEW_PATH) : null;
++        if (arg == null || newArg == null) {
++            throw new IllegalArgumentException("Missing old or new path");
++        }
++        final LocalCallingIdentity token = clearLocalCallingIdentity();
++        final CallingIdentity providerToken = clearCallingIdentity();
++        try {
++            renameRowsForThimsyMtp(FileUtils.getCanonicalFile(arg).getPath(),
++                    FileUtils.getCanonicalFile(newArg).getPath());
++        } catch (IOException | VolumeNotFoundException | RuntimeException e) {
++            // MTP's scans still bring the rows up to date, as new rows.
++            Log.w(TAG, "Couldn't move rows from " + arg + " to " + newArg, e);
++        } finally {
++            restoreCallingIdentity(providerToken);
++            restoreLocalCallingIdentity(token);
++        }
++        return null;
++    }
++
++    private void renameRowsForThimsyMtp(@NonNull String oldPath, @NonNull String newPath)
++            throws VolumeNotFoundException {
++        final File oldFile = new File(oldPath);
++        final File newFile = new File(newPath);
++        // Not renamed after all, or moved between volumes: the scans sort it out.
++        if (oldPath.equals(newPath) || !newFile.exists()
++                || !Objects.equals(extractVolumeName(oldPath), extractVolumeName(newPath))) {
++            return;
++        }
++        final DatabaseHelper helper = getDatabaseForUri(FileUtils.getContentUriForPath(oldPath));
++        final boolean isDir = newFile.isDirectory();
++        final ArrayList<String> fileList = isDir ? getAllFilesForRenameDirectory(oldPath) : null;
++        helper.beginTransaction();
++        try {
++            if (isDir) {
++                // The folder is gone from oldPath, its own .nomedia moved with it.
++                final boolean wasHidden = FileUtils.shouldDirBeHidden(oldFile)
++                        || new File(newFile, ".nomedia").exists();
++                final boolean isHidden = FileUtils.shouldDirBeHidden(newFile);
++                for (String filePath : fileList) {
++                    final String newFilePath = newPath + "/" + filePath;
++                    final String mimeType = MimeUtils.resolveMimeType(new File(newFilePath));
++                    updateRowForThimsyMtpRename(helper, oldPath + "/" + filePath, newFilePath,
++                            getContentValuesForFuseRename(newFilePath, mimeType, wasHidden,
++                                    isHidden, /* isSameMimeType */ true));
++                }
++            } else {
++                final String newMimeType = MimeUtils.resolveMimeType(newFile);
++                final String oldMimeType = MimeUtils.resolveMimeType(oldFile);
++                updateRowForThimsyMtpRename(helper, oldPath, newPath,
++                        getContentValuesForFuseRename(newPath, newMimeType,
++                                FileUtils.shouldFileBeHidden(oldFile),
++                                FileUtils.shouldFileBeHidden(newFile),
++                                newMimeType.equalsIgnoreCase(oldMimeType)));
++            }
++            helper.setTransactionSuccessful();
++        } finally {
++            helper.endTransaction();
++        }
++    }
++
++    private void updateRowForThimsyMtpRename(@NonNull DatabaseHelper helper,
++            @NonNull String oldPath, @NonNull String newPath, @NonNull ContentValues values) {
++        // A rename through FUSE keeps the row's IS_PENDING (computeValuesFromData on a FUSE
++        // thread); so does this, except for a .pending- or .trashed- name.
++        if (!FileUtils.PATTERN_EXPIRES_FILE.matcher(extractDisplayName(newPath)).matches()) {
++            values.remove(MediaColumns.IS_PENDING);
++        }
++        if (!updateDatabaseForFuseRename(helper, oldPath, newPath, values)) {
++            // No row for oldPath (or none could be moved): the scan of newPath adds one.
++            Log.i(TAG, "No row moved from " + oldPath + " to " + newPath);
++        }
++    }
++
+     private Bundle getResultForScanVolume(String arg) {
+         final int userId = uidToUserId(Binder.getCallingUid());
+         final LocalCallingIdentity token = clearLocalCallingIdentity();
+@@ -7013,6 +7209,24 @@ public class MediaProvider extends ContentProvider {
              final Bundle res = new Bundle();
              final Uri mediaStoreUri = fileUri.getAuthority().equals(MediaStore.AUTHORITY)
                      ? fileUri : queryForMediaUri(new File(fileUri.getPath()), null);
@@ -200948,7 +201134,7 @@ index 0fe633ca92a..9d8f6ad1d01 100644
              copyUriPermissionGrants(documentUri, mediaStoreUri, callingPid,
                      callingUid, callingPackage);
              res.putParcelable(MediaStore.EXTRA_URI, mediaStoreUri);
-@@ -7525,6 +7645,9 @@ public class MediaProvider extends ContentProvider {
+@@ -7525,6 +7739,9 @@ public class MediaProvider extends ContentProvider {
                      throw new IllegalArgumentException(
                              "All requested items must be referenced by specific ID");
              }
@@ -200958,7 +201144,7 @@ index 0fe633ca92a..9d8f6ad1d01 100644
          }
  
          // Enforce that limited set of columns can be mutated
-@@ -8112,6 +8235,7 @@ public class MediaProvider extends ContentProvider {
+@@ -8112,6 +8329,7 @@ public class MediaProvider extends ContentProvider {
          // blend in current values and recalculate path
          final boolean allowMovement = extras.getBoolean(MediaStore.QUERY_ARG_ALLOW_MOVEMENT,
                  !isCallingPackageSelf());
@@ -200966,7 +201152,7 @@ index 0fe633ca92a..9d8f6ad1d01 100644
          if (containsAny(initialValues.keySet(), sPlacementColumns)
                  && !initialValues.containsKey(MediaColumns.DATA)
                  && !isThumbnail
-@@ -8154,6 +8278,9 @@ public class MediaProvider extends ContentProvider {
+@@ -8154,6 +8372,9 @@ public class MediaProvider extends ContentProvider {
              // Regenerate path using blended values; this will throw if caller
              // is attempting to place file into invalid location
              final String beforePath = initialValues.getAsString(MediaColumns.DATA);
@@ -200976,7 +201162,7 @@ index 0fe633ca92a..9d8f6ad1d01 100644
              final String beforeVolume = extractVolumeName(beforePath);
              final String beforeOwner = extractPathOwnerPackageName(beforePath);
  
-@@ -8165,6 +8292,7 @@ public class MediaProvider extends ContentProvider {
+@@ -8165,6 +8386,7 @@ public class MediaProvider extends ContentProvider {
              final String probeOwner = extractPathOwnerPackageName(probePath);
              if (StringUtils.equalIgnoreCase(beforePath, probePath)) {
                  Log.d(TAG, "Identical paths " + beforePath + "; not moving");
@@ -200984,7 +201170,7 @@ index 0fe633ca92a..9d8f6ad1d01 100644
              } else if (!Objects.equals(beforeVolume, probeVolume)) {
                  throw new IllegalArgumentException("Changing volume from " + beforePath + " to "
                          + probePath + " not allowed");
-@@ -8195,6 +8323,9 @@ public class MediaProvider extends ContentProvider {
+@@ -8195,6 +8417,9 @@ public class MediaProvider extends ContentProvider {
                      }
                  }
  
@@ -200994,7 +201180,7 @@ index 0fe633ca92a..9d8f6ad1d01 100644
                  Log.d(TAG, "Moving " + beforePath + " to " + afterPath);
                  try {
                      Os.rename(beforePath, afterPath);
-@@ -8208,6 +8339,7 @@ public class MediaProvider extends ContentProvider {
+@@ -8208,6 +8433,7 @@ public class MediaProvider extends ContentProvider {
                      }
                  }
                  initialValues.put(MediaColumns.DATA, afterPath);
@@ -201002,7 +201188,7 @@ index 0fe633ca92a..9d8f6ad1d01 100644
  
                  // Some indexed metadata may have been derived from the path on
                  // disk, so scan this item again to update it
-@@ -8223,6 +8355,15 @@ public class MediaProvider extends ContentProvider {
+@@ -8223,6 +8449,15 @@ public class MediaProvider extends ContentProvider {
          assertFileColumnsConsistent(match, uri, initialValues);
  
          if (initialValues.containsKey(FileColumns.DATA)) {
@@ -201018,7 +201204,7 @@ index 0fe633ca92a..9d8f6ad1d01 100644
              // If we're changing paths, invalidate any thumbnails
              triggerInvalidate = true;
  
-@@ -8599,6 +8740,9 @@ public class MediaProvider extends ContentProvider {
+@@ -8599,6 +8834,9 @@ public class MediaProvider extends ContentProvider {
  
          try {
              final File playlistFile = queryForDataFile(playlistUri, null);
@@ -201028,7 +201214,7 @@ index 0fe633ca92a..9d8f6ad1d01 100644
              final File audioFile = queryForDataFile(audioUri, null);
  
              final Playlist playlist = new Playlist();
-@@ -8633,6 +8777,9 @@ public class MediaProvider extends ContentProvider {
+@@ -8633,6 +8871,9 @@ public class MediaProvider extends ContentProvider {
  
          try {
              final File playlistFile = queryForDataFile(playlistUri, null);
@@ -201038,7 +201224,7 @@ index 0fe633ca92a..9d8f6ad1d01 100644
              final Playlist playlist = new Playlist();
              playlist.read(playlistFile);
  
-@@ -8670,6 +8817,9 @@ public class MediaProvider extends ContentProvider {
+@@ -8670,6 +8911,9 @@ public class MediaProvider extends ContentProvider {
          }
          try {
              final File playlistFile = queryForDataFile(playlistUri, null);
@@ -201048,7 +201234,7 @@ index 0fe633ca92a..9d8f6ad1d01 100644
  
              final Playlist playlist = new Playlist();
              playlist.read(playlistFile);
-@@ -8693,6 +8843,9 @@ public class MediaProvider extends ContentProvider {
+@@ -8693,6 +8937,9 @@ public class MediaProvider extends ContentProvider {
          final int[] indexes = resolvePlaylistIndexes(playlistUri, queryArgs);
          try {
              final File playlistFile = queryForDataFile(playlistUri, null);
@@ -201058,7 +201244,7 @@ index 0fe633ca92a..9d8f6ad1d01 100644
  
              final Playlist playlist = new Playlist();
              playlist.read(playlistFile);
-@@ -9001,6 +9154,10 @@ public class MediaProvider extends ContentProvider {
+@@ -9001,6 +9248,10 @@ public class MediaProvider extends ContentProvider {
              throws FileNotFoundException {
          final boolean allowHidden = isCallingPackageAllowedHidden();
          final int match = matchUri(uri, allowHidden);
@@ -201069,7 +201255,7 @@ index 0fe633ca92a..9d8f6ad1d01 100644
  
          Trace.beginSection("MP.ensureThumbnail");
          final LocalCallingIdentity token = clearLocalCallingIdentity();
-@@ -9010,8 +9167,13 @@ public class MediaProvider extends ContentProvider {
+@@ -9010,8 +9261,13 @@ public class MediaProvider extends ContentProvider {
                      final String volumeName = MediaStore.getVolumeName(uri);
                      final Uri baseUri = MediaStore.Audio.Media.getContentUri(volumeName);
                      final long albumId = ContentUris.parseId(uri);
@@ -201084,7 +201270,7 @@ index 0fe633ca92a..9d8f6ad1d01 100644
                          if (c.moveToFirst()) {
                              final long audioId = c.getLong(0);
                              final Uri targetUri = ContentUris.withAppendedId(baseUri, audioId);
-@@ -9336,6 +9498,16 @@ public class MediaProvider extends ContentProvider {
+@@ -9336,6 +9592,16 @@ public class MediaProvider extends ContentProvider {
              restoreLocalCallingIdentity(token);
          }
  
@@ -201101,7 +201287,7 @@ index 0fe633ca92a..9d8f6ad1d01 100644
          if (redactedUri == null) {
              checkAccess(uri, Bundle.EMPTY, file, forWrite);
          } else {
-@@ -9592,6 +9764,11 @@ public class MediaProvider extends ContentProvider {
+@@ -9592,6 +9858,11 @@ public class MediaProvider extends ContentProvider {
      }
  
      private boolean shouldBypassDatabaseAndSetDirtyForFuse(int uid, String path) {
@@ -201113,7 +201299,7 @@ index 0fe633ca92a..9d8f6ad1d01 100644
          if (shouldBypassDatabase(uid)) {
              synchronized (mNonHiddenPaths) {
                  File file = new File(path);
-@@ -9975,6 +10152,15 @@ public class MediaProvider extends ContentProvider {
+@@ -9975,6 +10246,15 @@ public class MediaProvider extends ContentProvider {
      @Keep
      public FileOpenResult onFileOpenForFuse(String path, String ioPath, int uid, int tid,
              int transformsReason, boolean forWrite, boolean redact, boolean logTransformsMetrics) {
@@ -201129,7 +201315,7 @@ index 0fe633ca92a..9d8f6ad1d01 100644
          final LocalCallingIdentity token =
                  clearLocalCallingIdentity(getCachedCallingIdentityForFuse(uid));
  
-@@ -10283,6 +10469,10 @@ public class MediaProvider extends ContentProvider {
+@@ -10283,6 +10563,10 @@ public class MediaProvider extends ContentProvider {
       */
      @Keep
      public int insertFileIfNecessaryForFuse(@NonNull String path, int uid) {
@@ -201140,7 +201326,7 @@ index 0fe633ca92a..9d8f6ad1d01 100644
          final LocalCallingIdentity token =
                  clearLocalCallingIdentity(getCachedCallingIdentityForFuse(uid));
          PulledMetrics.logFileAccessViaFuse(getCallingUidOrSelf(), path);
-@@ -10328,6 +10518,12 @@ public class MediaProvider extends ContentProvider {
+@@ -10328,6 +10612,12 @@ public class MediaProvider extends ContentProvider {
                      // app attempting to create the file. If we don't update ownership, then the
                      // app that inserted the original row may be able to observe the contents of
                      // written file even though they don't hold the right permissions to do so.
@@ -201153,7 +201339,7 @@ index 0fe633ca92a..9d8f6ad1d01 100644
                      if (callerRequestingLegacy) {
                          final String owner = getCallingPackageOrSelf();
                          if (owner != null && !updateOwnerForPath(path, owner)) {
-@@ -10411,6 +10607,10 @@ public class MediaProvider extends ContentProvider {
+@@ -10411,6 +10701,10 @@ public class MediaProvider extends ContentProvider {
       */
      @Keep
      public int deleteFileForFuse(@NonNull String path, int uid) throws IOException {
@@ -201164,7 +201350,7 @@ index 0fe633ca92a..9d8f6ad1d01 100644
          final LocalCallingIdentity localCallingIdentity = getCachedCallingIdentityForFuse(uid);
          final LocalCallingIdentity token = clearLocalCallingIdentity(localCallingIdentity);
          PulledMetrics.logFileAccessViaFuse(getCallingUidOrSelf(), path);
-@@ -10500,6 +10700,14 @@ public class MediaProvider extends ContentProvider {
+@@ -10500,6 +10794,14 @@ public class MediaProvider extends ContentProvider {
                  "accessType");
  
          final boolean forRead = accessType == DIRECTORY_ACCESS_FOR_READ;
@@ -201179,7 +201365,7 @@ index 0fe633ca92a..9d8f6ad1d01 100644
          final LocalCallingIdentity token =
                  clearLocalCallingIdentity(getCachedCallingIdentityForFuse(uid));
          PulledMetrics.logFileAccessViaFuse(getCallingUidOrSelf(), path);
-@@ -10541,8 +10749,868 @@ public class MediaProvider extends ContentProvider {
+@@ -10541,8 +10843,868 @@ public class MediaProvider extends ContentProvider {
          }
      }
  
