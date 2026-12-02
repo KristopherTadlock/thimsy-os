@@ -8,9 +8,11 @@ FinalBurn Neo variable ("CpsInp001", "DrvJoy1"); bit the bit's position in it. B
 emulator is MAME's button k when it is read from the same bit of the same port: the other side's
 unit is tied to MAME's port either by a reviewed table (Capcom's CPS-1 and CPS-2, merge.py
 FBNEO_NAMES_HW) or by player 1's joystick, coin and start, which both read from that unit at the
-same bit positions (at least two of them, all agreeing). Nothing is guessed: a button whose unit is
-not tied, or whose bit differs, fails the check, and so does a game whose buttons are not 1..N on
-both sides.
+same bit positions (at least two of them, all agreeing). order_map gives, for each of the other
+emulator's buttons, MAME's button on the same bit (Thimsy's names are reordered by it); same_order
+asks for the same numbers (FinalBurn Neo's names under MAME). Nothing is guessed: a button whose unit
+is not tied, or whose bit is none of MAME's buttons, fails the check, and so does a game whose
+buttons are not 1..N on both sides.
 """
 
 ANCHORS = ("up", "down", "left", "right", "coin", "start")

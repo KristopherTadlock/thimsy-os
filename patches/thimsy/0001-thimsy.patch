@@ -13510,10 +13510,10 @@ index 00000000000..d055be3d4df
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.cpp
 new file mode 100644
-index 00000000000..b1872492514
+index 00000000000..06d6cd75d57
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.cpp
-@@ -0,0 +1,675 @@
+@@ -0,0 +1,707 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -13894,6 +13894,7 @@ index 00000000000..b1872492514
 +            if (e == "keyboard") out.keyboard = true;
 +            continue;
 +        }
++        if (e.compare(0, eq, "names") == 0) continue;   // where the names come from (namesFrom), no control
 +        const std::string text = cleanLabel(e.substr(eq + 1));
 +        if (eq > 0 && !text.empty()) out.extra[e.substr(0, eq)] = text;
 +    }
@@ -14172,6 +14173,37 @@ index 00000000000..b1872492514
 +    return out;
 +}
 +
++NamesFrom namesFrom(const ArcadeGame& game, std::string* fbneoSet) {
++    for (const std::string& e : game.extras) {
++        if (e == "names=thimsy") return NamesFrom::kThimsy;
++        static const char kFb[] = "names=fbneo:";
++        if (e.compare(0, sizeof(kFb) - 1, kFb) == 0 && validSet(e.substr(sizeof(kFb) - 1))) {
++            if (fbneoSet) *fbneoSet = e.substr(sizeof(kFb) - 1);
++            return NamesFrom::kFbneo;
++        }
++    }
++    return NamesFrom::kCore;
++}
++
++bool borrowFbneoNames(const ArcadeGame& fb, ArcadeGame* game) {
++    if (!game->buttonsKnown || !fb.buttonsKnown || fb.buttons != game->buttons || game->buttons < 1) return false;
++    if (namesFrom(fb) != NamesFrom::kCore) return false;   // Thimsy's names in fbneo.tsv are no FinalBurn Neo names
++    if (fb.labels.size() != (size_t)fb.buttons) return false;
++    bool any = false;
++    for (int k = 1; k <= fb.buttons; k++) any = any || !gameLabel(fb, k).empty();
++    if (!any) return false;
++    game->labels = fb.labels;
++    return true;
++}
++
++std::string namesNote(NamesFrom from, const ArcadeGame& game) {
++    if (from == NamesFrom::kCore || !game.buttonsKnown) return std::string();
++    bool any = false;
++    for (int k = 1; k <= game.buttons; k++) any = any || !gameLabel(game, k).empty();
++    if (!any) return std::string();
++    return from == NamesFrom::kFbneo ? "Button names from FinalBurn Neo" : "Button names written by Thimsy";
++}
++
 +std::string installedArcadeCore(const std::string& coresDir, const std::string& core) {
 +    if (core.empty() || core.size() > 64 || coresDir.empty()) return std::string();
 +    for (char c : core)
@@ -14191,10 +14223,10 @@ index 00000000000..b1872492514
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.h
 new file mode 100644
-index 00000000000..ac282a68514
+index 00000000000..c0b862af506
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.h
-@@ -0,0 +1,202 @@
+@@ -0,0 +1,220 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -14265,7 +14297,7 @@ index 00000000000..ac282a68514
 +    bool buttonsKnown = false;         // buttons is the highest index ("N"), not only a count ("~N")
 +    std::map<std::string, std::string> layout;   // "on"/"off", "c"/"m"/"6", "dev" -> layout name
 +    std::vector<std::string> labels;   // game button k's name at k-1, "" generic
-+    std::vector<std::string> extras;
++    std::vector<std::string> extras;   // "pad=text", "l_x=text", "keyboard", "names=thimsy", "names=fbneo:SET"
 +};
 +
 +enum class Lookup : uint8_t {
@@ -14383,8 +14415,8 @@ index 00000000000..ac282a68514
 +// "Light gun"). "l_x", "l_y", "r_x", "r_y" -> an analog extra ("Steering", "Fire Left / Right"). A pad
 +// that does nothing in the game is left out. A game whose button positions are not known ("~N") names
 +// its first N buttons by number. Empty when the layout is not ok. Thimsy's MAME wrapper core
-+// (tools/arcade-core-wrap in the build repo) sends these to RetroArch, so its Quick Menu > Controls
-+// and the Button Map say the same.
++// (tools/arcade-core-wrap in the build repo; a documented option the image does not ship) would send
++// these to RetroArch.
 +std::map<std::string, std::string> retroPadNames(const ArcadeGame& game, const ArcadeLayout& layout);
 +
 +// The core file a table's #soSize describes: coresDir + "/" + core + "_libretro_android.so", or, when
@@ -14393,6 +14425,24 @@ index 00000000000..ac282a68514
 +// wrapper loads). "" for a core that is not a plain name. lstat only: never reads the files.
 +constexpr uint64_t kMaxWrapper = 16u << 20;
 +std::string installedArcadeCore(const std::string& coresDir, const std::string& core);
++
++// ---- build 44, plan §15.6: names beyond the core's own (the owner's answer A, 2026-12-02) ----
++
++// Where a game line's names come from, by its "names=" extra: the core's own source (no extra),
++// Thimsy's own names in the line's labels ("names=thimsy"), or FinalBurn Neo's names of a set in
++// fbneo.tsv ("names=fbneo:SET": the core's table holds only that mark, never FinalBurn Neo's text;
++// the build repo's merge.py writes it only for reviewed Capcom sets whose buttons FinalBurn Neo reads
++// from the same bits as the core numbers them). *fbneoSet gets SET.
++enum class NamesFrom : uint8_t { kCore, kThimsy, kFbneo };
++NamesFrom namesFrom(const ArcadeGame& game, std::string* fbneoSet = nullptr);
++// FinalBurn Neo's names onto a game marked "names=fbneo:SET": fb is fbneo.tsv's line for SET. True,
++// and game->labels replaced, when fb has the game's known number of buttons and names of its own
++// (not Thimsy's); false leaves the game as it was.
++bool borrowFbneoNames(const ArcadeGame& fb, ArcadeGame* game);
++// The header's note on where the names come from: "Button names from FinalBurn Neo" (kFbneo),
++// "Button names written by Thimsy" (kThimsy); "" for the core's own names, or when the game shows no
++// name (a count only, or every label empty).
++std::string namesNote(NamesFrom from, const ArcadeGame& game);
 +
 +}  // namespace arcade
 +}  // namespace bmap
@@ -16106,10 +16156,10 @@ index 00000000000..db8725254fc
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..e2d1ea95eea
+index 00000000000..5245ceb9a2a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
-@@ -0,0 +1,2234 @@
+@@ -0,0 +1,2247 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -16756,6 +16806,18 @@ index 00000000000..e2d1ea95eea
 +        out->badge = "Generic (game not in Thimsy's list)";
 +        return;
 +    }
++    // Names beyond the core's own (arcade_controls_plan.md §15.6): FinalBurn Neo's for a reviewed Capcom
++    // set under MAME or MAME 2003-Plus, read from fbneo.tsv beside the table (the core's table holds
++    // only the mark), or Thimsy's own in the line. Without fbneo.tsv's names, the generic ones.
++    std::string fbSet;
++    arcade::NamesFrom names = arcade::namesFrom(game, &fbSet);
++    if (names == arcade::NamesFrom::kFbneo) {
++        arcade::ArcadeGame fb;
++        if (ctx.core == "fbneo" ||
++            arcade::lookupArcadeGame(env.arcadeDir + "/fbneo.tsv", fbSet, &fb) != arcade::Lookup::kFound ||
++            !arcade::borrowFbneoNames(fb, &game))
++            names = arcade::NamesFrom::kCore;
++    }
 +    arcade::ArcadeLayout lay = arcade::layoutFor(game, hdr, ctx.core, device, profilesOn);
 +    if (!lay.ok) return;
 +    out->found = true;
@@ -16766,6 +16828,8 @@ index 00000000000..e2d1ea95eea
 +        out->badge = "FinalBurn Neo's layout for this game";
 +    }
 +    out->headerNotes = arcade::headerNotes(game, lay);
++    const std::string namesNote = arcade::namesNote(names, game);   // "Button names written by Thimsy" ...
++    if (!namesNote.empty()) out->headerNotes.push_back(namesNote);
 +    // The header says what a mahjong, keypad or gambling game needs; the badge names other classes.
 +    if (game.cls != "mahjong" && game.cls != "keypad" && game.cls != "gambling") out->words = arcade::classWords(game.cls);
 +    // The installed core's size against the table's (stat only; nothing when Nano can't see it).
@@ -16797,8 +16861,7 @@ index 00000000000..e2d1ea95eea
 +        used.insert(a);
 +        return a;
 +    };
-+    // The names RetroArch's Quick Menu shows through Thimsy's MAME wrapper core: a row without an
-+    // anchor says the same.
++    // What each RetroPad button does (arcade::retroPadNames): a row without an anchor says it.
 +    const std::map<std::string, std::string> padNames = arcade::retroPadNames(game, lay);
 +    if (game.buttonsKnown) {
 +        for (const char* p : kPads) (*map)[p] = std::string();
@@ -166088,18 +166151,18 @@ HcmV?d00001
 
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/fbneo.tsv b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/fbneo.tsv
 new file mode 100644
-index 00000000000..58e7f47b20f
+index 00000000000..88f57c1cc48
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/fbneo.tsv
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,43 @@
 +#core	fbneo
 +#lockSha256	41037799d9603ce0f959b517af51a8c5f50fd352fd6a0bc938e298495e83170b
 +#soSize	76151456
 +#soSha256	-
 +#upstream	libretro/FBNeo 85c89235d5358aa3282d78d837e7682f77dee82f
 +#mame	0.289
-+#generator	tools/arcade-inputs/merge.py 3
-+#licence	FinalBurn Neo licence (non-commercial, no donations; see LICENSE.fbneo.txt beside this file and NOTICE): derived from FinalBurn Neo's driver input lists and libretro input code; classes and stick ways from MAME 0.289 -listxml (GPL-2.0-or-later) by set name
++#generator	tools/arcade-inputs/merge.py 4
++#licence	FinalBurn Neo licence (non-commercial, no donations; see LICENSE.fbneo.txt beside this file and NOTICE): derived from FinalBurn Neo's driver input lists and libretro input code; classes and stick ways from MAME 0.289 -listxml (GPL-2.0-or-later) by set name; names=thimsy lines: Thimsy's own names (Apache-2.0)
 +#columns	set	parent	class	players	ways	buttons	layout	labels	extras
 +#layout	mk	y,l,x,b,a,r
 +#layout	p1	b
@@ -166123,11 +166186,12 @@ index 00000000000..58e7f47b20f
 +#layout	sf6	y,x,l,b,a,r
 +arkanoid	-	dial	2		1	c:p1;m:p1;6:p2		l_x=Right / left
 +ddonpach	-	stick	2	8	3	c:p12;m:p12;6:p13
++ffight	-	stick	2	8	3	c:p12;m:p12;6:p13	Attack|Jump|Special
 +kinst	-	stick	2	8	6	c:p14;m:p15;6:sf6
 +kof98	-	neogeo	2	8	4	c:p7;m:p8;6:p9
 +mk	-	stick	2	8	6	c:mk;m:p122;6:mk	High Punch|Block|High Kick|Low Punch|Low Kick|Block 2
 +ms5pcb	-	neogeo	2	8	4	c:p5;m:p5;6:p6
-+mslug	-	neogeo	2	8	4	c:p7;m:p8;6:p9
++mslug	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Shoot|Jump|Grenade|	names=thimsy
 +opwolf	-	lightgun	2		2	c:p3;m:p3;6:p4		l_x=Gun X;l_y=Gun Y
 +outrun	-	driving	2		3	c:p49;m:p49;6:p49	Accelerator|Brake|Gear Shift	l_x=Steering
 +robotron	-	twinstick	2	8	0	c:p16;m:p16;6:p16		r_x=Fire Left / Right;r_y=Fire Up / Down
@@ -166136,18 +166200,18 @@ index 00000000000..58e7f47b20f
 +taotaidoa	taotaido	stick	2	8	6	c:p46;m:p47;6:p46	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/mame.tsv b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/mame.tsv
 new file mode 100644
-index 00000000000..25782625c3c
+index 00000000000..903eac8a48e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/mame.tsv
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,34 @@
 +#core	mamearcade
 +#lockSha256	6b7a455a1fcfbcd7d48217e921915ad6e664586fb41c39d3080e4bbc0466e135
 +#soSize	256938184
 +#soSha256	-
 +#upstream	libretro/mame 5f5a07748ce5c239c4118463ce8e6473743d4859
 +#mame	0.289
-+#generator	tools/arcade-inputs/merge.py 3
-+#licence	GPL-2.0-or-later (parts BSD-3-Clause): derived from MAME 0.289 -listxml, MAME 0.289's driver INPUT_PORTS button names and libretro/mame input_retro.cpp; see NOTICE
++#generator	tools/arcade-inputs/merge.py 4
++#licence	GPL-2.0-or-later (parts BSD-3-Clause): derived from MAME 0.289 -listxml, MAME 0.289's driver INPUT_PORTS button names and libretro/mame input_retro.cpp; names=thimsy lines: Thimsy's own names (Apache-2.0); names=fbneo marks name a set of fbneo.tsv, no FinalBurn Neo text; see NOTICE
 +#columns	set	parent	class	players	ways	buttons	layout	labels	extras
 +#layout	fourb	y,x,b,a,l,r,l3,r3
 +#layout	fourc	y,x,a,b,l,r,l3,r3
@@ -166157,10 +166221,12 @@ index 00000000000..25782625c3c
 +#layout	std	b,a,y,x,l,r,l3,r3
 +1942	-	stick	2	8	2	on:std;off:std
 +arkanoid	-	dial	2	0	1	on:std;off:std
++ffight	-	stick	2	8	3	on:std;off:std		names=fbneo:ffight
 +kinst	-	stick	2	8	6	on:sf6;off:std	High Attack - Quick|High Attack - Medium|High Attack - Fierce|Low Attack - Quick|Low Attack - Medium|Low Attack - Fierce
 +kof98	-	neogeo	2	8	4	on:neo;off:std
 +mjsister	-	mahjong	1	0	~26	on:std;off:std
 +mk2	-	stick	2	8	6	on:mk;off:std	High Punch|Block|High Kick|Low Punch|Low Kick|Block 2
++mslug	-	neogeo	2	8	4	on:neo;off:std	Shoot|Jump|Grenade|	names=thimsy
 +outrun	-	driving	1	0	3	on:std;off:std	||Gear Shift	r2=Accelerate;l2=Brake
 +pacman	=puckman
 +puckman	-	stick	2	4	0	on:std;off:std
@@ -166169,33 +166235,37 @@ index 00000000000..25782625c3c
 +samsho4	-	neogeo	2	8	4	on:fourc;off:std
 +sf2	-	stick	2	8	6	on:sf6;off:std	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
 +sf2ua	=sf2
++ssf2t	-	stick	2	8	6	on:sf6;off:std		names=fbneo:ssf2t
 +tekken3	-	stick	2	8	4	on:fourb;off:std
 +umk3	-	stick	2	8	6	on:mk;off:std	High Punch|Block|High Kick|Low Punch|Low Kick|Run
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/mame2003_plus.tsv b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/mame2003_plus.tsv
 new file mode 100644
-index 00000000000..dbae80b36cf
+index 00000000000..73fb190107a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/mame2003_plus.tsv
-@@ -0,0 +1,19 @@
+@@ -0,0 +1,22 @@
 +#core	mame2003_plus
 +#lockSha256	cebbaf4a1d2b4f3c69632ceb17f7edfffaef07ed437ad12943b17d5e993b05b0
 +#soSize	44301760
 +#soSha256	-
 +#upstream	libretro/mame2003-plus-libretro 8ea5991d48c2bd03a89ba24dcd5d3110fa05f7ba
 +#mame	0.78
-+#generator	tools/arcade-inputs/merge.py 3
-+#licence	MAME 2003-Plus data (the MAME 0.78 licence, non-commercial): button counts from controls.c, device tables from mame2003.c, classes from metadata/mame2003-plus.xml; numbers only, no names or prose from it (decisions D5, D6); button names from MAME 0.289's drivers (GPL-2.0-or-later) by set name; see NOTICE
++#generator	tools/arcade-inputs/merge.py 4
++#licence	MAME 2003-Plus data (the MAME 0.78 licence, non-commercial): button counts from controls.c, device tables from mame2003.c, classes from metadata/mame2003-plus.xml; numbers only, no names or prose from it (decisions D5, D6); button names from MAME 0.289's drivers (GPL-2.0-or-later) by set name; names=thimsy lines: Thimsy's own names (Apache-2.0); names=fbneo marks name a set of fbneo.tsv, no FinalBurn Neo text; see NOTICE
 +#columns	set	parent	class	players	ways	buttons	layout	labels	extras
 +#layout	1	b,a,y,x,l,r,l2,r2,l3,r3
 +#layout	257	y,x,r,b,a,r2,l,l2,l3,r3
 +#layout	513	y,x,l,b,a,l2,r,r2,l3,r3
 +#layout	769	y,x,l,b,a,r,l2,r2,l3,r3
 +arkanoid	-	dial	2	0	1	dev
++ffight	-	stick	2	8	3	dev		names=fbneo:ffight
 +kof98	-	neogeo	2	8	4	dev
 +mk2	-	stick	2	8	6	dev	High Punch|Block|High Kick|Low Punch|Low Kick|Block 2
++mslug	-	neogeo	2	8	4	dev	Shoot|Jump|Grenade|	names=thimsy
 +outrun	-	analog	1	0	1	dev
 +sf2	-	stick	2	8	6	dev	Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick
 +sf2ua	=sf2
++ssf2t	-	stick	2	8	6	dev
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/armsx2/partial/data/data/com.armsx2/shared_prefs/ARMSX2.xml b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/armsx2/partial/data/data/com.armsx2/shared_prefs/ARMSX2.xml
 new file mode 100644
 index 00000000000..f099d4a131f
@@ -172703,10 +172773,10 @@ index 00000000000..8d8a9e8b86a
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapArcade_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapArcade_test.cpp
 new file mode 100644
-index 00000000000..3e73cda457b
+index 00000000000..1d37d447039
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapArcade_test.cpp
-@@ -0,0 +1,711 @@
+@@ -0,0 +1,812 @@
 +// The button map's arcade tables (NanoButtonMapArcade): the bounded binary search over a sorted
 +// table, one "=parent" step, the refusals, and each core's RetroPad -> game button layout. The
 +// fixtures (test/fixtures/buttonmap/arcade) are excerpts of the tables tools/arcade-inputs writes
@@ -173418,6 +173488,107 @@ index 00000000000..3e73cda457b
 +    EXPECT_FALSE(applyMameCfg({{1, 1}, {2, 2}}, &same));
 +    EXPECT_EQ(8u, same.joy.size());
 +}
++
++// ---- build 44, plan §15.6: names beyond the core's own ----
++
++namespace {
++
++ArcadeGame lineOf(const std::string& line) {
++    ArcadeGame g;
++    const std::string set = line.substr(0, line.find('\t'));
++    EXPECT_EQ(Lookup::kFound, lookupArcadeText("#core\tm\n#layout\tstd\tb,a,y,x,l,r\n" + line + "\n", set, &g)) << line;
++    return g;
++}
++
++}  // namespace
++
++// Where a line's names come from: the core's own, Thimsy's ("names=thimsy"), or FinalBurn Neo's set
++// in fbneo.tsv ("names=fbneo:SET"). The mark is no control: layoutFor leaves it out of the extras.
++TEST(ArcadeNames, WhereTheNamesComeFrom) {
++    std::string set;
++    EXPECT_EQ(NamesFrom::kCore, namesFrom(lineOf("sf2\t-\tstick\t2\t8\t6\ton:std;off:std\tA|B|C|D|E|F"), &set));
++    EXPECT_EQ(NamesFrom::kThimsy, namesFrom(lineOf("mslug\t-\tneogeo\t2\t8\t4\ton:std;off:std\tShoot|Jump|Grenade|\tnames=thimsy")));
++    const ArcadeGame m = lineOf("ssf2t\t-\tstick\t2\t8\t6\ton:std;off:std\t\tr2=Accelerate;names=fbneo:ssf2t");
++    EXPECT_EQ(NamesFrom::kFbneo, namesFrom(m, &set));
++    EXPECT_EQ("ssf2t", set);
++    EXPECT_EQ(NamesFrom::kCore, namesFrom(lineOf("x\t-\tstick\t2\t8\t1\ton:std;off:std\t\tnames=fbneo:Bad Set")));
++    ArcadeHeader h;
++    ArcadeGame g;
++    ASSERT_EQ(Lookup::kFound, lookupArcadeText("#core\tmamearcade\n#layout\tstd\tb,a,y,x,l,r\n"
++                                               "ssf2t\t-\tstick\t2\t8\t6\ton:std;off:std\t\tr2=Accelerate;names=fbneo:ssf2t\n",
++                                               "ssf2t", &g, &h));
++    const ArcadeLayout lay = layoutFor(g, h, "mamearcade", 1, true);
++    ASSERT_TRUE(lay.ok);
++    EXPECT_EQ(1u, lay.extra.size());   // the pedal, not the mark
++    EXPECT_EQ("Accelerate", lay.extra.at("r2"));
++    EXPECT_EQ(0u, retroPadNames(g, lay).count("names"));
++}
++
++// FinalBurn Neo's names onto a marked line: only with the same known number of buttons and names of
++// FinalBurn Neo's own (not Thimsy's in fbneo.tsv).
++TEST(ArcadeNames, BorrowFbneoNames) {
++    ArcadeGame fb;
++    ASSERT_EQ(Lookup::kFound, lookupArcadeGame(table("fbneo.tsv"), "ssf2t", &fb));
++    ArcadeGame g = lineOf("ssf2t\t-\tstick\t2\t8\t6\ton:std;off:std\t\tnames=fbneo:ssf2t");
++    ASSERT_TRUE(borrowFbneoNames(fb, &g));
++    EXPECT_EQ("Weak Punch", gameLabel(g, 1));
++    EXPECT_EQ("Strong Kick", gameLabel(g, 6));
++    EXPECT_EQ("Button names from FinalBurn Neo", namesNote(NamesFrom::kFbneo, g));
++    ArcadeGame five = lineOf("x\t-\tstick\t2\t8\t5\ton:std;off:std\t\tnames=fbneo:ssf2t");
++    EXPECT_FALSE(borrowFbneoNames(fb, &five));                    // another count
++    EXPECT_TRUE(five.labels.empty());
++    ArcadeGame count = lineOf("x\t-\tstick\t2\t8\t~6\ton:std;off:std\t\tnames=fbneo:ssf2t");
++    EXPECT_FALSE(borrowFbneoNames(fb, &count));                   // positions not known
++    ArcadeGame thimsyFb;
++    ASSERT_EQ(Lookup::kFound, lookupArcadeGame(table("fbneo.tsv"), "mslug", &thimsyFb));
++    ArcadeGame neo = lineOf("mslug\t-\tneogeo\t2\t8\t4\ton:std;off:std\t\tnames=fbneo:mslug");
++    EXPECT_FALSE(borrowFbneoNames(thimsyFb, &neo));               // Thimsy's names are no FinalBurn Neo names
++    ArcadeGame generic;
++    ASSERT_EQ(Lookup::kFound, lookupArcadeGame(table("fbneo.tsv"), "kof98", &generic));
++    ArcadeGame kof = lineOf("kof98\t-\tneogeo\t2\t8\t4\ton:std;off:std\t\tnames=fbneo:kof98");
++    EXPECT_FALSE(borrowFbneoNames(generic, &kof));                // no names at all
++}
++
++TEST(ArcadeNames, Note) {
++    const ArcadeGame mine = lineOf("mslug\t-\tneogeo\t2\t8\t4\ton:std;off:std\tShoot|Jump|Grenade|\tnames=thimsy");
++    EXPECT_EQ("Button names written by Thimsy", namesNote(NamesFrom::kThimsy, mine));
++    EXPECT_EQ("", namesNote(NamesFrom::kCore, mine));
++    EXPECT_EQ("", namesNote(NamesFrom::kThimsy, lineOf("x\t-\tstick\t2\t8\t2\ton:std;off:std\t|\tnames=thimsy")));
++    EXPECT_EQ("", namesNote(NamesFrom::kFbneo, lineOf("x\t-\tstick\t2\t8\t~2\ton:std;off:std\tA|B")));
++}
++
++// Thimsy's names follow each core's numbering and each device type or profile: Metal Slug's A
++// (Shoot), B (Jump), C (Grenade) wherever the core puts the Neo Geo's A, B and C.
++TEST(ArcadeNames, ThimsysNamesFollowEachCoresLayout) {
++    struct Case {
++        const char* table;
++        const char* core;
++        int device;
++        bool profiles;
++        const char *shoot, *jump, *grenade;
++    } cases[] = {
++        {"mame.tsv", "mamearcade", 1, true, "y", "b", "x"},         // MAME's profile: the NEOGEO mini pad
++        {"mame.tsv", "mamearcade", 1, false, "b", "a", "y"},        // profiles off: numbered
++        {"fbneo.tsv", "fbneo", 1, false, "b", "a", "y"},            // Classic (no .rmp)
++        {"fbneo.tsv", "fbneo", 517, false, "y", "b", "x"},          // Modern
++        {"fbneo.tsv", "fbneo", 261, false, "y", "x", "l"},          // 6-Button Panel
++        {"mame2003_plus.tsv", "mame2003_plus", 1, false, "b", "a", "y"},
++        {"mame2003_plus.tsv", "mame2003_plus", 769, false, "y", "x", "l"},
++    };
++    for (const Case& c : cases) {
++        const std::string where = std::string(c.core) + " " + std::to_string(c.device) + (c.profiles ? " on" : "");
++        ArcadeHeader h;
++        ArcadeGame g;
++        ASSERT_EQ(Lookup::kFound, lookupArcadeGame(table(c.table), "mslug", &g, &h));
++        EXPECT_EQ(NamesFrom::kThimsy, namesFrom(g));
++        const ArcadeLayout lay = layoutFor(g, h, c.core, c.device, c.profiles);
++        ASSERT_TRUE(lay.ok) << where;
++        const auto names = retroPadNames(g, lay);
++        EXPECT_EQ("Shoot", names.at(c.shoot)) << where;
++        EXPECT_EQ("Jump", names.at(c.jump)) << where;
++        EXPECT_EQ("Grenade", names.at(c.grenade)) << where;
++    }
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapNano_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapNano_test.cpp
 new file mode 100644
 index 00000000000..35f7d6c0a71
@@ -174003,10 +174174,10 @@ index 00000000000..35f7d6c0a71
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..6fdeb1991f3
+index 00000000000..e7e56ff115f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,1921 @@
+@@ -0,0 +1,2011 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -175927,6 +176098,96 @@ index 00000000000..6fdeb1991f3
 +    r = mame({{kArcCfg + "/MAME/sf2.cfg", "sort_savefiles_by_content_enable = \"true\"\n"},
 +              {kMameCfgDir + "sf2.cfg", swap13}}, "sf2");   // not where RetroArch would look
 +    EXPECT_EQ("B", rows(r, pad)["btn-1"]);
++}
++
++// ---- build 44, plan §15.6: names beyond the core's own ----
++
++namespace {
++
++bool hasHeaderNote(const MapResult& r, const std::string& n) {
++    return std::find(r.headerNotes.begin(), r.headerNotes.end(), n) != r.headerNotes.end();
++}
++
++}  // namespace
++
++// FinalBurn Neo's names for a reviewed Capcom set under MAME and MAME 2003-Plus: mame.tsv holds only
++// the mark, the names come from fbneo.tsv beside it, on MAME's own layout, and the header says so.
++TEST(ButtonMapArcade, NamesFromFinalBurnNeo) {
++    const PadModel pad = cube();
++    nanotest::TempDir t("bmaparc");
++    const ReaderEnv e = arcadeEnv(t, {{kArcCfg + "/MAME/MAME.opt", "mame_buttons_profiles = \"enabled\"\n"}});
++    MapResult r = build(e, game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/ssf2t.zip"), pad, cat());
++    EXPECT_EQ("Weak Punch", nameOf(r, "btn-1"));
++    EXPECT_EQ("Strong Kick", nameOf(r, "btn-6"));
++    auto m = rows(r, pad);
++    EXPECT_EQ("Y", m["btn-1"]);    // MAME's sf6 profile: the punches on Y X L1, the kicks on B A R1
++    EXPECT_EQ("R1", m["btn-6"]);
++    EXPECT_TRUE(hasHeaderNote(r, "Button names from FinalBurn Neo"));
++    ASSERT_FALSE(r.notes.empty());
++    EXPECT_EQ("MAME button profile", r.notes[0]);   // the layout is still MAME's
++    // MAME 2003-Plus: Final Fight's Attack / Jump / Special on its own device table.
++    r = build(e, game("retroarch", "arcade", "mame2003_plus", "/storage/emulated/0/ROMs/arcade/ffight.zip"), pad, cat());
++    EXPECT_EQ("Attack", nameOf(r, "btn-1"));
++    EXPECT_EQ("Special", nameOf(r, "btn-3"));
++    EXPECT_EQ("B", rows(r, pad)["btn-1"]);
++    EXPECT_TRUE(hasHeaderNote(r, "Button names from FinalBurn Neo"));
++    // FinalBurn Neo's own core: its names, no note.
++    r = build(e, game("retroarch", "arcade", "fbneo", "/storage/emulated/0/ROMs/arcade/ssf2t.zip"), pad, cat());
++    EXPECT_EQ("Weak Punch", nameOf(r, "btn-1"));
++    EXPECT_FALSE(hasHeaderNote(r, "Button names from FinalBurn Neo"));
++    // Without fbneo.tsv beside the table: MAME's layout, the drawing's own names, no note.
++    nanotest::TempDir t2("bmaparc");
++    ReaderEnv bare = arcadeEnv(t2, {{kArcCfg + "/MAME/MAME.opt", "mame_buttons_profiles = \"enabled\"\n"}});
++    bare.arcadeDir = realDir(t2) + "/arcade";
++    mkdir(bare.arcadeDir.c_str(), 0755);
++    {
++        std::ifstream in(nanotest::fixture("buttonmap/arcade/mame.tsv"), std::ios::binary);
++        std::ofstream(bare.arcadeDir + "/mame.tsv", std::ios::binary) << in.rdbuf();
++    }
++    r = build(bare, game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/ssf2t.zip"), pad, cat());
++    EXPECT_NE("Weak Punch", nameOf(r, "btn-1"));
++    EXPECT_EQ("Y", rows(r, pad)["btn-1"]);
++    EXPECT_FALSE(hasHeaderNote(r, "Button names from FinalBurn Neo"));
++}
++
++// Thimsy's own names (thimsy_names.tsv in the build repo) on Metal Slug in each core, on each core's
++// own positions for the Neo Geo's A, B and C, with the header's note.
++TEST(ButtonMapArcade, ThimsysNamesInEachCore) {
++    const PadModel pad = cube();
++    struct Case {
++        const char* core;
++        const char* opt;
++        const char *shoot, *jump, *grenade;
++    } cases[] = {
++        {"mamearcade", "enabled", "Y", "B", "X"},    // MAME's profile: the NEOGEO mini pad
++        {"mamearcade", "disabled", "B", "A", "Y"},
++        {"fbneo", "", "B", "A", "Y"},                // FinalBurn Neo's Classic (no .rmp)
++        {"mame2003_plus", "", "B", "A", "Y"},
++    };
++    for (const Case& c : cases) {
++        SCOPED_TRACE(std::string(c.core) + " " + c.opt);
++        nanotest::TempDir t("bmaparc");
++        std::map<std::string, std::string> files;
++        if (*c.opt) files[kArcCfg + "/MAME/MAME.opt"] = std::string("mame_buttons_profiles = \"") + c.opt + "\"\n";
++        const MapResult r = build(arcadeEnv(t, files), game("retroarch", std::string(c.core) == "fbneo" ? "neogeo" : "arcade", c.core, "/storage/emulated/0/ROMs/neogeo/mslug.zip"),
++                                  pad, cat());
++        auto m = rows(r, pad);
++        EXPECT_EQ("neogeo", r.drawing);
++        EXPECT_EQ("Shoot", nameOf(r, "btn-a"));
++        EXPECT_EQ("Jump", nameOf(r, "btn-b"));
++        EXPECT_EQ("Grenade", nameOf(r, "btn-c"));
++        EXPECT_EQ(c.shoot, m["btn-a"]);
++        EXPECT_EQ(c.jump, m["btn-b"]);
++        EXPECT_EQ(c.grenade, m["btn-c"]);
++        EXPECT_TRUE(hasHeaderNote(r, "Button names written by Thimsy"));
++        EXPECT_FALSE(hasHeaderNote(r, "Button names from FinalBurn Neo"));
++    }
++    // FinalBurn Neo's Modern device: A on Y, as the NEOGEO mini pad.
++    nanotest::TempDir t("bmaparc");
++    const MapResult r = build(arcadeEnv(t, {{kFbRemaps + "mslug.rmp", "input_libretro_device_p1 = \"517\"\n"}}),
++                              game("retroarch", "neogeo", "fbneo", "/storage/emulated/0/ROMs/neogeo/mslug.zip"), pad, cat());
++    EXPECT_EQ("Y", rows(r, pad)["btn-a"]);
++    EXPECT_EQ("Shoot", nameOf(r, "btn-a"));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
 new file mode 100644
