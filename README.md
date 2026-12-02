@@ -499,7 +499,16 @@ It also changes Nano:
   media first. Requests reuse their connections. A ScreenScraper account that
   allows several requests at once (its `maxthreads`) gets that many, up to 4;
   without a user account, or when the limit cannot be read, and for
-  TheGamesDB, the scraper makes one request at a time.
+  TheGamesDB, the scraper makes one request at a time. With Overwrite off, a
+  game that already has its cover, fan art and every extra medium the scrape
+  wants in the ES-DE media folder, and its description or other metadata in
+  Nano's index or the ES-DE gamelist, is not looked up, so it uses none of the
+  account's daily requests. A game whose metadata is missing is looked up for
+  it and keeps the art it has; a cover picked by hand stays its cover. A game
+  the service does not know waits 30 days
+  before it is looked up again; Overwrite, another service, a new title, a new
+  platform for its system, another file at its name or Scrape This Game looks
+  it up at once.
 - **4:3 Cropped** is a new global shader (Nano's Global Shaders, the video
   player's shader choice and the ShaderControl app). It works on the picture a
   standalone emulator draws, not on the whole screen, whatever it shows: turn
