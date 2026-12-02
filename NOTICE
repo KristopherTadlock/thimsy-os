@@ -175,6 +175,11 @@ The Button Map overlay's arcade tables (mods/buttonmap-arcade, installed in
   ways come from MAME 0.289's -listxml (above). It ships under FinalBurn
   Neo's license, whose full text is LICENSE.fbneo.txt beside the table and
   is reproduced below.
+- The lines marked "names=thimsy" in the three tables carry the Thimsy
+  project's own button names (tools/arcade-inputs/thimsy_names.tsv, Apache
+  License 2.0), written from how each game plays, not copied from any list.
+  A "names=fbneo:SET" mark in mame.tsv or mame2003_plus.tsv only names a line
+  of fbneo.tsv, whose names Nano reads there; it holds no FinalBurn Neo text.
 
 FinalBurn Neo (the fbneo RetroArch core the image ships, and fbneo.tsv above)
 is used under the following license, included verbatim:

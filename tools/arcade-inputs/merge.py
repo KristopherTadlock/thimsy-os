@@ -7,12 +7,27 @@ usage: merge.py CORE SRC_DIR OUT [--lock LOCK] [--cores DIR]
 
 CORE     mamearcade, mame2003_plus or fbneo
 SRC_DIR  what fetch_sources.sh fetched (work/arcade-inputs): mame/, mame2003p/, mamesrc/ (MAME's
-         drivers, for the button names), and fbneo_dump.txt (fbneo/build_fbneo_dump.sh)
+         drivers, for the button names), m2003src/ (MAME 2003-Plus's drivers, for where it reads
+         each button), and from fbneo/build_fbneo_dump.sh fbneo_dump.txt and fbneo/ (FinalBurn
+         Neo's source, for where it reads each button)
 OUT      the table (mods/buttonmap-arcade/mame.tsv, mame2003_plus.tsv, fbneo.tsv)
 LOCK     mods/retroarch-cores.lock (default: beside this repo's mods/)
 DIR      a folder holding the core's locked .so.zip (the build's cache): its hash must be the
          lock's, and the unzipped .so's size and SHA-256 go in the header. Without it the size is
          pins.txt's and #soSha256 is "-".
+FBNEO    --fbneo-table: the fbneo.tsv the image ships beside the table (default: OUT's folder), for
+         the "names=fbneo:SET" marks of mamearcade and mame2003_plus (regenerate fbneo.tsv first).
+
+Names beyond the cores' own (arcade_controls_plan.md §15.6, the owner's answer A of 2026-12-02):
+  - FinalBurn Neo's names for a reviewed Capcom set under libretro MAME and MAME 2003-Plus: the
+    line gets only the mark "names=fbneo:SET" in its extras, never FinalBurn Neo's text (it stays
+    in fbneo.tsv, under its own licence, and Nano reads it there), and only when MAME names none of
+    the set's buttons and FinalBurn Neo reads each button from the same bit of the same input port
+    as MAME's button of that number (FBNEO_NAMES_HW, button_order.py); for MAME 2003-Plus also its
+    own ports the same as MAME's, and no Capcom punch / kick group (its RetroArch names use "Strong
+    Punch" for another button).
+  - Thimsy's own names (thimsy_names.tsv) where a core names none of a set's buttons: in the line's
+    labels with "names=thimsy" in its extras, in the core's own numbering.
 
 crosscheck compares the MAME names (mame_portnames.py) with FinalBurn Neo's for the sets both tables
 have and prints the agreement; with REPORT it also writes every disagreement there. A test output
@@ -33,7 +48,8 @@ for mamearcade (button profiles on / off), "dev" for mame2003_plus (its device t
 device id) and "c:NAME;m:NAME;6:NAME" for fbneo (Classic 5, Modern 517, 6-Button Panel 261).
 labels is game button k's name at k ("|"-separated, "" generic). extras is ";"-separated: "pad=text"
 (MAME's pedals on R2 / L2), "l_x=text" ... "r_y=text" (an analog axis: FinalBurn Neo's twin stick
-fire on the right stick, a steering wheel), "keyboard" (mahjong and the like). A clone whose fields
+fire on the right stick, a steering wheel), "keyboard" (mahjong and the like), "names=thimsy"
+(the labels are Thimsy's own names) or "names=fbneo:SET" (the labels are fbneo.tsv's for SET). A clone whose fields
 all equal its parent's line is "set<TAB>=parent".
 """
 import argparse
@@ -48,12 +64,15 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import button_order  # noqa: E402
+import fbneo_src  # noqa: E402
+import mame078_ports  # noqa: E402
 import mame2003p  # noqa: E402
 import mame_listxml  # noqa: E402
 import mame_portnames  # noqa: E402
 import mame_profiles  # noqa: E402
 
-GENERATOR = "tools/arcade-inputs/merge.py 3"
+GENERATOR = "tools/arcade-inputs/merge.py 4"
 COLUMNS = ("set", "parent", "class", "players", "ways", "buttons", "layout", "labels", "extras")
 KNOWN_LAYOUTS = {
     "b,a,y,x,l,r": "std", "y,x,l,b,a,r": "sf6", "y,b,x,a,l,r": "neo", "y,x,b,a,l,r": "fourb",
@@ -61,14 +80,17 @@ KNOWN_LAYOUTS = {
 }
 LICENCES = {
     "mamearcade": "GPL-2.0-or-later (parts BSD-3-Clause): derived from MAME 0.289 -listxml, MAME 0.289's driver "
-                  "INPUT_PORTS button names and libretro/mame input_retro.cpp; see NOTICE",
+                  "INPUT_PORTS button names and libretro/mame input_retro.cpp; names=thimsy lines: Thimsy's own "
+                  "names (Apache-2.0); names=fbneo marks name a set of fbneo.tsv, no FinalBurn Neo text; see NOTICE",
     "mame2003_plus": "MAME 2003-Plus data (the MAME 0.78 licence, non-commercial): button counts from controls.c, "
                      "device tables from mame2003.c, classes from metadata/mame2003-plus.xml; numbers only, "
                      "no names or prose from it (decisions D5, D6); button names from MAME 0.289's drivers "
-                     "(GPL-2.0-or-later) by set name; see NOTICE",
+                     "(GPL-2.0-or-later) by set name; names=thimsy lines: Thimsy's own names (Apache-2.0); "
+                     "names=fbneo marks name a set of fbneo.tsv, no FinalBurn Neo text; see NOTICE",
     "fbneo": "FinalBurn Neo licence (non-commercial, no donations; see LICENSE.fbneo.txt beside this file and "
              "NOTICE): derived from FinalBurn Neo's driver input lists and libretro input code; classes and "
-             "stick ways from MAME 0.289 -listxml (GPL-2.0-or-later) by set name",
+             "stick ways from MAME 0.289 -listxml (GPL-2.0-or-later) by set name; names=thimsy lines: "
+             "Thimsy's own names (Apache-2.0)",
 }
 FILES = {"mamearcade": "mame.tsv", "mame2003_plus": "mame2003_plus.tsv", "fbneo": "fbneo.tsv"}
 PAD_ORDER = ("b", "a", "y", "x", "l", "r", "l2", "r2", "l3", "r3")
@@ -177,6 +199,157 @@ class MergeError(ValueError):
     pass
 
 
+# ---- names beyond the cores' own (arcade_controls_plan.md §15.6) ----
+#
+# FinalBurn Neo's names for reviewed Capcom sets: where FinalBurn Neo reads each of player 1's buttons
+# and where MAME 0.289 does, tied by a reviewed table of the boards' input ports (FinalBurn Neo's
+# CpsInpNNN is the byte at the board's address NNN; MAME's 16-bit ports read the even byte as bits
+# 8-15): CPS-1 IN1 at 0x800000 (players 1 and 2), IN2 the CPS-B's extra buttons (kicks); CPS-2 IN0
+# at 0x804000 (players 1 and 2), IN1 at 0x804010 (the kicks), IN2 at 0x804020. Keyed by MAME's
+# source file. Reviewed 2026-12-02 against MAME 0.289's cps1.cpp / cps2.cpp maps and FinalBurn Neo
+# 85c8923's d_cps1.cpp / d_cps2.cpp input lists. The check is per set and by bit, never by name.
+FBNEO_NAMES_HW = {
+    "capcom/cps1.cpp": ("src/burn/drv/capcom/d_cps1.cpp",
+                        {"CpsInp000": ("IN1", 8), "CpsInp001": ("IN1", 0), "CpsInp176": ("IN2", 8),
+                         "CpsInp177": ("IN2", 0), "CpsInp1fc": ("IN2", 8), "CpsInp1fd": ("IN2", 0)}),
+    "capcom/cps2.cpp": ("src/burn/drv/capcom/d_cps2.cpp",
+                        {"CpsInp000": ("IN0", 8), "CpsInp001": ("IN0", 0), "CpsInp010": ("IN1", 8),
+                         "CpsInp011": ("IN1", 0), "CpsInp020": ("IN2", 8), "CpsInp021": ("IN2", 0)}),
+}
+# MAME 2003-Plus's RetroArch names (controls.c) call Capcom's medium punch "Strong Punch": FinalBurn
+# Neo's Weak / Medium / Strong names would put that word on another button there (§15.2).
+CAPCOM_GROUP = {"Weak Punch", "Medium Punch", "Strong Punch", "Weak Kick", "Medium Kick", "Strong Kick"}
+THIMSY_NAMES = os.path.join(HERE, "thimsy_names.tsv")
+THIMSY_CHECKS = ("neogeo", "one", "comment", "game")
+
+
+def read_thimsy_names(path=THIMSY_NAMES):
+    """{set: {"buttons": N, "labels": [...], "check": ...}} from thimsy_names.tsv, checked."""
+    out = {}
+    with open(path, encoding="utf-8") as f:
+        for no, line in enumerate(f, 1):
+            line = line.rstrip("\n")
+            if not line or line.startswith("#"):
+                continue
+            p = line.split("\t")
+            if len(p) != 4 or not re.fullmatch(r"[a-z0-9_]{1,64}", p[0]) or not p[1].isdigit():
+                raise MergeError("%s:%d: not set, buttons, names, check" % (path, no))
+            n, labels = int(p[1]), p[2].split("|")
+            if p[0] in out or len(labels) != n or not any(labels) or p[3] not in THIMSY_CHECKS:
+                raise MergeError("%s:%d: %s" % (path, no, line))
+            if any(x != safe_text(x) or x != canon_label(x) for x in labels):
+                raise MergeError("%s:%d: a name the table can't hold, or not CANON's" % (path, no))
+            if p[3] == "one" and n != 1:
+                raise MergeError("%s:%d: \"one\" with %d buttons" % (path, no, n))
+            out[p[0]] = {"buttons": n, "labels": labels, "check": p[3]}
+    return out
+
+
+def thimsy_terms(path=THIMSY_NAMES):
+    return sorted({x for e in read_thimsy_names(path).values() for x in e["labels"] if x})
+
+
+def add_extra(row, extra):
+    row["extras"] = ";".join(x for x in (row.get("extras"), extra) if x)
+
+
+def has_names(row):
+    return any((row.get("labels") or "").split("|")) or "names=" in (row.get("extras") or "")
+
+
+def apply_thimsy(core, rows, names, order_of=None, report=None):
+    """Thimsy's names into a core's rows (set or parent in names), where the core names none of the
+    set's buttons and has the same known number of them; in the core's numbering: as written for
+    mamearcade, for a Neo Geo or one-button game, else order_of(set) ({k: MAME's k} or None)."""
+    report = report if report is not None else collections.Counter()
+    for name in sorted(rows):
+        row = rows[name]
+        e = names.get(name) or names.get(row.get("parent") or "")
+        if not e:
+            continue
+        b = row.get("buttons") or ""
+        if has_names(row):
+            report["named by the core"] += 1
+            continue
+        if b.startswith("~") or not b.isdigit() or int(b) != e["buttons"]:
+            report["other button count"] += 1
+            continue
+        n = e["buttons"]
+        if e["check"] == "neogeo" and row.get("class") != "neogeo":
+            report["not a Neo Geo game here"] += 1
+            continue
+        if core == "mamearcade" or n == 1 or e["check"] == "neogeo":
+            order = {k: k for k in range(1, n + 1)}
+        else:
+            order = order_of(name) if order_of else None
+            if order is None and row.get("parent"):
+                order = order_of(row["parent"]) if order_of else None
+            if order is None:
+                report["order not proven"] += 1
+                continue
+            if any(k != v for k, v in order.items()):
+                report["renumbered"] += 1
+        row["labels"] = labels_field([e["labels"][order[k] - 1] for k in range(1, n + 1)])
+        add_extra(row, "names=thimsy")
+        report["applied"] += 1
+    return report
+
+
+def fb_table_rows(path):
+    """(raw, resolved) rows of a committed fbneo.tsv: {set: fields} as written, and with "=parent"
+    followed one step."""
+    raw = {}
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            p = line.rstrip("\n").split("\t")
+            if not p[0].startswith("#"):
+                raw[p[0]] = p[1:]
+    _, resolved = read_table(path)
+    return raw, resolved
+
+
+def fbneo_mark(name, buttons, source, fb, pn, extra_check=None, report=None):
+    """"fbneo:SET" when FinalBurn Neo's names of the set may label this core's line: a reviewed source
+    file, FinalBurn Neo's own names for the set (not Thimsy's), the same known number of buttons,
+    and each of FinalBurn Neo's buttons read from the same bit as MAME 0.289's of that number
+    (FBNEO_NAMES_HW); extra_check(name, n) may refuse. None else."""
+    report = report if report is not None else collections.Counter()
+    hw = FBNEO_NAMES_HW.get(source or "")
+    if hw is None:
+        return None
+    raw, resolved = fb["raw"], fb["rows"]
+    f = resolved.get(name)
+    if f is None:
+        report["fbneo: not in fbneo.tsv"] += 1
+        return None
+    labels = f[6].split("|") if len(f) > 6 and f[6] else []
+    extras = f[7].split(";") if len(f) > 7 and f[7] else []
+    if not any(labels) or any(e.startswith("names=") for e in extras):
+        report["fbneo: no names of its own"] += 1
+        return None
+    if not buttons.isdigit() or f[4] != buttons or len(labels) != int(buttons):
+        report["fbneo: other button count"] += 1
+        return None
+    n = int(buttons)
+    inputs, ports = fb["inputs"].get(name), pn.get(name) if pn else None
+    if inputs is None or ports is None:
+        report["fbneo: no source to check"] += 1
+        return None
+    ok, why = button_order.same_order(button_order.from_fbneo(inputs), button_order.from_masks(ports["bits"]),
+                                      n, hw[1])
+    if not ok:
+        report["fbneo: " + why.split(":")[0]] += 1
+        return None
+    if extra_check is not None:
+        why = extra_check(name, n, labels)
+        if why:
+            report["fbneo: " + why] += 1
+            return None
+    holder = raw[name][0][1:] if raw.get(name) and raw[name][0].startswith("=") else name
+    report["fbneo: marked"] += 1
+    return "fbneo:" + holder
+
+
 def read_pins(path):
     pins = {}
     with open(path, encoding="utf-8") as f:
@@ -236,9 +409,11 @@ def labels_field(labels):
     return "|".join(labels) if any(labels) else ""
 
 
-def mame_rows(listxml, flt_text, input_retro, portnames=None):
+def mame_rows(listxml, flt_text, input_retro, portnames=None, fbneo=None, report=None):
     """mamearcade's rows. With portnames (mame_portnames.scan), button names and button positions
-    for the sets whose ports agree with -listxml, and MAME's pedals as extras."""
+    for the sets whose ports agree with -listxml, and MAME's pedals as extras. With fbneo ({"raw",
+    "rows": fb_table_rows, "inputs": fbneo_src.scan_tree}) and portnames, the "names=fbneo:SET"
+    marks (fbneo_mark)."""
     games, build = mame_listxml.scan(listxml, flt_text)
     profiles = mame_profiles.parse(input_retro)
     extra = mame_profiles.FIXED_EXTRA
@@ -254,6 +429,10 @@ def mame_rows(listxml, flt_text, input_retro, portnames=None):
                "layout": "on:%s;off:%s" % (names[on], names[off])}
         if portnames is not None and name in portnames:
             apply_portnames(row, portnames[name], pedals=True)
+        if fbneo is not None and not has_names(row):
+            mark = fbneo_mark(name, row["buttons"], g["source"], fbneo, portnames, report=report)
+            if mark:
+                add_extra(row, "names=" + mark)
         rows[name] = row
     layouts = sorted((n, ids) for ids, n in names.items())
     version = re.match(r"[0-9.]+", build or "")
@@ -281,9 +460,13 @@ def apply_portnames(row, pn, pedals):
             row["extras"] = ";".join(ex)
 
 
-def mame2003_rows(controls_c, mame2003_c, xml_path, portnames=None, mismatches=None):
+def mame2003_rows(controls_c, mame2003_c, xml_path, portnames=None, mismatches=None, fbneo=None, m078=None,
+                  mame_games=None, report=None):
     """mame2003_plus's rows. Names (D5) come from MAME 0.289's ports by the same set name, only for a
-    set whose button count is controls.c's (mismatches gets the others)."""
+    set whose button count is controls.c's (mismatches gets the others). With fbneo, m078
+    (mame078_ports.scan) and mame_games (MAME 0.289's -listxml rows, for the source file), the
+    "names=fbneo:SET" marks where MAME 2003-Plus also reads each button where MAME 0.289 does and
+    FinalBurn Neo's names are no Capcom punch / kick group."""
     tables, games = mame2003p.scan(controls_c, mame2003_c, xml_path)
     rows = {}
     for name, g in games.items():
@@ -297,6 +480,19 @@ def mame2003_rows(controls_c, mame2003_c, xml_path, portnames=None, mismatches=N
             apply_portnames(row, portnames[name], pedals=False)
             if mismatches is not None and not row.get("labels") and any(portnames[name]["labels"]):
                 mismatches.append((name, before, portnames[name]["highest"], portnames[name]["count"]))
+        if fbneo is not None and m078 is not None and mame_games is not None and not has_names(row):
+            def same_ports(set_, n, labels):
+                if CAPCOM_GROUP & set(labels):
+                    return "a Capcom punch / kick group"
+                if set_ not in m078:
+                    return "not in MAME 2003-Plus's drivers"
+                ok, _ = button_order.same_order(button_order.from_masks(m078[set_]),
+                                                button_order.from_masks(portnames[set_]["bits"]), n)
+                return "" if ok else "MAME 2003-Plus numbers it differently"
+            mg = mame_games.get(name) or {}
+            mark = fbneo_mark(name, row["buttons"], mg.get("source"), fbneo, portnames, same_ports, report)
+            if mark:
+                add_extra(row, "names=" + mark)
         rows[name] = row
     layouts = [(str(dev), ",".join(ids)) for dev, ids in sorted(tables.items())]
     return rows, layouts, "0.78"
@@ -547,7 +743,10 @@ def crosscheck(mame_tsv, fbneo_tsv):
     _, fb = read_table(fbneo_tsv)
     out = {"sets": 0, "sameCount": 0, "buttons": 0, "agree": 0, "named": 0, "anywhere": 0, "lines": []}
     same = lambda a, b: a.lower() == b.lower() or bool(words(a) & words(b))  # noqa: E731
+    thimsy = lambda f: len(f) > 7 and "names=thimsy" in f[7].split(";")  # noqa: E731
     for name in sorted(set(mame) & set(fb)):
+        if thimsy(mame[name]) or thimsy(fb[name]):
+            continue   # Thimsy's names on both sides: no check of the parser
         ml, fl = table_labels(mame[name]), table_labels(fb[name])
         if not any(ml) or not any(fl):
             continue
@@ -589,7 +788,7 @@ def term_counts(paths, skip_classes=()):
                     counts[x] += 1
             if len(f) > 7:
                 for e in f[7].split(";"):
-                    if "=" in e:
+                    if "=" in e and not e.startswith("names="):
                         counts[e.split("=", 1)[1]] += 1
             if len(f) > 5:
                 for part in f[5].split(";"):
@@ -608,18 +807,19 @@ def is_term(text):
                 or FB_NOISE.search(text) or " / " in text)
 
 
-def terms(paths, minimum=TERM_MIN_COUNT):
-    """The labels of game classes used by at least minimum sets, and the fixed vocabulary. A label
-    with " / " is left out: Nano translates its parts (bmap::translate)."""
+def terms(paths, minimum=TERM_MIN_COUNT, thimsy=THIMSY_NAMES):
+    """The labels of game classes used by at least minimum sets, the fixed vocabulary, and every name
+    of thimsy_names.tsv. A label with " / " is left out: Nano translates its parts (bmap::translate)."""
     counts = term_counts(paths, TERM_SKIP_CLASSES)
     frequent = {t for t, c in counts.items() if c >= minimum and is_term(t)}
-    return sorted(frequent | set(VOCAB) | set(VOCAB_MORE), key=lambda t: (t.lower(), t))
+    own = set(thimsy_terms(thimsy)) if thimsy else set()
+    return sorted(frequent | set(VOCAB) | set(VOCAB_MORE) | own, key=lambda t: (t.lower(), t))
 
 
 def write_terms(out, paths):
     lines = ["# The arcade labels Nano translates (arcade_controls_plan.md §7.8): tools/arcade-inputs/merge.py",
              "# terms writes the labels used by %d or more games of game classes in the arcade tables (no gambling," % TERM_MIN_COUNT,
-             "# mahjong or keypad sets), and a fixed vocabulary.",
+             "# mahjong or keypad sets), a fixed vocabulary, and Thimsy's own names (tools/arcade-inputs/thimsy_names.tsv).",
              "# Each must be in NanoButtonMap.cpp uiStrings() and in every ps3xmb/i18n file (ButtonMapStrings test)."]
     text = "\n".join(lines + terms(paths)) + "\n"
     with open(out, "w", encoding="utf-8", newline="\n") as f:
@@ -634,6 +834,25 @@ def mame_games_for_classes(src):
     with open(os.path.join(src, "mame", "arcade.flt"), encoding="utf-8") as f:
         games, _ = mame_listxml.scan(path, f.read())
     return games
+
+
+def fbneo_for_marks(src, fb_table):
+    """{"raw", "rows", "inputs"}: the shipped fbneo.tsv and where FinalBurn Neo reads each button
+    (fbneo_src.scan_tree over SRC_DIR/fbneo, the harness's clone)."""
+    root = os.path.join(src, "fbneo")
+    if not os.path.isdir(os.path.join(root, "src", "burn", "drv")):
+        raise MergeError("%s is missing (fbneo/build_fbneo_dump.sh clones it)" % root)
+    if not os.path.isfile(fb_table):
+        raise MergeError("%s is missing (merge.py fbneo first)" % fb_table)
+    raw, rows = fb_table_rows(fb_table)
+    return {"raw": raw, "rows": rows, "inputs": fbneo_src.scan_tree(root)}
+
+
+def m078_for(src):
+    root = os.path.join(src, "m2003src")
+    if not os.path.isdir(os.path.join(root, "src", "drivers")):
+        raise MergeError("%s is missing (fetch_sources.sh)" % root)
+    return mame078_ports.scan(root)
 
 
 def portnames_for(src):
@@ -666,7 +885,11 @@ def main(argv=None):
     ap.add_argument("out")
     ap.add_argument("--lock", default=os.path.join(HERE, "..", "..", "mods", "retroarch-cores.lock"))
     ap.add_argument("--cores")
+    ap.add_argument("--fbneo-table")
     a = ap.parse_args(argv)
+    fb_table = a.fbneo_table or os.path.join(os.path.dirname(os.path.abspath(a.out)), "fbneo.tsv")
+    names = read_thimsy_names()
+    report = collections.Counter()
     pins = read_pins(os.path.join(HERE, "pins.txt"))[a.core]
     lock = lock_sha(a.lock, a.core)
     size, so_sha = pins["soSize"], "-"
@@ -679,7 +902,8 @@ def main(argv=None):
         with open(os.path.join(src, "input_retro.cpp"), encoding="utf-8", errors="replace") as f:
             input_retro = f.read()
         rows, layouts, version = mame_rows(os.path.join(src, "mame0289lx.zip"), flt, input_retro,
-                                           portnames_for(a.src))
+                                           portnames_for(a.src), fbneo_for_marks(a.src, fb_table), report)
+        apply_thimsy(a.core, rows, names, report=report)
     elif a.core == "mame2003_plus":
         src = os.path.join(a.src, "mame2003p")
         with open(os.path.join(src, "controls.c"), encoding="latin-1") as f:
@@ -687,12 +911,34 @@ def main(argv=None):
         with open(os.path.join(src, "mame2003.c"), encoding="latin-1") as f:
             mame2003_c = f.read()
         mismatches = []
+        pn, m078 = portnames_for(a.src), m078_for(a.src)
         rows, layouts, version = mame2003_rows(controls_c, mame2003_c, os.path.join(src, "mame2003-plus.xml"),
-                                               portnames_for(a.src), mismatches)
+                                               pn, mismatches, fbneo_for_marks(a.src, fb_table), m078,
+                                               mame_games_for_classes(a.src), report)
         print("%d sets whose MAME 0.289 button count differs from controls.c: generic names" % len(mismatches))
+
+        def order_of(set_):
+            if set_ not in m078 or set_ not in pn:
+                return None
+            m, _ = button_order.order_map(button_order.from_masks(m078[set_]),
+                                          button_order.from_masks(pn[set_]["bits"]), pn[set_]["highest"])
+            return m
+        apply_thimsy(a.core, rows, names, order_of, report)
     else:
         dump = os.path.join(a.src, "fbneo_dump.txt")
         rows, layouts, git = fbneo_rows(dump, mame_games_for_classes(a.src))
+        root = os.path.join(a.src, "fbneo")
+        if not os.path.isdir(os.path.join(root, "src", "burn", "drv")):
+            raise MergeError("%s is missing (fbneo/build_fbneo_dump.sh clones it)" % root)
+        inputs, pn = fbneo_src.scan_tree(root), portnames_for(a.src)
+
+        def order_of(set_):
+            if set_ not in inputs or set_ not in pn:
+                return None
+            m, _ = button_order.order_map(button_order.from_fbneo(inputs[set_]),
+                                          button_order.from_masks(pn[set_]["bits"]), pn[set_]["highest"])
+            return m
+        apply_thimsy(a.core, rows, names, order_of, report)
         if not pins["commit"].startswith(git[3:]) or not git.startswith("GIT"):
             raise MergeError("the dump is of %s, pins.txt says %s" % (git, pins["commit"]))
         version = "0.289"
@@ -703,6 +949,8 @@ def main(argv=None):
     with open(a.out, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     print("%s: %d games, %d bytes" % (a.out, len(rows), len(text.encode())))
+    for key in sorted(report):
+        print("  %s: %d" % (key, report[key]))
     return None
 
 

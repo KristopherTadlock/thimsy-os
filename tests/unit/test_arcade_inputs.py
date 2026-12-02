@@ -275,6 +275,11 @@ class Committed(util.TestCase):
         same set (D5), so they equal mame.tsv's wherever both tables name a set's buttons (once the
         CANON groups MAME 2003-Plus's table leaves out are applied)."""
         self.assertEqual({"mame.tsv", "mame2003_plus.tsv", "fbneo.tsv", "LICENSE.fbneo.txt"}, set(os.listdir(TABLES)))
+        # FinalBurn Neo's names reach the MAME tables only as a mark naming fbneo.tsv's set (plan §15.6).
+        for name in ("mame.tsv", "mame2003_plus.tsv"):
+            for set_, f in self.table(name)[2].items():
+                if len(f) > 7 and "names=fbneo:" in f[7]:
+                    self.assertFalse(any(f[6].split("|")), set_)
         forbidden = re.compile(r"controls\.(ini|xml|json|dat)|colors\.ini|arcadeitalia|arcadedb|screenscraper|"
                                r"launchbox|batocera|roms\.toml", re.I)
         for name in os.listdir(TABLES):
@@ -289,7 +294,10 @@ class Committed(util.TestCase):
         _, _, m2003_rows = self.table("mame2003_plus.tsv")
         _, _, mame_rows = self.table("mame.tsv")
         both = 0
+        thimsy = lambda f: len(f) > 7 and "names=thimsy" in f[7].split(";")  # noqa: E731
         for set_, fields in m2003_rows.items():
+            if thimsy(fields) or thimsy(mame_rows.get(set_, [])):
+                continue   # Thimsy's own names (thimsy_names.tsv), in each core's numbering
             if len(fields) > 6 and fields[6] and set_ in mame_rows and len(mame_rows[set_]) > 6 and mame_rows[set_][6]:
                 self.assertEqual(mame_rows[set_][6], merge.labels_field(merge.canon_labels(fields[6].split("|"))), set_)
                 both += 1
@@ -312,12 +320,19 @@ class Committed(util.TestCase):
             self.skipTest("work/arcade-inputs not fetched (tools/arcade-inputs/fetch_sources.sh)")
         if not os.path.isdir(os.path.join(src, "mamesrc", "src", "mame")):
             self.skipTest("work/arcade-inputs/mamesrc not fetched (tools/arcade-inputs/fetch_sources.sh)")
+        # Where FinalBurn Neo and MAME 2003-Plus read each button (plan §15.6): FinalBurn Neo's clone
+        # from tools/arcade-inputs/fbneo/build_fbneo_dump.sh, MAME 2003-Plus's drivers from
+        # fetch_sources.sh.
+        if not os.path.isdir(os.path.join(src, "fbneo", "src", "burn", "drv")):
+            self.skipTest("work/arcade-inputs/fbneo not cloned (tools/arcade-inputs/fbneo/build_fbneo_dump.sh)")
+        if not os.path.isdir(os.path.join(src, "m2003src", "src", "drivers")):
+            self.skipTest("work/arcade-inputs/m2003src not fetched (tools/arcade-inputs/fetch_sources.sh)")
         cores = [("mamearcade", "mame.tsv"), ("mame2003_plus", "mame2003_plus.tsv")]
         if os.path.isfile(os.path.join(src, "fbneo_dump.txt")):
-            cores.append(("fbneo", "fbneo.tsv"))   # tools/arcade-inputs/fbneo/build_fbneo_dump.sh, by hand
+            cores.insert(0, ("fbneo", "fbneo.tsv"))   # tools/arcade-inputs/fbneo/build_fbneo_dump.sh, by hand
         for core, name in cores:
             out = self.path(name)
-            merge.main([core, src, out, "--lock", LOCK])
+            merge.main([core, src, out, "--lock", LOCK, "--fbneo-table", os.path.join(TABLES, "fbneo.tsv")])
             self.assertEqual(hashlib.sha256(util.slurp(out)).hexdigest(),
                              hashlib.sha256(util.slurp(os.path.join(TABLES, name))).hexdigest(), name)
 
@@ -375,7 +390,9 @@ class FbneoTable(util.TestCase):
                 six = self.lay(set_, "6")
                 self.assertEqual(["y", "x", "l", "b"], six[:4])
                 self.assertIn("a=AB", six)
-                self.assertEqual([], labels_of(self.rows, set_))   # "Button A": the drawing's own names
+                # FinalBurn Neo names none ("Button A"): Thimsy's own names (plan §15.6), marked so.
+                self.assertEqual(merge.read_thimsy_names()[set_]["labels"], labels_of(self.rows, set_))
+                self.assertIn("names=thimsy", self.rows[set_][7])
         # The Neo Geo JAMMA PCB sets (HARDWARE_SNK_DEDICATED_PCB) are Neo Geo games too, as in mame.tsv;
         # FinalBurn Neo's libretro code gives them no macros and no Modern layout of their own.
         for set_ in ("ms5pcb", "svcpcb", "kf2k3pcb"):
@@ -553,6 +570,7 @@ class PortNames(util.TestCase):
 # from 81.7% to 84.9%) by giving MAME's labels the words FinalBurn Neo also uses: the parser's own
 # figures are the ones without CANON, the same on 2026-12-02 as before it. The floors sit below both.
 CROSSCHECK_SAME_COUNT = 0.75
+MARKED_FLOOR = 80
 CROSSCHECK_NAMES = 0.85
 
 
@@ -702,3 +720,275 @@ class Canon(util.TestCase):
         # Gambling machines' words don't count.
         self.assertNotIn("Take Score", t)
         self.assertNotIn("Hold 3", t)
+
+
+bo = load("button_order")
+fbsrc = load("fbneo_src")
+m078 = load("mame078_ports")
+
+
+class ButtonOrder(util.TestCase):
+    """Plan §15.6: another emulator's button k is MAME's button k only by where both read it (the same
+    bit of the same port), never by its name."""
+
+    mame = {1: [("P1", 1)], 2: [("P1", 2)], 3: [("P1", 0)], "up": [("P1", 4)], "down": [("P1", 5)],
+            "left": [("P1", 6)], "right": [("P1", 7)]}
+
+    def test_tied_by_the_joystick_and_renumbered(self):
+        # Sega System 16 in FinalBurn Neo: fire 1-3 on bits 0-2, MAME's BUTTON3 on bit 0.
+        fb = {1: [("Joy", 0)], 2: [("Joy", 1)], 3: [("Joy", 2)], "up": [("Joy", 4)], "down": [("Joy", 5)]}
+        self.assertEqual(({1: 3, 2: 1, 3: 2}, ""), bo.order_map(fb, self.mame, 3))
+        ok, why = bo.same_order(fb, self.mame, 3)
+        self.assertFalse(ok)
+        self.assertIn("1 is MAME's 3", why)
+
+    def test_a_button_off_the_joysticks_port_is_not_proven(self):
+        fb = {1: [("Joy", 1)], 2: [("Joy", 2)], 3: [("Extra", 0)], "up": [("Joy", 4)], "down": [("Joy", 5)]}
+        self.assertIsNone(bo.order_map(fb, self.mame, 3)[0])
+        # One anchor is not enough to tie a port, and anchors that disagree tie nothing.
+        self.assertEqual({}, bo.tie_units({"up": [("Joy", 4)]}, self.mame))
+        self.assertEqual({}, bo.tie_units({"up": [("Joy", 4)], "down": [("Joy", 6)]}, self.mame))
+
+    def test_a_reviewed_port_table(self):
+        mame = {1: [("IN0", 4)], 2: [("IN0", 5)], 3: [("IN1", 0)]}
+        fb = {1: [("CpsInp001", 4)], 2: [("CpsInp001", 5)], 3: [("CpsInp011", 0)]}
+        units = {"CpsInp001": ("IN0", 0), "CpsInp011": ("IN1", 0)}
+        self.assertEqual((True, ""), bo.same_order(fb, mame, 3, units))
+        self.assertFalse(bo.same_order({1: [("CpsInp001", 5)], 2: [("CpsInp001", 4)], 3: [("CpsInp011", 0)]},
+                                       mame, 3, units)[0])
+        self.assertFalse(bo.same_order(fb, mame, 2, units)[0])     # buttons not 1..N on both sides
+
+    def test_masks_and_fbneo_inputs(self):
+        self.assertEqual({1: [("IN0", 4)], 2: None, 3: None},
+                         bo.from_masks({1: [("IN0", 0x10)], 2: [("IN0", 0x30)], 3: [("IN0", 1), ("IN1", 1)]}))
+        self.assertEqual({1: [("CpsInp001", 4)], 2: None}, bo.from_fbneo({1: ("CpsInp001", 4), 2: None}))
+
+
+FBNEO_SRC = r'''
+static struct BurnInputInfo FooInputList[] = {
+	{"P1 Coin"  , BIT_DIGITAL, DrvJoy1 + 0, "p1 coin"  },
+	{"P1 Up"    , BIT_DIGITAL, DrvJoy2 + 4, "p1 up"    }, // *((UINT16*) is no comment start
+	{"P1 Fire 1", BIT_DIGITAL, DrvJoy2 + 0, "p1 fire 1"},
+	{"P1 Fire 2", BIT_DIGITAL, &DrvReset  , "p1 fire 2"},
+	{"P1 Dial"  , BIT_ANALOG_REL, DrvAxis + 0, "p1 fire 3"},
+	{"P2 Fire 1", BIT_DIGITAL, DrvJoy3 + 0, "p2 fire 1"},
+};
+STDINPUTINFO(Foo)
+static struct BurnInputInfo BarInputList[] = {
+	{"P1 Fire 1", BIT_DIGITAL, CpsInp001[5], "p1 fire 1"},
+};
+STDINPUTINFOSPEC(Baz, BarInputList)
+struct BurnDriver BurnDrvFoo = {
+	"foo", NULL, NULL, NULL, "1990", "Foo\0", NULL, "X", "Y", NULL, NULL, NULL, NULL,
+	0, 2, 0, 0, 0, NULL, FooRomInfo, FooRomName, NULL, NULL, NULL, NULL, FooInputInfo, FooDIPInfo,
+};
+struct BurnDriverD BurnDrvBaz = {
+	"baz", "foo", NULL, NULL, "1990", "Baz\0", NULL, "X", "Y", NULL, NULL, NULL, NULL,
+	0, 2, 0, 0, 0, NULL, BazRomInfo, BazRomName, NULL, NULL, NULL, NULL, BazInputInfo, NULL,
+};
+'''
+
+M078_SRC = r'''
+#define MY_JOY(n) \
+	PORT_BIT( 0x01, IP_ACTIVE_LOW, IPT_JOYSTICK_UP | IPF_8WAY | IPF_PLAYER##n ) \
+	PORT_BIT( 0x02, IP_ACTIVE_LOW, IPT_JOYSTICK_DOWN | IPF_8WAY | IPF_PLAYER##n )
+INPUT_PORTS_START( foo )
+	PORT_START	/* IN0 */
+	PORT_BIT( 0x01, IP_ACTIVE_LOW, IPT_COIN1 )
+	PORT_DIPNAME( 0x02, 0x02, DEF_STR( Unknown ) )
+	PORT_START	/* IN1 */
+	MY_JOY(1)
+	PORT_BIT( 0x10, IP_ACTIVE_LOW, IPT_BUTTON2 | IPF_PLAYER1 )
+	PORT_BIT( 0x20, IP_ACTIVE_LOW, IPT_BUTTON1 )
+	PORT_BIT( 0x40, IP_ACTIVE_LOW, IPT_BUTTON1 | IPF_COCKTAIL )
+	PORT_BIT( 0x80, IP_ACTIVE_LOW, IPT_BUTTON1 | IPF_PLAYER2 )
+INPUT_PORTS_END
+GAME( 1990, foo, 0, foo, foo, 0, ROT0, "X", "Foo" )
+GAMEB( 1991, bar, foo, neogeo, foo, foo, 0, ROT0, "X", "Bar" )
+'''
+
+
+class SourceReaders(util.TestCase):
+    """fbneo_src.py and mame078_ports.py read where the emulators read each button, as text."""
+
+    def test_fbneo_input_lists_and_drivers(self):
+        self.write("d_x.cpp", FBNEO_SRC)
+        res = fbsrc.scan(self.path("d_x.cpp"))
+        self.assertEqual({1: ("DrvJoy2", 0), 2: None, 3: None, "coin": ("DrvJoy1", 0), "up": ("DrvJoy2", 4)},
+                         res["foo"])
+        self.assertEqual({1: ("CpsInp001", 5)}, res["baz"])
+
+    def test_mame078_ports_by_order(self):
+        self.write("src/drivers/x.c", M078_SRC)
+        res = m078.scan(self.path(""))
+        self.assertEqual({"coin": {("#0", 1)}, "up": {("#1", 1)}, "down": {("#1", 2)}, 1: {("#1", 0x20)},
+                          2: {("#1", 0x10)}}, res["foo"])
+        self.assertIn("bar", res)
+
+
+def thimsy_row(cls="stick", buttons="2", labels="", extras="", parent=""):
+    return {"parent": parent, "class": cls, "players": "2", "ways": "8", "buttons": buttons, "layout": "dev",
+            "labels": labels, "extras": extras}
+
+
+class ThimsyNames(util.TestCase):
+    """Plan §15.6: Thimsy's own names table (thimsy_names.tsv), merged with its source marked."""
+
+    def test_the_table_is_thimsys_and_well_formed(self):
+        names = merge.read_thimsy_names()
+        self.assertGreaterEqual(len(names), 95)
+        text = util.slurp(merge.THIMSY_NAMES, text=True)
+        # Written by Thimsy; the sources it may not copy are named only in the rule that says so.
+        self.assertIn("Never", text[:text.index("#columns")])
+        self.assertNotRegex(text[text.index("#columns"):], r"(?i)controls\.(ini|xml|dat)|arcadedb|launchbox|batocera")
+        self.assertEqual(["Light Punch", "Light Kick", "Heavy Punch", "Heavy Kick"], names["kof98"]["labels"])
+        self.assertEqual(["Shoot", "Jump", "Grenade", ""], names["mslug"]["labels"])
+        self.assertEqual(["Attack", "Jump"], names["tmnt"]["labels"])
+        for set_, e in names.items():
+            if e["check"] == "neogeo":
+                self.assertEqual(4, e["buttons"], set_)
+        # Every name is a translated term (arcade_terms.txt, uiStrings(), the 21 languages).
+        t = merge.terms([os.path.join(TABLES, n) for n in ("fbneo.tsv", "mame.tsv", "mame2003_plus.tsv")])
+        for name in merge.thimsy_terms():
+            self.assertIn(name, t)
+
+    def test_bad_lines_are_refused(self):
+        for bad in ("foo\t2\tShoot\tgame", "foo\t1\tShoot|Jump\tone", "foo\t2\tShoot|Jump\tguess",
+                    "foo\t2\t|\tgame", "Foo\t1\tShoot\tone", "foo\t1\tGas\tone", "foo\t1\tA;B\tone"):
+            self.write("names.tsv", "#c\n" + bad + "\n")
+            with self.subTest(bad), self.assertRaises(merge.MergeError):
+                merge.read_thimsy_names(self.path("names.tsv"))
+
+    def test_applied_in_each_cores_numbering(self):
+        names = {"gx": {"buttons": 3, "labels": ["Attack", "Jump", "Magic"], "check": "game"},
+                 "neo": {"buttons": 4, "labels": ["A1", "B1", "C1", ""], "check": "neogeo"}}
+        rows = {"gx": thimsy_row(buttons="3"), "gxa": thimsy_row(buttons="3", parent="gx"),
+                "neo": thimsy_row("neogeo", "4")}
+        merge.apply_thimsy("mamearcade", rows, names)
+        self.assertEqual(("Attack|Jump|Magic", "names=thimsy"), (rows["gx"]["labels"], rows["gx"]["extras"]))
+        self.assertEqual("Attack|Jump|Magic", rows["gxa"]["labels"])   # a clone, by its parent
+        self.assertEqual("A1|B1|C1|", rows["neo"]["labels"])
+        # Another core: its button 1 is MAME's 3 (button_order), so it gets MAME's third name.
+        rows = {"gx": thimsy_row(buttons="3"), "neo": thimsy_row("neogeo", "4")}
+        report = merge.apply_thimsy("fbneo", rows, names, lambda s: {1: 3, 2: 1, 3: 2} if s == "gx" else None)
+        self.assertEqual("Magic|Attack|Jump", rows["gx"]["labels"])
+        self.assertEqual("A1|B1|C1|", rows["neo"]["labels"])            # A-D in every core
+        self.assertEqual(1, report["renumbered"])
+        # Not proven, another count, positions not known, the core's own names, a Neo Geo row that isn't.
+        rows = {"gx": thimsy_row(buttons="3"), "neo": thimsy_row("stick", "4")}
+        report = merge.apply_thimsy("mame2003_plus", rows, names, lambda s: None)
+        self.assertEqual(("", ""), (rows["gx"]["labels"], rows["neo"]["labels"]))
+        self.assertEqual((1, 1), (report["order not proven"], report["not a Neo Geo game here"]))
+        for row in (thimsy_row(buttons="2"), thimsy_row(buttons="~3"), thimsy_row(buttons="3", labels="Fire||"),
+                    thimsy_row(buttons="3", extras="names=fbneo:gx")):
+            rows = {"gx": dict(row)}
+            merge.apply_thimsy("mamearcade", rows, names)
+            self.assertEqual(row["labels"], rows["gx"]["labels"])
+
+    def test_render_keeps_the_mark(self):
+        rows = {"neo": thimsy_row("neogeo", "4")}
+        merge.apply_thimsy("mamearcade", rows, {"neo": {"buttons": 4, "labels": ["Shoot", "Jump", "Grenade", ""],
+                                                        "check": "neogeo"}})
+        _, _, games = parse_table(merge.render("mamearcade", rows, [("1", "b,a")], header()))
+        self.assertEqual(["Shoot|Jump|Grenade|", "names=thimsy"], games["neo"][6:8])
+
+
+class FbneoMarks(util.TestCase):
+    """Plan §15.6: FinalBurn Neo's names for reviewed Capcom sets under MAME and MAME 2003-Plus, by a
+    mark naming fbneo.tsv's set, only where FinalBurn Neo reads each button from MAME's bit."""
+
+    pn = {s: {"highest": 3, "bits": {1: [("IN1", 0x10)], 2: [("IN1", 0x20)], 3: [("IN1", 0x40)]}}
+          for s in ("ffight", "ffightu")}
+
+    def fb(self, labels="Attack|Jump|Special", extras="", buttons="3"):
+        f = ["-", "stick", "2", "8", buttons, "c:p12;m:p12;6:p13", labels, extras]
+        return {"raw": {"ffight": f, "ffightu": ["=ffight"]},
+                "rows": {"ffight": f, "ffightu": ["ffight"] + f[1:]},
+                "inputs": {s: {1: ("CpsInp001", 4), 2: ("CpsInp001", 5), 3: ("CpsInp001", 6)}
+                           for s in ("ffight", "ffightu")}}
+
+    def test_marked_by_position(self):
+        self.assertEqual("fbneo:ffight", merge.fbneo_mark("ffight", "3", "capcom/cps1.cpp", self.fb(), self.pn))
+        # A clone FinalBurn Neo writes as its parent's line points at the parent, so it can share it.
+        self.assertEqual("fbneo:ffight", merge.fbneo_mark("ffightu", "3", "capcom/cps1.cpp", self.fb(), self.pn))
+
+    def test_refused(self):
+        report = merge.collections.Counter()
+        cases = (("ffight", "3", "konami/tmnt.cpp", self.fb()),                      # not a reviewed source
+                 ("ffight", "2", "capcom/cps1.cpp", self.fb()),                      # another count
+                 ("ffight", "3", "capcom/cps1.cpp", self.fb(labels="")),             # FBNeo names none
+                 ("ffight", "3", "capcom/cps1.cpp", self.fb(extras="names=thimsy")),  # Thimsy's, not FBNeo's
+                 ("nosuch", "3", "capcom/cps1.cpp", self.fb()))
+        for args in cases:
+            self.assertIsNone(merge.fbneo_mark(*args, self.pn, report=report), args)
+        swapped = {"ffight": {"highest": 3, "bits": {1: [("IN1", 0x20)], 2: [("IN1", 0x10)], 3: [("IN1", 0x40)]}}}
+        self.assertIsNone(merge.fbneo_mark("ffight", "3", "capcom/cps1.cpp", self.fb(), swapped, report=report))
+        self.assertEqual(1, report["fbneo: numbered differently"])
+        # MAME 2003-Plus refuses a Capcom punch / kick group (its RetroArch names say "Strong Punch" of
+        # the medium punch).
+        group = "Weak Punch|Medium Punch|Strong Punch"
+
+        def check(s, n, labels):
+            return "a Capcom punch / kick group" if merge.CAPCOM_GROUP & set(labels) else ""
+        self.assertIsNone(merge.fbneo_mark("ffight", "3", "capcom/cps1.cpp", self.fb(labels=group), self.pn, check))
+        self.assertIsNotNone(merge.fbneo_mark("ffight", "3", "capcom/cps1.cpp", self.fb(), self.pn, check))
+
+    def test_terms_skip_the_marks(self):
+        self.write("t.tsv", "#core\tx\n" + "".join("s%02d\t-\tstick\t2\t8\t1\tdev\tShoot\tnames=thimsy\n" % i
+                                                   for i in range(20)))
+        counts = merge.term_counts([self.path("t.tsv")])
+        self.assertNotIn("thimsy", counts)
+        self.assertEqual(20, counts["Shoot"])
+
+
+class NamesInTheTables(util.TestCase):
+    """The committed tables after §15.6."""
+
+    def tables(self):
+        return {n: parse_table(util.slurp(os.path.join(TABLES, n), text=True))[2]
+                for n in ("mame.tsv", "mame2003_plus.tsv", "fbneo.tsv")}
+
+    def test_marks_point_at_fbneos_own_names(self):
+        t = self.tables()
+        fb = t["fbneo.tsv"]
+        marked = 0
+        for name in ("mame.tsv", "mame2003_plus.tsv"):
+            for set_, f in t[name].items():
+                extras = f[7].split(";") if len(f) > 7 and f[7] else []
+                marks = [e[len("names=fbneo:"):] for e in extras if e.startswith("names=fbneo:")]
+                if not marks:
+                    continue
+                marked += 1
+                with self.subTest(table=name, set=set_):
+                    self.assertFalse(len(f) > 6 and any(f[6].split("|")))   # no FinalBurn Neo text here
+                    target = fb[marks[0]]
+                    self.assertFalse(target[0].startswith("="))
+                    self.assertEqual(f[4], target[4])
+                    self.assertTrue(any(target[6].split("|")))
+                    self.assertNotIn("names=thimsy", target[7] if len(target) > 7 else "")
+                    if name == "mame2003_plus.tsv":
+                        self.assertFalse(merge.CAPCOM_GROUP & set(target[6].split("|")))
+        self.assertGreater(marked, MARKED_FLOOR)
+        self.assertIn("names=fbneo:ssf2t", t["mame.tsv"]["ssf2t"][7])
+        self.assertIn("names=fbneo:ffight", t["mame2003_plus.tsv"]["ffight"][7])
+        self.assertNotIn("names=fbneo", "\t".join(t["mame2003_plus.tsv"]["ssf2t"]))   # Capcom's punch group
+
+    def test_thimsys_names_in_each_core(self):
+        t = self.tables()
+        names = merge.read_thimsy_names()
+        for table in t.values():
+            self.assertEqual(["Shoot", "Jump", "Grenade", ""], labels_of(table, "mslug"))
+            self.assertEqual(["Light Punch", "Light Kick", "Heavy Punch", "Heavy Kick"], labels_of(table, "kof98"))
+        self.assertEqual(["Attack", "Jump"], labels_of(t["mame.tsv"], "tmnt"))
+        # The same names in each core, in each core's numbering of them.
+        for name, table in t.items():
+            for set_, f in table.items():
+                if f[0].startswith("=") or len(f) < 8 or "names=thimsy" not in f[7].split(";"):
+                    continue
+                e = names.get(set_) or names.get(f[0])
+                with self.subTest(table=name, set=set_):
+                    self.assertIsNotNone(e)
+                    if name == "mame.tsv":
+                        self.assertEqual(e["labels"], f[6].split("|"))
+                    else:
+                        self.assertEqual(sorted(e["labels"]), sorted(f[6].split("|")))

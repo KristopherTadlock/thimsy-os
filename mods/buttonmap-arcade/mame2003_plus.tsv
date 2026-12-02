@@ -4,8 +4,8 @@
 #soSha256	-
 #upstream	libretro/mame2003-plus-libretro 8ea5991d48c2bd03a89ba24dcd5d3110fa05f7ba
 #mame	0.78
-#generator	tools/arcade-inputs/merge.py 3
-#licence	MAME 2003-Plus data (the MAME 0.78 licence, non-commercial): button counts from controls.c, device tables from mame2003.c, classes from metadata/mame2003-plus.xml; numbers only, no names or prose from it (decisions D5, D6); button names from MAME 0.289's drivers (GPL-2.0-or-later) by set name; see NOTICE
+#generator	tools/arcade-inputs/merge.py 4
+#licence	MAME 2003-Plus data (the MAME 0.78 licence, non-commercial): button counts from controls.c, device tables from mame2003.c, classes from metadata/mame2003-plus.xml; numbers only, no names or prose from it (decisions D5, D6); button names from MAME 0.289's drivers (GPL-2.0-or-later) by set name; names=thimsy lines: Thimsy's own names (Apache-2.0); names=fbneo marks name a set of fbneo.tsv, no FinalBurn Neo text; see NOTICE
 #columns	set	parent	class	players	ways	buttons	layout	labels	extras
 #layout	1	b,a,y,x,l,r,l2,r2,l3,r3
 #layout	257	y,x,r,b,a,r2,l,l2,l3,r3
@@ -13,20 +13,20 @@
 #layout	769	y,x,l,b,a,r,l2,r2,l3,r3
 005	-	stick	2	4	1	dev
 119	-	stick	2	8	1	dev
-1941	-	stick	2	8	2	dev
+1941	-	stick	2	8	2	dev		names=fbneo:1941
 1941j	=1941
-1942	-	stick	2	8	2	dev
+1942	-	stick	2	8	2	dev	Shoot|Loop	names=thimsy
 1942a	=1942
 1942b	=1942
-1943	-	stick	2	8	2	dev
+1943	-	stick	2	8	2	dev	Shoot|Special	names=thimsy
 1943j	=1943
 1943kai	-	stick	2	8	2	dev
 1943mii	-	stick	2	8	2	dev
-1944	-	stick	2	8	2	dev
+1944	-	stick	2	8	2	dev		names=fbneo:1944
 1944j	=1944
 1944u	=1944
 1945kiii	-	stick	2	8	4	dev
-19xx	-	stick	2	8	2	dev
+19xx	-	stick	2	8	2	dev		names=fbneo:19xx
 19xxa	=19xx
 19xxar1	=19xx
 19xxb	=19xx
@@ -180,8 +180,8 @@ anpanman	-	buttons	3	0	~10	dev
 anpanmana	=anpanman
 anteater	-	stick	2	8	1	dev
 aodk	-	neogeo	2	8	4	dev
-aof	-	neogeo	2	8	4	dev
-aof2	-	neogeo	2	8	4	dev
+aof	-	neogeo	2	8	4	dev	Punch|Kick|Strong Attack|Taunt	names=thimsy
+aof2	-	neogeo	2	8	4	dev	Punch|Kick|Strong Attack|Taunt	names=thimsy
 aof3	-	neogeo	2	8	4	dev
 apb	-	dial	1	0	2	dev
 apb1	=apb
@@ -219,7 +219,7 @@ arescue	-	analog	1	0	2	dev
 argus	-	stick	2	8	2	dev
 argusg	-	trackball	2	0	2	dev	Start/Button 1|
 arkangc	=arkanoid
-arkanoid	-	dial	2	0	1	dev
+arkanoid	-	dial	2	0	1	dev	Shoot	names=thimsy
 arkarea	-	stick	2	8	2	dev
 arkatayt	=arkanoid
 arkatour	=arkanoid
@@ -241,7 +241,7 @@ armorap	=armora
 armorar	=armora
 armorca2	=armorcar
 armorcar	-	stick	2	4	2	dev
-armwar	-	stick	3	8	3	dev
+armwar	-	stick	3	8	3	dev		names=fbneo:armwar
 armwara	=armwar
 armwarar1	=armwar
 armwarb	=armwar
@@ -321,7 +321,7 @@ avenger2	=avengers
 avengers	-	stick	2	8	4	dev
 avengrgs	-	stick	2	8	4	dev
 avengrgsj	=avengrgs
-avsp	-	stick	3	8	3	dev
+avsp	-	stick	3	8	3	dev		names=fbneo:avsp
 avspa	=avsp
 avsph	=avsp
 avspirit	-	stick	2	8	2	dev
@@ -367,7 +367,7 @@ barricad	-	stick	4	8	0	dev
 barrier	-	stick	2	4	3	dev
 baryon	-	stick	2	8	3	dev
 basebal2	-	analog	2	0	6	dev	Go Back|Extra Base|L Run/Steal|R Run/Steal|Run/Cutoff|Run/Aim
-batcir	-	stick	4	8	2	dev
+batcir	-	stick	4	8	2	dev		names=fbneo:batcir
 batcira	=batcir
 batcirj	=batcir
 batlball	=senkyu
@@ -503,7 +503,7 @@ blkhearj	=blkheart
 blkheart	-	stick	2	8	2	dev
 blkhole	-	stick	2	8	1	dev
 blkpnthr	-	stick	2	8	2	dev
-blktiger	-	stick	2	8	2	dev
+blktiger	-	stick	2	8	2	dev	Attack|Jump	names=thimsy
 blmbycar	-	analog	2	0	2	dev	Accelerator|Gear Shift
 blmbycau	blmbycar	analog	2	0	~2	dev
 block	-	stick	2	8	1	dev
@@ -556,7 +556,7 @@ bogeyman	-	stick	2	8	2	dev
 boggy84	-	stick	1	8	2	dev
 bombbee	-	dial	2	0	1	dev
 bombjac2	=bombjack
-bombjack	-	stick	2	8	1	dev
+bombjack	-	stick	2	8	1	dev	Jump	names=thimsy
 bombkick	-	stick	2	8	3	dev
 bombrman	dynablst	stick	2	4	2	dev
 bonkadv	-	stick	2	8	4	dev
@@ -618,7 +618,7 @@ bsktball	-	trackball	2	0	1	dev
 bssoccer	-	stick	4	8	3	dev
 bstars	-	neogeo	2	8	4	dev
 bstars2	-	neogeo	2	8	4	dev
-btime	-	stick	2	4	1	dev
+btime	-	stick	2	4	1	dev	Pepper	names=thimsy
 btime2	=btime
 btimem	=btime
 btlecity	-	stick	2	8	2	dev
@@ -635,7 +635,7 @@ bubl2000	-	stick	2	8	2	dev
 bublbob1	=bublbobl
 bublbob2	-	stick	4	8	4	dev
 bublbob2p	=bublbob2
-bublbobl	-	stick	2	8	2	dev
+bublbobl	-	stick	2	8	2	dev	Shoot|Jump	names=thimsy
 bublboblp	=bublbobl
 bublboblu	=bublbobl
 bublbobr	=bublbobl
@@ -702,15 +702,15 @@ capbowl	-	trackball	2	0	2	dev
 capbowl2	=capbowl
 capitol	=pleiads
 captainbarrel	-	neogeo	2	8	4	dev
-captaven	-	stick	4	8	2	dev
+captaven	-	stick	4	8	2	dev	Attack|Jump	names=thimsy
 captavna	=captaven
 captavne	=captaven
 captavnj	=captaven
 captavnu	=captaven
 captavuu	=captaven
-captcomj	=captcomm
-captcomm	-	stick	4	8	2	dev
-captcomu	=captcomm
+captcomj	captcomm	stick	4	8	2	dev
+captcomm	-	stick	4	8	2	dev		names=fbneo:captcomm
+captcomu	captcomm	stick	4	8	2	dev
 caractn	=brubber
 carjmbre	-	stick	2	4	1	dev
 carnevil	-	lightgun	2	0	2	dev	Trigger|Pump
@@ -756,8 +756,8 @@ cencourt	passsht	stick	4	8	4	dev
 centipb2	=centiped
 centipd2	=centiped
 centipdb	=centiped
-centiped	-	trackball	2	0	1	dev
-centtime	centiped	trackball	1	0	1	dev
+centiped	-	trackball	2	0	1	dev	Shoot	names=thimsy
+centtime	centiped	trackball	1	0	1	dev	Shoot	names=thimsy
 cerberus	-	dial	2	0	2	dev
 cexplore	-	analog	2	0	2	dev
 cfghtice	-	analog	2	0	2	dev
@@ -863,7 +863,7 @@ cmehyou	-	none	1	0	0	dev
 cmissnx	-	analog	2	0	2	dev
 cnights2	cnightst	analog	2	0	~2	dev
 cnightst	-	analog	2	0	2	dev
-cninja	-	stick	2	8	2	dev
+cninja	-	stick	2	8	2	dev	Attack|Jump	names=thimsy
 cninja0	=cninja
 cninjau	=cninja
 cobracmj	=cobracom
@@ -883,7 +883,7 @@ combasct	combasc	trackball	2	0	~2	dev
 combat	-	lightgun	1	0	1	dev
 combh	-	stick	2	8	3	dev
 commandj	=commando
-commando	-	stick	2	8	2	dev
+commando	-	stick	2	8	2	dev	Shoot|Grenade	names=thimsy
 commandu	=commando
 commandw	-	stick	4	8	4	dev
 commsega	-	stick	2	4	2	dev
@@ -1056,8 +1056,8 @@ czeroize	-	analog	2	0	2	dev
 dadandrn	=mmaulers
 daikaiju	-	stick	2	8	2	dev
 daimakai	=ghouls
-daimakaiknight	=ghouls
-daimakaimaiden	=ghouls
+daimakaiknight	ghouls	stick	2	4	2	dev
+daimakaimaiden	ghouls	stick	2	4	2	dev
 daioh	-	stick	2	8	6	dev
 dairesya	=ironhors
 daisenpu	=twinhawk
@@ -1136,7 +1136,7 @@ ddcrewjd	ddcrew	stick	4	8	3	dev
 ddcrewu	ddcrew	stick	4	8	3	dev
 ddcrewud	ddcrew	stick	4	8	3	dev
 ddenlovr	-	stick	2	8	3	dev
-ddonpach	-	stick	2	8	3	dev
+ddonpach	-	stick	2	8	3	dev	Shoot|Bomb|	names=thimsy
 ddonpacha	=ddonpach
 ddonpchj	=ddonpach
 ddp2	-	stick	4	8	4	dev
@@ -1168,7 +1168,7 @@ ddragn2u	=ddragon2
 ddrago3b	=ddragon3
 ddragon	-	stick	2	8	3	dev
 ddragon2	-	stick	2	8	3	dev
-ddragon3	-	stick	3	8	3	dev
+ddragon3	-	stick	3	8	3	dev	Punch|Jump|Kick	names=thimsy
 ddragon3j	=ddragon3
 ddragonb	=ddragon
 ddragonu	=ddragon
@@ -1188,7 +1188,7 @@ ddsomr2	=ddsom
 ddsomr3	=ddsom
 ddsomu	=ddsom
 ddsomur1	=ddsom
-ddtod	-	stick	4	8	4	dev
+ddtod	-	stick	4	8	4	dev		names=fbneo:ddtod
 ddtoda	=ddtod
 ddtodar1	=ddtod
 ddtodh	=ddtod
@@ -1262,7 +1262,7 @@ dietgo	-	stick	2	8	3	dev
 dietgoe	=dietgo
 dietgoj	=dietgo
 dietgou	=dietgo
-digdug	-	stick	2	4	1	dev
+digdug	-	stick	2	4	1	dev	Attack	names=thimsy
 digdug2	-	stick	2	4	2	dev
 digdug2o	=digdug2
 digduga1	=digdug
@@ -1273,7 +1273,7 @@ diggerc	-	stick	2	8	2	dev
 dimahoo	-	stick	2	8	2	dev
 dimahoou	=dimahoo
 dingo	-	stick	2	8	1	dev
-dino	-	stick	3	8	2	dev
+dino	-	stick	3	8	2	dev		names=fbneo:dino
 dinoj	=dino
 dinorex	-	stick	2	8	3	dev
 dinorexj	=dinorex
@@ -1294,14 +1294,14 @@ dkgenm72	=hharry
 dkgensan	=hharry
 dkngjnrb	=dkongjr
 dkngjnrj	=dkongjr
-dkong	-	stick	2	4	1	dev
+dkong	-	stick	2	4	1	dev	Jump	names=thimsy
 dkong3	-	stick	2	4	1	dev
 dkong3b	=dkong3
 dkong3j	=dkong3
 dkongjo	=dkong
 dkongjo1	=dkong
 dkongjp	=dkong
-dkongjr	-	stick	2	4	1	dev
+dkongjr	-	stick	2	4	1	dev	Jump	names=thimsy
 dkongjrb	=dkongjr
 dkongjrj	=dkongjr
 dkongjrm	=dkongjr
@@ -1351,7 +1351,7 @@ dondenmj	-	none	1	0	0	dev
 dondokdj	=dondokod
 dondokdu	=dondokod
 dondokod	-	stick	2	8	2	dev
-donpachi	-	stick	2	8	3	dev
+donpachi	-	stick	2	8	3	dev	Shoot|Bomb|	names=thimsy
 donpachj	=donpachi
 donpachk	=donpachi
 dorachan	-	stick	2	8	1	dev
@@ -1483,7 +1483,7 @@ elandore	-	stick	2	8	6	dev
 elecyoy2	=elecyoyo
 elecyoyo	-	stick	2	4	0	dev
 elevatob	=elevator
-elevator	-	stick	2	4	2	dev
+elevator	-	stick	2	4	2	dev	Shoot|Jump	names=thimsy
 elim2	-	stick	2	8	2	dev
 elim2a	=elim2
 elim4	elim2	stick	4	8	2	dev
@@ -1540,7 +1540,7 @@ exerionb	=exerion
 exeriont	=exerion
 exerizrb	=skyfox
 exodus	=redufo
-explorer	scramble	stick	1	8	2	dev
+explorer	scramble	stick	1	8	2	dev	Shoot|Bomb	names=thimsy
 exprraid	-	stick	2	8	2	dev
 extdwnhl	-	stick	2	8	1	dev
 exterm	-	dial	2	0	2	dev
@@ -1578,9 +1578,9 @@ farwest	=ironhors
 fastfred	=flyboy
 fastlane	-	stick	2	8	2	dev
 fatfursa	=fatfursp
-fatfursp	-	neogeo	2	8	4	dev
+fatfursp	-	neogeo	2	8	4	dev	Light Punch|Light Kick|Heavy Punch|Heavy Kick	names=thimsy
 fatfury1	-	neogeo	2	8	4	dev
-fatfury2	-	neogeo	2	8	4	dev
+fatfury2	-	neogeo	2	8	4	dev	Light Punch|Light Kick|Heavy Punch|Heavy Kick	names=thimsy
 fatfury3	-	neogeo	2	8	4	dev
 fax	-	buttons	2	0	4	dev
 fbfrenzy	-	neogeo	2	8	4	dev
@@ -1588,7 +1588,7 @@ fcombat	-	stick	2	8	2	dev
 feversos	=dfeveron
 ffantasa	hippodrm	stick	2	8	2	dev
 ffantasy	=hippodrm
-ffight	-	stick	2	8	3	dev
+ffight	-	stick	2	8	3	dev		names=fbneo:ffight
 ffightae	ffight	stick	3	8	3	dev
 ffightj	=ffight
 ffightj1	=ffight
@@ -1743,7 +1743,7 @@ gal10ren	-	none	1	0	0	dev
 galactic	-	stick	2	8	1	dev
 galag88b	=galaga88
 galag88j	=galaga88
-galaga	-	stick	2	8	1	dev
+galaga	-	stick	2	8	1	dev	Shoot	names=thimsy
 galaga3	=gaplus
 galaga3a	=gaplus
 galaga3m	=gaplus
@@ -1756,7 +1756,7 @@ galap1	=galaxian
 galap4	=galaxian
 galapx	=galaxian
 galaxiaj	=galaxian
-galaxian	-	stick	2	8	1	dev
+galaxian	-	stick	2	8	1	dev	Shoot	names=thimsy
 galaxyfg	-	neogeo	2	8	4	dev
 galaxygn	-	stick	2	8	2	dev
 galhustl	-	stick	2	8	3	dev
@@ -1793,7 +1793,7 @@ gaplusa	=gaplus
 gapluso	=gaplus
 gardia	-	stick	2	8	2	dev
 gardiab	=gardia
-garou	-	neogeo	2	8	4	dev
+garou	-	neogeo	2	8	4	dev	Light Punch|Light Kick|Heavy Punch|Heavy Kick	names=thimsy
 garouo	=garou
 garoup	=garou
 garuka	=devstors
@@ -1806,7 +1806,7 @@ gaun22pg	=gaunt2
 gaun2pg1	=gauntlet
 gaun2pj2	=gauntlet
 gaun2pr3	=gauntlet
-gaunt2	-	stick	4	8	2	dev
+gaunt2	-	stick	4	8	2	dev	Shoot|Magic	names=thimsy
 gaunt22p	=gaunt2
 gaunt2g	=gaunt2
 gaunt2p	=gauntlet
@@ -1818,7 +1818,7 @@ gauntgr6	=gauntlet
 gauntgr8	=gauntlet
 gauntj	=gauntlet
 gauntj12	=gauntlet
-gauntlet	-	stick	4	8	2	dev
+gauntlet	-	stick	4	8	2	dev	Shoot|Magic	names=thimsy
 gauntr1	=gauntlet
 gauntr2	=gauntlet
 gauntr4	=gauntlet
@@ -1858,9 +1858,9 @@ ghlpanic	-	lightgun	2	0	1	dev
 ghostb	-	stick	3	8	2	dev
 ghostb3	=ghostb
 ghostlop	-	neogeo	2	8	4	dev
-ghouls	-	stick	2	4	2	dev
-ghoulsknight	=ghouls
-ghoulsmaiden	=ghouls
+ghouls	-	stick	2	4	2	dev		names=fbneo:ghouls
+ghoulsknight	ghouls	stick	2	4	2	dev
+ghoulsmaiden	ghouls	stick	2	4	2	dev
 ghoulsu	=ghouls
 ghoulsuknight	ghoulsu	stick	2	4	2	dev
 ghoulsumaiden	ghoulsu	stick	2	4	2	dev
@@ -1870,7 +1870,7 @@ ghunter	deadang	trackball	2	0	2	dev
 gigandes	-	stick	2	8	3	dev
 gigasb	-	dial	2	0	2	dev
 gigasm2b	-	dial	2	0	2	dev
-gigawing	-	stick	2	8	2	dev
+gigawing	-	stick	2	8	2	dev		names=fbneo:gigawing
 gigawinga	=gigawing
 gigawingb	=gigawing
 gigawingh	=gigawing
@@ -1900,7 +1900,7 @@ gmahou	=dimahoo
 gmgalax	-	stick	2	8	1	dev
 gmissile	-	stick	2	8	1	dev
 gnbarich	-	stick	2	8	3	dev
-gng	-	stick	2	4	2	dev
+gng	-	stick	2	4	2	dev	Attack|Jump	names=thimsy
 gnga	=gng
 gngaenh	=gng
 gngbenh	=gng
@@ -2032,7 +2032,7 @@ guiness	=strnskil
 gulfstr2	=gulfstrm
 gulfstrm	-	stick	2	8	3	dev
 gulfwar2	-	stick	2	8	2	dev
-gulunpa	-	stick	2	8	2	dev
+gulunpa	-	stick	2	8	2	dev		names=fbneo:gulunpa
 gumbo	-	stick	2	8	2	dev
 gunbalina	=ptblank3
 gunbarl	=ptblank2
@@ -2081,7 +2081,7 @@ gwarj	=gwar
 gwarrior	-	stick	2	8	3	dev
 gypsyjug	-	analog	1	0	1	dev
 gyrodine	-	stick	2	8	2	dev
-gyruss	-	stick	2	8	1	dev
+gyruss	-	stick	2	8	1	dev	Shoot	names=thimsy
 gyrussce	=gyruss
 hachamf	-	stick	2	8	2	dev
 hachamfb	=hachamf
@@ -2329,7 +2329,7 @@ inufuku	-	stick	4	8	4	dev
 invad2ct	-	stick	2	8	1	dev
 invaddlx	=invadpt2
 invaderl	=invaders
-invaders	-	stick	2	8	1	dev
+invaders	-	stick	2	8	1	dev	Shoot	names=thimsy
 invadpt2	-	stick	2	8	1	dev
 invasioa	=invasion
 invasiob	=invasion
@@ -2407,7 +2407,7 @@ jojour2	=jojo
 jollyjgr	-	stick	2	4	0	dev
 josvolly	-	stick	2	8	2	dev
 journey	-	stick	2	8	1	dev
-joust	-	stick	2	8	1	dev
+joust	-	stick	2	8	1	dev	Flap	names=thimsy
 joust2	-	stick	2	8	2	dev	Flap|Start/Transform
 joustr	=joust
 joustwr	=joust
@@ -2540,7 +2540,7 @@ knckhedj	=knckhead
 kncljoe	-	stick	2	8	2	dev
 kncljoea	=kncljoe
 kngtmare	-	twinstick	1	8	2	dev
-knights	-	stick	3	8	2	dev
+knights	-	stick	3	8	2	dev		names=fbneo:knights
 knightsch	-	neogeo	2	8	4	dev
 knightsj	=knights
 knightsu	=knights
@@ -2548,32 +2548,32 @@ knockout	=triplep
 knockoutb	=triplep
 knockoutc	=triplep
 knpuzzle	-	stick	2	8	6	dev
-kod	-	stick	3	8	2	dev
-kodb	=kod
+kod	-	stick	3	8	2	dev		names=fbneo:kod
+kodb	kod	stick	3	8	2	dev
 kodj	=kod
 kodu	=kod
 kodure	-	stick	2	8	3	dev
 kof10th	=kof2002
-kof2000	-	neogeo	2	8	4	dev
+kof2000	-	neogeo	2	8	4	dev	Light Punch|Light Kick|Heavy Punch|Heavy Kick	names=thimsy
 kof2000n	=kof2000
-kof2001	-	neogeo	2	8	4	dev
+kof2001	-	neogeo	2	8	4	dev	Light Punch|Light Kick|Heavy Punch|Heavy Kick	names=thimsy
 kof2001h	=kof2001
-kof2002	-	neogeo	2	8	4	dev
-kof2003	-	neogeo	2	8	4	dev
+kof2002	-	neogeo	2	8	4	dev	Light Punch|Light Kick|Heavy Punch|Heavy Kick	names=thimsy
+kof2003	-	neogeo	2	8	4	dev	Light Punch|Light Kick|Heavy Punch|Heavy Kick	names=thimsy
 kof2003d	=kof2003
 kof2k4se	=kof2002
-kof94	-	neogeo	2	8	4	dev
-kof95	-	neogeo	2	8	4	dev
+kof94	-	neogeo	2	8	4	dev	Light Punch|Light Kick|Heavy Punch|Heavy Kick	names=thimsy
+kof95	-	neogeo	2	8	4	dev	Light Punch|Light Kick|Heavy Punch|Heavy Kick	names=thimsy
 kof95a	=kof95
-kof96	-	neogeo	2	8	4	dev
+kof96	-	neogeo	2	8	4	dev	Light Punch|Light Kick|Heavy Punch|Heavy Kick	names=thimsy
 kof96h	=kof96
-kof97	-	neogeo	2	8	4	dev
+kof97	-	neogeo	2	8	4	dev	Light Punch|Light Kick|Heavy Punch|Heavy Kick	names=thimsy
 kof97a	=kof97
 kof97pls	=kof97
-kof98	-	neogeo	2	8	4	dev
+kof98	-	neogeo	2	8	4	dev	Light Punch|Light Kick|Heavy Punch|Heavy Kick	names=thimsy
 kof98k	=kof98
 kof98n	=kof98
-kof99	-	neogeo	2	8	4	dev
+kof99	-	neogeo	2	8	4	dev	Light Punch|Light Kick|Heavy Punch|Heavy Kick	names=thimsy
 kof99a	=kof99
 kof99e	=kof99
 kof99n	=kof99
@@ -2654,8 +2654,8 @@ landmakr	-	stick	4	8	4	dev
 landmkrp	=landmakr
 laser	=spclaser
 lasso	-	stick	2	4	2	dev
-lastblad	-	neogeo	2	8	4	dev
-lastbld2	-	neogeo	2	8	4	dev
+lastblad	-	neogeo	2	8	4	dev	Light Slash|Heavy Slash|Kick|Deflect	names=thimsy
+lastbld2	-	neogeo	2	8	4	dev	Light Slash|Heavy Slash|Kick|Deflect	names=thimsy
 lastblda	=lastblad
 lastbrnx	-	stick	2	8	3	dev	Punch|Kick|Guard
 lastbrnxj	=lastbrnx
@@ -2752,7 +2752,7 @@ lunarba1	=gravitar
 lunarbat	=gravitar
 lupin3	-	stick	2	4	1	dev
 lvgirl94	-	stick	2	4	3	dev	||Score Line (Cheat)
-lwings	-	stick	2	8	2	dev
+lwings	-	stick	2	8	2	dev	Shoot|Bomb	names=thimsy
 lwings2	=lwings
 lwingsjp	=lwings
 m4	-	stick	2	8	2	dev	Trigger|Reload
@@ -2863,7 +2863,7 @@ marblmd2	-	stick	3	8	1	dev
 marineb	-	stick	2	8	1	dev
 marinedt	-	trackball	2	0	1	dev	Ink Button
 mariner	-	stick	2	8	2	dev
-mario	-	stick	2	8	1	dev
+mario	-	stick	2	8	1	dev	Jump	names=thimsy
 marioe	=mario
 mariof	=mario
 marioj	=mario
@@ -2904,8 +2904,8 @@ mazerbla	-	lightgun	2	0	1	dev
 mazinger	-	stick	2	8	3	dev
 mblkjack	=hitme
 mbomberj	=slammast
-mbombrd	=slammast
-mbombrdj	=slammast
+mbombrd	slammast	stick	4	8	3	dev
+mbombrdj	slammast	stick	4	8	3	dev
 mbrush	=crush
 mcatadv	-	stick	2	8	3	dev
 mcatadvj	=mcatadv
@@ -2920,8 +2920,8 @@ megab	-	stick	2	8	2	dev
 megabj	=megab
 megadon	-	stick	1	8	2	dev
 megaforc	=starforc
-megaman	-	stick	2	8	3	dev
-megaman2	-	stick	2	8	3	dev
+megaman	-	stick	2	8	3	dev		names=fbneo:megaman
+megaman2	-	stick	2	8	3	dev		names=fbneo:megaman2
 megaman2a	=megaman2
 megaman2h	=megaman2
 megatack	-	stick	2	8	1	dev
@@ -2930,10 +2930,10 @@ megazone	-	stick	2	8	1	dev
 megrescu	-	dial	2	0	2	dev
 meikyuh	=ghostb
 meosism	-	stick	1	8	5	dev
-mercs	-	stick	3	8	2	dev
+mercs	-	stick	3	8	2	dev		names=fbneo:mercs
 mercsj	=mercs
 mercsu	=mercs
-mercsua	=mercs
+mercsua	mercs	stick	3	8	2	dev
 mermaid	-	stick	2	8	1	dev
 metafox	-	stick	2	8	2	dev
 metalb	-	stick	2	8	3	dev
@@ -2975,7 +2975,7 @@ mightybj	-	stick	2	8	2	dev
 mikie	-	stick	2	4	2	dev
 mikiehs	=mikie
 mikiej	=mikie
-milliped	-	trackball	2	0	1	dev
+milliped	-	trackball	2	0	1	dev	Shoot	names=thimsy
 millpac	=centiped
 mimonkey	-	stick	2	8	2	dev
 mimonsco	=mimonkey
@@ -3052,9 +3052,9 @@ mkla4	=mk
 mkprot9	=mk
 mkr4	=mk
 mladyhtr	-	none	1	0	0	dev
-mmancp2u	=megaman
-mmancp2ur1	=megaman
-mmancp2ur2	=megaman
+mmancp2u	megaman	stick	2	8	3	dev		names=fbneo:mmancp2u
+mmancp2ur1	megaman	stick	2	8	3	dev		names=fbneo:mmancp2ur1
+mmancp2ur2	megaman	stick	2	8	3	dev		names=fbneo:mmancp2ur2
 mmatrix	-	stick	2	8	2	dev
 mmatrixa	=mmatrix
 mmatrixj	=mmatrix
@@ -3131,7 +3131,7 @@ mpatrol	-	stick	2	8	2	dev
 mpatrolw	=mpatrol
 mplanets	-	stick	1	8	1	dev
 mplanuk	=mplanets
-mrdo	-	stick	2	4	1	dev
+mrdo	-	stick	2	4	1	dev	Throw	names=thimsy
 mrdofix	=mrdo
 mrdot	=mrdo
 mrdoy	=mrdo
@@ -3184,14 +3184,14 @@ mshvsfu1	=mshvsf
 msisaac	-	stick	2	8	2	dev
 msjiken	-	stick	1	4	2	dev
 mslider	-	stick	2	8	3	dev
-mslug	-	neogeo	2	8	4	dev
-mslug2	-	neogeo	2	8	4	dev
+mslug	-	neogeo	2	8	4	dev	Shoot|Jump|Grenade|	names=thimsy
+mslug2	-	neogeo	2	8	4	dev	Shoot|Jump|Grenade|	names=thimsy
 mslug2t	=mslug2
-mslug3	-	neogeo	2	8	4	dev
+mslug3	-	neogeo	2	8	4	dev	Shoot|Jump|Grenade|	names=thimsy
 mslug3n	=mslug3
-mslug4	-	neogeo	2	8	4	dev
-mslug5	-	neogeo	2	8	4	dev
-mslugx	-	neogeo	2	8	4	dev
+mslug4	-	neogeo	2	8	4	dev	Shoot|Jump|Grenade|	names=thimsy
+mslug5	-	neogeo	2	8	4	dev	Shoot|Jump|Grenade|	names=thimsy
+mslugx	-	neogeo	2	8	4	dev	Shoot|Jump|Grenade|	names=thimsy
 mspacmab	=mspacman
 mspacman	-	stick	2	4	0	dev
 mspacmat	=mspacman
@@ -3236,7 +3236,7 @@ mtlchmpj	=mtlchamp
 mtrap	-	stick	1	4	4	dev	Dog Button|Yellow Button|Red Button|Blue Button
 mtrap3	=mtrap
 mtrap4	=mtrap
-mtwins	-	stick	2	8	3	dev
+mtwins	-	stick	2	8	3	dev		names=fbneo:mtwins
 mugsmash	-	stick	2	8	3	dev
 multchmp	-	stick	2	8	2	dev
 multchmpk	=multchmp
@@ -3324,7 +3324,7 @@ nebulray	-	stick	2	8	3	dev
 nebulryj	=nebulray
 neckneck	-	buttons	1	0	6	dev	Horse 1|Horse 2|Horse 3|Horse 4|Horse 5|Horse 6
 nekkyoku	-	none	1	0	0	dev
-nemesis	-	stick	2	8	3	dev
+nemesis	-	stick	2	8	3	dev	Missile|Shoot|Power-Up	names=thimsy
 nemesuk	=nemesis
 nemo	-	stick	2	8	2	dev
 nemoj	=nemo
@@ -3643,7 +3643,7 @@ percuss	-	stick	2	8	2	dev
 perestro	-	stick	2	4	1	dev
 perfrman	-	stick	2	8	2	dev
 perfrmau	=perfrman
-pestplce	mario	stick	2	4	1	dev
+pestplce	mario	stick	2	4	1	dev	Jump	names=thimsy
 peterpak	-	stick	1	8	2	dev	Left Throw/P1 Start|Jump
 pettanp	-	stick	2	4	1	dev
 pfghtj	=sgemf
@@ -3747,10 +3747,10 @@ ponpoko	-	stick	2	8	1	dev
 ponpokov	=ponpoko
 poolshrk	-	analog	2	0	0	dev
 pootan	=pooyan
-pooyan	-	stick	2	8	1	dev
+pooyan	-	stick	2	8	1	dev	Shoot	names=thimsy
 pooyans	=pooyan
 popbounc	-	dial	2	0	4	dev
-popeye	-	stick	2	4	1	dev
+popeye	-	stick	2	4	1	dev	Punch	names=thimsy
 popeyebl	=popeye
 popeyef	=popeye
 popeyeu	=popeye
@@ -3791,7 +3791,7 @@ prmrsocr	-	stick	2	8	2	dev
 prmtmfgo	=trstar
 prmtmfgt	=trstar
 profpac	-	stick	2	8	3	dev
-progear	-	stick	2	8	3	dev
+progear	-	stick	2	8	3	dev		names=fbneo:progear
 progeara	=progear
 progearj	=progear
 progress	-	stick	1	8	3	dev
@@ -3837,9 +3837,9 @@ pulirulj	=pulirula
 pulsar	-	stick	1	4	1	dev
 pulstar	-	neogeo	2	8	4	dev
 punchout	-	stick	1	4	3	dev
-punisher	-	stick	2	8	2	dev
-punishrj	=punisher
-punishru	=punisher
+punisher	-	stick	2	8	2	dev		names=fbneo:punisher
+punishrj	punisher	stick	2	8	2	dev
+punishru	punisher	stick	2	8	2	dev
 punkshot	-	stick	4	8	2	dev
 punksht2	punkshot	stick	2	8	2	dev
 punkshtj	punkshot	stick	2	8	2	dev
@@ -3973,8 +3973,8 @@ raflesia	-	stick	2	8	2	dev
 ragnagrd	-	neogeo	2	8	4	dev
 ragtime	=boogwing
 ragtimea	=boogwing
-raiden	-	stick	2	8	2	dev
-raiden2	-	stick	2	8	2	dev
+raiden	-	stick	2	8	2	dev	Shoot|Bomb	names=thimsy
+raiden2	-	stick	2	8	2	dev	Shoot|Bomb	names=thimsy
 raiden2au	=raiden2
 raiden2dx	=raiden2
 raiden2e	=raiden2
@@ -4018,12 +4018,12 @@ rainbowe	=rainbow
 rainbowo	=rainbow
 rallybik	-	stick	2	8	2	dev
 rallys	=spectar
-rallyx	-	stick	2	4	1	dev
+rallyx	-	stick	2	4	1	dev	Smoke	names=thimsy
 rallyxm	=rallyx
 rambo3	-	stick	2	8	2	dev
 rambo3a	rambo3	trackball	2	0	~2	dev
 rambo3ae	rambo3	trackball	2	0	~2	dev
-rampage	-	stick	3	4	2	dev
+rampage	-	stick	3	4	2	dev	Punch|Jump	names=thimsy
 rampage2	=rampage
 rampart	-	trackball	3	0	2	dev
 rampartj	rampart	stick	2	8	2	dev
@@ -4172,7 +4172,7 @@ ripcord	-	dial	1	0	2	dev
 ripoff	-	stick	2	8	2	dev
 riskchal	-	stick	2	8	2	dev
 rjammer	-	stick	2	8	3	dev
-rmancp2j	=megaman
+rmancp2j	megaman	stick	2	8	3	dev		names=fbneo:rmancp2j
 rmhaihai	-	none	1	0	0	dev
 rmhaihib	=rmhaihai
 rmhaijin	-	none	1	0	0	dev
@@ -4263,7 +4263,7 @@ rthun2j	=rthun2
 rthunder	-	stick	2	4	2	dev
 rthundro	=rthunder
 rtype	-	stick	2	8	2	dev
-rtype2	-	stick	2	8	4	dev
+rtype2	-	stick	2	8	4	dev	Shoot|Force||	names=thimsy
 rtype2j	=rtype2
 rtypelej	=rtypeleo
 rtypeleo	-	stick	2	8	2	dev
@@ -4314,12 +4314,12 @@ salamanj	=salamand
 salmndr2	-	stick	4	8	3	dev
 samesam2	=fireshrk
 samesame	=fireshrk
-samsh5sp	-	neogeo	2	8	4	dev
-samsho	-	neogeo	2	8	4	dev
-samsho2	-	neogeo	2	8	4	dev
-samsho3	-	neogeo	2	8	4	dev
-samsho4	-	neogeo	2	8	4	dev
-samsho5	-	neogeo	2	8	4	dev
+samsh5sp	-	neogeo	2	8	4	dev	Light Slash|Medium Slash|Heavy Slash|Kick	names=thimsy
+samsho	-	neogeo	2	8	4	dev	Light Slash|Medium Slash|Light Kick|Medium Kick	names=thimsy
+samsho2	-	neogeo	2	8	4	dev	Light Slash|Medium Slash|Light Kick|Medium Kick	names=thimsy
+samsho3	-	neogeo	2	8	4	dev	Light Slash|Medium Slash|Heavy Slash|Kick	names=thimsy
+samsho4	-	neogeo	2	8	4	dev	Light Slash|Medium Slash|Heavy Slash|Kick	names=thimsy
+samsho5	-	neogeo	2	8	4	dev	Light Slash|Medium Slash|Heavy Slash|Kick	names=thimsy
 samurai	-	stick	1	4	1	dev
 samuraia	-	stick	2	8	3	dev
 sandor	-	stick	2	8	6	dev
@@ -4364,7 +4364,7 @@ scia	=sci
 scion	-	stick	2	8	2	dev
 scionc	=scion
 sciu	=sci
-scobra	-	stick	2	8	2	dev
+scobra	-	stick	2	8	2	dev	Shoot|Bomb	names=thimsy
 scobrab	=scobra
 scobras	=scobra
 scobrase	=scobra
@@ -4372,7 +4372,7 @@ scontra	-	stick	2	8	2	dev
 scontraj	=scontra
 scorpnmc	-	stick	2	8	2	dev
 scramblb	=scramble
-scramble	-	stick	2	8	2	dev
+scramble	-	stick	2	8	2	dev	Shoot|Bomb	names=thimsy
 scrambls	=scramble
 scregg	-	stick	2	4	1	dev
 screwloo	-	twinstick	1	8	2	dev	Start 1P|Start 2P
@@ -4562,7 +4562,7 @@ sfzhr1	=sfa
 sfzj	=sfa
 sfzjr1	=sfa
 sfzjr2	=sfa
-sgemf	-	stick	2	8	3	dev
+sgemf	-	stick	2	8	3	dev		names=fbneo:sgemf
 sgemfa	=sgemf
 sgemfh	=sgemf
 sgladiat	-	stick	2	8	2	dev
@@ -4666,7 +4666,7 @@ sinistar	-	analog	1	0	2	dev
 sinvasn	=commando
 sinvasnb	=commando
 sinvemag	=invaders
-sinvzen	invaders	stick	1	8	1	dev
+sinvzen	invaders	stick	1	8	1	dev	Shoot	names=thimsy
 sisv	=invaders
 sisv2	=invaders
 sitv	=invaders
@@ -4709,8 +4709,8 @@ skytargt	-	analog	1	0	3	dev	Machine Gun|Missile|View Change
 skywolf	=airwolf
 skywolf2	=airwolf
 slamdnk2	=rungun2
-slammast	-	stick	4	8	3	dev
-slammasu	=slammast
+slammast	-	stick	4	8	3	dev		names=fbneo:slammast
+slammasu	slammast	stick	4	8	3	dev
 slapbtjp	=slapfigh
 slapbtuk	=slapfigh
 slapfigh	-	stick	2	8	2	dev
@@ -4775,7 +4775,7 @@ sonicfgt	-	stick	1	8	3	dev
 sonicfgtj	=sonicfgt
 sonicp	=sonic
 sonicpop	-	buttons	3	0	~10	dev
-sonicwi	=aerofgt
+sonicwi	aerofgt	stick	2	8	2	dev	Shoot|Bomb	names=thimsy
 sonicwi2	-	neogeo	2	8	4	dev
 sonicwi3	-	neogeo	2	8	4	dev
 sonofphx	-	stick	2	8	2	dev
@@ -4801,7 +4801,7 @@ soutenry	-	stick	2	8	3	dev
 spacbatt	=uniwars
 spacbeam	-	stick	2	8	1	dev
 spacduel	-	stick	2	8	3	dev
-spaceat2	invaders	stick	1	8	1	dev
+spaceat2	invaders	stick	1	8	1	dev	Shoot	names=thimsy
 spaceatt	=invaders
 spacebrd	=spacefb
 spacecho	=speakres
@@ -4869,12 +4869,12 @@ spelunk2	-	stick	2	8	2	dev
 spelunkr	-	stick	2	8	2	dev
 spf2enh	spf2t	stick	2	8	4	dev
 spf2ng	-	neogeo	2	8	4	dev
-spf2t	-	stick	2	8	2	dev
+spf2t	-	stick	2	8	2	dev		names=fbneo:spf2t
 spf2ta	=spf2t
 spf2th	=spf2t
 spf2tu	=spf2t
 spf2xj	=spf2t
-spf2xpri	=spf2t
+spf2xpri	spf2t	stick	2	8	2	dev
 spiders	-	stick	1	8	1	dev
 spiders2	=spiders
 spidey	-	stick	4	8	2	dev
@@ -4991,14 +4991,14 @@ ssprint3	=ssprint
 ssprintf	=ssprint
 ssprintg	=ssprint
 ssprints	=ssprint
-ssrdrabd	ssriders	stick	2	8	2	dev
-ssrdrebc	ssriders	stick	2	8	2	dev
-ssrdrebd	ssriders	stick	2	8	2	dev
-ssrdrjbd	ssriders	stick	2	8	2	dev
+ssrdrabd	ssriders	stick	2	8	2	dev	Shoot|Jump	names=thimsy
+ssrdrebc	ssriders	stick	2	8	2	dev	Shoot|Jump	names=thimsy
+ssrdrebd	ssriders	stick	2	8	2	dev	Shoot|Jump	names=thimsy
+ssrdrjbd	ssriders	stick	2	8	2	dev	Shoot|Jump	names=thimsy
 ssrdruac	=ssriders
-ssrdrubc	ssriders	stick	2	8	2	dev
+ssrdrubc	ssriders	stick	2	8	2	dev	Shoot|Jump	names=thimsy
 ssrdruda	=ssriders
-ssriders	-	stick	4	8	2	dev
+ssriders	-	stick	4	8	2	dev	Shoot|Jump	names=thimsy
 ssrj	-	dial	1	0	~2	dev
 sss	-	stick	2	8	6	dev
 sstingry	-	stick	2	8	2	dev
@@ -5150,7 +5150,7 @@ suzuk8h2	-	analog	1	0	0	dev
 suzuk8hj	=suzuka8h
 suzuka8h	-	analog	1	0	0	dev
 suzume	-	none	1	0	0	dev
-svc	-	neogeo	2	8	4	dev
+svc	-	neogeo	2	8	4	dev	Light Punch|Light Kick|Heavy Punch|Heavy Kick	names=thimsy
 svcboot	=svc
 svcpcb	-	neogeo	2	8	4	dev
 svcplus	=svc
@@ -5350,12 +5350,12 @@ thunderx	-	stick	2	8	2	dev
 thundfox	-	stick	2	8	3	dev
 thunt	=sandor
 tickee	-	lightgun	2	0	1	dev
-tigerh	-	stick	2	8	2	dev
+tigerh	-	stick	2	8	2	dev	Shoot|Bomb	names=thimsy
 tigerh2	=tigerh
 tigerhb1	=tigerh
 tigerhb2	=tigerh
 tigerhj	=tigerh
-tigeroad	-	stick	2	8	2	dev
+tigeroad	-	stick	2	8	2	dev	Attack|Jump	names=thimsy
 timber	-	stick	2	4	2	dev
 timecris	-	lightgun	1	0	2	dev	Gun Trigger|Foot Pedal
 timecrisa	=timecris
@@ -5363,7 +5363,7 @@ timecrisj	=timecris
 timek131	=timekill
 timekill	-	stick	2	8	5	dev
 timelimt	-	stick	1	4	1	dev
-timeplt	-	stick	2	8	1	dev
+timeplt	-	stick	2	8	1	dev	Shoot	names=thimsy
 timepltc	=timeplt
 timesol1	=timesold
 timesold	-	dial	2	0	2	dev
@@ -5382,14 +5382,14 @@ tkoboxng	-	stick	2	8	2	dev
 tmek	-	analog	2	0	3	dev
 tmekprot	tmek	analog	2	0	~3	dev
 tmht	=tmnt
-tmht2p	tmnt	stick	2	8	2	dev
+tmht2p	tmnt	stick	2	8	2	dev	Attack|Jump	names=thimsy
 tmmjprd	-	stick	2	8	4	dev
-tmnt	-	stick	4	8	2	dev
-tmnt2	-	stick	4	8	2	dev
-tmnt22p	tmnt2	stick	2	8	2	dev
+tmnt	-	stick	4	8	2	dev	Attack|Jump	names=thimsy
+tmnt2	-	stick	4	8	2	dev	Attack|Jump	names=thimsy
+tmnt22p	tmnt2	stick	2	8	2	dev	Attack|Jump	names=thimsy
 tmnt2a	=tmnt2
-tmnt2pj	tmnt	stick	2	8	2	dev
-tmnt2po	tmnt	stick	2	8	2	dev
+tmnt2pj	tmnt	stick	2	8	2	dev	Attack|Jump	names=thimsy
+tmnt2po	tmnt	stick	2	8	2	dev	Attack|Jump	names=thimsy
 tmntj	=tmnt
 tmntu	=tmnt
 tndrcade	-	stick	2	8	2	dev
@@ -5792,7 +5792,7 @@ wbmlb	=wbml
 wbmljb	=wbml
 wbmljo	=wbml
 wbmlvc	=wbml
-wboy	-	stick	2	8	2	dev
+wboy	-	stick	2	8	2	dev	Attack|Jump	names=thimsy
 wboy2	=wboy
 wboy2u	=wboy
 wboy3	=wboy
@@ -5859,7 +5859,7 @@ wldcourt	-	stick	2	8	3	dev
 wmatch	-	twinstick	2	8	1	dev
 wndrmomo	-	stick	2	4	2	dev
 wndrplnt	-	stick	2	8	3	dev
-wof	-	stick	3	8	2	dev
+wof	-	stick	3	8	2	dev		names=fbneo:wof
 wofa	=wof
 wofj	=wof
 wofu	=wof
@@ -5934,11 +5934,11 @@ xmcotaj3	=xmcota
 xmcotajr	=xmcota
 xmcotar1	=xmcota
 xmcotau	=xmcota
-xmen	-	stick	4	8	3	dev
-xmen2p	xmen	stick	2	8	3	dev
-xmen2pj	xmen	stick	2	8	3	dev
-xmen6p	xmen	stick	6	8	3	dev
-xmen6pu	xmen	stick	6	8	3	dev
+xmen	-	stick	4	8	3	dev	Attack|Jump|Special	names=thimsy
+xmen2p	xmen	stick	2	8	3	dev	Attack|Jump|Special	names=thimsy
+xmen2pj	xmen	stick	2	8	3	dev	Attack|Jump|Special	names=thimsy
+xmen6p	xmen	stick	6	8	3	dev	Attack|Jump|Special	names=thimsy
+xmen6pu	xmen	stick	6	8	3	dev	Attack|Jump|Special	names=thimsy
 xmultipl	-	stick	2	8	4	dev
 xmvsf	-	stick	2	8	6	dev
 xmvsfa	=xmvsf
@@ -5987,7 +5987,7 @@ zaryavos	-	stick	2	8	1	dev
 zarzon	=satansat
 zaviga	-	stick	2	8	2	dev
 zavigaj	=zaviga
-zaxxon	-	stick	2	8	1	dev
+zaxxon	-	stick	2	8	1	dev	Shoot	names=thimsy
 zaxxon2	=zaxxon
 zaxxonb	=zaxxon
 zedblade	-	neogeo	2	8	4	dev

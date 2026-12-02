@@ -11388,10 +11388,10 @@ index 410da3d52d9..b99ce1ded39 100644
          char mode[PROPERTY_VALUE_MAX] = {0};
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..8ab3eeeca15
+index 00000000000..fb14ebd2b9f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
-@@ -0,0 +1,1622 @@
+@@ -0,0 +1,1628 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -13008,6 +13008,12 @@ index 00000000000..8ab3eeeca15
 +        "Smart Bomb", "Special Weapon", "Stick X", "Stick Y", "Strong Attack", "Swing", "Throw", "Thrust", "Turbo",
 +        "Twist Left", "Twist Right", "Up/Down", "Use", "View 1", "View 2", "View 3", "View Change", "Vulcan",
 +        "Wailing", "Weak Attack", "Wheel",
++        // build 44, plan §15.6: where the names come from (a header note), and the names of Thimsy's
++        // own table (the build repo's tools/arcade-inputs/thimsy_names.tsv) not listed above
++        "Button names from FinalBurn Neo", "Button names written by Thimsy",
++        "Attack Left", "Attack Right", "Deflect", "Flap", "Force", "Grenade", "Heavy Kick", "Heavy Punch",
++        "Heavy Slash", "Light Kick", "Light Punch", "Light Slash", "Loop", "Medium Slash", "Pepper", "Power-Up",
++        "Smoke", "Taunt",
 +    };
 +    return k;
 +}
@@ -82694,13 +82700,13 @@ index 00000000000..ebe54c26db2
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/arcade_terms.txt b/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/arcade_terms.txt
 new file mode 100644
-index 00000000000..d6222ab168f
+index 00000000000..8e3bb3438d9
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/arcade_terms.txt
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,158 @@
 +# The arcade labels Nano translates (arcade_controls_plan.md §7.8): tools/arcade-inputs/merge.py
 +# terms writes the labels used by 15 or more games of game classes in the arcade tables (no gambling,
-+# mahjong or keypad sets), and a fixed vocabulary.
++# mahjong or keypad sets), a fixed vocabulary, and Thimsy's own names (tools/arcade-inputs/thimsy_names.tsv).
 +# Each must be in NanoButtonMap.cpp uiStrings() and in every ps3xmb/i18n file (ButtonMapStrings test).
 +1st Gear
 +2nd Gear
@@ -82715,6 +82721,8 @@ index 00000000000..d6222ab168f
 +Aim X
 +Aim Y
 +Attack
++Attack Left
++Attack Right
 +Bet
 +Block
 +Block 2
@@ -82726,13 +82734,16 @@ index 00000000000..d6222ab168f
 +Coin
 +Collect
 +Deal
++Deflect
 +Dial
 +Enter
 +Face Left
 +Face Right
 +Fierce Punch
 +Fire
++Flap
 +Foot Pedal
++Force
 +Forward Kick
 +Game Select
 +Gas Pedal
@@ -82742,10 +82753,14 @@ index 00000000000..d6222ab168f
 +Gear Up
 +Green
 +Green Button
++Grenade
 +Guard
 +Gun Trigger
 +Gun X
 +Gun Y
++Heavy Kick
++Heavy Punch
++Heavy Slash
 +High Kick
 +High Punch
 +Hold
@@ -82765,6 +82780,10 @@ index 00000000000..d6222ab168f
 +Left Stick Up
 +Left/Right
 +Left/Right (Right Stick)
++Light Kick
++Light Punch
++Light Slash
++Loop
 +Low Kick
 +Low Punch
 +Machine Gun
@@ -82772,13 +82791,16 @@ index 00000000000..d6222ab168f
 +Medium Attack
 +Medium Kick
 +Medium Punch
++Medium Slash
 +Missile
 +Nitro
 +Paddle
 +Pass
 +Pedal
++Pepper
 +Pick
 +Play
++Power-Up
 +Punch
 +Red
 +Red Button
@@ -82800,6 +82822,7 @@ index 00000000000..d6222ab168f
 +Short Kick
 +Shot
 +Smart Bomb
++Smoke
 +Special
 +Special Weapon
 +Spinner
@@ -82814,6 +82837,7 @@ index 00000000000..d6222ab168f
 +Strong Kick
 +Strong Punch
 +Swing
++Taunt
 +Test
 +Throttle
 +Throw
@@ -100988,7 +101012,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..dbd65c01b97 100644
+index 41460c4134e..c7372099741 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -22,6 +22,7 @@
@@ -101253,7 +101277,7 @@ index 41460c4134e..dbd65c01b97 100644
   "1 day": "يوم واحد",
   "1 hour": "ساعة واحدة",
   "Accept folders this device offers without asking.": "قبول المجلدات التي يعرضها هذا الجهاز دون سؤال.",
-@@ -1899,5 +1905,1983 @@
+@@ -1899,5 +1905,2003 @@
   "save states": "حالات حفظ",
   "file": "ملف",
   "files": "ملفات",
@@ -103073,6 +103097,26 @@ index 41460c4134e..dbd65c01b97 100644
 + "Wailing": "Wailing",
 + "Weak Attack": "هجوم ضعيف",
 + "Wheel": "عجلة قيادة",
++ "Button names from FinalBurn Neo": "أسماء الأزرار من FinalBurn Neo",
++ "Button names written by Thimsy": "أسماء الأزرار من Thimsy",
++ "Attack Left": "هجوم لليسار",
++ "Attack Right": "هجوم لليمين",
++ "Deflect": "صدّ",
++ "Flap": "رفرفة",
++ "Force": "Force",
++ "Grenade": "قنبلة يدوية",
++ "Heavy Kick": "ركلة ثقيلة",
++ "Heavy Punch": "لكمة ثقيلة",
++ "Heavy Slash": "ضربة سيف ثقيلة",
++ "Light Kick": "ركلة خفيفة",
++ "Light Punch": "لكمة خفيفة",
++ "Light Slash": "ضربة سيف خفيفة",
++ "Loop": "حلقة",
++ "Medium Slash": "ضربة سيف متوسطة",
++ "Pepper": "فلفل",
++ "Power-Up": "تعزيز",
++ "Smoke": "دخان",
++ "Taunt": "استفزاز",
 + "Arcade Layout": "تخطيط الأركيد",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "تلقائي يوحّد تخطيطات أنوية الأركيد. افتراضي النواة يُبقي تخطيط النواة. إعادة التعيين التي تحفظها في RetroArch تتقدم دائمًا.",
 + "Core default": "افتراضي النواة",
@@ -103240,10 +103284,10 @@ index 41460c4134e..dbd65c01b97 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..09297650daf
+index 00000000000..134617d63a5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,3887 @@
+@@ -0,0 +1,3907 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (På pause)",
@@ -106966,6 +107010,26 @@ index 00000000000..09297650daf
 + "Wailing": "Wailing",
 + "Weak Attack": "Svagt angreb",
 + "Wheel": "Rat",
++ "Button names from FinalBurn Neo": "Knapnavne fra FinalBurn Neo",
++ "Button names written by Thimsy": "Knapnavne skrevet af Thimsy",
++ "Attack Left": "Angreb til venstre",
++ "Attack Right": "Angreb til højre",
++ "Deflect": "Afvis",
++ "Flap": "Bask med vingerne",
++ "Force": "Force",
++ "Grenade": "Granat",
++ "Heavy Kick": "Tungt spark",
++ "Heavy Punch": "Tungt slag",
++ "Heavy Slash": "Tungt hug",
++ "Light Kick": "Let spark",
++ "Light Punch": "Let slag",
++ "Light Slash": "Let hug",
++ "Loop": "Loop",
++ "Medium Slash": "Mellemhug",
++ "Pepper": "Peber",
++ "Power-Up": "Opgradering",
++ "Smoke": "Røg",
++ "Taunt": "Provokér",
 + "Arcade Layout": "Arkadelayout",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Auto udligner arkadekernernes layouts. Kernens standard beholder kernens eget. En omtilordning gemt i RetroArch vinder altid.",
 + "Core default": "Kernens standard",
@@ -107132,7 +107196,7 @@ index 00000000000..09297650daf
 + "Make the monitor the main screen first": "Gør først skærmen til hovedskærm"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..d5359650a87 100644
+index 807f860d69d..0571288b099 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -22,6 +22,7 @@
@@ -107397,7 +107461,7 @@ index 807f860d69d..d5359650a87 100644
   "1 day": "1 Tag",
   "1 hour": "1 Stunde",
   "Accept folders this device offers without asking.": "Von diesem Gerät angebotene Ordner ohne Nachfrage annehmen.",
-@@ -1897,5 +1903,1985 @@
+@@ -1897,5 +1903,2005 @@
   "save states": "Spielstände",
   "file": "Datei",
   "files": "Dateien",
@@ -109219,6 +109283,26 @@ index 807f860d69d..d5359650a87 100644
 + "Wailing": "Wailing",
 + "Weak Attack": "Schwacher Angriff",
 + "Wheel": "Lenkrad",
++ "Button names from FinalBurn Neo": "Tastennamen von FinalBurn Neo",
++ "Button names written by Thimsy": "Tastennamen von Thimsy",
++ "Attack Left": "Angriff links",
++ "Attack Right": "Angriff rechts",
++ "Deflect": "Abwehren",
++ "Flap": "Flattern",
++ "Force": "Force",
++ "Grenade": "Granate",
++ "Heavy Kick": "Schwerer Tritt",
++ "Heavy Punch": "Schwerer Schlag",
++ "Heavy Slash": "Schwerer Hieb",
++ "Light Kick": "Leichter Tritt",
++ "Light Punch": "Leichter Schlag",
++ "Light Slash": "Leichter Hieb",
++ "Loop": "Looping",
++ "Medium Slash": "Mittlerer Hieb",
++ "Pepper": "Pfeffer",
++ "Power-Up": "Power-up",
++ "Smoke": "Rauch",
++ "Taunt": "Verspotten",
 + "Arcade Layout": "Arcade-Belegung",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Automatisch gleicht die Belegungen der Arcade-Cores an. Core-Standard behält die des Cores. Deine Neuzuordnung in RetroArch gilt immer.",
 + "Core default": "Core-Standard",
@@ -109386,10 +109470,10 @@ index 807f860d69d..d5359650a87 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..9de7df74ee0
+index 00000000000..eac9762ae61
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,3887 @@
+@@ -0,0 +1,3907 @@
 +{
 + "   (Live)": "   (Ζωντανά)",
 + "   (Paused)": "   (Σε παύση)",
@@ -113112,6 +113196,26 @@ index 00000000000..9de7df74ee0
 + "Wailing": "Wailing",
 + "Weak Attack": "Αδύναμη επίθεση",
 + "Wheel": "Τιμόνι",
++ "Button names from FinalBurn Neo": "Ονόματα κουμπιών από το FinalBurn Neo",
++ "Button names written by Thimsy": "Ονόματα κουμπιών από το Thimsy",
++ "Attack Left": "Επίθεση αριστερά",
++ "Attack Right": "Επίθεση δεξιά",
++ "Deflect": "Απόκρουση",
++ "Flap": "Φτερούγισμα",
++ "Force": "Force",
++ "Grenade": "Χειροβομβίδα",
++ "Heavy Kick": "Βαριά κλωτσιά",
++ "Heavy Punch": "Βαριά γροθιά",
++ "Heavy Slash": "Βαρύ χτύπημα σπαθιού",
++ "Light Kick": "Ελαφριά κλωτσιά",
++ "Light Punch": "Ελαφριά γροθιά",
++ "Light Slash": "Ελαφρύ χτύπημα σπαθιού",
++ "Loop": "Λούπινγκ",
++ "Medium Slash": "Μεσαίο χτύπημα σπαθιού",
++ "Pepper": "Πιπέρι",
++ "Power-Up": "Ενίσχυση",
++ "Smoke": "Καπνός",
++ "Taunt": "Πρόκληση",
 + "Arcade Layout": "Διάταξη arcade",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Το Αυτόματο εξισώνει τις διατάξεις των πυρήνων arcade. Η Προεπιλογή πυρήνα κρατά του πυρήνα. Η επαναντιστοίχισή σας υπερισχύει.",
 + "Core default": "Προεπιλογή πυρήνα",
@@ -113278,7 +113382,7 @@ index 00000000000..9de7df74ee0
 + "Make the monitor the main screen first": "Κάντε πρώτα κύρια την εξωτερική οθόνη"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..ec49abc2916 100644
+index 8735fdbe40f..4205ed9cbb3 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -22,6 +22,7 @@
@@ -113543,7 +113647,7 @@ index 8735fdbe40f..ec49abc2916 100644
   "1 day": "1 día",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceptar sin preguntar las carpetas que ofrezca este dispositivo.",
-@@ -1911,5 +1917,1971 @@
+@@ -1911,5 +1917,1991 @@
   "save states": "estados",
   "file": "archivo",
   "files": "archivos",
@@ -115351,6 +115455,26 @@ index 8735fdbe40f..ec49abc2916 100644
 + "Wailing": "Wailing",
 + "Weak Attack": "Ataque débil",
 + "Wheel": "Volante",
++ "Button names from FinalBurn Neo": "Nombres de botones de FinalBurn Neo",
++ "Button names written by Thimsy": "Nombres de botones escritos por Thimsy",
++ "Attack Left": "Ataque a la izquierda",
++ "Attack Right": "Ataque a la derecha",
++ "Deflect": "Desviar",
++ "Flap": "Aletear",
++ "Force": "Force",
++ "Grenade": "Granada",
++ "Heavy Kick": "Patada pesada",
++ "Heavy Punch": "Puñetazo pesado",
++ "Heavy Slash": "Tajo pesado",
++ "Light Kick": "Patada ligera",
++ "Light Punch": "Puñetazo ligero",
++ "Light Slash": "Tajo ligero",
++ "Loop": "Rizo",
++ "Medium Slash": "Tajo medio",
++ "Pepper": "Pimienta",
++ "Power-Up": "Mejora",
++ "Smoke": "Humo",
++ "Taunt": "Provocar",
 + "Arcade Layout": "Distribución arcade",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Automático iguala las distribuciones de los núcleos arcade. Del núcleo mantiene la suya. Tu reasignación de RetroArch siempre gana.",
 + "Core default": "Del núcleo",
@@ -115518,10 +115642,10 @@ index 8735fdbe40f..ec49abc2916 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..b6998c8ed35
+index 00000000000..98f809f8de9
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,3887 @@
+@@ -0,0 +1,3907 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Tauolla)",
@@ -119244,6 +119368,26 @@ index 00000000000..b6998c8ed35
 + "Wailing": "Wailing",
 + "Weak Attack": "Heikko hyökkäys",
 + "Wheel": "Ratti",
++ "Button names from FinalBurn Neo": "FinalBurn Neon painikenimet",
++ "Button names written by Thimsy": "Thimsyn kirjoittamat painikenimet",
++ "Attack Left": "Hyökkäys vasemmalle",
++ "Attack Right": "Hyökkäys oikealle",
++ "Deflect": "Torju",
++ "Flap": "Räpyttele siipiä",
++ "Force": "Force",
++ "Grenade": "Kranaatti",
++ "Heavy Kick": "Raskas potku",
++ "Heavy Punch": "Raskas lyönti",
++ "Heavy Slash": "Raskas viilto",
++ "Light Kick": "Kevyt potku",
++ "Light Punch": "Kevyt lyönti",
++ "Light Slash": "Kevyt viilto",
++ "Loop": "Silmukka",
++ "Medium Slash": "Keskiviilto",
++ "Pepper": "Pippuri",
++ "Power-Up": "Tehostus",
++ "Smoke": "Savu",
++ "Taunt": "Pilkkaa",
 + "Arcade Layout": "Pelihalliasettelu",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Auto yhtenäistää pelihalliytimien asettelut. Ytimen oletus pitää ytimen oman. RetroArchiin tallentamasi määritys voittaa aina.",
 + "Core default": "Ytimen oletus",
@@ -119410,7 +119554,7 @@ index 00000000000..b6998c8ed35
 + "Make the monitor the main screen first": "Tee ensin näytöstä päänäyttö"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..f20d6ad8eac 100644
+index 0ced4d0cba7..67d26695f8f 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -22,6 +22,7 @@
@@ -119677,7 +119821,7 @@ index 0ced4d0cba7..f20d6ad8eac 100644
   "1 day": "1 jour",
   "1 hour": "1 heure",
   "Accept folders this device offers without asking.": "Accepter sans demander les dossiers proposés par cet appareil.",
-@@ -1897,5 +1903,1985 @@
+@@ -1897,5 +1903,2005 @@
   "save states": "états",
   "file": "fichier",
   "files": "fichiers",
@@ -121499,6 +121643,26 @@ index 0ced4d0cba7..f20d6ad8eac 100644
 + "Wailing": "Wailing",
 + "Weak Attack": "Attaque faible",
 + "Wheel": "Volant",
++ "Button names from FinalBurn Neo": "Noms des boutons de FinalBurn Neo",
++ "Button names written by Thimsy": "Noms des boutons écrits par Thimsy",
++ "Attack Left": "Attaque à gauche",
++ "Attack Right": "Attaque à droite",
++ "Deflect": "Parer",
++ "Flap": "Battre des ailes",
++ "Force": "Force",
++ "Grenade": "Grenade",
++ "Heavy Kick": "Pied lourd",
++ "Heavy Punch": "Poing lourd",
++ "Heavy Slash": "Coup d'épée lourd",
++ "Light Kick": "Pied léger",
++ "Light Punch": "Poing léger",
++ "Light Slash": "Coup d'épée léger",
++ "Loop": "Looping",
++ "Medium Slash": "Coup d'épée moyen",
++ "Pepper": "Poivre",
++ "Power-Up": "Amélioration",
++ "Smoke": "Fumée",
++ "Taunt": "Provoquer",
 + "Arcade Layout": "Disposition arcade",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Auto harmonise les dispositions des cœurs arcade. Défaut du cœur garde la sienne. Votre réaffectation RetroArch prime toujours.",
 + "Core default": "Défaut du cœur",
@@ -121666,10 +121830,10 @@ index 0ced4d0cba7..f20d6ad8eac 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..31bde86c203
+index 00000000000..8138998b956
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,3887 @@
+@@ -0,0 +1,3907 @@
 +{
 + "   (Live)": "   (חי)",
 + "   (Paused)": "   (מושהה)",
@@ -125392,6 +125556,26 @@ index 00000000000..31bde86c203
 + "Wailing": "Wailing",
 + "Weak Attack": "התקפה חלשה",
 + "Wheel": "הגה",
++ "Button names from FinalBurn Neo": "שמות כפתורים מ-FinalBurn Neo",
++ "Button names written by Thimsy": "שמות כפתורים שכתב Thimsy",
++ "Attack Left": "התקפה שמאלה",
++ "Attack Right": "התקפה ימינה",
++ "Deflect": "הדיפה",
++ "Flap": "נפנוף כנפיים",
++ "Force": "Force",
++ "Grenade": "רימון",
++ "Heavy Kick": "בעיטה כבדה",
++ "Heavy Punch": "אגרוף כבד",
++ "Heavy Slash": "חתך כבד",
++ "Light Kick": "בעיטה קלה",
++ "Light Punch": "אגרוף קל",
++ "Light Slash": "חתך קל",
++ "Loop": "לולאה",
++ "Medium Slash": "חתך בינוני",
++ "Pepper": "פלפל",
++ "Power-Up": "שדרוג",
++ "Smoke": "עשן",
++ "Taunt": "התגרות",
 + "Arcade Layout": "פריסת ארקייד",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "אוטומטי משווה את הפריסות של ליבות הארקייד. ברירת המחדל של הליבה שומרת את שלה. מיפוי שתשמרו ב-RetroArch תמיד גובר.",
 + "Core default": "ברירת המחדל של הליבה",
@@ -125558,7 +125742,7 @@ index 00000000000..31bde86c203
 + "Make the monitor the main screen first": "הפוך קודם את הצג למסך הראשי"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..98dee3a552a 100644
+index fabc43cd0d8..c6365781b76 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -22,6 +22,7 @@
@@ -125823,7 +126007,7 @@ index fabc43cd0d8..98dee3a552a 100644
   "1 day": "1 giorno",
   "1 hour": "1 ora",
   "Accept folders this device offers without asking.": "Accetta senza chiedere le cartelle offerte da questo dispositivo.",
-@@ -1904,5 +1910,1978 @@
+@@ -1904,5 +1910,1998 @@
   "save states": "stati",
   "file": "file",
   "files": "file",
@@ -127638,6 +127822,26 @@ index fabc43cd0d8..98dee3a552a 100644
 + "Wailing": "Wailing",
 + "Weak Attack": "Attacco debole",
 + "Wheel": "Volante",
++ "Button names from FinalBurn Neo": "Nomi dei tasti da FinalBurn Neo",
++ "Button names written by Thimsy": "Nomi dei tasti scritti da Thimsy",
++ "Attack Left": "Attacco a sinistra",
++ "Attack Right": "Attacco a destra",
++ "Deflect": "Parata",
++ "Flap": "Sbattere le ali",
++ "Force": "Force",
++ "Grenade": "Granata",
++ "Heavy Kick": "Calcio pesante",
++ "Heavy Punch": "Pugno pesante",
++ "Heavy Slash": "Fendente pesante",
++ "Light Kick": "Calcio leggero",
++ "Light Punch": "Pugno leggero",
++ "Light Slash": "Fendente leggero",
++ "Loop": "Looping",
++ "Medium Slash": "Fendente medio",
++ "Pepper": "Pepe",
++ "Power-Up": "Potenziamento",
++ "Smoke": "Fumo",
++ "Taunt": "Provocazione",
 + "Arcade Layout": "Layout arcade",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Auto uniforma i layout dei core arcade. Predefinito del core mantiene il suo. Una rimappatura salvata in RetroArch vince sempre.",
 + "Core default": "Predefinito del core",
@@ -127804,7 +128008,7 @@ index fabc43cd0d8..98dee3a552a 100644
 + "Make the monitor the main screen first": "Rendi prima principale il monitor"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..d0769b0e235 100644
+index 727476b8ab2..e4c652fab80 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -22,6 +22,7 @@
@@ -128069,7 +128273,7 @@ index 727476b8ab2..d0769b0e235 100644
   "1 day": "1日",
   "1 hour": "1時間",
   "Accept folders this device offers without asking.": "このデバイスが提供するフォルダーを確認なしで受け入れます。",
-@@ -1897,5 +1903,1985 @@
+@@ -1897,5 +1903,2005 @@
   "save states": "ステート",
   "file": "ファイル",
   "files": "ファイル",
@@ -129891,6 +130095,26 @@ index 727476b8ab2..d0769b0e235 100644
 + "Wailing": "ウェイリング",
 + "Weak Attack": "弱攻撃",
 + "Wheel": "ハンドル",
++ "Button names from FinalBurn Neo": "FinalBurn Neo のボタン名",
++ "Button names written by Thimsy": "Thimsy によるボタン名",
++ "Attack Left": "左攻撃",
++ "Attack Right": "右攻撃",
++ "Deflect": "弾き",
++ "Flap": "羽ばたき",
++ "Force": "フォース",
++ "Grenade": "グレネード",
++ "Heavy Kick": "強キック",
++ "Heavy Punch": "強パンチ",
++ "Heavy Slash": "強斬り",
++ "Light Kick": "弱キック",
++ "Light Punch": "弱パンチ",
++ "Light Slash": "弱斬り",
++ "Loop": "宙返り",
++ "Medium Slash": "中斬り",
++ "Pepper": "コショウ",
++ "Power-Up": "パワーアップ",
++ "Smoke": "煙幕",
++ "Taunt": "挑発",
 + "Arcade Layout": "アーケード配置",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "自動はアーケードコアの配置をそろえます。コアの既定はコア自身の配置のままです。RetroArchで保存したリマップが常に優先されます。",
 + "Core default": "コアの既定",
@@ -130057,7 +130281,7 @@ index 727476b8ab2..d0769b0e235 100644
 + "Make the monitor the main screen first": "先にモニターをメイン画面にしてください"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..54624f11181 100644
+index 88e9a1716f1..9c17890967a 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -22,6 +22,7 @@
@@ -130322,7 +130546,7 @@ index 88e9a1716f1..54624f11181 100644
   "1 day": "1일",
   "1 hour": "1시간",
   "Accept folders this device offers without asking.": "이 기기가 제공하는 폴더를 묻지 않고 수락합니다.",
-@@ -1897,5 +1903,1985 @@
+@@ -1897,5 +1903,2005 @@
   "save states": "상태 저장",
   "file": "파일",
   "files": "파일",
@@ -132144,6 +132368,26 @@ index 88e9a1716f1..54624f11181 100644
 + "Wailing": "웨일링",
 + "Weak Attack": "약공격",
 + "Wheel": "핸들",
++ "Button names from FinalBurn Neo": "FinalBurn Neo의 버튼 이름",
++ "Button names written by Thimsy": "Thimsy가 쓴 버튼 이름",
++ "Attack Left": "왼쪽 공격",
++ "Attack Right": "오른쪽 공격",
++ "Deflect": "튕겨내기",
++ "Flap": "날갯짓",
++ "Force": "포스",
++ "Grenade": "수류탄",
++ "Heavy Kick": "강킥",
++ "Heavy Punch": "강펀치",
++ "Heavy Slash": "강베기",
++ "Light Kick": "약킥",
++ "Light Punch": "약펀치",
++ "Light Slash": "약베기",
++ "Loop": "공중제비",
++ "Medium Slash": "중베기",
++ "Pepper": "후추",
++ "Power-Up": "파워업",
++ "Smoke": "연막",
++ "Taunt": "도발",
 + "Arcade Layout": "아케이드 배치",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "자동은 아케이드 코어의 배치를 맞춥니다. 코어 기본값은 코어 자체 배치를 유지합니다. RetroArch에 저장한 리매핑이 항상 우선합니다.",
 + "Core default": "코어 기본값",
@@ -132311,10 +132555,10 @@ index 88e9a1716f1..54624f11181 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..7e595ed6313
+index 00000000000..e2327c6a1b9
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,3887 @@
+@@ -0,0 +1,3907 @@
 +{
 + "   (Live)": "   (live)",
 + "   (Paused)": "   (pauset)",
@@ -136037,6 +136281,26 @@ index 00000000000..7e595ed6313
 + "Wailing": "Wailing",
 + "Weak Attack": "Svakt angrep",
 + "Wheel": "Ratt",
++ "Button names from FinalBurn Neo": "Knappenavn fra FinalBurn Neo",
++ "Button names written by Thimsy": "Knappenavn skrevet av Thimsy",
++ "Attack Left": "Angrep til venstre",
++ "Attack Right": "Angrep til høyre",
++ "Deflect": "Avvis",
++ "Flap": "Blafre med vingene",
++ "Force": "Force",
++ "Grenade": "Granat",
++ "Heavy Kick": "Tungt spark",
++ "Heavy Punch": "Tungt slag",
++ "Heavy Slash": "Tungt hogg",
++ "Light Kick": "Lett spark",
++ "Light Punch": "Lett slag",
++ "Light Slash": "Lett hogg",
++ "Loop": "Loop",
++ "Medium Slash": "Middels hogg",
++ "Pepper": "Pepper",
++ "Power-Up": "Oppgradering",
++ "Smoke": "Røyk",
++ "Taunt": "Provoser",
 + "Arcade Layout": "Arkadeoppsett",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Auto jevner ut arkadekjernenes oppsett. Kjernens standard beholder kjernens eget. En omtilordning lagret i RetroArch vinner alltid.",
 + "Core default": "Kjernens standard",
@@ -136203,7 +136467,7 @@ index 00000000000..7e595ed6313
 + "Make the monitor the main screen first": "Gjør først skjermen til hovedskjerm"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..5d21816b600 100644
+index 4b29a41811b..51a659eda24 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -22,6 +22,7 @@
@@ -136468,7 +136732,7 @@ index 4b29a41811b..5d21816b600 100644
   "1 day": "1 dag",
   "1 hour": "1 uur",
   "Accept folders this device offers without asking.": "Mappen die dit apparaat aanbiedt zonder te vragen accepteren.",
-@@ -1897,5 +1903,1985 @@
+@@ -1897,5 +1903,2005 @@
   "save states": "savestates",
   "file": "bestand",
   "files": "bestanden",
@@ -138290,6 +138554,26 @@ index 4b29a41811b..5d21816b600 100644
 + "Wailing": "Wailing",
 + "Weak Attack": "Zwakke aanval",
 + "Wheel": "Stuur",
++ "Button names from FinalBurn Neo": "Knopnamen van FinalBurn Neo",
++ "Button names written by Thimsy": "Knopnamen geschreven door Thimsy",
++ "Attack Left": "Aanval links",
++ "Attack Right": "Aanval rechts",
++ "Deflect": "Afweren",
++ "Flap": "Fladderen",
++ "Force": "Force",
++ "Grenade": "Granaat",
++ "Heavy Kick": "Zware trap",
++ "Heavy Punch": "Zware stoot",
++ "Heavy Slash": "Zware houw",
++ "Light Kick": "Lichte trap",
++ "Light Punch": "Lichte stoot",
++ "Light Slash": "Lichte houw",
++ "Loop": "Looping",
++ "Medium Slash": "Middelste houw",
++ "Pepper": "Peper",
++ "Power-Up": "Power-up",
++ "Smoke": "Rook",
++ "Taunt": "Uitdagen",
 + "Arcade Layout": "Arcade-indeling",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Automatisch maakt de indelingen van de arcade-cores gelijk. Core-standaard houdt die van de core. Je RetroArch-hertoewijzing gaat altijd voor.",
 + "Core default": "Core-standaard",
@@ -138456,7 +138740,7 @@ index 4b29a41811b..5d21816b600 100644
 + "Make the monitor the main screen first": "Maak eerst de monitor het hoofdscherm"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..38da12e0bf4 100644
+index 15afaff1086..4b05361387e 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -22,6 +22,7 @@
@@ -138725,7 +139009,7 @@ index 15afaff1086..38da12e0bf4 100644
   "1 day": "1 dzień",
   "1 hour": "1 godzina",
   "Accept folders this device offers without asking.": "Akceptuj foldery oferowane przez to urządzenie bez pytania.",
-@@ -1897,5 +1903,1985 @@
+@@ -1897,5 +1903,2005 @@
   "save states": "stanów gry",
   "file": "plik",
   "files": "plików",
@@ -140547,6 +140831,26 @@ index 15afaff1086..38da12e0bf4 100644
 + "Wailing": "Wailing",
 + "Weak Attack": "Słaby atak",
 + "Wheel": "Kierownica",
++ "Button names from FinalBurn Neo": "Nazwy przycisków z FinalBurn Neo",
++ "Button names written by Thimsy": "Nazwy przycisków napisane przez Thimsy",
++ "Attack Left": "Atak w lewo",
++ "Attack Right": "Atak w prawo",
++ "Deflect": "Odbicie",
++ "Flap": "Machnięcie skrzydłami",
++ "Force": "Force",
++ "Grenade": "Granat",
++ "Heavy Kick": "Ciężkie kopnięcie",
++ "Heavy Punch": "Ciężki cios",
++ "Heavy Slash": "Ciężkie cięcie",
++ "Light Kick": "Lekkie kopnięcie",
++ "Light Punch": "Lekki cios",
++ "Light Slash": "Lekkie cięcie",
++ "Loop": "Pętla",
++ "Medium Slash": "Średnie cięcie",
++ "Pepper": "Pieprz",
++ "Power-Up": "Wzmocnienie",
++ "Smoke": "Dym",
++ "Taunt": "Prowokacja",
 + "Arcade Layout": "Układ arcade",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Automatycznie wyrównuje układy rdzeni arcade. Domyślny rdzenia zachowuje układ rdzenia. Twoje przemapowanie z RetroArch zawsze wygrywa.",
 + "Core default": "Domyślny rdzenia",
@@ -140713,7 +141017,7 @@ index 15afaff1086..38da12e0bf4 100644
 + "Make the monitor the main screen first": "Najpierw ustaw monitor jako główny"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..65bb6a063f1 100644
+index 319c4a507b1..e57ad7cdd9b 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -22,6 +22,7 @@
@@ -140978,7 +141282,7 @@ index 319c4a507b1..65bb6a063f1 100644
   "1 day": "1 dia",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceitar sem perguntar as pastas que este dispositivo oferecer.",
-@@ -1897,5 +1903,1985 @@
+@@ -1897,5 +1903,2005 @@
   "save states": "estados",
   "file": "arquivo",
   "files": "arquivos",
@@ -142800,6 +143104,26 @@ index 319c4a507b1..65bb6a063f1 100644
 + "Wailing": "Wailing",
 + "Weak Attack": "Ataque fraco",
 + "Wheel": "Volante",
++ "Button names from FinalBurn Neo": "Nomes dos botões do FinalBurn Neo",
++ "Button names written by Thimsy": "Nomes dos botões escritos pelo Thimsy",
++ "Attack Left": "Ataque à esquerda",
++ "Attack Right": "Ataque à direita",
++ "Deflect": "Desviar",
++ "Flap": "Bater asas",
++ "Force": "Force",
++ "Grenade": "Granada",
++ "Heavy Kick": "Chute pesado",
++ "Heavy Punch": "Soco pesado",
++ "Heavy Slash": "Corte pesado",
++ "Light Kick": "Chute leve",
++ "Light Punch": "Soco leve",
++ "Light Slash": "Corte leve",
++ "Loop": "Looping",
++ "Medium Slash": "Corte médio",
++ "Pepper": "Pimenta",
++ "Power-Up": "Melhoria",
++ "Smoke": "Fumaça",
++ "Taunt": "Provocar",
 + "Arcade Layout": "Layout de arcade",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Automático uniformiza os layouts dos núcleos de arcade. Padrão do núcleo mantém o dele. Seu remapeamento do RetroArch sempre vence.",
 + "Core default": "Padrão do núcleo",
@@ -142966,7 +143290,7 @@ index 319c4a507b1..65bb6a063f1 100644
 + "Make the monitor the main screen first": "Torne antes o monitor a tela principal"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..2961d7c2cd2 100644
+index 82805fed7da..d36a0d68f99 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -22,6 +22,7 @@
@@ -143231,7 +143555,7 @@ index 82805fed7da..2961d7c2cd2 100644
   "1 day": "1 день",
   "1 hour": "1 час",
   "Accept folders this device offers without asking.": "Принимать папки, предлагаемые этим устройством, без подтверждения.",
-@@ -1897,5 +1903,1985 @@
+@@ -1897,5 +1903,2005 @@
   "save states": "состояний",
   "file": "файл",
   "files": "файлов",
@@ -145053,6 +145377,26 @@ index 82805fed7da..2961d7c2cd2 100644
 + "Wailing": "Wailing",
 + "Weak Attack": "Слабая атака",
 + "Wheel": "Руль",
++ "Button names from FinalBurn Neo": "Названия кнопок из FinalBurn Neo",
++ "Button names written by Thimsy": "Названия кнопок от Thimsy",
++ "Attack Left": "Атака влево",
++ "Attack Right": "Атака вправо",
++ "Deflect": "Отразить",
++ "Flap": "Взмах крыльями",
++ "Force": "Force",
++ "Grenade": "Граната",
++ "Heavy Kick": "Тяжёлый удар ногой",
++ "Heavy Punch": "Тяжёлый удар рукой",
++ "Heavy Slash": "Тяжёлый удар мечом",
++ "Light Kick": "Лёгкий удар ногой",
++ "Light Punch": "Лёгкий удар рукой",
++ "Light Slash": "Лёгкий удар мечом",
++ "Loop": "Петля",
++ "Medium Slash": "Средний удар мечом",
++ "Pepper": "Перец",
++ "Power-Up": "Усиление",
++ "Smoke": "Дым",
++ "Taunt": "Насмешка",
 + "Arcade Layout": "Аркадная раскладка",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Авто выравнивает раскладки аркадных ядер. По умолчанию ядра — раскладка ядра. Ваше переназначение в RetroArch всегда важнее.",
 + "Core default": "По умолчанию ядра",
@@ -145220,10 +145564,10 @@ index 82805fed7da..2961d7c2cd2 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..ed345f4db7b
+index 00000000000..e6cbc08a44f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,3887 @@
+@@ -0,0 +1,3907 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Pausad)",
@@ -148946,6 +149290,26 @@ index 00000000000..ed345f4db7b
 + "Wailing": "Wailing",
 + "Weak Attack": "Svag attack",
 + "Wheel": "Ratt",
++ "Button names from FinalBurn Neo": "Knappnamn från FinalBurn Neo",
++ "Button names written by Thimsy": "Knappnamn skrivna av Thimsy",
++ "Attack Left": "Attack åt vänster",
++ "Attack Right": "Attack åt höger",
++ "Deflect": "Parera",
++ "Flap": "Flaxa",
++ "Force": "Force",
++ "Grenade": "Granat",
++ "Heavy Kick": "Tung spark",
++ "Heavy Punch": "Tungt slag",
++ "Heavy Slash": "Tungt hugg",
++ "Light Kick": "Lätt spark",
++ "Light Punch": "Lätt slag",
++ "Light Slash": "Lätt hugg",
++ "Loop": "Loop",
++ "Medium Slash": "Medelhugg",
++ "Pepper": "Peppar",
++ "Power-Up": "Uppgradering",
++ "Smoke": "Rök",
++ "Taunt": "Håna",
 + "Arcade Layout": "Arkadlayout",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Auto jämnar ut arkadkärnornas layouter. Kärnans standard behåller kärnans egen. En omtilldelning sparad i RetroArch vinner alltid.",
 + "Core default": "Kärnans standard",
@@ -149113,10 +149477,10 @@ index 00000000000..ed345f4db7b
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..50347cdb1f7
+index 00000000000..f306f616e27
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,3887 @@
+@@ -0,0 +1,3907 @@
 +{
 + "   (Live)": "   (สด)",
 + "   (Paused)": "   (หยุดชั่วคราว)",
@@ -152839,6 +153203,26 @@ index 00000000000..50347cdb1f7
 + "Wailing": "Wailing",
 + "Weak Attack": "โจมตีเบา",
 + "Wheel": "พวงมาลัย",
++ "Button names from FinalBurn Neo": "ชื่อปุ่มจาก FinalBurn Neo",
++ "Button names written by Thimsy": "ชื่อปุ่มที่ Thimsy เขียน",
++ "Attack Left": "โจมตีซ้าย",
++ "Attack Right": "โจมตีขวา",
++ "Deflect": "ปัดป้อง",
++ "Flap": "กระพือปีก",
++ "Force": "Force",
++ "Grenade": "ระเบิดมือ",
++ "Heavy Kick": "เตะหนัก",
++ "Heavy Punch": "ต่อยหนัก",
++ "Heavy Slash": "ฟันหนัก",
++ "Light Kick": "เตะเบา",
++ "Light Punch": "ต่อยเบา",
++ "Light Slash": "ฟันเบา",
++ "Loop": "ตีลังกา",
++ "Medium Slash": "ฟันปานกลาง",
++ "Pepper": "พริกไทย",
++ "Power-Up": "เพิ่มพลัง",
++ "Smoke": "ควัน",
++ "Taunt": "ยั่วยุ",
 + "Arcade Layout": "เลย์เอาต์อาร์เคด",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "อัตโนมัติจะปรับเลย์เอาต์ของคอร์อาร์เคดให้ตรงกัน ค่าเริ่มต้นของคอร์ใช้เลย์เอาต์ของคอร์เอง การจัดแมปใหม่ที่คุณบันทึกใน RetroArch มีผลเสมอ",
 + "Core default": "ค่าเริ่มต้นของคอร์",
@@ -153005,7 +153389,7 @@ index 00000000000..50347cdb1f7
 + "Make the monitor the main screen first": "ตั้งจอภาพเป็นหน้าจอหลักก่อน"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..1429a7c61cc 100644
+index 858e735ad3e..a21bf2598ab 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -22,6 +22,7 @@
@@ -153270,7 +153654,7 @@ index 858e735ad3e..1429a7c61cc 100644
   "1 day": "1 gün",
   "1 hour": "1 saat",
   "Accept folders this device offers without asking.": "Bu cihazın sunduğu klasörleri sormadan kabul et.",
-@@ -1897,5 +1903,1985 @@
+@@ -1897,5 +1903,2005 @@
   "save states": "durum kaydı",
   "file": "dosya",
   "files": "dosya",
@@ -155092,6 +155476,26 @@ index 858e735ad3e..1429a7c61cc 100644
 + "Wailing": "Wailing",
 + "Weak Attack": "Zayıf saldırı",
 + "Wheel": "Direksiyon",
++ "Button names from FinalBurn Neo": "FinalBurn Neo'dan düğme adları",
++ "Button names written by Thimsy": "Thimsy'nin yazdığı düğme adları",
++ "Attack Left": "Sola saldırı",
++ "Attack Right": "Sağa saldırı",
++ "Deflect": "Savuştur",
++ "Flap": "Kanat çırp",
++ "Force": "Force",
++ "Grenade": "El bombası",
++ "Heavy Kick": "Ağır tekme",
++ "Heavy Punch": "Ağır yumruk",
++ "Heavy Slash": "Ağır kesik",
++ "Light Kick": "Hafif tekme",
++ "Light Punch": "Hafif yumruk",
++ "Light Slash": "Hafif kesik",
++ "Loop": "Takla",
++ "Medium Slash": "Orta kesik",
++ "Pepper": "Biber",
++ "Power-Up": "Güçlendirme",
++ "Smoke": "Duman",
++ "Taunt": "Alay et",
 + "Arcade Layout": "Atari salonu düzeni",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Otomatik, atari çekirdeklerinin düzenlerini eşitler. Çekirdek varsayılanı çekirdeğinkini korur. RetroArch'taki eşlemeniz hep geçerlidir.",
 + "Core default": "Çekirdek varsayılanı",
@@ -155258,7 +155662,7 @@ index 858e735ad3e..1429a7c61cc 100644
 + "Make the monitor the main screen first": "Önce monitörü ana ekran yapın"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..8387a337ff1 100644
+index cfdda019e0b..65317de1af6 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -22,6 +22,7 @@
@@ -155524,7 +155928,7 @@ index cfdda019e0b..8387a337ff1 100644
   "1 day": "1 天",
   "1 hour": "1 小时",
   "Accept folders this device offers without asking.": "不经询问直接接受此设备提供的文件夹。",
-@@ -1913,5 +1919,1969 @@
+@@ -1913,5 +1919,1989 @@
   "save states": "个即时存档",
   "file": "个文件",
   "files": "个文件",
@@ -157330,6 +157734,26 @@ index cfdda019e0b..8387a337ff1 100644
 + "Wailing": "Wailing",
 + "Weak Attack": "弱攻击",
 + "Wheel": "方向盘",
++ "Button names from FinalBurn Neo": "按键名称来自 FinalBurn Neo",
++ "Button names written by Thimsy": "按键名称由 Thimsy 编写",
++ "Attack Left": "向左攻击",
++ "Attack Right": "向右攻击",
++ "Deflect": "弹刀",
++ "Flap": "振翅",
++ "Force": "Force",
++ "Grenade": "手雷",
++ "Heavy Kick": "重脚",
++ "Heavy Punch": "重拳",
++ "Heavy Slash": "重斩",
++ "Light Kick": "轻脚",
++ "Light Punch": "轻拳",
++ "Light Slash": "轻斩",
++ "Loop": "空翻",
++ "Medium Slash": "中斩",
++ "Pepper": "胡椒",
++ "Power-Up": "强化",
++ "Smoke": "烟雾",
++ "Taunt": "挑衅",
 + "Arcade Layout": "街机布局",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "自动会统一各街机核心的布局。核心默认保留核心自己的布局。你在 RetroArch 中保存的重映射始终优先。",
 + "Core default": "核心默认",
@@ -157496,7 +157920,7 @@ index cfdda019e0b..8387a337ff1 100644
 + "Make the monitor the main screen first": "请先将显示器设为主屏幕"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..4600c910c17 100644
+index dfca5685285..9f2ed6ab58c 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -22,6 +22,7 @@
@@ -157762,7 +158186,7 @@ index dfca5685285..4600c910c17 100644
   "1 day": "1 天",
   "1 hour": "1 小時",
   "Accept folders this device offers without asking.": "不經詢問直接接受此裝置提供的資料夾。",
-@@ -1913,5 +1919,1969 @@
+@@ -1913,5 +1919,1989 @@
   "save states": "個即時存檔",
   "file": "個檔案",
   "files": "個檔案",
@@ -159568,6 +159992,26 @@ index dfca5685285..4600c910c17 100644
 + "Wailing": "Wailing",
 + "Weak Attack": "弱攻擊",
 + "Wheel": "方向盤",
++ "Button names from FinalBurn Neo": "按鍵名稱來自 FinalBurn Neo",
++ "Button names written by Thimsy": "按鍵名稱由 Thimsy 編寫",
++ "Attack Left": "向左攻擊",
++ "Attack Right": "向右攻擊",
++ "Deflect": "彈刀",
++ "Flap": "振翅",
++ "Force": "Force",
++ "Grenade": "手榴彈",
++ "Heavy Kick": "重腳",
++ "Heavy Punch": "重拳",
++ "Heavy Slash": "重斬",
++ "Light Kick": "輕腳",
++ "Light Punch": "輕拳",
++ "Light Slash": "輕斬",
++ "Loop": "空翻",
++ "Medium Slash": "中斬",
++ "Pepper": "胡椒",
++ "Power-Up": "強化",
++ "Smoke": "煙霧",
++ "Taunt": "挑釁",
 + "Arcade Layout": "街機配置",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "自動會統一各街機核心的配置。核心預設保留核心自己的配置。你在 RetroArch 中儲存的重新對應永遠優先。",
 + "Core default": "核心預設",

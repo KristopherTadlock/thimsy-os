@@ -4,8 +4,8 @@
 #soSha256	-
 #upstream	libretro/FBNeo 85c89235d5358aa3282d78d837e7682f77dee82f
 #mame	0.289
-#generator	tools/arcade-inputs/merge.py 3
-#licence	FinalBurn Neo licence (non-commercial, no donations; see LICENSE.fbneo.txt beside this file and NOTICE): derived from FinalBurn Neo's driver input lists and libretro input code; classes and stick ways from MAME 0.289 -listxml (GPL-2.0-or-later) by set name
+#generator	tools/arcade-inputs/merge.py 4
+#licence	FinalBurn Neo licence (non-commercial, no donations; see LICENSE.fbneo.txt beside this file and NOTICE): derived from FinalBurn Neo's driver input lists and libretro input code; classes and stick ways from MAME 0.289 -listxml (GPL-2.0-or-later) by set name; names=thimsy lines: Thimsy's own names (Apache-2.0)
 #columns	set	parent	class	players	ways	buttons	layout	labels	extras
 #layout	fourc	y,x,a,b,l,r
 #layout	mk	y,l,x,b,a,r
@@ -204,14 +204,14 @@
 1941j	=1941
 1941r1	=1941
 1941u	=1941
-1942	-	stick	2	8	2	c:p3;m:p3;6:p4
+1942	-	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Loop	names=thimsy
 1942a	=1942
 1942abl	=1942
 1942b	=1942
 1942c64	=1942
 1942h	=1942
 1942w	=1942
-1943	-	stick	2	8	2	c:p3;m:p3;6:p4
+1943	-	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Special	names=thimsy
 1943b	=1943
 1943b2	=1943
 1943bj	=1943
@@ -468,8 +468,8 @@ anteater	-	stick	2	4	1	c:p1;m:p1;6:p2
 anteaterg	=anteater
 anteateruk	=anteater
 aodk	-	neogeo	2	8	4	c:p7;m:p8;6:p9
-aof	-	neogeo	2	8	4	c:p7;m:p8;6:p9
-aof2	-	neogeo	2	8	4	c:p7;m:p8;6:p9
+aof	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Punch|Kick|Strong Attack|Taunt	names=thimsy
+aof2	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Punch|Kick|Strong Attack|Taunt	names=thimsy
 aof2a	=aof2
 aof2bh	=aof2
 aof2bhs	=aof2
@@ -524,7 +524,7 @@ ark1balla	=arkanoid
 arkaboot	=arkanoid
 arkangc	=arkanoid
 arkangc2	=arkanoid
-arkanoid	-	dial	2		1	c:p1;m:p1;6:p2		l_x=Right / left
+arkanoid	-	dial	2		1	c:p1;m:p1;6:p2	Shoot	l_x=Right / left;names=thimsy
 arkanoidj	=arkanoid
 arkanoidja	=arkanoid
 arkanoidjb	=arkanoid
@@ -894,7 +894,7 @@ blkheart	-	stick	2	8	2	c:p3;m:p3;6:p4
 blkheartj	=blkheart
 blkhole	-	stick	2	2	1	c:p1;m:p1;6:p2
 blkpnthr	-	stick	2	8	2	c:p3;m:p3;6:p4
-blktiger	-	stick	2	8	2	c:p3;m:p3;6:p4
+blktiger	-	stick	2	8	2	c:p3;m:p3;6:p4	Attack|Jump	names=thimsy
 blktigera	=blktiger
 blktigerb1	=blktiger
 blktigerb2	=blktiger
@@ -968,7 +968,7 @@ boggy84	-	stick	2	8	2	c:p3;m:p3;6:p4
 boggy84b	=boggy84
 bombbee	-	dial	2		1	c:p1;m:p1;6:p2		l_x=Paddle
 bomber	=scramble
-bombjack	-	stick	2	8	1	c:p1;m:p1;6:p2
+bombjack	-	stick	2	8	1	c:p1;m:p1;6:p2	Jump	names=thimsy
 bombjack2	=bombjack
 bombjackbl	=bombjack
 bombjackt	=bombjack
@@ -1064,7 +1064,7 @@ bssoccera	=bssoccer
 bstars	-	neogeo	2	8	4	c:p7;m:p8;6:p9
 bstars2	-	neogeo	2	8	4	c:p7;m:p8;6:p9
 bstarsh	=bstars
-btime	-	stick	2	4	1	c:p1;m:p1;6:p2
+btime	-	stick	2	4	1	c:p1;m:p1;6:p2	Pepper	names=thimsy
 btime2	=btime
 btime3	=btime
 btimem	=btime
@@ -1090,10 +1090,10 @@ bubl2000a	=bubl2000
 bublbob2	-	dial	2	8	4	c:p5;m:p5;6:p6
 bublbob2o	=bublbob2
 bublbob2p	=bublbob2
-bublbobl	-	stick	2	2	2	c:p3;m:p3;6:p4
+bublbobl	-	stick	2	2	2	c:p3;m:p3;6:p4	Shoot|Jump	names=thimsy
 bublbobl1	=bublbobl
 bublboblb	=bublbobl
-bublboblp	bublbobl	stick	2	8	2	c:p3;m:p3;6:p4
+bublboblp	bublbobl	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Jump	names=thimsy
 bublboblr	=bublbobl
 bublboblr1	=bublbobl
 bublboblu	=bublbobl
@@ -1208,7 +1208,7 @@ capbowl3	=capbowl
 capbowl4	=capbowl
 capitol	=pleiads
 captainbarrel	-	neogeo	2		4	c:p7;m:p8;6:p9
-captaven	-	stick	4	8	2	c:p3;m:p3;6:p4
+captaven	-	stick	4	8	2	c:p3;m:p3;6:p4	Attack|Jump	names=thimsy
 captavena	=captaven
 captavene	=captaven
 captavenj	=captaven
@@ -1292,8 +1292,8 @@ cclimbrrod	=cclimber
 cdiscon1	-	analog	2	8	2	c:p3;m:p3;6:p4
 cdsteljn	-	analog	2	8	2	c:p3;m:p3;6:p4
 cencourt	passsht	stick	4	8	4	c:p5;m:p5;6:p6
-centiped	-	trackball	1	8	1	c:p1;m:p1;6:p2		l_x=Trackball X;l_y=Trackball Y
-centiped3	centiped	trackball	2	8	1	c:p1;m:p1;6:p2		l_x=Trackball X;l_y=Trackball Y
+centiped	-	trackball	1	8	1	c:p1;m:p1;6:p2	Shoot	l_x=Trackball X;l_y=Trackball Y;names=thimsy
+centiped3	centiped	trackball	2	8	1	c:p1;m:p1;6:p2	Shoot	l_x=Trackball X;l_y=Trackball Y;names=thimsy
 cerberus	-	dial	2		2	c:p3;m:p3;6:p4		l_x=Dial
 cexplore	-	analog	2	8	2	c:p3;m:p3;6:p4
 cfboy0a1	-	analog	2	8	2	c:p3;m:p3;6:p4
@@ -1427,7 +1427,7 @@ cndi	-	neogeo	1		4	c:p7;m:p8;6:p9
 cnebula	-	analog	2	8	2	c:p3;m:p3;6:p4
 cnightst	-	analog	2	8	2	c:p3;m:p3;6:p4
 cnightst2	=cnightst
-cninja	-	stick	2	8	2	c:p3;m:p3;6:p4
+cninja	-	stick	2	8	2	c:p3;m:p3;6:p4	Attack|Jump	names=thimsy
 cninja1	=cninja
 cninjaa	=cninja
 cninjabl	=cninja
@@ -1453,7 +1453,7 @@ columnsu	=columns
 combat	-	lightgun	1		1	c:p1;m:p1;6:p2		l_x=Gun X;l_y=Gun Y
 combatsc	-	stick	2	8	2	c:p3;m:p3;6:p4
 combh	-	stick	3		3	c:p12;m:p12;6:p13
-commando	-	stick	2	8	2	c:p3;m:p3;6:p4
+commando	-	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Grenade	names=thimsy
 commandob	=commando
 commandob2	=commando
 commandob3	=commando
@@ -1757,7 +1757,7 @@ ddcrewjd	ddcrew	stick	2	8	2	c:p3;m:p3;6:p4
 ddcrewu	ddcrew	stick	4	8	2	c:p3;m:p3;6:p4
 ddcrewud	ddcrew	stick	4	8	2	c:p3;m:p3;6:p4
 dderby	-	stick	2		0	c:p16;m:p16;6:p16
-ddonpach	-	stick	2	8	3	c:p12;m:p12;6:p13
+ddonpach	-	stick	2	8	3	c:p12;m:p12;6:p13	Shoot|Bomb|	names=thimsy
 ddonpacha	=ddonpach
 ddonpachj	=ddonpach
 ddp2	-	stick	4	8	4	c:p5;m:p5;6:p6
@@ -1798,7 +1798,7 @@ ddragon2b2	=ddragon2
 ddragon2bl	=ddragon2
 ddragon2j	=ddragon2
 ddragon2u	=ddragon2
-ddragon3	-	stick	3	8	3	c:p12;m:p12;6:p13
+ddragon3	-	stick	3	8	3	c:p12;m:p12;6:p13	Punch|Jump|Kick	names=thimsy
 ddragon3b	=ddragon3
 ddragon3j	=ddragon3
 ddragon3p	=ddragon3
@@ -1935,7 +1935,7 @@ dietgoea	=dietgo
 dietgoeb	=dietgo
 dietgoj	=dietgo
 dietgou	=dietgo
-digdug	-	stick	2	4	1	c:p1;m:p1;6:p2
+digdug	-	stick	2	4	1	c:p1;m:p1;6:p2	Attack	names=thimsy
 digdug1	=digdug
 digdug2	-	stick	2	4	2	c:p3;m:p3;6:p4
 digdug2o	=digdug2
@@ -2013,7 +2013,7 @@ dkgensanm82	=hharry
 dkhrthnt	=dkong
 dking	=ckong
 dkingjr	=dkongjr
-dkong	-	stick	2	4	1	c:p1;m:p1;6:p2
+dkong	-	stick	2	4	1	c:p1;m:p1;6:p2	Jump	names=thimsy
 dkong3	-	stick	2	4	1	c:p1;m:p1;6:p2
 dkong3abl	dkong3	stick	2	8	1	c:p1;m:p1;6:p2
 dkong3b	=dkong3
@@ -2030,7 +2030,7 @@ dkongj	=dkong
 dkongjnrj	=dkongjr
 dkongjo	=dkong
 dkongjo1	=dkong
-dkongjr	-	stick	2	4	1	c:p1;m:p1;6:p2
+dkongjr	-	stick	2	4	1	c:p1;m:p1;6:p2	Jump	names=thimsy
 dkongjr2	=dkongjr
 dkongjrb	=dkongjr
 dkongjrj	=dkongjr
@@ -2097,7 +2097,7 @@ dondokod	-	stick	2	8	2	c:p3;m:p3;6:p4
 dondokodj	=dondokod
 dondokodu	=dondokod
 donight	-	stick	2		1	c:p1;m:p1;6:p2
-donpachi	-	stick	2	8	3	c:p12;m:p12;6:p13
+donpachi	-	stick	2	8	3	c:p12;m:p12;6:p13	Shoot|Bomb|	names=thimsy
 donpachihk	=donpachi
 donpachij	=donpachi
 donpachijs	=donpachi
@@ -2280,7 +2280,7 @@ ejsakura	-	mahjong	1		0	c:p16;m:p16;6:p16
 ejsakura12	=ejsakura
 elecyoyo	-	stick	2	4	0	c:p16;m:p16;6:p16
 elecyoyoa	=elecyoyo
-elevator	-	stick	2	8	2	c:p3;m:p3;6:p4
+elevator	-	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Jump	names=thimsy
 elevatora	=elevator
 elevatorb	=elevator
 elim2	-	stick	2	2	2	c:p3;m:p3;6:p4
@@ -2445,10 +2445,10 @@ fantzoneta	=fantzone
 farmer	=ikki
 fastfred	=flyboy
 fastlane	-	stick	2	8	2	c:p3;m:p3;6:p4
-fatfursp	-	neogeo	2	8	4	c:p7;m:p8;6:p9
+fatfursp	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Light Punch|Light Kick|Heavy Punch|Heavy Kick	names=thimsy
 fatfurspa	=fatfursp
 fatfury1	-	neogeo	2	8	4	c:p7;m:p8;6:p9
-fatfury2	-	neogeo	2	8	4	c:p7;m:p8;6:p9
+fatfury2	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Light Punch|Light Kick|Heavy Punch|Heavy Kick	names=thimsy
 fatfury2a	=fatfury2
 fatfury3	-	neogeo	2	8	4	c:p7;m:p8;6:p9
 fatfury3a	=fatfury3
@@ -2704,7 +2704,7 @@ gaiapolsu	=gaiapols
 gaiden	=shadoww
 galactic	-	stick	2	2	1	c:p1;m:p1;6:p2
 galactica2	=moonal2
-galaga	-	stick	2	2	1	c:p1;m:p1;6:p2
+galaga	-	stick	2	2	1	c:p1;m:p1;6:p2	Shoot	names=thimsy
 galaga3	=gaplus
 galaga3a	=gaplus
 galaga3b	=gaplus
@@ -2729,7 +2729,7 @@ galastrm	-	analog	2		4	c:p5;m:p5;6:p6		l_x=Stick X;l_y=Stick Y
 galaxbsf	=galaxian
 galaxbsf2	=galaxian
 galaxcirsa	=galaxian
-galaxian	-	stick	2	2	1	c:p1;m:p1;6:p2
+galaxian	-	stick	2	2	1	c:p1;m:p1;6:p2	Shoot	names=thimsy
 galaxiana	=galaxian
 galaxianbl	=galaxian
 galaxianbl2	=galaxian
@@ -2820,7 +2820,7 @@ gardia	-	stick	2	8	2	c:p3;m:p3;6:p4
 gardiab	=gardia
 gardiaj	=gardia
 garogun	-	stick	1	8	2	c:p3;m:p3;6:p4
-garou	-	neogeo	2	8	4	c:p7;m:p8;6:p9
+garou	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Light Punch|Light Kick|Heavy Punch|Heavy Kick	names=thimsy
 garoubl	=garou
 garoubs	=garou
 garouh	=garou
@@ -2831,18 +2831,18 @@ garuka	=devstors
 garyoret	-	stick	2	8	2	c:p3;m:p3;6:p4
 gatedoom	=darkseal
 gatedoom1	=darkseal
-gaunt2	-	stick	4	8	2	c:p3;m:p3;6:p4
-gaunt22p	gaunt2	stick	2	8	2	c:p3;m:p3;6:p4
-gaunt22p1	gaunt2	stick	2	8	2	c:p3;m:p3;6:p4
-gaunt22pg	gaunt2	stick	2	8	2	c:p3;m:p3;6:p4
+gaunt2	-	stick	4	8	2	c:p3;m:p3;6:p4	Shoot|Magic	names=thimsy
+gaunt22p	gaunt2	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Magic	names=thimsy
+gaunt22p1	gaunt2	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Magic	names=thimsy
+gaunt22pg	gaunt2	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Magic	names=thimsy
 gaunt2g	=gaunt2
-gauntlet	-	stick	4	8	2	c:p3;m:p3;6:p4
-gauntlet2p	gauntlet	stick	2	8	2	c:p3;m:p3;6:p4
-gauntlet2pg	gauntlet	stick	2	8	2	c:p3;m:p3;6:p4
-gauntlet2pg1	gauntlet	stick	2	8	2	c:p3;m:p3;6:p4
-gauntlet2pj	gauntlet	stick	2	8	2	c:p3;m:p3;6:p4
-gauntlet2pj2	gauntlet	stick	2	8	2	c:p3;m:p3;6:p4
-gauntlet2pr3	gauntlet	stick	2	8	2	c:p3;m:p3;6:p4
+gauntlet	-	stick	4	8	2	c:p3;m:p3;6:p4	Shoot|Magic	names=thimsy
+gauntlet2p	gauntlet	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Magic	names=thimsy
+gauntlet2pg	gauntlet	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Magic	names=thimsy
+gauntlet2pg1	gauntlet	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Magic	names=thimsy
+gauntlet2pj	gauntlet	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Magic	names=thimsy
+gauntlet2pj2	gauntlet	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Magic	names=thimsy
+gauntlet2pr3	gauntlet	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Magic	names=thimsy
 gauntletg	=gauntlet
 gauntletgr3	=gauntlet
 gauntletgr6	=gauntlet
@@ -2953,7 +2953,7 @@ gmahou	=dimahoo
 gmgalax	-	stick	2	4	1	c:p1;m:p1;6:p2
 gmissile	-	stick	2	2	1	c:p1;m:p1;6:p2
 gnbarich	-	stick	2	8	3	c:p12;m:p12;6:p13
-gng	-	stick	2	4	2	c:p3;m:p3;6:p4
+gng	-	stick	2	4	2	c:p3;m:p3;6:p4	Attack|Jump	names=thimsy
 gnga	=gng
 gngb	=gng
 gngbl	=gng
@@ -2979,7 +2979,7 @@ goindolu	=goindol
 goldmedl	-	buttons	4		3	c:p12;m:p12;6:p13
 goldmedla	=goldmedl
 goldmedlb	=goldmedl
-goldnaxe	-	stick	2	8	3	c:p95;m:p95;6:p96
+goldnaxe	-	stick	2	8	3	c:p95;m:p95;6:p96	Magic|Attack|Jump	names=thimsy
 goldnaxe1	=goldnaxe
 goldnaxe1d	=goldnaxe
 goldnaxe2	=goldnaxe
@@ -3151,7 +3151,7 @@ gulfwar2a	=gulfwar2
 gulunpa	-	stick	2	8	2	c:p3;m:p3;6:p4	Shot|Special
 gumbo	-	stick	2	8	2	c:p3;m:p3;6:p4
 gunball	=nitrobal
-gunbird	-	stick	2	8	3	c:p12;m:p12;6:p13
+gunbird	-	stick	2	8	3	c:p12;m:p12;6:p13	Shoot|Bomb|	names=thimsy
 gunbird2	-	stick	2	8	3	c:p12;m:p12;6:p13
 gunbird2a	=gunbird2
 gunbirdj	=gunbird
@@ -3205,7 +3205,7 @@ gwarj	=gwar
 gwarrior	-	stick	2	8	3	c:p12;m:p12;6:p13
 gyrodine	-	stick	2	8	2	c:p3;m:p3;6:p4
 gyrodinet	=gyrodine
-gyruss	-	stick	2	8	1	c:p1;m:p1;6:p2
+gyruss	-	stick	2	8	1	c:p1;m:p1;6:p2	Shoot	names=thimsy
 gyrussb	=gyruss
 gyrussce	=gyruss
 hachamf	-	stick	2	8	2	c:p3;m:p3;6:p4
@@ -3535,7 +3535,7 @@ invaddlx	=invadpt2
 invader4	=invaders
 invaderl	=invaders
 invadernc	=invaders
-invaders	-	stick	2	2	1	c:p1;m:p1;6:p2
+invaders	-	stick	2	2	1	c:p1;m:p1;6:p2	Shoot	names=thimsy
 invadersem	=invaders
 invadpt2	-	stick	2	2	1	c:p1;m:p1;6:p2
 invadpt2a	=invadpt2
@@ -3642,7 +3642,7 @@ jojour2	=jojo
 jollyjgr	-	stick	2	4	0	c:p16;m:p16;6:p16
 jongpute	-	mahjong	2		0	c:p16;m:p16;6:p16
 journey	-	stick	2	4	1	c:p1;m:p1;6:p2
-joust	-	stick	2	2	1	c:p1;m:p1;6:p2
+joust	-	stick	2	2	1	c:p1;m:p1;6:p2	Flap	names=thimsy
 joust2	-	stick	2	2	1	c:p1;m:p1;6:p2	Flap
 joust2r1	=joust2
 joustr	=joust
@@ -3884,19 +3884,19 @@ kodu	=kod
 kodyh	=kod
 kof10th	=kof2002
 kof10thd	=kof2002
-kof2000	-	neogeo	2	8	4	c:p7;m:p8;6:p9
+kof2000	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Light Punch|Light Kick|Heavy Punch|Heavy Kick	names=thimsy
 kof2000bc	=kof2000
 kof2000n	=kof2000
 kof2000t	=kof2000
-kof2001	-	neogeo	2	8	4	c:p7;m:p8;6:p9
+kof2001	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Light Punch|Light Kick|Heavy Punch|Heavy Kick	names=thimsy
 kof2001h	=kof2001
-kof2002	-	neogeo	2	8	4	c:p7;m:p8;6:p9
+kof2002	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Light Punch|Light Kick|Heavy Punch|Heavy Kick	names=thimsy
 kof2002b	=kof2002
 kof2002m	=kof2002
 kof2002t	=kof2002
 kof2002um	-	stick	2		6	c:p14;m:p15;6:sf6
 kof2002umj	=kof2002um
-kof2003	-	neogeo	2	8	4	c:p7;m:p8;6:p9
+kof2003	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Light Punch|Light Kick|Heavy Punch|Heavy Kick	names=thimsy
 kof2003h	=kof2003
 kof2003t	=kof2003
 kof2k1bs	=kof2001
@@ -3922,14 +3922,14 @@ kof2kpls	=kof2000
 kof2kps2	=kof2000
 kof2ksp	=kof2000
 kof2kxxx	=kof2000
-kof94	-	neogeo	2	8	4	c:p7;m:p8;6:p9
+kof94	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Light Punch|Light Kick|Heavy Punch|Heavy Kick	names=thimsy
 kof94br	=kof94
 kof94bs	=kof94
 kof94nr2	=kof94
 kof94rz	=kof94
 kof94te	=kof94
 kof94tea	=kof94
-kof95	-	neogeo	2	8	4	c:p7;m:p8;6:p9
+kof95	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Light Punch|Light Kick|Heavy Punch|Heavy Kick	names=thimsy
 kof95a	=kof95
 kof95b	=kof95
 kof95bs	=kof95
@@ -3938,7 +3938,7 @@ kof95jq	=kof95
 kof95sp	=kof95
 kof95sr3	=kof95
 kof95t	=kof95
-kof96	-	neogeo	2	8	4	c:p7;m:p8;6:p9
+kof96	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Light Punch|Light Kick|Heavy Punch|Heavy Kick	names=thimsy
 kof96a	=kof96
 kof96ae	=kof96
 kof96cn	=kof96
@@ -3948,7 +3948,7 @@ kof96pls	=kof96
 kof96r	=kof96
 kof96rp	=kof96
 kof96rss	=kof96
-kof97	-	neogeo	2	8	4	c:p7;m:p8;6:p9
+kof97	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Light Punch|Light Kick|Heavy Punch|Heavy Kick	names=thimsy
 kof97ae	=kof97
 kof97ae230625	=kof97
 kof97bs	=kof97
@@ -3979,7 +3979,7 @@ kof97t	=kof97
 kof97ts	=kof97
 kof97ubp	=kof97
 kof97xt	=kof97
-kof98	-	neogeo	2	8	4	c:p7;m:p8;6:p9
+kof98	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Light Punch|Light Kick|Heavy Punch|Heavy Kick	names=thimsy
 kof98a	=kof98
 kof98ae	=kof98
 kof98bc2k2	=kof98
@@ -3999,7 +3999,7 @@ kof98rat	=kof98
 kof98ult	=kof98
 kof98umh	-	stick	2	8	4	c:p5;m:p5;6:p6
 kof98umhd	=kof98umh
-kof99	-	neogeo	2	8	4	c:p7;m:p8;6:p9
+kof99	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Light Punch|Light Kick|Heavy Punch|Heavy Kick	names=thimsy
 kof99ae	=kof99
 kof99cb	=kof99
 kof99e	=kof99
@@ -4198,10 +4198,10 @@ lastbd2e	=lastbld2
 lastbd2i	=lastbld2
 lastbd2p	=lastbld2
 lastbd2t	=lastbld2
-lastblad	-	neogeo	2	8	4	c:p7;m:p8;6:p9
+lastblad	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Light Slash|Heavy Slash|Kick|Deflect	names=thimsy
 lastblada	=lastblad
 lastbladh	=lastblad
-lastbld2	-	neogeo	2	8	4	c:p7;m:p8;6:p9
+lastbld2	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Light Slash|Heavy Slash|Kick|Deflect	names=thimsy
 lastbldi	=lastblad
 lastbldp	=lastblad
 lastblsp	=lastblad
@@ -4358,7 +4358,7 @@ luplup	=suplup
 luplup10	=suplup
 luplup29	=suplup
 lvgirl94	-	stick	2	4	3	c:p12;m:p12;6:p13	||Score Line (cheat)
-lwings	-	stick	2	8	2	c:p3;m:p3;6:p4
+lwings	-	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Bomb	names=thimsy
 lwingsa	=lwings
 lwingsb	=lwings
 lwingsj	=lwings
@@ -4462,7 +4462,7 @@ marble5	=marble
 marblmd2	-	stick	2	8	1	c:p1;m:p1;6:p2
 marineb	-	stick	2	8	1	c:p1;m:p1;6:p2	Fire
 mariner	-	stick	2	8	2	c:p3;m:p3;6:p4
-mario	-	stick	2	2	1	c:p1;m:p1;6:p2
+mario	-	stick	2	2	1	c:p1;m:p1;6:p2	Jump	names=thimsy
 mariobl	=mario
 mariobla	=mario
 mariof	=mario
@@ -4603,7 +4603,7 @@ mikie	-	stick	2	4	2	c:p3;m:p3;6:p4
 mikiehs	=mikie
 mikiej	=mikie
 mikiek	=mikie
-milliped	-	trackball	2	8	1	c:p1;m:p1;6:p2		l_x=Trackball X;l_y=Trackball Y
+milliped	-	trackball	2	8	1	c:p1;m:p1;6:p2	Shoot	l_x=Trackball X;l_y=Trackball Y;names=thimsy
 mimonkey	-	stick	2	8	2	c:p3;m:p3;6:p4
 mimonsco	=mimonkey
 mimonscr	=mimonkey
@@ -4778,7 +4778,7 @@ mpumpkin	-	analog	2		3	c:p12;m:p12;6:p13	Kitty|Keroppi|Badtz-Maru	l_x=Wheel
 mraker	-	stick	2	8	2	c:p3;m:p3;6:p4
 mranger	=mpatrol
 mrdig	-	stick	2	8	4	c:p5;m:p5;6:p6
-mrdo	-	stick	2	4	1	c:p1;m:p1;6:p2
+mrdo	-	stick	2	4	1	c:p1;m:p1;6:p2	Throw	names=thimsy
 mrdobl	=mrdo
 mrdofabr	=mrdo
 mrdofix	=mrdo
@@ -4857,9 +4857,9 @@ mshvsfu1	=mshvsf
 mshvsfu1d	=mshvsf
 msisaac	-	stick	2	8	2	c:p3;m:p3;6:p4
 mslider	-	stick	2	8	3	c:p12;m:p12;6:p13
-mslug	-	neogeo	2	8	4	c:p7;m:p8;6:p9
+mslug	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Shoot|Jump|Grenade|	names=thimsy
 mslug1v2	=mslug
-mslug2	-	neogeo	2	8	4	c:p7;m:p8;6:p9
+mslug2	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Shoot|Jump|Grenade|	names=thimsy
 mslug2ct	=mslug2
 mslug2dd	=mslug2
 mslug2dg	=mslug2
@@ -4869,7 +4869,7 @@ mslug2p	=mslug2
 mslug2r	=mslug2
 mslug2t	=mslug2
 mslug2unity	=mslug2
-mslug3	-	neogeo	2	8	4	c:p7;m:p8;6:p9
+mslug3	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Shoot|Jump|Grenade|	names=thimsy
 mslug3a	=mslug3
 mslug3b6	=mslug3
 mslug3c	=mslug3
@@ -4894,7 +4894,7 @@ mslug3unity	=mslug3
 mslug3v	=mslug3
 mslug3x	-	neogeo	1		4	c:p7;m:p8;6:p9
 mslug3zh	=mslug3
-mslug4	-	neogeo	2	8	4	c:p7;m:p8;6:p9
+mslug4	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Shoot|Jump|Grenade|	names=thimsy
 mslug4a	=mslug4
 mslug4ar	=mslug4
 mslug4c	=mslug4
@@ -4908,7 +4908,7 @@ mslug4lq	=mslug4
 mslug4lw	=mslug4
 mslug4q	=mslug4
 mslug4unity	=mslug4
-mslug5	-	neogeo	2	8	4	c:p7;m:p8;6:p9
+mslug5	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Shoot|Jump|Grenade|	names=thimsy
 mslug5ae	=mslug5
 mslug5ar	=mslug5
 mslug5b	=mslug5
@@ -4940,7 +4940,7 @@ mslugfc2	=mslug
 mslugfs	=mslug
 mslugqy	=mslug
 mslugunity	=mslug
-mslugx	-	neogeo	2	8	4	c:p7;m:p8;6:p9
+mslugx	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Shoot|Jump|Grenade|	names=thimsy
 mslugx2r	=mslugx
 mslugxc1	=mslugx
 mslugxc2	=mslugx
@@ -5153,7 +5153,7 @@ nebulray	-	stick	2	8	3	c:p12;m:p12;6:p13
 nebulrayj	=nebulray
 nebulrayp	=nebulray
 neckneck	-	buttons	2		6	c:p14;m:p15;6:sf6	Horse 1|Horse 2|Horse 3|Horse 4|Horse 5|Horse 6
-nemesis	-	stick	2	8	3	c:p12;m:p12;6:p13
+nemesis	-	stick	2	8	3	c:p12;m:p12;6:p13	Power-Up|Missile|Shoot	names=thimsy
 nemesisuk	=nemesis
 nemo	-	stick	2	8	3	c:p12;m:p12;6:p13	Attack|Jump|
 nemoj	=nemo
@@ -5595,7 +5595,7 @@ perestro	-	stick	2	4	2	c:p3;m:p3;6:p4
 perestrof	=perestro
 perfrman	-	stick	2	8	2	c:p3;m:p3;6:p4
 perfrmanu	=perfrman
-pestplce	mario	stick	2	4	1	c:p1;m:p1;6:p2
+pestplce	mario	stick	2	4	1	c:p1;m:p1;6:p2	Jump	names=thimsy
 peterpak	-	stick	2	8	3	c:p12;m:p12;6:p13	Left Throw/P1 Start|Right Throw/P2 Start|Jump
 pettanp	=banbam
 pfghtj	=sgemf
@@ -5750,12 +5750,12 @@ ponpoko	-	stick	2	4	1	c:p1;m:p1;6:p2
 ponpokov	=ponpoko
 poosho	-	stick	2	8	4	c:p5;m:p5;6:p6
 pootan	=pooyan
-pooyan	-	stick	2		1	c:p1;m:p1;6:p2
+pooyan	-	stick	2		1	c:p1;m:p1;6:p2	Shoot	names=thimsy
 pooyans	=pooyan
 pop_hh	=hardhead
 popbingo	-	stick	2	8	4	c:p5;m:p5;6:p6
 popbounc	-	neogeo	2	8	3	c:p135;m:p136;6:p137		l_x=Paddle
-popeye	-	stick	2	4	1	c:p1;m:p1;6:p2
+popeye	-	stick	2	4	1	c:p1;m:p1;6:p2	Punch	names=thimsy
 popeyeb3	=popeye
 popeyebl	=popeye
 popeyef	=popeye
@@ -6031,8 +6031,8 @@ raflesiau	=raflesia
 ragnagrd	-	neogeo	2	8	4	c:p7;m:p8;6:p9
 ragtime	=boogwing
 ragtimea	=boogwing
-raiden	-	stick	2	8	2	c:p3;m:p3;6:p4
-raiden2	-	stick	2	8	2	c:p3;m:p3;6:p4
+raiden	-	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Bomb	names=thimsy
+raiden2	-	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Bomb	names=thimsy
 raiden2au	=raiden2
 raiden2dx	=raiden2
 raiden2e	=raiden2
@@ -6084,7 +6084,7 @@ rallybik	-	stick	2	8	2	c:p3;m:p3;6:p4
 rallych	=trally
 rallys	=spectar
 rallysa	=spectar
-rallyx	-	stick	2	4	1	c:p1;m:p1;6:p2
+rallyx	-	stick	2	4	1	c:p1;m:p1;6:p2	Smoke	names=thimsy
 rallyxa	=rallyx
 rallyxeg	=rallyx
 rallyxm	=rallyx
@@ -6093,8 +6093,8 @@ rallyxtd	=rallyx
 rambo3	-	trackball	2	8	2	c:p3;m:p3;6:p4		l_x=Trackball X;l_y=Trackball Y
 rambo3p	rambo3	stick	2	8	2	c:p3;m:p3;6:p4
 rambo3u	=rambo3
-rampage	-	stick	3	8	2	c:p3;m:p3;6:p4
-rampage2	rampage	stick	2	8	2	c:p3;m:p3;6:p4
+rampage	-	stick	3	8	2	c:p3;m:p3;6:p4	Punch|Jump	names=thimsy
+rampage2	rampage	stick	2	8	2	c:p3;m:p3;6:p4	Punch|Jump	names=thimsy
 rampart	-	trackball	3		2	c:p3;m:p3;6:p4		l_x=Trackball X;l_y=Trackball Y
 rampart2p	rampart	stick	3	8	2	c:p3;m:p3;6:p4
 rampart2pa	rampart	stick	3	8	2	c:p3;m:p3;6:p4
@@ -6128,7 +6128,7 @@ rbff2k	=rbff2
 rbffspbs	=rbffspec
 rbffspec	-	neogeo	2	8	4	c:p7;m:p8;6:p9
 rbffspeck	=rbffspec
-rbisland	-	stick	2	2	2	c:p3;m:p3;6:p4
+rbisland	-	stick	2	2	2	c:p3;m:p3;6:p4	Shoot|Jump	names=thimsy
 rbislande	-	stick	2	2	2	c:p3;m:p3;6:p4
 rbislando	=rbisland
 rbtapper	=tapper
@@ -6390,8 +6390,8 @@ rthunder0	=rthunder
 rthunder1	=rthunder
 rthunder2	=rthunder
 rthundera	=rthunder
-rtype	-	stick	2	8	4	c:p5;m:p5;6:p6
-rtype2	-	stick	2	8	4	c:p5;m:p5;6:p6
+rtype	-	stick	2	8	4	c:p5;m:p5;6:p6	Shoot|Force||	names=thimsy
+rtype2	-	stick	2	8	4	c:p5;m:p5;6:p6	Shoot|Force||	names=thimsy
 rtype2j	=rtype2
 rtype2jc	=rtype2
 rtype2m82b	=rtype2
@@ -6428,9 +6428,9 @@ ryukendnb	=shadoww
 ryukyu	-	stick	2	8	2	c:p3;m:p3;6:p4
 ryukyua	=ryukyu
 ryukyud	=ryukyu
-s1945	-	stick	2	8	3	c:p12;m:p12;6:p13
+s1945	-	stick	2	8	3	c:p12;m:p12;6:p13	Shoot|Bomb|	names=thimsy
 s1945a	=s1945
-s1945ii	-	stick	2	8	2	c:p3;m:p3;6:p4
+s1945ii	-	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Bomb	names=thimsy
 s1945iii	-	stick	2	8	3	c:p12;m:p12;6:p13
 s1945j	=s1945
 s1945k	=s1945
@@ -6496,21 +6496,21 @@ samsh5bs	=samsho5
 samsh5fd	=samsho5
 samsh5fe	=samsh5sp
 samsh5pf	=samsh5sp
-samsh5sp	-	neogeo	2	8	4	c:p7;m:p8;6:p9
+samsh5sp	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Light Slash|Medium Slash|Heavy Slash|Kick	names=thimsy
 samsh5sph	=samsh5sp
 samsh5spho	=samsh5sp
-samsho	-	neogeo	2	8	4	c:p7;m:p8;6:p9
-samsho2	-	neogeo	2	8	4	c:p7;m:p8;6:p9
+samsho	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Light Slash|Medium Slash|Light Kick|Medium Kick	names=thimsy
+samsho2	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Light Slash|Medium Slash|Light Kick|Medium Kick	names=thimsy
 samsho2k	=samsho2
 samsho2ka	=samsho2
 samsho2pe	=samsho2
 samsho2t	=samsho2
-samsho3	-	neogeo	2	8	4	c:p7;m:p8;6:p9
+samsho3	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Light Slash|Medium Slash|Heavy Slash|Kick	names=thimsy
 samsho3en	=samsho3
 samsho3h	=samsho3
-samsho4	-	neogeo	2	8	4	c:p7;m:p8;6:p9
+samsho4	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Light Slash|Medium Slash|Heavy Slash|Kick	names=thimsy
 samsho4k	=samsho4
-samsho5	-	neogeo	2	8	4	c:p7;m:p8;6:p9
+samsho5	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Light Slash|Medium Slash|Heavy Slash|Kick	names=thimsy
 samsho5a	=samsho5
 samsho5b	=samsho5
 samsho5h	=samsho5
@@ -6601,7 +6601,7 @@ scin	=sci
 scion	-	stick	2	8	2	c:p3;m:p3;6:p4
 scionc	=scion
 sciu	=sci
-scobra	-	stick	2	8	2	c:p3;m:p3;6:p4
+scobra	-	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Bomb	names=thimsy
 scobrab	=scobra
 scobrae	=scobra
 scobrae2	=scobra
@@ -6619,7 +6619,7 @@ scorpionmc	scorpion	stick	2	8	0	c:p16;m:p16;6:p16
 scotrsht	-	stick	2	8	1	c:p1;m:p1;6:p2
 scramb2	=scramble
 scramblb	=scramble
-scramble	-	stick	2	8	2	c:p3;m:p3;6:p4
+scramble	-	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Bomb	names=thimsy
 scramblebb	=scramble
 scramblebf	=scramble
 scrambler	=scramble
@@ -7030,7 +7030,7 @@ shimpactp4	=shimpact
 shimpactp5	=shimpact
 shimpactp6	=shimpact
 shinfz	-	stick	2	8	2	c:p3;m:p3;6:p4
-shinobi	-	stick	2	8	3	c:p12;m:p12;6:p13
+shinobi	-	stick	2	8	3	c:p12;m:p12;6:p13	Magic|Attack|Jump	names=thimsy
 shinobi1	=shinobi
 shinobi1d	=shinobi
 shinobi2	=shinobi
@@ -7233,7 +7233,7 @@ snowbro2b	=snowbro2
 snowbro2b2	=snowbro2
 snowbro2ny	=snowbro2
 snowbro3	-	stick	2	8	3	c:p12;m:p12;6:p13
-snowbros	-	stick	2	8	3	c:p12;m:p12;6:p13
+snowbros	-	stick	2	8	3	c:p12;m:p12;6:p13	Jump|Shoot|	names=thimsy
 snowbrosa	=snowbros
 snowbrosb	=snowbros
 snowbrosc	=snowbros
@@ -7264,7 +7264,7 @@ soniccar	-	twinstick	1	2	4	c:p5;m:p5;6:p6
 sonicfgt	-	stick	1	2	3	c:p12;m:p12;6:p13
 sonicfgtj	=sonicfgt
 sonicp	=sonic
-sonicwi	=aerofgt
+sonicwi	aerofgt	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Bomb	names=thimsy
 sonicwi2	-	neogeo	2	8	4	c:p7;m:p8;6:p9
 sonicwi3	-	neogeo	2	8	4	c:p7;m:p8;6:p9
 sonofphx	=repulse
@@ -7521,19 +7521,19 @@ ssprintf	=ssprint
 ssprintg	=ssprint
 ssprintg1	=ssprint
 ssprints	=ssprint
-ssriders	-	stick	4	8	2	c:p3;m:p3;6:p4
-ssridersabd	ssriders	stick	2	8	2	c:p3;m:p3;6:p4
+ssriders	-	stick	4	8	2	c:p3;m:p3;6:p4	Shoot|Jump	names=thimsy
+ssridersabd	ssriders	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Jump	names=thimsy
 ssridersadd	=ssriders
 ssriderseaa	=ssriders
-ssridersebc	ssriders	stick	2	8	2	c:p3;m:p3;6:p4
-ssridersebd	ssriders	stick	2	8	2	c:p3;m:p3;6:p4
+ssridersebc	ssriders	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Jump	names=thimsy
+ssridersebd	ssriders	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Jump	names=thimsy
 ssridershs	=ssriders
 ssridersjac	=ssriders
 ssridersjad	=ssriders
-ssridersjbd	ssriders	stick	2	8	2	c:p3;m:p3;6:p4
+ssridersjbd	ssriders	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Jump	names=thimsy
 ssridersuab	=ssriders
 ssridersuac	=ssriders
-ssridersubc	ssriders	stick	2	8	2	c:p3;m:p3;6:p4
+ssridersubc	ssriders	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Jump	names=thimsy
 ssridersuda	=ssriders
 ssrj	-	driving	2		2	c:p3;m:p3;6:p4
 sstarcrs	=mooncrst
@@ -7704,7 +7704,7 @@ suzuk8h2	-	driving	2		3	c:p62;m:p62;6:p62	Brake|Accelerator|Gear Shift	l_x=Steer
 suzuk8h2j	=suzuk8h2
 suzuka8h	-	driving	2		3	c:p62;m:p62;6:p62	Brake|Accelerator|Gear Shift	l_x=Steering
 suzuka8hj	=suzuka8h
-svc	-	neogeo	2	8	4	c:p7;m:p8;6:p9
+svc	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Light Punch|Light Kick|Heavy Punch|Heavy Kick	names=thimsy
 svcboot	=svc
 svcfd	=svc
 svcpcb	-	neogeo	2	8	4	c:p5;m:p5;6:p6
@@ -7961,13 +7961,13 @@ thunderxj	=thunderx
 thundfox	-	stick	2	8	3	c:p12;m:p12;6:p13
 thundfoxj	=thundfox
 thundfoxu	=thundfox
-tigerh	-	stick	2	8	2	c:p3;m:p3;6:p4
+tigerh	-	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Bomb	names=thimsy
 tigerhb1	=tigerh
 tigerhb2	=tigerh
 tigerhb3	=tigerh
 tigerhbt	=tigerh
 tigerhj	=tigerh
-tigeroad	-	stick	2	8	2	c:p3;m:p3;6:p4
+tigeroad	-	stick	2	8	2	c:p3;m:p3;6:p4	Attack|Jump	names=thimsy
 tigeroadb	=tigeroad
 tigeroadba	=tigeroad
 tigeroadu	=tigeroad
@@ -7981,7 +7981,7 @@ timekill121a	=timekill
 timekill131	=timekill
 timekill132i	=timekill
 timelimt	-	stick	1	4	1	c:p1;m:p1;6:p2
-timeplt	-	stick	2	8	1	c:p1;m:p1;6:p2
+timeplt	-	stick	2	8	1	c:p1;m:p1;6:p2	Shoot	names=thimsy
 timeplta	=timeplt
 timepltc	=timeplt
 timescan	-	stick	2		2	c:p3;m:p3;6:p4
@@ -8004,20 +8004,20 @@ tkdensho	-	stick	2	8	4	c:p31;m:p31;6:p31
 tkdenshoa	=tkdensho
 tknight	=wildfang
 tmht	=tmnt
-tmht22pe	tmnt2	stick	2	8	2	c:p3;m:p3;6:p4
-tmht24pe	tmnt2	stick	2	8	2	c:p3;m:p3;6:p4
-tmht2p	tmnt	stick	2	8	2	c:p3;m:p3;6:p4
-tmht2pa	tmnt	stick	2	8	2	c:p3;m:p3;6:p4
+tmht22pe	tmnt2	stick	2	8	2	c:p3;m:p3;6:p4	Attack|Jump	names=thimsy
+tmht24pe	tmnt2	stick	2	8	2	c:p3;m:p3;6:p4	Attack|Jump	names=thimsy
+tmht2p	tmnt	stick	2	8	2	c:p3;m:p3;6:p4	Attack|Jump	names=thimsy
+tmht2pa	tmnt	stick	2	8	2	c:p3;m:p3;6:p4	Attack|Jump	names=thimsy
 tmhta	=tmnt
 tmhtb	=tmnt
-tmnt	-	stick	4	8	2	c:p3;m:p3;6:p4
-tmnt2	-	stick	4	8	2	c:p3;m:p3;6:p4
-tmnt22pu	tmnt2	stick	2	8	2	c:p3;m:p3;6:p4
-tmnt24pu	tmnt2	stick	2	8	2	c:p3;m:p3;6:p4
+tmnt	-	stick	4	8	2	c:p3;m:p3;6:p4	Attack|Jump	names=thimsy
+tmnt2	-	stick	4	8	2	c:p3;m:p3;6:p4	Attack|Jump	names=thimsy
+tmnt22pu	tmnt2	stick	2	8	2	c:p3;m:p3;6:p4	Attack|Jump	names=thimsy
+tmnt24pu	tmnt2	stick	2	8	2	c:p3;m:p3;6:p4	Attack|Jump	names=thimsy
 tmnt2a	=tmnt2
 tmnt2o	=tmnt2
-tmnt2pj	tmnt	stick	2	8	2	c:p3;m:p3;6:p4
-tmnt2po	tmnt	stick	2	8	2	c:p3;m:p3;6:p4
+tmnt2pj	tmnt	stick	2	8	2	c:p3;m:p3;6:p4	Attack|Jump	names=thimsy
+tmnt2po	tmnt	stick	2	8	2	c:p3;m:p3;6:p4	Attack|Jump	names=thimsy
 tmnta	=tmnt
 tmnti	-	neogeo	1		4	c:p7;m:p8;6:p9
 tmntia	=tmnti
@@ -8600,7 +8600,7 @@ wbmljo	=wbml
 wbmljod	=wbml
 wbmlvc	=wbml
 wbmlvcd	=wbml
-wboy	-	stick	2	2	2	c:p3;m:p3;6:p4
+wboy	-	stick	2	2	2	c:p3;m:p3;6:p4	Attack|Jump	names=thimsy
 wboy2	=wboy
 wboy2u	=wboy
 wboy3	=wboy
@@ -8609,8 +8609,8 @@ wboy5	=wboy
 wboy6	=wboy
 wboyblt	=wboy
 wboyo	=wboy
-wboysys2	=wboy
-wboysys2a	=wboy
+wboysys2	wboy	stick	2	2	2	c:p3;m:p3;6:p4	Jump|Attack	names=thimsy
+wboysys2a	wboy	stick	2	2	2	c:p3;m:p3;6:p4	Jump|Attack	names=thimsy
 wboyu	=wboy
 wboyub	=wboy
 wcbowl	-	trackball	4		2	c:p3;m:p3;6:p4		l_x=Trackball X;l_y=Trackball Y
@@ -8850,13 +8850,13 @@ xmcotar1	=xmcota
 xmcotar1d	=xmcota
 xmcotatag	=xmcota
 xmcotau	=xmcota
-xmen	-	stick	4	8	3	c:p12;m:p12;6:p13
-xmen2pa	xmen	stick	2	8	3	c:p12;m:p12;6:p13
-xmen2pe	xmen	stick	2	8	3	c:p12;m:p12;6:p13
-xmen2pj	xmen	stick	2	8	3	c:p12;m:p12;6:p13
-xmen2pu	xmen	stick	2	8	3	c:p12;m:p12;6:p13
-xmen6p	xmen	stick	6	8	3	c:p12;m:p12;6:p13
-xmen6pu	xmen	stick	6	8	3	c:p12;m:p12;6:p13
+xmen	-	stick	4	8	3	c:p12;m:p12;6:p13	Attack|Jump|Special	names=thimsy
+xmen2pa	xmen	stick	2	8	3	c:p12;m:p12;6:p13	Attack|Jump|Special	names=thimsy
+xmen2pe	xmen	stick	2	8	3	c:p12;m:p12;6:p13	Attack|Jump|Special	names=thimsy
+xmen2pj	xmen	stick	2	8	3	c:p12;m:p12;6:p13	Attack|Jump|Special	names=thimsy
+xmen2pu	xmen	stick	2	8	3	c:p12;m:p12;6:p13	Attack|Jump|Special	names=thimsy
+xmen6p	xmen	stick	6	8	3	c:p12;m:p12;6:p13	Attack|Jump|Special	names=thimsy
+xmen6pu	xmen	stick	6	8	3	c:p12;m:p12;6:p13	Attack|Jump|Special	names=thimsy
 xmena	=xmen
 xmenaa	=xmen
 xmenj	=xmen
@@ -8939,7 +8939,7 @@ yuyugogo	-	buttons	2		5	c:p28;m:p29;6:p30
 zarzon	=satansat
 zaviga	-	stick	2	8	2	c:p3;m:p3;6:p4
 zavigaj	=zaviga
-zaxxon	-	stick	2	8	1	c:p1;m:p1;6:p2
+zaxxon	-	stick	2	8	1	c:p1;m:p1;6:p2	Shoot	names=thimsy
 zaxxon2	=zaxxon
 zaxxon3	=zaxxon
 zaxxonb	=zaxxon

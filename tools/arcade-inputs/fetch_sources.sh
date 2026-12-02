@@ -4,11 +4,11 @@
 # only, never during an AOSP build; nothing is run, the files are read as data.
 #
 # Usage: tools/arcade-inputs/fetch_sources.sh [OUT]   (OUT defaults to work/arcade-inputs, never
-# committed). Then:
-#   python3 tools/arcade-inputs/merge.py mamearcade work/arcade-inputs mods/buttonmap-arcade/mame.tsv
-#   python3 tools/arcade-inputs/merge.py mame2003_plus work/arcade-inputs mods/buttonmap-arcade/mame2003_plus.tsv
+# committed). Then, fbneo first (the MAME tables' names=fbneo marks read the fbneo.tsv beside them):
 #   tools/arcade-inputs/fbneo/build_fbneo_dump.sh work/arcade-inputs   (compiles FBNeo: never during an AOSP build)
 #   python3 tools/arcade-inputs/merge.py fbneo work/arcade-inputs mods/buttonmap-arcade/fbneo.tsv
+#   python3 tools/arcade-inputs/merge.py mamearcade work/arcade-inputs mods/buttonmap-arcade/mame.tsv
+#   python3 tools/arcade-inputs/merge.py mame2003_plus work/arcade-inputs mods/buttonmap-arcade/mame2003_plus.tsv
 # (add --cores DIR, a folder with the locked core zips, to fill #soSha256).
 #
 # A pin changes with the core lock: put the new commit in pins.txt and the new files' hashes here.
@@ -45,6 +45,16 @@ fi
 git -C "$OUT/mamesrc" sparse-checkout set --no-cone "/src/mame/**" "/src/emu/inpttype.ipp"
 git -C "$OUT/mamesrc" -c advice.detachedHead=false checkout -q "$MAME_TAG_COMMIT"
 [[ "$(git -C "$OUT/mamesrc" rev-parse HEAD)" == "$MAME_TAG_COMMIT" ]] || { echo "mamesrc is not $MAME_TAG" >&2; exit 1; }
+
+# MAME 2003-Plus's drivers at its pin, for where it reads each button (mame078_ports.py; no name is
+# read from them, D5): a sparse clone of src/drivers (about 35 MB), checked by the commit.
+# FinalBurn Neo's source (fbneo/, for fbneo_src.py) is the clone fbneo/build_fbneo_dump.sh makes.
+if [[ ! -d "$OUT/m2003src/.git" ]]; then
+  git clone -q --filter=blob:none --no-checkout https://github.com/libretro/mame2003-plus-libretro "$OUT/m2003src"
+fi
+git -C "$OUT/m2003src" sparse-checkout set --no-cone "/src/drivers/**"
+git -C "$OUT/m2003src" -c advice.detachedHead=false checkout -q "$M2003_COMMIT"
+[[ "$(git -C "$OUT/m2003src" rev-parse HEAD)" == "$M2003_COMMIT" ]] || { echo "m2003src is not $M2003_COMMIT" >&2; exit 1; }
 
 for entry in "${FILES[@]}"; do
   IFS='|' read -r name url sha <<<"$entry"

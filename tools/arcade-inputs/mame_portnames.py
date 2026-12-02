@@ -192,6 +192,7 @@ class Port:
 class Field:
     def __init__(self, mask, kind, name=None):
         self.mask, self.kind, self.name, self.player, self.cond = mask, kind, name, None, False
+        self.cocktail = False   # PORT_COCKTAIL: the other side of a cocktail cabinet
 
 
 class Evaluator:
@@ -248,6 +249,9 @@ class Evaluator:
         elif name == "PORT_CONDITION":
             if self.last is not None:
                 self.last.cond = True
+        elif name == "PORT_COCKTAIL":
+            if self.last is not None:
+                self.last.cocktail = True
         elif name.startswith("PORT_") or name.startswith("IPT_"):
             return
         else:
@@ -285,18 +289,30 @@ def clean_name(name):
     return name[:40]
 
 
-def player1(ports):
-    """Player 1's buttons {k: [names]}, pedals {type: name}, analog types, from evaluated ports."""
+# Player 1's joystick, coin and start: where they are read anchors merge.py's position check
+# (button_order.py), which ties another emulator's input bytes to MAME's ports.
+WHERE_KINDS = {"IPT_JOYSTICK_UP": "up", "IPT_JOYSTICK_DOWN": "down", "IPT_JOYSTICK_LEFT": "left",
+               "IPT_JOYSTICK_RIGHT": "right", "IPT_COIN1": "coin", "IPT_START1": "start"}
+
+
+def player1(ports, bits=None):
+    """Player 1's buttons {k: [names]}, pedals {type: name}, analog types, from evaluated ports. With
+    bits (a dict), also where each button and P1's joystick, coin and start are read (not the
+    cocktail side): bits[k] = {(port tag, mask)}, bits["up"] ..."""
     buttons, pedals, analog = {}, {}, set()
-    for port in ports.values():
+    for tag, port in ports.items():
         for f in port.fields:
             if f.player not in (None, 1):
                 continue
             if f.name and OTHER_PLAYER.match(f.name.strip()):
                 continue
+            if bits is not None and f.kind in WHERE_KINDS and not f.cocktail:
+                bits.setdefault(WHERE_KINDS[f.kind], set()).add((tag, f.mask))
             m = re.fullmatch(r"IPT_BUTTON(\d+)", f.kind)
             if m:
                 buttons.setdefault(int(m.group(1)), []).append(clean_name(f.name))
+                if bits is not None and not f.cocktail:
+                    bits.setdefault(int(m.group(1)), set()).add((tag, f.mask))
             elif f.kind in ANALOG:
                 analog.add(f.kind)
                 if f.kind in ("IPT_PEDAL", "IPT_PEDAL2"):
@@ -305,7 +321,8 @@ def player1(ports):
 
 
 def summarise(ports):
-    buttons, pedals, analog = player1(ports)
+    bits = {}
+    buttons, pedals, analog = player1(ports, bits)
     labels = []
     top = max(buttons) if buttons else 0
     for k in range(1, top + 1):
@@ -313,8 +330,11 @@ def summarise(ports):
         named = {n for n in names if n}
         # Two fields for one button with different names (conditions, bad includes): not sure.
         labels.append(named.pop() if len(named) == 1 else "")
+    # Where MAME reads each button (port tag, mask), and P1's joystick, coin and start: merge.py's
+    # position checks (FinalBurn Neo's names, Thimsy's names under another core), never shipped.
     return {"highest": top, "count": len(buttons), "labels": labels, "pedals": pedals,
-            "analog": sorted(analog)}
+            "analog": sorted(analog),
+            "bits": {k: sorted(v, key=lambda tm: (tm[0], tm[1] or 0)) for k, v in bits.items()}}
 
 
 def scan(src_root, sets=None):

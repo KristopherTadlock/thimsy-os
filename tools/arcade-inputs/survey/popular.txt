@@ -1,0 +1,15 @@
+# Popular arcade sets for names_coverage.py (arcade_controls_plan.md §15.1, §15.6): the titles a
+# player is most likely to try first, by parent set name. A survey list, not shipped.
+# Fighters (Capcom, Midway, SNK, others)
+sf2 sf2ce ssf2t sfa sfa2 sfa3 sfiii sfiii3 xmcota msh xmvsf mshvsf mvsc vsav dstlk jojo
+mk mk2 mk3 umk3 kinst
+kof94 kof97 kof98 kof2002 samsho2 garou rbff2 lastblad
+# Neo Geo action
+mslug mslug2 mslugx mslug3
+# Beat-em-ups
+tmnt tmnt2 simpsons xmen ssriders ffight captcomm dino punisher knights avsp ddtod
+ddragon ddragon2 goldnaxe gauntlet
+# Platform and shooting
+bublbobl snowbros 1942 1943 19xx 1944 rtype gradius ddonpach gng
+# Classics, driving, sports
+dkong pacman galaga defender robotron asteroid outrun nbajam
