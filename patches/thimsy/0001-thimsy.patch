@@ -82694,10 +82694,10 @@ index 00000000000..ebe54c26db2
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/arcade_terms.txt b/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/arcade_terms.txt
 new file mode 100644
-index 00000000000..f237aca40f5
+index 00000000000..d6222ab168f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/arcade_terms.txt
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,140 @@
 +# The arcade labels Nano translates (arcade_controls_plan.md §7.8): tools/arcade-inputs/merge.py
 +# terms writes the labels used by 15 or more games of game classes in the arcade tables (no gambling,
 +# mahjong or keypad sets), and a fixed vocabulary.
@@ -82730,8 +82730,10 @@ index 00000000000..f237aca40f5
 +Enter
 +Face Left
 +Face Right
++Fierce Punch
 +Fire
 +Foot Pedal
++Forward Kick
 +Game Select
 +Gas Pedal
 +Gear
@@ -82752,6 +82754,7 @@ index 00000000000..f237aca40f5
 +Horn
 +Hyperspace
 +Jab
++Jab Punch
 +Jump
 +Kick
 +Lasers
@@ -82787,12 +82790,14 @@ index 00000000000..f237aca40f5
 +Rotate (digital)
 +Rotate Left
 +Rotate Right
++Roundhouse Kick
 +Run
 +Select
 +Service
 +Shift Down
 +Shift Up
 +Shoot
++Short Kick
 +Shot
 +Smart Bomb
 +Special
@@ -165724,7 +165729,7 @@ index 00000000000..25782625c3c
 +umk3	-	stick	2	8	6	on:mk;off:std	High Punch|Block|High Kick|Low Punch|Low Kick|Run
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/mame2003_plus.tsv b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/mame2003_plus.tsv
 new file mode 100644
-index 00000000000..50dea823506
+index 00000000000..dbae80b36cf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/mame2003_plus.tsv
 @@ -0,0 +1,19 @@
@@ -165745,7 +165750,7 @@ index 00000000000..50dea823506
 +kof98	-	neogeo	2	8	4	dev
 +mk2	-	stick	2	8	6	dev	High Punch|Block|High Kick|Low Punch|Low Kick|Block 2
 +outrun	-	analog	1	0	1	dev
-+sf2	-	stick	2	8	6	dev	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
++sf2	-	stick	2	8	6	dev	Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick
 +sf2ua	=sf2
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/armsx2/partial/data/data/com.armsx2/shared_prefs/ARMSX2.xml b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/armsx2/partial/data/data/com.armsx2/shared_prefs/ARMSX2.xml
 new file mode 100644
@@ -172254,10 +172259,10 @@ index 00000000000..8d8a9e8b86a
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapArcade_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapArcade_test.cpp
 new file mode 100644
-index 00000000000..f6d46317865
+index 00000000000..3e73cda457b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapArcade_test.cpp
-@@ -0,0 +1,710 @@
+@@ -0,0 +1,711 @@
 +// The button map's arcade tables (NanoButtonMapArcade): the bounded binary search over a sorted
 +// table, one "=parent" step, the refusals, and each core's RetroPad -> game button layout. The
 +// fixtures (test/fixtures/buttonmap/arcade) are excerpts of the tables tools/arcade-inputs writes
@@ -172737,7 +172742,8 @@ index 00000000000..f6d46317865
 +    EXPECT_EQ("3x Punch", n["l2"]);
 +    EXPECT_EQ("Weak Punch", n["y"]);
 +    n = names("mame2003_plus.tsv", "sf2", "mame2003_plus", 769, false);
-+    EXPECT_EQ("Weak Punch", n["y"]);
++    EXPECT_EQ("Jab Punch", n["y"]);   // MAME 2003-Plus keeps Capcom's names (no CANON groups)
++    EXPECT_EQ("Fierce Punch", n["l"]);
 +    // A count only ("~26": positions not known) names its first buttons by number; a bad layout nothing.
 +    n = names("mame.tsv", "mjsister", "mamearcade", 1, false);
 +    EXPECT_EQ("Button 1", n["b"]);
@@ -173553,10 +173559,10 @@ index 00000000000..35f7d6c0a71
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..47de75af219
+index 00000000000..6fdeb1991f3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,1920 @@
+@@ -0,0 +1,1921 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -175188,7 +175194,7 @@ index 00000000000..47de75af219
 +    const ReaderEnv e = arcadeEnv(t, {{kArcCfg + "/MAME/MAME.opt", "mame_buttons_profiles = \"enabled\"\n"}});
 +    MapResult r = build(e, game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/sf2.zip"), pad, cat());
 +    // MAME's Jab / Strong / Fierce names, as the tables' CANON names them (one name per button in
-+    // every core: MAME's "Strong Punch" is the medium punch).
++    // MAME and FinalBurn Neo: MAME's "Strong Punch" is the medium punch).
 +    EXPECT_EQ("Weak Punch", nameOf(r, "btn-1"));
 +    EXPECT_EQ("Medium Punch", nameOf(r, "btn-2"));
 +    EXPECT_EQ("Strong Kick", nameOf(r, "btn-6"));
@@ -175202,9 +175208,10 @@ index 00000000000..47de75af219
 +    EXPECT_EQ("Accelerate", nameOf(r, "pedal-gas"));
 +    EXPECT_EQ("L2", m["pedal-brake"]);
 +    EXPECT_EQ(0u, m.count("btn-4"));
-+    // The same names for MAME 2003-Plus (D5: MAME 0.289's, by set name).
++    // MAME 2003-Plus: MAME 0.289's names by set name (D5), with Capcom's Jab / Strong / Fierce, as the
++    // core itself names them in RetroArch's Controls menu (merge.py's CANON groups skip this table).
 +    r = build(e, game("retroarch", "arcade", "mame2003_plus", "/storage/emulated/0/ROMs/arcade/sf2.zip"), pad, cat());
-+    EXPECT_EQ("Weak Punch", nameOf(r, "btn-1"));
++    EXPECT_EQ("Jab Punch", nameOf(r, "btn-1"));
 +    // A game without names keeps the drawing's.
 +    r = build(e, game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/1942.zip"), pad, cat());
 +    const Row* b1 = rowFor(r, "btn-1");

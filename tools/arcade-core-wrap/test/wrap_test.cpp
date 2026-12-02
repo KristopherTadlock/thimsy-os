@@ -135,15 +135,14 @@ void spit(const std::string& p, const std::string& text) { std::ofstream(p, std:
 
 constexpr const char* kName = "mamearcade_libretro_android.so";
 
-// dir/<name> = the wrapper; dir/thimsy-real/<name> = the fake core (copied, or linked to linkTo's).
-std::string install(const std::string& name, bool withCore = true, const std::string& linkTo = std::string()) {
+// dir/<name> = the wrapper; dir/thimsy-real/<name> = a copy of the fake core.
+std::string install(const std::string& name, bool withCore = true) {
     const std::string dir = g_tmp + "/" + name;
     mkdir(dir.c_str(), 0700);
     spit(dir + "/" + kName, slurp(g_wrapper));
     if (withCore) {
         mkdir((dir + "/thimsy-real").c_str(), 0700);
-        if (linkTo.empty()) spit(dir + "/thimsy-real/" + kName, slurp(g_fake));
-        else if (symlink((linkTo + "/thimsy-real/" + kName).c_str(), (dir + "/thimsy-real/" + kName).c_str()) != 0) perror("symlink");
+        spit(dir + "/thimsy-real/" + kName, slurp(g_fake));
     }
     return dir;
 }
@@ -360,17 +359,42 @@ void namesOutliveTheGame() {
     CHECK_EQ("B", pad(0, B));
 }
 
-void oneCoreOneInstance() {
-    // RetroArch's run-ahead second instance: another copy of the wrapper whose core is the same file.
+void runAheadAndReopen() {
+    setenv("THIMSY_ARCADE_TABLES", tables("instance-tables", fakeSize()).c_str(), 1);
+    g_profiles = "disabled";
     const std::string first = install("first");
     Core a = open(first);
     CHECK(a.start("/roms/arcade/sf2.zip"));
-    Core b = open(install("second", true, first));
+    CHECK_EQ("Weak Punch", pad(0, B));
+    // RetroArch's run-ahead second instance (runahead.c, copy_core_to_temp_file, v1.22.2 on Android):
+    // a copy of the wrapper in <cores>/retroarch_temp/ under the same name, no thimsy-real/ beside it.
+    const std::string temp = first + "/retroarch_temp";
+    mkdir(temp.c_str(), 0700);
+    spit(temp + "/" + kName, slurp(g_wrapper));
+    Core b = open(temp);
     CHECK(!b.start("/roms/arcade/sf2.zip"));
     SysInfo info = {};
     b.fn<void (*)(SysInfo*)>("retro_get_system_info")(&info);
     CHECK_EQ("MAME", info.library_name);
-    CHECK(strstr(info.library_version, "in use") != nullptr);
+    CHECK(strstr(info.library_version, "core missing") != nullptr);
+    CHECK_EQ("Weak Punch", pad(0, B));   // the first instance's names are untouched
+    // RetroArch closes the wrapper after every core (and after reading its system info) and opens it
+    // again for the next game. The core may outlive it (here the test's own handle keeps it): the next
+    // wrapper still loads games, reusing it as RetroArch would reuse a bare core.
+    const std::string real = first + "/thimsy-real/" + kName;
+    void* keep = dlopen(real.c_str(), RTLD_NOW | RTLD_LOCAL | RTLD_NOLOAD);
+    CHECK(keep != nullptr);
+    a.fn<void (*)()>("retro_unload_game")();
+    a.fn<void (*)()>("retro_deinit")();
+    dlclose(a.h);
+    void* gone = dlopen((first + "/" + kName).c_str(), RTLD_NOW | RTLD_NOLOAD);
+    CHECK(gone == nullptr);   // the wrapper itself was unloaded (built with -fno-gnu-unique)
+    if (gone) dlclose(gone);
+    g_desc.clear();
+    Core again = open(first);
+    CHECK(again.start("/roms/arcade/sf2.zip"));
+    CHECK_EQ("Weak Punch", pad(0, B));
+    if (keep) dlclose(keep);
     // No core beside the wrapper: no game, and RetroArch still gets an API version.
     Core m = open(install("missing", false));
     CHECK_EQ("1", std::to_string(m.fn<unsigned (*)()>("retro_api_version")()));
@@ -397,7 +421,7 @@ int main(int argc, char** argv) {
     mameCfgMovesPlayerOne();
     leavesTheCoresList();
     namesOutliveTheGame();
-    oneCoreOneInstance();
+    runAheadAndReopen();
     std::string rm = "rm -rf '" + g_tmp + "'";
     if (system(rm.c_str()) != 0) fprintf(stderr, "could not remove %s\n", g_tmp.c_str());
     printf("%d checks, %d failed\n", g_checks, g_failures);

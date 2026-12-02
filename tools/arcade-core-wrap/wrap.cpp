@@ -28,9 +28,13 @@
 //
 // It sends nothing of its own, leaving the core's list, when the table is missing or malformed, the
 // game is not in it, the core is not the build the table was made for (its size is not #soSize), or
-// the core's list is not the generic one (an upstream core that names buttons itself wins). A second
-// copy of this library (RetroArch's run-ahead second instance loads a copy of the core) refuses to
-// load a game while the core is loaded by another copy, so it never shares one core's state.
+// the core's list is not the generic one (an upstream core that names buttons itself wins).
+//
+// RetroArch's run-ahead second instance loads a copy of this file from <cores>/retroarch_temp/
+// (runahead.c, copy_core_to_temp_file, at v1.22.2): no thimsy-real/ beside it, so that copy has no
+// core and loads no game, and RetroArch goes on with one instance. Nothing else refuses: RetroArch
+// closes and reopens this library around every core load, and a core still loaded then is reused,
+// as it would be without the wrapper.
 //
 // Only libretro.h's types are declared here (the libretro API, MIT): no RetroArch or MAME code.
 
@@ -151,7 +155,6 @@ struct List {
 
 std::once_flag g_once;
 void* g_real = nullptr;        // the core's handle, once loaded
-bool g_refused = false;        // another copy of this library has the core: load no game
 Fn g_fn = {};
 std::string g_realPath, g_core;
 retro_environment_t g_env = nullptr;
@@ -198,13 +201,6 @@ void loadReal() {
     const std::string self = info.dli_fname;
     g_realPath = dirOf(self) + "/thimsy-real/" + baseOf(self);
     g_core = coreOf(baseOf(self));
-    // Another copy of this library already has the core (the same file, by any path): a second
-    // dlopen would share its state. Refuse, so RetroArch runs one instance.
-    if (void* other = dlopen(g_realPath.c_str(), RTLD_LAZY | RTLD_LOCAL | RTLD_NOLOAD)) {
-        dlclose(other);
-        g_refused = true;
-        return;
-    }
     g_real = dlopen(g_realPath.c_str(), RTLD_LAZY | RTLD_LOCAL);
     if (!g_real) return;
     bool ok = sym("retro_set_environment", &g_fn.set_environment) &&
@@ -415,7 +411,7 @@ EXPORT void retro_get_system_info(struct retro_system_info* info) {
     if (!i) return;
     memset(i, 0, sizeof(*i));
     i->library_name = "MAME";
-    i->library_version = g_refused ? "(Thimsy: core in use)" : "(Thimsy: core missing)";
+    i->library_version = "(Thimsy: core missing)";
     i->valid_extensions = "";
     i->need_fullpath = true;
 }
@@ -449,7 +445,7 @@ EXPORT void retro_cheat_set(unsigned index, bool enabled, const char* code) {
 }
 EXPORT bool retro_load_game(const struct retro_game_info* game) {
     if (!real()) {
-        say(RETRO_LOG_ERROR, g_refused ? "the core is in use by another instance" : "no core at %s", g_realPath.c_str());
+        say(RETRO_LOG_ERROR, "no core at %s", g_realPath.c_str());
         return false;
     }
     if (!g_fn.load_game(game)) return false;

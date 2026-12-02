@@ -1057,14 +1057,19 @@ then the hotkeys (the universal chords and the emulator's own).
   or "From your remap file". **Gamepad Settings → Buttons → Neo Geo Layout**
   (NEOGEO mini or Classic) picks the Neo Geo layout; **Game Options → Arcade
   Layout** (Auto, Core default, Fight pad) picks it per game.
-- **Descriptive arcade button names (build 44).** The arcade tables use one
-  name per action in all three cores: MAME's Street Fighter names (Jab,
+- **Descriptive arcade button names (build 44).** The arcade tables give the
+  same action the same name: under MAME, MAME's Street Fighter names (Jab,
   Strong, Fierce Punch; Short, Forward, Roundhouse Kick) now read Weak,
-  Medium, Strong Punch and Kick, as in FinalBurn Neo, so "Strong Punch" is the
-  same button whichever core runs the game; placeholder names ("All Attacks
-  (Fake)") and board tags ("mainpcb:") are gone. 131 frequent names (gears,
-  pedals, High / Low Punch and Kick, Turbo, Thrust, Hyperspace, Smart Bomb ...)
-  are translated, up from 54. A game whose emulators name none of its buttons
+  Medium, Strong Punch and Kick, the words FinalBurn Neo's map already uses,
+  so "Strong Punch" is the same button under either core, and spellings of
+  the same button (Gas, Accel, Gas Switch: Accelerator; Shifter: Gear Shift;
+  Turbo Button: Turbo) are merged. MAME 2003-Plus keeps Jab / Strong / Fierce,
+  because RetroArch shows that core's own names, which use them; the analog
+  pedals keep their own names (Accelerate, Gas Pedal, Brake Pedal), all
+  translated. Placeholder names ("All Attacks (Fake)") and board tags
+  ("mainpcb:") are gone. 136 frequent names (gears, pedals, High / Low Punch
+  and Kick, Turbo, Thrust, Hyperspace, Smart Bomb ...) are translated, up
+  from 54. A game whose emulators name none of its buttons
   (every Neo Geo game, the Konami beat-em-ups, most shoot-em-ups) still shows
   "Button 1" ...: no source Thimsy may ship names them.
 - **MAME's button names in RetroArch (build 44, not in the image yet).**
@@ -1078,7 +1083,7 @@ then the hotkeys (the universal chords and the emulator's own).
   pinned in `mods/10-update-emulators.sh`; until then the build warns and
   ships MAME as before. FinalBurn Neo and MAME 2003-Plus already name their
   buttons in RetroArch (MAME 2003-Plus with its own names, which can differ
-  from the map's).
+  from the map's; for the Street Fighter names the two agree).
 
 ### Pack-in games
 

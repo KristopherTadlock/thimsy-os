@@ -18,28 +18,39 @@ with the buttons, as RetroArch shows the core's name for the button a pad button
 
 It leaves MAME's own list alone when the table is missing or bad, the game is not in it, the core is
 not the build the table was made for (its size is not the table's `#soSize`), or the core already
-names its buttons (anything but its generic list: an upstream fix wins by itself). It refuses to
-load a game when another copy of it has the core loaded (RetroArch's run-ahead second instance), so
-RetroArch falls back to one instance. The names are in English in RetroArch; the overlay translates
-them.
+names its buttons (anything but its generic list: an upstream fix wins by itself). RetroArch's
+run-ahead second instance copies the wrapper to `cores/retroarch_temp/` (`runahead.c`,
+`copy_core_to_temp_file`, at v1.22.2), where no `thimsy-real/` is beside it: that copy loads no game
+and RetroArch goes on with one instance (to check on the Cube). Nothing else is refused: RetroArch
+closes and reopens the wrapper around every core load, and a core still loaded then is reused, as
+the bare core would be. The names are in English in RetroArch; the overlay translates them.
 
 | File | What it is |
 |---|---|
 | `wrap.cpp` | the wrapper (Apache-2.0; only libretro.h's types are declared, no RetroArch or MAME code) |
 | `exports.map` | only `retro_*` leaves the library |
 | `build.sh` | `test`: host build and `test/wrap_test` against `test/fake_core.c`; `android`: the NDK build |
+| `docker-build.sh` | from the host: checks for an AOSP build, then runs `build.sh android` in Docker |
 | `test/` | the fake core and the fake frontend (RetroArch's way of keeping the list: its pointers, replaced whole) |
 
 ## Building
 
-    docker compose run --rm arcadewrap          # tools/arcade-core-wrap/build.sh android, in the hakuX image
+    tools/arcade-core-wrap/docker-build.sh      # from the host; build.sh android in the hakuX image
 
 writes `out/arcade-wrap/mamearcade-names-thimsy<N>.so` (built twice and compared),
-`-source.tar.xz` (this folder, the two Nano files from `patches/thimsy/0001-thimsy.patch`, the
-licence) and `-build-manifest.json` (the hashes, the NDK). Upload the three to the `app-mirror-1`
-release and put the `.so`'s SHA-256 in `ARCADE_WRAP_SHA256` in `mods/10-update-emulators.sh`. Bump
-`THIMSY_BUILD` (and `ARCADE_WRAP_NAME`) when `wrap.cpp` or the Nano files change. Never while an
-AOSP build runs (the script refuses).
+`-source.tar.xz` (this folder, the two Nano files from `patches/thimsy/0001-thimsy.patch`,
+`mame.tsv` for the host test, the licence; its own `build.sh` builds from it in both modes, taking
+the Nano files it carries when there is no patch) and `-build-manifest.json` (the hashes, the NDK).
+Upload the three to the `app-mirror-1` release and put the `.so`'s SHA-256 in `ARCADE_WRAP_SHA256`
+in `mods/10-update-emulators.sh`. Bump `THIMSY_BUILD` (and `ARCADE_WRAP_NAME`) when `wrap.cpp` or
+the Nano files change.
+
+Never while an AOSP build runs: every WSL distro and Docker Desktop share one VM. `aosp_guard.sh`
+(used by both scripts) looks for `soong_ui` or `ninja` with `pgrep` in its own distro and, through
+`wsl.exe`, in every running WSL distro. A container sees none of them, so there `build.sh` refuses
+unless `THIMSY_AOSP_IDLE=checked`: `docker-build.sh` checks from the host and passes that on, and a
+plain `docker compose run --rm arcadewrap` refuses. Set it by hand only after checking yourself (the
+same holds for `tests/run.sh slow` in Docker, which otherwise skips the host test).
 
 `tests/run.sh slow -k arcade_core_wrap` runs `build.sh test` (g++).
 

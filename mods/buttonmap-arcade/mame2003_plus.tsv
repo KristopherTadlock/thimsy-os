@@ -1553,7 +1553,7 @@ f1dream	-	stick	2	8	2	dev
 f1dreamb	=f1dream
 f1en	-	analog	1	0	2	dev	Gear Up|Gear Down
 f1gp	-	stick	1	8	2	dev	Accelerator|Brake
-f1gp2	-	stick	1	8	3	dev	Accelerator|Brake|Turbo Button
+f1gp2	-	stick	1	8	3	dev	Accelerator|Brake|Turbo
 f1gpstar	-	analog	1	0	4	dev
 f1gpstr2	-	analog	1	0	~4	dev
 f1lap	-	analog	1	0	3	dev	Gear Up|Gear Down|Overtake
@@ -4095,7 +4095,7 @@ redalert	-	stick	2	8	1	dev
 redbaron	-	analog	1	0	1	dev
 redclash	-	stick	2	8	1	dev
 redclask	=redclash
-redearth	-	stick	2	8	6	dev	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
+redearth	-	stick	2	8	6	dev	Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick
 redearthn	=redearth
 redearthnr1	=redearth
 redearthr1	=redearth
@@ -4425,9 +4425,9 @@ sf1	-	stick	2	8	6	dev
 sf1jp	=sf1
 sf1p	=sf1
 sf1us	=sf1
-sf2	-	stick	2	8	6	dev	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
+sf2	-	stick	2	8	6	dev	Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick
 sf2accp2	=sf2ce
-sf2ce	-	stick	2	8	6	dev	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
+sf2ce	-	stick	2	8	6	dev	Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick
 sf2cej	sf2ce	stick	2	8	6	dev
 sf2ceua	=sf2ce
 sf2ceub	=sf2ce
@@ -4498,13 +4498,13 @@ sfexpj1	=sfexp
 sfexpu1	=sfexp
 sfexu	=sfex
 sfight	=schamp
-sfiii	-	stick	2	8	6	dev	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
-sfiii2	-	stick	2	8	6	dev	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
+sfiii	-	stick	2	8	6	dev	Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick
+sfiii2	-	stick	2	8	6	dev	Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick
 sfiii2a	=sfiii2
 sfiii2h	=sfiii2
 sfiii2j	=sfiii2
 sfiii2n	=sfiii2
-sfiii3	-	stick	2	8	6	dev	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
+sfiii3	-	stick	2	8	6	dev	Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick
 sfiii3j	=sfiii3
 sfiii3jr1	=sfiii3
 sfiii3n	=sfiii3

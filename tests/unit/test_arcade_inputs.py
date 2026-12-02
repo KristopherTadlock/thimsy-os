@@ -272,7 +272,8 @@ class Committed(util.TestCase):
     def test_only_allowed_files_from_allowed_sources(self):
         """D4-D6: nothing from controls.ini / controls.xml / colors.ini, ArcadeDB, ScreenScraper,
         LaunchBox or Batocera, and no MAME 2003-Plus names or prose: its names are MAME 0.289's for the
-        same set (D5), so they equal mame.tsv's wherever both tables name a set's buttons."""
+        same set (D5), so they equal mame.tsv's wherever both tables name a set's buttons (once the
+        CANON groups MAME 2003-Plus's table leaves out are applied)."""
         self.assertEqual({"mame.tsv", "mame2003_plus.tsv", "fbneo.tsv", "LICENSE.fbneo.txt"}, set(os.listdir(TABLES)))
         forbidden = re.compile(r"controls\.(ini|xml|json|dat)|colors\.ini|arcadeitalia|arcadedb|screenscraper|"
                                r"launchbox|batocera|roms\.toml", re.I)
@@ -290,7 +291,7 @@ class Committed(util.TestCase):
         both = 0
         for set_, fields in m2003_rows.items():
             if len(fields) > 6 and fields[6] and set_ in mame_rows and len(mame_rows[set_]) > 6 and mame_rows[set_][6]:
-                self.assertEqual(mame_rows[set_][6], fields[6], set_)
+                self.assertEqual(mame_rows[set_][6], merge.labels_field(merge.canon_labels(fields[6].split("|"))), set_)
                 both += 1
         self.assertGreater(both, 200)
 
@@ -547,7 +548,10 @@ class PortNames(util.TestCase):
 
 # The parser's measured accuracy against FinalBurn Neo's names, for the sets both tables name
 # (arcade_controls_plan.md §14): same number of buttons, and MAME's names also found among
-# FinalBurn Neo's for the game. Measured 80.7% and 92.0% with the 2026-11-27 cores.
+# FinalBurn Neo's for the game. Measured 80.7% and 92.0% with the 2026-11-27 cores. The committed
+# tables carry CANON's names (merge.py), and CANON alone lifts the names figure to 96.4% (and positions
+# from 81.7% to 84.9%) by giving MAME's labels the words FinalBurn Neo also uses: the parser's own
+# figures are the ones without CANON, the same on 2026-12-02 as before it. The floors sit below both.
 CROSSCHECK_SAME_COUNT = 0.75
 CROSSCHECK_NAMES = 0.85
 
@@ -583,7 +587,7 @@ class Vocabulary(util.TestCase):
 
 
 class Canon(util.TestCase):
-    """Build 44: one name for one action in the three tables (merge.py CANON), FinalBurn Neo's
+    """Build 44: fewer names for one action in the tables (merge.py CANON), FinalBurn Neo's
     placeholders, MAME's device tags, and the terms rule."""
 
     def test_groups_rename_only_whole_groups(self):
@@ -602,11 +606,32 @@ class Canon(util.TestCase):
                          merge.canon_labels(["Light", "Medium", "Strong", "Stand", "", ""]))
         self.assertEqual(["Light", "Light", "Medium", "Strong"],
                          merge.canon_labels(["Light", "Light", "Medium", "Strong"]))   # not each once
+        # The names without "Punch" and "Kick" (MAME's tenthdeg): "Strong" alone is the medium punch.
+        self.assertEqual(["Weak Punch", "Medium Punch", "Strong Punch", "Weak Kick", "Medium Kick", "Strong Kick",
+                          "Counter"],
+                         merge.canon_labels(["Jab", "Strong", "Fierce", "Short", "Forward", "Roundhouse", "Counter"]))
+        self.assertEqual(["Strong", "Jab"], merge.canon_labels(["Strong", "Jab"]))
+
+    def test_mame2003_plus_keeps_capcoms_names(self):
+        """MAME 2003-Plus shows its own controls.c names in RetroArch ("B2: Strong Punch" on sf2's
+        medium punch): its table keeps MAME's Jab / Strong / Fierce, so "Strong Punch" names the same
+        button in the menu and on the map. JoJo's group and the synonyms still apply."""
+        groups = merge.CANON_GROUPS_BY_CORE["mame2003_plus"]
+        capcom = ["Jab Punch", "Strong Punch", "Fierce Punch", "Short Kick", "Forward Kick", "Roundhouse Kick"]
+        self.assertEqual(capcom, merge.canon_labels(capcom, groups))
+        self.assertEqual(["Weak Attack", "Medium Attack", "Strong Attack", "Stand"],
+                         merge.canon_labels(["Light", "Medium", "Strong", "Stand"], groups))
+        self.assertEqual(["Accelerator", "Brake", "Turbo"],
+                         merge.canon_labels(["Gas", "Brake Button", "Turbo Button"], groups))
 
     def test_synonyms_and_spelling(self):
         self.assertEqual(["Accelerator", "Brake", "Gear Shift", "Gear Shift", "Accelerator"],
                          merge.canon_labels(["Gas", "Brake Switch", "Shifter", "Gear Change", "Accel"]))
         self.assertEqual(["Gas Pedal", "Brake Pedal", "Shift Up"], merge.canon_labels(["Gas Pedal", "Brake Pedal", "Shift Up"]))
+        self.assertEqual(["Turbo", "Left Lever Turbo Button"],
+                         merge.canon_labels(["Turbo Button", "Left Lever Turbo Button"]))
+        # The analog pedals keep their own names (translated terms, which Nano's tests show as they are).
+        self.assertEqual("r2=Accelerate;l2=Brake Pedal", merge.canon_extras("r2=Accelerate;l2=Brake Pedal"))
         self.assertEqual(["Collect", "Right Hop/P2 Start", "Gasoline"],
                          merge.canon_labels(["Colect", "Right Hop/P2 Starrt", "Gasoline"]))   # words, never parts
         self.assertEqual("r2=Accelerator;l2=Brake;keyboard", merge.canon_extras("r2=Accel;l2=Brake Switch;keyboard"))
@@ -616,9 +641,11 @@ class Canon(util.TestCase):
     def test_render_writes_canon_names(self):
         rows = {"sf2": {"parent": "", "class": "stick", "players": "2", "ways": "8", "buttons": "6", "layout": "dev",
                         "labels": "Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick"}}
-        _, _, games = parse_table(merge.render("mame2003_plus", rows, [("1", "b,a")], header(core="mame2003_plus")))
+        _, _, games = parse_table(merge.render("mamearcade", rows, [("1", "b,a")], header()))
         self.assertEqual("Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick", games["sf2"][6])
         self.assertIn("Jab Punch", rows["sf2"]["labels"])   # the caller's rows are left alone
+        _, _, games = parse_table(merge.render("mame2003_plus", rows, [("1", "b,a")], header(core="mame2003_plus")))
+        self.assertEqual(rows["sf2"]["labels"], games["sf2"][6])
 
     def test_fbneo_placeholders_are_no_names(self):
         self.assertEqual("", merge.fb_label("P1 All Attacks (Fake)"))
@@ -637,10 +664,17 @@ class Canon(util.TestCase):
         for name in ("mame.tsv", "mame2003_plus.tsv"):
             _, _, rows = parse_table(util.slurp(os.path.join(TABLES, name), text=True))
             with self.subTest(name):
-                self.assertEqual(["Weak Punch", "Medium Punch", "Strong Punch", "Weak Kick", "Medium Kick",
-                                  "Strong Kick"], labels_of(rows, "sf2"))
+                if name == "mame.tsv":
+                    self.assertEqual(["Weak Punch", "Medium Punch", "Strong Punch", "Weak Kick", "Medium Kick",
+                                      "Strong Kick"], labels_of(rows, "sf2"))
+                    self.assertEqual(["Weak Punch", "Medium Punch", "Strong Punch", "Weak Kick", "Medium Kick",
+                                      "Strong Kick", "Counter"], labels_of(rows, "tenthdeg"))
+                else:   # as the core names them in RetroArch's Controls menu
+                    self.assertEqual(["Jab Punch", "Strong Punch", "Fierce Punch", "Short Kick", "Forward Kick",
+                                      "Roundhouse Kick"], labels_of(rows, "sf2"))
                 self.assertEqual(["Weak Attack", "Medium Attack", "Strong Attack", "Stand", "", ""],
                                  labels_of(rows, "jojo"))
+                self.assertEqual(["Accelerator", "Brake", "Turbo"], labels_of(rows, "f1gp2"))
         _, _, fb = parse_table(util.slurp(os.path.join(TABLES, "fbneo.tsv"), text=True))
         self.assertEqual(["Weak Attack", "Medium Attack", "Strong Attack", "Stand", "", ""], labels_of(fb, "jojo"))
         for name in ("mame.tsv", "mame2003_plus.tsv", "fbneo.tsv"):
@@ -650,7 +684,11 @@ class Canon(util.TestCase):
                 self.assertNotIn("Not in use", text)
                 if name == "fbneo.tsv":   # MAME's own drivers may say "(Fake)" of a real input
                     self.assertNotIn("(Fake)", text)
-                self.assertNotRegex(text, r"\b(Jab Punch|Fierce Punch|Roundhouse Kick|Colect|Starrt)\b")
+                self.assertNotRegex(text, r"\b(Colect|Starrt)\b")
+                self.assertNotIn("\tTurbo Button", text)   # a whole label ("Left Lever Turbo Button" stays)
+                self.assertNotIn("|Turbo Button", text)
+                if name != "mame2003_plus.tsv":
+                    self.assertNotRegex(text, r"\b(Jab Punch|Fierce Punch|Roundhouse Kick)\b")
 
     def test_terms_rule(self):
         for no in ("AB", "B", "7", "Button 3", "Button X", "Button 3 (rotate)", "P2 Start", "Shoot / Block",

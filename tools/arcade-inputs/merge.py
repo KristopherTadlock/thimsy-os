@@ -102,24 +102,33 @@ VOCAB_MORE = ("High Punch", "Low Punch", "High Kick", "Low Kick", "Turbo", "Thru
               "Smart Bomb", "Nitro", "Shoot", "Missile", "Cancel", "Throw", "Weak Attack", "Medium Attack",
               "Strong Attack", "Accelerator", "Gear Shift", "Shift Up", "Shift Down", "Gun Trigger", "Collect")
 
-# ---- CANON: one name for one action across the three tables (reviewed by hand, build 44) ----
+# ---- CANON: fewer names for one action across the tables (reviewed by hand, build 44) ----
 #
 # Applied to every label and extra text before a table is written. Whole labels only, never a word
 # inside one. Contextual groups first: a group is renamed only when all of its names are on the game's
 # buttons, because a name alone can mean different buttons ("Strong Punch" is Capcom's medium punch in
-# MAME's Jab / Strong / Fierce names, and the heavy punch in FinalBurn Neo's Weak / Medium / Strong).
+# MAME's Jab / Strong / Fierce names, and the heavy punch in Weak / Medium / Strong). The new names are
+# Thimsy's own vocabulary (VOCAB, VOCAB_MORE: short generic words); the per-game data stays the core's.
 CANON_GROUPS = (
     (("Jab Punch", "Strong Punch", "Fierce Punch"), ("Weak Punch", "Medium Punch", "Strong Punch")),
     (("Short Kick", "Forward Kick", "Roundhouse Kick"), ("Weak Kick", "Medium Kick", "Strong Kick")),
     (("Quick Kick", "Strong Kick", "Fierce Kick"), ("Weak Kick", "Medium Kick", "Strong Kick")),
-    # JoJo's Venture / Bizarre Adventure: MAME's Light / Medium / Strong attacks, FinalBurn Neo's names.
+    # The same names without "Punch" and "Kick" (MAME's tenthdeg).
+    (("Jab", "Strong", "Fierce"), ("Weak Punch", "Medium Punch", "Strong Punch")),
+    (("Short", "Forward", "Roundhouse"), ("Weak Kick", "Medium Kick", "Strong Kick")),
+    # JoJo's Venture / Bizarre Adventure: MAME's Light / Medium / Strong attacks.
     (("Light", "Medium", "Strong"), ("Weak Attack", "Medium Attack", "Strong Attack")),
 )
-# Whole-label synonyms, each to a term already translated.
+# MAME 2003-Plus keeps Capcom's punch and kick names: RetroArch's Controls menu shows that core's own
+# names (controls.c, "B2: Strong Punch" on sf2's medium punch), so with the groups the same word would
+# name different buttons in the menu and on the map for the same game under the same core.
+CANON_GROUPS_BY_CORE = {"mame2003_plus": CANON_GROUPS[-1:]}
+# Whole-label synonyms of buttons, each to a term already translated. The analog pedals' own names
+# (extras on r2 / l2: "Accelerate", "Gas Pedal", "Brake Pedal", all translated terms) are kept.
 CANON_SAME = {
     "Gas": "Accelerator", "Gas Switch": "Accelerator", "Accel": "Accelerator",
     "Accelerator Button": "Accelerator", "Accelerator Pedal": "Accelerator",
-    "Brake Switch": "Brake", "Brake Button": "Brake",
+    "Brake Switch": "Brake", "Brake Button": "Brake", "Turbo Button": "Turbo",
     "Shifter": "Gear Shift", "Gear Change": "Gear Shift", "Shift": "Gear Shift", "Shift Gear": "Gear Shift",
 }
 # Spelling mistakes in the emulators' own names, by word.
@@ -134,11 +143,11 @@ def canon_label(label):
     return CANON_SAME.get(label, label)
 
 
-def canon_labels(labels):
+def canon_labels(labels, groups=CANON_GROUPS):
     """A game's button names with CANON applied: the groups (all of a group's names present, each
     once), then the synonyms and spelling of every name."""
     out = list(labels)
-    for names, to in CANON_GROUPS:
+    for names, to in groups:
         if all(out.count(n) == 1 for n in names):
             for n, t in zip(names, to):
                 out[out.index(n)] = t
@@ -156,9 +165,9 @@ def canon_extras(extras):
     return ";".join(parts)
 
 
-def canon_row(row):
+def canon_row(row, groups=CANON_GROUPS):
     if row.get("labels"):
-        row["labels"] = labels_field(canon_labels(row["labels"].split("|")))
+        row["labels"] = labels_field(canon_labels(row["labels"].split("|"), groups))
     if row.get("extras"):
         row["extras"] = canon_extras(row["extras"])
     return row
@@ -474,7 +483,8 @@ def render(core, rows, layouts, header):
     for name in rows:
         if not re.fullmatch(r"[a-z0-9_]{1,64}", name):
             raise MergeError("bad set name %r" % name)
-    rows = {name: canon_row(dict(row)) for name, row in rows.items()}
+    groups = CANON_GROUPS_BY_CORE.get(core, CANON_GROUPS)
+    rows = {name: canon_row(dict(row), groups) for name, row in rows.items()}
     lines = []
     for key in ("core", "lockSha256", "soSize", "soSha256", "upstream", "mame", "generator", "licence"):
         value = header[key]

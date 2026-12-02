@@ -3276,7 +3276,7 @@ f1en	-	driving	2	0	2	on:std;off:std	Gear Up|Gear Down	r2=Gas Pedal;l2=Brake Peda
 f1enj	=f1en
 f1enu	=f1en
 f1gp	-	analog	1	2	2	on:std;off:std	Accelerator|Brake
-f1gp2	-	analog	1	2	3	on:std;off:std	Accelerator|Brake|Turbo Button
+f1gp2	-	analog	1	2	3	on:std;off:std	Accelerator|Brake|Turbo
 f1gpa	=f1gp
 f1gpb	=f1gp
 f1gpbl	=f1gp
@@ -11594,7 +11594,7 @@ tenkaie	=tenkai
 tenkomor	-	stick	2	8	6	on:std;off:std
 tenkomorja1	=tenkomor
 tenspot	-	stick	2	4	3	on:std;off:std	||Next Game (Fake)
-tenthdeg	-	stick	4	8	7	on:std;off:std	Jab|Strong|Fierce|Short|Forward|Roundhouse|Counter
+tenthdeg	-	stick	4	8	7	on:std;off:std	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick|Counter
 teqsun	-	gambling	1	0	~19	on:std;off:std
 terabrst	-	lightgun	2	8	3	on:std;off:std	Trigger|Bomb|Temp Cursor Speedup
 terabrsta	=terabrst

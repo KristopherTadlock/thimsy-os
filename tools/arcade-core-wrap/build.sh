@@ -5,15 +5,21 @@
 #
 #   tools/arcade-core-wrap/build.sh test       # host: the wrapper, a fake core, wrap_test (g++)
 #   tools/arcade-core-wrap/build.sh android    # the NDK build (ANDROID_NDK; the hakuX image has it):
-#       docker compose run --rm arcadewrap
+#       tools/arcade-core-wrap/docker-build.sh   # from the host: checks for an AOSP build, then
+#                                                # docker compose run --rm arcadewrap
 #
 # android writes out/arcade-wrap/:
 #   mamearcade-names-thimsy<N>.so                    the wrapper, built twice and compared
 #   mamearcade-names-thimsy<N>-source.tar.xz         what it was built from (this folder, the two Nano
-#                                                    files, the licence)
+#                                                    files, mame.tsv for the test, the licence); its
+#                                                    own build.sh builds from it, in both modes
 #   mamearcade-names-thimsy<N>-build-manifest.json   the inputs' and outputs' hashes, the NDK
-# mods/10-update-emulators.sh pins the .so by SHA-256 (ARCADE_WRAP_*). It never runs while an AOSP
-# build does (the build host's rule: no compiles beside one).
+# mods/10-update-emulators.sh pins the .so by SHA-256 (ARCADE_WRAP_*).
+#
+# Never beside an AOSP build (the build host's rule: no compiles beside one; WSL distros and Docker
+# Desktop share one VM). aosp_guard.sh looks in this shell's distro and, through wsl.exe, in every
+# running WSL distro; a container sees nothing of the host, so in one this refuses unless
+# THIMSY_AOSP_IDLE=checked says the host was checked: docker-build.sh checks first and sets it.
 set -euo pipefail
 
 # Bump when wrap.cpp or the Nano files it takes change, so each build has its own file name.
@@ -27,28 +33,40 @@ NANO=frameworks/base/cmds/gammaos-nano
 NAME="mamearcade-names-thimsy$THIMSY_BUILD"
 mode="${1:-}"
 
-if pgrep -x 'soong_ui|ninja' >/dev/null 2>&1; then
-  echo "an AOSP build is running: not compiling beside it" >&2
+# shellcheck source=aosp_guard.sh
+. "$HERE/aosp_guard.sh"
+if where="$(aosp_busy)"; then
+  echo "an AOSP build is running ($where): not compiling beside it" >&2
+  exit 2
+fi
+if aosp_blind && [[ "${THIMSY_AOSP_IDLE:-}" != checked ]]; then
+  echo "in a container an AOSP build on the host is invisible: run tools/arcade-core-wrap/docker-build.sh" >&2
+  echo "from the host, or check by hand that none runs and set THIMSY_AOSP_IDLE=checked" >&2
   exit 2
 fi
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-# Nano's two files, as the patch has them.
+# Nano's two files: as the patch has them, or, in the source tarball (no patch there), its copies.
 nano_sources() {
   local dir="$1"
-  mkdir -p "$dir"
-  (cd "$dir" && git apply --include="$NANO/NanoButtonMapArcade.cpp" --include="$NANO/NanoButtonMapArcade.h" "$PATCH")
+  mkdir -p "$dir/$NANO"
+  if [[ -f "$PATCH" ]]; then
+    (cd "$dir" && git apply --include="$NANO/NanoButtonMapArcade.cpp" --include="$NANO/NanoButtonMapArcade.h" "$PATCH")
+  elif [[ -f "$ROOT/$NANO/NanoButtonMapArcade.cpp" && -f "$ROOT/$NANO/NanoButtonMapArcade.h" ]]; then
+    cp "$ROOT/$NANO/NanoButtonMapArcade.cpp" "$ROOT/$NANO/NanoButtonMapArcade.h" "$dir/$NANO/"
+  fi
   test -f "$dir/$NANO/NanoButtonMapArcade.cpp" -a -f "$dir/$NANO/NanoButtonMapArcade.h" ||
-    { echo "the patch has no $NANO/NanoButtonMapArcade.cpp" >&2; exit 1; }
+    { echo "no $NANO/NanoButtonMapArcade.cpp (neither in $PATCH nor beside this script)" >&2; exit 1; }
 }
 
 case "$mode" in
 test)
   nano_sources "$work/src"
   n="$work/src/$NANO"
-  flags=(-std=c++17 -O1 -g -fPIC -Wall -Wextra -Werror -fvisibility=hidden -I"$n")
+  # -fno-gnu-unique: glibc never unloads a library with unique symbols, and wrap_test unloads it.
+  flags=(-std=c++17 -O1 -g -fPIC -Wall -Wextra -Werror -fvisibility=hidden -fno-gnu-unique -I"$n")
   g++ "${flags[@]}" -DTHIMSY_WRAP_TEST -shared -o "$work/wrap.so" "$HERE/wrap.cpp" "$n/NanoButtonMapArcade.cpp" -ldl
   gcc -std=c11 -O1 -fPIC -Wall -Wextra -Werror -shared -o "$work/fake_core.so" "$HERE/test/fake_core.c"
   g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -o "$work/wrap_test" "$HERE/test/wrap_test.cpp" -ldl
@@ -66,6 +84,8 @@ android)
   mkdir -p "$src/tools"
   nano_sources "$src"
   cp -r "$HERE" "$src/tools/arcade-core-wrap"
+  mkdir -p "$src/mods/buttonmap-arcade"
+  cp "$ROOT/mods/buttonmap-arcade/mame.tsv" "$src/mods/buttonmap-arcade/"
   cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$src/"
   find "$src" -name '__pycache__' -prune -exec rm -rf {} +
   epoch="$(git -C "$ROOT" log -1 --format=%ct 2>/dev/null || echo 0)"
