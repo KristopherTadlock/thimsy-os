@@ -126,12 +126,13 @@ class ScreenTimeout(util.TestCase):
             self.assertIn("[       OK ] GammaosDroppedActivity." + name + "\n", proc.stdout)
 
     def test_idle_policy_gtest(self):
-        """What holds the screen, what pauses Nano's timer, who runs it, and its dim and sleep at 15 s,
-        4 min and 30 min, Never, and a press while dimmed."""
+        """What holds the screen (a held direction too), what pauses Nano's timer, who runs it, and its
+        dim and sleep at 15 s, 4 min and 30 min, Never, and a press while dimmed."""
         proc = self.build_and_run({"NanoIdlePolicy.h": self.new(REL_POLICY),
                                    "test/unit/NanoIdlePolicy_test.cpp": self.new(REL_POLICY_TEST)},
                                   "test/unit/NanoIdlePolicy_test.cpp")
-        for name in ("AnIdleMenuHoldsNothing", "BusyStatesHoldTheScreen", "OtherStatesOnlyPauseNanosTimer",
+        for name in ("AnIdleMenuHoldsNothing", "BusyStatesHoldTheScreen", "AHeldDirectionHoldsTheScreen",
+                     "OtherStatesOnlyPauseNanosTimer",
                      "WhoRunsTheTimer", "TheSettingsNever", "TheDimMatchesPowerManager", "FifteenSeconds",
                      "FourMinutes", "ThirtyMinutes", "NeverStaysAwake", "InputWhileDimmedBrightensIt",
                      "TheDimLevelIsLowerButNeverOff"):
@@ -208,6 +209,10 @@ class ScreenTimeout(util.TestCase):
         self.assertIn('"GammaosDroppedActivity_test.cpp",', self.added(REL_IF_TESTS_BP))
         # The keys exempt from the drop are the header's keyPassesDropGate list.
         dropped = self.new(REL_DROPPED)
+        # No repeat of a dropped key reaches it (the dispatcher repeats only a queued key); Nano
+        # holds the screen through a held direction instead.
+        self.assertNotIn("the first down or a repeat", dropped)
+        self.assertIn("Only a key's first down comes here", dropped)
         for code in ("4", "110", "140", "3", "26", "24", "25", "164"):
             self.assertIn(f"args.keyCode != {code} /* AKEYCODE_", key_gate)
             self.assertRegex(dropped, rf"keyCode == {code} /\*")
@@ -224,6 +229,12 @@ class ScreenTimeout(util.TestCase):
         tick = arrangement.block(self.post(REL_INPUT), "void NanoMenu::idleSleepTick() {", "\nvoid NanoMenu::idleDim() {")
         # The hold goes out before any early return; the overlay no longer returns first.
         self.assertLess(tick.index("publishScreenHold(nanoidle::holdScreen(st));"), tick.index("return;"))
+        # A direction held to scroll holds the screen: the dispatcher reports only its first press
+        # (no repeats for a dropped key, nothing more from a held hat or stick).
+        held = "st.navHeld = mNavHeldDir != NavDir::None && !mWaitForRelease && !mNavRepeatHold;"
+        self.assertLess(tick.index(held), tick.index("publishScreenHold(nanoidle::holdScreen(st));"))
+        hold = arrangement.block(self.new(REL_POLICY), "inline bool holdScreen", "\n}\n")
+        self.assertIn("s.navHeld", hold)
         self.assertNotIn("if (mOverlayMode) return;", tick)
         self.assertIn("if (!nanoidle::ownsTimeout(mOverlayMode, sDrmActive, sGrab)) {", tick)
         self.assertLess(tick.index("ownsTimeout"), tick.index("if (mInDrmSleep.load("))
@@ -242,7 +253,7 @@ class ScreenTimeout(util.TestCase):
             self.assertIn(state, tick)
         policy = self.new(REL_POLICY)
         fields = re.findall(r"^\s+bool (\w+) = false;", policy, re.M)
-        self.assertEqual(12, len(fields))
+        self.assertEqual(13, len(fields))
         for field in fields:
             self.assertIn(f"st.{field} = ", tick)
             self.assertIn(f"s.{field}", arrangement.block(policy, "inline bool pauseTimer", "\n}\n")

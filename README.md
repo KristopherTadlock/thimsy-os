@@ -377,10 +377,12 @@ It also changes Nano:
 - **Screen timeout:** Nano's menus follow Settings > Display > Screen timeout
   (4 minutes on the Cube by default): left alone, the screen dims about 7
   seconds before the timeout and then sleeps, and a press while it is dimmed
-  brightens it again. Navigating never dims it. The pad presses Nano reads
-  count as activity for Android even while its menu hides them from the game
-  behind (InputDispatcher reports them, at most once a second;
-  `GammaosDroppedActivity.h`). The screen stays on, whatever the timeout, in a
+  brightens it again. Navigating never dims it, holding a direction to scroll
+  a long list included. The pad presses Nano reads count as activity for
+  Android even while its menu hides them from the game behind (InputDispatcher
+  reports them, at most once a second; `GammaosDroppedActivity.h`), and Nano
+  holds the screen on while a direction is held (Android sees only its first
+  press). The screen stays on, whatever the timeout, in a
   game or app Nano started, a DS game, a video in Nano's player, the setup
   wizard, and while Nano is busy with a file copy over USB (MTP), a scrape or
   a system update; the timeout counts again from the moment they end
