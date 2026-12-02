@@ -196,10 +196,13 @@ class HostTests(util.TestCase):
         its header and goes to the region folders Dolphin reads (Brazil's MPAL one is NTSC to Dolphin);
         Dolphin's files/GC, a link to the card after Move Emulator Files to microSD, gets its files on
         the card (none with the card out); a file with a known name and size but unknown contents, and
-        loose GameCube font files, are named in the report; hakuX's dashboard, from a zip or a folder,
-        goes to its emulated C: drive only when that has none (names merged in any case), never from
-        the chosen folder itself; a lone xboxdash.xbe or an HDD image is said, and Xbox files with no
-        dashboard say what hakuX takes as one."""
+        loose GameCube font files, are named in the report; a known good IPL in place is not called
+        unverified, and an unknown Brazil (MPAL) one goes to the NTSC folders; hakuX's dashboard, from a
+        zip or a folder (the chosen folder itself too), goes to its emulated C: drive only when that has
+        none (names merged in any case), from a folder only its own parts, its xboxdash.xbe last and
+        only after all its other files; a lone xboxdash.xbe (in a zip too) or an HDD image is said, and
+        Xbox files with no dashboard say what hakuX takes as one. A PS2 BIOS's companion is not also
+        counted as unrecognised."""
         proc = self.build_and_run_multi("biosworker")
         for name in ("BiosE2e.FilesLandWhereEachEmulatorReadsThem", "BiosE2e.XboxDumpsUnderXemuNamesLandInHakuX",
                      "BiosE2e.ManifestRecordsWhatWentWhereAndReinstallPutsItBack",
@@ -207,7 +210,10 @@ class HostTests(util.TestCase):
                      "GcXboxE2e.DolphinsMovedGcFolderGetsItsFilesOnTheCard",
                      "GcXboxE2e.AMovedGcFolderWithTheCardOutInstallsNothing",
                      "GcXboxE2e.AKnownNameWithUnknownContentsIsSaid", "GcXboxE2e.DashboardZipGoesToHakuXsCDrive",
-                     "GcXboxE2e.DashboardFolderAndWhatIsNotOne", "GcXboxE2e.DashboardInTheChosenFolderItselfIsNotTaken",
+                     "GcXboxE2e.DashboardFolderAndWhatIsNotOne", "GcXboxE2e.DashboardLooseInTheChosenFolderTakesOnlyItsOwnParts",
+                     "GcXboxE2e.ADashboardZipWithNoDataFolderIsSaid",
+                     "GcXboxE2e.APartlyInstalledDashboardHasNoXbeAndIsNotCalledInstalled",
+                     "GcXboxE2e.AKnownIplInPlaceIsNotCalledUnverified", "GcXboxE2e.AnUnknownMpalIplGoesToTheNtscFolders",
                      "GcXboxE2e.XboxFilesWithoutADashboardSaySo"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         proc = self.build_and_run_multi("bioscatalog")
@@ -335,7 +341,8 @@ class HostTests(util.TestCase):
                      "EmuSync.ACardOlderThanTheAppKeepsTheAppsLayouts",
                      "EmuSync.MergeByIdReadsTheListAsJson", "EmuSync.OnlyThisDevicesLayoutsAreKept",
                      "EmuSync.ABrokenCardCopyNeverEmptiesTheAppsLayouts",
-                     "EmuSync.DolphinsSysVersionNeverComesFromTheCard", "EmuSync.ASysVersionWithNoSysFolderIsStale"):
+                     "EmuSync.DolphinsSysVersionNeverComesFromTheCard", "EmuSync.DolphinKeepsItsOwnSysVersionThroughASync",
+                     "EmuSync.ASysVersionWithNoSysFolderIsStale"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_textwrap(self):
@@ -485,7 +492,8 @@ class EmuSyncLocalKeys(util.TestCase):
         """Test 43: a card copy of Dolphin's preferences carried sysDirectoryVersion into a fresh Dolphin,
         which then had no Sys folder (no GameCube fonts). The sync drops a stale one from the app's copy
         before it compares anything (never in a running app), takes the card's copy into the app
-        without it, and compares a never-synced pair without it."""
+        without it (keeping the app's own while its Sys folder is there, so an intact Dolphin does not
+        unpack Sys again after every sync), and compares a never-synced pair without it."""
         move = nano_sources(["NanoSdMove.cpp"], util.slurp(PATCH, text=True))[0]
         start = move.index("for (const auto& it : emusync::items()) {")
         loop = move[start:move.index("// An app folder made again counts as this card's", start)]
@@ -498,6 +506,9 @@ class EmuSyncLocalKeys(util.TestCase):
         self.assertIn("emusync::dropLocalKeys(it.pkg, rel, ta)\n                        == emusync::dropLocalKeys(it.pkg, rel, "
                       "emusync::repoint(cardText, cardId, sdVolumeAbsent))", loop)
         self.assertNotIn("ta == emusync::repoint(", loop)
+        into = loop[loop.index("std::string t = emusync::dropLocalKeys(it.pkg, rel, emusync::repoint("):]
+        keep = into.index("t = emusync::keepLocalKeys(it.pkg, rel, t, appNow);")
+        self.assertLess(into.index("!emusync::staleLocalKey(it.pkg, rel, appNow,"), keep)
 
 class MonitorModeDialogs(util.TestCase):
     def test_dialogs_clear_the_dual_screen_flag(self):

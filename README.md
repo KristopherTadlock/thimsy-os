@@ -711,8 +711,9 @@ It also changes Nano:
   a reinstall, or on another device, add each background again and pick it in
   its layout. Dolphin's note of which version unpacked its Sys folder (its
   own GameCube fonts) never comes back from the card: a fresh Dolphin unpacks
-  Sys again, and one left without it by an earlier build gets the note dropped
-  before it next starts. A reinstalled emulator or Thimsy gets the card's settings back,
+  Sys again, one that has its Sys folder keeps its own note through a sync (so
+  it does not unpack Sys again), and one left without it by an earlier build
+  gets the note dropped before it next starts. A reinstalled emulator or Thimsy gets the card's settings back,
   and an emptied folder on either side is filled again from the other rather
   than emptied on both.
 - A card new to this device that comes in at the home screen is adopted: its
@@ -838,8 +839,9 @@ It also changes Nano:
   `IPL.bin` Redump never verified is taken by its header (and called
   unverified), a file with a known name but unknown contents is named in the
   report, and hakuX gets your own Xbox dashboard (a zip or folder holding
-  `xboxdash.xbe` and its `xboxdashdata` folder) on its C: drive when it has
-  none.
+  `xboxdash.xbe` and its `xboxdashdata` folder, or those loose in the BIOS
+  folder; from a folder only the dashboard's own parts) on its C: drive when
+  it has none.
 - [BIOS.md](BIOS.md) lists every supported BIOS and firmware file, where each
   one is installed, and how it is matched.
 - **Storage access:** every emulator GammaOS ships is granted its storage

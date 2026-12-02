@@ -5721,10 +5721,10 @@ index 00000000000..5d320e97068
 +#endif // GAMMAOS_NANO_BIDI_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp
 new file mode 100644
-index 00000000000..1274399e099
+index 00000000000..47cebbfe961
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp
-@@ -0,0 +1,1239 @@
+@@ -0,0 +1,1245 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -6534,7 +6534,7 @@ index 00000000000..1274399e099
 +                    break;
 +                case MATCH_GCIPL: a.name = "IPL.bin"; a.check = "recognised by its contents"; break;
 +                case MATCH_XBOXDASH:
-+                    a.check = "recognised by its contents";
++                    a.check = "matched by name";
 +                    a.how = "A zip or folder holding xboxdash.xbe and its xboxdashdata folder; installed only when hakuX has no dashboard";
 +                    break;
 +                case MATCH_FOLDERSET:   // one entry for the two folders
@@ -6660,7 +6660,7 @@ index 00000000000..1274399e099
 +        case SLOT_VITA3K: return "microSD card/emulator_config/vita3k (moves with Vita3K's memory card)";
 +        case SLOT_SEEDLESSDS: return "unchanged";
 +        case SLOT_MAME4DROID: return "unchanged";
-+        case SLOT_HAKUX_C: return "unchanged";
++        case SLOT_HAKUX_C: return "microSD card/emulator_config/hakux/native/hdd/Partition2";
 +        default: return "";
 +    }
 +}
@@ -6905,7 +6905,11 @@ index 00000000000..1274399e099
 +    if (h.compare(0, 8, "(C) 1999") != 0 || h.find("Nintendo") == std::string::npos || h.find("ArtX") == std::string::npos)
 +        return false;
 +    for (unsigned char c : h) if (c < 0x20 || c > 0x7e) return false;   // plain text up to its end
-+    if (pal) *pal = h.find("PAL") != std::string::npos;
++    // "PAL  Revision 1.x" (MAME's gceu); Brazil's "MPAL Revision 1.1" (gcbr) is an NTSC one to Dolphin
++    // (Boot.cpp: MPAL_v1_1 is a known IPL, not a PAL one), so PAL only as a word of its own.
++    if (pal)
++        for (size_t at = h.find("PAL"); at != std::string::npos && !*pal; at = h.find("PAL", at + 1))
++            *pal = (at == 0 || !isalpha((unsigned char)h[at - 1])) && (at + 3 == h.size() || !isalpha((unsigned char)h[at + 3]));
 +    return true;
 +}
 +
@@ -6937,7 +6941,8 @@ index 00000000000..1274399e099
 +    return name.size() > 13 && strncasecmp(name.c_str(), "xboxdashdata", 12) == 0 && name[12] == '.';
 +}
 +
-+bool zipDashboard(const std::vector<ZipEntry>& dir, std::string* prefix) {
++bool zipDashboard(const std::vector<ZipEntry>& dir, std::string* prefix, bool* xbeOnly) {
++    if (xbeOnly) *xbeOnly = false;
 +    bool found = false;
 +    std::string best;
 +    for (const auto& e : dir) {
@@ -6959,6 +6964,7 @@ index 00000000000..1274399e099
 +            return true;
 +        }
 +    }
++    if (xbeOnly) *xbeOnly = true;
 +    return false;
 +}
 +
@@ -6966,10 +6972,10 @@ index 00000000000..1274399e099
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.h b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.h
 new file mode 100644
-index 00000000000..43389d19f84
+index 00000000000..28b1c27cdff
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.h
-@@ -0,0 +1,206 @@
+@@ -0,0 +1,208 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -7158,7 +7164,8 @@ index 00000000000..43389d19f84
 +// "(C) 1999" and naming Nintendo and ArtX, as "(C) 1999-2001 Nintendo.  All rights reserved.(C) 1999
 +// ArtX Inc.  All rights reserved." (Dolphin's EXI_DeviceIPL.cpp writes that when it has no dump; PAL
 +// ones go on "PAL  Revision 1.0"); and something at the two font offsets Dolphin reads (0x1AFF00
-+// Shift JIS, 0x1FCF00 Windows-1252), not all zero or all 0xFF. *pal: the header says PAL.
++// Shift JIS, 0x1FCF00 Windows-1252), not all zero or all 0xFF. *pal: the header says PAL as a word
++// of its own (not the Brazil IPL's "MPAL Revision 1.1", an NTSC one to Dolphin).
 +// Dolphin itself checks a dump only by its CRC32, only when it boots the GameCube menu, and reads the
 +// fonts from any dump (FindIPLDump, LoadFontFile).
 +inline constexpr uint32_t kGcIplSize = 2097152;
@@ -7166,9 +7173,10 @@ index 00000000000..43389d19f84
 +bool gcIplHeaderOk(const unsigned char* head, size_t n, bool* pal);   // the header part, for tests
 +
 +// An Xbox dashboard in a zip: the folder of its shallowest xboxdash.xbe (any case; "" = the zip's
-+// top, else ending in '/'), as hakuX's own install takes it (Dashboard.kt), when that folder also
-+// holds an xboxdashdata.* folder. False for anything else.
-+bool zipDashboard(const std::vector<ZipEntry>& dir, std::string* prefix);
++// top, else ending in '/'), when that folder also holds an xboxdashdata.* folder (hakuX's own install,
++// Dashboard.kt, needs only the xboxdash.xbe; Nano asks for the data as it does of a folder). False for
++// anything else; *xbeOnly: there is an xboxdash.xbe, with no data folder beside it.
++bool zipDashboard(const std::vector<ZipEntry>& dir, std::string* prefix, bool* xbeOnly = nullptr);
 +// A name of a dashboard's data folder ("xboxdashdata.185ead00", any case).
 +bool isDashDataName(const std::string& name);
 +// A zip member's name with Windows' backslashes as slashes.
@@ -9399,10 +9407,10 @@ index 00000000000..6c867edbb31
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
 new file mode 100644
-index 00000000000..38f3c3eb2bd
+index 00000000000..216becb01af
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
-@@ -0,0 +1,1332 @@
+@@ -0,0 +1,1393 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -9570,6 +9578,23 @@ index 00000000000..38f3c3eb2bd
 +    return found;
 +}
 +
++// A part of Microsoft's dashboard as it is on C: (hakuX's Dashboard.kt names them): xboxdash.xbe, and
++// the folders xboxdashdata.<version>, xodash (Xbox Live's), fonts and audio. Only these are taken
++// from a folder, so nothing else beside them (the chosen folder's other files) goes to hakuX.
++bool dashPart(const std::string& name, bool dir) {
++    if (!dir) return strcasecmp(name.c_str(), "xboxdash.xbe") == 0;
++    return isDashDataName(name) || !strcasecmp(name.c_str(), "xodash") || !strcasecmp(name.c_str(), "fonts")
++           || !strcasecmp(name.c_str(), "audio");
++}
++
++// path is one of the dashboard parts under the folder top.
++bool inDashParts(const std::string& path, const std::string& top) {
++    if (path.size() <= top.size() + 1 || path.compare(0, top.size() + 1, top + "/") != 0) return false;
++    const std::string rel = path.substr(top.size() + 1);
++    const size_t sl = rel.find('/');
++    return dashPart(rel.substr(0, sl), sl != std::string::npos);
++}
++
 +// rel under base with each part that is there in another case spelt as it is there (folders; the
 +// file too), as hakuX's dashboard install and its kernel match names: an XODASH there takes xodash's
 +// files, never a second folder beside it.
@@ -9617,6 +9642,8 @@ index 00000000000..38f3c3eb2bd
 +    uint64_t size = 0;
 +    dev_t dev = 0;
 +    bool inSet = false;      // a file of a folder set (a different one there is kept quietly)
++    bool alternate = false;  // state 2 for another version of it there (GameCube's IPL.bin)
++    bool dashXbe = false;    // a dashboard's xboxdash.xbe: its last op, written only after all its others
 +    bool fromZip = false;    // src is a zip, ze its member
 +    ZipEntry ze{};
 +    int state = 0;           // 0 to copy, 1 copied, 2 already there, 3 conflict, 4 no room, 5 failed, 6 kept (set)
@@ -9802,9 +9829,19 @@ index 00000000000..38f3c3eb2bd
 +                        if (cat[i].match == MATCH_ZIPSET && zs->name == std::string(cat[i].name)) m.file = (int)i;
 +                    if (m.file >= 0) hashFile(f.path, &m.sha1, nullptr, true);
 +                }
-+                // An Xbox dashboard as hakuX takes it: a zip with xboxdash.xbe (and its data folder).
++                // An Xbox dashboard in a zip: xboxdash.xbe with its data folder beside it, the tree
++                // under it going to C: as hakuX's own install takes a zip's. One with no data folder
++                // (hakuX's own install would take it) is said, as a folder's is.
 +                std::vector<ZipEntry> zdir;
-+                if (m.file < 0 && dashIdx >= 0 && zipDirectory(f.path, &zdir) && zipDashboard(zdir, &m.zipPrefix)) {
++                bool xbeOnly = false;
++                const bool dash = m.file < 0 && dashIdx >= 0 && zipDirectory(f.path, &zdir) && zipDashboard(zdir, &m.zipPrefix, &xbeOnly);
++                if (xbeOnly) {
++                    dashFound = true;
++                    lines.push_back(tfmt("%s: %s needs its xboxdashdata folder beside it; not installed", rowSystem(dashIdx).c_str(),
++                                         ("xboxdash.xbe (" + name + ")").c_str()));
++                    continue;
++                }
++                if (dash) {
 +                    dashFound = true;
 +                    if (dashTaken(matches, dashIdx)) {
 +                        lines.push_back(tfmt("%s: another dashboard (%s) was ignored", rowSystem(dashIdx).c_str(), name.c_str()));
@@ -9844,19 +9881,15 @@ index 00000000000..38f3c3eb2bd
 +                    m.region = pal ? REGION_EUR : REGION_USA;
 +                }
 +            }
-+            // An Xbox dashboard in a folder: xboxdash.xbe with its data folder beside it, the folder's
-+            // whole tree going to C: as hakuX's own install takes a zip's. Never the chosen folder
-+            // itself (everything else in it would go along).
++            // An Xbox dashboard in a folder (the chosen folder itself too): xboxdash.xbe with its data
++            // folder beside it. Only the dashboard's own parts go to C: (dashPart), never the folder's
++            // other files.
 +            if (m.file < 0 && dashIdx >= 0 && lname == "xboxdash.xbe") {
 +                dashFound = true;
 +                const std::string dir = dirName(f.path);
 +                const std::string sys = rowSystem(dashIdx);
 +                if (!hasDashData(dir)) {
 +                    lines.push_back(tfmt("%s: %s needs its xboxdashdata folder beside it; not installed", sys.c_str(), name.c_str()));
-+                    continue;
-+                }
-+                if (dir == root) {
-+                    lines.push_back(tfmt("%s: put the dashboard's files in a folder of their own, or a zip; not installed", sys.c_str()));
 +                    continue;
 +                }
 +                if (dashTaken(matches, dashIdx)) {
@@ -9991,12 +10024,13 @@ index 00000000000..38f3c3eb2bd
 +            }
 +            closedir(d);
 +        }
-+        // A dashboard folder's own files (its fonts, its data) are no unrecognised BIOS files.
++        // A dashboard's own files (its fonts, its data) are no unrecognised BIOS files, nor is one
++        // recognised after the scan (a PS2 BIOS's companion).
 +        for (const auto& path : unknownPaths) {
-+            bool inDash = false;
++            bool taken = false;
 +            for (const auto& m : matches)
-+                if (cat[m.file].match == MATCH_XBOXDASH && !m.inZip && under(path, m.src)) inDash = true;
-+            if (inDash) continue;
++                if (path == m.src || (cat[m.file].match == MATCH_XBOXDASH && !m.inZip && inDashParts(path, m.src))) taken = true;
++            if (taken) continue;
 +            unknown++;
 +            if ((int)unknownNames.size() < kUnknownNames) unknownNames.push_back(baseName(path));
 +        }
@@ -10211,7 +10245,7 @@ index 00000000000..38f3c3eb2bd
 +                m.targets.push_back(top);
 +                continue;
 +            }
-+            if (c.match == MATCH_XBOXDASH) {   // its tree into C:, only when C: has no dashboard
++            if (c.match == MATCH_XBOXDASH) {   // into C:, only when C: has no dashboard
 +                if (!entryCi(b, "xboxdash.xbe", false).empty()) {
 +                    ALOGI("bios: hakuX's C: drive (%s) has a dashboard already: %s left alone", b.c_str(), m.src.c_str());
 +                    m.already++;
@@ -10228,7 +10262,8 @@ index 00000000000..38f3c3eb2bd
 +                    if (ze) { op.fromZip = true; op.ze = *ze; }
 +                    ops.push_back(op);
 +                };
-+                if (m.inZip) {
++                const size_t first = ops.size();
++                if (m.inZip) {   // the tree under its xboxdash.xbe, as hakuX's own install takes a zip
 +                    std::vector<ZipEntry> zdir;
 +                    std::string prefix;
 +                    if (!zipDirectory(m.src, &zdir) || !zipDashboard(zdir, &prefix)) { m.failed++; continue; }
@@ -10244,7 +10279,7 @@ index 00000000000..38f3c3eb2bd
 +                        }
 +                        addOp(rel, ze.usize, m.src, &ze);
 +                    }
-+                } else {
++                } else {   // a folder: only the dashboard's own parts (dashPart)
 +                    std::function<void(const std::string&, const std::string&, int)> add =
 +                        [&](const std::string& from, const std::string& rel, int depth) {
 +                        if (depth > 8) return;
@@ -10258,11 +10293,23 @@ index 00000000000..38f3c3eb2bd
 +                            const std::string sp = from + "/" + n, r = rel.empty() ? n : rel + "/" + n;
 +                            struct stat st;
 +                            if (lstat(sp.c_str(), &st) != 0 || S_ISLNK(st.st_mode)) continue;   // links are not followed
++                            if (depth == 0 && !dashPart(n, S_ISDIR(st.st_mode))) continue;
 +                            if (S_ISDIR(st.st_mode)) { add(sp, r, depth + 1); continue; }
 +                            if (S_ISREG(st.st_mode)) addOp(r, (uint64_t)st.st_size, sp, nullptr);
 +                        }
 +                    };
 +                    add(m.src, std::string(), 0);
++                }
++                // Its xboxdash.xbe last: written only once all its other files are (step 4), so C: never
++                // holds an xboxdash.xbe without its data, which hakuX and the next install take as a
++                // dashboard there.
++                for (size_t k = first; k < ops.size(); k++) {
++                    if (strcasecmp(ops[k].rel.c_str(), "xboxdash.xbe") != 0) continue;
++                    BiosOp x = ops[k];
++                    x.dashXbe = true;
++                    ops.erase(ops.begin() + (long)k);
++                    ops.push_back(x);
++                    break;
 +                }
 +                m.targets.push_back(b);
 +                continue;
@@ -10291,6 +10338,7 @@ index 00000000000..38f3c3eb2bd
 +            for (const Slot& sl : cat[i].slots)
 +                if (sl.kind == op.kind && *sl.path && op.rel == sl.path) alternate = true;
 +        }
++        op.alternate = alternate;
 +        op.state = alternate ? 2 : 3;
 +    };
 +    for (auto& op : ops) if (pathExists(op.dst)) existing(op);
@@ -10322,6 +10370,16 @@ index 00000000000..38f3c3eb2bd
 +        if (cancelled()) { op.state = 7; continue; }
 +        Drive& d = drives[op.dev];
 +        if (d.full) { op.state = 4; continue; }
++        if (op.dashXbe) {   // the dashboard's own files first, every one of them
++            bool short_ = false;
++            for (const auto& o : ops)
++                if (&o != &op && o.match == op.match && (o.state == 0 || o.state == 4 || o.state == 5 || o.state == 7)) short_ = true;
++            if (short_) {
++                ALOGW("bios: the dashboard's other files did not all go into %s: its xboxdash.xbe was not written", dirName(op.dst).c_str());
++                op.state = 5;
++                continue;
++            }
++        }
 +        progress([&](InstallProgress& p) { p.current = baseName(op.dst); });
 +        std::string top;
 +        const std::string pkg = slotPackage(op.kind);
@@ -10375,6 +10433,14 @@ index 00000000000..38f3c3eb2bd
 +        if ((op.state == 1 || op.state == 2) && !op.inSet
 +            && std::find(m.targets.begin(), m.targets.end(), op.dst) == m.targets.end())
 +            m.targets.push_back(op.dst);
++    }
++    // A dashboard is in only with its xboxdash.xbe: one whose xbe was not written (its other files
++    // short, a cancel) could not be installed, whatever of it went in (the next install adds the rest).
++    for (const auto& op : ops) {
++        if (!op.dashXbe || op.state == 1 || op.state == 2 || op.state == 6) continue;
++        BiosMatch& m = matches[op.match];
++        if (op.state != 4 && op.state != 5) m.failed++;
++        m.installed = m.already = m.conflicts = 0;
 +    }
 +
 +    // ---- 5. settings, only for emulators that got a new file ----
@@ -10634,12 +10700,15 @@ index 00000000000..38f3c3eb2bd
 +    if (mame2003) report.push_back(trDyn("MAME 2003-Plus reads BIOS zips from the game's folder: copy them there for it."));
 +    if (cancelled()) report.insert(report.begin(), trDyn("Install cancelled."));
 +    // An IPL Redump never verified, in Dolphin's folders: it works, Dolphin says so at the GameCube menu.
-+    for (const auto& m : matches)
-+        if (cat[m.file].match == MATCH_GCIPL && (m.installed > 0 || m.already > 0)) {
++    // Only when that one is what is there, not a known dump in its place (op.alternate).
++    for (const auto& op : ops) {
++        const BiosMatch& m = matches[op.match];
++        if (cat[m.file].match == MATCH_GCIPL && (op.state == 1 || (op.state == 2 && !op.alternate))) {
 +            lines.push_back(tfmt("%s: %s is not a known good dump (Dolphin uses it, and warns when it starts the GameCube menu)",
 +                                 rowSystem(m.file).c_str(), m.name.c_str()));
 +            break;
 +        }
++    }
 +    // Xbox files without a dashboard (often taken for one): say what hakuX takes as its dashboard.
 +    if (!fromManifest && !dashFound && pk.installed(slotPackage(SLOT_HAKUX_C))) {
 +        int xbox = -1;
@@ -18020,10 +18089,10 @@ index 00000000000..67e40b60d64
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp
 new file mode 100644
-index 00000000000..bc84d67c176
+index 00000000000..122cb45c10e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp
-@@ -0,0 +1,497 @@
+@@ -0,0 +1,521 @@
 +// GammaOS Nano: emulator settings in app-private folders, kept in step with the microSD card.
 +//
 +// Move Emulator Files to microSD points each emulator at its folder on the card where it has a
@@ -18174,6 +18243,30 @@ index 00000000000..bc84d67c176
 +            if (e.first == std::string::npos) break;
 +            t.erase(e.first, e.second - e.first);
 +        }
++    }
++    return t;
++}
++
++std::string keepLocalKeys(const std::string& pkg, const std::string& rel, const std::string& text, const std::string& appText) {
++    std::string t = dropLocalKeys(pkg, rel, text);
++    for (const auto& k : localKeys()) {
++        if (pkg != k.pkg || rel != k.rel) continue;
++        const auto e = prefsEntry(appText, k.key);
++        const size_t close = t.rfind("</map>");
++        if (e.first == std::string::npos || close == std::string::npos) continue;
++        std::string entry = appText.substr(e.first, e.second - e.first);
++        // Its own line, indented as SharedPreferences writes it, before </map>.
++        size_t ls = close;
++        while (ls > 0 && (t[ls - 1] == ' ' || t[ls - 1] == '\t')) ls--;
++        if (ls == 0 || t[ls - 1] != '\n') {   // </map> after other text on its line: kept as found
++            t.insert(close, entry);
++            continue;
++        }
++        if (entry.empty() || entry.back() != '\n') {
++            const size_t s = entry.find_first_not_of(" \t");
++            entry = "    " + entry.substr(s == std::string::npos ? 0 : s) + (ls >= 2 && t[ls - 2] == '\r' ? "\r\n" : "\n");
++        }
++        t.insert(ls, entry);
 +    }
 +    return t;
 +}
@@ -18523,10 +18616,10 @@ index 00000000000..bc84d67c176
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuSync.h b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.h
 new file mode 100644
-index 00000000000..04aa7034da1
+index 00000000000..f9e9dfec075
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.h
-@@ -0,0 +1,137 @@
+@@ -0,0 +1,141 @@
 +// The emulator settings that live in an app's private folder (Android preferences, button maps,
 +// ScummVM's scummvm.ini, Vita3K's config.yml, WatermelonDS's layouts, RetroArch's controller
 +// profiles), kept in step with a copy on the microSD card (NanoEmuSync.cpp has why and how). No
@@ -18579,6 +18672,10 @@ index 00000000000..04aa7034da1
 +bool hasLocalKeys(const std::string& pkg, const std::string& rel);
 +// text (pkg's rel, SharedPreferences XML) without its local keys' entries (each one's line removed).
 +std::string dropLocalKeys(const std::string& pkg, const std::string& rel, const std::string& text);
++// text (a card copy going into the app) with the app's own entries for its local keys (from appText,
++// the app's copy now; none when it has none), each on its own line before </map>: an app that has
++// what it unpacked keeps its word for it, so Dolphin does not unpack Sys again after every sync.
++std::string keepLocalKeys(const std::string& pkg, const std::string& rel, const std::string& text, const std::string& appText);
 +// pkg's rel holds a local key whose needs is not there (exists() of that path under the app's
 +// folder): the app would take what it unpacked as there. Such a setting is dropped before the app
 +// next starts (dropLocalKeys), so it unpacks it again.
@@ -70274,10 +70371,10 @@ index 00000000000..a57e0a10a3d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
 new file mode 100644
-index 00000000000..98938d51154
+index 00000000000..2fe450190d9
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
-@@ -0,0 +1,3154 @@
+@@ -0,0 +1,3163 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -72394,8 +72491,17 @@ index 00000000000..98938d51154
 +                    // was pulled out would reset the emulator).
 +                    const bool emptyXml = cardText.empty() && f.c.size() > 4 && f.c.compare(f.c.size() - 4, 4, ".xml") == 0;
 +                    if (!cardRead || sdSyncStamp(f.c) != f.sc || emptyXml) { ok = false; break; }
-+                    // What the app unpacked is its own: a card copy's word for it never comes in.
++                    // What the app unpacked is its own: a card copy's word for it never comes in, and the
++                    // app's own word stays while what it stands for is there (else Dolphin would unpack
++                    // Sys again after every sync).
 +                    std::string t = emusync::dropLocalKeys(it.pkg, rel, emusync::repoint(cardText, cardId, sdVolumeAbsent));
++                    if (emusync::hasLocalKeys(it.pkg, rel)) {
++                        std::string appNow;
++                        if (nanobios::appFileRead(f.a, &appNow) && !emusync::staleLocalKey(it.pkg, rel, appNow, [&](const std::string& p) {
++                                return access((appRoot + "/" + p).c_str(), F_OK) == 0;
++                            }))
++                            t = emusync::keepLocalKeys(it.pkg, rel, t, appNow);
++                    }
 +                    // scummvm.ini over a ScummVM copy that changed too (or was never synced on this card):
 +                    // the games only ScummVM's copy has are kept, and go to the card's copy as well.
 +                    // WatermelonDS's layouts likewise, by id.
@@ -97239,7 +97345,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..09f67e4ed9d 100644
+index 41460c4134e..e1915f38d74 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -22,6 +22,7 @@
@@ -97504,7 +97610,7 @@ index 41460c4134e..09f67e4ed9d 100644
   "1 day": "يوم واحد",
   "1 hour": "ساعة واحدة",
   "Accept folders this device offers without asking.": "قبول المجلدات التي يعرضها هذا الجهاز دون سؤال.",
-@@ -1899,5 +1905,1846 @@
+@@ -1899,5 +1905,1845 @@
   "save states": "حالات حفظ",
   "file": "ملف",
   "files": "ملفات",
@@ -99339,7 +99445,6 @@ index 41460c4134e..09f67e4ed9d 100644
 + "Make the monitor the main screen first": "اجعل الشاشة الخارجية رئيسية أولاً",
 + "%s: another dashboard (%s) was ignored": "%s: تم تجاهل لوحة تحكم أخرى (%s)",
 + "%s: %s needs its xboxdashdata folder beside it; not installed": "%s: يحتاج %s إلى مجلد xboxdashdata بجانبه؛ لم يُثبَّت",
-+ "%s: put the dashboard's files in a folder of their own, or a zip; not installed": "%s: ضع ملفات لوحة التحكم في مجلد خاص بها أو في ملف zip؛ لم تُثبَّت",
 + "%s: %s is not used: Dolphin takes its fonts from IPL.bin": "%s: لا يُستخدم %s: يأخذ Dolphin خطوطه من IPL.bin",
 + "%s: %s was not recognised (not a known dump)": "%s: لم يُتعرَّف على %s (ليست نسخة معروفة)",
 + "%s: %s is a hard disk image: import it with hakuX's own hard disk import": "%s: %s صورة قرص صلب: استوردها بأداة استيراد القرص الصلب في hakuX نفسه",
@@ -99354,10 +99459,10 @@ index 41460c4134e..09f67e4ed9d 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..6f4fd441284
+index 00000000000..16e523177fa
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,3750 @@
+@@ -0,0 +1,3749 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (På pause)",
@@ -103095,7 +103200,6 @@ index 00000000000..6f4fd441284
 + "Make the monitor the main screen first": "Gør først skærmen til hovedskærm",
 + "%s: another dashboard (%s) was ignored": "%s: et andet dashboard (%s) blev ignoreret",
 + "%s: %s needs its xboxdashdata folder beside it; not installed": "%s: %s skal have sin xboxdashdata-mappe ved siden af sig; ikke installeret",
-+ "%s: put the dashboard's files in a folder of their own, or a zip; not installed": "%s: læg dashboardets filer i en mappe for sig eller i en zip; ikke installeret",
 + "%s: %s is not used: Dolphin takes its fonts from IPL.bin": "%s: %s bruges ikke: Dolphin tager sine skrifttyper fra IPL.bin",
 + "%s: %s was not recognised (not a known dump)": "%s: %s blev ikke genkendt (ikke en kendt kopi)",
 + "%s: %s is a hard disk image: import it with hakuX's own hard disk import": "%s: %s er et harddiskbillede: importér det med hakuX' egen harddiskimport",
@@ -103109,7 +103213,7 @@ index 00000000000..6f4fd441284
 + "A zip or folder holding xboxdash.xbe and its xboxdashdata folder; installed only when hakuX has no dashboard": "En zip eller mappe med xboxdash.xbe og dens xboxdashdata-mappe; installeres kun, når hakuX ikke har et dashboard"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..9670a4984c4 100644
+index 807f860d69d..b48c3ed496b 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -22,6 +22,7 @@
@@ -103374,7 +103478,7 @@ index 807f860d69d..9670a4984c4 100644
   "1 day": "1 Tag",
   "1 hour": "1 Stunde",
   "Accept folders this device offers without asking.": "Von diesem Gerät angebotene Ordner ohne Nachfrage annehmen.",
-@@ -1897,5 +1903,1848 @@
+@@ -1897,5 +1903,1847 @@
   "save states": "Spielstände",
   "file": "Datei",
   "files": "Dateien",
@@ -105211,7 +105315,6 @@ index 807f860d69d..9670a4984c4 100644
 + "Make the monitor the main screen first": "Erst Monitor zum Hauptbildschirm machen",
 + "%s: another dashboard (%s) was ignored": "%s: Ein weiteres Dashboard (%s) wurde ignoriert",
 + "%s: %s needs its xboxdashdata folder beside it; not installed": "%s: %s braucht seinen xboxdashdata-Ordner daneben; nicht installiert",
-+ "%s: put the dashboard's files in a folder of their own, or a zip; not installed": "%s: Legen Sie die Dateien des Dashboards in einen eigenen Ordner oder eine ZIP-Datei; nicht installiert",
 + "%s: %s is not used: Dolphin takes its fonts from IPL.bin": "%s: %s wird nicht verwendet: Dolphin nimmt seine Schriften aus IPL.bin",
 + "%s: %s was not recognised (not a known dump)": "%s: %s wurde nicht erkannt (kein bekannter Dump)",
 + "%s: %s is a hard disk image: import it with hakuX's own hard disk import": "%s: %s ist ein Festplattenabbild: Importieren Sie es mit dem Festplattenimport von hakuX selbst",
@@ -105226,10 +105329,10 @@ index 807f860d69d..9670a4984c4 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..1b3083ed70e
+index 00000000000..d083316880a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,3750 @@
+@@ -0,0 +1,3749 @@
 +{
 + "   (Live)": "   (Ζωντανά)",
 + "   (Paused)": "   (Σε παύση)",
@@ -108967,7 +109070,6 @@ index 00000000000..1b3083ed70e
 + "Make the monitor the main screen first": "Κάντε πρώτα κύρια την εξωτερική οθόνη",
 + "%s: another dashboard (%s) was ignored": "%s: ένας ακόμη πίνακας ελέγχου (%s) αγνοήθηκε",
 + "%s: %s needs its xboxdashdata folder beside it; not installed": "%s: το %s χρειάζεται τον φάκελο xboxdashdata δίπλα του· δεν εγκαταστάθηκε",
-+ "%s: put the dashboard's files in a folder of their own, or a zip; not installed": "%s: βάλτε τα αρχεία του πίνακα ελέγχου σε δικό τους φάκελο ή σε zip· δεν εγκαταστάθηκε",
 + "%s: %s is not used: Dolphin takes its fonts from IPL.bin": "%s: το %s δεν χρησιμοποιείται: το Dolphin παίρνει τις γραμματοσειρές του από το IPL.bin",
 + "%s: %s was not recognised (not a known dump)": "%s: το %s δεν αναγνωρίστηκε (δεν είναι γνωστό αντίγραφο)",
 + "%s: %s is a hard disk image: import it with hakuX's own hard disk import": "%s: το %s είναι εικόνα σκληρού δίσκου: εισαγάγετέ το με την εισαγωγή σκληρού δίσκου του ίδιου του hakuX",
@@ -108981,7 +109083,7 @@ index 00000000000..1b3083ed70e
 + "A zip or folder holding xboxdash.xbe and its xboxdashdata folder; installed only when hakuX has no dashboard": "Ένα zip ή ένας φάκελος με το xboxdash.xbe και τον φάκελο xboxdashdata· εγκαθίσταται μόνο όταν το hakuX δεν έχει πίνακα ελέγχου"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..ed64d57056a 100644
+index 8735fdbe40f..b180b768e20 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -22,6 +22,7 @@
@@ -109246,7 +109348,7 @@ index 8735fdbe40f..ed64d57056a 100644
   "1 day": "1 día",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceptar sin preguntar las carpetas que ofrezca este dispositivo.",
-@@ -1911,5 +1917,1834 @@
+@@ -1911,5 +1917,1833 @@
   "save states": "estados",
   "file": "archivo",
   "files": "archivos",
@@ -111069,7 +111171,6 @@ index 8735fdbe40f..ed64d57056a 100644
 + "Make the monitor the main screen first": "Haga antes del monitor la principal",
 + "%s: another dashboard (%s) was ignored": "%s: se ha ignorado otro panel (%s)",
 + "%s: %s needs its xboxdashdata folder beside it; not installed": "%s: %s necesita su carpeta xboxdashdata al lado; no instalado",
-+ "%s: put the dashboard's files in a folder of their own, or a zip; not installed": "%s: pon los archivos del panel en una carpeta propia o en un zip; no instalado",
 + "%s: %s is not used: Dolphin takes its fonts from IPL.bin": "%s: %s no se usa: Dolphin toma sus fuentes de IPL.bin",
 + "%s: %s was not recognised (not a known dump)": "%s: %s no se ha reconocido (no es un volcado conocido)",
 + "%s: %s is a hard disk image: import it with hakuX's own hard disk import": "%s: %s es una imagen de disco duro: impórtala con la importación de disco duro del propio hakuX",
@@ -111084,10 +111185,10 @@ index 8735fdbe40f..ed64d57056a 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..8974de0838b
+index 00000000000..7b53e30059b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,3750 @@
+@@ -0,0 +1,3749 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Tauolla)",
@@ -114825,7 +114926,6 @@ index 00000000000..8974de0838b
 + "Make the monitor the main screen first": "Tee ensin näytöstä päänäyttö",
 + "%s: another dashboard (%s) was ignored": "%s: toinen kojelauta (%s) ohitettiin",
 + "%s: %s needs its xboxdashdata folder beside it; not installed": "%s: %s tarvitsee viereensä xboxdashdata-kansionsa; ei asennettu",
-+ "%s: put the dashboard's files in a folder of their own, or a zip; not installed": "%s: laita kojelaudan tiedostot omaan kansioonsa tai zip-tiedostoon; ei asennettu",
 + "%s: %s is not used: Dolphin takes its fonts from IPL.bin": "%s: kohdetta %s ei käytetä: Dolphin ottaa fonttinsa tiedostosta IPL.bin",
 + "%s: %s was not recognised (not a known dump)": "%s: kohdetta %s ei tunnistettu (ei tunnettu vedos)",
 + "%s: %s is a hard disk image: import it with hakuX's own hard disk import": "%s: %s on kiintolevyn levykuva: tuo se hakuX:n omalla kiintolevyn tuonnilla",
@@ -114839,7 +114939,7 @@ index 00000000000..8974de0838b
 + "A zip or folder holding xboxdash.xbe and its xboxdashdata folder; installed only when hakuX has no dashboard": "Zip-tiedosto tai kansio, jossa on xboxdash.xbe ja sen xboxdashdata-kansio; asennetaan vain, kun hakuX:llä ei ole kojelautaa"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..699e61a072e 100644
+index 0ced4d0cba7..0ae98a113b1 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -22,6 +22,7 @@
@@ -115106,7 +115206,7 @@ index 0ced4d0cba7..699e61a072e 100644
   "1 day": "1 jour",
   "1 hour": "1 heure",
   "Accept folders this device offers without asking.": "Accepter sans demander les dossiers proposés par cet appareil.",
-@@ -1897,5 +1903,1848 @@
+@@ -1897,5 +1903,1847 @@
   "save states": "états",
   "file": "fichier",
   "files": "fichiers",
@@ -116943,7 +117043,6 @@ index 0ced4d0cba7..699e61a072e 100644
 + "Make the monitor the main screen first": "Faites d'abord du moniteur l'écran principal",
 + "%s: another dashboard (%s) was ignored": "%s : un autre tableau de bord (%s) a été ignoré",
 + "%s: %s needs its xboxdashdata folder beside it; not installed": "%s : %s a besoin de son dossier xboxdashdata à côté ; non installé",
-+ "%s: put the dashboard's files in a folder of their own, or a zip; not installed": "%s : placez les fichiers du tableau de bord dans un dossier à part ou un zip ; non installé",
 + "%s: %s is not used: Dolphin takes its fonts from IPL.bin": "%s : %s n'est pas utilisé : Dolphin prend ses polices dans IPL.bin",
 + "%s: %s was not recognised (not a known dump)": "%s : %s n'a pas été reconnu (pas un dump connu)",
 + "%s: %s is a hard disk image: import it with hakuX's own hard disk import": "%s : %s est une image de disque dur : importez-la avec l'import de disque dur de hakuX lui-même",
@@ -116958,10 +117057,10 @@ index 0ced4d0cba7..699e61a072e 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..4d18469a74b
+index 00000000000..8e41a564b85
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,3750 @@
+@@ -0,0 +1,3749 @@
 +{
 + "   (Live)": "   (חי)",
 + "   (Paused)": "   (מושהה)",
@@ -120699,7 +120798,6 @@ index 00000000000..4d18469a74b
 + "Make the monitor the main screen first": "הפוך קודם את הצג למסך הראשי",
 + "%s: another dashboard (%s) was ignored": "%s: לוח בקרה נוסף (%s) לא נלקח",
 + "%s: %s needs its xboxdashdata folder beside it; not installed": "%s: %s צריך את תיקיית xboxdashdata שלו לצידו; לא הותקן",
-+ "%s: put the dashboard's files in a folder of their own, or a zip; not installed": "%s: יש לשים את קובצי לוח הבקרה בתיקייה משלהם או בקובץ zip; לא הותקן",
 + "%s: %s is not used: Dolphin takes its fonts from IPL.bin": "%s: %s אינו בשימוש: Dolphin לוקח את הגופנים שלו מ-IPL.bin",
 + "%s: %s was not recognised (not a known dump)": "%s: %s לא זוהה (אינו העתק מוכר)",
 + "%s: %s is a hard disk image: import it with hakuX's own hard disk import": "%s: %s הוא קובץ תמונה של דיסק קשיח: יש לייבא אותו בייבוא הדיסק הקשיח של hakuX עצמו",
@@ -120713,7 +120811,7 @@ index 00000000000..4d18469a74b
 + "A zip or folder holding xboxdash.xbe and its xboxdashdata folder; installed only when hakuX has no dashboard": "קובץ zip או תיקייה עם xboxdash.xbe ותיקיית xboxdashdata שלו; מותקן רק כשאין ל-hakuX לוח בקרה"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..5c45e52e6c2 100644
+index fabc43cd0d8..862d7d30712 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -22,6 +22,7 @@
@@ -120978,7 +121076,7 @@ index fabc43cd0d8..5c45e52e6c2 100644
   "1 day": "1 giorno",
   "1 hour": "1 ora",
   "Accept folders this device offers without asking.": "Accetta senza chiedere le cartelle offerte da questo dispositivo.",
-@@ -1904,5 +1910,1841 @@
+@@ -1904,5 +1910,1840 @@
   "save states": "stati",
   "file": "file",
   "files": "file",
@@ -122808,7 +122906,6 @@ index fabc43cd0d8..5c45e52e6c2 100644
 + "Make the monitor the main screen first": "Rendi prima principale il monitor",
 + "%s: another dashboard (%s) was ignored": "%s: un'altra dashboard (%s) è stata ignorata",
 + "%s: %s needs its xboxdashdata folder beside it; not installed": "%s: %s ha bisogno della sua cartella xboxdashdata accanto; non installato",
-+ "%s: put the dashboard's files in a folder of their own, or a zip; not installed": "%s: metti i file della dashboard in una cartella a parte o in uno zip; non installata",
 + "%s: %s is not used: Dolphin takes its fonts from IPL.bin": "%s: %s non viene usato: Dolphin prende i suoi font da IPL.bin",
 + "%s: %s was not recognised (not a known dump)": "%s: %s non è stato riconosciuto (non è un dump noto)",
 + "%s: %s is a hard disk image: import it with hakuX's own hard disk import": "%s: %s è un'immagine di disco rigido: importala con l'importazione del disco rigido di hakuX stesso",
@@ -122822,7 +122919,7 @@ index fabc43cd0d8..5c45e52e6c2 100644
 + "A zip or folder holding xboxdash.xbe and its xboxdashdata folder; installed only when hakuX has no dashboard": "Uno zip o una cartella con xboxdash.xbe e la sua cartella xboxdashdata; installata solo se hakuX non ha una dashboard"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..9e43c069191 100644
+index 727476b8ab2..f390b5640fe 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -22,6 +22,7 @@
@@ -123087,7 +123184,7 @@ index 727476b8ab2..9e43c069191 100644
   "1 day": "1日",
   "1 hour": "1時間",
   "Accept folders this device offers without asking.": "このデバイスが提供するフォルダーを確認なしで受け入れます。",
-@@ -1897,5 +1903,1848 @@
+@@ -1897,5 +1903,1847 @@
   "save states": "ステート",
   "file": "ファイル",
   "files": "ファイル",
@@ -124924,7 +125021,6 @@ index 727476b8ab2..9e43c069191 100644
 + "Make the monitor the main screen first": "先にモニターをメイン画面にしてください",
 + "%s: another dashboard (%s) was ignored": "%s: 別のダッシュボード (%s) は使われませんでした",
 + "%s: %s needs its xboxdashdata folder beside it; not installed": "%s: %s には横に xboxdashdata フォルダーが必要です。インストールされていません",
-+ "%s: put the dashboard's files in a folder of their own, or a zip; not installed": "%s: ダッシュボードのファイルは専用のフォルダーか zip に入れてください。インストールされていません",
 + "%s: %s is not used: Dolphin takes its fonts from IPL.bin": "%s: %s は使われません。Dolphin はフォントを IPL.bin から読み込みます",
 + "%s: %s was not recognised (not a known dump)": "%s: %s は認識されませんでした (既知のダンプではありません)",
 + "%s: %s is a hard disk image: import it with hakuX's own hard disk import": "%s: %s はハードディスクイメージです。hakuX 自身のハードディスクのインポートで取り込んでください",
@@ -124938,7 +125034,7 @@ index 727476b8ab2..9e43c069191 100644
 + "A zip or folder holding xboxdash.xbe and its xboxdashdata folder; installed only when hakuX has no dashboard": "xboxdash.xbe と xboxdashdata フォルダーを含む zip またはフォルダー。hakuX にダッシュボードがないときだけインストールされます"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..023d6a73c30 100644
+index 88e9a1716f1..61a446ddf26 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -22,6 +22,7 @@
@@ -125203,7 +125299,7 @@ index 88e9a1716f1..023d6a73c30 100644
   "1 day": "1일",
   "1 hour": "1시간",
   "Accept folders this device offers without asking.": "이 기기가 제공하는 폴더를 묻지 않고 수락합니다.",
-@@ -1897,5 +1903,1848 @@
+@@ -1897,5 +1903,1847 @@
   "save states": "상태 저장",
   "file": "파일",
   "files": "파일",
@@ -127040,7 +127136,6 @@ index 88e9a1716f1..023d6a73c30 100644
 + "Make the monitor the main screen first": "먼저 모니터를 메인 화면으로 하세요",
 + "%s: another dashboard (%s) was ignored": "%s: 다른 대시보드(%s)는 무시되었습니다",
 + "%s: %s needs its xboxdashdata folder beside it; not installed": "%s: %s 옆에 xboxdashdata 폴더가 있어야 합니다. 설치되지 않았습니다",
-+ "%s: put the dashboard's files in a folder of their own, or a zip; not installed": "%s: 대시보드 파일을 별도의 폴더나 zip에 넣으세요. 설치되지 않았습니다",
 + "%s: %s is not used: Dolphin takes its fonts from IPL.bin": "%s: %s은(는) 사용되지 않습니다. Dolphin은 IPL.bin에서 글꼴을 가져옵니다",
 + "%s: %s was not recognised (not a known dump)": "%s: %s을(를) 인식하지 못했습니다(알려진 덤프가 아님)",
 + "%s: %s is a hard disk image: import it with hakuX's own hard disk import": "%s: %s은(는) 하드 디스크 이미지입니다. hakuX 자체의 하드 디스크 가져오기로 가져오세요",
@@ -127055,10 +127150,10 @@ index 88e9a1716f1..023d6a73c30 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..b38bf0ba056
+index 00000000000..5f4ba2c770b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,3750 @@
+@@ -0,0 +1,3749 @@
 +{
 + "   (Live)": "   (live)",
 + "   (Paused)": "   (pauset)",
@@ -130796,7 +130891,6 @@ index 00000000000..b38bf0ba056
 + "Make the monitor the main screen first": "Gjør først skjermen til hovedskjerm",
 + "%s: another dashboard (%s) was ignored": "%s: et annet dashbord (%s) ble ignorert",
 + "%s: %s needs its xboxdashdata folder beside it; not installed": "%s: %s trenger xboxdashdata-mappen sin ved siden av seg; ikke installert",
-+ "%s: put the dashboard's files in a folder of their own, or a zip; not installed": "%s: legg dashbordets filer i en egen mappe eller en zip; ikke installert",
 + "%s: %s is not used: Dolphin takes its fonts from IPL.bin": "%s: %s brukes ikke: Dolphin henter skriftene sine fra IPL.bin",
 + "%s: %s was not recognised (not a known dump)": "%s: %s ble ikke gjenkjent (ikke en kjent kopi)",
 + "%s: %s is a hard disk image: import it with hakuX's own hard disk import": "%s: %s er et harddiskbilde: importer det med hakuX sin egen harddiskimport",
@@ -130810,7 +130904,7 @@ index 00000000000..b38bf0ba056
 + "A zip or folder holding xboxdash.xbe and its xboxdashdata folder; installed only when hakuX has no dashboard": "En zip eller mappe med xboxdash.xbe og xboxdashdata-mappen; installeres bare når hakuX ikke har noe dashbord"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..3ba47a177a7 100644
+index 4b29a41811b..93e929f6fc4 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -22,6 +22,7 @@
@@ -131075,7 +131169,7 @@ index 4b29a41811b..3ba47a177a7 100644
   "1 day": "1 dag",
   "1 hour": "1 uur",
   "Accept folders this device offers without asking.": "Mappen die dit apparaat aanbiedt zonder te vragen accepteren.",
-@@ -1897,5 +1903,1848 @@
+@@ -1897,5 +1903,1847 @@
   "save states": "savestates",
   "file": "bestand",
   "files": "bestanden",
@@ -132912,7 +133006,6 @@ index 4b29a41811b..3ba47a177a7 100644
 + "Make the monitor the main screen first": "Maak eerst de monitor het hoofdscherm",
 + "%s: another dashboard (%s) was ignored": "%s: een ander dashboard (%s) is genegeerd",
 + "%s: %s needs its xboxdashdata folder beside it; not installed": "%s: %s heeft zijn map xboxdashdata ernaast nodig; niet geïnstalleerd",
-+ "%s: put the dashboard's files in a folder of their own, or a zip; not installed": "%s: zet de bestanden van het dashboard in een eigen map of een zip; niet geïnstalleerd",
 + "%s: %s is not used: Dolphin takes its fonts from IPL.bin": "%s: %s wordt niet gebruikt: Dolphin haalt zijn lettertypen uit IPL.bin",
 + "%s: %s was not recognised (not a known dump)": "%s: %s is niet herkend (geen bekende dump)",
 + "%s: %s is a hard disk image: import it with hakuX's own hard disk import": "%s: %s is een hardeschijfimage: importeer het met de hardeschijfimport van hakuX zelf",
@@ -132926,7 +133019,7 @@ index 4b29a41811b..3ba47a177a7 100644
 + "A zip or folder holding xboxdash.xbe and its xboxdashdata folder; installed only when hakuX has no dashboard": "Een zip of map met xboxdash.xbe en zijn map xboxdashdata; alleen geïnstalleerd als hakuX geen dashboard heeft"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..c8f84f482fc 100644
+index 15afaff1086..8edc242a049 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -22,6 +22,7 @@
@@ -133195,7 +133288,7 @@ index 15afaff1086..c8f84f482fc 100644
   "1 day": "1 dzień",
   "1 hour": "1 godzina",
   "Accept folders this device offers without asking.": "Akceptuj foldery oferowane przez to urządzenie bez pytania.",
-@@ -1897,5 +1903,1848 @@
+@@ -1897,5 +1903,1847 @@
   "save states": "stanów gry",
   "file": "plik",
   "files": "plików",
@@ -135032,7 +135125,6 @@ index 15afaff1086..c8f84f482fc 100644
 + "Make the monitor the main screen first": "Najpierw ustaw monitor jako główny",
 + "%s: another dashboard (%s) was ignored": "%s: pominięto inny pulpit (%s)",
 + "%s: %s needs its xboxdashdata folder beside it; not installed": "%s: %s wymaga obok siebie swojego folderu xboxdashdata; nie zainstalowano",
-+ "%s: put the dashboard's files in a folder of their own, or a zip; not installed": "%s: umieść pliki pulpitu w osobnym folderze lub w pliku zip; nie zainstalowano",
 + "%s: %s is not used: Dolphin takes its fonts from IPL.bin": "%s: %s nie jest używany: Dolphin bierze czcionki z IPL.bin",
 + "%s: %s was not recognised (not a known dump)": "%s: nie rozpoznano %s (to nie jest znany zrzut)",
 + "%s: %s is a hard disk image: import it with hakuX's own hard disk import": "%s: %s to obraz dysku twardego: zaimportuj go narzędziem importu dysku twardego w samym hakuX",
@@ -135046,7 +135138,7 @@ index 15afaff1086..c8f84f482fc 100644
 + "A zip or folder holding xboxdash.xbe and its xboxdashdata folder; installed only when hakuX has no dashboard": "Plik zip lub folder z xboxdash.xbe i jego folderem xboxdashdata; instalowany tylko, gdy hakuX nie ma pulpitu"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..70dd6e72671 100644
+index 319c4a507b1..073b4e923fe 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -22,6 +22,7 @@
@@ -135311,7 +135403,7 @@ index 319c4a507b1..70dd6e72671 100644
   "1 day": "1 dia",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceitar sem perguntar as pastas que este dispositivo oferecer.",
-@@ -1897,5 +1903,1848 @@
+@@ -1897,5 +1903,1847 @@
   "save states": "estados",
   "file": "arquivo",
   "files": "arquivos",
@@ -137148,7 +137240,6 @@ index 319c4a507b1..70dd6e72671 100644
 + "Make the monitor the main screen first": "Torne antes o monitor a tela principal",
 + "%s: another dashboard (%s) was ignored": "%s: outro painel (%s) foi ignorado",
 + "%s: %s needs its xboxdashdata folder beside it; not installed": "%s: %s precisa da sua pasta xboxdashdata ao lado; não instalado",
-+ "%s: put the dashboard's files in a folder of their own, or a zip; not installed": "%s: coloque os ficheiros do painel numa pasta própria ou num zip; não instalado",
 + "%s: %s is not used: Dolphin takes its fonts from IPL.bin": "%s: %s não é usado: o Dolphin tira as fontes de IPL.bin",
 + "%s: %s was not recognised (not a known dump)": "%s: %s não foi reconhecido (não é um dump conhecido)",
 + "%s: %s is a hard disk image: import it with hakuX's own hard disk import": "%s: %s é uma imagem de disco rígido: importe-a com a importação de disco rígido do próprio hakuX",
@@ -137162,7 +137253,7 @@ index 319c4a507b1..70dd6e72671 100644
 + "A zip or folder holding xboxdash.xbe and its xboxdashdata folder; installed only when hakuX has no dashboard": "Um zip ou uma pasta com xboxdash.xbe e a sua pasta xboxdashdata; só é instalado quando o hakuX não tem painel"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..01e684eaa9c 100644
+index 82805fed7da..5555c21d228 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -22,6 +22,7 @@
@@ -137427,7 +137518,7 @@ index 82805fed7da..01e684eaa9c 100644
   "1 day": "1 день",
   "1 hour": "1 час",
   "Accept folders this device offers without asking.": "Принимать папки, предлагаемые этим устройством, без подтверждения.",
-@@ -1897,5 +1903,1848 @@
+@@ -1897,5 +1903,1847 @@
   "save states": "состояний",
   "file": "файл",
   "files": "файлов",
@@ -139264,7 +139355,6 @@ index 82805fed7da..01e684eaa9c 100644
 + "Make the monitor the main screen first": "Сначала сделайте монитор главным",
 + "%s: another dashboard (%s) was ignored": "%s: другая панель (%s) пропущена",
 + "%s: %s needs its xboxdashdata folder beside it; not installed": "%s: рядом с %s должна быть папка xboxdashdata; не установлено",
-+ "%s: put the dashboard's files in a folder of their own, or a zip; not installed": "%s: положите файлы панели в отдельную папку или zip; не установлено",
 + "%s: %s is not used: Dolphin takes its fonts from IPL.bin": "%s: %s не используется: Dolphin берёт шрифты из IPL.bin",
 + "%s: %s was not recognised (not a known dump)": "%s: %s не распознан (неизвестный дамп)",
 + "%s: %s is a hard disk image: import it with hakuX's own hard disk import": "%s: %s — образ жёсткого диска: импортируйте его встроенным импортом жёсткого диска hakuX",
@@ -139279,10 +139369,10 @@ index 82805fed7da..01e684eaa9c 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..b96a050f4da
+index 00000000000..6b6ed553098
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,3750 @@
+@@ -0,0 +1,3749 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Pausad)",
@@ -143020,7 +143110,6 @@ index 00000000000..b96a050f4da
 + "Make the monitor the main screen first": "Gör först bildskärmen till huvudskärm",
 + "%s: another dashboard (%s) was ignored": "%s: en annan instrumentpanel (%s) ignorerades",
 + "%s: %s needs its xboxdashdata folder beside it; not installed": "%s: %s behöver sin xboxdashdata-mapp bredvid sig; inte installerad",
-+ "%s: put the dashboard's files in a folder of their own, or a zip; not installed": "%s: lägg instrumentpanelens filer i en egen mapp eller en zip; inte installerad",
 + "%s: %s is not used: Dolphin takes its fonts from IPL.bin": "%s: %s används inte: Dolphin tar sina typsnitt från IPL.bin",
 + "%s: %s was not recognised (not a known dump)": "%s: %s kändes inte igen (ingen känd dump)",
 + "%s: %s is a hard disk image: import it with hakuX's own hard disk import": "%s: %s är en hårddiskavbild: importera den med hakuX egen hårddiskimport",
@@ -143035,10 +143124,10 @@ index 00000000000..b96a050f4da
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..b5bc08790f2
+index 00000000000..a7015a1b44b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,3750 @@
+@@ -0,0 +1,3749 @@
 +{
 + "   (Live)": "   (สด)",
 + "   (Paused)": "   (หยุดชั่วคราว)",
@@ -146776,7 +146865,6 @@ index 00000000000..b5bc08790f2
 + "Make the monitor the main screen first": "ตั้งจอภาพเป็นหน้าจอหลักก่อน",
 + "%s: another dashboard (%s) was ignored": "%s: ข้ามแดชบอร์ดอีกชุด (%s)",
 + "%s: %s needs its xboxdashdata folder beside it; not installed": "%s: %s ต้องมีโฟลเดอร์ xboxdashdata อยู่ข้างกัน จึงไม่ได้ติดตั้ง",
-+ "%s: put the dashboard's files in a folder of their own, or a zip; not installed": "%s: ใส่ไฟล์ของแดชบอร์ดไว้ในโฟลเดอร์ของมันเองหรือใน zip จึงไม่ได้ติดตั้ง",
 + "%s: %s is not used: Dolphin takes its fonts from IPL.bin": "%s: ไม่ได้ใช้ %s เพราะ Dolphin ใช้ฟอนต์จาก IPL.bin",
 + "%s: %s was not recognised (not a known dump)": "%s: ไม่รู้จัก %s (ไม่ใช่ดัมพ์ที่รู้จัก)",
 + "%s: %s is a hard disk image: import it with hakuX's own hard disk import": "%s: %s เป็นอิมเมจฮาร์ดดิสก์ ให้นำเข้าด้วยการนำเข้าฮาร์ดดิสก์ของ hakuX เอง",
@@ -146790,7 +146878,7 @@ index 00000000000..b5bc08790f2
 + "A zip or folder holding xboxdash.xbe and its xboxdashdata folder; installed only when hakuX has no dashboard": "zip หรือโฟลเดอร์ที่มี xboxdash.xbe และโฟลเดอร์ xboxdashdata จะติดตั้งเฉพาะเมื่อ hakuX ยังไม่มีแดชบอร์ด"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..c38936b89ba 100644
+index 858e735ad3e..790abe56f2b 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -22,6 +22,7 @@
@@ -147055,7 +147143,7 @@ index 858e735ad3e..c38936b89ba 100644
   "1 day": "1 gün",
   "1 hour": "1 saat",
   "Accept folders this device offers without asking.": "Bu cihazın sunduğu klasörleri sormadan kabul et.",
-@@ -1897,5 +1903,1848 @@
+@@ -1897,5 +1903,1847 @@
   "save states": "durum kaydı",
   "file": "dosya",
   "files": "dosya",
@@ -148892,7 +148980,6 @@ index 858e735ad3e..c38936b89ba 100644
 + "Make the monitor the main screen first": "Önce monitörü ana ekran yapın",
 + "%s: another dashboard (%s) was ignored": "%s: başka bir pano (%s) yok sayıldı",
 + "%s: %s needs its xboxdashdata folder beside it; not installed": "%s: %s yanında xboxdashdata klasörüne ihtiyaç duyar; yüklenmedi",
-+ "%s: put the dashboard's files in a folder of their own, or a zip; not installed": "%s: panonun dosyalarını kendi klasörüne veya bir zip dosyasına koyun; yüklenmedi",
 + "%s: %s is not used: Dolphin takes its fonts from IPL.bin": "%s: %s kullanılmıyor: Dolphin yazı tiplerini IPL.bin'den alır",
 + "%s: %s was not recognised (not a known dump)": "%s: %s tanınmadı (bilinen bir döküm değil)",
 + "%s: %s is a hard disk image: import it with hakuX's own hard disk import": "%s: %s bir sabit disk görüntüsü: hakuX'in kendi sabit disk içe aktarmasıyla içe aktarın",
@@ -148906,7 +148993,7 @@ index 858e735ad3e..c38936b89ba 100644
 + "A zip or folder holding xboxdash.xbe and its xboxdashdata folder; installed only when hakuX has no dashboard": "xboxdash.xbe ve xboxdashdata klasörünü içeren bir zip veya klasör; yalnızca hakuX'te pano yoksa yüklenir"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..c27e83a89cd 100644
+index cfdda019e0b..ad1d876d19d 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -22,6 +22,7 @@
@@ -149172,7 +149259,7 @@ index cfdda019e0b..c27e83a89cd 100644
   "1 day": "1 天",
   "1 hour": "1 小时",
   "Accept folders this device offers without asking.": "不经询问直接接受此设备提供的文件夹。",
-@@ -1913,5 +1919,1832 @@
+@@ -1913,5 +1919,1831 @@
   "save states": "个即时存档",
   "file": "个文件",
   "files": "个文件",
@@ -150993,7 +151080,6 @@ index cfdda019e0b..c27e83a89cd 100644
 + "Make the monitor the main screen first": "请先将显示器设为主屏幕",
 + "%s: another dashboard (%s) was ignored": "%s：已忽略另一个仪表板（%s）",
 + "%s: %s needs its xboxdashdata folder beside it; not installed": "%s：%s 旁边需要有它的 xboxdashdata 文件夹；未安装",
-+ "%s: put the dashboard's files in a folder of their own, or a zip; not installed": "%s：请把仪表板的文件放在单独的文件夹或 zip 中；未安装",
 + "%s: %s is not used: Dolphin takes its fonts from IPL.bin": "%s：未使用 %s：Dolphin 从 IPL.bin 读取字体",
 + "%s: %s was not recognised (not a known dump)": "%s：无法识别 %s（不是已知的转储）",
 + "%s: %s is a hard disk image: import it with hakuX's own hard disk import": "%s：%s 是硬盘映像：请用 hakuX 自带的硬盘导入功能导入",
@@ -151007,7 +151093,7 @@ index cfdda019e0b..c27e83a89cd 100644
 + "A zip or folder holding xboxdash.xbe and its xboxdashdata folder; installed only when hakuX has no dashboard": "包含 xboxdash.xbe 及其 xboxdashdata 文件夹的 zip 或文件夹；仅在 hakuX 没有仪表板时安装"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..9d6b233239c 100644
+index dfca5685285..1ab6313eb1d 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -22,6 +22,7 @@
@@ -151273,7 +151359,7 @@ index dfca5685285..9d6b233239c 100644
   "1 day": "1 天",
   "1 hour": "1 小時",
   "Accept folders this device offers without asking.": "不經詢問直接接受此裝置提供的資料夾。",
-@@ -1913,5 +1919,1832 @@
+@@ -1913,5 +1919,1831 @@
   "save states": "個即時存檔",
   "file": "個檔案",
   "files": "個檔案",
@@ -153094,7 +153180,6 @@ index dfca5685285..9d6b233239c 100644
 + "Make the monitor the main screen first": "請先將顯示器設為主螢幕",
 + "%s: another dashboard (%s) was ignored": "%s：已略過另一個儀表板（%s）",
 + "%s: %s needs its xboxdashdata folder beside it; not installed": "%s：%s 旁邊需要有它的 xboxdashdata 資料夾；未安裝",
-+ "%s: put the dashboard's files in a folder of their own, or a zip; not installed": "%s：請將儀表板的檔案放在獨立的資料夾或 zip 中；未安裝",
 + "%s: %s is not used: Dolphin takes its fonts from IPL.bin": "%s：未使用 %s：Dolphin 從 IPL.bin 讀取字型",
 + "%s: %s was not recognised (not a known dump)": "%s：無法辨識 %s（不是已知的傾印）",
 + "%s: %s is a hard disk image: import it with hakuX's own hard disk import": "%s：%s 是硬碟映像：請使用 hakuX 內建的硬碟匯入功能匯入",
@@ -156123,10 +156208,10 @@ index 00000000000..ee70e9172aa
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp
 new file mode 100644
-index 00000000000..bf67bfd7a86
+index 00000000000..1ba17df88e1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoBiosWorker_e2e_test.cpp
-@@ -0,0 +1,752 @@
+@@ -0,0 +1,836 @@
 +// The BIOS installer's worker end to end on a fixture tree (a fake /data and a card under a scratch
 +// folder, Env.root): what lands where, what is left alone, and what it runs. `m gammaos_nano_bios_e2e_tests`.
 +// Runs as any user: chown and SELinux label failures are only logged.
@@ -156841,7 +156926,9 @@ index 00000000000..bf67bfd7a86
 +  put(folder + "/xbox/C drive/xboxdash.xbe", "xbe");
 +  put(folder + "/xbox/C drive/xboxdashdata.185ead00/default.xip", "xip");
 +  put(folder + "/xbox/C drive/fonts/XBox Book.xtf", "font");
++  put(folder + "/xbox/C drive/XODASH/xonlinedash.xbe", "online");
 +  put(folder + "/xbox/C drive/xboxdashdata.185ead00/sized.xip", pattern(512, 30));   // a catalogue size
++  put(folder + "/xbox/C drive/E/UDATA/save.bin", pattern(512, 32));   // beside it, not the dashboard's
 +  put(folder + "/unknown.bin", pattern(512, 31));
 +  put(folder + "/loose/xboxdash.xbe", "alone");   // no data folder: not installed, said why
 +  put(folder + "/xbox_hdd.qcow2", "QFI");          // an image: hakuX's own import
@@ -156849,22 +156936,104 @@ index 00000000000..bf67bfd7a86
 +  const std::string report = allLines(p);
 +  EXPECT_EQ("xbe", get(cdrive + "/xboxdash.xbe")) << report;
 +  EXPECT_EQ("font", get(cdrive + "/fonts/XBox Book.xtf")) << report;
++  EXPECT_EQ("online", get(cdrive + "/XODASH/xonlinedash.xbe")) << report;
++  EXPECT_FALSE(exists(cdrive + "/E")) << report;
 +  EXPECT_TRUE(hasLine(p, "Xbox: C drive (xboxdash.xbe) installed")) << report;
 +  EXPECT_TRUE(hasLine(p, "Xbox: xboxdash.xbe needs its xboxdashdata folder beside it; not installed")) << report;
 +  EXPECT_TRUE(hasLine(p, "Xbox: xbox_hdd.qcow2 is a hard disk image: import it with hakuX's own hard disk import")) << report;
 +  EXPECT_EQ(pattern(512, 30), get(cdrive + "/xboxdashdata.185ead00/sized.xip")) << report;
-+  // The dashboard's own files are not counted among the unrecognised ones; another file is.
-+  EXPECT_TRUE(hasLine(p, "1 other files were not recognised: unknown.bin")) << report;
++  // The dashboard's own files are not counted among the unrecognised ones, nor is the PS2 BIOS's
++  // companion (my-ps2.nvm, recognised after the scan); another file is, the one beside the dashboard too.
++  EXPECT_TRUE(hasLine(p, "PlayStation 2: my-ps2.nvm installed")) << report;
++  EXPECT_TRUE(hasLine(p, "2 other files were not recognised: unknown.bin, save.bin")) << report;
 +  EXPECT_FALSE(hasLine(p, "sized.xip")) << report;
-+  EXPECT_EQ(1, p.unknown) << report;
++  EXPECT_FALSE(hasLine(p, "my-ps2.nvm, ")) << report;
++  EXPECT_EQ(2, p.unknown) << report;
 +}
 +
-+TEST_F(GcXboxE2e, DashboardInTheChosenFolderItselfIsNotTaken) {
-+  put(folder + "/xboxdash.xbe", "xbe");
++// The owner's way (test 43): the dashboard loose in the chosen folder. Only its own parts go to C:
++// (xboxdash.xbe, xboxdashdata.*, xodash, fonts, audio), never the folder's other files.
++TEST_F(GcXboxE2e, DashboardLooseInTheChosenFolderTakesOnlyItsOwnParts) {
++  put(folder + "/XBOXDASH.XBE", "xbe");
 +  put(folder + "/xboxdashdata.185ead00/default.xip", "xip");
++  put(folder + "/audio/MainAudio/a.wav", "wav");
++  put(folder + "/fonts/Xbox.xtf", "font");
++  put(folder + "/photos/me.jpg", "not the dashboard's");
++  const InstallProgress p = install();
++  const std::string report = allLines(p);
++  EXPECT_EQ("xbe", get(cdrive + "/XBOXDASH.XBE")) << report;
++  EXPECT_EQ("xip", get(cdrive + "/xboxdashdata.185ead00/default.xip")) << report;
++  EXPECT_EQ("wav", get(cdrive + "/audio/MainAudio/a.wav")) << report;
++  EXPECT_EQ("font", get(cdrive + "/fonts/Xbox.xtf")) << report;
++  for (const char* n : {"/photos", "/notes.txt", "/lynx-boot.bin", "/sub", "/my-ps2.bin", "/PSP2UPDAT.PUP"})
++    EXPECT_FALSE(exists(cdrive + n)) << n << "\n" << report;
++  EXPECT_TRUE(hasLine(p, "Xbox: bios (xboxdash.xbe) installed")) << report;
++  EXPECT_FALSE(hasLine(p, "needs its xboxdashdata")) << report;
++}
++
++// A zip with an xboxdash.xbe and no data folder is said, never dropped without a word.
++TEST_F(GcXboxE2e, ADashboardZipWithNoDataFolderIsSaid) {
++  put(folder + "/dash.zip", zipOf({{"C/xboxdash.xbe", "xbe"}, {"C/xodash/xonlinedash.xbe", "online"}}));
 +  const InstallProgress p = install();
 +  EXPECT_FALSE(exists(cdrive)) << allLines(p);
-+  EXPECT_TRUE(hasLine(p, "Xbox: put the dashboard's files in a folder of their own, or a zip; not installed")) << allLines(p);
++  EXPECT_TRUE(hasLine(p, "Xbox: xboxdash.xbe (dash.zip) needs its xboxdashdata folder beside it; not installed")) << allLines(p);
++}
++
++// A dashboard whose other files did not all go in (a cancel here, after its first file) gets no
++// xboxdash.xbe, which is written last ('.' sorts before "data"), so neither hakuX nor the next install
++// takes C: as holding one; the report says it could not be installed.
++TEST_F(GcXboxE2e, APartlyInstalledDashboardHasNoXbeAndIsNotCalledInstalled) {
++  put(folder + "/C/xboxdash.xbe", "xbe");
++  put(folder + "/C/xboxdashdata.185ead00/a.xip", "a");
++  put(folder + "/C/xboxdashdata.185ead00/default.xip", "xip");
++  env.wakeThrottled = [&]() {   // cancelled as its second file starts
++    std::lock_guard<std::mutex> lk(shared.mu);
++    if (shared.progress.current == "default.xip" && shared.progress.scanned == shared.progress.total) shared.cancel = true;
++  };
++  InstallProgress p = install();
++  std::string report = allLines(p);
++  EXPECT_TRUE(hasLine(p, "Install cancelled.")) << report;
++  EXPECT_EQ("a", get(cdrive + "/xboxdashdata.185ead00/a.xip")) << report;
++  EXPECT_FALSE(exists(cdrive + "/xboxdash.xbe")) << report;
++  EXPECT_TRUE(hasLine(p, "Xbox: C (xboxdash.xbe) could not be installed")) << report;
++  EXPECT_FALSE(hasLine(p, "Xbox: C (xboxdash.xbe) installed")) << report;
++  // The next install finishes it.
++  env.wakeThrottled = nullptr;
++  p = install();
++  report = allLines(p);
++  EXPECT_EQ("xip", get(cdrive + "/xboxdashdata.185ead00/default.xip")) << report;
++  EXPECT_EQ("xbe", get(cdrive + "/xboxdash.xbe")) << report;
++  EXPECT_TRUE(hasLine(p, "Xbox: C (xboxdash.xbe) installed")) << report;
++}
++
++// A known good IPL already in place beside an unverified one in the folder: "not a known good dump"
++// would be about a file Dolphin does not use, so it is not said.
++TEST_F(GcXboxE2e, AKnownIplInPlaceIsNotCalledUnverified) {
++  const std::string known = pattern(kGcIplSize, 33);
++  for (auto& f : catalog)
++    if (!strcmp(f.row, "gc") && f.match == MATCH_SHA1 && !strcmp(f.desc, "NTSC v1.2 (USA, Japan)")) {
++      sha.push_back(sha1Hex(known.data(), known.size()));   // reserved room: catalog keeps pointing into sha
++      f.sha1 = sha.back().c_str();
++    }
++  put(gc + "/USA/IPL.bin", known);
++  put(gc + "/JAP/IPL.bin", known);
++  put(folder + "/IPL.bin", iplImage(false, 34));
++  const InstallProgress p = install();
++  const std::string report = allLines(p);
++  EXPECT_EQ(known, get(gc + "/USA/IPL.bin")) << report;
++  EXPECT_TRUE(hasLine(p, "GameCube: IPL.bin already installed")) << report;
++  EXPECT_FALSE(hasLine(p, "not a known good dump")) << report;
++}
++
++// A Brazil (MPAL) IPL that is no known dump is an NTSC one to Dolphin: USA/ and JAP/, never EUR/.
++TEST_F(GcXboxE2e, AnUnknownMpalIplGoesToTheNtscFolders) {
++  std::string rom = iplImage(false, 35);
++  const std::string head = std::string(kIplHeader) + "MPAL Revision 1.1  ";
++  memcpy(&rom[0], head.data(), head.size());
++  put(folder + "/IPL.bin", rom);
++  const InstallProgress p = install();
++  EXPECT_EQ(rom, get(gc + "/USA/IPL.bin")) << allLines(p);
++  EXPECT_FALSE(exists(gc + "/EUR")) << allLines(p);
 +}
 +
 +// Test 43: the owner's Xbox files (MCPX, BIOS, EEPROM) were taken for the dashboard. With Xbox files
@@ -163804,10 +163973,10 @@ index 00000000000..bcf0a74f34f
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosCatalog_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosCatalog_test.cpp
 new file mode 100644
-index 00000000000..8d48726e8ee
+index 00000000000..63b3cacb40a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBiosCatalog_test.cpp
-@@ -0,0 +1,633 @@
+@@ -0,0 +1,648 @@
 +#include <gtest/gtest.h>
 +
 +#include <fcntl.h>
@@ -164322,6 +164491,15 @@ index 00000000000..8d48726e8ee
 +  memcpy(h.data(), palHeader.data(), palHeader.size());
 +  EXPECT_TRUE(gcIplHeaderOk(h.data(), h.size(), &pal));
 +  EXPECT_TRUE(pal);
++  // Brazil's "MPAL Revision 1.1" (MAME's gcbr) is an NTSC one to Dolphin (Boot.cpp); "NTSC Revision 1.2" too.
++  for (const char* rev : {"MPAL Revision 1.1  ", "NTSC Revision 1.2  "}) {
++    std::vector<uint8_t> r(0x100, 0);
++    const std::string t = std::string(kIplNtsc) + rev;
++    memcpy(r.data(), t.data(), t.size());
++    pal = true;
++    EXPECT_TRUE(gcIplHeaderOk(r.data(), r.size(), &pal)) << rev;
++    EXPECT_FALSE(pal) << rev;
++  }
 +  EXPECT_FALSE(gcIplHeaderOk(h.data(), 0xff, &pal));   // shorter than the header
 +  std::vector<uint8_t> other(0x100, 0);
 +  memcpy(other.data(), "(C) 1999 Someone Else.", 22);
@@ -164412,9 +164590,15 @@ index 00000000000..8d48726e8ee
 +  // The shallowest xboxdash.xbe wins; Windows' backslashes and any case are fine.
 +  EXPECT_TRUE(zipDashboard(entries({"5960/C/backup/xboxdash.xbe", "5960\\C\\XBOXDASH.XBE", "5960\\C\\XboxDashData.185ead00\\a.xip"}), &prefix));
 +  EXPECT_EQ("5960/C/", prefix);
-+  EXPECT_FALSE(zipDashboard(entries({"C/xboxdash.xbe", "C/xodash/xonlinedash.xbe"}), &prefix));   // no data folder
-+  EXPECT_FALSE(zipDashboard(entries({"C/xboxdash.xbe", "D/xboxdashdata.1/a.xip"}), &prefix));      // not beside it
-+  EXPECT_FALSE(zipDashboard(entries({"neo-epo1.zip", "sp-s2.sp1"}), &prefix));
++  bool xbeOnly = true;
++  EXPECT_TRUE(zipDashboard(entries({"xboxdash.xbe", "xboxdashdata.1/a.xip"}), &prefix, &xbeOnly));
++  EXPECT_FALSE(xbeOnly);
++  EXPECT_FALSE(zipDashboard(entries({"C/xboxdash.xbe", "C/xodash/xonlinedash.xbe"}), &prefix, &xbeOnly));   // no data folder
++  EXPECT_TRUE(xbeOnly);   // said in the report, not dropped quietly
++  EXPECT_FALSE(zipDashboard(entries({"C/xboxdash.xbe", "D/xboxdashdata.1/a.xip"}), &prefix, &xbeOnly));      // not beside it
++  EXPECT_TRUE(xbeOnly);
++  EXPECT_FALSE(zipDashboard(entries({"neo-epo1.zip", "sp-s2.sp1"}), &prefix, &xbeOnly));
++  EXPECT_FALSE(xbeOnly);
 +  EXPECT_TRUE(isDashDataName("xboxdashdata.185ead00"));
 +  EXPECT_TRUE(isDashDataName("XBOXDASHDATA.1"));
 +  EXPECT_FALSE(isDashDataName("xboxdashdata"));
@@ -168220,10 +168404,10 @@ index 00000000000..89145b9c27c
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp
 new file mode 100644
-index 00000000000..7461f20e896
+index 00000000000..219125d8f24
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp
-@@ -0,0 +1,452 @@
+@@ -0,0 +1,481 @@
 +#include <gtest/gtest.h>
 +
 +#include <algorithm>
@@ -168663,6 +168847,35 @@ index 00000000000..7461f20e896
 +    EXPECT_EQ("<map><int name=\"a\" value=\"1\" /></map>",
 +              emusync::dropLocalKeys(kDolphinPkg, kDolphinPrefs,
 +                                     "<map><string name=\"sysDirectoryVersion\">y</string><int name=\"a\" value=\"1\" /></map>"));
++}
++
++// A card copy going into a Dolphin that has its Sys folder keeps that Dolphin's own sysDirectoryVersion
++// (else Dolphin would wipe and unpack Sys again after every sync); none when Dolphin has none.
++TEST(EmuSync, DolphinKeepsItsOwnSysVersionThroughASync) {
++    const std::string card =
++        "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n"
++        "    <string name=\"sysDirectoryVersion\">cardsrevision</string>\n"
++        "    <string name=\"lastPlatformTab\">2</string>\n"
++        "</map>\n";
++    const std::string app =
++        "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n"
++        "    <string name=\"lastPlatformTab\">0</string>\n"
++        "    <string name=\"sysDirectoryVersion\">appsrevision</string>\n"
++        "</map>\n";
++    EXPECT_EQ("<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n"
++              "    <string name=\"lastPlatformTab\">2</string>\n"
++              "    <string name=\"sysDirectoryVersion\">appsrevision</string>\n"
++              "</map>\n",
++              emusync::keepLocalKeys(kDolphinPkg, kDolphinPrefs, card, app));
++    // Dolphin with none (fresh, or dropped as stale): the card's copy without it.
++    EXPECT_EQ(emusync::dropLocalKeys(kDolphinPkg, kDolphinPrefs, card),
++              emusync::keepLocalKeys(kDolphinPkg, kDolphinPrefs, card, "<map>\n</map>\n"));
++    // An entry sharing its line in the app's copy goes on a line of its own, with the card copy's line ends.
++    EXPECT_EQ("<map>\r\n    <int name=\"a\" value=\"1\" />\r\n    <string name=\"sysDirectoryVersion\">x</string>\r\n</map>\r\n",
++              emusync::keepLocalKeys(kDolphinPkg, kDolphinPrefs, "<map>\r\n    <int name=\"a\" value=\"1\" />\r\n</map>\r\n",
++                                     "<map><string name=\"sysDirectoryVersion\">x</string></map>"));
++    // Any other file or app: dropLocalKeys' result, nothing added.
++    EXPECT_EQ(card, emusync::keepLocalKeys("org.ppsspp.ppsspp", kDolphinPrefs, card, app));
 +}
 +
 +TEST(EmuSync, ASysVersionWithNoSysFolderIsStale) {
