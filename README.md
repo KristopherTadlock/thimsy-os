@@ -1079,12 +1079,13 @@ then the hotkeys (the universal chords and the emulator's own).
   game. About 100 popular games no emulator names get names written by
   Thimsy: every King of Fighters, Garou, Samurai Shodown, Last Blade, Fatal
   Fury 2, Art of Fighting and Metal Slug (Shoot, Jump, Grenade), the Konami
-  beat-em-ups (Attack, Jump), Double Dragon, Golden Axe, Gauntlet, Bubble
+  beat-em-ups (Attack, Jump), Double Dragon II, Golden Axe, Gauntlet, Bubble
   Bobble, Snow Bros, 1942, 1943, R-Type, Raiden, DonPachi, Donkey Kong,
   Galaga and more, in each core's own button order. A line under the badge
   says "Button names from FinalBurn Neo" or "Button names written by
-  Thimsy". Of 65 popular games with buttons, MAME now names 63 (13 before),
-  FinalBurn Neo 59 (32), MAME 2003-Plus 45 (12).
+  Thimsy". Of the 65 popular games with buttons on the list these names
+  were written for, MAME now names 62 (13 before), FinalBurn Neo 59 (32),
+  MAME 2003-Plus 45 (12).
 - **RetroArch's Controls menu (build 44).** RetroArch's Quick Menu → Controls
   shows each button's name as the running core reports it: FinalBurn Neo's
   and MAME 2003-Plus's own names (MAME 2003-Plus's can differ from the map's;

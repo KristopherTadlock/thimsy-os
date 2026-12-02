@@ -12,7 +12,9 @@ image ships (a core the image does not ship has nothing to drift from).
 
 Exits 1 on a stale table, unless ALLOW_STALE=1 is set: then it only warns. With --remind OLD_LOCK it
 never fails: it lists the arcade cores whose lock line changed between OLD_LOCK and LOCK, with the
-commands that regenerate their tables (scripts/refresh_cores.sh runs it after a refresh).
+commands that regenerate their tables (scripts/refresh_cores.sh runs it after a refresh), and the
+tables made from another core's sources (DEPENDS: the names=fbneo marks, the order of Thimsy's names),
+which a header does not record and the build cannot catch.
 """
 import hashlib
 import os
@@ -25,6 +27,18 @@ REGEN = {
     "fbneo": "tools/arcade-inputs/fbneo/build_fbneo_dump.sh (by hand, never during an AOSP build), then "
              "python3 tools/arcade-inputs/merge.py fbneo work/arcade-inputs mods/buttonmap-arcade/fbneo.tsv",
 }
+
+# A table's lines that were proven against another core's sources (arcade_controls_plan.md §15.6):
+# {table's core: {core it depends on: why}}. Only the table's own core is in its header, so the
+# drift guard can't see these; --remind names them after a refresh.
+DEPENDS = {
+    "mamearcade": {"fbneo": "its names=fbneo marks were proven against FinalBurn Neo's source and fbneo.tsv"},
+    "mame2003_plus": {"fbneo": "its names=fbneo marks were proven against FinalBurn Neo's source and fbneo.tsv",
+                      "mamearcade": "its button names and the order of Thimsy's names come from MAME's ports"},
+    "fbneo": {"mamearcade": "the order of Thimsy's names and the game classes come from MAME's ports and -listxml"},
+}
+# Regeneration order: fbneo.tsv first (the MAME tables read it), then the others.
+ORDER = {"fbneo": 0, "mamearcade": 1, "mame2003_plus": 2}
 
 
 def read_lock(path):
@@ -95,15 +109,31 @@ def problems(lock_path, table_dir, cores_dir=None, shipped=None):
 
 
 def remind(old_lock, new_lock, table_dir):
-    """[message] for each arcade core whose lock line changed."""
+    """[message] for each arcade core whose lock line changed, and for each table made from a
+    changed core's sources (DEPENDS), in regeneration order."""
     old, new = read_lock(old_lock), read_lock(new_lock)
-    out = []
+
+    def changed(core):
+        key = core + "_libretro_android.so.zip"
+        return old.get(key) != new.get(key)
+    found = []
     for path in tables(table_dir):
         core = read_header(path).get("core", "")
-        key = core + "_libretro_android.so.zip"
-        if core and old.get(key) != new.get(key):
-            out.append("%s changed in the lock: put its commit and .so size in tools/arcade-inputs/pins.txt and "
-                       "regenerate %s: %s" % (core, os.path.basename(path), REGEN.get(core, "tools/arcade-inputs")))
+        if not core:
+            continue
+        name, cmd = os.path.basename(path), REGEN.get(core, "tools/arcade-inputs")
+        if changed(core):
+            found.append((core, "%s changed in the lock: put its commit and .so size in tools/arcade-inputs/pins.txt "
+                                "and regenerate %s: %s" % (core, name, cmd)))
+            continue
+        why = ["%s changed: %s" % (dep, reason) for dep, reason in sorted(DEPENDS.get(core, {}).items())
+               if changed(dep)]
+        if why:
+            found.append((core, "regenerate %s too (%s): %s" % (name, "; ".join(why), cmd)))
+    found.sort(key=lambda cm: ORDER.get(cm[0], len(ORDER)))
+    out = [msg for _, msg in found]
+    if len(out) > 1:
+        out.append("in this order: fbneo.tsv first, the MAME tables read it (tools/arcade-inputs/README.md)")
     return out
 
 

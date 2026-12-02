@@ -834,16 +834,24 @@ def thimsy_row(cls="stick", buttons="2", labels="", extras="", parent=""):
 class ThimsyNames(util.TestCase):
     """Plan §15.6: Thimsy's own names table (thimsy_names.tsv), merged with its source marked."""
 
-    def test_the_table_is_thimsys_and_well_formed(self):
+    def test_well_formed_and_names_no_forbidden_list(self):
         names = merge.read_thimsy_names()
         self.assertGreaterEqual(len(names), 95)
         text = util.slurp(merge.THIMSY_NAMES, text=True)
-        # Written by Thimsy; the sources it may not copy are named only in the rule that says so.
+        # The sources it may not copy are named only in the rule that says so. This checks wording
+        # only: that the names were written by Thimsy and not copied rests on how the file was
+        # written (plan §15.6), which no test can see.
         self.assertIn("Never", text[:text.index("#columns")])
         self.assertNotRegex(text[text.index("#columns"):], r"(?i)controls\.(ini|xml|dat)|arcadedb|launchbox|batocera")
         self.assertEqual(["Light Punch", "Light Kick", "Heavy Punch", "Heavy Kick"], names["kof98"]["labels"])
         self.assertEqual(["Shoot", "Jump", "Grenade", ""], names["mslug"]["labels"])
         self.assertEqual(["Attack", "Jump"], names["tmnt"]["labels"])
+        # Review fixes (2026-12-02): Snow Bros shoots on MAME's button 1 (the "// jump" comment in
+        # kaneko/snowbros.cpp is Hyper Pacman's); Double Dragon II jumps on button 2, as Technos's
+        # renegade.cpp names that layout; Double Dragon 1's punch / kick order is not certain.
+        self.assertEqual((["Shoot", "Jump", ""], "game"), (names["snowbros"]["labels"], names["snowbros"]["check"]))
+        self.assertEqual(["Attack Left", "Jump", "Attack Right"], names["ddragon2"]["labels"])
+        self.assertNotIn("ddragon", names)
         for set_, e in names.items():
             if e["check"] == "neogeo":
                 self.assertEqual(4, e["buttons"], set_)
@@ -870,13 +878,13 @@ class ThimsyNames(util.TestCase):
         self.assertEqual("A1|B1|C1|", rows["neo"]["labels"])
         # Another core: its button 1 is MAME's 3 (button_order), so it gets MAME's third name.
         rows = {"gx": thimsy_row(buttons="3"), "neo": thimsy_row("neogeo", "4")}
-        report = merge.apply_thimsy("fbneo", rows, names, lambda s: {1: 3, 2: 1, 3: 2} if s == "gx" else None)
+        report = merge.apply_thimsy("fbneo", rows, names, lambda s, p: {1: 3, 2: 1, 3: 2} if s == "gx" else None)
         self.assertEqual("Magic|Attack|Jump", rows["gx"]["labels"])
         self.assertEqual("A1|B1|C1|", rows["neo"]["labels"])            # A-D in every core
         self.assertEqual(1, report["renumbered"])
         # Not proven, another count, positions not known, the core's own names, a Neo Geo row that isn't.
         rows = {"gx": thimsy_row(buttons="3"), "neo": thimsy_row("stick", "4")}
-        report = merge.apply_thimsy("mame2003_plus", rows, names, lambda s: None)
+        report = merge.apply_thimsy("mame2003_plus", rows, names, lambda s, p: None)
         self.assertEqual(("", ""), (rows["gx"]["labels"], rows["neo"]["labels"]))
         self.assertEqual((1, 1), (report["order not proven"], report["not a Neo Geo game here"]))
         for row in (thimsy_row(buttons="2"), thimsy_row(buttons="~3"), thimsy_row(buttons="3", labels="Fire||"),
@@ -884,6 +892,26 @@ class ThimsyNames(util.TestCase):
             rows = {"gx": dict(row)}
             merge.apply_thimsy("mamearcade", rows, names)
             self.assertEqual(row["labels"], rows["gx"]["labels"])
+
+    def test_a_clone_proves_its_own_order(self):
+        """thimsy_order: a clone uses its parent's proof only when MAME 0.289 has no readable ports
+        for it and the core reads its inputs exactly as the parent's."""
+        stick = {"up": [("IN1", 0x04)], "down": [("IN1", 0x08)], "coin": [("IN0", 0x01)], "start": [("IN0", 0x08)]}
+        mame = {**stick, 1: [("IN1", 0x10)], 2: [("IN1", 0x20)]}
+        swapped = {**stick, 1: [("IN1", 0x20)], 2: [("IN1", 0x10)]}
+        pn = {"gx": {"highest": 2, "bits": mame}, "gxb": {"highest": 2, "bits": mame},
+              "gxm": {"highest": 0, "bits": dict(stick)}}          # a macro the parser can't read
+        other = {"gx": swapped, "gxa": swapped, "gxb": mame, "gxm": swapped, "gxd": mame}
+        order_of = merge.thimsy_order(other, pn, merge.button_order.from_masks)
+        self.assertEqual({1: 2, 2: 1}, order_of("gx"))
+        self.assertEqual({1: 2, 2: 1}, order_of("gxa", "gx"))     # renamed in MAME, read as its parent
+        self.assertEqual({1: 2, 2: 1}, order_of("gxm", "gx"))     # MAME's ports unread, read as its parent
+        self.assertEqual({1: 1, 2: 2}, order_of("gxb", "gx"))     # its own proof, not the parent's
+        self.assertIsNone(order_of("gxd", "gx"))                  # read differently from its parent
+        self.assertIsNone(order_of("gxz", "gx"))                  # not in the core's sources
+        self.assertIsNone(order_of("gxa"))                        # no parent to fall back on
+        pn["gxb"] = {"highest": 2, "bits": {**stick, 1: [("IN1", 0x10)], 2: [("IN3", 0x20)]}}
+        self.assertIsNone(order_of("gxb", "gx"))                  # its own proof fails: final
 
     def test_render_keeps_the_mark(self):
         rows = {"neo": thimsy_row("neogeo", "4")}

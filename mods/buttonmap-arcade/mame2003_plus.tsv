@@ -1165,7 +1165,7 @@ ddpdfk	-	stick	2	8	4	dev
 ddpdfk10	=ddpdfk
 ddpsdoj	-	stick	2	8	4	dev
 ddragn2u	=ddragon2
-ddrago3b	=ddragon3
+ddrago3b	ddragon3	stick	3	8	3	dev
 ddragon	-	stick	2	8	3	dev
 ddragon2	-	stick	2	8	3	dev
 ddragon3	-	stick	3	8	3	dev	Punch|Jump|Kick	names=thimsy
@@ -4346,7 +4346,7 @@ sbdk	superbik	stick	2	8	1	dev
 sbishi	-	buttons	2	0	3	dev	Red|Green|Blue
 sbishik	sbishi	buttons	3	0	3	dev	Red|Green|Blue
 sbm	-	stick	2	8	4	dev	Pad Photosensor 1|Pad Photosensor 2|Pad Photosensor 3|Pad Photosensor 4
-sboblbob	=bublbobl
+sboblbob	bublbobl	stick	2	8	2	dev
 sbomberb	-	stick	2	8	2	dev
 sbowling	-	trackball	2	0	0	dev
 sbrkout	-	dial	1	0	4	dev
@@ -4991,13 +4991,13 @@ ssprint3	=ssprint
 ssprintf	=ssprint
 ssprintg	=ssprint
 ssprints	=ssprint
-ssrdrabd	ssriders	stick	2	8	2	dev	Shoot|Jump	names=thimsy
-ssrdrebc	ssriders	stick	2	8	2	dev	Shoot|Jump	names=thimsy
-ssrdrebd	ssriders	stick	2	8	2	dev	Shoot|Jump	names=thimsy
-ssrdrjbd	ssriders	stick	2	8	2	dev	Shoot|Jump	names=thimsy
+ssrdrabd	ssriders	stick	2	8	2	dev
+ssrdrebc	ssriders	stick	2	8	2	dev
+ssrdrebd	ssriders	stick	2	8	2	dev
+ssrdrjbd	ssriders	stick	2	8	2	dev
 ssrdruac	=ssriders
-ssrdrubc	ssriders	stick	2	8	2	dev	Shoot|Jump	names=thimsy
-ssrdruda	=ssriders
+ssrdrubc	ssriders	stick	2	8	2	dev
+ssrdruda	ssriders	stick	4	8	2	dev
 ssriders	-	stick	4	8	2	dev	Shoot|Jump	names=thimsy
 ssrj	-	dial	1	0	~2	dev
 sss	-	stick	2	8	6	dev
@@ -5113,7 +5113,7 @@ suchie2	-	none	1	0	0	dev
 suchie2o	=suchie2
 suikoenb	-	stick	2	8	6	dev
 sundance	-	buttons	2	0	~10	dev
-sunsetbl	=ssriders
+sunsetbl	ssriders	stick	4	8	2	dev
 supbtime	-	stick	2	8	2	dev
 supbtimj	=supbtime
 supdrapo	-	buttons	2	0	~10	dev
@@ -5386,7 +5386,7 @@ tmht2p	tmnt	stick	2	8	2	dev	Attack|Jump	names=thimsy
 tmmjprd	-	stick	2	8	4	dev
 tmnt	-	stick	4	8	2	dev	Attack|Jump	names=thimsy
 tmnt2	-	stick	4	8	2	dev	Attack|Jump	names=thimsy
-tmnt22p	tmnt2	stick	2	8	2	dev	Attack|Jump	names=thimsy
+tmnt22p	tmnt2	stick	2	8	2	dev
 tmnt2a	=tmnt2
 tmnt2pj	tmnt	stick	2	8	2	dev	Attack|Jump	names=thimsy
 tmnt2po	tmnt	stick	2	8	2	dev	Attack|Jump	names=thimsy

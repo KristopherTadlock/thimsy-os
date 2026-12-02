@@ -83,6 +83,34 @@ class Guard(util.TestCase):
         self.assertIn("merge.py mamearcade", proc.stdout)
         self.assertNotIn("fbneo changed", proc.stdout)
 
+    def test_remind_names_the_tables_made_from_a_changed_cores_sources(self):
+        """Plan §15.6: mame.tsv's names=fbneo marks were proven against FinalBurn Neo's source and
+        fbneo.tsv; fbneo.tsv orders Thimsy's names by MAME's ports. A refresh of one core names both
+        tables, FinalBurn Neo's first."""
+        self.write("tables/fbneo.tsv", table("fbneo", "a" * 64, len(SO)))
+        self.write("tables/mame2003_plus.tsv", table("mame2003_plus", "e" * 64, len(SO)))
+        lock = self.write("new.lock", "fbneo_libretro_android.so.zip  %s  u\n"
+                                      "mamearcade_libretro_android.so.zip  %s  u\n"
+                                      "mame2003_plus_libretro_android.so.zip  %s  u\n" % ("b" * 64, "9" * 64, "e" * 64))
+        old = self.write("old.lock", "fbneo_libretro_android.so.zip  %s  u\n"
+                                     "mamearcade_libretro_android.so.zip  %s  u\n"
+                                     "mame2003_plus_libretro_android.so.zip  %s  u\n" % ("a" * 64, "9" * 64, "e" * 64))
+        lines = cat.remind(old, lock, self.tables)
+        self.assertIn("fbneo changed in the lock", lines[0])
+        self.assertTrue(any(x.startswith("regenerate mame.tsv too (fbneo changed: its names=fbneo marks") for x in lines))
+        self.assertTrue(any(x.startswith("regenerate mame2003_plus.tsv too (fbneo changed") for x in lines))
+        self.assertIn("in this order", lines[-1])
+        # MAME alone: FinalBurn Neo's table (Thimsy's order) and MAME 2003-Plus's are named too.
+        self.write("new.lock", "fbneo_libretro_android.so.zip  %s  u\n"
+                               "mamearcade_libretro_android.so.zip  %s  u\n"
+                               "mame2003_plus_libretro_android.so.zip  %s  u\n" % ("a" * 64, "8" * 64, "e" * 64))
+        lines = cat.remind(old, lock, self.tables)
+        self.assertTrue(lines[0].startswith("regenerate fbneo.tsv too (mamearcade changed"), lines)
+        self.assertIn("mamearcade changed in the lock", lines[1])
+        self.assertTrue(lines[2].startswith("regenerate mame2003_plus.tsv too (mamearcade changed"), lines)
+        # Nothing changed: nothing to say.
+        self.assertEqual([], cat.remind(old, old, self.tables))
+
     def test_the_build_and_the_refresh_call_it(self):
         build = util.slurp(os.path.join(util.MODS, "10-update-emulators.sh"), text=True)
         self.assertIn('scripts/check_arcade_tables.py" "$LOCK" "$MODS/buttonmap-arcade"', build)

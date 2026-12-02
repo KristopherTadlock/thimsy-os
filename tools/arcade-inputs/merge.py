@@ -257,10 +257,38 @@ def has_names(row):
     return any((row.get("labels") or "").split("|")) or "names=" in (row.get("extras") or "")
 
 
+def thimsy_order(other, pn, convert):
+    """order_of for apply_thimsy: (set, parent) -> {the core's button k: MAME's button} or None.
+
+    other: {set: where the core reads player 1's inputs} (fbneo_src, mame078_ports); pn: MAME 0.289's
+    (mame_portnames); convert: button_order.from_fbneo or from_masks. A set proves its own order when
+    MAME's ports for it are read; a failing proof is final. Only a clone MAME 0.289 has no readable
+    ports for (renamed since, or behind a macro the parser does not expand) takes its parent's proof,
+    and only when the core reads the clone's inputs exactly as the parent's; a clone the core's
+    sources don't have gets nothing."""
+    def mame_read(s):
+        return s in pn and any(isinstance(k, int) for k in pn[s]["bits"])
+
+    def proof(s):
+        m, _ = button_order.order_map(convert(other[s]), button_order.from_masks(pn[s]["bits"]), pn[s]["highest"])
+        return m
+
+    def order_of(set_, parent=""):
+        if set_ not in other:
+            return None
+        if mame_read(set_):
+            return proof(set_)
+        if parent and parent in other and mame_read(parent) and convert(other[set_]) == convert(other[parent]):
+            return proof(parent)
+        return None
+    return order_of
+
+
 def apply_thimsy(core, rows, names, order_of=None, report=None):
     """Thimsy's names into a core's rows (set or parent in names), where the core names none of the
     set's buttons and has the same known number of them; in the core's numbering: as written for
-    mamearcade, for a Neo Geo or one-button game, else order_of(set) ({k: MAME's k} or None)."""
+    mamearcade, for a Neo Geo or one-button game, else order_of(set, parent) ({k: MAME's k} or None;
+    thimsy_order decides when a clone may use its parent's proof)."""
     report = report if report is not None else collections.Counter()
     for name in sorted(rows):
         row = rows[name]
@@ -281,9 +309,7 @@ def apply_thimsy(core, rows, names, order_of=None, report=None):
         if core == "mamearcade" or n == 1 or e["check"] == "neogeo":
             order = {k: k for k in range(1, n + 1)}
         else:
-            order = order_of(name) if order_of else None
-            if order is None and row.get("parent"):
-                order = order_of(row["parent"]) if order_of else None
+            order = order_of(name, row.get("parent") or "") if order_of else None
             if order is None:
                 report["order not proven"] += 1
                 continue
@@ -916,14 +942,7 @@ def main(argv=None):
                                                pn, mismatches, fbneo_for_marks(a.src, fb_table), m078,
                                                mame_games_for_classes(a.src), report)
         print("%d sets whose MAME 0.289 button count differs from controls.c: generic names" % len(mismatches))
-
-        def order_of(set_):
-            if set_ not in m078 or set_ not in pn:
-                return None
-            m, _ = button_order.order_map(button_order.from_masks(m078[set_]),
-                                          button_order.from_masks(pn[set_]["bits"]), pn[set_]["highest"])
-            return m
-        apply_thimsy(a.core, rows, names, order_of, report)
+        apply_thimsy(a.core, rows, names, thimsy_order(m078, pn, button_order.from_masks), report)
     else:
         dump = os.path.join(a.src, "fbneo_dump.txt")
         rows, layouts, git = fbneo_rows(dump, mame_games_for_classes(a.src))
@@ -931,14 +950,7 @@ def main(argv=None):
         if not os.path.isdir(os.path.join(root, "src", "burn", "drv")):
             raise MergeError("%s is missing (fbneo/build_fbneo_dump.sh clones it)" % root)
         inputs, pn = fbneo_src.scan_tree(root), portnames_for(a.src)
-
-        def order_of(set_):
-            if set_ not in inputs or set_ not in pn:
-                return None
-            m, _ = button_order.order_map(button_order.from_fbneo(inputs[set_]),
-                                          button_order.from_masks(pn[set_]["bits"]), pn[set_]["highest"])
-            return m
-        apply_thimsy(a.core, rows, names, order_of, report)
+        apply_thimsy(a.core, rows, names, thimsy_order(inputs, pn, button_order.from_fbneo), report)
         if not pins["commit"].startswith(git[3:]) or not git.startswith("GIT"):
             raise MergeError("the dump is of %s, pins.txt says %s" % (git, pins["commit"]))
         version = "0.289"

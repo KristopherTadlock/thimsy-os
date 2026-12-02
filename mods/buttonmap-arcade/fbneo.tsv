@@ -2370,7 +2370,7 @@ exodus	=redufo
 explbrkr	-	stick	2	8	2	c:p3;m:p3;6:p4
 explbrkrk	=explbrkr
 explorer	=scramble
-explorer2	=scramble
+explorer2	scramble	stick	2	8	2	c:p3;m:p3;6:p4
 exprraid	-	stick	2	8	2	c:p3;m:p3;6:p4
 exprraidbl	=exprraid
 exprraidi	=exprraid
@@ -7233,7 +7233,7 @@ snowbro2b	=snowbro2
 snowbro2b2	=snowbro2
 snowbro2ny	=snowbro2
 snowbro3	-	stick	2	8	3	c:p12;m:p12;6:p13
-snowbros	-	stick	2	8	3	c:p12;m:p12;6:p13	Jump|Shoot|	names=thimsy
+snowbros	-	stick	2	8	3	c:p12;m:p12;6:p13	Shoot|Jump|	names=thimsy
 snowbrosa	=snowbros
 snowbrosb	=snowbros
 snowbrosc	=snowbros
@@ -7527,7 +7527,7 @@ ssridersadd	=ssriders
 ssriderseaa	=ssriders
 ssridersebc	ssriders	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Jump	names=thimsy
 ssridersebd	ssriders	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Jump	names=thimsy
-ssridershs	=ssriders
+ssridershs	ssriders	stick	4	8	2	c:p3;m:p3;6:p4
 ssridersjac	=ssriders
 ssridersjad	=ssriders
 ssridersjbd	ssriders	stick	2	8	2	c:p3;m:p3;6:p4	Shoot|Jump	names=thimsy

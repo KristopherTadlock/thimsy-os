@@ -17,10 +17,14 @@
 # check says how the order in MAME was settled:
 #   neogeo    the Neo Geo's A B C D, buttons 1-4 in every core
 #   one       a single button
-#   comment   MAME's driver says what the button does in a comment beside it
+#   comment   MAME's driver says what the button does in a comment beside it, in the set's own
+#             INPUT_PORTS block (not a neighbouring game's in the same file)
 #   game      how the game plays: a two-button action game's attack / shot is MAME's button 1 and
 #             its jump / bomb button 2, as the cores number such games; to be checked by playing
-#             (TODO.md, test 44)
+#             (TODO.md, test 44). Where a MAME driver of the same maker and board names the
+#             buttons (Technos's renegade.cpp: Left Attack / Jump / Right Attack), a game of that
+#             lineage follows it (ddragon2). Double Dragon 1 is left out: which of its buttons
+#             punches and which kicks is not certain
 #columns	set	buttons	names	check
 1942	2	Shoot|Loop	game
 1943	2	Shoot|Special	game
@@ -38,8 +42,7 @@ cninja	2	Attack|Jump	game
 commando	2	Shoot|Grenade	game
 contra	2	Shoot|Jump	game
 ddonpach	3	Shoot|Bomb|	game
-ddragon	3	Punch|Kick|Jump	game
-ddragon2	3	Attack Left|Attack Right|Jump	game
+ddragon2	3	Attack Left|Jump|Attack Right	game
 ddragon3	3	Punch|Jump|Kick	comment
 digdug	1	Attack	one
 dkong	1	Jump	one
@@ -105,7 +108,7 @@ scobra	2	Shoot|Bomb	game
 scramble	2	Shoot|Bomb	game
 shinobi	3	Attack|Jump|Magic	game
 simpsons	2	Attack|Jump	game
-snowbros	3	Jump|Shoot|	comment
+snowbros	3	Shoot|Jump|	game
 sonicwi	2	Shoot|Bomb	game
 ssriders	2	Shoot|Jump	game
 svc	4	Light Punch|Light Kick|Heavy Punch|Heavy Kick	neogeo

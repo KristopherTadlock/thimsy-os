@@ -2532,8 +2532,8 @@ ddr2mla	=ddr2m
 ddr2mlb	=ddr2m
 ddr5m	-	stick	2	16	6	on:std;off:std
 ddra	=dstage
-ddragon	-	stick	2	8	3	on:std;off:std	Punch|Kick|Jump	names=thimsy
-ddragon2	-	stick	2	8	3	on:std;off:std	Attack Left|Attack Right|Jump	names=thimsy
+ddragon	-	stick	2	8	3	on:std;off:std
+ddragon2	-	stick	2	8	3	on:std;off:std	Attack Left|Jump|Attack Right	names=thimsy
 ddragon2bl	=ddragon2
 ddragon2j	=ddragon2
 ddragon2u	=ddragon2
@@ -10549,7 +10549,7 @@ snowbro2b2	=snowbro2
 snowbro2b3	=snowbro2
 snowbro2ny	=snowbro2
 snowbro3	-	stick	2	8	3	on:std;off:std
-snowbros	-	stick	2	8	3	on:std;off:std	Jump|Shoot|	names=thimsy
+snowbros	-	stick	2	8	3	on:std;off:std	Shoot|Jump|	names=thimsy
 snowbrosa	=snowbros
 snowbrosb	=snowbros
 snowbrosc	=snowbros
