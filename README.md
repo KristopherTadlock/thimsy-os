@@ -1006,6 +1006,27 @@ then the hotkeys (the universal chords and the emulator's own).
 - **Setting:** **Button Map Button** (Gamepad Settings → Hotkeys) picks the
   button (by position) or turns the chord off. It never shares a button with a
   universal hotkey: picking a hotkey's button swaps the two.
+- **Arcade games (build 44):** over MAME (`mamearcade`) and MAME 2003-Plus the
+  map shows each game's own buttons where they are, from per-game tables made
+  at build time from the shipped cores' sources and MAME's game list
+  (`mods/buttonmap-arcade`, `tools/arcade-inputs`): Street Fighter's six
+  buttons, the Neo Geo row on the Neo Geo drawing, a game with no buttons.
+  The badge says where the layout comes from ("MAME button profile",
+  "Button profiles off (core option)", or "Generic (game not in Thimsy's
+  list)" for a zip the list does not know). Over FinalBurn Neo's Neo Geo
+  games the shoulders show its AB / CD / ABC / BCD buttons; its per-game
+  table comes later.
+- **MAME's per-game button profiles are on (build 44).** A new install's
+  `RetroArch/config/MAME/MAME.opt` turns on the MAME core's "Buttons
+  profiles" option: Street Fighter and 46 other fighting games get punches on
+  Y X L1 and kicks on B A R1 (as in FinalBurn Neo), Neo Geo games the NEOGEO
+  mini layout (A Y, B B, C X, D A), Mortal Kombat and Tekken their own. On an
+  install updated from an earlier build, where RetroArch already wrote
+  "disabled" into `MAME.opt`, Nano changes that to "enabled" **once**
+  (also in the copy on the microSD card), never while RetroArch runs and
+  never in a per-game or folder `.opt`; it records that in
+  `/data/system/nano_pads_owned.json`, so turning the option off again in
+  RetroArch (Quick Menu → Core Options) stays off.
 
 ### Pack-in games
 
