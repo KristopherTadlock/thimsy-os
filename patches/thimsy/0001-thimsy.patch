@@ -184629,6 +184629,60 @@ index 00000000000..051dd967aac
 +        }
 +    };
 +}
+diff --git a/frameworks/base/services/core/java/com/android/server/inputmethod/InputMethodManagerInternal.java b/frameworks/base/services/core/java/com/android/server/inputmethod/InputMethodManagerInternal.java
+index dda50cab2cd..1c7d516ad2d 100644
+--- a/frameworks/base/services/core/java/com/android/server/inputmethod/InputMethodManagerInternal.java
++++ b/frameworks/base/services/core/java/com/android/server/inputmethod/InputMethodManagerInternal.java
+@@ -240,6 +240,15 @@ public abstract class InputMethodManagerInternal {
+      */
+     public abstract boolean isAnyInputConnectionActive();
+ 
++    /**
++     * GammaOS: dual screen mode's IME owner moved to {@code displayId} (WindowManagerService,
++     * GammaosImeOwner, item imeloop). The client of the app focused there ({@code uid},
++     * {@code pid}) starts input again through the stock path, so a text field it already has
++     * focused can open the keyboard. Nothing when it is the current client already.
++     */
++    public void gammaosStartInputAgain(int displayId, int uid, int pid) {
++    }
++
+     /**
+      * Fake implementation of {@link InputMethodManagerInternal}. All the methods do nothing.
+      */
+diff --git a/frameworks/base/services/core/java/com/android/server/inputmethod/InputMethodManagerService.java b/frameworks/base/services/core/java/com/android/server/inputmethod/InputMethodManagerService.java
+index ce9bb216894..a19e9f60a89 100644
+--- a/frameworks/base/services/core/java/com/android/server/inputmethod/InputMethodManagerService.java
++++ b/frameworks/base/services/core/java/com/android/server/inputmethod/InputMethodManagerService.java
+@@ -6128,6 +6128,29 @@ public final class InputMethodManagerService extends IInputMethodManager.Stub
+         public boolean isAnyInputConnectionActive() {
+             return mCurInputConnection != null;
+         }
++
++        @Override
++        public void gammaosStartInputAgain(int displayId, int uid, int pid) {
++            synchronized (ImfLock.class) {
++                final ClientState[] found = new ClientState[1];
++                mClientController.forAllClients(c -> {
++                    if (c.mUid == uid && c.mPid == pid && c.mSelfReportedDisplayId == displayId) {
++                        found[0] = c;
++                    }
++                });
++                final ClientState cs = found[0];
++                if (cs == null || cs == mCurClient) {
++                    return;
++                }
++                if (DEBUG) {
++                    Slog.d(TAG, "GammaOS: IME owner display " + displayId + ", restarting "
++                            + cs.mClient);
++                }
++                // The user switch's restart (deactivate, then activate), so the client starts
++                // input again even though its window kept focus.
++                cs.mClient.scheduleStartInputIfNecessary(mInFullscreenMode);
++            }
++        }
+     }
+ 
+     @BinderThread
 diff --git a/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java b/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java
 index 0d7e69d0a6b..4e55d2b567e 100644
 --- a/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java
@@ -188194,10 +188248,41 @@ index 4c1a8ba5c96..27569dc920a 100644
                      || (forceDesktop && !content.isDefaultDisplay);
              if (promoteDecor) {
 diff --git a/frameworks/base/services/core/java/com/android/server/wm/DisplayContent.java b/frameworks/base/services/core/java/com/android/server/wm/DisplayContent.java
-index 8acaf22efc7..f15d25d1e62 100644
+index 8acaf22efc7..a20a9f90328 100644
 --- a/frameworks/base/services/core/java/com/android/server/wm/DisplayContent.java
 +++ b/frameworks/base/services/core/java/com/android/server/wm/DisplayContent.java
-@@ -2452,7 +2452,7 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
+@@ -230,6 +230,7 @@ import android.view.InputDevice;
+ import android.view.InsetsSource;
+ import android.view.InsetsState;
+ import android.view.MagnificationSpec;
++import android.view.MotionEvent;
+ import android.view.PrivacyIndicatorBounds;
+ import android.view.RemoteAnimationDefinition;
+ import android.view.RoundedCorners;
+@@ -762,6 +763,14 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
+ 
+     private final PointerEventDispatcher mPointerEventDispatcher;
+ 
++    // GammaOS: a touch (or a mouse button) here may move dual screen mode's IME owner
++    // (GammaosImeOwner, item imeloop).
++    private final PointerEventListener mGammaosImeTouchListener = event -> {
++        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
++            mWmService.gammaosImeTouch(getDisplayId());
++        }
++    };
++
+     private final InsetsStateController mInsetsStateController;
+     private final InsetsPolicy mInsetsPolicy;
+ 
+@@ -1239,6 +1248,7 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
+         if (mWmService.mMousePositionTracker != null) {
+             registerPointerEventListener(mWmService.mMousePositionTracker);
+         }
++        registerPointerEventListener(mGammaosImeTouchListener);
+         if (mWmService.mAtmService.getRecentTasks() != null) {
+             registerPointerEventListener(
+                     mWmService.mAtmService.getRecentTasks().getInputListener());
+@@ -2452,7 +2462,7 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
      /** GammaOS: the transient uinput devices gammapad creates for its mouse mode. */
      private static boolean isGammapadVirtualDevice(InputDevice device) {
          final String name = device.getName();
@@ -188206,7 +188291,7 @@ index 8acaf22efc7..f15d25d1e62 100644
      }
  
      DisplayInfo computeScreenConfiguration(Configuration outConfig, int rotation) {
-@@ -2502,11 +2502,11 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
+@@ -2502,11 +2512,11 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
          // panel (handled independently in DisplayRotation, which forces the display rotation and
          // ignores app orientation on a square panel), so the app orientation must stay LANDSCAPE
          // regardless of that rotation, otherwise a slid ROTATION_90 would flip apps back to the
@@ -188223,7 +188308,7 @@ index 8acaf22efc7..f15d25d1e62 100644
              outConfig.orientation = ORIENTATION_LANDSCAPE;
          } else {
              outConfig.orientation = (outConfig.screenWidthDp <= outConfig.screenHeightDp)
-@@ -3026,6 +3026,7 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
+@@ -3026,6 +3036,7 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
      }
  
      void updateDisplayInfo(@NonNull DisplayInfo newDisplayInfo) {
@@ -188231,7 +188316,7 @@ index 8acaf22efc7..f15d25d1e62 100644
          // Check if display metrics changed and update base values if needed.
          updateBaseDisplayMetricsIfNeeded(newDisplayInfo);
  
-@@ -3034,6 +3035,10 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
+@@ -3034,6 +3045,10 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
          copyDisplayInfoFields(/* out= */ mDisplayInfo, /* base= */ newDisplayInfo,
                  /* override= */ mLastDisplayInfoOverride, /* fields= */ WM_OVERRIDE_FIELDS);
          mDisplayInfo.getAppMetrics(mDisplayMetrics, mDisplay.getDisplayAdjustments());
@@ -188242,7 +188327,7 @@ index 8acaf22efc7..f15d25d1e62 100644
  
          onDisplayInfoChanged();
          onDisplayChanged(this);
-@@ -3148,6 +3153,16 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
+@@ -3148,6 +3163,16 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
  
          if (displayMetricsChanged || physicalDisplayChanged) {
              if (physicalDisplayChanged) {
@@ -188259,7 +188344,7 @@ index 8acaf22efc7..f15d25d1e62 100644
                  // Reapply the window settings as the underlying physical display has changed.
                  // Do not include rotation settings here, postpone them until the display
                  // metrics are updated as rotation settings might depend on them
-@@ -3965,6 +3980,15 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
+@@ -3965,6 +3990,15 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
          pw.println();
      }
  
@@ -188275,7 +188360,7 @@ index 8acaf22efc7..f15d25d1e62 100644
      @Override
      public String toString() {
          return "Display{#" + mDisplayId + " state=" + Display.stateToString(mDisplayInfo.state)
-@@ -4471,10 +4495,13 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
+@@ -4471,10 +4505,13 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
          // built-in secondary display so each panel hosts its own IME over its own app, exactly like
          // the default display. DEFAULT OFF so stock Android and non-nano contexts are unaffected;
          // only internal displays qualify, so virtual (mirror/CC) and external (HDMI/cast) displays
@@ -188291,7 +188376,7 @@ index 8acaf22efc7..f15d25d1e62 100644
              return DISPLAY_IME_POLICY_LOCAL;
          }
          final int imePolicy = mWmService.mDisplayWindowSettings.getImePolicyLocked(this);
-@@ -5974,15 +6001,6 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
+@@ -5974,15 +6011,6 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
       * and can also be set via {@link VirtualDisplayConfig.Builder#setHomeSupported}.</p>
       */
      boolean isHomeSupported() {
@@ -188307,7 +188392,7 @@ index 8acaf22efc7..f15d25d1e62 100644
          return (mWmService.mDisplayWindowSettings.isHomeSupportedLocked(this) && isTrusted())
                  || supportsSystemDecorations();
      }
-@@ -6848,7 +6866,19 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
+@@ -6848,7 +6876,19 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
       */
      boolean hasOwnFocus() {
          return mWmService.isPerDisplayFocusEnabled()
@@ -188464,6 +188549,107 @@ index 7a95c2d6d93..99f37c953c8 100644
          dc.setIgnoreOrientationRequest(ignoreOrientationRequest);
  
          dc.getDisplayRotation().resetAllowAllRotations();
+diff --git a/frameworks/base/services/core/java/com/android/server/wm/GammaosImeOwner.java b/frameworks/base/services/core/java/com/android/server/wm/GammaosImeOwner.java
+new file mode 100644
+index 00000000000..b85c4a3f7e2
+--- /dev/null
++++ b/frameworks/base/services/core/java/com/android/server/wm/GammaosImeOwner.java
+@@ -0,0 +1,95 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.server.wm;
++
++/**
++ * GammaOS: the IME owner in dual screen mode (build 44, item imeloop). Both screens keep a focused
++ * window, but InputMethodManagerService serves one client at a time. When the focused apps of both
++ * screens were let in, each took the keyboard back from the other as soon as it was deactivated,
++ * about a thousand times a second, and both apps' main threads starved (the game's input ran up to
++ * 71 s late, the panel's app froze).
++ *
++ * <p>So exactly one screen owns the IME: only its focused window may be the IME client
++ * (WindowManagerService.hasInputMethodClientFocus). A refused client gets INVALID_DISPLAY_ID and
++ * does not retry, so no loop can start. Only something the user does moves the owner: a touch (or
++ * a mouse button) on a screen with a focused window, a window that gains focus on a screen, and a
++ * Controller Focus change. A restart IMMS caused never does. A new second screen (dual screen on or
++ * off, a swap of the main screen) starts again from the main screen. The decisions are pure, so the
++ * host runs them (tests/unit/test_ime_owner.py).
++ */
++final class GammaosImeOwner {
++    /** No owner: the top focused display (display 0 in dual screen mode) has the IME. */
++    static final int NONE = -1;
++
++    /** The main screen, display 0. */
++    static final int MAIN = 0;
++
++    private GammaosImeOwner() {
++    }
++
++    /**
++     * The owner after a focus pass. DUAL: a dual screen second screen is there. SECOND_CHANGED: it
++     * is not the screen of the last pass (it came, went, or a swap made the other screen second).
++     * MAIN_GAINED and SECOND_GAINED: a window newly gained focus on that screen; the main screen
++     * wins when both did in one pass.
++     */
++    static int afterFocusPass(int owner, boolean dual, boolean secondChanged, int secondId,
++            boolean mainGained, boolean secondGained) {
++        if (!dual) return NONE;
++        if (mainGained) return MAIN;
++        if (secondGained) return secondId;
++        return secondChanged ? NONE : owner;
++    }
++
++    /**
++     * The owner after a touch on DISPLAYID, or after Controller Focus moved to it. ELIGIBLE: it is
++     * the main or the second screen. HAS_FOCUS: it has a focused window, whose app can then take
++     * the keyboard. Otherwise the owner stays.
++     */
++    static int afterUserAction(int owner, boolean dual, int displayId, boolean eligible,
++            boolean hasFocus) {
++        if (!dual || !eligible || !hasFocus) return owner;
++        return displayId;
++    }
++
++    /**
++     * The screen Controller Focus gives the controller to, from sys.gammaos.display.controller:
++     * the second screen when it names it, else the main screen.
++     */
++    static int controllerDisplay(String prop, int secondId) {
++        if (prop == null || secondId <= MAIN) return MAIN;
++        try {
++            return Integer.parseInt(prop.trim()) == secondId ? secondId : MAIN;
++        } catch (NumberFormatException e) {
++            return MAIN;
++        }
++    }
++
++    /**
++     * The display whose focused window may be the IME client: the owner while it is usable (still
++     * the main or the second screen, with a focused window), else the top focused display, as in
++     * stock Android.
++     */
++    static int imeDisplay(int owner, boolean ownerUsable, int topFocusedId) {
++        return owner != NONE && ownerUsable ? owner : topFocusedId;
++    }
++
++    /** Whether a touch on DISPLAYID needs the owner looked at (not while it already owns). */
++    static boolean touchMatters(boolean dual, int owner, int displayId) {
++        return dual && owner != displayId;
++    }
++}
 diff --git a/frameworks/base/services/core/java/com/android/server/wm/NanoRetroArchConfig.java b/frameworks/base/services/core/java/com/android/server/wm/NanoRetroArchConfig.java
 new file mode 100644
 index 00000000000..b50b92cce0f
@@ -188543,10 +188729,10 @@ index 00000000000..b50b92cce0f
 +    }
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java b/frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java
-index 2d1141f2ad2..e60d88128f3 100644
+index 2d1141f2ad2..07adddd1647 100644
 --- a/frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java
 +++ b/frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java
-@@ -613,21 +613,42 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -613,21 +613,47 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
                  SystemProperties.getBoolean("sys.gammaos.dualstack.active", false);
          final boolean forceDefaultFocus = dualStackActive && !mWmService.mPerDisplayFocusEnabled;
  
@@ -188554,10 +188740,15 @@ index 2d1141f2ad2..e60d88128f3 100644
 +        // monitor beside the panel) keeps a focused window of its own but never becomes the top
 +        // display, so its resumed app is never made its focused app: take its top running one.
 +        boolean dualScreen = false;
++        // GammaOS: the second screen, and where a window newly gained focus this pass (bit 1: the
++        // main screen, bit 2: the second), for the IME owner (GammaosImeOwner).
++        DisplayContent gammaosSecond = null;
++        int gammaosImeGains = 0;
 +        for (int i = mChildren.size() - 1; i >= 0; --i) {
 +            final DisplayContent dc = mChildren.get(i);
 +            if (!dc.isGammaosDualScreenSecondary()) continue;
 +            dualScreen = true;
++            if (gammaosSecond == null) gammaosSecond = dc;
 +            final ActivityRecord top = dc.topRunningActivity();
 +            if (top != null && top != dc.mFocusedApp && top.isFocusable()) dc.setFocusedApp(top);
 +        }
@@ -188590,9 +188781,24 @@ index 2d1141f2ad2..e60d88128f3 100644
                  if (pinDc != null && pinDc.mFocusedApp != null) {
                      forcedFocusDisplayId = nanoPin;
                  }
-@@ -666,12 +687,15 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -637,8 +663,10 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+         if (forcedFocusDisplayId != INVALID_DISPLAY) {
+             final DisplayContent forcedDc = getDisplayContent(forcedFocusDisplayId);
+             if (forcedDc != null) {
++                final WindowState prevFocus = forcedDc.mCurrentFocus;
+                 changed |= forcedDc.updateFocusedWindowLocked(mode, updateInputWindows,
+                         INVALID_DISPLAY /* topFocusedDisplayId */);
++                gammaosImeGains |= gammaosImeGain(forcedDc, prevFocus, gammaosSecond);
+                 final WindowState newFocus = forcedDc.mCurrentFocus;
+                 if (newFocus != null) {
+                     final int pidOfNewFocus = newFocus.mSession.mPid;
+@@ -664,14 +692,19 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+                 // Already processed the forced-focus display first.
+                 continue;
              }
++            final WindowState prevFocus = dc.mCurrentFocus;
              changed |= dc.updateFocusedWindowLocked(mode, updateInputWindows, topFocusedDisplayId);
++            gammaosImeGains |= gammaosImeGain(dc, prevFocus, gammaosSecond);
              final WindowState newFocus = dc.mCurrentFocus;
 +            // GammaOS: the dual screen second screen's own focus never makes it the top focused
 +            // display.
@@ -188607,7 +188813,7 @@ index 2d1141f2ad2..e60d88128f3 100644
                      topFocusedDisplayId = dc.getDisplayId();
                      // GammaOS: Do not allow the transient SystemUI volume overlay to steal
                      // the top-focused display. If it does, global navigation keys (HOME/BACK)
-@@ -680,7 +704,8 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -680,7 +713,8 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
                          topFocusedDisplayId = dc.getDisplayId();
                      }
                  }
@@ -188617,7 +188823,29 @@ index 2d1141f2ad2..e60d88128f3 100644
                  // The top-most display that has a focused app should still be the top focused
                  // display even when the app window is not ready yet (process not attached or
                  // window not added yet).
-@@ -1631,6 +1656,14 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -705,9 +739,21 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+             mWmService.mAccessibilityController.setFocusedDisplay(topFocusedDisplayId);
+             ProtoLog.d(WM_DEBUG_FOCUS_LIGHT, "New topFocusedDisplayId=%d", topFocusedDisplayId);
+         }
++        mWmService.gammaosImeFocusPassLocked(gammaosSecond, (gammaosImeGains & 1) != 0,
++                (gammaosImeGains & 2) != 0);
+         return changed;
+     }
+ 
++    /**
++     * GammaOS: where a window newly gained focus on DC (PREV_FOCUS was its focus before the pass):
++     * 1 on the main screen, 2 on SECOND, dual screen mode's second screen, else 0.
++     */
++    private static int gammaosImeGain(DisplayContent dc, @Nullable WindowState prevFocus,
++            @Nullable DisplayContent second) {
++        if (dc.mCurrentFocus == null || dc.mCurrentFocus == prevFocus) return 0;
++        return dc.isDefaultDisplay ? 1 : dc == second ? 2 : 0;
++    }
++
+     DisplayContent getTopFocusedDisplayContent() {
+         final DisplayContent dc = getDisplayContent(mTopFocusedDisplayId);
+         return dc != null ? dc : getDisplayContent(DEFAULT_DISPLAY);
+@@ -1631,6 +1677,14 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
          });
      }
  
@@ -188632,7 +188860,7 @@ index 2d1141f2ad2..e60d88128f3 100644
      boolean startHomeOnDisplay(int userId, String reason, int displayId) {
          return startHomeOnDisplay(userId, reason, displayId, false /* allowInstrumenting */,
                  false /* fromHomeKey */);
-@@ -1638,6 +1671,7 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -1638,6 +1692,7 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
  
      boolean startHomeOnDisplay(int userId, String reason, int displayId, boolean allowInstrumenting,
              boolean fromHomeKey) {
@@ -188640,7 +188868,7 @@ index 2d1141f2ad2..e60d88128f3 100644
          // Fallback to top focused display or default display if the displayId is invalid.
          if (displayId == INVALID_DISPLAY) {
              final Task rootTask = getTopDisplayFocusedRootTask();
-@@ -1648,11 +1682,19 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -1648,11 +1703,19 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
          // in minimal boot. Callers like UserController.finishUserUnlocked() pass
          // DEFAULT_DISPLAY unconditionally, which would otherwise skip the secondary
          // display entirely when persist.gammaos.nano.primary_display selects it.
@@ -188661,7 +188889,7 @@ index 2d1141f2ad2..e60d88128f3 100644
                  Slog.i(TAG, "GammaOS Nano: redirecting startHomeOnDisplay from "
                          + displayId + " to nano target " + nanoTarget);
                  displayId = nanoTarget;
-@@ -1666,6 +1708,38 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -1666,6 +1729,38 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
                  false /* initValue */);
      }
  
@@ -188700,7 +188928,7 @@ index 2d1141f2ad2..e60d88128f3 100644
      /**
       * This starts home activity on display areas that can have system decorations based on
       * displayId - default display area always uses primary home component.
-@@ -1808,12 +1882,22 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -1808,12 +1903,22 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
                  // the launch path below can read and use launch_intent.
                  String pendingIntent = android.os.SystemProperties.get(
                          "sys.gammaos.nano.launch_intent", "");
@@ -188723,7 +188951,7 @@ index 2d1141f2ad2..e60d88128f3 100644
                  } else {
                      Slog.i(TAG, "GammaOS Nano: pending_exit set, immediate cleanup");
                      // GammaOS: force-stop the package to kill any orphan
-@@ -2282,7 +2366,21 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -2282,7 +2387,21 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
                      String dataDir = appInfo.dataDir; // /data/user/0/com.retroarch.aarch64
                      String sdcard = "/storage/emulated/0";
                      String extDir = sdcard + "/Android/data/" + nanoApp + "/files";
@@ -188746,7 +188974,7 @@ index 2d1141f2ad2..e60d88128f3 100644
                      // Check if nano menu requested a specific game launch
                      String launchRom = getNanoLaunchRom();
                      String launchCore = android.os.SystemProperties.get(
-@@ -2557,31 +2655,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -2557,31 +2676,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
                          return true;
                      }
  
@@ -188778,7 +189006,7 @@ index 2d1141f2ad2..e60d88128f3 100644
                      homeIntent.putExtra(
                              com.android.server.policy.WindowManagerPolicy.EXTRA_START_REASON,
                              reason);
-@@ -2618,6 +2691,20 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -2618,6 +2712,20 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
              // Remove overlay if launch failed
              hideNanoBlankOverlay();
              Slog.w(TAG, "GammaOS Nano: could not resolve " + nanoApp + ", falling back to home");
@@ -188799,7 +189027,7 @@ index 2d1141f2ad2..e60d88128f3 100644
              // When the nano target isn't the default TDA (user moved nano to a
              // non-primary display), falling through would try SecondaryDisplayLauncher
              // which crash-loops in minimal boot. Just return false — the system will
-@@ -2633,6 +2720,18 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -2633,6 +2741,18 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
              return false;
          }
  
@@ -188818,7 +189046,7 @@ index 2d1141f2ad2..e60d88128f3 100644
          if (taskDisplayArea == getDefaultTaskDisplayArea()
                  || mWmService.shouldPlacePrimaryHomeOnDisplay(
                          taskDisplayArea.getDisplayId(), userId)) {
-@@ -3015,13 +3114,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -3015,13 +3135,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
          }
          return INVALID_DISPLAY;
      }
@@ -188832,7 +189060,7 @@ index 2d1141f2ad2..e60d88128f3 100644
  
      /**
       * Check if the display area is valid for secondary home activity.
-@@ -3038,16 +3130,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -3038,16 +3151,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
          }
  
          final int displayId = taskDisplayArea.getDisplayId();
@@ -188886,10 +189114,107 @@ index ea995d713ae..2893cf3e8c8 100644
 +    public abstract boolean gammaosHasPresentationWindow();
  }
 diff --git a/frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java b/frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java
-index b05f9fb1fa4..7709a247d82 100644
+index b05f9fb1fa4..a9fae756dc9 100644
 --- a/frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java
 +++ b/frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java
-@@ -5709,6 +5709,23 @@ public class WindowManagerService extends IWindowManager.Stub
+@@ -788,6 +788,96 @@ public class WindowManagerService extends IWindowManager.Stub
+         return secondaryDisplayId[0] != INVALID_DISPLAY ? secondaryDisplayId[0] : DEFAULT_DISPLAY;
+     }
+ 
++    // ===== GammaOS: the IME owner in dual screen mode (GammaosImeOwner, item imeloop) =====
++    // The one screen whose focused window may be the IME client. Written under mGlobalLock; the
++    // volatile fields let a touch on the UI thread skip the lock while its screen already owns.
++    private volatile int mGammaosImeOwner = GammaosImeOwner.NONE;
++    private volatile boolean mGammaosImeDual;
++    private volatile int mGammaosImeSecondId = INVALID_DISPLAY;
++    // The second screen of the last focus pass ("<unique id>@<display id>"), so a new one (dual
++    // screen on or off, a swap of the main screen) starts again from the main screen.
++    @GuardedBy("mGlobalLock")
++    private String mGammaosImeSecond;
++    // The last sys.gammaos.display.controller value the nano poll saw (null before the first).
++    private String mLastGammaosController;
++
++    /** The display whose focused window may be the IME client (GammaosImeOwner.imeDisplay). */
++    @GuardedBy("mGlobalLock")
++    @Nullable
++    DisplayContent gammaosImeDisplayLocked() {
++        final DisplayContent top = mRoot.getTopFocusedDisplayContent();
++        if (!mGammaosImeDual) return top;
++        final int owner = mGammaosImeOwner;
++        final DisplayContent dc =
++                owner != GammaosImeOwner.NONE ? mRoot.getDisplayContent(owner) : null;
++        // Usable: still the main or the second screen, and something there is focused (an app
++        // that closed leaves the IME to the top focused display until a new owner is chosen).
++        final boolean usable = dc != null && dc.mCurrentFocus != null
++                && (dc.isDefaultDisplay || dc.isGammaosDualScreenSecondary());
++        final int topId = top != null ? top.getDisplayId() : INVALID_DISPLAY;
++        return GammaosImeOwner.imeDisplay(owner, usable, topId) == topId ? top : dc;
++    }
++
++    /** Sets the IME owner; true when it changed. WHY goes to the log. */
++    @GuardedBy("mGlobalLock")
++    private boolean gammaosSetImeOwnerLocked(int owner, String why) {
++        final int old = mGammaosImeOwner;
++        if (old == owner) return false;
++        mGammaosImeOwner = owner;
++        Slog.i(TAG, "GammaOS: IME owner display " + old + " -> " + owner + " (" + why + ")");
++        return true;
++    }
++
++    /**
++     * GammaOS: after a focus pass (RootWindowContainer.updateFocusedWindowLocked). SECOND is dual
++     * screen mode's second screen, or null; MAIN_GAINED and SECOND_GAINED: a window newly gained
++     * focus on that screen. Its app starts input by itself, so no restart is sent.
++     */
++    @GuardedBy("mGlobalLock")
++    void gammaosImeFocusPassLocked(@Nullable DisplayContent second, boolean mainGained,
++            boolean secondGained) {
++        final String id = second != null
++                ? second.getDisplayInfo().uniqueId + "@" + second.getDisplayId() : null;
++        final boolean changed = !Objects.equals(id, mGammaosImeSecond);
++        mGammaosImeSecond = id;
++        mGammaosImeDual = second != null;
++        mGammaosImeSecondId = second != null ? second.getDisplayId() : INVALID_DISPLAY;
++        gammaosSetImeOwnerLocked(GammaosImeOwner.afterFocusPass(mGammaosImeOwner, second != null,
++                changed, mGammaosImeSecondId, mainGained, secondGained),
++                mainGained || secondGained ? "focus" : "second screen");
++    }
++
++    /**
++     * GammaOS: a touch on DISPLAYID, or Controller Focus moved there (WHY). That screen owns the
++     * IME when it has a focused window, and that window's app is asked to start input again
++     * through the stock path (scheduleStartInputIfNecessary), so a text field already focused
++     * there can open the keyboard. The app that lost the IME is refused when it tries to take it
++     * back, and stops. IMMS is called after mGlobalLock is released.
++     */
++    void gammaosImeUserAction(int displayId, String why) {
++        final int uid;
++        final int pid;
++        synchronized (mGlobalLock) {
++            final DisplayContent dc = mRoot.getDisplayContent(displayId);
++            final boolean eligible = dc != null
++                    && (dc.isDefaultDisplay || dc.isGammaosDualScreenSecondary());
++            final WindowState focus = dc != null ? dc.mCurrentFocus : null;
++            if (!gammaosSetImeOwnerLocked(GammaosImeOwner.afterUserAction(mGammaosImeOwner,
++                    mGammaosImeDual, displayId, eligible, focus != null), why)) {
++                return;
++            }
++            uid = focus.mSession.mUid;
++            pid = focus.mSession.mPid;
++        }
++        InputMethodManagerInternal.get().gammaosStartInputAgain(displayId, uid, pid);
++    }
++
++    /** GammaOS: a pointer went down on DISPLAYID (its PointerEventDispatcher, the UI thread). */
++    void gammaosImeTouch(int displayId) {
++        if (!GammaosImeOwner.touchMatters(mGammaosImeDual, mGammaosImeOwner, displayId)) return;
++        mH.post(() -> gammaosImeUserAction(displayId, "touch"));
++    }
++
+     boolean mDisableTransitionAnimation;
+ 
+     final RotationWatcherController mRotationWatcherController;
+@@ -5709,6 +5799,35 @@ public class WindowManagerService extends IWindowManager.Stub
                          }
                      }
  
@@ -188910,10 +189235,22 @@ index b05f9fb1fa4..7709a247d82 100644
 +                        }
 +                    }
 +
++                    // GammaOS: Controller Focus moved (sys.gammaos.display.controller): the
++                    // screen that now has the controller owns the IME (GammaosImeOwner).
++                    final String cv = SystemProperties.get("sys.gammaos.display.controller", "");
++                    if (!cv.equals(mLastGammaosController)) {
++                        final boolean firstCv = mLastGammaosController == null;
++                        mLastGammaosController = cv;
++                        if (!firstCv) {
++                            gammaosImeUserAction(GammaosImeOwner.controllerDisplay(cv,
++                                    mGammaosImeSecondId), "controller focus");
++                        }
++                    }
++
                      mH.postDelayed(this, 200);
                  }
              };
-@@ -5724,10 +5741,30 @@ public class WindowManagerService extends IWindowManager.Stub
+@@ -5724,10 +5843,30 @@ public class WindowManagerService extends IWindowManager.Stub
      // same nano poll only re-runs focus selection when the controller-focus pin changes.
      private volatile String mLastNanoFocusDisplay = "-1";
  
@@ -188944,7 +189281,7 @@ index b05f9fb1fa4..7709a247d82 100644
      static int nanoScreenOrientation(String token) {
          switch (token) {
              case "landscape":     return ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
-@@ -6264,10 +6301,13 @@ public class WindowManagerService extends IWindowManager.Stub
+@@ -6264,10 +6403,13 @@ public class WindowManagerService extends IWindowManager.Stub
      private boolean applyForcedPropertiesForDefaultDisplay() {
          boolean changed = false;
          final DisplayContent displayContent = getDefaultDisplayContentLocked();
@@ -188962,7 +189299,7 @@ index b05f9fb1fa4..7709a247d82 100644
              sizeStr = SystemProperties.get(SIZE_OVERRIDE, null);
          }
          if (sizeStr != null && sizeStr.length() > 0) {
-@@ -6293,8 +6333,9 @@ public class WindowManagerService extends IWindowManager.Stub
+@@ -6293,8 +6435,9 @@ public class WindowManagerService extends IWindowManager.Stub
              }
          }
  
@@ -188974,7 +189311,7 @@ index b05f9fb1fa4..7709a247d82 100644
          if (density != 0 && density != displayContent.mBaseDisplayDensity) {
              displayContent.mBaseDisplayDensity = density;
              changed = true;
-@@ -8599,11 +8640,18 @@ public class WindowManagerService extends IWindowManager.Stub
+@@ -8599,11 +8742,16 @@ public class WindowManagerService extends IWindowManager.Stub
                  return ImeClientFocusResult.INVALID_DISPLAY_ID;
              }
              synchronized (mGlobalLock) {
@@ -188985,16 +189322,14 @@ index b05f9fb1fa4..7709a247d82 100644
                      return ImeClientFocusResult.NOT_IME_TARGET_WINDOW;
                  }
 +                // GammaOS: in dual screen mode the panel and the monitor each keep their own
-+                // focus, so an app on either types with the keyboard while the controller is on
-+                // the other.
-+                if (mRoot.gammaosHasDualScreenSecondary()
-+                        && target.getDisplayContent().hasOwnFocus()) {
-+                    displayContent = target.getDisplayContent();
-+                }
++                // focus, but IMMS serves one client: only the screen that owns the IME lets its
++                // focused window in (GammaosImeOwner, item imeloop). Letting both in made the two
++                // apps take the keyboard from each other without end.
++                displayContent = gammaosImeDisplayLocked();
                  final int tokenDisplayId = target.getDisplayContent().getDisplayId();
                  if (tokenDisplayId != displayId) {
                      Slog.e(TAG, "isInputMethodClientFocus: display ID mismatch."
-@@ -9182,6 +9230,14 @@ public class WindowManagerService extends IWindowManager.Stub
+@@ -9182,6 +9330,14 @@ public class WindowManagerService extends IWindowManager.Stub
              // WMS.takeAssistScreenshot takes care of the locking.
              return WindowManagerService.this.takeAssistScreenshot();
          }
@@ -189009,7 +189344,7 @@ index b05f9fb1fa4..7709a247d82 100644
      }
  
      private final class ImeTargetVisibilityPolicyImpl extends ImeTargetVisibilityPolicy {
-@@ -9412,6 +9468,17 @@ public class WindowManagerService extends IWindowManager.Stub
+@@ -9412,6 +9568,17 @@ public class WindowManagerService extends IWindowManager.Stub
                  // Don't disturb transient animation by accident touch.
                  return;
              }

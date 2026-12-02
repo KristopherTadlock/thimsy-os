@@ -126,6 +126,49 @@ Owner report from test 43 (2026-12-01): Docked to Dual Screen while hakuX ran on
 - Chosen for now: nothing changes; 120 Hz stays allowed in Dual Screen. TODO step 10 measures the game's and the menu's frame rates at 120 and 60 Hz on the Cube.
 - Possible decision after that test: cap the monitor at 60 Hz while in Dual Screen.
 
+## imeloop: one keyboard owner in Dual Screen (TODO.md, "Dual Screen keyboard owner (build 44)")
+
+Owner report from test 43: in Dual Screen, touch on the Cube's screen did nothing in Brave, and the controller on the monitor's RetroArch game lagged or acted wrongly. The cause was checked twice from the logs (scratchpad focus\ANALYSIS-ime-pingpong.json). Thimsy let the focused windows of both screens be the IME client. InputMethodManagerService (IMMS) serves one client, so when Brave took the keyboard, RetroArch was deactivated, restarted its input at once, passed the check and took it back. They switched about a thousand times a second. Both main threads starved: RetroArch's stick input ran up to 71 s late and Brave froze. Dual Screen with RetroArch alone was fine.
+
+### imeloop-1: one owner screen, and what moves it
+- Chosen: exactly one screen owns the IME (`GammaosImeOwner`). Only its focused window passes `hasInputMethodClientFocus`. An app on the other screen gets INVALID_DISPLAY_ID, which it does not retry, so no loop can start. The owner moves only when the user does something:
+  - a touch, or a mouse button, on a screen with a focused window;
+  - a window that newly gains focus on a screen (an app or game comes to the front, a dialog opens);
+  - a Controller Focus change (`sys.gammaos.display.controller`): the screen that gets the controller.
+- A restart that IMMS itself caused (the deactivated app trying again) never moves it.
+- When both screens gain a focused window in one pass, the main screen wins. A new second screen (Dual Screen on or off, a swap of the main screen, a plug-in) starts again from the main screen.
+- An owner screen with nothing focused (its app closed) leaves the IME to the main screen until a new owner is chosen.
+- Outside Dual Screen nothing changes: the top focused display has the IME, as in stock Android.
+- To change: `GammaosImeOwner.java`, and its callers in WindowManagerService.java, RootWindowContainer.java (`gammaosImeGain`) and DisplayContent.java (`mGammaosImeTouchListener`).
+
+### imeloop-2: a tap restarts the new owner's input
+- A text field that already has focus in the Cube's app would not open the keyboard after the app lost the IME: its window kept focus, so the app had no reason to start input again. So a touch that moves the owner asks that screen's focused app to start input again, through the stock path IMMS uses after a user switch (`scheduleStartInputIfNecessary`: deactivate, then activate). The verifier noted that an activation alone restarts no client that was never deactivated.
+- The restart runs when the finger goes down, and a text field opens the keyboard when it comes up, so the restart is normally done first. If the Cube's app is very busy, the first tap may not open the keyboard; a second tap does.
+- Controller Focus changes send the same restart. A window gaining focus does not: its app starts input by itself.
+- To change: `gammaosImeUserAction` in WindowManagerService.java and `gammaosStartInputAgain` in InputMethodManagerService.java.
+
+### imeloop-3: the main screen takes the keyboard when an app comes to the front there
+- Chosen: a game or app that comes to the front on the monitor (or a dialog that opens there) takes the IME, as the verifier advised, so an app on the main screen can always type. That includes Nano's Quick Menu closing over a game, which brings the game's window back. A keyboard open on the Cube's screen then closes; tap the field again.
+- Also: with Controller Focus holding the controller on the Cube's screen, a window gaining focus on the monitor still takes the owner. A text field reached with the controller in the Cube's app then gets no keyboard until a tap there or a new Controller Focus choice.
+- Other choice: let only touch and Controller Focus move the owner. Then a monitor app could get no keyboard after the Cube's screen was touched, until the monitor was clicked or Controller Focus moved.
+- To change: drop the `gammaosImeGains` bits in RootWindowContainer.java (`afterFocusPass` keeps the owner when no gain is passed).
+
+### imeloop-4: not chosen: the smaller fixes
+- The verifier's smaller fix, an IMMS guard that refuses restarts IMMS caused (deactivated, activated, unbound) while another screen's client holds the IME, was not used alone. It leaves two possible owners, so the last app to ask wins, and an app that asks again for its own reasons (a page that restarts input) could still take the keyboard back and forth. The owner rule refuses every request from the other screen, whatever its reason.
+- Reverting Thimsy's hunk (display 0 only) would stop the loop but leave the Cube's app with no keyboard while a game runs on the monitor (the 4.2.5 gap in dual_screen_43_plan.md).
+- No InputDispatcher change: the touch comes from WindowManager's own pointer listener on each display, which sees every touch. Thimsy's InputDispatcher skips the focus path for a tap on the Cube's focused app, so its policy call would miss those taps.
+
+### imeloop-5: not changed here
+- The IME rebind churn on the Cube's screen (NanoImeService starting input thousands of times, "Service connected without a token") followed the client switches. It should stop with one owner; TODO step 4 checks it.
+- The frozen picture with the Cube's screen as main and an app on the monitor is very likely the same loop (the monitor is then the own-focus second screen). TODO step 6 checks it.
+- Log noise seen in the capture is left: "No service published for: virtualdevice" stack traces in Nano mode, and the USB gadget UDC retries while the dock is in host mode.
+
+### imeloop-6: what was checked here
+- WindowManagerService.java, RootWindowContainer.java, DisplayContent.java, GammaosImeOwner.java, InputMethodManagerInternal.java and InputMethodManagerService.java compile together against the build 43 services jar (javac, 0 errors). The patch applies to the base with `git apply --cached` and gives the intended tree; only those six sections differ (three new).
+- tests/unit/test_ime_owner.py runs the owner decisions on the host, compiled from the patch, with a model of IMMS and two clients. With the old rule the model never settles (over a thousand switches); with the owner rule every case settles at once: Brave gaining focus, a tap on each screen, a Controller Focus change, and 100 stale restarts that switch nothing. It also checks the wiring in the patch.
+- Targeted tests pass: test_ime_owner 5, with test_dual_screen, test_dual_switch, test_screen_arrangement and test_sync_patch (50 in all). The quick suite ran 644 tests: all passed (61 skipped).
+- Not run: nothing on a Cube (TODO.md), and no Android framework test (atest) in the AOSP tree.
+
 ## merge: the build 44 merge (scrape-skip, edid1440, dualswitch on nano-144 6e8b2f3)
 
 ### merge-1: an EDID_1440=0 build has no marker either

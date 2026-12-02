@@ -1981,6 +1981,15 @@ screen. Main Screen and Controller Focus (below) change that.
   button by default) is kept for Swap Screens: for now the main screen only
   glows at its edges, and Nano's menus say "Swap Screens comes later". Main
   Screen (below) swaps the screens from the menu.
+- **Keyboard:** one screen at a time has the keyboard. It is the screen you
+  last touched (or clicked with a mouse), the screen where an app last came
+  to the front, or the screen Controller Focus last moved to. Tap a text
+  field in the Cube's app and the keyboard opens there, while the game on
+  the monitor keeps the controller. A game or app that comes to the front on
+  the other screen takes the keyboard; tap the field again to get it back.
+  (In test 43 the apps on both screens took the keyboard from each other
+  without end. Both slowed down, the game's input came up to a minute late,
+  and the Cube's app froze.)
 - **Main Screen** (Settings > Display Settings > External Display, and the
   Quick Menu's copy; shown only in Dual Screen with a monitor in): **Monitor**
   (the default) or **Built-in Screen**. The main screen is Android's display 0:
