@@ -1,6 +1,7 @@
 # Applied in this order to dolphin-emu/dolphin c241bf33a3fcb8d675e05b45fca3cf0293fe373a
-# by tools/dolphin/build.sh, with git apply (no commit, so the version Dolphin
-# takes from git stays upstream's). Each is one upstream commit, unchanged, or
+# by tools/dolphin/build.sh, with git apply (no commit, so the versionName
+# Gradle takes from git stays upstream's; the emulator's own version, from
+# git describe --dirty, gets "-dirty"). Each is one upstream commit, unchanged, or
 # (source "thimsy:") Thimsy's own, made on the tree the ones before it give.
 #
 # file                              source

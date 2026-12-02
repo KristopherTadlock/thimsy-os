@@ -1411,11 +1411,15 @@ docker compose run --rm dolphin
 
 It checks out [Dolphin](https://github.com/dolphin-emu/dolphin) at the
 commit `tools/dolphin/build.sh` names (`c241bf33a`, master on 2026-12-01,
-which allows custom Vulkan drivers on Mali GPUs), with its submodules but
-the Windows-only ones, and applies the patches in `tools/dolphin/patches`.
-The only one is a build fix: Dolphin's CMake dropped a compile option when
+135 commits after the shipped 2609-197), with its submodules but the
+Windows-only ones, and applies the patches in `tools/dolphin/patches`.
+Custom Vulkan drivers on Mali GPUs (`a8fc326a6`) are in both builds. The
+only patch is a build fix: Dolphin's CMake dropped a compile option when
 the source path starts with `/w`, as `/workspaces` does. The app's code is
-upstream's. It writes to `out/dolphin/`:
+upstream's. The patch is applied without a commit, so the app's
+versionName stays `2609-332`, but the emulator's own version (About, logs)
+reads `2609-332-dirty`. Each run deletes the last run's files in
+`out/dolphin/` and writes:
 
 - `dolphin-<version>-<commit>-thimsy<N>-debug.apk`: Dolphin's own debug build
   type. It installs as `org.dolphinemu.dolphinemu.debug` ("Dolphin Debug"),
