@@ -77,6 +77,9 @@ PAD_ORDER = ("b", "a", "y", "x", "l", "r", "l2", "r2", "l3", "r3")
 FB_PAD = {0: "b", 1: "y", 8: "a", 9: "x", 10: "l", 11: "r", 12: "l2", 13: "r2", 14: "l3", 15: "r3"}
 FB_DEVICES = (("c", "5"), ("m", "517"), ("6", "261"))
 FB_NEOGEO, FB_NEOCD = 0x05010000, 0x05030000
+# HARDWARE_SNK_DEDICATED_PCB: the Neo Geo's JAMMA PCB sets (ms5pcb, svcpcb, kf2k3pcb). Neo Geo games,
+# but FinalBurn Neo's libretro HW_NEOGEO leaves them out (no macros, Modern the same as Classic).
+FB_SNK_PCB = 0x05040000
 FB_BOARDROM = 0x08
 # FinalBurn Neo's console hardware (burn.h HARDWARE_PREFIX_*): Mega Drive, Game Gear, PC Engine,
 # Master System, SG-1000, ColecoVision, MSX, Spectrum, NES, FDS, NGP, Channel F, SNES, Astrocade
@@ -328,7 +331,8 @@ def fbneo_row(d, mame_games):
         extras.append("keyboard")
     names = " ".join(v[2] for v in d["inputs"].values())
     mg = mame_games.get(d["set"]) or mame_games.get(d["parent"]) or {}
-    if (d["hw"] & 0x7fff0000) == FB_NEOGEO:
+    hw = d["hw"] & 0x7fff0000
+    if hw == FB_NEOGEO or (hw == FB_SNK_PCB and mg.get("class") == "neogeo"):
         cls = "neogeo"
     elif keyboard:
         cls = "mahjong"

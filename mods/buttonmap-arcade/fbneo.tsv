@@ -3791,7 +3791,7 @@ kf2k2ps2re	=kof2002
 kf2k3bl	=kof2003
 kf2k3bla	=kof2003
 kf2k3p2s	=kof2003
-kf2k3pcb	-	stick	2	8	4	c:p5;m:p5;6:p6
+kf2k3pcb	-	neogeo	2	8	4	c:p5;m:p5;6:p6
 kf2k3pl	=kof2003
 kf2k3ps2	=kof2003
 kf2k3upl	=kof2003
@@ -4806,7 +4806,7 @@ ms41v2	=mslug4
 ms4plus	=mslug4
 ms51v2	=mslug5
 ms5esr	=mslug5
-ms5pcb	-	stick	2	8	4	c:p5;m:p5;6:p6
+ms5pcb	-	neogeo	2	8	4	c:p5;m:p5;6:p6
 ms5plus	=mslug5
 ms5plush	=mslug5
 ms5sgf	=mslug5
@@ -7707,7 +7707,7 @@ suzuka8hj	=suzuka8h
 svc	-	neogeo	2	8	4	c:p7;m:p8;6:p9
 svcboot	=svc
 svcfd	=svc
-svcpcb	-	stick	2	8	4	c:p5;m:p5;6:p6
+svcpcb	-	neogeo	2	8	4	c:p5;m:p5;6:p6
 svcpcba	=svcpcb
 svcplus	=svc
 svcplusa	=svc

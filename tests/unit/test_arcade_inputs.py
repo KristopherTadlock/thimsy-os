@@ -375,6 +375,14 @@ class FbneoTable(util.TestCase):
                 self.assertEqual(["y", "x", "l", "b"], six[:4])
                 self.assertIn("a=AB", six)
                 self.assertEqual([], labels_of(self.rows, set_))   # "Button A": the drawing's own names
+        # The Neo Geo JAMMA PCB sets (HARDWARE_SNK_DEDICATED_PCB) are Neo Geo games too, as in mame.tsv;
+        # FinalBurn Neo's libretro code gives them no macros and no Modern layout of their own.
+        for set_ in ("ms5pcb", "svcpcb", "kf2k3pcb"):
+            with self.subTest(set_):
+                self.assertEqual("neogeo", self.rows[set_][1])
+                self.assertEqual(["b", "a", "y", "x"], self.lay(set_, "c"))
+                self.assertEqual(self.lay(set_, "c"), self.lay(set_, "m"))
+        self.assertEqual("=svcpcb", self.rows["svcpcba"][0])
 
     def test_other_special_cases(self):
         self.assertEqual(["y", "l", "x", "b", "a", "r"], self.lay("mk", "c"))

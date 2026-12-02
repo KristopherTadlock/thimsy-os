@@ -4215,10 +4215,10 @@ index 00000000000..777f91b9fc0
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoArcadeRemap.cpp b/frameworks/base/cmds/gammaos-nano/NanoArcadeRemap.cpp
 new file mode 100644
-index 00000000000..bea5348b59b
+index 00000000000..0b37a89c150
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoArcadeRemap.cpp
-@@ -0,0 +1,456 @@
+@@ -0,0 +1,462 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -4472,6 +4472,10 @@ index 00000000000..bea5348b59b
 +            g.mameProfile = it->second;
 +            g.coreIds = ids(h, it->second);
 +        }
++    } else if (core == "fbneo") {
++        auto c = game.layout.find("c"), m = game.layout.find("m");
++        if (c != game.layout.end()) g.coreIds = ids(h, c->second);
++        g.modernIsClassic = !g.coreIds.empty() && m != game.layout.end() && ids(h, m->second) == g.coreIds;
 +    } else if (core == "mame2003_plus") {
 +        g.coreIds = ids(h, "1");
 +        // MAME's profile for the same set says what kind of fighter it is (sf6, mk).
@@ -4539,6 +4543,8 @@ index 00000000000..bea5348b59b
 +    const bool neoGame = g.cls == "neogeo";
 +    if (g.core == "fbneo") {
 +        if (choice == Choice::kFightPad) device("517", "Fight pad: FinalBurn Neo's Modern device");
++        // The Neo Geo PCB sets: Modern is Classic for them, so the mini layout takes button keys.
++        else if (neoGame && neo == NeoLayout::kMini && g.modernIsClassic) buttons(kMini, "Neo Geo PCB: the NEOGEO mini layout");
 +        else if (neoGame && neo == NeoLayout::kMini) device("517", "Neo Geo: the NEOGEO mini layout (Modern device)");
 +    } else if (g.core == "mamearcade") {
 +        // MAME has no device types: Fight pad is Auto. With its profiles off the player chose MAME's
@@ -4677,10 +4683,10 @@ index 00000000000..bea5348b59b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoArcadeRemap.h b/frameworks/base/cmds/gammaos-nano/NanoArcadeRemap.h
 new file mode 100644
-index 00000000000..b08f3d58c36
+index 00000000000..0e41e853c63
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoArcadeRemap.h
-@@ -0,0 +1,156 @@
+@@ -0,0 +1,161 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -4701,7 +4707,9 @@ index 00000000000..b08f3d58c36
 +// D2 and D7): written just before Nano launches RetroArch with fbneo, mamearcade or mame2003_plus,
 +// only where the cores need evening out, and never over the player's own files:
 +//   - FinalBurn Neo's Neo Geo games with the NEOGEO mini layout (D2): input_libretro_device_p1 "517"
-+//     (Modern: A = Y, B = B, C = X, D = A);
++//     (Modern: A = Y, B = B, C = X, D = A); for the Neo Geo PCB sets (ms5pcb, svcpcb, kf2k3pcb),
++//     whose Modern layout is their Classic one (FinalBurn Neo's HW_NEOGEO leaves them out), button
++//     keys to the same layout instead;
 +//   - libretro MAME's Neo Geo games whose button profile is layout B or C (Samurai Shodown, Last
 +//     Blade ...): button keys to the NEOGEO mini layout (or, with the Classic setting, every MAME Neo
 +//     Geo game's to Classic);
@@ -4768,7 +4776,10 @@ index 00000000000..b08f3d58c36
 +                                        // for MAME 2003-Plus the one MAME has for the same set
 +    std::vector<std::string> coreIds;   // the RetroPad id the core reads for game button 1, 2 ... in
 +                                        // the layout that applies (MAME: its profile-on one; MAME
-+                                        // 2003-Plus: RetroPad device 1's); "-" none
++                                        // 2003-Plus: RetroPad device 1's; FinalBurn Neo: Classic's);
++                                        // "-" none
++    bool modernIsClassic = false;       // FinalBurn Neo: the Modern device (517) reads the game's
++                                        // buttons where Classic does, so it moves none of them
 +    bool punchKick = false;             // the game's buttons are named punches and kicks
 +};
 +// The game's facts from the arcade tables in arcadeDir (NanoButtonMapArcade.h); found false when
@@ -163804,10 +163815,10 @@ HcmV?d00001
 
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/fbneo.tsv b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/fbneo.tsv
 new file mode 100644
-index 00000000000..e5d6d172c58
+index 00000000000..6c8c3fc8505
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/fbneo.tsv
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,42 @@
 +#core	fbneo
 +#lockSha256	41037799d9603ce0f959b517af51a8c5f50fd352fd6a0bc938e298495e83170b
 +#soSize	76151456
@@ -163831,6 +163842,8 @@ index 00000000000..e5d6d172c58
 +#layout	p46	y,x,l,b,a,r,l2=3x Punch,r2=3x Kick
 +#layout	p47	y,x,r,b,a,r2,l=3x Punch,l2=3x Kick
 +#layout	p49	r2,l2,r
++#layout	p5	b,a,y,x
++#layout	p6	y,x,l,b
 +#layout	p7	b,a,y,x,l=CD,r=AB,l2=BCD,r2=ABC,l3=Select
 +#layout	p8	y,b,x,a,l=BCD,r=CD,l2=ABC,r2=AB,l3=Select
 +#layout	p9	y,x,l,b,a=AB,r=CD,l2=BCD,r2=ABC,l3=Select
@@ -163840,6 +163853,7 @@ index 00000000000..e5d6d172c58
 +kinst	-	stick	2	8	6	c:p14;m:p15;6:sf6
 +kof98	-	neogeo	2	8	4	c:p7;m:p8;6:p9
 +mk	-	stick	2	8	6	c:mk;m:p122;6:mk	High Punch|Block|High Kick|Low Punch|Low Kick|Block 2
++ms5pcb	-	neogeo	2	8	4	c:p5;m:p5;6:p6
 +mslug	-	neogeo	2	8	4	c:p7;m:p8;6:p9
 +opwolf	-	lightgun	2		2	c:p3;m:p3;6:p4		l_x=Gun X;l_y=Gun Y
 +outrun	-	driving	2		3	c:p49;m:p49;6:p49	Accelerator|Brake|Gear Shift	l_x=Steering
@@ -169253,10 +169267,10 @@ index 00000000000..f1aab60aa26
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoArcadeRemap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoArcadeRemap_test.cpp
 new file mode 100644
-index 00000000000..8b38665ad87
+index 00000000000..2e005fa64a4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoArcadeRemap_test.cpp
-@@ -0,0 +1,325 @@
+@@ -0,0 +1,341 @@
 +// Thimsy's per-game arcade remaps (NanoArcadeRemap, arcade_controls_plan.md §6.2, phase 5): the
 +// decision from the arcade tables (the fixtures in test/fixtures/buttonmap/arcade), the button
 +// remap that puts a game's buttons where the layout wants them, and the launch-time runner on a
@@ -169362,6 +169376,12 @@ index 00000000000..8b38665ad87
 +    GameFacts g = facts("fbneo", "kof98");
 +    EXPECT_TRUE(g.found);
 +    EXPECT_EQ("neogeo", g.cls);
++    EXPECT_EQ((std::vector<std::string>{"b", "a", "y", "x"}), g.coreIds);   // Classic's numbered entries
++    EXPECT_FALSE(g.modernIsClassic);
++    g = facts("fbneo", "ms5pcb");   // a Neo Geo PCB set: HW_NEOGEO leaves it out, Modern is Classic
++    EXPECT_EQ("neogeo", g.cls);
++    EXPECT_TRUE(g.modernIsClassic);
++    EXPECT_FALSE(facts("fbneo", "sf2").modernIsClassic);
 +    g = facts("mamearcade", "samsho2");
 +    EXPECT_EQ("fourb", g.mameProfile);
 +    EXPECT_EQ((std::vector<std::string>{"y", "x", "b", "a", "l", "r", "l3", "r3"}), g.coreIds);
@@ -169385,6 +169405,16 @@ index 00000000000..8b38665ad87
 +    EXPECT_NE(std::string::npos, w.text.find("input_libretro_device_p1 = \"517\"\n"));
 +    EXPECT_EQ(std::string::npos, w.text.find("input_player1_btn_"));   // a device-only file: no button keys
 +    EXPECT_FALSE(wantedRemap(facts("fbneo", "kof98"), NeoLayout::kClassic, Choice::kAuto, false).write);
++    // The Neo Geo PCB sets: 517 would change nothing, so button keys put A Y, B B, C X, D A.
++    w = wantedRemap(facts("fbneo", "ms5pcb"), NeoLayout::kMini, Choice::kAuto, false);
++    ASSERT_TRUE(w.write);
++    EXPECT_EQ(std::string::npos, w.text.find("input_libretro_device_p1"));
++    EXPECT_EQ((std::vector<std::string>{"input_player1_btn_b", "input_player1_btn_y", "input_player1_btn_a",
++                                        "input_player1_btn_x"}),
++              w.keys);
++    EXPECT_NE(std::string::npos, w.text.find("input_player1_btn_b = \"8\"\ninput_player1_btn_y = \"0\"\n"
++                                             "input_player1_btn_a = \"9\"\ninput_player1_btn_x = \"1\"\n"));
++    EXPECT_FALSE(wantedRemap(facts("fbneo", "ms5pcb"), NeoLayout::kClassic, Choice::kAuto, false).write);
 +    EXPECT_FALSE(wantedRemap(facts("fbneo", "sf2"), NeoLayout::kMini, Choice::kAuto, false).write);
 +    // Arcade Layout: Fight pad is Modern for any game; Core default writes nothing.
 +    w = wantedRemap(facts("fbneo", "sf2"), NeoLayout::kMini, Choice::kFightPad, false);
@@ -171610,10 +171640,10 @@ index 00000000000..35f7d6c0a71
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..51a2dfbab84
+index 00000000000..9a2bee6467a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,1873 @@
+@@ -0,0 +1,1905 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -173111,6 +173141,38 @@ index 00000000000..51a2dfbab84
 +        EXPECT_EQ("Y", m["btn-1"]);   // 6-Button Panel: the SF games as Classic
 +        EXPECT_EQ("L1", m["btn-3"]);
 +        EXPECT_EQ("R1", m["btn-6"]);
++    }
++}
++
++// Metal Slug 5's JAMMA PCB set under FinalBurn Neo: a Neo Geo panel (A-D, no macros: HW_NEOGEO
++// leaves the PCB sets out), Classic by default, and the NEOGEO mini pad through the button keys
++// NanoArcadeRemap writes for it (Modern is the same as Classic there).
++TEST(ButtonMapArcade, FbneoNeoGeoPcbSet) {
++    const PadModel pad = cube();
++    const Context ms5 = game("retroarch", "neogeo", "fbneo", "/storage/emulated/0/ROMs/neogeo/ms5pcb.zip");
++    {
++        nanotest::TempDir t("bmaparc");
++        const MapResult r = build(arcadeEnv(t, {}), ms5, pad, cat());
++        auto m = rows(r, pad);
++        EXPECT_EQ("neogeo", r.drawing);
++        EXPECT_EQ("B", m["btn-a"]);
++        EXPECT_EQ("A", m["btn-b"]);
++        EXPECT_EQ("Y", m["btn-c"]);
++        EXPECT_EQ("X", m["btn-d"]);
++        EXPECT_EQ(0u, m.count("AB"));
++    }
++    {
++        nanotest::TempDir t("bmaparc");
++        const MapResult r = build(arcadeEnv(t, {{kFbRemaps + "ms5pcb.rmp",
++                                                 "input_player1_btn_b = \"8\"\ninput_player1_btn_y = \"0\"\n"
++                                                 "input_player1_btn_a = \"9\"\ninput_player1_btn_x = \"1\"\n"}}),
++                                  ms5, pad, cat());
++        auto m = rows(r, pad);
++        EXPECT_EQ("neogeo", r.drawing);
++        EXPECT_EQ("Y", m["btn-a"]);
++        EXPECT_EQ("B", m["btn-b"]);
++        EXPECT_EQ("X", m["btn-c"]);
++        EXPECT_EQ("A", m["btn-d"]);
 +    }
 +}
 +
