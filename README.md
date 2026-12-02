@@ -195,14 +195,16 @@ Dolphin loads custom drivers on Mali GPUs since upstream commit
 [`a8fc326a6`](https://github.com/dolphin-emu/dolphin/commit/a8fc326a6b0e9945919b174aed09a9639b5b10a0)
 ("Vulkan: Allow custom drivers on Mali devices", 2026-10-28). The 2609-197
 build Thimsy ships has it, so Dolphin can load MaliSX2 from
-`/sdcard/GPU Drivers/` on the RG Cube. It can load the PanVK package there
-too, but that package shows no picture on the RG Cube (see below). The stable
+`/sdcard/GPU Drivers/` on the RG Cube, and Thimsy's PanVK build from there
+too (see below). The stable
 2609a and 2609b releases don't have it: they load custom drivers on Adreno
 GPUs only.
 
 [PanVK](https://github.com/zenithblue-oss/panvk-kbase-android/tree/panvk-kbase-v26.3.1)
 26.3.1 (Mesa 26.3.0-devel, git 795ca7ff3e), Mesa's open Vulkan 1.4 driver for
-Mali GPUs (MIT; license texts in `/system/etc/Mesa-PanVK-licenses`), is, on the
+Mali GPUs (MIT; license texts in `/system/etc/Mesa-PanVK-licenses`), with
+[Thimsy's fixes for the RG Cube](https://github.com/KristopherTadlock/panvk-kbase-android/tree/panvk-kbase-v26.3.1-thimsy8)
+(test build 8; [PANVK.md](PANVK.md) explains them), is, on the
 1.4.4 base, an alternate Vulkan driver for any app, through Android's updatable
 graphics driver. Apps
 keep the Mali driver until you switch them: enable Developer options, then in
@@ -210,13 +212,18 @@ Settings > System > Developer options > Graphics Driver Preferences pick the
 app and choose **Game Driver** (or **Enable for all apps**). Apps built into
 the system image always keep the Mali driver. A copy of its driver package is
 in `/sdcard/GPU Drivers/` for hakuX, Dolphin and other emulators that import
-one. **On the RG Cube this release build shows no picture**, imported or as
-the Game Driver: games play sound over a black screen. Its Android swapchain
-needs a gralloc mapper the Cube does not have (only a HIDL one: every
-`VkNativeBufferANDROID` is refused) and a sync_file export the Cube's Mali
-(JM kbase) kernel driver lacks (`vkAcquireImageANDROID` crashes). A patched
-build works and is not shipped yet. Treat PanVK as experimental and keep the
-Mali driver on the Cube. Where it works, a game can run better or worse than
+one. The stock 26.3.1 release build shows no picture on the RG Cube (sound
+over a black screen): its Android swapchain needs a gralloc mapper the Cube
+does not have (only a HIDL one) and a sync_file export the Cube's Mali (JM
+kbase) kernel driver lacks. Thimsy's build 8 (`Mesa-PanVK-26.3.1-thimsy8.zip`)
+works around both, and it is the build Thimsy ships, in `/sdcard/GPU Drivers/`
+and as the Game Driver: hakuX runs games with it at their 30 or 60 fps, and
+Dolphin loads it. Setup copies the zip to `/sdcard/GPU Drivers/` only on a
+fresh setup, so an install updated from an earlier build may have only the
+stock zip there: copy `/system/etc/Mesa-PanVK-26.3.1-thimsy8.zip` there and
+import that one.
+Treat PanVK as experimental: longer play and the Game Driver slot are not
+checked yet. A game can run better or worse than
 on the Mali driver; switch the app back to **Default** the same way.
 
 hakuX is built from its source at commit `a7cdb5a` (newer than its 1.3.0

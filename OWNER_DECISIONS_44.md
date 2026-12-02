@@ -597,6 +597,7 @@ Test 43 found that the Cube's menu never slept: `dumpsys power` showed a screen 
 - Other choice: pre-install MaliSX2 in Dolphin and select it, as for ARMSX2. That needs Dolphin's driver folder and setting written at first boot, and a device test first (TODO.md steps 2 and 3).
 - To change: a mod like 45-armsx2-malisx2.sh for Dolphin, after the device test.
 - Corrected in review44 round 1 (rr1-6): the shipped PanVK package is the unmodified 26.3.1 release build, which shows no picture on the Cube, imported in Dolphin or hakuX or as the Game Driver: the Android swapchain needs a gralloc mapper (the Cube has only a HIDL one, so every `VkNativeBufferANDROID` is refused) and a sync_file export JM kbase lacks (`vkAcquireImageANDROID` crashes); games play sound over a black screen. Only the patched thimsy3 build works (separate PanVK work). The README, added-apps.txt and the TODO step now say so, and the TODO's PanVK step expects the failure. "It runs on the RG Cube's own kernel driver" (from build 43) is gone. Shipping the patched build, or no PanVK, is decided with that work.
+- Superseded at the PanVK merge (panvk8-1): build 44 ships Thimsy's build 8 (`Mesa-PanVK-26.3.1-thimsy8.zip`), which shows a picture on the Cube in hakuX and loads in Dolphin. The README, added-apps.txt and TODO step 3 now name it; the stock 26.3.1 is no longer shipped.
 - Checked here: Dolphin's commit 41799046 (2609-197) is 69 commits after a8fc326a6 on GitHub. tests/unit/test_data_lint.py `test_dolphin_loads_custom_drivers_on_mali` fails when the Dolphin pin changes to a build not checked for it, or when a doc says Dolphin loads custom drivers on Adreno only.
 
 ### docs44-2: the merged docs were read again
@@ -634,7 +635,7 @@ Twenty-one confirmed findings on test44 (HEAD 30d26e9). The patch was edited wit
 - To change: `sdRawMounted` in NanoSdMove.cpp.
 
 ### rr1-6: the docs no longer send owners to the shipped PanVK in Dolphin
-- See docs44-1. README, mods/added-apps.txt and TODO step 3 of "Dolphin with MaliSX2 and PanVK (build 44)" say the shipped 26.3.1 shows no picture on the Cube and mark PanVK experimental.
+- See docs44-1. README, mods/added-apps.txt and TODO step 3 of "Dolphin with MaliSX2 and PanVK (build 44)" say the shipped 26.3.1 shows no picture on the Cube and mark PanVK experimental. Superseded by panvk8-1: they now name thimsy8, still experimental.
 
 ### rr1-7: a tap on a standard IME's keys keeps the IME owner
 - Chosen: `WindowManagerService.gammaosImeTouch(displayId, x, y)` (DisplayContent's listener passes the ACTION_DOWN's position) ignores a touch inside the touchable region of that display's visible IME window (`mInputMethodWindow.getTouchableRegion`). With Main Screen = Built-in Screen a monitor app's keyboard is on display 0 (FALLBACK_DISPLAY), and each key tapped moved the owner to the game there. Nano's own keyboard was not affected (drop_input).
@@ -718,3 +719,13 @@ The branch's decisions are the plan's §13 D1-D10 (approved 2026-12-01, every on
 - clang `-fsyntax-only` with Nano's AOSP command: NanoButtonMapReaders, NanoHotkeys, NanoMenuInput, NanoMenuOverlay, NanoMenuPS3Menu, NanoArcadeRemap, NanoButtonMapArcade, NanoOwnedFiles, NanoRaConfig, NanoMenuSettingsTree, NanoMenuXmb, NanoButtonMap, NanoButtonMapArt and NanoMenuButtonMap with no error or warning; NanoMenu.cpp with its 3 old warnings.
 - Host: the button map goldens (172 frames) with `nano-buttonmap` built from the merged tree with Soong's own compile and link lines (not a Soong build); the arcade tests (test_arcade_inputs, test_arcade_panels, test_arcade_core_wrap, test_check_arcade_tables, test_check_buttonmap_assets, test_mame_opt, test_text_fit, test_nano_units) and the quick suite (THIMSY_TEST_MODE=quick).
 - Not run: an AOSP build, the AOSP test modules, and anything on a Cube.
+
+## panvk8: PanVK is Thimsy's RG Cube build 8 (TODO.md, "PanVK: Thimsy's RG Cube build 8 (build 44, branch `panvk-g57`)")
+
+The stock panvk-kbase-android 26.3.1 that builds 43 and 44 shipped shows no picture on the Cube (rr1-6). The PanVK work (branch `panvk-g57`, PANVK.md) made a build that does.
+
+### panvk8-1: build 44 ships thimsy8, from a release of the owner's fork
+- Chosen: `mods/added-apps.txt` downloads `Mesa-PanVK-26.3.1-thimsy8.zip` (sha256 `f1a80789b87baf9a5d7cab81eaba5361321d45cc04b0274f25cd6e00e6704aec`), the only asset of release `panvk-kbase-v26.3.1-thimsy8` of `KristopherTadlock/panvk-kbase-android`, to `/sdcard/GPU Drivers/`. `mods/48-panvk.sh` takes `libvulkan_panfrost.so` (sha256 `2139e04f1a0a05403de2aa8b8d98571b1ed9a31f0fff1ba42b8931a91589690f`) out of the same zip for the Game Driver package, versionCode 2632, versionName `26.3.1-thimsy8`. tools/panvk-driver's license README names the fork. test_48_panvk expects the thimsy8 library in the APK.
+- Merged into test44 from `panvk-g57` (dc74b7b, 58acef8 and PANVK.md's history): PANVK.md, mods/added-apps.txt, mods/48-panvk.sh, tools/panvk-driver, tests/e2e/test_cache_mods.py, README and TODO. The README's PanVK paragraph, Dolphin's paragraph and TODO's Dolphin step 3 now point at thimsy8 and no longer at the stock 26.3.1 (rr1-6 superseded); docs44-1's correction says so.
+- Known: the release may not be published yet. Nothing at the merge downloaded or uploaded it; the build checks the URL and both sha256 sums and stops if either fails (TODO step 1). PanVK stays experimental: the Game Driver slot and longer play are not checked yet (PANVK.md, Status).
+- To change: the `file  Mesa-PanVK-...` line in mods/added-apps.txt and `ZIP_URL`, `ZIP_SHA256`, `SHA256` and `DRIVER` in mods/48-panvk.sh (and the versionName in tools/panvk-driver/AndroidManifest.xml).
