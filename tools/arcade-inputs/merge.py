@@ -486,14 +486,44 @@ def apply_portnames(row, pn, pedals):
             row["extras"] = ";".join(ex)
 
 
+# MAME 2003-Plus's ports tied to MAME 0.289's by review, for sets whose order the anchors cannot
+# prove (button_order.order_map's units; a set's clones take its entry). Mortal Kombat II (midtunit.c
+# at the pinned MAME 2003-Plus, williams/midtunit.cpp at mame0289) reads player 1's Low Punch, Low
+# Kick and Block 2 from its third port, which has no joystick, coin or start: its first two ports tie
+# by the anchors with no shift, and the third is MAME's IN2 (the same bits for the same buttons, and
+# for player 2's). Mortal Kombat 3 (midwunit.c, williams/midwunit.cpp) the same with its second port
+# (MAME's IN1: Low Punch, Low Kick and Run) and its coin and start in the fourth (IN2).
+M2003_REVIEWED_UNITS = {"mk2": {"#0": ("IN0", 0), "#1": ("IN1", 0), "#2": ("IN2", 0)},
+                        "mk3": {"#0": ("IN0", 0), "#1": ("IN1", 0), "#3": ("IN2", 0)}}
+
+
+def portnames_in_order(pn, order):
+    """MAME 0.289's names (mame_portnames) in another core's numbering: order {the core's button k:
+    MAME's button} (button_order.order_map). None when the order is not proven."""
+    if not order:
+        return None
+    labels = pn["labels"]
+    out = dict(pn)
+    out["labels"] = [labels[order[k] - 1] if 0 < order[k] <= len(labels) else "" for k in sorted(order)]
+    return out
+
+
 def mame2003_rows(controls_c, mame2003_c, xml_path, portnames=None, mismatches=None, fbneo=None, m078=None,
                   mame_games=None, report=None):
     """mame2003_plus's rows. Names (D5) come from MAME 0.289's ports by the same set name, only for a
-    set whose button count is controls.c's (mismatches gets the others). With fbneo, m078
-    (mame078_ports.scan) and mame_games (MAME 0.289's -listxml rows, for the source file), the
-    "names=fbneo:SET" marks where MAME 2003-Plus also reads each button where MAME 0.289 does and
-    FinalBurn Neo's names are no Capcom punch / kick group."""
+    set whose button count is controls.c's (mismatches gets the others), and with m078
+    (mame078_ports.scan) in MAME 2003-Plus's own numbering: where MAME 2003-Plus reads each button
+    from the bit of one of MAME 0.289's (thimsy_order, a clone by its parent's proof as for Thimsy's
+    names), MAME's names are put on MAME 2003-Plus's button numbers (MAME 0.289 renumbered Mortal
+    Kombat's: its 1 is High Punch, MAME 2003-Plus's Low Punch). A set whose order cannot be proven
+    (no joystick, coin and start to tie the ports by, a button read from two places ...) still takes
+    them by number, as before the check (OWNER_DECISIONS_44.md rr2-4: whether those go generic is the
+    owner's call). With fbneo, m078 and mame_games (MAME 0.289's -listxml rows, for the source
+    file), the "names=fbneo:SET" marks where MAME 2003-Plus also reads each button where MAME 0.289
+    does and FinalBurn Neo's names are no Capcom punch / kick group."""
     tables, games = mame2003p.scan(controls_c, mame2003_c, xml_path)
+    report = report if report is not None else collections.Counter()
+    order_of = thimsy_order(m078, portnames, button_order.from_masks) if m078 is not None and portnames else None
     rows = {}
     for name, g in games.items():
         buttons = g["buttons"]
@@ -503,9 +533,22 @@ def mame2003_rows(controls_c, mame2003_c, xml_path, portnames=None, mismatches=N
                "ways": str(g["ways"]), "buttons": buttons, "layout": "dev"}
         if portnames is not None and name in portnames:
             before = row["buttons"]
-            apply_portnames(row, portnames[name], pedals=False)
-            if mismatches is not None and not row.get("labels") and any(portnames[name]["labels"]):
-                mismatches.append((name, before, portnames[name]["highest"], portnames[name]["count"]))
+            pn = portnames[name]
+            if order_of is not None and any(pn["labels"]):
+                order = order_of(name, g["parent"])
+                units = M2003_REVIEWED_UNITS.get(name) or M2003_REVIEWED_UNITS.get(g["parent"])
+                if order is None and units and name in m078:
+                    order, _ = button_order.order_map(button_order.from_masks(m078[name]),
+                                                      button_order.from_masks(pn["bits"]), pn["highest"], units)
+                ordered = portnames_in_order(pn, order)
+                if ordered is None:
+                    report["names: MAME 2003-Plus's order not proven, by number"] += 1
+                elif ordered["labels"] != pn["labels"]:
+                    report["names: renumbered for MAME 2003-Plus"] += 1
+                pn = ordered or pn
+            apply_portnames(row, pn, pedals=False)
+            if mismatches is not None and not row.get("labels") and any(pn["labels"]):
+                mismatches.append((name, before, pn["highest"], pn["count"]))
         if fbneo is not None and m078 is not None and mame_games is not None and not has_names(row):
             def same_ports(set_, n, labels):
                 if CAPCOM_GROUP & set(labels):

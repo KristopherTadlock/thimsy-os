@@ -135,6 +135,19 @@ class CardGroups(util.TestCase):
         self.assertIn('APPS_LIST = "/system/etc/gammaos/apps.list";', groups)
         self.assertNotRegex(groups, r"import android\.", "NanoCardGroups has no Android types")
 
+    def test_nano_reads_the_published_decision(self):
+        """review44 round 2 (rr2-2): the bridge publishes each card emulator's decision, and Nano links
+        Dolphin's and hakuX's folders by it, under the same property name."""
+        bridge = self.post(REL_BRIDGE)
+        self.assertIn('private static final String CARD_GROUPS_PROP = "sys.gammaos.card_groups.";', bridge)
+        self.assertIn('SystemProperties.set(CARD_GROUPS_PROP + info.packageName, d.grants() ? "1" : "0");', bridge)
+        self.assertIn("publishCardGroups(pi);", bridge)
+        emusync = self.post("frameworks/base/cmds/gammaos-nano/NanoEmuSync.h")
+        self.assertIn('inline constexpr const char* kCardGroupsProp = "sys.gammaos.card_groups.";', emusync)
+        sdmove = self.post("frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp")
+        self.assertIn("p.linkTo = sdLinkTarget(to, groupPkg(group));", sdmove)
+        self.assertNotRegex(sdmove, r"emuCardLinks\(id, sdLinkTarget\)")
+
     def test_docs(self):
         readme = self.post(REL_TEST_README)
         self.assertIn("com.android.server.gammaos.NanoCardGroupsCheck", readme)

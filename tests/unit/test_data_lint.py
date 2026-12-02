@@ -134,6 +134,17 @@ class Lists(util.TestCase):
         for path in paths:
             self.assertNotRegex(util.slurp(path, text=True), stale, path)
 
+    def test_notice_names_the_shipped_panvk(self):
+        """NOTICE names the PanVK zip added-apps.txt downloads, as installed, and the modified source
+        it is built from (review44 round 2: it still named the stock, unchanged 26.3.1 zip)."""
+        ((zip_name, entry),) = [(name, f) for _, _, name, f in added_apps() if name.startswith("Mesa-PanVK-")]
+        notice = re.sub(r"\s+", " ", util.slurp(os.path.join(util.ROOT, "NOTICE"), text=True))
+        self.assertIn(f"/system/etc/{zip_name}", notice)
+        self.assertIn(entry["source"], notice)
+        self.assertNotRegex(notice, r"unchanged, as /system/etc/Mesa-PanVK")
+        for other in re.findall(r"/system/etc/(Mesa-PanVK-[\w.-]+\.zip)", notice):
+            self.assertEqual(zip_name, other)
+
     def test_retroarch_cores(self):
         path = f"{M}/retroarch-cores.txt"
         py_esde, py_nano = esde.read_cores(path), ns.read_cores(path)

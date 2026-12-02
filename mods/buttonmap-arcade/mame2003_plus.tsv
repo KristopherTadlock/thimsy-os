@@ -492,9 +492,9 @@ bldyror2	-	stick	2	8	4	dev
 bldyror2a	=bldyror2
 bldyror2j	=bldyror2
 bldyror2u	=bldyror2
-blitz	-	analog	4	0	3	dev	A|B|Turbo
-blitz2k	-	analog	4	0	3	dev	A|B|Turbo
-blitz99	-	analog	4	0	3	dev	A|B|Turbo
+blitz	-	analog	4	0	3	dev	Turbo|A|B
+blitz2k	-	analog	4	0	3	dev	Turbo|A|B
+blitz99	-	analog	4	0	3	dev	Turbo|A|B
 blitz99a	=blitz99
 blkbustr	=mrjong
 blkdrgon	=blktiger
@@ -3031,8 +3031,8 @@ mjuraden	-	none	1	0	0	dev
 mjyougo	-	none	1	0	0	dev
 mjyuugi	-	none	1	0	0	dev
 mjyuugia	=mjyuugi
-mk	-	stick	2	8	6	dev	High Punch|Block|High Kick|Low Punch|Low Kick|Block 2
-mk2	-	stick	2	8	6	dev	High Punch|Block|High Kick|Low Punch|Low Kick|Block 2
+mk	-	stick	2	8	6	dev	Low Punch|Low Kick|High Punch|High Kick|Block|Block 2
+mk2	-	stick	2	8	6	dev	Low Punch|Low Kick|High Punch|High Kick|Block|Block 2
 mk2chal	=mk2
 mk2p	mk2	stick	2	8	6	dev
 mk2r14	=mk2
@@ -3040,7 +3040,7 @@ mk2r21	=mk2
 mk2r32	mk2	stick	2	8	6	dev
 mk2r42	=mk2
 mk2r91	=mk2
-mk3	-	stick	2	8	6	dev	High Punch|Block|High Kick|Low Punch|Low Kick|Run
+mk3	-	stick	2	8	6	dev	Low Punch|Low Kick|High Punch|High Kick|Block|Run
 mk3mdb	-	stick	2	8	6	dev
 mk3r10	=mk3
 mk3r20	=mk3
@@ -4580,7 +4580,7 @@ shangha2	-	stick	2	8	3	dev	Select Button|Cancel Button|Help Button
 shangha3	-	stick	2	8	2	dev
 shanghai	-	stick	2	8	3	dev	Select Button|Cancel Button|Help Button
 shanghss	-	stick	2	8	3	dev
-shangkid	-	stick	2	8	2	dev	Punch|Kick
+shangkid	-	stick	2	8	2	dev	Kick|Punch
 shangon	-	dial	1	0	~4	dev
 shangon1	=shangon
 shangon2	=shangon
@@ -5192,7 +5192,7 @@ tacscan	-	dial	1	0	2	dev
 tactcan2	=tactcian
 tactcian	-	stick	2	4	2	dev
 tagteam	=bigprowr
-tail2nos	-	stick	1	8	2	dev	Brake (standard BD)|Accelerate (standard BD)
+tail2nos	-	stick	1	8	2	dev	Accelerate (standard BD)|Brake (standard BD)
 tailg	-	analog	1	0	2	dev
 tangtang	-	stick	2	8	2	dev
 tankbatt	-	stick	2	4	1	dev
@@ -5874,7 +5874,7 @@ wotw	-	stick	1	8	2	dev
 wow	-	stick	2	8	1	dev
 wpksoc	-	stick	2	8	2	dev
 wpksocv2	-	stick	1	8	0	dev
-wrally	-	stick	2	8	2	dev	|Gear Shift
+wrally	-	stick	2	8	2	dev	Gear Shift|
 wrally2	-	stick	2	8	2	dev	Acc.|Gear
 wrallya	=wrally
 wrecking	-	stick	4	8	2	dev

@@ -761,16 +761,22 @@ It also changes Nano:
   the card's own mount (`/mnt/media_rw/<card>`), not `/storage/<card>`:
   Thimsy mounts a card's files with group `sdcard_rw`, and ProcessList gives
   that group only to the emulators Thimsy ships and installs, and only while
-  the installed app is signed like the APK Thimsy ships for it: an app
-  installed under one of their names with another key, or DraStic if you
-  install it yourself, goes through FUSE instead. Other processes hold it
+  the installed app is signed like the APK Thimsy ships for it. An app
+  installed under one of their names with another key (such as a hakuX kept
+  from an earlier build, above) gets neither group, so Nano's links for that
+  app name `/storage/<card>` instead and it goes through FUSE: Nano checks
+  this before every emulator start and rewrites the links when the app
+  changes. Other processes hold it
   too: the MTP process, MediaProvider, the external storage provider and, as
   on stock Android, apps allowed to write `Android` folders;
   `sdcard_speed_findings.md` lists them. Through Android's FUSE layer a new file can wait
   seconds while the card writes, and hakuX's game hangs. On the card's own
-  mount it takes a few milliseconds. MediaProvider does not cache the
-  emulators' folder (`emulator_config`) on a card, so Files and other apps
-  reading it through `/storage` see what the emulators wrote there. A card that is not FAT, exFAT or NTFS,
+  mount it takes a few milliseconds. MediaProvider looks again at the
+  emulators' folder (`emulator_config`) on a card each time (its names and
+  sizes at every look, a file's contents at every open; Dolphin's and hakuX's
+  folders read straight from the card), so Files and other apps reading it
+  through `/storage` see what the emulators wrote there, and the emulators
+  that read through `/storage` keep the page cache while a file is open. A card that is not FAT, exFAT or NTFS,
   or a device that enforces SELinux, keeps links to `/storage/<card>`. GammaOS's
   RetroArch config keeps saves, save states and screenshots next to the ROMs
   (`savefiles_in_content_dir` and the like; anything already in RetroArch's own
@@ -1168,13 +1174,19 @@ then the hotkeys (the universal chords and the emulator's own).
   out differently, so a game plays the same under both: FinalBurn Neo's Neo
   Geo games get the NEOGEO mini pad (A Y, B B, C X, D A), MAME's Samurai
   Shodown and Last Blade sets the same, MAME 2003-Plus's fighters its 6-Button
-  layout and its Mortal Kombat and Neo Geo games MAME's layouts. It never writes
-  over a remap of yours (game, folder or core), removes its own file once you
-  save a folder or core remap, never touches a file you saved over, and writes
-  nothing while RetroArch runs. The map says "Thimsy's layout for this game"
-  or "From your remap file". **Gamepad Settings → Buttons → Neo Geo Layout**
-  (NEOGEO mini or Classic) picks the Neo Geo layout; **Game Options → Arcade
-  Layout** (Auto, Core default, Fight pad) picks it per game.
+  layout and its Neo Geo games MAME's layout (its Mortal Kombat games already
+  play like MAME's). It never writes over a remap of yours (game, folder or
+  core), removes its own file once you save a folder or core remap, never
+  touches a file you changed, and writes nothing while RetroArch runs.
+  RetroArch saves the remap in use again whenever a game closes; that copy,
+  with nothing of yours changed, is still Thimsy's. The map says "Thimsy's
+  layout for this game" or "From your remap file". **Gamepad Settings →
+  Buttons → Neo Geo Layout** (NEOGEO mini or Classic) picks the Neo Geo
+  layout; **Game Options → Arcade Layout** picks it per game: Auto, Core
+  default, or Fight pad under FinalBurn Neo and MAME 2003-Plus (libretro MAME
+  has no fight pad device, so it offers Auto and Core default). There is no
+  setting that removes all of Thimsy's remaps at once; Core default removes
+  one game's.
 - **Descriptive arcade button names (build 44).** The arcade tables give the
   same action the same name: under MAME, MAME's Street Fighter names (Jab,
   Strong, Fierce Punch; Short, Forward, Roundhouse Kick) now read Weak,

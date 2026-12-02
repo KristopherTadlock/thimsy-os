@@ -273,7 +273,8 @@ class Committed(util.TestCase):
         """D4-D6: nothing from controls.ini / controls.xml / colors.ini, ArcadeDB, ScreenScraper,
         LaunchBox or Batocera, and no MAME 2003-Plus names or prose: its names are MAME 0.289's for the
         same set (D5), so they equal mame.tsv's wherever both tables name a set's buttons (once the
-        CANON groups MAME 2003-Plus's table leaves out are applied)."""
+        CANON groups MAME 2003-Plus's table leaves out are applied), put on MAME 2003-Plus's own button
+        numbers where it numbers them differently (rr2-4)."""
         self.assertEqual({"mame.tsv", "mame2003_plus.tsv", "fbneo.tsv", "LICENSE.fbneo.txt"}, set(os.listdir(TABLES)))
         # FinalBurn Neo's names reach the MAME tables only as a mark naming fbneo.tsv's set (plan §15.6).
         for name in ("mame.tsv", "mame2003_plus.tsv"):
@@ -293,15 +294,22 @@ class Committed(util.TestCase):
         self.assertNotIn("B1: ", text)
         _, _, m2003_rows = self.table("mame2003_plus.tsv")
         _, _, mame_rows = self.table("mame.tsv")
-        both = 0
+        both, renumbered = 0, []
         thimsy = lambda f: len(f) > 7 and "names=thimsy" in f[7].split(";")  # noqa: E731
         for set_, fields in m2003_rows.items():
             if thimsy(fields) or thimsy(mame_rows.get(set_, [])):
                 continue   # Thimsy's own names (thimsy_names.tsv), in each core's numbering
             if len(fields) > 6 and fields[6] and set_ in mame_rows and len(mame_rows[set_]) > 6 and mame_rows[set_][6]:
-                self.assertEqual(mame_rows[set_][6], merge.labels_field(merge.canon_labels(fields[6].split("|"))), set_)
+                mine = merge.labels_field(merge.canon_labels(fields[6].split("|")))
+                if mine != mame_rows[set_][6]:
+                    # Put on MAME 2003-Plus's own button numbers where it numbers them differently, proven
+                    # by position (review44 round 2, rr2-4: mk, mk2, mk3 ...): the same names.
+                    self.assertEqual(sorted(mame_rows[set_][6].split("|")), sorted(mine.split("|")), set_)
+                    renumbered.append(set_)
                 both += 1
         self.assertGreater(both, 200)
+        self.assertIn("mk2", renumbered)
+        self.assertLess(len(renumbered), 20, renumbered)
 
     def test_generator_pins_match_the_headers(self):
         pins = merge.read_pins(os.path.join(TOOLS, "pins.txt"))
@@ -555,6 +563,40 @@ class PortNames(util.TestCase):
         self.assertEqual("Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick", rows["sf2"]["labels"])
         self.assertNotIn("labels", rows["kof98"])   # controls.c says 4 buttons, MAME 0.289's ports 3
         self.assertEqual([("kof98", "4", 3, 3)], mismatches)
+
+    def test_mame2003_names_in_its_own_numbering(self):
+        """review44 round 2 (rr2-4): MAME 0.289's names go on MAME 2003-Plus's own button numbers where
+        the order is proven by position. MAME 0.289 renumbered Mortal Kombat: its button 1 is High
+        Punch, MAME 2003-Plus's Low Punch (midtunit.c). Mortal Kombat II reads three of player 1's
+        buttons from a port with no joystick, coin or start: tied by review."""
+        mame_labels = ["High Punch", "Block", "High Kick", "Low Punch", "Low Kick", "Block 2"]
+        want = ["Low Punch", "Low Kick", "High Punch", "High Kick", "Block", "Block 2"]
+        pn = {"highest": 6, "count": 6, "labels": mame_labels, "pedals": {}, "analog": [],
+              "bits": {"up": [("IN0", 1)], "down": [("IN0", 2)], "left": [("IN0", 4)], "right": [("IN0", 8)],
+                       1: [("IN0", 16)], 2: [("IN0", 32)], 3: [("IN0", 64)], "coin": [("IN1", 1)],
+                       "start": [("IN1", 4)], 4: [("IN2", 1)], 5: [("IN2", 2)], 6: [("IN2", 4)]}}
+        m078 = {"up": {("#0", 1)}, "down": {("#0", 2)}, "left": {("#0", 4)}, "right": {("#0", 8)}, 3: {("#0", 16)},
+                5: {("#0", 32)}, 4: {("#0", 64)}, "coin": {("#1", 1)}, "start": {("#1", 4)}, 1: {("#2", 1)},
+                2: {("#2", 2)}, 6: {("#2", 4)}}
+        bo = merge.button_order
+        order, why = bo.order_map(bo.from_masks(m078), bo.from_masks(pn["bits"]), 6)
+        self.assertIsNone(order, "the third port has no anchor: not proven by the anchors alone")
+        self.assertIn("not tied", why)
+        order, _ = bo.order_map(bo.from_masks(m078), bo.from_masks(pn["bits"]), 6, merge.M2003_REVIEWED_UNITS["mk2"])
+        self.assertEqual({1: 4, 2: 5, 3: 1, 4: 3, 5: 2, 6: 6}, order)
+        self.assertEqual(want, merge.portnames_in_order(pn, order)["labels"])
+        self.assertIsNone(merge.portnames_in_order(pn, None))
+        self.assertEqual(mame_labels, pn["labels"])   # the input is left as it is
+        # The shipped tables: MAME 2003-Plus's numbering there, as its RetroArch shows the buttons, and
+        # MAME 0.289's own in mame.tsv.
+        def rows(name):
+            with open(os.path.join(TABLES, name), encoding="utf-8") as f:
+                return {r[0]: r for r in (line.rstrip("\n").split("\t") for line in f if not line.startswith("#"))}
+        m2003, mame = rows("mame2003_plus.tsv"), rows("mame.tsv")
+        for name in ("mk", "mk2"):
+            self.assertEqual("|".join(want), m2003[name][7], name)
+            self.assertEqual("|".join(mame_labels), mame[name][7], name)
+        self.assertEqual("Low Punch|Low Kick|High Punch|High Kick|Block|Run", m2003["mk3"][7])
 
     def test_default_names_from_inpttype(self):
         self.assertEqual({"BUTTON1": "%p Button 1", "BUTTON2": "%p Button 2"}, ports.default_names(
