@@ -10,8 +10,10 @@ and the button map's chord moves to the wrong button; without the rest the map h
 
 --arcade checks the image the mods made instead (build.sh runs it after them): it must also carry
 the arcade cores' per-game tables in /system/etc/nano_xmb/buttonmap/arcade, each table and licence
-mods/buttonmap-arcade holds (51-buttonmap-arcade.sh installs them). Without them every arcade game
-shows the generic row.
+mods/buttonmap-arcade holds (51-buttonmap-arcade.sh installs them), and controllers.json must name the
+arcade panels the tables' classes are drawn on (arcade_controls_plan.md 7.4: arcade1..4, twinstick,
+dial, trackball, lightgun, driving, flight), each SVG present. Without them every arcade game shows
+the generic row, or its class's panel falls back to the table.
 
 SYSTEM_IMG is an ext4 image with the system as root. Needs debugfs on PATH.
 """
@@ -29,6 +31,9 @@ BUTTONMAP_FILES = ("pads.json", "retropad.json", "browser.json")
 CATALOG = "controllers.json"
 ARCADE = BUTTONMAP + "/arcade"
 ARCADE_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mods", "buttonmap-arcade")
+# The arcade panels (NanoButtonMapArcade.cpp drawingFor), in controllers.json with their SVGs.
+ARCADE_PANELS = ("arcade1", "arcade2", "arcade3", "arcade4", "arcade6", "neogeo", "twinstick", "dial", "trackball",
+                 "lightgun", "driving", "flight")
 
 
 def arcade_tables(src=ARCADE_SRC):
@@ -87,9 +92,19 @@ def drawings(catalog_text):
     return sorted(set(paths)), problems
 
 
-def missing(listings, catalog_text, arcade=()):
+def panels_missing(catalog_text, panels):
+    """The PANELS controllers.json does not name, as problems."""
+    try:
+        names = set(json.loads(catalog_text)["drawings"])
+    except (ValueError, KeyError, TypeError):
+        names = set()
+    return ["%s/%s: no drawing %r (an arcade panel)" % (CONTROLLERS, CATALOG, p) for p in panels if p not in names]
+
+
+def missing(listings, catalog_text, arcade=(), panels=()):
     """What is missing, given LISTINGS ({folder: listing(), None when missing}), controllers.json's
-    text (None when it is missing) and the arcade tables the image must carry (ARCADE)."""
+    text (None when it is missing), the arcade tables the image must carry (ARCADE) and the drawings
+    controllers.json must name (ARCADE_PANELS with --arcade)."""
     paths = [posixpath.join(BUTTONMAP, name) for name in BUTTONMAP_FILES]
     paths.append(posixpath.join(CONTROLLERS, CATALOG))
     paths += [posixpath.join(ARCADE, name) for name in arcade]
@@ -97,6 +112,8 @@ def missing(listings, catalog_text, arcade=()):
     if catalog_text is not None:
         more, problems = drawings(catalog_text)
         paths += more
+        if panels and not problems:
+            problems += panels_missing(catalog_text, panels)
     out = []
     for path in paths:
         folder, name = posixpath.split(path)
@@ -117,7 +134,7 @@ def check(image, arcade=()):
             folder = posixpath.dirname(path)
             if folder not in listings:
                 listings[folder] = listing(image, folder)
-    return missing(listings, catalog, arcade)
+    return missing(listings, catalog, arcade, ARCADE_PANELS if arcade else ())
 
 
 def main():

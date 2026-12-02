@@ -71,6 +71,17 @@ PLAIN = {
     "mameprofiles": (("NanoJson.h", "NanoRaConfig.h", "NanoOwnedFiles.h", "test/unit/nano_test_fs.h",
                       "test/unit/nano_test_util.h"), ("NanoJson.cpp", "NanoRaConfig.cpp", "NanoOwnedFiles.cpp"),
                      "test/unit/NanoMameProfiles_test.cpp"),
+    # The ownership sidecar's file records and its SHA-256 (NanoOwnedFiles, arcade phase 5).
+    "ownedfiles": (("NanoJson.h", "NanoOwnedFiles.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
+                   ("NanoJson.cpp", "NanoOwnedFiles.cpp"), "test/unit/NanoOwnedFiles_test.cpp"),
+    # Thimsy's per-game arcade remaps (NanoArcadeRemap: the pure decision and its runner over a scratch
+    # RetroArch folder), with the arcade tables' excerpts.
+    "arcaderemap": (("NanoJson.h", "NanoArcadeRemap.h", "NanoButtonMapArcade.h", "NanoOwnedFiles.h", "NanoRaConfig.h",
+                     "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h",
+                     "test/fixtures/buttonmap/arcade/mame.tsv", "test/fixtures/buttonmap/arcade/mame2003_plus.tsv",
+                     "test/fixtures/buttonmap/arcade/fbneo.tsv"),
+                    ("NanoJson.cpp", "NanoArcadeRemap.cpp", "NanoButtonMapArcade.cpp", "NanoOwnedFiles.cpp",
+                     "NanoRaConfig.cpp"), "test/unit/NanoArcadeRemap_test.cpp"),
 }
 # dwc3's debugfs mode file (/sys/kernel/debug/25100000.dwc3/mode): a read while the controller is
 # runtime-suspended panics the kernel (usb_c_dock_plan.md R6), and a write races its state machine.
@@ -252,7 +263,34 @@ class HostTests(util.TestCase):
                      "ArcadeLookup.LastBlockIsClampedToTheFile", "ArcadeLookup.OverlongLineIsBounded",
                      "ArcadeLayout.MameProfilesOnAndOff", "ArcadeLayout.Mame2003PlusDeviceTypes",
                      "ArcadeLayout.FbneoDevicesAndMacros", "ArcadeLayout.ClassWords", "ArcadeLayout.FbneoTablePerDevice",
-                     "ArcadeLabel.CleanUp", "ArcadeLayout.ExtrasAndKeyboard", "ArcadeCore.MadeForAnotherCore"):
+                     "ArcadeLabel.CleanUp", "ArcadeLayout.ExtrasAndKeyboard", "ArcadeCore.MadeForAnotherCore",
+                     # phases 4 and 5: the class drawings, the header's notes, MAME's own cfg
+                     "ArcadeDrawing.EachClassItsPanel", "ArcadeDrawing.HeaderNotes", "MameCfg.Folder",
+                     "MameCfg.ParsesTheGamesButtons", "MameCfg.MalformedAndLargeChangeNothing",
+                     "MameCfg.InvertedThroughTheActiveLayout"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_owned_files(self):
+        """The ownership sidecar's file records (all of test/unit/NanoOwnedFiles_test.cpp, arcade_controls_plan.md
+        6.2): SHA-256 on FIPS 180-4's examples and the padding's edges; a record read back, matched only by
+        the text Nano wrote, listed by owner, forgotten; members it does not know kept; mode 0600."""
+        proc = self.build_and_run_plain("ownedfiles")
+        for name in ("OwnedFiles.Sha256", "OwnedFiles.RecordReadForget", "OwnedFiles.KeepsWhatItDoesNotKnow"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_arcade_remap(self):
+        """Thimsy's per-game arcade remaps (all of test/unit/NanoArcadeRemap_test.cpp, phase 5): the
+        button remap is a permutation; the decision per core and setting (D2 mini or Classic, Auto, Core
+        default, Fight pad; a device-only file has no button keys); the runner never writes over the
+        player's game, folder or core remap, deletes its own game file once theirs appears, leaves a file
+        whose text is no longer its own, writes nothing while RetroArch runs or remaps are off, and a reset
+        takes only its own files."""
+        proc = self.build_and_run_plain("arcaderemap")
+        for name in ("ArcadeRemap.ButtonRemap", "ArcadeRemap.Facts", "ArcadeRemap.Wanted", "ArcadeRemap.Plan",
+                     "ArcadeRemap.WritesOnceAndKeeps", "ArcadeRemap.NeverOverThePlayersFiles",
+                     "ArcadeRemap.OwnedGameFileGoesWhenThePlayersAppears", "ArcadeRemap.HashMismatchLeavesTheFile",
+                     "ArcadeRemap.NeoGeoLayoutSetting", "ArcadeRemap.NothingWhileRetroArchRunsOrRemapsAreOff",
+                     "ArcadeRemap.ArcadeLayoutChoice", "ArcadeRemap.ResetRemovesOnlyOwnedFiles"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_mame_profiles_once(self):

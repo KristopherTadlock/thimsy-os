@@ -82,6 +82,21 @@ class Missing(util.TestCase):
         listings[AR] = {"fbneo.tsv": 10, "mame.tsv": 10, "mame2003_plus.tsv": 10}
         self.assertEqual([AR + "/LICENSE.fbneo.txt"], cba.missing(listings, CATALOG, cba.arcade_tables()))
 
+    def test_arcade_panels(self):
+        """--arcade: controllers.json names every arcade panel (phase 4), each SVG in the image."""
+        drawings = {p: {"file": "svg/%s.svg" % p} for p in cba.ARCADE_PANELS}
+        text = json.dumps({"drawings": drawings})
+        listings = full()
+        listings[CT + "/svg"] = {p + ".svg": 10 for p in cba.ARCADE_PANELS}
+        self.assertEqual([], cba.missing(listings, text, (), cba.ARCADE_PANELS))
+        del drawings["dial"]
+        self.assertEqual([CT + "/controllers.json: no drawing 'dial' (an arcade panel)"],
+                         cba.missing(listings, json.dumps({"drawings": drawings}), (), cba.ARCADE_PANELS))
+        del listings[CT + "/svg"]["driving.svg"]
+        self.assertEqual([CT + "/svg/driving.svg"], cba.missing(listings, text, (), cba.ARCADE_PANELS))
+        # Without --arcade they are not asked for.
+        self.assertEqual([], cba.missing(full(), CATALOG))
+
     def test_aosp_tree(self):
         """The files the gammaos-nano prebuilts install (AOSP=<tree>, default ~/gammaos-src)."""
         src = os.path.join(util.AOSP, "frameworks/base/cmds/gammaos-nano/ps3xmb")
@@ -100,12 +115,19 @@ class Image(util.TestCase):
         self.bin = util.need(self, "mke2fs", "debugfs")
         self.env = {"PATH": os.pathsep.join(self.bin + [os.environ["PATH"]])}
 
-    def image(self, skip=(), empty=(), shared_blocks=False, arcade=()):
+    def image(self, skip=(), empty=(), shared_blocks=False, arcade=(), panels=False):
         root = self.path("root")
         util.rmtree(root)
         os.makedirs(os.path.join(root, "system/bin"))
+        catalog = CATALOG
+        if panels:   # the arcade panels too (phase 4)
+            drawings = json.loads(CATALOG)["drawings"]
+            drawings.update({p: {"file": "svg/%s.svg" % p} for p in cba.ARCADE_PANELS})
+            catalog = json.dumps({"drawings": drawings})
         files = {BM + "/pads.json": "{}", BM + "/retropad.json": "{}", BM + "/browser.json": "{}",
-                 CT + "/controllers.json": CATALOG, CT + "/svg/nes.svg": "<svg/>", CT + "/svg/snes.svg": "<svg/>"}
+                 CT + "/controllers.json": catalog, CT + "/svg/nes.svg": "<svg/>", CT + "/svg/snes.svg": "<svg/>"}
+        if panels:
+            files.update({CT + "/svg/%s.svg" % p: "<svg/>" for p in cba.ARCADE_PANELS})
         files.update({AR + "/" + name: "#core\tx\n" for name in arcade})
         for path, text in files.items():
             if path not in skip:
@@ -157,10 +179,14 @@ class Image(util.TestCase):
     def test_arcade(self):
         """build.sh's check of the image the mods made: the arcade tables 51-buttonmap-arcade.sh installs."""
         tables = cba.arcade_tables()
-        proc = self.assertOk(self.check("--arcade", self.image(arcade=tables)))
+        proc = self.assertOk(self.check("--arcade", self.image(arcade=tables, panels=True)))
         self.assertIn("and the arcade tables", proc.stdout)
-        self.assertFails(self.check("--arcade", self.image(arcade=tables[:1])), AR + "/" + tables[1])
-        self.assertFails(self.check("--arcade", self.image()), AR + "/" + tables[0])
+        self.assertFails(self.check("--arcade", self.image(arcade=tables[:1], panels=True)), AR + "/" + tables[1])
+        self.assertFails(self.check("--arcade", self.image(panels=True)), AR + "/" + tables[0])
+        # The arcade panels (phase 4): named in controllers.json, each SVG there.
+        self.assertFails(self.check("--arcade", self.image(arcade=tables)), "no drawing 'arcade1'")
+        self.assertFails(self.check("--arcade", self.image(arcade=tables, panels=True, skip={CT + "/svg/dial.svg"})),
+                         CT + "/svg/dial.svg")
         self.assertOk(self.check(self.image()))   # the image before the mods has none
 
     def test_usage(self):

@@ -114,6 +114,16 @@ MAIN_REFUSALS = ("Close the game's second screen first", "Close the game to chan
                  "Wait a moment, then try again", "The main screen could not be changed")
 MAIN_KEEP = ("Keep This Main Screen?",
              "The built-in screen is now the main screen. The monitor is main again in %d s.")
+# The arcade settings (arcade_controls_plan.md 6.4, phase 5): Game Options > Arcade Layout and Gamepad
+# Settings > Buttons > Neo Geo Layout, their choices in the side panel (Arcade Layout cycles; its
+# choice shows as the row's value and in the message), and the message naming the choice.
+ARC_DESC = ("Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in "
+            "RetroArch always wins.")
+NEO_DESC = ("Neo Geo games' A B C D. NEOGEO mini: A left, B bottom, C top, D right. Classic: A bottom, B right, "
+            "C left, D top.")
+ARC_LABELS = ("Arcade Layout", "Neo Geo Layout")
+ARC_CHOICES_NEW = ("Core default", "Fight pad", "NEOGEO mini")
+ARC_CHOICES_OLD = ("Auto", "Classic")
 # Screens the descriptions must fit in 4 lines, and the portrait one where the cap is larger.
 SCREENS = ((640, 480), (720, 720), (1280, 720))
 PORTRAIT = (480, 640)
@@ -437,7 +447,7 @@ class Fit(util.TestCase):
     def check_screen(self, exe, work, w, h):
         g = desc_geometry(w, h)
         cases = []
-        for key in (DESC, DESC_OFF, HOTKEYS, SWAP_DESC, MON_DESC, MAIN_DESC, FOCUS_DESC):
+        for key in (DESC, DESC_OFF, HOTKEYS, SWAP_DESC, MON_DESC, MAIN_DESC, FOCUS_DESC, ARC_DESC, NEO_DESC):
             for lang, text in self.texts(key):
                 cases.append((lang, key[:12], self.widest(text, g["em"])))
         px = raster(g["em"])
@@ -546,6 +556,71 @@ class MainScreen(util.TestCase):
             for key in sorted(set(MAIN_MESSAGES + MAIN_REFUSALS)):
                 for lang, text in self.texts(key):
                     px = width(self.chain, text, g["em1"])
+                    if px > g["room"]:
+                        bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {g['room']:.0f}")
+        self.assertEqual(bad, [])
+
+
+class ArcadeSettings(util.TestCase):
+    """Game Options > Arcade Layout and Gamepad Settings > Neo Geo Layout (phase 5): Nano uses the
+    strings, every language translates them, the choices fit the side panel and the message box (the
+    descriptions are in Fit)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.sections = monaudio.sections(util.slurp(PATCH, text=True))
+        paths = [os.path.join(util.AOSP, rel) for rel in FONTS]
+        cls.chain = [Font(p) for p in paths] if all(map(os.path.isfile, paths)) else None
+
+    def test_nano_uses_them(self):
+        menu = literals(monaudio.added(self.sections[REL_MENU]))
+        for key in (ARC_DESC, NEO_DESC) + ARC_LABELS:
+            self.assertIn(key, menu)
+        self.assertIn("mini:NEOGEO mini,classic:Classic", menu)
+        remap = arrangement.new_file(util.slurp(PATCH, text=True), NANO + "/NanoArcadeRemap.cpp")
+        for key in ("Auto", "Core default", "Fight pad"):
+            self.assertIn('"%s"' % key, remap)
+
+    def test_every_language_translates_them(self):
+        conv = re.compile(r"%(?:[0-9]+\$)?[sd]")
+        for key in (ARC_DESC, NEO_DESC) + ARC_LABELS + ARC_CHOICES_NEW:
+            found = translations(self.sections, key)
+            self.assertEqual(len(found), 21, key)
+            for lang, text in found.items():
+                self.assertTrue(text and text.strip(), f"{lang}: {key!r} is not translated")
+                if key != "NEOGEO mini":   # SNK's product name
+                    self.assertNotEqual(text, key, f"{lang}: {key!r} is English")
+                self.assertEqual(conv.findall(text), conv.findall(key), (lang, key))
+
+    def texts(self, key):
+        found = translations(self.sections, key)
+        return [("en", key)] + sorted((lang, text) for lang, text in found.items() if text)
+
+    def test_choices_fit_the_side_panel(self):
+        """The choices are drawn at full size at 640x480, 720x720 and 1280x720."""
+        if self.chain is None:
+            self.skipTest("the device fonts aren't in the AOSP tree ($AOSP)")
+        bad = []
+        for w, h in SCREENS:
+            g = side_panel_geometry(w, h)
+            for key in ARC_CHOICES_NEW + ARC_CHOICES_OLD:
+                texts = self.texts(key) if key in ARC_CHOICES_NEW else MainScreen.existing(self, key)
+                for lang, text in texts:
+                    px = width(self.chain, text, g["em"])
+                    if px > g["room"]:
+                        bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {g['room']:.0f}")
+        self.assertEqual(bad, [])
+
+    def test_message_fits(self):
+        """Choosing an Arcade Layout shows its name under "Arcade Layout", each on one line."""
+        if self.chain is None:
+            self.skipTest("the device fonts aren't in the AOSP tree ($AOSP)")
+        bad = []
+        for w, h in SCREENS + (PORTRAIT,):
+            g = message_geometry(w, h)
+            for key, em in (("Arcade Layout", g["em1"]), ("Core default", g["em2"]), ("Fight pad", g["em2"])):
+                for lang, text in self.texts(key):
+                    px = width(self.chain, text, em)
                     if px > g["room"]:
                         bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {g['room']:.0f}")
         self.assertEqual(bad, [])
