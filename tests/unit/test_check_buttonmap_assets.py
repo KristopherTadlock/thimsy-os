@@ -8,6 +8,7 @@ cba = util.load_script("check_buttonmap_assets")
 
 BM = "/system/etc/nano_xmb/buttonmap"
 CT = "/system/etc/nano_xmb/controllers"
+AR = BM + "/arcade"
 CATALOG = json.dumps({"drawings": {"nes": {"file": "svg/nes.svg"}, "snes": {"file": "svg/snes.svg"}}})
 
 
@@ -59,6 +60,22 @@ class Missing(util.TestCase):
             self.assertEqual(1, len(gone), f)
             self.assertIn("is outside " + CT, gone[0])
 
+    def test_arcade_tables(self):
+        """--arcade: the image the mods made also carries each table of mods/buttonmap-arcade."""
+        listings = full()
+        listings[AR] = {"mame.tsv": 10, "mame2003_plus.tsv": 10}
+        self.assertEqual([], cba.missing(listings, CATALOG, ("mame.tsv", "mame2003_plus.tsv")))
+        del listings[AR]["mame2003_plus.tsv"]
+        self.assertEqual([AR + "/mame2003_plus.tsv"], cba.missing(listings, CATALOG, ("mame.tsv", "mame2003_plus.tsv")))
+        listings[AR] = None
+        self.assertEqual([AR + "/mame.tsv"], cba.missing(listings, CATALOG, ("mame.tsv",)))
+        # Without --arcade the folder is not asked for (the image before the mods).
+        self.assertEqual([], cba.missing(listings, CATALOG))
+
+    def test_arcade_tables_are_the_mods(self):
+        self.assertEqual(["mame.tsv", "mame2003_plus.tsv"], cba.arcade_tables())
+        self.assertEqual([], cba.arcade_tables(self.path("none")))
+
     def test_aosp_tree(self):
         """The files the gammaos-nano prebuilts install (AOSP=<tree>, default ~/gammaos-src)."""
         src = os.path.join(util.AOSP, "frameworks/base/cmds/gammaos-nano/ps3xmb")
@@ -77,12 +94,13 @@ class Image(util.TestCase):
         self.bin = util.need(self, "mke2fs", "debugfs")
         self.env = {"PATH": os.pathsep.join(self.bin + [os.environ["PATH"]])}
 
-    def image(self, skip=(), empty=(), shared_blocks=False):
+    def image(self, skip=(), empty=(), shared_blocks=False, arcade=()):
         root = self.path("root")
         util.rmtree(root)
         os.makedirs(os.path.join(root, "system/bin"))
         files = {BM + "/pads.json": "{}", BM + "/retropad.json": "{}", BM + "/browser.json": "{}",
                  CT + "/controllers.json": CATALOG, CT + "/svg/nes.svg": "<svg/>", CT + "/svg/snes.svg": "<svg/>"}
+        files.update({AR + "/" + name: "#core\tx\n" for name in arcade})
         for path, text in files.items():
             if path not in skip:
                 self.write("root" + path, "" if path in empty else text)
@@ -130,8 +148,18 @@ class Image(util.TestCase):
         img = self.write("system.img", b"\0" * 65536)
         self.assertFails(self.check(img), "debugfs could not read", "Bad magic number")
 
+    def test_arcade(self):
+        """build.sh's check of the image the mods made: the arcade tables 51-buttonmap-arcade.sh installs."""
+        tables = cba.arcade_tables()
+        proc = self.assertOk(self.check("--arcade", self.image(arcade=tables)))
+        self.assertIn("and the arcade tables", proc.stdout)
+        self.assertFails(self.check("--arcade", self.image(arcade=tables[:1])), AR + "/" + tables[1])
+        self.assertFails(self.check("--arcade", self.image()), AR + "/" + tables[0])
+        self.assertOk(self.check(self.image()))   # the image before the mods has none
+
     def test_usage(self):
-        self.assertFails(self.check(), "check_buttonmap_assets.py SYSTEM_IMG")
+        self.assertFails(self.check(), "check_buttonmap_assets.py [--arcade] SYSTEM_IMG")
+        self.assertFails(self.check("--arcade"), "check_buttonmap_assets.py [--arcade] SYSTEM_IMG")
 
 
 class Build(util.TestCase):
@@ -146,3 +174,12 @@ class Build(util.TestCase):
         self.assertGreater(at, text.index('SYSTEM_IMG="$(realpath "$SYSTEM_IMG")"'))
         # Only a source-built system image has Nano's button map.
         self.assertGreater(at, text.index('if [[ -n "${SYSTEM_IMG:-}" ]]; then\n  AOSP='))
+
+    def test_build_checks_the_arcade_tables_after_the_mods(self):
+        """The image the mods made, after check_image_files, for a source-built image only."""
+        text = util.slurp(os.path.join(util.SCRIPTS, "build.sh"), text=True)
+        call = '[[ -z "${SYSTEM_IMG:-}" ]] || python3 -I "$ROOT/scripts/check_buttonmap_assets.py" --arcade "$system"\n'
+        self.assertEqual(text.count(call), 1)
+        at = text.index(call)
+        self.assertGreater(at, text.index('python3 -I "$ROOT/scripts/check_image_files.py" "$system"'))
+        self.assertLess(at, text.index('python3 -I "$ROOT/scripts/lptool.py" replace "$super" system_a "$system"'))

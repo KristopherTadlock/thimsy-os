@@ -61,6 +61,15 @@ PLAIN = {
     # is held to (test/fixtures/devkeys/cases.json, written where nano_test_util.h finds it).
     "hotkeycombo": (("NanoJson.h", "NanoHotkeyCombo.h", "test/unit/nano_test_util.h",
                      "test/fixtures/devkeys/cases.json"), ("NanoJson.cpp",), "test/unit/NanoHotkeyCombo_test.cpp"),
+    # The button map's arcade tables (NanoButtonMapArcade, pure: drastic-nano and the Linux build share
+    # it), on excerpts of mods/buttonmap-arcade written where nano_test_util.h finds them.
+    "bmaparcade": (("NanoButtonMapArcade.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h",
+                    "test/fixtures/buttonmap/arcade/mame.tsv", "test/fixtures/buttonmap/arcade/mame2003_plus.tsv"),
+                   ("NanoButtonMapArcade.cpp",), "test/unit/NanoButtonMapArcade_test.cpp"),
+    # D1's one-time MAME.opt migration (NanoRaConfig) and the ownership sidecar (NanoOwnedFiles).
+    "mameprofiles": (("NanoJson.h", "NanoRaConfig.h", "NanoOwnedFiles.h", "test/unit/nano_test_fs.h",
+                      "test/unit/nano_test_util.h"), ("NanoJson.cpp", "NanoRaConfig.cpp", "NanoOwnedFiles.cpp"),
+                     "test/unit/NanoMameProfiles_test.cpp"),
 }
 # dwc3's debugfs mode file (/sys/kernel/debug/25100000.dwc3/mode): a read while the controller is
 # runtime-suspended panics the kernel (usb_c_dock_plan.md R6), and a write races its state machine.
@@ -225,6 +234,33 @@ class HostTests(util.TestCase):
                      "Prompt.TouchNeedsPressAndLiftAfterArming", "Prompt.ArmingAndExpiry",
                      "Prompt.LayoutFits640x480WithLongestValues", "Prompt.LongValuesAreCutFirst",
                      "Prompt.RepliesFitTheProperty", "Prompt.OnlyANanoProcessOwnsThePopUps"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_bmap_arcade(self):
+        """The arcade tables (all of test/unit/NanoButtonMapArcade_test.cpp, arcade_controls_plan.md phase
+        1): a binary search with bounded reads that follows one "=parent" step, refuses malformed and
+        unsorted tables, a cut last line and an over-long one; the zip name as the key; and each core's
+        layout: MAME's button profiles on and off (sf2, kof98, samsho2, samsho4, mk2, tekken3, pacman),
+        MAME 2003-Plus's device types, FinalBurn Neo's (no .rmp is Classic)."""
+        proc = self.build_and_run_plain("bmaparcade")
+        for name in ("ArcadeKey.NormalisesTheZipName", "ArcadeLookup.HitMissAndHeader",
+                     "ArcadeLookup.CloneTakesItsParentsLine", "ArcadeLookup.ParentChainFollowedOneStepOnly",
+                     "ArcadeLookup.MalformedLinesAreRefused", "ArcadeLookup.UnsortedTableIsRefused",
+                     "ArcadeLookup.LastBlockIsClampedToTheFile", "ArcadeLookup.OverlongLineIsBounded",
+                     "ArcadeLayout.MameProfilesOnAndOff", "ArcadeLayout.Mame2003PlusDeviceTypes",
+                     "ArcadeLayout.FbneoDevicesAndMacros", "ArcadeLayout.ClassWords"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_mame_profiles_once(self):
+        """D1 (all of test/unit/NanoMameProfiles_test.cpp): MAME.opt's "disabled" made "enabled" once, in
+        the default config's and the launch config's folders, other lines kept, never a per-game or folder
+        .opt, not while RetroArch runs, nothing written without a MAME.opt; recorded in the sidecar, so a
+        player who turns profiles off afterwards keeps that."""
+        proc = self.build_and_run_plain("mameprofiles")
+        for name in ("MameProfiles.TextOnlyDisabledBecomesEnabled", "MameProfiles.OptFileFromTheConfigFolder",
+                     "MameProfiles.NoFileWritesNothing", "MameProfiles.DisabledBecomesEnabledOnceAndIsRecorded",
+                     "MameProfiles.AlreadyEnabledIsRecordedWithNothingWritten", "MameProfiles.SkippedWhileRetroArchRuns",
+                     "MameProfiles.LaunchConfigOnTheCardToo", "OwnedFiles.SidecarKeepsWhatItDoesNotKnow"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_hotkey_combo(self):

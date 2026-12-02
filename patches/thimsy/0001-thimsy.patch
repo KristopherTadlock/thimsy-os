@@ -2504,7 +2504,7 @@ index 2ff1dad7970..89bb33a9256 100644
                      } else { close(fd); unlink(tmp.c_str()); }
                  }
 diff --git a/frameworks/base/cmds/gammaos-nano/Android.bp b/frameworks/base/cmds/gammaos-nano/Android.bp
-index 0f747c9a45c..446ce9e07ee 100644
+index 0f747c9a45c..d6efcac70cd 100644
 --- a/frameworks/base/cmds/gammaos-nano/Android.bp
 +++ b/frameworks/base/cmds/gammaos-nano/Android.bp
 @@ -69,23 +69,31 @@ cc_binary {
@@ -2540,7 +2540,7 @@ index 0f747c9a45c..446ce9e07ee 100644
          "NanoMenuSetupWizard.cpp",
          "NanoMenuStrings.cpp",
          "NanoBtStable.cpp",
-@@ -111,13 +119,45 @@ cc_binary {
+@@ -111,13 +119,47 @@ cc_binary {
          "NanoAacDec.cpp",
          "NanoCea608.cpp",
          "NanoScraper.cpp",
@@ -2554,6 +2554,7 @@ index 0f747c9a45c..446ce9e07ee 100644
 +        "NanoScummvmList.cpp",   // ScummVM's games, as its own game list has them (host-tested)
 +        "NanoMenuHakux.cpp",
 +        "NanoRaConfig.cpp",      // RetroArch folders + config rewrite (host-tested)
++        "NanoOwnedFiles.cpp",    // what Nano wrote on its own: one-time migrations (host-tested)
 +        "NanoFileJob.cpp",       // copy engine (folder copies, microSD moves, File Explorer)
 +        "NanoBiosUi.cpp",
 +        "NanoBiosCatalog.cpp",   // BIOS catalogue + matchers
@@ -2576,6 +2577,7 @@ index 0f747c9a45c..446ce9e07ee 100644
 +        "NanoDeviceKeys.cpp",   // the device's function and Back buttons (host-tested)
 +        "NanoButtonMap.cpp",          // button map: pad model, context, art catalogue (host-tested)
 +        "NanoButtonMapReaders.cpp",   // button map: each emulator's binding files (host-tested)
++        "NanoButtonMapArcade.cpp",    // button map: the arcade cores' per-game tables (host-tested)
 +        "NanoButtonMapNav.cpp",       // button map: D-pad, stick and touch navigation (host-tested)
 +        "NanoButtonMapArt.cpp",       // button map: the panel's layout and CPU drawing (host-tested)
 +        "NanoMenuButtonMap.cpp",      // button map: the chords, the context, the panel over any theme
@@ -2586,7 +2588,7 @@ index 0f747c9a45c..446ce9e07ee 100644
          "LibretroRunner.cpp",
          "FakeJNI.cpp",
          "DrasticRunner.cpp",
-@@ -133,6 +173,7 @@ cc_binary {
+@@ -133,6 +175,7 @@ cc_binary {
          "liba52_nano",   // AC-3 decoder (no AC-3 codec on the device)
          "libtinyxml2",   // XML DOM parser for the ES-DE theme engine (NanoEsdeTheme)
          "libnanosvg_nano",   // SVG rasterizer for ES-DE theme logos (NanoThemeEngine)
@@ -2594,7 +2596,7 @@ index 0f747c9a45c..446ce9e07ee 100644
          // Share storage + credential encoding, shared with the gammaos-sharefs daemon so a share
          // added in the menu is written exactly as the daemon expects to read it.
          "libgammaos_sharecfg",
-@@ -143,14 +184,13 @@ cc_binary {
+@@ -143,14 +186,13 @@ cc_binary {
          "jni_headers",
          "native_headers",   // <android/imagedecoder.h> + <android/bitmap.h> (photo viewer decode)
          "libgammargb_process_headers",   // shared GammaRGB colour pipeline (parity with SF sampler)
@@ -2610,7 +2612,7 @@ index 0f747c9a45c..446ce9e07ee 100644
          "libbinder_ndk",
          "libcutils",
          "liblog",
-@@ -172,21 +212,28 @@ cc_binary {
+@@ -172,21 +214,28 @@ cc_binary {
          "libandroid",   // APerformanceHint (ADPF render-thread hint session)
          "libaaudio",    // GammaEQ audio preview + music player output (AAudio)
          "libmediandk",  // music player decode: AMediaExtractor + AMediaCodec -> PCM
@@ -2643,7 +2645,7 @@ index 0f747c9a45c..446ce9e07ee 100644
          "nano_xmb_icons",
          "nano_xmb_normalmaps",
          "nano_xmb_glass",
-@@ -204,13 +251,64 @@ cc_binary {
+@@ -204,13 +253,64 @@ cc_binary {
          "nano_xmb_photoviewer",
          "nano_xmb_backgrounds",
          "nano_xmb_systemstatus",
@@ -2709,7 +2711,7 @@ index 0f747c9a45c..446ce9e07ee 100644
  // Vendored liba52 (a52dec 0.7.4, GPL-2) - AC-3 decoder. The device has no hardware
  // or software AC-3 codec, so NanoAc3 uses this to decode AC-3 audio in .ts / MKV / VOB.
  // Pure-C generic path (no SIMD / djbfft / memalign); -w because the 2002-era source
-@@ -249,6 +347,7 @@ cc_library_static {
+@@ -249,6 +349,7 @@ cc_library_static {
  // source is not clean under Soong's warning set (same treatment as liba52_nano).
  cc_library_static {
      name: "libnanosvg_nano",
@@ -2717,7 +2719,7 @@ index 0f747c9a45c..446ce9e07ee 100644
      srcs: ["nanosvg/nanosvg_impl.c"],
      local_include_dirs: ["nanosvg"],
      export_include_dirs: ["nanosvg"],
-@@ -323,14 +422,40 @@ sh_binary {
+@@ -323,14 +424,40 @@ sh_binary {
      src: "nano-pmdown.sh",
  }
  
@@ -2759,7 +2761,7 @@ index 0f747c9a45c..446ce9e07ee 100644
  // /system/etc/nano_xmb/<sub_dir>/; the renderer also checks
  // /data/system/nano_xmb/ first so assets can be pushed during development
  // without rebuilding the system image.
-@@ -340,18 +465,6 @@ prebuilt_etc {
+@@ -340,18 +467,6 @@ prebuilt_etc {
      sub_dir: "nano_xmb/fonts",
  }
  
@@ -2778,7 +2780,7 @@ index 0f747c9a45c..446ce9e07ee 100644
  // ES-DE built-in asset SVGs the theme engine falls back to when a theme does not
  // ship its own: the helpsystem button glyphs (the legend icons at the bottom of
  // every view), the per-controller badge icons, and the metadata badge icons.
-@@ -388,12 +501,6 @@ prebuilt_etc {
+@@ -388,12 +503,6 @@ prebuilt_etc {
      sub_dir: "nano_xmb/gradients",
  }
  
@@ -2791,7 +2793,7 @@ index 0f747c9a45c..446ce9e07ee 100644
  prebuilt_etc {
      name: "nano_xmb_icons",
      srcs: ["ps3xmb/icons/*.png"],
-@@ -423,7 +530,27 @@ prebuilt_etc {
+@@ -423,7 +532,27 @@ prebuilt_etc {
  // /data/system/nano_xmb/audio/ first (dev override), else this install path.
  prebuilt_etc {
      name: "nano_xmb_audio",
@@ -2820,7 +2822,7 @@ index 0f747c9a45c..446ce9e07ee 100644
      sub_dir: "nano_xmb/audio",
  }
  
-@@ -510,6 +637,13 @@ prebuilt_etc {
+@@ -510,6 +639,13 @@ prebuilt_etc {
          "ps3xmb/i18n/ar.json",
          "ps3xmb/i18n/tr.json",
          "ps3xmb/i18n/pl.json",
@@ -2834,7 +2836,7 @@ index 0f747c9a45c..446ce9e07ee 100644
      ],
      sub_dir: "gammaos-nano/i18n",
  }
-@@ -543,7 +677,12 @@ prebuilt_etc {
+@@ -543,7 +679,12 @@ prebuilt_etc {
  // first, this is the bundled fallback).
  prebuilt_etc {
      name: "nano_xmb_nds",
@@ -2848,7 +2850,7 @@ index 0f747c9a45c..446ce9e07ee 100644
      sub_dir: "nano_xmb/nds",
  }
  
-@@ -558,6 +697,32 @@ prebuilt_etc {
+@@ -558,6 +699,32 @@ prebuilt_etc {
      sub_dir: "nano_xmb/daijishou",
  }
  
@@ -2881,7 +2883,7 @@ index 0f747c9a45c..446ce9e07ee 100644
  // Source files shared with the drastic-nano binary. drastic-nano
  // reuses the DRM rendering stack, DrasticRunner lifecycle, and
  // FakeJNI shim from gammaos-nano; wrapping them in a filegroup lets
-@@ -573,5 +738,383 @@ filegroup {
+@@ -573,5 +740,388 @@ filegroup {
          "FakeJNI.cpp",
          "NanoJson.cpp",
          "NanoI18n.cpp",
@@ -2890,6 +2892,7 @@ index 0f747c9a45c..446ce9e07ee 100644
 +        // The button map over a DS game (drastic-nano/DnButtonMap.cpp), with what its readers use.
 +        "NanoButtonMap.cpp",
 +        "NanoButtonMapReaders.cpp",
++        "NanoButtonMapArcade.cpp",
 +        "NanoButtonMapNav.cpp",
 +        "NanoButtonMapArt.cpp",
 +        "NanoAppFiles.cpp",
@@ -2943,7 +2946,9 @@ index 0f747c9a45c..446ce9e07ee 100644
 +        "NanoDeviceKeys.cpp",
 +        "NanoButtonMap.cpp",
 +        "NanoButtonMapReaders.cpp",
++        "NanoButtonMapArcade.cpp",
 +        "NanoRaConfig.cpp",
++        "NanoOwnedFiles.cpp",
 +        "NanoHotkeys.cpp",
 +        "NanoSystemsHeal.cpp",
 +        "NanoHakuxSetup.cpp",
@@ -3104,6 +3109,7 @@ index 0f747c9a45c..446ce9e07ee 100644
 +        "test/buttonmap/NanoButtonMapLayout_test.cpp",
 +        "NanoButtonMap.cpp",
 +        "NanoButtonMapReaders.cpp",
++        "NanoButtonMapArcade.cpp",
 +        "NanoButtonMapNav.cpp",
 +        "NanoButtonMapArt.cpp",
 +        "NanoBidi.cpp",
@@ -3143,6 +3149,7 @@ index 0f747c9a45c..446ce9e07ee 100644
 +        "tools/nano_buttonmap.cpp",
 +        "NanoButtonMap.cpp",
 +        "NanoButtonMapReaders.cpp",
++        "NanoButtonMapArcade.cpp",
 +        "NanoButtonMapNav.cpp",
 +        "NanoButtonMapArt.cpp",
 +        "NanoI18n.cpp",   // --i18n: the panel in another language
@@ -10742,10 +10749,10 @@ index 410da3d52d9..b99ce1ded39 100644
          char mode[PROPERTY_VALUE_MAX] = {0};
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..4f7504edfbd
+index 00000000000..54364bbb0c5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
-@@ -0,0 +1,1533 @@
+@@ -0,0 +1,1537 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -12273,6 +12280,10 @@ index 00000000000..4f7504edfbd
 +        "Mode 2/6 switch", "Trigger", "Booster", "Left difficulty", "Right difficulty", "Left difficulty A",
 +        "Right difficulty A", "Left difficulty B", "Right difficulty B", "Color", "Black and white", "Keypad", "Mouse",
 +        "Rotate", "Turbo %s", "Solar sensor %s", "%s (hold R2)", "Fire %s", "Button %s",
++        // the arcade layer (NanoButtonMapArcade): the badge's sources and the classes' words
++        "MAME button profile", "Button profiles off (core option)", "Generic (game not in Thimsy's list)",
++        "Light gun", "Steering wheel", "Spinner", "Trackball", "Twin stick", "Analog stick", "Needs a keyboard",
++        "Not supported on a controller",
 +    };
 +    return k;
 +}
@@ -12281,10 +12292,10 @@ index 00000000000..4f7504edfbd
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 new file mode 100644
-index 00000000000..58a9471549b
+index 00000000000..cdeacd2b592
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
-@@ -0,0 +1,464 @@
+@@ -0,0 +1,468 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -12652,6 +12663,10 @@ index 00000000000..58a9471549b
 +    // The retroarch.cfg the launches pass (NanoMenu::retroarchConfigFile, on the card when RetroArch's
 +    // folder is there); "" for RetroArch's default.
 +    std::string raConfig;
++    // The arcade cores' per-game tables (NanoButtonMapArcade.h): Nano's first of
++    // /data/system/nano_xmb/buttonmap/arcade and /system/etc/nano_xmb/buttonmap/arcade; "" (no
++    // arcade layer) in drastic-nano. A real path, not under root.
++    std::string arcadeDir;
 +    std::string prop_(const std::string& k) const { return prop ? prop(k) : std::string(); }
 +};
 +MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, const Catalog& cat);
@@ -12747,6 +12762,520 @@ index 00000000000..58a9471549b
 +// Every English string this module and NanoButtonMapArt can show, for the translation pass.
 +const std::vector<const char*>& uiStrings();
 +
++}  // namespace bmap
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.cpp
+new file mode 100644
+index 00000000000..da1078797b8
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.cpp
+@@ -0,0 +1,390 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include "NanoButtonMapArcade.h"
++
++#include <fcntl.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <algorithm>
++#include <cctype>
++#include <cstdlib>
++#include <cstring>
++#include <functional>
++
++namespace android {
++namespace bmap {
++namespace arcade {
++
++namespace {
++
++// Where the bytes come from: the file (bounded preads) or a string.
++struct Source {
++    uint64_t size = 0;
++    std::function<bool(uint64_t off, size_t n, std::string* out)> read;   // exactly n bytes
++};
++
++bool validSet(const std::string& s) {
++    if (s.empty() || s.size() > 64) return false;
++    for (char c : s)
++        if (!(islower((unsigned char)c) || isdigit((unsigned char)c) || c == '_')) return false;
++    return true;
++}
++
++std::vector<std::string> split(const std::string& s, char sep) {
++    std::vector<std::string> out;
++    size_t i = 0;
++    while (true) {
++        const size_t e = s.find(sep, i);
++        out.push_back(s.substr(i, e == std::string::npos ? std::string::npos : e - i));
++        if (e == std::string::npos) break;
++        i = e + 1;
++        if (out.size() > 256) break;
++    }
++    return out;
++}
++
++bool smallInt(const std::string& s, int maxValue, int* out) {
++    if (s.empty() || s.size() > 4) return false;
++    int v = 0;
++    for (char c : s) {
++        if (!isdigit((unsigned char)c)) return false;
++        v = v * 10 + (c - '0');
++    }
++    if (v > maxValue) return false;
++    *out = v;
++    return true;
++}
++
++// The line starting at off, without its '\n'. False when it is longer than kMaxLine or has no end.
++bool lineAt(const Source& src, uint64_t off, std::string* line) {
++    if (off >= src.size) return false;
++    const size_t n = (size_t)std::min<uint64_t>(kMaxLine + 1, src.size - off);
++    std::string buf;
++    if (!src.read(off, n, &buf)) return false;
++    const size_t nl = buf.find('\n');
++    if (nl == std::string::npos) return false;
++    line->assign(buf, 0, nl);
++    return true;
++}
++
++// The offset of the first line starting at or after off (> lo); src.size when none. False when no
++// line ends within kMaxLine bytes of off (a malformed table).
++bool nextLineStart(const Source& src, uint64_t off, uint64_t* start) {
++    // A line starts at off when the byte before it ends a line.
++    uint64_t at = off - 1;
++    while (at < src.size) {
++        const size_t n = (size_t)std::min<uint64_t>(kBlock, src.size - at);
++        std::string buf;
++        if (!src.read(at, n, &buf)) return false;
++        const size_t nl = buf.find('\n');
++        if (nl != std::string::npos) {
++            *start = at + nl + 1;
++            return true;
++        }
++        at += n;
++        if (at - off > kMaxLine) return false;
++    }
++    *start = src.size;
++    return true;
++}
++
++bool parseHeader(const Source& src, ArcadeHeader* h) {
++    *h = ArcadeHeader();
++    if (src.size == 0 || src.size > kMaxTable) return false;
++    const size_t n = (size_t)std::min<uint64_t>(kMaxHeader, src.size);
++    std::string buf;
++    if (!src.read(0, n, &buf)) return false;
++    size_t pos = 0;
++    bool core = false;
++    while (pos < buf.size() && buf[pos] == '#') {
++        const size_t nl = buf.find('\n', pos);
++        if (nl == std::string::npos || nl - pos > kMaxLine) return false;
++        const std::vector<std::string> f = split(buf.substr(pos + 1, nl - pos - 1), '\t');
++        const std::string& key = f[0];
++        if (key == "layout") {
++            if (f.size() != 3 || f[1].empty() || f[1].size() > 32) return false;
++            std::vector<std::string> ids = split(f[2], ',');
++            if (ids.size() > 32) return false;
++            h->layouts[f[1]] = ids;
++        } else if (f.size() >= 2) {
++            const std::string& v = f[1];
++            if (key == "core") { h->core = v; core = !v.empty(); }
++            else if (key == "lockSha256") h->lockSha256 = v;
++            else if (key == "soSize") h->soSize = strtoull(v.c_str(), nullptr, 10);
++            else if (key == "soSha256") h->soSha256 = v;
++            else if (key == "upstream") h->upstream = v;
++            else if (key == "mame") h->mame = v;
++            else if (key == "generator") h->generator = v;
++            else if (key == "licence") h->licence = v;
++        }
++        pos = nl + 1;
++    }
++    if (pos >= kMaxHeader && pos < src.size) return false;   // the header did not fit
++    h->dataStart = pos;
++    return core;
++}
++
++// A game line's fields. False when malformed.
++bool parseGame(const std::string& line, ArcadeGame* g) {
++    const std::vector<std::string> f = split(line, '\t');
++    if (f.size() < 2 || f.size() > 9 || !validSet(f[0])) return false;
++    *g = ArcadeGame();
++    g->set = f[0];
++    if (f[1].size() > 1 && f[1][0] == '=') {
++        if (f.size() != 2 || !validSet(f[1].substr(1))) return false;
++        g->parent = f[1].substr(1);
++        return true;
++    }
++    if (f[1] != "-" && !validSet(f[1])) return false;
++    g->parent = f[1] == "-" ? std::string() : f[1];
++    auto field = [&](size_t i) { return i < f.size() ? f[i] : std::string(); };
++    g->cls = field(2);
++    if (g->cls.size() > 16) return false;
++    for (char c : g->cls) if (!islower((unsigned char)c)) return false;
++    if (!field(3).empty() && !smallInt(field(3), 16, &g->players)) return false;
++    if (!field(4).empty() && !smallInt(field(4), 16, &g->ways)) return false;
++    std::string b = field(5);
++    g->buttonsKnown = !b.empty() && b[0] != '~';
++    if (!b.empty() && b[0] == '~') b = b.substr(1);
++    if (!b.empty() && !smallInt(b, 255, &g->buttons)) return false;
++    if (!field(6).empty()) {
++        for (const auto& part : split(field(6), ';')) {
++            const size_t colon = part.find(':');
++            if (colon == std::string::npos) g->layout[part] = part;   // "dev"
++            else g->layout[part.substr(0, colon)] = part.substr(colon + 1);
++        }
++    }
++    if (!field(7).empty()) g->labels = split(field(7), '|');
++    if (!field(8).empty()) g->extras = split(field(8), ';');
++    return true;
++}
++
++std::string keyOf(const std::string& line) { return line.substr(0, line.find('\t')); }
++
++// The binary search over [hdr.dataStart, size). Every key read must lie between the keys that
++// bound the range so far, so an unsorted table is refused where the search goes through it.
++Lookup search(const Source& src, const ArcadeHeader& hdr, const std::string& set, std::string* found) {
++    uint64_t lo = hdr.dataStart, hi = src.size;
++    std::string loKey, hiKey;   // "" = unbounded
++    for (int guard = 0; lo < hi && guard < 128; guard++) {
++        const uint64_t mid = lo + (hi - lo) / 2;
++        uint64_t s = lo;
++        if (mid > lo && !nextLineStart(src, mid, &s)) return Lookup::kBadTable;
++        if (s >= hi) {
++            hi = mid;
++            continue;
++        }
++        std::string line;
++        if (!lineAt(src, s, &line)) return Lookup::kBadTable;
++        const std::string key = keyOf(line);
++        if (!validSet(key)) return Lookup::kBadTable;
++        if ((!loKey.empty() && key <= loKey) || (!hiKey.empty() && key >= hiKey)) return Lookup::kBadTable;
++        if (key == set) {
++            *found = line;
++            return Lookup::kFound;
++        }
++        if (key < set) {
++            lo = s + line.size() + 1;
++            loKey = key;
++        } else {
++            hi = s > lo ? mid : lo;
++            hiKey = key;
++            if (s == lo) break;
++        }
++    }
++    return Lookup::kNotFound;
++}
++
++Lookup lookup(const Source& src, const std::string& set, ArcadeGame* out, ArcadeHeader* hdrOut) {
++    ArcadeHeader hdr;
++    if (!parseHeader(src, &hdr)) return Lookup::kBadTable;
++    if (hdrOut) *hdrOut = hdr;
++    if (!validSet(set)) return Lookup::kNotFound;
++    std::string line;
++    Lookup r = search(src, hdr, set, &line);
++    if (r != Lookup::kFound) return r;
++    ArcadeGame g;
++    if (!parseGame(line, &g)) return Lookup::kBadTable;
++    if (g.cls.empty() && !g.parent.empty() && line.find("\t=") != std::string::npos) {
++        // A clone with its parent's controls: the parent's line, one step only.
++        std::string pline;
++        r = search(src, hdr, g.parent, &pline);
++        if (r == Lookup::kNotFound) return Lookup::kBadTable;   // the table names a parent it lacks
++        if (r != Lookup::kFound) return r;
++        ArcadeGame p;
++        if (!parseGame(pline, &p) || pline.find("\t=") != std::string::npos) return Lookup::kBadTable;
++        p.set = g.set;
++        p.parent = g.parent;
++        p.viaParent = true;
++        g = p;
++    }
++    *out = g;
++    return Lookup::kFound;
++}
++
++}  // namespace
++
++std::string arcadeKey(const std::string& romPath) {
++    std::string b = romPath.substr(romPath.find_last_of('/') + 1);
++    std::string lower = b;
++    for (char& c : lower) c = (char)tolower((unsigned char)c);
++    for (const char* ext : {".zip", ".7z"}) {
++        const size_t n = strlen(ext);
++        if (lower.size() > n && lower.compare(lower.size() - n, n, ext) == 0) {
++            lower.resize(lower.size() - n);
++            break;
++        }
++    }
++    return validSet(lower) ? lower : std::string();
++}
++
++std::string tableFor(const std::string& core) {
++    if (core == "mamearcade") return "mame.tsv";
++    if (core == "mame2003_plus") return "mame2003_plus.tsv";
++    if (core == "fbneo") return "fbneo.tsv";   // phase 2
++    return std::string();
++}
++
++bool readArcadeHeader(const std::string& path, ArcadeHeader* out) {
++    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
++    if (fd < 0) return false;
++    struct stat st;
++    bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
++    if (ok) {
++        Source src;
++        src.size = (uint64_t)st.st_size;
++        src.read = [fd](uint64_t off, size_t n, std::string* b) {
++            b->resize(n);
++            size_t got = 0;
++            while (got < n) {
++                const ssize_t r = pread(fd, &(*b)[got], n - got, (off_t)(off + got));
++                if (r <= 0) return false;
++                got += (size_t)r;
++            }
++            return true;
++        };
++        ok = parseHeader(src, out);
++    }
++    close(fd);
++    return ok;
++}
++
++Lookup lookupArcadeGame(const std::string& path, const std::string& set, ArcadeGame* out, ArcadeHeader* hdr) {
++    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
++    if (fd < 0) return Lookup::kNoTable;
++    struct stat st;
++    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
++        close(fd);
++        return Lookup::kNoTable;
++    }
++    Source src;
++    src.size = (uint64_t)st.st_size;
++    // Each read is clamped to the file (the last block), and a short read fails it.
++    src.read = [fd, &src](uint64_t off, size_t n, std::string* b) {
++        if (off >= src.size) return false;
++        n = (size_t)std::min<uint64_t>(n, src.size - off);
++        b->resize(n);
++        size_t got = 0;
++        while (got < n) {
++            const ssize_t r = pread(fd, &(*b)[got], n - got, (off_t)(off + got));
++            if (r <= 0) return false;
++            got += (size_t)r;
++        }
++        return true;
++    };
++    const Lookup r = lookup(src, set, out, hdr);
++    close(fd);
++    return r;
++}
++
++Lookup lookupArcadeText(const std::string& text, const std::string& set, ArcadeGame* out, ArcadeHeader* hdr) {
++    Source src;
++    src.size = text.size();
++    src.read = [&text](uint64_t off, size_t n, std::string* b) {
++        if (off >= text.size()) return false;
++        *b = text.substr((size_t)off, n);
++        return true;
++    };
++    return lookup(src, set, out, hdr);
++}
++
++FbneoDevice fbneoDevice(int id) {
++    switch (id) {
++        case 1:
++        case 5: return FbneoDevice::kClassic;
++        case 517: return FbneoDevice::kModern;
++        case 261: return FbneoDevice::kSixButton;
++        default: return FbneoDevice::kOther;
++    }
++}
++
++ArcadeLayout layoutFor(const ArcadeGame& game, const ArcadeHeader& header, const std::string& core, int device,
++                       bool profilesOn) {
++    ArcadeLayout out;
++    std::string name;
++    auto pick = [&](const char* key) {
++        auto it = game.layout.find(key);
++        return it == game.layout.end() ? std::string() : it->second;
++    };
++    if (core == "mamearcade") {
++        name = pick(profilesOn ? "on" : "off");
++    } else if (core == "mame2003_plus") {
++        if (game.layout.count("dev")) {
++            name = (device == 257 || device == 513 || device == 769) ? std::to_string(device) : std::string("1");
++        }
++    } else if (core == "fbneo") {
++        switch (fbneoDevice(device)) {
++            case FbneoDevice::kClassic: name = pick("c"); break;
++            case FbneoDevice::kModern: name = pick("m"); break;
++            case FbneoDevice::kSixButton: name = pick("6"); break;
++            case FbneoDevice::kOther: break;
++        }
++    }
++    auto it = header.layouts.find(name);
++    if (name.empty() || it == header.layouts.end()) return out;
++    out.name = name;
++    int k = 0;
++    for (const std::string& e : it->second) {
++        const size_t eq = e.find('=');
++        if (eq != std::string::npos) {
++            if (eq > 0 && eq + 1 < e.size()) out.macro[e.substr(0, eq)] = e.substr(eq + 1);
++            continue;
++        }
++        k++;
++        if (e == "-" || e.empty()) continue;
++        if (game.buttonsKnown && k > game.buttons) continue;
++        if (!out.button.count(e)) out.button[e] = k;
++    }
++    out.ok = true;
++    return out;
++}
++
++std::string classWords(const std::string& cls) {
++    static const std::pair<const char*, const char*> kWords[] = {
++        {"lightgun", "Light gun"}, {"driving", "Steering wheel"}, {"dial", "Spinner"},
++        {"trackball", "Trackball"}, {"twinstick", "Twin stick"}, {"analog", "Analog stick"},
++        {"keypad", "Needs a keyboard"}, {"mahjong", "Needs a keyboard"},
++        {"gambling", "Not supported on a controller"}};
++    for (const auto& w : kWords)
++        if (cls == w.first) return w.second;
++    return std::string();
++}
++
++}  // namespace arcade
++}  // namespace bmap
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.h
+new file mode 100644
+index 00000000000..4cd1180616c
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.h
+@@ -0,0 +1,112 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The button map's per-game arcade layer (arcade_controls_plan.md §4, §7): the per-core tables
++// tools/arcade-inputs writes (mods/buttonmap-arcade/*.tsv, installed in
++// /system/etc/nano_xmb/buttonmap/arcade/), looked up by the ROM's zip name with a bounded binary
++// search, and the RetroPad -> game button layout of a game for the core's device type or button
++// profile setting. Pure C++17 and POSIX: no Android header, so drastic-nano, the host tests and
++// the Linux build share it.
++//
++// The table: one game per line, sorted by set name (bytes), header lines ("#key<TAB>value",
++// "#layout<TAB>name<TAB>ids") first. A game line is set, parent, class, players, ways, buttons,
++// layout, labels, extras (tab-separated, trailing empty fields left out), or "set<TAB>=parent"
++// for a clone with its parent's controls. tools/arcade-inputs/merge.py documents the fields.
++#pragma once
++
++#include <cstdint>
++#include <map>
++#include <string>
++#include <vector>
++
++namespace android {
++namespace bmap {
++namespace arcade {
++
++constexpr size_t kMaxLine = 1024;          // a longer line is a malformed table
++constexpr size_t kBlock = 4096;            // each read
++constexpr size_t kMaxHeader = 64u << 10;   // the header lines' bytes
++constexpr uint64_t kMaxTable = 16u << 20;  // a larger file is not a table
++
++// The lower-cased file name of the ROM without folder and without ".zip" / ".7z" ("SF2.ZIP" ->
++// "sf2"), as the arcade cores find the driver; "" when that is not a set name ([a-z0-9_], at most
++// 64 characters), as for a folder, a CHD or homebrew with spaces in its name.
++std::string arcadeKey(const std::string& romPath);
++
++// The table file a core's games are in ("mame.tsv"), "" for a core with none.
++std::string tableFor(const std::string& core);
++
++struct ArcadeHeader {
++    std::string core, lockSha256, soSha256, upstream, mame, generator, licence;
++    uint64_t soSize = 0;
++    // name -> its entries: RetroPad ids for game buttons 1, 2 ... ("-" none), then "pad=macro".
++    std::map<std::string, std::vector<std::string>> layouts;
++    uint64_t dataStart = 0;            // the first game line's offset
++};
++
++struct ArcadeGame {
++    std::string set;                   // as looked up (a clone keeps its own name)
++    std::string parent;                // "" none
++    bool viaParent = false;            // the fields are its parent's line (a "=parent" clone)
++    std::string cls;                   // "stick", "neogeo", "dial", "lightgun" ... (merge.py)
++    int players = 0, ways = 0;
++    int buttons = 0;
++    bool buttonsKnown = false;         // buttons is the highest index ("N"), not only a count ("~N")
++    std::map<std::string, std::string> layout;   // "on"/"off", "c"/"m"/"6", "dev" -> layout name
++    std::vector<std::string> labels;   // game button k's name at k-1, "" generic
++    std::vector<std::string> extras;
++};
++
++enum class Lookup : uint8_t {
++    kFound,
++    kNotFound,     // a well-formed table without the game
++    kNoTable,      // no file, or not a regular file
++    kBadTable,     // malformed or unsorted where the search went, or a "=parent" chain
++};
++
++// The table's header lines. False when the file is not a table.
++bool readArcadeHeader(const std::string& path, ArcadeHeader* out);
++// The game's line: a binary search with reads of at most kBlock bytes, nothing kept in memory; a
++// "=parent" line is followed one step only. *hdr gets the header when given.
++Lookup lookupArcadeGame(const std::string& path, const std::string& set, ArcadeGame* out,
++                        ArcadeHeader* hdr = nullptr);
++// The same over a table's text (the tests, and what the file holds).
++Lookup lookupArcadeText(const std::string& text, const std::string& set, ArcadeGame* out,
++                        ArcadeHeader* hdr = nullptr);
++
++// FinalBurn Neo's device types (retro_input.h): input_libretro_device_p1 1 (RetroArch's plain
++// RetroPad, no .rmp) and 5 are Classic, 517 Modern, 261 the 6-Button Panel.
++enum class FbneoDevice : uint8_t { kClassic, kModern, kSixButton, kOther };
++FbneoDevice fbneoDevice(int id);
++
++struct ArcadeLayout {
++    bool ok = false;
++    std::string name;                         // the header layout used
++    std::map<std::string, int> button;        // RetroPad id -> game button (1-based)
++    std::map<std::string, std::string> macro; // RetroPad id -> a macro ("ABC", "3xP")
++};
++// RetroPad -> game button for this core and setting: mamearcade by its button profiles option
++// (on / off), mame2003_plus by its device type (1, 257, 513, 769; anything else is 1), fbneo by
++// its device type (fbneoDevice). Only buttons 1..game.buttons when they are known.
++ArcadeLayout layoutFor(const ArcadeGame& game, const ArcadeHeader& header, const std::string& core,
++                       int device, bool profilesOn);
++
++// The words the panel says for a class ("Spinner", "Needs a keyboard"); "" for a stick and buttons.
++std::string classWords(const std::string& cls);
++
++}  // namespace arcade
 +}  // namespace bmap
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp
@@ -14446,10 +14975,10 @@ index 00000000000..db8725254fc
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..e7c3664dd69
+index 00000000000..bec4cf8f696
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
-@@ -0,0 +1,1943 @@
+@@ -0,0 +1,1999 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -14483,10 +15012,12 @@ index 00000000000..e7c3664dd69
 +#include <cstdio>
 +#include <cstdlib>
 +#include <cstring>
++#include <iterator>
 +#include <map>
 +#include <set>
 +
 +#include "NanoAppFiles.h"
++#include "NanoButtonMapArcade.h"
 +#include "NanoBiosUtil.h"
 +#include "NanoJson.h"
 +
@@ -15006,6 +15537,52 @@ index 00000000000..e7c3664dd69
 +    return best;
 +}
 +
++// The per-game arcade layer over a perGame core's generic map: the game's line in the core's table
++// (NanoButtonMapArcade.h) gives which RetroPad button presses which game button, for the core's
++// device type (.rmp; 1 when there is none) or button profile setting (the effective .opt). Each
++// RetroPad face and shoulder button is then the game's button k: the drawing's btn-k (btn-a..btn-d
++// on the Neo Geo panel), else "Button k". A game whose button positions are not known (a count
++// only, phase 3) keeps the generic map. *badge: where the layout comes from; *words: the class's
++// note ("Spinner", "Needs a keyboard"), "" for a stick.
++void arcadeLayer(const ReaderEnv& env, const Context& ctx, const Catalog& cat, int device, bool profilesOn,
++                 std::map<std::string, std::string>* map, std::string* drawing, std::string* badge,
++                 std::string* words) {
++    const std::string table = arcade::tableFor(ctx.core);
++    const std::string key = arcade::arcadeKey(ctx.romPath);
++    if (table.empty() || env.arcadeDir.empty() || ctx.romPath.empty()) return;   // "Per-game layout"
++    arcade::ArcadeHeader hdr;
++    arcade::ArcadeGame game;
++    const std::string path = env.arcadeDir + "/" + table;
++    const arcade::Lookup found = arcade::lookupArcadeGame(path, key, &game, &hdr);   // a "" key: kNotFound
++    if (found == arcade::Lookup::kNoTable || found == arcade::Lookup::kBadTable) return;
++    if (found == arcade::Lookup::kNotFound) {
++        *badge = "Generic (game not in Thimsy's list)";
++        return;
++    }
++    const arcade::ArcadeLayout lay = arcade::layoutFor(game, hdr, ctx.core, device, profilesOn);
++    if (!lay.ok) return;
++    if (ctx.core == "mamearcade") *badge = profilesOn ? "MAME button profile" : "Button profiles off (core option)";
++    *words = arcade::classWords(game.cls);
++    if (!game.buttonsKnown) return;
++    const bool neo = game.cls == "neogeo";
++    *drawing = neo ? "neogeo" : "arcade6";
++    const Drawing* dr = cat.drawing(*drawing);
++    static const char* const kPads[] = {"b", "a", "y", "x", "l", "r", "l2", "r2", "l3", "r3"};
++    for (const char* p : kPads) (*map)[p] = std::string();
++    for (const auto& kv : lay.button) {
++        if (std::find(std::begin(kPads), std::end(kPads), kv.first) == std::end(kPads)) continue;
++        const int k = kv.second;
++        std::string anchor;
++        if (neo && k >= 1 && k <= 4) anchor = std::string("btn-") + (char)('a' + k - 1);
++        else if (!neo) anchor = "btn-" + std::to_string(k);
++        (*map)[kv.first] = !anchor.empty() && dr && dr->find(anchor) ? anchor : "Button " + std::to_string(k);
++    }
++    for (const auto& kv : lay.macro)
++        if (std::find(std::begin(kPads), std::end(kPads), kv.first) != std::end(kPads)) (*map)[kv.first] = kv.second;
++    (*map)["select"] = neo ? "btn-select" : "btn-coin";
++    (*map)["start"] = "btn-start";
++}
++
 +}  // namespace
 +
 +ReadResult readRetroArch(const ReaderEnv& env, const Context& ctx, const Catalog& cat) {
@@ -15107,7 +15684,15 @@ index 00000000000..e7c3664dd69
 +            if (!v.drawing.empty()) res.drawing = v.drawing;
 +            if (!v.note.empty()) res.notes.push_back(v.note);
 +        }
-+        if (cm->perGame) res.notes.push_back("Per-game layout");
++        if (cm->perGame) {
++            // The game's own layer (arcade_controls_plan.md §7.2), then the badge's source first: the
++            // badge shows only the first note, which an override or remap note took before.
++            std::string badge = "Per-game layout", words;
++            arcadeLayer(env, ctx, cat, device, get(opts, "mame_buttons_profiles") == "enabled", &map, &res.drawing,
++                        &badge, &words);
++            res.notes.insert(res.notes.begin(), badge);
++            if (!words.empty()) res.notes.insert(res.notes.begin() + 1, words);
++        }
 +    } else {
 +        // An unknown core: the RetroPad itself, drawn as the generic pad.
 +        res.drawing = "modern";
@@ -23832,14 +24417,15 @@ index 00000000000..739b3d0d14b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..bd1f17aa84c
+index 00000000000..8c297fb523a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,705 @@
+@@ -0,0 +1,723 @@
 +#include "NanoHotkeys.h"
 +#include "NanoAppFiles.h"
 +#include "NanoDeviceKeys.h"
 +#include "NanoHotkeyCombo.h"
++#include "NanoOwnedFiles.h"
 +#include "NanoRaConfig.h"
 +
 +#include <dirent.h>
@@ -24360,6 +24946,22 @@ index 00000000000..bd1f17aa84c
 +    if (next != marked) property_set(hkcombo::kRaComboMovedProp, next ? "1" : "0");
 +}
 +
++// D1 (arcade_controls_plan.md §6.3): libretro MAME's per-game button profiles turned on once, in
++// MAME/MAME.opt of the default config's and the launch config's folders. Not while RetroArch runs
++// (it writes its options back when it closes); recorded in the ownership sidecar, so it never runs
++// again and a player who turns profiles off afterwards keeps that. The lock is held.
++void mameProfilesOnce(const std::set<std::string>& skip, const std::string& raConfig) {
++    nanora::MameMigration m;
++    m.defaultCfg = nanora::kRaDefCfgRaw;
++    m.launchCfg = nanora::raRawPath(raConfig);
++    m.sidecar = nanoowned::kOwnedFile;
++    m.retroarchRunning = skip.count("com.retroarch.aarch64") > 0;
++    std::vector<std::string> changed;
++    const nanora::MameMigrated r = nanora::migrateMameProfiles(m, &changed);
++    for (const auto& f : changed) ALOGI("hotkeys: %s: MAME's button profiles turned on (once, D1)", f.c_str());
++    if (r == nanora::MameMigrated::kFailed) ALOGW("hotkeys: MAME's button profiles: a MAME.opt could not be written; tried again");
++}
++
 +}  // namespace
 +
 +std::vector<Profile> loadProfiles() {
@@ -24414,6 +25016,7 @@ index 00000000000..bd1f17aa84c
 +    const std::string raConfig = nanora::raLaunchConfigNow(raDir, nullptr);
 +    const std::vector<Profile> profiles = loadProfiles();
 +    raComboSyncLocked(skip, raConfig, profiles);   // also with hotkeys off: that puts RetroArch's back
++    mameProfilesOnce(skip, raConfig);              // not a hotkey: with hotkeys off too
 +    if (!property_get_bool("persist.gammaos.hotkeys.enable", true)) {
 +        close(lock);
 +        return;
@@ -29685,10 +30288,10 @@ index 88e7cae6699..fb6aa807e75 100644
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
 new file mode 100644
-index 00000000000..43e1dd913e6
+index 00000000000..7702e561f5d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
-@@ -0,0 +1,727 @@
+@@ -0,0 +1,730 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -29795,6 +30398,7 @@ index 00000000000..43e1dd913e6
 +    bool overApp = false;            // raised over an app for the map alone: closing resumes the app
 +    bool catLoaded = false;
 +    bmap::Catalog cat;
++    std::string arcadeDir;           // the arcade cores' per-game tables (ReaderEnv::arcadeDir)
 +    bmap::PadModel pad;              // the pad in hand, as the emulator sees it (the labels)
 +    bmap::MapResult result;
 +    bmart::Scene scene;
@@ -29840,6 +30444,7 @@ index 00000000000..43e1dd913e6
 +    env.dev = dev;
 +    env.prop = [](const std::string& k) { return prop(k); };
 +    env.raConfig = raCfg;
++    env.arcadeDir = ui->arcadeDir;
 +    ui->gp = gamepadState();
 +    ui->pad = padFor(dev, ui->gp);
 +    ui->result = bmap::build(env, ctx, ui->pad, ui->cat);
@@ -29906,6 +30511,7 @@ index 00000000000..43e1dd913e6
 +    const std::string art = firstDir({"/data/system/nano_xmb/controllers", "/system/etc/nano_xmb/controllers"}, "controllers.json");
 +    const std::string data = firstDir({"/data/system/nano_xmb/buttonmap", "/system/etc/nano_xmb/buttonmap"}, "retropad.json");
 +    if (!bmap::loadCatalogFrom(art, data, &ui->cat)) ALOGW("buttonmap: no controller catalogue in %s", art.c_str());
++    ui->arcadeDir = firstDir({"/data/system/nano_xmb/buttonmap/arcade", "/system/etc/nano_xmb/buttonmap/arcade"}, "mame.tsv");
 +    ui->assets.artDir = art;
 +    ui->assets.catalog = &ui->cat;
 +    // Nano's own face chain (openFontFaces): the theme font, PS3 Rodin, then the script fallbacks.
@@ -65573,6 +66179,166 @@ index 00000000000..99b09ceca42
 +
 +}  // namespace overlayraise
 +}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoOwnedFiles.cpp b/frameworks/base/cmds/gammaos-nano/NanoOwnedFiles.cpp
+new file mode 100644
+index 00000000000..e0e44e5a362
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoOwnedFiles.cpp
+@@ -0,0 +1,101 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include "NanoOwnedFiles.h"
++
++#include <errno.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include "NanoJson.h"
++
++namespace android {
++namespace nanoowned {
++
++namespace {
++
++// The sidecar's text; false when it is missing, a link, not a file or too large.
++bool readSidecar(const std::string& path, std::string* out) {
++    const int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
++    if (fd < 0) return false;
++    struct stat st;
++    bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (size_t)st.st_size <= kMaxSidecar;
++    if (ok) {
++        out->assign((size_t)st.st_size, '\0');
++        size_t got = 0;
++        while (got < out->size()) {
++            const ssize_t r = read(fd, &(*out)[got], out->size() - got);
++            if (r <= 0) break;
++            got += (size_t)r;
++        }
++        out->resize(got);
++    }
++    close(fd);
++    return ok;
++}
++
++njson::Value load(const std::string& path) {
++    std::string text;
++    njson::Value v;
++    if (!readSidecar(path, &text) || !njson::parse(text, &v) || !v.isObject()) v = njson::Value::makeObject();
++    return v;
++}
++
++bool writeSidecar(const std::string& path, const std::string& text) {
++    const std::string tmp = path + ".nanotmp";
++    unlink(tmp.c_str());
++    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
++    if (fd < 0) return false;
++    size_t done = 0;
++    bool ok = true;
++    while (ok && done < text.size()) {
++        const ssize_t w = write(fd, text.data() + done, text.size() - done);
++        if (w < 0 && errno == EINTR) continue;
++        if (w <= 0) ok = false;
++        else done += (size_t)w;
++    }
++    ok = ok && fsync(fd) == 0;
++    if (close(fd) != 0) ok = false;
++    if (ok && rename(tmp.c_str(), path.c_str()) != 0) ok = false;
++    if (!ok) unlink(tmp.c_str());
++    return ok;
++}
++
++}  // namespace
++
++bool migrationDone(const std::string& path, const std::string& id) {
++    const njson::Value v = load(path);
++    const njson::Value* m = v.find("migrations");
++    return m && m->find(id) != nullptr;
++}
++
++bool recordMigration(const std::string& path, const std::string& id, const std::vector<std::string>& files) {
++    njson::Value v = load(path);
++    v.set("version") = njson::Value::makeNumber(1);
++    njson::Value& m = v.set("migrations");
++    if (!m.isObject()) m = njson::Value::makeObject();
++    njson::Value rec = njson::Value::makeObject();
++    njson::Value list = njson::Value::makeArray();
++    for (const auto& f : files) list.arr.push_back(njson::Value::makeString(f));
++    rec.set("files") = list;
++    m.set(id) = rec;
++    return writeSidecar(path, njson::serialize(v, true) + "\n");
++}
++
++}  // namespace nanoowned
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoOwnedFiles.h b/frameworks/base/cmds/gammaos-nano/NanoOwnedFiles.h
+new file mode 100644
+index 00000000000..e83a60ab239
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoOwnedFiles.h
+@@ -0,0 +1,47 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The ownership sidecar (controller_layout_plan.md §11, arcade_controls_plan.md §6.2): what Nano
++// wrote into emulators' settings on its own, so it changes only what is still its own and does a
++// one-time change only once. This first part records one-time migrations (D1: MAME's button
++// profiles turned on once); the per-file records of Thimsy-owned remaps come with phase 5.
++// No Android dependency: host-tested.
++//
++// The file: {"version": 1, "migrations": {"<id>": {"files": ["<path>", ...]}}}. Members it does not
++// know are kept as they are.
++#pragma once
++
++#include <string>
++#include <vector>
++
++namespace android {
++namespace nanoowned {
++
++inline constexpr const char* kOwnedFile = "/data/system/nano_pads_owned.json";
++// D1 (arcade_controls_plan.md §6.3): mame_buttons_profiles "disabled" made "enabled" once.
++inline constexpr const char* kMameProfilesD1 = "mame_buttons_profiles_d1";
++constexpr size_t kMaxSidecar = 1u << 20;
++
++// Whether the migration `id` is recorded in the sidecar at `path`. A missing or unreadable file
++// records none.
++bool migrationDone(const std::string& path, const std::string& id);
++// Records the migration `id` and the files it changed. The file is replaced atomically (written
++// beside it, then renamed), mode 0600; a sidecar that does not parse is started afresh. False when
++// it could not be written.
++bool recordMigration(const std::string& path, const std::string& id, const std::vector<std::string>& files);
++
++}  // namespace nanoowned
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPrompt.cpp b/frameworks/base/cmds/gammaos-nano/NanoPrompt.cpp
 new file mode 100644
 index 00000000000..716bd68a2e4
@@ -66189,10 +66955,10 @@ index 00000000000..30f24ec9a2c
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp
 new file mode 100644
-index 00000000000..e15a280fe55
+index 00000000000..0059965aea7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp
-@@ -0,0 +1,496 @@
+@@ -0,0 +1,589 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -66210,6 +66976,8 @@ index 00000000000..e15a280fe55
 + */
 +
 +#include "NanoRaConfig.h"
++
++#include "NanoOwnedFiles.h"
 +
 +#include <dirent.h>
 +#include <errno.h>
@@ -66687,14 +67455,105 @@ index 00000000000..e15a280fe55
 +    return raLaunchConfig(dir, mounted, there);
 +}
 +
++bool mameProfilesOn(std::string* text) {
++    auto trim = [](const std::string& s) {
++        const size_t a = s.find_first_not_of(" \t");
++        if (a == std::string::npos) return std::string();
++        return s.substr(a, s.find_last_not_of(" \t") - a + 1);
++    };
++    bool changed = false;
++    std::string out;
++    out.reserve(text->size() + 8);
++    for (size_t pos = 0; pos < text->size();) {
++        size_t eol = text->find('\n', pos);
++        const bool hasEnd = eol != std::string::npos;
++        if (!hasEnd) eol = text->size();
++        const std::string line = text->substr(pos, eol - pos);
++        pos = hasEnd ? eol + 1 : eol;
++        const bool cr = !line.empty() && line.back() == '\r';
++        std::string body = cr ? line.substr(0, line.size() - 1) : line;
++        const size_t eq = body.find('=');
++        if (eq != std::string::npos) {
++            const std::string key = trim(body.substr(0, eq));
++            std::string value = trim(body.substr(eq + 1));
++            if (value.size() >= 2 && value.front() == '"' && value.back() == '"') value = value.substr(1, value.size() - 2);
++            if (key == kMameProfilesKey && value == "disabled") {
++                body = std::string(kMameProfilesKey) + " = \"enabled\"";
++                changed = true;
++            }
++        }
++        out += body;
++        if (cr) out += '\r';
++        if (hasEnd) out += '\n';
++    }
++    if (changed) *text = out;
++    return changed;
++}
++
++std::string mameOptFor(const std::string& cfgText, const std::string& defaultDir) {
++    std::string dir;
++    for (size_t pos = 0; pos < cfgText.size();) {
++        size_t eol = cfgText.find('\n', pos);
++        if (eol == std::string::npos) eol = cfgText.size();
++        std::string l = cfgText.substr(pos, eol - pos);
++        pos = eol + 1;
++        while (!l.empty() && l.back() == '\r') l.pop_back();
++        std::string key;
++        size_t q1 = 0, q2 = 0;
++        if (cfgLine(l, &key, &q1, &q2) && key == "rgui_config_directory") dir = l.substr(q1 + 1, q2 - q1 - 1);
++    }
++    if (dir.empty() || dir == "default") dir = defaultDir;
++    while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
++    return raRawPath(dir) + "/MAME/MAME.opt";
++}
++
++MameMigrated migrateMameProfiles(const MameMigration& m, std::vector<std::string>* changed) {
++    if (nanoowned::migrationDone(m.sidecar, nanoowned::kMameProfilesD1)) return MameMigrated::kAlreadyDone;
++    if (m.retroarchRunning) return MameMigrated::kRetroArchRuns;
++    std::vector<std::string> opts;
++    for (const std::string& cfg : {m.defaultCfg, m.launchCfg}) {
++        if (cfg.empty()) continue;
++        std::string name, text;
++        struct stat st;
++        const int dfd = openParent(cfg, &name);
++        if (dfd < 0) continue;
++        const int err = readAt(dfd, name, &text, &st);
++        close(dfd);
++        if (err) continue;   // no config yet: RetroArch's own folder settings are its defaults
++        const std::string opt = mameOptFor(text, m.defaultDir);
++        if (std::find(opts.begin(), opts.end(), opt) == opts.end()) opts.push_back(opt);
++    }
++    bool any = false, failed = false;
++    std::vector<std::string> written;
++    for (const auto& opt : opts) {
++        bool did = false;
++        const int err = raEditFile(opt, [&](std::string* t) {
++            did = mameProfilesOn(t);
++            return did;
++        });
++        if (err == ENOENT) continue;
++        if (err) {
++            failed = true;
++            continue;
++        }
++        any = true;
++        if (did) written.push_back(opt);
++    }
++    if (changed) *changed = written;
++    if (failed) return MameMigrated::kFailed;
++    if (!any) return MameMigrated::kNoFile;
++    if (!nanoowned::recordMigration(m.sidecar, nanoowned::kMameProfilesD1, written)) return MameMigrated::kFailed;
++    return MameMigrated::kDone;
++}
++
 +}  // namespace nanora
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRaConfig.h b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.h
 new file mode 100644
-index 00000000000..4015b0f5ec3
+index 00000000000..1eb978ef16a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.h
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,147 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -66715,6 +67574,7 @@ index 00000000000..4015b0f5ec3
 +// No Android UI code, so host tests can use it.
 +#pragma once
 +
++#include <cstdint>
 +#include <functional>
 +#include <string>
 +#include <utility>
@@ -66807,6 +67667,37 @@ index 00000000000..4015b0f5ec3
 +// A /storage path as root reaches it without FUSE: /storage/emulated/0 is /data/media/0, a drive's
 +// /storage/<vol> is /mnt/media_rw/<vol>. Other paths are returned as they are.
 +std::string raRawPath(const std::string& p);
++
++// ---- D1: libretro MAME's per-game button profiles, turned on once (arcade_controls_plan.md §6.3) ----
++
++inline constexpr const char* kMameProfilesKey = "mame_buttons_profiles";
++// RetroArch writes every option's value into the core's .opt when the core closes, so on an install
++// where MAME has run once "disabled" is there already and can't be told from "never chosen": the
++// release that ships D1 overwrites it once. The text with mame_buttons_profiles = "disabled" made
++// "enabled"; every other line, its order and its line ends kept. True when it changed.
++bool mameProfilesOn(std::string* text);
++// The core options file libretro MAME reads (MAME/MAME.opt) in the config folder a retroarch.cfg's
++// text names (rgui_config_directory; defaultDir for "default" or none), as root reaches it.
++std::string mameOptFor(const std::string& cfgText, const std::string& defaultDir);
++struct MameMigration {
++    std::string defaultCfg;       // RetroArch's default retroarch.cfg, as root reaches it
++    std::string launchCfg;        // the one its launches pass (raLaunchConfigNow), "" = the default
++    std::string defaultDir = std::string(kRaDefSd) + "/config";   // a config folder set to "default"
++    std::string sidecar;          // the ownership sidecar (NanoOwnedFiles.h kOwnedFile)
++    bool retroarchRunning = false;   // it writes its options back when it closes
++};
++enum class MameMigrated : uint8_t {
++    kDone,          // ran now: every MAME.opt there is enabled (changed lists the ones written)
++    kAlreadyDone,   // recorded before: never again, so a player who turned profiles off keeps that
++    kRetroArchRuns, // not now: tried at the next provision
++    kNoFile,        // no MAME.opt yet (MAME never ran; a new image's payload has one): tried again
++    kFailed,        // a file could not be written (a card that is out, say): tried again
++};
++// The migration on MAME/MAME.opt in the config folder of the default config and of the launch
++// config (on the card when RetroArch's folder is there), through raEditFile; recorded in the
++// sidecar once at least one file was there and none failed. A per-game or folder .opt is never
++// touched. The caller holds kRaConfigLock.
++MameMigrated migrateMameProfiles(const MameMigration& m, std::vector<std::string>* changed);
 +
 +}  // namespace nanora
 +}  // namespace android
@@ -80233,10 +81124,10 @@ index 00000000000..f15b2eb84ca
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/retropad.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/retropad.json
 new file mode 100644
-index 00000000000..40f8b9b32fd
+index 00000000000..e50cb28a4da
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/retropad.json
-@@ -0,0 +1,942 @@
+@@ -0,0 +1,945 @@
 +{
 +  "version": 1,
 +  "note": "RetroArch core -> console buttons, per RetroPad id (button_map_overlay_plan.md 3.1, each core's source at the shipped version). Values are anchor ids of the console's drawing (controllers.json), or the console's own name for a control the drawing lacks. RetroPad b/a/y/x are bottom/right/left/top. up/down/left/right go to the drawing's d-pad unless 'dpad' says otherwise (an anchor such as stick-l, or '' for none). lstick/rstick expand to <anchor>:up/down/left/right; l_x+ ... r_y- name one half. 'library' is the core's library_name, the folder RetroArch keeps its overrides, remaps and options in.",
@@ -80842,10 +81733,10 @@ index 00000000000..40f8b9b32fd
 +            "a": "btn-b",
 +            "y": "btn-c",
 +            "x": "btn-d",
-+            "l": "",
-+            "r": "",
-+            "l2": "",
-+            "r2": "",
++            "l": "CD",
++            "r": "AB",
++            "l2": "BCD",
++            "r2": "ABC",
 +            "l3": "",
 +            "r3": "",
 +            "select": "btn-select"
@@ -80880,6 +81771,9 @@ index 00000000000..40f8b9b32fd
 +        "select": "btn-coin",
 +        "lstick": "stick-l"
 +      },
++      "optionKeys": [
++        "mame_buttons_profiles"
++      ],
 +      "variants": [
 +        {
 +          "system": [
@@ -96654,7 +97548,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..3bce0baab41 100644
+index 41460c4134e..2417720bad5 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -22,6 +22,7 @@
@@ -96919,7 +97813,7 @@ index 41460c4134e..3bce0baab41 100644
   "1 day": "يوم واحد",
   "1 hour": "ساعة واحدة",
   "Accept folders this device offers without asking.": "قبول المجلدات التي يعرضها هذا الجهاز دون سؤال.",
-@@ -1899,5 +1905,1835 @@
+@@ -1899,5 +1905,1846 @@
   "save states": "حالات حفظ",
   "file": "ملف",
   "files": "ملفات",
@@ -98598,6 +99492,17 @@ index 41460c4134e..3bce0baab41 100644
 + "Analog controller": "جهاز تحكم تناظري",
 + "DualShock": "DualShock",
 + "Buttons shifted clockwise (core option)": "الأزرار مُزاحة باتجاه عقارب الساعة (خيار النواة)",
++ "MAME button profile": "ملف أزرار MAME",
++ "Button profiles off (core option)": "ملفات الأزرار متوقفة (خيار النواة)",
++ "Generic (game not in Thimsy's list)": "عام (اللعبة ليست في قائمة Thimsy)",
++ "Light gun": "مسدس ضوئي",
++ "Steering wheel": "عجلة قيادة",
++ "Spinner": "قرص دوّار",
++ "Trackball": "كرة تتبع",
++ "Twin stick": "عصا مزدوجة",
++ "Analog stick": "عصا تناظرية",
++ "Needs a keyboard": "تحتاج إلى لوحة مفاتيح",
++ "Not supported on a controller": "غير مدعومة على يد التحكم",
 + "Action": "الإجراء",
 + "Hinge": "المفصّلة",
 + "Another controller": "جهاز تحكم آخر",
@@ -98758,10 +99663,10 @@ index 41460c4134e..3bce0baab41 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..4c49b4a57e5
+index 00000000000..e958eea73e0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,3739 @@
+@@ -0,0 +1,3750 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (På pause)",
@@ -102343,6 +103248,17 @@ index 00000000000..4c49b4a57e5
 + "Analog controller": "Analog controller",
 + "DualShock": "DualShock",
 + "Buttons shifted clockwise (core option)": "Knapper forskudt med uret (core-indstilling)",
++ "MAME button profile": "MAME-knapprofil",
++ "Button profiles off (core option)": "Knapprofiler slået fra (core-indstilling)",
++ "Generic (game not in Thimsy's list)": "Generisk (spillet er ikke på Thimsys liste)",
++ "Light gun": "Lyspistol",
++ "Steering wheel": "Rat",
++ "Spinner": "Drejeknap",
++ "Trackball": "Trackball",
++ "Twin stick": "Dobbelt stick",
++ "Analog stick": "Analog stick",
++ "Needs a keyboard": "Kræver et tastatur",
++ "Not supported on a controller": "Understøttes ikke på en controller",
 + "Action": "Handling",
 + "Hinge": "Hængsel",
 + "Another controller": "En anden controller",
@@ -102502,7 +103418,7 @@ index 00000000000..4c49b4a57e5
 + "Make the monitor the main screen first": "Gør først skærmen til hovedskærm"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..3021e614f2f 100644
+index 807f860d69d..211ca257834 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -22,6 +22,7 @@
@@ -102767,7 +103683,7 @@ index 807f860d69d..3021e614f2f 100644
   "1 day": "1 Tag",
   "1 hour": "1 Stunde",
   "Accept folders this device offers without asking.": "Von diesem Gerät angebotene Ordner ohne Nachfrage annehmen.",
-@@ -1897,5 +1903,1837 @@
+@@ -1897,5 +1903,1848 @@
   "save states": "Spielstände",
   "file": "Datei",
   "files": "Dateien",
@@ -104448,6 +105364,17 @@ index 807f860d69d..3021e614f2f 100644
 + "Analog controller": "Analog-Controller",
 + "DualShock": "DualShock",
 + "Buttons shifted clockwise (core option)": "Tasten im Uhrzeigersinn verschoben (Core-Option)",
++ "MAME button profile": "MAME-Tastenprofil",
++ "Button profiles off (core option)": "Tastenprofile aus (Core-Option)",
++ "Generic (game not in Thimsy's list)": "Allgemein (Spiel nicht in Thimsys Liste)",
++ "Light gun": "Lichtpistole",
++ "Steering wheel": "Lenkrad",
++ "Spinner": "Drehregler",
++ "Trackball": "Trackball",
++ "Twin stick": "Doppelstick",
++ "Analog stick": "Analogstick",
++ "Needs a keyboard": "Braucht eine Tastatur",
++ "Not supported on a controller": "Mit einem Controller nicht unterstützt",
 + "Action": "Aktion",
 + "Hinge": "Scharnier",
 + "Another controller": "Anderer Controller",
@@ -104608,10 +105535,10 @@ index 807f860d69d..3021e614f2f 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..ad2db70c273
+index 00000000000..f9081c1e5dc
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,3739 @@
+@@ -0,0 +1,3750 @@
 +{
 + "   (Live)": "   (Ζωντανά)",
 + "   (Paused)": "   (Σε παύση)",
@@ -108193,6 +109120,17 @@ index 00000000000..ad2db70c273
 + "Analog controller": "Αναλογικό χειριστήριο",
 + "DualShock": "DualShock",
 + "Buttons shifted clockwise (core option)": "Κουμπιά μετατοπισμένα δεξιόστροφα (επιλογή core)",
++ "MAME button profile": "Προφίλ κουμπιών MAME",
++ "Button profiles off (core option)": "Προφίλ κουμπιών ανενεργά (επιλογή core)",
++ "Generic (game not in Thimsy's list)": "Γενικό (το παιχνίδι δεν είναι στη λίστα του Thimsy)",
++ "Light gun": "Ελαφρύ όπλο",
++ "Steering wheel": "Τιμόνι",
++ "Spinner": "Περιστροφικός ελεγκτής",
++ "Trackball": "Trackball",
++ "Twin stick": "Διπλός μοχλός",
++ "Analog stick": "Αναλογικός μοχλός",
++ "Needs a keyboard": "Χρειάζεται πληκτρολόγιο",
++ "Not supported on a controller": "Δεν υποστηρίζεται με χειριστήριο",
 + "Action": "Ενέργεια",
 + "Hinge": "Μεντεσές",
 + "Another controller": "Άλλο χειριστήριο",
@@ -108352,7 +109290,7 @@ index 00000000000..ad2db70c273
 + "Make the monitor the main screen first": "Κάντε πρώτα κύρια την εξωτερική οθόνη"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..548498dea06 100644
+index 8735fdbe40f..914315fb976 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -22,6 +22,7 @@
@@ -108617,7 +109555,7 @@ index 8735fdbe40f..548498dea06 100644
   "1 day": "1 día",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceptar sin preguntar las carpetas que ofrezca este dispositivo.",
-@@ -1911,5 +1917,1823 @@
+@@ -1911,5 +1917,1834 @@
   "save states": "estados",
   "file": "archivo",
   "files": "archivos",
@@ -110284,6 +111222,17 @@ index 8735fdbe40f..548498dea06 100644
 + "Analog controller": "Mando analógico",
 + "DualShock": "DualShock",
 + "Buttons shifted clockwise (core option)": "Botones desplazados en sentido horario (opción del núcleo)",
++ "MAME button profile": "Perfil de botones de MAME",
++ "Button profiles off (core option)": "Perfiles de botones desactivados (opción del núcleo)",
++ "Generic (game not in Thimsy's list)": "Genérico (el juego no está en la lista de Thimsy)",
++ "Light gun": "Pistola de luz",
++ "Steering wheel": "Volante",
++ "Spinner": "Rueda giratoria",
++ "Trackball": "Trackball",
++ "Twin stick": "Doble stick",
++ "Analog stick": "Stick analógico",
++ "Needs a keyboard": "Necesita un teclado",
++ "Not supported on a controller": "No compatible con un mando",
 + "Action": "Acción",
 + "Hinge": "Bisagra",
 + "Another controller": "Otro mando",
@@ -110444,10 +111393,10 @@ index 8735fdbe40f..548498dea06 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..6333a52760d
+index 00000000000..e7bd0eb4e48
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,3739 @@
+@@ -0,0 +1,3750 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Tauolla)",
@@ -114029,6 +114978,17 @@ index 00000000000..6333a52760d
 + "Analog controller": "Analoginen ohjain",
 + "DualShock": "DualShock",
 + "Buttons shifted clockwise (core option)": "Painikkeet siirretty myötäpäivään (ytimen asetus)",
++ "MAME button profile": "MAME-painikeprofiili",
++ "Button profiles off (core option)": "Painikeprofiilit pois (ytimen asetus)",
++ "Generic (game not in Thimsy's list)": "Yleinen (peli ei ole Thimsyn luettelossa)",
++ "Light gun": "Valoase",
++ "Steering wheel": "Ohjauspyörä",
++ "Spinner": "Pyöritin",
++ "Trackball": "Ohjauspallo",
++ "Twin stick": "Kaksoissauva",
++ "Analog stick": "Analoginen sauva",
++ "Needs a keyboard": "Vaatii näppäimistön",
++ "Not supported on a controller": "Ei tuettu peliohjaimella",
 + "Action": "Toiminto",
 + "Hinge": "Sarana",
 + "Another controller": "Toinen ohjain",
@@ -114188,7 +115148,7 @@ index 00000000000..6333a52760d
 + "Make the monitor the main screen first": "Tee ensin näytöstä päänäyttö"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..93843565621 100644
+index 0ced4d0cba7..27d115e2744 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -22,6 +22,7 @@
@@ -114455,7 +115415,7 @@ index 0ced4d0cba7..93843565621 100644
   "1 day": "1 jour",
   "1 hour": "1 heure",
   "Accept folders this device offers without asking.": "Accepter sans demander les dossiers proposés par cet appareil.",
-@@ -1897,5 +1903,1837 @@
+@@ -1897,5 +1903,1848 @@
   "save states": "états",
   "file": "fichier",
   "files": "fichiers",
@@ -116136,6 +117096,17 @@ index 0ced4d0cba7..93843565621 100644
 + "Analog controller": "Manette analogique",
 + "DualShock": "DualShock",
 + "Buttons shifted clockwise (core option)": "Boutons décalés dans le sens horaire (option du cœur)",
++ "MAME button profile": "Profil de boutons MAME",
++ "Button profiles off (core option)": "Profils de boutons désactivés (option du cœur)",
++ "Generic (game not in Thimsy's list)": "Générique (jeu absent de la liste de Thimsy)",
++ "Light gun": "Pistolet optique",
++ "Steering wheel": "Volant",
++ "Spinner": "Molette",
++ "Trackball": "Trackball",
++ "Twin stick": "Double stick",
++ "Analog stick": "Stick analogique",
++ "Needs a keyboard": "Nécessite un clavier",
++ "Not supported on a controller": "Non pris en charge avec une manette",
 + "Action": "Action",
 + "Hinge": "Charnière",
 + "Another controller": "Autre manette",
@@ -116296,10 +117267,10 @@ index 0ced4d0cba7..93843565621 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..aa58d34c428
+index 00000000000..54c219db903
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,3739 @@
+@@ -0,0 +1,3750 @@
 +{
 + "   (Live)": "   (חי)",
 + "   (Paused)": "   (מושהה)",
@@ -119881,6 +120852,17 @@ index 00000000000..aa58d34c428
 + "Analog controller": "בקר אנלוגי",
 + "DualShock": "DualShock",
 + "Buttons shifted clockwise (core option)": "הלחצנים הוזזו בכיוון השעון (אפשרות ליבה)",
++ "MAME button profile": "פרופיל לחצנים של MAME",
++ "Button profiles off (core option)": "פרופילי לחצנים כבויים (אפשרות ליבה)",
++ "Generic (game not in Thimsy's list)": "כללי (המשחק לא ברשימה של Thimsy)",
++ "Light gun": "אקדח אור",
++ "Steering wheel": "הגה",
++ "Spinner": "חוגה מסתובבת",
++ "Trackball": "כדור עקיבה",
++ "Twin stick": "מקל כפול",
++ "Analog stick": "מקל אנלוגי",
++ "Needs a keyboard": "דורש מקלדת",
++ "Not supported on a controller": "לא נתמך בבקר",
 + "Action": "פעולה",
 + "Hinge": "ציר",
 + "Another controller": "בקר אחר",
@@ -120040,7 +121022,7 @@ index 00000000000..aa58d34c428
 + "Make the monitor the main screen first": "הפוך קודם את הצג למסך הראשי"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..136ca0608ed 100644
+index fabc43cd0d8..322df5b2333 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -22,6 +22,7 @@
@@ -120305,7 +121287,7 @@ index fabc43cd0d8..136ca0608ed 100644
   "1 day": "1 giorno",
   "1 hour": "1 ora",
   "Accept folders this device offers without asking.": "Accetta senza chiedere le cartelle offerte da questo dispositivo.",
-@@ -1904,5 +1910,1830 @@
+@@ -1904,5 +1910,1841 @@
   "save states": "stati",
   "file": "file",
   "files": "file",
@@ -121979,6 +122961,17 @@ index fabc43cd0d8..136ca0608ed 100644
 + "Analog controller": "Controller analogico",
 + "DualShock": "DualShock",
 + "Buttons shifted clockwise (core option)": "Pulsanti ruotati in senso orario (opzione core)",
++ "MAME button profile": "Profilo pulsanti MAME",
++ "Button profiles off (core option)": "Profili pulsanti disattivati (opzione core)",
++ "Generic (game not in Thimsy's list)": "Generico (gioco non nell'elenco di Thimsy)",
++ "Light gun": "Pistola ottica",
++ "Steering wheel": "Volante",
++ "Spinner": "Manopola rotante",
++ "Trackball": "Trackball",
++ "Twin stick": "Doppio stick",
++ "Analog stick": "Stick analogico",
++ "Needs a keyboard": "Richiede una tastiera",
++ "Not supported on a controller": "Non supportato con un controller",
 + "Action": "Azione",
 + "Hinge": "Cerniera",
 + "Another controller": "Un altro controller",
@@ -122138,7 +123131,7 @@ index fabc43cd0d8..136ca0608ed 100644
 + "Make the monitor the main screen first": "Rendi prima principale il monitor"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..eb5a3ad13b0 100644
+index 727476b8ab2..210ded74aff 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -22,6 +22,7 @@
@@ -122403,7 +123396,7 @@ index 727476b8ab2..eb5a3ad13b0 100644
   "1 day": "1日",
   "1 hour": "1時間",
   "Accept folders this device offers without asking.": "このデバイスが提供するフォルダーを確認なしで受け入れます。",
-@@ -1897,5 +1903,1837 @@
+@@ -1897,5 +1903,1848 @@
   "save states": "ステート",
   "file": "ファイル",
   "files": "ファイル",
@@ -124084,6 +125077,17 @@ index 727476b8ab2..eb5a3ad13b0 100644
 + "Analog controller": "アナログコントローラー",
 + "DualShock": "DualShock",
 + "Buttons shifted clockwise (core option)": "ボタンを時計回りにずらし済み（コアオプション）",
++ "MAME button profile": "MAME ボタンプロファイル",
++ "Button profiles off (core option)": "ボタンプロファイル オフ（コアオプション）",
++ "Generic (game not in Thimsy's list)": "汎用（Thimsy のリストにないゲーム）",
++ "Light gun": "光線銃",
++ "Steering wheel": "ハンドル",
++ "Spinner": "回転ダイヤル",
++ "Trackball": "トラックボール",
++ "Twin stick": "ツインスティック",
++ "Analog stick": "アナログスティック",
++ "Needs a keyboard": "キーボードが必要",
++ "Not supported on a controller": "コントローラーでは非対応",
 + "Action": "操作",
 + "Hinge": "ヒンジ",
 + "Another controller": "別のコントローラー",
@@ -124243,7 +125247,7 @@ index 727476b8ab2..eb5a3ad13b0 100644
 + "Make the monitor the main screen first": "先にモニターをメイン画面にしてください"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..f5492c951ae 100644
+index 88e9a1716f1..f6b1641289d 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -22,6 +22,7 @@
@@ -124508,7 +125512,7 @@ index 88e9a1716f1..f5492c951ae 100644
   "1 day": "1일",
   "1 hour": "1시간",
   "Accept folders this device offers without asking.": "이 기기가 제공하는 폴더를 묻지 않고 수락합니다.",
-@@ -1897,5 +1903,1837 @@
+@@ -1897,5 +1903,1848 @@
   "save states": "상태 저장",
   "file": "파일",
   "files": "파일",
@@ -126189,6 +127193,17 @@ index 88e9a1716f1..f5492c951ae 100644
 + "Analog controller": "아날로그 컨트롤러",
 + "DualShock": "DualShock",
 + "Buttons shifted clockwise (core option)": "버튼이 시계 방향으로 이동됨 (코어 옵션)",
++ "MAME button profile": "MAME 버튼 프로필",
++ "Button profiles off (core option)": "버튼 프로필 꺼짐 (코어 옵션)",
++ "Generic (game not in Thimsy's list)": "일반 (Thimsy 목록에 없는 게임)",
++ "Light gun": "광선총",
++ "Steering wheel": "핸들",
++ "Spinner": "회전 다이얼",
++ "Trackball": "트랙볼",
++ "Twin stick": "트윈 스틱",
++ "Analog stick": "아날로그 스틱",
++ "Needs a keyboard": "키보드 필요",
++ "Not supported on a controller": "컨트롤러에서 지원 안 됨",
 + "Action": "동작",
 + "Hinge": "힌지",
 + "Another controller": "다른 컨트롤러",
@@ -126349,10 +127364,10 @@ index 88e9a1716f1..f5492c951ae 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..be909e223c8
+index 00000000000..3f7b97eac42
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,3739 @@
+@@ -0,0 +1,3750 @@
 +{
 + "   (Live)": "   (live)",
 + "   (Paused)": "   (pauset)",
@@ -129934,6 +130949,17 @@ index 00000000000..be909e223c8
 + "Analog controller": "Analog kontroller",
 + "DualShock": "DualShock",
 + "Buttons shifted clockwise (core option)": "Knapper forskjøvet med klokken (kjernealternativ)",
++ "MAME button profile": "MAME-knappeprofil",
++ "Button profiles off (core option)": "Knappeprofiler av (kjernealternativ)",
++ "Generic (game not in Thimsy's list)": "Generisk (spillet er ikke på Thimsys liste)",
++ "Light gun": "Lyspistol",
++ "Steering wheel": "Ratt",
++ "Spinner": "Dreieknapp",
++ "Trackball": "Styrekule",
++ "Twin stick": "Dobbel spak",
++ "Analog stick": "Analog spak",
++ "Needs a keyboard": "Trenger et tastatur",
++ "Not supported on a controller": "Støttes ikke på en kontroller",
 + "Action": "Handling",
 + "Hinge": "Hengsel",
 + "Another controller": "En annen kontroller",
@@ -130093,7 +131119,7 @@ index 00000000000..be909e223c8
 + "Make the monitor the main screen first": "Gjør først skjermen til hovedskjerm"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..56f9064732b 100644
+index 4b29a41811b..409abff7272 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -22,6 +22,7 @@
@@ -130358,7 +131384,7 @@ index 4b29a41811b..56f9064732b 100644
   "1 day": "1 dag",
   "1 hour": "1 uur",
   "Accept folders this device offers without asking.": "Mappen die dit apparaat aanbiedt zonder te vragen accepteren.",
-@@ -1897,5 +1903,1837 @@
+@@ -1897,5 +1903,1848 @@
   "save states": "savestates",
   "file": "bestand",
   "files": "bestanden",
@@ -132039,6 +133065,17 @@ index 4b29a41811b..56f9064732b 100644
 + "Analog controller": "Analoge controller",
 + "DualShock": "DualShock",
 + "Buttons shifted clockwise (core option)": "Knoppen met de klok mee verschoven (core-optie)",
++ "MAME button profile": "MAME-knopprofiel",
++ "Button profiles off (core option)": "Knopprofielen uit (core-optie)",
++ "Generic (game not in Thimsy's list)": "Algemeen (game niet in de lijst van Thimsy)",
++ "Light gun": "Lichtpistool",
++ "Steering wheel": "Stuur",
++ "Spinner": "Draaiknop",
++ "Trackball": "Trackball",
++ "Twin stick": "Dubbele stick",
++ "Analog stick": "Analoge stick",
++ "Needs a keyboard": "Vereist een toetsenbord",
++ "Not supported on a controller": "Niet ondersteund met een controller",
 + "Action": "Actie",
 + "Hinge": "Scharnier",
 + "Another controller": "Andere controller",
@@ -132198,7 +133235,7 @@ index 4b29a41811b..56f9064732b 100644
 + "Make the monitor the main screen first": "Maak eerst de monitor het hoofdscherm"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..8259c103f33 100644
+index 15afaff1086..67354c11b22 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -22,6 +22,7 @@
@@ -132467,7 +133504,7 @@ index 15afaff1086..8259c103f33 100644
   "1 day": "1 dzień",
   "1 hour": "1 godzina",
   "Accept folders this device offers without asking.": "Akceptuj foldery oferowane przez to urządzenie bez pytania.",
-@@ -1897,5 +1903,1837 @@
+@@ -1897,5 +1903,1848 @@
   "save states": "stanów gry",
   "file": "plik",
   "files": "plików",
@@ -134148,6 +135185,17 @@ index 15afaff1086..8259c103f33 100644
 + "Analog controller": "Kontroler analogowy",
 + "DualShock": "DualShock",
 + "Buttons shifted clockwise (core option)": "Przyciski przesunięte zgodnie z ruchem wskazówek zegara (opcja rdzenia)",
++ "MAME button profile": "Profil przycisków MAME",
++ "Button profiles off (core option)": "Profile przycisków wyłączone (opcja rdzenia)",
++ "Generic (game not in Thimsy's list)": "Ogólny (gry nie ma na liście Thimsy)",
++ "Light gun": "Pistolet świetlny",
++ "Steering wheel": "Kierownica",
++ "Spinner": "Pokrętło",
++ "Trackball": "Trackball",
++ "Twin stick": "Podwójny joystick",
++ "Analog stick": "Joystick analogowy",
++ "Needs a keyboard": "Wymaga klawiatury",
++ "Not supported on a controller": "Nieobsługiwane na kontrolerze",
 + "Action": "Akcja",
 + "Hinge": "Zawias",
 + "Another controller": "Inny kontroler",
@@ -134307,7 +135355,7 @@ index 15afaff1086..8259c103f33 100644
 + "Make the monitor the main screen first": "Najpierw ustaw monitor jako główny"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..ecf4cc4d757 100644
+index 319c4a507b1..7a2d5046413 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -22,6 +22,7 @@
@@ -134572,7 +135620,7 @@ index 319c4a507b1..ecf4cc4d757 100644
   "1 day": "1 dia",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceitar sem perguntar as pastas que este dispositivo oferecer.",
-@@ -1897,5 +1903,1837 @@
+@@ -1897,5 +1903,1848 @@
   "save states": "estados",
   "file": "arquivo",
   "files": "arquivos",
@@ -136253,6 +137301,17 @@ index 319c4a507b1..ecf4cc4d757 100644
 + "Analog controller": "Controle analógico",
 + "DualShock": "DualShock",
 + "Buttons shifted clockwise (core option)": "Botões deslocados no sentido horário (opção do core)",
++ "MAME button profile": "Perfil de botões do MAME",
++ "Button profiles off (core option)": "Perfis de botões desativados (opção do core)",
++ "Generic (game not in Thimsy's list)": "Genérico (jogo fora da lista do Thimsy)",
++ "Light gun": "Pistola de luz",
++ "Steering wheel": "Volante",
++ "Spinner": "Botão giratório",
++ "Trackball": "Trackball",
++ "Twin stick": "Analógico duplo",
++ "Analog stick": "Analógico",
++ "Needs a keyboard": "Precisa de um teclado",
++ "Not supported on a controller": "Não suportado em um controle",
 + "Action": "Ação",
 + "Hinge": "Dobradiça",
 + "Another controller": "Outro controle",
@@ -136412,7 +137471,7 @@ index 319c4a507b1..ecf4cc4d757 100644
 + "Make the monitor the main screen first": "Torne antes o monitor a tela principal"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..e578b8f1921 100644
+index 82805fed7da..9593c22df4f 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -22,6 +22,7 @@
@@ -136677,7 +137736,7 @@ index 82805fed7da..e578b8f1921 100644
   "1 day": "1 день",
   "1 hour": "1 час",
   "Accept folders this device offers without asking.": "Принимать папки, предлагаемые этим устройством, без подтверждения.",
-@@ -1897,5 +1903,1837 @@
+@@ -1897,5 +1903,1848 @@
   "save states": "состояний",
   "file": "файл",
   "files": "файлов",
@@ -138358,6 +139417,17 @@ index 82805fed7da..e578b8f1921 100644
 + "Analog controller": "Аналоговый контроллер",
 + "DualShock": "DualShock",
 + "Buttons shifted clockwise (core option)": "Кнопки сдвинуты по часовой стрелке (опция ядра)",
++ "MAME button profile": "Профиль кнопок MAME",
++ "Button profiles off (core option)": "Профили кнопок выключены (опция ядра)",
++ "Generic (game not in Thimsy's list)": "Общая (игры нет в списке Thimsy)",
++ "Light gun": "Световой пистолет",
++ "Steering wheel": "Руль",
++ "Spinner": "Крутилка",
++ "Trackball": "Трекбол",
++ "Twin stick": "Двойной стик",
++ "Analog stick": "Аналоговый стик",
++ "Needs a keyboard": "Нужна клавиатура",
++ "Not supported on a controller": "Не поддерживается на контроллере",
 + "Action": "Действие",
 + "Hinge": "Шарнир",
 + "Another controller": "Другой контроллер",
@@ -138518,10 +139588,10 @@ index 82805fed7da..e578b8f1921 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..e6a7030dd42
+index 00000000000..33288b22dd0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,3739 @@
+@@ -0,0 +1,3750 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Pausad)",
@@ -142103,6 +143173,17 @@ index 00000000000..e6a7030dd42
 + "Analog controller": "Analog handkontroll",
 + "DualShock": "DualShock",
 + "Buttons shifted clockwise (core option)": "Knappar förskjutna medurs (kärnalternativ)",
++ "MAME button profile": "MAME-knappprofil",
++ "Button profiles off (core option)": "Knappprofiler av (kärnalternativ)",
++ "Generic (game not in Thimsy's list)": "Allmän (spelet finns inte i Thimsys lista)",
++ "Light gun": "Ljuspistol",
++ "Steering wheel": "Ratt",
++ "Spinner": "Vridreglage",
++ "Trackball": "Styrkula",
++ "Twin stick": "Dubbelspak",
++ "Analog stick": "Analog spak",
++ "Needs a keyboard": "Kräver ett tangentbord",
++ "Not supported on a controller": "Stöds inte på en handkontroll",
 + "Action": "Åtgärd",
 + "Hinge": "Gångjärn",
 + "Another controller": "En annan handkontroll",
@@ -142263,10 +143344,10 @@ index 00000000000..e6a7030dd42
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..6206bf4ca9c
+index 00000000000..a28142db6ef
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,3739 @@
+@@ -0,0 +1,3750 @@
 +{
 + "   (Live)": "   (สด)",
 + "   (Paused)": "   (หยุดชั่วคราว)",
@@ -145848,6 +146929,17 @@ index 00000000000..6206bf4ca9c
 + "Analog controller": "คอนโทรลเลอร์อนาล็อก",
 + "DualShock": "DualShock",
 + "Buttons shifted clockwise (core option)": "ปุ่มเลื่อนตามเข็มนาฬิกา (ตัวเลือกคอร์)",
++ "MAME button profile": "โปรไฟล์ปุ่มของ MAME",
++ "Button profiles off (core option)": "ปิดโปรไฟล์ปุ่มอยู่ (ตัวเลือกคอร์)",
++ "Generic (game not in Thimsy's list)": "ทั่วไป (เกมไม่อยู่ในรายการของ Thimsy)",
++ "Light gun": "ปืนแสง",
++ "Steering wheel": "พวงมาลัย",
++ "Spinner": "ปุ่มหมุน",
++ "Trackball": "แทร็กบอล",
++ "Twin stick": "ก้านคู่",
++ "Analog stick": "ก้านอนาล็อก",
++ "Needs a keyboard": "ต้องใช้คีย์บอร์ด",
++ "Not supported on a controller": "ไม่รองรับบนคอนโทรลเลอร์",
 + "Action": "การกระทำ",
 + "Hinge": "บานพับ",
 + "Another controller": "คอนโทรลเลอร์อื่น",
@@ -146007,7 +147099,7 @@ index 00000000000..6206bf4ca9c
 + "Make the monitor the main screen first": "ตั้งจอภาพเป็นหน้าจอหลักก่อน"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..d6ca34787fb 100644
+index 858e735ad3e..f6af89cd4ab 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -22,6 +22,7 @@
@@ -146272,7 +147364,7 @@ index 858e735ad3e..d6ca34787fb 100644
   "1 day": "1 gün",
   "1 hour": "1 saat",
   "Accept folders this device offers without asking.": "Bu cihazın sunduğu klasörleri sormadan kabul et.",
-@@ -1897,5 +1903,1837 @@
+@@ -1897,5 +1903,1848 @@
   "save states": "durum kaydı",
   "file": "dosya",
   "files": "dosya",
@@ -147953,6 +149045,17 @@ index 858e735ad3e..d6ca34787fb 100644
 + "Analog controller": "Analog kumanda",
 + "DualShock": "DualShock",
 + "Buttons shifted clockwise (core option)": "Düğmeler saat yönünde kaydırıldı (çekirdek seçeneği)",
++ "MAME button profile": "MAME düğme profili",
++ "Button profiles off (core option)": "Düğme profilleri kapalı (çekirdek seçeneği)",
++ "Generic (game not in Thimsy's list)": "Genel (oyun Thimsy listesinde yok)",
++ "Light gun": "Işık tabancası",
++ "Steering wheel": "Direksiyon",
++ "Spinner": "Döner düğme",
++ "Trackball": "İztopu",
++ "Twin stick": "Çift çubuk",
++ "Analog stick": "Analog çubuk",
++ "Needs a keyboard": "Klavye gerekir",
++ "Not supported on a controller": "Kontrolcüde desteklenmez",
 + "Action": "Eylem",
 + "Hinge": "Menteşe",
 + "Another controller": "Başka bir kumanda",
@@ -148112,7 +149215,7 @@ index 858e735ad3e..d6ca34787fb 100644
 + "Make the monitor the main screen first": "Önce monitörü ana ekran yapın"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..534b1931b67 100644
+index cfdda019e0b..53e24d3ef16 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -22,6 +22,7 @@
@@ -148378,7 +149481,7 @@ index cfdda019e0b..534b1931b67 100644
   "1 day": "1 天",
   "1 hour": "1 小时",
   "Accept folders this device offers without asking.": "不经询问直接接受此设备提供的文件夹。",
-@@ -1913,5 +1919,1821 @@
+@@ -1913,5 +1919,1832 @@
   "save states": "个即时存档",
   "file": "个文件",
   "files": "个文件",
@@ -150043,6 +151146,17 @@ index cfdda019e0b..534b1931b67 100644
 + "Analog controller": "模拟手柄",
 + "DualShock": "DualShock",
 + "Buttons shifted clockwise (core option)": "按键顺时针移位（核心选项）",
++ "MAME button profile": "MAME 按键配置",
++ "Button profiles off (core option)": "按键配置已关闭（核心选项）",
++ "Generic (game not in Thimsy's list)": "通用（游戏不在 Thimsy 的列表中）",
++ "Light gun": "光枪",
++ "Steering wheel": "方向盘",
++ "Spinner": "旋钮",
++ "Trackball": "轨迹球",
++ "Twin stick": "双摇杆",
++ "Analog stick": "模拟摇杆",
++ "Needs a keyboard": "需要键盘",
++ "Not supported on a controller": "不支持手柄",
 + "Action": "操作",
 + "Hinge": "转轴",
 + "Another controller": "其他手柄",
@@ -150202,7 +151316,7 @@ index cfdda019e0b..534b1931b67 100644
 + "Make the monitor the main screen first": "请先将显示器设为主屏幕"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..65f0e5121ea 100644
+index dfca5685285..ea8c0d36b79 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -22,6 +22,7 @@
@@ -150468,7 +151582,7 @@ index dfca5685285..65f0e5121ea 100644
   "1 day": "1 天",
   "1 hour": "1 小時",
   "Accept folders this device offers without asking.": "不經詢問直接接受此裝置提供的資料夾。",
-@@ -1913,5 +1919,1821 @@
+@@ -1913,5 +1919,1832 @@
   "save states": "個即時存檔",
   "file": "個檔案",
   "files": "個檔案",
@@ -152133,6 +153247,17 @@ index dfca5685285..65f0e5121ea 100644
 + "Analog controller": "類比控制器",
 + "DualShock": "DualShock",
 + "Buttons shifted clockwise (core option)": "按鍵順時針移位（核心選項）",
++ "MAME button profile": "MAME 按鍵配置",
++ "Button profiles off (core option)": "按鍵配置已關閉（核心選項）",
++ "Generic (game not in Thimsy's list)": "通用（遊戲不在 Thimsy 的清單中）",
++ "Light gun": "光線槍",
++ "Steering wheel": "方向盤",
++ "Spinner": "旋鈕",
++ "Trackball": "軌跡球",
++ "Twin stick": "雙搖桿",
++ "Analog stick": "類比搖桿",
++ "Needs a keyboard": "需要鍵盤",
++ "Not supported on a controller": "不支援控制器",
 + "Action": "動作",
 + "Hinge": "轉軸",
 + "Another controller": "其他手把",
@@ -157332,6 +158457,72 @@ AQUCw|
 literal 0
 HcmV?d00001
 
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/mame.tsv b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/mame.tsv
+new file mode 100644
+index 00000000000..22656332fe8
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/mame.tsv
+@@ -0,0 +1,36 @@
++#core	mamearcade
++#lockSha256	6b7a455a1fcfbcd7d48217e921915ad6e664586fb41c39d3080e4bbc0466e135
++#soSize	256938184
++#soSha256	-
++#upstream	libretro/mame 5f5a07748ce5c239c4118463ce8e6473743d4859
++#mame	0.289
++#generator	tools/arcade-inputs/merge.py 1
++#licence	GPL-2.0-or-later (parts BSD-3-Clause): derived from MAME 0.289 -listxml and libretro/mame input_retro.cpp; see NOTICE
++#columns	set	parent	class	players	ways	buttons	layout	labels	extras
++#layout	fourb	y,x,b,a,l,r,l3,r3
++#layout	fourc	y,x,a,b,l,r,l3,r3
++#layout	mk	y,l,x,b,a,r,l3,r3
++#layout	neo	y,b,x,a,l,r,l3,r3
++#layout	p1	x,a,b,y,l,r,l3,r3
++#layout	p2	x,a,y,b,l,r,l3,r3
++#layout	p3	b,y,a,r,l,r2,l3,r3
++#layout	p4	l,y,x,r,b,a,l3,r3
++#layout	p5	y,x,r,b,a,l,l3,r3
++#layout	p6	x,y,l,a,b,r,l3,r3
++#layout	sf6	y,x,l,b,a,r,l3,r3
++#layout	std	b,a,y,x,l,r,l3,r3
++1942	-	stick	2	8	2	on:std;off:std
++arkanoid	-	dial	2	0	~1	on:std;off:std
++kof98	-	neogeo	2	8	4	on:neo;off:std
++mjsister	-	mahjong	1	0	~26	on:std;off:std
++mk2	-	stick	2	8	6	on:mk;off:std
++outrun	-	driving	1	0	~1	on:std;off:std
++pacman	=puckman
++puckman	-	stick	2	4	0	on:std;off:std
++robotron	-	twinstick	1	8	0	on:std;off:std
++samsho2	-	neogeo	2	8	4	on:fourb;off:std
++samsho4	-	neogeo	2	8	4	on:fourc;off:std
++sf2	-	stick	2	8	6	on:sf6;off:std
++sf2ua	=sf2
++tekken3	-	stick	2	8	4	on:fourb;off:std
++umk3	-	stick	2	8	6	on:mk;off:std
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/mame2003_plus.tsv b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/mame2003_plus.tsv
+new file mode 100644
+index 00000000000..4ecff8a2308
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/mame2003_plus.tsv
+@@ -0,0 +1,18 @@
++#core	mame2003_plus
++#lockSha256	cebbaf4a1d2b4f3c69632ceb17f7edfffaef07ed437ad12943b17d5e993b05b0
++#soSize	44301760
++#soSha256	-
++#upstream	libretro/mame2003-plus-libretro 8ea5991d48c2bd03a89ba24dcd5d3110fa05f7ba
++#mame	0.78
++#generator	tools/arcade-inputs/merge.py 1
++#licence	MAME 2003-Plus data (the MAME 0.78 licence, non-commercial): button counts from controls.c, device tables from mame2003.c, classes from metadata/mame2003-plus.xml; numbers only, no names or prose (decisions D5, D6); see NOTICE
++#columns	set	parent	class	players	ways	buttons	layout	labels	extras
++#layout	1	b,a,y,x,l,r,l2,r2,l3,r3
++#layout	257	y,x,r,b,a,r2,l,l2,l3,r3
++#layout	513	y,x,l,b,a,l2,r,r2,l3,r3
++#layout	769	y,x,l,b,a,r,l2,r2,l3,r3
++arkanoid	-	dial	2	0	1	dev
++kof98	-	neogeo	2	8	4	dev
++mk2	-	stick	2	8	6	dev
++sf2	-	stick	2	8	6	dev
++sf2ua	=sf2
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/armsx2/partial/data/data/com.armsx2/shared_prefs/ARMSX2.xml b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/armsx2/partial/data/data/com.armsx2/shared_prefs/ARMSX2.xml
 new file mode 100644
 index 00000000000..f099d4a131f
@@ -163490,6 +164681,300 @@ index 00000000000..8d8a9e8b86a
 +  EXPECT_EQ((int)st.st_uid, appOwnerUid(prefs, root));
 +  EXPECT_EQ(-1, appOwnerUid(root + "/data/media/0/RetroArch/retroarch.cfg", root));
 +}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapArcade_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapArcade_test.cpp
+new file mode 100644
+index 00000000000..32ad4256c98
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapArcade_test.cpp
+@@ -0,0 +1,288 @@
++// The button map's arcade tables (NanoButtonMapArcade): the bounded binary search over a sorted
++// table, one "=parent" step, the refusals, and each core's RetroPad -> game button layout. The
++// fixtures (test/fixtures/buttonmap/arcade) are excerpts of the tables tools/arcade-inputs writes
++// (mods/buttonmap-arcade in the build repo), header and layouts unchanged.
++
++#include <gtest/gtest.h>
++
++#include <cstdio>
++#include <fstream>
++#include <initializer_list>
++#include <string>
++
++#include "NanoButtonMapArcade.h"
++#include "nano_test_fs.h"
++
++using namespace android::bmap::arcade;
++
++namespace {
++
++std::string table(const std::string& name) { return nanotest::fixture("buttonmap/arcade/" + name); }
++
++std::string writeTemp(const nanotest::TempDir& t, const std::string& name, const std::string& text) {
++    const std::string p = t / name;
++    std::ofstream(p, std::ios::binary) << text;
++    return p;
++}
++
++// A table of ten-byte lines ("a\t-\tstick\n") after an eight-byte header.
++std::string tiny(std::initializer_list<const char*> sets) {
++    std::string t = "#core\tm\n";
++    for (const char* s : sets) t += std::string(s) + "\t-\tstick\n";
++    return t;
++}
++
++}  // namespace
++
++TEST(ArcadeKey, NormalisesTheZipName) {
++    EXPECT_EQ("sf2", arcadeKey("/storage/emulated/0/ROMs/arcade/SF2.ZIP"));
++    EXPECT_EQ("kof98", arcadeKey("/storage/1234-ABCD/ROMs/neogeo/kof98.7z"));
++    EXPECT_EQ("1942", arcadeKey("1942.zip"));
++    EXPECT_EQ("mslug", arcadeKey("/x/mslug"));
++    EXPECT_EQ("", arcadeKey("/x/Some Homebrew (v1).zip"));   // not a set name
++    EXPECT_EQ("", arcadeKey("/x/sf2.chd"));
++    EXPECT_EQ("", arcadeKey("/x/"));
++    EXPECT_EQ("", arcadeKey(""));
++    EXPECT_EQ("", arcadeKey("/x/" + std::string(65, 'a') + ".zip"));
++}
++
++TEST(ArcadeTable, TablesForTheShippedCores) {
++    EXPECT_EQ("mame.tsv", tableFor("mamearcade"));
++    EXPECT_EQ("mame2003_plus.tsv", tableFor("mame2003_plus"));
++    EXPECT_EQ("fbneo.tsv", tableFor("fbneo"));
++    EXPECT_EQ("", tableFor("snes9x"));
++}
++
++TEST(ArcadeLookup, HitMissAndHeader) {
++    ArcadeGame g;
++    ArcadeHeader h;
++    ASSERT_EQ(Lookup::kFound, lookupArcadeGame(table("mame.tsv"), "sf2", &g, &h));
++    EXPECT_EQ("mamearcade", h.core);
++    EXPECT_EQ(256938184u, h.soSize);
++    EXPECT_EQ("0.289", h.mame);
++    EXPECT_EQ(64u, h.lockSha256.size());
++    EXPECT_EQ(8u, h.layouts["sf6"].size());
++    EXPECT_EQ("sf2", g.set);
++    EXPECT_EQ("stick", g.cls);
++    EXPECT_EQ(2, g.players);
++    EXPECT_EQ(8, g.ways);
++    EXPECT_EQ(6, g.buttons);
++    EXPECT_TRUE(g.buttonsKnown);
++    EXPECT_FALSE(g.viaParent);
++    EXPECT_EQ("sf6", g.layout["on"]);
++    EXPECT_EQ("std", g.layout["off"]);
++    // The first and last lines, and names before, between and after them.
++    EXPECT_EQ(Lookup::kFound, lookupArcadeGame(table("mame.tsv"), "1942", &g));
++    EXPECT_EQ(Lookup::kFound, lookupArcadeGame(table("mame.tsv"), "umk3", &g));
++    for (const char* miss : {"0000", "zzzz", "sf1", "sf2z", "kof97", "a"})
++        EXPECT_EQ(Lookup::kNotFound, lookupArcadeGame(table("mame.tsv"), miss, &g)) << miss;
++    EXPECT_EQ(Lookup::kNotFound, lookupArcadeGame(table("mame.tsv"), "", &g));
++    EXPECT_EQ(Lookup::kNoTable, lookupArcadeGame(table("none.tsv"), "sf2", &g));
++    EXPECT_EQ(Lookup::kNoTable, lookupArcadeGame(nanotest::fixture("buttonmap/arcade"), "sf2", &g));   // a folder
++    ASSERT_TRUE(readArcadeHeader(table("mame2003_plus.tsv"), &h));
++    EXPECT_EQ("mame2003_plus", h.core);
++    EXPECT_EQ(10u, h.layouts["769"].size());
++}
++
++TEST(ArcadeLookup, CloneTakesItsParentsLine) {
++    ArcadeGame g;
++    ASSERT_EQ(Lookup::kFound, lookupArcadeGame(table("mame.tsv"), "sf2ua", &g));
++    EXPECT_EQ("sf2ua", g.set);
++    EXPECT_EQ("sf2", g.parent);
++    EXPECT_TRUE(g.viaParent);
++    EXPECT_EQ(6, g.buttons);
++    EXPECT_EQ("sf6", g.layout["on"]);
++    ASSERT_EQ(Lookup::kFound, lookupArcadeGame(table("mame.tsv"), "pacman", &g));
++    EXPECT_EQ("puckman", g.parent);
++    EXPECT_EQ(4, g.ways);
++    EXPECT_EQ(0, g.buttons);
++}
++
++TEST(ArcadeLookup, ParentChainFollowedOneStepOnly) {
++    // c names b, which names a: a malformed table (merge.py never writes a chain), not a loop.
++    const std::string t = "#core\tm\na\t-\tstick\t1\t8\t2\nb\t=a\nc\t=b\nd\t=zz\n";
++    ArcadeGame g;
++    EXPECT_EQ(Lookup::kFound, lookupArcadeText(t, "b", &g));
++    EXPECT_EQ(Lookup::kBadTable, lookupArcadeText(t, "c", &g));
++    EXPECT_EQ(Lookup::kBadTable, lookupArcadeText(t, "d", &g));   // a parent the table lacks
++}
++
++TEST(ArcadeLookup, MalformedLinesAreRefused) {
++    ArcadeGame g;
++    EXPECT_EQ(Lookup::kBadTable, lookupArcadeText("#core\tm\nSF2\t-\tstick\n", "sf2", &g));       // not a set name
++    EXPECT_EQ(Lookup::kBadTable, lookupArcadeText("#core\tm\nsf2\t-\tstick\tx\n", "sf2", &g));    // players
++    EXPECT_EQ(Lookup::kBadTable, lookupArcadeText("#core\tm\nsf2\t-\tStick\n", "sf2", &g));       // class
++    EXPECT_EQ(Lookup::kBadTable, lookupArcadeText("#core\tm\nsf2\t=a\tb\n", "sf2", &g));          // =parent plus more
++    EXPECT_EQ(Lookup::kBadTable, lookupArcadeText("#core\tm\nsf2\t-\tstick\t2\t8\t999\n", "sf2", &g));
++    EXPECT_EQ(Lookup::kBadTable, lookupArcadeText("#core\tm\na\t-\tstick\n#late\tx\n", "b", &g));  // a header after games
++    EXPECT_EQ(Lookup::kBadTable, lookupArcadeText("no header\n", "sf2", &g));
++    EXPECT_EQ(Lookup::kBadTable, lookupArcadeText("", "sf2", &g));
++    EXPECT_EQ(Lookup::kBadTable, lookupArcadeText("#core\tm\nsf2\t-\tstick", "sf2", &g));         // no line end
++}
++
++TEST(ArcadeLookup, UnsortedTableIsRefused) {
++    ArcadeGame g;
++    // The search reads "q" (smaller than "z": go right), then "c", which can't follow "q".
++    EXPECT_EQ(Lookup::kBadTable, lookupArcadeText(tiny({"a", "b", "q", "c"}), "z", &g));
++    EXPECT_EQ(Lookup::kFound, lookupArcadeText(tiny({"a", "b", "c", "q"}), "c", &g));
++    // Equal neighbours are as wrong as falling ones.
++    EXPECT_EQ(Lookup::kBadTable, lookupArcadeText(tiny({"a", "b", "q", "q"}), "z", &g));
++}
++
++TEST(ArcadeLookup, LastBlockIsClampedToTheFile) {
++    // Files smaller than one read and a game on the very last line: each read stops at the end.
++    nanotest::TempDir t("arcade");
++    ArcadeGame g;
++    const std::string small = writeTemp(t, "small.tsv", tiny({"a", "b", "c"}));
++    EXPECT_EQ(Lookup::kFound, lookupArcadeGame(small, "c", &g));
++    EXPECT_EQ(Lookup::kFound, lookupArcadeGame(small, "a", &g));
++    std::string big = "#core\tm\n";
++    char name[16];
++    for (int i = 0; i < 3000; i++) {
++        snprintf(name, sizeof(name), "g%05d", i);
++        big += std::string(name) + "\t-\tstick\t2\t8\t" + std::to_string(i % 7) + "\n";
++    }
++    const std::string bigPath = writeTemp(t, "big.tsv", big);
++    for (int i : {0, 1, 1499, 2998, 2999}) {
++        snprintf(name, sizeof(name), "g%05d", i);
++        ASSERT_EQ(Lookup::kFound, lookupArcadeGame(bigPath, name, &g)) << name;
++        EXPECT_EQ(i % 7, g.buttons);
++    }
++    EXPECT_EQ(Lookup::kNotFound, lookupArcadeGame(bigPath, "g03000", &g));
++    // A last line cut short (no line end) is refused when the search reaches it.
++    const std::string cut = writeTemp(t, "cut.tsv", big.substr(0, big.size() - 1));
++    EXPECT_EQ(Lookup::kBadTable, lookupArcadeGame(cut, "g02999", &g));
++}
++
++TEST(ArcadeLookup, OverlongLineIsBounded) {
++    ArcadeGame g;
++    const std::string longLine = "b\t-\tstick\t2\t8\t2\t\t" + std::string(5000, 'x') + "\n";
++    const std::string t = "#core\tm\na\t-\tstick\n" + longLine + "c\t-\tstick\n";
++    EXPECT_EQ(Lookup::kBadTable, lookupArcadeText(t, "b", &g));
++    // A header line over the limit is refused too.
++    EXPECT_EQ(Lookup::kBadTable, lookupArcadeText("#licence\t" + std::string(2000, 'x') + "\na\t-\tstick\n", "a", &g));
++}
++
++TEST(ArcadeLayout, MameProfilesOnAndOff) {
++    ArcadeHeader h;
++    ArcadeGame g;
++    auto layout = [&](const char* set, bool on) {
++        EXPECT_EQ(Lookup::kFound, lookupArcadeGame(table("mame.tsv"), set, &g, &h)) << set;
++        return layoutFor(g, h, "mamearcade", 1, on);
++    };
++    // Street Fighter II: punches Y X L, kicks B A R with profiles on; numbered B A Y X L R off.
++    ArcadeLayout l = layout("sf2", true);
++    ASSERT_TRUE(l.ok);
++    EXPECT_EQ("sf6", l.name);
++    EXPECT_EQ(1, l.button["y"]);
++    EXPECT_EQ(2, l.button["x"]);
++    EXPECT_EQ(3, l.button["l"]);
++    EXPECT_EQ(4, l.button["b"]);
++    EXPECT_EQ(5, l.button["a"]);
++    EXPECT_EQ(6, l.button["r"]);
++    EXPECT_EQ(0u, l.button.count("l3"));   // no button 7
++    l = layout("sf2", false);
++    EXPECT_EQ("std", l.name);
++    EXPECT_EQ(1, l.button["b"]);
++    EXPECT_EQ(2, l.button["a"]);
++    EXPECT_EQ(3, l.button["y"]);
++    EXPECT_EQ(4, l.button["x"]);
++    EXPECT_EQ(5, l.button["l"]);
++    EXPECT_EQ(6, l.button["r"]);
++    // King of Fighters '98: the NEOGEO mini pad, A Y, B B, C X, D A; no L or R (four buttons).
++    l = layout("kof98", true);
++    EXPECT_EQ(1, l.button["y"]);
++    EXPECT_EQ(2, l.button["b"]);
++    EXPECT_EQ(3, l.button["x"]);
++    EXPECT_EQ(4, l.button["a"]);
++    EXPECT_EQ(0u, l.button.count("l"));
++    EXPECT_EQ(4u, l.button.size());
++    // Samurai Shodown II: layout B (its name list comes before the Neo Geo profile).
++    l = layout("samsho2", true);
++    EXPECT_EQ(1, l.button["y"]);
++    EXPECT_EQ(2, l.button["x"]);
++    EXPECT_EQ(3, l.button["b"]);
++    EXPECT_EQ(4, l.button["a"]);
++    // Samurai Shodown IV: layout C.
++    l = layout("samsho4", true);
++    EXPECT_EQ(1, l.button["y"]);
++    EXPECT_EQ(2, l.button["x"]);
++    EXPECT_EQ(3, l.button["a"]);
++    EXPECT_EQ(4, l.button["b"]);
++    // Mortal Kombat II: HP Y, Block L, HK X, LP B, LK A, Run R.
++    l = layout("mk2", true);
++    EXPECT_EQ(1, l.button["y"]);
++    EXPECT_EQ(2, l.button["l"]);
++    EXPECT_EQ(3, l.button["x"]);
++    EXPECT_EQ(4, l.button["b"]);
++    EXPECT_EQ(5, l.button["a"]);
++    EXPECT_EQ(6, l.button["r"]);
++    // Tekken 3: four limbs on the diamond.
++    l = layout("tekken3", true);
++    EXPECT_EQ(1, l.button["y"]);
++    EXPECT_EQ(2, l.button["x"]);
++    EXPECT_EQ(3, l.button["b"]);
++    EXPECT_EQ(4, l.button["a"]);
++    // Pac-Man: a stick and no buttons, either way.
++    l = layout("pacman", true);
++    EXPECT_TRUE(l.ok);
++    EXPECT_TRUE(l.button.empty());
++    // A count only (a spinner game): every position, since which buttons exist is not known.
++    l = layout("arkanoid", true);
++    EXPECT_FALSE(g.buttonsKnown);
++    EXPECT_EQ(8u, l.button.size());
++}
++
++TEST(ArcadeLayout, Mame2003PlusDeviceTypes) {
++    ArcadeHeader h;
++    ArcadeGame g;
++    ASSERT_EQ(Lookup::kFound, lookupArcadeGame(table("mame2003_plus.tsv"), "sf2", &g, &h));
++    ArcadeLayout l = layoutFor(g, h, "mame2003_plus", 1, false);
++    EXPECT_EQ("1", l.name);
++    EXPECT_EQ(1, l.button["b"]);
++    EXPECT_EQ(6, l.button["r"]);
++    l = layoutFor(g, h, "mame2003_plus", 769, false);   // 6-Button: Y X L / B A R
++    EXPECT_EQ(1, l.button["y"]);
++    EXPECT_EQ(3, l.button["l"]);
++    EXPECT_EQ(6, l.button["r"]);
++    EXPECT_EQ(0u, l.button.count("l2"));   // six buttons only
++    l = layoutFor(g, h, "mame2003_plus", 257, false);   // Fightstick: HP on R, HK on R2
++    EXPECT_EQ(3, l.button["r"]);
++    EXPECT_EQ(6, l.button["r2"]);
++    EXPECT_EQ("1", layoutFor(g, h, "mame2003_plus", 12345, false).name);   // unknown: RetroPad
++    EXPECT_FALSE(layoutFor(g, h, "mamearcade", 1, true).ok);   // a line without on/off
++}
++
++TEST(ArcadeLayout, FbneoDevicesAndMacros) {
++    EXPECT_EQ(FbneoDevice::kClassic, fbneoDevice(1));   // no .rmp: RetroArch's RetroPad is Classic
++    EXPECT_EQ(FbneoDevice::kClassic, fbneoDevice(5));
++    EXPECT_EQ(FbneoDevice::kModern, fbneoDevice(517));
++    EXPECT_EQ(FbneoDevice::kSixButton, fbneoDevice(261));
++    EXPECT_EQ(FbneoDevice::kOther, fbneoDevice(773));
++    // Phase 2's FBNeo lines name a layout per device; macros ride along.
++    const std::string t = "#core\tfbneo\n#layout\tneoc\tb,a,y,x,r=AB,l=CD,r2=ABC,l2=BCD\n"
++                          "#layout\tneom\ty,b,x,a,r2=AB,r=CD,l2=ABC,l=BCD\n"
++                          "kof98\t-\tneogeo\t2\t8\t4\tc:neoc;m:neom;6:neoc\n";
++    ArcadeHeader h;
++    ArcadeGame g;
++    ASSERT_EQ(Lookup::kFound, lookupArcadeText(t, "kof98", &g, &h));
++    ArcadeLayout l = layoutFor(g, h, "fbneo", 1, false);
++    EXPECT_EQ("neoc", l.name);
++    EXPECT_EQ(1, l.button["b"]);
++    EXPECT_EQ("AB", l.macro["r"]);
++    EXPECT_EQ("BCD", l.macro["l2"]);
++    l = layoutFor(g, h, "fbneo", 517, false);
++    EXPECT_EQ(1, l.button["y"]);
++    EXPECT_EQ("CD", l.macro["r"]);
++    EXPECT_FALSE(layoutFor(g, h, "fbneo", 773, false).ok);
++}
++
++TEST(ArcadeLayout, ClassWords) {
++    EXPECT_EQ("Spinner", classWords("dial"));
++    EXPECT_EQ("Needs a keyboard", classWords("mahjong"));
++    EXPECT_EQ("Needs a keyboard", classWords("keypad"));
++    EXPECT_EQ("Not supported on a controller", classWords("gambling"));
++    EXPECT_EQ("Light gun", classWords("lightgun"));
++    EXPECT_EQ("", classWords("stick"));
++    EXPECT_EQ("", classWords("neogeo"));
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapNano_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapNano_test.cpp
 new file mode 100644
 index 00000000000..35f7d6c0a71
@@ -164075,10 +165560,10 @@ index 00000000000..35f7d6c0a71
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..cde540fa148
+index 00000000000..10a6e2ab5c4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,1235 @@
+@@ -0,0 +1,1422 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -165314,12 +166799,199 @@ index 00000000000..cde540fa148
 +    }
 +    EXPECT_GT(checked, 40);
 +}
++
++// ---- arcade (arcade_controls_plan.md phases 0 and 1) ----
++
++namespace {
++
++// RetroArch's shipped configs plus `files` (raw device paths under the root), with the arcade
++// tables of test/fixtures/buttonmap/arcade.
++ReaderEnv arcadeEnv(const nanotest::TempDir& t, const std::map<std::string, std::string>& files) {
++    const std::string r = realDir(t);
++    copyTree(nanotest::fixture("buttonmap/retroarch/shipped"), r);
++    for (const auto& kv : files) writeFile(r + kv.first, kv.second);
++    ReaderEnv e;
++    e.root = r;
++    e.dev = cubeDev();
++    e.arcadeDir = nanotest::fixture("buttonmap/arcade");
++    return e;
++}
++
++const std::string kArcCfg = "/data/media/0/RetroArch/config";
++
++bool hasNote(const MapResult& r, const std::string& n) {
++    return std::find(r.notes.begin(), r.notes.end(), n) != r.notes.end();
++}
++
++}  // namespace
++
++// Phase 0: FinalBurn Neo's Classic device puts the Neo Geo macros on the shoulders
++// (retro_input.cpp:2029-2038 at 85c8923): AB R1, CD L1, ABC R2, BCD L2.
++TEST(ButtonMapArcade, FbneoNeoGeoShoulderMacros) {
++    const PadModel pad = cube();
++    nanotest::TempDir t("bmaparc");
++    const MapResult r = build(arcadeEnv(t, {}), game("retroarch", "neogeo", "fbneo", "/storage/emulated/0/ROMs/neogeo/kof98.zip"),
++                              pad, cat());
++    auto m = rows(r, pad);
++    EXPECT_EQ("neogeo", r.drawing);
++    EXPECT_EQ("R1", m["AB"]);
++    EXPECT_EQ("L1", m["CD"]);
++    EXPECT_EQ("R2", m["ABC"]);
++    EXPECT_EQ("L2", m["BCD"]);
++    EXPECT_EQ("B", m["btn-a"]);
++    EXPECT_EQ("A", m["btn-b"]);
++}
++
++// Phase 0: the badge shows only notes[0], so the per-game note comes first even with a game override
++// and a game remap (they used to hide it).
++TEST(ButtonMapArcade, PerGameNoteFirstWithOverrideAndRemap) {
++    const PadModel pad = cube();
++    nanotest::TempDir t("bmaparc");
++    const ReaderEnv e = arcadeEnv(t, {{kArcCfg + "/FinalBurn Neo/kof98.cfg", "video_smooth = \"false\"\n"},
++                                      {kArcCfg + "/remaps/FinalBurn Neo/kof98.rmp", "input_libretro_device_p1 = \"5\"\n"}});
++    const MapResult r = build(e, game("retroarch", "neogeo", "fbneo", "/storage/emulated/0/ROMs/neogeo/kof98.zip"), pad, cat());
++    ASSERT_GE(r.notes.size(), 3u);
++    EXPECT_EQ("Per-game layout", r.notes[0]);
++    EXPECT_TRUE(hasNote(r, "Game override: kof98.cfg"));
++    EXPECT_TRUE(hasNote(r, "Game remap: kof98.rmp"));
++}
++
++// Phase 1, D1: Street Fighter II under libretro MAME with its button profiles on (MAME.opt) and off.
++TEST(ButtonMapArcade, MameSf2ProfilesOnAndOff) {
++    const PadModel pad = cube();
++    const Context sf2 = game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/sf2.zip");
++    {
++        nanotest::TempDir t("bmaparc");
++        const MapResult r = build(arcadeEnv(t, {{kArcCfg + "/MAME/MAME.opt",
++                                                 "mame_alternate_renderer = \"disabled\"\nmame_buttons_profiles = \"enabled\"\n"}}),
++                                  sf2, pad, cat());
++        auto m = rows(r, pad);
++        EXPECT_EQ("arcade6", r.drawing);
++        EXPECT_EQ("Y", m["btn-1"]);    // the punches on Y X L1
++        EXPECT_EQ("X", m["btn-2"]);
++        EXPECT_EQ("L1", m["btn-3"]);
++        EXPECT_EQ("B", m["btn-4"]);    // the kicks on B A R1
++        EXPECT_EQ("A", m["btn-5"]);
++        EXPECT_EQ("R1", m["btn-6"]);
++        EXPECT_EQ(0u, m.count("Button 7"));   // six buttons: no L3 row
++        ASSERT_FALSE(r.notes.empty());
++        EXPECT_EQ("MAME button profile", r.notes[0]);
++    }
++    {
++        nanotest::TempDir t("bmaparc");
++        const MapResult r = build(arcadeEnv(t, {{kArcCfg + "/MAME/MAME.opt", "mame_buttons_profiles = \"disabled\"\n"}}), sf2, pad,
++                                  cat());
++        auto m = rows(r, pad);
++        EXPECT_EQ("B", m["btn-1"]);
++        EXPECT_EQ("A", m["btn-2"]);
++        EXPECT_EQ("Y", m["btn-3"]);
++        EXPECT_EQ("X", m["btn-4"]);
++        EXPECT_EQ("L1", m["btn-5"]);
++        EXPECT_EQ("R1", m["btn-6"]);
++        ASSERT_FALSE(r.notes.empty());
++        EXPECT_EQ("Button profiles off (core option)", r.notes[0]);
++    }
++    {
++        // No MAME.opt at all: the core's default, off.
++        nanotest::TempDir t("bmaparc");
++        const MapResult r = build(arcadeEnv(t, {}), sf2, pad, cat());
++        EXPECT_EQ("B", rows(r, pad)["btn-1"]);
++        ASSERT_FALSE(r.notes.empty());
++        EXPECT_EQ("Button profiles off (core option)", r.notes[0]);
++    }
++}
++
++// A per-game sf2.opt replaces MAME.opt (RetroArch reads one .opt): its "disabled" wins. A clone
++// takes its parent's line.
++TEST(ButtonMapArcade, PerGameOptBeatsMameOpt) {
++    const PadModel pad = cube();
++    nanotest::TempDir t("bmaparc");
++    const ReaderEnv e = arcadeEnv(t, {{kArcCfg + "/MAME/MAME.opt", "mame_buttons_profiles = \"enabled\"\n"},
++                                      {kArcCfg + "/MAME/sf2.opt", "mame_buttons_profiles = \"disabled\"\n"}});
++    MapResult r = build(e, game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/sf2.zip"), pad, cat());
++    EXPECT_EQ("B", rows(r, pad)["btn-1"]);
++    ASSERT_FALSE(r.notes.empty());
++    EXPECT_EQ("Button profiles off (core option)", r.notes[0]);
++    r = build(e, game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/sf2ua.zip"), pad, cat());
++    EXPECT_EQ("Y", rows(r, pad)["btn-1"]);
++    ASSERT_FALSE(r.notes.empty());
++    EXPECT_EQ("MAME button profile", r.notes[0]);
++}
++
++// King of Fighters '98 under libretro MAME: the Neo Geo panel with the NEOGEO mini layout (D2).
++TEST(ButtonMapArcade, MameKof98NeoGeoPanel) {
++    const PadModel pad = cube();
++    nanotest::TempDir t("bmaparc");
++    const MapResult r = build(arcadeEnv(t, {{kArcCfg + "/MAME/MAME.opt", "mame_buttons_profiles = \"enabled\"\n"}}),
++                              game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/kof98.zip"), pad, cat());
++    auto m = rows(r, pad);
++    EXPECT_EQ("neogeo", r.drawing);
++    EXPECT_EQ("Y", m["btn-a"]);
++    EXPECT_EQ("B", m["btn-b"]);
++    EXPECT_EQ("X", m["btn-c"]);
++    EXPECT_EQ("A", m["btn-d"]);
++    EXPECT_EQ("Select", m["btn-select"]);
++    EXPECT_EQ(0u, m.count("btn-5"));
++}
++
++// A game the table lacks keeps the generic row, the badge saying so first; no ROM path means no
++// arcade layer; without the tables (drastic-nano) nothing changes.
++TEST(ButtonMapArcade, UnknownGameAndNoRomKeepTheGenericRow) {
++    const PadModel pad = cube();
++    nanotest::TempDir t("bmaparc");
++    const ReaderEnv e = arcadeEnv(t, {{kArcCfg + "/MAME/MAME.opt", "mame_buttons_profiles = \"enabled\"\n"}});
++    MapResult r = build(e, game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/myhomebrew.zip"), pad, cat());
++    ASSERT_FALSE(r.notes.empty());
++    EXPECT_EQ("Generic (game not in Thimsy's list)", r.notes[0]);
++    auto m = rows(r, pad);
++    EXPECT_EQ("B", m["btn-1"]);
++    EXPECT_EQ("L3", m["Button 7"]);
++    r = build(e, game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/My Game (v2).zip"), pad, cat());
++    ASSERT_FALSE(r.notes.empty());
++    EXPECT_EQ("Generic (game not in Thimsy's list)", r.notes[0]);
++    r = build(e, game("retroarch", "arcade", "mamearcade"), pad, cat());
++    ASSERT_FALSE(r.notes.empty());
++    EXPECT_EQ("Per-game layout", r.notes[0]);
++    EXPECT_FALSE(hasNote(r, "Generic (game not in Thimsy's list)"));
++    ReaderEnv none = e;
++    none.arcadeDir.clear();
++    r = build(none, game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/sf2.zip"), pad, cat());
++    ASSERT_FALSE(r.notes.empty());
++    EXPECT_EQ("Per-game layout", r.notes[0]);
++    EXPECT_EQ("B", rows(r, pad)["btn-1"]);
++}
++
++// MAME 2003-Plus follows its device type: RetroPad (1) numbers B A Y X L R, 6-Button (769) is
++// Y X L / B A R. A spinner game's class words come after the badge.
++TEST(ButtonMapArcade, Mame2003DeviceTypeAndClassWords) {
++    const PadModel pad = cube();
++    nanotest::TempDir t("bmaparc");
++    const ReaderEnv e = arcadeEnv(t, {{kArcCfg + "/MAME/MAME.opt", "mame_buttons_profiles = \"enabled\"\n"}});
++    MapResult r = build(e, game("retroarch", "arcade", "mame2003_plus", "/storage/emulated/0/ROMs/arcade/sf2.zip"), pad, cat());
++    EXPECT_EQ("B", rows(r, pad)["btn-1"]);
++    ASSERT_FALSE(r.notes.empty());
++    EXPECT_EQ("Per-game layout", r.notes[0]);
++    nanotest::TempDir t2("bmaparc");
++    const ReaderEnv six = arcadeEnv(t2, {{kArcCfg + "/remaps/MAME 2003-Plus/sf2.rmp", "input_libretro_device_p1 = \"769\"\n"}});
++    r = build(six, game("retroarch", "arcade", "mame2003_plus", "/storage/emulated/0/ROMs/arcade/sf2.zip"), pad, cat());
++    auto m = rows(r, pad);
++    EXPECT_EQ("Y", m["btn-1"]);
++    EXPECT_EQ("L1", m["btn-3"]);
++    EXPECT_EQ("B", m["btn-4"]);
++    EXPECT_EQ("R1", m["btn-6"]);
++    ASSERT_FALSE(r.notes.empty());
++    EXPECT_EQ("Per-game layout", r.notes[0]);
++    r = build(e, game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/arkanoid.zip"), pad, cat());
++    ASSERT_GE(r.notes.size(), 2u);
++    EXPECT_EQ("MAME button profile", r.notes[0]);
++    EXPECT_EQ("Spinner", r.notes[1]);
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
 new file mode 100644
-index 00000000000..de3824a41bd
+index 00000000000..2a22ec38eab
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
-@@ -0,0 +1,865 @@
+@@ -0,0 +1,894 @@
 +// The button map's core (button_map_overlay_plan.md §9.2): the pad model and ABXY Swap (T3), the
 +// context (T4), the trigger rules, the art catalogue and retropad.json, the browser list's drift
 +// guard against gammapad's BrowserMode (T7) and the Button Map Button setting (T8).
@@ -165340,6 +167012,7 @@ index 00000000000..de3824a41bd
 +#include <string>
 +
 +#include "NanoButtonMap.h"
++#include "NanoButtonMapArcade.h"
 +#include "NanoDeviceKeys.h"
 +#include "NanoJson.h"
 +#include "NanoSystemsHeal.h"
@@ -165872,6 +167545,34 @@ index 00000000000..de3824a41bd
 +        n++;
 +    }
 +    EXPECT_GE(n, 30);
++}
++
++// Every perGame core (the game names its own buttons) has its per-game table in the build repo's
++// mods/buttonmap-arcade (arcade_controls_plan.md §7.1), which 51-buttonmap-arcade.sh installs, and the
++// table says it is that core's. FinalBurn Neo's comes with phase 2's harness; until then its map keeps
++// the generic row, as for a game not in a table.
++TEST(ButtonMapCatalog, EveryPerGameCoreHasAnArcadeTable) {
++    std::string thimsy;
++    for (const std::string& d : {std::string(getenv("THIMSY_DIR") ? getenv("THIMSY_DIR") : ""),
++                                 std::string(getenv("HOME") ? getenv("HOME") : "") + "/thimsy"}) {
++        if (!d.empty() && access((d + "/mods/retroarch-cores.txt").c_str(), R_OK) == 0) { thimsy = d; break; }
++    }
++    if (thimsy.empty()) GTEST_SKIP() << "the build repo is not reachable (THIMSY_DIR)";
++    const std::set<std::string> later = {"fbneo"};   // phase 2
++    int n = 0;
++    for (const auto& kv : catalog().cores) {
++        if (!kv.second.perGame) continue;
++        const std::string table = android::bmap::arcade::tableFor(kv.first);
++        EXPECT_FALSE(table.empty()) << kv.first << " is perGame but names no arcade table";
++        if (table.empty() || later.count(kv.first)) continue;
++        android::bmap::arcade::ArcadeHeader h;
++        EXPECT_TRUE(android::bmap::arcade::readArcadeHeader(thimsy + "/mods/buttonmap-arcade/" + table, &h))
++            << kv.first << ": no " << table;
++        EXPECT_EQ(kv.first, h.core);
++        EXPECT_FALSE(h.layouts.empty()) << table;
++        n++;
++    }
++    EXPECT_GE(n, 2);
 +}
 +
 +// Every system the build ships (mods/nano-systems.txt, each player resolved in Nano's emulator
@@ -169873,6 +171574,186 @@ index 00000000000..07499bdf363
 +    // Text with no placeholder in a quoted token needs no span.
 +    ASSERT_TRUE(buildLaunchIntent("-n a/.B -e cli_params \"-ui simple\"", "", v, toks));
 +    EXPECT_EQ(toks.back(), "-ui simple");
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoMameProfiles_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMameProfiles_test.cpp
+new file mode 100644
+index 00000000000..d2e5b98724e
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMameProfiles_test.cpp
+@@ -0,0 +1,174 @@
++// D1 (arcade_controls_plan.md §6.3): libretro MAME's per-game button profiles turned on once in
++// MAME/MAME.opt (NanoRaConfig migrateMameProfiles), recorded in the ownership sidecar
++// (NanoOwnedFiles), so a player who turns them off afterwards keeps that.
++
++#include <gtest/gtest.h>
++
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <fstream>
++#include <sstream>
++#include <string>
++
++#include "NanoOwnedFiles.h"
++#include "NanoRaConfig.h"
++#include "nano_test_fs.h"
++
++using namespace android;
++
++namespace {
++
++std::string slurp(const std::string& path) {
++    std::ifstream f(path, std::ios::binary);
++    std::stringstream s;
++    s << f.rdbuf();
++    return s.str();
++}
++
++void put(const std::string& path, const std::string& text) {
++    for (size_t i = 1; i < path.size(); i++)
++        if (path[i] == '/') mkdir(path.substr(0, i).c_str(), 0755);
++    std::ofstream(path, std::ios::binary) << text;
++}
++
++bool exists(const std::string& p) { return access(p.c_str(), F_OK) == 0; }
++
++// A RetroArch default config naming <root>/config, and the migration's settings for it.
++nanora::MameMigration setup(const nanotest::TempDir& t) {
++    put(t / "files/retroarch.cfg", "video_driver = \"vulkan\"\nrgui_config_directory = \"" + (t / "config") + "\"\n");
++    nanora::MameMigration m;
++    m.defaultCfg = t / "files/retroarch.cfg";
++    m.sidecar = t / "owned.json";
++    m.defaultDir = t / "defaultconfig";
++    return m;
++}
++
++}  // namespace
++
++TEST(MameProfiles, TextOnlyDisabledBecomesEnabled) {
++    std::string t = "mame_alternate_renderer = \"disabled\"\nmame_buttons_profiles = \"disabled\"\nmame_mouse_enable = \"disabled\"\n";
++    EXPECT_TRUE(nanora::mameProfilesOn(&t));
++    EXPECT_EQ("mame_alternate_renderer = \"disabled\"\nmame_buttons_profiles = \"enabled\"\nmame_mouse_enable = \"disabled\"\n", t);
++    EXPECT_FALSE(nanora::mameProfilesOn(&t));   // already on: unchanged
++    std::string crlf = "a = \"1\"\r\nmame_buttons_profiles=disabled\r\nb = \"2\"";
++    EXPECT_TRUE(nanora::mameProfilesOn(&crlf));
++    EXPECT_EQ("a = \"1\"\r\nmame_buttons_profiles = \"enabled\"\r\nb = \"2\"", crlf);
++    std::string other = "mame_buttons_profiles_x = \"disabled\"\n# mame_buttons_profiles\n";
++    EXPECT_FALSE(nanora::mameProfilesOn(&other));
++    std::string empty;
++    EXPECT_FALSE(nanora::mameProfilesOn(&empty));
++}
++
++TEST(MameProfiles, OptFileFromTheConfigFolder) {
++    EXPECT_EQ("/x/config/MAME/MAME.opt", nanora::mameOptFor("rgui_config_directory = \"/x/config/\"\n", "/d"));
++    EXPECT_EQ("/d/MAME/MAME.opt", nanora::mameOptFor("rgui_config_directory = \"default\"\n", "/d"));
++    EXPECT_EQ("/d/MAME/MAME.opt", nanora::mameOptFor("video_driver = \"gl\"\n", "/d"));
++    // As root reaches it: shared storage at /data/media/0, a card at /mnt/media_rw.
++    EXPECT_EQ("/data/media/0/RetroArch/config/MAME/MAME.opt",
++              nanora::mameOptFor("rgui_config_directory = \"/storage/emulated/0/RetroArch/config\"\n", "/d"));
++    EXPECT_EQ("/mnt/media_rw/1234-ABCD/RetroArch/config/MAME/MAME.opt",
++              nanora::mameOptFor("rgui_config_directory = \"/storage/1234-ABCD/RetroArch/config\"\n", "/d"));
++}
++
++TEST(MameProfiles, NoFileWritesNothing) {
++    nanotest::TempDir t("mameopt");
++    const nanora::MameMigration m = setup(t);
++    std::vector<std::string> changed;
++    EXPECT_EQ(nanora::MameMigrated::kNoFile, nanora::migrateMameProfiles(m, &changed));
++    EXPECT_TRUE(changed.empty());
++    EXPECT_FALSE(exists(t / "config/MAME/MAME.opt"));   // the payload covers new images
++    EXPECT_FALSE(exists(m.sidecar));                    // tried again once MAME has run
++}
++
++TEST(MameProfiles, DisabledBecomesEnabledOnceAndIsRecorded) {
++    nanotest::TempDir t("mameopt");
++    const nanora::MameMigration m = setup(t);
++    const std::string opt = t / "config/MAME/MAME.opt";
++    put(opt, "mame_alternate_renderer = \"disabled\"\nmame_buttons_profiles = \"disabled\"\nmame_cheats_enable = \"disabled\"\n");
++    put(t / "config/MAME/sf2.opt", "mame_buttons_profiles = \"disabled\"\n");      // a per-game file
++    put(t / "config/MAME/arcade.opt", "mame_buttons_profiles = \"disabled\"\n");   // a folder file
++    std::vector<std::string> changed;
++    ASSERT_EQ(nanora::MameMigrated::kDone, nanora::migrateMameProfiles(m, &changed));
++    ASSERT_EQ(1u, changed.size());
++    EXPECT_EQ(opt, changed[0]);
++    // Other keys and their order kept; per-game and folder files untouched.
++    EXPECT_EQ("mame_alternate_renderer = \"disabled\"\nmame_buttons_profiles = \"enabled\"\nmame_cheats_enable = \"disabled\"\n",
++              slurp(opt));
++    EXPECT_EQ("mame_buttons_profiles = \"disabled\"\n", slurp(t / "config/MAME/sf2.opt"));
++    EXPECT_EQ("mame_buttons_profiles = \"disabled\"\n", slurp(t / "config/MAME/arcade.opt"));
++    EXPECT_TRUE(nanoowned::migrationDone(m.sidecar, nanoowned::kMameProfilesD1));
++    EXPECT_NE(std::string::npos, slurp(m.sidecar).find(opt));
++    // The player turns profiles off again: the migration never runs a second time.
++    put(opt, "mame_buttons_profiles = \"disabled\"\n");
++    EXPECT_EQ(nanora::MameMigrated::kAlreadyDone, nanora::migrateMameProfiles(m, &changed));
++    EXPECT_EQ("mame_buttons_profiles = \"disabled\"\n", slurp(opt));
++}
++
++TEST(MameProfiles, AlreadyEnabledIsRecordedWithNothingWritten) {
++    nanotest::TempDir t("mameopt");
++    const nanora::MameMigration m = setup(t);
++    put(t / "config/MAME/MAME.opt", "mame_buttons_profiles = \"enabled\"\n");
++    std::vector<std::string> changed;
++    EXPECT_EQ(nanora::MameMigrated::kDone, nanora::migrateMameProfiles(m, &changed));
++    EXPECT_TRUE(changed.empty());
++    EXPECT_TRUE(nanoowned::migrationDone(m.sidecar, nanoowned::kMameProfilesD1));
++}
++
++TEST(MameProfiles, SkippedWhileRetroArchRuns) {
++    nanotest::TempDir t("mameopt");
++    nanora::MameMigration m = setup(t);
++    const std::string opt = t / "config/MAME/MAME.opt";
++    put(opt, "mame_buttons_profiles = \"disabled\"\n");
++    m.retroarchRunning = true;
++    std::vector<std::string> changed;
++    EXPECT_EQ(nanora::MameMigrated::kRetroArchRuns, nanora::migrateMameProfiles(m, &changed));
++    EXPECT_EQ("mame_buttons_profiles = \"disabled\"\n", slurp(opt));
++    EXPECT_FALSE(nanoowned::migrationDone(m.sidecar, nanoowned::kMameProfilesD1));
++    m.retroarchRunning = false;   // the next provision
++    EXPECT_EQ(nanora::MameMigrated::kDone, nanora::migrateMameProfiles(m, &changed));
++    EXPECT_EQ("mame_buttons_profiles = \"enabled\"\n", slurp(opt));
++}
++
++TEST(MameProfiles, LaunchConfigOnTheCardToo) {
++    nanotest::TempDir t("mameopt");
++    nanora::MameMigration m = setup(t);
++    put(t / "card/RetroArch/retroarch.cfg", "rgui_config_directory = \"" + (t / "card/RetroArch/config") + "\"\n");
++    m.launchCfg = t / "card/RetroArch/retroarch.cfg";
++    put(t / "config/MAME/MAME.opt", "mame_buttons_profiles = \"disabled\"\n");
++    put(t / "card/RetroArch/config/MAME/MAME.opt", "x = \"1\"\nmame_buttons_profiles = \"disabled\"\n");
++    std::vector<std::string> changed;
++    EXPECT_EQ(nanora::MameMigrated::kDone, nanora::migrateMameProfiles(m, &changed));
++    EXPECT_EQ(2u, changed.size());
++    EXPECT_EQ("mame_buttons_profiles = \"enabled\"\n", slurp(t / "config/MAME/MAME.opt"));
++    EXPECT_EQ("x = \"1\"\nmame_buttons_profiles = \"enabled\"\n", slurp(t / "card/RetroArch/config/MAME/MAME.opt"));
++    // The same folder named by both configs is edited once.
++    nanotest::TempDir u("mameopt");
++    nanora::MameMigration same = setup(u);
++    same.launchCfg = same.defaultCfg;
++    put(u / "config/MAME/MAME.opt", "mame_buttons_profiles = \"disabled\"\n");
++    EXPECT_EQ(nanora::MameMigrated::kDone, nanora::migrateMameProfiles(same, &changed));
++    EXPECT_EQ(1u, changed.size());
++}
++
++TEST(OwnedFiles, SidecarKeepsWhatItDoesNotKnow) {
++    nanotest::TempDir t("owned");
++    const std::string p = t / "owned.json";
++    put(p, "{\"version\": 1, \"files\": {\"/x.rmp\": {\"hash\": \"ab\"}}}");
++    EXPECT_FALSE(nanoowned::migrationDone(p, "m1"));
++    EXPECT_TRUE(nanoowned::recordMigration(p, "m1", {"/a", "/b"}));
++    EXPECT_TRUE(nanoowned::migrationDone(p, "m1"));
++    EXPECT_FALSE(nanoowned::migrationDone(p, "m2"));
++    const std::string text = slurp(p);
++    EXPECT_NE(std::string::npos, text.find("/x.rmp"));
++    EXPECT_NE(std::string::npos, text.find("\"/b\""));
++    struct stat st;
++    ASSERT_EQ(0, stat(p.c_str(), &st));
++    EXPECT_EQ(0600u, (unsigned)(st.st_mode & 0777));
++    // Unparsable or missing: no migration recorded, and recording starts it afresh.
++    put(p, "{not json");
++    EXPECT_FALSE(nanoowned::migrationDone(p, "m1"));
++    EXPECT_TRUE(nanoowned::recordMigration(p, "m2", {}));
++    EXPECT_TRUE(nanoowned::migrationDone(p, "m2"));
++    EXPECT_FALSE(nanoowned::migrationDone(t / "none.json", "m2"));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoMenuUtils_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMenuUtils_test.cpp
 new file mode 100644

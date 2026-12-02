@@ -161,6 +161,15 @@ EOF
   echo "listed Beneath a Steel Sky in the ScummVM core's settings"
 fi
 
+# D1 (arcade_controls_plan.md §6.3): libretro MAME's per-game button profiles are on in a new
+# image, so Street Fighter's punches sit on Y X L1 and Neo Geo games use the NEOGEO mini layout,
+# as the Button Map overlay shows them. An install that already has a MAME.opt is changed once by
+# Nano (NanoHotkeys provision). Only the 1.4.4 base has the overlay that explains it.
+mame_opt="$work/tree/sdcard/RetroArch/config/MAME/MAME.opt"
+if is_nano_base "$SYSTEM"; then
+  python3 -I "$MODS/../scripts/mame_opt.py" "$mame_opt"
+fi
+
 # blueMSX's Auto machine falls back to these three when there is no "MSX2+"
 # machine, for every game but a disk. Each folder gets its ROMs, laid out as the
 # release's configs/blueMSX/README.txt says, and the license.
@@ -230,6 +239,12 @@ if [[ -e "$sv_ini" ]]; then
   c="sdcard/RetroArch/system/scummvm.ini"
   while [[ "$c" == */* ]] && ! grep -qxF "$c" "$work/roots"; do c="${c%/*}"; done
   grep -qxF "$c" "$work/roots" || echo "sdcard/RetroArch/system/scummvm.ini" >>"$work/roots"
+fi
+# So is MAME's core options file.
+if [[ -e "$mame_opt" ]]; then
+  c="sdcard/RetroArch/config/MAME/MAME.opt"
+  while [[ "$c" == */* ]] && ! grep -qxF "$c" "$work/roots"; do c="${c%/*}"; done
+  grep -qxF "$c" "$work/roots" || echo "sdcard/RetroArch/config/MAME/MAME.opt" >>"$work/roots"
 fi
 (cd "$work/tree" && tar -cpf "$work/out.tar" --owner=u0_a188:10188 --group=u0_a188:10188 -T "$work/roots")
 tar_to_payload "$work/out.tar" "$work/${pack##*/}"
