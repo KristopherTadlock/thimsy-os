@@ -20,8 +20,10 @@ CONN, HEAD, DEV, SP = 0x100000, 0x100800, 0xdead0000, 0x300000
 CREATE, PROBED_ADD = 0x7000000, 0x7000100
 BL = {0x10dec: CREATE, 0x10ce8: PROBED_ADD}
 # Where GET_MODES's and MODE_FILTER's code may run with REFRESH: GET_MODES, MODE_FILTER, UHD's
-# steps, Y420's steps, REFRESH's code.
-CODE = [(0x202b4, 0x20414), (0x2497c, 0x249e0), (0x24a30, 0x24a58), (0x1f278, 0x1f2c0), (0x24a58, 0x24a94)]
+# steps, Y420's steps, REFRESH's code, and EDID1440's pick (GET_MODES's "add it", on by default) and
+# its mark check (MODE_FILTER's "not in the table"; test_sprd_drm_edid1440.py).
+CODE = [(0x202b4, 0x20414), (0x2497c, 0x249e0), (0x24a30, 0x24a58), (0x1f278, 0x1f2c0), (0x24a58, 0x24a94),
+        (0x20c60, 0x20cb4), (0x20cb8, 0x20d1c), (0x20b74, 0x20bb4)]
 
 # The two monitors' EDIDs (out/dp-evidence/edid-H27S17-first256.hex and test42/B8/edid.bin), their
 # serial numbers zeroed and the base block's checksum made again.
@@ -273,8 +275,12 @@ class Machine:
                 pc = int(args[0], 16) if holds(op[2:]) else pc
             elif op in ("cbz", "cbnz"):
                 pc = int(args[1], 16) if (get(args[0]) == 0) == (op == "cbz") else pc
-            elif op == "tbz":
-                pc = int(args[2], 16) if not get(args[0]) >> int(args[1][1:]) & 1 else pc
+            elif op in ("tbz", "tbnz"):
+                bit = get(args[0]) >> int(args[1][1:]) & 1
+                pc = int(args[2], 16) if bool(bit) == (op == "tbnz") else pc
+            elif op == "movk":
+                shift = int(args[2].split("#")[1]) if len(args) > 2 else 0
+                put(args[0], get(args[0]) & ~(0xffff << shift) | val(args[1]) << shift)
             else:
                 raise AssertionError("%s at 0x%x" % (text, pc - 4))
         raise AssertionError("no end")
@@ -304,6 +310,14 @@ def get_modes(out, modes, y420=True):
 
 
 class Refresh(util.TestCase):
+    def setUp(self):
+        super().setUp()
+        # The pins below whatever the caller's THIMSY_DP_EDID1440 (build.sh EDID_1440) is.
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("THIMSY_DP_EDID1440", None)
+
     def test_off_by_default(self):
         """REFRESH is off, so every default variant is as before (the release's for all_modes); it needs
         Y420 (and so all_modes), and without it nothing changes."""
@@ -395,8 +409,12 @@ class Refresh(util.TestCase):
                 if new:   # 6th and 7th of 8, after 4K30's and before 4K60's
                     rest = [r for r in got if r[:2] != (3840, 2160)]
                     self.assertEqual(rest[-2:], new)
-        self.assertEqual(get_modes(default, modes["H27S17"])[0][:4],
+        # The table's 2560x1440 record with EDID1440 off; on (the default), the H27S17's own 2560x1440
+        # at 59.95 Hz is kept instead (test_sprd_drm_edid1440.py), so no record of that size is added.
+        self.assertEqual(get_modes(patched(edid1440=False), modes["H27S17"])[0][:4],
                          [(1280, 720, 60), (1920, 1080, 60), (1920, 1080, 120), (2560, 1440, 60)])
+        self.assertEqual(get_modes(default, modes["H27S17"])[0][:4],
+                         [(1280, 720, 60), (1920, 1080, 60), (1920, 1080, 120), (3840, 2160, 30)])
         self.assertEqual(get_modes(refresh, None)[0], [(1280, 720, 60), (1920, 1080, 60)])
 
     def test_gate_bounds(self):
@@ -482,7 +500,7 @@ class Refresh(util.TestCase):
         self.assertLess(named, text.index('pac="$OUT/RG_Cube_Thimsy_OS_v$VERSION$VARIANT.pac"'))
         self.assertIn('r = sys.argv[2]; sys.exit(0 if r == "1" or (r == "" and sprd_drm.REFRESH) else 1)', text)
         b144 = util.slurp(util.SCRIPTS + "/build_144.sh", text=True)
-        self.assertRegex(b144, r"\n  for v in [A-Z_ ]*\bREFRESH_MODES\b[A-Z_ ]*; do\n")
+        self.assertRegex(b144, r"\n  for v in [A-Z_0-9 ]*\bREFRESH_MODES\b[A-Z_0-9 ]*; do\n")
         ko, sha = fake_module()
         with mock.patch.object(sprd_drm, "MODULE_SHA256", sha):
             on = sprd_drm.patch_module(ko, True, refresh=True)

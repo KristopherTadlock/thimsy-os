@@ -1092,6 +1092,17 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
   Menu > Device shows "REFRESH" after the release. `REFRESH_MODES=0` keeps the
   release's module. Unset, the default, follows `REFRESH` (off). Nothing switches to these modes by itself yet; `cmd display
   gammaos-monitor-mode try 1920 1080 50` tries one.
+- `EDID_1440=0` (with `SYSTEM_IMG`) gives the DisplayPort driver's 2560x1440
+  the mode table's own timing again (59.93 Hz, 297 MHz: build 43's module,
+  `TABLE1440_SHA256` in `scripts/sprd_drm.py`, `47ad1bd2...`). Unset, the
+  default, follows `EDID1440`, which is on for the build 44 test
+  (`807b35cb...`): a 2560x1440 at 59 to 61 Hz that the monitor's EDID lists is
+  used instead, when the Cube can drive it. It has not run on an RG Cube yet
+  (TODO.md, 1440p from the EDID (build 44 test)), so that build is named
+  `..._EDID1440.pac`, with EDID1440 after the release name, as a
+  `REFRESH_MODES=1` build is; an `EDID_1440=0` build keeps the release's name.
+  With `REFRESH_MODES=1` the pins are `REFRESH_SHA256` and
+  `REFRESH_TABLE1440_SHA256`. The build log names the module it must write.
 - `PR_SWAP=1` (with `SYSTEM_IMG` and `DOCK_FIX=1` only) adds the
   power-role swap to the dock fix in dtbo (`--pr-swap` in
   `scripts/patch_dtbo.py`, stage 1c of usb_c_dock_plan.md), and Nano then
@@ -1145,16 +1156,19 @@ The tools it uses:
   with the AOSP test key it was signed with. The same two scripts change the
   order the kernel modules load in (Boot time, below). With `SYSTEM_IMG`,
   `build.sh` sets `THIMSY_DP_ALL_MODES=1`, and the `vendor_dlkm` copy also
-  offers a fixed table of modes (TV 720p60, 1080p60 and 1080p120, 2560x1440
-  at 59.93 Hz, TV 4K at 30 Hz and TV 4K at 60 Hz as YCbCr 4:2:0, each only
-  when the monitor lists it, with 1080p60 the only preferred mode) and sets
-  the display clock again on a mode change (External monitors, below);
-  recovery's copy never does. Both copies get the rest: the interrupt guard,
-  the hot-plug fix, fix E and fix F. Each copy must be, byte for byte, the
-  module `RELEASE_SHA256` in `scripts/sprd_drm.py` pins (MOD-Y1-E with fix F,
-  `47ad1bd2...`, for `vendor_dlkm` with `SYSTEM_IMG`; the plain module,
+  offers a fixed table of modes (TV 720p60, 1080p60 and 1080p120, one
+  2560x1440 at about 60 Hz, TV 4K at 30 Hz and TV 4K at 60 Hz as YCbCr
+  4:2:0, each only when the monitor lists it, with 1080p60 the only
+  preferred mode) and sets the display clock again on a mode change
+  (External monitors, below); recovery's copy never does. Both copies get
+  the rest: the interrupt guard, the hot-plug fix, fix E and fix F. Each copy
+  must be, byte for byte, the module `RELEASE_SHA256` in
+  `scripts/sprd_drm.py` pins (MOD-Y1-E with fix F and EDID1440,
+  `807b35cb...`, for `vendor_dlkm` with `SYSTEM_IMG`; the plain module,
   `ffa6102f...`, for recovery and for `vendor_dlkm` without it), or the build
-  stops.
+  stops. `EDID_1440=0` gives `vendor_dlkm` build 43's module instead
+  (`47ad1bd2...`, `TABLE1440_SHA256`: 2560x1440 always at the table's 59.93
+  Hz timing).
 - `scripts/sprd_cm.py` is the patch to the vendor charger manager
   (`sprd-charger-manager.ko`, Charging, below). `scripts/patch_vendor_dlkm.py`
   applies it (CM12: PDHUB and PD10W) to the `vendor_dlkm` copy, which boot
@@ -1665,10 +1679,20 @@ The patched driver (`scripts/sprd_drm.py`):
 - on the 1.4.4 base, offers a fixed table of modes, whatever timings the
   monitor lists, each only when the monitor lists something like it: TV
   720p60 (always), TV 1080p60 (when it lists 1080p or more at any rate, or
-  has no EDID), TV 1080p120, 2560x1440 at 59.93 Hz, TV 4K at 30 Hz and TV 4K
-  at 60 Hz as YCbCr 4:2:0. Every one of them runs the pixel clock at the one
-  rate that has given a picture, and a monitor's own timings (its
-  reduced-blanking 1080p at 138.5 MHz, say) are dropped. So a monitor that
+  has no EDID), TV 1080p120, one 2560x1440 at about 60 Hz, TV 4K at 30 Hz
+  and TV 4K at 60 Hz as YCbCr 4:2:0. Every table timing runs the pixel clock
+  at the one rate that has given a picture (a 2560x1440 from the EDID may
+  not, below), and a monitor's
+  own timings (its reduced-blanking 1080p at 138.5 MHz, say) are dropped.
+  The 2560x1440 (EDID1440, the build 44 test): when the monitor lists a
+  2560x1440 at 59 to 61 Hz that the Cube can drive (at most 297 MHz), that
+  timing is the one 2560x1440 mode, so the monitor gets the timing it asked
+  for; else the table's own 2560x1440 at 59.93 Hz (297 MHz), as before. The
+  KTC H27S17 showed a picture at the table's timing and a Dell AW3423DW
+  didn't; both list 2560x1440 at 59.95 Hz (241.5 MHz), whose pixel PLL
+  rate has never given a picture on a Cube (display_modes_plan.md section
+  10).
+  `EDID_1440=0` at build time keeps the table's timing. So a monitor that
   lists 1080p or more starts at TV 1080p60, the mode Auto holds it at, and
   nothing changes its mode while it connects. This replaces test 41's start
   at the monitor's own 1080p at 60 Hz, which on real monitors picked rates
@@ -1705,13 +1729,16 @@ The patched driver (`scripts/sprd_drm.py`):
 - treats a missing buffer as RGB instead of crashing.
 
 The build ships test 42's driver, MOD-Y1-E (`6eefac58...`), with fix F
-(`47ad1bd2...`). On an RG Cube the same driver without fix E (MOD-Y1) showed
+(`47ad1bd2...`) and, for the build 44 test, EDID1440 (`807b35cb...`; the
+build switch `EDID_1440=0` leaves it out). On an RG Cube the same driver without fix E (MOD-Y1) showed
 4K at 60 Hz 4:2:0 with correct colours (T3, below), and with fix E a sleep
 and wake with a monitor attached at 1080p60 (eleven times), an unplug and a
 replug while asleep all came back right, with no interrupt storm. 4K at 30
 Hz, 4K at 60 Hz, 1080p at 120 Hz and 1440p haven't been run again with fix
 E yet. Fix F hasn't run on an RG Cube yet (TODO.md, Build 43 owner bug
-fixes); `IRQ_LOCK = False` in `scripts/sprd_drm.py` builds MOD-Y1-E again.
+fixes); `IRQ_LOCK = False` in `scripts/sprd_drm.py` (with `EDID_1440=0`)
+builds MOD-Y1-E again. EDID1440 hasn't run on an RG Cube yet either (TODO.md,
+1440p from the EDID (build 44 test)).
 Recovery gets its own copy without the extra modes (`ffa6102f...`: the
 interrupt guard, the hot-plug fix, fix E and fix F). It replaces test 41's
 recovery copy (`4c2b7eb7...`, before the guard and fix E) and hasn't run on
@@ -1781,7 +1808,12 @@ at one refresh rate, with no separate refresh rate setting: Auto, then those
 of **4K60 (4:2:0)**, **4K30**, **2560 x 1440**, **1080p 120Hz**,
 **1920 x 1080** and **1280 x 720** that the monitor and the driver offer, in
 that order (2560 x 1440, 1920 x 1080 and 1280 x 720 at 60 Hz; a rate within
-1 Hz counts, so 59.94 Hz is 60). In Dual Screen 4K30 isn't listed (below). Auto, the default, runs the
+1 Hz counts, so 59.94 Hz is 60). The driver offers only one 2560 x 1440: the
+monitor's own timing when its EDID lists one the Cube can drive (59.95 Hz on
+the KTC H27S17 and the Dell AW3423DW), else the driver's 59.93 Hz; Android
+sees both as 60 Hz, so Auto and a kept choice are the same either way. (Auto's
+row names what Auto runs, so on a 1440p monitor it reads "Auto (2560 x
+1440)" above the "2560 x 1440 (native)" entry.) In Dual Screen 4K30 isn't listed (below). Auto, the default, runs the
 monitor at its own resolution: the size of the first detailed timing in its
 EDID (read from `/sys/class/drm/card0-DP-1/edid` when it connects, and used
 only when the EDID's maker and product code are the monitor's), at the rate
