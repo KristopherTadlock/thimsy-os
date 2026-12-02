@@ -137,6 +137,60 @@ shipped_cores="$(printf '%s\n' "${wanted[@]}" | sed 's/_libretro_android\.so$//'
 python3 -I "$MODS/../scripts/check_arcade_tables.py" "$LOCK" "$MODS/buttonmap-arcade" \
   --cores "$cores_dir" --shipped "$shipped_cores"
 
+# Thimsy's names wrapper for libretro MAME (tools/arcade-core-wrap, arcade_controls_plan.md §15):
+# RetroArch's Quick Menu > Controls names a button only by what the running core says, and libretro
+# MAME says "A", "B", "X" for every game. The wrapper takes the core's file name and loads the
+# unmodified core (byte for byte the lock's, checked above) from cores/thimsy-real/, which RetroArch's
+# core list doesn't look into (core_info.c lists cores/ only); after a game loads it gives RetroArch
+# the game's names from the arcade table, as the Button Map shows them. The .lck beside it is
+# RetroArch's own core lock: "Update Installed Cores" skips a locked core (task_core_updater.c), so
+# the updater can't put the bare core back over the wrapper (the player can unlock it in Core
+# Management). Built by tools/arcade-core-wrap/build.sh android and mirrored in this repo's releases
+# with its -source.tar.xz and -build-manifest.json. Not pinned yet (ARCADE_WRAP_SHA256 empty): the
+# build ships the bare core and says so; once pinned, a build in CACHE_DIR/emulators/arcade-wrap/
+# <sha256>.so is used before any download. REQUIRE_ARCADE_WRAP=1 fails the build when the wrapper
+# can't be had.
+ARCADE_WRAP_NAME=mamearcade-names-thimsy1
+ARCADE_WRAP_SHA256=""
+ARCADE_WRAP_URL="https://github.com/KristopherTadlock/thimsy-os/releases/download/app-mirror-1/$ARCADE_WRAP_NAME.so"
+mame_so="$cores_dir/mamearcade_libretro_android.so"
+arcade_wrap_missing() {
+  if [[ "${REQUIRE_ARCADE_WRAP:-}" == 1 ]]; then
+    echo "$1 (REQUIRE_ARCADE_WRAP=1)" >&2
+    exit 1
+  fi
+  echo "WARNING: $1: RetroArch's Controls menu keeps MAME's generic button names" >&2
+}
+if [[ ! -f "$mame_so" ]]; then
+  echo "MAME (mamearcade) not shipped: no names wrapper"
+elif [[ -z "$ARCADE_WRAP_SHA256" ]]; then
+  arcade_wrap_missing "the MAME names wrapper ($ARCADE_WRAP_NAME) is not pinned yet"
+else
+  wrap="$CACHE/arcade-wrap/$ARCADE_WRAP_SHA256.so"
+  if ! echo "$ARCADE_WRAP_SHA256  $wrap" | sha256sum -c --quiet 2>/dev/null; then
+    mkdir -p "$CACHE/arcade-wrap"
+    rm -f "$wrap"
+    { curl -fsSL --retry 3 -o "$wrap.partial" "$ARCADE_WRAP_URL" && mv "$wrap.partial" "$wrap"; } || rm -f "$wrap.partial"
+  fi
+  if echo "$ARCADE_WRAP_SHA256  $wrap" | sha256sum -c --quiet 2>/dev/null; then
+    install -d -m 700 "$cores_dir/thimsy-real"
+    mv "$mame_so" "$cores_dir/thimsy-real/mamearcade_libretro_android.so"
+    chmod 600 "$cores_dir/thimsy-real/mamearcade_libretro_android.so"
+    install -m 600 "$wrap" "$mame_so"
+    install -m 600 /dev/null "$cores_dir/mamearcade_libretro_android.lck"
+    echo "added the MAME names wrapper ($ARCADE_WRAP_NAME); MAME is in cores/thimsy-real, locked"
+  else
+    rm -f "$wrap"
+    arcade_wrap_missing "the MAME names wrapper $ARCADE_WRAP_URL could not be had (or failed its checksum)"
+  fi
+fi
+# RetroArch shows a core's names only with input_descriptor_label_show on (its default).
+ra_cfg="$work/tree/sdcard/Android/data/com.retroarch.aarch64/files/retroarch.cfg"
+if grep -qE '^input_descriptor_label_show *= *"?false' "$ra_cfg" 2>/dev/null; then
+  echo "$ra_cfg turns input_descriptor_label_show off: RetroArch would show no core's button names" >&2
+  exit 1
+fi
+
 fetch_locked info.zip "$work/info.zip"
 unzip -oq "$work/info.zip" -d "$work/tree/$RA_DATA/info"
 # The PPSSPP core's assets are only kept, refreshed, when that core ships.
@@ -254,6 +308,13 @@ if [[ -e "$mame_opt" ]]; then
   while [[ "$c" == */* ]] && ! grep -qxF "$c" "$work/roots"; do c="${c%/*}"; done
   grep -qxF "$c" "$work/roots" || echo "sdcard/RetroArch/config/MAME/MAME.opt" >>"$work/roots"
 fi
+# So are the MAME names wrapper's core folder and RetroArch's lock for it.
+for p in "$RA_DATA/cores/thimsy-real" "$RA_DATA/cores/mamearcade_libretro_android.lck"; do
+  [[ -e "$work/tree/$p" ]] || continue
+  c="$p"
+  while [[ "$c" == */* ]] && ! grep -qxF "$c" "$work/roots"; do c="${c%/*}"; done
+  grep -qxF "$c" "$work/roots" || echo "$p" >>"$work/roots"
+done
 (cd "$work/tree" && tar -cpf "$work/out.tar" --owner=u0_a188:10188 --group=u0_a188:10188 -T "$work/roots")
 tar_to_payload "$work/out.tar" "$work/${pack##*/}"
 echo "${pack##*/}: $(stat -c %s "$pack") -> $(stat -c %s "$work/${pack##*/}") bytes"

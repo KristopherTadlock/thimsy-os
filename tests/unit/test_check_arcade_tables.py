@@ -55,6 +55,16 @@ class Guard(util.TestCase):
         self.write("tables/fbneo.tsv", table("fbneo", "a" * 64, len(SO), "-"))
         self.assertOk(self.run_guard())
 
+    def test_behind_the_names_wrapper_the_real_core_is_checked(self):
+        """10-update-emulators.sh moves libretro MAME to cores/thimsy-real/ behind Thimsy's names
+        wrapper: the guard checks that file, not the small wrapper under the core's name."""
+        self.write("cores/mamearcade_libretro_android.so", b"wrapper")
+        self.assertFails(self.run_guard(), "the shipped one is 7")
+        self.write("cores/thimsy-real/mamearcade_libretro_android.so", SO)
+        self.assertOk(self.run_guard())
+        self.write("cores/thimsy-real/mamearcade_libretro_android.so", SO + b"x")
+        self.assertFails(self.run_guard(), "the shipped one is %d" % (len(SO) + 1))
+
     def test_a_core_the_image_does_not_ship_is_not_checked(self):
         self.write("tables/mame.tsv", table("mamearcade", "c" * 64, len(SO)))
         self.assertOk(self.run_guard("--shipped", "fbneo,snes9x"))
