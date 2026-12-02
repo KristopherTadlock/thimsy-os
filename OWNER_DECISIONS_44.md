@@ -56,7 +56,7 @@ Where a fix, a request or a plan left a decision open, build 44 uses the option 
 - NanoMenuScraper.cpp, NanoScraper.cpp, NanoScrapeQueue.cpp, NanoScrapeWorker.cpp and NanoSdMove.cpp pass Nano's AOSP clang command (`-fsyntax-only`) with the scrape service's `-Wall -Werror -Wunused -Wunreachable-code` added. NanoScrapePlan_test.cpp passes it with `-Wall -Wextra -Werror` and the gtest headers. NanoMenu.cpp, NanoThemeEngine.cpp and NanoMenuXmb.cpp, which include NanoMenu.h and the scrape headers, have no errors with Nano's own command.
 - Not run: the AOSP unit test module (needs a build), and nothing on a Cube. TODO.md has the device steps.
 
-## edid1440: one 1440p mode, its timing from the EDID (display_modes_plan.md section 10)
+## edid1440: one 1440p mode, its timing from the EDID (display_modes_plan.md section 10; TODO.md, "1440p from the EDID (build 44 test)")
 
 ### edid1440-1: which 2560x1440 the connector keeps
 - Request (2026-12-01): "Only a single 1440p option should be shown. We need to read the right one from the EDID."
@@ -71,8 +71,8 @@ Where a fix, a request or a plan left a decision open, build 44 uses the option 
 
 ### edid1440-3: on by default in build 44
 - Request: "this becomes the default behaviour for the release driver only if it is safe; for this TEST build it may be the default."
-- Chosen: `EDID1440 = True` in this branch, so the test build has it without a switch. vendor_dlkm's module is `807b35cb...` (`RELEASE_SHA256`). It has not run on a Cube, so it is not known to be safe yet.
-- Owner (2026-12-01, build 44 approval): EDID1440 is on by default in build 44, and the build is not named `_EDID1440`. So build.sh adds no `_EDID1440` to the .pac's name and version and no "EDID1440" after the release name. An `EDID_1440=0` build keeps the release's name too; the build log names the module.
+- Chosen: `EDID1440 = True` in build 44, so the test build has it without a switch. vendor_dlkm's module is `807b35cb...` (`RELEASE_SHA256`). It has not run on a Cube, so it is not known to be safe yet.
+- Owner (2026-12-01, build 44 approval): EDID1440 is on by default in build 44, and the build is not named `_EDID1440`. So build.sh adds no `_EDID1440` to the .pac's name and version and no "EDID1440" after the release name. An `EDID_1440=0` build: merge-1.
 - To change: build with `EDID_1440=0` (build.sh, passed through by build_144.sh) for build 43's module (`47ad1bd2...`, `TABLE1440_SHA256`), or set `EDID1440 = False` in scripts/sprd_drm.py to make that the default. Decide before the release, after TODO.md "1440p from the EDID (build 44 test)".
 
 ### edid1440-4: the H27S17 changes too
@@ -161,7 +161,7 @@ Owner report from test 43: in Dual Screen, touch on the Cube's screen did nothin
 ### imeloop-5: not changed here
 - The IME rebind churn on the Cube's screen (NanoImeService starting input thousands of times, "Service connected without a token") followed the client switches. It should stop with one owner; TODO step 4 checks it.
 - The frozen picture with the Cube's screen as main and an app on the monitor is very likely the same loop (the monitor is then the own-focus second screen). TODO step 6 checks it.
-- Log noise seen in the capture is left: "No service published for: virtualdevice" stack traces in Nano mode, and the USB gadget UDC retries while the dock is in host mode.
+- Log noise seen in the capture is left here: "No service published for: virtualdevice" stack traces in Nano mode, and the USB gadget UDC retries while the dock is in host mode. The UDC retries are fixed later in build 44 by usbhostloop.
 
 ### imeloop-6: what was checked here
 - WindowManagerService.java, RootWindowContainer.java, DisplayContent.java, GammaosImeOwner.java, InputMethodManagerInternal.java and InputMethodManagerService.java compile together against the build 43 services jar (javac, 0 errors). The patch applies to the base with `git apply --cached` and gives the intended tree; only those six sections differ (three new).
@@ -388,3 +388,16 @@ Owner request (2026-12-01): "Only a single 1440p option should be shown." On a 1
 - Owner (2026-12-01): EDID1440 is on by default in build 44, and the build is not named `_EDID1440` (edid1440-3).
 - Chosen: build.sh no longer changes the name for EDID_1440 at all. A build with `EDID_1440=0` (build 43's 2560x1440 timing) also keeps the release's name. The build log line names the module either way ("DisplayPort driver in vendor_dlkm: 47ad1bd2 ...").
 - To change: add a `VARIANT+="_TABLE1440"` block for `EDID_1440=0` in build.sh, after the REFRESH block.
+
+## docs44: Dolphin's custom GPU drivers on the Cube (TODO.md, "Dolphin with MaliSX2 and PanVK (build 44)")
+
+### docs44-1: Dolphin is not set to a custom driver
+- Found: the README said Dolphin loads custom drivers only on Adreno GPUs. Dolphin 2609-197 has upstream a8fc326a6 (2026-10-28), which also allows them when `/dev/mali0` exists. So Dolphin can import MaliSX2 and PanVK from `/sdcard/GPU Drivers/` on the Cube. The stable 2609a and 2609b releases cannot.
+- Chosen: the docs say so, and nothing in the build changes. Dolphin starts on the system Mali driver, as before. ARMSX2 keeps MaliSX2 pre-selected (45-armsx2-malisx2.sh). Neither driver has run in Dolphin on a Cube, so a default would be a guess.
+- Other choice: pre-install MaliSX2 in Dolphin and select it, as for ARMSX2. That needs Dolphin's driver folder and setting written at first boot, and a device test first (TODO.md steps 2 and 3).
+- To change: a mod like 45-armsx2-malisx2.sh for Dolphin, after the device test.
+- Checked here: Dolphin's commit 41799046 (2609-197) is 69 commits after a8fc326a6 on GitHub. tests/unit/test_data_lint.py `test_dolphin_loads_custom_drivers_on_mali` fails when the Dolphin pin changes to a build not checked for it, or when a doc says Dolphin loads custom drivers on Adreno only.
+
+### docs44-2: the merged docs were read again
+- OWNER_DECISIONS_44.md: edid1440-3 no longer repeats merge-1, and imeloop-5 says usbhostloop fixed the UDC retries.
+- TODO.md: the Dual Screen known gaps and dual_screen_43_plan.md's step 5 point at the build 44 keyboard and black-monitor fixes. The three build 44 USB, MTP and card-move sections moved from "Build 43 owner bug fixes" to a new "Build 44 owner bug fixes" section. Their text did not change.

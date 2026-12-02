@@ -110,6 +110,30 @@ class Lists(util.TestCase):
         self.assertEqual(driver_id, re.sub(r"[^A-Za-z0-9._-]", "_", f"armsx2libmali-{tag}-{asset}").lower())
         self.assertEqual(entry["source"], f"https://github.com/bmdhacks/malisx2/tree/{tag}")
 
+    # Dolphin builds checked to contain upstream a8fc326a6 ("Vulkan: Allow custom drivers on Mali
+    # devices", 2026-10-28): SupportsCustomDriver() is true with /dev/mali0 as well as kgsl.
+    # 2609-197 is 69 commits after it. The stable 2609a and 2609b releases don't have it.
+    DOLPHIN_MALI_DRIVERS = {"41799046d68b2e5ea7cfde91f122320a472b7a61": "2609-197"}
+
+    def test_dolphin_loads_custom_drivers_on_mali(self):
+        """The README says Dolphin can load MaliSX2 and PanVK from /sdcard/GPU Drivers. That holds only
+        for a Dolphin with a8fc326a6; a new Dolphin pin must be checked and added above. No doc or mod
+        comment may say Dolphin loads custom drivers on Adreno only."""
+        (entry,) = [f for _, kind, _, f in added_apps() if f.get("package") == "org.dolphinemu.dolphinemu"]
+        commit = entry["source"].rsplit("/", 1)[1]
+        self.assertIn(commit, self.DOLPHIN_MALI_DRIVERS,
+                      "a new Dolphin: check that it has upstream a8fc326a6 (custom drivers on Mali), "
+                      "else fix the README's GPU driver text")
+        version = self.DOLPHIN_MALI_DRIVERS[commit]
+        readme = util.slurp(os.path.join(util.ROOT, "README.md"), text=True)
+        self.assertIn(f"| {version} (development build) |", readme)
+        self.assertIn("a8fc326a6", readme)
+        self.assertRegex(readme, rf"The {re.escape(version)}\s+build Thimsy ships has it")
+        stale = re.compile(r"Dolphin only loads\s+custom\s+drivers|can't use (it|MaliSX2) on (the RG Cube|this device)")
+        paths = (glob.glob(os.path.join(util.ROOT, "*.md")) + glob.glob(f"{M}/*.sh") + glob.glob(f"{M}/*.txt"))
+        for path in paths:
+            self.assertNotRegex(util.slurp(path, text=True), stale, path)
+
     def test_retroarch_cores(self):
         path = f"{M}/retroarch-cores.txt"
         py_esde, py_nano = esde.read_cores(path), ns.read_cores(path)

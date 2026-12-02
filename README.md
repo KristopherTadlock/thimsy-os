@@ -170,9 +170,17 @@ linked below.
 
 The [MaliSX2](https://github.com/bmdhacks/malisx2/tree/v0.6.1) 0.6.1 Vulkan
 driver (MIT) comes pre-installed and selected in ARMSX2, with the Vulkan
-renderer, and a copy is in `/sdcard/GPU Drivers/`. hakuX can use it too: import
-the ZIP in hakuX's Settings > Graphics > GPU driver. Dolphin only loads custom
-drivers on Adreno GPUs, so it can't use it on the RG Cube's Mali-G57.
+renderer, and a copy is in `/sdcard/GPU Drivers/`. hakuX and Dolphin can use
+it too: import the ZIP in hakuX's Settings > Graphics > GPU driver, or in
+Dolphin's graphics settings under GPU Driver. Dolphin keeps the Mali driver
+until you pick one.
+
+Dolphin loads custom drivers on Mali GPUs since upstream commit
+[`a8fc326a6`](https://github.com/dolphin-emu/dolphin/commit/a8fc326a6b0e9945919b174aed09a9639b5b10a0)
+("Vulkan: Allow custom drivers on Mali devices", 2026-10-28). The 2609-197
+build Thimsy ships has it, so Dolphin can load MaliSX2 and PanVK from
+`/sdcard/GPU Drivers/` on the RG Cube. The stable 2609a and 2609b releases
+don't have it: they load custom drivers on Adreno GPUs only.
 
 [PanVK](https://github.com/zenithblue-oss/panvk-kbase-android/tree/panvk-kbase-v26.3.1)
 26.3.1 (Mesa 26.3.0-devel, git 795ca7ff3e), Mesa's open Vulkan 1.4 driver for
@@ -183,9 +191,9 @@ keep the Mali driver until you switch them: enable Developer options, then in
 Settings > System > Developer options > Graphics Driver Preferences pick the
 app and choose **Game Driver** (or **Enable for all apps**). Apps built into
 the system image always keep the Mali driver. A copy of its driver package is
-in `/sdcard/GPU Drivers/` for hakuX and other emulators that import one. It
-runs on the RG Cube's own kernel driver. A game can run better or worse than
-on the Mali driver; switch the app back to **Default** the same way.
+in `/sdcard/GPU Drivers/` for hakuX, Dolphin and other emulators that import
+one. It runs on the RG Cube's own kernel driver. A game can run better or
+worse than on the Mali driver; switch the app back to **Default** the same way.
 
 hakuX is built from its source at commit `a7cdb5a` (newer than its 1.3.0
 release), which adds custom Vulkan drivers on Mali GPUs, with four fixes
