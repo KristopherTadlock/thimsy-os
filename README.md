@@ -1067,11 +1067,24 @@ then the hotkeys (the universal chords and the emulator's own).
   because RetroArch shows that core's own names, which use them; the analog
   pedals keep their own names (Accelerate, Gas Pedal, Brake Pedal), all
   translated. Placeholder names ("All Attacks (Fake)") and board tags
-  ("mainpcb:") are gone. 136 frequent names (gears, pedals, High / Low Punch
+  ("mainpcb:") are gone. 154 frequent names (gears, pedals, High / Low Punch
   and Kick, Turbo, Thrust, Hyperspace, Smart Bomb ...) are translated, up
-  from 54. A game whose emulators name none of its buttons
-  (every Neo Geo game, the Konami beat-em-ups, most shoot-em-ups) still shows
-  "Button 1" ...: no source Thimsy may ship names them.
+  from 54.
+- **More games named on the Button Map (build 44).** Capcom's CPS-1 and
+  CPS-2 games under MAME (Super Street Fighter II Turbo, the Street Fighter
+  Alphas, the Marvel and Darkstalkers games, Final Fight, Cadillacs and
+  Dinosaurs, The Punisher, 1944 ...) now show FinalBurn Neo's button names,
+  and under MAME 2003-Plus the beat-em-ups and shoot-em-ups among them; only
+  where both emulators read each button from the same input, checked game by
+  game. About 100 popular games no emulator names get names written by
+  Thimsy: every King of Fighters, Garou, Samurai Shodown, Last Blade, Fatal
+  Fury 2, Art of Fighting and Metal Slug (Shoot, Jump, Grenade), the Konami
+  beat-em-ups (Attack, Jump), Double Dragon, Golden Axe, Gauntlet, Bubble
+  Bobble, Snow Bros, 1942, 1943, R-Type, Raiden, DonPachi, Donkey Kong,
+  Galaga and more, in each core's own button order. A line under the badge
+  says "Button names from FinalBurn Neo" or "Button names written by
+  Thimsy". Of 65 popular games with buttons, MAME now names 63 (13 before),
+  FinalBurn Neo 59 (32), MAME 2003-Plus 45 (12).
 - **RetroArch's Controls menu (build 44).** RetroArch's Quick Menu → Controls
   shows each button's name as the running core reports it: FinalBurn Neo's
   and MAME 2003-Plus's own names (MAME 2003-Plus's can differ from the map's;
