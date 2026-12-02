@@ -709,7 +709,10 @@ It also changes Nano:
   and the card's is kept as the `.bak`. Layout backgrounds are not kept: an
   image you picked can only be opened by the WatermelonDS that picked it. After
   a reinstall, or on another device, add each background again and pick it in
-  its layout. A reinstalled emulator or Thimsy gets the card's settings back,
+  its layout. Dolphin's note of which version unpacked its Sys folder (its
+  own GameCube fonts) never comes back from the card: a fresh Dolphin unpacks
+  Sys again, and one left without it by an earlier build gets the note dropped
+  before it next starts. A reinstalled emulator or Thimsy gets the card's settings back,
   and an emptied folder on either side is filled again from the other rather
   than emptied on both.
 - A card new to this device that comes in at the home screen is adopted: its
@@ -830,7 +833,13 @@ It also changes Nano:
   there, not recognised; a folder with nothing recognised says so and that you
   need to provide your own). **Skip** looks at nothing. Controller (d-pad or
   stick to move, A, B, L1/R1 to page) and touch (tap, drag, fling) both work.
-  BIOS files installed before follow a later Move Emulator Files to microSD.
+  BIOS files installed before follow a later Move Emulator Files to microSD,
+  and after it Dolphin's files go to its folder on the card. A GameCube
+  `IPL.bin` Redump never verified is taken by its header (and called
+  unverified), a file with a known name but unknown contents is named in the
+  report, and hakuX gets your own Xbox dashboard (a zip or folder holding
+  `xboxdash.xbe` and its `xboxdashdata` folder) on its C: drive when it has
+  none.
 - [BIOS.md](BIOS.md) lists every supported BIOS and firmware file, where each
   one is installed, and how it is matched.
 - **Storage access:** every emulator GammaOS ships is granted its storage

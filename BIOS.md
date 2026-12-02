@@ -14,12 +14,16 @@ Thimsy OS looks through the whole folder, copies everything it recognises to the
 ## How files are recognised
 
 - **By content, not by name.** Every file whose size matches a known file is checked by its SHA-1 (or MD5 where no SHA-1 is known). The name in your folder doesn't matter: each file is copied under the name its emulators need, to every emulator that uses it (one PlayStation BIOS, for example, serves all three PlayStation cores).
-- **Arcade BIOS zips** (`neogeo.zip`, `pgm.zip`, `qsound.zip`, `stvbios.zip`) and **MAME's system zips for MAME4droid 2024** (`apple2gs.zip`, `ti99_4a.zip`, `coco3.zip`, `adam.zip` and the others listed below) are recognised by the files inside them (name, size and CRC32, then each one's SHA-1) and installed as the whole zip under its proper name. Other zips are ignored: Thimsy OS never takes files out of a zip. 7z and rar files are ignored.
+- **Arcade BIOS zips** (`neogeo.zip`, `pgm.zip`, `qsound.zip`, `stvbios.zip`) and **MAME's system zips for MAME4droid 2024** (`apple2gs.zip`, `ti99_4a.zip`, `coco3.zip`, `adam.zip` and the others listed below) are recognised by the files inside them (name, size and CRC32, then each one's SHA-1) and installed as the whole zip under its proper name. The one zip Thimsy OS takes files out of is an Xbox dashboard (see Xbox below); other zips are ignored. 7z and rar files are ignored.
+- **Any GameCube IPL** (`IPL.bin`, 2 MB) is accepted by its contents even when its hash isn't in the list below (a dump Redump never verified, such as the widely shared one with MD5 `fae2b558...`): its first 256 bytes must be the console's plain-text copyright header ("(C) 1999-2001 Nintendo ... (C) 1999 ArtX Inc. ..."), and the two font areas Dolphin reads must not be blank. A header that says PAL puts it in `GC/EUR`, any other in `GC/USA` and `GC/JAP`. Dolphin uses such a dump: it takes its fonts from it without a check, and only when it starts the GameCube menu itself does it say "The IPL file is not a known good dump". The report says so too.
+- **An Xbox dashboard** (your own, for hakuX) is recognised by its `xboxdash.xbe` with an `xboxdashdata.<version>` folder beside it, in a zip or a folder of any name, as hakuX's own dashboard install takes it.
 - **Any PS2 BIOS** of 4 MB with a valid ROMDIR and ROMVER is accepted (ARMSX2 checks it the same way), even if it isn't in the list below; it keeps its own name.
 - **PS Vita system software** is recognised by its update package header, any version.
 - **Files marked "name and size"** are console-unique or come in many versions, so they are matched by their exact file name (and size where shown). They must keep that name. They are only copied where no such file exists yet.
 - A DS `firmware.bin` must also carry the firmware's "MAC" mark, and an Xbox BIOS (`Complex_4627.bin`, `bios.bin` or `flash.bin`, installed as hakuX's `bios.bin`) must be exactly 256 KB or 1 MB.
 - Files larger than 1 GB are never looked at, and links leading outside the chosen folder are not followed.
+- A file with the name and size of a file in the list but contents Thimsy OS doesn't know (for example an `IPL.bin` that is not a GameCube IPL) is named in the report with its system, not just counted among the other unrecognised files.
+- GameCube font files (`font_western.bin`, `font_japanese.bin`) are not installed: Dolphin never reads them from its GameCube folder. It takes the console's fonts from an `IPL.bin`, or else uses its own (in its Sys folder). The report says so.
 
 ## Installer behaviour
 
@@ -31,6 +35,7 @@ Thimsy OS looks through the whole folder, copies everything it recognises to the
 - Where an emulator uses one file of several (ARMSX2's BIOS, YabaSanshiro's `saturn_bios.bin`), the version for your region is chosen from the system language: Japanese selects Japan; English (US) and other languages of the Americas select USA; European languages select Europe; others select USA. All matched versions are installed anyway. ARMSX2's choice is only set when it has none or its file is gone.
 - **PS Vita:** Vita3K installs its firmware itself. Thimsy OS copies the package into Vita3K's folder, marks Vita3K's first-run setup as done, starts Vita3K and asks it to install the package (about a minute; Vita3K's window shows meanwhile), then closes it. This is skipped when the firmware is already installed, or when there isn't room for about three times the package size.
 - What was installed where is remembered in `/data/system/nano_bios/installed.json`. After **Move Emulator Files to microSD**, files that are now missing where an emulator looks are copied again from a copy that is still there (most move with their emulator's folder anyway).
+- After **Move Emulator Files to microSD**, Dolphin's `GC` folder is a link to the card's `emulator_config/dolphin/GC`: its files (IPL, DSP ROMs) are installed in the card's folder. With that card out, Dolphin is reported as having no folder set up, and the files go in once the card is back (the next start retries).
 
 ## Bundled
 
@@ -580,16 +585,19 @@ Emulators: MAME4droid 2024 (not included; install it yourself). Required (not li
 
 ### GameCube
 
-Emulators: Dolphin. Optional (not listed in setup). Plays the console's start-up animation. Optional (not listed in setup). DSP ROMs from a GameCube (Dolphin has its own).
+Emulators: Dolphin. Optional (not listed in setup). Plays the console's start-up animation; Dolphin also takes the console's own fonts from it. Optional (not listed in setup). DSP ROMs from a GameCube (Dolphin has its own).
+
+Dolphin reads the fonts from the first of `GC/USA`, `GC/EUR` and `GC/JAP` that holds an `IPL.bin`, whatever the game's region, and starts the GameCube menu from the game's region folder. Without any `IPL.bin` it uses its own free fonts, which it unpacks from its app into its Sys folder at its first start. Brazil's IPL (MPAL v1.1, CRC32 `667D0B64`, libretro's `gc-pal-11.bin`) is an NTSC one to Dolphin (`Boot.cpp`), so it goes to `GC/USA` and `GC/JAP`, not `GC/EUR`.
 
 | File | Size | SHA-1 / check | MD5 | Listed | How | Installed to |
 |---|---|---|---|---|---|---|
 | `IPL.bin` Europe v1.2 | 2 MB | `80b8744ff5e43585392f55546bd03a673d11ef5f` | `db92574caab77a7ec99d4605fd6f2450` | no | Put it anywhere in the folder you pick (any name) | Dolphin `GC/EUR/IPL.bin` |
-| `IPL.bin` Europe v1.1 | 2 MB | `f3cd0c7c61cbcefa85e7de3aff4cfa50bc508714` | `339848a0b7c2124cf155276c1e79cbd0` | no | Put it anywhere in the folder you pick (any name) | Dolphin `GC/EUR/IPL.bin` |
 | `IPL.bin` Europe v1.0 | 2 MB | `f27c63e5394e2fd1606f70df004c4fc2d6027700` | `0cdda509e2da83c85bfe423dd87346cc` | no | Put it anywhere in the folder you pick (any name) | Dolphin `GC/EUR/IPL.bin` |
 | `IPL.bin` NTSC v1.2 (USA, Japan) | 2 MB | `ef9194ab4804aa0aa8540d846caf291b28331165` | `b17148254a5799684c7d783206504926` | no | Put it anywhere in the folder you pick (any name) | Dolphin `GC/USA/IPL.bin`; Dolphin `GC/JAP/IPL.bin` |
 | `IPL.bin` NTSC v1.1 (USA, Japan) | 2 MB | `239eacd86527ff9a75aeb7282da65797baeef010` | `019e39822a9ca3029124f74dd4d55ac4` | no | Put it anywhere in the folder you pick (any name) | Dolphin `GC/USA/IPL.bin`; Dolphin `GC/JAP/IPL.bin` |
 | `IPL.bin` NTSC v1.0 (USA, Japan) | 2 MB | `a1837968288253ed541f2b11440b68f5a9b33875` | `fc924a7c879b661abc37cec4f018fdf3` | no | Put it anywhere in the folder you pick (any name) | Dolphin `GC/USA/IPL.bin`; Dolphin `GC/JAP/IPL.bin` |
+| `IPL.bin` Brazil (MPAL) v1.1 | 2 MB | `f3cd0c7c61cbcefa85e7de3aff4cfa50bc508714` | `339848a0b7c2124cf155276c1e79cbd0` | no | Put it anywhere in the folder you pick (any name) | Dolphin `GC/USA/IPL.bin`; Dolphin `GC/JAP/IPL.bin` |
+| `IPL.bin` Any other GameCube IPL (checked by its header) | 2 MB | recognised by its contents |  | no | Put it anywhere in the folder you pick (any name) | Dolphin `GC/EUR/IPL.bin` (a PAL one); Dolphin `GC/USA/IPL.bin` and `GC/JAP/IPL.bin` (any other) |
 | `dsp_rom.bin` DSP ROM | 8 KB | matched by name and size |  | no | Must keep this exact name | Dolphin `GC/dsp_rom.bin` (only if none there) |
 | `dsp_coef.bin` DSP coefficients | 4 KB | matched by name and size |  | no | Must keep this exact name | Dolphin `GC/dsp_coef.bin` (only if none there) |
 
@@ -1075,7 +1083,9 @@ Emulators: MAME4droid 2024 (not included; install it yourself). Required (not li
 
 ### Xbox
 
-Emulators: hakuX. Optional (not listed in setup). Not needed to play: hakuX runs games without them. Only used to bring saves from your own Xbox or from xemu into hakuX.
+Emulators: hakuX. Optional (not listed in setup). Not needed to play: hakuX runs games without them. The BIOS, MCPX and EEPROM only bring saves from your own Xbox or from xemu into hakuX; your own dashboard (5960) only makes Xbox Live accounts.
+
+hakuX's core needs no BIOS, MCPX ROM or hard disk image (its README). It reads the three console files from `files/console` only to sign saves brought in from a console or xemu. Its emulated hard disk is folders, not an image: `files/native/hdd/Partition<n>`, the C: drive being `Partition2`. The dashboard is your own Xbox's C: drive files (dashboard 5960: `xboxdash.xbe`, `xboxdashdata.<version>`, `xodash`, `fonts`, ...); hakuX has none and needs it only to make or recover Xbox Live (Insignia) accounts. Put them in the folder you pick as a zip (as hakuX's own Library > Dashboard button takes it) or as a folder of their own, any name, never loose in the chosen folder itself. Thimsy OS copies the tree under the shallowest `xboxdash.xbe` into C:, only when C: has no `xboxdash.xbe` yet, with names matched in any case to what is there. An `xboxdash.xbe` without its `xboxdashdata` folder is not installed. An xemu hard disk image (`xbox_hdd.qcow2`) is not taken apart: import it with hakuX's own hard disk import, which replaces the whole disk, saves included. xemu's free prebuilt image has no official dashboard anyway.
 
 | File | Size | SHA-1 / check | MD5 | Listed | How | Installed to |
 |---|---|---|---|---|---|---|
@@ -1087,6 +1097,7 @@ Emulators: hakuX. Optional (not listed in setup). Not needed to play: hakuX runs
 | `flash.bin` BIOS (256 KB flash) | 256 KB | matched by name and size |  | no | Must keep this exact name | hakuX `console/bios.bin` (only if none there) |
 | `flash.bin` BIOS (1 MB flash) | 1 MB | matched by name and size |  | no | Must keep this exact name | hakuX `console/bios.bin` (only if none there) |
 | `eeprom.bin` EEPROM | 256 bytes | matched by name and size |  | no | Must keep this exact name | hakuX `console/eeprom.bin` (only if none there) |
+| `xboxdash.xbe` Dashboard (a zip or folder of its files) | any size | recognised by its contents |  | no | A zip or folder holding xboxdash.xbe and its xboxdashdata folder; installed only when hakuX has no dashboard | hakuX `files/native/hdd/Partition2` (C:) (only if it has no dashboard) |
 
 ## Where each emulator's files go
 
@@ -1102,6 +1113,7 @@ Emulators: hakuX. Optional (not listed in setup). Not needed to play: hakuX runs
 | ScummVM | ScummVM's extra path (if unset: its app folder, files/extra, set as the extra path) | unchanged |
 | Azahar | Azahar's folder (only when one has been chosen in Azahar) | microSD card/emulator_config/azahar |
 | hakuX | hakuX's app folder, files/console | unchanged |
+| hakuX | hakuX's app folder, files/native/hdd/Partition2 (the emulated C: drive) | unchanged |
 | Vita3K | installed by Vita3K itself into its memory card folder (pref-path) | microSD card/emulator_config/vita3k (moves with Vita3K's memory card) |
 | SeedlessDS | SeedlessDS's app folder, files/SeedlessDS/system | unchanged |
 | MAME4droid 2024 | Internal storage/Android/data/com.seleuco.mame4d2024/files/roms | unchanged |
