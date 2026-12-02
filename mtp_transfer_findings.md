@@ -135,4 +135,5 @@ that ends on a packet boundary.
   branch runs in the same process and needs nothing from it.
 - Order: build 44 merges this branch before sdcard-speed. Until sdcard-speed
   is in, the card is mounted group media_rw, the access check fails and MTP
-  stays on `/storage/<card>` as in build 43 (mtpdata-1).
+  stays on `/storage/<card>` as in build 43 (mtpdata-1). sdcard-speed is now
+  merged too, so build 44's MTP goes direct (sdcardspeed-5).

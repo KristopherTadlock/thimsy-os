@@ -344,6 +344,7 @@ The design is in mtp_transfer_findings.md. These are the points the build 44 mer
 - mtpdata assumes the card mounted with group sdcard_rw (1015) and mask 0007, which sdcard-speed's vold change makes. test44 takes mtpdata after mtpfreeze and before sdcard-speed, so for one merge the stock mount (root:media_rw 0770, group 1023) is in.
 - Checked: `MtpStorage.chooseFilePath` uses `/mnt/media_rw/<card>` only when `persist.gammaos.mtp.direct` is not false and `Os.stat` and `Os.access(R_OK | W_OK | X_OK)` on it succeed. `android.process.media` holds 1015 and 1077, not 1023, so on the stock mount `access` fails with EACCES and MTP keeps `/storage/<card>`. `toMediaStorePath` is then the identity, `renameInMediaStore` does nothing and the extra scans after a failed send or delete are skipped (`isDirectPath` false), which is build 43's behaviour. Internal storage is never direct.
 - So nothing depends on the order: without sdcard-speed MTP works as in build 43, with it MTP goes direct. sdcard-speed's merge must keep the visible card's group at sdcard_rw (not media_rw) for MTP to go direct.
+- Settled at the sdcard-speed merge: test44 now mounts the visible card with group sdcard_rw and mask 0007 (sdcardspeed-1), so MTP goes direct.
 - To change: `chooseFilePath` in MtpStorage.java; the kill switch `persist.gammaos.mtp.direct`.
 
 ### mtpdata-2: Nano's MTP host checks see the card's own mount (the merge with mtpproc and mtpfreeze)
@@ -468,6 +469,40 @@ Test 43 finding: "The dock needs its own charger" showed for only about 5 s (300
 - NanoFileJob.cpp, NanoMenuOverlay.cpp, NanoMenuPS3Folder.cpp, NanoMenuScraper.cpp, NanoMenuSystem.cpp and NanoSdMove.cpp pass Nano's AOSP clang command (`-fsyntax-only`) with no error or warning. NanoMenu.cpp has only its 3 old warnings. NanoMoveGate_test.cpp passes with `-Wall -Wextra -Werror`, the e2e test with `-Wall -Werror`.
 - i18n_check.py: only its old failure ("panel" in NanoMenuMonitorMode.cpp), not from this item.
 - Not run: the AOSP unit test module and anything on a Cube (TODO.md).
+
+## sdcardspeed: emulators write the card's own mount, not FUSE (owner decision "B: card only"; TODO.md, "Emulators on the card's own mount (build 44)"; sdcard_speed_findings.md)
+
+With hakuX's hard disk on the card, Fable hung on its first boot. While the card wrote, a file create through MediaProvider's FUSE waited up to 6.5 s, and hakuX makes its file calls on the emulated CPU's thread. On the card's own mount (`/mnt/media_rw/<id>`) the same create took about 6 ms. The measurements and the device steps are in sdcard_speed_findings.md.
+
+### sdcardspeed-1: the card's files get group sdcard_rw, not media_rw
+- Chosen (owner, "B: card only"): vold mounts a visible exFAT, NTFS or FAT card with group sdcard_rw (1015), mode 0770, instead of media_rw (1023). ext4, f2fs and iso9660 are unchanged. A card apps cannot see keeps external_storage.
+- Not chosen: giving the emulators media_rw, which also opens internal storage below FUSE (`/data/media/0`), every other app's `Android/data` included. Nor a card mounted for group everybody (every app on the raw card).
+- To change: `visibleGid` in system/vold/model/PublicVolume.cpp.
+
+### sdcardspeed-2: only the shipped emulators get sdcard_rw and external_storage
+- Chosen: `ProcessList.startProcessLocked` adds both groups for a package on `PACK_IN_EMULATORS` (`NanoPermGrantBridge.isPackInEmulator`). external_storage opens `/mnt/media_rw` (`root:external_storage` 0750). Never media_rw.
+- Known: nothing filters paths on the card's own mount. These emulators can reach the whole card there, including other apps' `Android/data` on the card and a "Nano Backup" folder on the card, which MediaProvider's storage denylist (ThimsyStorageDenylist) refuses them through FUSE. Internal storage keeps the denylist. sdcard_speed_findings.md ("Checks: who else uses the card") weighs this against the All files access they already have.
+- To change: the `isPackInEmulator` block in ProcessList.java.
+
+### sdcardspeed-3: Nano's links name the card's own mount when the card allows it
+- Chosen: Dolphin's moved folders and hakuX's `native` folder link to `/mnt/media_rw/<id>/emulator_config/...` when the card root has group 1015 with group rwx and SELinux is not enforcing (`sdDirectOk` in NanoSdMove.cpp). Otherwise they link to `/storage/<id>/...` as before. Move Emulator Files makes new links that way (`addLinked`, the look after a game included). Every settings sync for the card puts existing links in the form the card allows before an emulator starts (`emuCardLinksForm`). The link readers (`cardEmulatorFolder`, `isCardEmulatorFolder`) take both forms. The other emulators keep `/storage/<id>/emulator_config` in their settings.
+- To change: `sdDirectOk` and `sdLinkTarget` in NanoSdMove.cpp.
+
+### sdcardspeed-4 (the build 44 merge): Syncthing keeps the card
+- Found at the merge: the Syncthing service runs as system with the groups system, media_rw, external_storage and inet, and syncs a card folder on the card's raw mount (`/mnt/media_rw/<id>`, `canonicalFolderPath`). With the card's files in group sdcard_rw it would have lost every folder on the card.
+- Fixed at the merge: `external/gammaos-syncthing/syncthing.rc` adds sdcard_rw to the service's groups, and its README says so. sdcard_rw opens nothing else on the device (sdcard_speed_findings.md).
+- Checked at the merge: the other services that hold media_rw (gammaos-sharefs, gammaos-ota, gsid, update_engine, the nano_cache services, Nano and its scrape service) run as root, so the card's group does not matter to them. Nano also holds sdcard_rw. surfaceflinger does not use the card.
+- To change: the `group` line of syncthing.rc.
+
+### sdcardspeed-5 (the build 44 merge): the other card branches
+- mtpdata: the visible card is now group sdcard_rw with mask 0007, which `android.process.media` holds, so MTP's access check passes and MTP uses `/mnt/media_rw/<card>` (mtpdata-1 settled).
+- sdmovegate: NanoSdMove.cpp was the only AOSP file both sides changed, and it merged with no conflict. The quiet move after a game goes through `addLinked`, so its links take the direct form too. The card wait before a launch (sdmovegate-5) still waits for `/storage/<card>/emulator_config`. That comes after the raw mount the direct links need, so it covers them.
+- biosfix (not merged yet): its `throughMoveLinks` and `isCardMoveFolder` already take both `/storage/<card>/emulator_config` and `/mnt/media_rw/<card>/emulator_config`, so it needs no change for the direct links.
+
+### sdcardspeed-checks: what was checked here
+- The branch's host tests: `EmuSync.CardPathForms` and `EmuSync.ALinkToACardThatIsOutInEitherForm` (NanoEmuSync_test.cpp), and `MoveLinksLeadOnlyToTheCardsEmulatorFolders` in NanoButtonMapReaders_test.cpp, which now follows a link to the card's own mount.
+- At the merge: `git apply --cached` of the merged patch on BASE gives exactly the merged tree. ProcessList.java and NanoPermGrantBridge.java compile with javac against the built jars (with libcore's core-oj in java.base for `FileDescriptor.getInt$`, which the tree before the merge needs too). NanoSdMove.cpp, NanoEmuSync.cpp, NanoHotkeys.cpp and NanoButtonMapReaders.cpp pass Nano's AOSP clang command (`-fsyntax-only`) with no error or warning. PublicVolume.cpp passes clang `-fsyntax-only` with Nano's device flags and vold's include dirs (not vold's exact flags), with no error or warning.
+- Not run: an AOSP build and anything on a Cube (TODO.md).
 
 ## menusleep: the screen timeout on Nano's menu (owner decision 2026-12-01; TODO.md, "The menu's screen timeout (build 44)")
 
