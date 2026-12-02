@@ -48,12 +48,11 @@
 # EDID_1440=0 (with SYSTEM_IMG) gives vendor_dlkm build 43's module (47ad1bd2;
 # f9a237f2 with REFRESH_MODES=1): the 2560x1440 mode at the mode table's own
 # timing (59.93 Hz, 297 MHz). Unset, the default, follows sprd_drm.py's
-# EDID1440 (on for the build 44 test): a 2560x1440 at about 60 Hz the
+# EDID1440 (on by default in build 44): a 2560x1440 at about 60 Hz the
 # monitor's EDID lists, when the Cube can drive it, else the table's timing.
-# That module has not run on a Cube, so its build is named
-# ..._v1.0a_EDID1440.pac, with EDID1440 after the release name in Settings and
-# Nano's Quick Menu, as REFRESH_MODES=1's is. The log names the module the
-# build must write (both switches decide it).
+# It is the default, so its build keeps the release's name (no _EDID1440), and
+# so does an EDID_1440=0 build. The log names the module the build must write
+# (both switches decide it).
 #
 # DOCK_FIX=1, the default, patches the board overlay in dtbo (DTBO and DTBO_B)
 # so a powered USB-C dock can charge the RG Cube and drive its HDMI and USB at
@@ -182,7 +181,7 @@ esac
 # 297 MHz: build 43's module, sprd_drm.py's TABLE1440_SHA256). 1 keeps a 2560x1440 at about 60 Hz
 # that the monitor's EDID lists instead, when the Cube can drive it (sprd_drm.py's EDID1440,
 # display_modes_plan.md section 10; not run on a Cube yet). Unset, the default, follows EDID1440,
-# which is on for the build 44 test. Without SYSTEM_IMG (no mode table) it changes nothing.
+# which is on by default in build 44. Without SYSTEM_IMG (no mode table) it changes nothing.
 EDID_1440="${EDID_1440:-}"
 case "$EDID_1440" in
   "") unset THIMSY_DP_EDID1440 ;;
@@ -204,14 +203,9 @@ r = sys.argv[2]; sys.exit(0 if r == "1" or (r == "" and sprd_drm.REFRESH) else 1
   export THIMSY_BUILD_VERSION="Thimsy_OS_v$VERSION$VARIANT"
   export THIMSY_RELEASE="${THIMSY_RELEASE:+$THIMSY_RELEASE }REFRESH"
 fi
-# EDID1440's module has not run on a Cube, so its firmware is named the same way: "_EDID1440" and
-# "EDID1440" (OWNER_DECISIONS_44.md edid1440-3). An EDID_1440=0 build keeps the release's name.
-if [[ -n "${SYSTEM_IMG:-}" ]] && python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import sprd_drm
-e = sys.argv[2]; sys.exit(0 if e == "1" or (e == "" and sprd_drm.EDID1440) else 1)' "$ROOT/scripts" "$EDID_1440"; then
-  VARIANT+="_EDID1440"
-  export THIMSY_BUILD_VERSION="Thimsy_OS_v$VERSION$VARIANT"
-  export THIMSY_RELEASE="${THIMSY_RELEASE:+$THIMSY_RELEASE }EDID1440"
-fi
+# EDID1440 is build 44's default, so EDID_1440 never changes the firmware's name: no "_EDID1440" and
+# no "EDID1440" after the release name (OWNER_DECISIONS_44.md edid1440-3). The log line below names
+# the module either way.
 # The vendor_dlkm module the build must write, from both switches (sprd_drm.release_choice).
 if [[ -n "${SYSTEM_IMG:-}" ]]; then
   dp_sha="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import sprd_drm

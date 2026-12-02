@@ -1095,12 +1095,11 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
 - `EDID_1440=0` (with `SYSTEM_IMG`) gives the DisplayPort driver's 2560x1440
   the mode table's own timing again (59.93 Hz, 297 MHz: build 43's module,
   `TABLE1440_SHA256` in `scripts/sprd_drm.py`, `47ad1bd2...`). Unset, the
-  default, follows `EDID1440`, which is on for the build 44 test
+  default, follows `EDID1440`, which is on by default in build 44
   (`807b35cb...`): a 2560x1440 at 59 to 61 Hz that the monitor's EDID lists is
   used instead, when the Cube can drive it. It has not run on an RG Cube yet
-  (TODO.md, 1440p from the EDID (build 44 test)), so that build is named
-  `..._EDID1440.pac`, with EDID1440 after the release name, as a
-  `REFRESH_MODES=1` build is; an `EDID_1440=0` build keeps the release's name.
+  (TODO.md, 1440p from the EDID (build 44 test)). It is the default, so the
+  build keeps the release's name, with or without `EDID_1440=0`.
   With `REFRESH_MODES=1` the pins are `REFRESH_SHA256` and
   `REFRESH_TABLE1440_SHA256`. The build log names the module it must write.
 - `PR_SWAP=1` (with `SYSTEM_IMG` and `DOCK_FIX=1` only) adds the

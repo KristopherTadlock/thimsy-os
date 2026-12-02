@@ -69,10 +69,11 @@ Where a fix, a request or a plan left a decision open, build 44 uses the option 
 - Chosen: not added. The Dell's 3440x1440 at 59.97 Hz needs 319.75 MHz. That is above 299 MHz, where the driver sends a bypass mode as YCbCr 4:2:0 (the 4K60 video path), so it can't run as RGB; no mode wider than 2560 but 3840x2160 has run in bypass; and its pixel PLL rate (1438.9 MHz) is not 2673 MHz, the only rate that has given a picture. Its 49.99 Hz timing (265.25 MHz) is under 297 MHz, but 3440 is a width bypass has never run, its clock needs a pixel PLL rate other than 2673 MHz too, and it is not 60 Hz. Auto already runs a 3440x1440 panel at 2560x1440 (autores).
 - To change: a 3440-wide record or pick would need a working pixel PLL rate other than 2673 MHz first, then its own device test.
 
-### edid1440-3: on by default in the build 44 test
+### edid1440-3: on by default in build 44
 - Request: "this becomes the default behaviour for the release driver only if it is safe; for this TEST build it may be the default."
-- Chosen: `EDID1440 = True` in this branch, so the test build has it without a switch. vendor_dlkm's module is `807b35cb...` (`RELEASE_SHA256`). It has not run on a Cube, so it is not known to be safe yet. So that build is named `..._EDID1440.pac`, with "EDID1440" after the release name in Settings and Nano's Quick Menu, as a `REFRESH_MODES=1` build is; it never replaces the release's .pac. An `EDID_1440=0` build keeps the release's name.
-- To change: build with `EDID_1440=0` (build.sh, passed through by build_144.sh) for build 43's module (`47ad1bd2...`, `TABLE1440_SHA256`), or set `EDID1440 = False` in scripts/sprd_drm.py to make that the default. Decide before the release, after TODO.md "1440p from the EDID (build 44 test)". If EDID1440 becomes the release's, drop the `_EDID1440` name in build.sh too.
+- Chosen: `EDID1440 = True` in this branch, so the test build has it without a switch. vendor_dlkm's module is `807b35cb...` (`RELEASE_SHA256`). It has not run on a Cube, so it is not known to be safe yet.
+- Owner (2026-12-01, build 44 approval): EDID1440 is on by default in build 44, and the build is not named `_EDID1440`. So build.sh adds no `_EDID1440` to the .pac's name and version and no "EDID1440" after the release name. An `EDID_1440=0` build keeps the release's name too; the build log names the module.
+- To change: build with `EDID_1440=0` (build.sh, passed through by build_144.sh) for build 43's module (`47ad1bd2...`, `TABLE1440_SHA256`), or set `EDID1440 = False` in scripts/sprd_drm.py to make that the default. Decide before the release, after TODO.md "1440p from the EDID (build 44 test)".
 
 ### edid1440-4: the H27S17 changes too
 - Chosen: the rule is the same for every monitor, so the H27S17, which shows a picture at the table's timing today, gets its own 241.5 MHz timing. That timing runs the pixel PLL at 2173.5 MHz, a rate that has never given a picture on a Cube. The driver can't tell from an EDID whether a monitor would take the table's timing.
@@ -87,3 +88,10 @@ Where a fix, a request or a plan left a decision open, build 44 uses the option 
 - Chosen: no change. The driver gives the mode vrefresh 60 and the composer reports that integer, so Android sees 2560x1440 at 60 Hz either way. Auto, the kept mode per monitor (`2560x1440@60`), Output Resolution's one 2560 x 1440 entry and the single-layer rule for modes wider than 1920 behave as before.
 - Please check: the driver already gave the Dell only one 2560x1440 mode; this change picks its timing. Output Resolution still shows two rows that name 1440p on a 1440p monitor: "Auto (2560 x 1440)" and "2560 x 1440 (native)". If those two rows were what "a single 1440p option" meant, that needs a Nano change too (for example, no size in Auto's row when it is the native entry's). Not made here.
 - To change: nothing to change unless the composer's exact-rate patch (refresh_matching_plan.md phase 7) is applied; then Android would see 59.95 Hz, which still counts as 60 within 1 Hz.
+
+## merge: the build 44 merge (scrape-skip, edid1440, dualswitch on nano-144 6e8b2f3)
+
+### merge-1: an EDID_1440=0 build has no marker either
+- Owner (2026-12-01): EDID1440 is on by default in build 44, and the build is not named `_EDID1440` (edid1440-3).
+- Chosen: build.sh no longer changes the name for EDID_1440 at all. A build with `EDID_1440=0` (build 43's 2560x1440 timing) also keeps the release's name. The build log line names the module either way ("DisplayPort driver in vendor_dlkm: 47ad1bd2 ...").
+- To change: add a `VARIANT+="_TABLE1440"` block for `EDID_1440=0` in build.sh, after the REFRESH block.

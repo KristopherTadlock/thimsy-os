@@ -387,21 +387,21 @@ class Edid1440(util.TestCase):
                     self.assertIn("edid1440=True) no longer gives the release's module", str(e.exception.code))
 
     def test_build_name_and_log(self):
-        """EDID1440's module has not run on a Cube, so build.sh names its build as REFRESH_MODES=1's:
-        "_EDID1440" in the .pac's name and version, "EDID1440" after the release name; EDID_1440=0
-        keeps the release's. Both switches are read before the build names the module it must write,
-        and that name is release_choice's, the pin patch_release holds the module to."""
+        """EDID1440 is build 44's default (owner, 2026-12-01; edid1440-3), so build.sh never names a
+        build after it: no "_EDID1440" in the .pac's name and version, no "EDID1440" after the release
+        name, with EDID_1440 unset, 1 or 0. Both switches are read before the build names the module it
+        must write, and that name is release_choice's, the pin patch_release holds the module to."""
         text = util.slurp(util.SCRIPTS + "/build.sh", text=True)
+        self.assertTrue(sprd_drm.EDID1440)
         edid = text.index('EDID_1440="${EDID_1440:-}"')
         refresh = text.index('REFRESH_MODES="${REFRESH_MODES:-}"')
-        named = text.index('  VARIANT+="_EDID1440"\n  export THIMSY_BUILD_VERSION="Thimsy_OS_v$VERSION$VARIANT"\n'
-                           '  export THIMSY_RELEASE="${THIMSY_RELEASE:+$THIMSY_RELEASE }EDID1440"\n')
-        self.assertIn('e = sys.argv[2]; sys.exit(0 if e == "1" or (e == "" and sprd_drm.EDID1440) else 1)\' '
-                      '"$ROOT/scripts" "$EDID_1440"; then\n', text)
+        self.assertNotIn('VARIANT+="_EDID1440"', text)
+        self.assertNotIn("}EDID1440", text)
+        self.assertNotIn('"$EDID_1440"; then', text)
+        self.assertNotIn("EDID", "".join(re.findall(r'VARIANT\+="[^"]*"', text)))
         log = text.index("print(sprd_drm.release_choice(True)[3][:8])")
         self.assertLess(max(edid, refresh), text.index('  VARIANT+="_REFRESH"'))
-        self.assertLess(text.index('  VARIANT+="_REFRESH"'), named)
-        self.assertLess(named, log)
+        self.assertLess(text.index('  VARIANT+="_REFRESH"'), log)
         self.assertLess(log, text.index('pac="$OUT/RG_Cube_Thimsy_OS_v$VERSION$VARIANT.pac"'))
         self.assertNotIn("REFRESH_SHA256[:8]", text)
         env = {k: v for k, v in os.environ.items() if k not in ("THIMSY_DP_REFRESH", "THIMSY_DP_EDID1440")}
