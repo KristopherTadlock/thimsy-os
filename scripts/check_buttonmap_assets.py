@@ -9,7 +9,7 @@ Nano reads the pad specs, the RetroPad tables and the browser controls from
 and the button map's chord moves to the wrong button; without the rest the map has nothing to draw.
 
 --arcade checks the image the mods made instead (build.sh runs it after them): it must also carry
-the arcade cores' per-game tables in /system/etc/nano_xmb/buttonmap/arcade, each table
+the arcade cores' per-game tables in /system/etc/nano_xmb/buttonmap/arcade, each table and licence
 mods/buttonmap-arcade holds (51-buttonmap-arcade.sh installs them). Without them every arcade game
 shows the generic row.
 
@@ -32,9 +32,10 @@ ARCADE_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mod
 
 
 def arcade_tables(src=ARCADE_SRC):
-    """The table names mods/buttonmap-arcade holds (what 51-buttonmap-arcade.sh installs)."""
+    """The file names mods/buttonmap-arcade holds (what 51-buttonmap-arcade.sh installs): the tables,
+    and the licence texts that must sit beside them (LICENSE.fbneo.txt beside fbneo.tsv, D4)."""
     try:
-        return sorted(n for n in os.listdir(src) if n.endswith(".tsv"))
+        return sorted(n for n in os.listdir(src) if n.endswith(".tsv") or re.fullmatch(r"LICENSE\.\w+\.txt", n))
     except OSError:
         return []
 

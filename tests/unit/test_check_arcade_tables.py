@@ -1,0 +1,87 @@
+"""The arcade tables' drift guard (arcade_controls_plan.md §9): check_arcade_tables.py fails the build
+(mods/10-update-emulators.sh) when a shipped arcade core's lock hash, or its shipped .so's size or
+SHA-256, is not what its table was made from, unless ALLOW_STALE=1; and it tells refresh_cores.sh which
+tables a lock refresh made stale."""
+import hashlib
+import os
+
+from tests import util
+
+cat = util.load_script("check_arcade_tables")
+
+SO = b"\x7fELF fake core"
+
+
+def table(core, lock, size, so_sha="-"):
+    return ("#core\t%s\n#lockSha256\t%s\n#soSize\t%s\n#soSha256\t%s\n#layout\tstd\tb,a\nsf2\t-\tstick\n"
+            % (core, lock, size, so_sha))
+
+
+class Guard(util.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.lock = self.write("lock", "# nightlies of x\nfbneo_libretro_android.so.zip  %s  u\n"
+                                       "mamearcade_libretro_android.so.zip  %s  u\n" % ("a" * 64, "b" * 64))
+        self.tables = self.path("tables")
+        os.makedirs(self.tables)
+        self.cores = self.path("cores")
+        os.makedirs(self.cores)
+        self.write("cores/fbneo_libretro_android.so", SO)
+        self.write("cores/mamearcade_libretro_android.so", SO)
+        self.write("tables/fbneo.tsv", table("fbneo", "a" * 64, len(SO), hashlib.sha256(SO).hexdigest()))
+        self.write("tables/mame.tsv", table("mamearcade", "b" * 64, len(SO)))
+
+    def run_guard(self, *extra, env=None):
+        return util.run_script("check_arcade_tables", self.lock, self.tables, "--cores", self.cores, *extra,
+                               env=dict(os.environ, **(env or {})))
+
+    def test_matching_tables_pass(self):
+        self.assertEqual([], cat.problems(self.lock, self.tables, self.cores))
+        self.assertIn("match the shipped cores", self.assertOk(self.run_guard()).stdout)
+
+    def test_another_core_zip_fails_unless_allow_stale(self):
+        self.write("tables/mame.tsv", table("mamearcade", "c" * 64, len(SO)))
+        self.assertFails(self.run_guard(), "mame.tsv was made for mamearcade " + "c" * 64, "ALLOW_STALE=1")
+        proc = self.assertOk(self.run_guard(env={"ALLOW_STALE": "1"}))
+        self.assertIn("shipped anyway (ALLOW_STALE=1)", proc.stderr)
+
+    def test_the_shipped_so_must_be_the_headers(self):
+        self.write("tables/mame.tsv", table("mamearcade", "b" * 64, len(SO) + 1))
+        self.assertFails(self.run_guard(), "the shipped one is %d" % len(SO))
+        self.write("tables/mame.tsv", table("mamearcade", "b" * 64, len(SO)))
+        self.write("tables/fbneo.tsv", table("fbneo", "a" * 64, len(SO), "0" * 64))
+        self.assertFails(self.run_guard(), "fbneo.tsv: the shipped .so's SHA-256")
+        # "-" (not read from the core zip yet) checks the size only.
+        self.write("tables/fbneo.tsv", table("fbneo", "a" * 64, len(SO), "-"))
+        self.assertOk(self.run_guard())
+
+    def test_a_core_the_image_does_not_ship_is_not_checked(self):
+        self.write("tables/mame.tsv", table("mamearcade", "c" * 64, len(SO)))
+        self.assertOk(self.run_guard("--shipped", "fbneo,snes9x"))
+        self.assertFails(self.run_guard("--shipped", "fbneo,mamearcade"), "mame.tsv")
+
+    def test_a_table_without_headers_fails(self):
+        self.write("tables/bad.tsv", "sf2\t-\tstick\n")
+        self.assertFails(self.run_guard(), "bad.tsv: no #core or #lockSha256 header")
+
+    def test_remind_lists_the_changed_arcade_cores_and_never_fails(self):
+        old = self.write("old.lock", "fbneo_libretro_android.so.zip  %s  u\n"
+                                     "mamearcade_libretro_android.so.zip  %s  u\n" % ("a" * 64, "9" * 64))
+        proc = self.assertOk(util.run_script("check_arcade_tables", self.lock, self.tables, "--remind", old))
+        self.assertIn("mamearcade changed in the lock", proc.stdout)
+        self.assertIn("merge.py mamearcade", proc.stdout)
+        self.assertNotIn("fbneo changed", proc.stdout)
+
+    def test_the_build_and_the_refresh_call_it(self):
+        build = util.slurp(os.path.join(util.MODS, "10-update-emulators.sh"), text=True)
+        self.assertIn('scripts/check_arcade_tables.py" "$LOCK" "$MODS/buttonmap-arcade"', build)
+        self.assertIn('--cores "$cores_dir" --shipped "$shipped_cores"', build)
+        # After the cores are in place, before the payload is repacked.
+        self.assertLess(build.index("check_arcade_tables.py"), build.index("tar_to_payload"))
+        self.assertGreater(build.index("check_arcade_tables.py"), build.index('install -m 600 "$work/cores/$core" "$so"'))
+        refresh = util.slurp(os.path.join(util.SCRIPTS, "refresh_cores.sh"), text=True)
+        self.assertIn('--remind "$old_lock"', refresh)
+
+    def test_the_committed_tables_are_the_locks(self):
+        lock = os.path.join(util.MODS, "retroarch-cores.lock")
+        self.assertEqual([], cat.problems(lock, os.path.join(util.MODS, "buttonmap-arcade")))

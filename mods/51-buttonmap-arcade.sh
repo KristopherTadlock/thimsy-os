@@ -41,10 +41,17 @@ for t in "${tables[@]}"; do
     fi
   fi
 done
+# FinalBurn Neo's data ships only with its licence beside it (decision D4: "You must include,
+# verbatim, the full text of this license").
+licences=("$SRC"/LICENSE.*.txt)
+if [[ -f "$SRC/fbneo.tsv" && ! -s "$SRC/LICENSE.fbneo.txt" ]]; then
+  echo "fbneo.tsv without LICENSE.fbneo.txt: FinalBurn Neo's data needs its licence beside it" >&2
+  exit 1
+fi
 
 sudo install -d -m 755 -o root -g root "$DEST"
 sudo setfattr -n security.selinux -v u:object_r:system_file:s0 "$DEST"
-for t in "${tables[@]}"; do
+for t in "${tables[@]}" "${licences[@]}"; do
   install_system_file "$t" "$DEST/$(basename "$t")"
 done
-echo "installed ${#tables[@]} arcade tables in /system/etc/nano_xmb/buttonmap/arcade"
+echo "installed ${#tables[@]} arcade tables and ${#licences[@]} licence in /system/etc/nano_xmb/buttonmap/arcade"

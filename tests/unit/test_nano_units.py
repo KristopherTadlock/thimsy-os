@@ -64,7 +64,8 @@ PLAIN = {
     # The button map's arcade tables (NanoButtonMapArcade, pure: drastic-nano and the Linux build share
     # it), on excerpts of mods/buttonmap-arcade written where nano_test_util.h finds them.
     "bmaparcade": (("NanoButtonMapArcade.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h",
-                    "test/fixtures/buttonmap/arcade/mame.tsv", "test/fixtures/buttonmap/arcade/mame2003_plus.tsv"),
+                    "test/fixtures/buttonmap/arcade/mame.tsv", "test/fixtures/buttonmap/arcade/mame2003_plus.tsv",
+                    "test/fixtures/buttonmap/arcade/fbneo.tsv"),
                    ("NanoButtonMapArcade.cpp",), "test/unit/NanoButtonMapArcade_test.cpp"),
     # D1's one-time MAME.opt migration (NanoRaConfig) and the ownership sidecar (NanoOwnedFiles).
     "mameprofiles": (("NanoJson.h", "NanoRaConfig.h", "NanoOwnedFiles.h", "test/unit/nano_test_fs.h",
@@ -237,18 +238,21 @@ class HostTests(util.TestCase):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_bmap_arcade(self):
-        """The arcade tables (all of test/unit/NanoButtonMapArcade_test.cpp, arcade_controls_plan.md phase
-        1): a binary search with bounded reads that follows one "=parent" step, refuses malformed and
+        """The arcade tables (all of test/unit/NanoButtonMapArcade_test.cpp, arcade_controls_plan.md phases
+        1-3): a binary search with bounded reads that follows one "=parent" step, refuses malformed and
         unsorted tables, a cut last line and an over-long one; the zip name as the key; and each core's
-        layout: MAME's button profiles on and off (sf2, kof98, samsho2, samsho4, mk2, tekken3, pacman),
-        MAME 2003-Plus's device types, FinalBurn Neo's (no .rmp is Classic)."""
+        layout: MAME's button profiles on and off (sf2, kof98, samsho2, samsho4, mk2, tekken3, pacman,
+        OutRun's gear on button 3 and its pedals), MAME 2003-Plus's device types, FinalBurn Neo's table per
+        device (no .rmp is Classic; sf2, kof98, mk, kinst, outrun, robotron); the label clean-up, the
+        extras, and the installed core's size against the table's."""
         proc = self.build_and_run_plain("bmaparcade")
         for name in ("ArcadeKey.NormalisesTheZipName", "ArcadeLookup.HitMissAndHeader",
                      "ArcadeLookup.CloneTakesItsParentsLine", "ArcadeLookup.ParentChainFollowedOneStepOnly",
                      "ArcadeLookup.MalformedLinesAreRefused", "ArcadeLookup.UnsortedTableIsRefused",
                      "ArcadeLookup.LastBlockIsClampedToTheFile", "ArcadeLookup.OverlongLineIsBounded",
                      "ArcadeLayout.MameProfilesOnAndOff", "ArcadeLayout.Mame2003PlusDeviceTypes",
-                     "ArcadeLayout.FbneoDevicesAndMacros", "ArcadeLayout.ClassWords"):
+                     "ArcadeLayout.FbneoDevicesAndMacros", "ArcadeLayout.ClassWords", "ArcadeLayout.FbneoTablePerDevice",
+                     "ArcadeLabel.CleanUp", "ArcadeLayout.ExtrasAndKeyboard", "ArcadeCore.MadeForAnotherCore"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_mame_profiles_once(self):

@@ -194,9 +194,9 @@ class OfflineMods(ModCase):
         base has no Nano and is left alone."""
         self.build(True)
         proc = self.assertOk(self.run_mod("51"))
-        self.assertIn("installed 2 arcade tables", proc.stdout)
+        self.assertIn("installed 3 arcade tables and 1 licence", proc.stdout)
         dest = f"{self.system}/etc/nano_xmb/buttonmap/arcade"
-        self.assertEqual(sorted(os.listdir(dest)), ["mame.tsv", "mame2003_plus.tsv"])
+        self.assertEqual(sorted(os.listdir(dest)), ["LICENSE.fbneo.txt", "fbneo.tsv", "mame.tsv", "mame2003_plus.tsv"])
         for name in os.listdir(dest):
             self.assertEqual(util.slurp(f"{dest}/{name}"), util.slurp(f"{util.MODS}/buttonmap-arcade/{name}"))
             self.assertIn(f"setfattr -n security.selinux -v u:object_r:system_file:s0 {dest}/{name}",
@@ -207,7 +207,7 @@ class OfflineMods(ModCase):
         os.makedirs(f"{mods}/buttonmap-arcade")
         os.makedirs(self.path("scripts"))
         for rel in ("mods/51-buttonmap-arcade.sh", "mods/buttonmap-arcade/mame.tsv", "mods/buttonmap-arcade/mame2003_plus.tsv",
-                    "scripts/modlib.sh"):
+                    "mods/buttonmap-arcade/fbneo.tsv", "mods/buttonmap-arcade/LICENSE.fbneo.txt", "scripts/modlib.sh"):
             self.write(rel, util.slurp(os.path.join(util.ROOT, rel)))
         text = util.slurp(f"{util.MODS}/retroarch-cores.lock", text=True).replace(
             "mamearcade_libretro_android.so.zip  6b7a", "mamearcade_libretro_android.so.zip  0000", 1)
@@ -220,6 +220,10 @@ class OfflineMods(ModCase):
         proc = util.run(["unshare", "-Ur"] + cmd, env=dict(env, ALLOW_STALE="1"))
         self.assertOk(proc)
         self.assertIn("installed anyway (ALLOW_STALE=1)", proc.stderr)
+        # FinalBurn Neo's table without its licence beside it (D4): refused.
+        os.remove(f"{mods}/buttonmap-arcade/LICENSE.fbneo.txt")
+        self.assertFails(util.run(["unshare", "-Ur"] + cmd, env=dict(env, ALLOW_STALE="1")),
+                         "fbneo.tsv without LICENSE.fbneo.txt")
         self.build(False)
         before = util.manifest(self.system)
         self.assertIn("skipping", self.assertOk(self.run_mod("51")).stdout)

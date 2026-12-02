@@ -129,6 +129,14 @@ for core in "${wanted[@]}"; do
 done
 echo "shipping ${#wanted[@]} RetroArch cores, $updated updated to the $(sed -n 's/^# nightlies of //p' "$LOCK") nightlies"
 
+# The drift guard (arcade_controls_plan.md §9): the Button Map's arcade tables (mods/buttonmap-arcade)
+# hold each shipped arcade core's button positions and names for the core zip they were made from.
+# A table whose #lockSha256 is not the lock's, or whose #soSize (#soSha256) is not the shipped .so's,
+# fails the build; ALLOW_STALE=1 ships it anyway, with a warning.
+shipped_cores="$(printf '%s\n' "${wanted[@]}" | sed 's/_libretro_android\.so$//' | paste -sd, -)"
+python3 -I "$MODS/../scripts/check_arcade_tables.py" "$LOCK" "$MODS/buttonmap-arcade" \
+  --cores "$cores_dir" --shipped "$shipped_cores"
+
 fetch_locked info.zip "$work/info.zip"
 unzip -oq "$work/info.zip" -d "$work/tree/$RA_DATA/info"
 # The PPSSPP core's assets are only kept, refreshed, when that core ships.

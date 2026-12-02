@@ -2504,7 +2504,7 @@ index 2ff1dad7970..89bb33a9256 100644
                      } else { close(fd); unlink(tmp.c_str()); }
                  }
 diff --git a/frameworks/base/cmds/gammaos-nano/Android.bp b/frameworks/base/cmds/gammaos-nano/Android.bp
-index 0f747c9a45c..d6efcac70cd 100644
+index 0f747c9a45c..591f7f50a18 100644
 --- a/frameworks/base/cmds/gammaos-nano/Android.bp
 +++ b/frameworks/base/cmds/gammaos-nano/Android.bp
 @@ -69,23 +69,31 @@ cc_binary {
@@ -2883,7 +2883,7 @@ index 0f747c9a45c..d6efcac70cd 100644
  // Source files shared with the drastic-nano binary. drastic-nano
  // reuses the DRM rendering stack, DrasticRunner lifecycle, and
  // FakeJNI shim from gammaos-nano; wrapping them in a filegroup lets
-@@ -573,5 +740,388 @@ filegroup {
+@@ -573,5 +740,390 @@ filegroup {
          "FakeJNI.cpp",
          "NanoJson.cpp",
          "NanoI18n.cpp",
@@ -2970,8 +2970,10 @@ index 0f747c9a45c..d6efcac70cd 100644
 +    ],
 +    data: [
 +        "test/fixtures/**/*",
-+        // NanoButtonMap_test loads the art catalogue and the RetroArch tables.
++        // NanoButtonMap_test loads the art catalogue and the RetroArch tables; the readers' test
++        // checks the arcade vocabulary (arcade_terms.txt) against uiStrings().
 +        "ps3xmb/buttonmap/*.json",
++        "ps3xmb/buttonmap/arcade_terms.txt",
 +        "ps3xmb/controllers/controllers.json",
 +        // NanoLaunch_test runs every bundled launch template through the old and new builders.
 +        "ps3xmb/daijishou/*.json",
@@ -10749,10 +10751,10 @@ index 410da3d52d9..b99ce1ded39 100644
          char mode[PROPERTY_VALUE_MAX] = {0};
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..54364bbb0c5
+index 00000000000..1757d063c17
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
-@@ -0,0 +1,1537 @@
+@@ -0,0 +1,1549 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11823,7 +11825,9 @@ index 00000000000..54364bbb0c5
 +        } else {
 +            const size_t colon = b.id.find(':');
 +            if (colon == std::string::npos) {
-+                row.consoleName = anchorName(b.id, dr, sa, b.name);
++                // A reader's own name for an anchor wins over the drawing's: the arcade layer's
++                // game names ("Weak Punch" on btn-1). No other reader names an anchor.
++                row.consoleName = b.name.empty() ? anchorName(b.id, dr, sa, b.id) : b.name;
 +            } else {
 +                const std::string base = b.id.substr(0, colon), dir = b.id.substr(colon + 1);
 +                std::string dn = dir;
@@ -12283,7 +12287,17 @@ index 00000000000..54364bbb0c5
 +        // the arcade layer (NanoButtonMapArcade): the badge's sources and the classes' words
 +        "MAME button profile", "Button profiles off (core option)", "Generic (game not in Thimsy's list)",
 +        "Light gun", "Steering wheel", "Spinner", "Trackball", "Twin stick", "Analog stick", "Needs a keyboard",
-+        "Not supported on a controller",
++        "Not supported on a controller", "FinalBurn Neo's layout for this game",
++        "Made for an earlier version of this core",
++        // arcade: the games' frequent button names (ps3xmb/buttonmap/arcade_terms.txt, written by the
++        // build repo's tools/arcade-inputs/merge.py terms; "Select", "Start", "Spinner", "Steering
++        // wheel", "Trackball" and "Trigger" are listed above). Other names stay in English.
++        "3x Kick", "3x Punch", "Accelerate", "Accelerator", "Attack", "Block", "Bomb", "Brake", "Brake Pedal",
++        "Coin", "Fierce Punch", "Fire", "Forward Kick", "Gas Pedal", "Gear", "Gear Shift", "Guard", "Gun X", "Gun Y",
++        "Jab", "Jab Punch", "Jump", "Kick", "Left/Right (Right Stick)", "Medium Kick", "Medium Punch", "Pedal",
++        "Punch", "Reload", "Rotate Left", "Rotate Right", "Roundhouse Kick", "Run", "Service", "Short Kick", "Shot",
++        "Special", "Stand", "Steering", "Stick", "Strong Kick", "Strong Punch", "Test", "Trackball X",
++        "Trackball Y", "Up/Down (Right Stick)", "Weak Kick", "Weak Punch",
 +    };
 +    return k;
 +}
@@ -12766,10 +12780,10 @@ index 00000000000..cdeacd2b592
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.cpp
 new file mode 100644
-index 00000000000..da1078797b8
+index 00000000000..61cb0213767
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.cpp
-@@ -0,0 +1,390 @@
+@@ -0,0 +1,446 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -13028,7 +13042,7 @@ index 00000000000..da1078797b8
 +std::string tableFor(const std::string& core) {
 +    if (core == "mamearcade") return "mame.tsv";
 +    if (core == "mame2003_plus") return "mame2003_plus.tsv";
-+    if (core == "fbneo") return "fbneo.tsv";   // phase 2
++    if (core == "fbneo") return "fbneo.tsv";
 +    return std::string();
 +}
 +
@@ -13134,7 +13148,8 @@ index 00000000000..da1078797b8
 +    for (const std::string& e : it->second) {
 +        const size_t eq = e.find('=');
 +        if (eq != std::string::npos) {
-+            if (eq > 0 && eq + 1 < e.size()) out.macro[e.substr(0, eq)] = e.substr(eq + 1);
++            const std::string text = cleanLabel(e.substr(eq + 1));
++            if (eq > 0 && !text.empty()) out.macro[e.substr(0, eq)] = text;
 +            continue;
 +        }
 +        k++;
@@ -13142,8 +13157,63 @@ index 00000000000..da1078797b8
 +        if (game.buttonsKnown && k > game.buttons) continue;
 +        if (!out.button.count(e)) out.button[e] = k;
 +    }
++    for (const std::string& e : game.extras) {
++        const size_t eq = e.find('=');
++        if (eq == std::string::npos) {
++            if (e == "keyboard") out.keyboard = true;
++            continue;
++        }
++        const std::string text = cleanLabel(e.substr(eq + 1));
++        if (eq > 0 && !text.empty()) out.extra[e.substr(0, eq)] = text;
++    }
 +    out.ok = true;
 +    return out;
++}
++
++std::string cleanLabel(const std::string& label) {
++    // Spaces collapsed and trimmed, control characters dropped.
++    std::string s;
++    for (char c : label) {
++        const unsigned char u = (unsigned char)c;
++        if (u < 0x20 || u == 0x7f || c == ' ') {
++            if (!s.empty() && s.back() != ' ') s += ' ';
++            continue;
++        }
++        s += c;
++    }
++    while (!s.empty() && s.back() == ' ') s.pop_back();
++    // The player prefixes: "P1 ", "1P ", and MAME 2003-Plus's "B1: " (a button number and a colon).
++    auto stripPrefix = [&s]() {
++        if (s.size() > 3 && (s[0] == 'P' || s[0] == 'p') && s[1] == '1' && s[2] == ' ') { s.erase(0, 3); return true; }
++        if (s.size() > 3 && s[0] == '1' && (s[1] == 'P' || s[1] == 'p') && s[2] == ' ') { s.erase(0, 3); return true; }
++        size_t i = 0;
++        if (s.size() > 3 && (s[0] == 'B' || s[0] == 'b')) {
++            i = 1;
++            while (i < s.size() && i < 4 && isdigit((unsigned char)s[i])) i++;
++            if (i > 1 && i + 1 < s.size() && s[i] == ':' && s[i + 1] == ' ') { s.erase(0, i + 2); return true; }
++        }
++        return false;
++    };
++    while (stripPrefix()) {}
++    if (s.size() > kMaxLabel) {
++        size_t n = kMaxLabel;
++        while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) n--;   // not inside a UTF-8 sequence
++        s.resize(n);
++        while (!s.empty() && s.back() == ' ') s.pop_back();
++    }
++    return s;
++}
++
++std::string gameLabel(const ArcadeGame& game, int k) {
++    if (k < 1 || (size_t)k > game.labels.size()) return std::string();
++    return cleanLabel(game.labels[(size_t)k - 1]);
++}
++
++bool madeForAnotherCore(const std::string& soPath, uint64_t soSize) {
++    if (soSize == 0 || soPath.empty()) return false;
++    struct stat st;
++    if (lstat(soPath.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return false;
++    return (uint64_t)st.st_size != soSize;
 +}
 +
 +std::string classWords(const std::string& cls) {
@@ -13162,10 +13232,10 @@ index 00000000000..da1078797b8
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.h
 new file mode 100644
-index 00000000000..4cd1180616c
+index 00000000000..4e30de821a5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.h
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,131 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -13208,6 +13278,7 @@ index 00000000000..4cd1180616c
 +constexpr size_t kBlock = 4096;            // each read
 +constexpr size_t kMaxHeader = 64u << 10;   // the header lines' bytes
 +constexpr uint64_t kMaxTable = 16u << 20;  // a larger file is not a table
++constexpr size_t kMaxLabel = 32;           // a game's button name, in bytes (cleanLabel)
 +
 +// The lower-cased file name of the ROM without folder and without ".zip" / ".7z" ("SF2.ZIP" ->
 +// "sf2"), as the arcade cores find the driver; "" when that is not a set name ([a-z0-9_], at most
@@ -13264,13 +13335,31 @@ index 00000000000..4cd1180616c
 +    bool ok = false;
 +    std::string name;                         // the header layout used
 +    std::map<std::string, int> button;        // RetroPad id -> game button (1-based)
-+    std::map<std::string, std::string> macro; // RetroPad id -> a macro ("ABC", "3xP")
++    std::map<std::string, std::string> macro; // RetroPad id -> a macro or button with no number ("ABC",
++                                              // "3x Punch", the Neo Geo's "Select"), cleaned
++    // The game's extras, cleaned: a RetroPad id ("r2") or an analog axis ("l_x", "r_y") -> what it
++    // does ("Accelerate", "Fire Left / Right"); for any device.
++    std::map<std::string, std::string> extra;
++    bool keyboard = false;                    // the game needs a keyboard (its "keyboard" extra)
 +};
 +// RetroPad -> game button for this core and setting: mamearcade by its button profiles option
 +// (on / off), mame2003_plus by its device type (1, 257, 513, 769; anything else is 1), fbneo by
-+// its device type (fbneoDevice). Only buttons 1..game.buttons when they are known.
++// its device type (fbneoDevice: 1, RetroArch's plain RetroPad when no .rmp sets one, and 5 are
++// Classic; 517 Modern; 261 the 6-Button Panel). Only buttons 1..game.buttons when they are known.
 +ArcadeLayout layoutFor(const ArcadeGame& game, const ArcadeHeader& header, const std::string& core,
 +                       int device, bool profilesOn);
++
++// A name as the panel shows it: "P1 " / "1P " and MAME 2003-Plus's "B1: " stripped, spaces trimmed
++// and collapsed, at most kMaxLabel bytes (cut at a character boundary, not inside a UTF-8
++// sequence); "" when nothing is left.
++std::string cleanLabel(const std::string& label);
++// Game button k's name (1-based), cleaned; "" when the table gives none.
++std::string gameLabel(const ArcadeGame& game, int k);
++
++// The table was made for another build of the core: the installed core at soPath is a regular file
++// whose size is not the header's #soSize. False when either is unknown (no #soSize, or the file can't
++// be stat'ed: Nano may not see RetroArch's core folder). Never reads or hashes the file.
++bool madeForAnotherCore(const std::string& soPath, uint64_t soSize);
 +
 +// The words the panel says for a class ("Spinner", "Needs a keyboard"); "" for a stick and buttons.
 +std::string classWords(const std::string& cls);
@@ -14975,10 +15064,10 @@ index 00000000000..db8725254fc
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..bec4cf8f696
+index 00000000000..c8d792ac81d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
-@@ -0,0 +1,1999 @@
+@@ -0,0 +1,2051 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -15537,16 +15626,30 @@ index 00000000000..bec4cf8f696
 +    return best;
 +}
 +
++// Where RetroArch keeps the cores it runs (the app's own folder; Nano may not be able to see it).
++constexpr const char* kRaCores = "/data/user/0/com.retroarch.aarch64/cores";
++
++// What the arcade layer found, beyond the map: the badge's source, the class's words, the game's
++// own names for the drawing's anchors, and whether the table was made for another build of the core.
++struct ArcadeFound {
++    std::string badge = "Per-game layout";
++    std::string words;                              // "Spinner", "Needs a keyboard"; "" for a stick
++    std::map<std::string, std::string> anchorNames; // "btn-1" -> "Weak Punch"
++    bool otherCore = false;
++};
++
 +// The per-game arcade layer over a perGame core's generic map: the game's line in the core's table
 +// (NanoButtonMapArcade.h) gives which RetroPad button presses which game button, for the core's
-+// device type (.rmp; 1 when there is none) or button profile setting (the effective .opt). Each
-+// RetroPad face and shoulder button is then the game's button k: the drawing's btn-k (btn-a..btn-d
-+// on the Neo Geo panel), else "Button k". A game whose button positions are not known (a count
-+// only, phase 3) keeps the generic map. *badge: where the layout comes from; *words: the class's
-+// note ("Spinner", "Needs a keyboard"), "" for a stick.
++// device type (.rmp; 1, RetroArch's plain RetroPad, when there is none: FinalBurn Neo's Classic) or
++// button profile setting (the effective .opt). Each RetroPad face and shoulder button is then the
++// game's button k: the drawing's btn-k (btn-a..btn-d on the Neo Geo panel) with the game's name for
++// it, else the game's name, else "Button k"; FinalBurn Neo's macros ("3x Punch", "AB") and its
++// buttons with no number are text rows; the game's extras put MAME's pedals on R2 / L2 and an
++// analog axis's job (a twin stick's fire, a steering wheel) on its stick. For a FinalBurn Neo game in
++// the table this replaces retropad.json's neogeo variant, which stays for a game the table lacks. A
++// game whose button positions are not known (a count only) keeps the generic map.
 +void arcadeLayer(const ReaderEnv& env, const Context& ctx, const Catalog& cat, int device, bool profilesOn,
-+                 std::map<std::string, std::string>* map, std::string* drawing, std::string* badge,
-+                 std::string* words) {
++                 std::map<std::string, std::string>* map, std::string* drawing, ArcadeFound* out) {
 +    const std::string table = arcade::tableFor(ctx.core);
 +    const std::string key = arcade::arcadeKey(ctx.romPath);
 +    if (table.empty() || env.arcadeDir.empty() || ctx.romPath.empty()) return;   // "Per-game layout"
@@ -15556,31 +15659,61 @@ index 00000000000..bec4cf8f696
 +    const arcade::Lookup found = arcade::lookupArcadeGame(path, key, &game, &hdr);   // a "" key: kNotFound
 +    if (found == arcade::Lookup::kNoTable || found == arcade::Lookup::kBadTable) return;
 +    if (found == arcade::Lookup::kNotFound) {
-+        *badge = "Generic (game not in Thimsy's list)";
++        out->badge = "Generic (game not in Thimsy's list)";
 +        return;
 +    }
 +    const arcade::ArcadeLayout lay = arcade::layoutFor(game, hdr, ctx.core, device, profilesOn);
 +    if (!lay.ok) return;
-+    if (ctx.core == "mamearcade") *badge = profilesOn ? "MAME button profile" : "Button profiles off (core option)";
-+    *words = arcade::classWords(game.cls);
++    if (ctx.core == "mamearcade") out->badge = profilesOn ? "MAME button profile" : "Button profiles off (core option)";
++    else if (ctx.core == "fbneo") out->badge = "FinalBurn Neo's layout for this game";
++    out->words = arcade::classWords(game.cls);
++    // The installed core's size against the table's (stat only; nothing when Nano can't see it).
++    if (safeName(ctx.core))
++        out->otherCore = arcade::madeForAnotherCore(fullPath(env, std::string(kRaCores) + "/" + ctx.core +
++                                                                      "_libretro_android.so"),
++                                                    hdr.soSize);
 +    if (!game.buttonsKnown) return;
 +    const bool neo = game.cls == "neogeo";
 +    *drawing = neo ? "neogeo" : "arcade6";
 +    const Drawing* dr = cat.drawing(*drawing);
 +    static const char* const kPads[] = {"b", "a", "y", "x", "l", "r", "l2", "r2", "l3", "r3"};
++    auto isPad = [](const std::string& p) { return std::find(std::begin(kPads), std::end(kPads), p) != std::end(kPads); };
 +    for (const char* p : kPads) (*map)[p] = std::string();
 +    for (const auto& kv : lay.button) {
-+        if (std::find(std::begin(kPads), std::end(kPads), kv.first) == std::end(kPads)) continue;
++        if (!isPad(kv.first)) continue;
 +        const int k = kv.second;
++        const std::string label = arcade::gameLabel(game, k);
 +        std::string anchor;
 +        if (neo && k >= 1 && k <= 4) anchor = std::string("btn-") + (char)('a' + k - 1);
 +        else if (!neo) anchor = "btn-" + std::to_string(k);
-+        (*map)[kv.first] = !anchor.empty() && dr && dr->find(anchor) ? anchor : "Button " + std::to_string(k);
++        if (!anchor.empty() && dr && dr->find(anchor)) {
++            (*map)[kv.first] = anchor;
++            if (!label.empty()) out->anchorNames[anchor] = label;
++        } else {
++            (*map)[kv.first] = !label.empty() ? label : "Button " + std::to_string(k);
++        }
 +    }
-+    for (const auto& kv : lay.macro)
-+        if (std::find(std::begin(kPads), std::end(kPads), kv.first) != std::end(kPads)) (*map)[kv.first] = kv.second;
 +    (*map)["select"] = neo ? "btn-select" : "btn-coin";
 +    (*map)["start"] = "btn-start";
++    for (const auto& kv : lay.macro) {
++        if (!isPad(kv.first)) continue;
++        // The Neo Geo's own Select button (FinalBurn Neo puts it on L3): the panel's Select, and
++        // RetroArch's Select is then the coin.
++        if (neo && kv.second == "Select" && dr && dr->find("btn-select")) {
++            (*map)[kv.first] = "btn-select";
++            (*map)["select"] = "Coin";
++            continue;
++        }
++        (*map)[kv.first] = kv.second;
++    }
++    for (const auto& kv : lay.extra) {
++        if (isPad(kv.first)) {
++            if ((*map)[kv.first].empty()) (*map)[kv.first] = kv.second;
++        } else if (kv.first == "l_x" || kv.first == "l_y" || kv.first == "r_x" || kv.first == "r_y") {
++            (*map)[kv.first + "+"] = kv.second;
++            (*map)[kv.first + "-"] = kv.second;
++        }
++    }
 +}
 +
 +}  // namespace
@@ -15658,6 +15791,7 @@ index 00000000000..bec4cf8f696
 +    // The console: the core's table, its variants for this device, system and options.
 +    std::map<std::string, std::string> map;
 +    std::map<std::string, std::string> notes;
++    ArcadeFound arcadeFound;
 +    res.console = ctx.systemId;
 +    if (cm) {
 +        const std::string own = coreSystem(*cm, res.console);
@@ -15687,11 +15821,12 @@ index 00000000000..bec4cf8f696
 +        if (cm->perGame) {
 +            // The game's own layer (arcade_controls_plan.md §7.2), then the badge's source first: the
 +            // badge shows only the first note, which an override or remap note took before.
-+            std::string badge = "Per-game layout", words;
 +            arcadeLayer(env, ctx, cat, device, get(opts, "mame_buttons_profiles") == "enabled", &map, &res.drawing,
-+                        &badge, &words);
-+            res.notes.insert(res.notes.begin(), badge);
-+            if (!words.empty()) res.notes.insert(res.notes.begin() + 1, words);
++                        &arcadeFound);
++            std::vector<std::string> first = {arcadeFound.badge};
++            if (!arcadeFound.words.empty()) first.push_back(arcadeFound.words);
++            if (arcadeFound.otherCore) first.push_back("Made for an earlier version of this core");
++            res.notes.insert(res.notes.begin(), first.begin(), first.end());
 +        }
 +    } else {
 +        // An unknown core: the RetroPad itself, drawn as the generic pad.
@@ -15747,6 +15882,12 @@ index 00000000000..bec4cf8f696
 +        if (kv.second.empty() || kv.first == "dpad" || kv.first == "lstick" || kv.first == "rstick") continue;
 +        if (anchorLike(kv.second)) bindFor(&res.binds, kv.second);
 +        else bindFor(&res.binds, "", kv.second);
++    }
++    // An arcade game's own names for the drawing's buttons ("Weak Punch" on btn-1), set once every
++    // bind exists (bindFor tells binds apart by name too).
++    for (auto& b : res.binds) {
++        auto it = arcadeFound.anchorNames.find(b.id);
++        if (it != arcadeFound.anchorNames.end() && b.name.empty()) b.name = it->second;
 +    }
 +
 +    // RetroArch's own hotkeys, with the hotkey-enable button held first.
@@ -80943,6 +81084,69 @@ index 00000000000..ebe54c26db2
 +        }
 +    }
 +}
+diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/arcade_terms.txt b/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/arcade_terms.txt
+new file mode 100644
+index 00000000000..7d60e908e60
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/arcade_terms.txt
+@@ -0,0 +1,57 @@
++# The arcade labels Nano translates (arcade_controls_plan.md §7.8): tools/arcade-inputs/merge.py
++# terms writes the labels used by 100 or more games in the arcade tables, and a fixed vocabulary.
++# Each must be in NanoButtonMap.cpp uiStrings() and in every ps3xmb/i18n file (ButtonMapStrings test).
++3x Kick
++3x Punch
++Accelerate
++Accelerator
++Attack
++Block
++Bomb
++Brake
++Brake Pedal
++Coin
++Fierce Punch
++Fire
++Forward Kick
++Gas Pedal
++Gear
++Gear Shift
++Guard
++Gun X
++Gun Y
++Jab
++Jab Punch
++Jump
++Kick
++Left/Right (Right Stick)
++Medium Kick
++Medium Punch
++Pedal
++Punch
++Reload
++Rotate Left
++Rotate Right
++Roundhouse Kick
++Run
++Select
++Service
++Short Kick
++Shot
++Special
++Spinner
++Stand
++Start
++Steering
++Steering wheel
++Stick
++Strong Kick
++Strong Punch
++Test
++Trackball
++Trackball X
++Trackball Y
++Trigger
++Up/Down (Right Stick)
++Weak Kick
++Weak Punch
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/browser.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/browser.json
 new file mode 100644
 index 00000000000..83b2eb3c3b0
@@ -97548,7 +97752,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..2417720bad5 100644
+index 41460c4134e..a124465bd9c 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -22,6 +22,7 @@
@@ -97813,7 +98017,7 @@ index 41460c4134e..2417720bad5 100644
   "1 day": "يوم واحد",
   "1 hour": "ساعة واحدة",
   "Accept folders this device offers without asking.": "قبول المجلدات التي يعرضها هذا الجهاز دون سؤال.",
-@@ -1899,5 +1905,1846 @@
+@@ -1899,5 +1905,1893 @@
   "save states": "حالات حفظ",
   "file": "ملف",
   "files": "ملفات",
@@ -99503,6 +99707,53 @@ index 41460c4134e..2417720bad5 100644
 + "Analog stick": "عصا تناظرية",
 + "Needs a keyboard": "تحتاج إلى لوحة مفاتيح",
 + "Not supported on a controller": "غير مدعومة على يد التحكم",
++ "FinalBurn Neo's layout for this game": "تخطيط FinalBurn Neo لهذه اللعبة",
++ "Made for an earlier version of this core": "مُعدّ لإصدار أقدم من هذه النواة",
++ "3x Kick": "3x ركلة",
++ "3x Punch": "3x لكمة",
++ "Accelerate": "تسارع",
++ "Accelerator": "دواسة الوقود",
++ "Attack": "هجوم",
++ "Block": "صدّ",
++ "Bomb": "قنبلة",
++ "Brake": "فرامل",
++ "Brake Pedal": "دواسة الفرامل",
++ "Coin": "عملة",
++ "Fierce Punch": "لكمة شرسة",
++ "Forward Kick": "ركلة أمامية",
++ "Gas Pedal": "دواسة البنزين",
++ "Gear": "ترس",
++ "Gear Shift": "تغيير السرعة",
++ "Guard": "دفاع",
++ "Gun X": "المسدس X",
++ "Gun Y": "المسدس Y",
++ "Jab": "لكمة خاطفة",
++ "Jab Punch": "لكمة جاب",
++ "Jump": "قفز",
++ "Kick": "ركلة",
++ "Left/Right (Right Stick)": "يسار/يمين (العصا اليمنى)",
++ "Medium Kick": "ركلة متوسطة",
++ "Medium Punch": "لكمة متوسطة",
++ "Pedal": "دواسة",
++ "Punch": "لكمة",
++ "Reload": "إعادة التعبئة",
++ "Roundhouse Kick": "ركلة دائرية",
++ "Run": "جري",
++ "Service": "صيانة",
++ "Short Kick": "ركلة قصيرة",
++ "Shot": "طلقة",
++ "Special": "خاص",
++ "Stand": "توقف",
++ "Steering": "توجيه",
++ "Stick": "عصا",
++ "Strong Kick": "ركلة قوية",
++ "Strong Punch": "لكمة قوية",
++ "Test": "اختبار",
++ "Trackball X": "كرة التتبع X",
++ "Trackball Y": "كرة التتبع Y",
++ "Up/Down (Right Stick)": "أعلى/أسفل (العصا اليمنى)",
++ "Weak Kick": "ركلة ضعيفة",
++ "Weak Punch": "لكمة ضعيفة",
 + "Action": "الإجراء",
 + "Hinge": "المفصّلة",
 + "Another controller": "جهاز تحكم آخر",
@@ -99663,10 +99914,10 @@ index 41460c4134e..2417720bad5 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..e958eea73e0
+index 00000000000..55dda27a820
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,3750 @@
+@@ -0,0 +1,3797 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (På pause)",
@@ -103259,6 +103510,53 @@ index 00000000000..e958eea73e0
 + "Analog stick": "Analog stick",
 + "Needs a keyboard": "Kræver et tastatur",
 + "Not supported on a controller": "Understøttes ikke på en controller",
++ "FinalBurn Neo's layout for this game": "FinalBurn Neos layout for dette spil",
++ "Made for an earlier version of this core": "Lavet til en tidligere version af denne kerne",
++ "3x Kick": "3x Spark",
++ "3x Punch": "3x Slag",
++ "Accelerate": "Gas",
++ "Accelerator": "Speeder",
++ "Attack": "Angreb",
++ "Block": "Blokér",
++ "Bomb": "Bombe",
++ "Brake": "Bremse",
++ "Brake Pedal": "Bremsepedal",
++ "Coin": "Mønt",
++ "Fierce Punch": "Voldsomt slag",
++ "Forward Kick": "Fremadspark",
++ "Gas Pedal": "Speederpedal",
++ "Gear": "Gear",
++ "Gear Shift": "Gearskift",
++ "Guard": "Forsvar",
++ "Gun X": "Pistol X",
++ "Gun Y": "Pistol Y",
++ "Jab": "Jab",
++ "Jab Punch": "Jab-slag",
++ "Jump": "Hop",
++ "Kick": "Spark",
++ "Left/Right (Right Stick)": "Venstre/Højre (højre stick)",
++ "Medium Kick": "Mellemspark",
++ "Medium Punch": "Mellemslag",
++ "Pedal": "Pedal",
++ "Punch": "Slag",
++ "Reload": "Lad om",
++ "Roundhouse Kick": "Roundhouse-spark",
++ "Run": "Løb",
++ "Service": "Service",
++ "Short Kick": "Kort spark",
++ "Shot": "Skud",
++ "Special": "Speciel",
++ "Stand": "Stå",
++ "Steering": "Styring",
++ "Stick": "Stick",
++ "Strong Kick": "Stærkt spark",
++ "Strong Punch": "Stærkt slag",
++ "Test": "Test",
++ "Trackball X": "Trackball X",
++ "Trackball Y": "Trackball Y",
++ "Up/Down (Right Stick)": "Op/Ned (højre stick)",
++ "Weak Kick": "Svagt spark",
++ "Weak Punch": "Svagt slag",
 + "Action": "Handling",
 + "Hinge": "Hængsel",
 + "Another controller": "En anden controller",
@@ -103418,7 +103716,7 @@ index 00000000000..e958eea73e0
 + "Make the monitor the main screen first": "Gør først skærmen til hovedskærm"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..211ca257834 100644
+index 807f860d69d..b429139998e 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -22,6 +22,7 @@
@@ -103683,7 +103981,7 @@ index 807f860d69d..211ca257834 100644
   "1 day": "1 Tag",
   "1 hour": "1 Stunde",
   "Accept folders this device offers without asking.": "Von diesem Gerät angebotene Ordner ohne Nachfrage annehmen.",
-@@ -1897,5 +1903,1848 @@
+@@ -1897,5 +1903,1895 @@
   "save states": "Spielstände",
   "file": "Datei",
   "files": "Dateien",
@@ -105375,6 +105673,53 @@ index 807f860d69d..211ca257834 100644
 + "Analog stick": "Analogstick",
 + "Needs a keyboard": "Braucht eine Tastatur",
 + "Not supported on a controller": "Mit einem Controller nicht unterstützt",
++ "FinalBurn Neo's layout for this game": "FinalBurn Neos Belegung für dieses Spiel",
++ "Made for an earlier version of this core": "Für eine frühere Version dieses Cores erstellt",
++ "3x Kick": "3x Tritt",
++ "3x Punch": "3x Schlag",
++ "Accelerate": "Gas geben",
++ "Accelerator": "Gas",
++ "Attack": "Angriff",
++ "Block": "Blocken",
++ "Bomb": "Bombe",
++ "Brake": "Bremse",
++ "Brake Pedal": "Bremspedal",
++ "Coin": "Münze",
++ "Fierce Punch": "Heftiger Schlag",
++ "Forward Kick": "Vorwärtstritt",
++ "Gas Pedal": "Gaspedal",
++ "Gear": "Gang",
++ "Gear Shift": "Gangschaltung",
++ "Guard": "Abwehr",
++ "Gun X": "Pistole X",
++ "Gun Y": "Pistole Y",
++ "Jab": "Jab",
++ "Jab Punch": "Jab-Schlag",
++ "Jump": "Springen",
++ "Kick": "Tritt",
++ "Left/Right (Right Stick)": "Links/Rechts (rechter Stick)",
++ "Medium Kick": "Mittlerer Tritt",
++ "Medium Punch": "Mittlerer Schlag",
++ "Pedal": "Pedal",
++ "Punch": "Schlag",
++ "Reload": "Nachladen",
++ "Roundhouse Kick": "Roundhouse-Kick",
++ "Run": "Rennen",
++ "Service": "Service",
++ "Short Kick": "Kurzer Tritt",
++ "Shot": "Schuss",
++ "Special": "Spezial",
++ "Stand": "Halten",
++ "Steering": "Lenkung",
++ "Stick": "Stick",
++ "Strong Kick": "Starker Tritt",
++ "Strong Punch": "Starker Schlag",
++ "Test": "Test",
++ "Trackball X": "Trackball X",
++ "Trackball Y": "Trackball Y",
++ "Up/Down (Right Stick)": "Hoch/Runter (rechter Stick)",
++ "Weak Kick": "Schwacher Tritt",
++ "Weak Punch": "Schwacher Schlag",
 + "Action": "Aktion",
 + "Hinge": "Scharnier",
 + "Another controller": "Anderer Controller",
@@ -105535,10 +105880,10 @@ index 807f860d69d..211ca257834 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..f9081c1e5dc
+index 00000000000..d5375190720
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,3750 @@
+@@ -0,0 +1,3797 @@
 +{
 + "   (Live)": "   (Ζωντανά)",
 + "   (Paused)": "   (Σε παύση)",
@@ -109131,6 +109476,53 @@ index 00000000000..f9081c1e5dc
 + "Analog stick": "Αναλογικός μοχλός",
 + "Needs a keyboard": "Χρειάζεται πληκτρολόγιο",
 + "Not supported on a controller": "Δεν υποστηρίζεται με χειριστήριο",
++ "FinalBurn Neo's layout for this game": "Διάταξη του FinalBurn Neo για αυτό το παιχνίδι",
++ "Made for an earlier version of this core": "Φτιαγμένο για παλαιότερη έκδοση αυτού του πυρήνα",
++ "3x Kick": "3x Κλωτσιά",
++ "3x Punch": "3x Γροθιά",
++ "Accelerate": "Επιτάχυνση",
++ "Accelerator": "Γκάζι",
++ "Attack": "Επίθεση",
++ "Block": "Μπλοκ",
++ "Bomb": "Βόμβα",
++ "Brake": "Φρένο",
++ "Brake Pedal": "Πεντάλ φρένου",
++ "Coin": "Κέρμα",
++ "Fierce Punch": "Άγρια γροθιά",
++ "Forward Kick": "Μπροστινή κλωτσιά",
++ "Gas Pedal": "Πεντάλ γκαζιού",
++ "Gear": "Ταχύτητα",
++ "Gear Shift": "Αλλαγή ταχύτητας",
++ "Guard": "Άμυνα",
++ "Gun X": "Όπλο X",
++ "Gun Y": "Όπλο Y",
++ "Jab": "Τζαμπ",
++ "Jab Punch": "Γροθιά τζαμπ",
++ "Jump": "Άλμα",
++ "Kick": "Κλωτσιά",
++ "Left/Right (Right Stick)": "Αριστερά/Δεξιά (δεξιός μοχλός)",
++ "Medium Kick": "Μεσαία κλωτσιά",
++ "Medium Punch": "Μεσαία γροθιά",
++ "Pedal": "Πεντάλ",
++ "Punch": "Γροθιά",
++ "Reload": "Γέμισμα",
++ "Roundhouse Kick": "Περιστροφική κλωτσιά",
++ "Run": "Τρέξιμο",
++ "Service": "Σέρβις",
++ "Short Kick": "Σύντομη κλωτσιά",
++ "Shot": "Βολή",
++ "Special": "Ειδικό",
++ "Stand": "Στάση",
++ "Steering": "Τιμόνι",
++ "Stick": "Μοχλός",
++ "Strong Kick": "Δυνατή κλωτσιά",
++ "Strong Punch": "Δυνατή γροθιά",
++ "Test": "Δοκιμή",
++ "Trackball X": "Trackball X",
++ "Trackball Y": "Trackball Y",
++ "Up/Down (Right Stick)": "Πάνω/Κάτω (δεξιός μοχλός)",
++ "Weak Kick": "Αδύναμη κλωτσιά",
++ "Weak Punch": "Αδύναμη γροθιά",
 + "Action": "Ενέργεια",
 + "Hinge": "Μεντεσές",
 + "Another controller": "Άλλο χειριστήριο",
@@ -109290,7 +109682,7 @@ index 00000000000..f9081c1e5dc
 + "Make the monitor the main screen first": "Κάντε πρώτα κύρια την εξωτερική οθόνη"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..914315fb976 100644
+index 8735fdbe40f..e210f4dd8b4 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -22,6 +22,7 @@
@@ -109555,7 +109947,7 @@ index 8735fdbe40f..914315fb976 100644
   "1 day": "1 día",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceptar sin preguntar las carpetas que ofrezca este dispositivo.",
-@@ -1911,5 +1917,1834 @@
+@@ -1911,5 +1917,1881 @@
   "save states": "estados",
   "file": "archivo",
   "files": "archivos",
@@ -111233,6 +111625,53 @@ index 8735fdbe40f..914315fb976 100644
 + "Analog stick": "Stick analógico",
 + "Needs a keyboard": "Necesita un teclado",
 + "Not supported on a controller": "No compatible con un mando",
++ "FinalBurn Neo's layout for this game": "Distribución de FinalBurn Neo para este juego",
++ "Made for an earlier version of this core": "Hecho para una versión anterior de este núcleo",
++ "3x Kick": "3x Patada",
++ "3x Punch": "3x Puñetazo",
++ "Accelerate": "Acelerar",
++ "Accelerator": "Acelerador",
++ "Attack": "Ataque",
++ "Block": "Bloquear",
++ "Bomb": "Bomba",
++ "Brake": "Freno",
++ "Brake Pedal": "Pedal de freno",
++ "Coin": "Moneda",
++ "Fierce Punch": "Puñetazo feroz",
++ "Forward Kick": "Patada frontal",
++ "Gas Pedal": "Pedal del acelerador",
++ "Gear": "Marcha",
++ "Gear Shift": "Cambio de marcha",
++ "Guard": "Guardia",
++ "Gun X": "Pistola X",
++ "Gun Y": "Pistola Y",
++ "Jab": "Jab",
++ "Jab Punch": "Puñetazo jab",
++ "Jump": "Saltar",
++ "Kick": "Patada",
++ "Left/Right (Right Stick)": "Izquierda/Derecha (stick derecho)",
++ "Medium Kick": "Patada media",
++ "Medium Punch": "Puñetazo medio",
++ "Pedal": "Pedal",
++ "Punch": "Puñetazo",
++ "Reload": "Recargar",
++ "Roundhouse Kick": "Patada circular",
++ "Run": "Correr",
++ "Service": "Servicio",
++ "Short Kick": "Patada corta",
++ "Shot": "Disparo",
++ "Special": "Especial",
++ "Stand": "Plantarse",
++ "Steering": "Dirección",
++ "Stick": "Stick",
++ "Strong Kick": "Patada fuerte",
++ "Strong Punch": "Puñetazo fuerte",
++ "Test": "Prueba",
++ "Trackball X": "Trackball X",
++ "Trackball Y": "Trackball Y",
++ "Up/Down (Right Stick)": "Arriba/Abajo (stick derecho)",
++ "Weak Kick": "Patada débil",
++ "Weak Punch": "Puñetazo débil",
 + "Action": "Acción",
 + "Hinge": "Bisagra",
 + "Another controller": "Otro mando",
@@ -111393,10 +111832,10 @@ index 8735fdbe40f..914315fb976 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..e7bd0eb4e48
+index 00000000000..3bccd697c06
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,3750 @@
+@@ -0,0 +1,3797 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Tauolla)",
@@ -114989,6 +115428,53 @@ index 00000000000..e7bd0eb4e48
 + "Analog stick": "Analoginen sauva",
 + "Needs a keyboard": "Vaatii näppäimistön",
 + "Not supported on a controller": "Ei tuettu peliohjaimella",
++ "FinalBurn Neo's layout for this game": "FinalBurn Neon asettelu tälle pelille",
++ "Made for an earlier version of this core": "Tehty tämän ytimen aiemmalle versiolle",
++ "3x Kick": "3x Potku",
++ "3x Punch": "3x Lyönti",
++ "Accelerate": "Kaasuta",
++ "Accelerator": "Kaasu",
++ "Attack": "Hyökkäys",
++ "Block": "Torju",
++ "Bomb": "Pommi",
++ "Brake": "Jarru",
++ "Brake Pedal": "Jarrupoljin",
++ "Coin": "Kolikko",
++ "Fierce Punch": "Raju lyönti",
++ "Forward Kick": "Eteenpäin potku",
++ "Gas Pedal": "Kaasupoljin",
++ "Gear": "Vaihde",
++ "Gear Shift": "Vaihteenvalitsin",
++ "Guard": "Puolustus",
++ "Gun X": "Ase X",
++ "Gun Y": "Ase Y",
++ "Jab": "Jab",
++ "Jab Punch": "Jab-lyönti",
++ "Jump": "Hyppää",
++ "Kick": "Potku",
++ "Left/Right (Right Stick)": "Vasen/Oikea (oikea sauva)",
++ "Medium Kick": "Keskipotku",
++ "Medium Punch": "Keskilyönti",
++ "Pedal": "Poljin",
++ "Punch": "Lyönti",
++ "Reload": "Lataa",
++ "Roundhouse Kick": "Kiertopotku",
++ "Run": "Juokse",
++ "Service": "Huolto",
++ "Short Kick": "Lyhyt potku",
++ "Shot": "Laukaus",
++ "Special": "Erikois",
++ "Stand": "Jää",
++ "Steering": "Ohjaus",
++ "Stick": "Sauva",
++ "Strong Kick": "Vahva potku",
++ "Strong Punch": "Vahva lyönti",
++ "Test": "Testi",
++ "Trackball X": "Ohjauspallo X",
++ "Trackball Y": "Ohjauspallo Y",
++ "Up/Down (Right Stick)": "Ylös/Alas (oikea sauva)",
++ "Weak Kick": "Heikko potku",
++ "Weak Punch": "Heikko lyönti",
 + "Action": "Toiminto",
 + "Hinge": "Sarana",
 + "Another controller": "Toinen ohjain",
@@ -115148,7 +115634,7 @@ index 00000000000..e7bd0eb4e48
 + "Make the monitor the main screen first": "Tee ensin näytöstä päänäyttö"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..27d115e2744 100644
+index 0ced4d0cba7..7d3beab972a 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -22,6 +22,7 @@
@@ -115415,7 +115901,7 @@ index 0ced4d0cba7..27d115e2744 100644
   "1 day": "1 jour",
   "1 hour": "1 heure",
   "Accept folders this device offers without asking.": "Accepter sans demander les dossiers proposés par cet appareil.",
-@@ -1897,5 +1903,1848 @@
+@@ -1897,5 +1903,1895 @@
   "save states": "états",
   "file": "fichier",
   "files": "fichiers",
@@ -117107,6 +117593,53 @@ index 0ced4d0cba7..27d115e2744 100644
 + "Analog stick": "Stick analogique",
 + "Needs a keyboard": "Nécessite un clavier",
 + "Not supported on a controller": "Non pris en charge avec une manette",
++ "FinalBurn Neo's layout for this game": "Disposition de FinalBurn Neo pour ce jeu",
++ "Made for an earlier version of this core": "Fait pour une version antérieure de ce cœur",
++ "3x Kick": "3x Pied",
++ "3x Punch": "3x Poing",
++ "Accelerate": "Accélérer",
++ "Accelerator": "Accélérateur",
++ "Attack": "Attaque",
++ "Block": "Bloquer",
++ "Bomb": "Bombe",
++ "Brake": "Frein",
++ "Brake Pedal": "Pédale de frein",
++ "Coin": "Pièce",
++ "Fierce Punch": "Poing féroce",
++ "Forward Kick": "Pied avant",
++ "Gas Pedal": "Pédale d’accélérateur",
++ "Gear": "Vitesse",
++ "Gear Shift": "Levier de vitesse",
++ "Guard": "Garde",
++ "Gun X": "Pistolet X",
++ "Gun Y": "Pistolet Y",
++ "Jab": "Jab",
++ "Jab Punch": "Poing jab",
++ "Jump": "Sauter",
++ "Kick": "Pied",
++ "Left/Right (Right Stick)": "Gauche/Droite (stick droit)",
++ "Medium Kick": "Pied moyen",
++ "Medium Punch": "Poing moyen",
++ "Pedal": "Pédale",
++ "Punch": "Poing",
++ "Reload": "Recharger",
++ "Roundhouse Kick": "Pied circulaire",
++ "Run": "Courir",
++ "Service": "Service",
++ "Short Kick": "Pied court",
++ "Shot": "Tir",
++ "Special": "Spécial",
++ "Stand": "Rester",
++ "Steering": "Direction",
++ "Stick": "Stick",
++ "Strong Kick": "Pied fort",
++ "Strong Punch": "Poing fort",
++ "Test": "Test",
++ "Trackball X": "Trackball X",
++ "Trackball Y": "Trackball Y",
++ "Up/Down (Right Stick)": "Haut/Bas (stick droit)",
++ "Weak Kick": "Pied faible",
++ "Weak Punch": "Poing faible",
 + "Action": "Action",
 + "Hinge": "Charnière",
 + "Another controller": "Autre manette",
@@ -117267,10 +117800,10 @@ index 0ced4d0cba7..27d115e2744 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..54c219db903
+index 00000000000..50de0d54c22
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,3750 @@
+@@ -0,0 +1,3797 @@
 +{
 + "   (Live)": "   (חי)",
 + "   (Paused)": "   (מושהה)",
@@ -120863,6 +121396,53 @@ index 00000000000..54c219db903
 + "Analog stick": "מקל אנלוגי",
 + "Needs a keyboard": "דורש מקלדת",
 + "Not supported on a controller": "לא נתמך בבקר",
++ "FinalBurn Neo's layout for this game": "הפריסה של FinalBurn Neo למשחק הזה",
++ "Made for an earlier version of this core": "נוצר לגרסה קודמת של הליבה הזו",
++ "3x Kick": "3x בעיטה",
++ "3x Punch": "3x אגרוף",
++ "Accelerate": "האצה",
++ "Accelerator": "מאיץ",
++ "Attack": "התקפה",
++ "Block": "חסימה",
++ "Bomb": "פצצה",
++ "Brake": "בלם",
++ "Brake Pedal": "דוושת בלם",
++ "Coin": "מטבע",
++ "Fierce Punch": "אגרוף עז",
++ "Forward Kick": "בעיטה קדימה",
++ "Gas Pedal": "דוושת דלק",
++ "Gear": "הילוך",
++ "Gear Shift": "העברת הילוך",
++ "Guard": "הגנה",
++ "Gun X": "אקדח X",
++ "Gun Y": "אקדח Y",
++ "Jab": "ג'אב",
++ "Jab Punch": "אגרוף ג'אב",
++ "Jump": "קפיצה",
++ "Kick": "בעיטה",
++ "Left/Right (Right Stick)": "שמאל/ימין (סטיק ימני)",
++ "Medium Kick": "בעיטה בינונית",
++ "Medium Punch": "אגרוף בינוני",
++ "Pedal": "דוושה",
++ "Punch": "אגרוף",
++ "Reload": "טעינה מחדש",
++ "Roundhouse Kick": "בעיטה סיבובית",
++ "Run": "ריצה",
++ "Service": "שירות",
++ "Short Kick": "בעיטה קצרה",
++ "Shot": "ירייה",
++ "Special": "מיוחד",
++ "Stand": "עצירה",
++ "Steering": "היגוי",
++ "Stick": "סטיק",
++ "Strong Kick": "בעיטה חזקה",
++ "Strong Punch": "אגרוף חזק",
++ "Test": "בדיקה",
++ "Trackball X": "כדור עקיבה X",
++ "Trackball Y": "כדור עקיבה Y",
++ "Up/Down (Right Stick)": "למעלה/למטה (סטיק ימני)",
++ "Weak Kick": "בעיטה חלשה",
++ "Weak Punch": "אגרוף חלש",
 + "Action": "פעולה",
 + "Hinge": "ציר",
 + "Another controller": "בקר אחר",
@@ -121022,7 +121602,7 @@ index 00000000000..54c219db903
 + "Make the monitor the main screen first": "הפוך קודם את הצג למסך הראשי"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..322df5b2333 100644
+index fabc43cd0d8..92e57f2879e 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -22,6 +22,7 @@
@@ -121287,7 +121867,7 @@ index fabc43cd0d8..322df5b2333 100644
   "1 day": "1 giorno",
   "1 hour": "1 ora",
   "Accept folders this device offers without asking.": "Accetta senza chiedere le cartelle offerte da questo dispositivo.",
-@@ -1904,5 +1910,1841 @@
+@@ -1904,5 +1910,1888 @@
   "save states": "stati",
   "file": "file",
   "files": "file",
@@ -122972,6 +123552,53 @@ index fabc43cd0d8..322df5b2333 100644
 + "Analog stick": "Stick analogico",
 + "Needs a keyboard": "Richiede una tastiera",
 + "Not supported on a controller": "Non supportato con un controller",
++ "FinalBurn Neo's layout for this game": "Disposizione di FinalBurn Neo per questo gioco",
++ "Made for an earlier version of this core": "Fatto per una versione precedente di questo core",
++ "3x Kick": "3x Calcio",
++ "3x Punch": "3x Pugno",
++ "Accelerate": "Accelera",
++ "Accelerator": "Acceleratore",
++ "Attack": "Attacco",
++ "Block": "Parata",
++ "Bomb": "Bomba",
++ "Brake": "Freno",
++ "Brake Pedal": "Pedale del freno",
++ "Coin": "Moneta",
++ "Fierce Punch": "Pugno feroce",
++ "Forward Kick": "Calcio in avanti",
++ "Gas Pedal": "Pedale dell'acceleratore",
++ "Gear": "Marcia",
++ "Gear Shift": "Cambio marcia",
++ "Guard": "Guardia",
++ "Gun X": "Pistola X",
++ "Gun Y": "Pistola Y",
++ "Jab": "Jab",
++ "Jab Punch": "Pugno jab",
++ "Jump": "Salto",
++ "Kick": "Calcio",
++ "Left/Right (Right Stick)": "Sinistra/Destra (stick destro)",
++ "Medium Kick": "Calcio medio",
++ "Medium Punch": "Pugno medio",
++ "Pedal": "Pedale",
++ "Punch": "Pugno",
++ "Reload": "Ricarica",
++ "Roundhouse Kick": "Calcio circolare",
++ "Run": "Corsa",
++ "Service": "Servizio",
++ "Short Kick": "Calcio corto",
++ "Shot": "Sparo",
++ "Special": "Speciale",
++ "Stand": "Stai",
++ "Steering": "Sterzo",
++ "Stick": "Stick",
++ "Strong Kick": "Calcio forte",
++ "Strong Punch": "Pugno forte",
++ "Test": "Test",
++ "Trackball X": "Trackball X",
++ "Trackball Y": "Trackball Y",
++ "Up/Down (Right Stick)": "Su/Giù (stick destro)",
++ "Weak Kick": "Calcio debole",
++ "Weak Punch": "Pugno debole",
 + "Action": "Azione",
 + "Hinge": "Cerniera",
 + "Another controller": "Un altro controller",
@@ -123131,7 +123758,7 @@ index fabc43cd0d8..322df5b2333 100644
 + "Make the monitor the main screen first": "Rendi prima principale il monitor"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..210ded74aff 100644
+index 727476b8ab2..8cc8cef818b 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -22,6 +22,7 @@
@@ -123396,7 +124023,7 @@ index 727476b8ab2..210ded74aff 100644
   "1 day": "1日",
   "1 hour": "1時間",
   "Accept folders this device offers without asking.": "このデバイスが提供するフォルダーを確認なしで受け入れます。",
-@@ -1897,5 +1903,1848 @@
+@@ -1897,5 +1903,1895 @@
   "save states": "ステート",
   "file": "ファイル",
   "files": "ファイル",
@@ -125088,6 +125715,53 @@ index 727476b8ab2..210ded74aff 100644
 + "Analog stick": "アナログスティック",
 + "Needs a keyboard": "キーボードが必要",
 + "Not supported on a controller": "コントローラーでは非対応",
++ "FinalBurn Neo's layout for this game": "このゲームの FinalBurn Neo の配置",
++ "Made for an earlier version of this core": "このコアの以前のバージョン用",
++ "3x Kick": "3x キック",
++ "3x Punch": "3x パンチ",
++ "Accelerate": "加速",
++ "Accelerator": "アクセル",
++ "Attack": "攻撃",
++ "Block": "ブロック",
++ "Bomb": "ボム",
++ "Brake": "ブレーキ",
++ "Brake Pedal": "ブレーキペダル",
++ "Coin": "コイン",
++ "Fierce Punch": "強パンチ（フィアース）",
++ "Forward Kick": "中キック（フォワード）",
++ "Gas Pedal": "アクセルペダル",
++ "Gear": "ギア",
++ "Gear Shift": "シフトレバー",
++ "Guard": "ガード",
++ "Gun X": "ガン X",
++ "Gun Y": "ガン Y",
++ "Jab": "ジャブ",
++ "Jab Punch": "弱パンチ（ジャブ）",
++ "Jump": "ジャンプ",
++ "Kick": "キック",
++ "Left/Right (Right Stick)": "左/右（右スティック）",
++ "Medium Kick": "中キック",
++ "Medium Punch": "中パンチ",
++ "Pedal": "ペダル",
++ "Punch": "パンチ",
++ "Reload": "リロード",
++ "Roundhouse Kick": "強キック（ラウンドハウス）",
++ "Run": "走る",
++ "Service": "サービス",
++ "Short Kick": "弱キック（ショート）",
++ "Shot": "ショット",
++ "Special": "スペシャル",
++ "Stand": "スタンド",
++ "Steering": "ハンドル操作",
++ "Stick": "スティック",
++ "Strong Kick": "強キック",
++ "Strong Punch": "強パンチ",
++ "Test": "テスト",
++ "Trackball X": "トラックボール X",
++ "Trackball Y": "トラックボール Y",
++ "Up/Down (Right Stick)": "上/下（右スティック）",
++ "Weak Kick": "弱キック",
++ "Weak Punch": "弱パンチ",
 + "Action": "操作",
 + "Hinge": "ヒンジ",
 + "Another controller": "別のコントローラー",
@@ -125247,7 +125921,7 @@ index 727476b8ab2..210ded74aff 100644
 + "Make the monitor the main screen first": "先にモニターをメイン画面にしてください"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..f6b1641289d 100644
+index 88e9a1716f1..79adc1aa14b 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -22,6 +22,7 @@
@@ -125512,7 +126186,7 @@ index 88e9a1716f1..f6b1641289d 100644
   "1 day": "1일",
   "1 hour": "1시간",
   "Accept folders this device offers without asking.": "이 기기가 제공하는 폴더를 묻지 않고 수락합니다.",
-@@ -1897,5 +1903,1848 @@
+@@ -1897,5 +1903,1895 @@
   "save states": "상태 저장",
   "file": "파일",
   "files": "파일",
@@ -127204,6 +127878,53 @@ index 88e9a1716f1..f6b1641289d 100644
 + "Analog stick": "아날로그 스틱",
 + "Needs a keyboard": "키보드 필요",
 + "Not supported on a controller": "컨트롤러에서 지원 안 됨",
++ "FinalBurn Neo's layout for this game": "이 게임의 FinalBurn Neo 배치",
++ "Made for an earlier version of this core": "이 코어의 이전 버전용",
++ "3x Kick": "3x 킥",
++ "3x Punch": "3x 펀치",
++ "Accelerate": "가속",
++ "Accelerator": "액셀",
++ "Attack": "공격",
++ "Block": "막기",
++ "Bomb": "폭탄",
++ "Brake": "브레이크",
++ "Brake Pedal": "브레이크 페달",
++ "Coin": "코인",
++ "Fierce Punch": "강펀치(피어스)",
++ "Forward Kick": "중킥(포워드)",
++ "Gas Pedal": "가속 페달",
++ "Gear": "기어",
++ "Gear Shift": "기어 변속",
++ "Guard": "가드",
++ "Gun X": "건 X",
++ "Gun Y": "건 Y",
++ "Jab": "잽",
++ "Jab Punch": "약펀치(잽)",
++ "Jump": "점프",
++ "Kick": "킥",
++ "Left/Right (Right Stick)": "좌/우(오른쪽 스틱)",
++ "Medium Kick": "중킥",
++ "Medium Punch": "중펀치",
++ "Pedal": "페달",
++ "Punch": "펀치",
++ "Reload": "재장전",
++ "Roundhouse Kick": "강킥(라운드하우스)",
++ "Run": "달리기",
++ "Service": "서비스",
++ "Short Kick": "약킥(쇼트)",
++ "Shot": "샷",
++ "Special": "특수",
++ "Stand": "스탠드",
++ "Steering": "조향",
++ "Stick": "스틱",
++ "Strong Kick": "강킥",
++ "Strong Punch": "강펀치",
++ "Test": "테스트",
++ "Trackball X": "트랙볼 X",
++ "Trackball Y": "트랙볼 Y",
++ "Up/Down (Right Stick)": "상/하(오른쪽 스틱)",
++ "Weak Kick": "약킥",
++ "Weak Punch": "약펀치",
 + "Action": "동작",
 + "Hinge": "힌지",
 + "Another controller": "다른 컨트롤러",
@@ -127364,10 +128085,10 @@ index 88e9a1716f1..f6b1641289d 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..3f7b97eac42
+index 00000000000..98fc48917d7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,3750 @@
+@@ -0,0 +1,3797 @@
 +{
 + "   (Live)": "   (live)",
 + "   (Paused)": "   (pauset)",
@@ -130960,6 +131681,53 @@ index 00000000000..3f7b97eac42
 + "Analog stick": "Analog spak",
 + "Needs a keyboard": "Trenger et tastatur",
 + "Not supported on a controller": "Støttes ikke på en kontroller",
++ "FinalBurn Neo's layout for this game": "FinalBurn Neos oppsett for dette spillet",
++ "Made for an earlier version of this core": "Laget for en tidligere versjon av denne kjernen",
++ "3x Kick": "3x Spark",
++ "3x Punch": "3x Slag",
++ "Accelerate": "Gass",
++ "Accelerator": "Gasspedal",
++ "Attack": "Angrep",
++ "Block": "Blokker",
++ "Bomb": "Bombe",
++ "Brake": "Brems",
++ "Brake Pedal": "Bremsepedal",
++ "Coin": "Mynt",
++ "Fierce Punch": "Kraftig slag",
++ "Forward Kick": "Fremoverspark",
++ "Gas Pedal": "Gasspedal",
++ "Gear": "Gir",
++ "Gear Shift": "Girspak",
++ "Guard": "Forsvar",
++ "Gun X": "Pistol X",
++ "Gun Y": "Pistol Y",
++ "Jab": "Jab",
++ "Jab Punch": "Jab-slag",
++ "Jump": "Hopp",
++ "Kick": "Spark",
++ "Left/Right (Right Stick)": "Venstre/Høyre (høyre stikke)",
++ "Medium Kick": "Middels spark",
++ "Medium Punch": "Middels slag",
++ "Pedal": "Pedal",
++ "Punch": "Slag",
++ "Reload": "Lad om",
++ "Roundhouse Kick": "Roundhouse-spark",
++ "Run": "Løp",
++ "Service": "Service",
++ "Short Kick": "Kort spark",
++ "Shot": "Skudd",
++ "Special": "Spesial",
++ "Stand": "Stå",
++ "Steering": "Styring",
++ "Stick": "Stikke",
++ "Strong Kick": "Sterkt spark",
++ "Strong Punch": "Sterkt slag",
++ "Test": "Test",
++ "Trackball X": "Styrekule X",
++ "Trackball Y": "Styrekule Y",
++ "Up/Down (Right Stick)": "Opp/Ned (høyre stikke)",
++ "Weak Kick": "Svakt spark",
++ "Weak Punch": "Svakt slag",
 + "Action": "Handling",
 + "Hinge": "Hengsel",
 + "Another controller": "En annen kontroller",
@@ -131119,7 +131887,7 @@ index 00000000000..3f7b97eac42
 + "Make the monitor the main screen first": "Gjør først skjermen til hovedskjerm"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..409abff7272 100644
+index 4b29a41811b..8649ec38ff6 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -22,6 +22,7 @@
@@ -131384,7 +132152,7 @@ index 4b29a41811b..409abff7272 100644
   "1 day": "1 dag",
   "1 hour": "1 uur",
   "Accept folders this device offers without asking.": "Mappen die dit apparaat aanbiedt zonder te vragen accepteren.",
-@@ -1897,5 +1903,1848 @@
+@@ -1897,5 +1903,1895 @@
   "save states": "savestates",
   "file": "bestand",
   "files": "bestanden",
@@ -133076,6 +133844,53 @@ index 4b29a41811b..409abff7272 100644
 + "Analog stick": "Analoge stick",
 + "Needs a keyboard": "Vereist een toetsenbord",
 + "Not supported on a controller": "Niet ondersteund met een controller",
++ "FinalBurn Neo's layout for this game": "FinalBurn Neo's indeling voor dit spel",
++ "Made for an earlier version of this core": "Gemaakt voor een eerdere versie van deze core",
++ "3x Kick": "3x Trap",
++ "3x Punch": "3x Stoot",
++ "Accelerate": "Gas geven",
++ "Accelerator": "Gas",
++ "Attack": "Aanval",
++ "Block": "Blokkeren",
++ "Bomb": "Bom",
++ "Brake": "Rem",
++ "Brake Pedal": "Rempedaal",
++ "Coin": "Munt",
++ "Fierce Punch": "Felle stoot",
++ "Forward Kick": "Voorwaartse trap",
++ "Gas Pedal": "Gaspedaal",
++ "Gear": "Versnelling",
++ "Gear Shift": "Schakelpook",
++ "Guard": "Verdediging",
++ "Gun X": "Pistool X",
++ "Gun Y": "Pistool Y",
++ "Jab": "Jab",
++ "Jab Punch": "Jab-stoot",
++ "Jump": "Springen",
++ "Kick": "Trap",
++ "Left/Right (Right Stick)": "Links/Rechts (rechterstick)",
++ "Medium Kick": "Middelste trap",
++ "Medium Punch": "Middelste stoot",
++ "Pedal": "Pedaal",
++ "Punch": "Stoot",
++ "Reload": "Herladen",
++ "Roundhouse Kick": "Roundhouse-trap",
++ "Run": "Rennen",
++ "Service": "Service",
++ "Short Kick": "Korte trap",
++ "Shot": "Schot",
++ "Special": "Speciaal",
++ "Stand": "Passen",
++ "Steering": "Sturen",
++ "Stick": "Stick",
++ "Strong Kick": "Sterke trap",
++ "Strong Punch": "Sterke stoot",
++ "Test": "Test",
++ "Trackball X": "Trackball X",
++ "Trackball Y": "Trackball Y",
++ "Up/Down (Right Stick)": "Omhoog/Omlaag (rechterstick)",
++ "Weak Kick": "Zwakke trap",
++ "Weak Punch": "Zwakke stoot",
 + "Action": "Actie",
 + "Hinge": "Scharnier",
 + "Another controller": "Andere controller",
@@ -133235,7 +134050,7 @@ index 4b29a41811b..409abff7272 100644
 + "Make the monitor the main screen first": "Maak eerst de monitor het hoofdscherm"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..67354c11b22 100644
+index 15afaff1086..adeddda791d 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -22,6 +22,7 @@
@@ -133504,7 +134319,7 @@ index 15afaff1086..67354c11b22 100644
   "1 day": "1 dzień",
   "1 hour": "1 godzina",
   "Accept folders this device offers without asking.": "Akceptuj foldery oferowane przez to urządzenie bez pytania.",
-@@ -1897,5 +1903,1848 @@
+@@ -1897,5 +1903,1895 @@
   "save states": "stanów gry",
   "file": "plik",
   "files": "plików",
@@ -135196,6 +136011,53 @@ index 15afaff1086..67354c11b22 100644
 + "Analog stick": "Joystick analogowy",
 + "Needs a keyboard": "Wymaga klawiatury",
 + "Not supported on a controller": "Nieobsługiwane na kontrolerze",
++ "FinalBurn Neo's layout for this game": "Układ FinalBurn Neo dla tej gry",
++ "Made for an earlier version of this core": "Przygotowano dla wcześniejszej wersji tego rdzenia",
++ "3x Kick": "3x Kopnięcie",
++ "3x Punch": "3x Cios",
++ "Accelerate": "Przyspiesz",
++ "Accelerator": "Gaz",
++ "Attack": "Atak",
++ "Block": "Blok",
++ "Bomb": "Bomba",
++ "Brake": "Hamulec",
++ "Brake Pedal": "Pedał hamulca",
++ "Coin": "Moneta",
++ "Fierce Punch": "Wściekły cios",
++ "Forward Kick": "Kopnięcie w przód",
++ "Gas Pedal": "Pedał gazu",
++ "Gear": "Bieg",
++ "Gear Shift": "Zmiana biegu",
++ "Guard": "Garda",
++ "Gun X": "Pistolet X",
++ "Gun Y": "Pistolet Y",
++ "Jab": "Jab",
++ "Jab Punch": "Cios jab",
++ "Jump": "Skok",
++ "Kick": "Kopnięcie",
++ "Left/Right (Right Stick)": "Lewo/Prawo (prawa gałka)",
++ "Medium Kick": "Średnie kopnięcie",
++ "Medium Punch": "Średni cios",
++ "Pedal": "Pedał",
++ "Punch": "Cios",
++ "Reload": "Przeładuj",
++ "Roundhouse Kick": "Kopnięcie z obrotu",
++ "Run": "Bieg (ruch)",
++ "Service": "Serwis",
++ "Short Kick": "Krótkie kopnięcie",
++ "Shot": "Strzał",
++ "Special": "Specjalny",
++ "Stand": "Pas",
++ "Steering": "Kierowanie",
++ "Stick": "Gałka",
++ "Strong Kick": "Mocne kopnięcie",
++ "Strong Punch": "Mocny cios",
++ "Test": "Test",
++ "Trackball X": "Trackball X",
++ "Trackball Y": "Trackball Y",
++ "Up/Down (Right Stick)": "Góra/Dół (prawa gałka)",
++ "Weak Kick": "Słabe kopnięcie",
++ "Weak Punch": "Słaby cios",
 + "Action": "Akcja",
 + "Hinge": "Zawias",
 + "Another controller": "Inny kontroler",
@@ -135355,7 +136217,7 @@ index 15afaff1086..67354c11b22 100644
 + "Make the monitor the main screen first": "Najpierw ustaw monitor jako główny"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..7a2d5046413 100644
+index 319c4a507b1..2c9045d7dc9 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -22,6 +22,7 @@
@@ -135620,7 +136482,7 @@ index 319c4a507b1..7a2d5046413 100644
   "1 day": "1 dia",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceitar sem perguntar as pastas que este dispositivo oferecer.",
-@@ -1897,5 +1903,1848 @@
+@@ -1897,5 +1903,1895 @@
   "save states": "estados",
   "file": "arquivo",
   "files": "arquivos",
@@ -137312,6 +138174,53 @@ index 319c4a507b1..7a2d5046413 100644
 + "Analog stick": "Analógico",
 + "Needs a keyboard": "Precisa de um teclado",
 + "Not supported on a controller": "Não suportado em um controle",
++ "FinalBurn Neo's layout for this game": "Disposição do FinalBurn Neo para este jogo",
++ "Made for an earlier version of this core": "Feito para uma versão anterior deste núcleo",
++ "3x Kick": "3x Chute",
++ "3x Punch": "3x Soco",
++ "Accelerate": "Acelerar",
++ "Accelerator": "Acelerador",
++ "Attack": "Ataque",
++ "Block": "Bloquear",
++ "Bomb": "Bomba",
++ "Brake": "Freio",
++ "Brake Pedal": "Pedal do freio",
++ "Coin": "Ficha",
++ "Fierce Punch": "Soco feroz",
++ "Forward Kick": "Chute frontal",
++ "Gas Pedal": "Pedal do acelerador",
++ "Gear": "Marcha",
++ "Gear Shift": "Câmbio",
++ "Guard": "Guarda",
++ "Gun X": "Pistola X",
++ "Gun Y": "Pistola Y",
++ "Jab": "Jab",
++ "Jab Punch": "Soco jab",
++ "Jump": "Pular",
++ "Kick": "Chute",
++ "Left/Right (Right Stick)": "Esquerda/Direita (analógico direito)",
++ "Medium Kick": "Chute médio",
++ "Medium Punch": "Soco médio",
++ "Pedal": "Pedal",
++ "Punch": "Soco",
++ "Reload": "Recarregar",
++ "Roundhouse Kick": "Chute giratório",
++ "Run": "Correr",
++ "Service": "Serviço",
++ "Short Kick": "Chute curto",
++ "Shot": "Tiro",
++ "Special": "Especial",
++ "Stand": "Parar",
++ "Steering": "Direção",
++ "Stick": "Analógico",
++ "Strong Kick": "Chute forte",
++ "Strong Punch": "Soco forte",
++ "Test": "Teste",
++ "Trackball X": "Trackball X",
++ "Trackball Y": "Trackball Y",
++ "Up/Down (Right Stick)": "Cima/Baixo (analógico direito)",
++ "Weak Kick": "Chute fraco",
++ "Weak Punch": "Soco fraco",
 + "Action": "Ação",
 + "Hinge": "Dobradiça",
 + "Another controller": "Outro controle",
@@ -137471,7 +138380,7 @@ index 319c4a507b1..7a2d5046413 100644
 + "Make the monitor the main screen first": "Torne antes o monitor a tela principal"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..9593c22df4f 100644
+index 82805fed7da..3e1366eb63a 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -22,6 +22,7 @@
@@ -137736,7 +138645,7 @@ index 82805fed7da..9593c22df4f 100644
   "1 day": "1 день",
   "1 hour": "1 час",
   "Accept folders this device offers without asking.": "Принимать папки, предлагаемые этим устройством, без подтверждения.",
-@@ -1897,5 +1903,1848 @@
+@@ -1897,5 +1903,1895 @@
   "save states": "состояний",
   "file": "файл",
   "files": "файлов",
@@ -139428,6 +140337,53 @@ index 82805fed7da..9593c22df4f 100644
 + "Analog stick": "Аналоговый стик",
 + "Needs a keyboard": "Нужна клавиатура",
 + "Not supported on a controller": "Не поддерживается на контроллере",
++ "FinalBurn Neo's layout for this game": "Раскладка FinalBurn Neo для этой игры",
++ "Made for an earlier version of this core": "Сделано для более ранней версии этого ядра",
++ "3x Kick": "3x Удар ногой",
++ "3x Punch": "3x Удар рукой",
++ "Accelerate": "Газ",
++ "Accelerator": "Акселератор",
++ "Attack": "Атака",
++ "Block": "Блок",
++ "Bomb": "Бомба",
++ "Brake": "Тормоз",
++ "Brake Pedal": "Педаль тормоза",
++ "Coin": "Монета",
++ "Fierce Punch": "Свирепый удар",
++ "Forward Kick": "Удар ногой вперёд",
++ "Gas Pedal": "Педаль газа",
++ "Gear": "Передача",
++ "Gear Shift": "Переключение передач",
++ "Guard": "Защита",
++ "Gun X": "Пистолет X",
++ "Gun Y": "Пистолет Y",
++ "Jab": "Джеб",
++ "Jab Punch": "Удар джеб",
++ "Jump": "Прыжок",
++ "Kick": "Удар ногой",
++ "Left/Right (Right Stick)": "Влево/Вправо (правый стик)",
++ "Medium Kick": "Средний удар ногой",
++ "Medium Punch": "Средний удар рукой",
++ "Pedal": "Педаль",
++ "Punch": "Удар рукой",
++ "Reload": "Перезарядка",
++ "Roundhouse Kick": "Круговой удар ногой",
++ "Run": "Бег",
++ "Service": "Сервис",
++ "Short Kick": "Короткий удар ногой",
++ "Shot": "Выстрел",
++ "Special": "Особый",
++ "Stand": "Хватит",
++ "Steering": "Руль",
++ "Stick": "Стик",
++ "Strong Kick": "Сильный удар ногой",
++ "Strong Punch": "Сильный удар рукой",
++ "Test": "Тест",
++ "Trackball X": "Трекбол X",
++ "Trackball Y": "Трекбол Y",
++ "Up/Down (Right Stick)": "Вверх/Вниз (правый стик)",
++ "Weak Kick": "Слабый удар ногой",
++ "Weak Punch": "Слабый удар рукой",
 + "Action": "Действие",
 + "Hinge": "Шарнир",
 + "Another controller": "Другой контроллер",
@@ -139588,10 +140544,10 @@ index 82805fed7da..9593c22df4f 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..33288b22dd0
+index 00000000000..ded5f53f52a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,3750 @@
+@@ -0,0 +1,3797 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Pausad)",
@@ -143184,6 +144140,53 @@ index 00000000000..33288b22dd0
 + "Analog stick": "Analog spak",
 + "Needs a keyboard": "Kräver ett tangentbord",
 + "Not supported on a controller": "Stöds inte på en handkontroll",
++ "FinalBurn Neo's layout for this game": "FinalBurn Neos layout för det här spelet",
++ "Made for an earlier version of this core": "Gjord för en tidigare version av den här kärnan",
++ "3x Kick": "3x Spark",
++ "3x Punch": "3x Slag",
++ "Accelerate": "Gasa",
++ "Accelerator": "Gaspedal",
++ "Attack": "Attack",
++ "Block": "Blockera",
++ "Bomb": "Bomb",
++ "Brake": "Broms",
++ "Brake Pedal": "Bromspedal",
++ "Coin": "Mynt",
++ "Fierce Punch": "Kraftigt slag",
++ "Forward Kick": "Framåtspark",
++ "Gas Pedal": "Gaspedal",
++ "Gear": "Växel",
++ "Gear Shift": "Växelspak",
++ "Guard": "Försvar",
++ "Gun X": "Pistol X",
++ "Gun Y": "Pistol Y",
++ "Jab": "Jab",
++ "Jab Punch": "Jab-slag",
++ "Jump": "Hoppa",
++ "Kick": "Spark",
++ "Left/Right (Right Stick)": "Vänster/Höger (höger spak)",
++ "Medium Kick": "Medelspark",
++ "Medium Punch": "Medelslag",
++ "Pedal": "Pedal",
++ "Punch": "Slag",
++ "Reload": "Ladda om",
++ "Roundhouse Kick": "Roundhouse-spark",
++ "Run": "Spring",
++ "Service": "Service",
++ "Short Kick": "Kort spark",
++ "Shot": "Skott",
++ "Special": "Special",
++ "Stand": "Stanna",
++ "Steering": "Styrning",
++ "Stick": "Spak",
++ "Strong Kick": "Starkt spark",
++ "Strong Punch": "Starkt slag",
++ "Test": "Test",
++ "Trackball X": "Styrkula X",
++ "Trackball Y": "Styrkula Y",
++ "Up/Down (Right Stick)": "Upp/Ner (höger spak)",
++ "Weak Kick": "Svag spark",
++ "Weak Punch": "Svagt slag",
 + "Action": "Åtgärd",
 + "Hinge": "Gångjärn",
 + "Another controller": "En annan handkontroll",
@@ -143344,10 +144347,10 @@ index 00000000000..33288b22dd0
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..a28142db6ef
+index 00000000000..e93c7721992
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,3750 @@
+@@ -0,0 +1,3797 @@
 +{
 + "   (Live)": "   (สด)",
 + "   (Paused)": "   (หยุดชั่วคราว)",
@@ -146940,6 +147943,53 @@ index 00000000000..a28142db6ef
 + "Analog stick": "ก้านอนาล็อก",
 + "Needs a keyboard": "ต้องใช้คีย์บอร์ด",
 + "Not supported on a controller": "ไม่รองรับบนคอนโทรลเลอร์",
++ "FinalBurn Neo's layout for this game": "เลย์เอาต์ของ FinalBurn Neo สำหรับเกมนี้",
++ "Made for an earlier version of this core": "ทำสำหรับคอร์นี้รุ่นก่อนหน้า",
++ "3x Kick": "3x เตะ",
++ "3x Punch": "3x ต่อย",
++ "Accelerate": "เร่ง",
++ "Accelerator": "คันเร่ง",
++ "Attack": "โจมตี",
++ "Block": "ป้องกัน",
++ "Bomb": "ระเบิด",
++ "Brake": "เบรก",
++ "Brake Pedal": "แป้นเบรก",
++ "Coin": "เหรียญ",
++ "Fierce Punch": "ต่อยแรงสุด",
++ "Forward Kick": "เตะไปข้างหน้า",
++ "Gas Pedal": "แป้นคันเร่ง",
++ "Gear": "เกียร์",
++ "Gear Shift": "เปลี่ยนเกียร์",
++ "Guard": "การ์ด",
++ "Gun X": "ปืน X",
++ "Gun Y": "ปืน Y",
++ "Jab": "แย็บ",
++ "Jab Punch": "ต่อยแย็บ",
++ "Jump": "กระโดด",
++ "Kick": "เตะ",
++ "Left/Right (Right Stick)": "ซ้าย/ขวา (สติกขวา)",
++ "Medium Kick": "เตะปานกลาง",
++ "Medium Punch": "ต่อยปานกลาง",
++ "Pedal": "แป้นเหยียบ",
++ "Punch": "ต่อย",
++ "Reload": "บรรจุกระสุน",
++ "Roundhouse Kick": "เตะหมุน",
++ "Run": "วิ่ง",
++ "Service": "บริการ",
++ "Short Kick": "เตะสั้น",
++ "Shot": "ยิง",
++ "Special": "พิเศษ",
++ "Stand": "หยุดจั่ว",
++ "Steering": "บังคับเลี้ยว",
++ "Stick": "สติก",
++ "Strong Kick": "เตะแรง",
++ "Strong Punch": "ต่อยแรง",
++ "Test": "ทดสอบ",
++ "Trackball X": "แทร็กบอล X",
++ "Trackball Y": "แทร็กบอล Y",
++ "Up/Down (Right Stick)": "ขึ้น/ลง (สติกขวา)",
++ "Weak Kick": "เตะเบา",
++ "Weak Punch": "ต่อยเบา",
 + "Action": "การกระทำ",
 + "Hinge": "บานพับ",
 + "Another controller": "คอนโทรลเลอร์อื่น",
@@ -147099,7 +148149,7 @@ index 00000000000..a28142db6ef
 + "Make the monitor the main screen first": "ตั้งจอภาพเป็นหน้าจอหลักก่อน"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..f6af89cd4ab 100644
+index 858e735ad3e..915dc375d70 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -22,6 +22,7 @@
@@ -147364,7 +148414,7 @@ index 858e735ad3e..f6af89cd4ab 100644
   "1 day": "1 gün",
   "1 hour": "1 saat",
   "Accept folders this device offers without asking.": "Bu cihazın sunduğu klasörleri sormadan kabul et.",
-@@ -1897,5 +1903,1848 @@
+@@ -1897,5 +1903,1895 @@
   "save states": "durum kaydı",
   "file": "dosya",
   "files": "dosya",
@@ -149056,6 +150106,53 @@ index 858e735ad3e..f6af89cd4ab 100644
 + "Analog stick": "Analog çubuk",
 + "Needs a keyboard": "Klavye gerekir",
 + "Not supported on a controller": "Kontrolcüde desteklenmez",
++ "FinalBurn Neo's layout for this game": "Bu oyun için FinalBurn Neo düzeni",
++ "Made for an earlier version of this core": "Bu çekirdeğin önceki bir sürümü için yapıldı",
++ "3x Kick": "3x Tekme",
++ "3x Punch": "3x Yumruk",
++ "Accelerate": "Hızlan",
++ "Accelerator": "Gaz",
++ "Attack": "Saldırı",
++ "Block": "Blok",
++ "Bomb": "Bomba",
++ "Brake": "Fren",
++ "Brake Pedal": "Fren pedalı",
++ "Coin": "Jeton",
++ "Fierce Punch": "Sert yumruk",
++ "Forward Kick": "İleri tekme",
++ "Gas Pedal": "Gaz pedalı",
++ "Gear": "Vites",
++ "Gear Shift": "Vites değiştir",
++ "Guard": "Savunma",
++ "Gun X": "Tabanca X",
++ "Gun Y": "Tabanca Y",
++ "Jab": "Jab",
++ "Jab Punch": "Jab yumruk",
++ "Jump": "Zıpla",
++ "Kick": "Tekme",
++ "Left/Right (Right Stick)": "Sol/Sağ (sağ çubuk)",
++ "Medium Kick": "Orta tekme",
++ "Medium Punch": "Orta yumruk",
++ "Pedal": "Pedal",
++ "Punch": "Yumruk",
++ "Reload": "Şarjör değiştir",
++ "Roundhouse Kick": "Döner tekme",
++ "Run": "Koş",
++ "Service": "Servis",
++ "Short Kick": "Kısa tekme",
++ "Shot": "Atış",
++ "Special": "Özel",
++ "Stand": "Dur",
++ "Steering": "Direksiyon",
++ "Stick": "Çubuk",
++ "Strong Kick": "Güçlü tekme",
++ "Strong Punch": "Güçlü yumruk",
++ "Test": "Test",
++ "Trackball X": "Trackball X",
++ "Trackball Y": "Trackball Y",
++ "Up/Down (Right Stick)": "Yukarı/Aşağı (sağ çubuk)",
++ "Weak Kick": "Zayıf tekme",
++ "Weak Punch": "Zayıf yumruk",
 + "Action": "Eylem",
 + "Hinge": "Menteşe",
 + "Another controller": "Başka bir kumanda",
@@ -149215,7 +150312,7 @@ index 858e735ad3e..f6af89cd4ab 100644
 + "Make the monitor the main screen first": "Önce monitörü ana ekran yapın"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..53e24d3ef16 100644
+index cfdda019e0b..5fcce1720ac 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -22,6 +22,7 @@
@@ -149481,7 +150578,7 @@ index cfdda019e0b..53e24d3ef16 100644
   "1 day": "1 天",
   "1 hour": "1 小时",
   "Accept folders this device offers without asking.": "不经询问直接接受此设备提供的文件夹。",
-@@ -1913,5 +1919,1832 @@
+@@ -1913,5 +1919,1879 @@
   "save states": "个即时存档",
   "file": "个文件",
   "files": "个文件",
@@ -151157,6 +152254,53 @@ index cfdda019e0b..53e24d3ef16 100644
 + "Analog stick": "模拟摇杆",
 + "Needs a keyboard": "需要键盘",
 + "Not supported on a controller": "不支持手柄",
++ "FinalBurn Neo's layout for this game": "FinalBurn Neo 为此游戏的布局",
++ "Made for an earlier version of this core": "为此核心的较早版本制作",
++ "3x Kick": "3x 踢",
++ "3x Punch": "3x 拳",
++ "Accelerate": "加速",
++ "Accelerator": "油门",
++ "Attack": "攻击",
++ "Block": "格挡",
++ "Bomb": "炸弹",
++ "Brake": "刹车",
++ "Brake Pedal": "刹车踏板",
++ "Coin": "投币",
++ "Fierce Punch": "重拳（Fierce）",
++ "Forward Kick": "中脚（Forward）",
++ "Gas Pedal": "油门踏板",
++ "Gear": "挡位",
++ "Gear Shift": "换挡",
++ "Guard": "防御",
++ "Gun X": "枪 X",
++ "Gun Y": "枪 Y",
++ "Jab": "刺拳",
++ "Jab Punch": "轻拳（Jab）",
++ "Jump": "跳跃",
++ "Kick": "踢",
++ "Left/Right (Right Stick)": "左/右（右摇杆）",
++ "Medium Kick": "中脚",
++ "Medium Punch": "中拳",
++ "Pedal": "踏板",
++ "Punch": "拳",
++ "Reload": "装弹",
++ "Roundhouse Kick": "重脚（Roundhouse）",
++ "Run": "奔跑",
++ "Service": "服务",
++ "Short Kick": "轻脚（Short）",
++ "Shot": "射击",
++ "Special": "特殊",
++ "Stand": "停牌",
++ "Steering": "转向",
++ "Stick": "摇杆",
++ "Strong Kick": "重脚",
++ "Strong Punch": "重拳",
++ "Test": "测试",
++ "Trackball X": "轨迹球 X",
++ "Trackball Y": "轨迹球 Y",
++ "Up/Down (Right Stick)": "上/下（右摇杆）",
++ "Weak Kick": "轻脚",
++ "Weak Punch": "轻拳",
 + "Action": "操作",
 + "Hinge": "转轴",
 + "Another controller": "其他手柄",
@@ -151316,7 +152460,7 @@ index cfdda019e0b..53e24d3ef16 100644
 + "Make the monitor the main screen first": "请先将显示器设为主屏幕"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..ea8c0d36b79 100644
+index dfca5685285..caef55244b1 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -22,6 +22,7 @@
@@ -151582,7 +152726,7 @@ index dfca5685285..ea8c0d36b79 100644
   "1 day": "1 天",
   "1 hour": "1 小時",
   "Accept folders this device offers without asking.": "不經詢問直接接受此裝置提供的資料夾。",
-@@ -1913,5 +1919,1832 @@
+@@ -1913,5 +1919,1879 @@
   "save states": "個即時存檔",
   "file": "個檔案",
   "files": "個檔案",
@@ -153258,6 +154402,53 @@ index dfca5685285..ea8c0d36b79 100644
 + "Analog stick": "類比搖桿",
 + "Needs a keyboard": "需要鍵盤",
 + "Not supported on a controller": "不支援控制器",
++ "FinalBurn Neo's layout for this game": "FinalBurn Neo 為此遊戲的配置",
++ "Made for an earlier version of this core": "為此核心的較早版本製作",
++ "3x Kick": "3x 踢",
++ "3x Punch": "3x 拳",
++ "Accelerate": "加速",
++ "Accelerator": "油門",
++ "Attack": "攻擊",
++ "Block": "格擋",
++ "Bomb": "炸彈",
++ "Brake": "煞車",
++ "Brake Pedal": "煞車踏板",
++ "Coin": "投幣",
++ "Fierce Punch": "重拳（Fierce）",
++ "Forward Kick": "中腳（Forward）",
++ "Gas Pedal": "油門踏板",
++ "Gear": "檔位",
++ "Gear Shift": "換檔",
++ "Guard": "防禦",
++ "Gun X": "槍 X",
++ "Gun Y": "槍 Y",
++ "Jab": "刺拳",
++ "Jab Punch": "輕拳（Jab）",
++ "Jump": "跳躍",
++ "Kick": "踢",
++ "Left/Right (Right Stick)": "左/右（右搖桿）",
++ "Medium Kick": "中腳",
++ "Medium Punch": "中拳",
++ "Pedal": "踏板",
++ "Punch": "拳",
++ "Reload": "裝彈",
++ "Roundhouse Kick": "重腳（Roundhouse）",
++ "Run": "奔跑",
++ "Service": "服務",
++ "Short Kick": "輕腳（Short）",
++ "Shot": "射擊",
++ "Special": "特殊",
++ "Stand": "停牌",
++ "Steering": "轉向",
++ "Stick": "搖桿",
++ "Strong Kick": "重腳",
++ "Strong Punch": "重拳",
++ "Test": "測試",
++ "Trackball X": "軌跡球 X",
++ "Trackball Y": "軌跡球 Y",
++ "Up/Down (Right Stick)": "上/下（右搖桿）",
++ "Weak Kick": "輕腳",
++ "Weak Punch": "輕拳",
 + "Action": "動作",
 + "Hinge": "轉軸",
 + "Another controller": "其他手把",
@@ -154319,10 +155510,10 @@ index 00000000000..c3fb5034524
 +b1d0202d8fed536d2c68908386cd72780a0648579f3f0e753bc6777ad8c7e2ec
 diff --git a/frameworks/base/cmds/gammaos-nano/test/buttonmap/NanoButtonMapLayout_test.cpp b/frameworks/base/cmds/gammaos-nano/test/buttonmap/NanoButtonMapLayout_test.cpp
 new file mode 100644
-index 00000000000..e8a1036f780
+index 00000000000..243f2f32f90
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/buttonmap/NanoButtonMapLayout_test.cpp
-@@ -0,0 +1,562 @@
+@@ -0,0 +1,609 @@
 +// The button map panel's layout at every screen size Thimsy meets (button_map_overlay_plan.md §9.2
 +// T5), and the navigation over it: the D-pad, the stick, L1/R1 pages and touch (§6.5). The scenes
 +// are the golden test's (test/buttonmap/scenes), laid out with the real font and art.
@@ -154884,6 +156075,53 @@ index 00000000000..e8a1036f780
 +    d.notes = {"Game remap: Super Metroid (USA).rmp"};
 +    s = sceneFor(d, pad);
 +    EXPECT_EQ("From your RetroArch settings \xC2\xB7 Game remap: Super Metroid (USA).rmp", s.badge);
++}
++
++// Arcade games' own button names (arcade_controls_plan.md phase 3) are longer than a console's
++// letters: the arcade scene with every name at the longest the arcade layer passes on
++// (bmap::arcade::kMaxLabel, 32 bytes) still lays out at every size, each row once, inside the panel,
++// nothing cut narrower than its words and nothing overlapping.
++TEST(ButtonMapLayout, LongArcadeLabels) {
++    Scene base;
++    bool found = false;
++    for (const auto& sc : scenes())
++        if (sc.first == "arcade") { base = sc.second; found = true; }
++    ASSERT_TRUE(found) << "test/buttonmap/scenes/arcade.json";
++    static const char* const kNames[] = {"High Attack - Medium", "Low Attack - Fierce", "Fierce Punch", "Roundhouse Kick",
++                                         "Left/Right (Right Stick)", "Up/Down (Right Stick)", "Brake Pedal", "Gear Shift"};
++    size_t i = 0;
++    for (auto& row : base.rows) {
++        if (row.anchor == "btn-coin" || row.anchor == "btn-start" || row.anchor.compare(0, 5, "stick") == 0) continue;
++        std::string name = kNames[i++ % (sizeof(kNames) / sizeof(kNames[0]))];
++        while (name.size() < 32) name += name.size() == 31 ? "!" : " X";
++        row.console = name.substr(0, 32);
++    }
++    base.rows.push_back({"", "3x Punch (all three punches)  XY", "L2", false});
++    base.badge = "From your RetroArch settings \xC2\xB7 FinalBurn Neo's layout for this game";
++    for (const Size sz : kSizes) {
++        SCOPED_TRACE(std::to_string(sz.w) + "x" + std::to_string(sz.h));
++        Layout L;
++        ASSERT_TRUE(layout(base, assets(), sz.w, sz.h, &L));
++        const std::string d = dump(L);
++        EXPECT_EQ((int)base.rows.size(), L.rowsPlaced) << d;
++        for (const auto& t : L.fixed) {
++            EXPECT_TRUE(t.r.inside(L.panel)) << t.text << "\n" << d;
++            EXPECT_GE(t.r.w, t.textW) << t.text;
++        }
++        for (const auto& it : L.items) {
++            const Rect band{L.body.x, it.y, L.body.w, it.h};
++            std::vector<Rect> boxes;
++            for (const auto& t : it.texts) {
++                EXPECT_TRUE(t.r.inside(band)) << t.text << "\n" << d;
++                EXPECT_GE(t.r.w, t.textW) << t.text << "\n" << d;
++                if (t.role != Role::kChip) boxes.push_back(t.r);
++            }
++            for (const auto& c : it.chips) boxes.push_back(c);
++            for (size_t a = 0; a < boxes.size(); a++)
++                for (size_t b = a + 1; b < boxes.size(); b++) EXPECT_FALSE(boxes[a].intersects(boxes[b])) << a << " " << b << "\n" << d;
++        }
++        EXPECT_GE(L.bodyPx, 14);
++    }
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/buttonmap/buttonmap_golden_test.sh b/frameworks/base/cmds/gammaos-nano/test/buttonmap/buttonmap_golden_test.sh
 new file mode 100755
@@ -158457,62 +159695,102 @@ AQUCw|
 literal 0
 HcmV?d00001
 
+diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/fbneo.tsv b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/fbneo.tsv
+new file mode 100644
+index 00000000000..e5d6d172c58
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/fbneo.tsv
+@@ -0,0 +1,39 @@
++#core	fbneo
++#lockSha256	41037799d9603ce0f959b517af51a8c5f50fd352fd6a0bc938e298495e83170b
++#soSize	76151456
++#soSha256	-
++#upstream	libretro/FBNeo 85c89235d5358aa3282d78d837e7682f77dee82f
++#mame	0.289
++#generator	tools/arcade-inputs/merge.py 2
++#licence	FinalBurn Neo licence (non-commercial, no donations; see LICENSE.fbneo.txt beside this file and NOTICE): derived from FinalBurn Neo's driver input lists and libretro input code; classes and stick ways from MAME 0.289 -listxml (GPL-2.0-or-later) by set name
++#columns	set	parent	class	players	ways	buttons	layout	labels	extras
++#layout	mk	y,l,x,b,a,r
++#layout	p1	b
++#layout	p12	b,a,y
++#layout	p122	y,r,x,b,a,r2
++#layout	p13	y,x,l
++#layout	p14	b,a,y,x,r,l
++#layout	p15	b,a,y,x,r2,r
++#layout	p16	
++#layout	p2	y
++#layout	p3	b,a
++#layout	p4	y,x
++#layout	p46	y,x,l,b,a,r,l2=3x Punch,r2=3x Kick
++#layout	p47	y,x,r,b,a,r2,l=3x Punch,l2=3x Kick
++#layout	p49	r2,l2,r
++#layout	p7	b,a,y,x,l=CD,r=AB,l2=BCD,r2=ABC,l3=Select
++#layout	p8	y,b,x,a,l=BCD,r=CD,l2=ABC,r2=AB,l3=Select
++#layout	p9	y,x,l,b,a=AB,r=CD,l2=BCD,r2=ABC,l3=Select
++#layout	sf6	y,x,l,b,a,r
++arkanoid	-	dial	2		1	c:p1;m:p1;6:p2		l_x=Right / left
++ddonpach	-	stick	2	8	3	c:p12;m:p12;6:p13
++kinst	-	stick	2	8	6	c:p14;m:p15;6:sf6
++kof98	-	neogeo	2	8	4	c:p7;m:p8;6:p9
++mk	-	stick	2	8	6	c:mk;m:p122;6:mk	High Punch|Block|High Kick|Low Punch|Low Kick|Block 2
++mslug	-	neogeo	2	8	4	c:p7;m:p8;6:p9
++opwolf	-	lightgun	2		2	c:p3;m:p3;6:p4		l_x=Gun X;l_y=Gun Y
++outrun	-	driving	2		3	c:p49;m:p49;6:p49	Accelerator|Brake|Gear Shift	l_x=Steering
++robotron	-	twinstick	2	8	0	c:p16;m:p16;6:p16		r_x=Fire Left / Right;r_y=Fire Up / Down
++sf2	-	stick	2	8	6	c:p46;m:p47;6:p46	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
++ssf2t	-	stick	2	8	6	c:p46;m:p47;6:p46	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
++taotaidoa	taotaido	stick	2	8	6	c:p46;m:p47;6:p46	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/mame.tsv b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/mame.tsv
 new file mode 100644
-index 00000000000..22656332fe8
+index 00000000000..1949a2d0d6e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/mame.tsv
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,31 @@
 +#core	mamearcade
 +#lockSha256	6b7a455a1fcfbcd7d48217e921915ad6e664586fb41c39d3080e4bbc0466e135
 +#soSize	256938184
 +#soSha256	-
 +#upstream	libretro/mame 5f5a07748ce5c239c4118463ce8e6473743d4859
 +#mame	0.289
-+#generator	tools/arcade-inputs/merge.py 1
-+#licence	GPL-2.0-or-later (parts BSD-3-Clause): derived from MAME 0.289 -listxml and libretro/mame input_retro.cpp; see NOTICE
++#generator	tools/arcade-inputs/merge.py 2
++#licence	GPL-2.0-or-later (parts BSD-3-Clause): derived from MAME 0.289 -listxml, MAME 0.289's driver INPUT_PORTS button names and libretro/mame input_retro.cpp; see NOTICE
 +#columns	set	parent	class	players	ways	buttons	layout	labels	extras
 +#layout	fourb	y,x,b,a,l,r,l3,r3
 +#layout	fourc	y,x,a,b,l,r,l3,r3
 +#layout	mk	y,l,x,b,a,r,l3,r3
 +#layout	neo	y,b,x,a,l,r,l3,r3
-+#layout	p1	x,a,b,y,l,r,l3,r3
-+#layout	p2	x,a,y,b,l,r,l3,r3
-+#layout	p3	b,y,a,r,l,r2,l3,r3
-+#layout	p4	l,y,x,r,b,a,l3,r3
-+#layout	p5	y,x,r,b,a,l,l3,r3
-+#layout	p6	x,y,l,a,b,r,l3,r3
 +#layout	sf6	y,x,l,b,a,r,l3,r3
 +#layout	std	b,a,y,x,l,r,l3,r3
 +1942	-	stick	2	8	2	on:std;off:std
-+arkanoid	-	dial	2	0	~1	on:std;off:std
++arkanoid	-	dial	2	0	1	on:std;off:std
++kinst	-	stick	2	8	6	on:sf6;off:std	High Attack - Quick|High Attack - Medium|High Attack - Fierce|Low Attack - Quick|Low Attack - Medium|Low Attack - Fierce
 +kof98	-	neogeo	2	8	4	on:neo;off:std
 +mjsister	-	mahjong	1	0	~26	on:std;off:std
-+mk2	-	stick	2	8	6	on:mk;off:std
-+outrun	-	driving	1	0	~1	on:std;off:std
++mk2	-	stick	2	8	6	on:mk;off:std	High Punch|Block|High Kick|Low Punch|Low Kick|Block 2
++outrun	-	driving	1	0	3	on:std;off:std	||Gear Shift	r2=Accelerate;l2=Brake
 +pacman	=puckman
 +puckman	-	stick	2	4	0	on:std;off:std
 +robotron	-	twinstick	1	8	0	on:std;off:std
 +samsho2	-	neogeo	2	8	4	on:fourb;off:std
 +samsho4	-	neogeo	2	8	4	on:fourc;off:std
-+sf2	-	stick	2	8	6	on:sf6;off:std
++sf2	-	stick	2	8	6	on:sf6;off:std	Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick
 +sf2ua	=sf2
 +tekken3	-	stick	2	8	4	on:fourb;off:std
-+umk3	-	stick	2	8	6	on:mk;off:std
++umk3	-	stick	2	8	6	on:mk;off:std	High Punch|Block|High Kick|Low Punch|Low Kick|Run
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/mame2003_plus.tsv b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/mame2003_plus.tsv
 new file mode 100644
-index 00000000000..4ecff8a2308
+index 00000000000..7095cad20e6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/mame2003_plus.tsv
-@@ -0,0 +1,18 @@
+@@ -0,0 +1,19 @@
 +#core	mame2003_plus
 +#lockSha256	cebbaf4a1d2b4f3c69632ceb17f7edfffaef07ed437ad12943b17d5e993b05b0
 +#soSize	44301760
 +#soSha256	-
 +#upstream	libretro/mame2003-plus-libretro 8ea5991d48c2bd03a89ba24dcd5d3110fa05f7ba
 +#mame	0.78
-+#generator	tools/arcade-inputs/merge.py 1
-+#licence	MAME 2003-Plus data (the MAME 0.78 licence, non-commercial): button counts from controls.c, device tables from mame2003.c, classes from metadata/mame2003-plus.xml; numbers only, no names or prose (decisions D5, D6); see NOTICE
++#generator	tools/arcade-inputs/merge.py 2
++#licence	MAME 2003-Plus data (the MAME 0.78 licence, non-commercial): button counts from controls.c, device tables from mame2003.c, classes from metadata/mame2003-plus.xml; numbers only, no names or prose from it (decisions D5, D6); button names from MAME 0.289's drivers (GPL-2.0-or-later) by set name; see NOTICE
 +#columns	set	parent	class	players	ways	buttons	layout	labels	extras
 +#layout	1	b,a,y,x,l,r,l2,r2,l3,r3
 +#layout	257	y,x,r,b,a,r2,l,l2,l3,r3
@@ -158520,8 +159798,9 @@ index 00000000000..4ecff8a2308
 +#layout	769	y,x,l,b,a,r,l2,r2,l3,r3
 +arkanoid	-	dial	2	0	1	dev
 +kof98	-	neogeo	2	8	4	dev
-+mk2	-	stick	2	8	6	dev
-+sf2	-	stick	2	8	6	dev
++mk2	-	stick	2	8	6	dev	High Punch|Block|High Kick|Low Punch|Low Kick|Block 2
++outrun	-	analog	1	0	1	dev
++sf2	-	stick	2	8	6	dev	Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick
 +sf2ua	=sf2
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/armsx2/partial/data/data/com.armsx2/shared_prefs/ARMSX2.xml b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/armsx2/partial/data/data/com.armsx2/shared_prefs/ARMSX2.xml
 new file mode 100644
@@ -164683,10 +165962,10 @@ index 00000000000..8d8a9e8b86a
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapArcade_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapArcade_test.cpp
 new file mode 100644
-index 00000000000..32ad4256c98
+index 00000000000..1747092eeb6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapArcade_test.cpp
-@@ -0,0 +1,288 @@
+@@ -0,0 +1,449 @@
 +// The button map's arcade tables (NanoButtonMapArcade): the bounded binary search over a sorted
 +// table, one "=parent" step, the refusals, and each core's RetroPad -> game button layout. The
 +// fixtures (test/fixtures/buttonmap/arcade) are excerpts of the tables tools/arcade-inputs writes
@@ -164916,10 +166195,171 @@ index 00000000000..32ad4256c98
 +    l = layout("pacman", true);
 +    EXPECT_TRUE(l.ok);
 +    EXPECT_TRUE(l.button.empty());
-+    // A count only (a spinner game): every position, since which buttons exist is not known.
++    // A spinner game: -listxml gives a count only, MAME's ports (phase 3) place its one button.
 +    l = layout("arkanoid", true);
++    EXPECT_TRUE(g.buttonsKnown);
++    EXPECT_EQ(1u, l.button.size());
++    EXPECT_EQ(1, l.button["b"]);
++    // A count only (mahjong, no ports read): every position, since which buttons exist is not known.
++    l = layout("mjsister", true);
 +    EXPECT_FALSE(g.buttonsKnown);
 +    EXPECT_EQ(8u, l.button.size());
++    // OutRun: the gear is button 3 (on Y, profiles or not); the pedals are on R2 and L2 (extras).
++    l = layout("outrun", true);
++    EXPECT_EQ(3, g.buttons);
++    EXPECT_EQ(3, l.button["y"]);
++    EXPECT_EQ(3u, l.button.size());
++    EXPECT_EQ("Gear Shift", gameLabel(g, 3));
++    EXPECT_EQ("", gameLabel(g, 1));
++    EXPECT_EQ("Accelerate", l.extra["r2"]);
++    EXPECT_EQ("Brake", l.extra["l2"]);
++}
++
++// FinalBurn Neo's table (phase 2, fbneo_dump.cpp): each device's layout from the core's own input
++// code. No .rmp (1) and Classic (5) are the same.
++TEST(ArcadeLayout, FbneoTablePerDevice) {
++    ArcadeHeader h;
++    ArcadeGame g;
++    auto layout = [&](const char* set, int device) {
++        EXPECT_EQ(Lookup::kFound, lookupArcadeGame(table("fbneo.tsv"), set, &g, &h)) << set;
++        return layoutFor(g, h, "fbneo", device, false);
++    };
++    EXPECT_TRUE(layout("sf2", 1).ok);
++    EXPECT_EQ("fbneo", h.core);
++    EXPECT_EQ(76151456u, h.soSize);
++    // Street Fighter II, Classic: LP Y, MP X, HP L1, LK B, MK A, HK R1; 3x Punch L2, 3x Kick R2.
++    for (int dev : {1, 5}) {
++        ArcadeLayout l = layout("sf2", dev);
++        ASSERT_TRUE(l.ok) << dev;
++        EXPECT_EQ(1, l.button["y"]);
++        EXPECT_EQ(2, l.button["x"]);
++        EXPECT_EQ(3, l.button["l"]);
++        EXPECT_EQ(4, l.button["b"]);
++        EXPECT_EQ(5, l.button["a"]);
++        EXPECT_EQ(6, l.button["r"]);
++        EXPECT_EQ("3x Punch", l.macro["l2"]);
++        EXPECT_EQ("3x Kick", l.macro["r2"]);
++    }
++    EXPECT_EQ("Weak Punch", gameLabel(g, 1));
++    EXPECT_EQ("Strong Kick", gameLabel(g, 6));
++    // Modern: HP R1, HK R2, the 3x macros on L1 / L2.
++    ArcadeLayout l = layout("sf2", 517);
++    EXPECT_EQ(3, l.button["r"]);
++    EXPECT_EQ(6, l.button["r2"]);
++    EXPECT_EQ("3x Punch", l.macro["l"]);
++    EXPECT_EQ("3x Kick", l.macro["l2"]);
++    // King of Fighters '98, Classic: A-D on S, E, W, N; AB R1, CD L1, ABC R2, BCD L2; Select on L3.
++    l = layout("kof98", 5);
++    EXPECT_EQ(1, l.button["b"]);
++    EXPECT_EQ(2, l.button["a"]);
++    EXPECT_EQ(3, l.button["y"]);
++    EXPECT_EQ(4, l.button["x"]);
++    EXPECT_EQ("AB", l.macro["r"]);
++    EXPECT_EQ("CD", l.macro["l"]);
++    EXPECT_EQ("ABC", l.macro["r2"]);
++    EXPECT_EQ("BCD", l.macro["l2"]);
++    EXPECT_EQ("Select", l.macro["l3"]);
++    // Modern (the NEOGEO mini pad): W, S, N, E.
++    l = layout("kof98", 517);
++    EXPECT_EQ(1, l.button["y"]);
++    EXPECT_EQ(2, l.button["b"]);
++    EXPECT_EQ(3, l.button["x"]);
++    EXPECT_EQ(4, l.button["a"]);
++    // 6-Button Panel: W, N, L1, S; AB on E.
++    l = layout("kof98", 261);
++    EXPECT_EQ(1, l.button["y"]);
++    EXPECT_EQ(2, l.button["x"]);
++    EXPECT_EQ(3, l.button["l"]);
++    EXPECT_EQ(4, l.button["b"]);
++    EXPECT_EQ("AB", l.macro["a"]);
++    EXPECT_EQ("", gameLabel(g, 1));   // "Button A": the drawing's own name
++    // Mortal Kombat: HP Y, Block L1, HK X, LP B, LK A, Block 2 R1.
++    l = layout("mk", 5);
++    EXPECT_EQ(1, l.button["y"]);
++    EXPECT_EQ(2, l.button["l"]);
++    EXPECT_EQ(3, l.button["x"]);
++    EXPECT_EQ(4, l.button["b"]);
++    EXPECT_EQ(5, l.button["a"]);
++    EXPECT_EQ(6, l.button["r"]);
++    EXPECT_EQ("Block", gameLabel(g, 2));
++    // Killer Instinct: numbered B A Y X R1 L1 (no special case).
++    l = layout("kinst", 5);
++    EXPECT_EQ(1, l.button["b"]);
++    EXPECT_EQ(2, l.button["a"]);
++    EXPECT_EQ(3, l.button["y"]);
++    EXPECT_EQ(4, l.button["x"]);
++    EXPECT_EQ(5, l.button["r"]);
++    EXPECT_EQ(6, l.button["l"]);
++    // OutRun: Accelerator R2, Brake L2, Gear Shift R1; steering on the left stick.
++    l = layout("outrun", 5);
++    EXPECT_EQ(1, l.button["r2"]);
++    EXPECT_EQ(2, l.button["l2"]);
++    EXPECT_EQ(3, l.button["r"]);
++    EXPECT_EQ("Steering", l.extra["l_x"]);
++    // Robotron: no buttons; the right stick fires.
++    l = layout("robotron", 5);
++    EXPECT_TRUE(l.button.empty());
++    EXPECT_EQ("Fire Left / Right", l.extra["r_x"]);
++    EXPECT_EQ("Fire Up / Down", l.extra["r_y"]);
++    // Mouse and gun devices have no table layout.
++    EXPECT_FALSE(layout("sf2", 773).ok);
++}
++
++TEST(ArcadeLabel, CleanUp) {
++    EXPECT_EQ("Weak Punch", cleanLabel("P1 Weak Punch"));
++    EXPECT_EQ("Jab Punch", cleanLabel("1P Jab Punch"));
++    EXPECT_EQ("Jab Punch", cleanLabel("B1: Jab Punch"));
++    EXPECT_EQ("Fierce", cleanLabel("B12: Fierce"));
++    EXPECT_EQ("Gear Shift", cleanLabel("  Gear \t Shift  "));
++    EXPECT_EQ("P2 Start", cleanLabel("P2 Start"));        // another player's name is not stripped
++    EXPECT_EQ("B1:", cleanLabel("B1:"));                   // nothing after the prefix: kept as is
++    EXPECT_EQ("Bomb", cleanLabel("Bomb"));
++    EXPECT_EQ("", cleanLabel("   "));
++    EXPECT_EQ("", cleanLabel(""));
++    // At most kMaxLabel bytes, never inside a UTF-8 sequence.
++    const std::string longName(40, 'x');
++    EXPECT_EQ(std::string(kMaxLabel, 'x'), cleanLabel(longName));
++    std::string utf8(kMaxLabel - 1, 'a');
++    utf8 += "\xC3\xA9";   // an e with acute accent across the limit
++    EXPECT_EQ(std::string(kMaxLabel - 1, 'a'), cleanLabel(utf8));
++    ArcadeGame g;
++    g.labels = {"P1 Shot", "", "B3: Bomb"};
++    EXPECT_EQ("Shot", gameLabel(g, 1));
++    EXPECT_EQ("", gameLabel(g, 2));
++    EXPECT_EQ("Bomb", gameLabel(g, 3));
++    EXPECT_EQ("", gameLabel(g, 4));
++    EXPECT_EQ("", gameLabel(g, 0));
++}
++
++TEST(ArcadeLayout, ExtrasAndKeyboard) {
++    const std::string t = "#core\tfbneo\n#layout\tk\tb\n"
++                          "mjgame\t-\tmahjong\t1\t0\t1\tc:k;m:k;6:k\t\tkeyboard\n"
++                          "twin\t-\ttwinstick\t2\t8\t0\tc:k;m:k;6:k\t\tr_x=P1 Fire;r_y=  ;bad\n";
++    ArcadeHeader h;
++    ArcadeGame g;
++    ASSERT_EQ(Lookup::kFound, lookupArcadeText(t, "mjgame", &g, &h));
++    ArcadeLayout l = layoutFor(g, h, "fbneo", 5, false);
++    EXPECT_TRUE(l.keyboard);
++    EXPECT_TRUE(l.extra.empty());
++    ASSERT_EQ(Lookup::kFound, lookupArcadeText(t, "twin", &g, &h));
++    l = layoutFor(g, h, "fbneo", 5, false);
++    EXPECT_FALSE(l.keyboard);
++    EXPECT_EQ("Fire", l.extra["r_x"]);
++    EXPECT_EQ(0u, l.extra.count("r_y"));   // nothing left after the clean-up
++    EXPECT_EQ(1u, l.extra.size());
++}
++
++// The "earlier version" note: only a stat of the installed core against #soSize; nothing when the
++// size or the file is unknown.
++TEST(ArcadeCore, MadeForAnotherCore) {
++    nanotest::TempDir t("arcso");
++    const std::string so = writeTemp(t, "fbneo_libretro_android.so", std::string(100, 'x'));
++    EXPECT_FALSE(madeForAnotherCore(so, 100));
++    EXPECT_TRUE(madeForAnotherCore(so, 101));
++    EXPECT_FALSE(madeForAnotherCore(so, 0));
++    EXPECT_FALSE(madeForAnotherCore(t / "none.so", 101));
++    EXPECT_FALSE(madeForAnotherCore(t.path(), 101));   // a folder
++    EXPECT_FALSE(madeForAnotherCore("", 101));
 +}
 +
 +TEST(ArcadeLayout, Mame2003PlusDeviceTypes) {
@@ -165560,10 +167000,10 @@ index 00000000000..35f7d6c0a71
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..10a6e2ab5c4
+index 00000000000..a97be32150c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,1422 @@
+@@ -0,0 +1,1646 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -165583,6 +167023,7 @@ index 00000000000..10a6e2ab5c4
 +#include <chrono>
 +#include <fstream>
 +#include <map>
++#include <set>
 +#include <sstream>
 +#include <string>
 +
@@ -166843,7 +168284,7 @@ index 00000000000..10a6e2ab5c4
 +}
 +
 +// Phase 0: the badge shows only notes[0], so the per-game note comes first even with a game override
-+// and a game remap (they used to hide it).
++// and a game remap (they used to hide it). From phase 2 the note is FinalBurn Neo's own.
 +TEST(ButtonMapArcade, PerGameNoteFirstWithOverrideAndRemap) {
 +    const PadModel pad = cube();
 +    nanotest::TempDir t("bmaparc");
@@ -166851,7 +168292,7 @@ index 00000000000..10a6e2ab5c4
 +                                      {kArcCfg + "/remaps/FinalBurn Neo/kof98.rmp", "input_libretro_device_p1 = \"5\"\n"}});
 +    const MapResult r = build(e, game("retroarch", "neogeo", "fbneo", "/storage/emulated/0/ROMs/neogeo/kof98.zip"), pad, cat());
 +    ASSERT_GE(r.notes.size(), 3u);
-+    EXPECT_EQ("Per-game layout", r.notes[0]);
++    EXPECT_EQ("FinalBurn Neo's layout for this game", r.notes[0]);
 +    EXPECT_TRUE(hasNote(r, "Game override: kof98.cfg"));
 +    EXPECT_TRUE(hasNote(r, "Game remap: kof98.rmp"));
 +}
@@ -166986,12 +168427,235 @@ index 00000000000..10a6e2ab5c4
 +    EXPECT_EQ("MAME button profile", r.notes[0]);
 +    EXPECT_EQ("Spinner", r.notes[1]);
 +}
++
++// ---- arcade phases 2 and 3: FinalBurn Neo's table, the games' own names ----
++
++namespace {
++
++// The row on anchor `id`, or the text row named `id`; nullptr when there is none.
++const Row* rowFor(const MapResult& r, const std::string& id) {
++    for (const auto& row : r.rows)
++        if (row.consoleId == id || (row.consoleId.empty() && row.consoleName == id)) return &row;
++    return nullptr;
++}
++
++std::string nameOf(const MapResult& r, const std::string& id) {
++    const Row* row = rowFor(r, id);
++    return row ? row->consoleName : std::string("(no row)");
++}
++
++const std::string kFbRemaps = kArcCfg + "/remaps/FinalBurn Neo/";
++
++}  // namespace
++
++// FinalBurn Neo's device type, from the effective .rmp: none (RetroArch's RetroPad, 1) and 5 are
++// Classic, 517 Modern, 261 the 6-Button Panel. Street Fighter II's names are the game's own.
++TEST(ButtonMapArcade, FbneoSf2DeviceTypes) {
++    const PadModel pad = cube();
++    const Context sf2 = game("retroarch", "arcade", "fbneo", "/storage/emulated/0/ROMs/arcade/sf2.zip");
++    for (const char* rmp : {"", "input_libretro_device_p1 = \"5\"\n"}) {
++        nanotest::TempDir t("bmaparc");
++        std::map<std::string, std::string> files;
++        if (*rmp) files[kFbRemaps + "sf2.rmp"] = rmp;
++        const MapResult r = build(arcadeEnv(t, files), sf2, pad, cat());
++        auto m = rows(r, pad);
++        EXPECT_EQ("arcade6", r.drawing);
++        EXPECT_EQ("Y", m["btn-1"]) << rmp;
++        EXPECT_EQ("X", m["btn-2"]);
++        EXPECT_EQ("L1", m["btn-3"]);
++        EXPECT_EQ("B", m["btn-4"]);
++        EXPECT_EQ("A", m["btn-5"]);
++        EXPECT_EQ("R1", m["btn-6"]);
++        EXPECT_EQ("L2", m["3x Punch"]);
++        EXPECT_EQ("R2", m["3x Kick"]);
++        EXPECT_EQ("Weak Punch", nameOf(r, "btn-1"));
++        EXPECT_EQ("Strong Kick", nameOf(r, "btn-6"));
++        ASSERT_FALSE(r.notes.empty());
++        EXPECT_EQ("FinalBurn Neo's layout for this game", r.notes[0]);
++    }
++    {
++        nanotest::TempDir t("bmaparc");
++        const MapResult r =
++            build(arcadeEnv(t, {{kFbRemaps + "sf2.rmp", "input_libretro_device_p1 = \"517\"\n"}}), sf2, pad, cat());
++        auto m = rows(r, pad);
++        EXPECT_EQ("R1", m["btn-3"]);   // Modern: HP R1, HK R2
++        EXPECT_EQ("R2", m["btn-6"]);
++        EXPECT_EQ("L1", m["3x Punch"]);
++        EXPECT_EQ("L2", m["3x Kick"]);
++        ASSERT_GE(r.notes.size(), 2u);
++        EXPECT_EQ("FinalBurn Neo's layout for this game", r.notes[0]);
++        EXPECT_TRUE(hasNote(r, "Game remap: sf2.rmp"));
++    }
++    {
++        nanotest::TempDir t("bmaparc");
++        const MapResult r =
++            build(arcadeEnv(t, {{kFbRemaps + "sf2.rmp", "input_libretro_device_p1 = \"261\"\n"}}), sf2, pad, cat());
++        auto m = rows(r, pad);
++        EXPECT_EQ("Y", m["btn-1"]);   // 6-Button Panel: the SF games as Classic
++        EXPECT_EQ("L1", m["btn-3"]);
++        EXPECT_EQ("R1", m["btn-6"]);
++    }
++}
++
++// King of Fighters '98 under FinalBurn Neo: the table replaces retropad.json's neogeo variant for a
++// game it has. Classic A-D on S, E, W, N with AB R1, CD L1, ABC R2, BCD L2; the Neo Geo's Select on
++// L3 and RetroArch's Select the coin; Modern is the NEOGEO mini pad; the 6-Button Panel W, N, L1, S
++// with AB on E.
++TEST(ButtonMapArcade, FbneoKof98DeviceTypes) {
++    const PadModel pad = cube();
++    const Context kof = game("retroarch", "neogeo", "fbneo", "/storage/emulated/0/ROMs/neogeo/kof98.zip");
++    {
++        nanotest::TempDir t("bmaparc");
++        const MapResult r = build(arcadeEnv(t, {}), kof, pad, cat());
++        auto m = rows(r, pad);
++        EXPECT_EQ("neogeo", r.drawing);
++        EXPECT_EQ("B", m["btn-a"]);
++        EXPECT_EQ("A", m["btn-b"]);
++        EXPECT_EQ("Y", m["btn-c"]);
++        EXPECT_EQ("X", m["btn-d"]);
++        EXPECT_EQ("R1", m["AB"]);
++        EXPECT_EQ("L1", m["CD"]);
++        EXPECT_EQ("R2", m["ABC"]);
++        EXPECT_EQ("L2", m["BCD"]);
++        EXPECT_EQ("L3", m["btn-select"]);
++        EXPECT_EQ("Select", m["Coin"]);
++        ASSERT_FALSE(r.notes.empty());
++        EXPECT_EQ("FinalBurn Neo's layout for this game", r.notes[0]);
++    }
++    {
++        nanotest::TempDir t("bmaparc");
++        const MapResult r =
++            build(arcadeEnv(t, {{kFbRemaps + "kof98.rmp", "input_libretro_device_p1 = \"517\"\n"}}), kof, pad, cat());
++        auto m = rows(r, pad);
++        EXPECT_EQ("Y", m["btn-a"]);
++        EXPECT_EQ("B", m["btn-b"]);
++        EXPECT_EQ("X", m["btn-c"]);
++        EXPECT_EQ("A", m["btn-d"]);
++        EXPECT_EQ("R2", m["AB"]);
++        EXPECT_EQ("R1", m["CD"]);
++    }
++    {
++        nanotest::TempDir t("bmaparc");
++        const MapResult r =
++            build(arcadeEnv(t, {{kFbRemaps + "kof98.rmp", "input_libretro_device_p1 = \"261\"\n"}}), kof, pad, cat());
++        auto m = rows(r, pad);
++        EXPECT_EQ("Y", m["btn-a"]);
++        EXPECT_EQ("X", m["btn-b"]);
++        EXPECT_EQ("L1", m["btn-c"]);
++        EXPECT_EQ("B", m["btn-d"]);
++        EXPECT_EQ("A", m["AB"]);
++    }
++    {
++        // A Neo Geo game the table lacks keeps retropad.json's variant.
++        nanotest::TempDir t("bmaparc");
++        const MapResult r = build(arcadeEnv(t, {}), game("retroarch", "neogeo", "fbneo", "/storage/emulated/0/ROMs/neogeo/kof99.zip"),
++                                  pad, cat());
++        auto m = rows(r, pad);
++        EXPECT_EQ("R1", m["AB"]);
++        EXPECT_EQ("B", m["btn-a"]);
++        ASSERT_FALSE(r.notes.empty());
++        EXPECT_EQ("Generic (game not in Thimsy's list)", r.notes[0]);
++    }
++}
++
++// OutRun and Robotron under FinalBurn Neo: driving buttons on the triggers, steering on the left
++// stick; the twin stick's fire on the right stick.
++TEST(ButtonMapArcade, FbneoDrivingAndTwinStick) {
++    const PadModel pad = cube();
++    nanotest::TempDir t("bmaparc");
++    const ReaderEnv e = arcadeEnv(t, {});
++    MapResult r = build(e, game("retroarch", "arcade", "fbneo", "/storage/emulated/0/ROMs/arcade/outrun.zip"), pad, cat());
++    auto m = rows(r, pad);
++    EXPECT_EQ("R2", m["btn-1"]);
++    EXPECT_EQ("Accelerator", nameOf(r, "btn-1"));
++    EXPECT_EQ("L2", m["btn-2"]);
++    EXPECT_EQ("Brake", nameOf(r, "btn-2"));
++    EXPECT_EQ("R1", m["btn-3"]);
++    EXPECT_EQ("Gear Shift", nameOf(r, "btn-3"));
++    ASSERT_NE(nullptr, rowFor(r, "Steering"));
++    EXPECT_FALSE(rowFor(r, "Steering")->unbound());
++    ASSERT_GE(r.notes.size(), 2u);
++    EXPECT_EQ("Steering wheel", r.notes[1]);
++    r = build(e, game("retroarch", "arcade", "fbneo", "/storage/emulated/0/ROMs/arcade/robotron.zip"), pad, cat());
++    ASSERT_NE(nullptr, rowFor(r, "Fire Left / Right"));
++    EXPECT_FALSE(rowFor(r, "Fire Left / Right")->unbound());
++    ASSERT_NE(nullptr, rowFor(r, "Fire Up / Down"));
++    EXPECT_FALSE(rowFor(r, "Fire Up / Down")->unbound());
++    EXPECT_EQ(nullptr, rowFor(r, "btn-1"));   // no buttons
++}
++
++// MAME's names (phase 3) on the drawing's buttons; OutRun's gear on button 3 and its pedals.
++TEST(ButtonMapArcade, MameNamesAndPedals) {
++    const PadModel pad = cube();
++    nanotest::TempDir t("bmaparc");
++    const ReaderEnv e = arcadeEnv(t, {{kArcCfg + "/MAME/MAME.opt", "mame_buttons_profiles = \"enabled\"\n"}});
++    MapResult r = build(e, game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/sf2.zip"), pad, cat());
++    EXPECT_EQ("Jab Punch", nameOf(r, "btn-1"));
++    EXPECT_EQ("Roundhouse Kick", nameOf(r, "btn-6"));
++    EXPECT_EQ("Y", rows(r, pad)["btn-1"]);
++    r = build(e, game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/outrun.zip"), pad, cat());
++    auto m = rows(r, pad);
++    EXPECT_EQ("Y", m["btn-3"]);
++    EXPECT_EQ("Gear Shift", nameOf(r, "btn-3"));
++    EXPECT_EQ("R2", m["Accelerate"]);
++    EXPECT_EQ("L2", m["Brake"]);
++    EXPECT_EQ(0u, m.count("btn-4"));
++    // The same names for MAME 2003-Plus (D5: MAME 0.289's, by set name).
++    r = build(e, game("retroarch", "arcade", "mame2003_plus", "/storage/emulated/0/ROMs/arcade/sf2.zip"), pad, cat());
++    EXPECT_EQ("Jab Punch", nameOf(r, "btn-1"));
++    // A game without names keeps the drawing's.
++    r = build(e, game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/1942.zip"), pad, cat());
++    const Row* b1 = rowFor(r, "btn-1");
++    ASSERT_NE(nullptr, b1);
++    EXPECT_FALSE(b1->consoleName.empty());
++    EXPECT_NE("btn-1", b1->consoleName);
++}
++
++// "Made for an earlier version of this core": the installed core's size is not the table's
++// #soSize. Nothing when it is, or when Nano can't see the file.
++TEST(ButtonMapArcade, EarlierCoreNote) {
++    const PadModel pad = cube();
++    const Context sf2 = game("retroarch", "arcade", "fbneo", "/storage/emulated/0/ROMs/arcade/sf2.zip");
++    // /data/user/0/com.retroarch.aarch64/cores, as the readers' root lays out /data/user/0 (/data/data).
++    const std::string so = "/data/data/com.retroarch.aarch64/cores/fbneo_libretro_android.so";
++    {
++        nanotest::TempDir t("bmaparc");
++        const MapResult r = build(arcadeEnv(t, {}), sf2, pad, cat());
++        EXPECT_FALSE(hasNote(r, "Made for an earlier version of this core"));
++    }
++    for (const off_t size : {(off_t)76151456, (off_t)76151457}) {
++        nanotest::TempDir t("bmaparc");
++        const ReaderEnv e = arcadeEnv(t, {{so, ""}});
++        ASSERT_EQ(0, truncate((e.root + so).c_str(), size));   // sparse: no real bytes written
++        const MapResult r = build(e, sf2, pad, cat());
++        EXPECT_EQ(size != 76151456, hasNote(r, "Made for an earlier version of this core")) << size;
++        ASSERT_FALSE(r.notes.empty());
++        EXPECT_EQ("FinalBurn Neo's layout for this game", r.notes[0]);
++    }
++}
++
++// Every arcade term the build repo's merge.py counted (ps3xmb/buttonmap/arcade_terms.txt) is in
++// uiStrings(), so the panel translates it.
++TEST(ButtonMapArcade, ArcadeTermsAreTranslatable) {
++    std::ifstream in(nanoDir() + "/ps3xmb/buttonmap/arcade_terms.txt");
++    ASSERT_TRUE(in.good());
++    std::set<std::string> ui;
++    for (const char* s : uiStrings()) ui.insert(s);
++    std::string line;
++    int n = 0;
++    while (std::getline(in, line)) {
++        if (line.empty() || line[0] == '#') continue;
++        EXPECT_TRUE(ui.count(line)) << line;
++        n++;
++    }
++    EXPECT_GE(n, 40);
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
 new file mode 100644
-index 00000000000..2a22ec38eab
+index 00000000000..45db896cc6a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
-@@ -0,0 +1,894 @@
+@@ -0,0 +1,893 @@
 +// The button map's core (button_map_overlay_plan.md §9.2): the pad model and ABXY Swap (T3), the
 +// context (T4), the trigger rules, the art catalogue and retropad.json, the browser list's drift
 +// guard against gammapad's BrowserMode (T7) and the Button Map Button setting (T8).
@@ -167549,8 +169213,7 @@ index 00000000000..2a22ec38eab
 +
 +// Every perGame core (the game names its own buttons) has its per-game table in the build repo's
 +// mods/buttonmap-arcade (arcade_controls_plan.md §7.1), which 51-buttonmap-arcade.sh installs, and the
-+// table says it is that core's. FinalBurn Neo's comes with phase 2's harness; until then its map keeps
-+// the generic row, as for a game not in a table.
++// table says it is that core's (FinalBurn Neo's from phase 2's harness, with its licence beside it).
 +TEST(ButtonMapCatalog, EveryPerGameCoreHasAnArcadeTable) {
 +    std::string thimsy;
 +    for (const std::string& d : {std::string(getenv("THIMSY_DIR") ? getenv("THIMSY_DIR") : ""),
@@ -167558,13 +169221,12 @@ index 00000000000..2a22ec38eab
 +        if (!d.empty() && access((d + "/mods/retroarch-cores.txt").c_str(), R_OK) == 0) { thimsy = d; break; }
 +    }
 +    if (thimsy.empty()) GTEST_SKIP() << "the build repo is not reachable (THIMSY_DIR)";
-+    const std::set<std::string> later = {"fbneo"};   // phase 2
 +    int n = 0;
 +    for (const auto& kv : catalog().cores) {
 +        if (!kv.second.perGame) continue;
 +        const std::string table = android::bmap::arcade::tableFor(kv.first);
 +        EXPECT_FALSE(table.empty()) << kv.first << " is perGame but names no arcade table";
-+        if (table.empty() || later.count(kv.first)) continue;
++        if (table.empty()) continue;
 +        android::bmap::arcade::ArcadeHeader h;
 +        EXPECT_TRUE(android::bmap::arcade::readArcadeHeader(thimsy + "/mods/buttonmap-arcade/" + table, &h))
 +            << kv.first << ": no " << table;
@@ -167572,7 +169234,8 @@ index 00000000000..2a22ec38eab
 +        EXPECT_FALSE(h.layouts.empty()) << table;
 +        n++;
 +    }
-+    EXPECT_GE(n, 2);
++    EXPECT_GE(n, 3);
++    EXPECT_EQ(0, access((thimsy + "/mods/buttonmap-arcade/LICENSE.fbneo.txt").c_str(), R_OK));
 +}
 +
 +// Every system the build ships (mods/nano-systems.txt, each player resolved in Nano's emulator

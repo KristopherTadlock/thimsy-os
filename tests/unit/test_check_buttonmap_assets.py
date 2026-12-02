@@ -73,8 +73,14 @@ class Missing(util.TestCase):
         self.assertEqual([], cba.missing(listings, CATALOG))
 
     def test_arcade_tables_are_the_mods(self):
-        self.assertEqual(["mame.tsv", "mame2003_plus.tsv"], cba.arcade_tables())
+        """The tables, and FinalBurn Neo's licence, which must sit beside its data in the image (D4)."""
+        self.assertEqual(["LICENSE.fbneo.txt", "fbneo.tsv", "mame.tsv", "mame2003_plus.tsv"], cba.arcade_tables())
         self.assertEqual([], cba.arcade_tables(self.path("none")))
+
+    def test_fbneo_licence_missing_from_the_image(self):
+        listings = full()
+        listings[AR] = {"fbneo.tsv": 10, "mame.tsv": 10, "mame2003_plus.tsv": 10}
+        self.assertEqual([AR + "/LICENSE.fbneo.txt"], cba.missing(listings, CATALOG, cba.arcade_tables()))
 
     def test_aosp_tree(self):
         """The files the gammaos-nano prebuilts install (AOSP=<tree>, default ~/gammaos-src)."""
