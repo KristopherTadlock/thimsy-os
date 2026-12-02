@@ -129,6 +129,24 @@ for core in "${wanted[@]}"; do
 done
 echo "shipping ${#wanted[@]} RetroArch cores, $updated updated to the $(sed -n 's/^# nightlies of //p' "$LOCK") nightlies"
 
+# The drift guard (arcade_controls_plan.md §9): the Button Map's arcade tables (mods/buttonmap-arcade)
+# hold each shipped arcade core's button positions and names for the core zip they were made from.
+# A table whose #lockSha256 is not the lock's, or whose #soSize (#soSha256) is not the shipped .so's,
+# fails the build; ALLOW_STALE=1 ships it anyway, with a warning.
+shipped_cores="$(printf '%s\n' "${wanted[@]}" | sed 's/_libretro_android\.so$//' | paste -sd, -)"
+python3 -I "$MODS/../scripts/check_arcade_tables.py" "$LOCK" "$MODS/buttonmap-arcade" \
+  --cores "$cores_dir" --shipped "$shipped_cores"
+
+# RetroArch's Quick Menu > Controls shows the running core's own button names (FinalBurn Neo's and
+# MAME 2003-Plus's; libretro MAME sends "A", "B" ... for every game, arcade_controls_plan.md §15.3)
+# only with input_descriptor_label_show on, its default. Thimsy's MAME names wrapper core
+# (tools/arcade-core-wrap) is a documented option that the image does not ship (owner, 2026-12-02).
+ra_cfg="$work/tree/sdcard/Android/data/com.retroarch.aarch64/files/retroarch.cfg"
+if grep -qE '^input_descriptor_label_show *= *"?false' "$ra_cfg" 2>/dev/null; then
+  echo "$ra_cfg turns input_descriptor_label_show off: RetroArch would show no core's button names" >&2
+  exit 1
+fi
+
 fetch_locked info.zip "$work/info.zip"
 unzip -oq "$work/info.zip" -d "$work/tree/$RA_DATA/info"
 # The PPSSPP core's assets are only kept, refreshed, when that core ships.
@@ -159,6 +177,15 @@ platform=pc
 path=/storage/emulated/0/ROMs/scummvm/Beneath a Steel Sky
 EOF
   echo "listed Beneath a Steel Sky in the ScummVM core's settings"
+fi
+
+# D1 (arcade_controls_plan.md §6.3): libretro MAME's per-game button profiles are on in a new
+# image, so Street Fighter's punches sit on Y X L1 and Neo Geo games use the NEOGEO mini layout,
+# as the Button Map overlay shows them. An install that already has a MAME.opt is changed once by
+# Nano (NanoHotkeys provision). Only the 1.4.4 base has the overlay that explains it.
+mame_opt="$work/tree/sdcard/RetroArch/config/MAME/MAME.opt"
+if is_nano_base "$SYSTEM"; then
+  python3 -I "$MODS/../scripts/mame_opt.py" "$mame_opt"
 fi
 
 # blueMSX's Auto machine falls back to these three when there is no "MSX2+"
@@ -230,6 +257,12 @@ if [[ -e "$sv_ini" ]]; then
   c="sdcard/RetroArch/system/scummvm.ini"
   while [[ "$c" == */* ]] && ! grep -qxF "$c" "$work/roots"; do c="${c%/*}"; done
   grep -qxF "$c" "$work/roots" || echo "sdcard/RetroArch/system/scummvm.ini" >>"$work/roots"
+fi
+# So is MAME's core options file.
+if [[ -e "$mame_opt" ]]; then
+  c="sdcard/RetroArch/config/MAME/MAME.opt"
+  while [[ "$c" == */* ]] && ! grep -qxF "$c" "$work/roots"; do c="${c%/*}"; done
+  grep -qxF "$c" "$work/roots" || echo "sdcard/RetroArch/config/MAME/MAME.opt" >>"$work/roots"
 fi
 (cd "$work/tree" && tar -cpf "$work/out.tar" --owner=u0_a188:10188 --group=u0_a188:10188 -T "$work/roots")
 tar_to_payload "$work/out.tar" "$work/${pack##*/}"

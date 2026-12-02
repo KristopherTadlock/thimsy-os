@@ -1115,6 +1115,93 @@ then the hotkeys (the universal chords and the emulator's own).
 - **Setting:** **Button Map Button** (Gamepad Settings → Hotkeys) picks the
   button (by position) or turns the chord off. It never shares a button with a
   universal hotkey: picking a hotkey's button swaps the two.
+- **Arcade games (build 44):** over FinalBurn Neo, MAME (`mamearcade`) and
+  MAME 2003-Plus the map shows each game's own buttons where they are and
+  what they are called, from per-game tables made at build time from the
+  shipped cores' sources and MAME's game list (`mods/buttonmap-arcade`,
+  `tools/arcade-inputs`): Street Fighter's punches and kicks, FinalBurn Neo's
+  "3x Punch" and Neo Geo AB / CD / ABC / BCD buttons, the Neo Geo row on the
+  Neo Geo drawing, OutRun's gas, brake and gear, Robotron's fire on the right
+  stick, a game with no buttons. Under FinalBurn Neo the map follows the
+  port's Device Type (Classic, Modern, 6-Button Panel). The badge says where
+  the layout comes from ("FinalBurn Neo's layout for this game", "MAME button
+  profile", "Button profiles off (core option)", or "Generic (game not in
+  Thimsy's list)" for a zip the list does not know), and "Made for an earlier
+  version of this core" when a core updated in RetroArch no longer matches
+  the table. Frequent button names are translated; the rest stay in English.
+  FinalBurn Neo's data ships under FinalBurn Neo's licence
+  (`LICENSE.fbneo.txt` beside it, and in NOTICE).
+- **MAME's per-game button profiles are on (build 44).** A new install's
+  `RetroArch/config/MAME/MAME.opt` turns on the MAME core's "Buttons
+  profiles" option: Street Fighter and 46 other fighting games get punches on
+  Y X L1 and kicks on B A R1 (as in FinalBurn Neo), Neo Geo games the NEOGEO
+  mini layout (A Y, B B, C X, D A), Mortal Kombat and Tekken their own. On an
+  install updated from an earlier build, where RetroArch already wrote
+  "disabled" into `MAME.opt`, Nano changes that to "enabled" **once**
+  (also in the copy on the microSD card), never while RetroArch runs and
+  never in a per-game or folder `.opt`; it records that in
+  `/data/system/nano_pads_owned.json`, so turning the option off again in
+  RetroArch (Quick Menu → Core Options) stays off.
+- **Arcade panels (build 44).** The map draws each arcade game on its own
+  panel: a stick with one to six buttons, the Neo Geo row, twin sticks, a
+  spinner, a trackball, a light gun, a wheel with pedals and a gear lever, or a
+  flight stick with its throttle; mahjong and gambling games get the table.
+  Under the badge it says what the game needs ("4-way stick", "Spinner: left
+  stick", "Aim: right stick", "Needs a keyboard"), how to insert a coin
+  ("Insert a coin with Select, then press Start", with the pad's own button
+  names), and, with a second pad connected, that each pad is its own player.
+  Over FinalBurn Neo the hotkeys show its service menu (its Diagnostic Input
+  option, Hold Start by default). MAME's own input settings (changed in MAME's
+  menu, `saves/MAME/mame/cfg/<game>.cfg`) are read and shown ("MAME input
+  settings: sf2.cfg"); MAME 2003-Plus's own settings file is not.
+- **Thimsy's arcade remaps (build 44).** Just before it starts RetroArch with
+  an arcade core, Nano writes a small remap file for the games the cores lay
+  out differently, so a game plays the same under both: FinalBurn Neo's Neo
+  Geo games get the NEOGEO mini pad (A Y, B B, C X, D A), MAME's Samurai
+  Shodown and Last Blade sets the same, MAME 2003-Plus's fighters its 6-Button
+  layout and its Mortal Kombat and Neo Geo games MAME's layouts. It never writes
+  over a remap of yours (game, folder or core), removes its own file once you
+  save a folder or core remap, never touches a file you saved over, and writes
+  nothing while RetroArch runs. The map says "Thimsy's layout for this game"
+  or "From your remap file". **Gamepad Settings → Buttons → Neo Geo Layout**
+  (NEOGEO mini or Classic) picks the Neo Geo layout; **Game Options → Arcade
+  Layout** (Auto, Core default, Fight pad) picks it per game.
+- **Descriptive arcade button names (build 44).** The arcade tables give the
+  same action the same name: under MAME, MAME's Street Fighter names (Jab,
+  Strong, Fierce Punch; Short, Forward, Roundhouse Kick) now read Weak,
+  Medium, Strong Punch and Kick, the words FinalBurn Neo's map already uses,
+  so "Strong Punch" is the same button under either core, and spellings of
+  the same button (Gas, Accel, Gas Switch: Accelerator; Shifter: Gear Shift;
+  Turbo Button: Turbo) are merged. MAME 2003-Plus keeps Jab / Strong / Fierce,
+  because RetroArch shows that core's own names, which use them; the analog
+  pedals keep their own names (Accelerate, Gas Pedal, Brake Pedal), all
+  translated. Placeholder names ("All Attacks (Fake)") and board tags
+  ("mainpcb:") are gone. 154 frequent names (gears, pedals, High / Low Punch
+  and Kick, Turbo, Thrust, Hyperspace, Smart Bomb ...) are translated, up
+  from 54.
+- **More games named on the Button Map (build 44).** Capcom's CPS-1 and
+  CPS-2 games under MAME (Super Street Fighter II Turbo, the Street Fighter
+  Alphas, the Marvel and Darkstalkers games, Final Fight, Cadillacs and
+  Dinosaurs, The Punisher, 1944 ...) now show FinalBurn Neo's button names,
+  and under MAME 2003-Plus the beat-em-ups and shoot-em-ups among them; only
+  where both emulators read each button from the same input, checked game by
+  game. About 100 popular games no emulator names get names written by
+  Thimsy: every King of Fighters, Garou, Samurai Shodown, Last Blade, Fatal
+  Fury 2, Art of Fighting and Metal Slug (Shoot, Jump, Grenade), the Konami
+  beat-em-ups (Attack, Jump), Double Dragon II, Golden Axe, Gauntlet, Bubble
+  Bobble, Snow Bros, 1942, 1943, R-Type, Raiden, DonPachi, Donkey Kong,
+  Galaga and more, in each core's own button order. A line under the badge
+  says "Button names from FinalBurn Neo" or "Button names written by
+  Thimsy". Of the 65 popular games with buttons on the list these names
+  were written for, MAME now names 62 (13 before), FinalBurn Neo 59 (32),
+  MAME 2003-Plus 45 (12).
+- **RetroArch's Controls menu (build 44).** RetroArch's Quick Menu → Controls
+  shows each button's name as the running core reports it: FinalBurn Neo's
+  and MAME 2003-Plus's own names (MAME 2003-Plus's can differ from the map's;
+  for the Street Fighter names the two agree), and for MAME "A", "B", "X" for
+  every game. The game's names are on the Button Map. A Thimsy-built wrapper
+  core that would give RetroArch the map's names for MAME is kept in
+  `tools/arcade-core-wrap` as an option; the image does not ship it.
 
 ### Pack-in games
 

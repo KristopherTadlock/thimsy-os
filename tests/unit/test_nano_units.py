@@ -63,14 +63,14 @@ MULTI = {
 # Headers a MULTI program needs beyond ENGINE_HEADERS (the real NanoI18n.h, not the stand-in).
 MULTI_HEADERS = {"biosworker": ("NanoBiosWorker.h", "NanoI18n.h", "NanoJson.h")}
 # The button map's per-emulator readers (gammaos_nano_unit_tests' NanoButtonMapReaders_test, run here
-# since review44 round 1): its helpers and headers (the ES-DE tables are the AOSP tree's, which the
-# patch leaves alone), and the data it reads, which the patch creates (the catalogue and the
-# fixture trees, one of them binary), taken with git apply.
-READERS_HELPERS = ENGINE_HELPERS + ("NanoButtonMap.cpp", "NanoButtonMapReaders.cpp", "NanoJson.cpp",
-                                    "NanoSystemsHeal.cpp", "NanoEsdeSystemName.cpp")
+# since review44 round 1): its helpers and headers, the arcade tables' reader among them (arcade44;
+# the ES-DE tables are the AOSP tree's, which the patch leaves alone), and the data it reads, which
+# the patch creates (the catalogue and the fixture trees, one of them binary), taken with git apply.
+READERS_HELPERS = ENGINE_HELPERS + ("NanoButtonMap.cpp", "NanoButtonMapReaders.cpp", "NanoButtonMapArcade.cpp",
+                                    "NanoJson.cpp", "NanoSystemsHeal.cpp", "NanoEsdeSystemName.cpp")
 READERS_HEADERS = ("NanoAppFiles.h", "NanoBiosCatalog.h", "NanoBiosUtil.h", "NanoButtonMap.h",
-                   "NanoButtonMapReaders.h", "NanoEsdeSystemName.h", "NanoHotkeyCombo.h", "NanoJson.h",
-                   "NanoSystemsHeal.h", "NanoEsdeEmulators.inc", "NanoEsdeSystemNames.inc",
+                   "NanoButtonMapArcade.h", "NanoButtonMapReaders.h", "NanoEsdeSystemName.h", "NanoHotkeyCombo.h",
+                   "NanoJson.h", "NanoSystemsHeal.h", "NanoEsdeEmulators.inc", "NanoEsdeSystemNames.inc",
                    "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h")
 READERS_DATA = ("ps3xmb/controllers", "ps3xmb/buttonmap", "test/fixtures/buttonmap")
 # Programs of several sources that need only the C++ library: their headers, helpers and test.
@@ -83,6 +83,27 @@ PLAIN = {
     # is held to (test/fixtures/devkeys/cases.json, written where nano_test_util.h finds it).
     "hotkeycombo": (("NanoJson.h", "NanoHotkeyCombo.h", "test/unit/nano_test_util.h",
                      "test/fixtures/devkeys/cases.json"), ("NanoJson.cpp",), "test/unit/NanoHotkeyCombo_test.cpp"),
+    # The button map's arcade tables (NanoButtonMapArcade, pure: drastic-nano and the Linux build share
+    # it), on excerpts of mods/buttonmap-arcade written where nano_test_util.h finds them.
+    "bmaparcade": (("NanoButtonMapArcade.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h",
+                    "test/fixtures/buttonmap/arcade/mame.tsv", "test/fixtures/buttonmap/arcade/mame2003_plus.tsv",
+                    "test/fixtures/buttonmap/arcade/fbneo.tsv"),
+                   ("NanoButtonMapArcade.cpp",), "test/unit/NanoButtonMapArcade_test.cpp"),
+    # D1's one-time MAME.opt migration (NanoRaConfig) and the ownership sidecar (NanoOwnedFiles).
+    "mameprofiles": (("NanoJson.h", "NanoRaConfig.h", "NanoOwnedFiles.h", "test/unit/nano_test_fs.h",
+                      "test/unit/nano_test_util.h"), ("NanoJson.cpp", "NanoRaConfig.cpp", "NanoOwnedFiles.cpp"),
+                     "test/unit/NanoMameProfiles_test.cpp"),
+    # The ownership sidecar's file records and its SHA-256 (NanoOwnedFiles, arcade phase 5).
+    "ownedfiles": (("NanoJson.h", "NanoOwnedFiles.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
+                   ("NanoJson.cpp", "NanoOwnedFiles.cpp"), "test/unit/NanoOwnedFiles_test.cpp"),
+    # Thimsy's per-game arcade remaps (NanoArcadeRemap: the pure decision and its runner over a scratch
+    # RetroArch folder), with the arcade tables' excerpts.
+    "arcaderemap": (("NanoJson.h", "NanoArcadeRemap.h", "NanoButtonMapArcade.h", "NanoOwnedFiles.h", "NanoRaConfig.h",
+                     "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h",
+                     "test/fixtures/buttonmap/arcade/mame.tsv", "test/fixtures/buttonmap/arcade/mame2003_plus.tsv",
+                     "test/fixtures/buttonmap/arcade/fbneo.tsv"),
+                    ("NanoJson.cpp", "NanoArcadeRemap.cpp", "NanoButtonMapArcade.cpp", "NanoOwnedFiles.cpp",
+                     "NanoRaConfig.cpp"), "test/unit/NanoArcadeRemap_test.cpp"),
 }
 # dwc3's debugfs mode file (/sys/kernel/debug/25100000.dwc3/mode): a read while the controller is
 # runtime-suspended panics the kernel (usb_c_dock_plan.md R6), and a write races its state machine.
@@ -269,7 +290,8 @@ class HostTests(util.TestCase):
         only Soong's unit test module built before review44 round 1) on the fixture trees, the move
         links to the card's emulator folders in both forms included: /storage/<id>/emulator_config and
         the card's own mount, /mnt/media_rw/<id>/emulator_config, which sdcard-speed's links name, and
-        never anything else (MoveLinksLeadOnlyToTheCardsEmulatorFolders)."""
+        never anything else (MoveLinksLeadOnlyToTheCardsEmulatorFolders). Since arcade44 also the arcade
+        layouts over FinalBurn Neo, MAME and MAME 2003-Plus (ButtonMapArcade.*), MAME's own cfg included."""
         if not all(os.path.isfile(f"/usr/include/{h}") for h in ("openssl/sha.h", "openssl/md5.h", "zlib.h")):
             self.skipTest("OpenSSL's or zlib's headers aren't installed")
         proc = self.build_and_run_sources("readers", READERS_HEADERS, READERS_HELPERS,
@@ -278,9 +300,11 @@ class HostTests(util.TestCase):
                                           deprecated=("NanoButtonMapReaders.cpp",
                                                       "test/unit/NanoButtonMapReaders_test.cpp"))
         for name in ("ButtonMapRead.MoveLinksLeadOnlyToTheCardsEmulatorFolders",
-                     "ButtonMapRead.EveryReaderTextIsTranslatable", "ButtonMapReaders.EmptyAndJunkRoots"):
+                     "ButtonMapRead.EveryReaderTextIsTranslatable", "ButtonMapReaders.EmptyAndJunkRoots",
+                     "ButtonMapArcade.MameSf2ProfilesOnAndOff", "ButtonMapArcade.MameCfgOverTheLayout",
+                     "ButtonMapArcade.ThimsysNamesInEachCore"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
-        self.assertGreaterEqual(int(re.search(r"\n(\d+) tests, 0 failed\n$", proc.stdout).group(1)), 40)
+        self.assertGreaterEqual(int(re.search(r"\n(\d+) tests, 0 failed\n$", proc.stdout).group(1)), 60)
 
     def test_appfiles(self):
         """Where a move takes an emulator's files from (all of test/unit/NanoAppFiles_test.cpp): the
@@ -326,6 +350,63 @@ class HostTests(util.TestCase):
                      "Prompt.TouchNeedsPressAndLiftAfterArming", "Prompt.ArmingAndExpiry",
                      "Prompt.LayoutFits640x480WithLongestValues", "Prompt.LongValuesAreCutFirst",
                      "Prompt.RepliesFitTheProperty", "Prompt.OnlyANanoProcessOwnsThePopUps"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_bmap_arcade(self):
+        """The arcade tables (all of test/unit/NanoButtonMapArcade_test.cpp, arcade_controls_plan.md phases
+        1-3): a binary search with bounded reads that follows one "=parent" step, refuses malformed and
+        unsorted tables, a cut last line and an over-long one; the zip name as the key; and each core's
+        layout: MAME's button profiles on and off (sf2, kof98, samsho2, samsho4, mk2, tekken3, pacman,
+        OutRun's gear on button 3 and its pedals), MAME 2003-Plus's device types, FinalBurn Neo's table per
+        device (no .rmp is Classic; sf2, kof98, mk, kinst, outrun, robotron); the label clean-up, the
+        extras, and the installed core's size against the table's."""
+        proc = self.build_and_run_plain("bmaparcade")
+        for name in ("ArcadeKey.NormalisesTheZipName", "ArcadeLookup.HitMissAndHeader",
+                     "ArcadeLookup.CloneTakesItsParentsLine", "ArcadeLookup.ParentChainFollowedOneStepOnly",
+                     "ArcadeLookup.MalformedLinesAreRefused", "ArcadeLookup.UnsortedTableIsRefused",
+                     "ArcadeLookup.LastBlockIsClampedToTheFile", "ArcadeLookup.OverlongLineIsBounded",
+                     "ArcadeLayout.MameProfilesOnAndOff", "ArcadeLayout.Mame2003PlusDeviceTypes",
+                     "ArcadeLayout.FbneoDevicesAndMacros", "ArcadeLayout.ClassWords", "ArcadeLayout.FbneoTablePerDevice",
+                     "ArcadeLabel.CleanUp", "ArcadeLayout.ExtrasAndKeyboard", "ArcadeCore.MadeForAnotherCore",
+                     # phases 4 and 5: the class drawings, the header's notes, MAME's own cfg
+                     "ArcadeDrawing.EachClassItsPanel", "ArcadeDrawing.HeaderNotes", "MameCfg.Folder",
+                     "MameCfg.ParsesTheGamesButtons", "MameCfg.MalformedAndLargeChangeNothing",
+                     "MameCfg.InvertedThroughTheActiveLayout"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_owned_files(self):
+        """The ownership sidecar's file records (all of test/unit/NanoOwnedFiles_test.cpp, arcade_controls_plan.md
+        6.2): SHA-256 on FIPS 180-4's examples and the padding's edges; a record read back, matched only by
+        the text Nano wrote, listed by owner, forgotten; members it does not know kept; mode 0600."""
+        proc = self.build_and_run_plain("ownedfiles")
+        for name in ("OwnedFiles.Sha256", "OwnedFiles.RecordReadForget", "OwnedFiles.KeepsWhatItDoesNotKnow"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_arcade_remap(self):
+        """Thimsy's per-game arcade remaps (all of test/unit/NanoArcadeRemap_test.cpp, phase 5): the
+        button remap is a permutation; the decision per core and setting (D2 mini or Classic, Auto, Core
+        default, Fight pad; a device-only file has no button keys); the runner never writes over the
+        player's game, folder or core remap, deletes its own game file once theirs appears, leaves a file
+        whose text is no longer its own, writes nothing while RetroArch runs or remaps are off, and a reset
+        takes only its own files."""
+        proc = self.build_and_run_plain("arcaderemap")
+        for name in ("ArcadeRemap.ButtonRemap", "ArcadeRemap.Facts", "ArcadeRemap.Wanted", "ArcadeRemap.Plan",
+                     "ArcadeRemap.WritesOnceAndKeeps", "ArcadeRemap.NeverOverThePlayersFiles",
+                     "ArcadeRemap.OwnedGameFileGoesWhenThePlayersAppears", "ArcadeRemap.HashMismatchLeavesTheFile",
+                     "ArcadeRemap.NeoGeoLayoutSetting", "ArcadeRemap.NothingWhileRetroArchRunsOrRemapsAreOff",
+                     "ArcadeRemap.ArcadeLayoutChoice", "ArcadeRemap.ResetRemovesOnlyOwnedFiles"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_mame_profiles_once(self):
+        """D1 (all of test/unit/NanoMameProfiles_test.cpp): MAME.opt's "disabled" made "enabled" once, in
+        the default config's and the launch config's folders, other lines kept, never a per-game or folder
+        .opt, not while RetroArch runs, nothing written without a MAME.opt; recorded in the sidecar, so a
+        player who turns profiles off afterwards keeps that."""
+        proc = self.build_and_run_plain("mameprofiles")
+        for name in ("MameProfiles.TextOnlyDisabledBecomesEnabled", "MameProfiles.OptFileFromTheConfigFolder",
+                     "MameProfiles.NoFileWritesNothing", "MameProfiles.DisabledBecomesEnabledOnceAndIsRecorded",
+                     "MameProfiles.AlreadyEnabledIsRecordedWithNothingWritten", "MameProfiles.SkippedWhileRetroArchRuns",
+                     "MameProfiles.LaunchConfigOnTheCardToo", "OwnedFiles.SidecarKeepsWhatItDoesNotKnow"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_hotkey_combo(self):

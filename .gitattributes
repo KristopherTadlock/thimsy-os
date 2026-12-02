@@ -7,3 +7,4 @@
 *.zip binary
 # Third-party license texts stay byte for byte as published.
 mods/rom-licenses/** -text
+mods/buttonmap-arcade/LICENSE.fbneo.txt -text

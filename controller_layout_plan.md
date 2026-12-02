@@ -554,8 +554,8 @@ Positions: S bottom, E right, N top, W left.
 | **Genesis 6-button** | bottom row A = W, B = S, C = E; top row X = L1, Y = N, Z = R1; Mode = Select | yes (GPGX default, bmap plan §3.1) | Recommendation: keep the core default |
 | **Saturn** | Yaba: A = S, B = E, X = W, Y = N, C = L1, Z = R1, L/R = L2/R2. Beetle Saturn: same but C and Z on opposite shoulders | as the cores ship | **Recommend** making both cores match the Genesis 6-button rule (A W, B S, C E, X L1, Y N, Z R1) through core remaps, so a Sega fighting game feels the same on both systems and both cores. Needs per-core `.rmp`; Q8 |
 | **3DO** | A = W, B = S, C = E (same as Genesis 3) | yes (`opera`) | |
-| **Neo Geo (AES/MVS)** | FBNeo default: A = S, B = E, C = W, D = N | yes | Alternative "arcade row" A = W, B = N, C = R1, D = … is less common on pads. Recommendation: keep FBNeo's |
-| **Arcade 6-button (CPS)** | LP W, MP N, HP R1; LK S, MK E, HK L1 per FBNeo/MAME | yes (bmap plan §3.1) | Recommendation: keep |
+| **Neo Geo (AES/MVS)** | NEOGEO mini pad: A = W, B = S, C = N, D = E (decision D2, `arcade_controls_plan.md`, owner 2026-12-01). MAME's button profile does this from build 44 (D1); FBNeo's Classic default (A = S, B = E, C = W, D = N) moves to it with its Modern device in a Thimsy-owned remap (arcade phase 5) | MAME yes (D1); FBNeo from arcade phase 5 | SNK's own pad, MAME's profile and FBNeo's Modern mode agree. Until phase 5 the overlay shows each core's layout as it is |
+| **Arcade 6-button (CPS)** | LP W, MP N, HP L1; LK S, MK E, HK R1 per FBNeo Classic and MAME's profile (`retro_input.cpp:65-66`, `input_retro.cpp:521-527`; corrected 2026-12-01, it said HP R1, HK L1) | yes (FBNeo; MAME with D1's profiles, for its 47 listed fighters) | Recommendation: keep |
 | Atari 2600/5200/7800, ColecoVision, MSX | primary fire = S, secondary = E | yes | |
 | Wii Remote (sideways), Classic Controller | Classic: SNES rule. Sideways remote: 2 = E, 1 = S | not mapped (Dolphin) | Provisioned with the GameCube template |
 

@@ -418,6 +418,8 @@ e2fsck -fn "$system"
 python3 -I "$ROOT/scripts/zero_free_blocks.py" "$system"
 e2fsck -fn "$system"
 python3 -I "$ROOT/scripts/check_image_files.py" "$system" "$written" "$deleted"
+# The mods' own button map files: the arcade tables (51-buttonmap-arcade.sh, Nano's base only).
+[[ -z "${SYSTEM_IMG:-}" ]] || python3 -I "$ROOT/scripts/check_buttonmap_assets.py" --arcade "$system"
 
 pac="$OUT/RG_Cube_Thimsy_OS_v$VERSION$VARIANT.pac"
 echo "writing $pac"
