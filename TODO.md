@@ -297,6 +297,29 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
 - [ ] **Media streaming app support, on Android and Linux.** Video and music from a home server or service, for example Jellyfin, Plex and Kodi. Decide which apps, how they show in Nano, controller navigation, and hardware decode. Linux depends on the media apps that come after v1 (OA-66 A75).
 - Both follow OA-72 and OA-73: the same behaviour and Nano front end on both builds, with only the app layer per platform; a gap on one build gets a FEATURE-GAPS.md row.
 
+## Security audit (owner, 2026-12-02)
+
+A comprehensive audit comes later; these are the owner's priorities and a broad outline. It covers both builds (OA-72): the same threat model and, where possible, the same protections on Android and Linux.
+
+- [ ] **1. Hardening against remote attacks (highest priority).** A Thimsy device on public Wi-Fi must not be easy to compromise.
+  - List every listening service on each build (SSH, MTP/network shares, RetroArch's command port, ADB, netplay, any HTTP or discovery service, the stage/padd/overlay sockets) and close or bind to loopback whatever does not need the network.
+  - Default-deny inbound firewall on both builds; services that must listen (SSH when the user turns it on) stay LAN-only (OA-3's rule) and are off by default.
+  - Network-facing code runs unprivileged and sandboxed (the share client running as root on an old libsmb2 is already Priority item 1); keep network libraries patched and track their CVEs.
+  - Strong defaults: no default passwords, SSH keys or a user-set password, rate limiting, nothing exposed by mDNS/UPnP unless the user turns it on.
+  - TLS checked properly for every download (scraper, updates, firmware, shader and core downloads); signed updates.
+- [ ] **2. A compromised device must not attack the home network.** If a Thimsy device does get malware, limit what it can do to other devices.
+  - Outbound limits: per-app network permission, rate limits and connection caps so a device cannot be used for denial-of-service floods or scanning.
+  - No services that relay or bridge traffic; no open proxies; nothing that trusts other devices on the LAN by default.
+  - Integrity: verified boot or read-only system image (Linux squashfs, Android dm-verity) so malware does not survive a reboot, and a clear "reset to factory" path.
+  - Detection: a simple way for the user to see unusual network activity, if cheap enough.
+- [ ] **3. Side-loaded apps are untrusted until the user grants them access.**
+  - First-party Thimsy apps (Nano, ShaderControl, the shipped emulators and services) are trusted.
+  - Apps the user side-loads start with minimal permissions: no root, no system settings, no access to Thimsy's private data (settings store, scraper credentials, other apps' saves), no raw input devices or display control, restricted network.
+  - The user grants the extra permissions an app needs to integrate with Thimsy (storage for ROMs and saves, controller access, the overlay, network), from a clear prompt or the app's page in Settings; grants can be revoked.
+  - Android: rely on Android's permission and SELinux model; review what Thimsy's AOSP changes widen (all-files access, system signatures, property contexts, shell access). Linux: decide the app sandbox (separate users, namespaces, seccomp, Flatpak-style portals) and how a side-loaded app or port asks for access.
+  - Ports (PortMaster) and side-loaded emulators count as side-loaded unless Thimsy ships them.
+- Related existing items: Network Shares security fix (Priority 1), Kiosk Mode and Toddler Mode, ScreenScraper credentials kept unreadable on device (OA-64 A21).
+
 ## Android launcher
 
 ### Thimsy Home: Nano as an installable Android home app (android_launcher_plan.md): not started (user request, 2026-11-24)
