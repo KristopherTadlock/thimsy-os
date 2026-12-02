@@ -270,11 +270,16 @@ PLAYER_PREFIX = re.compile(r"(?i)^(?:p1|1p|player\s*1)[\s_:-]+")
 OTHER_PLAYER = re.compile(r"(?i)^(?:p[2-8]|[2-8]p|player\s*[2-8])\b")
 
 
+# A device's tag in front of a name ("mainpcb:Gear Up"): a driver that names the inputs of each of
+# its boards writes the board's tag into PORT_NAME. The panel shows the name without it.
+DEVICE_TAG = re.compile(r"^[a-z][a-z0-9_]*:(?=\S)")
+
+
 def clean_name(name):
     """A button's name as the panel shows it: "P1 " and the like stripped; "" for MAME's generic one."""
     if not name:
         return ""
-    name = " ".join(PLAYER_PREFIX.sub("", name.strip()).split())
+    name = " ".join(PLAYER_PREFIX.sub("", DEVICE_TAG.sub("", name.strip())).split())
     if not name or GENERIC.match(name) or "%p" in name:
         return ""
     return name[:40]

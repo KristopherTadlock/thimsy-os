@@ -4,7 +4,7 @@
 #soSha256	-
 #upstream	libretro/mame2003-plus-libretro 8ea5991d48c2bd03a89ba24dcd5d3110fa05f7ba
 #mame	0.78
-#generator	tools/arcade-inputs/merge.py 2
+#generator	tools/arcade-inputs/merge.py 3
 #licence	MAME 2003-Plus data (the MAME 0.78 licence, non-commercial): button counts from controls.c, device tables from mame2003.c, classes from metadata/mame2003-plus.xml; numbers only, no names or prose from it (decisions D5, D6); button names from MAME 0.289's drivers (GPL-2.0-or-later) by set name; see NOTICE
 #columns	set	parent	class	players	ways	buttons	layout	labels	extras
 #layout	1	b,a,y,x,l,r,l2,r2,l3,r3
@@ -782,7 +782,7 @@ changes	-	stick	2	8	0	dev
 chaoshea	-	stick	2	8	3	dev
 chaosheaj	=chaoshea
 charlien	-	stick	2	8	3	dev
-chasehq	-	stick	1	8	4	dev	Gas Switch|Brake Switch|Turbo|Shifter
+chasehq	-	stick	1	8	4	dev	Accelerator|Brake|Turbo|Gear Shift
 chasehqj	=chasehq
 chboxing	-	stick	2	8	2	dev
 checkmaj	=checkman
@@ -1233,7 +1233,7 @@ depthch	-	stick	1	8	2	dev
 depthv1	=depthch
 deroon	-	stick	2	8	4	dev
 deroon2	=deroon
-desert	-	analog	1	0	6	dev	Machine Gun|Cannon|Shift|VR1 (Blue)|VR2 (Green)|VR3 (Red)
+desert	-	analog	1	0	6	dev	Machine Gun|Cannon|Gear Shift|VR1 (Blue)|VR2 (Green)|VR3 (Red)
 desertbr	-	stick	3	8	3	dev
 desertbrd	=desertbr
 desertbrj	=desertbr
@@ -1551,14 +1551,14 @@ eyes	-	stick	2	4	1	dev
 eyes2	=eyes
 f1dream	-	stick	2	8	2	dev
 f1dreamb	=f1dream
-f1en	-	analog	1	0	2	dev	mainpcb:Gear Up|mainpcb:Gear Down
-f1gp	-	stick	1	8	2	dev	Accelerator Button|Brake Button
-f1gp2	-	stick	1	8	3	dev	Accelerator Button|Brake Button|Turbo Button
+f1en	-	analog	1	0	2	dev	Gear Up|Gear Down
+f1gp	-	stick	1	8	2	dev	Accelerator|Brake
+f1gp2	-	stick	1	8	3	dev	Accelerator|Brake|Turbo Button
 f1gpstar	-	analog	1	0	4	dev
 f1gpstr2	-	analog	1	0	~4	dev
-f1lap	-	analog	1	0	3	dev	mainpcb:Gear Up|mainpcb:Gear Down|mainpcb:Overtake
+f1lap	-	analog	1	0	3	dev	Gear Up|Gear Down|Overtake
 f1lapj	=f1lap
-f1superb	-	analog	1	0	2	dev	Shift|Brake
+f1superb	-	analog	1	0	2	dev	Gear Shift|Brake
 fa	=fghtatck
 faceoff	-	stick	4	8	1	dev
 falcon	=phoenix
@@ -1608,8 +1608,8 @@ fieldday	-	buttons	4	0	3	dev
 fightfev	-	neogeo	2	8	4	dev
 fightfva	=fightfev
 fightrol	-	stick	2	8	2	dev
-finalap2	-	dial	1	0	1	dev	Shift Gear
-finalap3	-	dial	1	0	1	dev	Shift Gear
+finalap2	-	dial	1	0	1	dev	Gear Shift
+finalap3	-	dial	1	0	1	dev	Gear Shift
 finalapc	finallap	dial	1	0	~1	dev
 finalapd	finallap	dial	1	0	~1	dev
 finalb	-	stick	2	8	3	dev
@@ -1617,7 +1617,7 @@ finalbj	=finalb
 finalbny	=vanilla
 finalizb	=finalizr
 finalizr	-	stick	2	8	2	dev
-finallap	-	dial	1	0	1	dev	Shift Gear
+finallap	-	dial	1	0	1	dev	Gear Shift
 finalp2j	finalap2	dial	1	0	1	dev
 finalp3a	finalap3	dial	1	0	~1	dev
 finalttr	-	stick	2	8	3	dev
@@ -1634,7 +1634,7 @@ fireone	-	dial	2	0	2	dev
 fireshrk	-	stick	2	8	2	dev
 firetpbl	=firetrap
 firetrap	-	twinstick	2	4	1	dev
-firetrk	-	dial	2	0	3	dev	Gas|Horn|Track Select
+firetrk	-	dial	2	0	3	dev	Accelerator|Horn|Track Select
 fitegol2	=fitegolf
 fitegolf	-	stick	2	8	2	dev
 fitfight	-	stick	2	8	3	dev
@@ -2379,11 +2379,11 @@ joemac	=cninja
 joemacr	-	stick	2	8	3	dev
 joemacra	=joemacr
 jogakuen	-	none	1	0	0	dev
-jojo	-	stick	2	8	6	dev	Light|Medium|Strong|Stand||
+jojo	-	stick	2	8	6	dev	Weak Attack|Medium Attack|Strong Attack|Stand||
 jojoa	=jojo
 jojoar1	=jojo
 jojoar2	=jojo
-jojoba	-	stick	2	8	6	dev	Light|Medium|Strong|Stand||
+jojoba	-	stick	2	8	6	dev	Weak Attack|Medium Attack|Strong Attack|Stand||
 jojobajr1	=jojoba
 jojobajr2	=jojoba
 jojoban	=jojoba
@@ -3075,7 +3075,7 @@ mole	-	buttons	2	0	9	dev	Pad 1|Pad 2|Pad 3|Pad 4|Pad 5|Pad 6|Pad 7|Pad 8|Pad 9
 momoko	-	stick	2	4	2	dev
 monkeyd	=ckong
 monsterb	-	stick	2	4	1	dev
-montecar	-	dial	1	0	6	dev	Gas|Gear 1|Gear 2|Gear 3|Gear 4|Track Select
+montecar	-	dial	1	0	6	dev	Accelerator|Gear 1|Gear 2|Gear 3|Gear 4|Track Select
 monymony	-	stick	2	8	1	dev
 moo	-	stick	4	8	2	dev
 moobl	=moo
@@ -4095,7 +4095,7 @@ redalert	-	stick	2	8	1	dev
 redbaron	-	analog	1	0	1	dev
 redclash	-	stick	2	8	1	dev
 redclask	=redclash
-redearth	-	stick	2	8	6	dev	Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick
+redearth	-	stick	2	8	6	dev	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
 redearthn	=redearth
 redearthnr1	=redearth
 redearthr1	=redearth
@@ -4245,7 +4245,7 @@ rotaryf	-	stick	2	8	1	dev
 rotd	-	neogeo	2	8	4	dev
 rougien	-	stick	2	8	1	dev
 roundup	-	stick	2	8	1	dev
-roundup5	-	analog	2	0	4	dev	Accelerator|Brake|Shift|Turbo
+roundup5	-	analog	2	0	4	dev	Accelerator|Brake|Gear Shift|Turbo
 route16	-	stick	2	4	1	dev
 route16a	=route16
 route16b	=route16
@@ -4425,9 +4425,9 @@ sf1	-	stick	2	8	6	dev
 sf1jp	=sf1
 sf1p	=sf1
 sf1us	=sf1
-sf2	-	stick	2	8	6	dev	Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick
+sf2	-	stick	2	8	6	dev	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
 sf2accp2	=sf2ce
-sf2ce	-	stick	2	8	6	dev	Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick
+sf2ce	-	stick	2	8	6	dev	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
 sf2cej	sf2ce	stick	2	8	6	dev
 sf2ceua	=sf2ce
 sf2ceub	=sf2ce
@@ -4498,13 +4498,13 @@ sfexpj1	=sfexp
 sfexpu1	=sfexp
 sfexu	=sfex
 sfight	=schamp
-sfiii	-	stick	2	8	6	dev	Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick
-sfiii2	-	stick	2	8	6	dev	Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick
+sfiii	-	stick	2	8	6	dev	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
+sfiii2	-	stick	2	8	6	dev	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
 sfiii2a	=sfiii2
 sfiii2h	=sfiii2
 sfiii2j	=sfiii2
 sfiii2n	=sfiii2
-sfiii3	-	stick	2	8	6	dev	Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick
+sfiii3	-	stick	2	8	6	dev	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
 sfiii3j	=sfiii3
 sfiii3jr1	=sfiii3
 sfiii3n	=sfiii3
@@ -4719,7 +4719,7 @@ slapshtr	-	stick	1	8	2	dev
 sliksh17	slikshot	dial	2	0	3	dev
 slikshot	-	dial	2	0	3	dev	Green|Yellow|Red
 slipstrh	slipstrm	analog	1	0	~1	dev
-slipstrm	-	analog	1	0	1	dev	mainpcb:Gear Change
+slipstrm	-	analog	1	0	1	dev	Gear Shift
 slither	-	trackball	2	0	2	dev
 slithera	=slither
 slmdunkj	=rungun
@@ -4895,10 +4895,10 @@ spool3	=pcktgal
 spool3i	=pcktgal
 sprcros2	-	stick	2	8	2	dev
 springer	-	stick	2	8	1	dev
-sprint1	-	dial	1	0	5	dev	Gas|Gear 1|Gear 2|Gear 3|Gear 4
+sprint1	-	dial	1	0	5	dev	Accelerator|Gear 1|Gear 2|Gear 3|Gear 4
 sprint2	sprint1	dial	2	0	5	dev
 sprint2a	sprint1	dial	2	0	5	dev
-sprint4	-	dial	4	0	5	dev	Gas||Gear 2|Gear 3|Gear 4
+sprint4	-	dial	4	0	5	dev	Accelerator||Gear 2|Gear 3|Gear 4
 sprint4a	=sprint4
 sprint8	-	dial	8	0	2	dev	|Track Select
 sprint8a	sprint8	dial	8	0	2	dev
@@ -4982,7 +4982,7 @@ sspacaho	-	stick	2	4	2	dev	|Game Select
 sspacat2	=sspaceat
 sspacatc	=sspaceat
 sspaceat	-	stick	2	8	1	dev
-sspeedr	-	dial	1	0	1	dev	Shifter
+sspeedr	-	dial	1	0	1	dev	Gear Shift
 sspirits	-	stick	2	8	3	dev
 sspring1	=ssprint
 ssprint	-	dial	3	0	0	dev
@@ -5446,7 +5446,7 @@ topskatrj	=topskatr
 topskatru	=topskatr
 topskatruo	=topskatr
 topspedu	topspeed	stick	1	8	4	dev
-topspeed	-	stick	1	8	4	dev	Gas Switch|Brake Switch|Nitro|Shifter
+topspeed	-	stick	1	8	4	dev	Accelerator|Brake|Nitro|Gear Shift
 toramich	=tigeroad
 toratora	-	stick	1	8	1	dev
 toride2g	-	stick	2	8	1	dev

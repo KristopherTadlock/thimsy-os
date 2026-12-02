@@ -4,7 +4,7 @@
 #soSha256	-
 #upstream	libretro/mame 5f5a07748ce5c239c4118463ce8e6473743d4859
 #mame	0.289
-#generator	tools/arcade-inputs/merge.py 2
+#generator	tools/arcade-inputs/merge.py 3
 #licence	GPL-2.0-or-later (parts BSD-3-Clause): derived from MAME 0.289 -listxml, MAME 0.289's driver INPUT_PORTS button names and libretro/mame input_retro.cpp; see NOTICE
 #columns	set	parent	class	players	ways	buttons	layout	labels	extras
 #layout	fourb	y,x,b,a,l,r,l3,r3
@@ -79,7 +79,7 @@
 20pacgalr2	=20pacgal
 20pacgalr3	=20pacgal
 20pacgalr4	=20pacgal
-280zzzap	-	driving	1	0	2	on:std;off:std	|Shift	r2=Accelerate
+280zzzap	-	driving	1	0	2	on:std;off:std	|Gear Shift	r2=Accelerate
 280zzzapa	=280zzzap
 30test	-	none	1	0	0	on:std;off:std
 39in1	-	stick	2	8	3	on:std;off:std
@@ -1439,7 +1439,7 @@ calibr50	-	dial	2	8	2	on:std;off:std
 calipso	-	stick	2	8	1	on:std;off:std
 calorie	-	stick	2	4	2	on:std;off:std
 calorieb	=calorie
-calspeed	-	driving	1	0	10	on:std;off:std	||1st Gear|2nd Gear|3rd Gear|4th Gear|View 1|View 2|View 3|Radio	r2=Accel;l2=Brake
+calspeed	-	driving	1	0	10	on:std;off:std	||1st Gear|2nd Gear|3rd Gear|4th Gear|View 1|View 2|View 3|Radio	r2=Accelerator;l2=Brake
 calspeeda	=calspeed
 calspeedb	=calspeed
 cameltry	-	dial	2	0	1	on:std;off:std
@@ -1505,7 +1505,7 @@ carnivalmm	=carnival
 carnking	-	lightgun	1	0	3	on:std;off:std	Trigger||Pump
 carpolo	-	dial	4	0	3	on:std;off:std
 carrera	-	gambling	1	8	1	on:std;off:std	Auto Start
-cartfury	-	driving	1	0	12	on:std;off:std	|||1st Gear|2nd Gear|3rd Gear|4th Gear||View 1|View 2|View 3|Boost	r2=Accel;l2=Brake
+cartfury	-	driving	1	0	12	on:std;off:std	|||1st Gear|2nd Gear|3rd Gear|4th Gear||View 1|View 2|View 3|Boost	r2=Accelerator;l2=Brake
 cas21iwc	-	gambling	1	0	~7	on:std;off:std
 casanova	-	stick	2	8	2	on:std;off:std
 casbjack	-	buttons	1	0	~8	on:std;off:std
@@ -1678,7 +1678,7 @@ changesa	=changes
 chaoshea	-	stick	2	8	3	on:std;off:std
 chaosheaj	=chaoshea
 charlien	-	stick	2	8	3	on:std;off:std
-chasehq	-	driving	1	0	4	on:std;off:std	Gas Switch|Brake Switch|Turbo|Shifter	r2=Gas Pedal;l2=Brake Pedal
+chasehq	-	driving	1	0	4	on:std;off:std	Accelerator|Brake|Turbo|Gear Shift	r2=Gas Pedal;l2=Brake Pedal
 chasehqj	=chasehq
 chasehqju	=chasehq
 chasehqu	=chasehq
@@ -1998,7 +1998,7 @@ condorva	=phoenix
 confmiss	-	lightgun	2	0	2	on:std;off:std	Trigger|Screen-In
 congo	-	stick	2	8	1	on:std;off:std
 congoa	=congo
-contcirc	-	driving	1	0	3	on:std;off:std	Gas Switch|Brake Switch|Shifter	r2=Gas Pedal;l2=Brake Pedal
+contcirc	-	driving	1	0	3	on:std;off:std	Accelerator|Brake|Gear Shift	r2=Gas Pedal;l2=Brake Pedal
 contcircj	=contcirc
 contcircu	=contcirc
 contcircua	=contcirc
@@ -2081,8 +2081,8 @@ cprobowl	-	analog	2	8	2	on:std;off:std
 cprogolf	-	analog	2	8	2	on:std;off:std
 cprogolf18	=cprogolf
 cprogolfj	=cprogolf
-cps1mult	-	stick	2	8	6	on:std;off:std	Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick
-cps3boot	-	stick	2	8	6	on:std;off:std	Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick
+cps1mult	-	stick	2	8	6	on:std;off:std	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
+cps3boot	-	stick	2	8	6	on:std;off:std	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
 cps3boota	=cps3boot
 cps3bootao	=cps3boot
 cps3bootao2	=cps3boot
@@ -2296,7 +2296,7 @@ cybrcycc	-	driving	1	0	0	on:std;off:std		r2=Throttle Grip;l2=Brake Lever
 cybrcyccj	=cybrcycc
 cybsled	-	analog	2	0	3	on:std;off:std	Missile Button|Gun Button|Viewport Change Button
 cybsleda	=cybsled
-cybstorm	-	stick	2	8	6	on:std;off:std	Jab Punch|Strong Punch|Fierce Punch|Quick Kick|Strong Kick|Fierce Kick
+cybstorm	-	stick	2	8	6	on:std;off:std	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
 cyclemb	-	dial	2	0	1	on:std;off:std
 cyclshtg	-	lightgun	1	0	1	on:std;off:std
 cyclwarr	-	stick	4	8	3	on:std;off:std
@@ -2427,7 +2427,7 @@ daytonata	=daytona
 dazzler	-	stick	2	8	1	on:std;off:std
 dbc	=lhb
 dblagent	-	gambling	1	0	~21	on:std;off:std
-dblaxle	-	dial	1	0	5	on:std;off:std	Gas Switch|Brake Switch|Nitro|Shifter|Reverse
+dblaxle	-	dial	1	0	5	on:std;off:std	Accelerator|Brake|Nitro|Gear Shift|Reverse
 dblaxleu	=dblaxle
 dblaxleua	=dblaxle
 dblaxleul	=dblaxle
@@ -2665,7 +2665,7 @@ depthcho	=depthch
 deroon	-	stick	2	8	4	on:std;off:std
 deroon2	=deroon
 deroona	=deroon
-desert	-	driving	1	0	6	on:std;off:std	Machine Gun|Cannon|Shift|VR1 (Blue)|VR2 (Green)|VR3 (Red)	r2=Accelerate
+desert	-	driving	1	0	6	on:std;off:std	Machine Gun|Cannon|Gear Shift|VR1 (Blue)|VR2 (Green)|VR3 (Red)	r2=Accelerate
 desertbr	-	stick	3	8	3	on:std;off:std
 desertbrd	=desertbr
 desertbrj	=desertbr
@@ -2915,7 +2915,7 @@ dragngunj	=dragngun
 dragonsh	-	neogeo	2	8	4	on:neo;off:std
 dragoona	-	stick	2	8	6	on:sf6;off:std
 dragoonj	=dragoona
-dragrace	-	dial	2	0	6	on:std;off:std	Gas|Gear 1|Gear 2|Gear 3|Gear 4|Neutral
+dragrace	-	dial	2	0	6	on:std;off:std	Accelerator|Gear 1|Gear 2|Gear 3|Gear 4|Neutral
 drakton	-	stick	2	4	1	on:std;off:std
 draw88pkr	-	gambling	1	0	~10	on:std;off:std
 drderby	-	gambling	1	2	1	on:std;off:std
@@ -3169,7 +3169,7 @@ endurorb	=enduror
 endurord	=enduror
 enforce	-	stick	1	8	2	on:std;off:std	Laser|Gatling Gun
 enforcej	=enforce
-enforceja	enforce	analog	1	0	3	on:std;off:std	Laser|Gatling Gun|Shifter
+enforceja	enforce	analog	1	0	3	on:std;off:std	Laser|Gatling Gun|Gear Shift
 enigma2	-	stick	2	2	2	on:std;off:std
 enigma2a	enigma2	stick	2	2	1	on:std;off:std
 enigma2b	enigma2	stick	2	2	1	on:std;off:std
@@ -3272,11 +3272,11 @@ f1dream	-	stick	2	8	2	on:std;off:std
 f1dreama	=f1dream
 f1dreamb	=f1dream
 f1dreamba	=f1dream
-f1en	-	driving	2	0	2	on:std;off:std	mainpcb:Gear Up|mainpcb:Gear Down	r2=mainpcb:Gas Pedal;l2=mainpcb:Brake Pedal
+f1en	-	driving	2	0	2	on:std;off:std	Gear Up|Gear Down	r2=Gas Pedal;l2=Brake Pedal
 f1enj	=f1en
 f1enu	=f1en
-f1gp	-	analog	1	2	2	on:std;off:std	Accelerator Button|Brake Button
-f1gp2	-	analog	1	2	3	on:std;off:std	Accelerator Button|Brake Button|Turbo Button
+f1gp	-	analog	1	2	2	on:std;off:std	Accelerator|Brake
+f1gp2	-	analog	1	2	3	on:std;off:std	Accelerator|Brake|Turbo Button
 f1gpa	=f1gp
 f1gpb	=f1gp
 f1gpbl	=f1gp
@@ -3284,10 +3284,10 @@ f1gpstar	-	driving	1	0	3	on:std;off:std	|Gear Shift|Brake	r2=Accelerate
 f1gpstar2	=f1gpstar
 f1gpstar3	=f1gpstar
 f1gpstr2	-	driving	1	0	3	on:std;off:std	|Gear Shift|Brake	r2=Accelerate
-f1lap	-	driving	1	0	3	on:std;off:std	mainpcb:Gear Up|mainpcb:Gear Down|mainpcb:Overtake	r2=mainpcb:Gas Pedal;l2=mainpcb:Brake Pedal
+f1lap	-	driving	1	0	3	on:std;off:std	Gear Up|Gear Down|Overtake	r2=Gas Pedal;l2=Brake Pedal
 f1lapj	=f1lap
 f1lapt	=f1lap
-f1superb	-	driving	2	0	2	on:std;off:std	Shift|Brake	r2=Accelerate
+f1superb	-	driving	2	0	2	on:std;off:std	Gear Shift|Brake	r2=Accelerate
 fa	=fghtatck
 faceoff	-	twinstick	2	8	2	on:std;off:std
 failgate	-	stick	2	8	2	on:std;off:std
@@ -3539,15 +3539,15 @@ fightfev	-	neogeo	2	8	4	on:neo;off:std
 fightfeva	=fightfev
 fightrol	-	stick	2	8	2	on:std;off:std
 filetto	-	stick	2	0	1	on:std;off:std
-finalap2	-	driving	1	0	1	on:std;off:std	Shift Gear	r2=Accelerate;l2=Brake
+finalap2	-	driving	1	0	1	on:std;off:std	Gear Shift	r2=Accelerate;l2=Brake
 finalap2j	=finalap2
 finalap2jb	=finalap2
-finalap3	-	driving	1	0	1	on:std;off:std	Shift Gear	r2=Accelerate;l2=Brake
+finalap3	-	driving	1	0	1	on:std;off:std	Gear Shift	r2=Accelerate;l2=Brake
 finalap3a	=finalap3
 finalap3bl	=finalap3
 finalap3j	=finalap3
 finalap3jc	=finalap3
-finalapr	-	driving	1	0	4	on:std;off:std	|||Shifter	r2=Accelerate;l2=Brake
+finalapr	-	driving	1	0	4	on:std;off:std	|||Gear Shift	r2=Accelerate;l2=Brake
 finalapr1	=finalapr
 finalaprj	=finalapr
 finalaprj1	=finalapr
@@ -3559,7 +3559,7 @@ finalgdr	-	stick	2	8	3	on:std;off:std
 finalizr	-	stick	2	8	2	on:std;off:std
 finalizra	=finalizr
 finalizrb	=finalizr
-finallap	-	driving	1	0	1	on:std;off:std	Shift Gear	r2=Accelerate;l2=Brake
+finallap	-	driving	1	0	1	on:std;off:std	Gear Shift	r2=Accelerate;l2=Brake
 finallapc	=finallap
 finallapd	=finallap
 finallapjb	=finallap
@@ -3589,7 +3589,7 @@ firetrap	-	twinstick	2	4	1	on:std;off:std
 firetrapa	=firetrap
 firetrapbl	=firetrap
 firetrapj	=firetrap
-firetrk	-	dial	2	0	3	on:std;off:std	Gas|Horn|Track Select
+firetrk	-	dial	2	0	3	on:std;off:std	Accelerator|Horn|Track Select
 firetrka	=firetrk
 fishfren	-	stick	2	8	3	on:std;off:std
 fitegolf	-	stick	2	8	2	on:std;off:std
@@ -4940,7 +4940,7 @@ hotblockb	=hotblock
 hotbody	-	stick	2	8	3	on:std;off:std
 hotbubl	=bubl2000
 hotbubla	=bubl2000
-hotchase	-	driving	1	0	3	on:std;off:std	|Brake|Shift	r2=Accelerate
+hotchase	-	driving	1	0	3	on:std;off:std	|Brake|Gear Shift	r2=Accelerate
 hotchasea	=hotchase
 hotchili	-	gambling	1	0	~12	on:std;off:std
 hotd	-	lightgun	2	0	1	on:std;off:std	Trigger
@@ -5060,7 +5060,7 @@ hyperpacb	=hyperpac
 hyperspc	=asteroid
 hyperspt	-	buttons	4	0	3	on:std;off:std
 hypersptb	=hyperspt
-hyprdriv	-	driving	1	2	5	on:std;off:std	||View 1|View 2|View 3	r2=Accel;l2=Brake
+hyprdriv	-	driving	1	2	5	on:std;off:std	||View 1|View 2|View 3	r2=Accelerator;l2=Brake
 hyprdriv131	=hyprdriv
 hyprduel	-	stick	2	8	3	on:std;off:std
 hyprduel2	=hyprduel
@@ -5385,11 +5385,11 @@ joemacra	=joemacr
 joemacrj	=joemacr
 jogakuen	-	mahjong	2	0	~20	on:std;off:std
 joinem	-	stick	2	8	0	on:std;off:std
-jojo	-	stick	2	8	6	on:fourc;off:std	Light|Medium|Strong|Stand||
+jojo	-	stick	2	8	6	on:fourc;off:std	Weak Attack|Medium Attack|Strong Attack|Stand||
 jojoa	=jojo
 jojoar1	=jojo
 jojoar2	=jojo
-jojoba	-	stick	2	8	6	on:fourc;off:std	Light|Medium|Strong|Stand||
+jojoba	-	stick	2	8	6	on:fourc;off:std	Weak Attack|Medium Attack|Strong Attack|Stand||
 jojobajr1	=jojoba
 jojobajr2	=jojoba
 jojoban	=jojoba
@@ -5936,7 +5936,7 @@ ladymakr	=mjlstory
 ladymstr	-	stick	2	8	2	on:std;off:std
 ladymstra	=ladymstr
 lagirl	=plgirls
-lagunar	-	driving	1	0	2	on:std;off:std	|Shift	r2=Accelerate
+lagunar	-	driving	1	0	2	on:std;off:std	|Gear Shift	r2=Accelerate
 lamachin	-	stick	2	8	4	on:std;off:std
 landbrk	-	stick	2	8	2	on:std;off:std
 landbrka	=landbrk
@@ -7034,7 +7034,7 @@ monsterb	-	stick	2	4	1	on:std;off:std
 monsterb2	=monsterb
 monsterz	-	stick	2	8	1	on:std;off:std
 monsterza	=monsterz
-montecar	-	dial	1	0	6	on:std;off:std	Gas|Gear 1|Gear 2|Gear 3|Gear 4|Track Select
+montecar	-	dial	1	0	6	on:std;off:std	Accelerator|Gear 1|Gear 2|Gear 3|Gear 4|Track Select
 monymony	-	stick	2	8	1	on:std;off:std
 monymony2	=monymony
 monymony3	=monymony
@@ -7627,7 +7627,7 @@ ninjawu	=ninjaw
 ninjemak	-	stick	2	8	3	on:std;off:std
 nitd	-	neogeo	2	8	4	on:neo;off:std
 nitdbl	=nitd
-nitedrvr	-	dial	1	0	8	on:std;off:std	Gas|Novice Track|Expert Track|Pro Track|1st Gear|2nd Gear|3rd Gear|4th Gear
+nitedrvr	-	dial	1	0	8	on:std;off:std	Accelerator|Novice Track|Expert Track|Pro Track|1st Gear|2nd Gear|3rd Gear|4th Gear
 nitrobal	-	stick	3	8	2	on:std;off:std
 nitrobala	=nitrobal
 nitrobalb	=nitrobal
@@ -8479,8 +8479,8 @@ polarisa	=polaris
 polarisb	=polaris
 polarisbr	=polaris
 polariso	=polaris
-polepos	-	driving	1	0	3	on:std;off:std	||Gear Change	r2=Accelerate;l2=Brake
-polepos2	-	driving	1	0	3	on:std;off:std	||Gear Change	r2=Accelerate;l2=Brake
+polepos	-	driving	1	0	3	on:std;off:std	||Gear Shift	r2=Accelerate;l2=Brake
+polepos2	-	driving	1	0	3	on:std;off:std	||Gear Shift	r2=Accelerate;l2=Brake
 polepos2a	=polepos2
 polepos2b	=polepos2
 polepos2bi	=polepos2
@@ -8967,11 +8967,11 @@ racedrivg	=racedriv
 racedrivg1	=racedriv
 racedrivg4	=racedriv
 racedrivpan	=racedriv
-raceon	-	driving	2	0	2	on:std;off:std	Enter|View Change	r2=Gas;l2=Brake
+raceon	-	driving	2	0	2	on:std;off:std	Enter|View Change	r2=Accelerator;l2=Brake
 raceonj	=raceon
 rachero	-	driving	1	0	0	on:std;off:std		r2=Accelerate;l2=Brake
 racherod	=rachero
-racingb	-	dial	1	0	4	on:std;off:std	Gas Switch|Brake Switch|Pit In|Shifter
+racingb	-	dial	1	0	4	on:std;off:std	Accelerator|Brake|Pit In|Gear Shift
 racingbj	=racingb
 racingj	-	driving	1	0	0	on:std;off:std		r2=Gas Pedal;l2=Brake Pedal
 racingj2	-	driving	1	0	0	on:std;off:std		r2=Gas Pedal;l2=Brake Pedal
@@ -9010,9 +9010,9 @@ radikalba	=radikalb
 radirgy	-	stick	2	8	6	on:std;off:std
 radirgyn	-	stick	2	8	6	on:std;off:std
 radirgyo	=radirgy
-radm	-	driving	1	0	2	on:std;off:std	mainpcb:Light|mainpcb:Wiper	r2=Accelerate;l2=Brake
+radm	-	driving	1	0	2	on:std;off:std	Light|Wiper	r2=Accelerate;l2=Brake
 radmu	=radm
-radr	-	driving	1	0	1	on:std;off:std	mainpcb:Gear Change	r2=Accelerate;l2=Brake
+radr	-	driving	1	0	1	on:std;off:std	Gear Shift	r2=Accelerate;l2=Brake
 radrad	-	stick	2	8	2	on:std;off:std
 radradj	=radrad
 radrj	=radr
@@ -9218,7 +9218,7 @@ redclash	-	stick	2	8	1	on:std;off:std
 redclashs	=redclash
 redclasht	=redclash
 redclashta	=redclash
-redearth	-	stick	2	8	6	on:sf6;off:std	Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick
+redearth	-	stick	2	8	6	on:sf6;off:std	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
 redearthn	=redearth
 redearthnr1	=redearth
 redearthr1	=redearth
@@ -9391,7 +9391,7 @@ roadblstg	=roadblst
 roadblstg1	=roadblst
 roadblstg2	=roadblst
 roadblstgu	=roadblst
-roadburn	-	driving	1	0	4	on:std;off:std	|Brake|Music|	r2=Accel
+roadburn	-	driving	1	0	4	on:std;off:std	|Brake|Music|	r2=Accelerator
 roadburn1	=roadburn
 roadedge	-	driving	1	0	8	on:std;off:std	BGM 1|BGM 2|BGM 3|BGM 4|View 1|View 2|Shift Down|Shift Up	r2=Accelerator;l2=Brake
 roadf	-	stick	2	8	2	on:std;off:std
@@ -9511,7 +9511,7 @@ roughrac	-	dial	2	8	3	on:std;off:std
 rougien	-	stick	2	8	1	on:std;off:std
 roul	-	stick	1	8	5	on:std;off:std	Add Fiche|Remove Fiche|Payout|Service|Clear Credits
 roundup	-	stick	2	8	1	on:std;off:std
-roundup5	-	analog	1	0	4	on:std;off:std	Accelerator|Brake|Shift|Turbo
+roundup5	-	analog	1	0	4	on:std;off:std	Accelerator|Brake|Gear Shift|Turbo
 route16	-	stick	2	4	1	on:std;off:std
 route16a	=route16
 route16b	=route16
@@ -9800,7 +9800,7 @@ schery97	-	gambling	1	0	~8	on:std;off:std
 schery97a	=schery97
 schick	-	stick	2	4	1	on:std;off:std
 schmeisr	-	stick	2	8	3	on:std;off:std
-sci	-	dial	1	0	5	on:std;off:std	Gas Switch|Brake Switch|Turbo|Shifter|Gun Trigger
+sci	-	dial	1	0	5	on:std;off:std	Accelerator|Brake|Turbo|Gear Shift|Gun Trigger
 scia	=sci
 scij	=sci
 scin	=sci
@@ -9944,10 +9944,10 @@ sexygal	-	mahjong	2	0	~22	on:std;off:std
 sexyparo	-	stick	4	8	3	on:std;off:std
 sexyparoa	=sexyparo
 sf	-	stick	2	8	6	on:sf6;off:std
-sf2	-	stick	2	8	6	on:sf6;off:std	Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick
-sf2049	-	driving	1	0	~12	on:std;off:std		r2=Accel;l2=Brake
-sf2049se	-	driving	1	0	~12	on:std;off:std		r2=Accel;l2=Brake
-sf2049te	-	driving	1	0	~12	on:std;off:std		r2=Accel;l2=Brake
+sf2	-	stick	2	8	6	on:sf6;off:std	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
+sf2049	-	driving	1	0	~12	on:std;off:std		r2=Accelerator;l2=Brake
+sf2049se	-	driving	1	0	~12	on:std;off:std		r2=Accelerator;l2=Brake
+sf2049te	-	driving	1	0	~12	on:std;off:std		r2=Accelerator;l2=Brake
 sf2049tea	=sf2049te
 sf2acc	=sf2ce
 sf2acca	=sf2ce
@@ -9957,7 +9957,7 @@ sf2amf3	=sf2ce
 sf2b	=sf2
 sf2b2	=sf2
 sf2bhh	=sf2ce
-sf2ce	-	stick	2	8	6	on:sf6;off:std	Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick
+sf2ce	-	stick	2	8	6	on:sf6;off:std	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
 sf2ceb	=sf2ce
 sf2ceb2	=sf2ce
 sf2ceb3	=sf2ce
@@ -9991,7 +9991,7 @@ sf2ee	=sf2
 sf2ef	=sf2
 sf2em	=sf2
 sf2en	=sf2
-sf2hf	-	stick	2	8	6	on:sf6;off:std	Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick
+sf2hf	-	stick	2	8	6	on:sf6;off:std	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
 sf2hfj	=sf2hf
 sf2hfu	=sf2hf
 sf2j	=sf2
@@ -10090,13 +10090,13 @@ sfexpj1	=sfexp
 sfexpu1	=sfexp
 sfexu	=sfex
 sfight	=schamp
-sfiii	-	stick	2	8	6	on:sf6;off:std	Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick
-sfiii2	-	stick	2	8	6	on:sf6;off:std	Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick
+sfiii	-	stick	2	8	6	on:sf6;off:std	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
+sfiii2	-	stick	2	8	6	on:sf6;off:std	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
 sfiii2a	=sfiii2
 sfiii2h	=sfiii2
 sfiii2j	=sfiii2
 sfiii2n	=sfiii2
-sfiii3	-	stick	2	8	6	on:sf6;off:std	Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick
+sfiii3	-	stick	2	8	6	on:sf6;off:std	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
 sfiii3j	=sfiii3
 sfiii3jr1	=sfiii3
 sfiii3n	=sfiii3
@@ -10138,8 +10138,8 @@ sfruitboh	=sfruitb
 sfruitbv1	=sfruitb
 sfruitbv2	=sfruitb
 sfruitbvh	=sfruitb
-sfrush	-	driving	1	0	16	on:std;off:std	|||1st Gear|2nd Gear|3rd Gear|4th Gear|View 1|View 2|View 3|Reverse|Music|Track 1|Track 2|Track 3|Track 4	r2=Accel;l2=Brake
-sfrushrk	-	driving	1	0	16	on:std;off:std	|||1st Gear|2nd Gear|3rd Gear|4th Gear|View 1|View 2|View 3|Reverse|Music|Track 1|Track 2|Track 3|Track 4	r2=Accel;l2=Brake
+sfrush	-	driving	1	0	16	on:std;off:std	|||1st Gear|2nd Gear|3rd Gear|4th Gear|View 1|View 2|View 3|Reverse|Music|Track 1|Track 2|Track 3|Track 4	r2=Accelerator;l2=Brake
+sfrushrk	-	driving	1	0	16	on:std;off:std	|||1st Gear|2nd Gear|3rd Gear|4th Gear|View 1|View 2|View 3|Reverse|Music|Track 1|Track 2|Track 3|Track 4	r2=Accelerator;l2=Brake
 sftm	-	stick	2	8	6	on:sf6;off:std
 sftm110	=sftm
 sftm111	=sftm
@@ -10471,7 +10471,7 @@ slasho	-	stick	2	8	6	on:std;off:std
 slashout	-	stick	2	8	6	on:std;off:std
 sleyuan2	-	gambling	1	0	~12	on:std;off:std
 slimekun	-	buttons	1	0	3	on:std;off:std
-slipstrm	-	driving	1	0	1	on:std;off:std	mainpcb:Gear Change	r2=Accelerate;l2=Brake
+slipstrm	-	driving	1	0	1	on:std;off:std	Gear Shift	r2=Accelerate;l2=Brake
 slipstrmh	=slipstrm
 slither	-	trackball	2	0	2	on:std;off:std
 slithera	=slither
@@ -10722,7 +10722,7 @@ spctbird	=mooncrst
 spctrek	=scramble
 spdball	-	trackball	2	8	1	on:std;off:std
 spdcoin	-	stick	1	2	0	on:std;off:std
-spdheat	-	driving	4	0	1	on:std;off:std	Shift	r2=Accelerate
+spdheat	-	driving	4	0	1	on:std;off:std	Gear Shift	r2=Accelerate
 spdheatj	=spdheat
 spdodgeb	-	stick	2	8	2	on:std;off:std
 speakhlp	=speakres
@@ -10748,7 +10748,7 @@ speedmst	-	gambling	1	0	~9	on:std;off:std
 speedmst_d14	=speedmst
 speedmst_d201ca	=speedmst
 speedrcr	-	driving	1	0	7	on:std;off:std	||Start / Jump||Weapon 1 / Test Menu Modify|Weapon 2 / Test Menu Up|Weapon 3 / Test Menu Down	r2=Accelerate
-speedrs	-	dial	1	0	2	on:std;off:std	Gas Pedal|Shifter
+speedrs	-	dial	1	0	2	on:std;off:std	Gas Pedal|Gear Shift
 speedspn	-	stick	2	8	3	on:std;off:std
 speedup	-	driving	2	0	5	on:std;off:std		r2=Accelerate
 speedup10	=speedup
@@ -10845,11 +10845,11 @@ sprglbpg	suprglob	stick	2	4	2	on:std;off:std
 sprglobp	suprglob	stick	2	4	2	on:std;off:std
 springbd	=circus
 springer	-	stick	2	8	1	on:std;off:std
-sprint1	-	dial	1	0	5	on:std;off:std	Gas|Gear 1|Gear 2|Gear 3|Gear 4
-sprint2	sprint1	dial	2	0	6	on:std;off:std	Gas|Gear 1|Gear 2|Gear 3|Gear 4|Track Select
-sprint2a	sprint1	dial	2	0	6	on:std;off:std	Gas|Gear 1|Gear 2|Gear 3|Gear 4|Track Select
-sprint2bl	sprint1	dial	2	0	6	on:std;off:std	Gas|Gear 1|Gear 2|Gear 3|Gear 4|Track Select
-sprint2h	sprint1	dial	2	0	6	on:std;off:std	Gas|Gear 1|Gear 2|Gear 3|Gear 4|Track Select
+sprint1	-	dial	1	0	5	on:std;off:std	Accelerator|Gear 1|Gear 2|Gear 3|Gear 4
+sprint2	sprint1	dial	2	0	6	on:std;off:std	Accelerator|Gear 1|Gear 2|Gear 3|Gear 4|Track Select
+sprint2a	sprint1	dial	2	0	6	on:std;off:std	Accelerator|Gear 1|Gear 2|Gear 3|Gear 4|Track Select
+sprint2bl	sprint1	dial	2	0	6	on:std;off:std	Accelerator|Gear 1|Gear 2|Gear 3|Gear 4|Track Select
+sprint2h	sprint1	dial	2	0	6	on:std;off:std	Accelerator|Gear 1|Gear 2|Gear 3|Gear 4|Track Select
 sprint4	-	dial	4	0	~6	on:std;off:std
 sprint4a	=sprint4
 sprint4b	=sprint4
@@ -11034,7 +11034,7 @@ sspaceat	-	stick	2	2	1	on:std;off:std
 sspaceat2	=sspaceat
 sspaceat3	=sspaceat
 sspaceatc	=sspaceat
-sspeedr	-	analog	1	0	1	on:std;off:std	Shifter
+sspeedr	-	analog	1	0	1	on:std;off:std	Gear Shift
 sspiritj	=sspirits
 sspirits	-	stick	2	8	3	on:std;off:std
 ssplash	=glass
@@ -11264,9 +11264,9 @@ superbik	-	stick	2	8	2	on:std;off:std
 superbikg	superbik	stick	2	2	2	on:std;off:std
 superbon	-	stick	1	8	2	on:std;off:std
 superbona	=superbon
-superbug	-	dial	1	0	6	on:std;off:std	Gas|Gear 1|Gear 2|Gear 3|Gear 4|Track Select
+superbug	-	dial	1	0	6	on:std;off:std	Accelerator|Gear 1|Gear 2|Gear 3|Gear 4|Track Select
 superbwl	-	buttons	1	0	9	on:std;off:std	|||||Cancel|Stand|Deal|Play / Raise
-superchs	-	driving	1	0	4	on:std;off:std	|Brake Switch|Nitro|Shifter	r2=Gas Pedal
+superchs	-	driving	1	0	4	on:std;off:std	|Brake|Nitro|Gear Shift	r2=Gas Pedal
 superchsj	=superchs
 superchsp	=superchs
 superchsp2	=superchs
@@ -11971,7 +11971,7 @@ topsecex	-	dial	1	0	8	on:std;off:std	||Fireball|Laser|Missile|Oil|Turbo|Shield
 topsecrt	=bionicc
 topsecrt2	=bionicc
 topshoot	-	buttons	1	0	4	on:std;off:std	Fire|Bet|Start|Test mode down
-topspeed	-	driving	1	0	4	on:std;off:std	Gas Switch|Brake Switch|Nitro|Shifter	r2=Gas Pedal;l2=Brake Pedal
+topspeed	-	driving	1	0	4	on:std;off:std	Accelerator|Brake|Nitro|Gear Shift	r2=Gas Pedal;l2=Brake Pedal
 topspeedu	=topspeed
 toramich	=tigeroad
 toratora	-	stick	1	2	1	on:std;off:std
@@ -12740,7 +12740,7 @@ wcircus	-	gambling	1	0	~9	on:std;off:std
 wcvol95	-	stick	2	8	3	on:std;off:std
 wcvol95j	=wcvol95
 wcvol95x	=wcvol95
-wecleman	-	driving	1	0	3	on:std;off:std	|Brake|Shift	r2=Accelerate
+wecleman	-	driving	1	0	3	on:std;off:std	|Brake|Gear Shift	r2=Accelerate
 weclemana	=wecleman
 weclemanb	=wecleman
 weclemanc	=wecleman
@@ -12775,7 +12775,7 @@ wh1ha	=wh1
 wh2	-	neogeo	2	8	4	on:neo;off:std
 wh2h	=wh2
 wh2j	-	neogeo	2	8	4	on:neo;off:std
-wheelfir	-	driving	2	8	3	on:std;off:std		r2=Accelerator Pedal;l2=Brake Pedal
+wheelfir	-	driving	2	8	3	on:std;off:std		r2=Accelerator;l2=Brake Pedal
 wheelrun	-	dial	2	0	1	on:std;off:std
 whizz	=twinfalc
 whodunit	-	lightgun	1	0	1	on:std;off:std

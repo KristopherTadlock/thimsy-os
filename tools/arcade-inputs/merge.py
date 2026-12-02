@@ -53,7 +53,7 @@ import mame_listxml  # noqa: E402
 import mame_portnames  # noqa: E402
 import mame_profiles  # noqa: E402
 
-GENERATOR = "tools/arcade-inputs/merge.py 2"
+GENERATOR = "tools/arcade-inputs/merge.py 3"
 COLUMNS = ("set", "parent", "class", "players", "ways", "buttons", "layout", "labels", "extras")
 KNOWN_LAYOUTS = {
     "b,a,y,x,l,r": "std", "y,x,l,b,a,r": "sf6", "y,b,x,a,l,r": "neo", "y,x,b,a,l,r": "fourb",
@@ -91,7 +91,77 @@ VOCAB = ("Coin", "Start", "Service", "Test", "Weak Punch", "Medium Punch", "Stro
          "Medium Kick", "Strong Kick", "Jab", "Punch", "Kick", "Jump", "Shot", "Fire", "Bomb", "Attack", "Special",
          "Guard", "Block", "Run", "Accelerate", "Brake", "Gear", "Trigger", "Reload", "Pedal", "Spinner",
          "Trackball", "Steering wheel", "Stick")
-TERM_MIN_COUNT = 100
+# A label becomes a term when this many sets of game classes use it (each line once, =parent clones
+# included, summed over the three tables, after CANON). Gambling, mahjong and keypad sets don't count:
+# their labels are machine-specific ("Hold 3", "Take Score") and their panels are text tables.
+TERM_MIN_COUNT = 15
+TERM_SKIP_CLASSES = ("gambling", "mahjong", "keypad")
+# Kept as terms whatever the counts say (arcade_controls_plan.md §7.8, build 44): the panel's common
+# actions, so a table refresh that moves a count below the line keeps them translated.
+VOCAB_MORE = ("High Punch", "Low Punch", "High Kick", "Low Kick", "Turbo", "Thrust", "Hyperspace",
+              "Smart Bomb", "Nitro", "Shoot", "Missile", "Cancel", "Throw", "Weak Attack", "Medium Attack",
+              "Strong Attack", "Accelerator", "Gear Shift", "Shift Up", "Shift Down", "Gun Trigger", "Collect")
+
+# ---- CANON: one name for one action across the three tables (reviewed by hand, build 44) ----
+#
+# Applied to every label and extra text before a table is written. Whole labels only, never a word
+# inside one. Contextual groups first: a group is renamed only when all of its names are on the game's
+# buttons, because a name alone can mean different buttons ("Strong Punch" is Capcom's medium punch in
+# MAME's Jab / Strong / Fierce names, and the heavy punch in FinalBurn Neo's Weak / Medium / Strong).
+CANON_GROUPS = (
+    (("Jab Punch", "Strong Punch", "Fierce Punch"), ("Weak Punch", "Medium Punch", "Strong Punch")),
+    (("Short Kick", "Forward Kick", "Roundhouse Kick"), ("Weak Kick", "Medium Kick", "Strong Kick")),
+    (("Quick Kick", "Strong Kick", "Fierce Kick"), ("Weak Kick", "Medium Kick", "Strong Kick")),
+    # JoJo's Venture / Bizarre Adventure: MAME's Light / Medium / Strong attacks, FinalBurn Neo's names.
+    (("Light", "Medium", "Strong"), ("Weak Attack", "Medium Attack", "Strong Attack")),
+)
+# Whole-label synonyms, each to a term already translated.
+CANON_SAME = {
+    "Gas": "Accelerator", "Gas Switch": "Accelerator", "Accel": "Accelerator",
+    "Accelerator Button": "Accelerator", "Accelerator Pedal": "Accelerator",
+    "Brake Switch": "Brake", "Brake Button": "Brake",
+    "Shifter": "Gear Shift", "Gear Change": "Gear Shift", "Shift": "Gear Shift", "Shift Gear": "Gear Shift",
+}
+# Spelling mistakes in the emulators' own names, by word.
+CANON_TYPOS = {"Colect": "Collect", "Starrt": "Start"}
+
+
+def canon_label(label):
+    """One label's CANON name (synonyms and spelling, not the contextual groups)."""
+    if not label:
+        return label
+    label = re.sub(r"\b(%s)\b" % "|".join(CANON_TYPOS), lambda m: CANON_TYPOS[m.group(1)], label)
+    return CANON_SAME.get(label, label)
+
+
+def canon_labels(labels):
+    """A game's button names with CANON applied: the groups (all of a group's names present, each
+    once), then the synonyms and spelling of every name."""
+    out = list(labels)
+    for names, to in CANON_GROUPS:
+        if all(out.count(n) == 1 for n in names):
+            for n, t in zip(names, to):
+                out[out.index(n)] = t
+    return [canon_label(x) for x in out]
+
+
+def canon_extras(extras):
+    """An extras field ("r2=Accel;l2=Brake") with CANON's names for the texts."""
+    if not extras:
+        return extras
+    parts = []
+    for e in extras.split(";"):
+        key, eq, text = e.partition("=")
+        parts.append(key + eq + canon_label(text) if eq else e)
+    return ";".join(parts)
+
+
+def canon_row(row):
+    if row.get("labels"):
+        row["labels"] = labels_field(canon_labels(row["labels"].split("|")))
+    if row.get("extras"):
+        row["extras"] = canon_extras(row["extras"])
+    return row
 
 
 class MergeError(ValueError):
@@ -263,12 +333,16 @@ def fb_is_console(d):
 
 GENERIC_FB = re.compile(r"(?i)^(?:(?:button|fire|btn|shot)\s*(?:\d+|[a-z])|button)$")
 FB_NOISE = re.compile(r"(?i)\b(?:start|coin|not in use|unused|unknown|alt\. input|fake|dip)\b|^P[2-9]|^\dP\b")
+# A driver's placeholder input ("All Attacks (Fake)", "Not in use 2"): no name for a button.
+FB_PLACEHOLDER = re.compile(r"(?i)\b(?:not in use|unused|unknown|fake)\b")
 
 
 def fb_label(name):
-    """An input's name as the panel shows it: "P1 " stripped, "" for a generic numbered name."""
+    """An input's name as the panel shows it: "P1 " stripped, "" for a generic numbered name or a
+    placeholder (FB_PLACEHOLDER)."""
     name = re.sub(r"^P\d\s+", "", name or "").strip()
-    return "" if GENERIC_FB.match(name) else safe_text(name)
+    # A placeholder ("All Attacks (Fake)", "Not in use 2") is no name for a button either.
+    return "" if GENERIC_FB.match(name) or FB_PLACEHOLDER.search(name) else safe_text(name)
 
 
 def fb_macro_text(name):
@@ -400,6 +474,7 @@ def render(core, rows, layouts, header):
     for name in rows:
         if not re.fullmatch(r"[a-z0-9_]{1,64}", name):
             raise MergeError("bad set name %r" % name)
+    rows = {name: canon_row(dict(row)) for name, row in rows.items()}
     lines = []
     for key in ("core", "lockSha256", "soSize", "soSha256", "upstream", "mame", "generator", "licence"):
         value = header[key]
@@ -489,13 +564,16 @@ def crosscheck(mame_tsv, fbneo_tsv):
     return out
 
 
-def term_counts(paths):
-    """How often each label, macro and extra text appears in the tables (each game line once)."""
+def term_counts(paths, skip_classes=()):
+    """How often each label, macro and extra text appears in the tables (each game line once), leaving
+    out the games of skip_classes."""
     counts = collections.Counter()
     for path in paths:
         layouts, rows = read_table(path)
         lay_count = collections.Counter()
         for f in rows.values():
+            if len(f) > 1 and f[1] in skip_classes:
+                continue
             for x in set(table_labels(f)):
                 if x:
                     counts[x] += 1
@@ -513,16 +591,25 @@ def term_counts(paths):
     return counts
 
 
+def is_term(text):
+    """A text that may be a term: not printed letters ("AB", "BCD"), a single letter or digit, a
+    generic button ("Button 3", "Button X", "Button 3 (rotate)") or a placeholder."""
+    return not (re.fullmatch(r"[A-Z0-9]{1,4}", text) or re.fullmatch(r"(?i)\S|button\b.*", text)
+                or FB_NOISE.search(text) or " / " in text)
+
+
 def terms(paths, minimum=TERM_MIN_COUNT):
-    """The frequent labels and the fixed vocabulary; printed letters ("AB", "BCD") stay as they are."""
-    counts = term_counts(paths)
-    frequent = {t for t, c in counts.items() if c >= minimum and not re.fullmatch(r"[A-Z0-9]{1,4}", t)}
-    return sorted(frequent | set(VOCAB), key=lambda t: (t.lower(), t))
+    """The labels of game classes used by at least minimum sets, and the fixed vocabulary. A label
+    with " / " is left out: Nano translates its parts (bmap::translate)."""
+    counts = term_counts(paths, TERM_SKIP_CLASSES)
+    frequent = {t for t, c in counts.items() if c >= minimum and is_term(t)}
+    return sorted(frequent | set(VOCAB) | set(VOCAB_MORE), key=lambda t: (t.lower(), t))
 
 
 def write_terms(out, paths):
     lines = ["# The arcade labels Nano translates (arcade_controls_plan.md §7.8): tools/arcade-inputs/merge.py",
-             "# terms writes the labels used by %d or more games in the arcade tables, and a fixed vocabulary." % TERM_MIN_COUNT,
+             "# terms writes the labels used by %d or more games of game classes in the arcade tables (no gambling," % TERM_MIN_COUNT,
+             "# mahjong or keypad sets), and a fixed vocabulary.",
              "# Each must be in NanoButtonMap.cpp uiStrings() and in every ps3xmb/i18n file (ButtonMapStrings test)."]
     text = "\n".join(lines + terms(paths)) + "\n"
     with open(out, "w", encoding="utf-8", newline="\n") as f:

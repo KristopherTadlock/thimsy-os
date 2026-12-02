@@ -18,7 +18,7 @@ Neo's own code, on the build host only.
 | `mame_portnames.py` | Player 1's button names and positions, pedals and analog controls per set, from MAME's drivers' `INPUT_PORTS` blocks (phase 3) |
 | `mame2003p.py` | MAME 2003-Plus's device tables (`mame2003.c`) and button counts (`controls.c`, numbers only) |
 | `fbneo/fbneo_dump.cpp`, `fbneo/build_fbneo_dump.sh` | FinalBurn Neo's per-device button map and names for every driver, from its own libretro input code (phase 2): the script clones FBNeo at the pinned commit, builds its drivers with the harness, and runs it |
-| `merge.py` | Writes `mame.tsv`, `mame2003_plus.tsv` and `fbneo.tsv` (format in its docstring and in the plan, §7.1); `crosscheck` compares MAME's names with FinalBurn Neo's (a test output, never shipped); `terms` writes the vocabulary Nano translates (`ps3xmb/buttonmap/arcade_terms.txt` in the patch) |
+| `merge.py` | Writes `mame.tsv`, `mame2003_plus.tsv` and `fbneo.tsv` (format in its docstring and in the plan, §7.1), with CANON's names (one name per action in the three tables, plan §15.2: MAME's Jab / Strong / Fierce become Weak / Medium / Strong, synonyms of translated terms, spelling; whole labels only, a contextual group only when all of it is on the game's buttons); `crosscheck` compares MAME's names with FinalBurn Neo's (a test output, never shipped); `terms` writes the vocabulary Nano translates (`ps3xmb/buttonmap/arcade_terms.txt` in the patch: labels used by 15 or more sets of game classes, plus two fixed lists) |
 | `survey/` | The planning surveys (counts in the plan's §2 and §5), kept for reference |
 
 ## Refreshing
@@ -39,7 +39,8 @@ on the build host and never while an AOSP build runs:
    `python3 tools/arcade-inputs/merge.py fbneo work/arcade-inputs mods/buttonmap-arcade/fbneo.tsv`.
 5. `python3 tools/arcade-inputs/merge.py terms <patch tree>/ps3xmb/buttonmap/arcade_terms.txt
    mods/buttonmap-arcade/*.tsv`; a new term needs its string in `uiStrings()` and all 21
-   translation files (the patch).
+   translation files (the patch). A new spelling of a translated name goes in CANON (`merge.py`), with
+   a test, rather than into the vocabulary.
 6. `tests/run.sh quick -k arcade` checks the tables (and the cross-check thresholds);
    `tests/run.sh slow -k arcade` also rebuilds them from `work/arcade-inputs` and compares.
 

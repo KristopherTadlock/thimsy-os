@@ -580,3 +580,87 @@ class Vocabulary(util.TestCase):
         for term in merge.VOCAB:
             self.assertIn(term, shipped)
         self.assertNotIn("AB", shipped)    # printed letters stay as they are
+
+
+class Canon(util.TestCase):
+    """Build 44: one name for one action in the three tables (merge.py CANON), FinalBurn Neo's
+    placeholders, MAME's device tags, and the terms rule."""
+
+    def test_groups_rename_only_whole_groups(self):
+        self.assertEqual(["Weak Punch", "Medium Punch", "Strong Punch", "Weak Kick", "Medium Kick", "Strong Kick"],
+                         merge.canon_labels(["Jab Punch", "Strong Punch", "Fierce Punch", "Short Kick", "Forward Kick",
+                                             "Roundhouse Kick"]))
+        # Street Fighter's 1987 names for the kicks.
+        self.assertEqual(["Weak Kick", "Medium Kick", "Strong Kick"],
+                         merge.canon_labels(["Quick Kick", "Strong Kick", "Fierce Kick"]))
+        # "Strong Punch" alone is FinalBurn Neo's heavy punch and MAME's medium one: left as it is.
+        self.assertEqual(["Strong Punch", "", "Jab Punch"], merge.canon_labels(["Strong Punch", "", "Jab Punch"]))
+        self.assertEqual(["Weak Punch", "Medium Punch", "Strong Punch"],
+                         merge.canon_labels(["Weak Punch", "Medium Punch", "Strong Punch"]))   # FBNeo's already
+        # JoJo's attacks, in any order, each once.
+        self.assertEqual(["Weak Attack", "Medium Attack", "Strong Attack", "Stand", "", ""],
+                         merge.canon_labels(["Light", "Medium", "Strong", "Stand", "", ""]))
+        self.assertEqual(["Light", "Light", "Medium", "Strong"],
+                         merge.canon_labels(["Light", "Light", "Medium", "Strong"]))   # not each once
+
+    def test_synonyms_and_spelling(self):
+        self.assertEqual(["Accelerator", "Brake", "Gear Shift", "Gear Shift", "Accelerator"],
+                         merge.canon_labels(["Gas", "Brake Switch", "Shifter", "Gear Change", "Accel"]))
+        self.assertEqual(["Gas Pedal", "Brake Pedal", "Shift Up"], merge.canon_labels(["Gas Pedal", "Brake Pedal", "Shift Up"]))
+        self.assertEqual(["Collect", "Right Hop/P2 Start", "Gasoline"],
+                         merge.canon_labels(["Colect", "Right Hop/P2 Starrt", "Gasoline"]))   # words, never parts
+        self.assertEqual("r2=Accelerator;l2=Brake;keyboard", merge.canon_extras("r2=Accel;l2=Brake Switch;keyboard"))
+        row = merge.canon_row({"labels": "Jab Punch|Strong Punch|Fierce Punch", "extras": "r2=Gas"})
+        self.assertEqual(("Weak Punch|Medium Punch|Strong Punch", "r2=Accelerator"), (row["labels"], row["extras"]))
+
+    def test_render_writes_canon_names(self):
+        rows = {"sf2": {"parent": "", "class": "stick", "players": "2", "ways": "8", "buttons": "6", "layout": "dev",
+                        "labels": "Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick"}}
+        _, _, games = parse_table(merge.render("mame2003_plus", rows, [("1", "b,a")], header(core="mame2003_plus")))
+        self.assertEqual("Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick", games["sf2"][6])
+        self.assertIn("Jab Punch", rows["sf2"]["labels"])   # the caller's rows are left alone
+
+    def test_fbneo_placeholders_are_no_names(self):
+        self.assertEqual("", merge.fb_label("P1 All Attacks (Fake)"))
+        self.assertEqual("", merge.fb_label("P1 Not in use 2"))
+        self.assertEqual("", merge.fb_label("P1 Unused"))
+        self.assertEqual("Start/Collect", merge.fb_label("P1 Start/Collect"))   # a real shared button
+        self.assertEqual("Weak Punch", merge.fb_label("P1 Weak Punch"))
+
+    def test_mame_device_tags_are_dropped(self):
+        self.assertEqual("Gear Up", ports.clean_name("mainpcb:Gear Up"))
+        self.assertEqual("Gear Up", ports.clean_name("P1 mainpcb:Gear Up"[3:]))
+        self.assertEqual("B1: x", ports.clean_name("B1: x"))       # not a tag (upper case)
+        self.assertEqual("Shoot: Up", ports.clean_name("Shoot: Up"))
+
+    def test_the_committed_tables_use_them(self):
+        for name in ("mame.tsv", "mame2003_plus.tsv"):
+            _, _, rows = parse_table(util.slurp(os.path.join(TABLES, name), text=True))
+            with self.subTest(name):
+                self.assertEqual(["Weak Punch", "Medium Punch", "Strong Punch", "Weak Kick", "Medium Kick",
+                                  "Strong Kick"], labels_of(rows, "sf2"))
+                self.assertEqual(["Weak Attack", "Medium Attack", "Strong Attack", "Stand", "", ""],
+                                 labels_of(rows, "jojo"))
+        _, _, fb = parse_table(util.slurp(os.path.join(TABLES, "fbneo.tsv"), text=True))
+        self.assertEqual(["Weak Attack", "Medium Attack", "Strong Attack", "Stand", "", ""], labels_of(fb, "jojo"))
+        for name in ("mame.tsv", "mame2003_plus.tsv", "fbneo.tsv"):
+            text = util.slurp(os.path.join(TABLES, name), text=True)
+            with self.subTest(name):
+                self.assertNotIn("pcb:", text)
+                self.assertNotIn("Not in use", text)
+                if name == "fbneo.tsv":   # MAME's own drivers may say "(Fake)" of a real input
+                    self.assertNotIn("(Fake)", text)
+                self.assertNotRegex(text, r"\b(Jab Punch|Fierce Punch|Roundhouse Kick|Colect|Starrt)\b")
+
+    def test_terms_rule(self):
+        for no in ("AB", "B", "7", "Button 3", "Button X", "Button 3 (rotate)", "P2 Start", "Shoot / Block",
+                   "Unknown", "Not in use 2"):
+            self.assertFalse(merge.is_term(no), no)
+        for yes in ("High Punch", "Up/Down (Right Stick)", "3x Punch", "Smart Bomb"):
+            self.assertTrue(merge.is_term(yes), yes)
+        t = merge.terms([os.path.join(TABLES, n) for n in ("fbneo.tsv", "mame.tsv", "mame2003_plus.tsv")])
+        for term in merge.VOCAB_MORE + ("1st Gear", "Gear Up", "Hyperspace"):
+            self.assertIn(term, t)
+        # Gambling machines' words don't count.
+        self.assertNotIn("Take Score", t)
+        self.assertNotIn("Hold 3", t)

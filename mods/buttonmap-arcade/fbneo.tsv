@@ -4,7 +4,7 @@
 #soSha256	-
 #upstream	libretro/FBNeo 85c89235d5358aa3282d78d837e7682f77dee82f
 #mame	0.289
-#generator	tools/arcade-inputs/merge.py 2
+#generator	tools/arcade-inputs/merge.py 3
 #licence	FinalBurn Neo licence (non-commercial, no donations; see LICENSE.fbneo.txt beside this file and NOTICE): derived from FinalBurn Neo's driver input lists and libretro input code; classes and stick ways from MAME 0.289 -listxml (GPL-2.0-or-later) by set name
 #columns	set	parent	class	players	ways	buttons	layout	labels	extras
 #layout	fourc	y,x,a,b,l,r
@@ -549,7 +549,7 @@ arkretrn	-	dial	2	8	4	c:p5;m:p5;6:p6		l_x=Analog Dial
 arkretrnj	=arkretrn
 arkretrnu	=arkretrn
 arktayt2	=arkanoid
-arlingtn	-	stick	2		4	c:p5;m:p5;6:p6	Win|Place|Show|Colect
+arlingtn	-	stick	2		4	c:p5;m:p5;6:p6	Win|Place|Show|Collect
 arlingtna	=arlingtn
 arlingtni	=arlingtn
 armchmp2	-	buttons	2		3	c:p12;m:p12;6:p13		l_x=Hit
@@ -1357,7 +1357,7 @@ chopliftu	=choplift
 chopper	-	stick	2	8	2	c:p3;m:p3;6:p4
 choppera	=chopper
 chopperb	=chopper
-chqflag	-	driving	1		3	c:p60;m:p60;6:p61	Accelerator|Brake|Shift	l_x=Wheel
+chqflag	-	driving	1		3	c:p60;m:p60;6:p61	Accelerator|Brake|Gear Shift	l_x=Wheel
 chqflagj	=chqflag
 chuckieegg	-	stick	2		1	c:p1;m:p1;6:p2
 chukatai	-	stick	2	8	2	c:p3;m:p3;6:p4
@@ -1643,7 +1643,7 @@ cworld2ja	=cworld2j
 cworld2jb	=cworld2j
 cybattlr	-	stick	2	8	2	c:p3;m:p3;6:p4
 cyberlip	-	neogeo	2	8	4	c:p7;m:p8;6:p9
-cybertnk	-	lightgun	2		2	c:p3;m:p3;6:p4		l_x=Steering;r_y=Accel
+cybertnk	-	lightgun	2		2	c:p3;m:p3;6:p4		l_x=Steering;r_y=Accelerator
 cyborgforce	-	neogeo	2		4	c:p7;m:p8;6:p9
 cybots	-	stick	2	8	4	c:p5;m:p5;6:p6	Low Attack|High Attack|Boost|Weapon
 cybotsam	=cybots
@@ -3613,11 +3613,11 @@ joemacr	-	stick	2	8	3	c:p12;m:p12;6:p13
 joemacra	=joemacr
 joemacrj	=joemacr
 joinem	-	stick	2	8	0	c:p16;m:p16;6:p16
-jojo	-	stick	2	8	6	c:p114;m:p115;6:fourc	Weak Attack|Medium Attack|Strong Attack|Stand|All Attacks (Fake)|Not in use 2
+jojo	-	stick	2	8	6	c:p114;m:p115;6:fourc	Weak Attack|Medium Attack|Strong Attack|Stand||
 jojoa	=jojo
 jojoar1	=jojo
 jojoar2	=jojo
-jojoba	-	stick	2	8	6	c:p114;m:p115;6:fourc	Weak Attack|Medium Attack|Strong Attack|Stand|All Attacks (Fake)|Not in use 2
+jojoba	-	stick	2	8	6	c:p114;m:p115;6:fourc	Weak Attack|Medium Attack|Strong Attack|Stand||
 jojobajr1	=jojoba
 jojobajr2	=jojoba
 jojoban	=jojoba
@@ -5783,7 +5783,7 @@ poundforu	=poundfor
 pow	-	stick	2	8	3	c:p12;m:p12;6:p13
 powa	=pow
 powerbal	-	stick	2	8	2	c:p3;m:p3;6:p4
-powerdrv	-	driving	3		4	c:p5;m:p5;6:p6	Wheel Left|Wheel Right|Wheelie|Shift
+powerdrv	-	driving	3		4	c:p5;m:p5;6:p6	Wheel Left|Wheel Right|Wheelie|Gear Shift
 powerins	-	stick	2	8	4	c:p134;m:p134;6:p134
 powerinsa	=powerins
 powerinsb	=powerins
@@ -6287,7 +6287,7 @@ roadf	-	stick	2	8	2	c:p3;m:p3;6:p4
 roadf2	=roadf
 roadf3	=roadf
 roadrunm	=desertgu
-roadrunn	-	analog	2		2	c:p3;m:p3;6:p4	Left Hop/P1 Start|Right Hop/P2 Starrt	l_x=Stick X;l_y=Stick Y
+roadrunn	-	analog	2		2	c:p3;m:p3;6:p4	Left Hop/P1 Start|Right Hop/P2 Start	l_x=Stick X;l_y=Stick Y
 roadrunn1	=roadrunn
 roadrunn2	=roadrunn
 robby	-	stick	2	4	1	c:p1;m:p1;6:p2
@@ -7366,7 +7366,7 @@ spectarrf	=spectar
 speedbal	-	buttons	2		4	c:p5;m:p5;6:p6
 speedbala	=speedbal
 speedbalb	=speedbal
-speedfrk	-	dial	1		5	c:p28;m:p29;6:p30	Gas|1st Gear|2nd Gear|3rd Gear|4th Gear	l_x=Wheel
+speedfrk	-	dial	1		5	c:p28;m:p29;6:p30	Accelerator|1st Gear|2nd Gear|3rd Gear|4th Gear	l_x=Wheel
 speedspn	-	stick	2	8	3	c:p12;m:p12;6:p13
 spelunk2	-	stick	2	8	2	c:p3;m:p3;6:p4
 spelunkr	-	stick	2	8	2	c:p3;m:p3;6:p4

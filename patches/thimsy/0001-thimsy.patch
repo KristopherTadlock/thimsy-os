@@ -11388,10 +11388,10 @@ index 410da3d52d9..b99ce1ded39 100644
          char mode[PROPERTY_VALUE_MAX] = {0};
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..851ffb12585
+index 00000000000..8ab3eeeca15
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
-@@ -0,0 +1,1610 @@
+@@ -0,0 +1,1622 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -12996,6 +12996,18 @@ index 00000000000..851ffb12585
 +        "Insert a coin with %s, then press %s",
 +        "Each pad is its own player; its Select and Start are that player's Coin and Start", "Throttle",
 +        "Service menu", "Thimsy's layout for this game", "From your remap file", "MAME input settings: %s",
++        // build 44: the arcade terms used by 15 or more games of game classes (arcade_terms.txt, the
++        // build repo's merge.py terms), after its CANON names
++        "1st Gear", "2nd Gear", "3rd Gear", "4th Gear", "Aim Down", "Aim Up", "Aim X", "Aim Y", "Bet", "Block 2",
++        "Blue", "Cancel", "Collect", "Deal", "Dial", "Face Left", "Face Right", "Foot Pedal", "Game Select",
++        "Gear Down", "Gear Up", "Green", "Green Button", "Gun Trigger", "High Kick", "High Punch", "Hold",
++        "Hook Left", "Hook Right", "Horn", "Hyperspace", "Lasers", "Left Stick Down", "Left Stick Fire",
++        "Left Stick Thumb", "Left Stick Up", "Left/Right", "Low Kick", "Low Punch", "Machine Gun", "Magic",
++        "Medium Attack", "Missile", "Nitro", "Paddle", "Pass", "Pick", "Play", "Red", "Red Button", "Reverse",
++        "Right Stick Fire", "Right Stick Thumb", "Rotate (digital)", "Shift Down", "Shift Up", "Shoot",
++        "Smart Bomb", "Special Weapon", "Stick X", "Stick Y", "Strong Attack", "Swing", "Throw", "Thrust", "Turbo",
++        "Twist Left", "Twist Right", "Up/Down", "Use", "View 1", "View 2", "View 3", "View Change", "Vulcan",
++        "Wailing", "Weak Attack", "Wheel",
 +    };
 +    return k;
 +}
@@ -13492,10 +13504,10 @@ index 00000000000..d055be3d4df
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.cpp
 new file mode 100644
-index 00000000000..b1214de3253
+index 00000000000..b1872492514
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.cpp
-@@ -0,0 +1,616 @@
+@@ -0,0 +1,675 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -14109,15 +14121,74 @@ index 00000000000..b1214de3253
 +    return changed;
 +}
 +
++// ---- build 44: names per RetroPad button ----
++
++std::map<std::string, std::string> retroPadNames(const ArcadeGame& game, const ArcadeLayout& layout) {
++    std::map<std::string, std::string> out;
++    if (!layout.ok) return out;
++    static const char* const kPads[] = {"b", "a", "y", "x", "l", "r", "l2", "r2", "l3", "r3"};
++    auto isPad = [](const std::string& p) {
++        for (const char* k : kPads)
++            if (p == k) return true;
++        return false;
++    };
++    for (const auto& kv : layout.button) {
++        if (!isPad(kv.first)) continue;
++        const int k = kv.second;
++        if (!game.buttonsKnown && k > game.buttons) continue;   // a count only: its first N buttons
++        const std::string label = game.buttonsKnown ? gameLabel(game, k) : std::string();
++        out[kv.first] = !label.empty() ? label : "Button " + std::to_string(k);
++    }
++    for (const auto& kv : layout.macro)
++        if (isPad(kv.first) && !out.count(kv.first)) out[kv.first] = kv.second;
++    for (const auto& kv : layout.extra) {
++        if (isPad(kv.first)) {
++            if (!out.count(kv.first)) out[kv.first] = kv.second;
++        } else if (kv.first == "l_x" || kv.first == "l_y" || kv.first == "r_x" || kv.first == "r_y") {
++            out[kv.first] = kv.second;
++        }
++    }
++    out["select"] = "Coin";
++    out["start"] = "Start";
++    const std::string words = classWords(game.cls);
++    if (game.cls == "dial" || game.cls == "driving") {
++        out["left"] = out["right"] = words;
++    } else if (game.cls == "trackball" || game.cls == "lightgun") {
++        for (const char* d : {"up", "down", "left", "right"}) out[d] = words;
++    } else if (game.ways != 0 || game.cls == "stick" || game.cls == "neogeo" || game.cls == "twinstick") {
++        out["left"] = "Left";
++        out["right"] = "Right";
++        if (game.ways != 2) {
++            out["up"] = "Up";
++            out["down"] = "Down";
++        }
++    }
++    return out;
++}
++
++std::string installedArcadeCore(const std::string& coresDir, const std::string& core) {
++    if (core.empty() || core.size() > 64 || coresDir.empty()) return std::string();
++    for (char c : core)
++        if (!(islower((unsigned char)c) || isdigit((unsigned char)c) || c == '_')) return std::string();
++    const std::string name = core + "_libretro_android.so";
++    const std::string so = coresDir + "/" + name;
++    struct stat st;
++    if (lstat(so.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || (uint64_t)st.st_size >= kMaxWrapper) return so;
++    const std::string real = coresDir + "/thimsy-real/" + name;
++    struct stat rs;
++    if (lstat(real.c_str(), &rs) == 0 && S_ISREG(rs.st_mode)) return real;
++    return so;
++}
++
 +}  // namespace arcade
 +}  // namespace bmap
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.h
 new file mode 100644
-index 00000000000..efa5c3c51d9
+index 00000000000..ac282a68514
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArcade.h
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,202 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -14294,6 +14365,28 @@ index 00000000000..efa5c3c51d9
 +// The layout with the cfg's buttons applied: game button k is pressed by RetroPad joy[j-1] instead
 +// (0: by nothing). True when anything changed.
 +bool applyMameCfg(const MameCfgButtons& cfg, ArcadeLayout* layout);
++
++// ---- build 44: a name for each RetroPad button (the Button Map's rows, RetroArch's Quick Menu) ----
++
++// What each RetroPad button does in the game with this layout, by RetroArch's names for the pad:
++// "b", "a", "y", "x", "l", "r", "l2", "r2", "l3", "r3" -> the game button it presses by its name
++// (gameLabel), else "Button k"; a macro or a button with no number ("3x Punch", "AB", "Select"); an
++// extra on a pad (MAME's pedals: "r2" -> "Accelerate"). "select" -> "Coin", "start" -> "Start".
++// "up", "down", "left", "right" -> the stick's directions in words, or the class's control (a dial's
++// or a wheel's left and right: "Spinner", "Steering wheel"; a trackball's or a gun's four: "Trackball",
++// "Light gun"). "l_x", "l_y", "r_x", "r_y" -> an analog extra ("Steering", "Fire Left / Right"). A pad
++// that does nothing in the game is left out. A game whose button positions are not known ("~N") names
++// its first N buttons by number. Empty when the layout is not ok. Thimsy's MAME wrapper core
++// (tools/arcade-core-wrap in the build repo) sends these to RetroArch, so its Quick Menu > Controls
++// and the Button Map say the same.
++std::map<std::string, std::string> retroPadNames(const ArcadeGame& game, const ArcadeLayout& layout);
++
++// The core file a table's #soSize describes: coresDir + "/" + core + "_libretro_android.so", or, when
++// that file is Thimsy's names wrapper (a regular file smaller than kMaxWrapper) and
++// coresDir/thimsy-real/ holds a regular file of the same name, that file (the unmodified core the
++// wrapper loads). "" for a core that is not a plain name. lstat only: never reads the files.
++constexpr uint64_t kMaxWrapper = 16u << 20;
++std::string installedArcadeCore(const std::string& coresDir, const std::string& core);
 +
 +}  // namespace arcade
 +}  // namespace bmap
@@ -16007,10 +16100,10 @@ index 00000000000..db8725254fc
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..a7d7cd38f26
+index 00000000000..e2d1ea95eea
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
-@@ -0,0 +1,2230 @@
+@@ -0,0 +1,2234 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -16670,9 +16763,9 @@ index 00000000000..a7d7cd38f26
 +    // The header says what a mahjong, keypad or gambling game needs; the badge names other classes.
 +    if (game.cls != "mahjong" && game.cls != "keypad" && game.cls != "gambling") out->words = arcade::classWords(game.cls);
 +    // The installed core's size against the table's (stat only; nothing when Nano can't see it).
++    // Through Thimsy's names wrapper to the core it loads (cores/thimsy-real/), when it is installed.
 +    if (safeName(ctx.core))
-+        out->otherCore = arcade::madeForAnotherCore(fullPath(env, std::string(kRaCores) + "/" + ctx.core +
-+                                                                      "_libretro_android.so"),
++        out->otherCore = arcade::madeForAnotherCore(arcade::installedArcadeCore(fullPath(env, kRaCores), ctx.core),
 +                                                    hdr.soSize);
 +    const std::string cls = arcade::drawingFor(game);
 +    if (cls.empty()) {
@@ -16698,6 +16791,9 @@ index 00000000000..a7d7cd38f26
 +        used.insert(a);
 +        return a;
 +    };
++    // The names RetroArch's Quick Menu shows through Thimsy's MAME wrapper core: a row without an
++    // anchor says the same.
++    const std::map<std::string, std::string> padNames = arcade::retroPadNames(game, lay);
 +    if (game.buttonsKnown) {
 +        for (const char* p : kPads) (*map)[p] = std::string();
 +        for (const auto& kv : lay.button) {
@@ -16712,7 +16808,8 @@ index 00000000000..a7d7cd38f26
 +                (*map)[kv.first] = anchor;
 +                if (!label.empty()) out->anchorNames[anchor] = label;
 +            } else {
-+                (*map)[kv.first] = !label.empty() ? label : "Button " + std::to_string(k);
++                auto n = padNames.find(kv.first);
++                (*map)[kv.first] = n != padNames.end() ? n->second : "Button " + std::to_string(k);
 +            }
 +        }
 +        (*map)["select"] = neo ? "btn-select" : "btn-coin";
@@ -82597,67 +82694,145 @@ index 00000000000..ebe54c26db2
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/arcade_terms.txt b/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/arcade_terms.txt
 new file mode 100644
-index 00000000000..7d60e908e60
+index 00000000000..f237aca40f5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/arcade_terms.txt
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,135 @@
 +# The arcade labels Nano translates (arcade_controls_plan.md §7.8): tools/arcade-inputs/merge.py
-+# terms writes the labels used by 100 or more games in the arcade tables, and a fixed vocabulary.
++# terms writes the labels used by 15 or more games of game classes in the arcade tables (no gambling,
++# mahjong or keypad sets), and a fixed vocabulary.
 +# Each must be in NanoButtonMap.cpp uiStrings() and in every ps3xmb/i18n file (ButtonMapStrings test).
++1st Gear
++2nd Gear
++3rd Gear
 +3x Kick
 +3x Punch
++4th Gear
 +Accelerate
 +Accelerator
++Aim Down
++Aim Up
++Aim X
++Aim Y
 +Attack
++Bet
 +Block
++Block 2
++Blue
 +Bomb
 +Brake
 +Brake Pedal
++Cancel
 +Coin
-+Fierce Punch
++Collect
++Deal
++Dial
++Enter
++Face Left
++Face Right
 +Fire
-+Forward Kick
++Foot Pedal
++Game Select
 +Gas Pedal
 +Gear
++Gear Down
 +Gear Shift
++Gear Up
++Green
++Green Button
 +Guard
++Gun Trigger
 +Gun X
 +Gun Y
++High Kick
++High Punch
++Hold
++Hook Left
++Hook Right
++Horn
++Hyperspace
 +Jab
-+Jab Punch
 +Jump
 +Kick
++Lasers
++Left
++Left Stick Down
++Left Stick Fire
++Left Stick Thumb
++Left Stick Up
++Left/Right
 +Left/Right (Right Stick)
++Low Kick
++Low Punch
++Machine Gun
++Magic
++Medium Attack
 +Medium Kick
 +Medium Punch
++Missile
++Nitro
++Paddle
++Pass
 +Pedal
++Pick
++Play
 +Punch
++Red
++Red Button
 +Reload
++Reverse
++Right
++Right Stick Fire
++Right Stick Thumb
++Rotate (digital)
 +Rotate Left
 +Rotate Right
-+Roundhouse Kick
 +Run
 +Select
 +Service
-+Short Kick
++Shift Down
++Shift Up
++Shoot
 +Shot
++Smart Bomb
 +Special
++Special Weapon
 +Spinner
 +Stand
 +Start
 +Steering
 +Steering wheel
 +Stick
++Stick X
++Stick Y
++Strong Attack
 +Strong Kick
 +Strong Punch
++Swing
 +Test
++Throttle
++Throw
++Thrust
 +Trackball
 +Trackball X
 +Trackball Y
 +Trigger
++Turbo
++Twist Left
++Twist Right
++Up/Down
 +Up/Down (Right Stick)
++Use
++View 1
++View 2
++View 3
++View Change
++Vulcan
++Wailing
++Weak Attack
 +Weak Kick
 +Weak Punch
++Wheel
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/browser.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/browser.json
 new file mode 100644
 index 00000000000..83b2eb3c3b0
@@ -100808,7 +100983,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..1e5f1a41cd5 100644
+index 41460c4134e..dbd65c01b97 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -22,6 +22,7 @@
@@ -101073,7 +101248,7 @@ index 41460c4134e..1e5f1a41cd5 100644
   "1 day": "يوم واحد",
   "1 hour": "ساعة واحدة",
   "Accept folders this device offers without asking.": "قبول المجلدات التي يعرضها هذا الجهاز دون سؤال.",
-@@ -1899,5 +1905,1911 @@
+@@ -1899,5 +1905,1983 @@
   "save states": "حالات حفظ",
   "file": "ملف",
   "files": "ملفات",
@@ -102821,6 +102996,78 @@ index 41460c4134e..1e5f1a41cd5 100644
 + "Thimsy's layout for this game": "تخطيط Thimsy لهذه اللعبة",
 + "From your remap file": "من ملف إعادة التعيين الخاص بك",
 + "MAME input settings: %s": "إعدادات إدخال MAME: %s",
++ "1st Gear": "الترس 1",
++ "2nd Gear": "الترس 2",
++ "3rd Gear": "الترس 3",
++ "4th Gear": "الترس 4",
++ "Aim Down": "تصويب لأسفل",
++ "Aim Up": "تصويب لأعلى",
++ "Aim X": "تصويب X",
++ "Aim Y": "تصويب Y",
++ "Bet": "رهان",
++ "Block 2": "صدّ 2",
++ "Collect": "تحصيل",
++ "Deal": "توزيع",
++ "Dial": "قرص دوّار",
++ "Face Left": "النظر يسارًا",
++ "Face Right": "النظر يمينًا",
++ "Foot Pedal": "دواسة قدم",
++ "Game Select": "اختيار اللعبة",
++ "Gear Down": "خفض الترس",
++ "Gear Up": "رفع الترس",
++ "Green Button": "زر أخضر",
++ "Gun Trigger": "زناد",
++ "High Kick": "ركلة عالية",
++ "High Punch": "لكمة عالية",
++ "Hold": "احتفاظ",
++ "Hook Left": "خطاف أيسر",
++ "Hook Right": "خطاف أيمن",
++ "Horn": "بوق",
++ "Hyperspace": "الفضاء الفائق",
++ "Lasers": "ليزر",
++ "Left Stick Down": "العصا اليسرى لأسفل",
++ "Left Stick Fire": "العصا اليسرى إطلاق",
++ "Left Stick Thumb": "العصا اليسرى الإبهام",
++ "Left Stick Up": "العصا اليسرى لأعلى",
++ "Left/Right": "يسار/يمين",
++ "Low Kick": "ركلة منخفضة",
++ "Low Punch": "لكمة منخفضة",
++ "Machine Gun": "رشاش",
++ "Magic": "سحر",
++ "Medium Attack": "هجوم متوسط",
++ "Missile": "صاروخ",
++ "Nitro": "نيترو",
++ "Paddle": "مضرب",
++ "Pass": "تمرير",
++ "Pick": "اختيار",
++ "Red Button": "زر أحمر",
++ "Reverse": "رجوع للخلف",
++ "Right Stick Fire": "العصا اليمنى إطلاق",
++ "Right Stick Thumb": "العصا اليمنى الإبهام",
++ "Rotate (digital)": "تدوير (رقمي)",
++ "Shift Down": "تخفيض السرعة",
++ "Shift Up": "رفع السرعة",
++ "Shoot": "إطلاق النار",
++ "Smart Bomb": "قنبلة ذكية",
++ "Special Weapon": "سلاح خاص",
++ "Stick X": "عصا X",
++ "Stick Y": "عصا Y",
++ "Strong Attack": "هجوم قوي",
++ "Swing": "أرجحة",
++ "Throw": "رمي",
++ "Thrust": "دفع",
++ "Turbo": "توربو",
++ "Twist Left": "لفّ لليسار",
++ "Twist Right": "لفّ لليمين",
++ "Up/Down": "أعلى/أسفل",
++ "View 1": "منظر 1",
++ "View 2": "منظر 2",
++ "View 3": "منظر 3",
++ "View Change": "تغيير المنظر",
++ "Vulcan": "Vulcan",
++ "Wailing": "Wailing",
++ "Weak Attack": "هجوم ضعيف",
++ "Wheel": "عجلة قيادة",
 + "Arcade Layout": "تخطيط الأركيد",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "تلقائي يوحّد تخطيطات أنوية الأركيد. افتراضي النواة يُبقي تخطيط النواة. إعادة التعيين التي تحفظها في RetroArch تتقدم دائمًا.",
 + "Core default": "افتراضي النواة",
@@ -102988,10 +103235,10 @@ index 41460c4134e..1e5f1a41cd5 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..f14db154a00
+index 00000000000..09297650daf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,3815 @@
+@@ -0,0 +1,3887 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (På pause)",
@@ -106642,6 +106889,78 @@ index 00000000000..f14db154a00
 + "Thimsy's layout for this game": "Thimsys layout til dette spil",
 + "From your remap file": "Fra din omtilordningsfil",
 + "MAME input settings: %s": "MAME-inputindstillinger: %s",
++ "1st Gear": "1. gear",
++ "2nd Gear": "2. gear",
++ "3rd Gear": "3. gear",
++ "4th Gear": "4. gear",
++ "Aim Down": "Sigt ned",
++ "Aim Up": "Sigt op",
++ "Aim X": "Sigte X",
++ "Aim Y": "Sigte Y",
++ "Bet": "Indsats",
++ "Block 2": "Blokér 2",
++ "Collect": "Indkassér",
++ "Deal": "Giv kort",
++ "Dial": "Drejeknap",
++ "Face Left": "Kig til venstre",
++ "Face Right": "Kig til højre",
++ "Foot Pedal": "Fodpedal",
++ "Game Select": "Spilvalg",
++ "Gear Down": "Gear ned",
++ "Gear Up": "Gear op",
++ "Green Button": "Grøn knap",
++ "Gun Trigger": "Aftrækker",
++ "High Kick": "Højt spark",
++ "High Punch": "Højt slag",
++ "Hold": "Hold",
++ "Hook Left": "Venstre hook",
++ "Hook Right": "Højre hook",
++ "Horn": "Horn",
++ "Hyperspace": "Hyperrum",
++ "Lasers": "Lasere",
++ "Left Stick Down": "Venstre stick ned",
++ "Left Stick Fire": "Venstre stick skyd",
++ "Left Stick Thumb": "Venstre stick tommel",
++ "Left Stick Up": "Venstre stick op",
++ "Left/Right": "Venstre/Højre",
++ "Low Kick": "Lavt spark",
++ "Low Punch": "Lavt slag",
++ "Machine Gun": "Maskingevær",
++ "Magic": "Magi",
++ "Medium Attack": "Mellemangreb",
++ "Missile": "Missil",
++ "Nitro": "Nitro",
++ "Paddle": "Paddle",
++ "Pass": "Aflevér",
++ "Pick": "Vælg",
++ "Red Button": "Rød knap",
++ "Reverse": "Bak",
++ "Right Stick Fire": "Højre stick skyd",
++ "Right Stick Thumb": "Højre stick tommel",
++ "Rotate (digital)": "Drej (digital)",
++ "Shift Down": "Skift ned",
++ "Shift Up": "Skift op",
++ "Shoot": "Skyd",
++ "Smart Bomb": "Smart bomb",
++ "Special Weapon": "Specialvåben",
++ "Stick X": "Stick X",
++ "Stick Y": "Stick Y",
++ "Strong Attack": "Stærkt angreb",
++ "Swing": "Sving",
++ "Throw": "Kast",
++ "Thrust": "Fremdrift",
++ "Turbo": "Turbo",
++ "Twist Left": "Vrid til venstre",
++ "Twist Right": "Vrid til højre",
++ "Up/Down": "Op/Ned",
++ "View 1": "Visning 1",
++ "View 2": "Visning 2",
++ "View 3": "Visning 3",
++ "View Change": "Skift visning",
++ "Vulcan": "Vulcan",
++ "Wailing": "Wailing",
++ "Weak Attack": "Svagt angreb",
++ "Wheel": "Rat",
 + "Arcade Layout": "Arkadelayout",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Auto udligner arkadekernernes layouts. Kernens standard beholder kernens eget. En omtilordning gemt i RetroArch vinder altid.",
 + "Core default": "Kernens standard",
@@ -106808,7 +107127,7 @@ index 00000000000..f14db154a00
 + "Make the monitor the main screen first": "Gør først skærmen til hovedskærm"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..1627c81bfa5 100644
+index 807f860d69d..d5359650a87 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -22,6 +22,7 @@
@@ -107073,7 +107392,7 @@ index 807f860d69d..1627c81bfa5 100644
   "1 day": "1 Tag",
   "1 hour": "1 Stunde",
   "Accept folders this device offers without asking.": "Von diesem Gerät angebotene Ordner ohne Nachfrage annehmen.",
-@@ -1897,5 +1903,1913 @@
+@@ -1897,5 +1903,1985 @@
   "save states": "Spielstände",
   "file": "Datei",
   "files": "Dateien",
@@ -108823,6 +109142,78 @@ index 807f860d69d..1627c81bfa5 100644
 + "Thimsy's layout for this game": "Thimsys Belegung für dieses Spiel",
 + "From your remap file": "Aus deiner Neuzuordnungsdatei",
 + "MAME input settings: %s": "MAME-Eingabeeinstellungen: %s",
++ "1st Gear": "1. Gang",
++ "2nd Gear": "2. Gang",
++ "3rd Gear": "3. Gang",
++ "4th Gear": "4. Gang",
++ "Aim Down": "Zielen runter",
++ "Aim Up": "Zielen hoch",
++ "Aim X": "Zielen X",
++ "Aim Y": "Zielen Y",
++ "Bet": "Setzen",
++ "Block 2": "Blocken 2",
++ "Collect": "Kassieren",
++ "Deal": "Geben",
++ "Dial": "Drehregler",
++ "Face Left": "Blick links",
++ "Face Right": "Blick rechts",
++ "Foot Pedal": "Fußpedal",
++ "Game Select": "Spielauswahl",
++ "Gear Down": "Gang runter",
++ "Gear Up": "Gang hoch",
++ "Green Button": "Grüne Taste",
++ "Gun Trigger": "Abzug",
++ "High Kick": "Hoher Tritt",
++ "High Punch": "Hoher Schlag",
++ "Hold": "Halten",
++ "Hook Left": "Haken links",
++ "Hook Right": "Haken rechts",
++ "Horn": "Hupe",
++ "Hyperspace": "Hyperraum",
++ "Lasers": "Laser",
++ "Left Stick Down": "Linker Stick runter",
++ "Left Stick Fire": "Linker Stick Feuer",
++ "Left Stick Thumb": "Linker Stick Daumen",
++ "Left Stick Up": "Linker Stick hoch",
++ "Left/Right": "Links/Rechts",
++ "Low Kick": "Tiefer Tritt",
++ "Low Punch": "Tiefer Schlag",
++ "Machine Gun": "Maschinengewehr",
++ "Magic": "Magie",
++ "Medium Attack": "Mittlerer Angriff",
++ "Missile": "Rakete",
++ "Nitro": "Nitro",
++ "Paddle": "Paddle",
++ "Pass": "Passen",
++ "Pick": "Wählen",
++ "Red Button": "Rote Taste",
++ "Reverse": "Rückwärts",
++ "Right Stick Fire": "Rechter Stick Feuer",
++ "Right Stick Thumb": "Rechter Stick Daumen",
++ "Rotate (digital)": "Drehen (digital)",
++ "Shift Down": "Runterschalten",
++ "Shift Up": "Hochschalten",
++ "Shoot": "Schießen",
++ "Smart Bomb": "Smartbombe",
++ "Special Weapon": "Spezialwaffe",
++ "Stick X": "Stick X",
++ "Stick Y": "Stick Y",
++ "Strong Attack": "Starker Angriff",
++ "Swing": "Schwung",
++ "Throw": "Werfen",
++ "Thrust": "Schub",
++ "Turbo": "Turbo",
++ "Twist Left": "Drehen links",
++ "Twist Right": "Drehen rechts",
++ "Up/Down": "Hoch/Runter",
++ "View 1": "Ansicht 1",
++ "View 2": "Ansicht 2",
++ "View 3": "Ansicht 3",
++ "View Change": "Ansicht wechseln",
++ "Vulcan": "Vulcan",
++ "Wailing": "Wailing",
++ "Weak Attack": "Schwacher Angriff",
++ "Wheel": "Lenkrad",
 + "Arcade Layout": "Arcade-Belegung",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Automatisch gleicht die Belegungen der Arcade-Cores an. Core-Standard behält die des Cores. Deine Neuzuordnung in RetroArch gilt immer.",
 + "Core default": "Core-Standard",
@@ -108990,10 +109381,10 @@ index 807f860d69d..1627c81bfa5 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..4abfbc21902
+index 00000000000..9de7df74ee0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,3815 @@
+@@ -0,0 +1,3887 @@
 +{
 + "   (Live)": "   (Ζωντανά)",
 + "   (Paused)": "   (Σε παύση)",
@@ -112644,6 +113035,78 @@ index 00000000000..4abfbc21902
 + "Thimsy's layout for this game": "Διάταξη του Thimsy για αυτό το παιχνίδι",
 + "From your remap file": "Από το αρχείο επαναντιστοίχισής σας",
 + "MAME input settings: %s": "Ρυθμίσεις εισόδου του MAME: %s",
++ "1st Gear": "1η ταχύτητα",
++ "2nd Gear": "2η ταχύτητα",
++ "3rd Gear": "3η ταχύτητα",
++ "4th Gear": "4η ταχύτητα",
++ "Aim Down": "Σημάδι κάτω",
++ "Aim Up": "Σημάδι πάνω",
++ "Aim X": "Σημάδι X",
++ "Aim Y": "Σημάδι Y",
++ "Bet": "Πόνταρισμα",
++ "Block 2": "Μπλοκ 2",
++ "Collect": "Είσπραξη",
++ "Deal": "Μοίρασμα",
++ "Dial": "Περιστροφικός ελεγκτής",
++ "Face Left": "Κοίτα αριστερά",
++ "Face Right": "Κοίτα δεξιά",
++ "Foot Pedal": "Ποδοπέταλο",
++ "Game Select": "Επιλογή παιχνιδιού",
++ "Gear Down": "Ταχύτητα κάτω",
++ "Gear Up": "Ταχύτητα πάνω",
++ "Green Button": "Πράσινο κουμπί",
++ "Gun Trigger": "Σκανδάλη",
++ "High Kick": "Ψηλή κλωτσιά",
++ "High Punch": "Ψηλή γροθιά",
++ "Hold": "Κράτα",
++ "Hook Left": "Αριστερό κροσέ",
++ "Hook Right": "Δεξί κροσέ",
++ "Horn": "Κόρνα",
++ "Hyperspace": "Υπερδιάστημα",
++ "Lasers": "Λέιζερ",
++ "Left Stick Down": "Αριστ. μοχλός κάτω",
++ "Left Stick Fire": "Αριστ. μοχλός βολή",
++ "Left Stick Thumb": "Αριστ. μοχλός αντίχειρας",
++ "Left Stick Up": "Αριστ. μοχλός πάνω",
++ "Left/Right": "Αριστερά/Δεξιά",
++ "Low Kick": "Χαμηλή κλωτσιά",
++ "Low Punch": "Χαμηλή γροθιά",
++ "Machine Gun": "Πολυβόλο",
++ "Magic": "Μαγεία",
++ "Medium Attack": "Μεσαία επίθεση",
++ "Missile": "Πύραυλος",
++ "Nitro": "Nitro",
++ "Paddle": "Ρακέτα",
++ "Pass": "Πάσα",
++ "Pick": "Διάλεξε",
++ "Red Button": "Κόκκινο κουμπί",
++ "Reverse": "Όπισθεν",
++ "Right Stick Fire": "Δεξ. μοχλός βολή",
++ "Right Stick Thumb": "Δεξ. μοχλός αντίχειρας",
++ "Rotate (digital)": "Περιστροφή (ψηφιακή)",
++ "Shift Down": "Κατέβασμα ταχύτητας",
++ "Shift Up": "Ανέβασμα ταχύτητας",
++ "Shoot": "Πυροβόλα",
++ "Smart Bomb": "Έξυπνη βόμβα",
++ "Special Weapon": "Ειδικό όπλο",
++ "Stick X": "Μοχλός X",
++ "Stick Y": "Μοχλός Y",
++ "Strong Attack": "Δυνατή επίθεση",
++ "Swing": "Αιώρηση",
++ "Throw": "Ρίψη",
++ "Thrust": "Ώθηση",
++ "Turbo": "Turbo",
++ "Twist Left": "Στρίψε αριστερά",
++ "Twist Right": "Στρίψε δεξιά",
++ "Up/Down": "Πάνω/Κάτω",
++ "View 1": "Προβολή 1",
++ "View 2": "Προβολή 2",
++ "View 3": "Προβολή 3",
++ "View Change": "Αλλαγή προβολής",
++ "Vulcan": "Vulcan",
++ "Wailing": "Wailing",
++ "Weak Attack": "Αδύναμη επίθεση",
++ "Wheel": "Τιμόνι",
 + "Arcade Layout": "Διάταξη arcade",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Το Αυτόματο εξισώνει τις διατάξεις των πυρήνων arcade. Η Προεπιλογή πυρήνα κρατά του πυρήνα. Η επαναντιστοίχισή σας υπερισχύει.",
 + "Core default": "Προεπιλογή πυρήνα",
@@ -112810,7 +113273,7 @@ index 00000000000..4abfbc21902
 + "Make the monitor the main screen first": "Κάντε πρώτα κύρια την εξωτερική οθόνη"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..8086c435380 100644
+index 8735fdbe40f..ec49abc2916 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -22,6 +22,7 @@
@@ -113075,7 +113538,7 @@ index 8735fdbe40f..8086c435380 100644
   "1 day": "1 día",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceptar sin preguntar las carpetas que ofrezca este dispositivo.",
-@@ -1911,5 +1917,1899 @@
+@@ -1911,5 +1917,1971 @@
   "save states": "estados",
   "file": "archivo",
   "files": "archivos",
@@ -114811,6 +115274,78 @@ index 8735fdbe40f..8086c435380 100644
 + "Thimsy's layout for this game": "Distribución de Thimsy para este juego",
 + "From your remap file": "De tu archivo de reasignación",
 + "MAME input settings: %s": "Ajustes de entrada de MAME: %s",
++ "1st Gear": "1.ª marcha",
++ "2nd Gear": "2.ª marcha",
++ "3rd Gear": "3.ª marcha",
++ "4th Gear": "4.ª marcha",
++ "Aim Down": "Apuntar abajo",
++ "Aim Up": "Apuntar arriba",
++ "Aim X": "Apuntar X",
++ "Aim Y": "Apuntar Y",
++ "Bet": "Apostar",
++ "Block 2": "Bloquear 2",
++ "Collect": "Cobrar",
++ "Deal": "Repartir",
++ "Dial": "Rueda giratoria",
++ "Face Left": "Mirar a la izquierda",
++ "Face Right": "Mirar a la derecha",
++ "Foot Pedal": "Pedal de pie",
++ "Game Select": "Elegir juego",
++ "Gear Down": "Bajar marcha",
++ "Gear Up": "Subir marcha",
++ "Green Button": "Botón verde",
++ "Gun Trigger": "Gatillo",
++ "High Kick": "Patada alta",
++ "High Punch": "Puñetazo alto",
++ "Hold": "Mantener",
++ "Hook Left": "Gancho izquierdo",
++ "Hook Right": "Gancho derecho",
++ "Horn": "Bocina",
++ "Hyperspace": "Hiperespacio",
++ "Lasers": "Láseres",
++ "Left Stick Down": "Stick izq. abajo",
++ "Left Stick Fire": "Stick izq. disparo",
++ "Left Stick Thumb": "Stick izq. pulgar",
++ "Left Stick Up": "Stick izq. arriba",
++ "Left/Right": "Izquierda/Derecha",
++ "Low Kick": "Patada baja",
++ "Low Punch": "Puñetazo bajo",
++ "Machine Gun": "Ametralladora",
++ "Magic": "Magia",
++ "Medium Attack": "Ataque medio",
++ "Missile": "Misil",
++ "Nitro": "Nitro",
++ "Paddle": "Paleta",
++ "Pass": "Pasar",
++ "Pick": "Elegir",
++ "Red Button": "Botón rojo",
++ "Reverse": "Marcha atrás",
++ "Right Stick Fire": "Stick der. disparo",
++ "Right Stick Thumb": "Stick der. pulgar",
++ "Rotate (digital)": "Girar (digital)",
++ "Shift Down": "Reducir marcha",
++ "Shift Up": "Aumentar marcha",
++ "Shoot": "Disparar",
++ "Smart Bomb": "Bomba inteligente",
++ "Special Weapon": "Arma especial",
++ "Stick X": "Stick X",
++ "Stick Y": "Stick Y",
++ "Strong Attack": "Ataque fuerte",
++ "Swing": "Swing",
++ "Throw": "Lanzar",
++ "Thrust": "Empuje",
++ "Turbo": "Turbo",
++ "Twist Left": "Girar a la izquierda",
++ "Twist Right": "Girar a la derecha",
++ "Up/Down": "Arriba/Abajo",
++ "View 1": "Vista 1",
++ "View 2": "Vista 2",
++ "View 3": "Vista 3",
++ "View Change": "Cambiar vista",
++ "Vulcan": "Vulcan",
++ "Wailing": "Wailing",
++ "Weak Attack": "Ataque débil",
++ "Wheel": "Volante",
 + "Arcade Layout": "Distribución arcade",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Automático iguala las distribuciones de los núcleos arcade. Del núcleo mantiene la suya. Tu reasignación de RetroArch siempre gana.",
 + "Core default": "Del núcleo",
@@ -114978,10 +115513,10 @@ index 8735fdbe40f..8086c435380 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..3562c8cb87c
+index 00000000000..b6998c8ed35
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,3815 @@
+@@ -0,0 +1,3887 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Tauolla)",
@@ -118632,6 +119167,78 @@ index 00000000000..3562c8cb87c
 + "Thimsy's layout for this game": "Thimsyn asettelu tälle pelille",
 + "From your remap file": "Omasta uudelleenmääritystiedostostasi",
 + "MAME input settings: %s": "MAMEn syöteasetukset: %s",
++ "1st Gear": "1. vaihde",
++ "2nd Gear": "2. vaihde",
++ "3rd Gear": "3. vaihde",
++ "4th Gear": "4. vaihde",
++ "Aim Down": "Tähtää alas",
++ "Aim Up": "Tähtää ylös",
++ "Aim X": "Tähtäys X",
++ "Aim Y": "Tähtäys Y",
++ "Bet": "Panos",
++ "Block 2": "Torju 2",
++ "Collect": "Lunasta",
++ "Deal": "Jaa",
++ "Dial": "Pyöritin",
++ "Face Left": "Katso vasemmalle",
++ "Face Right": "Katso oikealle",
++ "Foot Pedal": "Jalkapoljin",
++ "Game Select": "Pelin valinta",
++ "Gear Down": "Vaihde alas",
++ "Gear Up": "Vaihde ylös",
++ "Green Button": "Vihreä painike",
++ "Gun Trigger": "Liipaisin",
++ "High Kick": "Korkea potku",
++ "High Punch": "Korkea lyönti",
++ "Hold": "Pidä",
++ "Hook Left": "Vasen koukku",
++ "Hook Right": "Oikea koukku",
++ "Horn": "Äänitorvi",
++ "Hyperspace": "Hyperavaruus",
++ "Lasers": "Laserit",
++ "Left Stick Down": "Vasen sauva alas",
++ "Left Stick Fire": "Vasen sauva tuli",
++ "Left Stick Thumb": "Vasen sauva peukalo",
++ "Left Stick Up": "Vasen sauva ylös",
++ "Left/Right": "Vasen/Oikea",
++ "Low Kick": "Matala potku",
++ "Low Punch": "Matala lyönti",
++ "Machine Gun": "Konekivääri",
++ "Magic": "Taika",
++ "Medium Attack": "Keskihyökkäys",
++ "Missile": "Ohjus",
++ "Nitro": "Nitro",
++ "Paddle": "Mela",
++ "Pass": "Syöttö",
++ "Pick": "Valitse",
++ "Red Button": "Punainen painike",
++ "Reverse": "Peruutus",
++ "Right Stick Fire": "Oikea sauva tuli",
++ "Right Stick Thumb": "Oikea sauva peukalo",
++ "Rotate (digital)": "Kierrä (digitaalinen)",
++ "Shift Down": "Vaihda alas",
++ "Shift Up": "Vaihda ylös",
++ "Shoot": "Ammu",
++ "Smart Bomb": "Älypommi",
++ "Special Weapon": "Erikoisase",
++ "Stick X": "Sauva X",
++ "Stick Y": "Sauva Y",
++ "Strong Attack": "Vahva hyökkäys",
++ "Swing": "Heilautus",
++ "Throw": "Heitto",
++ "Thrust": "Työntövoima",
++ "Turbo": "Turbo",
++ "Twist Left": "Kierrä vasemmalle",
++ "Twist Right": "Kierrä oikealle",
++ "Up/Down": "Ylös/Alas",
++ "View 1": "Näkymä 1",
++ "View 2": "Näkymä 2",
++ "View 3": "Näkymä 3",
++ "View Change": "Vaihda näkymää",
++ "Vulcan": "Vulcan",
++ "Wailing": "Wailing",
++ "Weak Attack": "Heikko hyökkäys",
++ "Wheel": "Ratti",
 + "Arcade Layout": "Pelihalliasettelu",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Auto yhtenäistää pelihalliytimien asettelut. Ytimen oletus pitää ytimen oman. RetroArchiin tallentamasi määritys voittaa aina.",
 + "Core default": "Ytimen oletus",
@@ -118798,7 +119405,7 @@ index 00000000000..3562c8cb87c
 + "Make the monitor the main screen first": "Tee ensin näytöstä päänäyttö"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..bec278cbca7 100644
+index 0ced4d0cba7..f20d6ad8eac 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -22,6 +22,7 @@
@@ -119065,7 +119672,7 @@ index 0ced4d0cba7..bec278cbca7 100644
   "1 day": "1 jour",
   "1 hour": "1 heure",
   "Accept folders this device offers without asking.": "Accepter sans demander les dossiers proposés par cet appareil.",
-@@ -1897,5 +1903,1913 @@
+@@ -1897,5 +1903,1985 @@
   "save states": "états",
   "file": "fichier",
   "files": "fichiers",
@@ -120815,6 +121422,78 @@ index 0ced4d0cba7..bec278cbca7 100644
 + "Thimsy's layout for this game": "Disposition de Thimsy pour ce jeu",
 + "From your remap file": "De votre fichier de réaffectation",
 + "MAME input settings: %s": "Réglages d'entrée de MAME : %s",
++ "1st Gear": "1re vitesse",
++ "2nd Gear": "2e vitesse",
++ "3rd Gear": "3e vitesse",
++ "4th Gear": "4e vitesse",
++ "Aim Down": "Viser en bas",
++ "Aim Up": "Viser en haut",
++ "Aim X": "Visée X",
++ "Aim Y": "Visée Y",
++ "Bet": "Miser",
++ "Block 2": "Bloquer 2",
++ "Collect": "Encaisser",
++ "Deal": "Distribuer",
++ "Dial": "Molette",
++ "Face Left": "Regarder à gauche",
++ "Face Right": "Regarder à droite",
++ "Foot Pedal": "Pédalier",
++ "Game Select": "Choix du jeu",
++ "Gear Down": "Vitesse inférieure",
++ "Gear Up": "Vitesse supérieure",
++ "Green Button": "Bouton vert",
++ "Gun Trigger": "Gâchette",
++ "High Kick": "Pied haut",
++ "High Punch": "Poing haut",
++ "Hold": "Garder",
++ "Hook Left": "Crochet gauche",
++ "Hook Right": "Crochet droit",
++ "Horn": "Klaxon",
++ "Hyperspace": "Hyperespace",
++ "Lasers": "Lasers",
++ "Left Stick Down": "Stick gauche bas",
++ "Left Stick Fire": "Stick gauche tir",
++ "Left Stick Thumb": "Stick gauche pouce",
++ "Left Stick Up": "Stick gauche haut",
++ "Left/Right": "Gauche/Droite",
++ "Low Kick": "Pied bas",
++ "Low Punch": "Poing bas",
++ "Machine Gun": "Mitrailleuse",
++ "Magic": "Magie",
++ "Medium Attack": "Attaque moyenne",
++ "Missile": "Missile",
++ "Nitro": "Nitro",
++ "Paddle": "Paddle",
++ "Pass": "Passe",
++ "Pick": "Choisir",
++ "Red Button": "Bouton rouge",
++ "Reverse": "Marche arrière",
++ "Right Stick Fire": "Stick droit tir",
++ "Right Stick Thumb": "Stick droit pouce",
++ "Rotate (digital)": "Rotation (numérique)",
++ "Shift Down": "Rétrograder",
++ "Shift Up": "Monter le rapport",
++ "Shoot": "Tirer",
++ "Smart Bomb": "Bombe intelligente",
++ "Special Weapon": "Arme spéciale",
++ "Stick X": "Stick X",
++ "Stick Y": "Stick Y",
++ "Strong Attack": "Attaque forte",
++ "Swing": "Swing",
++ "Throw": "Lancer",
++ "Thrust": "Poussée",
++ "Turbo": "Turbo",
++ "Twist Left": "Torsion gauche",
++ "Twist Right": "Torsion droite",
++ "Up/Down": "Haut/Bas",
++ "View 1": "Vue 1",
++ "View 2": "Vue 2",
++ "View 3": "Vue 3",
++ "View Change": "Changer de vue",
++ "Vulcan": "Vulcan",
++ "Wailing": "Wailing",
++ "Weak Attack": "Attaque faible",
++ "Wheel": "Volant",
 + "Arcade Layout": "Disposition arcade",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Auto harmonise les dispositions des cœurs arcade. Défaut du cœur garde la sienne. Votre réaffectation RetroArch prime toujours.",
 + "Core default": "Défaut du cœur",
@@ -120982,10 +121661,10 @@ index 0ced4d0cba7..bec278cbca7 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..8df460af523
+index 00000000000..31bde86c203
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,3815 @@
+@@ -0,0 +1,3887 @@
 +{
 + "   (Live)": "   (חי)",
 + "   (Paused)": "   (מושהה)",
@@ -124636,6 +125315,78 @@ index 00000000000..8df460af523
 + "Thimsy's layout for this game": "הפריסה של Thimsy למשחק זה",
 + "From your remap file": "מקובץ המיפוי מחדש שלך",
 + "MAME input settings: %s": "הגדרות הקלט של MAME: %s",
++ "1st Gear": "הילוך 1",
++ "2nd Gear": "הילוך 2",
++ "3rd Gear": "הילוך 3",
++ "4th Gear": "הילוך 4",
++ "Aim Down": "כיוון למטה",
++ "Aim Up": "כיוון למעלה",
++ "Aim X": "כיוון X",
++ "Aim Y": "כיוון Y",
++ "Bet": "הימור",
++ "Block 2": "חסימה 2",
++ "Collect": "גבייה",
++ "Deal": "חלוקה",
++ "Dial": "חוגה מסתובבת",
++ "Face Left": "מבט שמאלה",
++ "Face Right": "מבט ימינה",
++ "Foot Pedal": "דוושת רגל",
++ "Game Select": "בחירת משחק",
++ "Gear Down": "הילוך למטה",
++ "Gear Up": "הילוך למעלה",
++ "Green Button": "כפתור ירוק",
++ "Gun Trigger": "הדק",
++ "High Kick": "בעיטה גבוהה",
++ "High Punch": "אגרוף גבוה",
++ "Hold": "החזק",
++ "Hook Left": "וו שמאלי",
++ "Hook Right": "וו ימני",
++ "Horn": "צופר",
++ "Hyperspace": "היפר-חלל",
++ "Lasers": "לייזרים",
++ "Left Stick Down": "מקל שמאלי למטה",
++ "Left Stick Fire": "מקל שמאלי ירי",
++ "Left Stick Thumb": "מקל שמאלי אגודל",
++ "Left Stick Up": "מקל שמאלי למעלה",
++ "Left/Right": "שמאלה/ימינה",
++ "Low Kick": "בעיטה נמוכה",
++ "Low Punch": "אגרוף נמוך",
++ "Machine Gun": "מקלע",
++ "Magic": "קסם",
++ "Medium Attack": "התקפה בינונית",
++ "Missile": "טיל",
++ "Nitro": "ניטרו",
++ "Paddle": "מחבט",
++ "Pass": "מסירה",
++ "Pick": "בחר",
++ "Red Button": "כפתור אדום",
++ "Reverse": "רוורס",
++ "Right Stick Fire": "מקל ימני ירי",
++ "Right Stick Thumb": "מקל ימני אגודל",
++ "Rotate (digital)": "סיבוב (דיגיטלי)",
++ "Shift Down": "הורדת הילוך",
++ "Shift Up": "העלאת הילוך",
++ "Shoot": "ירי",
++ "Smart Bomb": "פצצה חכמה",
++ "Special Weapon": "נשק מיוחד",
++ "Stick X": "סטיק X",
++ "Stick Y": "סטיק Y",
++ "Strong Attack": "התקפה חזקה",
++ "Swing": "תנופה",
++ "Throw": "זריקה",
++ "Thrust": "דחף",
++ "Turbo": "טורבו",
++ "Twist Left": "פיתול שמאלה",
++ "Twist Right": "פיתול ימינה",
++ "Up/Down": "למעלה/למטה",
++ "View 1": "תצוגה 1",
++ "View 2": "תצוגה 2",
++ "View 3": "תצוגה 3",
++ "View Change": "החלפת תצוגה",
++ "Vulcan": "Vulcan",
++ "Wailing": "Wailing",
++ "Weak Attack": "התקפה חלשה",
++ "Wheel": "הגה",
 + "Arcade Layout": "פריסת ארקייד",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "אוטומטי משווה את הפריסות של ליבות הארקייד. ברירת המחדל של הליבה שומרת את שלה. מיפוי שתשמרו ב-RetroArch תמיד גובר.",
 + "Core default": "ברירת המחדל של הליבה",
@@ -124802,7 +125553,7 @@ index 00000000000..8df460af523
 + "Make the monitor the main screen first": "הפוך קודם את הצג למסך הראשי"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..11f606f944c 100644
+index fabc43cd0d8..98dee3a552a 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -22,6 +22,7 @@
@@ -125067,7 +125818,7 @@ index fabc43cd0d8..11f606f944c 100644
   "1 day": "1 giorno",
   "1 hour": "1 ora",
   "Accept folders this device offers without asking.": "Accetta senza chiedere le cartelle offerte da questo dispositivo.",
-@@ -1904,5 +1910,1906 @@
+@@ -1904,5 +1910,1978 @@
   "save states": "stati",
   "file": "file",
   "files": "file",
@@ -126810,6 +127561,78 @@ index fabc43cd0d8..11f606f944c 100644
 + "Thimsy's layout for this game": "Layout di Thimsy per questo gioco",
 + "From your remap file": "Dal tuo file di rimappatura",
 + "MAME input settings: %s": "Impostazioni di input di MAME: %s",
++ "1st Gear": "1ª marcia",
++ "2nd Gear": "2ª marcia",
++ "3rd Gear": "3ª marcia",
++ "4th Gear": "4ª marcia",
++ "Aim Down": "Mira giù",
++ "Aim Up": "Mira su",
++ "Aim X": "Mira X",
++ "Aim Y": "Mira Y",
++ "Bet": "Punta",
++ "Block 2": "Parata 2",
++ "Collect": "Incassa",
++ "Deal": "Distribuisci",
++ "Dial": "Manopola rotante",
++ "Face Left": "Guarda a sinistra",
++ "Face Right": "Guarda a destra",
++ "Foot Pedal": "Pedaliera",
++ "Game Select": "Scelta gioco",
++ "Gear Down": "Marcia giù",
++ "Gear Up": "Marcia su",
++ "Green Button": "Pulsante verde",
++ "Gun Trigger": "Grilletto",
++ "High Kick": "Calcio alto",
++ "High Punch": "Pugno alto",
++ "Hold": "Tieni",
++ "Hook Left": "Gancio sinistro",
++ "Hook Right": "Gancio destro",
++ "Horn": "Clacson",
++ "Hyperspace": "Iperspazio",
++ "Lasers": "Laser",
++ "Left Stick Down": "Stick sin. giù",
++ "Left Stick Fire": "Stick sin. fuoco",
++ "Left Stick Thumb": "Stick sin. pollice",
++ "Left Stick Up": "Stick sin. su",
++ "Left/Right": "Sinistra/Destra",
++ "Low Kick": "Calcio basso",
++ "Low Punch": "Pugno basso",
++ "Machine Gun": "Mitragliatrice",
++ "Magic": "Magia",
++ "Medium Attack": "Attacco medio",
++ "Missile": "Missile",
++ "Nitro": "Nitro",
++ "Paddle": "Paddle",
++ "Pass": "Passa",
++ "Pick": "Scegli",
++ "Red Button": "Pulsante rosso",
++ "Reverse": "Retromarcia",
++ "Right Stick Fire": "Stick des. fuoco",
++ "Right Stick Thumb": "Stick des. pollice",
++ "Rotate (digital)": "Ruota (digitale)",
++ "Shift Down": "Scala marcia",
++ "Shift Up": "Sali di marcia",
++ "Shoot": "Spara",
++ "Smart Bomb": "Bomba intelligente",
++ "Special Weapon": "Arma speciale",
++ "Stick X": "Stick X",
++ "Stick Y": "Stick Y",
++ "Strong Attack": "Attacco forte",
++ "Swing": "Swing",
++ "Throw": "Lancia",
++ "Thrust": "Spinta",
++ "Turbo": "Turbo",
++ "Twist Left": "Torci a sinistra",
++ "Twist Right": "Torci a destra",
++ "Up/Down": "Su/Giù",
++ "View 1": "Vista 1",
++ "View 2": "Vista 2",
++ "View 3": "Vista 3",
++ "View Change": "Cambia vista",
++ "Vulcan": "Vulcan",
++ "Wailing": "Wailing",
++ "Weak Attack": "Attacco debole",
++ "Wheel": "Volante",
 + "Arcade Layout": "Layout arcade",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Auto uniforma i layout dei core arcade. Predefinito del core mantiene il suo. Una rimappatura salvata in RetroArch vince sempre.",
 + "Core default": "Predefinito del core",
@@ -126976,7 +127799,7 @@ index fabc43cd0d8..11f606f944c 100644
 + "Make the monitor the main screen first": "Rendi prima principale il monitor"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..58ba3905c54 100644
+index 727476b8ab2..d0769b0e235 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -22,6 +22,7 @@
@@ -127241,7 +128064,7 @@ index 727476b8ab2..58ba3905c54 100644
   "1 day": "1日",
   "1 hour": "1時間",
   "Accept folders this device offers without asking.": "このデバイスが提供するフォルダーを確認なしで受け入れます。",
-@@ -1897,5 +1903,1913 @@
+@@ -1897,5 +1903,1985 @@
   "save states": "ステート",
   "file": "ファイル",
   "files": "ファイル",
@@ -128991,6 +129814,78 @@ index 727476b8ab2..58ba3905c54 100644
 + "Thimsy's layout for this game": "このゲーム用のThimsyの配置",
 + "From your remap file": "あなたのリマップファイルから",
 + "MAME input settings: %s": "MAMEの入力設定: %s",
++ "1st Gear": "1速",
++ "2nd Gear": "2速",
++ "3rd Gear": "3速",
++ "4th Gear": "4速",
++ "Aim Down": "照準下",
++ "Aim Up": "照準上",
++ "Aim X": "照準 X",
++ "Aim Y": "照準 Y",
++ "Bet": "ベット",
++ "Block 2": "ブロック 2",
++ "Collect": "コレクト",
++ "Deal": "ディール",
++ "Dial": "ダイヤル",
++ "Face Left": "左を向く",
++ "Face Right": "右を向く",
++ "Foot Pedal": "フットペダル",
++ "Game Select": "ゲーム選択",
++ "Gear Down": "シフトダウン",
++ "Gear Up": "シフトアップ",
++ "Green Button": "緑ボタン",
++ "Gun Trigger": "銃のトリガー",
++ "High Kick": "上段キック",
++ "High Punch": "上段パンチ",
++ "Hold": "ホールド",
++ "Hook Left": "左フック",
++ "Hook Right": "右フック",
++ "Horn": "ホーン",
++ "Hyperspace": "ハイパースペース",
++ "Lasers": "レーザー",
++ "Left Stick Down": "左スティック下",
++ "Left Stick Fire": "左スティック発射",
++ "Left Stick Thumb": "左スティック親指",
++ "Left Stick Up": "左スティック上",
++ "Left/Right": "左/右",
++ "Low Kick": "下段キック",
++ "Low Punch": "下段パンチ",
++ "Machine Gun": "マシンガン",
++ "Magic": "魔法",
++ "Medium Attack": "中攻撃",
++ "Missile": "ミサイル",
++ "Nitro": "ニトロ",
++ "Paddle": "パドル",
++ "Pass": "パス",
++ "Pick": "選ぶ",
++ "Red Button": "赤ボタン",
++ "Reverse": "バック",
++ "Right Stick Fire": "右スティック発射",
++ "Right Stick Thumb": "右スティック親指",
++ "Rotate (digital)": "回転（デジタル）",
++ "Shift Down": "シフトダウン（レバー）",
++ "Shift Up": "シフトアップ（レバー）",
++ "Shoot": "撃つ",
++ "Smart Bomb": "スマートボム",
++ "Special Weapon": "特殊武器",
++ "Stick X": "スティック X",
++ "Stick Y": "スティック Y",
++ "Strong Attack": "強攻撃",
++ "Swing": "スイング",
++ "Throw": "投げ",
++ "Thrust": "推進",
++ "Turbo": "ターボ",
++ "Twist Left": "左にひねる",
++ "Twist Right": "右にひねる",
++ "Up/Down": "上/下",
++ "View 1": "視点 1",
++ "View 2": "視点 2",
++ "View 3": "視点 3",
++ "View Change": "視点切替",
++ "Vulcan": "バルカン",
++ "Wailing": "ウェイリング",
++ "Weak Attack": "弱攻撃",
++ "Wheel": "ハンドル",
 + "Arcade Layout": "アーケード配置",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "自動はアーケードコアの配置をそろえます。コアの既定はコア自身の配置のままです。RetroArchで保存したリマップが常に優先されます。",
 + "Core default": "コアの既定",
@@ -129157,7 +130052,7 @@ index 727476b8ab2..58ba3905c54 100644
 + "Make the monitor the main screen first": "先にモニターをメイン画面にしてください"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..39534c1a196 100644
+index 88e9a1716f1..54624f11181 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -22,6 +22,7 @@
@@ -129422,7 +130317,7 @@ index 88e9a1716f1..39534c1a196 100644
   "1 day": "1일",
   "1 hour": "1시간",
   "Accept folders this device offers without asking.": "이 기기가 제공하는 폴더를 묻지 않고 수락합니다.",
-@@ -1897,5 +1903,1913 @@
+@@ -1897,5 +1903,1985 @@
   "save states": "상태 저장",
   "file": "파일",
   "files": "파일",
@@ -131172,6 +132067,78 @@ index 88e9a1716f1..39534c1a196 100644
 + "Thimsy's layout for this game": "이 게임의 Thimsy 배치",
 + "From your remap file": "내 리매핑 파일",
 + "MAME input settings: %s": "MAME 입력 설정: %s",
++ "1st Gear": "1단",
++ "2nd Gear": "2단",
++ "3rd Gear": "3단",
++ "4th Gear": "4단",
++ "Aim Down": "아래 조준",
++ "Aim Up": "위 조준",
++ "Aim X": "조준 X",
++ "Aim Y": "조준 Y",
++ "Bet": "베팅",
++ "Block 2": "막기 2",
++ "Collect": "수령",
++ "Deal": "딜",
++ "Dial": "다이얼",
++ "Face Left": "왼쪽 보기",
++ "Face Right": "오른쪽 보기",
++ "Foot Pedal": "발 페달",
++ "Game Select": "게임 선택",
++ "Gear Down": "기어 다운",
++ "Gear Up": "기어 업",
++ "Green Button": "초록 버튼",
++ "Gun Trigger": "총 방아쇠",
++ "High Kick": "상단 킥",
++ "High Punch": "상단 펀치",
++ "Hold": "홀드",
++ "Hook Left": "왼쪽 훅",
++ "Hook Right": "오른쪽 훅",
++ "Horn": "경적",
++ "Hyperspace": "하이퍼스페이스",
++ "Lasers": "레이저",
++ "Left Stick Down": "왼쪽 스틱 아래",
++ "Left Stick Fire": "왼쪽 스틱 발사",
++ "Left Stick Thumb": "왼쪽 스틱 엄지",
++ "Left Stick Up": "왼쪽 스틱 위",
++ "Left/Right": "왼쪽/오른쪽",
++ "Low Kick": "하단 킥",
++ "Low Punch": "하단 펀치",
++ "Machine Gun": "기관총",
++ "Magic": "마법",
++ "Medium Attack": "중공격",
++ "Missile": "미사일",
++ "Nitro": "니트로",
++ "Paddle": "패들",
++ "Pass": "패스",
++ "Pick": "고르기",
++ "Red Button": "빨강 버튼",
++ "Reverse": "후진",
++ "Right Stick Fire": "오른쪽 스틱 발사",
++ "Right Stick Thumb": "오른쪽 스틱 엄지",
++ "Rotate (digital)": "회전(디지털)",
++ "Shift Down": "변속 다운",
++ "Shift Up": "변속 업",
++ "Shoot": "쏘기",
++ "Smart Bomb": "스마트 폭탄",
++ "Special Weapon": "특수 무기",
++ "Stick X": "스틱 X",
++ "Stick Y": "스틱 Y",
++ "Strong Attack": "강공격",
++ "Swing": "스윙",
++ "Throw": "던지기",
++ "Thrust": "추진",
++ "Turbo": "터보",
++ "Twist Left": "왼쪽 비틀기",
++ "Twist Right": "오른쪽 비틀기",
++ "Up/Down": "위/아래",
++ "View 1": "시점 1",
++ "View 2": "시점 2",
++ "View 3": "시점 3",
++ "View Change": "시점 전환",
++ "Vulcan": "벌컨",
++ "Wailing": "웨일링",
++ "Weak Attack": "약공격",
++ "Wheel": "핸들",
 + "Arcade Layout": "아케이드 배치",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "자동은 아케이드 코어의 배치를 맞춥니다. 코어 기본값은 코어 자체 배치를 유지합니다. RetroArch에 저장한 리매핑이 항상 우선합니다.",
 + "Core default": "코어 기본값",
@@ -131339,10 +132306,10 @@ index 88e9a1716f1..39534c1a196 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..b68f51daaa8
+index 00000000000..7e595ed6313
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,3815 @@
+@@ -0,0 +1,3887 @@
 +{
 + "   (Live)": "   (live)",
 + "   (Paused)": "   (pauset)",
@@ -134993,6 +135960,78 @@ index 00000000000..b68f51daaa8
 + "Thimsy's layout for this game": "Thimsys oppsett for dette spillet",
 + "From your remap file": "Fra din omtilordningsfil",
 + "MAME input settings: %s": "MAME-inndatainnstillinger: %s",
++ "1st Gear": "1. gir",
++ "2nd Gear": "2. gir",
++ "3rd Gear": "3. gir",
++ "4th Gear": "4. gir",
++ "Aim Down": "Sikt ned",
++ "Aim Up": "Sikt opp",
++ "Aim X": "Sikte X",
++ "Aim Y": "Sikte Y",
++ "Bet": "Sats",
++ "Block 2": "Blokker 2",
++ "Collect": "Innkasser",
++ "Deal": "Del ut",
++ "Dial": "Dreieknapp",
++ "Face Left": "Se til venstre",
++ "Face Right": "Se til høyre",
++ "Foot Pedal": "Fotpedal",
++ "Game Select": "Spillvalg",
++ "Gear Down": "Gir ned",
++ "Gear Up": "Gir opp",
++ "Green Button": "Grønn knapp",
++ "Gun Trigger": "Avtrekker",
++ "High Kick": "Høyt spark",
++ "High Punch": "Høyt slag",
++ "Hold": "Hold",
++ "Hook Left": "Venstre hook",
++ "Hook Right": "Høyre hook",
++ "Horn": "Horn",
++ "Hyperspace": "Hyperrom",
++ "Lasers": "Lasere",
++ "Left Stick Down": "Venstre spak ned",
++ "Left Stick Fire": "Venstre spak skyt",
++ "Left Stick Thumb": "Venstre spak tommel",
++ "Left Stick Up": "Venstre spak opp",
++ "Left/Right": "Venstre/Høyre",
++ "Low Kick": "Lavt spark",
++ "Low Punch": "Lavt slag",
++ "Machine Gun": "Maskingevær",
++ "Magic": "Magi",
++ "Medium Attack": "Middels angrep",
++ "Missile": "Missil",
++ "Nitro": "Nitro",
++ "Paddle": "Paddle",
++ "Pass": "Pasning",
++ "Pick": "Velg",
++ "Red Button": "Rød knapp",
++ "Reverse": "Revers",
++ "Right Stick Fire": "Høyre spak skyt",
++ "Right Stick Thumb": "Høyre spak tommel",
++ "Rotate (digital)": "Drei (digital)",
++ "Shift Down": "Gir ned (skift)",
++ "Shift Up": "Gir opp (skift)",
++ "Shoot": "Skyt",
++ "Smart Bomb": "Smartbombe",
++ "Special Weapon": "Spesialvåpen",
++ "Stick X": "Stikke X",
++ "Stick Y": "Stikke Y",
++ "Strong Attack": "Sterkt angrep",
++ "Swing": "Sving",
++ "Throw": "Kast",
++ "Thrust": "Skyvekraft",
++ "Turbo": "Turbo",
++ "Twist Left": "Vri til venstre",
++ "Twist Right": "Vri til høyre",
++ "Up/Down": "Opp/Ned",
++ "View 1": "Visning 1",
++ "View 2": "Visning 2",
++ "View 3": "Visning 3",
++ "View Change": "Bytt visning",
++ "Vulcan": "Vulcan",
++ "Wailing": "Wailing",
++ "Weak Attack": "Svakt angrep",
++ "Wheel": "Ratt",
 + "Arcade Layout": "Arkadeoppsett",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Auto jevner ut arkadekjernenes oppsett. Kjernens standard beholder kjernens eget. En omtilordning lagret i RetroArch vinner alltid.",
 + "Core default": "Kjernens standard",
@@ -135159,7 +136198,7 @@ index 00000000000..b68f51daaa8
 + "Make the monitor the main screen first": "Gjør først skjermen til hovedskjerm"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..11ce2980db9 100644
+index 4b29a41811b..5d21816b600 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -22,6 +22,7 @@
@@ -135424,7 +136463,7 @@ index 4b29a41811b..11ce2980db9 100644
   "1 day": "1 dag",
   "1 hour": "1 uur",
   "Accept folders this device offers without asking.": "Mappen die dit apparaat aanbiedt zonder te vragen accepteren.",
-@@ -1897,5 +1903,1913 @@
+@@ -1897,5 +1903,1985 @@
   "save states": "savestates",
   "file": "bestand",
   "files": "bestanden",
@@ -137174,6 +138213,78 @@ index 4b29a41811b..11ce2980db9 100644
 + "Thimsy's layout for this game": "Thimsy's indeling voor dit spel",
 + "From your remap file": "Uit je hertoewijzingsbestand",
 + "MAME input settings: %s": "MAME-invoerinstellingen: %s",
++ "1st Gear": "1e versnelling",
++ "2nd Gear": "2e versnelling",
++ "3rd Gear": "3e versnelling",
++ "4th Gear": "4e versnelling",
++ "Aim Down": "Richten omlaag",
++ "Aim Up": "Richten omhoog",
++ "Aim X": "Richten X",
++ "Aim Y": "Richten Y",
++ "Bet": "Inzetten",
++ "Block 2": "Blokkeren 2",
++ "Collect": "Innen",
++ "Deal": "Delen",
++ "Dial": "Draaiknop",
++ "Face Left": "Kijk links",
++ "Face Right": "Kijk rechts",
++ "Foot Pedal": "Voetpedaal",
++ "Game Select": "Spelkeuze",
++ "Gear Down": "Versnelling omlaag",
++ "Gear Up": "Versnelling omhoog",
++ "Green Button": "Groene knop",
++ "Gun Trigger": "Trekker",
++ "High Kick": "Hoge trap",
++ "High Punch": "Hoge stoot",
++ "Hold": "Vasthouden",
++ "Hook Left": "Hoek links",
++ "Hook Right": "Hoek rechts",
++ "Horn": "Toeter",
++ "Hyperspace": "Hyperruimte",
++ "Lasers": "Lasers",
++ "Left Stick Down": "Linker stick omlaag",
++ "Left Stick Fire": "Linker stick vuur",
++ "Left Stick Thumb": "Linker stick duim",
++ "Left Stick Up": "Linker stick omhoog",
++ "Left/Right": "Links/Rechts",
++ "Low Kick": "Lage trap",
++ "Low Punch": "Lage stoot",
++ "Machine Gun": "Machinegeweer",
++ "Magic": "Magie",
++ "Medium Attack": "Middelste aanval",
++ "Missile": "Raket",
++ "Nitro": "Nitro",
++ "Paddle": "Paddle",
++ "Pass": "Passen",
++ "Pick": "Kiezen",
++ "Red Button": "Rode knop",
++ "Reverse": "Achteruit",
++ "Right Stick Fire": "Rechter stick vuur",
++ "Right Stick Thumb": "Rechter stick duim",
++ "Rotate (digital)": "Draaien (digitaal)",
++ "Shift Down": "Terugschakelen",
++ "Shift Up": "Opschakelen",
++ "Shoot": "Schieten",
++ "Smart Bomb": "Smart bomb",
++ "Special Weapon": "Speciaal wapen",
++ "Stick X": "Stick X",
++ "Stick Y": "Stick Y",
++ "Strong Attack": "Sterke aanval",
++ "Swing": "Zwaai",
++ "Throw": "Gooien",
++ "Thrust": "Stuwkracht",
++ "Turbo": "Turbo",
++ "Twist Left": "Draai links",
++ "Twist Right": "Draai rechts",
++ "Up/Down": "Omhoog/Omlaag",
++ "View 1": "Beeld 1",
++ "View 2": "Beeld 2",
++ "View 3": "Beeld 3",
++ "View Change": "Beeld wisselen",
++ "Vulcan": "Vulcan",
++ "Wailing": "Wailing",
++ "Weak Attack": "Zwakke aanval",
++ "Wheel": "Stuur",
 + "Arcade Layout": "Arcade-indeling",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Automatisch maakt de indelingen van de arcade-cores gelijk. Core-standaard houdt die van de core. Je RetroArch-hertoewijzing gaat altijd voor.",
 + "Core default": "Core-standaard",
@@ -137340,7 +138451,7 @@ index 4b29a41811b..11ce2980db9 100644
 + "Make the monitor the main screen first": "Maak eerst de monitor het hoofdscherm"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..fd0430f3a64 100644
+index 15afaff1086..38da12e0bf4 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -22,6 +22,7 @@
@@ -137609,7 +138720,7 @@ index 15afaff1086..fd0430f3a64 100644
   "1 day": "1 dzień",
   "1 hour": "1 godzina",
   "Accept folders this device offers without asking.": "Akceptuj foldery oferowane przez to urządzenie bez pytania.",
-@@ -1897,5 +1903,1913 @@
+@@ -1897,5 +1903,1985 @@
   "save states": "stanów gry",
   "file": "plik",
   "files": "plików",
@@ -139359,6 +140470,78 @@ index 15afaff1086..fd0430f3a64 100644
 + "Thimsy's layout for this game": "Układ Thimsy dla tej gry",
 + "From your remap file": "Z twojego pliku przemapowania",
 + "MAME input settings: %s": "Ustawienia wejścia MAME: %s",
++ "1st Gear": "1. bieg",
++ "2nd Gear": "2. bieg",
++ "3rd Gear": "3. bieg",
++ "4th Gear": "4. bieg",
++ "Aim Down": "Celuj w dół",
++ "Aim Up": "Celuj w górę",
++ "Aim X": "Celowanie X",
++ "Aim Y": "Celowanie Y",
++ "Bet": "Stawka",
++ "Block 2": "Blok 2",
++ "Collect": "Odbierz",
++ "Deal": "Rozdaj",
++ "Dial": "Pokrętło",
++ "Face Left": "Patrz w lewo",
++ "Face Right": "Patrz w prawo",
++ "Foot Pedal": "Pedał nożny",
++ "Game Select": "Wybór gry",
++ "Gear Down": "Bieg w dół",
++ "Gear Up": "Bieg w górę",
++ "Green Button": "Zielony przycisk",
++ "Gun Trigger": "Spust",
++ "High Kick": "Wysokie kopnięcie",
++ "High Punch": "Wysoki cios",
++ "Hold": "Trzymaj",
++ "Hook Left": "Sierpowy lewy",
++ "Hook Right": "Sierpowy prawy",
++ "Horn": "Klakson",
++ "Hyperspace": "Nadprzestrzeń",
++ "Lasers": "Lasery",
++ "Left Stick Down": "Lewa gałka w dół",
++ "Left Stick Fire": "Lewa gałka ogień",
++ "Left Stick Thumb": "Lewa gałka kciuk",
++ "Left Stick Up": "Lewa gałka w górę",
++ "Left/Right": "Lewo/Prawo",
++ "Low Kick": "Niskie kopnięcie",
++ "Low Punch": "Niski cios",
++ "Machine Gun": "Karabin maszynowy",
++ "Magic": "Magia",
++ "Medium Attack": "Średni atak",
++ "Missile": "Pocisk",
++ "Nitro": "Nitro",
++ "Paddle": "Paletka",
++ "Pass": "Podanie",
++ "Pick": "Wybierz",
++ "Red Button": "Czerwony przycisk",
++ "Reverse": "Wsteczny",
++ "Right Stick Fire": "Prawa gałka ogień",
++ "Right Stick Thumb": "Prawa gałka kciuk",
++ "Rotate (digital)": "Obrót (cyfrowy)",
++ "Shift Down": "Redukcja biegu",
++ "Shift Up": "Zmiana biegu w górę",
++ "Shoot": "Strzelaj",
++ "Smart Bomb": "Inteligentna bomba",
++ "Special Weapon": "Broń specjalna",
++ "Stick X": "Gałka X",
++ "Stick Y": "Gałka Y",
++ "Strong Attack": "Silny atak",
++ "Swing": "Zamach",
++ "Throw": "Rzut",
++ "Thrust": "Ciąg",
++ "Turbo": "Turbo",
++ "Twist Left": "Skręt w lewo",
++ "Twist Right": "Skręt w prawo",
++ "Up/Down": "Góra/Dół",
++ "View 1": "Widok 1",
++ "View 2": "Widok 2",
++ "View 3": "Widok 3",
++ "View Change": "Zmień widok",
++ "Vulcan": "Vulcan",
++ "Wailing": "Wailing",
++ "Weak Attack": "Słaby atak",
++ "Wheel": "Kierownica",
 + "Arcade Layout": "Układ arcade",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Automatycznie wyrównuje układy rdzeni arcade. Domyślny rdzenia zachowuje układ rdzenia. Twoje przemapowanie z RetroArch zawsze wygrywa.",
 + "Core default": "Domyślny rdzenia",
@@ -139525,7 +140708,7 @@ index 15afaff1086..fd0430f3a64 100644
 + "Make the monitor the main screen first": "Najpierw ustaw monitor jako główny"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..d292e06778c 100644
+index 319c4a507b1..65bb6a063f1 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -22,6 +22,7 @@
@@ -139790,7 +140973,7 @@ index 319c4a507b1..d292e06778c 100644
   "1 day": "1 dia",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceitar sem perguntar as pastas que este dispositivo oferecer.",
-@@ -1897,5 +1903,1913 @@
+@@ -1897,5 +1903,1985 @@
   "save states": "estados",
   "file": "arquivo",
   "files": "arquivos",
@@ -141540,6 +142723,78 @@ index 319c4a507b1..d292e06778c 100644
 + "Thimsy's layout for this game": "Layout do Thimsy para este jogo",
 + "From your remap file": "Do seu arquivo de remapeamento",
 + "MAME input settings: %s": "Configurações de entrada do MAME: %s",
++ "1st Gear": "1ª marcha",
++ "2nd Gear": "2ª marcha",
++ "3rd Gear": "3ª marcha",
++ "4th Gear": "4ª marcha",
++ "Aim Down": "Mirar para baixo",
++ "Aim Up": "Mirar para cima",
++ "Aim X": "Mira X",
++ "Aim Y": "Mira Y",
++ "Bet": "Apostar",
++ "Block 2": "Bloquear 2",
++ "Collect": "Recolher",
++ "Deal": "Dar cartas",
++ "Dial": "Botão giratório",
++ "Face Left": "Olhar à esquerda",
++ "Face Right": "Olhar à direita",
++ "Foot Pedal": "Pedal de pé",
++ "Game Select": "Escolher jogo",
++ "Gear Down": "Marcha abaixo",
++ "Gear Up": "Marcha acima",
++ "Green Button": "Botão verde",
++ "Gun Trigger": "Gatilho",
++ "High Kick": "Chute alto",
++ "High Punch": "Soco alto",
++ "Hold": "Segurar",
++ "Hook Left": "Gancho esquerdo",
++ "Hook Right": "Gancho direito",
++ "Horn": "Buzina",
++ "Hyperspace": "Hiperespaço",
++ "Lasers": "Lasers",
++ "Left Stick Down": "Analógico esq. baixo",
++ "Left Stick Fire": "Analógico esq. tiro",
++ "Left Stick Thumb": "Analógico esq. polegar",
++ "Left Stick Up": "Analógico esq. cima",
++ "Left/Right": "Esquerda/Direita",
++ "Low Kick": "Chute baixo",
++ "Low Punch": "Soco baixo",
++ "Machine Gun": "Metralhadora",
++ "Magic": "Magia",
++ "Medium Attack": "Ataque médio",
++ "Missile": "Míssil",
++ "Nitro": "Nitro",
++ "Paddle": "Paddle",
++ "Pass": "Passar",
++ "Pick": "Escolher",
++ "Red Button": "Botão vermelho",
++ "Reverse": "Ré",
++ "Right Stick Fire": "Analógico dir. tiro",
++ "Right Stick Thumb": "Analógico dir. polegar",
++ "Rotate (digital)": "Girar (digital)",
++ "Shift Down": "Reduzir marcha",
++ "Shift Up": "Subir marcha",
++ "Shoot": "Atirar",
++ "Smart Bomb": "Bomba inteligente",
++ "Special Weapon": "Arma especial",
++ "Stick X": "Analógico X",
++ "Stick Y": "Analógico Y",
++ "Strong Attack": "Ataque forte",
++ "Swing": "Swing",
++ "Throw": "Arremessar",
++ "Thrust": "Propulsão",
++ "Turbo": "Turbo",
++ "Twist Left": "Torcer à esquerda",
++ "Twist Right": "Torcer à direita",
++ "Up/Down": "Cima/Baixo",
++ "View 1": "Visão 1",
++ "View 2": "Visão 2",
++ "View 3": "Visão 3",
++ "View Change": "Mudar visão",
++ "Vulcan": "Vulcan",
++ "Wailing": "Wailing",
++ "Weak Attack": "Ataque fraco",
++ "Wheel": "Volante",
 + "Arcade Layout": "Layout de arcade",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Automático uniformiza os layouts dos núcleos de arcade. Padrão do núcleo mantém o dele. Seu remapeamento do RetroArch sempre vence.",
 + "Core default": "Padrão do núcleo",
@@ -141706,7 +142961,7 @@ index 319c4a507b1..d292e06778c 100644
 + "Make the monitor the main screen first": "Torne antes o monitor a tela principal"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..a085ff46b95 100644
+index 82805fed7da..2961d7c2cd2 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -22,6 +22,7 @@
@@ -141971,7 +143226,7 @@ index 82805fed7da..a085ff46b95 100644
   "1 day": "1 день",
   "1 hour": "1 час",
   "Accept folders this device offers without asking.": "Принимать папки, предлагаемые этим устройством, без подтверждения.",
-@@ -1897,5 +1903,1913 @@
+@@ -1897,5 +1903,1985 @@
   "save states": "состояний",
   "file": "файл",
   "files": "файлов",
@@ -143721,6 +144976,78 @@ index 82805fed7da..a085ff46b95 100644
 + "Thimsy's layout for this game": "Раскладка Thimsy для этой игры",
 + "From your remap file": "Из вашего файла переназначения",
 + "MAME input settings: %s": "Настройки ввода MAME: %s",
++ "1st Gear": "1-я передача",
++ "2nd Gear": "2-я передача",
++ "3rd Gear": "3-я передача",
++ "4th Gear": "4-я передача",
++ "Aim Down": "Прицел вниз",
++ "Aim Up": "Прицел вверх",
++ "Aim X": "Прицел X",
++ "Aim Y": "Прицел Y",
++ "Bet": "Ставка",
++ "Block 2": "Блок 2",
++ "Collect": "Забрать",
++ "Deal": "Раздать",
++ "Dial": "Крутилка",
++ "Face Left": "Смотреть влево",
++ "Face Right": "Смотреть вправо",
++ "Foot Pedal": "Ножная педаль",
++ "Game Select": "Выбор игры",
++ "Gear Down": "Передача вниз",
++ "Gear Up": "Передача вверх",
++ "Green Button": "Зелёная кнопка",
++ "Gun Trigger": "Спуск",
++ "High Kick": "Высокий удар ногой",
++ "High Punch": "Высокий удар рукой",
++ "Hold": "Держать",
++ "Hook Left": "Хук левой",
++ "Hook Right": "Хук правой",
++ "Horn": "Гудок",
++ "Hyperspace": "Гиперпространство",
++ "Lasers": "Лазеры",
++ "Left Stick Down": "Левый стик вниз",
++ "Left Stick Fire": "Левый стик огонь",
++ "Left Stick Thumb": "Левый стик большой палец",
++ "Left Stick Up": "Левый стик вверх",
++ "Left/Right": "Влево/Вправо",
++ "Low Kick": "Низкий удар ногой",
++ "Low Punch": "Низкий удар рукой",
++ "Machine Gun": "Пулемёт",
++ "Magic": "Магия",
++ "Medium Attack": "Средняя атака",
++ "Missile": "Ракета",
++ "Nitro": "Нитро",
++ "Paddle": "Ракетка",
++ "Pass": "Пас",
++ "Pick": "Выбрать",
++ "Red Button": "Красная кнопка",
++ "Reverse": "Задний ход",
++ "Right Stick Fire": "Правый стик огонь",
++ "Right Stick Thumb": "Правый стик большой палец",
++ "Rotate (digital)": "Поворот (цифровой)",
++ "Shift Down": "Понизить передачу",
++ "Shift Up": "Повысить передачу",
++ "Shoot": "Стрелять",
++ "Smart Bomb": "Умная бомба",
++ "Special Weapon": "Особое оружие",
++ "Stick X": "Стик X",
++ "Stick Y": "Стик Y",
++ "Strong Attack": "Сильная атака",
++ "Swing": "Замах",
++ "Throw": "Бросок",
++ "Thrust": "Тяга",
++ "Turbo": "Турбо",
++ "Twist Left": "Поворот влево",
++ "Twist Right": "Поворот вправо",
++ "Up/Down": "Вверх/Вниз",
++ "View 1": "Вид 1",
++ "View 2": "Вид 2",
++ "View 3": "Вид 3",
++ "View Change": "Сменить вид",
++ "Vulcan": "Vulcan",
++ "Wailing": "Wailing",
++ "Weak Attack": "Слабая атака",
++ "Wheel": "Руль",
 + "Arcade Layout": "Аркадная раскладка",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Авто выравнивает раскладки аркадных ядер. По умолчанию ядра — раскладка ядра. Ваше переназначение в RetroArch всегда важнее.",
 + "Core default": "По умолчанию ядра",
@@ -143888,10 +145215,10 @@ index 82805fed7da..a085ff46b95 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..ea56e58f500
+index 00000000000..ed345f4db7b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,3815 @@
+@@ -0,0 +1,3887 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Pausad)",
@@ -147542,6 +148869,78 @@ index 00000000000..ea56e58f500
 + "Thimsy's layout for this game": "Thimsys layout för det här spelet",
 + "From your remap file": "Från din omtilldelningsfil",
 + "MAME input settings: %s": "MAME-inmatningsinställningar: %s",
++ "1st Gear": "1:a växeln",
++ "2nd Gear": "2:a växeln",
++ "3rd Gear": "3:e växeln",
++ "4th Gear": "4:e växeln",
++ "Aim Down": "Sikta ned",
++ "Aim Up": "Sikta upp",
++ "Aim X": "Sikte X",
++ "Aim Y": "Sikte Y",
++ "Bet": "Satsa",
++ "Block 2": "Blockera 2",
++ "Collect": "Kassera in",
++ "Deal": "Ge kort",
++ "Dial": "Vridreglage",
++ "Face Left": "Titta åt vänster",
++ "Face Right": "Titta åt höger",
++ "Foot Pedal": "Fotpedal",
++ "Game Select": "Spelval",
++ "Gear Down": "Växla ned",
++ "Gear Up": "Växla upp",
++ "Green Button": "Grön knapp",
++ "Gun Trigger": "Avtryckare",
++ "High Kick": "Hög spark",
++ "High Punch": "Högt slag",
++ "Hold": "Håll",
++ "Hook Left": "Vänster krok",
++ "Hook Right": "Höger krok",
++ "Horn": "Tuta",
++ "Hyperspace": "Hyperrymd",
++ "Lasers": "Lasrar",
++ "Left Stick Down": "Vänster spak ned",
++ "Left Stick Fire": "Vänster spak eld",
++ "Left Stick Thumb": "Vänster spak tumme",
++ "Left Stick Up": "Vänster spak upp",
++ "Left/Right": "Vänster/Höger",
++ "Low Kick": "Låg spark",
++ "Low Punch": "Lågt slag",
++ "Machine Gun": "Kulspruta",
++ "Magic": "Magi",
++ "Medium Attack": "Medelattack",
++ "Missile": "Missil",
++ "Nitro": "Nitro",
++ "Paddle": "Paddel",
++ "Pass": "Passa",
++ "Pick": "Välj",
++ "Red Button": "Röd knapp",
++ "Reverse": "Back",
++ "Right Stick Fire": "Höger spak eld",
++ "Right Stick Thumb": "Höger spak tumme",
++ "Rotate (digital)": "Rotera (digital)",
++ "Shift Down": "Växla ned (spak)",
++ "Shift Up": "Växla upp (spak)",
++ "Shoot": "Skjut",
++ "Smart Bomb": "Smart bomb",
++ "Special Weapon": "Specialvapen",
++ "Stick X": "Spak X",
++ "Stick Y": "Spak Y",
++ "Strong Attack": "Stark attack",
++ "Swing": "Sving",
++ "Throw": "Kasta",
++ "Thrust": "Dragkraft",
++ "Turbo": "Turbo",
++ "Twist Left": "Vrid vänster",
++ "Twist Right": "Vrid höger",
++ "Up/Down": "Upp/Ned",
++ "View 1": "Vy 1",
++ "View 2": "Vy 2",
++ "View 3": "Vy 3",
++ "View Change": "Byt vy",
++ "Vulcan": "Vulcan",
++ "Wailing": "Wailing",
++ "Weak Attack": "Svag attack",
++ "Wheel": "Ratt",
 + "Arcade Layout": "Arkadlayout",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Auto jämnar ut arkadkärnornas layouter. Kärnans standard behåller kärnans egen. En omtilldelning sparad i RetroArch vinner alltid.",
 + "Core default": "Kärnans standard",
@@ -147709,10 +149108,10 @@ index 00000000000..ea56e58f500
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..8812da91168
+index 00000000000..50347cdb1f7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,3815 @@
+@@ -0,0 +1,3887 @@
 +{
 + "   (Live)": "   (สด)",
 + "   (Paused)": "   (หยุดชั่วคราว)",
@@ -151363,6 +152762,78 @@ index 00000000000..8812da91168
 + "Thimsy's layout for this game": "เลย์เอาต์ของ Thimsy สำหรับเกมนี้",
 + "From your remap file": "จากไฟล์จัดแมปใหม่ของคุณ",
 + "MAME input settings: %s": "การตั้งค่าอินพุตของ MAME: %s",
++ "1st Gear": "เกียร์ 1",
++ "2nd Gear": "เกียร์ 2",
++ "3rd Gear": "เกียร์ 3",
++ "4th Gear": "เกียร์ 4",
++ "Aim Down": "เล็งลง",
++ "Aim Up": "เล็งขึ้น",
++ "Aim X": "เล็ง X",
++ "Aim Y": "เล็ง Y",
++ "Bet": "เดิมพัน",
++ "Block 2": "ป้องกัน 2",
++ "Collect": "รับเงิน",
++ "Deal": "แจกไพ่",
++ "Dial": "ปุ่มหมุน",
++ "Face Left": "หันซ้าย",
++ "Face Right": "หันขวา",
++ "Foot Pedal": "แป้นเหยียบเท้า",
++ "Game Select": "เลือกเกม",
++ "Gear Down": "ลดเกียร์",
++ "Gear Up": "เพิ่มเกียร์",
++ "Green Button": "ปุ่มเขียว",
++ "Gun Trigger": "ไกปืน",
++ "High Kick": "เตะสูง",
++ "High Punch": "ต่อยสูง",
++ "Hold": "ถือไว้",
++ "Hook Left": "ฮุกซ้าย",
++ "Hook Right": "ฮุกขวา",
++ "Horn": "แตร",
++ "Hyperspace": "ไฮเปอร์สเปซ",
++ "Lasers": "เลเซอร์",
++ "Left Stick Down": "ก้านซ้ายลง",
++ "Left Stick Fire": "ก้านซ้ายยิง",
++ "Left Stick Thumb": "ก้านซ้ายนิ้วโป้ง",
++ "Left Stick Up": "ก้านซ้ายขึ้น",
++ "Left/Right": "ซ้าย/ขวา",
++ "Low Kick": "เตะต่ำ",
++ "Low Punch": "ต่อยต่ำ",
++ "Machine Gun": "ปืนกล",
++ "Magic": "เวทมนตร์",
++ "Medium Attack": "โจมตีปานกลาง",
++ "Missile": "มิสไซล์",
++ "Nitro": "ไนตรัส",
++ "Paddle": "แพดเดิล",
++ "Pass": "ส่ง",
++ "Pick": "เลือก",
++ "Red Button": "ปุ่มแดง",
++ "Reverse": "ถอยหลัง",
++ "Right Stick Fire": "ก้านขวายิง",
++ "Right Stick Thumb": "ก้านขวานิ้วโป้ง",
++ "Rotate (digital)": "หมุน (ดิจิทัล)",
++ "Shift Down": "เปลี่ยนเกียร์ลง",
++ "Shift Up": "เปลี่ยนเกียร์ขึ้น",
++ "Shoot": "ยิง",
++ "Smart Bomb": "สมาร์ตบอมบ์",
++ "Special Weapon": "อาวุธพิเศษ",
++ "Stick X": "สติก X",
++ "Stick Y": "สติก Y",
++ "Strong Attack": "โจมตีแรง",
++ "Swing": "เหวี่ยง",
++ "Throw": "ขว้าง",
++ "Thrust": "แรงขับ",
++ "Turbo": "เทอร์โบ",
++ "Twist Left": "บิดซ้าย",
++ "Twist Right": "บิดขวา",
++ "Up/Down": "ขึ้น/ลง",
++ "View 1": "มุมมอง 1",
++ "View 2": "มุมมอง 2",
++ "View 3": "มุมมอง 3",
++ "View Change": "เปลี่ยนมุมมอง",
++ "Vulcan": "Vulcan",
++ "Wailing": "Wailing",
++ "Weak Attack": "โจมตีเบา",
++ "Wheel": "พวงมาลัย",
 + "Arcade Layout": "เลย์เอาต์อาร์เคด",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "อัตโนมัติจะปรับเลย์เอาต์ของคอร์อาร์เคดให้ตรงกัน ค่าเริ่มต้นของคอร์ใช้เลย์เอาต์ของคอร์เอง การจัดแมปใหม่ที่คุณบันทึกใน RetroArch มีผลเสมอ",
 + "Core default": "ค่าเริ่มต้นของคอร์",
@@ -151529,7 +153000,7 @@ index 00000000000..8812da91168
 + "Make the monitor the main screen first": "ตั้งจอภาพเป็นหน้าจอหลักก่อน"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..1fef557aece 100644
+index 858e735ad3e..1429a7c61cc 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -22,6 +22,7 @@
@@ -151794,7 +153265,7 @@ index 858e735ad3e..1fef557aece 100644
   "1 day": "1 gün",
   "1 hour": "1 saat",
   "Accept folders this device offers without asking.": "Bu cihazın sunduğu klasörleri sormadan kabul et.",
-@@ -1897,5 +1903,1913 @@
+@@ -1897,5 +1903,1985 @@
   "save states": "durum kaydı",
   "file": "dosya",
   "files": "dosya",
@@ -153544,6 +155015,78 @@ index 858e735ad3e..1fef557aece 100644
 + "Thimsy's layout for this game": "Bu oyun için Thimsy düzeni",
 + "From your remap file": "Kendi yeniden eşleme dosyanızdan",
 + "MAME input settings: %s": "MAME giriş ayarları: %s",
++ "1st Gear": "1. vites",
++ "2nd Gear": "2. vites",
++ "3rd Gear": "3. vites",
++ "4th Gear": "4. vites",
++ "Aim Down": "Aşağı nişan",
++ "Aim Up": "Yukarı nişan",
++ "Aim X": "Nişan X",
++ "Aim Y": "Nişan Y",
++ "Bet": "Bahis",
++ "Block 2": "Blok 2",
++ "Collect": "Topla",
++ "Deal": "Dağıt",
++ "Dial": "Döner düğme",
++ "Face Left": "Sola bak",
++ "Face Right": "Sağa bak",
++ "Foot Pedal": "Ayak pedalı",
++ "Game Select": "Oyun seçimi",
++ "Gear Down": "Vites düşür",
++ "Gear Up": "Vites yükselt",
++ "Green Button": "Yeşil düğme",
++ "Gun Trigger": "Tetik",
++ "High Kick": "Yüksek tekme",
++ "High Punch": "Yüksek yumruk",
++ "Hold": "Tut",
++ "Hook Left": "Sol kroşe",
++ "Hook Right": "Sağ kroşe",
++ "Horn": "Korna",
++ "Hyperspace": "Hiperuzay",
++ "Lasers": "Lazerler",
++ "Left Stick Down": "Sol çubuk aşağı",
++ "Left Stick Fire": "Sol çubuk ateş",
++ "Left Stick Thumb": "Sol çubuk başparmak",
++ "Left Stick Up": "Sol çubuk yukarı",
++ "Left/Right": "Sol/Sağ",
++ "Low Kick": "Alçak tekme",
++ "Low Punch": "Alçak yumruk",
++ "Machine Gun": "Makineli tüfek",
++ "Magic": "Büyü",
++ "Medium Attack": "Orta saldırı",
++ "Missile": "Füze",
++ "Nitro": "Nitro",
++ "Paddle": "Kürek",
++ "Pass": "Pas",
++ "Pick": "Seç",
++ "Red Button": "Kırmızı düğme",
++ "Reverse": "Geri vites",
++ "Right Stick Fire": "Sağ çubuk ateş",
++ "Right Stick Thumb": "Sağ çubuk başparmak",
++ "Rotate (digital)": "Döndür (dijital)",
++ "Shift Down": "Vites küçült",
++ "Shift Up": "Vites büyüt",
++ "Shoot": "Ateş et",
++ "Smart Bomb": "Akıllı bomba",
++ "Special Weapon": "Özel silah",
++ "Stick X": "Çubuk X",
++ "Stick Y": "Çubuk Y",
++ "Strong Attack": "Güçlü saldırı",
++ "Swing": "Savurma",
++ "Throw": "Fırlat",
++ "Thrust": "İtki",
++ "Turbo": "Turbo",
++ "Twist Left": "Sola bük",
++ "Twist Right": "Sağa bük",
++ "Up/Down": "Yukarı/Aşağı",
++ "View 1": "Görünüm 1",
++ "View 2": "Görünüm 2",
++ "View 3": "Görünüm 3",
++ "View Change": "Görünüm değiştir",
++ "Vulcan": "Vulcan",
++ "Wailing": "Wailing",
++ "Weak Attack": "Zayıf saldırı",
++ "Wheel": "Direksiyon",
 + "Arcade Layout": "Atari salonu düzeni",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Otomatik, atari çekirdeklerinin düzenlerini eşitler. Çekirdek varsayılanı çekirdeğinkini korur. RetroArch'taki eşlemeniz hep geçerlidir.",
 + "Core default": "Çekirdek varsayılanı",
@@ -153710,7 +155253,7 @@ index 858e735ad3e..1fef557aece 100644
 + "Make the monitor the main screen first": "Önce monitörü ana ekran yapın"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..e8dc64cc5b9 100644
+index cfdda019e0b..8387a337ff1 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -22,6 +22,7 @@
@@ -153976,7 +155519,7 @@ index cfdda019e0b..e8dc64cc5b9 100644
   "1 day": "1 天",
   "1 hour": "1 小时",
   "Accept folders this device offers without asking.": "不经询问直接接受此设备提供的文件夹。",
-@@ -1913,5 +1919,1897 @@
+@@ -1913,5 +1919,1969 @@
   "save states": "个即时存档",
   "file": "个文件",
   "files": "个文件",
@@ -155710,6 +157253,78 @@ index cfdda019e0b..e8dc64cc5b9 100644
 + "Thimsy's layout for this game": "Thimsy 为此游戏的布局",
 + "From your remap file": "来自你的重映射文件",
 + "MAME input settings: %s": "MAME 输入设置：%s",
++ "1st Gear": "1 挡",
++ "2nd Gear": "2 挡",
++ "3rd Gear": "3 挡",
++ "4th Gear": "4 挡",
++ "Aim Down": "向下瞄准",
++ "Aim Up": "向上瞄准",
++ "Aim X": "瞄准 X",
++ "Aim Y": "瞄准 Y",
++ "Bet": "下注",
++ "Block 2": "格挡 2",
++ "Collect": "收取",
++ "Deal": "发牌",
++ "Dial": "旋钮",
++ "Face Left": "向左看",
++ "Face Right": "向右看",
++ "Foot Pedal": "脚踏板",
++ "Game Select": "游戏选择",
++ "Gear Down": "降挡",
++ "Gear Up": "升挡",
++ "Green Button": "绿色按钮",
++ "Gun Trigger": "扳机",
++ "High Kick": "高踢",
++ "High Punch": "高拳",
++ "Hold": "保留",
++ "Hook Left": "左勾拳",
++ "Hook Right": "右勾拳",
++ "Horn": "喇叭",
++ "Hyperspace": "超空间",
++ "Lasers": "激光",
++ "Left Stick Down": "左摇杆下",
++ "Left Stick Fire": "左摇杆开火",
++ "Left Stick Thumb": "左摇杆拇指键",
++ "Left Stick Up": "左摇杆上",
++ "Left/Right": "左/右",
++ "Low Kick": "低踢",
++ "Low Punch": "低拳",
++ "Machine Gun": "机枪",
++ "Magic": "魔法",
++ "Medium Attack": "中攻击",
++ "Missile": "导弹",
++ "Nitro": "氮气加速",
++ "Paddle": "拨盘",
++ "Pass": "传球",
++ "Pick": "选择",
++ "Red Button": "红色按钮",
++ "Reverse": "倒车",
++ "Right Stick Fire": "右摇杆开火",
++ "Right Stick Thumb": "右摇杆拇指键",
++ "Rotate (digital)": "旋转（数字）",
++ "Shift Down": "换低挡",
++ "Shift Up": "换高挡",
++ "Shoot": "射击键",
++ "Smart Bomb": "智能炸弹",
++ "Special Weapon": "特殊武器",
++ "Stick X": "摇杆 X",
++ "Stick Y": "摇杆 Y",
++ "Strong Attack": "强攻击",
++ "Swing": "挥动",
++ "Throw": "投掷",
++ "Thrust": "推进",
++ "Turbo": "涡轮",
++ "Twist Left": "向左扭",
++ "Twist Right": "向右扭",
++ "Up/Down": "上/下",
++ "View 1": "视角 1",
++ "View 2": "视角 2",
++ "View 3": "视角 3",
++ "View Change": "切换视角",
++ "Vulcan": "火神炮",
++ "Wailing": "Wailing",
++ "Weak Attack": "弱攻击",
++ "Wheel": "方向盘",
 + "Arcade Layout": "街机布局",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "自动会统一各街机核心的布局。核心默认保留核心自己的布局。你在 RetroArch 中保存的重映射始终优先。",
 + "Core default": "核心默认",
@@ -155876,7 +157491,7 @@ index cfdda019e0b..e8dc64cc5b9 100644
 + "Make the monitor the main screen first": "请先将显示器设为主屏幕"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..459fb33047c 100644
+index dfca5685285..4600c910c17 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -22,6 +22,7 @@
@@ -156142,7 +157757,7 @@ index dfca5685285..459fb33047c 100644
   "1 day": "1 天",
   "1 hour": "1 小時",
   "Accept folders this device offers without asking.": "不經詢問直接接受此裝置提供的資料夾。",
-@@ -1913,5 +1919,1897 @@
+@@ -1913,5 +1919,1969 @@
   "save states": "個即時存檔",
   "file": "個檔案",
   "files": "個檔案",
@@ -157876,6 +159491,78 @@ index dfca5685285..459fb33047c 100644
 + "Thimsy's layout for this game": "Thimsy 為此遊戲的配置",
 + "From your remap file": "來自你的重新對應檔案",
 + "MAME input settings: %s": "MAME 輸入設定：%s",
++ "1st Gear": "1 檔",
++ "2nd Gear": "2 檔",
++ "3rd Gear": "3 檔",
++ "4th Gear": "4 檔",
++ "Aim Down": "向下瞄準",
++ "Aim Up": "向上瞄準",
++ "Aim X": "瞄準 X",
++ "Aim Y": "瞄準 Y",
++ "Bet": "下注",
++ "Block 2": "格擋 2",
++ "Collect": "收取",
++ "Deal": "發牌",
++ "Dial": "旋鈕",
++ "Face Left": "向左看",
++ "Face Right": "向右看",
++ "Foot Pedal": "腳踏板",
++ "Game Select": "遊戲選擇",
++ "Gear Down": "降檔",
++ "Gear Up": "升檔",
++ "Green Button": "綠色按鈕",
++ "Gun Trigger": "扳機",
++ "High Kick": "高踢",
++ "High Punch": "高拳",
++ "Hold": "保留",
++ "Hook Left": "左勾拳",
++ "Hook Right": "右勾拳",
++ "Horn": "喇叭",
++ "Hyperspace": "超空間",
++ "Lasers": "雷射",
++ "Left Stick Down": "左搖桿下",
++ "Left Stick Fire": "左搖桿開火",
++ "Left Stick Thumb": "左搖桿拇指鍵",
++ "Left Stick Up": "左搖桿上",
++ "Left/Right": "左/右",
++ "Low Kick": "低踢",
++ "Low Punch": "低拳",
++ "Machine Gun": "機槍",
++ "Magic": "魔法",
++ "Medium Attack": "中攻擊",
++ "Missile": "飛彈",
++ "Nitro": "氮氣加速",
++ "Paddle": "撥盤",
++ "Pass": "傳球",
++ "Pick": "選擇",
++ "Red Button": "紅色按鈕",
++ "Reverse": "倒車",
++ "Right Stick Fire": "右搖桿開火",
++ "Right Stick Thumb": "右搖桿拇指鍵",
++ "Rotate (digital)": "旋轉（數位）",
++ "Shift Down": "換低檔",
++ "Shift Up": "換高檔",
++ "Shoot": "射擊鍵",
++ "Smart Bomb": "智慧炸彈",
++ "Special Weapon": "特殊武器",
++ "Stick X": "搖桿 X",
++ "Stick Y": "搖桿 Y",
++ "Strong Attack": "強攻擊",
++ "Swing": "揮動",
++ "Throw": "投擲",
++ "Thrust": "推進",
++ "Turbo": "渦輪",
++ "Twist Left": "向左扭",
++ "Twist Right": "向右扭",
++ "Up/Down": "上/下",
++ "View 1": "視角 1",
++ "View 2": "視角 2",
++ "View 3": "視角 3",
++ "View Change": "切換視角",
++ "Vulcan": "火神砲",
++ "Wailing": "Wailing",
++ "Weak Attack": "弱攻擊",
++ "Wheel": "方向盤",
 + "Arcade Layout": "街機配置",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "自動會統一各街機核心的配置。核心預設保留核心自己的配置。你在 RetroArch 中儲存的重新對應永遠優先。",
 + "Core default": "核心預設",
@@ -159688,10 +161375,10 @@ index 00000000000..af1ab10662f
 +exit $fail
 diff --git a/frameworks/base/cmds/gammaos-nano/test/buttonmap/goldens.sha256 b/frameworks/base/cmds/gammaos-nano/test/buttonmap/goldens.sha256
 new file mode 100644
-index 00000000000..327c8bcdf20
+index 00000000000..2ff4ad7ad5f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/buttonmap/goldens.sha256
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,172 @@
 +arcade2_640x480 8ea3c6fa589ea08e90dcf5ad729af1d276e07c7c89352c93f566f335a4ea8b65
 +arcade2_720x720 2c5d8ac1dfb3d89ee74b45f53c373d5e081e899afa1e441d65b1bc1f9bb6f50f
 +arcade2_960x544 614e15ea6ab753788a8253a11e3fc08434b8f40fc6651345830baf2dac3a196f
@@ -159699,6 +161386,13 @@ index 00000000000..327c8bcdf20
 +arcade2_1280x720 297794953f01707358686bce2b00a1c9a3b602e8279dc6908e4687699df3507f
 +arcade2_1920x1080 07acabacaf46f4ddd5e5a24126216d11de9e2e9be6bf93cd950157853d47d650
 +arcade2_1080x1920 7551fa1350d23ba239d4a228875e9380c71a1f516ab51f8c53c23a5196b6e7b7
++arcade3_compound_640x480 1304eee459efd60ce0ad8397b491188b9f5e5faa1c3c3e6522d9bc9c0c6045c9
++arcade3_compound_720x720 dde5f068701e2011a78a971ddee251162126c7d1b77845bff2bd652bcc988142
++arcade3_compound_960x544 fc090a0bd803c90bc696a454729807cb101877db10525a9f9e03d2e953e5a9a8
++arcade3_compound_1024x768 9070356e0ae4b2c0339ba23edfe1e813441e599306c6c3b95346dd3543e0cb87
++arcade3_compound_1280x720 b14ff0a629c6896d7647c124023114c130056755ece84acab75927115c331178
++arcade3_compound_1920x1080 bc8118574805d0f73c1ab0e00019452d027452ed7aae4f71837b97cd09b1f358
++arcade3_compound_1080x1920 acd0aed924d201403b2a5db2dd1cb1c7d803afc7a76ef6d0fbddfeb153f1043d
 +arcade4_640x480 c1db2d0e0c151f8823cd6590bad613c9c35b31a7cd6497266a38358428de14cb
 +arcade4_720x720 426c47afdb5a0355ceae19121da2507652e65e81df5f2d23adf2ca2ce3831956
 +arcade4_960x544 9cce1c07801799da045be80d50c24d8a53c5ce82c767de4dc42620852a201b4b
@@ -160003,6 +161697,59 @@ index 00000000000..6b1dc49f397
 +      "anchor": "btn-2",
 +      "console": "Loop",
 +      "keys": "A"
++    },
++    {
++      "anchor": "btn-coin",
++      "console": "Coin",
++      "keys": "Select"
++    },
++    {
++      "anchor": "btn-start",
++      "console": "Start",
++      "keys": "Start"
++    }
++  ],
++  "footer": [
++    "B Close",
++    "Y Table"
++  ],
++  "pageHint": "L1/R1 Page"
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/buttonmap/scenes/arcade3_compound.json b/frameworks/base/cmds/gammaos-nano/test/buttonmap/scenes/arcade3_compound.json
+new file mode 100644
+index 00000000000..b8001e5512f
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/buttonmap/scenes/arcade3_compound.json
+@@ -0,0 +1,47 @@
++{
++  "title": "Arcade",
++  "subtitle": "RetroArch MAME · RG Cube",
++  "badge": "From your RetroArch settings · Button profiles off (core option)",
++  "notes": [
++    "Insert a coin with Select, then press Start"
++  ],
++  "drawing": "arcade3",
++  "table": true,
++  "rows": [
++    {
++      "anchor": "stick-l",
++      "console": "Stick",
++      "keys": "D-pad / Left stick"
++    },
++    {
++      "anchor": "btn-1",
++      "console": "Turbo",
++      "keys": "B"
++    },
++    {
++      "anchor": "btn-2",
++      "console": "Shoot / Block",
++      "keys": "A"
++    },
++    {
++      "anchor": "btn-3",
++      "console": "Pass / Steal",
++      "keys": "Y"
 +    },
 +    {
 +      "anchor": "btn-coin",
@@ -163892,7 +165639,7 @@ HcmV?d00001
 
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/fbneo.tsv b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/fbneo.tsv
 new file mode 100644
-index 00000000000..6c8c3fc8505
+index 00000000000..58e7f47b20f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/fbneo.tsv
 @@ -0,0 +1,42 @@
@@ -163902,7 +165649,7 @@ index 00000000000..6c8c3fc8505
 +#soSha256	-
 +#upstream	libretro/FBNeo 85c89235d5358aa3282d78d837e7682f77dee82f
 +#mame	0.289
-+#generator	tools/arcade-inputs/merge.py 2
++#generator	tools/arcade-inputs/merge.py 3
 +#licence	FinalBurn Neo licence (non-commercial, no donations; see LICENSE.fbneo.txt beside this file and NOTICE): derived from FinalBurn Neo's driver input lists and libretro input code; classes and stick ways from MAME 0.289 -listxml (GPL-2.0-or-later) by set name
 +#columns	set	parent	class	players	ways	buttons	layout	labels	extras
 +#layout	mk	y,l,x,b,a,r
@@ -163940,7 +165687,7 @@ index 00000000000..6c8c3fc8505
 +taotaidoa	taotaido	stick	2	8	6	c:p46;m:p47;6:p46	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/mame.tsv b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/mame.tsv
 new file mode 100644
-index 00000000000..1949a2d0d6e
+index 00000000000..25782625c3c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/mame.tsv
 @@ -0,0 +1,31 @@
@@ -163950,7 +165697,7 @@ index 00000000000..1949a2d0d6e
 +#soSha256	-
 +#upstream	libretro/mame 5f5a07748ce5c239c4118463ce8e6473743d4859
 +#mame	0.289
-+#generator	tools/arcade-inputs/merge.py 2
++#generator	tools/arcade-inputs/merge.py 3
 +#licence	GPL-2.0-or-later (parts BSD-3-Clause): derived from MAME 0.289 -listxml, MAME 0.289's driver INPUT_PORTS button names and libretro/mame input_retro.cpp; see NOTICE
 +#columns	set	parent	class	players	ways	buttons	layout	labels	extras
 +#layout	fourb	y,x,b,a,l,r,l3,r3
@@ -163971,13 +165718,13 @@ index 00000000000..1949a2d0d6e
 +robotron	-	twinstick	1	8	0	on:std;off:std
 +samsho2	-	neogeo	2	8	4	on:fourb;off:std
 +samsho4	-	neogeo	2	8	4	on:fourc;off:std
-+sf2	-	stick	2	8	6	on:sf6;off:std	Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick
++sf2	-	stick	2	8	6	on:sf6;off:std	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
 +sf2ua	=sf2
 +tekken3	-	stick	2	8	4	on:fourb;off:std
 +umk3	-	stick	2	8	6	on:mk;off:std	High Punch|Block|High Kick|Low Punch|Low Kick|Run
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/mame2003_plus.tsv b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/mame2003_plus.tsv
 new file mode 100644
-index 00000000000..7095cad20e6
+index 00000000000..50dea823506
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/arcade/mame2003_plus.tsv
 @@ -0,0 +1,19 @@
@@ -163987,7 +165734,7 @@ index 00000000000..7095cad20e6
 +#soSha256	-
 +#upstream	libretro/mame2003-plus-libretro 8ea5991d48c2bd03a89ba24dcd5d3110fa05f7ba
 +#mame	0.78
-+#generator	tools/arcade-inputs/merge.py 2
++#generator	tools/arcade-inputs/merge.py 3
 +#licence	MAME 2003-Plus data (the MAME 0.78 licence, non-commercial): button counts from controls.c, device tables from mame2003.c, classes from metadata/mame2003-plus.xml; numbers only, no names or prose from it (decisions D5, D6); button names from MAME 0.289's drivers (GPL-2.0-or-later) by set name; see NOTICE
 +#columns	set	parent	class	players	ways	buttons	layout	labels	extras
 +#layout	1	b,a,y,x,l,r,l2,r2,l3,r3
@@ -163998,7 +165745,7 @@ index 00000000000..7095cad20e6
 +kof98	-	neogeo	2	8	4	dev
 +mk2	-	stick	2	8	6	dev	High Punch|Block|High Kick|Low Punch|Low Kick|Block 2
 +outrun	-	analog	1	0	1	dev
-+sf2	-	stick	2	8	6	dev	Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick
++sf2	-	stick	2	8	6	dev	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
 +sf2ua	=sf2
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/armsx2/partial/data/data/com.armsx2/shared_prefs/ARMSX2.xml b/frameworks/base/cmds/gammaos-nano/test/fixtures/buttonmap/armsx2/partial/data/data/com.armsx2/shared_prefs/ARMSX2.xml
 new file mode 100644
@@ -170507,16 +172254,19 @@ index 00000000000..8d8a9e8b86a
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapArcade_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapArcade_test.cpp
 new file mode 100644
-index 00000000000..8227031761e
+index 00000000000..f6d46317865
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapArcade_test.cpp
-@@ -0,0 +1,621 @@
+@@ -0,0 +1,710 @@
 +// The button map's arcade tables (NanoButtonMapArcade): the bounded binary search over a sorted
 +// table, one "=parent" step, the refusals, and each core's RetroPad -> game button layout. The
 +// fixtures (test/fixtures/buttonmap/arcade) are excerpts of the tables tools/arcade-inputs writes
 +// (mods/buttonmap-arcade in the build repo), header and layouts unchanged.
 +
 +#include <gtest/gtest.h>
++
++#include <sys/stat.h>
++#include <unistd.h>
 +
 +#include <cstdio>
 +#include <fstream>
@@ -170906,6 +172656,92 @@ index 00000000000..8227031761e
 +    EXPECT_FALSE(madeForAnotherCore(t / "none.so", 101));
 +    EXPECT_FALSE(madeForAnotherCore(t.path(), 101));   // a folder
 +    EXPECT_FALSE(madeForAnotherCore("", 101));
++}
++
++// Thimsy's MAME names wrapper is installed under the core's own name; the core it loads is in
++// cores/thimsy-real/. A full-size file under the name is a core (RetroArch's updater put it back).
++TEST(ArcadeCore, InstalledThroughTheWrapper) {
++    nanotest::TempDir t("arcso");
++    const std::string dir = t.path();
++    EXPECT_EQ(dir + "/mamearcade_libretro_android.so", installedArcadeCore(dir, "mamearcade"));   // none yet
++    writeTemp(t, "mamearcade_libretro_android.so", std::string(4096, 'w'));
++    EXPECT_EQ(dir + "/mamearcade_libretro_android.so", installedArcadeCore(dir, "mamearcade"));   // no real core
++    ASSERT_EQ(0, mkdir((t / "thimsy-real").c_str(), 0700));
++    writeTemp(t, "thimsy-real/mamearcade_libretro_android.so", std::string(100, 'x'));
++    EXPECT_EQ(dir + "/thimsy-real/mamearcade_libretro_android.so", installedArcadeCore(dir, "mamearcade"));
++    EXPECT_TRUE(madeForAnotherCore(installedArcadeCore(dir, "mamearcade"), 101));
++    EXPECT_FALSE(madeForAnotherCore(installedArcadeCore(dir, "mamearcade"), 100));
++    // A core-sized file under the name is the core itself (sparse: no bytes written).
++    ASSERT_EQ(0, truncate((t / "mamearcade_libretro_android.so").c_str(), (off_t)kMaxWrapper));
++    EXPECT_EQ(dir + "/mamearcade_libretro_android.so", installedArcadeCore(dir, "mamearcade"));
++    EXPECT_EQ("", installedArcadeCore(dir, "../x"));
++    EXPECT_EQ("", installedArcadeCore(dir, ""));
++    EXPECT_EQ("", installedArcadeCore("", "mamearcade"));
++}
++
++// What each RetroPad button does, for the Button Map's rows and RetroArch's Quick Menu > Controls
++// (the wrapper core): the game's names through the layout, macros, pedals, Coin, Start, directions.
++TEST(ArcadeNames, RetroPadNames) {
++    ArcadeHeader h;
++    ArcadeGame g;
++    auto names = [&](const char* file, const char* set, const char* core, int device, bool on) {
++        EXPECT_EQ(Lookup::kFound, lookupArcadeGame(table(file), set, &g, &h)) << set;
++        return retroPadNames(g, layoutFor(g, h, core, device, on));
++    };
++    // Street Fighter II with button profiles off: libretro MAME's numbered B A Y X L R.
++    std::map<std::string, std::string> n = names("mame.tsv", "sf2", "mamearcade", 1, false);
++    EXPECT_EQ("Weak Punch", n["b"]);
++    EXPECT_EQ("Medium Punch", n["a"]);
++    EXPECT_EQ("Strong Punch", n["y"]);
++    EXPECT_EQ("Weak Kick", n["x"]);
++    EXPECT_EQ("Medium Kick", n["l"]);
++    EXPECT_EQ("Strong Kick", n["r"]);
++    EXPECT_EQ("Coin", n["select"]);
++    EXPECT_EQ("Start", n["start"]);
++    EXPECT_EQ("Up", n["up"]);
++    EXPECT_EQ("Right", n["right"]);
++    EXPECT_EQ(0u, n.count("l2"));
++    EXPECT_EQ(0u, n.count("l3"));   // no button 7
++    // Profiles on: punches on Y X L, kicks on B A R.
++    n = names("mame.tsv", "sf2", "mamearcade", 1, true);
++    EXPECT_EQ("Weak Punch", n["y"]);
++    EXPECT_EQ("Medium Punch", n["x"]);
++    EXPECT_EQ("Strong Punch", n["l"]);
++    EXPECT_EQ("Weak Kick", n["b"]);
++    EXPECT_EQ("Strong Kick", n["r"]);
++    // A clone takes its parent's names.
++    EXPECT_EQ("Weak Punch", names("mame.tsv", "sf2ua", "mamearcade", 1, true)["y"]);
++    // OutRun: the gear on button 3, the pedals on R2 / L2, the wheel left and right.
++    n = names("mame.tsv", "outrun", "mamearcade", 1, true);
++    EXPECT_EQ("Gear Shift", n["y"]);
++    EXPECT_EQ("Button 1", n["b"]);
++    EXPECT_EQ("Accelerate", n["r2"]);
++    EXPECT_EQ("Brake", n["l2"]);
++    EXPECT_EQ("Steering wheel", n["left"]);
++    EXPECT_EQ(0u, n.count("up"));
++    // King of Fighters '98: no names in MAME, the buttons by number on the NEOGEO mini layout.
++    n = names("mame.tsv", "kof98", "mamearcade", 1, true);
++    EXPECT_EQ("Button 1", n["y"]);
++    EXPECT_EQ("Button 4", n["a"]);
++    EXPECT_EQ(0u, n.count("l"));
++    // A 4-way game says so only through its directions; a game with no buttons has only Coin and Start.
++    n = names("mame.tsv", "puckman", "mamearcade", 1, true);
++    EXPECT_EQ(0u, n.count("b"));
++    EXPECT_EQ("Up", n["up"]);
++    // A dial: the spinner on left and right.
++    n = names("mame.tsv", "arkanoid", "mamearcade", 1, true);
++    EXPECT_EQ("Spinner", n["left"]);
++    EXPECT_EQ(0u, n.count("up"));
++    // FinalBurn Neo: its macros on their pads; MAME 2003-Plus by device type.
++    n = names("fbneo.tsv", "sf2", "fbneo", 1, false);
++    EXPECT_EQ("3x Punch", n["l2"]);
++    EXPECT_EQ("Weak Punch", n["y"]);
++    n = names("mame2003_plus.tsv", "sf2", "mame2003_plus", 769, false);
++    EXPECT_EQ("Weak Punch", n["y"]);
++    // A count only ("~26": positions not known) names its first buttons by number; a bad layout nothing.
++    n = names("mame.tsv", "mjsister", "mamearcade", 1, false);
++    EXPECT_EQ("Button 1", n["b"]);
++    EXPECT_TRUE(retroPadNames(g, ArcadeLayout()).empty());
 +}
 +
 +TEST(ArcadeLayout, Mame2003PlusDeviceTypes) {
@@ -171717,10 +173553,10 @@ index 00000000000..35f7d6c0a71
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..9a2bee6467a
+index 00000000000..47de75af219
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,1905 @@
+@@ -0,0 +1,1920 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -173351,8 +175187,11 @@ index 00000000000..9a2bee6467a
 +    nanotest::TempDir t("bmaparc");
 +    const ReaderEnv e = arcadeEnv(t, {{kArcCfg + "/MAME/MAME.opt", "mame_buttons_profiles = \"enabled\"\n"}});
 +    MapResult r = build(e, game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/sf2.zip"), pad, cat());
-+    EXPECT_EQ("Jab Punch", nameOf(r, "btn-1"));
-+    EXPECT_EQ("Roundhouse Kick", nameOf(r, "btn-6"));
++    // MAME's Jab / Strong / Fierce names, as the tables' CANON names them (one name per button in
++    // every core: MAME's "Strong Punch" is the medium punch).
++    EXPECT_EQ("Weak Punch", nameOf(r, "btn-1"));
++    EXPECT_EQ("Medium Punch", nameOf(r, "btn-2"));
++    EXPECT_EQ("Strong Kick", nameOf(r, "btn-6"));
 +    EXPECT_EQ("Y", rows(r, pad)["btn-1"]);
 +    r = build(e, game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/outrun.zip"), pad, cat());
 +    auto m = rows(r, pad);
@@ -173365,7 +175204,7 @@ index 00000000000..9a2bee6467a
 +    EXPECT_EQ(0u, m.count("btn-4"));
 +    // The same names for MAME 2003-Plus (D5: MAME 0.289's, by set name).
 +    r = build(e, game("retroarch", "arcade", "mame2003_plus", "/storage/emulated/0/ROMs/arcade/sf2.zip"), pad, cat());
-+    EXPECT_EQ("Jab Punch", nameOf(r, "btn-1"));
++    EXPECT_EQ("Weak Punch", nameOf(r, "btn-1"));
 +    // A game without names keeps the drawing's.
 +    r = build(e, game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/1942.zip"), pad, cat());
 +    const Row* b1 = rowFor(r, "btn-1");
@@ -173394,6 +175233,18 @@ index 00000000000..9a2bee6467a
 +        EXPECT_EQ(size != 76151456, hasNote(r, "Made for an earlier version of this core")) << size;
 +        ASSERT_FALSE(r.notes.empty());
 +        EXPECT_EQ("FinalBurn Neo's layout for this game", r.notes[0]);
++    }
++    // Thimsy's MAME names wrapper (a small file under the core's name): the note looks at the core it
++    // loads, cores/thimsy-real/, by the same name.
++    const Context sf2m = game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/sf2.zip");
++    const std::string cores = "/data/data/com.retroarch.aarch64/cores/";
++    for (const off_t size : {(off_t)256938184, (off_t)256938185}) {
++        nanotest::TempDir t("bmaparc");
++        const ReaderEnv e = arcadeEnv(t, {{cores + "mamearcade_libretro_android.so", std::string(4096, 'w')},
++                                          {cores + "thimsy-real/mamearcade_libretro_android.so", ""}});
++        ASSERT_EQ(0, truncate((e.root + cores + "thimsy-real/mamearcade_libretro_android.so").c_str(), size));
++        const MapResult r = build(e, sf2m, pad, cat());
++        EXPECT_EQ(size != 256938184, hasNote(r, "Made for an earlier version of this core")) << size;
 +    }
 +}
 +
