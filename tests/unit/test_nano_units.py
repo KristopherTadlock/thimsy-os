@@ -338,21 +338,23 @@ class HostTests(util.TestCase):
         """Boxart scraper (build 44): no lookup for a cover or fan art already at its ES-DE name with
         Overwrite off, only for what is left; a game whose metadata is missing (in Nano's index and
         its ES-DE gamelist) is looked up for it, keeping its art; a game the service did not know (a
-        real "not found") waits 30 days unless Overwrite or Scrape This Game asks, or the service,
+        real "not found") waits 24 hours unless Overwrite or Scrape This Game asks, or the service,
         search name, platform or ROM file changed; a match clears the note; kept art joins an entry
         without wiping it, also after a failed lookup for the metadata alone; a hand-picked cover
-        stays manual; Overwrite asks for everything as before."""
+        stays manual; Overwrite asks for everything as before. Item scrapewait: extra media the service
+        did not have waits 24 hours too, and the scrape service's wakelock is timed and armed again."""
         proc = self.build_and_run("scrapeplan")
         for name in ("ScrapePlan.ArtAlreadyThereIsNotAskedFor", "ScrapePlan.OnlyThePartsTheScrapeWantsCount",
                      "ScrapePlan.ExtraMediaStillMissingNeedsTheLookup", "ScrapePlan.OverwriteAsksForEverythingAsBefore",
                      "ScrapePlan.AJobAskingForNothingGoesOnAsBefore", "ScrapePlan.OnlyARealNotFoundIsRemembered",
-                     "ScrapePlan.ANotFoundGameWaits30Days", "ScrapePlan.OverwriteAndScrapeThisGameAskAgain",
+                     "ScrapePlan.ANotFoundGameWaits24Hours", "ScrapePlan.OverwriteAndScrapeThisGameAskAgain",
                      "ScrapePlan.AnotherServiceOrSearchNameAsksAgain", "ScrapePlan.AnotherPlatformOrFileAsksAgain",
                      "ScrapePlan.AClockSetBackAsksAgain", "ScrapePlan.AMatchClearsTheNotFoundNote",
                      "ScrapePlan.KeptArtJoinsTheEntry", "ScrapePlan.AGameWithoutMetadataIsLookedUp",
                      "ScrapePlan.OverwriteIgnoresMissingMetadata", "ScrapePlan.WhatCountsAsMetadata",
                      "ScrapePlan.MetadataCountsWhereverItIs", "ScrapePlan.KeptArtJoinsAfterAFailedMetadataLookup",
-                     "ScrapePlan.AHandPickedCoverStaysManual"):
+                     "ScrapePlan.AHandPickedCoverStaysManual", "ScrapePlan.MissingExtraMediaWaits24Hours",
+                     "ScrapePlan.TheScrapeServiceStaysAwake"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertNotIn("FAILED", proc.stdout)
 
@@ -560,7 +562,7 @@ class ScrapeSkipWiring(util.TestCase):
         the lookup and makes no request when nothing is left, still reporting the art it kept; a
         failed lookup reports only a real "not found", without the kept art; every home adds those
         to the game's entry without wiping it, saves when the service did not know the game and how
-        it was asked (search name, platform, ROM file), and leaves the game out for 30 days (not
+        it was asked (search name, platform, ROM file), and leaves the game out for 24 hours (not
         with Overwrite, not for Scrape This Game). Only a real answer counts as "not found": a
         TheGamesDB error code or a ScreenScraper reply without "response" is a failure. An Android
         Games helper icon is no kept cover. An SD move writes no empty gamelist entry. A game whose
@@ -662,6 +664,35 @@ class ScrapeSkipWiring(util.TestCase):
         self.assertIn("        if (access((stem + e).c_str(), R_OK) == 0 && !isAndroidGamesIcon(stem + e)) return stem + e;\n",
                       scraper)
         self.assertIn("        if (Game* g = at(kv.first)) g->se = &e;\n", sdmove)
+
+    def test_the_scrape_service_stays_awake(self):
+        """Item scrapewait (build 44): the scrape service holds the timed nano_scrape wakelock from its
+        start, armed again by the progress reporter and let go at both exits; init gives it
+        BLOCK_SUSPEND. Every wait is kScrapeRecheckSecs (24 hours), the missing extra media's too."""
+        patch = util.slurp(PATCH, text=True)
+        worker, home, plan = (SdAdoptWiring.added(patch, rel) for rel in (
+            "NanoScrapeWorker.cpp", "NanoMenuScraper.cpp", "NanoScrapePlan.h"))
+        rc = section_new_side(patch, f"{NANO}/gammaos-nano.rc")
+        self.assertIn("constexpr long long kScrapeRecheckSecs = 24LL * 3600;\n", plan)
+        self.assertNotIn("30LL * 24 * 3600", plan)
+        self.assertIn("    return recheckWaits(note.at, now);\n", plan)
+        self.assertIn("nanoscraper::extrasMissingWaits(overwrite, recheck, se->extrasCheckedAt,", home)
+        self.assertIn("        if (waits && (se->extrasMissing & (1 << t))) continue;\n", home)
+        self.assertNotIn("kScrapeRecheckSecs", home)
+        self.assertIn('constexpr const char* kScrapeWakeLock = "nano_scrape";', plan)
+        self.assertIn('    writeWakeNode("/sys/power/wake_lock", scrapeWakeLockLine());\n', worker)
+        self.assertIn('    writeWakeNode("/sys/power/wake_unlock", kScrapeWakeLock);\n', worker)
+        main = worker[worker.index("int main() {"):]
+        self.assertTrue(main.startswith("int main() {\n    Run run;\n    stayAwake(&run.awakeMs);"))
+        self.assertEqual(main.count("sleepAllowed();"), 2)
+        self.assertLess(main.index("writeProgress(run.p);\n                sleepAllowed();\n                return 1;"),
+                        main.index("return 1;"))
+        self.assertLess(main.rindex("writeProgress(run.p);"), main.rindex("sleepAllowed();"))
+        self.assertLess(main.rindex("sleepAllowed();"), main.rindex("return 0;"))
+        reporter = worker[worker.index("    void reporter() {"):worker.index("    void go();")]
+        self.assertIn("            if (finished) break;\n            stayAwake(&awakeMs);\n", reporter)
+        service = rc[rc.index("service gammaos-nano-scrape "):rc.index("on property:sys.gammaos.nano.scrape_run=*")]
+        self.assertIn("    capabilities DAC_OVERRIDE DAC_READ_SEARCH BLOCK_SUSPEND\n", service)
 
 
 def section_new_side(patch, rel):

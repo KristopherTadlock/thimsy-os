@@ -505,10 +505,14 @@ It also changes Nano:
   Nano's index or the ES-DE gamelist, is not looked up, so it uses none of the
   account's daily requests. A game whose metadata is missing is looked up for
   it and keeps the art it has; a cover picked by hand stays its cover. A game
-  the service does not know waits 30 days
+  the service does not know waits 24 hours
   before it is looked up again; Overwrite, another service, a new title, a new
   platform for its system, another file at its name or Scrape This Game looks
   it up at once.
+  Extra media the service did not have also waits 24 hours. Both waits
+  were 30 days before. A scrape keeps the Cube awake until it ends, so it
+  goes on when the screen goes off: by the power button, the lid or the
+  screen timeout.
 - **4:3 Cropped** is a new global shader (Nano's Global Shaders, the video
   player's shader choice and the ShaderControl app). It works on the picture a
   standalone emulator draws, not on the whole screen, whatever it shows: turn

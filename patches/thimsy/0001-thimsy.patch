@@ -27041,7 +27041,7 @@ index dcd7bbaf475..6919bee9a55 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..06f070007d5 100644
+index 88e7cae6699..30863b610ec 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -38,6 +38,8 @@
@@ -28781,7 +28781,7 @@ index 88e7cae6699..06f070007d5 100644
 +        int extrasMissing = 0;
 +        long long extrasCheckedAt = 0;
 +        // When the service said it does not know the game, and how it was asked (at 0 = not so): it
-+        // waits 30 days unless asked another way (notFoundWaits).
++        // waits 24 hours unless asked another way (notFoundWaits).
 +        nanoscraper::NotFoundNote notFound;
 +        // Scrape results only, not saved: the job fetched only extra media, and the extras it asked for.
 +        int artKept = 0;     // 1 cover, 2 fan art: a picture the ES-DE folder had, used and never deleted by Nano
@@ -55915,7 +55915,7 @@ index b0e278f3bc0..40865474e87 100644
      // Perf probe (throttled ~1/s): while the SetupWizard runs, report render() CPU cost so we can
      // see nano's per-frame contribution during setup.sh provisioning and confirm the dual-screen
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
-index bc837715d76..0f3982b2790 100644
+index bc837715d76..8d1ffa4b552 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuScraper.cpp
 @@ -18,20 +18,28 @@
@@ -56709,7 +56709,7 @@ index bc837715d76..0f3982b2790 100644
 -                if (it != mScrapeIndex.end() && (!it->second.box.empty() || !it->second.fan.empty()))
 -                    continue;   // already have art
 +            // A game this service did not know, asked the same way (search name, platform, file),
-+            // waits 30 days (Overwrite and Scrape This Game ask again).
++            // waits 24 hours (Overwrite and Scrape This Game ask again).
 +            const std::string* ov = romNameOverrideFor(rom);
 +            auto it = mScrapeIndex.find(rom);
 +            if (it != mScrapeIndex.end() && it->second.notFound.at > 0) {
@@ -56771,7 +56771,7 @@ index bc837715d76..0f3982b2790 100644
  
      if (!scraperDirAvailable() || mScrapeIndexLoadErr) {
          // The boxart folder (SD card) is not mounted, or its index could not be read: downloading
-@@ -1147,22 +1454,49 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
+@@ -1147,22 +1454,51 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
          mScrapeError = scraperDirAvailable() ? trDyn("The boxart index could not be read.")
                                               : trDyn("Boxart folder is not available. Insert the SD card or pick another folder.");
          mScrapeTotal = 0;
@@ -56807,7 +56807,8 @@ index bc837715d76..0f3982b2790 100644
 +
 +// The extra media of types the job's service offers, each with the folders a copy may already be in
 +// (checked by the worker, so no file access here). Overwrite fetches them again. Media the service
-+// did not have last time is not asked for again for a while, unless recheck (one game, on request).
++// did not have last time is not asked for again for 24 hours, unless recheck (one game, on request)
++// or Overwrite (extrasMissingWaits).
 +void NanoMenu::scrapeJobAddExtras(int sysIdx, ScrapeJob& j, const std::vector<int>& types, bool overwrite,
 +                                  bool recheck) {
 +    if (types.empty()) return;
@@ -56816,11 +56817,12 @@ index bc837715d76..0f3982b2790 100644
 +    if (overwrite) j.haveDirs.clear();
 +    auto it = mScrapeIndex.find(j.romPath);
 +    const ScrapeEntry* se = it == mScrapeIndex.end() ? nullptr : &it->second;
-+    const bool recent = se && (long long)time(nullptr) - se->extrasCheckedAt < nanoscraper::kScrapeRecheckSecs;
++    const bool waits = se && nanoscraper::extrasMissingWaits(overwrite, recheck, se->extrasCheckedAt,
++                                                             (long long)time(nullptr));
 +    for (int t : types) {
 +        const nanoscraper::ExtraMediaType& mt = nanoscraper::kExtraMedia[t];
 +        if (j.engine == (int)nanoscraper::ENGINE_THEGAMESDB && !mt.tgdbType) continue;
-+        if (!overwrite && !recheck && recent && (se->extrasMissing & (1 << t))) continue;
++        if (waits && (se->extrasMissing & (1 << t))) continue;
 +        nanoscraper::ExtraMediaJob x;
 +        x.type = t;
 +        x.stem = writeDir + mt.subdir + "/" + j.haveNames[0];
@@ -56829,7 +56831,7 @@ index bc837715d76..0f3982b2790 100644
  }
  
  void NanoMenu::scrapeAllSystems() {
-@@ -1184,7 +1518,7 @@ void NanoMenu::scrapeOneSystem(int sysIdx) {
+@@ -1184,7 +1520,7 @@ void NanoMenu::scrapeOneSystem(int sysIdx) {
  // existing worker + progress modal.
  // ---------------------------------------------------------------------------
  void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOverride) {
@@ -56838,7 +56840,7 @@ index bc837715d76..0f3982b2790 100644
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
      scraperEnsureLoaded();
      mkdir(mScrapeCacheDir.c_str(), 0700);
-@@ -1197,6 +1531,7 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1197,6 +1533,7 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
  
      std::vector<ScrapeJob> jobs;
      bool anyConfigured = false;
@@ -56846,7 +56848,7 @@ index bc837715d76..0f3982b2790 100644
      if (s.enabled) {
          nanoscraper::Credentials cred = scraperCredsFor(sysIdx);
          nanoscraper::Engine eng = scraperEngineFor(sysIdx, cred);
-@@ -1204,6 +1539,8 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1204,6 +1541,8 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
              bool haveCreds = (eng == nanoscraper::ENGINE_SCREENSCRAPER)
                                   ? (!cred.ssDevId.empty() && !cred.ssDevPw.empty())
                                   : !cred.tgdbKey.empty();
@@ -56855,7 +56857,7 @@ index bc837715d76..0f3982b2790 100644
              if (haveCreds) {
                  anyConfigured = true;
                  nanoscraper::PlatformIds plat =
-@@ -1211,6 +1548,10 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1211,6 +1550,10 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
                  const std::string& rom = s.roms[romIdx];
                  ScrapeJob j;
                  j.romPath = rom;
@@ -56866,7 +56868,7 @@ index bc837715d76..0f3982b2790 100644
                  j.displayName = (romIdx < (int)s.displayNames.size()) ? s.displayNames[romIdx] : rom;
                  j.sysName = s.name;
                  // A one-off custom search name (user typed it for this scrape only) wins over the
-@@ -1218,86 +1559,34 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
+@@ -1218,86 +1561,34 @@ void NanoMenu::scrapeOneRom(int sysIdx, int romIdx, const std::string& queryOver
                  if (!queryOverride.empty()) j.queryName = queryOverride;
                  else if (const std::string* ov = romNameOverrideFor(rom)) j.queryName = *ov;
                  j.engine = (int)eng;
@@ -56963,7 +56965,7 @@ index bc837715d76..0f3982b2790 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -1305,14 +1594,24 @@ void NanoMenu::scrapeThreadFunc(std::vector<ScrapeJob> jobs) {
+@@ -1305,14 +1596,24 @@ void NanoMenu::scrapeThreadFunc(std::vector<ScrapeJob> jobs) {
  // frame from the main loop; cheap when idle.
  // ---------------------------------------------------------------------------
  void NanoMenu::scraperDrainResults() {
@@ -56990,7 +56992,7 @@ index bc837715d76..0f3982b2790 100644
          // Relocation worker finished (or was cancelled part-way; every moved file already has its
          // new path in `pending`, unmoved ones keep the old absolute path, so the manifest stays
          // correct either way). Switch the live folder, persist it, write the manifest there and
-@@ -1337,16 +1636,81 @@ void NanoMenu::scraperDrainResults() {
+@@ -1337,16 +1638,81 @@ void NanoMenu::scraperDrainResults() {
          mDisplayDirty = true;
      }
      if (!pending.empty()) {
@@ -57017,7 +57019,7 @@ index bc837715d76..0f3982b2790 100644
 +            e.extrasWritten.clear();
 +            auto it = mScrapeIndex.find(p.first);
 +            // What a lookup said beside the art: the extra media the service did not have, and
-+            // whether it knew the game (one it did not know waits 30 days: notFoundWaits).
++            // whether it knew the game (one it did not know waits 24 hours: notFoundWaits).
 +            auto note = [&e](ScrapeEntry& o) {
 +                o.extrasMissing = (o.extrasMissing & ~e.extrasTried) | e.extrasMissing;
 +                if (e.extrasTried) o.extrasCheckedAt = e.when;
@@ -57075,7 +57077,7 @@ index bc837715d76..0f3982b2790 100644
      if (done) {
          // Worker finished: keep the summary on screen, the modal closes on B/enter.
          mDisplayDirty = true;
-@@ -1354,10 +1718,439 @@ void NanoMenu::scraperDrainResults() {
+@@ -1354,10 +1720,439 @@ void NanoMenu::scraperDrainResults() {
  }
  
  void NanoMenu::scraperCancel() {
@@ -57515,7 +57517,7 @@ index bc837715d76..0f3982b2790 100644
  // ---------------------------------------------------------------------------
  // Progress / result modal. Centered panel over a dim backdrop. While running it
  // shows the live count + current game; when done a summary. Dismissed by the
-@@ -1368,11 +2161,12 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1368,11 +2163,12 @@ void NanoMenu::renderScrapeProgress() {
      const float W = (float)mWidth, H = (float)mHeight;
      float sf = fminf(W / 1080.0f, H / 720.0f); if (sf < 0.5f) sf = 0.5f;
  
@@ -57530,7 +57532,7 @@ index bc837715d76..0f3982b2790 100644
      }
  
      // Theme the modal chrome to match the active home instead of always showing the XMB-style
-@@ -1420,19 +2214,36 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1420,19 +2216,36 @@ void NanoMenu::renderScrapeProgress() {
          float w = measureText(s, scale);
          drawText(s, cx - w * 0.5f, y, scale, r, g, b, a);
      };
@@ -57569,7 +57571,7 @@ index bc837715d76..0f3982b2790 100644
          } else {
              snprintf(line, sizeof(line),
                       hits == 1 ? trDyn("Done. %d game with art, %d not found.")
-@@ -1440,9 +2251,14 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1440,9 +2253,14 @@ void NanoMenu::renderScrapeProgress() {
                       hits, fail);
              centered(line, py + ph * 0.50f, 1.15f * sf, t1R, t1G, t1B, 1.0f);
          }
@@ -57585,7 +57587,7 @@ index bc837715d76..0f3982b2790 100644
          centered(line, py + ph * 0.42f, 1.3f * sf, t1R, t1G, t1B, 1.0f);
          // progress bar (accent fill on a dim track), in the theme accent
          const float barW = pw * 0.72f, barH = 6.0f * sf;
-@@ -1450,14 +2266,29 @@ void NanoMenu::renderScrapeProgress() {
+@@ -1450,14 +2268,29 @@ void NanoMenu::renderScrapeProgress() {
          drawRoundedRect(barX, barY, barW, barH, barH * 0.5f, t2R, t2G, t2B, 0.28f);
          float frac = (total > 0) ? (float)done / (float)total : 0.0f;
          if (frac > 0.0f) drawRoundedRect(barX, barY, barW * frac, barH, barH * 0.5f, accR, accG, accB, 1.0f);
@@ -66946,10 +66948,10 @@ index 00000000000..4015b0f5ec3
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScrapePlan.h b/frameworks/base/cmds/gammaos-nano/NanoScrapePlan.h
 new file mode 100644
-index 00000000000..feb74ed2fb1
+index 00000000000..969e944add4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScrapePlan.h
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,207 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -66969,7 +66971,8 @@ index 00000000000..feb74ed2fb1
 +// What a scrape asks a service for (NanoScrapeWorker.cpp), and which games a home leaves out of a
 +// scrape (NanoMenuScraper.cpp). Each lookup costs a request of the account's daily quota, so a game
 +// that already has what the scrape wants (its art and its metadata) is not looked up, and a game the
-+// service did not know waits before it is asked about again.
++// service did not know waits before it is asked about again. The scrape service keeps the device
++// awake while it runs (kScrapeWakeLock).
 +#pragma once
 +
 +#include <cstddef>
@@ -66978,8 +66981,43 @@ index 00000000000..feb74ed2fb1
 +namespace android {
 +namespace nanoscraper {
 +
-+// How long a game the service did not know, and extra media it did not have, wait.
-+constexpr long long kScrapeRecheckSecs = 30LL * 24 * 3600;
++// How long a game the service did not know, and extra media it did not have, wait: 24 hours
++// (scrapewait-1). It was 30 days up to build 43.
++constexpr long long kScrapeRecheckSecs = 24LL * 3600;
++
++// Something the service answered at `at` (epoch seconds; 0 = never) still waits at `now`. A clock
++// set back before the answer asks again.
++inline bool recheckWaits(long long at, long long now) {
++    if (at <= 0) return false;
++    const long long age = now - at;
++    return age >= 0 && age < kScrapeRecheckSecs;
++}
++
++// Extra media the service did not have when last asked (at checkedAt) is left out of a scrape while
++// that answer still waits. Overwrite and Scrape This Game (recheck) ask again.
++inline bool extrasMissingWaits(bool overwrite, bool recheck, long long checkedAt, long long now) {
++    return !overwrite && !recheck && recheckWaits(checkedAt, now);
++}
++
++// The scrape service (NanoScrapeWorker.cpp) holds this kernel wakelock while it runs, so a scrape
++// goes on when the screen goes off: by the power button, the lid, Nano's or Android's screen
++// timeout. The lock lapses on its own kScrapeWakeLockMs after it was last armed, so a crashed
++// service does not keep the device awake. The service arms it again every kScrapeWakeRearmMs
++// while it runs and lets it go at the end, as Nano does with nano_mtp.
++constexpr const char* kScrapeWakeLock = "nano_scrape";
++constexpr long long kScrapeWakeLockMs = 60000;
++constexpr long long kScrapeWakeRearmMs = 15000;
++
++// What the service writes to /sys/power/wake_lock: the name and the timeout in nanoseconds.
++inline std::string scrapeWakeLockLine() {
++    return std::string(kScrapeWakeLock) + " " + std::to_string(kScrapeWakeLockMs * 1000000LL);
++}
++
++// The lock is armed again when it was never armed (lastMs 0), when kScrapeWakeRearmMs passed since,
++// or when the clock went back.
++inline bool scrapeWakeRearm(long long lastMs, long long nowMs) {
++    return lastMs <= 0 || nowMs < lastMs || nowMs - lastMs >= kScrapeWakeRearmMs;
++}
 +
 +struct ScrapePlan {
 +    bool box = false;      // fetch the cover
@@ -67085,13 +67123,12 @@ index 00000000000..feb74ed2fb1
 +}
 +
 +// A home leaves a game out of a scrape while the service, asked the same way (sameAsk), said it
-+// did not know the game less than 30 days ago. Overwrite and Scrape This Game (recheck) ask again.
-+// A clock set back asks again too.
++// did not know the game less than 24 hours ago (recheckWaits). Overwrite and Scrape This Game
++// (recheck) ask again. A clock set back asks again too.
 +inline bool notFoundWaits(bool overwrite, bool recheck, const NotFoundNote& note, const LookupAsk& ask,
 +                          long long now) {
 +    if (overwrite || recheck || note.at <= 0 || !sameAsk(note.ask, ask)) return false;
-+    const long long age = now - note.at;
-+    return age >= 0 && age < kScrapeRecheckSecs;
++    return recheckWaits(note.at, now);
 +}
 +
 +// A result with no lookup joins the entry: each picture it found replaces the entry's, with its
@@ -67887,10 +67924,10 @@ index 00000000000..32b3d9dda4c
 +#endif // GAMMAOS_NANO_SCRAPE_QUEUE_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScrapeWorker.cpp b/frameworks/base/cmds/gammaos-nano/NanoScrapeWorker.cpp
 new file mode 100644
-index 00000000000..575a3f398dd
+index 00000000000..043c4391e43
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScrapeWorker.cpp
-@@ -0,0 +1,492 @@
+@@ -0,0 +1,528 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -67907,7 +67944,8 @@ index 00000000000..575a3f398dd
 +
 +// gammaos-nano-scrape: the background scrape service (see NanoScrapeQueue.h). init starts it when a
 +// home sets sys.gammaos.nano.scrape_run; it scrapes the queued requests and exits. It links only the
-+// scraper, not the rest of Nano, so it costs little memory next to a running game.
++// scraper, not the rest of Nano, so it costs little memory next to a running game. It keeps the
++// device awake while it runs (kScrapeWakeLock), so a scrape goes on with the screen off.
 +
 +#define LOG_TAG "GammaOSNanoScrape"
 +
@@ -67938,6 +67976,36 @@ index 00000000000..575a3f398dd
 +
 +namespace {
 +
++// The kernel wakelock (kScrapeWakeLock): armed with a timeout, so it lapses on its own if the
++// service dies, and let go at the end. init gives the service BLOCK_SUSPEND for it. A failure is
++// logged once, not at every re-arm.
++void writeWakeNode(const char* node, const std::string& line) {
++    static std::atomic<bool> warned{false};
++    const int fd = open(node, O_WRONLY | O_CLOEXEC);
++    const bool ok = fd >= 0 && write(fd, line.data(), line.size()) == (ssize_t)line.size();
++    if (!ok && !warned.exchange(true)) ALOGW("%s: %s", node, strerror(errno));
++    if (fd >= 0) close(fd);
++}
++
++long long monoMs() {
++    return std::chrono::duration_cast<std::chrono::milliseconds>(
++            std::chrono::steady_clock::now().time_since_epoch()).count();
++}
++
++// Called at the start and by the reporter a few times a second: arms the lock again when it is due.
++void stayAwake(long long* lastMs) {
++    const long long now = monoMs();
++    if (!scrapeWakeRearm(*lastMs, now)) return;
++    if (*lastMs <= 0) ALOGI("staying awake while the scrape runs (%s)", kScrapeWakeLock);
++    *lastMs = now;
++    writeWakeNode("/sys/power/wake_lock", scrapeWakeLockLine());
++}
++
++void sleepAllowed() {
++    writeWakeNode("/sys/power/wake_unlock", kScrapeWakeLock);
++    ALOGI("scrape over: sleep allowed again");
++}
++
 +struct Run {
 +    std::string token;                // the run: the first request's
 +    Queue q;                          // the request scraping now
@@ -67954,6 +68022,7 @@ index 00000000000..575a3f398dd
 +    std::atomic<bool> cancel{false};
 +    std::condition_variable wake;
 +    bool finished = false;
++    long long awakeMs = 0;            // when the wakelock was last armed (stayAwake: by main, then the reporter)
 +
 +    void append(const Result& r) {   // under m
 +        const std::string line = resultLine(r) + "\n";
@@ -68003,12 +68072,13 @@ index 00000000000..575a3f398dd
 +    }
 +
 +    // Writes the progress when it changed, and notices a cancel and requests added, a few times a
-+    // second.
++    // second. It keeps the wakelock armed while the run goes on.
 +    void reporter() {
 +        std::unique_lock<std::mutex> lk(m);
 +        while (!finished) {
 +            wake.wait_for(lk, std::chrono::milliseconds(250));
 +            if (finished) break;
++            stayAwake(&awakeMs);
 +            char c[PROPERTY_VALUE_MAX] = {};
 +            property_get(kCancelProp, c, "");
 +            if (token == c) cancel = true;
@@ -68293,6 +68363,7 @@ index 00000000000..575a3f398dd
 +
 +int main() {
 +    Run run;
++    stayAwake(&run.awakeMs);   // before anything else: the screen may go off at any time
 +    char token[PROPERTY_VALUE_MAX] = {};
 +    property_get(kRunProp, token, "");
 +    run.token = token[0] && validRunToken(token) ? token : "none";
@@ -68319,6 +68390,7 @@ index 00000000000..575a3f398dd
 +                run.p.running = false;
 +                run.p.error = "The scrape could not be started.";
 +                writeProgress(run.p);
++                sleepAllowed();
 +                return 1;
 +            }
 +        }
@@ -68381,6 +68453,7 @@ index 00000000000..575a3f398dd
 +        }
 +    }
 +    ALOGI("run %s done (%d/%d hits, %d fail)", run.token.c_str(), run.p.hits, run.p.total, run.p.fail);
++    sleepAllowed();   // after the last progress: the home has seen the run end
 +    return 0;
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScraper.cpp b/frameworks/base/cmds/gammaos-nano/NanoScraper.cpp
@@ -80048,7 +80121,7 @@ index 7482c3c0a69..490daed4edf 100644
  - Theme is latched at startup for asset/model coherence; live switching is only safe
    through the settings hook that re-ensures assets and resets to root.
 diff --git a/frameworks/base/cmds/gammaos-nano/gammaos-nano.rc b/frameworks/base/cmds/gammaos-nano/gammaos-nano.rc
-index 41e93d385af..70ed0b512a3 100644
+index 41e93d385af..96740caf23d 100644
 --- a/frameworks/base/cmds/gammaos-nano/gammaos-nano.rc
 +++ b/frameworks/base/cmds/gammaos-nano/gammaos-nano.rc
 @@ -180,8 +180,8 @@ service nano-ce-unlock /system/bin/nano-ce-unlock.sh
@@ -80089,7 +80162,7 @@ index 41e93d385af..70ed0b512a3 100644
  
  # GammaOS Nano: universal FIXED_PERFORMANCE power-mode hint while the overlay UI
  # is up, released when an app takes the foreground. nano flips
-@@ -320,3 +339,74 @@ on property:sys.gammaos.nano.dowake=1
+@@ -320,3 +339,75 @@ on property:sys.gammaos.nano.dowake=1
  on property:sys.gammaos.nano.park_restart=1
      setprop sys.gammaos.nano.park_restart 0
      restart gammaos-nano
@@ -80098,12 +80171,13 @@ index 41e93d385af..70ed0b512a3 100644
 +# sys.gammaos.nano.scrape_run to a new token. It is its own process so a scrape outlives the home,
 +# which exits when it starts a game. Low CPU and I/O priority on the little cores, so it does not
 +# slow a game down. Its file label puts it in the homes' domain, whose network and storage access
-+# it needs.
++# it needs. BLOCK_SUSPEND lets it hold the nano_scrape wakelock (/sys/power/wake_lock) while it
++# runs, so a scrape goes on with the screen off; without it the write fails with EPERM.
 +service gammaos-nano-scrape /system/bin/gammaos-nano-scrape
 +    class core
 +    user root
 +    group root inet media_rw sdcard_rw everybody external_storage
-+    capabilities DAC_OVERRIDE DAC_READ_SEARCH
++    capabilities DAC_OVERRIDE DAC_READ_SEARCH BLOCK_SUSPEND
 +    disabled
 +    oneshot
 +    priority 10
@@ -172070,14 +172144,14 @@ index 00000000000..97048ae1289
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp
 new file mode 100644
-index 00000000000..f0e97575fcd
+index 00000000000..41e856d258a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoScrapePlan_test.cpp
-@@ -0,0 +1,302 @@
+@@ -0,0 +1,327 @@
 +// What a scrape asks the service for, and which games wait (NanoScrapePlan.h): no request for art
 +// already there when the game's metadata is there too, a lookup for the metadata alone when it is
-+// missing, and a game the service did not know waits 30 days unless Overwrite or Scrape This Game
-+// asks.
++// missing, and a game the service did not know, or extra media it did not have, waits 24 hours
++// unless Overwrite or Scrape This Game asks. And the scrape service's wakelock.
 +
 +#include <gtest/gtest.h>
 +
@@ -172088,6 +172162,7 @@ index 00000000000..f0e97575fcd
 +namespace {
 +constexpr long long kNow = 1800000000LL;
 +constexpr long long kDay = 24 * 3600;
++constexpr long long kHour = 3600;
 +
 +LookupAsk ask(const char* by = "screenscraper", const char* query = "", int plat = 4,
 +              const char* file = "1048576-1700000000") {
@@ -172183,35 +172258,59 @@ index 00000000000..f0e97575fcd
 +    EXPECT_FALSE(rememberNotFound(false, true, false));
 +}
 +
-+TEST(ScrapePlan, ANotFoundGameWaits30Days) {
++TEST(ScrapePlan, ANotFoundGameWaits24Hours) {
++    EXPECT_EQ(kScrapeRecheckSecs, kDay);
 +    EXPECT_TRUE(notFoundWaits(false, false, note(kNow - 1), ask(), kNow));
-+    EXPECT_TRUE(notFoundWaits(false, false, note(kNow - 29 * kDay), ask(), kNow));
++    EXPECT_TRUE(notFoundWaits(false, false, note(kNow - 23 * kHour), ask(), kNow));
++    EXPECT_TRUE(notFoundWaits(false, false, note(kNow - kDay + 1), ask(), kNow));
 +    EXPECT_TRUE(notFoundWaits(false, false, note(kNow), ask(), kNow));
-+    EXPECT_FALSE(notFoundWaits(false, false, note(kNow - 30 * kDay), ask(), kNow));
-+    EXPECT_FALSE(notFoundWaits(false, false, note(kNow - 31 * kDay), ask(), kNow));
++    EXPECT_FALSE(notFoundWaits(false, false, note(kNow - kDay), ask(), kNow));
++    EXPECT_FALSE(notFoundWaits(false, false, note(kNow - 2 * kDay), ask(), kNow));
++    EXPECT_FALSE(notFoundWaits(false, false, note(kNow - 29 * kDay), ask(), kNow));   // build 43 still waited
 +    EXPECT_FALSE(notFoundWaits(false, false, NotFoundNote(), ask(), kNow));   // never answered "not found"
 +    // TheGamesDB follows the same rules.
-+    EXPECT_TRUE(notFoundWaits(false, false, note(kNow - kDay, ask("thegamesdb", "", 6)), ask("thegamesdb", "", 6), kNow));
++    EXPECT_TRUE(notFoundWaits(false, false, note(kNow - kHour, ask("thegamesdb", "", 6)), ask("thegamesdb", "", 6), kNow));
++}
++
++TEST(ScrapePlan, MissingExtraMediaWaits24Hours) {
++    EXPECT_TRUE(extrasMissingWaits(false, false, kNow - kHour, kNow));
++    EXPECT_TRUE(extrasMissingWaits(false, false, kNow - kDay + 1, kNow));
++    EXPECT_FALSE(extrasMissingWaits(false, false, kNow - kDay, kNow));
++    EXPECT_FALSE(extrasMissingWaits(false, false, kNow - 29 * kDay, kNow));
++    EXPECT_FALSE(extrasMissingWaits(false, false, 0, kNow));              // never asked
++    EXPECT_FALSE(extrasMissingWaits(false, false, kNow + kHour, kNow));   // a clock set back
++    EXPECT_FALSE(extrasMissingWaits(true, false, kNow - kHour, kNow));    // Overwrite
++    EXPECT_FALSE(extrasMissingWaits(false, true, kNow - kHour, kNow));    // Scrape This Game
++}
++
++TEST(ScrapePlan, TheScrapeServiceStaysAwake) {
++    // A timed lock: 60 s in nanoseconds, so it lapses on its own after a crash.
++    EXPECT_EQ(scrapeWakeLockLine(), std::string("nano_scrape 60000000000"));
++    EXPECT_LT(kScrapeWakeRearmMs * 2, kScrapeWakeLockMs);   // armed again well before it lapses
++    EXPECT_TRUE(scrapeWakeRearm(0, 5));                       // the first time
++    EXPECT_FALSE(scrapeWakeRearm(1000, 1000 + kScrapeWakeRearmMs - 1));
++    EXPECT_TRUE(scrapeWakeRearm(1000, 1000 + kScrapeWakeRearmMs));
++    EXPECT_TRUE(scrapeWakeRearm(1000, 500));                  // a clock that went back
 +}
 +
 +TEST(ScrapePlan, OverwriteAndScrapeThisGameAskAgain) {
-+    EXPECT_FALSE(notFoundWaits(true, false, note(kNow - kDay), ask(), kNow));
-+    EXPECT_FALSE(notFoundWaits(false, true, note(kNow - kDay), ask(), kNow));
-+    EXPECT_FALSE(notFoundWaits(true, true, note(kNow - kDay), ask(), kNow));
++    EXPECT_FALSE(notFoundWaits(true, false, note(kNow - kHour), ask(), kNow));
++    EXPECT_FALSE(notFoundWaits(false, true, note(kNow - kHour), ask(), kNow));
++    EXPECT_FALSE(notFoundWaits(true, true, note(kNow - kHour), ask(), kNow));
 +}
 +
 +TEST(ScrapePlan, AnotherServiceOrSearchNameAsksAgain) {
 +    // TheGamesDB after ScreenScraper did not know it, or a title typed since (Rename / Edit Title).
-+    EXPECT_FALSE(notFoundWaits(false, false, note(kNow - kDay), ask("thegamesdb"), kNow));
-+    EXPECT_FALSE(notFoundWaits(false, false, note(kNow - kDay), ask("screenscraper", "Super Game"), kNow));
-+    EXPECT_FALSE(notFoundWaits(false, false, note(kNow - kDay, ask("screenscraper", "Super Game")), ask(), kNow));
++    EXPECT_FALSE(notFoundWaits(false, false, note(kNow - kHour), ask("thegamesdb"), kNow));
++    EXPECT_FALSE(notFoundWaits(false, false, note(kNow - kHour), ask("screenscraper", "Super Game"), kNow));
++    EXPECT_FALSE(notFoundWaits(false, false, note(kNow - kHour, ask("screenscraper", "Super Game")), ask(), kNow));
 +}
 +
 +TEST(ScrapePlan, AnotherPlatformOrFileAsksAgain) {
 +    // The system's platform set again (Scrape Platform), or another dump at the same name.
-+    EXPECT_FALSE(notFoundWaits(false, false, note(kNow - kDay), ask("screenscraper", "", 3), kNow));
-+    EXPECT_FALSE(notFoundWaits(false, false, note(kNow - kDay), ask("screenscraper", "", 4, "1048576-1700000500"), kNow));
-+    EXPECT_FALSE(notFoundWaits(false, false, note(kNow - kDay), ask("screenscraper", "", 4, "2097152-1700000000"), kNow));
++    EXPECT_FALSE(notFoundWaits(false, false, note(kNow - kHour), ask("screenscraper", "", 3), kNow));
++    EXPECT_FALSE(notFoundWaits(false, false, note(kNow - kHour), ask("screenscraper", "", 4, "1048576-1700000500"), kNow));
++    EXPECT_FALSE(notFoundWaits(false, false, note(kNow - kHour), ask("screenscraper", "", 4, "2097152-1700000000"), kNow));
 +    EXPECT_TRUE(sameAsk(ask(), ask()));
 +    EXPECT_FALSE(sameAsk(ask(), ask("screenscraper", "", 0)));
 +}
@@ -172221,10 +172320,10 @@ index 00000000000..f0e97575fcd
 +}
 +
 +TEST(ScrapePlan, AMatchClearsTheNotFoundNote) {
-+    NotFoundNote n = note(kNow - kDay);
++    NotFoundNote n = note(kNow - kHour);
 +    // No lookup, or a failure: the note stays.
 +    noteLookup(&n, NotFoundNote(), false);
-+    EXPECT_EQ(n.at, kNow - kDay);
++    EXPECT_EQ(n.at, kNow - kHour);
 +    EXPECT_EQ(n.ask.by, std::string("screenscraper"));
 +    // A new "not found" replaces it.
 +    noteLookup(&n, note(kNow, ask("thegamesdb", "Other", 6)), false);
