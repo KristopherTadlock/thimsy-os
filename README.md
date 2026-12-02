@@ -94,6 +94,18 @@ File Transfer (MTP) is the default USB mode (Developer options → Default USB
 configuration), so a computer sees the device's storage as soon as it's
 plugged in (`mods/25-usb-mtp.sh`).
 
+MTP reads and writes the microSD card (and a USB drive mounted the same way)
+on the card's own mount, `/mnt/media_rw/<card>`, not through Android's FUSE
+layer (`/storage/<card>`). Through FUSE a new file could wait seconds while the
+card wrote, and Windows then stopped the copy for good. The MTP process already
+has the card's group `sdcard_rw`; when the card is not mounted that way (or
+access is refused), MTP uses `/storage/<card>` as before. Internal storage
+stays on FUSE. MediaStore still gets every file MTP adds, renames, moves or
+deletes, under its `/storage` path. `adb shell setprop persist.gammaos.mtp.direct
+false` and a replug go back to FUSE for the card. Files of 4 GiB or more copied
+to the device arrive at their exact size (the stock code appended up to 3 MiB
+of stale data to them). mtp_transfer_findings.md has the details.
+
 In Nano mode, Android's "Allow wireless debugging on this network?" and
 "Allow USB debugging?" questions are shown by Nano, over its home, its menus
 or an app. Focus starts on Deny and the "Always" box is unticked. Allow works
