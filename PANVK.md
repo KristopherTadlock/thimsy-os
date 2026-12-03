@@ -299,9 +299,10 @@ takes about 6 minutes on the laptop; later ones rebuild only what changed.
 - [ ] Game Driver slot (`org.thimsy.panvk`) tested with an app
 - [x] Build 44 ships thimsy8: `mods/added-apps.txt` (the zip) and
       `mods/48-panvk.sh` (its library, for the Game Driver slot)
-- [ ] thimsy8 published as a release of the owner's fork of
-      panvk-kbase-android (tag `panvk-kbase-v26.3.1-thimsy8`), where the
-      build downloads it. Until then the build finds it only in its cache.
+- [x] thimsy8 published as a release of the owner's fork of
+      panvk-kbase-android (tag `panvk-kbase-v26.3.1-thimsy8` at 529e2c2b,
+      a pre-release, 2026-12-02), where the build downloads it. Test 44's
+      build downloaded it and its sha256 checks passed.
 
 ### Shipping
 
