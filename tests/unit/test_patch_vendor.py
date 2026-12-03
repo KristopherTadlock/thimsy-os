@@ -251,7 +251,7 @@ class BuildSwitch(util.TestCase):
 
     def test_build_144_passes_it_through(self):
         text = util.slurp(os.path.join(util.SCRIPTS, "build_144.sh"), text=True)
-        self.assertRegex(text, r"\n  for v in [A-Z_ ]*\bCOMPOSER_FIX\b[A-Z_ ]*; do\n")
+        self.assertRegex(text, r"\n  for v in [A-Z_0-9 ]*\bCOMPOSER_FIX\b[A-Z_0-9 ]*; do\n")
 
     def test_readme(self):
         text = util.slurp(os.path.join(util.ROOT, "README.md"), text=True)

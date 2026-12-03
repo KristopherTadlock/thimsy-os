@@ -80,8 +80,9 @@ class PlugWake(util.TestCase):
         # The unconditional AOSP wake is gone; Lineage's Wake on plug setting still decides first.
         self.assertIn("                if (shouldWakeUpWhenPluggedOrUnpluggedLocked(wasPowered, oldPlugType,", removed)
         self.assertIn("final boolean wakeOnPlug = shouldWakeUpWhenPluggedOrUnpluggedLocked(", added)
-        # Only these hunks: the rest of PowerManagerService is GammaOS's.
-        self.assertLessEqual(len([l for l in self.sections[REL_PMS] if l.startswith("@@ ")]), 8)
+        # Only these hunks and the screen timeout's (tests/unit/test_screen_timeout.py): the rest of
+        # PowerManagerService is GammaOS's.
+        self.assertLessEqual(len([l for l in self.sections[REL_PMS] if l.startswith("@@ ")]), 10)
         self.assertNotIn("mWakeUpWhenPluggedOrUnpluggedSetting", removed)
 
     def test_nano_leaves_a_charger_alone_when_asleep_or_full(self):

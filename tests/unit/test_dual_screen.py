@@ -367,7 +367,8 @@ class MainScreen(Sections):
     def test_surfaceflinger_paces_from_the_main_screen(self):
         sf = self.added(REL_SF)
         self.assertIn('base::GetProperty("sys.gammaos.display.main_now"s, ""s) == "panel";', sf)
-        self.assertIn('if (mode == "dual") return !gammaPanelIsMain();', sf)
+        self.assertIn('if (base::GetProperty("persist.gammaos.display.mode"s, ""s) == "dual") '
+                      'return !gammaPanelIsMain();', sf)
         self.assertRegex(sf, r"\} else if \(!activeIsInternal && gammaPanelIsMain\(\)\) \{\n"
                              r"(?:.*\n){2}\s*return id && d\.isPoweredOn\(\) && "
                              r"d\.getLayerStack\(\) == ui::DEFAULT_LAYER_STACK &&")

@@ -104,7 +104,7 @@ Media and gamelist entries are named after the top folder (`Monkey Island 2 (CD)
 
 0. **Measure** (needs the user's ScreenScraper account). As §3.10, plus: for 10 folder games, `romtype=dossier` with the real folder name, size and largest-file hash; and `jeuRecherche` with cleaned folder names. Collect a sample of real top-level folder names (Q10).
 1. **Top folder as the unit.** The scan rule (R.2), path-based launch with the "Add in ScummVM first" prompt (R.3), folder-name titles. This alone stops data files showing up as games.
-2. **Queries.** ID-aware steps, cleaned-folder-name search, cached ids, the 30-day back-off; the folder ROM step if Phase 0 shows matches.
+2. **Queries.** ID-aware steps, cleaned-folder-name search, cached ids, the 24-hour back-off; the folder ROM step if Phase 0 shows matches.
 3. **Bundled table** (§3.6): folder-name-as-ID and title matching, canonical titles.
 4. Optional: ScummVM detection fingerprints (§2) only if Phases 1-3 leave too many folders unidentified.
 
@@ -297,7 +297,7 @@ Writing results: the title comes from ScreenScraper's region names as today. If 
 ### 3.5 What not to scrape
 
 - Files with no valid ID whose name doesn't give a unique table match. List them as unidentified, and scrape them only through "Scrape This Game" with a typed name.
-- Repeat misses. A not-found is remembered per ID for 30 days, like the extras' recheck (`nano/NanoMenuScraper.cpp:1362-1364`), so a library of 300 AGS freeware games doesn't burn the daily not-found allowance every run. ScreenScraper's 508 games against ScummVM's 12k IDs means most AGS, Glk and Wintermute games will miss on step 2.
+- Repeat misses. A not-found is remembered per ID for 24 hours (30 days up to build 43), like the extras' recheck (`nano/NanoMenuScraper.cpp:1362-1364`), so a library of 300 AGS freeware games doesn't burn the daily not-found allowance every run. ScreenScraper's 508 games against ScummVM's 12k IDs means most AGS, Glk and Wintermute games will miss on step 2.
 - Fallback-detected targets (`*-fallback`, `engines/advancedDetector.cpp:302`) and add-ons (`-addon`): name search only.
 - Archives, playlists and data files (§3.1).
 
@@ -325,7 +325,7 @@ Not shipped: any ScreenScraper-derived data (CC BY-NC-SA), libretro's DAT titles
 - **Huge engine catalogues.**
   - AGS (396 on the site, thousands detectable), Glk (Infocom and IF), Wintermute and SCI/AGI fan games are identified fine, but rarely on system 123.
   - AGI fan games share `gameid=agi-fanmade`. The title comes from the ini `description` or `extra`, never the ID.
-  - Glk games: step 4 on DOS finds Infocom's commercial titles. Fan IF has no art anywhere, so it gets the one search and the 30-day back-off.
+  - Glk games: step 4 on DOS finds Infocom's commercial titles. Fan IF has no art anywhere, so it gets the one search and the 24-hour back-off.
 - **Ambiguous IDs** (`atlantis`, `carnival`, `driller`): need the engine from the ini, or stay "ambiguous" and fall to the title search.
 - **Renamed targets** ("My Monkey"): only the ini resolves them; otherwise a name search.
 - **RetroArch's ScummVM core**: the file holds a game ID that the core autodetects in the folder, with no app ini entry. Step 2/3 covers it.
@@ -364,7 +364,7 @@ Device:
 2. **ID-aware queries, no bundled data.**
    - Read the target and the ini.
    - Query steps 1-3, using the ini `description` as the title.
-   - Cache ScreenScraper ids and the 30-day not-found back-off.
+   - Cache ScreenScraper ids and the 24-hour not-found back-off.
    - Fall back to the description instead of the file stem.
    This gets most of the benefit for Thimsy's own installs.
 3. **Bundled table.** `games.tsv` + generator + version check. Suffix stripping, stem-as-ID, canonical titles, TheGamesDB by title, the original-platform fallback, the optional "Show ScummVM titles". Beneath a Steel Sky in `pack-in-media.txt`.

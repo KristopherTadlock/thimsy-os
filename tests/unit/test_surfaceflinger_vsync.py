@@ -116,7 +116,8 @@ class VsyncWatch(util.TestCase):
                           "    getHwComposer().setVsyncEnabled(id, hal::Vsync::DISABLE);\n"
                           "    getHwComposer().setVsyncEnabled(id, hal::Vsync::ENABLE);\n}\n", self.cpp)
         self.assertInHunk("    void gammaToggleVsync(PhysicalDisplayId) EXCLUDES(mGammaVsyncMutex);\n", self.h)
-        self.assertEqual(sum(h.count("gammaStartVsyncGrace(") for h in self.cpp), 5)   # 4 calls and itself
+        # 4 calls, the monitor recovery's (test_surfaceflinger_monitor.py) and itself
+        self.assertEqual(sum(h.count("gammaStartVsyncGrace(") for h in self.cpp), 6)
         self.assertEqual(sum(h.count("gammaToggleVsync(") for h in self.cpp), 3)   # 2 calls and itself
 
     def test_the_watchdog_uses_it(self):

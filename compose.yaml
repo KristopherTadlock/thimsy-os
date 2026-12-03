@@ -39,6 +39,19 @@ services:
       # Its sources and Gradle's cache go in work/hakux.
       - work:/workspaces/thimsy-os/work
     command: ["tools/hakux/build.sh"]
+  # Thimsy's MAME names wrapper core (tools/arcade-core-wrap/build.sh; a documented option the image
+  # does not ship, built by hand only): run
+  # tools/arcade-core-wrap/docker-build.sh from the host, which checks that no AOSP build runs (the
+  # container can't see one) and then runs this service. The hakuX image has the NDK; nothing is downloaded.
+  arcadewrap:
+    image: thimsy-os-nano-hakux
+    build: tools/hakux
+    security_opt: ["label=disable"]
+    working_dir: /workspaces/thimsy-os
+    entrypoint: ["bash", ".devcontainer/as-owner.sh"]
+    volumes:
+      - .:/workspaces/thimsy-os
+    command: ["tools/arcade-core-wrap/build.sh", "android"]
 volumes:
   work:
     name: thimsy-os-nano-work

@@ -70,7 +70,8 @@ class DpuBypass(util.TestCase):
         self.assertIn("constexpr int32_t kNormalMaxWidth = 1920;\n", self.header)
         self.assertIn("constexpr bool bypass(int32_t width) {\n    return width > kNormalMaxWidth;\n}\n",
                       self.header)
-        self.assertInHunk('#include "GammaDpuBypass.h"\n#include "GammaRgbSampler.h"\n', SF + "SurfaceFlinger.h")
+        self.assertInHunk('#include "GammaDpuBypass.h"\n#include "GammaMonitorWatch.h"\n'
+                          '#include "GammaRgbSampler.h"\n', SF + "SurfaceFlinger.h")
 
     def test_the_width_is_the_drivers(self):
         """P2 sends exactly the modes wider than kNormalMaxWidth to bypass: dpu_modeset compares the

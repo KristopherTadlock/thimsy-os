@@ -18,8 +18,9 @@
 # 3. scripts/build.sh runs in Docker (docker compose run build) with
 #    SYSTEM_IMG and the boot logo's files from out/aosp/, like any other build.
 #    THIMSY_RELEASE, THIMSY_COMMIT, DOCK_FIX, CHARGE_FIX, COMPOSER_FIX,
-#    REFRESH_MODES, PR_SWAP, SKIP_TESTS, NEW_KEYSTORE, REFRESH_CORES and
-#    ALLOW_BUNDLED_CORES pass through. The apps it signs need their keystores
+#    REFRESH_MODES, EDID_1440, PR_SWAP, SKIP_TESTS, NEW_KEYSTORE, REFRESH_CORES,
+#    ALLOW_BUNDLED_CORES and ALLOW_STALE (the arcade tables' drift guard, README)
+#    pass through. The apps it signs need their keystores
 #    in the Docker volume (README "1.4.4 base").
 #
 # THIMSY_AOSP_JOBS limits the compile's parallel jobs, and THIMSY_AOSP_NINJA_ONLY=1
@@ -83,7 +84,7 @@ if ((pac)); then
     exit 1
   }
   env_args=()
-  for v in THIMSY_RELEASE THIMSY_COMMIT DOCK_FIX CHARGE_FIX COMPOSER_FIX REFRESH_MODES PR_SWAP SKIP_TESTS NEW_KEYSTORE REFRESH_CORES ALLOW_BUNDLED_CORES; do
+  for v in THIMSY_RELEASE THIMSY_COMMIT DOCK_FIX CHARGE_FIX COMPOSER_FIX REFRESH_MODES EDID_1440 PR_SWAP SKIP_TESTS NEW_KEYSTORE REFRESH_CORES ALLOW_BUNDLED_CORES ALLOW_STALE; do
     [[ -n ${!v+x} ]] && env_args+=(-e "$v")
   done
   cd "$ROOT"

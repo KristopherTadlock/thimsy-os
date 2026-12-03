@@ -563,7 +563,7 @@ So the device descriptor gains, per device: the number of face buttons (4 or 6),
 | File Explorer, archives (zip, 7z) | **v1** (`NanoFileJob`, `NanoArchive` are host-tested). PDF viewer later |
 | Standalone emulators with their hotkeys (PPSSPP first) | **v1** for PPSSPP and ScummVM; others as added |
 | System update | **v1**, the A/B update file from Thimsy's release page (section 5.2) |
-| Quick Menu and Control Center over a game; button map overlay | **Later** (Phase 5, through the in-process libretro host; at v1 a hotkey opens RetroArch's own menu; section 5.3) |
+| Quick Menu and Control Center over a game; button map overlay | **Later** (Phase 5, through the in-process libretro host; at v1 a hotkey opens RetroArch's own menu; section 5.3). The arcade layer comes with it unchanged: the same `mods/buttonmap-arcade` tables and `NanoButtonMapArcade` (pure, shared), and the same MAME settings: button profiles on in a new image's `MAME.opt` with the one-time overwrite recorded in the ownership sidecar (D1), NEOGEO mini (D2) (`arcade_controls_plan.md` §14). Phases 4 and 5 too: the arcade panels and header notes (shared `NanoButtonMapArt`), the MAME cfg reader, and Thimsy's per-game remaps (`NanoArcadeRemap`, `NanoOwnedFiles`: pure and POSIX); the Linux build needs its own launch hook beside its game launch and a setting for `persist.gammaos.nano.neogeo_layout` (Neo Geo Layout) and the per-game Arcade Layout file |
 | Quick Resume | **Later** |
 | Built-in DS player (drastic-nano) | **Dropped**; melonDS core instead |
 | Video, music, photos, radio, IPTV | **Later**, on FFmpeg; photos first |

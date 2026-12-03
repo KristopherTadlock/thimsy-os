@@ -3,7 +3,8 @@ The SurfaceFlinger files patches/thimsy/0001-thimsy.patch makes must be, byte fo
 test 42's T3 ran (surfaceflinger 65438efb..., 4K60 with correct colours on the RG Cube), but for
 build 43's monitor vsync watchdog grace, one-layer rule for a monitor in bypass and fence fd fix in
 the converter (BUILD43_BLOBS, tests/unit/test_surfaceflinger_vsync.py, test_surfaceflinger_bypass.py
-and test_nano_mode_stability.py).
+and test_nano_mode_stability.py), and build 44's present fence handling (BUILD44_BLOBS,
+test_dual_switch.py).
 The code keeps it off unless ro.gammaos.display.y420 is set, which mods/52-monitor-4k.sh does, with
 ro.gammaos.display.uhd, the property system_server lists 3840-wide modes by.
 """
@@ -68,10 +69,23 @@ BUILD43_BLOBS = {
     SF + "SurfaceFlinger.cpp": "d4cfcf635ac17836469f3f887390f1784117be30",
     SF + "SurfaceFlinger.h": "611f2a3b7d3a3ef48c93c0b2377b613a6400ee49",
 }
-BLOBS = {**T3_BLOBS, **BUILD43_BLOBS}
+# Build 44 changes SurfaceFlinger again: a frame with no present fence is not tracked, and no power
+# mode warning for the panel beside a monitor (tests/unit/test_dual_switch.py, item dualswitch). An
+# empty monitor gets a black layer, and a monitor that shows nothing is switched off and on at the
+# composer (GammaMonitorWatch.h, tests/unit/test_surfaceflinger_monitor.py, item dualscreens). Docked
+# with a dock notice on the panel counts as mirror mode (gammaMirrorArranged, tests/unit/
+# test_dual_switch.py, item docknotice2), as LogicalDisplayMapper has applied it
+# (sys.gammaos.display.arranged, review44 round 1).
+BUILD44_BLOBS = {
+    SF + "GammaMonitorWatch.h": "f18c3ef8e25b87d858a22c6b38803df86779c7f2",
+    SF + "SurfaceFlinger.cpp": "0e635d327faa3df19739cdc2803f8b3f835a3c00",
+    SF + "SurfaceFlinger.h": "33bcfb0865060ca85f75617fe2b25c641c728882",
+}
+BLOBS = {**T3_BLOBS, **BUILD43_BLOBS, **BUILD44_BLOBS}
 NEW_FILES = (CE + "include/compositionengine/ThimsyYuv420.h",
              CE + "include/compositionengine/impl/ThimsyYuv420Converter.h",
-             CE + "src/ThimsyYuv420Converter.cpp", SF + "GammaDpuBypass.h", SF + "GammaVsyncWatch.h")
+             CE + "src/ThimsyYuv420Converter.cpp", SF + "GammaDpuBypass.h", SF + "GammaVsyncWatch.h",
+             SF + "GammaMonitorWatch.h")
 REL_ARRANGEMENT = "frameworks/base/services/core/java/com/android/server/display/GammaosScreenArrangement.java"
 
 

@@ -5,8 +5,8 @@ at 480x640, in every language with the widest function button name and combo, no
 box. The toast "Games get <the combo>" fits the XMB clock bar without scrolling. So do dual screen mode's Switch Screen Button description and its notice
 "Swap Screens comes later" (dual_screen_43_plan.md 4.3), and Output Resolution's description, its
 "(native)" entry and its Auto row (auto_native_resolution_plan.md; the choices in the PS3 side panel).
-And the dock notices (item docknotice, NanoMenuMtp.cpp's showDockNotice) fit the centred message box
-on one line each, in every language. So do External Display's Main Screen and Controller Focus
+And the dock notices (item docknotice, NanoMenuMtp.cpp's renderDockNotice) fit the centred message box
+on one line each, in every language, with the line that says how to close them (item docknotice2). So do External Display's Main Screen and Controller Focus
 (item dualscreen2): their descriptions in 4 lines, their choices in the side panel, and what Nano says
 about the main screen in the message box.
 
@@ -79,12 +79,15 @@ AUTO_PICKS = ("2560 x 1440", "1920 x 1080")   # what Auto runs a monitor at unde
 AT, HZ = "%s at %s", "%s Hz"
 AUTO_RATE_PICKS = (("2560 x 1440", "50"), ("1920 x 1080", "50"))
 CHOICE_FLOOR = 0.6
-# The dock notices (item docknotice): showXmbMessage's two lines each, in NanoMenuMtp.cpp's showDockNotice.
+# The dock notices (item docknotice): two lines each, in NanoMenuMtp.cpp's renderDockNotice, the first at
+# the launch message's large size and the second at its small size. Since build 44 (item docknotice2) a
+# third line at the small size says how to close it (themeButtonText keeps or shortens Cross and Circle).
 REL_MTP = NANO + "/NanoMenuMtp.cpp"
 DOCK_NOTICES = (("The dock needs its own charger",
                  "Plug the charger into the dock first, then the dock into the device"),
                 ("Plug the dock in again",
                  "Unplug the dock, then plug it in again with the charger in the dock"))
+DOCK_HINT = "Press Cross or Circle to close"
 OLD = ("Off: the controller reaches apps as a plain gamepad, with no browser controls or Start + Select "
        "hotkeys. The %s button still works. On again after a restart.",
        "On: in a game, Start + Select works like the %s button for hotkeys (Start + Select + R1 saves), and "
@@ -114,6 +117,16 @@ MAIN_REFUSALS = ("Close the game's second screen first", "Close the game to chan
                  "Wait a moment, then try again", "The main screen could not be changed")
 MAIN_KEEP = ("Keep This Main Screen?",
              "The built-in screen is now the main screen. The monitor is main again in %d s.")
+# The arcade settings (arcade_controls_plan.md 6.4, phase 5): Game Options > Arcade Layout and Gamepad
+# Settings > Buttons > Neo Geo Layout, their choices in the side panel (Arcade Layout cycles; its
+# choice shows as the row's value and in the message), and the message naming the choice.
+ARC_DESC = ("Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in "
+            "RetroArch always wins.")
+NEO_DESC = ("Neo Geo games' A B C D. NEOGEO mini: A left, B bottom, C top, D right. Classic: A bottom, B right, "
+            "C left, D top.")
+ARC_LABELS = ("Arcade Layout", "Neo Geo Layout")
+ARC_CHOICES_NEW = ("Core default", "Fight pad", "NEOGEO mini")
+ARC_CHOICES_OLD = ("Auto", "Classic")
 # Screens the descriptions must fit in 4 lines, and the portrait one where the cap is larger.
 SCREENS = ((640, 480), (720, 720), (1280, 720))
 PORTRAIT = (480, 640)
@@ -437,7 +450,7 @@ class Fit(util.TestCase):
     def check_screen(self, exe, work, w, h):
         g = desc_geometry(w, h)
         cases = []
-        for key in (DESC, DESC_OFF, HOTKEYS, SWAP_DESC, MON_DESC, MAIN_DESC, FOCUS_DESC):
+        for key in (DESC, DESC_OFF, HOTKEYS, SWAP_DESC, MON_DESC, MAIN_DESC, FOCUS_DESC, ARC_DESC, NEO_DESC):
             for lang, text in self.texts(key):
                 cases.append((lang, key[:12], self.widest(text, g["em"])))
         px = raster(g["em"])
@@ -551,6 +564,93 @@ class MainScreen(util.TestCase):
         self.assertEqual(bad, [])
 
 
+def shipped_translations(sections, key):
+    """{language: the translation of KEY as the release ships it} for each i18n file the patch
+    changes, for a key BASE may have already (one Nano had before): the patch's line where it adds
+    one; None where it drops the key; else BASE's, from the AOSP tree's copy of the file (the patch
+    leaves that line alone, so a tree synced to this patch or to BASE has it). {} when the tree has
+    no i18n files."""
+    out = translations(sections, key)
+    needle = json.dumps(key, ensure_ascii=False) + ":"
+    for rel, lines in sections.items():
+        lang = rel[len(REL_I18N):-5]
+        if not (rel.startswith(REL_I18N) and rel.endswith(".json")) or out.get(lang) is not None:
+            continue
+        if any(line.startswith("-") and needle in line for line in lines):
+            continue   # dropped
+        path = os.path.join(util.AOSP, rel)
+        if not os.path.isfile(path):
+            return {}
+        with open(path, encoding="utf-8") as f:
+            out[lang] = json.load(f).get(key)
+    return out
+
+
+class ArcadeSettings(util.TestCase):
+    """Game Options > Arcade Layout and Gamepad Settings > Neo Geo Layout (phase 5): Nano uses the
+    strings, every language translates them, the choices fit the side panel and the message box (the
+    descriptions are in Fit)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.sections = monaudio.sections(util.slurp(PATCH, text=True))
+        paths = [os.path.join(util.AOSP, rel) for rel in FONTS]
+        cls.chain = [Font(p) for p in paths] if all(map(os.path.isfile, paths)) else None
+
+    def test_nano_uses_them(self):
+        menu = literals(monaudio.added(self.sections[REL_MENU]))
+        for key in (ARC_DESC, NEO_DESC) + ARC_LABELS:
+            self.assertIn(key, menu)
+        self.assertIn("mini:NEOGEO mini,classic:Classic", menu)
+        remap = arrangement.new_file(util.slurp(PATCH, text=True), NANO + "/NanoArcadeRemap.cpp")
+        for key in ("Auto", "Core default", "Fight pad"):
+            self.assertIn('"%s"' % key, remap)
+
+    def test_every_language_translates_them(self):
+        conv = re.compile(r"%(?:[0-9]+\$)?[sd]")
+        for key in (ARC_DESC, NEO_DESC) + ARC_LABELS + ARC_CHOICES_NEW:
+            found = translations(self.sections, key)
+            self.assertEqual(len(found), 21, key)
+            for lang, text in found.items():
+                self.assertTrue(text and text.strip(), f"{lang}: {key!r} is not translated")
+                if key != "NEOGEO mini":   # SNK's product name
+                    self.assertNotEqual(text, key, f"{lang}: {key!r} is English")
+                self.assertEqual(conv.findall(text), conv.findall(key), (lang, key))
+
+    def texts(self, key):
+        found = translations(self.sections, key)
+        return [("en", key)] + sorted((lang, text) for lang, text in found.items() if text)
+
+    def test_choices_fit_the_side_panel(self):
+        """The choices are drawn at full size at 640x480, 720x720 and 1280x720."""
+        if self.chain is None:
+            self.skipTest("the device fonts aren't in the AOSP tree ($AOSP)")
+        bad = []
+        for w, h in SCREENS:
+            g = side_panel_geometry(w, h)
+            for key in ARC_CHOICES_NEW + ARC_CHOICES_OLD:
+                texts = self.texts(key) if key in ARC_CHOICES_NEW else MainScreen.existing(self, key)
+                for lang, text in texts:
+                    px = width(self.chain, text, g["em"])
+                    if px > g["room"]:
+                        bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {g['room']:.0f}")
+        self.assertEqual(bad, [])
+
+    def test_message_fits(self):
+        """Choosing an Arcade Layout shows its name under "Arcade Layout", each on one line."""
+        if self.chain is None:
+            self.skipTest("the device fonts aren't in the AOSP tree ($AOSP)")
+        bad = []
+        for w, h in SCREENS + (PORTRAIT,):
+            g = message_geometry(w, h)
+            for key, em in (("Arcade Layout", g["em1"]), ("Core default", g["em2"]), ("Fight pad", g["em2"])):
+                for lang, text in self.texts(key):
+                    px = width(self.chain, text, em)
+                    if px > g["room"]:
+                        bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {g['room']:.0f}")
+        self.assertEqual(bad, [])
+
+
 class DockNotice(util.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -558,12 +658,19 @@ class DockNotice(util.TestCase):
         paths = [os.path.join(util.AOSP, rel) for rel in FONTS]
         cls.chain = [Font(p) for p in paths] if all(map(os.path.isfile, paths)) else None
 
+    def hint_translations(self):
+        """The close line is one Nano had before (the BIOS dialog, the scraper): BASE translates it."""
+        found = shipped_translations(self.sections, DOCK_HINT)
+        if not found:
+            self.skipTest("the AOSP tree ($AOSP) has no Nano i18n files")
+        return found
+
     def test_nano_shows_them_translated(self):
         added = literals(monaudio.added(self.sections[REL_MTP]))
-        for pair in DOCK_NOTICES:
+        for pair in DOCK_NOTICES + ((DOCK_HINT,),):
             for key in pair:
                 self.assertIn(key, added)
-                found = translations(self.sections, key)
+                found = self.hint_translations() if key == DOCK_HINT else translations(self.sections, key)
                 self.assertEqual(len(found), 21)
                 for lang, text in found.items():
                     self.assertTrue(text and text.strip(), f"{lang}: {key!r} is not translated")
@@ -584,4 +691,81 @@ class DockNotice(util.TestCase):
                     px = max(width(self.chain, a, g["em1"]), width(self.chain, b, g["em2"]))
                     if px > g["room"]:
                         bad.append(f"{lang} {w}x{h} {a!r} / {b!r}: {px} px of {g['room']:.0f}")
+            for lang, text in [("en", DOCK_HINT)] + sorted(self.hint_translations().items()):
+                px = width(self.chain, text, g["em2"])
+                if px > g["room"]:
+                    bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {g['room']:.0f}")
+        self.assertEqual(bad, [])
+
+
+# Item sdmovegate (build 44): what Nano says while emulator files move to the microSD card. The lines
+# of the copy modal (renderScrapeProgress) when a launch waits on the look after a game's move, the
+# notice offering a big move (showXmbMessage), and the toast while a launch waits for the card.
+REL_SDMOVE = NANO + "/NanoSdMove.cpp"
+REL_SYSTEM = NANO + "/NanoMenuSystem.cpp"
+MOVE_NOTES = ("%s starts once the move ends.", "Your game starts once the move ends.", "Try again once the move ends.",
+              "The microSD card is slow: %s of %s moved.")
+MOVE_OFFER = ("%s: %s of new files", "Move them with Game Settings > Move Emulator Files to microSD.")
+CARD_WAIT = "Waiting for the microSD card..."
+# The widest fillings: an app's label, nanofilejob::sizeText's longest form, the emulators of one offer.
+MOVE_FILL = {MOVE_NOTES[0]: ("RetroArch",), MOVE_NOTES[3]: ("999.99 MB", "999.99 MB"),
+             MOVE_OFFER[0]: ("hakuX, Dolphin", "999.99 MB")}
+
+
+def modal_geometry(w, h):
+    """renderScrapeProgress's small lines (0.85 of the scale): their em, and the panel's room as its
+    status line has (0.9 of the panel, 0.62 of the screen)."""
+    sf = max(0.5, min(w / 1080.0, h / 720.0))
+    return dict(em=16 * 0.85 * sf, room=w * 0.62 * 0.9)
+
+
+def filled(fmt, args):
+    for a in args:
+        fmt = fmt.replace("%s", a, 1)
+    return fmt
+
+
+class MoveGateText(util.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.sections = monaudio.sections(util.slurp(PATCH, text=True))
+        paths = [os.path.join(util.AOSP, rel) for rel in FONTS]
+        cls.chain = [Font(p) for p in paths] if all(map(os.path.isfile, paths)) else None
+
+    def texts(self, key):
+        return [("en", key)] + sorted((lang, t) for lang, t in translations(self.sections, key).items() if t)
+
+    def test_nano_says_them_in_every_language(self):
+        said = literals(monaudio.added(self.sections[REL_SDMOVE])) + literals(monaudio.added(self.sections[REL_SYSTEM]))
+        conv = re.compile(r"%(?:[0-9]+\$)?[sd]")
+        for key in MOVE_NOTES + MOVE_OFFER + (CARD_WAIT,):
+            self.assertIn(key, said)
+            found = translations(self.sections, key)
+            self.assertEqual(len(found), 21, key)
+            for lang, text in found.items():
+                self.assertTrue(text and text.strip(), f"{lang}: {key!r} is not translated")
+                self.assertNotEqual(text, key, f"{lang}: {key!r} is English")
+                self.assertEqual(conv.findall(text), conv.findall(key), (lang, key))
+                self.assertEqual(text.count("%"), key.count("%"), (lang, key))
+
+    def test_they_fit(self):
+        """The modal's lines fit its panel, the offer's two lines and the card toast fit the message
+        box, at 640x480, 720x720, 1280x720 and 480x640."""
+        if self.chain is None:
+            self.skipTest("the device fonts aren't in the AOSP tree ($AOSP)")
+        bad = []
+        for w, h in SCREENS + (PORTRAIT,):
+            g = modal_geometry(w, h)
+            for key in MOVE_NOTES:
+                for lang, text in self.texts(key):
+                    px = width(self.chain, filled(text, MOVE_FILL.get(key, ())), g["em"])
+                    if px > g["room"]:
+                        bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {g['room']:.0f}")
+            m = message_geometry(w, h)
+            for key, em in ((MOVE_OFFER[0], "em1"), (MOVE_OFFER[1], "em2"), (CARD_WAIT, "em1")):
+                for lang, text in self.texts(key):
+                    px = width(self.chain, filled(text, MOVE_FILL.get(key, ())), m[em])
+                    if px > m["room"]:
+                        bad.append(f"{lang} {w}x{h} {text!r}: {px} px of {m['room']:.0f}")
+        self.maxDiff = None
         self.assertEqual(bad, [])

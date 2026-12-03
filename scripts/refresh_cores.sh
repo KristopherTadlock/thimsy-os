@@ -68,5 +68,11 @@ done
   echo "# nightlies of $newest"
   printf '%s\n' "${lines[@]}"
 } >"$LOCK.partial"
+old_lock="$tmp/old.lock"
+if [[ -f "$LOCK" ]]; then cp "$LOCK" "$old_lock"; else : >"$old_lock"; fi
 mv "$LOCK.partial" "$LOCK"
 echo "wrote $LOCK: ${#wanted[@]} cores, nightlies up to $newest"
+# The Button Map's arcade tables are made for one core zip each: say which to regenerate (the
+# build fails on a stale one, mods/10-update-emulators.sh). The generators are not run from here:
+# they need the new commits in tools/arcade-inputs/pins.txt, and FBNeo's compiles its drivers.
+python3 -I "$ROOT/scripts/check_arcade_tables.py" "$LOCK" "$ROOT/mods/buttonmap-arcade" --remind "$old_lock"
