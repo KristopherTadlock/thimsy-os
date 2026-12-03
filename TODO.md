@@ -75,6 +75,16 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
 - **Answered (OA-56, 2026-11-29):** no mirror: internal storage holds the device's own files, which no drive changes (the plan's question 1); a returning drive is asked about again, never remembered (question 2). *Changed by OA-64 A2:* the drive last used is remembered and used again at once when it comes back.
 - **Answered (OA-60, 2026-11-29):** one storage drive plus the primary boot drive (internal storage on Android, the boot card on Linux), with ES-DE's files and the emulator settings both on the drive in use (the plan's question 3). Several drives at once, merged, with a priority menu, is later work (the Linux handhelds entry).
 
+### Per-emulator storage location (owner, 2026-12-03): not started, no analysis yet
+- **Goal:** the user picks, emulator by emulator, whether its internal files live on the SD card or on internal storage. Emulators with large internal storage, such as hakuX (Xbox) or PS3 emulation, can perform much worse from an SD card than from internal storage.
+- **Default:** everything moves to the SD card; keeping an emulator on internal storage is the user's choice.
+- **Where the choice appears:**
+  - during install;
+  - in the move dialog;
+  - in the menus, per emulator, changeable later.
+- Same behaviour on Android and Linux (OA-72).
+- **To work out later:** which emulators to list and which of their files count; free-space checks; card removal; how it fits the one Storage Drive (OA-56, OA-60) and the USB drives plan above.
+
 ### Network shares (network_storage_plan.md): not started, not to be implemented until approved
 - Phase 0: see Priority 1.
 - Phase 1: prove on a Cube (§4):
