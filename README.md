@@ -108,7 +108,12 @@ round 1 (MediaProvider's FUSE daemon makes a new node for a card file whose
 inode changed). `adb shell setprop persist.gammaos.mtp.direct
 false` and a replug go back to FUSE for the card. Files of 4 GiB or more copied
 to the device arrive at their exact size (the stock code appended up to 3 MiB
-of stale data to them). mtp_transfer_findings.md has the details.
+of stale data to them). The MTP function's control requests (a computer's
+Cancel, Get Device Status, Device Reset) are answered by a thread of their own
+at once, and a file's data is read ahead while the card is busy creating it:
+before, a create that took seconds on the card left a request unanswered, and
+that stopped the whole USB connection, adb included, until the cable was
+pulled. mtp_transfer_findings.md has the details.
 
 In Nano mode, Android's "Allow wireless debugging on this network?" and
 "Allow USB debugging?" questions are shown by Nano, over its home, its menus

@@ -384,11 +384,156 @@ index 1dcd24f7bb7..6fb5feab90b 100644
      seclabel u:r:syncthing:s0
      setenv HOME /data/misc/syncthing
      setenv STNOUPGRADE 1
+diff --git a/frameworks/av/media/mtp/IMtpHandle.h b/frameworks/av/media/mtp/IMtpHandle.h
+index 0435e826e7a..c46b7254a90 100644
+--- a/frameworks/av/media/mtp/IMtpHandle.h
++++ b/frameworks/av/media/mtp/IMtpHandle.h
+@@ -31,6 +31,14 @@ public:
+     virtual int sendFile(mtp_file_range mfr) = 0;
+     virtual int sendEvent(mtp_event me) = 0;
+ 
++    // Thimsy: the rest of a SendObject data phase, after its first packet, is LENGTH bytes
++    // (0xFFFFFFFF: up to a short packet, as receiveFile reads it). A handle may read it ahead
++    // while the server waits for storage; receiveFile then takes it.
++    virtual void readAhead(uint32_t length) { (void)length; }
++    // Thimsy: the server is done with that data phase. What a handle read ahead and the server
++    // didn't take is dropped, and the rest of the phase read and dropped.
++    virtual void endReadAhead() {}
++
+     // Return 0 if operation is successful, or -1 else
+     virtual int start(bool ptp) = 0;
+ 
 diff --git a/frameworks/av/media/mtp/MtpFfsCompatHandle.cpp b/frameworks/av/media/mtp/MtpFfsCompatHandle.cpp
-index d2b342c7e56..1f94c4596d2 100644
+index d2b342c7e56..f84ab407f75 100644
 --- a/frameworks/av/media/mtp/MtpFfsCompatHandle.cpp
 +++ b/frameworks/av/media/mtp/MtpFfsCompatHandle.cpp
-@@ -175,6 +175,9 @@ int MtpFfsCompatHandle::receiveFile(mtp_file_range mfr, bool zero_packet) {
+@@ -57,6 +57,12 @@ constexpr unsigned int MAX_MTP_FILE_SIZE = 0xFFFFFFFF;
+ 
+ constexpr size_t ENDPOINT_ALLOC_RETRIES = 10;
+ 
++// Thimsy: the most of a data phase held ahead while the MTP thread waits for storage.
++constexpr size_t READ_AHEAD_MAX = 32 * 1024 * 1024;
++
++// Thimsy: what the read-ahead held most for one object, logged above this.
++constexpr size_t READ_AHEAD_LOG = 1024 * 1024;
++
+ } // anonymous namespace
+ 
+ namespace android {
+@@ -66,12 +72,22 @@ MtpFfsCompatHandle::MtpFfsCompatHandle(int controlFd) :
+     mMaxWrite(USB_FFS_MAX_WRITE),
+     mMaxRead(USB_FFS_MAX_READ) {}
+ 
+-MtpFfsCompatHandle::~MtpFfsCompatHandle() {}
++MtpFfsCompatHandle::~MtpFfsCompatHandle() {
++    // Thimsy: the control thread wakes the read-ahead; it ends first.
++    stopControlThread();
++}
+ 
+ int MtpFfsCompatHandle::writeHandle(int fd, const void* data, size_t len) {
+     int ret = 0;
+     const char* buf = static_cast<const char*>(data);
+     while (len > 0) {
++        // Thimsy: a host cancel or a disabled function ends the write, as in the kernel's f_mtp;
++        // what was read ahead for the canceled transaction is dropped.
++        if (int stop = controlStop()) {
++            if (stop == ECANCELED && mReadAhead) mReadAhead->canceled(mBulkOut);
++            errno = stop;
++            return -1;
++        }
+         int write_len = std::min(mMaxWrite, len);
+         int n = TEMP_FAILURE_RETRY(::write(fd, buf, write_len));
+ 
+@@ -90,26 +106,74 @@ int MtpFfsCompatHandle::writeHandle(int fd, const void* data, size_t len) {
+     return ret;
+ }
+ 
++// Thimsy: the reads, min(mMaxRead, len) at a time until LEN or a short packet, are now made by the
++// read-ahead's thread, on demand or (after readAhead) ahead of time, in the same sizes and order
++// (MtpUsbReadAhead.h). A host cancel (ECANCELED) or a disabled function (ESHUTDOWN) ends a read
++// that waits.
+ int MtpFfsCompatHandle::readHandle(int fd, void* data, size_t len) {
+-    int ret = 0;
+-    char* buf = static_cast<char*>(data);
+-    while (len > 0) {
+-        int read_len = std::min(mMaxRead, len);
+-        int n = TEMP_FAILURE_RETRY(::read(fd, buf, read_len));
+-        if (n < 0) {
+-            PLOG(ERROR) << "read ERROR: fd = " << fd << ", n = " << n;
+-            return -1;
+-        }
+-        ret += n;
+-        if (n < read_len) // done reading early
+-            break;
+-        buf += n;
+-        len -= n;
++    if (!mReadAhead) {
++        errno = EBADF;
++        return -1;
++    }
++    int ret = mReadAhead->read(fd, data, len, [this] { return controlStop(); });
++    if (ret < 0) {
++        // The endpoint opened non-blocking (start) answers EAGAIN once the function is disabled.
++        if (errno == EAGAIN) errno = ESHUTDOWN;
++        if (errno != ECANCELED) PLOG(ERROR) << "read ERROR: fd = " << fd << ", n = " << ret;
+     }
+     return ret;
+ }
+ 
+ int MtpFfsCompatHandle::start(bool ptp) {
++    // Thimsy: one thread reads the bulk-out endpoint for the MTP thread, and reads a data phase
++    // ahead while that thread waits for storage (MtpUsbReadAhead.h); another answers ep0
++    // (MtpFfsEp0.h). Both run until close().
++    const bool ownBulkOut = mBulkOut < 0;
++    int ret = allocEndpoints(ptp);
++    if (ret != 0) return ret;
++    if (ownBulkOut) {
++        // A read on a disabled endpoint fails (EAGAIN) instead of waiting for the next host: the
++        // session is over, and no read is left behind for the next one.
++        int flags = fcntl(mBulkOut, F_GETFL);
++        if (flags < 0 || fcntl(mBulkOut, F_SETFL, flags | O_NONBLOCK) < 0) {
++            PLOG(ERROR) << "Mtp: bulk-out endpoint stays blocking";
++        }
++    }
++    mReadAhead = std::make_unique<mtpusb::ReadAhead>(mMaxRead, READ_AHEAD_MAX,
++            [](mtpusb::ReadAhead::Level level, const std::string& text) {
++                if (level == mtpusb::ReadAhead::kError) {
++                    LOG(ERROR) << text;
++                } else if (level == mtpusb::ReadAhead::kWarning) {
++                    LOG(WARNING) << text;
++                } else {
++                    LOG(INFO) << text;
++                }
++            });
++    mReadAhead->start();
++    mtpusb::ReadAhead* readAhead = mReadAhead.get();
++    startControlThread([readAhead] { readAhead->wake(); });
++    return 0;
++}
++
++void MtpFfsCompatHandle::close() {
++    stopControlThread();
++    if (mReadAhead) mReadAhead->stop();
++    MtpFfsHandle::close();
++}
++
++void MtpFfsCompatHandle::readAhead(uint32_t length) {
++    if (mReadAhead) mReadAhead->readAhead(mBulkOut, length);
++}
++
++void MtpFfsCompatHandle::endReadAhead() {
++    if (!mReadAhead) return;
++    size_t most = mReadAhead->endReadAhead(mBulkOut);
++    if (most > READ_AHEAD_LOG) {
++        LOG(INFO) << "Mtp: read up to " << most / 1024 << " KiB ahead while storage was busy";
++    }
++}
++
++int MtpFfsCompatHandle::allocEndpoints(bool ptp) {
+     if (!openEndpoints(ptp))
+         return -1;
+ 
+@@ -175,6 +239,9 @@ int MtpFfsCompatHandle::receiveFile(mtp_file_range mfr, bool zero_packet) {
      size_t length;
      bool read = false;
      bool write = false;
@@ -398,7 +543,17 @@ index d2b342c7e56..1f94c4596d2 100644
  
      posix_fadvise(mfr.fd, 0, 0, POSIX_FADV_SEQUENTIAL | POSIX_FADV_NOREUSE);
  
-@@ -219,23 +222,31 @@ int MtpFfsCompatHandle::receiveFile(mtp_file_range mfr, bool zero_packet) {
+@@ -186,7 +253,8 @@ int MtpFfsCompatHandle::receiveFile(mtp_file_range mfr, bool zero_packet) {
+             // Read data from USB, handle errors after waiting for write thread.
+             ret = readHandle(mBulkOut, data, length);
+ 
+-            if (file_length != MAX_MTP_FILE_SIZE && ret < static_cast<int>(length)) {
++            // Thimsy: a failed read keeps its errno (ECANCELED: the host canceled the transfer).
++            if (file_length != MAX_MTP_FILE_SIZE && ret >= 0 && ret < static_cast<int>(length)) {
+                 ret = -1;
+                 errno = EIO;
+             }
+@@ -219,24 +287,33 @@ int MtpFfsCompatHandle::receiveFile(mtp_file_range mfr, bool zero_packet) {
                  // For larger files, receive until a short packet is received.
                  if (static_cast<size_t>(ret) < length) {
                      file_length = 0;
@@ -434,17 +589,1173 @@ index d2b342c7e56..1f94c4596d2 100644
      }
 -    // Receive an empty packet if size is a multiple of the endpoint size.
 -    if (ret % packet_size == 0 || zero_packet) {
+-        if (TEMP_FAILURE_RETRY(::read(mBulkOut, data, packet_size)) != 0) {
 +    // Receive an empty packet if size is a multiple of the endpoint size
 +    // and a short or empty packet didn't already end the transfer.
 +    if ((ret % packet_size == 0 && !short_packet) || zero_packet) {
-         if (TEMP_FAILURE_RETRY(::read(mBulkOut, data, packet_size)) != 0) {
++        // Thimsy: through the read-ahead's thread, the endpoint's only reader.
++        if (readHandle(mBulkOut, data, packet_size) != 0) {
              return -1;
          }
+     }
+diff --git a/frameworks/av/media/mtp/MtpFfsCompatHandle.h b/frameworks/av/media/mtp/MtpFfsCompatHandle.h
+index 5982d601634..77682117d23 100644
+--- a/frameworks/av/media/mtp/MtpFfsCompatHandle.h
++++ b/frameworks/av/media/mtp/MtpFfsCompatHandle.h
+@@ -18,6 +18,9 @@
+ #define _MTP_FFS_COMPAT_HANDLE_H
+ 
+ #include <MtpFfsHandle.h>
++#include <memory>
++
++#include "MtpUsbReadAhead.h"
+ 
+ namespace android {
+ 
+@@ -28,21 +31,28 @@ class MtpFfsCompatHandle : public MtpFfsHandle {
+ private:
+     int writeHandle(int fd, const void *data, size_t len);
+     int readHandle(int fd, void *data, size_t len);
++    int allocEndpoints(bool ptp);   // Thimsy: what start() did
+ 
+     size_t mMaxWrite;
+     size_t mMaxRead;
+ 
++    // Thimsy: the only reader of the bulk-out endpoint, on a thread of its own (MtpUsbReadAhead.h).
++    std::unique_ptr<mtpusb::ReadAhead> mReadAhead;
++
+ public:
+     int read(void* data, size_t len) override;
+     int write(const void* data, size_t len) override;
+     int receiveFile(mtp_file_range mfr, bool zero_packet) override;
+     int sendFile(mtp_file_range mfr) override;
++    void readAhead(uint32_t length) override;
++    void endReadAhead() override;
+ 
+     /**
+      * Open ffs endpoints and allocate necessary kernel and user memory.
+      * Will sleep until endpoints are enabled, for up to 1 second.
+      */
+     int start(bool ptp) override;
++    void close() override;
+ 
+     MtpFfsCompatHandle(int controlFd);
+     ~MtpFfsCompatHandle();
+diff --git a/frameworks/av/media/mtp/MtpFfsEp0.h b/frameworks/av/media/mtp/MtpFfsEp0.h
+new file mode 100644
+index 00000000000..a5559f03162
+--- /dev/null
++++ b/frameworks/av/media/mtp/MtpFfsEp0.h
+@@ -0,0 +1,368 @@
++/*
++ * Thimsy: the MTP function's control endpoint (FunctionFS ep0), served by a thread of its own.
++ * Kept apart from MtpFfsHandle so a host test can run it (thimsy-os tests/unit/test_mtp_ep0.py).
++ *
++ * f_fs passes each class request the host sends to the MTP interface (Cancel 0x64, Device Reset
++ * 0x66, Get Device Status 0x67, ...) to ep0 as a FUNCTIONFS_SETUP event and leaves the control
++ * transfer open until userspace reads or writes ep0. Nothing times it out. MtpFfsCompatHandle
++ * (sys.usb.ffs.aio_compat, the RG Cube) never read ep0, and MtpFfsHandle read it only while the
++ * MTP thread was inside a USB transfer. On the Cube's dwc3 an unanswered request leaves EP0 out
++ * of its SETUP phase; the next SETUP then stops the controller from ending transfers on any
++ * endpoint: MTP and USB adb stopped, and the unplug logged End Transfer timeouts on every
++ * endpoint and "failed to stop controller" (test 44, a copy to the SD card stalled 5-10 s in an
++ * exFAT create).
++ *
++ * MtpEp0 reads ep0 for the handle's whole life, from start() to close(), and answers every
++ * request within milliseconds, whatever the MTP thread is doing:
++ *  - Cancel (class OUT 0x64) and Device Reset (class OUT 0x66): the data or status stage is read
++ *    and a cancel is left pending for the MTP thread (takeCancel). Until then Get Device Status
++ *    says Device_Busy, as the kernel's f_mtp does.
++ *  - Get Device Status (class IN 0x67): wLength 4 and a code, cut to the host's wLength.
++ *  - Anything else is stalled (f_fs stalls a read on an IN request and a write on an OUT one),
++ *    never left open.
++ *  - FUNCTIONFS_DISABLE and FUNCTIONFS_UNBIND end the session (shutdown), as MtpFfsHandle's event
++ *    handling did.
++ * Each request is logged with the time it took to answer.
++ *
++ * If a data stage never comes (a host gone mid-request), stop() leaves the blocked thread after
++ * 2 s instead of hanging the MTP thread; it then calls nothing of the handle's. The thread uses
++ * its own dup of the control fd.
++ */
++#pragma once
++
++#include <atomic>
++#include <chrono>
++#include <condition_variable>
++#include <cstdint>
++#include <cstdio>
++#include <cstring>
++#include <functional>
++#include <memory>
++#include <mutex>
++#include <string>
++#include <thread>
++#include <vector>
++
++#include <endian.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <linux/usb/ch9.h>
++#include <linux/usb/functionfs.h>
++#include <poll.h>
++#include <pthread.h>
++#include <sys/eventfd.h>
++#include <unistd.h>
++
++namespace android {
++namespace mtpep0 {
++
++// MTP class requests (USB Still Image Capture Device Definition; MTP 1.1 Appendix D).
++constexpr uint8_t kReqCancel = 0x64;
++constexpr uint8_t kReqReset = 0x66;
++constexpr uint8_t kReqGetDeviceStatus = 0x67;
++constexpr uint16_t kResponseOk = 0x2001;
++constexpr uint16_t kResponseDeviceBusy = 0x2019;
++constexpr uint16_t kResponseTransactionCancelled = 0x201F;
++constexpr uint16_t kCancelCode = 0x4001;   // the Cancel request's data: this code, then the TransactionID
++
++// What the MTP thread and the control thread share.
++struct State {
++    std::atomic<bool> shutdown{false};          // FUNCTIONFS_DISABLE or UNBIND came
++    std::atomic<bool> cancelPending{false};     // a host Cancel or Device Reset the MTP thread hasn't taken
++    std::atomic<uint32_t> cancelTid{0};         // the canceled TransactionID (0: a Device Reset)
++    std::atomic<bool> deviceCanceled{false};    // MtpFfsHandle stalled its bulk endpoints itself
++};
++
++// The MTP thread takes a pending host cancel; true once per Cancel or Device Reset.
++inline bool takeCancel(State& s, uint32_t* tid) {
++    bool pending = true;
++    if (!s.cancelPending.compare_exchange_strong(pending, false)) return false;
++    if (tid) *tid = s.cancelTid.load();
++    return true;
++}
++
++enum class Action { kCancel, kReset, kStatus, kStall };
++
++// Only the MTP class requests this device answers; the rest are stalled.
++inline Action classify(const usb_ctrlrequest& setup) {
++    const bool in = setup.bRequestType & USB_DIR_IN;
++    if ((setup.bRequestType & USB_TYPE_MASK) != USB_TYPE_CLASS || le16toh(setup.wIndex) != 0 ||
++            le16toh(setup.wValue) != 0) {
++        return Action::kStall;
++    }
++    switch (setup.bRequest) {
++        case kReqCancel: return in ? Action::kStall : Action::kCancel;
++        case kReqReset: return in ? Action::kStall : Action::kReset;
++        case kReqGetDeviceStatus: return in ? Action::kStatus : Action::kStall;
++        default: return Action::kStall;
++    }
++}
++
++// The Get Device Status data: wLength (the status's own length), wCode, and after a cancel the
++// device made itself, its two bulk endpoints (as MtpFfsHandle reported them). Returns the bytes to
++// send: no more than the host's wLength.
++inline size_t statusReply(uint8_t out[8], uint16_t hostLength, uint16_t code, const uint16_t* endpoints) {
++    const size_t size = endpoints ? 8 : 4;
++    out[0] = static_cast<uint8_t>(size);
++    out[1] = 0;
++    out[2] = static_cast<uint8_t>(code & 0xff);
++    out[3] = static_cast<uint8_t>(code >> 8);
++    if (endpoints) {
++        for (int i = 0; i < 2; i++) {
++            out[4 + 2 * i] = static_cast<uint8_t>(endpoints[i] & 0xff);
++            out[5 + 2 * i] = static_cast<uint8_t>(endpoints[i] >> 8);
++        }
++    }
++    return hostLength < size ? hostLength : size;
++}
++
++inline const char* actionName(Action a) {
++    switch (a) {
++        case Action::kCancel: return "Cancel";
++        case Action::kReset: return "Device Reset";
++        case Action::kStatus: return "Get Device Status";
++        default: return "request";
++    }
++}
++
++class MtpEp0 {
++public:
++    enum Level { kInfo, kWarning, kError };
++    using Log = std::function<void(Level, const std::string&)>;
++    // A cancel or a shutdown came: wake the MTP thread's waits.
++    using Notify = std::function<void()>;
++    // The bulk endpoints' addresses, for the status after a device-made cancel.
++    using Endpoints = std::function<void(uint16_t out[2])>;
++
++    MtpEp0() : mShared(std::make_shared<Shared>()) {}
++    ~MtpEp0() { stop(); }
++    MtpEp0(const MtpEp0&) = delete;
++    MtpEp0& operator=(const MtpEp0&) = delete;
++
++    State& state() { return mShared->state; }
++
++    // Starts the thread on a dup of CONTROLFD. False (nothing started) if it can't.
++    bool start(int controlFd, Notify notify, Log log, Endpoints endpoints = nullptr) {
++        if (mThread.joinable()) return true;
++        Shared& s = *mShared;
++        s.control = fcntl(controlFd, F_DUPFD_CLOEXEC, 0);
++        s.stopFd = eventfd(0, EFD_CLOEXEC);
++        if (s.control < 0 || s.stopFd < 0) {
++            if (log) log(kError, std::string("Mtp ep0: no control thread: ") + strerror(errno));
++            return false;
++        }
++        s.notify = std::move(notify);
++        s.log = std::move(log);
++        s.endpoints = std::move(endpoints);
++        std::shared_ptr<Shared> shared = mShared;
++        mThread = std::thread([shared] { loop(*shared); });
++        return true;
++    }
++
++    // Ends the thread: joined, or after WAIT left behind if it is stuck in a data stage.
++    void stop(std::chrono::milliseconds wait = std::chrono::milliseconds(2000)) {
++        if (!mThread.joinable()) return;
++        Shared& s = *mShared;
++        uint64_t one = 1;
++        (void)!::write(s.stopFd, &one, sizeof(one));
++        std::unique_lock<std::mutex> lk(s.lock);
++        if (s.cv.wait_for(lk, wait, [&s] { return s.exited; })) {
++            lk.unlock();
++            mThread.join();
++            ::close(s.control);   // the handle may live on (MtpServer keeps it): no fds left open
++            ::close(s.stopFd);
++            s.control = s.stopFd = -1;
++            return;
++        }
++        // Stuck in a data stage the host never sent: the thread keeps only its shared state.
++        s.detached = true;
++        lk.unlock();
++        mThread.detach();
++        logNow(kError, "Mtp ep0: the control thread is stuck in a request; left behind");
++    }
++
++private:
++    struct Shared {
++        State state;
++        int control = -1;
++        int stopFd = -1;
++        Notify notify;
++        Log log;
++        Endpoints endpoints;
++        std::mutex lock;            // guards the calls out and the fields below
++        std::condition_variable cv;
++        bool exited = false;
++        bool detached = false;      // stop() gave up waiting: call nothing out any more
++
++        ~Shared() {
++            if (control >= 0) ::close(control);
++            if (stopFd >= 0) ::close(stopFd);
++        }
++    };
++
++    void logNow(Level level, const std::string& text) {
++        if (mShared->log) mShared->log(level, text);
++    }
++
++    static void say(Shared& s, Level level, const std::string& text) {
++        std::lock_guard<std::mutex> g(s.lock);
++        if (!s.detached && s.log) s.log(level, text);
++    }
++
++    static void wake(Shared& s) {
++        std::lock_guard<std::mutex> g(s.lock);
++        if (!s.detached && s.notify) s.notify();
++    }
++
++    template <class F>
++    static ssize_t retry(F f) {
++        ssize_t r;
++        do {
++            r = f();
++        } while (r == -1 && errno == EINTR);
++        return r;
++    }
++
++    static void loop(Shared& s) {
++        pthread_setname_np(pthread_self(), "MtpEp0");
++        while (true) {
++            struct pollfd fds[2] = {{s.control, POLLIN, 0}, {s.stopFd, POLLIN, 0}};
++            if (retry([&] { return static_cast<ssize_t>(poll(fds, 2, -1)); }) < 0) {
++                say(s, kError, std::string("Mtp ep0: poll failed: ") + strerror(errno));
++                break;
++            }
++            if (fds[1].revents) break;
++            if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
++                say(s, kError, "Mtp ep0: the control endpoint closed");
++                break;
++            }
++            if (!(fds[0].revents & POLLIN)) continue;
++            usb_functionfs_event event;
++            ssize_t n = retry([&] { return ::read(s.control, &event, sizeof(event)); });
++            if (n < 0 && (errno == EIDRM || errno == EAGAIN)) continue;   // a setup the host dropped
++            if (n != static_cast<ssize_t>(sizeof(event))) {
++                say(s, kError, n < 0 ? std::string("Mtp ep0: event read failed: ") + strerror(errno)
++                                     : "Mtp ep0: short event read " + std::to_string(n));
++                break;
++            }
++            handleEvent(s, event);
++        }
++        std::lock_guard<std::mutex> g(s.lock);
++        s.exited = true;
++        s.cv.notify_all();
++    }
++
++    static void handleEvent(Shared& s, const usb_functionfs_event& event) {
++        switch (event.type) {
++            case FUNCTIONFS_SETUP:
++                handleSetup(s, event.u.setup);
++                break;
++            case FUNCTIONFS_DISABLE:
++            case FUNCTIONFS_UNBIND:
++                s.state.shutdown = true;
++                say(s, kInfo, event.type == FUNCTIONFS_DISABLE ? "Mtp ep0: function disabled"
++                                                               : "Mtp ep0: function unbound");
++                wake(s);
++                break;
++            case FUNCTIONFS_BIND:
++            case FUNCTIONFS_ENABLE:
++            case FUNCTIONFS_SUSPEND:
++            case FUNCTIONFS_RESUME: {
++                static const char* const names[] = {"bind", "unbind", "enable", "disable", "setup",
++                                                    "suspend", "resume"};
++                say(s, kInfo, std::string("Mtp ep0: ") + names[event.type]);
++                break;
++            }
++            default:
++                say(s, kError, "Mtp ep0: unknown event " + std::to_string(event.type));
++        }
++    }
++
++    // Every request gets its data or status stage, or a stall, before the next event is read.
++    static void handleSetup(Shared& s, const usb_ctrlrequest& setup) {
++        const auto start = std::chrono::steady_clock::now();
++        const Action action = classify(setup);
++        const uint16_t length = le16toh(setup.wLength);
++        const bool in = setup.bRequestType & USB_DIR_IN;
++        std::string answer;
++        bool ok = true;
++        switch (action) {
++            case Action::kCancel:
++            case Action::kReset: {
++                // The data stage (Cancel: the code and the TransactionID), or the status stage of a
++                // request without data. One byte more than wLength, so a read is never empty.
++                std::vector<uint8_t> data(length + 1u);
++                ssize_t n = retry([&] { return ::read(s.control, data.data(), data.size()); });
++                std::string note;
++                if (n != length) {
++                    ok = false;
++                    note = n < 0 ? std::string("data stage failed: ") + strerror(errno)
++                                 : "data stage got " + std::to_string(n) + " bytes";
++                }
++                uint32_t tid = 0;
++                if (action == Action::kCancel && n >= 6) {
++                    tid = data[2] | data[3] << 8 | data[4] << 16 | static_cast<uint32_t>(data[5]) << 24;
++                    uint16_t code = data[0] | data[1] << 8;
++                    if (code != kCancelCode) note = "cancel code 0x" + hex(code, 4);
++                }
++                // The host asked to cancel even if its data stage went wrong.
++                s.state.cancelTid = tid;
++                s.state.cancelPending = true;
++                wake(s);
++                answer = "cancel pending, transaction " + std::to_string(tid);
++                if (!note.empty()) answer += " (" + note + ")";
++                break;
++            }
++            case Action::kStatus: {
++                uint8_t reply[8];
++                uint16_t endpoints[2] = {0, 0};
++                bool deviceCanceled = false;
++                uint16_t code = kResponseOk;
++                if (s.state.cancelPending) {
++                    code = kResponseDeviceBusy;
++                } else if (s.state.deviceCanceled.exchange(false)) {
++                    code = kResponseTransactionCancelled;
++                    deviceCanceled = true;
++                    std::lock_guard<std::mutex> g(s.lock);
++                    if (!s.detached && s.endpoints) s.endpoints(endpoints);
++                }
++                size_t n = statusReply(reply, length, code, deviceCanceled ? endpoints : nullptr);
++                ssize_t w = retry([&] { return ::write(s.control, reply, n); });
++                ok = w == static_cast<ssize_t>(n);
++                answer = std::string(code == kResponseOk ? "OK" : code == kResponseDeviceBusy ? "Busy"
++                                                                                               : "Transaction_Cancelled") +
++                        (ok ? "" : std::string(", reply failed: ") + (w < 0 ? strerror(errno) : "short"));
++                break;
++            }
++            case Action::kStall: {
++                // f_fs stalls ep0 for a read on an IN request and a write on an OUT one (EL2HLT).
++                uint8_t byte = 0;
++                ssize_t r = in ? retry([&] { return ::read(s.control, &byte, 1); })
++                               : retry([&] { return ::write(s.control, &byte, 1); });
++                answer = r < 0 && errno != EL2HLT ? std::string("stall failed: ") + strerror(errno)
++                                                  : "stalled";
++                ok = !(r < 0 && errno != EL2HLT);
++                break;
++            }
++        }
++        const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(
++                std::chrono::steady_clock::now() - start).count();
++        say(s, ok ? kInfo : kError,
++            std::string("Mtp ep0: ") + actionName(action) + " bmRequestType=0x" + hex(setup.bRequestType, 2) +
++                    " bRequest=0x" + hex(setup.bRequest, 2) + " wValue=0x" + hex(le16toh(setup.wValue), 4) +
++                    " wIndex=" + std::to_string(le16toh(setup.wIndex)) + " wLength=" + std::to_string(length) +
++                    ": " + answer + " in " + std::to_string(ms) + " ms");
++    }
++
++    static std::string hex(unsigned value, int digits) {
++        char buf[16];
++        snprintf(buf, sizeof(buf), "%0*x", digits, value);
++        return buf;
++    }
++
++    std::shared_ptr<Shared> mShared;
++    std::thread mThread;
++};
++
++}  // namespace mtpep0
++}  // namespace android
+diff --git a/frameworks/av/media/mtp/MtpFfsHandle.cpp b/frameworks/av/media/mtp/MtpFfsHandle.cpp
+index 5d68890540d..317d09fd198 100644
+--- a/frameworks/av/media/mtp/MtpFfsHandle.cpp
++++ b/frameworks/av/media/mtp/MtpFfsHandle.cpp
+@@ -42,8 +42,6 @@ namespace {
+ constexpr unsigned AIO_BUFS_MAX = 128;
+ constexpr unsigned AIO_BUF_LEN = 16384;
+ 
+-constexpr unsigned FFS_NUM_EVENTS = 5;
+-
+ constexpr unsigned MAX_FILE_CHUNK_SIZE = AIO_BUFS_MAX * AIO_BUF_LEN;
+ 
+ constexpr uint32_t MAX_MTP_FILE_SIZE = 0xFFFFFFFF;
+@@ -53,15 +51,16 @@ constexpr int32_t POLL_TIMEOUT_MS = 500;
+ 
+ struct timespec ZERO_TIMEOUT = { 0, 0 };
+ 
+-struct mtp_device_status {
+-    uint16_t  wLength;
+-    uint16_t  wCode;
+-};
+-
+ } // anonymous namespace
+ 
+ namespace android {
+ 
++static_assert(mtpep0::kReqCancel == MTP_REQ_CANCEL && mtpep0::kReqReset == MTP_REQ_RESET &&
++        mtpep0::kReqGetDeviceStatus == MTP_REQ_GET_DEVICE_STATUS, "MTP class requests");
++static_assert(mtpep0::kResponseOk == MTP_RESPONSE_OK &&
++        mtpep0::kResponseDeviceBusy == MTP_RESPONSE_DEVICE_BUSY &&
++        mtpep0::kResponseTransactionCancelled == MTP_RESPONSE_TRANSACTION_CANCELLED, "MTP responses");
++
+ int MtpFfsHandle::getPacketSize(int ffs_fd) {
+     struct usb_endpoint_descriptor desc;
+     if (ioctl(ffs_fd, FUNCTIONFS_ENDPOINT_DESC, reinterpret_cast<unsigned long>(&desc))) {
+@@ -77,7 +76,9 @@ MtpFfsHandle::MtpFfsHandle(int controlFd) {
+     mBatchCancel = android::base::GetBoolProperty("sys.usb.mtp.batchcancel", false);
+ }
+ 
+-MtpFfsHandle::~MtpFfsHandle() {}
++MtpFfsHandle::~MtpFfsHandle() {
++    stopControlThread();
++}
+ 
+ void MtpFfsHandle::closeEndpoints() {
+     mIntr.reset();
+@@ -172,96 +173,45 @@ int MtpFfsHandle::write(const void* data, size_t len) {
+     return doAsync(const_cast<void*>(data), len, false, true);
+ }
+ 
+-int MtpFfsHandle::handleEvent() {
+-
+-    std::vector<usb_functionfs_event> events(FFS_NUM_EVENTS);
+-    usb_functionfs_event *event = events.data();
+-    int nbytes = TEMP_FAILURE_RETRY(::read(mControl, event,
+-                events.size() * sizeof(usb_functionfs_event)));
+-    if (nbytes == -1) {
+-        return -1;
+-    }
+-    int ret = 0;
+-    for (size_t n = nbytes / sizeof *event; n; --n, ++event) {
+-        switch (event->type) {
+-        case FUNCTIONFS_BIND:
+-        case FUNCTIONFS_ENABLE:
+-            ret = 0;
+-            errno = 0;
+-            break;
+-        case FUNCTIONFS_UNBIND:
+-        case FUNCTIONFS_DISABLE:
+-            errno = ESHUTDOWN;
+-            ret = -1;
+-            break;
+-        case FUNCTIONFS_SETUP:
+-            if (handleControlRequest(&event->u.setup) == -1)
+-                ret = -1;
+-            break;
+-        case FUNCTIONFS_SUSPEND:
+-        case FUNCTIONFS_RESUME:
+-            break;
+-        default:
+-            LOG(ERROR) << "Mtp Event " << event->type << " (unknown)";
+-        }
+-    }
+-    return ret;
+-}
+-
+-int MtpFfsHandle::handleControlRequest(const struct usb_ctrlrequest *setup) {
+-    uint8_t type = setup->bRequestType;
+-    uint8_t code = setup->bRequest;
+-    uint16_t length = setup->wLength;
+-    uint16_t index = setup->wIndex;
+-    uint16_t value = setup->wValue;
+-    std::vector<char> buf;
+-    buf.resize(length);
+-
+-    if (!(type & USB_DIR_IN)) {
+-        if (::read(mControl, buf.data(), length) != length) {
+-            PLOG(ERROR) << "Mtp error ctrlreq read data";
+-        }
+-    }
+-
+-    if ((type & USB_TYPE_MASK) == USB_TYPE_CLASS && index == 0 && value == 0) {
+-        switch(code) {
+-        case MTP_REQ_RESET:
+-        case MTP_REQ_CANCEL:
+-            errno = ECANCELED;
+-            return -1;
+-        //    break;
+-        case MTP_REQ_GET_DEVICE_STATUS:
+-        {
+-            if (length < sizeof(struct mtp_device_status) + 4) {
+-                errno = EINVAL;
+-                return -1;
+-            }
+-            struct mtp_device_status *st = reinterpret_cast<struct mtp_device_status*>(buf.data());
+-            st->wLength = htole16(sizeof(st));
+-            if (mCanceled) {
+-                st->wLength += 4;
+-                st->wCode = MTP_RESPONSE_TRANSACTION_CANCELLED;
+-                uint16_t *endpoints = reinterpret_cast<uint16_t*>(st + 1);
++// Thimsy: ep0 was read only here, in waitEvents, while the MTP thread was inside a USB transfer,
++// and the compat handle never read it: a class request that came while the thread waited for
++// storage (or at any time, in compat) was never answered, and on the RG Cube's dwc3 that stopped
++// the whole USB device (MtpFfsEp0.h). The control thread answers every request at once.
++void MtpFfsHandle::startControlThread(std::function<void()> wake) {
++    mIoEvent.reset(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK));
++    const int ioEvent = mIoEvent.get();
++    mEp0.start(mControl,
++            [ioEvent, wake] {
++                uint64_t one = 1;
++                if (ioEvent >= 0) (void)!::write(ioEvent, &one, sizeof(one));
++                if (wake) wake();
++            },
++            [](mtpep0::MtpEp0::Level level, const std::string& text) {
++                if (level == mtpep0::MtpEp0::kError) {
++                    LOG(ERROR) << text;
++                } else if (level == mtpep0::MtpEp0::kWarning) {
++                    LOG(WARNING) << text;
++                } else {
++                    LOG(INFO) << text;
++                }
++            },
++            [this](uint16_t endpoints[2]) {
+                 endpoints[0] = ioctl(mBulkIn, FUNCTIONFS_ENDPOINT_REVMAP);
+                 endpoints[1] = ioctl(mBulkOut, FUNCTIONFS_ENDPOINT_REVMAP);
+-                mCanceled = false;
+-            } else {
+-                st->wCode = MTP_RESPONSE_OK;
+-            }
+-            length = st->wLength;
+-            break;
+-        }
+-        default:
+-            LOG(ERROR) << "Unrecognized Mtp class request! " << code;
+-        }
+-    } else {
+-        LOG(ERROR) << "Unrecognized request type " << type;
+-    }
++            });
++}
+ 
+-    if (type & USB_DIR_IN) {
+-        if (::write(mControl, buf.data(), length) != length) {
+-            PLOG(ERROR) << "Mtp error ctrlreq write data";
+-        }
++void MtpFfsHandle::stopControlThread() {
++    mEp0.stop();
++}
++
++int MtpFfsHandle::controlStop() {
++    mtpep0::State& state = mEp0.state();
++    if (state.shutdown) return ESHUTDOWN;
++    uint32_t transaction = 0;
++    if (mtpep0::takeCancel(state, &transaction)) {
++        LOG(INFO) << "Mtp: the host canceled transaction " << transaction;
++        return ECANCELED;
+     }
+     return 0;
+ }
+@@ -287,12 +237,13 @@ int MtpFfsHandle::start(bool ptp) {
+         return -1;
+     }
+     mEventFd.reset(eventfd(0, EFD_NONBLOCK));
+-    mPollFds[0].fd = mControl;
++    // Thimsy: ep0 is the control thread's; the transfers wait for its notices instead.
++    startControlThread(nullptr);
++    mPollFds[0].fd = mIoEvent;
+     mPollFds[0].events = POLLIN;
+     mPollFds[1].fd = mEventFd;
+     mPollFds[1].events = POLLIN;
+ 
+-    mCanceled = false;
+     return 0;
+ }
+ 
+@@ -301,6 +252,7 @@ void MtpFfsHandle::close() {
+     std::unique_lock lk(m);
+     cv.wait_for(lk, timeout ,[this]{return child_threads==0;});
+ 
++    stopControlThread();
+     io_destroy(mCtx);
+     closeEndpoints();
+     closeConfig();
+@@ -319,8 +271,11 @@ int MtpFfsHandle::waitEvents(struct io_buffer *buf, int min_events, struct io_ev
+         }
+         if (mPollFds[0].revents & POLLIN) {
+             mPollFds[0].revents = 0;
+-            if (handleEvent() == -1) {
+-                error = errno;
++            // Thimsy: a host cancel or a disabled function, from the control thread.
++            uint64_t notices = 0;
++            (void)!::read(mIoEvent, &notices, sizeof(notices));
++            if (int stop = controlStop()) {
++                error = stop;
+             }
+         }
+         if (mPollFds[1].revents & POLLIN) {
+@@ -370,7 +325,7 @@ void MtpFfsHandle::cancelTransaction() {
+         PLOG(ERROR) << "Mtp stall failed on bulk in";
+     if (::write(mBulkOut, nullptr, 0) != -1 || errno != EBADMSG)
+         PLOG(ERROR) << "Mtp stall failed on bulk out";
+-    mCanceled = true;
++    mEp0.state().deviceCanceled = true;   // Thimsy: Get Device Status reports it (MtpFfsEp0.h)
+     errno = ECANCELED;
+ }
+ 
+diff --git a/frameworks/av/media/mtp/MtpFfsHandle.h b/frameworks/av/media/mtp/MtpFfsHandle.h
+index 51cdef0953c..3a7b560dca0 100644
+--- a/frameworks/av/media/mtp/MtpFfsHandle.h
++++ b/frameworks/av/media/mtp/MtpFfsHandle.h
+@@ -19,6 +19,7 @@
+ 
+ #include <android-base/properties.h>
+ #include <android-base/unique_fd.h>
++#include <functional>
+ #include <linux/aio_abi.h>
+ #include <mutex>
+ #include <sys/poll.h>
+@@ -27,6 +28,7 @@
+ #include <vector>
+ 
+ #include <IMtpHandle.h>
++#include "MtpFfsEp0.h"
+ 
+ namespace android {
+ 
+@@ -48,16 +50,21 @@ protected:
+     void closeConfig();
+     void closeEndpoints();
+     void advise(int fd);
+-    int handleControlRequest(const struct usb_ctrlrequest *request);
+     int doAsync(void* data, size_t len, bool read, bool zero_packet);
+-    int handleEvent();
+     void cancelTransaction();
+     void doSendEvent(mtp_event me);
+     bool openEndpoints(bool ptp);
+ 
++    // Thimsy: ep0 has a thread of its own for the handle's whole life (MtpFfsEp0.h), the only
++    // reader of mControl. WAKE runs (on that thread) when a host cancel or a disabled function
++    // comes; mIoEvent is signalled then too.
++    void startControlThread(std::function<void()> wake);
++    void stopControlThread();
++    // ESHUTDOWN once the function is disabled, ECANCELED once per host cancel (taking it), or 0.
++    int controlStop();
++
+     static int getPacketSize(int ffs_fd);
+ 
+-    bool mCanceled;
+     bool mBatchCancel;
+ 
+     std::mutex m;
+@@ -74,7 +81,9 @@ protected:
+     aio_context_t mCtx;
+ 
+     android::base::unique_fd mEventFd;
+-    struct pollfd mPollFds[2];
++    android::base::unique_fd mIoEvent;   // Thimsy: the control thread's notices, for waitEvents
++    struct pollfd mPollFds[2];           // Thimsy: mIoEvent and mEventFd (ep0 is not polled here)
++    mtpep0::MtpEp0 mEp0;
+ 
+     struct io_buffer mIobuf[NUM_IO_BUFS];
+ 
+diff --git a/frameworks/av/media/mtp/MtpServer.cpp b/frameworks/av/media/mtp/MtpServer.cpp
+index d917772192e..b2bbc050703 100644
+--- a/frameworks/av/media/mtp/MtpServer.cpp
++++ b/frameworks/av/media/mtp/MtpServer.cpp
+@@ -47,6 +47,19 @@
+ namespace android {
+ static const int SN_EVENT_LOG_ID = 0x534e4554;
+ 
++// Thimsy: a storage step on the MTP thread that took 500 ms or more is logged. While one runs the
++// host's transfer waits, unless the handle reads ahead (test 44: an exFAT create under dirsync
++// waited 5-10 s for the SD card's writeback). SINCE becomes now.
++static void logSlowStorage(const char* what, MtpObjectHandle handle,
++        std::chrono::steady_clock::time_point& since) {
++    auto now = std::chrono::steady_clock::now();
++    long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - since).count();
++    if (ms >= 500) {
++        ALOGW("slow storage: %s for handle %u took %lld ms", what, handle, ms);
++    }
++    since = now;
++}
++
+ static const MtpOperationCode kSupportedOperationCodes[] = {
+     MTP_OPERATION_GET_DEVICE_INFO,
+     MTP_OPERATION_OPEN_SESSION,
+@@ -1030,12 +1043,15 @@ MtpResponseCode MtpServer::doSendObjectInfo() {
+     }
+ 
+     if (format == MTP_FORMAT_ASSOCIATION) {
++        auto step = std::chrono::steady_clock::now();
+         int ret = makeFolder((const char *)path);
++        logSlowStorage("mkdir", handle, step);
+         if (ret)
+             return MTP_RESPONSE_GENERAL_ERROR;
+ 
+         // SendObject does not get sent for directories, so call endSendObject here instead
+         mDatabase->endSendObject(handle, MTP_RESPONSE_OK);
++        logSlowStorage("folder scan", handle, step);
+     }
+     mSendObjectFilePath = path;
+     // save the handle for the SendObject call, which should follow
+@@ -1207,6 +1223,7 @@ MtpResponseCode MtpServer::doSendObject() {
+     struct stat sstat = {};
+ 
+     auto start = std::chrono::steady_clock::now();
++    auto step = start;   // Thimsy: logSlowStorage
+ 
+     if (mSendObjectHandle == kInvalidObjectHandle) {
+         ALOGE("Expected SendObjectInfo before SendObject");
+@@ -1215,9 +1232,11 @@ MtpResponseCode MtpServer::doSendObject() {
+     }
+ 
+     // read the header, and possibly some data
++    errno = 0;
+     ret = mData.read(mHandle);
+     if (ret < MTP_CONTAINER_HEADER_SIZE) {
+-        result = MTP_RESPONSE_GENERAL_ERROR;
++        // Thimsy: a host cancel gets no response, as one during receiveFile.
++        result = errno == ECANCELED ? MTP_RESPONSE_TRANSACTION_CANCELLED : MTP_RESPONSE_GENERAL_ERROR;
+         goto done;
+     }
+     initialData = ret - MTP_CONTAINER_HEADER_SIZE;
+@@ -1231,20 +1250,32 @@ MtpResponseCode MtpServer::doSendObject() {
+         return result;
+     }
+ 
++    // Thimsy: the rest of the data phase may be read ahead now, while the create below waits for
++    // storage. A full first packet means more follows: the same length receiveFile reads below.
++    if (ret == MTP_BUFFER_SIZE) {
++        mHandle->readAhead(mSendObjectFileSize == 0xFFFFFFFF ? 0xFFFFFFFF
++                : static_cast<uint32_t>(mSendObjectFileSize - initialData));
++    }
++
+     mtp_file_range  mfr;
++    step = std::chrono::steady_clock::now();
+     mfr.fd = open(mSendObjectFilePath, O_RDWR | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR);
++    logSlowStorage("create", mSendObjectHandle, step);
+     if (mfr.fd < 0) {
+         result = MTP_RESPONSE_GENERAL_ERROR;
+         goto done;
+     }
+     fchown(mfr.fd, getuid(), FILE_GROUP);
++    logSlowStorage("fchown", mSendObjectHandle, step);
+     // set permissions
+     mask = umask(0);
+     fchmod(mfr.fd, FILE_PERM);
+     umask(mask);
++    logSlowStorage("fchmod", mSendObjectHandle, step);
+ 
+     if (initialData > 0) {
+         ret = write(mfr.fd, mData.getData(), initialData);
++        logSlowStorage("first write", mSendObjectHandle, step);
+     }
+ 
+     if (ret < 0) {
+@@ -1295,8 +1326,13 @@ MtpResponseCode MtpServer::doSendObject() {
+ done:
+     // reset so we don't attempt to send the data back
+     mData.reset();
++    // Thimsy: the data phase is over for the server; a handle drops what it read ahead and the
++    // server didn't take (a failed create), so the host's transfer still ends.
++    mHandle->endReadAhead();
+ 
++    step = std::chrono::steady_clock::now();
+     mDatabase->endSendObject(mSendObjectHandle, result == MTP_RESPONSE_OK);
++    logSlowStorage("scan", mSendObjectHandle, step);
+     mSendObjectHandle = kInvalidObjectHandle;
+     mSendObjectFormat = 0;
+     mSendObjectModifiedTime = 0;
+diff --git a/frameworks/av/media/mtp/MtpUsbReadAhead.h b/frameworks/av/media/mtp/MtpUsbReadAhead.h
+new file mode 100644
+index 00000000000..620e675e30b
+--- /dev/null
++++ b/frameworks/av/media/mtp/MtpUsbReadAhead.h
+@@ -0,0 +1,331 @@
++/*
++ * Thimsy: the bulk-out endpoint's reader for MtpFfsCompatHandle, on a thread of its own
++ * ("MtpUsbRd"). Kept apart from the handle so a host test can run it (thimsy-os
++ * tests/unit/test_mtp_ep0.py).
++ *
++ * The compat handle read the endpoint synchronously on the MTP thread, so no read was queued
++ * while that thread waited for storage. SendObject reads the first data packet, then creates the
++ * file: on the RG Cube's SD card (exFAT, dirsync) the create waited 5-10 s for the card's writeback
++ * in test 44, the host's data phase was NAKed all that time, Windows gave up on the transfer and
++ * the device stopped (MtpFfsEp0.h has the rest).
++ *
++ * ReadAhead issues the same reads the handle did, in the same order:
++ *  - On demand: a read(len) asks for min(piece, len) at a time, until LEN or a short packet, as
++ *    MtpFfsCompatHandle::readHandle did. Nothing is read that nobody asked for, so the request
++ *    sizes, the short packets and the zero-length packets are the ones the handle always saw.
++ *  - Ahead: after readAhead(length) (the rest of a data phase, after its first packet: 0xFFFFFFFF
++ *    up to a short packet) the thread reads that phase in min(piece, left) requests, exactly the
++ *    ones receiveFile asks for, while the MTP thread is busy, up to maxQueued bytes held.
++ *  - Dropping: after a host cancel, or when the server ends a data phase it didn't take (an open
++ *    that failed), what is held and the rest of the phase are read and dropped up to the next
++ *    command container, which is kept. The host then gets its answer instead of a stuck transfer.
++ * Errors (ESHUTDOWN when the function is disabled) are passed on in order.
++ *
++ * stop() leaves a read that never returns behind after 2 s, on its own shared state, instead of
++ * hanging the MTP thread.
++ */
++#pragma once
++
++#include <algorithm>
++#include <chrono>
++#include <condition_variable>
++#include <cstdint>
++#include <cstring>
++#include <deque>
++#include <functional>
++#include <memory>
++#include <mutex>
++#include <string>
++#include <thread>
++#include <vector>
++
++#include <errno.h>
++#include <pthread.h>
++#include <sys/types.h>
++#include <unistd.h>
++
++namespace android {
++namespace mtpusb {
++
++constexpr uint32_t kUntilShort = 0xFFFFFFFF;   // a data phase of 4 GiB or more: up to a short packet
++
++// An MTP command container, whole: the length field is the size read, the type is 1.
++inline bool isCommand(const char* data, size_t n) {
++    if (n < 12) return false;
++    const uint8_t* p = reinterpret_cast<const uint8_t*>(data);
++    const uint32_t length = p[0] | p[1] << 8 | p[2] << 16 | static_cast<uint32_t>(p[3]) << 24;
++    const uint16_t type = p[4] | p[5] << 8;
++    return length == n && type == 1;
++}
++
++class ReadAhead {
++public:
++    enum Level { kInfo, kWarning, kError };
++    using Log = std::function<void(Level, const std::string&)>;
++
++    // PIECE: the size of one read (the handle's mMaxRead). MAXQUEUED: the most held ahead.
++    ReadAhead(size_t piece, size_t maxQueued, Log log) : mShared(std::make_shared<Shared>()) {
++        mShared->piece = piece;
++        mShared->maxQueued = std::max(maxQueued, piece);
++        mShared->log = std::move(log);
++    }
++    ~ReadAhead() { stop(); }
++    ReadAhead(const ReadAhead&) = delete;
++    ReadAhead& operator=(const ReadAhead&) = delete;
++
++    void start() {
++        if (mThread.joinable()) return;
++        std::shared_ptr<Shared> shared = mShared;
++        mThread = std::thread([shared] { loop(*shared); });
++    }
++
++    // Ends the thread: true when joined; false when a read in flight never returned within WAIT
++    // (the thread is left behind and only touches its shared state).
++    bool stop(std::chrono::milliseconds wait = std::chrono::milliseconds(2000)) {
++        if (!mThread.joinable()) return true;
++        Shared& s = *mShared;
++        std::unique_lock<std::mutex> lk(s.lock);
++        s.stop = true;
++        s.want = 0;
++        s.ahead = 0;
++        s.dropping = false;
++        s.cv.notify_all();
++        if (s.cv.wait_for(lk, wait, [&s] { return s.exited; })) {
++            s.chunks.clear();
++            s.spare.clear();
++            s.queued = 0;
++            lk.unlock();
++            mThread.join();
++            return true;
++        }
++        lk.unlock();
++        mThread.detach();
++        say(s, kWarning, "Mtp: a USB read never returned; its thread is left behind");
++        return false;
++    }
++
++    // The MTP thread's read: LEN bytes, or fewer when a short packet ends the transfer; -1 and
++    // errno on an error. CHECK runs with the lock held before each wait (and wake() wakes it):
++    // 0 to go on, or an errno that ends the read; for ECANCELED what is held of the canceled
++    // transfer is dropped too.
++    int read(int fd, void* data, size_t len, const std::function<int()>& check) {
++        Shared& s = *mShared;
++        std::unique_lock<std::mutex> lk(s.lock);
++        s.fd = fd;
++        if (len == 0) return 0;
++        char* out = static_cast<char*>(data);
++        size_t total = 0;
++        while (true) {
++            if (int e = check ? check() : 0) {
++                s.want = 0;   // not wanted any more, if not yet issued
++                if (e == ECANCELED) dropLocked(s, true);
++                errno = e;
++                return -1;
++            }
++            if (s.chunks.empty()) {
++                if (!s.inFlight && s.ahead == 0 && !s.dropping && s.want == 0) {
++                    s.want = std::min(s.piece, len - total);
++                    s.cv.notify_all();
++                }
++                s.cv.wait(lk);
++                continue;
++            }
++            Chunk& c = s.chunks.front();
++            if (c.n < 0) {
++                // As the handle did: an error ends the read, and what it had read is lost.
++                const int err = c.err;
++                s.chunks.pop_front();
++                s.cv.notify_all();
++                errno = err;
++                return -1;
++            }
++            const size_t take = std::min(static_cast<size_t>(c.n) - c.off, len - total);
++            memcpy(out + total, c.buf.get() + c.off, take);
++            c.off += take;
++            total += take;
++            s.queued -= take;
++            if (c.off < static_cast<size_t>(c.n)) return total;   // LEN is full; the rest is the next read's
++            const bool ended = static_cast<size_t>(c.n) < c.req;   // a short or zero-length packet
++            recycle(s, std::move(c.buf));
++            s.chunks.pop_front();
++            s.cv.notify_all();
++            if (ended || total == len) return total;
++        }
++    }
++
++    // The rest of the data phase just started is LENGTH bytes (kUntilShort: up to a short packet).
++    void readAhead(int fd, uint32_t length) {
++        Shared& s = *mShared;
++        std::lock_guard<std::mutex> g(s.lock);
++        if (length == 0 || s.dropping) return;
++        s.fd = fd;
++        s.ahead = length == kUntilShort ? UINT64_MAX : length;
++        s.highWater = s.queued;
++        s.cv.notify_all();
++    }
++
++    // The server is done with the data phase. What it didn't take of it is dropped, and the rest
++    // read and dropped, up to the next command. Returns the most that was held ahead.
++    size_t endReadAhead(int fd) {
++        Shared& s = *mShared;
++        std::lock_guard<std::mutex> g(s.lock);
++        s.fd = fd;
++        if (s.ahead > 0 || !s.chunks.empty() || s.inFlight) dropLocked(s, false);
++        const size_t most = s.highWater;
++        s.highWater = s.queued;
++        return most;
++    }
++
++    // A host cancel the MTP thread took outside read() (in a write): drop what is held up to the
++    // next command, and stop reading ahead (the host stopped sending that data).
++    void canceled(int fd) {
++        Shared& s = *mShared;
++        std::lock_guard<std::mutex> g(s.lock);
++        s.fd = fd;
++        dropLocked(s, true);
++    }
++
++    // Another thread changed what CHECK sees.
++    void wake() {
++        Shared& s = *mShared;
++        { std::lock_guard<std::mutex> g(s.lock); }
++        s.cv.notify_all();
++    }
++
++private:
++    struct Chunk {
++        std::unique_ptr<char[]> buf;
++        ssize_t n;      // the read's result: bytes, or -1
++        int err;        // its errno when n is -1
++        size_t req;     // the size asked for: n < req means the transfer ended
++        size_t off;     // what the MTP thread took of it
++    };
++
++    struct Shared {
++        std::mutex lock;
++        std::condition_variable cv;   // the reader, the MTP thread and wake() all use it
++        std::deque<Chunk> chunks;
++        std::vector<std::unique_ptr<char[]>> spare;
++        size_t piece = 16384;
++        size_t maxQueued = 0;
++        Log log;
++        int fd = -1;
++        size_t queued = 0;        // bytes held and not yet taken
++        size_t highWater = 0;
++        uint64_t ahead = 0;       // the rest of the data phase to read ahead (UINT64_MAX: to a short packet)
++        size_t want = 0;          // one read the MTP thread asked for
++        bool inFlight = false;
++        bool dropping = false;    // read and drop up to the next command
++        uint64_t dropped = 0;
++        bool stop = false;
++        bool exited = false;
++    };
++
++    static constexpr size_t kSpareMax = 64;   // buffers kept for reuse (1 MiB of 16 KiB pieces)
++
++    static std::unique_ptr<char[]> takeBuffer(Shared& s) {
++        if (s.spare.empty()) return std::unique_ptr<char[]>(new char[s.piece]);
++        std::unique_ptr<char[]> buf = std::move(s.spare.back());
++        s.spare.pop_back();
++        return buf;
++    }
++
++    static void recycle(Shared& s, std::unique_ptr<char[]> buf) {
++        if (buf && s.spare.size() < kSpareMax) s.spare.push_back(std::move(buf));
++    }
++
++    static void say(Shared& s, Level level, const std::string& text) {
++        if (s.log) s.log(level, text);
++    }
++
++    static void doneDropping(Shared& s, const char* why) {
++        s.dropping = false;
++        if (s.dropped) {
++            say(s, kInfo, "Mtp: dropped " + std::to_string(s.dropped) + " bytes of an unfinished data phase " + why);
++        }
++        s.dropped = 0;
++    }
++
++    // Drops what is held up to a command container (kept with what follows it); with nothing like
++    // that held, keeps reading and dropping until one comes.
++    static void dropLocked(Shared& s, bool canceled) {
++        if (canceled) s.ahead = 0;
++        while (!s.chunks.empty()) {
++            Chunk& c = s.chunks.front();
++            if (c.n < 0 || (c.off == 0 && isCommand(c.buf.get(), c.n))) {
++                s.ahead = 0;
++                doneDropping(s, "before the next command");
++                return;
++            }
++            s.dropped += c.n - c.off;
++            s.queued -= c.n - c.off;
++            recycle(s, std::move(c.buf));
++            s.chunks.pop_front();
++        }
++        s.dropping = true;
++        s.cv.notify_all();
++    }
++
++    static void loop(Shared& s) {
++        pthread_setname_np(pthread_self(), "MtpUsbRd");
++        std::unique_lock<std::mutex> lk(s.lock);
++        while (true) {
++            s.cv.wait(lk, [&s] {
++                return s.stop || s.want > 0 || s.dropping ||
++                        (s.ahead > 0 && s.queued + s.piece <= s.maxQueued);
++            });
++            if (s.stop) break;
++            const bool ahead = s.ahead > 0;
++            const size_t req = ahead ? static_cast<size_t>(std::min<uint64_t>(s.piece, s.ahead))
++                                     : s.dropping ? s.piece : s.want;
++            s.want = 0;   // a read ahead serves a waiting read too
++            std::unique_ptr<char[]> buf = takeBuffer(s);
++            const int fd = s.fd;
++            s.inFlight = true;
++            lk.unlock();
++            ssize_t n;
++            do {
++                n = ::read(fd, buf.get(), req);
++            } while (n < 0 && errno == EINTR);
++            const int err = errno;
++            lk.lock();
++            s.inFlight = false;
++            if (s.stop) break;
++            if (n < 0) {
++                s.ahead = 0;
++                if (s.dropping) doneDropping(s, "before an error");
++                s.chunks.push_back({nullptr, -1, err, req, 0});
++                recycle(s, std::move(buf));
++            } else {
++                if (ahead) {
++                    if (static_cast<size_t>(n) < req) {
++                        s.ahead = 0;   // a short packet ended the phase
++                    } else if (s.ahead != UINT64_MAX) {
++                        s.ahead -= n;
++                    }
++                }
++                if (s.dropping && !isCommand(buf.get(), n)) {
++                    s.dropped += n;
++                    recycle(s, std::move(buf));
++                } else {
++                    if (s.dropping) {
++                        s.ahead = 0;
++                        doneDropping(s, "before the next command");
++                    }
++                    s.queued += n;
++                    s.highWater = std::max(s.highWater, s.queued);
++                    s.chunks.push_back({std::move(buf), n, 0, req, 0});
++                }
++            }
++            s.cv.notify_all();
++        }
++        s.exited = true;
++        s.cv.notify_all();
++    }
++
++    std::shared_ptr<Shared> mShared;
++    std::thread mThread;
++};
++
++}  // namespace mtpusb
++}  // namespace android
 diff --git a/frameworks/av/media/mtp/tests/MtpFfsHandleTest/MtpFfsHandle_test.cpp b/frameworks/av/media/mtp/tests/MtpFfsHandleTest/MtpFfsHandle_test.cpp
-index c9c9e62749f..c677a06335c 100644
+index c9c9e62749f..b1a43004793 100644
 --- a/frameworks/av/media/mtp/tests/MtpFfsHandleTest/MtpFfsHandle_test.cpp
 +++ b/frameworks/av/media/mtp/tests/MtpFfsHandleTest/MtpFfsHandle_test.cpp
-@@ -22,7 +22,12 @@
+@@ -17,12 +17,22 @@
+ 
+ #include <android-base/unique_fd.h>
+ #include <android-base/test_utils.h>
++#include <atomic>
++#include <chrono>
++#include <endian.h>
+ #include <fcntl.h>
+ #include <gtest/gtest.h>
++#include <linux/usb/functionfs.h>
  #include <memory>
  #include <random>
  #include <string>
@@ -452,12 +1763,35 @@ index c9c9e62749f..c677a06335c 100644
 +#include <sys/stat.h>
 +#include <sys/time.h>
 +#include <thread>
++#include <type_traits>
  #include <unistd.h>
 +#include <vector>
  #include <log/log.h>
  
  #include "MtpDescriptors.h"
-@@ -90,11 +95,123 @@ protected:
+@@ -62,11 +72,19 @@ protected:
+ 
+     TemporaryFile dummy_file;
+ 
+-    MtpFfsHandleTest() {
++    // Thimsy: CONTROLSOCKET makes ep0 a SOCK_SEQPACKET pair instead of a pipe: the test sends
++    // usb_functionfs_event records and data stages, and receives what the handle answers.
++    explicit MtpFfsHandleTest(bool controlSocket = false) {
+         int fd[2];
+         handle = std::make_unique<T>(-1);
+ 
+-        EXPECT_EQ(pipe(fd), 0);
++        if (controlSocket) {
++            EXPECT_EQ(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, fd), 0);
++            struct timeval timeout = {5, 0};
++            EXPECT_EQ(setsockopt(fd[0], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)), 0);
++        } else {
++            EXPECT_EQ(pipe(fd), 0);
++        }
+         control.reset(fd[0]);
+         handle->mControl.reset(fd[1]);
+ 
+@@ -90,11 +108,465 @@ protected:
      ~MtpFfsHandleTest() {
          handle->close();
      }
@@ -468,13 +1802,19 @@ index c9c9e62749f..c677a06335c 100644
 +    // zero-length packet, as on FunctionFS. Both ends time out after 10 s, so a
 +    // handle that stops reading early, or waits for a record that never comes,
 +    // fails the test instead of hanging it.
-+    void useRecordBulkOut() {
++    // Thimsy: SENDBUFFER (bytes) limits what the host side gets ahead of the handle's reads, as
++    // a NAKed endpoint does; SENDTIMEOUTMS is how long it waits for one record to be taken.
++    void useRecordBulkOut(int sendBuffer = 0, int sendTimeoutMs = 10000) {
 +        int fd[2];
 +        ASSERT_EQ(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, fd), 0);
 +        bulk_out.reset(fd[1]);
 +        handle->mBulkOut.reset(fd[0]);
 +        struct timeval timeout = {10, 0};
-+        ASSERT_EQ(setsockopt(fd[1], SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)), 0);
++        struct timeval sendTimeout = {sendTimeoutMs / 1000, (sendTimeoutMs % 1000) * 1000};
++        if (sendBuffer) {
++            ASSERT_EQ(setsockopt(fd[1], SOL_SOCKET, SO_SNDBUF, &sendBuffer, sizeof(sendBuffer)), 0);
++        }
++        ASSERT_EQ(setsockopt(fd[1], SOL_SOCKET, SO_SNDTIMEO, &sendTimeout, sizeof(sendTimeout)), 0);
 +        ASSERT_EQ(setsockopt(fd[0], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)), 0);
 +    }
  };
@@ -530,14 +1870,19 @@ index c9c9e62749f..c677a06335c 100644
 +        EXPECT_EQ(pread(this->dummy_file.fd, got.data(), got.size(), 0),
 +                static_cast<ssize_t>(data.size()));
 +        EXPECT_TRUE(got == data);
++        // Thimsy: as MtpServer::doSendObject ends; nothing of the next transfer is dropped.
++        this->handle->endReadAhead();
 +        char next[PIECE];
 +        EXPECT_EQ(this->handle->read(next, sizeof(next)), 1);
 +        EXPECT_EQ(next[0], 'N');
 +    }
 +
-+    void receive(uint32_t length) {
++    // Thimsy: AHEAD tells the handle the length first, as MtpServer::doSendObject does, so the
++    // data is read ahead (MtpUsbReadAhead.h) in the same requests.
++    void receive(uint32_t length, bool ahead = false) {
 +        this->useRecordBulkOut();
 +        startHost();
++        if (ahead) this->handle->readAhead(length);
 +        mtp_file_range mfr;
 +        mfr.offset = 0;
 +        mfr.length = length;
@@ -576,6 +1921,337 @@ index c9c9e62749f..c677a06335c 100644
 +TYPED_TEST(MtpFfsHandleLargeFileTest, testReceiveFileKnownLengthZeroPacket) {
 +    this->makeData(this->CHUNK + 2 * this->PIECE);
 +    this->receive(this->data.size());
++}
++
++// Thimsy: the same four, read ahead (build 45).
++TYPED_TEST(MtpFfsHandleLargeFileTest, testReadAheadOver4GShortTail) {
++    this->makeData(2 * this->CHUNK + 3 * this->PIECE + 1000);
++    this->receive(0xFFFFFFFF, true);
++}
++
++TYPED_TEST(MtpFfsHandleLargeFileTest, testReadAheadOver4GEndsOnReadBoundary) {
++    this->makeData(2 * this->CHUNK + 5 * this->PIECE);
++    this->receive(0xFFFFFFFF, true);
++}
++
++TYPED_TEST(MtpFfsHandleLargeFileTest, testReadAheadOver4GEndsOnChunkBoundary) {
++    this->makeData(2 * this->CHUNK);
++    this->receive(0xFFFFFFFF, true);
++}
++
++TYPED_TEST(MtpFfsHandleLargeFileTest, testReadAheadKnownLengthZeroPacket) {
++    this->makeData(this->CHUNK + 2 * this->PIECE);
++    this->receive(this->data.size(), true);
++}
++
++// A size whose last read is not a whole number of pieces, on a packet boundary (test 44's
++// f0473 and f1302: size + 12 a multiple of 512).
++TYPED_TEST(MtpFfsHandleLargeFileTest, testReadAheadKnownLengthPacketBoundaryTail) {
++    this->makeData(3 * this->PIECE + 1536);
++    this->receive(this->data.size(), true);
++}
++
++// Thimsy: ep0 and the bulk-out endpoint while the MTP thread waits for storage (build 45). In
++// test 44 a copy to the RG Cube's SD card stopped the whole USB device: SendObject's create took
++// 5-10 s (exFAT, dirsync), no read was queued meanwhile, the host gave up on the transfer, and
++// the control request it then sent was never answered.
++template <class T>
++class MtpFfsHandleEp0Test : public MtpFfsHandleTest<T> {
++protected:
++    static constexpr int PIECE = 16384;
++
++    MtpFfsHandleEp0Test() : MtpFfsHandleTest<T>(true) {}
++
++    void sendSetup(uint8_t type, uint8_t request, uint16_t length) {
++        usb_functionfs_event event = {};
++        event.type = FUNCTIONFS_SETUP;
++        event.u.setup.bRequestType = type;
++        event.u.setup.bRequest = request;
++        event.u.setup.wLength = htole16(length);
++        ASSERT_EQ(send(this->control, &event, sizeof(event), MSG_NOSIGNAL),
++                static_cast<ssize_t>(sizeof(event)));
++    }
++
++    void sendEvent(uint8_t type) {
++        usb_functionfs_event event = {};
++        event.type = type;
++        ASSERT_EQ(send(this->control, &event, sizeof(event), MSG_NOSIGNAL),
++                static_cast<ssize_t>(sizeof(event)));
++    }
++
++    // Get Device Status: the reply's wCode, or -1. It must come within 500 ms.
++    int deviceStatus(uint16_t length = 4) {
++        sendSetup(USB_DIR_IN | USB_TYPE_CLASS | USB_RECIP_INTERFACE, 0x67, length);
++        uint8_t reply[16] = {};
++        auto start = std::chrono::steady_clock::now();
++        ssize_t n = recv(this->control, reply, sizeof(reply), 0);
++        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
++                std::chrono::steady_clock::now() - start).count();
++        EXPECT_LT(ms, 500);
++        EXPECT_EQ(n, std::min<ssize_t>(length, 4));
++        if (n != 4) return -1;
++        EXPECT_EQ(reply[0], 4);
++        EXPECT_EQ(reply[1], 0);
++        return reply[2] | reply[3] << 8;
++    }
++
++    void cancel(uint32_t transaction) {
++        sendSetup(USB_DIR_OUT | USB_TYPE_CLASS | USB_RECIP_INTERFACE, 0x64, 6);
++        uint8_t data[6] = {0x01, 0x40, static_cast<uint8_t>(transaction),
++                static_cast<uint8_t>(transaction >> 8), static_cast<uint8_t>(transaction >> 16),
++                static_cast<uint8_t>(transaction >> 24)};
++        ASSERT_EQ(send(this->control, data, sizeof(data), MSG_NOSIGNAL), 6);
++    }
++
++    // A 12-byte command container (type 1) on the bulk-out endpoint.
++    void sendCommand(uint16_t code) {
++        uint8_t command[12] = {12, 0, 0, 0, 1, 0, static_cast<uint8_t>(code),
++                static_cast<uint8_t>(code >> 8), 9, 0, 0, 0};
++        ASSERT_EQ(write(this->bulk_out, command, sizeof(command)), 12);
++    }
++
++    // The kernel AIO handle's read completes only with data waiting (it can't read a pipe
++    // asynchronously); the compat handle's read ends before it asks for any.
++    void dataForAio() {
++        if (std::is_same<T, MtpFfsHandle>::value) {
++            EXPECT_EQ(write(this->bulk_out, "x", 1), 1);
++        }
++    }
++
++    // A read the host cancels: ECANCELED. The compat handle then reads and drops up to the next
++    // command, which ends its read in flight.
++    void expectCanceledRead() {
++        dataForAio();
++        char buf[512];
++        errno = 0;
++        EXPECT_EQ(this->handle->read(buf, sizeof(buf)), -1);
++        EXPECT_EQ(errno, ECANCELED);
++    }
++};
++
++TYPED_TEST_CASE(MtpFfsHandleEp0Test, mtpHandles);
++
++TYPED_TEST(MtpFfsHandleEp0Test, testGetDeviceStatusAnswered) {
++    EXPECT_EQ(this->deviceStatus(), 0x2001);
++    // Cut to the host's wLength; never more than the 4 bytes of status.
++    this->sendSetup(USB_DIR_IN | USB_TYPE_CLASS | USB_RECIP_INTERFACE, 0x67, 2);
++    uint8_t reply[16];
++    EXPECT_EQ(recv(this->control, reply, sizeof(reply), 0), 2);
++    EXPECT_EQ(reply[0], 4);
++    EXPECT_EQ(this->deviceStatus(64), 0x2001);
++}
++
++// Busy until the MTP thread takes the cancel (its read ends with ECANCELED), then OK.
++TYPED_TEST(MtpFfsHandleEp0Test, testCancelBusyUntilTaken) {
++    this->cancel(7);
++    EXPECT_EQ(this->deviceStatus(), 0x2019);
++    EXPECT_EQ(this->deviceStatus(), 0x2019);
++    this->expectCanceledRead();
++    EXPECT_EQ(this->deviceStatus(), 0x2001);
++    this->sendCommand(0x1001);
++}
++
++TYPED_TEST(MtpFfsHandleEp0Test, testDeviceResetCancels) {
++    this->sendSetup(USB_DIR_OUT | USB_TYPE_CLASS | USB_RECIP_INTERFACE, 0x66, 0);
++    ASSERT_EQ(send(this->control, "", 0, MSG_NOSIGNAL), 0);   // the status stage
++    EXPECT_EQ(this->deviceStatus(), 0x2019);
++    this->expectCanceledRead();
++    EXPECT_EQ(this->deviceStatus(), 0x2001);
++    this->sendCommand(0x1001);
++}
++
++// Anything else is stalled at once (here: a read for an IN request, a one-byte write for an OUT
++// one), never left open, and cancels nothing.
++TYPED_TEST(MtpFfsHandleEp0Test, testOtherRequestsStalled) {
++    this->sendSetup(USB_DIR_IN | USB_TYPE_VENDOR | USB_RECIP_INTERFACE, 0x01, 8);
++    ASSERT_EQ(send(this->control, "", 0, MSG_NOSIGNAL), 0);   // taken by the stalling read
++    this->sendSetup(USB_DIR_IN | USB_TYPE_CLASS | USB_RECIP_INTERFACE, 0x64, 6);   // Cancel as IN
++    ASSERT_EQ(send(this->control, "", 0, MSG_NOSIGNAL), 0);
++    this->sendSetup(USB_DIR_OUT | USB_TYPE_VENDOR | USB_RECIP_INTERFACE, 0x02, 3);
++    uint8_t reply[16];
++    EXPECT_EQ(recv(this->control, reply, sizeof(reply), 0), 1);   // the stalling write
++    this->sendSetup(USB_DIR_OUT | USB_TYPE_CLASS | USB_RECIP_INTERFACE, 0x67, 0);   // Status as OUT
++    EXPECT_EQ(recv(this->control, reply, sizeof(reply), 0), 1);
++    EXPECT_EQ(this->deviceStatus(), 0x2001);
++}
++
++TYPED_TEST(MtpFfsHandleEp0Test, testDisabledFunctionEndsTheSession) {
++    this->sendEvent(FUNCTIONFS_ENABLE);
++    this->sendEvent(FUNCTIONFS_DISABLE);
++    EXPECT_EQ(this->deviceStatus(), 0x2001);   // the events before it were handled
++    this->dataForAio();
++    char buf[512];
++    errno = 0;
++    EXPECT_EQ(this->handle->read(buf, sizeof(buf)), -1);
++    EXPECT_EQ(errno, ESHUTDOWN);
++}
++
++// The compat handle (sys.usb.ffs.aio_compat, the RG Cube): reads made by its read-ahead thread.
++template <class T>
++class MtpFfsHandleStallTest : public MtpFfsHandleEp0Test<T> {
++protected:
++    static constexpr int PIECE = 16384;
++    static constexpr int FIRST = PIECE - 12;   // the object's bytes in the first packet
++
++    std::vector<char> data;
++    std::thread host;
++    std::atomic<bool> hostDone{false};
++    std::atomic<bool> hostFailed{false};
++
++    ~MtpFfsHandleStallTest() {
++        if (host.joinable()) host.join();
++    }
++
++    void makeData(size_t size) {
++        data.resize(size);
++        std::mt19937 gen(size);
++        for (auto& c : data) c = static_cast<char>(gen());
++    }
++
++    // The host's SendObject data phase: a header and the object, in PIECE records; it stops after
++    // STOPAFTER bytes of the object. A record not taken within 1 s fails it (a host that gives up).
++    void startHost(size_t stopAfter = SIZE_MAX) {
++        this->useRecordBulkOut(32768, 1000);
++        int fd = this->bulk_out;
++        host = std::thread([this, fd, stopAfter] {
++            std::vector<char> phase(12 + data.size());
++            uint32_t length = phase.size();
++            memcpy(phase.data(), &length, 4);
++            phase[4] = 2;   // a data container
++            memcpy(phase.data() + 12, data.data(), data.size());
++            size_t end = std::min(phase.size(), stopAfter == SIZE_MAX ? SIZE_MAX : 12 + stopAfter);
++            for (size_t sent = 0; sent < end;) {
++                size_t n = std::min(static_cast<size_t>(PIECE), phase.size() - sent);
++                if (send(fd, phase.data() + sent, n, MSG_NOSIGNAL) != static_cast<ssize_t>(n)) {
++                    hostFailed = true;
++                    return;
++                }
++                sent += n;
++            }
++            if (end == phase.size() && phase.size() % 512 == 0) {
++                (void)send(fd, phase.data(), 0, MSG_NOSIGNAL);
++            }
++            hostDone = true;
++        });
++    }
++
++    // The first packet, then what MtpServer::doSendObject does before the create.
++    void readFirstPacket(bool ahead) {
++        std::vector<char> first(PIECE);
++        ASSERT_EQ(this->handle->read(first.data(), PIECE), PIECE);
++        ASSERT_EQ(write(this->dummy_file.fd, first.data() + 12, FIRST), FIRST);
++        if (ahead) this->handle->readAhead(data.size() - FIRST);
++    }
++
++    // The MTP thread waits for storage (the create) for MS, while the host and ep0 go on.
++    void storageBusy(int ms) {
++        std::this_thread::sleep_for(std::chrono::milliseconds(ms));
++    }
++
++    int receiveRest() {
++        mtp_file_range mfr;
++        mfr.offset = FIRST;
++        mfr.length = data.size() - FIRST;
++        mfr.fd = this->dummy_file.fd;
++        mfr.command = 0;
++        mfr.transaction_id = 0;
++        return this->handle->receiveFile(mfr, false);
++    }
++
++    void expectFile() {
++        struct stat st;
++        ASSERT_EQ(fstat(this->dummy_file.fd, &st), 0);
++        EXPECT_EQ(st.st_size, static_cast<off_t>(data.size()));
++        std::vector<char> got(data.size());
++        EXPECT_EQ(pread(this->dummy_file.fd, got.data(), got.size(), 0),
++                static_cast<ssize_t>(data.size()));
++        EXPECT_TRUE(got == data);
++    }
++};
++
++TYPED_TEST_CASE(MtpFfsHandleStallTest, compatHandles);
++
++// The model: without the read-ahead, the host's data waits for the MTP thread and the host gives
++// up during a 2 s create.
++TYPED_TEST(MtpFfsHandleStallTest, testWithoutReadAheadTheHostWaits) {
++    this->makeData(1048576 + 1000);
++    this->startHost();
++    this->readFirstPacket(false);
++    this->storageBusy(2000);
++    this->host.join();
++    EXPECT_TRUE(this->hostFailed);
++    EXPECT_FALSE(this->hostDone);
++}
++
++// With it, the whole data phase is taken while the create waits, Get Device Status is answered
++// meanwhile, and the file arrives whole.
++TYPED_TEST(MtpFfsHandleStallTest, testReadAheadWhileStorageIsBusy) {
++    this->makeData(1048576 + 1000);
++    this->startHost();
++    this->readFirstPacket(true);
++    EXPECT_EQ(this->deviceStatus(), 0x2001);
++    this->storageBusy(2000);
++    this->host.join();
++    EXPECT_TRUE(this->hostDone);
++    EXPECT_FALSE(this->hostFailed);
++    EXPECT_EQ(this->receiveRest(), 0);
++    this->expectFile();
++    this->handle->endReadAhead();
++    this->sendCommand(0x1001);
++    char buf[512];
++    EXPECT_EQ(this->handle->read(buf, sizeof(buf)), 12);
++}
++
++// A host that cancels while the create waits: Busy at once, the transfer ends with ECANCELED,
++// then OK, and the next command arrives with the canceled transfer's data dropped.
++TYPED_TEST(MtpFfsHandleStallTest, testCancelWhileStorageIsBusy) {
++    this->makeData(1048576 + 1000);
++    this->startHost(200000);
++    this->readFirstPacket(true);
++    this->host.join();
++    this->cancel(42);
++    EXPECT_EQ(this->deviceStatus(), 0x2019);
++    this->storageBusy(500);
++    errno = 0;
++    EXPECT_EQ(this->receiveRest(), -1);
++    EXPECT_EQ(errno, ECANCELED);
++    EXPECT_EQ(this->deviceStatus(), 0x2001);
++    this->handle->endReadAhead();
++    this->sendCommand(0x1002);
++    char buf[512];
++    EXPECT_EQ(this->handle->read(buf, sizeof(buf)), 12);
++    EXPECT_EQ(buf[6], 0x02);
++    EXPECT_EQ(buf[7], 0x10);
++}
++
++// The server gave up on the object (a failed create): the rest of the data phase is still taken
++// and dropped, so the host's transfer ends, and the next command comes through.
++TYPED_TEST(MtpFfsHandleStallTest, testUntakenDataPhaseIsDrained) {
++    this->makeData(4 * 1048576);
++    this->startHost();
++    this->readFirstPacket(true);
++    this->handle->endReadAhead();
++    this->host.join();
++    EXPECT_TRUE(this->hostDone);
++    this->sendCommand(0x1003);
++    char buf[512];
++    EXPECT_EQ(this->handle->read(buf, sizeof(buf)), 12);
++    EXPECT_EQ(buf[6], 0x03);
++}
++
++// A read waiting for the host ends when the function is disabled (an unplug).
++TYPED_TEST(MtpFfsHandleStallTest, testDisableEndsAWaitingRead) {
++    this->useRecordBulkOut();
++    std::thread unplug([this] {
++        std::this_thread::sleep_for(std::chrono::milliseconds(300));
++        this->sendEvent(FUNCTIONFS_DISABLE);
++    });
++    char buf[512];
++    errno = 0;
++    EXPECT_EQ(this->handle->read(buf, sizeof(buf)), -1);
++    EXPECT_EQ(errno, ESHUTDOWN);
++    unplug.join();
++    this->sendCommand(0x1004);   // ends the read still in flight, so close() joins at once
 +}
 +
  TYPED_TEST(MtpFfsHandleTest, testMtpControl) {

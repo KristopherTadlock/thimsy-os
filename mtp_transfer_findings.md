@@ -113,12 +113,89 @@ empty record as the zero-length packet): a short tail after two full chunks,
 an end on a read boundary, an end on a chunk boundary, and a known length
 that ends on a packet boundary.
 
+## Bug 3 (test 44): a slow create stops the whole USB device
+
+Build 44 (direct card access) still stopped on the SD card: 1500 small files
+(2-400 kB in 15 nested folders) stopped after 52. The 4 s samples showed
+`MtpServer` in D state in `__sync_dirty_buffer` for 5-10 s (Writeback about
+8.6 MB), then waiting in `ffs_epfile_io` with nothing arriving; the card idle,
+the UDC still configured, no log line. USB adb stopped answering 20-50 s
+later. At the unplug: "End Transfer command timeout" on ep1in, ep1out, ep2in,
+ep2out and ep3in (adb's endpoints too), then "failed to stop controller".
+Test 43's two card stalls (through FUSE) ended the same way. Internal storage
+(f2fs through FUSE) ran 1500 files, 12 x 150 MB and 4.5 GB without a stall.
+
+What the code says (the AOSP tree, and Linux 5.4 f_fs, composite and dwc3;
+the Cube runs vendor 5.4.233):
+
+- SendObject reads the first data packet (16 KiB: the header and 16372
+  bytes), then creates the file. On the card that is exFAT with dirsync: about
+  7-9 synchronous metadata writes, which waited behind the card's writeback.
+  The compat handle reads the endpoint only when the MTP thread asks, so the
+  host's data phase was NAKed for those seconds. Afterwards the 16372 bytes
+  were written and three more 16 KiB reads arrived, then nothing.
+- The compat handle never reads the MTP ep0 (only MtpFfsHandle's waitEvents
+  did, inside a transfer). f_fs passes a class request for the MTP interface
+  (Cancel, Device Reset, Get Device Status) to ep0 as an event and leaves the
+  control transfer open until userspace answers; nothing times it out.
+- dwc3 arms EP0 for the next SETUP only after a status stage or a stall.
+  Upstream says a SETUP that arrives but cannot be taken stops the controller
+  from processing End Transfer on any endpoint (gadget.c in 6.1 and 6.6; 5.4
+  has neither fix). That is the unplug signature exactly; the clean unplugs in
+  earlier logs have none of it. "request ... was not queued to ep0out" is
+  f_fs unbind noise.
+- So: the host gave up on the stalled transfer and went to EP0, the request
+  was never answered, a later SETUP had nowhere to go, and the controller
+  stopped. How adb's bulk-out died is inference (one receive FIFO shared by
+  all OUT endpoints and SETUPs); no reset or disable reached the gadget before
+  the unplug. Which request Windows sent was not recorded (a USB capture, or
+  build 45's ep0 log).
+
+**Fix (build 45):**
+
+- **ep0 has a thread of its own** (`MtpEp0`, MtpFfsEp0.h) in both FunctionFS
+  handles, from `start()` to `close()`, the only reader of ep0. Cancel and
+  Device Reset take their data or status stage at once and leave a cancel for
+  the MTP thread, whose next USB read or write ends with ECANCELED (the
+  partial file is deleted and no response sent, as before). Get Device Status
+  answers 4 bytes: Busy until the MTP thread has taken the cancel, then OK
+  (the old answer needed wLength 8 and sent wLength 8). Anything else is
+  stalled. DISABLE and UNBIND end the session. Each request is logged with
+  its answer and the time it took.
+- **The compat handle reads ahead** (`MtpUsbRd`, MtpUsbReadAhead.h): one
+  thread makes the bulk-out reads, in the sizes and order the handle made
+  them, so short and zero-length packets end transfers where they did.
+  SendObject tells the handle the rest of the data phase right after the first
+  packet; the thread reads it, up to 32 MiB, while the create and the disk
+  writes wait, so storage does not hold the host up. After a cancel, what was
+  read of the canceled transfer is dropped up to the next command container. A
+  data phase SendObject did not take (a failed create) is read and dropped, so
+  the host gets its error response instead of a stuck transfer. The endpoint
+  is opened non-blocking, so a read on a disabled endpoint fails instead of
+  waiting for the next host.
+- Storage steps of 500 ms or more on the MTP thread are logged ("slow
+  storage: ...").
+- Writes to the PC stay synchronous: a host that cancels a copy to the PC and
+  stops reading can leave MTP in its write, but ep0 is answered and USB adb
+  carries on. The card's dirsync is unchanged (OWNER_DECISIONS_45.md,
+  mtpjam-4). `sys.usb.ffs.aio_compat` stays true (mtpjam-1).
+
+Tests: AOSP's MtpFfsHandle_test gets ep0 cases (status, cancel, reset,
+stalls, disable; ep0 as a SOCK_SEQPACKET pair) for both handles, and
+storage-stall cases for the compat handle: a host with a small send buffer
+that gives up after 1 s does so without the read-ahead and finishes its whole
+data phase during a 2 s create with it; a cancel during the create; an
+untaken data phase; an unplug during a read. The large-file cases also run
+with the read-ahead. They pass on the host (54 tests). The two headers have a
+host test of their own (tests/unit/test_mtp_ep0.py).
+
 ## Not in build 44
 
 - The compat handle's missing control-endpoint handling and read timeout, a
   deeper OUT queue, or `sys.usb.ffs.aio_compat=false`. Only if test 44 still
   stalls, or a USB capture shows Windows sending Cancel or Get Device Status
-  that goes unanswered.
+  that goes unanswered. (Test 44 stalled: build 45 adds the control thread
+  and the read-ahead, "Bug 3" above.)
 - Internal storage on its own mount (media_rw plus ACLs or umask, or MTP in
   the media module).
 - MediaStore scans off the MTP thread: each finished file still waits for a
