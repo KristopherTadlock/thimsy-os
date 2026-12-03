@@ -168,11 +168,17 @@ the Cube runs vendor 5.4.233):
   SendObject tells the handle the rest of the data phase right after the first
   packet; the thread reads it, up to 32 MiB, while the create and the disk
   writes wait, so storage does not hold the host up. After a cancel, what was
-  read of the canceled transfer is dropped up to the next command container. A
-  data phase SendObject did not take (a failed create) is read and dropped, so
-  the host gets its error response instead of a stuck transfer. The endpoint
-  is opened non-blocking, so a read on a disabled endpoint fails instead of
-  waiting for the next host.
+  read of the canceled transfer is dropped up to the next command container.
+  A host that aborts a transfer part-way leaves whole packets of it in the
+  read in flight, and its next command (one short packet) ends that same
+  read: a read that ends in a whole command on a packet boundary keeps the
+  command. A data phase SendObject did not take (a failed create) is read and
+  dropped, so the host gets its error response instead of a stuck transfer.
+  The endpoint is opened non-blocking, so a read on a disabled endpoint fails
+  instead of waiting for the next host; an EAGAIN while the endpoint is up
+  (another read holds its lock) is waited out. close() interrupts a read in
+  flight with SIGURG, so f_fs dequeues it and none is left for the next
+  session.
 - Storage steps of 500 ms or more on the MTP thread are logged ("slow
   storage: ...").
 - Writes to the PC stay synchronous: a host that cancels a copy to the PC and

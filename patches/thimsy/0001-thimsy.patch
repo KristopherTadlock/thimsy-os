@@ -404,7 +404,7 @@ index 0435e826e7a..c46b7254a90 100644
      virtual int start(bool ptp) = 0;
  
 diff --git a/frameworks/av/media/mtp/MtpFfsCompatHandle.cpp b/frameworks/av/media/mtp/MtpFfsCompatHandle.cpp
-index d2b342c7e56..f84ab407f75 100644
+index d2b342c7e56..8c8b691deb8 100644
 --- a/frameworks/av/media/mtp/MtpFfsCompatHandle.cpp
 +++ b/frameworks/av/media/mtp/MtpFfsCompatHandle.cpp
 @@ -57,6 +57,12 @@ constexpr unsigned int MAX_MTP_FILE_SIZE = 0xFFFFFFFF;
@@ -444,7 +444,7 @@ index d2b342c7e56..f84ab407f75 100644
          int write_len = std::min(mMaxWrite, len);
          int n = TEMP_FAILURE_RETRY(::write(fd, buf, write_len));
  
-@@ -90,26 +106,74 @@ int MtpFfsCompatHandle::writeHandle(int fd, const void* data, size_t len) {
+@@ -90,26 +106,85 @@ int MtpFfsCompatHandle::writeHandle(int fd, const void* data, size_t len) {
      return ret;
  }
  
@@ -473,7 +473,8 @@ index d2b342c7e56..f84ab407f75 100644
 +    }
 +    int ret = mReadAhead->read(fd, data, len, [this] { return controlStop(); });
 +    if (ret < 0) {
-+        // The endpoint opened non-blocking (start) answers EAGAIN once the function is disabled.
++        // The endpoint opened non-blocking (start) answers EAGAIN once the function is disabled
++        // (the read-ahead waits out the other EAGAIN, a read that holds the endpoint).
 +        if (errno == EAGAIN) errno = ESHUTDOWN;
 +        if (errno != ECANCELED) PLOG(ERROR) << "read ERROR: fd = " << fd << ", n = " << ret;
      }
@@ -505,6 +506,16 @@ index d2b342c7e56..f84ab407f75 100644
 +                    LOG(INFO) << text;
 +                }
 +            });
++    // close() interrupts a read still in flight, so f_fs dequeues it: a read left on the endpoint
++    // would hold the endpoint's lock and take the next session's first packet. SIGURG does nothing
++    // by default and nothing else in the process uses it.
++    mReadAhead->setInterruptSignal(SIGURG);
++    // A non-blocking read also fails with EAGAIN while another read holds the endpoint's lock;
++    // the endpoint's descriptor (no lock; EAGAIN too once disabled) tells the two apart.
++    mReadAhead->setEnabledProbe([](int fd) {
++        struct usb_endpoint_descriptor desc;
++        return ioctl(fd, FUNCTIONFS_ENDPOINT_DESC, reinterpret_cast<unsigned long>(&desc)) == 0;
++    });
 +    mReadAhead->start();
 +    mtpusb::ReadAhead* readAhead = mReadAhead.get();
 +    startControlThread([readAhead] { readAhead->wake(); });
@@ -533,7 +544,7 @@ index d2b342c7e56..f84ab407f75 100644
      if (!openEndpoints(ptp))
          return -1;
  
-@@ -175,6 +239,9 @@ int MtpFfsCompatHandle::receiveFile(mtp_file_range mfr, bool zero_packet) {
+@@ -175,6 +250,9 @@ int MtpFfsCompatHandle::receiveFile(mtp_file_range mfr, bool zero_packet) {
      size_t length;
      bool read = false;
      bool write = false;
@@ -543,7 +554,7 @@ index d2b342c7e56..f84ab407f75 100644
  
      posix_fadvise(mfr.fd, 0, 0, POSIX_FADV_SEQUENTIAL | POSIX_FADV_NOREUSE);
  
-@@ -186,7 +253,8 @@ int MtpFfsCompatHandle::receiveFile(mtp_file_range mfr, bool zero_packet) {
+@@ -186,7 +264,8 @@ int MtpFfsCompatHandle::receiveFile(mtp_file_range mfr, bool zero_packet) {
              // Read data from USB, handle errors after waiting for write thread.
              ret = readHandle(mBulkOut, data, length);
  
@@ -553,7 +564,7 @@ index d2b342c7e56..f84ab407f75 100644
                  ret = -1;
                  errno = EIO;
              }
-@@ -219,24 +287,33 @@ int MtpFfsCompatHandle::receiveFile(mtp_file_range mfr, bool zero_packet) {
+@@ -219,24 +298,33 @@ int MtpFfsCompatHandle::receiveFile(mtp_file_range mfr, bool zero_packet) {
                  // For larger files, receive until a short packet is received.
                  if (static_cast<size_t>(ret) < length) {
                      file_length = 0;
@@ -1407,10 +1418,10 @@ index d917772192e..b2bbc050703 100644
      mSendObjectModifiedTime = 0;
 diff --git a/frameworks/av/media/mtp/MtpUsbReadAhead.h b/frameworks/av/media/mtp/MtpUsbReadAhead.h
 new file mode 100644
-index 00000000000..620e675e30b
+index 00000000000..352e1fd586b
 --- /dev/null
 +++ b/frameworks/av/media/mtp/MtpUsbReadAhead.h
-@@ -0,0 +1,331 @@
+@@ -0,0 +1,424 @@
 +/*
 + * Thimsy: the bulk-out endpoint's reader for MtpFfsCompatHandle, on a thread of its own
 + * ("MtpUsbRd"). Kept apart from the handle so a host test can run it (thimsy-os
@@ -1432,10 +1443,17 @@ index 00000000000..620e675e30b
 + *  - Dropping: after a host cancel, or when the server ends a data phase it didn't take (an open
 + *    that failed), what is held and the rest of the phase are read and dropped up to the next
 + *    command container, which is kept. The host then gets its answer instead of a stuck transfer.
++ *    A host that aborts a transfer part-way leaves part of it in the request in flight, and its
++ *    next command (one short packet) ends that same request: a read that ends in a whole command
++ *    on a packet boundary keeps the command (findCommand).
 + * Errors (ESHUTDOWN when the function is disabled) are passed on in order.
 + *
-+ * stop() leaves a read that never returns behind after 2 s, on its own shared state, instead of
-+ * hanging the MTP thread.
++ * stop() interrupts a read in flight with a signal (setInterruptSignal): f_fs then dequeues the
++ * request and the read fails with EINTR, so no read is left on the endpoint for the next session.
++ * A read that still never returns is left behind after 2 s, on its own shared state, instead of
++ * hanging the MTP thread. A non-blocking f_fs read fails with EAGAIN on a disabled endpoint, and
++ * also while another read holds the endpoint; setEnabledProbe tells the two apart, and the second
++ * is waited out.
 + */
 +#pragma once
 +
@@ -1454,6 +1472,7 @@ index 00000000000..620e675e30b
 +
 +#include <errno.h>
 +#include <pthread.h>
++#include <signal.h>
 +#include <sys/types.h>
 +#include <unistd.h>
 +
@@ -1471,6 +1490,27 @@ index 00000000000..620e675e30b
 +    return length == n && type == 1;
 +}
 +
++// The smallest bulk packet (full speed); high and super speed packets are multiples of it.
++constexpr size_t kMinPacket = 64;
++constexpr size_t kNotFound = static_cast<size_t>(-1);
++
++// Where a whole command container starts in a read of N bytes, at FROM or later, or kNotFound:
++// at 0 when the read is the command alone, or at the read's end. A host that aborts a data phase
++// part-way (a canceled copy) leaves whole packets of it in the request in flight, and its next
++// command, one short packet of 12 to 32 bytes (up to five parameters), ends that same request:
++// the command then starts on a packet boundary and runs to the end of the read.
++inline size_t findCommand(const char* data, size_t n, size_t from) {
++    if (from == 0 && isCommand(data, n)) return 0;
++    for (size_t len = 12; len <= 32 && len < n; len += 4) {
++        const size_t at = n - len;
++        if (at >= from && at % kMinPacket == 0 && isCommand(data + at, len)) return at;
++    }
++    return kNotFound;
++}
++
++// What setInterruptSignal installs when the signal has no handler: it only interrupts the read.
++inline void interruptHandler(int) {}
++
 +class ReadAhead {
 +public:
 +    enum Level { kInfo, kWarning, kError };
@@ -1486,14 +1526,37 @@ index 00000000000..620e675e30b
 +    ReadAhead(const ReadAhead&) = delete;
 +    ReadAhead& operator=(const ReadAhead&) = delete;
 +
++    // Before start(). SIGNO is what stop() sends the thread while a read is in flight: f_fs then
++    // dequeues the request (what it held is dropped) and the read fails with EINTR. A signal with
++    // no handler gets one that does nothing (no SA_RESTART); the thread unblocks it. 0: none.
++    void setInterruptSignal(int signo) {
++        if (signo > 0) {
++            struct sigaction old = {};
++            if (sigaction(signo, nullptr, &old) == 0 && !(old.sa_flags & SA_SIGINFO) &&
++                    (old.sa_handler == SIG_DFL || old.sa_handler == SIG_IGN)) {
++                struct sigaction sa = {};
++                sa.sa_handler = interruptHandler;
++                sigemptyset(&sa.sa_mask);
++                sigaction(signo, &sa, nullptr);
++            }
++        }
++        mShared->signo = signo;
++    }
++
++    // Before start(). ENABLED(fd) says whether the endpoint is up; it is asked when a read fails
++    // with EAGAIN. Up: another read holds the endpoint (f_fs's non-blocking read only tries the
++    // endpoint's lock), and the read is tried again every 20 ms until it gets the endpoint or
++    // stop(). Down, or without a probe, EAGAIN is passed on.
++    void setEnabledProbe(std::function<bool(int)> enabled) { mShared->enabled = std::move(enabled); }
++
 +    void start() {
 +        if (mThread.joinable()) return;
 +        std::shared_ptr<Shared> shared = mShared;
 +        mThread = std::thread([shared] { loop(*shared); });
 +    }
 +
-+    // Ends the thread: true when joined; false when a read in flight never returned within WAIT
-+    // (the thread is left behind and only touches its shared state).
++    // Ends the thread: true when joined; false when a read in flight never returned within WAIT,
++    // interrupted or not (the thread is left behind and only touches its shared state).
 +    bool stop(std::chrono::milliseconds wait = std::chrono::milliseconds(2000)) {
 +        if (!mThread.joinable()) return true;
 +        Shared& s = *mShared;
@@ -1503,7 +1566,15 @@ index 00000000000..620e675e30b
 +        s.ahead = 0;
 +        s.dropping = false;
 +        s.cv.notify_all();
-+        if (s.cv.wait_for(lk, wait, [&s] { return s.exited; })) {
++        // Again and again: a signal that comes just before the read starts interrupts nothing.
++        const auto deadline = std::chrono::steady_clock::now() + wait;
++        while (!s.exited) {
++            if (s.signo > 0 && s.inFlight) pthread_kill(mThread.native_handle(), s.signo);
++            const auto now = std::chrono::steady_clock::now();
++            if (now >= deadline) break;
++            s.cv.wait_until(lk, std::min(deadline, now + kRetryEvery), [&s] { return s.exited; });
++        }
++        if (s.exited) {
 +            s.chunks.clear();
 +            s.spare.clear();
 +            s.queued = 0;
@@ -1632,9 +1703,12 @@ index 00000000000..620e675e30b
 +        uint64_t dropped = 0;
 +        bool stop = false;
 +        bool exited = false;
++        int signo = 0;                       // setInterruptSignal
++        std::function<bool(int)> enabled;    // setEnabledProbe
 +    };
 +
 +    static constexpr size_t kSpareMax = 64;   // buffers kept for reuse (1 MiB of 16 KiB pieces)
++    static constexpr std::chrono::milliseconds kRetryEvery{20};
 +
 +    static std::unique_ptr<char[]> takeBuffer(Shared& s) {
 +        if (s.spare.empty()) return std::unique_ptr<char[]>(new char[s.piece]);
@@ -1665,7 +1739,13 @@ index 00000000000..620e675e30b
 +        if (canceled) s.ahead = 0;
 +        while (!s.chunks.empty()) {
 +            Chunk& c = s.chunks.front();
-+            if (c.n < 0 || (c.off == 0 && isCommand(c.buf.get(), c.n))) {
++            const size_t at = c.n < 0 ? kNotFound : findCommand(c.buf.get(), c.n, c.off);
++            if (c.n < 0 || at != kNotFound) {
++                if (c.n >= 0) {   // what the read held before the command is the canceled transfer's
++                    s.dropped += at - c.off;
++                    s.queued -= at - c.off;
++                    c.off = at;
++                }
 +                s.ahead = 0;
 +                doneDropping(s, "before the next command");
 +                return;
@@ -1681,6 +1761,12 @@ index 00000000000..620e675e30b
 +
 +    static void loop(Shared& s) {
 +        pthread_setname_np(pthread_self(), "MtpUsbRd");
++        if (s.signo > 0) {
++            sigset_t set;
++            sigemptyset(&set);
++            sigaddset(&set, s.signo);
++            pthread_sigmask(SIG_UNBLOCK, &set, nullptr);
++        }
 +        std::unique_lock<std::mutex> lk(s.lock);
 +        while (true) {
 +            s.cv.wait(lk, [&s] {
@@ -1697,10 +1783,26 @@ index 00000000000..620e675e30b
 +            s.inFlight = true;
 +            lk.unlock();
 +            ssize_t n;
-+            do {
++            int err = 0;
++            bool heldLogged = false;
++            while (true) {
 +                n = ::read(fd, buf.get(), req);
-+            } while (n < 0 && errno == EINTR);
-+            const int err = errno;
++                err = errno;
++                if (n >= 0) break;
++                const bool held = err == EAGAIN && s.enabled && s.enabled(fd);
++                if (err != EINTR && !held) break;
++                // EINTR: stop()'s signal (or another). EAGAIN on an endpoint that is up: another
++                // read holds it (one an earlier session left behind) until its transfer comes.
++                lk.lock();
++                if (held && !heldLogged && !s.stop) {
++                    heldLogged = true;
++                    say(s, kWarning, "Mtp: another read holds the USB endpoint; waiting for it");
++                }
++                if (held) s.cv.wait_for(lk, kRetryEvery, [&s] { return s.stop; });
++                const bool stopping = s.stop;
++                lk.unlock();
++                if (stopping) break;
++            }
 +            lk.lock();
 +            s.inFlight = false;
 +            if (s.stop) break;
@@ -1717,17 +1819,19 @@ index 00000000000..620e675e30b
 +                        s.ahead -= n;
 +                    }
 +                }
-+                if (s.dropping && !isCommand(buf.get(), n)) {
++                const size_t at = s.dropping ? findCommand(buf.get(), n, 0) : 0;
++                if (at == kNotFound) {
 +                    s.dropped += n;
 +                    recycle(s, std::move(buf));
 +                } else {
 +                    if (s.dropping) {
++                        s.dropped += at;   // the aborted transfer's packets before the command
 +                        s.ahead = 0;
 +                        doneDropping(s, "before the next command");
 +                    }
-+                    s.queued += n;
++                    s.queued += n - at;
 +                    s.highWater = std::max(s.highWater, s.queued);
-+                    s.chunks.push_back({std::move(buf), n, 0, req, 0});
++                    s.chunks.push_back({std::move(buf), n, 0, req, at});
 +                }
 +            }
 +            s.cv.notify_all();

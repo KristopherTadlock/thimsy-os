@@ -42,7 +42,10 @@ TESTS = ("MtpEp0.OnlyTheMtpClassRequestsAreAnswered", "MtpEp0.TheStatusIsFourByt
          "MtpReadAhead.WithoutItTheHostIsHeldBack", "MtpReadAhead.UpToAShortPacketForAnUnknownLength",
          "MtpReadAhead.WhatIsHeldIsBounded", "MtpReadAhead.AReadThatNeverReturnsIsLeftBehind",
          "MtpReadAhead.ACancelDropsUpToTheNextCommand", "MtpReadAhead.AnUntakenDataPhaseIsDrained",
-         "MtpReadAhead.AFinishedDataPhaseDropsNothing", "MtpReadAhead.WakeEndsAWaitingRead")
+         "MtpReadAhead.AFinishedDataPhaseDropsNothing", "MtpReadAhead.WakeEndsAWaitingRead",
+         "MtpReadAhead.ACommandThatEndsAReadIsFound", "MtpReadAhead.ACancelMidTransferKeepsTheCommandThatEndsARead",
+         "MtpReadAhead.ACancelKeepsAHeldCommandThatEndsARead", "MtpReadAhead.StopInterruptsAReadInFlight",
+         "MtpReadAhead.AnEndpointHeldByAnotherReadIsWaitedOut")
 # AOSP's MtpFfsHandle_test, both handles where it types them for both.
 AOSP_TESTS = 54
 
@@ -134,8 +137,14 @@ class MtpEp0(util.TestCase):
                      "    startControlThread([readAhead] { readAhead->wake(); });",
                      "constexpr size_t READ_AHEAD_MAX = 32 * 1024 * 1024;",
                      "void MtpFfsCompatHandle::close() {\n    stopControlThread();\n"
-                     "    if (mReadAhead) mReadAhead->stop();\n    MtpFfsHandle::close();\n}"):
+                     "    if (mReadAhead) mReadAhead->stop();\n    MtpFfsHandle::close();\n}",
+                     # close() interrupts a read in flight, and an EAGAIN on an endpoint that is up
+                     # (another read holds its lock) is waited out, not taken for a disabled one.
+                     "    mReadAhead->setInterruptSignal(SIGURG);",
+                     "        return ioctl(fd, FUNCTIONFS_ENDPOINT_DESC, reinterpret_cast<unsigned long>(&desc)) == 0;"):
             self.assertIn(line, cpp)
+        body = self.after("MtpFfsCompatHandle.cpp")
+        self.assertLess(body.index("    mReadAhead->setEnabledProbe("), body.index("    mReadAhead->start();"))
         self.assertIn("        if (TEMP_FAILURE_RETRY(::read(mBulkOut, data, packet_size)) != 0) {",
                       self.removed("MtpFfsCompatHandle.cpp"))
         self.assertNotIn("::read(", cpp)
