@@ -209,8 +209,9 @@ class OfflineMods(ModCase):
         for rel in ("mods/51-buttonmap-arcade.sh", "mods/buttonmap-arcade/mame.tsv", "mods/buttonmap-arcade/mame2003_plus.tsv",
                     "mods/buttonmap-arcade/fbneo.tsv", "mods/buttonmap-arcade/LICENSE.fbneo.txt", "scripts/modlib.sh"):
             self.write(rel, util.slurp(os.path.join(util.ROOT, rel)))
-        text = util.slurp(f"{util.MODS}/retroarch-cores.lock", text=True).replace(
-            "mamearcade_libretro_android.so.zip  6b7a", "mamearcade_libretro_android.so.zip  0000", 1)
+        text = util.slurp(f"{util.MODS}/retroarch-cores.lock", text=True)
+        pinned = re.search(r"^mamearcade_libretro_android\.so\.zip  ([0-9a-f]{64}) ", text, re.M).group(1)
+        text = text.replace(pinned, "0" * 64, 1)
         self.write("mods/retroarch-cores.lock", text)
         cmd = ["bash", f"{mods}/51-buttonmap-arcade.sh", self.system, self.cache]
         env = {"PATH": self.shims + os.pathsep + os.environ["PATH"], "SHIM_LOG": self.log}

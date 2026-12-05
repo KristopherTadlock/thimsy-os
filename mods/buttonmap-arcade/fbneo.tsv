@@ -1,116 +1,125 @@
 #core	fbneo
-#lockSha256	41037799d9603ce0f959b517af51a8c5f50fd352fd6a0bc938e298495e83170b
-#soSize	76151456
-#soSha256	-
-#upstream	libretro/FBNeo 85c89235d5358aa3282d78d837e7682f77dee82f
+#lockSha256	538879762d7dbe352629fd1c4f0a1cb52b6571a2901029910a02b4323c8ebf2f
+#soSize	76736280
+#soSha256	bcded017b565cb752d466132be152910550b88a30ccce90a8bab65a04a27faac
+#upstream	libretro/FBNeo 20b552525a5f7993d5257f36d55e55f3f09a5dde
 #mame	0.289
 #generator	tools/arcade-inputs/merge.py 4
 #licence	FinalBurn Neo licence (non-commercial, no donations; see LICENSE.fbneo.txt beside this file and NOTICE): derived from FinalBurn Neo's driver input lists and libretro input code; classes and stick ways from MAME 0.289 -listxml (GPL-2.0-or-later) by set name; names=thimsy lines: Thimsy's own names (Apache-2.0)
 #columns	set	parent	class	players	ways	buttons	layout	labels	extras
+#layout	fourb	y,x,b,a,l,r,r2
 #layout	fourc	y,x,a,b,l,r
 #layout	mk	y,l,x,b,a,r
 #layout	p1	b
 #layout	p10	b,r
-#layout	p100	r2,x,l2
-#layout	p101	r2
-#layout	p102	l2,r2,-,-
-#layout	p103	r2,a,x,l2,b,y
-#layout	p104	b,a,y,x,l=Rotate Left,r=Rotate Right
-#layout	p105	y,x,l,b,l=Rotate Left,r=Rotate Right
-#layout	p106	b,a,r3=Select
-#layout	p107	y,x,r3=Select
-#layout	p108	b,a,y,x,l=CD,r=AB,l2=BCD,r2=ABC
-#layout	p109	b,a,x,a,l=BCD,r=CD,l2=ABC,r2=AB
+#layout	p100	r2=Accelerator
+#layout	p101	r2,b,l2
+#layout	p102	r2,y,l2
+#layout	p103	r2
+#layout	p104	l2,r2,-,-
+#layout	p105	r2,a,x,l2,b,y
+#layout	p106	b,a,y,x,l=Rotate Left,r=Rotate Right
+#layout	p107	y,x,l,b,l=Rotate Left,r=Rotate Right
+#layout	p108	r2,l2,r,l,b,a
+#layout	p109	r2,l2,r,l,y,x
 #layout	p11	y,r
-#layout	p110	b,a,l,b,a=AB,r=CD,l2=BCD,r2=ABC
-#layout	p111	b,a,y,x,r,l,r2,l2,r3
-#layout	p112	b,a,y,x,r2,r,l2,l,r3
-#layout	p113	y,x,l,b,a,r,r2,l2,r3
-#layout	p114	y,x,a,b,l,l
-#layout	p115	y,x,a,b,r,r
-#layout	p116	b,l,r
-#layout	p117	y,l,r
-#layout	p118	r,-,-,-,l2,r2
-#layout	p119	b,a,y,x,r,r2=Bat Swing
+#layout	p110	b,a,r3=Select
+#layout	p111	y,x,r3=Select
+#layout	p112	b,a,y,x,l=CD,r=AB,l2=BCD,r2=ABC
+#layout	p113	b,a,x,a,l=BCD,r=CD,l2=ABC,r2=AB
+#layout	p114	b,a,y,x,a=AB,r=CD,l2=BCD,r2=ABC
+#layout	p115	b,a,y,x,r,l,l2,r2,r3
+#layout	p116	b,a,y,x,r2,r,l,l2,r3
+#layout	p117	y,x,l,b,a,r,l2,r2,r3
+#layout	p118	y,x,a,b,r,r2
+#layout	p119	r2,l,r
 #layout	p12	b,a,y
-#layout	p120	b,a,y,x,r2,r2=Bat Swing
-#layout	p121	y,x,l,b,a,r2=Bat Swing
-#layout	p122	y,r,x,b,a,r2
-#layout	p123	b,a,l=Rotate Left,r=Rotate Right
-#layout	p124	y,x,l=Rotate Left,r=Rotate Right
-#layout	p125	r2,a,y,x,r,l
-#layout	p126	r2,a,y,x,r2,r
-#layout	p127	r2,x,l,b,a,r
-#layout	p128	b,a,y,x,r,l2=Brake,r2=Accelerator
-#layout	p129	b,a,y,x,r2,l2=Brake,r2=Accelerator
+#layout	p120	b,l,r
+#layout	p121	y,l,r
+#layout	p122	r,-,-,-,l2,r2
+#layout	p123	r2,l2,r,l
+#layout	p124	r2,l=Shift Down,r=Shift Up
+#layout	p125	b,a,y,x,r,r2=Bat Swing
+#layout	p126	b,a,y,x,r2,r2=Bat Swing
+#layout	p127	y,x,l,b,a,r2=Bat Swing
+#layout	p128	y,r,x,b,a,r2
+#layout	p129	b,a,y,x,r,l,r2,l2,r3
 #layout	p13	y,x,l
-#layout	p130	y,x,l,b,a,l2=Brake,r2=Accelerator
-#layout	p131	b,a,y,x,r,l,r2,l2
-#layout	p132	b,a,y,x,r2,r,l2,l
-#layout	p133	y,x,l,b,a,r,r2,l2
-#layout	p134	y,b,x,a
-#layout	p135	b,a,y,l=CD,r=AB,l2=BCD,r2=ABC,l3=Select
-#layout	p136	y,b,x,l=BCD,r=CD,l2=ABC,r2=AB,l3=Select
-#layout	p137	y,x,l,a=AB,r=CD,l2=BCD,r2=ABC,l3=Select
-#layout	p138	b,a,-,x
-#layout	p139	y,x,-,b
+#layout	p130	b,a,y,x,r2,r,l2,l,r3
+#layout	p131	y,x,l,b,a,r,r2,l2,r3
+#layout	p132	r2,l2,b,a
+#layout	p133	r2,l2,y,x
+#layout	p134	b,a,l=Rotate Left,r=Rotate Right
+#layout	p135	y,x,l=Rotate Left,r=Rotate Right
+#layout	p136	r2,r,l,b,a,y
+#layout	p137	r2,r,l,y,x,b
+#layout	p138	r,l,b,a,y,l2=Brake,r2=Accelerator
+#layout	p139	r,l,y,x,b,l2=Brake,r2=Accelerator
 #layout	p14	b,a,y,x,r,l
-#layout	p140	r2,l2,b,a
-#layout	p141	l2,r2,y,r,r
-#layout	p142	l2,r2,y,r,r2
-#layout	p143	l2,r2,l,r,a
-#layout	p144	b,a,l2=Brake,r2=Accelerator
-#layout	p145	y,x,l2=Brake,r2=Accelerator
-#layout	p146	r,l2=Brake,r2=Accelerator
-#layout	p147	b,a,r2
-#layout	p148	y,x,r2
-#layout	p149	l2,r2,y,x,r,l
+#layout	p140	l,r2,l2,b,a,y,x,r
+#layout	p141	r,l2,l,b,a,y,x,r2
+#layout	p142	r,r2,l2,y,x,l,b,a
+#layout	p143	y,b,x,a
+#layout	p144	b,a,y,l=CD,r=AB,l2=BCD,r2=ABC,l3=Select
+#layout	p145	y,b,x,l=BCD,r=CD,l2=ABC,r2=AB,l3=Select
+#layout	p146	y,x,l,a=AB,r=CD,l2=BCD,r2=ABC,l3=Select
+#layout	p147	b,a,-,y
+#layout	p148	y,x,-,l
+#layout	p149	l2,r2,b,r,a
 #layout	p15	b,a,y,x,r2,r
-#layout	p150	l2,r2,y,x,r,r
-#layout	p151	l2,r2,l,b,r,r
-#layout	p152	b,a,l2,r2=Accelerator
-#layout	p153	y,x,l2,r2=Accelerator
-#layout	p154	r2,l2,b
-#layout	p155	b,-,-,x,r,l,r2,l2
-#layout	p156	b,-,-,x,r2,r,l2,l
-#layout	p157	y,-,-,b,a,r,r2,l2
-#layout	p158	r2,r,b,a,x,y
-#layout	p159	r2,a,y,x,r,l,r2
+#layout	p150	l2,r2,y,r,x
+#layout	p151	b,a,l2=Brake,r2=Accelerator
+#layout	p152	y,x,l2=Brake,r2=Accelerator
+#layout	p153	r,l2=Brake,r2=Accelerator
+#layout	p154	b,a,r2
+#layout	p155	y,x,r2
+#layout	p156	l2,r2,b,a,r,y
+#layout	p157	l2,r2,y,x,r,l
+#layout	p158	b,a,l2,r2=Accelerator
+#layout	p159	y,x,l2,r2=Accelerator
 #layout	p16	
-#layout	p160	r2,a,y,x,r2,r,l2
-#layout	p161	r2,x,l,b,a,r,r2
-#layout	p162	y,x,a,b
-#layout	p163	b,a,y,x,r2=Accelerator
-#layout	p164	y,x,l,b,r2=Accelerator
-#layout	p165	b,a,l,l2,r2
-#layout	p166	b,x,l,l2,r2
-#layout	p167	b,a,a=Fire
-#layout	p168	y,x,x=Fire
-#layout	p169	r2,l2,r,a
+#layout	p160	b,-,-,a,y,x,r,l
+#layout	p161	b,-,-,a,y,x,r2,r
+#layout	p162	y,-,-,x,l,b,a,r
+#layout	p163	r2,r,b,a,x,y
+#layout	p164	r2,b,a,y,x,l,r
+#layout	p165	r2,y,x,l,b,l,r
+#layout	p166	y,x,a,b
+#layout	p167	b,a,y,x,r2=Accelerator
+#layout	p168	y,x,l,b,r2=Accelerator
+#layout	p169	b,a,l,l2,r2
 #layout	p17	r2,b
-#layout	p170	b,a,r
-#layout	p171	y,x,r
-#layout	p172	r2,l2,r,l,b,a,y,x
-#layout	p173	b,y,a,x,l=Left Stick Down,l2=Left Stick Up
-#layout	p174	y,y,a,b,l=Left Stick Down,l2=Left Stick Up
-#layout	p175	b,a,y,x,l=Left Stick Down,l2=Left Stick Up
-#layout	p176	y,x,l,b,l=Left Stick Down,l2=Left Stick Up
-#layout	p177	y,b,x,a,l=BCD,r=CD,l2=ABC,r2=AB
-#layout	p178	y,x,l,b,a=AB,r=CD,l2=BCD,r2=ABC
-#layout	p179	b,a,l3=Select
-#layout	p18	b,a,y,x,r,l,r2,l2,r3,l3,-,-,-,-,-
-#layout	p180	y,x,l3=Select
-#layout	p181	-,-,-,-,r
-#layout	p182	-,-,-,-,r2
-#layout	p183	-,-,-,-,a
-#layout	p184	b=Select,r2=Kick
-#layout	p185	r2,r
-#layout	p19	b,a,y,x,r2,r,l2,l,r3,l3,-,-,-,-,-
+#layout	p170	b,y,l,l2,r2
+#layout	p171	a,b,y=Fire
+#layout	p172	x,y,l=Fire
+#layout	p173	b,a,y,x,l2,r2
+#layout	p174	y,x,l,b,l2,r2
+#layout	p175	y,b,a
+#layout	p176	b,a,r
+#layout	p177	y,x,r
+#layout	p178	b,y,a,x,l=Left Stick Down,l2=Left Stick Up
+#layout	p179	y,y,a,x,l=Left Stick Down,l2=Left Stick Up
+#layout	p18	r2,y
+#layout	p180	b,a,y,x,l=Left Stick Down,l2=Left Stick Up
+#layout	p181	y,x,b,a,l=Left Stick Down,l2=Left Stick Up
+#layout	p182	y,b,x,a,l=BCD,r=CD,l2=ABC,r2=AB
+#layout	p183	y,x,l,b,a=AB,r=CD,l2=BCD,r2=ABC
+#layout	p184	b,a,y,x,-,-,-,-
+#layout	p185	y,x,l,b,-,-,-,-
+#layout	p186	b,a,l3=Select
+#layout	p187	y,x,l3=Select
+#layout	p188	b,r2
+#layout	p189	y,r2
+#layout	p19	y,x,r,l,r2,l2,r3,l3,-,-,-,-,-,b,a
+#layout	p190	-,-,-,-,b
+#layout	p191	-,-,-,-,y
+#layout	p192	b=Select,r2=Kick
+#layout	p193	r2,r
 #layout	p2	y
-#layout	p20	y,x,l,b,a,r,r2,l2,r3,l3,-,-,-,-,-
-#layout	p21	-,a,y,x,r,r2=Accelerator
-#layout	p22	-,a,y,x,r2,r2=Accelerator
-#layout	p23	-,x,l,b,a,r2=Accelerator
+#layout	p20	y,x,r2,r,l2,l,r3,l3,-,-,-,-,-,b,a
+#layout	p21	l,b,a,r,r2,l2,r3,l3,-,-,-,-,-,y,x
+#layout	p22	-,b,a,y,x,r2=Accelerator
+#layout	p23	-,y,x,l,b,r2=Accelerator
 #layout	p24	-,-,-,b=Punch,a=Kick,y=Jump
 #layout	p25	-,-,-,y=Jump,x=Punch,l=Kick
 #layout	p26	b,a,r2=Throttle
@@ -125,9 +134,9 @@
 #layout	p34	b,a,r,y,x,l
 #layout	p35	b,a,r2,y,x,r
 #layout	p36	b,a,y,l=Rotate Left,r=Rotate Right
-#layout	p37	y,x,l,l=Rotate Left,r=Rotate Right
-#layout	p38	r2,l2,r,x
-#layout	p39	r2,l2,r,b
+#layout	p37	y,x,b,l=Rotate Left,r=Rotate Right
+#layout	p38	r2,l2,r,b
+#layout	p39	r2,l2,r,y
 #layout	p4	y,x
 #layout	p40	b,a,y,x,r,l,r2
 #layout	p41	b,a,y,x,r2,r,l2
@@ -142,32 +151,32 @@
 #layout	p5	b,a,y,x
 #layout	p50	r,r2=Throttle
 #layout	p51	b,l2,l,r2,r
-#layout	p52	b,-,-,-,-,-,r2
-#layout	p53	b,-,-,-,-,-,l2
-#layout	p54	y,-,-,-,-,-,r2
-#layout	p55	r2,l2,y,r,r
-#layout	p56	r2,l2,y,r,r2
-#layout	p57	r2,l2,l,r,a
-#layout	p58	l2,r2,y,r
-#layout	p59	l2,r2,l,r
+#layout	p52	a,-,-,-,-,-,b
+#layout	p53	x,-,-,-,-,-,y
+#layout	p54	r2,l2,b,r,a
+#layout	p55	r2,l2,y,r,x
+#layout	p56	l2,r2,b,r
+#layout	p57	l2,r2,y,r
+#layout	p58	r2,l2,b
+#layout	p59	r2,l2,y
 #layout	p6	y,x,l,b
-#layout	p60	r2,l2,y
-#layout	p61	r2,l2,l
-#layout	p62	l2,r2,r
-#layout	p63	y,x,r,b,a,r2
-#layout	p64	l2,r2,y,r,r,l
-#layout	p65	l2,r2,y,r,r2,r
-#layout	p66	l2,r2,l,r,a,r
-#layout	p67	b,a,l,b
-#layout	p68	r
-#layout	p69	r,l,-,-,l2,r2
+#layout	p60	l2,r2,r
+#layout	p61	y,x,r,b,a,r2
+#layout	p62	r2,l2,r,l,b,a,y,x
+#layout	p63	r2,l2,r,l,y,x,b,a
+#layout	p64	l2,r2,b,r,a,y
+#layout	p65	l2,r2,y,r,x,l
+#layout	p66	r
+#layout	p67	r2,-,b,a,y,x,r,l
+#layout	p68	r2,-,b,a,y,x,r,l2
+#layout	p69	r2,-,y,x,l,b,a,r
 #layout	p7	b,a,y,x,l=CD,r=AB,l2=BCD,r2=ABC,l3=Select
-#layout	p70	b,-,y,x,r,l,r2,l2,r3
-#layout	p71	b,-,y,x,r2,r,l2,l,r3
-#layout	p72	y,-,l,b,a,r,r2,l2,r3
-#layout	p73	y,x,b,a,r,l,r2
-#layout	p74	y,x,b,a,r2,r,l2
-#layout	p75	y,x,b,a,a,r,r2
+#layout	p70	r,l,-,-,l2,r2
+#layout	p71	b,-,a,x,l,l2,y,r,r2
+#layout	p72	b,-,a,x,r,l,y,r2,l2
+#layout	p73	y,-,x,b,r,l2,l,a,r2
+#layout	p74	y,x,b,a,r,l,r2
+#layout	p75	y,x,b,a,r2,r,l2
 #layout	p76	b,r,a,b,l
 #layout	p77	r2,l2
 #layout	p78	-,-,-,b=Shoot,a=Jump,y=Special Weapon
@@ -178,22 +187,22 @@
 #layout	p82	y,x,l,b,a,r,r2,l2,r3,l3,-
 #layout	p83	r,l,l2=Brake,r2=Accelerator
 #layout	p84	r2,r,l2
-#layout	p85	r,l,y,l2=Brake,r2=Accelerator
-#layout	p86	r,l,l,l2=Brake,r2=Accelerator
-#layout	p87	r,a,y,b,a
-#layout	p88	r,x,l,b,a
-#layout	p89	r2,l2,y,r
+#layout	p85	r,l,b,l2=Brake,r2=Accelerator
+#layout	p86	r,l,y,l2=Brake,r2=Accelerator
+#layout	p87	r,b,a,b,a
+#layout	p88	r,y,x,b,a
+#layout	p89	r2,l2,b,r
 #layout	p9	y,x,l,b,a=AB,r=CD,l2=BCD,r2=ABC,l3=Select
-#layout	p90	r2,l2,l,r
+#layout	p90	r2,l2,y,r
 #layout	p91	b,a,r2,l2
 #layout	p92	y,x,r2,l2
 #layout	p93	b,a,y,r2=Throttle
 #layout	p94	y,x,l,r2=Throttle
 #layout	p95	-,-,-,b=Attack,a=Jump,y=Magic
 #layout	p96	-,-,-,y=Magic,x=Attack,l=Jump
-#layout	p97	l2,l,r,r2=Accelerator
-#layout	p98	r2=Accelerator
-#layout	p99	r2,a,l2
+#layout	p97	y,x,l,l=Rotate Left,r=Rotate Right
+#layout	p98	r2,l2,l,r
+#layout	p99	l2,l,r,r2=Accelerator
 #layout	sf6	y,x,l,b,a,r
 005	-	stick	2	4	1	c:p1;m:p1;6:p2
 10yard	-	stick	2	8	2	c:p3;m:p3;6:p4
@@ -306,7 +315,7 @@ aafb	-	analog	4	8	1	c:p1;m:p1;6:p2		l_x=Stick X;l_y=Stick Y
 aafbb	=aafb
 aafbc	=aafb
 aafbd2p	aafb	analog	2	8	1	c:p1;m:p1;6:p2		l_x=Stick X;l_y=Stick Y
-abcop	-	driving	2		2	c:p17;m:p17;6:p17	Accelerator|Jump	l_x=Left/Right
+abcop	-	driving	2		2	c:p17;m:p17;6:p18	Accelerator|Jump	l_x=Left/Right
 abcopd	=abcop
 abcopj	=abcop
 abcopjd	=abcop
@@ -317,7 +326,7 @@ aburner131	=aburner
 aburner2	-	twinstick	2		2	c:p3;m:p3;6:p4	Vulcan|Missile	l_x=Left/Right;l_y=Up/Down;r_y=Throttle
 aburner2g	=aburner2
 abyssali	-	neogeo	1		4	c:p7;m:p8;6:p9
-aceattac	-	trackball	2		15	c:p18;m:p19;6:p20	Block|Select|Attack Dir0|Attack Dir1|Attack Dir2|Attack Dir3|Attack Dir4|Attack Dir5|Attack Dir6|Attack Dir7|Attack Pow0|Attack Pow1|Attack Pow2|Dial Left|Dial Right
+aceattac	-	trackball	2		15	c:p19;m:p20;6:p21	Block|Select|Attack Dir0|Attack Dir1|Attack Dir2|Attack Dir3|Attack Dir4|Attack Dir5|Attack Dir6|Attack Dir7|Attack Pow0|Attack Pow1|Attack Pow2|Dial Left|Dial Right
 aceattaca	=aceattac
 acitya	=bwcasino
 acrobatm	-	stick	2	8	3	c:p12;m:p12;6:p13
@@ -339,11 +348,11 @@ aerolitol	=asteroid
 aerolitos	=asteroid
 afighter	-	stick	2	8	2	c:p3;m:p3;6:p4
 afightera	=afighter
-afighterb	afighter	driving	2		5	c:p21;m:p22;6:p23		l_x=Steering
+afighterb	afighter	driving	2		5	c:p22;m:p22;6:p23		l_x=Steering
 afighterc	=afighter
-afighterd	afighter	driving	2		5	c:p21;m:p22;6:p23		l_x=Steering
-afightere	afighter	driving	2		5	c:p21;m:p22;6:p23		l_x=Steering
-afighterf	afighter	driving	2		5	c:p21;m:p22;6:p23		l_x=Steering
+afighterd	afighter	driving	2		5	c:p22;m:p22;6:p23		l_x=Steering
+afightere	afighter	driving	2		5	c:p22;m:p22;6:p23		l_x=Steering
+afighterf	afighter	driving	2		5	c:p22;m:p22;6:p23		l_x=Steering
 afighterg	=afighter
 afighterh	=afighter
 afterwar	-	stick	1		3	c:p12;m:p12;6:p13
@@ -375,6 +384,7 @@ airduel	-	stick	2	8	4	c:p5;m:p5;6:p6
 airdueljm72	=airduel
 airduelm72	=airduel
 airduelu	=airduel
+airwlkrs	-	stick	4	8	3	c:p12;m:p12;6:p13
 airwolf	-	stick	2	8	2	c:p3;m:p3;6:p4
 airwolfa	=airwolf
 ajax	-	stick	2	8	3	c:p12;m:p12;6:p13
@@ -792,6 +802,7 @@ bdudes	-	neogeo	1		4	c:p7;m:p8;6:p9
 beast	-	neogeo	2		4	c:p7;m:p8;6:p9
 beastfp	suprglob	stick	2	4	2	c:p3;m:p3;6:p4
 beastfpa	suprglob	stick	2	4	2	c:p3;m:p3;6:p4
+bel	-	lightgun	2		2	c:p3;m:p3;6:p4	Trigger|Missile	l_x=Gun X;l_y=Gun Y
 benberob	-	stick	2	8	2	c:p3;m:p3;6:p4
 berabohm	-	stick	2	8	6	c:p34;m:p35;6:p34
 berabohmb	=berabohm
@@ -1118,6 +1129,7 @@ buckyaa	=bucky
 buckyaab	=bucky
 buckyea	=bucky
 buckyjaa	=bucky
+buckytp	=bucky
 buckyuab	=bucky
 buggyboy	-	driving	1		3	c:p49;m:p49;6:p49	Accelerator|Brake|Gear Shift	l_x=Steering
 buggyboyb	=buggyboy
@@ -1200,7 +1212,7 @@ cannonb2	=cannonbp
 cannonb3	=cannonbp
 cannonbp	-	stick	2	4	1	c:p1;m:p1;6:p2
 canvas	-	stick	2	8	1	c:p1;m:p1;6:p2
-canyon	-	buttons	2		7	c:p52;m:p53;6:p54	||||||Highscore Reset
+canyon	-	buttons	2		7	c:p52;m:p52;6:p53	||||||Highscore Reset
 canyonp	=canyon
 capbowl	-	trackball	2		2	c:p3;m:p3;6:p4		l_x=Trackball X;l_y=Trackball Y
 capbowl2	=capbowl
@@ -1261,7 +1273,7 @@ cawingur1	=cawing
 cbasebal	-	stick	2	8	3	c:p12;m:p12;6:p13
 cbdash	-	analog	2	8	2	c:p3;m:p3;6:p4
 cbnj	=cburnrub
-cbombers	-	analog	2		5	c:p55;m:p56;6:p57	Accelerator|Brake|Weapon|Gear Shift|Freeze	l_x=Steering
+cbombers	-	analog	2		5	c:p54;m:p54;6:p55	Accelerator|Brake|Weapon|Gear Shift|Freeze	l_x=Steering
 cbombersj	=cbombers
 cbombersp	=cbombers
 cbtime	-	analog	2	8	2	c:p3;m:p3;6:p4
@@ -1321,7 +1333,7 @@ chanbara	-	twinstick	4	4	0	c:p16;m:p16;6:p16		r_x=Left/Right (Right Stick);r_y=U
 changes	-	stick	2	8	0	c:p16;m:p16;6:p16
 changesa	=changes
 charlien	-	stick	2	8	3	c:p12;m:p12;6:p13
-chasehq	-	driving	2		4	c:p58;m:p58;6:p59	Brake|Accelerator|Turbo|Gear Shift	l_x=Steering
+chasehq	-	driving	2		4	c:p56;m:p56;6:p57	Brake|Accelerator|Turbo|Gear Shift	l_x=Steering
 chasehqj	=chasehq
 chasehqju	=chasehq
 chasehqu	=chasehq
@@ -1357,7 +1369,7 @@ chopliftu	=choplift
 chopper	-	stick	2	8	2	c:p3;m:p3;6:p4
 choppera	=chopper
 chopperb	=chopper
-chqflag	-	driving	1		3	c:p60;m:p60;6:p61	Accelerator|Brake|Gear Shift	l_x=Wheel
+chqflag	-	driving	1		3	c:p58;m:p58;6:p59	Accelerator|Brake|Gear Shift	l_x=Wheel
 chqflagj	=chqflag
 chuckieegg	-	stick	2		1	c:p1;m:p1;6:p2
 chukatai	-	stick	2	8	2	c:p3;m:p3;6:p4
@@ -1474,7 +1486,7 @@ condorva	=phoenix
 congo	-	stick	2	8	1	c:p1;m:p1;6:p2
 congoa	=congo
 conquest	-	dial	2		2	c:p3;m:p3;6:p4	Fire|Thrust
-contcirc	-	driving	2		3	c:p62;m:p62;6:p62	Brake|Accelerator|Gear Shift	l_x=Steering
+contcirc	-	driving	2		3	c:p60;m:p60;6:p60	Brake|Accelerator|Gear Shift	l_x=Steering
 contcircj	=contcirc
 contcircu	=contcirc
 contcircua	=contcirc
@@ -1543,7 +1555,7 @@ crashh	-	stick	2		0	c:p16;m:p16;6:p16
 crashrd	=schaser
 crazyblk	=mrjong
 crazycop	=gbusters
-crazyfgt	-	buttons	2		6	c:sf6;m:p63;6:sf6	top-left|top-center|top-right|bottom-left|bottom-center|bottom-right
+crazyfgt	-	buttons	2		6	c:sf6;m:p61;6:sf6	top-left|top-center|top-right|bottom-left|bottom-center|bottom-right
 crazywar	-	stick	2	8	2	c:p3;m:p3;6:p4
 crbaloon	-	stick	2	8	1	c:p1;m:p1;6:p2
 crbaloon2	=crbaloon
@@ -1647,6 +1659,8 @@ cybertnk	-	lightgun	2		2	c:p3;m:p3;6:p4		l_x=Steering;r_y=Accelerator
 cyborgforce	-	neogeo	2		4	c:p7;m:p8;6:p9
 cybots	-	stick	2	8	4	c:p5;m:p5;6:p6	Low Attack|High Attack|Boost|Weapon
 cybotsam	=cybots
+cybotsex	=cybots
+cybotsexj	=cybots
 cybotsj	=cybots
 cybotsjd	=cybots
 cybotsre	=cybots
@@ -1716,7 +1730,13 @@ darthvdr	=invaders
 darwin	evolution	stick	2	8	2	c:p3;m:p3;6:p4
 dassault	thndzone	stick	2	8	2	c:p3;m:p3;6:p4
 dassault4	=thndzone
-dblaxle	-	dial	2		6	c:p64;m:p65;6:p66	Brake|Accelerator|Nitro|Gear Shift|Reverse|Centre	l_x=Steering
+daytona	-	driving	1		8	c:p62;m:p62;6:p63	Accelerator|Brake|Shift Up|Shift Down|VR1 (Red)|VR2 (Blue)|VR3 (Yellow)|VR4 (Green)	l_x=Steering
+daytona93	=daytona
+daytonagtx	=daytona
+daytonam	=daytona
+daytonas	=daytona
+daytonase	=daytona
+dblaxle	-	dial	2		6	c:p64;m:p64;6:p65	Brake|Accelerator|Nitro|Gear Shift|Reverse|Centre	l_x=Steering
 dblaxleu	=dblaxle
 dblaxleua	=dblaxle
 dblaxleul	=dblaxle
@@ -1861,7 +1881,7 @@ dealer	-	gambling	1		6	c:p14;m:p15;6:sf6
 deathbrd	=mutantf
 deathsml	-	stick	2	8	4	c:p5;m:p5;6:p6
 decomult	-	analog	2	8	2	c:p3;m:p3;6:p4
-deerhunt	-	lightgun	1		4	c:p5;m:p5;6:p67		l_x=Right / left;l_y=Up / Down
+deerhunt	-	lightgun	1		4	c:p5;m:p5;6:p5		l_x=Right / left;l_y=Up / Down
 deerhunta	=deerhunt
 deerhuntb	=deerhunt
 deerhuntc	=deerhunt
@@ -1901,6 +1921,7 @@ depthcho	=depthch
 deroon	-	stick	2	8	4	c:p5;m:p5;6:p6
 deroon2	=deroon
 deroona	=deroon
+desert	-	driving	1		8	c:p67;m:p68;6:p69	Accelerator||Machine Gun|Cannon|Gear Shift|VR1 (Blue)|VR2 (Green)|VR3 (Red)	l_x=Steering;l_y=Turret
 desertbr	-	stick	3	8	3	c:p12;m:p12;6:p13
 desertbrd	=desertbr
 desertbrj	=desertbr
@@ -1986,7 +2007,7 @@ dinou	=dino
 dinowj	=dino
 dinoxz	=dino
 dinoyz	=dino
-dirtfoxj	-	driving	2		6	c:p69;m:p69;6:p69	Gear Up|Gear Down|||Brake|Accelerator	l_x=Steering
+dirtfoxj	-	driving	2		6	c:p70;m:p70;6:p70	Shift Up|Shift Down|||Brake|Accelerator	l_x=Steering
 disco	-	stick	2	4	1	c:p1;m:p1;6:p2
 discoboy	-	stick	2	8	2	c:p3;m:p3;6:p4
 discoboyp	=discoboy
@@ -2068,6 +2089,11 @@ dmnfrnt103	=dmnfrnt
 dmnfrntpcb	=dmnfrnt
 dmnfrntpcba	=dmnfrnt
 dngrtrck	=rallyx
+doa	-	stick	2	8	3	c:p12;m:p12;6:p13	Hold|Punch|Kick
+doaa	=doa
+doaab	=doa
+doaae	=doa
+doab	=doa
 docastle	-	stick	2	4	2	c:p3;m:p3;6:p4
 docastle2	=docastle
 docastleo	=docastle
@@ -2138,7 +2164,7 @@ dragngun	-	lightgun	2		2	c:p3;m:p3;6:p4		l_x=Gun X;l_y=Gun Y
 dragngunj	=dragngun
 dragonsh	-	neogeo	2	8	4	c:p7;m:p8;6:p9
 drakton	-	stick	2	4	1	c:p1;m:p1;6:p2
-dreambal	-	gambling	2		9	c:p70;m:p71;6:p72	Take||Poker Cancel (fold)|Hold 1 / Double up|Hold 2 / Small|Hold 5|Bet|Hold 2 / Big|Hold 4
+dreambal	-	gambling	2		9	c:p71;m:p72;6:p73	Take||Poker Cancel (fold)|Hold 1 / Double up|Hold 2 / Small|Hold 5|Bet|Hold 2 / Big|Hold 4
 dreamwld	-	stick	2	8	3	c:p12;m:p12;6:p13
 dremshpr	-	stick	2	4	1	c:p1;m:p1;6:p2
 drgnbowl	-	stick	2	8	3	c:p12;m:p12;6:p13
@@ -2147,7 +2173,7 @@ drgnbstr	-	stick	2	4	2	c:p3;m:p3;6:p4
 drgninja	=baddudes
 drgninjab	=baddudes
 drgninjab2	=baddudes
-drgnmst	-	stick	2	8	7	c:p73;m:p74;6:p75
+drgnmst	-	stick	2	8	7	c:p74;m:p75;6:fourb
 drgnmst2	=drgnmst
 drgnunit	-	stick	2	8	3	c:p12;m:p12;6:p13
 drgnwrld	-	stick	2	8	3	c:p12;m:p12;6:p13
@@ -2227,10 +2253,17 @@ dwpc	-	stick	4	8	4	c:p5;m:p5;6:p6
 dwpc101j	=dwpc
 dyger	-	stick	2	8	3	c:p12;m:p12;6:p13
 dygera	=dyger
+dynabb	-	driving	2	8	2	c:p3;m:p3;6:p4		l_x=Bat Swing
+dynabb97	-	driving	2	8	2	c:p3;m:p3;6:p4		l_x=Bat Swing
 dynablst	-	stick	4	4	2	c:p3;m:p3;6:p4
 dynabomb	-	stick	2	8	4	c:p5;m:p5;6:p6
 dynagear	-	stick	2	8	3	c:p12;m:p12;6:p13
+dynamcop	-	stick	2	8	3	c:p12;m:p12;6:p13	Punch|Kick|Jump
+dynamcopb	=dynamcop
+dynamcopc	=dynamcop
 dynamski	-	stick	2	2	2	c:p3;m:p3;6:p4
+dyndeka2	=dynamcop
+dyndeka2b	=dynamcop
 dynduke	-	stick	2	8	3	c:p12;m:p12;6:p13
 dyndukea	=dynduke
 dyndukej	=dynduke
@@ -2517,10 +2550,10 @@ fhawkj	=fhawk
 fightfev	-	neogeo	2	8	4	c:p7;m:p8;6:p9
 fightfeva	=fightfev
 fightrol	-	stick	2	8	2	c:p3;m:p3;6:p4
-finalap2	-	driving	2		3	c:p62;m:p62;6:p62	Brake|Accelerator|Gear Shift	l_x=Steering
+finalap2	-	driving	2		3	c:p60;m:p60;6:p60	Brake|Accelerator|Gear Shift	l_x=Steering
 finalap2j	=finalap2
 finalap2jb	=finalap2
-finalap3	-	driving	2		3	c:p62;m:p62;6:p62	Brake|Accelerator|Gear Shift	l_x=Steering
+finalap3	-	driving	2		3	c:p60;m:p60;6:p60	Brake|Accelerator|Gear Shift	l_x=Steering
 finalap3a	=finalap3
 finalap3bl	=finalap3
 finalap3j	=finalap3
@@ -2532,7 +2565,7 @@ finalgdr	-	stick	2	8	3	c:p12;m:p12;6:p13
 finalizr	-	stick	2	8	2	c:p3;m:p3;6:p4
 finalizra	=finalizr
 finalizrb	=finalizr
-finallap	-	driving	2		3	c:p62;m:p62;6:p62	Brake|Accelerator|Gear Shift	l_x=Steering
+finallap	-	driving	2		3	c:p60;m:p60;6:p60	Brake|Accelerator|Gear Shift	l_x=Steering
 finallapc	=finallap
 finallapd	=finallap
 finallapjb	=finallap
@@ -2626,7 +2659,7 @@ forgottnue	=forgottn
 formatz	-	stick	2	8	2	c:p3;m:p3;6:p4
 fort2b	-	stick	2	8	2	c:p3;m:p3;6:p4
 fort2ba	=fort2b
-fourtrax	-	driving	2		3	c:p62;m:p62;6:p62	Brake|Accelerator|Gear Shift	l_x=Steering
+fourtrax	-	driving	2		3	c:p60;m:p60;6:p60	Brake|Accelerator|Gear Shift	l_x=Steering
 fourtraxa	=fourtrax
 fourtraxj	=fourtrax
 fpoint	-	stick	2	8	1	c:p1;m:p1;6:p2
@@ -2692,6 +2725,9 @@ futari15a	=futari15
 futaribl	-	stick	2	8	4	c:p5;m:p5;6:p6
 futariblj	=futaribl
 futspy	-	stick	2	8	2	c:p3;m:p3;6:p4
+fvipers	-	stick	2	8	3	c:p12;m:p12;6:p13	Guard|Punch|Kick
+fvipersa	=fvipers
+fvipersb	=fvipers
 fx	=srdmissn
 ga2	-	stick	4	8	3	c:p12;m:p12;6:p13
 ga2j	=ga2
@@ -2991,7 +3027,7 @@ goldnaxeng	-	neogeo	2		4	c:p7;m:p8;6:p9
 goldnaxeu	=goldnaxe
 goldnaxeud	=goldnaxe
 gollygho	-	lightgun	2		1	c:p48;m:p48;6:p48		l_x=Gun X;l_y=Gun Y
-gondo	-	twinstick	2	8	3	c:p36;m:p36;6:p37	||Fire 3 (Rotate)	r_x=Left/Right (Right Stick);r_y=Up/Down (Right Stick)
+gondo	-	twinstick	2	8	3	c:p36;m:p36;6:p97	||Fire 3 (Rotate)	r_x=Left/Right (Right Stick);r_y=Up/Down (Right Stick)
 gondou	=gondo
 goori	-	stick	2	8	1	c:p1;m:p1;6:p2
 gorf	-	stick	2	8	1	c:p1;m:p1;6:p2
@@ -3010,7 +3046,7 @@ gpgolfa	=gpgolf
 gpilots	-	neogeo	2	8	4	c:p7;m:p8;6:p9
 gpilotsh	=gpilots
 gpilotsp	=gpilots
-gprider	-	driving	2		4	c:p90;m:p90;6:p90	Accelerator|Brake|Shift Down|Shift Up	l_x=Left/Right
+gprider	-	driving	2		4	c:p98;m:p98;6:p98	Accelerator|Brake|Shift Down|Shift Up	l_x=Left/Right
 gpriderj	=gprider
 gpriderjs	=gprider
 gpriders	=gprider
@@ -3062,7 +3098,7 @@ grndtour	-	stick	2	8	4	c:p5;m:p5;6:p6
 grobda	-	stick	2	8	2	c:p3;m:p3;6:p4
 grobda2	=grobda
 grobda3	=grobda
-groundfx	-	analog	2		3	c:p97;m:p97;6:p97	Brake|Shift Lo|Shift Hi	l_x=Steering
+groundfx	-	analog	2		3	c:p99;m:p99;6:p99	Brake|Shift Down|Shift Up	l_x=Steering
 growl	-	stick	4	8	3	c:p12;m:p12;6:p13
 growla	=growl
 growlp	=growl
@@ -3156,6 +3192,7 @@ gunbird2	-	stick	2	8	3	c:p12;m:p12;6:p13
 gunbird2a	=gunbird2
 gunbirdj	=gunbird
 gunbirdk	=gunbird
+gunblade	-	lightgun	2		1	c:p1;m:p1;6:p2	Trigger	l_x=Gun X;l_y=Gun Y
 gunbuletj	=ptblank
 gunbuletw	=ptblank
 gunbustr	-	lightgun	2	8	2	c:p3;m:p3;6:p4		l_x=Gun X;l_y=Gun Y
@@ -3232,7 +3269,7 @@ hangly3	=puckman
 hangon	-	driving	2		2	c:p77;m:p77;6:p77	Accelerator|Brake	l_x=Steering
 hangon1	=hangon
 hangon2	=hangon
-hangonjr	-	driving	2		0	c:p98;m:p98;6:p98		l_x=Steering
+hangonjr	-	driving	2		0	c:p100;m:p100;6:p100		l_x=Steering
 hangonng	-	neogeo	1		4	c:p7;m:p8;6:p9
 hangonvf	=hangon
 hangzo	-	stick	2	8	3	c:p12;m:p12;6:p13
@@ -3261,13 +3298,13 @@ hayaosi1	-	buttons	2		5	c:p28;m:p29;6:p30
 hayaosi2	-	buttons	2		5	c:p28;m:p29;6:p30
 hayaosi3	-	buttons	3		5	c:p28;m:p29;6:p30
 hayaosi3a	=hayaosi3
-hbarrel	-	twinstick	2	8	3	c:p36;m:p36;6:p37	||Fire 3 (Rotate)	r_x=Left/Right (Right Stick);r_y=Up/Down (Right Stick)
+hbarrel	-	twinstick	2	8	3	c:p36;m:p36;6:p97	||Fire 3 (Rotate)	r_x=Left/Right (Right Stick);r_y=Up/Down (Right Stick)
 hbarrelu	=hbarrel
 hbarrelua	=hbarrel
 hcastle	-	stick	2	4	2	c:p3;m:p3;6:p4
 hcastlee	=hcastle
 hcastlek	=hcastle
-hcrash	-	driving	2		3	c:p99;m:p99;6:p100	Accelerator|Jump|Brake	l_x=Wheel
+hcrash	-	driving	2		3	c:p101;m:p101;6:p102	Accelerator|Jump|Brake	l_x=Wheel
 hcrashc	=hcrash
 headon	-	stick	2	4	1	c:p1;m:p1;6:p2
 headon1	=headon
@@ -3378,8 +3415,11 @@ hotbubl	=bubl2000
 hotbubla	=bubl2000
 hotchase	-	driving	2		3	c:p49;m:p49;6:p49	Accelerator|Brake|Gear Shift	l_x=Steering
 hotchasea	=hotchase
+hotd	-	lightgun	2		2	c:p3;m:p3;6:p4	Trigger|Reload	l_x=Gun X;l_y=Gun Y
 hotdebut	-	buttons	2		4	c:p5;m:p5;6:p6
+hotdo	=hotd
 hotdogst	-	stick	2	8	3	c:p12;m:p12;6:p13
+hotdp	=hotd
 hotgm4ev	-	mahjong	2		0	c:p16;m:p16;6:p16
 hotgmck	-	mahjong	2		0	c:p16;m:p16;6:p16
 hotgmck3	-	mahjong	2		0	c:p16;m:p16;6:p16
@@ -3392,16 +3432,17 @@ hotmindb	hotmind	stick	2	2	2	c:p3;m:p3;6:p4
 hotmindc	=hotmind
 hotnight	=newfant
 hotpinbl	-	buttons	1		3	c:p12;m:p12;6:p13	Left Flippers|Right Flippers|Launch Ball / Tilt
-hotrod	-	driving	3		1	c:p101;m:p101;6:p101	Accelerator	l_x=Wheel
+hotrod	-	driving	3		1	c:p103;m:p103;6:p103	Accelerator	l_x=Wheel
 hotroda	=hotrod
-hotrodj	hotrod	driving	4		1	c:p101;m:p101;6:p101	Accelerator	l_x=Wheel
-hotrodja	hotrod	driving	4		1	c:p101;m:p101;6:p101	Accelerator	l_x=Wheel
+hotrodj	hotrod	driving	4		1	c:p103;m:p103;6:p103	Accelerator	l_x=Wheel
+hotrodja	hotrod	driving	4		1	c:p103;m:p103;6:p103	Accelerator	l_x=Wheel
 hotshock	-	stick	2	8	1	c:p1;m:p1;6:p2
 hotshockb	=hotshock
 hotsmash	-	dial	2		0	c:p16;m:p16;6:p16		l_x=Dial
 hovvbovv	-	stick	2		2	c:p3;m:p3;6:p4
 hpolym84	=hyperspt
 hpuncher	=fround
+hpyagu98	-	stick	2	8	3	c:p12;m:p12;6:p13	Guard|Punch|Kick
 hrdtimes	-	stick	2	8	3	c:p12;m:p12;6:p13
 hrdtimesa	=hrdtimes
 hsf2	-	stick	2	8	6	c:p46;m:p47;6:p46	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
@@ -3447,12 +3488,12 @@ hvyunitj	=hvyunit
 hvyunitja	=hvyunit
 hvyunitjo	=hvyunit
 hvyunitu	=hvyunit
-hwchamp	-	twinstick	2		4	c:p102;m:p102;6:p102	Punch Left|Punch Right|Block Left/Right|Block Up/Down	l_x=Left/Right;r_x=Block Left/Right;r_y=Block Up/Down
+hwchamp	-	twinstick	2		4	c:p104;m:p104;6:p104	Punch Left|Punch Right|Block Left/Right|Block Up/Down	l_x=Left/Right;r_x=Block Left/Right;r_y=Block Up/Down
 hwchampa	=hwchamp
 hwchampj	=hwchamp
 hwchampjd	=hwchamp
 hwrace	-	stick	2	8	2	c:p3;m:p3;6:p4
-hydra	-	driving	2		6	c:p103;m:p103;6:p103	Accelerator|Right Trigger|Right Thumb|Boost|Left Trigger|Left Thumb	l_x=Stick X;l_y=Stick Y
+hydra	-	driving	2		6	c:p105;m:p105;6:p105	Accelerator|Right Trigger|Right Thumb|Boost|Left Trigger|Left Thumb	l_x=Stick X;l_y=Stick Y
 hydrap	=hydra
 hyexevious	=sxevious
 hypernoid	-	neogeo	1		4	c:p7;m:p8;6:p9
@@ -3484,7 +3525,7 @@ iganinju	=kazan
 iganinjub	=kazan
 igmo	-	stick	1	8	2	c:p3;m:p3;6:p4
 ikari	-	twinstick	2	8	3	c:p36;m:p36;6:p37	||Button 3 (rotate)	r_x=Left/Right (Right Stick);r_y=Up/Down (Right Stick)
-ikari3	-	twinstick	2	8	4	c:p104;m:p104;6:p105	|||Button 4 (rotate)	r_x=Left/Right (Right Stick);r_y=Up/Down (Right Stick)
+ikari3	-	twinstick	2	8	4	c:p106;m:p106;6:p107	|||Button 4 (rotate)	r_x=Left/Right (Right Stick);r_y=Up/Down (Right Stick)
 ikari3j	=ikari3
 ikari3k	=ikari3
 ikari3u	=ikari3
@@ -3505,6 +3546,9 @@ imsorry	-	stick	2	8	2	c:p3;m:p3;6:p4
 imsorryj	=imsorry
 indianbt	-	stick	2	2	1	c:p1;m:p1;6:p2
 indianbtbr	=indianbt
+indy500	-	driving	1		6	c:p108;m:p108;6:p109	Accelerator|Brake|Shift Up|Shift Down|View 1|View 2	l_x=Steering
+indy500d	=indy500
+indy500to	=indy500
 indyheat	-	twinstick	3		2	c:p3;m:p3;6:p4		l_x=Wheel;r_y=Pedal
 indytemp	-	stick	2	8	2	c:p3;m:p3;6:p4	Left Whip/P1 Start|Right Whip/P2 Start
 indytemp2	=indytemp
@@ -3547,7 +3591,7 @@ invasiona2	=invaders
 invasionb	=invaders
 invasionrz	=invaders
 invasionrza	=invaders
-invds	-	stick	2	2	2	c:p106;m:p106;6:p107
+invds	-	stick	2	2	2	c:p110;m:p110;6:p111
 invinco	-	stick	2	2	1	c:p1;m:p1;6:p2
 invrvnge	-	stick	2	2	1	c:p1;m:p1;6:p2
 invrvngea	=invrvnge
@@ -3563,7 +3607,7 @@ ironfort	-	stick	2	8	2	c:p3;m:p3;6:p4
 ironfortc	=ironfort
 ironhors	-	stick	2	4	3	c:p12;m:p12;6:p13
 ironhorsh	=ironhors
-irrmaze	-	neogeo	1		4	c:p108;m:p109;6:p110		l_x=X Axis;l_y=Y Axis
+irrmaze	-	neogeo	1		4	c:p112;m:p113;6:p114		l_x=X Axis;l_y=Y Axis
 itaten	-	stick	2	8	1	c:p1;m:p1;6:p2
 ixion	-	dial	2	8	1	c:p1;m:p1;6:p2
 jack	-	stick	2	8	2	c:p3;m:p3;6:p4
@@ -3579,7 +3623,7 @@ jackrabt2	=jackrabt
 jackrabts	=jackrabt
 jailbrek	-	stick	2	8	3	c:p12;m:p12;6:p13
 jailbrekb	=jailbrek
-jammin	-	buttons	2		9	c:p111;m:p112;6:p113	Drum 1 - Hit 1 / Start 1|Drum 1 - Hit 2|Drum 2 - Hit 1|Drum 2 - Hit 2|Center Drum Hit / Menu Select|Drum 3 - Hit 1|Drum 4 - Hit 1|Drum 3 - Hit 2|Drum 4 - Hit 2 / Start 2
+jammin	-	buttons	2		9	c:p115;m:p116;6:p117	Drum 1 - Hit 1 / Start 1|Drum 1 - Hit 2|Drum 2 - Hit 1|Drum 2 - Hit 2|Center Drum Hit / Menu Select|Drum 3 - Hit 1|Drum 4 - Hit 1|Drum 3 - Hit 2|Drum 4 - Hit 2 / Start 2
 janjans1	-	mahjong	2	8	3	c:p12;m:p12;6:p13
 janjans2	-	mahjong	2	8	3	c:p12;m:p12;6:p13
 janshin	-	neogeo	2		4	c:p7;m:p8;6:p9
@@ -3613,11 +3657,11 @@ joemacr	-	stick	2	8	3	c:p12;m:p12;6:p13
 joemacra	=joemacr
 joemacrj	=joemacr
 joinem	-	stick	2	8	0	c:p16;m:p16;6:p16
-jojo	-	stick	2	8	6	c:p114;m:p115;6:fourc	Weak Attack|Medium Attack|Strong Attack|Stand||
+jojo	-	stick	2	8	6	c:fourc;m:p118;6:fourc	Weak Attack|Medium Attack|Strong Attack|Stand||
 jojoa	=jojo
 jojoar1	=jojo
 jojoar2	=jojo
-jojoba	-	stick	2	8	6	c:p114;m:p115;6:fourc	Weak Attack|Medium Attack|Strong Attack|Stand||
+jojoba	-	stick	2	8	6	c:fourc;m:p118;6:fourc	Weak Attack|Medium Attack|Strong Attack|Stand||
 jojobajr1	=jojoba
 jojobajr2	=jojoba
 jojoban	=jojoba
@@ -3814,7 +3858,7 @@ kidnikiu	=kidniki
 kikcubic	-	stick	2	4	2	c:p3;m:p3;6:p4
 kikcubicb	=kikcubic
 kikikai	-	stick	2	8	2	c:p3;m:p3;6:p4
-kikstart	-	stick	2	2	3	c:p12;m:p12;6:p13	|Button 2 (Gear Down)|Button 3 (Gear Up)
+kikstart	-	driving	2	2	3	c:p119;m:p119;6:p119	Accelerator|Shift Down|Shift Up
 killbld	-	stick	4	8	4	c:p5;m:p5;6:p6
 killbld100	=killbld
 killbld104	=killbld
@@ -4205,6 +4249,9 @@ lastbld2	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Light Slash|Heavy Slash|Kick|Deflect	name
 lastbldi	=lastblad
 lastbldp	=lastblad
 lastblsp	=lastblad
+lastbrnx	-	stick	2	8	3	c:p12;m:p12;6:p13	Guard|Punch|Kick
+lastbrnxj	=lastbrnx
+lastbrnxu	=lastbrnx
 lastday	-	stick	2	8	2	c:p3;m:p3;6:p4
 lastdaya	=lastday
 lastduel	-	stick	2	8	2	c:p3;m:p3;6:p4
@@ -4226,7 +4273,7 @@ lastmisnj	=lastmisn
 lastmisnu5	=lastmisn
 lastmisnu6	=lastmisn
 lastsold	=lastblad
-lastsurv	-	analog	2	8	3	c:p116;m:p116;6:p117	Fire|Turn Left|Turn Right
+lastsurv	-	analog	2	8	3	c:p120;m:p120;6:p121	Fire|Turn Left|Turn Right
 lastsurvd	=lastsurv
 lazybug	-	stick	2		0	c:p16;m:p16;6:p16
 lbowling	-	neogeo	2	8	4	c:p7;m:p8;6:p9
@@ -4347,7 +4394,7 @@ ltorb	-	neogeo	2		4	c:p7;m:p8;6:p9
 ltswords	-	stick	2	8	4	c:p5;m:p5;6:p6
 luckboom	-	stick	2	8	2	c:p3;m:p3;6:p4
 luckboomh	=luckboom
-luckywld	-	lightgun	2		6	c:p118;m:p118;6:p118	||||Brake|Accelerator	l_x=Steering;r_x=Gun X;r_y=Gun Y
+luckywld	-	lightgun	2		6	c:p122;m:p122;6:p122	||||Brake|Accelerator	l_x=Steering;r_x=Gun X;r_y=Gun Y
 luckywldj	=luckywld
 luctoday	-	stick	2	2	1	c:p1;m:p1;6:p2
 lunarba1	=gravitar
@@ -4451,6 +4498,9 @@ maniacsqa	=maniacsq
 maniacsqb	=maniacsq
 maniacsqc	=maniacsq
 manpac	=mspacman
+manxtt	-	driving	1		4	c:p123;m:p123;6:p123	Accelerator|Brake|Shift Up|Shift Down	l_x=Bank
+manxttc	=manxtt
+manxttdx	=manxtt
 manybloc	-	stick	2	8	2	c:p3;m:p3;6:p4
 mappy	-	stick	2	2	1	c:p1;m:p1;6:p2
 mappyj	=mappy
@@ -4502,7 +4552,7 @@ matrim	-	neogeo	2	8	4	c:p7;m:p8;6:p9
 matrimbh	=matrim
 matrimbl	=matrim
 matsuri15	-	stick	2		4	c:p5;m:p5;6:p6
-maxrpm	-	driving	2		1	c:p101;m:p101;6:p101	Accelerator	l_x=Wheel
+maxrpm	-	driving	2		1	c:p124;m:p124;6:p124	Accelerator	l_x=Wheel
 mayday	-	stick	2		3	c:p12;m:p12;6:p13	Fire|Mayday|Back Fire
 maydaya	=mayday
 maydayb	=mayday
@@ -4593,7 +4643,7 @@ mia2	=mia
 miaj	=mia
 micon2	-	dial	2		1	c:p1;m:p1;6:p2		l_x=Paddle
 midnight	-	neogeo	1		4	c:p7;m:p8;6:p9
-midres	-	twinstick	2	8	4	c:p104;m:p104;6:p105	|||Fire 4 (Rotate)	r_x=Left/Right (Right Stick);r_y=Up/Down (Right Stick)
+midres	-	twinstick	2	8	4	c:p106;m:p106;6:p107	|||Fire 4 (Rotate)	r_x=Left/Right (Right Stick);r_y=Up/Down (Right Stick)
 midres2	=midres
 midresj	=midres
 midresu	=midres
@@ -4636,11 +4686,11 @@ mizubaku	=liquidk
 mj4simai	-	mahjong	1		0	c:p16;m:p16;6:p16
 mjgtaste	-	mahjong	2	8	3	c:p12;m:p12;6:p13
 mjkjidai	-	mahjong	2		0	c:p16;m:p16;6:p16
-mjleague	-	trackball	2		5	c:p119;m:p120;6:p121
+mjleague	-	trackball	2		5	c:p125;m:p126;6:p127
 mjnquest	-	mahjong	2		0	c:p16;m:p16;6:p16
 mjnquestb	=mjnquest
-mk	-	stick	2	8	6	c:mk;m:p122;6:mk	High Punch|Block|High Kick|Low Punch|Low Kick|Block 2
-mk2	-	stick	2	8	6	c:mk;m:p122;6:mk	High Punch|Block|High Kick|Low Punch|Low Kick|Block 2
+mk	-	stick	2	8	6	c:mk;m:p128;6:mk	High Punch|Block|High Kick|Low Punch|Low Kick|Block 2
+mk2	-	stick	2	8	6	c:mk;m:p128;6:mk	High Punch|Block|High Kick|Low Punch|Low Kick|Block 2
 mk2chal	=mk2
 mk2p	=mk2
 mk2r11	=mk2
@@ -4654,7 +4704,7 @@ mk2r42	=mk2
 mk2r91	=mk2
 mk2rev4	=mk2
 mk2ute	=mk2
-mk3	-	stick	2	8	6	c:mk;m:p122;6:mk	High Punch|Block|High Kick|Low Punch|Low Kick|Run
+mk3	-	stick	2	8	6	c:mk;m:p128;6:mk	High Punch|Block|High Kick|Low Punch|Low Kick|Run
 mk3p40	=mk3
 mk3r10	=mk3
 mk3r20	=mk3
@@ -4704,7 +4754,7 @@ moegonta	=ladykill
 mofflott	-	stick	2	8	2	c:p3;m:p3;6:p4
 moguchan	-	stick	2	8	1	c:p1;m:p1;6:p2
 mogura	-	stick	4	8	3	c:p12;m:p12;6:p13
-mole	-	buttons	2		9	c:p111;m:p112;6:p113
+mole	-	buttons	2		9	c:p129;m:p130;6:p131
 momoko	-	stick	2	4	2	c:p3;m:p3;6:p4
 momokob	=momoko
 momokoe	=momoko
@@ -4757,6 +4807,8 @@ mosaica	=mosaic
 mosaicf2	-	stick	2	8	3	c:p12;m:p12;6:p13
 moshougi	-	neogeo	2	8	4	c:p7;m:p8;6:p9
 motorace	=travrusa
+motoraid	-	driving	1		4	c:p132;m:p132;6:p133	Accelerator|Brake|Punch|Kick	l_x=Bank
+motoraiddx	=motoraid
 motos	-	stick	2	8	2	c:p3;m:p3;6:p4
 mototour	=travrusa
 mototoura	=travrusa
@@ -4772,7 +4824,7 @@ mpangu	=mpang
 mpatrol	-	stick	2	2	2	c:p3;m:p3;6:p4
 mpatrolut	=mpatrol
 mpatrolw	=mpatrol
-mplanets	-	dial	1	8	2	c:p123;m:p123;6:p124
+mplanets	-	dial	1	8	2	c:p134;m:p134;6:p135
 mplanetsuk	=mplanets
 mpumpkin	-	analog	2		3	c:p12;m:p12;6:p13	Kitty|Keroppi|Badtz-Maru	l_x=Wheel
 mraker	-	stick	2	8	2	c:p3;m:p3;6:p4
@@ -5232,7 +5284,7 @@ ninjawu	=ninjaw
 ninjemak	-	stick	2	8	2	c:p3;m:p3;6:p4
 nitd	-	neogeo	2	8	4	c:p7;m:p8;6:p9
 nitdbl	=nitd
-nitedrvr	-	dial	2		6	c:p125;m:p126;6:p127	Accelerator|Gear Up|Gear Down|Novice Track|Expert Track|Pro Track	l_x=Wheel
+nitedrvr	-	dial	2		6	c:p136;m:p136;6:p137	Accelerator|Shift Up|Shift Down|Novice Track|Expert Track|Pro Track	l_x=Wheel
 nitrobal	-	stick	3	8	2	c:p3;m:p3;6:p4
 nitrobala	=nitrobal
 nitrobalb	=nitrobal
@@ -5375,7 +5427,7 @@ orlegendc	=orlegend
 orlegendca	=orlegend
 orlegende	=orlegend
 orlegendea	=orlegend
-orunners	-	driving	2		5	c:p128;m:p129;6:p130	Gear Up|Gear Down|Music|Music -|Music +	l_x=Steering
+orunners	-	driving	2		5	c:p138;m:p138;6:p139	Shift Up|Shift Down|Music|Music -|Music +	l_x=Steering
 orunnersj	=orunners
 orunnersu	=orunners
 oscar	-	stick	2	8	3	c:p12;m:p12;6:p13
@@ -5413,6 +5465,9 @@ outzoneb	=outzone
 outzonec	=outzone
 outzonecv	=outzone
 outzoneh	=outzone
+overrev	-	driving	1		6	c:p108;m:p108;6:p109	Accelerator|Brake|Shift Up|Shift Down|View 1|View 2	l_x=Steering
+overrevb	=overrev
+overrevba	=overrev
 overtop	-	neogeo	2	8	4	c:p7;m:p8;6:p9
 ozmawars	-	stick	2	2	1	c:p1;m:p1;6:p2
 ozmawars2	=ozmawars
@@ -5686,7 +5741,7 @@ pitfight3	=pitfight
 pitnrun	-	stick	2	4	1	c:p1;m:p1;6:p2
 pitnruna	=pitnrun
 pitnrunb	=pitnrun
-pkladies	-	gambling	2		8	c:p131;m:p132;6:p133	Deal|Cancel|Flip|A|B|C|D|E
+pkladies	-	gambling	2		8	c:p140;m:p141;6:p142	Deal|Cancel|Flip|A|B|C|D|E
 pkladiesl	=pkladies
 pkladiesla	=pkladies
 pkscram	-	buttons	2		4	c:p5;m:p5;6:p6
@@ -5697,7 +5752,7 @@ pkunwar	-	stick	2	2	1	c:p1;m:p1;6:p2
 pkunwarj	=pkunwar
 pkunwarja	=pkunwar
 playball	-	stick	2	2	0	c:p16;m:p16;6:p16
-plegends	-	stick	2	8	4	c:p134;m:p134;6:p134
+plegends	-	stick	2	8	4	c:p143;m:p143;6:p143
 plegendsj	=plegends
 plegendsjq	=plegends
 pleiadbl	pleiads	stick	2	2	2	c:p3;m:p3;6:p4
@@ -5717,6 +5772,8 @@ plotting	-	stick	2	8	1	c:p1;m:p1;6:p2
 plottinga	=plotting
 plottingb	=plotting
 plottingu	=plotting
+pltkids	-	stick	2	8	2	c:p3;m:p3;6:p4
+pltkidsa	=pltkids
 plumppop	-	dial	2		2	c:p3;m:p3;6:p4		l_x=Right / left
 plusalph	-	stick	2	8	2	c:p3;m:p3;6:p4
 pnc	=lnc
@@ -5754,7 +5811,7 @@ pooyan	-	stick	2		1	c:p1;m:p1;6:p2	Shoot	names=thimsy
 pooyans	=pooyan
 pop_hh	=hardhead
 popbingo	-	stick	2	8	4	c:p5;m:p5;6:p6
-popbounc	-	neogeo	2	8	3	c:p135;m:p136;6:p137		l_x=Paddle
+popbounc	-	neogeo	2	8	3	c:p144;m:p145;6:p146		l_x=Paddle
 popeye	-	stick	2	4	1	c:p1;m:p1;6:p2	Punch	names=thimsy
 popeyeb3	=popeye
 popeyebl	=popeye
@@ -5784,7 +5841,7 @@ pow	-	stick	2	8	3	c:p12;m:p12;6:p13
 powa	=pow
 powerbal	-	stick	2	8	2	c:p3;m:p3;6:p4
 powerdrv	-	driving	3		4	c:p5;m:p5;6:p6	Wheel Left|Wheel Right|Wheelie|Gear Shift
-powerins	-	stick	2	8	4	c:p134;m:p134;6:p134
+powerins	-	stick	2	8	4	c:p143;m:p143;6:p143
 powerinsa	=powerins
 powerinsb	=powerins
 powerinsc	=powerins
@@ -5926,7 +5983,7 @@ puzznicj	=puzznic
 puzznicu	=puzznic
 pwheelsj	=dblaxle
 pwrgoal	-	dial	2	8	4	c:p5;m:p5;6:p6
-pwrinst2	-	stick	2	8	4	c:p134;m:p134;6:p134
+pwrinst2	-	stick	2	8	4	c:p143;m:p143;6:p143
 pwrinst2a	=pwrinst2
 pwrinst2j	=pwrinst2
 pwrinst2ja	=pwrinst2
@@ -5944,7 +6001,7 @@ pzloop2jp	=pzloop2
 pzloop2jr1	=pzloop2
 qad	-	buttons	2		4	c:p5;m:p5;6:p6	Answer 1|Answer 2|Answer 3|Answer 4
 qadjr	=qad
-qb3	-	twinstick	1	8	4	c:p138;m:p138;6:p139		r_x=Left/Right (Right Stick);r_y=Up/Down (Right Stick)
+qb3	-	twinstick	1	8	4	c:p147;m:p147;6:p148		r_x=Left/Right (Right Stick);r_y=Up/Down (Right Stick)
 qbert	-	stick	2	4	0	c:p16;m:p16;6:p16
 qberta	=qbert
 qbertj	=qbert
@@ -6010,18 +6067,18 @@ rabbitj	=rabbit
 rabbitjt	=rabbit
 rabiolep	-	stick	2	8	2	c:p3;m:p3;6:p4
 raccoon	-	stick	2	8	2	c:p3;m:p3;6:p4
-rachero	-	driving	2		4	c:p140;m:p140;6:p140	Accelerator|Brake|Move to centre|Suicide	l_x=Left/Right
+rachero	-	driving	2		4	c:p132;m:p132;6:p133	Accelerator|Brake|Move to centre|Suicide	l_x=Left/Right
 racherod	=rachero
-racingb	-	dial	2		5	c:p141;m:p142;6:p143	Brake|Accelerator|Pit In|Gear Shift|Centre	l_x=Steering
+racingb	-	dial	2		5	c:p149;m:p149;6:p150	Brake|Accelerator|Pit In|Gear Shift|Centre	l_x=Steering
 racingbj	=racingb
 rackemup	-	stick	2	8	1	c:p1;m:p1;6:p2
 racknrol	-	stick	2	8	1	c:p1;m:p1;6:p2
 radarscp	-	stick	2	2	1	c:p1;m:p1;6:p2
 radarscp1	=radarscp
 radarscpc	=radarscp
-radm	-	driving	1		2	c:p144;m:p144;6:p145	Headlights|Wipers	l_x=Steering
+radm	-	driving	1		2	c:p151;m:p151;6:p152	Headlights|Wipers	l_x=Steering
 radmu	=radm
-radr	-	driving	1		1	c:p146;m:p146;6:p146	Gear Shift	l_x=Steering
+radr	-	driving	1		1	c:p153;m:p153;6:p153	Gear Shift	l_x=Steering
 radrad	-	stick	2	8	2	c:p3;m:p3;6:p4
 radradj	=radrad
 radrj	=radr
@@ -6133,6 +6190,8 @@ rbislande	-	stick	2	2	2	c:p3;m:p3;6:p4
 rbislando	=rbisland
 rbtapper	=tapper
 rchase	-	lightgun	2		1	c:p1;m:p1;6:p1		l_x=Left/Right;l_y=Up/Down
+rchase2	-	lightgun	2		1	c:p1;m:p1;6:p2	Trigger	l_x=Gun X;l_y=Gun Y
+rchase2a	=rchase2
 rchasej	=rchase
 rchasejb	=rchase
 rdaction	=ninjakd2
@@ -6246,7 +6305,7 @@ rimrockn12b	=rimrockn
 rimrockn15	=rimrockn
 rimrockn16	=rimrockn
 rimrockn20	=rimrockn
-ringdest	-	stick	2	8	6	c:sf6;m:p63;6:sf6	Hold|Weak punch|Strong punch||Weak kick|Strong kick
+ringdest	-	stick	2	8	6	c:sf6;m:p61;6:sf6	Hold|Weak punch|Strong punch||Weak kick|Strong kick
 ringdesta	=ringdest
 ringdestb	=ringdest
 ringdesth	=ringdest
@@ -6272,7 +6331,7 @@ rjammer	-	stick	2	8	3	c:p12;m:p12;6:p13
 rmancp2j	megaman	stick	2	8	3	c:p12;m:p12;6:p13	Punch|Kick|Special
 rmpgwt	-	stick	3	8	3	c:p12;m:p12;6:p13
 rmpgwt11	=rmpgwt
-roadblst	-	driving	1		3	c:p147;m:p147;6:p148	Lasers|Special Weapon|Accelerator	l_x=Wheel
+roadblst	-	driving	1		3	c:p154;m:p154;6:p155	Lasers|Special Weapon|Accelerator	l_x=Wheel
 roadblst1	=roadblst
 roadblst2	=roadblst
 roadblst3	=roadblst
@@ -6587,6 +6646,7 @@ scessjoe	-	stick	2	4	2	c:p3;m:p3;6:p4
 scfinals	-	dial	2	8	4	c:p5;m:p5;6:p6
 scfinalso	=scfinals
 scfinalsoc	=scfinals
+schamp	-	stick	2	8	3	c:p12;m:p12;6:p13	Punch|Kick|Barrier
 schaser	-	stick	2	4	1	c:p1;m:p1;6:p2
 schasera	=schaser
 schaserb	=schaser
@@ -6594,7 +6654,7 @@ schaserc	=schaser
 schasercv	=schaser
 schaserm	=schaser
 schmeisr	-	stick	2	8	3	c:p12;m:p12;6:p13
-sci	-	dial	2		6	c:p149;m:p150;6:p151	Brake|Accelerator|Fire|Turbo|Gear Shift|Centre	l_x=Steering
+sci	-	dial	2		6	c:p156;m:p156;6:p157	Brake|Accelerator|Fire|Turbo|Gear Shift|Centre	l_x=Steering
 scia	=sci
 scij	=sci
 scin	=sci
@@ -6631,7 +6691,7 @@ scrampt	=scramble
 scramrf	=scramble
 scregg	-	stick	2	4	1	c:p1;m:p1;6:p2
 screwloo	-	twinstick	2	8	2	c:p3;m:p3;6:p4		r_x=Left/Right (Right Stick);r_y=Up/Down (Right Stick)
-scross	-	driving	2		3	c:p152;m:p152;6:p153	Attack|Wheelie|Brake	l_x=Steering
+scross	-	driving	2		3	c:p158;m:p158;6:p159	Attack|Wheelie|Brake	l_x=Steering
 scrossa	=scross
 scrossu	=scross
 scudhamm	-	dial	2		3	c:p12;m:p12;6:p13	Rock|Scissors|Paper	l_x=Hit
@@ -6640,7 +6700,7 @@ sderby	-	stick	2	4	2	c:p3;m:p3;6:p4	Bet|Collect
 sderbya	sderby	stick	2	4	3	c:p12;m:p12;6:p13	Bet|Collect|
 sdfight	-	stick	2	8	3	c:p12;m:p12;6:p13
 sdgndmps	-	stick	2	8	2	c:p3;m:p3;6:p4
-sdi	-	twinstick	2	8	1	c:p68;m:p68;6:p68		r_x=Target L/R;r_y=Target U/D
+sdi	-	twinstick	2	8	1	c:p66;m:p66;6:p66		r_x=Target L/R;r_y=Target U/D
 sdia	=sdi
 sdib	=sdi
 sdibl	=sdi
@@ -6654,7 +6714,7 @@ sdodgebh	=sdodgeb
 sdojak	=ddpsdoj
 sdungeon	-	twinstick	2	8	0	c:p16;m:p16;6:p16		r_x=Left/Right (Right Stick);r_y=Up/Down (Right Stick)
 sdungeona	=sdungeon
-searchar	-	twinstick	2	8	4	c:p104;m:p104;6:p105	|||Button 4 (rotate)	r_x=Left/Right (Right Stick);r_y=Up/Down (Right Stick)
+searchar	-	twinstick	2	8	4	c:p106;m:p106;6:p107	|||Button 4 (rotate)	r_x=Left/Right (Right Stick);r_y=Up/Down (Right Stick)
 searcharj	=searchar
 searcharu	=searchar
 searchey	-	stick	2	8	2	c:p3;m:p3;6:p4
@@ -6679,6 +6739,7 @@ sectrzont	=seicross
 seganinj	-	stick	2	8	3	c:p12;m:p12;6:p13
 seganinja	=seganinj
 seganinju	=seganinj
+segawski	-	analog	1		5	c:p28;m:p29;6:p30	Pitch Left|Pitch Right|Select Up|Select Down|Set	l_x=Slide
 seicross	-	stick	2	8	1	c:p1;m:p1;6:p2
 seicrossa	=seicross
 selfeena	-	stick	2	8	3	c:p12;m:p12;6:p13
@@ -6801,6 +6862,7 @@ sf2mdt	=sf2ce
 sf2mdta	=sf2ce
 sf2mdtb	=sf2ce
 sf2mdtc	=sf2ce
+sf2me	=sf2ce
 sf2mega	=sf2ce
 sf2mega2	=sf2ce
 sf2mix	=sf2ce
@@ -6863,6 +6925,7 @@ sfa3br	=sfa3
 sfa3ce	=sfa3
 sfa3h	=sfa3
 sfa3hr1	=sfa3
+sfa3max	=sfa3
 sfa3re	=sfa3
 sfa3sp2	=sfa3
 sfa3u	=sfa3
@@ -6881,6 +6944,7 @@ sfar3	=sfa
 sfare	=sfa
 sfau	=sfa
 sfaud	=sfa
+sfight	=schamp
 sfiii	-	stick	2	8	6	c:p46;m:p47;6:p46	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
 sfiii2	-	stick	2	8	6	c:p46;m:p47;6:p46	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
 sfiii2a	=sfiii2
@@ -6954,6 +7018,7 @@ sfz2rea	=sfa2
 sfz2rej	=sfa2
 sfz3a	=sfa3
 sfz3ar1	=sfa3
+sfz3dup	=sfa3
 sfz3j	=sfa3
 sfz3jr1	=sfa3
 sfz3jr2	=sfa3
@@ -6987,6 +7052,7 @@ sgladiat	-	stick	2	8	2	c:p3;m:p3;6:p4
 sgmast	-	driving	2		4	c:p5;m:p5;6:p6
 sgmastc	=sgmast
 sgmastj	sgmast	driving	2		4	c:p5;m:p5;6:p6		l_x=Wheel
+sgt24h	-	driving	1		6	c:p108;m:p108;6:p109	Accelerator|Brake|Shift Up|Shift Down|View 1|View 2	l_x=Steering
 sgunner	-	lightgun	2		2	c:p3;m:p3;6:p4		l_x=Gun X;l_y=Gun Y
 sgunner2	-	lightgun	2		2	c:p3;m:p3;6:p4		l_x=Gun X;l_y=Gun Y
 sgunner2j	=sgunner2
@@ -7008,7 +7074,7 @@ shangha3j	=shangha3
 shangha3u	=shangha3
 shangha3up	=shangha3
 shangkid	-	stick	2	8	2	c:p3;m:p3;6:p4
-shangon	-	driving	2		3	c:p154;m:p154;6:p154	Accelerator|Brake|Super Charger	l_x=Steering
+shangon	-	driving	2		3	c:p58;m:p58;6:p59	Accelerator|Brake|Super Charger	l_x=Steering
 shangon1	=shangon
 shangon2	=shangon
 shangon3	=shangon
@@ -7065,7 +7131,7 @@ shootoutj	=shootout
 shoottv	-	lightgun	2		1	c:p1;m:p1;6:p2		l_x=Gun X;l_y=Gun Y
 shougi	-	stick	2	8	2	c:p3;m:p3;6:p4
 shougi2	-	stick	2	8	2	c:p3;m:p3;6:p4
-showdown	-	lightgun	1		8	c:p155;m:p156;6:p157		l_x=Gun X;l_y=Gun Y
+showdown	-	lightgun	1		8	c:p160;m:p161;6:p162		l_x=Gun X;l_y=Gun Y
 showdown4	=showdown
 shtngmst	-	lightgun	2		1	c:p1;m:p1;6:p2		l_x=Gun X;l_y=Gun Y
 shtrider	-	stick	2	2	2	c:p3;m:p3;6:p4
@@ -7140,6 +7206,7 @@ sjryuko	-	mahjong	2		0	c:p16;m:p16;6:p16
 sjryuko1	=sjryuko
 skingame	=majtitl2
 skingame2	=majtitl2
+skisuprg	-	analog	1	2	5	c:p28;m:p29;6:p30	Select 1|Select 2|Select 3|Zoom Out|Zoom In	l_x=Swing;l_y=Inclining
 skullfng	-	stick	4	8	4	c:p5;m:p5;6:p6
 skullfnga	=skullfng
 skullfngj	=skullfng
@@ -7172,6 +7239,7 @@ skyskipr	-	stick	2	8	2	c:p3;m:p3;6:p4
 skysmash	-	stick	2	8	2	c:p3;m:p3;6:p4
 skysoldr	-	stick	2	8	2	c:p3;m:p3;6:p4
 skysoldrbl	=skysoldr
+skytargt	-	analog	1		3	c:p12;m:p12;6:p13	Machine Gun|Missile|View Change	l_x=Stick X;l_y=Stick Y
 skywolf	=airwolf
 skywolf2	=airwolf
 skywolf3	=airwolf
@@ -7187,7 +7255,7 @@ slapfighb3	=alcon
 slapshot	-	stick	2	8	3	c:p12;m:p12;6:p13
 slapshotj	=slapshot
 slapshtr	-	stick	2	8	2	c:p3;m:p3;6:p4
-slipstrm	-	driving	1		1	c:p146;m:p146;6:p146	Gear Shift	l_x=Steering
+slipstrm	-	driving	1		1	c:p153;m:p153;6:p153	Gear Shift	l_x=Steering
 slipstrmh	=slipstrm
 slither	-	trackball	2		2	c:p3;m:p3;6:p4		l_x=Trackball X;l_y=Trackball Y
 slithera	=slither
@@ -7204,7 +7272,7 @@ smashtv6	=smashtv
 smbneo	-	neogeo	2		4	c:p7;m:p8;6:p9
 smbomb	=ringdest
 smbombr1	=ringdest
-smgp	-	driving	2		4	c:p90;m:p90;6:p90	Accelerator|Brake|Shift Down|Shift Up	l_x=Left/Right
+smgp	-	driving	2		4	c:p98;m:p98;6:p98	Accelerator|Brake|Shift Down|Shift Up	l_x=Left/Right
 smgp5	=smgp
 smgp5d	=smgp
 smgp6	=smgp
@@ -7420,8 +7488,8 @@ sprglobp	suprglob	stick	2	4	2	c:p3;m:p3;6:p4
 springbd	=circus
 springer	-	stick	2	8	1	c:p1;m:p1;6:p2	Fire
 spy	-	stick	2	8	2	c:p3;m:p3;6:p4
-spyhunt	-	driving	2		6	c:p158;m:p158;6:p158	Accelerator|Gear Shift|Missiles|Oil Slick|Smoke Screen|Machine Gun	l_x=Wheel
-spyhunt2	-	driving	2		7	c:p159;m:p160;6:p161	Accelerator|R Trigger|R Button|L Trigger|L Button|Gear Down|Gear Up	l_x=Wheel
+spyhunt	-	driving	2		6	c:p163;m:p163;6:p163	Accelerator|Gear Shift|Missiles|Oil Slick|Smoke Screen|Machine Gun	l_x=Wheel
+spyhunt2	-	driving	2		7	c:p164;m:p164;6:p165	Accelerator|R Trigger|R Button|L Trigger|L Button|Shift Down|Shift Up	l_x=Wheel
 spyhunt2a	=spyhunt2
 spyhuntp	=spyhunt
 spyu	=spy
@@ -7436,6 +7504,11 @@ squaitsa	-	dial	2	2	1	c:p1;m:p1;6:p2
 squash	-	stick	2	8	2	c:p3;m:p3;6:p4
 squasha	=squash
 sraider	-	stick	2	4	1	c:p1;m:p1;6:p2
+srallyc	-	driving	1		6	c:p108;m:p108;6:p109	Accelerator|Brake|Shift Up|Shift Down|Hand Brake|View Change	l_x=Steering
+srallycb	=srallyc
+srallycc	=srallyc
+srallycdx	=srallyc
+srallycdxa	=srallyc
 sranger	-	stick	2	8	2	c:p3;m:p3;6:p4
 srangerb	=sranger
 srangern	=sranger
@@ -7462,6 +7535,7 @@ ssf2j	=ssf2
 ssf2jr1	=ssf2
 ssf2jr2	=ssf2
 ssf2r1	=ssf2
+ssf2re	=ssf2
 ssf2t	-	stick	2	8	6	c:p46;m:p47;6:p46	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
 ssf2ta	=ssf2t
 ssf2tad	=ssf2t
@@ -7472,6 +7546,7 @@ ssf2tbh	=ssf2
 ssf2tbj	=ssf2
 ssf2tbj1	=ssf2
 ssf2tbr1	=ssf2
+ssf2tbre	=ssf2
 ssf2tbu	=ssf2
 ssf2td	=ssf2t
 ssf2tdf	=ssf2t
@@ -7581,6 +7656,10 @@ starwarr	=spacefb
 starwars	-	analog	2		4	c:p5;m:p5;6:p6		l_x=Stick X;l_y=Stick Y
 starwars1	=starwars
 starwarso	=starwars
+stcc	-	driving	1		6	c:p108;m:p108;6:p109	Accelerator|Brake|Shift Up|Shift Down|View 1|View 2	l_x=Steering
+stcca	=stcc
+stccb	=stcc
+stcco	=stcc
 stdragon	-	stick	2	8	2	c:p3;m:p3;6:p4
 stdragona	=stdragon
 stdragonb	=stdragon
@@ -7700,9 +7779,9 @@ survarts	-	stick	2	8	6	c:p14;m:p15;6:sf6
 survartsj	=survarts
 survartsu	=survarts
 sutapper	=tapper
-suzuk8h2	-	driving	2		3	c:p62;m:p62;6:p62	Brake|Accelerator|Gear Shift	l_x=Steering
+suzuk8h2	-	driving	2		3	c:p60;m:p60;6:p60	Brake|Accelerator|Gear Shift	l_x=Steering
 suzuk8h2j	=suzuk8h2
-suzuka8h	-	driving	2		3	c:p62;m:p62;6:p62	Brake|Accelerator|Gear Shift	l_x=Steering
+suzuka8h	-	driving	2		3	c:p60;m:p60;6:p60	Brake|Accelerator|Gear Shift	l_x=Steering
 suzuka8hj	=suzuka8h
 svc	-	neogeo	2	8	4	c:p7;m:p8;6:p9	Light Punch|Light Kick|Heavy Punch|Heavy Kick	names=thimsy
 svcboot	=svc
@@ -7715,7 +7794,7 @@ svcsplse	=svc
 svcsplus	=svc
 svf	-	stick	2	8	3	c:p12;m:p12;6:p13
 svfo	=svf
-svg	-	stick	4	8	4	c:p162;m:p162;6:p162
+svg	-	stick	4	8	4	c:p166;m:p166;6:p166
 svghk	=svg
 svgpcb	=svg
 svolley	-	stick	2	8	2	c:p3;m:p3;6:p4
@@ -7803,7 +7882,7 @@ tbowl	-	stick	2	8	2	c:p3;m:p3;6:p4
 tbowla	=tbowl
 tbowlj	=tbowl
 tbowlp	=tbowl
-tceptor	-	driving	2		4	c:p163;m:p163;6:p164		l_x=X Axis;l_y=Y Axis
+tceptor	-	driving	2		4	c:p167;m:p167;6:p168		l_x=X Axis;l_y=Y Axis
 tceptor2	=tceptor
 tcobra2	-	dial	2	8	4	c:p5;m:p5;6:p6
 tcobra2u	=tcobra2
@@ -8062,7 +8141,7 @@ tokiua	=toki
 tomagic	-	stick	2	8	3	c:p12;m:p12;6:p13
 tomcat	-	buttons	2		0	c:p16;m:p16;6:p16
 tomcatsw	tomcat	analog	2		4	c:p5;m:p5;6:p6		l_x=Stick X;l_y=Stick Y
-toobin	-	dial	2		5	c:p165;m:p165;6:p166	Throw|Right Paddle Forward|Left Paddle Forward|Left Paddle Backward|Right Paddle Backward
+toobin	-	dial	2		5	c:p169;m:p169;6:p170	Throw|Right Paddle Forward|Left Paddle Forward|Left Paddle Backward|Right Paddle Backward
 toobin1	=toobin
 toobin2	=toobin
 toobin2e	=toobin
@@ -8080,7 +8159,11 @@ toprollr	-	stick	2	8	1	c:p1;m:p1;6:p2
 topsecex	-	dial	1		7	c:p40;m:p41;6:p42	||Fireball|Laser|Missile|Oil|Turbo	l_x=Wheel
 topsecrt	=bionicc
 topsecrt2	=bionicc
-topshoot	-	buttons	2		2	c:p167;m:p167;6:p168	Bet|Start
+topshoot	-	buttons	2		2	c:p171;m:p171;6:p172	Bet|Start
+topskatr	-	buttons	1		6	c:p173;m:p173;6:p174	Jump Front|Jump Tail|Select Left|Select Right|Slide Left|Slide Right	l_x=Curving
+topskatrj	=topskatr
+topskatru	=topskatr
+topskatruo	=topskatr
 topspeed	-	driving	2		4	c:p89;m:p89;6:p90	Accelerator|Brake|Nitro|Gear Shift	l_x=Steering
 topspeedu	=topspeed
 toramich	=tigeroad
@@ -8108,7 +8191,7 @@ touchgonnaa	=touchgo
 touchgonnab	=touchgo
 touchgonnac	=touchgo
 touchgoun	=touchgo
-toutrun	-	driving	2		4	c:p169;m:p169;6:p169	Accelerator|Brake|Gear Shift|Nitro	l_x=Steering
+toutrun	-	driving	2		4	c:p38;m:p38;6:p39	Accelerator|Brake|Gear Shift|Nitro	l_x=Steering
 toutrun1	=toutrun
 toutrun3	=toutrun
 toutrun3d	=toutrun
@@ -8166,13 +8249,13 @@ trojanjo	=trojan
 trojanlt	=trojan
 trojanr	=trojan
 trojanra	=trojan
-tron	-	twinstick	2	8	1	c:p68;m:p68;6:p68		r_x=Dial
+tron	-	twinstick	2	8	1	c:p66;m:p66;6:p66		r_x=Dial
 tron2	=tron
 tron3	=tron
 tron4	=tron
 tron5	=tron
 tronger	=tron
-trophyh	-	lightgun	2		4	c:p5;m:p5;6:p67		l_x=Right / left;l_y=Up / Down
+trophyh	-	lightgun	2		4	c:p5;m:p5;6:p5		l_x=Right / left;l_y=Up / Down
 trstar	-	dial	2	8	4	c:p5;m:p5;6:p6
 trstarj	=trstar
 trstaro	=trstar
@@ -8190,7 +8273,7 @@ tsamuraia	=tsamurai
 tsamuraih	=tsamurai
 tshingen	-	stick	2	8	3	c:p12;m:p12;6:p13
 tshingena	=tshingen
-tshoot	-	lightgun	2		3	c:p12;m:p12;6:p13	Fire|Grenade|Gobble	l_x=Gun X;l_y=Gun Y
+tshoot	-	lightgun	2		3	c:p175;m:p175;6:p33	Fire|Grenade|Gobble	l_x=Gun X;l_y=Gun Y
 tstrike	-	stick	2	8	3	c:p12;m:p12;6:p13
 tstrikea	=tstrike
 ttfitter	=roundup
@@ -8206,7 +8289,7 @@ tumblep	-	stick	2	8	2	c:p3;m:p3;6:p4
 tumblepj	=tumblep
 tunhunt	-	analog	1		2	c:p3;m:p3;6:p4		l_x=Stick X;l_y=Stick Y
 tunhuntc	=tunhunt
-turbo	-	driving	2		3	c:p170;m:p170;6:p171	||Gear Shift
+turbo	-	driving	2		3	c:p176;m:p176;6:p177	||Gear Shift
 turboa	=turbo
 turbob	=turbo
 turbobl	=turbo
@@ -8220,7 +8303,7 @@ turbofrcua	=turbofrc
 turfmast	-	neogeo	2	8	4	c:p7;m:p8;6:p9
 turfmastplus	=turfmast
 turfmastsc	=turfmast
-turkhunt	-	lightgun	1		4	c:p5;m:p5;6:p67		l_x=Right / left;l_y=Up / Down
+turkhunt	-	lightgun	1		4	c:p5;m:p5;6:p5		l_x=Right / left;l_y=Up / Down
 turpin	=turtles
 turpins	=turtles
 turtles	-	stick	2	4	1	c:p1;m:p1;6:p2
@@ -8288,7 +8371,7 @@ ultraman	-	stick	2	8	3	c:p12;m:p12;6:p13
 ultrax	-	stick	2	8	3	c:p12;m:p12;6:p13
 ultraxg	=ultrax
 umanclub	-	stick	2	8	2	c:p3;m:p3;6:p4
-umk3	-	stick	2	8	6	c:mk;m:p122;6:mk	High Punch|Block|High Kick|Low Punch|Low Kick|Run
+umk3	-	stick	2	8	6	c:mk;m:p128;6:mk	High Punch|Block|High Kick|Low Punch|Low Kick|Run
 umk3p	=umk3
 umk3r10	=umk3
 umk3r11	=umk3
@@ -8384,6 +8467,9 @@ vbowl	-	trackball	2	8	3	c:p12;m:p12;6:p13
 vbowlhk	vbowl	stick	2	8	3	c:p12;m:p12;6:p13
 vbowlj	=vbowl
 vbrakout	=tempest
+vcop	-	lightgun	2		2	c:p3;m:p3;6:p4	Trigger|Reload	l_x=Gun X;l_y=Gun Y
+vcop2	-	lightgun	2		2	c:p3;m:p3;6:p4	Trigger|Reload	l_x=Gun X;l_y=Gun Y
+vcopa	=vcop
 vectrgal	=galaxian
 vectrsup	=superpac
 vendetta	-	stick	4	8	2	c:p3;m:p3;6:p4
@@ -8404,6 +8490,10 @@ venture5b	=venture
 venus	=gyruss
 verbena	=carnival
 vf	-	stick	2	8	3	c:p12;m:p12;6:p13
+vf2	-	stick	2	8	3	c:p12;m:p12;6:p13	Guard|Punch|Kick
+vf2a	=vf2
+vf2b	=vf2
+vf2o	=vf2
 vfive	=grindstm
 vformula	=vr
 vhunt2	-	stick	2	8	6	c:p46;m:p47;6:p46	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
@@ -8434,10 +8524,10 @@ vigilanto	=vigilant
 vimana	-	stick	2	8	2	c:p3;m:p3;6:p4
 vimanaj	=vimana
 vimanan	=vimana
-vindctr2	-	twinstick	2		4	c:p173;m:p173;6:p174	Left Stick Fire|Left Stick Thumb|Right Stick Fire|Right Stick Thumb
+vindctr2	-	twinstick	2		4	c:p178;m:p178;6:p179	Left Stick Fire|Left Stick Thumb|Right Stick Fire|Right Stick Thumb
 vindctr2r1	=vindctr2
 vindctr2r2	=vindctr2
-vindictr	-	twinstick	4		4	c:p175;m:p175;6:p176	Left Stick Fire|Right Stick Fire|Left Stick Thumb|Right Stick Thumb
+vindictr	-	twinstick	4		4	c:p180;m:p180;6:p181	Left Stick Fire|Right Stick Fire|Left Stick Thumb|Right Stick Thumb
 vindictr1	=vindictr
 vindictr2	=vindictr
 vindictr4	=vindictr
@@ -8470,7 +8560,7 @@ viprp1s	=viprp1
 viprp1t	=viprp1
 viprp1u	=viprp1
 viprp1ua	=viprp1
-vliner	-	neogeo	2	8	4	c:p108;m:p177;6:p178	Big|Small|Double Up|Start/Collect
+vliner	-	neogeo	2	8	4	c:p112;m:p182;6:p183	Big|Small|Double Up|Start/Collect
 vliner53	=vliner
 vliner54	=vliner
 vliner6e	=vliner
@@ -8483,10 +8573,14 @@ volfiedjo	=volfied
 volfiedo	=volfied
 volfiedu	=volfied
 volfieduo	=volfied
+von	-	twinstick	1	8	8	c:p184;m:p184;6:p185	Left Shot|Left Dash|Right Shot|Right Dash|Right Up|Right Down|Right Left|Right Right	r_x=Left/Right (Right Stick);r_y=Up/Down (Right Stick)
+vonj	=von
+vonu	=von
 vortex	-	stick	2	2	1	c:p1;m:p1;6:p2
 vpool	hustler	stick	2	2	1	c:p1;m:p1;6:p2
-vr	-	driving	1		8	c:p172;m:p172;6:p172	Accelerator|Brake|Shift Up|Shift Down|VR1 (Red)|VR2 (Blue)|VR3 (Yellow)|VR4 (Green)	l_x=Steering
+vr	-	driving	1		8	c:p62;m:p62;6:p63	Accelerator|Brake|Shift Up|Shift Down|VR1 (Red)|VR2 (Blue)|VR3 (Yellow)|VR4 (Green)	l_x=Steering
 vrext	=vr
+vrextps2	=vr
 vs10yard	=10yard
 vs10yardj	=10yard
 vs10yardu	=10yard
@@ -8505,41 +8599,43 @@ vsavh	=vsav
 vsavj	=vsav
 vsavre	=vsav
 vsavu	=vsav
-vsbattlecity	-	stick	2		2	c:p179;m:p179;6:p180
-vscastlevania	-	stick	1		2	c:p179;m:p179;6:p180
-vsclucluland	-	stick	2		2	c:p179;m:p179;6:p180
-vsdrmario	-	stick	2		2	c:p179;m:p179;6:p180
+vsbattlecity	-	stick	2		2	c:p186;m:p186;6:p187
+vscastlevania	-	stick	1		2	c:p186;m:p186;6:p187
+vsclucluland	-	stick	2		2	c:p186;m:p186;6:p187
+vsdrmario	-	stick	2		2	c:p186;m:p186;6:p187
 vsduckhunt	-	lightgun	2		2	c:p3;m:p3;6:p4	Fire|Reload	l_x=Gun X;l_y=Gun Y
-vsexcitebike	-	stick	1		2	c:p179;m:p179;6:p180
+vsexcitebike	-	stick	1		2	c:p186;m:p186;6:p187
 vsfreedomforce	-	lightgun	2		2	c:p3;m:p3;6:p4	Fire|Reload	l_x=Gun X;l_y=Gun Y
-vsfrombelow	-	stick	2		2	c:p179;m:p179;6:p180
+vsfrombelow	-	stick	2		2	c:p186;m:p186;6:p187
 vsgongf	-	stick	2	8	2	c:p3;m:p3;6:p4
-vsgoonies	-	stick	1		2	c:p179;m:p179;6:p180
-vsgradius	-	stick	2		2	c:p179;m:p179;6:p180
+vsgoonies	-	stick	1		2	c:p186;m:p186;6:p187
+vsgradius	-	stick	2		2	c:p186;m:p186;6:p187
 vsgumshoe	-	lightgun	1		2	c:p3;m:p3;6:p4	Fire|Reload	l_x=Gun X;l_y=Gun Y
 vshogansalley	-	lightgun	2		2	c:p3;m:p3;6:p4	Fire|Reload	l_x=Gun X;l_y=Gun Y
 vshoot	-	stick	2	8	3	c:p12;m:p12;6:p13
-vsiceclimber	-	stick	2		2	c:p179;m:p179;6:p180
-vsmachrider	-	stick	1		2	c:p179;m:p179;6:p180
-vsmightybomjack	-	stick	2		2	c:p179;m:p179;6:p180
-vsninjajkun	-	stick	2		2	c:p179;m:p179;6:p180
-vspinball	-	stick	2		2	c:p179;m:p179;6:p180
-vsplatoon	-	stick	1		2	c:p179;m:p179;6:p180
-vsraidbbay	-	stick	2		2	c:p179;m:p179;6:p180
-vsrbibbal	-	stick	2		2	c:p179;m:p179;6:p180
-vsslalom	-	stick	2	8	2	c:p179;m:p179;6:p180
-vssmb	-	stick	2		2	c:p179;m:p179;6:p180
+vsiceclimber	-	stick	2		2	c:p186;m:p186;6:p187
+vsmachrider	-	stick	1		2	c:p186;m:p186;6:p187
+vsmightybomjack	-	stick	2		2	c:p186;m:p186;6:p187
+vsninjajkun	-	stick	2		2	c:p186;m:p186;6:p187
+vspinball	-	stick	2		2	c:p186;m:p186;6:p187
+vsplatoon	-	stick	1		2	c:p186;m:p186;6:p187
+vsraidbbay	-	stick	2		2	c:p186;m:p186;6:p187
+vsrbibbal	-	stick	2		2	c:p186;m:p186;6:p187
+vsslalom	-	stick	2	8	2	c:p186;m:p186;6:p187
+vssmb	-	stick	2		2	c:p186;m:p186;6:p187
 vssmbneo	=smbneo
-vssmgolf	-	stick	2		2	c:p179;m:p179;6:p180
-vssmgolfla	-	stick	2		2	c:p179;m:p179;6:p180
-vssoccer	-	stick	2	8	2	c:p179;m:p179;6:p180
-vsstarluster	-	stick	1		2	c:p179;m:p179;6:p180
-vssuperskykid	-	stick	2		2	c:p179;m:p179;6:p180
-vssuperxevious	-	stick	1		2	c:p179;m:p179;6:p180
-vstetris	-	stick	2	8	2	c:p179;m:p179;6:p180
-vstkoboxing	-	stick	2		2	c:p179;m:p179;6:p180
-vstopgun	-	stick	1		2	c:p179;m:p179;6:p180
-vsurbanchamp	-	stick	2		2	c:p179;m:p179;6:p180
+vssmgolf	-	stick	2		2	c:p186;m:p186;6:p187
+vssmgolfla	-	stick	2		2	c:p186;m:p186;6:p187
+vssoccer	-	stick	2	8	2	c:p186;m:p186;6:p187
+vsstarluster	-	stick	1		2	c:p186;m:p186;6:p187
+vssuperskykid	-	stick	2		2	c:p186;m:p186;6:p187
+vssuperxevious	-	stick	1		2	c:p186;m:p186;6:p187
+vstetris	-	stick	2	8	2	c:p186;m:p186;6:p187
+vstkoboxing	-	stick	2		2	c:p186;m:p186;6:p187
+vstopgun	-	stick	1		2	c:p186;m:p186;6:p187
+vstriker	-	stick	2	8	3	c:p12;m:p12;6:p13	Short Pass|Long Pass|Shoot
+vstrikero	=vstriker
+vsurbanchamp	-	stick	2		2	c:p186;m:p186;6:p187
 vueloesp	=uniwars
 vulcan	-	stick	2	8	3	c:p12;m:p12;6:p13
 vulcana	=vulcan
@@ -8571,6 +8667,7 @@ warzard	=redearth
 warzardr1	=redearth
 waterski	-	stick	2	2	2	c:p3;m:p3;6:p4
 watrball	-	stick	2	8	2	c:p3;m:p3;6:p4
+waverunr	-	twinstick	1		2	c:p188;m:p188;6:p189	View|Accelerator	l_x=Handle Bar;r_x=Roll;r_y=Pitch
 wavybug	=lazybug
 wb3	-	stick	2	8	2	c:p3;m:p3;6:p4
 wb31	=wb3
@@ -8695,7 +8792,7 @@ wjammeb	=wjammers
 wjammers	-	neogeo	2	8	4	c:p7;m:p8;6:p9
 wldcourt	-	stick	2	8	3	c:p12;m:p12;6:p13
 wlstar	-	stick	2	8	3	c:p12;m:p12;6:p13
-wmatch	-	twinstick	2	8	5	c:p181;m:p182;6:p183	Right Up|Right Down|Right Left|Right Right|	r_x=Left/Right (Right Stick);r_y=Up/Down (Right Stick)
+wmatch	-	twinstick	2	8	5	c:p190;m:p190;6:p191	Right Up|Right Down|Right Left|Right Right|	r_x=Left/Right (Right Stick);r_y=Up/Down (Right Stick)
 wndrmomo	-	stick	2	8	2	c:p3;m:p3;6:p4
 wndrplnt	-	stick	2	8	3	c:p12;m:p12;6:p13
 wof	-	stick	3	8	2	c:p3;m:p3;6:p4	Attack|Jump
@@ -8753,9 +8850,9 @@ wow	-	stick	2	8	2	c:p3;m:p3;6:p4
 wowg	=wow
 wownfant	-	stick	2	4	2	c:p3;m:p3;6:p4
 wownfanta	=wownfant
-wpksocv2	-	driving	2	8	0	c:p184;m:p184;6:p184
+wpksocv2	-	driving	2	8	0	c:p192;m:p192;6:p192
 wrally	-	dial	2	8	2	c:p10;m:p10;6:p11	|Gear Shift
-wrally2	-	dial	2	8	2	c:p185;m:p185;6:p185	Accelerator|Gear Shift	l_x=Wheel
+wrally2	-	dial	2	8	2	c:p193;m:p193;6:p193	Accelerator|Gear Shift	l_x=Wheel
 wrally2a	=wrally2
 wrally2b	=wrally2
 wrally2c	=wrally2
@@ -8779,7 +8876,7 @@ wrofaero	-	stick	2	8	3	c:p12;m:p12;6:p13
 ws	-	stick	2	8	3	c:p12;m:p12;6:p13
 ws89	=ws
 ws90	=ws
-wschamp	-	lightgun	2		4	c:p5;m:p5;6:p67		l_x=Right / left;l_y=Up / Down
+wschamp	-	lightgun	2		4	c:p5;m:p5;6:p5		l_x=Right / left;l_y=Up / Down
 wschampa	=wschamp
 wschampb	=wschamp
 wseries	-	analog	2		3	c:p12;m:p12;6:p13		l_x=Stick X;l_y=Stick Y
@@ -8903,7 +9000,7 @@ xsleenaba	=xsleena
 xsleenabb	=xsleena
 xsleenaj	=xsleena
 xxmissio	-	stick	2	8	2	c:p3;m:p3;6:p4
-xybots	-	stick	2	8	3	c:p116;m:p116;6:p117	|Twist Left|Twist Right
+xybots	-	stick	2	8	3	c:p120;m:p120;6:p121	|Twist Left|Twist Right
 xybots0	=xybots
 xybots1	=xybots
 xybotsf	=xybots
@@ -8933,7 +9030,7 @@ youma2	=ninjemak
 yoyoshkn	-	neogeo	2		4	c:p7;m:p8;6:p9
 yoyospel	=littlerb
 yukiwo	=masterw
-yukon	-	lightgun	1		8	c:p155;m:p156;6:p157		l_x=Gun X;l_y=Gun Y
+yukon	-	lightgun	1		8	c:p160;m:p161;6:p162		l_x=Gun X;l_y=Gun Y
 yukon1	=yukon
 yuyugogo	-	buttons	2		5	c:p28;m:p29;6:p30
 zarzon	=satansat
@@ -8949,6 +9046,10 @@ zektor	-	dial	2		2	c:p3;m:p3;6:p4		l_x=Spinner
 zero	=defender
 zero2	=defender
 zerofxz	=olds
+zerogun	-	stick	2	8	2	c:p3;m:p3;6:p4
+zeroguna	=zerogun
+zerogunaj	=zerogun
+zerogunj	=zerogun
 zerohour	-	stick	2	8	1	c:p1;m:p1;6:p2
 zerohoura	=zerohour
 zerohouri	=zerohour

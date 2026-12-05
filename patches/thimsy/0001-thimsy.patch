@@ -12347,10 +12347,10 @@ index 410da3d52d9..b99ce1ded39 100644
          char mode[PROPERTY_VALUE_MAX] = {0};
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..fb14ebd2b9f
+index 00000000000..371ecaf3bb7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
-@@ -0,0 +1,1628 @@
+@@ -0,0 +1,1631 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -13973,6 +13973,9 @@ index 00000000000..fb14ebd2b9f
 +        "Attack Left", "Attack Right", "Deflect", "Flap", "Force", "Grenade", "Heavy Kick", "Heavy Punch",
 +        "Heavy Slash", "Light Kick", "Light Punch", "Light Slash", "Loop", "Medium Slash", "Pepper", "Power-Up",
 +        "Smoke", "Taunt",
++        // build 45: the arcade terms that reached 15 games with the cores of 2026-12-05
++        // (arcade_terms.txt)
++        "Boost", "VR1 (Red)", "VR2 (Blue)", "VR3 (Yellow)", "VR4 (Green)", "Weapon",
 +    };
 +    return k;
 +}
@@ -86250,10 +86253,10 @@ index 00000000000..ebe54c26db2
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/arcade_terms.txt b/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/arcade_terms.txt
 new file mode 100644
-index 00000000000..8e3bb3438d9
+index 00000000000..b1988e470e2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/arcade_terms.txt
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,162 @@
 +# The arcade labels Nano translates (arcade_controls_plan.md §7.8): tools/arcade-inputs/merge.py
 +# terms writes the labels used by 15 or more games of game classes in the arcade tables (no gambling,
 +# mahjong or keypad sets), a fixed vocabulary, and Thimsy's own names (tools/arcade-inputs/thimsy_names.tsv).
@@ -86278,6 +86281,7 @@ index 00000000000..8e3bb3438d9
 +Block 2
 +Blue
 +Bomb
++Boost
 +Brake
 +Brake Pedal
 +Cancel
@@ -86298,9 +86302,7 @@ index 00000000000..8e3bb3438d9
 +Game Select
 +Gas Pedal
 +Gear
-+Gear Down
 +Gear Shift
-+Gear Up
 +Green
 +Green Button
 +Grenade
@@ -86406,11 +86408,16 @@ index 00000000000..8e3bb3438d9
 +View 2
 +View 3
 +View Change
++VR1 (Red)
++VR2 (Blue)
++VR3 (Yellow)
++VR4 (Green)
 +Vulcan
 +Wailing
 +Weak Attack
 +Weak Kick
 +Weak Punch
++Weapon
 +Wheel
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/browser.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/browser.json
 new file mode 100644
@@ -104562,7 +104569,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..731161bc17c 100644
+index 41460c4134e..8e1c81998cf 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -22,6 +22,7 @@
@@ -104827,7 +104834,7 @@ index 41460c4134e..731161bc17c 100644
   "1 day": "يوم واحد",
   "1 hour": "ساعة واحدة",
   "Accept folders this device offers without asking.": "قبول المجلدات التي يعرضها هذا الجهاز دون سؤال.",
-@@ -1899,5 +1905,2020 @@
+@@ -1899,5 +1905,2025 @@
   "save states": "حالات حفظ",
   "file": "ملف",
   "files": "ملفات",
@@ -106664,6 +106671,11 @@ index 41460c4134e..731161bc17c 100644
 + "Power-Up": "تعزيز",
 + "Smoke": "دخان",
 + "Taunt": "استفزاز",
++ "VR1 (Red)": "VR1 (أحمر)",
++ "VR2 (Blue)": "VR2 (أزرق)",
++ "VR3 (Yellow)": "VR3 (أصفر)",
++ "VR4 (Green)": "VR4 (أخضر)",
++ "Weapon": "سلاح",
 + "Arcade Layout": "تخطيط الأركيد",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "تلقائي يوحّد تخطيطات أنوية الأركيد. افتراضي النواة يُبقي تخطيط النواة. إعادة التعيين التي تحفظها في RetroArch تتقدم دائمًا.",
 + "Core default": "افتراضي النواة",
@@ -106851,10 +106863,10 @@ index 41460c4134e..731161bc17c 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..bfb862a3171
+index 00000000000..1d2cf6ab29a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,3924 @@
+@@ -0,0 +1,3929 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (På pause)",
@@ -110594,6 +110606,11 @@ index 00000000000..bfb862a3171
 + "Power-Up": "Opgradering",
 + "Smoke": "Røg",
 + "Taunt": "Provokér",
++ "VR1 (Red)": "VR1 (Rød)",
++ "VR2 (Blue)": "VR2 (Blå)",
++ "VR3 (Yellow)": "VR3 (Gul)",
++ "VR4 (Green)": "VR4 (Grøn)",
++ "Weapon": "Våben",
 + "Arcade Layout": "Arkadelayout",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Auto udligner arkadekernernes layouts. Kernens standard beholder kernens eget. En omtilordning gemt i RetroArch vinder altid.",
 + "Core default": "Kernens standard",
@@ -110780,7 +110797,7 @@ index 00000000000..bfb862a3171
 + "A zip or folder holding xboxdash.xbe and its xboxdashdata folder; installed only when hakuX has no dashboard": "En zip eller mappe med xboxdash.xbe og dens xboxdashdata-mappe; installeres kun, når hakuX ikke har et dashboard"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..7abaf845ea7 100644
+index 807f860d69d..99c9a96e626 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -22,6 +22,7 @@
@@ -111045,7 +111062,7 @@ index 807f860d69d..7abaf845ea7 100644
   "1 day": "1 Tag",
   "1 hour": "1 Stunde",
   "Accept folders this device offers without asking.": "Von diesem Gerät angebotene Ordner ohne Nachfrage annehmen.",
-@@ -1897,5 +1903,2022 @@
+@@ -1897,5 +1903,2027 @@
   "save states": "Spielstände",
   "file": "Datei",
   "files": "Dateien",
@@ -112884,6 +112901,11 @@ index 807f860d69d..7abaf845ea7 100644
 + "Power-Up": "Power-up",
 + "Smoke": "Rauch",
 + "Taunt": "Verspotten",
++ "VR1 (Red)": "VR1 (Rot)",
++ "VR2 (Blue)": "VR2 (Blau)",
++ "VR3 (Yellow)": "VR3 (Gelb)",
++ "VR4 (Green)": "VR4 (Grün)",
++ "Weapon": "Waffe",
 + "Arcade Layout": "Arcade-Belegung",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Automatisch gleicht die Belegungen der Arcade-Cores an. Core-Standard behält die des Cores. Deine Neuzuordnung in RetroArch gilt immer.",
 + "Core default": "Core-Standard",
@@ -113071,10 +113093,10 @@ index 807f860d69d..7abaf845ea7 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..9434e285514
+index 00000000000..b0097053371
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,3924 @@
+@@ -0,0 +1,3929 @@
 +{
 + "   (Live)": "   (Ζωντανά)",
 + "   (Paused)": "   (Σε παύση)",
@@ -116814,6 +116836,11 @@ index 00000000000..9434e285514
 + "Power-Up": "Ενίσχυση",
 + "Smoke": "Καπνός",
 + "Taunt": "Πρόκληση",
++ "VR1 (Red)": "VR1 (Κόκκινο)",
++ "VR2 (Blue)": "VR2 (Μπλε)",
++ "VR3 (Yellow)": "VR3 (Κίτρινο)",
++ "VR4 (Green)": "VR4 (Πράσινο)",
++ "Weapon": "Όπλο",
 + "Arcade Layout": "Διάταξη arcade",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Το Αυτόματο εξισώνει τις διατάξεις των πυρήνων arcade. Η Προεπιλογή πυρήνα κρατά του πυρήνα. Η επαναντιστοίχισή σας υπερισχύει.",
 + "Core default": "Προεπιλογή πυρήνα",
@@ -117000,7 +117027,7 @@ index 00000000000..9434e285514
 + "A zip or folder holding xboxdash.xbe and its xboxdashdata folder; installed only when hakuX has no dashboard": "Ένα zip ή ένας φάκελος με το xboxdash.xbe και τον φάκελο xboxdashdata· εγκαθίσταται μόνο όταν το hakuX δεν έχει πίνακα ελέγχου"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..e46b5d7beb6 100644
+index 8735fdbe40f..89d95906b62 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -22,6 +22,7 @@
@@ -117265,7 +117292,7 @@ index 8735fdbe40f..e46b5d7beb6 100644
   "1 day": "1 día",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceptar sin preguntar las carpetas que ofrezca este dispositivo.",
-@@ -1911,5 +1917,2008 @@
+@@ -1911,5 +1917,2013 @@
   "save states": "estados",
   "file": "archivo",
   "files": "archivos",
@@ -119090,6 +119117,11 @@ index 8735fdbe40f..e46b5d7beb6 100644
 + "Power-Up": "Mejora",
 + "Smoke": "Humo",
 + "Taunt": "Provocar",
++ "VR1 (Red)": "VR1 (Rojo)",
++ "VR2 (Blue)": "VR2 (Azul)",
++ "VR3 (Yellow)": "VR3 (Amarillo)",
++ "VR4 (Green)": "VR4 (Verde)",
++ "Weapon": "Arma",
 + "Arcade Layout": "Distribución arcade",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Automático iguala las distribuciones de los núcleos arcade. Del núcleo mantiene la suya. Tu reasignación de RetroArch siempre gana.",
 + "Core default": "Del núcleo",
@@ -119277,10 +119309,10 @@ index 8735fdbe40f..e46b5d7beb6 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..032a72ab138
+index 00000000000..916a6a00545
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,3924 @@
+@@ -0,0 +1,3929 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Tauolla)",
@@ -123020,6 +123052,11 @@ index 00000000000..032a72ab138
 + "Power-Up": "Tehostus",
 + "Smoke": "Savu",
 + "Taunt": "Pilkkaa",
++ "VR1 (Red)": "VR1 (Punainen)",
++ "VR2 (Blue)": "VR2 (Sininen)",
++ "VR3 (Yellow)": "VR3 (Keltainen)",
++ "VR4 (Green)": "VR4 (Vihreä)",
++ "Weapon": "Ase",
 + "Arcade Layout": "Pelihalliasettelu",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Auto yhtenäistää pelihalliytimien asettelut. Ytimen oletus pitää ytimen oman. RetroArchiin tallentamasi määritys voittaa aina.",
 + "Core default": "Ytimen oletus",
@@ -123206,7 +123243,7 @@ index 00000000000..032a72ab138
 + "A zip or folder holding xboxdash.xbe and its xboxdashdata folder; installed only when hakuX has no dashboard": "Zip-tiedosto tai kansio, jossa on xboxdash.xbe ja sen xboxdashdata-kansio; asennetaan vain, kun hakuX:llä ei ole kojelautaa"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..c23e51117f2 100644
+index 0ced4d0cba7..910b5c8e813 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -22,6 +22,7 @@
@@ -123473,7 +123510,7 @@ index 0ced4d0cba7..c23e51117f2 100644
   "1 day": "1 jour",
   "1 hour": "1 heure",
   "Accept folders this device offers without asking.": "Accepter sans demander les dossiers proposés par cet appareil.",
-@@ -1897,5 +1903,2022 @@
+@@ -1897,5 +1903,2027 @@
   "save states": "états",
   "file": "fichier",
   "files": "fichiers",
@@ -125312,6 +125349,11 @@ index 0ced4d0cba7..c23e51117f2 100644
 + "Power-Up": "Amélioration",
 + "Smoke": "Fumée",
 + "Taunt": "Provoquer",
++ "VR1 (Red)": "VR1 (Rouge)",
++ "VR2 (Blue)": "VR2 (Bleu)",
++ "VR3 (Yellow)": "VR3 (Jaune)",
++ "VR4 (Green)": "VR4 (Vert)",
++ "Weapon": "Arme",
 + "Arcade Layout": "Disposition arcade",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Auto harmonise les dispositions des cœurs arcade. Défaut du cœur garde la sienne. Votre réaffectation RetroArch prime toujours.",
 + "Core default": "Défaut du cœur",
@@ -125499,10 +125541,10 @@ index 0ced4d0cba7..c23e51117f2 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..293fc9bc28e
+index 00000000000..568ea5836da
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,3924 @@
+@@ -0,0 +1,3929 @@
 +{
 + "   (Live)": "   (חי)",
 + "   (Paused)": "   (מושהה)",
@@ -129242,6 +129284,11 @@ index 00000000000..293fc9bc28e
 + "Power-Up": "שדרוג",
 + "Smoke": "עשן",
 + "Taunt": "התגרות",
++ "VR1 (Red)": "VR1 (אדום)",
++ "VR2 (Blue)": "VR2 (כחול)",
++ "VR3 (Yellow)": "VR3 (צהוב)",
++ "VR4 (Green)": "VR4 (ירוק)",
++ "Weapon": "נשק",
 + "Arcade Layout": "פריסת ארקייד",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "אוטומטי משווה את הפריסות של ליבות הארקייד. ברירת המחדל של הליבה שומרת את שלה. מיפוי שתשמרו ב-RetroArch תמיד גובר.",
 + "Core default": "ברירת המחדל של הליבה",
@@ -129428,7 +129475,7 @@ index 00000000000..293fc9bc28e
 + "A zip or folder holding xboxdash.xbe and its xboxdashdata folder; installed only when hakuX has no dashboard": "קובץ zip או תיקייה עם xboxdash.xbe ותיקיית xboxdashdata שלו; מותקן רק כשאין ל-hakuX לוח בקרה"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..59fc8e1cc94 100644
+index fabc43cd0d8..846030f3f9f 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -22,6 +22,7 @@
@@ -129693,7 +129740,7 @@ index fabc43cd0d8..59fc8e1cc94 100644
   "1 day": "1 giorno",
   "1 hour": "1 ora",
   "Accept folders this device offers without asking.": "Accetta senza chiedere le cartelle offerte da questo dispositivo.",
-@@ -1904,5 +1910,2015 @@
+@@ -1904,5 +1910,2020 @@
   "save states": "stati",
   "file": "file",
   "files": "file",
@@ -131525,6 +131572,11 @@ index fabc43cd0d8..59fc8e1cc94 100644
 + "Power-Up": "Potenziamento",
 + "Smoke": "Fumo",
 + "Taunt": "Provocazione",
++ "VR1 (Red)": "VR1 (Rosso)",
++ "VR2 (Blue)": "VR2 (Blu)",
++ "VR3 (Yellow)": "VR3 (Giallo)",
++ "VR4 (Green)": "VR4 (Verde)",
++ "Weapon": "Arma",
 + "Arcade Layout": "Layout arcade",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Auto uniforma i layout dei core arcade. Predefinito del core mantiene il suo. Una rimappatura salvata in RetroArch vince sempre.",
 + "Core default": "Predefinito del core",
@@ -131711,7 +131763,7 @@ index fabc43cd0d8..59fc8e1cc94 100644
 + "A zip or folder holding xboxdash.xbe and its xboxdashdata folder; installed only when hakuX has no dashboard": "Uno zip o una cartella con xboxdash.xbe e la sua cartella xboxdashdata; installata solo se hakuX non ha una dashboard"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..dc6670804bd 100644
+index 727476b8ab2..19ad969fedd 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -22,6 +22,7 @@
@@ -131976,7 +132028,7 @@ index 727476b8ab2..dc6670804bd 100644
   "1 day": "1日",
   "1 hour": "1時間",
   "Accept folders this device offers without asking.": "このデバイスが提供するフォルダーを確認なしで受け入れます。",
-@@ -1897,5 +1903,2022 @@
+@@ -1897,5 +1903,2027 @@
   "save states": "ステート",
   "file": "ファイル",
   "files": "ファイル",
@@ -133815,6 +133867,11 @@ index 727476b8ab2..dc6670804bd 100644
 + "Power-Up": "パワーアップ",
 + "Smoke": "煙幕",
 + "Taunt": "挑発",
++ "VR1 (Red)": "VR1 (赤)",
++ "VR2 (Blue)": "VR2 (青)",
++ "VR3 (Yellow)": "VR3 (黄色)",
++ "VR4 (Green)": "VR4 (緑)",
++ "Weapon": "武器",
 + "Arcade Layout": "アーケード配置",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "自動はアーケードコアの配置をそろえます。コアの既定はコア自身の配置のままです。RetroArchで保存したリマップが常に優先されます。",
 + "Core default": "コアの既定",
@@ -134001,7 +134058,7 @@ index 727476b8ab2..dc6670804bd 100644
 + "A zip or folder holding xboxdash.xbe and its xboxdashdata folder; installed only when hakuX has no dashboard": "xboxdash.xbe と xboxdashdata フォルダーを含む zip またはフォルダー。hakuX にダッシュボードがないときだけインストールされます"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..a018381a0ed 100644
+index 88e9a1716f1..12981e6f362 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -22,6 +22,7 @@
@@ -134266,7 +134323,7 @@ index 88e9a1716f1..a018381a0ed 100644
   "1 day": "1일",
   "1 hour": "1시간",
   "Accept folders this device offers without asking.": "이 기기가 제공하는 폴더를 묻지 않고 수락합니다.",
-@@ -1897,5 +1903,2022 @@
+@@ -1897,5 +1903,2027 @@
   "save states": "상태 저장",
   "file": "파일",
   "files": "파일",
@@ -136105,6 +136162,11 @@ index 88e9a1716f1..a018381a0ed 100644
 + "Power-Up": "파워업",
 + "Smoke": "연막",
 + "Taunt": "도발",
++ "VR1 (Red)": "VR1 (빨강)",
++ "VR2 (Blue)": "VR2 (파란색)",
++ "VR3 (Yellow)": "VR3 (노란색)",
++ "VR4 (Green)": "VR4 (녹색)",
++ "Weapon": "무기",
 + "Arcade Layout": "아케이드 배치",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "자동은 아케이드 코어의 배치를 맞춥니다. 코어 기본값은 코어 자체 배치를 유지합니다. RetroArch에 저장한 리매핑이 항상 우선합니다.",
 + "Core default": "코어 기본값",
@@ -136292,10 +136354,10 @@ index 88e9a1716f1..a018381a0ed 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..c30734ddc1e
+index 00000000000..62f7568dcfb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,3924 @@
+@@ -0,0 +1,3929 @@
 +{
 + "   (Live)": "   (live)",
 + "   (Paused)": "   (pauset)",
@@ -140035,6 +140097,11 @@ index 00000000000..c30734ddc1e
 + "Power-Up": "Oppgradering",
 + "Smoke": "Røyk",
 + "Taunt": "Provoser",
++ "VR1 (Red)": "VR1 (Rød)",
++ "VR2 (Blue)": "VR2 (Blå)",
++ "VR3 (Yellow)": "VR3 (Gul)",
++ "VR4 (Green)": "VR4 (Grønn)",
++ "Weapon": "Våpen",
 + "Arcade Layout": "Arkadeoppsett",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Auto jevner ut arkadekjernenes oppsett. Kjernens standard beholder kjernens eget. En omtilordning lagret i RetroArch vinner alltid.",
 + "Core default": "Kjernens standard",
@@ -140221,7 +140288,7 @@ index 00000000000..c30734ddc1e
 + "A zip or folder holding xboxdash.xbe and its xboxdashdata folder; installed only when hakuX has no dashboard": "En zip eller mappe med xboxdash.xbe og xboxdashdata-mappen; installeres bare når hakuX ikke har noe dashbord"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..5bda70afefc 100644
+index 4b29a41811b..d11180c8966 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -22,6 +22,7 @@
@@ -140486,7 +140553,7 @@ index 4b29a41811b..5bda70afefc 100644
   "1 day": "1 dag",
   "1 hour": "1 uur",
   "Accept folders this device offers without asking.": "Mappen die dit apparaat aanbiedt zonder te vragen accepteren.",
-@@ -1897,5 +1903,2022 @@
+@@ -1897,5 +1903,2027 @@
   "save states": "savestates",
   "file": "bestand",
   "files": "bestanden",
@@ -142325,6 +142392,11 @@ index 4b29a41811b..5bda70afefc 100644
 + "Power-Up": "Power-up",
 + "Smoke": "Rook",
 + "Taunt": "Uitdagen",
++ "VR1 (Red)": "VR1 (Rood)",
++ "VR2 (Blue)": "VR2 (Blauw)",
++ "VR3 (Yellow)": "VR3 (Geel)",
++ "VR4 (Green)": "VR4 (Groen)",
++ "Weapon": "Wapen",
 + "Arcade Layout": "Arcade-indeling",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Automatisch maakt de indelingen van de arcade-cores gelijk. Core-standaard houdt die van de core. Je RetroArch-hertoewijzing gaat altijd voor.",
 + "Core default": "Core-standaard",
@@ -142511,7 +142583,7 @@ index 4b29a41811b..5bda70afefc 100644
 + "A zip or folder holding xboxdash.xbe and its xboxdashdata folder; installed only when hakuX has no dashboard": "Een zip of map met xboxdash.xbe en zijn map xboxdashdata; alleen geïnstalleerd als hakuX geen dashboard heeft"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..4b70695c7ad 100644
+index 15afaff1086..8649bef4237 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -22,6 +22,7 @@
@@ -142780,7 +142852,7 @@ index 15afaff1086..4b70695c7ad 100644
   "1 day": "1 dzień",
   "1 hour": "1 godzina",
   "Accept folders this device offers without asking.": "Akceptuj foldery oferowane przez to urządzenie bez pytania.",
-@@ -1897,5 +1903,2022 @@
+@@ -1897,5 +1903,2027 @@
   "save states": "stanów gry",
   "file": "plik",
   "files": "plików",
@@ -144619,6 +144691,11 @@ index 15afaff1086..4b70695c7ad 100644
 + "Power-Up": "Wzmocnienie",
 + "Smoke": "Dym",
 + "Taunt": "Prowokacja",
++ "VR1 (Red)": "VR1 (Czerwony)",
++ "VR2 (Blue)": "VR2 (Niebieski)",
++ "VR3 (Yellow)": "VR3 (Żółty)",
++ "VR4 (Green)": "VR4 (Zielony)",
++ "Weapon": "Broń",
 + "Arcade Layout": "Układ arcade",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Automatycznie wyrównuje układy rdzeni arcade. Domyślny rdzenia zachowuje układ rdzenia. Twoje przemapowanie z RetroArch zawsze wygrywa.",
 + "Core default": "Domyślny rdzenia",
@@ -144805,7 +144882,7 @@ index 15afaff1086..4b70695c7ad 100644
 + "A zip or folder holding xboxdash.xbe and its xboxdashdata folder; installed only when hakuX has no dashboard": "Plik zip lub folder z xboxdash.xbe i jego folderem xboxdashdata; instalowany tylko, gdy hakuX nie ma pulpitu"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..48c281b4d2b 100644
+index 319c4a507b1..e74ea28e23a 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -22,6 +22,7 @@
@@ -145070,7 +145147,7 @@ index 319c4a507b1..48c281b4d2b 100644
   "1 day": "1 dia",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceitar sem perguntar as pastas que este dispositivo oferecer.",
-@@ -1897,5 +1903,2022 @@
+@@ -1897,5 +1903,2027 @@
   "save states": "estados",
   "file": "arquivo",
   "files": "arquivos",
@@ -146909,6 +146986,11 @@ index 319c4a507b1..48c281b4d2b 100644
 + "Power-Up": "Melhoria",
 + "Smoke": "Fumaça",
 + "Taunt": "Provocar",
++ "VR1 (Red)": "VR1 (Vermelho)",
++ "VR2 (Blue)": "VR2 (Azul)",
++ "VR3 (Yellow)": "VR3 (Amarelo)",
++ "VR4 (Green)": "VR4 (Verde)",
++ "Weapon": "Arma",
 + "Arcade Layout": "Layout de arcade",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Automático uniformiza os layouts dos núcleos de arcade. Padrão do núcleo mantém o dele. Seu remapeamento do RetroArch sempre vence.",
 + "Core default": "Padrão do núcleo",
@@ -147095,7 +147177,7 @@ index 319c4a507b1..48c281b4d2b 100644
 + "A zip or folder holding xboxdash.xbe and its xboxdashdata folder; installed only when hakuX has no dashboard": "Um zip ou uma pasta com xboxdash.xbe e a sua pasta xboxdashdata; só é instalado quando o hakuX não tem painel"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..62fec66e886 100644
+index 82805fed7da..da22ab40303 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -22,6 +22,7 @@
@@ -147360,7 +147442,7 @@ index 82805fed7da..62fec66e886 100644
   "1 day": "1 день",
   "1 hour": "1 час",
   "Accept folders this device offers without asking.": "Принимать папки, предлагаемые этим устройством, без подтверждения.",
-@@ -1897,5 +1903,2022 @@
+@@ -1897,5 +1903,2027 @@
   "save states": "состояний",
   "file": "файл",
   "files": "файлов",
@@ -149199,6 +149281,11 @@ index 82805fed7da..62fec66e886 100644
 + "Power-Up": "Усиление",
 + "Smoke": "Дым",
 + "Taunt": "Насмешка",
++ "VR1 (Red)": "VR1 (Красный)",
++ "VR2 (Blue)": "VR2 (Синий)",
++ "VR3 (Yellow)": "VR3 (Жёлтый)",
++ "VR4 (Green)": "VR4 (Зеленый)",
++ "Weapon": "Оружие",
 + "Arcade Layout": "Аркадная раскладка",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Авто выравнивает раскладки аркадных ядер. По умолчанию ядра — раскладка ядра. Ваше переназначение в RetroArch всегда важнее.",
 + "Core default": "По умолчанию ядра",
@@ -149386,10 +149473,10 @@ index 82805fed7da..62fec66e886 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..6bf12c85fba
+index 00000000000..27e365bb596
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,3924 @@
+@@ -0,0 +1,3929 @@
 +{
 + "   (Live)": "   (Live)",
 + "   (Paused)": "   (Pausad)",
@@ -153129,6 +153216,11 @@ index 00000000000..6bf12c85fba
 + "Power-Up": "Uppgradering",
 + "Smoke": "Rök",
 + "Taunt": "Håna",
++ "VR1 (Red)": "VR1 (Röd)",
++ "VR2 (Blue)": "VR2 (Blå)",
++ "VR3 (Yellow)": "VR3 (Gul)",
++ "VR4 (Green)": "VR4 (Grön)",
++ "Weapon": "Vapen",
 + "Arcade Layout": "Arkadlayout",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Auto jämnar ut arkadkärnornas layouter. Kärnans standard behåller kärnans egen. En omtilldelning sparad i RetroArch vinner alltid.",
 + "Core default": "Kärnans standard",
@@ -153316,10 +153408,10 @@ index 00000000000..6bf12c85fba
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..cbfa4b6b4e0
+index 00000000000..ffcdf5e2f55
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,3924 @@
+@@ -0,0 +1,3929 @@
 +{
 + "   (Live)": "   (สด)",
 + "   (Paused)": "   (หยุดชั่วคราว)",
@@ -157059,6 +157151,11 @@ index 00000000000..cbfa4b6b4e0
 + "Power-Up": "เพิ่มพลัง",
 + "Smoke": "ควัน",
 + "Taunt": "ยั่วยุ",
++ "VR1 (Red)": "VR1 (แดง)",
++ "VR2 (Blue)": "VR2 (น้ำเงิน)",
++ "VR3 (Yellow)": "VR3 (เหลือง)",
++ "VR4 (Green)": "VR4 (เขียว)",
++ "Weapon": "อาวุธ",
 + "Arcade Layout": "เลย์เอาต์อาร์เคด",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "อัตโนมัติจะปรับเลย์เอาต์ของคอร์อาร์เคดให้ตรงกัน ค่าเริ่มต้นของคอร์ใช้เลย์เอาต์ของคอร์เอง การจัดแมปใหม่ที่คุณบันทึกใน RetroArch มีผลเสมอ",
 + "Core default": "ค่าเริ่มต้นของคอร์",
@@ -157245,7 +157342,7 @@ index 00000000000..cbfa4b6b4e0
 + "A zip or folder holding xboxdash.xbe and its xboxdashdata folder; installed only when hakuX has no dashboard": "zip หรือโฟลเดอร์ที่มี xboxdash.xbe และโฟลเดอร์ xboxdashdata จะติดตั้งเฉพาะเมื่อ hakuX ยังไม่มีแดชบอร์ด"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..a86903583c6 100644
+index 858e735ad3e..77c2d9e058e 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -22,6 +22,7 @@
@@ -157510,7 +157607,7 @@ index 858e735ad3e..a86903583c6 100644
   "1 day": "1 gün",
   "1 hour": "1 saat",
   "Accept folders this device offers without asking.": "Bu cihazın sunduğu klasörleri sormadan kabul et.",
-@@ -1897,5 +1903,2022 @@
+@@ -1897,5 +1903,2027 @@
   "save states": "durum kaydı",
   "file": "dosya",
   "files": "dosya",
@@ -159349,6 +159446,11 @@ index 858e735ad3e..a86903583c6 100644
 + "Power-Up": "Güçlendirme",
 + "Smoke": "Duman",
 + "Taunt": "Alay et",
++ "VR1 (Red)": "VR1 (Kırmızı)",
++ "VR2 (Blue)": "VR2 (Mavi)",
++ "VR3 (Yellow)": "VR3 (Sarı)",
++ "VR4 (Green)": "VR4 (Yeşil)",
++ "Weapon": "Silah",
 + "Arcade Layout": "Atari salonu düzeni",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "Otomatik, atari çekirdeklerinin düzenlerini eşitler. Çekirdek varsayılanı çekirdeğinkini korur. RetroArch'taki eşlemeniz hep geçerlidir.",
 + "Core default": "Çekirdek varsayılanı",
@@ -159535,7 +159637,7 @@ index 858e735ad3e..a86903583c6 100644
 + "A zip or folder holding xboxdash.xbe and its xboxdashdata folder; installed only when hakuX has no dashboard": "xboxdash.xbe ve xboxdashdata klasörünü içeren bir zip veya klasör; yalnızca hakuX'te pano yoksa yüklenir"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..d92948e3288 100644
+index cfdda019e0b..7e5185e90c4 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -22,6 +22,7 @@
@@ -159801,7 +159903,7 @@ index cfdda019e0b..d92948e3288 100644
   "1 day": "1 天",
   "1 hour": "1 小时",
   "Accept folders this device offers without asking.": "不经询问直接接受此设备提供的文件夹。",
-@@ -1913,5 +1919,2006 @@
+@@ -1913,5 +1919,2011 @@
   "save states": "个即时存档",
   "file": "个文件",
   "files": "个文件",
@@ -161624,6 +161726,11 @@ index cfdda019e0b..d92948e3288 100644
 + "Power-Up": "强化",
 + "Smoke": "烟雾",
 + "Taunt": "挑衅",
++ "VR1 (Red)": "VR1 (红色)",
++ "VR2 (Blue)": "VR2 (蓝色)",
++ "VR3 (Yellow)": "VR3 (黄色)",
++ "VR4 (Green)": "VR4 (绿色)",
++ "Weapon": "武器",
 + "Arcade Layout": "街机布局",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "自动会统一各街机核心的布局。核心默认保留核心自己的布局。你在 RetroArch 中保存的重映射始终优先。",
 + "Core default": "核心默认",
@@ -161810,7 +161917,7 @@ index cfdda019e0b..d92948e3288 100644
 + "A zip or folder holding xboxdash.xbe and its xboxdashdata folder; installed only when hakuX has no dashboard": "包含 xboxdash.xbe 及其 xboxdashdata 文件夹的 zip 或文件夹；仅在 hakuX 没有仪表板时安装"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..32babd108e4 100644
+index dfca5685285..d25ddb7b7b4 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -22,6 +22,7 @@
@@ -162076,7 +162183,7 @@ index dfca5685285..32babd108e4 100644
   "1 day": "1 天",
   "1 hour": "1 小時",
   "Accept folders this device offers without asking.": "不經詢問直接接受此裝置提供的資料夾。",
-@@ -1913,5 +1919,2006 @@
+@@ -1913,5 +1919,2011 @@
   "save states": "個即時存檔",
   "file": "個檔案",
   "files": "個檔案",
@@ -163899,6 +164006,11 @@ index dfca5685285..32babd108e4 100644
 + "Power-Up": "強化",
 + "Smoke": "煙霧",
 + "Taunt": "挑釁",
++ "VR1 (Red)": "VR1 (紅色)",
++ "VR2 (Blue)": "VR2 (藍色)",
++ "VR3 (Yellow)": "VR3 (黃色)",
++ "VR4 (Green)": "VR4 (綠色)",
++ "Weapon": "武器",
 + "Arcade Layout": "街機配置",
 + "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in RetroArch always wins.": "自動會統一各街機核心的配置。核心預設保留核心自己的配置。你在 RetroArch 中儲存的重新對應永遠優先。",
 + "Core default": "核心預設",

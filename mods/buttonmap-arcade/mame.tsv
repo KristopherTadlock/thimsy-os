@@ -1,8 +1,8 @@
 #core	mamearcade
-#lockSha256	6b7a455a1fcfbcd7d48217e921915ad6e664586fb41c39d3080e4bbc0466e135
-#soSize	256938184
-#soSha256	-
-#upstream	libretro/mame 5f5a07748ce5c239c4118463ce8e6473743d4859
+#lockSha256	64da81456b9cd0e1f77217fcb320a2b24e2013353e8cc5a4c4be22a0a70992c2
+#soSize	256938552
+#soSha256	d310aae2173b926ec0923876607145f7f432b45fbd0586c57321ac6d393e15b5
+#upstream	libretro/mame cbcc82810e126c0fdb6fbae4ecef66bf71ff3dde
 #mame	0.289
 #generator	tools/arcade-inputs/merge.py 4
 #licence	GPL-2.0-or-later (parts BSD-3-Clause): derived from MAME 0.289 -listxml, MAME 0.289's driver INPUT_PORTS button names and libretro/mame input_retro.cpp; names=thimsy lines: Thimsy's own names (Apache-2.0); names=fbneo marks name a set of fbneo.tsv, no FinalBurn Neo text; see NOTICE
