@@ -5,11 +5,11 @@
 # is not the lock's.
 #
 # core          repository                       commit                                    soSize
-# mamearcade: build_version "0.289 (5f5a0774)" in the 2026-11-27 nightly.
-mamearcade      libretro/mame                    5f5a07748ce5c239c4118463ce8e6473743d4859  256938184
-# mame2003_plus: master at the end of 2026-11-27 (the nightly's own GIT_VERSION was not read: the
-# cached zip was out of reach). src/controls.c, src/mame2003/mame2003.c and metadata/mame2003-plus.xml
-# are the same in every commit from 2026-11-11 to 2026-11-30, so the table is the same for any of them.
-mame2003_plus   libretro/mame2003-plus-libretro  8ea5991d48c2bd03a89ba24dcd5d3110fa05f7ba  44301760
-# fbneo: library_version "... GIT85c8923" in the 2026-11-27 nightly (libretro/FBNeo).
-fbneo           libretro/FBNeo                   85c89235d5358aa3282d78d837e7682f77dee82f  76151456
+# mamearcade: build_version "0.289 (cbcc8281)" in the 2026-12-05 nightly.
+mamearcade      libretro/mame                    cbcc82810e126c0fdb6fbae4ecef66bf71ff3dde  256938552
+# mame2003_plus: master before the 2026-12-05 nightly (its .so records no commit). src/controls.c and
+# metadata/mame2003-plus.xml are the same as at 2026-11-27's 8ea5991; src/mame2003/mame2003.c and the
+# drivers metlfrzr.c and suna8.c changed (the tables were regenerated).
+mame2003_plus   libretro/mame2003-plus-libretro  a4df20aee7e101304ee094c75a6fdf0c19782f65  44307104
+# fbneo: library_version "... GIT20b5525" in the 2026-12-05 nightly (libretro/FBNeo).
+fbneo           libretro/FBNeo                   20b552525a5f7993d5257f36d55e55f3f09a5dde  76736280

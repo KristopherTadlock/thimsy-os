@@ -31,7 +31,7 @@ FILES=(
   "mame/arcade.flt|https://raw.githubusercontent.com/libretro/mame/$MAME_COMMIT/src/mame/arcade.flt|573b0e4c9ed11d948a778b99318a5a1aa0f9b571fe78c4c175584e54bd80fb6e"
   "mame/mame0289lx.zip|https://github.com/mamedev/mame/releases/download/mame0289/mame0289lx.zip|d5d8f40223aef8afddbb846c003402d4e348d07d3a867e6686267895ddbd2817"
   "mame2003p/controls.c|https://raw.githubusercontent.com/libretro/mame2003-plus-libretro/$M2003_COMMIT/src/controls.c|84262460f4351fc8a4217d03f1975af1a529fc28b027d96ee291ec632eb8a5bb"
-  "mame2003p/mame2003.c|https://raw.githubusercontent.com/libretro/mame2003-plus-libretro/$M2003_COMMIT/src/mame2003/mame2003.c|43b2577e23333638e4ee4fe0d66da606405e85a154e6bd53286f6d11661d7486"
+  "mame2003p/mame2003.c|https://raw.githubusercontent.com/libretro/mame2003-plus-libretro/$M2003_COMMIT/src/mame2003/mame2003.c|a02ef0d2209d967cb68beed07eef5e6aa1bb90aff4e438a19a484df6ab035d68"
   "mame2003p/mame2003-plus.xml|https://raw.githubusercontent.com/libretro/mame2003-plus-libretro/$M2003_COMMIT/metadata/mame2003-plus.xml|14c39d8fa479e92dbc28fa247b31e5cb0c17fe3d0459a1e8b5cb990c91b0927c"
 )
 

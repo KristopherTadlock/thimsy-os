@@ -757,7 +757,7 @@ class Canon(util.TestCase):
         for yes in ("High Punch", "Up/Down (Right Stick)", "3x Punch", "Smart Bomb"):
             self.assertTrue(merge.is_term(yes), yes)
         t = merge.terms([os.path.join(TABLES, n) for n in ("fbneo.tsv", "mame.tsv", "mame2003_plus.tsv")])
-        for term in merge.VOCAB_MORE + ("1st Gear", "Gear Up", "Hyperspace"):
+        for term in merge.VOCAB_MORE + ("1st Gear", "Shift Up", "Hyperspace"):
             self.assertIn(term, t)
         # Gambling machines' words don't count.
         self.assertNotIn("Take Score", t)

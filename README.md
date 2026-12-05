@@ -591,19 +591,32 @@ It also changes Nano:
 - **4:3 Cropped** is a new global shader (Nano's Global Shaders, the video
   player's shader choice and the ShaderControl app). It works on the picture a
   standalone emulator draws, not on the whole screen, whatever it shows: turn
-  the shader off for a game it doesn't suit. The game area is the emulator's
-  picture when that is within 5% of 4:3, or else the centred 4:3 area of it
-  (where an emulator such as Dolphin letterboxes a 4:3 game). On
-  the panel the game area fills an 800 × 600 projection: 40 pixels are cut
-  from each side and the remaining 720 × 600 is shown with 60 pixels of black
-  above and below. On a 1080p display it fills 1600 × 1200: 60 pixels are cut
-  from the top and bottom, with black at the sides. Scaling is sharp
-  bilinear, and every 4:3 picture is scaled, whatever its size. Only the game
-  is filtered, with no extra frame copy; menus,
-  overlays and touch controls drawn as their own layers, and the emulator's
-  own launcher, settings and pause screens, stay as they are. The filter
-  follows the emulator's game view (an Android SurfaceView); an emulator that
-  draws its game straight into its window is left alone unless
+  the shader off for a game it doesn't suit. The emulator's picture, where
+  Android places it, is scaled from 720 × 720 to 800 × 800 about the centre and
+  cropped back to the screen: a 4:3 picture becomes 800 × 600, with 40 pixels
+  cut from each side and 60 pixels of black above and below. On a 1080p
+  display a 4:3 picture becomes 1600 × 1200, with 60 pixels cut from the top
+  and bottom and black at the sides. Every picture is scaled the same way.
+  Emulators usually scale their native frame (for example 320 × 240) to the
+  screen with bilinear filtering, which scaling again would blur twice, so the
+  shader finds the original pixel grid on each axis and rebuilds the native
+  pixels, then scales them with sharp bilinear: each pixel stays sharp, with a
+  one-pixel blend at its edges. It recognises bilinear, nearest and sharp
+  bilinear scaling from 1.5 to 8 screen pixels per native pixel, follows
+  resolution changes within a few frames, and counts a repeated frame once,
+  so 30 and 20 fps games lock as reliably as 60 fps ones. On an axis where it
+  can't find the grid (a downsampled or high resolution 3D picture, a 640-wide
+  picture, interlaced video, a menu) it uses plain bilinear, as an emulator
+  does. A small native picture that Android itself enlarges is sharpened on its
+  own pixels. `persist.gammaos.shader.crop.reconstruct=off` turns the
+  reconstruction off (plain bilinear) for comparisons, and
+  `persist.gammaos.shader.crop.debug=1` logs what it locks to in
+  `sys.gammaos.shader.crop.state` (for example `x=320/2.250/bilinear
+  y=240/2.250/bilinear`). Only the game is filtered, with no extra frame copy;
+  menus, overlays and touch controls drawn as their own layers, and the
+  emulator's own launcher, settings and pause screens, stay as they are. The
+  filter follows the emulator's game view (an Android SurfaceView); an
+  emulator that draws its game straight into its window is left alone unless
   `persist.gammaos.shader.4x3.window.<package>` is set to `1`. To leave an
   app alone, add it to `persist.gammaos.shader.4x3.exclude`
   (comma-separated). RetroArch is filtered too: it draws its game into its
@@ -618,12 +631,15 @@ It also changes Nano:
   screen, often with pixels that aren't square. Its projection is sized from
   RetroArch's output rather than in fixed pixels: 10/9 of the output's largest
   4:3 area, which is 800 × 600 on the panel and 1600 × 1200 at 1080p, so it
-  crops the same whatever resolution RetroArch renders at.
+  crops the same whatever resolution RetroArch renders at. It gets the core's
+  native frame, so it needs no grid detection.
 - **8:7 Cropped** is 4:3 Cropped stretched vertically, for games drawn with
-  8:7 pixels such as the SNES's: the 4:3 game area (or a raw 8:7 frame, such
-  as a core's 256 × 224) fills 800 × 720 on the panel, with the same 40 pixels
-  cut from each side as 4:3 Cropped and no black bars, or 1200 × 1080 at
-  1080p.
+  8:7 pixels such as the SNES's: the picture is scaled from 720 × 720 to
+  800 × 960 about the centre, so a 4:3 picture becomes 800 × 720, with the
+  same 40 pixels cut from each side as 4:3 Cropped and its black bars cut off
+  the top and bottom. A 240-line game shown at 720 × 540 is then 2.5 screen
+  pixels per native pixel across and 3 down. At 1080p it becomes 1200 × 1080.
+  The grid reconstruction,
   `persist.gammaos.shader.4x3.window.<package>` and
   `persist.gammaos.shader.4x3.exclude` are shared with 4:3 Cropped.
   RetroArch's copy is `rg_cube_8_7_cropped.slangp`, also used with Aspect

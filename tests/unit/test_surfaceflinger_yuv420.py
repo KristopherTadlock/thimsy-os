@@ -3,8 +3,9 @@ The SurfaceFlinger files patches/thimsy/0001-thimsy.patch makes must be, byte fo
 test 42's T3 ran (surfaceflinger 65438efb..., 4K60 with correct colours on the RG Cube), but for
 build 43's monitor vsync watchdog grace, one-layer rule for a monitor in bypass and fence fd fix in
 the converter (BUILD43_BLOBS, tests/unit/test_surfaceflinger_vsync.py, test_surfaceflinger_bypass.py
-and test_nano_mode_stability.py), and build 44's present fence handling (BUILD44_BLOBS,
-test_dual_switch.py).
+and test_nano_mode_stability.py), build 44's present fence handling (BUILD44_BLOBS,
+test_dual_switch.py), and 4:3 and 8:7 Cropped's pixel-grid reconstruction (CROP_GRID_BLOBS,
+test_thimsy_pixel_grid.py).
 The code keeps it off unless ro.gammaos.display.y420 is set, which mods/52-monitor-4k.sh does, with
 ro.gammaos.display.uhd, the property system_server lists 3840-wide modes by.
 """
@@ -81,7 +82,13 @@ BUILD44_BLOBS = {
     SF + "SurfaceFlinger.cpp": "0e635d327faa3df19739cdc2803f8b3f835a3c00",
     SF + "SurfaceFlinger.h": "33bcfb0865060ca85f75617fe2b25c641c728882",
 }
-BLOBS = {**T3_BLOBS, **BUILD43_BLOBS, **BUILD44_BLOBS}
+# 4:3 and 8:7 Cropped mark the game layer whatever its picture shows, with its layer id and frame
+# number for the pixel-grid detection (pixel_grid_plan.md, tests/unit/test_thimsy_pixel_grid.py). Its blob
+# after that. Not run on a Cube yet.
+CROP_GRID_BLOBS = {
+    SF + "SurfaceFlinger.cpp": "9f9cdef495b0c50daf6509cd4c3e0140e0af6026",
+}
+BLOBS = {**T3_BLOBS, **BUILD43_BLOBS, **BUILD44_BLOBS, **CROP_GRID_BLOBS}
 NEW_FILES = (CE + "include/compositionengine/ThimsyYuv420.h",
              CE + "include/compositionengine/impl/ThimsyYuv420Converter.h",
              CE + "src/ThimsyYuv420Converter.cpp", SF + "GammaDpuBypass.h", SF + "GammaVsyncWatch.h",
@@ -100,8 +107,8 @@ class SurfaceFlingerYuv420(util.TestCase):
         cls.sections = audio.sections(cls.patch)
 
     def test_files_are_t3s(self):
-        """The patch's SurfaceFlinger files are T3's and build 43's: no more, no fewer, each at T3's
-        blob, or build 43's for the files it changed."""
+        """The patch's SurfaceFlinger files are T3's and the later builds': no more, no fewer, each
+        at T3's blob, or the latest build's for the files it changed."""
         self.assertEqual(sorted(p for p in self.sections if p.startswith(SF)), sorted(BLOBS))
         for path, blob in BLOBS.items():
             with self.subTest(path=path):

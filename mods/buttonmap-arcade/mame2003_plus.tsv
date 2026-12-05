@@ -1,8 +1,8 @@
 #core	mame2003_plus
-#lockSha256	cebbaf4a1d2b4f3c69632ceb17f7edfffaef07ed437ad12943b17d5e993b05b0
-#soSize	44301760
-#soSha256	-
-#upstream	libretro/mame2003-plus-libretro 8ea5991d48c2bd03a89ba24dcd5d3110fa05f7ba
+#lockSha256	7b6bb4ee4b9eb8c24c4e0ee51a9b9a95d0de3a3af587f949290a9da2b215a067
+#soSize	44307104
+#soSha256	8c7167c5b22463bd420456545173dc72347d01786eb6a9c34bae8b4ff3431b37
+#upstream	libretro/mame2003-plus-libretro a4df20aee7e101304ee094c75a6fdf0c19782f65
 #mame	0.78
 #generator	tools/arcade-inputs/merge.py 4
 #licence	MAME 2003-Plus data (the MAME 0.78 licence, non-commercial): button counts from controls.c, device tables from mame2003.c, classes from metadata/mame2003-plus.xml; numbers only, no names or prose from it (decisions D5, D6); button names from MAME 0.289's drivers (GPL-2.0-or-later) by set name; names=thimsy lines: Thimsy's own names (Apache-2.0); names=fbneo marks name a set of fbneo.tsv, no FinalBurn Neo text; see NOTICE
