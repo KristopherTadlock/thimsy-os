@@ -165,6 +165,10 @@ class Wiring(util.TestCase):
         self.assertNotRegex(profile, r"for \(int r = 0; r < \d")
         # The worker is never real-time, whatever RenderEngine's thread is.
         self.assertIn("sched_setscheduler(0, SCHED_OTHER, &param);", scaler)
+        # bionic declares __system_property_area_serial only in its private header.
+        self.assertIn("__system_property_area_serial()", scaler)
+        self.assertIn("#define _REALLY_INCLUDE_SYS__SYSTEM_PROPERTIES_H_\n"
+                      "#include <sys/_system_properties.h>", scaler)
 
     def test_properties_are_documented(self):
         scaler = arrangement.new_file(self.patch, SCALER)

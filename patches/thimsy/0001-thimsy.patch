@@ -212156,10 +212156,10 @@ index 00000000000..f5cc77ad367
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsySurfaceScaler.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsySurfaceScaler.cpp
 new file mode 100644
-index 00000000000..39ebdd31423
+index 00000000000..2414050653b
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsySurfaceScaler.cpp
-@@ -0,0 +1,673 @@
+@@ -0,0 +1,674 @@
 +#define ATRACE_TAG ATRACE_TAG_GRAPHICS
 +
 +#include "ThimsySurfaceScaler.h"
@@ -212181,7 +212181,8 @@ index 00000000000..39ebdd31423
 +#include <log/log.h>
 +#include <sched.h>
 +#include <sys/resource.h>
-+#include <sys/system_properties.h>
++#define _REALLY_INCLUDE_SYS__SYSTEM_PROPERTIES_H_
++#include <sys/_system_properties.h>
 +#include <system/thread_defs.h>
 +#include <utils/Trace.h>
 +
