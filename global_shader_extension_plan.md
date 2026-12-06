@@ -72,18 +72,25 @@ interface.
 
 ## 4. Proposed shader declaration
 
+> **Superseded in part by OA-74 (2026-11-30).** The current design for both builds is [`docs/linux/slang-global-shaders.md`](docs/linux/slang-global-shaders.md). What changed:
+> - the pragma is `#pragma thimsy_target`. It was `gammaos_target` here; no code reads that name, so no alias is kept;
+> - **surface is now the default.** An absent declaration means `surface` (rule 4 is reversed), on both builds;
+> - the preset key `thimsy_target` exists, and it wins over the pragma (it no longer has to agree);
+> - Nano's Global Shaders > Parameters sub-menu can override the target per preset, with **Just Games** (surface) or **Whole Screen** (composition), and sets the `#pragma parameter` values per preset. Neither is written to the preset or shader files;
+> - the order of precedence is: the menu's choice, then the preset key, then the pragma, then surface (slang design sections 3.6 and 9).
+
 The following syntax is proposed; it is not currently supported.
 
-For a surface effect:
+For a surface effect (the default, so the line is optional):
 
 ```glsl
-#pragma gammaos_target surface
+#pragma thimsy_target surface
 ```
 
-For the existing global behavior:
+For the whole screen, the existing global behaviour:
 
 ```glsl
-#pragma gammaos_target composition
+#pragma thimsy_target composition
 ```
 
 ### Parsing rules
@@ -94,7 +101,8 @@ For the existing global behavior:
    compiler line numbers.
 3. Store an enum with the loaded preset, conceptually
    `ShaderTarget::Composition` or `ShaderTarget::Surface`.
-4. An absent declaration means `composition`.
+4. An absent declaration means `surface` (OA-74; this plan first said
+   `composition`).
 5. Reject unknown target values and contradictory declarations with a clear
    preset-load error.
 6. Apply one target to the entire preset/chain. Passes without a declaration
@@ -104,10 +112,10 @@ For the existing global behavior:
    the existing loader.
 8. Parse and validate at load/reload time, then cache the result.
 
-An optional future preset field, such as
-`gammaos_target = "surface"` in a `.glslp` or `.slangp`, could make routing
-visible without opening shader source. If supported, source and preset
-declarations must agree. This field is not necessary for the first delivery.
+A preset field, `thimsy_target = "surface"` or `"composition"` in a `.glslp`
+or `.slangp`, makes routing visible without opening shader source. OA-74 made
+it part of the design: it wins over the source's pragma, and the menu's choice
+wins over both (slang design sections 3.3 and 3.6).
 
 This changes Thimsy's loading contract. It does not require changing the
 underlying shader languages or their compilers. Compatibility of this custom
@@ -391,7 +399,7 @@ additional OS input/window integration beyond a RenderEngine filter.
 ### Phase 1: Metadata and policy
 
 - Add shared target parsing and validation across loaders.
-- Preserve composition as the default.
+- Make surface the default (OA-74; this plan first said composition).
 - Publish prepared preset metadata before composition strategy selection.
 - Add per-app profiles and a RetroArch exclusion.
 - Separate surface-effect enablement from composition-post-effect enablement.
@@ -425,7 +433,10 @@ additional OS input/window integration beyond a RenderEngine filter.
 - Add further standalone-emulator profiles.
 - Extend backend/preset compatibility where needed.
 - Add independently selected composition and surface effect slots.
-- Evaluate multipass surface effects with explicit cost reporting.
+- Evaluate multipass surface effects with explicit cost reporting. (Superseded:
+  custom surface presets are multi-pass from the start, slang design sections
+  8.5 and 13. The single-pass scaler stays only for the 4:3 and 8:7 Cropped
+  built-ins.)
 
 ## 13. Verification and acceptance criteria
 
@@ -434,7 +445,9 @@ were performed to create this document.
 
 ### Metadata and routing
 
-- Absent target preserves existing composition behavior.
+- An absent target means surface (OA-74; this plan first said composition).
+- The menu's choice beats the preset key, and the key beats the pragma (slang
+  design section 3.6).
 - Explicit targets select the expected stage.
 - Conflicting/unknown declarations produce a useful error and ordinary rendering.
 - Shared source/stage/include handling preserves the metadata.
@@ -503,12 +516,19 @@ cost/latency are recorded with their practical limits.
 
 ## 14. Decisions to retain
 
-- Use `#pragma gammaos_target surface|composition` as loader metadata.
-- Default existing presets to `composition`.
+- Use `#pragma thimsy_target surface|composition` as loader metadata.
+- Default presets to `surface` (OA-74 reversed this plan's `composition`
+  default). Nano's Parameters sub-menu, then the preset key, can override it
+  per preset (precedence: menu, preset key, pragma, surface; slang design
+  sections 3.6 and 9).
 - Target one selected game surface rather than every layer owned by the app.
 - Keep the requested projection and content bounds in a per-app OS profile.
 - Start with a direct single-pass scaler and explicit capability checks.
 - Treat arbitrary multipass preset compatibility as a later feature.
+- Superseded for custom presets: custom surface presets are multi-pass from
+  the start, because OA-74 makes surface the default (slang design sections
+  8.5 and 13). The single-pass sharp-bilinear scaler stays only for the 4:3
+  and 8:7 Cropped built-ins.
 - Preserve the exact horizontal crop: 40 projected pixels on each side.
 - Access the emulator's submitted surface without requiring emulator changes.
 

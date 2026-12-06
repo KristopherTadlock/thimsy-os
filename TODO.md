@@ -35,15 +35,23 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
     - SkSL from `.slangp`: history and feedback are faked, and many shaders don't compile (CRT 26/116, LCD 36/80).
     - Vulkan `.slangp` (`custom-vk`): has history, feedback, LUTs and float/sRGB framebuffers, but waits on the CPU each frame.
     - GLES `.glslp` (`custom-gl`): up to 8 passes, no sRGB framebuffers, no history, no feedback.
+- **RetroArch slang presets as global shaders, with `#pragma thimsy_target` (OA-74): Linux v1, tackled at the first Linux build; design done, not implemented.**
+  - The design: [`docs/linux/slang-global-shaders.md`](docs/linux/slang-global-shaders.md). It covers both builds:
+    - one compiler (`thimsy-shaderc`, with its own exception-enabled glslang and SPIRV-Cross on both builds) and one bundle format;
+    - one shared GL runner and per-frame planner in `nano/shade/`, with only the import and hand-back per build (the hook on Linux, RenderEngine on Android), and one shared compile launch policy;
+    - the pragma, with **surface** as the default; on Linux, composition covers the whole mode (bars included) for a plane-scaled game;
+    - the **Parameters sub-menu** under Global Shaders, on both builds (OA-74; slang design section 9): an Apply To row with **Just Games** (surface) or **Whole Screen** (composition), and a slider per `#pragma parameter`. Both are saved per preset in Nano's override file, never in the preset or shader files, and Reset returns both to the preset's own. Target precedence: the menu, then the preset key, then the pragma, then surface. A change is a runtime input and never recompiles. The pragma generalises Android's existing per-type choice (`GammaShaderMode` Off/Surface/Composition, `ThimsySurfaceFilter`) to per preset (slang design sections 8.2 and 8.5). Linux in SL3; the Apply To row on Android in SA1;
+    - the status values, the tests, the phases (SL1-SL4 on Linux, SA0-SA3 in the AOSP windows), the parity table with its proposed `FEATURE-GAPS.md` exceptions, and the owner's questions (Q8 and the `thimsy_target` part of Q11 answered by OA-74; the rest of Q1-Q14 open).
+  - The Android to-do lines below are folded into that design; each names its section there.
 - **To do:**
-  - Make RetroArch presets work fully: per-pass `scale_type`/scale, `filter_linear`, `wrap_mode`, `mipmap_input`, `float_framebuffer`, `srgb_framebuffer`, `alias`, `frame_count_mod`, LUTs, `OriginalHistory`/`PrevTexture` (history), `PassFeedback`, and parameters.
-  - One chain engine for both formats, with no pass limit.
-  - Remove the CPU syncs and readbacks (`vkWaitForFences`, `readPixels`) so a chain fits the composition frame without added latency.
-  - Run a chain on the game's own surface (the plan's `surface` target), not only on the whole composition, so the menus and overlays stay sharp. This needs per-surface render targets: their lifetime, resizing when the game's buffer changes, and composition-cache invalidation.
-  - Per-shader parameters in Nano's menu (the `#pragma parameter` values), saved per preset.
-  - Measure GPU cost and latency on the Cube's Mali-G57. Publish a compatibility list, as the README does today for the SkSL chain.
+  - Make RetroArch presets work fully (slang design sections 2 and 4): per-pass `scale_type`/scale, `filter_linear`, `wrap_mode`, `mipmap_input`, `float_framebuffer`, `srgb_framebuffer`, `alias`, `frame_count_mod`, LUTs, `OriginalHistory`/`PrevTexture` (history), `PassFeedback`, and parameters.
+  - One chain engine for both formats, with no pass limit (slang design sections 7.6, 8.3 and 8.6).
+  - Remove the CPU syncs and readbacks (`vkWaitForFences`, `readPixels`) so a chain fits the composition frame without added latency (slang design section 8.4).
+  - Run a chain on the game's own surface (the plan's `surface` target), not only on the whole composition, so the menus and overlays stay sharp. This needs per-surface render targets: their lifetime, resizing when the game's buffer changes, and composition-cache invalidation (slang design sections 8.2 and 8.5).
+  - Per-shader parameters in Nano's Parameters sub-menu (the `#pragma parameter` values) and the Apply To target row, both saved per preset (slang design section 9).
+  - Measure GPU cost and latency on the Cube's Mali-G57. Publish a compatibility list, as the README does today for the SkSL chain (slang design section 14).
   - Fold in global_shader_extension_plan.md:
-    - `#pragma gammaos_target surface|composition` (§4);
+    - `#pragma thimsy_target surface|composition` (§4), renamed and with **surface** as the default by OA-74 (slang design section 3);
     - separate surface and composition slots (§5);
     - per-app profiles (§6);
     - touch remapped through the projection (§11);
@@ -73,6 +81,16 @@ Built 2026-11-21 from the plan docs in this folder, each checked against the REA
 - Reword the known issue about USB and the storage privacy rules.
 - **Answered (OA-56, 2026-11-29):** no mirror: internal storage holds the device's own files, which no drive changes (the plan's question 1); a returning drive is asked about again, never remembered (question 2). *Changed by OA-64 A2:* the drive last used is remembered and used again at once when it comes back.
 - **Answered (OA-60, 2026-11-29):** one storage drive plus the primary boot drive (internal storage on Android, the boot card on Linux), with ES-DE's files and the emulator settings both on the drive in use (the plan's question 3). Several drives at once, merged, with a priority menu, is later work (the Linux handhelds entry).
+
+### Per-emulator storage location (owner, 2026-12-03): not started, no analysis yet
+- **Goal:** the user picks, emulator by emulator, whether its internal files live on the SD card or on internal storage. Emulators with large internal storage, such as hakuX (Xbox) or PS3 emulation, can perform much worse from an SD card than from internal storage.
+- **Default:** everything moves to the SD card; keeping an emulator on internal storage is the user's choice.
+- **Where the choice appears:**
+  - during install;
+  - in the move dialog;
+  - in the menus, per emulator, changeable later.
+- Same behaviour on Android and Linux (OA-72).
+- **To work out later:** which emulators to list and which of their files count; free-space checks; card removal; how it fits the one Storage Drive (OA-56, OA-60) and the USB drives plan above.
 
 ### Network shares (network_storage_plan.md): not started, not to be implemented until approved
 - Phase 0: see Priority 1.
@@ -345,6 +363,51 @@ To merge into the per-device entry when step/w10-oa55's TODO.md lands.
 - [ ] Host scenarios for W14-code (OA-60), at the next build window: Move ES-DE to microSD with systems added before it (no store) onto a card with no `nano/systems.json` (all of them in the card's `nano/systems.json` and, in folders ES-DE has no system for, `custom_systems/es_systems.xml`; none left `deviceOnly` in `nano_systems.json`; one shown under a view id stored under that id) and onto a card that has a list (the card's list unchanged, the device's own shown beside it); a device-only `ps1` and a card's `psx` (one entry, the card's name and icon, this device's emulator, the games of both once; `nano_systems.json` keeps the device's `ps1` as it was); two of the card's PlayStation systems (the one with the device system's id shows it); a device-only system named like a card's one ("New System 2" in the view, the stored name unchanged, a rename saved as the user's); removing the card's entry that holds two device-only systems (both shown again); a first run of `NanoSystemsMergedView.OnePlatformWhateverTheIds` and `ADifferentSystemWithTheSameNameGetsANumber`.
 - [ ] Phase 3 (OA-56's prompt and `picks.json`): W12 keeps the device's own systems unchanged and computes the view at load, but `nano_systems.json` still holds the card's last adopted systems (with this device's launch fields) beside them; with the prompt, read the card's list from the card at each load (only after "Yes") and keep only the local list in `nano_systems.json`, so a "No" or a card taken out shows the device's list alone.
 
+## Kiosk Mode and Toddler Mode (owner, 2026-11-30)
+
+- [ ] **Kiosk Mode blocks every system change, on Android and Linux (OA-72).** While it is on, nothing about the system can be changed: Nano's settings and Toolbox, the Quick Menu's settings tiles, Wi-Fi and Bluetooth, storage moves, themes, installs and deletes. It also suppresses emulator windows and settings: RetroArch's own menu, the standalone emulators' settings screens and menus (PPSSPP, DraStic, Dolphin and the rest), and any hotkey that opens them, so a game can be played but nothing can be changed. Starting and closing games still works.
+- [ ] **Toddler Mode (nickname): Kiosk Mode that can only be turned off by editing a file.** No menu, button combination or PIN turns it off; only a change to a file on the device's storage does (from a PC over MTP or a card reader, or over SSH). Decide the file's name and place, what it holds, and how a change is noticed (at start or while running); document it in the user guide.
+- Both features follow the shared-code rule (OA-73): the policy lives in shared Nano code, with per-platform hooks only where a platform needs them, and tests for the policy.
+
+## Cross-platform runtimes (owner, 2026-11-30)
+
+- [ ] **Explore: run PortMaster ports on Android with a Linux runtime environment.** PortMaster's ports are Linux programs (SDL2, GLES, often box64 or box86) that expect a Linux userland. Look at what it would take to run them on the Android build: a Linux root filesystem in a container or chroot (as Termux's proot or Winlator do), how the port reaches the screen (SDL on an Android surface, or a Wayland or X server in an app), sound, controllers through gammapad with the same positions and ABXY Swap (test 37), the Quick Menu and pause over a port (OA-68, OA-71), and storage paths shared with the Linux build. Measure the cost on the weakest Android devices.
+- [ ] **Explore: run Android games on Linux with an Android runtime environment.** Look at Waydroid (an Android container on Linux: needs binder in the kernel and a Wayland compositor) and the alternatives (Android in a VM, ATL or similar translation layers). Check which kernels in the catalog can enable binder, how it fits with no compositor in the game path (docs/linux/overlay.md), GPU support per chip family (Mali/Panfrost, Adreno/Freedreno, PowerVR), controllers through padd with the same identity, the Quick Menu over an Android app, memory on 1 GB devices, and how apps are installed and shown in Nano.
+- Both items follow OA-72 and OA-73: the same behaviour and the same Nano front end on both builds, with only the runtime layer per platform.
+
+## Tiny devices (owner, 2026-11-30)
+
+- [ ] **Explore (later, no investigation yet): devices with as little as 32 MB of memory, such as the Powkiddy V90.** Unverified: these are thought to use an Allwinner F1C100s (ARM9, no GPU, 32 MB built in, 320x240), which MiyooCFW already supports. Nano, the overlay, shaders, ES-DE and Android cannot fit. Cheaper first step: the installer writes MiyooCFW plus Thimsy's folder layout, PC-side scraped art and playlists, so the card and saves move between these devices and bigger Thimsy devices. Bigger option: a Thimsy "micro" tier (ARMv5 toolchain, a small software-drawn launcher sharing Nano's hardware-free headers, a simple Quick Menu while the emulator is suspended), with the parity exceptions listed per feature.
+
+## Game streaming and media streaming (owner, 2026-11-30)
+
+- [ ] **Game streaming app support, on Android and Linux.** Streaming games from a PC or console to the device, for example Moonlight (with Sunshine or a GameStream host), Steam Link, and remote play or cloud gaming services where a client exists. Decide which clients, how they show in Nano (a system or the apps menu), controllers through gammapad and padd with the same positions and ABXY Swap, the Quick Menu over a stream, and hardware video decode per chip (docs/linux/video-decode.md). On Linux, look at Moonlight's Linux clients.
+- [ ] **Media streaming app support, on Android and Linux.** Video and music from a home server or service, for example Jellyfin, Plex and Kodi. Decide which apps, how they show in Nano, controller navigation, and hardware decode. Linux depends on the media apps that come after v1 (OA-66 A75).
+- Both follow OA-72 and OA-73: the same behaviour and Nano front end on both builds, with only the app layer per platform; a gap on one build gets a FEATURE-GAPS.md row.
+
+## Security audit (owner, 2026-12-02)
+
+A comprehensive audit comes later; these are the owner's priorities and a broad outline. It covers both builds (OA-72): the same threat model and, where possible, the same protections on Android and Linux.
+
+- [ ] **1. Hardening against remote attacks (highest priority).** A Thimsy device on public Wi-Fi must not be easy to compromise.
+  - List every listening service on each build (SSH, MTP/network shares, RetroArch's command port, ADB, netplay, any HTTP or discovery service, the stage/padd/overlay sockets) and close or bind to loopback whatever does not need the network.
+  - Default-deny inbound firewall on both builds; services that must listen (SSH when the user turns it on) stay LAN-only (OA-3's rule) and are off by default.
+  - Network-facing code runs unprivileged and sandboxed (the share client running as root on an old libsmb2 is already Priority item 1); keep network libraries patched and track their CVEs.
+  - Strong defaults: no default passwords, SSH keys or a user-set password, rate limiting, nothing exposed by mDNS/UPnP unless the user turns it on.
+  - TLS checked properly for every download (scraper, updates, firmware, shader and core downloads); signed updates.
+- [ ] **2. A compromised device must not attack the home network.** If a Thimsy device does get malware, limit what it can do to other devices.
+  - Outbound limits: per-app network permission, rate limits and connection caps so a device cannot be used for denial-of-service floods or scanning.
+  - No services that relay or bridge traffic; no open proxies; nothing that trusts other devices on the LAN by default.
+  - Integrity: verified boot or read-only system image (Linux squashfs, Android dm-verity) so malware does not survive a reboot, and a clear "reset to factory" path.
+  - Detection: a simple way for the user to see unusual network activity, if cheap enough.
+- [ ] **3. Side-loaded apps are untrusted until the user grants them access.**
+  - First-party Thimsy apps (Nano, ShaderControl, the shipped emulators and services) are trusted.
+  - Apps the user side-loads start with minimal permissions: no root, no system settings, no access to Thimsy's private data (settings store, scraper credentials, other apps' saves), no raw input devices or display control, restricted network.
+  - The user grants the extra permissions an app needs to integrate with Thimsy (storage for ROMs and saves, controller access, the overlay, network), from a clear prompt or the app's page in Settings; grants can be revoked.
+  - Android: rely on Android's permission and SELinux model; review what Thimsy's AOSP changes widen (all-files access, system signatures, property contexts, shell access). Linux: decide the app sandbox (separate users, namespaces, seccomp, Flatpak-style portals) and how a side-loaded app or port asks for access.
+  - Ports (PortMaster) and side-loaded emulators count as side-loaded unless Thimsy ships them.
+- Related existing items: Network Shares security fix (Priority 1), Kiosk Mode and Toddler Mode, ScreenScraper credentials kept unreadable on device (OA-64 A21).
+
 ## Android launcher
 
 ### Thimsy Home: Nano as an installable Android home app (android_launcher_plan.md): not started (user request, 2026-11-24)
@@ -434,6 +497,8 @@ To merge into the per-device entry when step/w10-oa55's TODO.md lands.
   - The global shaders, through the same hook (OA-70; `docs/linux/global-shaders.md`, phases SH0 to SH5).
 
   Also in v1: the same ES-DE features as Nano on Android (A78), RetroArch hotkeys (its own menu) and Close Current App, scraper, BIOS manager, File Explorer, setup wizard, update file, PPSSPP and ScummVM recipes, the ARC's HDMI in Docked mode (Nano and games on the TV, panel off; mirroring later), 3 s on the reference unit.
+
+  Also in v1, tackled at the first build: the global shaders (OA-70), including RetroArch slang presets with `#pragma thimsy_target` (OA-74). See the OA-74 item under "Global shaders" above and [`docs/linux/slang-global-shaders.md`](docs/linux/slang-global-shaders.md).
 - Phase 5: ~~Nano's Quick Menu through an in-process libretro host and padd's intercept mode; a DRM-lease spike for standalones; button map overlay~~ *(superseded 2026-11-30: the Quick Menu and the button map over a game are v1 by OA-66 A75 and OA-68, designed in `docs/linux/overlay.md`, phases O0 to O5)*. What stays after v1 is `overlay.md`'s O6 and O7:
   - the H700 and RK3326 checks;
   - plane offload of the menu (`wlr_output_layer` or libliftoff, the lease design's spikes S1a to S1c);

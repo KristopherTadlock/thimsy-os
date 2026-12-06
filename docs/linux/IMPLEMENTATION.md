@@ -1030,6 +1030,10 @@ The design is [`global-shaders.md`](global-shaders.md) (OA-70: every Android glo
 - **Keys:** the same `persist.gammaos.shader.*` keys and values as Android, `sys.gammaos.shader.status` for every custom type, `sys.gammaos.renderengine.active=gl`; two new Linux-only keys, `sys.thimsy.shader.bundle` and `sys.thimsy.shader.reason`.
 - **Host tests:** the core's units; golden frames on llvmpipe for each built-in in all four rotations; golden bundles for a fixture set of presets; the hook's fake-KMS tests for substitution (off is byte-identical pass-through; on swaps only the framebuffer id; a refused substitution re-issues the original call; a reused framebuffer id is never served from the cache); a libthimsy-written store read back by the C reader.
 
+### F.3b `thimsy-shaderc` and slang presets (planned; Linux v1, first build)
+
+The design is [`slang-global-shaders.md`](slang-global-shaders.md) (OA-74), phases SL1 to SL4. It extends phase SH3 of `global-shaders.md`, which is on branch `step/w26-shaders`; add a pointer there when W26 merges.
+
 ---
 
 ## G. Work breakdown
