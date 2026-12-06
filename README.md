@@ -394,12 +394,27 @@ It also changes Nano:
   373a8f8"), Controller (Controller Bindings, ABXY Swap, DPAD/Analog
   Swap, Global Sensitivity and stick inversion) and Kiosk Mode. Kiosk Mode is
   the last row while it is off, and the first, as **Kiosk Mode (ON)**, while it
-  is on. Over a running app, Close Current App comes just after Power (after
-  Resume Audio Player while music plays), and Display also has Screen
-  Orientation. Wi-Fi offers On, Off and Scan, and the row under it
+  is on. While a game or app has focus (one Nano started, or one opened any
+  other way), **Close Game** or **Close App** is the first row; the cursor
+  lands on the row under it, and it asks first (*Close Game?*, with **No**
+  selected), so a stray press never closes anything. Over a running app
+  Display also has Screen Orientation. The Quick Menu, the Applications view
+  and the button map freeze the game or app under them (Android's cached-app
+  freezer, through system_server's `thimsy_app_control`), so it stops using
+  the CPU and GPU while the menu is up and carries on where it was when the
+  menu closes. Wi-Fi offers On, Off and Scan, and the row under it
   shows the network you are connected to, with its signal bars. Android's own
   Settings app is in **Settings → System Settings → Android Settings**, and
   GammaRGB and GammaEQ are named RGB and EQ.
+- <a id="cpu-quick-menu"></a>**CPU Quick Menu:** when a game holds the GPU so
+  the overlay can't draw, `nano-rescue` (a small process with no GPU code)
+  shows a plain Quick Menu drawn by the CPU instead, freezes the game, and
+  offers Close Game / Close App, Resume, Restart and Power Off (each but
+  Resume asks first). It closes the game through system_server, or directly
+  when that is stuck too. **Settings → System Settings → CPU Quick Menu**
+  turns it on for every Quick Menu press, for testing; the GPU Lock Test app
+  (`tools/gpu-lock-test`, not in the image) locks up the GPU on purpose.
+  Keys, and the blind A, Right, A close: [HOTKEYS.md](HOTKEYS.md#when-a-game-locks-up-the-graphics-the-cpu-quick-menu).
 - **Quick Resume** (Game Settings, and Device in the Quick Menu) is On by
   default (`persist.gammaos.nano.quick_resume`): a game still running when the
   console is shut down or restarted starts again at the next boot.
@@ -681,7 +696,7 @@ It also changes Nano:
   it, and a drag scrolls, flinging when let go. The XMB and DSi themes, and
   ES-DE with the XMB Settings Theme, keep their lists.
 - **Back to the ES-DE home:** when a game or app exits (holding Back or the
-  Anbernic button, Close Current App, or the app closing), the
+  Anbernic button, Close Game / Close App, or the app closing), the
   ES-DE theme returns to its home screen, with any Quick Menu, settings
   screen, Applications or ES-DE menu left open before the launch closed.
 - **Browser controls:** with Brave, or [Fulguris](https://github.com/Slion/Fulguris)
