@@ -4,10 +4,10 @@
 // thimsy-padd: merges the device's input nodes (device.json's pad section) into one virtual pad,
 // "Thimsy Gamepad" (IMPLEMENTATION.md F.2; decisions D23, I12, I13), and passes every external
 // pad through its own uinput device, its mirror, so ABXY Swap, the hotkeys and menu blocking apply
-// to every pad as on Android (docs/linux/controls.md, OA-69 Q14). With Merge Controllers on (docked
-// by default; OA-76 Q1) the first external controller is merged into Thimsy Gamepad instead
-// (core/Router.h). One epoll loop, one thread (plus the config store's watcher thread, which only
-// wakes the loop).
+// to every pad as on Android (docs/linux/controls.md, OA-69 Q14). With Merge Controllers on (the
+// default, in every display mode; OA-76 Q1, OA-77) player 1's external controller is merged into
+// Thimsy Gamepad instead (core/Router.h). One epoll loop, one thread (plus the config store's watcher
+// thread, which only wakes the loop).
 //
 //   thimsy-padd [--device FILE] [--wait-ms N] [--no-hide] [--verbose]
 //   thimsy-padd --check [--device FILE]     read device.json's pad section and exit
@@ -17,12 +17,10 @@
 #include <dirent.h>
 #include <errno.h>
 #include <linux/input.h>
-#include <linux/netlink.h>
 #include <signal.h>
 #include <string.h>
 #include <sys/epoll.h>
 #include <sys/signalfd.h>
-#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <sys/timerfd.h>
@@ -39,7 +37,6 @@
 #include <string>
 #include <vector>
 
-#include "NanoMonitor.h"
 #include "NanoPadLights.h"
 #include "core/Chords.h"
 #include "core/Mappings.h"
@@ -54,7 +51,6 @@
 #include "io/EvdevSource.h"
 #include "io/UinputSink.h"
 #include "thimsy/atomic_file.h"
-#include "thimsy/uevent.h"
 #include "thimsy/watch.h"
 
 namespace padd {
@@ -132,8 +128,6 @@ enum Kind : uint32_t {
     kMirrorSource,
     kMirrorSink,
     kRescanTimer,
-    kUevent,
-    kDockTimer,
     kLedTimer,
 };
 uint64_t tag(Kind k, uint32_t i = 0) { return (static_cast<uint64_t>(k) << 32) | i; }
@@ -171,9 +165,6 @@ bool restoreNode(const std::string& sysDir, const std::string& devInputDir, cons
     if (chmod(path.c_str(), h.mode & 07777) != 0) say("%s: chmod: %s", path.c_str(), strerror(errno));
     return true;
 }
-
-// How often the monitor's connectors are read again when the kernel's uevents cannot be heard.
-constexpr int64_t kDockPollNs = 2000 * 1000000LL;
 
 // A pad's LEDs are written again this long after padd lit them (controls.md 4.12): a driver registers
 // its LEDs after the input device padd sees appear (hid-playstation, hid-nintendo), and sets its own
@@ -288,11 +279,6 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     // Lets the pad's node go (closing it ends the grab). putBack: the pad is still there, so its
     // node is put back if padd hid it; retry: padd takes it again after kRetryNs.
     void releaseSlot(size_t i, bool putBack, bool retry);
-    // The monitor (Merge Controllers follows docked): read /sys/class/drm, at start and on a DRM
-    // uevent (or every kDockPollNs without uevents).
-    void openUevents();
-    void readUevents();
-    void checkMonitor();
     // Writes a pad's LEDs for the player it is (nano/NanoPadLights.h through its sysfs path), and the
     // timer that writes them once more.
     void showLights(MirrorSlot& m);
@@ -324,8 +310,7 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     std::unique_ptr<TapServer> tap_;
     std::unique_ptr<NodeWatch> watch_;
     int ep_ = -1, sig_ = -1, waitTimer_ = -1, rumbleTimer_ = -1, chordTimer_ = -1, rescanTimer_ = -1;
-    int uevent_ = -1, dockTimer_ = -1, ledTimer_ = -1;
-    bool monitor_ = false;
+    int ledTimer_ = -1;
     EvdevSource* rumbleLast_ = nullptr;  // the node the last rumble command went to
     bool rumbleOn_ = false;              // and whether it left the motor running
 
@@ -526,7 +511,7 @@ void Daemon::destroyMirror(int id, int player) {
     MirrorSlot* m = slot(id);
     if (!m || !m->sink) return;
     say("%s: player %d's mirror goes", m->event.c_str(), player);
-    // The pad stays open (merged or renumbered): what a game uploaded through the mirror is stopped
+    // The pad stays open (merged or reassigned): what a game uploaded through the mirror is stopped
     // and erased, so a rumble playing now (an endless one too) does not run on and no slot leaks.
     m->src->ffEraseAll();
     epoll_ctl(ep_, EPOLL_CTL_DEL, m->sink->fd(), nullptr);
@@ -657,48 +642,6 @@ void Daemon::releaseSlot(size_t i, bool putBack, bool retry) {
     if (!retry) return;
     retryAt_[node.event] = nowNs() + kRetryNs;
     armRescan();
-}
-
-void Daemon::openUevents() {
-    uevent_ = socket(AF_NETLINK, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT);
-    if (uevent_ >= 0) {
-        struct sockaddr_nl a;
-        memset(&a, 0, sizeof a);
-        a.nl_family = AF_NETLINK;
-        a.nl_groups = 1;  // the kernel's own uevents (no udev on the image)
-        if (bind(uevent_, reinterpret_cast<struct sockaddr*>(&a), sizeof a) == 0 && add(uevent_, tag(kUevent))) {
-            return;
-        }
-        close(uevent_);
-        uevent_ = -1;
-    }
-    say("no uevents (%s): the monitor is read every %lld s", strerror(errno),
-        static_cast<long long>(kDockPollNs / 1000000000LL));
-    struct itimerspec its;
-    memset(&its, 0, sizeof its);
-    its.it_value.tv_sec = kDockPollNs / 1000000000LL;
-    its.it_interval.tv_sec = kDockPollNs / 1000000000LL;
-    if (dockTimer_ >= 0) timerfd_settime(dockTimer_, 0, &its, nullptr);
-}
-
-void Daemon::readUevents() {
-    char buf[8192];
-    bool drm = false;
-    for (;;) {
-        ssize_t n = recv(uevent_, buf, sizeof buf, 0);
-        if (n <= 0) break;
-        thimsy::Uevent ev;
-        if (thimsy::parseUevent(buf, static_cast<size_t>(n), &ev) && ev.subsystem == "drm") drm = true;
-    }
-    if (drm) checkMonitor();
-}
-
-void Daemon::checkMonitor() {
-    const bool connected = android::nanomonitor::monitorConnectedIn(opt_.sysDir + "/class/drm");
-    if (connected == monitor_) return;
-    monitor_ = connected;
-    say("monitor %s", connected ? "connected" : "disconnected");
-    router_.setMonitorConnected(connected, nowNs());
 }
 
 void Daemon::armRescan() {
@@ -859,10 +802,9 @@ int Daemon::run() {
     rumbleTimer_ = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
     chordTimer_ = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
     rescanTimer_ = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
-    dockTimer_ = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
     ledTimer_ = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
     if (ep_ < 0 || sig_ < 0 || waitTimer_ < 0 || rumbleTimer_ < 0 || chordTimer_ < 0 || rescanTimer_ < 0 ||
-        dockTimer_ < 0 || ledTimer_ < 0) {
+        ledTimer_ < 0) {
         say("setup: %s", strerror(errno));
         return 1;
     }
@@ -871,7 +813,6 @@ int Daemon::run() {
     add(rumbleTimer_, tag(kRumbleTimer));
     add(chordTimer_, tag(kChordTimer));
     add(rescanTimer_, tag(kRescanTimer));
-    add(dockTimer_, tag(kDockTimer));
     add(ledTimer_, tag(kLedTimer));
 
     std::string err;
@@ -888,12 +829,9 @@ int Daemon::run() {
     watch_ = NodeWatch::create(opt_.devInputDir);
     if (watch_) add(watch_->fd(), tag(kWatch));
     else say("%s: can't watch: hotplug is off", opt_.devInputDir.c_str());
-    // Docked or not before the first pad is placed, so a pad present at start goes straight to its
-    // place (Merge Controllers: merged when docked).
-    openUevents();
-    monitor_ = android::nanomonitor::monitorConnectedIn(opt_.sysDir + "/class/drm");
-    if (monitor_) say("monitor connected");
-    router_.setMonitorConnected(monitor_, nowNs());
+    // Merge Controllers before the first pad is placed, so a pad present at start goes straight to
+    // its place; a reassignment request an earlier padd left in the store is not acted on.
+    router_.begin(nowNs());
 
     armTimer(waitTimer_, nowNs() + static_cast<int64_t>(opt_.waitMs) * 1000000);
     scan();
@@ -950,14 +888,6 @@ int Daemon::run() {
                     armRescan();
                     break;
                 }
-                case kUevent:
-                    readUevents();
-                    break;
-                case kDockTimer:
-                    while (read(dockTimer_, &ticks, sizeof ticks) > 0) {
-                    }
-                    checkMonitor();
-                    break;
                 case kLedTimer:
                     while (read(ledTimer_, &ticks, sizeof ticks) > 0) {
                     }
@@ -1026,7 +956,6 @@ int Daemon::run() {
     rumble_.stopAll(nowNs(), &c);
     vibrate(c);
     router_.clearPlayers();
-    if (uevent_ >= 0) close(uevent_);
     // Each mirror goes (UI_DEV_DESTROY) and its grab ends; then each external pad's node is put
     // back, so games keep the pad while padd is down (controls.md 4.9). The built-in sources stay
     // hidden, as before: padd's restart re-opens them through the private node.

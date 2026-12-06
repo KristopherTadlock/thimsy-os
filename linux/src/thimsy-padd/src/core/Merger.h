@@ -24,7 +24,7 @@
 //     press's release is withheld too. The d-pad is not a key here: it reaches games as the hat,
 //     as on Android, where PhoneWindowManager never sees it either.
 //
-// Merge Controllers (docs/linux/controls.md 4.11, OA-76 Q1; nano/NanoPadMerge.h): with merge room
+// Merge Controllers (docs/linux/controls.md 4.11, OA-76 Q1, OA-77; nano/NanoPadMerge.h): with merge room
 // (the daemon's merger always has it), one external pad can be fed into the pad as one more source,
 // mergedSource(), the index after device.json's sources. Its buttons, sticks, triggers and hat go
 // to Thimsy Gamepad's by position (mergedRoutes), so a game sees one player-1 pad driven by both the

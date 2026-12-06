@@ -214,7 +214,7 @@ TEST(Mirror, SwapByPositionInThePadsOwnCodes) {
     EXPECT_EQ(feed(x, {{EV_KEY, BTN_NORTH, 1}}), (Strings{"pad MSC_SERIAL 2", "pad BTN_WEST 1", "pad SYN_REPORT 0"}));
 }
 
-// The mirror's first sync adopts the pad (core/Router.h: a pad unmerged, renumbered, or the Merge
+// The mirror's first sync adopts the pad (core/Router.h: a pad unmerged, reassigned, or the Merge
 // Controllers row pressed on it): a button held then is no press on the mirror, nor to the hotkey
 // layer, until it is let go and pressed again. Its stick goes on where it is.
 TEST(Mirror, KeysHeldWhenThePadIsAdoptedAreNoPress) {

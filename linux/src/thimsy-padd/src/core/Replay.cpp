@@ -150,8 +150,8 @@ class Replayer : public RouterHost {
     std::set<std::string> virtual_;  // labels with virtual=1, or a path= that isUinputPath
     std::set<std::string> late_;     // labels with late=1: not there until a plug line
     std::map<std::string, std::vector<std::string>> leds_;  // label -> its leds line's LED names
-    bool monitorAtStart_ = false;
     int nextId_ = 0;
+    long assignSeq_ = 0;  // the last request the trace's assign lines wrote
 
     bool started_ = false;
     bool timed_ = false;
@@ -316,8 +316,9 @@ bool Replayer::header(const std::vector<std::string>& t, std::string* err) {
         nodes_.push_back({t[1], n});
         return true;
     }
-    if (t[0] == "monitor" && t.size() == 2 && (t[1] == "1" || t[1] == "0")) {
-        monitorAtStart_ = t[1] == "1";
+    if (t[0] == "set" && t.size() == 2 && t[1].find('=') != std::string::npos) {
+        const size_t eq = t[1].find('=');
+        store_[t[1].substr(0, eq)] = t[1].substr(eq + 1);
         return true;
     }
     if (t[0] == "leds" && t.size() >= 2) {
@@ -408,8 +409,8 @@ bool Replayer::start(std::string* err) {
         if (s >= 0 && !taken_[s]) caps[s] = c.second;
     }
     router_.reset(new Router(spec_, this));
-    // Docked or not before any pad is placed, as the daemon reads the monitor before its first scan.
-    router_->setMonitorConnected(monitorAtStart_, 0);
+    // Merge Controllers before any pad is placed, as the daemon reads it before its first scan.
+    router_->begin(0);
     const Layout& l = router_->attachPad(caps);
     rumble_ = Rumble();
 
@@ -589,10 +590,18 @@ bool Replayer::timed(int64_t ms, const std::vector<std::string>& t, std::string*
         *err = "nothing after the time";
         return false;
     }
-    if (t[0] == "monitor" && t.size() == 2 && (t[1] == "1" || t[1] == "0")) {
-        const bool on = t[1] == "1";
-        out_ << ms << " monitor " << (on ? "on" : "off") << "\n";
-        router_->setMonitorConnected(on, ms * kMs);
+    if (t[0] == "assign" && t.size() == 3) {
+        auto mi = mirrors_.find(t[1]);
+        int64_t player = 0;
+        if (mi == mirrors_.end() || !parseInt(t[2], &player)) {
+            *err = "assign: '" + t[1] + "' is no external pad here, or '" + t[2] + "' no number";
+            return false;
+        }
+        out_ << ms << " assign " << t[1] << " -> p" << player << "\n";
+        // What Nano's External Controllers sub-section writes; the store change wakes the daemon.
+        store_[thimsy::padd::kAssignKey] =
+                thimsy::padd::assignValue(++assignSeq_, mi->second.id, static_cast<int>(player));
+        router_->applySettings(ms * kMs);
         return true;
     }
     if (t[0] == "plug" && t.size() == 2) {

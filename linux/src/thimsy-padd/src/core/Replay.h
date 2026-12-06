@@ -19,8 +19,8 @@
 //                                       decides that (isUinputPath: /devices/virtual/input/ is
 //                                       uinput, /devices/virtual/misc/uhid/ a Bluetooth LE pad);
 //                                       late=1: not there at start, it comes with a plug line
-//   monitor 1|0                         a monitor connected at start (default 0): with the display
-//                                       mode, docked (Merge Controllers, nano/NanoPadMerge.h)
+//   set KEY=VALUE                       a store value before the daemon starts (Merge Controllers
+//                                       off: set persist.gammaos.gamepad.merge_external=0)
 //   caps LABEL keys CODE...             its EV_KEY codes
 //   caps LABEL abs CODE MIN MAX [FUZZ FLAT]
 //   caps LABEL ff FF_RUMBLE
@@ -37,7 +37,9 @@
 //   <ms> sync LABEL [CODE...] [ABS_CODE=VALUE...]   the node's whole state (after SYN_DROPPED)
 //   <ms> gone LABEL                     the node went away (unplugged, or its read failed)
 //   <ms> plug LABEL                     a late node comes (hot-plug): an external pad is placed
-//   <ms> monitor 1|0                    a monitor connected or disconnected (a DRM hotplug)
+//   <ms> assign LABEL N                 Nano's External Controllers sub-section gives the external pad
+//                                       player N: the request in sys.thimsy.padd.assign, as Nano
+//                                       writes it (thimsy/padd_protocol.h), and the settings applied
 //   <ms> ff upload ID STRONG WEAK LENGTH_MS [DELAY_MS]
 //   <ms> ff play ID COUNT | ff stop ID | ff erase ID | ff gain GAIN
 //
@@ -51,7 +53,7 @@
 //   [<ms>] bind LABEL -> SOURCE | [<ms>] ignore LABEL: why  (with <ms> when first seen in an event)
 //   [<ms>] mirror LABEL -> p<N>         an external pad gets its mirror, with that player number
 //   [<ms>] merge LABEL -> p1            an external pad is merged into Thimsy Gamepad (player 1)
-//   <ms> unmerge LABEL                  it no longer is (gone, undocked, the switch off)
+//   <ms> unmerge LABEL                  it no longer is (gone, reassigned, the switch off)
 //   <ms> pad|keys|tap TYPE CODE VALUE   events on the virtual devices or the intercept tap
 //   <ms> p<N>|p<N>-tap TYPE CODE VALUE  events on a mirror, or on the tap from it
 //   <ms> unmirror LABEL (p<N>)          a pad's mirror goes (the pad went away, or it is merged)
@@ -69,7 +71,7 @@
 //   <ms> vib TARGET on strong=S weak=W for=MS | <ms> vib TARGET off
 //                                       TARGET: the rumble source's id (the built-in motor; "-"
 //                                       without one), merged:LABEL, direct:NAME or none
-//   <ms> intercept on|off | <ms> swap on|off | <ms> game on|off | <ms> monitor on|off
+//   <ms> intercept on|off | <ms> swap on|off | <ms> game on|off | <ms> assign LABEL -> p<N>
 #pragma once
 
 #include <iosfwd>

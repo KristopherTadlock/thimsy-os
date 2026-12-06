@@ -11,14 +11,16 @@ cannot:
   and padd hears every one of them change (kWatchedKeys);
 - neither side writes the header's values out again in its own sources;
 - the tap key range NanoAbxy.h keys each player by stays clear of padd's player numbers' range;
-- Merge Controllers (OA-76 Q1): the keys the Android-shared NanoPadMerge.h and NanoRumbleRoute.h name
-  are the header's, Linux supports them, both menus have the row, and the shared player cases
-  (nano/test/fixtures/players/cases.json, whose exact change lists Nano's NanoPadMerge_test and padd's
-  shared_cases_test run) keep the owner's rule, checked as properties rather than by a second copy of
-  the algorithm: player 1 is the built-in pad and at most one external pad, the earliest connected;
-  the other numbers are unique and 2 or more, and 2 to N with no gap whenever the merged pad changes;
-  an arrival takes the lowest free number; and each step's changes turn the players before into the
-  players after.
+- Merge Controllers (OA-76 Q1, OA-77): the keys the Android-shared NanoPadMerge.h and
+  NanoRumbleRoute.h name are the header's, Linux supports them, padd hears Nano's reassignment
+  requests, the menus have the row, and the shared player cases (nano/test/fixtures/players/cases.json,
+  whose exact change lists Nano's NanoPadMerge_test and padd's shared_cases_test run) keep the
+  owner's rule, checked as properties rather than by a second copy of the algorithm: player 1 is the
+  built-in pad and at most one external pad; the other numbers are unique and 2 or more; numbers are
+  assigned once (an arrival takes the lowest free number, 1 included while merge is on and nobody
+  holds it, an unplug moves nobody else); a reassignment moves the pad and swaps with the one that had
+  the number, within 1 (merge on) or 2 (merge off) to 8; merge off moves only player 1's pad, merge on
+  only the one that joins; and each step's changes turn the players before into the players after.
 
 Fork-only: it never gates an Android build. Run with
 
@@ -197,46 +199,55 @@ class MergeControllers(unittest.TestCase):
         cls.merge_h = read(PAD_MERGE_H)
 
     def test_the_shared_headers_name_the_protocols_keys(self):
-        for name in ("kMergeDockedKey", "kMergeHandheldKey", "kDisplayModeKey"):
-            self.assertEqual(constant(self.merge_h, name), self.consts[name], name)
+        self.assertEqual(constant(self.merge_h, "kMergeKey"), self.consts["kMergeKey"])
+        self.assertEqual(constant(self.merge_h, "kMaxPlayers"), constant(read(PROTOCOL_H), "kMaxPublishedPlayers"))
         self.assertEqual(constant(read(RUMBLE_ROUTE_H), "kVibrationDeviceKey"), self.consts["kVibrationDeviceKey"])
 
-    def test_linux_supports_the_rows_and_padd_hears_the_dock(self):
+    def test_linux_supports_the_row_and_padd_hears_the_requests(self):
         table = self.tables["kPaddSettings"]
-        for name in ("kMergeDockedKey", "kMergeHandheldKey", "kVibrationDeviceKey"):
+        for name in ("kMergeKey", "kVibrationDeviceKey"):
             self.assertIn(self.consts[name], table, name)
-        self.assertIn(self.consts["kDisplayModeKey"], self.tables["kWatchedKeys"])
-        # The old key is retired: nothing names it any more, so a value an older build left is ignored.
-        old = "persist.gammaos.gamepad.merge"
-        self.assertNotIn(old, self.consts.values())
-        for top in (NANO, PADD):
-            for path, text in sources(top, skip_dirs=("test", "tests")).items():
-                self.assertNotIn('"%s"' % old, text, os.path.relpath(path, ROOT))
+        self.assertIn(self.consts["kAssignKey"], self.tables["kWatchedKeys"])
+        # padd writes the players and the pads itself: hearing them would wake its own loop.
+        for name in ("kPadsKey", "kMergedKey"):
+            self.assertFalse(watched(self.consts[name], self.tables["kWatchedKeys"]), name)
+        # OA-76's two keys were never shipped and the old key is retired: nothing names them, and
+        # merging no longer reads the display mode (OA-77 F2).
+        for old in ("persist.gammaos.gamepad.merge", "persist.gammaos.gamepad.merge.docked",
+                    "persist.gammaos.gamepad.merge.handheld"):
+            self.assertNotIn(old, self.consts.values())
+            for top in (NANO, PADD):
+                for path, text in sources(top, skip_dirs=("test", "tests")).items():
+                    self.assertNotIn('"%s"' % old, text, os.path.relpath(path, ROOT))
+        self.assertNotIn("persist.gammaos.display.mode", self.consts.values())
+        for path, text in list(sources(PADD).items()) + [(PAD_MERGE_H, self.merge_h)]:
+            self.assertNotIn("display.mode", text, os.path.relpath(path, ROOT))
+            self.assertNotIn("NanoMonitor", text, os.path.relpath(path, ROOT))
 
-    def test_both_menus_have_the_toggle(self):
+    def test_the_menus_have_the_toggle(self):
         menu = read(PS3_MENU)
         binding = re.search(r'\{"Merge Controllers", SettingSource::kProp, ([\w:]+), "1", "0:Off,1:On"\}', menu)
         self.assertIsNotNone(binding, "the Merge Controllers binding")
-        self.assertEqual(binding.group(1), "padmerge::kMergeDockedKey")
+        self.assertEqual(binding.group(1), "padmerge::kMergeKey")
+        self.assertNotRegex(menu, r"\bmergeKeyFor\(|\bkMergeDockedKey\b|\bkMergeHandheldKey\b")
         quick = re.search(r"void NanoMenu::buildQuickControllerSubmenu\(Ps3Level& out\) \{(.*?)\n\}", menu, re.S)
         self.assertIsNotNone(quick)
         self.assertRegex(quick.group(1), r'quickLeafItem\(out\.items, "Merge Controllers",\s*nullptr, \d+, "merge"')
         settings = re.search(r"void NanoMenu::buildGpControllers\(Ps3Level& out\) \{(.*?)\n\}", menu, re.S)
         self.assertIsNotNone(settings)
         self.assertRegex(settings.group(1), r'gpLeaf\(out, "Merge Controllers"')
-        # The row reads and writes the key of the dock state the device is in (the shared header's
-        # mergeKeyFor), not only the docked key its binding names.
-        self.assertRegex(menu, r"\bmergeKeyFor\(")
 
     def test_the_shared_player_cases_keep_the_owners_rule(self):
         with open(PLAYER_CASES, encoding="utf-8") as fh:
             doc = json.load(fh)
         steps = 0
         for case in doc["cases"]:
-            merge, order, before, merged_before = False, [], {}, -1
+            merge, order, before, merged_before = True, [], {}, -1
+            last_merged = None  # player 1's pad when merge was last turned off
             for n, st in enumerate(case["steps"]):
                 where = "%s, step %d" % (case["name"], n)
                 what = st["do"]
+                was_merge = merge
                 if what == "arrive" and st["id"] not in order:
                     order.append(st["id"])
                 elif what == "leave" and st["id"] in order:
@@ -244,49 +255,80 @@ class MergeControllers(unittest.TestCase):
                 elif what == "merge":
                     merge = st["on"]
                 else:
-                    self.assertIn(what, ("arrive", "leave"), where)
+                    self.assertIn(what, ("arrive", "leave", "assign"), where)
                 players = {pid: num for pid, num in st["players"]}
                 merged = st["merged"]
                 # The connected pads, earliest first.
                 self.assertEqual([pid for pid, _ in st["players"]], order, where)
-                # Player 1: the built-in pad and, with merge on, the earliest connected pad; nobody
-                # else. With merge off nothing is merged.
+                # Player 1: the built-in pad and at most one external pad, the merged one; with merge
+                # off, nobody else.
                 ones = [pid for pid, num in players.items() if num == 1]
-                if merge and order:
-                    self.assertEqual(merged, order[0], where)
-                    self.assertEqual(ones, [order[0]], where)
-                else:
+                self.assertEqual(ones, [] if merged < 0 else [merged], where)
+                if not merge:
                     self.assertEqual(merged, -1, where)
-                    self.assertEqual(ones, [], where)
                 # The rest: unique numbers, 2 or more.
                 rest = sorted(num for pid, num in players.items() if pid != merged)
                 self.assertEqual(len(rest), len(set(rest)), where)
                 self.assertTrue(all(num >= 2 for num in rest), where)
-                # "The rest are players 2 - N" whenever the merged pad changes.
-                if merged != merged_before or (what == "merge" and st["want"]):
-                    self.assertEqual(rest, list(range(2, 2 + len(rest))), where)
-                else:
-                    # Otherwise nobody else's number moves, and an arrival takes the lowest free.
-                    for pid, num in players.items():
-                        if pid in before and (what != "arrive" or pid != st["id"]):
-                            self.assertEqual(num, before[pid], where + ": pad %d" % pid)
-                    if what == "arrive" and st["want"] and st["id"] != merged:
+                moved = sorted(pid for pid in players if pid in before and players[pid] != before[pid])
+                if what == "arrive":
+                    # Assigned once: nobody else moves; the arrival takes the lowest free number, 1
+                    # while merge is on and nobody holds it.
+                    self.assertEqual(moved, [], where)
+                    if st["want"]:
                         others = {num for pid, num in players.items() if pid != st["id"]}
-                        lowest = next(k for k in range(2, 100) if k not in others)
+                        first = 1 if merge else 2
+                        lowest = next(k for k in range(first, 100) if k not in others)
                         self.assertEqual(players[st["id"]], lowest, where)
+                elif what == "leave":
+                    # No promotion, no renumbering.
+                    self.assertEqual(moved, [], where)
+                elif what == "assign":
+                    pid, want = st["id"], st["player"]
+                    ok = pid in before and (1 if merge else 2) <= want <= 8 and before[pid] != want
+                    if not ok:
+                        self.assertEqual((st["want"], players), ([], before), where)
+                    else:
+                        self.assertEqual(players[pid], want, where)
+                        held = [p for p, num in before.items() if num == want and p != pid]
+                        self.assertEqual(moved, sorted([pid] + held), where)
+                        for p in held:
+                            self.assertEqual(players[p], before[pid], where)
+                elif what == "merge" and merge != was_merge:
+                    if not merge:
+                        # Off: only player 1's pad moves, to the lowest free number of 2 or more.
+                        self.assertEqual(moved, [] if merged_before < 0 else [merged_before], where)
+                        if merged_before >= 0:
+                            others = {num for p, num in players.items() if p != merged_before}
+                            self.assertEqual(players[merged_before], next(k for k in range(2, 100) if k not in others),
+                                             where)
+                        last_merged = merged_before if merged_before >= 0 else None
+                    else:
+                        # On: the pad that was player 1 when it went off (if still here), else the
+                        # earliest connected, joins; nobody else moves.
+                        joins = last_merged if last_merged in order else (order[0] if order else -1)
+                        self.assertEqual(merged, joins, where)
+                        self.assertEqual(moved, [] if joins < 0 else [joins], where)
+                        last_merged = None
+                if what == "leave" and st["id"] == last_merged:
+                    last_merged = None
                 self.check_changes(before, merged_before, st["want"], players, merged, where)
                 before, merged_before = players, merged
                 steps += 1
-        self.assertGreaterEqual(steps, 60)
+        self.assertGreaterEqual(steps, 100)
 
     def check_changes(self, before, merged_before, want, after, merged_after, where):
         """The step's changes, applied in order to the players before, give the players after; each
-        unmirror names the pad's number then; no number is ever held twice; a renumber comes lowest
-        new number first."""
+        unmirror names the pad's number then; no number is ever held twice; every place is given up
+        before any is taken."""
         own = {pid: num for pid, num in before.items() if pid != merged_before}
         merged = merged_before
-        renumbered = []
+        taking = False
         for kind, pid, num in want:
+            if kind in ("unmirror", "unmerge"):
+                self.assertFalse(taking, where + ": a place given up after one was taken")
+            else:
+                taking = True
             if kind == "unmirror":
                 self.assertEqual(own.get(pid), num, where)
                 del own[pid]
@@ -295,8 +337,6 @@ class MergeControllers(unittest.TestCase):
                 self.assertNotEqual(pid, merged, where)
                 self.assertNotIn(num, own.values(), where + ": number %d held twice" % num)
                 self.assertGreaterEqual(num, 2, where)
-                if pid in before and pid != merged_before:
-                    renumbered.append(num)
                 own[pid] = num
             elif kind == "merge":
                 self.assertEqual((merged, num), (-1, 1), where)
@@ -312,20 +352,13 @@ class MergeControllers(unittest.TestCase):
             want_after[merged] = 1
         # A pad that left is in neither; every other pad is as the step says.
         self.assertEqual(want_after, after, where)
-        self.assertEqual(renumbered, sorted(renumbered), where)
 
-    def test_the_docked_and_merge_on_cases(self):
+    def test_the_merge_on_cases(self):
         with open(PLAYER_CASES, encoding="utf-8") as fh:
             doc = json.load(fh)
-        for c in doc["docked"]:
-            want = c["monitor"] and c["mode"] not in ("dual", "mirror")
-            self.assertEqual(c["want"], want, c)
         for c in doc["merge_on"]:
-            key = self.consts["kMergeDockedKey"] if c["docked"] else self.consts["kMergeHandheldKey"]
-            value = c["docked_value"] if c["docked"] else c["handheld_value"]
             on = {"1": True, "true": True, "on": True, "yes": True, "y": True,
-                  "0": False, "false": False, "off": False, "no": False, "n": False}.get(value, c["docked"])
-            self.assertEqual(c["key"], key, c)
+                  "0": False, "false": False, "off": False, "no": False, "n": False}.get(c["value"], True)
             self.assertEqual(c["want"], on, c)
 
 

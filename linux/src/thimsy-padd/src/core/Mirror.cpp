@@ -164,7 +164,7 @@ void Mirror::sync(const std::set<uint16_t>& keysDown, const std::map<uint16_t, i
         if (caps_.abs.count(a.first)) abs_[a.first] = a.second;
     }
     if (adopt) {
-        // The pad's place changed with these held (an unmerge, a renumber, the Merge Controllers row
+        // The pad's place changed with these held (an unmerge, a reassignment, the Merge Controllers row
         // pressed on this pad): the device it left let them go, and they are no press here, to the
         // game or the hotkey layer, until they are released and pressed again. Axes go on as they are.
         for (uint16_t k : held_) {

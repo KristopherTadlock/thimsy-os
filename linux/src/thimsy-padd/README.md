@@ -28,15 +28,17 @@ What it does for every pad, the built-in one and each mirror alike:
   its axes in one batch; the events go to the tap, each batch led by a pad record naming the player.
 - **Force feedback**: the built-in pad's goes to the vibrator node; a mirror's goes, whole, to its
   own pad. Rumble stops when intercept goes on.
-- **Players**: Thimsy Gamepad is 1, each external pad the lowest free number
-  (`sys.thimsy.padd.player.<N>`).
-- **Merge Controllers** (`docs/linux/controls.md` 4.11, OA-76 Q1): docked (a monitor in Docked mode)
-  by default, or by the player's toggle, the first external controller is fed into Thimsy Gamepad by
-  position instead of a mirror, so it and the built-in controls are player 1; the rest keep their
-  mirrors and numbers. Nano's `NanoPadMerge.h` decides it (the same on Android); padd reads the merge
-  keys, the display mode and `/sys/class/drm` (at start and on DRM uevents). Thimsy Gamepad always
-  declares the standard buttons, both sticks and FF_RUMBLE, so a merged pad fits; its rumble goes
-  where `NanoRumbleRoute.h` says (the Vibration Device, else player 1's pad pressed last).
+- **Players**: Thimsy Gamepad is 1, each external pad the lowest free number when it comes, kept
+  until it goes (`sys.thimsy.padd.player.<N>`; OA-77: assigned once, nobody promoted or renumbered).
+  Every pad's id and number is in `sys.thimsy.padd.pads`; Nano's External Controllers sub-section
+  asks for a new number through `sys.thimsy.padd.assign` (a number another pad holds is swapped).
+- **Merge Controllers** (`docs/linux/controls.md` 4.11, OA-76 Q1, OA-77): on by default, in every
+  display mode, one external controller is fed into Thimsy Gamepad by position instead of a mirror,
+  so it and the built-in controls are player 1; the rest keep their mirrors and numbers. Nano's
+  `NanoPadMerge.h` decides it (the same on Android); padd reads its one key,
+  `persist.gammaos.gamepad.merge_external`. Thimsy Gamepad always declares the standard buttons,
+  both sticks and FF_RUMBLE, so a merged pad fits; its rumble goes where `NanoRumbleRoute.h` says
+  (the Vibration Device, else player 1's pad pressed last).
 - **Player LEDs** (`docs/linux/controls.md` 4.12, OA-76 Q7): whenever an external pad's player
   changes, padd writes its number to the pad's own LEDs through sysfs (an Xbox 360 pad's ring, a
   DualSense's player LEDs and lightbar, a DualShock 4's lightbar, a Switch pad's and a DualShock 3's
@@ -56,8 +58,8 @@ Source layout:
   `Mappings`, `Replay` (the trace runner, which drives the Router), `InputCodes` (names, generated
   by `tools/gen-input-codes.py` from `linux/input-event-codes.h`).
 - The hotkey rules are Nano's own (OA-73): `NanoHotkeyCombo.h`, `NanoDeviceKeysRules.h` and
-  `NanoPadStandard.h`, Merge Controllers' `NanoPadMerge.h`, `NanoMonitor.h` and
-  `NanoRumbleRoute.h`, and the player LEDs' `NanoPadLights.h`, from `../../../nano` (`NANO` in the Makefile, `THIMSY_NANO_DIR` in CMake),
+  `NanoPadStandard.h`, Merge Controllers' `NanoPadMerge.h` and `NanoRumbleRoute.h`, and the player
+  LEDs' `NanoPadLights.h`, from `../../../nano` (`NANO` in the Makefile, `THIMSY_NANO_DIR` in CMake),
   header only. The names and numbers padd shares with Nano on Linux are libthimsy's
   `thimsy/padd_protocol.h`.
 - `src/io/` is the Linux side: `EvdevSource` (sysfs scan with the classifier's inputs, open,

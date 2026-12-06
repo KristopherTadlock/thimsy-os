@@ -33,6 +33,7 @@ setup p2 msc MSC_SERIAL tag=2
 setup p2 ff FF_RUMBLE effects=16
 led event7 -> p2: xpad0/brightness="7"
 set sys.thimsy.padd.player.2="- 045e:028e Microsoft X-Box 360 pad"
+set sys.thimsy.padd.pads="0:2"
 mirror event11 -> p3
 setup p3 name="Xbox Wireless Controller" bus=0x05 vendor=0x045e product=0x0b13 version=1303
 setup p3 phys="thimsy-padd/p3/x/a0:b1:c2:d3:e4:f5"
@@ -49,6 +50,7 @@ setup p3 msc MSC_SERIAL tag=2
 setup p3 ff FF_RUMBLE effects=16
 led event11 -> p3: none
 set sys.thimsy.padd.player.3="- 045e:0b13 Xbox Wireless Controller"
+set sys.thimsy.padd.pads="0:2 1:3"
 100 p2 EV_MSC MSC_SERIAL 2
 100 p2 EV_KEY BTN_SOUTH 1
 100 p2 EV_ABS ABS_X 30000
@@ -104,6 +106,7 @@ set sys.thimsy.padd.player.3="- 045e:0b13 Xbox Wireless Controller"
 310 p2 EV_SYN SYN_REPORT 0
 310 unmirror event7 (p2)
 310 set sys.thimsy.padd.player.2=""
+310 set sys.thimsy.padd.pads="1:3"
 350 ignore usb-keyboard: matches no source
 400 p3 EV_MSC MSC_SERIAL 2
 400 p3 EV_KEY BTN_SOUTH 1

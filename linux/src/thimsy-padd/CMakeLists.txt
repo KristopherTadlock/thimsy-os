@@ -11,8 +11,8 @@
 # staged package first).
 #
 # Nano's shared rule headers (NanoHotkeyCombo.h, NanoDeviceKeysRules.h, NanoPadStandard.h and the
-# NanoButtonMap.h it includes, Merge Controllers' NanoPadMerge.h, NanoMonitor.h and
-# NanoRumbleRoute.h, and the player LEDs' NanoPadLights.h: header only, OA-73) come from THIMSY_NANO_DIR, by default the repository's
+# NanoButtonMap.h it includes, Merge Controllers' NanoPadMerge.h and NanoRumbleRoute.h, and the
+# player LEDs' NanoPadLights.h: header only, OA-73) come from THIMSY_NANO_DIR, by default the repository's
 # ../../../nano; Buildroot's recipe unpacks those from the nano tarball and points THIMSY_NANO_DIR at
 # them.
 cmake_minimum_required(VERSION 3.16)
@@ -28,7 +28,7 @@ set(THIMSY_LIBTHIMSY_SOURCE_DIR "" CACHE PATH "libthimsy's source tree (empty: t
 set(THIMSY_NANO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../nano" CACHE PATH
     "Where Nano's shared rule headers are (NanoHotkeyCombo.h and the others)")
 foreach(_h NanoHotkeyCombo.h NanoDeviceKeysRules.h NanoPadStandard.h NanoButtonMap.h NanoPadMerge.h
-           NanoMonitor.h NanoRumbleRoute.h NanoPadLights.h)
+           NanoRumbleRoute.h NanoPadLights.h)
     if(NOT EXISTS "${THIMSY_NANO_DIR}/${_h}")
         message(FATAL_ERROR "thimsy-padd: ${THIMSY_NANO_DIR}/${_h} not found: set THIMSY_NANO_DIR")
     endif()
