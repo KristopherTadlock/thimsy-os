@@ -534,7 +534,7 @@ Owner request (2026-12-01): "Only a single 1440p option should be shown." On a 1
 - **(decide)** M64Plus FZ ships ad SDKs, so there's no complete source for it. Keep it or drop it?
 - Step 6: NOTICE items and the vendor-blob origin note. §4: full check on a fresh flash.
 
-### ES-DE on the 1.2 base (plan.md): mostly superseded
+### ES-DE on the 1.2 base (esde_plan.md): mostly superseded
 - Only matters for the 1.2-base build with a private APK.
   - Ask the ES-DE developers for permission and record the answer; no public build may include the APK without it.
   - Decide on the public-build preconfiguration step.
