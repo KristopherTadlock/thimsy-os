@@ -1,32 +1,32 @@
-# Merge Controllers (docs/linux/controls.md 4.11, OA-76 Q1; nano/NanoPadMerge.h): the RG ARC-D docked,
+# Merge Controllers (docs/linux/controls.md 4.11, OA-76 Q1, OA-77; nano/NanoPadMerge.h): the RG ARC-D
 # with an Xbox 360 pad and a DualSense connected at start and an 8BitDo pad plugged in later.
-#   - Docked, the first external controller (the Xbox pad, the first node) is merged into Thimsy
-#     Gamepad: it and the built-in controls are player 1 together. Its buttons reach the pad by position
-#     with the external tag (2), the built-in pad's with its own (1); its right stick lands on the
-#     merge room's ABS_RX, and its analog left trigger is BTN_TL2 past half travel (the ARC has no
-#     trigger axis). The DualSense keeps its own mirror as player 2.
+#   - Merge Controllers is on by default, in every display mode: the first external controller (the
+#     Xbox pad, the first node) is merged into Thimsy Gamepad, so it and the built-in controls are
+#     player 1 together. Its buttons reach the pad by position with the external tag (2), the built-in
+#     pad's with its own (1); its right stick lands on the merge room's ABS_RX, and its analog left
+#     trigger is BTN_TL2 past half travel (the ARC has no trigger axis). The DualSense keeps its own
+#     mirror as player 2. sys.thimsy.padd.pads lists every pad's id and player for Nano's External
+#     Controllers sub-section.
 #   - A game's rumble on Thimsy Gamepad goes to the pad of player 1 pressed last: the Xbox pad.
-#   - The merged pad unplugged with its trigger and stick held: they are let go on Thimsy Gamepad, and
-#     the next pad in connection order (the DualSense) is merged and gives player 2 back. ABXY Swap
-#     reaches it there.
-#   - The 8BitDo pad plugged in takes the lowest free number, 2.
-#   - Undocked: Merge Controllers follows the handheld key (off by default), so the DualSense gets its
-#     own mirror again with the lowest free number, 3. The player turns it on handheld: merged again.
-#   - Docked again with merge already on: nothing moves. The player turns it off docked: unmerged.
-#   - A pad's state comes with it (the replay keeps each node's keys and axes, as EVIOCGKEY and
-#     EVIOCGABS give them): a new mirror starts with the DualSense's stick where it is.
-#   - The row turned on with the DualSense's bottom button held (the press that toggled it): its
-#     button is let go on its mirror and never pressed on Thimsy Gamepad, before or after it is let go.
-#   - "The rest are players 2 - N": with the DualSense player 2 and the 8BitDo pad (plugged in again)
-#     player 3, merge turned on merges the DualSense and the 8BitDo pad becomes player 2.
-#   - A game running, the merged DualSense unplugged with its guide (function) button held: no tap,
-#     so no Quick Menu; the 8BitDo pad is promoted.
+#   - Dual Screen: merging does not follow the display mode, so nothing moves.
+#   - The merged pad unplugged with its stick and trigger held: they are let go on Thimsy Gamepad, and
+#     nobody is promoted (numbers are assigned once): the DualSense stays player 2.
+#   - The 8BitDo pad plugged in takes the lowest free number: 1, player 1's place being free.
+#   - The External Controllers sub-section gives the DualSense player 1: it and the 8BitDo pad swap.
+#   - Merge Controllers off: the DualSense takes the lowest free number of 2 or more, 3; the 8BitDo pad
+#     stays 2. A request for player 1 is refused while merge is off.
+#   - Merge turned on again with the DualSense's bottom button held (the press that toggled it): the
+#     DualSense, player 1 when merge went off, joins again; its button is let go on its mirror and
+#     never pressed on Thimsy Gamepad, before or after it is let go.
+#   - The 8BitDo pad unplugged and plugged in again: a new arrival, the lowest free number, 2.
+#   - A game runs; the merged DualSense unplugged with its guide (function) button held: no tap, so no
+#     Quick Menu, and nobody is promoted. The 8BitDo pad unplugged and plugged in again takes player
+#     1's free place.
 #   - Player LEDs (controls.md 4.12, OA-76 Q7): each time a pad's player changes, its own LEDs are
 #     asked to show it: the Xbox 360 pad's ring (xpad0) shows 1 while merged; the DualSense's player
-#     LEDs and lightbar show 2, then 1 once it is promoted, 3 undocked, 1 merged again, 3 unmerged; the
+#     LEDs and lightbar show 2, then 1 when it is given player 1, 3 with merge off, 1 merged again; the
 #     8BitDo pad has no LEDs the kernel exposes (none).
 device ../../../../board/rk3566/devices/anbernic-rg-arc-d.json
-monitor 1
 node event2 name="gpio-keys-control" phys="gpio-keys/input0" bus=0x19
 caps event2 keys BTN_SOUTH BTN_EAST BTN_C BTN_NORTH BTN_WEST BTN_Z BTN_TL BTN_TR BTN_TL2 BTN_TR2 BTN_SELECT BTN_START BTN_DPAD_UP BTN_DPAD_DOWN BTN_DPAD_LEFT BTN_DPAD_RIGHT
 node event3 name="adc-keys-home" phys="adc-keys/input0" bus=0x19
@@ -90,42 +90,33 @@ leds event11
 195 event7 EV_SYN SYN_REPORT 0
 200 ff upload 0 0x8000 0x2000 200
 200 ff play 0 1
-# The merged pad unplugged with its stick and trigger held: let go on Thimsy Gamepad; the DualSense
-# gives player 2 back and is merged.
+# Dual Screen: nothing moves.
+300 set persist.gammaos.display.mode=dual
+# The merged pad unplugged with its stick and trigger held: let go on Thimsy Gamepad; nobody is
+# promoted.
 500 gone event7
-510 event9 EV_KEY BTN_EAST 1
-510 event9 EV_ABS ABS_X 255
-510 event9 EV_SYN SYN_REPORT 0
-520 swap 1
-530 swap 0
-540 event9 EV_KEY BTN_EAST 0
-540 event9 EV_ABS ABS_X 127
-540 event9 EV_SYN SYN_REPORT 0
-# A third pad while docked: the lowest free number.
+# A third pad: the lowest free number, player 1's place.
 600 plug event11
-# Undocked: the handheld key (unset: off), so the DualSense is its own player again, 3.
-700 monitor 0
-# The player's Merge Controllers row, handheld: on. The earliest connected pad merges again.
-800 set persist.gammaos.gamepad.merge.handheld=1
-# Docked again: the docked key (unset: on) agrees, nothing moves. Then the row, docked: off.
-900 monitor 1
-910 set persist.gammaos.gamepad.merge.docked=0
-# The row, docked, turned on with the DualSense's bottom button held: let go on its mirror, not
-# pressed on Thimsy Gamepad, and its release there is nothing.
-1000 event9 EV_KEY BTN_SOUTH 1
-1000 event9 EV_SYN SYN_REPORT 0
-1010 set persist.gammaos.gamepad.merge.docked=1
-1020 event9 EV_KEY BTN_SOUTH 0
-1020 event9 EV_SYN SYN_REPORT 0
-# Docking with two pads: the 8BitDo pad unplugged, merge off (the DualSense player 2), the 8BitDo pad
-# plugged in again (player 3), merge on: the DualSense merges and the 8BitDo pad becomes player 2.
+# The External Controllers sub-section: the DualSense to player 1, swapping with the 8BitDo pad.
+700 assign event9 1
+# Merge Controllers off: the DualSense to the lowest free number of 2 or more; player 1 refused.
+800 set persist.gammaos.gamepad.merge_external=0
+810 assign event9 1
+# Merge on again with the DualSense's bottom button held: let go on its mirror, not pressed on Thimsy
+# Gamepad, and its release there is nothing.
+900 event9 EV_KEY BTN_SOUTH 1
+900 event9 EV_SYN SYN_REPORT 0
+910 set persist.gammaos.gamepad.merge_external=1
+920 event9 EV_KEY BTN_SOUTH 0
+920 event9 EV_SYN SYN_REPORT 0
+# The 8BitDo pad unplugged and plugged in again: a new arrival, the lowest free number.
 1100 gone event11
-1110 set persist.gammaos.gamepad.merge.docked=0
 1120 plug event11
-1130 set persist.gammaos.gamepad.merge.docked=1
 # A game runs; the merged DualSense's guide button held (withheld: the function button), and the pad
-# unplugged: no summon. The 8BitDo pad is merged.
+# unplugged: no summon, nobody promoted. The 8BitDo pad again: player 1's free place.
 1200 game 1
 1210 event9 EV_KEY BTN_MODE 1
 1210 event9 EV_SYN SYN_REPORT 0
 1300 gone event9
+1400 gone event11
+1410 plug event11

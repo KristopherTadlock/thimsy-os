@@ -10,8 +10,9 @@
 //     event 8 bytes (TapRecord), the batch ending with SYN_REPORT. Nano's menu reads it
 //     (G7-input); the game gets nothing meanwhile.
 //   - the settings the controls follow (docs/linux/controls.md): ABXY Swap, the hotkeys, Devices
-//     to Capture, Controller Bindings and whether a game's stage runs. Any change to them makes
-//     fd() readable too; the loop then reads them all again.
+//     to Capture, Controller Bindings, Merge Controllers, whether a game's stage runs and Nano's
+//     reassignment requests (sys.thimsy.padd.assign). Any change to them makes fd() readable too;
+//     the loop then reads them all again.
 //
 // Every tap batch starts with a pad record (TapRecord type kTapPadRecord, code the player number:
 // Thimsy Gamepad is 1, a mirror its own; value the pad's code family, nano/NanoPadStandard.h's

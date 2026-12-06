@@ -194,6 +194,7 @@ TEST(HostPlatform, CreateWiresTheChannel) {
     p->power->powerAction("reboot");
     EXPECT_TRUE(p->input != nullptr);  // G7-input: the fake input policy
     EXPECT_TRUE(p->pause != nullptr);  // W28-android-pause: the fake game pause
+    EXPECT_TRUE(p->pads != nullptr);  // W31-external-controllers: the fake external controllers
     ASSERT_TRUE(p->net != nullptr);  // G7-net: the config's scripted networks
     EXPECT_EQ(p->net->wifiListRadio().connectedSsid, "Home");
     p->net->startWifiScan();

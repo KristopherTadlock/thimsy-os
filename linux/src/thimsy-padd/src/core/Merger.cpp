@@ -444,8 +444,8 @@ void Merger::syncSource(int source, const std::set<uint16_t>& keysDown,
     }
     for (const auto& a : abs) apply({source, EV_ABS, a.first, a.second, 0});
     if (adopt) {
-        // The pad's place changed with these held (a dock, a promotion, the Merge Controllers row
-        // pressed on this pad): the device it left let them go, and they are no press here, to the
+        // The pad's place changed with these held (merge turned on, a reassignment made with this pad
+        // in the External Controllers sub-section): the device it left let them go, and they are no press here, to the
         // game or the hotkey layer, until they are released and pressed again. Axes go on as they are.
         for (const Input& in : held_) {
             if (in.first != source) continue;

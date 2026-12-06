@@ -1,39 +1,39 @@
-// Merge Controllers (docs/linux/controls.md 4.7 and 4.11; the owner's OA-76 Q1): which pads are
-// player 1, and which player every other pad is. Header only and plain C++, so Nano (the Settings
-// and Quick Menu rows), thimsy-padd on Linux and gammapad on Android share one rule (OA-72, OA-73),
-// held to the same cases (test/fixtures/players/cases.json).
+// Merge Controllers and player numbers (docs/linux/controls.md 4.7 and 4.11; the owner's OA-76 Q1 and
+// OA-77): which pads are player 1, and which player every other pad is. Header only and plain C++, so
+// Nano (the External Controllers sub-section and its Merge Controllers row), thimsy-padd on Linux and
+// gammapad on Android share one rule (OA-72, OA-73), held to the same cases
+// (test/fixtures/players/cases.json).
 //
-// The owner: "If docked we need to merge", and "only the first controller is player 1 along with
-// the built in controls. The rest are players 2 - N." So:
-//   - Merge Controllers on: the built-in controls and the FIRST external controller together are
-//     player 1 (both drive player 1's one pad); every further controller is its own player, 2 to N.
-//   - Merge Controllers off: the built-in pad is player 1 and each external controller is its own
-//     player from 2.
-//   - Docked (a monitor connected, in Docked mode), Merge Controllers is on unless the player turned
-//     it off; handheld it is off unless the player turned it on. The one Merge Controllers row shows
-//     the value for the state the device is in and changes that state's key, so the choice is kept
-//     for docked and for handheld play separately (kMergeDockedKey, kMergeHandheldKey).
-//   - The first controller: of the external controllers connected now, the one connected earliest
-//     (pads already there when the daemon starts count in their node order; a pad that reconnects is
-//     a new arrival). When it goes, the next one in connection order becomes the merged one and gives
-//     its own number back (promotion).
-//   - "The rest are players 2 - N": whenever the merged controller changes (merge turned on or off,
-//     or a promotion), the other controllers are numbered again 2 to N with no gap, in the order of
-//     their numbers (player 3 becomes 2 when 2 is merged; renumber). Merge turned on merges the
-//     earliest connected controller and closes the gap its number leaves; merge turned off closes the
-//     gaps, then gives the controller that was merged the next number (N + 1).
-//   - A controller that arrives takes the lowest free number, 2 or more. A controller that is not the
-//     merged one going away only frees its number: the others keep theirs until the merged controller
-//     next changes, and the next controller to arrive fills the gap. (Whether a plain unplug should
-//     close the gap at once, renumbering the players after it mid-game, is for the owner to confirm:
-//     docs/linux/controls.md 4.11.)
-//   - A renumbered controller is an Unmirror of its old number then a Mirror of its new one, so the
-//     caller recreates its own device (padd: its mirror, with the number in its phys; gammapad, after
-//     the AOSP job: EventHub adds the pad's device again, so its lowest-free number follows). The
-//     changes come lowest new number first, and numbers only move down, so a Mirror's number is always
-//     free when it comes.
-// persist.gammaos.gamepad.merge (the old Merge Controllers row, which gammapad only logged) is retired
-// and read by nothing: a value left there from an older build must not count.
+// The owner (OA-76 Q1): "only the first controller is player 1 along with the built in controls. The
+// rest are players 2 - N." And (OA-77): "The numbers should be assigned once", "Merging happens any
+// time a controller is attached", and the numbers can be reassigned in an External Controllers
+// sub-section of the Quick Menu's controller section. So:
+//   - Merge Controllers on (the default, in every display mode: handheld, Docked, Dual Screen and
+//     Mirror alike): the built-in controls and one external controller together are player 1 (both
+//     drive player 1's one pad); every other external controller is its own player, 2 and up.
+//   - Merge Controllers off: the built-in controls are player 1 alone, and every external controller
+//     is its own player from 2.
+//   - Numbers are assigned once: a controller takes its number when it connects and keeps it until it
+//     disconnects. Nothing renumbers on its own: unplugging player 1's controller promotes nobody, and
+//     unplugging any other leaves a gap. A freed number stays free until a controller connects, which
+//     takes the lowest free number: 1 too, with merge on and no external controller holding it (so a
+//     pad plugged back in returns to player 1), else the lowest of 2 or more.
+//   - Reassignment (the External Controllers sub-section; reassigned and PlayerPlan::assign): the
+//     player gives a controller any number from 1 (merge on) or 2 (merge off) to kMaxPlayers. A
+//     number another controller holds is swapped: that one takes the chosen controller's old number.
+//     It lasts while the controller stays connected; a controller that reconnects is a new arrival.
+//   - Merge turned off: the controller that was player 1 takes the lowest free number of 2 or more;
+//     nobody else moves. Merge turned on: the controller that was player 1 when it was turned off, if
+//     it is still connected, else the earliest connected one, joins player 1, and its own number is
+//     freed; nobody else moves.
+//   - A moved controller is an Unmirror (or Unmerge) of its old place then a Mirror (or Merge) of its
+//     new one, so the caller recreates its own device (padd: its mirror, with the number in its phys;
+//     gammapad, after the AOSP job: its virtual device). Every place is given up before any is taken,
+//     so a Mirror's number is always free when it comes.
+// The Merge Controllers setting is one key, kMergeKey, on unless set to 0 (OA-77 F3). OA-76's
+// persist.gammaos.gamepad.merge.docked and .handheld were never shipped and are gone; the older
+// persist.gammaos.gamepad.merge (the row gammapad only logged) stays retired: nothing reads it, so a
+// value an older build left there does not count.
 #pragma once
 
 #include <algorithm>
@@ -47,25 +47,14 @@
 namespace android {
 namespace padmerge {
 
-// Merge Controllers while docked, and while handheld ("1" on, "0" off; unset: the default below).
-inline constexpr const char* kMergeDockedKey = "persist.gammaos.gamepad.merge.docked";
-inline constexpr const char* kMergeHandheldKey = "persist.gammaos.gamepad.merge.handheld";
-inline constexpr bool kMergeDockedDefault = true;
-inline constexpr bool kMergeHandheldDefault = false;
-// The external display mode (Settings > Display Settings > External Display): "docked" (also unset,
-// and any value but these two), "dual" or "mirror". system_server reads it the same way.
-inline constexpr const char* kDisplayModeKey = "persist.gammaos.display.mode";
-
-// Docked, for merging: a monitor is connected and the display mode is Docked. Dual Screen and Mirror
-// keep the built-in screen in use, so they count as handheld.
-inline bool docked(bool monitorConnected, std::string_view displayMode) {
-    return monitorConnected && displayMode != "dual" && displayMode != "mirror";
-}
-
-// The key the Merge Controllers row reads and writes in that state, and its default.
-inline const char* mergeKeyFor(bool isDocked) { return isDocked ? kMergeDockedKey : kMergeHandheldKey; }
-inline bool mergeDefaultFor(bool isDocked) { return isDocked ? kMergeDockedDefault : kMergeHandheldDefault; }
-inline const char* mergeDefaultText(bool isDocked) { return mergeDefaultFor(isDocked) ? "1" : "0"; }
+// Merge Controllers ("1" on, "0" off; unset: on). Name proposed (OA-77 F3), after the External
+// Controllers sub-section it lives in.
+inline constexpr const char* kMergeKey = "persist.gammaos.gamepad.merge_external";
+inline constexpr bool kMergeDefault = true;
+// The highest number the External Controllers sub-section offers: thimsy-padd publishes this many
+// players' keys (thimsy/padd_protocol.h's kMaxPublishedPlayers, which padd checks it against). A
+// controller that arrives past it still takes the next number.
+inline constexpr int kMaxPlayers = 8;
 
 // A stored switch: 1/0, true/false, on/off, yes/no, y/n; anything else (unset) is def.
 inline bool boolValue(std::string_view v, bool def) {
@@ -76,12 +65,35 @@ inline bool boolValue(std::string_view v, bool def) {
 
 // Whether the pads merge now. get: a store read (the key's value, "" when unset).
 template <class Get>
-bool mergeOn(bool isDocked, Get&& get) {
-    return boolValue(std::string(get(std::string(mergeKeyFor(isDocked)))), mergeDefaultFor(isDocked));
+bool mergeOn(Get&& get) {
+    return boolValue(std::string(get(std::string(kMergeKey))), kMergeDefault);
 }
 
-// The players of the built-in pad and the external pads, as pads come, go and the switch changes.
-// An external pad is known by the caller's id (any int; padd: its slot, gammapad: its fd). Pure.
+// The lowest number the External Controllers sub-section offers: 1 with merge on (joined with the
+// built-in controls), 2 with it off (the built-in controls are player 1 alone).
+inline int firstChoice(bool merge) { return merge ? 1 : 2; }
+
+// A reassignment: players holds every connected external controller's number (its id, the caller's
+// handle, to its number; 1 for the one joined with the built-in controls). Returns the numbers after
+// `id` takes `player`, the controller that held `player` (if any) taking id's old number. Nothing
+// (no change) for an unknown id, a number outside firstChoice(merge) to kMaxPlayers, or the number
+// it has. Pure: PlayerPlan::assign makes its changes from it, and Nano shows its answer at once.
+inline std::optional<std::map<int, int>> reassigned(const std::map<int, int>& players, int id, int player,
+                                                     bool merge) {
+    auto self = players.find(id);
+    if (self == players.end() || player < firstChoice(merge) || player > kMaxPlayers) return std::nullopt;
+    const int old = self->second;
+    if (old == player) return std::nullopt;
+    std::map<int, int> out = players;
+    for (auto& p : out) {
+        if (p.second == player) p.second = old;
+    }
+    out[id] = player;
+    return out;
+}
+
+// The players of the external pads, as pads come, go, are reassigned and the switch changes. An
+// external pad is known by the caller's id (any int; padd: its slot, gammapad: its fd). Pure.
 class PlayerPlan {
  public:
     static constexpr int kBuiltIn = 1;  // the built-in pad's number, and the merged pad's
@@ -109,8 +121,15 @@ class PlayerPlan {
     // The pads connected, earliest first.
     const std::vector<int>& order() const { return order_; }
     bool has(int id) const { return std::find(order_.begin(), order_.end(), id) != order_.end(); }
+    // Every connected pad's player (id to number), as reassigned takes them.
+    std::map<int, int> players() const {
+        std::map<int, int> out = number_;
+        if (merged_) out[*merged_] = kBuiltIn;
+        return out;
+    }
 
-    // A pad connected. An id already known changes nothing.
+    // A pad connected: the lowest free number, player 1 included while merge is on and no pad is
+    // merged. An id already known changes nothing.
     std::vector<Change> arrive(int id) {
         std::vector<Change> out;
         if (has(id)) return out;
@@ -126,19 +145,16 @@ class PlayerPlan {
         return out;
     }
 
-    // A pad went away (unplugged, or its node failed). The merged pad going promotes the next one.
+    // A pad went away (unplugged, or its node failed): its place is free. Nobody else moves.
     std::vector<Change> leave(int id) {
         std::vector<Change> out;
         auto at = std::find(order_.begin(), order_.end(), id);
         if (at == order_.end()) return out;
         order_.erase(at);
+        if (lastMerged_ && *lastMerged_ == id) lastMerged_.reset();
         if (merged_ && *merged_ == id) {
             merged_.reset();
             out.push_back({Change::Kind::Unmerge, id, kBuiltIn});
-            if (merge_) {
-                promote(&out);
-                renumber(&out);
-            }
             return out;
         }
         auto it = number_.find(id);
@@ -149,24 +165,70 @@ class PlayerPlan {
         return out;
     }
 
-    // Merge Controllers turned on or off (the dock state changed, or the player's row). Either way the
-    // other pads are numbered 2 to N again (renumber).
+    // Merge Controllers turned on or off (the player's row). Off: the merged pad takes the lowest free
+    // number of 2 or more. On: the pad that was merged when it was turned off, if still connected,
+    // else the earliest connected pad, is merged and frees its number. Nobody else moves.
     std::vector<Change> setMerge(bool on) {
         std::vector<Change> out;
         if (on == merge_) return out;
         merge_ = on;
         if (on) {
-            promote(&out);
-            renumber(&out);
+            if (order_.empty()) return out;
+            const int id = lastMerged_ && has(*lastMerged_) ? *lastMerged_ : order_.front();
+            lastMerged_.reset();
+            auto it = number_.find(id);
+            if (it != number_.end()) {
+                out.push_back({Change::Kind::Unmirror, id, it->second});
+                number_.erase(it);
+            }
+            merged_ = id;
+            out.push_back({Change::Kind::Merge, id, kBuiltIn});
         } else if (merged_) {
             const int id = *merged_;
             merged_.reset();
+            lastMerged_ = id;
             out.push_back({Change::Kind::Unmerge, id, kBuiltIn});
-            renumber(&out);
             const int n = lowestFree();
             number_[id] = n;
             out.push_back({Change::Kind::Mirror, id, n});
         }
+        return out;
+    }
+
+    // The player gives pad `id` the number `player` (reassigned's rule): the pad that held it takes
+    // id's old number. Both give up their places first (id's first), then take their new ones (id's
+    // first). Nothing for a reassignment the rule refuses.
+    std::vector<Change> assign(int id, int player) {
+        std::vector<Change> out;
+        const std::map<int, int> before = players();
+        if (!reassigned(before, id, player, merge_)) return out;
+        const int old = before.at(id);
+        std::optional<int> other;  // the pad that held `player`
+        for (const auto& p : before) {
+            if (p.first != id && p.second == player) other = p.first;
+        }
+        auto giveUp = [&](int pad, int number) {
+            if (number == kBuiltIn) {
+                merged_.reset();
+                out.push_back({Change::Kind::Unmerge, pad, kBuiltIn});
+            } else {
+                number_.erase(pad);
+                out.push_back({Change::Kind::Unmirror, pad, number});
+            }
+        };
+        auto take = [&](int pad, int number) {
+            if (number == kBuiltIn) {
+                merged_ = pad;
+                out.push_back({Change::Kind::Merge, pad, kBuiltIn});
+            } else {
+                number_[pad] = number;
+                out.push_back({Change::Kind::Mirror, pad, number});
+            }
+        };
+        giveUp(id, old);
+        if (other) giveUp(*other, player);
+        take(id, player);
+        if (other) take(*other, old);
         return out;
     }
 
@@ -182,41 +244,11 @@ class PlayerPlan {
     }
 
  private:
-    // With merge on and no merged pad: the earliest connected pad gives its number back and merges.
-    void promote(std::vector<Change>* out) {
-        if (merged_ || order_.empty()) return;
-        const int id = order_.front();
-        auto it = number_.find(id);
-        if (it != number_.end()) {
-            out->push_back({Change::Kind::Unmirror, id, it->second});
-            number_.erase(it);
-        }
-        merged_ = id;
-        out->push_back({Change::Kind::Merge, id, kBuiltIn});
-    }
-
-    // The unmerged pads numbered 2 to N again, in the order of their numbers: each one whose number
-    // changes is an Unmirror of the old and a Mirror of the new, lowest new number first.
-    void renumber(std::vector<Change>* out) {
-        std::vector<std::pair<int, int>> byNumber;  // (number, id)
-        for (const auto& p : number_) byNumber.push_back({p.second, p.first});
-        std::sort(byNumber.begin(), byNumber.end());
-        int next = kBuiltIn + 1;
-        for (const auto& p : byNumber) {
-            const int id = p.second;
-            if (p.first != next) {
-                out->push_back({Change::Kind::Unmirror, id, p.first});
-                number_[id] = next;
-                out->push_back({Change::Kind::Mirror, id, next});
-            }
-            ++next;
-        }
-    }
-
-    bool merge_ = false;
-    std::vector<int> order_;     // connected pads, earliest first
-    std::map<int, int> number_;  // an unmerged pad's own number (2 or more)
-    std::optional<int> merged_;  // the pad merged into player 1, while merge_ is on
+    bool merge_ = kMergeDefault;
+    std::vector<int> order_;         // connected pads, earliest first
+    std::map<int, int> number_;      // an unmerged pad's own number (2 or more)
+    std::optional<int> merged_;      // the pad merged into player 1, while merge_ is on
+    std::optional<int> lastMerged_;  // the pad merged when merge was last turned off, while connected
 };
 
 }  // namespace padmerge

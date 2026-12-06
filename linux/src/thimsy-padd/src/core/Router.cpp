@@ -4,6 +4,7 @@
 
 #include <linux/input.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <string_view>
 #include <utility>
@@ -19,9 +20,8 @@ namespace pm = android::padmerge;
 
 // The keys padd reads by thimsy/padd_protocol.h's names are the ones Nano's rows and gammapad use
 // (nano/NanoPadMerge.h, nano/NanoRumbleRoute.h).
-static_assert(std::string_view(pp::kMergeDockedKey) == pm::kMergeDockedKey, "Merge Controllers (docked)");
-static_assert(std::string_view(pp::kMergeHandheldKey) == pm::kMergeHandheldKey, "Merge Controllers (handheld)");
-static_assert(std::string_view(pp::kDisplayModeKey) == pm::kDisplayModeKey, "the display mode");
+static_assert(std::string_view(pp::kMergeKey) == pm::kMergeKey, "Merge Controllers");
+static_assert(pm::kMaxPlayers == pp::kMaxPublishedPlayers, "the numbers Nano offers are the ones padd publishes");
 static_assert(std::string_view(pp::kVibrationDeviceKey) == android::rumbleroute::kVibrationDeviceKey,
               "the Vibration Device");
 static_assert(pm::PlayerPlan::kBuiltIn == Players::kBuiltIn, "the built-in pad is player 1");
@@ -104,6 +104,12 @@ void Router::padArrived(int id, const NodeInfo& info, const SourceCaps& caps, in
     PadRec& p = pads_[id];
     p.info = info;
     p.caps = caps;
+    // Its handle: the next one no connected pad holds (a wrap passes over those still held).
+    int h = nextHandle_;
+    while (handleIds_.count(h)) h = (h + 1) % kHandleSpan;
+    nextHandle_ = (h + 1) % kHandleSpan;
+    handles_[id] = h;
+    handleIds_[h] = id;
     applyChanges(plan_.arrive(id));
     runActions();
 }
@@ -158,13 +164,25 @@ void Router::syncExternal(int id, const std::set<uint16_t>& keys, const std::map
 void Router::padLeft(int id, int64_t nowNs) {
     if (!pads_.count(id)) return;
     now_ = nowNs;
-    // Its mirror or its merge ends (what it held let go first), and the next pad is merged if it was
-    // the merged one.
+    // Its mirror or its merge ends (what it held let go first); nobody else moves.
     applyChanges(plan_.leave(id));
-    pads_.erase(id);
+    forget(id);
     if (lastPressed_ == id) lastPressed_ = -1;
     publishPlayers();
     runActions();
+}
+
+void Router::forget(int id) {
+    pads_.erase(id);
+    auto h = handles_.find(id);
+    if (h == handles_.end()) return;
+    handleIds_.erase(h->second);
+    handles_.erase(h);
+}
+
+int Router::handleOf(int id) const {
+    auto h = handles_.find(id);
+    return h == handles_.end() ? -1 : h->second;
 }
 
 bool Router::isMerged(int id) const {
@@ -215,7 +233,7 @@ void Router::startMirror(int id, int player) {
     if (!host_->createMirror(id, player, &eventNode)) {
         // Left to games unmirrored by the host; its number goes back (no mirror to take away).
         plan_.leave(id);
-        pads_.erase(id);
+        forget(id);
         host_->abandonPad(id);
         return;
     }
@@ -268,8 +286,8 @@ void Router::attachMergedNow(int id) {
     PadRec& p = pads_.at(id);
     std::vector<OutEvent> out;
     if (!merger_->attachMerged(p.caps, faceTagForExternal(p.info), padCodesOf(p.info), &out)) return;
-    // A button held as it came here (from its mirror: the dock, a promotion, the Merge Controllers
-    // row pressed on this pad) is no press on Thimsy Gamepad, nor to the hotkey layer (adopt).
+    // A button held as it came here (from its mirror: merge turned on, a reassignment, the row
+    // pressed on this pad) is no press on Thimsy Gamepad, nor to the hotkey layer (adopt).
     std::set<uint16_t> keys;
     std::map<uint16_t, int32_t> abs;
     if (host_->padState(id, &keys, &abs)) {
@@ -296,21 +314,49 @@ void Router::stopMerge(int id) {
     host_->mergedChanged(id, false);
 }
 
-// ---- Merge Controllers ----
+// ---- Merge Controllers and the External Controllers sub-section ----
 
-void Router::setMonitorConnected(bool connected, int64_t nowNs) {
+void Router::begin(int64_t nowNs) {
     now_ = nowNs;
-    monitor_ = connected;
+    lastAssign_ = host_->get(pp::kAssignKey);  // an earlier padd's request: never acted on
+    // The handles start at the seconds since boot (mod 1000) times 1000: a padd started again later
+    // gives other handles than the one before, so an id Nano still holds from it names no pad.
+    nextHandle_ = static_cast<int>((nowNs / 1000000000) % 1000) * 1000;
     applyMerge();
     runActions();
 }
 
 void Router::applyMerge() {
-    docked_ = pm::docked(monitor_, host_->get(pp::kDisplayModeKey));
-    // The row's key for the state the device is in, and its default (nano/NanoPadMerge.h's mergeOn,
-    // as Nano's row and gammapad read it; the static_asserts above hold its keys to the protocol's).
-    const bool on = pm::mergeOn(docked_, [this](const std::string& k) { return host_->get(k); });
+    // The one key and its default, in every display mode (nano/NanoPadMerge.h's mergeOn, as Nano's
+    // row and gammapad read it; the static_asserts above hold the key to the protocol's).
+    const bool on = pm::mergeOn([this](const std::string& k) { return host_->get(k); });
     if (on != plan_.merge()) applyChanges(plan_.setMerge(on));
+}
+
+bool Router::assign(int id, int player, int64_t nowNs) {
+    now_ = nowNs;
+    const bool done = reassign(id, player);
+    runActions();
+    return done;
+}
+
+bool Router::reassign(int id, int player) {
+    const std::vector<Change> changes = plan_.assign(id, player);
+    if (changes.empty()) return false;
+    applyChanges(changes);
+    return true;
+}
+
+void Router::applyAssign() {
+    const std::string v = host_->get(pp::kAssignKey);
+    if (v == lastAssign_) return;
+    lastAssign_ = v;
+    long seq = 0;
+    int handle = -1, player = 0;
+    if (!pp::parseAssign(v, &seq, &handle, &player)) return;
+    // A handle no connected pad holds (its pad went, or an earlier padd listed it): nothing.
+    auto it = handleIds_.find(handle);
+    if (it != handleIds_.end()) reassign(it->second, player);
 }
 
 // ---- rumble ----
@@ -381,9 +427,10 @@ void Router::applySettings(int64_t nowNs) {
         p.second.core->setSwap(swap, &out);
         if (!out.empty()) host_->mirrorEvents(p.second.player, out);
     }
-    // Merge Controllers (its key, or the display mode, may have changed): a new mirror or merge
-    // takes the intercept and swap just applied.
+    // Merge Controllers (its key may have changed), then a reassignment Nano asked for: a new mirror
+    // or merge takes the intercept and swap just applied.
     applyMerge();
+    applyAssign();
     runActions();
 }
 
@@ -457,6 +504,19 @@ void Router::publishPlayers(bool clear) {
         merged = playerValue("", n.vendor, n.product, n.name);
     }
     if (host_->get(pp::kMergedKey) != merged) host_->set(pp::kMergedKey, merged);
+    // Every pad's handle and player, lowest player first, for Nano's External Controllers sub-section.
+    std::vector<pp::PadPlace> places;
+    if (!clear) {
+        for (const auto& p : pads_) {
+            const int player = plan_.playerOf(p.first);
+            const int handle = handleOf(p.first);
+            if (player > 0 && handle >= 0) places.push_back({handle, player});
+        }
+        std::stable_sort(places.begin(), places.end(),
+                         [](const pp::PadPlace& a, const pp::PadPlace& b) { return a.player < b.player; });
+    }
+    const std::string pads = pp::padsValue(places);
+    if (host_->get(pp::kPadsKey) != pads) host_->set(pp::kPadsKey, pads);
 }
 
 }  // namespace padd

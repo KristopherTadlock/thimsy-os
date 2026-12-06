@@ -3382,6 +3382,27 @@ private:
     void buildQuickDisplaySubmenu(Ps3Level& out);
     void buildQuickDeviceSubmenu(Ps3Level& out);
     void buildQuickControllerSubmenu(Ps3Level& out);
+    // External Controllers (OA-77 F1 and F3): the one sub-section Quick Menu > Controller and
+    // Gamepad Settings > Controllers both open. Its Merge Controllers row, then each attached external
+    // controller with its player number, as the platform's controller service has them
+    // (NanoPlatform.h's ExternalPads); a controller's row opens the numbers it can take, and choosing
+    // one asks the service (NanoPadMerge.h's rule: a number another controller has is swapped).
+    struct ExtPadRow {
+        int id = -1;
+        std::string name;
+        int player = 0;
+        bool operator==(const ExtPadRow& o) const { return id == o.id && name == o.name && player == o.player; }
+    };
+    std::vector<ExtPadRow> mExtPads;   // the list last read, lowest player first
+    bool mExtPadsAvailable = false;    // the platform lists its controllers
+    int mExtPadId = -1;                // the controller the Player Number level is for
+    std::string mExtPadName;           // and its name then (another name: another controller)
+    int64_t mExtPadsReadMs = 0;        // when the list was last read or asked to change
+    bool extPadsRead();                // reads the list; true when it changed
+    void buildExtPadsSubmenu(Ps3Level& out);
+    void buildExtPadPicker(Ps3Level& out);
+    void extPadAssign(int player);     // a Player Number row: ask, show the rule's answer, back to the list
+    void extPadsTick();                // per-frame: the list read again every half second while shown
     Ps3Item quickActionItem(const char* label, int action, int icon);
     void quickLeafItem(std::vector<Ps3Item>& out, const char* label, const char* bindLabel, int icon,
                        const char* spec, const char* desc = nullptr);

@@ -61,6 +61,7 @@ cc_binary {
         "platform/firmware/Settings.cpp",  // the firmware platform's Settings: the settings dispatcher (W6-caps)
         "platform/firmware/Emulators.cpp", // the firmware platform's Emulators (W8-EMU)
         "platform/firmware/GamePause.cpp", // the firmware platform's GamePause (W28-android-pause)
+        "platform/firmware/ExternalPads.cpp", // the firmware platform's ExternalPads (W31-external-controllers)
         "NanoMenu.cpp",
         "NanoLaunchCommit.cpp",            // the launch handshake's writes (G7-launch-a)
         "NanoMenuDrm.cpp",

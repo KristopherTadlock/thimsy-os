@@ -22,6 +22,7 @@ setup p2 abs ABS_HAT0X -1 1 rest=0
 setup p2 abs ABS_HAT0Y -1 1 rest=0
 setup p2 msc MSC_SERIAL tag=2
 set sys.thimsy.padd.player.2="- 2dc8:6006 8BitDo Pro 2"
+set sys.thimsy.padd.pads="0:2"
 100 pad EV_KEY BTN_MODE 1
 100 pad EV_SYN SYN_REPORT 0
 110 pad EV_KEY BTN_MODE 0

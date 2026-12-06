@@ -565,8 +565,8 @@ TEST(MergeRoom, RoutesByEachFamilysPositions) {
               (Strings{"pad MSC_SERIAL 2", "pad BTN_WEST 1", "pad SYN_REPORT 0"}));
 }
 
-// A pad merged in with a button held (the dock, a promotion, or the Merge Controllers row pressed on
-// that pad): the button is no press on Thimsy Gamepad, to the game or to the hotkey layer, until it
+// A pad merged in with a button held (merge turned on, or a reassignment, made with that pad's
+// buttons): the button is no press on Thimsy Gamepad, to the game or to the hotkey layer, until it
 // is let go and pressed again. Its stick goes on where it is.
 TEST(MergeRoom, KeysHeldWhenThePadIsAdoptedAreNoPress) {
     Merger m(spec(), caps(), true);

@@ -34,6 +34,7 @@
 #include "Settings.h"  // W6-caps
 #include "Emulators.h"  // W8-EMU
 #include "GamePause.h"  // W28-android-pause
+#include "ExternalPads.h"  // W31-external-controllers
 
 std::unique_ptr<nanoplat::Platform> nanoplat::createPlatform(const PlatformArgs& /*args*/) {
     std::unique_ptr<Platform> platform(new Platform);
@@ -53,5 +54,6 @@ std::unique_ptr<nanoplat::Platform> nanoplat::createPlatform(const PlatformArgs&
     platform->settings = nanolinux::settings::create(platform->actions.get());
     platform->emulators = nanolinux::makeEmulators();  // W8-EMU: the image's cores; no apps
     platform->pause = nanolinux::gamepause::create();  // W28-android-pause: the stage's pause and resume
+    platform->pads = nanolinux::externalpads::create();  // W31-external-controllers: thimsy-padd's pads
     return platform;
 }

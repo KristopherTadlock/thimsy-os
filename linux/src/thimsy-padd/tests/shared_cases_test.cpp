@@ -16,7 +16,8 @@
 //   combo_other_buttons  the pad buttons (Android keycodes) whose being held keeps the combo from
 //                      arming: each held, then the combo pressed
 //   chords            the rules Android keeps in ThimsyHotkeyController, by position
-// And Merge Controllers and player numbers: nano/test/fixtures/players/cases.json through the Router;
+// And Merge Controllers, player numbers and the External Controllers sub-section's reassignments:
+// nano/test/fixtures/players/cases.json through the Router;
 // and the drivers' code families (OA-76 Q10): nano/test/fixtures/padcodes/drivers.json through the
 // hotkey layer and the mirror.
 // Cases about an Android HOME function key, repeats or key-ups that went missing are Android's
@@ -24,10 +25,12 @@
 #include <linux/input.h>
 #include <stdlib.h>
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "NanoDeviceKeysRules.h"
@@ -395,10 +398,13 @@ TEST(SharedCases, Chords) {
 //
 // The cases Nano's NanoPadMerge_test runs on nano/NanoPadMerge.h, here through the daemon's Router:
 // the mirrors it asks the host to make and take away, the pads it merges into Thimsy Gamepad, the
-// numbers it gives and the keys it publishes. A case's "merge" step is the player's row, handheld
-// (persist.gammaos.gamepad.merge.handheld), applied as a store change wakes the daemon. And the
-// player LEDs (controls.md 4.12): after every step each connected pad's LEDs were last asked to show
-// its player, and only the pads whose player changed were asked.
+// numbers it gives and the keys it publishes (sys.thimsy.padd.pads among them). A case's "merge" step
+// is the player's row (persist.gammaos.gamepad.merge_external) and its "assign" step a request in
+// sys.thimsy.padd.assign as Nano's External Controllers sub-section writes it, each applied as a
+// store change wakes the daemon. Every case runs in each display mode, and with none set: merging
+// does not follow it (OA-77 F2). And the player LEDs (controls.md 4.12): after every step each
+// connected pad's LEDs were last asked to show its player, and only the pads whose player changed were
+// asked.
 
 namespace {
 
@@ -468,100 +474,180 @@ PadSpec arcSpec() {
 TEST(SharedCases, PlayersThroughTheRouter) {
     ASSERT_TRUE(players().isObject()) << fixturesDir() << "/players/cases.json";
     int steps = 0;
-    for (const Value& c : players()["cases"].elements()) {
-        const std::string name = c["name"].asString();
-        PlanHost host;
-        Router router(arcSpec(), &host);
-        router.setMonitorConnected(false, 0);  // handheld: merge off, as every case starts
-        router.attachPad(std::vector<std::optional<SourceCaps>>(router.spec().sources.size()));
-        router.padReady("event1", 0);
-        SourceCaps caps;
-        caps.keys = {BTN_SOUTH, BTN_EAST};
-        int n = 0;
-        std::map<int, int> before;  // pad id -> its player before the step
-        for (const Value& st : c["steps"].elements()) {
-            SCOPED_TRACE(name + ", step " + std::to_string(n++));
-            host.calls.clear();
-            host.lightCalls = 0;
-            const std::string what = st["do"].asString();
-            const int id = static_cast<int>(st["id"].asInt(-1));
-            if (what == "arrive") {
-                router.padArrived(id, padNode(id), caps, 0);
-            } else if (what == "leave") {
-                router.padLeft(id, 0);
-            } else if (what == "merge") {
-                host.store[thimsy::padd::kMergeHandheldKey] = st["on"].asBool() ? "1" : "0";
-                router.applySettings(0);
-            } else {
-                ADD_FAILURE() << "unknown step " << what;
-            }
-            std::vector<std::string> want;
-            for (const Value& w : st["want"].elements()) {
-                want.push_back(w[0].asString() + " " + std::to_string(w[1].asInt()) + " " + std::to_string(w[2].asInt()));
-            }
-            EXPECT_EQ(host.calls, want);
-            // Every connected pad's player, and what the router published for it.
-            std::set<int> mirrored;
-            std::map<int, int> now;
-            int changed = 0;
-            for (const Value& p : st["players"].elements()) {
-                const int pid = static_cast<int>(p[0].asInt());
-                const int player = static_cast<int>(p[1].asInt());
-                EXPECT_EQ(router.playerOf(pid), player) << "pad " << pid;
-                // Its LEDs show its player, merged (1) or its own number.
-                EXPECT_EQ(host.lit.count(pid) ? host.lit[pid] : 0, player) << "pad " << pid << "'s LEDs";
-                now[pid] = player;
-                auto was = before.find(pid);
-                if (was == before.end() || was->second != player) ++changed;
-                if (player == Players::kBuiltIn) continue;
-                mirrored.insert(player);
-                if (player <= kMaxPublishedPlayers) {
-                    EXPECT_EQ(host.get(kPlayerKeyPrefix + std::to_string(player)),
-                              playerValue("event" + std::to_string(pid), 0x1234, pid, "Pad " + std::to_string(pid)));
+    // The display mode Nano's External Display row writes (persist.gammaos.display.mode); none of
+    // them may change a step's answer.
+    for (const char* mode : {"", "docked", "dual", "mirror"}) {
+        for (const Value& c : players()["cases"].elements()) {
+            const std::string name = c["name"].asString();
+            PlanHost host;
+            host.store["persist.gammaos.display.mode"] = mode;
+            Router router(arcSpec(), &host);
+            router.begin(0);  // merge on, as every case starts
+            router.attachPad(std::vector<std::optional<SourceCaps>>(router.spec().sources.size()));
+            router.padReady("event1", 0);
+            SourceCaps caps;
+            caps.keys = {BTN_SOUTH, BTN_EAST};
+            int n = 0;
+            long seq = 0;
+            std::map<int, int> before;  // pad id -> its player before the step
+            for (const Value& st : c["steps"].elements()) {
+                SCOPED_TRACE(name + " (display mode '" + mode + "'), step " + std::to_string(n++));
+                host.calls.clear();
+                host.lightCalls = 0;
+                const std::string what = st["do"].asString();
+                const int id = static_cast<int>(st["id"].asInt(-1));
+                if (what == "arrive") {
+                    router.padArrived(id, padNode(id), caps, 0);
+                } else if (what == "leave") {
+                    router.padLeft(id, 0);
+                } else if (what == "merge") {
+                    host.store[thimsy::padd::kMergeKey] = st["on"].asBool() ? "1" : "0";
+                    router.applySettings(0);
+                } else if (what == "assign") {
+                    // Nano names the pad by the handle the pads key gave it.
+                    host.store[thimsy::padd::kAssignKey] = thimsy::padd::assignValue(
+                            ++seq, router.handleOf(id), static_cast<int>(st["player"].asInt()));
+                    router.applySettings(0);
+                } else {
+                    ADD_FAILURE() << "unknown step " << what;
                 }
+                std::vector<std::string> want;
+                for (const Value& w : st["want"].elements()) {
+                    want.push_back(w[0].asString() + " " + std::to_string(w[1].asInt()) + " " +
+                                   std::to_string(w[2].asInt()));
+                }
+                EXPECT_EQ(host.calls, want);
+                // Every connected pad's player, and what the router published for it.
+                std::set<int> mirrored;
+                std::map<int, int> now;
+                std::vector<std::pair<int, int>> places;  // (player, id)
+                int changed = 0;
+                for (const Value& p : st["players"].elements()) {
+                    const int pid = static_cast<int>(p[0].asInt());
+                    const int player = static_cast<int>(p[1].asInt());
+                    EXPECT_EQ(router.playerOf(pid), player) << "pad " << pid;
+                    // Its LEDs show its player, merged (1) or its own number.
+                    EXPECT_EQ(host.lit.count(pid) ? host.lit[pid] : 0, player) << "pad " << pid << "'s LEDs";
+                    now[pid] = player;
+                    places.push_back({player, pid});
+                    auto was = before.find(pid);
+                    if (was == before.end() || was->second != player) ++changed;
+                    if (player == Players::kBuiltIn) continue;
+                    mirrored.insert(player);
+                    if (player <= kMaxPublishedPlayers) {
+                        EXPECT_EQ(host.get(kPlayerKeyPrefix + std::to_string(player)),
+                                  playerValue("event" + std::to_string(pid), 0x1234, pid, "Pad " + std::to_string(pid)));
+                    }
+                }
+                for (int k = 2; k <= kMaxPublishedPlayers; ++k) {
+                    if (!mirrored.count(k)) EXPECT_EQ(host.get(kPlayerKeyPrefix + std::to_string(k)), "") << k;
+                }
+                // sys.thimsy.padd.pads: "<handle>:<player>", lowest player first, for Nano's sub-section.
+                std::sort(places.begin(), places.end());
+                std::string pads;
+                for (const auto& pl : places) {
+                    const int handle = router.handleOf(pl.second);
+                    EXPECT_GE(handle, 0) << "pad " << pl.second;
+                    pads += (pads.empty() ? "" : " ") + std::to_string(handle) + ":" + std::to_string(pl.first);
+                }
+                EXPECT_EQ(host.get(thimsy::padd::kPadsKey), pads);
+                // Only the pads whose player changed were lit (a pad gone is not).
+                EXPECT_EQ(host.lightCalls, changed);
+                // A pad that left and comes back is a new arrival: its LEDs are asked again.
+                for (const auto& b : before) {
+                    if (!now.count(b.first)) host.lit.erase(b.first);
+                }
+                before = now;
+                const int merged = static_cast<int>(st["merged"].asInt(-1));
+                EXPECT_EQ(router.mergedPad() ? *router.mergedPad() : -1, merged);
+                EXPECT_EQ(host.get(thimsy::padd::kMergedKey),
+                          merged < 0 ? std::string()
+                                     : playerValue("", 0x1234, merged, "Pad " + std::to_string(merged)));
+                ++steps;
             }
-            for (int k = 2; k <= kMaxPublishedPlayers; ++k) {
-                if (!mirrored.count(k)) EXPECT_EQ(host.get(kPlayerKeyPrefix + std::to_string(k)), "") << k;
-            }
-            // Only the pads whose player changed were lit (a pad gone is not).
-            EXPECT_EQ(host.lightCalls, changed);
-            // A pad that left and comes back is a new arrival: its LEDs are asked again.
-            for (const auto& b : before) {
-                if (!now.count(b.first)) host.lit.erase(b.first);
-            }
-            before = now;
-            const int merged = static_cast<int>(st["merged"].asInt(-1));
-            EXPECT_EQ(router.mergedPad() ? *router.mergedPad() : -1, merged);
-            EXPECT_EQ(host.get(thimsy::padd::kMergedKey),
-                      merged < 0 ? std::string()
-                                 : playerValue("", 0x1234, merged, "Pad " + std::to_string(merged)));
-            ++steps;
         }
     }
-    EXPECT_GE(steps, 40);
+    EXPECT_GE(steps, 400);
 }
 
-TEST(SharedCases, DockedAndTheMergeKeys) {
+// The one Merge Controllers key and its default (on), as padd reads it before any pad is placed; the
+// retired persist.gammaos.gamepad.merge is never read. A request already in sys.thimsy.padd.assign
+// when padd starts is not acted on.
+TEST(SharedCases, TheMergeKey) {
     int run = 0;
-    for (const Value& c : players()["docked"].elements()) {
-        PlanHost host;
-        host.store[thimsy::padd::kDisplayModeKey] = c["mode"].asString();
-        Router router(arcSpec(), &host);
-        router.setMonitorConnected(c["monitor"].asBool(), 0);
-        EXPECT_EQ(router.docked(), c["want"].asBool()) << c["monitor"].asBool() << " " << c["mode"].asString();
-        ++run;
-    }
     for (const Value& c : players()["merge_on"].elements()) {
         PlanHost host;
-        host.store[thimsy::padd::kMergeDockedKey] = c["docked_value"].asString();
-        host.store[thimsy::padd::kMergeHandheldKey] = c["handheld_value"].asString();
+        host.store[thimsy::padd::kMergeKey] = c["value"].asString();
         host.store["persist.gammaos.gamepad.merge"] = c["old_value"].asString();  // retired: never read
         Router router(arcSpec(), &host);
-        router.setMonitorConnected(c["docked"].asBool(), 0);
-        EXPECT_EQ(router.merging(), c["want"].asBool()) << c["key"].asString();
+        router.begin(0);
+        EXPECT_EQ(router.merging(), c["want"].asBool()) << c["value"].asString();
         ++run;
     }
-    EXPECT_GE(run, 14);
+    EXPECT_GE(run, 7);
+    PlanHost host;
+    host.store[thimsy::padd::kAssignKey] = thimsy::padd::assignValue(1, 0, 2);
+    Router router(arcSpec(), &host);
+    router.begin(0);
+    router.attachPad(std::vector<std::optional<SourceCaps>>(router.spec().sources.size()));
+    router.padReady("event1", 0);
+    SourceCaps caps;
+    caps.keys = {BTN_SOUTH, BTN_EAST};
+    router.padArrived(0, padNode(0), caps, 0);
+    router.padArrived(1, padNode(1), caps, 0);
+    router.applySettings(0);
+    EXPECT_EQ(router.playerOf(0), 1);
+    EXPECT_EQ(router.playerOf(1), 2);
+    EXPECT_EQ(host.get(thimsy::padd::kPadsKey), "0:1 1:2");
+}
+
+// A pad's handle in sys.thimsy.padd.pads is never given again while padd runs: a pad that comes in
+// the id (the daemon's mirror slot) another pad left gets a new one, so Nano's request for the pad
+// that went, written before it saw the change, moves nobody. A padd started later gives other
+// handles than one started at boot.
+TEST(SharedCases, AHandleIsNeverReused) {
+    PlanHost host;
+    Router router(arcSpec(), &host);
+    router.begin(0);
+    router.attachPad(std::vector<std::optional<SourceCaps>>(router.spec().sources.size()));
+    router.padReady("event1", 0);
+    SourceCaps caps;
+    caps.keys = {BTN_SOUTH, BTN_EAST};
+    router.padArrived(0, padNode(0), caps, 0);
+    router.padArrived(1, padNode(1), caps, 0);
+    EXPECT_EQ(host.get(thimsy::padd::kPadsKey), "0:1 1:2");
+    const int gone = router.handleOf(1);
+    // Pad 1 leaves and another pad comes in its id: a new handle, and the lowest free number, 2.
+    router.padLeft(1, 0);
+    EXPECT_EQ(router.handleOf(1), -1);
+    router.padArrived(1, padNode(1), caps, 0);
+    EXPECT_NE(router.handleOf(1), gone);
+    EXPECT_EQ(router.handleOf(1), 2);
+    EXPECT_EQ(router.playerOf(1), 2);
+    EXPECT_EQ(host.get(thimsy::padd::kPadsKey), "0:1 2:2");
+    // The request Nano wrote for the pad that went (to player 1): nothing changes.
+    host.calls.clear();
+    host.store[thimsy::padd::kAssignKey] = thimsy::padd::assignValue(1, gone, 1);
+    router.applySettings(0);
+    EXPECT_TRUE(host.calls.empty());
+    EXPECT_EQ(router.playerOf(0), 1);
+    EXPECT_EQ(router.playerOf(1), 2);
+    EXPECT_EQ(host.get(thimsy::padd::kPadsKey), "0:1 2:2");
+    // The same request for the new pad's handle swaps the two.
+    host.store[thimsy::padd::kAssignKey] = thimsy::padd::assignValue(2, router.handleOf(1), 1);
+    router.applySettings(0);
+    EXPECT_EQ(router.playerOf(1), 1);
+    EXPECT_EQ(router.playerOf(0), 2);
+    EXPECT_EQ(host.get(thimsy::padd::kPadsKey), "2:1 0:2");
+    // A padd started 5 s after boot: its handles start at 5000.
+    PlanHost later;
+    Router again(arcSpec(), &later);
+    again.begin(5000000000LL);
+    again.attachPad(std::vector<std::optional<SourceCaps>>(again.spec().sources.size()));
+    again.padReady("event1", 0);
+    again.padArrived(0, padNode(0), caps, 0);
+    EXPECT_EQ(again.handleOf(0), 5000);
+    EXPECT_EQ(later.get(thimsy::padd::kPadsKey), "5000:1");
 }
 
 // ---- code families (OA-76 Q10): nano/test/fixtures/padcodes/drivers.json ----

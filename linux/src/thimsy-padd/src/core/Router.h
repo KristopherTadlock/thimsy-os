@@ -7,36 +7,39 @@
 // trace, so the goldens cover the wiring the device runs, not a copy of it.
 //
 // In: the built-in pad's merger made and its sources' events; an external pad grabbed, its events,
-// its removal; whether a monitor is connected; a settings change (any watched key); time. Out,
-// through the host: Thimsy Gamepad's, each mirror's and the tap's events; which external pads get a
-// mirror and which is merged into Thimsy Gamepad; the store writes Nano's overlay and the session read
-// (summons, the button map's device, the quit request, intercept cleared by the emergency hold, the
-// players); the tap's summon records.
+// its removal; a settings change (any watched key, Nano's reassignment requests among them); time.
+// Out, through the host: Thimsy Gamepad's, each mirror's and the tap's events; which external pads
+// get a mirror and which is merged into Thimsy Gamepad; the store writes Nano's overlay, its External
+// Controllers sub-section and the session read (summons, the button map's device, the quit request,
+// intercept cleared by the emergency hold, the players and the pads); the tap's summon records.
 //
-// External pads and Merge Controllers (controls.md 4.7 and 4.11; OA-76 Q1): nano/NanoPadMerge.h's
-// PlayerPlan, the rule gammapad follows on Android, decides each pad's place. Handheld, each pad is
-// its own player: its mirror, with the lowest free number of 2 or more. Docked (a monitor in Docked
-// mode), Merge Controllers is on unless the player turned it off: the first external controller
-// connected is merged into Thimsy Gamepad, so the built-in controls and that pad are player 1 together,
-// and every other pad keeps its own mirror: "the rest are players 2 - N", so whenever the merged pad
-// changes the others are numbered 2 to N again (a renumbered pad's mirror is made again with its new
-// number). A pad changing place with a button held (its mirror to Thimsy Gamepad, or back, or to a new
-// number) has it let go where it was and suppressed where it goes until it is released, unseen by the
-// hotkey layer: the Merge Controllers row pressed on that pad is one press. The merged pad feeds
-// Thimsy Gamepad rather than a mirror tagged player 1, because games must see one player-1 pad:
-// RetroArch reserves one device per port and an SDL single-player game reads one pad, Thimsy Gamepad
-// never goes away (player 1 keeps
+// External pads and Merge Controllers (controls.md 4.7 and 4.11; OA-76 Q1, OA-77): the rule gammapad
+// follows on Android, nano/NanoPadMerge.h's PlayerPlan, decides each pad's place in every display mode.
+// With Merge Controllers on (the default) one external controller is merged into Thimsy Gamepad, so
+// the built-in controls and that pad are player 1 together; every other pad has its own mirror with
+// its own number, 2 and up. With it off every external pad has its own mirror from 2. Numbers are
+// assigned once: a pad takes the lowest free number when it comes (1 too while merge is on and no pad
+// is merged) and keeps it until it goes; nobody is promoted or renumbered when another pad goes. The
+// player moves a pad in Nano's External Controllers sub-section, which writes a request to
+// sys.thimsy.padd.assign (thimsy/padd_protocol.h): padd applies it once by PlayerPlan::assign (a
+// number another pad holds is swapped) and publishes every pad's place in sys.thimsy.padd.pads, by a
+// handle never given twice while padd runs (handleOf), so a request for a pad that went is no one's.
+// A pad changing place with a button held (its mirror to Thimsy Gamepad, or back, or to a new number)
+// has it let go where it was and suppressed where it goes until it is released, unseen by the hotkey
+// layer: the row pressed on that pad is one press. The merged pad feeds Thimsy Gamepad rather than a
+// mirror tagged player 1, because games must see one player-1 pad: RetroArch reserves one device per
+// port and an SDL single-player game reads one pad, Thimsy Gamepad never goes away (player 1 keeps
 // its identity and mapping files, I13 and Q12), and gammapad merges into its one virtual pad the same
 // way. Its buttons reach Thimsy Gamepad by position (core/Merger.h's mergedRoutes) and its face
 // buttons carry the external tag; the hotkey layer reads it as the built-in controller, as Android
-// reads gammapad's one device. Whether merge is on is read on every settings change and every monitor
-// change: persist.gammaos.gamepad.merge.docked or .handheld, as the device is now (padmerge::mergeOn).
+// reads gammapad's one device. Whether merge is on is read on every settings change:
+// persist.gammaos.gamepad.merge_external (padmerge::mergeOn).
 //
 // Settings are read from the store on applySettings (as Control does on the device): intercept
 // (sys.thimsy.padd.intercept is "1"), ABXY Swap, whether a game's stage runs, the hotkey layer's
-// settings (chordConfigFrom) and Merge Controllers. Each applies to the merger, to every mirror and to
-// the hotkey layer in that order; a change of intercept is told to the host first (the daemon stops
-// every pad's rumble while the menu is shown, controls.md P-38).
+// settings (chordConfigFrom), Merge Controllers and a new reassignment request. Each applies to the
+// merger, to every mirror and to the hotkey layer in that order; a change of intercept is told to the
+// host first (the daemon stops every pad's rumble while the menu is shown, controls.md P-38).
 //
 // The hotkey layer's actions become store writes, with Android's keys so the overlay reads them
 // unchanged (overlay.md 4.2, thimsy/padd_protocol.h): a summon writes sys.gammaos.nano.bmap_dev
@@ -46,11 +49,11 @@
 // game and only reported (the router of overlay.md 5.2 is not built yet).
 //
 // sys.thimsy.padd.player.<N> (core/Players.h's playerValue) is written for every published player
-// whose value changed: Thimsy Gamepad's once it is ready, each mirror's while it stands; and
-// sys.thimsy.padd.merged for the merged pad.
+// whose value changed: Thimsy Gamepad's once it is ready, each mirror's while it stands;
+// sys.thimsy.padd.merged for the merged pad; and sys.thimsy.padd.pads, every pad's handle and player.
 //
 // Player LEDs and lightbars (controls.md 4.12; OA-76 Q7): whenever an external pad's player changes
-// (it came, it was merged or unmerged, it was promoted, Merge Controllers was turned), the host is
+// (it came, it was merged or unmerged, it was reassigned, Merge Controllers was turned), the host is
 // asked to show the new number on the pad's own LEDs (RouterHost::lights; the daemon writes them with
 // nano/NanoPadLights.h, as gammapad is to on Android). The merged pad shows 1, every other its own.
 #pragma once
@@ -108,7 +111,7 @@ class RouterHost {
     }
     // A pad whose mirror could not be made, which the router has forgotten: let it go.
     virtual void abandonPad(int id) { (void)id; }
-    // The pad's player changed (it came, merged, unmerged or was promoted): show player on its LEDs
+    // The pad's player changed (it came, merged, unmerged or was reassigned): show player on its LEDs
     // (1 while merged). Once per change, after the change's mirrors and merges and before the players
     // are published.
     virtual void lights(int id, int player) {
@@ -166,24 +169,34 @@ class Router {
     void syncExternal(int id, const std::set<uint16_t>& keys, const std::map<uint16_t, int32_t>& abs,
                       int64_t nowNs);
     // The pad went away, or its node failed: what it held is let go (on its mirror, or on Thimsy
-    // Gamepad), the hotkey layer forgets its mirror's controller, its number is free again, the next
-    // pad is merged if it was the merged one, and the players are published.
+    // Gamepad), the hotkey layer forgets its mirror's controller, its number is free again (nobody
+    // else moves), and the players are published.
     void padLeft(int id, int64_t nowNs);
     // A pad's player: 1 while merged, its own number while mirrored, 0 for an unknown id.
     int playerOf(int id) const { return plan_.playerOf(id); }
+    // The pad's handle, its id in sys.thimsy.padd.pads and in Nano's requests: given when it arrives
+    // and never given again while this padd runs, so a request for a pad that went (its host id
+    // reused by a pad that came after it) or one an earlier padd listed names no pad and changes
+    // nothing. -1 for an unknown id.
+    int handleOf(int id) const;
     bool isMerged(int id) const;
     std::optional<int> mergedPad() const { return plan_.merged(); }
     const Mirror* mirror(int player) const;
     bool hasMirror(int player) const { return mirror(player) != nullptr; }
 
-    // ---- Merge Controllers ----
+    // ---- Merge Controllers and the External Controllers sub-section ----
 
-    // Whether a monitor is connected (the daemon reads /sys/class/drm with nano/NanoMonitor.h, at start
-    // and on every DRM hotplug). With the display mode it decides docked, and with that which key
-    // says whether the pads merge.
-    void setMonitorConnected(bool connected, int64_t nowNs);
-    bool docked() const { return docked_; }
+    // Before any pad is placed: Merge Controllers as the store has it, so a pad present at start goes
+    // straight to its place; a reassignment request already in the store is an earlier padd's, never
+    // acted on; and the handles start from the time (handleOf), so this padd's are not an earlier
+    // one's (from 0 when nowNs is 0, as in a replay).
+    void begin(int64_t nowNs);
     bool merging() const { return plan_.merge(); }
+    // Gives pad `id` (the host's id, not its handle) the number `player` (PlayerPlan::assign: a
+    // number another pad holds is swapped), as a request in sys.thimsy.padd.assign asks for the
+    // pad's handle; the players are published. False when the rule refuses it (an unknown pad, a
+    // number out of range, 1 with merge off, the number it has).
+    bool assign(int id, int player, int64_t nowNs);
 
     // ---- rumble ----
 
@@ -236,6 +249,13 @@ class Router {
     // Asks the host to light every pad whose player is not the one its LEDs show.
     void showPlayers();
     void applyMerge();
+    // A new request in sys.thimsy.padd.assign (thimsy/padd_protocol.h's parseAssign), acted on once;
+    // its id is a handle, and one no connected pad has changes nothing.
+    void applyAssign();
+    // The pad is gone from pads_ and its handle with it (never given again).
+    void forget(int id);
+    // PlayerPlan::assign's changes applied; false when the rule refused.
+    bool reassign(int id, int player);
     void applyChanges(const std::vector<Change>& changes);
     void startMirror(int id, int player);
     void stopMirror(int id);
@@ -252,8 +272,14 @@ class Router {
     std::string padEventNode_;
     std::map<int, PadRec> pads_;  // id -> an external pad
     android::padmerge::PlayerPlan plan_;
-    bool monitor_ = false;
-    bool docked_ = false;
+    std::string lastAssign_;  // sys.thimsy.padd.assign's value last read
+    // Handles (handleOf): id -> handle and handle -> id, for the connected pads. The next one counts
+    // up from begin's start and wraps at kHandleSpan, skipping any still held, so the pads key stays
+    // short (8 pads of "999999:8" fit thimsy/padd_protocol.h's kValueMax).
+    static constexpr int kHandleSpan = 1000000;
+    std::map<int, int> handles_;
+    std::map<int, int> handleIds_;
+    int nextHandle_ = 0;
     int lastPressed_ = -1;  // player 1's pad pressed last (rumble): kBuiltInPress, a pad id, -1 none
     Chords chords_;
     std::vector<ChordAction> actions_;

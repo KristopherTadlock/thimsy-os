@@ -10,8 +10,9 @@
 #     Xbox pad's X (307), the DualSense's Square (308) and the legacy pad's X (306); a hotkey set to
 #     BUTTON_Y is the Xbox pad's top button (308), as Android's key layouts name them;
 #   - the legacy pad's Xbox button (KEY_MENU) is its function button: tapped, the Quick Menu.
-# The RG ARC-D handheld (Merge Controllers off): each pad is its own player.
+# The RG ARC-D with Merge Controllers off (it is on by default, OA-77): each pad is its own player.
 device ../../../../board/rk3566/devices/anbernic-rg-arc-d.json
+set persist.gammaos.gamepad.merge_external=0
 node event2 name="gpio-keys-control" phys="gpio-keys/input0" bus=0x19
 caps event2 keys BTN_SOUTH BTN_EAST BTN_C BTN_NORTH BTN_WEST BTN_Z BTN_TL BTN_TR BTN_TL2 BTN_TR2 BTN_SELECT BTN_START BTN_DPAD_UP BTN_DPAD_DOWN BTN_DPAD_LEFT BTN_DPAD_RIGHT
 node event3 name="adc-keys-home" phys="adc-keys/input0" bus=0x19

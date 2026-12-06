@@ -11,6 +11,8 @@
 # Player LEDs (controls.md 4.12): the Xbox 360 pad's ring shows its number, 2; the Bluetooth LE Xbox
 # pad has no LEDs the kernel exposes (none).
 device ../../../../board/rk3566/devices/anbernic-rg-arc-d.json
+# Merge Controllers off (it is on by default, OA-77), so each external pad keeps a mirror of its own.
+set persist.gammaos.gamepad.merge_external=0
 node event7 name="Microsoft X-Box 360 pad" phys="usb-xhci-hcd.0.auto-1/input0" bus=0x03 vendor=0x045e product=0x028e version=0x0114
 caps event7 keys BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_TL BTN_TR BTN_SELECT BTN_START BTN_MODE BTN_THUMBL BTN_THUMBR
 caps event7 abs ABS_X -32768 32767 16 128
