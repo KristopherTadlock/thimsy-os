@@ -104,6 +104,12 @@ void Router::padArrived(int id, const NodeInfo& info, const SourceCaps& caps, in
     PadRec& p = pads_[id];
     p.info = info;
     p.caps = caps;
+    // Its handle: the next one no connected pad holds (a wrap passes over those still held).
+    int h = nextHandle_;
+    while (handleIds_.count(h)) h = (h + 1) % kHandleSpan;
+    nextHandle_ = (h + 1) % kHandleSpan;
+    handles_[id] = h;
+    handleIds_[h] = id;
     applyChanges(plan_.arrive(id));
     runActions();
 }
@@ -160,10 +166,23 @@ void Router::padLeft(int id, int64_t nowNs) {
     now_ = nowNs;
     // Its mirror or its merge ends (what it held let go first); nobody else moves.
     applyChanges(plan_.leave(id));
-    pads_.erase(id);
+    forget(id);
     if (lastPressed_ == id) lastPressed_ = -1;
     publishPlayers();
     runActions();
+}
+
+void Router::forget(int id) {
+    pads_.erase(id);
+    auto h = handles_.find(id);
+    if (h == handles_.end()) return;
+    handleIds_.erase(h->second);
+    handles_.erase(h);
+}
+
+int Router::handleOf(int id) const {
+    auto h = handles_.find(id);
+    return h == handles_.end() ? -1 : h->second;
 }
 
 bool Router::isMerged(int id) const {
@@ -214,7 +233,7 @@ void Router::startMirror(int id, int player) {
     if (!host_->createMirror(id, player, &eventNode)) {
         // Left to games unmirrored by the host; its number goes back (no mirror to take away).
         plan_.leave(id);
-        pads_.erase(id);
+        forget(id);
         host_->abandonPad(id);
         return;
     }
@@ -300,6 +319,9 @@ void Router::stopMerge(int id) {
 void Router::begin(int64_t nowNs) {
     now_ = nowNs;
     lastAssign_ = host_->get(pp::kAssignKey);  // an earlier padd's request: never acted on
+    // The handles start at the seconds since boot (mod 1000) times 1000: a padd started again later
+    // gives other handles than the one before, so an id Nano still holds from it names no pad.
+    nextHandle_ = static_cast<int>((nowNs / 1000000000) % 1000) * 1000;
     applyMerge();
     runActions();
 }
@@ -330,8 +352,11 @@ void Router::applyAssign() {
     if (v == lastAssign_) return;
     lastAssign_ = v;
     long seq = 0;
-    int id = -1, player = 0;
-    if (pp::parseAssign(v, &seq, &id, &player)) reassign(id, player);
+    int handle = -1, player = 0;
+    if (!pp::parseAssign(v, &seq, &handle, &player)) return;
+    // A handle no connected pad holds (its pad went, or an earlier padd listed it): nothing.
+    auto it = handleIds_.find(handle);
+    if (it != handleIds_.end()) reassign(it->second, player);
 }
 
 // ---- rumble ----
@@ -479,12 +504,13 @@ void Router::publishPlayers(bool clear) {
         merged = playerValue("", n.vendor, n.product, n.name);
     }
     if (host_->get(pp::kMergedKey) != merged) host_->set(pp::kMergedKey, merged);
-    // Every pad's id and player, lowest player first, for Nano's External Controllers sub-section.
+    // Every pad's handle and player, lowest player first, for Nano's External Controllers sub-section.
     std::vector<pp::PadPlace> places;
     if (!clear) {
         for (const auto& p : pads_) {
             const int player = plan_.playerOf(p.first);
-            if (player > 0) places.push_back({p.first, player});
+            const int handle = handleOf(p.first);
+            if (player > 0 && handle >= 0) places.push_back({handle, player});
         }
         std::stable_sort(places.begin(), places.end(),
                          [](const pp::PadPlace& a, const pp::PadPlace& b) { return a.player < b.player; });

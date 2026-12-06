@@ -315,7 +315,9 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     bool rumbleOn_ = false;              // and whether it left the motor running
 
     // External pads (controls.md 4).
-    std::vector<std::unique_ptr<MirrorSlot>> mirrors_;  // index = the epoll tag's
+    // Index = the epoll tag's and the Router's id. An empty slot is reused, so Nano never sees it:
+    // sys.thimsy.padd.pads carries the Router's handle (Router::handleOf).
+    std::vector<std::unique_ptr<MirrorSlot>> mirrors_;
     std::map<std::string, size_t> mirrorEvents_;        // eventN -> mirrors_ index
     std::map<std::string, int64_t> retryAt_;            // eventN -> when it may be mirrored again
     // eventN -> its sysfs path: a pad whose mirror could not be made (abandonPad), left to games until
@@ -617,8 +619,8 @@ void Daemon::closeMirror(size_t i, const char* why, bool restore) {
         rumbleOn_ = false;
     }
     // Its held buttons let go (on its mirror, or on Thimsy Gamepad while merged), the hotkey layer
-    // forgets it, its mirror goes (destroyMirror), its number is free, the next pad is merged if it
-    // was the merged one, the players are published again.
+    // forgets it, its mirror goes (destroyMirror), its number is free (nobody else moves; OA-77), its
+    // handle is never given again, the players are published again.
     router_.padLeft(static_cast<int>(i), nowNs());
     if (mirrors_[i]) releaseSlot(i, restore, restore);
 }

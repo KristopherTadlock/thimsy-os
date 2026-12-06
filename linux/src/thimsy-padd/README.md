@@ -30,7 +30,8 @@ What it does for every pad, the built-in one and each mirror alike:
   own pad. Rumble stops when intercept goes on.
 - **Players**: Thimsy Gamepad is 1, each external pad the lowest free number when it comes, kept
   until it goes (`sys.thimsy.padd.player.<N>`; OA-77: assigned once, nobody promoted or renumbered).
-  Every pad's id and number is in `sys.thimsy.padd.pads`; Nano's External Controllers sub-section
+  Every pad's id (a handle never given to another pad while padd runs) and number is in
+  `sys.thimsy.padd.pads`; Nano's External Controllers sub-section
   asks for a new number through `sys.thimsy.padd.assign` (a number another pad holds is swapped).
 - **Merge Controllers** (`docs/linux/controls.md` 4.11, OA-76 Q1, OA-77): on by default, in every
   display mode, one external controller is fed into Thimsy Gamepad by position instead of a mirror,

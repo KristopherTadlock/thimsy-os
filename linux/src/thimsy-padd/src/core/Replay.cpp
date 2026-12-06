@@ -598,9 +598,10 @@ bool Replayer::timed(int64_t ms, const std::vector<std::string>& t, std::string*
             return false;
         }
         out_ << ms << " assign " << t[1] << " -> p" << player << "\n";
-        // What Nano's External Controllers sub-section writes; the store change wakes the daemon.
-        store_[thimsy::padd::kAssignKey] =
-                thimsy::padd::assignValue(++assignSeq_, mi->second.id, static_cast<int>(player));
+        // What Nano's External Controllers sub-section writes, for the pad's handle (-1, no request,
+        // once it went); the store change wakes the daemon.
+        store_[thimsy::padd::kAssignKey] = thimsy::padd::assignValue(
+                ++assignSeq_, router_->handleOf(mi->second.id), static_cast<int>(player));
         router_->applySettings(ms * kMs);
         return true;
     }

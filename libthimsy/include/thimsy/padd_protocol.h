@@ -55,15 +55,17 @@ inline constexpr std::size_t kValueMax = 91;
 
 // sys.thimsy.padd.pads: every external pad padd has placed, as "<id>:<player>" pairs separated by
 // spaces, lowest player first ("3:1 5:2"; empty when none). The id is padd's handle for the pad, the
-// same while it stays connected; the player is 1 for the pad merged into Thimsy Gamepad. A pad's
-// name is in sys.thimsy.padd.player.<N> (or sys.thimsy.padd.merged for player 1). Pairs that would
-// pass kValueMax are left out.
+// same while it stays connected and never given to another pad while padd runs (a pad that
+// reconnects gets a new one; a padd started again starts elsewhere), so a request for a pad that
+// went changes nothing; the player is 1 for the pad merged into Thimsy Gamepad. A pad's name is in
+// sys.thimsy.padd.player.<N> (or sys.thimsy.padd.merged for player 1). Pairs that would pass
+// kValueMax are left out.
 inline constexpr const char* kPadsKey = "sys.thimsy.padd.pads";
 // sys.thimsy.padd.assign: Nano's request to give a pad a player number, "<seq> <id> <player>". padd
 // acts on each new value once (a new seq: Nano writes the last seq it finds there plus one), by
 // nano/NanoPadMerge.h's PlayerPlan::assign (a number another pad holds is swapped), and publishes the
-// result in kPadsKey; a request the rule refuses changes nothing. A value already there when padd
-// starts is an earlier padd's, never acted on.
+// result in kPadsKey; a request the rule refuses, or for an id no connected pad has, changes
+// nothing. A value already there when padd starts is an earlier padd's, never acted on.
 inline constexpr const char* kAssignKey = "sys.thimsy.padd.assign";
 
 struct PadPlace {

@@ -504,8 +504,9 @@ TEST(SharedCases, PlayersThroughTheRouter) {
                     host.store[thimsy::padd::kMergeKey] = st["on"].asBool() ? "1" : "0";
                     router.applySettings(0);
                 } else if (what == "assign") {
-                    host.store[thimsy::padd::kAssignKey] =
-                            thimsy::padd::assignValue(++seq, id, static_cast<int>(st["player"].asInt()));
+                    // Nano names the pad by the handle the pads key gave it.
+                    host.store[thimsy::padd::kAssignKey] = thimsy::padd::assignValue(
+                            ++seq, router.handleOf(id), static_cast<int>(st["player"].asInt()));
                     router.applySettings(0);
                 } else {
                     ADD_FAILURE() << "unknown step " << what;
@@ -541,11 +542,13 @@ TEST(SharedCases, PlayersThroughTheRouter) {
                 for (int k = 2; k <= kMaxPublishedPlayers; ++k) {
                     if (!mirrored.count(k)) EXPECT_EQ(host.get(kPlayerKeyPrefix + std::to_string(k)), "") << k;
                 }
-                // sys.thimsy.padd.pads: "<id>:<player>", lowest player first, for Nano's sub-section.
+                // sys.thimsy.padd.pads: "<handle>:<player>", lowest player first, for Nano's sub-section.
                 std::sort(places.begin(), places.end());
                 std::string pads;
                 for (const auto& pl : places) {
-                    pads += (pads.empty() ? "" : " ") + std::to_string(pl.second) + ":" + std::to_string(pl.first);
+                    const int handle = router.handleOf(pl.second);
+                    EXPECT_GE(handle, 0) << "pad " << pl.second;
+                    pads += (pads.empty() ? "" : " ") + std::to_string(handle) + ":" + std::to_string(pl.first);
                 }
                 EXPECT_EQ(host.get(thimsy::padd::kPadsKey), pads);
                 // Only the pads whose player changed were lit (a pad gone is not).
@@ -596,6 +599,55 @@ TEST(SharedCases, TheMergeKey) {
     EXPECT_EQ(router.playerOf(0), 1);
     EXPECT_EQ(router.playerOf(1), 2);
     EXPECT_EQ(host.get(thimsy::padd::kPadsKey), "0:1 1:2");
+}
+
+// A pad's handle in sys.thimsy.padd.pads is never given again while padd runs: a pad that comes in
+// the id (the daemon's mirror slot) another pad left gets a new one, so Nano's request for the pad
+// that went, written before it saw the change, moves nobody. A padd started later gives other
+// handles than one started at boot.
+TEST(SharedCases, AHandleIsNeverReused) {
+    PlanHost host;
+    Router router(arcSpec(), &host);
+    router.begin(0);
+    router.attachPad(std::vector<std::optional<SourceCaps>>(router.spec().sources.size()));
+    router.padReady("event1", 0);
+    SourceCaps caps;
+    caps.keys = {BTN_SOUTH, BTN_EAST};
+    router.padArrived(0, padNode(0), caps, 0);
+    router.padArrived(1, padNode(1), caps, 0);
+    EXPECT_EQ(host.get(thimsy::padd::kPadsKey), "0:1 1:2");
+    const int gone = router.handleOf(1);
+    // Pad 1 leaves and another pad comes in its id: a new handle, and the lowest free number, 2.
+    router.padLeft(1, 0);
+    EXPECT_EQ(router.handleOf(1), -1);
+    router.padArrived(1, padNode(1), caps, 0);
+    EXPECT_NE(router.handleOf(1), gone);
+    EXPECT_EQ(router.handleOf(1), 2);
+    EXPECT_EQ(router.playerOf(1), 2);
+    EXPECT_EQ(host.get(thimsy::padd::kPadsKey), "0:1 2:2");
+    // The request Nano wrote for the pad that went (to player 1): nothing changes.
+    host.calls.clear();
+    host.store[thimsy::padd::kAssignKey] = thimsy::padd::assignValue(1, gone, 1);
+    router.applySettings(0);
+    EXPECT_TRUE(host.calls.empty());
+    EXPECT_EQ(router.playerOf(0), 1);
+    EXPECT_EQ(router.playerOf(1), 2);
+    EXPECT_EQ(host.get(thimsy::padd::kPadsKey), "0:1 2:2");
+    // The same request for the new pad's handle swaps the two.
+    host.store[thimsy::padd::kAssignKey] = thimsy::padd::assignValue(2, router.handleOf(1), 1);
+    router.applySettings(0);
+    EXPECT_EQ(router.playerOf(1), 1);
+    EXPECT_EQ(router.playerOf(0), 2);
+    EXPECT_EQ(host.get(thimsy::padd::kPadsKey), "2:1 0:2");
+    // A padd started 5 s after boot: its handles start at 5000.
+    PlanHost later;
+    Router again(arcSpec(), &later);
+    again.begin(5000000000LL);
+    again.attachPad(std::vector<std::optional<SourceCaps>>(again.spec().sources.size()));
+    again.padReady("event1", 0);
+    again.padArrived(0, padNode(0), caps, 0);
+    EXPECT_EQ(again.handleOf(0), 5000);
+    EXPECT_EQ(later.get(thimsy::padd::kPadsKey), "5000:1");
 }
 
 // ---- code families (OA-76 Q10): nano/test/fixtures/padcodes/drivers.json ----
