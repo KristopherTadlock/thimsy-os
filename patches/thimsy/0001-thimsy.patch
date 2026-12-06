@@ -173516,10 +173516,10 @@ index 00000000000..cb4a854fe28
 +    return 2;
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/README.md b/frameworks/base/cmds/gammaos-nano/test/README.md
-index b7a812e4485..8cf58666a6c 100644
+index b7a812e4485..9b2ad101e17 100644
 --- a/frameworks/base/cmds/gammaos-nano/test/README.md
 +++ b/frameworks/base/cmds/gammaos-nano/test/README.md
-@@ -1,13 +1,194 @@
+@@ -1,13 +1,202 @@
 -# nano ES-DE parser host test
 +# Nano host tests
  
@@ -173625,6 +173625,14 @@ index b7a812e4485..8cf58666a6c 100644
 +
 +Thimsy's `tests/unit/test_boot_monitor.py` runs it too.
 +
++Audio across a suspend (`services/core/java/com/android/server/gammaos/NanoAppSuspendPolicy.java`'s
++`PausedPlayers`: the players paused before Nano's overlay freezes an app are started once at its
++resume, a second suspend while frozen keeps the first one's, a close drops them):
++
++```sh
++mkdir -p /tmp/suspaudio && javac -d /tmp/suspaudio   services/core/java/com/android/server/gammaos/NanoAppSuspendPolicy.java   cmds/gammaos-nano/test/java/NanoAppSuspendPolicyAudioCheck.java && java -cp /tmp/suspaudio   com.android.server.gammaos.NanoAppSuspendPolicyAudioCheck
++```
++
 +Wake on plug (`services/core/java/com/android/server/power/GammaosPlugWake.java`: which plug-ins,
 +unplugs and plug type changes wake the screen, so a power source that keeps dropping out wakes it
 +once) runs the same way, from `frameworks/base`:
@@ -173720,7 +173728,7 @@ index b7a812e4485..8cf58666a6c 100644
  
  ```sh
  c++ -std=c++17 -DESDE_HOST_TEST \
-@@ -22,27 +203,11 @@ c++ -std=c++17 -DESDE_HOST_TEST \
+@@ -22,27 +211,11 @@ c++ -std=c++17 -DESDE_HOST_TEST \
  /tmp/esde_parser_check <themeDir> [system] [variant] [colorScheme] [aspect] [screenAspect]
  ```
  
@@ -185516,6 +185524,83 @@ index 00000000000..d11ff13adf3
 +            System.exit(1);
 +        }
 +        System.out.println("MtpHostKeepCheck: all passed");
++    }
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/java/NanoAppSuspendPolicyAudioCheck.java b/frameworks/base/cmds/gammaos-nano/test/java/NanoAppSuspendPolicyAudioCheck.java
+new file mode 100755
+index 00000000000..24f496045c0
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/java/NanoAppSuspendPolicyAudioCheck.java
+@@ -0,0 +1,71 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.server.gammaos;
++
++import java.util.Arrays;
++
++/**
++ * The audio players a suspend paused (NanoAppSuspendPolicy.PausedPlayers): a resume starts each one
++ * once, a second suspend while frozen keeps the first one's players, a close drops them
++ * (test/README.md has the command). Exits 1 on a failure.
++ */
++public final class NanoAppSuspendPolicyAudioCheck {
++    private static int sFailures;
++
++    private static void expect(String what, int[] got, int... want) {
++        if (!Arrays.equals(got, want)) {
++            System.out.println("FAIL " + what + ": got " + Arrays.toString(got) + ", want " + Arrays.toString(want));
++            sFailures++;
++        }
++    }
++
++    public static void main(String[] args) {
++        NanoAppSuspendPolicy.PausedPlayers p = new NanoAppSuspendPolicy.PausedPlayers();
++        expect("nothing paused", p.take("ra"));
++
++        p.paused("ra", new int[] {15, 7});
++        expect("a resume starts them", p.take("ra"), 15, 7);
++        expect("only once", p.take("ra"));
++
++        // The overlay and nano-rescue both suspend: the second finds nothing playing.
++        p.paused("ra", new int[] {7});
++        p.paused("ra", new int[0]);
++        p.paused("ra", null);
++        expect("a second suspend keeps the first one's players", p.take("ra"), 7);
++
++        p.paused("ra", new int[] {7});
++        p.paused("ra", new int[] {9, 7});
++        expect("merged without repeats", p.take("ra"), 7, 9);
++
++        p.paused("ra", new int[] {3});
++        p.paused("drastic", new int[] {4});
++        p.take("ra");   // a close
++        expect("per package", p.take("drastic"), 4);
++        expect("closed", p.take("ra"));
++
++        final int[] mine = {5};
++        p.paused("ra", mine);
++        mine[0] = 6;
++        expect("a copy is held", p.take("ra"), 5);
++
++        if (sFailures > 0) {
++            System.out.println(sFailures + " failure(s)");
++            System.exit(1);
++        }
++        System.out.println("NanoAppSuspendPolicyAudioCheck: all passed");
 +    }
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/java/NanoCardGroupsCheck.java b/frameworks/base/cmds/gammaos-nano/test/java/NanoCardGroupsCheck.java
@@ -205700,6 +205785,35 @@ index 370c4aa2c06..264342f5186 100644
  key 317   BUTTON_THUMBL
  key 318   BUTTON_THUMBR
  
+diff --git a/frameworks/base/media/java/android/media/AudioManagerInternal.java b/frameworks/base/media/java/android/media/AudioManagerInternal.java
+index c2632458435..c483c8627b5 100644
+--- a/frameworks/base/media/java/android/media/AudioManagerInternal.java
++++ b/frameworks/base/media/java/android/media/AudioManagerInternal.java
+@@ -72,6 +72,24 @@ public abstract class AudioManagerInternal {
+      */
+     public abstract void setInputMethodServiceUid(int uid);
+ 
++    /**
++     * Thimsy: pauses every playing player of uid, just before Nano's overlay freezes the app
++     * (ThimsyAppControlService). A player frozen while playing starves its track, AudioFlinger
++     * disables it, and the app's audio thread then waits on it after the thaw: RetroArch's game loop
++     * hung behind its audio driver. Returns the paused players' ids, for {@link
++     * #thimsyStartPlayers}.
++     */
++    public int[] thimsyPausePlayers(int uid) {
++        return new int[0];
++    }
++
++    /**
++     * Thimsy: starts again, once the app is thawed, the players {@link #thimsyPausePlayers} paused
++     * (those uid still has).
++     */
++    public void thimsyStartPlayers(int uid, int[] piids) {
++    }
++
+     public interface RingerModeDelegate {
+         /** Called when external ringer mode is evaluated, returns the new internal ringer mode */
+         int onSetRingerModeExternal(int ringerModeOld, int ringerModeNew, String caller,
 diff --git a/frameworks/base/media/java/android/mtp/MtpDatabase.java b/frameworks/base/media/java/android/mtp/MtpDatabase.java
 index 20d711cf4c5..f04e9dff9fe 100755
 --- a/frameworks/base/media/java/android/mtp/MtpDatabase.java
@@ -208389,10 +208503,10 @@ index 9d8431149cf..c22e06e5245 100644
          ProcessRecord app;
 diff --git a/frameworks/base/services/core/java/com/android/server/am/ThimsyAppControlService.java b/frameworks/base/services/core/java/com/android/server/am/ThimsyAppControlService.java
 new file mode 100644
-index 00000000000..62aeb4914f9
+index 00000000000..3e52460cc0a
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/am/ThimsyAppControlService.java
-@@ -0,0 +1,278 @@
+@@ -0,0 +1,310 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -208413,6 +208527,7 @@ index 00000000000..62aeb4914f9
 +
 +import android.content.Context;
 +import android.content.pm.PackageManager;
++import android.media.AudioManagerInternal;
 +import android.os.Binder;
 +import android.os.IBinder;
 +import android.os.Parcel;
@@ -208421,6 +208536,7 @@ index 00000000000..62aeb4914f9
 +import android.provider.Settings;
 +import android.util.Slog;
 +
++import com.android.server.LocalServices;
 +import com.android.server.gammaos.NanoAppSuspendPolicy;
 +
 +import java.util.ArrayList;
@@ -208464,6 +208580,7 @@ index 00000000000..62aeb4914f9
 +
 +    private static final NanoAppSuspendPolicy.Registry sRegistry = new NanoAppSuspendPolicy.Registry();
 +    private static final NanoAppSuspendPolicy.Ordering sOrdering = new NanoAppSuspendPolicy.Ordering();
++    private static final NanoAppSuspendPolicy.PausedPlayers sPaused = new NanoAppSuspendPolicy.PausedPlayers();
 +    private static volatile Boolean sSupported;
 +
 +    private final ActivityManagerService mAm;
@@ -208554,11 +208671,33 @@ index 00000000000..62aeb4914f9
 +        return out;
 +    }
 +
++    private static AudioManagerInternal audio() {
++        return LocalServices.getService(AudioManagerInternal.class);
++    }
++
++    /**
++     * The app's playing audio is paused before the freeze and started after the thaw. Frozen while
++     * playing, a track starves and AudioFlinger disables it; after the thaw the app's audio thread
++     * waits on it for good (RetroArch's game loop hung in its audio driver after the CPU Quick Menu).
++     * Outside mAm: AudioService takes its own locks.
++     */
 +    private int suspend(IBinder token, String pkg, long requestNs) {
 +        if (!supported()) return NanoAppSuspendPolicy.UNSUPPORTED;
 +        final int userId = mAm.mUserController.getCurrentUserId();
 +        final int uid = uidFor(pkg, userId);
 +        if (uid < 0) return NanoAppSuspendPolicy.NOT_RUNNING;
++        final AudioManagerInternal audio = audio();
++        // Recorded before the freeze, so a resume racing this suspend (its caller died) starts them.
++        sPaused.paused(pkg, audio != null ? audio.thimsyPausePlayers(uid) : new int[0]);
++        final int status = suspendFreeze(token, pkg, requestNs, uid, userId);
++        if (!sRegistry.isSuspended(pkg)) {
++            final int[] players = sPaused.take(pkg);   // not frozen after all: play on
++            if (audio != null && players.length > 0) audio.thimsyStartPlayers(uid, players);
++        }
++        return status;
++    }
++
++    private int suspendFreeze(IBinder token, String pkg, long requestNs, int uid, int userId) {
 +        final boolean ime = isInputMethod(pkg, userId);
 +        final List<Integer> pids = new ArrayList<>();
 +        int frozen = 0, total = 0;
@@ -208643,6 +208782,12 @@ index 00000000000..62aeb4914f9
 +                }
 +            }
 +            Slog.i(TAG, "resumed " + pkg);
++            final int[] players = sPaused.take(pkg);
++            final AudioManagerInternal audio = audio();
++            if (audio != null && players.length > 0) {
++                audio.thimsyStartPlayers(uid, players);
++                Slog.i(TAG, "started " + players.length + " audio player(s) of " + pkg + " again");
++            }
 +            return ok ? NanoAppSuspendPolicy.OK : NanoAppSuspendPolicy.PARTIAL;
 +        } finally {
 +            Binder.restoreCallingIdentity(ident);
@@ -208666,6 +208811,7 @@ index 00000000000..62aeb4914f9
 +            }
 +        }
 +        sRegistry.ended(pkg);
++        sPaused.take(pkg);   // the force-stop releases them
 +        Slog.i(TAG, "closing " + pkg + " for Nano (force-stop)");
 +        mAm.forceStopPackage(pkg, userId);
 +        return NanoAppSuspendPolicy.OK;
@@ -208814,7 +208960,7 @@ index a856860085d..50fcf37e9d8 100644
      private boolean hasUnisocHdmiAudioEvidence() {
          final boolean ok = extconAudioAsserted() && drmExternalConnected();
 diff --git a/frameworks/base/services/core/java/com/android/server/audio/AudioService.java b/frameworks/base/services/core/java/com/android/server/audio/AudioService.java
-index d9251699ae1..52261b77356 100644
+index d9251699ae1..251ff6f98ee 100644
 --- a/frameworks/base/services/core/java/com/android/server/audio/AudioService.java
 +++ b/frameworks/base/services/core/java/com/android/server/audio/AudioService.java
 @@ -945,6 +945,10 @@ public class AudioService extends IAudioService.Stub
@@ -208874,6 +209020,23 @@ index d9251699ae1..52261b77356 100644
          if (mNm.getZenMode() != Settings.Global.ZEN_MODE_NO_INTERRUPTIONS
                  && !isStreamMutedByRingerOrZenMode(AudioSystem.STREAM_MUSIC)
                  && DEVICE_MEDIA_UNMUTED_ON_PLUG_SET.contains(newDevice)
+@@ -12239,6 +12268,16 @@ public class AudioService extends IAudioService.Stub
+         /**
+          * {@inheritDoc}
+          */
++        @Override
++        public int[] thimsyPausePlayers(int uid) {
++            return mPlaybackMonitor.thimsyPausePlayers(uid);
++        }
++
++        @Override
++        public void thimsyStartPlayers(int uid, int[] piids) {
++            mPlaybackMonitor.thimsyStartPlayers(uid, piids);
++        }
++
+         @Override
+         public void setInputMethodServiceUid(int uid) {
+             synchronized (mInputMethodServiceUidLock) {
 diff --git a/frameworks/base/services/core/java/com/android/server/audio/GammaosEarlyUnmutes.java b/frameworks/base/services/core/java/com/android/server/audio/GammaosEarlyUnmutes.java
 new file mode 100644
 index 00000000000..aa953199310
@@ -209009,6 +209172,72 @@ index 00000000000..1b6c62ea458
 +        return speakers(applied) != speakers(now);
 +    }
 +}
+diff --git a/frameworks/base/services/core/java/com/android/server/audio/PlaybackActivityMonitor.java b/frameworks/base/services/core/java/com/android/server/audio/PlaybackActivityMonitor.java
+index 183e2ee83d4..2b6a9edd030 100644
+--- a/frameworks/base/services/core/java/com/android/server/audio/PlaybackActivityMonitor.java
++++ b/frameworks/base/services/core/java/com/android/server/audio/PlaybackActivityMonitor.java
+@@ -302,6 +302,61 @@ public final class PlaybackActivityMonitor
+         }
+     }
+ 
++    //=================================================================
++    // Thimsy: Nano's overlay freezes the app with focus (AudioManagerInternal.thimsyPausePlayers).
++    // The players are paused before the freeze and started after the thaw, so no track starves while
++    // its app is frozen. The calls are one-way and reach the app in order: a pause the app had not
++    // handled before the freeze is handled after the thaw, before the start.
++
++    /*package*/ int[] thimsyPausePlayers(int uid) {
++        final ArrayList<AudioPlaybackConfiguration> playing = new ArrayList<>();
++        synchronized (mPlayerLock) {
++            for (AudioPlaybackConfiguration apc : mPlayers.values()) {
++                if (apc.getClientUid() == uid
++                        && apc.getPlayerState() == AudioPlaybackConfiguration.PLAYER_STATE_STARTED) {
++                    playing.add(apc);
++                }
++            }
++        }
++        final int[] piids = new int[playing.size()];
++        int n = 0;
++        for (AudioPlaybackConfiguration apc : playing) {
++            try {
++                apc.getPlayerProxy().pause();
++                piids[n++] = apc.getPlayerInterfaceId();
++            } catch (Exception e) {
++                Log.w(TAG, "Thimsy: could not pause player " + apc.getPlayerInterfaceId()
++                        + " uid:" + uid, e);
++            }
++        }
++        return Arrays.copyOf(piids, n);
++    }
++
++    /*package*/ void thimsyStartPlayers(int uid, int[] piids) {
++        if (piids == null || piids.length == 0) return;
++        final ArrayList<AudioPlaybackConfiguration> toStart = new ArrayList<>();
++        synchronized (mPlayerLock) {
++            for (int piid : piids) {
++                final AudioPlaybackConfiguration apc = mPlayers.get(piid);
++                if (apc == null || apc.getClientUid() != uid) continue;   // released meanwhile
++                final int state = apc.getPlayerState();
++                // PAUSED: our pause. STARTED: our pause is still queued behind the thaw.
++                if (state == AudioPlaybackConfiguration.PLAYER_STATE_PAUSED
++                        || state == AudioPlaybackConfiguration.PLAYER_STATE_STARTED) {
++                    toStart.add(apc);
++                }
++            }
++        }
++        for (AudioPlaybackConfiguration apc : toStart) {
++            try {
++                apc.getPlayerProxy().start();
++            } catch (Exception e) {
++                Log.w(TAG, "Thimsy: could not start player " + apc.getPlayerInterfaceId()
++                        + " uid:" + uid, e);
++            }
++        }
++    }
++
+     private boolean checkBanPlayer(@NonNull AudioPlaybackConfiguration apc, int uid) {
+         final boolean toBan = (apc.getClientUid() == uid);
+         if (toBan) {
 diff --git a/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java b/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java
 index d5eb63c8fb6..f0f53ef1f29 100644
 --- a/frameworks/base/services/core/java/com/android/server/display/DisplayManagerService.java
@@ -212945,10 +213174,10 @@ index c8520082839..3fd2abcb612 100644
              mServerSocket = new LocalServerSocket(SOCKET_NAME);
 diff --git a/frameworks/base/services/core/java/com/android/server/gammaos/NanoAppSuspendPolicy.java b/frameworks/base/services/core/java/com/android/server/gammaos/NanoAppSuspendPolicy.java
 new file mode 100644
-index 00000000000..21400961237
+index 00000000000..f551f273d63
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/gammaos/NanoAppSuspendPolicy.java
-@@ -0,0 +1,203 @@
+@@ -0,0 +1,237 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -213094,6 +213323,40 @@ index 00000000000..21400961237
 +            final long t = when(requestNs, nowNs);
 +            final Long latest = mLatest.get(pkg);
 +            if (latest == null || t > latest) mLatest.put(pkg, t);
++        }
++    }
++
++    /**
++     * Players paused for suspends and not started again yet (ThimsyAppControlService): started at
++     * the resume, dropped by a close. Thread-safe.
++     */
++    public static final class PausedPlayers {
++        private final Map<String, int[]> mByPkg = new HashMap<>();
++
++        /**
++         * Players of pkg paused for a suspend. Added to those already held: a second suspend while
++         * pkg is frozen finds nothing playing, and must not lose the first one's players.
++         */
++        public synchronized void paused(String pkg, int[] piids) {
++            if (piids == null || piids.length == 0) return;
++            final int[] had = mByPkg.get(pkg);
++            if (had == null) {
++                mByPkg.put(pkg, piids.clone());
++                return;
++            }
++            final java.util.TreeSet<Integer> all = new java.util.TreeSet<>();
++            for (int p : had) all.add(p);
++            for (int p : piids) all.add(p);
++            final int[] out = new int[all.size()];
++            int i = 0;
++            for (int p : all) out[i++] = p;
++            mByPkg.put(pkg, out);
++        }
++
++        /** The players to start for pkg's resume, forgotten (empty when none). */
++        public synchronized int[] take(String pkg) {
++            final int[] p = mByPkg.remove(pkg);
++            return p != null ? p : new int[0];
 +        }
 +    }
 +
