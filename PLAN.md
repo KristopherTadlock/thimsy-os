@@ -324,7 +324,7 @@ The overlay brackets each frame's GL section (from the first GL call of `render(
 
 | Condition | Verdict |
 |---|---|
-| A Quick Menu summon (`show_overlay` 0→1 with `qs_summon`=1, or 3 for D9) and `persist.gammaos.nano.rescue.always=1` | **Rescue at once.** The overlay ignores that summon (section 5). |
+| A Quick Menu summon (`show_overlay` 0→1 with `qs_summon`=1; the controller view, 3, stays on the GPU) and `persist.gammaos.nano.rescue.always=1` | **Rescue at once.** The overlay ignores that summon (section 5). |
 | A summon, and the overlay's `frameSeq` hasn't advanced within **800 ms** of it | Stall: rescue |
 | Shown, and `gpuOpStartNs` older than **750 ms** | Stall: rescue |
 | `state == GPU_UNAVAILABLE`, or the overlay pid is dead or not running at a summon | Rescue at once |

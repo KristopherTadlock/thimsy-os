@@ -160,6 +160,32 @@ TEST(ThimsyTarget, ACycleOfReferencesEnds) {
     EXPECT_TRUE(thimsytarget::resolveTarget("", "/p/a.slangp", read) == GammaShaderTarget::Surface);
 }
 
+TEST(ThimsyTarget, EachFileIsReadOnce) {
+    // A preset referencing itself four times (or a pass including one file many times) read
+    // fan-out-to-the-depth files, on SurfaceFlinger's thread; now each file once.
+    int reads = 0;
+    const auto tree = files({{"/p/a.slangp", "#reference \"a.slangp\"\n#reference \"a.slangp\"\n"
+                                             "#reference \"a.slangp\"\n#reference \"a.slangp\"\n"},
+                             {"/p/x.slang", "#include \"c.inc\"\n#include \"c.inc\"\n#include \"c.inc\"\n"},
+                             {"/p/c.inc", "#include \"c.inc\"\n#include \"c.inc\"\n"},
+                             {"/p/b.slangp", "shaders = 2\nshader0 = x.slang\nshader1 = x.slang\n"}});
+    const thimsytarget::ReadFile counted = [&](const std::string& path, std::string* text) {
+        reads++;
+        return tree(path, text);
+    };
+    EXPECT_TRUE(thimsytarget::resolveTarget("", "/p/a.slangp", counted) == GammaShaderTarget::Surface);
+    EXPECT_EQ(reads, 1);
+    reads = 0;
+    EXPECT_TRUE(thimsytarget::resolveTarget("", "/p/b.slangp", counted) == GammaShaderTarget::Surface);
+    EXPECT_EQ(reads, 3);   // the preset, x.slang, c.inc
+}
+
+TEST(ThimsyTarget, AHugePassCountIsABrokenFileNotAnAllocation) {
+    const auto read = files({{"/p/a.slangp", "shaders = 2000000000\nshader0 = one.slang\n"},
+                             {"/p/one.slang", "#pragma thimsy_target composition\n"}});
+    EXPECT_TRUE(thimsytarget::resolveTarget("", "/p/a.slangp", read) == GammaShaderTarget::Composition);
+}
+
 TEST(ThimsyTarget, ACustomPresetOnTheGameIsASurfaceShader) {
     base::SetProperty("persist.gammaos.shader.enable", "true");
     base::SetProperty("persist.gammaos.shader.type", "custom-vk");

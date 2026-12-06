@@ -194,7 +194,8 @@ class Wiring(util.TestCase):
         service = arrangement.new_file(self.patch, SERVICE)
         self.assertIn("data.readLong()", service)
         self.assertIn("SystemClock.elapsedRealtimeNanos()", service)
-        for method in ("private int suspend(", "private int resumeInternal(String pkg, long requestNs)"):
+        # suspend() pauses the app's audio outside mAm, then suspendFreeze() decides and freezes under it.
+        for method in ("private int suspendFreeze(", "private int resumeInternal(String pkg, long requestNs)"):
             body = service[service.index(method):]
             body = body[:body.index("\n    private ", 1)] if "\n    private " in body[1:] else body
             sync = body.index("synchronized (mAm)")

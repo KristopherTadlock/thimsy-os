@@ -199,11 +199,13 @@ class Overlay(Sections):
         o = self.left(REL_OVERLAY)
         guard = ("    if (mOverlayShown && !mOverlayWallpaper && !mPspClockStandalone &&\n"
                  '        property_get_bool("persist.gammaos.nano.overlay_home", false) &&\n'
-                 '        !property_get_bool("sys.gammaos.nano.app_launched", false)) {\n')
+                 '        !property_get_bool("sys.gammaos.nano.app_launched", false) && !otherAppStillInFront) {\n')
         self.assertEqual(o.count(guard), 1)
         at = o.index(guard)
         part = o[at:o.index("\n    }\n", at)]
         # The same flip Quit makes: launcher mode with its presentation state, the paused app forgotten.
+        # Whatever the raise froze is resumed first (an app Nano didn't launch never sets app_launched).
+        self.assertLess(part.index("overlayPauseApp(false);"), part.index("mOverlayPausedPkg.clear();"))
         for line in ("mOverlayPausedPkg.clear();", "unlink(kOverlayFrozenMarker);", "mOverlayWallpaper = true;",
                      "overlayApplyPresentMode();", "esdeReturnHome();", "return;"):
             self.assertIn(line, part)
@@ -211,9 +213,12 @@ class Overlay(Sections):
         self.assertNotIn('"sys.gammaos.nano.show_overlay", "0"', part)
         # In overlayResume: after the launcher-mode no-op, before the dismiss.
         self.assertRegex(o, r'ALOGI\("overlay: resume ignored \(launcher mode, nothing to return to\)"\);\n'
-                            r"\s*return;\n\s*\}\n(?:\s*//[^\n]*\n){5}" + re.escape(guard))
+                            r"\s*return;\n\s*\}\n(?:\s*//[^\n]*\n){7}"
+                            r'\s*const bool otherAppStillInFront =\n\s*!mRaiseFocus\.pkg\.empty\(\) &&\n'
+                            r'\s*android::base::GetProperty\("sys\.gammaos\.gamepad\.fg_pkg", ""\) == mRaiseFocus\.pkg;\n'
+                            + re.escape(guard))
         after = o[at + len(guard):]
-        self.assertRegex(after, r"^(?:[^\n]*\n){8}\s*\}\n\s*// Back / power at the XMB top level: dismiss the "
+        self.assertRegex(after, r"^(?:[^\n]*\n){11}\s*\}\n\s*// Back / power at the XMB top level: dismiss the "
                                 r"overlay and let the running\n\s*// app take input again\.\n"
                                 r'\s*property_set\("sys\.gammaos\.nano\.show_overlay", "0"\);')
 
