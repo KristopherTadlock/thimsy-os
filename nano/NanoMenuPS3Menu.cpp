@@ -2097,70 +2097,130 @@ bool NanoMenu::extPadsRead() {
     return true;
 }
 
-// External Controllers (OA-77 F1, F3): the one Merge Controllers row, then each attached external
-// controller by name with its player number.
+// The list again once half a second has passed since it was last read or asked to change; true
+// when it changed. Both views' ticks poll through this, so both follow the service alike.
+bool NanoMenu::extPadsDue() {
+    if ((int64_t)uptimeMillis() - mExtPadsReadMs < 500) return false;
+    return extPadsRead();
+}
+
+// The rows after Merge Controllers, for both views (the PS3 menus' External Controllers and the
+// Settings tree's): each attached external controller by name with its player number, lowest player
+// first, or the one row that says why there are none.
+std::vector<NanoMenu::ExtPadsShownRow> NanoMenu::extPadsListRows() const {
+    std::vector<ExtPadsShownRow> out;
+    if (!mExtPadsAvailable || mExtPads.empty()) {
+        ExtPadsShownRow r;
+        // Android until the AOSP job: gammapad does not list its controllers yet (TODO.md).
+        r.label = !mExtPadsAvailable ? "Controller list not available yet" : "No external controllers connected";
+        out.push_back(r);
+        return out;
+    }
+    for (const ExtPadRow& p : mExtPads) {
+        ExtPadsShownRow r;
+        r.label = p.name.empty() ? std::string(trDyn("Controller")) : p.name;
+        r.value = ps3Fmt(trDyn("Player %d"), p.player);
+        r.arg = p.id;
+        r.desc = kExtPadDesc;
+        out.push_back(r);
+    }
+    return out;
+}
+
+// Player Number's rows, for both views: the numbers mExtPadId can take (1 with Merge Controllers on,
+// else 2, up to NanoPadMerge.h's kMaxPlayers), each with the controller that has it now.
+std::vector<NanoMenu::ExtPadsShownRow> NanoMenu::extPadPickerRows() const {
+    std::vector<ExtPadsShownRow> out;
+    const ExtPadRow* self = nullptr;
+    for (const ExtPadRow& p : mExtPads)
+        if (p.id == mExtPadId) self = &p;
+    if (!self) return out;
+    for (int n = padmerge::firstChoice(extPadsMergeOn()); n <= padmerge::kMaxPlayers; n++) {
+        ExtPadsShownRow r;
+        r.label = ps3Fmt(trDyn("Player %d"), n);
+        r.arg = n;
+        if (n == self->player) {
+            r.value = trDyn("This controller");
+            r.self = true;
+        } else {
+            for (const ExtPadRow& p : mExtPads)
+                if (p.player == n) r.value = p.name.empty() ? std::string(trDyn("Controller")) : p.name;
+        }
+        if (n == padmerge::PlayerPlan::kBuiltIn) r.desc = "Plays together with the built-in controls.";
+        out.push_back(r);
+    }
+    return out;
+}
+
+// A controller's row was chosen: Player Number is for it, and for its name now (extPadListed).
+void NanoMenu::extPadOpen(int id) {
+    mExtPadId = id;
+    mExtPadName.clear();
+    for (const ExtPadRow& p : mExtPads)
+        if (p.id == mExtPadId) mExtPadName = p.name;
+}
+
+// Whether Player Number's controller is still attached. Its id with another name is another
+// controller (a service that reuses ids): not it.
+bool NanoMenu::extPadListed() const {
+    for (const ExtPadRow& p : mExtPads)
+        if (p.id == mExtPadId && p.name == mExtPadName) return true;
+    return false;
+}
+
+// The request goes to the platform's controller service, and the list shows the answer the shared
+// rule gives at once (the service's own follows half a second on, through extPadsDue).
+void NanoMenu::extPadRequest(int player) {
+    const int id = mExtPadId;
+    if (!nanoplat::get().pads->assign(id, player)) return;
+    std::map<int, int> numbers;
+    for (const ExtPadRow& p : mExtPads) numbers[p.id] = p.player;
+    std::optional<std::map<int, int>> next = padmerge::reassigned(numbers, id, player, extPadsMergeOn());
+    if (next) {
+        for (ExtPadRow& p : mExtPads) p.player = (*next)[p.id];
+        std::stable_sort(mExtPads.begin(), mExtPads.end(),
+                         [](const ExtPadRow& a, const ExtPadRow& b) { return a.player < b.player; });
+    }
+    mExtPadsReadMs = (int64_t)uptimeMillis();   // the service's answer, half a second on
+}
+
+// External Controllers (OA-77 F1, F3): the one Merge Controllers row, then extPadsListRows.
 void NanoMenu::buildExtPadsSubmenu(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = kExtPadsTitle; out.screenKind = 0;
     // "merge" is the spec persist.gammaos.qs.blacklist would name it by (no Quick Settings tile has it).
     quickLeafItem(out.items, "Merge Controllers", nullptr, 5, "merge", kMergeControllersDesc);
-    if (!mExtPadsAvailable) {
-        // Android until the AOSP job: gammapad does not list its controllers yet (TODO.md).
-        out.items.push_back(quickActionItem("Controller list not available yet", QA_INFO_ROW, 5));
-        return;
-    }
-    if (mExtPads.empty()) {
-        out.items.push_back(quickActionItem("No external controllers connected", QA_INFO_ROW, 5));
-        return;
-    }
-    for (const ExtPadRow& p : mExtPads) {
-        Ps3Item it = quickActionItem(p.name.empty() ? trDyn("Controller") : p.name.c_str(), QA_EXT_PAD, 5);
-        it.b = p.id;
-        it.value = ps3Fmt(trDyn("Player %d"), p.player);
-        it.desc = kExtPadDesc;
+    for (const ExtPadsShownRow& r : extPadsListRows()) {
+        if (r.arg < 0) {
+            out.items.push_back(quickActionItem(r.label.c_str(), QA_INFO_ROW, 5));
+            continue;
+        }
+        Ps3Item it = quickActionItem(r.label.c_str(), QA_EXT_PAD, 5);
+        it.b = r.arg;
+        it.value = r.value;
+        if (r.desc) it.desc = r.desc;
         out.items.push_back(it);
     }
 }
 
-// Player Number: the numbers mExtPadId can take (1 with Merge Controllers on, else 2, up to
-// NanoPadMerge.h's kMaxPlayers), each with the controller that has it now.
+// Player Number: extPadPickerRows, the cursor on the controller's own number.
 void NanoMenu::buildExtPadPicker(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = kExtPadPickerTitle; out.screenKind = 0;
-    const ExtPadRow* self = nullptr;
-    for (const ExtPadRow& p : mExtPads)
-        if (p.id == mExtPadId) self = &p;
-    if (!self) return;
-    for (int n = padmerge::firstChoice(extPadsMergeOn()); n <= padmerge::kMaxPlayers; n++) {
-        Ps3Item it = quickActionItem(ps3Fmt(trDyn("Player %d"), n).c_str(), QA_EXT_PAD_SET, 5);
-        it.b = n;
-        if (n == self->player) {
-            it.value = trDyn("This controller");
-            out.sel = (int)out.items.size();
-        } else {
-            for (const ExtPadRow& p : mExtPads)
-                if (p.player == n) it.value = p.name.empty() ? std::string(trDyn("Controller")) : p.name;
-        }
-        if (n == padmerge::PlayerPlan::kBuiltIn) it.desc = "Plays together with the built-in controls.";
+    for (const ExtPadsShownRow& r : extPadPickerRows()) {
+        Ps3Item it = quickActionItem(r.label.c_str(), QA_EXT_PAD_SET, 5);
+        it.b = r.arg;
+        it.value = r.value;
+        if (r.desc) it.desc = r.desc;
+        if (r.self) out.sel = (int)out.items.size();
         out.items.push_back(it);
     }
 }
 
-// A Player Number row: the request goes to the platform's controller service, the list shows the
-// answer the shared rule gives at once (the service's own follows: extPadsTick), and the cursor goes
-// back to the controller's row.
+// A Player Number row: the request (extPadRequest), and back to the list with the cursor on the
+// controller's row.
 void NanoMenu::extPadAssign(int player) {
     const int id = mExtPadId;
     if (!mPs3Stack.empty() && mPs3Stack.back().title == kExtPadPickerTitle) mPs3Stack.pop_back();
-    if (nanoplat::get().pads->assign(id, player)) {
-        std::map<int, int> numbers;
-        for (const ExtPadRow& p : mExtPads) numbers[p.id] = p.player;
-        std::optional<std::map<int, int>> next = padmerge::reassigned(numbers, id, player, extPadsMergeOn());
-        if (next) {
-            for (ExtPadRow& p : mExtPads) p.player = (*next)[p.id];
-            std::stable_sort(mExtPads.begin(), mExtPads.end(),
-                             [](const ExtPadRow& a, const ExtPadRow& b) { return a.player < b.player; });
-        }
-        mExtPadsReadMs = (int64_t)uptimeMillis();   // the service's answer, half a second on
-    }
+    extPadRequest(player);
     if (!mPs3Stack.empty() && mPs3Stack.back().title == kExtPadsTitle) {
         Ps3Level& lvl = mPs3Stack.back();
         buildExtPadsSubmenu(lvl);
@@ -2173,13 +2233,12 @@ void NanoMenu::extPadAssign(int player) {
 // While External Controllers (or a Player Number level over it) is shown: the list again every half
 // second, so a controller plugged in or out, or a request carried out, shows; the levels are rebuilt
 // with the cursor kept on its controller, and a Player Number level whose controller went (its id
-// gone, or listed with another name) closes.
+// gone, or listed with another name: extPadListed) closes.
 void NanoMenu::extPadsTick() {
     if (mPs3Stack.empty() || mPs3DlgActive) return;
     const bool picker = mPs3Stack.back().title == kExtPadPickerTitle;
     if (!picker && mPs3Stack.back().title != kExtPadsTitle) return;
-    if ((int64_t)uptimeMillis() - mExtPadsReadMs < 500) return;
-    if (!extPadsRead()) return;
+    if (!extPadsDue()) return;
     for (Ps3Level& l : mPs3Stack) {
         if (l.title != kExtPadsTitle) continue;
         const int keepSel = l.sel;
@@ -2193,10 +2252,7 @@ void NanoMenu::extPadsTick() {
             if (l.items[i].kind == PS3_QUICK && l.items[i].a == QA_EXT_PAD && l.items[i].b == keepId) l.sel = (int)i;
     }
     if (picker) {
-        // Its id with another name is another controller (a service that reuses ids): closed too.
-        bool here = false;
-        for (const ExtPadRow& p : mExtPads) here = here || (p.id == mExtPadId && p.name == mExtPadName);
-        if (!here) {
+        if (!extPadListed()) {
             mPs3Stack.pop_back();   // its controller went: back to the list
         } else {
             Ps3Level& l = mPs3Stack.back();
@@ -6942,13 +6998,7 @@ void NanoMenu::ps3XmbSelect() {
                 case QA_DEVICE_MENU:     { Ps3Level lvl; buildQuickDeviceSubmenu(lvl);     mPs3Stack.push_back(lvl); break; }
                 case QA_CONTROLLER_MENU: { Ps3Level lvl; buildQuickControllerSubmenu(lvl); mPs3Stack.push_back(lvl); break; }
                 case QA_EXT_PADS_MENU:   { extPadsRead(); Ps3Level lvl; buildExtPadsSubmenu(lvl); mPs3Stack.push_back(lvl); break; }
-                case QA_EXT_PAD: {
-                    mExtPadId = it.b;
-                    mExtPadName.clear();
-                    for (const ExtPadRow& p : mExtPads)
-                        if (p.id == mExtPadId) mExtPadName = p.name;
-                    Ps3Level lvl; buildExtPadPicker(lvl); mPs3Stack.push_back(lvl); break;
-                }
+                case QA_EXT_PAD:         { extPadOpen(it.b); Ps3Level lvl; buildExtPadPicker(lvl); mPs3Stack.push_back(lvl); break; }
                 case QA_EXT_PAD_SET:     extPadAssign(it.b); return;
                 case QA_APP_ORIENT_MENU: { Ps3Level lvl; buildAppOrientSubmenu(lvl); mPs3Stack.push_back(lvl); break; }
                 case QA_USB_MENU:        { Ps3Level lvl; buildUsbSubmenu(lvl);       mPs3Stack.push_back(lvl); break; }

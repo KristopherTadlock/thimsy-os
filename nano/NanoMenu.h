@@ -3386,7 +3386,9 @@ private:
     // Gamepad Settings > Controllers both open. Its Merge Controllers row, then each attached external
     // controller with its player number, as the platform's controller service has them
     // (NanoPlatform.h's ExternalPads); a controller's row opens the numbers it can take, and choosing
-    // one asks the service (NanoPadMerge.h's rule: a number another controller has is swapped).
+    // one asks the service (NanoPadMerge.h's rule: a number another controller has is swapped). The
+    // list, its rows' texts, the request and the checks below are kept apart from the PS3 levels
+    // (buildExtPadsSubmenu, buildExtPadPicker), so another view can show the same.
     struct ExtPadRow {
         int id = -1;
         std::string name;
@@ -3399,6 +3401,22 @@ private:
     std::string mExtPadName;           // and its name then (another name: another controller)
     int64_t mExtPadsReadMs = 0;        // when the list was last read or asked to change
     bool extPadsRead();                // reads the list; true when it changed
+    bool extPadsDue();                 // half a second since the last read: read again; true when it changed
+    // One row either view shows after Merge Controllers (the list) or in Player Number.
+    struct ExtPadsShownRow {
+        std::string label;             // a controller's name or "Player N"; a row that only says
+                                       // something keeps its English text (the views translate labels)
+        std::string value;             // "Player N", or the controller that has the number
+        int arg = -1;                  // the list: the controller's id; Player Number: the number;
+                                       // -1: a row that only says something
+        bool self = false;             // Player Number: the controller's own number
+        const char* desc = nullptr;    // its description, where the view shows one
+    };
+    std::vector<ExtPadsShownRow> extPadsListRows() const;
+    std::vector<ExtPadsShownRow> extPadPickerRows() const;   // for mExtPadId; none when it is not listed
+    void extPadOpen(int id);           // a controller's row: Player Number is for it now (mExtPadId, mExtPadName)
+    bool extPadListed() const;         // mExtPadId still listed, with mExtPadName
+    void extPadRequest(int player);    // ask for mExtPadId's number; the list shows the rule's answer at once
     void buildExtPadsSubmenu(Ps3Level& out);
     void buildExtPadPicker(Ps3Level& out);
     void extPadAssign(int player);     // a Player Number row: ask, show the rule's answer, back to the list
