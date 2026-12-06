@@ -19,9 +19,9 @@
 //
 // Declared when used, not ahead: this header holds only the platform object and how it is made,
 // installed and reached. Each interface (Display, Launcher, Audio, Volumes, Power, SystemActions,
-// InputPolicy, Network, Boot, Capabilities with the Cap set, Settings, Emulators, and GamePause) is
-// declared by the step that moves the code behind it, in the same commit as the move, sized to that
-// code.
+// InputPolicy, Network, Boot, Capabilities with the Cap set, Settings, Emulators, GamePause and
+// ExternalPads) is declared by the step that moves the code behind it, in the same commit as the
+// move, sized to that code.
 //
 // Who may use it. drastic-nano, gammaos-nano-scrape, the host tests and the other binaries built
 // from Nano's files never call install(). No file they compile may include this header or name
@@ -644,6 +644,38 @@ class GamePause {
     virtual void recover() = 0;
 };
 // --- end GamePause -------------------------------------------------------------------------------
+// --- ExternalPads (W31-external-controllers) -----------------------------------------------------
+// The external controllers attached now and their player numbers, for the External Controllers
+// sub-section (Quick Menu > Controller and Gamepad Settings > Controllers; OA-77 F1), and the way to
+// ask for a new number. The platform's controller service owns the numbers and applies the shared
+// rule (NanoPadMerge.h's PlayerPlan: numbers assigned once, a number another pad holds swapped); Nano
+// only shows the list and asks. Linux's talks to thimsy-padd through the store
+// (thimsy/padd_protocol.h: it reads sys.thimsy.padd.pads and the player keys, and writes a request to
+// sys.thimsy.padd.assign; platform/linux/ExternalPads.cpp). The firmware's gammapad serves no list
+// yet: available() is false until the AOSP job gives it the same list and request
+// (platform/firmware/ExternalPads.cpp, TODO.md). The host's lists nothing and records each request
+// (platform/host/FakeExternalPads.cpp). Any thread; each call reads or writes a few store keys and
+// returns at once. A request is carried out a moment later, by the service: read the list again.
+
+// One attached external controller.
+struct ExternalPad {
+    int id = -1;       // the service's handle for it, the same while it stays connected
+    std::string name;  // its name as its driver reports it ("" when the service does not say)
+    int player = 0;    // its player number; 1 when it plays together with the built-in controls
+};
+
+class ExternalPads {
+ public:
+    virtual ~ExternalPads() = default;
+    // Whether this platform's controller service lists its pads and takes requests.
+    virtual bool available() = 0;
+    // The attached external controllers, lowest player first; empty when none (or not available).
+    virtual std::vector<ExternalPad> list() = 0;
+    // Asks the service to make pad `id` player `player`. The service decides by the shared rule; a
+    // request it refuses changes nothing. False when the request could not be sent.
+    virtual bool assign(int id, int player) = 0;
+};
+// --- end ExternalPads ----------------------------------------------------------------------------
 
 // The platform's services, one member per G7 area. Each platform library derives from it to keep
 // its own state, and its createPlatform() sets every member, so call sites use them untested.
@@ -664,6 +696,7 @@ struct Platform {
     std::unique_ptr<Settings> settings;  // W6-caps: never null once createPlatform() returns
     std::unique_ptr<Emulators> emulators;  // W8-EMU: never null once createPlatform() returns
     std::unique_ptr<GamePause> pause;  // W28-android-pause: never null once createPlatform() returns
+    std::unique_ptr<ExternalPads> pads;  // W31-external-controllers: never null once createPlatform() returns
 };
 
 struct PlatformArgs {

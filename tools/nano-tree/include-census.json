@@ -1832,6 +1832,16 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/firmware/ExternalPads.cpp": {
+   "includes": [
+    "nano:platform/firmware/ExternalPads.h"
+   ]
+  },
+  "platform/firmware/ExternalPads.h": {
+   "includes": [
+    "nano:NanoPlatform.h"
+   ]
+  },
   "platform/firmware/GamePause.cpp": {
    "includes": [
     "nano:NanoHotkeys.h",
@@ -1896,6 +1906,7 @@
     "nano:platform/firmware/Capabilities.h",
     "nano:platform/firmware/Display.h",
     "nano:platform/firmware/Emulators.h",
+    "nano:platform/firmware/ExternalPads.h",
     "nano:platform/firmware/GamePause.h",
     "nano:platform/firmware/InputPolicy.h",
     "nano:platform/firmware/Launcher.h",
@@ -2045,6 +2056,17 @@
     "nano:platform/host/FakeEvdev.h"
    ]
   },
+  "platform/host/FakeExternalPads.cpp": {
+   "includes": [
+    "nano:platform/host/FakeExternalPads.h",
+    "nano:platform/host/HostControl.h"
+   ]
+  },
+  "platform/host/FakeExternalPads.h": {
+   "includes": [
+    "nano:NanoPlatform.h"
+   ]
+  },
   "platform/host/FakeGamePause.cpp": {
    "includes": [
     "nano:platform/host/FakeGamePause.h",
@@ -2160,6 +2182,7 @@
     "nano:platform/host/FakeCapabilities.h",
     "nano:platform/host/FakeDisplay.h",
     "nano:platform/host/FakeEmulators.h",
+    "nano:platform/host/FakeExternalPads.h",
     "nano:platform/host/FakeGamePause.h",
     "nano:platform/host/FakeInput.h",
     "nano:platform/host/FakeLauncher.h",
@@ -2237,6 +2260,19 @@
     "nano:platform/linux/Launcher.h"
    ]
   },
+  "platform/linux/ExternalPads.cpp": {
+   "includes": [
+    "libthimsy:thimsy/padd_protocol.h",
+    "nano:platform/linux/ExternalPads.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/linux/ExternalPads.h": {
+   "includes": [
+    "nano:NanoPlatform.h"
+   ]
+  },
   "platform/linux/GamePause.cpp": {
    "includes": [
     "nano:platform/linux/GamePause.h",
@@ -2286,6 +2322,7 @@
     "nano:platform/linux/Boot.h",
     "nano:platform/linux/Capabilities.h",
     "nano:platform/linux/Emulators.h",
+    "nano:platform/linux/ExternalPads.h",
     "nano:platform/linux/GamePause.h",
     "nano:platform/linux/InputPolicy.h",
     "nano:platform/linux/Launcher.h",
@@ -2542,6 +2579,14 @@
     "missing:Emulators.h",
     "missing:compat_test_util.h",
     "nano:NanoPlatform.h"
+   ]
+  },
+  "platform/linux/tests/externalpads_test.cpp": {
+   "includes": [
+    "libthimsy:thimsy/padd_protocol.h",
+    "missing:ExternalPads.h",
+    "missing:compat_test_util.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/linux/tests/gamepause_test.cpp": {
@@ -5789,6 +5834,12 @@
    ],
    "needs": {}
   },
+  "platform/firmware/ExternalPads.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/GamePause.cpp": {
    "modules": [
     "gammaos-nano"
@@ -6540,6 +6591,7 @@
    "platform/firmware/Settings.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Emulators.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/GamePause.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/ExternalPads.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "NanoMenuDrmBuffers.cpp": "the AHardwareBuffer render-target back end (G9a); Linux links platform/linux/display/DrmBuffersGbm.cpp instead",
    "NanoMenuRgbFollow.cpp": "reaches GammaRgbProcess.h (a header outside Nano's folder (upstream.json siblings): v1 has neither Shares nor RGB follow on Linux)",
    "NanoMenuShares.cpp": "reaches share_config.h (a header outside Nano's folder (upstream.json siblings): v1 has neither Shares nor RGB follow on Linux)",

@@ -94,6 +94,10 @@ PLAT_SRCS_linuxplatform_test += Emulators.cpp
 PLAT_TESTS += gamepause_test
 PLAT_SRCS_gamepause_test := GamePause.cpp
 PLAT_SRCS_linuxplatform_test += GamePause.cpp
+# W31-external-controllers: the external controllers (thimsy-padd's keys in a scratch store).
+PLAT_TESTS += externalpads_test
+PLAT_SRCS_externalpads_test := ExternalPads.cpp
+PLAT_SRCS_linuxplatform_test += ExternalPads.cpp
 # OA-64 (A59): hardware video decoding's policy and its EGL import attributes; the V4L2 probe,
 # the EGL import and the FFmpeg glue (media/V4l2Probe.cpp, PrimeImport.cpp, HwDecodeFfmpeg.cpp)
 # need devices, EGL or FFmpeg and are not built here.

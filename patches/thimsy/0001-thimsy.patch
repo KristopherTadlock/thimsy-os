@@ -2466,10 +2466,10 @@ index 2ff1dad7970..89bb33a9256 100644
                      } else { close(fd); unlink(tmp.c_str()); }
                  }
 diff --git a/frameworks/base/cmds/gammaos-nano/Android.bp b/frameworks/base/cmds/gammaos-nano/Android.bp
-index 0f747c9a45c..e875cbcc44e 100644
+index 0f747c9a45c..87460c45227 100644
 --- a/frameworks/base/cmds/gammaos-nano/Android.bp
 +++ b/frameworks/base/cmds/gammaos-nano/Android.bp
-@@ -45,8 +45,26 @@ cc_binary {
+@@ -45,8 +45,27 @@ cc_binary {
  
      srcs: [
          "main.cpp",
@@ -2489,6 +2489,7 @@ index 0f747c9a45c..e875cbcc44e 100644
 +        "platform/firmware/Settings.cpp",  // the firmware platform's Settings: the settings dispatcher (W6-caps)
 +        "platform/firmware/Emulators.cpp", // the firmware platform's Emulators (W8-EMU)
 +        "platform/firmware/GamePause.cpp", // the firmware platform's GamePause (W28-android-pause)
++        "platform/firmware/ExternalPads.cpp", // the firmware platform's ExternalPads (W31-external-controllers)
          "NanoMenu.cpp",
 +        "NanoLaunchCommit.cpp",            // the launch handshake's writes (G7-launch-a)
          "NanoMenuDrm.cpp",
@@ -2496,7 +2497,7 @@ index 0f747c9a45c..e875cbcc44e 100644
          "NanoMenuRgbFollow.cpp",
          "NanoMenuXmb.cpp",
          "NanoMenuShaders.cpp",
-@@ -69,23 +87,32 @@ cc_binary {
+@@ -69,23 +88,32 @@ cc_binary {
          "NanoMenuPS3EmuCatalog.cpp",
          "NanoMenuPS3Folder.cpp",
          "NanoMenuFileExplorer.cpp",
@@ -2530,7 +2531,7 @@ index 0f747c9a45c..e875cbcc44e 100644
          "NanoMenuSetupWizard.cpp",
          "NanoMenuStrings.cpp",
          "NanoBtStable.cpp",
-@@ -111,13 +138,40 @@ cc_binary {
+@@ -111,13 +139,40 @@ cc_binary {
          "NanoAacDec.cpp",
          "NanoCea608.cpp",
          "NanoScraper.cpp",
@@ -2571,7 +2572,7 @@ index 0f747c9a45c..e875cbcc44e 100644
          "LibretroRunner.cpp",
          "FakeJNI.cpp",
          "DrasticRunner.cpp",
-@@ -133,6 +187,7 @@ cc_binary {
+@@ -133,6 +188,7 @@ cc_binary {
          "liba52_nano",   // AC-3 decoder (no AC-3 codec on the device)
          "libtinyxml2",   // XML DOM parser for the ES-DE theme engine (NanoEsdeTheme)
          "libnanosvg_nano",   // SVG rasterizer for ES-DE theme logos (NanoThemeEngine)
@@ -2579,7 +2580,7 @@ index 0f747c9a45c..e875cbcc44e 100644
          // Share storage + credential encoding, shared with the gammaos-sharefs daemon so a share
          // added in the menu is written exactly as the daemon expects to read it.
          "libgammaos_sharecfg",
-@@ -143,14 +198,13 @@ cc_binary {
+@@ -143,14 +199,13 @@ cc_binary {
          "jni_headers",
          "native_headers",   // <android/imagedecoder.h> + <android/bitmap.h> (photo viewer decode)
          "libgammargb_process_headers",   // shared GammaRGB colour pipeline (parity with SF sampler)
@@ -2595,7 +2596,7 @@ index 0f747c9a45c..e875cbcc44e 100644
          "libbinder_ndk",
          "libcutils",
          "liblog",
-@@ -172,21 +226,28 @@ cc_binary {
+@@ -172,21 +227,28 @@ cc_binary {
          "libandroid",   // APerformanceHint (ADPF render-thread hint session)
          "libaaudio",    // GammaEQ audio preview + music player output (AAudio)
          "libmediandk",  // music player decode: AMediaExtractor + AMediaCodec -> PCM
@@ -2628,7 +2629,7 @@ index 0f747c9a45c..e875cbcc44e 100644
          "nano_xmb_icons",
          "nano_xmb_normalmaps",
          "nano_xmb_glass",
-@@ -204,13 +265,64 @@ cc_binary {
+@@ -204,13 +266,64 @@ cc_binary {
          "nano_xmb_photoviewer",
          "nano_xmb_backgrounds",
          "nano_xmb_systemstatus",
@@ -2694,7 +2695,7 @@ index 0f747c9a45c..e875cbcc44e 100644
  // Vendored liba52 (a52dec 0.7.4, GPL-2) - AC-3 decoder. The device has no hardware
  // or software AC-3 codec, so NanoAc3 uses this to decode AC-3 audio in .ts / MKV / VOB.
  // Pure-C generic path (no SIMD / djbfft / memalign); -w because the 2002-era source
-@@ -249,6 +361,7 @@ cc_library_static {
+@@ -249,6 +362,7 @@ cc_library_static {
  // source is not clean under Soong's warning set (same treatment as liba52_nano).
  cc_library_static {
      name: "libnanosvg_nano",
@@ -2702,7 +2703,7 @@ index 0f747c9a45c..e875cbcc44e 100644
      srcs: ["nanosvg/nanosvg_impl.c"],
      local_include_dirs: ["nanosvg"],
      export_include_dirs: ["nanosvg"],
-@@ -323,14 +436,40 @@ sh_binary {
+@@ -323,14 +437,40 @@ sh_binary {
      src: "nano-pmdown.sh",
  }
  
@@ -2744,7 +2745,7 @@ index 0f747c9a45c..e875cbcc44e 100644
  // /system/etc/nano_xmb/<sub_dir>/; the renderer also checks
  // /data/system/nano_xmb/ first so assets can be pushed during development
  // without rebuilding the system image.
-@@ -340,18 +479,6 @@ prebuilt_etc {
+@@ -340,18 +480,6 @@ prebuilt_etc {
      sub_dir: "nano_xmb/fonts",
  }
  
@@ -2763,7 +2764,7 @@ index 0f747c9a45c..e875cbcc44e 100644
  // ES-DE built-in asset SVGs the theme engine falls back to when a theme does not
  // ship its own: the helpsystem button glyphs (the legend icons at the bottom of
  // every view), the per-controller badge icons, and the metadata badge icons.
-@@ -388,12 +515,6 @@ prebuilt_etc {
+@@ -388,12 +516,6 @@ prebuilt_etc {
      sub_dir: "nano_xmb/gradients",
  }
  
@@ -2776,7 +2777,7 @@ index 0f747c9a45c..e875cbcc44e 100644
  prebuilt_etc {
      name: "nano_xmb_icons",
      srcs: ["ps3xmb/icons/*.png"],
-@@ -423,7 +544,27 @@ prebuilt_etc {
+@@ -423,7 +545,27 @@ prebuilt_etc {
  // /data/system/nano_xmb/audio/ first (dev override), else this install path.
  prebuilt_etc {
      name: "nano_xmb_audio",
@@ -2805,7 +2806,7 @@ index 0f747c9a45c..e875cbcc44e 100644
      sub_dir: "nano_xmb/audio",
  }
  
-@@ -510,6 +651,13 @@ prebuilt_etc {
+@@ -510,6 +652,13 @@ prebuilt_etc {
          "ps3xmb/i18n/ar.json",
          "ps3xmb/i18n/tr.json",
          "ps3xmb/i18n/pl.json",
@@ -2819,7 +2820,7 @@ index 0f747c9a45c..e875cbcc44e 100644
      ],
      sub_dir: "gammaos-nano/i18n",
  }
-@@ -543,7 +691,12 @@ prebuilt_etc {
+@@ -543,7 +692,12 @@ prebuilt_etc {
  // first, this is the bundled fallback).
  prebuilt_etc {
      name: "nano_xmb_nds",
@@ -2833,7 +2834,7 @@ index 0f747c9a45c..e875cbcc44e 100644
      sub_dir: "nano_xmb/nds",
  }
  
-@@ -558,6 +711,32 @@ prebuilt_etc {
+@@ -558,6 +712,32 @@ prebuilt_etc {
      sub_dir: "nano_xmb/daijishou",
  }
  
@@ -2866,7 +2867,7 @@ index 0f747c9a45c..e875cbcc44e 100644
  // Source files shared with the drastic-nano binary. drastic-nano
  // reuses the DRM rendering stack, DrasticRunner lifecycle, and
  // FakeJNI shim from gammaos-nano; wrapping them in a filegroup lets
-@@ -567,11 +746,388 @@ filegroup {
+@@ -567,11 +747,388 @@ filegroup {
      name: "drastic_nano_shared_srcs",
      srcs: [
          "NanoMenuDrm.cpp",
@@ -70342,10 +70343,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..b6cf1f533c6
+index 00000000000..6d4bdea01ae
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,686 @@
+@@ -0,0 +1,719 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -70367,9 +70368,9 @@ index 00000000000..b6cf1f533c6
 +//
 +// Declared when used, not ahead: this header holds only the platform object and how it is made,
 +// installed and reached. Each interface (Display, Launcher, Audio, Volumes, Power, SystemActions,
-+// InputPolicy, Network, Boot, Capabilities with the Cap set, Settings, Emulators, and GamePause) is
-+// declared by the step that moves the code behind it, in the same commit as the move, sized to that
-+// code.
++// InputPolicy, Network, Boot, Capabilities with the Cap set, Settings, Emulators, GamePause and
++// ExternalPads) is declared by the step that moves the code behind it, in the same commit as the
++// move, sized to that code.
 +//
 +// Who may use it. drastic-nano, gammaos-nano-scrape, the host tests and the other binaries built
 +// from Nano's files never call install(). No file they compile may include this header or name
@@ -70992,6 +70993,38 @@ index 00000000000..b6cf1f533c6
 +    virtual void recover() = 0;
 +};
 +// --- end GamePause -------------------------------------------------------------------------------
++// --- ExternalPads (W31-external-controllers) -----------------------------------------------------
++// The external controllers attached now and their player numbers, for the External Controllers
++// sub-section (Quick Menu > Controller and Gamepad Settings > Controllers; OA-77 F1), and the way to
++// ask for a new number. The platform's controller service owns the numbers and applies the shared
++// rule (NanoPadMerge.h's PlayerPlan: numbers assigned once, a number another pad holds swapped); Nano
++// only shows the list and asks. Linux's talks to thimsy-padd through the store
++// (thimsy/padd_protocol.h: it reads sys.thimsy.padd.pads and the player keys, and writes a request to
++// sys.thimsy.padd.assign; platform/linux/ExternalPads.cpp). The firmware's gammapad serves no list
++// yet: available() is false until the AOSP job gives it the same list and request
++// (platform/firmware/ExternalPads.cpp, TODO.md). The host's lists nothing and records each request
++// (platform/host/FakeExternalPads.cpp). Any thread; each call reads or writes a few store keys and
++// returns at once. A request is carried out a moment later, by the service: read the list again.
++
++// One attached external controller.
++struct ExternalPad {
++    int id = -1;       // the service's handle for it, the same while it stays connected
++    std::string name;  // its name as its driver reports it ("" when the service does not say)
++    int player = 0;    // its player number; 1 when it plays together with the built-in controls
++};
++
++class ExternalPads {
++ public:
++    virtual ~ExternalPads() = default;
++    // Whether this platform's controller service lists its pads and takes requests.
++    virtual bool available() = 0;
++    // The attached external controllers, lowest player first; empty when none (or not available).
++    virtual std::vector<ExternalPad> list() = 0;
++    // Asks the service to make pad `id` player `player`. The service decides by the shared rule; a
++    // request it refuses changes nothing. False when the request could not be sent.
++    virtual bool assign(int id, int player) = 0;
++};
++// --- end ExternalPads ----------------------------------------------------------------------------
 +
 +// The platform's services, one member per G7 area. Each platform library derives from it to keep
 +// its own state, and its createPlatform() sets every member, so call sites use them untested.
@@ -71012,6 +71045,7 @@ index 00000000000..b6cf1f533c6
 +    std::unique_ptr<Settings> settings;  // W6-caps: never null once createPlatform() returns
 +    std::unique_ptr<Emulators> emulators;  // W8-EMU: never null once createPlatform() returns
 +    std::unique_ptr<GamePause> pause;  // W28-android-pause: never null once createPlatform() returns
++    std::unique_ptr<ExternalPads> pads;  // W31-external-controllers: never null once createPlatform() returns
 +};
 +
 +struct PlatformArgs {
@@ -89958,6 +89992,100 @@ index 00000000000..ebcefc933e5
 +
 +}  // namespace firmware
 +}  // namespace nanoplat
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/ExternalPads.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/ExternalPads.cpp
+new file mode 100644
+index 00000000000..59514ca53af
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/ExternalPads.cpp
+@@ -0,0 +1,53 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The firmware's external controllers (OA-77 F1; NanoPlatform.h's ExternalPads). On Android the
++// gamepad service, gammapad, owns the external pads and their numbers, and build 44's gammapad
++// neither numbers them by the shared rule (NanoPadMerge.h's PlayerPlan) nor says which pad has which
++// number, and Nano cannot tell from the input devices it opens: they are gammapad's sources, not its
++// players. So until the AOSP job (TODO.md: gammapad serves the same list and request through the same
++// shared rule, under the keys thimsy-padd uses on Linux) this platform lists nothing and takes no
++// request: available() is false, and the External Controllers sub-section shows its Merge Controllers
++// row and says the list is not available here yet.
++//
++// TODO(AOSP job, TODO.md "External Controllers on Android"): read gammapad's pads key and player keys
++// and write its request key, as platform/linux/ExternalPads.cpp does for thimsy-padd.
++
++#define LOG_TAG "GammaOSNano"
++
++#include "ExternalPads.h"
++
++#include <memory>
++#include <vector>
++
++namespace nanofirmware {
++
++namespace {
++
++class FirmwareExternalPads : public nanoplat::ExternalPads {
++ public:
++    bool available() override { return false; }
++    std::vector<nanoplat::ExternalPad> list() override { return {}; }
++    bool assign(int /*id*/, int /*player*/) override { return false; }
++};
++
++}  // namespace
++
++std::unique_ptr<nanoplat::ExternalPads> createExternalPads() {
++    return std::unique_ptr<nanoplat::ExternalPads>(new FirmwareExternalPads);
++}
++
++}  // namespace nanofirmware
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/ExternalPads.h b/frameworks/base/cmds/gammaos-nano/platform/firmware/ExternalPads.h
+new file mode 100644
+index 00000000000..dc56b9a4c14
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/ExternalPads.h
+@@ -0,0 +1,29 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The firmware's nanoplat::ExternalPads (platform/firmware/ExternalPads.cpp), made by Platform.cpp
++// (W31-external-controllers).
++#pragma once
++
++#include <memory>
++
++#include "NanoPlatform.h"
++
++namespace nanofirmware {
++
++std::unique_ptr<nanoplat::ExternalPads> createExternalPads();
++
++}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/GamePause.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/GamePause.cpp
 new file mode 100644
 index 00000000000..e0ba59c0cf4
@@ -91669,10 +91797,10 @@ index 00000000000..8e83c66bb65
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Platform.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Platform.cpp
 new file mode 100644
-index 00000000000..e44c4c38d40
+index 00000000000..ab4b912037c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Platform.cpp
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,60 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -91708,6 +91836,7 @@ index 00000000000..e44c4c38d40
 +#include "Settings.h"  // W6-caps
 +#include "Emulators.h"  // W8-EMU
 +#include "GamePause.h"  // W28-android-pause
++#include "ExternalPads.h"  // W31-external-controllers
 +
 +namespace nanofirmware {
 +std::unique_ptr<nanoplat::Audio> makeAudio();  // platform/firmware/Audio.cpp (G7-audio)
@@ -91729,6 +91858,7 @@ index 00000000000..e44c4c38d40
 +    platform->settings = nanofirmware::createSettings();  // W6-caps
 +    platform->emulators = firmware::makeEmulators();  // W8-EMU
 +    platform->pause = nanofirmware::createGamePause();  // W28-android-pause
++    platform->pads = nanofirmware::createExternalPads();  // W31-external-controllers: none listed until the AOSP job
 +    return platform;
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Power.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Power.cpp
