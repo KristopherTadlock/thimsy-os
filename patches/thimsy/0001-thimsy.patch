@@ -93609,10 +93609,10 @@ index 00000000000..0a3259bff70
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.cpp b/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.cpp
 new file mode 100644
-index 00000000000..9783d05233b
+index 00000000000..dfb3237baf9
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.cpp
-@@ -0,0 +1,442 @@
+@@ -0,0 +1,443 @@
 +// GammaOS Nano: the USB link to a computer, kept steady under a file transfer.
 +//
 +// Copies to the Cube over File Transfer (MTP) failed partway through. Three things in Nano could
@@ -93753,7 +93753,8 @@ index 00000000000..9783d05233b
 +}
 +
 +bool isMtpThread(const char* comm) {
-+    return comm && (strcmp(comm, "MtpServer") == 0 || strcmp(comm, "AsyncIO work") == 0);
++    return comm && (strcmp(comm, "MtpServer") == 0 || strcmp(comm, "AsyncIO work") == 0 ||
++                    strcmp(comm, "MtpUsbRd") == 0);
 +}
 +
 +void MtpCount::update(int pid, bool read, const std::vector<ThreadIo>& threads) {
@@ -94057,10 +94058,10 @@ index 00000000000..9783d05233b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.h b/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.h
 new file mode 100644
-index 00000000000..1f436678144
+index 00000000000..9eedc52fa8f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.h
-@@ -0,0 +1,355 @@
+@@ -0,0 +1,357 @@
 +// The USB link to a computer kept steady under a file transfer, and a dock (NanoUsbGuard.cpp has why).
 +#pragma once
 +
@@ -94161,7 +94162,9 @@ index 00000000000..1f436678144
 +// the process's own byte counts are not MTP's. MTP's data moves on two threads there: MtpServer
 +// (MtpServer.java's thread, and the event threads it starts, which keep its name) and the
 +// "AsyncIO work" thread it starts for each file (PosixAsyncIO.cpp), which reads and writes the file.
-+// The USB side goes through kernel AIO, which no count shows. Only these threads count.
++// The compat handle reads the USB bulk-out endpoint on its own "MtpUsbRd" thread (MtpUsbReadAhead.h,
++// ahead of the file writes), which counts too; "MtpEp0" (the control endpoint) does not. The USB side
++// of the AIO handle goes through kernel AIO, which no count shows. Only these threads count.
 +bool isMtpThread(const char* comm);
 +
 +// One look at a thread of the MTP host: its id, name (/proc/<pid>/task/<tid>/comm) and counts
@@ -205187,10 +205190,10 @@ index 00000000000..c730b6f931e
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoUsbGuard_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoUsbGuard_test.cpp
 new file mode 100644
-index 00000000000..a57f52c706c
+index 00000000000..fc021596eff
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoUsbGuard_test.cpp
-@@ -0,0 +1,777 @@
+@@ -0,0 +1,779 @@
 +#include <gtest/gtest.h>
 +
 +#include "NanoUsbGuard.h"
@@ -205626,6 +205629,8 @@ index 00000000000..a57f52c706c
 +TEST(UsbGuard, OnlyMtpsThreadsCount) {
 +    EXPECT_TRUE(usbguard::isMtpThread("MtpServer"));
 +    EXPECT_TRUE(usbguard::isMtpThread("AsyncIO work"));
++    EXPECT_TRUE(usbguard::isMtpThread("MtpUsbRd"));   // the compat handle's USB reads (build 45)
++    EXPECT_FALSE(usbguard::isMtpThread("MtpEp0"));   // the control endpoint: a few bytes, no data
 +    EXPECT_FALSE(usbguard::isMtpThread("FuseDaemonThrea"));   // the FUSE daemon (its name cut at 15)
 +    EXPECT_FALSE(usbguard::isMtpThread("binder:1234_2"));
 +    EXPECT_FALSE(usbguard::isMtpThread(""));

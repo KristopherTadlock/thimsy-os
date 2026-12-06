@@ -43,6 +43,9 @@ Test 44 on the RG Cube: a copy of 1500 small files to the SD card stopped after 
 - Not changed: a jam with no file open and the card idle (a host that stops answering between two files, or in SendObjectInfo) still looks like an ended transfer, which a replug-like reset cannot be told apart from by /proc alone. If a test shows that, it needs a signal from MtpServer (a counter of commands in flight).
 - To change: the `watch_.empty()` branch of `Stall::update` in NanoUsbGuard.cpp.
 
+### mtpjam-9: Nano's byte count includes the read-ahead thread
+- Found in the merge review: `usbguard::isMtpThread` (NanoUsbGuard.cpp) counted only `MtpServer` and `AsyncIO work`. The compat handle's USB reads now run on `MtpUsbRd`, so a copy to the Cube would lose the read half of its byte count (the disk writes on MtpServer still counted). `MtpUsbRd` is added; `MtpEp0` stays out (control requests only). NanoUsbGuard_test "OnlyMtpsThreadsCount" covers both.
+
 ### Checks done here
 - clang `-fsyntax-only` with the device flags and libmtp's defines and includes: MtpFfsHandle.cpp, MtpFfsCompatHandle.cpp, MtpServer.cpp, MtpDataPacket.cpp, MtpDevHandle.cpp, MtpRequestPacket.cpp and MtpFfsHandle_test.cpp, no error or warning (with `-Werror`; an unused constant was caught and removed).
 - AOSP's MtpFfsHandle_test built on the host with g++ and the tree's googletest: 54 tests pass, both handles (34 before), with ep0 as a SOCK_SEQPACKET pair and the bulk-out endpoint as one with a small send buffer (a NAKed endpoint). tests/unit/test_mtp_ep0.py runs it in slow mode.
