@@ -300,7 +300,7 @@ Android can't hand `HOME` to an app, so a function key whose `android` is `HOME`
 | Toolbox → *Anbernic Button Opens Quick Menu* off | no effect: the row shows a fixed **On** with the reason | the button goes to apps |
 
 - **Home over a game** (`PhoneWindowManager`): what a Home press over an app does in Nano mode (`nanoKillAppAndRestart`), which leaves an app with *Keep Running in Background*, or one running a foreground service, running. RetroArch and DraStic are the exception: they leave through the long-press-Back exit (Esc), so they save before closing instead of being force-stopped. Before, the hold ran quit, which also closed the game; a Home press with the button given back to apps force-stopped it with no save.
-- **Home in Nano's menus:** over a running app (the Quick Menu up over a game) the app closes to the home, as *Close Current App* does. In Nano's own menus every level, dialog, keyboard and player closes (music keeps playing, minimised), and the home shows its top: the ES-DE home, the DSi or Minima root, or on the XMB the first row of the category the home starts on (*Startup Menu*, else Game).
+- **Home in Nano's menus:** over a running app (the Quick Menu up over a game) the app closes to the home, as *Close Game* / *Close App* does. In Nano's own menus every level, dialog, keyboard and player closes (music keeps playing, minimised), and the home shows its top: the ES-DE home, the DSi or Minima root, or on the XMB the first row of the category the home starts on (*Startup Menu*, else Game).
 - **The decisions** are `devkeys::isHomeFunction`, `functionRelease` and `functionHold` (C++) and `ThimsyDeviceKeys.isHome`, `functionRelease` and `functionHold` (Java), held to the same cases (`function_release`, `function_hold` in `gammaos-nano/test/fixtures/devkeys/cases.json`).
 
 Nano maps the function button's code to the Cube's F10 as it reads it, after the button pickers (which record the raw code). The rest of its menu code then needs no change. F10 and `BUTTON_MODE` keep working there on every device, as before.
@@ -419,7 +419,18 @@ Kiosk Mode (Quick Menu, `persist.gammaos.nano.kiosk`) changes only the ES-DE hom
 - Turning Kiosk Mode on also turns *Anbernic Button Opens Quick Menu* back on, rather than refusing: Kiosk Mode is turned on from the Quick Menu, and its design relies on the button to get back there.
 - Nano treats Kiosk Mode as off while the button doesn't open the Quick Menu (`devkeys::kioskInEffect`), whatever the properties say, so an `adb setprop` or an old saved state can't lock the menus away either. Where the function button is `HOME`, the button always opens the Quick Menu, so Kiosk Mode is unaffected there.
 
-Other routes to the Quick Menu in Nano's menus, which no setting turns off: Start + Select (Universal Hotkeys, *Hotkey Combo* and Controller Bindings only affect games), and the two-finger tap on the touchscreen (unless *Touch Input* is off). Over a game, Power held raises it and a long press of Back closes the game. Universal Hotkeys off only removes the chords and the hold to quit; the Anbernic button still opens the Quick Menu.
+Other routes to the Quick Menu in Nano's menus, which no setting turns off: Start + Select (Universal Hotkeys, *Hotkey Combo* and Controller Bindings only affect games), and the two-finger tap on the touchscreen (unless *Touch Input* is off). Over a game, Power held raises it and a long press of Back closes the game. When the game holds the GPU, the CPU Quick Menu takes the press instead ([below](#when-a-game-locks-up-the-graphics-the-cpu-quick-menu)). Universal Hotkeys off only removes the chords and the hold to quit; the Anbernic button still opens the Quick Menu.
+
+### When a game locks up the graphics: the CPU Quick Menu
+
+The Quick Menu is drawn by Nano's overlay with the GPU. A game or emulator that wedges the GPU (a hung shader, a driver bug) would leave the overlay waiting behind it, so `nano-rescue`, a small resident process that never touches the GPU, watches the overlay ([README, CPU Quick Menu](README.md#cpu-quick-menu)):
+
+- **A press that gets no menu:** the function button (or Power held) asks for the Quick Menu as usual. If the overlay has drawn nothing 0.8 s later, or a GPU call of its own has been stuck for 0.75 s, or the overlay is dead, the **CPU Quick Menu** appears instead: a plain list drawn by the CPU, with the game frozen under it. Nothing extra to press.
+- **The function button held 2 s, when the system itself is stuck:** if system_server doesn't answer either (so no press raises anything), holding the function button on its own for 2 s opens the CPU Quick Menu. While system_server answers, the hold is still its own (the Quick Menu on release, Home after 3 s).
+- **Keys:** Up and Down move, **A** chooses, **B**, Back or the function button resume the game. *Close Game* / *Close App* (the first row, when a game or app has focus; selected), *Restart* and *Power Off* each ask first, with **No** selected: Left/Right or Up/Down pick, A answers.
+- **Blind close:** if SurfaceFlinger is stuck too, the menu can't appear, but it still takes keys with the same layout: **A, Right, A** closes the game (A opens *Close Game?*, Right picks Yes, A closes). A stray A, or A A, does nothing.
+- After a close the overlay normally comes back by itself; if it is still stuck 5 s later, `nano-rescue` restarts it.
+- **System Settings → CPU Quick Menu** (`persist.gammaos.nano.rescue.always`) On shows the CPU Quick Menu for every Quick Menu press, for testing it. The Applications view and the button map stay on the GPU.
 
 ### Adding a device
 
