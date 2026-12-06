@@ -20,8 +20,9 @@
 // number, and Nano cannot tell from the input devices it opens: they are gammapad's sources, not its
 // players. So until the AOSP job (TODO.md: gammapad serves the same list and request through the same
 // shared rule, under the keys thimsy-padd uses on Linux) this platform lists nothing and takes no
-// request: available() is false, and the External Controllers sub-section shows its Merge Controllers
-// row and says the list is not available here yet.
+// request: available() is false, and the External Controllers sub-section and the legacy Settings
+// tree's Gamepad > External Controllers page (OA-77; the owner's 2026-12-06 answer) show their Merge
+// Controllers row and say the list is not available here yet.
 //
 // TODO(AOSP job, TODO.md "External Controllers on Android"): read gammapad's pads key and player keys
 // and write its request key, as platform/linux/ExternalPads.cpp does for thimsy-padd.

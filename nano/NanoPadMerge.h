@@ -1,7 +1,8 @@
 // Merge Controllers and player numbers (docs/linux/controls.md 4.7 and 4.11; the owner's OA-76 Q1 and
 // OA-77): which pads are player 1, and which player every other pad is. Header only and plain C++, so
-// Nano (the External Controllers sub-section and its Merge Controllers row), thimsy-padd on Linux and
-// gammapad on Android share one rule (OA-72, OA-73), held to the same cases
+// Nano (the External Controllers sub-section, the legacy Settings tree's Gamepad > External
+// Controllers page (OA-77; the owner's 2026-12-06 answer) and their Merge Controllers row),
+// thimsy-padd on Linux and gammapad on Android share one rule (OA-72, OA-73), held to the same cases
 // (test/fixtures/players/cases.json).
 //
 // The owner (OA-76 Q1): "only the first controller is player 1 along with the built in controls. The

@@ -646,8 +646,9 @@ class GamePause {
 // --- end GamePause -------------------------------------------------------------------------------
 // --- ExternalPads (W31-external-controllers) -----------------------------------------------------
 // The external controllers attached now and their player numbers, for the External Controllers
-// sub-section (Quick Menu > Controller and Gamepad Settings > Controllers; OA-77 F1), and the way to
-// ask for a new number. The platform's controller service owns the numbers and applies the shared
+// sub-section (Quick Menu > Controller and Gamepad Settings > Controllers; OA-77 F1) and the legacy
+// Settings tree's Gamepad > External Controllers page (OA-77; the owner's 2026-12-06 answer), and the
+// way to ask for a new number. The platform's controller service owns the numbers and applies the shared
 // rule (NanoPadMerge.h's PlayerPlan: numbers assigned once, a number another pad holds swapped); Nano
 // only shows the list and asks. Linux's talks to thimsy-padd through the store
 // (thimsy/padd_protocol.h: it reads sys.thimsy.padd.pads and the player keys, and writes a request to

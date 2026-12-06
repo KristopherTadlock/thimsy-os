@@ -24,6 +24,10 @@
 namespace android {
 
 void NanoMenu::renderSettingsTree() {
+    // Gamepad > External Controllers: the list again while it is shown (as renderPs3Xmb ticks the PS3
+    // menus' extPadsTick), before the rows are drawn.
+    settingsExtPadsTick();
+
     float sf = fminf((float)mWidth / 1080.0f, (float)mHeight / 720.0f);
     if (sf < 0.5f) sf = 0.5f;
 
@@ -37,6 +41,26 @@ void NanoMenu::renderSettingsTree() {
     float footScale = 1.3f * sf;
 
     std::string breadcrumb = settingsTreeBreadcrumb();
+    // A trail wider than the screen (Gamepad > External Controllers > a controller's long name, which
+    // on the Player Number page is the only thing that says which controller it is for) drops its
+    // leading levels for "... > " so its last level shows; a last level still too wide is cut at a
+    // UTF-8 boundary with "...".
+    const float crumbW = (float)mWidth - 2.0f * pad;
+    if (measureText(breadcrumb.c_str(), titleScale) > crumbW) {
+        std::string lead, tail = breadcrumb;
+        for (size_t sep; (sep = tail.find(" > ")) != std::string::npos; ) {
+            tail.erase(0, sep + 3);
+            lead = "... > ";
+            breadcrumb = lead + tail;
+            if (measureText(breadcrumb.c_str(), titleScale) <= crumbW) break;
+        }
+        while (!tail.empty() && measureText(breadcrumb.c_str(), titleScale) > crumbW) {
+            size_t cut = tail.size() - 1;
+            while (cut > 0 && ((unsigned char)tail[cut] & 0xC0) == 0x80) cut--;   // UTF-8 boundary
+            tail.erase(cut);
+            breadcrumb = lead + tail + "...";
+        }
+    }
     drawText(breadcrumb.c_str(), pad, pad, titleScale,
              0.90f, 0.90f, 1.0f, 1.0f);
 
@@ -121,8 +145,11 @@ void NanoMenu::renderSettingsTree() {
                 break;
             }
             case SettingNodeType::kText:
-            case SettingNodeType::kInfo: {
-                std::string val = getSettingsCachedValue(nodeIdx);
+            case SettingNodeType::kInfo:
+            case SettingNodeType::kExtPadSet: {
+                // A row that carries its value (External Controllers') shows it, or nothing.
+                std::string val = node.ownValue ? node.value : getSettingsCachedValue(nodeIdx);
+                if (val.empty() && node.ownValue) break;
                 if (val.empty()) val = "-";
                 if (val.size() > 30) val = val.substr(0, 27) + "...";
                 float vw = measureText(val.c_str(), valueScale);
@@ -163,6 +190,17 @@ void NanoMenu::renderSettingsTree() {
                 float aw = measureText(arrow, rowScale);
                 drawText(arrow, rightEdge - aw, textY, rowScale,
                          0.90f, 0.55f, 0.35f, 0.8f);
+                break;
+            }
+            case SettingNodeType::kExtPad: {
+                // An attached controller: its "Player N", then the arrow to its Player Number page.
+                const char* arrow = ">";
+                float aw = measureText(arrow, rowScale);
+                drawText(arrow, rightEdge - aw, textY, rowScale,
+                         0.6f, 0.6f, 0.65f, 0.8f);
+                float vw = measureText(node.value.c_str(), valueScale);
+                drawText(node.value.c_str(), rightEdge - aw - 12.0f * sf - vw, y + rowH * 0.22f,
+                         valueScale, 0.85f, 0.85f, 0.50f, 0.90f);
                 break;
             }
             }

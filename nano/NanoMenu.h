@@ -776,6 +776,16 @@ private:
     void settingsToggleValue(int nodeIdx);
     void settingsCycleListValue(int nodeIdx, int direction);
     void settingsSetTextValue(int nodeIdx, const std::string& val);
+    // Gamepad > External Controllers (OA-77; the owner's 2026-12-06 answer): the PS3 menus' External
+    // Controllers in the tree's own form. Merge Controllers is a builder row; the controllers' rows,
+    // and a controller's Player Number page, are made from the shared list (extPadsListRows,
+    // extPadPickerRows) after the builder's nodes while the page is shown.
+    int settingsExtPadsShown() const;          // 0 not shown, 1 External Controllers, 2 Player Number
+    void settingsExtPadsBuild();               // the rows again from the list (no reading)
+    void settingsExtPadsSelect(int id, int fallback);   // the cursor on a controller's row, else on row fallback
+    void settingsExtPadOpen(int nodeIdx);      // a controller's row: its Player Number page
+    void settingsExtPadAssign(int player);     // a Player Number row: ask, back to the list
+    void settingsExtPadsTick();                // per-frame: the list again every half second while shown
 
     // Setup wizard (NanoMenuSetupWizard.cpp)
     void startSetupWizard();
@@ -3383,10 +3393,14 @@ private:
     void buildQuickDeviceSubmenu(Ps3Level& out);
     void buildQuickControllerSubmenu(Ps3Level& out);
     // External Controllers (OA-77 F1 and F3): the one sub-section Quick Menu > Controller and
-    // Gamepad Settings > Controllers both open. Its Merge Controllers row, then each attached external
-    // controller with its player number, as the platform's controller service has them
+    // Gamepad Settings > Controllers both open, and the legacy Settings tree's Gamepad > External
+    // Controllers page (the owner's 2026-12-06 answer). Its Merge Controllers row, then each attached
+    // external controller with its player number, as the platform's controller service has them
     // (NanoPlatform.h's ExternalPads); a controller's row opens the numbers it can take, and choosing
-    // one asks the service (NanoPadMerge.h's rule: a number another controller has is swapped).
+    // one asks the service (NanoPadMerge.h's rule: a number another controller has is swapped). The
+    // list, its rows' texts, the request and the checks below are the views' one copy; each view only
+    // lays the rows out its own way (buildExtPadsSubmenu and buildExtPadPicker for the PS3 menus,
+    // settingsExtPadsBuild for the Settings tree).
     struct ExtPadRow {
         int id = -1;
         std::string name;
@@ -3399,6 +3413,22 @@ private:
     std::string mExtPadName;           // and its name then (another name: another controller)
     int64_t mExtPadsReadMs = 0;        // when the list was last read or asked to change
     bool extPadsRead();                // reads the list; true when it changed
+    bool extPadsDue();                 // half a second since the last read: read again; true when it changed
+    // One row either view shows after Merge Controllers (the list) or in Player Number.
+    struct ExtPadsShownRow {
+        std::string label;             // a controller's name or "Player N"; a row that only says
+                                       // something keeps its English text (the views translate labels)
+        std::string value;             // "Player N", or the controller that has the number
+        int arg = -1;                  // the list: the controller's id; Player Number: the number;
+                                       // -1: a row that only says something
+        bool self = false;             // Player Number: the controller's own number
+        const char* desc = nullptr;    // its description, where the view shows one
+    };
+    std::vector<ExtPadsShownRow> extPadsListRows() const;
+    std::vector<ExtPadsShownRow> extPadPickerRows() const;   // for mExtPadId; none when it is not listed
+    void extPadOpen(int id);           // a controller's row: Player Number is for it now (mExtPadId, mExtPadName)
+    bool extPadListed() const;         // mExtPadId still listed, with mExtPadName
+    void extPadRequest(int player);    // ask for mExtPadId's number; the list shows the rule's answer at once
     void buildExtPadsSubmenu(Ps3Level& out);
     void buildExtPadPicker(Ps3Level& out);
     void extPadAssign(int player);     // a Player Number row: ask, show the rule's answer, back to the list
@@ -6222,6 +6252,8 @@ private:
     bool mSettingsValuesDirty;
     mutable std::mutex mSettingsValueMutex;
     std::unordered_map<int, std::string> mSettingsValueCache;
+    size_t mSettingsBuiltNodes = 0;   // the builder's nodes; External Controllers' rows follow them
+    int mSettingsExtPadsListSel = 0;  // the cursor in External Controllers when Player Number opened
 
     // Icon rendering
     void initIconTextures();
