@@ -221401,7 +221401,7 @@ new file mode 100644
 index 00000000000..abeeb3977bf
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
-@@ -0,0 +1,1374 @@
+@@ -0,0 +1,1403 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -221675,7 +221675,28 @@ index 00000000000..abeeb3977bf
 +
 +constexpr double kSplitNoise = 0.02;
 +
-+Split splitAt(const std::vector<float>& w, int lo, int hi, double first, double s) {
++// The share of a step's energy on its farther texel boundary when the scaling ramps linearly
++// across 1 + 2 * widen texels centred on the native boundary. Widen 0 is sharp bilinear's ramp,
++// exactly one texel wide: tau at most. A little more is what a real frame has (Sonic 2's rows
++// through RetroArch need 0.04 to 0.06, ramps of 1.08 to 1.12 texels), and the exact model alone
++// then rejects the true grid for the energy it puts on the far boundary.
++double farShare(double tau, double widen) {
++    if (widen <= 0.0) return std::min(tau, 1.0 - tau);
++    const double n = 1.0 + 2.0 * widen;
++    const double mid = std::clamp((1.0 + widen - tau) / n, 0.0, 1.0);
++    const double prev = std::max(0.0, widen - tau) / n;
++    const double next = std::min(1.0, (2.0 + widen - tau) / n);
++    const double a = mid - prev, b = next - mid;
++    return std::min(a, b) / std::max(a + b, 1e-9);
++}
++
++// How much wider than one texel a sharp bilinear ramp may be, per side: bestSplit takes the
++// best of these. More would let an alias grid, whose steps spread over both neighbours, pass.
++constexpr double kMaxRampWiden = 0.08;
++constexpr double kRampWidenStep = 0.02;
++
++Split splitAt(const std::vector<float>& w, int lo, int hi, double first, double s,
++              double widen = 0.0) {
 +    Split r;
 +    r.excess = r.deficit = 0.0;
 +    double excess = 0.0, deficit = 0.0, total = 0.0;
@@ -221687,7 +221708,7 @@ index 00000000000..abeeb3977bf
 +        const double tau = x - j;
 +        const double a = w[j], b = w[j + 1];
 +        const double farther = tau <= 0.5 ? b : a;
-+        const double expected = std::min(tau, 1.0 - tau) * (a + b);
++        const double expected = farShare(tau, widen) * (a + b);
 +        // Rounding noise can tip an even split by a little.
 +        excess += std::max(0.0, farther - expected - kSplitNoise * (a + b));
 +        deficit += std::max(0.0, expected - farther);
@@ -221701,23 +221722,31 @@ index 00000000000..abeeb3977bf
 +}
 +
 +// The split at the grid's origin, searched over +-0.15 texel (the comb's origin is only that
-+// close for some scales), minimising excess (bilinear) or excess + deficit (sharp bilinear).
++// close for some scales), minimising excess (bilinear) or excess + deficit (sharp bilinear,
++// which also searches the ramp's width up to kMaxRampWiden, a ramp wider than one texel).
 +Split bestSplit(const AxisProfile& p, const Span& span, const Grid& g, bool withDeficit) {
 +    Split best;
 +    best.origin = g.origin;
 +    double bestScore = 1e9;
++    const int widenSteps = g.type == GridType::Bilinear
++            ? 0
++            : static_cast<int>(std::lround(kMaxRampWiden / kRampWidenStep));
 +    for (int i = -6; i <= 6; i++) {
 +        const double o = g.origin + 0.025 * i;
-+        // Knot k is at o + (k + 1/2) s between texel centres; step k at o + k s between texel
-+        // boundaries, which are first differences j - 1 and j for boundaries j and j + 1.
-+        Split r = g.type == GridType::Bilinear
-+                ? splitAt(p.e, span.start + 1, span.end - 1, o + 0.5 * g.s - 0.5, g.s)
-+                : splitAt(p.f, span.start, span.end - 1, o - 1.0, g.s);
-+        const double score = r.excess + (withDeficit ? r.deficit : 0.0) + 1e-4 * std::abs(i);
-+        if (score < bestScore) {
-+            bestScore = score;
-+            best = r;
-+            best.origin = o;
++        for (int wi = 0; wi <= widenSteps; wi++) {
++            // Knot k is at o + (k + 1/2) s between texel centres; step k at o + k s between
++            // texel boundaries, which are first differences j - 1 and j for boundaries j and
++            // j + 1.
++            Split r = g.type == GridType::Bilinear
++                    ? splitAt(p.e, span.start + 1, span.end - 1, o + 0.5 * g.s - 0.5, g.s)
++                    : splitAt(p.f, span.start, span.end - 1, o - 1.0, g.s, kRampWidenStep * wi);
++            const double score = r.excess + (withDeficit ? r.deficit : 0.0) +
++                    1e-4 * std::abs(i) + 1e-4 * wi;
++            if (score < bestScore) {
++                bestScore = score;
++                best = r;
++                best.origin = o;
++            }
 +        }
 +    }
 +    return best;
@@ -223163,7 +223192,7 @@ new file mode 100644
 index 00000000000..fe6becd4b7f
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp
-@@ -0,0 +1,1584 @@
+@@ -0,0 +1,1619 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -223640,6 +223669,41 @@ index 00000000000..fe6becd4b7f
 +            EXPECT_EQ(fx.grid.type, typeOf(m)) << name(m) << " s=" << s;
 +            EXPECT_NE(fx.confidence, Confidence::Doubtful) << name(m) << " s=" << s;
 +        }
++    }
++}
++
++// Mixes each row with the rows above and below it by `b` each, which widens every vertical step's
++// ramp from one texel to about 1 + 2 b.
++Frame blurRows(const Frame& f, double b) {
++    Frame r = f;
++    for (int y = 1; y + 1 < f.h; y++)
++        for (int x = 0; x < f.w; x++) {
++            Rgb c;
++            c.r = static_cast<float>((1 - 2 * b) * f.get(x, y, 0) + b * (f.get(x, y - 1, 0) + f.get(x, y + 1, 0)));
++            c.g = static_cast<float>((1 - 2 * b) * f.get(x, y, 1) + b * (f.get(x, y - 1, 1) + f.get(x, y + 1, 1)));
++            c.b = static_cast<float>((1 - 2 * b) * f.get(x, y, 2) + b * (f.get(x, y - 1, 2) + f.get(x, y + 1, 2)));
++            r.set(x, y, c);
++        }
++    return r;
++}
++
++// Sonic 2 on the Cube (Genesis Plus GX 320 x 224 in RetroArch, 720 x 540): the rows' steps are
++// a little wider than one texel. The exact one-texel model put 0.018 of their energy on the far
++// boundary against a 0.010 limit and refused the true 224-row grid, so the vertical axis never
++// locked while the horizontal one did.
++TEST(ThimsyPixelGrid, SlightlySoftRowsStillLock) {
++    for (double b : {0.0, 0.04, 0.06, 0.08}) {
++        SCOPED_TRACE("row blur " + std::to_string(b));
++        const Game g = game(320, 224, Scale::Sharp);
++        PixelGridTracker t;
++        for (int i = 0; i < 6; i++) {
++            const Profiles p = profilesOf(blurRows(g.frame(31 + i), b));
++            t.push(p.x, p.y, i * kFrameNs);
++        }
++        ASSERT_TRUE(t.horizontal().locked);
++        ASSERT_TRUE(t.vertical().locked);
++        EXPECT_EQ(t.horizontal().grid.n, 320);
++        EXPECT_EQ(t.vertical().grid.n, 224);
 +    }
 +}
 +
