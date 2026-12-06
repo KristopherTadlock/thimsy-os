@@ -80,11 +80,11 @@ def main():
         # Pass A, through F16 as on the device.
         out = run(fx_profile, 720, 4, {"region": [0, 0, 720, 720]}, {"image": nearest},
                   skia.kRGBA_F16_ColorType)
-        want = np.fromfile(f"{case}/profiles.bin", dtype=np.float32).reshape(2, 4, 720)
+        want = np.fromfile(f"{case}/profiles.bin", dtype=np.float32).reshape(2, 6, 720)
         assert np.all(out[:, :, 3] == 1.0), "Pass A alpha must stay 1"
         for axis in range(2):
-            got = np.stack([out[2 * axis, :, 0], out[2 * axis, :, 1], out[2 * axis, :, 2],
-                            out[2 * axis + 1, :, 0]])
+            # E, F, spread; the red, green and blue maxima.
+            got = np.concatenate([out[2 * axis, :, 0:3].T, out[2 * axis + 1, :, 0:3].T])
             err = np.abs(got - want[axis])
             # F16 keeps about 3 significant digits.
             tol = 2e-3 * np.maximum(np.abs(want[axis]), 1.0 / 255)

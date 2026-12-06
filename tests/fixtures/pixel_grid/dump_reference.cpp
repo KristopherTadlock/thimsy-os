@@ -18,14 +18,14 @@ void dumpCase(const std::string& dir, Scale m, int nw, int nh, double crop43) {
     const Profiles pr = profilesOf(f);
     std::vector<float> prof;
     for (const AxisProfile* a : {&pr.x, &pr.y})
-        for (const std::vector<float>* v : {&a->e, &a->f, &a->maxV, &a->minV})
+        for (const std::vector<float>* v : {&a->e, &a->f, &a->range, &a->maxR, &a->maxG, &a->maxB})
             prof.insert(prof.end(), v->begin(), v->end());
     writeBin(dir + "/profiles.bin", prof);
     PixelGridTracker t;
     for (int i = 0; i < 2; i++) t.push(pr.x, pr.y, i * kFrameNs);
     ResamplePlan p;
     planResample(Affine(), Affine(), Rect{0, 0, 720, 720}, kPanel, k43, crop43, 720, 720,
-                 t.horizontal(), t.vertical(), true, &p);
+                 t.horizontal(), t.vertical(), true, true, &p);
     // Pass B on the CPU
     std::vector<float> recon(static_cast<size_t>(p.reconX.size) * p.reconY.size * 4);
     auto taps = [](const ReconAxis& r, int k) {

@@ -207,18 +207,20 @@ with nearest sampling at texel centres and accumulates:
   so 8-bit rounding noise isn't counted;
 - `F_j`: the sum of `max(0, |G_j| − 1.5/255)`, the first-difference energy at the boundary
   `j + 1`;
-- `Mx_j` and `Mn_j`: the largest and smallest value seen on the sample lines, used to find
-  bars. The maximum is used rather than the mean, so a column that is dark except for a
-  little content still counts as active.
+- `R_j`, `G_j`, `B_j`: the largest red, green and blue seen on the sample lines, and `W_j`, the
+  spread: the largest of the three channels' max − min. They are used to find bars. The
+  maximum is used rather than the mean, so a column that is dark except for a little content
+  still counts as active. They are per channel, not a brightness, so red beside blue of the
+  same brightness isn't uniform.
 
-The first row of each pair holds `(E, F, Mx, 1)` and the second `(Mn, 0, 0, 1)`. Alpha is
+The first row of each pair holds `(E, F, W, 1)` and the second `(R, G, B, 1)`. Alpha is
 always 1, so nothing is clamped by premultiplication. The two energy sums are accumulated in float
 and written divided by `R`. The SkSL is generated from `ThimsyPixelGrid`'s `Tuning`, so `R` and
 the dead zones are the ones the estimator was tuned with. The fragment for row `i` does
 the same along the vertical axis, over 96 sample columns.
 
 Cost: about 2 axes × 720 indices × 96 lines × (3 + 1) fetches ≈ 0.55 M texel fetches per
-frame for a 720 × 720 buffer (the `Mn` row reads only the centre texel).
+frame for a 720 × 720 buffer (the second row reads only the centre texel).
 
 ### 6.2 Readback
 
@@ -226,7 +228,10 @@ frame for a 720 × 720 buffer (the `Mn` row reads only the centre texel).
 profile surface into a pooled CPU buffer when the GPU is done. RenderEngine submits every
 frame, so the callback arrives within 1–2 frames. The callback hands the buffer, tagged with
 its frame number, to the estimator's queue. If the queue already holds an unprocessed frame,
-the older one is dropped. Nothing ever waits on the GPU. The queue stays one frame deep at
+the older one is dropped. Nothing ever waits on the GPU. Skia falls back to a synchronous
+`readPixels` when it can't make a GPU transfer buffer, calling back before the readback call
+returns: a callback that arrives that way, with a result or a failure, stops grid detection
+until SurfaceFlinger restarts (the texel baseline stays), so at most one frame waits. The queue stays one frame deep at
 every game frame rate: if the worker falls behind, the dropped frame holds nothing the next
 one doesn't also show.
 
@@ -236,15 +241,16 @@ The estimator is plain C++ with no Android or Skia dependency (`ThimsyPixelGrid`
 builds and runs on the host. For one axis and one frame:
 
 0. **Duplicate check.** The axis's profiles are compared with the previous analysed frame's.
-   If the in-span mean of `|ΔE| + |ΔF|` is below 2% of the mean energy, and `Mx` and `Mn` are
-   unchanged within 1/255, the frame is a **duplicate** on this axis. Per-axis matters: a
+   If the in-span mean of `|ΔE| + |ΔF|` is below 2% of the mean energy, and `R`, `G`, `B` and
+   `W` are unchanged within 1/255, the frame is a **duplicate** on this axis. Per-axis matters: a
    slow vertical scroll changes the row profile but not the column profile. A tolerance
    rather than exact equality means a fading notification or an on-screen frame counter
    doesn't make every repeated frame look new. A duplicate is still scored (steps 1–8), but
    the tracker counts it only under the decisive-frame rule (§6.4).
 1. **Active span.**
-   - An index is a **bar** if it is black (`Mx ≤ 1/255`), or uniform (`Mx − Mn ≤ 2/255`) with
-     the same value as the buffer's outermost index on that side, which covers a solid
+   - An index is a **bar** if it is black (`R`, `G` and `B` ≤ 1/255), or uniform (`W ≤ 2/255`)
+     with the same colour (each channel within 2/255) as the buffer's outermost index on that
+     side, which covers a solid
      coloured bar that runs in from the edge. Every other index is content.
    - The **measured span** `[a, b)` runs from the first to the last content index.
    - Emulator viewports are centred, so dark game content at one edge makes the bar look
@@ -346,7 +352,10 @@ LOCKED ──(locked grid bad on 2 of the last 3 distinct frames, no refinement)
          or straight to LOCKED(new grid) if the same frames already confirmed one
 LOCKED ──(a finer grid n·m coherent on 2 distinct frames)──► LOCKED(n·m, …)   (no bilinear gap)
 any ──(buffer size or transform change)──► reset, at once (no readback needed)
-LOCKED ──(span moved or resized by > 1 texel on 2 distinct frames)──► UNLOCKED
+LOCKED ──(span moved or resized on 2 distinct frames: content > 1 texel outside the lock, or
+         at least one native pixel of the lock empty at both ends)──► LOCKED(new grid) if the
+         same frames confirmed one, else LOCKED(same grid, bounds on the new span) if it still
+         fits the moved picture, else UNLOCKED
 ```
 
 - **Locking.** Two consecutive distinct frames must report the same `n` and type, with
@@ -383,6 +392,11 @@ LOCKED ──(span moved or resized by > 1 texel on 2 distinct frames)──► 
   in a row. A single bad frame (a flash, an explosion, a notification) never unlocks, so the
   picture doesn't flicker between soft and sharp. Hysteresis comes from the two thresholds
   (0.60 to lock, 0.45 to hold) and from needing 2 bad frames to drop.
+- **Span changes.** A frame whose picture moved or resized is judged on its own span, not the
+  union of the old one: the locked grid is measured there, and the candidate counter runs on
+  it, so a switch costs 2 distinct frames with no bilinear frames in between. A repeat of such
+  a frame is its second frame when the frame was decisive about the new grid, or the locked
+  grid still fits it (moving the bounds is geometry, not an estimate).
 - **Span history.** The span union resets to the current frame's span when the axis unlocks.
   It also resets when content appears outside the old union (the resolution grew). It then
   converges to the true viewport as dark edges light up. A lock records which span it was
@@ -542,8 +556,8 @@ New properties (read when they change, not every frame):
 
 | Property | Values | Purpose |
 |---|---|---|
-| `persist.gammaos.shader.crop.reconstruct` | `auto` (default) / `off` | `off` = plain bilinear on both axes, for A/B comparisons |
-| `persist.gammaos.shader.crop.debug` | bool | Log every lock change. Also publishes `sys.gammaos.shader.crop.state`, for example `x=320/2.250/bilinear y=unlocked(bob)` or `x=texel y=texel`, written only on a change. |
+| `persist.gammaos.shader.crop.reconstruct` | `auto` (default) / `off` | `off` = plain bilinear on both axes, a small buffer's texel baseline included, for A/B comparisons |
+| `persist.gammaos.shader.crop.debug` | bool | Log every lock change. Also publishes `sys.gammaos.shader.crop.state`, for example `x=320/2.250/bilinear y=unlocked(bob)` or `x=texel y=texel`, or `x=off y=off` while the layer is drawn without the filter's sharpening (reconstruction off, a transform that isn't axis-aligned), written only on a change. |
 
 This repo:
 
