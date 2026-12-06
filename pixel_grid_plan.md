@@ -670,3 +670,50 @@ This repo:
 4. Pass B and the locked-axis sharp bilinear in Pass C.
 5. SurfaceFlinger marking changes, pinned blobs, README and filter README, RetroArch comments.
 6. Perfetto budget check, then optionally the cross-fade.
+
+## 15. Changes after the first device tests (2026-12-06)
+
+**Owner decision (2026-12-06).** "Turn off grid reconstruction by default (only necessary for
+shaders that require it)" and "allow users to implement their own global shaders" on the same grid
+reconstruction, without recompiling anything. This reverses OA-75 Q3 of the Linux fork's
+`docs/linux/DECISIONS.md` ("shaders can only see the finished frame", no pixel-grid detection for
+global shaders) for Android. Linux, which only has the design (`slang-global-shaders.md`), needs the
+same decision recorded and its design changed to match (OA-72).
+
+What changed, in `patches/thimsy/0001-thimsy.patch`:
+
+- **Reconstruction is off by default** for 4:3 and 8:7 Cropped
+  (`persist.gammaos.shader.crop.reconstruct`: `off` by default, `on`; `auto` reads as on). Off, no
+  Pass A, readback or worker runs: plain bilinear. Nano's Global Shaders has a Sharpen Pixels row
+  for the two shaders.
+- **Custom presets on the game's native pixels.** A custom preset's target (OA-74's order: Nano's
+  Apply To in `persist.gammaos.shader.custom.target`, the preset's `thimsy_target` key, a
+  `#pragma thimsy_target`, else `surface`) picks the composition post-process or the game layer.
+  On the game layer the grid is always found; Pass B rebuilds every axis (native pixels where
+  locked, texels elsewhere), turned upright, and the type's chain runs on it (`applyNative`) into
+  a surface the picture's display size, which Pass C draws in the picture's place
+  (`ThimsyPixelGrid` `planNative`, `ThimsySurfaceScaler` `runCustom`, filter README). Shape
+  (`persist.gammaos.shader.custom.crop`) adds the 4:3 or 8:7 crop. Nano shows Resolution Scale
+  and Scanline Density only for Whole Screen, from `sys.gammaos.shader.custom.target_now`. The
+  menu's choice is one property cleared when a preset is chosen, not OA-74's per-preset override
+  file.
+- **Steps a little wider than one texel** (Sonic 2 on Genesis Plus GX, rows ramping over 1.08 to
+  1.12 texels) pass the steps check: it also tries ramps up to 0.08 texel wider each side, and
+  accepts a widened one only with a deficit of 0.02 at most.
+- **Review fixes**: the bob detector's history is trimmed on both axes (it grew for the whole
+  session on the horizontal one); a buffer turned a quarter has its bob detector on texel x; a
+  layer's state is forgotten only after 2 s and 120 compositions without it (a game paused behind
+  a still menu kept losing its locks); GPU objects are made again on another context (a protected
+  composition); the debug state is read and published under one lock.
+- **Vulkan chain**: a chain is made for the exact source and output of a game's native pixels and
+  made again, without compiling its passes again, when either changes; the old chain is destroyed
+  before the new one is made, as it shared the preset's LUT textures (they were destroyed under the
+  new chain on a preset reload). **GL chain**: its targets are reallocated on a size change,
+  without compiling its programs again.
+
+**Known, not changed**: a slightly soft bilinear picture (knots spread over 3 or 4 texels) locks
+the alias of its grid, `s / (s - 1)` (224 rows found as 317). The ramp-width search can't be
+applied to knots; a prior for common native sizes would be needed.
+
+**Not yet done**: an AOSP build and a test on the Cube. Nothing was compiled for Android; the
+host tests (`ThimsyPixelGrid_test.cpp`, `tests/fixtures/pixel_grid/crop_scale_test.cpp`) pass.

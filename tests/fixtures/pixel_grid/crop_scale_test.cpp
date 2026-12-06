@@ -1,11 +1,13 @@
-// ThimsySurfaceFilter.h's geometry and filter marking, on the host
-// (tests/unit/test_thimsy_pixel_grid.py), with the android-base stand-in of
-// tests/fixtures/gammapad.
+// ThimsySurfaceFilter.h's geometry and filter marking, and ThimsyShaderTarget.h's target of a
+// custom preset, on the host (tests/unit/test_thimsy_pixel_grid.py), with the android-base
+// stand-in of tests/fixtures/gammapad.
 #include <renderengine/ThimsySurfaceFilter.h>
 
 #include <gtest/gtest.h>
 
+#include <map>
 #include <sstream>
+#include <string>
 
 namespace android::renderengine {
 namespace {
@@ -76,6 +78,111 @@ TEST(ThimsyCrop, TheShaderTypeSelectsTheCrop) {
     EXPECT_TRUE(gammaShaderMode() == GammaShaderMode::Composition);
     base::SetProperty("persist.gammaos.shader.enable", "false");
     EXPECT_TRUE(gammaShaderMode() == GammaShaderMode::Off);
+}
+
+TEST(ThimsyCrop, NoneKeepsThePicture) {
+    const auto s = gammaCropScale(GammaCrop::kNone, 720.f, 720.f);
+    ASSERT_TRUE(s.has_value());
+    EXPECT_EQ(s->sx, 1.f);
+    EXPECT_EQ(s->sy, 1.f);
+}
+
+TEST(ThimsyCrop, CustomFiltersPrintTheirKind) {
+    const ThimsySurfaceFilter a{GammaCrop::kNone, 12, 100, GammaSurfaceKind::Custom};
+    const ThimsySurfaceFilter b{GammaCrop::kNone, 12, 100, GammaSurfaceKind::Crop};
+    EXPECT_TRUE(a != b);
+    std::ostringstream os;
+    PrintTo(a, &os);
+    EXPECT_EQ(os.str(),
+              "ThimsySurfaceFilter { .crop = none, .layerId = 12, .frameNumber = 100, .kind = custom }");
+}
+
+// --- A custom preset's target (slang-global-shaders.md 3.6) ---------------------------------
+
+thimsytarget::ReadFile files(const std::map<std::string, std::string>& tree) {
+    return [tree](const std::string& path, std::string* text) {
+        auto it = tree.find(path);
+        if (it == tree.end()) return false;
+        *text = it->second;
+        return true;
+    };
+}
+
+TEST(ThimsyTarget, SurfaceWhenNothingSaysOtherwise) {
+    const auto read = files({{"/p/crt.slangp", "shaders = 1\nshader0 = crt.slang\n"},
+                             {"/p/crt.slang", "#version 450\n#pragma stage fragment\n"}});
+    EXPECT_TRUE(thimsytarget::resolveTarget("", "/p/crt.slangp", read) == GammaShaderTarget::Surface);
+    EXPECT_TRUE(thimsytarget::resolveTarget("", "", read) == GammaShaderTarget::Surface);
+    EXPECT_TRUE(thimsytarget::resolveTarget("", "/p/missing.slangp", read) ==
+                GammaShaderTarget::Surface);
+}
+
+TEST(ThimsyTarget, ThePragmaInAPassOrAnInclude) {
+    const auto read = files({
+            {"/p/a.slangp", "shaders = \"2\"\nshader0 = \"one.slang\"\nshader1 = \"sub/two.slang\"\n"},
+            {"/p/one.slang", "#version 450\n"},
+            {"/p/sub/two.slang", "#include \"../common.inc\"\n"},
+            {"/p/common.inc", "  #pragma   thimsy_target   composition\n"},
+    });
+    EXPECT_TRUE(thimsytarget::resolveTarget("", "/p/a.slangp", read) ==
+                GammaShaderTarget::Composition);
+}
+
+TEST(ThimsyTarget, TheKeyBeatsThePragmaAndTheMenuBeatsBoth) {
+    const auto read = files({
+            {"/p/a.slangp", "thimsy_target = \"surface\"\nshaders = 1\nshader0 = one.slang\n"},
+            {"/p/one.slang", "#pragma thimsy_target composition\n"},
+    });
+    EXPECT_TRUE(thimsytarget::resolveTarget("", "/p/a.slangp", read) == GammaShaderTarget::Surface);
+    EXPECT_TRUE(thimsytarget::resolveTarget("composition", "/p/a.slangp", read) ==
+                GammaShaderTarget::Composition);
+    // Anything else in the menu's property is no choice.
+    EXPECT_TRUE(thimsytarget::resolveTarget("bogus", "/p/a.slangp", read) ==
+                GammaShaderTarget::Surface);
+}
+
+TEST(ThimsyTarget, ReferencesAndSharedStorage) {
+    // The outer file's key wins over the pragma; passes come from the referenced preset; /sdcard
+    // paths are read under /data/media/0.
+    const auto read = files({
+            {"/data/media/0/s/outer.slangp", "#reference \"inner/base.slangp\"\n"},
+            {"/data/media/0/s/inner/base.slangp",
+             "thimsy_target = composition\nshaders = 1\nshader0 = p.slang\n"},
+            {"/data/media/0/s/inner/p.slang", "#pragma thimsy_target surface\n"},
+    });
+    EXPECT_TRUE(thimsytarget::resolveTarget("", "/sdcard/s/outer.slangp", read) ==
+                GammaShaderTarget::Composition);
+}
+
+TEST(ThimsyTarget, ACycleOfReferencesEnds) {
+    const auto read = files({{"/p/a.slangp", "#reference \"b.slangp\"\n"},
+                             {"/p/b.slangp", "#reference \"a.slangp\"\n"}});
+    EXPECT_TRUE(thimsytarget::resolveTarget("", "/p/a.slangp", read) == GammaShaderTarget::Surface);
+}
+
+TEST(ThimsyTarget, ACustomPresetOnTheGameIsASurfaceShader) {
+    base::SetProperty("persist.gammaos.shader.enable", "true");
+    base::SetProperty("persist.gammaos.shader.type", "custom-vk");
+    base::SetProperty("persist.gammaos.shader.custom.preset", "");
+    base::SetProperty("persist.gammaos.shader.custom.target", "surface");
+    base::SetProperty("persist.gammaos.shader.custom.crop", "8x7");
+    auto shader = gammaSurfaceShader();
+    ASSERT_TRUE(shader.has_value());
+    EXPECT_TRUE(shader->kind == GammaSurfaceKind::Custom);
+    EXPECT_TRUE(shader->crop == GammaCrop::k8x7);
+    EXPECT_FALSE(gammaSurfaceCrop().has_value());
+    EXPECT_TRUE(gammaShaderMode() == GammaShaderMode::Surface);
+    EXPECT_EQ(base::GetProperty("sys.gammaos.shader.custom.target_now", ""), "surface");
+    base::SetProperty("persist.gammaos.shader.custom.target", "composition");
+    EXPECT_FALSE(gammaSurfaceShader().has_value());
+    EXPECT_TRUE(gammaShaderMode() == GammaShaderMode::Composition);
+    EXPECT_EQ(base::GetProperty("sys.gammaos.shader.custom.target_now", ""), "composition");
+    base::SetProperty("persist.gammaos.shader.custom.target", "");
+    base::SetProperty("persist.gammaos.shader.custom.crop", "");
+    shader = gammaSurfaceShader();
+    ASSERT_TRUE(shader.has_value());  // no preset says otherwise: surface
+    EXPECT_TRUE(shader->crop == GammaCrop::kNone);
+    base::SetProperty("persist.gammaos.shader.enable", "false");
 }
 
 }  // namespace

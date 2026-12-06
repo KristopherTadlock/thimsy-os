@@ -612,19 +612,21 @@ It also changes Nano:
   cut from each side and 60 pixels of black above and below. On a 1080p
   display a 4:3 picture becomes 1600 × 1200, with 60 pixels cut from the top
   and bottom and black at the sides. Every picture is scaled the same way.
-  Emulators usually scale their native frame (for example 320 × 240) to the
-  screen with bilinear filtering, which scaling again would blur twice, so the
-  shader finds the original pixel grid on each axis and rebuilds the native
-  pixels, then scales them with sharp bilinear: each pixel stays sharp, with a
-  one-pixel blend at its edges. It recognises bilinear, nearest and sharp
-  bilinear scaling from 1.5 to 8 screen pixels per native pixel, follows
-  resolution changes within a few frames, and counts a repeated frame once,
-  so 30 and 20 fps games lock as reliably as 60 fps ones. On an axis where it
-  can't find the grid (a downsampled or high resolution 3D picture, a 640-wide
-  picture, interlaced video, a menu) it uses plain bilinear, as an emulator
-  does. A small native picture that Android itself enlarges is sharpened on its
-  own pixels. `persist.gammaos.shader.crop.reconstruct=off` turns the
-  reconstruction off (plain bilinear) for comparisons, and
+  By default the picture is scaled with plain bilinear. Emulators usually scale
+  their native frame (for example 320 × 240) to the screen with bilinear
+  filtering, which scaling again blurs twice, so Global Shaders > Sharpen
+  Pixels (`persist.gammaos.shader.crop.reconstruct=on`) has the shader find
+  the original pixel grid on each axis and rebuild the native pixels, then
+  scale them with sharp bilinear: each pixel stays sharp, with a one-pixel
+  blend at its edges. It recognises bilinear, nearest and sharp bilinear
+  scaling from 1.5 to 8 screen pixels per native pixel, steps a little softer
+  than one pixel included, follows resolution changes within a few frames, and
+  counts a repeated frame once, so 30 and 20 fps games lock as reliably as 60
+  fps ones. On an axis where it can't find the grid (a downsampled or high
+  resolution 3D picture, a 640-wide picture, interlaced video, a menu) it uses
+  plain bilinear, as an emulator does. A small native picture that Android
+  itself enlarges is sharpened on its own pixels. With Sharpen Pixels off
+  (`off`, the default) no detection runs at all, and
   `persist.gammaos.shader.crop.debug=1` logs what it locks to in
   `sys.gammaos.shader.crop.state` (for example `x=320/2.250/bilinear
   y=240/2.250/bilinear`, or `x=off y=off` while the filter isn't applied). Only the game is filtered, with no extra frame copy;
@@ -660,6 +662,24 @@ It also changes Nano:
   RetroArch's copy is `rg_cube_8_7_cropped.slangp`, also used with Aspect
   Ratio set to Full; it stretches every frame to 800 × 720 (as tall as the
   output's shorter side and 10/9 as wide).
+- **Custom shaders on the game's own pixels.** A custom global shader (a
+  RetroArch `.slangp`, or a `.glslp` for Custom (GLSL)) now draws on the
+  launched game by default, not over the whole screen. The shader finds the
+  game's pixel grid, as Sharpen Pixels does, and the preset runs on the
+  game's native pixels (for example 320 × 224 for a Genesis game), the way it
+  would inside RetroArch, so CRT and LCD presets line up with the game's own
+  rows; its output fills the picture's place on the screen. On an axis where
+  the grid isn't found it gets the emulator's pixels. Global Shaders > Apply
+  To chooses Just Games (`persist.gammaos.shader.custom.target=surface`),
+  Whole Screen (`composition`, over everything, as before, where Resolution
+  Scale and Scanline Density apply) or the preset's own choice (empty, the
+  default): a preset can say where it draws with the key `thimsy_target =
+  "composition"`, or a `#pragma thimsy_target composition` line in a pass's
+  source. A new preset starts at its own choice, and Reset to Defaults
+  returns to it. On the game, Shape (`persist.gammaos.shader.custom.crop`)
+  keeps the picture as shown or crops it as 4:3 Cropped or 8:7 Cropped do.
+  SurfaceFlinger publishes the target it resolved in
+  `sys.gammaos.shader.custom.target_now`.
 - **Hotkey Combo** (Gamepad Settings → Hotkeys): Start + Select (default),
   L3 + R3, or Off. In a game the combo works like the Anbernic button for
   hotkeys (Start + Select + R1 saves), but never opens the Quick Menu, and the
