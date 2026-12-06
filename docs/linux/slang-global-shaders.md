@@ -1,21 +1,22 @@
 # RetroArch slang presets as global shaders, on Android and Linux
 
-Date: 2026-11-30, revised the same day after review, and again for the owner's Parameters sub-menu (OA-74, section 9). Status: **design only. Linux v1, tackled at the first Linux build (OA-74); not implemented, and no code is written for it** (OA-36: code is written now and compiled at the build window, but OA-74 asks for the design alone). Nothing here has been built or run. A claim not checked against a cited source is marked *(unverified)*.
+Date: 2026-11-30, revised the same day after review, and again for the owner's Parameters sub-menu (OA-74, section 9). Revised 2026-12-06 for OA-78: surface presets on the game's native pixels (7.3), and the menu's shape as Android built it (9). Status: **design only. Linux v1, tackled at the first Linux build (OA-74); not implemented, and no code is written for it** (OA-36: code is written now and compiled at the build window, but OA-74 asks for the design alone). Nothing here has been built or run. A claim not checked against a cited source is marked *(unverified)*.
 
 ## In brief
 
 - **What it does.** Any RetroArch `.slangp` preset (and a legacy `.glslp`) can be chosen as the global shader on Android and on Linux. A preset draws on the game's own picture by default (`surface`). One line in its source, `#pragma thimsy_target composition`, makes it draw over the whole screen instead. So does the preset key `thimsy_target = "composition"`.
-- **The Parameters sub-menu (OA-74).** Global Shaders > Parameters gets, for the custom preset that is on, an **Apply To** row with two options, **Just Games** (surface) and **Whole Screen** (composition), and one slider per `#pragma parameter`. Both are saved per preset in Nano's own override file, never in the preset or shader files. Reset to Defaults returns both to the preset's own. A change is a runtime input: nothing recompiles (section 9).
+- **The menu (OA-74, in the shape Android built, OA-78).** Global Shaders gets, for the custom preset that is on, an **Apply To** row: **Preset's Choice**, **Just Games** (surface) or **Whole Screen** (composition). It is one property, `persist.gammaos.shader.custom.target`, cleared when a new preset is chosen. Just Games adds a **Shape** row; Whole Screen keeps Resolution Scale and Scanline Density. Global Shaders > Parameters has one slider per `#pragma parameter`, saved per preset in Nano's own override file. Nothing is written to the preset or shader files. Reset to Defaults returns the target and the values to the preset's own. A change is a runtime input: nothing recompiles (section 9).
+- **Native pixels for surface presets (OA-78).** A preset on Just Games runs on the game's native pixels, rebuilt from the detected pixel grid, and its output is drawn at the picture's display size (7.3). 4:3 and 8:7 Cropped get the same detection behind a **Sharpen Pixels** row, off by default.
 - **Order of precedence for the target:** the menu's choice, then the preset key, then the pragma, then `surface` (3.6).
 - **How.** One compiler, `thimsy-shaderc`, turns a preset into a cached **bundle**: GLSL ES source per pass, plus a manifest that says how to bind and size everything. SPIR-V exists only inside the compiler, so no device needs Vulkan. The runners on both builds only draw what the bundle says.
-- **Where the shared code lives.** `nano/shaderc/` (the compiler), `nano/shade/ShadeBundle.h` (the bundle parser), `nano/shade/ShadeChainPlan.h` (the per-frame plan: pass sizes, formats, history and feedback, uniform values), the GL runner itself in `nano/shade/gl/` where Android can compile it (5.6), and the compile launch policy in `nano/shade/` with only spawning behind `nanoplat` (4.10). The target precedence and the per-preset override file are in `nano/shade/GlobalShaderModel.h`, and the Parameters sub-menu is in shared Nano (9.9). Each build keeps only its import and hand-back: the overlay hook on Linux, RenderEngine on Android.
-- **Phases.** Linux SL1 to SL4 at the first Linux build (Linux v1, OA-70 and OA-74); the Parameters sub-menu comes in SL3. Android SA0 to SA3 in the AOSP windows after it; the sub-menu's Apply To row comes in SA1. Section 13.
+- **Where the shared code lives.** `nano/shaderc/` (the compiler), `nano/shade/ShadeBundle.h` (the bundle parser), `nano/shade/ShadeChainPlan.h` (the per-frame plan: pass sizes, formats, history and feedback, uniform values), the GL runner itself in `nano/shade/gl/` where Android can compile it (5.6), and the compile launch policy in `nano/shade/` with only spawning behind `nanoplat` (4.10). The target precedence and the per-preset override file are in `nano/shade/GlobalShaderModel.h`, and the Parameters sub-menu is in shared Nano (9.9). The pixel-grid detector and its planning maths go in `nano/shade/PixelGrid.h` (7.3). Each build keeps only its import and hand-back: the overlay hook on Linux, RenderEngine on Android.
+- **Phases.** Linux SL1 to SL4 at the first Linux build (Linux v1, OA-70 and OA-74); the Parameters sub-menu comes in SL3. Android SA0 to SA3 in the AOSP windows after it. Android's Apply To, Shape and Sharpen Pixels rows, and surface presets on native pixels, are already written (ad08f59, OA-78), ahead of SA1. Section 13.
 - **Status.** Design only. Not implemented, no code written (OA-74).
 
 **Decisions the owner is asked to make** (section 17, each with a recommendation):
 - Q1: ship Android's composition and surface runners together;
 - Q2: leave Nano's Quick Menu unshaded under composition on Android, as on Linux;
-- Q3: **answered by OA-75**: shaders see the finished frame only; native resolution is not pursued (7.3);
+- Q3: **answered by OA-75, reversed by OA-78**: a surface preset runs on the game's native pixels, rebuilt from the detected pixel grid; native-size rendering in the emulators is still not pursued (7.3);
 - Q4: glslang and SPIRV-Cross, not rslc;
 - Q5: one Custom row;
 - Q6: border wrap by default;
@@ -26,13 +27,16 @@ Date: 2026-11-30, revised the same day after review, and again for the owner's P
 - Q11: **answered by OA-74** for the preset-level `thimsy_target` key (3.3); its `thimsy_builtin` part is still open;
 - Q12: what a surface preset does on Nano's home;
 - Q13: integer lowering, so GLES 2 games get custom presets;
-- Q14: which built-in types get the Apply To row (9.8).
+- Q14: which built-in types get the Apply To row (9.8);
+- Q15 (new, OA-78): confirm Android's Apply To shape on both builds, one property cleared on a new preset, in place of OA-74's per-preset target;
+- Q16 (new, OA-78): one C11 copy of the pixel-grid detector for both builds, with Android moving to it.
 
 **Citation keys.**
 - `P:N` is line N of `patches/thimsy/0001-thimsy.patch` on `linux` at `e431ccd`.
 - `RE:` is GammaOS's base renderengine at `https://raw.githubusercontent.com/TheGammaSqueeze/GammaOSNextDistribution-14/0bc531e2d64698316f28cedc8992ffa0e44f1a76/frameworks/native/libs/renderengine/skia/` (`filters/` for the `Gamma*` engines). `SF:` is `frameworks/native/services/surfaceflinger/` at the same commit.
 - `GS:` is `docs/linux/global-shaders.md`, `SHADE:` is `linux/src/libthimsy-shade/`, `PS3:` is `nano/NanoMenuPS3Menu.cpp` and `GSM:` is `nano/shade/GlobalShaderModel.h`, all on branch `step/w26-shaders` at `f28c533`. They are not on `linux` yet; this document's references to them hold once W26 merges.
 - `DECISIONS.md` line numbers are on `linux` at `68596c6`.
+- `AP:N` is line N of `patches/thimsy/0001-thimsy.patch` on the Android branch `claude/global-shader-locking-fix-b24c3c` at `ad08f59` (OA-78), and `PGP:` is that branch's `pixel_grid_plan.md`. Read with `git show`; nothing there is built or run on a Cube yet.
 - `PLAN:` is `global_shader_extension_plan.md`. `RA:` is RetroArch at tag `v1.22.2` (`https://raw.githubusercontent.com/libretro/RetroArch/v1.22.2/`). `SLANG:` is `https://raw.githubusercontent.com/libretro/slang-shaders/master/README.md`.
 
 ---
@@ -48,11 +52,12 @@ Date: 2026-11-30, revised the same day after review, and again for the owner's P
 - **OA-74, the paths.** Android already has both paths: `GammaShaderMode` Off/Surface/Composition (P:184372-184402) and the per-layer `ThimsySurfaceFilter`. Today the shader type picks the path (4:3 and 8:7 Cropped draw on the surface, every other type on the composition). The pragma generalises that choice from per-type to per-preset.
 - **OA-74, the Parameters sub-menu** (`DECISIONS.md`:1459-1462). The owner: "add to the design the ability to toggle the pragma directive for a shader that's turned on between surface and composite without writing to the shader file. Also the ability to add values to the input parameters of the shader. This would exist in a sub-menu of global shaders under a name that makes sense, like parameters." And: "the user will see option just games, and the other option will be whole screen." Recorded:
   - a **Parameters** sub-menu under Global Shaders, on both builds, for the shader that is on;
-  - a target row with two options, **Just Games** (surface) and **Whole Screen** (composition). It starts at what the preset declares (Just Games when nothing). A change is saved per preset as an override, never written to the shader or preset files. Reset returns it to the preset's own target;
+  - a target row with two options, **Just Games** (surface) and **Whole Screen** (composition). It starts at what the preset declares (Just Games when nothing). A change is saved per preset as an override, never written to the shader or preset files. Reset returns it to the preset's own target. *Changed by OA-78 (pending Q15):* the choice is one property, cleared on a new preset, with a third option, Preset's Choice, as Android built it (9.3);
   - a value row per `#pragma parameter` input, saved per preset, with Reset to the preset's own values;
   - **precedence for the target:** the menu's choice, then the preset key, then the pragma, then surface.
 
   This answers Q8 and Q11 (the `thimsy_target` key), and section 9 designs it.
+- **OA-78, native pixels (2026-12-06, relayed from the owner's Android global-shader session).** The owner: "Turn off grid reconstruction by default (only necessary for shaders that require it)", and users' own global shaders run on the same grid reconstruction, without recompiling anything. A surface preset runs on the game's native pixels, rebuilt from the detected pixel grid; 4:3 and 8:7 Cropped detect only with Sharpen Pixels on. This reverses OA-75 Q3's "finished frame" rule for surface presets (7.3).
 - **OA-70:** every global shader and every global-shader feature is in Linux v1.
 - **OA-72:** same behaviour on both builds. An exception is allowed only where a platform truly cannot do it, and it is recorded in `FEATURE-GAPS.md`.
 - **OA-73:** shared code through `nano/` and `nanoplat`. Tests only where they are effective.
@@ -70,9 +75,10 @@ Date: 2026-11-30, revised the same day after review, and again for the owner's P
 2. **One compiler and one bundle format**, in shared code. Their output is byte-identical on both builds for the same inputs, because both builds compile shaderc and its glslang and SPIRV-Cross from the same pinned sources with the same flags (4.1).
 3. **Thin runners.** A runner binds what the bundle tells it to bind. It never parses a preset, never reflects a shader and never compiles from slang. The per-frame logic (sizes, formats, history, feedback, uniform values, budget) is one shared planner (5.6), so the two builds cannot drift.
 4. **The pragma chooses the target per preset.** `surface` is the default. The preset key and the menu can override it (3.6). The choice is known before composition strategy is selected (PLAN section 5).
-5. **The same Parameters sub-menu in Nano on both builds,** with the target and the values saved per preset, and never written to the preset's files (9).
-6. **No CPU sync, readback or Vulkan requirement** in any runner's frame path.
+5. **The same menu in Nano on both builds,** with the values saved per preset, the target as one property (OA-78), and nothing written to the preset's files (9).
+6. **No CPU sync, readback or Vulkan requirement** in any runner's frame path. The pixel grid's readback is asynchronous and never waited on (7.3.2).
 7. **The built-in types become presets later,** with proof that they look the same.
+8. **A surface preset runs on the game's native pixels** (OA-78, 7.3), on both builds.
 
 ### Non-goals
 
@@ -80,7 +86,7 @@ Date: 2026-11-30, revised the same day after review, and again for the owner's P
 - HDR and sensor semantics from RetroArch's unreleased master (`HDRMode`, `PaperWhiteNits`, `Gyroscope` and the rest; section 4.6). They are bound as 0, and a preset that reads them still runs.
 - Subframes: `TotalSubFrames` and `CurrentSubFrame` are always 1.
 - Running a global surface preset and a global composition preset at the same time. PLAN section 5 keeps separate slots for later.
-- Per-app profiles, touch remapping through the projection, and the plan's 800x600 projection for custom presets (PLAN sections 6, 7 and 11). They stay with the cropped built-ins, and later work.
+- Per-app profiles and touch remapping through the projection (PLAN sections 6 and 11). They stay later work. The crop for custom presets (PLAN section 7) is no longer a non-goal: OA-78's Shape row gives a surface preset the 4:3 or 8:7 crop (9.2).
 - Changing RetroArch's own in-game shader pipeline. It stays independent (PLAN section 5; `GS:96-105`).
 - Shading Nano's Quick Menu on Linux. The menu stays on its own plane (`GS:120-127`).
 - Showing games a rotated (landscape) screen (OA-70).
@@ -186,8 +192,8 @@ OA-74's order of precedence names the preset key, so the key is part of the desi
 
 | | `surface` (the default) | `composition` |
 |---|---|---|
-| **Input (`Original`)** | the game's submitted image at the size it submitted, in the game's logical orientation (on Linux, the plane's source rectangle, 7.2; on Android, the layer's buffer with its crop and transform undone, 8.5) | the image the user sees: on Android the composed display; on Linux the game's whole frame as the display shows it, at the mode's size, with the bars around a plane-scaled picture included (7.2) |
-| **Output (`viewport`, `FinalViewportSize`)** | the rectangle where that image appears on the screen | the whole output (Android: the display's output surface; Linux: the whole mode, committed full screen) |
+| **Input (`Original`)** | the game's native pixels, rebuilt from the pixel grid detected in its picture, turned upright (OA-78, 7.3). On an axis that does not lock, the game's own pixels on that axis: on Linux the plane's source rectangle (7.2); on Android the layer's buffer with its crop and transform undone (8.5) | the image the user sees: on Android the composed display; on Linux the game's whole frame as the display shows it, at the mode's size, with the bars around a plane-scaled picture included (7.2) |
+| **Output (`viewport`, `FinalViewportSize`)** | the picture's size on the screen, drawn in the picture's place | the whole output (Android: the display's output surface; Linux: the whole mode, committed full screen) |
 | **Nano's Quick Menu and button map** | not shaded, on both builds | Android: shaded today (question Q2); Linux: not shaded, because the menu is on its own plane |
 | **Other Android layers (status bar, toasts, other apps)** | not shaded | shaded |
 | **Android composition cost** | forces client composition for the game's layer only (P:186872) | forces client composition of the whole display (`gammaCompositionShaderOn`, P:187018-187051) |
@@ -207,13 +213,15 @@ The effective target is the first of these that is set:
 
 | Order | Source | Where it is read | Who resolves it |
 |---|---|---|---|
-| 1 | the menu's choice: Just Games or Whole Screen (9.3) | Nano's per-preset override file (9.6) | Nano, through the shared model (9.9) |
+| 1 | the menu's choice: Just Games or Whole Screen (9.3); Preset's Choice sets none | `persist.gammaos.shader.custom.target` (OA-78; was the per-preset override file) | Nano's launch policy, through the shared model (9.9) |
 | 2 | the preset key `thimsy_target` (3.3) | the `.slangp` or `.glslp`, outermost file of a `#reference` chain | shaderc |
 | 3 | the pragma `#pragma thimsy_target` (3.1) | the sources and their includes | shaderc |
 | 4 | `surface` (OA-74) | — | shaderc |
 
 - **Two steps, one rule.** shaderc resolves orders 2 to 4 and writes the result in the bundle as the preset's own target (`target` and `target-from`, 5.2). Nano applies order 1 on top and publishes the effective target with the bundle key (4.11). Both steps call one shared function, `gs_target_resolve()` (9.9), so the order is written once.
-- **The preset's own target** is what orders 2 to 4 give. It is what the Apply To row shows when no override is saved, and what Reset to Defaults returns to (9.5).
+- **The preset's own target** is what orders 2 to 4 give. It is what the Apply To row's Preset's Choice gives, and what Reset to Defaults and a new preset return to (9.5).
+- **The resolved target is published** in `sys.gammaos.shader.custom.target_now` (`surface` or `composition`), which Nano reads to pick the rows to show (9.2). On Android SurfaceFlinger publishes it (`gammaCustomTarget`, AP:221263); on Linux the launch policy does, with the bundle key.
+- **As Android built it (OA-78).** Until shaderc reaches Android (SA1), SurfaceFlinger resolves all four orders itself from the preset file and its sources (`resolveTarget`, AP:221244), reading the file again at most once a second. That reader is lenient where 3.1 and 3.2 are strict: values are matched without case and with quotes, an unknown value is skipped, and the first pragma found wins. Once shaderc writes the bundle on Android, the strict rules apply there too and the two builds agree.
 - **The origin** of the effective target (`menu`, `preset`, `pragma` or `default`) is kept for diagnostics: Nano's log line when it publishes, and the bundle's `target-from` for orders 2 to 4.
 
 ---
@@ -605,7 +613,7 @@ The bind table removes slang knowledge from the runners, but a chain still needs
 
 These are the same keys on both builds, as `GS:241-283` lists:
 - `persist.gammaos.shader.enable`, `.type` and `.custom.preset`;
-- `.custom.res_scale` and `.custom.scanline_density`, applied as the GL chain does (`GS:233-234`). The runner does the downscale and the effect height, not the bundle.
+- `.custom.res_scale` and `.custom.scanline_density`, applied as the GL chain does (`GS:233-234`). The runner does the downscale and the effect height, not the bundle. Since OA-78 they apply only to Whole Screen: on Just Games the source is the game's native pixels, and Nano hides both rows (9.2).
 
 ### 6.2 The type values
 
@@ -620,6 +628,16 @@ All three are one engine. Nano shows one row (question Q5).
 ### 6.3 New properties
 
 Section 4.11 lists most of them: `sys.thimsy.shader.bundle`, `sys.thimsy.shader.compile`, `GammaShader/.shader_error` and `GammaShader/.shader_target` (also 9.1). The Parameters sub-menu adds the per-preset override file `GammaShader/.params/<name>.ovr` (9.1, 9.6).
+
+OA-78 adds these, with the names, values and defaults Android uses (the filters README, AP:223505-223508 and 223587; the readers at AP:221271, 221367 and 227668):
+
+| Property | Values | Meaning |
+|---|---|---|
+| `persist.gammaos.shader.custom.target` | empty (the default: Preset's Choice), `surface` (Just Games), `composition` (Whole Screen) | Apply To, order 1 of 3.6. Nano clears it when a new preset is chosen and on Reset (9.3, 9.5) |
+| `persist.gammaos.shader.custom.crop` | `none` (the default: As Shown), `4x3`, `8x7` | Shape, for a custom preset on Just Games: the crop 4:3 and 8:7 Cropped make |
+| `sys.gammaos.shader.custom.target_now` | `surface`, `composition` | the resolved target, for Nano's rows (3.6). Android: SurfaceFlinger. Linux: the launch policy |
+| `persist.gammaos.shader.crop.reconstruct` | `off` (the default), `on`; the old default `auto` reads as `on` | Sharpen Pixels, for 4:3 and 8:7 Cropped. Off: no detection, plain bilinear. A custom preset on Just Games always detects, whatever this says |
+| `persist.gammaos.shader.crop.debug` | bool | logs each lock change and publishes it in `sys.gammaos.shader.crop.state` (for example `x=320/2.250/bilinear y=unlocked(bob)`) |
 
 ---
 
@@ -656,23 +674,74 @@ History and feedback are already in the format-1 runner's design (`GS:194-198`);
 
 | Game presents | Examples | `surface` | `composition` |
 |---|---|---|---|
-| A mode-sized buffer, no plane scaling, picture and bars drawn by the game | RetroArch 1.22.2 `drm_ctx` (mode-sized GBM surface, `drmModeSetCrtc` and `drmModePageFlip`, no plane API; `RA: gfx/drivers_context/drm_ctx.c`:527-545, 829-913); SDL2 2.32.10 KMSDRM (`SDL_kmsdrmvideo.c`:1150-1169) | `Original` = the whole frame, viewport = the whole frame | **the same image as surface,** because the game already scaled to the panel itself. This is Android's RetroArch window case (`GS:158-172`) |
-| A mode-sized buffer of which only the top-left `SRC` rectangle is used, scaled by the plane to `CRTC` | SDL3 3.4.12 atomic with a window smaller than the mode (`SDL_kmsdrmvideo.c`:1736-1752) | `Original` = the `SRC` rectangle at its native size; viewport = the `CRTC` rectangle's size. The hook writes a `CRTC`-sized scanout buffer and commits `SRC` = that whole buffer at the game's `CRTC`, so the shader does the scaling | `Original` = the picture as the display would show it: a first step scales `SRC` into the `CRTC` rectangle of a **mode-sized** image, with the plane's filter (linear), and black bars around it. Viewport = the whole mode. The hook writes a mode-sized scanout buffer and commits it full screen (`SRC` = the whole buffer, `CRTC` = the whole mode). Scanline density and curvature then follow the panel, and a bezel or whole-screen curvature preset covers the bars, as on Android |
+| A mode-sized buffer, no plane scaling, picture and bars drawn by the game | RetroArch 1.22.2 `drm_ctx` (mode-sized GBM surface, `drmModeSetCrtc` and `drmModePageFlip`, no plane API; `RA: gfx/drivers_context/drm_ctx.c`:527-545, 829-913); SDL2 2.32.10 KMSDRM (`SDL_kmsdrmvideo.c`:1150-1169) | `Original` = the game's native pixels, rebuilt from the grid found in the picture inside the frame (its bars left out), or the frame's own pixels on an axis that does not lock; viewport = the picture's size in the frame, drawn in its place, with the bars copied from the frame (OA-78, 7.3) | `Original` = the whole frame, viewport = the whole frame. Before OA-78 this was the same image as surface; now surface sees the native pixels and composition the finished frame. This is Android's RetroArch window case (`GS:158-172`) |
+| A mode-sized buffer of which only the top-left `SRC` rectangle is used, scaled by the plane to `CRTC` | SDL3 3.4.12 atomic with a window smaller than the mode (`SDL_kmsdrmvideo.c`:1736-1752) | `Original` = the `SRC` rectangle's native pixels: usually the `SRC` texels themselves, since a game that lets the plane enlarge often submits its native size, where no coarser grid is found (7.3); viewport = the `CRTC` rectangle's size. The hook writes a `CRTC`-sized scanout buffer and commits `SRC` = that whole buffer at the game's `CRTC`, so the shader does the scaling | `Original` = the picture as the display would show it: a first step scales `SRC` into the `CRTC` rectangle of a **mode-sized** image, with the plane's filter (linear), and black bars around it. Viewport = the whole mode. The hook writes a mode-sized scanout buffer and commits it full screen (`SRC` = the whole buffer, `CRTC` = the whole mode). Scanline density and curvature then follow the panel, and a bezel or whole-screen curvature preset covers the bars, as on Android |
 | A buffer smaller than the mode, plane-scaled | any game using `drmModeSetPlane` with a smaller buffer | as above | as above |
 
 - **The hook change this needs.** It tracks `SRC_X/Y/W/H` and `CRTC_X/Y/W/H` on the primary plane in atomic commits (and `drmModeSetPlane`, which is not interposed today). For surface it allocates its scanout buffer at the `CRTC` size; for composition on a plane-scaled game, at the mode size. It rewrites `SRC` and `CRTC` to match.
 - **Cost.** Composition on a plane-scaled game adds the first scaling step, a single cheap pass, and runs the chain at the mode's size. It runs only while a composition preset is on (OA-69 Q12).
 - **Families whose primary plane cannot scale.** S922X's OSD1 must fill the CRTC and cannot downscale (`overlay.md`:327-342). There a game cannot present a smaller rectangle at all, so the two targets give the same image.
-- **What differs from Android.** On Linux the menu is on its own plane under either target, and there are no other layers (status bar, toasts). So for a game that scales to the panel itself, the two targets give the same image on Linux. For a plane-scaled game they differ, as on Android. The effective target (3.6) is honoured in every case; a change from the menu reaches the hook as described in 9.7. It is also read:
+- **What differs from Android.** On Linux the menu is on its own plane under either target, and there are no other layers (status bar, toasts). Before OA-78, a game that scales to the panel itself gave the same image under both targets on Linux. Now the targets differ for every game, as on Android: surface runs on the picture's native pixels, composition on the finished frame (7.3). The effective target (3.6) is honoured in every case; a change from the menu reaches the hook as described in 9.7. It is also read:
   - for the status row;
   - over Nano's home: a composition preset shades Nano's whole frame; what a surface preset does there is question Q12 (the home has no game surface).
 
-### 7.3 Native resolution: not pursued (OA-75 Q3)
+### 7.3 Native pixels for surface presets (OA-78; was OA-75 Q3, not pursued)
 
-- **The rule, on both builds:** a global shader sees the finished frame the game hands over, at whatever size the game presents it, and nothing more. The owner: "Shaders can only see the finished frame and that will have to do."
-- On Android, a surface preset sees the game's submitted buffer; on Linux, the frame the game presents (7.2). Where an emulator happens to present a smaller-than-screen buffer, that is what the shader gets; Thimsy does not try to make emulators present at native size.
-- **Not done, after research (2026-11-30):** native-size rendering through patched SDL3 or RetroArch; offering fake small display modes in the hook; RetroArch's CRT SwitchRes caught by the hook; handing presets to RetroArch's own shader system; detecting a pixel grid. No Windows tool (ShaderGlass, Magpie, Lossless Scaling, ReShade, Special K) detects native resolution either; they see the window or back buffer and fall back to a manual pixel size.
-- **What stays:** the runner follows the size of each frame it receives and rebuilds its targets when that size changes (5.6), so a game that changes resolution mid-play is handled as a size change.
+- **The rule, on both builds (OA-78).** A preset whose effective target is surface (Just Games) runs on the game's native pixels. The owner: "Turn off grid reconstruction by default (only necessary for shaders that require it)", and "allow users to implement their own global shaders" on the same grid reconstruction, without recompiling anything.
+  - The native pixels are rebuilt from the pixel grid detected in the game's picture. On an axis that does not lock (no grid, a grid under 1.5 texels per pixel, bob deinterlacing, a high internal resolution), the emulator's own pixels are used on that axis.
+  - They are turned to the picture's upright axes (the game's logical orientation, 7.4). So the preset's `SourceSize` and `OriginalSize` are the native size, and its rows run along the game's rows.
+  - The output is drawn at the picture's display size, in the picture's place. Outside the native image's area (the bars), the game's own frame shows. The Shape row (`custom.crop`, 6.3) can add the 4:3 or 8:7 crop.
+  - Composition (Whole Screen) is unchanged: it sees the finished frame.
+  - Target precedence is unchanged: OA-74's order (3.6).
+- **4:3 and 8:7 Cropped** use the same detector behind the Sharpen Pixels row, off by default (6.3). Off, they scale with plain bilinear and nothing is detected.
+- **Still not pursued** (the rest of OA-75 Q3): native-size rendering through patched SDL3 or RetroArch; fake small display modes in the hook; RetroArch's CRT SwitchRes caught by the hook; handing presets to RetroArch's own shader system. Research from 2026-11-30: no Windows tool (ShaderGlass, Magpie, Lossless Scaling, ReShade, Special K) detects native resolution; they see the window or back buffer and fall back to a manual pixel size.
+- **What stays:** the runner follows the size of each frame it receives and rebuilds its targets when that size changes (5.6). A new lock or a new native size is a size change of `Original`.
+
+#### 7.3.1 What Android built (AP:223596-223636, PGP section 15)
+
+Written in ad08f59, not built or run on a Cube yet. For a custom preset on the game layer:
+1. **Pass A** (per new buffer): one SkSL pass sums each column's and row's difference energy over 96 sample lines into a `max(w, h) x 4` F16 surface. It is read back asynchronously; nothing waits on the GPU. It always runs for a surface preset, whatever `crop.reconstruct` says.
+2. **The estimator and tracker** (`ThimsyPixelGrid`, plain C++ with no Android or Skia includes) run on a normal-priority worker thread. They find the picture's span, the grid on each axis (1.5 to 8 texels per native pixel; bilinear, nearest and sharp bilinear scaling), and lock an axis when 2 distinct frames agree.
+3. **Pass B** rebuilds every axis: the native pixels where locked, the buffer's texels where not. It turns the image upright (a buffer turned a quarter or flipped is turned back), in 8-bit RGBA.
+4. **The preset** runs on that image (`applyNative`) into a surface the picture's display size, with no Resolution Scale, Scanline Density or rotation of its own. `FrameCount` moves on with each new game frame only.
+5. **Pass C** draws the output in the picture's place, one output pixel per display pixel, and the buffer itself outside the native image's area.
+
+When the preset cannot run, the layer is drawn as 4:3 Cropped draws it with reconstruction off. Known and not changed: a slightly soft bilinear picture can lock its grid's alias, `s / (s - 1)` (224 rows found as 317; PGP section 15).
+
+#### 7.3.2 The Linux plan
+
+Linux has no pixel-grid code yet. This is the plan; it lands with SL2 and SL3 (13).
+
+**Where it runs.** In `libthimsy-shade`'s surface path inside the hook `libthimsy-plane`, at the game's flip (path S1: `overlay.md` 2A.7, `GS:80-95`), in the hook's own GLES context, before the chain:
+1. **Pass A** over the picture's source: the whole frame for a game that scales itself (the span finder leaves the bars out), the `SRC` rectangle for a plane-scaled game (7.2). It works on the buffer's own axes, as Android works on texel axes; the tracker is told when the panel is turned a quarter (`setTurned`), so the bob check watches the game's vertical axis. The target is RGBA16F, which needs float colour buffers *(unverified per GPU: `EXT_color_buffer_half_float` on Panfrost and Freedreno; SL-9)*. Without them, nothing is detected on that GPU and the preset runs on the game's own pixels, with a status note.
+2. **The readback, without waiting.** `glReadPixels` into a pixel pack buffer, then `glFenceSync`. A later flip checks the fence with `glClientWaitSync` and a timeout of 0, and maps the buffer only once it has signalled. At most 3 are in flight, as on Android. A GLES 2 context (path S2 in a GLES 2 game) has no pixel pack buffer, so nothing is detected there.
+3. **The worker.** A thread in the hook, beside its compile thread (`GS:94`), at normal priority, runs the tracker on the profile (about 23 KB at 720x720) and hands the locks to the flip thread with one atomic swap. The flip never waits for it; each frame uses the latest locks.
+4. **Pass B** rebuilds the native image upright, in the picture's logical orientation (7.4: the shader's rotation, `R_panel - R_plane`), in RGBA8.
+5. **The chain** runs on it through the shared planner (5.6): `Original` is the native image, the output is the picture's display size in logical orientation.
+6. **Pass C** draws that output into the scanout buffer in the picture's place, turned to the panel as 7.4's last pass is, and copies the game's frame outside the native image's area.
+
+The detector's state is per game. It starts over when the mode, the `SRC` rectangle or the frame size changes, as Android's per-layer state does.
+
+**What is shared (OA-73).**
+- **The detector and its maths,** in `nano/shade/PixelGrid.h` (with a `.c` if it is too large to be header-only): the profile unpack, the span, the estimator and the tracker, and the pure planning (`planResample`, `planNative`, `uprightOf`, `nativeTaps`, `sharpCoordinate`), with Android's crop geometry (`gammaCropScale`). No GL and no I/O; the clock is passed in.
+- **Its language.** `libthimsy-plane` and `libthimsy-shade` are C11 and must not bring in libstdc++ (`overlay.md` section 10, I12). `ThimsyPixelGrid` is C++17 with `std::vector` and `std::string`. So the shared copy is a C11 port that also compiles as C++, as `GlobalShaderModel.h` is, with buffers the caller owns. Android's `ThimsySurfaceScaler` then includes it in place of `ThimsyPixelGrid.cpp` (question Q16). Until Android moves, its C++ is the reference, and a host test runs both on the same fixtures and requires the same locks.
+- **Its settings,** in `GlobalShaderModel.h`: the parse rules and option lists for `crop.reconstruct`, `custom.target`, `custom.crop` and `crop.debug` (6.3), with Nano's labels (Sharpen Pixels: Off, On; Apply To: Preset's Choice, Just Games, Whole Screen; Shape: As Shown, 4:3 Cropped, 8:7 Cropped). The hook reads the keys from the store (`GS:268-279`).
+- **The row logic:** which rows Global Shaders shows for a type and a resolved target (9.2), as one pure function in the model, `gs_shader_rows()`, called by shared Nano's `buildShaderSubmenu`.
+- **Per build:** only the GPU passes (SkSL on Android, GLSL ES on Linux), the readback and the worker thread.
+
+**When it runs, and what it costs.**
+- **Only when needed:** a custom preset whose effective target is surface, while a game runs, or 4:3 or 8:7 Cropped with Sharpen Pixels on. Otherwise there is no Pass A, readback or worker, and the hook costs what it does today (OA-69 Q12). A composition preset never detects.
+- **Per new game frame** (Android's figures at 720x720, PGP section 10): Pass A about 0.55 M fetches into 2,880 tiny fragments; a readback of about 23 KB; Pass B at most about 0.3 M fetches for a 320x240 game; Pass C one fetch per output pixel. That is about one and a half extra full-screen passes of GPU work. CPU: tens of microseconds per frame while locked, about 1 ms on a little core while acquiring, on the worker. On a Mali-G31 at 640x480 *(guess: 0.5 to 1 ms of GPU time; SL-9 measures)*.
+- **Memory:** the profile target, three readback buffers and the native image (at most the frame's size), counted in the budget (7.6).
+
+**The tests.**
+- **Android's fixtures, shared.** The Android branch's `tests/fixtures/pixel_grid` (`crop_scale_test.cpp`: the crop geometry, the layer marking and the target resolver; `dump_reference.cpp`: the C++ reference frames and profiles for Passes A, B and C; `verify_sksl.py`: Android's SkSL against that reference), and the 73 host tests of `ThimsyPixelGrid_test.cpp` with their synthetic frame generator (bilinear, nearest and sharp bilinear at 1.5 to 4.5 texels per pixel, bars, offsets, interlacing, overlays, 30 and 20 fps repeats, Sonic 2's slightly soft rows).
+- They move with the detector to `nano/shade/tests/pixel_grid/` and run against the C11 copy in both builds' host suites. The Linux suite adds the GLSL ES Passes A, B and C on llvmpipe against `dump_reference`'s output (Linux's counterpart of `verify_sksl.py`), the resolver cases against `gs_target_resolve()` (12.6), and the cases of `gs_shader_rows()`. This is test 12.9.
+- On devices: check SL-9 (13).
+
+**`FEATURE-GAPS.md`.** Nothing here is impossible on Linux, so no row is added. The one case with no detection, a GLES 2 context on path S2, falls under the exception already proposed for path S2 (15, Q13); the preset still runs there, on the game's own pixels.
+
+**`global-shaders.md` follows.** On `linux-next`, its 4.3 says no detection runs for any type, and its 4.4 ports `gammaCropProjection`. Android has since replaced that with `gammaCropScale` (a fixed scale about the display's centre: 10/9 both ways for 4:3 Cropped; for 8:7 Cropped, factors from the display's largest centred 4:3 area, AP:223523-223534) and added Sharpen Pixels. Those sections, and that document's Q2 on crop sizes, are updated when the crops' Linux port is next touched (`TODO.md`).
 
 ### 7.4 Rotation
 
@@ -721,6 +790,8 @@ The format-1 budget stays (`SHADE:` and `libthimsy-plane/src/shell/shade_pass.c`
 - **for a custom type:** the effective target in `sys.thimsy.shader.bundle` (the menu's override, else the bundle's own; 3.6). If no bundle is published yet, the mode is **Off**, never a guess, so a surface preset is never drawn over the composition (PLAN section 5);
 - **Composition** for the other built-ins, until they are presets (11).
 
+*As Android built it (OA-78, ad08f59):* before bundles, SurfaceFlinger takes a custom type's target from `gammaCustomTarget()` (AP:221263), which reads `persist.gammaos.shader.custom.target` and, when that is empty, the preset itself (3.6), and publishes the result in `sys.gammaos.shader.custom.target_now`. A surface result marks the game layer as the cropped types do (`GammaSurfaceKind::Custom`, with the crop of `custom.crop`). With SA1 the target comes from `sys.thimsy.shader.bundle` as above, and SurfaceFlinger still publishes `target_now` for Nano.
+
 **Where SurfaceFlinger gets the target.** From the value of `sys.thimsy.shader.bundle` alone, `<target>:<key>` (4.11). SurfaceFlinger's main thread reads **no file** during composition: the launcher put the target in the property, in the same value as the key, so the two cannot race. Today SurfaceFlinger already re-reads its shader properties every frame (`gammaShaderMode` calls `GetProperty`), so a cached property-serial check is cheaper still. A target change, like a type change, requests a new composition and invalidates the cached composition requests (PLAN sections 5 and 11). That includes a change from the Apply To row, which republishes the property with the same key and the other target (9.7): `gammaShaderMode()` then flips between Surface and Composition, and the existing paths take over, with no new switch. `LayerSettings` equality (P:184313-184321) gains the bundle generation and the parameter generation.
 
 ### 8.3 Composition target: the GLES chain reads bundles
@@ -761,13 +832,13 @@ Most are gone already; the rest go with the engines that hold them:
 
 1. **Marking.** `thimsySurfaceFilterTarget` is gated on `gammaShaderMode() == Surface`, not on `gammaSurfaceCrop()`. The rest stays the same: the launched app from `sys.gammaos.nano.launch_app`, the exclusion list, and the layer pick (the SurfaceView first, the window for RetroArch, opaque, then largest; secure and protected layers skipped).
 2. **Drawing a custom surface preset, in the game's logical orientation** (as 7.4 does on Linux). The layer's image reaches the screen through two transforms: the buffer transform (rotation or flip in `item.textureTransform`, which RenderEngine folds into the image matrix, `RE:SkiaRenderEngine.cpp`:1031-1046) and the panel's install rotation, which the composition chain explicitly undoes (`orientIdx` and `kDihedral`, `RE:filters/GammaGLSLShaderChain.cpp`:1686-1705). Without undoing both, a scanline preset on a portrait-native panel (the 1080x1920 Snapdragon row in 14) would draw along the wrong axis. For the marked layer, RenderEngine runs `ThimsyBundleChain` with:
-   - `Original` = the layer's buffer image, cropped by the layer's source crop and **derotated and unflipped into the game's upright picture** by the inverse of the layer's full transform (buffer transform, then the display's install orientation) *(unverified: whether `texMatrix` carries a crop for SurfaceViews; checked on the Cube)*;
-   - viewport = the layer's display frame on this output, in the same logical orientation (width and height swapped under a 90 or 270 degree transform);
+   - `Original` = **the game's native pixels** (OA-78, 7.3): Pass B's image, rebuilt from the grid detected in the layer's buffer (its texels on an axis that does not lock), cropped by the layer's source crop and **derotated and unflipped into the game's upright picture** by the inverse of the layer's full transform (buffer transform, then the display's install orientation) *(unverified: whether `texMatrix` carries a crop for SurfaceViews; checked on the Cube)*. Android builds it this way (`planNative`, `uprightOf`; AP:223596-223636);
+   - viewport = the picture's display size on this output, in the same logical orientation (width and height swapped under a 90 or 270 degree transform), and the crop of the Shape row (`custom.crop`) when one is set;
    - `Rotation` = 0, as on Linux.
 
    The chain renders into a per-layer offscreen target in logical orientation. The last pass's result is then drawn over the layer's display frame with the forward transform, in place of the buffer's image shader (`RE:SkiaRenderEngine.cpp`:994-1055). With an identity transform both steps are no-ops. The derotation is the planner's (5.6), shared with Linux.
 3. **The per-layer targets** are kept per layer id and output, with the per-output state of 8.3, and advance only when the layer's buffer `frameNumber` changes. They are resized when the buffer size, the transform or the display frame changes, and freed when the layer leaves the output or the preset changes. They count against the budget (7.6).
-4. **The cropped built-ins** keep `ThimsySurfaceScaler` and `gammaCropProjection` until they are presets (11).
+4. **The cropped built-ins** keep `ThimsySurfaceScaler` until they are presets (11). Android replaced `gammaCropProjection` with `gammaCropScale` and put the grid detection behind Sharpen Pixels, off by default (OA-78, 6.3).
 5. **No global scratch surface or post-pass** while only a surface preset is on (PLAN section 5). The display is not forced to client composition (`gammaCompositionShaderOn` is false).
 6. **Protected and secure layers** are drawn unshaded, as today.
 7. **Mirror replay, captures and virtual displays** follow 8.3's rule: the last shaded result, without advancing the chain.
@@ -787,7 +858,7 @@ The `custom-vk` path in `chooseRenderEngineType` stops forcing Vulkan. "One rele
 
 ## 9. The Parameters sub-menu, shared with Nano (OA-74)
 
-OA-74 asks for two things in a sub-menu of Global Shaders, on both builds, for the shader that is on: switching the target between surface and composition without writing to the shader file, and setting the values of the shader's `#pragma parameter` inputs. Both are saved per preset. This section answers Q8 (save per preset, with Reset) and folds it in.
+OA-74 asks for two things in a sub-menu of Global Shaders, on both builds, for the shader that is on: switching the target between surface and composition without writing to the shader file, and setting the values of the shader's `#pragma parameter` inputs. This section answers Q8 (save per preset, with Reset) and folds it in. Since OA-78 it follows the shape Android built: the values are saved per preset, and the target is one property, cleared on a new preset (9.3, question Q15).
 
 ### 9.1 Files
 
@@ -798,7 +869,7 @@ OA-74 asks for two things in a sub-menu of Global Shaders, on both builds, for t
   - Android: by mtime, as the GL chain does today (`RE:filters/GammaGLSLShaderChain.cpp`:1828-1864).
 
   Values apply live as uniforms on both builds. The runner no longer truncates `.shader_params` on a new preset; Nano owns the file (9.6).
-- **`.params/<name>.ovr` (new):** the per-preset override file (9.6), written and read by Nano only.
+- **`.params/<name>.ovr` (new):** the per-preset override file (9.6), written and read by Nano only. It holds parameter values only; the target is a property since OA-78 (9.3).
 
 All of them live in `GammaShader/`, which is `/data/media/0/GammaShader` on both builds; on Linux it resolves through the path links (`GS:239`).
 
@@ -806,21 +877,24 @@ All of them live in `GammaShader/`, which is `/data/media/0/GammaShader` on both
 
 - **Global Shaders today** (`buildShaderSubmenu`, `PS3:11779-11834`): the types, with the active one starred; for a custom type, Custom Shader (the browser), Resolution Scale and Scanline Density; then **Parameters** (`QA_SHADER_PARAMS`) and Reset to Defaults. Off, an unknown type and the two cropped types show no Parameters row.
 - **Parameters today** (`buildShaderParamsSubmenu`, `PS3:11836-11869`): one row per parameter (a built-in's from the shared table, a custom preset's from `.shader_param_meta`), Blur Fill's Orientation row, and Reset to Defaults. With no preset chosen it shows "Select a custom shader first"; before the meta arrives, "Loading parameters...".
-- **The owner's sub-menu is this one.** It keeps its name, Parameters, and its place. No new level is added. For a custom preset its rows become, in order:
-  1. **Apply To**, with Just Games or Whole Screen (9.3);
-  2. one row per `#pragma parameter` (9.4);
-  3. **Reset to Defaults** (9.5).
+- **The rows, in the shape Android built (OA-78; AP:58561-58640).** The design first put Apply To inside Parameters. Android put it in Global Shaders itself, beside the rows it decides, and this design adopts that on both builds (question Q15). Nano's menu code is shared, so one shape is also the one that costs nothing to keep.
+  - **Global Shaders, for a custom type:** the types; Custom Shader (the browser); **Apply To** (9.3); then, by the resolved target, **Resolution Scale** and **Scanline Density** for Whole Screen, or **Shape** for Just Games; **Parameters**; Reset to Defaults.
+  - **Global Shaders, for 4:3 and 8:7 Cropped:** the types and **Sharpen Pixels** (Off, On; `crop.reconstruct`, 6.3). Still no Parameters row.
+  - **Parameters, for a custom preset:** one row per `#pragma parameter` (9.4), then Reset to Defaults (9.5). No level is added.
+  - **Shape** (`custom.crop`): As Shown, 4:3 Cropped or 8:7 Cropped. As Shown keeps the picture where the emulator put it; the other two stretch and crop it as those shaders do.
+  - **Which rows show** follows the resolved target: the Apply To choice when one is made, else `sys.gammaos.shader.custom.target_now`, and Just Games until that is published. An open Global Shaders list follows a change within half a second (Android checks every 500 ms in `shaderMetaTick`).
 - **For a built-in type** the rows are unchanged, and there is no Apply To row in v1 (9.8, question Q14).
-- **When the Apply To row shows.** Only when `.shader_target` exists for the current preset. Only shaderc writes it, so the row appears on a build as soon as that build runs bundles, and never on Android's old engines (before SA1), which could not honour it. No new `nanoplat` capability is needed. Nano removes `.shader_target` with the meta when a preset is picked (9.6), so a stale file never shows another preset's target.
+- **When the Apply To row shows:** for every custom type, on both builds, as Android shows it. Android resolves the target without shaderc (8.2), so the row no longer waits for `.shader_target` (the first draft hid it until shaderc ran).
 
 ### 9.3 The Apply To row (the target)
 
-- **The label is "Apply To".** The owner named the two options; the row's name is this design's choice and can change.
-- **The options, in this order:** **Just Games** (`surface`) and **Whole Screen** (`composition`), the owner's words.
-- **The chooser.** The row opens the side-panel option chooser the other option rows use (`openShaderOptChooser`, `PS3:11936-11966`). The target is not a property, so the row's spec uses a pseudo-key, `@target`, as the type row already uses `@type` (`PS3:11916`, `11951`). A choice applies when it is confirmed, not while the cursor moves: on Android each switch changes the composition path, and flipping it at every cursor step would be wasted work and flicker. Cancel leaves the target as it was.
-- **Its value.** The row shows the effective target's label. It starts at the menu's saved choice for this preset if there is one, else the preset's own target from `.shader_target`: Just Games when the preset declares nothing (OA-74).
-- **A change** is saved in the preset's override file (9.6) and republished to the runner (9.7). Nothing is written to the preset or its shaders. Choosing the preset's own target removes the override, so the row then follows the preset again.
-- **Localisation.** Nano's translations are English-keyed JSON, one file per language in `nano/ps3xmb/i18n/` (21 files today; `NanoI18n.h`), looked up with `trDyn`. The new keys are **"Apply To"**, **"Just Games"** and **"Whole Screen"**. They are added to all 21 files in the commit that adds the row. The status texts in section 10 reuse "Just Games" and "Whole Screen", so no other new key is needed for the target. *(Unverified: whether any check fails when a language file lacks a key; without one, a missing entry shows the English text.)*
+- **The label is "Apply To".** The owner named Just Games and Whole Screen; the row's name is this design's choice, kept by Android.
+- **The options, in this order:** **Preset's Choice** (empty), **Just Games** (`surface`) and **Whole Screen** (`composition`), as Android's row has them (AP:58607-58608). Preset's Choice is the first draft's "no override", now a choice the user can see.
+- **Where it is kept: one property,** `persist.gammaos.shader.custom.target` (6.3). It is not saved per preset: choosing a new preset clears it (`shaderSelectPreset`, AP:58720-58724), and so does Reset (9.5). So every preset starts at its own target. This replaces OA-74's per-preset target in the override file (question Q15).
+- **The chooser** is the side-panel option chooser the other option rows use (`QA_SHADER_OPT_MENU`, with the spec `persist.gammaos.shader.custom.target|:Preset's Choice,surface:Just Games,composition:Whole Screen|Apply To`). Since the target is a property, the `@target` pseudo-key of the first draft is not needed.
+- **Its value** is the chosen option's label; Preset's Choice when the property is empty. The rows under it follow the resolved target (9.2).
+- **A change** is written to the property and reaches the runner as 9.7 says. Nothing is written to the preset or its shaders.
+- **Localisation.** Nano's translations are English-keyed JSON, one file per language in `nano/ps3xmb/i18n/` (21 files; `NanoI18n.h`), looked up with `trDyn`. Android added **"Apply To"**, **"Preset's Choice"**, **"Just Games"**, **"Whole Screen"**, **"Shape"**, **"As Shown"** and **"Sharpen Pixels"** to all 21 files; Linux takes the same entries with the shared Nano change. The status texts in section 10 reuse "Just Games" and "Whole Screen".
 
 ### 9.4 The value rows
 
@@ -838,9 +912,9 @@ All of them live in `GammaShader/`, which is `/data/media/0/GammaShader` on both
 - **The two Reset rows do the same thing:** the one at the bottom of Parameters and the copy at the top level of Global Shaders (`PS3:11828-11833`). For a custom preset, Reset:
   1. deletes the preset's override file;
   2. empties `.shader_params`, so every value returns to the meta's `initial`, the preset's own value;
-  3. republishes `sys.thimsy.shader.bundle` with the preset's own target (9.7) if an override had changed it.
+  3. clears `persist.gammaos.shader.custom.target` (Preset's Choice), as Android's `shaderResetActive` does (AP:58481-58488), and republishes `sys.thimsy.shader.bundle` with the preset's own target (9.7) if the choice had changed it.
 - The rows then show the preset's own values and target.
-- **Resolution Scale and Scanline Density** keep their values, as today.
+- **Resolution Scale, Scanline Density and Shape** keep their values, as on Android.
 - **For a built-in,** Reset is unchanged: each menu key goes back to the table default (`shaderResetActive`, `PS3:11682-11700`).
 
 ### 9.6 Saved per preset: the override file (was question Q8)
@@ -852,23 +926,23 @@ All of them live in `GammaShader/`, which is `/data/media/0/GammaShader` on both
   ```
   thimsy-overrides 1
   preset /data/media/0/GammaShader/crt/crt-geom.slangp
-  target composition
   param CURVATURE 0.50
   param SCANLINE_WEIGHT 2.0
   ```
 
   - `preset` is the canonical path. It is checked on read; a file whose path does not match (a copied file, or a hash collision) counts as no overrides.
-  - `target` appears only when the user chose a target other than the preset's own.
+  - There is no `target` line since OA-78: the target is `persist.gammaos.shader.custom.target` (9.3). A `target` line in an older file is an unknown line and is skipped.
   - `param` lines appear only for values that differ from the preset's own, compared as text at the meta's decimals, so float noise never writes a line.
   - Unknown lines are skipped, so a later version can add items. A file whose first line is not `thimsy-overrides 1` counts as no overrides.
   - When nothing is left to save, the file is deleted.
 - **Never in the preset or shader files.** Nano writes only this file and `.shader_params`. shaderc never reads the override file (4.9).
 - **It survives a cache rebuild.** It is outside the cache (`/data/misc/thimsy/shaders/` on Android, `/storage/.cache/thimsy/shaders/` on Linux; 4.9), so eviction, a new shaderc version or a deleted cache leave it alone. It is keyed by path, not contents, so it also survives an edit of the preset. A parameter the edited preset no longer declares is ignored, and dropped at the next write.
 - **Moving or renaming the preset** gives it a new path, and so no overrides. That is accepted.
-- **On picking a preset** (`shaderSelectPreset`, `PS3:12092-12110`). Today Nano unlinks `.shader_param_meta` and `.shader_params`, so one preset's values do not leak into another. Now Nano unlinks the meta and `.shader_target`, writes `.shader_params` from the new preset's `param` lines (empty when it has none), and then starts the compile. The runner adopts the bundle and its values together, and nothing leaks.
+- **On picking a preset** (`shaderSelectPreset`, `PS3:12092-12110`). Today Nano unlinks `.shader_param_meta` and `.shader_params`, so one preset's values do not leak into another. Now Nano unlinks the meta and `.shader_target`, clears `persist.gammaos.shader.custom.target` (as Android does, AP:58720-58724), writes `.shader_params` from the new preset's `param` lines (empty when it has none), and then starts the compile. The runner adopts the bundle and its values together, and nothing leaks.
+- **Android today (ad08f59)** still clears `.shader_params` on a new preset and keeps no override file, as before this design. Per-preset values reach Android with the shared Nano change (15).
 - **At boot** with a custom preset on, the launch policy reads the override file before it publishes the bundle (4.10, 9.7).
 - **Migration.** On the first start of this version, `.shader_params` holds the current preset's values. Nano writes them into that preset's override file once, so nothing the user set is lost.
-- **Exposure on Android.** `GammaShader` is in shared storage, which any app with all-files access can write. The override file holds a target word and numbers; Nano reads it with the strict shared parser, and a bad file counts as no overrides. The target it can set is one of two values. The values reach the runner through `.shader_params`, as today. So the file adds no new exposure.
+- **Exposure on Android.** `GammaShader` is in shared storage, which any app with all-files access can write. The override file holds numbers; Nano reads it with the strict shared parser, and a bad file counts as no overrides. The values reach the runner through `.shader_params`, as today. So the file adds no new exposure.
 
 ### 9.7 How a change reaches the runner, without recompiling
 
@@ -877,9 +951,9 @@ All of them live in `GammaShader/`, which is `/data/media/0/GammaShader` on both
 | Change | Nano does | Linux | Android |
 |---|---|---|---|
 | **A value** | rewrites `.shader_params` at each slider step (atomic rename); writes the override file on confirm | the hook sees `.shader_params` change through inotify on `GammaShader/` (`GS:236`, `GS:275`) and sets the uniform at the next flip | the runner sees the new mtime (`RE:filters/GammaGLSLShaderChain.cpp`:1828-1864) and sets the uniform |
-| **The target** | writes the override file, then republishes `sys.thimsy.shader.bundle` as `<new target>:<same key>` through the shared launch policy (4.10, 4.11) | the hook sees the `sys.*` key change through inotify on the store (`GS:275`). At the next flip it re-plans for the new target: the `SRC`/`CRTC` handling and the scanout buffer's size (7.2) | SurfaceFlinger reads the property each frame (8.2). `gammaShaderMode()` flips between `Surface` and `Composition`, and the existing paths do the rest: for Surface, the game layer is marked through `thimsySurfaceFilterTarget` and the display is no longer forced to client composition (8.5); for Composition, the scratch post-pass turns on (`gammaCompositionShaderOn`, P:187018-187051) |
+| **The target** | writes `persist.gammaos.shader.custom.target`, then republishes `sys.thimsy.shader.bundle` as `<new target>:<same key>` and `sys.gammaos.shader.custom.target_now` through the shared launch policy (4.10, 4.11) | the hook sees the `sys.*` key change through inotify on the store (`GS:275`). At the next flip it re-plans for the new target: the `SRC`/`CRTC` handling and the scanout buffer's size (7.2) | SurfaceFlinger reads the property each frame (8.2; as built today, `gammaCustomTarget()` reads `custom.target` itself, AP:221263). `gammaShaderMode()` flips between `Surface` and `Composition`, and the existing paths do the rest: for Surface, the game layer is marked through `thimsySurfaceFilterTarget` and the display is no longer forced to client composition (8.5); for Composition, the scratch post-pass turns on (`gammaCompositionShaderOn`, P:187018-187051) |
 
-- **What a target change resets.** History, feedback, the pass targets and `FrameCount` start again, because `Original` and the viewport now mean something else. The values are kept.
+- **What a target change resets.** History, feedback, the pass targets and `FrameCount` start again, because `Original` and the viewport now mean something else. The values are kept. A change to Surface also starts the pixel-grid detection (7.3); a change to Composition stops it.
 - **What it does not redo.** The bundle is not reloaded. On Android, `ThimsyBundleChain` keeps its linked programs per bundle key; only the per-output state is rebuilt for the new target (8.3). On Linux, the runner's programs stay linked; only the sizes are re-planned (5.6).
 - **How fast.** A value shows within one frame of the slider step. An Apply To switch shows within two frames of the confirm. Check SL-1 measures the switch, and SL-7 both.
 - **The design supports this.** The bundle does not depend on the target (4.9); the target travels with the key in one value (4.11); both runners already draw both targets (7.2, 8.3, 8.5). The additions are Nano republishing on a menu change, and each runner treating a new target with the same key as a re-plan, not a new bundle.
@@ -888,21 +962,23 @@ All of them live in `GammaShader/`, which is `/data/media/0/GammaShader` on both
 
 - **Today the type chooses the target.** On Android, CRT Simple, LCD3x, LCD and Blur Fill draw on the composition, and 4:3 and 8:7 Cropped on the surface (8.2).
 - **Recommended: in v1, the Apply To row is for custom presets only.**
-  - CRT Simple, LCD3x and LCD get the row when they become presets in SA3 (11). They are then bundles, and the row works as for any preset, with the built-in preset's path as the override file's key. Until then, Android's built-ins are SkSL engines that run only in the composition post-pass. Making them draw on a surface would need a second engine path that SA3 removes anyway.
+  - CRT Simple, LCD3x and LCD get the row when they become presets in SA3 (11). They are then bundles, and the row works as for any preset. Until then, Android's built-ins are SkSL engines that run only in the composition post-pass. Making them draw on a surface would need a second engine path that SA3 removes anyway.
   - Blur Fill never gets it: it fills the bars around the game, and the surface target has no bars.
-  - The cropped types never get it: their target is part of their geometry (8.5 step 4; PLAN section 7), and Global Shaders shows them no Parameters row today.
+  - The cropped types never get it: their target is part of their geometry (8.5 step 4; PLAN section 7), and Global Shaders shows them no Parameters row today. Since OA-78 they get a Sharpen Pixels row instead (9.2).
 - This is question Q14.
 
 ### 9.9 The shared code (OA-73)
 
 - **`nano/shade/GlobalShaderModel.h`,** header-only C11 that also compiles as C++, beside the existing meta and values parsers (`GSM:380-490`):
-  - `gs_target` (`surface`, `composition`), with its parse and name functions, and `gs_target_options()`, the two options and their labels, like `gs_res_scale_options()` (`GSM:277`);
+  - `gs_target` (`surface`, `composition`), with its parse and name functions, and `gs_target_options()`, the three Apply To options and their labels (Preset's Choice, Just Games, Whole Screen), like `gs_res_scale_options()` (`GSM:277`);
+  - since OA-78, the parse rules and options of `custom.crop` (Shape), `crop.reconstruct` (Sharpen Pixels) and `crop.debug` (6.3), and `gs_shader_rows()`, the rows Global Shaders shows for a type and a resolved target (9.2);
   - `gs_target_resolve()`: the order of 3.6. It takes the menu value, the preset key and the pragma, each optional, and returns the target and its origin. shaderc calls it with no menu value. Nano calls it with the menu value and the bundle's own target in the slot its `target-from` names. One function, so the order is written once;
   - the `.shader_target` line's parser and formatter;
-  - the override file's parser and formatter, the rule for which lines are written, and its name from the path (the hash shared with the cache index).
-- **`nano/shade/ShadeCompile.h`,** the launch policy (4.10): it publishes `<effective target>:<key>` after a compile, at boot, and when the menu changes the target.
+  - the override file's parser and formatter (values only), the rule for which lines are written, and its name from the path (the hash shared with the cache index).
+- **`nano/shade/PixelGrid.h`** (OA-78): the detector and its planning maths, C11 (7.3.2).
+- **`nano/shade/ShadeCompile.h`,** the launch policy (4.10): it publishes `<effective target>:<key>`, and the resolved target in `sys.gammaos.shader.custom.target_now`, after a compile, at boot, and when the menu changes the target.
 - **shaderc** writes `.shader_target` with the model's formatter.
-- **Shared Nano** (`NanoMenuPS3Menu.cpp`, compiled by both builds): `buildShaderParamsSubmenu` with the Apply To row, the `@target` chooser, the slider's confirm writing the override file, `shaderResetActive` and `shaderSelectPreset`. The only per-build step is the property write, Nano's `property_set`, which both builds already provide.
+- **Shared Nano** (`NanoMenuPS3Menu.cpp`, compiled by both builds): `buildShaderSubmenu` with the Apply To, Shape and Sharpen Pixels rows (as Android has them), `buildShaderParamsSubmenu` with the value rows, the slider's confirm writing the override file, `shaderResetActive` and `shaderSelectPreset`. The only per-build step is the property write, Nano's `property_set`, which both builds already provide.
 
 ---
 
@@ -934,7 +1010,7 @@ These extend the shared `gs_status` (`nano/shade/GlobalShaderModel.h`:340-375 on
 
   They are compiled into format-2 bundles **on the Linux host build** and the bundles are checked in under `nano/shade/builtin/`, so the device never compiles them and both images ship the same bytes. AOSP copies them into the image; it needs no host glslang or SPIRV-Cross (GammaOS's `libglslang_ra` and `libspirv_cross_ra` are `vendor_available` only, not `host_supported`; `GH external/glslang/Android.bp`, `external/spirv-cross/Android.bp`:17-19). A host test recompiles the presets with the pinned shaderc and fails if the result is not byte-identical to the checked-in bundles. The alternative, building shaderc's own libraries `host_supported` on AOSP (4.1) and compiling there, stays open if checking in generated files is unwanted.
 - **Their parameters** stay the existing `persist.gammaos.shader.<type>.*` keys. Each preset carries `thimsy_builtin = "<type>"`, which shaderc writes as `builtin <type>`, and the runner binds the parameters from the shared model, as format 1 does (`SHADE:include/thimsy/shade_core.h`:201-203). So Nano's rows are unchanged. **`thimsy_builtin` is a proposal** beyond what was discussed: it is the open part of Q11, whose `thimsy_target` part OA-74 answered. shaderc accepts it only for presets under the image's built-in directory, so a user preset cannot claim a built-in's parameters.
-- **4:3 and 8:7 Cropped** stay a geometry policy (`gammaCropProjection` and the layer's on-screen rectangle; PLAN section 7) plus one surface pass. The pass becomes a `.slang` sharp-bilinear preset with the default target. The projection is not something a preset can express, because it moves where the layer appears.
+- **4:3 and 8:7 Cropped** stay a geometry policy (`gammaCropProjection`, which Android replaced with `gammaCropScale` in OA-78, and the layer's on-screen rectangle; PLAN section 7) plus one surface pass. The pass becomes a `.slang` sharp-bilinear preset with the default target. The projection is not something a preset can express, because it moves where the layer appears.
 - **One engine.** Once proven (11.2), Android's SkSL built-ins (`GammaCrtSimple` and the rest) and Linux's format-1 bundles retire. Both builds then run the same bundles.
 - **When.** Not in the first Linux build. Linux v1 keeps the format-1 built-ins W26 delivers, which already give every built-in on Linux (OA-70). Both builds convert together in SA3 (13), after 11.2's proof.
 - **The Apply To row** comes to CRT Simple, LCD3x and LCD with that conversion, if Q14 is accepted (9.8).
@@ -959,8 +1035,9 @@ Each test is here because it catches a failure that matters, at a cost that pays
 | 12.4 | **Pixel tests on llvmpipe** (EGL surfaceless, GLES 3): about 20 corpus presets chosen to cover each feature: history (motion blur), feedback, LUTs, aliases, `mipmap_input`, float, sRGB, `absolute` and `original` scales, `frame_count_mod`, `fragcoord`, `.glslp`, a composition-target preset, and a rotated input (a 90 degree transform). Each is run by the shared GL runner and planner (5.6), the code both builds run, on fixed input frames, including replayed runs that must not advance state (8.3), and compared with RetroArch 1.22.2's glcore output for the same frames on the same llvmpipe (headless RetroArch with `--max-frames` and a screenshot) *(unverified: that RetroArch's headless screenshot path works on llvmpipe; librashader's GL runtime is the second oracle)*. Plus the built-in equivalence in 11.2 | host | proves the bind table, the vertex contract, the y orientation and the filter and wrap rules against the reference implementation, the questions marked *unverified* in 4 and 5 |
 | 12.5 | **Device checks with reference captures** (section 13). The runner's debug dump (`debug.thimsy.shader.dump`) writes the chain's output for frame N; it is compared with 12.4's llvmpipe output for the same bundle and input | devices | catches driver differences (precision, formats, border clamp) that no host test sees. Run once per family and GPU, not per change |
 | 12.6 | **Target precedence table:** every combination of the menu (none, Just Games, Whole Screen), the preset key (none, surface, composition) and the pragma (none, surface, composition), 27 rows, each with the expected effective target and origin. Each row runs the file sources through shaderc's reader (as 12.1 does) and then `gs_target_resolve()` with the menu value, as Nano does | host | the order is the owner's rule (OA-74) and decides where every preset draws. A slip, such as the pragma beating the key, would be silent on every device. The table is the rule written down, and it is small |
-| 12.7 | **Override file round trip:** format, then parse, gives the same target and values; plus a missing file, a wrong first line, a `preset` path that does not match, unknown lines, a value equal to the preset's own (not written), an empty set (the file is deleted), an id the preset no longer declares, and the one-time migration from `.shader_params` | host, against `GlobalShaderModel.h` directly | the file is the only place the user's choices live; a parse slip loses them silently, and the file sits in storage other apps can write, so bad input must mean "no overrides", never a crash |
-| 12.8 | **Host scenario for the Parameters sub-menu,** a new `nano/test/host/scenarios/global_shader_parameters.jsonl` beside `global_shaders.jsonl`. It boots with a custom preset on and a fixture bundle, meta and `.shader_target` (`surface default`) in place; opens Quick Menu > Global Shaders > Parameters; picks Whole Screen, then expects `sys.thimsy.shader.bundle` to go from `surface:<key>` to `composition:<key>` with the same key, `sys.thimsy.shader.compile` unchanged (no compile), the override file holding `target composition`, and the preset's bytes unchanged; steps a slider and expects `.shader_params` and, on confirm, the override file; picks another preset and back, and expects the values and target to return; then Reset to Defaults, and expects no override file, an empty `.shader_params` and `surface:<key>` again | host (the scenario runner Nano's other scenarios use) | it drives the real shared menu code through its rows, and checks the three promises OA-74 makes: no file of the preset is written, the choice is saved per preset, and Reset returns to the preset's own. Its key sequence is a first guess until the first run's captures, as the other Global Shaders scenarios' are (`TODO(G10)`). The runner checks `persist.*` keys (`expect_persist`) and what the shade runner reads (`expect_shader`) today; this scenario also needs a `sys.*` value and a file's text in the jail, so two expectation kinds are added with it if the runner lacks them *(unverified)* |
+| 12.7 | **Override file round trip:** format, then parse, gives the same values; an older file's `target` line is skipped; plus a missing file, a wrong first line, a `preset` path that does not match, unknown lines, a value equal to the preset's own (not written), an empty set (the file is deleted), an id the preset no longer declares, and the one-time migration from `.shader_params` | host, against `GlobalShaderModel.h` directly | the file is the only place the user's choices live; a parse slip loses them silently, and the file sits in storage other apps can write, so bad input must mean "no overrides", never a crash |
+| 12.8 | **Host scenario for the Parameters sub-menu,** a new `nano/test/host/scenarios/global_shader_parameters.jsonl` beside `global_shaders.jsonl`. It boots with a custom preset on and a fixture bundle, meta and `.shader_target` (`surface default`) in place; opens Quick Menu > Global Shaders; sees Shape and no Resolution Scale; picks Whole Screen on Apply To, then expects `persist.gammaos.shader.custom.target` = `composition`, `sys.thimsy.shader.bundle` to go from `surface:<key>` to `composition:<key>` with the same key, `sys.thimsy.shader.compile` unchanged (no compile), Resolution Scale and Scanline Density in place of Shape, and the preset's bytes unchanged; opens Parameters, steps a slider and expects `.shader_params` and, on confirm, the override file; picks another preset and back, and expects the values to return and Apply To at Preset's Choice (the property empty, OA-78); then Whole Screen again and Reset to Defaults, and expects no override file, an empty `.shader_params`, the property empty and `surface:<key>` again | host (the scenario runner Nano's other scenarios use) | it drives the real shared menu code through its rows, and checks the promises OA-74 and OA-78 make: no file of the preset is written, the values are saved per preset, a new preset starts at its own target, the rows follow the target, and Reset returns to the preset's own. Its key sequence is a first guess until the first run's captures, as the other Global Shaders scenarios' are (`TODO(G10)`). The runner checks `persist.*` keys (`expect_persist`) and what the shade runner reads (`expect_shader`) today; this scenario also needs a `sys.*` value and a file's text in the jail, so two expectation kinds are added with it if the runner lacks them *(unverified)* |
+| 12.9 | **Pixel grid (OA-78, 7.3.2):** Android's `ThimsyPixelGrid_test.cpp` cases and generator and its `tests/fixtures/pixel_grid` fixtures, moved to `nano/shade/tests/pixel_grid/`, run against the shared C11 detector; while Android keeps its C++ copy, both run on the same frames and must give the same locks. On Linux, the GLSL ES Passes A, B and C on llvmpipe against `dump_reference`'s output, and the cases of `gs_shader_rows()` (which rows show for each type and target) | host | the detector decides every surface preset's input and Sharpen Pixels. Its rules are pure and have many edge cases (aliases, bars, bob, repeats), which synthetic frames reach and devices rarely do. The reference dump ties each build's GPU passes to one C reference |
 
 **Not written,** because they would only restate code or mock the thing under test:
 - unit tests of the GL runners against a mocked GL;
@@ -983,8 +1060,8 @@ These extend `GS:376-400`'s SH3 and replace its slang details.
 | Phase | Work | Done when |
 |---|---|---|
 | **SL1** | `nano/shaderc/` (preprocess, pragma, `#reference`, semantics, glslang and SPIRV-Cross built with exceptions, the ES 3.10 retry, LUT decode, cache and index, status, `.shader_target`); `nano/shade/ShadeBundle.h` format 2, moved from `manifest.c`; `gs_target_resolve()` in `GlobalShaderModel.h` (3.6); Buildroot recipes for glslang and SPIRV-Cross; tests 12.1 to 12.3 and 12.6 | the corpus list is committed and passes; the fuzzer has run for one hour clean |
-| **SL2** | the GL runner moved to `nano/shade/gl/` with format 2: bind table, bare preamble, `quad01`, the formats and their fallbacks, border wrap, `original` scale, the new limits; `nano/shade/ShadeChainPlan.h` (5.6); the hook's `SRC`/`CRTC` handling for both targets (7.2); test 12.4 | the pixel tests pass on llvmpipe |
-| **SL3** | the shared launch policy `nano/shade/ShadeCompile.h` and the Linux `nanoplat` spawn through `thimsy-session` (sandbox, limits, properties); Nano: one Custom row, the target info, the new status values; **the Parameters sub-menu** (9): the Apply To row, the value rows saved per preset, Reset, the override file and its migration, the three new localisation keys in every language file; the override file in `GlobalShaderModel.h`; tests 12.7 and 12.8; `Cap::CustomShaders` true | the host scenario with a custom preset passes, and 12.8 passes; the overlay over a game shows the parameters, and Apply To switches a plane-scaled game between the targets without a compile |
+| **SL2** | the GL runner moved to `nano/shade/gl/` with format 2: bind table, bare preamble, `quad01`, the formats and their fallbacks, border wrap, `original` scale, the new limits; `nano/shade/ShadeChainPlan.h` (5.6); the hook's `SRC`/`CRTC` handling for both targets (7.2); the pixel grid for surface presets and Sharpen Pixels (7.3.2): `nano/shade/PixelGrid.h`, Passes A, B and C in GLSL ES, the non-blocking readback and the worker; tests 12.4 and 12.9 | the pixel tests pass on llvmpipe |
+| **SL3** | the shared launch policy `nano/shade/ShadeCompile.h` and the Linux `nanoplat` spawn through `thimsy-session` (sandbox, limits, properties); Nano: one Custom row, the target info, the new status values; **the menu** (9): the Apply To row (one property, cleared on a new preset), Shape, Sharpen Pixels and `gs_shader_rows()`, the value rows saved per preset, Reset, the override file and its migration, Android's seven localisation keys in every language file; the override file in `GlobalShaderModel.h`; tests 12.7 and 12.8; `Cap::CustomShaders` true | the host scenario with a custom preset passes, and 12.8 passes; the overlay over a game shows the parameters, and Apply To switches a plane-scaled game between the targets without a compile |
 | **SL4** | device checks (13, below) on the ARC, then each family with O6 | the checks pass, and the compatibility list is published |
 
 **The built-ins on Linux.** Linux v1 keeps W26's format-1 built-ins (CRT Simple, LCD3x, LCD, Blur Fill and the cropped types), which meet OA-70 on their own. They become presets with SA3, on both builds at once, after 11.2's proof.
@@ -994,7 +1071,7 @@ These extend `GS:376-400`'s SH3 and replace its slang details.
 | Phase | Work | Window |
 |---|---|---|
 | **SA0** | per-device RenderEngine check: `getprop sys.gammaos.renderengine.active`, `sys.gammaos.renderengine.vk_ok`, `persist.gammaos.renderengine.backend`, `debug.renderengine.backend` on the RG Cube (Mali-G57), a T618 device, Helio G99, a Dimensity and a Snapdragon device, with each type set; any persisted `skiavk` counts as Vulkan (4.8) | no build needed; before SA1 |
-| **SA1** | `thimsy-shaderc` as an AOSP `cc_binary` with its own glslang and SPIRV-Cross (4.1), run as the `thimsy_shaderc` init service in its memory cgroup (4.10); the shared launch policy with the Android `nanoplat` spawn; the property carries the effective target (8.2), and a target change on the same key re-plans without reloading (9.7); **the Parameters sub-menu's Apply To row** goes live on Android here, since `.shader_target` first appears with shaderc (9.2); `ThimsyBundleChain` around the shared runner (5.6) for composition (8.3), with per-output state, the frame rules and the capture rule; the **surface runner** (8.5, multi-pass, transforms undone, excluded from flattening); `custom-vk` stops forcing Vulkan; status for every custom type | the first AOSP window after the first Linux build. Composition and surface ship together (question Q1) |
+| **SA1** | `thimsy-shaderc` as an AOSP `cc_binary` with its own glslang and SPIRV-Cross (4.1), run as the `thimsy_shaderc` init service in its memory cgroup (4.10); the shared launch policy with the Android `nanoplat` spawn; the property carries the effective target (8.2), and a target change on the same key re-plans without reloading (9.7); the Apply To row, already written in ad08f59 (OA-78), switches from SurfaceFlinger's own resolver to the bundle's target (8.2); `ThimsyBundleChain` around the shared runner (5.6) for composition (8.3), with per-output state, the frame rules and the capture rule; the **surface runner** (8.5, multi-pass, transforms undone, excluded from flattening); `custom-vk` stops forcing Vulkan; status for every custom type | the first AOSP window after the first Linux build. Composition and surface ship together (question Q1) |
 | **SA2** | Vulkan RenderEngine support by 4.8's route, **only if SA0 found a device that needs it** | the next window |
 | **SA3** | built-ins as presets on both builds (11), after 11.2's proof; the old engines retire (8.6; the Vulkan chain only after SA0, and after SA2 where SA0 found a device) | the window after SA1 has shipped for one release |
 
@@ -1004,14 +1081,15 @@ These extend `GS:402-418`.
 
 | Check | What | Pass |
 |---|---|---|
-| **SL-1** target routing | On the Cube: a pragma-less preset, the same preset with `#pragma thimsy_target composition`, the same preset with the preset key `thimsy_target = "composition"` over a `surface` pragma, and the pragma-less preset switched to Whole Screen and back on the Apply To row, each with the Quick Menu open. Then, with a history or feedback preset (motion blur) on each target: a screenshot, Nano's frozen frame, `screenrecord`, and the status bar animating over a paused game. Then the same on a portrait-native panel (a 1080x1920 Snapdragon device) | surface leaves the menu and status bar unshaded and does not force display client composition (`dumpsys SurfaceFlinger`); composition shades the whole screen. Captures show what the panel shows; `FrameCount`, history and feedback advance only with new game frames (a paused game's motion blur stays still); no target is resized each frame. On the portrait panel, scanlines run along the game's own rows on both targets. On Linux, a game that scales to the panel itself gives the same image on both targets. The key beats the pragma. An Apply To switch takes effect within two frames, with no `compiling` status and no change to the preset's files |
+| **SL-1** target routing | On the Cube: a pragma-less preset, the same preset with `#pragma thimsy_target composition`, the same preset with the preset key `thimsy_target = "composition"` over a `surface` pragma, and the pragma-less preset switched to Whole Screen and back on the Apply To row, each with the Quick Menu open. Then, with a history or feedback preset (motion blur) on each target: a screenshot, Nano's frozen frame, `screenrecord`, and the status bar animating over a paused game. Then the same on a portrait-native panel (a 1080x1920 Snapdragon device) | surface leaves the menu and status bar unshaded and does not force display client composition (`dumpsys SurfaceFlinger`); composition shades the whole screen. Captures show what the panel shows; `FrameCount`, history and feedback advance only with new game frames (a paused game's motion blur stays still); no target is resized each frame. On the portrait panel, scanlines run along the game's own rows on both targets. On Linux, a game that scales to the panel itself gives the native-pixel picture on surface and the finished frame on composition (OA-78). The key beats the pragma. An Apply To switch takes effect within two frames, with no `compiling` status and no change to the preset's files |
 | **SL-2** features | 12.4's preset list, captured through the debug dump on the Cube (Mali-G57), the ARC (G52), an H700 (G31), a portrait-panel device (the ARC-D on Linux, the Snapdragon device on Android), and a GPU without `OES_texture_float_linear` if one exists among them (the fallbacks of 4.5.3) | within 12.4's tolerance of the llvmpipe output; the fallback notes appear in the status |
 | **SL-3** both targets on a scaled plane | An SDL3 test game with a window smaller than the mode (Linux), first with a surface preset, then with a composition preset (a bezel or whole-screen curvature preset) | surface: the shader sees the `SRC` rectangle at its native size and fills the `CRTC` rectangle. Composition: the shader sees the picture scaled into the `CRTC` rectangle of a mode-sized image, and its output fills the whole mode, bars included |
 | **SL-4** compile time | a 1-pass, a 6-pass and a 30-pass preset, cold and cached, on an A35 (RK3326), an A53 (H700) and the Cube | cold under 10 s for 6 passes on an A53 *(target guess)*; cached adoption without a dropped game frame |
 | **SL-5** cost | see section 14 | within the targets |
 | **SL-6** status | a broken preset, a contradictory pragma, a preset over the budget, an ES 3-only bundle in a GLES 2 game (Linux S2) | the right status and text on both builds |
-| **SL-7** parameters and frames | change sliders and Apply To on preset A, switch to B and back, then reboot; clear the shader cache and pick A again; Reset to Defaults on A; on Android, also with a screenshot and a status-bar change between frames | A's values and target return after the switch, the reboot and the cache clear; Reset gives the preset's own values and target; a value change shows within one frame and an Apply To switch within two; `FrameCount` advances once per game frame |
+| **SL-7** parameters and frames | change sliders and Apply To on preset A, switch to B and back, then reboot; clear the shader cache and pick A again; Reset to Defaults on A; on Android, also with a screenshot and a status-bar change between frames | A's values return after the switch, the reboot and the cache clear, and its target returns to the preset's own after the switch (OA-78) and stays as chosen across the reboot; Reset gives the preset's own values and target; a value change shows within one frame and an Apply To switch within two; `FrameCount` advances once per game frame |
 | **SL-8** memory | shaderc on `crt-royale` on a 1 GB H700 device (Linux) and on the smallest-RAM Android device (the init service's memory cgroup) | shaderc starts under its limit (the allocator's start-up is not refused), stays within it or reports `out of memory`, and the game is unharmed |
+| **SL-9** native pixels (OA-78) | A surface preset (a scanline preset) and 4:3 Cropped with Sharpen Pixels on: RetroArch with Genesis Plus GX (Sonic 2, 320x224) and Snes9x (256x224) at bilinear and at nearest, DraStic, PPSSPP at 2x internal resolution, an SDL3 game on a scaled plane, on the Cube (Android) and on the ARC, an H700 and the ARC-D (Linux). With `crop.debug` on | each axis locks to the native size within a second of a still scene (`sys.gammaos.shader.crop.state`), scanlines fall one per native row, PPSSPP's high resolution stays unlocked, a game that lets the plane enlarge uses its own texels, and the ARC-D's rows run along the game's rows. GPU time for detection within 1 ms on a G31 at 640x480 *(target guess)*, and no added frame of latency. Off (a composition preset, or Sharpen Pixels off): no detection work at all |
 
 ---
 
@@ -1028,6 +1106,7 @@ These are targets *(guesses until SL-5 measures them)*, measured as `GS:328-347`
 | Snapdragon (Adreno 650 and later) | 1080x1920 | 1.0 ms | 3 ms | listed |
 
 - **Surface against composition.** On Android a surface preset costs the same chain over the game's rectangle, and saves the whole-display client composition. It should cost less than composition *(unverified)*.
+- **Native pixels (OA-78).** A surface preset adds the pixel-grid detection (7.3.2): about one and a half full-screen passes of GPU work into tiny targets, plus a small Pass B, and runs the chain on the native image, which is far smaller than the panel (320x224 against 720x720), so most chains get cheaper. Detection runs only for a surface preset or Sharpen Pixels. SL-9 measures it.
 - **Cost while waiting.** Compiling costs no GPU time. Linking costs at most one pass per frame (8.3).
 - **Shader off:** zero, as `GS:345` requires.
 - **A preset that misses its target** still runs. It is listed with its cost in the compatibility list (`TODO.md`:44), and Resolution Scale is the user's control.
@@ -1043,7 +1122,9 @@ The last column lists **proposed** exceptions only. None is added to `FEATURE-GA
 | `.slangp` and `.glslp` presets, every preset feature | bundles | bundles | — |
 | `#pragma thimsy_target`; surface by default | honoured | honoured. For a plane-scaled game the targets differ as on Android (surface: native size; composition: the whole mode, bars included). For a game that scales to the panel itself they give the same image, since Linux has no other layers (7.2) | — (no other layers on Linux is not a missing feature) |
 | The preset key `thimsy_target`, and the order of precedence (3.6) | honoured, with the same shared `gs_target_resolve()` | honoured, with the same function | — |
-| Parameters sub-menu: Apply To row (Just Games / Whole Screen), saved per preset, never in the preset's files | from SA1 (the row needs `.shader_target`, which only shaderc writes) | from SL3 | — (same behaviour once each build runs bundles; the row is hidden, not different, before SA1) |
+| Apply To row (Preset's Choice / Just Games / Whole Screen), one property cleared on a new preset, never in the preset's files (OA-78, 9.3) | written (ad08f59), resolved by SurfaceFlinger until SA1 | from SL3 | — (Q15 asks the owner to confirm the shape on both builds) |
+| Shape row on Just Games; Resolution Scale and Scanline Density only on Whole Screen (9.2) | written (ad08f59) | from SL3 | — |
+| Sharpen Pixels for 4:3 and 8:7 Cropped, off by default | written (ad08f59) | from SL2 and SL3, with the crops' port (`global-shaders.md` 4.4 on `linux-next` follows, 7.3.2) | — |
 | Apply To for the built-in types | no, in v1 (Q14) | no, in v1 (Q14) | — |
 | Quick Menu under a composition preset | shaded (today) | unshaded | **proposed,** unless Q2 picks parity |
 | Compiler | `thimsy-shaderc`, launched by the shared policy in Nano (an init service) | `thimsy-shaderc`, launched by the shared policy in Nano (through `thimsy-session`) | — |
@@ -1053,8 +1134,8 @@ The last column lists **proposed** exceptions only. None is added to `FEATURE-GA
 | History, feedback, LUTs, float and sRGB | real | real | — (closes `GS:427` divergence 4) |
 | Pass limit | memory budget | memory budget | — (closes `GS:433` divergence 10) |
 | Status for every custom type | yes | yes | — (closes `GS:432` divergence 9) |
-| Parameter values saved per preset in the override file, with Reset to the preset's own (9.6) | yes, from the first Android build that carries the shared Nano change, SA1 at the latest (it works with the old engines too, which read `.shader_params`) | yes, from SL3 | — |
-| What a surface preset sees | the emulator's submitted buffer, at the size it chose | the frame the game presents, at the size it chose | none: the same rule on both builds, the finished frame (OA-75 Q3, 7.3) |
+| Parameter values saved per preset in the override file, with Reset to the preset's own (9.6) | yes, from the first Android build that carries the shared Nano change, SA1 at the latest (it works with the old engines too, which read `.shader_params`). Not yet: ad08f59 still clears the values on a new preset | yes, from SL3 | — |
+| What a surface preset sees | the game's native pixels, rebuilt from the grid found in the game layer's buffer, upright; output at the picture's display size (OA-78; written, ad08f59) | the same, from the grid found in the frame the game presents (7.3.2) | none: the same rule on both builds (OA-78, which reverses OA-75 Q3's finished frame) |
 | Custom shader on Nano's home | composition shades the home; a surface preset shows "Applies when a game runs" | the same (Q12) | — |
 | Captures and recompositions | never advance the chain; captures show the last shaded output (8.3) | not applicable: no capture path through the chain | — |
 | Mirror replay, protected layers | handled | not applicable | already listed (`GS:430`, divergence 7) |
@@ -1077,6 +1158,7 @@ The last column lists **proposed** exceptions only. None is added to `FEATURE-GA
 | Buildroot recipes for glslang and SPIRV-Cross take longer than expected | SL1 slips | they are standard CMake packages; the host build is the same code |
 | Program link stalls on Mali | a dropped composition frame when adopting a chain | one pass per frame, program binaries cached, files read off the RenderEngine thread (8.3) |
 | The surface runner's per-layer targets leak on layer churn | memory growth in SurfaceFlinger | freed on layer removal and preset change; budget-counted; an SL-1 soak |
+| The pixel grid locks a wrong grid (a soft bilinear picture locks its alias `s / (s - 1)`, PGP section 15) or no grid on a GPU without float colour buffers | a surface preset's scanlines at the wrong pitch, or on the emulator's pixels | shared fixtures for each case found (12.9); `crop.debug` shows the lock; an unlocked axis falls back to the emulator's own pixels, never to nothing; SL-9 per GPU |
 | The `SRC`/`CRTC` tracking in the hook breaks a game that the pass-through handled | a black or wrong picture | the refusal fallback re-issues the game's call (`GS:368`); SL-3 |
 
 ---
@@ -1087,8 +1169,9 @@ The last column lists **proposed** exceptions only. None is added to `FEATURE-GA
    - *Recommended: ship both in one AOSP window (SA1), multi-pass surface included.* The alternative is a temporary rule "absent means composition on Android until the surface runner ships", which breaks OA-72 for a release.
 2. **Q2. Should Android's composition target leave Nano's Quick Menu and button map unshaded, as Linux does?**
    - *Recommended: yes, for parity* (`GS:440-442` Q1). RenderEngine draws Nano's overlay layers after the post-pass. That is a small change in the same dispatch, and it makes "composition" mean "everything but Thimsy's own menus" on both builds.
-3. **Q3. Native-size rendering. Answered by OA-75: not pursued.**
-   - The owner: "Shaders can only see the finished frame and that will have to do." No native-size rendering, fake modes, SwitchRes capture or hand-off to RetroArch's shaders, on either build (7.3). The proposed FEATURE-GAPS exception for it is dropped.
+3. **Q3. Native-size rendering. Answered by OA-75: not pursued. Reversed by OA-78 for pixel-grid detection.**
+   - OA-75, the owner: "Shaders can only see the finished frame and that will have to do." No native-size rendering, fake modes, SwitchRes capture or hand-off to RetroArch's shaders, on either build. That part stands.
+   - OA-78 (2026-12-06), the owner: "Turn off grid reconstruction by default (only necessary for shaders that require it)", and users' own global shaders run on the same grid reconstruction. So a surface preset runs on the game's native pixels, rebuilt from the detected grid (7.3). No FEATURE-GAPS exception is needed.
 4. **Q4. glslang and SPIRV-Cross, or rslc?**
    - *Recommended: glslang and SPIRV-Cross for v1.* They are what GammaOS's tree and RetroArch 1.22.2 use. Revisit rslc when a RetroArch release ships it and its GLSL ES output is measured on the corpus. It would make shaderc C and drop two recipes.
 5. **Q5. One Custom row.**
@@ -1100,7 +1183,7 @@ The last column lists **proposed** exceptions only. None is added to `FEATURE-GA
    - The corpus test (12.2) pins the shaders of the RetroArch version the image ships, not a separate `slang-shaders` commit.
    - *To check per build (unverified):* where RetroArch's shaders are on disk (Linux package path; on Android whether the APK unpacks them on first start or only after the Online Updater), and what the browser shows when RetroArch or its shaders are missing (an empty RetroArch root with a hint, not an error).
 8. **Q8. Saving parameters. Answered by OA-74.**
-   - The owner's answer: values are saved per preset, with Reset to the preset's own values, and the target is saved the same way. Folded into section 9 (9.4 to 9.6). Saving a user preset file (a `.slangp` with `#reference` and overrides) stays later; the override file is Nano's own and is never a preset.
+   - The owner's answer: values are saved per preset, with Reset to the preset's own values, and the target is saved the same way. *Changed by OA-78 for the target, pending Q15:* the target is one property, cleared on a new preset (9.3). Folded into section 9 (9.4 to 9.6). Saving a user preset file (a `.slangp` with `#reference` and overrides) stays later; the override file is Nano's own and is never a preset.
 9. **Q9. Content wildcards (`$CORE$`, `$GAME$`, `$CONTENT-DIR$`).**
    - *Recommended: not in v1.* A global shader has no single core or game while Nano's home shows. Revisit with per-app profiles (PLAN section 6).
 10. **Q10. One set of property names on both builds** (`sys.thimsy.shader.bundle`, `sys.thimsy.shader.compile`).
@@ -1115,13 +1198,20 @@ The last column lists **proposed** exceptions only. None is added to `FEATURE-GA
 14. **Q14. Do the built-in types get the Apply To row?** OA-74 gives the row to "the shader that's turned on", and the built-ins are shaders too.
     - *Recommended: custom presets only in v1* (9.8). CRT Simple, LCD3x and LCD get the row when they become presets in SA3, because then they are bundles and the row works unchanged. Blur Fill never: it fills the bars, which the surface target has none of. The cropped types never: their target is part of their geometry. The alternative, a surface path for Android's SkSL built-ins now, is work that SA3 throws away.
     - A smaller point with it: the row's name, **Apply To**, is this design's choice; the owner named only the options.
+15. **Q15. Apply To as Android built it, on both builds? (new, OA-78)** OA-74 recorded the menu's target as "saved per preset", in the override file. Android built it as one property, `persist.gammaos.shader.custom.target`, cleared when a new preset is chosen and by Reset, with a third option, Preset's Choice, and the row in Global Shaders itself rather than in Parameters (9.2, 9.3).
+    - *Recommended: adopt Android's shape on both builds* (OA-72), as this design now does. It is simpler (no target in a file, no `@target` pseudo-key), the row shows for every custom preset without waiting for shaderc, and Nano's menu code is shared, so one shape is the one both builds get.
+    - What changes for the user: coming back to a preset brings back its parameter values (still saved per preset, 9.6) but not its Apply To choice; it starts at Preset's Choice. A preset that should always draw over the whole screen can carry `thimsy_target = "composition"` in a small `#reference` preset (3.3).
+    - *The alternative:* keep OA-74's per-preset target on both builds, and change Android's row to save it in the override file. This needs the owner, because it reverses part of OA-74.
+16. **Q16. One C11 copy of the pixel-grid detector? (new, OA-78)** Android's `ThimsyPixelGrid` is C++17. Linux runs the detector inside the hook, which is C11 and must not bring in libstdc++ (I12).
+    - *Recommended: port it once to C11 that also compiles as C++,* `nano/shade/PixelGrid.h`, as the other shared shader code is (7.3.2). Linux uses it from SL2. Android moves to it at its next AOSP window, after the first Cube tests have settled the tuning; until then the C++ stays the reference and a host test requires both to give the same locks.
+    - *The alternatives:* run the C++ detector out of the game's process, in a helper the hook sends its 23 KB profile to each frame (more moving parts, and no detection while the helper is down); or keep two copies, which OA-73 allows only with a stated reason.
 
 ---
 
 ## 18. Sources
 
 **Decisions and plans.**
-- `docs/linux/DECISIONS.md`:1440-1462 (OA-70 to OA-74), on `linux` at `68596c6`.
+- `docs/linux/DECISIONS.md`:1440-1462 (OA-70 to OA-74), on `linux` at `68596c6`; OA-75 and OA-78 after them.
 - `global_shader_extension_plan.md` sections 4, 5, 7 and 9 to 14.
 - `TODO.md`:29-51.
 - `multi_device_plan.md`:39-68.
@@ -1137,6 +1227,17 @@ The last column lists **proposed** exceptions only. None is added to `FEATURE-GA
 - 186566-186577, 186872, 186905: snapshots, `OutputLayer`, `LayerFE`;
 - 187018-187051: forced client composition;
 - 187437-187576: the surface layer pick.
+
+**The Android branch for OA-78** (`claude/global-shader-locking-fix-b24c3c`, commits `eea9ab5` and `ad08f59`; written, not built or run on a Cube). In its `patches/thimsy/0001-thimsy.patch` (`AP:`):
+- 58461-58488: Nano's `shaderCustomTarget` and the Reset that clears Apply To;
+- 58561-58640: `buildShaderSubmenu` with Sharpen Pixels, Apply To, Shape, Resolution Scale and Scanline Density;
+- 58720-58724: `shaderSelectPreset` clearing Apply To;
+- 221032-221297: `ThimsyShaderTarget.h` (`resolveTarget`, `gammaCustomTarget`, `target_now`);
+- 223486-223636: the filters README, its property table, "Pixel-grid reconstruction" and "A custom preset on the game";
+- 223638-225573: `ThimsyPixelGrid.cpp` and `.h`; 225574-227378: its 73 host tests;
+- 227639-227672: `ThimsySurfaceScaler`'s settings (`crop.reconstruct` off by default; `auto` is on).
+
+Also `pixel_grid_plan.md` (`PGP:`) sections 10, 11 and 15, and `tests/fixtures/pixel_grid/` with `tests/unit/test_thimsy_pixel_grid.py`.
 
 **W26 (branch `step/w26-shaders`, `f28c533`).**
 - `docs/linux/global-shaders.md`: sections 1, 3, 4, 5, 7, 10 to 15.
