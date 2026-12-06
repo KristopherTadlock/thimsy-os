@@ -188,6 +188,7 @@ PAD_MERGE_H = os.path.join(NANO, "NanoPadMerge.h")
 RUMBLE_ROUTE_H = os.path.join(NANO, "NanoRumbleRoute.h")
 PS3_MENU = os.path.join(NANO, "NanoMenuPS3Menu.cpp")
 PLAYER_CASES = os.path.join(NANO, "test", "fixtures", "players", "cases.json")
+SETTINGS_TREE = os.path.join(NANO, "NanoMenuSettingsTree.cpp")
 
 
 @unittest.skipUnless(all(os.path.isfile(p) for p in (PROTOCOL_H, PAD_MERGE_H, PLAYER_CASES)),
@@ -243,6 +244,8 @@ class MergeControllers(unittest.TestCase):
         self.assertRegex(settings, r'gpAct \(out, "External Controllers", QA_EXT_PADS_MENU,')
         for section in (quick, settings):
             self.assertNotIn('"Merge Controllers"', section)
+        # Nor does the legacy Settings tree keep a toggle of its own: the one is in the sub-section.
+        self.assertNotIn('"Merge Controllers"', read(SETTINGS_TREE))
         self.assertRegex(view, r'quickLeafItem\(out\.items, "Merge Controllers", nullptr, \d+, "merge"')
         # The view's rows come from the platform's controller service, and a choice goes back to it.
         self.assertIn("nanoplat::get().pads", menu)

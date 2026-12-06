@@ -659,7 +659,7 @@ class GamePause {
 
 // One attached external controller.
 struct ExternalPad {
-    int id = -1;       // the service's handle for it, the same while it stays connected
+    int id = -1;       // the service's handle for it: kept while it stays connected, never reused
     std::string name;  // its name as its driver reports it ("" when the service does not say)
     int player = 0;    // its player number; 1 when it plays together with the built-in controls
 };

@@ -2172,7 +2172,8 @@ void NanoMenu::extPadAssign(int player) {
 
 // While External Controllers (or a Player Number level over it) is shown: the list again every half
 // second, so a controller plugged in or out, or a request carried out, shows; the levels are rebuilt
-// with the cursor kept on its controller, and a Player Number level whose controller went closes.
+// with the cursor kept on its controller, and a Player Number level whose controller went (its id
+// gone, or listed with another name) closes.
 void NanoMenu::extPadsTick() {
     if (mPs3Stack.empty() || mPs3DlgActive) return;
     const bool picker = mPs3Stack.back().title == kExtPadPickerTitle;
@@ -2192,8 +2193,9 @@ void NanoMenu::extPadsTick() {
             if (l.items[i].kind == PS3_QUICK && l.items[i].a == QA_EXT_PAD && l.items[i].b == keepId) l.sel = (int)i;
     }
     if (picker) {
+        // Its id with another name is another controller (a service that reuses ids): closed too.
         bool here = false;
-        for (const ExtPadRow& p : mExtPads) here = here || p.id == mExtPadId;
+        for (const ExtPadRow& p : mExtPads) here = here || (p.id == mExtPadId && p.name == mExtPadName);
         if (!here) {
             mPs3Stack.pop_back();   // its controller went: back to the list
         } else {
@@ -6940,7 +6942,13 @@ void NanoMenu::ps3XmbSelect() {
                 case QA_DEVICE_MENU:     { Ps3Level lvl; buildQuickDeviceSubmenu(lvl);     mPs3Stack.push_back(lvl); break; }
                 case QA_CONTROLLER_MENU: { Ps3Level lvl; buildQuickControllerSubmenu(lvl); mPs3Stack.push_back(lvl); break; }
                 case QA_EXT_PADS_MENU:   { extPadsRead(); Ps3Level lvl; buildExtPadsSubmenu(lvl); mPs3Stack.push_back(lvl); break; }
-                case QA_EXT_PAD:         { mExtPadId = it.b; Ps3Level lvl; buildExtPadPicker(lvl); mPs3Stack.push_back(lvl); break; }
+                case QA_EXT_PAD: {
+                    mExtPadId = it.b;
+                    mExtPadName.clear();
+                    for (const ExtPadRow& p : mExtPads)
+                        if (p.id == mExtPadId) mExtPadName = p.name;
+                    Ps3Level lvl; buildExtPadPicker(lvl); mPs3Stack.push_back(lvl); break;
+                }
                 case QA_EXT_PAD_SET:     extPadAssign(it.b); return;
                 case QA_APP_ORIENT_MENU: { Ps3Level lvl; buildAppOrientSubmenu(lvl); mPs3Stack.push_back(lvl); break; }
                 case QA_USB_MENU:        { Ps3Level lvl; buildUsbSubmenu(lvl);       mPs3Stack.push_back(lvl); break; }

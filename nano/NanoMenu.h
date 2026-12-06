@@ -3396,6 +3396,7 @@ private:
     std::vector<ExtPadRow> mExtPads;   // the list last read, lowest player first
     bool mExtPadsAvailable = false;    // the platform lists its controllers
     int mExtPadId = -1;                // the controller the Player Number level is for
+    std::string mExtPadName;           // and its name then (another name: another controller)
     int64_t mExtPadsReadMs = 0;        // when the list was last read or asked to change
     bool extPadsRead();                // reads the list; true when it changed
     void buildExtPadsSubmenu(Ps3Level& out);

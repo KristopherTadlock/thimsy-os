@@ -35,7 +35,6 @@
 #include "NanoMenuStrings.h"
 #include "NanoI18n.h"
 #include "NanoPlatform.h"   // the settings dispatcher's stores and the capabilities (W6-caps, W26-shaders)
-#include "NanoPadMerge.h"   // Merge Controllers: its one key
 
 namespace android {
 
@@ -543,9 +542,8 @@ void NanoMenu::buildSettingsTree() {
         // never matches =1 and fails GetIntProperty), like the transform toggles below.
         b.toggle("gp_enable", "Enable",
                  SettingSource::kProp, "persist.gammaos.gamepad.enable", "0");
-        // Merge Controllers (NanoPadMerge.h, OA-77 F3): one key, on unless set to 0.
-        b.toggle("gp_merge", "Merge Controllers",
-                 SettingSource::kProp, padmerge::kMergeKey, "1");
+        // No Merge Controllers row: its one toggle is in External Controllers (OA-77 F3), a PS3
+        // menu level this legacy tree (the carousel with the PS3 XMB off) cannot open.
         b.toggle("gp_hide_source", "Hide Source Device",
                  SettingSource::kProp, "persist.gammaos.gamepad.hide_source", "1");
         b.text("gp_devices", "Device Paths",
