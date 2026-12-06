@@ -78,7 +78,7 @@ interface.
 > - the preset key `thimsy_target` exists, and it wins over the pragma (it no longer has to agree);
 > - Nano's Global Shaders > Parameters sub-menu can override the target per preset, with **Just Games** (surface) or **Whole Screen** (composition), and sets the `#pragma parameter` values per preset. Neither is written to the preset or shader files;
 > - the order of precedence is: the menu's choice, then the preset key, then the pragma, then surface (slang design sections 3.6 and 9).
-> - *changed by OA-78 (2026-12-06):* the menu's target is one property, `persist.gammaos.shader.custom.target`, cleared on a new preset, as Android built it (slang design 9.3, question Q15), and a surface preset runs on the game's native pixels, rebuilt from the detected pixel grid (slang design 7.3).
+> - *changed by OA-78 (2026-12-06):* the menu's target is one property, `persist.gammaos.shader.custom.target`, cleared on a new preset, on an Apply To row in Global Shaders itself rather than in Parameters, as Android built it (slang design 9.2 and 9.3, question Q15), and a surface preset runs on the game's native pixels, rebuilt from the detected pixel grid (slang design 7.3).
 
 The following syntax is proposed; it is not currently supported.
 
@@ -519,9 +519,9 @@ cost/latency are recorded with their practical limits.
 
 - Use `#pragma thimsy_target surface|composition` as loader metadata.
 - Default presets to `surface` (OA-74 reversed this plan's `composition`
-  default). Nano's Parameters sub-menu, then the preset key, can override it
-  per preset (precedence: menu, preset key, pragma, surface; slang design
-  sections 3.6 and 9).
+  default). Nano's Apply To row (one property, cleared on a new preset;
+  OA-78, Q15), then the preset key, can override it (precedence: menu,
+  preset key, pragma, surface; slang design sections 3.6 and 9).
 - Target one selected game surface rather than every layer owned by the app.
 - Keep the requested projection and content bounds in a per-app OS profile.
 - Start with a direct single-pass scaler and explicit capability checks.
