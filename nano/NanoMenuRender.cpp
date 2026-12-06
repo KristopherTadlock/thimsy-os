@@ -6963,6 +6963,7 @@ void NanoMenu::render() {
             appInfoTick();   // App Information submenu: renderPs3Xmb (which normally ticks it) is
                              // skipped in this theme, so drive the async framework fill here too -
                              // otherwise an app's Information hangs forever on "Loading...".
+            extPadsTick();   // External Controllers: the list again (same reason as appInfoTick)
             fbTick();        // File Explorer / folder browser: adopt a directory listing the worker
                              // finished (same reason as appInfoTick - without this the browser is
                              // stuck on "Loading..." forever in the DSi theme).
@@ -7022,6 +7023,7 @@ void NanoMenu::render() {
             } else {
                 scraperArtTick();
                 appInfoTick();
+                extPadsTick();
                 fbTick();    // File Explorer / folder browser: adopt a finished directory listing
                              // (renderPs3Xmb, which normally ticks this, is skipped for the Minima
                              // home - without it the browser is stuck on "Loading..." forever).
@@ -7049,6 +7051,7 @@ void NanoMenu::render() {
                 esdeDlTick();            // join a finished downloader worker
                 scraperArtTick();
                 appInfoTick();
+                extPadsTick();
                 fbTick();
                 gsAutoAddTick();
                 feTick();
@@ -7070,6 +7073,7 @@ void NanoMenu::render() {
                 } else {
                     scraperArtTick();
                     appInfoTick();
+                    extPadsTick();
                     fbTick();
                     gsAutoAddTick();
                     feTick();

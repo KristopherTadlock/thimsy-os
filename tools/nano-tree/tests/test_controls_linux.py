@@ -13,9 +13,9 @@ cannot:
 - the tap key range NanoAbxy.h keys each player by stays clear of padd's player numbers' range;
 - Merge Controllers (OA-76 Q1, OA-77): the keys the Android-shared NanoPadMerge.h and
   NanoRumbleRoute.h name are the header's, Linux supports them, padd hears Nano's reassignment
-  requests, the menus have the row, and the shared player cases (nano/test/fixtures/players/cases.json,
-  whose exact change lists Nano's NanoPadMerge_test and padd's shared_cases_test run) keep the
-  owner's rule, checked as properties rather than by a second copy of the algorithm: player 1 is the
+  requests, both menus open the one External Controllers view with the row, and the shared player
+  cases (nano/test/fixtures/players/cases.json, whose exact change lists Nano's NanoPadMerge_test and
+  padd's shared_cases_test run) keep the owner's rule, checked as properties rather than by a second copy of the algorithm: player 1 is the
   built-in pad and at most one external pad; the other numbers are unique and 2 or more; numbers are
   assigned once (an arrival takes the lowest free number, 1 included while merge is on and nobody
   holds it, an unplug moves nobody else); a reassignment moves the pad and swaps with the one that had
@@ -224,18 +224,30 @@ class MergeControllers(unittest.TestCase):
             self.assertNotIn("display.mode", text, os.path.relpath(path, ROOT))
             self.assertNotIn("NanoMonitor", text, os.path.relpath(path, ROOT))
 
-    def test_the_menus_have_the_toggle(self):
+    def test_the_menus_open_one_external_controllers_view(self):
+        # OA-77 F3: the Merge Controllers toggle lives in the External Controllers sub-section, which
+        # Quick Menu > Controller and Gamepad Settings > Controllers both open (one view, one key).
         menu = read(PS3_MENU)
         binding = re.search(r'\{"Merge Controllers", SettingSource::kProp, ([\w:]+), "1", "0:Off,1:On"\}', menu)
         self.assertIsNotNone(binding, "the Merge Controllers binding")
         self.assertEqual(binding.group(1), "padmerge::kMergeKey")
         self.assertNotRegex(menu, r"\bmergeKeyFor\(|\bkMergeDockedKey\b|\bkMergeHandheldKey\b")
-        quick = re.search(r"void NanoMenu::buildQuickControllerSubmenu\(Ps3Level& out\) \{(.*?)\n\}", menu, re.S)
-        self.assertIsNotNone(quick)
-        self.assertRegex(quick.group(1), r'quickLeafItem\(out\.items, "Merge Controllers",\s*nullptr, \d+, "merge"')
-        settings = re.search(r"void NanoMenu::buildGpControllers\(Ps3Level& out\) \{(.*?)\n\}", menu, re.S)
-        self.assertIsNotNone(settings)
-        self.assertRegex(settings.group(1), r'gpLeaf\(out, "Merge Controllers"')
+
+        def body(name):
+            m = re.search(r"void NanoMenu::%s\(Ps3Level& out\) \{(.*?)\n\}" % name, menu, re.S)
+            self.assertIsNotNone(m, name)
+            return m.group(1)
+
+        quick, settings, view = body("buildQuickControllerSubmenu"), body("buildGpControllers"), body("buildExtPadsSubmenu")
+        self.assertRegex(quick, r'quickActionItem\("External Controllers", QA_EXT_PADS_MENU,')
+        self.assertRegex(settings, r'gpAct \(out, "External Controllers", QA_EXT_PADS_MENU,')
+        for section in (quick, settings):
+            self.assertNotIn('"Merge Controllers"', section)
+        self.assertRegex(view, r'quickLeafItem\(out\.items, "Merge Controllers", nullptr, \d+, "merge"')
+        # The view's rows come from the platform's controller service, and a choice goes back to it.
+        self.assertIn("nanoplat::get().pads", menu)
+        self.assertRegex(menu, r"case QA_EXT_PADS_MENU:.*buildExtPadsSubmenu")
+        self.assertRegex(menu, r"case QA_EXT_PAD_SET:\s*extPadAssign\(it\.b\)")
 
     def test_the_shared_player_cases_keep_the_owners_rule(self):
         with open(PLAYER_CASES, encoding="utf-8") as fh:
