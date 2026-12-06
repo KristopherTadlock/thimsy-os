@@ -60716,7 +60716,7 @@ index f9a33380b54..1b450a359e7 100644
                  float pw = measureText(pill, pScale);
                  drawText(pill, mWidth - pw - pad, y + rowH * 0.18f,
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsRender.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsRender.cpp
-index 978adceb21e..d9ea7ddc064 100644
+index 978adceb21e..9e782ccfa7d 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsRender.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsRender.cpp
 @@ -24,6 +24,10 @@
@@ -60730,7 +60730,34 @@ index 978adceb21e..d9ea7ddc064 100644
      float sf = fminf((float)mWidth / 1080.0f, (float)mHeight / 720.0f);
      if (sf < 0.5f) sf = 0.5f;
  
-@@ -121,8 +125,11 @@ void NanoMenu::renderSettingsTree() {
+@@ -37,6 +41,26 @@ void NanoMenu::renderSettingsTree() {
+     float footScale = 1.3f * sf;
+ 
+     std::string breadcrumb = settingsTreeBreadcrumb();
++    // A trail wider than the screen (Gamepad > External Controllers > a controller's long name, which
++    // on the Player Number page is the only thing that says which controller it is for) drops its
++    // leading levels for "... > " so its last level shows; a last level still too wide is cut at a
++    // UTF-8 boundary with "...".
++    const float crumbW = (float)mWidth - 2.0f * pad;
++    if (measureText(breadcrumb.c_str(), titleScale) > crumbW) {
++        std::string lead, tail = breadcrumb;
++        for (size_t sep; (sep = tail.find(" > ")) != std::string::npos; ) {
++            tail.erase(0, sep + 3);
++            lead = "... > ";
++            breadcrumb = lead + tail;
++            if (measureText(breadcrumb.c_str(), titleScale) <= crumbW) break;
++        }
++        while (!tail.empty() && measureText(breadcrumb.c_str(), titleScale) > crumbW) {
++            size_t cut = tail.size() - 1;
++            while (cut > 0 && ((unsigned char)tail[cut] & 0xC0) == 0x80) cut--;   // UTF-8 boundary
++            tail.erase(cut);
++            breadcrumb = lead + tail + "...";
++        }
++    }
+     drawText(breadcrumb.c_str(), pad, pad, titleScale,
+              0.90f, 0.90f, 1.0f, 1.0f);
+ 
+@@ -121,8 +145,11 @@ void NanoMenu::renderSettingsTree() {
                  break;
              }
              case SettingNodeType::kText:
@@ -60744,7 +60771,7 @@ index 978adceb21e..d9ea7ddc064 100644
                  if (val.empty()) val = "-";
                  if (val.size() > 30) val = val.substr(0, 27) + "...";
                  float vw = measureText(val.c_str(), valueScale);
-@@ -147,7 +154,11 @@ void NanoMenu::renderSettingsTree() {
+@@ -147,7 +174,11 @@ void NanoMenu::renderSettingsTree() {
                  for (const auto& o : opts) {
                      if (o.value == val) { display = trDyn(o.label.c_str()); break; }
                  }
@@ -60757,7 +60784,7 @@ index 978adceb21e..d9ea7ddc064 100644
                  std::string listStr = "< " + display + " >";
                  float lw = measureText(listStr.c_str(), valueScale);
                  drawText(listStr.c_str(), rightEdge - lw, y + rowH * 0.22f,
-@@ -161,6 +172,17 @@ void NanoMenu::renderSettingsTree() {
+@@ -161,6 +192,17 @@ void NanoMenu::renderSettingsTree() {
                           0.90f, 0.55f, 0.35f, 0.8f);
                  break;
              }
@@ -70395,14 +70422,15 @@ index 00000000000..7233ae2b7e1
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadMerge.h b/frameworks/base/cmds/gammaos-nano/NanoPadMerge.h
 new file mode 100644
-index 00000000000..44aba323de6
+index 00000000000..2534a8fad15
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPadMerge.h
-@@ -0,0 +1,255 @@
+@@ -0,0 +1,256 @@
 +// Merge Controllers and player numbers (docs/linux/controls.md 4.7 and 4.11; the owner's OA-76 Q1 and
 +// OA-77): which pads are player 1, and which player every other pad is. Header only and plain C++, so
-+// Nano (the External Controllers sub-section and its Merge Controllers row), thimsy-padd on Linux and
-+// gammapad on Android share one rule (OA-72, OA-73), held to the same cases
++// Nano (the External Controllers sub-section, the legacy Settings tree's Gamepad > External
++// Controllers page (OA-77; the owner's 2026-12-06 answer) and their Merge Controllers row),
++// thimsy-padd on Linux and gammapad on Android share one rule (OA-72, OA-73), held to the same cases
 +// (test/fixtures/players/cases.json).
 +//
 +// The owner (OA-76 Q1): "only the first controller is player 1 along with the built in controls. The
@@ -70990,10 +71018,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..5296eca4c47
+index 00000000000..cb7fcbc5e59
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,719 @@
+@@ -0,0 +1,720 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -71642,8 +71670,9 @@ index 00000000000..5296eca4c47
 +// --- end GamePause -------------------------------------------------------------------------------
 +// --- ExternalPads (W31-external-controllers) -----------------------------------------------------
 +// The external controllers attached now and their player numbers, for the External Controllers
-+// sub-section (Quick Menu > Controller and Gamepad Settings > Controllers; OA-77 F1), and the way to
-+// ask for a new number. The platform's controller service owns the numbers and applies the shared
++// sub-section (Quick Menu > Controller and Gamepad Settings > Controllers; OA-77 F1) and the legacy
++// Settings tree's Gamepad > External Controllers page (OA-77; the owner's 2026-12-06 answer), and the
++// way to ask for a new number. The platform's controller service owns the numbers and applies the shared
 +// rule (NanoPadMerge.h's PlayerPlan: numbers assigned once, a number another pad holds swapped); Nano
 +// only shows the list and asks. Linux's talks to thimsy-padd through the store
 +// (thimsy/padd_protocol.h: it reads sys.thimsy.padd.pads and the player keys, and writes a request to
@@ -90641,10 +90670,10 @@ index 00000000000..ebcefc933e5
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/ExternalPads.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/ExternalPads.cpp
 new file mode 100644
-index 00000000000..59514ca53af
+index 00000000000..d76be5f8abb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/ExternalPads.cpp
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,54 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -90667,8 +90696,9 @@ index 00000000000..59514ca53af
 +// number, and Nano cannot tell from the input devices it opens: they are gammapad's sources, not its
 +// players. So until the AOSP job (TODO.md: gammapad serves the same list and request through the same
 +// shared rule, under the keys thimsy-padd uses on Linux) this platform lists nothing and takes no
-+// request: available() is false, and the External Controllers sub-section shows its Merge Controllers
-+// row and says the list is not available here yet.
++// request: available() is false, and the External Controllers sub-section and the legacy Settings
++// tree's Gamepad > External Controllers page (OA-77; the owner's 2026-12-06 answer) show their Merge
++// Controllers row and say the list is not available here yet.
 +//
 +// TODO(AOSP job, TODO.md "External Controllers on Android"): read gammapad's pads key and player keys
 +// and write its request key, as platform/linux/ExternalPads.cpp does for thimsy-padd.

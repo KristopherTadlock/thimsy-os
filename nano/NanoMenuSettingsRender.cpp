@@ -41,6 +41,26 @@ void NanoMenu::renderSettingsTree() {
     float footScale = 1.3f * sf;
 
     std::string breadcrumb = settingsTreeBreadcrumb();
+    // A trail wider than the screen (Gamepad > External Controllers > a controller's long name, which
+    // on the Player Number page is the only thing that says which controller it is for) drops its
+    // leading levels for "... > " so its last level shows; a last level still too wide is cut at a
+    // UTF-8 boundary with "...".
+    const float crumbW = (float)mWidth - 2.0f * pad;
+    if (measureText(breadcrumb.c_str(), titleScale) > crumbW) {
+        std::string lead, tail = breadcrumb;
+        for (size_t sep; (sep = tail.find(" > ")) != std::string::npos; ) {
+            tail.erase(0, sep + 3);
+            lead = "... > ";
+            breadcrumb = lead + tail;
+            if (measureText(breadcrumb.c_str(), titleScale) <= crumbW) break;
+        }
+        while (!tail.empty() && measureText(breadcrumb.c_str(), titleScale) > crumbW) {
+            size_t cut = tail.size() - 1;
+            while (cut > 0 && ((unsigned char)tail[cut] & 0xC0) == 0x80) cut--;   // UTF-8 boundary
+            tail.erase(cut);
+            breadcrumb = lead + tail + "...";
+        }
+    }
     drawText(breadcrumb.c_str(), pad, pad, titleScale,
              0.90f, 0.90f, 1.0f, 1.0f);
 
