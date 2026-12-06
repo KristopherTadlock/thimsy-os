@@ -1,9 +1,9 @@
 // Merge Controllers and player numbers (NanoPadMerge.h) on the cases thimsy-padd's Router is held to
-// as well (test/fixtures/players/cases.json), and the monitor test (NanoMonitor.h) the docked state
-// starts from. Plain C++ and NanoJson: also built and run on the host.
+// as well (test/fixtures/players/cases.json): arrivals, unplugs, the switch and the External
+// Controllers sub-section's reassignments (OA-77). Plain C++ and NanoJson: also built and run on the
+// host.
 
 #include <gtest/gtest.h>
-#include <sys/stat.h>
 
 #include <fstream>
 #include <map>
@@ -13,7 +13,6 @@
 #include <vector>
 
 #include "NanoJson.h"
-#include "NanoMonitor.h"
 #include "NanoPadMerge.h"
 #include "nano_test_fs.h"
 #include "nano_test_util.h"
@@ -48,11 +47,6 @@ std::string fmt(const std::vector<PlayerPlan::Change>& cs) {
     return out;
 }
 
-void writeText(const std::string& path, const std::string& text) {
-    std::ofstream f(path, std::ios::binary | std::ios::trunc);
-    f << text;
-}
-
 std::string fmtWant(const njson::Value& want) {
     std::string out;
     for (const auto& w : want.arr) {
@@ -63,6 +57,8 @@ std::string fmtWant(const njson::Value& want) {
 
 }  // namespace
 
+// Every step through PlayerPlan, and each reassignment through reassigned as well (what Nano shows at
+// once, before the platform answers): the same numbers as the plan's.
 TEST(PadMerge, SharedPlayerCases) {
     const njson::Value doc = cases();
     const njson::Value* list = doc.find("cases");
@@ -71,14 +67,24 @@ TEST(PadMerge, SharedPlayerCases) {
     for (const auto& c : list->arr) {
         const std::string name = c.getString("name");
         PlayerPlan plan;
+        EXPECT_TRUE(plan.merge()) << name;   // on unless the player turned it off
         int n = 0;
         for (const auto& st : c.find("steps")->arr) {
             const std::string what = st.getString("do");
+            const std::map<int, int> before = plan.players();
             std::vector<PlayerPlan::Change> got;
             if (what == "arrive") got = plan.arrive((int)st.getInt("id"));
             else if (what == "leave") got = plan.leave((int)st.getInt("id"));
             else if (what == "merge") got = plan.setMerge(st.getBool("on"));
-            else ADD_FAILURE() << name << ": unknown step " << what;
+            else if (what == "assign") {
+                const auto next = padmerge::reassigned(before, (int)st.getInt("id"), (int)st.getInt("player"),
+                                                       plan.merge());
+                got = plan.assign((int)st.getInt("id"), (int)st.getInt("player"));
+                EXPECT_EQ(next.has_value(), !got.empty()) << name << ", step " << n;
+                if (next) EXPECT_EQ(*next, plan.players()) << name << ", step " << n;
+            } else {
+                ADD_FAILURE() << name << ": unknown step " << what;
+            }
             EXPECT_EQ(fmt(got), fmtWant(*st.find("want"))) << name << ", step " << n;
             std::vector<std::pair<int, int>> players, want;
             for (int id : plan.order()) players.push_back({id, plan.playerOf(id)});
@@ -90,43 +96,28 @@ TEST(PadMerge, SharedPlayerCases) {
             steps++;
         }
     }
-    EXPECT_GE(steps, 40);
+    EXPECT_GE(steps, 100);
 }
 
-TEST(PadMerge, Docked) {
-    const njson::Value doc = cases();
-    const njson::Value* list = doc.find("docked");
-    ASSERT_TRUE(list && list->isArray() && !list->arr.empty());
-    for (const auto& c : list->arr) {
-        EXPECT_EQ(padmerge::docked(c.getBool("monitor"), c.getString("mode")), c.getBool("want"))
-                << c.getBool("monitor") << " " << c.getString("mode");
-    }
-}
-
-TEST(PadMerge, MergeOnReadsTheStateKey) {
+// One key, on unless set to 0; the retired persist.gammaos.gamepad.merge is never read.
+TEST(PadMerge, MergeOnReadsTheOneKey) {
     const njson::Value doc = cases();
     const njson::Value* list = doc.find("merge_on");
     ASSERT_TRUE(list && list->isArray() && !list->arr.empty());
     for (const auto& c : list->arr) {
         std::map<std::string, std::string> store;
-        store[padmerge::kMergeDockedKey] = c.getString("docked_value");
-        store[padmerge::kMergeHandheldKey] = c.getString("handheld_value");
-        // The retired persist.gammaos.gamepad.merge, made from the docked key so that no literal names
-        // it any more (tools/nano-tree/props.txt): never read.
-        const std::string dockedKey = padmerge::kMergeDockedKey;
-        store[dockedKey.substr(0, dockedKey.size() - std::string(".docked").size())] = c.getString("old_value");
+        store[padmerge::kMergeKey] = c.getString("value");
+        // The retired key, made from the new one so that no literal names it (tools/nano-tree/props.txt).
+        const std::string key = padmerge::kMergeKey;
+        store[key.substr(0, key.size() - std::string("_external").size())] = c.getString("old_value");
         std::vector<std::string> read;
         auto get = [&](const std::string& k) {
             read.push_back(k);
             return store[k];
         };
-        const bool docked = c.getBool("docked");
-        EXPECT_EQ(padmerge::mergeOn(docked, get), c.getBool("want"));
-        EXPECT_EQ(std::string(padmerge::mergeKeyFor(docked)), c.getString("key"));
-        EXPECT_EQ(read, std::vector<std::string>{c.getString("key")});
+        EXPECT_EQ(padmerge::mergeOn(get), c.getBool("want")) << c.getString("value");
+        EXPECT_EQ(read, std::vector<std::string>{padmerge::kMergeKey});
     }
-    EXPECT_STREQ(padmerge::mergeDefaultText(true), "1");
-    EXPECT_STREQ(padmerge::mergeDefaultText(false), "0");
 }
 
 TEST(PadMerge, BoolValue) {
@@ -134,32 +125,4 @@ TEST(PadMerge, BoolValue) {
     for (const char* off : {"0", "false", "off", "no", "n"}) EXPECT_FALSE(padmerge::boolValue(off, true)) << off;
     EXPECT_TRUE(padmerge::boolValue("", true));
     EXPECT_FALSE(padmerge::boolValue("maybe", false));
-}
-
-TEST(Monitor, Connectors) {
-    EXPECT_TRUE(nanomonitor::isMonitorConnector("card0-HDMI-A-1"));
-    EXPECT_TRUE(nanomonitor::isMonitorConnector("card1-DP-1"));
-    EXPECT_FALSE(nanomonitor::isMonitorConnector("card0-DSI-1"));
-    EXPECT_FALSE(nanomonitor::isMonitorConnector("card0-eDP-1"));
-    EXPECT_FALSE(nanomonitor::isMonitorConnector("card0"));
-    EXPECT_FALSE(nanomonitor::isMonitorConnector("renderD128"));
-    EXPECT_TRUE(nanomonitor::connectorConnected("connected\n"));
-    EXPECT_TRUE(nanomonitor::connectorConnected("connected"));
-    EXPECT_FALSE(nanomonitor::connectorConnected("disconnected\n"));
-    EXPECT_FALSE(nanomonitor::connectorConnected("unknown\n"));
-    EXPECT_FALSE(nanomonitor::connectorConnected(""));
-}
-
-TEST(Monitor, ReadsTheDrmDirectory) {
-    nanotest::TempDir t("padmerge");
-    ASSERT_FALSE(t.path().empty());
-    const std::string drm = t / "drm";
-    EXPECT_FALSE(nanomonitor::monitorConnectedIn(drm));   // no directory
-    ASSERT_EQ(mkdir(drm.c_str(), 0755), 0);
-    for (const char* c : {"card0", "card0-DSI-1", "card0-HDMI-A-1"}) ASSERT_EQ(mkdir((drm + "/" + c).c_str(), 0755), 0);
-    writeText(drm + "/card0-DSI-1/status", "connected\n");
-    writeText(drm + "/card0-HDMI-A-1/status", "disconnected\n");
-    EXPECT_FALSE(nanomonitor::monitorConnectedIn(drm));   // the panel is no monitor
-    writeText(drm + "/card0-HDMI-A-1/status", "connected\n");
-    EXPECT_TRUE(nanomonitor::monitorConnectedIn(drm));
 }

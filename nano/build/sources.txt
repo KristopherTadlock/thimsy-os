@@ -348,6 +348,7 @@ test/unit/NanoLaunch_test.cpp
 test/unit/NanoManual_test.cpp
 test/unit/NanoMenuUtils_test.cpp
 test/unit/NanoMonitorMode_test.cpp
+test/unit/NanoMonitor_test.cpp
 test/unit/NanoNdsBanner_test.cpp
 test/unit/NanoOtaVersion_test.cpp
 test/unit/NanoOverlayPause_test.cpp

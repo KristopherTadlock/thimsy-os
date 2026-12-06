@@ -35,8 +35,7 @@
 namespace android {
 namespace nanodisplay {
 
-// A DisplayPort or HDMI connector reports a monitor connected (NanoMonitor.h, which thimsy-padd on
-// Linux and the Merge Controllers row use too).
+// A DisplayPort or HDMI connector reports a monitor connected (NanoMonitor.h).
 inline bool monitorConnected() { return nanomonitor::monitorConnected(); }
 
 // A device with two panels: Nano draws on a chosen port, or the dual-stack screens are on.

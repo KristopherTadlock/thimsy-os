@@ -1,7 +1,7 @@
 // Whether a monitor is connected: an HDMI or DisplayPort connector under /sys/class/drm that reports
-// "connected". Header only and plain C++ with POSIX directory reads, so Nano on both builds
-// (NanoDisplayTargetSf.h's monitorConnected, the Merge Controllers row through NanoPadMerge.h) and
-// thimsy-padd on Linux (whether the pads merge) decide it the same way (OA-72, OA-73).
+// "connected". Header only and plain C++ with POSIX directory reads, so Nano decides it the same way
+// on both builds (NanoDisplayTargetSf.h's monitorConnected; OA-72, OA-73). Merging no longer reads
+// it: Merge Controllers applies in every display mode (OA-77 F2, NanoPadMerge.h).
 #pragma once
 
 #include <dirent.h>

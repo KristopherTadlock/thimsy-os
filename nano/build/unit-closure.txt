@@ -30,6 +30,7 @@ NanoLaunch_test	NanoJson.cpp NanoLaunch.cpp	@ps3xmb
 NanoManual_test	NanoManual.cpp	-
 NanoMenuUtils_test	NanoRaConfig.cpp	-
 NanoMonitorMode_test	NanoMonitorMode.cpp	-
+NanoMonitor_test	-	-
 NanoNdsBanner_test	NanoNdsBanner.cpp	zlib.h
 NanoOtaVersion_test	-	-
 NanoOverlayPause_test	-	-

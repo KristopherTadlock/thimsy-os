@@ -1049,7 +1049,6 @@
     "nano:NanoMenuShaders.h",
     "nano:NanoMenuStrings.h",
     "nano:NanoMenuUtils.h",
-    "nano:NanoMonitor.h",
     "nano:NanoOtaCheck.h",
     "nano:NanoPadMerge.h",
     "nano:NanoPlatform.h",
@@ -1212,7 +1211,6 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuSettingsTree.h",
     "nano:NanoMenuStrings.h",
-    "nano:NanoMonitor.h",
     "nano:NanoPadMerge.h",
     "nano:NanoPlatform.h",
     "shim:compat/include/android-base/properties.h",
@@ -3453,6 +3451,13 @@
     "nano:NanoMonitorMode.h"
    ]
   },
+  "test/unit/NanoMonitor_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoMonitor.h",
+    "nano:test/unit/nano_test_fs.h"
+   ]
+  },
   "test/unit/NanoNdsBanner_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -3492,7 +3497,6 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoJson.h",
-    "nano:NanoMonitor.h",
     "nano:NanoPadMerge.h",
     "nano:test/unit/nano_test_fs.h",
     "nano:test/unit/nano_test_util.h"
@@ -6284,6 +6288,12 @@
    "needs": {}
   },
   "test/unit/NanoMonitorMode_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoMonitor_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
