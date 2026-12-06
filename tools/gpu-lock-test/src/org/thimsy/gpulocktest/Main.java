@@ -61,6 +61,7 @@ public class Main extends Activity implements GpuRenderer.Listener {
     private TextView confirmText;
     private Button startButton;
     private Button cancelButton;
+    private int swallowUp = -1;
 
     private final Runnable refresh = new Runnable() {
         @Override
@@ -353,6 +354,20 @@ public class Main extends Activity implements GpuRenderer.Listener {
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         int code = event.getKeyCode();
+        if (event.getAction() == KeyEvent.ACTION_UP && code == swallowUp) {
+            swallowUp = -1;   // the release of the key that only moved the focus to Cancel
+            return true;
+        }
+        if (pendingMode != null && event.getAction() == KeyEvent.ACTION_DOWN
+                && getCurrentFocus() != cancelButton && getCurrentFocus() != startButton
+                && isPadNavigation(code)) {
+            // In touch mode nothing holds the focus (cancelButton.requestFocus() did nothing), and the
+            // first key would leave touch mode onto "1 hog": the first pad key while asking puts the
+            // focus on Cancel and does nothing else, so a press never starts a mode it didn't show.
+            cancelButton.requestFocus();
+            swallowUp = code;
+            return true;
+        }
         int pick = -1;
         if (code >= KeyEvent.KEYCODE_1 && code <= KeyEvent.KEYCODE_4) {
             pick = code - KeyEvent.KEYCODE_1;
@@ -380,6 +395,13 @@ public class Main extends Activity implements GpuRenderer.Listener {
             return true;
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    private static boolean isPadNavigation(int code) {
+        return code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN
+                || code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT
+                || code == KeyEvent.KEYCODE_BUTTON_A || code == KeyEvent.KEYCODE_ENTER
+                || code == KeyEvent.KEYCODE_NUMPAD_ENTER || code == KeyEvent.KEYCODE_DPAD_CENTER;
     }
 
     private void showStatus() {

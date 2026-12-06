@@ -83,7 +83,8 @@ class BootMonitor(util.TestCase):
         removed = [l for l in section if l.startswith("-") and not l.startswith("---")]
         self.assertEqual(removed, [], "AudioService's own lines stay as they are")
         hs = hunks(section)
-        self.assertLessEqual(len(hs), 4)
+        # The fifth: AudioManagerInternal's Thimsy pause and start around Nano's suspend (added only).
+        self.assertLessEqual(len(hs), 5)
         text = "\n".join(hs)
         # A field with an initializer: the broker can ask before the constructor body runs.
         self.assertIn("    private final GammaosEarlyUnmutes mGammaEarlyUnmutes = "

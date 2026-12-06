@@ -37,7 +37,7 @@ adb logcat -s GpuLockTest
 ```
 
 `--es mode` takes `hog`, `hang`, `stall` or `ui-freeze`. The app then asks on the device first:
-choose Start (Cancel has the focus). The activity is exported, as the launcher's must be, so any app
+choose Start (Cancel has the focus; in touch mode the first pad key only puts it there). The activity is exported, as the launcher's must be, so any app
 could send a mode; a lock-up only starts when someone at the device says yes. Without `--es mode`
 the app opens on its buttons: pick one with the D-pad and A, by touch, or with the keys 1 to 4
 (these start at once).
