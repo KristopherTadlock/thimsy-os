@@ -78,7 +78,7 @@ interface.
 > - the preset key `thimsy_target` exists, and it wins over the pragma (it no longer has to agree);
 > - Nano's Global Shaders > Parameters sub-menu can override the target per preset, with **Just Games** (surface) or **Whole Screen** (composition), and sets the `#pragma parameter` values per preset. Neither is written to the preset or shader files;
 > - the order of precedence is: the menu's choice, then the preset key, then the pragma, then surface (slang design sections 3.6 and 9).
-> - *changed by OA-78 (2026-12-06):* the menu's target is one property, `persist.gammaos.shader.custom.target`, cleared on a new preset, on an Apply To row in Global Shaders itself rather than in Parameters, as Android built it (slang design 9.2 and 9.3, question Q15), and a surface preset runs on the game's native pixels, rebuilt from the detected pixel grid (slang design 7.3).
+> - *changed by OA-78 (2026-12-06):* the menu's target is one property, `persist.gammaos.shader.custom.target`, cleared on a new preset, on an Apply To row in Global Shaders itself rather than in Parameters, as Android built it (slang design 9.2 and 9.3, Q15, confirmed by OA-79), and a surface preset runs on the game's native pixels, rebuilt from the detected pixel grid (slang design 7.3).
 
 The following syntax is proposed; it is not currently supported.
 
