@@ -88,7 +88,12 @@ BUILD44_BLOBS = {
 CROP_GRID_BLOBS = {
     SF + "SurfaceFlinger.cpp": "9f9cdef495b0c50daf6509cd4c3e0140e0af6026",
 }
-BLOBS = {**T3_BLOBS, **BUILD43_BLOBS, **BUILD44_BLOBS, **CROP_GRID_BLOBS}
+# A custom preset whose target is surface marks the game layer too, with its kind (pixel_grid_plan.md
+# section 15). Not built or run on a Cube yet.
+CUSTOM_SURFACE_BLOBS = {
+    SF + "SurfaceFlinger.cpp": "30e6da69bdf790dcac4b7e6ab813e0345e641f3d",
+}
+BLOBS = {**T3_BLOBS, **BUILD43_BLOBS, **BUILD44_BLOBS, **CROP_GRID_BLOBS, **CUSTOM_SURFACE_BLOBS}
 NEW_FILES = (CE + "include/compositionengine/ThimsyYuv420.h",
              CE + "include/compositionengine/impl/ThimsyYuv420Converter.h",
              CE + "src/ThimsyYuv420Converter.cpp", SF + "GammaDpuBypass.h", SF + "GammaVsyncWatch.h",

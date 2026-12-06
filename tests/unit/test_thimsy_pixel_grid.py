@@ -35,6 +35,7 @@ FIXTURES = os.path.join(util.TESTS, "fixtures", "pixel_grid")
 GRID = (FILTERS + "/ThimsyPixelGrid.h", FILTERS + "/ThimsyPixelGrid.cpp",
         FILTERS + "/ThimsyPixelGrid_test.cpp")
 FILTER_H = RE + "/include/renderengine/ThimsySurfaceFilter.h"
+TARGET_H = RE + "/include/renderengine/ThimsyShaderTarget.h"
 SCALER = FILTERS + "/ThimsySurfaceScaler.cpp"
 # As renderengine's Android.bp builds it (renderengine_defaults: -Wall -Werror -Wunused ...).
 CXXFLAGS = ["-std=c++17", "-O2", "-Wall", "-Werror", "-Wunused", "-Wunreachable-code"]
@@ -77,7 +78,7 @@ class HostTests(util.TestCase):
         work = tempfile.mkdtemp(prefix="thimsy-crop-", dir=self.tmp)
         include = os.path.join(work, "include", "renderengine")
         os.makedirs(include)
-        write_new_files(self, include, (FILTER_H,))
+        write_new_files(self, include, (FILTER_H, TARGET_H))
         exe = os.path.join(work, "crop_scale")
         self.assertOk(util.run([self.gxx] + CXXFLAGS + ["-I", GTEST, "-I", BASE_STUBS, "-I",
                                 os.path.join(work, "include"),
@@ -137,7 +138,11 @@ class Wiring(util.TestCase):
         don't split its render pass; the layer draw then builds Pass C from the layer's own maps."""
         sre = self.post(RE + "/skia/SkiaRenderEngine.cpp")
         begin = sre.index("ThimsySurfaceScaler::beginFrame(grContext);")
-        prepare = sre.index("ThimsySurfaceScaler::prepare(grContext, image, layerToTexel, bounds,")
+        prepare = sre.index("ThimsySurfaceScaler::prepare(grContext, image, layerToTexel,\n"
+                            "                                     getSkM44(layer.geometry."
+                            "positionTransform).asM33(), bounds,\n"
+                            "                                     getSkRect(display.clip), "
+                            "*layer.thimsySurfaceFilter, native);")
         clear = sre.index("canvas->clear(SK_ColorTRANSPARENT);")
         self.assertLess(begin, prepare)
         self.assertLess(prepare, clear)
@@ -150,7 +155,10 @@ class Wiring(util.TestCase):
         sf = audio.added(self.sections[SF])
         self.assertIn("ThimsySurfaceFilter{target->crop,", sf)
         self.assertIn("snapshot.sequence,", sf)
-        self.assertIn("snapshot.frameNumber}", sf)
+        self.assertIn("snapshot.frameNumber,", sf)
+        self.assertIn("target->kind})", sf)
+        # Custom presets on the game are surface shaders too.
+        self.assertIn("renderengine::gammaSurfaceShader()", sf)
         self.assertNotIn("gammaCropProjection", self.patch)
         self.assertNotIn("GammaProjection", self.patch)
 
@@ -170,6 +178,20 @@ class Wiring(util.TestCase):
         self.assertIn("#define _REALLY_INCLUDE_SYS__SYSTEM_PROPERTIES_H_\n"
                       "#include <sys/_system_properties.h>", scaler)
 
+    def test_custom_presets_run_on_the_native_pixels(self):
+        """A custom preset whose target is surface gets the game layer: RenderEngine hands each
+        chain's applyNative to the scaler, which always finds the grid for it. 4:3 and 8:7 Cropped
+        reconstruct only when asked to."""
+        sre = self.post(RE + "/skia/SkiaRenderEngine.cpp")
+        for chain in ("GammaVulkanShaderChain", "GammaGLSLShaderChain", "GammaCustomShader"):
+            with self.subTest(chain=chain):
+                self.assertIn(f"native.run = {chain}::applyNative;", sre)
+        scaler = arrangement.new_file(self.patch, SCALER)
+        self.assertIn("const bool analyse = (custom || st.reconstruct) && !gReadbackBlocks;",
+                      scaler)
+        self.assertIn('base::GetProperty("persist.gammaos.shader.crop.reconstruct", "off")',
+                      scaler)
+
     def test_properties_are_documented(self):
         scaler = arrangement.new_file(self.patch, SCALER)
         readme = util.slurp(os.path.join(util.ROOT, "README.md"), text=True)
@@ -178,5 +200,13 @@ class Wiring(util.TestCase):
                      "sys.gammaos.shader.crop.state"):
             with self.subTest(prop=prop):
                 self.assertIn(f'"{prop}"', scaler)
+                self.assertIn(prop, readme.replace("\n  ", ""))
+                self.assertIn(prop, filters)
+        headers = (arrangement.new_file(self.patch, FILTER_H) +
+                   arrangement.new_file(self.patch, TARGET_H))
+        for prop in ("persist.gammaos.shader.custom.target", "persist.gammaos.shader.custom.crop",
+                     "sys.gammaos.shader.custom.target_now"):
+            with self.subTest(prop=prop):
+                self.assertIn(f'"{prop}"', headers)
                 self.assertIn(prop, readme.replace("\n  ", ""))
                 self.assertIn(prop, filters)
