@@ -16,6 +16,7 @@
 #define LOG_TAG "GammaOSNano"
 
 #include <algorithm>
+#include <cstddef>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -35,8 +36,12 @@
 #include "NanoMenuStrings.h"
 #include "NanoI18n.h"
 #include "NanoPlatform.h"   // the settings dispatcher's stores and the capabilities (W6-caps, W26-shaders)
+#include "NanoPadMerge.h"   // Merge Controllers: its one key (External Controllers, OA-77)
 
 namespace android {
+
+// Gamepad > External Controllers' category (OA-77; the owner's 2026-12-06 answer).
+static const char* const kSettingsExtPadsId = "gp_ext_pads";
 
 // ---------------------------------------------------------------------------
 // SettingListOption parser
@@ -542,8 +547,15 @@ void NanoMenu::buildSettingsTree() {
         // never matches =1 and fails GetIntProperty), like the transform toggles below.
         b.toggle("gp_enable", "Enable",
                  SettingSource::kProp, "persist.gammaos.gamepad.enable", "0");
-        // No Merge Controllers row: its one toggle is in External Controllers (OA-77 F3), a PS3
-        // menu level this legacy tree (the carousel with the PS3 XMB off) cannot open.
+        // External Controllers (OA-77; the owner's 2026-12-06 answer to "Should the old Settings
+        // tree get the External Controllers sub-menu too?": "Yes, add it"): the PS3 menus'
+        // sub-section in this tree's form. Its one builder row is the one Merge Controllers toggle
+        // (NanoPadMerge.h's key, on unless set to 0); the attached controllers' rows and their Player
+        // Number pages are made while it is shown (settingsExtPadsBuild, below).
+        b.beginCategory(kSettingsExtPadsId, "External Controllers");
+          b.toggle("gp_merge", "Merge Controllers",
+                   SettingSource::kProp, padmerge::kMergeKey, "1");
+        b.endCategory();
         b.toggle("gp_hide_source", "Hide Source Device",
                  SettingSource::kProp, "persist.gammaos.gamepad.hide_source", "1");
         b.text("gp_devices", "Device Paths",
@@ -763,6 +775,7 @@ void NanoMenu::buildSettingsTree() {
              SettingSource::kProp, "gsm.version.baseband", "");
     b.endCategory();
 
+    mSettingsBuiltNodes = mSettingsNodes.size();   // External Controllers' made rows come after these
     ALOGI("Settings tree built: %zu nodes", mSettingsNodes.size());
 }
 
@@ -791,6 +804,9 @@ static bool settingsHintAvailable(const std::string& id) {
 
 static bool settingsNodeShown(const std::vector<SettingNode>& nodes, int idx) {
     const SettingNode& n = nodes[idx];
+    // External Controllers on every platform, as in the PS3 menus (on Android its toggle and
+    // "Controller list not available yet"), and the rows made in it.
+    if (n.id == kSettingsExtPadsId || n.ownValue) return true;
     if (n.type == SettingNodeType::kCategory) {
         for (int i = idx + 1; i < (int)nodes.size(); i++)   // the builder adds children after their parent
             if (nodes[i].parentIdx == idx && settingsNodeShown(nodes, i)) return true;
@@ -814,6 +830,8 @@ void NanoMenu::settingsTreeGetChildren(int parentIdx,
 void NanoMenu::openSettingsTree() {
     mMenuState = MENU_SETTINGS;
     mSettingsNavStack.clear();
+    if (mSettingsNodes.size() > mSettingsBuiltNodes)   // External Controllers' rows from a last visit
+        mSettingsNodes.erase(mSettingsNodes.begin() + static_cast<std::ptrdiff_t>(mSettingsBuiltNodes), mSettingsNodes.end());
     mSettingsNavStack.push_back(-1);
     settingsTreeGetChildren(-1, mSettingsTreeVisible);
     mSettingsTreeSelected = 0;
@@ -825,6 +843,11 @@ void NanoMenu::openSettingsTree() {
 
 void NanoMenu::settingsTreePushCategory(int nodeIdx) {
     mSettingsNavStack.push_back(nodeIdx);
+    // External Controllers: the list read now and its rows made.
+    if (nodeIdx >= 0 && nodeIdx < (int)mSettingsNodes.size() && mSettingsNodes[nodeIdx].id == kSettingsExtPadsId) {
+        extPadsRead();
+        settingsExtPadsBuild();
+    }
     settingsTreeGetChildren(nodeIdx, mSettingsTreeVisible);
     mSettingsTreeSelected = 0;
     mSettingsTreeScrollTop = 0;
@@ -835,10 +858,18 @@ void NanoMenu::settingsTreePushCategory(int nodeIdx) {
 
 bool NanoMenu::settingsTreePop() {
     if (mSettingsNavStack.size() <= 1) return false;
+    const int popped = mSettingsNavStack.back();
     mSettingsNavStack.pop_back();
+    // Leaving External Controllers: its made rows go (made again when it is opened).
+    if (popped >= 0 && popped < (int)mSettingsBuiltNodes && mSettingsNodes[popped].id == kSettingsExtPadsId &&
+        mSettingsNodes.size() > mSettingsBuiltNodes)
+        mSettingsNodes.erase(mSettingsNodes.begin() + static_cast<std::ptrdiff_t>(mSettingsBuiltNodes), mSettingsNodes.end());
     int parentIdx = mSettingsNavStack.back();
     settingsTreeGetChildren(parentIdx, mSettingsTreeVisible);
     mSettingsTreeSelected = 0;
+    // Back from a Player Number page (the only level past the builder's nodes): the cursor on its
+    // controller's row, where the PS3 menus keep it.
+    if (popped >= (int)mSettingsBuiltNodes) settingsExtPadsSelect(mExtPadId, mSettingsExtPadsListSel);
     mSettingsTreeScrollTop = 0;
     mSettingsValuesDirty = true;
     mDisplayDirty = true;
@@ -857,6 +888,163 @@ std::string NanoMenu::settingsTreeBreadcrumb() const {
     }
     if (trail.empty()) trail = trDyn("Settings");
     return trail;
+}
+
+// ---------------------------------------------------------------------------
+// Gamepad > External Controllers (OA-77; the owner's 2026-12-06 answer)
+// ---------------------------------------------------------------------------
+//
+// The PS3 menus' External Controllers in this tree's form, from the same shared helpers
+// (NanoMenuPS3Menu.cpp: extPadsListRows, extPadPickerRows, extPadOpen, extPadListed, extPadRequest,
+// extPadsDue) over nanoplat::ExternalPads: Merge Controllers first (the builder's gp_merge row), then
+// each attached controller by name with "Player N", or the row that says why there are none. A
+// controller's row opens its Player Number page, a tree level over that row (so the breadcrumb ends
+// with the controller's name), with the numbers it can take and who has each; choosing one asks for
+// it and returns to the list with the cursor on the controller. While either page is shown the list
+// is read again every half second: a hot-plug, a swap carried out or the toggle changed shows, and a
+// Player Number page whose controller went (its id gone, or listed with another name) closes. The
+// rows are nodes after the builder's (mSettingsBuiltNodes), made again on every change and dropped
+// when the page is left. As everywhere in this tree, no description line is shown.
+
+static int settingsExtPadsCategory(const std::vector<SettingNode>& nodes, size_t built) {
+    for (size_t i = 0; i < built && i < nodes.size(); i++)
+        if (nodes[i].id == kSettingsExtPadsId) return (int)i;
+    return -1;
+}
+
+static SettingNode settingsExtPadsNode(SettingNodeType type, const std::string& label,
+                                       const std::string& value, int arg, int parentIdx, int idx) {
+    SettingNode n;
+    n.id = type == SettingNodeType::kExtPad ? "ext_pad" : type == SettingNodeType::kExtPadSet ? "ext_pad_set"
+                                                                                            : "ext_pads_note";
+    n.label = label;
+    n.type = type;
+    n.source = SettingSource::kNone;
+    n.selfIdx = idx;
+    n.parentIdx = parentIdx;
+    n.screenId = -1;
+    n.ownValue = true;
+    n.value = value;
+    n.arg = arg;
+    return n;
+}
+
+int NanoMenu::settingsExtPadsShown() const {
+    if (mMenuState != MENU_SETTINGS || mSettingsNavStack.empty()) return 0;
+    const int top = mSettingsNavStack.back();
+    if (top >= (int)mSettingsBuiltNodes) return 2;   // only a controller's row is ever opened past them
+    if (top >= 0 && top < (int)mSettingsNodes.size() && mSettingsNodes[top].id == kSettingsExtPadsId) return 1;
+    return 0;
+}
+
+// The made rows again from the list as last read: the list's rows under External Controllers, and
+// with a Player Number page shown, the numbers under its controller's new row, which the page's
+// level moves to. Called with the page's controller listed (the callers close the page first).
+void NanoMenu::settingsExtPadsBuild() {
+    const bool picker = !mSettingsNavStack.empty() && mSettingsNavStack.back() >= (int)mSettingsBuiltNodes;
+    if (mSettingsNodes.size() > mSettingsBuiltNodes)
+        mSettingsNodes.erase(mSettingsNodes.begin() + static_cast<std::ptrdiff_t>(mSettingsBuiltNodes), mSettingsNodes.end());
+    const int cat = settingsExtPadsCategory(mSettingsNodes, mSettingsBuiltNodes);
+    if (cat < 0) return;
+    int padNode = -1;
+    for (const ExtPadsShownRow& r : extPadsListRows()) {
+        const int idx = (int)mSettingsNodes.size();
+        mSettingsNodes.push_back(settingsExtPadsNode(r.arg < 0 ? SettingNodeType::kInfo : SettingNodeType::kExtPad,
+                                                     r.label, r.value, r.arg, cat, idx));
+        if (r.arg >= 0 && r.arg == mExtPadId) padNode = idx;
+    }
+    if (!picker) return;
+    if (padNode < 0) {   // never a page over no controller
+        mSettingsNavStack.pop_back();
+        return;
+    }
+    mSettingsNavStack.back() = padNode;
+    // Where the controller's row is in the list now: Back, or its going, puts the cursor there.
+    std::vector<int> list;
+    settingsTreeGetChildren(cat, list);
+    for (size_t i = 0; i < list.size(); i++)
+        if (list[i] == padNode) mSettingsExtPadsListSel = (int)i;
+    for (const ExtPadsShownRow& r : extPadPickerRows()) {
+        const int idx = (int)mSettingsNodes.size();
+        mSettingsNodes.push_back(settingsExtPadsNode(SettingNodeType::kExtPadSet, r.label, r.value, r.arg,
+                                                     padNode, idx));
+    }
+}
+
+void NanoMenu::settingsExtPadsSelect(int id, int fallback) {
+    const int n = (int)mSettingsTreeVisible.size();
+    mSettingsTreeSelected = std::max(0, std::min(fallback, n - 1));
+    for (int i = 0; id >= 0 && i < n; i++) {
+        const int idx = mSettingsTreeVisible[i];
+        if (idx >= 0 && idx < (int)mSettingsNodes.size() && mSettingsNodes[idx].type == SettingNodeType::kExtPad &&
+            mSettingsNodes[idx].arg == id)
+            mSettingsTreeSelected = i;
+    }
+}
+
+void NanoMenu::settingsExtPadOpen(int nodeIdx) {
+    if (nodeIdx < 0 || nodeIdx >= (int)mSettingsNodes.size()) return;
+    extPadOpen(mSettingsNodes[nodeIdx].arg);
+    mSettingsExtPadsListSel = mSettingsTreeSelected;
+    mSettingsNavStack.push_back(nodeIdx);
+    settingsExtPadsBuild();
+    settingsTreeGetChildren(mSettingsNavStack.back(), mSettingsTreeVisible);
+    // The cursor on the controller's own number, as the PS3 menus put it.
+    int own = 0;
+    for (const ExtPadRow& p : mExtPads)
+        if (p.id == mExtPadId) own = p.player;
+    mSettingsTreeSelected = 0;
+    for (size_t i = 0; i < mSettingsTreeVisible.size(); i++) {
+        const int idx = mSettingsTreeVisible[i];
+        if (idx >= 0 && idx < (int)mSettingsNodes.size() && mSettingsNodes[idx].type == SettingNodeType::kExtPadSet &&
+            mSettingsNodes[idx].arg == own)
+            mSettingsTreeSelected = (int)i;
+    }
+    mSettingsTreeScrollTop = 0;
+    mDisplayDirty = true;
+}
+
+// A Player Number row: the request (extPadRequest), and back to the list with the cursor on the
+// controller's row, as the PS3 menus' extPadAssign does.
+void NanoMenu::settingsExtPadAssign(int player) {
+    const int id = mExtPadId;
+    if (settingsExtPadsShown() == 2) mSettingsNavStack.pop_back();
+    extPadRequest(player);
+    settingsExtPadsBuild();
+    settingsTreeGetChildren(mSettingsNavStack.back(), mSettingsTreeVisible);
+    settingsExtPadsSelect(id, mSettingsExtPadsListSel);
+    mSettingsTreeScrollTop = 0;
+    mDisplayDirty = true;
+}
+
+// Per frame while External Controllers or a Player Number page is shown (renderSettingsTree): the
+// list again every half second (extPadsDue), the rows made again with the cursor kept on its
+// controller (the list) or its place (Player Number), and a Player Number page whose controller went
+// closed, as the PS3 menus' extPadsTick does.
+void NanoMenu::settingsExtPadsTick() {
+    const int shown = settingsExtPadsShown();
+    if (shown == 0) return;
+    const bool missing = mSettingsNodes.size() <= mSettingsBuiltNodes;   // the builder ran again
+    if (!extPadsDue() && !missing) return;
+    const int keepSel = mSettingsTreeSelected;
+    int keepId = -1;
+    if (shown == 1 && keepSel >= 0 && keepSel < (int)mSettingsTreeVisible.size()) {
+        const int idx = mSettingsTreeVisible[keepSel];
+        if (idx >= 0 && idx < (int)mSettingsNodes.size() && mSettingsNodes[idx].type == SettingNodeType::kExtPad)
+            keepId = mSettingsNodes[idx].arg;
+    }
+    if (shown == 2 && !extPadListed()) {
+        mSettingsNavStack.pop_back();   // its controller went: back to the list
+        settingsExtPadsBuild();
+        settingsTreeGetChildren(mSettingsNavStack.back(), mSettingsTreeVisible);
+        settingsExtPadsSelect(mExtPadId, mSettingsExtPadsListSel);
+        mSettingsTreeScrollTop = 0;
+    } else {
+        settingsExtPadsBuild();
+        settingsTreeGetChildren(mSettingsNavStack.back(), mSettingsTreeVisible);
+        settingsExtPadsSelect(keepId, keepSel);
+    }
+    mDisplayDirty = true;
 }
 
 // ---------------------------------------------------------------------------
@@ -1090,6 +1278,12 @@ void NanoMenu::handleSettingsTreeSelect() {
         break;
     case SettingNodeType::kInfo:
         break;
+    case SettingNodeType::kExtPad:
+        settingsExtPadOpen(nodeIdx);
+        break;
+    case SettingNodeType::kExtPadSet:
+        settingsExtPadAssign(node.arg);   // node is not used after: the rows are made again
+        break;
     }
 }
 
@@ -1134,6 +1328,8 @@ void NanoMenu::handleSettingsTreeRight() {
         settingsCycleListValue(nodeIdx, 1);
     } else if (node.type == SettingNodeType::kCategory) {
         settingsTreePushCategory(nodeIdx);
+    } else if (node.type == SettingNodeType::kExtPad) {
+        settingsExtPadOpen(nodeIdx);   // as Right opens a category
     }
 }
 

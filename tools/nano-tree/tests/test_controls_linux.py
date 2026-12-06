@@ -13,7 +13,8 @@ cannot:
 - the tap key range NanoAbxy.h keys each player by stays clear of padd's player numbers' range;
 - Merge Controllers (OA-76 Q1, OA-77): the keys the Android-shared NanoPadMerge.h and
   NanoRumbleRoute.h name are the header's, Linux supports them, padd hears Nano's reassignment
-  requests, both menus open the one External Controllers view with the row, and the shared player
+  requests, both menus open the one External Controllers view with the row, the legacy Settings
+  tree's External Controllers page has the row and lays out the same shared rows, and the shared player
   cases (nano/test/fixtures/players/cases.json, whose exact change lists Nano's NanoPadMerge_test and
   padd's shared_cases_test run) keep the owner's rule, checked as properties rather than by a second copy of the algorithm: player 1 is the
   built-in pad and at most one external pad; the other numbers are unique and 2 or more; numbers are
@@ -189,6 +190,7 @@ RUMBLE_ROUTE_H = os.path.join(NANO, "NanoRumbleRoute.h")
 PS3_MENU = os.path.join(NANO, "NanoMenuPS3Menu.cpp")
 PLAYER_CASES = os.path.join(NANO, "test", "fixtures", "players", "cases.json")
 SETTINGS_TREE = os.path.join(NANO, "NanoMenuSettingsTree.cpp")
+SETTINGS_RENDER = os.path.join(NANO, "NanoMenuSettingsRender.cpp")
 
 
 @unittest.skipUnless(all(os.path.isfile(p) for p in (PROTOCOL_H, PAD_MERGE_H, PLAYER_CASES)),
@@ -244,13 +246,38 @@ class MergeControllers(unittest.TestCase):
         self.assertRegex(settings, r'gpAct \(out, "External Controllers", QA_EXT_PADS_MENU,')
         for section in (quick, settings):
             self.assertNotIn('"Merge Controllers"', section)
-        # Nor does the legacy Settings tree keep a toggle of its own: the one is in the sub-section.
-        self.assertNotIn('"Merge Controllers"', read(SETTINGS_TREE))
         self.assertRegex(view, r'quickLeafItem\(out\.items, "Merge Controllers", nullptr, \d+, "merge"')
+        # The rows and the request are the shared helpers', which the tree's page uses too.
+        self.assertIn("extPadsListRows()", view)
+        self.assertIn("extPadPickerRows()", body("buildExtPadPicker"))
         # The view's rows come from the platform's controller service, and a choice goes back to it.
         self.assertIn("nanoplat::get().pads", menu)
         self.assertRegex(menu, r"case QA_EXT_PADS_MENU:.*buildExtPadsSubmenu")
         self.assertRegex(menu, r"case QA_EXT_PAD_SET:\s*extPadAssign\(it\.b\)")
+
+    def test_the_settings_tree_has_the_external_controllers_page(self):
+        # The owner, 2026-12-06 ("Should the old Settings tree get the External Controllers sub-menu
+        # too?"): "Yes, add it". Gamepad > External Controllers: the one Merge Controllers toggle on the
+        # one key (unset on), then the shared rows; a Player Number page from the shared picker rows;
+        # the request, the closing rule and the half-second read are the PS3 view's (OA-73).
+        tree = read(SETTINGS_TREE)
+        gamepad = re.search(r'b\.beginCategory\("gos_gamepad", "Gamepad"\);(.*?)\n      b\.endCategory\(\);', tree, re.S)
+        self.assertIsNotNone(gamepad, "the Gamepad category")
+        page = re.search(r'b\.beginCategory\(kSettingsExtPadsId, "External Controllers"\);(.*?)b\.endCategory\(\);',
+                         gamepad.group(1), re.S)
+        self.assertIsNotNone(page, "Gamepad > External Controllers")
+        self.assertRegex(page.group(1), r'b\.toggle\("gp_merge", "Merge Controllers",\s*'
+                                        r'SettingSource::kProp, padmerge::kMergeKey, "1"\)')
+        self.assertEqual(tree.count('"Merge Controllers"'), 1, "one Merge Controllers row in the tree")
+        for helper in ("extPadsListRows()", "extPadPickerRows()", "extPadOpen(", "extPadListed()",
+                       "extPadRequest(", "extPadsDue()", "extPadsRead()"):
+            self.assertIn(helper, tree, helper)
+        # The tree does not ask the platform itself or keep a copy of the rule.
+        self.assertNotIn("nanoplat::get().pads", tree)
+        self.assertNotRegex(tree, r"padmerge::(reassigned|firstChoice|kMaxPlayers)")
+        self.assertRegex(tree, r"case SettingNodeType::kExtPad:\s*settingsExtPadOpen\(nodeIdx\)")
+        self.assertRegex(tree, r"case SettingNodeType::kExtPadSet:\s*settingsExtPadAssign\(node\.arg\)")
+        self.assertIn("settingsExtPadsTick();", read(SETTINGS_RENDER))
 
     def test_the_shared_player_cases_keep_the_owners_rule(self):
         with open(PLAYER_CASES, encoding="utf-8") as fh:

@@ -24,6 +24,10 @@
 namespace android {
 
 void NanoMenu::renderSettingsTree() {
+    // Gamepad > External Controllers: the list again while it is shown (as renderPs3Xmb ticks the PS3
+    // menus' extPadsTick), before the rows are drawn.
+    settingsExtPadsTick();
+
     float sf = fminf((float)mWidth / 1080.0f, (float)mHeight / 720.0f);
     if (sf < 0.5f) sf = 0.5f;
 
@@ -121,8 +125,11 @@ void NanoMenu::renderSettingsTree() {
                 break;
             }
             case SettingNodeType::kText:
-            case SettingNodeType::kInfo: {
-                std::string val = getSettingsCachedValue(nodeIdx);
+            case SettingNodeType::kInfo:
+            case SettingNodeType::kExtPadSet: {
+                // A row that carries its value (External Controllers') shows it, or nothing.
+                std::string val = node.ownValue ? node.value : getSettingsCachedValue(nodeIdx);
+                if (val.empty() && node.ownValue) break;
                 if (val.empty()) val = "-";
                 if (val.size() > 30) val = val.substr(0, 27) + "...";
                 float vw = measureText(val.c_str(), valueScale);
@@ -163,6 +170,17 @@ void NanoMenu::renderSettingsTree() {
                 float aw = measureText(arrow, rowScale);
                 drawText(arrow, rightEdge - aw, textY, rowScale,
                          0.90f, 0.55f, 0.35f, 0.8f);
+                break;
+            }
+            case SettingNodeType::kExtPad: {
+                // An attached controller: its "Player N", then the arrow to its Player Number page.
+                const char* arrow = ">";
+                float aw = measureText(arrow, rowScale);
+                drawText(arrow, rightEdge - aw, textY, rowScale,
+                         0.6f, 0.6f, 0.65f, 0.8f);
+                float vw = measureText(node.value.c_str(), valueScale);
+                drawText(node.value.c_str(), rightEdge - aw - 12.0f * sf - vw, y + rowH * 0.22f,
+                         valueScale, 0.85f, 0.85f, 0.50f, 0.90f);
                 break;
             }
             }
