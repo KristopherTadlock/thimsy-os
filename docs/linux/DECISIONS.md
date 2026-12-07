@@ -1494,6 +1494,11 @@ Made by the implementing agents, verified adversarially, merged into `linux` by 
   - *Q15, Apply To as Android built it, on both builds:* one property, `persist.gammaos.shader.custom.target`, with Preset's Choice, Just Games and Whole Screen, on a row in Global Shaders itself; cleared when a new preset is chosen and by Reset. This replaces OA-74's per-preset target; parameter values stay saved per preset (OA-74). Coming back to a preset brings back its values but not its Apply To choice.
   - *Q16, one shared detector:* the pixel-grid detector is ported once to C11 that also compiles as C++, `nano/shade/PixelGrid.h`. Linux uses it from SL2; Android moves to it at its next AOSP window (SA1), after the first Cube tests settle the tuning, with a host test requiring the C++ and C11 copies to give the same locks until then.
   - *Q17, every surface preset on native pixels:* as Android does, on both builds, with no opt-out key or pragma. A preset that wants the finished frame uses Whole Screen or the `thimsy_target` preset key.
+- **OA-80, Close Game / Close App closes at once, on both builds (2026-12-07).** Asked "Should Close Game save first or close at once, on both builds?" (`linux-next` DECISIONS W35-3, PARITY.md PA-78), the owner: "Close at once". On both builds (OA-72), shared code first (OA-73).
+  - *How it is read:* both builds take nano-144's shipped Close Game / Close App. The row asks No / Yes first, opening on No. On Yes the app or game is closed at once, with no Esc, no `QUIT` and no SIGTERM, so it does not save.
+  - *Android:* unchanged; nano-144 already does this (thimsy_app_control's terminate while frozen, `am force-stop` only when the service gives no answer).
+  - *Linux:* written on `linux-next` (W36, uncompiled): `GamePause::closeAsksFirst` is true, and `closeGame` sends the stage's new verb `close now`, which writes `cgroup.kill` on the game's cgroup at once (SIGKILL alone, since a SIGTERM step lets RetroArch and SDL games save).
+  - *Only Close Game / Close App changes.* Quit, the 3 s hotkey hold, a launch over the game, a power-off, Kill All, the microSD move and the 10 s emergency hold keep their exits. The full entry is on `linux-next`.
 
 ## nano-144 merge to 112f3fd (W34-nano144, 2026-12-06): what the merge into linux-next does
 
