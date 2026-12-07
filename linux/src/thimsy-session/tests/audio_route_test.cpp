@@ -21,6 +21,7 @@ AudioFacts docked(const std::string& value) {
     AudioFacts f;
     f.value = value;
     f.hdmiConnected = true;
+    f.docked = true;
     f.hdmiCardFound = true;
     f.hdmiCardId = "hdmisound";
     return f;
@@ -44,6 +45,30 @@ TEST(AudioRoute, SpeakersKeepsTheBuiltInCard) {
     EXPECT_FALSE(toHdmi(r));
     EXPECT_EQ(r.card, std::string("1"));
     EXPECT_NE(r.why.find("Built-in Speakers"), std::string::npos);
+    // Trimmed as Android's value.trim() (GammaosMonitorAudioCheck pins the first two).
+    for (const char* v : {" speakers", "speakers\n", "\tspeakers\r\n"}) {
+        AudioRoute t = chooseAudioRoute(arc(), docked(v));
+        EXPECT_FALSE(toHdmi(t)) << v;
+        EXPECT_EQ(t.card, std::string("1")) << v;
+    }
+}
+
+TEST(AudioRoute, AMonitorWithNoPictureGetsNoSound) {
+    // HDMI connected, but Linux does not show Nano there (Docked, D-2, not written): the built-in card.
+    AudioFacts f = docked("monitor");
+    f.docked = false;
+    AudioRoute r = chooseAudioRoute(arc(), f);
+    EXPECT_FALSE(toHdmi(r));
+    EXPECT_EQ(r.card, std::string("1"));
+    EXPECT_NE(r.why.find("no picture"), std::string::npos);
+}
+
+TEST(AudioRoute, TrimLikeJava) {
+    EXPECT_EQ(trimLikeJava(" \t speakers \r\n"), "speakers");
+    EXPECT_EQ(trimLikeJava("\x01speakers\x1f"), "speakers");
+    EXPECT_EQ(trimLikeJava("spea kers"), "spea kers");
+    EXPECT_EQ(trimLikeJava("  "), "");
+    EXPECT_EQ(trimLikeJava(""), "");
 }
 
 TEST(AudioRoute, NoMonitorMeansTheBuiltInCard) {

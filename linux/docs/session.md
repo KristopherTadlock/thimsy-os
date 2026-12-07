@@ -114,7 +114,8 @@ A malformed numbered request is answered `<seq>:error:<why>`; a malformed unnumb
 | `sys.thimsy.key.power_long` | session | A counter, bumped on each long power-key press while Nano runs: Nano shows its power menu. |
 | `sys.thimsy.power.state` | session | `sleeping` just before the device sleeps, `awake` after it wakes. |
 | `persist.thimsy.audio.volume` | session | The volume level, saved 1.5 s after the last volume key. |
-| `persist.gammaos.display.audio` | Nano (External Display > Audio Output) | `monitor` (the default) or `speakers`: read at each Nano start to choose Nano's sound card (Sound card, above). |
+| `persist.gammaos.display.audio` | Nano (External Display > Audio Output) | `monitor` (the default) or `speakers`: read at each Nano start to choose Nano's sound card (Sound card, below). |
+| `sys.thimsy.display.docked` | Nano (Docked, FEATURE-GAPS D-2; nothing sets it yet) | `1` while Nano shows its picture on the HDMI monitor. Only then does Audio Output's `monitor` give Nano the HDMI card (Sound card, below; W38-audio-7). |
 | `ro.thimsy.audio.volume_control` | `device.json` props | The ALSA control the volume keys set (default `Master`). |
 
 The control table of Nano's Linux platform (G9's `ControlKeys.cpp`) turns Android's own triggers into
@@ -189,9 +190,13 @@ Each time the session starts Nano it chooses Nano's `ALSA_CARD` (`core/AudioRout
 - `persist.gammaos.display.audio` is `speakers`: the built-in card, `device.json`'s
   `audio.card_index` (0 without one).
 - Otherwise (`monitor`, the default, unset, or any other value, as on Android): the HDMI card,
-  `audio.hdmi_card_index`, when a `/sys/class/drm/card*-HDMI-*/status` reads `connected` and
+  `audio.hdmi_card_index`, when a `/sys/class/drm/card*-HDMI-*/status` reads `connected`,
+  `sys.thimsy.display.docked` reads `1` (Nano's picture is on the monitor) and
   `/proc/asound/card<N>` exists (with the id `audio.hdmi_card` names, when it names one). Else the
   built-in card. A device.json without `audio.hdmi_card_index` always gets the built-in card.
+  Nothing sets `sys.thimsy.display.docked` until Docked is written (D-2), so until then a TV plugged
+  in gets no sound, as it gets no picture (W38-audio-7).
+- The value is trimmed first, as Android's `value.trim()`: ` speakers` is Built-in Speakers too.
 
 The games Nano starts inherit Nano's environment, so they play on the same card. A change of the key
 or of the connector therefore applies from Nano's next start: Nano starts again after every game, so

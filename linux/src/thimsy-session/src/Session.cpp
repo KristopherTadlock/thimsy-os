@@ -324,10 +324,12 @@ void Session::loadDeviceFacts() {
 // External Display > Audio Output (core/AudioRoute.h): the card for the Nano about to start, and so
 // for the games it starts. Read at each start, so a change of the key or of the HDMI connector
 // reaches Nano's next start. The connect-time re-read comes with D-2's hotplug watch: the session
-// has no HDMI connect watch yet (FEATURE-GAPS D-2, D-8).
+// has no HDMI connect watch yet (FEATURE-GAPS D-2, D-8). The HDMI card only while Docked shows Nano on
+// the monitor (kKeyDisplayDocked, which D-2 sets): a TV with no picture gets no sound.
 std::string Session::chooseAudioCard() {
     AudioFacts f;
     f.value = store_->get(kKeyDisplayAudio);
+    f.docked = store_->get(kKeyDisplayDocked) == "1";
     for (const std::string& n : sysfs_.list("/sys/class/drm")) {
         std::string status;
         if (isHdmiConnector(n) && sysfs_.readLine("/sys/class/drm/" + n + "/status", &status) &&

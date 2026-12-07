@@ -18,9 +18,16 @@ AudioRoute builtin(const AudioCards& cards, const std::string& why) {
 
 }  // namespace
 
+std::string_view trimLikeJava(std::string_view v) {
+    while (!v.empty() && static_cast<unsigned char>(v.front()) <= ' ') v.remove_prefix(1);
+    while (!v.empty() && static_cast<unsigned char>(v.back()) <= ' ') v.remove_suffix(1);
+    return v;
+}
+
 AudioRoute chooseAudioRoute(const AudioCards& cards, const AudioFacts& facts) {
-    if (facts.value == "speakers") return builtin(cards, "Audio Output is Built-in Speakers");
+    if (trimLikeJava(facts.value) == "speakers") return builtin(cards, "Audio Output is Built-in Speakers");
     if (!facts.hdmiConnected) return builtin(cards, "no HDMI connector is connected");
+    if (!facts.docked) return builtin(cards, "the HDMI monitor shows no picture from Nano (Docked, D-2)");
     if (cards.hdmi.empty()) return builtin(cards, "device.json names no HDMI sound card");
     if (cards.hdmi == cards.builtin) return builtin(cards, "device.json's HDMI sound card is the built-in one");
     if (!facts.hdmiCardFound) return builtin(cards, "HDMI sound card " + cards.hdmi + " is not there");
@@ -31,7 +38,7 @@ AudioRoute chooseAudioRoute(const AudioCards& cards, const AudioFacts& facts) {
     AudioRoute r;
     r.out = AudioOut::Hdmi;
     r.card = cards.hdmi;
-    r.why = "Audio Output is Monitor and HDMI is connected";
+    r.why = "Audio Output is Monitor and Nano is docked on HDMI";
     return r;
 }
 
