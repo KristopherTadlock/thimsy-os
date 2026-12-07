@@ -1049,6 +1049,14 @@ It also changes Nano:
 - **Storage access:** every emulator GammaOS ships is granted its storage
   permissions at boot and when it is installed, all-files access included for
   the ones that ask for it (Azahar, ARMSX2, Vita3K), so none of them prompts.
+  A game on a microSD card whose folders are spelled with other capitals
+  than Nano's (the card's `Roms/GameCube` for `ROMs/gamecube`) starts from
+  Nano too: Nano hands the emulator the game in the card's own spelling, and
+  Android's storage provider no longer refuses a game as "not a descendant" of
+  its folder when the two are spelled differently. Before, Dolphin said the
+  game "is an invalid GCM/ISO file" until its folder was picked in Dolphin,
+  and only Dolphin's own game list worked. No folder needs to be picked in
+  Dolphin or any other emulator.
 - **Background scraping:** a box-art scrape runs in its own small service
   (`gammaos-nano-scrape`), so it carries on while you browse, start a game and
   come back, from either Nano home. Circle closes the progress window and the

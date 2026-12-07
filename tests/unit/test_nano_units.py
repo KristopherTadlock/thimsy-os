@@ -106,6 +106,10 @@ PLAIN = {
     # The ownership sidecar's file records and its SHA-256 (NanoOwnedFiles, arcade phase 5).
     "ownedfiles": (("NanoJson.h", "NanoOwnedFiles.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
                    ("NanoJson.cpp", "NanoOwnedFiles.cpp"), "test/unit/NanoOwnedFiles_test.cpp"),
+    # Item dolfix: a game URI's folders spelled as the volume lists them (NanoLaunch's volumePrefixLength
+    # and diskSpelling), apart from NanoLaunch_test, which needs NanoJson and the launch templates.
+    "launchdisk": (("NanoLaunch.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
+                   ("NanoLaunch.cpp",), "test/unit/NanoLaunchDisk_test.cpp"),
     # Thimsy's per-game arcade remaps (NanoArcadeRemap: the pure decision and its runner over a scratch
     # RetroArch folder), with the arcade tables' excerpts.
     "arcaderemap": (("NanoJson.h", "NanoArcadeRemap.h", "NanoButtonMapArcade.h", "NanoOwnedFiles.h", "NanoRaConfig.h",
@@ -184,11 +188,12 @@ class HostTests(util.TestCase):
         headers, helpers, test = PLAIN[name]
         return self.build_and_run_sources(name, headers, helpers, test, [])
 
-    def build_and_run_sources(self, name, headers, helpers, test, libs, data=(), deprecated=()):
+    def build_and_run_sources(self, name, headers, helpers, test, libs, data=(), deprecated=(), env_extra=None):
         """The program NAME of HEADERS, HELPERS and TEST, linked with LIBS. DATA: folders of Nano's
         that the patch creates, put in place with git apply (binary files too), the test reading
-        them as its fixtures (NANO_TEST_FIXTURES). DEPRECATED: sources that call OpenSSL functions
-        OpenSSL 3 deprecates (BoringSSL keeps them), built with that warning off."""
+        them as its fixtures (NANO_TEST_FIXTURES). ENV_EXTRA: more environment variables for the
+        test. DEPRECATED: sources that call OpenSSL functions OpenSSL 3 deprecates (BoringSSL keeps
+        them), built with that warning off."""
         gxx = shutil.which("g++")
         if not gxx:
             self.skipTest("g++ isn't on PATH")
@@ -212,6 +217,8 @@ class HostTests(util.TestCase):
                 for d in data:
                     self.assertTrue(os.listdir(os.path.join(nano, d)), d)
                 env = dict(os.environ, NANO_TEST_FIXTURES=os.path.join(nano, "test", "fixtures"))
+            if env_extra:
+                env = dict(env or os.environ, **env_extra)
             objs = []
             for rel in helpers:
                 obj = os.path.join(work, os.path.basename(rel) + ".o")
@@ -362,6 +369,52 @@ class HostTests(util.TestCase):
                      "Prompt.LayoutFits640x480WithLongestValues", "Prompt.LongValuesAreCutFirst",
                      "Prompt.RepliesFitTheProperty", "Prompt.OnlyANanoProcessOwnsThePopUps"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_launch(self):
+        """Game launches (all of test/unit/NanoLaunch_test.cpp; NanoLaunch.cpp and the test as the
+        patch leaves them): every bundled launch template through the intent builders, shell and
+        intent-file quoting, the Storage Access Framework URIs, Recently Played records and launch
+        IDs. Needs an AOSP tree (AOSP=) for NanoJson, which the patch only changes, and the launch
+        templates (ps3xmb/daijishou): skipped without one. The disk spelling tests of item dolfix
+        don't need either and run in test_launch_disk_spelling."""
+        templates = os.path.join(util.AOSP, NANO, "ps3xmb", "daijishou")
+        if not os.path.isdir(templates):
+            self.skipTest(f"no AOSP tree with Nano's launch templates at {util.AOSP}")
+        proc = self.build_and_run_sources(
+            "launch", ("NanoJson.h", "NanoLaunch.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
+            ("NanoJson.cpp", "NanoLaunch.cpp"), "test/unit/NanoLaunch_test.cpp", [],
+            env_extra={"NANO_DAIJISHOU_DIR": templates})
+        for name in ("NanoLaunchUri.SafSubfoldersAndVolumes", "NanoLaunchEquivalence.BundledTemplatesFound",
+                     "NanoLaunchFileId.ScummvmTemplatePassesTheId"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_launch_disk_spelling(self):
+        """Item dolfix (all of test/unit/NanoLaunchDisk_test.cpp, with NanoLaunch.cpp as the patch
+        leaves it; no AOSP tree needed, so every tests/run.sh quick runs it): a game's URI spells its
+        folders as the volume lists them (the owner's card: "ROMs/gamecube" is "Roms/GameCube"), the
+        exact name first, the file name as given, and from the first folder that can't be found the
+        rest as given; the volume part of a path (internal storage, /storage/<card>/,
+        /mnt/media_rw/<card>/) is never touched."""
+        proc = self.build_and_run_plain("launchdisk")
+        for name in ("NanoLaunchUri.VolumePrefixLength", "NanoLaunchUri.DiskSpellingFollowsTheFolders",
+                     "NanoLaunchUri.DiskSpellingPrefersTheExactName"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+        self.assertRegex(proc.stdout, r"\n3 tests, 0 failed\n$")
+
+    def test_launches_spell_folders_as_the_volume(self):
+        """Item dolfix: every game launch that hands an app a content URI (the home screen's list and
+        Recently Played, and the overlay's) builds it from diskSpelling of the game's path. The whole
+        files where an AOSP tree has them as the patch leaves them, else the patch's sections of them
+        (each call is in one)."""
+        patch = util.slurp(PATCH, text=True)
+        calls = []
+        for rel in ("NanoMenuXmb.cpp", "NanoMenuOverlay.cpp", "NanoMenu.cpp", "NanoMenuPS3Menu.cpp"):
+            text = (arrangement.shipped_text(patch, f"{NANO}/{rel}")
+                    or arrangement.section_post(patch, f"{NANO}/{rel}") or "")
+            calls += [(rel, m) for m in re.findall(r"safContentUri\(([^;]*)\);", text)]
+        self.assertEqual(len(calls), 3, calls)
+        for rel, args in calls:
+            self.assertTrue(args.startswith("nanolaunch::diskSpelling("), (rel, args))
 
     def test_discs(self):
         """Multi-disc games (all of test/unit/NanoDiscs_test.cpp): an .m3u's discs in order, whatever
