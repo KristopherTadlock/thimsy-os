@@ -1500,6 +1500,11 @@ Made by the implementing agents, verified adversarially, merged into `linux` by 
   - *Linux:* written on `linux-next` (W36, uncompiled): `GamePause::closeAsksFirst` is true, and `closeGame` sends the stage's new verb `close now`, which writes `cgroup.kill` on the game's cgroup at once (SIGKILL alone, since a SIGTERM step lets RetroArch and SDL games save).
   - *Only Close Game / Close App changes.* Quit, the 3 s hotkey hold, a launch over the game, a power-off, Kill All, the microSD move and the 10 s emergency hold keep their exits. The full entry is on `linux-next`.
 
+- **OA-81, idle sleep with a computer connected: held only while files move, on both builds (2026-12-07).** Asked "While a computer is connected, which sleep rule should both builds use?" (FEATURE-GAPS question 41, `linux-next` DECISIONS W37-screen-2, PARITY.md PA-72), the owner: "Only during a copy". This replaces OA-60 Q7's hold for the whole connection; Q7's "power-key sleep allowed" stands.
+  - *Android:* unchanged; nano-144 already holds only while files move (`sys.gammaos.nano.mtp_active`, fix-sto-4).
+  - *Linux:* written on `linux-next` (uncompiled): Nano holds while the session's new `sys.thimsy.usb.transfer` reads `1` with `sys.thimsy.usb.state` `connected`; the session writes it from `umtprd`'s byte count with the shared `usbguard::Activity` at `mtp_plan.md` M4.
+  - *Platform difference:* after the timeout Linux's idle sleep suspends and ends an idle computer's connection, where Android's screen-off keeps it. The full entry is on `linux-next`.
+
 ## nano-144 merge to 112f3fd (W34-nano144, 2026-12-06): what the merge into linux-next does
 
 By Claude (autonomous; for owner audit). The merge of nano-144 into `linux` brought two pieces that clash with work that is only on `linux-next`. Neither can be settled on `linux`, which has no `nanoplat::GamePause` and no `global-shaders.md`; both are settled here so that the merge of `linux` into `linux-next` follows them instead of keeping both sides. `docs/linux/PARITY.md` lives on `linux-next` only, so its rows change in that merge. `TODO.md` (nano-144 merge, Linux parity left open) carries both.
