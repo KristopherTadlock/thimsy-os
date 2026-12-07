@@ -130,7 +130,7 @@ enum class Action {
     KillAll,               // Kill All Apps
     LaunchOther,           // a game or app started from the overlay (the old one saves and quits on Esc)
     PowerWithQuickResume,  // Power Off / Restart while Quick Resume saves the game first
-    PowerPlain,            // Power Off / Restart with nothing to save
+    PowerPlain,            // Power Off / Restart with nothing to save (the game still gets its Esc)
     Orientation,           // Screen Orientation (the app lays itself out again)
     MoveScreen,            // Move Current App to Built-in Screen, Second Screen moves
     ScreenOff,             // the screen turns off with the overlay up
@@ -140,20 +140,21 @@ enum class Action {
 enum class Need {
     Resume,      // GamePause::resume (the overlay goes away)
     Close,       // GamePause::closeGame: no resume first (a frozen or hung app closes the same)
-    LetRun,      // GamePause::letRun, then act: the app must run to do its part
+    LetRun,      // GamePause::letRun, then act: the app must run to do its part (Kill All: thawed
+                 // before its force-stop, as nano-144 does)
     Nothing,     // stay as it is
 };
 
 inline Need needFor(Action a) {
     switch (a) {
     case Action::Hide: return Need::Resume;
-    case Action::Close:
-    case Action::KillAll: return Need::Close;
+    case Action::Close: return Need::Close;
+    case Action::KillAll:
     case Action::LaunchOther:
     case Action::PowerWithQuickResume:
+    case Action::PowerPlain:
     case Action::Orientation:
     case Action::MoveScreen: return Need::LetRun;
-    case Action::PowerPlain:
     case Action::ScreenOff:
     case Action::MenuOnly: return Need::Nothing;
     }

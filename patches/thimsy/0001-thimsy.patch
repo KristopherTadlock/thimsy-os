@@ -37458,7 +37458,7 @@ index dcd7bbaf475..23356d93ed5 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..11e7b1f496e 100644
+index 88e7cae6699..093ff1101a7 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -38,36 +38,41 @@
@@ -38079,9 +38079,9 @@ index 88e7cae6699..11e7b1f496e 100644
 +    // so a gated game can read the stop's QUIT or SIGTERM. Returns at once. Any thread.
 +    static void overlayPauseStopping(overlaypause::Release r);
 +    // Before an action the game must run for while the menu holds it (overlaypause::needFor's LetRun:
-+    // its Esc save and quit, a Quick Resume save, an orientation, a screen move): GamePause::letRun,
-+    // once per hold. Blocks at most timeoutMs (the firmware thaws an appctl freeze and waits for its
-+    // answer; nano-144's overlayEnsureAppRunning). Render thread.
++    // its Esc save and quit, a Quick Resume save, a power-off, an orientation, a screen move, Kill
++    // All's force-stop): GamePause::letRun, once per hold. Blocks at most timeoutMs (the firmware thaws
++    // an appctl freeze and waits for its answer; nano-144's overlayEnsureAppRunning). Render thread.
 +    bool overlayLetGameRun(int timeoutMs);
 +    // The native session's pid in nano-rescue's heartbeat while the menu holds it (0: none).
 +    void overlayNativeHeld(int pid);
@@ -52085,7 +52085,7 @@ index 3f568ae08a5..376253abcc6 100644
      // Set the trigger LAST (after the theme/package/autoinstall props above are set): an init rule
      // (on property:sys.gammaos.ota.prestage=1) starts gammaos-ota while nano is still alive. The
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
-index afbd4bb49c5..1a5721e0536 100644
+index afbd4bb49c5..a5d0894f822 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 @@ -39,11 +39,27 @@
@@ -52444,11 +52444,11 @@ index afbd4bb49c5..1a5721e0536 100644
 +    }
 +}
 +
-+// Before anything the game must run for while the menu holds it (its Esc save and quit, a save for
-+// Quick Resume, laying itself out for an orientation or a screen move; PLAN.md section 1.4,
-+// overlaypause::needFor): the platform lets it run and waits (the firmware thaws an appctl freeze and
-+// waits for system_server's answer). Once per hold; the hold itself stays for the menu's close or the
-+// exit's release.
++// Before anything the game must run for while the menu holds it (its Esc save and quit, a power-off, a
++// save for Quick Resume, laying itself out for an orientation or a screen move, Kill All's force-stop,
++// which nano-144 thaws first; PLAN.md section 1.4, overlaypause::needFor): the platform lets it run and
++// waits (the firmware thaws an appctl freeze and waits for system_server's answer). Once per hold; the
++// hold itself stays for the menu's close or the exit's release.
 +bool NanoMenu::overlayLetGameRun(int timeoutMs) {
 +    if (!mGameHold.holds(overlaypause::kReasonMenu) || mGameLetRun) return true;
 +    mGameLetRun = true;
@@ -83200,10 +83200,10 @@ index 6c78937b8e5..387ee3d9b81 100644
  }  // namespace nano
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOverlayPause.h b/frameworks/base/cmds/gammaos-nano/NanoOverlayPause.h
 new file mode 100644
-index 00000000000..e18c82d3748
+index 00000000000..063d54b7c76
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoOverlayPause.h
-@@ -0,0 +1,800 @@
+@@ -0,0 +1,801 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -83336,7 +83336,7 @@ index 00000000000..e18c82d3748
 +    KillAll,               // Kill All Apps
 +    LaunchOther,           // a game or app started from the overlay (the old one saves and quits on Esc)
 +    PowerWithQuickResume,  // Power Off / Restart while Quick Resume saves the game first
-+    PowerPlain,            // Power Off / Restart with nothing to save
++    PowerPlain,            // Power Off / Restart with nothing to save (the game still gets its Esc)
 +    Orientation,           // Screen Orientation (the app lays itself out again)
 +    MoveScreen,            // Move Current App to Built-in Screen, Second Screen moves
 +    ScreenOff,             // the screen turns off with the overlay up
@@ -83346,20 +83346,21 @@ index 00000000000..e18c82d3748
 +enum class Need {
 +    Resume,      // GamePause::resume (the overlay goes away)
 +    Close,       // GamePause::closeGame: no resume first (a frozen or hung app closes the same)
-+    LetRun,      // GamePause::letRun, then act: the app must run to do its part
++    LetRun,      // GamePause::letRun, then act: the app must run to do its part (Kill All: thawed
++                 // before its force-stop, as nano-144 does)
 +    Nothing,     // stay as it is
 +};
 +
 +inline Need needFor(Action a) {
 +    switch (a) {
 +    case Action::Hide: return Need::Resume;
-+    case Action::Close:
-+    case Action::KillAll: return Need::Close;
++    case Action::Close: return Need::Close;
++    case Action::KillAll:
 +    case Action::LaunchOther:
 +    case Action::PowerWithQuickResume:
++    case Action::PowerPlain:
 +    case Action::Orientation:
 +    case Action::MoveScreen: return Need::LetRun;
-+    case Action::PowerPlain:
 +    case Action::ScreenOff:
 +    case Action::MenuOnly: return Need::Nothing;
 +    }
@@ -85395,7 +85396,7 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..3905a3cf015
+index 00000000000..70d67ae8270
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 @@ -0,0 +1,753 @@
@@ -86050,13 +86051,13 @@ index 00000000000..3905a3cf015
 +    virtual void resumeKept() = 0;
 +
 +    // The game must run for an action while it is held for the menu (overlaypause::needFor: its Esc
-+    // save before a launch over it or a quit, a Quick Resume save before a power-off, laying itself
-+    // out for an orientation or a screen move). Blocks, at most timeoutMs, until it can; true when it
-+    // could in time. The firmware thaws an `appctl` freeze and waits for system_server's answer
-+    // (nano-144's resume-and-wait); its other drivers' pauses leave the app able to act (their exits
-+    // go through abandon), and so does Linux's gate (abandon and stopping lift it before the game is
-+    // sent anything), so they return true at once. The hold itself stays: the menu's close or the
-+    // exit's release still follows.
++    // save before a launch over it, a quit or a power-off, a Quick Resume save, laying itself out for
++    // an orientation or a screen move; Kill All thaws it before its force-stop, as nano-144 does).
++    // Blocks, at most timeoutMs, until it can; true when it could in time. The firmware thaws an
++    // `appctl` freeze and waits for system_server's answer (nano-144's resume-and-wait); its other
++    // drivers' pauses leave the app able to act (their exits go through abandon), and so does Linux's
++    // gate (abandon and stopping lift it before the game is sent anything), so they return true at
++    // once. The hold itself stays: the menu's close or the exit's release still follows.
 +    virtual bool letRun(int timeoutMs) = 0;
 +
 +    // Close Game / Close App (the Quick Menu's first row). closeAsksFirst: whether the row asks No /
@@ -220718,10 +220719,10 @@ index 00000000000..fc9d037b138
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoOverlayPause_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOverlayPause_test.cpp
 new file mode 100644
-index 00000000000..247c2f0cc3f
+index 00000000000..0db307277d7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOverlayPause_test.cpp
-@@ -0,0 +1,1020 @@
+@@ -0,0 +1,1022 @@
 +// The game's pause under the overlays (NanoOverlayPause.h): when Nano pauses and resumes it, which
 +// raises hold it, what each overlay action needs first, which call each exit makes, and Android's
 +// drivers: the profile lookup, the respawn record, and the worker's queue and state that
@@ -220849,16 +220850,18 @@ index 00000000000..247c2f0cc3f
 +    EXPECT_TRUE(needFor(Action::Hide) == Need::Resume);
 +    // Closing closes it as it is: no resume first.
 +    EXPECT_TRUE(needFor(Action::Close) == Need::Close);
-+    EXPECT_TRUE(needFor(Action::KillAll) == Need::Close);
-+    // It has to run to do its part: save and quit on Esc, save for Quick Resume, lay itself out again.
++    // It has to run to do its part: save and quit on Esc (a launch over it, every power-off), save for
++    // Quick Resume, lay itself out again. Kill All thaws it before its force-stop, as nano-144 does
++    // (NanoMenuPS3Menu.cpp QA_KILL_ALL, NanoMenuSystem.cpp prepareShutdown).
++    EXPECT_TRUE(needFor(Action::KillAll) == Need::LetRun);
 +    EXPECT_TRUE(needFor(Action::LaunchOther) == Need::LetRun);
 +    EXPECT_TRUE(needFor(Action::PowerWithQuickResume) == Need::LetRun);
++    EXPECT_TRUE(needFor(Action::PowerPlain) == Need::LetRun);
 +    EXPECT_TRUE(needFor(Action::Orientation) == Need::LetRun);
 +    EXPECT_TRUE(needFor(Action::MoveScreen) == Need::LetRun);
 +    // Stays held.
 +    EXPECT_TRUE(needFor(Action::ScreenOff) == Need::Nothing);
 +    EXPECT_TRUE(needFor(Action::MenuOnly) == Need::Nothing);
-+    EXPECT_TRUE(needFor(Action::PowerPlain) == Need::Nothing);
 +}
 +
 +// ---- Android's drivers ----

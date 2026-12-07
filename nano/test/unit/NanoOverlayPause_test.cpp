@@ -125,16 +125,18 @@ TEST(OverlayPauseAction, WhatEachActionNeedsFirst) {
     EXPECT_TRUE(needFor(Action::Hide) == Need::Resume);
     // Closing closes it as it is: no resume first.
     EXPECT_TRUE(needFor(Action::Close) == Need::Close);
-    EXPECT_TRUE(needFor(Action::KillAll) == Need::Close);
-    // It has to run to do its part: save and quit on Esc, save for Quick Resume, lay itself out again.
+    // It has to run to do its part: save and quit on Esc (a launch over it, every power-off), save for
+    // Quick Resume, lay itself out again. Kill All thaws it before its force-stop, as nano-144 does
+    // (NanoMenuPS3Menu.cpp QA_KILL_ALL, NanoMenuSystem.cpp prepareShutdown).
+    EXPECT_TRUE(needFor(Action::KillAll) == Need::LetRun);
     EXPECT_TRUE(needFor(Action::LaunchOther) == Need::LetRun);
     EXPECT_TRUE(needFor(Action::PowerWithQuickResume) == Need::LetRun);
+    EXPECT_TRUE(needFor(Action::PowerPlain) == Need::LetRun);
     EXPECT_TRUE(needFor(Action::Orientation) == Need::LetRun);
     EXPECT_TRUE(needFor(Action::MoveScreen) == Need::LetRun);
     // Stays held.
     EXPECT_TRUE(needFor(Action::ScreenOff) == Need::Nothing);
     EXPECT_TRUE(needFor(Action::MenuOnly) == Need::Nothing);
-    EXPECT_TRUE(needFor(Action::PowerPlain) == Need::Nothing);
 }
 
 // ---- Android's drivers ----

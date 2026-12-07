@@ -1227,9 +1227,9 @@ private:
     // so a gated game can read the stop's QUIT or SIGTERM. Returns at once. Any thread.
     static void overlayPauseStopping(overlaypause::Release r);
     // Before an action the game must run for while the menu holds it (overlaypause::needFor's LetRun:
-    // its Esc save and quit, a Quick Resume save, an orientation, a screen move): GamePause::letRun,
-    // once per hold. Blocks at most timeoutMs (the firmware thaws an appctl freeze and waits for its
-    // answer; nano-144's overlayEnsureAppRunning). Render thread.
+    // its Esc save and quit, a Quick Resume save, a power-off, an orientation, a screen move, Kill
+    // All's force-stop): GamePause::letRun, once per hold. Blocks at most timeoutMs (the firmware thaws
+    // an appctl freeze and waits for its answer; nano-144's overlayEnsureAppRunning). Render thread.
     bool overlayLetGameRun(int timeoutMs);
     // The native session's pid in nano-rescue's heartbeat while the menu holds it (0: none).
     void overlayNativeHeld(int pid);

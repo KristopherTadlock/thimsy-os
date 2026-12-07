@@ -478,11 +478,11 @@ void NanoMenu::overlayPauseRelease(overlaypause::Release r) {
     }
 }
 
-// Before anything the game must run for while the menu holds it (its Esc save and quit, a save for
-// Quick Resume, laying itself out for an orientation or a screen move; PLAN.md section 1.4,
-// overlaypause::needFor): the platform lets it run and waits (the firmware thaws an appctl freeze and
-// waits for system_server's answer). Once per hold; the hold itself stays for the menu's close or the
-// exit's release.
+// Before anything the game must run for while the menu holds it (its Esc save and quit, a power-off, a
+// save for Quick Resume, laying itself out for an orientation or a screen move, Kill All's force-stop,
+// which nano-144 thaws first; PLAN.md section 1.4, overlaypause::needFor): the platform lets it run and
+// waits (the firmware thaws an appctl freeze and waits for system_server's answer). Once per hold; the
+// hold itself stays for the menu's close or the exit's release.
 bool NanoMenu::overlayLetGameRun(int timeoutMs) {
     if (!mGameHold.holds(overlaypause::kReasonMenu) || mGameLetRun) return true;
     mGameLetRun = true;
