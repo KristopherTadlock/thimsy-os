@@ -69,6 +69,11 @@ constexpr const char* kKeyRequest = "sys.thimsy.session.request";
 constexpr const char* kKeyDone = "sys.thimsy.session.done";
 constexpr const char* kKeyPowerctl = "sys.powerctl";
 constexpr const char* kKeyScrapeRun = "sys.gammaos.nano.scrape_run";
+// Android init's state of the scrape service, which Nano reads (nanoscraper::kServiceProp) to tell a
+// running scrape from one that died and to wait for the last scraper to exit before it starts the
+// next. The session is the scraper's init on Linux, so it keeps the key: "running" from the spawn,
+// "stopped" from the exit (and at start, so a respawned session leaves no stale "running").
+constexpr const char* kKeyScrapeSvc = "init.svc.gammaos-nano-scrape";
 constexpr const char* kKeyGamePid = "sys.thimsy.game.pid";
 // Nano's "an app is in front" state: Android's framework sets and clears these; on Linux Nano's
 // launcher sets app_launched when it takes a launch, and the session clears both (clearAppState).
@@ -468,6 +473,7 @@ bool Session::init() {
     keys_ = KeyMachine(keyConfig_);
     loadBootDisk();
     if (!family_.empty()) log("family " + family_);
+    store_->set(kKeyScrapeSvc, "stopped");   // this session runs no scraper yet
 
     epfd_ = epoll_create1(EPOLL_CLOEXEC);
     if (epfd_ < 0 || sigfd_ < 0) {
@@ -626,6 +632,7 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                 s.ioprioIdle = true;
                 pid_t pid = spawnChild(s, Role::Scrape);
                 if (pid > 0) log("scraper started (" + std::to_string(pid) + ")");
+                store_->set(kKeyScrapeSvc, pid > 0 ? "running" : "stopped");
                 sup_.scrapeStarted(pid);
                 break;
             }
@@ -1128,6 +1135,7 @@ void Session::reap() {
                 break;
             case Role::Scrape:
                 log("scraper exited (" + how + ")");
+                store_->set(kKeyScrapeSvc, "stopped");
                 sup_.scrapeExited();
                 break;
             case Role::Fsck: {

@@ -269,7 +269,10 @@ def build_root(base: str) -> Root:
         r.tool(name)
     r.tool("thimsy-nano", NANO)
     r.tool("thimsy-padd", LONG_RUNNING)
-    r.tool("thimsy-nano-scrape", TOOL + "sleep 0.2\n")
+    # The scraper records the service state Nano would read while it runs (init.svc.gammaos-nano-scrape).
+    r.tool("thimsy-nano-scrape", TOOL + "sleep 0.2\n" +
+           'echo "scrape-svc $(cat "$THIMSY_ROOT/run/thimsy/props/init.svc.gammaos-nano-scrape" 2>/dev/null)" '
+           '>> "$THIMSY_ROOT/commands.log"\n')
     return r
 
 
@@ -537,6 +540,10 @@ class BootDrivesKeysAndRequests(SessionCase):
 
         self.set_prop("sys.gammaos.nano.scrape_run", "token-1")
         wait_for(lambda: self.ran("thimsy-nano-scrape"), what="scraper")
+        # The session keeps Android init's service state for Nano: running while it runs, then stopped.
+        wait_for(lambda: self.ran("scrape-svc"), what="the scraper's state check")
+        self.assertEqual(self.ran("scrape-svc"), ["scrape-svc running"])
+        wait_for(lambda: self.prop("init.svc.gammaos-nano-scrape") == "stopped", what="scraper stopped")
 
     def test_10_a_card_pulled_while_mounted_is_detached(self):
         self.uevent("remove", "mmcblk1p5", "partition")
