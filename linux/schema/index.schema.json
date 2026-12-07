@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://thimsy.invalid/linux/schema/index.schema.json",
   "title": "Thimsy ES-DE/nano/index.json",
-  "description": "The scrape index, version 2, as Android writes it (scrapeIndexText, NanoMenuScraper.cpp). rom, box and fan are absolute paths. On a card, shipped builds clear box and fan unless they start with <store>/downloaded_media/ or the scrape cache, so until the Android compatibility floor (interop Q12) Linux never writes this file (LIBRARY-FORMAT.md 4.11). Android rebuilds it from structs: no field only one platform knows may live here. Only the draft-07 keywords devicejson.py validates are used.",
+  "description": "The scrape index, version 2, as Android writes it (scrapeIndexText, NanoMenuScraper.cpp). rom, box and fan are absolute paths. On a card, shipped builds clear box and fan unless they start with <store>/downloaded_media/ or the scrape cache, and Linux writes it as Android does (OA-64 A30, LIBRARY-FORMAT.md 4.11). Android rebuilds it from structs: no field only one platform knows may live here. Only the draft-07 keywords devicejson.py validates are used.",
   "type": "object",
   "required": ["items"],
   "properties": {
@@ -28,7 +28,12 @@
           "when": {"type": "integer", "minimum": 0, "maximum": 2147483647, "description": "Unix seconds; clamped to a 32-bit int on load."},
           "kept": {"type": "integer", "minimum": 0},
           "xmiss": {"type": "integer", "minimum": 0},
-          "xwhen": {"type": "integer", "minimum": 0}
+          "xwhen": {"type": "integer", "minimum": 0},
+          "nfwhen": {"type": "integer", "minimum": 0, "description": "When the service last said it does not know the game (scrape44-4): the game waits 24 hours unless how it would be asked changes."},
+          "nfby": {"type": "string", "description": "With nfwhen: the service asked."},
+          "nfq": {"type": "string", "description": "With nfwhen: the search name asked with; absent for the file's own name."},
+          "nfplat": {"type": "integer", "minimum": 0, "description": "With nfwhen: the scraper platform id asked with."},
+          "nffile": {"type": "string", "description": "With nfwhen: the ROM file's size and change time when asked."}
         }
       }
     },

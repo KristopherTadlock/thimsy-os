@@ -52,7 +52,9 @@ using nanoplat::SettingSource;
 // display.reading and display.cal_r/g/b (LiveDisplay, through the framework bridge),
 // display.saturation (Android's colour matrix), screencal.* (the RK356x display controller,
 // baseparameter and the Rockchip composer), browser_pkg (an Android app), emu_sd (moves Android
-// emulators' files), pspclock.freezeapp and pspclock.liveapp (the app under the clock).
+// emulators' files), pspclock.freezeapp and pspclock.liveapp (the app under the clock), rescue.always
+// (System Settings > CPU Quick Menu: nano-rescue, an Android binary; Linux's CPU Quick Menu is a
+// design only, docs/linux/overlay.md 8.1, so the row stays hidden here until it is built).
 constexpr const char* kNanoPreferences[] = {
     "persist.gammaos.nano.battpct",
     "persist.gammaos.nano.boot_sound",

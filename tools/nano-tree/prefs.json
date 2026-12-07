@@ -40,6 +40,7 @@
     {"match": "sys.*", "class": "R", "note": "sys.* is Android's non-persistent namespace: IPC, requests and Nano's scratch state (inv_props.md classes 2 and 4). Never a pref."},
     {"match": "ro.*", "class": "R", "note": "Read-only build, board and device identity (inv_props.md class 3); DeviceInfo's job, never a pref."},
     {"match": "init.svc.*", "class": "R", "note": "Android init's service state."},
+    {"match": "init.svc.gammaos-nano-scrape", "class": "R", "owner": "thimsy-session", "note": "The scrape service's state (nanoscraper::kServiceProp): Nano reads it to follow a run, notice a scraper that died and wait for the last one to exit. Android init writes it; on Linux thimsy-session, the scraper's init, keeps it: stopped at start and at the scraper's exit, running from its spawn (W37-docs)."},
     {"match": "init.svc_debug_pid.*", "class": "R", "note": "Android init's pid of a running service: the overlay finds drastic-nano's, nano-rescue the overlay's (nano-144, W34). Nothing writes it on Linux."},
     {"match": "ctl.*", "class": "R", "note": "Android init's control keys (control-keys.json)."},
     {"match": "service.*", "class": "R", "note": "Boot animation control (service.bootanim.*)."},

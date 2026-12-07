@@ -225,6 +225,11 @@ TEST_F(LinuxSettingsTest, KeysAnotherAndroidProcessActsOnAreUnsupported) {
                                                      // shipped here: GlobalShaderKeysOnceShipped)
         "persist.gammaos.rotate.enabled",            // WindowManager
         "persist.gammaos.rgb.effect",                // the RGB light service
+        "persist.gammaos.nano.rescue.always",        // nano-rescue's CPU Quick Menu, an Android binary:
+                                                     // hidden until Linux's (overlay.md 8.1) is built
+        "persist.gammaos.display.audio",             // External Display's Audio Output (system_server;
+                                                     // the session's reader is FEATURE-GAPS D-8)
+        "persist.gammaos.display.ctrl_focus",        // Controller Focus (LogicalDisplayMapper)
         "ro.build.version.release",                  // read-only, and Android's version
     };
     for (const char* key : others) {
