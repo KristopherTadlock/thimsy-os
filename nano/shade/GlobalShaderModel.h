@@ -295,6 +295,36 @@ static inline const gs_option* gs_blur_orientation_options(int* count) {
     return k;
 }
 
+/* The three keys nano-144 added (W34-2): class M in tools/nano-tree/prefs.json, ini
+ * device.*.shader.<suffix>, the same values on both builds (global-shaders.md 6.1). The first option
+ * of each list is its default. */
+
+/* persist.gammaos.shader.crop.reconstruct: Sharpen Pixels, under 4:3 and 8:7 Cropped. Off scales
+ * the picture smoothly; on finds the game's own pixels and keeps each one sharp (OA-78: off by
+ * default). */
+static inline const gs_option* gs_reconstruct_options(int* count) {
+    static const gs_option k[] = {{"off", "Off"}, {"on", "On"}};
+    *count = (int)(sizeof(k) / sizeof(k[0]));
+    return k;
+}
+
+/* persist.gammaos.shader.custom.target: Apply To, for a custom preset. "" is the preset's own choice
+ * (its thimsy_target key or #pragma, else Just Games); surface runs it on the game's own pixels,
+ * composition over the whole screen. */
+static inline const gs_option* gs_custom_target_options(int* count) {
+    static const gs_option k[] = {{"", "Preset's Choice"}, {"surface", "Just Games"}, {"composition", "Whole Screen"}};
+    *count = (int)(sizeof(k) / sizeof(k[0]));
+    return k;
+}
+
+/* persist.gammaos.shader.custom.crop: Shape, for a custom preset on the game's own pixels. none keeps
+ * the picture where the emulator put it; 4x3 and 8x7 stretch and crop it as 4:3 and 8:7 Cropped do. */
+static inline const gs_option* gs_custom_crop_options(int* count) {
+    static const gs_option k[] = {{"none", "As Shown"}, {"4x3", "4:3 Cropped"}, {"8x7", "8:7 Cropped"}};
+    *count = (int)(sizeof(k) / sizeof(k[0]));
+    return k;
+}
+
 typedef enum { GS_ORIENT_AUTO = 0, GS_ORIENT_VERTICAL = 1, GS_ORIENT_HORIZONTAL = 2 } gs_orientation;
 
 /* GammaBlurFill.cpp: vertical, pillar and v force the left and right bands (pillarbox); horizontal,

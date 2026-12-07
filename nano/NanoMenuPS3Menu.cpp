@@ -12225,8 +12225,10 @@ void NanoMenu::buildShaderSubmenu(Ps3Level& out) {
     if (gs_type_is_crop(type)) {
         // The pixel-grid reconstruction, off by default: plain bilinear scaling of what the
         // emulator drew. On finds the game's own pixels and keeps them sharp.
+        int nOpts = 0;
+        const gs_option* opts = gs_reconstruct_options(&nOpts);   // the shared list (W34-2)
         act("Sharpen Pixels", QA_SHADER_OPT_MENU,
-            std::string("persist.gammaos.shader.crop.reconstruct|off:Off,on:On|Sharpen Pixels"), 22);
+            gsOptSpec("persist.gammaos.shader.crop.reconstruct", opts, nOpts, "Sharpen Pixels"), 22);
         out.items.back().desc = "Finds the game's own pixels in what the emulator drew and keeps each one sharp. Off scales the picture smoothly.";
         return;
     }
@@ -12236,8 +12238,10 @@ void NanoMenu::buildShaderSubmenu(Ps3Level& out) {
         act("Custom Shader", QA_SHADER_BROWSE, std::string(), 22);
         // Where the preset draws (slang-global-shaders.md 3.6): the menu's choice, else the
         // preset's own (its thimsy_target key or #pragma, else Just Games).
+        int nTargets = 0;
+        const gs_option* targets = gs_custom_target_options(&nTargets);   // the shared list (W34-2)
         act("Apply To", QA_SHADER_OPT_MENU,
-            std::string("persist.gammaos.shader.custom.target|:Preset's Choice,surface:Just Games,composition:Whole Screen|Apply To"), 22);
+            gsOptSpec("persist.gammaos.shader.custom.target", targets, nTargets, "Apply To"), 22);
         out.items.back().desc = "Just Games runs the shader on the game's own pixels, where the picture is. Whole Screen runs it over everything on the screen.";
         if (shaderCustomTarget() == "composition") {
             // Base render resolution. "Auto" (default) lets the chain pick per preset
@@ -12258,8 +12262,10 @@ void NanoMenu::buildShaderSubmenu(Ps3Level& out) {
         } else {
             // On the game's pixels the source is the game's own raster: no resolution scale or
             // density. The picture can be cropped as 4:3 or 8:7 Cropped crop it.
+            int nShapes = 0;
+            const gs_option* shapes = gs_custom_crop_options(&nShapes);   // the shared list (W34-2)
             act("Shape", QA_SHADER_OPT_MENU,
-                std::string("persist.gammaos.shader.custom.crop|none:As Shown,4x3:4:3 Cropped,8x7:8:7 Cropped|Shape"), 22);
+                gsOptSpec("persist.gammaos.shader.custom.crop", shapes, nShapes, "Shape"), 22);
             out.items.back().desc = "As Shown keeps the picture where the emulator put it. 4:3 Cropped and 8:7 Cropped stretch and crop it as those shaders do.";
         }
     }
