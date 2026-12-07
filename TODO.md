@@ -663,6 +663,11 @@ The stock panvk-kbase-android 26.3.1 shows no picture on the Cube. Build 44 ship
 - [ ] **One controller keyboard that works in every emulator that wants keyboard input, on Android and Linux.** For emulators such as ScummVM and DOSBox, where games expect typed text, keys and shortcuts: type and press any key with the controller alone, the same way in every emulator, with no physical keyboard. Same behaviour on both builds (OA-72), shared code where possible (OA-73).
 - To work out later: how it reaches each emulator (Android's input method, key events through gammapad and padd, or the emulator's own keyboard), how it opens and closes, how it fits Nano Keyboard, the overlay and per-game key mappings, and which emulators need it.
 
+## Keyboard and mouse as a controller (owner, 2026-12-07): not started, no analysis yet
+
+- [ ] **A desktop interface for mapping keyboard keys to controller bindings, with the mouse as an analog stick or joystick axis, on Android and Linux.** With a USB or Bluetooth keyboard and mouse: map any key to any controller button, and mouse movement to an analog stick or other axis, so games and emulators that want a controller can be played with keyboard and mouse. Same behaviour on both builds (OA-72), shared code where possible (OA-73).
+- To work out later: what "desktop interface" means here (a mapping screen in Nano, a desktop mode on the device, or a tool on a PC), where the mapping is applied (gammapad and padd, as a virtual controller every game sees), how mouse movement becomes a stick position (sensitivity, dead zone, return to center), per-game and per-emulator profiles beside the existing key mappings, how it fits gammapad's mouse mode, the controller position rule (test 37) and the controller keyboard above, and which games need it.
+
 ## Security audit (owner, 2026-12-02)
 
 A comprehensive audit comes later; these are the owner's priorities and a broad outline. It covers both builds (OA-72): the same threat model and, where possible, the same protections on Android and Linux.
