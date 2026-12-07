@@ -224343,7 +224343,7 @@ index 313dc2e87a1..00e3d4d8ec7 100644
  
  // Parse a .slangp preset file into a GammaSlangPreset.
 diff --git a/frameworks/native/libs/renderengine/skia/filters/README.md b/frameworks/native/libs/renderengine/skia/filters/README.md
-index 6707406864c..ce3126f9a02 100644
+index 6707406864c..a25a4dff2a1 100644
 --- a/frameworks/native/libs/renderengine/skia/filters/README.md
 +++ b/frameworks/native/libs/renderengine/skia/filters/README.md
 @@ -128,7 +128,7 @@ build dynamic UI sliders.
@@ -224355,7 +224355,7 @@ index 6707406864c..ce3126f9a02 100644
  | `persist.gammaos.shader.custom.preset` | string | Path to .slangp file |
  | `persist.gammaos.shader.custom.res_scale` | string | Downscale factor: `1/2`, `1/3`, `1/4`, or decimal |
  | `persist.gammaos.shader.debug` | bool | Dump SkSL to `.shader_debug_sksl` |
-@@ -136,6 +136,128 @@ build dynamic UI sliders.
+@@ -136,6 +136,167 @@ build dynamic UI sliders.
  | `persist.gammaos.shader.lcd3x.*` | float | LCD3x parameters |
  | `persist.gammaos.shader.lcd-shader.*` | float | LCD-shader parameters |
  | `persist.gammaos.shader.blur-fill.*` | float | Blur-fill parameters |
@@ -224403,9 +224403,12 @@ index 6707406864c..ce3126f9a02 100644
 +1. **Pass A** (per new buffer, before the frame's first draw): one runtime effect sums, for every
 +   column and row of the buffer, the second- and first-difference energy past a dead zone over 96
 +   sample lines, its largest red, green and blue, and its spread (the largest of the channels'
-+   max - min), so colour-only differences count. The result, a `max(w, h) x 4` F16 surface,
-+   is read back asynchronously (`asyncRescaleAndReadPixels`); nothing waits on the GPU. If Skia
-+   falls back to a synchronous read (no GPU transfer buffer), grid detection stops for good.
++   max - min), so colour-only differences count. The result, a `max(w, h) x 4` F16 surface, is
++   read back asynchronously (`asyncRescaleAndReadPixels`); nothing waits on the GPU. Only when the
++   tracker asks (`wantsLines`: a lock under 1.5 texels per pixel, or a frame given to the fine grids'
++   tries) it also copies 8 raw lines per axis (texel rows and columns spread across the buffer) for
++   the exact fit, 16 rows more.
++   If Skia falls back to a synchronous read (no GPU transfer buffer), grid detection stops for good.
 +2. **Estimator and tracker** (`ThimsyPixelGrid`, plain C++, on a normal-priority worker thread):
 +   finds the active span (bars are black or a uniform colour; centred viewports are mirrored), and
 +   the coarsest grid whose events are phase-coherent across the span. Bilinear scaling puts
@@ -224413,7 +224416,9 @@ index 6707406864c..ce3126f9a02 100644
 +   first-difference energy at the native boundaries (plateau). Each candidate is checked against
 +   its exact model: a bilinear knot splits its energy between its two texels by its position, a
 +   nearest step sits on the texel boundary nearest to it. That tells a true grid of under 2
-+   texels per pixel from its alias, a grid of period `s / (s - 1)`. Per axis, a grid locks when 2
++   texels per pixel from its alias, a grid of period `s / (s - 1)`. Under 1.5 texels per pixel
++   (640 or 512 wide on 720, 480 lines on 540) every texel holds parts of two events and only the
++   raw lines can confirm a grid: their exact fit (below) decides. Per axis, a grid locks when 2
 +   distinct frames agree (3 when one of them is doubtful), counting a repeated frame (a 30 or 20
 +   fps game) once, unless it repeats a decisive one. It drops when 2 of the last 3 distinct
 +   frames contradict it, straight to a new grid when the same frames confirmed one, and when the
@@ -224423,9 +224428,14 @@ index 6707406864c..ce3126f9a02 100644
 +   only its own frame's grid. Bob
 +   deinterlacing (the vertical phase alternating by half a pixel) forces the vertical axis
 +   unlocked for a second after it stops.
-+3. **Pass B** (when an axis is locked): rebuilds the native image, `n_x x n_y`, from at most two
-+   texel taps per axis: the texel at the native centre for plateau scaling, an exact linear
-+   extrapolation along the knot's segment for bilinear.
++3. **Pass B** (when an axis is locked): rebuilds the native image, `n_x x n_y`, in one pass, from
++   at most two texel taps per axis: the texel at the native centre for plateau scaling, for
++   bilinear an exact linear extrapolation along the knot's segment (exact from 2 texels per pixel).
++   When an axis is bilinear under 1.5 texels per pixel, where a segment often holds one texel
++   centre and no two taps rebuild it, both axes' taps come from tables (an `n x 2` RGBA F16 image
++   per axis, read raw): the fewest contiguous texels whose weights rebuild each pixel exactly, 3
++   from 1.25 texels per pixel, 4 at 1.2, 5 at 1.125 and 6 at 1.1 (a PS2 frame's 512 x 448 on
++   720 x 540 reads 3 x 4 texels a pixel), worked out on the CPU when the lock changes.
 +4. **Pass C** (the layer draw): per display pixel, one hardware bilinear fetch. On a locked axis it
 +   is sharp bilinear from the native image at `K = s / (texels per display pixel)` display pixels
 +   per native pixel (2.5 across and 3 down for 240p shown at 720 x 540 with 8:7 Cropped). An
@@ -224435,11 +224445,39 @@ index 6707406864c..ce3126f9a02 100644
 +   transform isn't axis-aligned (not a scale, flip or quarter turn) isn't filtered or cropped: it
 +   is drawn normally.
 +
-+Grids from 1.5 to 8 texels per native pixel are found. Downsampled pictures, high internal
-+resolutions, weave and blend deinterlacing, and grids under 1.5 texels per pixel (640 or 512 wide
-+on 720) stay plain bilinear. RetroArch's own presets (`rg_cube_4_3_cropped`,
-+`rg_cube_8_7_cropped`) get the same geometry from the core's native frame and don't need the
-+detection.
++Grids from 1.1 to 8 texels per native pixel are found: PS2 and GameCube at native resolution
++(512 or 640 wide, 448 or 480 lines on 720 x 540), PS1 hi-res and woven 480i included. Downsampled
++pictures and high internal resolutions (PS1 at 2x is 736 wide on 720), and smooth content with
++nothing sharp to confirm a fine grid, stay plain bilinear. RetroArch's own presets
++(`rg_cube_4_3_cropped`, `rg_cube_8_7_cropped`) get the same geometry from the core's native frame
++and don't need the detection.
++
++The exact fit (`exactFit`): a candidate's native values are solved for by least squares from the
++raw lines' texels (linear between the native centres for bilinear, flat cells for nearest), its
++spacing and origin measured from where windows across the span put its origin (the comb's spacing
++is only good to about 1e-3, a third of a texel over 512 pixels), and the worst quarter of the lines
++left out (an overlay drawn at the display's resolution, such as a pause button or a frame counter,
++spoils the lines it crosses). It is taken when the residual per degree of freedom is under 1/255
++(8-bit rounding is about 0.2), half a pixel off fits at least 10 times worse, and a spacing a pixel
++off over the span at least 11 times worse. Smooth 3D content fits any fine grid well, so it fits
++those two nearly as well and is refused: on a PS2 frame the true 448 rows score 14 and 12, the fine
++grids its soft rows also fit 10 at most. Under 1.5 the fine grids are tried only on a frame where
++the coarse grids (build 47's estimator, unchanged) found none: the ones the coarse stage points to
++(a finer grid through a coarse one's events, or the grid a coarse one is the alias of), and, when
++there was no coarse candidate at all, the 3 strongest mirror peaks. A coarse grid that fails only
++on softness (no energy where it has none) is never swapped for its fine alias. Each is screened
++first on 2 lines over 96 texels (the window where the lines have the most detail), which refuses
++smooth content, and 2 full fits run a frame at most. A held fine lock is checked on its own origin
++on 4 lines: smooth frames hold it, detail it can't explain drops it, and a frame that fits it half
++a pixel off (bob's other field) gives the bob detector its phase.
++
++The cost stays within the coarse estimator's: the fine grids are tried on 3 frames, then one
++frame in 8, then (after 10 tries that found none) one in 32, and only frames that have the raw
++lines try; a frame without them reports that it has fine candidates, and the tracker asks for the
++lines for its next try. On a desktop host (per frame, both axes): smooth 3D 4.0 ms against build
++47's 4.1 to 4.5; a 2x PS2 picture 0.86 against 0.94; a held 512 x 448 lock 0.31 against the 1.3 to
++1.4 build 47 spent failing to find it; a coarse 320 x 224 lock 0.11, as before. A fine lock's
++acquisition takes about 4 ms per axis, once.
 +
 +| Property | Values | Description |
 +|---|---|---|
@@ -224464,8 +224502,9 @@ index 6707406864c..ce3126f9a02 100644
 +
 +1. Passes A and the tracker always run for it, whatever `crop.reconstruct` says.
 +2. **Pass B** rebuilds every axis: the native pixels where the grid is locked, the buffer's texels
-+   on an unlocked axis (the whole region, bars too). It is turned to the layer's upright axes (a
-+   buffer turned a quarter or flipped is turned back), in 8-bit RGBA, which every chain reads.
++   on an unlocked axis (the whole region, bars too). Its rows pass is turned to the layer's
++   upright axes (a buffer turned a quarter or flipped is turned back), in 8-bit RGBA, which every
++   chain reads.
 +3. **The preset** runs on that image (`applyNative` of the type's chain: `SourceSize` and
 +   `OriginalSize` are the native size), into a surface the size the picture covers on the display
 +   (`OutputSize`), with no Resolution Scale, Scanline Density or rotation of its own. Its
@@ -224484,7 +224523,7 @@ index 6707406864c..ce3126f9a02 100644
  
  ## SELinux Policy
  
-@@ -162,6 +284,9 @@ frameworks/native/libs/renderengine/
+@@ -162,6 +323,9 @@ frameworks/native/libs/renderengine/
          ├── GammaLcdShader.cpp/.h       # built-in LCD + response time
          ├── GammaBlurFill.cpp/.h        # built-in background blur
          ├── GammaCustomShader.cpp/.h    # .slangp transpiler + runner
@@ -224496,10 +224535,10 @@ index 6707406864c..ce3126f9a02 100644
  frameworks/native/services/surfaceflinger/
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
 new file mode 100644
-index 00000000000..2bc380f2629
+index 00000000000..9e2e80994c1
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
-@@ -0,0 +1,1514 @@
+@@ -0,0 +1,2431 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -224524,6 +224563,7 @@ index 00000000000..2bc380f2629
 +#include <cstdio>
 +#include <cstring>
 +#include <tuple>
++#include <unordered_map>
 +
 +namespace android::renderengine::skia::pixelgrid {
 +
@@ -224727,10 +224767,17 @@ index 00000000000..2bc380f2629
 +    }
 +}
 +
-+// Frequencies (cycles per texel) where the events' spectrum peaks, strongest first.
-+std::vector<double> spectrumPeaks(const Events& ev, const Span& span, const Tuning& t) {
-+    std::vector<double> peaks;
-+    if (ev.total <= 0.0) return peaks;
++// The events' spectrum: each bin's squared magnitude, up to the Nyquist bin.
++struct Spectrum {
++    std::vector<double> power;
++    size_t n = 0;
++    double total = 0.0;
++};
++
++Spectrum spectrum(const Events& ev, const Span& span) {
++    Spectrum sp;
++    sp.total = ev.total;
++    if (ev.total <= 0.0) return sp;
 +    size_t n = 256;
 +    while (n < static_cast<size_t>(4 * std::max(span.length(), 1))) n <<= 1;
 +    std::vector<cplx> a(n, 0.0);
@@ -224739,21 +224786,51 @@ index 00000000000..2bc380f2629
 +        if (idx < n) a[idx] += ev.weight[i];
 +    }
 +    fft(a);
-+    const int lo = std::max(2, static_cast<int>(std::ceil(n / t.sMax)) - 1);
-+    const int hi = std::min(static_cast<int>(n / 2) - 2, static_cast<int>(std::floor(n / t.sMin)) + 1);
-+    std::vector<std::pair<double, double>> found;  // (magnitude, frequency)
++    sp.n = n;
++    sp.power.resize(n / 2 + 1);
++    for (size_t m = 0; m <= n / 2; m++) sp.power[m] = std::norm(a[m]);
++    return sp;
++}
++
++// Peaks of at least `share` of the events' energy between frequencies fLo and fHi (cycles per
++// texel, bins a little wider), strongest first, as (magnitude, frequency); 16 at most.
++std::vector<std::pair<double, double>> spectrumPeaks(const Spectrum& sp, double fLo, double fHi,
++                                                     double share) {
++    std::vector<std::pair<double, double>> found;
++    if (sp.n == 0) return found;
++    const int n = static_cast<int>(sp.n);
++    const int lo = std::max(2, static_cast<int>(std::ceil(n * fLo)) - 1);
++    const int hi = std::min(n / 2 - 2, static_cast<int>(std::floor(n * fHi)) + 1);
++    const double floor = share * sp.total * share * sp.total;
++    const std::vector<double>& p = sp.power;
 +    for (int m = lo; m <= hi; m++) {
-+        const double y0 = std::abs(a[m - 1]);
-+        const double y1 = std::abs(a[m]);
-+        const double y2 = std::abs(a[m + 1]);
-+        if (y1 < y0 || y1 < y2 || y1 < 0.15 * ev.total) continue;
++        if (p[m] < p[m - 1] || p[m] < p[m + 1] || p[m] < floor) continue;
++        const double y0 = std::sqrt(p[m - 1]), y1 = std::sqrt(p[m]), y2 = std::sqrt(p[m + 1]);
 +        const double den = y0 - 2.0 * y1 + y2;
 +        const double delta = den < 0.0 ? std::clamp(0.5 * (y0 - y2) / den, -0.5, 0.5) : 0.0;
 +        found.emplace_back(y1, (m + delta) / static_cast<double>(n));
 +    }
 +    std::sort(found.begin(), found.end(), [](auto& x, auto& y) { return x.first > y.first; });
-+    for (size_t i = 0; i < found.size() && i < 16; i++) peaks.push_back(found[i].second);
++    if (found.size() > 16) found.resize(16);
++    return found;
++}
++
++// Frequencies where the spectrum peaks, strongest first, for grids of sFloor to sMax texels per
++// pixel.
++std::vector<double> gridPeaks(const Spectrum& sp, const Tuning& t, double sFloor) {
++    std::vector<double> peaks;
++    for (const auto& f : spectrumPeaks(sp, 1.0 / t.sMax, 1.0 / sFloor, 0.15)) peaks.push_back(f.second);
 +    return peaks;
++}
++
++// Grids of sMin to exactBelow texels per pixel, found through their mirror peaks (f and 1 - f look
++// the same to the spectrum), as (share of the events' energy, frequency): weaker peaks count here (at
++// 1.125 a nearest frame misses one step in nine), as the exact fit decides them.
++void foldPeaks(const Spectrum& sp, const Tuning& t, std::vector<std::pair<double, double>>* out) {
++    if (!(t.sMin < t.exactBelow) || sp.total <= 0.0) return;
++    for (const auto& f : spectrumPeaks(sp, 1.0 - 1.02 / t.sMin, 1.0 - 1.0 / t.exactBelow, 0.05)) {
++        out->emplace_back(f.first / sp.total, 1.0 - f.second);
++    }
 +}
 +
 +// How a grid's events split between the two texels (bilinear knots) or texel boundaries (steps)
@@ -225000,14 +225077,20 @@ index 00000000000..2bc380f2629
 +    maxG.assign(n, 0.f);
 +    maxB.assign(n, 0.f);
 +    range.assign(n, 0.f);
++    lines.clear();
 +}
 +
 +int sampleLine(int r, int lines, int across) {
 +    return std::min(across - 1, static_cast<int>(std::floor((r + 0.5) * across / lines)));
 +}
 +
++int exactLine(int l, int lines, int across) {
++    return sampleLine(l, lines, across);
++}
++
 +void computeProfiles(const uint8_t* rgba, size_t rowBytes, int x0, int y0, int width, int height,
-+                     const Tuning& t, AxisProfile* horizontal, AxisProfile* vertical) {
++                     const Tuning& t, AxisProfile* horizontal, AxisProfile* vertical,
++                     int rawLines) {
 +    auto px = [&](int x, int y, int c) {
 +        return rgba[(y0 + y) * rowBytes + (x0 + x) * 4 + c] / 255.f;
 +    };
@@ -225040,6 +225123,14 @@ index 00000000000..2bc380f2629
 +            p->maxB[j] = mx[2];
 +            p->range[j] = std::max({mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]});
 +        }
++        p->lines.assign(static_cast<size_t>(std::max(rawLines, 0)) * 3 * len, 0.f);
++        for (int l = 0; l < rawLines; l++) {
++            const int q = exactLine(l, rawLines, across);
++            for (int c = 0; c < 3; c++)
++                for (int j = 0; j < len; j++)
++                    p->lines[(static_cast<size_t>(l) * 3 + c) * len + j] =
++                            axis == 0 ? px(j, q, c) : px(q, j, c);
++        }
 +    }
 +}
 +
@@ -225071,8 +225162,8 @@ index 00000000000..2bc380f2629
 +}
 +
 +bool unpackProfiles(const uint16_t* rgbaF16, size_t rowBytes, int width, int height,
-+                    AxisProfile* horizontal, AxisProfile* vertical) {
-+    if (!rgbaF16 || width <= 0 || height <= 0 ||
++                    AxisProfile* horizontal, AxisProfile* vertical, int rawLines) {
++    if (!rgbaF16 || width <= 0 || height <= 0 || rawLines < 0 ||
 +        rowBytes < 4 * sizeof(uint16_t) * static_cast<size_t>(std::max(width, height))) {
 +        return false;
 +    }
@@ -225094,6 +225185,14 @@ index 00000000000..2bc380f2629
 +            p->maxR[j] = clean(halfToFloat(low[4 * j + 0]));
 +            p->maxG[j] = clean(halfToFloat(low[4 * j + 1]));
 +            p->maxB[j] = clean(halfToFloat(low[4 * j + 2]));
++        }
++        p->lines.assign(static_cast<size_t>(rawLines) * 3 * len, 0.f);
++        for (int l = 0; l < rawLines; l++) {
++            const uint16_t* line = row(4 + axis * rawLines + l);
++            for (int c = 0; c < 3; c++)
++                for (int j = 0; j < len; j++)
++                    p->lines[(static_cast<size_t>(l) * 3 + c) * len + j] =
++                            clean(halfToFloat(line[4 * j + c]));
 +        }
 +    }
 +    return true;
@@ -225175,6 +225274,382 @@ index 00000000000..2bc380f2629
 +    return measureEvents(events(p, span, type), span, type, s, origin);
 +}
 +
++namespace {
++
++// The raw lines the exact fits read, prepared once per frame and axis: each line's channel average
++// (linear in the native values, so the exact models hold for it as for each channel, at a third of
++// the cost), only the lines with content in the span (more than rounding noise between neighbouring
++// texels: a flat line proves nothing either way), the most detailed first.
++struct FitLines {
++    std::vector<std::vector<double>> v;
++    int lo = 0;
++    int hi = 0;
++    int count() const { return static_cast<int>(v.size()); }
++};
++
++FitLines prepareLines(const AxisProfile& p, const Span& span) {
++    FitLines lines;
++    lines.lo = span.start + 1;
++    lines.hi = span.end - 1;
++    const int n = p.size();
++    if (p.lineCount() == 0 || lines.lo < 0 || lines.hi > n || lines.hi - lines.lo < 8) return lines;
++    std::vector<std::pair<double, std::vector<double>>> found;
++    for (int l = 0; l < p.lineCount(); l++) {
++        const float* r = &p.lines[static_cast<size_t>(l) * 3 * n];
++        std::vector<double> v(n);
++        for (int j = 0; j < n; j++) {
++            v[j] = (static_cast<double>(r[j]) + r[n + j] + r[2 * n + j]) / 3.0;
++        }
++        double energy = 0.0;
++        for (int j = lines.lo; j + 1 < lines.hi; j++) energy += (v[j + 1] - v[j]) * (v[j + 1] - v[j]);
++        if (energy / (lines.hi - lines.lo - 1) >= 1.0 / (255.0 * 255.0)) {
++            found.emplace_back(energy, std::move(v));
++        }
++    }
++    std::stable_sort(found.begin(), found.end(),
++                     [](const auto& a, const auto& b) { return a.first > b.first; });
++    for (auto& f : found) lines.v.push_back(std::move(f.second));
++    return lines;
++}
++
++struct Fitted {
++    double sse = 0.0;
++    double dof = 0.0;
++};
++
++// floor() for the fits' inner loops, which run on every texel of every line many times a frame.
++inline int floorInt(double v) {
++    const int i = static_cast<int>(v);
++    return i - (static_cast<double>(i) > v);
++}
++
++// Least squares of v over texels [lo, hi) as linear interpolation between native centres
++// o + (k + 1/2) s: every native a texel touches is an unknown, so the normal equations are
++// tridiagonal (solved by the Thomas algorithm).
++void fitBilinearLine(const std::vector<double>& v, int lo, int hi, double s, double o,
++                     Fitted* f) {
++    const double inv = 1.0 / s;
++    const double u0 = (lo + 0.5 - o) * inv - 0.5;
++    const int m = hi - lo;
++    const int k0 = floorInt(u0);
++    const int n = floorInt(u0 + (m - 1) * inv) + 2 - k0;
++    // Scratch reused across calls (the worker thread runs many per frame).
++    thread_local std::vector<double> scratch;
++    thread_local std::vector<int> scratchK;
++    scratch.assign(4 * static_cast<size_t>(n) + m, 0.0);
++    scratchK.resize(m);
++    double* const off = scratch.data();  // the off-diagonal (symmetric)
++    double* const diag = off + n;
++    double* const rhs = diag + n;
++    double* const inv_d = rhs + n;
++    double* const qs = inv_d + n;
++    int* const ks = scratchK.data();
++    const double* const y = v.data() + lo;
++    for (int i = 0; i < n; i++) diag[i] = 1e-9;
++    for (int i = 0; i < m; i++) {
++        const double u = u0 + i * inv;
++        const int fl = floorInt(u);
++        const int k = fl - k0;
++        const double q = u - fl, p = 1.0 - q;
++        ks[i] = k;
++        qs[i] = q;
++        diag[k] += p * p;
++        diag[k + 1] += q * q;
++        off[k] += p * q;  // between k and k + 1
++        rhs[k] += p * y[i];
++        rhs[k + 1] += q * y[i];
++    }
++    inv_d[0] = 1.0 / diag[0];
++    for (int i = 1; i < n; i++) {
++        const double r = off[i - 1] * inv_d[i - 1];
++        diag[i] -= r * off[i - 1];
++        rhs[i] -= r * rhs[i - 1];
++        inv_d[i] = 1.0 / diag[i];
++    }
++    double* const x = rhs;  // back substitution in place
++    x[n - 1] *= inv_d[n - 1];
++    for (int i = n - 2; i >= 0; i--) x[i] = (x[i] - off[i] * x[i + 1]) * inv_d[i];
++    double sse = 0.0;
++    for (int i = 0; i < m; i++) {
++        const int k = ks[i];
++        const double q = qs[i];
++        const double d = y[i] - (x[k] + q * (x[k + 1] - x[k]));
++        sse += d * d;
++    }
++    f->sse += sse;
++    f->dof += m - n;
++}
++
++// Flat cells: each native pixel is the mean of the texels whose centres it covers.
++void fitPlateauLine(const std::vector<double>& v, int lo, int hi, double s, double o, Fitted* f) {
++    const double inv = 1.0 / s;
++    const double c0 = (lo + 0.5 - o) * inv;
++    int j = lo, cells = 0;
++    double sse = 0.0;
++    int cell = floorInt(c0);
++    while (j < hi) {
++        // Texels j .. e - 1 have their centres in this cell; sum and squares give the spread.
++        int e = j;
++        double sum = 0.0, sq = 0.0;
++        while (e < hi && floorInt(c0 + (e - lo) * inv) == cell) {
++            sum += v[e];
++            sq += v[e] * v[e];
++            e++;
++        }
++        const int count = e - j;
++        sse += std::max(0.0, sq - sum * sum / count);
++        cells++;
++        j = e;
++        cell++;
++    }
++    f->sse += sse;
++    f->dof += (hi - lo) - cells;
++}
++
++// The lines searches run on (the most detailed), and the ones a held lock is checked on.
++constexpr int kSearchLines = 3;
++constexpr int kHoldLines = 4;
++
++// The fine stage tries the grids the coarse stage hinted at and the kFoldCandidates strongest mirror
++// peaks. Its quick screen, on the kScreenLines most detailed lines over kScreenHalf texels either
++// side of the span's middle, passes a grid whose residual is within kScreenRmsFactor of the exact
++// fit's limit and that fits at least kScreenContrastMin times better than half a pixel off; the
++// full fit runs kMaxFullFits times a frame at most.
++constexpr int kFoldCandidates = 3;
++constexpr int kScreenLines = 2;
++constexpr int kScreenHalf = 48;
++constexpr double kScreenRmsFactor = 3.0;
++constexpr double kScreenContrastMin = 3.0;
++constexpr int kMaxFullFits = 2;
++
++// The residual per degree of freedom over the first `count` lines on texels [a, b), leaving out
++// the worst quarter: an overlay drawn at the display's resolution (a pause button, a frame counter)
++// spoils the lines it crosses for every grid.
++double rmsOver(const FitLines& lines, int count, bool flat, double s, double o, int a, int b) {
++    thread_local std::vector<std::pair<double, Fitted>> per;
++    per.clear();
++    count = std::min(count, lines.count());
++    for (int l = 0; l < count; l++) {
++        Fitted f;
++        if (flat) {
++            fitPlateauLine(lines.v[l], a, b, s, o, &f);
++        } else {
++            fitBilinearLine(lines.v[l], a, b, s, o, &f);
++        }
++        per.emplace_back(f.dof > 0.0 ? f.sse / f.dof : 1.0, f);
++    }
++    if (per.empty()) return 1.0;
++    std::sort(per.begin(), per.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
++    const size_t keep = per.size() - (per.size() + 2) / 4;  // 1 of 3 or 4 left out, 2 of 6 or 8
++    double sse = 0.0, dof = 0.0;
++    for (size_t i = 0; i < keep; i++) {
++        sse += per[i].second.sse;
++        dof += per[i].second.dof;
++    }
++    return dof > 0.0 ? std::sqrt(sse / dof) : 1.0;
++}
++
++// Nearest scaling allows only a narrow range of origins (at 720 / 512, 1/32 of a texel), which a
++// search in steps can miss: its steps fix the range (fitEdges), and the origin is its middle.
++double edgeOrigin(const AxisProfile& p, int a, int b, double s, double hint) {
++    return fitEdges(events(p, Span{a - 1, b + 1}, GridType::Plateau), s, hint).origin;
++}
++
++// The best bilinear origin among from + i * step * s, |i| <= steps, on texels [a, b), then between
++// the steps by a parabola through the best and its neighbours.
++double scanOrigin(const FitLines& lines, int count, double s, double from, int steps, double step,
++                  int a, int b, double* rms) {
++    thread_local std::vector<double> e;
++    e.assign(2 * steps + 1, 0.0);
++    int at = 0;
++    for (int i = -steps; i <= steps; i++) {
++        e[i + steps] = rmsOver(lines, count, false, s, from + step * i * s, a, b);
++        if (e[i + steps] < e[at]) at = i + steps;
++    }
++    double offset = 0.0;
++    if (at > 0 && at < 2 * steps) {
++        const double l = e[at - 1], m = e[at], r = e[at + 1];
++        const double den = l - 2.0 * m + r;
++        if (den > 1e-12) offset = std::clamp(0.5 * (l - r) / den, -0.5, 0.5);
++    }
++    if (rms) *rms = e[at];
++    return from + step * (at - steps + offset) * s;
++}
++
++// A whole period in steps of 0.08 of a pixel, then every 0.02 around the best.
++double searchOrigin(const FitLines& lines, double s, double from, int a, int b, double* rms) {
++    const double coarse = scanOrigin(lines, kSearchLines, s, from, 6, 0.08, a, b, nullptr);
++    return scanOrigin(lines, kSearchLines, s, coarse, 2, 0.02, a, b, rms);
++}
++
++// The quick screen's lines: of the windows of 2 * kScreenHalf texels at a quarter, half and three
++// quarters of the span (short, so a spacing the comb has a little wrong hardly drifts), the one
++// where the lines have the most detail, and its kScreenLines most detailed lines.
++FitLines screenLines(const FitLines& lines) {
++    FitLines out;
++    if (lines.count() == 0) return out;
++    double bestDetail = -1.0;
++    for (int q = 1; q <= 3; q++) {
++        const int middle = lines.lo + (lines.hi - lines.lo) * q / 4;
++        const int a = std::max(lines.lo, middle - kScreenHalf);
++        const int b = std::min(lines.hi, middle + kScreenHalf);
++        std::vector<std::pair<double, int>> detail;
++        for (int l = 0; l < lines.count(); l++) {
++            const std::vector<double>& v = lines.v[l];
++            double e = 0.0;
++            for (int j = a; j + 1 < b; j++) e += (v[j + 1] - v[j]) * (v[j + 1] - v[j]);
++            detail.emplace_back(e, l);
++        }
++        std::stable_sort(detail.begin(), detail.end(),
++                         [](const auto& x, const auto& y) { return x.first > y.first; });
++        double total = 0.0;
++        for (int i = 0; i < kScreenLines && i < static_cast<int>(detail.size()); i++) {
++            total += detail[i].first;
++        }
++        if (total <= bestDetail) continue;
++        bestDetail = total;
++        out.v.clear();
++        out.lo = a;
++        out.hi = b;
++        for (int i = 0; i < kScreenLines && i < static_cast<int>(detail.size()); i++) {
++            out.v.push_back(lines.v[detail[i].second]);
++        }
++    }
++    return out;
++}
++
++// The quick screen, on screenLines: the best origin and its residual, and how much worse half a
++// pixel off fits.
++ExactFit screenFit(const AxisProfile& p, const FitLines& lines, const Grid& g) {
++    ExactFit r;
++    r.s = g.s;
++    r.origin = g.origin;
++    const int a = lines.lo, b = lines.hi;
++    if (lines.count() < 1 || b - a < 8) return r;
++    r.measured = true;
++    const bool flat = g.type == GridType::Plateau;
++    r.origin = flat ? edgeOrigin(p, a, b, g.s, g.origin)
++                    : scanOrigin(lines, kScreenLines, g.s, g.origin, 6, 0.08, a, b, nullptr);
++    r.rms = rmsOver(lines, kScreenLines, flat, g.s, r.origin, a, b);
++    r.contrast = rmsOver(lines, kScreenLines, flat, g.s, r.origin + 0.5 * g.s, a, b) /
++            std::max(r.rms, 0.05 / 255.0);
++    return r;
++}
++
++// A grid on acquisition: the spacing and origin from the origins that fit best in windows across
++// the span (the comb's spacing is only good to about 1e-3, a third of a texel over 512 pixels), then
++// the residual over every line, how much worse half a pixel off fits, and how much worse a spacing
++// a pixel off over the span fits (sharp detail on the true grid can't fit it; smooth content fits
++// it about as well). Each test only when the ones before it pass: most candidates fail the first.
++ExactFit acquireFit(const AxisProfile& p, const FitLines& lines, const Grid& g, const Tuning& t) {
++    ExactFit r;
++    r.s = g.s;
++    r.origin = g.origin;
++    const int lo = lines.lo, hi = lines.hi;
++    if (lines.count() < 3 || !(g.s > 1.0)) return r;
++    r.measured = true;
++    const bool flat = g.type == GridType::Plateau;
++    const double floor = 0.05 / 255.0;
++    double s = g.s;
++    double origin = g.origin;
++    // Windows of at least 48 texels, four at most: their best origins against position give the
++    // spacing (their drift) and the origin where they meet, in the middle.
++    const int windows = std::clamp((hi - lo) / 48, 1, 4);
++    if (windows >= 2) {
++        std::vector<double> xs, ds, ws;
++        for (int w = 0; w < windows; w++) {
++            const int a = lo + (hi - lo) * w / windows, b = lo + (hi - lo) * (w + 1) / windows;
++            double e = 0.0;
++            const double o = flat ? edgeOrigin(p, a, b, s, origin)
++                                  : searchOrigin(lines, s, origin, a, b, &e);
++            if (flat) e = rmsOver(lines, kSearchLines, true, s, o, a, b);
++            xs.push_back(0.5 * (a + b));
++            ds.push_back(s * wrap((o - origin) / s));
++            ws.push_back(1.0 / (e * e + floor * floor));
++        }
++        for (size_t i = 1; i < ds.size(); i++) ds[i] = ds[i - 1] + s * wrap((ds[i] - ds[i - 1]) / s);
++        double sw = 0, sx = 0, sd = 0;
++        for (size_t i = 0; i < xs.size(); i++) {
++            sw += ws[i];
++            sx += ws[i] * xs[i];
++            sd += ws[i] * ds[i];
++        }
++        const double mx = sx / sw, md = sd / sw;
++        double sxx = 0, sxd = 0;
++        for (size_t i = 0; i < xs.size(); i++) {
++            sxx += ws[i] * (xs[i] - mx) * (xs[i] - mx);
++            sxd += ws[i] * (xs[i] - mx) * (ds[i] - md);
++        }
++        const double slope = sxx > 0.0 ? sxd / sxx : 0.0;  // the drift per texel
++        const double pivot = 0.5 * (lo + hi);
++        // A boundary of the true grid near the pivot, and the spacing that drifts as measured.
++        const double atPivot = origin + md + slope * (pivot - mx);
++        const double k = std::floor((pivot - atPivot) / s);
++        if (std::abs(slope) < 0.5) {
++            const double sNew = s / (1.0 - slope);
++            origin = atPivot + k * s - k * sNew;
++            s = sNew;
++        } else {
++            origin = atPivot;
++        }
++    }
++    double best;
++    if (flat) {
++        origin = edgeOrigin(p, lo, hi, s, origin);
++    } else {
++        origin = scanOrigin(lines, kSearchLines, s, origin, 2, 0.02, lo, hi, nullptr);
++    }
++    best = rmsOver(lines, lines.count(), flat, s, origin, lo, hi);
++    r.s = s;
++    r.origin = origin;
++    r.rms = best;
++    if (best > t.exactRmsMax) return r;
++    r.contrast = rmsOver(lines, lines.count(), flat, s, origin + 0.5 * s, lo, hi) /
++            std::max(best, floor);
++    r.spacingContrast = r.contrast;
++    if (r.contrast < t.exactContrastMin) return r;
++    // A spacing that drifts a pixel over the span, met at its middle.
++    const double pivot = 0.5 * (lo + hi);
++    const double k = std::floor((pivot - origin) / s);
++    double worse = 1e9;
++    for (double d : {-1.0, 1.0}) {
++        const double s2 = s * (1.0 + d * s / (hi - lo));
++        worse = std::min(worse, rmsOver(lines, lines.count(), flat, s2, origin + k * (s - s2), lo, hi));
++    }
++    r.spacingContrast = worse / std::max(best, floor);
++    r.ok = r.spacingContrast >= t.exactSpacingContrastMin;
++    return r;
++}
++
++// A held lock: the residual on its grid and half a pixel off (bob deinterlacing moves the picture
++// half a line on every field), on the most detailed lines.
++ExactFit holdFit(const FitLines& lines, const Grid& g) {
++    ExactFit r;
++    r.s = g.s;
++    r.origin = g.origin;
++    if (lines.count() < 3) return r;
++    r.measured = true;
++    const bool flat = g.type == GridType::Plateau;
++    const double on = rmsOver(lines, kHoldLines, flat, g.s, g.origin, lines.lo, lines.hi);
++    const double off = rmsOver(lines, kHoldLines, flat, g.s, g.origin + 0.5 * g.s, lines.lo, lines.hi);
++    r.rms = std::min(on, off);
++    if (off < on) r.origin = g.origin + 0.5 * g.s;
++    r.contrast = std::max(on, off) / std::max(r.rms, 0.05 / 255.0);
++    return r;
++}
++
++} // namespace
++
++ExactFit exactFit(const AxisProfile& p, const Span& span, const Grid& g, const Tuning& t,
++                  int search) {
++    const FitLines lines = prepareLines(p, span);
++    if (search > 0) return acquireFit(p, lines, g, t);
++    if (search < 0) return lines.count() < 3 ? ExactFit() : screenFit(p, screenLines(lines), g);
++    ExactFit r = holdFit(lines, g);
++    r.ok = r.measured && r.rms <= t.exactRmsMax && r.contrast >= t.exactContrastMin;
++    return r;
++}
++
 +bool sameGrid(const Grid& a, const Grid& b, const Tuning& t) {
 +    if (a.type != b.type || a.s <= 0.0 || b.s <= 0.0) return false;
 +    const int n = std::max(a.n, b.n);
@@ -225182,7 +225657,7 @@ index 00000000000..2bc380f2629
 +    return std::abs(wrap((a.origin - b.origin) / a.s)) <= t.originTolerance;
 +}
 +
-+AxisFrame estimate(const AxisProfile& p, const Span& span, const Tuning& t) {
++AxisFrame estimate(const AxisProfile& p, const Span& span, const Tuning& t, bool fine) {
 +    AxisFrame out;
 +    out.span = span;
 +    if (!hasEvidence(p, span, t)) return out;
@@ -225190,174 +225665,317 @@ index 00000000000..2bc380f2629
 +
 +    const Events plateau = events(p, span, GridType::Plateau);
 +    const Events bilinear = events(p, span, GridType::Bilinear);
++    // From coarseMin up the profiles find and confirm a grid on their own; under it only the exact
++    // fit of the raw lines confirms one, and only on frames the tracker gives it to (`fine`).
++    const double coarseMin = std::max(t.sMin, t.exactBelow);
++    const bool fineRange = t.sMin < coarseMin;
 +
 +    // Events sit on a lattice of texel centres or boundaries, so a frequency f and 1 - f look the
 +    // same to the spectrum: grids under 2 texels per pixel are found through their mirror.
-+    std::vector<double> freqs = spectrumPeaks(plateau, span, t);
-+    for (double f : spectrumPeaks(bilinear, span, t)) freqs.push_back(f);
++    const Spectrum plateauSpectrum = spectrum(plateau, span);
++    const Spectrum bilinearSpectrum = spectrum(bilinear, span);
++    std::vector<double> freqs = gridPeaks(plateauSpectrum, t, coarseMin);
++    for (double f : gridPeaks(bilinearSpectrum, t, coarseMin)) freqs.push_back(f);
 +    for (size_t i = 0, n = freqs.size(); i < n; i++) {
-+        if (1.0 - freqs[i] <= 1.02 / t.sMin) freqs.push_back(1.0 - freqs[i]);
++        if (1.0 - freqs[i] <= 1.02 / coarseMin) freqs.push_back(1.0 - freqs[i]);
 +    }
 +
-+    std::vector<Candidate> accepted;
-+    auto refine = [&](const Events& ev, GridType type, double f0, Candidate* c) {
++    auto refine = [&](const Events& ev, GridType type, double f0, double sLo, double sHi,
++                      Candidate* c) {
 +        const Fit fit = phaseFit(ev, span, f0, t);
++#ifdef PIXELGRID_DEBUG
++        std::fprintf(stderr, "  peak f=%.4f (s=%.4f) type=%d fit ok=%d s=%.4f rms=%.3f\n", f0,
++                     1.0 / f0, (int)type, fit.ok, fit.freq > 0 ? 1.0 / fit.freq : 0.0, fit.rms);
++#endif
 +        if (!fit.ok || fit.freq <= 0.0) return false;
 +        const double s = 1.0 / fit.freq;
-+        if (s < t.sMin * 0.98 || s > t.sMax * 1.02) return false;
++        if (s < sLo * 0.98 || s > sHi * 1.02) return false;
 +        const Coherence co = measureEvents(ev, span, type, s, span.start);
 +        c->grid = Grid{s, co.origin, 0, type};
 +        c->rho = co.rho;
 +        c->rms = fit.rms;
 +        c->offGrid = co.offGrid;
++        // Under coarseMin every texel holds parts of two events and coherence means little: a
++        // phase that runs straight through the span is enough to try, and the exact fit decides.
++        if (s < coarseMin) return fit.rms <= t.fitRmsMax;
 +        return co.rho >= t.rhoAcquire && fit.rms <= t.fitRmsMax;
 +    };
-+    for (double f0 : freqs) {
-+        Candidate c;
-+        if (refine(plateau, GridType::Plateau, f0, &c)) {
-+            accepted.push_back(c);
-+            continue;
-+        }
-+        if (refine(bilinear, GridType::Bilinear, f0, &c)) {
-+            // A plateau source's second differences are coherent too, half a pixel off: a
-+            // bilinear grid has to have incoherent steps.
-+            const Coherence steps =
-+                    measureEvents(plateau, span, GridType::Plateau, c.grid.s, span.start);
-+            if (steps.rho < t.rhoHold) accepted.push_back(c);
-+        }
-+    }
-+    if (t.sMin <= 2.0 && t.sMax >= 2.0) {
-+        bool agree = false;
-+        const Coherence pc = pairCoherence(p, span, span.start, t, &agree);
-+        if (agree && pc.rho >= t.rhoAcquire) {
-+            const Coherence steps =
-+                    measureEvents(plateau, span, GridType::Plateau, 2.0, span.start);
-+            if (steps.rho < t.rhoAcquire) {
-+                Candidate c;
-+                c.grid = Grid{2.0, pc.origin, 0, GridType::Bilinear};
-+                c.rho = pc.rho;
-+                c.rms = 0.0;
-+                c.offGrid = 0.0;
-+                accepted.push_back(c);
++    // Each peak as a plateau grid, else as a bilinear one whose steps are incoherent (a plateau
++    // source's second differences are coherent too, half a pixel off).
++    auto candidates = [&](const std::vector<double>& fs, double sLo, double sHi,
++                          std::vector<Candidate>* accepted) {
++        for (double f0 : fs) {
++            Candidate c;
++            if (refine(plateau, GridType::Plateau, f0, sLo, sHi, &c)) {
++                accepted->push_back(c);
++                continue;
++            }
++            if (refine(bilinear, GridType::Bilinear, f0, sLo, sHi, &c)) {
++                const Coherence steps =
++                        measureEvents(plateau, span, GridType::Plateau, c.grid.s, span.start);
++                if (steps.rho < t.rhoHold) accepted->push_back(c);
 +            }
 +        }
-+    }
-+#ifdef PIXELGRID_DEBUG
-+    for (const auto& c : accepted)
-+        std::fprintf(stderr, "  cand s=%.4f o=%.3f type=%d rho=%.3f rms=%.3f off=%.3f\n", c.grid.s,
-+                     c.grid.origin, (int)c.grid.type, c.rho, c.rms, c.offGrid);
-+#endif
-+    if (accepted.empty()) return out;
++    };
 +
-+    // The coarsest grid that explains the events: the frame's apparent resolution.
-+    std::sort(accepted.begin(), accepted.end(),
-+              [](const Candidate& a, const Candidate& b) { return a.grid.s > b.grid.s; });
-+    Candidate best = accepted.front();
-+
-+    // Energy off the grid: a finer grid that explains it, or detail finer than any grid that can
-+    // be rebuilt.
-+    if (best.offGrid > t.offGridMax) {
-+        bool moved = false;
-+        for (int m = 2; m <= 4 && !moved; m++) {
-+            const double s = best.grid.s / m;
-+            if (s < t.sMin) break;
-+            const Events& ev = best.grid.type == GridType::Plateau ? plateau : bilinear;
-+            const Coherence co = measureEvents(ev, span, best.grid.type, s, best.grid.origin);
-+            if (co.rho >= t.rhoAcquire && co.offGrid <= t.offGridMax) {
-+                best.grid.s = s;
-+                best.grid.origin = co.origin;
-+                best.rho = co.rho;
-+                best.offGrid = co.offGrid;
-+                moved = true;
-+            }
-+        }
-+        if (!moved) return out;
-+    }
-+
-+    // Check the grid against its exact model where knots and steps don't share texels (s >= 2):
-+    // a bilinear knot splits its energy between the two texels around it by its position; a
-+    // nearest step sits on the one texel boundary nearest to it, a sharp bilinear step is shared
-+    // by the two around it by its position. A grid that fails has energy it can't account for:
-+    // detail finer than it, or it is the alias of a grid under 2 texels per pixel, of period
-+    // s / (s - 1), whose events land on the same texels and which the comb can't tell from it.
-+    const auto nearestFit = [&](double s, double hint) { return fitEdges(plateau, s, hint); };
-+    if (best.grid.s >= 2.0 - 1e-3 && !isDoubleBilinear(best.grid.type, best.grid.s)) {
-+        bool consistent = true;
-+        if (best.grid.type == GridType::Bilinear) {
-+            const Split sp = bestSplit(p, span, best.grid, false);
-+#ifdef PIXELGRID_DEBUG
-+            std::fprintf(stderr, "  split s=%.4f excess=%.4f deficit=%.4f origin %.3f\n",
-+                         best.grid.s, sp.excess, sp.deficit, sp.origin);
-+#endif
-+            consistent = sp.excess <= 0.001;
-+            // In the range where it can be an alias (up to 3 texels per pixel), a grid whose
-+            // origin is far from both edges of the span may be one: an emulator's viewport is
-+            // offset by half a texel at most. Bob deinterlacing's odd fields are too, so such a
-+            // frame still reports its grid, for the bob detector, but never locks.
-+            if (consistent && best.grid.s <= 3.0 + 1e-3) {
-+                const Span mirrored = mirrorSpan(span, p.size());
-+                const double da = std::abs(wrap((sp.origin - span.start) / best.grid.s));
-+                const double db = std::abs(wrap((sp.origin - mirrored.start) / best.grid.s));
-+                out.edgeFar = std::min(da, db) > 0.35;
-+            }
-+            if (consistent) best.grid.origin = sp.origin;
-+        } else if (nearestFit(best.grid.s, best.grid.origin).off > 0.03) {
-+            Split sp = bestSplit(p, span, best.grid, true);
-+            // A widened split that wins on score but fails its own tighter deficit cap must not
-+            // reject a frame the one-texel ramp explains within the usual allowance (the search
-+            // over widths only adds frames that lock, never takes one away).
-+            if (sp.widen > 0.0 && !(sp.excess <= 0.010 && sp.deficit <= kWidenedDeficitMax))
-+                sp = bestSplit(p, span, best.grid, true, false);
-+#ifdef PIXELGRID_DEBUG
-+            std::fprintf(stderr, "  steps s=%.4f excess=%.4f deficit=%.4f origin %.3f\n",
-+                         best.grid.s, sp.excess, sp.deficit, sp.origin);
-+#endif
-+            // A widened ramp is only believed when it fits from both sides: it trades excess for
-+            // deficit, so with the steps check's own deficit allowance it could hide up to 0.07 of
-+            // excess. The soft frames it is for leave almost no deficit at their best width.
-+            consistent = sp.excess <= 0.010 &&
-+                    sp.deficit <= (sp.widen > 0.0 ? kWidenedDeficitMax : 0.10);
-+            if (consistent) best.grid.origin = sp.origin;
-+        }
-+        if (!consistent) {
-+            if (best.grid.s <= 2.0 + 1e-3) return out;
-+            const double partner = best.grid.s / (best.grid.s - 1.0);
-+            const Events& ev = best.grid.type == GridType::Plateau ? plateau : bilinear;
-+            const Coherence cp = measureEvents(ev, span, best.grid.type, partner, best.grid.origin);
-+            const bool explains = cp.rho >= t.rhoAcquire &&
-+                    (best.grid.type == GridType::Bilinear || nearestFit(partner, cp.origin).off <= 0.03);
-+            if (!explains || partner < t.sMin) return out;
-+            best.grid.s = partner;
-+            best.grid.origin = cp.origin;
-+            best.rho = cp.rho;
-+            best.offGrid = cp.offGrid;
-+        }
-+    }
-+    // Nearest scaling leaves the origin a range wide: its middle, so every frame agrees.
++    // Grids under coarseMin that the coarse stage found a reason to try: a finer grid through a
++    // coarse grid's events, or the grid a coarse one is the alias of.
++    std::vector<Candidate> hints;
++    bool coarseCandidates = false;
++    Candidate best;
 +    double nearestOff = 1.0;
-+    if (best.grid.type == GridType::Plateau) {
-+        const EdgeFit ef = nearestFit(best.grid.s, best.grid.origin);
-+        nearestOff = ef.off;
-+#ifdef PIXELGRID_DEBUG
-+        std::fprintf(stderr, "  nearest off s=%.4f: %.4f\n", best.grid.s, ef.off);
-+#endif
-+        if (ef.off <= 0.03) best.grid.origin = ef.origin;
-+    }
++    const auto nearestFit = [&](double s, double hint) { return fitEdges(plateau, s, hint); };
 +
-+    // Under 2 texels per pixel nothing but the comb sees the grid, and the comb can't tell it from
-+    // the alias of a coarser one, so it needs positive evidence: nearest steps all on the texel
-+    // boundaries it predicts, or a bilinear alias whose knots don't split as it predicts.
-+    if (best.grid.s < 2.0 - 1e-3) {
-+        if (best.grid.type == GridType::Plateau) {
-+            if (nearestOff > 0.03) return out;
-+        } else {
-+            const double partner = best.grid.s / (best.grid.s - 1.0);
-+            const Coherence cp =
-+                    measureEvents(bilinear, span, GridType::Bilinear, partner, best.grid.origin);
-+            const Split sp = bestSplit(p, span, Grid{partner, cp.origin, 0, GridType::Bilinear},
-+                                       false);
-+            if (sp.excess <= 0.001) return out;
++    // Build 47's estimate, from coarseMin up.
++    const bool coarse = [&] {
++        std::vector<Candidate> accepted;
++        candidates(freqs, coarseMin, t.sMax, &accepted);
++        if (coarseMin <= 2.0 && t.sMax >= 2.0) {
++            bool agree = false;
++            const Coherence pc = pairCoherence(p, span, span.start, t, &agree);
++            if (agree && pc.rho >= t.rhoAcquire) {
++                const Coherence steps =
++                        measureEvents(plateau, span, GridType::Plateau, 2.0, span.start);
++                if (steps.rho < t.rhoAcquire) {
++                    Candidate c;
++                    c.grid = Grid{2.0, pc.origin, 0, GridType::Bilinear};
++                    c.rho = pc.rho;
++                    c.rms = 0.0;
++                    c.offGrid = 0.0;
++                    accepted.push_back(c);
++                }
++            }
 +        }
++#ifdef PIXELGRID_DEBUG
++        for (const auto& c : accepted)
++            std::fprintf(stderr, "  cand s=%.4f o=%.3f type=%d rho=%.3f rms=%.3f off=%.3f\n",
++                         c.grid.s, c.grid.origin, (int)c.grid.type, c.rho, c.rms, c.offGrid);
++#endif
++        if (accepted.empty()) return false;
++        coarseCandidates = true;
++
++        // The coarsest grid that explains the events: the frame's apparent resolution.
++        std::sort(accepted.begin(), accepted.end(),
++                  [](const Candidate& a, const Candidate& b) { return a.grid.s > b.grid.s; });
++        best = accepted.front();
++
++        // Energy off the grid: a finer grid that explains it, or detail finer than any grid that
++        // can be rebuilt.
++        if (best.offGrid > t.offGridMax) {
++            bool moved = false;
++            for (int m = 2; m <= 4 && !moved; m++) {
++                const double s = best.grid.s / m;
++                if (s < coarseMin) {
++                    if (s >= t.sMin) {
++                        Candidate h = best;
++                        h.grid.s = s;
++                        hints.push_back(h);
++                    }
++                    break;
++                }
++                const Events& ev = best.grid.type == GridType::Plateau ? plateau : bilinear;
++                const Coherence co = measureEvents(ev, span, best.grid.type, s, best.grid.origin);
++                if (co.rho >= t.rhoAcquire && co.offGrid <= t.offGridMax) {
++                    best.grid.s = s;
++                    best.grid.origin = co.origin;
++                    best.rho = co.rho;
++                    best.offGrid = co.offGrid;
++                    moved = true;
++                }
++            }
++            if (!moved) return false;
++        }
++
++        // Check the grid against its exact model where knots and steps don't share texels
++        // (s >= 2): a bilinear knot splits its energy between the two texels around it by its
++        // position; a nearest step sits on the one texel boundary nearest to it, a sharp bilinear
++        // step is shared by the two around it by its position. A grid that fails has energy it
++        // can't account for: detail finer than it, or it is the alias of a grid under 2 texels per
++        // pixel, of period s / (s - 1), whose events land on the same texels and which the comb
++        // can't tell from it.
++        if (best.grid.s >= 2.0 - 1e-3 && !isDoubleBilinear(best.grid.type, best.grid.s)) {
++            bool consistent = true;
++            // The grid has energy where it predicts none (an alias's signature), not only too
++            // little where it predicts some (a softer frame than its model).
++            bool excess = true;
++            if (best.grid.type == GridType::Bilinear) {
++                const Split sp = bestSplit(p, span, best.grid, false);
++#ifdef PIXELGRID_DEBUG
++                std::fprintf(stderr, "  split s=%.4f excess=%.4f deficit=%.4f origin %.3f\n",
++                             best.grid.s, sp.excess, sp.deficit, sp.origin);
++#endif
++                consistent = sp.excess <= 0.001;
++                // In the range where it can be an alias (up to 3 texels per pixel), a grid whose
++                // origin is far from both edges of the span may be one: an emulator's viewport is
++                // offset by half a texel at most. Bob deinterlacing's odd fields are too, so such a
++                // frame still reports its grid, for the bob detector, but never locks.
++                if (consistent && best.grid.s <= 3.0 + 1e-3) {
++                    const Span mirrored = mirrorSpan(span, p.size());
++                    const double da = std::abs(wrap((sp.origin - span.start) / best.grid.s));
++                    const double db = std::abs(wrap((sp.origin - mirrored.start) / best.grid.s));
++                    out.edgeFar = std::min(da, db) > 0.35;
++                }
++                if (consistent) best.grid.origin = sp.origin;
++            } else if (nearestFit(best.grid.s, best.grid.origin).off > 0.03) {
++                Split sp = bestSplit(p, span, best.grid, true);
++                // A widened split that wins on score but fails its own tighter deficit cap must
++                // not reject a frame the one-texel ramp explains within the usual allowance (the
++                // search over widths only adds frames that lock, never takes one away).
++                if (sp.widen > 0.0 && !(sp.excess <= 0.010 && sp.deficit <= kWidenedDeficitMax))
++                    sp = bestSplit(p, span, best.grid, true, false);
++#ifdef PIXELGRID_DEBUG
++                std::fprintf(stderr, "  steps s=%.4f excess=%.4f deficit=%.4f origin %.3f\n",
++                             best.grid.s, sp.excess, sp.deficit, sp.origin);
++#endif
++                // A widened ramp is only believed when it fits from both sides: it trades excess
++                // for deficit, so with the steps check's own deficit allowance it could hide up to
++                // 0.07 of excess. The soft frames it is for leave almost no deficit at their best
++                // width.
++                consistent = sp.excess <= 0.010 &&
++                        sp.deficit <= (sp.widen > 0.0 ? kWidenedDeficitMax : 0.10);
++                excess = sp.excess > 0.010;
++                if (consistent) best.grid.origin = sp.origin;
++            }
++            if (!consistent) {
++                if (best.grid.s <= 2.0 + 1e-3) return false;
++                const double partner = best.grid.s / (best.grid.s - 1.0);
++                const Events& ev = best.grid.type == GridType::Plateau ? plateau : bilinear;
++                const Coherence cp =
++                        measureEvents(ev, span, best.grid.type, partner, best.grid.origin);
++                const bool explains = cp.rho >= t.rhoAcquire &&
++                        (best.grid.type == GridType::Bilinear ||
++                         nearestFit(partner, cp.origin).off <= 0.03);
++                if (!explains) return false;
++                if (partner < coarseMin) {
++                    // Under coarseMin a fine grid fits a soft coarse frame trivially when its
++                    // pixels line up with the coarse ones (4.5 and its 1.29 alias): only a coarse
++                    // grid that can't place the energy is taken for an alias there.
++                    if (partner >= t.sMin && excess) {
++                        Candidate h = best;
++                        h.grid.s = partner;
++                        h.grid.origin = cp.origin;
++                        h.rho = cp.rho;
++                        h.offGrid = cp.offGrid;
++                        hints.push_back(h);
++                    }
++                    return false;
++                }
++                best.grid.s = partner;
++                best.grid.origin = cp.origin;
++                best.rho = cp.rho;
++                best.offGrid = cp.offGrid;
++            }
++        }
++        // Nearest scaling leaves the origin a range wide: its middle, so every frame agrees.
++        if (best.grid.type == GridType::Plateau) {
++            const EdgeFit ef = nearestFit(best.grid.s, best.grid.origin);
++            nearestOff = ef.off;
++#ifdef PIXELGRID_DEBUG
++            std::fprintf(stderr, "  nearest off s=%.4f: %.4f\n", best.grid.s, ef.off);
++#endif
++            if (ef.off <= 0.03) best.grid.origin = ef.origin;
++        }
++
++        // Under 2 texels per pixel nothing but the comb sees the grid, and the comb can't tell it
++        // from the alias of a coarser one, so it needs positive evidence: nearest steps all on the
++        // texel boundaries it predicts, or a bilinear alias whose knots don't split as it
++        // predicts.
++        if (best.grid.s < 2.0 - 1e-3) {
++            if (best.grid.type == GridType::Plateau) {
++                if (nearestOff > 0.03) return false;
++            } else {
++                const double partner = best.grid.s / (best.grid.s - 1.0);
++                const Coherence cp = measureEvents(bilinear, span, GridType::Bilinear, partner,
++                                                   best.grid.origin);
++                const Split sp = bestSplit(p, span,
++                                           Grid{partner, cp.origin, 0, GridType::Bilinear}, false);
++                if (sp.excess <= 0.001) return false;
++            }
++        }
++        return true;
++    }();
++
++    // Under coarseMin every texel holds parts of two events, so the profiles can't confirm a grid
++    // at all: only the exact fit of the raw lines does, which also refuses smooth content (any fine
++    // grid fits it, so it fits half a pixel off as well), and gives the spacing and origin. A frame
++    // the coarse stage found no grid in tries the grids it hinted at, and when it had no coarse
++    // candidate at all (a coarse one decides, and a fine grid fits a soft coarse frame trivially
++    // when its pixels line up with the coarse ones) those of the mirror peaks too, coarsest first
++    // (the coarsest the exact fit takes is the grid). Each is screened first on the middle of the
++    // span, and the full fit runs kMaxFullFits times at most.
++    FitLines lines;
++    double exactRms = 0.0;
++    if (!coarse) {
++        if (!fineRange) return out;
++        std::vector<Candidate> fines = hints;
++        // The strongest kFoldCandidates mirror peaks no hint has, each once (both event kinds can
++        // find it).
++        std::vector<double> fs;
++        if (!coarseCandidates) {
++            std::vector<std::pair<double, double>> folds;  // (strength, frequency)
++            foldPeaks(plateauSpectrum, t, &folds);
++            foldPeaks(bilinearSpectrum, t, &folds);
++            std::stable_sort(folds.begin(), folds.end(),
++                             [](const auto& x, const auto& y) { return x.first > y.first; });
++            for (const auto& [strength, f] : folds) {
++                bool known = false;
++                for (const Candidate& h : hints) known |= std::abs(1.0 / h.grid.s - f) < 1e-3;
++                for (double g : fs) known |= std::abs(g - f) < 1e-3;
++                if (!known) fs.push_back(f);
++                if (static_cast<int>(fs.size()) >= kFoldCandidates) break;
++            }
++        }
++        out.fineCandidates = !fines.empty() || !fs.empty();
++        if (!fine || !out.fineCandidates) return out;
++        lines = prepareLines(p, span);
++        if (lines.count() < 3) return out;
++        candidates(fs, t.sMin, coarseMin, &fines);
++        std::stable_sort(fines.begin(), fines.end(),
++                         [](const Candidate& a, const Candidate& b) { return a.grid.s > b.grid.s; });
++        const FitLines screen = screenLines(lines);
++        int full = 0;
++        bool found = false;
++        std::vector<double> tried;
++        for (size_t i = 0; i < fines.size() && !found && full < kMaxFullFits; i++) {
++            Candidate& c = fines[i];
++            bool seen = false;
++            for (double s : tried) seen |= std::abs(s - c.grid.s) <= 1e-3 * s;
++            if (seen) continue;
++            tried.push_back(c.grid.s);
++            // Here a bilinear frame's steps are coherent too, so the comb can't tell the scaling
++            // either: the model that fits says.
++            for (GridType type : {c.grid.type, c.grid.type == GridType::Plateau
++                                                       ? GridType::Bilinear
++                                                       : GridType::Plateau}) {
++                Grid g = c.grid;
++                g.type = type;
++                const ExactFit sc = screenFit(p, screen, g);
++#ifdef PIXELGRID_DEBUG
++                std::fprintf(stderr, "  screen s=%.4f type=%d rms*255=%.3f c=%.2f\n", g.s,
++                             (int)type, sc.rms * 255, sc.contrast);
++#endif
++                if (sc.rms > kScreenRmsFactor * t.exactRmsMax || sc.contrast < kScreenContrastMin)
++                    continue;
++                g.origin = sc.origin;
++                const ExactFit ef = acquireFit(p, lines, g, t);
++                full++;
++#ifdef PIXELGRID_DEBUG
++                std::fprintf(stderr, "  fine s=%.4f type=%d: ok %d rms*255=%.3f c=%.2f sc=%.2f\n",
++                             ef.s, (int)type, ef.ok, ef.rms * 255, ef.contrast, ef.spacingContrast);
++#endif
++                if (!ef.ok) {
++                    if (full >= kMaxFullFits) break;
++                    continue;
++                }
++                best = c;
++                best.grid = Grid{ef.s, ef.origin, 0, type};
++                exactRms = ef.rms;
++                nearestOff = type == GridType::Plateau ? nearestFit(ef.s, ef.origin).off : 1.0;
++                found = true;
++                break;
++            }
++        }
++        if (!found) return out;
 +    }
 +
 +    // Place it on the measured span, or on the mirrored one when that is the one its edges fit.
@@ -225396,13 +226014,18 @@ index 00000000000..2bc380f2629
 +    if (g.n <= 0 || g.s < t.sMin - 1e-6 || g.s > t.sMax + 1e-6) return out;
 +
 +    // An emulator's viewport usually has whole-texel edges: then the grid is exactly n pixels over
-+    // the span, when that explains the events as well as the measured one.
++    // the span, when that explains the events (or, under coarseMin, the lines) as well as the
++    // measured one.
 +    if (agree) {
 +        const Span& sp = out.span;
 +        const Grid exact{static_cast<double>(sp.length()) / g.n, static_cast<double>(sp.start), g.n,
 +                         g.type};
 +        bool ok;
-+        if (g.type == GridType::Plateau && nearestOff <= 0.03) {
++        if (!coarse) {
++            const double e = rmsOver(lines, lines.count(), g.type == GridType::Plateau, exact.s,
++                                     exact.origin, lines.lo, lines.hi);
++            ok = e <= std::max(1.25 * exactRms, exactRms + 0.1 / 255.0);
++        } else if (g.type == GridType::Plateau && nearestOff <= 0.03) {
 +            ok = offEdgesAt(plateau, exact.s, exact.origin) <= nearestOff + 0.005;
 +        } else {
 +            const Coherence ce = measure(p, span, g.type, exact.s, exact.origin, t);
@@ -225466,8 +226089,59 @@ index 00000000000..2bc380f2629
 +    mMovedFits = false;
 +}
 +
-+bool AxisTracker::evaluateLock(const AxisProfile& p, const Span& span, bool* against) {
++bool AxisTracker::fineLock() const {
++    return mLock.locked && mLock.grid.s < mT.exactBelow;
++}
++
++bool AxisTracker::wantsLines() const {
++    return fineLock() || (mFineRecent && mFineWait == 0);
++}
++
++void AxisTracker::fineTried(bool found) {
++    if (found) {
++        mFineTries = 0;
++        mFineWait = 0;
++        return;
++    }
++    mFineTries++;
++    mFineWait = mFineTries < kFineTriesBeforeSpacing ? 0
++            : mFineTries < kFineTriesBeforeBackoff ? kFineEvery - 1
++                                                  : kFineBackoffEvery - 1;
++}
++
++bool AxisTracker::evaluateLock(const AxisProfile& p, const Span& span, bool fineTurn,
++                               bool* against) {
 +    const Grid& g = mLock.grid;
++    if (g.s < mT.exactBelow) {
++        // Under exactBelow the profiles' coherence can't judge the grid: the raw lines do, on its
++        // origin. Smooth content fits any fine grid, so it holds the lock as no evidence would, and
++        // so does a frame without the lines; detail the grid can't explain is against it. A frame
++        // that fits the grid half a pixel off instead (bob deinterlacing's other field, or a coarse
++        // picture whose pixels line up with every other one) doesn't hold it, but gives the bob
++        // detector its phase.
++        *against = false;
++        mFrame.rho = 1.0;
++        mFrame.offGrid = 0.0;
++        mRefineFactor = 0;
++        const FitLines lines = prepareLines(p, span);
++        if (lines.count() < 3) return true;
++        const bool flat = g.type == GridType::Plateau;
++        const double on = rmsOver(lines, kHoldLines, flat, g.s, g.origin, lines.lo, lines.hi);
++        *against = on > mT.exactRmsAgainst;
++        mFrame.rho = 1.0 - std::min(1.0, on / mT.exactRmsAgainst);
++        Grid measured = g;
++        if (on > 1.5 * mT.exactRmsMax) {
++            const double off = rmsOver(lines, kHoldLines, flat, g.s, g.origin + 0.5 * g.s,
++                                       lines.lo, lines.hi);
++            if (off <= 1.5 * mT.exactRmsMax) {
++                measured.origin = g.origin + 0.5 * g.s;
++                mPhases.push_back(measured);
++            }
++            return false;
++        }
++        mPhases.push_back(measured);
++        return true;
++    }
 +    const Coherence c = measure(p, span, g.type, g.s, g.origin, mT);
 +    *against = c.rho < mT.rhoAgainst;
 +    mFrame.rho = c.rho;
@@ -225490,6 +226164,14 @@ index 00000000000..2bc380f2629
 +        if (s < mT.sMin) break;
 +        const Coherence cf = measure(p, span, g.type, s, g.origin, mT);
 +        if (cf.rho < mT.rhoHold || cf.offGrid > mT.offGridMax) continue;
++        if (s < mT.exactBelow) {
++            // Only on the frames given to fine grids, with the raw lines (wantsLines asks for them).
++            mFineRecent = true;
++            if (!fineTurn) continue;
++            const bool ok = exactFit(p, span, Grid{s, cf.origin, 0, g.type}, mT).ok;
++            fineTried(ok);
++            if (!ok) continue;
++        }
 +        const double coarseEvent = g.origin + (g.type == GridType::Bilinear ? 0.5 * g.s : 0.0);
 +        const double fineEvent = cf.origin + (g.type == GridType::Bilinear ? 0.5 * s : 0.0);
 +        if (std::abs(wrap((coarseEvent - fineEvent) / s)) > mT.holdPhaseTolerance) continue;
@@ -225529,7 +226211,14 @@ index 00000000000..2bc380f2629
 +    const AxisLock before = mLock;
 +    const Span measured = findSpan(p, mT);
 +    const bool duplicate = mHavePrev && !measured.empty() && isDuplicate(p, mPrev, measured, mT);
-+    mPrev = p;
++    // Kept for the duplicate test, without the raw lines (it doesn't read them).
++    mPrev.e = p.e;
++    mPrev.f = p.f;
++    mPrev.maxR = p.maxR;
++    mPrev.maxG = p.maxG;
++    mPrev.maxB = p.maxB;
++    mPrev.range = p.range;
++    mPrev.lines.clear();
 +    mHavePrev = true;
 +    if (mLock.bob && now >= mBobUntil) mLock.bob = false;
 +
@@ -225585,6 +226274,8 @@ index 00000000000..2bc380f2629
 +    mDuplicateUsed = false;
 +
 +    const size_t phases = mPhases.size();
++    // This frame may try grids under exactBelow: it has the raw lines and it is their turn.
++    const bool fineTurn = mFineWait == 0 && p.lineCount() > 0;
 +    bool lockGood = true;
 +    bool against = false;
 +    bool moved = false;
@@ -225596,7 +226287,7 @@ index 00000000000..2bc380f2629
 +        const bool outside = measured.start < g.origin - 1.0 || measured.end > g.end() + 1.0;
 +        const bool shrunk = measured.start >= g.origin + g.s && measured.end <= g.end() - g.s;
 +        moved = outside || shrunk;
-+        lockGood = evaluateLock(p, moved ? measured : mUnion, &against);
++        lockGood = evaluateLock(p, moved ? measured : mUnion, fineTurn, &against);
 +        mSpanChanges = moved ? mSpanChanges + 1 : 0;
 +        mMovedFits = false;
 +        if (moved && lockGood) {
@@ -225610,9 +226301,24 @@ index 00000000000..2bc380f2629
 +    if (!mLock.locked || !lockGood || moved) {
 +        // A moved picture is estimated on its own span, not the union of the old one, so the
 +        // candidate counter can confirm its grid while the old lock still holds.
-+        est = estimate(p, moved ? measured : mUnion, mT);
++        est = estimate(p, moved ? measured : mUnion, mT, fineTurn);
 +        if (est.evidence == Evidence::Grid) {
 +            if (mPhases.size() == phases) mPhases.push_back(est.grid);
++        }
++        // A fine grid found starts the tries over; a frame with candidates but none found counts a
++        // try when it was the fine grids' turn, else brings the next try a frame closer.
++        if (est.evidence == Evidence::Grid && est.grid.s < mT.exactBelow) {
++            fineTried(true);
++            mFineRecent = true;
++        } else if (est.fineCandidates) {
++            mFineRecent = true;
++            if (fineTurn) {
++                fineTried(false);
++            } else if (mFineWait > 0) {
++                mFineWait--;
++            }
++        } else {
++            mFineRecent = false;
 +        }
 +        if (est.evidence == Evidence::Grid && !est.edgeFar) {
 +            if (mCandidateFrames > 0 && sameGrid(mCandidate, est.grid, mT)) {
@@ -225755,6 +226461,181 @@ index 00000000000..2bc380f2629
 +    return t;
 +}
 +
++namespace {
++
++// The weights over texels [j0, j0 + count) that rebuild native pixel k of a bilinear grid with the
++// least noise gain (sum of squared weights): sum_j w_j A_j = e_k, where texel j shows
++// (1 - q) n[a] + q n[a + 1] at u = a + q, its centre in pixel units, with the pixels clamped to the
++// grid's ends (the emulator's texture clamps). The minimum-norm solution of the normal equations
++// (a little ridge, for windows that don't pin every pixel they touch). Returns how far it is from
++// exact (0: exact for a frame scaled from the grid), or a large value when the window leaves
++// [lo, hi) or the grid (outside it are the bars).
++double windowTaps(const Grid& g, int k, int lo, int hi, int j0, int count, std::vector<double>* w) {
++    if (j0 < lo || j0 + count > hi || j0 + 0.5 < g.origin || j0 + count - 0.5 >= g.end()) return 1e9;
++    struct Row {
++        int a, b;
++        double p, q;
++    };
++    Row rows[kMaxTaps];
++    int first = g.n, last = -1;
++    for (int i = 0; i < count; i++) {
++        const double u = (j0 + i + 0.5 - g.origin) / g.s - 0.5;
++        const double fl = std::floor(u);
++        const int a = std::clamp(static_cast<int>(fl), 0, g.n - 1);
++        const int b = std::clamp(static_cast<int>(fl) + 1, 0, g.n - 1);
++        const double q = a == b ? 0.0 : u - fl;
++        rows[i] = {a, b, 1.0 - q, q};
++        first = std::min(first, a);
++        last = std::max(last, b);
++    }
++    if (k < first || k > last) return 1e9;
++    const int u = last - first + 1;
++    if (u > kMaxTaps + 1) return 1e9;
++    double m[kMaxTaps + 1][kMaxTaps + 1] = {};
++    double y[kMaxTaps + 1] = {};
++    for (int i = 0; i < count; i++) {
++        const Row& r = rows[i];
++        m[r.a - first][r.a - first] += r.p * r.p;
++        if (r.b != r.a) {
++            m[r.b - first][r.b - first] += r.q * r.q;
++            m[r.a - first][r.b - first] += r.p * r.q;
++            m[r.b - first][r.a - first] += r.p * r.q;
++        }
++    }
++    for (int i = 0; i < u; i++) m[i][i] += 1e-12;
++    y[k - first] = 1.0;
++    // Gaussian elimination with partial pivoting (u is 7 at most).
++    for (int c = 0; c < u; c++) {
++        int piv = c;
++        for (int r = c + 1; r < u; r++)
++            if (std::abs(m[r][c]) > std::abs(m[piv][c])) piv = r;
++        if (piv != c) {
++            for (int i = 0; i < u; i++) std::swap(m[c][i], m[piv][i]);
++            std::swap(y[c], y[piv]);
++        }
++        for (int r = c + 1; r < u; r++) {
++            const double f = m[r][c] / m[c][c];
++            for (int i = c; i < u; i++) m[r][i] -= f * m[c][i];
++            y[r] -= f * y[c];
++        }
++    }
++    for (int c = u - 1; c >= 0; c--) {
++        for (int i = c + 1; i < u; i++) y[c] -= m[c][i] * y[i];
++        y[c] /= m[c][c];
++    }
++    w->assign(count, 0.0);
++    double back[kMaxTaps + 1] = {};
++    for (int i = 0; i < count; i++) {
++        const Row& r = rows[i];
++        (*w)[i] = r.p * y[r.a - first] + (r.b != r.a ? r.q * y[r.b - first] : 0.0);
++        back[r.a - first] += (*w)[i] * r.p;
++        if (r.b != r.a) back[r.b - first] += (*w)[i] * r.q;
++    }
++    back[k - first] -= 1.0;
++    double off = 0.0;
++    for (int i = 0; i < u; i++) off = std::max(off, std::abs(back[i]));
++    return off;
++}
++
++constexpr double kExactTaps = 1e-6;
++
++} // namespace
++
++TapRun exactTaps(const Grid& g, int k, int lo, int hi, int count, bool* exactOut) {
++    TapRun run;
++    run.first = std::clamp(static_cast<int>(std::floor(g.centre(k))), lo, hi - 1);
++    run.weight = {1.0};
++    if (exactOut) *exactOut = false;
++    if (g.n <= 0 || !(g.s > 0.0) || hi <= lo) return run;
++    count = std::clamp(count, 1, kMaxTaps);
++    // Every window of `count` texels that can hold the pixel: the exact one with the least noise
++    // (the sum of the weights' sizes, which bounds what the frame's 8-bit rounding becomes), else
++    // the nearest to exact (at the grid's ends, where the clamp leaves fewer texels).
++    const int c = static_cast<int>(std::floor(g.centre(k)));
++    std::vector<double> w;
++    double bestOff = 1e9, bestNorm = 1e9;
++    for (int j0 = c - count + 1; j0 <= c + 1; j0++) {
++        const double off = windowTaps(g, k, lo, hi, j0, count, &w);
++        if (off >= 1e9) continue;
++        double norm = 0.0;
++        for (double v : w) norm += std::abs(v);
++        const bool exact = off <= kExactTaps;
++        const bool better = exact ? (bestOff > kExactTaps || norm < bestNorm) : off < bestOff;
++        if (!better) continue;
++        bestOff = exact ? 0.0 : off;
++        bestNorm = norm;
++        run.first = j0;
++        run.weight = w;
++    }
++    // The taps sum to 1 when exact; the ends' near-exact ones are made to, so flat areas stay flat.
++    double sum = 0.0;
++    for (double v : run.weight) sum += v;
++    if (std::abs(sum) < 1e-6) {
++        run.first = std::clamp(c, lo, hi - 1);
++        run.weight = {1.0};
++        return run;
++    }
++    for (double& v : run.weight) v /= sum;
++    if (exactOut) *exactOut = bestOff <= kExactTaps;
++    return run;
++}
++
++namespace {
++
++// Whether pixel k's taps have a whole window of kMaxTaps texels on either side inside the grid and
++// [lo, hi): such a pixel's taps depend only on where its centre falls in its texel.
++bool interiorPixel(const Grid& g, int k, int lo, int hi) {
++    const double c = g.centre(k);
++    return c - kMaxTaps >= std::max<double>(lo, g.origin) &&
++            c + kMaxTaps <= std::min<double>(hi, g.end());
++}
++
++// Every pixel's exact taps, with the fewest taps that rebuild the interior pixels exactly: from
++// the count the spacing needs (6 at 1.1 texels per pixel, 5 at 1.125, 4 at 1.2, 3 from 1.25) up.
++// An interior pixel's taps are solved once per position of its centre in its texel (a lock exact
++// over its span repeats them every few pixels: 8 at 720 / 640).
++std::vector<TapRun> exactAxisTaps(const Grid& g, int lo, int hi, int* countOut) {
++    int count = g.s >= 1.25 ? 3 : g.s >= 1.19 ? 4 : g.s >= 1.12 ? 5 : kMaxTaps;
++    std::vector<TapRun> taps(std::max(g.n, 0));
++    for (;; count++) {
++        std::unordered_map<int64_t, TapRun> solved;  // by centre position, relative to its texel
++        bool all = true;
++        for (int k = 0; k < g.n; k++) {
++            if (!interiorPixel(g, k, lo, hi)) {
++                taps[k] = exactTaps(g, k, lo, hi, count);
++                continue;
++            }
++            const double c = g.centre(k);
++            const int cell = static_cast<int>(std::floor(c));
++            const int64_t key = std::llround((c - cell) * 1e7);
++            const auto it = solved.find(key);
++            if (it != solved.end()) {
++                taps[k] = it->second;
++                taps[k].first += cell;
++                continue;
++            }
++            bool exact = false;
++            taps[k] = exactTaps(g, k, lo, hi, count, &exact);
++            all &= exact;
++            TapRun relative = taps[k];
++            relative.first -= cell;
++            solved.emplace(key, std::move(relative));
++        }
++        if (all || count >= kMaxTaps) {
++            if (countOut) *countOut = count;
++            return taps;
++        }
++    }
++}
++
++} // namespace
++
++int exactTapCount(const Grid& g, int lo, int hi) {
++    int count = kMaxTaps;
++    exactAxisTaps(g, lo, hi, &count);
++    return count;
++}
++
 +double sharpCoordinate(double u, double k) {
 +    const double c = u - 0.5;
 +    const double i = std::floor(c);
@@ -225830,7 +226711,11 @@ index 00000000000..2bc380f2629
 +    r.lo = lo;
 +    r.hi = hi;
 +    if (lock.locked && lock.grid.n > 0 && lock.grid.s > 0) {
-+        r.mode = lock.grid.type == GridType::Plateau ? 1 : 2;
++        // Bilinear grids under exactBelow (only the exact fit locks them) read the tap tables;
++        // every other grid keeps Pass B's own taps.
++        r.mode = lock.grid.type == GridType::Plateau ? 1
++                : lock.grid.s < Tuning().exactBelow ? 3
++                                                    : 2;
 +        r.s = lock.grid.s;
 +        r.origin = lo + lock.grid.origin;
 +        r.size = lock.grid.n;
@@ -225838,6 +226723,77 @@ index 00000000000..2bc380f2629
 +        r.size = hi - lo;
 +    }
 +    return r;
++}
++
++std::vector<TapRun> axisTaps(const ReconAxis& r) {
++    std::vector<TapRun> taps(std::max(r.size, 0));
++    const Grid g{r.s, r.origin, r.size, r.mode == 1 ? GridType::Plateau : GridType::Bilinear};
++    if (r.mode == 3) return exactAxisTaps(g, r.lo, r.hi, nullptr);
++    for (int k = 0; k < r.size; k++) {
++        TapRun& t = taps[k];
++        if (r.mode == 0) {
++            t.first = std::clamp(r.lo + k, r.lo, r.hi - 1);
++            t.weight = {1.0};
++        } else {
++            const Taps n = nativeTaps(g, k, r.lo, r.hi);
++            if (n.weight[1] == 0.0 || n.index[0] == n.index[1]) {
++                t.first = n.index[0];
++                t.weight = {n.weight[0] + n.weight[1]};
++            } else {
++                const int a = std::min(n.index[0], n.index[1]);
++                t.first = a;
++                t.weight.assign(std::abs(n.index[0] - n.index[1]) + 1, 0.0);
++                t.weight[n.index[0] - a] += n.weight[0];
++                t.weight[n.index[1] - a] += n.weight[1];
++            }
++        }
++    }
++    return taps;
++}
++
++uint16_t floatToHalf(float f) {
++    uint32_t bits;
++    std::memcpy(&bits, &f, sizeof(bits));
++    const uint16_t sign = static_cast<uint16_t>((bits >> 16) & 0x8000u);
++    const float a = std::abs(f);
++    if (!(a < 65520.f)) return sign | 0x7bffu;  // the largest finite half
++    if (a < 6.103515625e-05f) {                  // subnormal: units of 2^-24
++        return sign | static_cast<uint16_t>(std::lrint(a * 16777216.f));
++    }
++    int exp;
++    const float m = std::frexp(a, &exp);  // a = m * 2^exp, m in [0.5, 1)
++    long mant = std::lrint((m * 2.f - 1.f) * 1024.f);
++    int e = exp - 1 + 15;
++    if (mant == 1024) {
++        mant = 0;
++        e++;
++    }
++    if (e >= 31) return sign | 0x7bffu;
++    return sign | static_cast<uint16_t>((e << 10) | mant);
++}
++
++int tapCount(const std::vector<TapRun>& taps) {
++    size_t count = 1;
++    for (const TapRun& t : taps) count = std::max(count, t.weight.size());
++    return static_cast<int>(std::min<size_t>(count, kMaxTaps));
++}
++
++std::vector<uint16_t> packTaps(const std::vector<TapRun>& taps) {
++    const size_t width = taps.size();
++    std::vector<uint16_t> out(width * kTapRows * 4, 0);
++    for (size_t k = 0; k < width; k++) {
++        const TapRun& t = taps[k];
++        uint16_t* const row0 = &out[k * 4];
++        uint16_t* const row1 = &out[(width + k) * 4];
++        const int count = std::min<int>(static_cast<int>(t.weight.size()), kMaxTaps);
++        for (int i = 0; i < count; i++) {
++            (i < 4 ? row0[i] : row1[i - 4]) = floatToHalf(static_cast<float>(t.weight[i]));
++        }
++        const int first = std::max(t.first, 0);
++        row1[2] = floatToHalf(static_cast<float>(first / 64));
++        row1[3] = floatToHalf(static_cast<float>(first % 64));
++    }
++    return out;
 +}
 +
 +bool planResample(const Affine& layerToTexel, const Affine& layerToDisplay, const Rect& layerBounds,
@@ -226016,10 +226972,10 @@ index 00000000000..2bc380f2629
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h
 new file mode 100644
-index 00000000000..bd23075665f
+index 00000000000..9cd46d634ef
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h
-@@ -0,0 +1,417 @@
+@@ -0,0 +1,532 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -226068,8 +227024,18 @@ index 00000000000..bd23075665f
 +    float windowMinShare = 0.05f;         // of the energy, for a window to count
 +    int minWindows = 3;
 +    // Candidates
-+    double sMin = 1.5;
++    double sMin = 1.1;
 +    double sMax = 8.0;
++    // Under exactBelow texels per pixel a grid's events overlap on every texel and only the exact
++    // fit of the raw sample lines (exactFit) can confirm it: its residual per degree of freedom at
++    // most exactRmsMax, and at least exactContrastMin times lower than half a pixel off.
++    double exactBelow = 1.5;
++    double exactRmsMax = 1.0 / 255.0;
++    double exactContrastMin = 10.0;
++    // A spacing a pixel off over the span fitting this much worse, on acquisition: a PS2 frame's
++    // true grids 12 and 15, a PS1 one's 23; the fine grids its soft rows also fit, 10 at most.
++    double exactSpacingContrastMin = 11.0;
++    double exactRmsAgainst = 3.0 / 255.0;  // a held lock's fit above: decisively wrong
 +    // Coherence
 +    double rhoAcquire = 0.60;
 +    double rhoHold = 0.45;
@@ -226100,10 +227066,18 @@ index 00000000000..bd23075665f
 +    std::vector<float> maxG;
 +    std::vector<float> maxB;
 +    std::vector<float> range;  // spread: the largest of the channels' max - min on the sample lines
++    // kExactLines raw lines along the axis (texel rows for the horizontal axis, columns for the
++    // vertical one), spread evenly across it like the sample lines: line l's channel c at index j
++    // is lines[(l * 3 + c) * size() + j]. Empty when Pass A didn't read them.
++    std::vector<float> lines;
 +
 +    int size() const { return static_cast<int>(e.size()); }
++    int lineCount() const { return size() > 0 ? static_cast<int>(lines.size() / (3 * size())) : 0; }
 +    void resize(int n);
 +};
++
++// The raw lines Pass A reads per axis for the exact fit.
++constexpr int kExactLines = 8;
 +
 +struct Span {
 +    int start = 0;
@@ -226146,6 +227120,9 @@ index 00000000000..bd23075665f
 +    // The origin is far from both edges of the span where the grid could be an alias: reported for
 +    // the bob detector, never locked.
 +    bool edgeFar = false;
++    // No grid from exactBelow up, but grids under it to try (on a frame given to them, with the
++    // raw lines).
++    bool fineCandidates = false;
 +};
 +
 +// Coherence of one grid hypothesis.
@@ -226164,18 +227141,24 @@ index 00000000000..bd23075665f
 +
 +// What Pass A computes, on an RGBA8888 image region (the reference ThimsySurfaceScaler's SkSL
 +// follows, used by the tests). The maxima and the spread are per channel, so content that differs
-+// only in colour isn't uniform.
++// only in colour isn't uniform. `lines` raw lines per axis (kExactLines in Pass A).
 +void computeProfiles(const uint8_t* rgba, size_t rowBytes, int x0, int y0, int width, int height,
-+                     const Tuning& tuning, AxisProfile* horizontal, AxisProfile* vertical);
++                     const Tuning& tuning, AxisProfile* horizontal, AxisProfile* vertical,
++                     int lines = kExactLines);
++
++// The texel row (horizontal axis) or column (vertical) raw line l of `lines` is read from, across
++// an axis of `across` texels.
++int exactLine(int l, int lines, int across);
 +
 +// IEEE half to float (Pass A's readback is RGBA F16).
 +float halfToFloat(uint16_t h);
 +
-+// Unpacks Pass A's readback, an RGBA F16 image four rows high with alpha 1 throughout: rows 0
-+// and 1 hold the column profile (width entries; E, F, spread in row 0, the red, green and blue
-+// maxima in row 1), rows 2 and 3 the row profile (height entries).
++// Unpacks Pass A's readback, an RGBA F16 image 4 + 2 * lines rows high with alpha 1 throughout:
++// rows 0 and 1 hold the column profile (width entries; E, F, spread in row 0, the red, green and
++// blue maxima in row 1), rows 2 and 3 the row profile (height entries), then `lines` rows of the
++// horizontal axis's raw lines (RGB) and `lines` rows of the vertical axis's.
 +bool unpackProfiles(const uint16_t* rgbaF16, size_t rowBytes, int width, int height,
-+                    AxisProfile* horizontal, AxisProfile* vertical);
++                    AxisProfile* horizontal, AxisProfile* vertical, int lines = 0);
 +
 +// --- Estimator -----------------------------------------------------------------------------------
 +
@@ -226197,8 +227180,31 @@ index 00000000000..bd23075665f
 +Coherence measure(const AxisProfile& p, const Span& span, GridType type, double s, double origin,
 +                  const Tuning& t);
 +
-+// One frame's estimate for one axis: the coarsest grid that explains the events (§6.3).
-+AxisFrame estimate(const AxisProfile& p, const Span& span, const Tuning& t);
++// The exact fit of a grid to the profile's raw lines: the native values that best explain the
++// texels in the span (bilinear: linear between the native centres; plateau: flat cells). `rms` is
++// the residual per degree of freedom, `contrast` how much worse the same grid fits half a pixel off
++// (smooth content fits any grid, so it is about 1 there). `search` > 0 is an acquisition: the
++// spacing and origin are measured, and ok needs rms at most exactRmsMax, contrast at least
++// exactContrastMin and spacingContrast at least exactSpacingContrastMin. 0 checks a held grid: on
++// its origin or half a pixel off, whichever fits (the origin says which). < 0 is the quick screen,
++// on the given span: rms and contrast at the best origin, ok never set.
++struct ExactFit {
++    bool ok = false;
++    bool measured = false;  // the lines had content to fit
++    double rms = 1.0;
++    double contrast = 0.0;
++    double origin = 0.0;
++    double s = 0.0;  // the spacing, measured on acquisition
++    // How much worse a spacing a pixel off over the span fits (acquisition only).
++    double spacingContrast = 0.0;
++};
++ExactFit exactFit(const AxisProfile& p, const Span& span, const Grid& g, const Tuning& t,
++                  int search = 1);
++
++// One frame's estimate for one axis: the coarsest grid that explains the events (§6.3). Grids
++// under exactBelow are tried only when `fine` and the profile has raw lines (their exact fits are
++// the costly part of a scan); otherwise a frame that has them reports fineCandidates.
++AxisFrame estimate(const AxisProfile& p, const Span& span, const Tuning& t, bool fine = true);
 +
 +// Whether two grids are the same within the agreement tolerances.
 +bool sameGrid(const Grid& a, const Grid& b, const Tuning& t);
@@ -226228,6 +227234,11 @@ index 00000000000..bd23075665f
 +    bool push(const AxisProfile& profile, int64_t timeNs);
 +    void reset();
 +
++    // Whether the next frames' profiles should have the raw lines: a lock under exactBelow is
++    // checked on them on every frame, and grids under it are tried on the frames given to them.
++    // Pass A reads them only then.
++    bool wantsLines() const;
++
 +    const AxisLock& lock() const { return mLock; }
 +    const AxisFrame& lastFrame() const { return mFrame; }
 +    int distinctFrames() const { return mDistinct; }
@@ -226241,7 +227252,9 @@ index 00000000000..bd23075665f
 +    void lockTo(const Grid& g);
 +    void unlock();
 +    void noteBob(int64_t timeNs);
-+    bool evaluateLock(const AxisProfile& p, const Span& span, bool* againstOut);
++    bool evaluateLock(const AxisProfile& p, const Span& span, bool fineTurn, bool* againstOut);
++    bool fineLock() const;
++    void fineTried(bool found);
 +
 +    bool mVertical;
 +    Tuning mT;
@@ -226279,7 +227292,21 @@ index 00000000000..bd23075665f
 +    // Bob
 +    std::vector<Grid> mPhases;
 +    int64_t mBobUntil = 0;
++
++    // Grids under exactBelow: after kFineTriesBeforeSpacing tries that found none, a try waits
++    // kFineEvery - 1 distinct frames with candidates, and after kFineTriesBeforeBackoff,
++    // kFineBackoffEvery - 1 (smooth 3D content never has a fine grid, and its exact fits would
++    // otherwise run on every frame). A frame without the raw lines tries nothing and doesn't count.
++    // mFineRecent: the last estimate had candidates (or there was none yet).
++    int mFineTries = 0;
++    int mFineWait = 0;
++    bool mFineRecent = true;
 +};
++
++constexpr int kFineTriesBeforeSpacing = 3;
++constexpr int kFineEvery = 8;
++constexpr int kFineTriesBeforeBackoff = 10;
++constexpr int kFineBackoffEvery = 32;
 +
 +// Both axes of one layer. Reset when the analysed region or buffer changes.
 +class PixelGridTracker {
@@ -226294,6 +227321,9 @@ index 00000000000..bd23075665f
 +    // Returns true when either axis's lock changed.
 +    bool push(const AxisProfile& horizontal, const AxisProfile& vertical, int64_t timeNs);
 +    void reset();
++
++    // Whether Pass A should read the raw lines for the next frames (either axis wants them).
++    bool wantsLines() const { return mX.wantsLines() || mY.wantsLines(); }
 +
 +    const AxisLock& horizontal() const { return mX.lock(); }
 +    const AxisLock& vertical() const { return mY.lock(); }
@@ -226312,12 +227342,35 @@ index 00000000000..bd23075665f
 +// --- Reconstruction (Pass B) and resampling (Pass C), as the SkSL computes them ------------------
 +
 +// Up to two texel taps whose weighted sum is native pixel k's value along one axis. Taps stay in
-+// [lo, hi), the span the buffer's texels are read from.
++// [lo, hi), the span the buffer's texels are read from. Exact for plateau grids and for bilinear
++// ones of 2 texels per pixel or more (two texel centres on one segment of the knot).
 +struct Taps {
 +    int index[2] = {0, 0};
 +    double weight[2] = {1.0, 0.0};
 +};
 +Taps nativeTaps(const Grid& g, int k, int lo, int hi);
++
++// Pass B's taps for one pixel along one axis: texels first, first + 1, ..., weighted.
++struct TapRun {
++    int first = 0;
++    std::vector<double> weight;
++};
++
++// The most taps Pass B reads per pixel and axis (bilinear grids need 6 at 1.1 texels per pixel, 4
++// at 1.2, 3 from 1.25), and the rows of the table that holds them.
++constexpr int kMaxTaps = 6;
++constexpr int kTapRows = 2;
++
++// Native pixel k of a bilinear grid under exactBelow texels per pixel, where a knot's segments
++// often hold one texel centre each and no two taps rebuild it: `count` contiguous texels in
++// [lo, hi), inside the grid, whose weights rebuild it exactly from a frame scaled from the grid,
++// the window with the least noise; summing to 1. At the grid's ends, where the texture clamp leaves
++// too few texels, the nearest to exact (`exact` says which).
++TapRun exactTaps(const Grid& g, int k, int lo, int hi, int count, bool* exact = nullptr);
++
++// The fewest taps (2 to kMaxTaps) that rebuild every pixel of a bilinear grid exactly, away from
++// its ends.
++int exactTapCount(const Grid& g, int lo, int hi);
 +
 +// Sharp bilinear: the coordinate (in grid cells, cell centres at k + 1/2) a hardware bilinear
 +// fetch is made at, for position u in grid cells, with K display pixels per cell.
@@ -226372,8 +227425,9 @@ index 00000000000..bd23075665f
 +    bool texel = false;  // the texel baseline
 +};
 +
-+// Pass B's uniforms for one texel axis: native pixel k (mode 1 plateau, 2 bilinear) or texel
-+// lo + k (mode 0), from the texels in [lo, hi).
++// Pass B's uniforms for one texel axis: native pixel k (mode 1 plateau, 2 bilinear, 3 bilinear
++// under exactBelow texels per pixel, from the tap tables) or texel lo + k (mode 0), from the
++// texels in [lo, hi).
 +struct ReconAxis {
 +    int mode = 0;
 +    double s = 1, origin = 0;
@@ -226383,6 +227437,23 @@ index 00000000000..bd23075665f
 +
 +// Pass B's uniforms for one axis of `lock` (origin relative to the region [lo, hi)).
 +ReconAxis reconAxis(const AxisLock& lock, int lo, int hi);
++
++// Every pixel of one Pass B axis (`r.size` of them): texel lo + k (mode 0), the native centre's
++// texel (1, plateau), nativeTaps (2, bilinear from exactBelow texels per pixel), exactTaps (3,
++// bilinear under it). When either axis is mode 3, Pass B reads both axes' taps from tables.
++std::vector<TapRun> axisTaps(const ReconAxis& r);
++
++// The most taps any pixel of the axis has: Pass B's loop count along it.
++int tapCount(const std::vector<TapRun>& taps);
++
++// Packs taps into Pass B's table, an RGBA F16 image `taps.size()` wide and kTapRows high (Skia's
++// GPU backends have no F32 texture): pixel (k, 0) is (w0, w1, w2, w3), pixel (k, 1) is
++// (w4, w5, first / 64, first % 64), so the texel index is exact in half precision; weights past a
++// pixel's taps are 0. Row-major halves.
++std::vector<uint16_t> packTaps(const std::vector<TapRun>& taps);
++
++// IEEE float to half, rounded to nearest (finite values; out of range saturates).
++uint16_t floatToHalf(float f);
 +
 +struct ResamplePlan {
 +    Affine displayToTexel;
@@ -226439,10 +227510,10 @@ index 00000000000..bd23075665f
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp
 new file mode 100644
-index 00000000000..bcdc653321b
+index 00000000000..25232e3f9f3
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp
-@@ -0,0 +1,1799 @@
+@@ -0,0 +1,2181 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -226724,17 +227795,6 @@ index 00000000000..bcdc653321b
 +
 +// --- Basics --------------------------------------------------------------------------------------
 +
-+uint16_t floatToHalf(float v) {
-+    // Exact for the normal, representable values the tests use.
-+    uint32_t bits;
-+    std::memcpy(&bits, &v, 4);
-+    const uint32_t sign = (bits >> 16) & 0x8000u;
-+    const int exp = static_cast<int>((bits >> 23) & 0xff) - 127 + 15;
-+    const uint32_t mant = (bits >> 13) & 0x3ffu;
-+    if (v == 0.f) return static_cast<uint16_t>(sign);
-+    return static_cast<uint16_t>(sign | (exp << 10) | mant);
-+}
-+
 +// Round to nearest half, as the GPU stores Pass A's F16 surface.
 +float roundToHalf(float v) {
 +    if (v == 0.f || !std::isfinite(v)) return v;
@@ -226776,6 +227836,7 @@ index 00000000000..bcdc653321b
 +    ASSERT_TRUE(unpackProfiles(data.data(), stride * 4 * sizeof(uint16_t), w, h, &x, &y));
 +    ASSERT_EQ(x.size(), w);
 +    ASSERT_EQ(y.size(), h);
++    EXPECT_EQ(x.lineCount(), 0);
 +    EXPECT_EQ(x.e[3], 0.75f);
 +    EXPECT_EQ(x.f[4], 0.5f);
 +    EXPECT_EQ(x.range[0], 1.f);
@@ -226788,6 +227849,41 @@ index 00000000000..bcdc653321b
 +    EXPECT_EQ(y.maxR[0], 0.75f);
 +    EXPECT_FALSE(unpackProfiles(data.data(), 8, w, h, &x, &y));
 +    EXPECT_FALSE(unpackProfiles(nullptr, stride * 8, w, h, &x, &y));
++
++    // With two raw lines per axis: rows 4 and 5 the horizontal axis's, 6 and 7 the vertical's.
++    std::vector<uint16_t> more(stride * 4 * 8, floatToHalf(1.f));
++    std::copy(data.begin(), data.end(), more.begin());
++    auto at2 = [&](int row, int j, int c) -> uint16_t& { return more[row * stride * 4 + 4 * j + c]; };
++    for (int j = 0; j < w; j++) {
++        at2(4, j, 0) = floatToHalf(0.5f);
++        at2(5, j, 2) = floatToHalf(0.25f);
++    }
++    for (int i = 0; i < h; i++) at2(7, i, 1) = floatToHalf(0.125f);
++    ASSERT_TRUE(unpackProfiles(more.data(), stride * 4 * sizeof(uint16_t), w, h, &x, &y, 2));
++    ASSERT_EQ(x.lineCount(), 2);
++    ASSERT_EQ(y.lineCount(), 2);
++    EXPECT_EQ(x.lines[(0 * 3 + 0) * w + 3], 0.5f);
++    EXPECT_EQ(x.lines[(1 * 3 + 2) * w + 4], 0.25f);
++    EXPECT_EQ(x.lines[(1 * 3 + 1) * w + 4], 1.f);
++    EXPECT_EQ(y.lines[(1 * 3 + 1) * h + 2], 0.125f);
++    EXPECT_EQ(y.lines[(0 * 3 + 0) * h + 0], 1.f);
++}
++
++TEST(ThimsyPixelGrid, RawLinesAreTheImageLines) {
++    Frame f = blank(40, 30);
++    for (int y = 0; y < 30; y++)
++        for (int x = 0; x < 40; x++) f.set(x, y, Rgb{x / 40.f, y / 30.f, 0.5f});
++    AxisProfile px, py;
++    computeProfiles(f.rgba.data(), 40 * 4, 0, 0, 40, 30, Tuning(), &px, &py);
++    ASSERT_EQ(px.lineCount(), kExactLines);
++    ASSERT_EQ(py.lineCount(), kExactLines);
++    for (int l = 0; l < kExactLines; l++) {
++        const int row = exactLine(l, kExactLines, 30), col = exactLine(l, kExactLines, 40);
++        for (int j = 0; j < 40; j++)
++            EXPECT_EQ(px.lines[(l * 3 + 1) * 40 + j], f.get(j, row, 1)) << l << " " << j;
++        for (int j = 0; j < 30; j++)
++            EXPECT_EQ(py.lines[(l * 3 + 0) * 30 + j], f.get(col, j, 0)) << l << " " << j;
++    }
 +}
 +
 +TEST(ThimsyPixelGrid, SampleLinesSpreadEvenly) {
@@ -227032,11 +228128,13 @@ index 00000000000..bcdc653321b
 +    EXPECT_EQ(fx.grid.n, 160);
 +}
 +
-+TEST(ThimsyPixelGrid, DetailFinerThanTheGridIsUnstable) {
++TEST(ThimsyPixelGrid, DetailFinerThanTheGridLocksTheFinerGrid) {
 +    // SNES hi-res: the core outputs 512 wide, low-res lines doubled, with a band of real 512-wide
-+    // detail. 1.4 texels per pixel can't be rebuilt; the doubled lines must not lock a 256 grid.
++    // detail. The doubled lines must not lock a 256 grid; the frame's own 512 grid (1.41 texels per
++    // pixel) is confirmed by the exact fit of the raw lines.
 +    for (Scale m : {Scale::Bilinear, Scale::Nearest}) {
-+        expectNeverLocks([&](int i) {
++        PixelGridTracker t;
++        for (int i = 0; i < 6; i++) {
 +            Native n = pixelArt(256, 224, 21 + i, 1);
 +            Native wide{512, 224, std::vector<Rgb>(512 * 224)};
 +            const Native hires = pixelArt(512, 224, 50 + i);
@@ -227045,9 +228143,124 @@ index 00000000000..bcdc653321b
 +                    wide.at(x, y) = y >= 100 && y < 150 ? hires.at(x, y) : n.at(x / 2, y);
 +            Frame f = blank(720, 720);
 +            draw(f, wide, m, 0, 90, 720, 540);
-+            return f;
-+        }, 6, true, false, name(m));
++            const Profiles p = profilesOf(f);
++            t.push(p.x, p.y, i * kFrameNs);
++            if (t.horizontal().locked) {
++                EXPECT_EQ(t.horizontal().grid.n, 512) << name(m) << " frame " << i;
++            }
++        }
++        EXPECT_TRUE(t.horizontal().locked) << name(m);
 +    }
++}
++
++// The common widths under 1.5 texels per pixel (PS2 and GameCube 640 and 512, PS1 hi-res 576 and
++// 512) and a 480-line frame (PS1 or PS2 interlaced, woven) lock their own grids: the raw lines fit
++// their exact model and no other.
++TEST(ThimsyPixelGrid, FineGridsLock) {
++    struct Case {
++        int nw, nh;
++    };
++    for (const Case c : {Case{640, 480}, Case{576, 480}, Case{512, 448}, Case{512, 480}}) {
++        for (Scale m : {Scale::Bilinear, Scale::Nearest}) {
++            SCOPED_TRACE(std::string(name(m)) + " " + std::to_string(c.nw) + "x" + std::to_string(c.nh));
++            PixelGridTracker t;
++            int frames = 0;
++            for (; frames < 6 && !(t.horizontal().locked && t.vertical().locked); frames++) {
++                Frame f = blank(720, 720);
++                draw(f, pixelArt(c.nw, c.nh, 450 + c.nw + frames), m, 0, 90, 720, 540);
++                const Profiles p = profilesOf(f);
++                t.push(p.x, p.y, frames * kFrameNs);
++            }
++            ASSERT_TRUE(t.horizontal().locked);
++            ASSERT_TRUE(t.vertical().locked);
++            EXPECT_LE(frames, 3);
++            EXPECT_EQ(t.horizontal().grid.n, c.nw);
++            EXPECT_NEAR(t.horizontal().grid.s, 720.0 / c.nw, 1e-3);
++            EXPECT_NEAR(t.horizontal().grid.origin, 0.0, 0.05);
++            EXPECT_EQ(t.horizontal().grid.type, typeOf(m));
++            EXPECT_EQ(t.vertical().grid.n, c.nh);
++            EXPECT_NEAR(t.vertical().grid.s, 540.0 / c.nh, 1e-3);
++            EXPECT_NEAR(t.vertical().grid.origin, 90.0, 0.05);
++        }
++    }
++}
++
++// An overlay drawn at the display's resolution across one of the raw lines (ARMSX2's pause button,
++// RetroArch's frame counter) doesn't stop the exact fit: the worst quarter of the lines is left
++// out.
++TEST(ThimsyPixelGrid, FineGridLocksPastAnOverlay) {
++    PixelGridTracker t;
++    for (int i = 0; i < 3; i++) {
++        Frame f = blank(720, 720);
++        draw(f, pixelArt(512, 448, 700 + i), Scale::Bilinear, 0, 90, 720, 540);
++        drawMenu(f, 900 + i, 560, exactLine(1, kExactLines, 720) - 8, 140, 16);
++        const Profiles p = profilesOf(f);
++        t.push(p.x, p.y, i * kFrameNs);
++    }
++    ASSERT_TRUE(t.horizontal().locked);
++    EXPECT_EQ(t.horizontal().grid.n, 512);
++}
++
++// Smooth content fits any fine grid (more native pixels than its detail needs): it must never
++// lock one. Gentle waves drawn at the frame's resolution, and the same scaled up from 640 wide
++// with bilinear (a true grid, but with nothing sharp to confirm it: it may lock, only rightly).
++TEST(ThimsyPixelGrid, SmoothContentNeverLocksAFineGrid) {
++    for (uint32_t seed = 1; seed <= 4; seed++) {
++        expectNeverLocks([&](int i) {
++            Frame f = blank(720, 720);
++            drawPhoto(f, seed * 31 + i, 0, 90, 720, 540, 0.0);
++            return f;
++        }, 4, true, true, "smooth");
++        PixelGridTracker t;
++        for (int i = 0; i < 4; i++) {
++            Frame small = blank(640, 480);
++            drawPhoto(small, seed * 37 + i, 0, 0, 640, 480, 0.0);
++            Native n{640, 480, std::vector<Rgb>(640 * 480)};
++            for (int y = 0; y < 480; y++)
++                for (int x = 0; x < 640; x++)
++                    n.at(x, y) = {small.get(x, y, 0), small.get(x, y, 1), small.get(x, y, 2)};
++            Frame f = blank(720, 720);
++            draw(f, n, Scale::Bilinear, 0, 90, 720, 540);
++            const Profiles p = profilesOf(f);
++            t.push(p.x, p.y, i * kFrameNs);
++            if (t.horizontal().locked) {
++                EXPECT_EQ(t.horizontal().grid.n, 640) << "seed " << seed;
++            }
++            if (t.vertical().locked) {
++                EXPECT_EQ(t.vertical().grid.n, 480) << "seed " << seed;
++            }
++        }
++    }
++}
++
++// A fine lock holds through frames with nothing sharp (fades, dark scenes) and drops when the
++// picture changes to another grid.
++TEST(ThimsyPixelGrid, FineLockHoldsAndDrops) {
++    PixelGridTracker t;
++    int64_t now = 0;
++    auto push = [&](const Frame& f) {
++        const Profiles p = profilesOf(f);
++        t.push(p.x, p.y, now += kFrameNs);
++    };
++    for (int i = 0; i < 3; i++) {
++        Frame f = blank(720, 720);
++        draw(f, pixelArt(512, 448, 800 + i), Scale::Bilinear, 0, 90, 720, 540);
++        push(f);
++    }
++    ASSERT_TRUE(t.horizontal().locked);
++    for (int i = 0; i < 4; i++) {
++        Frame f = blank(720, 720);
++        drawPhoto(f, 810 + i, 0, 90, 720, 540, 0.0);
++        push(f);
++        EXPECT_TRUE(t.horizontal().locked) << "smooth frame " << i;
++    }
++    for (int i = 0; i < 4; i++) {
++        Frame f = blank(720, 720);
++        draw(f, pixelArt(640, 448, 820 + i), Scale::Bilinear, 0, 90, 720, 540);
++        push(f);
++    }
++    ASSERT_TRUE(t.horizontal().locked);
++    EXPECT_EQ(t.horizontal().grid.n, 640);
 +}
 +
 +// --- No false locks ------------------------------------------------------------------------------
@@ -227060,6 +228273,78 @@ index 00000000000..bcdc653321b
 +        t.push(p.x, p.y, i * kFrameNs);
 +        if (checkX) EXPECT_FALSE(t.horizontal().locked) << label << " frame " << i;
 +        if (checkY) EXPECT_FALSE(t.vertical().locked) << label << " frame " << i;
++    }
++}
++
++// Pushes `n` frames with the raw lines only when the tracker asked for them, two frames before (Pass
++// A of a frame is drawn before the worker has the frame before it). Returns the frames that had them.
++int pushAsked(PixelGridTracker& t, const std::function<Frame(int)>& frame, int n, int64_t* now) {
++    bool asked = true, askedBefore = true;
++    int with = 0;
++    for (int i = 0; i < n; i++) {
++        Profiles p = profilesOf(frame(i));
++        if (!askedBefore) {
++            p.x.lines.clear();
++            p.y.lines.clear();
++        } else {
++            with++;
++        }
++        t.push(p.x, p.y, *now += kFrameNs);
++        askedBefore = asked;
++        asked = t.wantsLines();
++    }
++    return with;
++}
++
++TEST(ThimsyPixelGrid, RawLinesOnlyWhenWanted) {
++    int64_t now = 0;
++    {
++        // A coarse game stops asking once it locks.
++        PixelGridTracker t;
++        const Game g = game(320, 224, Scale::Bilinear);
++        pushAsked(t, [&](int i) { return g.frame(7000 + i); }, 6, &now);
++        ASSERT_TRUE(t.horizontal().locked && t.vertical().locked);
++        // (The first two frames were drawn before it locked.)
++        EXPECT_LE(pushAsked(t, [&](int i) { return g.frame(7100 + i); }, 60, &now), 2);
++        EXPECT_FALSE(t.wantsLines());
++    }
++    {
++        // A fine game locks a few frames late, then asks on every frame (its lock is checked on
++        // them).
++        PixelGridTracker t;
++        const Game g = game(512, 448, Scale::Bilinear);
++        pushAsked(t, [&](int i) { return g.frame(7200 + i); }, 8, &now);
++        ASSERT_TRUE(t.horizontal().locked && t.vertical().locked);
++        EXPECT_EQ(t.horizontal().grid.n, 512);
++        EXPECT_EQ(t.vertical().grid.n, 448);
++        EXPECT_EQ(pushAsked(t, [&](int i) { return g.frame(7300 + i); }, 30, &now), 30);
++        EXPECT_TRUE(t.horizontal().locked && t.vertical().locked);
++    }
++    {
++        // Without the lines it never tries a fine grid, and keeps asking.
++        PixelGridTracker t;
++        const Game g = game(512, 448, Scale::Bilinear);
++        for (int i = 0; i < 10; i++) {
++            Profiles p = profilesOf(g.frame(7400 + i));
++            p.x.lines.clear();
++            p.y.lines.clear();
++            t.push(p.x, p.y, now += kFrameNs);
++        }
++        EXPECT_FALSE(t.horizontal().locked || t.vertical().locked);
++        EXPECT_TRUE(t.wantsLines());
++    }
++    {
++        // Smooth 3D content: the first tries back to back, then one in kFineEvery, then one in
++        // kFineBackoffEvery (each try reads the lines a frame or two, per axis), and never a lock.
++        PixelGridTracker t;
++        const int n = 240;
++        const int with = pushAsked(t, [&](int i) {
++            Frame f = blank(720, 720);
++            drawPhoto(f, 7500 + i, 0, 90, 720, 540, 0.0);
++            return f;
++        }, n, &now);
++        EXPECT_FALSE(t.horizontal().locked || t.vertical().locked);
++        EXPECT_LE(with, n / 3) << with;
 +    }
 +}
 +
@@ -227085,29 +228370,18 @@ index 00000000000..bcdc653321b
 +        draw(f, pixelArt(1280, 960, 300 + i), Scale::Bilinear, 0, 90, 720, 540);
 +        return f;
 +    }, 6, true, true, "downsampled");
-+    // 640 wide shown at 720 (1.125 texels per pixel).
++    // A little downsampled (PS1 at 2x, 736 wide, on 720): under sMin, no grid to rebuild.
 +    expectNeverLocks([](int i) {
 +        Frame f = blank(720, 720);
-+        draw(f, pixelArt(640, 480, 400 + i), Scale::Bilinear, 0, 90, 720, 540);
++        draw(f, pixelArt(736, 480, 400 + i), Scale::Bilinear, 0, 90, 720, 540);
 +        return f;
-+    }, 6, true, true, "640");
-+    // 512 wide shown at 720 (1.41 texels per pixel), whose alias is a 3.46-texel grid.
++    }, 6, true, false, "736");
++    // 680 wide (1.06 texels per pixel): under sMin.
 +    expectNeverLocks([](int i) {
 +        Frame f = blank(720, 720);
-+        draw(f, pixelArt(512, 448, 450 + i), Scale::Bilinear, 0, 90, 720, 540);
++        draw(f, pixelArt(680, 480, 450 + i), Scale::Bilinear, 0, 90, 720, 540);
 +        return f;
-+    }, 6, true, true, "512 bilinear");
-+    expectNeverLocks([](int i) {
-+        Frame f = blank(720, 720);
-+        draw(f, pixelArt(512, 448, 470 + i), Scale::Nearest, 0, 90, 720, 540);
-+        return f;
-+    }, 6, true, true, "512 nearest");
-+    // Weave: a 480-line frame shown at 540 lines.
-+    expectNeverLocks([](int i) {
-+        Frame f = blank(720, 720);
-+        draw(f, pixelArt(320, 480, 500 + i), Scale::Bilinear, 0, 90, 720, 540);
-+        return f;
-+    }, 6, false, true, "weave");
++    }, 6, true, false, "680");
 +}
 +
 +TEST(ThimsyPixelGrid, NativeBufferHasNoGridInside) {
@@ -227574,7 +228848,7 @@ index 00000000000..bcdc653321b
 +}
 +
 +TEST(ThimsyPixelGrid, ResolutionsAcrossASequence) {
-+    // 240p gameplay, a 480i menu (unlockable vertically), and back: relocks each time.
++    // 240p gameplay, a 480i menu (its 480 rows at 1.125 texels each), and back: relocks each time.
 +    PixelGridTracker t;
 +    int64_t now = 0;
 +    auto run = [&](const Game& g, uint32_t seed, int n) {
@@ -227586,7 +228860,8 @@ index 00000000000..bcdc653321b
 +    run(game(320, 240, Scale::Bilinear), 3000, 3);
 +    EXPECT_TRUE(t.vertical().locked);
 +    run(game(320, 480, Scale::Bilinear), 3100, 4);
-+    EXPECT_FALSE(t.vertical().locked);
++    EXPECT_TRUE(t.vertical().locked);
++    EXPECT_EQ(t.vertical().grid.n, 480);
 +    EXPECT_TRUE(t.horizontal().locked);
 +    run(game(320, 240, Scale::Bilinear), 3200, 2);
 +    EXPECT_TRUE(t.vertical().locked);
@@ -227625,7 +228900,8 @@ index 00000000000..bcdc653321b
 +                    t.push(p.x, p.y, i * kFrameNs);
 +                }
 +                if (t.horizontal().locked) {
-+                    EXPECT_EQ(t.horizontal().grid.n, nw) << name(m) << " blur " << b;
++                    EXPECT_EQ(t.horizontal().grid.n, nw)
++                            << name(m) << " blur " << b << " s=" << t.horizontal().grid.s;
 +                }
 +                if (t.vertical().locked) {
 +                    EXPECT_EQ(t.vertical().grid.n, 224) << name(m) << " " << nw << " blur " << b;
@@ -227745,6 +229021,165 @@ index 00000000000..bcdc653321b
 +                                                << " err*255=" << err * 255.0;
 +        }
 +    }
++}
++
++// Pass B as the SkSL runs it when an axis reads the tap tables: one pass, each native pixel the
++// taps along x times the taps along y (each axis's packed F16 table, tapCount taps), divided by the
++// stored weights' sums.
++struct TapTable {
++    int width = 0;
++    int count = 1;
++    std::vector<uint16_t> halves;
++    int first(int k) const {
++        const uint16_t* row1 = &halves[(width + k) * 4];
++        return static_cast<int>(64.f * halfToFloat(row1[2]) + halfToFloat(row1[3]));
++    }
++    double weight(int k, int i) const {
++        return halfToFloat(i < 4 ? halves[k * 4 + i] : halves[(width + k) * 4 + i - 4]);
++    }
++};
++
++TapTable tableOf(const ReconAxis& r) {
++    TapTable t;
++    t.width = r.size;
++    const std::vector<TapRun> taps = axisTaps(r);
++    t.count = tapCount(taps);
++    t.halves = packTaps(taps);
++    return t;
++}
++
++double tableReconstructionError(Scale m, int nw, int nh, double vw, double vh, uint32_t seed,
++                                Native* rebuilt = nullptr) {
++    const double vx = (720 - vw) / 2, vy = (720 - vh) / 2;
++    const Native n = pixelArt(nw, nh, seed);
++    Frame f = blank(720, 720);
++    draw(f, n, m, vx, vy, vw, vh);
++    AxisLock lx, ly;
++    lx.locked = ly.locked = true;
++    lx.grid = Grid{vw / nw, vx, nw, typeOf(m)};
++    ly.grid = Grid{vh / nh, vy, nh, typeOf(m)};
++    const ReconAxis rx = reconAxis(lx, 0, 720), ry = reconAxis(ly, 0, 720);
++    const TapTable tx = tableOf(rx), ty = tableOf(ry);
++    double worst = 0.0;
++    for (int c = 0; c < 3; c++)
++        for (int l = 0; l < nh; l++)
++            for (int k = 0; k < nw; k++) {
++                double v = 0.0, sx = 0.0, sy = 0.0;
++                for (int i = 0; i < tx.count; i++) sx += tx.weight(k, i);
++                for (int j = 0; j < ty.count; j++) {
++                    const double wy = ty.weight(l, j);
++                    sy += wy;
++                    double row = 0.0;
++                    for (int i = 0; i < tx.count; i++) {
++                        row += tx.weight(k, i) * f.get(std::clamp(tx.first(k) + i, 0, 719),
++                                                       std::clamp(ty.first(l) + j, 0, 719), c);
++                    }
++                    v += wy * row;
++                }
++                v = std::clamp(v / (sx * sy), 0.0, 1.0);
++                const Rgb& want = n.at(k, l);
++                const double truth = c == 0 ? want.r : c == 1 ? want.g : want.b;
++                worst = std::max(worst, std::abs(v - truth));
++                if (rebuilt) {
++                    rebuilt->w = nw;
++                    rebuilt->h = nh;
++                    rebuilt->px.resize(static_cast<size_t>(nw) * nh);
++                    float& out = c == 0 ? rebuilt->at(k, l).r : c == 1 ? rebuilt->at(k, l).g
++                                                                       : rebuilt->at(k, l).b;
++                    out = static_cast<float>(v);
++                }
++            }
++    return worst;
++}
++
++TEST(ThimsyPixelGrid, PassBRebuildsEveryGrid) {
++    struct Case {
++        int nw, nh;
++        double vw, vh;
++    };
++    // Bilinear under 1.5 texels per pixel (exact taps), 2 and over (two taps); plateau (one).
++    const Case cases[] = {{640, 480, 720, 540}, {576, 480, 720, 540}, {512, 448, 720, 540},
++                          {600, 432, 720, 540}, {320, 240, 720, 540}, {256, 224, 720, 540},
++                          {160, 144, 640, 576}};
++    for (Scale m : {Scale::Bilinear, Scale::Nearest}) {
++        for (const Case& c : cases) {
++            const double err = tableReconstructionError(m, c.nw, c.nh, c.vw, c.vh, 5000 + c.nw);
++            // 8-bit rounding of the frame, through the exact taps' weights and half precision. Under
++            // 1.2 texels per pixel the fewest exact taps add up to 3.3 per axis (sum of sizes), so
++            // the rounding's half a level can become 5.6 in a pixel at worst.
++            const bool fine = m == Scale::Bilinear && std::min(c.vw / c.nw, c.vh / c.nh) < 1.2;
++            EXPECT_LE(err, (fine ? 4.0 : 3.0) / 255.0) << name(m) << " " << c.nw << "x" << c.nh
++                                                       << " err*255=" << err * 255.0;
++        }
++    }
++}
++
++TEST(ThimsyPixelGrid, ExactTaps) {
++    struct Case {
++        double s;
++        int count;  // the fewest exact taps
++    };
++    for (const Case c : {Case{1.1, 6}, Case{1.125, 5}, Case{1.2053, 4}, Case{1.25, 3},
++                         Case{1.40625, 3}, Case{1.45, 3}}) {
++        const int n = static_cast<int>(std::floor(600 / c.s));
++        const Grid g{c.s, 60.0, n, GridType::Bilinear};
++        EXPECT_EQ(exactTapCount(g, 60, 660), c.count) << c.s;
++        double gain = 0.0;
++        for (int k = 0; k < n; k++) {
++            bool exact = false;
++            const TapRun t = exactTaps(g, k, 60, 660, c.count, &exact);
++            ASSERT_GE(t.weight.size(), 1u);
++            ASSERT_LE(static_cast<int>(t.weight.size()), c.count);
++            EXPECT_GE(t.first, 60);
++            EXPECT_LE(t.first + static_cast<int>(t.weight.size()), 660);
++            double sum = 0.0, sq = 0.0;
++            for (double w : t.weight) {
++                sum += w;
++                sq += w * w;
++            }
++            EXPECT_NEAR(sum, 1.0, 1e-9) << c.s << " " << k;
++            // Exact everywhere a whole window fits inside the grid.
++            if (g.centre(k) - kMaxTaps >= 60 && g.centre(k) + kMaxTaps <= 60 + n * c.s) {
++                EXPECT_TRUE(exact) << c.s << " " << k;
++            }
++            gain = std::max(gain, std::sqrt(sq));
++            // The taps are around the pixel's centre.
++            EXPECT_LE(std::abs(t.first + 0.5 * t.weight.size() - g.centre(k)), c.count / 2.0 + 1.0);
++        }
++        // Noise through the weights: at most 2.5 times.
++        EXPECT_LE(gain, 2.5) << c.s;
++    }
++}
++
++TEST(ThimsyPixelGrid, PackTaps) {
++    std::vector<TapRun> taps(3);
++    taps[0] = {5, {1.0}};
++    taps[1] = {2047 + 64, {1.25, -0.25}};
++    taps[2] = {700, std::vector<double>(kMaxTaps, 1.0 / kMaxTaps)};
++    EXPECT_EQ(tapCount(taps), kMaxTaps);
++    const std::vector<uint16_t> h = packTaps(taps);
++    ASSERT_EQ(h.size(), 3u * kTapRows * 4);
++    TapTable t;
++    t.width = 3;
++    t.halves = h;
++    EXPECT_EQ(t.first(0), 5);
++    EXPECT_EQ(t.weight(0, 0), 1.0);
++    EXPECT_EQ(t.weight(0, 1), 0.0);  // past the pixel's taps
++    EXPECT_EQ(t.weight(0, kMaxTaps - 1), 0.0);
++    EXPECT_EQ(t.first(1), 2111);  // past half precision's exact integers, split in two
++    EXPECT_EQ(t.weight(1, 0), 1.25);
++    EXPECT_EQ(t.weight(1, 1), -0.25);
++    EXPECT_EQ(t.first(2), 700);
++    EXPECT_NEAR(t.weight(2, kMaxTaps - 1), 1.0 / kMaxTaps, 1e-4);
++    EXPECT_EQ(tapCount({taps[0], taps[1]}), 2);
++}
++
++TEST(ThimsyPixelGrid, FloatToHalf) {
++    for (float v : {0.f, 1.f, -2.f, 0.333251953125f, 65504.f, 6.103515625e-05f, 5.9604645e-08f})
++        EXPECT_EQ(halfToFloat(floatToHalf(v)), v) << v;
++    EXPECT_EQ(floatToHalf(1e9f), 0x7bff);
++    EXPECT_EQ(halfToFloat(floatToHalf(0.1f)), roundToHalf(0.1f));
++    EXPECT_EQ(halfToFloat(floatToHalf(1.0f + 1.0f / 4096.f)), 1.f);  // rounds to nearest
 +}
 +
 +TEST(ThimsyPixelGrid, TapsStayInsideTheSpan) {
@@ -228240,14 +229675,32 @@ index 00000000000..bcdc653321b
 +    EXPECT_LT(ms, 20.0);
 +}
 +
++TEST(ThimsyPixelGrid, FineAcquisitionScanCost) {
++    // Every candidate under exactBelow: the exact fits run (a PS2 or GameCube frame).
++    Frame f = blank(720, 720);
++    draw(f, pixelArt(640, 480, 5100), Scale::Bilinear, 0, 90, 720, 540);
++    const Profiles p = profilesOf(f);
++    const Span sx = findSpan(p.x, Tuning());
++    const auto start = std::chrono::steady_clock::now();
++    const int runs = 10;
++    for (int i = 0; i < runs; i++) {
++        const AxisFrame e = estimate(p.x, sx, Tuning());
++        EXPECT_EQ(e.evidence, Evidence::Grid);
++    }
++    const double ms = std::chrono::duration<double, std::milli>(
++                              std::chrono::steady_clock::now() - start).count() / runs;
++    std::printf("fine acquisition scan, 720-wide axis: %.3f ms (host)\n", ms);
++    EXPECT_LT(ms, 15.0);
++}
++
 +} // namespace
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsySurfaceScaler.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsySurfaceScaler.cpp
 new file mode 100644
-index 00000000000..2c64369fe75
+index 00000000000..5a7684c64e7
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsySurfaceScaler.cpp
-@@ -0,0 +1,947 @@
+@@ -0,0 +1,1057 @@
 +#define ATRACE_TAG ATRACE_TAG_GRAPHICS
 +
 +#include "ThimsySurfaceScaler.h"
@@ -228255,9 +229708,11 @@ index 00000000000..2c64369fe75
 +#include <SkBlendMode.h>
 +#include <SkCanvas.h>
 +#include <SkColorSpace.h>
++#include <SkImage.h>
 +#include <SkImageInfo.h>
 +#include <SkM44.h>
 +#include <SkPaint.h>
++#include <SkPixmap.h>
 +#include <SkRuntimeEffect.h>
 +#include <SkSamplingOptions.h>
 +#include <SkString.h>
@@ -228317,14 +229772,18 @@ index 00000000000..2c64369fe75
 +    }
 +)";
 +
-+// Pass A (ThimsyPixelGrid's computeProfiles): fragment (j, row) of a max(w, h) x 4 surface sums,
-+// over sample lines spread evenly across the region, column j's (rows 0, 1) or row j's (rows 2, 3)
-+// second- and first-difference energy past a dead zone and its spread, the largest of the
-+// channels' max - min (rows 0, 2), and its largest red, green and blue (rows 1, 3). Alpha stays 1,
-+// so nothing on the way clamps or unpremultiplies.
++// Pass A (ThimsyPixelGrid's computeProfiles): fragment (j, row) of a max(w, h) x kPassARows
++// surface sums, over sample lines spread evenly across the region, column j's (rows 0, 1) or row
++// j's (rows 2, 3) second- and first-difference energy past a dead zone and its spread, the largest
++// of the channels' max - min (rows 0, 2), and its largest red, green and blue (rows 1, 3). Rows 4
++// on are raw lines for the exact fit (exactLine): kExactLines texel rows along x, then as many
++// texel columns along y, drawn and read only when the tracker wants them. Alpha stays 1, so nothing
++// on the way clamps or unpremultiplies.
++constexpr int kPassARows = 4 + 2 * kExactLines;
++
 +std::string profileSkSL() {
 +    const Tuning t;
-+    char buf[2048];
++    char buf[4096];
 +    std::snprintf(buf, sizeof(buf), R"(
 +        uniform shader image;
 +        uniform float4 region;  // x, y, width, height in texels
@@ -228332,6 +229791,17 @@ index 00000000000..2c64369fe75
 +        half4 main(float2 p) {
 +            float j = floor(p.x);
 +            float row = floor(p.y);
++            if (row >= 4.0) {
++                float l = row - 4.0;
++                bool columns = l >= %d.0;
++                if (columns) l -= %d.0;
++                float len = columns ? region.w : region.z;
++                float across = columns ? region.z : region.w;
++                if (j >= len) return half4(0, 0, 0, 1);
++                float q = min(floor((l + 0.5) * across / %d.0), across - 1.0) + 0.5;
++                float2 at = columns ? float2(q, j + 0.5) : float2(j + 0.5, q);
++                return half4(half3(image.eval(region.xy + at).rgb), 1);
++            }
 +            bool vertical = row >= 2.0;
 +            bool low = row == 1.0 || row == 3.0;
 +            float len = vertical ? region.w : region.z;
@@ -228365,6 +229835,7 @@ index 00000000000..2c64369fe75
 +            return low ? half4(half3(mx), 1) : half4(e / %d.0, f / %d.0, w, 1);
 +        }
 +    )",
++                  kExactLines, kExactLines, kExactLines,
 +                  t.sampleLines, t.sampleLines, t.deadZone2, t.deadZone1, t.sampleLines,
 +                  t.sampleLines);
 +    return buf;
@@ -228416,6 +229887,47 @@ index 00000000000..2c64369fe75
 +    }
 +)";
 +
++// Pass B when an axis is a bilinear grid under exactBelow texels per pixel (ThimsyPixelGrid's
++// axisTaps; the other axis's taps come from a table too): pixel (k, l) of the native image, the
++// taps along x times the taps along y, from each axis's table (packTaps: up to six weights and the
++// first texel, raw F16). `count` taps along each axis, a uniform, so no pixel's loop differs from
++// its neighbours'. Divided by the stored weights' sums (exact for flat areas whatever half
++// precision did to the weights).
++static const char* kReconTapsSkSL = R"(
++    uniform shader image;
++    uniform shader tapsX;
++    uniform shader tapsY;
++    uniform float2 count;
++
++    float weight(float4 a, float4 b, int i) {
++        return i == 0 ? a.x : i == 1 ? a.y : i == 2 ? a.z : i == 3 ? a.w : i == 4 ? b.x : b.y;
++    }
++
++    half4 main(float2 p) {
++        float2 k = floor(p) + 0.5;
++        float4 x0 = tapsX.eval(float2(k.x, 0.5));
++        float4 x1 = tapsX.eval(float2(k.x, 1.5));
++        float4 y0 = tapsY.eval(float2(k.y, 0.5));
++        float4 y1 = tapsY.eval(float2(k.y, 1.5));
++        float2 first = float2(64.0 * x1.z + x1.w, 64.0 * y1.z + y1.w) + 0.5;
++        float4 v = float4(0);
++        for (int j = 0; j < 6; j++) {
++            if (float(j) < count.y) {
++                float4 row = float4(0);
++                for (int i = 0; i < 6; i++) {
++                    if (float(i) < count.x) {
++                        row += weight(x0, x1, i) * float4(image.eval(first + float2(i, j)));
++                    }
++                }
++                v += weight(y0, y1, j) * row;
++            }
++        }
++        float sx = x0.x + x0.y + x0.z + x0.w + x1.x + x1.y;
++        float sy = y0.x + y0.y + y0.z + y0.w + y1.x + y1.y;
++        return half4(clamp(v / (sx * sy), 0.0, 1.0));
++    }
++)";
++
 +// Pass C (ThimsyPixelGrid's planResample): inside the span, position t is resampled on its axis's
 +// grid with sharp bilinear (at sharpK display pixels per cell; 1 is plain bilinear) from the
 +// reconstruction; outside it, the buffer is sampled directly with bilinear.
@@ -228446,13 +229958,13 @@ index 00000000000..2c64369fe75
 +// Pass B for a custom preset: the same taps, with the output turned to the layer's upright axes.
 +// uprightToNative maps an output pixel's centre to the native pixel's (centres to centres, as only
 +// quarter turns and flips are allowed).
-+std::string reconUprightSkSL() {
-+    std::string sksl = kReconSkSL;
++std::string reconUprightSkSL(const char* recon) {
++    std::string sksl = recon;
 +    const std::string main = "half4 main(float2 p) {";
 +    sksl.replace(sksl.find(main), main.size(),
 +                 "uniform float3x3 uprightToNative;\n\n"
-+                 "    half4 main(float2 q) {\n"
-+                 "        float2 p = (uprightToNative * float3(q, 1)).xy;");
++                 "    half4 main(float2 upright) {\n"
++                 "        float2 p = (uprightToNative * float3(upright, 1)).xy;");
 +    return sksl;
 +}
 +
@@ -228486,6 +229998,7 @@ index 00000000000..2c64369fe75
 +
 +struct Effects {
 +    sk_sp<SkRuntimeEffect> sharp, profile, recon, resample, reconUpright, custom;
++    sk_sp<SkRuntimeEffect> reconTaps, reconTapsUpright;
 +};
 +
 +const Effects& effects() {
@@ -228495,7 +230008,9 @@ index 00000000000..2c64369fe75
 +        e->profile = compile("profile", profileSkSL());
 +        e->recon = compile("reconstruct", kReconSkSL);
 +        e->resample = compile("resample", kResampleSkSL);
-+        e->reconUpright = compile("reconstruct upright", reconUprightSkSL());
++        e->reconUpright = compile("reconstruct upright", reconUprightSkSL(kReconSkSL));
++        e->reconTaps = compile("reconstruct taps", kReconTapsSkSL);
++        e->reconTapsUpright = compile("reconstruct taps upright", reconUprightSkSL(kReconTapsSkSL));
 +        e->custom = compile("custom", kCustomSkSL);
 +        return e;
 +    }();
@@ -228568,6 +230083,8 @@ index 00000000000..2c64369fe75
 +    // Pass C last drew the layer without the filter's sharpening: reconstruction off, a
 +    // transform that isn't axis-aligned, or nothing visible.
 +    std::atomic<bool> off{false};
++    // The tracker wants the raw lines (PixelGridTracker::wantsLines): Pass A reads them only then.
++    std::atomic<bool> wantLines{true};
 +
 +    // Worker thread only.
 +    PixelGridTracker tracker;
@@ -228611,6 +230128,7 @@ index 00000000000..2c64369fe75
 +    size_t rowBytes = 0;
 +    int width = 0;
 +    int height = 0;
++    int rows = 4;  // Pass A's rows read: 4, or kPassARows with the raw lines
 +    uint32_t generation = 0;
 +    int64_t timeNs = 0;
 +    bool turned = false;  // the buffer is turned a quarter: texel x is the game's vertical axis
@@ -228669,7 +230187,7 @@ index 00000000000..2c64369fe75
 +        Analysis& a = *job.analysis;
 +        AxisProfile horizontal, vertical;
 +        if (!unpackProfiles(reinterpret_cast<const uint16_t*>(job.pixels.data()), job.rowBytes,
-+                            job.width, job.height, &horizontal, &vertical)) {
++                            job.width, job.height, &horizontal, &vertical, (job.rows - 4) / 2)) {
 +            return;
 +        }
 +        if (job.generation != a.trackerGeneration) {
@@ -228678,6 +230196,7 @@ index 00000000000..2c64369fe75
 +            a.trackerGeneration = job.generation;
 +        }
 +        a.tracker.push(horizontal, vertical, job.timeNs);
++        a.wantLines = a.tracker.wantsLines();
 +        {
 +            std::lock_guard lock(a.mutex);
 +            a.generation = job.generation;
@@ -228696,6 +230215,7 @@ index 00000000000..2c64369fe75
 +    std::shared_ptr<Analysis> analysis;
 +    int width = 0;
 +    int height = 0;
++    int rows = 4;
 +    uint32_t generation = 0;
 +    int64_t timeNs = 0;
 +    bool turned = false;
@@ -228719,11 +230239,12 @@ index 00000000000..2c64369fe75
 +    job.rowBytes = result->rowBytes(0);
 +    job.width = c->width;
 +    job.height = c->height;
++    job.rows = c->rows;
 +    job.generation = c->generation;
 +    job.timeNs = c->timeNs;
 +    job.turned = c->turned;
 +    const auto* data = static_cast<const uint8_t*>(result->data(0));
-+    job.pixels.assign(data, data + job.rowBytes * 4);
++    job.pixels.assign(data, data + job.rowBytes * job.rows);
 +    Worker::get().post(std::move(job));
 +}
 +
@@ -228747,6 +230268,12 @@ index 00000000000..2c64369fe75
 +    sk_sp<SkImage> recon;
 +    AxisLock reconX, reconY;
 +    uint64_t reconFrame = 0;
++
++    // Each axis's tap table and its taps per pixel, for a frame with an axis under exactBelow, kept
++    // while the axis is the same.
++    sk_sp<SkImage> tapsX, tapsY;
++    ReconAxis tapsAxisX, tapsAxisY;
++    int tapCountX = 1, tapCountY = 1;
 +
 +    // This frame's locks, from prepare() to make().
 +    AxisLock frameX, frameY;
@@ -228786,11 +230313,11 @@ index 00000000000..2c64369fe75
 +    if (!fx.profile || s.analysis->inFlight >= kMaxInFlight) return;
 +    const int len = std::max(s.region.width(), s.region.height());
 +    if (!s.profiles || s.profiles->width() != len) {
-+        const SkImageInfo info =
-+                SkImageInfo::Make(len, 4, kRGBA_F16_SkColorType, kPremul_SkAlphaType, nullptr);
++        const SkImageInfo info = SkImageInfo::Make(len, kPassARows, kRGBA_F16_SkColorType,
++                                                   kPremul_SkAlphaType, nullptr);
 +        s.profiles = SkSurfaces::RenderTarget(context, skgpu::Budgeted::kYes, info);
 +        if (!s.profiles) {
-+            ALOGW("ThimsySurfaceScaler: no %dx4 F16 surface: no grid detection", len);
++            ALOGW("ThimsySurfaceScaler: no %dx%d F16 surface: no grid detection", len, kPassARows);
 +            return;
 +        }
 +    }
@@ -228800,33 +230327,95 @@ index 00000000000..2c64369fe75
 +    builder.uniform("region") =
 +            SkV4{static_cast<float>(s.region.left), static_cast<float>(s.region.top),
 +                 static_cast<float>(s.region.width()), static_cast<float>(s.region.height())};
++    // The raw lines' rows only when the tracker wants them: most frames draw and read 4 rows.
++    const int rows = s.analysis->wantLines ? kPassARows : 4;
 +    SkPaint paint;
 +    paint.setShader(builder.makeShader());
 +    paint.setBlendMode(SkBlendMode::kSrc);
-+    s.profiles->getCanvas()->drawPaint(paint);
++    s.profiles->getCanvas()->drawRect(
++            SkRect::MakeWH(static_cast<float>(len), static_cast<float>(rows)), paint);
 +
 +    auto* read = new ReadContext;
 +    read->analysis = s.analysis;
 +    read->width = s.region.width();
 +    read->height = s.region.height();
++    read->rows = rows;
 +    read->generation = s.generation;
 +    read->turned = s.turned;
 +    read->timeNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
 +                           Clock::now().time_since_epoch()).count();
 +    s.analysis->inFlight++;
 +    tReading = read;
-+    s.profiles->asyncRescaleAndReadPixels(s.profiles->imageInfo(), SkIRect::MakeWH(len, 4),
-+                                          SkImage::RescaleGamma::kSrc,
++    s.profiles->asyncRescaleAndReadPixels(s.profiles->imageInfo().makeWH(len, rows),
++                                          SkIRect::MakeWH(len, rows), SkImage::RescaleGamma::kSrc,
 +                                          SkImage::RescaleMode::kNearest, onProfiles, read);
 +    tReading = nullptr;
++}
++
++bool sameAxis(const ReconAxis& a, const ReconAxis& b) {
++    return a.mode == b.mode && a.s == b.s && a.origin == b.origin && a.lo == b.lo && a.hi == b.hi &&
++            a.size == b.size;
++}
++
++// An axis's tap table (packTaps) as a raster image and its taps per pixel, made again only when
++// the axis changes. Raw data: it is read with makeRawShader, so nothing converts or premultiplies
++// it.
++const sk_sp<SkImage>& tapTable(const ReconAxis& r, sk_sp<SkImage>& held, ReconAxis& heldAxis,
++                               int& count) {
++    if (held && sameAxis(r, heldAxis)) return held;
++    const std::vector<TapRun> taps = axisTaps(r);
++    count = tapCount(taps);
++    const std::vector<uint16_t> halves = packTaps(taps);
++    const SkImageInfo info = SkImageInfo::Make(r.size, kTapRows, kRGBA_F16_SkColorType,
++                                               kUnpremul_SkAlphaType);
++    held = SkImages::RasterFromPixmapCopy(
++            SkPixmap(info, halves.data(), static_cast<size_t>(r.size) * 4 * sizeof(uint16_t)));
++    heldAxis = r;
++    return held;
++}
++
++// Pass B into `dst` (rx.size x ry.size, or turned upright through `uprightToNative`): with its own
++// taps (two per axis at most), or, when an axis is a bilinear grid under exactBelow texels per
++// pixel (mode 3), from both axes' tap tables. False when a table can't be made.
++bool reconstruct(const sk_sp<SkImage>& image, const ReconAxis& rx, const ReconAxis& ry,
++                 LayerState& s, SkSurface* dst, const Affine* uprightToNative) {
++    const Effects& fx = effects();
++    const bool tables = rx.mode == 3 || ry.mode == 3;
++    const sk_sp<SkRuntimeEffect>& effect = tables
++            ? (uprightToNative ? fx.reconTapsUpright : fx.reconTaps)
++            : (uprightToNative ? fx.reconUpright : fx.recon);
++    if (!effect || rx.size <= 0 || ry.size <= 0) return false;
++    const SkSamplingOptions nearest(SkFilterMode::kNearest);
++    SkRuntimeShaderBuilder builder(effect);
++    builder.child("image") = image->makeShader(SkTileMode::kClamp, SkTileMode::kClamp, nearest);
++    if (tables) {
++        const sk_sp<SkImage>& tx = tapTable(rx, s.tapsX, s.tapsAxisX, s.tapCountX);
++        const sk_sp<SkImage>& ty = tapTable(ry, s.tapsY, s.tapsAxisY, s.tapCountY);
++        if (!tx || !ty) return false;
++        builder.child("tapsX") = tx->makeRawShader(SkTileMode::kClamp, SkTileMode::kClamp, nearest);
++        builder.child("tapsY") = ty->makeRawShader(SkTileMode::kClamp, SkTileMode::kClamp, nearest);
++        builder.uniform("count") =
++                SkV2{static_cast<float>(s.tapCountX), static_cast<float>(s.tapCountY)};
++    } else {
++        builder.uniform("axisX") = SkV4{static_cast<float>(rx.mode), static_cast<float>(rx.s),
++                                        static_cast<float>(rx.origin), 0.f};
++        builder.uniform("axisY") = SkV4{static_cast<float>(ry.mode), static_cast<float>(ry.s),
++                                        static_cast<float>(ry.origin), 0.f};
++        builder.uniform("range") = SkV4{static_cast<float>(rx.lo), static_cast<float>(ry.lo),
++                                        static_cast<float>(rx.hi), static_cast<float>(ry.hi)};
++    }
++    if (uprightToNative) builder.uniform("uprightToNative") = toSkMatrix(*uprightToNative);
++    SkPaint paint;
++    paint.setShader(builder.makeShader());
++    paint.setBlendMode(SkBlendMode::kSrc);
++    dst->getCanvas()->drawPaint(paint);
++    return true;
 +}
 +
 +void runPassB(GrDirectContext* context, const sk_sp<SkImage>& image, LayerState& s,
 +              uint64_t frameNumber) {
 +    ATRACE_NAME("ThimsyPassB");
-+    const Effects& fx = effects();
 +    s.recon.reset();
-+    if (!fx.recon) return;
 +    const ReconAxis rx = reconAxis(s.frameX, s.region.left, s.region.right);
 +    const ReconAxis ry = reconAxis(s.frameY, s.region.top, s.region.bottom);
 +    if (rx.size <= 0 || ry.size <= 0) return;
@@ -228843,19 +230432,7 @@ index 00000000000..2c64369fe75
 +        }
 +        if (!s.reconSurface) return;
 +    }
-+    SkRuntimeShaderBuilder builder(fx.recon);
-+    builder.child("image") = image->makeShader(SkTileMode::kClamp, SkTileMode::kClamp,
-+                                               SkSamplingOptions(SkFilterMode::kNearest));
-+    builder.uniform("axisX") = SkV4{static_cast<float>(rx.mode), static_cast<float>(rx.s),
-+                                    static_cast<float>(rx.origin), 0.f};
-+    builder.uniform("axisY") = SkV4{static_cast<float>(ry.mode), static_cast<float>(ry.s),
-+                                    static_cast<float>(ry.origin), 0.f};
-+    builder.uniform("range") = SkV4{static_cast<float>(rx.lo), static_cast<float>(ry.lo),
-+                                    static_cast<float>(rx.hi), static_cast<float>(ry.hi)};
-+    SkPaint paint;
-+    paint.setShader(builder.makeShader());
-+    paint.setBlendMode(SkBlendMode::kSrc);
-+    s.reconSurface->getCanvas()->drawPaint(paint);
++    if (!reconstruct(image, rx, ry, s, s.reconSurface.get(), nullptr)) return;
 +    s.recon = s.reconSurface->makeImageSnapshot();
 +    s.reconX = s.frameX;
 +    s.reconY = s.frameY;
@@ -228904,24 +230481,10 @@ index 00000000000..2c64369fe75
 +              view.uprightW, view.uprightH, view.outW, view.outH);
 +        return;
 +    }
-+    SkRuntimeShaderBuilder builder(fx.reconUpright);
-+    builder.child("image") = image->makeShader(SkTileMode::kClamp, SkTileMode::kClamp,
-+                                               SkSamplingOptions(SkFilterMode::kNearest));
-+    builder.uniform("axisX") = SkV4{static_cast<float>(plan.reconX.mode),
-+                                    static_cast<float>(plan.reconX.s),
-+                                    static_cast<float>(plan.reconX.origin), 0.f};
-+    builder.uniform("axisY") = SkV4{static_cast<float>(plan.reconY.mode),
-+                                    static_cast<float>(plan.reconY.s),
-+                                    static_cast<float>(plan.reconY.origin), 0.f};
-+    builder.uniform("range") = SkV4{static_cast<float>(plan.reconX.lo),
-+                                    static_cast<float>(plan.reconY.lo),
-+                                    static_cast<float>(plan.reconX.hi),
-+                                    static_cast<float>(plan.reconY.hi)};
-+    builder.uniform("uprightToNative") = toSkMatrix(view.uprightToNative);
-+    SkPaint paint;
-+    paint.setShader(builder.makeShader());
-+    paint.setBlendMode(SkBlendMode::kSrc);
-+    s.nativeSurface->getCanvas()->drawPaint(paint);
++    if (!reconstruct(image, plan.reconX, plan.reconY, s, s.nativeSurface.get(),
++                     &view.uprightToNative)) {
++        return;
++    }
 +    const bool advance = newFrame && !native.replay;
 +    if (!native.run(context, s.nativeSurface.get(), s.customSurface.get(), advance)) return;
 +    s.custom = s.customSurface->makeImageSnapshot();

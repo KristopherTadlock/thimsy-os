@@ -620,10 +620,13 @@ It also changes Nano:
   scale them with sharp bilinear: each pixel stays sharp, with a one-pixel
   blend at its edges. It recognises bilinear, nearest and sharp bilinear
   scaling from 1.5 to 8 screen pixels per native pixel, steps a little softer
-  than one pixel included, follows resolution changes within a few frames, and
-  counts a repeated frame once, so 30 and 20 fps games lock as reliably as 60
-  fps ones. On an axis where it can't find the grid (a downsampled or high
-  resolution 3D picture, a 640-wide picture, interlaced video, a menu) it uses
+  than one pixel included, and bilinear and nearest from 1.1 to 1.5 (PS2 and
+  GameCube at native resolution, 512 or 640 wide, and 480-line pictures), which
+  it confirms from a few rows and columns of the picture itself. It follows
+  resolution changes within a few frames, and counts a repeated frame once, so
+  30 and 20 fps games lock as reliably as 60 fps ones. On an axis where it
+  can't find the grid (a downsampled or high resolution 3D picture, a smooth
+  3D picture with nothing sharp in it, bob-deinterlaced video, a menu) it uses
   plain bilinear, as an emulator does. A small native picture that Android
   itself enlarges is sharpened on its own pixels. With Sharpen Pixels off
   (`off`, the default) no detection runs at all, and
