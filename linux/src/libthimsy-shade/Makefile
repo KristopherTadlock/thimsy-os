@@ -4,11 +4,14 @@
 # libthimsy-shade's host build (cc and make only).
 #
 #   make            libthimsy-shade.a (core, io and the GL runner; needs the GLES and EGL headers)
-#   make check      the core's tests with AddressSanitizer and UBSan (no GL needed), and Android's own
-#                   gammaCropProjection, taken from patches/thimsy/0001-thimsy.patch, against the same
-#                   crop table (android_crop_test); the shared pixel-grid detector
-#                   (nano/shade/PixelGrid.c) compiled as C++ too, and held to Android's ThimsyPixelGrid,
-#                   taken from the same patch, on the same frames (pixel_grid_parity, OA-79 Q16)
+#   make check      check-grid, check-core and check-crop, in that order (no GL needed):
+#   make check-grid   the shared pixel-grid detector (nano/shade/PixelGrid.c) compiled as C++ too, and
+#                   held to Android's ThimsyPixelGrid, taken from patches/thimsy/0001-thimsy.patch, on
+#                   the same frames (pixel_grid_parity, OA-79 Q16)
+#   make check-core   the core's tests with AddressSanitizer and UBSan
+#   make check-crop   Android's own crop sizes, taken from the same patch, against the crop table
+#                   (android_crop_test). It still tests gammaCropProjection, which nano-144 replaced
+#                   with gammaCropScale, so it does not build until it is ported (TODO)
 #   make check-gl   the GL runner's tests on Mesa's llvmpipe: every built-in compiled as GLSL ES 1.00
 #                   and 3.00, the built-ins at every rotation, the crops, Blur Fill, the budget and S2
 #                   (surfaceless EGL; needs libEGL, libGLESv2 and Mesa's software driver, no display
@@ -57,7 +60,7 @@ GL_LIBS := -lEGL -lGLESv2
 GL_TEST_ENV = THIMSY_SHADE_BUILTIN=$(SRC)/../thimsy-shaders/builtin LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe EGL_PLATFORM=surfaceless ASAN_OPTIONS=detect_leaks=0 \
 	UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
-.PHONY: all check check-gl clean guard tools
+.PHONY: all check check-grid check-core check-crop check-gl clean guard tools
 
 CXX ?= c++
 PATCH := $(SRC)/../../../patches/thimsy/0001-thimsy.patch
@@ -100,10 +103,19 @@ $(O)/test/core_test: $(SRC)/tests/core_test.c $(CORE_NAMES:%=$(O)/asan/%.o) $(NA
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $^ $(LIBS) -o $@
 
-check: guard $(O)/test/core_test $(O)/test/android_crop_test $(O)/test/PixelGrid_cxx.o $(O)/test/pixel_grid_parity
-	$(TEST_ENV) $(TEST_RUN) $(O)/test/core_test
-	$(TEST_ENV) $(TEST_RUN) $(O)/test/android_crop_test
+# Each part has its own target, in this order, so a part that fails to build does not stop the ones
+# before it: the parity gate (OA-79 Q16) runs even while android_crop_test waits for its port to
+# gammaCropScale (TODO, "Pixel grid, left from W37-shade"). make -k check runs every part.
+check: check-grid check-core check-crop
+
+check-grid: guard $(O)/test/PixelGrid_cxx.o $(O)/test/pixel_grid_parity
 	$(TEST_RUN) $(O)/test/pixel_grid_parity
+
+check-core: guard $(O)/test/core_test
+	$(TEST_ENV) $(TEST_RUN) $(O)/test/core_test
+
+check-crop: guard $(O)/test/android_crop_test
+	$(TEST_ENV) $(TEST_RUN) $(O)/test/android_crop_test
 
 # OA-79 Q16: the shared detector is C11 that also compiles as C++ (Android will include it from C++).
 $(O)/test/PixelGrid_cxx.o: $(NANO_SHADE)/PixelGrid.c $(NANO_SHADE)/PixelGrid.h | guard
