@@ -39,13 +39,36 @@ GAMMAPAD = "frameworks/native/services/gammapad/InputTransformer.cpp"
 SEPOLICY = "system/sepolicy/private/"
 CHECKS = ("guard", "clean", "json", "replies", "allow_needs_a_fresh_press", "replies_for_another_request_are_ignored",
           "timeouts_deny", "busy_is_asked_again", "no_reply_in_3_s", "no_nano", "handoff_waits_10_s", "nano_lost",
-          "newer_requests", "time_left")
+          "newer_requests", "time_left", "phase2_to_5_types", "usb_requests_merge_and_queue", "refused_starts",
+          "battery_warning", "banners")
 # The pop-up texts (NanoMenuPrompt.cpp's renderPrompt) and the dual screen card.
 WIFI = ("Allow wireless debugging on this network?", "Network name (SSID)", "Wi-Fi address (BSSID)",
         "Always allow on this network")
 USBT = ("Allow USB debugging?", "The computer's RSA key fingerprint is:", "Always allow from this computer")
 COMMON = ("Deny", "Allow", "%d s left", "Answer on the other screen")
+# Phases 2-5: USB permission (no box, D21), Battery Saver, the brightness bar, and the banners' notices.
+USBPERM = ("Allow an app to use a USB device?", "Allow an app to use a USB accessory?", "App", "USB device",
+           "USB accessory", "It could record audio through this device.")
+SAVER = ("Turn on Battery Saver?",
+         "Battery Saver limits background activity and some visual effects so the battery lasts longer.",
+         "Cancel", "Turn on")
+# Settings' Battery Saver schedule, the first time (SystemUI's confirmOnly dialog).
+SCHEDULE = ("Turn on the Battery Saver schedule?", "It turns on by itself when the battery is at %d%%.")
+BRIGHT = ("Brightness", "Done", "Left and Right change it")
+NOTICES = ("Screen capture isn't available in Nano mode", "Not available in Nano mode",
+           "The microphone or camera is blocked. Unblock it in Android mode.",
+           "An app can't read the system log in Nano mode", "Battery low: %d%% left")
+NEW_KEYS = USBPERM + SAVER + SCHEDULE + BRIGHT + NOTICES
+# Keys Nano had before (their translations are checked where they were added).
+OLD_KEYS = ("App", "Cancel", "Done", "Brightness")
 SCREENS = ((640, 480), (720, 720), (1280, 720), (1920, 1080), (480, 640))
+TOAST = "frameworks/base/services/core/java/com/android/server/notification/toast/TextToastRecord.java"
+USBGROUP = "frameworks/base/services/usb/java/com/android/server/usb/UsbProfileGroupSettingsManager.java"
+AMS = "frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java"
+LOGCAT = "frameworks/base/services/core/java/com/android/server/logcat/LogcatManagerService.java"
+AUDIO = "frameworks/base/services/core/java/com/android/server/audio/AudioService.java"
+PWM = "frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java"
+WMPOLICY = "frameworks/base/services/core/java/com/android/server/policy/WindowManagerPolicy.java"
 
 
 class Java(util.TestCase):
@@ -102,9 +125,14 @@ class Java(util.TestCase):
         self.assertEqual(len(out), len(replies))
         for r, o in zip(replies, out):
             self.assertNotEqual(o, "-", r)
-        ready = re.findall(r'"([0-9]+\|1\|adb_wifi,adb_usb\|home)"', test)
-        self.assertEqual(ready, ["77|1|adb_wifi,adb_usb|home"])
-        self.assertEqual(self.java("ready", input=ready[0] + "\n").stdout, "77 1 adb_wifi,adb_usb home\n")
+        types = "adb_wifi,adb_usb,usb_permission,battery_saver,brightness"
+        ready = re.findall(r'"([0-9]+\|1\|' + types + r'\|home)"', test)
+        self.assertEqual(ready, ["77|1|" + types + "|home"])
+        self.assertEqual(self.java("ready", input=ready[0] + "\n").stdout, f"77 1 {types} home\n")
+        # Every type Nano lists is one system_server asks for.
+        codec = arrangement.new_file(util.slurp(PATCH, text=True), f"{GAMMAOS}/ThimsyPromptCodec.java")
+        for t in types.split(","):
+            self.assertIn(f'= "{t}";', codec)
 
     def test_nano_reads_what_java_writes(self):
         gxx = shutil.which("g++")
@@ -118,6 +146,15 @@ class Java(util.TestCase):
             self.assertEqual(proc.stdout, "0 1 Café WiFi|aa:bb:cc:dd:ee:ff||1|60000\n")
             proc = self.assertOk(util.run([exe, "parse", "4243"], input=request))
             self.assertTrue(proc.stdout.startswith("3 "), "another id is refused: " + proc.stdout)
+            # usb_permission (type 3): the label and device cleaned, no box (D21), 30 s.
+            request = self.java("json_usb").stdout
+            proc = self.assertOk(util.run([exe, "parse_usb", "4244"], input=request))
+            self.assertEqual(proc.stdout, "0 3 DolphinEmu|org.dolphinemu.dolphinemu|WUP-028|0|0|0|30000\n")
+            # The banners: an app's toast (cleaned) and a notice by its key.
+            proc = self.assertOk(util.run([exe, "toast", "77"], input=self.java("toast").stdout))
+            self.assertEqual(proc.stdout, "0 0 You are now a developer!|com.android.settings|||2000\n")
+            proc = self.assertOk(util.run([exe, "toast", "78"], input=self.java("notice").stdout))
+            self.assertEqual(proc.stdout, "0 1 ||battery_low|15|4000\n")
         finally:
             util.rmtree(work)
 
@@ -165,9 +202,9 @@ class Fit(util.TestCase):
     def test_every_language_translates_them(self):
         langs = [p for p in self.sections if p.startswith(textfit.REL_I18N) and p.endswith(".json")]
         self.assertEqual(len(langs), 21)
-        for key in WIFI + USBT + COMMON:
+        for key in WIFI + USBT + COMMON + tuple(k for k in NEW_KEYS if k not in OLD_KEYS):
             found = textfit.translations(self.sections, key)
-            self.assertEqual(len(found), 21)
+            self.assertEqual(len(found), 21, key)
             for lang, text in found.items():
                 self.assertTrue(text and text.strip(), f"{lang}: {key!r}")
                 self.assertEqual(text.count("%d"), key.count("%d"), (lang, key))
@@ -175,7 +212,7 @@ class Fit(util.TestCase):
 
     def test_the_prompt_uses_them(self):
         added = textfit.literals(monaudio.added(self.sections[f"{NANO}/NanoMenuPrompt.cpp"]))
-        for key in WIFI + USBT + COMMON:
+        for key in WIFI + USBT + COMMON + NEW_KEYS:
             self.assertIn(key, added)
 
     def test_it_fits(self):
@@ -185,15 +222,37 @@ class Fit(util.TestCase):
         exe, work = build_driver(self, gxx)
         try:
             langs = {}
-            for key in WIFI + USBT + COMMON:
+            for key in WIFI + USBT + COMMON + NEW_KEYS:
                 for lang, text in self.texts(key):
                     langs.setdefault(lang, {})[key] = text
             cases = []
             ssid = "W" * 32
             fp = ":".join(["DD"] * 16)
+            label = "W" * 64   # the longest app label and device name system_server sends
+            pkg = "org.example." + "w" * 60
             for lang, tr in sorted(langs.items()):
                 g = lambda k: tr.get(k, k)
                 foot = g("%d s left").replace("%d", "60")
+                for w, h in SCREENS:
+                    for acc in (0, 1):
+                        cases.append((f"{lang}-usbperm{acc}-{w}x{h}",
+                                      [("TITLE", g(USBPERM[acc])), ("ROW", "0\t" + g("App")), ("ROW", "1\t" + label),
+                                       ("ROW", "1\t" + pkg), ("ROW", "0\t" + g(USBPERM[3 + acc])),
+                                       ("ROW", "1\t" + label), ("ROW", "0\t" + g(USBPERM[5])),
+                                       ("DENY", g("Deny")), ("ALLOW", g("Allow")), ("FOOT", foot)], w, h))
+                    cases.append((f"{lang}-saver-{w}x{h}",
+                                  [("TITLE", g(SAVER[0])), ("ROW", "0\t" + g(SAVER[1])), ("DENY", g("Cancel")),
+                                   ("ALLOW", g("Turn on")), ("FOOT", foot)], w, h))
+                    cases.append((f"{lang}-schedule-{w}x{h}",
+                                  [("TITLE", g(SCHEDULE[0])), ("ROW", "0\t" + g(SAVER[1])),
+                                   ("ROW", "0\t" + g(SCHEDULE[1]).replace("%d%%", "75%").replace("%%%d", "%75")),
+                                   ("DENY", g("Cancel")), ("ALLOW", g("Turn on")), ("FOOT", foot)], w, h))
+                    cases.append((f"{lang}-bright-{w}x{h}",
+                                  [("TITLE", g("Brightness")), ("BAR", "0.5"), ("DENY", g("Done")),
+                                   ("FOOT", g("Left and Right change it"))], w, h))
+                    for i, key in enumerate(NOTICES):
+                        cases.append((f"{lang}-notice{i}-{w}x{h}",
+                                      [("BANNER", g(key).replace("%d%%", "100%").replace("%%%d", "%100"))], w, h))
                 for w, h in SCREENS:
                     cases.append((f"{lang}-wifi-{w}x{h}",
                                   [("TITLE", g(WIFI[0])), ("ROW", "0\t" + g(WIFI[1])), ("ROW", "1\t" + ssid),
@@ -286,8 +345,9 @@ class Patch(util.TestCase):
         self.assertNotIn("EXTRA_PERMISSION_GRANTED, true", usb)
 
     def test_only_system_server_callbacks_grant(self):
-        """No added line anywhere calls a grant API but the two pop-up callbacks in
-        AdbDebuggingManager, and those only for an allowed answer."""
+        """No added line anywhere calls a grant API but the pop-up callbacks (AdbDebuggingManager's two,
+        UsbUserPermissionManager's USB permission, ThimsyPromptService's Battery Saver), and those only for
+        an allowed answer. No persistent USB permission or default app is ever set (D21)."""
         grants = re.compile(r"\b(allowDebugging|allowWirelessDebugging|grantDevicePermission|grantAccessoryPermission|"
                             r"setDevicePackage|setAccessoryPackage|setDevicePersistentPermission|"
                             r"setAccessoryPersistentPermission|setPowerSaveModeEnabled)\(")
@@ -296,11 +356,182 @@ class Patch(util.TestCase):
             for l in lines:
                 if l.startswith("+") and not l.startswith("+++") and grants.search(l):
                     found.setdefault(rel, []).append(l[1:].strip())
-        self.assertEqual(sorted(found), [ADB])
+        self.assertEqual(sorted(found), sorted([ADB, USB, SERVICE]))
         self.assertEqual(found[ADB], ["allowWirelessDebugging(always, bssid);", "allowDebugging(always, key);"])
+        self.assertEqual(found[USB], ["grantDevicePermission(device, uid);", "grantAccessoryPermission(accessory, uid);"])
+        self.assertEqual(found[SERVICE], ["if (pm != null) pm.setPowerSaveModeEnabled(true);"])
         adb = self.added(ADB)
         self.assertIn("if (allowed) {\n                            allowWirelessDebugging(always, bssid);", adb)
         self.assertIn("if (allowed) {\n                            allowDebugging(always, key);", adb)
+        usb = self.added(USB)
+        self.assertIn("final boolean pending = mNanoAsks.remove(mine);\n"
+                      "                        granted = allowed && pending;\n"
+                      "                        if (granted) {\n"
+                      "                            if (device != null) {\n"
+                      "                                grantDevicePermission(device, uid);\n"
+                      "                            } else {\n"
+                      "                                grantAccessoryPermission(accessory, uid);", usb)
+        service = arrangement.new_file(self.patch, SERVICE)
+        saver = service[service.index("private void requestBatterySaver()"):]
+        self.assertRegex(saver, r"\(id, allowed, always, reason\) -> \{\n\s+if \(allowed\) \{")
+        self.assertLess(saver.index("if (allowed) {"), saver.index("setPowerSaveModeEnabled(true)"))
+        # The schedule's settings are written only for Turn on (an allowed answer).
+        schedule = service[service.index("private void requestBatterySaverSchedule(int level)"):]
+        schedule = schedule[:schedule.index("private static ThimsyPromptPolicy.Nano readNano()")]
+        self.assertRegex(schedule, r"\(id, allowed, always, reason\) -> \{\n\s+if \(!allowed\) return;")
+        for write in ("Settings.Global.AUTOMATIC_POWER_SAVE_MODE", "Settings.Global.LOW_POWER_MODE_TRIGGER_LEVEL, level",
+                      "Settings.Secure.LOW_POWER_WARNING_ACKNOWLEDGED"):
+            self.assertLess(schedule.index("if (!allowed) return;"), schedule.index(write), write)
+
+    def test_usb_permission_pop_up(self):
+        """Phase 2: in Nano mode an app's USB request is Nano's pop-up when it is on; the grant is for the
+        asking uid only, until unplugged (no "Always", D21); every end answers the app's PendingIntent;
+        unplugging the device or the app going ends it."""
+        usb = self.added(USB)
+        self.assertIn("if (prompt != null && prompt.isActive()) {\n"
+                      "                requestNanoPermission(prompt, device, accessory, packageName, uid, pi);\n"
+                      "                return;", usb)
+        self.assertIn("prompt.request(ThimsyPromptCodec.TYPE_USB_PERMISSION, args, false, ask,", usb)
+        self.assertIn("result.putExtra(UsbManager.EXTRA_PERMISSION_GRANTED, granted);", usb)
+        self.assertIn("pi.send(mContext, 0, result);", usb)
+        # The ask is recorded before the request (its answer can come first), and taken away in the same
+        # mLock hold as the detach's own permission removal (an Allow after it grants nothing).
+        self.assertLess(usb.index("mNanoAsks.add(mine);"), usb.index("prompt.request(ThimsyPromptCodec.TYPE_USB_PERMISSION"))
+        upost = self.post(USB)
+        self.assertIn("mDevicePermissionMap.remove(device.getDeviceName());\n"
+                      "            // In the same hold: an Allow answered from now on grants nothing (requestNanoPermission).\n"
+                      "            nanoIds = takeNanoAsksLocked(nanoDeviceKey(device), -1);", upost)
+        self.assertIn("mAccessoryPermissionMap.remove(accessory);\n"
+                      "            // In the same hold: an Allow answered from now on grants nothing (requestNanoPermission).\n"
+                      "            nanoIds = takeNanoAsksLocked(nanoAccessoryKey(accessory), -1);", upost)
+        self.assertIn('cancelNanoIds(nanoIds, "device detached");', usb)
+        self.assertIn('cancelNanoIds(nanoIds, "accessory detached");', usb)
+        self.assertIn('cancelNanoAsks(null, uid, "app gone");', usb)
+        self.assertIn('if (cancelNow) prompt.cancel(id, "gone while asking");', usb)
+        self.assertIn('args.put("app_pkg", packageName);', usb)
+        # D13: a device plugged in opens no app and grants no default in Nano mode.
+        # The first thing resolveActivity does: before the default app's grant and launch and the dialogs.
+        group = self.post(USBGROUP)
+        self.assertIn("@Nullable UsbAccessory accessory) {\n        // Thimsy: in Nano mode a USB device or "
+                      "accessory plugged in opens no app", group)
+        self.assertIn("            return;\n        }\n        // Remove all matches which are on the denied list",
+                      group)
+
+    def test_toasts_and_notices(self):
+        """Phase 3: a text toast shows as a Nano banner in Nano mode, and hide() no longer reaches the
+        checkNotNull(mStatusBar) that would throw; the app's callback is called from the prompt service's
+        thread, not under the toast lock. The banner number has the request's SELinux type."""
+        toast = self.post(TOAST)
+        show = toast[toast.index("if (mStatusBar == null) {"):toast.index("public void hide()")]
+        self.assertIn("if (prompt != null && prompt.isActive()) {\n                mNanoShown = true;", show)
+        self.assertIn("return true;", show)
+        hide = toast[toast.index("// Thimsy: shown by Nano (show() above)"):]
+        self.assertLess(hide.index("if (mNanoShown) {"), hide.index("checkNotNull(mStatusBar"))
+        self.assertIn("if (prompt != null) prompt.hideToast(pkg, token);\n            return;", hide)
+        # A queued toast cancelled before Nano showed it (cancelToastLocked hides every record it
+        # cancels): nothing to hide, never the checkNotNull.
+        self.assertLess(hide.index("if (mNanoShown) {"), hide.index("if (mStatusBar == null) return;"))
+        self.assertLess(hide.index("if (mStatusBar == null) return;"), hide.index("checkNotNull(mStatusBar"))
+        service = arrangement.new_file(self.patch, SERVICE)
+        st = service[service.index("public void showToast("):service.index("public void hideToast(")]
+        self.assertIn("mHandler.post(() -> {", st)
+        self.assertLess(st.index("mHandler.post("), st.index("callback.onToastShown()"))
+        self.assertIn("SystemProperties.set(PROP_TOAST, ThimsyPromptCodec.toastHide(mToastGen));", service)
+        self.assertIn("sys.gammaos.prompt.toast  u:object_r:gammaos_prompt_req_prop:s0    exact",
+                      self.added(SEPOLICY + "property_contexts"))
+        # The log access request is declined at once, with a notice (D20).
+        logcat = self.added(LOGCAT)
+        self.assertIn("onAccessDeclinedForClient(client);", logcat)
+        self.assertIn("prompt.showNotice(com.android.server.gammaos.ThimsyPromptCodec.NOTICE_LOG_ACCESS", logcat)
+
+    def test_refused_starts_are_reported(self):
+        """Phase 4: the refused SystemUI starts (activities, processes) and broadcasts addressed to SystemUI
+        are reported to the prompt service, which only posts (the WM and AMS locks are held)."""
+        starter = self.added(STARTER)
+        self.assertIn('com.android.server.gammaos.ThimsyPromptService.reportRefused("activity", component,\n'
+                      "                        intent, callingUid, callingPid);", starter)
+        self.assertIn("com.android.server.gammaos.ThimsyPromptService.reportRefused(kind, component, null,",
+                      self.added(PROCLIST))
+        ams = self.added(AMS)
+        self.assertIn("if (com.android.server.gammaos.NanoProcessGuard.nanoMode()) {", ams)
+        self.assertIn('com.android.server.gammaos.ThimsyPromptService.reportRefused("broadcast",', ams)
+        service = arrangement.new_file(self.patch, SERVICE)
+        on = service[service.index("public void onRefusedSystemUi("):service.index("private void handleRefused(")]
+        self.assertIn("mHandler.post(() -> handleRefused(", on)
+        # Battery Saver needs DEVICE_POWER of its sender; the Internet panel is Settings' Wi-Fi page (D20).
+        self.assertIn("android.Manifest.permission.DEVICE_POWER", service)
+        self.assertIn("new Intent(Settings.ACTION_WIFI_SETTINGS)", service)
+        self.assertIn("Settings.Secure.LOW_POWER_WARNING_ACKNOWLEDGED, 1,", service)
+        self.assertIn("Settings.Secure.EXTRA_LOW_POWER_WARNING_ACKNOWLEDGED, 1,", service)
+        # The schedule's confirmation (Settings' "Based on percentage") is a pop-up with its level, kept to
+        # Settings' range by scheduleLevel; only a percentage schedule.
+        self.assertIn("} else if (act.equals(ThimsyPromptPolicy.ACT_BATTERY_SAVER_SCHEDULE)) {", service)
+        self.assertIn('args.put("level", Integer.toString(level));', service)
+
+    def test_app_volume_changes(self):
+        """Phase 5: an app's volume change with FLAG_SHOW_UI shows Nano's volume bar in Nano mode, never
+        while a DRM renderer owns the panels."""
+        audio = self.added(AUDIO)
+        self.assertIn("if ((flags & AudioManager.FLAG_SHOW_UI) != 0\n"
+                      "                && com.android.server.gammaos.NanoProcessGuard.nanoMode()) {", audio)
+        self.assertIn("if (policy != null) policy.showNanoVolumeUi();", audio)
+        self.assertIn("default void showNanoVolumeUi() {}", self.added(WMPOLICY))
+        pwm = self.added(PWM)
+        self.assertIn('if (android.os.SystemProperties.getBoolean("sys.gammaos.nano.drm_active", false)) return;\n'
+                      "        mHandler.post(() -> showNanoVolumeIndicator());", pwm)
+
+    def test_banners_and_the_quick_menu(self):
+        """Nano's side of phases 2-5: banners never take the controller (no show_overlay, no drop_input),
+        are drawn only on a shown layer and never over the Quick Menu; the Quick Menu stays above a pop-up
+        (it waits, busy) and the Anbernic button still reaches it; in Dual Screen a pop-up alone stays on
+        the main screen."""
+        prompt = self.added(f"{NANO}/NanoMenuPrompt.cpp")
+        # The Anbernic button: a lone press and release opens the Quick Menu (over a pop-up raised alone,
+        # here); a chord or a hold does nothing through a pop-up.
+        f10 = prompt[prompt.index("if (type == EV_KEY && code == KEY_F10) {"):]
+        f10 = f10[:f10.index("return false;\n    }")]
+        self.assertIn("if (value == 0 && mAnbernicArmed) {", f10)
+        self.assertIn("mAnbernicHomeDownMs = 0;", f10)
+        self.assertLess(f10.index('promptYield("Quick Menu");'), f10.index("if (!quickMenuOpen()) toggleQuickMenu();"))
+        self.assertIn("if (mAnbernicArmed && ((type == EV_KEY && value == 1) ||", prompt)
+        self.assertIn("if (mPromptUp) mAnbernicHomeDownMs = 0;", self.added(f"{NANO}/NanoMenuInput.cpp"))
+        # The Quick Menu counts only when it is on screen: a parked overlay keeps its place from the last
+        # raise, and a layer raised for a pop-up alone has not set it up.
+        self.assertIn("return !mOverlayMode || (mOverlayShown && !mPromptStandalone && !mOverlayXmbDeferred);", prompt)
+        self.assertIn('if (mPromptUp && quickMenuShowing()) promptYield("Quick Menu");', prompt)
+        self.assertIn('if (quickMenuShowing()) return "Quick Menu";', prompt)
+        self.assertNotIn('if (quickMenuOpen()) return "Quick Menu";', prompt)
+        self.assertIn('promptReply(nanoprompt::replyState(d.req.id, d.seq, "busy", 0));', prompt)
+        render = prompt[prompt.index("void NanoMenu::renderBanner()"):prompt.index("nanoprompt::Rect NanoMenu::drawBanner()")]
+        self.assertIn("if (!mBanner.up || quickMenuShowing()) return;", render)
+        # The brightness bar by touch.
+        self.assertIn("if (downEdge && nanoprompt::barHit(mPromptLayout.bar, px, py)) mPromptDlg.barDrag = true;", prompt)
+        self.assertIn("const int level = nanoprompt::barLevel(mPromptLayout.bar, px);", prompt)
+        self.assertIn("if (mOverlayMode && (!mOverlayShown || mOverlayPendingShow)) return;", render)
+        rend = self.added(f"{NANO}/NanoMenuRender.cpp")
+        parked = rend[rend.index("void NanoMenu::bannerParkedTick()"):]
+        parked = parked[:parked.index("mBannerDrawnGen = mBanner.cur.gen;")]
+        for forbidden in ("show_overlay", "drop_input", "qs_summon"):
+            self.assertNotIn(forbidden, parked)
+        self.assertLess(parked.index("eglSwapBuffers"), parked.index("t.show(mFlingerSurfaceControl)"))
+        # Dual Screen: the parked layer is the monitor's, whatever screen the menu was last on.
+        self.assertIn("if (show && mUiOnPanel) uiToPanel(false);", parked)
+        self.assertNotIn("!mUiOnPanel && mDisplayShown", parked)
+        # The focus ring's layer is never hidden for a banner; its crop goes when the ring takes it.
+        ring = parked[parked.index("if (mTopRingShown) {"):]
+        self.assertIn("if (mBannerLayerShown) bannerLayerRelease(false);\n        return;", ring)
+        rpost = self.post(f"{NANO}/NanoMenuRender.cpp")
+        ringdraw = rpost[rpost.index("void NanoMenu::renderTopFocusRing()"):]
+        self.assertLess(ringdraw.index("if (mBannerLayerShown) bannerLayerRelease(false);"), ringdraw.index("eglSwapBuffers"))
+        # Cropped to the banner (upright only), and the crop reset when the layer stops being the banner's.
+        self.assertIn("t.setCrop(mFlingerSurfaceControl, r > l && b > tp ? android::Rect(l, tp, r, b) : android::Rect());", parked)
+        release = rend[rend.index("void NanoMenu::bannerLayerRelease(bool hide)"):]
+        self.assertIn("t.setCrop(mFlingerSurfaceControl, android::Rect());   // empty: no crop", release)
+        self.assertIn("renderBanner();       // an app's toast", rend)
+        self.assertIn("bannerParkedTick();", self.added(f"{NANO}/NanoMenu.cpp"))
+        ov = self.added(f"{NANO}/NanoMenuOverlay.cpp")
+        self.assertIn("!mOverlayWallpaper && !mPromptStandalone && !mPromptRaise;", ov)
+        self.assertIn("bannerLayerRelease(false);", ov)
 
     def test_a_usb_deny_answers_only_its_own_key(self):
         """adbd's NO carries no key: a pop-up a newer one replaced says nothing, nor one for a key adbd

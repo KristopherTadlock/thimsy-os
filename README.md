@@ -121,12 +121,44 @@ or an app. Focus starts on Deny and the "Always" box is unticked. Allow works
 only once the pop-up has been up for a moment, with a new press and release.
 B, Back, or 60 seconds without an answer deny. "Always allow on this network"
 trusts one access point: another router or Wi-Fi band asks again. SystemUI
-and Seedvault are never started in Nano mode, so there Display > Brightness
-level, "Play media to", lock screen shortcuts and SystemUI's other dialogs do
-nothing, an app asking for a USB device is told no, and Android backup runs in
-Android mode only. Android mode is unchanged. `setprop
+and Seedvault are never started in Nano mode, and Android backup runs in
+Android mode only. Android mode is unchanged.
+
+Since build 45 Nano also shows, in Nano mode:
+- **An app asking for a USB device** (Dolphin with a GameCube adapter, for
+  example): a pop-up with the app's name, its package and the device. Allow
+  lets that app use that device until it is unplugged; there is no "Always"
+  box, so after a replug the app asks again. Deny, B, unplugging the device or
+  30 seconds without an answer refuse it, and the app is always told.
+- **Plugging in a USB device opens no app**, even one you chose as the
+  default in Android mode. Apps are started from Nano; one that then uses the
+  device asks as above.
+- **"Turn on Battery Saver?"** the first time Battery Saver is turned on from
+  Settings' low battery tip: Turn on (pressed like Allow) or Cancel, 30
+  seconds. Settings' own Battery Saver switch turns it on without asking.
+- **"Turn on the Battery Saver schedule?"** the first time Battery Saver >
+  Set a schedule > Based on percentage is chosen: Turn on sets the schedule,
+  Cancel leaves it off.
+- **Display > Brightness level** opens Nano's brightness bar: Left and Right,
+  or a touch on the bar, change it; A or B closes it.
+- **Apps' short messages** ("toasts", such as Settings' "You are now a
+  developer!") as a banner near the foot of the screen, over Nano or over the
+  app. A banner never takes the controller, one shows at a time, and the same
+  message twice in a row shows once.
+- **Notices** for what Nano mode can't do: screen capture, "Play media to" and
+  the contrast dialog ("Not available in Nano mode"), an app reading the
+  system log, and a blocked microphone or camera. The battery warns at 20 %
+  and at 10 % while it is not charging.
+- **Volume changes made by apps** (or Bluetooth headphones) show Nano's
+  volume bar. An app opening the Internet panel gets Settings' Wi-Fi page.
+
+The Quick Menu stays above every pop-up and banner: the Anbernic button still
+opens it (pressed on its own), and a pop-up waits until it is closed (its time
+keeps running). In Dual Screen a pop-up or a banner over a game shows on the
+main screen, beside the game that holds the controller. Lock screen shortcuts, Wallpaper & style and the
+Volume-down + Power screenshot still do nothing in Nano mode. `setprop
 persist.gammaos.prompt.enable 0` turns the pop-ups off; every request is then
-denied.
+denied, and no banners show.
 
 The built-in controller reports its face buttons by position, like an Xbox
 controller (`mods/27-controller-layout.sh`): the bottom button (printed B)

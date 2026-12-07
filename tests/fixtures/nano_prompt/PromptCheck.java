@@ -74,6 +74,8 @@ public final class PromptCheck {
     static final String NONCE = "0123456789abcdef";
     static final ThimsyPromptPolicy.Nano NANO = new ThimsyPromptPolicy.Nano(100, false, Set.of("adb_wifi", "adb_usb"));
     static final ThimsyPromptPolicy.Nano NANO2 = new ThimsyPromptPolicy.Nano(200, false, Set.of("adb_wifi", "adb_usb"));
+    static final ThimsyPromptPolicy.Nano NANO_ALL = new ThimsyPromptPolicy.Nano(100, false,
+            Set.of("adb_wifi", "adb_usb", "usb_permission", "battery_saver", "brightness"));
     static final ThimsyPromptPolicy.Nano HANDOFF = new ThimsyPromptPolicy.Nano(100, true, Set.of("adb_wifi", "adb_usb"));
 
     static ThimsyPromptPolicy.Entry entry(long id, String type) {
@@ -92,6 +94,27 @@ public final class PromptCheck {
             a.put("ssid", ThimsyPromptCodec.ssid("\"Café ‮Wi\nFi⁦\""));
             a.put("bssid", "aa:bb:cc:dd:ee:ff");
             System.out.println(ThimsyPromptCodec.requestJson(4242, NONCE, "adb_wifi", 60000, 0, a, true));
+            return;
+        }
+        if (args.length == 1 && args[0].equals("json_usb")) {
+            // As UsbUserPermissionManager asks: no box (D21), an untrusted label and device name.
+            final Map<String, String> a = new LinkedHashMap<>();
+            a.put("app_label", "Dolphin\n‮Emu");
+            a.put("app_pkg", "org.dolphinemu.dolphinemu");
+            a.put("kind", "device");
+            a.put("device", "WUP-028\u0007");
+            a.put("audio_warning", "0");
+            System.out.println(ThimsyPromptCodec.requestJson(4244, NONCE, "usb_permission", 30000, 0, a, false));
+            return;
+        }
+        if (args.length == 1 && args[0].equals("toast")) {
+            System.out.println(ThimsyPromptCodec.toastJson(77, ThimsyPromptCodec.KIND_TOAST,
+                    "You are now a developer!\n‮", "com.android.settings", "", 2000));
+            return;
+        }
+        if (args.length == 1 && args[0].equals("notice")) {
+            System.out.println(ThimsyPromptCodec.toastJson(78, ThimsyPromptCodec.KIND_NOTICE,
+                    ThimsyPromptCodec.NOTICE_BATTERY_LOW, "", "15", ThimsyPromptPolicy.NOTICE_MS));
             return;
         }
         if (args.length == 1 && (args[0].equals("reply") || args[0].equals("ready"))) {
@@ -358,6 +381,141 @@ public final class PromptCheck {
                     "at least 1 s: " + ThimsyPromptPolicy.timeLeftMs(m.active()));
             m.tick(61_000, NANO);
             expect(fx.last().equals("finish 22 TIMED_OUT"), fx.last());
+        });
+
+        run("phase2_to_5_types", () -> {
+            // D12: 30 s for USB permission, Battery Saver and the brightness bar; all of them wait for
+            // a Nano (D10). A newer Battery Saver or brightness request replaces the old one; USB
+            // permission requests queue (one app's never ends another's).
+            for (String t : new String[] {"usb_permission", "battery_saver", "brightness"}) {
+                expect(ThimsyPromptPolicy.answerTimeoutMs(t) == 30_000, t + " 30 s");
+                expect(ThimsyPromptPolicy.waitsForNano(t), t + " waits for a Nano");
+            }
+            expect(!ThimsyPromptPolicy.replaces("usb_permission", "usb_permission"), "USB queues");
+            expect(ThimsyPromptPolicy.replaces("battery_saver", "battery_saver"), "saver replaces");
+            expect(ThimsyPromptPolicy.replaces("brightness", "brightness"), "brightness replaces");
+            expect(!ThimsyPromptPolicy.replaces("adb_usb", "usb_permission"), "other types queue");
+            expect(ThimsyPromptPolicy.toastDurationMs(1) == 3500 && ThimsyPromptPolicy.toastDurationMs(0) == 2000,
+                    "toast times");
+            final Fx fx = new Fx();
+            final ThimsyPromptPolicy.Machine m = new ThimsyPromptPolicy.Machine(fx);
+            m.submit(new ThimsyPromptPolicy.Entry(30, "usb_permission", NONCE, new LinkedHashMap<>(), false,
+                    "10123|d:/dev/bus/usb/001/002"), 1000, NANO_ALL);
+            m.tick(30_999, NANO_ALL);
+            expect(fx.count("finish") == 0, "early");
+            m.tick(31_000, NANO_ALL);
+            expect(fx.last().equals("finish 30 TIMED_OUT"), "USB permission times out as a deny: " + fx.last());
+            // No Nano: it waits, and is shown when one is ready (D10).
+            m.submit(new ThimsyPromptPolicy.Entry(36, "battery_saver", NONCE, new LinkedHashMap<>(), false),
+                    40_000, ThimsyPromptPolicy.Nano.NONE);
+            expect(m.isCurrent(36) && fx.count("finish") == 1, "Battery Saver waits");
+            m.tick(41_000, NANO_ALL);
+            expect(fx.has("publish 36.1 to 100"), "shown when Nano is ready");
+        });
+
+        run("usb_requests_merge_and_queue", () -> {
+            final Fx fx = new Fx();
+            final ThimsyPromptPolicy.Machine m = new ThimsyPromptPolicy.Machine(fx);
+            final ThimsyPromptPolicy.Entry a = new ThimsyPromptPolicy.Entry(31, "usb_permission", NONCE,
+                    new LinkedHashMap<>(), false, "10123|d:/dev/bus/usb/001/002");
+            final ThimsyPromptPolicy.Entry same = new ThimsyPromptPolicy.Entry(32, "usb_permission", NONCE,
+                    new LinkedHashMap<>(), false, "10123|d:/dev/bus/usb/001/002");
+            final ThimsyPromptPolicy.Entry other = new ThimsyPromptPolicy.Entry(33, "usb_permission", NONCE,
+                    new LinkedHashMap<>(), false, "10456|d:/dev/bus/usb/001/002");
+            final ThimsyPromptPolicy.Entry other2 = new ThimsyPromptPolicy.Entry(34, "usb_permission", NONCE,
+                    new LinkedHashMap<>(), false, "10456|d:/dev/bus/usb/001/002");
+            expect(m.submit(a, 1000, NANO_ALL) == a, "the first is its own");
+            expect(m.submit(same, 1100, NANO_ALL) == a, "the same app and device merge into the one shown");
+            expect(m.submit(other, 1200, NANO_ALL) == other && m.isCurrent(31), "another app queues behind");
+            expect(m.submit(other2, 1300, NANO_ALL) == other, "merged into a queued one");
+            expect(fx.count("publish") == 1 && fx.count("finish") == 0, "one pop-up: " + fx.events);
+            m.reply(reply("31.1|" + NONCE + "|answer|1100|allow|1700|always=0"), 1800, NANO_ALL);
+            expect(fx.has("finish 31 ALLOWED") && fx.last().equals("publish 33.1 to 100"),
+                    "answered, then the next app's: " + fx.events);
+            m.reply(reply("33.1|-|answer|1900|deny|2000|always=0"), 2100, NANO_ALL);
+            expect(fx.last().equals("finish 33 DENIED") && m.idle(), fx.last());
+            expect(!ThimsyPromptCodec.requestJson(1, NONCE, "usb_permission", 30000, 0, new LinkedHashMap<>(), false)
+                    .contains("checkbox"), "the request has no box (D21)");
+        });
+
+        run("refused_starts", () -> {
+            final String saver = ThimsyPromptPolicy.ACTION_SAVER_CONFIRMATION;
+            expect("battery_saver".equals(ThimsyPromptPolicy.refusedAction("broadcast", null, saver, true, true, false)),
+                    "Battery Saver's first confirmation");
+            expect(ThimsyPromptPolicy.refusedAction("broadcast", null, saver, true, false, false) == null,
+                    "only from a sender with DEVICE_POWER");
+            expect("battery_saver_schedule".equals(
+                    ThimsyPromptPolicy.refusedAction("broadcast", null, saver, true, true, true)), "the schedule's");
+            expect(ThimsyPromptPolicy.refusedAction("broadcast", null, saver, true, false, true) == null,
+                    "the schedule's only from a sender with DEVICE_POWER");
+            expect(ThimsyPromptPolicy.scheduleLevel(0, 20) == 20, "Settings' 20 %");
+            expect(ThimsyPromptPolicy.scheduleLevel(0, 0) == 10, "kept to 10 % at least");
+            expect(ThimsyPromptPolicy.scheduleLevel(0, 100) == 75, "and 75 % at most");
+            expect(ThimsyPromptPolicy.scheduleLevel(1, 20) == -1, "not a dynamic schedule");
+            expect("wifi_settings".equals(ThimsyPromptPolicy.refusedAction("broadcast", null,
+                    "android.settings.panel.action.INTERNET_CONNECTIVITY", true, false, false)), "the Internet panel");
+            expect(ThimsyPromptPolicy.refusedAction("broadcast", null,
+                    "android.settings.panel.action.INTERNET_CONNECTIVITY", false, false, false) == null,
+                    "only from the system uid");
+            expect("brightness".equals(ThimsyPromptPolicy.refusedAction("activity",
+                    "com.android.systemui/com.android.systemui.settings.brightness.BrightnessDialog",
+                    "com.android.intent.action.SHOW_BRIGHTNESS_DIALOG", true, false, false)), "brightness");
+            expect("notice:screen_capture".equals(ThimsyPromptPolicy.refusedAction("activity",
+                    "com.android.systemui/com.android.systemui.mediaprojection.permission.MediaProjectionPermissionActivity",
+                    null, false, false, false)), "screen capture (D15)");
+            expect("notice:sensor_blocked".equals(ThimsyPromptPolicy.refusedAction("activity",
+                    "com.android.systemui/com.android.systemui.sensorprivacy.SensorUseStartedActivity", null, true,
+                    false, false)), "microphone blocked");
+            // ProcessList names it as HostingRecord does: ComponentName.toShortString(), "{pkg/cls}".
+            expect("notice:not_available".equals(ThimsyPromptPolicy.refusedAction("process broadcast",
+                    "{com.android.systemui/com.android.systemui.media.dialog.MediaOutputDialogReceiver}", null, false,
+                    false, false)), "media output (D20)");
+            expect("notice:not_available".equals(ThimsyPromptPolicy.refusedAction("process broadcast",
+                    "{com.android.systemui/.media.dialog.MediaOutputDialogReceiver}", null, false, false, false)),
+                    "media output, short form");
+            expect("notice:not_available".equals(ThimsyPromptPolicy.refusedAction("activity",
+                    "com.android.systemui/.contrast.ContrastDialogActivity",
+                    "com.android.intent.action.SHOW_CONTRAST_DIALOG", true, false, false)), "contrast (D20)");
+            for (String[] c : new String[][] {
+                    {"process service", "com.android.systemui/.screenshot.TakeScreenshotService", null},
+                    {"activity", "com.android.systemui/.wifi.WifiDebuggingActivity", null},
+                    {"process content provider", "com.android.systemui/.keyguard.CustomizationProvider", null},
+                    {"broadcast", null, "com.example.SOMETHING"}, {null, null, null}}) {
+                expect(ThimsyPromptPolicy.refusedAction(c[0], c[1], c[2], true, true, false) == null,
+                        "logged only: " + c[1] + " " + c[2]);
+            }
+        });
+
+        run("battery_warning", () -> {
+            final ThimsyPromptPolicy.BatteryWarner w = new ThimsyPromptPolicy.BatteryWarner();
+            expect(w.update(50, false, 20, 10) == 0, "50 %");
+            expect(w.update(20, false, 20, 10) == 20, "20 % warns");
+            expect(w.update(19, false, 20, 10) == 0 && w.update(15, false, 20, 10) == 0, "once");
+            expect(w.update(10, false, 20, 10) == 10, "10 % warns again");
+            expect(w.update(5, false, 20, 10) == 0, "once more only");
+            expect(w.update(5, true, 20, 10) == 0, "plugged in: none");
+            expect(w.update(6, false, 20, 10) == 10, "unplugged at 6 %: the critical level");
+            expect(w.update(-1, false, 20, 10) == 0, "unknown level");
+            final ThimsyPromptPolicy.BatteryWarner c = new ThimsyPromptPolicy.BatteryWarner();
+            c.update(15, false, 20, 10);
+            c.update(25, false, 20, 10);   // above the low level again (a charger that came and went)
+            expect(c.update(20, false, 20, 10) == 20, "warns again after climbing back above 20 %");
+        });
+
+        run("banners", () -> {
+            final String t = ThimsyPromptCodec.toastJson(77, "toast", "Hi\n\u202e there %s", "com.example", "", 2000);
+            for (char ch : t.toCharArray()) expect(ch >= 0x20 && ch < 0x7f, "ASCII only");
+            expect(t.equals("{\"v\":1,\"gen\":77,\"kind\":\"toast\",\"text\":\"Hi there %s\",\"pkg\":\"com.example\","
+                    + "\"duration_ms\":2000}"), t);
+            final String n = ThimsyPromptCodec.toastJson(78, "notice", "battery_low", "", "15", 4000);
+            expect(n.equals("{\"v\":1,\"gen\":78,\"kind\":\"notice\",\"key\":\"battery_low\",\"arg\":\"15\","
+                    + "\"duration_ms\":4000}"), n);
+            expect(ThimsyPromptCodec.toastJson(1, "toast", "x".repeat(500), "p", "", 99_999)
+                    .contains("\"duration_ms\":10000"), "a long one is capped");
+            expect(ThimsyPromptCodec.toastJson(1, "toast", "x".repeat(500), "p", "", 2000).length() < 300,
+                    "200 characters at most");
+            expect(ThimsyPromptCodec.toastShow(5).equals("5") && ThimsyPromptCodec.toastHide(5).equals("5|hide"),
+                    "the property");
         });
 
         System.out.println(sFails.isEmpty() ? "ALL PASSED" : sFails.size() + " FAILED");

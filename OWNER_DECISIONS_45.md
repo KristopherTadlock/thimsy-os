@@ -318,3 +318,99 @@ Request: "We also need a way to push an app from one screen to another." dual_sc
 - GammaosTaskMove with a model of two screens' task stacks (tests/fixtures/task_move/TaskMoveCheck.java, 116 checks, on the host with the AOSP tree's JDK 17 through tests/unit/test_dual_screen.py): parsing (with `over-home`), the displays, each refusal and its direction, a home swap partner, swaps and a partner that stays, a game never leaving the main screen nor covered there, a game coming to it, a game kept under the home, the same task (no restart) after each move, the controller's owner after each move.
 - NanoMoveApp.h's unit test (test/unit/NanoMoveApp_test.cpp, 10 cases) with g++ and the repo's gtest shim (tests/unit/test_nano_units.py), including the hand-over in each case (swapped, stayed, plain, records changed). Patch-text checks for the shell command, the mover's order (every check before the first reparent, a move that threw reported as moved, the unswapped reply, the catch, the focus pass, no ProtoLog), Nano's request (trials, records noted, a hand-over that would wait not asked for) and answer (restart only without a partner, launch record cleared before the hand-over), the rows, and no chord. The strings: every language, not English, one line in the message box at 640x480, 720x720, 1280x720 and 480x640 (tests/unit/test_text_fit.py with the AOSP tree's fonts).
 - Not run: an AOSP build (none was allowed; GammaosTaskMover, WindowManagerShellCommand and Nano's C++ were not compiled), WmTests, anything on a Cube. Device steps: TODO.md, "Dual screen for build 43", phase 2.
+
+## popups45: Nano pop-ups, phases 2 to 5 (nano_systemui_plan.md; TODO.md "Nano pop-ups for SystemUI dialogs")
+
+Owner requests (2026-11-27): "Can we support the system ui pop up's or convert them to a blank pop up", then "convert it to nano pop-ups." Build 43 did phases 1a, 1b, 1c and S (popups-* in OWNER_DECISIONS_43.md). This build adds phases 2 to 5: an app's USB permission request, text toasts and notices as banners, Battery Saver's first confirmation, refused SystemUI starts turned into Nano's own pop-up, notice or page, the brightness bar, the low battery warning and app volume changes. Nothing here was built or run on a Cube.
+
+### popups45-D13: a USB device plugged in, in Nano mode (taken as recommended, owner may change)
+- Plan: D13 (recommended: open nothing and grant nothing).
+- Chosen: `UsbProfileGroupSettingsManager.resolveActivity` returns at its start in Nano mode: no "Open <app>?", no chooser, no accessory page, and a default app chosen in Android mode is neither launched nor granted. The attach broadcast still goes out. An app that then opens the device gets the USB permission pop-up. The README says a default from Android mode is not followed in Nano mode.
+- To change: the `NanoProcessGuard.nanoMode()` block at the top of `resolveActivity`. A Nano pop-up that launches the app would need a new prompt type with the single-choice list (reserved in schema v1, not drawn).
+
+### popups45-D21: no "Always" box on the USB permission pop-up (taken as recommended, owner may change)
+- Plan: D21 (recommended: leave it out; stock "always" only sets the default app, which D13 turns off).
+- Chosen: the request has no box and Nano refuses one for this type. Allow grants `grantDevicePermission` / `grantAccessoryPermission` to the asking uid only, until the device is unplugged. No persistent permission and no default package is ever set (the grant test checks the whole patch).
+- To change: `requestNanoPermission` (UsbUserPermissionManager.java): pass `checkbox=true` and, for "always", call `setDevicePersistentPermission`; Nano's `parseRequest` must then accept a box for `usb_permission`, and the box needs a label in the 21 i18n files.
+
+### popups45-D14: toasts over a running app (taken as recommended, owner may change)
+- Plan: D14 (recommended: Nano's passive banner; the alternative a system_server window).
+- Chosen: the banner on Nano's own overlay layer, shown for the banner alone (`bannerParkedTick`, NanoMenuRender.cpp): one frame per banner, no XMB, and neither `show_overlay` nor `drop_input` is set, so the app keeps the controller and touch. Nothing is drawn per frame: the layer is shown after its frame and hidden when the banner ends (checked about every 250 ms by the parked loop). While it shows, the layer is cropped to the banner's box (`setCrop`), so SurfaceFlinger blends that box over the game and not a whole transparent screen (owner rule: no added per-frame cost; a review found the uncropped layer). The crop is set only when the overlay draws upright (no render rotation or flip, as on the Cube); on a rotated panel the whole layer shows, as the focus ring's does. The crop is removed when the overlay or the focus ring takes the layer (`bannerLayerRelease`).
+- Sub-question with no recommendation, "hide toasts while an emulator is in front?": not hidden (the safer choice for the user is to see what an app says; it costs one frame). To change: add the condition to `want` in `bannerParkedTick`.
+
+### popups45-D15: screen capture in Nano mode (taken as recommended, owner may change)
+- Chosen: refused (MediaProjection is off in Nano mode), with the notice "Screen capture isn't available in Nano mode". The app gets RESULT_CANCELED from the refused start.
+- To change: `ThimsyPromptPolicy.refusedAction` (the `MediaProjection*Activity` row).
+
+### popups45-D16: the Volume-down + Power screenshot chord (taken as recommended, owner may change)
+- Chosen: refused, as build 43 already does (the bind of SystemUI's screenshot service gets no process). No notice: the refusal is logged only. Nano's own screenshot is not affected.
+- To change: a row in `refusedAction` for `TakeScreenshotService` (a notice), or a Nano screenshot with a "Screenshot saved" banner.
+
+### popups45-D20: notices instead of pop-ups, and the Internet panel (taken as recommended, owner may change)
+- Chosen: "Play media to" and the contrast dialog show "Not available in Nano mode"; an app asking to read the system log is declined at once (`LogcatManagerService`, as Deny) with its notice; a blocked microphone or camera shows "The microphone or camera is blocked. Unblock it in Android mode." (the sensor stays blocked). The Internet panel: Nano has no Wi-Fi screen that can be raised over an app, so Settings' own Wi-Fi page opens (only for the broadcast Settings sends, from the system uid).
+- To change: `ThimsyPromptPolicy.refusedAction` and `ThimsyPromptService.handleRefused`; the log access hook in `LogcatManagerService.processNewLogAccessRequest`.
+
+### popups45-D6, D7, D18, D19: left as they are (no recommendation, or measure only)
+- D6 (a Nano "Wireless Debugging" row) and D18 (heads-up notifications as banners) are optional with no recommendation: not done, the safer choice (no new UI and no new source of banners over games).
+- D7 (`[joypad_spi_read]`): the recommendation is the read-only checks first: no change.
+- D19 (the ANR dialog, not SystemUI): no recommendation: left as Android shows it.
+- To change: say which; none of them has code yet.
+
+### popups45-1: the Quick Menu stays above every pop-up and banner (replaces part of popups-D11)
+- Rule (build 45 owner rule): the Quick Menu has the highest priority and never draws on a hidden layer. Build 43 drew a pop-up over an open Quick Menu (popups-D11) and took every key, the Anbernic button included.
+- Chosen: the Anbernic button (KEY_F10) is no longer taken by a pop-up, so a lone press and release opens the Quick Menu. When the Quick Menu opens over a pop-up, the pop-up closes unanswered and replies `busy` (`promptYield`); system_server publishes it again every second and Nano shows it again, with a new 600 ms arming, once the Quick Menu is closed, within the original timeout. While the Quick Menu is open a new pop-up waits (`promptBusyReason`). On a layer raised for a pop-up alone, the Anbernic button's release prepares the menu on that layer and opens the Quick Menu there (the app suspended as for a summon). Banners are not drawn over the Quick Menu (their time runs on) and only on a layer that is shown. The CPU Quick Menu (nano-rescue) is above all of it anyway (its own top layer).
+- "The Quick Menu is open" means it is on screen (`quickMenuShowing`). The menu's place alone (`quickMenuOpen`) is kept by a parked overlay from its last raise, since every raise over an app lands on the Quick Menu: a review found that after one Quick Menu over a game every later pop-up there said busy until it timed out (denied).
+- Through a pop-up the Anbernic button does only that. A key pressed with it (Disc Swap, Anbernic + a direction) goes to the pop-up and the release then opens nothing; holding the HOME function key does not go Home (it would close the game behind the pop-up); its release opens the Quick Menu.
+- To change: `promptYield`, `promptBusyReason`, `quickMenuShowing`, the KEY_F10 block and the chord lines in `promptKey`, `renderBanner` (NanoMenuPrompt.cpp); the `mPromptUp` line in `functionHomeTick` (NanoMenuInput.cpp).
+
+### popups45-2: the brightness bar comes through the pop-up channel, not a new `qs_summon` value
+- Plan: 5.2.1 row 7 (a new `sys.gammaos.nano.qs_summon` value).
+- Chosen: a `brightness` pop-up type: a refused `BrightnessDialog` start asks for it, Nano shows a bar with one Done button, Left and Right step the level as the brightness keys do (`adjustBrightness`), A, B or Back close it, 30 s. By touch: a touch on the bar (or just above or below it) sets the level where it is and follows a drag, in 5 % steps, applied only when the level changes (`barHit`, `barLevel`); Done closes it. Why: the pop-up channel already has the raise over apps, the Quick Menu rule, Dual Screen placement and input; a `qs_summon` value would touch PhoneWindowManager and the overlay's summon path, two hot files. Nothing is granted, so the arming does not apply.
+- To change: `ThimsyPromptService.handleRefused` (`ACT_BRIGHTNESS`) and the `Brightness` branches in NanoMenuPrompt.cpp / NanoPrompt.cpp.
+
+### popups45-3: the low battery warning comes from system_server, not Nano's battery poll
+- Plan: 5.2.1 row 8 (Nano's own battery poll).
+- Chosen: `ThimsyPromptService` watches `ACTION_BATTERY_CHANGED` and sends the notice "Battery low: N% left" at `config_lowBatteryWarningLevel` (20) and `config_criticalBatteryWarningLevel` (10) while not charging, once each per discharge (`ThimsyPromptPolicy.BatteryWarner`). Why: Nano's `pollBattery` runs only while Nano draws; over a game, where the warning matters, the overlay is parked and polls nothing. No added cost per frame.
+- Linux parity: the Linux build has no system_server, so its Nano needs the same rule on its own battery reading (the rule is 15 lines in `BatteryWarner`; a C++ copy in nanoplat). Recorded in TODO.md.
+- To change: `mBatteryReceiver` and `BatteryWarner`; the thresholds are the framework's config values.
+
+### popups45-4: banners, one at a time
+- Chosen: system_server keeps one banner slot (`toast.json`, `sys.gammaos.prompt.toast` = its number, `<n>|hide` when an app cancels its toast). Nano shows one banner at a time near the foot of the screen, at most two lines (an app's text is cut with "..."; Nano's own notices are checked to fit at 640x480, 480x640, 720x720, 1280x720 and 1920x1080 in all 21 languages). The same text again while it shows is dropped; a new banner starts at least 2 s after the one before, the newest waiting one wins. The same notice within 4 s is sent once. NotificationManagerService keeps its own timing and per-app quota; the app's toast callbacks are called from the prompt service's thread. With `persist.gammaos.prompt.enable=0` toasts are dropped as before.
+- To change: `BannerSlot` and `kBannerGapMs` (NanoPrompt.h), `bannerLayout`, `ThimsyPromptService.showToast` / `noticeNow`.
+
+### popups45-5: Battery Saver's two confirmations
+- Where they come from (checked in this tree after a review; the plan's row 14 was wrong): Settings' own Battery Saver switch never asks. It turns saver on at once (`BatterySaverUtils.setPowerSaveMode(..., needFirstTimeWarning=false)`, BatterySaverButtonPreferenceController), in both modes. SettingsLib sends `PNW.startSaverConfirmation` only for Settings' low battery tip ("Turn on"), the voice action, and the schedule's "Based on percentage" (`extra_confirm_only`), the first time each (until the acknowledged settings are 1).
+- Chosen, "Turn on Battery Saver?" (the tip and voice): a Nano pop-up from a sender holding DEVICE_POWER. Turn on is pressed as Allow (arming, press and release) and does what SystemUI does: both acknowledged settings to 1 and `PowerManager.setPowerSaveModeEnabled(true)`. Cancel changes nothing.
+- Chosen, the schedule (build 45 first wrote a "Not available in Nano mode" notice for it; a review found that it was then the only path on the Battery Saver page that asks, and the schedule could not be set in Nano mode at all): a Nano pop-up "Turn on the Battery Saver schedule?" with the description and "It turns on by itself when the battery is at N%." Turn on does what SystemUI's dialog does: `AUTOMATIC_POWER_SAVE_MODE` = percentage, `LOW_POWER_MODE_TRIGGER_LEVEL` = the level, both acknowledged settings 1. Only a percentage schedule (the one Settings sends), the level kept to Settings' 10 to 75 % (`ThimsyPromptPolicy.scheduleLevel`), the same DEVICE_POWER check. Cancel and the timeout leave the schedule off (Settings has already written level 0, as it does before SystemUI's dialog). Two new texts in the 21 languages.
+- To change: `refusedAction` (the `confirmOnly` case), `requestBatterySaver`, `requestBatterySaverSchedule` (ThimsyPromptService.java); back to the notice: return `ACT_NOTICE + NOTICE_NOT_AVAILABLE` for `confirmOnly`.
+
+### popups45-6: app volume changes show the volume keys' bar
+- Chosen: `AudioService.sendVolumeUpdate` in Nano mode, for a change with `FLAG_SHOW_UI`, asks `WindowManagerPolicy.showNanoVolumeUi()`; PhoneWindowManager shows its `NanoVolume` window, as for the volume keys, never while a DRM renderer owns the panels. The keys' own path sets no `FLAG_SHOW_UI`, so nothing shows twice.
+- To change: the block in `sendVolumeUpdate`; `showNanoVolumeUi` in PhoneWindowManager.
+
+### popups45-7: Dual Screen: a pop-up alone over a game shows on the main screen
+- Chosen: a pop-up raised over a game no longer counts as "over a game" for the second screen (`panelUiRaw`), so it draws on the main screen beside the game that holds the controller. A pop-up over an open Nano menu stays where that menu is. A banner over a parked overlay always shows on the main screen: if the UI was last on the panel (the Quick Menu or Applications was open over the game before the overlay parked; `mUiOnPanel` follows only while Nano draws), the parked UI is moved back to the monitor's surface first (`uiToPanel(false)`); the next raise puts the menu where it belongs again. A review found that build 45's first version dropped every banner in that state, the low battery warning included.
+- To change: the `!mPromptStandalone && !mPromptRaise` in `panelUiRaw` (NanoMenuOverlay.cpp); the `uiToPanel(false)` line in `bannerParkedTick`.
+
+### popups45-8: USB permission requests merge and end with their device or app
+- Chosen: the same uid asking again for the same device while its pop-up is up or queued gets the same answer (one pop-up). Requests of other apps queue behind. Unplugging the device or accessory (`removeDevicePermissions` / `removeAccessoryPermissions`) and the app's processes all ending (an `OnUidImportanceListener`, `IMPORTANCE_GONE`) end the pop-up as a refusal. The app always gets its PendingIntent.
+- Each ask is recorded before the request is made (its answer can come back first), and an Allow grants only if its ask is still recorded, checked and granted in one `mLock` hold. Unplugging takes the asks away in the same hold that removes the device's permissions, so an Allow that comes just after the unplug grants nothing and the app is told "not granted" (stock SystemUI has this race; a review found it here). An ask taken away before its pop-up id is known is cancelled as soon as it is.
+- To change: `requestNanoPermission`, `takeNanoAsksLocked`, `cancelNanoAsks`, `watchNanoUids` (UsbUserPermissionManager.java); `Entry.key` and `Machine.submit` (ThimsyPromptPolicy.java).
+
+### popups45-9: the refused-start reports
+- Chosen: ActivityStarter and ProcessList report refused SystemUI starts, and ActivityManagerService reports every broadcast addressed to SystemUI in Nano mode, to `ThimsyPromptService.reportRefused`, which only posts (the WM and AMS locks are held). The mapping is the pure `ThimsyPromptPolicy.refusedAction`; it takes ProcessList's component name in HostingRecord's form, `{pkg/cls}` with braces, as well as `pkg/cls` (a review found that media output's receiver was never matched from ProcessList); everything it does not map is logged once a minute ("refused ... nothing to show for it"), which finds SystemUI pop-ups the plan's inventory missed. SensorPrivacyService is not changed: its reminder activity is one of the refused starts.
+- To change: `refusedAction` and `handleRefused`.
+
+### popups45-10: review fixes (2026-12-07)
+Two reviews of the change found these; each is fixed in the decision it belongs to above:
+- popups45-1: a parked overlay's Quick Menu place made every later pop-up over a game wait until it timed out (`quickMenuShowing`); the Anbernic button through a pop-up opened the Quick Menu after a chord and went Home on a hold.
+- popups45-7: banners in Dual Screen after a menu over the game were dropped.
+- popups45-5: the Battery Saver schedule could not be set in Nano mode; the device step that turned saver on with the switch could not show the pop-up.
+- popups45-D14: the banner's full-screen layer over a game (now cropped); the focus ring (RG DS) and a banner both hid the layer the other was on (now the ring takes it, and the banner is drawn again after).
+- Toasts: a toast queued behind the one Nano showed and cancelled before its turn reached `checkNotNull(mStatusBar)` in `TextToastRecord.hide()` and threw back to the app's `Toast.cancel()`; such a record now has nothing to hide.
+- popups45-2: the brightness bar by touch. popups45-8: the USB grant after an unplug. popups45-9: ProcessList's `{pkg/cls}` names.
+- To change: as in each decision.
+
+### Not run
+- No AOSP or framework build, no Nano build for the device, nothing on a Cube. The services, sepolicy and Nano changes are unbuilt. Before the rule was noticed, a parse-only `javac` pass (`-XDshould-stop.ifNoError=PARSE`, no classes written) was run over the changed framework Java files: all parsed. The review fixes were not compiled for the device either (host tests only: the pure Java classes as the existing test compiles them, and NanoPrompt with the gtest). Host tests: see TODO.md.
+- Unverified: drawing a banner on the parked overlay layer after `overlayGpuPark` (the glyph atlas is assumed kept, as the Control Centre draws text while parked); the KEY_F10 code on every device; `addOnUidImportanceListener` from UsbUserPermissionManager's context; that the crop rectangle matches the banner on the Cube's monitor and panel (it is the layout's pixels, valid for an upright overlay; a wrong crop would cut the banner); how much SurfaceFlinger's composition over a game costs with and without a banner on the H700 (not measured); moving the parked UI back to the monitor for a banner in Dual Screen, and the next raise moving it to the panel again; the Anbernic button's release opening the Quick Menu over a pop-up raised alone.

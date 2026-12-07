@@ -362,13 +362,21 @@ class HostTests(util.TestCase):
     def test_prompt(self):
         """Nano mode's pop-ups (all of test/unit/NanoPrompt_test.cpp): the request and its checks, the
         replies, Allow only by a fresh press after arming with focus starting on Deny, B and timeouts
-        deny, and the layout at 640x480 with the longest values (nano_systemui_plan.md 5.2.5)."""
+        deny, and the layout at 640x480 with the longest values (nano_systemui_plan.md 5.2.5). Phases 2-5:
+        the USB permission request (a real package name, no box), Battery Saver's Turn on pressed as Allow,
+        the brightness bar (steps, no grant), one button and a bar in the layout, and the banners (their
+        property and file, one at a time with a 2 s gap, duplicates dropped, long toasts cut)."""
         proc = self.build_and_run_plain("prompt")
         for name in ("Prompt.RefusesABadRequest", "Prompt.UntrustedTextIsCleanedAndCut",
                      "Prompt.AllowNeedsAPressAndReleaseAfterArming", "Prompt.BAndDenyAnswerAtOnce",
                      "Prompt.TouchNeedsPressAndLiftAfterArming", "Prompt.ArmingAndExpiry",
                      "Prompt.LayoutFits640x480WithLongestValues", "Prompt.LongValuesAreCutFirst",
-                     "Prompt.RepliesFitTheProperty", "Prompt.OnlyANanoProcessOwnsThePopUps"):
+                     "Prompt.RepliesFitTheProperty", "Prompt.OnlyANanoProcessOwnsThePopUps",
+                     "Prompt.ReadsAUsbPermissionRequest", "Prompt.ReadsBatterySaverAndBrightness",
+                     "Prompt.ReadsTheBatterySaverSchedule", "Prompt.TheBrightnessBarByTouch",
+                     "Prompt.TurnOnNeedsTheSamePressAsAllow", "Prompt.TheBrightnessBarStepsAndCloses",
+                     "Prompt.OneButtonAndABar", "Prompt.UsbPermissionFits640x480WithLongestValues",
+                     "Prompt.ReadsBanners", "Prompt.OneBannerAtATime", "Prompt.BannersFitAndLongToastsAreCut"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_launch(self):
