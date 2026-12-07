@@ -464,6 +464,11 @@ public final class PromptCheck {
                     "com.android.systemui/com.android.systemui.settings.brightness.BrightnessDialog",
                     "com.android.intent.action.SHOW_BRIGHTNESS_DIALOG", false, false, false) == null,
                     "the brightness bar only from the system uid (an app could raise it over a game)");
+            expect(ThimsyPromptPolicy.refusedNoticeDue(false, null, 1000)
+                    && !ThimsyPromptPolicy.refusedNoticeDue(false, 1000L, 59_999)
+                    && ThimsyPromptPolicy.refusedNoticeDue(false, 1000L, 61_000)
+                    && ThimsyPromptPolicy.refusedNoticeDue(true, 1000L, 1001),
+                    "an app's refused start gives its notice once a minute; the system's every time");
             expect("notice:screen_capture".equals(ThimsyPromptPolicy.refusedAction("activity",
                     "com.android.systemui/com.android.systemui.mediaprojection.permission.MediaProjectionPermissionActivity",
                     null, false, false, false)), "screen capture (D15)");

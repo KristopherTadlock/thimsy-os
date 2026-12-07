@@ -496,9 +496,11 @@ class Patch(util.TestCase):
         self.assertLess(f10.index('promptYield("Quick Menu");'), f10.index("if (!quickMenuOpen()) toggleQuickMenu();"))
         self.assertIn("if (mAnbernicArmed && ((type == EV_KEY && value == 1) ||", prompt)
         self.assertIn("if (mPromptUp) mAnbernicHomeDownMs = 0;", self.added(f"{NANO}/NanoMenuInput.cpp"))
-        # The Quick Menu counts only when it is on screen: a parked overlay keeps its place from the last
-        # raise, and a layer raised for a pop-up alone has not set it up.
-        self.assertIn("return !mOverlayMode || (mOverlayShown && !mPromptStandalone && !mOverlayXmbDeferred);", prompt)
+        # The Quick Menu counts only when it is on screen over an app: a parked overlay keeps its place
+        # from the last raise, a layer raised for a pop-up alone has not set it up, and at the home it
+        # is the XMB's first column, where pop-ups don't wait.
+        self.assertIn("return mOverlayMode && mOverlayShown && !mOverlayWallpaper && !mPromptStandalone && "
+                      "!mOverlayXmbDeferred;", prompt)
         self.assertIn('if (mPromptUp && quickMenuShowing()) promptYield("Quick Menu");', prompt)
         self.assertIn('if (quickMenuShowing()) return "Quick Menu";', prompt)
         self.assertNotIn('if (quickMenuOpen()) return "Quick Menu";', prompt)

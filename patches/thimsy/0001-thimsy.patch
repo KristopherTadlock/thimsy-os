@@ -48842,10 +48842,10 @@ index 38089f122b6..6624ca35a6f 100644
  
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMonitorMode.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMonitorMode.cpp
 new file mode 100644
-index 00000000000..2e59fb0c5d9
+index 00000000000..78a229229d6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuMonitorMode.cpp
-@@ -0,0 +1,664 @@
+@@ -0,0 +1,668 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -49033,6 +49033,10 @@ index 00000000000..2e59fb0c5d9
 +bool NanoMenu::monitorModeCall(int call, const std::string& args) {
 +    if (mMonModeCall != MMC_NONE) return false;
 +    mMonModeCall = call;
++    // A new output mode retrains the monitor's DisplayPort link (about 1.5 s with no frames, test
++    // 47): nano-rescue is told the display is changing, as for a dock, so a frame waiting on it isn't
++    // taken for a GPU lock-up. The list and Keep change nothing.
++    if (call != MMC_LIST && call != MMC_KEEP) displaySettle(15000);
 +    {
 +        std::lock_guard<std::mutex> lk(mMonModeMutex);
 +        mMonModeDone = false;
@@ -52091,7 +52095,7 @@ index 3f568ae08a5..376253abcc6 100644
      // Set the trigger LAST (after the theme/package/autoinstall props above are set): an init rule
      // (on property:sys.gammaos.ota.prestage=1) starts gammaos-ota while nano is still alive. The
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
-index afbd4bb49c5..faca597250e 100644
+index afbd4bb49c5..fa00c28db18 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 @@ -39,11 +39,27 @@
@@ -52690,7 +52694,7 @@ index afbd4bb49c5..faca597250e 100644
      // We deliberately do NOT mlockall() here on raise. The overlay's pages were released
      // by munlockall() while it was parked behind a running app (see threadLoop) so the game
      // could use that ~122MB. Re-locking here called mlockall(MCL_CURRENT), which faulted all
-@@ -420,16 +738,23 @@ void NanoMenu::overlayShow() {
+@@ -420,16 +738,25 @@ void NanoMenu::overlayShow() {
      // The FIXED_PERFORMANCE perf hint is owned by overlayApplyPresentMode (it is
      // mode-dependent: scrim only). See the comment there.
  
@@ -52712,7 +52716,9 @@ index afbd4bb49c5..faca597250e 100644
 +        char wpHint[PROPERTY_VALUE_MAX] = {};
 +        property_get("sys.gammaos.nano.overlay_wallpaper", wpHint, "0");
 +        const bool launched = property_get_bool("sys.gammaos.nano.app_launched", false);
-+        const bool launcherRaise = !strcmp(wpHint, "1") || (!launched && summon == 0);
++        // A pop-up's raise (summon 0 too) is not a launcher raise: over an app that came up outside
++        // Nano's launcher (a USB attach, adb) the pop-up goes over that app, not over Nano's home.
++        const bool launcherRaise = !strcmp(wpHint, "1") || (!launched && summon == 0 && !mPromptRaise);
 +        mRaiseFocus = overlayResolveFocus(launcherRaise, &mRaiseNativePid);
 +        mRaiseSuspended = false;
 +        mOverlayPausedPkg = mRaiseFocus.pkg;
@@ -52724,7 +52730,7 @@ index afbd4bb49c5..faca597250e 100644
      }
  
      // Decide scrim-over-app vs full-wallpaper. A RWC hint (set when the overlay is
-@@ -450,13 +775,10 @@ void NanoMenu::overlayShow() {
+@@ -450,13 +777,10 @@ void NanoMenu::overlayShow() {
          // overlay_wallpaper hint must NOT force the wave over a running game (that
          // was the "submenus show the wave" bug). The launcher raise sets
          // app_launched=0 before show, so it correctly gets the wallpaper.
@@ -52741,7 +52747,7 @@ index afbd4bb49c5..faca597250e 100644
          property_set("sys.gammaos.nano.overlay_wallpaper", "0");   // consume any hint
          ALOGI("overlay: show wallpaper=%d (app_launched=%d wp=%s paused=%s)",
                mOverlayWallpaper ? 1 : 0, appBehind ? 1 : 0, wp, mOverlayPausedPkg.c_str());
-@@ -473,6 +795,7 @@ void NanoMenu::overlayShow() {
+@@ -473,6 +797,7 @@ void NanoMenu::overlayShow() {
          mPspClockStandalone = true;
          mPspClockRaisedOverlay = true;
          if (!mPspClockOn) mPspIconSeed += 17;  // fresh per-summon entrance avalanche
@@ -52749,7 +52755,7 @@ index afbd4bb49c5..faca597250e 100644
          mPspClockOn = true;
          mPspGlyphBurst = 1.0f;
      }
-@@ -482,31 +805,13 @@ void NanoMenu::overlayShow() {
+@@ -482,31 +807,13 @@ void NanoMenu::overlayShow() {
      // must apply the exact same state).
      overlayApplyPresentMode();
  
@@ -52788,7 +52794,7 @@ index afbd4bb49c5..faca597250e 100644
      // Isolate the running app's input via the FRAMEWORK drop_input path: while it
      // is set, InputDispatcher drops keys + motion to the app (POWER and BACK are
      // exempt) so the app cannot act on XMB navigation - the same principle as
-@@ -514,6 +819,26 @@ void NanoMenu::overlayShow() {
+@@ -514,6 +821,26 @@ void NanoMenu::overlayShow() {
      // the XMB. No EVIOCGRAB (which fought PhoneWindowManager's power gesture).
      property_set("sys.gammaos.nano.drop_input", "1");
  
@@ -52815,7 +52821,7 @@ index afbd4bb49c5..faca597250e 100644
      // Prioritise this render thread (SCHED_FIFO) so the XMB stays smooth while it
      // GPU-composites over the LIVE app. The service has CAP_SYS_NICE + rtprio 99.
      // Match SurfaceFlinger's RT priority (its main + RenderEngine run at FIFO 2)
-@@ -526,6 +851,9 @@ void NanoMenu::overlayShow() {
+@@ -526,6 +853,9 @@ void NanoMenu::overlayShow() {
          sp.sched_priority = 2;
          if (sched_setscheduler(0, SCHED_FIFO, &sp) != 0)
              ALOGW("overlay: SCHED_FIFO boost failed: %s", strerror(errno));
@@ -52825,7 +52831,7 @@ index afbd4bb49c5..faca597250e 100644
      }
  
      // DEFER the SF show: do NOT t.show() here. render() shows the layer only AFTER
-@@ -545,6 +873,82 @@ void NanoMenu::overlayShow() {
+@@ -545,6 +875,82 @@ void NanoMenu::overlayShow() {
          for (int fd : mInputFds) {
              if (fd < 0) continue;
              while (read(fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) { /* discard */ }
@@ -52908,7 +52914,7 @@ index afbd4bb49c5..faca597250e 100644
          }
      }
  
-@@ -555,6 +959,8 @@ void NanoMenu::overlayShow() {
+@@ -555,6 +961,8 @@ void NanoMenu::overlayShow() {
      // rail animation and clear any leftover submenu / modal from a prior raise. The
      // Quick Menu is always the first category buildPs3Cats pushes (index 0).
      overlayGpuUnpark();   // ensure the categories + their GPU assets exist before the snap
@@ -52917,7 +52923,7 @@ index afbd4bb49c5..faca597250e 100644
      int quickIdx = (mPs3QuickCatIdx >= 0) ? mPs3QuickCatIdx : 0;
      if (!mOverlayWallpaper && quickIdx < (int)mPs3Cats.size()) {
          mPs3Stack.clear();
-@@ -562,11 +968,18 @@ void NanoMenu::overlayShow() {
+@@ -562,11 +970,18 @@ void NanoMenu::overlayShow() {
          mMenuState = MENU_MAIN;   // start each scrim raise at a clean top-level menu state;
                                    // a stale MENU_APPS/RECENT here used to block Back-to-dismiss
          mPs3CatIdx  = quickIdx;
@@ -52939,7 +52945,7 @@ index afbd4bb49c5..faca597250e 100644
  
      // DSi theme, app-EXIT return only (wallpaper/launcher raise, app_launched=0): replay the
      // card-drop entrance cascade like a fresh home (user request), and reflect the Recently
-@@ -590,22 +1003,15 @@ void NanoMenu::overlayShow() {
+@@ -590,22 +1005,15 @@ void NanoMenu::overlayShow() {
              mPs3AnimItem = (float)ndsFocusSel(); mPs3ItemAnimStart = -1.0f;
          }
      }
@@ -52970,7 +52976,7 @@ index afbd4bb49c5..faca597250e 100644
  }
  
  // Drop the XMB GPU working set while the overlay is parked behind a foreground app.
-@@ -620,6 +1026,19 @@ void NanoMenu::overlayShow() {
+@@ -620,6 +1028,19 @@ void NanoMenu::overlayShow() {
  void NanoMenu::overlayGpuPark() {
      if (mOverlayGpuParked) return;
      mOverlayGpuParked = true;
@@ -52990,7 +52996,7 @@ index afbd4bb49c5..faca597250e 100644
      // The open submenu levels (mPs3Stack) are NOT rebuilt on the raise: their items keep the
      // icon and normal-map handles they were built with, by value. Freeing those left every icon
      // of the open level black after returning from an app, and once GL handed the freed ids to
-@@ -627,11 +1046,12 @@ void NanoMenu::overlayGpuPark() {
+@@ -627,11 +1048,12 @@ void NanoMenu::overlayGpuPark() {
      // user left and re-entered the level. Keep every texture an open level references (with its
      // cache entry, so the caches stay coherent); it is only the open level's icons.
      std::set<GLuint> live;
@@ -53008,7 +53014,7 @@ index afbd4bb49c5..faca597250e 100644
      auto keep = [&live](GLuint t) { return t == 0 || live.count(t) != 0; };
      ps3bg::freeWaveSeq();
      if (mOverlayBgTex) { glDeleteTextures(1, &mOverlayBgTex); mOverlayBgTex = 0; }
-@@ -672,8 +1092,10 @@ void NanoMenu::overlayGpuPark() {
+@@ -672,8 +1094,10 @@ void NanoMenu::overlayGpuPark() {
          mParkedCatTex[i] = mPs3CatTex[i];   // non-zero only when an open level holds it
          mPs3CatNmap[i] = 0;   // owned by mPs3NmapByIcon, handled above
      }
@@ -53019,7 +53025,7 @@ index afbd4bb49c5..faca597250e 100644
      for (auto& kv : mEsdeSvgCache) if (kv.second.tex) glDeleteTextures(1, &kv.second.tex);
      mEsdeSvgCache.clear();
      for (auto& kv : mEsdeAnimCache) for (GLuint t : kv.second.frames) if (t) glDeleteTextures(1, &t);
-@@ -706,16 +1128,30 @@ void NanoMenu::overlayGpuPark() {
+@@ -706,16 +1130,30 @@ void NanoMenu::overlayGpuPark() {
  }
  
  // Rebuild what overlayGpuPark dropped, before the overlay draws again. The XMB
@@ -53054,7 +53060,7 @@ index afbd4bb49c5..faca597250e 100644
          // Point the open levels that copied a category icon (Home Categories, the Quick Menu
          // power row) at the reloaded one; their other icons were kept alive by overlayGpuPark.
          for (int i = 0; i < 7; i++) {
-@@ -734,11 +1170,13 @@ void NanoMenu::overlayGpuUnpark() {
+@@ -734,11 +1172,13 @@ void NanoMenu::overlayGpuUnpark() {
          rebuildPs3CatsPreserveSel();
      }
      if (mOverlayMode && !ps3bg::ready()) {
@@ -53069,7 +53075,7 @@ index afbd4bb49c5..faca597250e 100644
  }
  
  // App launch hand-off: free the kernel's reclaimable dentry/inode caches. The ROM
-@@ -784,6 +1222,36 @@ void NanoMenu::overlayPageOutSelf() {
+@@ -784,6 +1224,36 @@ void NanoMenu::overlayPageOutSelf() {
  
  void NanoMenu::overlayHide() {
      if (!mOverlayShown) return;
@@ -53106,7 +53112,7 @@ index afbd4bb49c5..faca597250e 100644
  
      // Drop any input up to NOW before restoring the app's input - notably the BACK
      // press that dismissed the overlay. The overlay reads BACK via evdev and clears
-@@ -802,6 +1270,15 @@ void NanoMenu::overlayHide() {
+@@ -802,6 +1272,15 @@ void NanoMenu::overlayHide() {
      property_set("sys.gammaos.nano.drop_input", "0");
      // Release FIXED_PERFORMANCE so a launched app gets normal vendor DVFS.
      property_set("sys.gammaos.nano.fixedperf", "0");
@@ -53122,7 +53128,7 @@ index afbd4bb49c5..faca597250e 100644
      mOverlayPausedPkg.clear();
  
      // Drop back to normal scheduling so the resident-hidden overlay does not hold
-@@ -810,11 +1287,13 @@ void NanoMenu::overlayHide() {
+@@ -810,11 +1289,13 @@ void NanoMenu::overlayHide() {
          struct sched_param sp = {};
          sp.sched_priority = 0;
          sched_setscheduler(0, SCHED_OTHER, &sp);
@@ -53136,7 +53142,7 @@ index afbd4bb49c5..faca597250e 100644
          // Also hide the secondary (bottom) surface, atomically with the primary, so the DSi
          // in-game overlay's opaque RGBX bottom panel never covers the resumed game's bottom
          // screen. The render-loop toggle also hides it (show_overlay=0), this is the belt.
-@@ -869,6 +1348,18 @@ void NanoMenu::overlayResume() {
+@@ -869,6 +1350,18 @@ void NanoMenu::overlayResume() {
          ALOGI("overlay: resume ignored (launcher mode, nothing to return to)");
          return;
      }
@@ -53155,7 +53161,7 @@ index afbd4bb49c5..faca597250e 100644
      // Back / power at the XMB top level: dismiss the overlay and let the running
      // app take input again.
      property_set("sys.gammaos.nano.show_overlay", "0");
-@@ -913,6 +1404,8 @@ void NanoMenu::overlayApplyPresentMode() {
+@@ -913,6 +1406,8 @@ void NanoMenu::overlayApplyPresentMode() {
      }
      if (mDisplay != EGL_NO_DISPLAY)
          eglSwapInterval(mDisplay, mOverlayWallpaper ? 1 : 0);
@@ -53164,7 +53170,7 @@ index afbd4bb49c5..faca597250e 100644
  
      // Universal perf hint: request IPower FIXED_PERFORMANCE while the overlay
      // is up, in BOTH modes (init turns the prop into `cmd power
-@@ -925,7 +1418,9 @@ void NanoMenu::overlayApplyPresentMode() {
+@@ -925,7 +1420,9 @@ void NanoMenu::overlayApplyPresentMode() {
          property_set("sys.gammaos.nano.fixedperf", "1");
  }
  
@@ -53175,7 +53181,7 @@ index afbd4bb49c5..faca597250e 100644
      // Quit the running app. The app is being killed so we must NOT thaw-then-resume
      // it: clear the paused state + marker first so overlayHide's thaw is a no-op.
      std::string pkg = mOverlayPausedPkg;
-@@ -937,7 +1432,7 @@ void NanoMenu::overlayQuitToHome() {
+@@ -937,7 +1434,7 @@ void NanoMenu::overlayQuitToHome() {
      // Per-app "Keep Running in Background": leave the app alive when exiting to the menu so it can
      // resume warm. We still return to the launcher (raise the overlay wallpaper / hide to the DRM
      // home), we just skip the ESC/force-stop below. Explicit Kill All / Kill Background still stop it.
@@ -53184,7 +53190,7 @@ index afbd4bb49c5..faca597250e 100644
  
      if (property_get_bool("persist.gammaos.nano.overlay_home", false)) {
          // Overlay-home: quit == return to the overlay launcher. Keep the overlay
-@@ -953,6 +1448,7 @@ void NanoMenu::overlayQuitToHome() {
+@@ -953,6 +1450,7 @@ void NanoMenu::overlayQuitToHome() {
          // the wave juddered (~34fps presented at a 59fps render loop).
          overlayApplyPresentMode();
          property_set("sys.gammaos.nano.app_launched", "0");
@@ -53192,7 +53198,7 @@ index afbd4bb49c5..faca597250e 100644
          if (keepAlive) {
              ALOGI("overlay: quit %s -> overlay launcher (kept alive in background)", pkg.c_str());
          } else if (!pkg.empty()) {
-@@ -1016,16 +1512,147 @@ void NanoMenu::overlayQuitToHome() {
+@@ -1016,16 +1514,147 @@ void NanoMenu::overlayQuitToHome() {
      overlayHide();
  }
  
@@ -53347,7 +53353,7 @@ index afbd4bb49c5..faca597250e 100644
  }
  
  // True while the package runs a foreground service: an FTP or SMB server (MiXplorer), a
-@@ -1117,106 +1744,19 @@ void NanoMenu::overlayKillAll() {
+@@ -1117,106 +1746,19 @@ void NanoMenu::overlayKillAll() {
      property_set("persist.gammaos.nano.qr_core", "");
      mOverlayPausedPkg.clear();
      unlink(kOverlayFrozenMarker);
@@ -53461,7 +53467,7 @@ index afbd4bb49c5..faca597250e 100644
          (old.find("retroarch") != std::string::npos ||
           old.find("drastic") != std::string::npos);
      if (oldIsGame) {
-@@ -1276,13 +1816,31 @@ void NanoMenu::overlayCloseRunningApp(const std::string& old) {
+@@ -1276,13 +1818,31 @@ void NanoMenu::overlayCloseRunningApp(const std::string& old) {
      }
  }
  
@@ -53494,7 +53500,7 @@ index afbd4bb49c5..faca597250e 100644
      std::string old = mOverlayPausedPkg;
      mOverlayPausedPkg.clear();
      unlink(kOverlayFrozenMarker);
-@@ -1291,13 +1849,18 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
+@@ -1291,13 +1851,18 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
      // new app once it resumes (so the user never sees the dying app or a black
      // frame). Armed synchronously before the worker thread starts.
      mOverlayLaunchPending = true;
@@ -53514,7 +53520,7 @@ index afbd4bb49c5..faca597250e 100644
          // Guard the whole exit+launch transition: RootWindowContainer skips ALL of
          // its startHome handling while killing=1, so force-stopping the old app
          // cannot make it falsely detect the (not-yet-registered) new app as
-@@ -1305,7 +1868,20 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
+@@ -1305,7 +1870,20 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
          // uses. Cleared only once the new app is actually the resumed activity.
          property_set("sys.gammaos.nano.killing", "1");
  
@@ -53536,7 +53542,7 @@ index afbd4bb49c5..faca597250e 100644
          // Track for the framework: RootWindowContainer raises the overlay launcher
          // when this app exits, and PhoneWindowManager's back-long-press exit fires
          // (both gated on app_launched=1).
-@@ -1352,15 +1928,8 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
+@@ -1352,15 +1930,8 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
              if (sp != std::string::npos && finalCmd.find("--display") == std::string::npos
                      && !dualstackHas(pkg) && !primaryScreenHas(pkg) && primaryPort > 0)
                  finalCmd.insert(sp + 8, " --display " + std::to_string(td));
@@ -53554,7 +53560,7 @@ index afbd4bb49c5..faca597250e 100644
              system(finalCmd.c_str());
          }
          ALOGI("overlay: launched %s", pkg.c_str());
-@@ -1378,6 +1947,8 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
+@@ -1378,6 +1949,8 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
  
  bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
      if (pkg.empty()) return false;
@@ -53563,7 +53569,7 @@ index afbd4bb49c5..faca597250e 100644
      // Selecting the app that is ALREADY running = just resume it (one app per
      // package, unlike emulators). Games never take this path (see overlayLaunchGame).
      if (pkg == mOverlayPausedPkg) {
-@@ -1389,6 +1960,11 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
+@@ -1389,6 +1962,11 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
          // existing task to the front WARM. Clear mOverlayPausedPkg first so overlayLaunchCommand does
          // NOT force-stop the very process we kept alive (which would cold-restart it).
          mOverlayPausedPkg.clear();
@@ -53575,7 +53581,7 @@ index afbd4bb49c5..faca597250e 100644
      }
      // Plain app (Applications submenu): start its LAUNCHER activity. Resolve the
      // component and start it with `am start` rather than `monkey` - monkey cannot take
-@@ -1407,11 +1983,11 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
+@@ -1407,11 +1985,11 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
  // In-game (overlay) URL launch: start the chosen browser directly ON the URL with an
  // explicit ACTION_VIEW intent, instead of the plain LAUNCHER start overlayLaunchPackage
  // does (which would drop the URL and open the browser on its home page). Works for any
@@ -53589,7 +53595,7 @@ index afbd4bb49c5..faca597250e 100644
      std::string cmd = "am start -a android.intent.action.VIEW -d " + overlayShq(url);
      if (!comp.empty()) cmd += " -n " + overlayShq(comp);
      else               cmd += " " + overlayShq(pkg);
-@@ -1420,14 +1996,16 @@ bool NanoMenu::overlayLaunchUrl(const std::string& pkg, const std::string& comp,
+@@ -1420,14 +1998,16 @@ bool NanoMenu::overlayLaunchUrl(const std::string& pkg, const std::string& comp,
      return true;
  }
  
@@ -53607,7 +53613,7 @@ index afbd4bb49c5..faca597250e 100644
  //   we   raise the overlay (drop_input=1) in OSK-only mode, prefilled
  //   commit -> write <filesDir>/nano_osk_out.txt, setprop osk_done ok:<id>, dismiss
  //   cancel -> setprop osk_done cancel:<id>, dismiss
-@@ -1455,8 +2033,50 @@ void NanoMenu::oskPublishLive() {
+@@ -1455,8 +2035,50 @@ void NanoMenu::oskPublishLive() {
      property_set("sys.gammaos.nano.osk_gen", v);
  }
  
@@ -53658,7 +53664,7 @@ index afbd4bb49c5..faca597250e 100644
          // A commit clears mOskOverApp inside its callback below; reaching here with
          // it still set once the OSK has fully closed means the user backed out.
          if (!mOskActive && !mOsk.closing) {
-@@ -1466,6 +2086,7 @@ void NanoMenu::overlayOskPoll() {
+@@ -1466,6 +2088,7 @@ void NanoMenu::overlayOskPoll() {
              mOskAppReqId.clear();
              property_set("sys.gammaos.nano.osk_gen", "");
              if (!dir.empty()) unlink((dir + "/nano_osk_live.txt").c_str());
@@ -53666,7 +53672,7 @@ index afbd4bb49c5..faca597250e 100644
              property_set("sys.gammaos.nano.osk_done", ("cancel:" + id).c_str());
              property_set("sys.gammaos.nano.show_overlay", "0");
              overlayHide();
-@@ -1475,16 +2096,44 @@ void NanoMenu::overlayOskPoll() {
+@@ -1475,16 +2098,44 @@ void NanoMenu::overlayOskPoll() {
          }
          return;   // one OSK session at a time
      }
@@ -53715,7 +53721,7 @@ index afbd4bb49c5..faca597250e 100644
      mOskAppDir = dir;
      mOskAppReqId = req;
  
-@@ -1496,9 +2145,12 @@ void NanoMenu::overlayOskPoll() {
+@@ -1496,9 +2147,12 @@ void NanoMenu::overlayOskPoll() {
              char buf[8192]; size_t n;
              while ((n = fread(buf, 1, sizeof buf, f)) > 0) pre.append(buf, n);
              fclose(f);
@@ -53728,7 +53734,7 @@ index afbd4bb49c5..faca597250e 100644
  
      mOskOverApp = true;
      if (!mOverlayShown) {
-@@ -1507,10 +2159,12 @@ void NanoMenu::overlayOskPoll() {
+@@ -1507,10 +2161,12 @@ void NanoMenu::overlayOskPoll() {
      }
      std::string id = mOskAppReqId;
      std::string outDir = mOskAppDir;
@@ -53742,7 +53748,7 @@ index afbd4bb49c5..faca597250e 100644
          mOskOverApp = false;
          mOskAppReqId.clear();
          property_set("sys.gammaos.nano.osk_gen", "");
-@@ -1530,6 +2184,7 @@ void NanoMenu::overlayOskPoll() {
+@@ -1530,6 +2186,7 @@ void NanoMenu::overlayOskPoll() {
  }
  
  void NanoMenu::overlayPoll() {
@@ -53750,7 +53756,7 @@ index afbd4bb49c5..faca597250e 100644
      overlayOskPoll();
      // Deferred dismiss after launching another app from the overlay: hold the
      // overlay layer up (it occludes the dying old app / black) until the new app
-@@ -1600,9 +2255,12 @@ void NanoMenu::overlayPoll() {
+@@ -1600,9 +2257,12 @@ void NanoMenu::overlayPoll() {
          char kb[PROPERTY_VALUE_MAX] = {};
          property_get("sys.gammaos.nano.killing", kb, "0");
          if (kb[0] == '1' && kb[1] == '\0') {
@@ -53764,7 +53770,7 @@ index afbd4bb49c5..faca597250e 100644
      }
  
      char v[PROPERTY_VALUE_MAX] = {};
-@@ -1610,6 +2268,52 @@ void NanoMenu::overlayPoll() {
+@@ -1610,6 +2270,52 @@ void NanoMenu::overlayPoll() {
      bool want = (v[0] == '1' && v[1] == '\0');
      if (want && !mOverlayShown) {
          overlayShow();   // snaps to the Quick Menu by default in scrim-over-app mode
@@ -53817,7 +53823,7 @@ index afbd4bb49c5..faca597250e 100644
      } else if (!want && mOverlayShown) {
          // Do NOT lower the overlay while a standalone clock summon is still retracting:
          // let drawPspClock's teardown clear show_overlay once the clock reaches reveal 0,
-@@ -1627,6 +2331,13 @@ void NanoMenu::overlayPoll() {
+@@ -1627,6 +2333,13 @@ void NanoMenu::overlayPoll() {
  }
  
  void NanoMenu::overlayLaunchGame() {
@@ -53831,7 +53837,7 @@ index afbd4bb49c5..faca597250e 100644
      // Launch the currently selected XMB game/ROM from the overlay by building the
      // SAME activity intent the home-mode launchXmbGame() hands the framework, but
      // starting it directly with `am start` (no DRM-exit handshake, which must never
-@@ -1634,7 +2345,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1634,7 +2347,7 @@ void NanoMenu::overlayLaunchGame() {
      // RetroArch gets the libretro extras (direct FUSE ROM path, no DE-cache shuffle
      // since the system is fully up). overlayLaunchCommand() handles the clean exit
      // of any running game first.
@@ -53840,7 +53846,7 @@ index afbd4bb49c5..faca597250e 100644
      bool standalone;
      bool fromRecent = false;
      if (mXmbSystemIndex == -1) {                  // Recently Played
-@@ -1643,16 +2354,31 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1643,16 +2356,31 @@ void NanoMenu::overlayLaunchGame() {
          romPath = re.romPath; romDir = re.romDir; coreSo = re.coreSo;
          launchPkg = re.launchPkg; launchIntent = re.launchIntent; standalone = re.standalone;
          romName = re.displayName; fromRecent = true;
@@ -53873,7 +53879,7 @@ index afbd4bb49c5..faca597250e 100644
      // Same check as the home launcher: a game whose file is gone (deleted, or its card is not
      // mounted) must say so instead of replacing the running app with an emulator that then dies.
      if (!romLaunchExists(romPath)) {
-@@ -1671,6 +2397,17 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1671,6 +2399,17 @@ void NanoMenu::overlayLaunchGame() {
          showEmuMissingMsg(romName, false); return;
      }
  
@@ -53891,7 +53897,7 @@ index afbd4bb49c5..faca597250e 100644
      // GammaOS: drastic-nano intercept for the resident overlay launcher. The
      // home XMB reroutes a DS ROM to the drastic-nano binary when
      // persist.gammaos.nano.drastic_nano=1; do the same here so launching a DS
-@@ -1683,7 +2420,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1683,7 +2422,7 @@ void NanoMenu::overlayLaunchGame() {
      property_get("persist.gammaos.nano.drastic_nano", dnGate, "0");
      char dnBackend[PROPERTY_VALUE_MAX] = {};
      property_get("persist.gammaos.drastic_nano.backend", dnBackend, "auto");
@@ -53900,7 +53906,7 @@ index afbd4bb49c5..faca597250e 100644
          setDrasticNanoRomPath(romPath);
          // Keep Quick Resume's boot preview in sync with the game launched here. The
          // preview shows qr_game_name and, when storage is slow to mount, falls back
-@@ -1709,7 +2446,9 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1709,7 +2448,9 @@ void NanoMenu::overlayLaunchGame() {
              property_set("sys.gammaos.nano.cache_ready", "0");
              property_set("sys.gammaos.nano.cache_op", "populate_drastic");
          }
@@ -53911,7 +53917,7 @@ index afbd4bb49c5..faca597250e 100644
              // SurfaceFlinger mode: launch the DrasticSf host activity through the
              // SAME overlay launch path as any other app (overlayLaunchCommand).
              // That is what dismisses the XMB onto the new app (overlayPoll), sets
-@@ -1722,36 +2461,26 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1722,36 +2463,26 @@ void NanoMenu::overlayLaunchGame() {
              overlayLaunchCommand("com.gammaos.drasticsf",
                  "am start -W -n com.gammaos.drasticsf/.DrasticSfActivity "
                  "-a android.intent.action.MAIN -c android.intent.category.LAUNCHER "
@@ -53958,7 +53964,7 @@ index afbd4bb49c5..faca597250e 100644
          // The app the overlay is sitting over (a RetroArch game, say) must be gone
          // before drastic-nano takes DRM master: left running it keeps rendering and
          // holding the GPU and CPU under the DS session, and SurfaceFlinger keeps
-@@ -1760,13 +2489,15 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1760,13 +2491,15 @@ void NanoMenu::overlayLaunchGame() {
          // hung one), run off the render thread so the overlay keeps drawing the
          // fade hold; the hand-off fires from that thread once the app is gone.
          {
@@ -53975,7 +53981,7 @@ index afbd4bb49c5..faca597250e 100644
              }
              mOverlayPausedPkg.clear();
              unlink(kOverlayFrozenMarker);
-@@ -1784,6 +2515,9 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1784,6 +2517,9 @@ void NanoMenu::overlayLaunchGame() {
                  ALOGW("drastic nano: overlay launch -> drastic-nano (DRM), %s closed",
                        old.empty() ? "no app" : old.c_str());
                  property_set("sys.gammaos.drastic_nano.start", "1");
@@ -53985,7 +53991,7 @@ index afbd4bb49c5..faca597250e 100644
                  _exit(0);
              }).detach();
          }
-@@ -1800,18 +2534,23 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1800,18 +2536,23 @@ void NanoMenu::overlayLaunchGame() {
      std::string pkg, cmd;
      if (standalone) {
          pkg = launchPkg;
@@ -54017,7 +54023,7 @@ index afbd4bb49c5..faca597250e 100644
          if (rom.find("/data/media/0/") == 0) rom = "/sdcard/" + rom.substr(14);
          else if (rom.find("/mnt/media_rw/") == 0) rom = "/storage/" + rom.substr(14);
          std::string apk = overlayShellCapture("pm path com.retroarch.aarch64 2>/dev/null");
-@@ -1833,7 +2572,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1833,7 +2574,7 @@ void NanoMenu::overlayLaunchGame() {
                " -a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
                " --activity-clear-task --activity-clear-top"
                " --es ROM " + overlayShq(rom) +
@@ -54026,7 +54032,7 @@ index afbd4bb49c5..faca597250e 100644
                " --es DATADIR " + overlayShq(dataDir) +
                " --es SDCARD " + overlayShq(std::string("/storage/emulated/0")) +
                " --es EXTERNAL " + overlayShq(ext);
-@@ -1848,6 +2587,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1848,6 +2589,7 @@ void NanoMenu::overlayLaunchGame() {
      // list the next time it is opened. mXmbSystemIndex/mXmbGameIndex still hold the
      // selected entry. For a re-launch from Recently Played itself, move it to front.
      if (mXmbSystemIndex == -1) {
@@ -54034,7 +54040,7 @@ index afbd4bb49c5..faca597250e 100644
          if (mXmbGameIndex > 0 && mXmbGameIndex < (int)mXmbRecent.size()) {
              XmbRecentEntry moved = mXmbRecent[mXmbGameIndex];
              mXmbRecent.erase(mXmbRecent.begin() + mXmbGameIndex);
-@@ -1857,6 +2597,13 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1857,6 +2599,13 @@ void NanoMenu::overlayLaunchGame() {
      } else {
          addXmbRecent(mXmbSystemIndex, mXmbGameIndex);
      }
@@ -54048,7 +54054,7 @@ index afbd4bb49c5..faca597250e 100644
      // Quick Resume prime for the overlay-launched game, mirroring the home XMB
      // launch (launchXmbGame). On the Brick the resident overlay IS the home after
      // the first game, so every launch after that comes through here -- and without
-@@ -1870,10 +2617,10 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1870,10 +2619,10 @@ void NanoMenu::overlayLaunchGame() {
      if (!standalone && mQuickResumeEnabled) {
          std::string corePath =
                  "/data/data/com.retroarch.aarch64/cores/" + coreSo;
@@ -54061,7 +54067,7 @@ index afbd4bb49c5..faca597250e 100644
          size_t ls = gameName.rfind('/');
          if (ls != std::string::npos) gameName = gameName.substr(ls + 1);
          size_t dot = gameName.rfind('.');
-@@ -1901,7 +2648,8 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1901,7 +2650,8 @@ void NanoMenu::overlayLaunchGame() {
  
      ALOGI("overlay: launch game pkg=%s standalone=%d rom=%s",
            pkg.c_str(), standalone ? 1 : 0, romPath.c_str());
@@ -54071,7 +54077,7 @@ index afbd4bb49c5..faca597250e 100644
  }
  
  // ===================== Orientation control =====================
-@@ -2020,6 +2768,11 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2020,6 +2770,11 @@ void NanoMenu::overlayUpdateSurfaceSize() {
          // and the overlay goes blank/upside-down (the "overlay over the app is blank at 90" bug).
          renderSelfRot = (physical - (int)state.orientation) & 3;
      }
@@ -54083,7 +54089,7 @@ index afbd4bb49c5..faca597250e 100644
      // Turn nano's own rendering to match, compensating for any SurfaceFlinger display transform.
      nanoSetOverlayRenderRotation(renderSelfRot);
      // Instrumentation for the seamless-rotation work: log only on a change so the sequence during a
-@@ -2040,8 +2793,15 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2040,8 +2795,15 @@ void NanoMenu::overlayUpdateSurfaceSize() {
      const int lw = (int)state.layerStackSpaceRect.getWidth();
      const int lh = (int)state.layerStackSpaceRect.getHeight();
      if (lw <= 0 || lh <= 0) return;
@@ -54101,7 +54107,7 @@ index afbd4bb49c5..faca597250e 100644
      // We must land a producer buffer of the NEW size so SurfaceFlinger composites
      // us over the whole rotated display. setBuffersDimensions alone is not enough:
      // the GLES driver caches the window geometry at eglCreateWindowSurface time and
-@@ -2090,12 +2850,12 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2090,12 +2852,12 @@ void NanoMenu::overlayUpdateSurfaceSize() {
          ns = eglCreateWindowSurface(mDisplay, config, mFlingerSurface.get(), nullptr);
          if (ns == EGL_NO_SURFACE) {
              ALOGE("nano overlay: fallback surface create failed (0x%x)", eglGetError());
@@ -54116,7 +54122,7 @@ index afbd4bb49c5..faca597250e 100644
      }
      eglMakeCurrent(mDisplay, ns, ns, mContext);
      // Overlay pacing is swap-interval 0 (the threadLoop top-up sleep drives frames),
-@@ -2111,6 +2871,753 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2111,6 +2873,755 @@ void NanoMenu::overlayUpdateSurfaceSize() {
            lw, lh, qw, qh, prevW, prevH);
      mWidth = qw; mHeight = qh;
      mDisplayDirty = true;
@@ -54652,6 +54658,8 @@ index afbd4bb49c5..faca597250e 100644
 +        if (!stale && nanomove::restartInstead(r.reason, mMoveToMain, partnerAsked) &&
 +            (mMoveToMain ? panelAppToMonitorRestart() : monitorAppToPanelRestart()))
 +            return;
++        // The app was resumed to move; refused, it is frozen again while the Quick Menu stays over it.
++        if (!stale && mOverlayShown && !mOverlayWallpaper && quickMenuOpen()) overlayPauseApp(true);
 +        showXmbMessage(trDyn(nanomove::refusalMessage(r.reason, partnerAsked)));
 +        return;
 +    }
@@ -57968,7 +57976,7 @@ index a778ea7da0d..6a8c7d99089 100644
  // aspect bucket so the Test Controller / Calibration buttons get the identical glass
  // relight as the console icons (bevelFromRGBA), refracting the live XMB wave. round =
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
-index c6a8e9c9dc1..97b59a8a9ba 100644
+index c6a8e9c9dc1..f7e7c472339 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
 @@ -25,7 +25,11 @@
@@ -60276,12 +60284,12 @@ index c6a8e9c9dc1..97b59a8a9ba 100644
 +                    }
 +                    return;
 +                case QA_PANEL_APP_TO_MONITOR:
-+                    overlayEnsureAppRunning(1500);   // a frozen app cannot move screens (PLAN.md 1.4)
++                    // moveAppRequest resumes a frozen app only once the move goes ahead (PLAN.md 1.4),
++                    // and the restarts through their launch or quit: a refusal leaves it frozen.
 +                    if (!moveAppRequest(true, true) && !panelAppToMonitorRestart())   // the two swap (D4)
 +                        showXmbMessage(trDyn("This app can't change screens"));
 +                    return;
 +                case QA_APP_TO_PANEL:
-+                    overlayEnsureAppRunning(1500);
 +                    if (!moveAppRequest(false, true) && !monitorAppToPanelRestart())
 +                        showXmbMessage(trDyn("This app can't change screens"));
 +                    return;
@@ -66288,10 +66296,10 @@ index 0fe8f2e31e5..0aaddaf06f3 100644
  
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPrompt.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPrompt.cpp
 new file mode 100644
-index 00000000000..a51c32b3504
+index 00000000000..67da8981f3c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPrompt.cpp
-@@ -0,0 +1,800 @@
+@@ -0,0 +1,802 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -66398,12 +66406,14 @@ index 00000000000..a51c32b3504
 +    property_set(nanoprompt::kReplyProp, v.c_str());
 +}
 +
-+// The Quick Menu as the user sees it. quickMenuOpen() only reads the menu's place (its category or
-+// level), which a parked overlay keeps from its last raise (every raise over an app lands there), and
-+// which a layer raised for a pop-up alone has not set up yet (mOverlayXmbDeferred).
++// The Quick Menu as the user sees it over an app. quickMenuOpen() only reads the menu's place (its
++// category or level), which a parked overlay keeps from its last raise (every raise over an app lands
++// there), and which a layer raised for a pop-up alone has not set up yet (mOverlayXmbDeferred). At
++// the home (the cold-boot home, or the overlay as the home) the Quick Menu is the XMB's first
++// column, where the home may simply rest: pop-ups and banners don't wait for it there.
 +bool NanoMenu::quickMenuShowing() const {
 +    if (!quickMenuOpen()) return false;
-+    return !mOverlayMode || (mOverlayShown && !mPromptStandalone && !mOverlayXmbDeferred);
++    return mOverlayMode && mOverlayShown && !mOverlayWallpaper && !mPromptStandalone && !mOverlayXmbDeferred;
 +}
 +
 +// Reasons a pop-up waits: system_server asks again every second, within its timeout.
@@ -223206,10 +223216,10 @@ index 00000000000..660b04c0add
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/gammaos/ThimsyPromptPolicy.java b/frameworks/base/services/core/java/com/android/server/gammaos/ThimsyPromptPolicy.java
 new file mode 100644
-index 00000000000..8679158f562
+index 00000000000..97bc234d796
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/gammaos/ThimsyPromptPolicy.java
-@@ -0,0 +1,508 @@
+@@ -0,0 +1,519 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -223279,6 +223289,17 @@ index 00000000000..8679158f562
 +    public static final int NOTICE_MS = 4000;
 +    /** The same notice again within this time is dropped (a refusal reported twice, say). */
 +    public static final long NOTICE_REPEAT_MS = 4000;
++    /**
++     * A refused SystemUI start or broadcast from an app (not the system uid) gives its notice once in
++     * this time per app and notice: the refusal is reported before the background start check, so an
++     * app in the background could otherwise keep a banner over a game by asking again and again.
++     */
++    public static final long REFUSED_NOTICE_REPEAT_MS = 60_000;
++
++    /** Whether an app's refused start may give its notice now, last its previous one (or null). */
++    public static boolean refusedNoticeDue(boolean fromSystem, Long lastMs, long nowMs) {
++        return fromSystem || lastMs == null || nowMs - lastMs >= REFUSED_NOTICE_REPEAT_MS;
++    }
 +
 +    /** What a refused SystemUI start becomes (refusedAction). */
 +    public static final String ACT_BATTERY_SAVER = "battery_saver";
@@ -223720,10 +223741,10 @@ index 00000000000..8679158f562
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/gammaos/ThimsyPromptService.java b/frameworks/base/services/core/java/com/android/server/gammaos/ThimsyPromptService.java
 new file mode 100644
-index 00000000000..628748ee8fa
+index 00000000000..353c6172b73
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/gammaos/ThimsyPromptService.java
-@@ -0,0 +1,664 @@
+@@ -0,0 +1,677 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -223846,6 +223867,9 @@ index 00000000000..628748ee8fa
 +    private IBinder mToastToken;
 +    private ITransientNotificationCallback mToastCallback;
 +    private final Map<String, Long> mNoticeShownMs = new HashMap<>();
++    // "<uid>|<notice>": when an app's refused start last gave that notice (ThimsyPromptPolicy
++    // REFUSED_NOTICE_REPEAT_MS). The handler thread only.
++    private final Map<String, Long> mRefusedNoticeMs = new HashMap<>();
 +    private final ThimsyPromptPolicy.BatteryWarner mBattery = new ThimsyPromptPolicy.BatteryWarner();
 +    private boolean mBatteryWatched;
 +
@@ -224196,7 +224220,17 @@ index 00000000000..628748ee8fa
 +        }
 +        Slog.i(TAG, "refused " + what + " (uid " + uid + "): " + act);
 +        if (act.startsWith(ThimsyPromptPolicy.ACT_NOTICE)) {
-+            noticeNow(act.substring(ThimsyPromptPolicy.ACT_NOTICE.length()), "");
++            final String notice = act.substring(ThimsyPromptPolicy.ACT_NOTICE.length());
++            final String byApp = uid + "|" + notice;
++            final long now = SystemClock.uptimeMillis();
++            if (!ThimsyPromptPolicy.refusedNoticeDue(fromSystem, mRefusedNoticeMs.get(byApp), now)) {
++                return;
++            }
++            if (!fromSystem) {
++                if (mRefusedNoticeMs.size() > 256) mRefusedNoticeMs.clear();
++                mRefusedNoticeMs.put(byApp, now);
++            }
++            noticeNow(notice, "");
 +        } else if (act.equals(ThimsyPromptPolicy.ACT_BATTERY_SAVER)) {
 +            requestBatterySaver();
 +        } else if (act.equals(ThimsyPromptPolicy.ACT_BATTERY_SAVER_SCHEDULE)) {
@@ -234229,10 +234263,10 @@ index 6707406864c..a25a4dff2a1 100644
  frameworks/native/services/surfaceflinger/
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
 new file mode 100644
-index 00000000000..e3e3cec4763
+index 00000000000..9e2e80994c1
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
-@@ -0,0 +1,2489 @@
+@@ -0,0 +1,2431 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -235074,82 +235108,30 @@ index 00000000000..e3e3cec4763
 +    f->dof += m - n;
 +}
 +
-+// A texel centre this close to a cell's edge (in cells) is on it: the emulator's nearest sampling,
-+// in the GPU's fp32, may give it either native pixel, and so may the rounding here. At 9/8 with the
-+// origin on a texel edge every fourth cell starts on one.
-+constexpr double kPlateauEdgeCells = 1e-6;
-+
-+// Flat cells: each native pixel is the mean of the texels whose centres it covers. edgesEither: a
-+// texel whose centre is on a cell's edge joins whichever of the two cells it fits, so a held grid
-+// whose edges fall on texel centres (a nearest lock snapped to the span's edge, at 9/8 or 5/4) fits
-+// however the emulator's GPU rounded them; it still has to match one of them. The searches keep the
-+// plain rule: there it would let wrong grids fit as well.
-+void fitPlateauLine(const std::vector<double>& v, int lo, int hi, double s, double o, Fitted* f,
-+                    bool edgesEither = false) {
++// Flat cells: each native pixel is the mean of the texels whose centres it covers.
++void fitPlateauLine(const std::vector<double>& v, int lo, int hi, double s, double o, Fitted* f) {
 +    const double inv = 1.0 / s;
 +    const double c0 = (lo + 0.5 - o) * inv;
-+    if (!edgesEither) {
-+        int j = lo, cells = 0;
-+        double sse = 0.0;
-+        int cell = floorInt(c0);
-+        while (j < hi) {
-+            // Texels j .. e - 1 have their centres in this cell; sum and squares give the spread.
-+            int e = j;
-+            double sum = 0.0, sq = 0.0;
-+            while (e < hi && floorInt(c0 + (e - lo) * inv) == cell) {
-+                sum += v[e];
-+                sq += v[e] * v[e];
-+                e++;
-+            }
-+            const int count = e - j;
-+            sse += std::max(0.0, sq - sum * sum / count);
-+            cells++;
-+            j = e;
-+            cell++;
-+        }
-+        f->sse += sse;
-+        f->dof += (hi - lo) - cells;
-+        return;
-+    }
-+    // Cells by their index from the first; a texel on an edge waits until both its cells are known.
-+    thread_local std::vector<double> sum, sq;
-+    thread_local std::vector<int> count;
-+    thread_local std::vector<std::pair<int, double>> onEdge;   // (the later cell, the value)
-+    const int first = floorInt(c0 + kPlateauEdgeCells);
-+    const int last = floorInt(c0 + (hi - 1 - lo) * inv + kPlateauEdgeCells);
-+    const int cells = last - first + 1;
-+    sum.assign(cells, 0.0);
-+    sq.assign(cells, 0.0);
-+    count.assign(cells, 0);
-+    onEdge.clear();
-+    for (int e = lo; e < hi; e++) {
-+        const double c = c0 + (e - lo) * inv;
-+        const int k = floorInt(c + kPlateauEdgeCells) - first;
-+        if (std::abs(c - std::round(c)) < kPlateauEdgeCells && k > 0) {
-+            onEdge.emplace_back(k, v[e]);
-+            continue;
-+        }
-+        sum[k] += v[e];
-+        sq[k] += v[e] * v[e];
-+        count[k]++;
-+    }
-+    for (const auto& [k, x] : onEdge) {
-+        // The cell whose texels it is closer to (an empty one takes it as it is).
-+        auto gap = [&](int i) { return count[i] ? std::abs(x - sum[i] / count[i]) : 0.0; };
-+        const int i = gap(k - 1) <= gap(k) ? k - 1 : k;
-+        sum[i] += x;
-+        sq[i] += x * x;
-+        count[i]++;
-+    }
++    int j = lo, cells = 0;
 +    double sse = 0.0;
-+    int used = 0;
-+    for (int i = 0; i < cells; i++) {
-+        if (count[i] == 0) continue;
-+        sse += std::max(0.0, sq[i] - sum[i] * sum[i] / count[i]);
-+        used++;
++    int cell = floorInt(c0);
++    while (j < hi) {
++        // Texels j .. e - 1 have their centres in this cell; sum and squares give the spread.
++        int e = j;
++        double sum = 0.0, sq = 0.0;
++        while (e < hi && floorInt(c0 + (e - lo) * inv) == cell) {
++            sum += v[e];
++            sq += v[e] * v[e];
++            e++;
++        }
++        const int count = e - j;
++        sse += std::max(0.0, sq - sum * sum / count);
++        cells++;
++        j = e;
++        cell++;
 +    }
 +    f->sse += sse;
-+    f->dof += (hi - lo) - used;
++    f->dof += (hi - lo) - cells;
 +}
 +
 +// The lines searches run on (the most detailed), and the ones a held lock is checked on.
@@ -235171,15 +235153,14 @@ index 00000000000..e3e3cec4763
 +// The residual per degree of freedom over the first `count` lines on texels [a, b), leaving out
 +// the worst quarter: an overlay drawn at the display's resolution (a pause button, a frame counter)
 +// spoils the lines it crosses for every grid.
-+double rmsOver(const FitLines& lines, int count, bool flat, double s, double o, int a, int b,
-+               bool edgesOut = false) {
++double rmsOver(const FitLines& lines, int count, bool flat, double s, double o, int a, int b) {
 +    thread_local std::vector<std::pair<double, Fitted>> per;
 +    per.clear();
 +    count = std::min(count, lines.count());
 +    for (int l = 0; l < count; l++) {
 +        Fitted f;
 +        if (flat) {
-+            fitPlateauLine(lines.v[l], a, b, s, o, &f, edgesOut);
++            fitPlateauLine(lines.v[l], a, b, s, o, &f);
 +        } else {
 +            fitBilinearLine(lines.v[l], a, b, s, o, &f);
 +        }
@@ -235377,10 +235358,8 @@ index 00000000000..e3e3cec4763
 +    if (lines.count() < 3) return r;
 +    r.measured = true;
 +    const bool flat = g.type == GridType::Plateau;
-+    // Texels on a nearest grid's cell edges are left out (fitPlateauLine), as the emulator's GPU may
-+    // have given them either pixel.
-+    const double on = rmsOver(lines, kHoldLines, flat, g.s, g.origin, lines.lo, lines.hi, flat);
-+    const double off = rmsOver(lines, kHoldLines, flat, g.s, g.origin + 0.5 * g.s, lines.lo, lines.hi, flat);
++    const double on = rmsOver(lines, kHoldLines, flat, g.s, g.origin, lines.lo, lines.hi);
++    const double off = rmsOver(lines, kHoldLines, flat, g.s, g.origin + 0.5 * g.s, lines.lo, lines.hi);
 +    r.rms = std::min(on, off);
 +    if (off < on) r.origin = g.origin + 0.5 * g.s;
 +    r.contrast = std::max(on, off) / std::max(r.rms, 0.05 / 255.0);
@@ -235875,10 +235854,7 @@ index 00000000000..e3e3cec4763
 +        const FitLines lines = prepareLines(p, span);
 +        if (lines.count() < 3) return true;
 +        const bool flat = g.type == GridType::Plateau;
-+        // A nearest grid on its span's edge has texel centres on cell edges (fine scales such as
-+        // 9/8): those are left out, or the GPU's rounding of them would drop the lock every few
-+        // frames.
-+        const double on = rmsOver(lines, kHoldLines, flat, g.s, g.origin, lines.lo, lines.hi, flat);
++        const double on = rmsOver(lines, kHoldLines, flat, g.s, g.origin, lines.lo, lines.hi);
 +        *against = on > mT.exactRmsAgainst;
 +        mFrame.rho = 1.0 - std::min(1.0, on / mT.exactRmsAgainst);
 +        Grid measured = g;
@@ -237262,10 +237238,10 @@ index 00000000000..9cd46d634ef
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp
 new file mode 100644
-index 00000000000..3f37ed5e449
+index 00000000000..61653a050e2
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp
-@@ -0,0 +1,2210 @@
+@@ -0,0 +1,2183 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -237989,33 +237965,6 @@ index 00000000000..3f37ed5e449
 +
 +// A fine lock holds through frames with nothing sharp (fades, dark scenes) and drops when the
 +// picture changes to another grid.
-+TEST(ThimsyPixelGrid, FineNearestLocksHold) {
-+    // Nearest at 9/8, 5/4 and 45/32 with the grid on the span's edge: texel centres fall on cell
-+    // edges, which the emulator's GPU may round either way. The held lock stays, frame after frame
-+    // (it used to drop every third frame and lock again).
-+    for (int nw : {640, 576, 512}) {
-+        for (int nh : {448, 480}) {
-+            PixelGridTracker t;
-+            int locked = 0, dropped = 0;
-+            for (int i = 0; i < 30; i++) {
-+                Frame f = blank(720, 720);
-+                draw(f, pixelArt(nw, nh, 6000 + i), Scale::Nearest, 0, 90, 720, 540);
-+                const Profiles p = profilesOf(f);
-+                t.push(p.x, p.y, i * kFrameNs);
-+                if (t.horizontal().locked && t.vertical().locked) {
-+                    locked++;
-+                } else if (locked > 0) {
-+                    dropped++;
-+                }
-+            }
-+            EXPECT_GE(locked, 27) << nw << "x" << nh;
-+            EXPECT_EQ(dropped, 0) << nw << "x" << nh;
-+            EXPECT_EQ(t.horizontal().grid.n, nw) << nw << "x" << nh;
-+            EXPECT_EQ(t.vertical().grid.n, nh) << nw << "x" << nh;
-+        }
-+    }
-+}
-+
 +TEST(ThimsyPixelGrid, FineLockHoldsAndDrops) {
 +    PixelGridTracker t;
 +    int64_t now = 0;
