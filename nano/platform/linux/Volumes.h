@@ -35,6 +35,12 @@
 // still works). "fs_error" is a drive whose filesystem went read-only by itself (ext4 errors):
 // read-only, nothing to ask. The shared prompt that asks the user, and the nanoplat call it will
 // use, come with that prompt.
+//
+// The card emulator files are kept on (W37-storage): rawRoot(id) is the drive's own mount, its
+// listed path (/storage/<id>; /mnt/media_rw/<id> only links there); rawMounted(id) is the drive in
+// use as above; slotVolumePresent() is an "sd" drive being checked, or listed mounted before its
+// folder is a mount, so a launch waits for a card that is on its way; directMountOk() is false, as
+// /storage/<id> has no FUSE layer to skip. Nothing here opens a block device (decision I40).
 #pragma once
 
 #include <functional>

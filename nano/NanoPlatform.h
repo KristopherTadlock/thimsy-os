@@ -173,7 +173,7 @@ class Audio {
 // --- Volumes (G7-volumes) -------------------------------------------------------------------------
 // The removable volumes, a microSD card or a USB drive, as apps see them: /storage/<id>. What
 // NanoSdMove.cpp's and NanoEsdeStore.cpp's /storage and /mnt/media_rw scans asked the filesystem,
-// moved behind one interface. Any thread. Every call may touch the filesystem (on Linux it also
+// and NanoSdMove.cpp's card probes (W37-storage), moved behind one interface. Any thread. Every call may touch the filesystem (on Linux it also
 // reads /run/thimsy/volumes.json when the session has changed it), so none is for a frame's hot path.
 class Volumes {
  public:
@@ -192,11 +192,32 @@ class Volumes {
     // /storage/<id><rel> for each removable volume but `vol` where that is a folder Nano can write
     // to, in no set order (NanoMenu::esdeStoreFollowCard: the ES-DE folder on another card).
     virtual std::vector<std::string> writableFolders(const std::string& vol, const std::string& rel) = 0;
+
+    // The card emulator files are kept on (NanoSdMove.cpp's sdDirectOk, sdRawMounted,
+    // sdSlotVolumeThere and emuCardWaiting; W37-storage). `id` is a volume id the caller checked
+    // (no '/', not "." or ".."). None of these opens a block device (decision I40).
+    //
+    // The folder volume `id` itself is mounted on, under what apps see at /storage/<id>: the
+    // firmware's /mnt/media_rw/<id> (MediaProvider's FUSE view sits on top of it); on Linux
+    // /storage/<id>, the drive's own mount (/mnt/media_rw/<id> only links there).
+    virtual std::string rawRoot(const std::string& id) = 0;
+    // Volume `id` is mounted on rawRoot(id): not just its folder, made ready before the check.
+    virtual bool rawMounted(const std::string& id) = 0;
+    // A microSD card is in the slot and its volume is on the way, so a launch that needs a card
+    // not mounted yet is worth a wait. The firmware: vold's public node of an MMC disk is there.
+    // Linux: a drive of kind "sd" is being checked, or is listed mounted before its mount shows.
+    virtual bool slotVolumePresent() = 0;
+    // Links to volume `id`'s folders may name rawRoot(id) instead of /storage/<id> for the shipped
+    // emulators. The firmware: the card's own mount is group sdcard_rw with group rwx and SELinux
+    // is not enforcing, so the emulators skip the slow FUSE layer. Linux: false; /storage/<id> is
+    // the drive's own mount already, with no FUSE layer.
+    virtual bool directMountOk(const std::string& id) = 0;
 };
 
 // --- Power (G7-power) ----------------------------------------------------------------------------
 // The battery, the platform's half of the brightness, and the power actions: what NanoMenuSystem.cpp
-// asked Android's health and lights HALs, Settings and init for. The firmware's is that code, moved
+// asked Android's health and lights HALs, Settings and init for, and NanoMenuMtp.cpp's charger reads
+// (W37-storage). The firmware's is that code, moved
 // (platform/firmware/Power.cpp); Linux reads /sys/class/power_supply and asks thimsy-session to
 // reboot or power off (platform/linux/Power.cpp); the host's records (platform/host/FakePower.cpp).
 // The backlight nodes themselves are not here: NanoBacklight.h (shared with drastic-nano) drives
@@ -228,6 +249,24 @@ class Power {
     // is "reboot" or "shutdown" (also "recovery", "safemode" and "android", which only the firmware
     // has). Returns at once; the platform carries it out.
     virtual void powerAction(const char* action) = 0;
+
+    // The chargers, as NanoMenuMtp.cpp reads them (W37-storage). Small sysfs reads: any thread, no
+    // wait; the USB-C and dock looks call them about once a second.
+    struct Supplies {
+        bool usbOnline = false;      // a computer's USB port powers the device
+        bool acOnline = false;       // a wall charger does
+        bool capacityKnown = false;  // the battery's charge was read
+        int capacity = 0;            // that charge, in percent
+    };
+    // The USB-C view's reads (typecTick): the firmware's power_supply usb/online, ac/online and
+    // battery/capacity; Linux's mainline supplies by type (platform/linux/Power.h).
+    virtual Supplies supplies() = 0;
+    // A computer's USB port powers the device: mtpUsbOnline's first look (its fallback, the gadget
+    // controller's state, stays in NanoMenuMtp.cpp).
+    virtual bool usbOnline() = 0;
+    // Outside power, a charger's or a dock's (externalPowerNow): the battery is charging, full or
+    // held at a charge limit, or a charger is online.
+    virtual bool externalPower() = 0;
 };
 // --- end Power -----------------------------------------------------------------------------------
 

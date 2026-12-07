@@ -26,10 +26,10 @@ from nanotree.ratchets import _read, lex, shared_sources  # noqa: E402
 NANO = os.path.join(ROOT, "nano")
 TABLE = os.path.join(TOOL_DIR, "path-roots.json")
 LINKS_SCRIPT = os.path.join(ROOT, "linux", "board", "common", "post-build.d", "10-android-links.sh")
-# Shared files that name a raw block device (B.5, "Raw block devices"): reviewed. NanoSdMove.cpp
-# (nano-144, W34) only lists the names in /dev/block/vold (public:<major>,<minor>) and reads sysfs; it
-# opens no block node, and the Linux root has no /dev/block, so its card wait finds nothing there.
-BLOCK_DEVICE_FILES = ["NanoScreenCal.cpp", "NanoSdMove.cpp"]
+# Shared files that name a raw block device (B.5, "Raw block devices"): reviewed. NanoSdMove.cpp left
+# the list at W37-storage: its /dev/block/vold listing (nano-144's card wait) moved to the firmware's
+# Volumes::slotVolumePresent, and Linux answers from volumes.json.
+BLOCK_DEVICE_FILES = ["NanoScreenCal.cpp"]
 BLOCK_DEVICE = re.compile(r"(?<!/sys)/dev/block|mmcblk")   # not sysfs's /sys/dev/block
 
 

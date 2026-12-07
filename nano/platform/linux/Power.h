@@ -30,6 +30,14 @@
 // - powerAction: a thimsy-session request (linux/docs/session.md): "reboot" -> reboot, "shutdown"
 //   -> poweroff, through controlkeys::sessionRequest, the sequence every request of Nano's shares.
 //   "recovery", "safemode" and "android" have no Linux meaning: logged and ignored.
+// - supplies, usbOnline, externalPower (NanoMenuMtp.cpp's charger reads, W37-storage): the mainline
+//   supplies by type, not the firmware's fixed usb, ac and battery nodes. A supply of type "Mains"
+//   that is online is a wall charger. One of type "USB" (or an old kernel's "USB_*" types) that is
+//   online is a computer's port when its usb_type picks SDP, CDP or ACA, or picks nothing (a cable
+//   that may be a computer: a charger such as RK817's that types no cable reads so), and a wall
+//   charger when it picks DCP, a Type-C or PD charger, or Apple's.
+//   The capacity is readBattery's. Outside power: the battery's status is "Charging", "Full" or "Not
+//   charging", or any supply that is not a battery is online.
 #pragma once
 
 #include <functional>
@@ -50,6 +58,22 @@ struct BatteryReading {
 
 // The battery under `root` + /sys/class/power_supply ("" on the device; a fake tree in tests).
 BatteryReading readBattery(const std::string& root);
+
+// What an online charger supply is: a computer's port, a wall charger, or neither (a battery, or a
+// type Nano does not know, such as "Wireless").
+enum class ChargerKind { None, Computer, Wall };
+
+// `type` is the supply's type attribute, `usbType` its usb_type attribute ("" when it has none), as
+// read: the kernel marks the chosen value in brackets ("Unknown [SDP] DCP CDP").
+ChargerKind chargerKind(const std::string& type, const std::string& usbType);
+
+struct SupplyReading {
+    nanoplat::Power::Supplies supplies;
+    bool externalPower = false;
+};
+
+// The chargers and the battery under `root` + /sys/class/power_supply.
+SupplyReading readSupplies(const std::string& root);
 
 // The thimsy-session verb for prepareShutdown's `action`, or "" when Linux has none.
 std::string sessionVerbFor(const std::string& action);

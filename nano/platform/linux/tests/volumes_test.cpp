@@ -479,3 +479,68 @@ TEST_F(VolumesTest, DeclinedAndBrokenDrivesAreNotWritable) {
         EXPECT_TRUE(v->present("0b1c2d3e-0000-4000-8000-00000000abcd")) << o;   // in, readable
     }
 }
+
+// --- The card emulator files are kept on (W37-storage) --------------------------------------------
+
+// emuCardWaiting's probes: the drive's own mount is its listed path, it counts as mounted only while
+// it is in use, and a launch waits only for an "sd" drive that is on its way.
+TEST_F(VolumesTest, TheCardProbes) {
+    const std::string card = drive("AAAA-0001"), usb = drive("0000-0002"), late = drive("BBBB-0003");
+    mounts.erase(late);   // listed mounted, but its folder is not a mount yet
+    auto v = make();
+    publish({});
+    EXPECT_EQ(v->rawRoot("AAAA-0001"), storage + "/AAAA-0001");   // not listed: /storage/<id>
+    EXPECT_FALSE(v->rawMounted("AAAA-0001"));
+    EXPECT_FALSE(v->slotVolumePresent());   // before the first scan nothing is listed: no wait
+
+    publish({entry("AAAA-0001", "checking", card, "sd"), entry("0000-0002", "mounted", usb, "usb")});
+    EXPECT_EQ(v->rawRoot("AAAA-0001"), card);
+    EXPECT_FALSE(v->rawMounted("AAAA-0001"));
+    EXPECT_TRUE(v->rawMounted("0000-0002"));
+    EXPECT_TRUE(v->slotVolumePresent());    // the card is being checked: worth a wait
+
+    publish({entry("AAAA-0001", "mounted", card, "sd"), entry("0000-0002", "mounted", usb, "usb")});
+    EXPECT_TRUE(v->rawMounted("AAAA-0001"));
+    EXPECT_FALSE(v->slotVolumePresent());   // mounted: nothing left on its way
+
+    publish({entry("BBBB-0003", "mounted", late, "sd")});
+    EXPECT_FALSE(v->rawMounted("BBBB-0003"));
+    EXPECT_TRUE(v->slotVolumePresent());    // listed mounted before its mount shows
+    EXPECT_FALSE(v->rawMounted("AAAA-0001"));   // pulled: no longer listed
+
+    // A USB drive on its way, or a card that will not mount by itself, is no reason to wait.
+    for (const char* state : {"ejected", "check_failed", "mount_failed", "unsupported", "no_id", "duplicate"}) {
+        publish({entry("AAAA-0001", state, card, "sd"), entry("0000-0002", "checking", usb, "usb")});
+        EXPECT_FALSE(v->slotVolumePresent()) << state;
+        EXPECT_FALSE(v->rawMounted("AAAA-0001")) << state;
+    }
+    EXPECT_FALSE(v->rawMounted(""));
+}
+
+// Linux has no FUSE layer under /storage: links to a card's folders always name /storage/<id>.
+TEST_F(VolumesTest, NoDirectMount) {
+    const std::string card = drive("AAAA-0001");
+    auto v = make();
+    publish({entry("AAAA-0001", "mounted", card, "sd")});
+    EXPECT_FALSE(v->directMountOk("AAAA-0001"));
+    EXPECT_FALSE(v->directMountOk("CCCC-0009"));
+}
+
+// The session's E2E files: the boot card's games drive being checked is worth a wait, mounted it is
+// the card's own mount, pulled it is neither.
+TEST_F(VolumesTest, TheSessionsOwnFilesForTheCardWait) {
+    mounts = {"/storage/9602-C755", "/storage/1234-ABCD"};
+    auto v = make();
+    auto load = [&](const char* name) {
+        writeText(file, compat_test::readFile(std::string(PLAT_TEST_DATA_DIR) + "/" + name));
+        property_set("sys.thimsy.volumes.serial", std::to_string(++serial).c_str());
+    };
+    load("volumes-e2e-02-games-checking.json");
+    EXPECT_FALSE(v->rawMounted("9602-C755"));
+    EXPECT_TRUE(v->slotVolumePresent());
+    load("volumes-e2e-03-games-mounted.json");
+    EXPECT_TRUE(v->rawMounted("9602-C755"));
+    EXPECT_EQ(v->rawRoot("9602-C755"), "/storage/9602-C755");
+    load("volumes-e2e-05-pulled.json");
+    EXPECT_FALSE(v->rawMounted("9602-C755"));
+}

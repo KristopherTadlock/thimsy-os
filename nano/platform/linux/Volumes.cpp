@@ -154,6 +154,35 @@ class LinuxVolumes : public nanoplat::Volumes {
         return found;
     }
 
+    // The drive's own mount: its listed path, else /storage/<id>. /mnt/media_rw/<id> is only the
+    // session's link to it (linux/docs/session.md, "media_rw").
+    std::string rawRoot(const std::string& id) override {
+        for (const VolumeEntry& v : snapshot())
+            if (v.id == id && !v.path.empty()) return v.path;
+        return opt_.storageDir + "/" + id;
+    }
+
+    // Listed "mounted" and its folder really is a mount (inUse): what Android's raw-mount check asks.
+    bool rawMounted(const std::string& id) override {
+        if (id.empty()) return false;
+        for (const VolumeEntry& v : snapshot())
+            if (v.id == id) return inUse(v);
+        return false;
+    }
+
+    // A card in a microSD slot that may still mount: being checked, or listed mounted while its
+    // folder is not a mount yet. A drive that failed, was ejected or is a clone will not mount by
+    // itself, and before the session's first scan nothing is listed: no wait then, as on Android
+    // before vold makes its node.
+    bool slotVolumePresent() override {
+        for (const VolumeEntry& v : snapshot())
+            if (v.kind == "sd" && (v.state == "checking" || (v.state == "mounted" && !inUse(v)))) return true;
+        return false;
+    }
+
+    // No FUSE layer to skip: /storage/<id> is the drive's own mount, so links keep naming it.
+    bool directMountOk(const std::string& /*id*/) override { return false; }
+
  private:
     bool inUse(const VolumeEntry& v) const {
         return v.state == "mounted" && !v.id.empty() && !v.path.empty() && opt_.isMount(v.path);

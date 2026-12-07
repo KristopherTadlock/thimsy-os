@@ -21,6 +21,7 @@ REL_PMS = "frameworks/base/services/core/java/com/android/server/power/PowerMana
 REL_TYPEC = "frameworks/base/cmds/gammaos-nano/NanoTypec.cpp"
 REL_TYPEC_H = "frameworks/base/cmds/gammaos-nano/NanoTypec.h"
 REL_TICK = "frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp"
+REL_POWER = "frameworks/base/cmds/gammaos-nano/platform/firmware/Power.cpp"
 REL_README = "frameworks/base/cmds/gammaos-nano/test/README.md"
 
 
@@ -100,13 +101,21 @@ class PlugWake(util.TestCase):
         self.assertIn('v.pd == "no" && v.batteryFull && v.acOnline) {', typec)
         self.assertNotIn('v.opMode == "default"', typec)
         tick = monaudio.added(self.sections[REL_TICK])
-        self.assertIn('v.acOnline = readSmallFile("/sys/class/power_supply/ac/online", s) && s == "1";', tick)
-        self.assertIn("v.batteryFull = atoi(s.c_str()) >= typec::kFullPercent;", tick)
+        # The charger reads are the platform's since W37-storage (nanoplat::Power::supplies): the
+        # firmware's are NanoMenuMtp.cpp's lines, moved.
+        self.assertIn("const nanoplat::Power::Supplies supply = nanoplat::get().power->supplies();", tick)
+        self.assertIn("v.acOnline = supply.acOnline;", tick)
+        self.assertIn("v.batteryFull = supply.capacity >= typec::kFullPercent;", tick)
+        power = arrangement.shipped_text(self.patch, REL_POWER)
+        self.assertIsNotNone(power)
+        self.assertIn('v.acOnline = readSmallFile("/sys/class/power_supply/ac/online", s) && s == "1";', power)
+        self.assertIn('if (readSmallFile("/sys/class/power_supply/battery/capacity", s)) {', power)
+        self.assertIn("v.capacity = atoi(s.c_str());", power)
         self.assertIn('property_get("sys.gammaos.nano.screenoff", off, "0");', tick)
         self.assertIn('property_get("sys.screen.state", screen, "on");', tick)
         self.assertIn("v.asleep = off[0] == '1' || strcmp(screen, \"off\") == 0;", tick)
         # The low-battery guard stays as it was.
-        self.assertIn("v.batteryLow = atoi(s.c_str()) < 10;", tick)
+        self.assertIn("v.batteryLow = supply.capacity < 10;", tick)
 
     def test_readme_has_the_command(self):
         readme = monaudio.added(self.sections[REL_README])

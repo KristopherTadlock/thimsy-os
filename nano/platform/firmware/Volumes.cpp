@@ -18,10 +18,14 @@
 // /mnt/media_rw scans of NanoSdMove.cpp (sdCardRoot, sdIsSlot, sdVolumeAbsent) and NanoEsdeStore.cpp
 // (esdeStoreFollowCard's), moved here verbatim. Android's vold makes /storage/<id> and
 // /mnt/media_rw/<id> while a volume is mounted, so the folders themselves say what is in.
+// W37-storage moved NanoSdMove.cpp's card probes here verbatim too: sdDirectOk's mount checks
+// (with sdSelinuxEnforcing and kSdcardRwGid), sdRawMounted, sdSlotVolumeThere, and emuCardWaiting's
+// /mnt/media_rw/<card> (rawRoot). The volume-id check before sdDirectOk's stays in NanoSdMove.cpp.
 
 #include "Volumes.h"
 
 #include <dirent.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,6 +55,51 @@ bool sdIsSlot(const std::string& storagePath) {
     return realpath(sys, real) != nullptr && strstr(real, "/mmc") != nullptr;
 }
 
+// The card's own mount (/mnt/media_rw/<id>) is open to the shipped emulators: vold gives a card's
+// files group sdcard_rw (exFAT, FAT, NTFS; mode 0770), and ProcessList gives the emulators that group
+// and external_storage (which opens /mnt/media_rw). A card that is not (ext4, f2fs: files of their own
+// owners; a build before this) keeps links to /storage/<id>. SELinux has no rule letting apps into
+// the card's own mount: a device that enforces it (the Cube boots permissive) keeps links to
+// /storage/<id> too. See NanoSdMove.cpp's sdDirectOk and sdcard_speed_findings.md.
+static constexpr gid_t kSdcardRwGid = 1015;   // AID_SDCARD_RW
+static bool sdSelinuxEnforcing() {
+    char c = '1';   // unreadable: taken as enforcing
+    const int fd = open("/sys/fs/selinux/enforce", O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        if (read(fd, &c, 1) != 1) c = '1';
+        close(fd);
+    }
+    return c != '0';
+}
+
+// A microSD card's removable volume is there (vold made it when the card went in, before it mounts):
+// a public:<major>,<minor> node whose disk sits under an MMC host, as sdIsSlot tells the slot's card
+// from a USB drive. A USB drive on the dock, with the card out, is no reason to wait (review44 round 1:
+// every launch waited the full 15 s). Only the names in /dev/block/vold are read; no node is opened.
+static bool sdSlotVolumeThere() {
+    DIR* d = opendir("/dev/block/vold");
+    if (!d) return false;
+    bool any = false;
+    while (dirent* e = readdir(d)) {
+        unsigned maj = 0, min = 0;
+        if (sscanf(e->d_name, "public:%u,%u", &maj, &min) != 2) continue;
+        char sys[64], real[PATH_MAX];
+        snprintf(sys, sizeof sys, "/sys/dev/block/%u:%u", maj, min);
+        if (realpath(sys, real) != nullptr && strstr(real, "/mmc") != nullptr) { any = true; break; }
+    }
+    closedir(d);
+    return any;
+}
+
+// /mnt/media_rw/<card> is the card's mount, not the empty directory vold prepares before its check
+// (fs_prepare_dir runs before exfat/vfat/ntfs::Check and Mount in PublicVolume::doMount): it is on a
+// device of its own.
+static bool sdRawMounted(const std::string& card) {
+    struct stat dir, parent;
+    return stat(("/mnt/media_rw/" + card).c_str(), &dir) == 0 && S_ISDIR(dir.st_mode)
+           && stat("/mnt/media_rw", &parent) == 0 && dir.st_dev != parent.st_dev;
+}
+
 class FirmwareVolumes : public Volumes {
  public:
     std::string cardRoot() override;
@@ -58,6 +107,10 @@ class FirmwareVolumes : public Volumes {
     bool present(const std::string& vol) override;
     bool absent(const std::string& id) override;
     std::vector<std::string> writableFolders(const std::string& vol, const std::string& rel) override;
+    std::string rawRoot(const std::string& id) override { return "/mnt/media_rw/" + id; }
+    bool rawMounted(const std::string& id) override { return sdRawMounted(id); }
+    bool slotVolumePresent() override { return sdSlotVolumeThere(); }
+    bool directMountOk(const std::string& id) override;
 };
 
 // The microSD card: the first removable volume Nano can write to, as apps see it (/storage/XXXX-XXXX),
@@ -90,6 +143,14 @@ bool FirmwareVolumes::present(const std::string& vol) {
 bool FirmwareVolumes::absent(const std::string& id) {
     struct stat st;
     return stat(("/mnt/media_rw/" + id).c_str(), &st) != 0 && stat(("/storage/" + id).c_str(), &st) != 0;
+}
+
+// sdDirectOk's checks after its volume-id check: the card's own mount is there, a folder of group
+// sdcard_rw that the group may read, write and enter, and SELinux does not enforce.
+bool FirmwareVolumes::directMountOk(const std::string& id) {
+    struct stat st;
+    return stat(("/mnt/media_rw/" + id).c_str(), &st) == 0 && S_ISDIR(st.st_mode)
+           && st.st_gid == kSdcardRwGid && (st.st_mode & 0070) == 0070 && !sdSelinuxEnforcing();
 }
 
 std::vector<std::string> FirmwareVolumes::writableFolders(const std::string& vol, const std::string& rel) {

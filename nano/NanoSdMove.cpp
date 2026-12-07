@@ -482,21 +482,11 @@ static bool sdIsSlot(const std::string& storagePath) {
 // only to the emulators Thimsy ships, signed like the APK it ships (owner decision rr1-16); an app
 // without them (a hakuX kept from an earlier build signed with another key) would get EACCES there,
 // with no fallback to FUSE, so its links name /storage/<id> (sdLinkTarget, emusync::linkFormFor).
-// See sdcard_speed_findings.md.
-static constexpr gid_t kSdcardRwGid = 1015;   // AID_SDCARD_RW
-static bool sdSelinuxEnforcing() {
-    char c = '1';   // unreadable: taken as enforcing
-    const int fd = open("/sys/fs/selinux/enforce", O_RDONLY | O_CLOEXEC);
-    if (fd >= 0) {
-        if (read(fd, &c, 1) != 1) c = '1';
-        close(fd);
-    }
-    return c != '0';
-}
+// See sdcard_speed_findings.md. The mount's group, mode and SELinux checks are the platform's
+// (nanoplat::Volumes::directMountOk; W37-storage): on Linux /storage/<id> is the card's own mount, with
+// no FUSE layer, so the answer there is no.
 static bool sdDirectOk(const std::string& id) {
-    struct stat st;
-    return emusync::isVolumeId(id) && stat(("/mnt/media_rw/" + id).c_str(), &st) == 0 && S_ISDIR(st.st_mode)
-           && st.st_gid == kSdcardRwGid && (st.st_mode & 0070) == 0070 && !sdSelinuxEnforcing();
+    return emusync::isVolumeId(id) && nanoplat::get().volumes->directMountOk(id);
 }
 
 // What system_server says of pkg's card groups (NanoPermGrantBridge's decision, emusync::kCardGroupsProp):
@@ -2467,32 +2457,18 @@ bool NanoMenu::overlayLaunchWaits(const std::string& pkg, bool game) {
     return dockArrangeWaiting();
 }
 
-// A microSD card's removable volume is there (vold made it when the card went in, before it mounts):
-// a public:<major>,<minor> node whose disk sits under an MMC host, as sdIsSlot tells the slot's card
-// from a USB drive. A USB drive on the dock, with the card out, is no reason to wait (review44 round 1:
-// every launch waited the full 15 s).
+// A microSD card's removable volume is there, before it mounts; a USB drive on the dock, with the card
+// out, is no reason to wait (review44 round 1: every launch waited the full 15 s). The firmware reads
+// vold's public:<major>,<minor> nodes, Linux the session's volumes.json (nanoplat::Volumes::
+// slotVolumePresent; W37-storage).
 static bool sdSlotVolumeThere() {
-    DIR* d = opendir("/dev/block/vold");
-    if (!d) return false;
-    bool any = false;
-    while (dirent* e = readdir(d)) {
-        unsigned maj = 0, min = 0;
-        if (sscanf(e->d_name, "public:%u,%u", &maj, &min) != 2) continue;
-        char sys[64], real[PATH_MAX];
-        snprintf(sys, sizeof sys, "/sys/dev/block/%u:%u", maj, min);
-        if (realpath(sys, real) != nullptr && strstr(real, "/mmc") != nullptr) { any = true; break; }
-    }
-    closedir(d);
-    return any;
+    return nanoplat::get().volumes->slotVolumePresent();
 }
 
-// /mnt/media_rw/<card> is the card's mount, not the empty directory vold prepares before its check
-// (fs_prepare_dir runs before exfat/vfat/ntfs::Check and Mount in PublicVolume::doMount): it is on a
-// device of its own.
+// The card's own mount (the firmware's /mnt/media_rw/<card>, Linux's /storage/<card>) is a mount, not
+// the empty directory made ready before the check (nanoplat::Volumes::rawMounted; W37-storage).
 static bool sdRawMounted(const std::string& card) {
-    struct stat dir, parent;
-    return stat(("/mnt/media_rw/" + card).c_str(), &dir) == 0 && S_ISDIR(dir.st_mode)
-           && stat("/mnt/media_rw", &parent) == 0 && dir.st_dev != parent.st_dev;
+    return nanoplat::get().volumes->rawMounted(card);
 }
 
 // The card emulator files are kept on is still mounting: a launch waits for it, 15 s at most, once
@@ -2513,7 +2489,8 @@ bool NanoMenu::emuCardWaiting() const {
         // there counts (review44 round 1: the links were dangling when the launch went ahead).
         const bool raw = sdRawMounted(card);
         ready = raw && (isDir("/storage/" + card + "/emulator_config")
-                        || (isDir("/storage/" + card) && !isDir("/mnt/media_rw/" + card + "/emulator_config")));
+                        || (isDir("/storage/" + card)
+                            && !isDir(nanoplat::get().volumes->rawRoot(card) + "/emulator_config")));
         if (!ready) expected = sdSlotVolumeThere();   // no microSD card in: nothing to wait for
     }
     const bool waits = mEmuCardWait.waits(expected, ready, (int64_t)uptimeMillis());

@@ -32,6 +32,8 @@ std::mutex gMu;
 PowerRecord gRecord;          // guarded by gMu
 int gBatteryPercent = -1;     // guarded by gMu
 bool gBatteryCharging = false;
+bool gUsbOnline = false;      // guarded by gMu
+bool gAcOnline = false;
 
 class FakePower : public nanoplat::Power {
  public:
@@ -78,6 +80,29 @@ class FakePower : public nanoplat::Power {
         }
         event("power", "\"op\":\"action\",\"action\":" + jsonQuote(a));
     }
+
+    Supplies supplies() override {
+        std::lock_guard<std::mutex> lock(gMu);
+        gRecord.supplyReads++;
+        Supplies s;
+        s.usbOnline = gUsbOnline;
+        s.acOnline = gAcOnline;
+        s.capacityKnown = gBatteryPercent >= 0;
+        s.capacity = gBatteryPercent >= 0 ? gBatteryPercent : 0;
+        return s;
+    }
+
+    bool usbOnline() override {
+        std::lock_guard<std::mutex> lock(gMu);
+        gRecord.supplyReads++;
+        return gUsbOnline;
+    }
+
+    bool externalPower() override {
+        std::lock_guard<std::mutex> lock(gMu);
+        gRecord.supplyReads++;
+        return gUsbOnline || gAcOnline || (gBatteryPercent >= 0 && gBatteryCharging);
+    }
 };
 
 }  // namespace
@@ -86,6 +111,12 @@ void setFakeBattery(int percent, bool charging) {
     std::lock_guard<std::mutex> lock(gMu);
     gBatteryPercent = percent < 0 ? -1 : (percent > 100 ? 100 : percent);
     gBatteryCharging = charging;
+}
+
+void setFakeSupplies(bool usbOnline, bool acOnline) {
+    std::lock_guard<std::mutex> lock(gMu);
+    gUsbOnline = usbOnline;
+    gAcOnline = acOnline;
 }
 
 std::unique_ptr<nanoplat::Power> createFakePower() {

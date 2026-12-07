@@ -1192,7 +1192,7 @@ class MoveGateWiring(util.TestCase):
         while a removable volume is there."""
         patch = util.slurp(PATCH, text=True)
         system = SdAdoptWiring.added(patch, "NanoMenuSystem.cpp")
-        move, = nano_sources(["NanoSdMove.cpp"], patch)
+        move, volumes = nano_sources(["NanoSdMove.cpp", "platform/firmware/Volumes.cpp"], patch)
         self.assertIn("    // storage this checks), or a launch waited 15 s for it (emuCardWaiting).\n"
                       "    if (emuCardWaiting()) return false;\n", system)
         self.assertIn('        mBusyLine1 = trDyn("Waiting for the microSD card...");\n', system)
@@ -1203,10 +1203,19 @@ class MoveGateWiring(util.TestCase):
         # review44 round 1: the card counts only once its own mount point is a mount (vold prepares
         # the empty directory before its check), and only a microSD card's volume is waited for (a USB
         # drive with the card out held every launch for 15 s).
+        # The probes are the platform's since W37-storage (nanoplat::Volumes): the firmware's are
+        # these lines, moved; NanoSdMove.cpp forwards to them.
         self.assertIn("        const bool raw = sdRawMounted(card);\n", card)
-        raw = SdAdoptWiring.body(move, "static bool sdRawMounted(const std::string& card)")
+        self.assertIn("return nanoplat::get().volumes->rawMounted(card);",
+                      SdAdoptWiring.body(move, "static bool sdRawMounted(const std::string& card)"))
+        self.assertIn("return nanoplat::get().volumes->slotVolumePresent();",
+                      SdAdoptWiring.body(move, "static bool sdSlotVolumeThere()"))
+        self.assertIn('!isDir(nanoplat::get().volumes->rawRoot(card) + "/emulator_config")', card)
+        self.assertIn('std::string rawRoot(const std::string& id) override { return "/mnt/media_rw/" + id; }',
+                      volumes)
+        raw = SdAdoptWiring.body(volumes, "static bool sdRawMounted(const std::string& card)")
         self.assertIn('stat("/mnt/media_rw", &parent) == 0 && dir.st_dev != parent.st_dev', raw)
-        slot = SdAdoptWiring.body(move, "static bool sdSlotVolumeThere()")
+        slot = SdAdoptWiring.body(volumes, "static bool sdSlotVolumeThere()")
         self.assertIn('sscanf(e->d_name, "public:%u,%u", &maj, &min) != 2', slot)
         self.assertIn('strstr(real, "/mmc") != nullptr', slot)
         self.assertNotIn("sdPublicVolumeThere", move)
