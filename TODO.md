@@ -794,6 +794,18 @@ Device steps. Same setup as the section above: Overwrite off, a ScreenScraper ac
 - [x] Phase S (small, about 1 day, independent; build 43 code, also `PrivacySettingsUtils`): `BackupSettingsHelper` null-safe; Seedvault per D4; gammapad "Device maps set" logged only on change.
 - **(decide)** The plan's §8. Resolved by the owner's decision: D1, D2; superseded: D3, D8. Chosen for build 43 (recommended options, for the owner to review): D4, D5, D9, D10, D11, D12 and D17 (OWNER_DECISIONS_43.md, popups-D*). Open: D6, D7, D13-D16 and D18-D21. First: D21 (USB "Always" box), D13 (USB open-with), D14 (toasts over apps), D15 (screen capture), D20 (notice instead of a pop-up: media output, contrast, log access; Internet panel to Nano's Wi-Fi screen).
 
+### System Information in Quick Menu > Device (build 45; owner request 2026-11-25, item sysinfo): done, not tried on the Cube
+Owner: "in the device portion of the quick settings, put the system information option in the full menu settings. Including in the full information the commit hash for thimsy. Take out the lineage OS, thimsy, and commit hash from the device menu in quick settings". Decisions: OWNER_DECISIONS_45.md, sysinfo-1 to sysinfo-4. Host tests: `tests/unit/test_sysinfo.py`.
+- [x] Quick Menu > Device ends with System Information (Settings' own item); the release, LineageOS and commit rows are gone.
+- [x] System Information's System Software names the release, the Thimsy commit (`ro.thimsy.commit`) and the LineageOS version (NanoSysInfo.h, shared with the Linux build).
+- [ ] 1. At the home (XMB): Anbernic button, Device, System Information (last row). The page opens; System Software reads "Thimsy 1.0a test 45" (the build's release), "Commit <hash>" equal to `adb shell getprop ro.thimsy.commit`, and "LineageOS 21.0" if `getprop ro.lineage.build.version` is set. Up/Down scroll the page; B closes it back onto Device with System Information still selected. Device has no release, LineageOS or commit row.
+- [ ] 2. Over a running game (RetroArch): the same from the Quick Menu. The page draws over the game above everything, B returns to Device, a second B to the Quick Menu, and Anbernic resumes the game.
+- [ ] 3. Settings > System Settings > System Information shows the same System Software lines.
+- [ ] 4. DSi, Minima and ES-DE themes: step 1 in each (DSi and Minima page the text with L/R).
+- [ ] 5. Dual Screen with a monitor, a game on the monitor: step 2; the page is on the screen the Quick Menu is on.
+- [ ] 6. Language set to Japanese: the commit line reads "コミット <hash>" and no line of the page is cut off; if a monitor can take 640x480, repeat there.
+- [ ] Linux fork (thimsy-os-linux): at its next sync with nano-144, take NanoSysInfo.h, `buildQuickDeviceSubmenu` (no `QA_INFO_ROW`, `thimsyReleaseName()` or `lineageVersionName()` rows; System Information last) and `buildSysInfoBody`'s System Software part; reword FEATURE-GAPS.md row S-7 and open question 13 (the commit shows only if the image sets `ro.thimsy.commit`); update the Quick Menu > Device comment in its `mods/05-version.sh`. Until then the Linux build still has the three rows (OWNER_DECISIONS_45.md sysinfo-4).
+
 ## Small items from this session
 
 - **Game list folders:** removing a default ROMs folder (e.g. ROMs/snes) removes it on every drive at once. **(decide)** Remove only the chosen location instead?

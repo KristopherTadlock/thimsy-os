@@ -416,10 +416,8 @@ It also changes Nano:
 - **Quick Menu:** Power, Global Shaders, Notifications, Wi-Fi, Bluetooth,
   Display (Screen Brightness and the External Display submenu, the same as in
   Display Settings), Device (Performance Mode, Fan Speed, RGB, EQ, Quick Resume,
-  Deep Sleep Mode and, last, what the device runs: the release, such as
-  "Thimsy 1.0a test 40", the LineageOS version, such as "LineageOS 21.0", and
-  the commit of this repository the build was made from, such as "Commit
-  373a8f8"), Controller (Controller Bindings, ABXY Swap, DPAD/Analog
+  Deep Sleep Mode and, last, System Information, the same page as in Settings;
+  B goes back to Device), Controller (Controller Bindings, ABXY Swap, DPAD/Analog
   Swap, Global Sensitivity and stick inversion) and Kiosk Mode. Kiosk Mode is
   the last row while it is off, and the first, as **Kiosk Mode (ON)**, while it
   is on. While a game or app has focus (one Nano started, or one opened any
@@ -452,7 +450,11 @@ It also changes Nano:
   console is shut down or restarted starts again at the next boot.
 - **Settings lists:** a setting's name too long for its row wraps onto a second
   line, and a choice too wide for the side panel is drawn smaller to fit.
-  **System Information** shows the Thimsy release (Thimsy 1.0a).
+  **System Information** (Settings → System Settings, and the last row of
+  Quick Menu → Device) shows under System Software what the device runs: the
+  release, such as "Thimsy 1.0a test 40", the commit of this repository the
+  build was made from, such as "Commit 373a8f8", and the LineageOS version,
+  such as "LineageOS 21.0".
 - **Anbernic button:** opens the Quick Menu when it is released, on the home
   screen and over a running game (pressing it again, or B, goes back to the
   game). The RG Cube reports it as F10. **Toolbox → Anbernic Button Opens Quick
@@ -1382,14 +1384,14 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
 - `THIMSY_RELEASE` names the build within its version, for example
   `THIMSY_RELEASE="test 40"` (with Docker, `-e THIMSY_RELEASE="test 40"`). It
   is stored as `ro.thimsy.release`, and with `SYSTEM_IMG` (1.4.4) Nano shows
-  it after the version ("Thimsy 1.0a test 40") at the end of Quick Menu >
-  Device and in System Information; on the 1.2 base it is only in `build.prop`
+  it after the version ("Thimsy 1.0a test 40") in System Information
+  (Settings, or Quick Menu > Device); on the 1.2 base it is only in `build.prop`
   (`getprop ro.thimsy.release`). Up to 40 letters, digits, dots, hyphens and
   underscores, in words split by single spaces; without it the build shows
   only the version.
 - The commit the build is made from is stored as `ro.thimsy.commit` (with
-  `-dirty` when tracked files have uncommitted changes), shown in Quick Menu >
-  Device with `SYSTEM_IMG` and only in `build.prop` on the 1.2 base.
+  `-dirty` when tracked files have uncommitted changes), shown in System
+  Information with `SYSTEM_IMG` and only in `build.prop` on the 1.2 base.
   `THIMSY_COMMIT` sets it instead; a checkout without git leaves it out.
 - The build puts the dock fix (External monitors, below) in the dtbo of both
   slots (`DTBO` and `DTBO_B`); `DOCK_FIX=1` is the default, and `DOCK_FIX=0`
@@ -1420,8 +1422,9 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
   1080p100, each offered only to a monitor whose EDID lists it
   (`REFRESH` and `REFRESH_SHA256` in `scripts/sprd_drm.py`). It has not run on
   an RG Cube yet: it is for the device test in refresh_matching_plan.md
-  (phase 2). Such a build is named `..._v1.0a_REFRESH.pac`, and Nano's Quick
-  Menu > Device shows "REFRESH" after the release. `REFRESH_MODES=0` keeps the
+  (phase 2). Such a build is named `..._v1.0a_REFRESH.pac`, and Nano's System
+  Information (Settings, or Quick Menu > Device) shows "REFRESH" after the
+  release. `REFRESH_MODES=0` keeps the
   release's module. Unset, the default, follows `REFRESH` (off). Nothing switches to these modes by itself yet; `cmd display
   gammaos-monitor-mode try 1920 1080 50` tries one.
 - `EDID_1440=0` (with `SYSTEM_IMG`) gives the DisplayPort driver's 2560x1440
@@ -1442,7 +1445,7 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
   yet. The dtbo must be byte for byte the image `prswap_sha256` pins
   (`5fd10900...`). The build is named
   `..._v1.0a_PRSWAP.pac`, so it never replaces the release's, and Nano's
-  Quick Menu > Device shows "PRSWAP" after the release. `PR_SWAP=0`, the
+  System Information shows "PRSWAP" after the release. `PR_SWAP=0`, the
   default, leaves it out.
 - `sudo` asks for its password once, at the start, and the build keeps it
   valid until it ends (it refreshes it every minute in the background). A
