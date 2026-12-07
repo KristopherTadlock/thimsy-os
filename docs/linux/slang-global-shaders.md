@@ -713,7 +713,7 @@ When the preset cannot run, the layer is drawn as 4:3 Cropped draws it with reco
 
 #### 7.3.2 The Linux plan
 
-Linux has no pixel-grid code yet. This is the plan; it lands with SL2 and SL3 (13).
+*Written 2026-12-07 (W37-shade), uncompiled:* the shared detector `nano/shade/PixelGrid.h` and `PixelGrid.c`; libthimsy-shade's `shade_grid.h`, `src/core/grid.c` (which detection, the plan) and `src/gl/grid_gl.c` (Passes A, B and C, the readback); libthimsy-plane's `grid_worker.c` and path S1's use of them. Not yet: path S2, the GL half of test 12.9, `sys.gammaos.shader.crop.state` and the status note. Where the code differs from the plan below: `DECISIONS.md` W37-shade-1 to -7. The plan as written:
 
 **Where it runs.** In `libthimsy-shade`'s surface path inside the hook `libthimsy-plane`, at the game's flip (path S1: `overlay.md` 2A.7, `GS:80-95`), in the hook's own GLES context, before the chain:
 1. **Pass A** over the picture's source: the whole frame for a game that scales itself (the span finder leaves the bars out), the `SRC` rectangle for a plane-scaled game (7.2). It works on the buffer's own axes, as Android works on texel axes; the tracker is told when the panel is turned a quarter (`setTurned`), so the bob check watches the game's vertical axis. The target is RGBA16F, which needs float colour buffers *(unverified per GPU: `EXT_color_buffer_half_float` on Panfrost and Freedreno; SL-9)*. Without them, nothing is detected on that GPU and the preset runs on the game's own pixels, with a status note.
