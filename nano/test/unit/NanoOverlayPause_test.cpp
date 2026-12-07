@@ -226,7 +226,10 @@ TEST(OverlayPauseRelease, EveryExitByItsFacts) {
         {"not held", false, false, true, true, Release::kNone},
         {"not held, kept", false, true, false, false, Release::kNone},
         // Close Current App over RetroArch or DraStic, overlay-home or not: the Esc goes through first.
-        {"Close Game, a game", true, false, true, false, Release::kAbandonExitKey},
+        {"quit, a game", true, false, true, false, Release::kAbandonExitKey},
+        // Close Game / Close App closes at once with no key and no Keep Running exemption (OA-80):
+        // cleared after it has gone, the platform's stopping first.
+        {"Close Game", true, false, false, false, Release::kAbandonAfterGone},
         // A power-off and the microSD move's RetroArch stop: the same.
         {"power-off", true, false, true, false, Release::kAbandonExitKey},
         // A launch over a game: the Esc first, then the next app once the game is gone.

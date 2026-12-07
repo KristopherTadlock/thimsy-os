@@ -45,7 +45,7 @@ class FakeGamePause : public nanoplat::GamePause {
         event("pause", "\"op\":\"let_run\",\"timeout_ms\":" + std::to_string(timeoutMs));
         return true;
     }
-    // As the firmware (the host stands in for Android's behaviour): Close asks first.
+    // Close asks first, as on both builds (DECISIONS.md OA-80).
     bool closeAsksFirst() const override { return true; }
     void closeGame(const std::string& package, int pid) override {
         event("pause", "\"op\":\"close_game\",\"package\":" + jsonQuote(package) + ",\"pid\":" +

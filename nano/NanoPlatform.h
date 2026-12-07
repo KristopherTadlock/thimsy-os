@@ -633,10 +633,11 @@ class GamePause {
     virtual void abandon(bool exitKey) = 0;
 
     // Any thread; returns at once. The game is about to be stopped while paused, without an exit key
-    // (overlaypause::releaseStopsFirst: before the force-stop or closeGame, which on Linux is the
-    // stage's graceful `close`), and abandon(false) follows once it has gone. Linux opens the hook's
+    // (overlaypause::releaseStopsFirst: before the force-stop, which on Linux is the stage's graceful
+    // `close`, or closeGame), and abandon(false) follows once it has gone. Linux opens the hook's
     // gate here, with no `resume`, so the game reads the close's QUIT or SIGTERM and saves on exit
-    // rather than being SIGKILLed at the gate. The firmware does nothing: its force-stop and its
+    // rather than being SIGKILLed at the gate; before closeGame's `close now` the game is sent
+    // nothing, and is killed a moment later. The firmware does nothing: its force-stop and its
     // terminate are hard kills (of a frozen app too), and finishing the pause activity first would
     // bring the game back to the front for its last moments.
     virtual void stopping() = 0;
@@ -658,18 +659,17 @@ class GamePause {
     // once. The hold itself stays: the menu's close or the exit's release still follows.
     virtual bool letRun(int timeoutMs) = 0;
 
-    // Close Game / Close App (the Quick Menu's first row). closeAsksFirst: whether the row asks No /
-    // Yes before it closes (the firmware: nano-144's confirm, opening on No; Linux: no, as overlay.md
-    // 9.1 plans Close Current App). An open question for the owner (DECISIONS.md W35-3): save first
-    // or close at once, and with or without the confirm, on both builds.
+    // Close Game / Close App (the Quick Menu's first row) closes at once on both builds (DECISIONS.md
+    // OA-80, "Close at once": nano-144's Close Game). closeAsksFirst: whether the row asks No / Yes
+    // before it closes, opening on No; both builds say yes.
     virtual bool closeAsksFirst() const = 0;
-    // closeGame: close the game under the overlay now, as this build closes it, after stopping() and
-    // before abandon(false) (overlaypause::Release::kAbandonAfterGone). The firmware: thimsy_app_control's
-    // terminate while it is still frozen (no thaw and no Esc save: nano-144, PLAN.md 2.3), `am
-    // force-stop` only when the service gave no answer; the drastic-nano session (`pid`) thawed and
-    // SIGKILLed. Linux: the stage's `close`, its graceful ladder (QUIT or Esc so the game saves,
-    // SIGTERM, SIGKILL). Blocks until it is sent (the firmware: a few seconds at most), so call it off
-    // the render thread.
+    // closeGame: close the game under the overlay now, with no exit key and no save, after stopping()
+    // and before abandon(false) (overlaypause::Release::kAbandonAfterGone). The firmware:
+    // thimsy_app_control's terminate while it is still frozen (no thaw and no Esc save: nano-144,
+    // PLAN.md 2.3), `am force-stop` only when the service gave no answer; the drastic-nano session
+    // (`pid`) thawed and SIGKILLed. Linux: the stage's `close now`, cgroup.kill at once (SIGKILL to the
+    // game's cgroup; no QUIT, Esc or SIGTERM, so no save; not the ladder the other exits use). Blocks
+    // until it is sent (the firmware: a few seconds at most), so call it off the render thread.
     virtual void closeGame(const std::string& package, int pid) = 0;
 
     // Once, when the overlay starts: undo a pause that an earlier overlay process left behind (it

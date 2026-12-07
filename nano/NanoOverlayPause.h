@@ -229,11 +229,12 @@ inline bool releaseBlocks(Release r) {
 }
 
 // Whether the exit calls GamePause::stopping before its stop (the force-stop or Close Game's close on
-// Android, the stage's `close` on Linux): an app closed without its exit key. A gated game on Linux
-// could not read the close's QUIT or SIGTERM until abandon(false) after it, and would lose its
-// save-on-exit to the close's SIGKILL; stopping opens the gate first and returns at once
-// (NanoPlatform.h). The firmware's stopping does nothing: its force-stop and its terminate are hard
-// kills, of a frozen app too.
+// Android; on Linux the stage's `close`, or `close now` for Close Game): an app closed without its
+// exit key. A gated game on Linux could not read the ladder's QUIT or SIGTERM until abandon(false)
+// after it, and would lose its save-on-exit to the ladder's SIGKILL; stopping opens the gate first
+// and returns at once (NanoPlatform.h). Close Game's `close now` sends the game nothing and kills it
+// at once (DECISIONS.md OA-80). The firmware's stopping does nothing: its force-stop and its
+// terminate are hard kills, of a frozen app too.
 inline bool releaseStopsFirst(Release r) {
     return r == Release::kAbandonAfterGone;
 }

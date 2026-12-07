@@ -244,8 +244,7 @@ class Wiring(util.TestCase):
         self.assertIn("case QA_CLOSE_APP:    overlayCloseChosen(); return;", menu)
         self.assertIn("case kDlgCloseApp:", menu)
         overlay = self.shipped(OVERLAY)
-        # The row asks first where the platform says so: the firmware does (W35-3, an open owner
-        # question; Linux closes through the stage's ladder).
+        # The row asks first where the platform says so: both builds do (DECISIONS.md OA-80).
         chosen = overlay[overlay.index("void NanoMenu::overlayCloseChosen()"):]
         chosen = chosen[:chosen.index("\n}\n")]
         self.assertIn("if (nanoplat::get().pause->closeAsksFirst()) overlayOpenCloseConfirm();", chosen)
@@ -255,6 +254,20 @@ class Wiring(util.TestCase):
         body = overlay[i:overlay.index("\n}\n", i)]
         # No first, Yes second: the dialog opens on No.
         self.assertLess(body.index('mPs3DlgOptions.push_back("No")'), body.index('mPs3DlgOptions.push_back("Yes")'))
+
+    def test_linux_close_asks_first_and_kills_at_once(self):
+        """OA-80 ("Close at once"): Linux asks No / Yes as the firmware does, then sends the stage's
+        `close now` (cgroup.kill at once, no save), never the ladder's `close`. Skipped where nano/ has
+        no Linux platform (nano-144)."""
+        h = arrangement.nano_file(NANO + "/platform/linux/GamePause.h")
+        cpp = arrangement.nano_file(NANO + "/platform/linux/GamePause.cpp")
+        if h is None or cpp is None:
+            self.skipTest("no Linux GamePause in nano/")
+        self.assertIn("bool closeAsksFirst() const override { return true; }", h)
+        i = cpp.index("void LinuxGamePause::closeGame(")
+        body = cpp[i:cpp.index("\n}\n", i)]
+        self.assertIn('send("close now")', body)
+        self.assertNotIn('send("close")', body)
 
     def test_phone_window_manager_summons_over_any_app(self):
         """An app opened outside Nano gets the Quick Menu too (section 2.0, D13), not only app_launched."""

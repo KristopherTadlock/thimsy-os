@@ -1408,9 +1408,9 @@ void NanoMenu::overlayQuitToHome(bool keepApp) {
     // resume warm. We still return to the launcher (raise the overlay wallpaper / hide to the DRM
     // home), we just skip the ESC/force-stop below. Explicit Kill All / Kill Background still stop it.
     bool keepAlive = !pkg.empty() && (keepApp || backgroundHas(pkg));
-    // Close Game does not resume the game first (OA-69 Q4): its pause is dropped here and let go
-    // around the exit below, each exit's call from overlaypause::releaseCall. An app left running
-    // gets a plain resume, not resumeKept: nothing is started over it (NanoOverlayPause.h).
+    // A quit, like Close Game, does not resume the game first (OA-69 Q4): its pause is dropped here
+    // and let go around the exit below, each exit's call from overlaypause::releaseCall. An app left
+    // running gets a plain resume, not resumeKept: nothing is started over it (NanoOverlayPause.h).
     const bool held = overlayGameRelease();
 
     if (property_get_bool("persist.gammaos.nano.overlay_home", false)) {
@@ -1546,10 +1546,8 @@ std::string NanoMenu::overlayGameListName(const std::string& rom) const {
 }
 
 // The Close Game / Close App row (QA_CLOSE_APP). Whether it asks first is the platform's
-// (GamePause::closeAsksFirst): the firmware asks No / Yes (nano-144, D12); Linux closes at once
-// through the stage's ladder (overlay.md 9.1). Save first or close at once, and the confirm, are an
-// open question for the owner (DECISIONS.md W35-3): either answer changes only this test and the
-// platforms' closeGame.
+// (GamePause::closeAsksFirst): both builds ask No / Yes (nano-144, D12; DECISIONS.md OA-80, "Close
+// at once"), then close at once with no save.
 void NanoMenu::overlayCloseChosen() {
     if (!mOverlayMode || !mRaiseFocus.any()) return;
     if (nanoplat::get().pause->closeAsksFirst()) overlayOpenCloseConfirm();
@@ -1609,11 +1607,12 @@ void NanoMenu::overlayCloseConfirmAnswered(int sel) {
 // Close Game / Close App: close the app with focus now, as the platform closes it
 // (GamePause::closeGame): the firmware terminates it at once while it is still frozen (PLAN.md section
 // 2.3, D1: no ESC save, and no Keep Running in Background or foreground-service exemption, since the
-// user asked to close this app; a frozen or hung app dies the same); Linux asks the stage for its
-// graceful ladder. Its hold is dropped here and let go around the close as for any close without an
-// exit key (overlaypause::releaseCall): stopping first (Linux: the gate opens, so the game reads the
-// ladder's QUIT or SIGTERM), then the close, then abandon(false), never a resume first. Then the same
-// home transition as overlayQuitToHome.
+// user asked to close this app; a frozen or hung app dies the same); Linux asks the stage for
+// `close now`, which kills the game's cgroup at once with no QUIT, Esc or SIGTERM (DECISIONS.md OA-80).
+// Its hold is dropped here and let go around the close as for any close without an exit key
+// (overlaypause::releaseCall): stopping first (Linux: the gate opens, and the game is sent nothing),
+// then the close, then abandon(false), never a resume first. Then the same home transition as
+// overlayQuitToHome.
 void NanoMenu::overlayCloseFocusedApp() {
     const nanofocus::Focus f = mRaiseFocus;
     if (!f.any()) return;

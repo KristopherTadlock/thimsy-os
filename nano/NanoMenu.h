@@ -1222,9 +1222,10 @@ private:
     // place every exit lets the game go. Blocks unless the answer is kNone or kResume
     // (overlaypause::releaseBlocks). Any thread.
     static void overlayPauseRelease(overlaypause::Release r);
-    // Called with the same answer just before the exit stops the game (its force-stop or Close Game's
-    // close, the stage's `close` on Linux): GamePause::stopping when overlaypause::releaseStopsFirst,
-    // so a gated game can read the stop's QUIT or SIGTERM. Returns at once. Any thread.
+    // Called with the same answer just before the exit stops the game (its force-stop, the stage's
+    // `close` on Linux, or Close Game's close, `close now` on Linux): GamePause::stopping when
+    // overlaypause::releaseStopsFirst, so a gated game can read the ladder's QUIT or SIGTERM. Returns
+    // at once. Any thread.
     static void overlayPauseStopping(overlaypause::Release r);
     // Before an action the game must run for while the menu holds it (overlaypause::needFor's LetRun:
     // its Esc save and quit, a Quick Resume save, a power-off, an orientation, a screen move, Kill
