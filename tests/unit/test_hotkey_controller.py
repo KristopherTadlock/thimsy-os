@@ -15,6 +15,7 @@ POLICY = os.path.join(util.AOSP, "frameworks/base/services/core/java/com/android
 ORG_JSON = os.path.join(util.AOSP, "libcore/json/src/main/java/org/json")
 FIXTURES = os.path.join(util.TESTS, "fixtures/hotkeys")
 HOLD = 100   # ThimsyHotkeyController.TAP_HOLD_MS
+POLL, SETTLE = 250, 500   # SEQUENCE_RESUME_POLL_MS, SEQUENCE_RESUME_SETTLE_MS
 
 F2, F4, R, F, Q, SPACE, CTRL = 132, 134, 46, 34, 45, 62, 113
 META_CTRL = 0x1000 | 0x2000
@@ -152,3 +153,113 @@ class KeyDrivers(util.TestCase):
         out = self.drive([{"at": 0, "run": {"driver": "key", "key": "F2"}},
                           {"at": 10, "run": {"driver": "key_hold", "key": "R"}, "action": "rewind"}], 5000)
         self.assertEqual(out["events"], [ev(0, F2, True), ev(10, R, True), ev(HOLD, F2, False)])
+
+    # key_sequence (disc_next in RetroArch: tray open, next disc, tray closed): each key tapped as the
+    # key driver taps it, gap_ms apart; a second press waits for the first sequence to end.
+    def test_disc_next_is_the_controllers_action(self):
+        text = util.slurp(os.path.join(POLICY, "ThimsyHotkeyController.java"), text=True)
+        self.assertIn('static final String DISC_NEXT = "disc_next";', text)
+        self.assertIn("static final long SEQUENCE_GAP_MS = 150;", text)
+
+    def test_sequence_taps_each_key_in_turn(self):
+        seq = {"driver": "key_sequence", "keys": ["F2", "F4", "F2"], "gap_ms": 150}
+        out = self.drive([{"at": 0, "run": seq, "action": "disc_next"}], 2000)
+        self.assertEqual(out["events"], [ev(0, F2, True), ev(HOLD, F2, False), ev(150, F4, True),
+                                         ev(150 + HOLD, F4, False), ev(300, F2, True), ev(300 + HOLD, F2, False)])
+        self.assertFalse(out["holding"])
+
+    def test_sequence_gap_defaults_and_follows_the_profile(self):
+        out = self.drive([{"at": 10, "run": {"driver": "key_sequence", "keys": ["F2", "F4"]},
+                           "action": "disc_next"}], 2000)
+        self.assertEqual(out["events"], [ev(10, F2, True), ev(10 + HOLD, F2, False), ev(160, F4, True),
+                                         ev(160 + HOLD, F4, False)])
+        out = self.drive([{"at": 0, "run": {"driver": "key_sequence", "keys": ["KEYCODE_F2", "F4"], "gap_ms": 400},
+                           "action": "disc_next"}], 2000)
+        self.assertEqual(out["events"], [ev(0, F2, True), ev(HOLD, F2, False), ev(400, F4, True),
+                                         ev(400 + HOLD, F4, False)])
+
+    def test_sequence_with_a_modifier_wraps_each_key(self):
+        out = self.drive([{"at": 0, "run": {"driver": "key_sequence", "keys": ["F", "Q"], "mods": ["CTRL"],
+                                            "gap_ms": 200}, "action": "disc_next"}], 2000)
+        self.assertEqual(out["events"], [ev(0, CTRL, True, META_CTRL), ev(0, F, True, META_CTRL),
+                                         ev(HOLD, F, False, META_CTRL), ev(HOLD, CTRL, False),
+                                         ev(200, CTRL, True, META_CTRL), ev(200, Q, True, META_CTRL),
+                                         ev(200 + HOLD, Q, False, META_CTRL), ev(200 + HOLD, CTRL, False)])
+
+    def test_a_second_press_waits_for_the_first_sequence(self):
+        seq = {"driver": "key_sequence", "keys": ["F2", "F4", "F2"], "gap_ms": 150}
+        out = self.drive([{"at": 0, "run": seq, "action": "disc_next"},
+                          {"at": 50, "run": seq, "action": "disc_next"}], 3000)
+        first = [ev(0, F2, True), ev(HOLD, F2, False), ev(150, F4, True), ev(150 + HOLD, F4, False),
+                 ev(300, F2, True), ev(300 + HOLD, F2, False)]
+        second = [ev(450, F2, True), ev(450 + HOLD, F2, False), ev(600, F4, True), ev(600 + HOLD, F4, False),
+                  ev(750, F2, True), ev(750 + HOLD, F2, False)]
+        self.assertEqual(out["events"], first + second)
+
+    def test_sequence_after_one_ended_starts_at_once(self):
+        seq = {"driver": "key_sequence", "keys": ["F2", "F4"], "gap_ms": 150}
+        out = self.drive([{"at": 0, "run": seq, "action": "disc_next"},
+                          {"at": 1000, "run": seq, "action": "disc_next"}], 3000)
+        self.assertEqual(out["events"][4:], [ev(1000, F2, True), ev(1000 + HOLD, F2, False), ev(1150, F4, True),
+                                             ev(1150 + HOLD, F4, False)])
+
+    def test_reset_holds_the_rest_of_a_sequence_until_the_app_is_back(self):
+        """The Quick Menu over the game: the tap goes up at once, and the keys still to come wait (half a
+        disc swap would leave RetroArch's tray open). Looked at every POLL ms; once the app is back in
+        front, the next tap SETTLE ms after, then the rest gap_ms apart."""
+        seq = {"driver": "key_sequence", "keys": ["F2", "F4", "F2"], "gap_ms": 150}
+        out = self.drive([{"at": 0, "run": seq, "action": "disc_next"}, {"at": 50, "reset": True, "front": False},
+                          {"at": 2000, "front": True}], 5000)
+        back = 50 + 8 * POLL   # the first look with the app in front
+        self.assertEqual(out["events"], [ev(0, F2, True), ev(50, F2, False),
+                                         ev(back + SETTLE, F4, True), ev(back + SETTLE + HOLD, F4, False),
+                                         ev(back + SETTLE + 150, F2, True), ev(back + SETTLE + 150 + HOLD, F2, False)])
+        self.assertFalse(out["holding"])
+
+    def test_a_sequence_waits_while_the_app_is_not_in_front(self):
+        """Asleep or under the overlay without a reset: the next tap waits rather than queue in a frozen app."""
+        seq = {"driver": "key_sequence", "keys": ["F2", "F4"], "gap_ms": 150}
+        out = self.drive([{"at": 0, "run": seq, "action": "disc_next"}, {"at": 120, "front": False},
+                          {"at": 1000, "front": True}], 5000)
+        back = 150 + 4 * POLL
+        self.assertEqual(out["events"], [ev(0, F2, True), ev(HOLD, F2, False),
+                                         ev(back + SETTLE, F4, True), ev(back + SETTLE + HOLD, F4, False)])
+
+    def test_a_press_while_one_waits_finishes_it(self):
+        """The player presses again before it went on: the rest goes now, and no second sequence."""
+        seq = {"driver": "key_sequence", "keys": ["F2", "F4", "F2"], "gap_ms": 150}
+        out = self.drive([{"at": 0, "run": seq, "action": "disc_next"}, {"at": 200, "reset": True, "front": False},
+                          {"at": 900, "front": True}, {"at": 1010, "run": seq, "action": "disc_next"}], 5000)
+        self.assertEqual(out["events"], [ev(0, F2, True), ev(HOLD, F2, False), ev(150, F4, True), ev(200, F4, False),
+                                         ev(1010, F2, True), ev(1010 + HOLD, F2, False)])
+
+    def test_another_launch_or_app_drops_the_rest(self):
+        """A game launched from the overlay, or another app: the rest would land in it, so it goes."""
+        seq = {"driver": "key_sequence", "keys": ["F2", "F4", "F2"], "gap_ms": 150}
+        out = self.drive([{"at": 0, "run": seq, "action": "disc_next"}, {"at": 50, "reset": True, "front": False},
+                          {"at": 1000, "launch": "2"}, {"at": 2000, "front": True}], 5000)
+        self.assertEqual(out["events"], [ev(0, F2, True), ev(50, F2, False)])
+        out = self.drive([{"at": 0, "run": seq, "action": "disc_next"}, {"at": 50, "reset": True, "front": False},
+                          {"at": 1000, "pkg": "com.example.other", "front": True}], 5000)
+        self.assertEqual(out["events"], [ev(0, F2, True), ev(50, F2, False)])
+        # A new press there is a sequence of its own.
+        out = self.drive([{"at": 0, "run": seq, "action": "disc_next"}, {"at": 50, "reset": True, "front": False},
+                          {"at": 1000, "launch": "2", "front": True}, {"at": 1010, "run": seq, "action": "disc_next"}],
+                         5000)
+        self.assertEqual(out["events"][2:], [ev(1010, F2, True), ev(1010 + HOLD, F2, False), ev(1160, F4, True),
+                                             ev(1160 + HOLD, F4, False), ev(1310, F2, True),
+                                             ev(1310 + HOLD, F2, False)])
+
+    def test_the_wait_and_its_timings_are_the_controllers(self):
+        text = util.slurp(os.path.join(POLICY, "ThimsyHotkeyController.java"), text=True)
+        self.assertIn(f"static final long SEQUENCE_RESUME_POLL_MS = {POLL};", text)
+        self.assertIn(f"static final long SEQUENCE_RESUME_SETTLE_MS = {SETTLE};", text)
+
+    def test_sequence_with_an_unknown_key_sends_nothing(self):
+        """Half a disc swap would leave RetroArch's tray open."""
+        for keys in (["F2", "NOT_A_KEY", "F2"], [], None):
+            spec = {"driver": "key_sequence", "gap_ms": 150}
+            if keys is not None:
+                spec["keys"] = keys
+            out = self.drive([{"at": 0, "run": spec, "action": "disc_next"}], 2000)
+            self.assertEqual(out["events"], [], keys)

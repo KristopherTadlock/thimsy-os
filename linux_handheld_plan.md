@@ -555,6 +555,7 @@ So the device descriptor gains, per device: the number of face buttons (4 or 6),
 | Settings: Wi-Fi, Bluetooth, brightness, volume, time, language, sleep | **alpha** through system actions |
 | Volume and power keys, sleep and wake | **alpha** (`thimsy-session`) |
 | The quit hotkey; "Close Current App" by hotkey; universal hotkeys for RetroArch | **v1** (`thimsy-session`) |
+| Multi-disc games (Android build 2026-12): the disc picker on an `.m3u` launch, the `.ldci` starting disc, the chosen disc's file for emulators without `.m3u`, and Next disc (`disc_next`, Anbernic + left, `persist.gammaos.hotkeys.disc`) | **Follow-up** for parity. The picker and `nanodiscs` (`NanoDiscs.cpp`) are shared as they are; `thimsy-session` sends RetroArch's `DISK_EJECT_TOGGLE`, `DISK_NEXT`, `DISK_EJECT_TOGGLE` network commands instead of the Android profile's Page Up / Page Down keys ([HOTKEYS.md, Disc swap](HOTKEYS.md#disc-swap)) |
 | ES-DE store: **Move ES-DE to Drive**, adoption of an existing `ES-DE` folder | **v1**. On Linux the store is always on (section 7.2) |
 | **Move Emulator Files to Drive**, the Emulator Settings Drive, the foreign-card dialog | **v1**, in its Linux form (section 7.4) |
 | Setup wizard | **v1**, reduced: language, Wi-Fi, time zone, drive adoption |

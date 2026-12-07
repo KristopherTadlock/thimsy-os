@@ -8,6 +8,7 @@
     "load_state": {"driver": "none"},
     "fast_forward": {"driver": "key_toggle", "key": "F", "mods": ["CTRL"]},
     "rewind": {"driver": "none"},
-    "quit": {"driver": "key", "key": "Q", "mods": ["CTRL"], "then": "exit", "timeout_ms": 3000}
+    "quit": {"driver": "key", "key": "Q", "mods": ["CTRL"], "then": "exit", "timeout_ms": 3000},
+    "disc_next": {"driver": "none"}
   }
 }

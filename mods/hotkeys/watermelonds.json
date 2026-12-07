@@ -8,7 +8,8 @@
     "load_state": {"driver": "key", "key": "F4"},
     "fast_forward": {"driver": "key_toggle", "key": "F6"},
     "rewind": {"driver": "key", "key": "F7"},
-    "quit": {"driver": "key", "key": "F8", "then": "exit", "timeout_ms": 3000}
+    "quit": {"driver": "key", "key": "F8", "then": "exit", "timeout_ms": 3000},
+    "disc_next": {"driver": "none"}
   },
   "provision": [
     {
