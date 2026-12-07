@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 
+#include <cstring>
 #include <fstream>
 #include <functional>
 #include <map>
@@ -18,6 +19,7 @@
 #include <string>
 
 #include "NanoButtonMap.h"
+#include "NanoButtonMapArcade.h"
 #include "NanoDeviceKeys.h"
 #include "NanoJson.h"
 #include "NanoPadStandard.h"
@@ -290,11 +292,11 @@ TEST(ButtonMapSetting, MigrationMovesOffAHotkeysButton) {
 
 // ---- the decided trigger rules ----
 
-TEST(ButtonMapTrigger, StartSelectOnlyInNanosMenus) {
+TEST(ButtonMapTrigger, ComboOnlyInNanosMenus) {
     EXPECT_TRUE(triggerOpens(Trigger::kFunctionSouth, Where::kNanoMenus));
     EXPECT_TRUE(triggerOpens(Trigger::kFunctionSouth, Where::kOverGame));
-    EXPECT_TRUE(triggerOpens(Trigger::kStartSelectSouth, Where::kNanoMenus));
-    EXPECT_FALSE(triggerOpens(Trigger::kStartSelectSouth, Where::kOverGame));
+    EXPECT_TRUE(triggerOpens(Trigger::kComboSouth, Where::kNanoMenus));
+    EXPECT_FALSE(triggerOpens(Trigger::kComboSouth, Where::kOverGame));
     static_assert(kPausesGame, "OA-71: the map pauses the game, as the Quick Menu does");
     static_assert(kBlocksGameInput, "the game gets no input while the map is up");
     static_assert(!kTurnsOnGammapad, "gammapad is never turned on for the browser list");
@@ -486,13 +488,13 @@ TEST(ButtonMapContext, CatalogMadeSystems) {
     EXPECT_EQ(kSwan, overAppContextInputs(s).launchApp);
 }
 
-TEST(ButtonMapContext, StartSelectDoesNothingOverAGame) {
+TEST(ButtonMapContext, ComboDoesNothingOverAGame) {
     ContextInputs in = over("org.ppsspp.ppsspp");
-    in.trigger = Trigger::kStartSelectSouth;
+    in.trigger = Trigger::kComboSouth;
     EXPECT_EQ(Context::kNone, resolveContext(in, catalog()).kind);
     in = menus(ContextInputs::kFocusRecent, "psp");
     in.launchPkg = "org.ppsspp.ppsspp";
-    in.trigger = Trigger::kStartSelectSouth;
+    in.trigger = Trigger::kComboSouth;
     EXPECT_EQ(Context::kGame, resolveContext(in, catalog()).kind);
 }
 
@@ -521,7 +523,7 @@ TEST(ButtonMapContext, PackageMatching) {
 
 TEST(ButtonMapCatalog, ArtLoads) {
     const Catalog& c = catalog();
-    EXPECT_EQ(41u, c.drawings.size());
+    EXPECT_EQ(51u, c.drawings.size());
     const Drawing* snes = c.drawing("snes");
     ASSERT_NE(nullptr, snes);
     ASSERT_NE(nullptr, snes->find("btn-a"));
@@ -593,6 +595,33 @@ TEST(ButtonMapCatalog, EveryShippedCoreHasATable) {
         n++;
     }
     EXPECT_GE(n, 30);
+}
+
+// Every perGame core (the game names its own buttons) has its per-game table in the build repo's
+// mods/buttonmap-arcade (arcade_controls_plan.md §7.1), which 51-buttonmap-arcade.sh installs, and the
+// table says it is that core's (FinalBurn Neo's from phase 2's harness, with its licence beside it).
+TEST(ButtonMapCatalog, EveryPerGameCoreHasAnArcadeTable) {
+    std::string thimsy;
+    for (const std::string& d : {std::string(getenv("THIMSY_DIR") ? getenv("THIMSY_DIR") : ""),
+                                 std::string(getenv("HOME") ? getenv("HOME") : "") + "/thimsy"}) {
+        if (!d.empty() && access((d + "/mods/retroarch-cores.txt").c_str(), R_OK) == 0) { thimsy = d; break; }
+    }
+    if (thimsy.empty()) GTEST_SKIP() << "the build repo is not reachable (THIMSY_DIR)";
+    int n = 0;
+    for (const auto& kv : catalog().cores) {
+        if (!kv.second.perGame) continue;
+        const std::string table = android::bmap::arcade::tableFor(kv.first);
+        EXPECT_FALSE(table.empty()) << kv.first << " is perGame but names no arcade table";
+        if (table.empty()) continue;
+        android::bmap::arcade::ArcadeHeader h;
+        EXPECT_TRUE(android::bmap::arcade::readArcadeHeader(thimsy + "/mods/buttonmap-arcade/" + table, &h))
+            << kv.first << ": no " << table;
+        EXPECT_EQ(kv.first, h.core);
+        EXPECT_FALSE(h.layouts.empty()) << table;
+        n++;
+    }
+    EXPECT_GE(n, 3);
+    EXPECT_EQ(0, access((thimsy + "/mods/buttonmap-arcade/LICENSE.fbneo.txt").c_str(), R_OK));
 }
 
 // Every system the build ships (mods/nano-systems.txt, each player resolved in Nano's emulator
@@ -804,6 +833,26 @@ TEST(ButtonMapBrowser, RowsLabelledThroughThePadModel) {
     EXPECT_TRUE(chord);
 }
 
+// The hotkey combo passes through to the system: its row names the combo chosen, and goes with Off.
+TEST(ButtonMapBrowser, HotkeyComboRowFollowsTheSetting) {
+    Context ctx;
+    ctx.kind = Context::kBrowser;
+    ctx.browserPkg = "com.brave.browser";
+    std::map<std::string, std::string> props;
+    ReaderEnv env;
+    env.prop = [&](const std::string& k) { auto it = props.find(k); return it == props.end() ? std::string() : it->second; };
+    auto passes = [&] {
+        for (const auto& row : build(env, ctx, cube(true), catalog()).rows)
+            if (row.consoleName == "Passes through to the system (hotkeys, hold to quit)") return row.keys;
+        return std::string("none");
+    };
+    EXPECT_EQ("Start + Select", passes());
+    props["persist.gammaos.hotkeys.combo"] = "BUTTON_THUMBL+BUTTON_THUMBR";
+    EXPECT_EQ("L3 + R3", passes());
+    props["persist.gammaos.hotkeys.combo"] = "NONE";
+    EXPECT_EQ("none", passes());
+}
+
 // ---- the hotkeys section ----
 
 TEST(ButtonMapHotkeys, ChordRowsFollowTheProfileAndProperties) {
@@ -837,6 +886,27 @@ TEST(ButtonMapHotkeys, ChordRowsFollowTheProfileAndProperties) {
     rows = chordRows(ra, env, cube(), fn);
     EXPECT_FALSE(has("Anbernic + L1", "Load state"));
     EXPECT_TRUE(has("Anbernic + A", "Button map"));   // not a hotkey: works with hotkeys off
+    // The hotkey combo's row follows Hotkey Combo, named from the pad in hand. None while it is Off, or
+    // while Controller Bindings is off (the combo does nothing then).
+    const std::string inPlace = "Works in place of the function button for these";
+    props.clear();
+    rows = chordRows(ra, env, cube(), fn);
+    EXPECT_TRUE(has("Start + Select", inPlace));
+    props["persist.gammaos.hotkeys.combo"] = "BUTTON_THUMBL+BUTTON_THUMBR";
+    rows = chordRows(ra, env, cube(), fn);
+    EXPECT_TRUE(has("L3 + R3", inPlace));
+    EXPECT_FALSE(has("Start + Select", inPlace));
+    props["sys.gammaos.bindings.enabled"] = "0";
+    rows = chordRows(ra, env, cube(), fn);
+    EXPECT_FALSE(has("L3 + R3", inPlace));
+    props.erase("sys.gammaos.bindings.enabled");
+    props["persist.gammaos.hotkeys.combo"] = "NONE";
+    rows = chordRows(ra, env, cube(), fn);
+    for (const auto& r : rows) EXPECT_NE(inPlace, r.action) << r.keys;
+    props.clear();
+    props["persist.gammaos.hotkeys.startselect"] = "0";   // before Nano migrates the old switch
+    rows = chordRows(ra, env, cube(), fn);
+    for (const auto& r : rows) EXPECT_NE(inPlace, r.action) << r.keys;
     // Where Back doubles as the function button, the chords are made with Back.
     const devkeys::Map back = devkeys::resolve(
             R"({"default": {"function": [], "back": [{"label": "Back", "linux": 158, "android": "BACK"}], "fallback": "back"}})",
@@ -864,4 +934,66 @@ TEST(ButtonMapStrings, ListedOnceAndNonEmpty) {
     EXPECT_TRUE(seen.count(browserHint(BrowserState::kNeedsControllerEnable)));
     EXPECT_TRUE(seen.count(browserHint(BrowserState::kBindingsOff)));
     for (const auto& r : catalog().browser) EXPECT_TRUE(seen.count(r.action)) << r.action;
+}
+
+// The arcade panels (arcade_controls_plan.md §7.4, phase 4): each drawing has the anchors the
+// reader puts a game's controls on, and the anchor ids the reader's anchorLike knows.
+TEST(ButtonMapCatalog, ArcadePanelsHaveTheirAnchors) {
+    const Catalog& c = catalog();
+    const std::map<std::string, std::vector<std::string>> kPanels = {
+        {"arcade1", {"stick-l", "dpad-up", "btn-1", "btn-coin", "btn-start"}},
+        {"arcade2", {"stick-l", "btn-1", "btn-2", "btn-coin", "btn-start"}},
+        {"arcade3", {"stick-l", "btn-1", "btn-2", "btn-3", "btn-coin", "btn-start"}},
+        {"arcade4", {"stick-l", "btn-1", "btn-2", "btn-3", "btn-4", "btn-coin", "btn-start"}},
+        {"twinstick", {"stick-l", "stick-r", "dpad-left", "btn-1", "btn-2", "btn-coin", "btn-start"}},
+        {"dial", {"dial", "btn-1", "btn-2", "btn-coin", "btn-start"}},
+        {"trackball", {"trackball", "btn-1", "btn-2", "btn-3", "btn-coin", "btn-start"}},
+        {"lightgun", {"gun", "btn-1", "btn-2", "btn-coin", "btn-start"}},
+        {"driving", {"wheel", "pedal-gas", "pedal-brake", "btn-gear", "btn-coin", "btn-start"}},
+        {"flight", {"stick-l", "throttle", "btn-1", "btn-2", "btn-3", "btn-4", "btn-coin", "btn-start"}},
+    };
+    for (const auto& p : kPanels) {
+        const Drawing* d = c.drawing(p.first);
+        ASSERT_NE(nullptr, d) << p.first;
+        EXPECT_EQ("svg/" + p.first + ".svg", d->file);
+        for (const auto& a : p.second) EXPECT_NE(nullptr, d->find(a)) << p.first << " " << a;
+        // The anchors' shapes are in the SVG under the same ids (the panel lights them).
+        const std::string svg = slurp(nanoDir() + "/ps3xmb/controllers/" + d->file);
+        for (const auto& a : d->anchors)
+            if (a.kind != "dpad-dir") EXPECT_NE(std::string::npos, svg.find("id=\"" + a.id + "\"")) << p.first << " " << a.id;
+        // Every name the panel shows can be translated.
+        std::set<std::string> ui(uiStrings().begin(), uiStrings().end());
+        for (const auto& a : d->anchors)
+            if (a.name.size() > 1) EXPECT_TRUE(ui.count(a.name) || ui.count(a.name.substr(0, a.name.rfind(' '))))
+                << p.first << " " << a.name;
+    }
+}
+
+// The players' note counts pads as RetroArch sees them: gammapad's merged virtual pad is one.
+TEST(ButtonMapPad, PlayersFromThePads) {
+    DeviceId cube, xbox, virt;
+    cube.vendor = 0x484b;
+    xbox.vendor = 0x045e;
+    xbox.product = 0x02ea;
+    virt.vendor = 0x045e;
+    virt.product = 0x0b13;
+    GamepadState gp;
+    EXPECT_EQ(0, playersFrom({}, gp));
+    EXPECT_EQ(1, playersFrom({cube}, gp));
+    EXPECT_EQ(2, playersFrom({cube, xbox}, gp));
+    gp.running = true;
+    EXPECT_EQ(1, playersFrom({cube, xbox, virt}, gp));   // Merge Controllers on (the default)
+    gp.merge = false;
+    EXPECT_EQ(2, playersFrom({cube, xbox, virt}, gp));
+}
+
+// A key with two slots is translated with both arguments, in the translation's own order.
+TEST(ButtonMapStrings, TwoSlotKeys) {
+    const Translator tr = [](const char* k) -> const char* {
+        if (!strcmp(k, "Insert a coin with %s, then press %s")) return "Münze mit %s, dann %s";
+        if (!strcmp(k, "Start")) return "START";
+        return nullptr;
+    };
+    EXPECT_EQ("Münze mit Select, dann START", translate("Insert a coin with Select, then press Start", tr));
+    EXPECT_EQ("Core remap: x.rmp", translate("Core remap: x.rmp", nullptr));
 }

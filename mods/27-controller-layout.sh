@@ -7,7 +7,9 @@
 # layout replaces the vendor's, which reports the buttons by their print. Nano
 # reads the buttons directly, so its menus keep A to confirm. Controller Enable
 # (gammapad) reads only the vendor's layout and gives apps the positions itself
-# (Nano swaps them back).
+# (Nano swaps them back). Its keys also carry no display (an idc), so in dual
+# screen mode they reach the game on the main screen, not the app on the
+# built-in screen.
 #
 # Usage: 27-controller-layout.sh SYSTEM_DIR CACHE_DIR
 set -euo pipefail
@@ -17,13 +19,15 @@ MODS="$(cd "$(dirname "$0")" && pwd)"
 source "$MODS/../scripts/modlib.sh"
 
 dir="$SYSTEM/product/usr/keylayout"
-for d in "$SYSTEM/product/usr" "$dir"; do
+idc="$SYSTEM/product/usr/idc"
+for d in "$SYSTEM/product/usr" "$dir" "$idc"; do
   if [[ ! -d "$d" ]]; then
     sudo install -d -m 755 -o root -g root "$d"
     sudo setfattr -n security.selinux -v u:object_r:system_file:s0 "$d"
   fi
 done
 install_system_file "$MODS/keylayout/Vendor_484b_Product_1101.kl" "$dir/Vendor_484b_Product_1101.kl"
+install_system_file "$MODS/idc/Vendor_484b_Product_1101.idc" "$idc/Vendor_484b_Product_1101.idc"
 
 # PPSSPP's controls, set for the buttons' print, move to their positions: Cross
 # on the bottom button, Circle on the right one, Square on the left and Triangle

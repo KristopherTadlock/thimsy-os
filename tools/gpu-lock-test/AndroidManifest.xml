@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- GPU Lock Test: a test app that hogs, hangs or stalls the GPU (or freezes
+     its own UI thread) on purpose, for testing Nano's overlay suspend and the
+     CPU Quick Menu. Not part of the image: see README.md. Everything is built
+     in code, so there is no res folder. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.thimsy.gpulocktest"
+    android:versionCode="1"
+    android:versionName="1.0">
+
+    <uses-sdk android:minSdkVersion="25" android:targetSdkVersion="34" />
+    <uses-feature android:glEsVersion="0x00030000" android:required="true" />
+
+    <application android:label="GPU Lock Test" android:allowBackup="false">
+        <!-- singleTask: a second `am start` with a mode extra reaches the
+             running activity (onNewIntent) instead of stacking a new one.
+             configChanges: a rotation or a display change keeps the mode. -->
+        <activity
+            android:name=".Main"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="unspecified"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

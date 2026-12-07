@@ -1,0 +1,78 @@
+{
+  "title": "Arcade",
+  "subtitle": "RetroArch FinalBurn Neo · RG Cube",
+  "badge": "From your RetroArch settings · FinalBurn Neo's layout for this game",
+  "notes": [
+    "Insert a coin with Select, then press Start",
+    "Each pad is its own player; its Select and Start are that player's Coin and Start"
+  ],
+  "drawing": "arcade6",
+  "rows": [
+    {
+      "anchor": "stick-l",
+      "console": "Stick",
+      "keys": "D-pad / Left stick"
+    },
+    {
+      "anchor": "btn-1",
+      "console": "Weak Punch",
+      "keys": "Y"
+    },
+    {
+      "anchor": "btn-2",
+      "console": "Medium Punch",
+      "keys": "X"
+    },
+    {
+      "anchor": "btn-3",
+      "console": "Strong Punch",
+      "keys": "L1"
+    },
+    {
+      "anchor": "btn-4",
+      "console": "Weak Kick",
+      "keys": "B"
+    },
+    {
+      "anchor": "btn-5",
+      "console": "Medium Kick",
+      "keys": "A"
+    },
+    {
+      "anchor": "btn-6",
+      "console": "Strong Kick",
+      "keys": "R1"
+    },
+    {
+      "anchor": "btn-coin",
+      "console": "Coin",
+      "keys": "Select"
+    },
+    {
+      "anchor": "btn-start",
+      "console": "Start",
+      "keys": "Start"
+    },
+    {
+      "anchor": "",
+      "console": "3x Punch",
+      "keys": "L2"
+    },
+    {
+      "anchor": "",
+      "console": "3x Kick",
+      "keys": "R2"
+    }
+  ],
+  "hotkeys": [
+    {
+      "keys": "Hold Start",
+      "action": "Service menu"
+    }
+  ],
+  "footer": [
+    "B Close",
+    "Y Table"
+  ],
+  "pageHint": "L1/R1 Page"
+}

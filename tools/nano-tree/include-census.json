@@ -117,6 +117,32 @@
     "nano:NanoBiosUtil.h"
    ]
   },
+  "NanoAppSuspendClient.cpp": {
+   "includes": [
+    "nano:NanoAppSuspendClient.h",
+    "shim:compat/include/utils/Log.h",
+    "stub:compat/stubs/include/binder/Binder.h",
+    "stub:compat/stubs/include/binder/IPCThreadState.h",
+    "stub:compat/stubs/include/binder/IServiceManager.h",
+    "stub:compat/stubs/include/binder/Parcel.h",
+    "stub:compat/stubs/include/utils/String16.h"
+   ]
+  },
+  "NanoAppSuspendClient.h": {
+   "includes": [
+    "nano:NanoSuspendPlan.h",
+    "stub:compat/stubs/include/binder/IBinder.h"
+   ]
+  },
+  "NanoArcadeRemap.cpp": {
+   "includes": [
+    "nano:NanoArcadeRemap.h",
+    "nano:NanoButtonMapArcade.h",
+    "nano:NanoJson.h",
+    "nano:NanoOwnedFiles.h",
+    "nano:NanoRaConfig.h"
+   ]
+  },
   "NanoArchive.cpp": {
    "includes": [
     "lib:libziparchive:ziparchive/zip_archive.h",
@@ -263,10 +289,16 @@
    "includes": [
     "nano:NanoButtonMap.h",
     "nano:NanoButtonMapReaders.h",
+    "nano:NanoHotkeyCombo.h",
     "nano:NanoJson.h",
     "nano:NanoPackageMatch.h",
     "nano:NanoPadStandard.h",
     "nano:NanoSystemsHeal.h"
+   ]
+  },
+  "NanoButtonMapArcade.cpp": {
+   "includes": [
+    "nano:NanoButtonMapArcade.h"
    ]
   },
   "NanoButtonMapArt.cpp": {
@@ -300,6 +332,7 @@
     "lib:openssl:openssl/md5.h",
     "nano:NanoAppFiles.h",
     "nano:NanoBiosUtil.h",
+    "nano:NanoButtonMapArcade.h",
     "nano:NanoButtonMapReaders.h",
     "nano:NanoJson.h"
    ]
@@ -312,6 +345,11 @@
   "NanoCea608.cpp": {
    "includes": [
     "nano:NanoCea608.h"
+   ]
+  },
+  "NanoCloseLabel.h": {
+   "includes": [
+    "nano:NanoFocus.h"
    ]
   },
   "NanoControlCenter.cpp": {
@@ -329,6 +367,12 @@
     "shim:compat/include/utils/Log.h"
    ]
   },
+  "NanoCpuRaster.cpp": {
+   "includes": [
+    "nano:NanoBitmapFont.h",
+    "nano:NanoCpuRaster.h"
+   ]
+  },
   "NanoDeviceKeys.cpp": {
    "includes": [
     "nano:NanoDeviceKeys.h",
@@ -340,7 +384,8 @@
   },
   "NanoDeviceKeys.h": {
    "includes": [
-    "nano:NanoDeviceKeysRules.h"
+    "nano:NanoDeviceKeysRules.h",
+    "nano:NanoHotkeyCombo.h"
    ]
   },
   "NanoDisplayTarget.cpp": {
@@ -405,6 +450,11 @@
     "shim:compat/include/log/log.h"
    ]
   },
+  "NanoGpuStall.h": {
+   "includes": [
+    "nano:NanoRescueShm.h"
+   ]
+  },
   "NanoHakuxSetup.cpp": {
    "includes": [
     "nano:NanoAppFiles.h",
@@ -431,7 +481,12 @@
   "NanoHotkeys.cpp": {
    "includes": [
     "nano:NanoAppFiles.h",
+    "nano:NanoArcadeRemap.h",
+    "nano:NanoButtonMapArcade.h",
+    "nano:NanoDeviceKeys.h",
+    "nano:NanoHotkeyCombo.h",
     "nano:NanoHotkeys.h",
+    "nano:NanoOwnedFiles.h",
     "nano:NanoRaConfig.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h"
@@ -510,6 +565,7 @@
     "nano:NanoOtaCheck.h",
     "nano:NanoPlatform.h",
     "nano:NanoScreenCal.h",
+    "nano:NanoScreenChoice.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/sys/system_properties.h",
@@ -544,22 +600,31 @@
     "nano:NanoAudio.h",
     "nano:NanoAviDemux.h",
     "nano:NanoBiosWorker.h",
+    "nano:NanoConfirm.h",
     "nano:NanoEsdeTheme.h",
     "nano:NanoFileJob.h",
+    "nano:NanoFocus.h",
     "nano:NanoFrameFlag.h",
+    "nano:NanoHotkeyCombo.h",
     "nano:NanoJson.h",
     "nano:NanoMenuSettingsTree.h",
     "nano:NanoMonitorMode.h",
+    "nano:NanoMoveGate.h",
     "nano:NanoNdsBanner.h",
     "nano:NanoOsk.h",
     "nano:NanoOverlayPause.h",
+    "nano:NanoPrompt.h",
+    "nano:NanoRescueShm.h",
+    "nano:NanoScrapePlan.h",
     "nano:NanoScrapeQueue.h",
     "nano:NanoScraper.h",
+    "nano:NanoSuspendPlan.h",
     "nano:NanoSyncthing.h",
     "nano:NanoSystemsHeal.h",
     "nano:NanoThreadPriority.h",
     "nano:NanoTouch.h",
     "nano:NanoTsDemux.h",
+    "nano:NanoUsbGuard.h",
     "shim:compat/include/sys/system_properties.h",
     "shim:compat/include/utils/Thread.h",
     "stub:compat/stubs/include/android/looper.h",
@@ -576,6 +641,7 @@
    "includes": [
     "lib:gles:GLES2/gl2.h",
     "nano:NanoAbxy.h",
+    "nano:NanoArcadeRemap.h",
     "nano:NanoButtonMap.h",
     "nano:NanoButtonMapArt.h",
     "nano:NanoButtonMapNav.h",
@@ -586,6 +652,7 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuStrings.h",
     "nano:NanoMenuUtils.h",
+    "nano:NanoOwnedFiles.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
@@ -719,7 +786,9 @@
     "nano:NanoAbxy.h",
     "nano:NanoBacklight.h",
     "nano:NanoDeviceKeys.h",
+    "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
+    "nano:NanoIdlePolicy.h",
     "nano:NanoLaunchCommit.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
@@ -767,8 +836,10 @@
   "NanoMenuMonitorMode.cpp": {
    "includes": [
     "nano:NanoI18n.h",
+    "nano:NanoLaunch.h",
     "nano:NanoMenu.h",
     "nano:NanoMonitorMode.h",
+    "nano:NanoScreenChoice.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/utils/SystemClock.h"
@@ -776,9 +847,12 @@
   },
   "NanoMenuMtp.cpp": {
    "includes": [
+    "nano:NanoDisplayTarget.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
+    "nano:NanoMenuShaders.h",
     "nano:NanoTypec.h",
+    "nano:NanoUsbGuard.h",
     "shim:compat/include/cutils/properties.h",
     "stub:compat/stubs/include/binder/IServiceManager.h",
     "stub:compat/stubs/include/utils/String16.h"
@@ -865,9 +939,13 @@
   "NanoMenuOverlay.cpp": {
    "includes": [
     "nano:NanoAbxy.h",
+    "nano:NanoAppSuspendClient.h",
+    "nano:NanoCloseLabel.h",
     "nano:NanoDeviceKeys.h",
     "nano:NanoDisplayTargetSf.h",
+    "nano:NanoFocus.h",
     "nano:NanoHotkeys.h",
+    "nano:NanoI18n.h",
     "nano:NanoJson.h",
     "nano:NanoLaunch.h",
     "nano:NanoLaunchCommit.h",
@@ -878,8 +956,10 @@
     "nano:NanoOverlayPause.h",
     "nano:NanoOverlayRaise.h",
     "nano:NanoPlatform.h",
+    "nano:NanoRescueShm.h",
     "nano:NanoScreenChoice.h",
     "nano:NanoSdMove.h",
+    "nano:NanoSuspendPlan.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/sys/system_properties.h",
     "shim:compat/include/utils/Log.h",
@@ -1033,7 +1113,10 @@
    "includes": [
     "lib:gles:GLES2/gl2.h",
     "lib:libpng:png.h",
+    "nano:NanoArcadeRemap.h",
     "nano:NanoButtonMap.h",
+    "nano:NanoButtonMapArcade.h",
+    "nano:NanoCloseLabel.h",
     "nano:NanoDeviceKeys.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
@@ -1054,6 +1137,7 @@
     "nano:NanoPlatform.h",
     "nano:NanoScraper.h",
     "nano:NanoScreenCal.h",
+    "nano:NanoTextWrap.h",
     "nano:NanoVideo.h",
     "nano:shade/GlobalShaderModel.h",
     "nano:stb_image.h",
@@ -1101,6 +1185,19 @@
     "shim:compat/include/android/rect.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
+    "shim:compat/include/utils/SystemClock.h"
+   ]
+  },
+  "NanoMenuPrompt.cpp": {
+   "includes": [
+    "nano:NanoAbxy.h",
+    "nano:NanoI18n.h",
+    "nano:NanoMenu.h",
+    "nano:NanoMenuPS3.h",
+    "nano:NanoMenuShaders.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/log/log.h",
+    "shim:compat/include/sys/system_properties.h",
     "shim:compat/include/utils/SystemClock.h"
    ]
   },
@@ -1165,7 +1262,9 @@
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
     "nano:NanoMenu.h",
+    "nano:NanoScrapePlan.h",
     "nano:NanoScraper.h",
+    "nano:NanoSdAdopt.h",
     "nano:stb_image.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
@@ -1290,6 +1389,7 @@
   "NanoMenuSystem.cpp": {
    "includes": [
     "nano:NanoBacklight.h",
+    "nano:NanoDisplayTarget.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuShaders.h",
@@ -1326,6 +1426,7 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
     "nano:NanoMenuPS3.h",
+    "nano:NanoTextWrap.h",
     "nano:NanoTsDescramble.h",
     "nano:NanoVideo.h",
     "nano:shade/GlobalShaderModel.h",
@@ -1341,6 +1442,7 @@
     "lib:gles:GLES2/gl2.h",
     "lib:openssl:openssl/md5.h",
     "nano:NanoBiosUtil.h",
+    "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
     "nano:NanoLaunch.h",
@@ -1424,6 +1526,12 @@
     "nano:NanoRetroArchCmd.h"
    ]
   },
+  "NanoOwnedFiles.cpp": {
+   "includes": [
+    "nano:NanoJson.h",
+    "nano:NanoOwnedFiles.h"
+   ]
+  },
   "NanoPadStandard.h": {
    "includes": [
     "nano:NanoButtonMap.h"
@@ -1435,9 +1543,52 @@
     "shim:compat/include/log/log.h"
    ]
   },
+  "NanoPrompt.cpp": {
+   "includes": [
+    "nano:NanoJson.h",
+    "nano:NanoPrompt.h",
+    "nano:NanoTextWrap.h"
+   ]
+  },
   "NanoRaConfig.cpp": {
    "includes": [
+    "nano:NanoOwnedFiles.h",
     "nano:NanoRaConfig.h"
+   ]
+  },
+  "NanoRescueAsyncSurface.h": {
+   "includes": [
+    "nano:NanoCpuRaster.h",
+    "nano:NanoRescueCore.h"
+   ]
+  },
+  "NanoRescueCore.cpp": {
+   "includes": [
+    "nano:NanoCloseLabel.h",
+    "nano:NanoRescueCore.h"
+   ]
+  },
+  "NanoRescueCore.h": {
+   "includes": [
+    "nano:NanoConfirm.h",
+    "nano:NanoCpuRaster.h",
+    "nano:NanoFocus.h",
+    "nano:NanoGpuStall.h",
+    "nano:NanoRescueMenu.h",
+    "nano:NanoRescueShm.h"
+   ]
+  },
+  "NanoRescueInput.h": {
+   "includes": [
+    "nano:NanoConfirm.h"
+   ]
+  },
+  "NanoRescueMenu.h": {
+   "includes": [
+    "nano:NanoCloseLabel.h",
+    "nano:NanoConfirm.h",
+    "nano:NanoFocus.h",
+    "nano:NanoGpuStall.h"
    ]
   },
   "NanoScrapeQueue.cpp": {
@@ -1456,6 +1607,7 @@
   },
   "NanoScrapeWorker.cpp": {
    "includes": [
+    "nano:NanoScrapePlan.h",
     "nano:NanoScrapeQueue.h",
     "nano:NanoScraper.h",
     "shim:compat/include/cutils/properties.h",
@@ -1468,6 +1620,7 @@
     "lib:zlib:zlib.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
+    "nano:NanoScrapeQueue.h",
     "nano:NanoScraper.h",
     "nano:NanoScummvmList.h",
     "shim:compat/include/log/log.h",
@@ -1494,6 +1647,12 @@
     "nano:NanoScummvmList.h"
    ]
   },
+  "NanoSdAdopt.cpp": {
+   "includes": [
+    "nano:NanoJson.h",
+    "nano:NanoSdAdopt.h"
+   ]
+  },
   "NanoSdMove.cpp": {
    "includes": [
     "lib:tinyxml2:tinyxml2.h",
@@ -1509,6 +1668,7 @@
     "nano:NanoRaConfig.h",
     "nano:NanoScrapeQueue.h",
     "nano:NanoScraper.h",
+    "nano:NanoSdAdopt.h",
     "nano:NanoSdMove.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
@@ -1518,6 +1678,11 @@
   "NanoSdMove.h": {
    "includes": [
     "nano:NanoAppFiles.h"
+   ]
+  },
+  "NanoSuspendPlan.h": {
+   "includes": [
+    "nano:NanoFocus.h"
    ]
   },
   "NanoSyncthing.cpp": {
@@ -1536,6 +1701,11 @@
     "nano:NanoEsdeSystemName.h",
     "nano:NanoJson.h",
     "nano:NanoSystemsHeal.h"
+   ]
+  },
+  "NanoTextWrap.cpp": {
+   "includes": [
+    "nano:NanoTextWrap.h"
    ]
   },
   "NanoThemeEngine.cpp": {
@@ -1598,6 +1768,11 @@
   "NanoTypec.cpp": {
    "includes": [
     "nano:NanoTypec.h"
+   ]
+  },
+  "NanoUsbGuard.cpp": {
+   "includes": [
+    "nano:NanoUsbGuard.h"
    ]
   },
   "NanoUtf8Case.cpp": {
@@ -3047,6 +3222,32 @@
     "nano:rcheevos/src/rhash/md5.h"
    ]
   },
+  "rescue/nano_rescue.cpp": {
+   "includes": [
+    "android:binder/ProcessState.h",
+    "lib:freetype:ft2build.h",
+    "nano:NanoAbxy.h",
+    "nano:NanoAppSuspendClient.h",
+    "nano:NanoBidi.h",
+    "nano:NanoDeviceKeys.h",
+    "nano:NanoDisplayTargetSf.h",
+    "nano:NanoI18n.h",
+    "nano:NanoRescueAsyncSurface.h",
+    "nano:NanoRescueCore.h",
+    "nano:NanoRescueInput.h",
+    "nano:NanoRescueProcs.h",
+    "nano:NanoRescueShm.h",
+    "shim:compat/include/android-base/properties.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/utils/Log.h",
+    "stub:compat/stubs/include/binder/IPCThreadState.h",
+    "stub:compat/stubs/include/gui/Surface.h",
+    "stub:compat/stubs/include/gui/SurfaceComposerClient.h",
+    "stub:compat/stubs/include/gui/SurfaceControl.h",
+    "stub:compat/stubs/include/ui/DisplayMode.h",
+    "stub:compat/stubs/include/ui/DisplayState.h"
+   ]
+  },
   "shade/GlobalShaderModel.h": {
    "includes": [
     "nano:shade/GlobalShaderParams.inc"
@@ -3085,14 +3286,25 @@
     "nano:NanoBiosCatalog.h",
     "nano:NanoBiosWorker.h",
     "nano:NanoJson.h",
-    "nano:test/unit/nano_test_fs.h"
+    "nano:test/unit/nano_test_fs.h",
+    "nano:test/unit/nano_test_zip.h"
    ]
   },
   "test/e2e/NanoFileJob_e2e_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
+    "nano:NanoAppFiles.h",
     "nano:NanoFileJob.h",
     "nano:test/unit/nano_test_fs.h"
+   ]
+  },
+  "test/e2e/NanoRescue_e2e_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoCpuRaster.h",
+    "nano:NanoRescueAsyncSurface.h",
+    "nano:NanoRescueCore.h",
+    "nano:NanoRescueShm.h"
    ]
   },
   "test/esde_parser_check.cpp": {
@@ -3332,6 +3544,14 @@
     "nano:test/unit/nano_test_fs.h"
    ]
   },
+  "test/unit/NanoArcadeRemap_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoArcadeRemap.h",
+    "nano:NanoOwnedFiles.h",
+    "nano:test/unit/nano_test_fs.h"
+   ]
+  },
   "test/unit/NanoBidi_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -3350,6 +3570,13 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoBiosUtil.h",
+    "nano:test/unit/nano_test_fs.h"
+   ]
+  },
+  "test/unit/NanoButtonMapArcade_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoButtonMapArcade.h",
     "nano:test/unit/nano_test_fs.h"
    ]
   },
@@ -3375,6 +3602,7 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoButtonMap.h",
+    "nano:NanoButtonMapArcade.h",
     "nano:NanoDeviceKeys.h",
     "nano:NanoJson.h",
     "nano:NanoPadStandard.h",
@@ -3391,6 +3619,25 @@
     "nano:NanoLaunch.h",
     "nano:NanoSystemsHeal.h",
     "nano:test/unit/nano_test_util.h"
+   ]
+  },
+  "test/unit/NanoCloseLabel_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoCloseLabel.h"
+   ]
+  },
+  "test/unit/NanoConfirm_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoConfirm.h"
+   ]
+  },
+  "test/unit/NanoCpuRaster_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoBitmapFont.h",
+    "nano:NanoCpuRaster.h"
    ]
   },
   "test/unit/NanoDeviceKeys_test.cpp": {
@@ -3437,10 +3684,22 @@
     "nano:test/unit/nano_test_util.h"
    ]
   },
+  "test/unit/NanoFocus_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoFocus.h"
+   ]
+  },
   "test/unit/NanoFrameFlag_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoFrameFlag.h"
+   ]
+  },
+  "test/unit/NanoGpuStall_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoGpuStall.h"
    ]
   },
   "test/unit/NanoHakuxSetup_test.cpp": {
@@ -3464,6 +3723,12 @@
     "nano:NanoI18n.h"
    ]
   },
+  "test/unit/NanoIdlePolicy_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoIdlePolicy.h"
+   ]
+  },
   "test/unit/NanoJson_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -3475,6 +3740,14 @@
     "gtest:gtest/gtest.h",
     "nano:NanoJson.h",
     "nano:NanoLaunch.h",
+    "nano:test/unit/nano_test_fs.h"
+   ]
+  },
+  "test/unit/NanoMameProfiles_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoOwnedFiles.h",
+    "nano:NanoRaConfig.h",
     "nano:test/unit/nano_test_fs.h"
    ]
   },
@@ -3503,6 +3776,12 @@
     "nano:test/unit/nano_test_fs.h"
    ]
   },
+  "test/unit/NanoMoveGate_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoMoveGate.h"
+   ]
+  },
   "test/unit/NanoNdsBanner_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -3527,6 +3806,13 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoOverlayRaise.h"
+   ]
+  },
+  "test/unit/NanoOwnedFiles_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoOwnedFiles.h",
+    "nano:test/unit/nano_test_fs.h"
    ]
   },
   "test/unit/NanoPadLights_test.cpp": {
@@ -3555,6 +3841,12 @@
     "nano:test/unit/nano_test_util.h"
    ]
   },
+  "test/unit/NanoPrompt_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoPrompt.h"
+   ]
+  },
   "test/unit/NanoRaConfig_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -3563,6 +3855,30 @@
     "nano:NanoRaConfig.h",
     "nano:test/unit/nano_test_fs.h",
     "nano:test/unit/nano_test_util.h"
+   ]
+  },
+  "test/unit/NanoRescueInput_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoRescueInput.h"
+   ]
+  },
+  "test/unit/NanoRescueMenu_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoRescueMenu.h"
+   ]
+  },
+  "test/unit/NanoRescueProcs_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoRescueProcs.h"
+   ]
+  },
+  "test/unit/NanoRescueShm_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoRescueShm.h"
    ]
   },
   "test/unit/NanoRetroArchCmd_test.cpp": {
@@ -3575,6 +3891,12 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoRumbleRoute.h"
+   ]
+  },
+  "test/unit/NanoScrapePlan_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoScrapePlan.h"
    ]
   },
   "test/unit/NanoScreenChoice_test.cpp": {
@@ -3590,10 +3912,24 @@
     "nano:test/unit/nano_test_fs.h"
    ]
   },
+  "test/unit/NanoSdAdopt_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoJson.h",
+    "nano:NanoSdAdopt.h",
+    "nano:test/unit/nano_test_fs.h"
+   ]
+  },
   "test/unit/NanoStorageUse_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoStorageUse.h"
+   ]
+  },
+  "test/unit/NanoSuspendPlan_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoSuspendPlan.h"
    ]
   },
   "test/unit/NanoSystemsHeal_test.cpp": {
@@ -3602,6 +3938,12 @@
     "nano:NanoJson.h",
     "nano:NanoSystemsHeal.h",
     "nano:test/unit/nano_test_fs.h"
+   ]
+  },
+  "test/unit/NanoTextWrap_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoTextWrap.h"
    ]
   },
   "test/unit/NanoTouch_test.cpp": {
@@ -3614,6 +3956,12 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoTypec.h"
+   ]
+  },
+  "test/unit/NanoUsbGuard_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoUsbGuard.h"
    ]
   },
   "test/unit/NanoUtf8Case_test.cpp": {
@@ -3635,6 +3983,11 @@
   "tools/esde-parsecheck/main.cpp": {
    "includes": [
     "nano:NanoEsdeTheme.h"
+   ]
+  },
+  "tools/gen_bitmap_font.c": {
+   "includes": [
+    "lib:freetype:ft2build.h"
    ]
   },
   "tools/nano_buttonmap.cpp": {
@@ -3755,6 +4108,29 @@
    ],
    "needs": {}
   },
+  "NanoAppSuspendClient.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "nano-rescue"
+   ],
+   "needs": {
+    "stub": [
+     "binder/Binder.h",
+     "binder/IBinder.h",
+     "binder/IPCThreadState.h",
+     "binder/IServiceManager.h",
+     "binder/Parcel.h",
+     "utils/String16.h"
+    ]
+   }
+  },
+  "NanoArcadeRemap.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "NanoArchive.cpp": {
    "modules": [
     "gammaos-nano",
@@ -3798,7 +4174,8 @@
     "gammaos-nano",
     "gammaos_nano_buttonmap_tests",
     "gammaos_nano_unit_tests",
-    "nano-buttonmap"
+    "nano-buttonmap",
+    "nano-rescue"
    ],
    "needs": {}
   },
@@ -3952,6 +4329,16 @@
    ],
    "needs": {}
   },
+  "NanoButtonMapArcade.cpp": {
+   "modules": [
+    "drastic_nano_shared_srcs",
+    "gammaos-nano",
+    "gammaos_nano_buttonmap_tests",
+    "gammaos_nano_unit_tests",
+    "nano-buttonmap"
+   ],
+   "needs": {}
+  },
   "NanoButtonMapArt.cpp": {
    "modules": [
     "drastic_nano_shared_srcs",
@@ -4015,12 +4402,21 @@
     ]
    }
   },
+  "NanoCpuRaster.cpp": {
+   "modules": [
+    "gammaos_nano_rescue_e2e_tests",
+    "gammaos_nano_unit_tests",
+    "nano-rescue"
+   ],
+   "needs": {}
+  },
   "NanoDeviceKeys.cpp": {
    "modules": [
     "drastic_nano_shared_srcs",
     "gammaos-nano",
     "gammaos_nano_unit_tests",
-    "nano-buttonmap"
+    "nano-buttonmap",
+    "nano-rescue"
    ],
    "needs": {}
   },
@@ -4028,7 +4424,8 @@
    "modules": [
     "drastic_nano_shared_srcs",
     "gammaos-nano",
-    "gammaos_nano_unit_tests"
+    "gammaos_nano_unit_tests",
+    "nano-rescue"
    ],
    "needs": {}
   },
@@ -4130,7 +4527,8 @@
     "gammaos_nano_bios_e2e_tests",
     "gammaos_nano_filejob_tests",
     "gammaos_nano_unit_tests",
-    "nano-buttonmap"
+    "nano-buttonmap",
+    "nano-rescue"
    ],
    "needs": {}
   },
@@ -4157,7 +4555,8 @@
     "gammaos_nano_json_fastmath_tests",
     "gammaos_nano_json_fuzzer",
     "gammaos_nano_unit_tests",
-    "nano-buttonmap"
+    "nano-buttonmap",
+    "nano-rescue"
    ],
    "needs": {}
   },
@@ -5025,6 +5424,27 @@
     ]
    }
   },
+  "NanoMenuPrompt.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {
+    "lib:egl": [
+     "EGL/egl.h"
+    ],
+    "lib:freetype": [
+     "ft2build.h"
+    ],
+    "lib:gles": [
+     "GLES2/gl2.h"
+    ],
+    "stub": [
+     "android/looper.h",
+     "android/sensor.h",
+     "binder/IBinder.h"
+    ]
+   }
+  },
   "NanoMenuRadio.cpp": {
    "modules": [
     "gammaos-nano"
@@ -5485,9 +5905,23 @@
     ]
    }
   },
+  "NanoOwnedFiles.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "NanoPlatform.cpp": {
    "modules": [
     "gammaos-nano"
+   ],
+   "needs": {}
+  },
+  "NanoPrompt.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_unit_tests"
    ],
    "needs": {}
   },
@@ -5495,6 +5929,14 @@
    "modules": [
     "gammaos-nano",
     "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "NanoRescueCore.cpp": {
+   "modules": [
+    "gammaos_nano_rescue_e2e_tests",
+    "gammaos_nano_unit_tests",
+    "nano-rescue"
    ],
    "needs": {}
   },
@@ -5547,6 +5989,13 @@
    ],
    "needs": {}
   },
+  "NanoSdAdopt.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "NanoSdMove.cpp": {
    "modules": [
     "gammaos-nano"
@@ -5584,6 +6033,13 @@
     "gammaos_nano_buttonmap_tests",
     "gammaos_nano_unit_tests",
     "nano-buttonmap"
+   ],
+   "needs": {}
+  },
+  "NanoTextWrap.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_unit_tests"
    ],
    "needs": {}
   },
@@ -5652,6 +6108,13 @@
    }
   },
   "NanoTypec.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "NanoUsbGuard.cpp": {
    "modules": [
     "gammaos-nano",
     "gammaos_nano_unit_tests"
@@ -6109,6 +6572,29 @@
    ],
    "needs": {}
   },
+  "rescue/nano_rescue.cpp": {
+   "modules": [
+    "nano-rescue"
+   ],
+   "needs": {
+    "android": [
+     "binder/ProcessState.h"
+    ],
+    "lib:freetype": [
+     "ft2build.h"
+    ],
+    "stub": [
+     "binder/IBinder.h",
+     "binder/IPCThreadState.h",
+     "gui/Surface.h",
+     "gui/SurfaceComposerClient.h",
+     "gui/SurfaceControl.h",
+     "ui/DisplayMode.h",
+     "ui/DisplayState.h",
+     "ui/StaticDisplayInfo.h"
+    ]
+   }
+  },
   "seedrng/nano_seedrng.cpp": {
    "modules": [
     "nano-seedrng"
@@ -6135,11 +6621,21 @@
    "modules": [
     "gammaos_nano_bios_e2e_tests"
    ],
-   "needs": {}
+   "needs": {
+    "lib:zlib": [
+     "zlib.h"
+    ]
+   }
   },
   "test/e2e/NanoFileJob_e2e_test.cpp": {
    "modules": [
     "gammaos_nano_filejob_tests"
+   ],
+   "needs": {}
+  },
+  "test/e2e/NanoRescue_e2e_test.cpp": {
+   "modules": [
+    "gammaos_nano_rescue_e2e_tests"
    ],
    "needs": {}
   },
@@ -6195,6 +6691,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoArcadeRemap_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoBidi_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -6212,6 +6714,12 @@
    }
   },
   "test/unit/NanoBiosUtil_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoButtonMapArcade_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
@@ -6240,6 +6748,24 @@
    "needs": {}
   },
   "test/unit/NanoCatalog_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoCloseLabel_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoConfirm_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoCpuRaster_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
@@ -6289,7 +6815,19 @@
     ]
    }
   },
+  "test/unit/NanoFocus_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoFrameFlag_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoGpuStall_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
@@ -6313,6 +6851,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoIdlePolicy_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoJson_test.cpp": {
    "modules": [
     "gammaos_nano_json_fastmath_tests",
@@ -6321,6 +6865,12 @@
    "needs": {}
   },
   "test/unit/NanoLaunch_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoMameProfiles_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
@@ -6345,6 +6895,12 @@
    "needs": {}
   },
   "test/unit/NanoMonitor_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoMoveGate_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
@@ -6378,6 +6934,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoOwnedFiles_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoPadLights_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -6396,7 +6958,37 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoPrompt_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoRaConfig_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoRescueInput_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoRescueMenu_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoRescueProcs_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoRescueShm_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
@@ -6414,6 +7006,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoScrapePlan_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoScreenChoice_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -6426,13 +7024,31 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoSdAdopt_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoStorageUse_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
    "needs": {}
   },
+  "test/unit/NanoSuspendPlan_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoSystemsHeal_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoTextWrap_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
@@ -6445,6 +7061,12 @@
    "needs": {}
   },
   "test/unit/NanoTypec_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoUsbGuard_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
@@ -6541,11 +7163,14 @@
    "NanoMenuScraper.cpp": "",
    "NanoEsdeStore.cpp": "",
    "NanoSdMove.cpp": "",
+   "NanoSdAdopt.cpp": "",
    "NanoAppFiles.cpp": "",
    "NanoHakuxSetup.cpp": "",
    "NanoScummvmList.cpp": "",
    "NanoMenuHakux.cpp": "",
    "NanoRaConfig.cpp": "",
+   "NanoOwnedFiles.cpp": "",
+   "NanoArcadeRemap.cpp": "",
    "NanoFileJob.cpp": "",
    "NanoBiosUi.cpp": "",
    "NanoBiosCatalog.cpp": "",
@@ -6554,7 +7179,11 @@
    "NanoBiosWorker.cpp": "",
    "NanoMenuMtp.cpp": "",
    "NanoTypec.cpp": "",
+   "NanoUsbGuard.cpp": "",
    "NanoEmuSync.cpp": "",
+   "NanoTextWrap.cpp": "",
+   "NanoPrompt.cpp": "",
+   "NanoMenuPrompt.cpp": "",
    "NanoMenuNdsBanner.cpp": "",
    "NanoNdsBanner.cpp": "",
    "NanoJson.cpp": "",
@@ -6562,8 +7191,10 @@
    "NanoSystemsHeal.cpp": "",
    "NanoHotkeys.cpp": "",
    "NanoDeviceKeys.cpp": "",
+   "NanoAppSuspendClient.cpp": "",
    "NanoButtonMap.cpp": "",
    "NanoButtonMapReaders.cpp": "",
+   "NanoButtonMapArcade.cpp": "",
    "NanoButtonMapNav.cpp": "",
    "NanoButtonMapArt.cpp": "",
    "NanoMenuButtonMap.cpp": "",

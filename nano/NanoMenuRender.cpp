@@ -6301,6 +6301,19 @@ void NanoMenu::refreshUserFontScale() {
 
 void NanoMenu::render() {
     struct InRender { InRender() { FrameFlag::tInRender = true; } ~InRender() { FrameFlag::tInRender = false; } } inRender;
+    // The overlay's frame is a GPU section for nano-rescue (NanoRescueShm.h): it opens here and closes
+    // when eglSwapBuffers returns (a frame) or render() returns without one. A GL call wedged by a game
+    // never returns, so the section stays open and nano-rescue sees it (PLAN.md section 4.3).
+    struct GpuSection {
+        nanorescue::OverlayHeartbeat* hb;
+        explicit GpuSection(nanorescue::OverlayHeartbeat* h) : hb(h) {
+            if (hb) nanorescue::gpuBegin(hb, (uint64_t)systemTime(SYSTEM_TIME_MONOTONIC));
+        }
+        ~GpuSection() {
+            if (hb && hb->gpuOpStartNs.load(std::memory_order_relaxed) != 0)
+                nanorescue::gpuEnd(hb, (uint64_t)systemTime(SYSTEM_TIME_MONOTONIC), false);
+        }
+    } gpuSection(mOverlayMode && mOverlayShown ? mHb : nullptr);
     mClockSecondsShown = false;
     static bool sFirstFrame = true;
     if (sFirstFrame) {
@@ -6310,7 +6323,13 @@ void NanoMenu::render() {
     // while the wizard runs, so we can see nano's per-frame CPU cost while setup.sh provisions.
     const int64_t sSetupRenderT0 = systemTime(SYSTEM_TIME_MONOTONIC);
     // A button-map raise left the XMB unbuilt; the map has closed into it, or something else opened.
-    if (overlayraise::catchUp(mOverlayXmbDeferred, mOverlayShown, bmapOverAppOnly())) overlayPrepareXmb(0);
+    if (overlayraise::catchUp(mOverlayXmbDeferred, mOverlayShown, bmapOverAppOnly() || mPromptStandalone)) {
+        // The XMB built now, on a frame: seconds of CPU inside this frame's GPU section, which is
+        // paused for it (nanorescue::BuildScope), so nano-rescue doesn't take it for a stuck GL call.
+        nanorescue::BuildScope build(mOverlayMode && mOverlayShown ? mHb : nullptr,
+                                     [] { return (uint64_t)systemTime(SYSTEM_TIME_MONOTONIC); });
+        overlayPrepareXmb(0);
+    }
     refreshUserFontScale();   // publish the live user Font Size to ps3::gFontScale before any text draws
     esdeSettingsThemeTick();
     if (mQsReturn.valid && !quickMenuOpen())
@@ -6679,6 +6698,12 @@ void NanoMenu::render() {
             }
             glDisable(GL_BLEND);
         }
+        if (mPromptUp && !setupBlankDual) {   // the pop-up is on the main panel: this one says so
+            int sw = mWidth, sh = mHeight;
+            mWidth = sAhbTargetSecondary.w; mHeight = sAhbTargetSecondary.h;
+            renderPromptOtherScreen();
+            mWidth = sw; mHeight = sh;
+        }
         mRenderingPanel = 0;   // back to the primary/top panel for the main pass below
         glyphPanelPass();
         maybeNanoScreenshotSecondary();   // debug capture of the DRM bottom (AHB) panel
@@ -6744,7 +6769,7 @@ void NanoMenu::render() {
             // and the clock's own backdrop-blur darken (ramps with clockReveal) fades the game
             // gently into the scrim as the disc drops in (user: no black on summon).
             ovScrim = 0.0f;
-        } else if (mOskOverApp || bmapOverAppOnly()) {
+        } else if (mOskOverApp || bmapOverAppOnly() || mPromptStandalone) {
             // Only the keyboard is up, for the app's own text field: leave the app readable. The
             // button map draws its own dim.
             ovScrim = 0.0f;
@@ -6809,7 +6834,7 @@ void NanoMenu::render() {
             static int sOvWave = -1;
             if (sOvWave < 0) sOvWave = property_get_bool("persist.gammaos.nano.overlay.wave", true) ? 1 : 0;
             bool mpWavesVis = (mMpActive && mMpVis == 0);
-            if (overlayraise::scrimWave(sOvWave != 0, mpWavesVis, bmapOverAppOnly())) {
+            if (overlayraise::scrimWave(sOvWave != 0, mpWavesVis, bmapOverAppOnly() || mPromptStandalone)) {
                 ps3::layoutComputeNative(mWidth, mHeight);
                 ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
                               sDrmActive && sDrmGlRotation, /*compositeToScreen=*/mpWavesVis);
@@ -6882,6 +6907,9 @@ void NanoMenu::render() {
     if (mSetupWizardActive) {
         renderSetupWizard();
         if (!oskOnSecondary) renderOsk();   // dual-screen: keyboard on the bottom (secondary pass)
+    } else if (mPromptStandalone) {
+        // A Nano pop-up alone over a live app (NanoMenuPrompt.cpp): drawn last, below.
+        setUiBlend();
     } else if (bmapOverAppOnly()) {
         // The button map alone over a live app (qs_summon=3): no Quick Menu behind it.
         setUiBlend();
@@ -7377,6 +7405,8 @@ void NanoMenu::render() {
     } // close drasticActive-else wrapper
 
     renderBootScreen();   // a cold boot: over everything until the home can draw
+    renderDockNotice();   // a dock notice (NanoMenuMtp.cpp): until it is closed or no longer true
+    renderPrompt();       // a Nano pop-up (NanoMenuPrompt.cpp): over everything
     if (mPspClockOn || mPspClockReveal > 0.0f) pspClockTouchZones();   // over the modals drawn after the clock
     mTouch.endFrame();    // the zones this frame drew answer touches from now on
     {   // a pressed on-screen button lights up as the finger lands
@@ -7604,7 +7634,18 @@ if (sRingPrimedCount >= 2) {
             glClear(GL_COLOR_BUFFER_BIT);
             glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         }
+        overlayInjectGpuStall();   // test only: a "GPU lock" before the swap (PLAN.md section 5)
         eglSwapBuffers(mDisplay, mSurface);
+        if (mOverlayMode && mOverlayShown && mHb) {
+            nanorescue::gpuEnd(mHb, (uint64_t)systemTime(SYSTEM_TIME_MONOTONIC), true);
+            nanorescue::setState(mHb, nanorescue::OverlayState::Shown);
+        }
+        // The raise's latency, summon to its first frame queued (PLAN.md section 3.2).
+        if (mOverlayMode && mOverlayShown && !mRaiseFirstFrameLogged && mRaiseStartMs > 0) {
+            mRaiseFirstFrameLogged = true;
+            ALOGI("overlay: first frame %lld ms after the raise began (suspended=%d)",
+                  (long long)(uptimeMillis() - mRaiseStartMs), mRaiseSuspended ? 1 : 0);
+        }
         // A2: deferred overlay show. overlayShow() does NOT t.show() the layer;
         // it sets mOverlayPendingShow so the FIRST composited frame is already the
         // faded-out (reveal~0) entrance frame. Now that that frame is on screen,

@@ -81,10 +81,15 @@ class HakuxPins(util.TestCase):
         self.assertIn(f"to rfandango/hakuX {commit}", util.slurp(os.path.join(PATCHES, "series"), text=True))
 
     def test_added_apps_entry_is_this_build(self):
-        """The file build.sh names (hakuX-<version>-<commit>-thimsy<N>.apk, signed), from a mirror release."""
+        """The file build.sh names (hakuX-<version>-<commit>-thimsy<N>.apk, signed), from a mirror release.
+        The build before it while the README says build.sh's is not built or mirrored yet."""
         commit, _ = build_pins()
         file, fields = added_entry()
-        self.assertRegex(file, rf"^hakuX-\d+(\.\d+)*-{commit[:7]}-thimsy{thimsy_build()}\.apk$")
+        n = thimsy_build()
+        readme = util.slurp(os.path.join(util.ROOT, "README.md"), text=True)
+        if f"(`thimsy{n}`, not built or mirrored yet)" in readme:
+            n -= 1
+        self.assertRegex(file, rf"^hakuX-\d+(\.\d+)*-{commit[:7]}-thimsy{n}\.apk$")
         self.assertRegex(fields["url"], r"^https://github\.com/KristopherTadlock/thimsy-os/releases/download/[^/]+/")
         self.assertTrue(fields["url"].endswith("/" + file), fields["url"])
         self.assertRegex(fields["sha256"], r"^[0-9a-f]{64}$")
@@ -122,8 +127,73 @@ class HakuxPatches(util.TestCase):
             first = util.slurp(os.path.join(PATCHES, name), text=True).split("\n", 1)[0]
             m = re.match(r"From ([0-9a-f]{40}) ", first)
             self.assertTrue(m, f"{name}: not a git format-patch file")
+            if source.startswith("thimsy: "):
+                continue                # Thimsy's own (HakuxThimsyPatches)
             self.assertIn(m.group(1), source, name)
             self.assertRegex(source, r"^https://github\.com/", name)
+
+    def test_thimsy_patches_come_after_the_upstream_ones(self):
+        """Thimsy's own patches are made on the tree the upstream ones give, so they come last."""
+        own = [source.startswith("thimsy: ") for _name, source in series()]
+        self.assertEqual(own, sorted(own))
+
+
+def patch_lines(name, sign):
+    """The lines patch NAME adds (sign "+") or removes ("-"), by file: {path: [line]}."""
+    out, path = {}, None
+    for line in util.slurp(os.path.join(PATCHES, name), text=True).splitlines():
+        if line.startswith("+++ b/"):
+            path = line[6:]
+        elif line.startswith(("+++ ", "--- ")):
+            continue
+        elif path and line.startswith(sign):
+            out.setdefault(path, []).append(line[1:])
+    return out
+
+
+MANIFEST = "android/app/src/main/AndroidManifest.xml"
+CORE_ACTIVITY = "android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt"
+DENSITY = "0005-density-keeps-the-game.patch"
+
+
+class HakuxThimsyPatches(util.TestCase):
+    """Thimsy's own hakuX patch: a game kept through a change of the display (a monitor's own
+    density made the game activity again, which ends the core's process)."""
+
+    def own(self):
+        return [name for name, source in series() if source.startswith("thimsy: ")]
+
+    def test_own_patches_name_no_person(self):
+        self.assertEqual(self.own(), [DENSITY])
+        for name in self.own():
+            head = util.slurp(os.path.join(PATCHES, name), text=True).split("\n---\n", 1)[0]
+            self.assertTrue(head.startswith("From " + "0" * 40 + " "), name)
+            self.assertIn("\nFrom: Thimsy OS\n", head, name)
+            self.assertNotRegex(head, r"[\w.+-]+@[\w-]+\.[\w.]+", name)
+
+    def test_game_activities_handle_display_changes(self):
+        """Both game activities handle a density change (and the other display and controller
+        changes) themselves; before, only size and orientation were."""
+        def flags(lines):
+            return [set(re.search(r'android:configChanges="([^"]+)"', line).group(1).split("|"))
+                    for line in lines if "android:configChanges=" in line]
+        before = flags(patch_lines(DENSITY, "-")[MANIFEST])
+        after = flags(patch_lines(DENSITY, "+")[MANIFEST])
+        self.assertEqual(len(before), 2)        # RelaunchActivity and NativeCoreActivity
+        self.assertEqual(len(after), 2)
+        need = {"density", "fontScale", "colorMode", "navigation", "keyboard", "keyboardHidden",
+                "orientation", "screenSize", "screenLayout", "smallestScreenSize", "uiMode"}
+        for old, new in zip(before, after):
+            self.assertNotIn("density", old)
+            self.assertEqual(new, need)
+            self.assertLessEqual(old, new)      # nothing handled before is dropped
+
+    def test_core_activity_keeps_sdl_config_handling(self):
+        """The core activity's own onConfigurationChanged only logs; SDL's (locale, dark mode) still runs."""
+        added = "\n".join(patch_lines(DENSITY, "+")[CORE_ACTIVITY])
+        self.assertIn("import android.content.res.Configuration", added)
+        self.assertIn("  override fun onConfigurationChanged(newConfig: Configuration) {\n"
+                      "    super.onConfigurationChanged(newConfig)\n", added)
 
 
 class HakuxKeyProperties(util.TestCase):

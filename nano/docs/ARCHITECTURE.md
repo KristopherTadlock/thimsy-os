@@ -101,16 +101,39 @@ sizes from the active mode.
 
 system_server holds each monitor at one of its modes, so frame rate votes and apps can't move it
 (`GammaosScreenArrangement.monitorMode`): a running trial, else the mode stored for that monitor,
-else Auto (`autoMode`: 1080p nearest 60 Hz, the mode the kernel DisplayPort driver makes
-preferred, else the largest offered mode at 50-61 Hz). Stored modes are kept per monitor model (a
+else Auto (`autoMode`). Auto first takes the monitor's native size: the first detailed timing of
+its EDID (`GammaosEdid`, read from `/sys/class/drm/card0-DP-1/edid` when the monitor connects,
+and used only when its maker and product code are the display's). A panel wider than 16:9 is
+cropped to 16:9 at its own height (3440 x 1440 to 2560 x 1440), and native 4K (3840 or 4096 x
+2160) gets 1920 x 1080. At that size Auto takes the offered rate nearest 60 Hz, 50 Hz or more.
+Without one, or with no EDID, it takes the offered mode nearest 1080p at 60 Hz: 1080p nearest
+60 Hz, else 1080p at 50 Hz, then at 120 Hz, then at another rate of 50 Hz or more, then the next
+lower resolution at about 60 Hz (720p), then the next higher at 60 or 50 Hz, nearest first
+(1440p, then 4K60), then any other mode at 50 Hz or more (lower before higher), and only then one
+under 50 Hz: 1080p, then lower, then higher, so 4K30 comes last. Stored modes are kept per monitor model (a
 hash of its product info, `monitorKey`) in `/data/system/gammaos_monitor_modes.txt`, with an
-applying marker while a stored mode is being set: a monitor that doesn't get through it runs at
-Auto at its next connect, and its stored mode is dropped. Nano's Settings > Display Settings >
-External Display (Output Resolution, Refresh Rate, Forget Monitor Resolutions; also in the Quick
-Menu; `NanoMenuMonitorMode.cpp`) picks modes through `cmd display gammaos-monitor-mode` (`try`
+applying marker while a stored mode, or a mode Auto's native step picked, is being set: a monitor
+that doesn't get through it loses its stored mode at its next connect, and its Auto skips the
+native step from then on (`nonative`). Nano's Settings > Display Settings >
+External Display (Output Resolution, Forget Monitor Resolutions; also in the Quick Menu;
+`NanoMenuMonitorMode.cpp`) picks modes through `cmd display gammaos-monitor-mode` (`try`
 runs a mode as a 15 s trial that system_server reverts unless Nano sends `keep`) and reads the
-mode held and why from `sys.gammaos.display.monitor_mode`. Which modes the driver offers is
-Thimsy's `scripts/sprd_drm.py`.
+mode held and why from `sys.gammaos.display.monitor_mode`. Output Resolution is one list, each
+entry a size at one rate: Auto, then those of 4K60 (4:2:0), 4K30, 2560 x 1440, 1080p 120Hz,
+1920 x 1080 and 1280 x 720 (all three at 60 Hz) that the monitor offers, in that order
+(`monmode::entryChoices` in `NanoMonitorMode.cpp`), plus a kept mode that is none of them (from
+an earlier build's Refresh Rate) in its place, so the cursor starts on what the monitor runs at;
+there is no separate refresh rate chooser. Auto's row names the mode Auto picks, and the entry at
+the native size (the `native` line of `list`; at 4K the one nearest 60 Hz) says "(native)". Which modes the driver offers is Thimsy's
+`scripts/sprd_drm.py`.
+
+External Display > Audio Output (`persist.gammaos.display.audio`: `monitor`, the default, or
+`speakers`) is for monitors without speakers. The monitor's audio device is registered by
+AudioDeviceBroker's vendor HDMI paths (UniSoc, Allwinner, Rockchip: sysfs evidence on each display
+event, then `DEVICE_OUT_HDMI` preferred for every strategy). With `speakers` those paths leave it
+unregistered (`GammaosMonitorAudio`), so the audio policy keeps sound on the speakers, or on
+headphones or Bluetooth. AudioDeviceBroker reads the setting at each toggle, and each second while
+a monitor's audio is there, so a change in Nano moves the sound within a second.
 
 ## Adaptive layout
 

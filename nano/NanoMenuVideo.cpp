@@ -17,6 +17,7 @@
 #include "NanoHls.h"
 #include "NanoJson.h"
 #include "shade/GlobalShaderModel.h"   // the Global Shaders list (gs_menu_type), as the Quick Menu's
+#include "NanoTextWrap.h"   // textwrap::clusterBreak for wrapTextToWidth
 
 #include <algorithm>
 #include <cstdint>
@@ -2101,26 +2102,10 @@ void NanoMenu::drawAssCue(const VidCue& c, float W, float H, int prX, int prY,
     }
 }
 
-// Whether a line may break between two characters of a word too long for its line: never inside a
-// cluster (before a combining mark or a joiner's partner) nor inside a Thai syllable (after a leading
-// vowel, before a following vowel).
-static bool wrapBreakAllowed(uint32_t prev, uint32_t cp) {
-    auto combining = [](uint32_t c) {
-        return (c >= 0x300 && c <= 0x36F) || (c >= 0x591 && c <= 0x5C7) || (c >= 0x610 && c <= 0x61A) ||
-               (c >= 0x64B && c <= 0x65F) || c == 0x670 || (c >= 0x6D6 && c <= 0x6ED) ||
-               c == 0xE31 || (c >= 0xE34 && c <= 0xE3A) || (c >= 0xE47 && c <= 0xE4E) ||
-               (c >= 0x1AB0 && c <= 0x1AFF) || (c >= 0x20D0 && c <= 0x20FF) || (c >= 0xFE00 && c <= 0xFE0F) ||
-               (c >= 0xFE20 && c <= 0xFE2F) || c == 0x200C || c == 0x200D || (c >= 0x3099 && c <= 0x309A);
-    };
-    if (combining(cp) || prev == 0x200D) return false;
-    if (prev >= 0xE40 && prev <= 0xE44) return false;                       // Thai leading vowel
-    if (cp == 0xE30 || cp == 0xE32 || cp == 0xE33 || cp == 0xE45) return false;   // Thai following vowel
-    return true;
-}
-
 // Greedy word-wrap: split on existing '\n', then break each line on spaces so no display line exceeds
-// maxW (a single over-long word/token is hard-broken by UTF-8 character). Returns >=1 line. Uses
-// measureText so it is font-accurate. Keeps subtitle captions inside the frame instead of running off-screen.
+// maxW (a single over-long word/token is hard-broken by UTF-8 character, never inside a cluster:
+// textwrap::clusterBreak). Returns >=1 line. Uses measureText so it is font-accurate. Keeps subtitle
+// captions inside the frame instead of running off-screen.
 std::vector<std::string> NanoMenu::wrapTextToWidth(const std::string& s, float fs, float maxW) {
     std::vector<std::string> out;
     std::vector<std::string> hard;
@@ -2144,7 +2129,7 @@ std::vector<std::string> NanoMenu::wrapTextToWidth(const std::string& s, float f
                     std::string piece = w.substr(k, clen);
                     uint32_t cp = clen == 1 ? ch : (uint32_t)(ch & (0x7F >> clen));
                     for (size_t j = 1; j < clen; j++) cp = (cp << 6) | ((unsigned char)w[k + j] & 0x3F);
-                    if (!acc.empty() && wrapBreakAllowed(prevCp, cp) && measureText((acc + piece).c_str(), fs) > maxW) {
+                    if (!acc.empty() && textwrap::clusterBreak(prevCp, cp) && measureText((acc + piece).c_str(), fs) > maxW) {
                         out.push_back(acc); acc.clear();
                     }
                     acc += piece; k += clen; prevCp = cp;

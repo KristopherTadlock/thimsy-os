@@ -25,9 +25,11 @@
 #define LOG_TAG "GammaOSNano"
 
 #include "NanoMenu.h"
+#include "NanoCloseLabel.h"   // Close Game / Close App (PLAN.md section 2)
 #include "NanoHotkeys.h"   // universal hotkey profiles for Gamepad Settings > Hotkeys
 #include "NanoDeviceKeys.h"   // devkeys: the function button, and Kiosk Mode's guard
 #include "NanoScreenCal.h"   // RG DS / RG DS Plus Screen Calibration (Display settings)
+#include "NanoTextWrap.h"   // textwrap: line breaks of the item descriptions (drawDesc)
 #include "NanoScraper.h"   // nanoscraper::cacheKey for the per-game custom boxart cache path
 #include "NanoMenuPS3.h"
 #include "NanoMenuPS3Bg.h"
@@ -95,6 +97,8 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include <utils/Log.h>
 
 #include "NanoButtonMap.h"
+#include "NanoArcadeRemap.h"      // Game Options > Arcade Layout
+#include "NanoButtonMapArcade.h"
 #include "NanoPadMerge.h"
 
 namespace android {
@@ -124,6 +128,32 @@ static std::string fnText(const char* english) {
     if (n <= 0) return english;
     std::string out((size_t)n + 1, '\0');
     snprintf(&out[0], out.size(), fmt, name.c_str());
+    out.resize((size_t)n);
+    return out;
+}
+
+// english names the function button as %1$s and the hotkey combo ("L3 + R3") as %2$s, each at least
+// once: translated, with this device's names. A translation may put them in another order.
+// i18n_check holds each comboText key to both, numbered.
+static std::string comboText(const char* english) {
+    const std::string fn = devkeys::functionPrompt(), combo = devkeys::comboPrompt();
+    const char* fmt = trDyn(english);
+    const int n = snprintf(nullptr, 0, fmt, fn.c_str(), combo.c_str());
+    if (n <= 0) return english;
+    std::string out((size_t)n + 1, '\0');
+    snprintf(&out[0], out.size(), fmt, fn.c_str(), combo.c_str());
+    out.resize((size_t)n);
+    return out;
+}
+
+// english names the hotkey combo with one %s (or %1$s each time): translated, with the combo's name.
+static std::string comboName(const char* english) {
+    const std::string combo = devkeys::comboPrompt();
+    const char* fmt = trDyn(english);
+    const int n = snprintf(nullptr, 0, fmt, combo.c_str());
+    if (n <= 0) return english;
+    std::string out((size_t)n + 1, '\0');
+    snprintf(&out[0], out.size(), fmt, combo.c_str());
     out.resize((size_t)n);
     return out;
 }
@@ -1356,13 +1386,15 @@ enum {
     QA_DISPLAY_MENU,     // Quick Menu > Display: brightness, the app's orientation, the external display
     QA_DEVICE_MENU,      // Quick Menu > Device: performance, fan, RGB, EQ, Quick Resume, Deep Sleep
     QA_CONTROLLER_MENU,  // Quick Menu > Controller: bindings, swaps, sensitivity, stick inversion
-    QA_PANEL_APP_FOCUS,  // dual screen: close the menu and give the controller to the built-in screen's app
+    QA_PANEL_APP_MENU,   // dual screen: open the Second Screen App submenu (the built-in screen's app)
     QA_PANEL_APP_CLOSE,  // dual screen: close the built-in screen's app
     QA_PANEL_APP_TO_MONITOR, // dual screen: move the built-in screen's app to the monitor
     QA_APP_TO_PANEL,     // dual screen: move the app under the overlay to the built-in screen
     QA_EXT_DISPLAY_PICK, // an External Display row: use mode it.payloadStr (docked / dual / mirror)
     QA_INFO_ROW,         // a row that only shows something (Quick Menu > Device's build rows)
-    QA_MONITOR_MODE,     // External Display: it.b = 0 Output Resolution, 1 Refresh Rate, 2 Forget Monitor Resolutions
+    QA_MONITOR_MODE,     // External Display: it.b = 0 Output Resolution, 1 Forget Monitor Resolutions
+    QA_PANEL_APP_BACK,   // dual screen: a Back press for the built-in screen's app
+    QA_MAIN_SCREEN,      // External Display, Dual Screen with a monitor: Main Screen's chooser
     QA_EXT_PADS_MENU,    // open External Controllers (Quick Menu > Controller, Gamepad Settings > Controllers)
     QA_EXT_PAD,          // an External Controllers row: open its Player Number level (it.b = the pad's id)
     QA_EXT_PAD_SET,      // a Player Number row: ask for that number (it.b = the number)
@@ -1390,6 +1422,7 @@ static bool ps3QaOpensSubmenu(int qa) {
         case QA_SHADER_MENU:    case QA_SHADER_PARAMS:   case QA_SHADER_BROWSE:
         case QA_USB_MENU:
         case QA_DISPLAY_MENU:   case QA_DEVICE_MENU:     case QA_CONTROLLER_MENU:
+        case QA_PANEL_APP_MENU:
         case QA_EXT_PADS_MENU:  case QA_EXT_PAD:
             return true;
         default: return false;
@@ -1931,9 +1964,11 @@ void NanoMenu::quickLeafItem(std::vector<Ps3Item>& out, const char* label, const
     out.push_back(it);
 }
 
-// The Quick Menu's rows. Kiosk Mode is the last row, or the first while it is on.
+// The Quick Menu's rows. Close Game / Close App is the first row while an app or game has focus
+// (PLAN.md section 2.1); then Kiosk Mode while it is on (else it is the last row), then Power.
 void NanoMenu::buildQuickMenuItems(std::vector<Ps3Item>& out) {
     out.clear();
+    if (quickCloseRowShown()) out.push_back(quickActionItem(nanoclose::label(mRaiseFocus), QA_CLOSE_APP, 83));
     const std::string kioskDesc =
         fnText("Start opens Applications instead of the ES-DE menu, and Select does nothing in a game list. "
                "Turning it on also turns %s Button Opens Quick Menu back on.");
@@ -1943,17 +1978,10 @@ void NanoMenu::buildQuickMenuItems(std::vector<Ps3Item>& out) {
     // Resume Audio Player: only while music plays in the background (musicTick rebuilds the
     // categories as it starts and stops).
     if (mMusicResumeShown) out.push_back(quickActionItem("Resume Audio Player", QA_RESUME_AUDIO, 3));
-    // Close Current App acts on the foreground app: only over a running app, never at the home.
-    if (quickAppBehind()) out.push_back(quickActionItem("Close Current App", QA_CLOSE_APP, 83));
-    // Dual screen: the app on the built-in screen.
+    // Dual screen: the app on the built-in screen, the second screen. It is for touch; the controller
+    // stays on the main screen (buildSecondScreenSubmenu).
+    if (!mPanelApp.empty()) out.push_back(quickActionItem("Second Screen App", QA_PANEL_APP_MENU, 83));
     // A move never closes what is on the other screen: offered only where that screen is free.
-    if (!mPanelApp.empty()) {
-        if (panelPinAllowed())
-            out.push_back(quickActionItem("Use Built-in Screen App", QA_PANEL_APP_FOCUS, 83));
-        if (!quickAppBehind())
-            out.push_back(quickActionItem("Move Built-in Screen App to Monitor", QA_PANEL_APP_TO_MONITOR, 83));
-        out.push_back(quickActionItem("Close Built-in Screen App", QA_PANEL_APP_CLOSE, 83));
-    }
     if (mDualPanel && mPanelApp.empty() && quickAppBehind() && !mOverlayPausedPkg.empty() && !gameOnMonitor())
         out.push_back(quickActionItem("Move Current App to Built-in Screen", QA_APP_TO_PANEL, 83));
     if (!qsTileHidden("gammashader") && nanoplat::get().has(nanoplat::Cap::GlobalShaders))
@@ -1971,8 +1999,27 @@ void NanoMenu::buildQuickMenuItems(std::vector<Ps3Item>& out) {
                         : (!strcmp(pm, "powersave") ? "Power Saver" : "Normal"); }
 }
 
-// The Quick Menu is over an app (launched_pkg set), not the home.
+// Close Game / Close App shows: the overlay is up over an app or game that has focus (NanoFocus.h),
+// launched by Nano or not; never at Nano's home (the cold-boot home, the overlay as the launcher, or
+// ES-DE's home copy of the Quick Menu, which are all the wallpaper mode or not the overlay).
+bool NanoMenu::quickCloseRowShown() const {
+    return mOverlayMode && !mOverlayWallpaper && mRaiseFocus.any();
+}
+
+// Where the cursor lands when the Quick Menu is raised (D11): the row after Close while it shows.
+int NanoMenu::quickMenuLandingRow() const {
+    if (mPs3QuickCatIdx < 0 || mPs3QuickCatIdx >= (int)mPs3Cats.size()) return 0;
+    const auto& items = mPs3Cats[mPs3QuickCatIdx].items;
+    const bool closeFirst = !items.empty() && items[0].kind == PS3_QUICK && items[0].a == QA_CLOSE_APP;
+    return nanoclose::landingRow(closeFirst, (int)items.size());
+}
+
+// The Quick Menu is over an app, not the home: an app with focus for this raise (NanoFocus.h, which
+// also counts an app Nano did not launch), or the app Nano launched.
 bool NanoMenu::quickAppBehind() const {
+    if (mOverlayMode && !mOverlayWallpaper &&
+        (mRaiseFocus.kind == nanofocus::FocusKind::App || mRaiseFocus.kind == nanofocus::FocusKind::Game))
+        return true;
     // The overlay is also the home once an app has run, with launched_pkg still naming that app:
     // app_launched says whether one is behind it now.
     if (!mOverlayMode || !property_get_bool("sys.gammaos.nano.app_launched", false)) return false;
@@ -2052,9 +2099,13 @@ static const char* const kMergeControllersDesc =
 // Quick Menu > Controller.
 void NanoMenu::buildQuickControllerSubmenu(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Controller";
-    quickLeafItem(out.items, "Controller Bindings", nullptr, 5, "bindings",
-                  fnText("Off: the controller reaches apps as a plain gamepad, with no browser controls or "
-                         "Start + Select hotkeys. The %s button still works. On again after a restart.").c_str());
+    // Names the hotkey combo chosen (Gamepad Settings > Hotkeys > Hotkey Combo); with it Off, games
+    // gain nothing.
+    const std::string bindingsDesc = devkeys::hotkeyCombo().enabled
+            ? comboText("Off until restart: games get %2$s. Shortcuts, hold to quit, browser controls, mouse "
+                        "mode stop. %1$s opens this menu.")
+            : fnText("Off until restart: browser controls and mouse mode stop. %s opens this menu.");
+    quickLeafItem(out.items, "Controller Bindings", nullptr, 5, "bindings", bindingsDesc.c_str());
     quickLeafItem(out.items, "ABXY Swap",          nullptr, 5, "abxy", kAbxySwapDesc);
     // The owner's External Controllers sub-section (OA-77), the same one Gamepad Settings >
     // Controllers opens: Merge Controllers and each controller's player number.
@@ -2314,6 +2365,22 @@ void NanoMenu::buildQuickPowerSubmenu(Ps3Level& out) {
     if (platform.has(nanoplat::Cap::RebootAndroid))  q("Boot Android", QA_BOOT_ANDROID, 44);   // android robot
 }
 
+// Quick Menu -> Second Screen App: the app on the built-in screen beside the monitor in dual screen
+// mode. The controller stays on the main screen, so its Back is here (the screen has no navigation
+// bar). Move to Main Screen starts it again on the monitor (today's path, until Move App), offered
+// only while nothing runs there.
+void NanoMenu::buildSecondScreenSubmenu(Ps3Level& out) {
+    out.items.clear(); out.sel = 0; out.title = "Second Screen App";
+    auto q = [&](const char* label, int action, int icon) {
+        Ps3Item it; it.label = label; it.kind = PS3_QUICK; it.a = action;
+        it.iconTex = iconTexForIcon(icon); it.nmapTex = nmapForIcon(icon); it.iconR = it.iconG = it.iconB = 1.0f;
+        out.items.push_back(it);
+    };
+    if (!quickAppBehind()) q("Move to Main Screen", QA_PANEL_APP_TO_MONITOR, 83);
+    q("Back",  QA_PANEL_APP_BACK,  83);
+    q("Close", QA_PANEL_APP_CLOSE, 83);
+}
+
 // Open the Quick Menu -> Power submenu directly. Triggered by a power-button HOLD while the home
 // menu is on screen: on a grabbing DRM home nano's own power path calls this; on the overlay /
 // wallpaper home PhoneWindowManager sets the "powermenu" nav hook (nano is not the power owner
@@ -2424,7 +2491,7 @@ void NanoMenu::toggleQuickMenu() {
     mPs3DlgActive = false; mPs3OptActive = false; mPs3BrightSlider = false;
     mMenuState = MENU_MAIN;
     mPs3CatIdx  = quickIdx;
-    mPs3ItemIdx = 0;
+    mPs3ItemIdx = quickMenuLandingRow();   // after Close Game / Close App (D11)
     mPs3CatItemSel[mPs3CatIdx] = mPs3ItemIdx;
     mPs3AnimItem = (float)mPs3ItemIdx; mPs3ItemAnimStart = -1.0f; mPs3SubAnimStart = -1.0f;
     mPs3CatAnimActive = false; mPs3CatT = 1.0f; mPs3CatFromOffset = 0.0f;
@@ -2642,6 +2709,18 @@ void NanoMenu::buildGameOptions(Ps3Level& out) {
     const GameEmulator* ge = gameEmulatorFor(rom);
     add("Emulator", "romemu", 22, ge ? ge->label : std::string("System Default"),
         "The emulator this game opens with. System Default uses the one set for its game system.");
+    // An arcade game under one of the three arcade cores: Thimsy's per-game layout (NanoArcadeRemap.h).
+    {
+        XmbSystem s = sys;
+        applyGameEmulator(rom, s);
+        const std::string core = s.isStandalone() ? std::string() : bmap::coreFromSo(s.coreSo);
+        const std::string set = bmap::arcade::arcadeKey(rom);
+        if (!nanoarcade::libraryFor(core).empty() && !set.empty())
+            add("Arcade Layout", "arcadelayout", 5,
+                nanoarcade::choiceLabel(nanoarcade::shownChoice(nanoarcade::choiceFor(nanoarcade::kChoicesFile, set), core)),
+                "Auto evens out the arcade cores' layouts. Core default keeps the core's own. A remap you save in "
+                "RetroArch always wins.");
+    }
     add("Rename / Edit Title", "romrename", 25, "", "The name shown for this game, also used to search for its box art.");
     if (rom.rfind("content://", 0) != 0 && !(rom.size() > 4 && rom.compare(rom.size() - 4, 4, ".app") == 0))
         add("Delete Game", "romdelete", 25, "", "Delete this game's file, and its media if you choose.");
@@ -3053,6 +3132,13 @@ void NanoMenu::buildGpButtons(Ps3Level& out) {
     // On-screen prompt theme (letters vs PlayStation glyphs, and which button is OK).
     gpLeaf(out, "Button Prompts", nullptr, 5);
     gpLeaf(out, "OK Button", nullptr, 5);
+    // D2 (arcade_controls_plan.md §6.4): the Neo Geo games' face layout in both arcade cores, through
+    // Thimsy's own per-game remap files (written at each launch, NanoArcadeRemap.h).
+    // Guarded as every gpLeaf row with a description is (W6-caps): a platform without the setting
+    // has no row, and the description must not land on the row before it.
+    if (gpLeaf(out, "Neo Geo Layout", nullptr, 5))
+        out.items.back().desc = "Neo Geo games' A B C D. NEOGEO mini: A left, B bottom, C top, D right. Classic: A bottom, "
+                                "B right, C left, D top.";
 }
 void NanoMenu::buildGpCalTest(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Calibrate & Test"; out.screenKind = 0;
@@ -3087,8 +3173,8 @@ void NanoMenu::buildGpTouch(Ps3Level& out) {
     if (!mouse.items.empty()) gpAct(out, "Mouse Mode", QA_MOUSE_MENU, 53, nullptr);
 }
 
-// Hotkeys: hold the Anbernic button, or Start + Select, and press another button in a game
-// (HOTKEYS.md).
+// Hotkeys: hold the Anbernic button, or the hotkey combo (Start + Select by default), and press
+// another button in a game (HOTKEYS.md).
 void NanoMenu::buildGpHotkeys(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Hotkeys"; out.screenKind = 0;
     // Where Back doubles as the function button a tap is still Back (devkeys::backRelease).
@@ -3096,8 +3182,8 @@ void NanoMenu::buildGpHotkeys(Ps3Level& out) {
         out.items.back().desc = devkeys::current().sharedBack
             ? fnText("In a game, hold the %s button and press another button to save, load, fast forward or rewind. On its own, a tap is still Back, holding it for a second opens the Quick Menu, and holding it for 3 seconds closes the game.")
             : fnText("In a game, hold the %1$s button and press another button to save, load, fast forward or rewind. Pressing the %1$s button on its own still opens the Quick Menu. Holding it on its own for 3 seconds closes the game.");
-    if (gpLeaf(out, "Start + Select Hotkeys", nullptr, 5))
-        out.items.back().desc = fnText("On: in a game, Start + Select works like the %s button for hotkeys (Start + Select + R1 saves), and holding Start + Select for 3 seconds closes the game. The game still sees Start and Select. In the menus, Start + Select always opens the Quick Menu.");
+    if (gpLeaf(out, "Hotkey Combo", nullptr, 5))
+        out.items.back().desc = fnText("In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.");
     if (gpLeaf(out, "Save State Button", nullptr, 5))
         out.items.back().desc = fnText("%s + this button saves the game's state.");
     if (gpLeaf(out, "Load State Button", nullptr, 5))
@@ -3107,13 +3193,13 @@ void NanoMenu::buildGpHotkeys(Ps3Level& out) {
     if (gpLeaf(out, "Rewind Button", nullptr, 5))
         out.items.back().desc = fnText("%s + this button turns rewind on or off. Works where the emulator can rewind and rewind is turned on in its settings.");
     if (gpLeaf(out, "Quit Game Button", nullptr, 5))
-        out.items.back().desc = fnText("%1$s + this button closes the game and returns to the menu, as holding the %1$s button or Start + Select for 3 seconds does. The emulator saves first where it can. Off by default.");
+        out.items.back().desc = fnText("%1$s + this button closes the game and returns to the menu, as holding the %1$s button for 3 seconds does. The emulator saves first where it can. Off by default.");
     if (gpLeaf(out, "Hold to Quit", nullptr, 5))
         out.items.back().desc = "On: the quit button must be held for a second, so a slip cannot close the game.";
     if (gpLeaf(out, "Button Map Button", nullptr, 5))
         out.items.back().desc = fnText("%s + this button shows how the controller maps to the game's controller. Works in games and in the menus, with Universal Hotkeys on or off.");
     if (gpLeaf(out, "Switch Screen Button", nullptr, 5))
-        out.items.back().desc = fnText("In Dual Screen, %s + this button moves the controller between the monitor and the built-in screen. Works with Universal Hotkeys on or off.");
+        out.items.back().desc = fnText("In Dual Screen, %s + this button is kept for Swap Screens. For now it only makes the main screen glow.");
     gpAct(out, "Emulator Support", QA_GP_HOTKEY_SUPPORT, 74, nullptr);
     out.items.back().desc = "Which hotkeys each emulator supports.";
 }
@@ -6994,6 +7080,10 @@ void NanoMenu::ps3XmbSelect() {
             switch (it.a) {
                 case QA_RESUME_AUDIO: resumeMusicPlayer(); return;   // reopen Now-Playing on the live queue
                 case QA_POWER_SUBMENU: { Ps3Level lvl; buildQuickPowerSubmenu(lvl); mPs3Stack.push_back(lvl); break; }
+                case QA_PANEL_APP_MENU: {
+                    if (mPanelApp.empty()) return;   // gone since the row was built
+                    Ps3Level lvl; buildSecondScreenSubmenu(lvl); mPs3Stack.push_back(lvl); break;
+                }
                 case QA_DISPLAY_MENU:    { Ps3Level lvl; buildQuickDisplaySubmenu(lvl);    mPs3Stack.push_back(lvl); break; }
                 case QA_DEVICE_MENU:     { Ps3Level lvl; buildQuickDeviceSubmenu(lvl);     mPs3Stack.push_back(lvl); break; }
                 case QA_CONTROLLER_MENU: { Ps3Level lvl; buildQuickControllerSubmenu(lvl); mPs3Stack.push_back(lvl); break; }
@@ -7006,7 +7096,28 @@ void NanoMenu::ps3XmbSelect() {
                     if (it.payloadStr == "search") { gsearchOpen(); return; }   // the keyboard over this menu
                     if (!gameOptResolve()) { mPs3Stack.pop_back(); mDisplayDirty = true; return; }   // the game is gone
                     const std::string act = it.payloadStr;
-                    if (act == "esdefav") {
+                    if (act == "arcadelayout") {
+                        // The next choice, stored per set, and Thimsy's remap file written or removed now
+                        // when RetroArch is not running (the writer stands down while it runs: opened from
+                        // the in-game overlay over a RetroArch game, the next launch writes it, which from
+                        // the overlay runs once that game is closed, overlayLaunchCommand). libretro MAME
+                        // cycles Auto and Core default only (its Fight pad is Auto).
+                        const std::string set = bmap::arcade::arcadeKey(mGameOptPath);
+                        XmbSystem s = mXmbSystems[mGameOptSys];
+                        applyGameEmulator(mGameOptPath, s);
+                        const std::string core = s.isStandalone() ? std::string() : bmap::coreFromSo(s.coreSo);
+                        const nanoarcade::Choice next =
+                            nanoarcade::nextChoice(nanoarcade::choiceFor(nanoarcade::kChoicesFile, set), core);
+                        nanoarcade::setChoice(nanoarcade::kChoicesFile, set, next);
+                        if (!s.isStandalone())
+                            nanohotkeys::arcadeRemap("/data/data/com.retroarch.aarch64/cores/" + s.coreSo, mGameOptPath);
+                        showXmbMessage(trDyn("Arcade Layout"), trDyn(nanoarcade::choiceLabel(next)), 200);
+                        if (!mPs3Stack.empty() && isGameOptionsLevel(mPs3Stack.back())) {
+                            int keep = mPs3Stack.back().sel;
+                            buildGameOptions(mPs3Stack.back());
+                            mPs3Stack.back().sel = keep;
+                        }
+                    } else if (act == "esdefav") {
                         esdeToggleFavoriteRom(mGameOptPath, mGameOptSys);
                     } else if (act == "rominfo" && (mEsdeTheme || mEsdeSettingsMinima)) {
                         esdeInfoOpen(mGameOptSys, mGameOptRom);   // the ES-DE menu-style panel
@@ -7082,6 +7193,7 @@ void NanoMenu::ps3XmbSelect() {
                     mDisplayDirty = true; return;
                 }
                 case QA_MONITOR_MODE: monitorModeOpen(it.b); return;
+                case QA_MAIN_SCREEN: mainScreenOpen(); return;
                 case QA_SHADER_OPT_MENU: openShaderOptChooser(it.value); return;
                 case QA_SHADER_PARAM:   openShaderParamSlider(it.b); return;
                 case QA_SHADER_RESET:   shaderResetActive(); return;
@@ -7349,6 +7461,7 @@ void NanoMenu::ps3XmbSelect() {
                     // the Quick Menu with the standard submenu animation (as QA_FF_DEVICE_SET).
                     char lp[PROPERTY_VALUE_MAX] = {};
                     property_get("sys.gammaos.nano.launched_pkg", lp, "");
+                    overlayEnsureAppRunning(1500);   // it lays itself out again (PLAN.md 1.4)
                     if (lp[0]) appOrientSet(std::string(lp), it.payloadStr);
                     if (!mPs3Stack.empty()) {
                         mPs3SubChildItems = mPs3Stack.back().items;
@@ -7496,19 +7609,23 @@ void NanoMenu::ps3XmbSelect() {
                 }
                 case QA_BRIGHTNESS:   mPs3BrightSlider = true; mShowBrightnessBar = true; mBrightnessBarTimer = 90; return;
                 case QA_PERFORMANCE:  openPerformanceChooser(); return;
-                case QA_CLOSE_APP:    if (mOverlayMode) overlayQuitToHome(); return;  // home: no fg app
-                case QA_PANEL_APP_FOCUS:
-                    if (mOverlayMode && mOverlayShown && !mOverlayWallpaper) overlayHide();
-                    else if (quickMenuOpen()) toggleQuickMenu();
-                    panelAppFocus(true, true);
+                case QA_CLOSE_APP:    if (mOverlayMode) overlayOpenCloseConfirm(); return;  // asks first (D12)
+                case QA_PANEL_APP_BACK:
+                    panelAppBack();
                     return;
                 case QA_PANEL_APP_CLOSE:
                     panelAppClose();
+                    if (!mPs3Stack.empty() && mPs3Stack.back().title == "Second Screen App") {
+                        mPs3Stack.pop_back();   // back to the Quick Menu, whose row goes with the app
+                        mDisplayDirty = true;
+                    }
                     return;
                 case QA_PANEL_APP_TO_MONITOR:
+                    overlayEnsureAppRunning(1500);   // a frozen app cannot move screens (PLAN.md 1.4)
                     panelAppToMonitor();
                     return;
                 case QA_APP_TO_PANEL:
+                    overlayEnsureAppRunning(1500);
                     monitorAppToPanel();
                     return;
                 case QA_KILL_BG:      quickKillApps(false);
@@ -7519,7 +7636,7 @@ void NanoMenu::ps3XmbSelect() {
                     // game (clearing its relaunch state so it does not respawn) and
                     // drop to the home launcher. DRM home: no foreground game, so just
                     // sweep all third-party apps.
-                    if (mOverlayMode) overlayKillAll();
+                    if (mOverlayMode) { overlayEnsureAppRunning(1500); overlayKillAll(); }
                     else              quickKillApps(true);
                     photoShowBanner(trDyn("All apps closed"));
                     return;
@@ -7912,13 +8029,15 @@ void NanoMenu::renderPs3Xmb() {
     float dt = mFrameDt; if (dt < 0.0f) dt = 0.0f; if (dt > 0.1f) dt = 0.1f;
 
     // Dynamic subtitle reserve: grow the active-item pad to fit the active
-    // description's actual wrapped line count (1..4), eased so the items below
+    // description's actual wrapped line count (1..4, or up to 6 on a portrait
+    // screen: textwrap::descLineCap), eased so the items below
     // reflow smoothly instead of snapping when scrolling between a short and a
     // long blurb. mPs3DescLinesTarget is set by drawDesc (one frame of lag, hidden
     // by the ease). Floored at the tuned baseline so the enlarged active icon is
     // never crowded. ps3::gActivePad feeds itemSlotY below.
     {
-        int dl = mPs3DescLinesTarget; if (dl < 1) dl = 1; if (dl > 4) dl = 4;
+        int dl = mPs3DescLinesTarget; if (dl < 1) dl = 1;
+        if (dl > textwrap::kDescLinesTall) dl = textwrap::kDescLinesTall;
         float targetPad = ps3::ITEM_DESC_OFFSET
                         + (float)dl * (ps3::gDescSize * ps3::ITEM_DESC_LINEH)
                         + ps3::ITEM_DESC_MARGIN;
@@ -8169,16 +8288,17 @@ void NanoMenu::renderPs3Xmb() {
         return k == PS3_SYSTEM || k == PS3_ROM || k == PS3_RECENT
             || k == PS3_APP || k == PS3_LAUNCH_PKG;
     };
-    // Active-item description: greedy word-wrap to <=3 lines below the label,
-    // left-aligned at the label column, using the full width to the panel edge.
-    // Mirrors the web (drawWrappedText maxLines 3); 3 lines because the enlarged
-    // subtitle needs them to show the full blurb.
+    // Active-item description: greedy wrap below the label, left-aligned at the
+    // label column, using the full width to the panel edge. Lines break at spaces
+    // and between Chinese and Japanese characters; Thai and a long word break
+    // between characters when wider than a line (textwrap::wrap). 4 lines, or up
+    // to 6 on a portrait screen with room for them (textwrap::descLineCap).
     auto drawDesc = [&](const std::string& textIn, float txDev, float labelBaselineYDev, float alpha) {
         std::string text = trDyn(textIn.c_str());
         if (text.empty()) { mPs3DescLinesTarget = 0; return; }
         // Resolution-gated subtitle size: one step bigger on small panels
         // (gDescSize = ITEM_DESC_SIZE * DESC_BOOST), unchanged at >=720p. The
-        // active pad (itemSlotY) grows to fit the wrapped line count (up to 4).
+        // active pad (itemSlotY) grows to fit the wrapped line count.
         float descV = ps3::gDescSize;
         float ds = ps3::fontScale(descV);
         // Wrap width = visible frame edge minus the label x, clamped to the panel
@@ -8188,48 +8308,27 @@ void NanoMenu::renderPs3Xmb() {
         if (rightEdge > panelEdge) rightEdge = panelEdge;
         float maxW = rightEdge - txDev;
         if (maxW < 40.0f) maxW = 40.0f;
-        // Greedy word-wrap into as many lines as the text needs, then clamp to 4
-        // (dynamic: short blurbs stay short, long ones use up to 4 lines). Rather
-        // than silently dropping the tail past the limit, clip the last line with
-        // an ellipsis (trimming whole words so it still fits the width).
-        const int kMaxLines = 4;
-        std::vector<std::string> wrapped;
-        std::string cur, word;
-        auto commit = [&]() {
-            if (word.empty()) return;
-            std::string trial = cur.empty() ? word : cur + " " + word;
-            if (!cur.empty() && measureText(trial.c_str(), ds) > maxW) {
-                wrapped.push_back(cur);
-                cur = word;
-            } else cur = trial;
-            word.clear();
-        };
-        for (const char* p = text.c_str(); ; ++p) {
-            if (*p == ' ' || *p == '\0') { commit(); if (*p == '\0') break; }
-            else word.push_back(*p);
-        }
-        if (!cur.empty()) wrapped.push_back(cur);
-        int nLines = (int)wrapped.size();
-        if (nLines > kMaxLines) {
-            nLines = kMaxLines;
-            std::string last = wrapped[kMaxLines - 1];
-            std::string withE = last + "...";
-            while (!last.empty() && measureText(withE.c_str(), ds) > maxW) {
-                size_t sp = last.find_last_of(' ');
-                if (sp == std::string::npos) { last.clear(); withE = "..."; break; }
-                last.erase(sp);
-                withE = last + "...";
-            }
-            wrapped[kMaxLines - 1] = withE;
-        }
-        // Publish the line count so renderPs3Xmb can ease the active pad to fit it
-        // (computed even when faded mid-scroll so the reflow leads the selection).
-        mPs3DescLinesTarget = nLines;
-        if (alpha <= 0.02f) return;   // count captured; don't draw the faded blurb
         // Tighter line height than the label so the enlarged description still
         // fits its wrapped lines in the (now adaptive) active pad.
         float lineH = ps3::devS(descV * ps3::ITEM_DESC_LINEH);
         float y0 = labelBaselineYDev + ps3::devS(ps3::ITEM_DESC_OFFSET);
+        // Wrap into as many lines as the text needs, then clamp to the cap (short
+        // blurbs stay short). Rather than silently dropping the tail past the
+        // limit, the last line is cut with an ellipsis that still fits the width.
+        const textwrap::Measure meas = [&](const std::string& s) { return measureText(s.c_str(), ds); };
+        // The cap comes from the settled first baseline (the label at ITEM_FOCUS_Y), not y0: while
+        // the list scrolls the label sits lower, and a cap from there would cut the text with "..."
+        // and shrink the active pad mid-scroll.
+        const float capY0 = ps3::devY(ps3::ITEM_FOCUS_Y) + ps3::devS(ps3::ITEM_DESC_OFFSET);
+        const int maxLines = textwrap::descLineCap((float)mWidth, (float)mHeight, capY0, lineH,
+                                                   0.2f * ps3::emPx(ds));
+        const std::vector<std::string> wrapped =
+            textwrap::clip(textwrap::wrap(text, maxW, meas), (size_t)maxLines, maxW, meas);
+        const int nLines = (int)wrapped.size();
+        // Publish the line count so renderPs3Xmb can ease the active pad to fit it
+        // (computed even when faded mid-scroll so the reflow leads the selection).
+        mPs3DescLinesTarget = nLines;
+        if (alpha <= 0.02f) return;   // count captured; don't draw the faded blurb
         // Heavier, darker dark stroke just for the subtitle so the small grey
         // blurb stays legible over the wave wallpaper.
         float savedRatio = mTextOutlineRatio, savedMul = mTextOutlineWidthMul;
@@ -9925,6 +10024,11 @@ static const char* const kHotkeyButtonsNoDpad =
 static const char* const kButtonMapButtons =
     "FACE_SOUTH:Bottom (B),FACE_EAST:Right (A),FACE_NORTH:Top (X),FACE_WEST:Left (Y),BUTTON_L1:L1,BUTTON_R1:R1,"
     "BUTTON_L2:L2,BUTTON_R2:R2,BUTTON_THUMBL:L3,BUTTON_THUMBR:R3,NONE:Off";
+// The hotkey combo (NanoHotkeyCombo.h): L3 + R3 only where the built-in controller has stick clicks
+// (ps3BindingOptions). Button names are not translated.
+static const char* const kHotkeyCombos =
+    "BUTTON_START+BUTTON_SELECT:Start + Select,BUTTON_THUMBL+BUTTON_THUMBR:L3 + R3,NONE:Off";
+static const char* const kHotkeyCombosNoSticks = "BUTTON_START+BUTTON_SELECT:Start + Select,NONE:Off";
 static const Ps3SettingBinding kPs3Bindings[] = {
     {"Screen Timeout", SettingSource::kSystem, "screen_off_timeout", "60000",
      "15000:15 seconds,30000:30 seconds,60000:1 minute,120000:2 minutes,"
@@ -9938,6 +10042,8 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     {"Internet Search", SettingSource::kProp, "persist.gammaos.nano.search_engine", "google",
      "google:Google,bing:Bing,duckduckgo:DuckDuckGo,brave:Brave,startpage:Startpage,ecosia:Ecosia"},
     {"Touch Sounds", SettingSource::kSystem, "sound_effects_enabled", "1", "0:Off,1:On"},
+    // System Settings > CPU Quick Menu: every Quick Menu summon goes to nano-rescue (PLAN.md section 5).
+    {"CPU Quick Menu", SettingSource::kProp, "persist.gammaos.nano.rescue.always", "0", "0:Off,1:On"},
     {"Charging Sounds", SettingSource::kSecure, "charging_sounds_enabled", "1", "0:Off,1:On"},
     {"Screen Lock Sounds", SettingSource::kSystem, "lockscreen_sounds_enabled", "1", "0:Off,1:On"},
     {"Battery Percentage", SettingSource::kSystem, "status_bar_show_battery_percent", "0", "0:Off,1:On"},
@@ -10120,6 +10226,8 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     // so they MUST be stored as 0/1 (a "true"/"false" string parses to 0 = Off and
     // the swap/invert never engages). writeSettingValue bumps gamepad config_version.
     {"ABXY Swap", SettingSource::kProp, "persist.gammaos.gamepad.abxy_swap", "0", "0:Off,1:On"},
+    // The Neo Geo games' layout (D2, NanoArcadeRemap.h kNeoLayoutProp): NEOGEO mini by default.
+    {"Neo Geo Layout", SettingSource::kProp, "persist.gammaos.nano.neogeo_layout", "mini", "mini:NEOGEO mini,classic:Classic"},
     {"Invert Left Stick", SettingSource::kProp, "persist.gammaos.gamepad.invert_left", "0", "0:Off,1:On"},
     {"Invert Right Stick", SettingSource::kProp, "persist.gammaos.gamepad.invert_right", "0", "0:Off,1:On"},
     {"Analog to D-Pad", SettingSource::kProp, "persist.gammaos.gamepad.analog_to_dpad", "0", "0:Off,1:On"},
@@ -10134,14 +10242,20 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     {"Load State Button", SettingSource::kProp, "persist.gammaos.hotkeys.load", "BUTTON_L1", kHotkeyButtons},
     {"Fast Forward Button", SettingSource::kProp, "persist.gammaos.hotkeys.fastforward", "BUTTON_R2", kHotkeyButtons},
     {"Rewind Button", SettingSource::kProp, "persist.gammaos.hotkeys.rewind", "BUTTON_L2", kHotkeyButtons},
-    {"Start + Select Hotkeys", SettingSource::kProp, "persist.gammaos.hotkeys.startselect", "1", "0:Off,1:On"},
+    {"Hotkey Combo", SettingSource::kProp, "persist.gammaos.hotkeys.combo", "BUTTON_START+BUTTON_SELECT", kHotkeyCombos},
     {"Quit Game Button", SettingSource::kProp, "persist.gammaos.hotkeys.quit", "NONE", kHotkeyButtons},
     {"Hold to Quit", SettingSource::kProp, "persist.gammaos.hotkeys.quithold", "1", "0:Off,1:On"},
     {"Button Map Button", SettingSource::kProp, "persist.gammaos.hotkeys.buttonmap", "FACE_SOUTH", kButtonMapButtons},
     {"Switch Screen Button", SettingSource::kProp, "persist.gammaos.hotkeys.screen", "FACE_NORTH", kButtonMapButtons},
-    // Dual screen: where the controller goes (NanoScreenChoice.h).
-    {"Controller Screen", SettingSource::kProp, "persist.gammaos.nano.ctrl_screen", "monitor",
-     "monitor:Monitor,panel:Built-in Screen,touched:Last Touched"},
+    // External Display: the monitor's sound, or the built-in speakers for a monitor without any
+    // (system_server's AudioDeviceBroker, GammaosMonitorAudio.PROP; read each second while a
+    // monitor is connected, and at each connect).
+    {"Audio Output", SettingSource::kProp, "persist.gammaos.display.audio", "monitor",
+     "monitor:Monitor,speakers:Built-in Speakers"},
+    // External Display in Dual Screen with a monitor: where the controller goes (LogicalDisplayMapper
+    // resolves top, the monitor, and bottom, the built-in screen, to a display for InputDispatcher).
+    {"Controller Focus", SettingSource::kProp, "persist.gammaos.display.ctrl_focus", "main",
+     "main:Main Screen,top:Top Screen,bottom:Bottom Screen"},
     {"Global Sensitivity", SettingSource::kProp, "persist.gammaos.gamepad.global_sensitivity", "0",
      "-3:-50%,-2:-25%,-1:-10%,0:Off,1:+10%,2:+25%,3:+50%"},
     {"PWM Enable", SettingSource::kProp, "persist.gammaos.gamepad.pwm_enable", "1", "0:Off,1:On"},
@@ -10170,7 +10284,7 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     {"Startup Sound", SettingSource::kProp, "persist.gammaos.nano.boot_sound", "1", "0:Off,1:On"},
     {"Kiosk Mode", SettingSource::kProp, "persist.gammaos.nano.kiosk", "0", "0:Off,1:On"},
     // Off until the next boot (a sys. prop): read by gammapad (the browser controls, the mouse mode
-    // combo) and PhoneWindowManager (Start + Select).
+    // combo) and PhoneWindowManager and drastic-nano (the hotkey combo).
     {"Controller Bindings", SettingSource::kProp, "sys.gammaos.bindings.enabled", "1", "1:On,0:Off"},
     // Startup target: what the home opens on a fresh boot/restart. The value is dynamic (a category
     // id or a game-system id), so this uses the @bootto pushed picker rather than a static list; the
@@ -10353,8 +10467,10 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     {"Videos", SettingSource::kProp, "persist.gammaos.scraper.media.video", "false", "false:Off,true:On"},
 };
 
-// The choices a row's dialog offers: the D-pad hotkeys only where the DS player is in the image.
+// The choices a row's dialog offers: the D-pad hotkeys only where the DS player is in the image, and
+// the L3 + R3 combo only where the built-in controller has stick clicks.
 static const char* ps3BindingOptions(const Ps3SettingBinding* b) {
+    if (b->options == kHotkeyCombos && !devkeys::current().stickClicks) return kHotkeyCombosNoSticks;
     return b->options == kHotkeyButtons && !drasticNanoAvailable() ? kHotkeyButtonsNoDpad : b->options;
 }
 
@@ -11855,6 +11971,19 @@ bool NanoMenu::isCustomShaderType(const std::string& t) {
     return !t.empty() && gs_type_is_custom(gs_type_parse(t.c_str()));
 }
 
+namespace {
+// Where the custom preset that is on draws: the Apply To choice when one is made, else what
+// SurfaceFlinger resolved from the preset (sys.gammaos.shader.custom.target_now, published when it
+// changes); surface (Just Games) until it has.
+std::string shaderCustomTarget() {
+    char buf[PROPERTY_VALUE_MAX];
+    property_get("persist.gammaos.shader.custom.target", buf, "");
+    if (!strcmp(buf, "surface") || !strcmp(buf, "composition")) return buf;
+    property_get("sys.gammaos.shader.custom.target_now", buf, "surface");
+    return !strcmp(buf, "composition") ? "composition" : "surface";
+}
+} // namespace
+
 // Populate mShaderParams for the active shader: builtin -> the shared table's menu rows, each at the
 // value the screen shows (the renderengine's parse and clamp, gs_param_parse); custom -> from the
 // meta file.
@@ -11977,6 +12106,8 @@ void NanoMenu::shaderResetActive() {
     } else if (gs_type_is_custom(type)) {
         // Clear the overrides file so native falls back to each param's initial value.
         FILE* f = fopen(kShaderValsPath, "w"); if (f) fclose(f);
+        // And Apply To back to the preset's own target.
+        property_set("persist.gammaos.shader.custom.target", "");
     }
     shaderLoadParams();
     shaderRebuildOpenLevel();
@@ -11997,14 +12128,14 @@ void NanoMenu::shaderRebuildOpenLevel() {
 }
 
 // Settings > Display Settings > External Display (and the Quick Menu's): what a monitor does
-// (GammaosScreenArrangement.MODE_PROP), one mode of three, the active one starred; while a monitor
-// is listed, its Output Resolution and Refresh Rate; Controller Screen; Forget Monitor Resolutions
-// (NanoMenuMonitorMode.cpp).
+// (GammaosScreenArrangement.MODE_PROP), one mode of three, the active one starred; in Dual Screen
+// with a monitor in, Main Screen and Controller Focus; while a monitor is listed, its Output
+// Resolution; Audio Output; Forget Monitor Resolutions (NanoMenuMonitorMode.cpp).
 void NanoMenu::buildExternalDisplaySubmenu(Ps3Level& out) {
     out = Ps3Level{}; out.sel = 0; out.title = "External Display"; out.screenKind = EXT_DISPLAY;
     static const char* const kModes[] = {"docked", "dual", "mirror"};
     const std::string cur = externalDisplayMode();
-    mExtDisplaySig = cur + "|" + monitorModeSig();
+    mExtDisplaySig = cur + "|" + monitorModeSig() + "|" + mainScreenSig();
     for (int i = 0; i < 3; i++) {
         const Ps3DataItem& d = kExternalDisplayCh[i];
         const bool on = cur == kModes[i];
@@ -12014,9 +12145,10 @@ void NanoMenu::buildExternalDisplaySubmenu(Ps3Level& out) {
         it.iconTex = iconTexForIcon(d.icon); it.nmapTex = nmapForIcon(d.icon); it.iconR = it.iconG = it.iconB = 1.0f;
         out.items.push_back(it);
     }
+    if (mainScreenRowsShown()) mainScreenRows(out, QA_MAIN_SCREEN);
     monitorModeRows(out, QA_MONITOR_MODE, false);
-    if (gpLeaf(out, "Controller Screen", nullptr, 5))
-        out.items.back().desc = fnText("In Dual Screen: Monitor keeps the controller on the monitor. Built-in Screen gives it to an app you open or touch on the built-in screen. Last Touched gives it to the built-in screen's app when you touch it. %s + the Switch Screen Button moves it at any time.");
+    if (gpLeaf(out, "Audio Output", nullptr, 22))
+        out.items.back().desc = "Where sound plays while a monitor is connected. Monitor plays it on the monitor or TV. Built-in Speakers keeps it on the built-in speakers (or headphones), for a monitor without speakers.";
     monitorModeRows(out, QA_MONITOR_MODE, true);
 }
 
@@ -12032,18 +12164,20 @@ std::string NanoMenu::externalDisplayMode() {
 // monitor mode calls and dialog (monitorModeTick), whatever is open.
 void NanoMenu::externalDisplayTick() {
     monitorModeTick();
+    mainScreenTick();
     if (mPs3Stack.empty() || mPs3Stack.back().screenKind != EXT_DISPLAY) return;
     const long now = (long)android::uptimeMillis();
     if (now - mExtDisplayCheckMs < 500) return;
     mExtDisplayCheckMs = now;
-    if (externalDisplayMode() + "|" + monitorModeSig() == mExtDisplaySig) return;
+    if (externalDisplayMode() + "|" + monitorModeSig() + "|" + mainScreenSig() == mExtDisplaySig) return;
     Ps3Level& lvl = mPs3Stack.back();
     const int keep = lvl.sel;
     // The row under the cursor, by what it does: rows come and go with the monitor.
-    std::string keepPayload;
+    std::string keepPayload, keepLabel;
     int keepA = -1, keepB = -1;
     if (keep >= 0 && keep < (int)lvl.items.size()) {
         keepPayload = lvl.items[keep].payloadStr;
+        keepLabel = lvl.items[keep].label;
         keepA = lvl.items[keep].kind == PS3_QUICK ? lvl.items[keep].a : -1;
         keepB = lvl.items[keep].b;
     }
@@ -12053,7 +12187,7 @@ void NanoMenu::externalDisplayTick() {
         const Ps3Item& it = lvl.items[i];
         const bool same = keepA == QA_EXT_DISPLAY_PICK ? it.kind == PS3_QUICK && it.payloadStr == keepPayload
                         : keepA >= 0 ? it.kind == PS3_QUICK && it.a == keepA && it.b == keepB
-                                     : it.kind != PS3_QUICK;   // Controller Screen
+                                     : it.kind != PS3_QUICK && it.label == keepLabel;   // Audio Output
         if (same) { lvl.sel = i; break; }
     }
     if (lvl.sel < 0) lvl.sel = 0;
@@ -12088,26 +12222,46 @@ void NanoMenu::buildShaderSubmenu(Ps3Level& out) {
     if (type == GS_TYPE_OFF) return;   // Off: nothing else to configure
     if (type == GS_TYPE_UNKNOWN) return;   // a type the renderer does not draw
     if (custom && !customOffered) return;   // a custom type this platform cannot run
-    if (gs_type_is_crop(type)) return;   // nothing to configure
+    if (gs_type_is_crop(type)) {
+        // The pixel-grid reconstruction, off by default: plain bilinear scaling of what the
+        // emulator drew. On finds the game's own pixels and keeps them sharp.
+        act("Sharpen Pixels", QA_SHADER_OPT_MENU,
+            std::string("persist.gammaos.shader.crop.reconstruct|off:Off,on:On|Sharpen Pixels"), 22);
+        out.items.back().desc = "Finds the game's own pixels in what the emulator drew and keeps each one sharp. Off scales the picture smoothly.";
+        return;
+    }
     if (custom) {
         // Empty payload -> the browser opens at the RetroArch subfolder for this type;
         // the row's inline value (the current preset name) comes from resolvePs3ItemValue.
         act("Custom Shader", QA_SHADER_BROWSE, std::string(), 22);
-        // Base render resolution. "Auto" (default) lets the chain pick per preset
-        // (~240 lines for CRT/LCD so scanlines/grids show, full for everything
-        // else); "Full" always renders at full resolution; the fractions set an
-        // explicit low base resolution (lower = coarser + faster).
-        int nOpts = 0;
-        const gs_option* opts = gs_res_scale_options(&nOpts);
-        act("Resolution Scale", QA_SHADER_OPT_MENU,
-            gsOptSpec("persist.gammaos.shader.custom.res_scale", opts, nOpts, "Resolution Scale"), 22);
-        // Scanline / effect density. Decoupled from Resolution Scale: this sets how
-        // coarse the CRT scanlines / LCD grid look (a lower advertised source height)
-        // while the content stays sharp at the Resolution Scale above. "Off" ties the
-        // effect back to the base resolution.
-        opts = gs_scanline_density_options(&nOpts);
-        act("Scanline Density", QA_SHADER_OPT_MENU,
-            gsOptSpec("persist.gammaos.shader.custom.scanline_density", opts, nOpts, "Scanline Density"), 22);
+        // Where the preset draws (slang-global-shaders.md 3.6): the menu's choice, else the
+        // preset's own (its thimsy_target key or #pragma, else Just Games).
+        act("Apply To", QA_SHADER_OPT_MENU,
+            std::string("persist.gammaos.shader.custom.target|:Preset's Choice,surface:Just Games,composition:Whole Screen|Apply To"), 22);
+        out.items.back().desc = "Just Games runs the shader on the game's own pixels, where the picture is. Whole Screen runs it over everything on the screen.";
+        if (shaderCustomTarget() == "composition") {
+            // Base render resolution. "Auto" (default) lets the chain pick per preset
+            // (~240 lines for CRT/LCD so scanlines/grids show, full for everything
+            // else); "Full" always renders at full resolution; the fractions set an
+            // explicit low base resolution (lower = coarser + faster).
+            int nOpts = 0;
+            const gs_option* opts = gs_res_scale_options(&nOpts);
+            act("Resolution Scale", QA_SHADER_OPT_MENU,
+                gsOptSpec("persist.gammaos.shader.custom.res_scale", opts, nOpts, "Resolution Scale"), 22);
+            // Scanline / effect density. Decoupled from Resolution Scale: this sets how
+            // coarse the CRT scanlines / LCD grid look (a lower advertised source height)
+            // while the content stays sharp at the Resolution Scale above. "Off" ties the
+            // effect back to the base resolution.
+            opts = gs_scanline_density_options(&nOpts);
+            act("Scanline Density", QA_SHADER_OPT_MENU,
+                gsOptSpec("persist.gammaos.shader.custom.scanline_density", opts, nOpts, "Scanline Density"), 22);
+        } else {
+            // On the game's pixels the source is the game's own raster: no resolution scale or
+            // density. The picture can be cropped as 4:3 or 8:7 Cropped crop it.
+            act("Shape", QA_SHADER_OPT_MENU,
+                std::string("persist.gammaos.shader.custom.crop|none:As Shown,4x3:4:3 Cropped,8x7:8:7 Cropped|Shape"), 22);
+            out.items.back().desc = "As Shown keeps the picture where the emulator put it. 4:3 Cropped and 8:7 Cropped stretch and crop it as those shaders do.";
+        }
     }
     act("Parameters", QA_SHADER_PARAMS, std::string(), 22);
     // Also surface the reset at the top level so it is discoverable without
@@ -12275,6 +12429,20 @@ void NanoMenu::shaderMetaTick() {
         mShaderDisclaimerArm = false;
         openShaderDisclaimer();
     }
+    // A custom preset's rows depend on where it draws, which SurfaceFlinger resolves from the
+    // preset after a change: the open Global Shaders list follows within half a second.
+    if (!mPs3Stack.empty() && mPs3Stack.back().title == "Global Shaders" &&
+        isCustomShaderType(shaderCurType())) {
+        static long sCheckedMs = 0;
+        static std::string sSeen;
+        const long now = (long)android::uptimeMillis();
+        if (now - sCheckedMs >= 500) {
+            sCheckedMs = now;
+            const std::string target = shaderCustomTarget();
+            if (!sSeen.empty() && target != sSeen) shaderRebuildOpenLevel();
+            sSeen = target;
+        }
+    }
     if (mShaderMetaDeadlineMs == 0) return;
     if ((long)android::uptimeMillis() > mShaderMetaDeadlineMs) { mShaderMetaDeadlineMs = 0; return; }
     struct stat st;
@@ -12376,6 +12544,8 @@ void NanoMenu::buildShaderBrowser(const std::string& path, Ps3Level& out) {
 void NanoMenu::shaderSelectPreset(const std::string& path) {
     if (path.empty()) return;
     property_set("persist.gammaos.shader.custom.preset", path.c_str());
+    // A new preset starts at its own target (Apply To: Preset's Choice).
+    property_set("persist.gammaos.shader.custom.target", "");
     // Fresh preset -> native republishes meta; also clear the parameter overrides
     // so a new shader starts at its own defaults instead of inheriting a previous
     // shader's values by matching id (e.g. a CURV/scanlines override bleeding
@@ -12573,6 +12743,7 @@ void NanoMenu::applyThemeSetting(int themeKey, int sel) {
             esdeMediaFolderApply(to);
             break;
         }
+        case kDlgCloseApp: overlayCloseConfirmAnswered(sel); break;   // Close Game / Close App? (0 No, 1 Yes)
         case 49: {  // Game Systems editor: clear the system's scraped boxart (sel 1 = clear)
             if (sel == 1 && mGsEditIdx >= 0) gsClearSystemArt(mGsEditIdx);
             break;
@@ -12582,8 +12753,10 @@ void NanoMenu::applyThemeSetting(int themeKey, int sel) {
         case 65: sdMoveConflictChoice(sel); break;            // what the clashing internal copies become
         case 66: if (sel == 1 || sel == 2) gameDelete(sel == 2); break;   // Delete Game (2: and its media)
         case 67: emuSdForeignChoice(sel); break;              // whose emulator files a card new here takes
-        case 68: case 69: monitorModeChosen(themeKey, sel); break;   // Output Resolution / Refresh Rate
+        case 68: monitorModeChosen(themeKey, sel); break;     // Output Resolution
         case 70: monitorModeAnswer(sel == 0); break;          // Keep This Resolution?: 0 Keep, 1 Revert
+        case 71: mainScreenChosen(sel); break;                // Main Screen: 0 Monitor, 1 Built-in Screen
+        case 72: mainScreenAnswer(sel == 0); break;           // Keep This Main Screen?: 0 Keep, 1 Revert
         case 62: {  // a scrape while one runs: add it to the queue (sel 1)
             std::vector<ScrapeJob> jobs;
             jobs.swap(mScrapeQueuedJobs);
@@ -12868,6 +13041,7 @@ void NanoMenu::closePs3Dialog(bool apply) {
         bool btStayOpen = false;
         if (apply) {
             bool toast = true;
+            bool bindingsOff = false;   // Controller Bindings turned off: its own toast
             if (!strcmp(b->options, "@rgbeffect")) {
                 // Off -> gammargb.control=off; any effect -> control=on + rgb.effect.
                 auto list = ps3RgbEffectList();
@@ -12941,6 +13115,10 @@ void NanoMenu::closePs3Dialog(bool apply) {
                     const std::string v = opts[mPs3DlgSel].value;
                     hotkeyTakeButton(b, v);
                     writeSettingValue(b->source, b->key, v);
+                    bindingsOff = !strcmp(b->key, "sys.gammaos.bindings.enabled") && v == "0";
+                    // RetroArch's own menu combo moves off L3 + R3 while the hotkey combo is L3 + R3.
+                    if (!strcmp(b->key, hkcombo::kProp) || !strcmp(b->key, "persist.gammaos.hotkeys.enable"))
+                        std::thread([] { nanohotkeys::raComboSync(); }).detach();
                     esdeStoreSettingChanged(b->key);   // one ES-DE has too goes to its es_settings.xml
                     mPs3BindCache[b->label] = v;
                     for (const auto& o : kPs3Bindings)   // other rows on the same setting (DPAD/Analog Swap)
@@ -13160,8 +13338,13 @@ void NanoMenu::closePs3Dialog(bool apply) {
                 ps3BumpEqSeqs();
             // Confirmation toast: one brief self-fading pill on a successful settings-bound
             // commit. Inside `if (apply)`, so never on cancel; a slider commits only here on
-            // close, so never per-frame/per-drag.
-            if (toast) photoShowBanner(trDyn("Setting changed"));
+            // close, so never per-frame/per-drag. Turning Controller Bindings off says what it
+            // changes (the hotkey combo; nothing when it is Off); one line that fits without scrolling
+            // at 640x480 in every language.
+            if (toast) {
+                const bool gamesGetCombo = bindingsOff && devkeys::hotkeyCombo().enabled;
+                photoShowBanner(gamesGetCombo ? comboName("Games get %s") : std::string(trDyn("Setting changed")));
+            }
         }
         // Turning Bluetooth on stays open on Pair Device; ps3DlgBtSync adds connected devices as
         // the radio reports them.
@@ -13204,7 +13387,9 @@ void NanoMenu::closePs3Dialog(bool apply) {
                 case 6: case 22: case 23: case 30: case 31: case 32:
                 case 36: case 43: case 44: case 45: case 46: case 47: case 48: case 49: case 60:
                 case 61: case 62: case 63: case 64: case 65: case 66: case 67:
-                case 68: case 69: case 70:                   // a monitor mode: its own messages
+                case 68: case 70:                            // a monitor mode: its own messages
+                case 71: case 72:                            // the main screen: its own messages
+                case kDlgCloseApp:                           // Close Game / Close App
                     break;                                   // confirm/action, not a setting
                 default:
                     photoShowBanner(trDyn("Setting changed"));
@@ -13216,6 +13401,7 @@ void NanoMenu::closePs3Dialog(bool apply) {
             if (mPs3DlgThemeKey == 65) sdMoveConflictChoice(0);   // Back keeps them
             if (mPs3DlgThemeKey == 67) emuSdForeignChoice(0);     // Back: not now
             if (mPs3DlgThemeKey == 70) monitorModeAnswer(false);  // Back or a close: Revert
+            if (mPs3DlgThemeKey == 72) mainScreenAnswer(false);   // the same for the main screen
         }
     }
     if (mPs3NetTestLive) { stopNetTest(); mPs3NetTestLive = false; }

@@ -189,14 +189,15 @@ bool govIsPerformance() {
 }
 
 // Hand the CPU back to whoever owns it when BT audio is not active: nano's
-// screen-off powersave if the screen is currently off, otherwise the user's
-// persisted performance mode. Uses the same validated setclock scripts nano does,
-// so the governor / min / max are fully restored (cpuPin only touched gov + max).
+// screen-off powersave if the screen is currently off (the user's mode while a
+// computer copies files over MTP), otherwise the user's persisted performance
+// mode. Uses the same validated setclock scripts nano does, so the governor /
+// min / max are fully restored (cpuPin only touched gov + max).
 void cpuRestore() {
     char screenOff[PROPERTY_VALUE_MAX] = {0};
     property_get(kPropScreenOff, screenOff, "0");
     const char* m;
-    if (screenOff[0] == '1') {
+    if (screenOff[0] == '1' && !property_get_bool("sys.gammaos.nano.mtp_active", false)) {
         m = "powersave";
     } else {
         char mode[PROPERTY_VALUE_MAX] = {0};

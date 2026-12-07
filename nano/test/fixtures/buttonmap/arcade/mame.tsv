@@ -1,0 +1,34 @@
+#core	mamearcade
+#lockSha256	6b7a455a1fcfbcd7d48217e921915ad6e664586fb41c39d3080e4bbc0466e135
+#soSize	256938184
+#soSha256	-
+#upstream	libretro/mame 5f5a07748ce5c239c4118463ce8e6473743d4859
+#mame	0.289
+#generator	tools/arcade-inputs/merge.py 4
+#licence	GPL-2.0-or-later (parts BSD-3-Clause): derived from MAME 0.289 -listxml, MAME 0.289's driver INPUT_PORTS button names and libretro/mame input_retro.cpp; names=thimsy lines: Thimsy's own names (Apache-2.0); names=fbneo marks name a set of fbneo.tsv, no FinalBurn Neo text; see NOTICE
+#columns	set	parent	class	players	ways	buttons	layout	labels	extras
+#layout	fourb	y,x,b,a,l,r,l3,r3
+#layout	fourc	y,x,a,b,l,r,l3,r3
+#layout	mk	y,l,x,b,a,r,l3,r3
+#layout	neo	y,b,x,a,l,r,l3,r3
+#layout	sf6	y,x,l,b,a,r,l3,r3
+#layout	std	b,a,y,x,l,r,l3,r3
+1942	-	stick	2	8	2	on:std;off:std
+arkanoid	-	dial	2	0	1	on:std;off:std
+ffight	-	stick	2	8	3	on:std;off:std		names=fbneo:ffight
+kinst	-	stick	2	8	6	on:sf6;off:std	High Attack - Quick|High Attack - Medium|High Attack - Fierce|Low Attack - Quick|Low Attack - Medium|Low Attack - Fierce
+kof98	-	neogeo	2	8	4	on:neo;off:std
+mjsister	-	mahjong	1	0	~26	on:std;off:std
+mk2	-	stick	2	8	6	on:mk;off:std	High Punch|Block|High Kick|Low Punch|Low Kick|Block 2
+mslug	-	neogeo	2	8	4	on:neo;off:std	Shoot|Jump|Grenade|	names=thimsy
+outrun	-	driving	1	0	3	on:std;off:std	||Gear Shift	r2=Accelerate;l2=Brake
+pacman	=puckman
+puckman	-	stick	2	4	0	on:std;off:std
+robotron	-	twinstick	1	8	0	on:std;off:std
+samsho2	-	neogeo	2	8	4	on:fourb;off:std
+samsho4	-	neogeo	2	8	4	on:fourc;off:std
+sf2	-	stick	2	8	6	on:sf6;off:std	Weak Punch|Medium Punch|Strong Punch|Weak Kick|Medium Kick|Strong Kick
+sf2ua	=sf2
+ssf2t	-	stick	2	8	6	on:sf6;off:std		names=fbneo:ssf2t
+tekken3	-	stick	2	8	4	on:fourb;off:std
+umk3	-	stick	2	8	6	on:mk;off:std	High Punch|Block|High Kick|Low Punch|Low Kick|Run

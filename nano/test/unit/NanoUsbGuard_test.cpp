@@ -1,0 +1,743 @@
+#include <gtest/gtest.h>
+
+#include "NanoUsbGuard.h"
+
+#include <utility>
+#include <vector>
+
+using namespace android;
+
+namespace {
+
+// Samples raw every 250 ms (usbModeTick's pace) from `from` to `to`, and returns the last state.
+bool feed(usbguard::Cable& c, bool raw, bool hostLink, int64_t from, int64_t to) {
+    bool on = c.on();
+    for (int64_t t = from; t <= to; t += 250) on = c.update(raw, hostLink, t);
+    return on;
+}
+
+constexpr int64_t kMiB = 1024 * 1024;
+
+}  // namespace
+
+TEST(UsbGuard, ABlipOfTheCableFlagIsNoUnplug) {
+    usbguard::Cable c;
+    c.reset(true, 0);
+    // One sample at 0 (the charger manager typing the charger again), then back.
+    EXPECT_TRUE(c.update(false, false, 250));
+    EXPECT_TRUE(c.settling());
+    EXPECT_TRUE(c.update(true, false, 500));
+    EXPECT_FALSE(c.settling());
+    // Down for less than kUnplugMs: still in.
+    EXPECT_TRUE(feed(c, false, false, 750, 750 + usbguard::kUnplugMs - 250));
+    EXPECT_TRUE(c.update(true, false, 750 + usbguard::kUnplugMs));
+}
+
+TEST(UsbGuard, AnUnplugCountsOnceItHolds) {
+    usbguard::Cable c;
+    c.reset(true, 0);
+    EXPECT_TRUE(c.update(false, false, 1000));
+    EXPECT_TRUE(feed(c, false, false, 1250, 1000 + usbguard::kUnplugMs - 250));
+    EXPECT_FALSE(c.update(false, false, 1000 + usbguard::kUnplugMs));
+    EXPECT_FALSE(c.on());
+}
+
+TEST(UsbGuard, AComputerStillOnTheLinkIsNoUnplug) {
+    usbguard::Cable c;
+    c.reset(true, 0);
+    // The flag is down but the gadget is still configured: a charge step, not an unplug.
+    EXPECT_TRUE(feed(c, false, true, 250, usbguard::kUnplugMaxMs - 250));
+    // Down that long is an unplug whatever the link says (a state file that never changes).
+    EXPECT_FALSE(c.update(false, true, 250 + usbguard::kUnplugMaxMs));
+}
+
+TEST(UsbGuard, APlugInCountsAfterASecond) {
+    usbguard::Cable c;
+    c.reset(false, 0);
+    EXPECT_FALSE(c.update(true, false, 250));
+    EXPECT_FALSE(feed(c, true, false, 500, 250 + usbguard::kPlugMs - 250));
+    EXPECT_TRUE(c.update(true, false, 250 + usbguard::kPlugMs));
+    // A blip up while out is no plug-in.
+    usbguard::Cable d;
+    d.reset(false, 0);
+    EXPECT_FALSE(d.update(true, false, 250));
+    EXPECT_FALSE(d.update(false, false, 500));
+    EXPECT_FALSE(d.update(true, false, 750));
+    EXPECT_FALSE(d.update(true, false, 1000));
+}
+
+TEST(UsbGuard, SamplesFarApartStartTheCountAgain) {
+    usbguard::Cable c;
+    c.reset(true, 0);
+    EXPECT_TRUE(c.update(false, false, 250));
+    // No samples while a mode was applied: the time between is not known to be "down".
+    EXPECT_TRUE(c.update(false, false, 250 + usbguard::kGapMs + 1));
+    EXPECT_TRUE(c.settling());
+    const int64_t from = 250 + usbguard::kGapMs + 1;
+    EXPECT_TRUE(feed(c, false, false, from + 250, from + usbguard::kUnplugMs - 250));
+    EXPECT_FALSE(c.update(false, false, from + usbguard::kUnplugMs));
+    // A clock that went back starts it again too.
+    usbguard::Cable d;
+    d.reset(true, 10000);
+    EXPECT_TRUE(d.update(false, false, 10250));
+    EXPECT_TRUE(d.update(false, false, 5000));
+    EXPECT_TRUE(feed(d, false, false, 5250, 5000 + usbguard::kUnplugMs - 250));
+    EXPECT_FALSE(d.update(false, false, 5000 + usbguard::kUnplugMs));
+}
+
+TEST(UsbGuard, TheWatchdogWantsTwoChecks) {
+    usbguard::Watchdog w;
+    EXPECT_EQ(w.check(true, true, false), usbguard::Watch::Ok);
+    // The function link missing once (Android setting its functions again): wait.
+    EXPECT_EQ(w.check(true, false, false), usbguard::Watch::Wait);
+    EXPECT_EQ(w.check(true, true, false), usbguard::Watch::Ok);
+    EXPECT_EQ(w.check(true, false, false), usbguard::Watch::Wait);
+    EXPECT_EQ(w.check(true, false, false), usbguard::Watch::Apply);
+    EXPECT_EQ(w.check(true, false, false), usbguard::Watch::Wait);   // counted again after an apply
+    // The host process missing: the same.
+    usbguard::Watchdog h;
+    EXPECT_EQ(h.check(false, false, false), usbguard::Watch::Wait);
+    EXPECT_EQ(h.check(true, true, false), usbguard::Watch::Ok);
+    EXPECT_EQ(h.check(false, false, false), usbguard::Watch::Wait);
+    EXPECT_EQ(h.check(false, false, false), usbguard::Watch::Apply);
+    // A reset (a plug change, an apply) forgets a miss.
+    usbguard::Watchdog r;
+    EXPECT_EQ(r.check(true, false, false), usbguard::Watch::Wait);
+    r.reset();
+    EXPECT_EQ(r.check(true, false, false), usbguard::Watch::Wait);
+}
+
+TEST(UsbGuard, TheWatchdogLeavesAMovingTransferAlone) {
+    usbguard::Watchdog w;
+    // Files are moving: a sample without the link is a misread, never a reason to reset the gadget.
+    for (int i = 0; i < 5; i++) EXPECT_EQ(w.check(true, false, true), usbguard::Watch::Ok) << i;
+    // A host that is gone is gone, moving or not.
+    EXPECT_EQ(w.check(false, false, true), usbguard::Watch::Wait);
+    EXPECT_EQ(w.check(false, false, true), usbguard::Watch::Apply);
+}
+
+TEST(UsbGuard, ATransferIsActivity) {
+    usbguard::Activity a;
+    EXPECT_FALSE(a.update(true, 100, 0, 0));                 // the first look: nothing to compare with
+    EXPECT_TRUE(a.update(true, 100, 8 * kMiB, 1000));        // 8 MiB in a second
+    EXPECT_TRUE(a.update(true, 100, 16 * kMiB, 2000));
+    // A pause between files: still in use for kActiveHoldMs.
+    EXPECT_TRUE(a.update(true, 100, 16 * kMiB, 2000 + usbguard::kActiveHoldMs - 1));
+    EXPECT_FALSE(a.update(true, 100, 16 * kMiB, 2000 + usbguard::kActiveHoldMs));
+    EXPECT_FALSE(a.active());
+}
+
+TEST(UsbGuard, ASlowTransferIsActivityAndIdleBytesAreNot) {
+    usbguard::Activity a;
+    a.update(true, 100, 0, 0);
+    // The media module's own reads (a few KiB a second) are no transfer.
+    EXPECT_FALSE(a.update(true, 100, 16 * 1024, 1000));
+    EXPECT_FALSE(a.update(true, 100, 32 * 1024, 2000));
+    // A slow card write (300 KiB a second) is.
+    EXPECT_TRUE(a.update(true, 100, 32 * 1024 + 300 * 1024, 3000));
+    // Measured as a rate: 600 KiB over 3 s is below it.
+    usbguard::Activity b;
+    b.update(true, 100, 0, 0);
+    EXPECT_FALSE(b.update(true, 100, 600 * 1024, 3000));
+}
+
+TEST(UsbGuard, ActivityEndsAtOnceWhenTheLinkGoes) {
+    usbguard::Activity a;
+    a.update(true, 100, 0, 0);
+    EXPECT_TRUE(a.update(true, 100, 4 * kMiB, 1000));
+    EXPECT_FALSE(a.update(false, 100, 4 * kMiB, 2000));   // unplugged: the wakelock goes at once
+    // A link back at the next look, with the bytes still coming, is measured from the last look.
+    EXPECT_TRUE(a.update(true, 100, 8 * kMiB, 3000));
+}
+
+TEST(UsbGuard, ANewHostOrNoCountStartsOver) {
+    usbguard::Activity a;
+    a.update(true, 100, 0, 0);
+    EXPECT_TRUE(a.update(true, 100, 4 * kMiB, 1000));
+    // The host restarted (its transfer died with it): its count is no delta of the old one.
+    EXPECT_FALSE(a.update(true, 200, 1 * kMiB, 2000));
+    EXPECT_TRUE(a.update(true, 200, 5 * kMiB, 3000));
+    EXPECT_FALSE(a.update(true, 200, -1, 4000));   // unreadable (no access): never in use
+    EXPECT_FALSE(a.update(true, 200, 9 * kMiB, 5000));
+    EXPECT_FALSE(a.update(true, 0, 0, 6000));      // no host found
+    // Looks far apart measure nothing (a suspended SoC, a stalled thread).
+    usbguard::Activity b;
+    b.update(true, 100, 0, 0);
+    EXPECT_FALSE(b.update(true, 100, 100 * kMiB, usbguard::kActiveMaxGapMs + 1));
+}
+
+TEST(UsbGuard, TheClocksStayUpWhileMtpIsInUse) {
+    EXPECT_STREQ(usbguard::screenOffClock(false, "max"), "powersave");
+    EXPECT_STREQ(usbguard::screenOffClock(true, "max"), "max");
+    EXPECT_STREQ(usbguard::screenOffClock(true, "stock"), "stock");
+}
+
+namespace {
+
+// One look for the stuck-transfer watchdog, its detail read when the watchdog asks for it (as
+// mtpActivityTick does).
+bool look(usbguard::Stall& s, int64_t nowMs, int64_t bytes, std::vector<usbguard::OpenFile> files,
+          bool pendingIo = false, bool up = true) {
+    usbguard::StallLook l;
+    l.up = up;
+    l.bytes = bytes;
+    if (up && s.needsDetail(bytes)) {
+        l.detail = true;
+        l.pendingIo = pendingIo;
+        l.files = std::move(files);
+    }
+    return s.update(l, nowMs);
+}
+
+usbguard::OpenFile file(uint64_t key, int64_t size, int64_t ageMs) {
+    usbguard::OpenFile f;
+    f.key = key;
+    f.size = size;
+    f.ageMs = ageMs;
+    return f;
+}
+
+// A copy to the Cube at 8 MiB a second from 0 to 5 s, then the flow stops at 6 s with the file
+// (key 7) half written. Returns the host's byte count then.
+int64_t copyThenStop(usbguard::Stall& s) {
+    int64_t bytes = 0;
+    EXPECT_FALSE(look(s, 0, bytes, {}));
+    for (int64_t t = 1000; t <= 5000; t += 1000) {
+        bytes += 8 * kMiB;
+        EXPECT_FALSE(look(s, t, bytes, {}));
+    }
+    EXPECT_TRUE(s.armed());
+    bytes += 100;   // the computer's last packet
+    EXPECT_FALSE(look(s, 6000, bytes, {file(7, 40 * kMiB, 900), file(9, 4096, 600000)}));
+    EXPECT_TRUE(s.watching());
+    return bytes;
+}
+
+}  // namespace
+
+TEST(UsbGuard, AStuckReceiveIsResetOnce) {
+    usbguard::Stall s;
+    const int64_t bytes = copyThenStop(s);
+    // The file stays open at the same size, nothing waits on the card, the computer is quiet.
+    int64_t t = 7000;
+    for (; t < 6000 + usbguard::kStallMs; t += 1000)
+        EXPECT_FALSE(look(s, t, bytes + 12, {file(7, 40 * kMiB, t - 5000), file(9, 4096, 600000)})) << t;
+    EXPECT_TRUE(look(s, t, bytes + 12, {file(7, 40 * kMiB, t - 5000), file(9, 4096, 600000)}));
+    // Once: then nothing until files move again.
+    EXPECT_FALSE(s.armed());
+    for (t += 1000; t < 6000 + 3 * usbguard::kStallMs; t += 1000)
+        EXPECT_FALSE(look(s, t, bytes + 12, {file(7, 40 * kMiB, t - 5000)})) << t;
+}
+
+TEST(UsbGuard, ASlowCardIsNoStall) {
+    usbguard::Stall s;
+    int64_t bytes = copyThenStop(s);
+    // The card still taking what was sent (a thread in D, or the kernel writing back): a minute of it.
+    int64_t t = 7000;
+    for (; t <= 67000; t += 1000) EXPECT_FALSE(look(s, t, bytes, {file(7, 40 * kMiB, t - 5000)}, true)) << t;
+    // Then a byte of the file every 20 s: still progress.
+    int64_t size = 40 * kMiB;
+    for (int i = 0; i < 6; i++) {
+        for (int64_t end = t + 20000; t < end; t += 1000) EXPECT_FALSE(look(s, t, bytes, {file(7, size, 1000)})) << t;
+        size++;
+    }
+    EXPECT_TRUE(s.watching());
+    // Slow traffic from the computer (100 KiB a second) is no stall either, and needs no detail.
+    usbguard::Stall slow;
+    bytes = copyThenStop(slow);
+    for (t = 7000; t <= 7000 + 3 * usbguard::kStallMs; t += 1000) {
+        bytes += 100 * 1024;
+        EXPECT_FALSE(slow.needsDetail(bytes));
+        EXPECT_FALSE(look(slow, t, bytes, {file(7, 40 * kMiB, 60000)})) << t;
+    }
+}
+
+TEST(UsbGuard, AFinishedCopyIsNoStall) {
+    // The file closed when the copy ended: nothing is reset, however long the cable stays in.
+    usbguard::Stall s;
+    const int64_t bytes = copyThenStop(s);
+    EXPECT_FALSE(look(s, 7000, bytes, {file(9, 4096, 600000)}));
+    EXPECT_FALSE(s.armed());
+    for (int64_t t = 8000; t < 120000; t += 1000) EXPECT_FALSE(look(s, t, bytes, {file(9, 4096, 600000)})) << t;
+    // A copy from the Cube to the computer: no file written lately when it stopped. Another app's
+    // file open for writing all along (an emulator's save) is not the transfer.
+    usbguard::Stall r;
+    int64_t b = 0;
+    look(r, 0, b, {});
+    for (int64_t t = 1000; t <= 5000; t += 1000) look(r, t, b += 8 * kMiB, {});
+    EXPECT_FALSE(look(r, 6000, b, {file(9, 4096, 600000)}));
+    EXPECT_FALSE(r.armed());
+    for (int64_t t = 7000; t < 120000; t += 1000) EXPECT_FALSE(look(r, t, b, {file(9, 4096, 600000)})) << t;
+    // Nothing moved since the plug-in: never armed.
+    usbguard::Stall n;
+    for (int64_t t = 0; t < 120000; t += 1000) EXPECT_FALSE(look(n, t, 1000, {file(7, 10, 0)})) << t;
+}
+
+TEST(UsbGuard, AStallNeedsTheLinkAndOneHost) {
+    // Unplugged (or the link down) mid-stall: nothing to reset.
+    usbguard::Stall s;
+    const int64_t bytes = copyThenStop(s);
+    EXPECT_FALSE(look(s, 7000, bytes, {file(7, 40 * kMiB, 2000)}, false, false));
+    EXPECT_FALSE(s.armed());
+    for (int64_t t = 8000; t < 60000; t += 1000) EXPECT_FALSE(look(s, t, bytes, {file(7, 40 * kMiB, 2000)})) << t;
+    // The host restarted (its count starts again): its transfer died with it.
+    usbguard::Stall h;
+    copyThenStop(h);
+    EXPECT_FALSE(look(h, 7000, 5 * kMiB, {file(7, 40 * kMiB, 2000)}));
+    EXPECT_FALSE(h.armed());
+    // Looks far apart (the SoC suspended): the count starts again from the next look.
+    usbguard::Stall g;
+    const int64_t gb = copyThenStop(g);
+    EXPECT_FALSE(look(g, 7000 + usbguard::kActiveMaxGapMs + 1, gb, {file(7, 40 * kMiB, 2000)}));
+    EXPECT_FALSE(g.watching());
+}
+
+TEST(UsbGuard, AResetIsNotRepeatedSoon) {
+    usbguard::Stall s;
+    int64_t bytes = copyThenStop(s);
+    int64_t t = 7000;
+    while (!look(s, t, bytes, {file(7, 40 * kMiB, 1000)}) && t < 60000) t += 1000;
+    const int64_t resetAt = t;
+    EXPECT_LT(resetAt, 60000);
+    // The copy goes on, and stops again: within kStallRetryMs it is not reset again, after it is.
+    auto again = [&](bool expectReset) {
+        for (int i = 0; i < 3; i++) look(s, t += 1000, bytes += 8 * kMiB, {});
+        look(s, t += 1000, bytes, {file(8, 1 * kMiB, 500)});
+        bool reset = false;
+        for (int i = 0; i < 40 && !reset; i++) reset = look(s, t += 1000, bytes, {file(8, 1 * kMiB, 500)});
+        EXPECT_EQ(reset, expectReset) << t;
+    };
+    again(false);
+    while (t < resetAt + usbguard::kStallRetryMs) t += 1000;
+    again(true);
+}
+
+TEST(UsbGuard, TheCubeStaysAwakeThroughAStallToItsReset) {
+    // mtpActivityTick's looks, once a second: Activity and Stall on the same counts. A copy to the
+    // Cube at 8 MiB a second, then the flow stops with the file half written and stays stuck.
+    usbguard::Activity a;
+    usbguard::Stall s;
+    int64_t bytes = 0;
+    a.update(true, 100, bytes, 0);
+    look(s, 0, bytes, {});
+    for (int64_t t = 1000; t <= 5000; t += 1000) {
+        bytes += 8 * kMiB;
+        EXPECT_TRUE(usbguard::mtpInUse(a.update(true, 100, bytes, t), s.watching())) << t;
+        look(s, t, bytes, {});
+    }
+    bool activityLapsed = false, reset = false;
+    int64_t t = 6000;
+    for (; t <= 5000 + 3 * usbguard::kStallMs && !reset; t += 1000) {
+        const bool active = a.update(true, 100, bytes, t);
+        reset = look(s, t, bytes, {file(7, 40 * kMiB, t - 5000)});
+        if (!active && s.watching()) activityLapsed = true;
+        // Held up to the reset: Activity alone ends kActiveHoldMs after the flow, before kStallMs.
+        if (!reset) {
+            EXPECT_TRUE(usbguard::mtpInUse(active, s.watching())) << t;
+        }
+    }
+    EXPECT_TRUE(reset);
+    EXPECT_TRUE(activityLapsed);
+    static_assert(usbguard::kActiveHoldMs < usbguard::kStallMs, "the watch is what holds the Cube up");
+    // After the reset nothing holds it: the files moved long ago, and the watch is over.
+    EXPECT_FALSE(usbguard::mtpInUse(a.update(true, 100, bytes, t), s.watching()));
+    // A copy that ends (the file closed) is not held past Activity.
+    usbguard::Stall e;
+    const int64_t eb = copyThenStop(e);
+    look(e, 7000, eb, {});
+    EXPECT_FALSE(e.watching());
+    EXPECT_FALSE(usbguard::mtpInUse(false, e.watching()));
+}
+
+TEST(UsbGuard, MtpsThreadsAreReadOnlyNearALink) {
+    EXPECT_TRUE(usbguard::readMtpThreads(true, 0, 1000));
+    EXPECT_FALSE(usbguard::readMtpThreads(false, 0, 1000));   // never up since Nano started
+    // The link gone for a moment: still read, so a link back is measured over the whole time.
+    EXPECT_TRUE(usbguard::readMtpThreads(false, 50000, 50000 + usbguard::kLinkGraceMs - 1));
+    // Gone longer (the cable out): not read any more.
+    EXPECT_FALSE(usbguard::readMtpThreads(false, 50000, 50000 + usbguard::kLinkGraceMs));
+    EXPECT_FALSE(usbguard::readMtpThreads(false, 50000, 50000 + 3600000));
+    EXPECT_FALSE(usbguard::readMtpThreads(false, 50000, 40000));   // a clock that went back
+}
+
+TEST(UsbGuard, CardScansWaitWhileAComputerWrites) {
+    usbguard::Writing w;
+    EXPECT_FALSE(w.update(true, 100, 0, false, 0));
+    EXPECT_TRUE(w.update(true, 100, 8 * kMiB, false, 1000));      // 8 MiB written in a second
+    // Held for kWriteHoldMs after the last write.
+    EXPECT_TRUE(w.update(true, 100, 8 * kMiB, false, 1000 + usbguard::kWriteHoldMs - 1));
+    EXPECT_FALSE(w.update(true, 100, 8 * kMiB, false, 1000 + usbguard::kWriteHoldMs));
+    // A file half received keeps it, however long (until the watchdog resets it, or it closes).
+    usbguard::Writing r;
+    r.update(true, 100, 0, false, 0);
+    EXPECT_TRUE(r.update(true, 100, 4 * kMiB, false, 1000));
+    for (int64_t t = 2000; t <= 120000; t += 1000) EXPECT_TRUE(r.update(true, 100, 4 * kMiB, true, t)) << t;
+    // Receiving alone, with nothing written, never starts it; nor does an unplug keep it.
+    usbguard::Writing n;
+    n.update(true, 100, 0, false, 0);
+    EXPECT_FALSE(n.update(true, 100, 16 * 1024, true, 1000));
+    EXPECT_TRUE(n.update(true, 100, 4 * kMiB, false, 2000));
+    EXPECT_FALSE(n.update(false, 100, 4 * kMiB, true, 3000));
+    // A new host or no count: not writing.
+    EXPECT_FALSE(n.update(true, 200, 9 * kMiB, false, 4000));
+    EXPECT_FALSE(n.update(true, 200, -1, false, 5000));
+}
+
+namespace {
+
+usbguard::ThreadIo threadIo(int tid, const char* comm, int64_t rchar, int64_t wchar) {
+    usbguard::ThreadIo t;
+    t.tid = tid;
+    t.comm = comm;
+    t.rchar = rchar;
+    t.wchar = wchar;
+    return t;
+}
+
+}  // namespace
+
+TEST(UsbGuard, OnlyMtpsThreadsCount) {
+    EXPECT_TRUE(usbguard::isMtpThread("MtpServer"));
+    EXPECT_TRUE(usbguard::isMtpThread("AsyncIO work"));
+    EXPECT_FALSE(usbguard::isMtpThread("FuseDaemonThrea"));   // the FUSE daemon (its name cut at 15)
+    EXPECT_FALSE(usbguard::isMtpThread("binder:1234_2"));
+    EXPECT_FALSE(usbguard::isMtpThread(""));
+    EXPECT_FALSE(usbguard::isMtpThread(nullptr));
+    // A copy to the Cube: the AsyncIO worker of each file writes it, then ends with the file.
+    usbguard::MtpCount c;
+    EXPECT_EQ(c.moved(), -1);
+    c.update(100, true, {threadIo(101, "MtpServer", 5000, 300)});
+    EXPECT_EQ(c.moved(), 0);   // measured from the first look on
+    c.update(100, true, {threadIo(101, "MtpServer", 5100, 300), threadIo(140, "AsyncIO work", 0, 6 * kMiB)});
+    EXPECT_EQ(c.moved(), 100 + 6 * kMiB);
+    EXPECT_EQ(c.written(), 6 * kMiB);
+    c.update(100, true, {threadIo(101, "MtpServer", 5200, 300), threadIo(140, "AsyncIO work", 0, 14 * kMiB)});
+    EXPECT_EQ(c.written(), 14 * kMiB);
+    // The first file done (its worker gone), the next one's worker: the totals keep growing.
+    c.update(100, true, {threadIo(101, "MtpServer", 5300, 300), threadIo(141, "AsyncIO work", 0, 2 * kMiB)});
+    EXPECT_EQ(c.written(), 16 * kMiB);
+    EXPECT_EQ(c.moved(), 300 + 16 * kMiB);
+    // An id used again by a new worker (lower counts): all of its counts.
+    c.update(100, true, {threadIo(101, "MtpServer", 5300, 300), threadIo(141, "AsyncIO work", 0, kMiB)});
+    EXPECT_EQ(c.written(), 17 * kMiB);
+    // A new host starts again; an unreadable task list says nothing.
+    c.update(200, true, {threadIo(201, "MtpServer", 9 * kMiB, 0)});
+    EXPECT_EQ(c.moved(), 0);
+    c.update(200, false, {});
+    EXPECT_EQ(c.moved(), -1);
+    EXPECT_EQ(c.written(), -1);
+    c.update(0, true, {});
+    EXPECT_EQ(c.moved(), -1);
+}
+
+TEST(UsbGuard, AppsStorageTrafficIsNoTransfer) {
+    // The MTP host's process is also the FUSE daemon: an app loading ROMs at 20 MiB/s through it,
+    // with File Transfer up, neither keeps the Cube awake, nor holds the card scans, nor arms the
+    // stuck-transfer reset, even with an app's file kept open at the same size afterwards.
+    usbguard::MtpCount c;
+    usbguard::Activity a;
+    usbguard::Stall s;
+    usbguard::Writing w;
+    int64_t fuse = 0;
+    for (int64_t t = 0; t <= 60000; t += 1000) {
+        fuse += 20 * kMiB;
+        c.update(100, true, {threadIo(101, "MtpServer", 5000, 300), threadIo(120, "FuseDaemonThrea", fuse, fuse / 4)});
+        EXPECT_EQ(c.moved(), 0) << t;
+        EXPECT_FALSE(a.update(true, 100, c.moved(), t)) << t;
+        EXPECT_FALSE(w.update(true, 100, c.written(), false, t)) << t;
+        usbguard::StallLook l;
+        l.up = true;
+        l.bytes = c.moved();
+        if (s.needsDetail(l.bytes)) {
+            l.detail = true;
+            l.files = {file(30, 4096, 500)};
+        }
+        EXPECT_FALSE(s.update(l, t)) << t;
+        EXPECT_FALSE(s.armed()) << t;
+    }
+    // The same through MTP's own worker is a transfer.
+    c.update(100, true, {threadIo(101, "MtpServer", 5000, 300), threadIo(150, "AsyncIO work", 0, 8 * kMiB)});
+    EXPECT_TRUE(a.update(true, 100, c.moved(), 61000));
+    EXPECT_TRUE(w.update(true, 100, c.written(), false, 61000));
+}
+
+TEST(UsbGuard, ReadsTheProcFiles) {
+    EXPECT_EQ(usbguard::statState("1234 (MtpServer) S 1 1234 0 0"), 'S');
+    EXPECT_EQ(usbguard::statState("1235 (fuse) daemon) D 1 1235"), 'D');   // a bracket in the name
+    EXPECT_EQ(usbguard::statState("garbled"), 0);
+    EXPECT_EQ(usbguard::statState(nullptr), 0);
+    const char* meminfo = "MemTotal:        3870000 kB\nDirty:              20 kB\nWriteback:           4 kB\n"
+                          "WritebackTmp:      999 kB\n";
+    EXPECT_EQ(usbguard::meminfoPendingKb(meminfo), 24);
+    EXPECT_EQ(usbguard::meminfoPendingKb("Dirty: 70000 kB\n"), 70000);
+    EXPECT_EQ(usbguard::meminfoPendingKb("MemTotal: 1 kB\n"), -1);
+    EXPECT_TRUE(usbguard::isStoragePath("/mnt/media_rw/1234-ABCD/Android Games/Bully.apk"));
+    EXPECT_TRUE(usbguard::isStoragePath("/data/media/0/Download/a.zip"));
+    EXPECT_TRUE(usbguard::isStoragePath("/mnt/pass_through/0/emulated/0/a.zip"));
+    // The media module's own names: /storage is below FUSE in its mount namespace.
+    EXPECT_TRUE(usbguard::isStoragePath("/storage/1234-ABCD/a.apk"));
+    EXPECT_TRUE(usbguard::isStoragePath("/storage/emulated/0/Download/a.zip"));
+    // The FUSE mount (a stat could wait on the stuck host), the host's own databases, and the rest: never.
+    EXPECT_FALSE(usbguard::isStoragePath("/mnt/user/0/emulated/0/a.zip"));
+    EXPECT_FALSE(usbguard::isStoragePath("/storagex/a.zip"));
+    EXPECT_FALSE(usbguard::isStoragePath("/data/user/0/com.android.providers.media.module/databases/external.db"));
+    EXPECT_FALSE(usbguard::isStoragePath("socket:[1234]"));
+}
+
+namespace {
+
+usbguard::HostCandidate candidate(int pid, const char* name, bool endpoints) {
+    usbguard::HostCandidate c;
+    c.pid = pid;
+    c.name = name;
+    c.endpoints = endpoints;
+    return c;
+}
+
+}  // namespace
+
+TEST(UsbGuard, TheMtpHostHasTheEndpointsOpen) {
+    // FunctionFS's data endpoints and the kernel MTP function's device are MtpServer's.
+    EXPECT_TRUE(usbguard::isMtpEndpoint("/dev/usb-ffs/mtp/ep1"));
+    EXPECT_TRUE(usbguard::isMtpEndpoint("/dev/usb-ffs/mtp/ep2"));
+    EXPECT_TRUE(usbguard::isMtpEndpoint("/dev/usb-ffs/mtp/ep3"));
+    EXPECT_TRUE(usbguard::isMtpEndpoint("/dev/mtp_usb"));
+    // ep0 is the control endpoint, which system_server keeps open too; adb's and PTP's are not MTP.
+    EXPECT_FALSE(usbguard::isMtpEndpoint("/dev/usb-ffs/mtp/ep0"));
+    EXPECT_FALSE(usbguard::isMtpEndpoint("/dev/usb-ffs/adb/ep1"));
+    EXPECT_FALSE(usbguard::isMtpEndpoint("/dev/usb-ffs/ptp/ep1"));
+    EXPECT_FALSE(usbguard::isMtpEndpoint("/dev/usb-ffs/mtp/ep"));
+    EXPECT_FALSE(usbguard::isMtpEndpoint("/dev/usb-ffs/mtp/ep1 (deleted)"));
+    EXPECT_FALSE(usbguard::isMtpEndpoint("/dev/mtp_usb2"));
+    EXPECT_FALSE(usbguard::isMtpEndpoint("/storage/emulated/0/a.zip"));
+    EXPECT_FALSE(usbguard::isMtpEndpoint(""));
+    EXPECT_FALSE(usbguard::isMtpEndpoint(nullptr));
+    // The RG Cube in test 43: the module runs (the FUSE daemon) without the endpoints, MtpServer runs
+    // in android.process.media with them open. Its process is the host, whatever the order.
+    EXPECT_EQ(usbguard::pickMtpHost({candidate(1909, usbguard::kMediaModuleProcess, false),
+                                     candidate(2172, usbguard::kMtpAppProcess, true)}), 2172);
+    EXPECT_EQ(usbguard::pickMtpHost({candidate(2172, usbguard::kMtpAppProcess, true),
+                                     candidate(1909, usbguard::kMediaModuleProcess, false)}), 2172);
+    // A build whose module runs MtpServer: the module.
+    EXPECT_EQ(usbguard::pickMtpHost({candidate(2172, usbguard::kMtpAppProcess, false),
+                                     candidate(1909, usbguard::kMediaModuleProcess, true)}), 1909);
+    // Before MtpServer opens them: android.process.media, else the module.
+    EXPECT_EQ(usbguard::pickMtpHost({candidate(1909, usbguard::kMediaModuleProcess, false),
+                                     candidate(2172, usbguard::kMtpAppProcess, false)}), 2172);
+    EXPECT_EQ(usbguard::pickMtpHost({candidate(1909, usbguard::kMediaModuleProcess, false)}), 1909);
+    // A process of another name counts only with the endpoints open (another device's MTP app).
+    EXPECT_EQ(usbguard::pickMtpHost({candidate(2172, usbguard::kMtpAppProcess, false),
+                                     candidate(3001, "com.vendor.mtp", true)}), 3001);
+    EXPECT_EQ(usbguard::pickMtpHost({candidate(3001, "system_server", false)}), 0);
+    EXPECT_EQ(usbguard::pickMtpHost({}), 0);
+    EXPECT_EQ(usbguard::pickMtpHost({candidate(0, usbguard::kMtpAppProcess, true)}), 0);
+}
+
+TEST(UsbGuard, TheMtpHostIsLookedForSparingly) {
+    usbguard::HostSearch s;
+    // None known: the first look at once, with every process's open files.
+    EXPECT_TRUE(s.due(false, false, 1000));
+    EXPECT_TRUE(s.scanDue(1000));
+    s.looked(true, 1000);
+    // None found: again after kHostFindMs, the full scan only after kHostScanMs.
+    EXPECT_FALSE(s.due(false, false, 1000 + usbguard::kHostFindMs - 1));
+    EXPECT_TRUE(s.due(false, false, 1000 + usbguard::kHostFindMs));
+    EXPECT_FALSE(s.scanDue(1000 + usbguard::kHostFindMs));
+    s.looked(false, 1000 + usbguard::kHostFindMs);
+    EXPECT_TRUE(s.scanDue(1000 + usbguard::kHostScanMs));
+    // Found by its name only: looked for again every kHostFindMs, so the measure moves to the
+    // process that opens the endpoints.
+    s.looked(false, 40000);
+    EXPECT_FALSE(s.due(true, false, 42000));
+    EXPECT_TRUE(s.due(true, false, 40000 + usbguard::kHostFindMs));
+    // Found by its endpoints: kept, not looked for again.
+    EXPECT_FALSE(s.due(true, true, 40000 + usbguard::kHostFindMs));
+    EXPECT_FALSE(s.due(true, true, 10 * 60 * 1000));
+    // A clock that went back looks at once.
+    EXPECT_TRUE(s.due(false, false, 500));
+    EXPECT_TRUE(s.scanDue(500));
+    s.reset();
+    EXPECT_TRUE(s.due(true, false, 40001));
+}
+
+TEST(UsbGuard, TheMtpAppsProcessIsMeasured) {
+    // android.process.media also runs the Downloads provider. Its threads' traffic is no transfer;
+    // MtpServer's and its AsyncIO worker's is, and holds the card scans while it writes.
+    usbguard::MtpCount c;
+    usbguard::Activity a;
+    usbguard::Writing w;
+    int64_t dl = 0, mtp = 0;
+    for (int64_t t = 0; t <= 10000; t += 1000) {
+        dl += 8 * kMiB;
+        c.update(2172, true, {threadIo(3572, "MtpServer", 5000, 300), threadIo(2201, "Thread-12", dl, dl)});
+        EXPECT_FALSE(a.update(true, 2172, c.moved(), t)) << t;
+        EXPECT_FALSE(w.update(true, 2172, c.written(), false, t)) << t;
+    }
+    for (int64_t t = 11000; t <= 20000; t += 1000) {
+        mtp += 6 * kMiB;
+        c.update(2172, true, {threadIo(3572, "MtpServer", 5000, 300), threadIo(3600, "AsyncIO work", 0, mtp)});
+        EXPECT_TRUE(a.update(true, 2172, c.moved(), t)) << t;
+        EXPECT_TRUE(w.update(true, 2172, c.written(), false, t)) << t;
+    }
+}
+
+TEST(UsbGuard, StallFilesAreLookedAtBelowFuse) {
+    std::string lower;
+    // android.process.media's /storage is FUSE: looked at by the path below it.
+    EXPECT_TRUE(usbguard::storageLookPath("/storage/emulated/0/Download/a.zip", lower));
+    EXPECT_EQ(lower, "/data/media/0/Download/a.zip");
+    EXPECT_TRUE(usbguard::storageLookPath("/storage/emulated/10/Roms/b c.iso", lower));
+    EXPECT_EQ(lower, "/data/media/10/Roms/b c.iso");
+    EXPECT_TRUE(usbguard::storageLookPath("/storage/1234-ABCD/Roms/psx/a.chd", lower));
+    EXPECT_EQ(lower, "/mnt/media_rw/1234-ABCD/Roms/psx/a.chd");
+    EXPECT_TRUE(usbguard::storageLookPath("/storage/00000000-0000-0000-0000-000000000001/a.zip", lower));
+    EXPECT_EQ(lower, "/mnt/media_rw/00000000-0000-0000-0000-000000000001/a.zip");
+    // Below FUSE already: through the fd link itself.
+    EXPECT_TRUE(usbguard::storageLookPath("/mnt/media_rw/1234-ABCD/a.zip", lower));
+    EXPECT_EQ(lower, "");
+    EXPECT_TRUE(usbguard::storageLookPath("/data/media/0/a.zip", lower));
+    EXPECT_EQ(lower, "");
+    EXPECT_TRUE(usbguard::storageLookPath("/mnt/pass_through/0/emulated/0/a.zip", lower));
+    EXPECT_EQ(lower, "");
+    // No file below a volume, a user that is no number, and what is not storage: none.
+    EXPECT_FALSE(usbguard::storageLookPath("/storage/emulated/0", lower));
+    EXPECT_FALSE(usbguard::storageLookPath("/storage/emulated/0/", lower));
+    EXPECT_FALSE(usbguard::storageLookPath("/storage/emulated/obb/a", lower));
+    EXPECT_FALSE(usbguard::storageLookPath("/storage/self/primary/a.zip", lower));
+    EXPECT_FALSE(usbguard::storageLookPath("/storage/1234-ABCD", lower));
+    EXPECT_FALSE(usbguard::storageLookPath("/storage//a.zip", lower));
+    EXPECT_FALSE(usbguard::storageLookPath("/mnt/user/0/emulated/0/a.zip", lower));
+    EXPECT_FALSE(usbguard::storageLookPath("/mnt/androidwritable/0/emulated/0/a.zip", lower));
+    EXPECT_FALSE(usbguard::storageLookPath("/dev/usb-ffs/mtp/ep1", lower));
+    EXPECT_FALSE(usbguard::storageLookPath(nullptr, lower));
+    EXPECT_EQ(lower, "");
+    // The freezer's cgroup, for the log (test 43: android.process.media frozen, MtpServer in it).
+    EXPECT_EQ(usbguard::cgroupV2Path("4:memory:/\n3:cpuset:/background\n0::/uid_10029/pid_2172\n"),
+              "/uid_10029/pid_2172");
+    EXPECT_EQ(usbguard::cgroupV2Path("0::/uid_10029/pid_2172"), "/uid_10029/pid_2172");
+    EXPECT_EQ(usbguard::cgroupV2Path("4:memory:/\n"), "");
+    EXPECT_EQ(usbguard::cgroupV2Path("10::/x\n"), "");
+    EXPECT_EQ(usbguard::cgroupV2Path(""), "");
+    EXPECT_EQ(usbguard::cgroupV2Path(nullptr), "");
+}
+
+TEST(UsbGuard, FunctionsWaitForASteadyDevicePort) {
+    usbguard::DeviceRole r;
+    // A computer: the port a device, the gadget there, for kDeviceSteadyMs.
+    EXPECT_FALSE(r.update(true, false, 0));
+    EXPECT_FALSE(r.update(true, false, 250));
+    for (int64_t t = 500; t < usbguard::kDeviceSteadyMs; t += 250) EXPECT_FALSE(r.update(true, false, t)) << t;
+    EXPECT_TRUE(r.update(true, false, usbguard::kDeviceSteadyMs));
+    EXPECT_FALSE(r.takeBackFromHost());
+    // A plug-in starts the count again: a port that was a device with nothing in it says nothing
+    // about a dock that swaps roles a moment after it attaches.
+    r.plugged();
+    for (int64_t t = 10000; t < 10000 + usbguard::kDeviceSteadyMs; t += 250) EXPECT_FALSE(r.update(true, false, t)) << t;
+    EXPECT_TRUE(r.update(true, false, 10000 + usbguard::kDeviceSteadyMs));
+    // A dock: attached as a device, then a data role swap within the wait. Nothing is applied.
+    usbguard::DeviceRole d;
+    EXPECT_FALSE(d.update(true, false, 0));
+    EXPECT_FALSE(d.update(true, false, 1000));
+    EXPECT_FALSE(d.update(false, true, 1250));   // the swap: the gadget goes, the port is the host
+    for (int64_t t = 1500; t <= 60000; t += 250) EXPECT_FALSE(d.update(false, true, t)) << t;
+    // Undocked and a computer plugged in: the port a device again; the functions are set up again once.
+    for (int64_t t = 60250; t < 60250 + usbguard::kDeviceSteadyMs; t += 250) EXPECT_FALSE(d.update(true, false, t)) << t;
+    EXPECT_FALSE(d.takeBackFromHost());
+    EXPECT_TRUE(d.update(true, false, 60250 + usbguard::kDeviceSteadyMs));
+    EXPECT_TRUE(d.takeBackFromHost());
+    EXPECT_FALSE(d.takeBackFromHost());
+    // The gadget gone without a host role is no device either.
+    EXPECT_FALSE(d.update(false, false, 63500));
+    // Samples far apart start the count again; a ready port stays ready over one (a mode applied).
+    usbguard::DeviceRole g;
+    g.update(true, false, 0);
+    const int64_t from = usbguard::kGapMs + 1;
+    EXPECT_FALSE(g.update(true, false, from));
+    for (int64_t t = from + 250; t < from + usbguard::kDeviceSteadyMs; t += 250) EXPECT_FALSE(g.update(true, false, t)) << t;
+    EXPECT_TRUE(g.update(true, false, from + usbguard::kDeviceSteadyMs));
+    EXPECT_TRUE(g.update(true, false, 60000));
+}
+
+TEST(UsbGuard, AdbsUsbSideWaitsWhileDocked) {
+    // A dock: attached as a device, then the swap. adbd's USB side waits once there has been no
+    // gadget for kAdbPauseMs, and stays waiting while docked.
+    usbguard::AdbUsbPause p;
+    p.reset(false, 0);
+    EXPECT_FALSE(p.paused());
+    EXPECT_FALSE(p.update(false, 500));
+    EXPECT_FALSE(p.update(true, 1000));   // the swap: the port is the host, the gadget is gone
+    for (int64_t t = 1500; t < 1000 + usbguard::kAdbPauseMs; t += 500) EXPECT_FALSE(p.update(true, t)) << t;
+    EXPECT_TRUE(p.update(true, 1000 + usbguard::kAdbPauseMs));
+    for (int64_t t = 3500; t <= 120000; t += 500) EXPECT_TRUE(p.update(true, t)) << t;
+    // Undocked: back at once, so a computer plugged in next finds adb.
+    EXPECT_FALSE(p.update(false, 120500));
+    EXPECT_FALSE(p.paused());
+    // A role swap shorter than kAdbPauseMs (a dock's attach, a computer's port) changes nothing.
+    EXPECT_FALSE(p.update(true, 130000));
+    EXPECT_FALSE(p.update(true, 130000 + usbguard::kAdbPauseMs - 1));
+    EXPECT_FALSE(p.update(false, 130000 + usbguard::kAdbPauseMs));
+    EXPECT_FALSE(p.update(true, 140000));   // the count starts again
+    EXPECT_FALSE(p.update(true, 141000));
+    EXPECT_TRUE(p.update(true, 140000 + usbguard::kAdbPauseMs));
+    // A Nano that starts while docked (it took the USB-C thread over) waits at once; one that starts
+    // undocked does not.
+    usbguard::AdbUsbPause d;
+    d.reset(true, 5000);
+    EXPECT_TRUE(d.paused());
+    EXPECT_TRUE(d.update(true, 5500));
+    EXPECT_FALSE(d.update(false, 6000));
+    usbguard::AdbUsbPause u;
+    u.reset(false, 5000);
+    EXPECT_FALSE(u.update(true, 5500));
+    // A clock that went back starts the count again.
+    EXPECT_FALSE(u.update(true, 4000));
+    EXPECT_FALSE(u.update(true, 4000 + usbguard::kAdbPauseMs - 1));
+    EXPECT_TRUE(u.update(true, 4000 + usbguard::kAdbPauseMs));
+}
+
+TEST(UsbGuard, ADockWakesTheCube) {
+    EXPECT_FALSE(usbguard::docked(false, false, false));
+    EXPECT_TRUE(usbguard::docked(true, false, false));
+    EXPECT_TRUE(usbguard::docked(false, true, false));
+    EXPECT_TRUE(usbguard::docked(false, false, true));
+    // Kept awake asleep on a dock with outside power only.
+    EXPECT_TRUE(usbguard::holdDockAwake(true, true, true));
+    EXPECT_FALSE(usbguard::holdDockAwake(true, true, false));
+    EXPECT_FALSE(usbguard::holdDockAwake(true, false, true));
+    EXPECT_FALSE(usbguard::holdDockAwake(false, true, true));
+    // gammapad wakes it on a button while the wakelock is held, outside Nano's own sleep loop.
+    EXPECT_TRUE(usbguard::dockPadWake(true, false));
+    EXPECT_FALSE(usbguard::dockPadWake(true, true));
+    EXPECT_FALSE(usbguard::dockPadWake(false, false));
+    EXPECT_FALSE(usbguard::dockPadWake(false, true));
+    // A connection while asleep wakes it once; one that was there at the start of the sleep does not.
+    usbguard::DockWake w;
+    w.sleep(false);
+    EXPECT_FALSE(w.update(false));
+    EXPECT_TRUE(w.update(true));
+    EXPECT_FALSE(w.update(true));
+    EXPECT_FALSE(w.update(false));
+    EXPECT_TRUE(w.update(true));
+    usbguard::DockWake d;
+    d.sleep(true);
+    EXPECT_FALSE(d.update(true));
+}
+
+TEST(UsbGuard, AControllerWakesADockedCube) {
+    constexpr int kEvKey = 1, kEvAbs = 3, kEvRel = 2;
+    EXPECT_TRUE(usbguard::dockWakeInput(kEvKey, 0x130, 1, true));    // BTN_SOUTH pressed
+    EXPECT_TRUE(usbguard::dockWakeInput(kEvKey, 0x13b, 1, true));    // BTN_START
+    EXPECT_TRUE(usbguard::dockWakeInput(kEvKey, 115, 1, true));      // KEY_VOLUMEUP
+    EXPECT_FALSE(usbguard::dockWakeInput(kEvKey, 0x130, 0, true));   // a release
+    EXPECT_FALSE(usbguard::dockWakeInput(kEvKey, 0x130, 2, true));   // a repeat
+    EXPECT_FALSE(usbguard::dockWakeInput(kEvKey, 0x14a, 1, true));   // BTN_TOUCH
+    EXPECT_FALSE(usbguard::dockWakeInput(kEvKey, 0x140, 1, true));   // BTN_TOOL_PEN
+    EXPECT_TRUE(usbguard::dockWakeInput(kEvAbs, 0x10, -1, true));    // ABS_HAT0X left
+    EXPECT_TRUE(usbguard::dockWakeInput(kEvAbs, 0x11, 1, true));     // ABS_HAT0Y down
+    EXPECT_FALSE(usbguard::dockWakeInput(kEvAbs, 0x10, 0, true));    // the hat back
+    EXPECT_FALSE(usbguard::dockWakeInput(kEvAbs, 0x00, 32767, true));   // a stick
+    EXPECT_FALSE(usbguard::dockWakeInput(kEvRel, 0x00, 5, true));    // a mouse moved
+    // Undocked: only the power button and the lid wake it (enterDrmSleep).
+    EXPECT_FALSE(usbguard::dockWakeInput(kEvKey, 0x130, 1, false));
+    EXPECT_FALSE(usbguard::dockWakeInput(kEvAbs, 0x10, -1, false));
+}

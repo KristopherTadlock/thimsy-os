@@ -1,0 +1,42 @@
+{
+  "title": "Arcade",
+  "subtitle": "RetroArch FinalBurn Neo · RG Cube",
+  "badge": "From your RetroArch settings · FinalBurn Neo's layout for this game",
+  "notes": [
+    "Insert a coin with Select, then press Start",
+    "Each pad is its own player; its Select and Start are that player's Coin and Start"
+  ],
+  "drawing": "lightgun",
+  "rows": [
+    {
+      "anchor": "gun",
+      "console": "Light gun",
+      "keys": "D-pad / Left stick"
+    },
+    {
+      "anchor": "btn-1",
+      "console": "Trigger",
+      "keys": "B"
+    },
+    {
+      "anchor": "btn-2",
+      "console": "2",
+      "keys": "A"
+    },
+    {
+      "anchor": "btn-coin",
+      "console": "Coin",
+      "keys": "Select"
+    },
+    {
+      "anchor": "btn-start",
+      "console": "Start",
+      "keys": "Start"
+    }
+  ],
+  "footer": [
+    "B Close",
+    "Y Table"
+  ],
+  "pageHint": "L1/R1 Page"
+}

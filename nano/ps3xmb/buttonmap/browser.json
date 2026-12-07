@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "The browser controls of gammapad's BrowserMode (frameworks/native/services/gammapad/BrowserMode.cpp), by the gammapad code each control is (after the key layout, ABXY Swap and remap_btn). gammaos_nano_unit_tests checks every 'case BTN_*' of BrowserMode::onButton has a row here.",
+  "note": "The browser controls of gammapad's BrowserMode (frameworks/native/services/gammapad/BrowserMode.cpp), by the gammapad code each control is (after the key layout, ABXY Swap and remap_btn). gammaos_nano_unit_tests checks every 'case BTN_*' of BrowserMode::onButton has a row here. HOTKEY_COMBO is the hotkey combo's two buttons (persist.gammaos.hotkeys.combo, Start + Select by default); no row when it is off.",
   "bookmarkCtrlB": "net.slions.fulguris.",
   "rows": [
     {"control": "BTN_A", "action": "Enter", "cursor": "Left click (hold to drag)"},
@@ -22,6 +22,6 @@
     {"control": "BTN_SELECT+BTN_TR", "action": "New tab"},
     {"control": "BTN_SELECT+DPAD", "action": "Scroll"},
     {"control": "BTN_SELECT+BTN_A", "action": "Cursor mode on/off"},
-    {"control": "BTN_START+BTN_SELECT", "action": "Passes through to the system (hotkeys, hold to quit)"}
+    {"control": "HOTKEY_COMBO", "action": "Passes through to the system (hotkeys, hold to quit)"}
   ]
 }

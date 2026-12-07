@@ -7,7 +7,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <string>
+#include <vector>
 
 #include "NanoAppFiles.h"
 #include "nano_test_fs.h"
@@ -442,4 +444,114 @@ TEST(Armsx2Ini, FoldersFollowTheMoveButTheBiosStays) {
   // A BIOS folder of the user's own stays theirs.
   EXPECT_EQ("[Folders]\nBios = /storage/emulated/0/BIOS\n",
             armsx2RewriteIni("[Folders]\nBios = /storage/emulated/0/BIOS\n", from, to, bios));
+}
+
+// ---- Move Emulator Files: a folder on the card already, Azahar's own folders, games ----
+
+TEST(SdVolume, EverySpellingOfACard) {
+  const std::string cube = "00000000-0000-0000-0000-000000000001";
+  for (const std::string& p : {"/storage/" + cube, "/storage/" + cube + "/Roms/Nintendo 3DS", "/mnt/media_rw/" + cube + "/x",
+                               "content://com.android.externalstorage.documents/tree/" + cube + "%3ARoms%2FNintendo%203DS",
+                               "content://com.android.externalstorage.documents/tree/" + cube + "%3A"})
+    EXPECT_EQ(cube, sdVolumeOf(p)) << p;
+  for (const char* p : {"/storage/emulated/0/3DS", "/sdcard/RetroArch", "/data/media/0", "/storage/self/primary/PSP",
+                        "content://com.android.externalstorage.documents/tree/primary%3A3DS"})
+    EXPECT_EQ("primary", sdVolumeOf(p)) << p;
+  for (const char* p : {"", "relative", "/data/data/org.azahar_emu.azahar/files", "/mnt/media_rw",
+                        "content://com.android.providers.downloads.documents/tree/raw%3A%2Fx", "smb://nas/roms"})
+    EXPECT_EQ("", sdVolumeOf(p)) << p;
+}
+
+TEST(SdVolume, SameVolume) {
+  EXPECT_TRUE(sdSameVolume("/storage/1A2B-3C4D/Roms/Nintendo 3DS", "/storage/1A2B-3C4D"));
+  EXPECT_TRUE(sdSameVolume("/mnt/media_rw/1a2b-3c4d/ROMs", "/storage/1A2B-3C4D"));   // a FAT serial: any case
+  EXPECT_TRUE(sdSameVolume("content://com.android.externalstorage.documents/tree/1A2B-3C4D%3ARoms%2F3DS",
+                           "/mnt/media_rw/1A2B-3C4D/emulator_config"));
+  EXPECT_FALSE(sdSameVolume("/storage/1A2B-3C4D/Roms", "/storage/5E6F-7A8B"));
+  EXPECT_FALSE(sdSameVolume("/storage/emulated/0/3DS", "/storage/1A2B-3C4D"));
+  EXPECT_FALSE(sdSameVolume("/data/data/org.azahar_emu.azahar/files", "/data/data/org.azahar_emu.azahar"));   // no volume
+}
+
+TEST(SdVolume, AFakeRootsCard) {
+  TempDir t("sdvolume");
+  const std::string root = realDir(t);
+  mkdirs(root + "/mnt/media_rw/1A2B-3C4D/Roms");
+  mkdirs(root + "/data/media/0/3DS");
+  EXPECT_EQ("1A2B-3C4D", sdVolumeOf(root + "/mnt/media_rw/1A2B-3C4D/Roms", root));
+  EXPECT_EQ("primary", sdVolumeOf(root + "/data/media/0/3DS", root));
+  EXPECT_TRUE(sdSameVolume(root + "/mnt/media_rw/1A2B-3C4D/Roms", "/storage/1A2B-3C4D", root));
+  EXPECT_EQ("", sdVolumeOf(root + "/mnt/media_rw/1A2B-3C4D/Roms"));   // without the root: not a volume
+}
+
+// The owner's card (test 42): Azahar's folder picked through Android is the card's 3DS games folder.
+TEST(SdCardPlace, AFolderOnTheCardIsLeftThere) {
+  const std::string cube = "00000000-0000-0000-0000-000000000001", sd = "/storage/" + cube;
+  const std::string tree = "content://com.android.externalstorage.documents/tree/";
+  for (const std::string& p : {tree + cube + "%3ARoms%2FNintendo%203DS", sd + "/Roms/Nintendo 3DS",
+                               "/mnt/media_rw/" + cube + "/Roms/Nintendo 3DS", sd, sd + "/emulator_configs/azahar",
+                               sd + "/RetroArch"})
+    EXPECT_EQ(kSdLeftOnCard, sdCardPlace(p, sd)) << p;
+  // In emulator_config: moved before (any spelling and any case: the card is FAT).
+  for (const std::string& p : {sd + "/emulator_config/azahar", "/mnt/media_rw/" + cube + "/emulator_config",
+                               tree + cube + "%3Aemulator_config%2Fazahar", sd + "/Emulator_Config/retroarch"})
+    EXPECT_EQ(kSdMovedBefore, sdCardPlace(p, sd)) << p;
+  EXPECT_EQ(kSdLeftOnCard, sdCardPlace("/storage/1a2b-3c4d/ROMs", "/mnt/media_rw/1A2B-3C4D"));   // a FAT serial
+  EXPECT_EQ(kSdMovedBefore, sdCardPlace("/storage/1a2b-3c4d/emulator_config/ppsspp", "/storage/1A2B-3C4D"));
+  // Elsewhere: it moves.
+  for (const std::string& p : {std::string("/storage/emulated/0/3DS"), std::string("/sdcard/PSP"),
+                               tree + "primary%3A3DS", std::string("/storage/5E6F-7A8B/3DS"),
+                               std::string("/data/data/org.azahar_emu.azahar/files"), std::string()})
+    EXPECT_EQ(kSdElsewhere, sdCardPlace(p, sd)) << p;
+}
+
+TEST(SdCardPlace, AFakeRootsCard) {
+  TempDir t("sdcardplace");
+  const std::string root = realDir(t), card = root + "/mnt/media_rw/1A2B-3C4D";
+  mkdirs(card + "/Roms/Nintendo 3DS");
+  mkdirs(card + "/emulator_config/azahar");
+  mkdirs(root + "/data/media/0/3DS");
+  EXPECT_EQ(kSdLeftOnCard, sdCardPlace(card + "/Roms/Nintendo 3DS", card, root));
+  EXPECT_EQ(kSdMovedBefore, sdCardPlace(card + "/emulator_config/azahar", card, root));
+  EXPECT_EQ(kSdElsewhere, sdCardPlace(root + "/data/media/0/3DS", card, root));
+}
+
+TEST(AzaharMove, OnlyItsOwnFolders) {
+  TempDir t("azaharmove");
+  const std::string from = realDir(t) + "/3DS";
+  mkdirs(from + "/Config");
+  mkdirs(from + "/SDMC");
+  mkdirs(from + "/Games");
+  const auto parts = azaharMoveParts(from, "/card/azahar");
+  std::vector<std::string> names;
+  for (const auto& p : parts) {
+    EXPECT_EQ("/card/azahar/", p.second.substr(0, 13));
+    names.push_back(p.second.substr(13));
+    if (names.back() == "config") {
+      EXPECT_EQ(from + "/Config", p.first);   // its own spelling
+    } else if (names.back() == "sdmc") {
+      EXPECT_EQ(from + "/SDMC", p.first);
+    } else if (names.back() == "nand") {
+      EXPECT_EQ(from + "/nand", p.first);
+    }
+  }
+  EXPECT_EQ((std::vector<std::string>{"config", "sdmc", "nand", "sysdata", "cheats", "external_dlls", "dump", "load",
+                                      "states", "icons", "gpu_drivers"}),
+            names);
+  for (const char* left : {"Games", "cache", "log", "shaders"})
+    for (const auto& p : parts) EXPECT_NE(from + "/" + left, p.first) << left;
+}
+
+TEST(AzaharMove, GameExtensions) {
+  const auto has = [](const std::string& emu, const char* ext) {
+    const auto v = sdGameExts(emu);
+    return std::find(v.begin(), v.end(), ext) != v.end();
+  };
+  for (const char* x : {"3ds", "cci", "cia", "cxi"}) EXPECT_TRUE(has("azahar", x)) << x;
+  EXPECT_FALSE(has("azahar", "3dsx"));   // homebrew in sdmc/3ds moves with it
+  for (const char* x : {"iso", "cso", "chd"}) EXPECT_TRUE(has("ppsspp", x) && has("armsx2", x)) << x;
+  for (const char* x : {"nds", "zip"}) EXPECT_TRUE(has("drastic", x)) << x;
+  EXPECT_FALSE(has("azahar", "zip"));    // Azahar's gpu_drivers holds drivers as .zip
+  EXPECT_FALSE(has("ppsspp", "pbp"));    // PSP/GAME's homebrew moves
+  EXPECT_FALSE(has("drastic", "bin"));   // the BIOS files
+  EXPECT_TRUE(sdGameExts("vita3k").empty());
 }

@@ -1,0 +1,22 @@
+#core	mame2003_plus
+#lockSha256	cebbaf4a1d2b4f3c69632ceb17f7edfffaef07ed437ad12943b17d5e993b05b0
+#soSize	44301760
+#soSha256	-
+#upstream	libretro/mame2003-plus-libretro 8ea5991d48c2bd03a89ba24dcd5d3110fa05f7ba
+#mame	0.78
+#generator	tools/arcade-inputs/merge.py 4
+#licence	MAME 2003-Plus data (the MAME 0.78 licence, non-commercial): button counts from controls.c, device tables from mame2003.c, classes from metadata/mame2003-plus.xml; numbers only, no names or prose from it (decisions D5, D6); button names from MAME 0.289's drivers (GPL-2.0-or-later) by set name; names=thimsy lines: Thimsy's own names (Apache-2.0); names=fbneo marks name a set of fbneo.tsv, no FinalBurn Neo text; see NOTICE
+#columns	set	parent	class	players	ways	buttons	layout	labels	extras
+#layout	1	b,a,y,x,l,r,l2,r2,l3,r3
+#layout	257	y,x,r,b,a,r2,l,l2,l3,r3
+#layout	513	y,x,l,b,a,l2,r,r2,l3,r3
+#layout	769	y,x,l,b,a,r,l2,r2,l3,r3
+arkanoid	-	dial	2	0	1	dev
+ffight	-	stick	2	8	3	dev		names=fbneo:ffight
+kof98	-	neogeo	2	8	4	dev
+mk2	-	stick	2	8	6	dev	Low Punch|Low Kick|High Punch|High Kick|Block|Block 2
+mslug	-	neogeo	2	8	4	dev	Shoot|Jump|Grenade|	names=thimsy
+outrun	-	analog	1	0	1	dev
+sf2	-	stick	2	8	6	dev	Jab Punch|Strong Punch|Fierce Punch|Short Kick|Forward Kick|Roundhouse Kick
+sf2ua	=sf2
+ssf2t	-	stick	2	8	6	dev

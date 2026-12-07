@@ -17,8 +17,9 @@
 // The BIOS catalogue: every file the BIOS installer (NanoBiosInstall.cpp) recognises, the dialog
 // rows they are shown in (listed ones only), and where each emulator needs them. Names, sizes and
 // hashes only. Also the matchers that need no Android code: SHA-1/MD5 of a file, a zip's central
-// directory and member check, the PS2 ROMDIR version, the PS Vita PUP header. Plain C++ (std,
-// BoringSSL, zlib) so BIOS.md can be generated from it on a host.
+// directory and member check, the PS2 ROMDIR version, the PS Vita PUP header, a GameCube IPL's
+// header, an Xbox dashboard in a zip. Plain C++ (std, BoringSSL, zlib) so BIOS.md can be generated
+// from it on a host.
 #pragma once
 
 #include <stdint.h>
@@ -44,6 +45,8 @@ enum Match {
     MATCH_PS2ROMDIR,   // any 4 MiB PS2 BIOS with a valid ROMDIR/ROMVER
     MATCH_PUP,         // a PS Vita update package (SCEUF header)
     MATCH_COMPANION,   // a PS2 BIOS's .nvm/.mec/.rom1/.rom2/.erom beside it (same base name)
+    MATCH_GCIPL,       // any 2 MiB GameCube IPL whose header is the console's (gcIplCheck); after the hashed ones
+    MATCH_XBOXDASH,    // an Xbox dashboard: a folder or zip with xboxdash.xbe and its xboxdashdata.* folder
 };
 
 // Where a slot installs. Each kind has a base folder resolved at install time.
@@ -63,6 +66,7 @@ enum SlotKind {
     SLOT_VITA3K,          // installed by Vita3K itself (its install service)
     SLOT_SEEDLESSDS,      // /data/data/com.seedlessds.app/files/SeedlessDS/system
     SLOT_MAME4DROID,      // Android/data/com.seleuco.mame4d2024/files/roms (in Nano's -rompath for it)
+    SLOT_HAKUX_C,         // /data/data/com.rfandango.haku_x/files/native/hdd/Partition2 (the emulated C: drive)
     SLOT_KIND_COUNT
 };
 
@@ -72,6 +76,8 @@ enum {
     SLOTF_SELECT = 2,       // the emulator has one selection (ARMSX2 bios pref): recommended region first
     SLOTF_IF_ABSENT = 4,    // name-matched: install only when the target does not exist
     SLOTF_PREF_64DD = 8,    // M64Plus FZ: set japanIdlPath64dd when empty
+    SLOTF_PAL = 16,         // MATCH_GCIPL: only for an IPL whose header says PAL
+    SLOTF_NTSC = 32,        // MATCH_GCIPL: only for one whose header does not (NTSC, MPAL)
 };
 
 struct Slot {
@@ -161,6 +167,8 @@ struct ZipEntry {
 bool zipDirectory(const std::string& path, std::vector<ZipEntry>* out);
 // SHA-1 of a member, inflated (stored or deflated). "" on any error.
 std::string zipMemberSha1(const std::string& path, const ZipEntry& e);
+// A member's contents, inflated (stored or deflated, at most 64 MiB): false on any error.
+bool zipMemberRead(const std::string& path, const ZipEntry& e, std::string* out);
 // The set a zip covers (members by name, size and CRC32 from the directory, then their SHA-1s
 // inflated): nullptr when none. *found gets the matched member names.
 const ZipSet* zipMatchSet(const std::string& path, std::vector<std::string>* found);
@@ -172,6 +180,29 @@ std::string ps2RomverLabel(const std::string& romver, int* region);
 
 // A PS Vita update package: the SCEUF header. *fwVersion gets its firmware version (0x03650000).
 bool isVitaPup(const std::string& path, uint32_t* fwVersion);
+
+// A GameCube IPL (boot ROM) dump, by content: exactly 2 MiB; its first 256 bytes, which the console
+// keeps unscrambled (only 0x100-0x1AFF00 is: Dolphin's Descrambler), a copyright header starting
+// "(C) 1999" and naming Nintendo and ArtX, as "(C) 1999-2001 Nintendo.  All rights reserved.(C) 1999
+// ArtX Inc.  All rights reserved." (Dolphin's EXI_DeviceIPL.cpp writes that when it has no dump; PAL
+// ones go on "PAL  Revision 1.0"); and something at the two font offsets Dolphin reads (0x1AFF00
+// Shift JIS, 0x1FCF00 Windows-1252), not all zero or all 0xFF. *pal: the header says PAL as a word
+// of its own (not the Brazil IPL's "MPAL Revision 1.1", an NTSC one to Dolphin).
+// Dolphin itself checks a dump only by its CRC32, only when it boots the GameCube menu, and reads the
+// fonts from any dump (FindIPLDump, LoadFontFile).
+inline constexpr uint32_t kGcIplSize = 2097152;
+bool gcIplCheck(const std::string& path, bool* pal);
+bool gcIplHeaderOk(const unsigned char* head, size_t n, bool* pal);   // the header part, for tests
+
+// An Xbox dashboard in a zip: the folder of its shallowest xboxdash.xbe (any case; "" = the zip's
+// top, else ending in '/'), when that folder also holds an xboxdashdata.* folder (hakuX's own install,
+// Dashboard.kt, needs only the xboxdash.xbe; Nano asks for the data as it does of a folder). False for
+// anything else; *xbeOnly: there is an xboxdash.xbe, with no data folder beside it.
+bool zipDashboard(const std::vector<ZipEntry>& dir, std::string* prefix, bool* xbeOnly = nullptr);
+// A name of a dashboard's data folder ("xboxdashdata.185ead00", any case).
+bool isDashDataName(const std::string& name);
+// A zip member's name with Windows' backslashes as slashes.
+std::string zipSlashes(std::string name);
 
 }  // namespace nanobios
 }  // namespace android

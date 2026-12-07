@@ -22,6 +22,7 @@
 #include "NanoBiosWorker.h"
 #include "NanoJson.h"
 #include "nano_test_fs.h"
+#include "nano_test_zip.h"
 
 using namespace android;
 using namespace android::nanobios;
@@ -517,4 +518,345 @@ TEST_F(BiosE2e, XboxDumpsUnderXemuNamesLandInHakuX) {
   EXPECT_TRUE(hasLine(p, "Xbox: Complex_4627.bin already installed")) << report;
   EXPECT_EQ(bios, get(console + "/bios.bin")) << report;
   EXPECT_EQ(0, p.conflicts) << report;
+}
+
+// ---- GameCube (Dolphin) and the Xbox dashboard (hakuX), test 43's findings
+
+namespace {
+
+const char kIplHeader[] = "(C) 1999-2001 Nintendo.  All rights reserved.(C) 1999 ArtX Inc.  All rights reserved.";
+
+// A 2 MiB GameCube IPL of nobody's: the console's header, then bytes in no catalogue, fonts at
+// Dolphin's two offsets.
+std::string iplImage(bool pal, unsigned seed) {
+  std::string rom = pattern(kGcIplSize, seed);
+  std::string head = std::string(kIplHeader) + (pal ? "PAL  Revision 1.0  " : "");
+  head.resize(0x100, '\0');
+  memcpy(&rom[0], head.data(), head.size());
+  memcpy(&rom[0x1aff00], "Yay0", 4);
+  memcpy(&rom[0x1fcf00], "Yay0", 4);
+  return rom;
+}
+
+std::string zipOf(const std::vector<std::pair<std::string, std::string>>& members) {
+  std::vector<nanotest::ZipMember> ms;
+  for (const auto& m : members) {
+    nanotest::ZipMember z;
+    z.name = m.first;
+    z.data.assign(m.second.begin(), m.second.end());
+    z.method = 8;
+    ms.push_back(z);
+  }
+  const std::vector<uint8_t> z = nanotest::makeZip(ms);
+  return std::string(z.begin(), z.end());
+}
+
+// Removes a tree (no links followed).
+void removeTree(const std::string& p) {
+  struct stat st;
+  if (lstat(p.c_str(), &st) != 0) return;
+  if (S_ISDIR(st.st_mode)) {
+    if (DIR* d = opendir(p.c_str())) {
+      std::vector<std::string> names;
+      while (dirent* e = readdir(d)) if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) names.push_back(e->d_name);
+      closedir(d);
+      for (const auto& n : names) removeTree(p + "/" + n);
+    }
+    rmdir(p.c_str());
+  } else {
+    unlink(p.c_str());
+  }
+}
+
+class GcXboxE2e : public BiosE2e {
+protected:
+  void SetUp() override {
+    BiosE2e::SetUp();
+    put(root + "/data/system/packages.list", get(root + "/data/system/packages.list") +
+        "org.dolphinemu.dolphinemu 10109 0 /data/user/0/org.dolphinemu.dolphinemu default 3003\n"
+        "com.rfandango.haku_x 10108 0 /data/user/0/com.rfandango.haku_x default 3003\n");
+    mkdirs(root + "/data/data/org.dolphinemu.dolphinemu");
+    mkdirs(root + "/data/data/com.rfandango.haku_x");
+    dolphinFiles = media + "/Android/data/org.dolphinemu.dolphinemu/files";
+    mkdirs(dolphinFiles);
+    gc = dolphinFiles + "/GC";
+    cdrive = root + "/data/data/com.rfandango.haku_x/files/native/hdd/Partition2";
+  }
+  std::string dolphinFiles, gc, cdrive;
+};
+
+}  // namespace
+
+// The owner's IPL.bin (test 43) is no Redump-verified dump: recognised by its header, installed to
+// the folders of its region, and said to be unverified.
+TEST_F(GcXboxE2e, AnyGameCubeIplIsRecognisedByItsHeader) {
+  const std::string ntsc = iplImage(false, 21);
+  put(folder + "/IPL.bin", ntsc);
+  InstallProgress p = install();
+  std::string report = allLines(p);
+  EXPECT_EQ(ntsc, get(gc + "/USA/IPL.bin")) << report;
+  EXPECT_EQ(ntsc, get(gc + "/JAP/IPL.bin")) << report;
+  EXPECT_FALSE(exists(gc + "/EUR")) << report;
+  EXPECT_TRUE(hasLine(p, "GameCube: IPL.bin installed")) << report;
+  EXPECT_TRUE(hasLine(p, "IPL.bin is not a known good dump")) << report;
+  EXPECT_FALSE(hasLine(p, "IPL.bin was not recognised")) << report;
+
+  p = install();   // again: already there
+  report = allLines(p);
+  EXPECT_TRUE(hasLine(p, "GameCube: IPL.bin already installed")) << report;
+  EXPECT_EQ(0, p.conflicts) << report;
+}
+
+TEST_F(GcXboxE2e, APalIplGoesToEurOnly) {
+  const std::string pal = iplImage(true, 22);
+  put(folder + "/gc/europe-ipl.bin", pal);   // any name
+  const InstallProgress p = install();
+  EXPECT_EQ(pal, get(gc + "/EUR/IPL.bin")) << allLines(p);
+  EXPECT_FALSE(exists(gc + "/USA")) << allLines(p);
+  EXPECT_FALSE(exists(gc + "/JAP")) << allLines(p);
+}
+
+// After Move Emulator Files to microSD, files/GC is a link to /storage/<card>/emulator_config/dolphin/GC:
+// the IPL and the DSP ROMs go to the card's folder, the link stays a link.
+TEST_F(GcXboxE2e, DolphinsMovedGcFolderGetsItsFilesOnTheCard) {
+  const std::string cardGc = card + "/emulator_config/dolphin/GC";
+  mkdirs(cardGc + "/USA/Card A");
+  ASSERT_EQ(0, symlink("/storage/TEST-0001/emulator_config/dolphin/GC", gc.c_str()));
+  const std::string ntsc = iplImage(false, 23), dsp = pattern(8192, 24);
+  put(folder + "/IPL.bin", ntsc);
+  put(folder + "/dsp_rom.bin", dsp);
+  const InstallProgress p = install();
+  const std::string report = allLines(p);
+  EXPECT_EQ(ntsc, get(cardGc + "/USA/IPL.bin")) << report;
+  EXPECT_EQ(ntsc, get(cardGc + "/JAP/IPL.bin")) << report;
+  EXPECT_EQ(dsp, get(cardGc + "/dsp_rom.bin")) << report;
+  EXPECT_FALSE(hasLine(p, "Dolphin has no folder")) << report;
+  struct stat st;
+  ASSERT_EQ(0, lstat(gc.c_str(), &st));
+  EXPECT_TRUE(S_ISLNK(st.st_mode));
+  // The manifest names the card's copies, so a reinstall finds them.
+  EXPECT_NE(std::string::npos, get(root + kManifestPath).find(cardGc + "/USA/IPL.bin"));
+}
+
+TEST_F(GcXboxE2e, AMovedGcFolderWithTheCardOutInstallsNothing) {
+  ASSERT_EQ(0, symlink("/storage/OTHER-0002/emulator_config/dolphin/GC", gc.c_str()));
+  put(folder + "/IPL.bin", iplImage(false, 25));
+  const InstallProgress p = install();
+  EXPECT_TRUE(hasLine(p, "Dolphin has no folder set up yet")) << allLines(p);
+  EXPECT_FALSE(exists(root + "/mnt/media_rw/OTHER-0002")) << allLines(p);
+}
+
+// The move's links name the card's own mount when the emulators can write there (NanoSdMove's
+// sdLinkTarget: /mnt/media_rw/<card>/emulator_config/dolphin/GC): the same card folder.
+TEST_F(GcXboxE2e, DolphinsDirectGcLinkGetsItsFilesOnTheCard) {
+  const std::string cardGc = card + "/emulator_config/dolphin/GC";
+  mkdirs(cardGc + "/USA");
+  ASSERT_EQ(0, symlink("/mnt/media_rw/TEST-0001/emulator_config/dolphin/GC", gc.c_str()));
+  const std::string ntsc = iplImage(false, 29);
+  put(folder + "/IPL.bin", ntsc);
+  const InstallProgress p = install();
+  const std::string report = allLines(p);
+  EXPECT_EQ(ntsc, get(cardGc + "/USA/IPL.bin")) << report;
+  EXPECT_EQ(ntsc, get(cardGc + "/JAP/IPL.bin")) << report;
+  EXPECT_FALSE(hasLine(p, "Dolphin has no folder")) << report;
+  struct stat st;
+  ASSERT_EQ(0, lstat(gc.c_str(), &st));
+  EXPECT_TRUE(S_ISLNK(st.st_mode));
+}
+
+TEST_F(GcXboxE2e, ADirectGcLinkWithTheCardOutInstallsNothing) {
+  ASSERT_EQ(0, symlink("/mnt/media_rw/OTHER-0002/emulator_config/dolphin/GC", gc.c_str()));
+  put(folder + "/IPL.bin", iplImage(false, 30));
+  const InstallProgress p = install();
+  EXPECT_TRUE(hasLine(p, "Dolphin has no folder set up yet")) << allLines(p);
+  EXPECT_FALSE(exists(root + "/mnt/media_rw/OTHER-0002")) << allLines(p);
+}
+
+// A file with a catalogue file's name and size whose contents no check knows is named with its system
+// (test 43: the IPL.bin was at most one of "N other files"); font files are said to be unused.
+TEST_F(GcXboxE2e, AKnownNameWithUnknownContentsIsSaid) {
+  put(folder + "/IPL.bin", pattern(kGcIplSize, 26));   // no IPL header
+  put(folder + "/font_western.bin", pattern(6478, 27));
+  put(folder + "/aaa1.bin", pattern(512, 28));         // a catalogue size, nothing known
+  const InstallProgress p = install();
+  const std::string report = allLines(p);
+  EXPECT_TRUE(hasLine(p, "GameCube: IPL.bin was not recognised (not a known dump)")) << report;
+  EXPECT_TRUE(hasLine(p, "GameCube: font_western.bin is not used: Dolphin takes its fonts from IPL.bin")) << report;
+  EXPECT_FALSE(exists(gc + "/USA/IPL.bin")) << report;
+  bool other = false;
+  for (const auto& l : p.lines)
+    if (l.find("other files were not recognised: ") != std::string::npos) {
+      other = true;
+      EXPECT_EQ(std::string::npos, l.find("IPL.bin")) << l;
+      EXPECT_NE(std::string::npos, l.find("aaa1.bin")) << l;
+    }
+  EXPECT_TRUE(other) << report;
+}
+
+// hakuX's dashboard, from a zip as its own install takes one: into C: (Partition2), names merged in
+// any case with what is there, the zip's other files left out; never again once C: has one.
+TEST_F(GcXboxE2e, DashboardZipGoesToHakuXsCDrive) {
+  mkdirs(cdrive + "/XODASH");   // the core made it in capitals
+  put(folder + "/my dashboard.zip", zipOf({{"5960/C/xboxdash.xbe", "xbe"},
+                                           {"5960/C/xboxdashdata.185ead00/default.xip", "xip"},
+                                           {"5960/C/xodash/xonlinedash.xbe", "online"},
+                                           {"5960/E/UDATA/save.bin", "not C:"},
+                                           {"readme.txt", "hello"}}));
+  InstallProgress p = install();
+  std::string report = allLines(p);
+  EXPECT_EQ("xbe", get(cdrive + "/xboxdash.xbe")) << report;
+  EXPECT_EQ("xip", get(cdrive + "/xboxdashdata.185ead00/default.xip")) << report;
+  EXPECT_EQ("online", get(cdrive + "/XODASH/xonlinedash.xbe")) << report;
+  EXPECT_FALSE(exists(cdrive + "/xodash")) << report;
+  EXPECT_FALSE(exists(cdrive + "/E")) << report;
+  EXPECT_FALSE(exists(cdrive + "/5960")) << report;
+  EXPECT_FALSE(exists(cdrive + "/readme.txt")) << report;
+  EXPECT_TRUE(hasLine(p, "Xbox: my dashboard.zip (xboxdash.xbe) installed")) << report;
+  EXPECT_FALSE(hasLine(p, "no dashboard found")) << report;
+  bool restorecon = false;
+  for (const auto& c : rec.calls)
+    if (c.size() == 3 && c[0] == "/system/bin/restorecon" && c[2] == cdrive) restorecon = true;
+  EXPECT_TRUE(restorecon) << report;
+
+  // C: has one now: left alone, whatever else the zip holds.
+  unlink((cdrive + "/xboxdash.xbe").c_str());
+  put(cdrive + "/XBOXDASH.XBE", "the user's own");
+  p = install();
+  report = allLines(p);
+  EXPECT_EQ("the user's own", get(cdrive + "/XBOXDASH.XBE")) << report;
+  EXPECT_FALSE(exists(cdrive + "/xboxdash.xbe")) << report;
+  EXPECT_TRUE(hasLine(p, "Xbox: my dashboard.zip (xboxdash.xbe) already installed")) << report;
+
+  // A reinstall (hakuX installed again: its files gone) puts it back from the zip.
+  removeTree(root + "/data/data/com.rfandango.haku_x/files");
+  install(true);
+  EXPECT_EQ("xbe", get(cdrive + "/xboxdash.xbe"));
+  EXPECT_EQ("online", get(cdrive + "/xodash/xonlinedash.xbe"));
+}
+
+TEST_F(GcXboxE2e, DashboardFolderAndWhatIsNotOne) {
+  put(folder + "/xbox/C drive/xboxdash.xbe", "xbe");
+  put(folder + "/xbox/C drive/xboxdashdata.185ead00/default.xip", "xip");
+  put(folder + "/xbox/C drive/fonts/XBox Book.xtf", "font");
+  put(folder + "/xbox/C drive/XODASH/xonlinedash.xbe", "online");
+  put(folder + "/xbox/C drive/xboxdashdata.185ead00/sized.xip", pattern(512, 30));   // a catalogue size
+  put(folder + "/xbox/C drive/E/UDATA/save.bin", pattern(512, 32));   // beside it, not the dashboard's
+  put(folder + "/unknown.bin", pattern(512, 31));
+  put(folder + "/loose/xboxdash.xbe", "alone");   // no data folder: not installed, said why
+  put(folder + "/xbox_hdd.qcow2", "QFI");          // an image: hakuX's own import
+  const InstallProgress p = install();
+  const std::string report = allLines(p);
+  EXPECT_EQ("xbe", get(cdrive + "/xboxdash.xbe")) << report;
+  EXPECT_EQ("font", get(cdrive + "/fonts/XBox Book.xtf")) << report;
+  EXPECT_EQ("online", get(cdrive + "/XODASH/xonlinedash.xbe")) << report;
+  EXPECT_FALSE(exists(cdrive + "/E")) << report;
+  EXPECT_TRUE(hasLine(p, "Xbox: C drive (xboxdash.xbe) installed")) << report;
+  EXPECT_TRUE(hasLine(p, "Xbox: xboxdash.xbe needs its xboxdashdata folder beside it; not installed")) << report;
+  EXPECT_TRUE(hasLine(p, "Xbox: xbox_hdd.qcow2 is a hard disk image: import it with hakuX's own hard disk import")) << report;
+  EXPECT_EQ(pattern(512, 30), get(cdrive + "/xboxdashdata.185ead00/sized.xip")) << report;
+  // The dashboard's own files are not counted among the unrecognised ones, nor is the PS2 BIOS's
+  // companion (my-ps2.nvm, recognised after the scan); another file is, the one beside the dashboard too.
+  EXPECT_TRUE(hasLine(p, "PlayStation 2: my-ps2.nvm installed")) << report;
+  EXPECT_TRUE(hasLine(p, "2 other files were not recognised: unknown.bin, save.bin")) << report;
+  EXPECT_FALSE(hasLine(p, "sized.xip")) << report;
+  EXPECT_FALSE(hasLine(p, "my-ps2.nvm, ")) << report;
+  EXPECT_EQ(2, p.unknown) << report;
+}
+
+// The owner's way (test 43): the dashboard loose in the chosen folder. Only its own parts go to C:
+// (xboxdash.xbe, xboxdashdata.*, xodash, fonts, audio), never the folder's other files.
+TEST_F(GcXboxE2e, DashboardLooseInTheChosenFolderTakesOnlyItsOwnParts) {
+  put(folder + "/XBOXDASH.XBE", "xbe");
+  put(folder + "/xboxdashdata.185ead00/default.xip", "xip");
+  put(folder + "/audio/MainAudio/a.wav", "wav");
+  put(folder + "/fonts/Xbox.xtf", "font");
+  put(folder + "/photos/me.jpg", "not the dashboard's");
+  const InstallProgress p = install();
+  const std::string report = allLines(p);
+  EXPECT_EQ("xbe", get(cdrive + "/XBOXDASH.XBE")) << report;
+  EXPECT_EQ("xip", get(cdrive + "/xboxdashdata.185ead00/default.xip")) << report;
+  EXPECT_EQ("wav", get(cdrive + "/audio/MainAudio/a.wav")) << report;
+  EXPECT_EQ("font", get(cdrive + "/fonts/Xbox.xtf")) << report;
+  for (const char* n : {"/photos", "/notes.txt", "/lynx-boot.bin", "/sub", "/my-ps2.bin", "/PSP2UPDAT.PUP"})
+    EXPECT_FALSE(exists(cdrive + n)) << n << "\n" << report;
+  EXPECT_TRUE(hasLine(p, "Xbox: bios (xboxdash.xbe) installed")) << report;
+  EXPECT_FALSE(hasLine(p, "needs its xboxdashdata")) << report;
+}
+
+// A zip with an xboxdash.xbe and no data folder is said, never dropped without a word.
+TEST_F(GcXboxE2e, ADashboardZipWithNoDataFolderIsSaid) {
+  put(folder + "/dash.zip", zipOf({{"C/xboxdash.xbe", "xbe"}, {"C/xodash/xonlinedash.xbe", "online"}}));
+  const InstallProgress p = install();
+  EXPECT_FALSE(exists(cdrive)) << allLines(p);
+  EXPECT_TRUE(hasLine(p, "Xbox: xboxdash.xbe (dash.zip) needs its xboxdashdata folder beside it; not installed")) << allLines(p);
+}
+
+// A dashboard whose other files did not all go in (a cancel here, after its first file) gets no
+// xboxdash.xbe, which is written last ('.' sorts before "data"), so neither hakuX nor the next install
+// takes C: as holding one; the report says it could not be installed.
+TEST_F(GcXboxE2e, APartlyInstalledDashboardHasNoXbeAndIsNotCalledInstalled) {
+  put(folder + "/C/xboxdash.xbe", "xbe");
+  put(folder + "/C/xboxdashdata.185ead00/a.xip", "a");
+  put(folder + "/C/xboxdashdata.185ead00/default.xip", "xip");
+  env.wakeThrottled = [&]() {   // cancelled as its second file starts
+    std::lock_guard<std::mutex> lk(shared.mu);
+    if (shared.progress.current == "default.xip" && shared.progress.scanned == shared.progress.total) shared.cancel = true;
+  };
+  InstallProgress p = install();
+  std::string report = allLines(p);
+  EXPECT_TRUE(hasLine(p, "Install cancelled.")) << report;
+  EXPECT_EQ("a", get(cdrive + "/xboxdashdata.185ead00/a.xip")) << report;
+  EXPECT_FALSE(exists(cdrive + "/xboxdash.xbe")) << report;
+  EXPECT_TRUE(hasLine(p, "Xbox: C (xboxdash.xbe) could not be installed")) << report;
+  EXPECT_FALSE(hasLine(p, "Xbox: C (xboxdash.xbe) installed")) << report;
+  // The next install finishes it.
+  env.wakeThrottled = nullptr;
+  p = install();
+  report = allLines(p);
+  EXPECT_EQ("xip", get(cdrive + "/xboxdashdata.185ead00/default.xip")) << report;
+  EXPECT_EQ("xbe", get(cdrive + "/xboxdash.xbe")) << report;
+  EXPECT_TRUE(hasLine(p, "Xbox: C (xboxdash.xbe) installed")) << report;
+}
+
+// A known good IPL already in place beside an unverified one in the folder: "not a known good dump"
+// would be about a file Dolphin does not use, so it is not said.
+TEST_F(GcXboxE2e, AKnownIplInPlaceIsNotCalledUnverified) {
+  const std::string known = pattern(kGcIplSize, 33);
+  for (auto& f : catalog)
+    if (!strcmp(f.row, "gc") && f.match == MATCH_SHA1 && !strcmp(f.desc, "NTSC v1.2 (USA, Japan)")) {
+      sha.push_back(sha1Hex(known.data(), known.size()));   // reserved room: catalog keeps pointing into sha
+      f.sha1 = sha.back().c_str();
+    }
+  put(gc + "/USA/IPL.bin", known);
+  put(gc + "/JAP/IPL.bin", known);
+  put(folder + "/IPL.bin", iplImage(false, 34));
+  const InstallProgress p = install();
+  const std::string report = allLines(p);
+  EXPECT_EQ(known, get(gc + "/USA/IPL.bin")) << report;
+  EXPECT_TRUE(hasLine(p, "GameCube: IPL.bin already installed")) << report;
+  EXPECT_FALSE(hasLine(p, "not a known good dump")) << report;
+}
+
+// A Brazil (MPAL) IPL that is no known dump is an NTSC one to Dolphin: USA/ and JAP/, never EUR/.
+TEST_F(GcXboxE2e, AnUnknownMpalIplGoesToTheNtscFolders) {
+  std::string rom = iplImage(false, 35);
+  const std::string head = std::string(kIplHeader) + "MPAL Revision 1.1  ";
+  memcpy(&rom[0], head.data(), head.size());
+  put(folder + "/IPL.bin", rom);
+  const InstallProgress p = install();
+  EXPECT_EQ(rom, get(gc + "/USA/IPL.bin")) << allLines(p);
+  EXPECT_FALSE(exists(gc + "/EUR")) << allLines(p);
+}
+
+// Test 43: the owner's Xbox files (MCPX, BIOS, EEPROM) were taken for the dashboard. With Xbox files
+// and no dashboard anywhere, the report says what hakuX takes as one.
+TEST_F(GcXboxE2e, XboxFilesWithoutADashboardSaySo) {
+  put(folder + "/bios.bin", pattern(1048576, 29));
+  InstallProgress p = install();
+  EXPECT_TRUE(exists(root + "/data/data/com.rfandango.haku_x/files/console/bios.bin")) << allLines(p);
+  EXPECT_TRUE(hasLine(p, "Xbox: no dashboard found (xboxdash.xbe with its xboxdashdata folder, as a folder or zip). "
+                         "hakuX plays games without it.")) << allLines(p);
+  put(cdrive + "/xboxdash.xbe", "there");   // hakuX has one: nothing to say
+  p = install();
+  EXPECT_FALSE(hasLine(p, "no dashboard found")) << allLines(p);
 }

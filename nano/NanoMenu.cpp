@@ -90,6 +90,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoMenu.h"
 #include "NanoDisplayTargetSf.h"
 #include "NanoScreenCal.h"
+#include "NanoScreenChoice.h"   // the old Controller Screen setting, cleared at boot
 #include "NanoBootChime.h"
 #include "NanoMenuShaders.h"
 #include "NanoMenuStrings.h"
@@ -442,6 +443,12 @@ status_t NanoMenu::readyToRun() {
         t0 = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
     };
 
+    // A screen hold left by an earlier instance that died (PowerManagerService would keep the
+    // panel lit for it): this one holds nothing yet (idleSleepTick sets it as it goes). The
+    // home's own_timeout pin likewise (the overlay leaves it to the home).
+    publishScreenHold(false);
+    publishOwnTimeout(false);
+
     // Release any stale "nano_music" kernel wakelock left behind by a previous nano
     // instance that died (LMK / watchdog / crash) while holding it for screen-off
     // playback. Named /sys/power/wake_lock entries persist past process death, and a
@@ -777,6 +784,26 @@ status_t NanoMenu::readyToRun() {
                 property_set(key.c_str(), "NONE");
         }
         bmapMigrateSetting();   // Button Map Button off a button a hotkey already had
+        // The hotkey combo (build 43) takes over Start + Select Hotkeys: Off stays Off. A pair with a
+        // stick click is Start + Select where the built-in controller has none, and a pair is stored
+        // in the order the menu lists it. Other values are left (the readers go by the old switch).
+        {
+            char combo[PROPERTY_VALUE_MAX] = {}, legacy[PROPERTY_VALUE_MAX] = {};
+            property_get(hkcombo::kProp, combo, "");
+            property_get(hkcombo::kLegacyProp, legacy, "");
+            hkcombo::Combo parsed;
+            const bool valid = hkcombo::parse(combo, &parsed);
+            const std::string want = hkcombo::resolve(combo, legacy, devkeys::current().stickClicks).value();
+            if ((!combo[0] && want == hkcombo::kOff) || (valid && want != combo)) {
+                property_set(hkcombo::kProp, want.c_str());
+                ALOGI("NanoMenu: hotkey combo '%s' (Start + Select Hotkeys '%s') -> %s", combo, legacy, want.c_str());
+            }
+        }
+        // Dual screen: Controller Screen is gone (the controller stays on the main screen). Cleared
+        // at the first home start; later starts find it empty (one property read).
+        char cs[PROPERTY_VALUE_MAX] = {};
+        if (property_get(nanoscreen::kOldCtrlScreenProp, cs, "") > 0)
+            property_set(nanoscreen::kOldCtrlScreenProp, "");
         std::thread([]() { nanohotkeys::provision(""); }).detach();
         retroarchHealStart(false);   // the home starts at boot and after every game
         hakuxFoldersFollow();
@@ -1139,6 +1166,15 @@ void NanoMenu::nanoRestorePerfClock() {
     char mode[PROPERTY_VALUE_MAX] = {};
     property_get("persist.gammaos.performance_mode", mode, "stock");
     nanoApplyPerfClock(mode);
+}
+
+// The clocks for a screen that is off: powersave, unless a computer is moving files over MTP (a copy
+// crawls at the lowest clocks and the computer gives up on it). mtpActivityTick calls it again when a
+// transfer starts or ends with the screen off.
+void NanoMenu::nanoScreenOffClock() {
+    char mode[PROPERTY_VALUE_MAX] = {};
+    property_get("persist.gammaos.performance_mode", mode, "stock");
+    nanoApplyPerfClock(usbguard::screenOffClock(property_get_bool("sys.gammaos.nano.mtp_active", false), mode));
 }
 
 // drastic-nano parks the user's global performance mode in persist.gammaos.drastic.perf_restore
@@ -3567,6 +3603,11 @@ if (sRingPrimedCount >= 2) {
                                             // Publishes sys.gammaos.retroarch.cfg_dir for the launch now,
                                             // not when the watcher next wakes.
                                             retroarchConfigFile();
+                                            // Thimsy's arcade remap before RetroArch starts, as at every
+                                            // RetroArch launch (NanoArcadeRemap.h): a Neo Geo Layout or
+                                            // remap change since the game was primed applies. Only with
+                                            // RetroArch's folder mounted (not after the 30 s fallback).
+                                            if (isRaConfigVolumeReady()) nanohotkeys::arcadeRemap(qrCore, qrRom);
                                             handoffFade = true;
                                             // Clear app_drawn so a stale =1 from a previous boot
                                             // cannot make us exit before RetroArch actually draws.
@@ -3866,6 +3907,8 @@ if (sRingPrimedCount >= 2) {
                         // nano_retroarch prop keeps its init side effects
                         // (bootanim exit).
                         retroarchConfigFile();
+                        // Thimsy's arcade remap before RetroArch starts, as in the native handoff.
+                        if (isRaConfigVolumeReady()) nanohotkeys::arcadeRemap(qrCore, qrRom);
                         commitLaunch(LaunchTuple()
                                 .handoffFired("1")
                                 .pendingExit("0")
@@ -3900,6 +3943,7 @@ if (sRingPrimedCount >= 2) {
         // (This is the structural fix for the overlay audio dying ~8s into sleep:
         // the screen-off park at ~3455 used to skip render() and freeze the heartbeat.)
         mRenderHeartbeat.fetch_add(1, std::memory_order_relaxed);
+        if (mHb) nanorescue::progress(mHb);   // nano-rescue: the loop runs (NanoRescueShm.h)
         if (!mWatchdogStarted) { mWatchdogStarted = true; startRenderWatchdog(); }
         usbModeTick();   // USB Settings: keep the chosen mode up while a computer is connected
         typecStart();    // a monitor that offered power: the Cube offers it instead, so its picture comes up
@@ -4743,6 +4787,11 @@ if (sRingPrimedCount >= 2) {
                 // Parked (occluded by the foreground app): render() is skipped, so
                 // keep the watchdog heartbeat alive or it aborts this process after 8s.
                 mRenderHeartbeat.fetch_add(1, std::memory_order_relaxed);
+                // idleSleepTick does not run while parked: hold the screen for nothing here
+                // (the app is pinned by PowerManagerService while it runs), and time nothing:
+                // the overlay raised over the app leaves the timeout to PowerManagerService.
+                publishScreenHold(false);
+                publishOwnTimeout(false);
                 // Occluded by a foreground app. If the music player was minimized into the
                 // background, free any Canyon/Globe visualizer GL now (a leave fade may have
                 // been interrupted mid-ramp before musicTick could free it), so the vis GL
@@ -4753,16 +4802,17 @@ if (sRingPrimedCount >= 2) {
                 // a foreground app). Idempotent.
                 videoHardFree();
                 scraperFreeBoxart();   // never let scraped cover textures linger behind an app
-                // Dual screen: the app's own Switch Screen presses and touches are not for this
-                // home once it is back.
+                // Dual screen: the app's own Switch Screen presses are not for this home once it
+                // is back.
                 propEdge(mScreenSwapEdge);
-                propEdge(mPanelTouchEdge);
+                // Pop-ups: a parked home reads no requests, so the overlay shows them meanwhile.
+                promptPark();
                 usleep(33000);   // ~30Hz; no input, no render while occluded
                 continue;
             }
         }
         pollInput();
-        idleSleepTick();   // Android Screen Timeout on the menu
+        idleSleepTick();   // Android Screen Timeout on the menu (NanoIdlePolicy.h)
         panelAppTick();    // dual screen: the panel's app exiting, while the home idles too
         checkInputHotplug();
         // Offer the "Run on primary screen" prompt when system_server has flagged a dual-screen
@@ -4982,7 +5032,7 @@ if (sRingPrimedCount >= 2) {
             if (screenOff && !sOvlPwrSave) {
                 if (mAmbiancePlaying) { mAmbiancePlayer.stop(); mAmbiancePlaying = false; }
                 if (!mAmbianceOpening) mAmbiancePlayer.release();
-                nanoApplyPerfClock("powersave"); property_set("sys.gammaos.nano.screenoff", "1"); sOvlPwrSave = true;
+                nanoScreenOffClock(); property_set("sys.gammaos.nano.screenoff", "1"); sOvlPwrSave = true;
             }
             else if (!screenOff && sOvlPwrSave) { property_set("sys.gammaos.nano.screenoff", "0"); nanoRestorePerfClock(); sOvlPwrSave = false; }
             // The framework drives suspend for the overlay; release the BT bluesleep
@@ -5049,7 +5099,7 @@ if (sRingPrimedCount >= 2) {
                 // it reopens on wake via ndsAmbianceTick.
                 if (mAmbiancePlaying) { mAmbiancePlayer.stop(); mAmbiancePlaying = false; }
                 if (!mAmbianceOpening) mAmbiancePlayer.release();
-                nanoApplyPerfClock("powersave"); property_set("sys.gammaos.nano.screenoff", "1"); sSfPwrSave = true;
+                nanoScreenOffClock(); property_set("sys.gammaos.nano.screenoff", "1"); sSfPwrSave = true;
             }
             else if (!screenOff && sSfPwrSave) { property_set("sys.gammaos.nano.screenoff", "0"); nanoRestorePerfClock(); sSfPwrSave = false; }
             // Release the BT bluesleep wakelock (BT off) on framework-driven screen-off
@@ -5846,9 +5896,12 @@ if (sRingPrimedCount >= 2) {
                     // !mSetupWizardActive: never walk the ROM tree during setup (competes with
                     // setup.sh extraction I/O). Already unreachable in setup because the initial
                     // scan is deferred (mXmbSystems empty), but gate explicitly to survive refactors.
+                    // Nor while a computer writes to the card over MTP (and for 30 s after): the scan
+                    // reads the same card, and a slow card's copy stalled under it (owner bug, build
+                    // 43). The timer stays due and the scan runs once the copy ends.
                     int64_t now = elapsedRealtime();
-                    if (mBgScanAgain || (mXmbSystems[0].lastScanTime > 0 &&
-                        (now - mXmbSystems[0].lastScanTime) > 30000)) {
+                    if ((mBgScanAgain || (mXmbSystems[0].lastScanTime > 0 &&
+                        (now - mXmbSystems[0].lastScanTime) > 30000)) && !mtpWritingNow()) {
                         forceRescanAllSystems();
                     }
                 }
@@ -5926,8 +5979,9 @@ if (sRingPrimedCount >= 2) {
                     // Mouse mode must not survive an app's exit or crash into the home.
                     mouseModeHomeGuard();
                     // A scan deferred because external storage was not mounted yet
-                    // retries here once the volume becomes reachable.
-                    if (mMusicScanPending && !mMusicScanRunning && musicStorageReady())
+                    // retries here once the volume becomes reachable (not while a computer
+                    // writes to it over MTP: it waits for the copy, as the ROM rescan does).
+                    if (mMusicScanPending && !mMusicScanRunning && musicStorageReady() && !mtpWritingNow())
                         musicScanAsync();
                     if (mMusicLoaded && !mMusicScanRunning
                         && musicConfigStamp() != mMusicCfgStamp) {
@@ -5936,7 +5990,7 @@ if (sRingPrimedCount >= 2) {
                     }
                     // Photo library: same drain / pending-retry / external-reload as music.
                     photoDrainScanResults();
-                    if (mPhotoScanPending && !mPhotoScanRunning && photoStorageReady())
+                    if (mPhotoScanPending && !mPhotoScanRunning && photoStorageReady() && !mtpWritingNow())
                         photoScanAsync();
                     if (mPhotoLoaded && !mPhotoScanRunning
                         && photoConfigStamp() != mPhotoCfgStamp) {
@@ -5945,7 +5999,7 @@ if (sRingPrimedCount >= 2) {
                     }
                     // Video library: same drain / pending-retry / external-reload as music.
                     videoDrainScanResults();
-                    if (mVideoScanPending && !mVideoScanRunning && videoStorageReady())
+                    if (mVideoScanPending && !mVideoScanRunning && videoStorageReady() && !mtpWritingNow())
                         videoScanAsync();
                     if (mVideoLoaded && !mVideoScanRunning
                         && videoConfigStamp() != mVideoCfgStamp) {
@@ -5984,6 +6038,7 @@ if (sRingPrimedCount >= 2) {
     // We only do this when mExitRequested is set -- that way the
     // bootanim.exit "die quietly" path at the start of threadLoop also
     // exits cleanly without disturbing DRM state.
+    if (mExitRequested && !mOverlayMode) promptHandoff();   // the overlay shows pop-ups next
     if (mExitRequested && sDrmActive) {
         // Launching an app parks the home: hand the single HW video decoder back from the video
         // wallpaper so the app (or a later video clip) can use it, and stop burning power decoding a
@@ -6262,6 +6317,7 @@ bool NanoMenu::frameTicksPending() {
     if (stScreenOpen()) return true;
     if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == EXT_DISPLAY) return true;   // externalDisplayTick
     if (mMonModeCall != MMC_NONE || mMonTrialOpen || mMonModeRevertDue) return true;     // monitorModeTick
+    if (mMainCall != MSC_NONE || mMainTrialOpen || mMainRevertDue) return true;          // mainScreenTick
     for (const auto& l : mPs3Stack)
         if (l.screenKind == NS_LIST || l.screenKind == NS_EDITOR || l.screenKind == APP_INFO
             || l.screenKind == APP_STORAGE || l.screenKind == APP_PERMS) return true;

@@ -57,7 +57,7 @@ Phases (§9):
 
 Decided on 2026-11-13 (the open questions in §10):
 
-- **Two chords.** Anbernic + the bottom button opens the map everywhere: over a game or app, and in Nano's own menus. Start + Select + the bottom button also opens it, but **only in Nano's own menus** (any theme, and the overlay raised as the launcher), never over a game, where it is a common in-game combination. `bmap::Trigger {kFunctionSouth, kStartSelectSouth}`, `bmap::Where {kNanoMenus, kOverGame}` and `bmap::triggerOpens(t, w)` hold the rule; unit-tested (`ButtonMapTrigger.*`).
+- **Two chords.** Anbernic + the bottom button opens the map everywhere: over a game or app, and in Nano's own menus. Start + Select + the bottom button also opens it, but **only in Nano's own menus** (any theme, and the overlay raised as the launcher), never over a game, where it is a common in-game combination. `bmap::Trigger {kFunctionSouth, kComboSouth}`, `bmap::Where {kNanoMenus, kOverGame}` and `bmap::triggerOpens(t, w)` hold the rule; unit-tested (`ButtonMapTrigger.*`). Since build 43 the hotkey combo (hotkey_combo_plan.md; Start + Select by default) + the bottom button opens it in the menus too, and Start + Select always does.
 - **Pause (OA-71, 2026-11-30; replaces the 2026-11-13 "no pause").** Over a game the map is the Quick Menu's kind of overlay: it takes the game's input while it is up, and the game is paused, as under the Quick Menu (`bmap::kPausesGame = true`, `kBlocksGameInput = true`; the overlay's one hold, `nano/NanoOverlayPause.h`, HOTKEYS.md "The game pauses under the overlay"). drastic-nano, if it returns, would call `DrasticRunner::pauseToggle` from its own overlay.
 - **Gammapad is never turned on** by the map (`bmap::kTurnsOnGammapad = false`). In a browser with gammapad off the controls list is still shown, greyed, with one hint line saying what to turn on (§8).
 
@@ -143,7 +143,7 @@ Insert into `interceptKeyBeforeQueueing`, in the Anbernic + Select / Start block
 
 ### 1.5 Nano: menus, overlay up, and the raise
 
-- **Start + Select + bottom, menus only.** Nano's input code opens the map when Start and Select are held and the bottom button (by position, through the pad model) goes down, only while a menu is Nano's own (`triggerOpens(kStartSelectSouth, kNanoMenus)`). Not while a game is in front, and not in drastic-nano.
+- **Start + Select + bottom, menus only.** Nano's input code opens the map when Start and Select are held and the bottom button (by position, through the pad model) goes down, only while a menu is Nano's own (`triggerOpens(kComboSouth, kNanoMenus)`). Not while a game is in front, and not in drastic-nano. The hotkey combo + bottom does the same, except where the Button Map Button is one of the combo's own buttons.
 - **Menus and overlay up.** Add a branch next to Anbernic + Select / Start (`nano/NanoMenuInput.cpp:2990-3008`): `mAnbernicHeld && keyHeld(F10|BTN_MODE) && ev.value==1 && bmap::isButtonMapEvdev(fd, ev.code)`. It clears `mAnbernicArmed`, toggles the button map (open, or close if open) and `continue`s. The fd gives the device (`mInputFdNames`, `EVIOCGID`) for §4.
 - **Raise over a game.** `overlayShow` already consumes `qs_summon` (`nano/NanoMenuOverlay.cpp:412-414`) and opens Applications for 2 (`:626-629`). Add `summon == 3 && !mOverlayWallpaper → buttonMapOpen(ctxFromForeground())`. The "layer still up" path also needs it (`nano/NanoMenuOverlay.cpp:1686-1711`).
 - **Dismiss.** The same chord, B (the button that is Back in Nano: evdev `BTN_EAST`, §1.1), Start, or a tap outside the panel. The game kept running under the map, and its input was blocked while the map was up. Closing returns input to the game the way Back on a summoned Applications view does (`quickMenuBackResumes`, `nano/NanoMenuPS3Menu.cpp:1990-1996`; `overlayResume`, `nano/NanoMenuOverlay.cpp:955`). From the menus it just closes. Moving around the panel (D-pad, left stick, L1 / R1, touch) is in §6.5.
@@ -188,7 +188,7 @@ The focus helpers already exist: `focusedRomPath()` (`nano/NanoMenuPS3Menu.cpp:1
 3. **Browser:** the package matches `persist.gammaos.gamepad.browser_pkgs` (default `com.brave.browser,net.slions.fulguris.*`, with trailing `*` as a prefix match; `gammapad/BrowserMode.cpp:22-41`) → `kBrowser`. The matcher is a copy of `packageMatches`, unit-tested.
 4. **No emulator and no browser** (Android games, Settings, any other app) → `kNone`.
 5. **System and core for an emulator:**
-   - **RetroArch:** Nano's own launch record, `sys.gammaos.nano.launch_core` = `/data/data/com.retroarch.aarch64/cores/<core>_libretro_android.so`, set on every Nano RetroArch launch (`nano/NanoMenuXmb.cpp:3422-3426`, `nano/NanoMenuInput.cpp:429`), plus `sys.gammaos.nano.launch_rom`. If `content_history.lpl` has a newer entry (content loaded inside RetroArch), that entry's `core_path` and `path` win (§3.1). The core → system table is `retropad.json`. `GET_STATUS` isn't usable: network commands are off in the shipped config, and its reply names only the system (§3.1).
+   - **RetroArch:** Nano's own launch record, `sys.gammaos.nano.launch_core` = `/data/data/com.retroarch.aarch64/cores/<core>_libretro_android.so`, set on every Nano RetroArch launch (`nano/NanoMenuXmb.cpp:3422-3426`, `nano/NanoMenuInput.cpp:429`), plus `sys.gammaos.nano.launch_rom`. If `content_history.lpl` has a newer entry (content loaded inside RetroArch), that entry's `core_path` and `path` win (§3.1). The core → system table is `retropad.json`. `GET_STATUS` isn't usable: network commands are off in the shipped config, and its reply carries no button descriptors (§3.1).
    - **Standalone emulators:** Nano clears `launch_rom` for standalone launches (`setLaunchRomPath("")`, `nano/NanoMenuXmb.cpp:3368`; the helper is at `nano/NanoMenuUtils.h:119-122`) and records no system. The ROM survives only as a URI in `/data/system/nano_launch_intent.txt`. **New:** every launch path writes `sys.gammaos.nano.launch_system=<system id>` and `sys.gammaos.nano.launch_game=<rom path>` beside `launch_app`, and clears both when the app exits, wherever `launch_app` is cleared (`nano/NanoMenuOverlay.cpp:1106-1108`, `1204`). Dolphin needs this to tell GameCube from Wii. Without it, Dolphin shows the GameCube pad with a note.
    - **drastic-nano:** `sys.gammaos.drastic_nano.session=1`. drastic-nano handles the chord itself, so the overlay never sees this case.
 6. **App launched outside Nano** (from Applications or a recents switch): no ROM. For RetroArch the newest `content_history.lpl` entry gives the core. For standalones the emulator is known and the console defaults to the emulator's first system (PPSSPP → PSP and so on).
@@ -243,7 +243,7 @@ Sources:
    - Keys: `input_player1_btn_<b|y|select|start|up|down|left|right|a|x|l|r|l2|r2|l3|r3>` = the RetroPad id the core receives (0 B, 1 Y, 2 Select, 3 Start, 4-7 D-pad, 8 A, 9 X, 10 L, 11 R, 12 L2, 13 R2, 14 L3, 15 R3, 16-23 analog halves, −1 unmapped).
    - Analog keys: `input_player1_stk_<l_x+…>`.
    - Device: `input_libretro_device_p1` (`configuration.c:6140-6252`; meaning `input_driver.c:6310-6363`).
-   - The device type lives **only** in `.rmp` in 1.22.2. Without one, it is `RETRO_DEVICE_JOYPAD` (`input_driver.c:6586-6599`). Subclass values: Beetle/PCSX DualShock 517, Analog 261; GPGX MD 3-button 257, 6-button 513, MS 769; FBNeo Classic 5 / Modern 261; MAME 2003+ Modern 257, 8-button 513, 6-button 769.
+   - The device type lives **only** in `.rmp` in 1.22.2. Without one, it is `RETRO_DEVICE_JOYPAD` (`input_driver.c:6586-6599`). Subclass values: Beetle/PCSX DualShock 517, Analog 261; GPGX MD 3-button 257, 6-button 513, MS 769; FBNeo Classic 5, 6-Button Panel 261, Modern 517 (`retro_input.h:35-41`; corrected 2026-12-01, it said Modern 261, which selects the 6-Button Panel); MAME 2003+ Fightstick 257 (the core's own name, not "Modern"), 8-button 513, 6-button 769 (`mame2003.c:101-111`).
 5. **Codes:**
    - Buttons are raw Android keycodes (`android_input.c:913-946`; `android_joypad.c:58-59`).
    - The D-pad is hat 0 from AXIS_HAT_X/Y (`configuration.c:6855-6866`; `android_joypad.c:35-56`).
@@ -252,7 +252,7 @@ Sources:
 7. **Folder names use the core's `library_name`, not the .so name.** The table in `retropad.json` carries it. Three differ from the info `corename`: `mupen64plus_next_gles3` → `Mupen64Plus-Next`, `mamearcade` → `MAME`, `fake08` → `fake-08`.
 8. **Unsaved binds:** retroarch.cfg is written on exit (`config_save_on_exit`, RA.cfg:102). A bind changed in RetroArch's Quick Menu and not saved isn't on disk, so the overlay shows the saved state. This is noted in the device checklist.
 
-**Which core is running.** `GET_STATUS` (`command.c:1034-1072`) needs `network_cmd_enable`, which is off. Its reply names only the core info `systemid` (`super_nes`), so it can't tell Snes9x from bsnes. The plan therefore does **not** use it:
+**Which core is running.** `GET_STATUS` (`command.c:1034-1072`) needs `network_cmd_enable`, which is off. Its reply is the state, the core info `systemid` (`super_nes`), the content's base name and its `crc32` (status line `:1052-1066`; corrected 2026-12-01, arcade_controls_plan.md §11): it can't tell Snes9x from bsnes and has no button descriptors. The plan therefore does **not** use it:
 1. `sys.gammaos.nano.launch_core` (`.so` path), set by every Nano RetroArch launch. Nano's overlay launch passes `--es LIBRETRO …/cores/<core>.so` (`nano/NanoMenuOverlay.cpp:1942`).
 2. If the content was changed inside RetroArch, or RetroArch was started outside Nano: the newest entry of `content_history.lpl` (`/storage/emulated/0/RetroArch/playlists/builtin/content_history.lpl`, RA.cfg:108), a JSON with `path`, `core_path`, `core_name` (`playlist.c:1959-1999`), when its mtime is newer than the launch. RetroArch writes it at content load (`tasks/task_content.c:1614`).
 3. Otherwise the system's default core.
@@ -306,7 +306,7 @@ Evidence and variants. Paths are in each core's tree; docs are `docs/library/<co
 - **yabasanshiro** `yabause/src/libretro/libretro.c:273-316`. **saturn** `input.c:684-703`. The two Saturn cores put C/Z on opposite shoulders.
 - **flycast** `shell/libretro/libretro.cpp:1758-1850`.
 - **PS1:** the default device is a digital pad, so the sticks and L3/R3 are unused until the `.rmp` device is DualShock or Analog (`pcsx/frontend/libretro.c:1964-1983`, `psx/input.c:322-341`).
-- **fbneo:** the descriptors are the game's own button names (`src/burner/libretro/retro_input.cpp:58-84`, `395-400` for CPS LP/MP/HP = Y/X/L and LK/MK/HK = B/A/R, Neo Geo `2455-2468`). The reader shows the generic row with the badge "Per-game layout". Reading the game's descriptors needs the running core, so it is out of scope.
+- **fbneo:** the descriptors are the game's own button names (`src/burner/libretro/retro_input.cpp:58-84`, `395-400` for CPS LP/MP/HP = Y/X/L and LK/MK/HK = B/A/R, Neo Geo `2455-2468`). The reader shows the generic row with the badge "Per-game layout". Reading the game's descriptors needs the running core, so it is out of scope. On Neo Geo games the Classic device also puts the macros on the shoulders: AB = R1, CD = L1, ABC = R2, BCD = L2 (`retro_input.cpp:2029-2038` at 85c8923); `retropad.json`'s neogeo variant shows them (arcade_controls_plan.md phase 0). The per-game layer that replaces the generic rows for MAME and MAME 2003-Plus, and MAME's button profiles turned on (decision D1), are in `arcade_controls_plan.md`; FinalBurn Neo's per-game table comes with its phase 2.
 - **mamearcade** `src/osd/modules/input/input_retro.cpp:206-231`. **mame2003_plus** `src/mame2003/mame2003.c:1100-1168`.
 - **pce_fast:** 2-button default (`libretro_core_options.h:463-474`).
 - **wswan:** rotation via Select; the portrait mapping is in `libretro.c:1315-1377`. `retropad.json` applies it when `wswan_rotate_display` is `portrait` (with `wswan_rotate_keymap` on `auto`) or `wswan_rotate_keymap` is `enabled`; Manual rotation by Select at run time can't be seen, so the map stays landscape then.
@@ -792,7 +792,7 @@ Measured in phase 2 (`nano-buttonmap --dump` on the golden scenes). The design t
 ### 7.3 Hotkeys section
 
 Built from the emulator's hotkey profile (`nanohotkeys::loadProfiles`, `nano/NanoHotkeys.h:20-22`; profile format in `HOTKEYS.md` "Profiles") and the current chord buttons (`persist.gammaos.hotkeys.*`, `nano/NanoMenuPS3Menu.cpp:9661-9668`):
-- Universal: "Anbernic + R1 — Save state", "Anbernic + L1 — Load state", "Anbernic + R2 — Fast forward", "Anbernic + L2 — Rewind", "Hold Anbernic 3 s — Quit". This is only the actions whose driver isn't `none` for that profile, the same rule as Emulator Support (`nano/NanoMenuPS3Menu.cpp:2713-2735`). "Start + Select + …" is added when `persist.gammaos.hotkeys.startselect` is on.
+- Universal: "Anbernic + R1 — Save state", "Anbernic + L1 — Load state", "Anbernic + R2 — Fast forward", "Anbernic + L2 — Rewind", "Hold Anbernic 3 s — Quit". This is only the actions whose driver isn't `none` for that profile, the same rule as Emulator Support (`nano/NanoMenuPS3Menu.cpp:2713-2735`). The hotkey combo's row ("Start + Select", or "L3 + R3", from the pad's own labels) follows `persist.gammaos.hotkeys.combo`: none when it is Off, when the pad lacks one of its buttons, or while Controller Bindings is off (build 43; it was `persist.gammaos.hotkeys.startselect`). RetroArch's menu combo 7 shows as "Hold Start".
 - The fixed chords: "Anbernic — Quick Menu", "Anbernic + Start — Applications", "Anbernic + Select — Shader on/off", "Anbernic + Volume — Brightness", and the button map chord itself.
 - The emulator's own in-game hotkeys, when the reader found them in the emulator's config:
   - RetroArch `input_menu_toggle_btn` / `input_enable_hotkey_btn` plus the hotkey binds;
@@ -840,7 +840,7 @@ The buttons are gammapad's **transformed** codes: after the by-print vendor layo
 | Select + D-pad | Scroll | `:512-517` |
 | Select + A | Cursor mode on/off (toast) | `:327-333` |
 | Cursor mode: D-pad | Move the cursor, faster the longer it's held | `:519-522` |
-| Start + Select held | Passes through to the system (hotkeys, hold to quit) | `startChord`, `:255-265` |
+| Start + Select held (since build 43 the hotkey combo, `HOTKEY_COMBO` in browser.json) | Passes through to the system (hotkeys, hold to quit) | `startChord`, `:255-265` |
 | Anbernic + … | The Anbernic chords as everywhere | `:191-214` |
 
 **Overlay behaviour**
@@ -1040,7 +1040,7 @@ Total: about 20-27 working days. Phases 1-2 can start before any device time and
 **Open questions: answered by the user on 2026-11-13** (recorded in §1, §6.5, §7.1, §8)
 1. Pause? **No** (2026-11-13). **Revised by OA-71 (2026-11-30): yes, as the Quick Menu.** The map blocks the game's input and the game is paused while it is up.
 2. Browser with gammapad off? **The greyed list with the hint line.** Thimsy never turns gammapad on by itself.
-3. Start + Select + bottom? **Yes in Nano's own menus, not in a game.**
+3. Start + Select + bottom? **Yes in Nano's own menus, not in a game.** (Build 43: the hotkey combo + bottom too.)
 
 **Findings outside this feature** (found during the research; each is a separate fix)
 1. **Browser controls need Controller Enable**, which is off by default (§8). `README.md:450-482` doesn't say so.

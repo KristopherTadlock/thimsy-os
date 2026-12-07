@@ -1,6 +1,7 @@
 // The emulator settings that live in an app's private folder (Android preferences, button maps,
-// ScummVM's scummvm.ini, Vita3K's config.yml, RetroArch's controller profiles), kept in step with a
-// copy on the microSD card (NanoEmuSync.cpp has why and how). No Android code: host tested.
+// ScummVM's scummvm.ini, Vita3K's config.yml, WatermelonDS's layouts, RetroArch's controller
+// profiles), kept in step with a copy on the microSD card (NanoEmuSync.cpp has why and how). No
+// Android code: host tested.
 #pragma once
 
 #include <cstdint>
@@ -22,14 +23,68 @@ struct Item {
     const char* rel;
     std::vector<std::string> skip;
     bool many = false;   // many files: not checked just before the emulator starts (that waits for it)
+    bool games = false;  // ScummVM's scummvm.ini: a card win keeps the games only the app's copy has (mergeGames)
+    bool byId = false;   // WatermelonDS's layouts.json: a card win keeps the entries only the app's has (mergeById)
 };
 const std::vector<Item>& items();
 
 std::string appPath(const Item& it);                              // where the app keeps it
 std::string cardPath(const std::string& card, const Item& it);    // <card>/emulator_config/<emu>/app[/external]/<rel>
 
+// A card path in its two forms. Apps see a card at /storage/<id> (through MediaProvider's FUSE);
+// its own mount is /mnt/media_rw/<id>. GAMMAOS (Thimsy): Nano's links to a card's emulator_config
+// name the card's own mount when the shipped emulators can write there (vold gives a card's files
+// group sdcard_rw, ProcessList gives the emulators that group): a file create through FUSE waits
+// seconds while the card writes, on the card's own mount a few ms (sdcard_speed_findings.md).
+// The card's id in either form ("" for any other path).
+std::string cardVolume(const std::string& path);
+// path in its /storage/<id> form (one on the card's own mount moved there); any other path as it is.
+std::string storageForm(const std::string& path);
+// A card path on the card's own mount when direct, else in its /storage form; any other path as it is.
+std::string linkForm(const std::string& path, bool direct);
+// What system_server says of a package's card groups (sdcard_rw and external_storage, which open the
+// card's own mount): NanoPermGrantBridge publishes its NanoCardGroups decision (owner decision rr1-16:
+// only the emulators Thimsy ships, signed like the APK it ships) as kCardGroupsProp + package, "1" or
+// "0", at its sweep after boot, on every install or update, and at the app's start.
+inline constexpr const char* kCardGroupsProp = "sys.gammaos.card_groups.";
+// groups from that property's value: 1 yes, 0 no, -1 not published yet ("" or anything else).
+int cardGroupsFrom(const std::string& value);
+// The form of a link of a package's to a card folder: the card's own mount only when the card allows
+// it (cardDirect: its files are group sdcard_rw, SELinux not enforcing) and the package gets the card
+// groups (groups 1). A package without them (an update signed with another key, an app not shipped)
+// gets EACCES at /mnt/media_rw and no fallback to FUSE, so its links name /storage/<id>. Not
+// published yet (groups -1, before the sweep after boot): a link already there (current) keeps its
+// form, a new one names /storage. Any path not on a card as it is.
+std::string linkFormFor(const std::string& path, bool cardDirect, int groups, const std::string& current = std::string());
+
 // A file the sync never copies: an editor's or SharedPreferences' leftovers, libraries' own preferences.
 bool skipFile(const std::string& name);
+
+// A setting a card copy never brings into an app: one that says what the app unpacked into its own
+// private folder, which an app installed again (or cleared) does not have. Dolphin's
+// sysDirectoryVersion: Dolphin unpacks its Sys folder (files/Sys: the GameCube fonts, shaders, game
+// settings) from its APK only when that setting differs from its revision, and never checks the
+// folder (DirectoryInitialization.kt extractSysDirectory). Brought in from the card, it left a fresh
+// Dolphin with no Sys folder: no fonts for GameCube games (test 43).
+struct LocalKey {
+    const char* pkg;
+    const char* rel;     // the settings file under the app's folder
+    const char* key;     // a SharedPreferences entry's name
+    const char* needs;   // the file under the app's folder the setting stands for
+};
+const std::vector<LocalKey>& localKeys();
+bool hasLocalKeys(const std::string& pkg, const std::string& rel);
+// text (pkg's rel, SharedPreferences XML) without its local keys' entries (each one's line removed).
+std::string dropLocalKeys(const std::string& pkg, const std::string& rel, const std::string& text);
+// text (a card copy going into the app) with the app's own entries for its local keys (from appText,
+// the app's copy now; none when it has none), each on its own line before </map>: an app that has
+// what it unpacked keeps its word for it, so Dolphin does not unpack Sys again after every sync.
+std::string keepLocalKeys(const std::string& pkg, const std::string& rel, const std::string& text, const std::string& appText);
+// pkg's rel holds a local key whose needs is not there (exists() of that path under the app's
+// folder): the app would take what it unpacked as there. Such a setting is dropped before the app
+// next starts (dropLocalKeys), so it unpacks it again.
+bool staleLocalKey(const std::string& pkg, const std::string& rel, const std::string& text,
+                   const std::function<bool(const std::string&)>& exists);
 
 // A file's state on one side: -1 when it is not there, else its modification time and size in one number.
 // haveBase: both sides as the last sync left them (none: never synced on this card, when the card's
@@ -52,7 +107,8 @@ std::string baseSave(const Base& b);
 Base baseLoad(const std::string& text);
 uint64_t hash(const std::string& data);   // never 0
 
-// A card volume id as Android names it (XXXX-XXXX, or 32 hex digits).
+// A card volume id as Android names it (XXXX-XXXX, 32 hex digits, or a UUID's 8-4-4-4-12 as the
+// Cube names its card: 00000000-0000-0000-0000-000000000001).
 bool isVolumeId(const std::string& s);
 
 // text with the emulator_config folder of a card that is out (absent(id)) named on the card with id
@@ -64,6 +120,43 @@ std::string repoint(const std::string& text, const std::string& id, const std::f
 // The external storage folder grants text names (content://com.android.externalstorage.documents/
 // tree/<volume>%3A<path>, or ScummVM's /saf/<volume>%3A<path>): {volume, path}, path decoded.
 std::vector<std::pair<std::string, std::string>> treeUris(const std::string& text);
+
+// scummvm.ini as it goes into ScummVM when the card's copy wins over a ScummVM copy that changed too
+// (or was never synced on this card): the card's file, then each game section only app has, as app
+// has it. ScummVM's own sections ([scummvm], [keymapper], [cloud]) are the card's alone. Section names
+// compare ignoring case, as ScummVM's do. So a game added in ScummVM is not lost to the card's copy.
+std::string mergeGames(const std::string& card, const std::string& app);
+
+// Whether the card's copy of it, winning (Act::ToApp), is merged with the app's (mergeGames): for
+// scummvm.ini, when the app's copy (app, its state) changed since the last sync (baseApp) or was
+// never synced on this card. Not for a copy another card's sync wrote, unchanged since
+// (fromOtherCard): its games are that card's, and it gives way to this card's whole.
+bool keepsAppGames(const Item& it, bool haveBase, int64_t baseApp, int64_t app, bool fromOtherCard);
+
+// WatermelonDS's layouts.json (a JSON list of objects, each with an "id") as it goes into
+// WatermelonDS when the card's copy wins over one that changed too (or was never synced on
+// this card): the card's list, then each entry whose id the card's list lacks, as app has it. Ids
+// compare ignoring case (UUIDs). An entry with no id goes along unless the card has the same one.
+// Either file not a JSON list: the card's, as it is (a card copy that is not one is kept out of the
+// app before this: cardListBroken). So a layout made in WatermelonDS is not lost to an old card
+// copy. replaced: something of app's is not in the result as app has it (an entry the card has in
+// another version, a second entry with an id app has already, or all of app when either is not a
+// list).
+std::string mergeById(const std::string& card, const std::string& app, bool* replaced = nullptr);
+
+// As keepsAppGames, for the files merged by id (mergeById): WatermelonDS's layouts.
+// When the merge replaced some of it, the app's copy is also kept on the card, as <file>.bak beside
+// the card's copy.
+bool keepsAppEntries(const Item& it, bool haveBase, int64_t baseApp, int64_t app, bool fromOtherCard);
+
+// Whether t is one JSON list (spaces and a BOM around it aside). WatermelonDS reads anything else
+// in layouts.json as no layouts at all, and its next save writes only what is new.
+bool isJsonList(const std::string& t);
+
+// For a file merged by id, a card copy (card) that is not a JSON list (empty, cut short, broken on
+// a PC) never goes into the app over a copy that is one (app): the app's goes to the card instead,
+// and the card's is kept beside it as <file>.bak. Else WatermelonDS would lose every layout.
+bool cardListBroken(const Item& it, const std::string& card, const std::string& app);
 
 // The files of a folder an app filled from its own package in one go (RetroArch's controller
 // profiles, hundreds unpacked within a minute): those of the minute (and the next) holding at least

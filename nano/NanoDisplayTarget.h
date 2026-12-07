@@ -50,6 +50,10 @@ struct Choice {
     int blankSecond = -1; // dual screen mode: the panel beside the monitor while it shows nothing
     bool monitor = false; // the target is a monitor (the touchscreen belongs to the second, if any)
     bool shown = false;   // a display shows layer stack 0 (none while the screens are off)
+    // Dual screen mode with the panel as the main screen (display 0, the target): the monitor beside
+    // it, the second screen. Nano draws nothing there (Android's apps do); also for a moment at a
+    // plug-in, before the monitor takes display 0.
+    int secondMonitor = -1;
 };
 
 Choice choose(const std::vector<Display>& displays, int primaryPort, bool dualMode = false);
@@ -71,6 +75,33 @@ struct UiState {
 // The UI draws on the panel beside the monitor: over a game always (the game keeps the monitor),
 // else for the menus and settings; media and the home stay on the monitor.
 bool uiOnPanel(const UiState& s);
+
+// The dock notices (build 44, item docknotice2) show on the Cube's own screen. Docked with a monitor
+// as display 0 the panel is off, so Nano asks system_server for it: kPanelNoticeProp "1" makes docked
+// mode arrange the screens as mirror mode does (GammaosScreenArrangement.PANEL_NOTICE_PROP), and the
+// panel is display 0 and Nano's target until Nano clears it. Dual Screen and mirror mode already have
+// the panel on.
+constexpr const char* kPanelNoticeProp = "sys.gammaos.display.panel_notice";
+
+// Whether Nano asks for the panel now: a notice is up, Nano's home is in front (not a game or an app),
+// the mode is docked, and Nano's target is a monitor with the panel off, or Nano asked already (the
+// panel is then its target, so panelsOff is false).
+bool panelForNotice(bool noticeUp, bool homeInFront, bool dockedMode, bool panelsOff, bool asked);
+
+// How system_server has the screens arranged now, as LogicalDisplayMapper last applied it
+// (GammaosScreenArrangement.ARRANGED_PROP): "docked", "dual" or "mirror" while a monitor is in, empty
+// with none. Its mode watch applies kPanelNoticeProp and a mode switch up to a second after they are
+// set (review44 round 1), so a launch right after a notice closes, or one that gives the panel back,
+// would start a game on display 0 while it is still the panel and then move it to the monitor.
+constexpr const char* kArrangedProp = "sys.gammaos.display.arranged";
+
+// The screens are arranged as asked: as mirror mode for docked mode with the panel asked for a notice,
+// else as the mode (persist.gammaos.display.mode: "dual", "mirror", anything else docked). Nothing to
+// wait for with no monitor (arranged empty).
+bool arrangedAsAsked(const char* mode, bool panelAsked, const char* arranged);
+
+// A launch waits for that at most this long (the mode watch polls each second).
+constexpr int64_t kArrangeWaitMs = 3000;
 
 }  // namespace nanodisplay
 }  // namespace android

@@ -1,0 +1,47 @@
+{
+  "title": "Arcade",
+  "subtitle": "RetroArch MAME · RG Cube",
+  "badge": "From your RetroArch settings · Button profiles off (core option)",
+  "notes": [
+    "Insert a coin with Select, then press Start"
+  ],
+  "drawing": "arcade3",
+  "table": true,
+  "rows": [
+    {
+      "anchor": "stick-l",
+      "console": "Stick",
+      "keys": "D-pad / Left stick"
+    },
+    {
+      "anchor": "btn-1",
+      "console": "Turbo",
+      "keys": "B"
+    },
+    {
+      "anchor": "btn-2",
+      "console": "Shoot / Block",
+      "keys": "A"
+    },
+    {
+      "anchor": "btn-3",
+      "console": "Pass / Steal",
+      "keys": "Y"
+    },
+    {
+      "anchor": "btn-coin",
+      "console": "Coin",
+      "keys": "Select"
+    },
+    {
+      "anchor": "btn-start",
+      "console": "Start",
+      "keys": "Start"
+    }
+  ],
+  "footer": [
+    "B Close",
+    "Y Table"
+  ],
+  "pageHint": "L1/R1 Page"
+}

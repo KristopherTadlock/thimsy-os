@@ -1,0 +1,82 @@
+{
+  "title": "Neo Geo",
+  "subtitle": "RetroArch FinalBurn Neo · RG Cube",
+  "badge": "From your RetroArch settings · FinalBurn Neo's layout for this game",
+  "notes": [
+    "Insert a coin with Select, then press Start"
+  ],
+  "drawing": "neogeo",
+  "rows": [
+    {
+      "anchor": "stick-l",
+      "console": "Stick",
+      "keys": "D-pad / Left stick"
+    },
+    {
+      "anchor": "btn-a",
+      "console": "A",
+      "keys": "B"
+    },
+    {
+      "anchor": "btn-b",
+      "console": "B",
+      "keys": "A"
+    },
+    {
+      "anchor": "btn-c",
+      "console": "C",
+      "keys": "Y"
+    },
+    {
+      "anchor": "btn-d",
+      "console": "D",
+      "keys": "X"
+    },
+    {
+      "anchor": "btn-select",
+      "console": "Select",
+      "keys": "L3"
+    },
+    {
+      "anchor": "btn-start",
+      "console": "Start",
+      "keys": "Start"
+    },
+    {
+      "anchor": "",
+      "console": "AB",
+      "keys": "R1"
+    },
+    {
+      "anchor": "",
+      "console": "CD",
+      "keys": "L1"
+    },
+    {
+      "anchor": "",
+      "console": "ABC",
+      "keys": "R2"
+    },
+    {
+      "anchor": "",
+      "console": "BCD",
+      "keys": "L2"
+    },
+    {
+      "anchor": "",
+      "console": "Coin",
+      "keys": "Select"
+    }
+  ],
+  "hotkeys": [
+    {
+      "keys": "Hold Start",
+      "action": "Service menu"
+    }
+  ],
+  "footer": [
+    "B Close",
+    "Y Table"
+  ],
+  "pageHint": "L1/R1 Page"
+}

@@ -113,7 +113,7 @@ cc_binary {
         "NanoMenuDrasticPark.cpp",
         "NanoDisplayTarget.cpp",   // the display Nano draws on: one screen at a time (host-tested)
         "NanoMonitorMode.cpp",     // a monitor's output modes as the framework reports them (host-tested)
-        "NanoMenuMonitorMode.cpp", // External Display > Output Resolution, Refresh Rate, Forget Monitor Resolutions
+        "NanoMenuMonitorMode.cpp", // External Display > Output Resolution, Forget Monitor Resolutions
         "NanoMenuSetupWizard.cpp",
         "NanoMenuStrings.cpp",
         "NanoBtStable.cpp",
@@ -143,11 +143,14 @@ cc_binary {
         "NanoMenuScraper.cpp",
         "NanoEsdeStore.cpp",
         "NanoSdMove.cpp",
+        "NanoSdAdopt.cpp",       // a card's ES-DE folder used whatever the moves do (host-tested)
         "NanoAppFiles.cpp",      // emulator settings parsers + microSD move source allowlist
         "NanoHakuxSetup.cpp",    // hakuX's games folder, set up for it (host-tested)
         "NanoScummvmList.cpp",   // ScummVM's games, as its own game list has them (host-tested)
         "NanoMenuHakux.cpp",
         "NanoRaConfig.cpp",      // RetroArch folders + config rewrite (host-tested)
+        "NanoOwnedFiles.cpp",    // what Nano wrote on its own: migrations, owned files (host-tested)
+        "NanoArcadeRemap.cpp",   // Thimsy's per-game arcade remaps at launch (host-tested)
         "NanoFileJob.cpp",       // copy engine (folder copies, microSD moves, File Explorer)
         "NanoBiosUi.cpp",
         "NanoBiosCatalog.cpp",   // BIOS catalogue + matchers
@@ -156,7 +159,11 @@ cc_binary {
         "NanoBiosWorker.cpp",    // BIOS installer worker
         "NanoMenuMtp.cpp",
         "NanoTypec.cpp",         // the USB-C port's power role for a monitor (host-tested)
+        "NanoUsbGuard.cpp",      // the USB link to a computer kept steady under a file transfer (host-tested)
         "NanoEmuSync.cpp",       // emulator settings in app folders kept in step with the card (host-tested)
+        "NanoTextWrap.cpp",      // line breaks of wrapped text: CJK, Thai, the description cap (host-tested)
+        "NanoPrompt.cpp",        // Nano mode's pop-ups: request, press rule, layout (host-tested)
+        "NanoMenuPrompt.cpp",    // Nano mode's pop-ups: shown over the home, the menus and apps
         "NanoMenuNdsBanner.cpp",
         "NanoNdsBanner.cpp",
         "NanoJson.cpp",
@@ -164,8 +171,10 @@ cc_binary {
         "NanoSystemsHeal.cpp",   // fallback game systems, repair of a config saved with them (host-tested)
         "NanoHotkeys.cpp",
         "NanoDeviceKeys.cpp",   // the device's function and Back buttons (host-tested)
+        "NanoAppSuspendClient.cpp",   // thimsy_app_control: suspend, resume and close the app with focus
         "NanoButtonMap.cpp",          // button map: pad model, context, art catalogue (host-tested)
         "NanoButtonMapReaders.cpp",   // button map: each emulator's binding files (host-tested)
+        "NanoButtonMapArcade.cpp",    // button map: the arcade cores' per-game tables (host-tested)
         "NanoButtonMapNav.cpp",       // button map: D-pad, stick and touch navigation (host-tested)
         "NanoButtonMapArt.cpp",       // button map: the panel's layout and CPU drawing (host-tested)
         "NanoMenuButtonMap.cpp",      // button map: the chords, the context, the panel over any theme
@@ -243,6 +252,7 @@ cc_binary {
         "nano-pmdown.sh",
         "nano-seedrng",
         "nano-powerwatch",
+        "nano-rescue",
         "thimsy-dexopt.sh",
         "nano-typec-guard.sh",
         "joypad_uevent_fixup.sh",
@@ -451,6 +461,41 @@ cc_binary {
     srcs: ["powerwatch/nano_powerwatch.cpp"],
     shared_libs: ["libbase", "liblog"],
     cflags: ["-Wall", "-Werror"],
+}
+
+// The CPU Quick Menu (rescue/nano_rescue.cpp, thimsy-os PLAN.md section 4): shown when the overlay's
+// GPU work is stuck, the overlay is dead or cannot draw, or System Settings > CPU Quick Menu is on.
+// No EGL and no GLES: it draws with the CPU into its own SurfaceFlinger layer.
+cc_binary {
+    name: "nano-rescue",
+    srcs: [
+        "rescue/nano_rescue.cpp",
+        "NanoRescueCore.cpp",
+        "NanoCpuRaster.cpp",
+        "NanoAppSuspendClient.cpp",
+        "NanoDeviceKeys.cpp",
+        "NanoDisplayTarget.cpp",
+        "NanoI18n.cpp",
+        "NanoJson.cpp",
+        "NanoBidi.cpp",
+    ],
+    local_include_dirs: ["."],
+    cflags: [
+        "-Wall",
+        "-Werror",
+        "-Wunused",
+        "-O2",
+    ],
+    shared_libs: [
+        "libbase",
+        "libbinder",
+        "libcutils",
+        "libft2",
+        "libgui",
+        "liblog",
+        "libui",
+        "libutils",
+    ],
 }
 
 sh_binary {
@@ -759,6 +804,7 @@ filegroup {
         // The button map over a DS game (drastic-nano/DnButtonMap.cpp), with what its readers use.
         "NanoButtonMap.cpp",
         "NanoButtonMapReaders.cpp",
+        "NanoButtonMapArcade.cpp",
         "NanoButtonMapNav.cpp",
         "NanoButtonMapArt.cpp",
         "NanoAppFiles.cpp",
@@ -812,16 +858,25 @@ cc_test_host {
         "NanoDeviceKeys.cpp",
         "NanoButtonMap.cpp",
         "NanoButtonMapReaders.cpp",
+        "NanoButtonMapArcade.cpp",
         "NanoRaConfig.cpp",
+        "NanoOwnedFiles.cpp",
+        "NanoArcadeRemap.cpp",
         "NanoHotkeys.cpp",
         "NanoSystemsHeal.cpp",
         "NanoHakuxSetup.cpp",
         "NanoScummvmList.cpp",
         "NanoDisplayTarget.cpp",
         "NanoTypec.cpp",
+        "NanoUsbGuard.cpp",
         "NanoMonitorMode.cpp",
         "NanoEmuSync.cpp",
         "NanoManual.cpp",
+        "NanoTextWrap.cpp",
+        "NanoSdAdopt.cpp",
+        "NanoPrompt.cpp",
+        "NanoCpuRaster.cpp",    // the CPU Quick Menu's drawing (NanoCpuRaster_test)
+        "NanoRescueCore.cpp",   // the CPU Quick Menu's logic
         ":drastic_nano_layout_srcs",
     ],
     include_dirs: ["frameworks/base/cmds/drastic-nano"],   // DsScreenLayout.h
@@ -831,8 +886,10 @@ cc_test_host {
     ],
     data: [
         "test/fixtures/**/*",
-        // NanoButtonMap_test loads the art catalogue and the RetroArch tables.
+        // NanoButtonMap_test loads the art catalogue and the RetroArch tables; the readers' test
+        // checks the arcade vocabulary (arcade_terms.txt) against uiStrings().
         "ps3xmb/buttonmap/*.json",
+        "ps3xmb/buttonmap/arcade_terms.txt",
         "ps3xmb/controllers/controllers.json",
         // NanoLaunch_test runs every bundled launch template through the old and new builders.
         "ps3xmb/daijishou/*.json",
@@ -910,6 +967,18 @@ cc_test_host {
     ],
 }
 
+// The CPU Quick Menu end to end (PLAN.md section 7.1): a fake overlay stuck in a "GPU call" on a real
+// heartbeat file, the real stall detector, menu, drawing and actions behind fakes.
+cc_test_host {
+    name: "gammaos_nano_rescue_e2e_tests",
+    defaults: ["gammaos_nano_test_defaults"],
+    srcs: [
+        "test/e2e/NanoRescue_e2e_test.cpp",
+        "NanoRescueCore.cpp",
+        "NanoCpuRaster.cpp",
+    ],
+}
+
 // The BIOS installer's worker end to end on a fixture /data and card (Env.root).
 cc_test_host {
     name: "gammaos_nano_bios_e2e_tests",
@@ -971,6 +1040,7 @@ cc_test_host {
         "test/buttonmap/NanoButtonMapLayout_test.cpp",
         "NanoButtonMap.cpp",
         "NanoButtonMapReaders.cpp",
+        "NanoButtonMapArcade.cpp",
         "NanoButtonMapNav.cpp",
         "NanoButtonMapArt.cpp",
         "NanoBidi.cpp",
@@ -1010,6 +1080,7 @@ cc_binary_host {
         "tools/nano_buttonmap.cpp",
         "NanoButtonMap.cpp",
         "NanoButtonMapReaders.cpp",
+        "NanoButtonMapArcade.cpp",
         "NanoButtonMapNav.cpp",
         "NanoButtonMapArt.cpp",
         "NanoI18n.cpp",   // --i18n: the panel in another language

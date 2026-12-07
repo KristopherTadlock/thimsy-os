@@ -1,0 +1,11 @@
+// The mamearcade subtarget's drivers (an excerpt in src/mame/arcade.flt's grammar)
+capcom/cps1.cpp
+//misc/notarcade.cpp          // commented out: not built
+misc/mjgame.cpp
+-dropped                      // a -set line drops one machine
+pacman/pacman.cpp
+sega/segaorun.cpp
+snk/neogeo.cpp
+-aes
+taito/arkanoid.cpp
+williams/williams.cpp

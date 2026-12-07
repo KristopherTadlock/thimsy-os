@@ -120,12 +120,18 @@ struct ScrapeOutcome {
 // callers do not clobber each other's response/temp files. queryName, when non-empty,
 // is used as the search query (a user title override) instead of the ROM filename;
 // empty = query by filename as before.
+// metaOnly: with no art and no extra medium asked for, the game is still looked up, for its title
+// and metadata (ScrapePlan::meta); TheGamesDB then skips its images request.
 // Where the cover and fan art go ("" = cacheDir/<cacheKey>.box.png / .fan.jpg): the ES-DE folder's
 // covers/ and fanart/ when Nano keeps its data there.
 struct ArtDest {
     std::string box, fan;
     bool keep = false;   // a picture already there (any image type) is the game's: not downloaded again
 };
+
+// ArtDest::keep: the picture already at a destination's name (ArtDest::box or fan), any image type
+// ("" = none, or keep is off).
+std::string existingArt(const std::string& to, bool keep);
 
 // /storage/<volume> or /mnt/media_rw/<volume>: never made by a mkdir (with the card out that would
 // put a folder where the card mounts).
@@ -143,7 +149,7 @@ ScrapeOutcome scrapeRom(Engine engine, const Credentials& cred,
                         const std::string& queryName = std::string(),
                         std::vector<ExtraMediaJob>* extras = nullptr,
                         const std::function<bool()>& cancelled = nullptr,
-                        const ArtDest& dest = ArtDest());
+                        const ArtDest& dest = ArtDest(), bool metaOnly = false);
 
 // Download an extra medium scrapeRom found to its stem + extension, checking it is the kind of file
 // it should be (if not, offered is cleared). A copy saved earlier under another extension is removed.

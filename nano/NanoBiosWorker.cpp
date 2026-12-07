@@ -16,7 +16,8 @@
 
 // The BIOS installer's worker: every file of a chosen folder whose size is a catalogue entry's is
 // hashed, recognised by its SHA-1 (whatever its name), and copied where each emulator reads it,
-// under the name it needs (see NanoBiosInstall.cpp). Nothing is overwritten.
+// under the name it needs (see NanoBiosInstall.cpp). Nothing is overwritten. A folder Move Emulator
+// Files to microSD made a link to the card (Dolphin's GC) is installed to on the card.
 
 #define LOG_TAG "NanoMenu"
 
@@ -58,6 +59,9 @@ const char kDrasticNanoSys[] = "/data/system/drastic-nano/DraStic/system";
 const char kMupenFiles[] = "/data/media/0/Android/data/org.mupen64plusae.v3.fzurita/files";
 const char kScummvmExtra[] = "/data/data/org.scummvm.scummvm/files/extra";
 const char kHakuxConsole[] = "/data/data/com.rfandango.haku_x/files/console";
+// hakuX's emulated hard disk is folders (HddStore.root = files/native/hdd, XboxHdd.folder: Partition<n>);
+// C: is Partition2, where its own dashboard install puts xboxdash.xbe (Dashboard.kt).
+const char kHakuxC[] = "/data/data/com.rfandango.haku_x/files/native/hdd/Partition2";
 // The core reads the BIOS and firmware from <its data folder>/system, the data folder being
 // files/SeedlessDS (EmuAssets.DATA_DIR, PathCache.systemDir).
 const char kSeedlessSys[] = "/data/data/com.seedlessds.app/files/SeedlessDS/system";
@@ -132,6 +136,74 @@ int logcatFind(const RunFn& run, time_t since, const std::vector<const char*>& n
     return -1;
 }
 
+// The name of an entry of dir equal to name in any case ("" when none); dirOnly: a folder (no link).
+std::string entryCi(const std::string& dir, const std::string& name, bool dirOnly) {
+    std::string found;
+    DIR* d = opendir(dir.c_str());
+    if (!d) return found;
+    while (dirent* e = readdir(d)) {
+        if (strcasecmp(e->d_name, name.c_str()) != 0) continue;
+        struct stat st;
+        if (dirOnly && (lstat((dir + "/" + e->d_name).c_str(), &st) != 0 || !S_ISDIR(st.st_mode))) continue;
+        found = e->d_name;
+        if (found == name) break;   // the exact spelling first
+    }
+    closedir(d);
+    return found;
+}
+
+// A folder holding a dashboard's data folder (xboxdashdata.<version>, not a link).
+bool hasDashData(const std::string& dir) {
+    bool found = false;
+    DIR* d = opendir(dir.c_str());
+    if (!d) return false;
+    while (dirent* e = readdir(d)) {
+        struct stat st;
+        if (isDashDataName(e->d_name) && lstat((dir + "/" + e->d_name).c_str(), &st) == 0 && S_ISDIR(st.st_mode)) found = true;
+    }
+    closedir(d);
+    return found;
+}
+
+// A part of Microsoft's dashboard as it is on C: (hakuX's Dashboard.kt names them): xboxdash.xbe, and
+// the folders xboxdashdata.<version>, xodash (Xbox Live's), fonts and audio. Only these are taken
+// from a folder, so nothing else beside them (the chosen folder's other files) goes to hakuX.
+bool dashPart(const std::string& name, bool dir) {
+    if (!dir) return strcasecmp(name.c_str(), "xboxdash.xbe") == 0;
+    return isDashDataName(name) || !strcasecmp(name.c_str(), "xodash") || !strcasecmp(name.c_str(), "fonts")
+           || !strcasecmp(name.c_str(), "audio");
+}
+
+// path is one of the dashboard parts under the folder top.
+bool inDashParts(const std::string& path, const std::string& top) {
+    if (path.size() <= top.size() + 1 || path.compare(0, top.size() + 1, top + "/") != 0) return false;
+    const std::string rel = path.substr(top.size() + 1);
+    const size_t sl = rel.find('/');
+    return dashPart(rel.substr(0, sl), sl != std::string::npos);
+}
+
+// rel under base with each part that is there in another case spelt as it is there (folders; the
+// file too), as hakuX's dashboard install and its kernel match names: an XODASH there takes xodash's
+// files, never a second folder beside it.
+std::string caseResolved(const std::string& base, const std::string& rel) {
+    std::string at = base, out;
+    bool there = true;
+    for (size_t a = 0; a <= rel.size();) {
+        size_t b = rel.find('/', a);
+        if (b == std::string::npos) b = rel.size();
+        std::string part = rel.substr(a, b - a);
+        a = b + 1;
+        if (part.empty()) continue;
+        if (there) {
+            const std::string have = entryCi(at, part, b < rel.size());
+            if (!have.empty()) part = have;
+            else there = false;
+        }
+        at += "/" + part;
+        out += (out.empty() ? "" : "/") + part;
+    }
+    return out;
+}
 
 // A recognised file (or set).
 struct BiosMatch {
@@ -141,7 +213,9 @@ struct BiosMatch {
     uint64_t size = 0;
     std::string name;        // the target name where a slot has none
     std::string label;       // for the report
-    int region = -1;         // PS2: its region (REGION_*), for ARMSX2's selection
+    int region = -1;         // PS2: its region (REGION_*), for ARMSX2's selection; any other GameCube IPL: EUR for PAL
+    std::string zipPrefix;   // a dashboard in a zip (src): the folder of its xboxdash.xbe in it
+    bool inZip = false;
     bool font = false;       // PUP: the font package
     std::vector<std::string> targets;   // where it is now (installed or already there)
     int installed = 0, already = 0, conflicts = 0, failed = 0;
@@ -151,12 +225,21 @@ struct BiosOp {
     size_t match;
     int kind, flags;
     std::string src, dst;
-    std::string rel;         // dst under the slot's folder
+    std::string rel{};       // dst under the slot's folder
     uint64_t size = 0;
     dev_t dev = 0;
     bool inSet = false;      // a file of a folder set (a different one there is kept quietly)
+    bool alternate = false;  // state 2 for another version of it there (GameCube's IPL.bin)
+    bool dashXbe = false;    // a dashboard's xboxdash.xbe: its last op, written only after all its others
+    bool fromZip = false;    // src is a zip, ze its member
+    ZipEntry ze{};
     int state = 0;           // 0 to copy, 1 copied, 2 already there, 3 conflict, 4 no room, 5 failed, 6 kept (set)
 };
+
+// One dashboard goes to C: (the first found).
+bool dashTaken(const std::vector<BiosMatch>& matches, int dashIdx) {
+    return std::any_of(matches.begin(), matches.end(), [&](const BiosMatch& o) { return o.file == dashIdx; });
+}
 
 }  // namespace
 
@@ -208,7 +291,8 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
     pk.load(P("/data/system/packages.list"));
     std::vector<BiosMatch> matches;
     std::vector<std::string> lines, unknownNames;
-    int unknown = 0;
+    int unknown = 0, unknownSaid = 0;   // unrecognised files; those of them a line of their own names
+    bool dashFound = false;             // a dashboard (or one that could not be taken) was in the folder
     bool noneFound = false;
 
     auto progress = [&](const std::function<void(InstallProgress&)>& fn) {
@@ -217,6 +301,7 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
         if (env.wakeThrottled) env.wakeThrottled();
     };
     auto rowSystem = [&](int fi) { const Row* r = findRow(cat[fi].row); return std::string(trDyn(r ? r->system : "")); };
+    auto rowIdSystem = [&](const char* id) { const Row* r = findRow(id); return std::string(trDyn(r ? r->system : "")); };
 
     // ---- 1. what there is ----
     njson::Value manifest;
@@ -252,11 +337,14 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
         std::set<uint64_t> sizes;
         std::set<std::string> hashNames;   // hashed whatever their size
         for (const auto& f : cat) {
-            if ((f.match == MATCH_SHA1 || f.match == MATCH_MD5 || f.match == MATCH_FOLDERSET) && f.size) sizes.insert(f.size);
+            if ((f.match == MATCH_SHA1 || f.match == MATCH_MD5 || f.match == MATCH_FOLDERSET || f.match == MATCH_GCIPL) && f.size)
+                sizes.insert(f.size);
             if (f.match == MATCH_FOLDERSET || (f.match == MATCH_SHA1 && !f.size)) hashNames.insert(lowerStr(baseName(f.name)));
         }
         struct Found { std::string path; uint64_t size; };
         std::vector<Found> all;
+        std::vector<std::string> unknownPaths;   // unrecognised, hashed, not named by a line of their own
+        std::vector<std::string> hddImages;   // xemu's hard disk images, any size: only named in the report
         std::set<std::pair<dev_t, ino_t>> seen;
         std::function<void(const std::string&, int)> walk = [&](const std::string& dir, int depth) {
             if (depth > 24 || cancelled()) return;
@@ -277,8 +365,10 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                 }
                 if (S_ISDIR(st.st_mode)) {
                     if (seen.insert({st.st_dev, st.st_ino}).second) walk(p, depth + 1);
-                } else if (S_ISREG(st.st_mode) && (uint64_t)st.st_size <= kMaxFile) {
-                    all.push_back({p, (uint64_t)st.st_size});
+                } else if (S_ISREG(st.st_mode)) {
+                    const std::string ln = lowerStr(n);
+                    if (ln.size() > 6 && ln.compare(ln.size() - 6, 6, ".qcow2") == 0) hddImages.push_back(n);
+                    else if ((uint64_t)st.st_size <= kMaxFile) all.push_back({p, (uint64_t)st.st_size});
                 }
             }
         };
@@ -295,9 +385,11 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
             if (*cat[i].sha1 && cat[i].match != MATCH_NAME) bySha.emplace(cat[i].sha1, (int)i);
             if (cat[i].match == MATCH_MD5) byMd5.emplace(cat[i].md5, (int)i);
         }
-        int romdirIdx = -1, pupMain = -1, pupFont = -1;
+        int romdirIdx = -1, pupMain = -1, pupFont = -1, gcIplIdx = -1, dashIdx = -1;
         for (size_t i = 0; i < cat.size(); i++) {
             if (cat[i].match == MATCH_PS2ROMDIR) romdirIdx = (int)i;
+            if (cat[i].match == MATCH_GCIPL) gcIplIdx = (int)i;
+            if (cat[i].match == MATCH_XBOXDASH) dashIdx = (int)i;
             if (cat[i].match == MATCH_PUP) (strcmp(cat[i].desc, "Font package") ? pupMain : pupFont) = (int)i;
         }
         for (size_t k = 0; k < all.size() && !cancelled(); k++) {
@@ -324,6 +416,29 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                         if (cat[i].match == MATCH_ZIPSET && zs->name == std::string(cat[i].name)) m.file = (int)i;
                     if (m.file >= 0) hashFile(f.path, &m.sha1, nullptr, true);
                 }
+                // An Xbox dashboard in a zip: xboxdash.xbe with its data folder beside it, the tree
+                // under it going to C: as hakuX's own install takes a zip's. One with no data folder
+                // (hakuX's own install would take it) is said, as a folder's is.
+                std::vector<ZipEntry> zdir;
+                bool xbeOnly = false;
+                const bool dash = m.file < 0 && dashIdx >= 0 && zipDirectory(f.path, &zdir) && zipDashboard(zdir, &m.zipPrefix, &xbeOnly);
+                if (xbeOnly) {
+                    dashFound = true;
+                    lines.push_back(tfmt("%s: %s needs its xboxdashdata folder beside it; not installed", rowSystem(dashIdx).c_str(),
+                                         ("xboxdash.xbe (" + name + ")").c_str()));
+                    continue;
+                }
+                if (dash) {
+                    dashFound = true;
+                    if (dashTaken(matches, dashIdx)) {
+                        lines.push_back(tfmt("%s: another dashboard (%s) was ignored", rowSystem(dashIdx).c_str(), name.c_str()));
+                        continue;
+                    }
+                    m.file = dashIdx;
+                    m.inZip = true;
+                    m.name = name;
+                    hashFile(f.path, &m.sha1, nullptr, true);
+                }
             }
             if (m.file < 0 && f.size == 4194304 && romdirIdx >= 0) {
                 const std::string rv = ps2Romver(f.path);
@@ -345,6 +460,35 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                     m.label = fw ? std::string(v) : std::string();
                 }
             }
+            // Any other GameCube IPL: the console's header (Dolphin uses any dump, see gcIplCheck).
+            if (m.file < 0 && f.size == kGcIplSize && gcIplIdx >= 0) {
+                bool pal = false;
+                if (gcIplCheck(f.path, &pal)) {
+                    m.file = gcIplIdx;
+                    m.region = pal ? REGION_EUR : REGION_USA;
+                }
+            }
+            // An Xbox dashboard in a folder (the chosen folder itself too): xboxdash.xbe with its data
+            // folder beside it. Only the dashboard's own parts go to C: (dashPart), never the folder's
+            // other files.
+            if (m.file < 0 && dashIdx >= 0 && lname == "xboxdash.xbe") {
+                dashFound = true;
+                const std::string dir = dirName(f.path);
+                const std::string sys = rowSystem(dashIdx);
+                if (!hasDashData(dir)) {
+                    lines.push_back(tfmt("%s: %s needs its xboxdashdata folder beside it; not installed", sys.c_str(), name.c_str()));
+                    continue;
+                }
+                if (dashTaken(matches, dashIdx)) {
+                    lines.push_back(tfmt("%s: another dashboard (%s) was ignored", sys.c_str(), baseName(dir).c_str()));
+                    continue;
+                }
+                m.file = dashIdx;
+                m.name = baseName(dir);
+                if (m.sha1.empty()) hashFile(f.path, &m.sha1, nullptr, true);   // its xboxdash.xbe
+                m.src = dir;
+                m.size = 0;
+            }
             if (m.file < 0) {
                 for (size_t i = 0; i < cat.size(); i++) {
                     const File& c = cat[i];
@@ -361,9 +505,27 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                 }
             }
             if (m.file < 0) {
-                if (hashed) {
+                // A file named and sized as one the catalogue knows by its hash, whose contents it does
+                // not know (another dump of it, or a damaged one): said with its system, never only
+                // counted among the others.
+                int named = -1;
+                for (size_t i = 0; i < cat.size() && named < 0; i++)
+                    if ((cat[i].match == MATCH_SHA1 || cat[i].match == MATCH_MD5) && cat[i].size == f.size
+                        && strcasecmp(baseName(cat[i].name).c_str(), name.c_str()) == 0)
+                        named = (int)i;
+                // GameCube fonts: Dolphin reads them only from an IPL dump (or its own copies).
+                const bool font = lname == "font_western.bin" || lname == "font_japanese.bin";
+                if (font) {
+                    lines.push_back(tfmt("%s: %s is not used: Dolphin takes its fonts from IPL.bin", rowIdSystem("gc").c_str(), name.c_str()));
+                } else if (named >= 0) {
+                    lines.push_back(tfmt("%s: %s was not recognised (not a known dump)", rowSystem(named).c_str(), name.c_str()));
+                    ALOGW("bios: %s has the name and size of a known file, not its contents", f.path.c_str());
+                }
+                if (hashed && (font || named >= 0)) {
                     unknown++;
-                    if ((int)unknownNames.size() < kUnknownNames) unknownNames.push_back(name);
+                    unknownSaid++;
+                } else if (hashed) {
+                    unknownPaths.push_back(f.path);
                 }
                 continue;
             }
@@ -449,6 +611,19 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
             }
             closedir(d);
         }
+        // A dashboard's own files (its fonts, its data) are no unrecognised BIOS files, nor is one
+        // recognised after the scan (a PS2 BIOS's companion).
+        for (const auto& path : unknownPaths) {
+            bool taken = false;
+            for (const auto& m : matches)
+                if (path == m.src || (cat[m.file].match == MATCH_XBOXDASH && !m.inZip && inDashParts(path, m.src))) taken = true;
+            if (taken) continue;
+            unknown++;
+            if ((int)unknownNames.size() < kUnknownNames) unknownNames.push_back(baseName(path));
+        }
+        for (const auto& n : hddImages)
+            lines.push_back(tfmt("%s: %s is a hard disk image: import it with hakuX's own hard disk import", rowIdSystem("xbox").c_str(), n.c_str()));
+        if (!hddImages.empty()) dashFound = true;
         noneFound = matches.empty() && !cancelled();
     } else {
         // Reinstall: the manifest's entries, each from a copy that is still there.
@@ -466,6 +641,23 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
             m.sha1 = sha;
             m.font = e.getBool("font");
             m.region = e.getInt("region", -1);
+            if (cat[m.file].match == MATCH_XBOXDASH) {   // from its source only, still the same dashboard
+                const std::string c = e.getString("source");
+                struct stat lst;
+                std::string have;
+                if (!c.empty() && lstat(c.c_str(), &lst) == 0 && S_ISDIR(lst.st_mode)) {
+                    const std::string xbe = entryCi(c, "xboxdash.xbe", false);
+                    if (!xbe.empty() && hasDashData(c) && hashFile(c + "/" + xbe, &have, nullptr, true) && have == sha) m.src = c;
+                } else if (!c.empty() && lstat(c.c_str(), &lst) == 0 && S_ISREG(lst.st_mode)) {
+                    std::vector<ZipEntry> zdir;
+                    if (hashFile(c, &have, nullptr, true) && have == sha && zipDirectory(c, &zdir) && zipDashboard(zdir, &m.zipPrefix)) {
+                        m.src = c;
+                        m.inZip = true;
+                    }
+                }
+                if (!m.src.empty()) matches.push_back(std::move(m));
+                continue;
+            }
             std::vector<std::string> cands;
             if (const njson::Value* t = e.find("targets"))
                 for (const auto& v : t->arr) { cands.push_back(v.asString()); m.targets.push_back(v.asString()); }
@@ -549,11 +741,21 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
             }
             case SLOT_AZAHAR: { std::string prefs, uri; appPrefsRead(P(appdef::kAzaharPrefs), &prefs, R); const std::string a = azaharDir(prefs, &uri); if (!a.empty()) b = at(a); break; }
             case SLOT_HAKUX: b = P(kHakuxConsole); break;
+            case SLOT_HAKUX_C: b = P(kHakuxC); break;
             case SLOT_SEEDLESSDS: b = P(kSeedlessSys); break;
             case SLOT_MAME4DROID: b = P(kMame4droidRoms); break;
             default: break;
         }
         while (b.size() > 1 && b.back() == '/') b.pop_back();
+        // A folder Move Emulator Files to microSD made a link to the card (Dolphin's GC, from
+        // NanoSdMove): the card's own folder, raw (/mnt/media_rw/<card>/emulator_config/...). Its link
+        // names /storage/<card>, which canonical() below would follow out of every place allowed, or
+        // the card's own mount when the emulators can write there (NanoSdMove's sdLinkTarget).
+        if (!b.empty()) {
+            const std::string moved = throughMoveLinks(b, R);
+            if (moved != b) ALOGI("bios: %s's folder %s is on the card: %s", slotAppName(kind), b.c_str(), moved.c_str());
+            b = moved;
+        }
         // Only where emulators keep files: shared storage, a card that is in, the app's own folder.
         if (!b.empty()) {
             const std::string c = safePath(b) ? canonical(b) : std::string();
@@ -586,6 +788,9 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
         BiosMatch& m = matches[mi];
         const File& c = cat[m.file];
         for (const Slot& s : c.slots) {
+            // Any other GameCube IPL: a PAL one to EUR/, an NTSC (or MPAL) one to USA/ and JAP/.
+            if ((s.flags & SLOTF_PAL) && m.region != REGION_EUR) continue;
+            if ((s.flags & SLOTF_NTSC) && m.region == REGION_EUR) continue;
             if (s.kind == SLOT_VITA3K) {
                 if (fromManifest) continue;   // Vita3K runs only from the dialog
                 if (!pk.installed(kVita3kPkg)) { notInstalled.insert(slotAppName(s.kind)); continue; }
@@ -628,6 +833,75 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                 m.targets.push_back(top);
                 continue;
             }
+            if (c.match == MATCH_XBOXDASH) {   // into C:, only when C: has no dashboard
+                if (!entryCi(b, "xboxdash.xbe", false).empty()) {
+                    ALOGI("bios: hakuX's C: drive (%s) has a dashboard already: %s left alone", b.c_str(), m.src.c_str());
+                    m.already++;
+                    continue;
+                }
+                auto addOp = [&](const std::string& rel, uint64_t size, const std::string& src, const ZipEntry* ze) {
+                    const std::string have = caseResolved(b, rel);
+                    const std::string dst = b + "/" + have;
+                    if (have.empty() || !safePath(dst) || size > kMaxFile) return;
+                    BiosOp op{mi, s.kind, s.flags, src, dst};
+                    op.rel = have;
+                    op.size = size;
+                    op.inSet = true;
+                    if (ze) { op.fromZip = true; op.ze = *ze; }
+                    ops.push_back(op);
+                };
+                const size_t first = ops.size();
+                if (m.inZip) {   // the tree under its xboxdash.xbe, as hakuX's own install takes a zip
+                    std::vector<ZipEntry> zdir;
+                    std::string prefix;
+                    if (!zipDirectory(m.src, &zdir) || !zipDashboard(zdir, &prefix)) { m.failed++; continue; }
+                    for (const auto& ze : zdir) {
+                        const std::string n = zipSlashes(ze.name);
+                        if (n.size() <= prefix.size() || strncasecmp(n.c_str(), prefix.c_str(), prefix.size()) != 0
+                            || n.back() == '/')
+                            continue;   // outside it, or a folder (made with its files)
+                        const std::string rel = n.substr(prefix.size());
+                        if (!safePath("/" + rel) || rel.find("//") != std::string::npos) {
+                            ALOGW("bios: %s in %s is not a path files are installed to", n.c_str(), m.src.c_str());
+                            continue;
+                        }
+                        addOp(rel, ze.usize, m.src, &ze);
+                    }
+                } else {   // a folder: only the dashboard's own parts (dashPart)
+                    std::function<void(const std::string&, const std::string&, int)> add =
+                        [&](const std::string& from, const std::string& rel, int depth) {
+                        if (depth > 8) return;
+                        DIR* d = opendir(from.c_str());
+                        if (!d) return;
+                        std::vector<std::string> names;
+                        while (dirent* e = readdir(d)) if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) names.push_back(e->d_name);
+                        closedir(d);
+                        std::sort(names.begin(), names.end());
+                        for (const auto& n : names) {
+                            const std::string sp = from + "/" + n, r = rel.empty() ? n : rel + "/" + n;
+                            struct stat st;
+                            if (lstat(sp.c_str(), &st) != 0 || S_ISLNK(st.st_mode)) continue;   // links are not followed
+                            if (depth == 0 && !dashPart(n, S_ISDIR(st.st_mode))) continue;
+                            if (S_ISDIR(st.st_mode)) { add(sp, r, depth + 1); continue; }
+                            if (S_ISREG(st.st_mode)) addOp(r, (uint64_t)st.st_size, sp, nullptr);
+                        }
+                    };
+                    add(m.src, std::string(), 0);
+                }
+                // Its xboxdash.xbe last: written only once all its other files are (step 4), so C: never
+                // holds an xboxdash.xbe without its data, which hakuX and the next install take as a
+                // dashboard there.
+                for (size_t k = first; k < ops.size(); k++) {
+                    if (strcasecmp(ops[k].rel.c_str(), "xboxdash.xbe") != 0) continue;
+                    BiosOp x = ops[k];
+                    x.dashXbe = true;
+                    ops.erase(ops.begin() + (long)k);
+                    ops.push_back(x);
+                    break;
+                }
+                m.targets.push_back(b);
+                continue;
+            }
             const std::string rel = *s.path ? std::string(s.path) : m.name;
             const std::string dst = b + "/" + rel;
             if (!safePath(dst)) { ALOGW("bios: %s is not a path files are installed to", dst.c_str()); continue; }
@@ -652,6 +926,7 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
             for (const Slot& sl : cat[i].slots)
                 if (sl.kind == op.kind && *sl.path && op.rel == sl.path) alternate = true;
         }
+        op.alternate = alternate;
         op.state = alternate ? 2 : 3;
     };
     for (auto& op : ops) if (pathExists(op.dst)) existing(op);
@@ -683,10 +958,26 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
         if (cancelled()) { op.state = 7; continue; }
         Drive& d = drives[op.dev];
         if (d.full) { op.state = 4; continue; }
+        if (op.dashXbe) {   // the dashboard's own files first, every one of them
+            bool short_ = false;
+            for (const auto& o : ops)
+                if (&o != &op && o.match == op.match && (o.state == 0 || o.state == 4 || o.state == 5 || o.state == 7)) short_ = true;
+            if (short_) {
+                ALOGW("bios: the dashboard's other files did not all go into %s: its xboxdash.xbe was not written", dirName(op.dst).c_str());
+                op.state = 5;
+                continue;
+            }
+        }
         progress([&](InstallProgress& p) { p.current = baseName(op.dst); });
         std::string top;
         const std::string pkg = slotPackage(op.kind);
-        int err = copyNew(op.src, op.dst, pkg, pk, &sh->cancel, &top, R);
+        int err = 0;
+        if (op.fromZip) {   // a dashboard's file from its zip
+            std::string data;
+            err = zipMemberRead(op.src, op.ze, &data) ? writeNew(data, op.dst, pkg, pk, &sh->cancel, &top, R) : EIO;
+        } else {
+            err = copyNew(op.src, op.dst, pkg, pk, &sh->cancel, &top, R);
+        }
         if (err == ECANCELED) { op.state = 7; continue; }
         if (err == EEXIST) { existing(op); continue; }   // one appeared meanwhile: kept
         if (err == ENOSPC) {
@@ -708,7 +999,10 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
         op.state = 1;
         newPerKind[op.kind]++;
         const Owner o = ownerFor(op.dst, pkg, R);
-        if (o.kind == OWN_APPDATA) restore.insert(top.empty() ? op.dst : top);
+        if (o.kind == OWN_APPDATA) {
+            restore.insert(top.empty() ? op.dst : top);
+            if (op.kind == SLOT_HAKUX_C) restore.insert(base(op.kind));   // the dashboard: one restorecon of C:
+        }
         ALOGI("bios: installed %s", op.dst.c_str());
     }
     for (auto it = restore.begin(); it != restore.end(); ++it) {
@@ -727,6 +1021,14 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
         if ((op.state == 1 || op.state == 2) && !op.inSet
             && std::find(m.targets.begin(), m.targets.end(), op.dst) == m.targets.end())
             m.targets.push_back(op.dst);
+    }
+    // A dashboard is in only with its xboxdash.xbe: one whose xbe was not written (its other files
+    // short, a cancel) could not be installed, whatever of it went in (the next install adds the rest).
+    for (const auto& op : ops) {
+        if (!op.dashXbe || op.state == 1 || op.state == 2 || op.state == 6) continue;
+        BiosMatch& m = matches[op.match];
+        if (op.state != 4 && op.state != 5) m.failed++;
+        m.installed = m.already = m.conflicts = 0;
     }
 
     // ---- 5. settings, only for emulators that got a new file ----
@@ -958,6 +1260,7 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
         std::string what = c.match == MATCH_FOLDERSET ? std::string("blueMSX ") + m.name
                          : c.match == MATCH_PS2ROMDIR ? baseName(m.src) + (m.label.empty() ? "" : " (" + m.label + ")")
                          : c.match == MATCH_PUP ? baseName(m.src) + (m.label.empty() ? "" : " (" + m.label + ")")
+                         : c.match == MATCH_XBOXDASH ? m.name + " (xboxdash.xbe)"
                          : m.name;
         const std::string sys = rowSystem(m.file);
         const std::string key = sys + "\n" + what;
@@ -984,12 +1287,32 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
     for (const auto& a : noFolder) report.push_back(tfmt("%s has no folder set up yet; its files were skipped", trDyn(a.c_str())));
     if (mame2003) report.push_back(trDyn("MAME 2003-Plus reads BIOS zips from the game's folder: copy them there for it."));
     if (cancelled()) report.insert(report.begin(), trDyn("Install cancelled."));
+    // An IPL Redump never verified, in Dolphin's folders: it works, Dolphin says so at the GameCube menu.
+    // Only when that one is what is there, not a known dump in its place (op.alternate).
+    for (const auto& op : ops) {
+        const BiosMatch& m = matches[op.match];
+        if (cat[m.file].match == MATCH_GCIPL && (op.state == 1 || (op.state == 2 && !op.alternate))) {
+            lines.push_back(tfmt("%s: %s is not a known good dump (Dolphin uses it, and warns when it starts the GameCube menu)",
+                                 rowSystem(m.file).c_str(), m.name.c_str()));
+            break;
+        }
+    }
+    // Xbox files without a dashboard (often taken for one): say what hakuX takes as its dashboard.
+    if (!fromManifest && !dashFound && pk.installed(slotPackage(SLOT_HAKUX_C))) {
+        int xbox = -1;
+        for (const auto& m : matches) if (!strcmp(cat[m.file].row, "xbox")) xbox = m.file;
+        const std::string c = xbox >= 0 ? base(SLOT_HAKUX_C) : std::string();
+        if (xbox >= 0 && (c.empty() || entryCi(c, "xboxdash.xbe", false).empty()))
+            lines.push_back(tfmt("%s: no dashboard found (xboxdash.xbe with its xboxdashdata folder, as a folder or zip). "
+                                 "hakuX plays games without it.", rowSystem(xbox).c_str()));
+    }
     report.insert(report.end(), lines.begin(), lines.end());
-    if (unknown > 0) {
+    const int unknownOther = unknown - unknownSaid;
+    if (unknownOther > 0) {
         std::string names;
         for (const auto& n : unknownNames) names += (names.empty() ? "" : ", ") + n;
-        if (unknown > (int)unknownNames.size()) names += ", ...";
-        report.push_back(tfmt("%d other files were not recognised: %s", unknown, names.c_str()));
+        if (unknownOther > (int)unknownNames.size()) names += ", ...";
+        report.push_back(tfmt("%d other files were not recognised: %s", unknownOther, names.c_str()));
     }
 
     // ---- 8. the manifest: what is where now (written only when it changed) ----

@@ -1,5 +1,10 @@
 #include "NanoHotkeys.h"
+#include "NanoArcadeRemap.h"
+#include "NanoButtonMapArcade.h"
 #include "NanoAppFiles.h"
+#include "NanoDeviceKeys.h"
+#include "NanoHotkeyCombo.h"
+#include "NanoOwnedFiles.h"
 #include "NanoRaConfig.h"
 
 #include <dirent.h>
@@ -456,6 +461,86 @@ bool applyMelonds(Target& t, const njson::Value& rule) {
     return !changed || writeLines(t, {njson::serialize(root, false)});
 }
 
+// RetroArch's packages: its profile's, else the builds Thimsy knows.
+std::vector<std::string> retroarchPackages(const std::vector<Profile>& profiles) {
+    for (const auto& p : profiles)
+        if (p.id == "retroarch" && !p.packages.empty()) return p.packages;
+    return {"com.retroarch.aarch64", "com.retroarch", "com.retroarch.ra32"};
+}
+
+// raComboSync with provision's lock held. running: the packages with a process.
+void raComboSyncLocked(const std::set<std::string>& running, const std::string& raConfig,
+                       const std::vector<Profile>& profiles) {
+    for (const auto& pkg : retroarchPackages(profiles)) {
+        if (running.count(pkg)) return;
+    }
+    char combo[PROPERTY_VALUE_MAX] = {}, legacy[PROPERTY_VALUE_MAX] = {}, mark[PROPERTY_VALUE_MAX] = {};
+    property_get(hkcombo::kProp, combo, "");
+    property_get(hkcombo::kLegacyProp, legacy, "");
+    property_get(hkcombo::kRaComboMovedProp, mark, "0");
+    // The combo in effect, as devkeys::hotkeyCombo() and PhoneWindowManager resolve it: L3 + R3 on a
+    // device without stick clicks is Start + Select.
+    const bool active = hkcombo::raComboActive(hkcombo::resolve(combo, legacy, devkeys::current().stickClicks),
+                                               property_get_bool("persist.gammaos.hotkeys.enable", true));
+    const bool marked = atoi(mark) != 0;
+    // Every file is read before any is written: the marker is one for all of them.
+    const std::vector<std::string> files = ruleFiles(std::string(nanora::kRaDefCfgDir) + "/retroarch.cfg", raConfig);
+    std::vector<Target> targets(files.size());
+    std::vector<std::vector<std::string>> lines(files.size());
+    std::vector<size_t> at(files.size());
+    std::vector<std::string> cur(files.size());   // "" when the file has none or could not be read
+    for (size_t f = 0; f < files.size(); f++) {
+        std::string text;
+        if (!openTarget(files[f], &targets[f]) || !readTarget(targets[f], &text)) continue;
+        lines[f] = toLines(text);
+        at[f] = lines[f].size();
+        for (size_t i = 0; i < lines[f].size(); i++) {
+            const size_t eq = lines[f][i].find('=');
+            if (eq == std::string::npos || trim(lines[f][i].substr(0, eq)) != hkcombo::kRaComboKey) continue;
+            std::string v = trim(lines[f][i].substr(eq + 1));
+            if (v.size() >= 2 && v.front() == '"' && v.back() == '"') v = v.substr(1, v.size() - 2);
+            cur[f] = v;
+            at[f] = i;
+            break;
+        }
+    }
+    const hkcombo::RaComboPass pass = hkcombo::raComboPass(active, marked, cur);
+    bool failed = false;
+    for (size_t f = 0; f < files.size(); f++) {
+        if (pass.write[f].empty()) {
+            if (active && !cur[f].empty() && cur[f] != hkcombo::kRaComboMoved)
+                ALOGI("hotkeys: %s: RetroArch's menu combo %s is the user's; left", files[f].c_str(), cur[f].c_str());
+            continue;
+        }
+        lines[f][at[f]] = std::string(hkcombo::kRaComboKey) + " = \"" + pass.write[f] + "\"";
+        if (!writeLines(targets[f], lines[f])) {   // tried again next time
+            failed = true;
+            continue;
+        }
+        ALOGI("hotkeys: %s: RetroArch's menu combo %s -> %s (hotkey combo %s)", files[f].c_str(), cur[f].c_str(),
+              pass.write[f].c_str(), combo[0] ? combo : "unset");
+    }
+    // A value that could not be put back keeps the marker, for the next run.
+    const bool next = pass.marked || (marked && failed);
+    if (next != marked) property_set(hkcombo::kRaComboMovedProp, next ? "1" : "0");
+}
+
+// D1 (arcade_controls_plan.md §6.3): libretro MAME's per-game button profiles turned on once, in
+// MAME/MAME.opt of the default config's and the launch config's folders. Not while RetroArch runs
+// (it writes its options back when it closes); recorded in the ownership sidecar, so it never runs
+// again and a player who turns profiles off afterwards keeps that. The lock is held.
+void mameProfilesOnce(const std::set<std::string>& skip, const std::string& raConfig) {
+    nanora::MameMigration m;
+    m.defaultCfg = nanora::kRaDefCfgRaw;
+    m.launchCfg = nanora::raRawPath(raConfig);
+    m.sidecar = nanoowned::kOwnedFile;
+    m.retroarchRunning = skip.count("com.retroarch.aarch64") > 0;
+    std::vector<std::string> changed;
+    const nanora::MameMigrated r = nanora::migrateMameProfiles(m, &changed);
+    for (const auto& f : changed) ALOGI("hotkeys: %s: MAME's button profiles turned on (once, D1)", f.c_str());
+    if (r == nanora::MameMigrated::kFailed) ALOGW("hotkeys: MAME's button profiles: a MAME.opt could not be written; tried again");
+}
+
 }  // namespace
 
 std::vector<Profile> loadProfiles() {
@@ -493,7 +578,6 @@ std::vector<Profile> loadProfiles() {
 }
 
 void provision(const std::string& skipPkg) {
-    if (!property_get_bool("persist.gammaos.hotkeys.enable", true)) return;
     // One run at a time, across the home and overlay processes; a later one waits (runs are cheap
     // and change nothing the second time), as an emulator may have closed since the first began.
     // At most one waits in each process: a run that hangs does not pile up threads.
@@ -509,8 +593,15 @@ void provision(const std::string& skipPkg) {
     char raDir[PROPERTY_VALUE_MAX] = {};
     property_get(nanora::kRaDirProp, raDir, "");
     const std::string raConfig = nanora::raLaunchConfigNow(raDir, nullptr);
+    const std::vector<Profile> profiles = loadProfiles();
+    raComboSyncLocked(skip, raConfig, profiles);   // also with hotkeys off: that puts RetroArch's back
+    mameProfilesOnce(skip, raConfig);              // not a hotkey: with hotkeys off too
+    if (!property_get_bool("persist.gammaos.hotkeys.enable", true)) {
+        close(lock);
+        return;
+    }
     const MovedFolders moved = movedFolders();
-    for (const auto& p : loadProfiles()) {
+    for (const auto& p : profiles) {
         if (std::any_of(p.packages.begin(), p.packages.end(), [&](const std::string& pk) { return skip.count(pk) > 0; }))
             continue;
         const njson::Value* rules = p.json.find("provision");
@@ -523,6 +614,56 @@ void provision(const std::string& skipPkg) {
             }
     }
     close(lock);   // releases the lock
+}
+
+void arcadeRemap(const std::string& corePath, const std::string& romPath) {
+    std::string core = corePath.substr(corePath.find_last_of('/') + 1);
+    const size_t suffix = core.find("_libretro");
+    if (suffix != std::string::npos) core = core.substr(0, suffix);
+    if (nanoarcade::libraryFor(core).empty() || romPath.empty()) return;
+    const int lock = open(nanora::kRaConfigLock, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (lock < 0) return;
+    // The launch must not wait on a provisioning run: the next launch writes what this one skipped.
+    if (flock(lock, LOCK_EX | LOCK_NB) != 0) {
+        ALOGW("arcade remap: the RetroArch config lock is busy; %s left for the next launch", romPath.c_str());
+        close(lock);
+        return;
+    }
+    nanoarcade::Launch l;
+    l.core = core;
+    l.romPath = romPath;
+    const std::string table = bmap::arcade::tableFor(core);
+    l.arcadeDir = "/system/etc/nano_xmb/buttonmap/arcade";
+    if (access(("/data/system/nano_xmb/buttonmap/arcade/" + table).c_str(), R_OK) == 0)
+        l.arcadeDir = "/data/system/nano_xmb/buttonmap/arcade";
+    char raDir[PROPERTY_VALUE_MAX] = {};
+    property_get(nanora::kRaDirProp, raDir, "");
+    l.raConfig = nanora::raLaunchConfigNow(raDir, nullptr);
+    l.defaultCfg = std::string(nanora::kRaDefCfgDir) + "/retroarch.cfg";
+    l.defaultCfgDir = std::string(nanora::kRaDefSd) + "/config";
+    char neo[PROPERTY_VALUE_MAX] = {};
+    property_get(nanoarcade::kNeoLayoutProp, neo, "mini");
+    l.neo = nanoarcade::neoLayoutFrom(neo);
+    l.choice = nanoarcade::choiceFor(nanoarcade::kChoicesFile, bmap::arcade::arcadeKey(romPath));
+    l.retroarchRunning = runningPackages().count("com.retroarch.aarch64") > 0;
+    l.sidecar = nanoowned::kOwnedFile;
+    l.raw = [](const std::string& p) { return nanora::raRawPath(p); };
+    std::string why;
+    const nanoarcade::Ran r = nanoarcade::beforeLaunch(l, &why);
+    if (r == nanoarcade::Ran::kFailed) ALOGW("arcade remap: %s", why.c_str());
+    else if (!why.empty()) ALOGI("arcade remap: %s", why.c_str());
+    close(lock);
+}
+
+void raComboSync() {
+    // provision's lock: a run of either at a time, across the home and overlay processes.
+    const int lock = open(nanora::kRaConfigLock, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (lock < 0) return;
+    if (flock(lock, LOCK_EX) != 0) { close(lock); return; }
+    char raDir[PROPERTY_VALUE_MAX] = {};
+    property_get(nanora::kRaDirProp, raDir, "");
+    raComboSyncLocked(runningPackages(), nanora::raLaunchConfigNow(raDir, nullptr), loadProfiles());
+    close(lock);
 }
 
 MovedFolders movedFolders() {
@@ -563,6 +704,9 @@ bool isCardEmulatorFolder(const std::string& path) {
     }
     if (path.empty() || path[0] != '/' || parts.size() < 4) return false;
     for (const auto& part : parts) if (part.empty() || part == "." || part == "..") return false;
+    // GAMMAOS (Thimsy): the card's own mount, which Nano's links name when the emulators can write
+    // there (sdcard_speed_findings.md).
+    if (parts[0] == "mnt" && parts[1] == "media_rw") return isCardEmulatorFolder("/storage" + path.substr(13));
     return parts[0] == "storage" && parts[1] != "emulated" && parts[1] != "self" && parts[2] == "emulator_config";
 }
 

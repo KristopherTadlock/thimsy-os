@@ -14,9 +14,12 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cstring>
+#include <initializer_list>
 #include <chrono>
 #include <fstream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 
@@ -325,6 +328,26 @@ TEST(ButtonMapRetroArch, LinkedAutoconfigFolderIsNotUsed) {
     e.dev = gammapadDev();
     const ReadResult rr = readRetroArch(e, game("retroarch", "psx", "pcsx_rearmed"), cat());
     for (const auto& n : rr.notes) EXPECT_EQ(std::string::npos, n.find("Pad profile")) << n;
+}
+
+// While the hotkey combo is L3 + R3, Nano moves RetroArch's own menu combo to Hold Start (7), which
+// the map shows as such (hotkey_combo_plan.md D6).
+TEST(ButtonMapRetroArch, HoldStartMenuCombo) {
+    nanotest::TempDir t("bmaphold");
+    const std::string r = realDir(t);
+    copyTree(nanotest::fixture("buttonmap/retroarch/shipped"), r);
+    const std::string path = r + "/data/media/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg";
+    std::string cfg = slurp(path);
+    const std::string shipped = "input_menu_toggle_gamepad_combo = \"2\"";
+    const size_t at = cfg.find(shipped);
+    ASSERT_NE(std::string::npos, at);
+    cfg.replace(at, shipped.size(), "input_menu_toggle_gamepad_combo = \"7\"");
+    writeFile(path, cfg);
+    ReaderEnv e;
+    e.root = r;
+    e.dev = cubeDev();
+    auto h = hotkeys(build(e, game("retroarch", "snes", "snes9x"), cube(), cat()));
+    EXPECT_EQ("Hold Start", h["RetroArch menu"]);
 }
 
 // RetroArch's folder moved to the card: launches pass the card's retroarch.cfg, so the map reads it
@@ -788,6 +811,22 @@ TEST(ButtonMapRead, MoveLinksLeadOnlyToTheCardsEmulatorFolders) {
         EXPECT_EQ("", throughMoveLinks(e, dev));
         EXPECT_FALSE(readMovedAppFile(e, dev, &out));
     }
+    // GAMMAOS (Thimsy): the card's own mount, which Nano's links name when the emulators can write
+    // there, is the same card folder; held to the same rule.
+    ASSERT_TRUE(linkTo("/mnt/media_rw/1234-ABCD/emulator_config/a/Config"));
+    EXPECT_EQ("/mnt/media_rw/1234-ABCD/emulator_config/a/Config/x.ini", throughMoveLinks(e, dev));
+    ASSERT_TRUE(readMovedAppFile(e, dev, &out));
+    EXPECT_EQ("card", cfgValue(out, "k"));
+    for (const char* bad : {"/mnt/media_rw/1234-ABCD/other/Config", "/mnt/media_rw/1234-ABCD/emulator_config",
+                            "/mnt/media_rw/1234-ABCD/emulator_config/../other/Config",
+                            "/mnt/media_rw/odd_vol/emulator_config/a/Config", "/mnt/media_rw/emulated/emulator_config/a",
+                            "/mnt/media_rw", "/mnt/media_rw/1234-ABCD", "/mnt/media_rw/1234-ABCD/emulator_config/a/../../../../data/secret",
+                            "/mnt/media_rwx/1234-ABCD/emulator_config/a/Config"}) {
+        SCOPED_TRACE(bad);
+        ASSERT_TRUE(linkTo(bad));
+        EXPECT_EQ("", throughMoveLinks(e, dev));
+        EXPECT_FALSE(readMovedAppFile(e, dev, &out));
+    }
     // A link on the card itself is held to the same rule.
     ASSERT_TRUE(linkTo("/storage/1234-ABCD/emulator_config/a/Config"));
     const std::string cardCfg = r + "/mnt/media_rw/1234-ABCD/emulator_config/a/Config";
@@ -1212,4 +1251,827 @@ TEST(ButtonMapRead, EveryReaderTextIsTranslatable) {
         }
     }
     EXPECT_GT(checked, 40);
+}
+
+// ---- arcade (arcade_controls_plan.md phases 0 and 1) ----
+
+namespace {
+
+// RetroArch's shipped configs plus `files` (raw device paths under the root), with the arcade
+// tables of test/fixtures/buttonmap/arcade.
+ReaderEnv arcadeEnv(const nanotest::TempDir& t, const std::map<std::string, std::string>& files) {
+    const std::string r = realDir(t);
+    copyTree(nanotest::fixture("buttonmap/retroarch/shipped"), r);
+    for (const auto& kv : files) writeFile(r + kv.first, kv.second);
+    ReaderEnv e;
+    e.root = r;
+    e.dev = cubeDev();
+    e.arcadeDir = nanotest::fixture("buttonmap/arcade");
+    return e;
+}
+
+const std::string kArcCfg = "/data/media/0/RetroArch/config";
+
+bool hasNote(const MapResult& r, const std::string& n) {
+    return std::find(r.notes.begin(), r.notes.end(), n) != r.notes.end();
+}
+
+}  // namespace
+
+// Phase 0: FinalBurn Neo's Classic device puts the Neo Geo macros on the shoulders
+// (retro_input.cpp:2029-2038 at 85c8923): AB R1, CD L1, ABC R2, BCD L2.
+TEST(ButtonMapArcade, FbneoNeoGeoShoulderMacros) {
+    const PadModel pad = cube();
+    nanotest::TempDir t("bmaparc");
+    const MapResult r = build(arcadeEnv(t, {}), game("retroarch", "neogeo", "fbneo", "/storage/emulated/0/ROMs/neogeo/kof98.zip"),
+                              pad, cat());
+    auto m = rows(r, pad);
+    EXPECT_EQ("neogeo", r.drawing);
+    EXPECT_EQ("R1", m["AB"]);
+    EXPECT_EQ("L1", m["CD"]);
+    EXPECT_EQ("R2", m["ABC"]);
+    EXPECT_EQ("L2", m["BCD"]);
+    EXPECT_EQ("B", m["btn-a"]);
+    EXPECT_EQ("A", m["btn-b"]);
+}
+
+// Phase 0: the badge shows only notes[0], so the per-game note comes first even with a game override
+// and a game remap (they used to hide it). From phase 2 the note is FinalBurn Neo's own; from phase 5
+// a remap file in effect comes before it (the player's here).
+TEST(ButtonMapArcade, PerGameNoteFirstWithOverrideAndRemap) {
+    const PadModel pad = cube();
+    nanotest::TempDir t("bmaparc");
+    const ReaderEnv e = arcadeEnv(t, {{kArcCfg + "/FinalBurn Neo/kof98.cfg", "video_smooth = \"false\"\n"},
+                                      {kArcCfg + "/remaps/FinalBurn Neo/kof98.rmp", "input_libretro_device_p1 = \"5\"\n"}});
+    const MapResult r = build(e, game("retroarch", "neogeo", "fbneo", "/storage/emulated/0/ROMs/neogeo/kof98.zip"), pad, cat());
+    ASSERT_GE(r.notes.size(), 4u);
+    EXPECT_EQ("From your remap file", r.notes[0]);
+    EXPECT_EQ("FinalBurn Neo's layout for this game", r.notes[1]);
+    EXPECT_TRUE(hasNote(r, "Game override: kof98.cfg"));
+    EXPECT_TRUE(hasNote(r, "Game remap: kof98.rmp"));
+}
+
+// Phase 1, D1: Street Fighter II under libretro MAME with its button profiles on (MAME.opt) and off.
+TEST(ButtonMapArcade, MameSf2ProfilesOnAndOff) {
+    const PadModel pad = cube();
+    const Context sf2 = game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/sf2.zip");
+    {
+        nanotest::TempDir t("bmaparc");
+        const MapResult r = build(arcadeEnv(t, {{kArcCfg + "/MAME/MAME.opt",
+                                                 "mame_alternate_renderer = \"disabled\"\nmame_buttons_profiles = \"enabled\"\n"}}),
+                                  sf2, pad, cat());
+        auto m = rows(r, pad);
+        EXPECT_EQ("arcade6", r.drawing);
+        EXPECT_EQ("Y", m["btn-1"]);    // the punches on Y X L1
+        EXPECT_EQ("X", m["btn-2"]);
+        EXPECT_EQ("L1", m["btn-3"]);
+        EXPECT_EQ("B", m["btn-4"]);    // the kicks on B A R1
+        EXPECT_EQ("A", m["btn-5"]);
+        EXPECT_EQ("R1", m["btn-6"]);
+        EXPECT_EQ(0u, m.count("Button 7"));   // six buttons: no L3 row
+        ASSERT_FALSE(r.notes.empty());
+        EXPECT_EQ("MAME button profile", r.notes[0]);
+    }
+    {
+        nanotest::TempDir t("bmaparc");
+        const MapResult r = build(arcadeEnv(t, {{kArcCfg + "/MAME/MAME.opt", "mame_buttons_profiles = \"disabled\"\n"}}), sf2, pad,
+                                  cat());
+        auto m = rows(r, pad);
+        EXPECT_EQ("B", m["btn-1"]);
+        EXPECT_EQ("A", m["btn-2"]);
+        EXPECT_EQ("Y", m["btn-3"]);
+        EXPECT_EQ("X", m["btn-4"]);
+        EXPECT_EQ("L1", m["btn-5"]);
+        EXPECT_EQ("R1", m["btn-6"]);
+        ASSERT_FALSE(r.notes.empty());
+        EXPECT_EQ("Button profiles off (core option)", r.notes[0]);
+    }
+    {
+        // No MAME.opt at all: the core's default, off.
+        nanotest::TempDir t("bmaparc");
+        const MapResult r = build(arcadeEnv(t, {}), sf2, pad, cat());
+        EXPECT_EQ("B", rows(r, pad)["btn-1"]);
+        ASSERT_FALSE(r.notes.empty());
+        EXPECT_EQ("Button profiles off (core option)", r.notes[0]);
+    }
+}
+
+// A per-game sf2.opt replaces MAME.opt (RetroArch reads one .opt): its "disabled" wins. A clone
+// takes its parent's line.
+TEST(ButtonMapArcade, PerGameOptBeatsMameOpt) {
+    const PadModel pad = cube();
+    nanotest::TempDir t("bmaparc");
+    const ReaderEnv e = arcadeEnv(t, {{kArcCfg + "/MAME/MAME.opt", "mame_buttons_profiles = \"enabled\"\n"},
+                                      {kArcCfg + "/MAME/sf2.opt", "mame_buttons_profiles = \"disabled\"\n"}});
+    MapResult r = build(e, game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/sf2.zip"), pad, cat());
+    EXPECT_EQ("B", rows(r, pad)["btn-1"]);
+    ASSERT_FALSE(r.notes.empty());
+    EXPECT_EQ("Button profiles off (core option)", r.notes[0]);
+    r = build(e, game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/sf2ua.zip"), pad, cat());
+    EXPECT_EQ("Y", rows(r, pad)["btn-1"]);
+    ASSERT_FALSE(r.notes.empty());
+    EXPECT_EQ("MAME button profile", r.notes[0]);
+}
+
+// King of Fighters '98 under libretro MAME: the Neo Geo panel with the NEOGEO mini layout (D2).
+TEST(ButtonMapArcade, MameKof98NeoGeoPanel) {
+    const PadModel pad = cube();
+    nanotest::TempDir t("bmaparc");
+    const MapResult r = build(arcadeEnv(t, {{kArcCfg + "/MAME/MAME.opt", "mame_buttons_profiles = \"enabled\"\n"}}),
+                              game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/kof98.zip"), pad, cat());
+    auto m = rows(r, pad);
+    EXPECT_EQ("neogeo", r.drawing);
+    EXPECT_EQ("Y", m["btn-a"]);
+    EXPECT_EQ("B", m["btn-b"]);
+    EXPECT_EQ("X", m["btn-c"]);
+    EXPECT_EQ("A", m["btn-d"]);
+    EXPECT_EQ("Select", m["btn-select"]);
+    EXPECT_EQ(0u, m.count("btn-5"));
+}
+
+// A game the table lacks keeps the generic row, the badge saying so first; no ROM path means no
+// arcade layer; without the tables (drastic-nano) nothing changes.
+TEST(ButtonMapArcade, UnknownGameAndNoRomKeepTheGenericRow) {
+    const PadModel pad = cube();
+    nanotest::TempDir t("bmaparc");
+    const ReaderEnv e = arcadeEnv(t, {{kArcCfg + "/MAME/MAME.opt", "mame_buttons_profiles = \"enabled\"\n"}});
+    MapResult r = build(e, game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/myhomebrew.zip"), pad, cat());
+    ASSERT_FALSE(r.notes.empty());
+    EXPECT_EQ("Generic (game not in Thimsy's list)", r.notes[0]);
+    auto m = rows(r, pad);
+    EXPECT_EQ("B", m["btn-1"]);
+    EXPECT_EQ("L3", m["Button 7"]);
+    r = build(e, game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/My Game (v2).zip"), pad, cat());
+    ASSERT_FALSE(r.notes.empty());
+    EXPECT_EQ("Generic (game not in Thimsy's list)", r.notes[0]);
+    r = build(e, game("retroarch", "arcade", "mamearcade"), pad, cat());
+    ASSERT_FALSE(r.notes.empty());
+    EXPECT_EQ("Per-game layout", r.notes[0]);
+    EXPECT_FALSE(hasNote(r, "Generic (game not in Thimsy's list)"));
+    ReaderEnv none = e;
+    none.arcadeDir.clear();
+    r = build(none, game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/sf2.zip"), pad, cat());
+    ASSERT_FALSE(r.notes.empty());
+    EXPECT_EQ("Per-game layout", r.notes[0]);
+    EXPECT_EQ("B", rows(r, pad)["btn-1"]);
+}
+
+// MAME 2003-Plus follows its device type: RetroPad (1) numbers B A Y X L R, 6-Button (769) is
+// Y X L / B A R. A spinner game's class words come after the badge.
+TEST(ButtonMapArcade, Mame2003DeviceTypeAndClassWords) {
+    const PadModel pad = cube();
+    nanotest::TempDir t("bmaparc");
+    const ReaderEnv e = arcadeEnv(t, {{kArcCfg + "/MAME/MAME.opt", "mame_buttons_profiles = \"enabled\"\n"}});
+    MapResult r = build(e, game("retroarch", "arcade", "mame2003_plus", "/storage/emulated/0/ROMs/arcade/sf2.zip"), pad, cat());
+    EXPECT_EQ("B", rows(r, pad)["btn-1"]);
+    ASSERT_FALSE(r.notes.empty());
+    EXPECT_EQ("Per-game layout", r.notes[0]);
+    nanotest::TempDir t2("bmaparc");
+    const ReaderEnv six = arcadeEnv(t2, {{kArcCfg + "/remaps/MAME 2003-Plus/sf2.rmp", "input_libretro_device_p1 = \"769\"\n"}});
+    r = build(six, game("retroarch", "arcade", "mame2003_plus", "/storage/emulated/0/ROMs/arcade/sf2.zip"), pad, cat());
+    auto m = rows(r, pad);
+    EXPECT_EQ("Y", m["btn-1"]);
+    EXPECT_EQ("L1", m["btn-3"]);
+    EXPECT_EQ("B", m["btn-4"]);
+    EXPECT_EQ("R1", m["btn-6"]);
+    ASSERT_GE(r.notes.size(), 2u);
+    EXPECT_EQ("From your remap file", r.notes[0]);
+    EXPECT_EQ("Per-game layout", r.notes[1]);
+    r = build(e, game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/arkanoid.zip"), pad, cat());
+    ASSERT_GE(r.notes.size(), 2u);
+    EXPECT_EQ("MAME button profile", r.notes[0]);
+    EXPECT_EQ("Spinner", r.notes[1]);
+}
+
+// ---- arcade phases 2 and 3: FinalBurn Neo's table, the games' own names ----
+
+namespace {
+
+// The row on anchor `id`, or the text row named `id`; nullptr when there is none.
+const Row* rowFor(const MapResult& r, const std::string& id) {
+    for (const auto& row : r.rows)
+        if (row.consoleId == id || (row.consoleId.empty() && row.consoleName == id)) return &row;
+    return nullptr;
+}
+
+std::string nameOf(const MapResult& r, const std::string& id) {
+    const Row* row = rowFor(r, id);
+    return row ? row->consoleName : std::string("(no row)");
+}
+
+const std::string kFbRemaps = kArcCfg + "/remaps/FinalBurn Neo/";
+
+}  // namespace
+
+// FinalBurn Neo's device type, from the effective .rmp: none (RetroArch's RetroPad, 1) and 5 are
+// Classic, 517 Modern, 261 the 6-Button Panel. Street Fighter II's names are the game's own.
+TEST(ButtonMapArcade, FbneoSf2DeviceTypes) {
+    const PadModel pad = cube();
+    const Context sf2 = game("retroarch", "arcade", "fbneo", "/storage/emulated/0/ROMs/arcade/sf2.zip");
+    for (const char* rmp : {"", "input_libretro_device_p1 = \"5\"\n"}) {
+        nanotest::TempDir t("bmaparc");
+        std::map<std::string, std::string> files;
+        if (*rmp) files[kFbRemaps + "sf2.rmp"] = rmp;
+        const MapResult r = build(arcadeEnv(t, files), sf2, pad, cat());
+        auto m = rows(r, pad);
+        EXPECT_EQ("arcade6", r.drawing);
+        EXPECT_EQ("Y", m["btn-1"]) << rmp;
+        EXPECT_EQ("X", m["btn-2"]);
+        EXPECT_EQ("L1", m["btn-3"]);
+        EXPECT_EQ("B", m["btn-4"]);
+        EXPECT_EQ("A", m["btn-5"]);
+        EXPECT_EQ("R1", m["btn-6"]);
+        EXPECT_EQ("L2", m["3x Punch"]);
+        EXPECT_EQ("R2", m["3x Kick"]);
+        EXPECT_EQ("Weak Punch", nameOf(r, "btn-1"));
+        EXPECT_EQ("Strong Kick", nameOf(r, "btn-6"));
+        ASSERT_FALSE(r.notes.empty());
+        EXPECT_EQ(*rmp ? "From your remap file" : "FinalBurn Neo's layout for this game", r.notes[0]);
+        EXPECT_TRUE(hasNote(r, "FinalBurn Neo's layout for this game"));
+    }
+    {
+        nanotest::TempDir t("bmaparc");
+        const MapResult r =
+            build(arcadeEnv(t, {{kFbRemaps + "sf2.rmp", "input_libretro_device_p1 = \"517\"\n"}}), sf2, pad, cat());
+        auto m = rows(r, pad);
+        EXPECT_EQ("R1", m["btn-3"]);   // Modern: HP R1, HK R2
+        EXPECT_EQ("R2", m["btn-6"]);
+        EXPECT_EQ("L1", m["3x Punch"]);
+        EXPECT_EQ("L2", m["3x Kick"]);
+        ASSERT_GE(r.notes.size(), 2u);
+        EXPECT_EQ("From your remap file", r.notes[0]);
+        EXPECT_EQ("FinalBurn Neo's layout for this game", r.notes[1]);
+        EXPECT_TRUE(hasNote(r, "Game remap: sf2.rmp"));
+    }
+    {
+        nanotest::TempDir t("bmaparc");
+        const MapResult r =
+            build(arcadeEnv(t, {{kFbRemaps + "sf2.rmp", "input_libretro_device_p1 = \"261\"\n"}}), sf2, pad, cat());
+        auto m = rows(r, pad);
+        EXPECT_EQ("Y", m["btn-1"]);   // 6-Button Panel: the SF games as Classic
+        EXPECT_EQ("L1", m["btn-3"]);
+        EXPECT_EQ("R1", m["btn-6"]);
+    }
+}
+
+// Metal Slug 5's JAMMA PCB set under FinalBurn Neo: a Neo Geo panel (A-D, no macros: HW_NEOGEO
+// leaves the PCB sets out), Classic by default, and the NEOGEO mini pad through the button keys
+// NanoArcadeRemap writes for it (Modern is the same as Classic there).
+TEST(ButtonMapArcade, FbneoNeoGeoPcbSet) {
+    const PadModel pad = cube();
+    const Context ms5 = game("retroarch", "neogeo", "fbneo", "/storage/emulated/0/ROMs/neogeo/ms5pcb.zip");
+    {
+        nanotest::TempDir t("bmaparc");
+        const MapResult r = build(arcadeEnv(t, {}), ms5, pad, cat());
+        auto m = rows(r, pad);
+        EXPECT_EQ("neogeo", r.drawing);
+        EXPECT_EQ("B", m["btn-a"]);
+        EXPECT_EQ("A", m["btn-b"]);
+        EXPECT_EQ("Y", m["btn-c"]);
+        EXPECT_EQ("X", m["btn-d"]);
+        EXPECT_EQ(0u, m.count("AB"));
+    }
+    {
+        nanotest::TempDir t("bmaparc");
+        const MapResult r = build(arcadeEnv(t, {{kFbRemaps + "ms5pcb.rmp",
+                                                 "input_player1_btn_b = \"8\"\ninput_player1_btn_y = \"0\"\n"
+                                                 "input_player1_btn_a = \"9\"\ninput_player1_btn_x = \"1\"\n"}}),
+                                  ms5, pad, cat());
+        auto m = rows(r, pad);
+        EXPECT_EQ("neogeo", r.drawing);
+        EXPECT_EQ("Y", m["btn-a"]);
+        EXPECT_EQ("B", m["btn-b"]);
+        EXPECT_EQ("X", m["btn-c"]);
+        EXPECT_EQ("A", m["btn-d"]);
+    }
+}
+
+// King of Fighters '98 under FinalBurn Neo: the table replaces retropad.json's neogeo variant for a
+// game it has. Classic A-D on S, E, W, N with AB R1, CD L1, ABC R2, BCD L2; the Neo Geo's Select on
+// L3 and RetroArch's Select the coin; Modern is the NEOGEO mini pad; the 6-Button Panel W, N, L1, S
+// with AB on E.
+TEST(ButtonMapArcade, FbneoKof98DeviceTypes) {
+    const PadModel pad = cube();
+    const Context kof = game("retroarch", "neogeo", "fbneo", "/storage/emulated/0/ROMs/neogeo/kof98.zip");
+    {
+        nanotest::TempDir t("bmaparc");
+        const MapResult r = build(arcadeEnv(t, {}), kof, pad, cat());
+        auto m = rows(r, pad);
+        EXPECT_EQ("neogeo", r.drawing);
+        EXPECT_EQ("B", m["btn-a"]);
+        EXPECT_EQ("A", m["btn-b"]);
+        EXPECT_EQ("Y", m["btn-c"]);
+        EXPECT_EQ("X", m["btn-d"]);
+        EXPECT_EQ("R1", m["AB"]);
+        EXPECT_EQ("L1", m["CD"]);
+        EXPECT_EQ("R2", m["ABC"]);
+        EXPECT_EQ("L2", m["BCD"]);
+        EXPECT_EQ("L3", m["btn-select"]);
+        EXPECT_EQ("Select", m["Coin"]);
+        ASSERT_FALSE(r.notes.empty());
+        EXPECT_EQ("FinalBurn Neo's layout for this game", r.notes[0]);
+    }
+    {
+        nanotest::TempDir t("bmaparc");
+        const MapResult r =
+            build(arcadeEnv(t, {{kFbRemaps + "kof98.rmp", "input_libretro_device_p1 = \"517\"\n"}}), kof, pad, cat());
+        auto m = rows(r, pad);
+        EXPECT_EQ("Y", m["btn-a"]);
+        EXPECT_EQ("B", m["btn-b"]);
+        EXPECT_EQ("X", m["btn-c"]);
+        EXPECT_EQ("A", m["btn-d"]);
+        EXPECT_EQ("R2", m["AB"]);
+        EXPECT_EQ("R1", m["CD"]);
+    }
+    {
+        nanotest::TempDir t("bmaparc");
+        const MapResult r =
+            build(arcadeEnv(t, {{kFbRemaps + "kof98.rmp", "input_libretro_device_p1 = \"261\"\n"}}), kof, pad, cat());
+        auto m = rows(r, pad);
+        EXPECT_EQ("Y", m["btn-a"]);
+        EXPECT_EQ("X", m["btn-b"]);
+        EXPECT_EQ("L1", m["btn-c"]);
+        EXPECT_EQ("B", m["btn-d"]);
+        EXPECT_EQ("A", m["AB"]);
+    }
+    {
+        // A Neo Geo game the table lacks keeps retropad.json's variant.
+        nanotest::TempDir t("bmaparc");
+        const MapResult r = build(arcadeEnv(t, {}), game("retroarch", "neogeo", "fbneo", "/storage/emulated/0/ROMs/neogeo/kof99.zip"),
+                                  pad, cat());
+        auto m = rows(r, pad);
+        EXPECT_EQ("R1", m["AB"]);
+        EXPECT_EQ("B", m["btn-a"]);
+        ASSERT_FALSE(r.notes.empty());
+        EXPECT_EQ("Generic (game not in Thimsy's list)", r.notes[0]);
+    }
+}
+
+// OutRun and Robotron under FinalBurn Neo: the driving panel (phase 4) with the accelerator, brake and
+// gear on the triggers and R1, the wheel on the left stick and the d-pad's left and right; the twin
+// stick panel with the right stick.
+TEST(ButtonMapArcade, FbneoDrivingAndTwinStick) {
+    const PadModel pad = cube();
+    nanotest::TempDir t("bmaparc");
+    const ReaderEnv e = arcadeEnv(t, {});
+    MapResult r = build(e, game("retroarch", "arcade", "fbneo", "/storage/emulated/0/ROMs/arcade/outrun.zip"), pad, cat());
+    auto m = rows(r, pad);
+    EXPECT_EQ("driving", r.drawing);
+    EXPECT_EQ("R2", m["pedal-gas"]);
+    EXPECT_EQ("Accelerator", nameOf(r, "pedal-gas"));
+    EXPECT_EQ("L2", m["pedal-brake"]);
+    EXPECT_EQ("Brake", nameOf(r, "pedal-brake"));
+    EXPECT_EQ("R1", m["btn-gear"]);
+    EXPECT_EQ("Gear Shift", nameOf(r, "btn-gear"));
+    ASSERT_NE(nullptr, rowFor(r, "wheel"));
+    EXPECT_FALSE(rowFor(r, "wheel")->unbound());
+    EXPECT_EQ(nullptr, rowFor(r, "Steering"));
+    EXPECT_EQ(nullptr, rowFor(r, "dpad-up"));   // the wheel turns; up and down do nothing
+    ASSERT_GE(r.notes.size(), 2u);
+    EXPECT_EQ("Steering wheel", r.notes[1]);
+    r = build(e, game("retroarch", "arcade", "fbneo", "/storage/emulated/0/ROMs/arcade/robotron.zip"), pad, cat());
+    EXPECT_EQ("twinstick", r.drawing);
+    ASSERT_NE(nullptr, rowFor(r, "stick-r"));
+    EXPECT_FALSE(rowFor(r, "stick-r")->unbound());
+    EXPECT_EQ(nullptr, rowFor(r, "Fire Left / Right"));
+    EXPECT_EQ(nullptr, rowFor(r, "btn-1"));   // no buttons
+    EXPECT_NE(r.headerNotes.end(), std::find(r.headerNotes.begin(), r.headerNotes.end(), "Aim: right stick"));
+}
+
+// MAME's names (phase 3) on the drawing's buttons; OutRun's gear on button 3 and its pedals.
+TEST(ButtonMapArcade, MameNamesAndPedals) {
+    const PadModel pad = cube();
+    nanotest::TempDir t("bmaparc");
+    const ReaderEnv e = arcadeEnv(t, {{kArcCfg + "/MAME/MAME.opt", "mame_buttons_profiles = \"enabled\"\n"}});
+    MapResult r = build(e, game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/sf2.zip"), pad, cat());
+    // MAME's Jab / Strong / Fierce names, as the tables' CANON names them (one name per button in
+    // MAME and FinalBurn Neo: MAME's "Strong Punch" is the medium punch).
+    EXPECT_EQ("Weak Punch", nameOf(r, "btn-1"));
+    EXPECT_EQ("Medium Punch", nameOf(r, "btn-2"));
+    EXPECT_EQ("Strong Kick", nameOf(r, "btn-6"));
+    EXPECT_EQ("Y", rows(r, pad)["btn-1"]);
+    r = build(e, game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/outrun.zip"), pad, cat());
+    auto m = rows(r, pad);
+    EXPECT_EQ("driving", r.drawing);
+    EXPECT_EQ("Y", m["btn-gear"]);   // button 3, by its name
+    EXPECT_EQ("Gear Shift", nameOf(r, "btn-gear"));
+    EXPECT_EQ("R2", m["pedal-gas"]);   // MAME's pedals (extras)
+    EXPECT_EQ("Accelerate", nameOf(r, "pedal-gas"));
+    EXPECT_EQ("L2", m["pedal-brake"]);
+    EXPECT_EQ(0u, m.count("btn-4"));
+    // MAME 2003-Plus: MAME 0.289's names by set name (D5), with Capcom's Jab / Strong / Fierce, as the
+    // core itself names them in RetroArch's Controls menu (merge.py's CANON groups skip this table).
+    r = build(e, game("retroarch", "arcade", "mame2003_plus", "/storage/emulated/0/ROMs/arcade/sf2.zip"), pad, cat());
+    EXPECT_EQ("Jab Punch", nameOf(r, "btn-1"));
+    // A game without names keeps the drawing's.
+    r = build(e, game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/1942.zip"), pad, cat());
+    const Row* b1 = rowFor(r, "btn-1");
+    ASSERT_NE(nullptr, b1);
+    EXPECT_FALSE(b1->consoleName.empty());
+    EXPECT_NE("btn-1", b1->consoleName);
+}
+
+// "Made for an earlier version of this core": the installed core's size is not the table's
+// #soSize. Nothing when it is, or when Nano can't see the file.
+TEST(ButtonMapArcade, EarlierCoreNote) {
+    const PadModel pad = cube();
+    const Context sf2 = game("retroarch", "arcade", "fbneo", "/storage/emulated/0/ROMs/arcade/sf2.zip");
+    // /data/user/0/com.retroarch.aarch64/cores, as the readers' root lays out /data/user/0 (/data/data).
+    const std::string so = "/data/data/com.retroarch.aarch64/cores/fbneo_libretro_android.so";
+    {
+        nanotest::TempDir t("bmaparc");
+        const MapResult r = build(arcadeEnv(t, {}), sf2, pad, cat());
+        EXPECT_FALSE(hasNote(r, "Made for an earlier version of this core"));
+    }
+    for (const off_t size : {(off_t)76151456, (off_t)76151457}) {
+        nanotest::TempDir t("bmaparc");
+        const ReaderEnv e = arcadeEnv(t, {{so, ""}});
+        ASSERT_EQ(0, truncate((e.root + so).c_str(), size));   // sparse: no real bytes written
+        const MapResult r = build(e, sf2, pad, cat());
+        EXPECT_EQ(size != 76151456, hasNote(r, "Made for an earlier version of this core")) << size;
+        ASSERT_FALSE(r.notes.empty());
+        EXPECT_EQ("FinalBurn Neo's layout for this game", r.notes[0]);
+    }
+    // Thimsy's MAME names wrapper (a small file under the core's name): the note looks at the core it
+    // loads, cores/thimsy-real/, by the same name.
+    const Context sf2m = game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/sf2.zip");
+    const std::string cores = "/data/data/com.retroarch.aarch64/cores/";
+    for (const off_t size : {(off_t)256938184, (off_t)256938185}) {
+        nanotest::TempDir t("bmaparc");
+        const ReaderEnv e = arcadeEnv(t, {{cores + "mamearcade_libretro_android.so", std::string(4096, 'w')},
+                                          {cores + "thimsy-real/mamearcade_libretro_android.so", ""}});
+        ASSERT_EQ(0, truncate((e.root + cores + "thimsy-real/mamearcade_libretro_android.so").c_str(), size));
+        const MapResult r = build(e, sf2m, pad, cat());
+        EXPECT_EQ(size != 256938184, hasNote(r, "Made for an earlier version of this core")) << size;
+    }
+}
+
+// Every arcade term the build repo's merge.py counted (ps3xmb/buttonmap/arcade_terms.txt) is in
+// uiStrings(), so the panel translates it.
+TEST(ButtonMapArcade, ArcadeTermsAreTranslatable) {
+    std::ifstream in(nanoDir() + "/ps3xmb/buttonmap/arcade_terms.txt");
+    ASSERT_TRUE(in.good());
+    std::set<std::string> ui;
+    for (const char* s : uiStrings()) ui.insert(s);
+    std::string line;
+    int n = 0;
+    while (std::getline(in, line)) {
+        if (line.empty() || line[0] == '#') continue;
+        EXPECT_TRUE(ui.count(line)) << line;
+        n++;
+    }
+    EXPECT_GE(n, 40);
+}
+
+// ---- arcade phase 4: the class drawings, the header's notes, the coin hint, the service row ----
+
+namespace {
+
+bool hasHeader(const MapResult& r, const std::string& n) {
+    return std::find(r.headerNotes.begin(), r.headerNotes.end(), n) != r.headerNotes.end();
+}
+
+}  // namespace
+
+TEST(ButtonMapArcade, ClassDrawingsAndHeaderNotes) {
+    const PadModel pad = cube();
+    nanotest::TempDir t("bmaparc");
+    const ReaderEnv e = arcadeEnv(t, {{kArcCfg + "/MAME/MAME.opt", "mame_buttons_profiles = \"enabled\"\n"}});
+    auto mame = [&](const char* set) {
+        return build(e, game("retroarch", "arcade", "mamearcade", std::string("/storage/emulated/0/ROMs/arcade/") + set + ".zip"),
+                     pad, cat());
+    };
+    // Arkanoid: the spinner panel; the left stick and the d-pad's left and right turn it.
+    MapResult r = mame("arkanoid");
+    EXPECT_EQ("dial", r.drawing);
+    ASSERT_NE(nullptr, rowFor(r, "dial"));
+    EXPECT_FALSE(rowFor(r, "dial")->unbound());
+    EXPECT_EQ(nullptr, rowFor(r, "dpad-up"));
+    EXPECT_EQ("B", rows(r, pad)["btn-1"]);
+    EXPECT_TRUE(hasHeader(r, "Spinner: left stick"));
+    // Pac-Man: one button's panel (it has none) and its 4-way stick.
+    r = mame("pacman");
+    EXPECT_EQ("arcade1", r.drawing);
+    EXPECT_TRUE(hasHeader(r, "4-way stick"));
+    // Tekken 3: four buttons in two rows; Street Fighter II: six.
+    EXPECT_EQ("arcade4", mame("tekken3").drawing);
+    EXPECT_EQ("arcade6", mame("sf2").drawing);
+    EXPECT_EQ("arcade2", mame("1942").drawing);
+    // A mahjong game: the table only; the header, not the badge, says it needs a keyboard.
+    r = mame("mjsister");
+    EXPECT_EQ("", r.drawing);
+    EXPECT_TRUE(hasHeader(r, "Needs a keyboard"));
+    EXPECT_FALSE(hasNote(r, "Needs a keyboard"));
+    // No drawing, so every row is words: no anchor id ever shows as a name.
+    for (const auto& row : r.rows) {
+        EXPECT_TRUE(row.consoleId.empty()) << row.consoleId;
+        EXPECT_EQ(std::string::npos, row.consoleName.find("btn-")) << row.consoleName;
+        EXPECT_EQ(std::string::npos, row.consoleName.find("dpad")) << row.consoleName;
+        EXPECT_EQ(std::string::npos, row.consoleName.find("stick-")) << row.consoleName;
+    }
+    EXPECT_EQ("Select", rows(r, pad)["Coin"]);
+    EXPECT_EQ("B", rows(r, pad)["Button 1"]);
+    EXPECT_TRUE(hasHeader(r, "Insert a coin with Select, then press Start"));
+    // Operation Wolf under FinalBurn Neo: the light gun, aimed with the left stick.
+    r = build(e, game("retroarch", "arcade", "fbneo", "/storage/emulated/0/ROMs/arcade/opwolf.zip"), pad, cat());
+    EXPECT_EQ("lightgun", r.drawing);
+    ASSERT_NE(nullptr, rowFor(r, "gun"));
+    EXPECT_FALSE(rowFor(r, "gun")->unbound());
+    // Every row's anchor is on the drawing it shows (nothing falls back to an anchor id as a name).
+    for (const char* set : {"arkanoid", "pacman", "tekken3", "sf2", "outrun", "robotron", "kof98", "1942"}) {
+        const MapResult m = mame(set);
+        const Drawing* dr = cat().drawing(m.drawing);
+        ASSERT_NE(nullptr, dr) << set;
+        for (const auto& row : m.rows) {
+            if (row.consoleId.empty()) continue;
+            EXPECT_NE(nullptr, dr->find(row.consoleId.substr(0, row.consoleId.find(':')))) << set << " " << row.consoleId;
+            EXPECT_EQ(std::string::npos, row.consoleName.find("btn-")) << set << " " << row.consoleName;
+        }
+    }
+}
+
+// The coin hint through the pad's own labels; with two players the other pads' note (D8).
+TEST(ButtonMapArcade, CoinHintAndPlayersNote) {
+    const PadModel pad = cube();
+    nanotest::TempDir t("bmaparc");
+    ReaderEnv e = arcadeEnv(t, {});
+    const Context sf2 = game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/sf2.zip");
+    const std::string p2 = "Each pad is its own player; its Select and Start are that player's Coin and Start";
+    MapResult r = build(e, sf2, pad, cat());
+    EXPECT_TRUE(hasHeader(r, "Insert a coin with Select, then press Start"));
+    EXPECT_FALSE(hasHeader(r, p2));
+    e.players = 2;
+    r = build(e, sf2, pad, cat());
+    EXPECT_TRUE(hasHeader(r, p2));
+    // FinalBurn Neo's Neo Geo: RetroArch's Select is the coin (the panel's Select is the Neo Geo's own).
+    r = build(e, game("retroarch", "neogeo", "fbneo", "/storage/emulated/0/ROMs/neogeo/kof98.zip"), pad, cat());
+    EXPECT_TRUE(hasHeader(r, "Insert a coin with Select, then press Start"));
+    // A console core has none of it.
+    r = build(e, game("retroarch", "snes", "snes9x", "/storage/emulated/0/ROMs/snes/x.sfc"), pad, cat());
+    EXPECT_TRUE(r.headerNotes.empty());
+    // Translated in two parts: the pad's labels inside the sentence.
+    const Translator tr = [](const char* k) -> const char* {
+        if (!strcmp(k, "Insert a coin with %s, then press %s")) return "%2$s after %1$s";
+        if (!strcmp(k, "Select")) return "SEL";
+        return nullptr;
+    };
+    EXPECT_EQ("Start after SEL", translate("Insert a coin with Select, then press Start", tr));
+}
+
+// FinalBurn Neo's service menu: its Diagnostic Input option (default Hold Start), through the pad.
+TEST(ButtonMapArcade, FbneoServiceRow) {
+    const PadModel pad = cube();
+    const Context sf2 = game("retroarch", "arcade", "fbneo", "/storage/emulated/0/ROMs/arcade/sf2.zip");
+    {
+        nanotest::TempDir t("bmaparc");
+        EXPECT_EQ("Hold Start", hotkeys(build(arcadeEnv(t, {}), sf2, pad, cat()))["Service menu"]);
+    }
+    {
+        nanotest::TempDir t("bmaparc");
+        const ReaderEnv e =
+            arcadeEnv(t, {{kArcCfg + "/FinalBurn Neo/FinalBurn Neo.opt", "fbneo-diagnostic-input = \"Start + A + B\"\n"}});
+        EXPECT_EQ("Start + A + B", hotkeys(build(e, sf2, pad, cat()))["Service menu"]);
+    }
+    {
+        nanotest::TempDir t("bmaparc");
+        const ReaderEnv e = arcadeEnv(t, {{kArcCfg + "/FinalBurn Neo/FinalBurn Neo.opt", "fbneo-diagnostic-input = \"None\"\n"}});
+        EXPECT_EQ(0u, hotkeys(build(e, sf2, pad, cat())).count("Service menu"));
+    }
+    // MAME's service keys are keyboard keys: no row (open question 7).
+    nanotest::TempDir t("bmaparc");
+    const MapResult r = build(arcadeEnv(t, {}), game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/sf2.zip"),
+                              pad, cat());
+    EXPECT_EQ(0u, hotkeys(r).count("Service menu"));
+}
+
+// ---- arcade phase 5: whose remap, and MAME's own input settings ----
+
+// The badge says whether the remap file in effect is Thimsy's own (its record in the ownership
+// sidecar still matches) or the player's.
+TEST(ButtonMapArcade, OwnedOrPlayersRemapBadge) {
+    const PadModel pad = cube();
+    const std::string device = "/storage/emulated/0/RetroArch/config/remaps/FinalBurn Neo/kof98.rmp";
+    const std::string thimsy = "# Thimsy's arcade layout for kof98\ninput_libretro_device_p1 = \"517\"\n";
+    const Context kof = game("retroarch", "neogeo", "fbneo", "/storage/emulated/0/ROMs/neogeo/kof98.zip");
+    for (const bool edited : {false, true}) {
+        nanotest::TempDir t("bmaparc");
+        ReaderEnv e = arcadeEnv(t, {{kArcCfg + "/remaps/FinalBurn Neo/kof98.rmp",
+                                     edited ? thimsy + "input_player1_btn_b = \"8\"\n" : thimsy}});
+        std::string seenPath;
+        std::map<std::string, std::string> seenSettings;
+        e.ownedRemap = [&](const std::string& path, const std::string& text, const std::map<std::string, std::string>& settings) {
+            seenPath = path;
+            seenSettings = settings;
+            return text == thimsy;   // what the sidecar says (nanoarcade::ownsRemap), in NanoMenuButtonMap.cpp
+        };
+        const MapResult r = build(e, kof, pad, cat());
+        ASSERT_FALSE(r.notes.empty());
+        EXPECT_EQ(edited ? "From your remap file" : "Thimsy's layout for this game", r.notes[0]);
+        EXPECT_EQ(device, seenPath);
+        EXPECT_FALSE(seenSettings.empty());   // the RetroArch settings the check compares a re-save with
+        EXPECT_EQ("Y", rows(r, pad)["btn-a"]);   // the Modern device either way
+    }
+}
+
+namespace {
+
+const std::string kMameCfgDir = "/data/media/0/RetroArch/saves/MAME/mame/cfg/";
+
+std::string mameCfg(const std::string& system, std::initializer_list<std::pair<int, int>> buttons) {
+    std::string ports;
+    for (const auto& kj : buttons)
+        ports += "<port tag=\":IN1\" type=\"P1_BUTTON" + std::to_string(kj.first) + "\" mask=\"1\" defvalue=\"0\">"
+                 "<newseq type=\"standard\">JOYCODE_1_BUTTON" + std::to_string(kj.second) + "</newseq></port>\n";
+    return "<?xml version=\"1.0\"?>\n<mameconfig version=\"10\">\n<system name=\"" + system + "\">\n<input>\n" + ports +
+           "</input>\n</system>\n</mameconfig>\n";
+}
+
+}  // namespace
+
+// MAME's cfg/<set>.cfg (the owner's "MAME has a controller config for each game"): each P1 button's
+// joystick button through the layout in effect, profile off or on, the Neo Geo profile and layout B.
+TEST(ButtonMapArcade, MameCfgOverTheLayout) {
+    const PadModel pad = cube();
+    const std::string on = "mame_buttons_profiles = \"enabled\"\n";
+    auto mame = [&](const std::map<std::string, std::string>& files, const char* set) {
+        nanotest::TempDir t("bmaparc");
+        return build(arcadeEnv(t, files), game("retroarch", "arcade", "mamearcade",
+                                               std::string("/storage/emulated/0/ROMs/arcade/") + set + ".zip"),
+                     pad, cat());
+    };
+    const std::string swap13 = mameCfg("sf2", {{1, 3}, {3, 1}});
+    MapResult r = mame({{kMameCfgDir + "sf2.cfg", swap13}}, "sf2");   // profiles off: button 3 is Y
+    EXPECT_EQ("Y", rows(r, pad)["btn-1"]);
+    EXPECT_EQ("B", rows(r, pad)["btn-3"]);
+    ASSERT_FALSE(r.notes.empty());
+    EXPECT_EQ("MAME input settings: sf2.cfg", r.notes[0]);
+    EXPECT_TRUE(hasNote(r, "Button profiles off (core option)"));
+    r = mame({{kArcCfg + "/MAME/MAME.opt", on}, {kMameCfgDir + "sf2.cfg", swap13}}, "sf2");   // on: button 3 is L
+    EXPECT_EQ("L1", rows(r, pad)["btn-1"]);
+    EXPECT_EQ("Y", rows(r, pad)["btn-3"]);
+    r = mame({{kArcCfg + "/MAME/MAME.opt", on}, {kMameCfgDir + "kof98.cfg", mameCfg("kof98", {{1, 2}, {2, 1}})}}, "kof98");
+    EXPECT_EQ("B", rows(r, pad)["btn-a"]);   // the Neo Geo profile: joystick button 2 is B
+    EXPECT_EQ("Y", rows(r, pad)["btn-b"]);
+    r = mame({{kArcCfg + "/MAME/MAME.opt", on}, {kMameCfgDir + "samsho2.cfg", mameCfg("samsho2", {{1, 3}})}}, "samsho2");
+    EXPECT_EQ("B", rows(r, pad)["btn-a"]);   // layout B: joystick button 3 is B
+    // default.cfg when the game has none.
+    r = mame({{kMameCfgDir + "default.cfg", mameCfg("default", {{1, 2}, {2, 1}})}}, "sf2");
+    EXPECT_EQ("A", rows(r, pad)["btn-1"]);
+    ASSERT_FALSE(r.notes.empty());
+    EXPECT_EQ("MAME input settings: default.cfg", r.notes[0]);
+    // A cfg that sets nothing new, a malformed one, one over 256 KB: the layout as it was, no note.
+    for (const std::string& bad : {mameCfg("sf2", {{1, 1}}), swap13.substr(0, swap13.size() / 2),
+                                   swap13 + "<!--" + std::string(256u << 10, 'x') + "-->"}) {
+        r = mame({{kMameCfgDir + "sf2.cfg", bad}}, "sf2");
+        EXPECT_EQ("B", rows(r, pad)["btn-1"]);
+        ASSERT_FALSE(r.notes.empty());
+        EXPECT_EQ("Button profiles off (core option)", r.notes[0]);
+    }
+    // savefile_directory and the sort settings say where the cfg folder is.
+    r = mame({{kArcCfg + "/MAME/sf2.cfg", "savefile_directory = \"/storage/emulated/0/saves2\"\nsort_savefiles_enable = \"false\"\n"},
+              {"/data/media/0/saves2/mame/cfg/sf2.cfg", swap13}}, "sf2");
+    EXPECT_EQ("Y", rows(r, pad)["btn-1"]);
+    r = mame({{kArcCfg + "/MAME/sf2.cfg", "sort_savefiles_by_content_enable = \"true\"\n"},
+              {"/data/media/0/RetroArch/saves/arcade/MAME/mame/cfg/sf2.cfg", swap13}}, "sf2");
+    EXPECT_EQ("Y", rows(r, pad)["btn-1"]);
+    r = mame({{kArcCfg + "/MAME/sf2.cfg", "sort_savefiles_by_content_enable = \"true\"\n"},
+              {kMameCfgDir + "sf2.cfg", swap13}}, "sf2");   // not where RetroArch would look
+    EXPECT_EQ("B", rows(r, pad)["btn-1"]);
+}
+
+// default.cfg holds MAME's input changes for every game: one to a button the game lacks (button 3 for
+// 1942, which has 2) puts no "Button 3" on the pad and leaves the game's button 1 where it is.
+TEST(ButtonMapArcade, MameDefaultCfgButtonTheGameLacks) {
+    const PadModel pad = cube();
+    nanotest::TempDir t("bmaparc");
+    const Context g1942 = game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/1942.zip");
+    MapResult r = build(arcadeEnv(t, {{kMameCfgDir + "default.cfg", mameCfg("default", {{3, 1}})}}), g1942, pad, cat());
+    auto m = rows(r, pad);
+    EXPECT_EQ("B", m["btn-1"]);
+    EXPECT_NE("B", m["btn-3"]);
+    ASSERT_FALSE(r.notes.empty());
+    EXPECT_EQ("Button profiles off (core option)", r.notes[0]);   // nothing changed: no MAME settings note
+    EXPECT_FALSE(hasNote(r, "MAME input settings: default.cfg"));
+    // Its own button 2 to joystick button 1 still moves.
+    nanotest::TempDir t2("bmaparc");
+    r = build(arcadeEnv(t2, {{kMameCfgDir + "default.cfg", mameCfg("default", {{3, 1}, {2, 1}})}}), g1942, pad, cat());
+    m = rows(r, pad);
+    EXPECT_EQ("B", m["btn-2"]);
+    ASSERT_FALSE(r.notes.empty());
+    EXPECT_EQ("MAME input settings: default.cfg", r.notes[0]);
+}
+
+// The player's own device type from an override (Thimsy's Auto remap gives way to it,
+// NanoArcadeRemap.h): the map is that device's, and the badge names the override first.
+TEST(ButtonMapArcade, DeviceTypeFromAnOverride) {
+    const PadModel pad = cube();
+    nanotest::TempDir t("bmaparc");
+    const ReaderEnv e = arcadeEnv(t, {{kArcCfg + "/MAME 2003-Plus/MAME 2003-Plus.cfg", "input_libretro_device_p1 = \"769\"\n"}});
+    const MapResult r = build(e, game("retroarch", "arcade", "mame2003_plus", "/storage/emulated/0/ROMs/arcade/sf2.zip"), pad, cat());
+    auto m = rows(r, pad);
+    EXPECT_EQ("Y", m["btn-1"]);   // the 6-Button device, as from a remap
+    EXPECT_EQ("R1", m["btn-6"]);
+    ASSERT_GE(r.notes.size(), 2u);
+    EXPECT_EQ("Core override: MAME 2003-Plus.cfg", r.notes[0]);
+    EXPECT_EQ("Per-game layout", r.notes[1]);
+    int count = 0;
+    for (const auto& n : r.notes) count += n == "Core override: MAME 2003-Plus.cfg";
+    EXPECT_EQ(1, count);
+    // An override that sets something else: its note where it was, the badge the table's.
+    nanotest::TempDir t2("bmaparc");
+    const MapResult r2 = build(arcadeEnv(t2, {{kArcCfg + "/MAME 2003-Plus/MAME 2003-Plus.cfg", "input_turbo_period = \"4\"\n"}}),
+                               game("retroarch", "arcade", "mame2003_plus", "/storage/emulated/0/ROMs/arcade/sf2.zip"), pad, cat());
+    ASSERT_FALSE(r2.notes.empty());
+    EXPECT_EQ("Per-game layout", r2.notes[0]);
+    EXPECT_EQ("B", rows(r2, pad)["btn-1"]);
+}
+
+// ---- build 44, plan §15.6: names beyond the core's own ----
+
+namespace {
+
+bool hasHeaderNote(const MapResult& r, const std::string& n) {
+    return std::find(r.headerNotes.begin(), r.headerNotes.end(), n) != r.headerNotes.end();
+}
+
+}  // namespace
+
+// FinalBurn Neo's names for a reviewed Capcom set under MAME and MAME 2003-Plus: mame.tsv holds only
+// the mark, the names come from fbneo.tsv beside it, on MAME's own layout, and the header says so.
+TEST(ButtonMapArcade, NamesFromFinalBurnNeo) {
+    const PadModel pad = cube();
+    nanotest::TempDir t("bmaparc");
+    const ReaderEnv e = arcadeEnv(t, {{kArcCfg + "/MAME/MAME.opt", "mame_buttons_profiles = \"enabled\"\n"}});
+    MapResult r = build(e, game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/ssf2t.zip"), pad, cat());
+    EXPECT_EQ("Weak Punch", nameOf(r, "btn-1"));
+    EXPECT_EQ("Strong Kick", nameOf(r, "btn-6"));
+    auto m = rows(r, pad);
+    EXPECT_EQ("Y", m["btn-1"]);    // MAME's sf6 profile: the punches on Y X L1, the kicks on B A R1
+    EXPECT_EQ("R1", m["btn-6"]);
+    EXPECT_TRUE(hasHeaderNote(r, "Button names from FinalBurn Neo"));
+    ASSERT_FALSE(r.notes.empty());
+    EXPECT_EQ("MAME button profile", r.notes[0]);   // the layout is still MAME's
+    // MAME 2003-Plus: Final Fight's Attack / Jump / Special on its own device table.
+    r = build(e, game("retroarch", "arcade", "mame2003_plus", "/storage/emulated/0/ROMs/arcade/ffight.zip"), pad, cat());
+    EXPECT_EQ("Attack", nameOf(r, "btn-1"));
+    EXPECT_EQ("Special", nameOf(r, "btn-3"));
+    EXPECT_EQ("B", rows(r, pad)["btn-1"]);
+    EXPECT_TRUE(hasHeaderNote(r, "Button names from FinalBurn Neo"));
+    // FinalBurn Neo's own core: its names, no note.
+    r = build(e, game("retroarch", "arcade", "fbneo", "/storage/emulated/0/ROMs/arcade/ssf2t.zip"), pad, cat());
+    EXPECT_EQ("Weak Punch", nameOf(r, "btn-1"));
+    EXPECT_FALSE(hasHeaderNote(r, "Button names from FinalBurn Neo"));
+    // Without fbneo.tsv beside the table: MAME's layout, the drawing's own names, no note.
+    nanotest::TempDir t2("bmaparc");
+    ReaderEnv bare = arcadeEnv(t2, {{kArcCfg + "/MAME/MAME.opt", "mame_buttons_profiles = \"enabled\"\n"}});
+    bare.arcadeDir = realDir(t2) + "/arcade";
+    mkdir(bare.arcadeDir.c_str(), 0755);
+    {
+        std::ifstream in(nanotest::fixture("buttonmap/arcade/mame.tsv"), std::ios::binary);
+        std::ofstream(bare.arcadeDir + "/mame.tsv", std::ios::binary) << in.rdbuf();
+    }
+    r = build(bare, game("retroarch", "arcade", "mamearcade", "/storage/emulated/0/ROMs/arcade/ssf2t.zip"), pad, cat());
+    EXPECT_NE("Weak Punch", nameOf(r, "btn-1"));
+    EXPECT_EQ("Y", rows(r, pad)["btn-1"]);
+    EXPECT_FALSE(hasHeaderNote(r, "Button names from FinalBurn Neo"));
+}
+
+// Thimsy's own names (thimsy_names.tsv in the build repo) on Metal Slug in each core, on each core's
+// own positions for the Neo Geo's A, B and C, with the header's note.
+TEST(ButtonMapArcade, ThimsysNamesInEachCore) {
+    const PadModel pad = cube();
+    struct Case {
+        const char* core;
+        const char* opt;
+        const char *shoot, *jump, *grenade;
+    } cases[] = {
+        {"mamearcade", "enabled", "Y", "B", "X"},    // MAME's profile: the NEOGEO mini pad
+        {"mamearcade", "disabled", "B", "A", "Y"},
+        {"fbneo", "", "B", "A", "Y"},                // FinalBurn Neo's Classic (no .rmp)
+        {"mame2003_plus", "", "B", "A", "Y"},
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(std::string(c.core) + " " + c.opt);
+        nanotest::TempDir t("bmaparc");
+        std::map<std::string, std::string> files;
+        if (*c.opt) files[kArcCfg + "/MAME/MAME.opt"] = std::string("mame_buttons_profiles = \"") + c.opt + "\"\n";
+        const MapResult r = build(arcadeEnv(t, files), game("retroarch", std::string(c.core) == "fbneo" ? "neogeo" : "arcade", c.core, "/storage/emulated/0/ROMs/neogeo/mslug.zip"),
+                                  pad, cat());
+        auto m = rows(r, pad);
+        EXPECT_EQ("neogeo", r.drawing);
+        EXPECT_EQ("Shoot", nameOf(r, "btn-a"));
+        EXPECT_EQ("Jump", nameOf(r, "btn-b"));
+        EXPECT_EQ("Grenade", nameOf(r, "btn-c"));
+        EXPECT_EQ(c.shoot, m["btn-a"]);
+        EXPECT_EQ(c.jump, m["btn-b"]);
+        EXPECT_EQ(c.grenade, m["btn-c"]);
+        EXPECT_TRUE(hasHeaderNote(r, "Button names written by Thimsy"));
+        EXPECT_FALSE(hasHeaderNote(r, "Button names from FinalBurn Neo"));
+    }
+    // FinalBurn Neo's Modern device: A on Y, as the NEOGEO mini pad.
+    nanotest::TempDir t("bmaparc");
+    const MapResult r = build(arcadeEnv(t, {{kFbRemaps + "mslug.rmp", "input_libretro_device_p1 = \"517\"\n"}}),
+                              game("retroarch", "neogeo", "fbneo", "/storage/emulated/0/ROMs/neogeo/mslug.zip"), pad, cat());
+    EXPECT_EQ("Y", rows(r, pad)["btn-a"]);
+    EXPECT_EQ("Shoot", nameOf(r, "btn-a"));
 }

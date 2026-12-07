@@ -1,0 +1,327 @@
+// What a scrape asks the service for, and which games wait (NanoScrapePlan.h): no request for art
+// already there when the game's metadata is there too, a lookup for the metadata alone when it is
+// missing, and a game the service did not know, or extra media it did not have, waits 24 hours
+// unless Overwrite or Scrape This Game asks. And the scrape service's wakelock.
+
+#include <gtest/gtest.h>
+
+#include "NanoScrapePlan.h"
+
+using namespace android::nanoscraper;
+
+namespace {
+constexpr long long kNow = 1800000000LL;
+constexpr long long kDay = 24 * 3600;
+constexpr long long kHour = 3600;
+
+LookupAsk ask(const char* by = "screenscraper", const char* query = "", int plat = 4,
+              const char* file = "1048576-1700000000") {
+    LookupAsk a;
+    a.by = by; a.query = query; a.plat = plat; a.file = file;
+    return a;
+}
+
+NotFoundNote note(long long at, const LookupAsk& a = ask()) {
+    NotFoundNote n;
+    n.at = at; n.ask = a;
+    return n;
+}
+}  // namespace
+
+TEST(ScrapePlan, ArtAlreadyThereIsNotAskedFor) {
+    // Cover and fan art both at their ES-DE names, no extra media asked for: no request.
+    ScrapePlan p = planScrape(true, true, true, true, true, false, 0, false);
+    EXPECT_FALSE(p.box);
+    EXPECT_FALSE(p.fan);
+    EXPECT_FALSE(p.lookup);
+    // Only the cover is there: the lookup fetches the fan art alone.
+    p = planScrape(true, true, true, true, false, false, 0, false);
+    EXPECT_FALSE(p.box);
+    EXPECT_TRUE(p.fan);
+    EXPECT_TRUE(p.lookup);
+    // Only the fan art is there.
+    p = planScrape(true, true, false, true, true, false, 0, false);
+    EXPECT_TRUE(p.box);
+    EXPECT_FALSE(p.fan);
+    EXPECT_TRUE(p.lookup);
+    // Neither is there: both, as before.
+    p = planScrape(true, true, false, true, false, false, 0, false);
+    EXPECT_TRUE(p.box);
+    EXPECT_TRUE(p.fan);
+    EXPECT_TRUE(p.lookup);
+}
+
+TEST(ScrapePlan, OnlyThePartsTheScrapeWantsCount) {
+    // Fan art off: a cover there is all it wants.
+    ScrapePlan p = planScrape(true, true, true, false, false, false, 0, false);
+    EXPECT_FALSE(p.lookup);
+    // Boxart off: a fan art there is all it wants.
+    p = planScrape(true, false, false, true, true, false, 0, false);
+    EXPECT_FALSE(p.lookup);
+    // Fan art off, the cover missing: the cover alone.
+    p = planScrape(true, true, false, false, true, false, 0, false);
+    EXPECT_TRUE(p.box);
+    EXPECT_FALSE(p.fan);
+    EXPECT_TRUE(p.lookup);
+}
+
+TEST(ScrapePlan, ExtraMediaStillMissingNeedsTheLookup) {
+    // Art there, a manual missing: the lookup goes on for the manual, without the art.
+    ScrapePlan p = planScrape(true, true, true, true, true, true, 1, false);
+    EXPECT_FALSE(p.box);
+    EXPECT_FALSE(p.fan);
+    EXPECT_TRUE(p.lookup);
+    // Art there and every extra medium too: no request.
+    p = planScrape(true, true, true, true, true, true, 0, false);
+    EXPECT_FALSE(p.lookup);
+    // A game whose art the index lists (cover and fan art not asked for): extras alone, as before.
+    p = planScrape(true, false, false, false, false, true, 2, false);
+    EXPECT_TRUE(p.lookup);
+    p = planScrape(true, false, false, false, false, true, 0, false);
+    EXPECT_FALSE(p.lookup);
+}
+
+TEST(ScrapePlan, OverwriteAsksForEverythingAsBefore) {
+    for (bool haveBox : {false, true})
+        for (bool haveFan : {false, true}) {
+            const ScrapePlan p = planScrape(false, true, haveBox, true, haveFan, false, 0, false);
+            EXPECT_TRUE(p.box);
+            EXPECT_TRUE(p.fan);
+            EXPECT_TRUE(p.lookup);
+        }
+    const ScrapePlan p = planScrape(false, true, true, false, false, true, 0, false);
+    EXPECT_TRUE(p.box);
+    EXPECT_TRUE(p.lookup);
+}
+
+TEST(ScrapePlan, AJobAskingForNothingGoesOnAsBefore) {
+    // scrapeRom answers it without a request ("Scraping disabled").
+    EXPECT_TRUE(planScrape(true, false, false, false, false, false, 0, false).lookup);
+    EXPECT_TRUE(planScrape(false, false, false, false, false, false, 0, false).lookup);
+}
+
+TEST(ScrapePlan, OnlyARealNotFoundIsRemembered) {
+    EXPECT_TRUE(rememberNotFound(true, false, false));
+    EXPECT_FALSE(rememberNotFound(true, true, false));    // a network, quota or server error
+    EXPECT_FALSE(rememberNotFound(true, false, true));    // a cancel
+    EXPECT_FALSE(rememberNotFound(false, false, false));  // matched, or a request this game could not make
+    EXPECT_FALSE(rememberNotFound(false, true, false));
+}
+
+TEST(ScrapePlan, ANotFoundGameWaits24Hours) {
+    EXPECT_EQ(kScrapeRecheckSecs, kDay);
+    EXPECT_TRUE(notFoundWaits(false, false, note(kNow - 1), ask(), kNow));
+    EXPECT_TRUE(notFoundWaits(false, false, note(kNow - 23 * kHour), ask(), kNow));
+    EXPECT_TRUE(notFoundWaits(false, false, note(kNow - kDay + 1), ask(), kNow));
+    EXPECT_TRUE(notFoundWaits(false, false, note(kNow), ask(), kNow));
+    EXPECT_FALSE(notFoundWaits(false, false, note(kNow - kDay), ask(), kNow));
+    EXPECT_FALSE(notFoundWaits(false, false, note(kNow - 2 * kDay), ask(), kNow));
+    EXPECT_FALSE(notFoundWaits(false, false, note(kNow - 29 * kDay), ask(), kNow));   // build 43 still waited
+    EXPECT_FALSE(notFoundWaits(false, false, NotFoundNote(), ask(), kNow));   // never answered "not found"
+    // TheGamesDB follows the same rules.
+    EXPECT_TRUE(notFoundWaits(false, false, note(kNow - kHour, ask("thegamesdb", "", 6)), ask("thegamesdb", "", 6), kNow));
+}
+
+TEST(ScrapePlan, MissingExtraMediaWaits24Hours) {
+    EXPECT_TRUE(extrasMissingWaits(false, false, kNow - kHour, kNow));
+    EXPECT_TRUE(extrasMissingWaits(false, false, kNow - kDay + 1, kNow));
+    EXPECT_FALSE(extrasMissingWaits(false, false, kNow - kDay, kNow));
+    EXPECT_FALSE(extrasMissingWaits(false, false, kNow - 29 * kDay, kNow));
+    EXPECT_FALSE(extrasMissingWaits(false, false, 0, kNow));              // never asked
+    EXPECT_FALSE(extrasMissingWaits(false, false, kNow + kHour, kNow));   // a clock set back
+    EXPECT_FALSE(extrasMissingWaits(true, false, kNow - kHour, kNow));    // Overwrite
+    EXPECT_FALSE(extrasMissingWaits(false, true, kNow - kHour, kNow));    // Scrape This Game
+}
+
+TEST(ScrapePlan, TheScrapeServiceStaysAwake) {
+    // A timed lock: 60 s in nanoseconds, so it lapses on its own after a crash.
+    EXPECT_EQ(scrapeWakeLockLine(), std::string("nano_scrape 60000000000"));
+    EXPECT_LT(kScrapeWakeRearmMs * 2, kScrapeWakeLockMs);   // armed again well before it lapses
+    EXPECT_TRUE(scrapeWakeRearm(0, 5));                       // the first time
+    EXPECT_FALSE(scrapeWakeRearm(1000, 1000 + kScrapeWakeRearmMs - 1));
+    EXPECT_TRUE(scrapeWakeRearm(1000, 1000 + kScrapeWakeRearmMs));
+    EXPECT_TRUE(scrapeWakeRearm(1000, 500));                  // a clock that went back
+}
+
+TEST(ScrapePlan, OverwriteAndScrapeThisGameAskAgain) {
+    EXPECT_FALSE(notFoundWaits(true, false, note(kNow - kHour), ask(), kNow));
+    EXPECT_FALSE(notFoundWaits(false, true, note(kNow - kHour), ask(), kNow));
+    EXPECT_FALSE(notFoundWaits(true, true, note(kNow - kHour), ask(), kNow));
+}
+
+TEST(ScrapePlan, AnotherServiceOrSearchNameAsksAgain) {
+    // TheGamesDB after ScreenScraper did not know it, or a title typed since (Rename / Edit Title).
+    EXPECT_FALSE(notFoundWaits(false, false, note(kNow - kHour), ask("thegamesdb"), kNow));
+    EXPECT_FALSE(notFoundWaits(false, false, note(kNow - kHour), ask("screenscraper", "Super Game"), kNow));
+    EXPECT_FALSE(notFoundWaits(false, false, note(kNow - kHour, ask("screenscraper", "Super Game")), ask(), kNow));
+}
+
+TEST(ScrapePlan, AnotherPlatformOrFileAsksAgain) {
+    // The system's platform set again (Scrape Platform), or another dump at the same name.
+    EXPECT_FALSE(notFoundWaits(false, false, note(kNow - kHour), ask("screenscraper", "", 3), kNow));
+    EXPECT_FALSE(notFoundWaits(false, false, note(kNow - kHour), ask("screenscraper", "", 4, "1048576-1700000500"), kNow));
+    EXPECT_FALSE(notFoundWaits(false, false, note(kNow - kHour), ask("screenscraper", "", 4, "2097152-1700000000"), kNow));
+    EXPECT_TRUE(sameAsk(ask(), ask()));
+    EXPECT_FALSE(sameAsk(ask(), ask("screenscraper", "", 0)));
+}
+
+TEST(ScrapePlan, AClockSetBackAsksAgain) {
+    EXPECT_FALSE(notFoundWaits(false, false, note(kNow + kDay), ask(), kNow));
+}
+
+TEST(ScrapePlan, AMatchClearsTheNotFoundNote) {
+    NotFoundNote n = note(kNow - kHour);
+    // No lookup, or a failure: the note stays.
+    noteLookup(&n, NotFoundNote(), false);
+    EXPECT_EQ(n.at, kNow - kHour);
+    EXPECT_EQ(n.ask.by, std::string("screenscraper"));
+    // A new "not found" replaces it.
+    noteLookup(&n, note(kNow, ask("thegamesdb", "Other", 6)), false);
+    EXPECT_EQ(n.at, kNow);
+    EXPECT_EQ(n.ask.by, std::string("thegamesdb"));
+    EXPECT_EQ(n.ask.query, std::string("Other"));
+    EXPECT_EQ(n.ask.plat, 6);
+    // A match clears it, also one with no title (only names of other regions).
+    noteLookup(&n, NotFoundNote(), true);
+    EXPECT_EQ(n.at, 0);
+    EXPECT_TRUE(n.ask.by.empty());
+    EXPECT_TRUE(n.ask.query.empty());
+    EXPECT_TRUE(n.ask.file.empty());
+    EXPECT_FALSE(notFoundWaits(false, false, n, ask(), kNow));
+}
+
+TEST(ScrapePlan, KeptArtJoinsTheEntry) {
+    // A fresh entry gets the kept cover and fan art.
+    std::string box, fan;
+    int kept = 0;
+    mergeKeptArt(&box, &fan, &kept, "/c/covers/a.png", "/c/fanart/a.jpg", 3);
+    EXPECT_EQ(box, std::string("/c/covers/a.png"));
+    EXPECT_EQ(fan, std::string("/c/fanart/a.jpg"));
+    EXPECT_EQ(kept, 3);
+    // Only a cover found: the entry's fan art (a scraped one, not kept) stays as it is.
+    box = "/cache/a-box.png"; fan = "/cache/a-fan.jpg"; kept = 0;
+    mergeKeptArt(&box, &fan, &kept, "/c/covers/a.png", "", 1);
+    EXPECT_EQ(box, std::string("/c/covers/a.png"));
+    EXPECT_EQ(fan, std::string("/cache/a-fan.jpg"));
+    EXPECT_EQ(kept, 1);
+    // Only a fan art found: the kept cover stays kept.
+    mergeKeptArt(&box, &fan, &kept, "", "/c/fanart/a.jpg", 2);
+    EXPECT_EQ(box, std::string("/c/covers/a.png"));
+    EXPECT_EQ(fan, std::string("/c/fanart/a.jpg"));
+    EXPECT_EQ(kept, 3);
+    // Nothing found (a "not found" result): nothing changes, nothing is wiped.
+    mergeKeptArt(&box, &fan, &kept, "", "", 0);
+    EXPECT_EQ(box, std::string("/c/covers/a.png"));
+    EXPECT_EQ(fan, std::string("/c/fanart/a.jpg"));
+    EXPECT_EQ(kept, 3);
+}
+
+TEST(ScrapePlan, AGameWithoutMetadataIsLookedUp) {
+    // Cover and fan art there, the metadata missing: a lookup for the metadata alone, no download.
+    ScrapePlan p = planScrape(true, true, true, true, true, false, 0, true);
+    EXPECT_FALSE(p.box);
+    EXPECT_FALSE(p.fan);
+    EXPECT_TRUE(p.meta);
+    EXPECT_TRUE(p.lookup);
+    // The same with its metadata there: no request.
+    p = planScrape(true, true, true, true, true, false, 0, false);
+    EXPECT_FALSE(p.meta);
+    EXPECT_FALSE(p.lookup);
+    // Art the index lists (cover and fan art not asked for), no extra media: the metadata alone.
+    p = planScrape(true, false, false, false, false, false, 0, true);
+    EXPECT_FALSE(p.box);
+    EXPECT_FALSE(p.fan);
+    EXPECT_TRUE(p.meta);
+    EXPECT_TRUE(p.lookup);
+    // Every extra medium there too: still looked up for the metadata.
+    p = planScrape(true, false, false, false, false, true, 0, true);
+    EXPECT_TRUE(p.meta);
+    EXPECT_TRUE(p.lookup);
+    // A part still missing: the lookup fetches it and brings the metadata as any lookup does.
+    p = planScrape(true, true, true, true, false, false, 0, true);
+    EXPECT_FALSE(p.box);
+    EXPECT_TRUE(p.fan);
+    EXPECT_FALSE(p.meta);
+    EXPECT_TRUE(p.lookup);
+    p = planScrape(true, true, true, true, true, true, 1, true);
+    EXPECT_FALSE(p.box);
+    EXPECT_FALSE(p.fan);
+    EXPECT_TRUE(p.meta);
+    EXPECT_TRUE(p.lookup);
+}
+
+TEST(ScrapePlan, OverwriteIgnoresMissingMetadata) {
+    // Overwrite asks for everything as before; needMeta adds nothing.
+    for (bool needMeta : {false, true}) {
+        ScrapePlan p = planScrape(false, true, true, true, true, false, 0, needMeta);
+        EXPECT_TRUE(p.box);
+        EXPECT_TRUE(p.fan);
+        EXPECT_FALSE(p.meta);
+        EXPECT_TRUE(p.lookup);
+        p = planScrape(false, false, false, false, false, false, 0, needMeta);
+        EXPECT_FALSE(p.meta);
+        EXPECT_TRUE(p.lookup);   // asks for nothing: scrapeRom answers it without a request
+    }
+    EXPECT_FALSE(metadataMissing(true, true, false, false, false));
+}
+
+TEST(ScrapePlan, WhatCountsAsMetadata) {
+    EXPECT_FALSE(metaValue(""));
+    EXPECT_FALSE(metaValue("unknown"));   // ES-DE's "not set" for genre, players, developer, publisher
+    EXPECT_FALSE(metaValue("Unknown"));
+    EXPECT_FALSE(metaValue("0"));         // ES-DE's "not set" rating
+    EXPECT_FALSE(metaValue("0.0"));
+    EXPECT_TRUE(metaValue("0.8"));
+    EXPECT_TRUE(metaValue("1-2"));
+    EXPECT_TRUE(metaValue("Unknown Soldier"));
+    EXPECT_TRUE(metaValue("A platform game."));
+    const std::string none;
+    // No field at all (only a title, which is not passed): missing.
+    EXPECT_FALSE(hasMetadata(none, none, none, none, none, none, none));
+    EXPECT_FALSE(hasMetadata(none, "unknown", "unknown", "0", none, "unknown", "unknown"));
+    // Any one field is metadata.
+    EXPECT_TRUE(hasMetadata("A platform game.", none, none, none, none, none, none));
+    EXPECT_TRUE(hasMetadata(none, "Platform", none, none, none, none, none));
+    EXPECT_TRUE(hasMetadata(none, none, "1", none, none, none, none));
+    EXPECT_TRUE(hasMetadata(none, none, none, "16/20", none, none, none));
+    EXPECT_TRUE(hasMetadata(none, none, none, none, "1991-11-21", none, none));
+    EXPECT_TRUE(hasMetadata(none, none, none, none, none, "Nintendo EAD", none));
+    EXPECT_TRUE(hasMetadata(none, none, none, none, none, none, "Nintendo"));
+}
+
+TEST(ScrapePlan, MetadataCountsWhereverItIs) {
+    // Overwrite off, the scrape asks for something.
+    EXPECT_TRUE(metadataMissing(false, true, false, false, false));    // nowhere
+    EXPECT_FALSE(metadataMissing(false, true, false, true, false));    // in Nano's index entry
+    EXPECT_FALSE(metadataMissing(false, true, false, false, true));    // in the ES-DE gamelist (adopted as it is)
+    EXPECT_FALSE(metadataMissing(false, true, true, false, false));    // a lookup wrote the entry, with no text
+    EXPECT_FALSE(metadataMissing(false, false, false, false, false));  // Boxart, Fan Art and extra media off
+    EXPECT_TRUE(lookedUp("screenscraper"));
+    EXPECT_TRUE(lookedUp("thegamesdb"));
+    EXPECT_FALSE(lookedUp(""));         // only kept art, or a "not found"
+    EXPECT_FALSE(lookedUp("manual"));   // a cover picked by hand
+}
+
+TEST(ScrapePlan, KeptArtJoinsAfterAFailedMetadataLookup) {
+    // Cover and fan art kept, only the metadata asked: a "not found" still adds both to the index.
+    EXPECT_EQ(keptArtAfterFailure(false, false, 3), 3);
+    EXPECT_EQ(keptArtAfterFailure(false, false, 1), 1);   // Fan Art off: the cover alone
+    EXPECT_EQ(keptArtAfterFailure(false, false, 0), 0);   // nothing kept: nothing to add
+    // A cover or fan art still to fetch: the kept one stays out, or the game would be left out.
+    EXPECT_EQ(keptArtAfterFailure(false, true, 1), 0);
+    EXPECT_EQ(keptArtAfterFailure(true, false, 2), 0);
+    // Only the cover and fan art bits.
+    EXPECT_EQ(keptArtAfterFailure(false, false, 7), 3);
+}
+
+TEST(ScrapePlan, AHandPickedCoverStaysManual) {
+    // A lookup for the metadata of a game whose cover was picked by hand: the cover stays manual.
+    EXPECT_EQ(resultScraper("manual", true, false, "screenscraper"), std::string("manual"));
+    EXPECT_EQ(resultScraper("manual", true, false, "thegamesdb"), std::string("manual"));
+    // A result with a cover (Overwrite) replaces it, and so the scraper too.
+    EXPECT_EQ(resultScraper("manual", true, true, "screenscraper"), std::string("screenscraper"));
+    // No hand-picked cover there: the service's name, as before.
+    EXPECT_EQ(resultScraper("manual", false, false, "screenscraper"), std::string("screenscraper"));
+    EXPECT_EQ(resultScraper("", true, false, "thegamesdb"), std::string("thegamesdb"));
+    EXPECT_EQ(resultScraper("thegamesdb", true, false, "screenscraper"), std::string("screenscraper"));
+}

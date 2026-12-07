@@ -1,17 +1,25 @@
 #!/usr/bin/env python3
 """Checks that a system image carries the files Nano's button map reads.
 
-usage: check_buttonmap_assets.py SYSTEM_IMG
+usage: check_buttonmap_assets.py [--arcade] SYSTEM_IMG
 
 Nano reads the pad specs, the RetroPad tables and the browser controls from
 /system/etc/nano_xmb/buttonmap, and the controller drawings from /system/etc/nano_xmb/controllers
 (controllers.json and the SVGs it names). Without pads.json the RG Cube is taken for a standard pad
 and the button map's chord moves to the wrong button; without the rest the map has nothing to draw.
 
+--arcade checks the image the mods made instead (build.sh runs it after them): it must also carry
+the arcade cores' per-game tables in /system/etc/nano_xmb/buttonmap/arcade, each table and licence
+mods/buttonmap-arcade holds (51-buttonmap-arcade.sh installs them), and controllers.json must name the
+arcade panels the tables' classes are drawn on (arcade_controls_plan.md 7.4: arcade1..4, twinstick,
+dial, trackball, lightgun, driving, flight), each SVG present. Without them every arcade game shows
+the generic row, or its class's panel falls back to the table.
+
 SYSTEM_IMG is an ext4 image with the system as root. Needs debugfs on PATH.
 """
 
 import json
+import os
 import posixpath
 import re
 import subprocess
@@ -21,6 +29,20 @@ BUTTONMAP = "/system/etc/nano_xmb/buttonmap"
 CONTROLLERS = "/system/etc/nano_xmb/controllers"
 BUTTONMAP_FILES = ("pads.json", "retropad.json", "browser.json")
 CATALOG = "controllers.json"
+ARCADE = BUTTONMAP + "/arcade"
+ARCADE_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mods", "buttonmap-arcade")
+# The arcade panels (NanoButtonMapArcade.cpp drawingFor), in controllers.json with their SVGs.
+ARCADE_PANELS = ("arcade1", "arcade2", "arcade3", "arcade4", "arcade6", "neogeo", "twinstick", "dial", "trackball",
+                 "lightgun", "driving", "flight")
+
+
+def arcade_tables(src=ARCADE_SRC):
+    """The file names mods/buttonmap-arcade holds (what 51-buttonmap-arcade.sh installs): the tables,
+    and the licence texts that must sit beside them (LICENSE.fbneo.txt beside fbneo.tsv, D4)."""
+    try:
+        return sorted(n for n in os.listdir(src) if n.endswith(".tsv") or re.fullmatch(r"LICENSE\.\w+\.txt", n))
+    except OSError:
+        return []
 
 
 def debugfs(image, request):
@@ -70,15 +92,28 @@ def drawings(catalog_text):
     return sorted(set(paths)), problems
 
 
-def missing(listings, catalog_text):
-    """What is missing, given LISTINGS ({folder: listing(), None when missing}) and controllers.json's
-    text (None when it is missing)."""
+def panels_missing(catalog_text, panels):
+    """The PANELS controllers.json does not name, as problems."""
+    try:
+        names = set(json.loads(catalog_text)["drawings"])
+    except (ValueError, KeyError, TypeError):
+        names = set()
+    return ["%s/%s: no drawing %r (an arcade panel)" % (CONTROLLERS, CATALOG, p) for p in panels if p not in names]
+
+
+def missing(listings, catalog_text, arcade=(), panels=()):
+    """What is missing, given LISTINGS ({folder: listing(), None when missing}), controllers.json's
+    text (None when it is missing), the arcade tables the image must carry (ARCADE) and the drawings
+    controllers.json must name (ARCADE_PANELS with --arcade)."""
     paths = [posixpath.join(BUTTONMAP, name) for name in BUTTONMAP_FILES]
     paths.append(posixpath.join(CONTROLLERS, CATALOG))
+    paths += [posixpath.join(ARCADE, name) for name in arcade]
     problems = []
     if catalog_text is not None:
         more, problems = drawings(catalog_text)
         paths += more
+        if panels and not problems:
+            problems += panels_missing(catalog_text, panels)
     out = []
     for path in paths:
         folder, name = posixpath.split(path)
@@ -87,9 +122,11 @@ def missing(listings, catalog_text):
     return out + problems
 
 
-def check(image):
-    """What SYSTEM_IMG lacks of the button map's files, [] when nothing."""
+def check(image, arcade=()):
+    """What SYSTEM_IMG lacks of the button map's files (and the arcade tables ARCADE), [] when nothing."""
     listings = {BUTTONMAP: listing(image, BUTTONMAP), CONTROLLERS: listing(image, CONTROLLERS)}
+    if arcade:
+        listings[ARCADE] = listing(image, ARCADE)
     catalog = None
     if CATALOG in (listings[CONTROLLERS] or {}):
         catalog = debugfs(image, "cat " + posixpath.join(CONTROLLERS, CATALOG)).decode("utf-8", "replace")
@@ -97,17 +134,24 @@ def check(image):
             folder = posixpath.dirname(path)
             if folder not in listings:
                 listings[folder] = listing(image, folder)
-    return missing(listings, catalog)
+    return missing(listings, catalog, arcade, ARCADE_PANELS if arcade else ())
 
 
 def main():
-    if len(sys.argv) != 2:
+    args = sys.argv[1:]
+    arcade = ()
+    if args[:1] == ["--arcade"]:
+        args = args[1:]
+        arcade = arcade_tables()
+        if not arcade:
+            sys.exit("check_buttonmap_assets: no tables in %s" % os.path.normpath(ARCADE_SRC))
+    if len(args) != 1:
         sys.exit(__doc__)
-    gone = check(sys.argv[1])
+    gone = check(args[0], arcade)
     if gone:
         sys.exit("check_buttonmap_assets: %s lacks the button map's files:\n  %s"
-                 % (sys.argv[1], "\n  ".join(gone)))
-    print("the system image has the button map's files")
+                 % (args[0], "\n  ".join(gone)))
+    print("the system image has the button map's files" + (" and the arcade tables" if arcade else ""))
 
 
 if __name__ == "__main__":

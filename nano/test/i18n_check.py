@@ -10,8 +10,11 @@ Fails on:
     translate;
   * a placeholder mismatch: a translation whose printf conversions differ from its key's in
     number, order or type (NanoI18n's formatSafe drops those at load, so the text stays English);
+    where every conversion is numbered (%1$s, %2$s) the order may differ;
   * an fnText() key (text naming the function button) without exactly one string argument: one %s,
-    or %1$s each time;
+    or %1$s each time; a comboName() key (naming the hotkey combo) likewise; a comboText() key
+    (naming both) without %1$s and %2$s, each at least once and nothing else; and any of those
+    keys naming "Start + Select" itself (the combo is a setting: its name is filled in);
   * "Anbernic" in a translation file, or in a string literal of the Nano sources other than a log
     line or the device table: the device's button is named by devkeys::functionPrompt().
 
@@ -74,11 +77,23 @@ def conversions(s, space_flag):
     return out
 
 
+def numbered(conv):
+    """Every conversion is a numbered one (%1$s): a translation may then give them in another order."""
+    return bool(conv) and all(re.match(r'^%[0-9]+\$', c) for c in conv)
+
+
 def format_safe(key, val):
-    k = conversions(key, False)
-    if k != conversions(val, False):
+    k, v = conversions(key, False), conversions(val, False)
+    if numbered(k) and numbered(v):
+        k, v = sorted(k), sorted(v)
+    if k != v:
         return False
-    return not k or conversions(key, True) == conversions(val, True)
+    if not k:
+        return True
+    ks, vs = conversions(key, True), conversions(val, True)
+    if numbered(ks) and numbered(vs):
+        ks, vs = sorted(ks), sorted(vs)
+    return ks == vs
 
 
 # ---- source literals --------------------------------------------------------------------------
@@ -189,7 +204,8 @@ def source_keys(nano):
     for f in source_files(nano):
         with open(os.path.join(nano, f), encoding='utf-8', errors='replace') as fh:
             src = strip_comments(fh.read())
-        pattern = r'\b(trDyn|tfmt|fnText|EN_ONLY)\s*\(' if f == 'NanoMenuStrings.cpp' else r'\b(trDyn|tfmt|fnText)\s*\('
+        pattern = (r'\b(trDyn|tfmt|fnText|comboText|comboName|EN_ONLY)\s*\(' if f == 'NanoMenuStrings.cpp'
+                   else r'\b(trDyn|tfmt|fnText|comboText|comboName)\s*\(')
         for m in re.finditer(pattern, src):
             for g in literal_groups(first_arg(src, m.end() - 1)):
                 if g.strip():
@@ -228,16 +244,16 @@ def source_files(nano):
 DATA_TREE = 'NanoMenuPS3Data.h'
 
 
-def fn_text_keys(nano):
-    """fnText() keys: key -> 'file:line' of one use."""
+def fn_text_keys(nano, call='fnText'):
+    """fnText() keys (or another such call's): key -> 'file:line' of one use."""
     keys = {}
     for f in source_files(nano):
         with open(os.path.join(nano, f), encoding='utf-8', errors='replace') as fh:
             src = strip_comments(fh.read())
-        for m in re.finditer(r'\bfnText\s*\(', src):
+        for m in re.finditer(r'\b%s\s*\(' % call, src):
             for g in literal_groups(first_arg(src, m.end() - 1)):
                 keys.setdefault(g, '%s:%d' % (f, src.count('\n', 0, m.start()) + 1))
-        if f == DATA_TREE:
+        if f == DATA_TREE and call == 'fnText':
             for lm in LIT.finditer(src):
                 text = decode_c_literal(lm.group(1)).decode('utf-8', 'replace')
                 if '%s' in text:
@@ -416,6 +432,40 @@ class I18nCheck(unittest.TestCase):
             if not (conv == ['%s'] or (conv and all(c == '%1$s' for c in conv))):
                 probs.append('%r (%s): %s' % (k, where, conv))
         self.assertFalse(probs, report(probs, 'fnText keys without one %s (or %1$s throughout)'))
+
+    def test_combo_placeholders(self):
+        """comboName names the hotkey combo (one %s, or %1$s throughout); comboText the function button
+        as %1$s and the combo as %2$s, both numbered, each at least once."""
+        nano = find_source_dir(NANO_ARG)
+        if not nano:
+            self.skipTest('Nano sources not reachable')
+        probs = []
+        for k, where in sorted(fn_text_keys(nano, 'comboName').items()):
+            conv = conversions(k, True)
+            if not (conv == ['%s'] or (conv and all(c == '%1$s' for c in conv))):
+                probs.append('comboName %r (%s): %s' % (k, where, conv))
+        for k, where in sorted(fn_text_keys(nano, 'comboText').items()):
+            conv = conversions(k, True)
+            if set(conv) != {'%1$s', '%2$s'}:
+                probs.append('comboText %r (%s): %s' % (k, where, conv))
+        self.assertFalse(probs, report(probs, 'combo keys with the wrong placeholders'))
+
+    def test_no_literal_combo_in_named_keys(self):
+        """The hotkey combo is a setting: text that names buttons (fnText, comboText, comboName) has
+        the combo's name filled in, never "Start + Select" itself."""
+        nano = find_source_dir(NANO_ARG)
+        if not nano:
+            self.skipTest('Nano sources not reachable')
+        probs = ['%s %r (%s)' % (call, k, where) for call in ('fnText', 'comboText', 'comboName')
+                 for k, where in sorted(fn_text_keys(nano, call).items()) if 'Start + Select' in k]
+        self.assertFalse(probs, report(probs, 'keys naming "Start + Select" (use comboText or comboName)'))
+
+    def test_numbered_placeholders_may_change_order(self):
+        self.assertTrue(format_safe('a %1$s b %2$s', 'x %2$s y %1$s'))
+        self.assertTrue(format_safe('a %2$s b %1$s c %1$s', '%1$s %1$s %2$s'))
+        self.assertFalse(format_safe('a %1$s b %2$s', 'x %2$s'))
+        self.assertFalse(format_safe('a %1$s b %2$s', 'x %s y %s'))
+        self.assertFalse(format_safe('a %s b %d', 'x %d y %s'))
 
     def test_no_brand_name_in_ui_text(self):
         probs = ['[%s] %r' % (lang, k) for lang in self.t.langs for k, v in self.t.tables[lang].items()

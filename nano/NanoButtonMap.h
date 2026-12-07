@@ -185,14 +185,14 @@ std::string migrateButtonMap(const std::string& current, const std::vector<std::
 
 enum class Trigger : uint8_t {
     kFunctionSouth,      // Anbernic (the device's function button) + the bottom button
-    kStartSelectSouth,   // Start + Select + the bottom button
+    kComboSouth,         // Start + Select, or the hotkey combo, + the bottom button
 };
 enum class Where : uint8_t {
     kNanoMenus,          // Nano's own menus, any theme, the overlay raised as the launcher
     kOverGame,           // over a running game or app (PhoneWindowManager), drastic-nano
 };
-// Decided 2026-11-13: Anbernic + bottom works everywhere; Start + Select + bottom only in Nano's
-// menus (in a game it is a common in-game combination).
+// Decided 2026-11-13: Anbernic + bottom works everywhere; the hotkey combo (or Start + Select) +
+// bottom only in Nano's menus (in a game it is a common in-game combination).
 bool triggerOpens(Trigger t, Where w);
 // The map over a game is the Quick Menu's kind of overlay: it blocks the game's input and, as the
 // Quick Menu does, pauses the game (OA-71; the overlay's one hold, NanoOverlayPause.h). Gammapad is
@@ -348,6 +348,9 @@ struct MapResult {
     Source source = Source::kUnknown;
     std::string notMappedWhere;   // kNotMapped: where to map ("Settings > GameCube Input")
     std::vector<std::string> notes;
+    // Lines under the badge (arcade_controls_plan.md §7.4, §7.6): the game's stick and panel notes
+    // ("4-way stick", "Needs a keyboard"), the coin hint, the other players' note. English keys.
+    std::vector<std::string> headerNotes;
     std::vector<HotkeyRow> hotkeys;
     std::string padName;
     bool browserGreyed = false;
@@ -366,6 +369,21 @@ struct ReaderEnv {
     // The retroarch.cfg the launches pass (NanoMenu::retroarchConfigFile, on the card when RetroArch's
     // folder is there); "" for RetroArch's default.
     std::string raConfig;
+    // The arcade cores' per-game tables (NanoButtonMapArcade.h): Nano's first of
+    // /data/system/nano_xmb/buttonmap/arcade and /system/etc/nano_xmb/buttonmap/arcade; "" (no
+    // arcade layer) in drastic-nano. A real path, not under root.
+    std::string arcadeDir;
+    // Pads that are players of their own now (Nano counts the connected pads; gammapad's Merge
+    // Controllers makes them one); 0 when unknown (drastic-nano). Two or more add the arcade panel's
+    // note that each pad's Select and Start are its player's Coin and Start.
+    int players = 0;
+    // Whether the remap file at devicePath with this text is Thimsy's own (its record in the
+    // ownership sidecar, NanoOwnedFiles.h, still matches: nanoarcade::ownsRemap, with `settings` the
+    // game's RetroArch settings as layered, retroarch.cfg and its overrides); unset: none is
+    // (drastic-nano).
+    std::function<bool(const std::string& devicePath, const std::string& text,
+                       const std::map<std::string, std::string>& settings)>
+        ownedRemap;
     std::string prop_(const std::string& k) const { return prop ? prop(k) : std::string(); }
 };
 MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, const Catalog& cat);
@@ -393,6 +411,10 @@ GamepadState gamepadStateFrom(const std::function<std::string(const std::string&
 // other pad by the Linux convention and its own labels. An unknown device (no bmap_dev) is the
 // built-in pad as apps see it now.
 PadModel padModelFor(const DeviceId& dev, const std::vector<PadSpec>& specs, const GamepadState& gp);
+// How many players the connected pads make (ReaderEnv.players): with gammapad running and Merge
+// Controllers on they are its one virtual pad; otherwise each pad is a player, gammapad's virtual
+// device (its vid:pid) not counted beside the pads it stands for.
+int playersFrom(const std::vector<DeviceId>& gamepads, const GamepadState& gp);
 
 // The codes a Button Map Button value arrives as from this pad: an Android keycode for
 // PhoneWindowManager (ThimsyDeviceKeys.buttonMapKeycode is the same), an evdev code for Nano and

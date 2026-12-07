@@ -23,6 +23,7 @@
 #include <sys/statvfs.h>
 #include <sys/types.h>
 
+#include <atomic>
 #include <functional>
 #include <string>
 #include <vector>
@@ -47,6 +48,7 @@ struct Pair {
     std::vector<std::string> merged;
     std::vector<std::string> mergedInto; // where merged's data waits (same relative paths): an original goes once that has
     std::vector<std::string> skipDirs;   // folders under src left out (another pair moves them)
+    std::vector<std::string> skipExts;   // files under src left out by extension, any case, no dot (games)
     int group = -1;
     std::string linkTo;                  // a move: a link to here replaces src (its program has no setting for it)
     std::string srcRoot;                 // set: src must really be inside this folder (sdSourceRoot) when the job runs
@@ -56,8 +58,14 @@ struct Pair {
 // checked again before the internal copy is deleted.
 struct Conflict { std::string backup, dst; bool sameJob = false; int64_t dstSize = -1; };
 
-// What the modal shows.
-struct Counters { int total = 0, done = 0, hits = 0, skip = 0, fail = 0; std::string error, status; };
+// What the modal shows. bytesTotal: the files to copy; bytesDone: what was written of them so far, with
+// the ones not copied (already there, merged or failed) counted whole once counted, so it reaches
+// bytesTotal at the end. A big file moves bytesDone while it copies.
+struct Counters {
+    int total = 0, done = 0, hits = 0, skip = 0, fail = 0;
+    std::string error, status;
+    uint64_t bytesTotal = 0, bytesDone = 0;
+};
 
 // Stand-ins for the system calls a file copy makes, for tests (the real ones when empty).
 struct CopyIo {
@@ -66,6 +74,8 @@ struct CopyIo {
     std::function<int(int fd)> syncfs;
     // A destination that refused renameat2(RENAME_NOREPLACE) once: the fallback from then on.
     mutable bool noReplaceUnsupported = false;
+    // Set: copyFd adds the bytes it writes, as it writes them (run() sets it for its copy threads).
+    std::atomic<uint64_t>* copied = nullptr;
 };
 
 // Files run() copies at once. Small files cost mostly their opens, creates and closes, which overlap;
@@ -83,19 +93,38 @@ struct Hooks {
     std::function<bool(int group)> relocate;                             // point a group's program at the copy
     std::function<void(const std::string& path)> restorecon;             // a link just made
     std::function<std::string(const std::string&)> rawPath;              // a path by its backing mount
+    // A move past its relocations flushes every drive (the programs' settings and links just changed):
+    // sync() when empty. The host tests set it, as a global sync() there can wait on a drive that
+    // never answers (a build VM's 9P or FUSE mounts) and leave the test unkillable.
+    std::function<void()> syncAll;
     CopyIo io;
     int copyThreads = 0;                                                 // 0: kCopyThreads
+    // A move of several programs' files (Move Emulator Files): a group that cannot move (no room for
+    // it, a folder that cannot be read, a file that does not copy) is left as it is, and the others
+    // move. Else one such problem stops the whole job.
+    bool groupsApart = false;
 };
+
+// Why a group was left as it was. need and avail: the room it needed on its drive, and what was free.
+// kGroupMissing: a required source (Pair::required) is not there. kGroupCardFull: the room check
+// passed, but the destination filled up during the copy before all of the group's files were copied
+// (a file that failed with ENOSPC, or one never started after that).
+enum GroupWhy { kGroupNoRoom = 1, kGroupUnreadable, kGroupCopyFailed, kGroupNotSet, kGroupMissing, kGroupCardFull };
+struct GroupProblem { int group = -1; int why = 0; uint64_t need = 0, avail = 0; };
 
 struct Result {
     Counters counters;
     std::vector<Conflict> conflicts;
-    std::vector<int> failedGroups;   // groups whose relocation failed (kept as they were)
+    std::vector<int> failedGroups;   // groups kept as they were: their relocation failed, or (groupsApart) problems
+    std::vector<GroupProblem> problems;   // each of failedGroups once, in the order they failed
     bool committed = false;          // a move past its copy
+    bool allGroupsOut = false;       // groupsApart: every group was left as it was (problems says why)
     bool incomplete = false;         // a move whose backup or deletion stopped part way
 };
 
 Result run(std::vector<Pair> pairs, const Hooks& hooks);
+
+std::string sizeText(uint64_t bytes);   // "133.69 GB", "5.0 MB", "12 KB"
 
 // ---- files ----
 enum CopyMode {

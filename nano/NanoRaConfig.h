@@ -18,6 +18,7 @@
 // No Android UI code, so host tests can use it.
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <utility>
@@ -69,6 +70,18 @@ int raHealConfig(const std::string& path, const std::string& dir, std::vector<st
 int raEditFile(const std::string& path, const std::function<bool(std::string*)>& edit);
 // Gives a root-owned config in RetroArch's own folder back to the folder's owner. true when changed.
 bool raRepairOwner(const std::string& path);
+// A whole file Nano owns (arcade_controls_plan.md §6.2), written as raEditFile writes (no link
+// followed, replaced only once complete, a new file with its folder's owner): `may` is asked first
+// with whether the file is there and its text, and nothing is written when it says no (ECANCELED).
+// 0 or the errno. The caller holds kRaConfigLock.
+int raReplaceFile(const std::string& path, const std::string& text,
+                  const std::function<bool(bool exists, const std::string& current)>& may);
+// Deletes the file when `may` says yes to its text (ECANCELED otherwise); ENOENT when it is not there,
+// EINVAL for anything but a regular file. The caller holds kRaConfigLock.
+int raRemoveFileIf(const std::string& path, const std::function<bool(const std::string& current)>& may);
+// Makes the folder `path` when its parent is there, with the parent's owner, group and mode (as
+// RetroArch would have made it); 0 when it is there already. ENOTDIR for anything else in its place.
+int raMakeDirLike(const std::string& path);
 
 // Held by everything that rewrites RetroArch's configs (these and the hotkey provisioning,
 // NanoHotkeys.cpp), across the home and overlay processes. Not held when the lock file cannot be
@@ -110,6 +123,37 @@ std::string raLaunchConfigNow(const std::string& dir, std::string* verifiedDir);
 // A /storage path as root reaches it without FUSE: /storage/emulated/0 is /data/media/0, a drive's
 // /storage/<vol> is /mnt/media_rw/<vol>. Other paths are returned as they are.
 std::string raRawPath(const std::string& p);
+
+// ---- D1: libretro MAME's per-game button profiles, turned on once (arcade_controls_plan.md §6.3) ----
+
+inline constexpr const char* kMameProfilesKey = "mame_buttons_profiles";
+// RetroArch writes every option's value into the core's .opt when the core closes, so on an install
+// where MAME has run once "disabled" is there already and can't be told from "never chosen": the
+// release that ships D1 overwrites it once. The text with mame_buttons_profiles = "disabled" made
+// "enabled"; every other line, its order and its line ends kept. True when it changed.
+bool mameProfilesOn(std::string* text);
+// The core options file libretro MAME reads (MAME/MAME.opt) in the config folder a retroarch.cfg's
+// text names (rgui_config_directory; defaultDir for "default" or none), as root reaches it.
+std::string mameOptFor(const std::string& cfgText, const std::string& defaultDir);
+struct MameMigration {
+    std::string defaultCfg;       // RetroArch's default retroarch.cfg, as root reaches it
+    std::string launchCfg;        // the one its launches pass (raLaunchConfigNow), "" = the default
+    std::string defaultDir = std::string(kRaDefSd) + "/config";   // a config folder set to "default"
+    std::string sidecar;          // the ownership sidecar (NanoOwnedFiles.h kOwnedFile)
+    bool retroarchRunning = false;   // it writes its options back when it closes
+};
+enum class MameMigrated : uint8_t {
+    kDone,          // ran now: every MAME.opt there is enabled (changed lists the ones written)
+    kAlreadyDone,   // recorded before: never again, so a player who turned profiles off keeps that
+    kRetroArchRuns, // not now: tried at the next provision
+    kNoFile,        // no MAME.opt yet (MAME never ran; a new image's payload has one): tried again
+    kFailed,        // a file could not be written (a card that is out, say): tried again
+};
+// The migration on MAME/MAME.opt in the config folder of the default config and of the launch
+// config (on the card when RetroArch's folder is there), through raEditFile; recorded in the
+// sidecar once at least one file was there and none failed. A per-game or folder .opt is never
+// touched. The caller holds kRaConfigLock.
+MameMigrated migrateMameProfiles(const MameMigration& m, std::vector<std::string>* changed);
 
 }  // namespace nanora
 }  // namespace android

@@ -85,6 +85,21 @@ void removeAt(const std::string& path, int flags);
 // replaces a file. 0, or the errno (EEXIST: a file is there; ECANCELED: *cancel was set).
 int copyNew(const std::string& src, const std::string& dst, const std::string& pkg, const Packages& pk,
             const std::atomic<bool>* cancel, std::string* top, const std::string& root = std::string());
+// copyNew's way with data held in memory (a zip member) instead of a file.
+int writeNew(const std::string& data, const std::string& dst, const std::string& pkg, const Packages& pk,
+             const std::atomic<bool>* cancel, std::string* top, const std::string& root = std::string());
+
+// ---- Move Emulator Files to microSD ----
+// A folder that move makes for an emulator on a card: /storage/<card>/emulator_config/... or the raw
+// /mnt/media_rw/<card>/emulator_config/... (its links name either: NanoSdMove's sdLinkTarget names the
+// card's own mount when the emulators can write there).
+bool isCardMoveFolder(const std::string& p);
+// path (a raw path under root) with a folder on the way that is the move's link to the card
+// (Dolphin's files/GC -> /storage/<card>/emulator_config/dolphin/GC, or the same folder on
+// /mnt/media_rw/<card>) replaced by the card's raw
+// folder under root (/mnt/media_rw/<card>/...), as many times as there are such links (up to 4).
+// Any other link is left for canonical() and the caller's checks; so is a path that is not there.
+std::string throughMoveLinks(const std::string& path, const std::string& root = std::string());
 
 // ---- settings text ----
 bool prefsSetBool(std::string* prefs, const std::string& name, bool v);    // a <boolean> in SharedPreferences text

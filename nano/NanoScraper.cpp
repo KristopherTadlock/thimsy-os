@@ -13,6 +13,7 @@
  */
 
 #include "NanoScraper.h"
+#include "NanoScrapeQueue.h"   // isAndroidGamesIcon
 #include "NanoJson.h"
 #include "NanoI18n.h"    // trDyn() runtime translation of hardcoded UI strings
 #include "NanoScummvmList.h"
@@ -136,13 +137,15 @@ static void mkdirsFor(const std::string& filePath) {
         if (!isVolumeRoot(filePath.substr(0, p))) mkdir(filePath.substr(0, p).c_str(), 0775);
 }
 
-// ArtDest::keep: the picture already at a destination's name, any image type ("" = none).
-static std::string existingArt(const std::string& to, bool keep) {
+// ArtDest::keep: the picture already at a destination's name, any image type ("" = none). The scrape
+// service checks it before the lookup too (NanoScrapeWorker.cpp). An Android Games helper icon is not
+// the game's own picture: a scraped cover takes its place (the helper never replaces unmarked art).
+std::string existingArt(const std::string& to, bool keep) {
     if (!keep || to.empty()) return std::string();
     const size_t sl = to.find_last_of('/'), dot = to.find_last_of('.');
     const std::string stem = dot != std::string::npos && (sl == std::string::npos || dot > sl) ? to.substr(0, dot) : to;
     for (const char* e : {".png", ".jpg", ".jpeg", ".webp"})
-        if (access((stem + e).c_str(), R_OK) == 0) return stem + e;
+        if (access((stem + e).c_str(), R_OK) == 0 && !isAndroidGamesIcon(stem + e)) return stem + e;
     return std::string();
 }
 
@@ -647,6 +650,10 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
     }
     njson::Value root;
     if (!njson::parse(body, &root)) { r.networkFail = true; r.error = trDyn("ScreenScraper: bad JSON"); return r; }
+    // A reply with no "response" is an error page, not an answer about the game: tried again next time.
+    if (!root.isObject() || !root.find("response") || !root.find("response")->isObject()) {
+        r.networkFail = true; r.error = trDyn("ScreenScraper: bad JSON"); return r;
+    }
     const njson::Value* jeu = nullptr;
     if (const njson::Value* rp = root.find("response")) {
         if (!byName) {
@@ -957,7 +964,12 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
 
     const njson::Value* data = root.find("data");
     const njson::Value* games = data ? data->find("games") : nullptr;
-    if (!games || !games->isArray() || games->arr.empty()) { r.notFound = true; r.error = "No match"; return r; }
+    if (!games || !games->isArray() || games->arr.empty()) {
+        // Only a successful reply with no game says the game is unknown. Any other code (a rate
+        // limit, a server error, maintenance) tells nothing about it: tried again next time.
+        if (code != 200) { r.networkFail = true; r.error = trDyn("TheGamesDB: bad response"); return r; }
+        r.notFound = true; r.error = "No match"; return r;
+    }
 
     int gameId = -1;
     // Prefer a game on the requested platform; otherwise the first result.
@@ -984,6 +996,8 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
     r.publisher = firstResName(gsel, "publishers", gTgdbRes.publisher);
     htmlUnescape(r.synopsis); htmlUnescape(r.rating);
     htmlUnescape(r.genre); htmlUnescape(r.developer); htmlUnescape(r.publisher);
+    // A lookup for the metadata alone (scrapeRom's metaOnly): no images request.
+    if (!wantBox && !wantFan && (!extras || extras->empty())) { r.matched = true; return r; }
 
     // 2) Images -> boxart + fanart filenames. es-de fetches all image types and
     // filters client-side (no filter[type]) so screenshot/titlescreen remain as
@@ -1118,8 +1132,8 @@ ScrapeOutcome scrapeRom(Engine engine, const Credentials& cred,
                         const std::string& queryName,
                         std::vector<ExtraMediaJob>* extras,
                         const std::function<bool()>& cancelled,
-                        const ArtDest& dest) {
-    if (engine == ENGINE_OFF || (!wantBox && !wantFan && (!extras || extras->empty()))) {
+                        const ArtDest& dest, bool metaOnly) {
+    if (engine == ENGINE_OFF || (!wantBox && !wantFan && !metaOnly && (!extras || extras->empty()))) {
         ScrapeOutcome r; r.error = "Scraping disabled"; return r;
     }
     if (engine == ENGINE_THEGAMESDB)

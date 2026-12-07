@@ -1,0 +1,208 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// What a scrape asks a service for (NanoScrapeWorker.cpp), and which games a home leaves out of a
+// scrape (NanoMenuScraper.cpp). Each lookup costs a request of the account's daily quota, so a game
+// that already has what the scrape wants (its art and its metadata) is not looked up, and a game the
+// service did not know waits before it is asked about again. The scrape service keeps the device
+// awake while it runs (kScrapeWakeLock).
+#pragma once
+
+#include <cstddef>
+#include <string>
+
+namespace android {
+namespace nanoscraper {
+
+// How long a game the service did not know, and extra media it did not have, wait: 24 hours
+// (scrapewait-1). It was 30 days up to build 43.
+constexpr long long kScrapeRecheckSecs = 24LL * 3600;
+
+// Something the service answered at `at` (epoch seconds; 0 = never) still waits at `now`. A clock
+// set back before the answer asks again.
+inline bool recheckWaits(long long at, long long now) {
+    if (at <= 0) return false;
+    const long long age = now - at;
+    return age >= 0 && age < kScrapeRecheckSecs;
+}
+
+// Extra media the service did not have when last asked (at checkedAt) is left out of a scrape while
+// that answer still waits. Overwrite and Scrape This Game (recheck) ask again.
+inline bool extrasMissingWaits(bool overwrite, bool recheck, long long checkedAt, long long now) {
+    return !overwrite && !recheck && recheckWaits(checkedAt, now);
+}
+
+// The scrape service (NanoScrapeWorker.cpp) holds this kernel wakelock while it runs, so a scrape
+// goes on when the screen goes off: by the power button or the lid (the screen timeout does not turn
+// it off during a scrape: Nano holds the screen, screen_hold, while it follows one, and app_launched
+// pins it over a game). The lock lapses on its own kScrapeWakeLockMs after it was last armed, so a crashed
+// service does not keep the device awake. The service arms it again every kScrapeWakeRearmMs
+// while it runs and lets it go at the end, as Nano does with nano_mtp.
+constexpr const char* kScrapeWakeLock = "nano_scrape";
+constexpr long long kScrapeWakeLockMs = 60000;
+constexpr long long kScrapeWakeRearmMs = 15000;
+
+// What the service writes to /sys/power/wake_lock: the name and the timeout in nanoseconds.
+inline std::string scrapeWakeLockLine() {
+    return std::string(kScrapeWakeLock) + " " + std::to_string(kScrapeWakeLockMs * 1000000LL);
+}
+
+// The lock is armed again when it was never armed (lastMs 0), when kScrapeWakeRearmMs passed since,
+// or when the clock went back.
+inline bool scrapeWakeRearm(long long lastMs, long long nowMs) {
+    return lastMs <= 0 || nowMs < lastMs || nowMs - lastMs >= kScrapeWakeRearmMs;
+}
+
+struct ScrapePlan {
+    bool box = false;      // fetch the cover
+    bool fan = false;      // fetch the fan art
+    bool meta = false;     // the lookup is for the title and metadata, with no art to fetch (scrapeRom's metaOnly)
+    bool lookup = false;   // ask the service at all
+};
+
+// keep: Overwrite is off (ArtDest::keep), so a picture already at the game's ES-DE name is its own.
+// wantBox / wantFan: the job asks for the cover / fan art; haveBox / haveFan: a picture is at its
+// name (any image type). wantExtras: the job asks for extra media; extrasLeft: how many of those are
+// not there yet. needMeta: the game has no metadata yet (QueueJob::needMeta, metadataMissing). A job
+// with nothing left to fetch and its metadata there makes no request. One whose metadata is missing
+// is looked up, also with all its art there: that art stays, nothing is downloaded for it. A job
+// that asks for nothing goes on as before (scrapeRom answers that scraping is off, without a
+// request). With Overwrite on, needMeta changes nothing.
+inline ScrapePlan planScrape(bool keep, bool wantBox, bool haveBox, bool wantFan, bool haveFan,
+                             bool wantExtras, size_t extrasLeft, bool needMeta) {
+    ScrapePlan p;
+    p.box = wantBox && !(keep && haveBox);
+    p.fan = wantFan && !(keep && haveFan);
+    const bool meta = keep && needMeta;
+    p.meta = meta && !p.box && !p.fan;
+    p.lookup = p.box || p.fan || extrasLeft > 0 || meta || !(wantBox || wantFan || wantExtras);
+    return p;
+}
+
+// What counts as a game's metadata (scrape44-9). A value ES-DE writes for "not set" ("unknown", a
+// rating of 0) is no value.
+inline bool metaValue(const std::string& v) {
+    if (v.empty()) return false;
+    bool zero = true;
+    for (char c : v) zero = zero && (c == '0' || c == '.');
+    if (zero) return false;
+    static const char kUnknown[] = "unknown";
+    if (v.size() != sizeof(kUnknown) - 1) return true;
+    for (size_t i = 0; i < v.size(); i++) {
+        const char c = v[i] >= 'A' && v[i] <= 'Z' ? (char)(v[i] - 'A' + 'a') : v[i];
+        if (c != kUnknown[i]) return true;
+    }
+    return false;
+}
+
+// The text a scrape writes besides the title, as one place holds it (Nano's index entry, or the
+// game's entry in its ES-DE gamelist). Any one of them is metadata. The title alone is not: a
+// Rename, or the play counts Nano and ES-DE keep, write a gamelist entry with a name and nothing
+// a lookup would give.
+inline bool hasMetadata(const std::string& desc, const std::string& genre, const std::string& players,
+                        const std::string& rating, const std::string& date, const std::string& developer,
+                        const std::string& publisher) {
+    return metaValue(desc) || metaValue(genre) || metaValue(players) || metaValue(rating) ||
+           metaValue(date) || metaValue(developer) || metaValue(publisher);
+}
+
+// An index entry a lookup wrote (its scraper is a service). The service described the game as far
+// as it could, also when it had no text. Not an entry with only kept art or a "not found" (no
+// scraper), nor a cover picked by hand ("manual").
+inline bool lookedUp(const std::string& scraper) {
+    return scraper == "screenscraper" || scraper == "thegamesdb";
+}
+
+// A home asks the service for a game's metadata (QueueJob::needMeta) when Overwrite is off, the
+// scrape asks for something (Boxart, Fan Art or an extra medium), and no place describes the game:
+// no lookup wrote its index entry, and neither that entry nor its ES-DE gamelist entry has metadata.
+inline bool metadataMissing(bool overwrite, bool asksSomething, bool indexLookedUp, bool indexHasMeta,
+                            bool gamelistHasMeta) {
+    return !overwrite && asksSomething && !indexLookedUp && !indexHasMeta && !gamelistHasMeta;
+}
+
+// The answer to remember: the service said it does not know the game. Not a network, quota or
+// server error, and not a lookup a cancel cut short.
+inline bool rememberNotFound(bool notFound, bool networkFail, bool cancelled) {
+    return notFound && !networkFail && !cancelled;
+}
+
+// What a lookup was asked with. A game the service did not know is asked again once any of it
+// changes: another service, a search name typed since (Rename / Edit Title), the system's platform
+// set again (a wrong one is a common reason for "not found"), or another file at the same name.
+struct LookupAsk {
+    std::string by;      // the service: "screenscraper" | "thegamesdb"
+    std::string query;   // the search name ("" = the file name)
+    int plat = 0;        // the platform id it went by (PlatformIds::ss or tgdb, as the system has it)
+    std::string file;    // the ROM file's size and change time (romStamp; "" = not readable)
+};
+
+inline bool sameAsk(const LookupAsk& a, const LookupAsk& b) {
+    return a.by == b.by && a.query == b.query && a.plat == b.plat && a.file == b.file;
+}
+
+// A game's "not found" as its index entry keeps it: when (epoch seconds; 0 = none) and what was
+// asked.
+struct NotFoundNote {
+    long long at = 0;
+    LookupAsk ask;
+};
+
+// A lookup's result joins the entry's note: a new "not found" replaces it, a service that knew the
+// game (matched, with or without a title) clears it, and anything else (no lookup, a failure)
+// leaves it as it is.
+inline void noteLookup(NotFoundNote* note, const NotFoundNote& result, bool matched) {
+    if (result.at > 0) *note = result;
+    else if (matched) *note = NotFoundNote();
+}
+
+// A home leaves a game out of a scrape while the service, asked the same way (sameAsk), said it
+// did not know the game less than 24 hours ago (recheckWaits). Overwrite and Scrape This Game
+// (recheck) ask again. A clock set back asks again too.
+inline bool notFoundWaits(bool overwrite, bool recheck, const NotFoundNote& note, const LookupAsk& ask,
+                          long long now) {
+    if (overwrite || recheck || note.at <= 0 || !sameAsk(note.ask, ask)) return false;
+    return recheckWaits(note.at, now);
+}
+
+// A result with no lookup joins the entry: each picture it found replaces the entry's, with its
+// kept bit (1 cover, 2 fan art: a picture the ES-DE folder had, never deleted by Nano). The rest
+// of the entry stays.
+inline void mergeKeptArt(std::string* box, std::string* fan, int* kept, const std::string& gotBox,
+                         const std::string& gotFan, int gotKept) {
+    if (!gotBox.empty()) { *box = gotBox; *kept = (*kept & ~1) | (gotKept & 1); }
+    if (!gotFan.empty()) { *fan = gotFan; *kept = (*kept & ~2) | (gotKept & 2); }
+}
+
+// A lookup that failed (a "not found", an error) for a game whose wanted cover and fan art were all
+// at their ES-DE names (fetchBox and fetchFan false: only the metadata or extra media were asked):
+// that kept art joins the index, as it would with no lookup (the kept bits it adds). Not when a
+// cover or fan art was still to fetch: listed in the index, the game would be left out and the
+// missing one never fetched.
+inline int keptArtAfterFailure(bool fetchBox, bool fetchFan, int kept) {
+    return fetchBox || fetchFan ? 0 : kept & 3;
+}
+
+// The scraper a lookup's full result leaves in the game's entry. A cover picked by hand (Set
+// Boxart: "manual") stays one when the result brought no cover, so it keeps its place in the ES-DE
+// theme and over a PICO-8 cart: only the title and metadata join it.
+inline std::string resultScraper(const std::string& oldScraper, bool oldHasBox, bool resultHasBox,
+                                 const std::string& got) {
+    return oldScraper == "manual" && oldHasBox && !resultHasBox ? oldScraper : got;
+}
+
+}  // namespace nanoscraper
+}  // namespace android

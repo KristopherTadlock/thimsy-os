@@ -45,6 +45,7 @@
 #include <sys/stat.h>   // isLaunchReady FUSE-mount probe
 
 #include "NanoBacklight.h"
+#include "NanoDisplayTarget.h"   // kArrangeWaitMs for the launch toast
 #include "NanoI18n.h"
 #include "NanoMenu.h"
 #include "NanoMenuShaders.h"
@@ -385,6 +386,12 @@ bool NanoMenu::isLaunchReady() const {
     if (emuSdAdopting()) return false;
     // Condition 6: no emulator files moving, in this Nano or the other.
     if (emuMoveRunning()) return false;
+    // Condition 7: the card emulator files are kept on has mounted (it mounts seconds after the
+    // storage this checks), or a launch waited 15 s for it (emuCardWaiting).
+    if (emuCardWaiting()) return false;
+    // Condition 8: the screens are arranged as asked: a dock notice that just closed, or a mode switch,
+    // re-arranges them up to a second later (dockArrangeWaiting, 3 s at most).
+    if (dockArrangeWaiting()) return false;
     return true;
 }
 
@@ -403,6 +410,10 @@ void NanoMenu::showLaunchBusyToast() {
         mLaunchPending = false;
         return;
     }
+    if (emuQuietMoveRunning()) {   // the look after a game moves new files: its progress, with Circle to stop it
+        emuMoveWaitShow();
+        return;
+    }
     if (emuSdAdopting()) {   // seconds at most for the settings; the launch waits for it
         mLaunchPending = mFileJobKind != 4;
         mBusyLine1 = mLaunchPending ? trDyn("Getting emulator settings from the microSD card...")
@@ -412,6 +423,20 @@ void NanoMenu::showLaunchBusyToast() {
     if (emuMoveRunning()) {   // only said, like a file operation
         mBusyLine1 = trDyn("Emulator files are moving to the microSD card. Try again when it finishes.");
         mLaunchPending = false;
+        return;
+    }
+    if (emuCardWaiting()) {   // seconds at most: the overlay's launch is queued (mLaunchQueued), the home's re-fires
+        mBusyLine1 = trDyn("Waiting for the microSD card...");
+        mBusyLine2 = trDyn("Your game will launch shortly");
+        mLaunchPending = !(mOverlayMode && !mLaunchQueued.pkg.empty());
+        if (!mLaunchPending) mLaunchBusyTimer = (int)(nanomovegate::kCardWaitMs / 1000) * 60;
+        return;
+    }
+    if (dockArrangeWaiting()) {   // a second or so: the screens being arranged again (a dock notice)
+        mBusyLine1 = trDyn("Please wait...");
+        mBusyLine2 = trDyn("Your game will launch shortly");
+        mLaunchPending = !(mOverlayMode && !mLaunchQueued.pkg.empty());
+        if (!mLaunchPending) mLaunchBusyTimer = (int)(nanodisplay::kArrangeWaitMs / 1000) * 60;
         return;
     }
     mLaunchPending = true;
@@ -431,6 +456,9 @@ void NanoMenu::showXmbMessage(const std::string& line1, const std::string& line2
 }
 
 void NanoMenu::cancelPendingLaunch() {
+    // An overlay launch queued for the card goes too; one waiting on a move whose progress is up
+    // stays (Circle stops the move there, and the launch then starts).
+    if (!mEmuWaitShown) mLaunchQueued = QueuedLaunch();
     mLaunchPending = false;
     mShowLaunchBusy = false;
     mLaunchBusyTimer = 0;
@@ -718,6 +746,8 @@ void NanoMenu::prepareShutdown(const char* action) {
     // the app) gives the game focus so the graceful-exit ESC below actually lands.
     // Only after that do we send the exit commands, wait for the save+quit, and
     // finally fire the power action.
+    // The game was suspended for the menu (PLAN.md 1.4): it must run to save and quit on ESC.
+    if (mOverlayMode) overlayEnsureAppRunning(1500);
     if (mOverlayMode && mOverlayShown) {
         ALOGI("NanoMenu: dismissing overlay before graceful shutdown so the game receives ESC");
         // The game is closing, not resumed (OA-69 Q4): its pause lets the ESC through first and

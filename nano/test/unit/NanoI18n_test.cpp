@@ -22,6 +22,11 @@ TEST(NanoI18n, FormatSafeTable) {
         {"%s of %s", "%s von %s", true},
         {"%s of %d", "%d von %s", false},                // order matters
         {"%1$s of %2$s", "%1$s von %2$s", true},
+        {"%1$s of %2$s", "%2$s: %1$s", true},             // numbered: a translation may reorder them
+        {"%2$s, then %1$s", "%1$s %1$s %2$s", false},     // but not add one
+        {"%2$s, then %1$s %1$s", "%1$s %2$s %1$s", true},
+        {"%1$s of %2$s", "%s von %s", false},              // numbered in the key only
+        {"%1$s of %2$d", "%2$s von %1$d", false},          // a type moved to another argument
         {"%.1f MB", "%.1f Mo", true},
         {"%.1f MB", "%f Mo", false},
         {"%lld B", "%lld o", true},

@@ -1,0 +1,57 @@
+{
+  "title": "Arcade",
+  "subtitle": "RetroArch FinalBurn Neo · RG Cube",
+  "badge": "From your RetroArch settings · FinalBurn Neo's layout for this game",
+  "notes": [
+    "Insert a coin with Select, then press Start"
+  ],
+  "drawing": "flight",
+  "rows": [
+    {
+      "anchor": "stick-l",
+      "console": "Stick",
+      "keys": "D-pad / Left stick"
+    },
+    {
+      "anchor": "throttle",
+      "console": "Throttle",
+      "keys": "Right stick"
+    },
+    {
+      "anchor": "btn-1",
+      "console": "Vulcan",
+      "keys": "B"
+    },
+    {
+      "anchor": "btn-2",
+      "console": "Missile",
+      "keys": "A"
+    },
+    {
+      "anchor": "btn-3",
+      "console": "3",
+      "keys": "Y"
+    },
+    {
+      "anchor": "btn-4",
+      "console": "4",
+      "keys": "—",
+      "dim": true
+    },
+    {
+      "anchor": "btn-coin",
+      "console": "Coin",
+      "keys": "Select"
+    },
+    {
+      "anchor": "btn-start",
+      "console": "Start",
+      "keys": "Start"
+    }
+  ],
+  "footer": [
+    "B Close",
+    "Y Table"
+  ],
+  "pageHint": "L1/R1 Page"
+}

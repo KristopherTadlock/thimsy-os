@@ -1,0 +1,314 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// nano-rescue's logic (NanoRescueCore.h).
+
+#include "NanoRescueCore.h"
+
+#include <algorithm>
+
+#include "NanoCloseLabel.h"
+
+namespace android {
+namespace nanorescuecore {
+
+using nanorescuemenu::Outcome;
+using nanostall::Verdict;
+
+std::string format1(const std::string& fmt, const std::string& arg) {
+    size_t p = fmt.find("%1$s");
+    size_t len = 4;
+    if (p == std::string::npos) {
+        p = fmt.find("%s");
+        len = 2;
+    }
+    if (p == std::string::npos) return fmt;
+    return fmt.substr(0, p) + arg + fmt.substr(p + len);
+}
+
+static const char* verdictName(Verdict v) {
+    switch (v) {
+        case Verdict::None: return "none";
+        case Verdict::Forced: return "forced";
+        case Verdict::Stall: return "stall";
+        case Verdict::GpuUnavailable: return "gpu-unavailable";
+        case Verdict::OverlayDead: return "overlay-dead";
+        case Verdict::HoldNoSummon: return "hold-no-summon";
+    }
+    return "?";
+}
+
+Core::Core(Clock& clock, Surface& surface, Env& env, Actions& actions, nanoraster::TextRasterizer& text,
+           Translate tr)
+    : mClock(clock), mSurface(surface), mEnv(env), mActions(actions), mText(text), mTr(std::move(tr)) {}
+
+static nanostall::Env stallEnv(const Inputs& in) {
+    nanostall::Env e;
+    e.screenOn = in.screenOn;
+    e.setupActive = in.setupActive;
+    e.forced = in.forced;
+    e.overlayAlive = in.overlayAlive;
+    e.showOverlay = in.showOverlay;
+    e.functionHeldMs = in.functionHeldMs;
+    e.summonDuringHold = in.summonDuringHold;
+    e.systemStuck = in.systemStuck;
+    return e;
+}
+
+bool Core::wantsTick() const {
+    return mShown || mRecoverUntilMs != 0 || mLastShow;
+}
+
+void Core::tick() {
+    const int64_t now = mClock.nowMs();
+    const Inputs in = mEnv.read();
+    const nanorescue::Snapshot hb = mEnv.heartbeat();
+    const nanostall::Env se = stallEnv(in);
+
+    // After a Close: the overlay must come back (draw, or at least run its loop, or be a new process).
+    if (mRecoverUntilMs != 0) {
+        const bool back = hb.frameSeq != mRecoverFrame || hb.pid != mRecoverPid ||
+                          (hb.gpuOpStartNs == 0 && hb.progressSeq != mRecoverProgress);
+        if (back) {
+            mActions.log("nano-rescue: overlay recovered after the close");
+            mRecoverUntilMs = 0;
+        } else if (now >= mRecoverUntilMs) {
+            mActions.log("nano-rescue: overlay still stuck 5 s after the close: restarting it");
+            mActions.setDropInput(false);
+            mActions.restartOverlay();
+            mRecoverUntilMs = 0;
+        }
+    }
+
+    if (mShown) {
+        // The menu's first frame never reached the screen: SurfaceFlinger is stuck too. Keep taking
+        // input with the same layout (A, Right, A still closes the app).
+        if (!mBlind && mPostedMs != 0 && mSurface.presentedFrames() == mPresentedAtPost &&
+            now - mPostedMs > kPresentMs) {
+            mBlind = true;
+            mActions.log("nano-rescue: blind (no frame presented)");
+        }
+        // The app the Close dialog is for exited by itself.
+        const nanofocus::Focus& f = mMenu.context().focus;
+        if (f.any() && !mEnv.targetAlive(f, mNativePid)) {
+            mMenu.cancelConfirm(nanoconfirm::Cancel::TargetGone);
+            nanorescuemenu::Context c = mMenu.context();
+            c.focus = nanofocus::Focus();
+            mMenu.open(c);
+            mSuspended = false;
+            layoutAndTexts();
+            paint(true, -1);
+        }
+        mLastShow = in.showOverlay;
+        return;
+    }
+
+    // Summon edges.
+    Verdict v = Verdict::None;
+    if (in.showOverlay && !mLastShow) {
+        v = mDetector.onSummon(now, in.qsSummon, hb, se);
+    } else if (!in.showOverlay && mLastShow) {
+        mDetector.onSummonCleared();
+    }
+    mLastShow = in.showOverlay;
+    if (v == Verdict::None) v = mDetector.tick(now, hb, se);
+    if (v != Verdict::None) open(v, in);
+}
+
+void Core::open(Verdict why, const Inputs& in) {
+    nanorescuemenu::Context c;
+    c.focus = nanofocus::resolve(in.focus);
+    c.reason = why;
+    c.mapRequested = mDetector.summonCode() == nanostall::kSummonButtonMap && why != Verdict::HoldNoSummon;
+    c.targetName = nanoclose::displayName(c.focus, in.gameName, in.romPath, in.appLabel);
+    mNativePid = c.focus.kind == nanofocus::FocusKind::NativeGame ? in.nativePid : 0;
+    mMenu.open(c);
+    mActions.log(std::string("nano-rescue: opening the CPU Quick Menu (") + verdictName(why) + ")" +
+                 (c.focus.any() ? ", focus " + (c.focus.pkg.empty() ? std::string("drastic-nano") : c.focus.pkg) : ""));
+    mActions.setRescueActive(true);
+    mActions.setDropInput(true);
+    mSuspended = false;
+    if (c.focus.any()) {
+        const CallResult r = mActions.suspend(c.focus, mNativePid);
+        // No answer: the call may still land (a binder call cannot be cancelled), so the app counts as
+        // frozen and Resume is still sent; system_server drops the suspend if the resume came first.
+        mSuspended = (r == CallResult::Ok || r == CallResult::TimedOut);
+        if (r == CallResult::TimedOut) mActions.log("nano-rescue: suspend had no answer (it may still land)");
+        else if (r != CallResult::Ok) mActions.log("nano-rescue: suspend did not take effect");
+    }
+    mShown = true;
+    mBlind = false;
+    mOpenedMs = mClock.nowMs();
+    layoutAndTexts();
+    mSurface.show(true);
+    paint(true, -1);
+}
+
+void Core::layoutAndTexts() {
+    int lw = 0, lh = 0;
+    mSurface.logicalSize(&lw, &lh);
+    const nanorescuemenu::Context& c = mMenu.context();
+    const int rowCount = (int)mMenu.rowList().size();
+    // Header lines: the status line, then the controller-view line, each wrapped to two lines at most,
+    // at the scale the menu gets (a smaller one when many lines do not fit: wrap again then).
+    std::vector<std::string> header;
+    nanoraster::Layout probe = nanoraster::layoutMenu(lw, lh, 1, rowCount);
+    for (int pass = 0; pass < 2; pass++) {
+        header = nanoraster::wrap(mText, t(nanorescuemenu::statusLine(c)), probe.textMaxW, probe.textH, 2);
+        const std::string second = nanorescuemenu::secondLine(c);
+        if (!second.empty()) {
+            std::vector<std::string> more = nanoraster::wrap(mText, t(second.c_str()), probe.textMaxW, probe.textH, 2);
+            header.insert(header.end(), more.begin(), more.end());
+        }
+        const nanoraster::Layout l = nanoraster::layoutMenu(lw, lh, (int)header.size(), rowCount);
+        if (l.s == probe.s) break;
+        probe = l;
+    }
+    mLayout = nanoraster::layoutMenu(lw, lh, (int)header.size(), (int)mMenu.rowList().size());
+    mTexts = nanoraster::MenuTexts();
+    mTexts.title = mText.render(t(nanorescuemenu::kTitle), mLayout.textH);
+    for (const std::string& line : header) mTexts.header.push_back(mText.render(line, mLayout.textH));
+    for (nanorescuemenu::Row r : mMenu.rowList())
+        mTexts.rows.push_back(mText.render(t(nanorescuemenu::rowLabel(r, c.focus)), mLayout.textH));
+}
+
+void Core::paint(bool full, int prevSel) {
+    std::vector<nanoraster::Rect> dirty;
+    if (full) dirty.push_back(mLayout.screen);
+    else if (prevSel >= 0 && prevSel < (int)mLayout.rows.size()) {
+        dirty.push_back(mLayout.rows[prevSel]);
+        dirty.push_back(mLayout.rows[mMenu.selection()]);
+    }
+    nanoraster::Canvas cv;
+    const bool painted = mSurface.lock(&cv, dirty);
+    // Before the post: a frame presented as fast as it is posted still counts as presented.
+    const uint64_t presentedBefore = mSurface.presentedFrames();
+    if (painted) {
+        nanoraster::paintMenu(cv, mLayout, mTexts, mMenu.selection(), full ? -1 : prevSel);
+        mSurface.post();
+    }
+    // The blind timer starts with the first paint even when nothing could be painted: no frame will
+    // reach the screen then either.
+    if (mPostedMs == 0 || (full && painted)) {
+        mPostedMs = mClock.nowMs();
+        mPresentedAtPost = presentedBefore;
+    }
+}
+
+void Core::paintDialog() {
+    const std::string title = mMenu.confirmTitle();
+    const std::string body = format1(t(mMenu.confirmBodyFormat()),
+                                     nanoclose::translatedName(mMenu.context().targetName,
+                                                               [this](const char* k) { return t(k); }));
+    const int bodyMaxW = std::max(mLayout.panel.w - 2 * mLayout.margin, 16 * 8 * mLayout.s) - 2 * mLayout.margin;
+    const std::vector<std::string> lines = nanoraster::wrap(mText, body, bodyMaxW, mLayout.textH, 3);
+    mDialog = nanoraster::layoutDialog(mLayout, (int)lines.size());
+    mDialogTexts = nanoraster::DialogTexts();
+    mDialogTexts.title = mText.render(t(title.c_str()), mLayout.textH);
+    for (const std::string& l : lines) mDialogTexts.body.push_back(mText.render(l, mLayout.textH));
+    mDialogTexts.no = mText.render(t(nanorescuemenu::kNo), mLayout.textH);
+    mDialogTexts.yes = mText.render(t(nanorescuemenu::kYes), mLayout.textH);
+    nanoraster::Canvas cv;
+    std::vector<nanoraster::Rect> dirty{mDialog.box};
+    if (!mSurface.lock(&cv, dirty)) return;
+    nanoraster::paintDialog(cv, mDialog, mDialogTexts, mMenu.confirm().selection() == nanoconfirm::Choice::Yes ? 1 : 0);
+    mSurface.post();
+}
+
+void Core::key(nanoconfirm::Key k) {
+    if (!mShown) return;
+    const int prev = mMenu.selection();
+    const Outcome o = mMenu.key(k);
+    switch (o) {
+        case Outcome::None: return;
+        case Outcome::Moved: paint(false, prev); return;
+        case Outcome::ConfirmOpen: paintDialog(); return;
+        case Outcome::ConfirmNo: paint(true, -1); return;
+        case Outcome::Resume: close(true); return;
+        case Outcome::Close: doClose(); return;
+        case Outcome::Restart:
+            mActions.log("nano-rescue: restart");
+            mActions.power(true);
+            return;
+        case Outcome::PowerOff:
+            mActions.log("nano-rescue: power off");
+            mActions.power(false);
+            return;
+    }
+}
+
+void Core::doClose() {
+    const nanofocus::Focus f = mMenu.context().focus;
+    if (!f.any()) {
+        close(false);
+        return;
+    }
+    const CallResult r = mActions.terminate(f, mNativePid);
+    if (r == CallResult::Refused) {
+        // An explicit no is final: nothing is killed another way. Back to the menu (Resume, Restart).
+        mActions.log("nano-rescue: the close was refused: nothing killed");
+        paint(true, -1);
+        return;
+    }
+    if (r != CallResult::Ok) {
+        mActions.log(r == CallResult::TimedOut ? "nano-rescue: system_server did not answer the close: killing directly"
+                                               : "nano-rescue: the close failed: killing directly");
+        if (!mActions.killDirect(f, mNativePid) && mEnv.targetAlive(f, mNativePid)) {
+            // Nothing of it could be found to kill (a uid not in packages.list, a process named
+            // otherwise on a shared uid) and it still runs: it was not closed. Back to the menu, still
+            // suspended, so Resume (or Restart) still works.
+            mActions.log("nano-rescue: no process of it could be killed: not closed");
+            paint(true, -1);
+            return;
+        }
+    }
+    mSuspended = false;
+    // Watch the overlay come back: killing the app frees its GPU context.
+    const nanorescue::Snapshot hb = mEnv.heartbeat();
+    mRecoverFrame = hb.frameSeq;
+    mRecoverProgress = hb.progressSeq;
+    mRecoverPid = hb.pid;
+    mRecoverUntilMs = mClock.nowMs() + kRecoverMs;
+    // The framework raises Nano's home when the app dies (RootWindowContainer): leave show_overlay to it.
+    mShown = false;
+    mSurface.show(false);
+    mActions.setRescueActive(false);
+    mDetector.release();
+    mPostedMs = 0;
+}
+
+void Core::close(bool resumeApp) {
+    const nanofocus::Focus f = mMenu.context().focus;
+    if (resumeApp && f.any() && mSuspended) {
+        if (mActions.resume(f, mNativePid) != CallResult::Ok) {
+            mActions.log("nano-rescue: resume did not answer: thawing directly");
+            mActions.thawDirect(f, mNativePid);
+        }
+    }
+    mSuspended = false;
+    mMenu.cancelConfirm(nanoconfirm::Cancel::OverlayDismissed);
+    mShown = false;
+    mSurface.show(false);
+    mActions.clearSummon();
+    mActions.setDropInput(false);
+    mActions.setRescueActive(false);
+    mDetector.release();
+    mPostedMs = 0;
+    mLastShow = false;
+}
+
+}  // namespace nanorescuecore
+}  // namespace android

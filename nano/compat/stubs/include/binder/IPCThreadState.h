@@ -15,10 +15,15 @@
  */
 
 // Inert stub (layer 2, see nanostubs/stub.h) of libbinder's <binder/IPCThreadState.h>: there is no
-// binder thread pool, so stopProcess (NanoMenu's teardown) does nothing.
+// binder thread pool, so stopProcess (NanoMenu's teardown) does nothing, and no process has a binder
+// to unfreeze (freeze: NanoAppSuspendClient's thaw without system_server, nano-144's overlay suspend).
 #pragma once
 
+#include <sys/types.h>
+#include <stdint.h>
+
 #include <nanostubs/stub.h>
+#include <utils/Errors.h>
 
 namespace android {
 
@@ -29,6 +34,10 @@ class IPCThreadState {
         return &sState;
     }
     void stopProcess(bool /*immediate*/ = true) { NANOSTUB_ONCE(); }
+    static status_t freeze(pid_t /*pid*/, bool /*enabled*/, uint32_t /*timeout_ms*/) {
+        NANOSTUB_ONCE();
+        return INVALID_OPERATION;
+    }
 };
 
 }  // namespace android

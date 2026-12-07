@@ -115,6 +115,14 @@ bool parseList(const std::string& text, List* out) {
             l.active = m;
         } else if (w[0] == "auto" && isMode) {
             l.autoMode = m;
+        } else if (w[0] == "native") {
+            const size_t x = w[1].find('x');
+            const int nw = x == std::string::npos ? -1 : dimension(w[1].substr(0, x));
+            const int nh = x == std::string::npos ? -1 : dimension(w[1].substr(x + 1));
+            if (nw > 0 && nh > 0) {
+                l.nativeWidth = nw;
+                l.nativeHeight = nh;
+            }
         } else if (w[0] == "stored" && isMode) {
             l.stored = m;
         } else if (w[0] == "mode" && isMode) {
@@ -149,30 +157,66 @@ std::vector<Mode> offered(const std::vector<Mode>& modes, bool dualScreen) {
     return out;
 }
 
-std::vector<Mode> sizeChoices(const std::vector<Mode>& modes, const Mode& current) {
-    std::vector<Mode> out;
-    for (const Mode& m : modes) {
-        bool seen = false;
-        for (const Mode& o : out) seen = seen || sameSize(o, m);
-        if (seen) continue;
-        // This size's mode: the current rate if it has it, else the rate nearest 60 Hz.
-        const Mode* pick = nullptr;
-        for (const Mode& c : modes) {
-            if (!sameSize(c, m)) continue;
-            if (current.valid() && std::fabs(c.hz() - current.hz()) < 0.5f) { pick = &c; break; }
-            const float d = std::fabs(c.hz() - 60.0f);
-            const float best = pick ? std::fabs(pick->hz() - 60.0f) : 1e9f;
-            if (d < best - 0.001f || (std::fabs(d - best) <= 0.001f && pick && c.hz() > pick->hz())) pick = &c;
-        }
-        out.push_back(*pick);
-    }
-    return out;
+namespace {
+
+// Output Resolution's entries, highest first.
+struct Entry {
+    int width;
+    int height;
+    float hz;
+    const char* label;
+};
+constexpr Entry kEntries[] = {
+    {3840, 2160, 60.0f, "4K60 (4:2:0)"},   // YCbCr 4:2:0 (the Y420 driver, SurfaceFlinger's NV12 frame)
+    {3840, 2160, 30.0f, "4K30"},
+    {2560, 1440, 60.0f, "2560 x 1440"},   // the size, as Output Resolution has always shown it
+    {1920, 1080, 120.0f, "1080p 120Hz"},
+    {1920, 1080, 60.0f, "1920 x 1080"},
+    {1280, 720, 60.0f, "1280 x 720"},
+};
+
+bool isEntry(const Entry& e, const Mode& m) {
+    return m.valid() && m.width == e.width && m.height == e.height && std::fabs(m.hz() - e.hz) <= kEntryHz;
 }
 
-std::vector<Mode> rateChoices(const std::vector<Mode>& modes, const Mode& current) {
-    std::vector<Mode> out;
+// Whether a comes before b in Output Resolution: more lines, else wider, else the higher rate.
+bool higher(const Mode& a, const Mode& b) {
+    if (a.height != b.height) return a.height > b.height;
+    if (a.width != b.width) return a.width > b.width;
+    return a.hz() > b.hz();
+}
+
+}  // namespace
+
+std::string entryLabel(const Mode& m) {
+    for (const Entry& e : kEntries)
+        if (isEntry(e, m)) return e.label;
+    return std::string();
+}
+
+std::vector<Mode> entryChoices(const std::vector<Mode>& modes, const Mode& current) {
+    const Mode* kept = nullptr;   // current, when modes has it
     for (const Mode& m : modes)
-        if (sameSize(m, current)) out.push_back(m);
+        if (sameMode(m, current) && (!kept || std::fabs(m.hz() - current.hz()) < std::fabs(kept->hz() - current.hz())))
+            kept = &m;
+    bool keptIsEntry = false;
+    std::vector<Mode> out;
+    for (const Entry& e : kEntries) {
+        const Mode* pick = nullptr;
+        if (kept && isEntry(e, *kept)) {
+            pick = kept;
+            keptIsEntry = true;
+        } else {
+            for (const Mode& m : modes)
+                if (isEntry(e, m) && (!pick || std::fabs(m.hz() - e.hz) < std::fabs(pick->hz() - e.hz) - 0.001f)) pick = &m;
+        }
+        if (pick) out.push_back(*pick);
+    }
+    if (kept && !keptIsEntry) {
+        size_t at = 0;
+        while (at < out.size() && higher(out[at], *kept)) at++;
+        out.insert(out.begin() + at, *kept);
+    }
     return out;
 }
 
@@ -180,6 +224,28 @@ int indexOf(const std::vector<Mode>& choices, const Mode& current, bool sizesOnl
     for (size_t i = 0; i < choices.size(); i++)
         if (sizesOnly ? sameSize(choices[i], current) : sameMode(choices[i], current)) return (int)i;
     return -1;
+}
+
+int nativeIndex(const std::vector<Mode>& choices, int width, int height) {
+    int best = -1;
+    if (width <= 0 || height <= 0) return best;
+    for (size_t i = 0; i < choices.size(); i++) {
+        const Mode& m = choices[i];
+        if (!m.valid() || m.width != width || m.height != height) continue;
+        if (best < 0 || std::fabs(m.hz() - 60.0f) < std::fabs(choices[best].hz() - 60.0f) - 0.001f) best = (int)i;
+    }
+    return best;
+}
+
+std::vector<Mode> withoutAuto(const std::vector<Mode>& choices, const Mode& autoMode, int native, int* nativeOut) {
+    std::vector<Mode> out;
+    *nativeOut = -1;
+    for (size_t i = 0; i < choices.size(); i++) {
+        if (sameMode(choices[i], autoMode)) continue;
+        if ((int)i == native) *nativeOut = (int)out.size();
+        out.push_back(choices[i]);
+    }
+    return out;
 }
 
 std::string sizeText(const Mode& m) {

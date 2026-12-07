@@ -25,14 +25,84 @@
 # (scripts/patch_vendor_boot.py). That needs fsck.erofs, mkfs.erofs,
 # unpack_bootimg, lz4 and avbtool on PATH, MKBOOTIMG naming mkbootimg (or
 # mkbootimg.py) and AVB_KEY naming AOSP's testkey_rsa4096.pem.
+# With SYSTEM_IMG (all_modes) the copy in vendor_dlkm is test 42's
+# MOD-Y1-E (sprd_drm.py's defaults: 4K at 30 Hz and 4K at 60 Hz 4:2:0 when the
+# monitor lists them, and fix E) with fix F, the unplug lock, and EDID1440,
+# the monitor's own 2560x1440 timing (807b35cb; EDID_1440=0 gives build 43's
+# 47ad1bd2, and IRQ_LOCK = False in sprd_drm.py with it MOD-Y1-E, 6eefac58,
+# again). Recovery's
+# copy (and vendor_dlkm's without SYSTEM_IMG) is the plain module, which never
+# has the extra modes. Each result
+# must be byte for byte the module sprd_drm.py pins (RELEASE_SHA256; with
+# REFRESH_MODES=1, vendor_dlkm's is held to REFRESH_SHA256), or the build stops.
+#
+# REFRESH_MODES=1 (with SYSTEM_IMG only) puts the DisplayPort driver's test
+# module in vendor_dlkm instead of the release's (807b35cb): that one with CEA
+# 1080p50 and 1080p100 (sprd_drm.py's REFRESH_SHA256, 2c721449;
+# refresh_matching_plan.md phase 2), not run on a Cube yet. That build is named
+# ..._v1.0a_REFRESH.pac, with that version in Settings and REFRESH after the
+# release in Nano's Quick Menu > Device and System Information ("Thimsy 1.0a
+# test 43 REFRESH"), so it never replaces the release's. REFRESH_MODES=0 keeps
+# the release's; unset, the default, follows sprd_drm.py's REFRESH, which is off.
+#
+# EDID_1440=0 (with SYSTEM_IMG) gives vendor_dlkm build 43's module (47ad1bd2;
+# f9a237f2 with REFRESH_MODES=1): the 2560x1440 mode at the mode table's own
+# timing (59.93 Hz, 297 MHz). Unset, the default, follows sprd_drm.py's
+# EDID1440 (on by default in build 44): a 2560x1440 at about 60 Hz the
+# monitor's EDID lists, when the Cube can drive it, else the table's timing.
+# It is the default, so its build keeps the release's name (no _EDID1440), and
+# so does an EDID_1440=0 build. The log names the module the build must write
+# (both switches decide it).
 #
 # DOCK_FIX=1, the default, patches the board overlay in dtbo (DTBO and DTBO_B)
 # so a powered USB-C dock can charge the RG Cube and drive its HDMI and USB at
-# the same time (scripts/patch_dtbo.py, usb_c_dock_plan.md). The result must be
-# byte for byte the image approved for the device (patch_dtbo.py's
-# tested_sha256), and the owner approved it for test 40 without a device test.
-# It also needs fdtoverlay on PATH (the merge check). DOCK_FIX=0 keeps the
-# stock dtbo.
+# the same time (scripts/patch_dtbo.py, usb_c_dock_plan.md), and adds the
+# charge temperature steps (thermal2: at most 1.5 A from 45 C and 1.0 A from
+# 49 C; stock from 52 C). The result must be byte for byte the image approved
+# for the device (patch_dtbo.py's tested_sha256): TH2 (c87ece8c), which runs on
+# the RG Cube in test 42. It is DK1 (1b727faa; picture, USB 3.0 and charging
+# with a powered dock) with the thermal2 jeita tables. It also needs
+# fdtoverlay on PATH (the merge check). DOCK_FIX=0 keeps the stock dtbo.
+#
+# PR_SWAP=1 (with SYSTEM_IMG and DOCK_FIX=1 only; 0, the default, leaves it
+# out) adds use-pdhub-c2c on the PD controller to that dtbo (patch_dtbo.py
+# --pr-swap, usb_c_dock_plan.md stage 1c). It turns on the vendor's power-role
+# swap, so a dock that gets its charger while the Cube powers it can take the
+# source role, and Nano asks a powered dock for it once (NanoTypec.cpp, prswap).
+# It has never run on a Cube. The image must be byte for byte the one
+# patch_dtbo.py pins (prswap_sha256, 5fd10900). That build is named
+# ..._v1.0a_PRSWAP.pac, so it never replaces the release's, and Nano's Quick
+# Menu shows PRSWAP after the release ("Thimsy 1.0a test 43 PRSWAP").
+# Installing a build without it writes TH2 back to both dtbo slots, and Nano's
+# part then stays off.
+#
+# CHARGE_FIX=1, the default with SYSTEM_IMG (0 without it: CM12 ran only with
+# the 1.4.4 system), patches the charger manager in vendor_dlkm
+# (scripts/sprd_cm.py's CM12, applied by scripts/patch_vendor_dlkm.py): an SDP
+# behind a USB PD hub or AMA charges at 1.05 A instead of 0.5 A, and a 5 V 3 A
+# USB PD charger at 2.0 A instead of 1.05 A. The stock module's sha256 is
+# checked, and the result must be byte for byte the module tested on the RG
+# Cube in test 42 (sprd_cm.py's TESTED_SHA256), with the vendor_dlkm's
+# sprd_tcpm.ko the one it was written for. The owner shipped it with known
+# limits (owner decisions D11 and D12 in sprd_cm.py). Recovery's copy, in
+# vendor_boot, stays stock. CHARGE_FIX=0 keeps the stock module.
+#
+# COMPOSER_FIX=1, the default with SYSTEM_IMG (0 without it: the composer
+# fixes ran only with the 1.4.4 system), patches the vendor composer in vendor_a
+# (scripts/sprd_hwc.py's SLEEP and CT4K, applied by scripts/patch_vendor.py):
+# a docked sleep turns the monitor off, and at a 3840-wide mode (4K60 4:2:0)
+# the composer keeps SurfaceFlinger's client target instead of dropping it.
+# COMPOSER_FIX=ct4k applies CT4K alone (test 42's T3 composer), and
+# COMPOSER_FIX=0 keeps the stock composer. The stock composer's sha256 is
+# checked, and the result must be byte for byte a composer tested on the RG
+# Cube in test 42. vendor is ext4 and the library keeps its size, so it is
+# rewritten in place: no other byte of vendor_a changes (scripts/ext4_image.py).
+#
+# 4K at 60 Hz as YCbCr 4:2:0 (mods/52-monitor-4k.sh, SYSTEM_IMG only) is turned
+# on (THIMSY_MONITOR_4K=1) only when this build's DisplayPort driver offers it
+# (scripts/sprd_drm.py's Y420 in the patch it applies) and its composer keeps a
+# 3840-wide client target (CT4K: COMPOSER_FIX 1 or ct4k). Otherwise Output
+# Resolution would list 4K modes that show nothing.
 #
 # odm gets a precompiled SELinux policy matching the system image
 # (scripts/odm_sepolicy.py), so init does not compile one at every boot. That
@@ -94,6 +164,54 @@ if [[ -n "${SYSTEM_IMG:-}" ]]; then
 else
   export THIMSY_DP_ALL_MODES=0
 fi
+# REFRESH_MODES=1 (SYSTEM_IMG only) writes the DisplayPort driver's test module with 1080p50 and
+# 1080p100 (scripts/sprd_drm.py's REFRESH, refresh_matching_plan.md phase 2), not run on a Cube yet;
+# 0 keeps the release's module. Unset, the default, leaves it to sprd_drm.py's REFRESH (off).
+REFRESH_MODES="${REFRESH_MODES:-}"
+case "$REFRESH_MODES" in
+  "") unset THIMSY_DP_REFRESH ;;
+  0) export THIMSY_DP_REFRESH=0 ;;
+  1)
+    [[ -n "${SYSTEM_IMG:-}" ]] || { echo "REFRESH_MODES=1 needs SYSTEM_IMG" >&2; exit 1; }
+    export THIMSY_DP_REFRESH=1
+    ;;
+  *) echo "REFRESH_MODES must be 0 or 1" >&2; exit 1 ;;
+esac
+# EDID_1440=0 gives the DisplayPort driver's 2560x1440 the mode table's own timing again (59.93 Hz,
+# 297 MHz: build 43's module, sprd_drm.py's TABLE1440_SHA256). 1 keeps a 2560x1440 at about 60 Hz
+# that the monitor's EDID lists instead, when the Cube can drive it (sprd_drm.py's EDID1440,
+# display_modes_plan.md section 10; not run on a Cube yet). Unset, the default, follows EDID1440,
+# which is on by default in build 44. Without SYSTEM_IMG (no mode table) it changes nothing.
+EDID_1440="${EDID_1440:-}"
+case "$EDID_1440" in
+  "") unset THIMSY_DP_EDID1440 ;;
+  0) export THIMSY_DP_EDID1440=0 ;;
+  1)
+    [[ -n "${SYSTEM_IMG:-}" ]] || { echo "EDID_1440=1 needs SYSTEM_IMG" >&2; exit 1; }
+    export THIMSY_DP_EDID1440=1
+    ;;
+  *) echo "EDID_1440 must be 0 or 1" >&2; exit 1 ;;
+esac
+# Firmware with the test module gets its own name and version, so it never replaces the release's
+# .pac in out/: "_REFRESH" after the version in the .pac's name, the PAC's product version and
+# Settings (THIMSY_BUILD_VERSION, ro.lineage.version), and "REFRESH" after the release name Nano's
+# Quick Menu > Device and System Information show (THIMSY_RELEASE, ro.thimsy.release: "Thimsy 1.0a
+# test 43 REFRESH"). Unset REFRESH_MODES follows sprd_drm.py's REFRESH.
+if [[ -n "${SYSTEM_IMG:-}" ]] && python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import sprd_drm
+r = sys.argv[2]; sys.exit(0 if r == "1" or (r == "" and sprd_drm.REFRESH) else 1)' "$ROOT/scripts" "$REFRESH_MODES"; then
+  VARIANT+="_REFRESH"
+  export THIMSY_BUILD_VERSION="Thimsy_OS_v$VERSION$VARIANT"
+  export THIMSY_RELEASE="${THIMSY_RELEASE:+$THIMSY_RELEASE }REFRESH"
+fi
+# EDID1440 is build 44's default, so EDID_1440 never changes the firmware's name: no "_EDID1440" and
+# no "EDID1440" after the release name (OWNER_DECISIONS_44.md edid1440-3). The log line below names
+# the module either way.
+# The vendor_dlkm module the build must write, from both switches (sprd_drm.release_choice).
+if [[ -n "${SYSTEM_IMG:-}" ]]; then
+  dp_sha="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import sprd_drm
+print(sprd_drm.release_choice(True)[3][:8])' "$ROOT/scripts")"
+  echo "DisplayPort driver in vendor_dlkm: $dp_sha (REFRESH_MODES=${REFRESH_MODES:-default}, EDID_1440=${EDID_1440:-default}): $THIMSY_BUILD_VERSION" >&2
+fi
 DOCK_FIX="${DOCK_FIX:-1}"
 case "$DOCK_FIX" in
   0) ;;
@@ -101,6 +219,44 @@ case "$DOCK_FIX" in
   1) python3 -I "$ROOT/scripts/patch_dtbo.py" tested ;;
   *) echo "DOCK_FIX must be 0 or 1" >&2; exit 1 ;;
 esac
+# PR_SWAP=1: the power-role swap dtbo (patch_dtbo.py --pr-swap), never run on a Cube. Its own name,
+# as REFRESH_MODES=1's, so it never replaces the release's .pac, and "PRSWAP" after the release
+# name in Nano's Quick Menu (OWNER_DECISIONS_43.md merge43-1).
+PR_SWAP="${PR_SWAP:-0}"
+case "$PR_SWAP" in
+  0) ;;
+  1)
+    [[ -n "${SYSTEM_IMG:-}" ]] || { echo "PR_SWAP=1 needs SYSTEM_IMG (Nano asks for the swap)" >&2; exit 1; }
+    [[ "$DOCK_FIX" == 1 ]] || { echo "PR_SWAP=1 needs DOCK_FIX=1" >&2; exit 1; }
+    python3 -I "$ROOT/scripts/patch_dtbo.py" tested --pr-swap
+    VARIANT+="_PRSWAP"
+    export THIMSY_BUILD_VERSION="Thimsy_OS_v$VERSION$VARIANT"
+    export THIMSY_RELEASE="${THIMSY_RELEASE:+$THIMSY_RELEASE }PRSWAP"
+    echo "PR_SWAP=1: the power-role swap dtbo, not the release's: $THIMSY_BUILD_VERSION" >&2
+    ;;
+  *) echo "PR_SWAP must be 0 or 1" >&2; exit 1 ;;
+esac
+# The charger and composer fixes ran on the RG Cube only with the 1.4.4 system, so they are
+# the default only with SYSTEM_IMG; a 1.2-base build gets them only when asked for (=1).
+FIX_DEFAULT=0
+[[ -z "${SYSTEM_IMG:-}" ]] || FIX_DEFAULT=1
+CHARGE_FIX="${CHARGE_FIX:-$FIX_DEFAULT}"
+case "$CHARGE_FIX" in
+  0|1) ;;
+  *) echo "CHARGE_FIX must be 0 or 1" >&2; exit 1 ;;
+esac
+COMPOSER_FIX="${COMPOSER_FIX:-$FIX_DEFAULT}"
+case "$COMPOSER_FIX" in
+  0|1|ct4k) ;;
+  *) echo "COMPOSER_FIX must be 0, 1 or ct4k" >&2; exit 1 ;;
+esac
+THIMSY_MONITOR_4K=0
+if [[ -n "${SYSTEM_IMG:-}" && "$COMPOSER_FIX" != 0 ]]; then
+  # The driver patch_vendor_dlkm.py builds (all_modes, sprd_drm.py's defaults) has Y420's mode.
+  THIMSY_MONITOR_4K="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import sprd_drm
+print(int(any(a == sprd_drm.Y420_PATCH[0] for a, _, _ in sprd_drm.patches(True))))' "$ROOT/scripts")"
+fi
+export THIMSY_MONITOR_4K
 SEVENZIP="$(command -v 7zz || command -v 7z || true)"
 [[ -n "$SEVENZIP" ]] || { echo "7-Zip (7zz or 7z) is required" >&2; exit 1; }
 if [[ -n "${ESDE_APK:-}" ]]; then
@@ -262,6 +418,8 @@ e2fsck -fn "$system"
 python3 -I "$ROOT/scripts/zero_free_blocks.py" "$system"
 e2fsck -fn "$system"
 python3 -I "$ROOT/scripts/check_image_files.py" "$system" "$written" "$deleted"
+# The mods' own button map files: the arcade tables (51-buttonmap-arcade.sh, Nano's base only).
+[[ -z "${SYSTEM_IMG:-}" ]] || python3 -I "$ROOT/scripts/check_buttonmap_assets.py" --arcade "$system"
 
 pac="$OUT/RG_Cube_Thimsy_OS_v$VERSION$VARIANT.pac"
 echo "writing $pac"
@@ -271,13 +429,22 @@ python3 -I "$ROOT/scripts/lptool.py" extract "$super" vendor_dlkm_a "$dlkm"
 # Only the Nano patch's init.rc loads the LED driver beside the module list.
 leds=()
 [[ -n "${SYSTEM_IMG:-}" ]] || leds=(--load-leds)
-python3 -I "$ROOT/scripts/patch_vendor_dlkm.py" "${leds[@]}" "$dlkm" "$dlkm.patched"
+charger=()
+[[ "$CHARGE_FIX" == 1 ]] || charger=(--stock-charger)
+python3 -I "$ROOT/scripts/patch_vendor_dlkm.py" "${leds[@]}" "${charger[@]}" "$dlkm" "$dlkm.patched"
 python3 -I "$ROOT/scripts/lptool.py" replace "$super" vendor_dlkm_a "$dlkm.patched"
 rm -f "$dlkm" "$dlkm.patched"
 odm="$WORK/images/odm_a.img"
 vendor="$WORK/images/vendor_a.img"
 python3 -I "$ROOT/scripts/lptool.py" extract "$super" odm_a "$odm"
 python3 -I "$ROOT/scripts/lptool.py" extract "$super" vendor_a "$vendor"
+if [[ "$COMPOSER_FIX" != 0 ]]; then
+  composer=()
+  [[ "$COMPOSER_FIX" == 1 ]] || composer=(--ct4k-only)
+  python3 -I "$ROOT/scripts/patch_vendor.py" "${composer[@]}" "$vendor" "$vendor.patched"
+  python3 -I "$ROOT/scripts/lptool.py" replace "$super" vendor_a "$vendor.patched"
+  mv "$vendor.patched" "$vendor"
+fi
 python3 -I "$ROOT/scripts/odm_sepolicy.py" "$odm" "$system" "$vendor" "$odm.patched"
 python3 -I "$ROOT/scripts/lptool.py" replace "$super" odm_a "$odm.patched"
 rm -f "$odm" "$odm.patched" "$vendor"
@@ -291,11 +458,15 @@ for slot in VENDORBOOT VENDORBOOT_B; do
 done
 rm -f "$vendor_boot"
 if [[ "$DOCK_FIX" == 1 ]]; then
+  # --tested: the approved image, TH2 (the dock fix and the thermal2 charge temperature steps);
+  # with PR_SWAP=1 the pinned image with the power-role swap on (--pr-swap).
   # Both slots get the same image; it stays the partition's size (8 MiB), as replace requires.
   # The check also merges it into the base DT of the vendor_boot this build ships (fdtoverlay).
   dtbo="$WORK/images/dtbo.img"
+  dtbo_opts=(--tested)
+  [[ "$PR_SWAP" == 1 ]] && dtbo_opts+=(--pr-swap)
   python3 -I "$ROOT/scripts/pactool.py" extract "$base_pac" DTBO "$dtbo"
-  python3 -I "$ROOT/scripts/patch_dtbo.py" patch --tested "$dtbo" "$dtbo.patched"
+  python3 -I "$ROOT/scripts/patch_dtbo.py" patch "${dtbo_opts[@]}" "$dtbo" "$dtbo.patched"
   python3 -I "$ROOT/scripts/patch_dtbo.py" check "$dtbo.patched" "$vendor_boot.patched"
   for slot in DTBO DTBO_B; do
     python3 -I "$ROOT/scripts/pactool.py" replace "$pac.partial" "$slot" "$dtbo.patched"
