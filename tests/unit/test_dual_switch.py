@@ -213,12 +213,17 @@ class Overlay(Sections):
         self.assertNotIn('"sys.gammaos.nano.show_overlay", "0"', part)
         # In overlayResume: after the launcher-mode no-op, before the dismiss.
         self.assertRegex(o, r'ALOGI\("overlay: resume ignored \(launcher mode, nothing to return to\)"\);\n'
-                            r"\s*return;\n\s*\}\n(?:\s*//[^\n]*\n){7}"
+                            r"\s*return;\n\s*\}\n(?:\s*//[^\n]*\n){9}"
+                            r'\s*const std::string fgNow = android::base::GetProperty\("sys\.gammaos\.gamepad\.fg_pkg", ""\);\n'
                             r'\s*const bool otherAppStillInFront =\n\s*!mRaiseFocus\.pkg\.empty\(\) &&\n'
-                            r'\s*android::base::GetProperty\("sys\.gammaos\.gamepad\.fg_pkg", ""\) == mRaiseFocus\.pkg;\n'
+                            r'\s*\(fgNow == mRaiseFocus\.pkg \|\|\n'
+                            r'\s*\(mGameHold\.paused\(\) && fgNow == overlaypause::kPauseActivityPackage\)\);\n'
                             + re.escape(guard))
+        # linux-next (W35): while GamePause holds the app, ShaderControl's pause activity in front
+        # still counts as the app; a gone app's GamePause hold is let go without a resume.
+        self.assertIn("overlaypause::releaseCall(overlayGameRelease(), false, false, false);", part)
         after = o[at + len(guard):]
-        self.assertRegex(after, r"^(?:[^\n]*\n){11}\s*\}\n\s*// Back / power at the XMB top level: dismiss the "
+        self.assertRegex(after, r"^(?:[^\n]*\n){21}\s*\}\n\s*// Back / power at the XMB top level: dismiss the "
                                 r"overlay and let the running\n\s*// app take input again\.\n"
                                 r'\s*property_set\("sys\.gammaos\.nano\.show_overlay", "0"\);')
 

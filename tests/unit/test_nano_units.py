@@ -1035,8 +1035,9 @@ class ArcadeRemapWiring(util.TestCase):
         added = SdAdoptWiring.added(patch, "NanoMenuOverlay.cpp")
         self.assertEqual(added.count("nanohotkeys::arcadeRemap("), 1)
         self.assertNotIn("nanohotkeys::arcadeRemap(coreSo, romPath)", overlay)
-        worker = overlay[overlay.index("    std::thread([this, old, pkg, amCmd, dualMonitor, arcadeCore, arcadeRom]() {"):]
-        close = worker.index("        overlayCloseRunningApp(old, pkg);\n")
+        # linux-next passes GamePause's hold to the close (W28): held joins the capture and the call.
+        worker = overlay[overlay.index("    std::thread([this, old, pkg, amCmd, dualMonitor, held, arcadeCore, arcadeRom]() {"):]
+        close = worker.index("        overlayCloseRunningApp(old, pkg, held);\n")
         remap = worker.index("        if (!arcadeCore.empty()) nanohotkeys::arcadeRemap(arcadeCore, arcadeRom);\n"
                              "        emuSettingsSyncLaunch(pkg);")
         self.assertLess(close, remap)

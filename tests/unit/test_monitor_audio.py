@@ -105,8 +105,11 @@ class MonitorAudio(util.TestCase):
         # (Controller Screen, which was between them, is gone: dual_screen_43_plan.md 4.3).
         body = menu[menu.index("void NanoMenu::buildExternalDisplaySubmenu("):]
         body = body[:body.index("\n}\n")]
-        self.assertRegex(body, r'monitorModeRows\(out, QA_MONITOR_MODE, false\);\n\s*gpLeaf\(out, '
-                               r'"Audio Output", nullptr, \d+\);\n\s*out\.items\.back\(\)\.desc = "')
+        # On linux-next the desc is set under if (gpLeaf(...)), so a row Linux hides gets none (W6-caps).
+        self.assertRegex(body, r'monitorModeRows\(out, QA_MONITOR_MODE, false\);\n\s*'
+                               r'(?:if \(gpLeaf\(out, "Audio Output", nullptr, \d+\)\)'
+                               r'|gpLeaf\(out, "Audio Output", nullptr, \d+\);)'
+                               r'\n\s*out\.items\.back\(\)\.desc = "')
         # A rebuilt list keeps the cursor on Audio Output, not on the first row that isn't a mode.
         self.assertIn("it.kind != PS3_QUICK && it.label == keepLabel", menu)
 
@@ -131,7 +134,7 @@ class MonitorAudio(util.TestCase):
         langs = [p for p in self.sections if p.startswith(REL_I18N)]
         self.assertGreaterEqual(len(langs), 20)
         menu = added(self.sections[REL_MENU])
-        desc = re.search(r'gpLeaf\(out, "Audio Output", nullptr, \d+\);\n\s*'
+        desc = re.search(r'gpLeaf\(out, "Audio Output", nullptr, \d+\)(?:\)|;)\n\s*'
                          r'out\.items\.back\(\)\.desc = "([^"]+)";', menu).group(1)
         for rel in langs:
             text = added(self.sections[rel])
