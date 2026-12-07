@@ -664,11 +664,13 @@ static void fill_frame(ts_frame* f, unsigned int tex, int sw, int sh, int advanc
 
 /* ---- The pixel grid on path S1 (slang-global-shaders.md 7.3.2) --------------------------------- */
 
-/* Draws the frame through the pixel grid when the settings ask for it (ts_grid_mode_of): Sharpen
- * Pixels' resampling for 4:3 and 8:7 Cropped, or a custom preset on the game's native pixels with
- * its output in the picture's place. Frame context current. Returns 1 with *rr set when it drew into
- * out; 0 to draw as without the grid (no GLES 3, no float colour buffers, or nothing to plan). A
- * re-shade (advance 0) runs no Pass A: it uses the locks the detector holds. */
+/* Draws the frame through the pixel grid's passes when the settings ask for it (ts_grid_mode_of):
+ * 4:3 and 8:7 Cropped's resampling (Sharpen Pixels on: sharp, from the locks; off: plain bilinear at
+ * gammaCropScale's size with no detection, as Android, OA-78), or a custom preset on the game's
+ * native pixels with its output in the picture's place. Frame context current. Returns 1 with *rr
+ * set when it drew into out; 0 to draw as without the grid (no GLES 3, no float colour buffers for a
+ * mode that detects, or nothing to plan). A re-shade (advance 0) runs no Pass A: it uses the locks
+ * the detector holds. */
 static int grid_s1_locked(const tp_fb* fb, GLuint tex, const tp_scanout* out, int advance, ts_run_result* rr) {
     const ts_grid_mode mode = ts_grid_mode_of(&tp_g.settings);
     const int w = (int)fb->width, h = (int)fb->height;
@@ -689,8 +691,17 @@ static int grid_s1_locked(const tp_fb* fb, GLuint tex, const tp_scanout* out, in
         tp_g.grid_gen++;
         if (!ts_grid_detects(tp_g.grid)) tp_log("pixel grid: no float colour buffers, nothing is detected on this GPU");
     }
-    /* Without detection the grid adds nothing: 4:3 and 8:7 Cropped keep their own bundle, and a custom
-     * preset runs on the game's frame as before (SL-9). */
+    /* Sharpen Pixels off, and Sharpen Pixels on where nothing can be detected: Pass C alone with no
+     * locks, as Android draws them (off: plain bilinear; on with no readback: the texel baseline). It
+     * needs no float colour buffers. The detector's state is left as it is. */
+    if (mode == TS_GRID_PLAIN || (mode == TS_GRID_SHARPEN && !ts_grid_detects(tp_g.grid))) {
+        pg_axis_lock_init(&lx);
+        pg_axis_lock_init(&ly);
+        if (!ts_grid_plan_make(mode, &tp_g.settings, rotation, w, h, &lx, &ly, &plan)) return 0;
+        *rr = ts_grid_resample(tp_g.grid, tex, 0, &plan, out->fbo) ? TS_RUN_OK : TS_RUN_GL_ERROR;
+        return 1;
+    }
+    /* Without detection a custom preset runs on the game's frame as before (SL-9). */
     if (!ts_grid_detects(tp_g.grid)) return 0;
     /* The detector's state is per picture: it starts over when the frame's size, the rotation or the
      * mode changes (a new generation for the worker). */

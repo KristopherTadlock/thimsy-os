@@ -354,7 +354,7 @@ static void test_pixel_grid(void) {
     ts_store_set(&st, "persist.gammaos.shader.type", "4x3-cropped");
     ts_store_set(&st, "sys.gammaos.nano.app_launched", "1");
     ts_settings_read(&st, &s);
-    CHECK(ts_grid_mode_of(&s) == TS_GRID_OFF, "4:3 Cropped with Sharpen Pixels off: no detection");
+    CHECK(ts_grid_mode_of(&s) == TS_GRID_PLAIN, "4:3 Cropped with Sharpen Pixels off: plain bilinear, no detection");
     ts_store_set(&st, "persist.gammaos.shader.crop.reconstruct", "on");
     ts_settings_read(&st, &s);
     CHECK(ts_grid_mode_of(&s) == TS_GRID_SHARPEN, "Sharpen Pixels on");
@@ -408,6 +408,15 @@ static void test_pixel_grid(void) {
     CHECK(plan.plan.recon_y.size == 240 && plan.plan.recon_x.size == 720 && plan.plan.recon_x.mode == 0,
           "Pass B: 240 native rows, the 720 texel columns");
     CHECK(!ts_grid_plan_make(TS_GRID_OFF, &s, 0, 720, 720, &none, &y, &plan), "nothing to plan when off");
+    /* Sharpen Pixels off (OA-78): the same gammaCropScale size, plain bilinear on both axes, the locks
+     * ignored even when the detector holds some. */
+    CHECK(ts_grid_plan_make(TS_GRID_PLAIN, &s, 0, 720, 720, &none, &y, &plan), "plain plan");
+    CHECK(plan.shape == PG_CROP_4X3 && !plan.plan.reconstruct && !plan.plan.x.locked && !plan.plan.y.locked,
+          "Sharpen Pixels off: nothing rebuilt");
+    CHECK(plan.plan.x.sharp_k == 1.0 && plan.plan.y.sharp_k == 1.0 && !plan.plan.x.texel && !plan.plan.y.texel,
+          "plain bilinear, no texel baseline");
+    CHECK(fabs(plan.plan.per_px_x - 0.9) < 1e-5 && plan.plan.dst.right == 720 && plan.plan.dst.bottom == 720,
+          "the same 10/9 crop as Sharpen Pixels on");
 
     /* A custom preset on the ARC-D: a 480x640 portrait panel turned 90 degrees, so the 640x480 picture's
      * rows run along texel x. 240 rows and 320 columns locked at 2 texels each, As Shown. */

@@ -11,7 +11,10 @@
 
 ts_grid_mode ts_grid_mode_of(const ts_settings* s) {
     if (!s->enabled) return TS_GRID_OFF;
-    if (gs_type_is_crop(s->type)) return !s->crop_skipped && s->crop_reconstruct ? TS_GRID_SHARPEN : TS_GRID_OFF;
+    if (gs_type_is_crop(s->type)) {
+        if (s->crop_skipped) return TS_GRID_OFF;
+        return s->crop_reconstruct ? TS_GRID_SHARPEN : TS_GRID_PLAIN;
+    }
     if (gs_type_is_custom(s->type)) return s->custom_target == GS_TARGET_COMPOSITION ? TS_GRID_OFF : TS_GRID_NATIVE;
     return TS_GRID_OFF;
 }
@@ -30,7 +33,8 @@ static pg_affine to_pg(ts_affine a) {
 }
 
 static pg_crop shape_of(const ts_grid_plan* p, const ts_settings* s) {
-    if (p->mode == TS_GRID_SHARPEN) return s->type == GS_TYPE_8X7_CROPPED ? PG_CROP_8X7 : PG_CROP_4X3;
+    if (p->mode == TS_GRID_SHARPEN || p->mode == TS_GRID_PLAIN)
+        return s->type == GS_TYPE_8X7_CROPPED ? PG_CROP_8X7 : PG_CROP_4X3;
     if (s->custom_crop == GS_SHAPE_4X3) return PG_CROP_4X3;
     if (s->custom_crop == GS_SHAPE_8X7) return PG_CROP_8X7;
     return PG_CROP_NONE;
@@ -42,6 +46,7 @@ int ts_grid_plan_make(ts_grid_mode mode, const ts_settings* s, int rotation, int
     pg_rect picture;
     float sx = 1.f, sy = 1.f;
     int r = ts_rotation_normalize(rotation);
+    const int sharpen = mode != TS_GRID_PLAIN;
     memset(out, 0, sizeof(*out));
     if (mode == TS_GRID_OFF || buffer_w <= 0 || buffer_h <= 0) return 0;
     if (r < 0) r = 0;
@@ -60,10 +65,11 @@ int ts_grid_plan_make(ts_grid_mode mode, const ts_settings* s, int rotation, int
     picture.right = out->logical_w;
     picture.bottom = out->logical_h;
     /* The display is the logical picture itself: the scanout buffer covers it one to one. Analyse and
-     * sharpen are both on: Sharpen Pixels' plan, and the plan a custom preset's native view comes
-     * from (planNative wants both). */
-    if (!pg_plan_resample(&out->layer_to_texel, &identity, &picture, &picture, sx, sy, buffer_w, buffer_h, x, y, 1, 1,
-                          &out->plan))
+     * sharpen are both on for Sharpen Pixels' plan and for the plan a custom preset's native view
+     * comes from (planNative wants both). Sharpen Pixels off is Android's off: no locks, no texel
+     * baseline, plain bilinear on both axes at gammaCropScale's size (OA-78). */
+    if (!pg_plan_resample(&out->layer_to_texel, &identity, &picture, &picture, sx, sy, buffer_w, buffer_h, x, y,
+                          sharpen, sharpen, &out->plan))
         return 0;
     if (mode == TS_GRID_NATIVE && !pg_plan_native(&out->plan, &out->layer_to_texel, &out->view)) return 0;
     return 1;

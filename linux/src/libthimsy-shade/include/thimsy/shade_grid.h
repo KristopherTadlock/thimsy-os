@@ -8,8 +8,8 @@
  *           rows high, read back through a pixel pack buffer and a fence without waiting;
  *   Pass B  the native image rebuilt from the locks (the game's own texels on an axis that is not
  *           locked), turned upright for a custom preset;
- *   Pass C  the draw into the scanout buffer: Sharpen Pixels' sharp resampling for 4:3 and 8:7
- *           Cropped, or a custom preset's output in the picture's place with the game's frame
+ *   Pass C  the draw into the scanout buffer: 4:3 and 8:7 Cropped's resampling (sharp with Sharpen
+ *           Pixels on, plain bilinear with it off), or a custom preset's output in the picture's place with the game's frame
  *           around it.
  * The tracker runs on the hook's worker thread (libthimsy-plane), never here.
  *
@@ -41,11 +41,14 @@ extern "C" {
 typedef enum {
     TS_GRID_OFF = 0,
     TS_GRID_SHARPEN, /* 4:3 or 8:7 Cropped with Sharpen Pixels on */
-    TS_GRID_NATIVE   /* a custom preset whose effective target is surface (Just Games) */
+    TS_GRID_NATIVE,  /* a custom preset whose effective target is surface (Just Games) */
+    TS_GRID_PLAIN    /* 4:3 or 8:7 Cropped with Sharpen Pixels off: Pass C only, no detection */
 } ts_grid_mode;
 
-/* Only when needed (7.3.2): a custom preset whose effective target is surface, or 4:3 and 8:7 Cropped
- * with Sharpen Pixels on and not skipped for the app. A composition preset never detects. Apply To's
+/* Detection only when needed (7.3.2): a custom preset whose effective target is surface, or 4:3 and
+ * 8:7 Cropped with Sharpen Pixels on and not skipped for the app. With Sharpen Pixels off the crops
+ * are TS_GRID_PLAIN: no detection, and Pass C scales the picture with plain bilinear at
+ * gammaCropScale's size, as Android's off (OA-78). A composition preset never detects. Apply To's
  * Preset's Choice reads as surface: OA-74's default when a preset declares nothing, and Linux's
  * bundles do not carry a preset's own target yet (SL1, `<target>:<key>` in sys.thimsy.shader.bundle). */
 ts_grid_mode ts_grid_mode_of(const ts_settings* s);
@@ -69,7 +72,8 @@ typedef struct {
 } ts_grid_plan;
 
 /* The plan for a buffer of buffer_w x buffer_h shown at the shader's rotation, with the detector's
- * locks on its texel axes (origins relative to the buffer: the whole buffer is analysed). 0 when
+ * locks on its texel axes (origins relative to the buffer: the whole buffer is analysed; PLAIN
+ * ignores them). 0 when
  * there is nothing to plan (mode off, an empty buffer, a picture that misses the display, or a
  * native view with no area): the caller then draws as it would without the grid. */
 int ts_grid_plan_make(ts_grid_mode mode, const ts_settings* s, int rotation, int buffer_w, int buffer_h,
@@ -117,8 +121,8 @@ unsigned int ts_grid_reconstruct(ts_grid* g, unsigned int source_tex, const ts_g
  * frames. Returns the framebuffer (and the texture in *tex), or 0. */
 unsigned int ts_grid_output(ts_grid* g, int w, int h, unsigned int* tex);
 
-/* Pass C for Sharpen Pixels: the resampled picture into fbo (the scanout buffer, plan's buffer size),
- * black outside the picture. recon_tex is Pass B's texture when plan->plan.reconstruct, else 0 (the
+/* Pass C for 4:3 and 8:7 Cropped (SHARPEN and PLAIN): the resampled picture into fbo (the scanout
+ * buffer, plan's buffer size), black outside the picture. recon_tex is Pass B's texture when plan->plan.reconstruct, else 0 (the
  * buffer is resampled directly). Returns 1 when drawn without a GL error. */
 int ts_grid_resample(ts_grid* g, unsigned int source_tex, unsigned int recon_tex, const ts_grid_plan* plan,
                      unsigned int fbo);
