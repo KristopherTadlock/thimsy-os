@@ -14,6 +14,7 @@ import json
 import re
 
 from tests import util
+from tests.unit import test_dual_screen as dual
 from tests.unit import test_nano_units as units
 from tests.unit import test_screen_arrangement as arrangement
 
@@ -69,6 +70,25 @@ class Programs(util.TestCase):
         self.expect_passed(self.run_program("focus"), "Focus.AnAppStartedOutsideNanosLauncherHasFocus",
                            "Focus.NanosMenusHaveFocusAtTheHomeEvenWithAStaleForegroundPackage",
                            "Focus.ADrasticNanoSessionIsTheNativeGame", "Focus.SystemPackagesNeverHaveFocus")
+
+    def test_no_app_left_is_no_app_in_front(self):
+        """Test 47: after the last app exits nothing treats it as the app in front, and the overlay is
+        never lowered onto nothing (section 2.0)."""
+        self.expect_passed(self.run_program("focus"), "Focus.FrontPkgFallsBackToTheLaunchOnlyBeforeFgPkgIsPublished",
+                           "Focus.TheHomeIsNeverLoweredOntoNothing", "Focus.NoTaskLeftMeansNothingToReturnTo",
+                           "Focus.AnAppThatLeftWhileTheMenuWasUpIsNotReturnedTo",
+                           "Focus.DrasticNanoAndThePspClockKeepTheirOwnLowering")
+        self.expect_passed(self.run_program("rescue_e2e"), "RescueE2E.AnAppThatIsNotRunningIsNotTheFocus",
+                           "RescueE2E.TheOverlayUpAsTheHomeMeansNanosMenusHaveFocus",
+                           "RescueE2E.OverAnAppResumeLowersTheSummonAndGivesThePadBack",
+                           "RescueE2E.AHomeLeftInTheHeartbeatByAnOverlayThatEndedIsNotTheHome",
+                           "RescueE2E.AnOverlayStoppedAsTheHomeLeavesTheAppInFrontItsFocus",
+                           "RescueE2E.ALiveDsSessionIsInFrontOfTheHomeTheHeartbeatShows",
+                           "RescueE2E.AnAppThatDiesUnderTheMenuLeavesNanosHomeUp",
+                           "RescueE2E.AStaleFgPkgForAnAppThatIsGoneStillRaisesTheHome",
+                           "RescueE2E.WithTheOverlayAsTheHomeResumeOverALiveAppStillLowers")
+        self.expect_passed(self.run_program("rescueshm"), "RescueShm.AnOverlayThatEndsUpAsTheHomeLeavesNoHomeBehind",
+                           "RescueShm.TheUiOnThePanelCountsOnlyWhileTheOverlayIsUp")
 
     def test_close_label(self):
         """Close Game for a game, Close App for an app, the dialog's name, and the landing row (D11)."""
@@ -136,6 +156,110 @@ class Programs(util.TestCase):
         """A suspend with no answer is still resumed; a refused close kills nothing."""
         self.expect_passed(self.run_program("rescue_e2e"), "RescueE2E.ASuspendWithNoAnswerIsStillResumed",
                            "RescueE2E.ARefusedCloseKillsNothing")
+
+    def test_a_display_change_is_no_stall(self):
+        """Test 47: a monitor connected at the wake, its DisplayPort link held the panel's frames for 1.5 s,
+        and the CPU Quick Menu opened for that (section 4.3). A frame or a summon that overlaps a display
+        change gets 5 s, so a GPU locked during a monitor connect is still caught."""
+        self.expect_passed(self.run_program("gpustall"), "GpuStall.AFrameThatWaitsOnAMonitorConnectingIsNotAStall",
+                           "GpuStall.AGpuLockDuringAMonitorConnectIsStillCaught",
+                           "GpuStall.AChangeSeenDuringTheSectionCounts", "GpuStall.AnOldDisplayChangeGivesNoGrace",
+                           "GpuStall.ASummonDuringADisplayChangeWaitsLongerForItsFrame",
+                           "GpuStall.ASummonDuringADisplayChangeWithNoFrameStillStalls")
+        self.expect_passed(self.run_program("rescue_e2e"), "RescueE2E.AFrameWaitingOnAMonitorConnectIsNotAStall",
+                           "RescueE2E.AGpuLockedDuringAMonitorConnectIsStillCaught",
+                           "RescueE2E.TheDisplaysChangingOrTheScreenComingOnIsADisplayChange")
+        self.run_program("rescueshm")
+
+    def test_the_cpu_menu_is_on_the_screen_that_shows(self):
+        """Test 47: the CPU Quick Menu drew on the panel, which went off half a second later as the monitor
+        took the main screen (section 4.4). It follows the screen while it is up, and looks as it shows."""
+        self.expect_passed(self.run_program("rescue_e2e"), "RescueE2E.TheOpenMenuFollowsAMonitorTakingTheScreen",
+                           "RescueE2E.TheMenuLooksAtTheScreensAsItShows",
+                           "RescueE2E.ADialogUpDuringAMoveIsPaintedOnTheNewScreen")
+
+
+class NoAppLeft(dual.Sections):
+    """Test 47: RetroArch exited in Nano mode, and an hour later InputDispatcher still had it as display
+    0's focused app and fg_pkg still named it (section 2.0)."""
+
+    def test_wm_clearing_its_focused_app_clears_the_dispatchers(self):
+        jni = self.added("frameworks/base/services/core/jni/com_android_server_input_InputManagerService.cpp")
+        self.assertIn("mInputManager->getDispatcher().setFocusedApplication(displayId, nullptr);", jni)
+
+    def test_no_task_left_clears_fg_pkg(self):
+        bridge = self.added("frameworks/base/services/core/java/com/android/server/gamepad/GammapadVibrationBridge.java")
+        self.assertIn('String pkg = "";', bridge)
+        self.assertIn("if (!pkg.equals(mLastFgPkg)) {", bridge)
+        # Every update on the main thread, in order: the listener posts instead of writing.
+        self.assertIn("mMainHandler.post(() -> publishForegroundPackage(pkg));", bridge)
+        self.assertIn("mMainHandler.post(() -> updateForegroundPackage());", bridge)
+
+    def test_the_overlay_marks_the_home_for_the_rescue(self):
+        overlay = self.left(OVERLAY)
+        self.assertIn("if (mHb) nanorescue::setFlag(mHb, nanorescue::kFlagLauncher, mOverlayWallpaper);", overlay)
+        rescue = arrangement.new_file(util.slurp(PATCH, text=True), RESCUE)
+        self.assertIn("nanofocus::frontPkg(", rescue)
+        self.assertIn('if (overlayToo) setProp("sys.gammaos.nano.show_overlay", "0");', rescue)
+
+    def test_an_overlay_that_ends_leaves_no_home_behind(self):
+        overlay = self.left(OVERLAY)
+        # The SIGTERM handler and the DRM hand-off to drastic-nano clear the heartbeat before _exit.
+        self.assertIn("if (nanorescue::OverlayHeartbeat* hb = sOverlayHb.load(std::memory_order_relaxed)) "
+                      "nanorescue::writerGone(hb);", overlay)
+        self.assertIn("                if (mHb) nanorescue::writerGone(mHb);\n                _exit(0);", overlay)
+        rescue = arrangement.new_file(util.slurp(PATCH, text=True), RESCUE)
+        # A dead overlay's heartbeat is not the home: the pid and init's service are checked.
+        self.assertIn("bool overlayRunning(const nanorescue::Snapshot& hb) override {", rescue)
+        self.assertIn("return kill((pid_t)hb.pid, 0) == 0;", rescue)
+
+    def test_resume_with_no_app_raises_the_home(self):
+        rescue = arrangement.new_file(util.slurp(PATCH, text=True), RESCUE)
+        self.assertIn('setProp("sys.gammaos.nano.overlay_wallpaper", "1");\n        '
+                      'setProp("sys.gammaos.nano.show_overlay", "1");', rescue)
+        self.assertIn('propBool("sys.gammaos.nano.overlay_ran");', rescue)
+
+
+class QuickMenuScreen(dual.Sections):
+    """Test 47: the CPU Quick Menu opened for a monitor connecting (no stall) and drew on a panel that went
+    off (sections 4.3, 4.4)."""
+
+    def test_the_cpu_menu_is_on_top_of_the_screen_that_shows(self):
+        rescue = arrangement.new_file(util.slurp(PATCH, text=True), RESCUE)
+        self.assertIn("t.setLayer(control, 0x7FFFFFFF);", rescue)
+        self.assertNotIn("0x7FFFFFF8", rescue)
+        self.assertIn("nanodisplay::rescuePlace(displays, choice, mControl != nullptr, mLayerStack, overlayUiOnPanel())", rescue)
+        # A move: the new layer shows and the old one goes in one transaction.
+        self.assertIn("if (shown) t.show(mControl);\n        if (old != nullptr) t.reparent(old, nullptr);", rescue)
+
+    def test_the_overlay_marks_display_changes(self):
+        overlay = self.left(OVERLAY)
+        self.assertIn("displayMoved();   // the first frame on the new surface may wait on the display", overlay)
+        self.assertIn("nanorescue::markDisplayChange(mHb,", overlay)
+        mtp = self.added(NANO + "/NanoMenuMtp.cpp")
+        self.assertIn("if (mDockSettle.look(isDocked, dpLink, dpAltMode)) {", mtp)
+        self.assertIn("displaySettle(usbguard::kDockSettleMs);", mtp)
+        self.assertIn("displaySettleTick();", self.added(NANO + "/NanoMenu.cpp"))
+        # The Quick Menu on the panel beside a game (dual screen) is at the overlay's Z.
+        self.assertIn("t.setLayer(sc, (mDualPanel && mOverlayMode) ? 0x7FFFFFF0 : 0x40000001);",
+                      self.added(NANO + "/NanoMenuRender.cpp"))
+
+    def test_both_quick_menus_are_on_one_screen(self):
+        # Dual screen: the overlay says where its UI is, and the CPU Quick Menu goes there too.
+        self.assertIn("if (mHb) nanorescue::setFlag(mHb, nanorescue::kFlagUiOnPanel, on);", self.left(OVERLAY))
+        rescue = arrangement.new_file(util.slurp(PATCH, text=True), RESCUE)
+        self.assertIn("nanodisplay::rescuePlace(displays, choice, mControl != nullptr, mLayerStack, overlayUiOnPanel())",
+                      rescue)
+        self.assertIn("return nanorescue::uiOnPanel(s) && s.pid > 1 && kill((pid_t)s.pid, 0) == 0;", rescue)
+
+    def test_the_placement_and_dock_rules_are_tested(self):
+        proc = units.HostTests.build_and_run(self, "displaytarget")
+        for name in ("DisplayTarget.TheCpuMenuGoesOnTheScreenThatShows",
+                     "DisplayTarget.TheCpuMenuGoesWhereNanosQuickMenuIs",
+                     "DisplayTarget.TheCpuMenuIsNeverPutOnABlankedScreen"):
+            self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+        proc = units.HostTests.build_and_run(self, "usbguard")
+        self.assertIn("[       OK ] UsbGuard.ADockOrMonitorChangeIsADisplayChange\n", proc.stdout)
 
 
 class Wiring(util.TestCase):
