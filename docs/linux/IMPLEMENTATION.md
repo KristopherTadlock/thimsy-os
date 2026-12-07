@@ -316,6 +316,11 @@ class Launcher {
   virtual bool childRunning() const = 0;
   virtual std::optional<ChildExit> pollChild() = 0;   // non-blocking; reported once
   virtual void requestChildQuit() = 0;                // SIGTERM to the child's process group
+  // W37-arcade: what NanoHotkeys' RetroArch writers act on (through NanoHotkeysRun.cpp).
+  virtual std::set<std::string> runningEmulators() const = 0;   // firmware: the /proc scan; Linux:
+                                                // the game sys.thimsy.game.pid names, by its executable
+  virtual RetroArchFiles retroarchFiles() const = 0;   // the default and launch config, "default"'s
+                                                // folder, ready, the path mapping
 };
 
 struct AudioFormat { const char* name = ""; int rate = 0, channels = 0; bool lowLatency = false; };

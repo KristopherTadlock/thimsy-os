@@ -384,6 +384,8 @@ Only the game's process commits: its own flips, and the hook's menu-only commits
 
 ### 4.4 Lifecycle
 
+**Before the launch** (W37-arcade). Nano's launch site runs the shared writers to an emulator's settings before it commits the launch, as on Android. For an arcade core that is Thimsy's per-game arcade remap (`nanohotkeys::arcadeRemap`, `arcade_controls_plan.md` 6). The writers find RetroArch's files through `nanoplat::Launcher::retroarchFiles`: the config every launch passes, `/storage/.config/retroarch/retroarch.cfg`, its `config/` folder, and "~/" as the game's HOME. They stand down while `Launcher::runningEmulators` names RetroArch, which on Linux is the game that `sys.thimsy.game.pid` names, by its executable. The session and the stage run no writer of their own (`DECISIONS.md` W37-arcade-2). In the overlay, the launch worker runs the remap after the game under it has closed, and `provision` at each raise leaves RetroArch's files alone while the stage's game is RetroArch.
+
 **Launch**
 
 1. Home Nano's `LinuxLauncher` builds the argv from the emulator definition's `launch.linux` block (plan 6.4): the rotation keys for this device's panel (6), the hook mode (`linked`, `preload` or `none`) and the display mode (`kms`; `wayland` only for O7 definitions).
